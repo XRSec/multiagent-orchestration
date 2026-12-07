@@ -1,0 +1,64 @@
+/**
+ * Purpose: Barrel entry point for the mbot-runtime Meta-MCP server and restricted codemode sandbox.
+ * Context: Exposes sandbox execution, session-bound tools.* APIs, blackboard/harness tools, and MbotRuntimeMcpServer.
+ * Exports/Usage: Re-export symbols from ./sandbox.ts, ./board-tools.ts, ./harness-tools.ts, ./tools-api.ts, ./mbot-runtime-server.ts, and ./stdio-mcp-pool.ts.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly TS).
+ */
+export {
+  executeCodemode,
+  type CodemodeExecutionResult,
+  type CodemodeSandboxOptions,
+} from './sandbox.ts';
+export {
+  createCodemodeBoardTools,
+  InMemoryBlackboardReader,
+  type BlackboardCompactResult,
+  type BlackboardDigestPatch,
+  type BlackboardDigestPrefix,
+  type BlackboardDigestRecord,
+  type BlackboardDigestScopeType,
+  type BlackboardDigestStatus,
+  type BlackboardEntry,
+  type BlackboardReader,
+  type CodemodeBoardTools,
+  type PeerActivityQueryParams,
+} from './board-tools.ts';
+export {
+  DEFAULT_WAIT_HARNESS_CHUNK_MS,
+  createCodemodeHarnessTools,
+  type CodemodeHarnessTools,
+  type ManagedHarnessAbortResult,
+  type ManagedHarnessListItem,
+  type ManagedHarnessReadResult,
+  type ManagedHarnessSpawnResult,
+  type ManagedHarnessSteerResult,
+  type ManagedHarnessToolBridge,
+  type ManagedHarnessWaitSummary,
+  type SpawnHarnessInput,
+} from './harness-tools.ts';
+export {
+  createCodemodeToolsApi,
+  type CodemodeToolsApi,
+  type CreateCodemodeToolsApiOptions,
+  type McpToolDescriptor,
+} from './tools-api.ts';
+export {
+  CODEMODE_TOOL_DESCRIPTOR,
+  DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS,
+  MbotRuntimeMcpServer,
+  type MbotRuntimeHttpRequestOptions,
+  type MbotRuntimeMcpServerOptions,
+  type MissingSessionResolver,
+} from './mbot-runtime-server.ts';
+export {
+  executeReadonlyCli,
+  validateReadonlyCliCommand,
+  type ReadonlyCliInput,
+  type ReadonlyCliResult,
+  type ValidatedReadonlyCliCommand,
+} from './readonly-cli.ts';
+export {
+  StdioMcpPool,
+  type StdioMcpPoolOptions,
+  type StdioMcpToolDescriptor,
+} from './stdio-mcp-pool.ts';

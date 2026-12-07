@@ -1,0 +1,26 @@
+{
+  "id": "default",
+  "name": "MBot",
+  "description": "全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权",
+  "modelTier": "inherit",
+  "defaultHarness": "claude-code",
+  "defaultEffort": "medium",
+  "ultracode": false,
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [
+    "read_file",
+    "write_file",
+    "edit_file",
+    "grep_search",
+    "find_by_name",
+    "run_command",
+    "search_web"
+  ],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": []
+}

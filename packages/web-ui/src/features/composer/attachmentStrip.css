@@ -1,0 +1,66 @@
+/**
+ * Purpose: Styles for AttachmentStrip 48x48 thumbnail previews, remove buttons, and hidden file input.
+ * Context: Imported by composer.css and AttachmentStrip.tsx using Cindy design tokens.
+ * Exports/Usage: Stylesheet only.
+ * Prerequisites: src/styles/tokens.css.
+ */
+.mbot-attachment-area {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-attachment-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.mbot-attachment-thumb {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.mbot-attachment-thumb__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  display: block;
+}
+
+.mbot-attachment-thumb__remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease-out);
+  box-shadow: var(--shadow-sm);
+}
+
+.mbot-attachment-thumb:hover .mbot-attachment-thumb__remove,
+.mbot-attachment-thumb:focus-within .mbot-attachment-thumb__remove {
+  opacity: 1;
+}
+
+.mbot-composer-file-input {
+  display: none;
+}

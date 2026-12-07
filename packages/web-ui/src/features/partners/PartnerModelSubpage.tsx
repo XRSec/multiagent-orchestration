@@ -1,0 +1,313 @@
+/**
+ * Purpose: Partner Model sub-page ('模型') sharing single-source-of-truth config and controls with Smart Routes.
+ * Context: Choosing「使用默认配置」locks all per-partner override controls and resets overrides; selecting any model/custom unlocks them and syncs with Smart Routes.
+ * Exports/Usage: Export PartnerModelSubpage from './PartnerModelSubpage.tsx'.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/index.ts, ../settings/SmartRoutesPassiveControls.tsx.
+ */
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, Lock, Plus, X } from 'lucide-react';
+import { Badge, Button, Input, SegmentedControl, type SegmentedOption } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import {
+  extractSmartRouteId,
+  isSmartRouteModelId,
+  mergePassiveModelsConfig,
+  type CatalogModelEntry,
+  type ModelTier,
+  type PassiveModelsConfig,
+  type SmartRouteRecord,
+} from '../../types/index.ts';
+import { UnifiedModelSelector, resolveEffectiveCatalog, sortCatalogModels } from '../model-selector/index.ts';
+import { PartnerPassiveModelsBar } from '../settings/SmartRoutesPassiveControls.tsx';
+import { requestSmartRoutesNavigation } from '../settings/providerNavTarget.ts';
+import type { PartnerEditorDraft } from './partnerEditorModel.ts';
+import {
+  buildPartnerDefaultModelResetPatch,
+  hasPartnerCustomModelConfig,
+} from './partnerSettingsModel.ts';
+
+type PartnerModelMode = 'default' | 'custom';
+
+const MODE_OPTIONS: readonly SegmentedOption<PartnerModelMode>[] = [
+  { value: 'default', label: '使用默认配置' },
+  { value: 'custom', label: '自定义配置' },
+];
+
+const TIER_OPTIONS: readonly SegmentedOption<ModelTier>[] = [
+  { value: 'inherit', label: 'inherit' },
+  { value: 'pro', label: 'pro' },
+  { value: 'flash', label: 'flash' },
+  { value: 'flash_lite', label: 'flash_lite' },
+];
+
+function resolveGlobalModelLabel(
+  modelId: string | null | undefined,
+  smartRoutes: readonly SmartRouteRecord[],
+  catalog: readonly CatalogModelEntry[],
+): string {
+  const clean = modelId?.trim();
+  if (!clean) return '跟随系统默认';
+  const routeId = extractSmartRouteId(clean);
+  if (routeId) {
+    const matched = smartRoutes.find((r) => r.id === routeId);
+    return `✨ ${matched?.name.trim() || routeId}`;
+  }
+  return catalog.find((m) => m.id === clean)?.name.trim() || clean;
+}
+
+function DefaultConfigPreviewBox({
+  partnerId,
+  startupModel,
+  globalPassive,
+  smartRoutes,
+  catalog,
+}: {
+  readonly partnerId: string;
+  readonly startupModel: string | null | undefined;
+  readonly globalPassive: PassiveModelsConfig | null | undefined;
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly catalog: readonly CatalogModelEntry[];
+}) {
+  const mainLabel = resolveGlobalModelLabel(startupModel, smartRoutes, catalog);
+  const agyPassive = globalPassive?.agy ?? 'inherit';
+  const claudePassive = globalPassive?.['claude-code'] ?? 'inherit';
+
+  return (
+    <div className="mbot-cindy-default-preview" data-testid="partner-model-default-preview">
+      <div className="mbot-cindy-default-preview__row">
+        <Lock size={13} aria-hidden="true" />
+        <span>当前使用智能路由全局默认配置，下方单伙伴覆写项已锁定。</span>
+      </div>
+      <div className="mbot-cindy-default-preview__meta">
+        <span>{`默认主模型：${mainLabel}`}</span>
+        <span>·</span>
+        <span>{`AGY 被动：${agyPassive}`}</span>
+        <span>·</span>
+        <span>{`Claude 被动：${claudePassive}`}</span>
+      </div>
+      <div>
+        <button type="button" className="mbot-cindy-link-btn" onClick={() => requestSmartRoutesNavigation(partnerId)}>
+          前往智能路由修改全局默认 ↗
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PrimaryModelSelectorRow({
+  draft,
+  readOnly,
+  isCustom,
+  onSwitchMode,
+  onPatch,
+}: {
+  readonly draft: PartnerEditorDraft;
+  readonly readOnly: boolean;
+  readonly isCustom: boolean;
+  readonly onSwitchMode: (mode: PartnerModelMode) => void;
+  readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+}) {
+  return (
+    <div className="mbot-pedit-section__head">
+      <label className="mbot-pedit-label">主模型选择</label>
+      <UnifiedModelSelector
+        engine={draft.defaultHarness}
+        engineFilter="all"
+        modelId={isCustom ? (draft.defaultModel.trim() || null) : null}
+        effortLevel={draft.defaultEffort}
+        ultracode={draft.ultracode}
+        allowNull
+        inheritTriggerLabel="使用默认配置"
+        inheritOptionLabel="使用默认配置（跟随智能路由全局默认）"
+        placement="bottom"
+        disabled={readOnly}
+        onChange={(next) => {
+          if (!next.modelId) { onSwitchMode('default'); return; }
+          onSwitchMode('custom');
+          onPatch({
+            defaultHarness: next.engine,
+            explicitHarness: true,
+            defaultModel: next.modelId,
+            agyModel: next.engine === 'agy' ? next.modelId : '',
+            claudeModel: next.engine === 'claude-code' ? next.modelId : '',
+            defaultEffort: next.effortLevel,
+            ultracode: next.ultracode,
+          });
+        }}
+      />
+    </div>
+  );
+}
+
+function PrimaryModelCard(props: {
+  readonly partnerId: string;
+  readonly draft: PartnerEditorDraft;
+  readonly readOnly: boolean;
+  readonly isCustom: boolean;
+  readonly startupModel: string | null | undefined;
+  readonly globalPassive: PassiveModelsConfig | null | undefined;
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly catalog: readonly CatalogModelEntry[];
+  readonly onSwitchMode: (mode: PartnerModelMode) => void;
+  readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+}) {
+  const { partnerId, draft, readOnly, isCustom, startupModel, globalPassive, smartRoutes, catalog, onSwitchMode, onPatch } = props;
+  const routeId = extractSmartRouteId(draft.defaultModel);
+  const matchedRoute = routeId ? smartRoutes.find((r) => r.id === routeId) : null;
+
+  return (
+    <div className="mbot-pedit-section">
+      <div className="mbot-pedit-section__head">
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <span className="mbot-pedit-section__title">默认模型 / 智能路由</span>
+          <Badge tone={isCustom ? 'info' : 'neutral'} size="xs">{isCustom ? '自定义' : '使用默认配置'}</Badge>
+        </div>
+        <Button type="button" variant="ghost" size="xs" onClick={() => requestSmartRoutesNavigation(partnerId)}>
+          <span>前往智能路由</span>
+          <ArrowUpRight size={12} aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="mbot-pedit-field">
+        <SegmentedControl size="xs" ariaLabel="伙伴模型配置模式" options={MODE_OPTIONS} value={isCustom ? 'custom' : 'default'} onChange={(next) => !readOnly && onSwitchMode(next)} />
+      </div>
+      <PrimaryModelSelectorRow draft={draft} readOnly={readOnly} isCustom={isCustom} onSwitchMode={onSwitchMode} onPatch={onPatch} />
+      {!isCustom ? (
+        <DefaultConfigPreviewBox partnerId={partnerId} startupModel={startupModel} globalPassive={globalPassive} smartRoutes={smartRoutes} catalog={catalog} />
+      ) : (
+        <span className="mbot-pedit-hint">
+          {matchedRoute ? `已绑定智能路由「✨ ${matchedRoute.name}」（${matchedRoute.sources.length} 个来源）；保存后与「智能路由 → 单独设置的伙伴」实时同步。` : '已启用自定义覆盖；保存后与「智能路由 → 单独设置的伙伴」共用同一份配置。'}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function CustomModelTierAndPassiveCard({
+  partnerName,
+  draft,
+  globalPassive,
+  catalog,
+  locked,
+  onPatch,
+}: {
+  readonly partnerName: string;
+  readonly draft: PartnerEditorDraft;
+  readonly globalPassive: PassiveModelsConfig | null | undefined;
+  readonly catalog: readonly CatalogModelEntry[];
+  readonly locked: boolean;
+  readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+}) {
+  return (
+    <div className={`mbot-pedit-section${locked ? ' mbot-pedit-section--locked' : ''}`} aria-disabled={locked}>
+      <div className="mbot-pedit-section__head">
+        <span className="mbot-pedit-section__title">档位与后台 / 子 Harness 被动模型</span>
+        {locked ? <Badge tone="outline" size="xs">使用默认配置时不可选</Badge> : null}
+      </div>
+      <div className="mbot-pedit-field">
+        <label className="mbot-pedit-label">模型档位 (modelTier)</label>
+        <SegmentedControl size="xs" ariaLabel="模型档位" options={TIER_OPTIONS} value={draft.modelTier} onChange={(next) => !locked && onPatch({ modelTier: next })} />
+      </div>
+      <PartnerPassiveModelsBar
+        partnerName={partnerName}
+        passiveModels={draft.passiveModels}
+        globalDefaultPassive={globalPassive}
+        catalog={catalog}
+        disabled={locked}
+        onChangeAgy={(agy) => onPatch({ passiveModels: mergePassiveModelsConfig(draft.passiveModels, { agy }) })}
+        onChangeClaude={(claude) => onPatch({ passiveModels: mergePassiveModelsConfig(draft.passiveModels, { 'claude-code': claude }) })}
+      />
+    </div>
+  );
+}
+
+function FallbackChainCard({
+  fallbackModels, primaryModel, locked, catalog, onChange,
+}: {
+  readonly fallbackModels: readonly string[];
+  readonly primaryModel: string;
+  readonly locked: boolean;
+  readonly catalog: readonly CatalogModelEntry[];
+  readonly onChange: (next: string[]) => void;
+}) {
+  const [customId, setCustomId] = useState('');
+  const catalogIds = sortCatalogModels(resolveEffectiveCatalog(catalog), 'all')
+    .map((m) => m.id)
+    .filter((id) => !isSmartRouteModelId(id) && id !== primaryModel && !fallbackModels.includes(id));
+  const append = (id: string): void => {
+    const clean = id.trim();
+    if (locked || !clean || fallbackModels.includes(clean)) return;
+    onChange([...fallbackModels, clean]);
+    setCustomId('');
+  };
+
+  return (
+    <div className={`mbot-pedit-section${locked ? ' mbot-pedit-section--locked' : ''}`} aria-disabled={locked}>
+      <div className="mbot-pedit-section__head">
+        <span className="mbot-pedit-section__title">备选降级模型链 (fallbackModels)</span>
+        <Badge tone="outline" size="xs" mono>{fallbackModels.length}</Badge>
+      </div>
+      {fallbackModels.length === 0 ? (
+        <span className="mbot-pedit-hint">{locked ? '使用默认配置时跟随智能路由回退策略。' : '未配置备选模型；当主模型配额耗尽时按顺序自动降级。'}</span>
+      ) : (
+        <div className="mbot-custom-tools-chips">
+          {fallbackModels.map((id, idx) => (
+            <span key={id} className="mbot-custom-tool-chip">
+              <span>{`${idx + 1}. ${id}`}</span>
+              {!locked ? <button type="button" className="mbot-custom-tool-chip__rm" aria-label={`移除备选模型 ${id}`} onClick={() => onChange(fallbackModels.filter((x) => x !== id))}><X size={11} /></button> : null}
+            </span>
+          ))}
+        </div>
+      )}
+      {!locked ? (
+        <>
+          <div className="mbot-custom-tools-bar">
+            <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder="输入备选 Model ID…" aria-label="备选模型 ID" />
+            <Button type="button" variant="secondary" size="sm" onClick={() => append(customId)}><Plus size={12} /><span>添加</span></Button>
+          </div>
+          {catalogIds.length > 0 ? <div className="mbot-custom-tools-chips">{catalogIds.slice(0, 5).map((id) => <button key={id} type="button" className="mbot-settings-cwd-chip" onClick={() => append(id)}>+ {id}</button>)}</div> : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export function PartnerModelSubpage({
+  partnerId, draft, readOnly, onPatch,
+}: {
+  readonly partnerId: string;
+  readonly draft: PartnerEditorDraft;
+  readonly readOnly: boolean;
+  readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+}) {
+  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const catalog = useDaemonStore((s) => s.modelsCatalog.models);
+  const settings = useDaemonStore((s) => s.settings);
+  const hasCustom = hasPartnerCustomModelConfig(draft);
+  const [explicitCustom, setExplicitCustom] = useState(hasCustom);
+
+  useEffect(() => { setExplicitCustom(hasPartnerCustomModelConfig(draft)); }, [partnerId]);
+  const isCustom = explicitCustom || hasCustom;
+  const locked = readOnly || !isCustom;
+  const handleSwitchMode = (mode: PartnerModelMode): void => {
+    if (mode === 'default') { setExplicitCustom(false); onPatch(buildPartnerDefaultModelResetPatch()); }
+    else setExplicitCustom(true);
+  };
+
+  return (
+    <div className="mbot-cindy-subpage" data-testid="partner-subpage-model">
+      <PrimaryModelCard
+        partnerId={partnerId} draft={draft} readOnly={readOnly} isCustom={isCustom}
+        startupModel={settings.defaultStartupModel} globalPassive={settings.defaultPassiveModels}
+        smartRoutes={smartRoutes} catalog={catalog} onSwitchMode={handleSwitchMode} onPatch={onPatch}
+      />
+      <CustomModelTierAndPassiveCard
+        partnerName={draft.name || partnerId} draft={draft} globalPassive={settings.defaultPassiveModels}
+        catalog={catalog} locked={locked} onPatch={onPatch}
+      />
+      <FallbackChainCard
+        fallbackModels={draft.fallbackModels} primaryModel={draft.defaultModel}
+        locked={locked} catalog={catalog} onChange={(fallbackModels) => onPatch({ fallbackModels })}
+      />
+    </div>
+  );
+}

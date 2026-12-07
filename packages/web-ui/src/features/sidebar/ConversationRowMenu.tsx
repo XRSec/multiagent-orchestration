@@ -1,0 +1,375 @@
+/**
+ * Purpose: Portal-rendered floating action & context menu for SidebarPane ConversationRow (pin, rename, mute, 7-color tags, move project, export, open new tab, archive, delete).
+ * Context: Shared by hover `⋮` MoreVertical button and row `onContextMenu` right-click with viewport clamping and Esc/outside-click dismiss.
+ * Exports/Usage: Export ConversationRowMenu and ConversationRowMenuProps.
+ * Prerequisites: React 19, react-dom, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./conversationRowActions.ts.
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Archive, ArchiveRestore, Bell, BellOff, Check, ChevronRight, Copy,
+  Download, ExternalLink, Folder, FolderInput, Link2, Pencil, Pin, PinOff, Tag, Trash2, X,
+} from 'lucide-react';
+import { showToast } from '../../components/ui/index.ts';
+import type { ConversationRecord } from '../../types/index.ts';
+import {
+  CONVERSATION_LABEL_COLORS,
+  buildConversationDeepLink,
+  copyTextToClipboard,
+  getConversationLabelColor,
+  getConversationMuted,
+  openConversationInNewTab,
+  type ConversationLabelColor,
+} from './conversationRowActions.ts';
+import { normalizeProjectKey } from './sidebarProjectGroups.ts';
+import type { DiscoveredSidebarProject } from './sidebarViewOptions.ts';
+import './conversationRowMenu.css';
+
+export interface MenuPositionTarget {
+  readonly anchorRect: DOMRect | null;
+  readonly pointer: { readonly x: number; readonly y: number } | null;
+}
+
+export interface ConversationRowMenuProps {
+  readonly open: boolean;
+  readonly target: MenuPositionTarget | null;
+  readonly triggerWrapRef?: RefObject<HTMLElement | null>;
+  readonly conversation: ConversationRecord;
+  readonly pinned: boolean;
+  readonly knownProjects: readonly DiscoveredSidebarProject[];
+  readonly onClose: () => void;
+  readonly onTogglePin: () => void;
+  readonly onRename?: () => void;
+  readonly onToggleMuted: () => void;
+  readonly onSetLabelColor: (color: ConversationLabelColor | null) => void;
+  readonly onMoveToProject: (cwd: string) => void;
+  readonly onExport: () => void;
+  readonly onToggleArchive?: () => void;
+  readonly onDelete?: () => void;
+}
+
+function clampMenuCoords(
+  rect: { width: number; height: number },
+  target: MenuPositionTarget | null,
+): { left: number; top: number } {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const pad = 8;
+  let left = target?.pointer ? target.pointer.x : (target?.anchorRect ? target.anchorRect.right - rect.width : pad);
+  let top = target?.pointer ? target.pointer.y : (target?.anchorRect ? target.anchorRect.bottom + 4 : pad);
+  if (!target?.pointer && target?.anchorRect && top + rect.height > vh - pad) {
+    top = target.anchorRect.top - rect.height - 4;
+  }
+  return {
+    left: Math.max(pad, Math.min(left, vw - rect.width - pad)),
+    top: Math.max(pad, Math.min(top, vh - rect.height - pad)),
+  };
+}
+
+function clampSubmenuCoords(tr: DOMRect, sr: DOMRect): { left: number; top: number } {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const left = tr.right + sr.width + 10 <= vw ? tr.right + 4 : Math.max(8, tr.left - sr.width - 4);
+  const top = Math.max(8, Math.min(tr.top - 4, vh - sr.height - 8));
+  return { left, top };
+}
+
+function MenuActionItem(props: {
+  icon: ReactNode;
+  label: string;
+  shortcut?: string;
+  danger?: boolean;
+  checked?: boolean;
+  testId?: string;
+  onClick: () => void;
+}) {
+  const cls = `mbot-conv-menu-portal__item${props.danger ? ' mbot-conv-menu-portal__item--danger' : ''}`;
+  return (
+    <button type="button" role="menuitem" className={cls} data-testid={props.testId} onClick={props.onClick}>
+      {props.icon}
+      <span className="mbot-conv-menu-portal__label">{props.label}</span>
+      {props.checked ? <Check size={13} className="mbot-conv-menu-portal__check" aria-hidden="true" /> : null}
+      {props.shortcut ? <span className="mbot-conv-menu-portal__kbd">{props.shortcut}</span> : null}
+    </button>
+  );
+}
+
+function LabelColorPickerRow({
+  activeColor,
+  onSelectColor,
+}: {
+  activeColor: ConversationLabelColor | null;
+  onSelectColor: (color: ConversationLabelColor | null) => void;
+}) {
+  return (
+    <div className="mbot-conv-menu-tags" role="group" aria-label="对话颜色标签">
+      <div className="mbot-conv-menu-tags__head">
+        <Tag size={12} aria-hidden="true" />
+        <span>标签</span>
+        <span className="mbot-conv-menu-portal__kbd">⌘T</span>
+      </div>
+      <div className="mbot-conv-menu-tags__dots">
+        {CONVERSATION_LABEL_COLORS.map((color) => {
+          const active = activeColor === color.id;
+          return (
+            <button
+              key={color.id} type="button" title={color.label} aria-label={`标签：${color.label}`} aria-pressed={active}
+              data-testid={`conv-menu-tag-${color.id}`}
+              className={`mbot-conv-menu-tags__dot${active ? ' mbot-conv-menu-tags__dot--active' : ''}`}
+              style={{ backgroundColor: color.hex }}
+              onClick={() => onSelectColor(active ? null : color.id)}
+            />
+          );
+        })}
+        <button
+          type="button" className="mbot-conv-menu-tags__clear" title="清除标签" aria-label="清除标签"
+          disabled={!activeColor} data-testid="conv-menu-tag-clear" onClick={() => onSelectColor(null)}
+        >
+          <X size={11} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ProjectSubmenuOption({
+  proj,
+  isCurrent,
+  onSelect,
+}: {
+  proj: DiscoveredSidebarProject;
+  isCurrent: boolean;
+  onSelect: (cwd: string) => void;
+}) {
+  const targetCwd = proj.cwd || '.';
+  return (
+    <button
+      type="button" role="menuitem"
+      className={`mbot-conv-menu-portal__item${isCurrent ? ' mbot-conv-menu-portal__item--active' : ''}`}
+      onClick={() => onSelect(targetCwd)}
+    >
+      <Folder size={13} aria-hidden="true" />
+      <span className="mbot-conv-menu-portal__label">
+        {proj.projectLabel}
+        <span className="mbot-conv-submenu__cwd">{targetCwd}</span>
+      </span>
+      {isCurrent ? <Check size={13} className="mbot-conv-menu-portal__check" aria-hidden="true" /> : null}
+    </button>
+  );
+}
+
+function MoveToProjectSubmenu({
+  triggerEl,
+  currentCwd,
+  knownProjects,
+  onSelectProject,
+}: {
+  triggerEl: HTMLButtonElement | null;
+  currentCwd: string;
+  knownProjects: readonly DiscoveredSidebarProject[];
+  onSelectProject: (cwd: string) => void;
+}) {
+  const [customPath, setCustomPath] = useState('');
+  const [coords, setCoords] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  const subRef = useRef<HTMLDivElement>(null);
+  const currentKey = normalizeProjectKey(currentCwd).projectKey;
+
+  useLayoutEffect(() => {
+    if (!triggerEl || !subRef.current) return;
+    setCoords(clampSubmenuCoords(triggerEl.getBoundingClientRect(), subRef.current.getBoundingClientRect()));
+  }, [triggerEl, knownProjects.length]);
+
+  const applyCustom = (): void => {
+    const clean = customPath.trim();
+    if (clean) onSelectProject(clean);
+  };
+
+  return (
+    <div
+      ref={subRef} className="mbot-conv-submenu" role="menu" aria-label="选择目标项目"
+      style={{ left: `${coords.left}px`, top: `${coords.top}px` }} onMouseDown={(e) => e.stopPropagation()}
+    >
+      {knownProjects.length === 0 ? <p className="mbot-conv-submenu__empty">暂无已知项目目录</p> : null}
+      {knownProjects.map((proj) => (
+        <ProjectSubmenuOption key={proj.projectKey} proj={proj} isCurrent={proj.projectKey === currentKey} onSelect={onSelectProject} />
+      ))}
+      <div className="mbot-conv-submenu__custom">
+        <input
+          type="text" className="mbot-conv-submenu__input" placeholder="输入自定义目录路径…"
+          aria-label="输入自定义目录路径" value={customPath} onChange={(e) => setCustomPath(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyCustom(); } }}
+        />
+        <button type="button" className="mbot-conv-submenu__apply" disabled={!customPath.trim()} onClick={applyCustom}>移动</button>
+      </div>
+    </div>
+  );
+}
+
+function useRowMenuDismiss(
+  open: boolean,
+  menuRef: RefObject<HTMLDivElement | null>,
+  triggerWrapRef: RefObject<HTMLElement | null> | undefined,
+  onClose: () => void,
+): void {
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (ev: MouseEvent): void => {
+      const node = ev.target as Node;
+      if (menuRef.current?.contains(node) || triggerWrapRef?.current?.contains(node)) return;
+      onClose();
+    };
+    const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') onClose(); };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, menuRef, triggerWrapRef, onClose]);
+}
+
+function MenuGroupPrimary({
+  pinned, muted, onClose, onTogglePin, onRename, onToggleMuted,
+}: {
+  pinned: boolean; muted: boolean; onClose: () => void;
+  onTogglePin: () => void; onRename?: () => void; onToggleMuted: () => void;
+}) {
+  return (
+    <>
+      <MenuActionItem
+        icon={pinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
+        label={pinned ? '取消置顶' : '置顶'}
+        onClick={() => { onTogglePin(); onClose(); }}
+      />
+      {onRename ? (
+        <MenuActionItem icon={<Pencil size={13} aria-hidden="true" />} label="重命名" onClick={() => { onRename(); onClose(); }} />
+      ) : null}
+      <MenuActionItem
+        icon={muted ? <Bell size={13} aria-hidden="true" /> : <BellOff size={13} aria-hidden="true" />}
+        label="消息免打扰" checked={muted} testId="conv-menu-mute-btn"
+        onClick={() => { onToggleMuted(); onClose(); }}
+      />
+    </>
+  );
+}
+
+function MenuGroupUtilities({
+  conversation, knownProjects, onClose, onMoveToProject, onExport,
+}: {
+  conversation: ConversationRecord; knownProjects: readonly DiscoveredSidebarProject[];
+  onClose: () => void; onMoveToProject: (cwd: string) => void; onExport: () => void;
+}) {
+  const moveBtnRef = useRef<HTMLButtonElement>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+
+  const handleCopyLink = async (): Promise<void> => {
+    const ok = await copyTextToClipboard(buildConversationDeepLink(conversation.id));
+    showToast(ok ? { kind: 'success', title: '已复制对话链接' } : { kind: 'error', title: '复制链接失败' });
+    onClose();
+  };
+
+  const handleCopyCwd = async (): Promise<void> => {
+    const cwd = conversation.cwd || '.';
+    const ok = await copyTextToClipboard(cwd);
+    showToast(ok ? { kind: 'success', title: '已复制工作目录', detail: cwd } : { kind: 'error', title: '复制工作目录失败' });
+    onClose();
+  };
+
+  return (
+    <>
+      <MenuActionItem icon={<Link2 size={13} aria-hidden="true" />} label="复制对话链接" onClick={() => void handleCopyLink()} />
+      <MenuActionItem icon={<Copy size={13} aria-hidden="true" />} label="复制工作目录" onClick={() => void handleCopyCwd()} />
+      <div className="mbot-conv-menu-subwrap" onMouseEnter={() => setMoveOpen(true)} onMouseLeave={() => setMoveOpen(false)}>
+        <button
+          ref={moveBtnRef} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={moveOpen}
+          className={`mbot-conv-menu-portal__item${moveOpen ? ' mbot-conv-menu-portal__item--active' : ''}`}
+          data-testid="conv-menu-move-btn" onClick={() => setMoveOpen((v) => !v)}
+        >
+          <FolderInput size={13} aria-hidden="true" />
+          <span className="mbot-conv-menu-portal__label">移动到项目</span>
+          <ChevronRight size={13} className="mbot-conv-menu-portal__kbd" aria-hidden="true" />
+        </button>
+        {moveOpen ? (
+          <MoveToProjectSubmenu
+            triggerEl={moveBtnRef.current} currentCwd={conversation.cwd} knownProjects={knownProjects}
+            onSelectProject={(cwd) => { onMoveToProject(cwd); onClose(); }}
+          />
+        ) : null}
+      </div>
+      <MenuActionItem icon={<Download size={13} aria-hidden="true" />} label="导出对话…" onClick={() => { onExport(); onClose(); }} />
+    </>
+  );
+}
+
+function MenuGroupLifecycle({
+  conversationId, archived, onClose, onToggleArchive, onDelete,
+}: {
+  conversationId: string; archived: boolean; onClose: () => void;
+  onToggleArchive?: () => void; onDelete?: () => void;
+}) {
+  return (
+    <>
+      <MenuActionItem
+        icon={<ExternalLink size={13} aria-hidden="true" />} label="在新窗口打开" shortcut="⌘+点击"
+        onClick={() => { openConversationInNewTab(conversationId); onClose(); }}
+      />
+      {onToggleArchive ? (
+        <MenuActionItem
+          icon={archived ? <ArchiveRestore size={13} aria-hidden="true" /> : <Archive size={13} aria-hidden="true" />}
+          label={archived ? '取消归档' : '归档'} shortcut="⌘E"
+          onClick={() => { onToggleArchive(); onClose(); }}
+        />
+      ) : null}
+      {onDelete ? (
+        <MenuActionItem
+          icon={<Trash2 size={13} aria-hidden="true" />} label="删除" shortcut="⇧⌘⌫" danger
+          onClick={() => { onDelete(); onClose(); }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function ConversationRowMenu(props: ConversationRowMenuProps) {
+  const { open, target, conversation, onClose } = props;
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 });
+
+  useRowMenuDismiss(open, menuRef, props.triggerWrapRef, onClose);
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    setCoords(clampMenuCoords({ width: rect.width || 236, height: rect.height || 340 }, target));
+  }, [open, target]);
+
+  if (!open || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div
+      ref={menuRef} className="mbot-conv-menu-portal" role="menu" aria-label="对话操作菜单"
+      data-testid="conv-row-menu" style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
+    >
+      <MenuGroupPrimary
+        pinned={props.pinned} muted={getConversationMuted(conversation)} onClose={onClose}
+        onTogglePin={props.onTogglePin} onRename={props.onRename} onToggleMuted={props.onToggleMuted}
+      />
+      <div className="mbot-conv-menu-portal__divider" role="separator" />
+      <LabelColorPickerRow
+        activeColor={getConversationLabelColor(conversation)}
+        onSelectColor={(color) => { props.onSetLabelColor(color); onClose(); }}
+      />
+      <div className="mbot-conv-menu-portal__divider" role="separator" />
+      <MenuGroupUtilities
+        conversation={conversation} knownProjects={props.knownProjects}
+        onClose={onClose} onMoveToProject={props.onMoveToProject} onExport={props.onExport}
+      />
+      <div className="mbot-conv-menu-portal__divider" role="separator" />
+      <MenuGroupLifecycle
+        conversationId={conversation.id} archived={Boolean(conversation.archivedAt)}
+        onClose={onClose} onToggleArchive={props.onToggleArchive} onDelete={props.onDelete}
+      />
+    </div>,
+    document.body,
+  );
+}

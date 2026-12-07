@@ -1,0 +1,265 @@
+/**
+ * Purpose: General & Runtime Environment tab inside SettingsView (defaultCwd, defaultHarness, dual 4-tier default permissions, sidebarShortcuts, and inline Diagnostics).
+ * Context: Persists workbench preferences via daemonStore.saveSettings and mounts DaemonBrokerDiagnosticsPanel inline.
+ * Exports/Usage: Export GeneralSettingsSection from './GeneralSettingsSection.tsx'.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/index.ts, ../sidebar/DaemonBrokerDiagnosticsPanel.tsx.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { Blocks, Check, Clock, Download, Folder, Terminal, Zap } from 'lucide-react';
+import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import type { HarnessId, PermissionMode, SidebarShortcutsConfig } from '../../types/index.ts';
+import { harvestWorkspaceOptions } from '../home/homeModel.ts';
+import { PERMISSION_MODE_META, PermissionModeOptionList } from '../model-selector/index.ts';
+import { DaemonBrokerDiagnosticsPanel } from '../sidebar/DaemonBrokerDiagnosticsPanel.tsx';
+import { IdleReleaseSettingsCard } from './IdleReleaseSettingsCard.tsx';
+
+function QuickWorkspaceChips({
+  quickPaths,
+  onPick,
+}: {
+  quickPaths: ReadonlyArray<{ cwd: string; basename: string }>;
+  onPick: (cwd: string) => void;
+}) {
+  if (quickPaths.length === 0) return null;
+  return (
+    <div className="mbot-settings-quick-cwds">
+      <span className="mbot-settings-quick-cwds__label">最近仓库：</span>
+      {quickPaths.map((opt) => (
+        <button key={opt.cwd} type="button" className="mbot-settings-cwd-chip" onClick={() => onPick(opt.cwd)}>
+          <span>{opt.basename}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function DefaultWorkspaceCard({
+  defaultCwd,
+  saving,
+  onSaveCwd,
+}: {
+  defaultCwd: string;
+  saving: boolean;
+  onSaveCwd: (nextCwd: string) => void;
+}) {
+  const conversations = useDaemonStore((s) => s.conversations);
+  const importScan = useDaemonStore((s) => s.importScan);
+  const [cwdDraft, setCwdDraft] = useState(defaultCwd);
+  const [justSaved, setJustSaved] = useState(false);
+
+  useEffect(() => { setCwdDraft(defaultCwd); }, [defaultCwd]);
+  const quickPaths = useMemo(
+    () => harvestWorkspaceOptions(conversations, importScan, '').filter((o) => o.cwd !== '.').slice(0, 4),
+    [conversations, importScan],
+  );
+  const commitCwd = (next: string): void => {
+    onSaveCwd(next);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1800);
+  };
+
+  return (
+    <section className="mbot-settings-card" aria-label="默认工作目录配置">
+      <div className="mbot-settings-card__head">
+        <div>
+          <h3 className="mbot-settings-card__title">默认工作目录 (defaultCwd)</h3>
+          <p className="mbot-settings-card__desc">新建私聊或群聊协作时默认挂载的本地仓库路径；留空则自动沿用最近活跃会话目录。</p>
+        </div>
+        {justSaved ? <Badge tone="ok" size="xs"><Check size={11} /><span>已保存</span></Badge> : null}
+      </div>
+      <form className="mbot-settings-cwd-form" onSubmit={(ev) => { ev.preventDefault(); commitCwd(cwdDraft.trim()); }}>
+        <Input size="md" value={cwdDraft} leading={<Folder size={14} style={{ color: 'var(--text-tertiary)' }} />} onChange={(e) => setCwdDraft(e.target.value)} placeholder="例如 ~/workspace/my-repo（留空自动推断）" aria-label="默认工作目录路径" />
+        <Button type="submit" variant="cta" size="md" loading={saving} disabled={cwdDraft.trim() === defaultCwd}>保存目录</Button>
+      </form>
+      <QuickWorkspaceChips quickPaths={quickPaths} onPick={(cwd) => { setCwdDraft(cwd); commitCwd(cwd); }} />
+    </section>
+  );
+}
+
+function DefaultHarnessChoiceCard({
+  defaultHarness,
+  onSelectHarness,
+}: {
+  defaultHarness: HarnessId;
+  onSelectHarness: (h: HarnessId) => void;
+}) {
+  return (
+    <section className="mbot-settings-card" aria-label="默认执行引擎">
+      <div className="mbot-settings-card__head">
+        <div>
+          <h3 className="mbot-settings-card__title">默认执行引擎</h3>
+          <p className="mbot-settings-card__desc">新建会话与创建伙伴时的首选底层代理运行时。</p>
+        </div>
+      </div>
+      <div className="mbot-choice-stack">
+        <button type="button" role="radio" aria-checked={defaultHarness === 'agy'} className={`mbot-choice-card${defaultHarness === 'agy' ? ' mbot-choice-card--active' : ''}`} onClick={() => onSelectHarness('agy')}>
+          <div className="mbot-choice-card__top">
+            <span className="mbot-choice-card__name"><Zap size={14} /><span>Antigravity</span></span>
+            <Badge tone="accent" size="xs">推荐</Badge>
+          </div>
+          <span className="mbot-choice-card__hint">支持多智能体子代理 DAG、原生流式思考轨迹与会话热接力。</span>
+        </button>
+        <button type="button" role="radio" aria-checked={defaultHarness === 'claude-code'} className={`mbot-choice-card${defaultHarness === 'claude-code' ? ' mbot-choice-card--active' : ''}`} onClick={() => onSelectHarness('claude-code')}>
+          <div className="mbot-choice-card__top">
+            <span className="mbot-choice-card__name"><Terminal size={14} /><span>Claude Code</span></span>
+            <Badge tone="outline" size="xs" mono>CLI</Badge>
+          </div>
+          <span className="mbot-choice-card__hint">调用本机 Claude Code CLI 工具链执行仓库级检索与补丁编写。</span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function DefaultPermissionModeCard({
+  title,
+  desc,
+  ariaLabel,
+  value,
+  onSelect,
+}: {
+  title: string;
+  desc: string;
+  ariaLabel: string;
+  value: PermissionMode;
+  onSelect: (mode: PermissionMode) => void;
+}) {
+  return (
+    <section className="mbot-settings-card" aria-label={ariaLabel}>
+      <div className="mbot-settings-card__head">
+        <div>
+          <h3 className="mbot-settings-card__title">{title}</h3>
+          <p className="mbot-settings-card__desc">{desc}</p>
+        </div>
+        <Badge tone={value === 'bypass' ? 'warn' : 'neutral'} size="xs">
+          {PERMISSION_MODE_META[value].short}
+        </Badge>
+      </div>
+      <PermissionModeOptionList value={value} ariaLabel={ariaLabel} onSelectMode={onSelect} />
+    </section>
+  );
+}
+
+function DualDefaultPermissionsGrid(props: {
+  defaultTaskPermissionMode: PermissionMode;
+  defaultPartnerPermissionMode: PermissionMode;
+  onSelectTaskPermission: (m: PermissionMode) => void;
+  onSelectPartnerPermission: (m: PermissionMode) => void;
+}) {
+  return (
+    <div className="mbot-settings-dual-grid">
+      <DefaultPermissionModeCard
+        title="新任务默认权限"
+        desc="在主页发起新会话时默认采用的 4 档工具审批门禁。"
+        ariaLabel="新任务默认权限"
+        value={props.defaultTaskPermissionMode}
+        onSelect={props.onSelectTaskPermission}
+      />
+      <DefaultPermissionModeCard
+        title="新伙伴默认权限"
+        desc="点击「新建伙伴」创建自定义伙伴时自动继承的默认权限档位。"
+        ariaLabel="新伙伴默认权限"
+        value={props.defaultPartnerPermissionMode}
+        onSelect={props.onSelectPartnerPermission}
+      />
+    </div>
+  );
+}
+
+function SidebarShortcutsCard({
+  shortcuts,
+  onToggle,
+}: {
+  shortcuts: SidebarShortcutsConfig;
+  onToggle: (key: keyof SidebarShortcutsConfig, next: boolean) => void;
+}) {
+  const items: ReadonlyArray<{ key: keyof SidebarShortcutsConfig; icon: typeof Blocks; title: string; desc: string }> = [
+    { key: 'partners', icon: Blocks, title: '在主侧栏显示「伙伴管理」', desc: '在左侧导航顶部保留伙伴列表快捷入口，点击直达伙伴视图' },
+    { key: 'importSession', icon: Download, title: '在主侧栏显示「导入会话」', desc: '在左侧导航顶部显示外部会话弹窗入口及未导入数量角标' },
+    { key: 'routines', icon: Clock, title: '在主侧栏显示「定时任务」', desc: '在左侧导航顶部显示周期自动化调度工作台入口' },
+  ];
+
+  return (
+    <section className="mbot-settings-card" aria-label="主侧栏快捷入口显隐">
+      <div className="mbot-settings-card__head">
+        <div>
+          <h3 className="mbot-settings-card__title">主界面侧栏快捷入口</h3>
+          <p className="mbot-settings-card__desc">默认仅保留「新建对话」与「搜索」以保持极简；开启后可将低频入口重新固定回侧栏顶部。</p>
+        </div>
+      </div>
+      <div className="mbot-shortcut-rows">
+        {items.map((item) => {
+          const Icon = item.icon;
+          return (
+            <label key={item.key} className="mbot-shortcut-row">
+              <div className="mbot-shortcut-row__left">
+                <span className="mbot-shortcut-row__icon"><Icon size={15} /></span>
+                <div className="mbot-shortcut-row__text">
+                  <span className="mbot-shortcut-row__title">{item.title}</span>
+                  <span className="mbot-shortcut-row__desc">{item.desc}</span>
+                </div>
+              </div>
+              <Switch
+                checked={shortcuts[item.key]}
+                aria-label={item.title}
+                onCheckedChange={(next) => onToggle(item.key, next)}
+              />
+            </label>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function DiagnosticsSettingsCard() {
+  return (
+    <section className="mbot-settings-card" aria-label="Daemon 与 Broker 运行诊断">
+      <div className="mbot-settings-card__head">
+        <div>
+          <h3 className="mbot-settings-card__title">Daemon &amp; Broker 连接与健康诊断</h3>
+          <p className="mbot-settings-card__desc">实时检视守护进程事件流序号、ACP Session Broker 进程指标，或切换自定义网关地址。</p>
+        </div>
+      </div>
+      <DaemonBrokerDiagnosticsPanel inline formId="mbot-settings-daemon-url-form" />
+    </section>
+  );
+}
+
+export function GeneralSettingsSection() {
+  const settings = useDaemonStore((s) => s.settings);
+  const settingsSaving = useDaemonStore((s) => s.settingsSaving);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const persistPatch = async (patch: Parameters<typeof daemonStore.saveSettings>[0]): Promise<void> => {
+    setSaveError(null);
+    try {
+      await daemonStore.saveSettings(patch);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : '保存设置失败。');
+    }
+  };
+
+  return (
+    <div className="mbot-settings-stack">
+      <header className="mbot-settings-page-head">
+        <h2 className="mbot-settings-page-head__title">通用与运行环境</h2>
+        <p className="mbot-settings-page-head__desc">管理工作台默认目录、底层引擎、工具权限门禁与守护进程连接诊断。</p>
+      </header>
+      {saveError ? <div className="mbot-sidebar-error" role="alert">{saveError}</div> : null}
+
+      <DefaultWorkspaceCard defaultCwd={settings.defaultCwd} saving={settingsSaving} onSaveCwd={(cwd) => void persistPatch({ defaultCwd: cwd })} />
+      <DualDefaultPermissionsGrid
+        defaultTaskPermissionMode={settings.defaultTaskPermissionMode}
+        defaultPartnerPermissionMode={settings.defaultPartnerPermissionMode}
+        onSelectTaskPermission={(defaultTaskPermissionMode) => void persistPatch({ defaultTaskPermissionMode })}
+        onSelectPartnerPermission={(defaultPartnerPermissionMode) => void persistPatch({ defaultPartnerPermissionMode })}
+      />
+      <DefaultHarnessChoiceCard defaultHarness={settings.defaultHarness} onSelectHarness={(defaultHarness) => void persistPatch({ defaultHarness })} />
+      <IdleReleaseSettingsCard idleRelease={settings.idleRelease} disabled={settingsSaving} onUpdate={(idleRelease) => void persistPatch({ idleRelease })} />
+      <SidebarShortcutsCard shortcuts={settings.sidebarShortcuts} onToggle={(key, next) => void persistPatch({ sidebarShortcuts: { [key]: next } })} />
+      <DiagnosticsSettingsCard />
+    </div>
+  );
+}

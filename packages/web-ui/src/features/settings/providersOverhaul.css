@@ -1,0 +1,109 @@
+/* Track T4 Model Providers Cindy-parity overhaul styles: AGY isolation card, inactive rail collapse, and disabled models sinking group. */
+.mbot-agy-unconfigured-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid color-mix(in srgb, var(--status-warn, #d97706) 35%, var(--border-subtle));
+  background: color-mix(in srgb, var(--status-warn, #d97706) 6%, var(--bg-elevated, var(--bg-surface)));
+}
+
+.mbot-agy-unconfigured-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mbot-agy-unconfigured-card__title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
+}
+
+.mbot-agy-unconfigured-card__title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.mbot-agy-isolation-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mbot-agy-isolation-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent-primary);
+}
+
+.mbot-agy-isolation-note code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.mbot-agy-local-reimport {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.mbot-pr-inactive-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.mbot-pr-inactive-toggle,
+.mbot-pd-disabled-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.mbot-pr-inactive-toggle:hover,
+.mbot-pd-disabled-toggle:hover {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.04));
+  color: var(--text-secondary);
+}
+
+.mbot-pr-inactive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mbot-pd-disabled-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}

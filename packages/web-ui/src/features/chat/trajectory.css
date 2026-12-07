@@ -1,0 +1,480 @@
+/**
+ * Purpose: Flagship Markdown typography, dual-theme 32px code blocks, 1px gutter trajectories, and inline permissions.
+ * Context: Split from chat.css to keep every module <= 500 lines while sharing Wave 1 Cindy design tokens.
+ * Exports/Usage: Imported inside MarkdownContent.tsx, ThinkingFold.tsx, InlinePermissionBar.tsx, and TrajectoryTree.tsx.
+ * Prerequisites: src/styles/tokens.css and src/styles/global.css.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Flagship CJK/Latin Markdown Typography, Rounded Tables & Adaptive Code Blocks
+ * --------------------------------------------------------------------------- */
+.mbot-md {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14.5px;
+  line-height: 1.68;
+  letter-spacing: 0.005em;
+  color: var(--text-primary);
+  max-width: 760px;
+}
+
+.mbot-md > :first-child {
+  margin-top: 0;
+}
+
+.mbot-md__p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+
+.mbot-md__h {
+  margin: 8px 0 0;
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.mbot-md__h1 { font-size: 19px; }
+.mbot-md__h2 { font-size: 16.5px; }
+.mbot-md__h3 { font-size: 15px; }
+.mbot-md__h4,
+.mbot-md__h5,
+.mbot-md__h6 { font-size: 14px; }
+
+.mbot-md__list {
+  margin: 0;
+  padding-inline-start: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  line-height: 1.65;
+}
+
+.mbot-md__quote {
+  margin: 2px 0;
+  padding: 4px 0 4px 13px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+
+.mbot-md__hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 6px 0;
+}
+
+.mbot-md__inline-code {
+  padding: 1.5px 5.5px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-chip);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.mbot-md__link {
+  color: var(--focus-ring);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Dual-Theme Adaptive Code Block (32px Crisp Header Bar) */
+.mbot-md__code-wrap {
+  margin: 2px 0;
+  border: 1px solid var(--code-border, var(--border-subtle));
+  border-radius: 8px;
+  background-color: var(--code-bg, var(--bg-elevated));
+  overflow: hidden;
+}
+
+.mbot-md__code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--code-border, var(--border-subtle));
+  background-color: var(--code-header-bg, var(--bg-chip));
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-md__code-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.mbot-md__code-lang {
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-md__code-sep {
+  opacity: 0.6;
+}
+
+.mbot-md__code-lines {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.mbot-md__copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-md__copy-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+.mbot-md__copy-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-md__copy-btn--copied {
+  color: var(--status-ok);
+  background-color: var(--status-ok-soft);
+  border-color: var(--status-ok);
+}
+
+.mbot-md__code-pre {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 440px;
+  overflow: auto;
+  scrollbar-width: thin;
+  direction: ltr;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.56;
+  tab-size: 2;
+}
+
+.mbot-tok-keyword { color: var(--focus-ring); font-weight: var(--weight-medium); }
+.mbot-tok-string { color: var(--status-ok); }
+.mbot-tok-number { color: var(--accent-thinking); }
+.mbot-tok-comment { color: var(--text-tertiary); font-style: italic; }
+.mbot-tok-operator { color: var(--text-secondary); }
+
+/* Rounded Horizontal-Scroll Markdown Tables */
+.mbot-md__table-wrap {
+  margin: 2px 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background-color: var(--bg-elevated);
+}
+
+.mbot-md__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.mbot-md__table th,
+.mbot-md__table td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: start;
+}
+
+.mbot-md__table th {
+  background-color: var(--code-header-bg, var(--bg-chip));
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-md__table tbody tr:hover td {
+  background-color: var(--bg-hover);
+}
+
+.mbot-md__table tr:last-child td {
+  border-bottom: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Antigravity Micro-Trajectory: Frameless Thinking Fold, 1px Gutter & Clusters
+ * --------------------------------------------------------------------------- */
+.mbot-trajectory {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 1px 0 2px;
+}
+
+.mbot-trajectory__meta-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mbot-worked-trigger {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 28px; padding: 3px 8px; margin-left: -8px;
+  border: none; border-radius: 8px; background: transparent;
+  color: var(--text-tertiary); font-size: 12.5px; line-height: 1.35;
+  text-align: start; cursor: pointer; align-self: flex-start;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+.mbot-worked-trigger:hover { background-color: var(--bg-hover); color: var(--text-secondary); }
+.mbot-worked-trigger:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.mbot-worked-trigger[aria-expanded="true"] {
+  align-self: stretch; justify-content: space-between; margin-left: 0;
+  background-color: var(--bg-chip, var(--bg-hover)); color: var(--text-secondary);
+}
+.mbot-worked-body {
+  display: flex; flex-direction: column; gap: 2px; padding-left: 8px; margin-top: 2px;
+}
+
+.mbot-fold-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 7px;
+  margin-left: -7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+.mbot-fold-trigger:hover { background-color: var(--bg-hover); color: var(--text-secondary); }
+.mbot-fold-trigger:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.mbot-fold-trigger--active { color: var(--accent-thinking); font-weight: var(--weight-medium); }
+.mbot-fold-trigger--active:hover { color: var(--accent-thinking); background-color: var(--accent-thinking-soft); }
+.mbot-fold-trigger--failed { color: var(--status-danger); font-weight: var(--weight-medium); }
+.mbot-fold-trigger--failed:hover { color: var(--status-danger); background-color: var(--status-danger-soft); }
+
+.mbot-live-title-shift {
+  display: inline-block;
+  animation: mbot-live-title-shift 220ms var(--motion-ease-out, ease-out);
+}
+@keyframes mbot-live-title-shift {
+  from { opacity: 0.55; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.mbot-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-thinking);
+  flex-shrink: 0;
+  animation: mbot-thinking-pulse 1.4s ease-in-out infinite;
+}
+
+.mbot-gutter-tree {
+  margin: 2px 0 5px 5px;
+  padding-left: 12px;
+  border-left: 1.5px solid var(--border-subtle);
+  max-height: 360px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-gutter-tree:hover {
+  border-left-color: var(--border-strong);
+}
+
+.mbot-thinking-prose {
+  font-size: 12px;
+  line-height: 1.58;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-step-row { display: flex; flex-direction: column; gap: 4px; }
+.mbot-step-row__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mbot-step-row__trigger {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  width: 100%; padding: 2px 6px; margin-left: -6px; border: none; border-radius: 6px;
+  background: transparent; color: inherit; text-align: start; cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+.mbot-step-row__trigger:hover:not(:disabled) { background-color: var(--bg-hover); }
+.mbot-step-row__trigger:disabled { cursor: default; }
+.mbot-step-row__trigger:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.mbot-step-row__details { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; }
+
+.mbot-step-row__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.mbot-step-row__name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.mbot-step-row__label--failed {
+  color: var(--status-danger);
+}
+
+.mbot-step-row__duration {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.mbot-step-row__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mbot-step-args-toggle {
+  border: none;
+  background: transparent;
+  padding: 1px 6px;
+  border-radius: var(--radius-keycap);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mbot-step-args-toggle:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-subagent-prompt {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.mbot-step-json {
+  margin: 0;
+  padding: 6px 9px;
+  max-height: 180px;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: var(--radius-keycap);
+  background-color: var(--code-bg, var(--bg-elevated));
+  border: 1px solid var(--code-border, var(--border-subtle));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.mbot-step-output {
+  max-height: 160px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-handoff-cluster { padding-left: 40px; }
+/* Tightly Attached Inline Permission Bar */
+.mbot-inline-perm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--status-warn);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-inline-perm__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-inline-perm__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-inline-perm__summary {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.mbot-inline-perm__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mbot-inline-perm__err { font-size: 11.5px; color: var(--status-danger); }
+
+.mbot-turn-error {
+  padding: 8px 10px;
+  border-radius: var(--radius-composer);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-pulse-dot,
+  .mbot-live-title-shift { animation: none; }
+}

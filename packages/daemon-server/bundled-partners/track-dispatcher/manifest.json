@@ -1,0 +1,27 @@
+{
+  "id": "track-dispatcher",
+  "name": "调度管家",
+  "description": "自主多 Track 流水线调度官：按依赖顺序自动衔接前置 Track、并行调度 Broker 受管子 Harness、执行零信任 lo-gate 验收并汇报，解放人工盯盘。",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultEffort": "high",
+  "ultracode": false,
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": false,
+  "inheritCustomizations": false,
+  "nativeTools": [
+    "ask_question",
+    "update_steps",
+    "run_command",
+    "manage_task",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
+    "read_file"
+  ],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": []
+}

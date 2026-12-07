@@ -1,0 +1,321 @@
+/**
+ * Purpose: Normalizes inconsistent agy ACP tool frames and backfills out-of-band MCP outputs.
+ * Context: Unifies session/new (call_mcp_tool) and session/load (mcp_<server>_<tool>) formats with allowlist enforcement.
+ * Exports/Usage: Export RawAcpToolFrame, canonicalizeJson, McpToolResultBucket, and AgyToolEventNormalizer.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../contracts.ts.
+ */
+import type { NormalizedToolCall } from '../contracts.ts';
+
+const DEFAULT_MAX_CACHED_CALLS = 2_000;
+const DEFAULT_MAX_BUCKET_ENTRIES = 1_000;
+
+export interface RawAcpToolFrame {
+  toolCallId: string;
+  name?: string;
+  title?: string;
+  kind?: string;
+  status?: string;
+  rawInput?: unknown;
+  input?: unknown;
+  arguments?: unknown;
+  rawOutput?: unknown;
+  content?: unknown;
+  output?: unknown;
+}
+
+export interface UnallowedMcpCallInfo {
+  toolCallId: string;
+  serverName: string;
+  toolName: string;
+}
+
+export interface AgyToolEventNormalizerOptions {
+  allowedServerNames: readonly string[];
+  resultBucket?: McpToolResultBucket;
+  strictAllowlist?: boolean;
+  maxCachedCalls?: number;
+  onUnallowedServer?: (info: UnallowedMcpCallInfo) => void;
+}
+
+interface ParsedToolIdentity {
+  kind: 'mcp' | 'native';
+  canonicalName: string;
+  serverName?: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+}
+
+function createCodedError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => (item === undefined ? null : canonicalizeValue(item)));
+  }
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) sorted[key] = canonicalizeValue(entry);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function canonicalizeJson(value: unknown): string {
+  return value === undefined ? 'null' : JSON.stringify(canonicalizeValue(value));
+}
+
+function buildBucketKey(serverName: string, toolName: string, args: Record<string, unknown>): string {
+  return `${serverName}\0${toolName}\0${canonicalizeJson(args)}`;
+}
+
+export class McpToolResultBucket {
+  private readonly maxEntries: number;
+  private readonly queues = new Map<string, unknown[]>();
+  private totalCount = 0;
+
+  constructor(maxEntries = DEFAULT_MAX_BUCKET_ENTRIES) {
+    this.maxEntries = Math.max(1, maxEntries);
+  }
+
+  get size(): number {
+    return this.totalCount;
+  }
+
+  record(entry: { serverName: string; toolName: string; args: Record<string, unknown>; result: unknown }): void {
+    const key = buildBucketKey(entry.serverName, entry.toolName, entry.args);
+    let queue = this.queues.get(key);
+    if (!queue) {
+      queue = [];
+      this.queues.set(key, queue);
+    }
+    queue.push(entry.result);
+    this.totalCount += 1;
+    while (this.totalCount > this.maxEntries) {
+      const oldestKey = this.queues.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestQueue = this.queues.get(oldestKey);
+      if (!oldestQueue || oldestQueue.length === 0) {
+        this.queues.delete(oldestKey);
+        continue;
+      }
+      oldestQueue.shift();
+      this.totalCount -= 1;
+      if (oldestQueue.length === 0) this.queues.delete(oldestKey);
+    }
+  }
+
+  consume(serverName: string, toolName: string, args: Record<string, unknown>): unknown | undefined {
+    const key = buildBucketKey(serverName, toolName, args);
+    const queue = this.queues.get(key);
+    if (!queue || queue.length === 0) return undefined;
+    const result = queue.shift();
+    this.totalCount -= 1;
+    if (queue.length === 0) this.queues.delete(key);
+    return result;
+  }
+
+  peek(serverName: string, toolName: string, args: Record<string, unknown>): unknown | undefined {
+    const queue = this.queues.get(buildBucketKey(serverName, toolName, args));
+    return queue && queue.length > 0 ? queue[0] : undefined;
+  }
+
+  clear(): void {
+    this.queues.clear();
+    this.totalCount = 0;
+  }
+}
+
+function toRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? { ...(parsed as Record<string, unknown>) }
+        : {};
+    } catch {
+      return { raw: value };
+    }
+  }
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? { ...(value as Record<string, unknown>) }
+    : {};
+}
+
+function stripToolSummary(args: Record<string, unknown>): Record<string, unknown> {
+  if (!('toolSummary' in args)) return args;
+  const copy = { ...args };
+  delete copy.toolSummary;
+  return copy;
+}
+
+function normalizeStatus(rawStatus: string | undefined, fallback: NormalizedToolCall['status']): NormalizedToolCall['status'] {
+  if (!rawStatus) return fallback;
+  const lower = rawStatus.trim().toLowerCase();
+  if (lower === 'pending') return 'pending';
+  if (lower === 'running' || lower === 'in_progress' || lower === 'started') return 'running';
+  if (lower === 'completed' || lower === 'succeeded' || lower === 'done' || lower === 'success') return 'completed';
+  if (lower === 'failed' || lower === 'error' || lower === 'cancelled' || lower === 'canceled') return 'failed';
+  return fallback;
+}
+
+function extractFrameOutput(frame: RawAcpToolFrame): unknown | undefined {
+  if (frame.rawOutput !== undefined) return frame.rawOutput;
+  if (frame.output !== undefined) return frame.output;
+  if (frame.content !== undefined) {
+    return Array.isArray(frame.content) && frame.content.length === 0 ? undefined : frame.content;
+  }
+  return undefined;
+}
+
+function extractFallbackMcpParts(rawName: string): { serverName: string; toolName: string } {
+  if (rawName.startsWith('mcp__')) {
+    const rest = rawName.slice(5);
+    const sepIndex = rest.indexOf('__');
+    if (sepIndex > 0) return { serverName: rest.slice(0, sepIndex), toolName: rest.slice(sepIndex + 2) || 'unknown' };
+  }
+  const afterPrefix = rawName.slice(4);
+  const underscoreIdx = afterPrefix.indexOf('_');
+  return underscoreIdx > 0
+    ? { serverName: afterPrefix.slice(0, underscoreIdx), toolName: afterPrefix.slice(underscoreIdx + 1) || 'unknown' }
+    : { serverName: afterPrefix || 'unknown', toolName: 'unknown' };
+}
+
+export class AgyToolEventNormalizer {
+  private readonly allowedSet: Set<string>;
+  private readonly sortedServers: Array<{ raw: string; prefix: string }>;
+  private readonly resultBucket?: McpToolResultBucket;
+  private readonly strictAllowlist: boolean;
+  private readonly maxCachedCalls: number;
+  private readonly onUnallowedServer?: (info: UnallowedMcpCallInfo) => void;
+  private readonly callCache = new Map<string, NormalizedToolCall>();
+  private readonly unallowedCalls = new Map<string, UnallowedMcpCallInfo>();
+
+  constructor(options: AgyToolEventNormalizerOptions) {
+    this.allowedSet = new Set(options.allowedServerNames);
+    this.sortedServers = [...this.allowedSet]
+      .map((raw) => ({ raw, prefix: `mcp_${raw.replace(/[^a-zA-Z0-9_]/g, '_')}_` }))
+      .sort((a, b) => b.prefix.length - a.prefix.length || b.raw.length - a.raw.length);
+    this.resultBucket = options.resultBucket;
+    this.strictAllowlist = options.strictAllowlist ?? false;
+    this.maxCachedCalls = Math.max(1, options.maxCachedCalls ?? DEFAULT_MAX_CACHED_CALLS);
+    this.onUnallowedServer = options.onUnallowedServer;
+  }
+
+  isAllowedServer(serverName: string): boolean {
+    return this.allowedSet.has(serverName);
+  }
+
+  isCallAllowed(toolCallId: string): boolean {
+    return !this.unallowedCalls.has(toolCallId);
+  }
+
+  getUnallowedCalls(): UnallowedMcpCallInfo[] {
+    return [...this.unallowedCalls.values()];
+  }
+
+  normalize(frame: RawAcpToolFrame): NormalizedToolCall {
+    const existing = this.callCache.get(frame.toolCallId);
+    const rawName = (frame.name ?? frame.title ?? '').trim();
+    const rawInput = frame.rawInput ?? frame.input ?? frame.arguments;
+    const identity = this.resolveIdentity(frame.toolCallId, rawName, rawInput, existing);
+    const status = normalizeStatus(frame.status, existing?.status ?? 'pending');
+    let output = extractFrameOutput(frame) ?? existing?.output;
+
+    if (
+      output === undefined &&
+      (status === 'completed' || status === 'failed') &&
+      identity.kind === 'mcp' &&
+      identity.serverName &&
+      this.resultBucket
+    ) {
+      output = this.resultBucket.consume(identity.serverName, identity.toolName, identity.arguments);
+    }
+
+    const normalized: NormalizedToolCall = {
+      toolCallId: frame.toolCallId,
+      canonicalName: identity.canonicalName,
+      kind: identity.kind,
+      ...(identity.serverName ? { serverName: identity.serverName } : {}),
+      toolName: identity.toolName,
+      arguments: identity.arguments,
+      status,
+      ...(output !== undefined ? { output } : {}),
+    };
+    this.cacheCall(normalized);
+    return normalized;
+  }
+
+  private resolveIdentity(
+    toolCallId: string,
+    rawName: string,
+    rawInput: unknown,
+    existing: NormalizedToolCall | undefined,
+  ): ParsedToolIdentity {
+    if (!rawName || (existing && rawName === 'call_mcp_tool' && rawInput === undefined)) {
+      const parsedArgs = stripToolSummary(toRecord(rawInput));
+      if (!existing) return { kind: 'native', canonicalName: 'unknown', toolName: 'unknown', arguments: parsedArgs };
+      return {
+        kind: existing.kind,
+        canonicalName: existing.canonicalName,
+        serverName: existing.serverName,
+        toolName: existing.toolName,
+        arguments: Object.keys(parsedArgs).length > 0 ? parsedArgs : existing.arguments,
+      };
+    }
+
+    const inputObj = toRecord(rawInput);
+    if (rawName === 'call_mcp_tool') {
+      const serverName = String(inputObj.ServerName ?? inputObj.serverName ?? existing?.serverName ?? 'unknown');
+      const toolName = String(inputObj.ToolName ?? inputObj.toolName ?? existing?.toolName ?? 'unknown');
+      const rawArgs = inputObj.Arguments ?? inputObj.arguments;
+      const args = rawArgs !== undefined ? stripToolSummary(toRecord(rawArgs)) : (existing?.arguments ?? {});
+      this.enforceAllowlist(toolCallId, serverName, toolName);
+      return { kind: 'mcp', canonicalName: `mcp__${serverName}__${toolName}`, serverName, toolName, arguments: args };
+    }
+
+    if (rawName.startsWith('mcp_')) {
+      const matched = this.sortedServers.find((entry) => rawName.startsWith(entry.prefix));
+      const { serverName, toolName } = matched
+        ? { serverName: matched.raw, toolName: rawName.slice(matched.prefix.length) || 'unknown' }
+        : extractFallbackMcpParts(rawName);
+      this.enforceAllowlist(toolCallId, serverName, toolName);
+      const args = rawInput !== undefined ? stripToolSummary(inputObj) : (existing?.arguments ?? {});
+      return { kind: 'mcp', canonicalName: `mcp__${serverName}__${toolName}`, serverName, toolName, arguments: args };
+    }
+
+    const stripped = rawName.startsWith('default_api:')
+      ? rawName.slice('default_api:'.length)
+      : rawName.startsWith('Run ')
+        ? rawName.slice('Run '.length)
+        : rawName;
+    const toolName = stripped.trim() || 'unknown';
+    const args = rawInput !== undefined ? stripToolSummary(inputObj) : (existing?.arguments ?? {});
+    return { kind: 'native', canonicalName: toolName, toolName, arguments: args };
+  }
+
+  private enforceAllowlist(toolCallId: string, serverName: string, toolName: string): void {
+    if (this.isAllowedServer(serverName)) return;
+    const info: UnallowedMcpCallInfo = { toolCallId, serverName, toolName };
+    this.unallowedCalls.set(toolCallId, info);
+    this.onUnallowedServer?.(info);
+    if (this.strictAllowlist) {
+      throw createCodedError('MCP_SERVER_NOT_ALLOWED', `MCP server "${serverName}" is not in partner allowlist`);
+    }
+  }
+
+  private cacheCall(call: NormalizedToolCall): void {
+    this.callCache.delete(call.toolCallId);
+    this.callCache.set(call.toolCallId, call);
+    while (this.callCache.size > this.maxCachedCalls) {
+      const oldestKey = this.callCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.callCache.delete(oldestKey);
+    }
+  }
+}

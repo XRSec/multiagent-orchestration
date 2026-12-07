@@ -1,0 +1,112 @@
+/**
+ * Purpose: Public barrel entrypoint for the Phase 4B Cindy-aligned Sidebar feature module.
+ * Context: Exposes SidebarPane, rail/nav components, DaemonHealthDialog, and pure selectors for Wave 3 integration and testing.
+ * Exports/Usage: Import SidebarPane and sidebar selector utilities from './features/sidebar/index.ts'.
+ * Prerequisites: ./SidebarPane.tsx, ./sidebarSelectors.ts, and ./importSessionModel.ts.
+ */
+export { SidebarPane, type SidebarPaneProps } from './SidebarPane.tsx';
+export { SidebarTopNav, type SidebarTopNavProps } from './SidebarTopNav.tsx';
+export { SidebarInlineSearch, type SidebarInlineSearchProps } from './SidebarInlineSearch.tsx';
+export {
+  SidebarIconButton,
+  type RailDotTone,
+  type SidebarIconButtonProps,
+} from './SidebarIconButton.tsx';
+export { SidebarIconRail, type SidebarIconRailProps } from './SidebarIconRail.tsx';
+export { PartnersRosterSection, type PartnersRosterSectionProps } from './PartnersRosterSection.tsx';
+export { ConversationRow, type ConversationRowProps } from './ConversationRow.tsx';
+export {
+  ConversationDeleteDialog,
+  ConversationEmptyTrashDialog,
+  ConversationRenameDialog,
+  TrashConversationsDrawer,
+} from './ConversationDialogs.tsx';
+export {
+  partitionActiveAndArchivedConversations,
+  partitionConversationsByLifecycle,
+  type ConversationLifecyclePartitions,
+} from './sidebarShortcutsModel.ts';
+export { DaemonHealthDialog, type DaemonHealthDialogProps } from './DaemonHealthDialog.tsx';
+export {
+  DaemonBrokerDiagnosticsPanel,
+  type DaemonBrokerDiagnosticsPanelProps,
+} from './DaemonBrokerDiagnosticsPanel.tsx';
+export {
+  SidebarFooterBar,
+  resolveSidebarSettingsAlert,
+  resolveVisibleSidebarShortcuts,
+  type SidebarFooterBarProps,
+  type SidebarSettingsAlert,
+  type VisibleSidebarShortcutId,
+} from './SidebarFooterBar.tsx';
+export {
+  countUnimportedCandidates,
+  excludeDedicatedPartnerChats,
+  filterConversationsByQuery,
+  filterPartnersByQuery,
+  formatImportMicroBadge,
+  formatSidebarTime,
+  getBoundPartnerConversationIds,
+  getConversationAttention,
+  getConversationPreview,
+  getConversationRunningSummary,
+  getMainActivityTimestamp,
+  getMaxConversationSeq,
+  getPartnerDisplayName,
+  getPartnerInitial,
+  getPartnerRosterStatus,
+  isDedicatedPartnerChat,
+  matchesDedicatedPartner,
+  partitionPinnedConversations,
+  resolvePartnerLaunchHint,
+  sortConversationsByMainActivity,
+  type ConversationAttention,
+  type ConversationPreview,
+  type PartnerLaunchHint,
+  type PartnerRosterStatus,
+} from './sidebarSelectors.ts';
+export {
+  extractProjectBasename,
+  groupConversationsByProject,
+  normalizeProjectKey,
+  type ProjectConversationGroup,
+} from './sidebarProjectGroups.ts';
+export {
+  SIDEBAR_VIEW_OPTIONS_STORAGE_KEY,
+  createDefaultSidebarViewOptions,
+  discoverSidebarProjects,
+  filterSortAndGroupConversations,
+  focusOnlySidebarProject,
+  getSidebarViewOptions,
+  hasActiveSidebarFilters,
+  isBackgroundConversation,
+  normalizeSidebarViewOptions,
+  readStoredSidebarViewOptions,
+  resetSidebarViewOptions,
+  resolveConversationStatusBucket,
+  showAllSidebarProjects,
+  toggleHiddenProjectKey,
+  updateSidebarViewOptions,
+  useSidebarViewOptions,
+  writeStoredSidebarViewOptions,
+  type ConversationStatusBucket,
+  type DiscoveredSidebarProject,
+  type FilterSortGroupInput,
+  type SidebarConversationGroup,
+  type SidebarDisplayOptions,
+  type SidebarFilterStatus,
+  type SidebarGroupBy,
+  type SidebarSortBy,
+  type SidebarTitleDisplay,
+  type SidebarViewOptions,
+  type SidebarViewOptionsPatch,
+} from './sidebarViewOptions.ts';
+export { SidebarViewOptionsMenu, type SidebarViewOptionsMenuProps } from './SidebarViewOptionsMenu.tsx';
+export {
+  extractCwdBasename,
+  filterImportCandidates,
+  formatImportSourceBadge,
+  formatStepCountLabel,
+  type ImportSourceBadgeSpec,
+  type ImportSourceFilter,
+} from './importSessionModel.ts';

@@ -1,0 +1,198 @@
+/**
+ * Purpose: Cindy-style 2-pane Master-Detail Partners Settings View combining PartnerRosterRail, PartnerSettingsPanel, and CreatePartnerDialog.
+ * Context: Mounted inside SettingsView ('partners' tab); preserves dedicatedPartnerId chat launch.
+ * Exports/Usage: Export PartnersView from './PartnersView.tsx' or './index.ts'.
+ * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./PartnerRosterRail.tsx, ./PartnerSettingsPanel.tsx, ./CreatePartnerDialog.tsx.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button } from '../../components/ui/index.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import type {
+  ConversationRecord,
+  CreateConversationInput,
+  PartnerDetailRecord,
+  RegisteredPartnerRecord,
+  RestoreBundledPartnersResult,
+} from '../../types/index.ts';
+import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
+import { isDefaultPartnerId } from './partnerEditorModel.ts';
+import { consumePartnerNavSelection, subscribePartnerNavTarget } from './partnerNavTarget.ts';
+import { reconcileSelectedPartnerId } from './partnerSettingsModel.ts';
+import { filterPartners } from './partnerSoulMarkdown.ts';
+import { PartnerRosterRail } from './PartnerRosterRail.tsx';
+import { PartnerSettingsPanel } from './PartnerSettingsPanel.tsx';
+import { CreatePartnerDialog } from './CreatePartnerDialog.tsx';
+import { RestoreBundledPartnersDialog } from './RestoreBundledPartnersDialog.tsx';
+import './partnerEditor.css';
+import './partners.css';
+
+interface FeedbackBanner {
+  readonly kind: 'ok' | 'danger';
+  readonly message: string;
+}
+
+type DedicatedConversation = ConversationRecord & { dedicatedPartnerId?: string | null };
+type DedicatedCreateInput = CreateConversationInput & { dedicatedPartnerId?: string | null };
+
+function matchesDedicatedPartner(conv: DedicatedConversation, partnerId: string): boolean {
+  const dedicated = conv.dedicatedPartnerId;
+  if (!dedicated) return false;
+  if (dedicated === partnerId) return true;
+  return isDefaultPartnerId(partnerId) && isDefaultPartnerId(dedicated);
+}
+
+function findExistingDedicatedChat(
+  conversations: readonly ConversationRecord[],
+  partnerId: string,
+): ConversationRecord | undefined {
+  return conversations.filter((c) => !c.trashedAt).find((c) => matchesDedicatedPartner(c, partnerId));
+}
+
+export async function openPartnerDedicatedChat(
+  conversations: readonly ConversationRecord[],
+  defaultCwd: string,
+  partner: RegisteredPartnerRecord,
+): Promise<void> {
+  const existing = findExistingDedicatedChat(conversations, partner.partnerId);
+  if (existing) {
+    await daemonStore.selectConversation(existing.id);
+    daemonStore.closeSettings();
+    daemonStore.setActiveNav('chat');
+    return;
+  }
+  const fallbackCwd = defaultCwd.trim() || conversations.find((c) => c.cwd.trim().length > 0)?.cwd || '.';
+  const normalizedId = isDefaultPartnerId(partner.partnerId) ? 'default' : partner.partnerId;
+  const payload: DedicatedCreateInput = {
+    kind: 'group',
+    title: getPartnerDisplayName(partner.partnerId, [partner]),
+    cwd: fallbackCwd,
+    keepAlive: true,
+    dedicatedPartnerId: normalizedId,
+    members: [{ partnerId: normalizedId, harness: partner.defaultHarness, role: 'lead' }],
+  };
+  await daemonStore.createConversation(payload);
+  daemonStore.closeSettings();
+}
+
+export function usePartnerDetailLoader(selectedId: string | null) {
+  const [detail, setDetail] = useState<PartnerDetailRecord | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const loadDetail = useCallback(async (partnerId: string | null): Promise<void> => {
+    if (!partnerId) { setDetail(null); return; }
+    setLoading(true);
+    try {
+      const rec = await daemonStore.fetchPartnerDetail(partnerId);
+      setDetail(rec);
+    } catch {
+      setDetail(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDetail(selectedId);
+  }, [selectedId, loadDetail]);
+
+  return { detail, loading, reloadDetail: () => loadDetail(selectedId) };
+}
+
+function formatRestoredBundledBanner(result: RestoreBundledPartnersResult): FeedbackBanner {
+  if (result.restoredIds.length > 0) {
+    return { kind: 'ok', message: `已恢复内置伙伴：${result.restoredIds.map((id) => `@${id}`).join('、')}。` };
+  }
+  return { kind: 'ok', message: '未有需要恢复的内置伙伴（已存在项已保留）。' };
+}
+
+function usePartnersWorkspaceActions(
+  selectedId: string | null,
+  setSelectedId: (id: string | null) => void,
+  reloadDetail: () => Promise<void>,
+) {
+  const conversations = useDaemonStore((s) => s.conversations);
+  const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
+  const [reloading, setReloading] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+
+  const handleReloadAll = async (): Promise<void> => {
+    setReloading(true);
+    setFeedback(null);
+    try {
+      await daemonStore.reloadPartners();
+      await reloadDetail();
+      setFeedback({ kind: 'ok', message: `伙伴目录已刷新，当前共 ${daemonStore.getState().partners.length} 位伙伴。` });
+    } catch (err) {
+      setFeedback({ kind: 'danger', message: err instanceof Error ? err.message : '热重载伙伴失败。' });
+    } finally {
+      setReloading(false);
+    }
+  };
+
+  const handleOpenChat = async (partner: RegisteredPartnerRecord): Promise<void> => {
+    try { await openPartnerDedicatedChat(conversations, defaultCwd, partner); }
+    catch (err) { setFeedback({ kind: 'danger', message: err instanceof Error ? err.message : '打开专属对话失败。' }); }
+  };
+
+  const handleSaved = async (partnerId: string): Promise<void> => {
+    if (partnerId === selectedId) await reloadDetail();
+    setFeedback({ kind: 'ok', message: `已保存伙伴「${partnerId}」配置。` });
+  };
+
+  const handleDeleted = (partnerId: string): void => {
+    if (selectedId === partnerId) setSelectedId(null);
+    setFeedback({ kind: 'ok', message: `已删除自定义伙伴 @${partnerId}。` });
+  };
+
+  const handleRestoredBundled = async (result: RestoreBundledPartnersResult): Promise<void> => {
+    await reloadDetail();
+    if (!selectedId && result.restoredIds[0]) setSelectedId(result.restoredIds[0]);
+    setFeedback(formatRestoredBundledBanner(result));
+  };
+
+  return { reloading, feedback, setFeedback, handleReloadAll, handleOpenChat, handleSaved, handleDeleted, handleRestoredBundled };
+}
+
+function usePartnersSplitController() {
+  const partners = useDaemonStore((s) => s.partners);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(() => consumePartnerNavSelection());
+  const [createModal, setCreateModal] = useState<{ open: boolean; cloneSource: PartnerDetailRecord | null }>({ open: false, cloneSource: null });
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const filtered = useMemo(() => filterPartners(partners, searchQuery, 'all'), [partners, searchQuery]);
+  const effectiveSelectedId = useMemo(() => reconcileSelectedPartnerId(selectedId, filtered), [filtered, selectedId]);
+  const selectedPartner = useMemo(() => partners.find((p) => p.partnerId === effectiveSelectedId) ?? null, [partners, effectiveSelectedId]);
+  const detailState = usePartnerDetailLoader(effectiveSelectedId);
+  const actions = usePartnersWorkspaceActions(effectiveSelectedId, setSelectedId, detailState.reloadDetail);
+
+  useEffect(() => subscribePartnerNavTarget(() => {
+    const targetId = consumePartnerNavSelection();
+    if (targetId) setSelectedId(targetId);
+  }), []);
+
+  useEffect(() => {
+    if (effectiveSelectedId !== selectedId) setSelectedId(effectiveSelectedId);
+  }, [effectiveSelectedId, selectedId]);
+
+  return { partners, filtered, searchQuery, setSearchQuery, effectiveSelectedId, setSelectedId, selectedPartner, createModal, setCreateModal, restoreOpen, setRestoreOpen, detailState, actions };
+}
+
+export function PartnersView() {
+  const vm = usePartnersSplitController();
+  return (
+    <section className="mbot-partners-cindy" aria-label="Partners Workshop">
+      {vm.actions.feedback ? (
+        <div className={`mbot-partners-banner mbot-partners-banner--${vm.actions.feedback.kind}`} role="status">
+          <span>{vm.actions.feedback.message}</span>
+          <Button variant="ghost" size="xs" onClick={() => vm.actions.setFeedback(null)}>关闭</Button>
+        </div>
+      ) : null}
+      <div className="mbot-partners-split">
+        <PartnerRosterRail partners={vm.filtered} totalCount={vm.partners.length} selectedId={vm.effectiveSelectedId} searchQuery={vm.searchQuery} reloading={vm.actions.reloading} onSearchChange={vm.setSearchQuery} onSelectPartner={vm.setSelectedId} onReload={() => void vm.actions.handleReloadAll()} onRestoreBundled={() => vm.setRestoreOpen(true)} onCreatePartner={() => vm.setCreateModal({ open: true, cloneSource: null })} onOpenDedicatedChat={(p) => void vm.actions.handleOpenChat(p)} />
+        <PartnerSettingsPanel partner={vm.selectedPartner} detail={vm.detailState.detail} loading={vm.detailState.loading} reloading={vm.actions.reloading} onReload={() => void vm.actions.handleReloadAll()} onOpenDedicatedChat={(p) => void vm.actions.handleOpenChat(p)} onClonePartner={(d) => vm.setCreateModal({ open: true, cloneSource: d })} onSaved={vm.actions.handleSaved} onDeleted={vm.actions.handleDeleted} />
+      </div>
+      <CreatePartnerDialog open={vm.createModal.open} cloneSource={vm.createModal.cloneSource} onClose={() => vm.setCreateModal({ open: false, cloneSource: null })} onCreated={(id) => { vm.setSelectedId(id); vm.actions.setFeedback({ kind: 'ok', message: `已创建伙伴 @${id}。` }); }} />
+      <RestoreBundledPartnersDialog open={vm.restoreOpen} onClose={() => vm.setRestoreOpen(false)} onRestored={(res) => void vm.actions.handleRestoredBundled(res)} />
+    </section>
+  );
+}

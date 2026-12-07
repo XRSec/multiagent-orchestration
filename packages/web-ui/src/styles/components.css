@@ -1,0 +1,473 @@
+/**
+ * Purpose: Atomic UI kit component stylesheets (Button, Input, Textarea, Badge, SegmentedControl, Switch).
+ * Context: Enforces single-line anti-wrap rules across pill controls so CJK labels never break across lines.
+ * Exports/Usage: Imported by src/styles/global.css.
+ * Prerequisites: ./tokens.css.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Atomic Button
+ * --------------------------------------------------------------------------- */
+.mbot-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-btn > * {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mbot-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.mbot-btn:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+.mbot-btn--xs {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.mbot-btn--sm {
+  height: 28px;
+  padding: 0 12px;
+}
+
+.mbot-btn--md {
+  height: 32px;
+  padding: 0 16px;
+}
+
+.mbot-btn--lg {
+  height: 36px;
+  padding: 0 20px;
+}
+
+.mbot-btn--icon.mbot-btn--xs {
+  width: 24px;
+  padding: 0;
+}
+
+.mbot-btn--icon.mbot-btn--sm {
+  width: 28px;
+  padding: 0;
+}
+
+.mbot-btn--icon.mbot-btn--md {
+  width: 32px;
+  padding: 0;
+}
+
+.mbot-btn--icon.mbot-btn--lg {
+  width: 36px;
+  padding: 0;
+}
+
+.mbot-btn--primary {
+  background-color: var(--btn-primary-bg);
+  color: var(--text-primary);
+}
+
+.mbot-btn--primary:not(:disabled):hover {
+  background-color: var(--btn-primary-hover);
+}
+
+.mbot-btn--primary:not(:disabled):active {
+  background-color: var(--btn-primary-pressed);
+}
+
+.mbot-btn--secondary {
+  background-color: var(--btn-secondary-bg);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.mbot-btn--secondary:not(:disabled):hover {
+  background-color: var(--btn-secondary-hover);
+}
+
+.mbot-btn--secondary:not(:disabled):active {
+  background-color: var(--btn-secondary-pressed);
+}
+
+.mbot-btn--cta {
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+}
+
+.mbot-btn--cta:not(:disabled):hover {
+  background-color: var(--accent-cta-hover);
+}
+
+.mbot-btn--cta:not(:disabled):active {
+  background-color: var(--accent-cta-pressed);
+}
+
+.mbot-btn--ghost {
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+
+.mbot-btn--ghost:not(:disabled):hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-btn--danger {
+  background-color: var(--status-danger-soft);
+  border-color: transparent;
+  color: var(--status-danger);
+}
+
+.mbot-btn--danger:not(:disabled):hover {
+  border-color: var(--status-danger);
+}
+
+.mbot-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  border: 1.75px solid currentColor;
+  border-right-color: transparent;
+  animation: mbot-spin 0.75s linear infinite;
+}
+
+/* ---------------------------------------------------------------------------
+ * Inputs & Textarea
+ * --------------------------------------------------------------------------- */
+.mbot-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 0 12px;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-out),
+    box-shadow var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-input-wrap--sm {
+  height: 32px;
+  font-size: 13px;
+}
+
+.mbot-input-wrap--md {
+  height: 36px;
+  font-size: 13px;
+}
+
+.mbot-input-wrap--lg {
+  height: 40px;
+  font-size: 14px;
+}
+
+.mbot-input-wrap:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring-soft);
+}
+
+.mbot-input-wrap--error,
+.mbot-textarea--error {
+  border-color: var(--status-danger);
+}
+
+.mbot-input-wrap--disabled {
+  opacity: 0.6;
+}
+
+.mbot-input-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.mbot-input-field::placeholder,
+.mbot-textarea::placeholder {
+  color: var(--text-placeholder);
+}
+
+.mbot-textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 10px 12px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-composer);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-out),
+    box-shadow var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-textarea:focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring-soft);
+}
+
+.mbot-textarea:disabled {
+  opacity: 0.6;
+}
+
+/* ---------------------------------------------------------------------------
+ * Badges & CountBadge
+ * --------------------------------------------------------------------------- */
+.mbot-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.mbot-badge--xs {
+  height: 16px;
+  padding: 0 7px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.mbot-badge--sm {
+  height: 18px;
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.mbot-badge--md {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mbot-badge--mono {
+  font-family: var(--font-mono);
+}
+
+.mbot-badge--neutral {
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+}
+
+.mbot-badge--outline {
+  background-color: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.mbot-badge--accent {
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+}
+
+.mbot-badge--ok {
+  background-color: var(--status-ok-soft);
+  color: var(--status-ok);
+}
+
+.mbot-badge--warn {
+  background-color: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.mbot-badge--danger {
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.mbot-badge--thinking {
+  background-color: var(--accent-thinking-soft);
+  color: var(--accent-thinking);
+}
+
+.mbot-badge--info {
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+}
+
+.mbot-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  font-size: 10px;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+}
+
+.mbot-count-badge--unread {
+  background-color: var(--focus-ring);
+  color: #ffffff;
+}
+
+/* ---------------------------------------------------------------------------
+ * Segmented Control & Switch
+ * --------------------------------------------------------------------------- */
+.mbot-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background-color: var(--segmented-track);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mbot-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+.mbot-segmented--full {
+  display: flex;
+  width: 100%;
+}
+
+.mbot-segmented__item {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-segmented--full .mbot-segmented__item {
+  flex: 1 0 auto;
+}
+
+.mbot-segmented--xs .mbot-segmented__item {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.mbot-segmented--sm .mbot-segmented__item {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.mbot-segmented--md .mbot-segmented__item {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.mbot-segmented__item[aria-selected='true'] {
+  background-color: var(--segmented-selected-bg);
+  border-color: var(--segmented-selected-border);
+  box-shadow: var(--segmented-selected-shadow);
+  color: var(--text-primary);
+}
+
+.mbot-segmented__item:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.mbot-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-full);
+  background-color: var(--switch-track-off);
+  cursor: pointer;
+  transition: background-color var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-switch[aria-checked='true'] {
+  background-color: var(--switch-track-on);
+}
+
+.mbot-switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mbot-switch:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-switch__thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background-color: var(--switch-thumb);
+  transition: transform var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-switch[aria-checked='true'] .mbot-switch__thumb {
+  transform: translateX(16px);
+}

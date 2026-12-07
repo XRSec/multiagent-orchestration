@@ -1,0 +1,149 @@
+/**
+ * Purpose: Scoped stylesheet for always-visible Column 2 Subagent Anchor Cards that open Column 3 cascading panes.
+ * Context: Keeps trajectory.css <= 500 lines while providing distinct active-pane highlighting and nested subagent badges.
+ * Exports/Usage: Imported by SubagentAnchorStrip.tsx.
+ * Prerequisites: src/styles/tokens.css and src/features/chat/trajectory.css.
+ */
+
+.mbot-subagent-anchor-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.mbot-subagent-anchor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background-color: var(--bg-elevated);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-out),
+    background-color var(--motion-fast) var(--motion-ease-out),
+    box-shadow var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-subagent-anchor:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
+}
+
+.mbot-subagent-anchor--selected {
+  border-color: var(--focus-ring);
+  background-color: color-mix(in srgb, var(--focus-ring) 8%, var(--bg-elevated));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--focus-ring) 30%, transparent);
+}
+
+.mbot-subagent-anchor__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 2px;
+}
+
+.mbot-subagent-anchor__btn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mbot-subagent-anchor__btn:disabled {
+  cursor: default;
+}
+
+.mbot-subagent-anchor__btn:focus-visible,
+.mbot-subagent-anchor__peek:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-subagent-anchor__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-subagent-anchor__left,
+.mbot-subagent-anchor__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mbot-subagent-anchor__lead-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.mbot-subagent-anchor__lead-icon--failed {
+  color: var(--status-danger);
+}
+
+.mbot-subagent-anchor__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.mbot-subagent-anchor--selected .mbot-subagent-anchor__cta {
+  color: var(--focus-ring);
+}
+
+.mbot-subagent-anchor__preview {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-subagent-anchor__peek {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-subagent-anchor__peek:hover {
+  background-color: var(--bg-chip, var(--bg-hover));
+  color: var(--text-primary);
+}
+
+.mbot-subagent-anchor__trace {
+  padding: 0 10px 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mbot-subagent-anchor__perms {
+  padding: 0 8px 8px;
+}

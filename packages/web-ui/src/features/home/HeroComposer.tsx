@@ -1,0 +1,214 @@
+/**
+ * Purpose: Cindy elevated HeroComposer card with left Workspace/Permission pills and right-docked UnifiedModelSelector (with partner picker) + Send button.
+ * Context: Primary input surface on NewCollaborationHome; Enter immediately executes createAndSend with model-synced harness and runtime overrides.
+ * Exports/Usage: Export HeroComposer and HeroComposerProps.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../composer/*, ../model-selector/*, ./HeroToolbarPopovers.tsx.
+ */
+import { useMemo, useRef } from 'react';
+import { ChevronDown, FolderOpen, X } from 'lucide-react';
+import { Button } from '../../components/ui/index.ts';
+import { AttachmentStrip, ComposerAddButton, ComposerSendButton, MentionPicker } from '../composer/index.ts';
+import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
+import {
+  PermissionModePopover,
+  useDismissiblePopover,
+} from './HeroToolbarPopovers.tsx';
+import type { useHeroComposerState } from './useHeroComposerState.ts';
+import './home.css';
+
+export interface HeroComposerProps {
+  controller: ReturnType<typeof useHeroComposerState>;
+}
+
+function HeroActivePopoverLayer({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const { selection, activePopover, closePopover } = controller;
+  if (activePopover === 'permission') {
+    return (
+      <PermissionModePopover
+        value={selection.permissionMode}
+        onSelect={(m) => { selection.setPermissionMode(m); closePopover(); }}
+      />
+    );
+  }
+  return null;
+}
+
+function HeroAddActionButton({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const { workspace, activePopover, togglePopover, closePopover } = controller;
+  return (
+    <ComposerAddButton
+      size="md"
+      open={activePopover === 'add'}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) {
+          if (activePopover !== 'add') togglePopover('add');
+        } else if (activePopover === 'add') {
+          closePopover();
+        }
+      }}
+      attachmentCount={controller.imageAttachments.attachments.length}
+      onFileInput={controller.imageAttachments.handleFileInput}
+      onInsertMention={controller.insertMentionTrigger}
+      extraActions={[
+        {
+          id: 'workspace',
+          label: '切换工作目录',
+          subtitle: `当前 · ${workspace.cwdBasename}`,
+          icon: FolderOpen,
+          onSelect: () => togglePopover('workspace'),
+        },
+      ]}
+    />
+  );
+}
+
+function HeroToolbarLeftPills({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const { selection, activePopover, togglePopover } = controller;
+  const PermIcon = PERMISSION_MODE_ICONS[selection.permissionMode];
+  const permMeta = PERMISSION_MODE_META[selection.permissionMode];
+  const permBtnClass = `mbot-hero-pill mbot-hero-pill--perm${activePopover === 'permission' ? ' mbot-hero-pill--open' : ''}${selection.permissionMode === 'bypass' ? ' mbot-hero-pill--bypass' : ''}`;
+
+  return (
+    <div className="mbot-hero-toolbar__left">
+      <HeroAddActionButton controller={controller} />
+      <button
+        type="button"
+        className={permBtnClass}
+        aria-expanded={activePopover === 'permission'}
+        aria-label={`切换工具权限模式：${permMeta.label}`}
+        title={permMeta.label}
+        onClick={() => togglePopover('permission')}
+      >
+        <PermIcon size={13} aria-hidden="true" />
+        <span className="mbot-hero-pill__label">{permMeta.short}</span>
+        <ChevronDown size={11} className="mbot-hero-pill__caret" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function buildHeroPartnerPicker(selection: ReturnType<typeof useHeroComposerState>['selection']) {
+  return {
+    partners: selection.selectablePartners.map((p) => ({
+      id: p.partnerId,
+      name: p.name,
+      isDefault: p.partnerId === 'default' || Boolean(p.useDefaultAgent),
+    })),
+    selectedId: selection.selectedIds[0] ?? 'default',
+    onSelectPartner: selection.selectSolo,
+    mode: selection.mode,
+    selectedIds: selection.selectedIds,
+    onModeChange: selection.setMode,
+    onTogglePartner: selection.toggleGroupMember,
+    replyMode: selection.replyMode,
+    onReplyModeChange: selection.setReplyMode,
+  };
+}
+
+function HeroToolbarRightActions({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const { selection, closePopover } = controller;
+  const partnerPicker = useMemo(() => buildHeroPartnerPicker(selection), [
+    selection.selectablePartners,
+    selection.selectedIds,
+    selection.selectSolo,
+    selection.mode,
+    selection.setMode,
+    selection.toggleGroupMember,
+    selection.replyMode,
+    selection.setReplyMode,
+  ]);
+
+  return (
+    <div className="mbot-hero-toolbar__right">
+      <UnifiedModelSelector
+        compact
+        placement="top"
+        align="right"
+        engine={selection.activeEngine}
+        engineFilter="all"
+        modelId={selection.modelOverride}
+        effortLevel={selection.effortLevel}
+        ultracode={selection.ultracode}
+        partnerPicker={partnerPicker}
+        onChange={(next) => { closePopover(); selection.applyModelPatch(next); }}
+      />
+      <ComposerSendButton
+        canSend={controller.canSend}
+        sending={controller.submitting}
+        sendLabel="立即创建协作并发送"
+        onSend={() => void controller.handleSubmit()}
+      />
+    </div>
+  );
+}
+
+function HeroToolbar({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const toolbarPopover = controller.activePopover === 'permission' || controller.activePopover === 'add'
+    ? controller.activePopover
+    : null;
+  useDismissiblePopover(toolbarPopover, toolbarRef, controller.closePopover);
+
+  return (
+    <div ref={toolbarRef} className="mbot-hero-toolbar">
+      <HeroActivePopoverLayer controller={controller} />
+      <HeroToolbarLeftPills controller={controller} />
+      <HeroToolbarRightActions controller={controller} />
+    </div>
+  );
+}
+
+function resolveHeroPlaceholder(selection: ReturnType<typeof useHeroComposerState>['selection']): string {
+  return selection.mode === 'group' || selection.selectedIds.length >= 2
+    ? '描述多智能体协作目标，输入 @ 点名特定伙伴或 @all 广播 · Enter 立即发车'
+    : '输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同 · Enter 立即发送';
+}
+
+export function HeroComposer({ controller }: HeroComposerProps) {
+  const placeholder = resolveHeroPlaceholder(controller.selection);
+  const syncCursor = (el: HTMLTextAreaElement) => controller.setCursorPos(el.selectionStart ?? controller.draft.length);
+
+  return (
+    <div className="mbot-hero-composer-wrap">
+      {controller.mentionPicker.pickerOpen ? (
+        <MentionPicker
+          candidates={controller.mentionPicker.filteredCandidates}
+          activeIndex={controller.mentionPicker.activeIndex}
+          onSelect={controller.mentionPicker.selectCandidate}
+          onHoverIndex={controller.mentionPicker.setActiveIndex}
+          onDismiss={controller.mentionPicker.dismiss}
+        />
+      ) : null}
+      <div className="mbot-hero-box" data-testid="hero-composer" onDragOver={controller.imageAttachments.handleDragOver} onDrop={controller.imageAttachments.handleDrop}>
+        <AttachmentStrip
+          attachments={controller.imageAttachments.attachments}
+          error={controller.imageAttachments.error}
+          onRemove={controller.imageAttachments.removeAttachment}
+          onDismissError={controller.imageAttachments.clearError}
+        />
+        <textarea
+          ref={controller.textareaRef}
+          className="mbot-hero-textarea"
+          rows={3}
+          value={controller.draft}
+          placeholder={placeholder}
+          aria-label="新建协作消息输入框"
+          onChange={(e) => controller.updateDraft(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+          onClick={(e) => syncCursor(e.currentTarget)}
+          onKeyUp={(e) => syncCursor(e.currentTarget)}
+          onKeyDown={controller.handleKeyDown}
+          onPaste={controller.imageAttachments.handlePaste}
+          onCompositionStart={controller.handleCompositionStart}
+          onCompositionEnd={controller.handleCompositionEnd}
+        />
+        {controller.submitError ? (
+          <div className="mbot-composer-error" role="alert">
+            <span>{controller.submitError}</span>
+            <Button variant="ghost" size="xs" iconOnly aria-label="关闭错误提示" onClick={controller.dismissError}><X size={12} /></Button>
+          </div>
+        ) : null}
+        <HeroToolbar controller={controller} />
+      </div>
+    </div>
+  );
+}

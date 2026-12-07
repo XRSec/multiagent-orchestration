@@ -1,0 +1,281 @@
+/**
+ * Purpose: Header badges, chips, and popover helpers for ConversationHeaderBar.
+ * Context: Keeps ConversationHeaderBar.tsx <= 500 lines and every function <= 50 lines.
+ * Exports/Usage: Export usePopoverDismiss, CwdCopyChip, MemberAvatarChips, BrokerHealthPill, GroupPartnerAddMentionButton, ConversationBlackboardTrigger.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../types/index.ts.
+ */
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { AtSign, Check, Download, FolderOpen, Layers, UserPlus } from 'lucide-react';
+import { Tooltip } from '../../components/ui/index.ts';
+import { copyTextToClipboard } from '../../utils/clipboard.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import {
+  resolveBrokerHealth,
+  toScopeKey,
+  type ChatMessageRecord,
+  type ConnectionStatus,
+  type ConversationRecord,
+  type DaemonHealthSnapshot,
+  type RegisteredPartnerRecord,
+} from '../../types/index.ts';
+import {
+  buildConversationExportFilename,
+  copyMarkdownToClipboard,
+  downloadMarkdownFile,
+  formatConversationMarkdown,
+} from './conversationExport.ts';
+import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
+import { getPartnerAvatarStyle, getPartnerInitials } from './TrajectoryTree.tsx';
+
+const EMPTY_MESSAGES: readonly ChatMessageRecord[] = [];
+
+function compactCwdLabel(cwd: string): string {
+  const cleaned = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!cleaned) return '';
+  const parts = cleaned.split('/').filter(Boolean);
+  return parts.length <= 2 ? cleaned : `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+}
+
+export function usePopoverDismiss(open: boolean, ref: RefObject<HTMLElement | null>, onClose: () => void): void {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    const onPointer = (ev: MouseEvent) => {
+      if (ref.current && !ref.current.contains(ev.target as Node)) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onPointer);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onPointer);
+    };
+  }, [open, ref, onClose]);
+}
+
+export function CwdCopyChip({ cwd }: { cwd: string }) {
+  const [copied, setCopied] = useState(false);
+  const shortCwd = compactCwdLabel(cwd);
+
+  const handleCopy = () => {
+    void copyTextToClipboard(cwd).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
+
+  return (
+    <Tooltip content={copied ? `已复制路径: ${cwd}` : `点击复制工作目录: ${cwd}`} side="bottom">
+      <button
+        type="button"
+        className={`mbot-header-chip mbot-header-chip--cwd ${copied ? 'mbot-header-chip--copied' : ''}`}
+        onClick={handleCopy}
+        aria-label={`复制工作目录 ${cwd}`}
+      >
+        {copied ? <Check size={11} aria-hidden="true" /> : <FolderOpen size={11} aria-hidden="true" />}
+        <span className="mbot-header-chip__cwd-text">{copied ? `✓ ${shortCwd}` : shortCwd}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+export function MemberAvatarChips({
+  conversation,
+  partners,
+}: {
+  conversation: ConversationRecord;
+  partners: readonly RegisteredPartnerRecord[];
+}) {
+  if (conversation.members.length === 0) return null;
+
+  const visible = conversation.members.slice(0, 3);
+  const extraCount = conversation.members.length - visible.length;
+  const fullRoster = conversation.members
+    .map((m) => `${getPartnerDisplayName(m.partnerId, partners)} (${m.harness})`)
+    .join(' · ');
+
+  return (
+    <Tooltip content={fullRoster} side="bottom">
+      <div className="mbot-header-members" aria-label="参与伙伴">
+        {visible.map((m) => {
+          const name = getPartnerDisplayName(m.partnerId, partners);
+          return (
+            <span key={m.partnerId} className="mbot-header-member-chip">
+              <span className="mbot-header-member-avatar" style={getPartnerAvatarStyle(m.partnerId)} aria-hidden="true">
+                {getPartnerInitials(name)}
+              </span>
+              <span className="mbot-header-member-name">{name}</span>
+            </span>
+          );
+        })}
+        {extraCount > 0 ? <span className="mbot-header-member-more">+{extraCount}</span> : null}
+      </div>
+    </Tooltip>
+  );
+}
+
+export function BrokerHealthPill({
+  health,
+  connectionStatus,
+}: {
+  health: DaemonHealthSnapshot | null;
+  connectionStatus: ConnectionStatus;
+}) {
+  const broker = resolveBrokerHealth(health);
+  const isOffline = connectionStatus === 'offline' || (!broker.healthy && broker.status === 'offline');
+  const isDegraded = !isOffline && (broker.status === 'degraded' || connectionStatus === 'reconnecting');
+  if (!isOffline && !isDegraded) return null;
+  const dotClass = isOffline ? 'mbot-broker-dot--offline' : 'mbot-broker-dot--degraded';
+  const shortText = isOffline ? 'Broker · Offline' : 'Broker · Degraded';
+  const tipParts = [broker.label, broker.url, broker.connectedPeers > 0 ? `${broker.connectedPeers} peers` : null].filter(Boolean);
+
+  return (
+    <Tooltip content={tipParts.join(' · ')} side="bottom">
+      <span className="mbot-header-pill mbot-header-pill--broker" role="status">
+        <span className={`mbot-broker-dot ${dotClass}`} aria-hidden="true" />
+        <span>{shortText}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
+function GroupPartnerMentionMenu({
+  conversationId,
+  partners,
+  memberIds,
+  onMention,
+}: {
+  conversationId: string;
+  partners: readonly RegisteredPartnerRecord[];
+  memberIds: ReadonlySet<string>;
+  onMention: (partnerId: string) => void;
+}) {
+  return (
+    <div className="mbot-header-more-menu" role="menu" aria-label="群组伙伴管理" style={{ minWidth: 220 }}>
+      {partners.map((p) => {
+        const joined = memberIds.has(p.partnerId);
+        const displayName = getPartnerDisplayName(p.partnerId, partners);
+        return (
+          <div key={p.partnerId} className="mbot-header-more-menu__item" style={{ justifyContent: 'space-between', cursor: 'default' }}>
+            <span>{displayName}</span>
+            <span style={{ display: 'inline-flex', gap: 4 }}>
+              {!joined ? (
+                <button type="button" className="mbot-header-pill" onClick={() => void daemonStore.addConversationMember(conversationId, p.partnerId)}>
+                  加入
+                </button>
+              ) : null}
+              <button type="button" className="mbot-header-pill" onClick={() => onMention(p.partnerId)} aria-label={`提及 ${displayName}`}>
+                <AtSign size={10} />
+              </button>
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function GroupPartnerAddMentionButton({
+  conversation,
+  partners,
+}: {
+  conversation: ConversationRecord;
+  partners: readonly RegisteredPartnerRecord[];
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  usePopoverDismiss(open, wrapRef, () => setOpen(false));
+  const memberIds = new Set(conversation.members.map((m) => m.partnerId));
+
+  const handleMention = (partnerId: string) => {
+    const scopeKey = toScopeKey(conversation.id, null);
+    const current = daemonStore.getState().draftsByScope[scopeKey] ?? '';
+    const token = `@${partnerId} `;
+    daemonStore.setDraft(conversation.id, null, current.includes(`@${partnerId}`) ? current : `${current}${current && !current.endsWith(' ') ? ' ' : ''}${token}`);
+    setOpen(false);
+  };
+
+  return (
+    <div ref={wrapRef} className="mbot-threads-toggle-wrap">
+      <Tooltip content="添加或 @提及群组伙伴" side="bottom">
+        <button type="button" className="mbot-header-pill" aria-label="添加或提及伙伴" onClick={() => setOpen((v) => !v)}>
+          <UserPlus size={11} aria-hidden="true" />
+          <span>成员</span>
+        </button>
+      </Tooltip>
+      {open ? <GroupPartnerMentionMenu conversationId={conversation.id} partners={partners} memberIds={memberIds} onMention={handleMention} /> : null}
+    </div>
+  );
+}
+
+export function ConversationExportButton({ conversationId }: { conversationId?: string }) {
+  const [exported, setExported] = useState(false);
+  const activeConversationId = useDaemonStore((s) => conversationId ?? s.activeConversationId);
+  const activeThreadId = useDaemonStore((s) => s.activeThreadId);
+  const conversation = useDaemonStore((s) =>
+    activeConversationId ? s.conversations.find((c) => c.id === activeConversationId) : undefined,
+  );
+  const partners = useDaemonStore((s) => s.partners);
+  const messages = useDaemonStore((s) =>
+    activeConversationId ? (s.messagesByScope[toScopeKey(activeConversationId, activeThreadId)] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES,
+  );
+
+  if (!conversation) return null;
+
+  const handleExport = () => {
+    const md = formatConversationMarkdown({ conversation, messages, partners });
+    downloadMarkdownFile(buildConversationExportFilename(conversation.title, conversation.id), md);
+    void copyMarkdownToClipboard(md);
+    setExported(true);
+    window.setTimeout(() => setExported(false), 1500);
+  };
+
+  return (
+    <Tooltip content={exported ? '已导出并复制 Markdown' : '导出当前对话为 Markdown（下载并复制）'} side="bottom">
+      <button
+        type="button"
+        className={`mbot-header-pill${exported ? ' mbot-header-chip--copied' : ''}`}
+        aria-label="导出对话 Markdown"
+        data-testid="conversation-export-button"
+        onClick={handleExport}
+      >
+        {exported ? <Check size={12} aria-hidden="true" /> : <Download size={12} aria-hidden="true" />}
+        <span>{exported ? '已导出' : '导出'}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+export function ConversationBlackboardTrigger({
+  activeSuCount,
+  activeEntries,
+  highWatermark,
+  open,
+  onOpen,
+}: {
+  activeSuCount: number;
+  activeEntries: number;
+  highWatermark: number;
+  open: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <>
+      <Tooltip content={`群组黑板：活跃 S/U 摘要 ${activeSuCount} 条，热事件水位 E ${activeEntries}/${highWatermark}`} side="bottom">
+        <button
+          type="button"
+          className={`mbot-header-pill${open ? ' mbot-header-pill--active' : ''}`}
+          aria-label="打开群组黑板"
+          data-testid="blackboard-trigger"
+          onClick={onOpen}
+        >
+          <Layers size={12} aria-hidden="true" />
+          <span>黑板 · S/U {activeSuCount} · E {activeEntries}/{highWatermark}</span>
+        </button>
+      </Tooltip>
+      <ConversationExportButton />
+    </>
+  );
+}

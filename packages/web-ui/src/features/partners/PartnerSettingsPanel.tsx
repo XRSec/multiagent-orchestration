@@ -1,0 +1,316 @@
+/**
+ * Purpose: Cindy-style Master-Detail Partner Settings right panel with centered home menu card and 9 drill-down sub-pages.
+ * Context: Embedded in PartnersView right pane; loads PartnerDetailRecord on selection and handles inline edits, saves, Escape back, and delete confirmation.
+ * Exports/Usage: Export PartnerSettingsPanel and PartnerSettingsPanelProps from './PartnerSettingsPanel.tsx'.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts, ./partnerSettingsModel.ts, and sub-page modules.
+ */
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  Brain,
+  ChevronRight,
+  Clock3,
+  FolderCog,
+  FolderOpen,
+  History,
+  Info,
+  MessageSquare,
+  Pencil,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  Trash2,
+  UserRound,
+} from 'lucide-react';
+import { Badge, Button, Dialog } from '../../components/ui/index.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import type { PartnerDetailRecord, RegisteredPartnerRecord } from '../../types/index.ts';
+import {
+  detailToPartnerDraft,
+  draftToUpsertPartnerInput,
+  isCustomDeletablePartner,
+  isDefaultPartnerId,
+  validatePartnerDraft,
+  type PartnerEditorDraft,
+} from './partnerEditorModel.ts';
+import {
+  PARTNER_SETTINGS_MENU_ITEMS,
+  conversationInvolvesPartner,
+  filterPartnerRoutines,
+  groupPartnerProjects,
+  resolvePartnerMenuSummaries,
+  type PartnerSettingsPageId,
+  type PartnerSubPageId,
+} from './partnerSettingsModel.ts';
+import { PartnerPersonalitySubpage, PartnerProfileSubpage } from './PartnerProfileSubpages.tsx';
+import {
+  PartnerAutomationsSubpage,
+  PartnerHistorySubpage,
+  PartnerMemorySubpage,
+  PartnerProjectsSubpage,
+} from './PartnerWorkspaceSubpages.tsx';
+import { PartnerModelSubpage } from './PartnerModelSubpage.tsx';
+import { PartnerCapabilitiesSubpage } from './PartnerCapabilitiesSubpage.tsx';
+import { PartnerAdvancedSubpage } from './PartnerAdvancedSubpage.tsx';
+
+export interface PartnerSettingsPanelProps {
+  readonly partner: RegisteredPartnerRecord | null;
+  readonly detail: PartnerDetailRecord | null;
+  readonly loading: boolean;
+  readonly reloading: boolean;
+  readonly onReload: () => void;
+  readonly onOpenDedicatedChat: (partner: RegisteredPartnerRecord) => void;
+  readonly onClonePartner: (detail: PartnerDetailRecord) => void;
+  readonly onSaved: (partnerId: string) => Promise<void>;
+  readonly onDeleted: (partnerId: string) => void;
+}
+
+const MENU_ICONS: Record<PartnerSubPageId, ReactNode> = {
+  profile: <Info size={16} aria-hidden="true" />,
+  personality: <UserRound size={16} aria-hidden="true" />,
+  memory: <Brain size={16} aria-hidden="true" />,
+  projects: <FolderOpen size={16} aria-hidden="true" />,
+  automations: <Clock3 size={16} aria-hidden="true" />,
+  model: <Sparkles size={16} aria-hidden="true" />,
+  capabilities: <Settings2 size={16} aria-hidden="true" />,
+  history: <History size={16} aria-hidden="true" />,
+  advanced: <FolderCog size={16} aria-hidden="true" />,
+};
+
+function PartnerHomeHeader({ partner, detail, reloading, onEditProfile, onOpenChat, onReload, onRequestDelete }: {
+  readonly partner: RegisteredPartnerRecord;
+  readonly detail: PartnerDetailRecord | null;
+  readonly reloading: boolean;
+  readonly onEditProfile: () => void;
+  readonly onOpenChat: () => void;
+  readonly onReload: () => void;
+  readonly onRequestDelete: () => void;
+}) {
+  const initial = (partner.name || partner.partnerId).trim().slice(0, 1).toUpperCase() || '?';
+  const canDelete = isCustomDeletablePartner(detail);
+  const isDefault = isDefaultPartnerId(partner.partnerId);
+
+  return (
+    <div className="mbot-cindy-home__hero">
+      <div className="mbot-cindy-avatar-wrap">
+        <div className="mbot-cindy-avatar" aria-hidden="true">{initial}</div>
+        <button type="button" className="mbot-cindy-avatar-edit" aria-label="编辑伙伴资料" onClick={onEditProfile}><Pencil size={12} aria-hidden="true" /></button>
+      </div>
+      <div className="mbot-cindy-home__title-row">
+        <h2 className="mbot-cindy-home__name">{partner.name}</h2>
+        {isDefault ? <Badge tone="accent" size="xs">默认</Badge> : null}
+        {partner.readOnly ? <Badge tone="outline" size="xs">只读</Badge> : null}
+      </div>
+      <div className="mbot-cindy-home__meta">
+        <span>@{partner.partnerId}</span>
+        {partner.description ? <span>· {partner.description}</span> : null}
+      </div>
+      <div className="mbot-cindy-home__actions">
+        <Button type="button" variant="primary" size="sm" onClick={onOpenChat}><MessageSquare size={13} /><span>进入专属对话</span></Button>
+        <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onReload}><RefreshCw size={13} className={reloading ? 'mbot-spin' : ''} /><span>热重载</span></Button>
+        {canDelete ? <Button type="button" variant="ghost" size="sm" onClick={onRequestDelete} aria-label={`删除伙伴 ${partner.name}`}><Trash2 size={13} /><span>删除</span></Button> : null}
+      </div>
+    </div>
+  );
+}
+
+function PartnerHomeMenuCard({ summaries, onSelectPage }: {
+  readonly summaries: Record<PartnerSubPageId, string>;
+  readonly onSelectPage: (page: PartnerSubPageId) => void;
+}) {
+  return (
+    <div className="mbot-cindy-menu-card" role="list">
+      {PARTNER_SETTINGS_MENU_ITEMS.map((item) => (
+        <button key={item.id} type="button" role="listitem" className="mbot-cindy-menu-row" data-testid={`partner-menu-${item.id}`} onClick={() => onSelectPage(item.id)}>
+          <span className="mbot-cindy-menu-row__icon">{MENU_ICONS[item.id]}</span>
+          <span className="mbot-cindy-menu-row__label">{item.label}</span>
+          <span className="mbot-cindy-menu-row__summary">{summaries[item.id]}</span>
+          <ChevronRight size={15} className="mbot-cindy-menu-row__chev" aria-hidden="true" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PartnerSubPageBar({ pageId, dirty, readOnly, saving, onBack, onSave }: {
+  readonly pageId: PartnerSubPageId;
+  readonly dirty: boolean;
+  readonly readOnly: boolean;
+  readonly saving: boolean;
+  readonly onBack: () => void;
+  readonly onSave: () => void;
+}) {
+  const meta = PARTNER_SETTINGS_MENU_ITEMS.find((m) => m.id === pageId);
+  return (
+    <div className="mbot-cindy-subbar">
+      <div className="mbot-cindy-subbar__left">
+        <Button type="button" variant="ghost" size="sm" onClick={onBack} aria-label="返回伙伴首页"><ArrowLeft size={14} /><span>返回</span></Button>
+        <h3 className="mbot-cindy-subbar__title">{meta?.label ?? pageId}</h3>
+      </div>
+      <div className="mbot-cindy-subbar__right">
+        {dirty && !readOnly ? <Badge tone="warn" size="xs">未保存更改</Badge> : null}
+        {!readOnly ? <Button type="button" variant="primary" size="sm" disabled={saving || !dirty} onClick={onSave}>{saving ? '保存中…' : '保存更改'}</Button> : null}
+      </div>
+    </div>
+  );
+}
+
+function SubPageBody({ page, partnerId, detail, draft, readOnly, onPatch, onClone, onRequestDelete }: {
+  readonly page: PartnerSubPageId;
+  readonly partnerId: string;
+  readonly detail: PartnerDetailRecord | null;
+  readonly draft: PartnerEditorDraft;
+  readonly readOnly: boolean;
+  readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+  readonly onClone: () => void;
+  readonly onRequestDelete: () => void;
+}) {
+  switch (page) {
+    case 'profile': return <PartnerProfileSubpage draft={draft} readOnly={readOnly} onPatch={onPatch} onClone={onClone} />;
+    case 'personality': return <PartnerPersonalitySubpage soulMarkdown={draft.soulMarkdown} readOnly={readOnly} onChange={(soulMarkdown) => onPatch({ soulMarkdown })} />;
+    case 'memory': return <PartnerMemorySubpage partnerId={partnerId} detail={detail} />;
+    case 'projects': return <PartnerProjectsSubpage partnerId={partnerId} />;
+    case 'automations': return <PartnerAutomationsSubpage partnerId={partnerId} />;
+    case 'model': return <PartnerModelSubpage partnerId={partnerId} draft={draft} readOnly={readOnly} onPatch={onPatch} />;
+    case 'capabilities': return <PartnerCapabilitiesSubpage draft={draft} readOnly={readOnly} onPatch={onPatch} />;
+    case 'history': return <PartnerHistorySubpage partnerId={partnerId} />;
+    case 'advanced': return <PartnerAdvancedSubpage detail={detail} draft={draft} readOnly={readOnly} onPatch={onPatch} onClone={onClone} onRequestDelete={onRequestDelete} />;
+  }
+}
+
+function DeletePartnerConfirmDialog({ partner, open, saving, onClose, onConfirm }: {
+  readonly partner: RegisteredPartnerRecord;
+  readonly open: boolean;
+  readonly saving: boolean;
+  readonly onClose: () => void;
+  readonly onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onClose={() => !saving && onClose()}
+      title={`删除伙伴「${partner.name}」`}
+      description="删除后将永久移除该自定义伙伴及其 SOUL.md，不可恢复；历史对话消息不会丢失。"
+      maxWidth="sm"
+      footer={
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onClose}>取消</Button>
+          <Button type="button" variant="danger" size="sm" disabled={saving} onClick={onConfirm}>{saving ? '删除中…' : '确认删除'}</Button>
+        </div>
+      }
+    >
+      <div className="mbot-pedit-hint">目标标识：@{partner.partnerId}</div>
+    </Dialog>
+  );
+}
+
+function usePartnerPanelState(
+  partner: RegisteredPartnerRecord | null,
+  detail: PartnerDetailRecord | null,
+  onSaved: (partnerId: string) => Promise<void>,
+  onDeleted: (partnerId: string) => void,
+) {
+  const [page, setPage] = useState<PartnerSettingsPageId>('home');
+  const [draft, setDraft] = useState<PartnerEditorDraft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  useEffect(() => { setPage('home'); setError(null); setDirty(false); setConfirmDeleteOpen(false); }, [partner?.partnerId]);
+  useEffect(() => { setDraft(detail ? detailToPartnerDraft(detail) : null); setDirty(false); }, [detail]);
+  useEffect(() => {
+    if (page === 'home') return;
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Escape' || ev.isComposing || confirmDeleteOpen) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      setPage('home');
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [page, confirmDeleteOpen]);
+
+  const patchDraft = (patch: Partial<PartnerEditorDraft>): void => { setDraft((p) => (p ? { ...p, ...patch } : p)); setDirty(true); setError(null); };
+  const saveDraft = async (): Promise<void> => {
+    if (!draft || !partner || saving) return;
+    const err = validatePartnerDraft(draft, 'edit');
+    if (err) { setError(err); return; }
+    setSaving(true);
+    setError(null);
+    try { await daemonStore.savePartner('edit', draftToUpsertPartnerInput(draft, 'edit'), partner.partnerId); setDirty(false); await onSaved(partner.partnerId); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setSaving(false); }
+  };
+  const confirmDelete = async (): Promise<void> => {
+    if (!partner) return;
+    setSaving(true);
+    try { await daemonStore.removePartner(partner.partnerId); setConfirmDeleteOpen(false); onDeleted(partner.partnerId); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setSaving(false); }
+  };
+  return { page, setPage, draft, dirty, saving, error, confirmDeleteOpen, setConfirmDeleteOpen, patchDraft, saveDraft, confirmDelete };
+}
+
+function usePartnerMenuSummaries(partner: RegisteredPartnerRecord | null, draft: PartnerEditorDraft | null) {
+  const conversations = useDaemonStore((s) => s.conversations);
+  const routines = useDaemonStore((s) => s.routines);
+  const blackboardByConv = useDaemonStore((s) => s.blackboardByConv);
+
+  return useMemo(() => {
+    if (!partner || !draft) return null;
+    const partnerConvs = conversations.filter((c) => conversationInvolvesPartner(c, partner.partnerId));
+    const projects = groupPartnerProjects(conversations, partner.partnerId);
+    const matchedRoutines = filterPartnerRoutines(routines, partner.partnerId);
+    let digestCount = 0;
+    for (const c of partnerConvs) digestCount += blackboardByConv[c.id]?.digests.filter((d) => d.status === 'active').length ?? 0;
+    return resolvePartnerMenuSummaries({
+      partner,
+      draft,
+      projectGroupsCount: projects.length,
+      conversationCount: partnerConvs.length,
+      routines: matchedRoutines,
+      memoryDigestCount: digestCount,
+    });
+  }, [partner, draft, conversations, routines, blackboardByConv]);
+}
+
+export function PartnerSettingsPanel({
+  partner,
+  detail,
+  loading,
+  reloading,
+  onReload,
+  onOpenDedicatedChat,
+  onClonePartner,
+  onSaved,
+  onDeleted,
+}: PartnerSettingsPanelProps) {
+  const st = usePartnerPanelState(partner, detail, onSaved, onDeleted);
+  const summaries = usePartnerMenuSummaries(partner, st.draft);
+
+  if (!partner) {
+    return <div className="mbot-cindy-empty"><p>从左侧选择一位伙伴，查看或配置其角色性格、模型与能力。</p></div>;
+  }
+
+  return (
+    <div className="mbot-cindy-detail">
+      {st.page === 'home' && summaries ? (
+        <div className="mbot-cindy-home">
+          <PartnerHomeHeader partner={partner} detail={detail} reloading={reloading} onEditProfile={() => st.setPage('profile')} onOpenChat={() => onOpenDedicatedChat(partner)} onReload={onReload} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
+          {st.error ? <div className="mbot-pedit-error" role="alert">{st.error}</div> : null}
+          <PartnerHomeMenuCard summaries={summaries} onSelectPage={st.setPage} />
+        </div>
+      ) : (
+        <div className="mbot-cindy-subshell">
+          <PartnerSubPageBar pageId={st.page === 'home' ? 'profile' : st.page} dirty={st.dirty} readOnly={Boolean(partner.readOnly)} saving={st.saving} onBack={() => st.setPage('home')} onSave={() => void st.saveDraft()} />
+          {st.error ? <div className="mbot-pedit-error" role="alert">{st.error}</div> : null}
+          {loading || !st.draft ? <div className="mbot-pedit-hint">正在加载伙伴详细配置…</div> : (
+            <SubPageBody page={st.page === 'home' ? 'profile' : st.page} partnerId={partner.partnerId} detail={detail} draft={st.draft} readOnly={Boolean(partner.readOnly)} onPatch={st.patchDraft} onClone={() => detail && onClonePartner(detail)} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
+          )}
+        </div>
+      )}
+      <DeletePartnerConfirmDialog partner={partner} open={st.confirmDeleteOpen} saving={st.saving} onClose={() => st.setConfirmDeleteOpen(false)} onConfirm={() => void st.confirmDelete()} />
+    </div>
+  );
+}

@@ -1,0 +1,357 @@
+/**
+ * Purpose: Companion sidebar stylesheet for the 52px SidebarIconRail and DaemonHealthDialog metrics grid.
+ * Context: Split into a dedicated stylesheet so every CSS module stays well under 500 lines.
+ * Exports/Usage: Imported automatically via @import in ./sidebar.css.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-sidebar-rail {
+  width: var(--mbot-sidebar-rail-w, 52px);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 8px;
+  background-color: var(--bg-sidebar);
+}
+
+.mbot-sidebar-rail__top {
+  height: var(--titlebar-h, 46px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mbot-rail-emblem-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mbot-rail-emblem-btn:hover { background-color: var(--sidebar-item-hover); }
+
+.mbot-rail-emblem-btn__mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+  font-size: 12px;
+  font-weight: var(--weight-bold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mbot-rail-emblem-btn__dot {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--bg-sidebar);
+  background-color: currentColor;
+}
+
+.mbot-sidebar-rail__actions,
+.mbot-sidebar-rail__footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mbot-sidebar-rail__divider {
+  width: 24px;
+  height: 1px;
+  margin: 6px 0;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.mbot-sidebar-rail__roster {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.mbot-sidebar-rail__roster::-webkit-scrollbar { display: none; }
+
+.mbot-rail-icon-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--sidebar-nav-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-rail-icon-btn:hover { background-color: var(--sidebar-item-hover); color: var(--text-primary); }
+
+.mbot-rail-icon-btn--active,
+.mbot-rail-icon-btn--active:hover {
+  background-color: var(--sidebar-item-active-bg);
+  color: var(--sidebar-item-active-fg);
+  box-shadow: inset 0 0 0 1px var(--sidebar-item-active-border);
+}
+
+.mbot-rail-icon-btn__badge { position: absolute; top: -2px; right: -3px; }
+
+.mbot-rail-icon-btn__dot,
+.mbot-rail-avatar__dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--bg-sidebar);
+}
+
+.mbot-rail-icon-btn__dot--thinking,
+.mbot-rail-avatar__dot--thinking { background-color: var(--accent-thinking); }
+.mbot-rail-icon-btn__dot--ok,
+.mbot-rail-avatar__dot--ok { background-color: var(--status-ok); }
+.mbot-rail-icon-btn__dot--unread,
+.mbot-rail-avatar__dot--unread { background-color: var(--focus-ring); }
+.mbot-rail-icon-btn__dot--awaiting,
+.mbot-rail-avatar__dot--awaiting { background-color: var(--status-awaiting); }
+
+.mbot-rail-avatar {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mbot-rail-avatar--active { border-color: var(--text-primary); }
+
+.mbot-rail-avatar__circle {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mbot-health-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.mbot-health-section-label {
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  margin: 4px 0 6px;
+}
+
+.mbot-health-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mbot-health-stat {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mbot-health-stat__label { font-size: 11px; color: var(--text-tertiary); }
+
+.mbot-health-stat__value {
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.mbot-health-stat__value--mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.mbot-sidebar-form { display: flex; flex-direction: column; gap: 12px; }
+.mbot-sidebar-field { display: flex; flex-direction: column; gap: 6px; }
+.mbot-sidebar-field__label { font-size: 12px; font-weight: var(--weight-medium); color: var(--text-secondary); }
+
+.mbot-sidebar-error {
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+/* ---------------------------------------------------------------------------
+ * Phase 5 Fixed Sidebar Footer Bar & Inline Diagnostics Controls
+ * --------------------------------------------------------------------------- */
+.mbot-nav-row__kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: var(--radius-keycap);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-nav-row:hover .mbot-nav-row__kbd,
+.mbot-nav-row:focus-visible .mbot-nav-row__kbd {
+  opacity: 0.85;
+}
+
+.mbot-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 44px;
+  padding: 0 10px;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+.mbot-sidebar-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--sidebar-nav-text);
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-sidebar-settings-btn:hover {
+  background-color: var(--sidebar-item-hover);
+  color: var(--text-primary);
+}
+
+.mbot-sidebar-settings-btn--active,
+.mbot-sidebar-settings-btn--active:hover {
+  background-color: var(--sidebar-item-active-bg);
+  color: var(--sidebar-item-active-fg);
+  border-color: var(--sidebar-item-active-border);
+}
+
+.mbot-sidebar-settings-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-sidebar-settings-btn__icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mbot-sidebar-settings-btn__dot {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--bg-sidebar);
+}
+
+.mbot-sidebar-settings-btn__dot--warn {
+  background-color: var(--status-warn);
+}
+
+.mbot-sidebar-settings-btn__dot--danger {
+  background-color: var(--status-danger);
+}
+
+.mbot-sidebar-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mbot-diagnostics-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.mbot-diagnostics-inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mbot-diagnostics-inline-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mbot-diagnostics-saved {
+  font-size: 12px;
+  color: var(--status-ok);
+  font-weight: var(--weight-medium);
+}

@@ -1,0 +1,280 @@
+/**
+ * Purpose: SQLite persistence store for Broker-managed child harness runs (`managed_harness_runs`).
+ * Context: Shares the daemon DatabaseSync connection without mutating core sqlite-store.ts schema.
+ * Exports/Usage: Export ManagedHarnessStore for ManagedHarnessManager and SSE initial snapshots.
+ * Prerequisites: Node >= 22.18.0 built-in node:sqlite (DatabaseSync), ../contracts-managed-harness.ts.
+ */
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type {
+  EffortLevel,
+  HarnessId,
+  NormalizedToolCall,
+  SessionPermissionMode,
+} from '@multiagent/agent-bridge/contracts';
+import type {
+  ManagedHarnessModelSource,
+  ManagedHarnessRunRecord,
+  ManagedHarnessRunStatus,
+} from '../contracts-managed-harness.ts';
+import {
+  ensureLaunchCommandColumn,
+  parseLaunchCommandJson,
+  serializeLaunchCommand,
+} from './launch-command-column.ts';
+
+type SqlRow = Record<string, unknown>;
+
+const MANAGED_HARNESS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS managed_harness_runs (
+  run_id TEXT PRIMARY KEY,
+  parent_conversation_id TEXT NOT NULL,
+  parent_thread_id TEXT,
+  parent_partner_id TEXT NOT NULL,
+  daemon_session_id TEXT NOT NULL,
+  external_session_id TEXT,
+  harness TEXT NOT NULL,
+  role TEXT NOT NULL,
+  title TEXT NOT NULL,
+  cwd TEXT NOT NULL,
+  requested_model TEXT,
+  resolved_model TEXT NOT NULL,
+  model_source TEXT NOT NULL,
+  effort_level TEXT NOT NULL,
+  permission_mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  broker_managed INTEGER NOT NULL DEFAULT 1,
+  prompt TEXT NOT NULL,
+  thinking_buffer TEXT NOT NULL DEFAULT '',
+  text_buffer TEXT NOT NULL DEFAULT '',
+  tool_calls_json TEXT NOT NULL DEFAULT '[]',
+  final_output TEXT,
+  error_message TEXT,
+  context_tokens INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT,
+  duration_ms INTEGER,
+  launch_command_json TEXT,
+  notify_on_complete INTEGER NOT NULL DEFAULT 0,
+  completion_notified_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_managed_harness_runs_conv_started
+  ON managed_harness_runs(parent_conversation_id, started_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_managed_harness_runs_status
+  ON managed_harness_runs(status);
+`;
+
+function asOptString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function parseToolCalls(raw: unknown): NormalizedToolCall[] {
+  if (typeof raw !== 'string' || raw.length === 0) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as NormalizedToolCall[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function mapRunRow(row: SqlRow): ManagedHarnessRunRecord {
+  const durationVal = row.duration_ms;
+  const launchCommand = parseLaunchCommandJson(row.launch_command_json);
+  return {
+    runId: String(row.run_id),
+    parentConversationId: String(row.parent_conversation_id),
+    parentThreadId: asOptString(row.parent_thread_id),
+    parentPartnerId: String(row.parent_partner_id),
+    daemonSessionId: String(row.daemon_session_id),
+    externalSessionId: asOptString(row.external_session_id),
+    harness: String(row.harness) as HarnessId,
+    role: String(row.role),
+    title: String(row.title),
+    cwd: String(row.cwd),
+    requestedModel: asOptString(row.requested_model),
+    resolvedModel: String(row.resolved_model),
+    modelSource: String(row.model_source) as ManagedHarnessModelSource,
+    effortLevel: String(row.effort_level) as EffortLevel,
+    permissionMode: String(row.permission_mode) as SessionPermissionMode,
+    status: String(row.status) as ManagedHarnessRunStatus,
+    brokerManaged: true,
+    prompt: String(row.prompt ?? ''),
+    thinkingBuffer: String(row.thinking_buffer ?? ''),
+    textBuffer: String(row.text_buffer ?? ''),
+    toolCalls: parseToolCalls(row.tool_calls_json),
+    finalOutput: asOptString(row.final_output),
+    errorMessage: asOptString(row.error_message),
+    contextTokens: asNumber(row.context_tokens, 0),
+    startedAt: String(row.started_at),
+    updatedAt: String(row.updated_at),
+    completedAt: asOptString(row.completed_at),
+    durationMs: typeof durationVal === 'number' && Number.isFinite(durationVal) ? durationVal : null,
+    ...(launchCommand ? { launchCommand } : {}),
+    notifyOnComplete: row.notify_on_complete === 1 || row.notify_on_complete === true,
+    completionNotifiedAt: asOptString(row.completion_notified_at),
+  };
+}
+
+function ensureCompletionNotifyColumns(db: DatabaseSync): void {
+  const cols = db.prepare('PRAGMA table_info(managed_harness_runs)').all() as Array<{ name?: string }>;
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('notify_on_complete')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN notify_on_complete INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!names.has('completion_notified_at')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN completion_notified_at TEXT;');
+  }
+}
+
+const UPSERT_RUN_SQL = `
+INSERT INTO managed_harness_runs (
+  run_id, parent_conversation_id, parent_thread_id, parent_partner_id,
+  daemon_session_id, external_session_id, harness, role, title, cwd,
+  requested_model, resolved_model, model_source, effort_level, permission_mode,
+  status, broker_managed, prompt, thinking_buffer, text_buffer, tool_calls_json,
+  final_output, error_message, context_tokens, started_at, updated_at,
+  completed_at, duration_ms, launch_command_json, notify_on_complete, completion_notified_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(run_id) DO UPDATE SET
+  parent_conversation_id = excluded.parent_conversation_id,
+  parent_thread_id = excluded.parent_thread_id,
+  parent_partner_id = excluded.parent_partner_id,
+  daemon_session_id = excluded.daemon_session_id,
+  external_session_id = excluded.external_session_id,
+  harness = excluded.harness,
+  role = excluded.role,
+  title = excluded.title,
+  cwd = excluded.cwd,
+  requested_model = excluded.requested_model,
+  resolved_model = excluded.resolved_model,
+  model_source = excluded.model_source,
+  effort_level = excluded.effort_level,
+  permission_mode = excluded.permission_mode,
+  status = excluded.status,
+  broker_managed = excluded.broker_managed,
+  prompt = excluded.prompt,
+  thinking_buffer = excluded.thinking_buffer,
+  text_buffer = excluded.text_buffer,
+  tool_calls_json = excluded.tool_calls_json,
+  final_output = excluded.final_output,
+  error_message = excluded.error_message,
+  context_tokens = excluded.context_tokens,
+  started_at = excluded.started_at,
+  updated_at = excluded.updated_at,
+  completed_at = excluded.completed_at,
+  duration_ms = excluded.duration_ms,
+  launch_command_json = COALESCE(excluded.launch_command_json, managed_harness_runs.launch_command_json),
+  notify_on_complete = excluded.notify_on_complete,
+  completion_notified_at = COALESCE(excluded.completion_notified_at, managed_harness_runs.completion_notified_at)
+`;
+
+export class ManagedHarnessStore {
+  private readonly db: DatabaseSync;
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    this.db.exec(MANAGED_HARNESS_SCHEMA_SQL);
+    ensureLaunchCommandColumn(this.db, 'managed_harness_runs');
+    ensureCompletionNotifyColumns(this.db);
+  }
+
+  upsertRun(record: ManagedHarnessRunRecord): ManagedHarnessRunRecord {
+    const params: SQLInputValue[] = [
+      record.runId,
+      record.parentConversationId,
+      record.parentThreadId,
+      record.parentPartnerId,
+      record.daemonSessionId,
+      record.externalSessionId,
+      record.harness,
+      record.role,
+      record.title,
+      record.cwd,
+      record.requestedModel ?? null,
+      record.resolvedModel,
+      record.modelSource,
+      record.effortLevel,
+      record.permissionMode,
+      record.status,
+      1,
+      record.prompt,
+      record.thinkingBuffer,
+      record.textBuffer,
+      JSON.stringify(record.toolCalls),
+      record.finalOutput,
+      record.errorMessage,
+      record.contextTokens,
+      record.startedAt,
+      record.updatedAt,
+      record.completedAt,
+      record.durationMs,
+      serializeLaunchCommand(record.launchCommand),
+      record.notifyOnComplete ? 1 : 0,
+      record.completionNotifiedAt ?? null,
+    ];
+    this.db.prepare(UPSERT_RUN_SQL).run(...params);
+    return record;
+  }
+
+  getRun(runId: string): ManagedHarnessRunRecord | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM managed_harness_runs WHERE run_id = ?')
+      .get(runId) as SqlRow | undefined;
+    return row ? mapRunRow(row) : undefined;
+  }
+
+  listRuns(conversationId?: string): ManagedHarnessRunRecord[] {
+    const sql = conversationId
+      ? `SELECT * FROM managed_harness_runs
+         WHERE parent_conversation_id = ?
+         ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, started_at DESC, run_id ASC`
+      : `SELECT * FROM managed_harness_runs
+         ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, started_at DESC, run_id ASC`;
+    const rows = (conversationId
+      ? this.db.prepare(sql).all(conversationId)
+      : this.db.prepare(sql).all()) as SqlRow[];
+    return rows.map(mapRunRow);
+  }
+
+  listRunningRuns(): ManagedHarnessRunRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM managed_harness_runs
+         WHERE status = 'running'
+         ORDER BY started_at ASC, run_id ASC`,
+      )
+      .all() as SqlRow[];
+    return rows.map(mapRunRow);
+  }
+
+  claimCompletionNotification(runId: string, notifiedAt: string = new Date().toISOString()): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE managed_harness_runs
+         SET completion_notified_at = ?
+         WHERE run_id = ? AND notify_on_complete = 1 AND completion_notified_at IS NULL`,
+      )
+      .run(notifiedAt, runId);
+    return Number(res.changes ?? 0) === 1;
+  }
+
+  listPendingCompletionNotifications(): ManagedHarnessRunRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM managed_harness_runs
+         WHERE status IN ('completed', 'failed', 'aborted')
+           AND notify_on_complete = 1
+           AND completion_notified_at IS NULL
+         ORDER BY completed_at ASC, started_at ASC, run_id ASC`,
+      )
+      .all() as SqlRow[];
+    return rows.map(mapRunRow);
+  }
+}

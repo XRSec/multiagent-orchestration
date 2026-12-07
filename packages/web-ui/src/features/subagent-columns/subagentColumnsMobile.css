@@ -1,0 +1,64 @@
+/**
+ * Purpose: Mobile responsive overrides (<= 640px) for SubagentColumnsHost full-width 100vw single-column drawer with 100dvh and safe-area padding.
+ * Context: Imported at top of subagentColumns.css; uses :root specificity and !important on inline pane width so mobile overrides win desktop cascade.
+ * Exports/Usage: Imported automatically via @import './subagentColumnsMobile.css' in ./subagentColumns.css.
+ * Prerequisites: src/styles/tokens.css and ./subagentColumns.css.
+ */
+
+@media (max-width: 640px) {
+  :root .mbot-subagent-columns-host {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    overflow-x: hidden;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-shadow: none;
+  }
+
+  :root .mbot-subagent-pane,
+  :root .mbot-subagent-pane--route {
+    width: 100vw !important;
+    min-width: 0 !important;
+    max-width: 100vw !important;
+    height: 100%;
+    border-left: none;
+  }
+
+  :root .mbot-subagent-pane .mbot-subagent-pane__resizer,
+  :root .mbot-subagent-statusbar .mbot-subagent-statusbar__hint {
+    display: none;
+  }
+
+  :root .mbot-subagent-pane .mbot-subagent-pane__header,
+  :root .mbot-subagent-pane .mbot-subagent-pane__breadcrumbs {
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+
+  :root .mbot-subagent-pane .mbot-subagent-pane__scroll,
+  :root .mbot-subagent-pane--route .mbot-subagent-pane__scroll {
+    padding: 12px max(12px, env(safe-area-inset-right, 0px)) 20px max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-subagent-pane .mbot-subagent-statusbar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-subagent-pane .mbot-managed-pane__controls {
+    padding: 8px 12px;
+  }
+
+  :root .mbot-subagent-pane .mbot-managed-pane__steer-form {
+    flex-wrap: wrap;
+  }
+
+  :root .mbot-subagent-pane .mbot-managed-pane__steer-input {
+    flex: 1 1 100%;
+    height: 36px;
+  }
+}

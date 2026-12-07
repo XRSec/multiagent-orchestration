@@ -1,0 +1,469 @@
+/**
+ * Purpose: Feature-scoped stylesheet for 760px chat stream column, unread divider, frameless partner rows, and user bubbles.
+ * Context: Consumes Wave 1 Cindy design tokens; paired with conversationHeader.css and trajectory.css.
+ * Exports/Usage: Imported inside ChatTimelinePane.tsx, ScopeMessageStream.tsx, and MessageBubble.tsx.
+ * Prerequisites: src/styles/tokens.css and src/styles/global.css.
+ */
+@import './chatMobile.css';
+
+.mbot-chat-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--bg-surface);
+}
+
+.mbot-chat-pane__extra {
+  padding: 10px 20px 0;
+  flex-shrink: 0;
+}
+
+.mbot-chat-pane__empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 24px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.mbot-chat-pane__empty-title {
+  font-size: 15px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-chat-pane__empty-desc {
+  max-width: 420px;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+/* ---------------------------------------------------------------------------
+ * Scope Message Stream & Unread NEW Divider (760px Desktop Reading Column)
+ * --------------------------------------------------------------------------- */
+.mbot-chat-stream {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px clamp(20px, 4vw, 48px) 44px;
+}
+
+.mbot-chat-stream--compact {
+  padding: 12px 14px 20px;
+}
+
+.mbot-chat-stream__col {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.mbot-chat-stream--compact .mbot-chat-stream__col {
+  gap: 12px;
+}
+
+.mbot-chat-stream__empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.mbot-chat-stream__history-banner {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 4px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-chat-stream__history-btn {
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.mbot-chat-stream__history-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-unread-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+}
+
+.mbot-unread-divider__line {
+  flex: 1 1 auto;
+  height: 1px;
+  background-color: var(--focus-ring);
+  opacity: 0.65;
+}
+
+.mbot-unread-divider__pill {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--focus-ring);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------
+ * Message Rows, Avatars, Frameless Partner Column & User Bubbles
+ * --------------------------------------------------------------------------- */
+.mbot-msg-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.mbot-msg-row--user {
+  justify-content: flex-end;
+}
+
+.mbot-msg-row--system {
+  justify-content: center;
+}
+
+.mbot-msg-system-pill {
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.mbot-msg-row--system-error {
+  justify-content: stretch;
+}
+
+.mbot-msg-error-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--status-danger) 35%, transparent);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.mbot-msg-error-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mbot-msg-error-card__icon {
+  flex-shrink: 0;
+}
+
+.mbot-msg-error-card__body {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+  user-select: none;
+  margin-top: 1px;
+}
+
+.mbot-avatar--compact {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+
+.mbot-avatar--user {
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+}
+
+.mbot-avatar--inline {
+  display: none;
+}
+
+.mbot-msg-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-msg-row--user .mbot-msg-body {
+  align-items: flex-end;
+  max-width: min(580px, 88%);
+}
+
+.mbot-msg-row--partner .mbot-msg-body {
+  flex: 1 1 auto;
+  max-width: 100%;
+}
+
+.mbot-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 18px;
+}
+
+.mbot-msg-sender {
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-msg-time {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.mbot-msg-bubble {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.mbot-msg-bubble--user {
+  padding: 10px 16px;
+  border-radius: 16px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.58;
+}
+
+.mbot-msg-user-body--clamped {
+  position: relative;
+  max-height: 148px;
+  overflow: hidden;
+}
+
+.mbot-msg-user-body--clamped::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  background: linear-gradient(to bottom, transparent, var(--bg-elevated));
+  pointer-events: none;
+}
+
+.mbot-msg-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), color var(--motion-fast);
+}
+
+.mbot-msg-expand-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-msg-bubble--partner {
+  padding: 2px 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.65;
+  letter-spacing: 0.004em;
+}
+
+.mbot-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-msg-row:hover .mbot-msg-actions,
+.mbot-msg-row:focus-within .mbot-msg-actions {
+  opacity: 1;
+}
+
+.mbot-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mbot-msg-action-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-msg-action-btn:focus-visible,
+.mbot-thread-entry:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-thread-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.mbot-thread-entry:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.mbot-msg-attachments:last-child {
+  margin-bottom: 0;
+}
+
+.mbot-msg-attachment-btn {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background-color: var(--bg-chip);
+  overflow: hidden;
+  cursor: zoom-in;
+  display: inline-flex;
+  transition: border-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-msg-attachment-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.mbot-msg-attachment-img {
+  display: block;
+  max-width: 180px;
+  max-height: 140px;
+  object-fit: cover;
+}
+
+.mbot-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 1000);
+  background-color: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.mbot-lightbox-content {
+  position: relative;
+  max-width: 90vw;
+  max-height: 90vh;
+}
+
+.mbot-lightbox-img {
+  display: block;
+  max-width: 90vw;
+  max-height: 85vh;
+  border-radius: 10px;
+  box-shadow: var(--shadow-menu);
+}
+
+.mbot-lightbox-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .mbot-chat-stream { padding: 14px 12px 28px; }
+  .mbot-chat-stream__col { gap: 15px; }
+  .mbot-msg-row--user .mbot-msg-body { max-width: 100%; }
+  .mbot-msg-bubble--user { max-width: 94%; }
+}
+
+@media (max-width: 640px) {
+  .mbot-chat-stream { padding: 12px 10px 26px; }
+  .mbot-msg-row { gap: 0; }
+  .mbot-msg-row > .mbot-avatar { display: none; }
+  .mbot-avatar--inline { display: inline-flex; width: 20px; height: 20px; font-size: 9.5px; margin-top: 0; }
+  .mbot-msg-body { width: 100%; }
+  .mbot-msg-bubble--user { max-width: 96%; padding: 9px 13px; }
+}

@@ -1,0 +1,424 @@
+/**
+ * Purpose: Unit and integration tests for Folder-per-Partner compilers, agents.json mounting, and drift detection.
+ * Context: Verifies AGY and Claude Code compilation using the real partners/research-auditor fixture.
+ * Exports/Usage: Executed via `node --test tests/*.test.ts` (`npm --prefix packages/agent-bridge run verify`).
+ * Prerequisites: Node >= 22.18.0 and ../src/index.ts.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  AgyPartnerCompiler,
+  ClaudeCodePartnerCompiler,
+  GROUP_BLACKBOARD_CONTRACT,
+  createPartnerCompiler,
+  extractCleanSoulBody,
+  hasRuntimeEpochDrifted,
+  loadPartnerSourceBundle,
+  mapNativeToolName,
+  mapNativeToolsForHarness,
+  resolvePartnerRuntimeSnapshot,
+} from '../src/index.ts';
+
+const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(TESTS_DIR, '..', '..', '..');
+const REAL_PARTNER_DIR = path.join(REPO_ROOT, 'partners', 'research-auditor');
+
+const tempDirs: string[] = [];
+
+function createTempSandbox(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bridge-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function splitFrontmatterAndBody(markdown: string): { frontmatter: string; body: string } {
+  const match = markdown.match(/^---\n([\s\S]*?)\n---\n\n([\s\S]*)$/);
+  assert.ok(match, 'Compiled markdown must begin with YAML frontmatter followed by blank line and SOUL body');
+  return { frontmatter: match[1], body: match[2] };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('Folder-per-Partner compilers', () => {
+  it('compiles partners/research-auditor for AGY with strict isolation and verbatim SOUL.md', async () => {
+    const workspaceRoot = createTempSandbox();
+    const compiler = new AgyPartnerCompiler();
+    const artifact = await compiler.compile({
+      partnerDir: REAL_PARTNER_DIR,
+      workspaceRoot,
+    });
+
+    assert.equal(artifact.partnerId, 'research-auditor');
+    assert.equal(artifact.harness, 'agy');
+    assert.equal(
+      artifact.compiledFilePath,
+      path.join(workspaceRoot, '.bridge', 'compiled-partners', 'research-auditor.md'),
+    );
+
+    const compiledMd = fs.readFileSync(artifact.compiledFilePath, 'utf8');
+    const { frontmatter, body } = splitFrontmatterAndBody(compiledMd);
+    assert.match(frontmatter, /^inheritCustomizations:\s*false$/m);
+    assert.doesNotMatch(frontmatter, /inheritScopes/);
+    assert.match(frontmatter, /^skills:\s*\[\]$/m);
+    assert.match(frontmatter, /^mcpServers:\n\s+- name:\s*"?mbot-runtime"?$/m);
+    assert.doesNotMatch(compiledMd, /unused_internal_admin/);
+
+    const rawSoul = fs.readFileSync(path.join(REAL_PARTNER_DIR, 'SOUL.md'), 'utf8');
+    assert.ok(body.startsWith(extractCleanSoulBody(rawSoul).trimEnd()));
+    assert.ok(body.includes(GROUP_BLACKBOARD_CONTRACT));
+    assert.match(body, /^evidence-verification: .+ \[sha256:[a-f0-9]{64}\]$/m);
+
+    const mountedSkill = path.join(
+      artifact.compiledSkillsDir,
+      'evidence-verification',
+      'SKILL.md',
+    );
+    assert.equal(fs.existsSync(mountedSkill), true);
+    assert.equal(artifact.subagentSpec.enableMcpTools, true);
+    assert.equal(artifact.subagentSpec.enableWriteTools, false);
+    assert.equal(artifact.snapshot.resolvedMcpServers.length, 1);
+    assert.equal(artifact.snapshot.resolvedMcpServers[0]?.name, 'citation_index');
+  });
+
+  it('preserves pre-existing .agents/agents.json entries when registering compiled partners', async () => {
+    const workspaceRoot = createTempSandbox();
+    const agentsJsonPath = path.join(workspaceRoot, '.agents', 'agents.json');
+    fs.mkdirSync(path.dirname(agentsJsonPath), { recursive: true });
+    fs.writeFileSync(
+      agentsJsonPath,
+      JSON.stringify(
+        {
+          entries: [{ path: './legacy-partners', exclude: ['deprecated-bot'] }],
+          inherits: ['~/.agents/agents.json'],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    const compiler = createPartnerCompiler('agy');
+    await compiler.compile({ partnerDir: REAL_PARTNER_DIR, workspaceRoot });
+    await compiler.compile({ partnerDir: REAL_PARTNER_DIR, workspaceRoot });
+
+    const registry = JSON.parse(fs.readFileSync(agentsJsonPath, 'utf8')) as {
+      entries: Array<{ path: string; exclude?: string[] }>;
+      inherits?: string[];
+    };
+    assert.deepEqual(registry.inherits, ['~/.agents/agents.json']);
+    assert.equal(registry.entries.length, 2);
+    assert.deepEqual(registry.entries[0], { path: './legacy-partners', exclude: ['deprecated-bot'] });
+    assert.deepEqual(registry.entries[1], { path: '.bridge/compiled-partners' });
+  });
+
+  it('produces deterministic SHA-256 snapshots and detects SKILL.md or SOUL.md drift', async () => {
+    const sandbox = createTempSandbox();
+    const partnerCopy = path.join(sandbox, 'research-auditor');
+    const workspaceRoot = path.join(sandbox, 'workspace');
+    fs.cpSync(REAL_PARTNER_DIR, partnerCopy, { recursive: true });
+
+    const compiler = new AgyPartnerCompiler();
+    const first = await compiler.compile({ partnerDir: partnerCopy, workspaceRoot });
+    const second = await compiler.compile({ partnerDir: partnerCopy, workspaceRoot });
+
+    assert.equal(first.snapshot.runtimeEpochSha256, second.snapshot.runtimeEpochSha256);
+    assert.equal(hasRuntimeEpochDrifted(first.snapshot, second.snapshot), false);
+
+    const skillPath = path.join(partnerCopy, 'skills', 'evidence-verification', 'SKILL.md');
+    fs.appendFileSync(skillPath, '\n- Drift probe amendment.\n', 'utf8');
+    const afterSkillEdit = await resolvePartnerRuntimeSnapshot({
+      bundle: await loadPartnerSourceBundle(partnerCopy),
+      harness: 'agy',
+    });
+    assert.equal(hasRuntimeEpochDrifted(first.snapshot, afterSkillEdit), true);
+
+    const soulPath = path.join(partnerCopy, 'SOUL.md');
+    fs.appendFileSync(soulPath, '\n- Additional epistemic rule.\n', 'utf8');
+    const afterSoulEdit = await resolvePartnerRuntimeSnapshot({
+      bundle: await loadPartnerSourceBundle(partnerCopy),
+      harness: 'agy',
+    });
+    assert.equal(hasRuntimeEpochDrifted(afterSkillEdit, afterSoulEdit), true);
+  });
+
+  it('compiles the exact same source bundle via ClaudeCodePartnerCompiler without source edits', async () => {
+    const workspaceRoot = createTempSandbox();
+    const claudeCompiler = new ClaudeCodePartnerCompiler();
+    const artifact = await claudeCompiler.compile({
+      partnerDir: REAL_PARTNER_DIR,
+      workspaceRoot,
+    });
+
+    assert.equal(artifact.harness, 'claude-code');
+    assert.equal(
+      artifact.compiledFilePath,
+      path.join(workspaceRoot, '.bridge', 'compiled-partners', 'claude-agents', 'research-auditor.md'),
+    );
+
+    const compiledMd = fs.readFileSync(artifact.compiledFilePath, 'utf8');
+    const { frontmatter, body } = splitFrontmatterAndBody(compiledMd);
+    assert.match(frontmatter, /^model:\s*"sonnet"$/m);
+    assert.match(frontmatter, /^mcpServers:\n\s+- "mbot-runtime"$/m);
+    assert.match(frontmatter, /"Read"/);
+    assert.match(frontmatter, /"Grep"/);
+    assert.match(frontmatter, /"Glob"/);
+    assert.match(frontmatter, /"Skill"/);
+    assert.doesNotMatch(frontmatter, /"read_file"|"grep_search"|"find_by_name"/);
+
+    const rawSoul = fs.readFileSync(path.join(REAL_PARTNER_DIR, 'SOUL.md'), 'utf8');
+    assert.ok(body.startsWith(extractCleanSoulBody(rawSoul).trimEnd()));
+    assert.ok(body.includes(GROUP_BLACKBOARD_CONTRACT));
+    assert.match(body, /^evidence-verification: .+ \[sha256:[a-f0-9]{64}\]$/m);
+    assert.equal(artifact.compiledPluginDir, undefined, 'Compute-Lease must not emit compiledPluginDir');
+    assert.equal(
+      artifact.compiledSkillsDir,
+      path.join(workspaceRoot, '.bridge', 'compiled-partners', 'skills', 'research-auditor'),
+    );
+    assert.equal(
+      fs.existsSync(path.join(artifact.compiledSkillsDir, 'evidence-verification', 'SKILL.md')),
+      true,
+    );
+  });
+
+  it('maps native tools bidirectionally between agy and claude-code and grants Skill only on claude-code with skills', () => {
+    assert.equal(mapNativeToolName('read_file', 'claude-code'), 'Read');
+    assert.equal(mapNativeToolName('Read', 'agy'), 'read_file');
+    assert.equal(mapNativeToolName('grep_search', 'claude-code'), 'Grep');
+    assert.equal(mapNativeToolName('Grep', 'agy'), 'grep_search');
+    assert.equal(mapNativeToolName('find_by_name', 'claude-code'), 'Glob');
+    assert.equal(mapNativeToolName('Glob', 'agy'), 'find_by_name');
+    assert.equal(mapNativeToolName('replace_file_content', 'claude-code'), 'Edit');
+    assert.equal(mapNativeToolName('multi_replace_file_content', 'claude-code'), 'Edit');
+    assert.equal(mapNativeToolName('Edit', 'agy'), 'edit_file');
+    assert.equal(mapNativeToolName('write_to_file', 'claude-code'), 'Write');
+    assert.equal(mapNativeToolName('Write', 'agy'), 'write_file');
+    assert.equal(mapNativeToolName('run_command', 'claude-code'), 'Bash');
+    assert.equal(mapNativeToolName('Bash', 'agy'), 'run_command');
+    assert.equal(mapNativeToolName('search_web', 'claude-code'), 'WebSearch');
+    assert.equal(mapNativeToolName('WebSearch', 'agy'), 'search_web');
+    assert.equal(mapNativeToolName('fetch_url', 'claude-code'), 'WebFetch');
+    assert.equal(mapNativeToolName('WebFetch', 'agy'), 'read_url_content');
+
+    assert.deepEqual(
+      mapNativeToolsForHarness(
+        ['read_file', 'edit_file', 'replace_file_content', 'write_file', 'run_command', 'search_web'],
+        'claude-code',
+        { hasGrantedSkills: true },
+      ),
+      ['Read', 'Edit', 'Write', 'Bash', 'WebSearch', 'Skill'],
+    );
+    assert.deepEqual(
+      mapNativeToolsForHarness(['Read', 'Edit', 'Write', 'Bash', 'WebSearch'], 'agy', { hasGrantedSkills: true }),
+      ['read_file', 'edit_file', 'write_file', 'run_command', 'search_web'],
+    );
+    assert.deepEqual(
+      mapNativeToolsForHarness(['read_file', 'Skill'], 'claude-code', { hasGrantedSkills: true }),
+      ['Read', 'Skill'],
+    );
+  });
+
+  it('registers external compiledRootDir in workspace or custom agents.json and omits compiledPluginDir when skills are empty', async () => {
+    const sandbox = createTempSandbox();
+    const workspaceRoot = path.join(sandbox, 'session-cwd');
+    const externalCompiledRoot = path.join(sandbox, 'daemon-compiled');
+    const customAgentsJsonPath = path.join(sandbox, 'custom', 'agents.json');
+
+    const agyCompiler = new AgyPartnerCompiler();
+    const wsArtifact = await agyCompiler.compile({
+      partnerDir: REAL_PARTNER_DIR,
+      workspaceRoot,
+      compiledRootDir: externalCompiledRoot,
+      registerAgentsJson: 'workspace',
+    });
+    assert.equal(wsArtifact.agentsRegistryPath, path.join(workspaceRoot, '.agents', 'agents.json'));
+    const wsRegistry = JSON.parse(fs.readFileSync(wsArtifact.agentsRegistryPath!, 'utf8')) as {
+      entries: Array<{ path: string }>;
+    };
+    assert.deepEqual(wsRegistry.entries, [{ path: externalCompiledRoot.split(path.sep).join('/') }]);
+
+    const customArtifact = await agyCompiler.compile({
+      partnerDir: REAL_PARTNER_DIR,
+      workspaceRoot,
+      compiledRootDir: externalCompiledRoot,
+      registerAgentsJson: 'custom',
+      customAgentsJsonPath,
+    });
+    assert.equal(customArtifact.agentsRegistryPath, customAgentsJsonPath);
+    const customRegistry = JSON.parse(fs.readFileSync(customAgentsJsonPath, 'utf8')) as {
+      entries: Array<{ path: string }>;
+    };
+    assert.deepEqual(customRegistry.entries, [{ path: externalCompiledRoot.split(path.sep).join('/') }]);
+
+    const partnerNoSkills = path.join(sandbox, 'research-auditor');
+    fs.cpSync(REAL_PARTNER_DIR, partnerNoSkills, { recursive: true });
+    const manifestPath = path.join(partnerNoSkills, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    manifest.skills = [];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+
+    const claudeCompiler = new ClaudeCodePartnerCompiler();
+    await claudeCompiler.compile({ partnerDir: REAL_PARTNER_DIR, workspaceRoot });
+    const noSkillArtifact = await claudeCompiler.compile({ partnerDir: partnerNoSkills, workspaceRoot });
+    assert.equal(noSkillArtifact.compiledPluginDir, undefined);
+    assert.deepEqual(noSkillArtifact.snapshot.allowedNativeTools, ['Read', 'Grep', 'Glob']);
+    assert.equal(
+      fs.existsSync(path.join(workspaceRoot, '.bridge', 'compiled-partners', 'claude-plugins', 'research-auditor', '.claude-plugin', 'plugin.json')),
+      false,
+    );
+    assert.equal(
+      fs.existsSync(path.join(noSkillArtifact.compiledSkillsDir, 'evidence-verification', 'SKILL.md')),
+      false,
+    );
+  });
+
+  it('keeps AGY frontmatter model strictly at ModelTier while storing harnessModels.agy in artifact.harnessModel', async () => {
+    const sandbox = createTempSandbox();
+    const partnerCopy = path.join(sandbox, 'research-auditor');
+    const workspaceRoot = path.join(sandbox, 'workspace');
+    fs.cpSync(REAL_PARTNER_DIR, partnerCopy, { recursive: true });
+
+    const manifestPath = path.join(partnerCopy, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    manifest.modelTier = 'flash';
+    manifest.harnessModels = { agy: 'gemini-4-carbon-high' };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+
+    const compiler = new AgyPartnerCompiler();
+    const artifact = await compiler.compile({ partnerDir: partnerCopy, workspaceRoot });
+
+    assert.equal(artifact.harnessModel, 'gemini-4-carbon-high');
+    const compiledMd = fs.readFileSync(artifact.compiledFilePath, 'utf8');
+    const { frontmatter } = splitFrontmatterAndBody(compiledMd);
+    assert.match(frontmatter, /^model:\s*"flash"$/m);
+    assert.doesNotMatch(frontmatter, /gemini-4-carbon-high/);
+  });
+
+  it('projects AGY runtimeAgyDir to .agents/agents/<id>.md and returns addDirs', async () => {
+    const sandbox = createTempSandbox();
+    const workspaceRoot = path.join(sandbox, 'workspace');
+    const runtimeAgyDir = path.join(workspaceRoot, '.mbot', 'runtime', 'agy');
+
+    const compiler = new AgyPartnerCompiler();
+    const artifact = await compiler.compile({
+      partnerDir: REAL_PARTNER_DIR,
+      workspaceRoot,
+      runtimeAgyDir,
+    });
+
+    assert.deepEqual(artifact.addDirs, [path.resolve(runtimeAgyDir)]);
+    const projectedPath = path.join(runtimeAgyDir, '.agents', 'agents', 'research-auditor.md');
+    assert.equal(fs.existsSync(projectedPath), true);
+    assert.equal(fs.readFileSync(projectedPath, 'utf8'), fs.readFileSync(artifact.compiledFilePath, 'utf8'));
+  });
+
+  it('projects Claude prompts/<id>.md and rosters/<id>.json for unrestricted and delegatesTo allowlists', async () => {
+    const sandbox = createTempSandbox();
+    const workspaceRoot = path.join(sandbox, 'workspace');
+    const runtimeClaudeDir = path.join(workspaceRoot, '.mbot', 'runtime', 'claude');
+
+    const createPeer = async (
+      id: string,
+      overrides: Record<string, unknown>,
+      soul: string,
+    ) => {
+      const dir = path.join(sandbox, 'partners', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'manifest.json'),
+        JSON.stringify(
+          {
+            id,
+            name: id,
+            description: `${id} desc`,
+            modelTier: 'flash',
+            nativeTools: ['read_file', 'edit_file', 'run_command'],
+            skills: [],
+            mcpServers: [],
+            ...overrides,
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      );
+      fs.writeFileSync(path.join(dir, 'SOUL.md'), soul, 'utf8');
+      fs.writeFileSync(path.join(dir, 'mcp.json'), JSON.stringify({ servers: {} }), 'utf8');
+      return loadPartnerSourceBundle(dir);
+    };
+
+    const leadUnrestricted = await createPeer('lead-open', {}, '# Lead Open\nCoordinate.');
+    const leadRestricted = await createPeer(
+      'lead-allowlist',
+      { delegatesTo: ['worker-hidden', 'lead-allowlist'] },
+      '# Lead Allowlist\nDelegate.',
+    );
+    const workerExec = await createPeer(
+      'worker-exec',
+      { modelTier: 'pro', harnessModels: { 'claude-code': 'claude-opus-4-1' } },
+      '# Worker Exec\nExecute.',
+    );
+    const workerHidden = await createPeer(
+      'worker-hidden',
+      { subagent: false, defaultModel: 'claude-haiku-4-5' },
+      '# Worker Hidden\nHidden.',
+    );
+    const peers = [leadUnrestricted, leadRestricted, workerExec, workerHidden];
+
+    const claudeCompiler = new ClaudeCodePartnerCompiler();
+    const openArtifact = await claudeCompiler.compile({
+      partnerDir: leadUnrestricted.partnerDir,
+      workspaceRoot,
+      runtimeClaudeDir,
+      peerPartnerBundles: peers,
+    });
+
+    assert.equal(openArtifact.systemPromptFile, path.join(runtimeClaudeDir, 'prompts', 'lead-open.md'));
+    assert.equal(fs.readFileSync(openArtifact.systemPromptFile!, 'utf8'), openArtifact.subagentSpec.systemPrompt);
+    assert.equal(openArtifact.agentsRosterFile, path.join(runtimeClaudeDir, 'rosters', 'lead-open.json'));
+
+    const openRoster = JSON.parse(fs.readFileSync(openArtifact.agentsRosterFile!, 'utf8')) as Record<
+      string,
+      { description: string; prompt: string; tools: string[]; model: string; mcpServers: string[] }
+    >;
+    assert.deepEqual(Object.keys(openRoster).sort(), ['lead-allowlist', 'worker-exec']);
+    assert.deepEqual(openRoster['worker-exec']?.tools, ['Read', 'Edit', 'Bash']);
+    assert.equal(openRoster['worker-exec']?.model, 'claude-opus-4-1');
+    assert.deepEqual(openRoster['worker-exec']?.mcpServers, ['mbot-runtime']);
+    assert.ok(openRoster['worker-exec']?.prompt.includes('# Worker Exec'));
+    assert.equal(openRoster['worker-hidden'], undefined);
+
+    const allowArtifact = await claudeCompiler.compile({
+      partnerDir: leadRestricted.partnerDir,
+      workspaceRoot,
+      runtimeClaudeDir,
+      peerPartnerBundles: peers,
+    });
+    const allowRoster = JSON.parse(fs.readFileSync(allowArtifact.agentsRosterFile!, 'utf8')) as Record<
+      string,
+      { model: string }
+    >;
+    assert.deepEqual(Object.keys(allowRoster), ['worker-hidden']);
+    assert.equal(allowRoster['worker-hidden']?.model, 'claude-haiku-4-5');
+
+    // Re-compiling without peers removes any stale roster file and omits agentsRosterFile.
+    const noPeersArtifact = await claudeCompiler.compile({
+      partnerDir: leadRestricted.partnerDir,
+      workspaceRoot,
+      runtimeClaudeDir,
+      peerPartnerBundles: [],
+    });
+    assert.equal(noPeersArtifact.agentsRosterFile, undefined);
+    assert.equal(fs.existsSync(allowArtifact.agentsRosterFile!), false);
+  });
+});

@@ -1,0 +1,270 @@
+/**
+ * Purpose: Touch & mobile (<= 640px) responsive overrides for chat timeline, Markdown, trajectory, blackboard, subagent anchors, and thread/handoff cards.
+ * Context: Imported at the top of chat.css; uses :root-prefixed selectors so mobile overrides beat base desktop rules regardless of CSS source order.
+ * Exports/Usage: Imported by ./chat.css.
+ * Prerequisites: src/styles/tokens.css, ./chat.css, ./trajectory.css, ./stepCommand.css, ./blackboard.css, ./subagentAnchor.css, ../threads-cards/threadsCards.css.
+ */
+
+@media (hover: none) {
+  :root body .mbot-msg-row .mbot-msg-actions {
+    opacity: 0.72;
+    flex-wrap: wrap;
+  }
+
+  :root body .mbot-msg-row:focus-within .mbot-msg-actions,
+  :root body .mbot-msg-row .mbot-msg-actions:active {
+    opacity: 1;
+  }
+
+  :root .mbot-msg-action-btn {
+    min-height: 30px;
+    padding: 0 9px;
+  }
+
+  :root .mbot-step-row__trigger:hover:not(:disabled),
+  :root .mbot-subagent-anchor:hover {
+    background-color: transparent;
+  }
+}
+
+@media (max-width: 640px) {
+  :root .mbot-chat-pane__extra {
+    padding: 8px 10px 0;
+  }
+
+  :root .mbot-chat-stream__col {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  :root .mbot-msg-body,
+  :root .mbot-msg-bubble {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  :root .mbot-msg-meta {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  :root .mbot-msg-actions {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  :root .mbot-msg-action-btn {
+    height: 30px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  :root .mbot-msg-attachment-img {
+    max-width: min(160px, 72vw);
+    max-height: 132px;
+  }
+
+  :root .mbot-lightbox-backdrop {
+    padding: 12px;
+  }
+
+  :root .mbot-lightbox-close {
+    top: 8px;
+    right: 8px;
+    width: 34px;
+    height: 34px;
+  }
+
+  /* Compact Markdown typography & overflow-safe code/tables on 360px-430px screens */
+  :root .mbot-md {
+    max-width: 100%;
+    min-width: 0;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.62;
+  }
+
+  :root .mbot-md__h { margin-top: 6px; }
+  :root .mbot-md__h1 { font-size: 17px; }
+  :root .mbot-md__h2 { font-size: 15.5px; }
+  :root .mbot-md__h3 { font-size: 14.5px; }
+
+  :root .mbot-md__list {
+    padding-inline-start: 18px;
+    gap: 4px;
+  }
+
+  :root .mbot-md__quote {
+    padding: 3px 0 3px 10px;
+  }
+
+  :root .mbot-md__code-wrap {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  :root .mbot-md__code-head {
+    padding: 0 9px;
+    gap: 6px;
+  }
+
+  :root .mbot-md__code-pre {
+    max-width: 100%;
+    padding: 10px;
+    max-height: 320px;
+    font-size: 12px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  :root .mbot-md__table-wrap {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  :root .mbot-md__table {
+    width: max-content;
+    min-width: 100%;
+    font-size: 12.5px;
+  }
+
+  :root .mbot-md__table th,
+  :root .mbot-md__table td {
+    padding: 6px 9px;
+  }
+
+  /* Trajectory & stepCommand compact wrap */
+  :root .mbot-gutter-tree {
+    margin-left: 2px;
+    padding-left: 9px;
+    max-height: 300px;
+  }
+
+  :root .mbot-step-row__details {
+    padding-left: 10px;
+  }
+
+  :root .mbot-handoff-cluster {
+    padding-left: 14px;
+  }
+
+  :root .mbot-t3-cmd {
+    padding: 7px 8px;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  :root .mbot-t3-cmd__head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  :root .mbot-t3-cmd__cwd {
+    max-width: 140px;
+  }
+
+  :root .mbot-t3-cmd__actions {
+    flex-wrap: wrap;
+  }
+
+  :root .mbot-t3-cmd__btn {
+    min-height: 28px;
+    padding: 0 8px;
+  }
+
+  :root .mbot-t3-cmd__code,
+  :root .mbot-t3-cmd__out,
+  :root .mbot-step-json {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  :root .mbot-t3-kv-row {
+    flex-wrap: wrap;
+    gap: 3px 8px;
+  }
+
+  /* Group Blackboard single-column stack */
+  :root .mbot-bb-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  :root .mbot-bb-add-form__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root .mbot-bb-digest-card__head,
+  :root .mbot-bb-digest-card__actions {
+    flex-wrap: wrap;
+  }
+
+  :root .mbot-bb-entry__pre {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Subagent Anchor compact cards */
+  :root .mbot-subagent-anchor__row {
+    padding: 2px 4px 2px 2px;
+  }
+
+  :root .mbot-subagent-anchor__btn {
+    padding: 7px 8px;
+  }
+
+  :root .mbot-subagent-anchor__head {
+    gap: 5px;
+  }
+
+  :root .mbot-subagent-anchor__peek {
+    width: 32px;
+    height: 32px;
+  }
+
+  :root .mbot-subagent-anchor__preview {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  /* Thread drawer & Handoff/Ticket cards single-column adaptation */
+  :root .mbot-thread-drawer {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    border-left: none;
+  }
+
+  :root .mbot-thread-drawer__header {
+    padding: 0 10px;
+  }
+
+  :root .mbot-thread-drawer__composer {
+    padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+  }
+
+  :root .mbot-handoff-form__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root .mbot-ticket-card,
+  :root .mbot-handoff-card {
+    padding: 10px 12px;
+  }
+
+  :root .mbot-card-title__name {
+    max-width: 140px;
+  }
+
+  :root .mbot-handoff-card__footer {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}

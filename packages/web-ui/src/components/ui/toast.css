@@ -1,0 +1,436 @@
+/**
+ * Purpose: Styles for Cindy-aligned Toast notifications and Cmd+K Command Palette dialog.
+ * Context: Consumes CSS custom properties from tokens.css for light/dark parity, elevation, and motion.
+ * Exports/Usage: Imported by ToastContainer.tsx (and bundled globally once mounted in App.tsx).
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Toast Notification Stack
+ * --------------------------------------------------------------------------- */
+.mbot-toast-container {
+  position: fixed;
+  top: 20px;
+  left: 0;
+  right: 0;
+  z-index: calc(var(--z-tooltip) + 20);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.mbot-toast-fade {
+  max-width: calc(100vw - 32px);
+}
+
+.mbot-toast-fade__inner {
+  opacity: 0;
+  transition: opacity 260ms var(--motion-ease-out);
+}
+
+.mbot-toast-fade__inner--visible {
+  opacity: 1;
+}
+
+.mbot-toast {
+  position: relative;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-primary);
+}
+
+.mbot-toast--multiline {
+  align-items: flex-start;
+  width: min(400px, calc(100vw - 32px));
+  padding: 12px 38px 12px 14px;
+  border-radius: var(--radius-card);
+}
+
+.mbot-toast__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mbot-toast__icon--info {
+  color: var(--status-info);
+}
+
+.mbot-toast__icon--success {
+  color: var(--status-ok);
+}
+
+.mbot-toast__icon--warning {
+  color: var(--status-warn);
+}
+
+.mbot-toast__icon--error {
+  color: var(--status-danger);
+}
+
+.mbot-toast__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.mbot-toast__title {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  line-height: 1.38;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mbot-toast__detail {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.mbot-toast__action {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--btn-secondary-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-toast__action:hover {
+  background-color: var(--btn-secondary-hover);
+}
+
+.mbot-toast__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-toast--multiline .mbot-toast__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.mbot-toast__close:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-toast__close:focus-visible,
+.mbot-toast__action:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+/* ---------------------------------------------------------------------------
+ * Cmd+K Command Palette Dialog
+ * --------------------------------------------------------------------------- */
+.mbot-cmdk-scrim {
+  align-items: flex-start;
+  padding-top: clamp(3.5rem, 12vh, 6.5rem);
+}
+
+.mbot-cmdk-panel {
+  width: min(580px, calc(100vw - 32px));
+  max-height: min(520px, 76vh);
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
+}
+
+.mbot-cmdk-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-cmdk-search__icon {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.mbot-cmdk-search__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.mbot-cmdk-search__input::placeholder {
+  color: var(--text-placeholder);
+}
+
+.mbot-cmdk-search__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.mbot-cmdk-search__clear:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-cmdk-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.mbot-cmdk-section {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.mbot-cmdk-section--bordered {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+
+.mbot-cmdk-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-cmdk-item--active,
+.mbot-cmdk-item:hover {
+  background-color: var(--bg-hover);
+}
+
+.mbot-cmdk-item__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+}
+
+.mbot-cmdk-item--active .mbot-cmdk-item__icon {
+  color: var(--text-primary);
+}
+
+.mbot-cmdk-item__content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mbot-cmdk-item__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-cmdk-item__title {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-cmdk-item__badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.mbot-cmdk-item__subtitle {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-cmdk-item__hub-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background-color: var(--btn-secondary-bg);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mbot-cmdk-item__hub-btn:hover {
+  background-color: var(--btn-secondary-hover);
+  color: var(--text-primary);
+}
+
+.mbot-cmdk-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.mbot-cmdk-empty {
+  padding: 36px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.mbot-cmdk-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.mbot-cmdk-footer__keys {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mbot-cmdk-footer__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 640px) {
+  .mbot-toast-container {
+    top: max(12px, env(safe-area-inset-top, 0px));
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: auto;
+    align-items: stretch;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    gap: 8px;
+  }
+
+  .mbot-toast-fade {
+    width: 100%;
+    max-width: none;
+  }
+
+  .mbot-toast,
+  .mbot-toast--multiline {
+    display: flex;
+    width: auto;
+    max-width: none;
+    padding: 10px 14px;
+    border-radius: var(--radius-card);
+  }
+
+  .mbot-toast--multiline {
+    padding: 12px 40px 12px 14px;
+  }
+
+  .mbot-toast__action {
+    min-height: 32px;
+    padding: 5px 12px;
+  }
+
+  .mbot-toast__close {
+    width: 32px;
+    height: 32px;
+  }
+
+  .mbot-cmdk-scrim {
+    padding: max(12px, env(safe-area-inset-top, 0px)) 12px max(12px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .mbot-cmdk-panel {
+    width: 100%;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+
+  .mbot-cmdk-footer {
+    display: none;
+  }
+}
+

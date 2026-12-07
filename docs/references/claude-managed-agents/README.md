@@ -123,7 +123,7 @@ Anthropic 的 **Claude Managed Agents（托管智能体）** 是一套服务端�
 
 ## 3. 本地编排体系与 Claude Managed Agents 映射对照表
 
-本项目 (`multiagent-orchestration`) 遵循相同的现代智能体操作系统理念，现行 `paseo-bots`（[设计规范](../../design/paseo-bots/INDEX.md)）与 `paseo-agy-acp`（[设计规范](../../design/paseo-agy-acp/INDEX.md)）双插件体系的映射关系如下：
+本项目 (`multiagent-orchestration`) 遵循相同的现代智能体操作系统理念，现行 MBot 编排与桥接规范见 [../../design/mbot/INDEX.md](../../design/mbot/INDEX.md)，历史 `paseo-bots` 与 `paseo-agy-acp` 双插件体系的映射关系如下：
 
 | 维度 | Anthropic Claude Managed Agents | 本地多智能体编排体系 (`paseo-bots` + `paseo-agy-acp`) |
 | :--- | :--- | :--- |

@@ -1,0 +1,116 @@
+/**
+ * Purpose: Styles for GlobalFileViewerHost ambiguous path disambiguation picker.
+ * Context: Consumes Cindy design tokens alongside fileViewer.css while keeping stylesheets <= 500 lines.
+ * Exports/Usage: Imported by GlobalFileViewerHost.tsx.
+ * Prerequisites: src/styles/tokens.css and ./fileViewer.css.
+ */
+
+.mbot-fv-ambiguous-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--bg-elevated);
+}
+
+.mbot-fv-ambiguous-card {
+  width: min(680px, 100%);
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mbot-fv-ambiguous-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-fv-ambiguous-title {
+  font-size: 14px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-fv-ambiguous-subtitle {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.mbot-fv-ambiguous-query {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  background-color: var(--bg-chip);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.mbot-fv-ambiguous-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-fv-ambiguous-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-fv-ambiguous-item:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--focus-ring);
+}
+
+.mbot-fv-ambiguous-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-fv-ambiguous-item-icon {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.mbot-fv-ambiguous-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.mbot-fv-ambiguous-item-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-fv-ambiguous-item-dir {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

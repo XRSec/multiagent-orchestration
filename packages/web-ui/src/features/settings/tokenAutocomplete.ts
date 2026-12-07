@@ -1,0 +1,219 @@
+/**
+ * Purpose: Pure DOM-free live preview & auto-completion parsers for Antigravity OAuth tokens and Claude Code env/JSON snippets.
+ * Context: Powers real-time preview badges in TokenImportPanels and runs deterministically in Node unit tests.
+ * Exports/Usage: Export maskSecretValue, parseAntigravityImportToken, and parseClaudeEnvSnippet.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true).
+ */
+
+export interface NormalizedAntigravityOAuthObject {
+  readonly auth_method: string;
+  readonly token: {
+    readonly access_token: string;
+    readonly token_type: string;
+    readonly refresh_token: string;
+    readonly expiry: string;
+  };
+}
+
+export type AntigravityTokenParseResult =
+  | {
+      readonly valid: true;
+      readonly wasAutoCompleted: boolean;
+      readonly statusLabel: string;
+      readonly maskedRefreshToken: string;
+      readonly normalizedObject: NormalizedAntigravityOAuthObject;
+      readonly normalizedJson: string;
+    }
+  | {
+      readonly valid: false;
+      readonly error: string;
+    };
+
+export interface ClaudeSnippetHeaderPreview {
+  readonly key: string;
+  readonly maskedValue: string;
+}
+
+export type ClaudeEnvParseResult =
+  | {
+      readonly valid: true;
+      readonly baseUrl: string | null;
+      readonly urlProtocolAutoAdded: boolean;
+      readonly maskedApiKey: string | null;
+      readonly model: string | null;
+      readonly customHeaders: readonly ClaudeSnippetHeaderPreview[];
+    }
+  | {
+      readonly valid: false;
+      readonly error: string;
+    };
+
+export function stripWrappingQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'") || (first === '`' && last === '`')) {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
+}
+
+export function maskSecretValue(secret: string): string {
+  const clean = secret.trim();
+  if (!clean) return '';
+  if (clean.length <= 8) return `${clean.slice(0, 2)}***`;
+  return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
+}
+
+function buildOAuthEnvelope(
+  refreshToken: string,
+  overrides?: { auth_method?: string; access_token?: string; token_type?: string; expiry?: string },
+): NormalizedAntigravityOAuthObject {
+  return {
+    auth_method: overrides?.auth_method || 'consumer',
+    token: {
+      access_token: overrides?.access_token ?? '',
+      token_type: overrides?.token_type || 'Bearer',
+      refresh_token: refreshToken,
+      expiry: overrides?.expiry || '1970-01-01T00:00:00Z',
+    },
+  };
+}
+
+function parseJsonAntigravityToken(obj: Record<string, unknown>): AntigravityTokenParseResult {
+  const nested = obj.token && typeof obj.token === 'object' ? (obj.token as Record<string, unknown>) : null;
+  const rawRefresh =
+    (typeof nested?.refresh_token === 'string' ? nested.refresh_token : '') ||
+    (typeof obj.refresh_token === 'string' ? obj.refresh_token : '');
+  const refresh = stripWrappingQuotes(rawRefresh);
+  if (!refresh || /\s/.test(refresh) || refresh.length < 10) {
+    return { valid: false, error: 'JSON 中未检测到合法的 refresh_token 字段。' };
+  }
+  const hasFullEnvelope =
+    typeof obj.auth_method === 'string' &&
+    Boolean(nested) &&
+    typeof nested?.token_type === 'string' &&
+    typeof nested?.expiry === 'string';
+  const normalized = buildOAuthEnvelope(refresh, {
+    auth_method: typeof obj.auth_method === 'string' ? obj.auth_method : undefined,
+    access_token: typeof nested?.access_token === 'string' ? nested.access_token : undefined,
+    token_type: typeof nested?.token_type === 'string' ? nested.token_type : undefined,
+    expiry: typeof nested?.expiry === 'string' ? nested.expiry : undefined,
+  });
+  return {
+    valid: true,
+    wasAutoCompleted: !hasFullEnvelope,
+    statusLabel: hasFullEnvelope ? '标准 OAuth 存储结构就绪' : '已自动补全 OAuth 存储结构',
+    maskedRefreshToken: maskSecretValue(refresh),
+    normalizedObject: normalized,
+    normalizedJson: JSON.stringify(normalized, null, 2),
+  };
+}
+
+export function parseAntigravityImportToken(rawInput: string): AntigravityTokenParseResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { valid: false, error: '请粘贴 Antigravity OAuth JSON 或 refresh_token。' };
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { valid: false, error: 'JSON 顶层结构必须为对象。' };
+      }
+      return parseJsonAntigravityToken(parsed as Record<string, unknown>);
+    } catch {
+      return { valid: false, error: 'JSON 语法格式有误，请检查括号或引号。' };
+    }
+  }
+
+  const unquoted = stripWrappingQuotes(trimmed);
+  if (/\s/.test(unquoted) || unquoted.length < 12 || /^[{}]/.test(unquoted)) {
+    return { valid: false, error: '未识别的凭证格式：请粘贴合法的 refresh_token（如 1//0...）或完整 JSON。' };
+  }
+  const normalized = buildOAuthEnvelope(unquoted);
+  return {
+    valid: true,
+    wasAutoCompleted: true,
+    statusLabel: '已自动补全 OAuth 存储结构',
+    maskedRefreshToken: maskSecretValue(unquoted),
+    normalizedObject: normalized,
+    normalizedJson: JSON.stringify(normalized, null, 2),
+  };
+}
+
+function normalizeClaudeBaseUrl(rawUrl: string): { url: string | null; autoAdded: boolean } {
+  const clean = stripWrappingQuotes(rawUrl).replace(/\/+$/, '');
+  if (!clean) return { url: null, autoAdded: false };
+  if (/^https?:\/\//i.test(clean)) return { url: clean, autoAdded: false };
+  const isLoopback = /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(clean);
+  return { url: `${isLoopback ? 'http' : 'https'}://${clean}`, autoAdded: true };
+}
+
+function parseHeaderLines(rawHeaders: unknown): ClaudeSnippetHeaderPreview[] {
+  if (!rawHeaders) return [];
+  if (typeof rawHeaders === 'object' && !Array.isArray(rawHeaders)) {
+    return Object.entries(rawHeaders as Record<string, unknown>).map(([key, v]) => ({
+      key,
+      maskedValue: maskSecretValue(String(v ?? '')),
+    }));
+  }
+  if (typeof rawHeaders !== 'string') return [];
+  return stripWrappingQuotes(rawHeaders)
+    .split(/[\r\n,;]+/)
+    .map((pair) => pair.trim())
+    .filter(Boolean)
+    .map((pair) => {
+      const sep = pair.indexOf(':');
+      if (sep <= 0) return null;
+      return { key: pair.slice(0, sep).trim(), maskedValue: maskSecretValue(pair.slice(sep + 1)) };
+    })
+    .filter((item): item is ClaudeSnippetHeaderPreview => item !== null);
+}
+
+function extractKeyValuesFromShell(raw: string): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim().replace(/^export\s+/, '');
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = stripWrappingQuotes(trimmed.slice(eq + 1));
+    if (key) map[key] = val;
+  }
+  return map;
+}
+
+export function parseClaudeEnvSnippet(rawInput: string): ClaudeEnvParseResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { valid: false, error: '请粘贴 export ANTHROPIC_* 环境变量或 settings.json 片段。' };
+
+  let kv: Record<string, unknown> = {};
+  if (trimmed.startsWith('{')) {
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      const nestedEnv = obj.env && typeof obj.env === 'object' ? (obj.env as Record<string, unknown>) : {};
+      kv = { ...obj, ...nestedEnv };
+    } catch {
+      return { valid: false, error: 'JSON 片段解析失败，请检查语法。' };
+    }
+  } else if (trimmed.includes('=')) {
+    kv = extractKeyValuesFromShell(trimmed);
+  } else if (!/\s/.test(stripWrappingQuotes(trimmed)) && stripWrappingQuotes(trimmed).length >= 12) {
+    kv = { ANTHROPIC_AUTH_TOKEN: stripWrappingQuotes(trimmed) };
+  }
+
+  const rawKey = String(kv.ANTHROPIC_AUTH_TOKEN ?? kv.ANTHROPIC_API_KEY ?? kv.apiKey ?? kv.authToken ?? '').trim();
+  const rawUrl = String(kv.ANTHROPIC_BASE_URL ?? kv.baseUrl ?? kv.endpoint ?? '').trim();
+  const rawModel = String(kv.ANTHROPIC_MODEL ?? kv.ANTHROPIC_DEFAULT_SONNET_MODEL ?? kv.model ?? '').trim();
+  const customHeaders = parseHeaderLines(kv.ANTHROPIC_CUSTOM_HEADERS ?? kv.headers);
+  const { url: baseUrl, autoAdded } = normalizeClaudeBaseUrl(rawUrl);
+  const maskedApiKey = rawKey ? maskSecretValue(stripWrappingQuotes(rawKey)) : null;
+
+  if (!baseUrl && !maskedApiKey && customHeaders.length === 0) {
+    return { valid: false, error: '未识别到 ANTHROPIC_AUTH_TOKEN、ANTHROPIC_API_KEY 或 ANTHROPIC_BASE_URL。' };
+  }
+  return { valid: true, baseUrl, urlProtocolAutoAdded: autoAdded, maskedApiKey, model: rawModel || null, customHeaders };
+}

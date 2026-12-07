@@ -1,0 +1,397 @@
+/**
+ * Purpose: Workspace path confinement and argument path validation helpers for readonly-cli.
+ * Context: Prevents host file reads outside workspaceRoot via cwd, symlinks, tilde expansion, find, rg/grep, or fs inspection binaries.
+ * Exports/Usage: Export deny, isWithinDirectory, isStrictlyInsideDirectory, tryRealpath, assertSafeCwd, assertPathInsideWorkspace, validateGitSubcommandPaths, and validatePureReadonlyBinaryArgs.
+ * Prerequisites: Node >= 22.18.0 (node:fs, node:path, erasableSyntaxOnly TS).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const SAFE_FIND_PRE_FLAG_RE = /^-[HPEXdsx]+$/;
+
+const SAFE_FIND_EXPRESSION_PRIMARIES = new Set([
+  '-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename',
+  '-type', '-maxdepth', '-mindepth', '-not', '-and', '-or', '-a', '-o',
+  '-print', '-print0', '-empty', '-size', '-mtime', '-mmin',
+  '-atime', '-amin', '-ctime', '-cmin', '-newer', '-regex', '-iregex',
+  '-prune', '-ls', '-depth', '-xdev', '-mount', '-perm',
+  '-user', '-group', '-nouser', '-nogroup', '-links', '-samefile', '-inum',
+  '-readable', '-writable', '-executable', '-true', '-false', '-quit',
+  '-daystart', '-ignore_readdir_race', '-noignore_readdir_race', '-noleaf',
+  '-regextype', '-warn', '-nowarn',
+]);
+
+const STANDARD_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
+  cat: new Set(),
+  wc: new Set(),
+  head: new Set(['-n', '-c', '--lines', '--bytes']),
+  tail: new Set(['-n', '-c', '-s', '--lines', '--bytes', '--sleep-interval', '--max-unchanged-stats', '--pid']),
+  stat: new Set(['-f', '-t', '-c', '--format', '--printf']),
+  ls: new Set([
+    '-T', '-I', '--block-size', '--color', '--format', '--hide', '--ignore',
+    '--indicator-style', '--quoting-style', '--sort', '--time', '--time-style', '--width',
+  ]),
+};
+
+const FORBIDDEN_SEARCH_LONG_FLAGS = new Set([
+  '--pre',
+  '--pre-glob',
+  '--hostname-bin',
+  '--in',
+  '--in0',
+  '--follow',
+  '--dereference-recursive',
+]);
+
+const SEARCH_PATH_FLAGS = new Set(['-f', '--file', '--ignore-file', '--datafile', '--exclude-from']);
+
+const RG_VALUE_SHORT_FLAGS = new Set(['A', 'B', 'C', 'E', 'M', 'T', 'd', 'g', 'j', 'm', 'r', 't']);
+const GREP_VALUE_SHORT_FLAGS = new Set(['A', 'B', 'C', 'D', 'd', 'm']);
+
+const SEARCH_LONG_NON_PATH_VALUE_FLAGS = new Set([
+  '--after-context', '--before-context', '--context',
+  '--max-count', '--max-depth', '--directories', '--devices',
+  '--glob', '--iglob', '--type', '--type-not', '--type-add', '--type-clear',
+  '--max-filesize', '--max-columns', '--threads', '--encoding',
+  '--color', '--colour', '--colors', '--engine', '--field-context-separator',
+  '--field-match-separator', '--path-separator', '--sort', '--sortr', '--replace',
+  '--include', '--exclude', '--exclude-dir', '--label', '--binary-files',
+]);
+
+const PATH_ACCEPTING_GIT_SUBCOMMANDS = new Set([
+  'diff',
+  'status',
+  'ls-files',
+  'log',
+  'show',
+  'shortlog',
+]);
+
+export function deny(reason: string): never {
+  throw new Error(`[READONLY_CLI_DENIED] ${reason}`);
+}
+
+export function isWithinDirectory(rootDir: string, candidatePath: string): boolean {
+  const rel = path.relative(rootDir, candidatePath);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export function isStrictlyInsideDirectory(rootDir: string, candidatePath: string): boolean {
+  const rel = path.relative(rootDir, candidatePath);
+  return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+export function tryRealpath(targetPath: string): string | null {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function resolveNearestRealpath(targetPath: string): string | null {
+  let cursor = targetPath;
+  const suffix: string[] = [];
+  while (true) {
+    const real = tryRealpath(cursor);
+    if (real) return suffix.length > 0 ? path.join(real, ...suffix.reverse()) : real;
+    const parent = path.dirname(cursor);
+    if (parent === cursor) return null;
+    suffix.push(path.basename(cursor));
+    cursor = parent;
+  }
+}
+
+export function assertSafeCwd(cwd: string, workspaceRoot: string): { effCwd: string; wsRoot: string } {
+  const wsRoot = path.resolve(workspaceRoot);
+  const effCwd = path.resolve(wsRoot, cwd);
+  if (!isWithinDirectory(wsRoot, effCwd)) {
+    deny(`Working directory "${effCwd}" escapes workspaceRoot "${wsRoot}".`);
+  }
+  const realWs = tryRealpath(wsRoot);
+  const realCwd = tryRealpath(effCwd);
+  if (realWs && realCwd && !isWithinDirectory(realWs, realCwd)) {
+    deny(`Resolved working directory "${realCwd}" escapes workspaceRoot "${realWs}".`);
+  }
+  return { effCwd, wsRoot };
+}
+
+export function assertPathInsideWorkspace(rawPath: string, effCwd: string, wsRoot: string, label: string): void {
+  if (rawPath.startsWith('~')) {
+    deny(`${label} path "${rawPath}" escapes workspaceRoot via home tilde.`);
+  }
+  const resolved = path.resolve(effCwd, rawPath);
+  if (!isWithinDirectory(wsRoot, resolved)) {
+    deny(`${label} path "${rawPath}" escapes workspaceRoot.`);
+  }
+  const realWs = tryRealpath(wsRoot);
+  const realTarget = resolveNearestRealpath(resolved);
+  if (realWs && realTarget && !isWithinDirectory(realWs, realTarget)) {
+    deny(`${label} realpath "${rawPath}" escapes workspaceRoot.`);
+  }
+}
+
+function isEscapeLikeValue(val: string | undefined): val is string {
+  return val !== undefined && (val.startsWith('/') || val.startsWith('~') || val.startsWith('..'));
+}
+
+function consumeStandardFlag(
+  cmd: string,
+  args: readonly string[],
+  index: number,
+  valueFlags: ReadonlySet<string>,
+  effCwd: string,
+  wsRoot: string,
+): number {
+  const arg = args[index] ?? '';
+  if (cmd === 'wc' && arg.split('=')[0] === '--files0-from') {
+    deny('wc --files0-from is forbidden in read-only mode.');
+  }
+  if (!valueFlags.has(arg)) return index + 1;
+  const val = args[index + 1];
+  if (isEscapeLikeValue(val)) {
+    assertPathInsideWorkspace(val, effCwd, wsRoot, `${cmd} ${arg}`);
+  }
+  return index + 2;
+}
+
+function validateStandardReadonlyPaths(cmd: string, args: readonly string[], effCwd: string, wsRoot: string): void {
+  const valueFlags = STANDARD_VALUE_FLAGS[cmd] ?? new Set<string>();
+  let afterDoubleDash = false;
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i] ?? '';
+    if (!afterDoubleDash && arg === '--') { afterDoubleDash = true; i += 1; continue; }
+    if (!afterDoubleDash && arg.startsWith('-') && arg !== '-') {
+      i = consumeStandardFlag(cmd, args, i, valueFlags, effCwd, wsRoot);
+      continue;
+    }
+    assertPathInsideWorkspace(arg, effCwd, wsRoot, cmd);
+    i += 1;
+  }
+}
+
+function isFindExpressionStart(arg: string): boolean {
+  return arg.startsWith('-') || arg === '(' || arg === '!';
+}
+
+function shouldStopFindPathScan(arg: string, seenPath: boolean): boolean {
+  if (seenPath || arg === '(' || arg === '!') return true;
+  if (SAFE_FIND_PRE_FLAG_RE.test(arg)) return false;
+  const key = (arg.split('=')[0] ?? arg).toLowerCase();
+  if (SAFE_FIND_EXPRESSION_PRIMARIES.has(key)) return true;
+  deny(`find pre-flag "${arg}" is forbidden in read-only mode.`);
+}
+
+function validateFindPaths(args: readonly string[], effCwd: string, wsRoot: string): void {
+  let afterDoubleDash = false;
+  let seenPath = false;
+  for (const arg of args) {
+    if (!afterDoubleDash && arg === '--') { afterDoubleDash = true; continue; }
+    if (!afterDoubleDash && isFindExpressionStart(arg)) {
+      if (shouldStopFindPathScan(arg, seenPath)) break;
+      continue;
+    }
+    seenPath = true;
+    assertPathInsideWorkspace(arg, effCwd, wsRoot, 'find');
+  }
+}
+
+function requireNextSearchArg(args: readonly string[], index: number, flag: string, cmd: string): string {
+  const val = args[index + 1];
+  if (val === undefined) deny(`${cmd} flag "${flag}" requires an argument.`);
+  return val;
+}
+
+function consumeLongSearchPath(
+  cmd: string,
+  args: readonly string[],
+  index: number,
+  key: string,
+  inlineVal: string | null,
+  effCwd: string,
+  wsRoot: string,
+  state: { hasExplicitPattern: boolean },
+): number {
+  if (key === '--file') state.hasExplicitPattern = true;
+  const rawPath = inlineVal ?? requireNextSearchArg(args, index, key, cmd);
+  assertPathInsideWorkspace(rawPath, effCwd, wsRoot, `${cmd} ${key}`);
+  return inlineVal === null ? index + 2 : index + 1;
+}
+
+function consumeLongSearchNonPath(
+  args: readonly string[],
+  index: number,
+  key: string,
+  inlineVal: string | null,
+  cmd: string,
+  state: { hasExplicitPattern: boolean },
+): number {
+  if (key === '--regexp') {
+    state.hasExplicitPattern = true;
+    if (inlineVal === null) requireNextSearchArg(args, index, key, cmd);
+    return inlineVal === null ? index + 2 : index + 1;
+  }
+  return inlineVal === null && SEARCH_LONG_NON_PATH_VALUE_FLAGS.has(key) ? index + 2 : index + 1;
+}
+
+function handleSearchLongFlag(
+  cmd: string,
+  args: readonly string[],
+  index: number,
+  effCwd: string,
+  wsRoot: string,
+  state: { hasExplicitPattern: boolean },
+): number {
+  const arg = args[index] ?? '';
+  const eqIdx = arg.indexOf('=');
+  const key = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+  const inlineVal = eqIdx === -1 ? null : arg.slice(eqIdx + 1);
+  if (FORBIDDEN_SEARCH_LONG_FLAGS.has(key)) deny(`${cmd} flag "${arg}" is forbidden in read-only mode.`);
+  if (cmd === 'rg' && key === '--files') { state.hasExplicitPattern = true; return index + 1; }
+  if (SEARCH_PATH_FLAGS.has(key)) return consumeLongSearchPath(cmd, args, index, key, inlineVal, effCwd, wsRoot, state);
+  return consumeLongSearchNonPath(args, index, key, inlineVal, cmd, state);
+}
+
+function isForbiddenShortSearchChar(cmd: string, ch: string): boolean {
+  if (cmd === 'rg') return ch === 'L';
+  return ch === 'R' || ch === 'S';
+}
+
+function consumeShortFileFlag(
+  cmd: string,
+  args: readonly string[],
+  index: number,
+  rest: string,
+  effCwd: string,
+  wsRoot: string,
+  state: { hasExplicitPattern: boolean },
+): number {
+  state.hasExplicitPattern = true;
+  const inline = rest.startsWith('=') ? rest.slice(1) : rest;
+  const rawPath = rest.length > 0 ? inline : requireNextSearchArg(args, index, '-f', cmd);
+  assertPathInsideWorkspace(rawPath, effCwd, wsRoot, `${cmd} -f`);
+  return rest.length > 0 ? index + 1 : index + 2;
+}
+
+function consumeShortSearchChar(
+  cmd: string,
+  args: readonly string[],
+  index: number,
+  ch: string,
+  rest: string,
+  effCwd: string,
+  wsRoot: string,
+  state: { hasExplicitPattern: boolean },
+): number | null {
+  if (isForbiddenShortSearchChar(cmd, ch)) deny(`${cmd} flag "-${ch}" is forbidden in read-only mode.`);
+  if (ch === 'f') return consumeShortFileFlag(cmd, args, index, rest, effCwd, wsRoot, state);
+  if (ch === 'e') {
+    state.hasExplicitPattern = true;
+    if (rest.length === 0) requireNextSearchArg(args, index, '-e', cmd);
+    return rest.length > 0 ? index + 1 : index + 2;
+  }
+  const valueSet = cmd === 'rg' ? RG_VALUE_SHORT_FLAGS : GREP_VALUE_SHORT_FLAGS;
+  if (valueSet.has(ch)) return rest.length > 0 ? index + 1 : index + 2;
+  return null;
+}
+
+function handleSearchShortBundle(
+  cmd: string,
+  args: readonly string[],
+  index: number,
+  effCwd: string,
+  wsRoot: string,
+  state: { hasExplicitPattern: boolean },
+): number {
+  const chars = (args[index] ?? '').slice(1);
+  for (let k = 0; k < chars.length; k += 1) {
+    const nextIdx = consumeShortSearchChar(cmd, args, index, chars[k] ?? '', chars.slice(k + 1), effCwd, wsRoot, state);
+    if (nextIdx !== null) return nextIdx;
+  }
+  return index + 1;
+}
+
+function handleSearchOption(
+  cmd: string,
+  args: readonly string[],
+  index: number,
+  effCwd: string,
+  wsRoot: string,
+  state: { hasExplicitPattern: boolean },
+): number {
+  const arg = args[index] ?? '';
+  if (arg.startsWith('--')) return handleSearchLongFlag(cmd, args, index, effCwd, wsRoot, state);
+  return handleSearchShortBundle(cmd, args, index, effCwd, wsRoot, state);
+}
+
+function validateSearchPaths(cmd: string, args: readonly string[], effCwd: string, wsRoot: string): void {
+  const state = { hasExplicitPattern: false };
+  const positionals: string[] = [];
+  let afterDoubleDash = false;
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i] ?? '';
+    if (!afterDoubleDash && arg === '--') { afterDoubleDash = true; i += 1; continue; }
+    if (!afterDoubleDash && arg.startsWith('-') && arg !== '-') {
+      i = handleSearchOption(cmd, args, i, effCwd, wsRoot, state);
+      continue;
+    }
+    positionals.push(arg);
+    i += 1;
+  }
+  const pathsToCheck = state.hasExplicitPattern ? positionals : positionals.slice(1);
+  for (const p of pathsToCheck) {
+    assertPathInsideWorkspace(p, effCwd, wsRoot, cmd);
+  }
+}
+
+function assertGitPathspecInsideWorkspace(rawArg: string, effCwd: string, wsRoot: string, subcommand: string): void {
+  if (rawArg.startsWith(':')) {
+    deny(`git ${subcommand} pathspec magic "${rawArg}" is forbidden in read-only mode.`);
+  }
+  assertPathInsideWorkspace(rawArg, effCwd, wsRoot, `git ${subcommand}`);
+}
+
+function validateGitDiffArgBeforeDoubleDash(arg: string, effCwd: string, wsRoot: string): void {
+  if (arg.startsWith('--relative=')) {
+    assertPathInsideWorkspace(arg.slice('--relative='.length), effCwd, wsRoot, 'git diff --relative');
+    return;
+  }
+  if (arg.startsWith('-O') && arg.length > 2) {
+    assertPathInsideWorkspace(arg.slice(2), effCwd, wsRoot, 'git diff -O');
+    return;
+  }
+  if (!arg.startsWith('-')) {
+    assertPathInsideWorkspace(arg, effCwd, wsRoot, 'git diff');
+  }
+}
+
+export function validateGitSubcommandPaths(
+  subcommand: string,
+  subArgs: readonly string[],
+  effCwd: string,
+  wsRoot: string,
+): void {
+  if (!PATH_ACCEPTING_GIT_SUBCOMMANDS.has(subcommand)) return;
+  let afterDoubleDash = false;
+  for (const arg of subArgs) {
+    if (!afterDoubleDash && arg === '--') { afterDoubleDash = true; continue; }
+    if (afterDoubleDash) {
+      assertGitPathspecInsideWorkspace(arg, effCwd, wsRoot, subcommand);
+      continue;
+    }
+    if (subcommand === 'diff') validateGitDiffArgBeforeDoubleDash(arg, effCwd, wsRoot);
+  }
+}
+
+export function validatePureReadonlyBinaryArgs(
+  cmd: string,
+  args: readonly string[],
+  effCwd: string,
+  wsRoot: string,
+): void {
+  if (cmd === 'find') { validateFindPaths(args, effCwd, wsRoot); return; }
+  if (cmd === 'rg' || cmd === 'grep') { validateSearchPaths(cmd, args, effCwd, wsRoot); return; }
+  validateStandardReadonlyPaths(cmd, args, effCwd, wsRoot);
+}

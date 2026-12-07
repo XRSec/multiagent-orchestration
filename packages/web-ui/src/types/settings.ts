@@ -1,0 +1,426 @@
+/**
+ * Purpose: Frozen Phase 5 workbench settings and writable Partner detail/CRUD contracts for @multiagent/web-ui.
+ * Context: Mirrors daemon-server /api/settings and /api/partners/:id/detail endpoints with safe defaults for legacy mocks.
+ * Exports/Usage: Re-exported via src/types/index.ts for daemonClient, daemonStorePhase5, sidebar, and settings views.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true).
+ */
+
+import { PERMISSION_MODES, type EffortLevel, type PermissionMode } from './engines.ts';
+import type { ModelTier } from './index.ts';
+import type { PartnerSkillGrant } from './phase7.ts';
+
+export type PermissionPolicyMode = 'auto-allow' | 'ask';
+export type SettingsTabId = 'general' | 'engines' | 'partners' | 'capabilities' | 'imports' | 'routines';
+export type PartnerSourceOrigin = 'workspace' | 'imported' | 'builtin';
+
+export interface PassiveModelsConfig {
+  readonly agy?: ModelTier | null;
+  readonly 'claude-code'?: string | null;
+}
+
+export interface SidebarShortcutsConfig {
+  readonly partners: boolean;
+  readonly importSession: boolean;
+  readonly routines: boolean;
+}
+
+export interface IdleReleaseSettings {
+  readonly primaryMinutes: number;
+  readonly automatedMinutes: number;
+  readonly companionMinutes: number;
+  readonly maxIdleResident: number;
+}
+
+export interface WorkbenchSettings {
+  readonly defaultCwd: string;
+  readonly permissionPolicy: PermissionPolicyMode;
+  readonly defaultTaskPermissionMode: PermissionMode;
+  readonly defaultPartnerPermissionMode: PermissionMode;
+  readonly defaultHarness: 'agy' | 'claude-code';
+  readonly defaultStartupModel?: string | null;
+  readonly defaultAuxModel?: string | null;
+  readonly defaultPassiveModels?: PassiveModelsConfig | null;
+  readonly sidebarShortcuts: SidebarShortcutsConfig;
+  readonly idleRelease: IdleReleaseSettings;
+  readonly updatedAt: string;
+}
+
+export interface UpdateWorkbenchSettingsInput {
+  readonly defaultCwd?: string;
+  readonly permissionPolicy?: PermissionPolicyMode;
+  readonly defaultTaskPermissionMode?: PermissionMode;
+  readonly defaultPartnerPermissionMode?: PermissionMode;
+  readonly defaultHarness?: 'agy' | 'claude-code';
+  readonly defaultStartupModel?: string | null;
+  readonly defaultAuxModel?: string | null;
+  readonly defaultPassiveModels?: PassiveModelsConfig | null;
+  readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
+  readonly idleRelease?: Partial<IdleReleaseSettings>;
+}
+
+export interface PartnerSkillSummary {
+  readonly name: string;
+  readonly relativePath: string;
+  readonly description?: string;
+}
+
+export type PartnerMcpServerDefinition =
+  | {
+      readonly type: 'http';
+      readonly url: string;
+      readonly headers?: Readonly<Record<string, string>>;
+      readonly warmup?: boolean;
+    }
+  | {
+      readonly type: 'stdio';
+      readonly command: string;
+      readonly args?: readonly string[];
+      readonly env?: Readonly<Record<string, string>>;
+      readonly cwd?: string;
+    };
+
+export interface PartnerDetailRecord {
+  readonly id: string;
+  readonly builtIn: boolean;
+  readonly readOnly: boolean;
+  readonly sourceOrigin: PartnerSourceOrigin;
+  readonly sourceDir?: string;
+  readonly defaultHarness: 'agy' | 'claude-code';
+  readonly runtimeEpochSha256: string;
+  readonly manifest: {
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+    readonly modelTier: 'flash_lite' | 'flash' | 'pro' | 'inherit';
+    readonly harnessModels?: {
+      readonly agy?: string;
+      readonly 'claude-code'?: string;
+    };
+    readonly passiveModels?: PassiveModelsConfig;
+    readonly nativeTools: readonly string[];
+    readonly skills: readonly string[];
+    readonly mcpServers: readonly string[];
+    readonly tags?: readonly string[];
+    readonly mainAgent?: boolean;
+    readonly subagent?: boolean;
+    readonly defaultHarness?: 'agy' | 'claude-code';
+    readonly defaultModel?: string;
+    readonly defaultEffort?: EffortLevel;
+    readonly ultracode?: boolean;
+    readonly fallbackModels?: readonly string[];
+    readonly defaultPermissionMode?: PermissionMode;
+    readonly skillGrants?: Readonly<Record<string, PartnerSkillGrant>>;
+    readonly delegatesTo?: readonly string[];
+  };
+  readonly soulMarkdown: string;
+  readonly mcpConfig: {
+    readonly servers: Readonly<Record<string, PartnerMcpServerDefinition>>;
+  };
+  readonly mountedSkills: readonly PartnerSkillSummary[];
+}
+
+export interface UpsertPartnerInput {
+  readonly id?: string;
+  readonly name: string;
+  readonly description: string;
+  readonly defaultHarness?: 'agy' | 'claude-code';
+  readonly modelTier: 'flash_lite' | 'flash' | 'pro' | 'inherit';
+  readonly harnessModels?: {
+    readonly agy?: string;
+    readonly 'claude-code'?: string;
+  };
+  readonly passiveModels?: PassiveModelsConfig | null;
+  readonly nativeTools: readonly string[];
+  readonly soulMarkdown: string;
+  readonly mcpConfig?: {
+    readonly servers: Readonly<Record<string, PartnerMcpServerDefinition>>;
+  };
+  readonly skills?: readonly string[];
+  readonly tags?: readonly string[];
+  readonly mainAgent?: boolean;
+  readonly subagent?: boolean;
+  readonly defaultModel?: string | null;
+  readonly defaultEffort?: EffortLevel | null;
+  readonly ultracode?: boolean;
+  readonly fallbackModels?: readonly string[];
+  readonly defaultPermissionMode?: PermissionMode;
+  readonly skillGrants?: Readonly<Record<string, PartnerSkillGrant>>;
+  readonly delegatesTo?: readonly string[];
+}
+
+export const DEFAULT_SIDEBAR_SHORTCUTS: SidebarShortcutsConfig = {
+  partners: false,
+  importSession: false,
+  routines: false,
+};
+
+export const IDLE_RELEASE_MAX_MINUTES = 1440;
+export const IDLE_RELEASE_MAX_RESIDENT = 64;
+
+export const DEFAULT_IDLE_RELEASE_SETTINGS: IdleReleaseSettings = {
+  primaryMinutes: 15,
+  automatedMinutes: 3,
+  companionMinutes: 5,
+  maxIdleResident: 8,
+};
+
+const VALID_MODEL_TIERS: readonly ModelTier[] = ['flash_lite', 'flash', 'pro', 'inherit'];
+
+function normalizeIdleBoundInt(raw: unknown, fallback: number, max: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return fallback;
+  return Math.min(max, Math.round(raw));
+}
+
+export function normalizeIdleReleaseSettings(raw: unknown): IdleReleaseSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_IDLE_RELEASE_SETTINGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const defs = DEFAULT_IDLE_RELEASE_SETTINGS;
+  return {
+    primaryMinutes: normalizeIdleBoundInt(obj.primaryMinutes, defs.primaryMinutes, IDLE_RELEASE_MAX_MINUTES),
+    automatedMinutes: normalizeIdleBoundInt(obj.automatedMinutes, defs.automatedMinutes, IDLE_RELEASE_MAX_MINUTES),
+    companionMinutes: normalizeIdleBoundInt(obj.companionMinutes, defs.companionMinutes, IDLE_RELEASE_MAX_MINUTES),
+    maxIdleResident: normalizeIdleBoundInt(obj.maxIdleResident, defs.maxIdleResident, IDLE_RELEASE_MAX_RESIDENT),
+  };
+}
+
+export function mergeIdleReleaseSettings(
+  current: IdleReleaseSettings,
+  patch?: Partial<IdleReleaseSettings>,
+): IdleReleaseSettings {
+  if (!patch || typeof patch !== 'object') return { ...current };
+  return {
+    primaryMinutes:
+      patch.primaryMinutes !== undefined
+        ? normalizeIdleBoundInt(patch.primaryMinutes, current.primaryMinutes, IDLE_RELEASE_MAX_MINUTES)
+        : current.primaryMinutes,
+    automatedMinutes:
+      patch.automatedMinutes !== undefined
+        ? normalizeIdleBoundInt(patch.automatedMinutes, current.automatedMinutes, IDLE_RELEASE_MAX_MINUTES)
+        : current.automatedMinutes,
+    companionMinutes:
+      patch.companionMinutes !== undefined
+        ? normalizeIdleBoundInt(patch.companionMinutes, current.companionMinutes, IDLE_RELEASE_MAX_MINUTES)
+        : current.companionMinutes,
+    maxIdleResident:
+      patch.maxIdleResident !== undefined
+        ? normalizeIdleBoundInt(patch.maxIdleResident, current.maxIdleResident, IDLE_RELEASE_MAX_RESIDENT)
+        : current.maxIdleResident,
+  };
+}
+
+function isPermissionModeValue(value: unknown): value is PermissionMode {
+  return typeof value === 'string' && (PERMISSION_MODES as readonly string[]).includes(value);
+}
+
+function isModelTierValue(value: unknown): value is ModelTier {
+  return typeof value === 'string' && (VALID_MODEL_TIERS as readonly string[]).includes(value);
+}
+
+function normalizeOptionalModelId(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function normalizePassiveModelsConfig(raw: unknown): PassiveModelsConfig | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const agy = obj.agy === null ? null : isModelTierValue(obj.agy) ? obj.agy : undefined;
+  const claudeCode = normalizeOptionalModelId(obj['claude-code']);
+  return {
+    ...(agy !== undefined ? { agy } : {}),
+    ...(claudeCode !== undefined ? { 'claude-code': claudeCode } : {}),
+  };
+}
+
+export function mergePassiveModelsConfig(
+  base: PassiveModelsConfig | null | undefined,
+  patch: PassiveModelsConfig | null | undefined,
+): PassiveModelsConfig | null {
+  if (patch === null) return null;
+  if (patch === undefined) return base ? { ...base } : null;
+  const nextAgy = patch.agy !== undefined ? patch.agy : base?.agy;
+  const rawClaude = patch['claude-code'] !== undefined ? patch['claude-code'] : base?.['claude-code'];
+  const nextClaude = rawClaude === null ? null : typeof rawClaude === 'string' ? (rawClaude.trim() || null) : undefined;
+  return {
+    ...(nextAgy !== undefined ? { agy: nextAgy } : {}),
+    ...(nextClaude !== undefined ? { 'claude-code': nextClaude } : {}),
+  };
+}
+
+export function createDefaultWorkbenchSettings(): WorkbenchSettings {
+  return {
+    defaultCwd: '',
+    permissionPolicy: 'ask',
+    defaultTaskPermissionMode: 'default',
+    defaultPartnerPermissionMode: 'default',
+    defaultHarness: 'agy',
+    defaultStartupModel: null,
+    defaultAuxModel: null,
+    defaultPassiveModels: { agy: 'inherit', 'claude-code': 'inherit' },
+    sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
+    idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
+    updatedAt: '',
+  };
+}
+
+export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
+  const fallback = createDefaultWorkbenchSettings();
+  if (!raw || typeof raw !== 'object') return fallback;
+  const obj = raw as Record<string, unknown>;
+  const rawShortcuts =
+    obj.sidebarShortcuts && typeof obj.sidebarShortcuts === 'object'
+      ? (obj.sidebarShortcuts as Record<string, unknown>)
+      : {};
+  const permissionPolicy: PermissionPolicyMode = obj.permissionPolicy === 'auto-allow' ? 'auto-allow' : 'ask';
+  const legacyPermMode: PermissionMode = permissionPolicy === 'auto-allow' ? 'bypass' : 'default';
+  const startupModel = normalizeOptionalModelId(obj.defaultStartupModel);
+  const auxModel = normalizeOptionalModelId(obj.defaultAuxModel);
+  const passiveModels = normalizePassiveModelsConfig(obj.defaultPassiveModels);
+
+  return {
+    defaultCwd: typeof obj.defaultCwd === 'string' ? obj.defaultCwd : fallback.defaultCwd,
+    permissionPolicy,
+    defaultTaskPermissionMode: isPermissionModeValue(obj.defaultTaskPermissionMode)
+      ? obj.defaultTaskPermissionMode
+      : legacyPermMode,
+    defaultPartnerPermissionMode: isPermissionModeValue(obj.defaultPartnerPermissionMode)
+      ? obj.defaultPartnerPermissionMode
+      : legacyPermMode,
+    defaultHarness: obj.defaultHarness === 'claude-code' ? 'claude-code' : 'agy',
+    defaultStartupModel: startupModel !== undefined ? startupModel : fallback.defaultStartupModel,
+    defaultAuxModel: auxModel !== undefined ? auxModel : fallback.defaultAuxModel,
+    defaultPassiveModels: passiveModels !== undefined ? passiveModels : fallback.defaultPassiveModels,
+    sidebarShortcuts: {
+      partners: Boolean(rawShortcuts.partners),
+      importSession: Boolean(rawShortcuts.importSession),
+      routines: Boolean(rawShortcuts.routines),
+    },
+    idleRelease: normalizeIdleReleaseSettings(obj.idleRelease),
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
+  };
+}
+
+export function mergeWorkbenchSettings(
+  current: WorkbenchSettings,
+  patch: UpdateWorkbenchSettingsInput,
+): WorkbenchSettings {
+  const legacyModeFromPatch: PermissionMode | undefined =
+    patch.permissionPolicy !== undefined
+      ? (patch.permissionPolicy === 'auto-allow' ? 'bypass' : 'default')
+      : undefined;
+  const nextTaskPerm = patch.defaultTaskPermissionMode ?? legacyModeFromPatch ?? current.defaultTaskPermissionMode;
+  const nextPartnerPerm =
+    patch.defaultPartnerPermissionMode ?? legacyModeFromPatch ?? current.defaultPartnerPermissionMode;
+  const nextPolicy: PermissionPolicyMode =
+    patch.permissionPolicy ??
+    (patch.defaultTaskPermissionMode !== undefined
+      ? (patch.defaultTaskPermissionMode === 'bypass' ? 'auto-allow' : 'ask')
+      : current.permissionPolicy);
+  const nextStartup =
+    patch.defaultStartupModel !== undefined
+      ? (normalizeOptionalModelId(patch.defaultStartupModel) ?? null)
+      : (current.defaultStartupModel ?? null);
+  const nextAux =
+    patch.defaultAuxModel !== undefined
+      ? (normalizeOptionalModelId(patch.defaultAuxModel) ?? null)
+      : (current.defaultAuxModel ?? null);
+
+  return {
+    defaultCwd: patch.defaultCwd !== undefined ? patch.defaultCwd : current.defaultCwd,
+    permissionPolicy: nextPolicy,
+    defaultTaskPermissionMode: nextTaskPerm,
+    defaultPartnerPermissionMode: nextPartnerPerm,
+    defaultHarness: patch.defaultHarness ?? current.defaultHarness,
+    defaultStartupModel: nextStartup,
+    defaultAuxModel: nextAux,
+    defaultPassiveModels: mergePassiveModelsConfig(current.defaultPassiveModels, patch.defaultPassiveModels),
+    sidebarShortcuts: patch.sidebarShortcuts
+      ? {
+          partners: patch.sidebarShortcuts.partners ?? current.sidebarShortcuts.partners,
+          importSession: patch.sidebarShortcuts.importSession ?? current.sidebarShortcuts.importSession,
+          routines: patch.sidebarShortcuts.routines ?? current.sidebarShortcuts.routines,
+        }
+      : current.sidebarShortcuts,
+    idleRelease: mergeIdleReleaseSettings(current.idleRelease, patch.idleRelease),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export const CLAUDE_PROVIDER_KINDS = [
+  'anthropic-official',
+  'anthropic-compatible',
+  'new-api',
+  'sub2api',
+  'custom',
+] as const;
+export type ClaudeProviderKind = (typeof CLAUDE_PROVIDER_KINDS)[number];
+
+export interface ClaudeProviderModelEntry {
+  readonly id: string;
+  readonly displayName?: string;
+  readonly enabled: boolean;
+  readonly source?: string;
+}
+
+export interface ClaudeModelSlots {
+  readonly defaultModel?: string;
+  readonly defaultName?: string;
+  readonly fableModel?: string;
+  readonly fableName?: string;
+  readonly opusModel?: string;
+  readonly opusName?: string;
+  readonly sonnetModel?: string;
+  readonly sonnetName?: string;
+  readonly haikuModel?: string;
+  readonly haikuName?: string;
+  readonly subagentModel?: string;
+  readonly subagentName?: string;
+  readonly maxContextTokens?: string | number;
+}
+
+export interface ClaudeProviderProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly providerKind: ClaudeProviderKind;
+  readonly source?: string;
+  readonly baseUrl?: string;
+  readonly authToken?: string;
+  readonly apiKey?: string;
+  readonly customHeaders?: Readonly<Record<string, string>>;
+  readonly modelSlots?: ClaudeModelSlots;
+  readonly models?: readonly ClaudeProviderModelEntry[];
+  readonly websiteUrl?: string;
+  readonly updatedAt?: string;
+}
+
+export interface ClaudeProvidersSnapshot {
+  readonly providers: ClaudeProviderProfile[];
+  readonly activeProviderId: string | null;
+}
+
+export interface FetchClaudeProviderModelsInput {
+  readonly providerKind?: ClaudeProviderKind;
+  readonly baseUrl: string;
+  readonly authToken?: string;
+  readonly apiKey?: string;
+  readonly customHeaders?: Readonly<Record<string, string>>;
+}
+
+export interface FetchClaudeProviderModelsResult {
+  readonly models: ClaudeProviderModelEntry[];
+}
+
+declare module './engines.ts' {
+  export interface EngineRuntimeStatus {
+    readonly quotaStale?: boolean;
+    readonly quotaError?: string;
+    readonly quotaUpdatedAt?: string;
+  }
+}
+

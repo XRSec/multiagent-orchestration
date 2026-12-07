@@ -1,0 +1,378 @@
+/**
+ * Purpose: Cindy-aligned UnifiedModelSelector with two-column rail layout, live quota header, Auto/Default row, and quick-config footer.
+ * Context: Shared across HeroComposer, ConversationHeaderBar/ComposerBar, and PartnerRuntimeSection for optional/override model selection.
+ * Exports/Usage: Export UnifiedModelSelector, UnifiedModelSelectionPatch, and UnifiedModelSelectorProps.
+ * Prerequisites: React 19, ../../store/daemonStore.ts, ./ModelSelectorFooter.tsx, ./ModelSelectorItems.tsx, ./ModelSelectorRail.tsx.
+ */
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import {
+  pushStoredModelRecent,
+  readStoredModelFavorites,
+  readStoredModelRecents,
+  toggleStoredModelFavorite,
+} from '../../store/storage.ts';
+import { extractSmartRouteId, isSmartRouteModelId, type CatalogModelEntry, type EffortLevel, type HarnessId } from '../../types/index.ts';
+import { ModelSelectorFooter } from './ModelSelectorFooter.tsx';
+import {
+  DefaultInheritOptionRow,
+  ModelOptionRow,
+  ModelSearchBar,
+  ModelSelectorTriggerBtn,
+} from './ModelSelectorItems.tsx';
+import { ModelSelectorPartnerPage } from './ModelSelectorPartnerPage.tsx';
+import { ModelSelectorRail } from './ModelSelectorRail.tsx';
+import {
+  resolveActivePartnerName,
+  type ModelSelectorPartnerOption,
+  type ModelSelectorPartnerPickerProps,
+  type PartnerPickerMode,
+  type SelectorPaneRail,
+} from './modelSelectorPartner.ts';
+import {
+  buildModelSelectionPatch,
+  formatEngineQuotaSummary,
+  resolveActiveCustomProviderName,
+  resolveEffectiveCatalog,
+  resolveEffectiveEffort,
+  resolveRailHeaderTitle,
+  resolveRailModelList,
+  resolveSelectorTriggerSummary,
+  resolveUltracodeControlState,
+  sortCatalogModels,
+  type ModelRailFilter,
+} from './modelSelectorModel.ts';
+import { MOBILE_POPOVER_BREAKPOINT_PX } from './mobilePopoverPosition.ts';
+import './modelSelector.css';
+import './modelSelectorMobile.css';
+
+export type { ModelSelectorPartnerOption, ModelSelectorPartnerPickerProps, PartnerPickerMode };
+
+export interface UnifiedModelSelectionPatch {
+  engine: HarnessId;
+  modelId: string | null;
+  effortLevel: EffortLevel;
+  ultracode: boolean;
+}
+
+export interface UnifiedModelSelectorProps {
+  engine: HarnessId;
+  modelId?: string | null;
+  effortLevel?: EffortLevel | null;
+  ultracode?: boolean;
+  engineFilter?: HarnessId | 'all';
+  allowNull?: boolean;
+  inheritTriggerLabel?: string;
+  inheritOptionLabel?: string;
+  placement?: 'top' | 'bottom';
+  align?: 'left' | 'right';
+  compact?: boolean;
+  disabled?: boolean;
+  partnerPicker?: ModelSelectorPartnerPickerProps;
+  onOpenEngineSettings?: () => void;
+  onChange: (next: UnifiedModelSelectionPatch) => void;
+}
+
+function emptyMessageForRail(
+  rail: ModelRailFilter,
+  isSearching: boolean,
+  customProviderName?: string | null,
+): string {
+  if (isSearching) return '未找到匹配的模型';
+  if (rail === 'routes') return '暂无智能路由，点击下方「配置模型」创建';
+  if (rail === 'favorites') return '暂无收藏模型，悬停模型行点击星标即可收藏';
+  if (rail === 'recent') return '暂无最近使用记录';
+  if (rail === 'claude-code' && customProviderName) {
+    return '当前提供商暂无模型，点击下方「配置模型」拉取或添加';
+  }
+  return '暂无可用模型';
+}
+
+function useIsMobileSheet(): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= MOBILE_POPOVER_BREAKPOINT_PX : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsMobile(window.innerWidth <= MOBILE_POPOVER_BREAKPOINT_PX);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return isMobile;
+}
+
+function useOutsidePopoverClose(
+  open: boolean,
+  onClose: () => void,
+  popoverRef: RefObject<HTMLDivElement | null>,
+) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!(e.target instanceof Node)) return;
+      const insideWrap = Boolean(wrapRef.current?.contains(e.target));
+      const insidePopover = Boolean(popoverRef.current?.contains(e.target));
+      if (!insideWrap && !insidePopover) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose, popoverRef]);
+  return wrapRef;
+}
+
+function useSelectorPopoverPane(engineFilter: HarnessId | 'all', hasPartners: boolean) {
+  const [open, setOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const defaultModelRail: ModelRailFilter = engineFilter !== 'all' ? engineFilter : 'all';
+  const [activeRail, setActiveRail] = useState<SelectorPaneRail>(defaultModelRail);
+  const [lastModelRail, setLastModelRail] = useState<ModelRailFilter>(defaultModelRail);
+
+  const closePopover = () => {
+    setOpen(false);
+    setSearchQuery('');
+    setActiveRail((prev) => (prev === 'partners' ? lastModelRail : prev));
+  };
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const wrapRef = useOutsidePopoverClose(open, closePopover, popoverRef);
+  const isPartnersPane = activeRail === 'partners' && hasPartners;
+  const modelRailInput: ModelRailFilter = activeRail === 'partners' ? lastModelRail : activeRail;
+  const selectRail = (rail: SelectorPaneRail) => {
+    setSearchQuery('');
+    if (rail !== 'partners') setLastModelRail(rail);
+    setActiveRail(rail);
+  };
+  const togglePartnersPane = () => {
+    setSearchQuery('');
+    setActiveRail((prev) => (prev === 'partners' ? lastModelRail : 'partners'));
+  };
+
+  return {
+    open, setOpen, searchQuery, setSearchQuery, closePopover, wrapRef, popoverRef,
+    isPartnersPane, lastModelRail, modelRailInput, selectRail, togglePartnersPane,
+  };
+}
+
+function useModelSelectorState(props: UnifiedModelSelectorProps) {
+  const {
+    engine, modelId, effortLevel, ultracode = false, engineFilter = 'all',
+    inheritTriggerLabel = '自动默认',
+  } = props;
+  const modelsCatalog = useDaemonStore((s) => s.modelsCatalog);
+  const enginesStatus = useDaemonStore((s) => s.enginesStatus);
+  const claudeProviders = useDaemonStore((s) => s.claudeProviders);
+  const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
+  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const hasPartners = Boolean(props.partnerPicker && props.partnerPicker.partners.length > 0);
+  const pane = useSelectorPopoverPane(engineFilter, hasPartners);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => readStoredModelFavorites());
+  const [recentIds, setRecentIds] = useState<string[]>(() => readStoredModelRecents());
+
+  const sortedModels = useMemo(() => sortCatalogModels(resolveEffectiveCatalog(modelsCatalog), engineFilter), [modelsCatalog, engineFilter]);
+  const customProviderName = useMemo(
+    () => resolveActiveCustomProviderName(claudeProviders, activeClaudeProviderId, sortedModels),
+    [claudeProviders, activeClaudeProviderId, sortedModels],
+  );
+  const railResult = useMemo(
+    () => resolveRailModelList({ models: sortedModels, rail: pane.modelRailInput, query: pane.isPartnersPane ? '' : pane.searchQuery, favoriteIds, recentIds, smartRoutes }),
+    [sortedModels, pane.modelRailInput, pane.isPartnersPane, pane.searchQuery, favoriteIds, recentIds, smartRoutes],
+  );
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const summary = useMemo(
+    () => resolveSelectorTriggerSummary(engine, modelId, sortedModels, inheritTriggerLabel, smartRoutes),
+    [engine, modelId, sortedModels, inheritTriggerLabel, smartRoutes],
+  );
+  const effectiveEffort = resolveEffectiveEffort(effortLevel, summary.activeModel);
+  const ultra = resolveUltracodeControlState(summary.effectiveEngine, ultracode);
+  const quotaSummary = useMemo(() => formatEngineQuotaSummary(enginesStatus, railResult.effectiveRail), [enginesStatus, railResult.effectiveRail]);
+
+  return {
+    ...pane, hasPartners, smartRoutes,
+    effectivePaneRail: (pane.isPartnersPane ? 'partners' : railResult.effectiveRail) as SelectorPaneRail,
+    railResult, favoriteSet, summary, effectiveEffort, rawEffortLevel: effortLevel ?? null, ultra, quotaSummary, customProviderName,
+    currentSelectedId: summary.isInherit ? null : (modelId?.trim() ?? null),
+    toggleFavorite: (entry: CatalogModelEntry) => setFavoriteIds(toggleStoredModelFavorite(entry.id)),
+    recordRecent: (entry: CatalogModelEntry) => setRecentIds(pushStoredModelRecent(entry.id)),
+  };
+}
+
+interface ModelSelectorPopoverProps {
+  engine: HarnessId;
+  ultracode: boolean;
+  engineFilter: HarnessId | 'all';
+  allowNull: boolean;
+  inheritOptionLabel: string;
+  placement: 'top' | 'bottom';
+  align: 'left' | 'right';
+  partnerPicker?: ModelSelectorPartnerPickerProps;
+  onOpenEngineSettings?: () => void;
+  onChange: (next: UnifiedModelSelectionPatch) => void;
+  s: ReturnType<typeof useModelSelectorState>;
+}
+
+function ModelSelectorListSection({
+  engine, ultracode, allowNull, inheritOptionLabel, onChange, s,
+}: Pick<ModelSelectorPopoverProps, 'engine' | 'ultracode' | 'allowNull' | 'inheritOptionLabel' | 'onChange' | 's'>) {
+  const headerTitle = resolveRailHeaderTitle(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName);
+  const inheritEngineLabel = s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity';
+  return (
+    <div className="mbot-msel-main">
+      <div className="mbot-msel-rail-header">
+        <span className="mbot-msel-rail-header__title">{headerTitle}</span>
+        {s.quotaSummary ? <span className="mbot-msel-rail-header__quota" title={s.quotaSummary}>{s.quotaSummary}</span> : null}
+      </div>
+      <div className="mbot-msel-list" role="listbox" aria-label="可用模型目录">
+        {allowNull && !s.railResult.isSearching ? (
+          <DefaultInheritOptionRow
+            selected={s.summary.isInherit}
+            label={inheritOptionLabel}
+            engineLabel={inheritEngineLabel}
+            onSelect={() => {
+              onChange({ engine, modelId: null, effortLevel: s.effectiveEffort, ultracode: engine === 'claude-code' ? ultracode : false });
+            }}
+          />
+        ) : null}
+        {s.railResult.items.map((entry) => (
+          <ModelOptionRow
+            key={isSmartRouteModelId(entry.id) ? entry.id : `${entry.engine}:${entry.id}`}
+            entry={entry}
+            selected={
+              !s.summary.isInherit &&
+              entry.id === s.currentSelectedId &&
+              (isSmartRouteModelId(entry.id) || entry.engine === s.summary.effectiveEngine)
+            }
+            isFavorite={s.favoriteSet.has(entry.id)}
+            activeEffort={s.effectiveEffort}
+            customProviderName={s.customProviderName}
+            onSelect={(picked) => {
+              s.recordRecent(picked);
+              const routeId = extractSmartRouteId(picked.id);
+              const routeEffort = routeId ? s.smartRoutes.find((r) => r.id === routeId)?.sources[0]?.effortLevel : undefined;
+              onChange(buildModelSelectionPatch(picked, routeEffort ?? s.rawEffortLevel, ultracode));
+            }}
+            onToggleFavorite={s.toggleFavorite}
+          />
+        ))}
+        {s.railResult.items.length === 0 ? (
+          <div className="mbot-msel-empty">{emptyMessageForRail(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName)}</div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
+  const { s, ultracode, engineFilter, placement, align, onOpenEngineSettings, onChange } = props;
+  const isMobileSheet = useIsMobileSheet();
+  const popoverClass = `mbot-msel-popover mbot-msel-popover--${placement}${align === 'right' ? ' mbot-msel-popover--right' : ''}`;
+  const openSettings = () => {
+    s.closePopover();
+    if (onOpenEngineSettings) onOpenEngineSettings();
+    else daemonStore.openSettings('engines');
+  };
+  const content = (
+    <>
+      <div className="mbot-msel-mobile-backdrop" aria-hidden="true" onClick={s.closePopover} />
+      <div ref={s.popoverRef} className={popoverClass} role="dialog" aria-label="选择模型与推理强度">
+        <div className="mbot-msel-sheet-head">
+          <span className="mbot-msel-sheet-handle" aria-hidden="true" />
+          <div className="mbot-msel-sheet-bar">
+            <span className="mbot-msel-sheet-title">{s.isPartnersPane ? '选择协作伙伴' : '模型与推理设置'}</span>
+            <button type="button" className="mbot-msel-sheet-close" aria-label="关闭面板" onClick={s.closePopover}>
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      <ModelSearchBar query={s.searchQuery} placeholder={s.isPartnersPane ? '搜索伙伴...' : '搜索模型...'} onChange={s.setSearchQuery} />
+      <div className="mbot-msel-body">
+        <ModelSelectorRail
+          activeRail={s.effectivePaneRail}
+          engineFilter={engineFilter}
+          claudeLabel={s.customProviderName}
+          routeCount={s.smartRoutes.length}
+          showPartnersRail={s.hasPartners}
+          onSelectRail={s.selectRail}
+        />
+        {s.isPartnersPane && props.partnerPicker ? (
+          <ModelSelectorPartnerPage partnerPicker={props.partnerPicker} searchQuery={s.searchQuery} onBackToModels={() => s.selectRail(s.lastModelRail)} />
+        ) : (
+          <ModelSelectorListSection engine={props.engine} ultracode={ultracode} allowNull={props.allowNull} inheritOptionLabel={props.inheritOptionLabel} onChange={onChange} s={s} />
+        )}
+      </div>
+      <ModelSelectorFooter
+        activeModel={s.summary.activeModel}
+        activeEngine={s.summary.effectiveEngine}
+        activeEffort={s.effectiveEffort}
+        ultracode={ultracode}
+        partnerPicker={props.partnerPicker}
+        isPartnersPaneActive={s.isPartnersPane}
+        onTogglePartnersPane={s.togglePartnersPane}
+        onEffortChange={(lvl) => onChange({ engine: s.summary.effectiveEngine, modelId: s.currentSelectedId, effortLevel: lvl, ultracode: s.ultra.activeBadge })}
+        onToggleUltracode={(next) => onChange({ engine: s.summary.effectiveEngine, modelId: s.currentSelectedId, effortLevel: s.effectiveEffort, ultracode: next })}
+          onOpenSettings={openSettings}
+        />
+      </div>
+    </>
+  );
+  if (isMobileSheet && typeof document !== 'undefined') {
+    return createPortal(content, document.body);
+  }
+  return content;
+}
+
+export function UnifiedModelSelector(props: UnifiedModelSelectorProps) {
+  const {
+    engine, ultracode = false, engineFilter = 'all', allowNull = true,
+    inheritOptionLabel = 'Auto / 跟随默认', placement = 'top', align = 'left',
+    compact = false, disabled = false, partnerPicker, onOpenEngineSettings, onChange,
+  } = props;
+  const s = useModelSelectorState(props);
+  const triggerEngineLabel =
+    s.summary.activeModel?.providerName ||
+    (s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity');
+  const partnerLabel = partnerPicker ? resolveActivePartnerName(partnerPicker) : null;
+
+  return (
+    <div ref={s.wrapRef} className="mbot-msel-wrap" data-testid="unified-model-selector">
+      <ModelSelectorTriggerBtn
+        disabled={disabled}
+        open={s.open}
+        compact={compact}
+        partnerLabel={partnerLabel}
+        engineLabel={triggerEngineLabel}
+        displayName={s.summary.displayName}
+        effectiveEffort={s.effectiveEffort}
+        activeUltraBadge={s.ultra.activeBadge}
+        ultraTooltip={s.ultra.tooltip}
+        onToggle={() => (s.open ? s.closePopover() : s.setOpen(true))}
+      />
+      {s.open ? (
+        <ModelSelectorPopover
+          engine={engine}
+          ultracode={ultracode}
+          engineFilter={engineFilter}
+          allowNull={allowNull}
+          inheritOptionLabel={inheritOptionLabel}
+          placement={placement}
+          align={align}
+          partnerPicker={partnerPicker}
+          onOpenEngineSettings={onOpenEngineSettings}
+          onChange={onChange}
+          s={s}
+        />
+      ) : null}
+    </div>
+  );
+}

@@ -1,3 +1,6 @@
 #!/usr/bin/env bash
-# Purpose: Git pre-push hook (agent bidirectional sync retired; .claude/agents/ is local SSOT).
+# Purpose: Git pre-push hook placeholder (legacy paseo-bots symlink check retired with archive/paseo/).
+# Context: Runs via core.hooksPath=.githooks across POSIX and Git Bash.
+# Usage: Invoked automatically by Git on pre-push.
+# Prerequisites: bash.
 exit 0

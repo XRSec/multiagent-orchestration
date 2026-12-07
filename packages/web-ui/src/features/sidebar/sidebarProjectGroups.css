@@ -1,0 +1,330 @@
+/**
+ * Purpose: Scoped stylesheet for Column 1 collapsible Project Headers, thinking dots, and hover new-collaboration (+) actions.
+ * Context: Keeps sidebar.css <= 500 lines while providing crisp T3 Code-style project grouping in SidebarPane.
+ * Exports/Usage: Imported by ProjectGroupSection.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-project-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mbot-project-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 4px 0 2px;
+  border-radius: 6px;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-project-header:hover {
+  background-color: var(--sidebar-item-hover);
+}
+
+.mbot-project-header__toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mbot-project-header__toggle:focus-visible,
+.mbot-project-header__add:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-project-header__chevron,
+.mbot-project-header__folder {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-project-header__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-project-header__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-thinking);
+  flex-shrink: 0;
+  animation: mbot-thinking-pulse 1.4s ease-in-out infinite;
+}
+
+.mbot-project-header__count {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.mbot-project-header__add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  opacity: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    opacity var(--motion-instant),
+    background-color var(--motion-instant),
+    color var(--motion-instant);
+}
+
+.mbot-project-header:hover .mbot-project-header__add,
+.mbot-project-header__add:focus-visible {
+  opacity: 1;
+}
+
+.mbot-project-header__add:hover {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.mbot-project-group__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 6px;
+}
+
+.mbot-conv-tree-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.mbot-conv-expand-btn {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-conv-expand-btn:hover,
+.mbot-conv-expand-btn--open {
+  color: var(--text-primary);
+}
+
+.mbot-conv-expand-btn:hover {
+  background-color: var(--sidebar-item-hover);
+}
+
+.mbot-conv-sub-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.mbot-conv-sub-badge--running {
+  background-color: var(--accent-thinking-soft);
+  color: var(--accent-thinking);
+}
+
+.mbot-conv-subagent-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 2px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.mbot-conv-expand-btn:focus-visible,
+.mbot-subagent-tree__row:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-subagent-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mbot-subagent-tree--nested {
+  margin-left: 11px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.mbot-subagent-tree__item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mbot-subagent-tree__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-instant),
+    color var(--motion-instant);
+}
+
+.mbot-subagent-tree__row:hover {
+  background-color: var(--sidebar-item-hover);
+  color: var(--text-primary);
+}
+
+.mbot-subagent-tree__row--active,
+.mbot-subagent-tree__row--active:hover {
+  background-color: var(--sidebar-item-active-bg);
+  color: var(--sidebar-item-active-fg);
+  box-shadow: inset 0 0 0 1px var(--sidebar-item-active-border);
+}
+
+.mbot-subagent-tree__status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.mbot-subagent-tree__status--running {
+  width: 7px;
+  height: 7px;
+  margin: 0 2.5px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-thinking);
+}
+
+.mbot-subagent-tree__status--completed {
+  color: var(--status-ok);
+}
+
+.mbot-subagent-tree__status--failed {
+  width: 7px;
+  height: 7px;
+  margin: 0 2.5px;
+  border-radius: var(--radius-full);
+  background-color: var(--status-danger);
+}
+
+.mbot-subagent-tree__labels {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.mbot-subagent-tree__role {
+  font-weight: var(--weight-medium);
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+
+.mbot-subagent-tree__title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.mbot-subagent-tree__meta {
+  flex-shrink: 0;
+  max-width: 68px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mbot-subagent-tree__broker-pill {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+@media (hover: none) {
+  .mbot-project-header__add {
+    opacity: 0.85;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-project-header__dot {
+    animation: none;
+  }
+}

@@ -1,0 +1,588 @@
+{
+  "schemaVersion": "1.0.0",
+  "purpose": "Authoritative operator intent ledger translating raw conversational/voice-transcribed inputs into normalized architectural invariants and LLM-executable specifications.",
+  "updatedAt": "2026-12-07T09:00:00+08:00",
+  "terminologyCorrections": [
+    {
+      "raw": "client+demo",
+      "canonical": "Client + Daemon",
+      "meaning": "Decoupled stateless UI client + persistent background daemon server"
+    },
+    {
+      "raw": "cloud code",
+      "canonical": "Claude Code",
+      "meaning": "Anthropic Claude Code CLI/SDK harness (secondary target after AGY)"
+    }
+  ],
+  "activeNorthStar": {
+    "projectName": "MBot",
+    "topology": "Client + Persistent Daemon",
+    "uiStrategy": "Two-surface Group-centric pure-Web workbench (Groups Workspace + Unified Partners & Capabilities Hub), eliminating standalone DM silos while preserving Cindy timeline clarity and Antigravity micro-trajectory",
+    "backendStrategy": "Compute-Lease harness kernels (--agent / --system-prompt pure SOUL.md with zero host Skill/MCP inheritance) + self-owned mbot-runtime codemode Meta-MCP + LSM-Tree Group Blackboard (20-entry distilled window, agent self-paging, and compact/learn Tier-2 distillation)",
+    "targetHarnesses": [
+      "agy (primary, Phase 1)",
+      "claude-code (secondary, Phase 2 parity)"
+    ],
+    "roadmapPhases": [
+      {
+        "phase": "Phase 1",
+        "title": "Engine-Decoupled Partner Bridge & Capability Mount Base",
+        "scope": "AGY primary harness adapter, full SOUL.md subagent replacement, isolated partner asset registry mounting via agents.json while reusing ~/.gemini auth, Folder-per-Partner MCP/Skill allowlists (inheritCustomizations: false), 5s pre-warm, and normalized tool events."
+      },
+      {
+        "phase": "Phase 2",
+        "title": "Persistent Daemon, Multi-Partner Orchestration & Real-CLI Closure",
+        "scope": "Standalone persistent daemon (@multiagent/daemon-server) with node:sqlite, HTTP REST + SSE afterSeq/Last-Event-ID replay, PartnerOrchestrationHub, RoutineScheduler, ClaudeCodeHarnessAdapter parity, and Aura real-CLI closure (registerAgentsJson: 'workspace' + per-cwd agents.json, cross-harness tool mapping, .claude-plugin/plugin.json --plugin-dir skill mounting)."
+      },
+      {
+        "phase": "Phase 3",
+        "title": "Pure-Web Cindy UI Shell",
+        "scope": "Vite + React Web client (packages/web-ui/) delivered via Swarm (7514d656-e1ee-4b5f-9f4f-d09b5ccd0e81), adapting Cindy's visual and interaction architecture—main group concise timeline, isolated Thread drawer, partner busy status row, permission approval cards, and scheduled routines workbench—decoupled from Electron IPC via HTTP REST and SSE afterSeq/Last-Event-ID."
+      },
+      {
+        "phase": "Phase 4A",
+        "title": "SessionRunnerBroker Hot-Restart Decoupling & Lock-Free Session Import",
+        "scope": "Detached SessionRunnerBroker (.mbot/broker.json) preserving child harness processes and active turn replay across daemon-server restarts, lock-free multi-source Antigravity/Claude session scanning and SQLite trajectory import (/api/imports/{scan,execute}), default-agy/global-agent restoration, --app-data-dir + -32000 Keychain retry, and native-resume to deterministic-handoff fallback."
+      },
+      {
+        "phase": "Phase 4B",
+        "title": "Flagship Cindy × Antigravity Web UI Overhaul",
+        "scope": "Resizable Cindy vertical SidebarTopNav + 52px icon rail, golden-ratio centered NewCollaborationHome + HeroComposer + RecentLocalSessionsStrip, multi-source SessionImportModal, 46px ConversationHeaderBar with launch identity & Broker health badges, unified historical + live meta.trajectory tree, PartnerSoulDrawer, table/card dual-view RoutinesView, and resizable unified-scroll ThreadDrawer."
+      },
+      {
+        "phase": "Phase 5",
+        "title": "Non-Destructive Settings Hub, Writable Partner CRUD & Single-Port Static Hosting",
+        "scope": "SettingsView hub + SidebarFooterBar (decluttered sidebar + inline Daemon/Broker diagnostics), writable Partner CRUD (/api/partners/* via PartnerCrudService + PartnerEditorDrawer with SOUL.md editor & collapsible Epoch SHA-256), persistent .mbot/settings.json (/api/settings), and :4310 single-port static SPA hosting (static-ui-handler.ts)."
+      },
+      {
+        "phase": "Phase 6A",
+        "title": "Engines, Credential Import, Zero-Turn Model Catalog & 5-Variant Session Import",
+        "scope": "Engine binary auto-discovery, custom paths & agy usage --json 5h/weekly quotas (GET/PUT /api/engines/status), Antigravity OAuth import/reset with 0o600 atomic write + zero-turn ACP verify + rollback, Claude env/JSON snippet & ~/.claude/settings.json / ~/.cc-switch/cc-switch.db FICLONE provider import, zero-turn GET /api/models/catalog (direct models before Orchestrator), live auto-completion preview UI, and 2-source 5-variant ~/.gemini/* session import."
+      },
+      {
+        "phase": "Phase 6B",
+        "title": "Partner Runtime Defaults, Dual-Mode Sessions, UnifiedModelSelector & Conversation Lifecycle",
+        "scope": "Extended PartnerManifestSchema defaults (defaultHarness, defaultModel, defaultEffort, ultracode, fallbackModels, defaultPermissionMode, mainAgent, subagent), dual-mode main-agent/custom-partner sessions, live updateSessionConfig + SessionRunnerBroker session.configure RPC (Claude apply_flag_settings co-preserving effortLevel + ultracode:true; AGY 4-tier permissionMode + thought_level), UnifiedModelSelector across HeroComposer/ComposerBar/PartnerEditorDrawer, conversation archive/delete cascade, and universal nullable runtime overrides."
+      },
+      {
+        "phase": "Phase 7",
+        "title": "Compute-Lease Kernels, Self-Owned Codemode Meta-MCP, LSM-Tree Group Blackboard & Two-Surface Group Workbench",
+        "status": "DELIVERED",
+        "scope": "Delivered across @multiagent/agent-bridge, @multiagent/daemon-server, and @multiagent/web-ui: zero host Skill/MCP inheritance, self-managed .mbot/{skills,mcp.json} registry (CapabilityRegistryService + local import from Claude/Alma/Maka/cc-switch) behind static MbotRuntimeMcpServer codemode sandbox, LSM-Tree GroupBlackboardStore + L0 PerceptionDistiller + compactAndLearn Tier-2 distillation with SessionLeasePolicy rotation, Two-Surface Group-centric UI (Groups Workspace + GroupBlackboardDrawer, Unified Partners & Capabilities Hub), plus 5 UX/runtime fixes (SSE/Broker exponential-backoff auto-reconnect, EngineService status caching, Claude dynamic model catalog probing, Group member addition & runtime override polish)."
+      },
+      {
+        "phase": "Phase 8",
+        "title": "Companion Distiller, Rolling 250K Epochs, Peer Awareness, Transaction Dispatcher & Session ID Resolver",
+        "status": "DELIVERED",
+        "scope": "Delivered across @multiagent/agent-bridge and @multiagent/daemon-server (Shard 09 status: CURRENT): trimMessageForDistiller, 1:1 zero-tool CompanionDistillerService Two-Beat pipeline, Three-Gate anti-recursion, append-only delta mode with TurnUsageMetrics telemetry, EpochStore + session_epochs (including harness column) 180K/250K rolling epochs and 3-layer buildEpochHandoffPacket, workspace-scoped queryPeerActivityIndex + codemode tools.peer_activity, BlackboardTransactionDispatcher (POST /api/blackboard/transactions), and bidirectional SessionIdResolver (GET /api/conversations/:id/sessions, GET /api/sessions/resolve/:externalSessionId)."
+      },
+      {
+        "phase": "T13–T20 Runtime & Orchestration Hardening",
+        "title": "External MCP, Default-Closed Caller Identity, Tiered Idle Reclamation, Fixed Runtime MCP Rebind, Durable Queue Recovery, Spawn-and-Wake & Task Reader CLI",
+        "status": "DELIVERED",
+        "scope": "Delivered across T13–T20: BundledPartnerSeeder (/api/partners/{bundled,restore-bundled}), :4310/mcp Streamable HTTP external MCP (mbot-mcp-routes.ts), Default-Closed HTTP caller identity (unlabeled REST -> api/distill_mode=off vs Web X-MBot-Caller-Kind: human takeover), IdleReleaseWatcher (tiered 5m/3m/15m reclamation + 8-resident LRU cap), fixed :4310/mcp/runtime/:token deterministic lazy hot-restart rebind (runtime-mcp-rebind.ts), PendingQueueRecovery memory-first + SQLite write-through (pending_queue_items), ManagedHarnessManager Spawn-and-Wake (notifyOnComplete: true -> <managed_harness_completed>) + 45_000ms chunked re-entrant wait_harness, and zero-dependency read-only body-only review CLI tools/mbot-task-reader/cli.mjs."
+      },
+      {
+        "phase": "T21–T24 & Direct Pi MCP",
+        "title": "Codemode Stability, Workspace Blackboard, Script Routines, Read-Only Scout CLI, Mobile/HTTP Polish, Draft Persistence & 7-Tool Direct Pi MCP",
+        "status": "DELIVERED",
+        "scope": "Delivered and verified (573/573 workspace tests, 2026-12-07): T21 (DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS=65_000, 15s managed-harness-dedupe.ts spawn guard, Spawn-and-Wake migration, cli.ts process.exit() + 5s force-exit timer); T22 (workspace-scope-helper.ts W-* cwd-partitioned blackboard, contracts-routine.ts + routine-script-store.ts + routine-script-runner.ts no-LLM script routines with <routine_script_alert> escalation, readonly-cli.ts + scout-readonly-binding.ts lo-scout sandbox); T23 (utils/clipboard.ts + insecureContextPolyfill.ts plain-HTTP polyfills, <=640px Paseo/Cindy-aligned mobile UI overhaul across 20+ surfaces, utils/composerDraftPersistence.ts 300ms/3-way-merge/64-LRU persistence); T24 (7-tool :4310/mcp with mbot-mcp-projection.ts compact body-only mbot_get_status, includeRaw opt-in, origin/status/limit filters, short-prefix ID resolution, mbot_manage_harness, mbot_respond_permission, plus direct native Pi 1.7.0 / Aura ~/.pi/agent/mcp.json tools.mcp__mbot__* zero-hop integration and tools/mbot-task-reader/cli.mjs)."
+      }
+    ],
+    "phase3SwarmHandoffBrief": {
+      "targetPackage": "packages/web-ui",
+      "stack": "Vite + React pure Web (zero Electron IPC or desktop window drag regions)",
+      "transport": "Loopback HTTP REST + EventSource SSE (afterSeq / Last-Event-ID) against @multiagent/daemon-server",
+      "cindyUiMappings": {
+        "leftRail": "3-state collapsible left rail without Electron drag region",
+        "mainTimeline": "5-min grouped main chat timeline with @mention highlights and collapsible WorkGroupBlock",
+        "threadDrawer": "Slide-over TopicThread drawer strictly keyed by threadRootId",
+        "busyStrip": "Breathing PartnerBusyStrip with inline Steer and Stop controls",
+        "permissionCard": "Inline PermissionCard hydrated by SSE pending_permissions and settled via POST /api/permissions/:requestId/respond",
+        "routinesWorkbench": "Master-detail RoutinesWorkbench backed by /api/routines"
+      }
+    }
+  },
+  "entries": [
+    {
+      "id": "INTENT-001",
+      "timestamp": "2026-12-02T17:01:00+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "# 任务目标：构建引擎解耦的伙伴桥接转换层与专属能力挂载底座（Phase 1）...（三期规划 + 四大核心架构红线：摒弃 append system prompt 全量采用 SOUL.md 子 Agent 替换；复用 agy 默认 ~/.gemini 登录态但伙伴资产放自有独立目录并通过 agents.json 挂载；仿照 Cindy Folder-per-Partner 配备独属 MCP/Skill 白名单、inheritCustomizations: false、5 秒前 MCP 预热与工具事件归一化；融合 T3 Code + Cindy + Orca 保持引擎可插拔与异步委派/FIFO/steer 契约）",
+      "normalizedZh": "Phase 1 核心目标为构建与底层执行引擎解耦的伙伴桥接转换层及专属能力挂载底座，确立四项不可逾越的架构红线：(1) 弃用 append system prompt，改为基于 SOUL.md 的全量 Subagent 人格替换；(2) 复用 AGY 默认 ~/.gemini 登录凭据，但所有伙伴资产必须存放于自有独立目录并通过 agents.json 显式挂载；(3) 参照 Cindy Folder-per-Partner 模式，为每个伙伴配置独立 MCP/Skill 白名单、强制 inheritCustomizations: false、执行前 5 秒 MCP 预热及工具事件流归一化；(4) 融合 T3 Code、Cindy 与 Orca 设计，保持引擎可插拔并落地异步委派、FIFO 队列及运行中 steer 控制契约。",
+      "llmSpecEn": "PHASE 1 OBJECTIVE: Implement an engine-decoupled Partner Bridge Translation Layer and per-partner capability mount base under four hard invariants: (1) Replace append-system-prompt patterns with full SOUL.md subagent persona substitution. (2) Reuse AGY default ~/.gemini authentication state while storing all partner assets in an isolated self-owned directory mounted explicitly via agents.json. (3) Enforce Cindy-style Folder-per-Partner isolation with explicit per-partner MCP/Skill allowlists, inheritCustomizations: false, 5-second prior MCP pre-warming, and canonical normalized tool event emissions. (4) Combine T3 Code, Cindy, and Orca architectures to preserve pluggable harness interfaces and enforce async delegation, FIFO queueing, and mid-flight steer contracts.",
+      "hardInvariants": [
+        "MUST NOT use append-system-prompt; MUST perform full SOUL.md subagent replacement.",
+        "MUST reuse AGY ~/.gemini auth credentials without storing partner definitions inside ~/.gemini.",
+        "MUST isolate partner assets in a self-owned directory and mount them declaratively via agents.json.",
+        "MUST enforce per-partner MCP/Skill allowlists with inheritCustomizations: false.",
+        "MUST pre-warm partner MCP servers 5 seconds prior to turn execution and normalize all tool events.",
+        "MUST maintain pluggable engine interfaces with async delegation, FIFO queue, and steer primitives."
+      ],
+      "impactedScopes": [
+        "partner-compiler",
+        "agy-harness-adapter",
+        "capability-mount-base",
+        "orca-queue-bridge"
+      ]
+    },
+    {
+      "id": "INTENT-002",
+      "timestamp": "2026-12-02T17:02:00+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "我们现在不是以 paseo 为基座了,我们可能要写一套自己的 web",
+      "normalizedZh": "项目基座正式脱离 Paseo 插件宿主体系，转向构建独立自研的 Web 应用架构。",
+      "llmSpecEn": "PLATFORM PIVOT: Decouple entirely from Paseo as the runtime host foundation. Design and build a standalone self-owned Web architecture with zero runtime dependency on Paseo plugin hosting.",
+      "hardInvariants": [
+        "MUST NOT couple core runtime lifecycle, routing, or UI state to the Paseo plugin host.",
+        "MUST treat standalone Web architecture as the primary delivery target."
+      ],
+      "impactedScopes": [
+        "system-architecture",
+        "web-runtime",
+        "daemon-host"
+      ]
+    },
+    {
+      "id": "INTENT-003",
+      "timestamp": "2026-12-02T17:03:00+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "目前我打算用 client+demo 两种形式，类似 paseo 但是我没这么快写安卓 APP 我又不想浪费太多时间去啃 UI 先用 Cindy 的 UI 壳子吧 后端也可以大量参考 Cindy 重要的事情说清楚，它是前后端分离的 参考 paseo 前端随便刷新，随便 reload，甚至类似 Paseo 在设置里面勾选了 APP 退出不退出 daemon 的情况下，agent 会话不会中断 其实我想直接复用 paseo 的，但是 paseo 他为了适配太多的 Agent 做了太多的事。还有一点，它的 UI 过于简陋，我不是很喜欢。就是它能再好看一点就行，而 Cindy 呢，它的 UI 确实很 OK，并且它的定时任务整理什么的也都还可以。",
+      "normalizedZh": "系统采用严格前后端分离的 Client + Daemon 双态架构：暂缓 Android 客户端开发，前端直接复用并适配 Cindy 的美观 UI 壳子与定时任务（Scheduled Tasks）管理交互；后端大量借鉴 Cindy 的业务组织方式，同时吸收 Paseo 的守护进程会话保活机制，确保前端任意刷新、重载或在启用“退出 App 不退出 Daemon”选项关闭客户端后，后台 Agent 会话均不中断；明确拒绝直接复用 Paseo，避免其为多 Agent 兼容引入的过度抽象与简陋 UI 负担。",
+      "llmSpecEn": "TOPOLOGY & UX STRATEGY: Implement a strictly separated Client + Persistent Daemon architecture (correcting ASR 'client+demo'). Defer Android mobile client development. Reuse and adapt Cindy's UI shell and scheduled-task management UX to avoid low-ROI UI rework and Paseo's austere UI. Reference Cindy's backend architecture heavily while adopting Paseo's daemon session persistence invariant: browser refreshes, client reloads, and UI app exits (when keep-daemon-alive is enabled) MUST NOT interrupt active background agent sessions. Do NOT fork or depend directly on Paseo's over-abstracted multi-agent core.",
+      "hardInvariants": [
+        "MUST enforce strict frontend-backend separation via Client + Persistent Daemon topology.",
+        "MUST guarantee agent session continuity across browser refreshes, reloads, and configurable UI client exits.",
+        "MUST reuse/adapt Cindy UI shell and scheduled-task UX rather than building custom UI from scratch or copying Paseo UI.",
+        "MUST defer Android native client implementation.",
+        "MUST avoid Paseo's excessive multi-harness abstraction bloat in backend design."
+      ],
+      "impactedScopes": [
+        "daemon-session-supervisor",
+        "web-ui-shell",
+        "scheduled-task-engine",
+        "client-reconnect-protocol"
+      ]
+    },
+    {
+      "id": "INTENT-004",
+      "timestamp": "2026-12-02T17:04:00+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "继续补充，我们现在优先适配 agy，cloud code 也可以适配，但是我们前期不会适配太多的 harness",
+      "normalizedZh": "执行引擎（Harness）适配遵循严格收敛策略：前期优先完成 AGY（Antigravity）主力引擎适配，预留并兼容 Claude Code（语音误识别为 cloud code）次级引擎适配，严禁在早期阶段盲目扩展过多 Harness 适配矩阵。",
+      "llmSpecEn": "HARNESS SCOPE CONSTRAINT: Prioritize AGY as the primary Phase 1 harness adapter and support/reserve Claude Code (correcting ASR 'cloud code') as the secondary adapter. Explicitly reject supporting a broad matrix of additional harnesses during early phases to prevent abstraction bloat.",
+      "hardInvariants": [
+        "MUST prioritize AGY as the primary Phase 1 execution harness.",
+        "MUST support/reserve Claude Code as the sole secondary harness target.",
+        "MUST NOT implement additional harness adapters during early phases."
+      ],
+      "impactedScopes": [
+        "agy-harness-adapter",
+        "claude-code-harness-adapter",
+        "harness-registry"
+      ]
+    },
+    {
+      "id": "INTENT-005",
+      "timestamp": "2026-12-02T17:05:17+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "本地写个 JSON 作为小黑板，专门记录我说的话的你理解的 LLM 洗炼 翻译版本 方便后续维护",
+      "normalizedZh": "在本地仓库建立结构化 JSON 意图黑板（docs/intent-blackboard.json），持久化沉淀操作员原始口语/语音输入、术语纠偏、中文工程化提炼及面向 LLM/Subagent 的英文机器规范，作为后续研发维护与防漂移的权威对照账本。",
+      "llmSpecEn": "PERSISTENT INTENT BLACKBOARD: Maintain a versioned local JSON ledger at docs/intent-blackboard.json recording verbatim operator utterances, ASR terminology normalizations, disambiguated zh-CN distillations, and dense imperative en-US LLM specifications for durable maintenance and subagent prompt grounding.",
+      "hardInvariants": [
+        "MUST persist raw utterances alongside ASR corrections, normalizedZh, llmSpecEn, and hardInvariants in docs/intent-blackboard.json.",
+        "MUST keep docs/intent-blackboard.json deterministically formatted (UTF-8, 2-space indent) and updated when core operator intent evolves."
+      ],
+      "impactedScopes": [
+        "governance-ledger",
+        "intent-blackboard",
+        "subagent-prompt-grounding"
+      ]
+    },
+    {
+      "id": "INTENT-006",
+      "timestamp": "2026-12-02T17:22:49+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "外部架构伙伴（Aura）刚对 `packages/agent-bridge/src/` 做了针对本机 `agy 1.5.22` 的真机协议交叉审计，请在顶层组装与 `lo-verifier` 验收阶段一并修正以下 4 项协议细节（全部派发 `flash` 子代理处理）：\n1. 修正 `AgyHarnessAdapter.steer()`（`src/harness/agy-adapter.ts`）：原生 `agy acp` 不存在 `_session/steering` 方法（那是 Cindy `agy-steering.js` 自定义的桥接方法）。请改为对照 Cindy `agy-steering.js` 的真实机制——在活跃 Turn 期间向 `agy acp` 并发发送新的 `session/prompt` 实现真实插话，并保持外层活跃 Turn 直至最新一轮并发 `session/prompt` 结算后再发 `turn_completed`。\n2. 修正 `AgyPartnerCompiler` 的 `model` 字段边界（`src/compiler/agy-compiler.ts`）：实测 `agy 1.5.22` 的 `.md` frontmatter `model:` 仅接受 `flash | pro | flash_lite | inherit`（写入具体模型 ID 如 `gemini-4-carbon-high` 会触发 `Invalid model tier` 导致伙伴被静默跳过）。`frontmatter.model` 仅映射 `manifest.modelTier`，`manifest.harnessModels?.agy` 改由 `AgyHarnessAdapter` 通过 CLI `--model <slug>` 传递；并在 `lo-verifier` 中用 `agy plugin validate` 对样板编译产物做真机校验。\n3. 打通默认工具归一化链路：将 `src/gateway/tool-normalizer.ts` 的 `AgyToolEventNormalizer` + `McpToolResultBucket` 与 `DefaultMcpLifecycleManager` 默认接线进 `AgyHarnessAdapter`，替代仅支持双下划线的 `defaultNormalizeToolFrame`，确保真机 `call_mcp_tool` 与单下划线 `mcp_<server>_<tool>` 开箱即用。\n4. 补齐防扣费启动参数（`src/harness/acp-stdio-transport.ts`）：`buildAgyAcpSpawnArgs` 在 `acp` 子命令前注入根级参数 `['--settings', '{\"useG1Credits\":false}', 'acp', '--disable-telemetry', '--agent', normalizedId]`.",
+      "normalizedZh": "基于外部架构伙伴（Aura）针对本机 agy 1.5.22 的真机协议交叉审计，在顶层组装与 lo-verifier 验收阶段强制落地四项 AGY 协议修正（统一派发 flash 子代理执行）：(1) 修正 AgyHarnessAdapter.steer()（src/harness/agy-adapter.ts）：原生 agy acp 不支持自定义 _session/steering，必须在活跃 Turn 内并发发送新的 session/prompt 实现插话，并保持外层活跃 Turn 挂起直到最新一轮并发 session/prompt 结算后才发射 turn_completed；(2) 修正 AgyPartnerCompiler 的 model 边界（src/compiler/agy-compiler.ts）：agy 1.5.22 的 .md frontmatter model: 仅允许 flash | pro | flash_lite | inherit，具体模型 slug（manifest.harnessModels?.agy）改由 AgyHarnessAdapter 通过 CLI --model <slug> 传入，且 lo-verifier 须执行 agy plugin validate 真机校验样板编译产物；(3) 将 AgyToolEventNormalizer + McpToolResultBucket 与 DefaultMcpLifecycleManager 默认接线进 AgyHarnessAdapter，替换仅支持双下划线的 defaultNormalizeToolFrame，开箱兼容 call_mcp_tool 与单下划线 mcp_<server>_<tool>；(4) 在 buildAgyAcpSpawnArgs（src/harness/acp-stdio-transport.ts）中于 acp 子命令前注入根级防扣费参数 ['--settings', '{\"useG1Credits\":false}', 'acp', '--disable-telemetry', '--agent', normalizedId]。",
+      "llmSpecEn": "AGY 1.5.22 REAL-DEVICE PROTOCOL ALIGNMENT (4 MANDATORY FIXES; DISPATCH FLASH SUBAGENTS): (1) AgyHarnessAdapter.steer() in src/harness/agy-adapter.ts MUST NOT call non-existent native _session/steering; instead send a concurrent session/prompt request during an active turn (matching Cindy agy-steering.js) and hold the outer turn open until the latest concurrent session/prompt settles before emitting turn_completed. (2) AgyPartnerCompiler in src/compiler/agy-compiler.ts MUST map frontmatter.model strictly to manifest.modelTier (flash | pro | flash_lite | inherit) because agy 1.5.22 rejects concrete model slugs with 'Invalid model tier'; pass manifest.harnessModels?.agy via AgyHarnessAdapter CLI '--model <slug>', and verify compiled sample artifacts with 'agy plugin validate' in lo-verifier. (3) Wire AgyToolEventNormalizer + McpToolResultBucket (src/gateway/tool-normalizer.ts) and DefaultMcpLifecycleManager as defaults in AgyHarnessAdapter, replacing defaultNormalizeToolFrame so call_mcp_tool and single-underscore mcp_<server>_<tool> work out of the box. (4) Update buildAgyAcpSpawnArgs in src/harness/acp-stdio-transport.ts to inject root-level anti-credit settings before the acp subcommand: ['--settings', '{\"useG1Credits\":false}', 'acp', '--disable-telemetry', '--agent', normalizedId].",
+      "hardInvariants": [
+        "MUST NOT call _session/steering on native agy acp; steer() MUST dispatch concurrent session/prompt and defer turn_completed until the latest concurrent session/prompt settles.",
+        "MUST restrict .md frontmatter model: to flash | pro | flash_lite | inherit via manifest.modelTier; MUST pass concrete manifest.harnessModels?.agy via CLI --model <slug>.",
+        "MUST validate compiled AGY partner plugin output against real agy plugin validate during lo-verifier checks.",
+        "MUST wire AgyToolEventNormalizer + McpToolResultBucket and DefaultMcpLifecycleManager as defaults in AgyHarnessAdapter to support call_mcp_tool and single-underscore mcp_<server>_<tool>.",
+        "MUST inject ['--settings', '{\"useG1Credits\":false}'] before 'acp' in buildAgyAcpSpawnArgs.",
+        "MUST dispatch execution/verification subtasks for these protocol fixes using flash subagents."
+      ],
+      "impactedScopes": [
+        "agy-harness-adapter",
+        "partner-compiler",
+        "tool-normalizer",
+        "mcp-lifecycle-manager",
+        "acp-stdio-transport",
+        "lo-verifier"
+      ]
+    },
+    {
+      "id": "INTENT-007",
+      "timestamp": "2026-12-02T17:35:54+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "1) 我刚看到一个项目 extensions/agy-bot 你分一个 subagent 看看\n2) 本项目暂且就叫 MBot 吧，检查并更新 AGENTS.md MEMORY.md",
+      "normalizedZh": "确立本项目正式名称为 MBot；同步审查并刷新根目录 AGENTS.md 与 MEMORY.md 为 MBot 权威治理宪章及架构记忆账本，并将历史 paseo-* 目录降级标注为 LEGACY / REFERENCE；同时将 extensions/agy-bot 纳入参考侦察（Scout）样本进行拆解评估，仅作架构对照参考。",
+      "llmSpecEn": "PROJECT IDENTITY & CHARTER SYNCHRONIZATION: (1) Lock the canonical project name as 'MBot' in activeNorthStar and root governance documents. (2) Audit and synchronize root AGENTS.md and MEMORY.md as authoritative MBot charters, explicitly demoting legacy paseo-* directories to LEGACY / REFERENCE status rather than active runtime foundation. (3) Dispatch a dedicated reference scout subagent to inspect extensions/agy-bot for transferable AGY/bot bridge patterns without introducing Paseo host coupling.",
+      "hardInvariants": [
+        "MUST designate 'MBot' as the canonical project name across activeNorthStar, AGENTS.md, and MEMORY.md.",
+        "MUST demote legacy paseo-* directories to LEGACY / REFERENCE status in root governance charters.",
+        "MUST treat extensions/agy-bot strictly as a read-only architectural reference target during reconnaissance."
+      ],
+      "impactedScopes": [
+        "project-identity",
+        "governance-charter",
+        "intent-blackboard",
+        "reference-scout"
+      ]
+    },
+    {
+      "id": "INTENT-008",
+      "timestamp": "2026-12-02T17:45:56+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "INTENT-007 (Aura Round-2 real-binary closure)",
+      "rawUtterance": "外部架构伙伴（Aura）刚用本机真实 `agy 1.5.22` 二进制对 `packages/agent-bridge` 做了二次实跑复核，抓到 1 个 Mock 测试未覆盖的真机启动秒退 Bug 与 1 个对接 Phase 2 Cindy UI 必补的反向 RPC 缺口：\n1. [P0 真机秒退修复] 将 `--model <slug>` 移至 `'acp'` 子命令之前（与 `--settings` 同属根级参数），恢复会话优先 `session/resume` 降级 `session/load`，会话建立后非阻塞尝试 `session/set_model`。\n2. [P1 Phase 2 UI 衔接必补] 补齐 `session/request_permission` 反向请求闭环（`permission_requested` / `permission_resolved` 事件、`respondPermission` 接口、`ask | auto-allow` 策略）。\n3. 新增本机动态探测 `agy` 二进制（零硬编码用户名路径）携带 `harnessModel: 'gemini-4-hydrogen-high'` 跑通真实 `createStdioAcpTransport` -> `initialize` -> `close()` 的真机握手冒烟单测。",
+      "normalizedZh": "针对外部架构伙伴（Aura）使用本机真实 agy 1.5.22 二进制对 packages/agent-bridge 二次实跑复核暴露的真机启动秒退 Bug 与 Phase 2 UI 反向 RPC 缺口，强制执行三项闭环修复：(1) [P0] 将 CLI 参数 --model <slug> 前移至 'acp' 子命令之前（与 --settings 同列根级参数），会话恢复优先调用 session/resume 并降级回退 session/load，会话建立后非阻塞尝试 session/set_model；(2) [P1] 补齐 session/request_permission 反向 RPC 请求闭环，提供 permission_requested / permission_resolved 事件、respondPermission 响应接口及 ask | auto-allow 权限策略；(3) 新增基于本机动态探测 agy 二进制（严禁硬编码用户名路径）的真机握手冒烟测试，携带 harnessModel: 'gemini-4-hydrogen-high' 实跑 createStdioAcpTransport -> initialize -> close()。",
+      "llmSpecEn": "AGY 1.5.22 REAL-BINARY ROUND-2 CLOSURE (3 MANDATORY REPAIRS): (1) [P0 Crash Fix] Move '--model <slug>' before the 'acp' subcommand as a root-level CLI flag alongside '--settings'; prefer 'session/resume' with fallback to 'session/load' on session recovery; attempt 'session/set_model' non-blockingly after session establishment. (2) [P1 Phase 2 UI Bridge] Implement full reverse-RPC closure for 'session/request_permission', emitting 'permission_requested' and 'permission_resolved' events, exposing 'respondPermission', and supporting 'ask | auto-allow' policies. (3) Add a real-binary handshake smoke test that dynamically probes the local 'agy' executable (zero hardcoded user-home paths) and executes 'createStdioAcpTransport -> initialize -> close()' with harnessModel 'gemini-4-hydrogen-high'.",
+      "hardInvariants": [
+        "MUST place '--model <slug>' before the 'acp' subcommand in AGY ACP spawn args alongside '--settings'.",
+        "MUST prefer 'session/resume' with fallback to 'session/load' during session recovery, and attempt 'session/set_model' non-blockingly after session creation.",
+        "MUST complete 'session/request_permission' reverse-RPC handling with 'permission_requested' / 'permission_resolved' events, 'respondPermission' API, and 'ask | auto-allow' policy.",
+        "MUST verify real local 'agy' binary handshake ('createStdioAcpTransport -> initialize -> close()') with dynamic binary discovery (zero hardcoded user paths) and harnessModel 'gemini-4-hydrogen-high'."
+      ],
+      "impactedScopes": [
+        "acp-stdio-transport",
+        "agy-harness-adapter",
+        "permission-rpc-bridge",
+        "real-binary-smoke-test"
+      ]
+    },
+    {
+      "id": "INTENT-009",
+      "timestamp": "2026-12-02T18:05:00+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "现在目录有点繁杂，我觉得目录该整理一下 还有 docs extensions AGENTS.md MEMORY.md README.md -> 选项 A（仓内归档）",
+      "normalizedZh": "采用选项 A 执行全仓目录归档与知识树重构：将 7 个 paseo-* 目录、Customizations、.t3 与旧脚本统一 git mv 归档至 archive/paseo/，claude-code-mod 归档至 archive/claude-code-mod/；清理 extensions/ 中 14 个弃用 Paseo 插件克隆（仅留 agy-bot、orca、t3code）及 .cindy-worktrees/.dev 缓存；对根部 README.md、AGENTS.md、MEMORY.md 执行正交职责去重；新建 docs/design/mbot/ 核心设计树并将旧 Paseo 文档下沉至 docs/archive/paseo/。",
+      "llmSpecEn": "REPOSITORY CONSOLIDATION & IN-REPO ARCHIVAL (OPTION A): (1) Quarantine legacy Paseo packages (paseo-*, Customizations, .t3, Paseo scripts) under archive/paseo/ and prompt-study artifacts under archive/claude-code-mod/ via git mv, retiring legacy Paseo symlink git hooks. (2) Prune 14 obsolete Paseo clones from extensions/ (retaining only agy-bot, orca, t3code) and remove stale .cindy-worktrees/ and .dev/ caches. (3) Deduplicate root README.md (human overview), AGENTS.md (Turn-0 operational charter), and MEMORY.md (architectural micro-kernel & agy 1.5.22 wire truths). (4) Establish docs/design/mbot/ (INDEX.md + 3 shards) as the active design tree and move historical Paseo docs into docs/archive/paseo/.",
+      "hardInvariants": [
+        "MUST quarantine archive/** and docs/archive/** from default agent scans, imports, and edits unless explicitly instructed.",
+        "MUST keep README.md, AGENTS.md, and MEMORY.md orthogonal without duplicating architectural lists.",
+        "MUST maintain docs/design/mbot/ as the authoritative design specification tree for MBot."
+      ],
+      "impactedScopes": [
+        "repository-topology",
+        "archive-quarantine",
+        "documentation-tree",
+        "root-manuals"
+      ]
+    },
+    {
+      "id": "INTENT-010",
+      "timestamp": "2026-12-02T18:09:25+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "正式进入 Phase 2：构建独立常驻 Daemon 服务与多伙伴协同调度底座（packages/daemon-server/，基于 @multiagent/agent-bridge）：\n1. 严守隔离红线：禁止扫描、引用或修改 archive/** 与 docs/archive/**。\n2. 前后端彻底分离的常驻 Daemon（Node >= 22.18 原生 node:sqlite + HTTP JSON API + SSE 增量事件流）：持久化管理 partners/、Conversations、独立话题（Threads，threadRootId 上下文硬隔离）、消息历史、权限待批单与定时任务（Scheduled Routines）；Keep-Daemon-Alive 断线无损重连（afterSeq 补齐流式增量与未决 permission_requested）。\n3. 多伙伴协同与子 Agent 调度运行时：接入 PartnerOrchestrationHub，支持群聊 @partner-id 精准唤醒、未点名静默跳过/NO_REPLY、空闲直醒、忙碌 FIFO 排队、运行中并发 steer 插话、跨伙伴 Task Handoff 状态回传；补齐 ClaudeCodeHarnessAdapter 实际 CLI/stdio 会话驱动闭环实现 agy <-> claude-code 无缝切换。\n4. 面向 Phase 3 Cindy UI 壳的干净 REST/Stream 契约。",
+      "normalizedZh": "正式进入 Phase 2，基于 @multiagent/agent-bridge 在 packages/daemon-server/ 构建前后端彻底分离的独立常驻 Daemon 服务与多伙伴协同调度底座：(1) 严守隔离红线，禁止扫描、引用或修改 archive/** 与 docs/archive/**；(2) 基于 Node >= 22.18 原生 node:sqlite 与 HTTP JSON API + SSE 增量事件流，持久化管理 partners/、Conversations、以 threadRootId 硬隔离上下文的独立 Threads、消息历史、权限待批单与 Scheduled Routines，并支持 Keep-Daemon-Alive 断线无损重连（通过 afterSeq 补齐流式增量与未决 permission_requested）；(3) 接入 PartnerOrchestrationHub 落地多伙伴群聊 @partner-id 精准唤醒、未点名静默跳过/NO_REPLY、空闲直醒、忙碌 FIFO 排队、运行中并发 steer 插话及跨伙伴 Task Handoff 状态回传，同时补齐 ClaudeCodeHarnessAdapter 实际 CLI/stdio 会话驱动闭环，实现 agy <-> claude-code 无缝切换；(4) 对外暴露面向 Phase 3 Cindy UI 壳的干净 REST/Stream 契约。",
+      "llmSpecEn": "PHASE 2 DAEMON & MULTI-PARTNER ORCHESTRATION BASELINE: Build a standalone persistent daemon server in packages/daemon-server/ atop @multiagent/agent-bridge under four core mandates: (1) Strictly quarantine archive/** and docs/archive/** (zero scans, imports, references, or edits). (2) Implement a decoupled persistent daemon using Node >= 22.18 built-in node:sqlite, HTTP JSON API, and SSE incremental event streaming to persist partners/, Conversations, isolated Threads (strict context isolation keyed by threadRootId), message history, pending permission approvals, and Scheduled Routines, guaranteeing Keep-Daemon-Alive lossless reconnect via afterSeq delta replay plus unresolved permission_requested state recovery. (3) Integrate PartnerOrchestrationHub supporting group-chat @partner-id targeted wake-up, silent skip / NO_REPLY when unmentioned, direct wake when idle, FIFO queueing when busy, mid-flight concurrent steer interruption, and cross-partner Task Handoff status write-back; complete the real CLI/stdio session driver loop in ClaudeCodeHarnessAdapter for seamless agy <-> claude-code switching. (4) Expose clean, deterministic REST and SSE stream contracts tailored for the Phase 3 Cindy UI shell.",
+      "hardInvariants": [
+        "MUST NOT scan, import from, reference, or modify archive/** or docs/archive/**.",
+        "MUST persist partners/, Conversations, threadRootId-isolated Threads, message history, permission requests, and Scheduled Routines using Node >= 22.18 built-in node:sqlite.",
+        "MUST enforce strict threadRootId context isolation across independent Threads.",
+        "MUST support Keep-Daemon-Alive lossless client reconnect via afterSeq SSE incremental replay and unresolved permission_requested rehydration.",
+        "MUST enforce PartnerOrchestrationHub group semantics: @partner-id targeted wake-up, silent skip or NO_REPLY when unmentioned, idle direct wake, busy FIFO queue, mid-flight concurrent steer, and cross-partner Task Handoff state write-back.",
+        "MUST complete ClaudeCodeHarnessAdapter real CLI/stdio session driver parity to enable seamless agy <-> claude-code harness switching.",
+        "MUST expose clean frontend-backend decoupled REST and SSE stream contracts for the Phase 3 Cindy UI shell."
+      ],
+      "impactedScopes": [
+        "daemon-server",
+        "claude-code-adapter",
+        "sqlite-store",
+        "group-thread-orchestrator",
+        "routine-scheduler",
+        "http-sse-api"
+      ]
+    },
+    {
+      "id": "INTENT-011",
+      "timestamp": "2026-12-02T19:00:16+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "先完成 Phase 2 真机收口：(1) 修复 Daemon 真机 `agents.json` 未注册问题（默认改为 `'workspace'`，会话 `cwd` 与 `workspaceRoot` 不同时按实际 `cwd` 或 `customAgentsJsonPath` 完成编译与挂载）；(2) 补齐跨引擎原生工具名映射（`read_file` <-> `Read` 等 + 有授权技能时自动追加 `Skill`）与 Claude `.claude-plugin/plugin.json` + `--plugin-dir` 独属技能挂载。随后启动 Phase 3：设计并实现 `packages/web-ui/`（纯 Web Vite + React，复用 Cindy UI 壳视觉与交互体系：主群简洁时间线、独立话题 Thread 抽屉、伙伴在忙状态行、权限确认卡片、定时任务管理工作台，彻底脱离 Electron IPC，通过 HTTP REST + SSE `afterSeq` / `Last-Event-ID` 对接 `@multiagent/daemon-server`）。",
+      "normalizedZh": "完成 Phase 2 真机收口并正式启动 Phase 3 纯 Web 工作台建设：(1) Phase 2 真机收口第一项：修复 Daemon 真机 `agents.json` 未注册缺陷，将 `registerAgentsJson` 默认值改为 `'workspace'`，且当会话 `cwd` 与 `workspaceRoot` 不一致时依据实际 `cwd` 或 `customAgentsJsonPath` 完成编译与挂载；(2) Phase 2 真机收口第二项：补齐 `agy` 与 `claude-code` 跨引擎原生工具名双向映射（如 `read_file` <-> `Read` 等，且存在授权技能时自动追加 `Skill` 工具权限），同时在 Claude Code 侧通过 `.claude-plugin/plugin.json` 与 `--plugin-dir` 实现伙伴独属技能隔离挂载；(3) 启动 Phase 3：在 `packages/web-ui/` 构建基于 Vite + React 的纯 Web 前端，复用 Cindy UI 壳视觉与交互体系（主群简洁时间线、独立话题 Thread 抽屉、伙伴在忙状态行、权限确认卡片、定时任务管理工作台），彻底脱离 Electron IPC，仅通过 HTTP REST 与 SSE `afterSeq` / `Last-Event-ID` 协议对接 `@multiagent/daemon-server`。",
+      "llmSpecEn": "PHASE 2 REAL-CLI CLOSURE & PHASE 3 PURE-WEB CINDY UI SHELL: Complete two real-CLI closure fixes in Phase 2 before launching Phase 3 Web UI delivery: (1) [Daemon agents.json Registration] Default `registerAgentsJson` to `'workspace'` and compile/mount `agents.json` against the active session `cwd` (or `customAgentsJsonPath`) whenever session `cwd` differs from `workspaceRoot`. (2) [Cross-Harness Tool Mapping & Claude Skill Mounting] Implement bidirectional native tool name mapping across AGY and Claude Code (`read_file` <-> `Read`, etc., automatically appending `Skill` when authorized skills are present) and mount partner-exclusive Claude Code skills via `.claude-plugin/plugin.json` and `--plugin-dir`. (3) [Phase 3 Pure-Web UI] Design and implement `packages/web-ui/` using Vite + React, adapting Cindy's visual and interaction shell—concise main group timeline, isolated Thread drawer, partner busy status row, permission approval cards, and scheduled routines workbench—with zero Electron IPC, communicating exclusively with `@multiagent/daemon-server` over HTTP REST and SSE `afterSeq` / `Last-Event-ID`.",
+      "hardInvariants": [
+        "MUST default registerAgentsJson to 'workspace' and compile/mount agents.json against the effective session cwd (or customAgentsJsonPath) when session cwd differs from workspaceRoot.",
+        "MUST perform bidirectional cross-harness native tool name mapping (e.g., read_file <-> Read) and automatically append 'Skill' when a partner has authorized skills.",
+        "MUST mount partner-exclusive Claude Code skills via .claude-plugin/plugin.json and '--plugin-dir' without leaking global customizations.",
+        "MUST implement packages/web-ui/ as a pure Vite + React Web application with zero Electron IPC dependencies.",
+        "MUST connect packages/web-ui/ to @multiagent/daemon-server strictly via HTTP REST and SSE with afterSeq / Last-Event-ID lossless recovery.",
+        "MUST deliver Cindy UI shell interaction parity: concise main group timeline, isolated Thread drawer, partner busy status row, permission approval cards, and scheduled routines workbench."
+      ],
+      "impactedScopes": [
+        "agent-bridge",
+        "daemon-server",
+        "web-ui"
+      ]
+    },
+    {
+      "id": "INTENT-012",
+      "timestamp": "2026-12-02T19:08:16+08:00",
+      "status": "ACTIVE",
+      "rawUtterance": "1) Step 1：Phase 2 真机闭环补丁：(a) PartnerSessionPool 默认 registerAgentsJson: 'workspace' 并支持跨会话 cwd / customAgentsJsonPath 挂载 agents.json；(b) packages/agent-bridge 确定性跨引擎原生工具映射（mapNativeToolName / mapNativeToolsForHarness + 自动追加 Skill）与 .claude-plugin/plugin.json + --plugin-dir 伙伴私有技能挂载。\n2) Phase 2 补丁修完即停，Phase 3 改由 Swarm 接手。",
+      "normalizedZh": "明确 Phase 2 真机闭环补丁范围并执行阶段切换红线：(1) 完成两项 Phase 2 真机闭环补丁——(a) PartnerSessionPool 默认启用 registerAgentsJson: 'workspace'，并在会话 cwd 与 workspaceRoot 不同时按实际 cwd 或 customAgentsJsonPath 编译挂载 agents.json；(b) packages/agent-bridge 落地确定性跨引擎原生工具映射（mapNativeToolName / mapNativeToolsForHarness，存在授权技能时自动追加 Skill）及基于 .claude-plugin/plugin.json 与 --plugin-dir 的伙伴私有技能隔离挂载；(2) Phase 2 补丁验收闭环后立即暂停（Halt），Phase 3 纯 Web 工作台建设交由 Swarm 接手，并由 activeNorthStar.phase3SwarmHandoffBrief 承载 Cindy 渲染架构交接契约。",
+      "llmSpecEn": "PHASE 2 REAL-CLI CLOSURE & HALT-FOR-SWARM HANDOFF: Complete the final two Phase 2 real-CLI closure patches and halt immediately without starting Phase 3 implementation, handing Phase 3 (packages/web-ui/) off to Swarm via activeNorthStar.phase3SwarmHandoffBrief: (1) Default PartnerSessionPool registerAgentsJson to 'workspace' and compile/mount .agents/agents.json against each conversation's effective cwd (or customAgentsJsonPath). (2) Enforce deterministic bidirectional cross-harness tool mapping (mapNativeToolName / mapNativeToolsForHarness with automatic 'Skill' grant when skills exist) and Claude Code partner-exclusive skill mounting via .claude-plugin/plugin.json + '--plugin-dir'. (3) Halt Phase 2 cleanly upon patch verification and delegate Phase 3 pure-Web UI delivery to Swarm.",
+      "hardInvariants": [
+        "MUST complete Phase 2 real-CLI closure patches (registerAgentsJson: 'workspace' + per-cwd/customAgentsJsonPath mounting, cross-harness tool mapping + auto Skill, and .claude-plugin/plugin.json + --plugin-dir mounting) and halt immediately afterward.",
+        "MUST NOT start Phase 3 Web UI code edits in the current orchestrator loop; MUST hand off Phase 3 to Swarm using activeNorthStar.phase3SwarmHandoffBrief."
+      ],
+      "impactedScopes": [
+        "agent-bridge",
+        "daemon-server",
+        "intent-blackboard",
+        "phase3-swarm-handoff"
+      ]
+    },
+    {
+      "id": "INTENT-013",
+      "timestamp": "2026-12-02T19:36:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "INTENT-011 / INTENT-012 (Phase 3 Web UI Hybrid Delivery)",
+      "rawUtterance": "Phase 3 Web UI delivery via Swarm: pure Vite + React workbench in packages/web-ui/ fusing Cindy Macro Shell (SidebarPane, ComposerBar, ThreadDrawer, PartnersView, RoutinesView, Google Sans Flex/Code typography) with Antigravity Micro-Trajectory (CollapsedStepGroup, SubagentCluster, ThinkingFold, InlinePermissionBar, LiveChecklistDock) over daemonClient + daemonStore SSE afterSeq replay.",
+      "normalizedZh": "通过 Swarm 完成 Phase 3 纯 Web 工作台（packages/web-ui/）交付：采用 Vite + React 19 实现零 Electron IPC 依赖的纯浏览器端应用，融合 Cindy 宏观壳层（SidebarPane、8px 多行 ComposerBar、右侧隔离 ThreadDrawer、伙伴工坊 PartnersView、定时任务 RoutinesView 与 Google Sans Flex/Code 字体栈）与 Antigravity 微观轨迹视图（CollapsedStepGroup、SubagentCluster、ThinkingFold、InlinePermissionBar、LiveChecklistDock），通过 daemonClient 与 daemonStore 具名 SSE afterSeq 重放对接 @multiagent/daemon-server。",
+      "llmSpecEn": "PHASE 3 PURE-WEB HYBRID CINDY X ANTIGRAVITY DELIVERY: Complete packages/web-ui/ as a zero-Electron Vite + React 19 workbench uniting Cindy's macro shell (SidebarPane, 8px ComposerBar, isolated ThreadDrawer, PartnersView, RoutinesView, Google Sans Flex / Google Sans Code typography) with Antigravity's micro-trajectory stream (ScopeMessageStream, CollapsedStepGroup, SubagentCluster, ThinkingFold, InlinePermissionBar, LiveChecklistDock) backed by createDaemonClient and daemonStore named SSE afterSeq replay and threadRootId scope isolation.",
+      "hardInvariants": [
+        "MUST keep packages/web-ui/ 100% browser-native with zero Electron IPC or @cindy/* dependencies.",
+        "MUST proxy /api without SSE buffering in vite.config.ts and resume SSE via ?afterSeq with DB-reset cursor recovery.",
+        "MUST isolate messages, drafts, active turns, and inline cards by toScopeKey(conversationId, threadId) without reordering main conversations on thread updates.",
+        "MUST render InlinePermissionBar inside ScopeMessageStream without duplicate permission cards in ConversationInlineCards."
+      ],
+      "impactedScopes": [
+        "web-ui",
+        "daemon-store-sse",
+        "micro-trajectory-ui",
+        "cindy-macro-shell",
+        "design-docs"
+      ]
+    },
+    {
+      "id": "INTENT-014",
+      "timestamp": "2026-12-02T20:45:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "Phase 4A (SessionRunnerBroker + Lock-Free Session Import + Real-Device Acceptance)",
+      "rawUtterance": "1. 补齐根目录 package.json（dev:broker / dev:daemon / dev:ui / verify）；2. SessionRunnerBroker 进程解耦：daemon-server 重启时子进程存活且重连后流式事件零丢失；3. 无锁扫描与导入本机真实会话（b72a43f6-7f51-4008-967d-bd0cf8f58622 自动识别 lead-orchestrator + gemini-pro-orchestrator；7514d656-e1ee-4b5f-9f4f-d09b5ccd0e81 自动识别 default-agy + gemini-4-carbon-medium），完整落库历史消息、思考块与工具步骤，并在续聊时优先原生 resume 降级 deterministic handoff。",
+      "normalizedZh": "落地 Phase 4A 进程热重启解耦与无锁多源会话导入验收闭环：(1) 补齐根目录 package.json 统一调度脚本（dev:broker、dev:daemon、dev:ui、verify）；(2) 实现独立常驻 SessionRunnerBroker（.mbot/broker.json）与 daemon-server 启动重连协调（reconcileBrokerSessions），保证 daemon-server 热重启期间活跃 Turn 子进程存活且流式事件零丢失；(3) 落地无锁 Antigravity/Claude 会话扫描与导入（/api/imports/scan、/api/imports/execute、session_imports 表与 message.meta.trajectory 思考块/工具步骤落库），支持 default-agy（省略 --agent）与全局 ~/.gemini/config/agents/<slug>.md 解析、--app-data-dir 后置于 acp、-32000 Keychain 退避重试以及原生 resume 失败时确定性 handoff 续聊，并完成双真实会话入库 .mbot/daemon.sqlite 验收。",
+      "llmSpecEn": "PHASE 4A BROKER HOT-RESTART DECOUPLING & LOCK-FREE MULTI-SOURCE SESSION IMPORT: (1) Provide root package.json scripts (dev:broker, dev:daemon, dev:ui, verify). (2) Decouple harness child processes into detached SessionRunnerBroker (.mbot/broker.json, ensureSessionRunnerBroker, reconcileBrokerSessions) so daemon-server restarts preserve active turns with zero lost events. (3) Implement lock-free Antigravity Desktop/CLI and Claude Code session scanning and import (/api/imports/scan, /api/imports/execute, session_imports, message.meta.trajectory), supporting native default-agy (useDefaultAgent omitting --agent), global ~/.gemini/config/agents/<slug>.md resolution, --app-data-dir after 'acp', -32000 Keychain auth retry, and native-resume to deterministic-handoff fallback; verify real imports of b72a43f6-7f51-4008-967d-bd0cf8f58622 and 7514d656-e1ee-4b5f-9f4f-d09b5ccd0e81 into .mbot/daemon.sqlite.",
+      "hardInvariants": [
+        "MUST preserve live harness child processes in detached SessionRunnerBroker across daemon-server restarts and recover all missed turn events via afterSeq.",
+        "MUST scan and import external Antigravity/Claude sessions read-only without acquiring or deleting external .lock files.",
+        "MUST place '--app-data-dir <dir>' after the 'acp' subcommand and omit '--agent' when useDefaultAgent is true (default-agy).",
+        "MUST retry AGY -32000 Authentication required RPC errors during session initialization/resume using bounded backoff delays.",
+        "MUST fall back to buildDeterministicHandoffPrompt when external presence locks or cross-storage boundaries prevent native resume."
+      ],
+      "impactedScopes": [
+        "session-runner-broker",
+        "session-imports",
+        "agy-acp-transport",
+        "daemon-reconciler",
+        "real-device-acceptance"
+      ]
+    },
+    {
+      "id": "INTENT-015",
+      "timestamp": "2026-12-02T21:40:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "Phase 4B (Flagship Cindy × Antigravity Web UI Overhaul)",
+      "rawUtterance": "启动 Phase 4B 旗舰级 Web UI 升级（packages/web-ui/）：移除旧版顶部三段 Tab、双白色新建按钮与虚线空框；重做 Cindy 纵向 SidebarTopNav、内联零位移搜索、置顶+伙伴双层花名册、可拖拽侧栏与 52px 纯图标窄轨；空会话画布改为黄金比例居中 NewCollaborationHome + HeroComposer + 本机最近会话一键接力条；落地多源分组 SessionImportModal、46px ConversationHeaderBar（真实 --agent / Default Agent / 模型 / Broker 健康度徽标）、历史落库 message.meta.trajectory 与实时流式完全同构的微轨迹折叠树、PartnerSoulDrawer 宪章抽屉、Routines 表格/卡片双视图以及统一滚动可调宽 ThreadDrawer。",
+      "normalizedZh": "落地 Phase 4B 旗舰级纯 Web 工作台重构（packages/web-ui/）：(1) 侧边栏升级为 Cindy 纵向 SidebarTopNav、零图标位移 SidebarInlineSearch、伙伴与置顶对话双层花名册、220..380px 拖拽调宽及 52px 纯图标窄轨；(2) 未选中会话时主画布呈现黄金比例居中 NewCollaborationHome（HeroComposer 零弹窗直发 DM/群聊 + RecentLocalSessionsStrip 本机会话一键接力），并全局挂载多源项目分组 SessionImportModal；(3) 主对话区配备 46px ConversationHeaderBar（展示 Default Agent / --agent <slug>、模型、cwd 一键复制与 Broker 健康度），实现历史导入/落库 message.meta.trajectory 与实时 SSE turn_event 同构渲染（ThinkingFold、CollapsedStepGroup、SubagentCluster），且绝不误吞无散文纯工具轮次；(4) 升级 ComposerSendButton 彩虹呼吸停止环、统一滚动可拖拽 ThreadDrawer（320..560px）、PartnerSoulDrawer 宪章检视抽屉与 Routines 表格/卡片双视图，且全量按钮/徽标严禁折行。",
+      "llmSpecEn": "PHASE 4B FLAGSHIP CINDY X ANTIGRAVITY WEB UI OVERHAUL: Upgrade packages/web-ui/ to flagship desktop-grade polish while remaining 100% browser-native: (1) Replace legacy segmented tabs and creation modals with vertical SidebarTopNav, zero-shift SidebarInlineSearch, collapsible PartnersRosterSection, pinned ConversationRow list, resizable sidebar (220..380px), and 52px SidebarIconRail. (2) Render golden-ratio centered NewCollaborationHome (HeroComposer one-shot createAndSend + RecentLocalSessionsStrip) when activeConversationId is null, and mount global SessionImportModal for multi-source project-grouped batch imports. (3) Add 46px ConversationHeaderBar (resolveConversationLaunchInfo + resolveBrokerHealth) and render historical message.meta.trajectory identically to live SSE turns via extractHistoricalTrajectory, preserving empty-prose tool turns. (4) Deliver PartnerSoulDrawer, dual-view RoutinesView (RoutineTable + RoutineCard), and resizable unified-scroll ThreadDrawer (320..560px) with strict nowrap discipline across all pills and controls.",
+      "hardInvariants": [
+        "MUST keep packages/web-ui/ 100% browser-native without @cindy/* or Electron IPC imports and invoke Phase 4A endpoints with zero 400/404 probes.",
+        "MUST render NewCollaborationHome when activeConversationId is null and support resizable sidebar (220..380px) plus 52px icon rail mode.",
+        "MUST render historical message.meta.trajectory turns identically to live SSE trajectories without suppressing empty-prose tool turns.",
+        "MUST enforce white-space: nowrap across buttons, badges, and segmented controls and keep every web-ui source/test file <= 500 lines."
+      ],
+      "impactedScopes": [
+        "web-ui-shell",
+        "sidebar-and-import-modal",
+        "hero-home-and-composer",
+        "historical-trajectory-parity",
+        "partners-routines-threads"
+      ]
+    },
+    {
+      "id": "INTENT-016",
+      "timestamp": "2026-12-03T00:05:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "Phase 5 (Non-Destructive Settings Hub, Partner CRUD & Single-Port Static SPA)",
+      "rawUtterance": "落地 Phase 5：非破坏性 SettingsView 设置中心与侧栏收口（SidebarFooterBar + 内联 Daemon/Broker 诊断）、可写 Partner CRUD（PartnerCrudService + PartnerEditorDrawer 含 SOUL.md 编辑器与可折叠 Epoch SHA-256）、.mbot/settings.json 持久化（GET/PUT /api/settings）以及 :4310 单端口静态 SPA 托管。",
+      "normalizedZh": "落地 Phase 5 设置中心、可写伙伴 CRUD 与单端口托管：(1) 将侧边栏高频入口收口至 SidebarFooterBar，提供非破坏性 SettingsView 设置中心与内联 Daemon/Broker 诊断面板；(2) 基于 PartnerCrudService 与 PartnerEditorDrawer 落地完整伙伴创建/编辑/删除（GET /api/partners/:id/detail、POST/PUT/DELETE /api/partners），支持 SOUL.md 编辑与可折叠 Epoch SHA-256；(3) 通过 WorkbenchSettingsStore 持久化 .mbot/settings.json（GET/PUT /api/settings）；(4) 在 daemon-server 内置 static-ui-handler.ts 实现 :4310 单端口 SPA 静态资源托管。",
+      "llmSpecEn": "PHASE 5 SETTINGS HUB, WRITABLE PARTNER CRUD & SINGLE-PORT STATIC SPA: (1) Declutter sidebar into SidebarFooterBar and mount non-destructive SettingsView with inline Daemon/Broker diagnostics, General settings, Partners CRUD, Inline Session Import, and RoutinesView. (2) Deliver PartnerCrudService (GET /api/partners/:id/detail, POST /api/partners, PUT /api/partners/:id, DELETE /api/partners/:id) and PartnerEditorDrawer featuring SOUL.md editing and collapsible runtimeEpochSha256. (3) Persist .mbot/settings.json via WorkbenchSettingsStore (GET/PUT /api/settings). (4) Host packages/web-ui/dist on daemon port 4310 via createStaticUiHandler.",
+      "hardInvariants": [
+        "MUST protect built-in partners (default-agy, default-claude) from destructive edits or deletion in PartnerCrudService.",
+        "MUST persist global workbench settings atomically to .mbot/settings.json without clobbering unknown fields.",
+        "MUST keep /api/* JSON 404 responses isolated from SPA history fallback in createStaticUiHandler."
+      ],
+      "impactedScopes": [
+        "settings-hub",
+        "partner-crud",
+        "workbench-settings-store",
+        "static-ui-hosting"
+      ]
+    },
+    {
+      "id": "INTENT-017",
+      "timestamp": "2026-12-03T00:12:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "Phase 6A (Engines, Credential Import & Zero-Turn Model Catalog)",
+      "rawUtterance": "落地 Phase 6A：引擎自动探测与自定义路径、agy usage --json 5h/weekly 配额、Antigravity OAuth token 导入/重置（0o600 原子写入 + 零轮次 ACP 校验 + 无损回滚）、Claude env/JSON 片段及 ~/.claude/settings.json 与 ~/.cc-switch/cc-switch.db FICLONE 供应商导入、零轮次 /api/models/catalog（直连模型排在 Orchestrator 前）以及 Web UI 实时解析预览与模型目录表。",
+      "normalizedZh": "落地 Phase 6A 引擎凭证管理与零轮次模型目录：(1) EngineService 实现 agy/claude 二进制自动发现、自定义路径覆盖及 agy usage --json 5h/weekly 配额解析（GET/PUT /api/engines/status）；(2) parseAntigravityImportToken + importAntigravityTokenWithRollback 实现 0o600 原子写入、零轮次 ACP 校验及失败无损回滚（POST /api/engines/antigravity/{import-token,reset-auth}）；(3) parseClaudeEnvOrJsonSnippet + scanLocalClaudeProviders 无锁读取 ~/.claude/settings.json 与 ~/.cc-switch/cc-switch.db FICLONE 快照（GET /api/engines/claude/local-providers、POST /api/engines/claude/import-config）；(4) 零轮次 GET /api/models/catalog 将直连模型排在 Orchestrator 之前，并在 Web UI 提供实时自动补全预览与 ModelsCatalogTable。",
+      "llmSpecEn": "PHASE 6A ENGINE DISCOVERY, CREDENTIAL IMPORT & ZERO-TURN MODEL CATALOG: (1) Implement EngineService binary discovery, custom path overrides, account identity, and agy usage --json 5h/weekly quota parsing via GET/PUT /api/engines/status. (2) Implement parseAntigravityImportToken and POST /api/engines/antigravity/{import-token,reset-auth} with 0o600 atomic writes, zero-turn ACP verification, and lossless rollback. (3) Implement parseClaudeEnvOrJsonSnippet, GET /api/engines/claude/local-providers (scanning ~/.claude/settings.json and ~/.cc-switch/cc-switch.db via FICLONE snapshot), and POST /api/engines/claude/import-config. (4) Serve zero-turn GET /api/models/catalog ordering direct models before Orchestrator, surfaced in Web UI EnginesSettingsSection, live token/env auto-completion preview, and ModelsCatalogTable.",
+      "hardInvariants": [
+        "MUST verify imported Antigravity tokens via zero-turn ACP handshake and restore previous token bytes on failure.",
+        "MUST read ~/.cc-switch/cc-switch.db exclusively through read-only FICLONE snapshots without locking external files.",
+        "MUST probe GET /api/models/catalog without dispatching session/prompt or triggering model billing."
+      ],
+      "impactedScopes": [
+        "engine-service",
+        "antigravity-token-import",
+        "claude-provider-import",
+        "zero-turn-model-catalog"
+      ]
+    },
+    {
+      "id": "INTENT-018",
+      "timestamp": "2026-12-03T00:20:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "Phase 6B (Partner Defaults, Dual-Mode Sessions & UnifiedModelSelector)",
+      "rawUtterance": "落地 Phase 6B：PartnerManifestSchema 扩展伙伴默认引擎/模型/推理强度/ultracode/回退模型/四档权限及 mainAgent/subagent 布尔开关；双模式会话（main-agent | custom-partner）与 binaryPathOverride/extraEnv 注入；HarnessSessionHandle.updateSessionConfig 与 SessionRunnerBroker session.configure RPC（Claude --settings 与 apply_flag_settings 联动保留 effortLevel + ultracode:true 且 minimal->low；AGY 同步四档 permissionMode 与 thought_level）；Web UI 落地 UnifiedModelSelector（EffortSlider + Ultracode 开关 + 默认继承选项）。",
+      "normalizedZh": "落地 Phase 6B 伙伴运行默认项、双模式会话与统一模型选择器：(1) PartnerManifestSchema 新增 defaultHarness、defaultModel、defaultEffort、ultracode、fallbackModels、defaultPermissionMode 与 mainAgent/subagent 开关；(2) 支持 main-agent | custom-partner 双模式会话及 binaryPathOverride/extraEnv 注入；(3) 实现 HarnessSessionHandle.updateSessionConfig 与 SessionRunnerBroker session.configure RPC——Claude 侧启动 --settings 与运行期 apply_flag_settings 同步保留 { effortLevel, ultracode: true }（clampEffortForClaude 将 minimal 钳位为 low），AGY 侧通过 session/set_config_option / session/set_mode 同步四档 permissionMode 与 thought_level；(4) Web UI 在 HeroComposer、ComposerBar 与 PartnerEditorDrawer 统一挂载 UnifiedModelSelector（含 EffortSlider、Ultracode 开关及默认继承选项）。",
+      "llmSpecEn": "PHASE 6B PARTNER RUNTIME DEFAULTS, DUAL-MODE SESSIONS & UNIFIED MODEL SELECTOR: (1) Extend PartnerManifestSchema with defaultHarness, defaultModel, defaultEffort, ultracode, fallbackModels, defaultPermissionMode, mainAgent, and subagent. (2) Support OpenPartnerSessionRequest.sessionMode ('main-agent' | 'custom-partner'), binaryPathOverride, extraEnv, and live HarnessSessionHandle.updateSessionConfig + SessionRunnerBroker session.configure RPC. (3) In ClaudeCodeHarnessAdapter, inject startup --settings and runtime apply_flag_settings preserving { effortLevel, ultracode: true } when ultracode is true (clamping minimal -> low via clampEffortForClaude); in AgyHarnessAdapter, sync 4-tier permissionMode and thought_level via syncAgySessionConfig. (4) Mount Cindy-style UnifiedModelSelector (EffortSlider + Ultracode toggle + default/inherit option) across HeroComposer, ComposerBar, and PartnerEditorDrawer.",
+      "hardInvariants": [
+        "MUST co-preserve ultracode: true whenever patching effortLevel via Claude apply_flag_settings.",
+        "MUST clamp EffortLevel 'minimal' to 'low' for Claude Code CLI compatibility.",
+        "MUST propagate live runtime config changes through SessionRunnerBroker session.configure RPC without restarting compatible sessions."
+      ],
+      "impactedScopes": [
+        "partner-manifest-defaults",
+        "dual-mode-sessions",
+        "live-session-configure",
+        "unified-model-selector"
+      ]
+    },
+    {
+      "id": "INTENT-019",
+      "timestamp": "2026-12-03T00:28:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "Integration Polish (2-Source 5-Variant Import + Conversation Archive/Delete + Universal Override)",
+      "rawUtterance": "收口两项集成增强：(1) 2 源 5 变体会话导入（ImportSourceId 收敛为 antigravity | claude 并兼容旧别名，扫描 ~/.gemini/{antigravity,antigravity-cli,antigravity-ide,antigravity-preview/insiders,gemini/gemini-app} 及动态发现目录，按最新存在转录文件 mtimeMs 去重并保留 variantLabel 与 appDataDir）；(2) 对话归档/级联删除与全局可空模型覆盖（conversations.archived_at 迁移、PATCH /api/conversations/:id、级联 DELETE /api/conversations/:id 清理会话与 session_imports、PATCH /api/conversations/:id/runtime 与 /runtime-config 支持主 Agent 与自定义伙伴的统一可空覆盖，SidebarPane 挂载归档抽屉）。",
+      "normalizedZh": "完成会话导入双源整合与对话生命周期闭环：(1) 将顶层 ImportSourceId 收敛为 'antigravity' | 'claude'（向下兼容旧别名），扫描全部 5 类 ~/.gemini/* 变体（antigravity、antigravity-cli、antigravity-ide、antigravity-preview/insiders、gemini/gemini-app 及动态发现目录），按最新存在转录文件 mtimeMs 去重并标注 variantLabel 与 appDataDir；(2) 新增 conversations.archived_at 无损迁移、PATCH /api/conversations/:id（title/archived）、级联 DELETE /api/conversations/:id（closeConversationSessions + deleteConversationCascade 重置 session_imports）、跨 Main Agent 与 Custom Partner 的可空 runtime 覆盖（PATCH /api/conversations/:id/runtime 与 /runtime-config）及侧栏归档对话抽屉。",
+      "llmSpecEn": "INTEGRATION POLISH (2-SOURCE 5-VARIANT IMPORT & CONVERSATION LIFECYCLE / UNIVERSAL OVERRIDE): (1) Consolidate top-level ImportSourceId to 'antigravity' | 'claude' (accepting legacy aliases), scan all 5 ~/.gemini/ variants (antigravity, antigravity-cli, antigravity-ide, antigravity-preview/insiders, gemini/gemini-app plus dynamic ~/.gemini/* discovery), deduplicate by latest existing transcript mtimeMs, and preserve variantLabel + appDataDir. (2) Add zero-loss conversations.archived_at SQLite migration, PATCH /api/conversations/:id (title, archived), cascading DELETE /api/conversations/:id (closeConversationSessions + deleteConversationCascade resetting session_imports), universal nullable modelOverride/effortLevel/ultracode/harness across Main Agent and Custom Partner sessions via PATCH /api/conversations/:id/{runtime,runtime-config}, and archived conversations drawer in SidebarPane.",
+      "hardInvariants": [
+        "MUST deduplicate multi-variant ~/.gemini/* session candidates by latest existing transcript mtimeMs while preserving variantLabel and appDataDir.",
+        "MUST close active pooled/brokered sessions and reset session_imports atomically on DELETE /api/conversations/:id.",
+        "MUST support nullable runtime overrides across both Main Agent and Custom Partner conversations without requiring custom partner conversion."
+      ],
+      "impactedScopes": [
+        "multi-variant-session-import",
+        "conversation-archive-delete",
+        "universal-runtime-override",
+        "sidebar-archived-drawer"
+      ]
+    },
+    {
+      "id": "INTENT-020",
+      "timestamp": "2026-12-03T01:00:00+08:00",
+      "status": "ACTIVE",
+      "operatorRef": "Two-Stage Conversation Trash Bin & Unified Antigravity Naming",
+      "rawUtterance": "1. 两段式对话回收站（conversations.trashed_at 迁移、PATCH /api/conversations/:id { trashed }、DELETE /api/conversations/:id 阶段 1 软移入回收站 vs 阶段 2 ?permanent=true 永久级联清理，以及 DELETE /api/conversations/trash 一键清空回收站）；2. 统一 UI 与导入扫描器的 Antigravity 命名（去除 AGY / AGY CLI 标签区分，内置 default-agy 展示名为 Antigravity）。",
+      "normalizedZh": "落地两段式对话回收站与 Antigravity 统一命名规范：(1) 新增 conversations.trashed_at 迁移，PATCH /api/conversations/:id 支持 { trashed }，DELETE /api/conversations/:id 区分阶段 1 软移入回收站（mode: 'trashed'）与阶段 2 ?permanent=true 永久级联清理（mode: 'permanent'），并新增 DELETE /api/conversations/trash 清空回收站接口；(2) 全链路统一 UI 与会话导入扫描器的 Antigravity 命名，移除 AGY / AGY CLI 标签区分，内置 default-agy 展示名称统一为 Antigravity。",
+      "llmSpecEn": "TWO-STAGE CONVERSATION TRASH BIN & UNIFIED ANTIGRAVITY NAMING: (1) Add conversations.trashed_at SQLite migration, PATCH /api/conversations/:id { trashed } support, two-stage DELETE /api/conversations/:id (Stage-1 soft-trash mode 'trashed' vs Stage-2 ?permanent=true permanent cascade mode 'permanent'), and DELETE /api/conversations/trash (emptyConversationTrash) returning purgedIds/purgedCount. (2) Unify Antigravity naming across Web UI and import scanner: resolveAntigravityVariantLabel returns 'Antigravity' (removing AGY / AGY CLI label distinctions) and built-in default-agy displays as 'Antigravity'.",
+      "hardInvariants": [
+        "MUST soft-trash untrashed conversations on DELETE /api/conversations/:id unless ?permanent=true is supplied, closing active sessions cleanly.",
+        "MUST support DELETE /api/conversations/trash to permanently purge all trashed conversations and reset session_imports.",
+        "MUST surface unified 'Antigravity' naming for all 5 ~/.gemini/* import variants and built-in default-agy without AGY / AGY CLI label splits."
+      ],
+      "impactedScopes": [
+        "conversation-trash-bin",
+        "antigravity-naming-unification"
+      ]
+    },
+    {
+      "id": "INTENT-021",
+      "timestamp": "2026-12-03T02:05:00+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "DELIVERED",
+      "operatorRef": "Phase 7 Delivered (Compute-Lease Kernels, Self-Owned Codemode MCP, LSM-Tree Group Blackboard, Two-Surface UI & 5 UX/Runtime Fixes)",
+      "completionNotes": "Implemented and verified across packages/agent-bridge, packages/daemon-server, and packages/web-ui: MbotRuntimeMcpServer (codemode), CapabilityRegistryService, GroupBlackboardStore + L0 perception-distiller + compactAndLearn, SessionLeasePolicy rotation, Two-Surface Group-centric UI (GroupBlackboardDrawer + CapabilitiesHubSection + PartnerGrantsSection), plus 5 UX/runtime fixes (SSE/Broker exponential-backoff auto-reconnect in daemonSse.ts, EngineService status cache, Claude dynamic model catalog probing in claude-model-catalog.ts, 1-partner Group projection/member addition, and live runtime/navigation polish).",
+      "rawUtterance": "--agent 只是为了确认 Bot 的 prompt 能在 system prompt 里面，同时移除无用的内置 prompt；我们不能继承 agy 和其他 harness 的 skill 和 MCP，需要自行维护映射（参考 Claude 动态感知、Maka/Alma 技能与 MCP 整理，代码执行参考 pi 的 codemode）。我们其实只需要伙伴页面和群页面（更多是在群里安排工作，甚至无需固定一个底层会话）。在 system prompt 说明群内黑板，让正常的 user 消息带默认 20 条 LLM 清洗后的黑板内容（ID：内容），Agent 想读更早历史可以自己往前翻；接入 compact 或 learn 作为归档，将此前所有 LLM 沉淀后的熟料内容进一步沉淀，概括项目状态与用户之前的行为和需求，省出空间，当新消息进来先由前置感知 Agent 识别意图推测正确需求再派给对应伙伴干活。",
+      "normalizedZh": "确立 Phase 7 终局架构演进蓝图：(1) 纯算力租约内核与零宿主继承——AGY (--agent + inheritCustomizations:false) 与 Claude Code (--system-prompt + --setting-sources \"\" + --strict-mcp-config) 仅用于固化纯净 SOUL.md 与黑板协议并剥离内置冗余提示词，严禁继承宿主原生 Skill/MCP，底层会话按租约动态复用或无感轮转；(2) 自有能力池与 mbot-runtime codemode 元 MCP——自维护 .mbot/skills 与 .mbot/mcp.json（支持扫描导入 Claude/Alma/Maka/cc-switch 及伙伴级 { enabled, pinned } 与 delegatesTo 配置），通过单一静态 codemode 沙箱工具实现渐进式披露、并发调用与大输出裁剪，100% 保护 Byte-0 前缀缓存；(3) LSM-Tree 单轴群黑板与 L0 需求感知——取消群内繁琐的人工子任务切分，在 System Prompt 声明黑板契约，L0 感知/清洗层将每轮交互脱水为 E-seq 条目（默认注入最近 20 条热窗，Agent 可通过 codemode 自主翻页检索或调取原文信标），并通过 compact + learn 对超水位的一阶熟料执行二阶 ADD/SUPERSEDE/REVOKE 归档沉淀（提炼项目状态 S-ID 与用户行为需求偏好 U-ID/G-ID），前置消歧后追加于用户逐字原话尾部派发对应伙伴；(4) 双页面产品收敛——主界面收敛为「群工作台（含黑板透视与一键 Compact & Learn 抽屉，单人协作即 1 伙伴群）」与「伙伴及能力中枢（整合伙伴、自有 Skill/MCP、引擎凭证与会话导入）」。",
+      "llmSpecEn": "PHASE 7 ARCHITECTURE BLUEPRINT (COMPUTE-LEASE KERNELS, SELF-OWNED CODEMODE META-MCP, LSM-TREE GROUP BLACKBOARD & TWO-SURFACE WORKBENCH): (1) Enforce pure compute-lease harness isolation: use --agent / --system-prompt solely to mount pure SOUL.md + static blackboard rules while stripping built-in prompts and blocking all host Skill/MCP inheritance; manage CLI processes as rotatable session leases. (2) Centralize self-owned .mbot/skills/ ({ enabled, pinned }, contentSha256 fingerprint) and .mbot/mcp.json (with local importers for Claude, Alma, Maka, and cc-switch) behind a single static mbot-runtime codemode sandbox MCP tool to preserve Byte-0 Prompt Cache immutability. (3) Implement an LSM-Tree single-axis Group Blackboard: L0 Pre/Post-Turn LLM middleware distills turns + deterministic ToolFootprintDigest into Tier-1 E-<seq> entries (injecting Tier-2 digests + latest 20 E-<seq> entries by default while exposing board_page, board_search, and board_raw inside codemode for autonomous agent lookback); unify compact + learn to fold older Tier-1 distilled entries into bounded Tier-2 S-<id> (project state) and U-<id>/G-<id> (learned operator behavior & requirement priors) via ADD/SUPERSEDE/REVOKE patches, pairing L0 pre-turn disambiguation with Verbatim-First Tail Injection (<perceived_intent>). (4) Consolidate Web UI into two primary surfaces: Groups Workspace (treating 1-partner chats as 1-member Groups, with live Blackboard Drawer & Compact/Learn trigger) and Unified Partners & Capabilities Hub.",
+      "hardInvariants": [
+        "MUST block all host-inherited Skills and MCP servers across AGY and Claude Code, exposing self-managed capabilities through a static Byte-0 mbot-runtime codemode MCP tool.",
+        "MUST preserve user verbatim text first and append L0 <perceived_intent> and <group_blackboard> snapshots at the message tail without mutating Byte-0 System Prompts.",
+        "MUST execute compact + learn over already-distilled Tier-1 E-<seq> entries using ADD/SUPERSEDE/REVOKE key-value patches (never recursive prose summarization) while keeping full cold history pagable via codemode.",
+        "MUST unify standalone DM silos into the Groups Workspace model (1-partner Group compatibility) and consolidate configuration into the Partners & Capabilities Hub."
+      ],
+      "impactedScopes": [
+        "compute-lease-harnesses",
+        "mbot-runtime-codemode-mcp",
+        "self-managed-skills-mcp-pool",
+        "lsm-group-blackboard-and-l0-perception",
+        "two-surface-group-workbench"
+      ]
+    },
+    {
+      "id": "INTENT-022",
+      "timestamp": "2026-12-04T10:30:00+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "BACKEND_DELIVERED",
+      "operatorRef": "Phase 8 (Companion Distiller, Rolling 250K Epochs, Peer Awareness, Transaction Dispatcher & Session ID Resolver)",
+      "completionNotes": "Backend delivered across @multiagent/agent-bridge and @multiagent/daemon-server and synchronized into Shard 09 (status: CURRENT) and MEMORY.md: trimMessageForDistiller, 1:1 zero-tool CompanionDistillerService Two-Beat pipeline, Three-Gate anti-recursion, append-only delta mode + TurnUsageMetrics telemetry, EpochStore + session_epochs (with harness column) 180K/250K rolling epochs and buildEpochHandoffPacket, queryPeerActivityIndex + codemode tools.peer_activity, BlackboardTransactionDispatcher (POST /api/blackboard/transactions), and SessionIdResolver (GET /api/conversations/:id/sessions, GET /api/sessions/resolve/:externalSessionId). Optional WebUI epoch/peer badge follow-up remains pending.",
+      "rawUtterance": "先写文档，然后再安排 subagent 去执行 / 我们应该专门写一个接口用于投递黑板事务... 我们还需要一个专门的 ID 解析器...",
+      "normalizedZh": "确立 Phase 8 伴生提炼、无损滚动 Epoch 与跨对话感知架构并优先冻结文档再派发执行：(1) 双轨存储与统一 DM/群聊事件流（messages 原文不可变 + group_blackboard_entries E-<seq> 结构化提炼 + cwd 跨对话 peer_activity 索引按需拉取）；(2) 0ms Pre-Trimmer（trimMessageForDistiller）与 1:1 零工具伴生会话提炼器（CompanionDistillerService Two-Beat：Beat 1 2_800ms fail-open 尾部追加 <companion_brief>，Beat 2 异步沉淀 E-<seq>，80K 自轮转）；(3) 三重防递归隔离门（Top-Level 边界 + session_role + distill_mode）；(4) 仅追加前缀缓存保护 + 180K 软预热 / 250K 硬轮转 session_epochs（含 harness 列）与三层防漂移交接包；(5) 专用黑板事务投递接口（BlackboardTransactionDispatcher + POST /api/blackboard/transactions）与双向会话 ID 解析器（SessionIdResolver + GET /api/conversations/:id/sessions + GET /api/sessions/resolve/:externalSessionId）。",
+      "llmSpecEn": "PHASE 8 COMPANION DISTILLER, ROLLING 250K EPOCHS, PEER AWARENESS, TRANSACTION DISPATCHER & SESSION ID RESOLVER: Document Shard 09 before delegating implementation across @multiagent/agent-bridge and @multiagent/daemon-server: (1) Dual-track verbatim messages + distilled E-<seq> entries with cwd-scoped queryPeerActivityIndex and on-demand codemode tools.peer_activity. (2) Deterministic 0ms trimMessageForDistiller (>800 char collapse/head-mid-tail sampling) feeding a 1:1 zero-tool CompanionDistillerService Two-Beat pipeline (Beat 1 2_800ms fail-open <companion_brief> tail append preserving verbatim user text; Beat 2 async E-<seq> distillation; 80K companion self-rollover). (3) Three-Gate isolation (top-level boundary, session_role='primary' allowlist, conversations.distill_mode='auto'|'off'). (4) Append-only KV-cache prefix invariant with TurnUsageMetrics telemetry, EpochStore + session_epochs (including harness column) 180K soft pre-warm / 250K hard rollover, and 3-layer buildEpochHandoffPacket. (5) Dedicated BlackboardTransactionDispatcher (POST /api/blackboard/transactions) and bidirectional SessionIdResolver (GET /api/conversations/:id/sessions, GET /api/sessions/resolve/:externalSessionId).",
+      "hardInvariants": [
+        "MUST preserve verbatim user prompts intact when appending Beat 1 <companion_brief> and fail open within 2_800ms.",
+        "MUST enforce Three-Gate isolation so subagent, routine, ephemeral, and companion_distiller sessions never trigger recursive distillation.",
+        "MUST keep active physical sessions append-only during delta turns and rotate via EpochStore + 3-layer buildEpochHandoffPacket at 250K tokens (soft pre-warm at 180K).",
+        "MUST route external blackboard transaction submissions through BlackboardTransactionDispatcher (POST /api/blackboard/transactions) and resolve conversationId <-> externalSessionId/harness via SessionIdResolver."
+      ],
+      "impactedScopes": [
+        "companion-distiller",
+        "rolling-session-epochs",
+        "peer-activity-awareness",
+        "blackboard-transaction-dispatcher",
+        "session-id-resolver"
+      ]
+    },
+    {
+      "id": "INTENT-023",
+      "timestamp": "2026-12-07T09:00:00+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "DELIVERED",
+      "operatorRef": "Tracks T21–T24 & Direct Pi mcp__mbot Integration (573/573 Workspace Tests)",
+      "completionNotes": "Delivered across @multiagent/agent-bridge, @multiagent/daemon-server, @multiagent/web-ui, and skills/mbot-api/: T21 codemode timeout/dedupe/Spawn-and-Wake/CLI exit guard; T22 workspace W-* blackboard, deterministic script routines, and scoped lo-scout read-only CLI; T23 plain-HTTP clipboard/UUID polyfills, <=640px mobile UI overhaul, and composerDraftPersistence; T24 7-tool :4310/mcp with compact mbot-mcp-projection.ts + unique short-prefix IDs + direct Pi ~/.pi/agent/mcp.json tools.mcp__mbot__* zero-hop invocation.",
+      "rawUtterance": "完成 T21–T24 全链路演进并把 @Aura codemode 内直调 tools.mcp__mbot__* 升格为首选零中转路径（node:http 兜底）：65s codemode 超时与 15s 防重派发、工作区级 W-* 黑板、无 LLM 脚本定时任务、lo-scout 只读 CLI、纯 HTTP 剪贴板兜底与 <=640px 移动端适配、草稿防丢持久化，以及 7 工具 :4310/mcp（含紧凑正文投影与短前缀解析）与 Pi mcp__mbot__* 直连。",
+      "normalizedZh": "完成 T21–T24 工程演进与直连 Pi mcp__mbot 闭环（全仓 573/573 测试通过）：(1) T21 稳定性收口——mbot-runtime codemode 默认超时提升至 65_000ms、15s (parentConversationId, parentThreadId, harness, role, normalizedTitle) 防重派发（managed-harness-dedupe.ts）、Spawn-and-Wake 技能迁移及 cli.ts process.exit() + 5s 强退定时器根治 node --watch 僵尸进程；(2) T22 三大支柱——工作区级 W-* 黑板（workspace-scope-helper.ts 按 path.resolve(cwd) 零迁移隔离）、无 LLM 脚本定时任务（contracts-routine.ts、routine-script-store.ts、routine-script-runner.ts 异常/超时/正则匹配才触发 <routine_script_alert> 唤醒 LLM 并豁免 IdleReleaseWatcher）、lo-scout 只读 CLI 沙箱（readonly-cli.ts + scout-readonly-binding.ts）；(3) T23 移动端与纯 HTTP 体验升级——clipboard.ts + insecureContextPolyfill.ts、<=640px Paseo/Cindy 风格底栏抽屉与内嵌头像、图标化权限与 Ultracode、固定高度 UnifiedModelSelector、文件夹条上移至 HeroComposer 上方及 composerDraftPersistence.ts 三路合并防丢草稿；(4) T24 与 Pi 直连——:4310/mcp 升级为 7 静态工具并默认紧凑投影（mbot-mcp-projection.ts 去噪 + 短前缀解析），通过 ~/.pi/agent/mcp.json 在 @Aura codemode 内直调 tools.mcp__mbot__* 作为首选零中转路径，保留 node:http 作为兜底。",
+      "llmSpecEn": "TRACKS T21–T24 & DIRECT PI MCP INTEGRATION: Verified at 573/573 workspace tests (2026-12-07). (1) T21: Raise DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS to 65_000 in MbotRuntimeMcpServer & RuntimeMcpHost; enforce 15s duplicate-spawn guard in managed-harness-dedupe.ts scoped by (parentConversationId, parentThreadId, harness, role, normalizedTitle); migrate skills/partners to Spawn-and-Wake (notifyOnComplete: true); add cli.ts clean shutdown process.exit() + 5s force-exit timer. (2) T22: Partition Group Blackboard by normalized path.resolve(cwd) via workspace-scope-helper.ts (scopeType: 'global' | 'workspace' | 'group', W-* prefix, Web UI '工作区' badge); add deterministic no-LLM script routines (contracts-routine.ts, routine-script-store.ts sidecar routine_script_configs, routine-script-runner.ts with <routine_script_alert> LLM escalation and IdleReleaseWatcher exclusion); enforce scoped shell-free lo-scout read-only CLI (readonly-cli.ts + readonly-cli-paths.ts + scout-readonly-binding.ts). (3) T23: Add plain-HTTP clipboard fallback (utils/clipboard.ts) + insecureContextPolyfill.ts; deliver <=640px Paseo/Cindy-aligned mobile UI overhaul (bottom sheets, icon-only permission & Ultracode, fixed-height UnifiedModelSelector, folder bar above HeroComposer preserving 4-item toolbar, inline mobile avatars); add resilient localStorage composerDraftPersistence.ts (300ms debounce, 3-way merge, 64-entry LRU, pagehide/visibilitychange/beforeunload flush). (4) T24 & Direct Pi MCP: Upgrade :4310/mcp to 7 static tools (adding mbot_manage_harness, mbot_respond_permission) with mbot-mcp-projection.ts compact body-only mbot_get_status and unique short-prefix ID resolution; elevate direct Pi 1.7.0 / Aura ~/.pi/agent/mcp.json tools.mcp__mbot__* inside @Aura codemode as the primary zero-hop path while retaining node:http as fallback.",
+      "hardInvariants": [
+        "MUST keep DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS at 65_000 (above 45_000ms wait_harness chunks) and enforce 15s duplicate-spawn protection via managed-harness-dedupe.ts.",
+        "MUST isolate workspace-scoped W-* blackboard digests by normalized path.resolve(cwd) without cross-repo leakage, and execute lo-scout readonly CLI with shell: false inside workspace confinement.",
+        "MUST execute script-mode routines without waking LLMs unless non-zero exit, timeout, or escalatePattern match emits <routine_script_alert>.",
+        "MUST prefer direct tools.mcp__mbot__* inside @Aura codemode whenever ~/.pi/agent/mcp.json is connected, retaining node:http via tools.bash as fallback for non-MCP endpoints."
+      ],
+      "impactedScopes": [
+        "codemode-timeout-and-dedupe",
+        "workspace-blackboard",
+        "script-routines",
+        "scout-readonly-cli",
+        "mobile-ui-and-draft-persistence",
+        "direct-pi-mcp-7-tools"
+      ]
+    }
+  ]
+}

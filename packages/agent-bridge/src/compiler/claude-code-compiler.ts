@@ -1,0 +1,266 @@
+/**
+ * Purpose: Compile Folder-per-Partner bundles into Claude Code subagent Markdown and isolated skills.
+ * Context: Secondary harness compiler sharing the same PartnerSourceBundle and allowlist snapshot resolver.
+ * Exports/Usage: Export ClaudeCodePartnerCompiler implementing PartnerCompiler from ../contracts.ts.
+ * Prerequisites: Node >= 22.18.0, ./loader.ts, ./agy-compiler.ts, and ../contracts.ts.
+ */
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type {
+  CompiledPartnerArtifact,
+  CompilePartnerOptions,
+  HarnessId,
+  ModelTier,
+  PartnerCompiler,
+  PartnerManifest,
+  PartnerRuntimeSnapshot,
+  PartnerSourceBundle,
+  PassiveModelsConfig,
+} from '../contracts.ts';
+import { buildSubagentDispatchSpec } from './agy-compiler.ts';
+import {
+  injectClaudeOrchestratorSubagents,
+  type ClaudeRosterEntry,
+} from './claude-orchestrator-roster.ts';
+import { compileByteZeroSystemPrompt } from './compute-lease.ts';
+import { loadPartnerSourceBundle, resolvePartnerRuntimeSnapshot } from './loader.ts';
+import { resolvePartnerHarnessModel } from './model-resolver.ts';
+
+function quoteYamlString(value: string): string {
+  return JSON.stringify(value);
+}
+
+function mapModelTierToClaude(tier: ModelTier): string {
+  switch (tier) {
+    case 'flash_lite':
+      return 'haiku';
+    case 'flash':
+      return 'sonnet';
+    case 'pro':
+      return 'opus';
+    case 'inherit':
+      return 'inherit';
+  }
+}
+
+function renderClaudeTools(tools: readonly string[]): string[] {
+  if (tools.length === 0) {
+    return ['tools: []'];
+  }
+  const lines = ['tools:'];
+  for (const tool of tools) {
+    lines.push(`  - ${quoteYamlString(tool)}`);
+  }
+  return lines;
+}
+
+function renderClaudeMarkdown(
+  manifest: PartnerManifest,
+  snapshot: PartnerRuntimeSnapshot,
+  byteZeroPrompt: string,
+): string {
+  const model =
+    resolvePartnerHarnessModel(manifest, 'claude-code') ??
+    mapModelTierToClaude(manifest.modelTier);
+  const lines: string[] = [
+    '---',
+    `name: ${quoteYamlString(manifest.id)}`,
+    `description: ${quoteYamlString(manifest.description)}`,
+    ...renderClaudeTools(snapshot.allowedNativeTools),
+    'mcpServers:',
+    `  - ${quoteYamlString('mbot-runtime')}`,
+    `model: ${quoteYamlString(model)}`,
+    '---',
+    '',
+  ];
+  return `${lines.join('\n')}\n${byteZeroPrompt}`;
+}
+
+async function syncCompiledClaudeSkills(
+  partnerPluginDir: string,
+  compiledSkillsDir: string,
+  snapshot: PartnerRuntimeSnapshot,
+): Promise<void> {
+  // Remove any legacy host plugin directory to prevent host skill plugin leakage.
+  fsSync.rmSync(partnerPluginDir, { recursive: true, force: true });
+  fsSync.rmSync(compiledSkillsDir, { recursive: true, force: true });
+  await fs.mkdir(compiledSkillsDir, { recursive: true });
+  for (const skill of snapshot.resolvedSkills) {
+    const targetDir = path.join(compiledSkillsDir, skill.name);
+    await fs.cp(skill.sourceDir, targetDir, { recursive: true, force: true });
+  }
+}
+
+function nonEmptyTrimmed(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function resolveClaudeModel(
+  manifest: PartnerManifest,
+  defaultPassiveModels?: PassiveModelsConfig | null,
+): string {
+  const defaultPassive = nonEmptyTrimmed(defaultPassiveModels?.['claude-code']);
+  return (
+    nonEmptyTrimmed(manifest.passiveModels?.['claude-code']) ??
+    (defaultPassive && defaultPassive.toLowerCase() !== 'inherit' ? defaultPassive : undefined) ??
+    resolvePartnerHarnessModel(manifest, 'claude-code') ??
+    mapModelTierToClaude(manifest.modelTier)
+  );
+}
+
+async function writeClaudePromptFile(
+  runtimeClaudeDir: string,
+  partnerId: string,
+  byteZeroPrompt: string,
+): Promise<string | undefined> {
+  const promptFilePath = path.join(runtimeClaudeDir, 'prompts', `${partnerId}.md`);
+  if (byteZeroPrompt.trim().length === 0) {
+    fsSync.rmSync(promptFilePath, { force: true });
+    return undefined;
+  }
+  await fs.mkdir(path.dirname(promptFilePath), { recursive: true });
+  await fs.writeFile(promptFilePath, byteZeroPrompt, 'utf8');
+  return promptFilePath;
+}
+
+function selectRosterPeers(
+  manifest: PartnerManifest,
+  peerBundles: readonly PartnerSourceBundle[] | undefined,
+): PartnerSourceBundle[] {
+  if (!peerBundles || peerBundles.length === 0) {
+    return [];
+  }
+  const allowlist = manifest.delegatesTo ? new Set(manifest.delegatesTo) : undefined;
+  return peerBundles.filter((peer) => {
+    if (peer.manifest.id === manifest.id) {
+      return false;
+    }
+    return allowlist ? allowlist.has(peer.manifest.id) : peer.manifest.subagent !== false;
+  });
+}
+
+async function buildClaudeRosterFile(
+  options: CompilePartnerOptions,
+  manifest: PartnerManifest,
+  snapshot: PartnerRuntimeSnapshot,
+  runtimeClaudeDir: string,
+): Promise<string | undefined> {
+  const rosterFilePath = path.join(runtimeClaudeDir, 'rosters', `${manifest.id}.json`);
+  const peers = selectRosterPeers(manifest, options.peerPartnerBundles);
+  const roster: Record<string, ClaudeRosterEntry> = {};
+
+  for (const peer of peers) {
+    const peerSnapshot = await resolvePartnerRuntimeSnapshot({
+      bundle: peer,
+      harness: 'claude-code',
+      sharedSkillsRootDir: options.sharedSkillsRootDir,
+      sharedMcpPool: options.sharedMcpPool,
+    });
+    const peerPrompt = await compileByteZeroSystemPrompt({
+      soulMarkdown: peer.soulMarkdown,
+      resolvedSkills: peerSnapshot.resolvedSkills,
+      harness: 'claude-code',
+      allowedNativeTools: peerSnapshot.allowedNativeTools,
+    });
+    roster[peer.manifest.id] = {
+      description: peer.manifest.description,
+      prompt: peerPrompt,
+      tools: peerSnapshot.allowedNativeTools,
+      model: resolveClaudeModel(peer.manifest, options.defaultPassiveModels),
+      mcpServers: ['mbot-runtime'],
+    };
+  }
+
+  injectClaudeOrchestratorSubagents(roster, manifest, snapshot, {
+    defaultPassiveModels: options.defaultPassiveModels,
+  });
+
+  if (Object.keys(roster).length === 0) {
+    fsSync.rmSync(rosterFilePath, { force: true });
+    return undefined;
+  }
+
+  await fs.mkdir(path.dirname(rosterFilePath), { recursive: true });
+  await fs.writeFile(rosterFilePath, `${JSON.stringify(roster, null, 2)}\n`, 'utf8');
+  return rosterFilePath;
+}
+
+async function compileClaudePartnerFiles(
+  bundle: PartnerSourceBundle,
+  snapshot: PartnerRuntimeSnapshot,
+  compiledRootDir: string,
+): Promise<{
+  compiledFilePath: string;
+  compiledSkillsDir: string;
+  byteZeroPrompt: string;
+}> {
+  const claudeAgentsDir = path.join(compiledRootDir, 'claude-agents');
+  await fs.mkdir(claudeAgentsDir, { recursive: true });
+
+  const legacyPluginDir = path.join(compiledRootDir, 'claude-plugins', bundle.manifest.id);
+  const compiledSkillsDir = path.join(compiledRootDir, 'skills', bundle.manifest.id);
+  await syncCompiledClaudeSkills(legacyPluginDir, compiledSkillsDir, snapshot);
+
+  const byteZeroPrompt = await compileByteZeroSystemPrompt({
+    soulMarkdown: bundle.soulMarkdown,
+    resolvedSkills: snapshot.resolvedSkills,
+    harness: 'claude-code',
+    allowedNativeTools: snapshot.allowedNativeTools,
+  });
+  const compiledFilePath = path.join(claudeAgentsDir, `${bundle.manifest.id}.md`);
+  const markdown = renderClaudeMarkdown(bundle.manifest, snapshot, byteZeroPrompt);
+  await fs.writeFile(compiledFilePath, markdown, 'utf8');
+
+  return { compiledFilePath, compiledSkillsDir, byteZeroPrompt };
+}
+
+export class ClaudeCodePartnerCompiler implements PartnerCompiler {
+  readonly harness: HarnessId = 'claude-code';
+
+  async compile(options: CompilePartnerOptions): Promise<CompiledPartnerArtifact> {
+    const bundle = await loadPartnerSourceBundle(options.partnerDir);
+    const snapshot = await resolvePartnerRuntimeSnapshot({
+      bundle,
+      harness: this.harness,
+      sharedSkillsRootDir: options.sharedSkillsRootDir,
+      sharedMcpPool: options.sharedMcpPool,
+    });
+
+    const workspaceRoot = path.resolve(options.workspaceRoot);
+    const compiledRootDir = path.resolve(
+      options.compiledRootDir ?? path.join(workspaceRoot, '.bridge', 'compiled-partners'),
+    );
+    const files = await compileClaudePartnerFiles(bundle, snapshot, compiledRootDir);
+
+    const runtimeClaudeDir = path.resolve(
+      options.runtimeClaudeDir?.trim() || path.join(compiledRootDir, 'claude-runtime'),
+    );
+    const systemPromptFile = await writeClaudePromptFile(
+      runtimeClaudeDir,
+      bundle.manifest.id,
+      files.byteZeroPrompt,
+    );
+    const agentsRosterFile = await buildClaudeRosterFile(
+      options,
+      bundle.manifest,
+      snapshot,
+      runtimeClaudeDir,
+    );
+
+    const harnessModel = resolvePartnerHarnessModel(bundle.manifest, 'claude-code');
+    return {
+      partnerId: bundle.manifest.id,
+      harness: this.harness,
+      ...(harnessModel ? { harnessModel } : {}),
+      manifest: bundle.manifest,
+      compiledFilePath: files.compiledFilePath,
+      compiledSkillsDir: files.compiledSkillsDir,
+      ...(systemPromptFile ? { systemPromptFile } : {}),
+      ...(agentsRosterFile ? { agentsRosterFile } : {}),
+      subagentSpec: buildSubagentDispatchSpec(bundle.manifest, files.byteZeroPrompt, snapshot),
+      snapshot,
+    };
+  }
+}

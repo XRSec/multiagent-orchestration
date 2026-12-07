@@ -1,0 +1,55 @@
+/**
+ * Purpose: Frozen Track T16 wire contracts for conversation metadata updates and zero-tool /btw side questions.
+ * Context: Re-exported by ./contracts.ts for @multiagent/daemon-server HTTP routes and Web UI clients.
+ * Exports/Usage: Import SideQuestionInputSchema, SideQuestionInput, SideQuestionResult, DaemonSideQuestionFacade, and UpdateConversationMetaInput*.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and zod.
+ */
+import { z } from 'zod';
+
+export type ConversationMetaRecord = Record<string, unknown>;
+
+export const ConversationMetaPatchSchema = z.record(z.string().min(1), z.unknown());
+
+export interface UpdateConversationMetaInput {
+  readonly title?: string;
+  readonly archived?: boolean;
+  readonly trashed?: boolean;
+  readonly cwd?: string;
+  readonly meta?: ConversationMetaRecord;
+}
+
+export const UpdateConversationMetaInputSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  archived: z.boolean().optional(),
+  trashed: z.boolean().optional(),
+  cwd: z.string().trim().min(1).optional(),
+  meta: ConversationMetaPatchSchema.optional(),
+});
+
+export const SideQuestionHistoryItemSchema = z.object({
+  question: z.string().min(1).max(8_000),
+  answer: z.string().min(1).max(24_000),
+});
+
+export type SideQuestionHistoryItem = z.input<typeof SideQuestionHistoryItemSchema>;
+
+export const SideQuestionInputSchema = z.object({
+  question: z.string().trim().min(1).max(8_000),
+  history: z.array(SideQuestionHistoryItemSchema).max(12).optional(),
+});
+
+export type SideQuestionInput = z.input<typeof SideQuestionInputSchema>;
+
+export interface SideQuestionResult {
+  readonly id: string;
+  readonly conversationId: string;
+  readonly question: string;
+  readonly answer: string;
+  readonly model: string | null;
+  readonly durationMs: number;
+  readonly createdAt: string;
+}
+
+export interface DaemonSideQuestionFacade {
+  askSideQuestion(conversationId: string, input: SideQuestionInput): Promise<SideQuestionResult>;
+}

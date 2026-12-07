@@ -1,0 +1,237 @@
+/**
+ * Purpose: Pure helper utilities for AGY ACP event normalization, configOptions parsing, and session config sync.
+ * Context: Keeps AgyHarnessAdapter compact while handling ACP tool payloads, auth-error detection, and Phase 6B config RPCs.
+ * Exports/Usage: Export ToolNotificationNormalizer, AcpConfigOption, defaultNormalizeToolFrame, syncAgySessionConfig, etc.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly TS), ../contracts.ts, ../gateway/index.ts, and ./acp-stdio-transport.ts.
+ */
+import type {
+  ImageAttachment,
+  NormalizedToolCall,
+  NormalizedTurnEvent,
+  OpenPartnerSessionRequest,
+  PermissionPolicy,
+  RuntimeMcpBinding,
+  SessionPermissionMode,
+  SessionRuntimeConfigPatch,
+} from '../contracts.ts';
+import {
+  AgyToolEventNormalizer,
+  McpToolResultBucket,
+  type RawAcpToolFrame,
+} from '../gateway/index.ts';
+import { AcpRpcError, type AcpTransport } from './acp-stdio-transport.ts';
+
+export type ToolNotificationNormalizer = (
+  frame: Record<string, unknown>,
+  allowedServerNames: readonly string[],
+) => NormalizedToolCall | undefined;
+
+export type AcpMcpServerEntry =
+  | { type: 'http'; name: string; url: string; headers?: Record<string, string> }
+  | { type: 'stdio'; name: string; command: string; args?: string[]; env?: Record<string, string>; cwd?: string };
+
+export interface AcpConfigOption {
+  id: string;
+  category?: string;
+}
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type DistributiveEventPayload = DistributiveOmit<
+  NormalizedTurnEvent,
+  'seq' | 'sessionId' | 'partnerId' | 'timestamp' | 'isReplay'
+>;
+
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+export function isAuthRequiredRpcError(err: unknown): boolean {
+  if (err instanceof AcpRpcError && err.code === -32000) return true;
+  const message = err instanceof Error ? err.message : String(err);
+  return /authentication required/i.test(message);
+}
+
+export function extractChunkText(update: Record<string, unknown>): string {
+  if (typeof update.text === 'string') return update.text;
+  if (typeof update.delta === 'string') return update.delta;
+  const contentObj = asRecord(update.content);
+  if (contentObj && typeof contentObj.text === 'string') return contentObj.text;
+  if (!Array.isArray(update.content)) return '';
+  return update.content
+    .map((item) => {
+      const block = asRecord(item);
+      return block && typeof block.text === 'string' ? block.text : '';
+    })
+    .join('');
+}
+
+export function createSessionToolNormalizer(
+  allowedServerNames: readonly string[],
+  resultBucket?: McpToolResultBucket,
+): ToolNotificationNormalizer {
+  const normalizer = new AgyToolEventNormalizer({ allowedServerNames, resultBucket });
+  return (frame) => {
+    const toolCallId =
+      typeof frame.toolCallId === 'string'
+        ? frame.toolCallId
+        : typeof frame.id === 'string'
+          ? frame.id
+          : undefined;
+    if (!toolCallId) return undefined;
+    const rawName =
+      typeof frame.name === 'string'
+        ? frame.name
+        : typeof frame.toolName === 'string'
+          ? frame.toolName
+          : undefined;
+    return normalizer.normalize({
+      ...(frame as unknown as RawAcpToolFrame),
+      toolCallId,
+      ...(rawName !== undefined ? { name: rawName } : {}),
+    });
+  };
+}
+
+export const defaultNormalizeToolFrame: ToolNotificationNormalizer = (frame, allowedServerNames) =>
+  createSessionToolNormalizer(allowedServerNames)(frame, allowedServerNames);
+
+export function serializeAcpMcpServers(bindings: readonly RuntimeMcpBinding[]): AcpMcpServerEntry[] {
+  return bindings.map((binding) => {
+    const spec = binding.effectiveSpec;
+    if (spec.type === 'http') {
+      return {
+        type: 'http',
+        name: binding.name,
+        url: spec.url,
+        ...(spec.headers !== undefined ? { headers: spec.headers } : {}),
+      };
+    }
+    return {
+      type: 'stdio',
+      name: binding.name,
+      command: spec.command,
+      ...(spec.args !== undefined ? { args: spec.args } : {}),
+      ...(spec.env !== undefined ? { env: spec.env } : {}),
+      ...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
+    };
+  });
+}
+
+export function toReplayPayload(
+  update: Record<string, unknown>,
+  allowedServerNames: readonly string[],
+  normalizeToolFrame: ToolNotificationNormalizer,
+): DistributiveEventPayload | undefined {
+  const kind =
+    typeof update.sessionUpdate === 'string'
+      ? update.sessionUpdate
+      : typeof update.type === 'string'
+        ? update.type
+        : undefined;
+  if (kind === 'agent_message_chunk') {
+    const delta = extractChunkText(update);
+    return delta ? ({ kind: 'text_delta', delta } as DistributiveEventPayload) : undefined;
+  }
+  if (kind === 'agent_thought_chunk') {
+    const delta = extractChunkText(update);
+    return delta ? ({ kind: 'thinking_delta', delta } as DistributiveEventPayload) : undefined;
+  }
+  if (kind === 'tool_call' || kind === 'tool_call_update') {
+    const call = normalizeToolFrame(update, allowedServerNames);
+    return call ? ({ kind, call } as DistributiveEventPayload) : undefined;
+  }
+  return undefined;
+}
+
+export function parseAcpConfigOptions(raw: unknown): AcpConfigOption[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: AcpConfigOption[] = [];
+  for (const item of raw) {
+    const obj = asRecord(item);
+    const id = typeof obj?.id === 'string' ? obj.id.trim() : '';
+    if (!id) continue;
+    const category = typeof obj?.category === 'string' ? obj.category.trim() : '';
+    parsed.push({ id, ...(category ? { category } : {}) });
+  }
+  return parsed;
+}
+
+export function resolveAgyPermissionMode(
+  request: OpenPartnerSessionRequest,
+): SessionPermissionMode | undefined {
+  return request.permissionMode ?? request.artifact.manifest?.defaultPermissionMode;
+}
+
+export function resolveAgyPermissionPolicy(
+  request: OpenPartnerSessionRequest,
+  defaultPolicy?: PermissionPolicy,
+): PermissionPolicy {
+  const mode = resolveAgyPermissionMode(request);
+  if (mode === 'bypass') return 'auto-allow';
+  if (mode !== undefined) return 'ask';
+  return request.permissionPolicy ?? defaultPolicy ?? 'ask';
+}
+
+export function mapPermissionModeToAgyWire(mode: SessionPermissionMode): 'default' | 'accept-edits' | 'auto' {
+  return mode === 'bypass' ? 'auto' : mode;
+}
+
+export function buildAcpPromptBlocks(
+  text: string,
+  attachments?: readonly ImageAttachment[],
+): Array<Record<string, unknown>> {
+  return [
+    { type: 'text', text },
+    ...(attachments?.map((attachment) => ({
+      type: 'image',
+      data: attachment.dataBase64,
+      mimeType: attachment.mimeType,
+    })) ?? []),
+  ];
+}
+
+export async function syncAgySessionConfig(input: {
+  transport: AcpTransport;
+  sessionId: string;
+  configOptions: readonly AcpConfigOption[];
+  patch: SessionRuntimeConfigPatch;
+}): Promise<void> {
+  const { transport, sessionId, configOptions, patch } = input;
+  if (patch.permissionMode !== undefined) {
+    const wireMode = mapPermissionModeToAgyWire(patch.permissionMode);
+    const modeOpt = configOptions.find((opt) => opt.category === 'mode' || opt.id === 'mode');
+    if (modeOpt) {
+      await transport.request('session/set_config_option', { sessionId, configId: modeOpt.id, value: wireMode }).catch(() => {});
+    } else {
+      await transport.request('session/set_mode', { sessionId, modeId: wireMode }).catch(() => {});
+    }
+  }
+  if (patch.effortLevel !== undefined) {
+    const effortOpt = configOptions.find(
+      (opt) =>
+        opt.category === 'thought_level' ||
+        opt.category === 'reasoning_effort' ||
+        opt.id === 'thought_level' ||
+        opt.id === 'reasoning_effort',
+    );
+    await transport
+      .request('session/set_config_option', {
+        sessionId,
+        configId: effortOpt?.id ?? 'thought_level',
+        value: patch.effortLevel,
+      })
+      .catch(() => {});
+  }
+  if (patch.model !== undefined) {
+    const modelId = patch.model.trim();
+    if (!modelId) return;
+    const modelOpt = configOptions.find((opt) => opt.category === 'model' || opt.id === 'model');
+    if (modelOpt) {
+      await transport.request('session/set_config_option', { sessionId, configId: modelOpt.id, value: modelId }).catch(() => {});
+    } else {
+      await transport.request('session/set_model', { sessionId, modelId }).catch(() => {});
+    }
+  }
+}

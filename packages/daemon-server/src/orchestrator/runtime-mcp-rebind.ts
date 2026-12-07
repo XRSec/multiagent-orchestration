@@ -1,0 +1,54 @@
+/**
+ * Purpose: Lazy on-demand rebinding resolver for mbot-runtime MCP sessions after daemon hot restarts.
+ * Context: Recompiles partner snapshots from SQLite scope records when live harnesses call tools/call with existing rt_* tokens.
+ * Exports/Usage: Export createRuntimeMcpLazyResolver and RuntimeMcpLazyResolverDeps from './runtime-mcp-rebind.ts'.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../db/sqlite-store.ts, and ./partner-registry.ts.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { MissingSessionResolver } from '@multiagent/agent-bridge';
+import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { canonicalizePartnerId, type PartnerRegistryManager } from './partner-registry.ts';
+import { deriveRuntimeSessionToken, type RuntimeMcpHost } from './runtime-mcp-host.ts';
+
+export interface RuntimeMcpLazyResolverDeps {
+  readonly store: DaemonSqliteStore;
+  readonly registry: PartnerRegistryManager;
+  readonly runtimeMcpHost: RuntimeMcpHost;
+  readonly workspaceRoot: string;
+}
+
+function resolvePartnerDir(registry: PartnerRegistryManager, partnerId: string): string | undefined {
+  const canonicalId = canonicalizePartnerId(partnerId);
+  return [registry.partnersRootDir, registry.statePartnersDir]
+    .map((rootDir) => path.join(rootDir, canonicalId))
+    .find((dir) => fs.existsSync(path.join(dir, 'manifest.json')));
+}
+
+export function createRuntimeMcpLazyResolver(deps: RuntimeMcpLazyResolverDeps): MissingSessionResolver {
+  return async (token: string) => {
+    const trimmed = token.trim();
+    if (!trimmed.startsWith('rt_')) return undefined;
+    const match = deps.store
+      .listPartnerScopeSessions()
+      .find((row) => deriveRuntimeSessionToken(row.conversationId, row.partnerId) === trimmed);
+    if (!match) return undefined;
+
+    const conv = deps.store.getConversation(match.conversationId);
+    const workspaceRoot = path.resolve(conv?.cwd || deps.workspaceRoot);
+    try {
+      const artifact = await deps.registry.compilePartner(match.partnerId, match.harness, workspaceRoot);
+      const partnerDir = resolvePartnerDir(deps.registry, match.partnerId);
+      const bound = await deps.runtimeMcpHost.bindSession({
+        partnerId: match.partnerId,
+        conversationId: match.conversationId,
+        workspaceRoot,
+        snapshot: artifact.snapshot,
+        partnerDir,
+      });
+      return bound.tools;
+    } catch {
+      return undefined;
+    }
+  };
+}

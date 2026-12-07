@@ -1,0 +1,367 @@
+/**
+ * Purpose: Session-level portal host rendering the GlobalFileViewerHost lightbox and watching agent file edits.
+ * Context: Mounted once in App.tsx; survives message virtualization/unmounts and surfaces "文件已变更 · 点击刷新".
+ * Exports/Usage: Export GlobalFileViewerHost.
+ * Prerequisites: React 19 (createPortal), daemonStore.ts, workspaceFilesClient.ts, fileViewerStore.ts, and fileViewer.css.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AlertCircle, Check, Copy, FileCode2, FileText, Image as ImageIcon, RefreshCw, X } from 'lucide-react';
+import {
+  isAmbiguousWorkspaceFileRead,
+  readWorkspaceFile,
+  type WorkspaceFileAmbiguousResult,
+  type WorkspaceFileKind,
+  type WorkspaceFileReadResponseData,
+  type WorkspaceFileReadResult,
+} from '../../api/workspaceFilesClient.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { copyTextToClipboard } from '../../utils/clipboard.ts';
+import type { ActivePartnerTurn } from '../../types/index.ts';
+import { extractEditedPathsFromTurn, formatFileSize, splitCandidatePath } from './fileViewerModel.ts';
+import {
+  closeFileViewer,
+  markFileChangedIfOpen,
+  openFileViewer,
+  refreshFileViewer,
+  useFileViewerStore,
+} from './fileViewerStore.ts';
+import { FileViewerBody } from './FileViewerRenderers.tsx';
+import './fileViewer.css';
+import './fileViewerPicker.css';
+
+function useEscapeClose(open: boolean): void {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeFileViewer();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open]);
+}
+
+function collectTurnDeltaCalls(turn: ActivePartnerTurn, seen: Set<string>): string[] {
+  const newlyCompleted: Record<string, ActivePartnerTurn['toolCalls'][string]> = {};
+  const order: string[] = [];
+  for (const call of Object.values(turn.toolCalls)) {
+    const key = `${turn.turnId}:${call.toolCallId}`;
+    if (call.status !== 'completed' || seen.has(key)) continue;
+    seen.add(key);
+    newlyCompleted[call.toolCallId] = call;
+    order.push(call.toolCallId);
+  }
+  if (order.length === 0) return [];
+  return extractEditedPathsFromTurn({ ...turn, toolCalls: newlyCompleted, toolCallOrder: order });
+}
+
+function iterActiveTurns(byScope: Record<string, Record<string, ActivePartnerTurn>>): ActivePartnerTurn[] {
+  const result: ActivePartnerTurn[] = [];
+  for (const byPartner of Object.values(byScope)) {
+    for (const turn of Object.values(byPartner)) result.push(turn);
+  }
+  return result;
+}
+
+function useAgentFileEditWatcher(open: boolean): void {
+  const seenCompletedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) {
+      seenCompletedRef.current.clear();
+      return;
+    }
+    for (const turn of iterActiveTurns(daemonStore.getState().activeTurnsByScope)) {
+      for (const call of Object.values(turn.toolCalls)) {
+        if (call.status === 'completed') seenCompletedRef.current.add(`${turn.turnId}:${call.toolCallId}`);
+      }
+    }
+    return daemonStore.subscribe(() => {
+      const st = daemonStore.getState();
+      for (const turn of iterActiveTurns(st.activeTurnsByScope)) {
+        const edited = collectTurnDeltaCalls(turn, seenCompletedRef.current);
+        if (edited.length === 0) continue;
+        const turnCwd = st.conversations.find((c) => c.id === turn.conversationId)?.cwd;
+        markFileChangedIfOpen(edited, turnCwd);
+      }
+    });
+  }, [open]);
+}
+
+function useFileViewerRead(
+  daemonBaseUrl: string,
+  open: boolean,
+  filePath: string | null,
+  cwd: string | null,
+  refreshNonce: number,
+  retryCount: number,
+) {
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [response, setResponse] = useState<WorkspaceFileReadResponseData | null>(null);
+
+  useEffect(() => {
+    if (!open || !filePath) {
+      setResponse(null);
+      setErrorMessage(null);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setErrorMessage(null);
+    setResponse(null);
+    void readWorkspaceFile(daemonBaseUrl, filePath, cwd ?? undefined, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) { setResponse(data); setLoading(false); }
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setErrorMessage(err instanceof Error ? err.message : '读取文件失败');
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [daemonBaseUrl, open, filePath, cwd, refreshNonce, retryCount]);
+
+  const ambiguousResult = response && isAmbiguousWorkspaceFileRead(response) ? response : null;
+  const fileResult = response && !isAmbiguousWorkspaceFileRead(response) ? response : null;
+  return { loading, errorMessage, fileResult, ambiguousResult };
+}
+
+function renderKindIcon(kind?: WorkspaceFileKind) {
+  if (kind === 'image') return <ImageIcon size={16} />;
+  if (kind === 'code' || kind === 'json' || kind === 'html') return <FileCode2 size={16} />;
+  return <FileText size={16} />;
+}
+
+function copyClipboardWithFeedback(value: string, setCopied: (v: boolean) => void): void {
+  void copyTextToClipboard(value).then((ok) => {
+    if (!ok) return;
+    setCopied(true);
+    globalThis.setTimeout(() => setCopied(false), 1400);
+  });
+}
+
+function FileViewerHeaderActions({
+  content,
+  fileChangedNotice,
+  loading,
+}: {
+  content?: string;
+  fileChangedNotice: boolean;
+  loading: boolean;
+}) {
+  const [copiedContent, setCopiedContent] = useState(false);
+  return (
+    <div className="mbot-fv-actions">
+      {fileChangedNotice && (
+        <button type="button" className="mbot-fv-changed-btn" onClick={refreshFileViewer}>
+          <AlertCircle size={13} />
+          <span>文件已变更 · 点击刷新</span>
+        </button>
+      )}
+      <button type="button" className="mbot-fv-icon-btn" onClick={refreshFileViewer} disabled={loading} title="刷新文件">
+        <RefreshCw size={14} />
+      </button>
+      {typeof content === 'string' && (
+        <button type="button" className="mbot-fv-icon-btn" onClick={() => copyClipboardWithFeedback(content, setCopiedContent)} title="复制全文">
+          {copiedContent ? <Check size={14} /> : <Copy size={14} />}
+        </button>
+      )}
+      <button type="button" className="mbot-fv-icon-btn" onClick={closeFileViewer} aria-label="关闭文件预览">
+        <X size={16} />
+      </button>
+    </div>
+  );
+}
+
+function FileViewerHeader({
+  filePath,
+  result,
+  fileChangedNotice,
+  loading,
+}: {
+  filePath: string;
+  result: WorkspaceFileReadResult | null;
+  fileChangedNotice: boolean;
+  loading: boolean;
+}) {
+  const displayName = result?.name ?? (filePath.split(/[\\/]/).pop() || filePath);
+  const displayPath = result?.path ?? filePath;
+  const lineCount = useMemo(
+    () => (typeof result?.content === 'string' ? result.content.split(/\r\n|\r|\n/).length : null),
+    [result?.content],
+  );
+
+  return (
+    <header className="mbot-fv-header">
+      <div className="mbot-fv-title-group">
+        <span className="mbot-fv-icon-badge" aria-hidden="true">{renderKindIcon(result?.kind)}</span>
+        <div className="mbot-fv-title-meta">
+          <div className="mbot-fv-title-row">
+            <span className="mbot-fv-filename" title={displayPath}>{displayName}</span>
+            {result && (
+              <span className="mbot-fv-meta-text">
+                {formatFileSize(result.sizeBytes)}
+                {lineCount !== null ? ` · ${lineCount} 行` : ''}
+              </span>
+            )}
+          </div>
+          {result?.relativePath && (
+            <span className="mbot-fv-path-pill" title={displayPath}>
+              {result.relativePath}
+            </span>
+          )}
+        </div>
+      </div>
+      <FileViewerHeaderActions content={result?.content} fileChangedNotice={fileChangedNotice} loading={loading} />
+    </header>
+  );
+}
+
+function AmbiguousFilePicker({
+  ambiguous,
+  onSelectCandidate,
+}: {
+  ambiguous: WorkspaceFileAmbiguousResult;
+  onSelectCandidate: (candidatePath: string) => void;
+}) {
+  return (
+    <div className="mbot-fv-ambiguous-wrap">
+      <div className="mbot-fv-ambiguous-card">
+        <div className="mbot-fv-ambiguous-header">
+          <div className="mbot-fv-ambiguous-title">找到 {ambiguous.candidates.length} 个匹配文件</div>
+          <div className="mbot-fv-ambiguous-subtitle">
+            路径 <code className="mbot-fv-ambiguous-query">{ambiguous.requestedPath}</code> 存在多个候选，请选择要打开的文件：
+          </div>
+        </div>
+        <div className="mbot-fv-ambiguous-list" role="list">
+          {ambiguous.candidates.map((item) => {
+            const { name, dir } = splitCandidatePath(item.relativePath || item.path);
+            return (
+              <button
+                key={item.path}
+                type="button"
+                role="listitem"
+                className="mbot-fv-ambiguous-item"
+                onClick={() => onSelectCandidate(item.path)}
+                title={item.path}
+              >
+                <FileText size={15} className="mbot-fv-ambiguous-item-icon" aria-hidden="true" />
+                <div className="mbot-fv-ambiguous-item-text">
+                  <span className="mbot-fv-ambiguous-item-name">{name}</span>
+                  {dir && <span className="mbot-fv-ambiguous-item-dir">{dir}</span>}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useEffectiveFileViewerCwd(cwd: string | null, conversationId: string | null): string | null {
+  const activeConversationId = useDaemonStore((s) => s.activeConversationId);
+  const conversations = useDaemonStore((s) => s.conversations);
+  return useMemo(() => {
+    if (cwd) return cwd;
+    const targetConvId = conversationId ?? activeConversationId;
+    return targetConvId ? (conversations.find((c) => c.id === targetConvId)?.cwd ?? null) : null;
+  }, [cwd, conversationId, activeConversationId, conversations]);
+}
+
+type FileViewerDialogPanelProps = {
+  daemonBaseUrl: string;
+  filePath: string;
+  effectiveCwd: string | null;
+  initialLine: number | null;
+  conversationId: string | null;
+  refreshNonce: number;
+  fileChangedNotice: boolean;
+  loading: boolean;
+  errorMessage: string | null;
+  fileResult: WorkspaceFileReadResult | null;
+  ambiguousResult: WorkspaceFileAmbiguousResult | null;
+  onRetry: () => void;
+};
+
+function FileViewerDialogPanel(props: FileViewerDialogPanelProps) {
+  const {
+    daemonBaseUrl, filePath, effectiveCwd, initialLine, conversationId,
+    refreshNonce, fileChangedNotice, loading, errorMessage, fileResult, ambiguousResult, onRetry,
+  } = props;
+  const handleSelectCandidate = (candidatePath: string) => {
+    openFileViewer({
+      filePath: candidatePath,
+      cwd: effectiveCwd ?? undefined,
+      initialLine: initialLine ?? undefined,
+      conversationId: conversationId ?? undefined,
+    });
+  };
+
+  return (
+    <div
+      className="mbot-file-viewer-scrim"
+      role="dialog"
+      aria-modal="true"
+      aria-label={fileResult?.name ?? filePath}
+      onClick={(e) => { if (e.target === e.currentTarget) closeFileViewer(); }}
+    >
+      <div className="mbot-fv-panel">
+        <FileViewerHeader filePath={filePath} result={fileResult} fileChangedNotice={fileChangedNotice} loading={loading} />
+        {!loading && ambiguousResult ? (
+          <AmbiguousFilePicker ambiguous={ambiguousResult} onSelectCandidate={handleSelectCandidate} />
+        ) : (
+          <FileViewerBody
+            daemonBaseUrl={daemonBaseUrl}
+            filePath={filePath}
+            cwd={effectiveCwd}
+            initialLine={initialLine}
+            refreshNonce={refreshNonce}
+            loading={loading}
+            errorMessage={errorMessage}
+            result={fileResult}
+            onRetry={onRetry}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function GlobalFileViewerHost() {
+  const viewerState = useFileViewerStore();
+  const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
+  const [retryCount, setRetryCount] = useState(0);
+  const effectiveCwd = useEffectiveFileViewerCwd(viewerState.cwd, viewerState.conversationId);
+
+  useEscapeClose(viewerState.open);
+  useAgentFileEditWatcher(viewerState.open);
+  const { loading, errorMessage, fileResult, ambiguousResult } = useFileViewerRead(
+    daemonBaseUrl, viewerState.open, viewerState.filePath, effectiveCwd, viewerState.refreshNonce, retryCount,
+  );
+
+  if (!viewerState.open || !viewerState.filePath || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <FileViewerDialogPanel
+      daemonBaseUrl={daemonBaseUrl}
+      filePath={viewerState.filePath}
+      effectiveCwd={effectiveCwd}
+      initialLine={viewerState.initialLine}
+      conversationId={viewerState.conversationId}
+      refreshNonce={viewerState.refreshNonce}
+      fileChangedNotice={viewerState.fileChangedNotice}
+      loading={loading}
+      errorMessage={errorMessage}
+      fileResult={fileResult}
+      ambiguousResult={ambiguousResult}
+      onRetry={() => setRetryCount((c) => c + 1)}
+    />,
+    document.body,
+  );
+}

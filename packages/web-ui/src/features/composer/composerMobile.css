@@ -1,0 +1,86 @@
+/**
+ * Purpose: Mobile responsive rules (<= 640px) for ComposerBar toolbar, icon-only permission button, and Paseo-style bottom-sheet popovers.
+ * Context: Extracted from composer.css to keep every stylesheet strictly <= 500 lines.
+ * Exports/Usage: Imported by ./composer.css.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-composer-perm-pill--bypass {
+  color: var(--status-warn);
+  border-color: color-mix(in srgb, var(--status-warn) 38%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--status-warn) 8%, transparent);
+}
+
+.mbot-composer-perm-pill--bypass:hover,
+.mbot-composer-perm-pill--bypass.mbot-composer-perm-pill--open {
+  color: var(--status-warn);
+  border-color: color-mix(in srgb, var(--status-warn) 55%, var(--border-strong));
+  background-color: color-mix(in srgb, var(--status-warn) 14%, transparent);
+}
+
+@media (max-width: 640px) {
+  .mbot-composer-box {
+    padding: 10px 12px 9px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+
+  .mbot-composer-textarea {
+    min-height: 46px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .mbot-composer-footer {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mbot-composer-meta {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .mbot-composer-perm-pill {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+
+  .mbot-composer-perm-pill__label,
+  .mbot-composer-perm-pill__caret {
+    display: none;
+  }
+
+  .mbot-composer-actions {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .mbot-composer-box:has(.mbot-hero-popover, .mbot-composer-add-menu) {
+    z-index: var(--z-modal);
+  }
+
+  .mbot-composer-box .mbot-composer-add-menu {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: calc(var(--z-modal) + 10);
+    width: 100%;
+    max-width: 100%;
+    padding: 14px 12px max(14px, env(safe-area-inset-bottom, 0px));
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+    max-height: min(72dvh, 460px);
+    overflow-y: auto;
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.16);
+  }
+}

@@ -1,0 +1,200 @@
+/**
+ * Purpose: Session lease evaluation and mbot-runtime MCP grant injection helpers for PartnerSessionPool.
+ * Context: Bridges @multiagent/agent-bridge evaluateSessionLease with partner_group_cursors and model/harness switches.
+ * Exports/Usage: Export evaluatePartnerSessionLease and injectRuntimeMcpGrant from './session-lease-helper.ts'.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, and ../blackboard.
+ */
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { evaluateSessionLease } from '@multiagent/agent-bridge';
+import type {
+  CompiledPartnerArtifact,
+  HarnessId,
+  HarnessSessionHandle,
+  OpenPartnerSessionRequest,
+  PermissionPolicy,
+  ResolvedMcpGrant,
+  SessionLeasePolicy,
+} from '@multiagent/agent-bridge/contracts';
+import { EPOCH_HARD_ROLLOVER_TOKENS } from '../blackboard/companion-distiller.ts';
+import { EpochStore } from '../blackboard/epoch-store.ts';
+import type { GroupBlackboardStore } from '../blackboard/index.ts';
+import type {
+  ConversationRuntimeConfig,
+  PartnerScopeSessionRecord,
+  RegisteredPartnerRecord,
+} from '../contracts.ts';
+import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
+
+export interface LeaseCheckSessionInfo {
+  readonly harness: HarnessId;
+  readonly cwd: string;
+  readonly permissionPolicy?: PermissionPolicy;
+  readonly modelOverride?: string;
+  readonly state: string;
+  readonly runtimeEpochSha256: string;
+}
+
+export type PartnerLeaseDecision =
+  | { readonly action: 'reuse_hot_lease' }
+  | { readonly action: 'rotate_lease'; readonly reason: string; readonly nextLeaseEpoch: number; readonly forceFresh: boolean };
+
+function resolveCachedFallbackDecision(
+  input: {
+    readonly cached?: LeaseCheckSessionInfo;
+    readonly harness: HarnessId;
+    readonly effectiveCwd: string;
+    readonly permissionPolicy?: PermissionPolicy;
+    readonly modelOverride?: string;
+  },
+  groupEpoch: number,
+): PartnerLeaseDecision {
+  const cachedValid = Boolean(
+    input.cached &&
+      input.cached.state !== 'closed' &&
+      input.cached.harness === input.harness &&
+      input.cached.permissionPolicy === input.permissionPolicy &&
+      path.resolve(input.cached.cwd) === input.effectiveCwd &&
+      input.cached.modelOverride === input.modelOverride,
+  );
+  if (cachedValid) return { action: 'reuse_hot_lease' };
+
+  const modelOrHarnessChanged = Boolean(
+    input.cached && (input.cached.harness !== input.harness || input.cached.modelOverride !== input.modelOverride),
+  );
+  return {
+    action: 'rotate_lease',
+    reason: modelOrHarnessChanged ? 'model_or_harness_switch' : 'session_open',
+    nextLeaseEpoch: groupEpoch,
+    forceFresh: modelOrHarnessChanged,
+  };
+}
+
+export interface EvaluatePartnerSessionLeaseInput {
+  readonly blackboardStore: GroupBlackboardStore;
+  readonly conversationId: string;
+  readonly partnerId: string;
+  readonly cached?: LeaseCheckSessionInfo;
+  readonly persisted?: PartnerScopeSessionRecord;
+  readonly currentRuntimeEpochSha256: string;
+  readonly harness: HarnessId;
+  readonly effectiveCwd: string;
+  readonly permissionPolicy?: PermissionPolicy;
+  readonly modelOverride?: string;
+  readonly leasePolicy?: Partial<SessionLeasePolicy>;
+  readonly nowMs?: number;
+}
+
+export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseInput): PartnerLeaseDecision {
+  const groupEpoch = input.blackboardStore.getGroupLeaseEpoch(input.conversationId);
+  const cursor = input.blackboardStore.getCursor(input.conversationId, input.partnerId);
+
+  if (cursor && cursor.leaseEpoch < groupEpoch) {
+    return { action: 'rotate_lease', reason: 'compact_epoch_bump', nextLeaseEpoch: groupEpoch, forceFresh: true };
+  }
+
+  const activeEpoch = new EpochStore(input.blackboardStore.db).getActiveEpoch(input.conversationId, input.partnerId);
+  const effectiveTokens = Math.max(cursor?.estimatedTokens ?? 0, activeEpoch?.contextTokens ?? 0);
+  const effectivePolicy: Partial<SessionLeasePolicy> = {
+    tokenWatermark: input.leasePolicy?.tokenWatermark ?? EPOCH_HARD_ROLLOVER_TOKENS,
+    hotLeaseIdleMs: input.leasePolicy?.hotLeaseIdleMs ?? Number.MAX_SAFE_INTEGER,
+  };
+  const knownRuntimeSha =
+    input.cached?.runtimeEpochSha256 ?? input.persisted?.runtimeEpochSha256 ?? input.currentRuntimeEpochSha256;
+  const leaseDecision = evaluateSessionLease({
+    state: {
+      leaseEpoch: cursor?.leaseEpoch ?? groupEpoch,
+      lastActivityAtMs: cursor?.lastTurnAtMs ?? Date.now(),
+      estimatedTokens: effectiveTokens,
+      runtimeEpochSha256: knownRuntimeSha,
+    },
+    nowMs: input.nowMs ?? Date.now(),
+    currentRuntimeEpochSha256: input.currentRuntimeEpochSha256,
+    policy: effectivePolicy,
+  });
+
+  if (leaseDecision.action === 'SUPERSEDE') {
+    const bumped = leaseDecision.reason === 'token_watermark' ? groupEpoch + 1 : groupEpoch;
+    return {
+      action: 'rotate_lease',
+      reason: leaseDecision.reason,
+      nextLeaseEpoch: Math.max(bumped, leaseDecision.nextLeaseEpoch),
+      forceFresh: true,
+    };
+  }
+  return resolveCachedFallbackDecision(input, groupEpoch);
+}
+
+export function toLeaseCheckSessionInfo(cached?: {
+  readonly harness: HarnessId;
+  readonly cwd: string;
+  readonly permissionPolicy?: PermissionPolicy;
+  readonly modelOverride?: string;
+  readonly handle: HarnessSessionHandle;
+}): LeaseCheckSessionInfo | undefined {
+  if (!cached) return undefined;
+  return {
+    harness: cached.harness, cwd: cached.cwd, permissionPolicy: cached.permissionPolicy,
+    modelOverride: cached.modelOverride, state: cached.handle.getState().state,
+    runtimeEpochSha256: cached.handle.snapshot.runtimeEpochSha256,
+  };
+}
+
+export function injectRuntimeMcpGrant(
+  artifact: CompiledPartnerArtifact,
+  grant: ResolvedMcpGrant,
+): CompiledPartnerArtifact {
+  const filtered = artifact.snapshot.resolvedMcpServers.filter((g) => g.name !== grant.name);
+  return {
+    ...artifact,
+    snapshot: {
+      ...artifact.snapshot,
+      resolvedMcpServers: [...filtered, grant],
+    },
+  };
+}
+
+export function buildScopeSessionRequest(opts: {
+  input: {
+    partnerId: string;
+    cwd: string;
+    launchOverride?: { appDataDir?: string; forkSession?: boolean };
+  };
+  artifact: CompiledPartnerArtifact;
+  launchSpec: SessionLaunchSpec | undefined;
+  resumeExternalSessionId: string | undefined;
+  permissionPolicy: PermissionPolicy | undefined;
+  convConfig?: ConversationRuntimeConfig;
+  partnerRecord?: RegisteredPartnerRecord;
+  binaryPathOverride?: string;
+  extraEnv?: Record<string, string>;
+}): OpenPartnerSessionRequest {
+  const { input, artifact, launchSpec, resumeExternalSessionId, permissionPolicy, convConfig, partnerRecord, binaryPathOverride, extraEnv } = opts;
+  const daemonSessionId = randomUUID();
+  const hasCompiledPrompt = artifact.subagentSpec.systemPrompt.trim().length > 0;
+  const useArtifactDefaultAgent = artifact.useDefaultAgent ?? false;
+  const sessionMode =
+    convConfig?.agentMode ??
+    (launchSpec?.useDefaultAgent || (useArtifactDefaultAgent && !hasCompiledPrompt) ? 'main-agent' : 'custom-partner');
+  const useDefaultAgent =
+    sessionMode === 'main-agent' ? true : (launchSpec?.useDefaultAgent ?? (hasCompiledPrompt ? false : useArtifactDefaultAgent));
+  const modelOverride = convConfig?.modelOverride ?? launchSpec?.modelOverride ?? partnerRecord?.defaultModel ?? artifact.harnessModel;
+  const effortLevel = convConfig?.effortLevel ?? partnerRecord?.defaultEffort;
+  const ultracode = convConfig?.ultracode ?? partnerRecord?.ultracode;
+  const permissionMode = convConfig?.permissionMode ?? partnerRecord?.defaultPermissionMode ?? (permissionPolicy === 'auto-allow' ? 'bypass' : undefined);
+  return {
+    daemonSessionId, sessionId: daemonSessionId, artifact, cwd: input.cwd, resumeExternalSessionId, sessionMode,
+    ...(resumeExternalSessionId && input.launchOverride?.forkSession !== undefined
+      ? { forkSession: input.launchOverride.forkSession }
+      : {}),
+    ...(permissionPolicy !== undefined ? { permissionPolicy } : {}),
+    ...(useDefaultAgent !== undefined ? { useDefaultAgent } : {}),
+    ...(modelOverride ? { modelOverride } : {}),
+    ...(effortLevel ? { effortLevel } : {}),
+    ...(ultracode !== undefined ? { ultracode } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+    ...(binaryPathOverride ? { binaryPathOverride } : {}),
+    ...(extraEnv ? { extraEnv } : {}),
+    ...(input.launchOverride?.appDataDir ? { appDataDir: input.launchOverride.appDataDir } : {}),
+  };
+}

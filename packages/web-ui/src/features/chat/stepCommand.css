@@ -1,0 +1,133 @@
+/**
+ * Purpose: T3 Code-inspired clean shell command block and compact key-value styles for TrajectoryTree StepCallRow.
+ * Context: Keeps trajectory.css under 500 lines while replacing noisy raw JSON dumps with calm monospace blocks.
+ * Exports/Usage: Imported by StepCommandDetails.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+.mbot-t3-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-t3-cmd__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-t3-cmd__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+}
+
+.mbot-t3-cmd__cwd {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-t3-cmd__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mbot-t3-cmd__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.mbot-t3-cmd__btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-t3-cmd__code {
+  margin: 0;
+  padding: 7px 9px;
+  max-height: 150px;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: var(--radius-keycap);
+  background-color: var(--code-bg, var(--bg-elevated));
+  border: 1px solid var(--code-border, var(--border-subtle));
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-t3-cmd__out {
+  margin: 0;
+  padding: 7px 9px;
+  max-height: 200px;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-t3-cmd__out--error {
+  border-color: color-mix(in srgb, var(--status-danger) 35%, var(--border-subtle));
+  color: var(--status-danger);
+}
+
+.mbot-t3-cmd__running {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  padding: 2px 2px 0;
+}
+
+.mbot-t3-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mbot-t3-kv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.mbot-t3-kv-row__key {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.mbot-t3-kv-row__val {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-all;
+}

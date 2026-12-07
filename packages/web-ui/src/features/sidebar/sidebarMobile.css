@@ -1,0 +1,179 @@
+/**
+ * Purpose: Mobile responsive overrides (<= 640px) for SidebarPane drawer safe areas, bottom-sheet popovers, and >=36px touch targets.
+ * Context: Imported at top of sidebar.css; uses :root / html body specificity and !important on inline-positioned portals so desktop rules never override mobile layout.
+ * Exports/Usage: Imported automatically via @import './sidebarMobile.css' in ./sidebar.css.
+ * Prerequisites: src/styles/tokens.css, ./sidebar.css, ./conversationRowMenu.css, ./sidebarViewOptions.css.
+ */
+
+@media (max-width: 640px) {
+  :root .mbot-sidebar-pane {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  :root .mbot-sidebar-pane .mbot-sidebar-header {
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-sidebar-pane .mbot-sidebar-scroll {
+    padding: 0 8px max(12px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-sidebar-pane .mbot-sidebar-footer {
+    height: auto;
+    min-height: 48px;
+    padding: 6px 10px 6px max(10px, env(safe-area-inset-left, 0px));
+  }
+
+  /* Touch targets >= 36px across sidebar header, nav, roster, and footer */
+  :root .mbot-sidebar-pane .mbot-header-icon-btn,
+  :root .mbot-sidebar-pane .mbot-view-opts-btn,
+  :root .mbot-sidebar-pane .mbot-conv-action-btn,
+  :root .mbot-sidebar-pane .mbot-conv-more-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-sidebar-conn-btn {
+    min-height: 36px;
+    height: auto;
+    padding: 0 10px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-nav-row,
+  :root .mbot-sidebar-pane .mbot-inline-search,
+  :root .mbot-sidebar-pane .mbot-partner-row,
+  :root .mbot-sidebar-pane .mbot-sidebar-settings-btn {
+    min-height: 38px;
+    height: auto;
+  }
+
+  :root .mbot-sidebar-pane .mbot-inline-search__clear {
+    width: 36px;
+    height: 36px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-section-header,
+  :root .mbot-sidebar-pane .mbot-project-header,
+  :root .mbot-sidebar-pane .mbot-project-header__toggle,
+  :root .mbot-sidebar-pane .mbot-subagent-tree__row,
+  :root .mbot-sidebar-pane .mbot-archived-toggle,
+  :root .mbot-sidebar-pane .mbot-trash-empty-btn,
+  :root .mbot-sidebar-pane .mbot-trash-act-btn {
+    min-height: 36px;
+    height: auto;
+  }
+
+  :root .mbot-sidebar-pane .mbot-partner-row__config-btn {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    opacity: 0.9;
+    pointer-events: auto;
+  }
+
+  :root .mbot-sidebar-pane .mbot-project-header__add {
+    width: 36px;
+    height: 36px;
+    opacity: 0.9;
+  }
+
+  :root .mbot-sidebar-pane .mbot-conv-row {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-conv-expand-btn {
+    top: 10px;
+    width: 28px;
+    height: 28px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-conv-actions {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  /* Paseo-style bottom-sheet presentation for portal context & view-options menus */
+  html body .mbot-conv-menu-portal,
+  html body .mbot-conv-submenu,
+  html body .mbot-view-opts-popover,
+  html body .mbot-view-opts-submenu,
+  html body .mbot-svo-popover {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: 80dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 10px 10px max(16px, env(safe-area-inset-bottom, 0px)) !important;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.22);
+    z-index: calc(var(--z-modal, 1000) + 20);
+  }
+
+  html body .mbot-conv-submenu,
+  html body .mbot-view-opts-submenu {
+    z-index: calc(var(--z-modal, 1000) + 25);
+  }
+
+  html body .mbot-conv-menu-portal__item,
+  html body .mbot-view-opts-row,
+  html body .mbot-view-opts-item {
+    min-height: 42px;
+    padding: 8px 12px;
+    font-size: 14px;
+    border-radius: 8px;
+  }
+
+  html body .mbot-conv-menu-tags {
+    padding: 8px 12px;
+    gap: 10px;
+  }
+
+  html body .mbot-conv-menu-tags__dot {
+    width: 24px;
+    height: 24px;
+  }
+
+  html body .mbot-conv-menu-tags__clear {
+    width: 28px;
+    height: 28px;
+  }
+
+  html body .mbot-conv-submenu__custom {
+    padding: 8px 6px 4px;
+    gap: 6px;
+  }
+
+  html body .mbot-conv-submenu__input,
+  html body .mbot-conv-submenu__apply {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  html body .mbot-view-opts-only-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+    opacity: 1;
+  }
+}
+
+@media (hover: none) and (max-width: 640px) {
+  :root .mbot-sidebar-pane .mbot-conv-row {
+    padding-right: 84px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-conv-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

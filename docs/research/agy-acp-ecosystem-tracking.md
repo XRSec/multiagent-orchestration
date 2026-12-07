@@ -2,7 +2,7 @@
 
 Date: 2026-11-18
 Scope: Read-only ecosystem reconnaissance across upstream `fdkevin0/paseo-agy-acp`, `pingdotgg/t3code`, `agentclientprotocol/registry`, community `agy-acp` adapters, and ADE/client integrations (Zed, OpenCode, JetBrains).
-Prior baseline: [agy-acp-upstream-0.1.3-port-assessment.md](file:///Users/xr/IDEA.localized/multiagent-orchestration/docs/research/agy-acp-upstream-0.1.3-port-assessment.md).
+Prior baseline: `agy-acp-upstream-0.1.3-port-assessment.md`.
 
 ---
 

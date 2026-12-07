@@ -1,0 +1,98 @@
+/**
+ * Purpose: Typed HTTP client for @multiagent/daemon-server Broker-managed child harness routes.
+ * Context: Powers store hydration, inline Steer, and Abort actions for managed child harnesses without bloating daemonClient.ts.
+ * Exports/Usage: Export listConversationManagedHarnesses, getManagedHarnessRun, steerManagedHarnessRun, abortManagedHarnessRun.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ../types/index.ts.
+ */
+import type {
+  ManagedHarnessRunResponse,
+  ManagedHarnessSteerResponse,
+  ManagedHarnessesListResponse,
+} from '../types/index.ts';
+import { DaemonApiError, normalizeBaseUrl } from './daemonClient.ts';
+
+type ApiEnvelope<T> =
+  | { ok: true; data: T }
+  | { ok: false; error?: { code?: string; message?: string } };
+
+async function parseJsonPayload(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (text.trim().length === 0) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new DaemonApiError(response.status, 'INVALID_RESPONSE', 'Daemon returned malformed JSON.');
+  }
+}
+
+async function requestManagedHarnessJson<T>(
+  baseUrl: string,
+  routePath: string,
+  init?: RequestInit,
+  fetchFn: typeof globalThis.fetch = globalThis.fetch,
+): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const response = await fetchFn(`${normalizeBaseUrl(baseUrl)}${routePath}`, { ...init, headers });
+  const parsed = await parseJsonPayload(response);
+  if (parsed && typeof parsed === 'object' && 'ok' in parsed) {
+    const env = parsed as ApiEnvelope<T>;
+    if (env.ok) return env.data;
+    throw new DaemonApiError(
+      response.status,
+      env.error?.code ?? 'DAEMON_ERROR',
+      env.error?.message ?? `Request failed (${response.status})`,
+    );
+  }
+  if (!response.ok) {
+    throw new DaemonApiError(response.status, 'HTTP_ERROR', `HTTP ${response.status} on ${routePath}`);
+  }
+  if (parsed && typeof parsed === 'object') return parsed as T;
+  throw new DaemonApiError(response.status, 'INVALID_ENVELOPE', `Missing response payload on ${routePath}`);
+}
+
+export function listConversationManagedHarnesses(
+  baseUrl: string,
+  conversationId: string,
+  signal?: AbortSignal,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<ManagedHarnessesListResponse> {
+  const path = `/api/conversations/${encodeURIComponent(conversationId)}/managed-harnesses`;
+  return requestManagedHarnessJson<ManagedHarnessesListResponse>(baseUrl, path, { method: 'GET', signal }, fetchFn);
+}
+
+export function getManagedHarnessRun(
+  baseUrl: string,
+  runId: string,
+  signal?: AbortSignal,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<ManagedHarnessRunResponse> {
+  const path = `/api/managed-harnesses/${encodeURIComponent(runId)}`;
+  return requestManagedHarnessJson<ManagedHarnessRunResponse>(baseUrl, path, { method: 'GET', signal }, fetchFn);
+}
+
+export function steerManagedHarnessRun(
+  baseUrl: string,
+  runId: string,
+  text: string,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<ManagedHarnessSteerResponse> {
+  const path = `/api/managed-harnesses/${encodeURIComponent(runId)}/steer`;
+  return requestManagedHarnessJson<ManagedHarnessSteerResponse>(
+    baseUrl,
+    path,
+    { method: 'POST', body: JSON.stringify({ text }) },
+    fetchFn,
+  );
+}
+
+export function abortManagedHarnessRun(
+  baseUrl: string,
+  runId: string,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<ManagedHarnessRunResponse> {
+  const path = `/api/managed-harnesses/${encodeURIComponent(runId)}/abort`;
+  return requestManagedHarnessJson<ManagedHarnessRunResponse>(baseUrl, path, { method: 'POST' }, fetchFn);
+}

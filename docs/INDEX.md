@@ -1,36 +1,38 @@
 ---
 doc_id: DOCS-ROUTER
 status: CURRENT
-version: 3.2.0
-last_verified: 2026-11-21
+version: 5.5.0
+last_verified: 2026-12-04
 language: en-US
 ---
 
 # Documentation Router (Micro-Kernel)
 
-Agent-first read-path router for `multiagent-orchestration`. Follow progressive disclosure: load the branch `INDEX.md` matching your task, then read only the specific shard needed. Full status catalogue: [README.md](README.md).
+Master read-path router for **MBot**. Start at [../AGENTS.md](../AGENTS.md) (operational charter) and [../MEMORY.md](../MEMORY.md) (wire truths), then load only the specific branch `INDEX.md` and shard required for your task. Full inventory: [README.md](README.md).
 
-## Core Invariants
-- **Internal Plane**: Author all docs, specs, skills, and manifests in dense `en-US` (Rule First + 1-line reason, zero demo code). Reply to the user in `zh-CN`.
-- **Active Scope**: Production runtime comprises `paseo-bots/`, `paseo-agy-acp/`, and decoupled micro-plugins `paseo-feed/` and `paseo-long-session/`. `paseo-sidecar/` is `PAUSED / EXPERIMENTAL`.
-- **Single Fact Owner**: Config defaults live in `paseo-bots-plugin-settings/bots.json` and source symbols; never hardcode line numbers or user home paths.
+## Core Routing Invariants
 
-## 1. Project Documentation (`project/`)
+- **Authoritative Sources**: Operator intent lives in [intent-blackboard.json](intent-blackboard.json); frozen TypeScript/Zod schemas live in [../packages/agent-bridge/src/contracts.ts](../packages/agent-bridge/src/contracts.ts).
+- **Archive Quarantine**: Historical Paseo docs under [archive/paseo/INDEX.md](archive/paseo/INDEX.md) and code under [../archive/](../archive/) are frozen (`ARCHIVED`) — skip them during MBot tasks.
+
+## 1. Project Governance & Standards (`project/`)
+
 Branch router: [project/INDEX.md](project/INDEX.md)
-- [project/shards/01-repository-overview.md](project/shards/01-repository-overview.md) — Active dual-core layout, `$PASEO_HOME` symlinks, module boundaries.
-- [project/shards/02-agent-philosophy.md](project/shards/02-agent-philosophy.md) — 10 core Agent engineering principles & code anchors.
-- [project/shards/03-bot-fleet-and-teams.md](project/shards/03-bot-fleet-and-teams.md) — 15-Bot roster (incl. `bot-chief`), tool-mount matrix, shared skills (`x-research`, `read-twitter`, `prism`), 6 teams, `wf-moadmin-closed-loop` DAG.
-- [project/shards/04-delivery-and-verification.md](project/shards/04-delivery-and-verification.md) — Task lifecycle, `<task_brief>`/`<worker_handoff>`, Vacuity Check, Proof Triad.
-- [project/shards/05-agent-first-docs-standard.md](project/shards/05-agent-first-docs-standard.md) — `agent-first-docs` rules, micro-kernel shard topology, D1–D13 lint, write-back.
-- [project/shards/06-script-and-git-standards.md](project/shards/06-script-and-git-standards.md) — Script line/complexity budgets, exit codes, Safe Delete, Git squash & hooks.
+- [project/shards/01-repository-overview.md](project/shards/01-repository-overview.md) — MBot physical layout, `partners/` vs `.bridge/` separation, and quarantine boundaries.
+- [project/shards/02-agent-philosophy.md](project/shards/02-agent-philosophy.md) — 10 core Agent engineering principles & isolation axioms.
+- [project/shards/03-bot-fleet-and-teams.md](project/shards/03-bot-fleet-and-teams.md) — `lead-orchestrator` (`lo-*`) subagent roles, `partners/` bundles, and cross-harness mapping.
+- [project/shards/04-delivery-and-verification.md](project/shards/04-delivery-and-verification.md) — `<task_brief>` / `<worker_handoff>`, Proof Triad, and 3-round warm repair loop.
+- [project/shards/05-agent-first-docs-standard.md](project/shards/05-agent-first-docs-standard.md) — `agent-first-docs` micro-kernel shard rules (`D1`–`D13`) & same-commit write-back.
+- [project/shards/06-script-and-git-standards.md](project/shards/06-script-and-git-standards.md) — File/function line budgets, Safe Delete invariant, and Git hygiene.
 
-## 2. Design Documentation (`design/`)
+## 2. Architecture Design Specifications (`design/`)
+
 Branch router: [design/INDEX.md](design/INDEX.md)
-- **Antigravity ACP Bridge** ([design/paseo-agy-acp/INDEX.md](design/paseo-agy-acp/INDEX.md)) — Dual-plane `.system_generated` Brain observer, Reactive Wakeup guard, `PASEO_AGY_BOT_PROMPT_FILE` (`resolveEffectiveSystemPrompt`), `230K/250K` compaction thresholds (`resolveCompactionThresholds`), 120s/600s watchdogs, `turn-journal`, SQLite `step_type=17` inspection, child subagents, Shadow-Git/native fork revert, `Steer` (`Interrupt & Replace`) vs `Queue`.
-- **Paseo Bots Plugin** ([design/paseo-bots/INDEX.md](design/paseo-bots/INDEX.md)) — 15-bot roster (`bot-chief` Global Assistant), 3-Tier Chief of Staff (`L1 -> L2 -> L3`), `CompanionSessionManager` (`memoryPrefix` bypass retention), unified `LIFECYCLE_MOUNT_LABEL` hook, Continuous Feed fusion (`"workflow"` source in `botFeedReadRpc`, `BotFeedPane`), `bots.json` v4 & decoupled `souls`/`mcp-servers`, Managed Seats & Session Blackboard, 6-block prompts, Kahn Workflow DAG (`workflowRunRpc`), Task Pyramid & leases, model fallback, Routines, Analytics, RN/CDS surfaces, 4-pillar cross-navigation (`Feed <-> Workflow <-> Team <-> Chat`) & `/feed`/`/team`/`/workflows` slash commands, shared skill library (`x-research`).
-- **Decoupled Micro-Plugins** ([design/paseo-feed/INDEX.md](design/paseo-feed/INDEX.md)) — `paseo-feed/` single-pointer `index.jsonl` ledger + `.legacy-channels-migrated-v1` migration, `"workflow"` source & cold-start auto-creation (`reason: "created"`), and `openAgent` deep-links; `paseo-long-session/` provider-agnostic 250K proactive compaction & SHA-256 `MEMORY.md` sync handshake.
-- **Cross-Runtime Agent Patterns** ([design/patterns/INDEX.md](design/patterns/INDEX.md)) — Context Rot & compaction, Prompt Cache Byte-0 immutability & instruction budget, monotonic `lastSeenSequence` & `NO_REPLY` anti-loop, blackboard token slicing & 3-tier arbitration ladder, multi-agent ROI & progressive memory.
+- **MBot Core Specifications** ([design/mbot/INDEX.md](design/mbot/INDEX.md)) — Folder-per-Partner compilers, MCP warmup & tool normalization, `AgyHarnessAdapter` & `ClaudeCodeHarnessAdapter` parity, `DaemonSessionSupervisor` replay, `PartnerOrchestrationHub`, `@multiagent/daemon-server` ([design/mbot/shards/04-daemon-server-and-group-orchestration.md](design/mbot/shards/04-daemon-server-and-group-orchestration.md)), `@multiagent/web-ui` workbench ([design/mbot/shards/05-web-ui-workbench.md](design/mbot/shards/05-web-ui-workbench.md)), `SessionRunnerBroker` & 2-source 5-variant session import ([design/mbot/shards/06-broker-and-session-import.md](design/mbot/shards/06-broker-and-session-import.md)), Phase 5–6B Settings, Engines, Model Catalog & Runtime Overrides ([design/mbot/shards/07-settings-engines-and-model-routing.md](design/mbot/shards/07-settings-engines-and-model-routing.md)), Phase 7 Compute-Lease Kernels, LSM-Tree Group Blackboard & `codemode` MCP Blueprint ([design/mbot/shards/08-compute-lease-blackboard-and-codemode-mcp.md](design/mbot/shards/08-compute-lease-blackboard-and-codemode-mcp.md)), and Phase 8 Companion Distiller, `250K` Rolling Epochs & Peer Awareness Blueprint ([design/mbot/shards/09-companion-distiller-rolling-epochs-and-peer-awareness.md](design/mbot/shards/09-companion-distiller-rolling-epochs-and-peer-awareness.md)).
+- **Cross-Runtime Agent Patterns** ([design/patterns/INDEX.md](design/patterns/INDEX.md)) — Context Rot & compaction, Prompt Cache Byte-0 immutability, group-chat delta cursors, blackboard budgets, and multi-agent ROI.
 
-## 3. Research & External References
-- [research/INDEX.md](research/INDEX.md) — 17 source-anchored technical audits, ACP peer surveys (`t3code`, `magpie`), and Paseo host recon reports.
-- [references/INDEX.md](references/INDEX.md) — Upstream Paseo read-only docs (`paseo-upstream/`), Anthropic Managed Agents (`claude-managed-agents/`), and official Claude Subagents reference.
+## 3. Research, Vendor References & Archive
+
+- [research/INDEX.md](research/INDEX.md) — ACP peer surveys, `t3code` / `magpie` / Cindy benchmarks, and intent distillation studies.
+- [references/INDEX.md](references/INDEX.md) — Claude Code custom subagents and Anthropic Managed Agents references.
+- [archive/paseo/INDEX.md](archive/paseo/INDEX.md) — Frozen Paseo-era plugin specs and upstream snapshots (`ARCHIVED`).

@@ -1,0 +1,494 @@
+/**
+ * Purpose: Synchronous WAL-backed SQLite persistence store for @multiagent/daemon-server.
+ * Context: Persists partners, conversations, isolated topic threads, scoped sessions, messages, permission tickets, handoffs, routines, and stream replay logs.
+ * Exports/Usage: Export DaemonSqliteStore and buildScopeKey from './db/sqlite-store.ts' or './db/index.ts'.
+ * Prerequisites: Node >= 22.18.0 built-in node:sqlite (DatabaseSync), ./schema.ts, and ../contracts.ts.
+ */
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { HarnessId, WakeKind } from '@multiagent/agent-bridge/contracts';
+import type {
+  ChatMessageRecord, ConversationMemberRecord, ConversationRecord, ConversationRuntimeConfig,
+  DaemonStreamEnvelope, DaemonStreamPayload, DeleteConversationResult, ListMessagesInput,
+  MessagesPageResult, PartnerScopeSessionRecord, PermissionTicketRecord, RegisteredPartnerRecord,
+  RoutineRecord, SenderKind, TaskHandoffRecord, TaskHandoffStatus, TopicThreadRecord,
+  UpdateConversationInput, UpdateRoutineInput,
+} from '../contracts.ts';
+import { buildConversationUpdateParams, serializeConversationMeta } from './conversation-meta-migration.ts';
+import {
+  asNumber, asOptString, initializeDatabase, mapConversationBase, mapHandoffRow, mapMemberRow,
+  mapMessageRow, mapPartnerRow, mapPermissionTicketRow, mapRoutineRow, mapScopeSessionRow,
+  mapStreamEventRow, mapThreadRow, parseJson, serializeLaunchCommand, type SqlRow,
+} from './schema.ts';
+
+export function buildScopeKey(conversationId: string, threadId: string | null | undefined, partnerId: string): string {
+  return `${conversationId}::${threadId ? `thread:${threadId}` : 'main'}::${partnerId}`;
+}
+
+export class DaemonSqliteStore {
+  readonly db: DatabaseSync;
+
+  constructor(dbPath: string) {
+    if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
+    this.db = new DatabaseSync(dbPath);
+    initializeDatabase(this.db);
+  }
+
+  close(): void {
+    if (this.db.isOpen) this.db.close();
+  }
+
+  withTransaction<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
+  private queryOne<T>(sql: string, map: (row: SqlRow) => T, ...args: SQLInputValue[]): T | undefined {
+    const row = this.db.prepare(sql).get(...args);
+    return row ? map(row) : undefined;
+  }
+
+  private queryAll<T>(sql: string, map: (row: SqlRow) => T, ...args: SQLInputValue[]): T[] {
+    return this.db.prepare(sql).all(...args).map(map);
+  }
+
+  // Partner Registry
+  upsertPartner(record: RegisteredPartnerRecord): RegisteredPartnerRecord {
+    const configBlob = {
+      ...(record.defaultModel ? { defaultModel: record.defaultModel } : {}),
+      ...(record.defaultEffort ? { defaultEffort: record.defaultEffort } : {}),
+      ...(record.ultracode !== undefined ? { ultracode: record.ultracode } : {}),
+      ...(record.fallbackModels ? { fallbackModels: record.fallbackModels } : {}),
+      ...(record.defaultPermissionMode ? { defaultPermissionMode: record.defaultPermissionMode } : {}),
+      ...(record.mainAgent !== undefined ? { mainAgent: record.mainAgent } : {}),
+      ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
+    };
+    this.db.prepare(
+      `INSERT INTO partners (partner_id, name, description, default_harness, model_tier,
+         allowed_tools_json, skills_json, mcp_servers_json, runtime_epoch_sha256, updated_at, config_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(partner_id) DO UPDATE SET
+         name = excluded.name, description = excluded.description, default_harness = excluded.default_harness,
+         model_tier = excluded.model_tier, allowed_tools_json = excluded.allowed_tools_json,
+         skills_json = excluded.skills_json, mcp_servers_json = excluded.mcp_servers_json,
+         runtime_epoch_sha256 = excluded.runtime_epoch_sha256, updated_at = excluded.updated_at,
+         config_json = excluded.config_json`,
+    ).run(
+      record.partnerId, record.name, record.description, record.defaultHarness, record.modelTier,
+      JSON.stringify(record.allowedTools), JSON.stringify(record.skills), JSON.stringify(record.mcpServers),
+      record.runtimeEpochSha256, record.updatedAt, JSON.stringify(configBlob),
+    );
+    return record;
+  }
+
+  getPartner(partnerId: string): RegisteredPartnerRecord | undefined {
+    return this.queryOne('SELECT * FROM partners WHERE partner_id = ?', mapPartnerRow, partnerId);
+  }
+
+  listPartners(): RegisteredPartnerRecord[] {
+    return this.queryAll('SELECT * FROM partners ORDER BY partner_id ASC', mapPartnerRow);
+  }
+
+  updatePartnerDefaultHarness(partnerId: string, harness: HarnessId): RegisteredPartnerRecord {
+    const res = this.db.prepare('UPDATE partners SET default_harness = ?, updated_at = ? WHERE partner_id = ?')
+      .run(harness, new Date().toISOString(), partnerId);
+    if (Number(res.changes) === 0) throw new Error(`Partner not found: ${partnerId}`);
+    return this.getPartner(partnerId)!;
+  }
+
+  deletePartner(partnerId: string): boolean {
+    return Number(this.db.prepare('DELETE FROM partners WHERE partner_id = ?').run(partnerId).changes) > 0;
+  }
+
+  deleteMissingPartners(activePartnerIds: string[]): number {
+    if (activePartnerIds.length === 0) return Number(this.db.prepare('DELETE FROM partners').run().changes);
+    const placeholders = activePartnerIds.map(() => '?').join(', ');
+    return Number(this.db.prepare(`DELETE FROM partners WHERE partner_id NOT IN (${placeholders})`).run(...activePartnerIds).changes);
+  }
+
+  // Conversations & Members
+  createConversation(
+    record: Omit<ConversationRecord, 'archivedAt' | 'trashedAt'> & { archivedAt?: string | null; trashedAt?: string | null; distillMode?: 'auto' | 'off' },
+  ): ConversationRecord {
+    const full: ConversationRecord = {
+      ...record, dedicatedPartnerId: record.dedicatedPartnerId ?? null,
+      archivedAt: record.archivedAt ?? null, trashedAt: record.trashedAt ?? null,
+    };
+    return this.withTransaction(() => {
+      this.db.prepare(
+        'INSERT INTO conversations (id, kind, title, reply_mode, cwd, keep_alive, distill_mode, dedicated_partner_id, meta_json, archived_at, trashed_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(full.id, full.kind, full.title, full.replyMode, full.cwd, full.keepAlive ? 1 : 0, record.distillMode ?? 'auto', full.dedicatedPartnerId ?? null, serializeConversationMeta(full.meta), full.archivedAt, full.trashedAt, full.createdAt, full.updatedAt);
+      const stmt = this.db.prepare(
+        'INSERT INTO conversation_members (conversation_id, partner_id, harness, role, position, last_seen_seq) VALUES (?, ?, ?, ?, ?, ?)',
+      );
+      for (const m of full.members) stmt.run(full.id, m.partnerId, m.harness, m.role, m.position, m.lastSeenSeq);
+      if (full.runtimeConfig) this.upsertConversationRuntimeConfig(full.id, full.runtimeConfig);
+      return this.getConversation(full.id) ?? full;
+    });
+  }
+
+  setConversationDedicatedPartnerId(conversationId: string, dedicatedPartnerId: string | null): void {
+    this.db.prepare('UPDATE conversations SET dedicated_partner_id = ? WHERE id = ?').run(dedicatedPartnerId, conversationId);
+  }
+
+  updateConversation(conversationId: string, patch: UpdateConversationInput): ConversationRecord {
+    const existing = this.getConversation(conversationId);
+    if (!existing) throw new Error(`Conversation not found: ${conversationId}`);
+    const next = buildConversationUpdateParams(existing, patch, new Date().toISOString());
+    this.db.prepare('UPDATE conversations SET title = ?, cwd = ?, meta_json = ?, archived_at = ?, trashed_at = ?, updated_at = ? WHERE id = ?')
+      .run(next.title, next.cwd, next.metaJson, next.archivedAt, next.trashedAt, next.updatedAt, conversationId);
+    return this.getConversation(conversationId)!;
+  }
+
+  listTrashedConversationIds(): string[] {
+    const rows = this.db.prepare('SELECT id FROM conversations WHERE trashed_at IS NOT NULL ORDER BY trashed_at ASC')
+      .all() as Array<{ id?: string }>;
+    return rows.map((r) => String(r.id ?? '')).filter(Boolean);
+  }
+
+  updateConversationMembersHarness(conversationId: string, harness: HarnessId): void {
+    this.db.prepare('UPDATE conversation_members SET harness = ? WHERE conversation_id = ?').run(harness, conversationId);
+  }
+
+  deleteConversationCascade(conversationId: string): DeleteConversationResult {
+    return this.withTransaction(() => {
+      const exists = this.db.prepare('SELECT id FROM conversations WHERE id = ?').get(conversationId);
+      if (!exists) throw new Error(`Conversation not found: ${conversationId}`);
+      for (const table of [
+        'permission_tickets', 'task_handoffs', 'partner_thread_sessions', 'messages',
+        'threads', 'conversation_runtime_configs', 'session_imports', 'routines', 'conversation_members',
+      ]) {
+        this.db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
+      }
+      this.db.prepare('DELETE FROM conversations WHERE id = ?').run(conversationId);
+      return { deletedId: conversationId, mode: 'permanent' };
+    });
+  }
+
+  upsertConversationRuntimeConfig(conversationId: string, config: ConversationRuntimeConfig): ConversationRuntimeConfig {
+    const updatedAt = config.updatedAt ?? new Date().toISOString();
+    const next: ConversationRuntimeConfig = { ...config, updatedAt };
+    this.db.prepare(
+      `INSERT INTO conversation_runtime_configs (conversation_id, config_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(conversation_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at`,
+    ).run(conversationId, JSON.stringify(next), updatedAt);
+    this.touchConversation(conversationId, updatedAt);
+    return next;
+  }
+
+  getConversationRuntimeConfig(conversationId: string): ConversationRuntimeConfig | undefined {
+    const row = this.db.prepare('SELECT config_json, updated_at FROM conversation_runtime_configs WHERE conversation_id = ?')
+      .get(conversationId) as SqlRow | undefined;
+    if (!row) return undefined;
+    const parsed = parseJson<ConversationRuntimeConfig>(row.config_json, {});
+    return { ...parsed, ...(asOptString(row.updated_at) ? { updatedAt: asOptString(row.updated_at) } : {}) };
+  }
+
+  private listMembers(conversationId: string): ConversationMemberRecord[] {
+    return this.queryAll('SELECT * FROM conversation_members WHERE conversation_id = ? ORDER BY position ASC', mapMemberRow, conversationId);
+  }
+
+  getConversation(conversationId: string): ConversationRecord | undefined {
+    return this.queryOne('SELECT * FROM conversations WHERE id = ?',
+      (row) => mapConversationBase(row, this.listMembers(conversationId), this.getConversationRuntimeConfig(conversationId)),
+      conversationId);
+  }
+
+  listConversations(): ConversationRecord[] {
+    return this.queryAll('SELECT * FROM conversations ORDER BY updated_at DESC', (row) => {
+      const id = String(row.id ?? '');
+      return mapConversationBase(row, this.listMembers(id), this.getConversationRuntimeConfig(id));
+    });
+  }
+
+  touchConversation(conversationId: string, updatedAt = new Date().toISOString()): void {
+    this.db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(updatedAt, conversationId);
+  }
+
+  updateMemberLastSeenSeq(conversationId: string, partnerId: string, lastSeenSeq: number): void {
+    this.db.prepare('UPDATE conversation_members SET last_seen_seq = MAX(last_seen_seq, ?) WHERE conversation_id = ? AND partner_id = ?')
+      .run(lastSeenSeq, conversationId, partnerId);
+  }
+
+  // Isolated Topic Threads & Partner Scope Sessions
+  createThread(input: { id?: string; conversationId: string; threadRootId: string; title: string; createdAt?: string }): TopicThreadRecord {
+    const rootRow = this.db.prepare('SELECT conversation_id FROM messages WHERE id = ?').get(input.threadRootId);
+    if (!rootRow || String(rootRow.conversation_id) !== input.conversationId) {
+      throw new Error(`threadRootId ${input.threadRootId} does not belong to conversation ${input.conversationId}`);
+    }
+    const now = input.createdAt ?? new Date().toISOString();
+    const record: TopicThreadRecord = {
+      id: input.id ?? `thr_${randomUUID()}`, conversationId: input.conversationId,
+      threadRootId: input.threadRootId, title: input.title, createdAt: now, updatedAt: now,
+    };
+    this.db.prepare('INSERT INTO threads (id, conversation_id, thread_root_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(record.id, record.conversationId, record.threadRootId, record.title, record.createdAt, record.updatedAt);
+    return record;
+  }
+
+  getThread(threadId: string): TopicThreadRecord | undefined {
+    return this.queryOne('SELECT * FROM threads WHERE id = ?', mapThreadRow, threadId);
+  }
+
+  listThreads(conversationId: string): TopicThreadRecord[] {
+    return this.queryAll('SELECT * FROM threads WHERE conversation_id = ? ORDER BY created_at ASC', mapThreadRow, conversationId);
+  }
+
+  upsertPartnerScopeSession(record: Omit<PartnerScopeSessionRecord, 'scopeKey'> & { scopeKey?: string }): PartnerScopeSessionRecord {
+    const scopeKey = record.scopeKey ?? buildScopeKey(record.conversationId, record.threadId, record.partnerId);
+    const full: PartnerScopeSessionRecord = { ...record, scopeKey };
+    this.db.prepare(
+      `INSERT INTO partner_thread_sessions (
+         scope_key, conversation_id, thread_id, partner_id, harness,
+         daemon_session_id, external_session_id, runtime_epoch_sha256, launch_command_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(scope_key) DO UPDATE SET
+         harness = excluded.harness, daemon_session_id = excluded.daemon_session_id,
+         external_session_id = COALESCE(excluded.external_session_id, partner_thread_sessions.external_session_id),
+         runtime_epoch_sha256 = excluded.runtime_epoch_sha256,
+         launch_command_json = COALESCE(excluded.launch_command_json, partner_thread_sessions.launch_command_json),
+         updated_at = excluded.updated_at`,
+    ).run(full.scopeKey, full.conversationId, full.threadId, full.partnerId, full.harness, full.daemonSessionId, full.externalSessionId ?? null, full.runtimeEpochSha256, serializeLaunchCommand(full.launchCommand), full.updatedAt);
+    return full;
+  }
+
+  getPartnerScopeSession(conversationId: string, threadId: string | null, partnerId: string): PartnerScopeSessionRecord | undefined {
+    return this.queryOne('SELECT * FROM partner_thread_sessions WHERE scope_key = ?', mapScopeSessionRow, buildScopeKey(conversationId, threadId, partnerId));
+  }
+
+  getPartnerScopeSessionByDaemonId(daemonSessionId: string): PartnerScopeSessionRecord | undefined {
+    return this.queryOne('SELECT * FROM partner_thread_sessions WHERE daemon_session_id = ?', mapScopeSessionRow, daemonSessionId);
+  }
+
+  listPartnerScopeSessions(conversationId?: string): PartnerScopeSessionRecord[] {
+    const sql = conversationId
+      ? 'SELECT * FROM partner_thread_sessions WHERE conversation_id = ? ORDER BY updated_at DESC'
+      : 'SELECT * FROM partner_thread_sessions ORDER BY updated_at DESC';
+    return conversationId ? this.queryAll(sql, mapScopeSessionRow, conversationId) : this.queryAll(sql, mapScopeSessionRow);
+  }
+
+  // Messages (Main Chat vs Thread Hard-Isolated)
+  appendMessage(input: {
+    id?: string; streamSeq: number; conversationId: string; threadId?: string | null;
+    senderKind: SenderKind; senderId: string; content: string; mentions?: string[];
+    clientMsgId?: string; turnId?: string; meta?: Record<string, unknown>; createdAt?: string;
+  }): { message: ChatMessageRecord; deduplicated: boolean } {
+    return this.withTransaction(() => {
+      if (input.clientMsgId) {
+        const existing = this.getMessageByClientMsgId(input.conversationId, input.clientMsgId);
+        if (existing) return { message: existing, deduplicated: true };
+      }
+      const threadId = input.threadId ?? null;
+      if (threadId !== null) {
+        const thread = this.getThread(threadId);
+        if (!thread || thread.conversationId !== input.conversationId) {
+          throw new Error(`Thread ${threadId} does not belong to conversation ${input.conversationId}`);
+        }
+      }
+      const id = input.id ?? `msg_${randomUUID()}`;
+      const createdAt = input.createdAt ?? new Date().toISOString();
+      const mentions = input.mentions ?? [];
+      const res = this.db.prepare(
+        `INSERT INTO messages (id, stream_seq, conversation_id, thread_id, sender_kind, sender_id,
+           content, mentions_json, client_msg_id, turn_id, meta_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id, input.streamSeq, input.conversationId, threadId, input.senderKind, input.senderId,
+        input.content, JSON.stringify(mentions), input.clientMsgId ?? null, input.turnId ?? null,
+        input.meta ? JSON.stringify(input.meta) : null, createdAt,
+      );
+      this.touchConversation(input.conversationId, createdAt);
+      return {
+        deduplicated: false,
+        message: {
+          rowId: Number(res.lastInsertRowid), id, streamSeq: input.streamSeq, conversationId: input.conversationId,
+          threadId, senderKind: input.senderKind, senderId: input.senderId, content: input.content,
+          mentions, clientMsgId: input.clientMsgId, turnId: input.turnId, meta: input.meta, createdAt,
+        },
+      };
+    });
+  }
+
+  getMessageById(messageId: string): ChatMessageRecord | undefined {
+    return this.queryOne('SELECT * FROM messages WHERE id = ?', mapMessageRow, messageId);
+  }
+
+  getMessageByClientMsgId(conversationId: string, clientMsgId: string): ChatMessageRecord | undefined {
+    return this.queryOne('SELECT * FROM messages WHERE conversation_id = ? AND client_msg_id = ?', mapMessageRow, conversationId, clientMsgId);
+  }
+
+  listMessagesPage(input: ListMessagesInput): MessagesPageResult {
+    const threadId = input.threadId ?? null;
+    const limit = Math.max(1, Math.min(input.limit ?? 200, 1000));
+    const args: SQLInputValue[] = threadId === null ? [input.conversationId] : [input.conversationId, threadId];
+    const clauses = ['conversation_id = ?', threadId === null ? 'thread_id IS NULL' : 'thread_id = ?'];
+    const reverseMode = input.beforeRowId !== undefined || input.latest === true;
+    if (input.beforeRowId !== undefined) { clauses.push('row_id < ?'); args.push(input.beforeRowId); }
+    const effectiveAfter = input.afterRowId ?? (reverseMode ? undefined : 0);
+    if (effectiveAfter !== undefined) { clauses.push('row_id > ?'); args.push(effectiveAfter); }
+    const order = reverseMode ? 'DESC' : 'ASC';
+    const rows = this.queryAll(
+      `SELECT * FROM messages WHERE ${clauses.join(' AND ')} ORDER BY row_id ${order} LIMIT ?`,
+      mapMessageRow, ...args, limit + 1,
+    );
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const messages = reverseMode ? pageRows.reverse() : pageRows;
+    return {
+      messages,
+      hasMore,
+      oldestRowId: messages[0]?.rowId ?? null,
+      newestRowId: messages[messages.length - 1]?.rowId ?? null,
+    };
+  }
+
+  listMessages(input: ListMessagesInput): ChatMessageRecord[] {
+    return this.listMessagesPage(input).messages;
+  }
+
+  // Permission Tickets, Task Handoffs, Routines & Durable Stream Replay
+  upsertPermissionTicket(ticket: PermissionTicketRecord): PermissionTicketRecord {
+    this.db.prepare(
+      `INSERT INTO permission_tickets (request_id, daemon_session_id, conversation_id, thread_id, partner_id,
+         tool_name, summary, options_json, status, selected_option_id, created_at, resolved_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(request_id) DO UPDATE SET
+         status = excluded.status, selected_option_id = excluded.selected_option_id, resolved_at = excluded.resolved_at`,
+    ).run(
+      ticket.requestId, ticket.daemonSessionId, ticket.conversationId, ticket.threadId, ticket.partnerId,
+      ticket.toolName, ticket.summary, JSON.stringify(ticket.options), ticket.status,
+      ticket.selectedOptionId ?? null, ticket.createdAt, ticket.resolvedAt ?? null,
+    );
+    return ticket;
+  }
+
+  getPermissionTicket(requestId: string): PermissionTicketRecord | undefined {
+    return this.queryOne('SELECT * FROM permission_tickets WHERE request_id = ?', mapPermissionTicketRow, requestId);
+  }
+
+  listPendingPermissionTickets(conversationId?: string): PermissionTicketRecord[] {
+    const sql = conversationId
+      ? "SELECT * FROM permission_tickets WHERE status = 'pending' AND conversation_id = ? ORDER BY created_at ASC"
+      : "SELECT * FROM permission_tickets WHERE status = 'pending' ORDER BY created_at ASC";
+    return conversationId ? this.queryAll(sql, mapPermissionTicketRow, conversationId) : this.queryAll(sql, mapPermissionTicketRow);
+  }
+
+  resolvePermissionTicket(
+    requestId: string,
+    resolution: { status: 'selected' | 'cancelled'; selectedOptionId?: string; resolvedAt?: string },
+  ): PermissionTicketRecord {
+    const res = this.db.prepare('UPDATE permission_tickets SET status = ?, selected_option_id = ?, resolved_at = ? WHERE request_id = ?')
+      .run(resolution.status, resolution.selectedOptionId ?? null, resolution.resolvedAt ?? new Date().toISOString(), requestId);
+    if (Number(res.changes) === 0) throw new Error(`Permission ticket not found: ${requestId}`);
+    return this.getPermissionTicket(requestId)!;
+  }
+
+  createTaskHandoff(handoff: TaskHandoffRecord): TaskHandoffRecord {
+    this.db.prepare(
+      `INSERT INTO task_handoffs (handoff_id, conversation_id, thread_id, from_partner_id, to_partner_id,
+         objective, delivery_mode, status, wake_kind, queued_message_id, result_summary, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      handoff.handoffId, handoff.conversationId, handoff.threadId, handoff.fromPartnerId, handoff.toPartnerId,
+      handoff.objective, handoff.deliveryMode, handoff.status, handoff.wakeKind ?? null,
+      handoff.queuedMessageId ?? null, handoff.resultSummary ?? null, handoff.createdAt, handoff.updatedAt,
+    );
+    return handoff;
+  }
+
+  getTaskHandoff(handoffId: string): TaskHandoffRecord | undefined {
+    return this.queryOne('SELECT * FROM task_handoffs WHERE handoff_id = ?', mapHandoffRow, handoffId);
+  }
+
+  updateTaskHandoff(
+    handoffId: string,
+    patch: { status?: TaskHandoffStatus; wakeKind?: WakeKind; queuedMessageId?: string; resultSummary?: string; updatedAt?: string },
+  ): TaskHandoffRecord {
+    const existing = this.getTaskHandoff(handoffId);
+    if (!existing) throw new Error(`Task handoff not found: ${handoffId}`);
+    const next: TaskHandoffRecord = { ...existing, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() };
+    this.db.prepare(
+      'UPDATE task_handoffs SET status = ?, wake_kind = ?, queued_message_id = ?, result_summary = ?, updated_at = ? WHERE handoff_id = ?',
+    ).run(next.status, next.wakeKind ?? null, next.queuedMessageId ?? null, next.resultSummary ?? null, next.updatedAt, handoffId);
+    return next;
+  }
+
+  listTaskHandoffs(conversationId: string): TaskHandoffRecord[] {
+    return this.queryAll('SELECT * FROM task_handoffs WHERE conversation_id = ? ORDER BY created_at ASC', mapHandoffRow, conversationId);
+  }
+
+  createRoutine(routine: RoutineRecord): RoutineRecord {
+    this.db.prepare(
+      `INSERT INTO routines (id, name, partner_id, harness, conversation_id, thread_id, prompt,
+         schedule_kind, interval_ms, cron_expr, enabled, persistent_session, silent_when_idle,
+         last_run_at, next_run_at, last_status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      routine.id, routine.name, routine.partnerId, routine.harness, routine.conversationId, routine.threadId,
+      routine.prompt, routine.scheduleKind, routine.intervalMs ?? null, routine.cronExpr ?? null,
+      routine.enabled ? 1 : 0, routine.persistentSession ? 1 : 0, routine.silentWhenIdle ? 1 : 0,
+      routine.lastRunAt ?? null, routine.nextRunAt ?? null, routine.lastStatus ?? null, routine.createdAt, routine.updatedAt,
+    );
+    return routine;
+  }
+
+  getRoutine(routineId: string): RoutineRecord | undefined { return this.queryOne('SELECT * FROM routines WHERE id = ?', mapRoutineRow, routineId); }
+  listRoutines(): RoutineRecord[] { return this.queryAll('SELECT * FROM routines ORDER BY created_at ASC', mapRoutineRow); }
+
+  updateRoutine(routineId: string, patch: UpdateRoutineInput & { updatedAt?: string }): RoutineRecord {
+    const existing = this.getRoutine(routineId);
+    if (!existing) throw new Error(`Routine not found: ${routineId}`);
+    const next: RoutineRecord = { ...existing, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() };
+    this.db.prepare(
+      `UPDATE routines SET name = ?, harness = ?, prompt = ?, schedule_kind = ?, interval_ms = ?,
+         cron_expr = ?, enabled = ?, persistent_session = ?, silent_when_idle = ?,
+         last_run_at = ?, next_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?`,
+    ).run(
+      next.name, next.harness, next.prompt, next.scheduleKind, next.intervalMs ?? null, next.cronExpr ?? null,
+      next.enabled ? 1 : 0, next.persistentSession ? 1 : 0, next.silentWhenIdle ? 1 : 0,
+      next.lastRunAt ?? null, next.nextRunAt ?? null, next.lastStatus ?? null, next.updatedAt, routineId,
+    );
+    return next;
+  }
+
+  deleteRoutine(routineId: string): boolean {
+    return Number(this.db.prepare('DELETE FROM routines WHERE id = ?').run(routineId).changes) > 0;
+  }
+
+  appendStreamEvent(input: {
+    conversationId?: string; threadId?: string | null; timestamp?: string; payload: DaemonStreamPayload;
+  }): DaemonStreamEnvelope {
+    const timestamp = input.timestamp ?? new Date().toISOString();
+    const res = this.db
+      .prepare('INSERT INTO stream_events (conversation_id, thread_id, timestamp, payload_json) VALUES (?, ?, ?, ?)')
+      .run(input.conversationId ?? null, input.threadId ?? null, timestamp, JSON.stringify(input.payload));
+    return {
+      seq: Number(res.lastInsertRowid), conversationId: input.conversationId,
+      threadId: input.threadId, timestamp, payload: input.payload,
+    };
+  }
+
+  listStreamEventsAfter(afterSeq: number, conversationId?: string, limit = 500): DaemonStreamEnvelope[] {
+    const sql = conversationId
+      ? 'SELECT * FROM stream_events WHERE seq > ? AND conversation_id = ? ORDER BY seq ASC LIMIT ?'
+      : 'SELECT * FROM stream_events WHERE seq > ? ORDER BY seq ASC LIMIT ?';
+    const args: SQLInputValue[] = conversationId ? [afterSeq, conversationId, limit] : [afterSeq, limit];
+    return this.queryAll(sql, (row) => mapStreamEventRow(row, true), ...args);
+  }
+
+  getLatestStreamSeq(): number {
+    const row = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS latest_seq FROM stream_events').get();
+    return row ? asNumber(row.latest_seq) : 0;
+  }
+}

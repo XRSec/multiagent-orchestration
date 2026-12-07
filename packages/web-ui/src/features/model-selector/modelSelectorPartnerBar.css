@@ -1,0 +1,159 @@
+/**
+ * Purpose: Styles for partner page rows, footer partner trigger button, and back-to-models action inside UnifiedModelSelector.
+ * Context: Imported by ModelSelectorFooter.tsx and ModelSelectorPartnerPage.tsx; uses tokens.css semantic tokens.
+ * Exports/Usage: Styles .mbot-msel-footer__left, .mbot-msel-footer__partners-btn, .mbot-msel-partner-page__back, and .mbot-msel-partner-tag.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-msel-footer__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.mbot-msel-footer__partners-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  max-width: 96px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.mbot-msel-footer__partners-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-msel-footer__partners-btn--active,
+.mbot-msel-footer__partners-btn--active:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-msel-footer__partners-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-msel-partner-page__back {
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.mbot-msel-partner-page__back:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-msel-partner-tag {
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-hover);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: var(--weight-medium);
+  flex-shrink: 0;
+}
+
+.mbot-msel-partner-header__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mbot-msel-partner-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background-color: var(--segmented-track);
+}
+
+.mbot-msel-partner-seg__btn {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant), box-shadow var(--motion-instant);
+}
+
+.mbot-msel-partner-seg__btn:hover:not(.mbot-msel-partner-seg__btn--active) {
+  color: var(--text-primary);
+}
+
+.mbot-msel-partner-seg__btn--active {
+  background-color: var(--segmented-selected-bg);
+  border-color: var(--segmented-selected-border);
+  box-shadow: var(--segmented-selected-shadow);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-msel-partner-reply-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 10px 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.mbot-msel-partner-reply-bar__label {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.mbot-msel-partner-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid var(--border-strong);
+  background: transparent;
+  color: var(--accent-cta-fg);
+  flex-shrink: 0;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-msel-partner-check--active {
+  background-color: var(--accent-cta-bg);
+  border-color: var(--accent-cta-bg);
+}

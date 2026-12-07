@@ -1,0 +1,138 @@
+/**
+ * Purpose: Trigger pill and Ultracode badge styles for UnifiedModelSelector.
+ * Context: Provides Claude Code / Cindy ghost-pill trigger styling next to the Composer Send button.
+ * Exports/Usage: Imported by ModelSelectorItems.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-msel-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-ease-out), border-color var(--motion-fast) var(--motion-ease-out), background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-msel-trigger--compact {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.mbot-msel-trigger:hover:not(:disabled),
+.mbot-msel-trigger--open {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mbot-msel-trigger--open {
+  border-color: var(--border-subtle);
+}
+
+.mbot-msel-trigger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.mbot-msel-trigger__partner {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-msel-trigger__sep {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.mbot-msel-trigger__engine {
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+}
+
+.mbot-msel-trigger__name {
+  min-width: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-msel-trigger--compact .mbot-msel-trigger__name {
+  max-width: 132px;
+}
+
+.mbot-msel-trigger__effort {
+  padding: 1px 5px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-chip);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-msel-trigger__caret {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  transition: transform var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-msel-trigger--open .mbot-msel-trigger__caret {
+  transform: rotate(180deg);
+}
+
+.mbot-ultracode-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-thinking-soft);
+  color: var(--accent-thinking);
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .mbot-msel-trigger,
+  .mbot-msel-trigger--compact {
+    height: 28px;
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
+  .mbot-msel-trigger__engine {
+    display: none;
+  }
+
+  .mbot-msel-trigger__partner {
+    max-width: 62px;
+  }
+
+  .mbot-msel-trigger__name,
+  .mbot-msel-trigger--compact .mbot-msel-trigger__name {
+    max-width: 118px;
+  }
+
+  .mbot-msel-trigger__effort {
+    padding: 1px 4px;
+    font-size: 10px;
+  }
+}

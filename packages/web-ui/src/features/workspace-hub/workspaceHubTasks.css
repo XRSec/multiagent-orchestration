@@ -1,0 +1,306 @@
+/**
+ * Purpose: Scoped stylesheet for BackgroundTasksSection task cards, terminal output accordion, handoff details, and status indicators.
+ * Context: Companion stylesheet to workspaceHub.css using Wave 1 light/dark CSS tokens.
+ * Exports/Usage: Imported by BackgroundTasksSection.tsx and workspaceHub.css consumers.
+ * Prerequisites: src/styles/tokens.css and src/styles/global.css.
+ */
+
+.mbot-hub-tasks__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mbot-hub-tasks__group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+
+.mbot-hub-tasks__group-label {
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+  letter-spacing: 0.02em;
+}
+
+.mbot-hub-see-all-btn {
+  border: none;
+  background: transparent;
+  color: var(--focus-ring);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.mbot-hub-see-all-btn:hover {
+  background-color: var(--bg-hover);
+}
+
+.mbot-hub-task__card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  overflow: hidden;
+}
+
+.mbot-hub-task__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-composer);
+  background-color: var(--bg-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-hub-task__card .mbot-hub-task__row {
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.mbot-hub-task__row:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.mbot-hub-task__row--active {
+  background-color: var(--sidebar-item-active-bg);
+  border-color: var(--border-strong);
+}
+
+.mbot-hub-task__row-shell {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  border-radius: var(--radius-composer);
+  border: 1px solid transparent;
+  background-color: var(--bg-surface);
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-hub-task__row-shell--active {
+  background-color: var(--sidebar-item-active-bg);
+  border-color: var(--border-strong);
+}
+
+.mbot-hub-task__row-shell .mbot-hub-task__row {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background-color: transparent;
+}
+
+.mbot-hub-task__row-shell .mbot-hub-task__row:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.mbot-hub-task__stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+  margin-right: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--status-danger) 35%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--status-danger) 8%, transparent);
+  color: var(--status-danger);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-hub-task__stop-btn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--status-danger) 15%, transparent);
+  border-color: var(--status-danger);
+}
+
+.mbot-hub-task__stop-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.mbot-hub-task__lead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mbot-hub-task__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-hub-task__title-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mbot-hub-task__title {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-hub-task__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mbot-hub-task__elapsed {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-hub-task__cta,
+.mbot-hub-task__chevron {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.mbot-hub-task__accordion {
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--code-bg);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-hub-task__cmd-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-hub-task__cmd-text {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.mbot-hub-task__cmd-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.mbot-hub-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--code-border);
+  background-color: var(--code-header-bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.mbot-hub-copy-btn:hover {
+  color: var(--text-primary);
+}
+
+.mbot-hub-task__output {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--code-border);
+  background-color: var(--bg-elevated);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-hub-task__handoff-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mbot-hub-task__handoff-role {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-hub-task__handoff-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.mbot-hub-status--running {
+  color: var(--accent-thinking);
+}
+
+.mbot-hub-status--queued {
+  color: var(--status-warn);
+}
+
+.mbot-hub-status--failed {
+  color: var(--status-danger);
+}
+
+.mbot-hub-status--ok {
+  color: var(--status-ok);
+}
+
+.mbot-hub-spin {
+  animation: mbot-spin 1s linear infinite;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-hub-spin {
+    animation: none;
+  }
+}

@@ -1,0 +1,116 @@
+/**
+ * Purpose: Styles for SessionProcessDrawer and 1-line partner process summary bar.
+ * Context: Consumed by SessionProcessDrawer.tsx and ProcessSummaryBar in MessageTrajectory.tsx.
+ * Exports/Usage: Imported inside SessionProcessDrawer.tsx and chat.css.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-process-summary-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.mbot-process-summary-bar__text {
+  color: var(--text-secondary);
+}
+
+.mbot-process-summary-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-process-summary-bar__btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-process-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mbot-process-drawer__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mbot-process-drawer__status {
+  padding: 12px 0;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-process-drawer__notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.mbot-process-drawer__notice--error {
+  border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.mbot-process-drawer__turns {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mbot-process-drawer__turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-process-drawer__turn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+}
+
+.mbot-process-drawer__prompt {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: var(--bg-chip);
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.mbot-process-drawer__reply {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}

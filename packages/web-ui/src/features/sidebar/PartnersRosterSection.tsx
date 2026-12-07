@@ -1,0 +1,223 @@
+/**
+ * Purpose: Top-tier collapsible Partners roster section for SidebarPane (expanded compact rows + collapsed 36px avatar strip).
+ * Context: Follows Cindy desktop-bot-list-status geometry (40px hit target, 36px circle, 10px corner dot + 2px ring, +N overflow).
+ * Exports/Usage: Export PartnersRosterSection and PartnersRosterSectionProps.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./sidebarSelectors.ts.
+ */
+import { ChevronDown, ChevronRight, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
+import { Tooltip } from '../../components/ui/index.ts';
+import type {
+  ActivePartnerTurn,
+  ChatMessageRecord,
+  ConversationRecord,
+  PermissionTicketRecord,
+  RegisteredPartnerRecord,
+  ScopeKey,
+  WorkbenchNavTab,
+} from '../../types/index.ts';
+import {
+  getPartnerDisplayName,
+  getPartnerInitial,
+  getPartnerRosterStatus,
+  type PartnerRosterStatus,
+} from './sidebarSelectors.ts';
+
+export interface PartnersRosterSectionProps {
+  partners: readonly RegisteredPartnerRecord[];
+  collapsed: boolean;
+  sidebarWidth: number;
+  searchQuery: string;
+  activeNav: WorkbenchNavTab;
+  activeConversationId: string | null;
+  sortedConversations: readonly ConversationRecord[];
+  activeTurnsByScope: Record<ScopeKey, Record<string, ActivePartnerTurn>>;
+  permissionsByConv: Record<string, PermissionTicketRecord[]>;
+  messagesByScope: Record<ScopeKey, ChatMessageRecord[]>;
+  effectiveReadSeqByConv: Record<string, number>;
+  onToggleCollapsed: (collapsed: boolean) => void;
+  onActivatePartner: (partner: RegisteredPartnerRecord) => void;
+}
+
+type StripDotKind = 'awaiting' | 'thinking' | 'ok' | null;
+
+interface PartnerWithStatus {
+  partner: RegisteredPartnerRecord;
+  status: PartnerRosterStatus;
+}
+
+interface StripAvatarHitProps {
+  label: string;
+  avatarText: string;
+  moreStyle?: boolean;
+  selected?: boolean;
+  dot: StripDotKind;
+  onClick: () => void;
+}
+
+interface CollapsedPartnerStripProps {
+  items: readonly PartnerWithStatus[];
+  sidebarWidth: number;
+  activeNav: WorkbenchNavTab;
+  activeConversationId: string | null;
+  onActivatePartner: (partner: RegisteredPartnerRecord) => void;
+  onExpand: () => void;
+}
+
+function resolveStatusDot(status: PartnerRosterStatus): StripDotKind {
+  if (status.pendingPermissionCount > 0) return 'awaiting';
+  if (status.isThinkingInDm) return 'thinking';
+  if (status.unreadDmCount > 0) return 'ok';
+  return null;
+}
+
+function aggregateOverflowDot(statuses: readonly PartnerRosterStatus[]): StripDotKind {
+  if (statuses.some((s) => s.pendingPermissionCount > 0)) return 'awaiting';
+  if (statuses.some((s) => s.isThinkingInDm)) return 'thinking';
+  if (statuses.some((s) => s.unreadDmCount > 0)) return 'ok';
+  return null;
+}
+
+function StripAvatarHit(props: StripAvatarHitProps) {
+  const dotClass = props.dot
+    ? `mbot-partner-strip__dot mbot-partner-strip__dot--${props.dot}${props.dot === 'thinking' ? ' mbot-thinking-pulse' : ''}`
+    : '';
+  return (
+    <Tooltip content={props.label} side="bottom">
+      <button
+        type="button"
+        role="listitem"
+        aria-label={props.label}
+        aria-current={props.selected ? 'true' : undefined}
+        className={`mbot-partner-strip__hit${props.selected ? ' mbot-partner-strip__hit--selected' : ''}`}
+        onClick={props.onClick}
+      >
+        <span className={`mbot-partner-strip__avatar${props.moreStyle ? ' mbot-partner-strip__avatar--more' : ''}`}>
+          {props.avatarText}
+        </span>
+        {props.dot ? <span className={dotClass} aria-hidden="true" /> : null}
+      </button>
+    </Tooltip>
+  );
+}
+
+function CollapsedPartnerStrip(props: CollapsedPartnerStripProps) {
+  const maxSlots = Math.max(3, Math.floor((props.sidebarWidth - 24) / 44));
+  const hasOverflow = props.items.length > maxSlots;
+  const visibleCount = hasOverflow ? Math.max(2, maxSlots - 1) : props.items.length;
+  const visibleItems = props.items.slice(0, visibleCount);
+  const hiddenItems = props.items.slice(visibleCount);
+
+  return (
+    <div className="mbot-partner-strip" role="list" aria-label="伙伴快捷头像栏">
+      {visibleItems.map(({ partner, status }) => {
+        const displayName = getPartnerDisplayName(partner.partnerId, [partner]);
+        return (
+          <StripAvatarHit
+            key={partner.partnerId}
+            label={displayName}
+            avatarText={getPartnerInitial(displayName)}
+            selected={props.activeNav === 'chat' && status.latestDmId !== null && status.latestDmId === props.activeConversationId}
+            dot={resolveStatusDot(status)}
+            onClick={() => props.onActivatePartner(partner)}
+          />
+        );
+      })}
+      {hasOverflow ? (
+        <StripAvatarHit
+          label={`展开查看其余 ${hiddenItems.length} 位伙伴`}
+          avatarText={`+${hiddenItems.length}`}
+          moreStyle
+          dot={aggregateOverflowDot(hiddenItems.map((x) => x.status))}
+          onClick={props.onExpand}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function ExpandedPartnerRow({ item, selected, onActivate }: { item: PartnerWithStatus; selected: boolean; onActivate: () => void }) {
+  const { partner, status } = item;
+  const displayName = getPartnerDisplayName(partner.partnerId, [partner]);
+  const dot = resolveStatusDot(status);
+  return (
+    <div className={`mbot-partner-row-wrap${selected ? ' mbot-partner-row-wrap--selected' : ''}`} role="listitem">
+      <button
+        type="button"
+        aria-current={selected ? 'true' : undefined}
+        className={`mbot-partner-row${selected ? ' mbot-partner-row--selected' : ''}`}
+        onClick={onActivate}
+      >
+        <span className="mbot-partner-row__avatar" aria-hidden="true">{getPartnerInitial(displayName)}</span>
+        <span className="mbot-partner-row__name">{displayName}</span>
+        {status.isThinkingInDm ? (
+          <span className="mbot-partner-row__thinking mbot-thinking-pulse">
+            <Sparkles size={11} aria-hidden="true" />
+            <span>正在执行…</span>
+          </span>
+        ) : dot && dot !== 'thinking' ? (
+          <span className={`mbot-inline-status-dot mbot-inline-status-dot--${dot}`} aria-hidden="true" />
+        ) : null}
+      </button>
+      <button
+        type="button"
+        className="mbot-partner-row__config-btn"
+        aria-label={`配置伙伴 ${displayName}`}
+        title={`配置伙伴 ${displayName}`}
+        data-testid={`partner-config-btn-${partner.partnerId}`}
+        onClick={() => requestPartnerSettingsNavigation(partner.partnerId)}
+      >
+        <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+export function PartnersRosterSection(props: PartnersRosterSectionProps) {
+  const items: PartnerWithStatus[] = props.partners.map((p) => ({
+    partner: p,
+    status: getPartnerRosterStatus({
+      partnerId: p.partnerId,
+      sortedConversations: props.sortedConversations,
+      activeConversationId: props.activeConversationId,
+      activeTurnsByScope: props.activeTurnsByScope,
+      permissionsByConv: props.permissionsByConv,
+      messagesByScope: props.messagesByScope,
+      lastReadSeqByConv: props.effectiveReadSeqByConv,
+    }),
+  }));
+  const ChevronIcon = props.collapsed ? ChevronRight : ChevronDown;
+
+  return (
+    <section className="mbot-roster-section" aria-label="伙伴列表">
+      <button type="button" className="mbot-section-header" aria-expanded={!props.collapsed} onClick={() => props.onToggleCollapsed(!props.collapsed)}>
+        <span className="mbot-section-header__title">伙伴</span>
+        <span className="mbot-section-header__count">{items.length}</span>
+        <ChevronIcon size={13} strokeWidth={1.8} className="mbot-section-header__chevron" aria-hidden="true" />
+      </button>
+      {items.length === 0 ? (
+        <p className="mbot-quiet-empty">{props.searchQuery.trim() ? '无匹配伙伴' : '暂无已注册伙伴'}</p>
+      ) : props.collapsed ? (
+        <CollapsedPartnerStrip
+          items={items}
+          sidebarWidth={props.sidebarWidth}
+          activeNav={props.activeNav}
+          activeConversationId={props.activeConversationId}
+          onActivatePartner={props.onActivatePartner}
+          onExpand={() => props.onToggleCollapsed(false)}
+        />
+      ) : (
+        <div className="mbot-partner-rows" role="list">
+          {items.map((e) => (
+            <ExpandedPartnerRow
+              key={e.partner.partnerId}
+              item={e}
+              selected={props.activeNav === 'chat' && e.status.latestDmId !== null && e.status.latestDmId === props.activeConversationId}
+              onActivate={() => props.onActivatePartner(e.partner)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,172 @@
+/**
+ * Purpose: Cindy-style leftmost "+" circular trigger and floating action popover for ComposerBar and HeroComposer.
+ * Context: Supports controlled (HeroComposer activePopover) and uncontrolled (ComposerBar) modes while keeping file input mounted.
+ * Exports/Usage: Export ComposerAddButton, ComposerAddButtonProps, and ComposerAddMenuAction.
+ * Prerequisites: React 19, lucide-react, ./useImageAttachments.ts, ./composerAddButton.css.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { AtSign, ImagePlus, Plus, type LucideIcon } from 'lucide-react';
+import { MAX_IMAGE_ATTACHMENTS } from './useImageAttachments.ts';
+import './composerAddButton.css';
+
+export interface ComposerAddMenuAction {
+  id: string;
+  label: string;
+  subtitle?: string;
+  badge?: string;
+  icon: LucideIcon;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+export interface ComposerAddButtonProps {
+  size?: 'sm' | 'md';
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  attachmentCount: number;
+  maxAttachments?: number;
+  onFileInput: (event: ChangeEvent<HTMLInputElement>) => void;
+  onInsertMention?: () => void;
+  extraActions?: readonly ComposerAddMenuAction[];
+  disabled?: boolean;
+}
+
+function AddMenuRow({ action, onClose }: { action: ComposerAddMenuAction; onClose: () => void }) {
+  const Icon = action.icon;
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="mbot-composer-add-row"
+      disabled={action.disabled}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        if (action.disabled) return;
+        onClose();
+        action.onSelect();
+      }}
+    >
+      <span className="mbot-composer-add-row__icon" aria-hidden="true">
+        <Icon size={14} />
+      </span>
+      <span className="mbot-composer-add-row__body">
+        <span className="mbot-composer-add-row__title">{action.label}</span>
+        {action.subtitle ? <span className="mbot-composer-add-row__sub">{action.subtitle}</span> : null}
+      </span>
+      {action.badge ? <span className="mbot-composer-add-row__badge">{action.badge}</span> : null}
+    </button>
+  );
+}
+
+function useAddPopoverState(open: boolean | undefined, onOpenChange: ((open: boolean) => void) | undefined) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const slotRef = useRef<HTMLDivElement | null>(null);
+  const isControlled = open !== undefined;
+  const isOpen = isControlled ? open : internalOpen;
+
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (!isControlled) setInternalOpen(next);
+      onOpenChange?.(next);
+    },
+    [isControlled, onOpenChange],
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (slotRef.current && target && !slotRef.current.contains(target)) setOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, setOpen]);
+
+  return { slotRef, isOpen, setOpen };
+}
+
+function buildComposerAddActions(params: {
+  attachmentCount: number;
+  maxAttachments: number;
+  onTriggerFilePicker: () => void;
+  onInsertMention?: () => void;
+  extraActions?: readonly ComposerAddMenuAction[];
+}): ComposerAddMenuAction[] {
+  const { attachmentCount, maxAttachments, onTriggerFilePicker, onInsertMention, extraActions } = params;
+  const items: ComposerAddMenuAction[] = [
+    {
+      id: 'attach-image',
+      label: '添加图片',
+      subtitle: '支持粘贴或拖拽 · PNG/JPG/WebP/GIF',
+      badge: attachmentCount > 0 ? `${attachmentCount}/${maxAttachments}` : undefined,
+      icon: ImagePlus,
+      disabled: attachmentCount >= maxAttachments,
+      onSelect: onTriggerFilePicker,
+    },
+  ];
+  if (onInsertMention) {
+    items.push({
+      id: 'insert-mention',
+      label: '@ 点名伙伴',
+      subtitle: '在输入框插入 @ 选择成员',
+      icon: AtSign,
+      onSelect: onInsertMention,
+    });
+  }
+  if (extraActions) items.push(...extraActions);
+  return items;
+}
+
+export function ComposerAddButton({
+  size = 'sm',
+  open,
+  onOpenChange,
+  attachmentCount,
+  maxAttachments = MAX_IMAGE_ATTACHMENTS,
+  onFileInput,
+  onInsertMention,
+  extraActions,
+  disabled = false,
+}: ComposerAddButtonProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { slotRef, isOpen, setOpen } = useAddPopoverState(open, onOpenChange);
+  const actions = useMemo(
+    () => buildComposerAddActions({
+      attachmentCount,
+      maxAttachments,
+      onTriggerFilePicker: () => fileInputRef.current?.click(),
+      onInsertMention,
+      extraActions,
+    }),
+    [attachmentCount, maxAttachments, onInsertMention, extraActions],
+  );
+  const btnClass = [
+    'mbot-composer-add-btn',
+    size === 'md' ? 'mbot-composer-add-btn--md' : 'mbot-composer-add-btn--sm',
+    isOpen ? 'mbot-composer-add-btn--open' : '',
+  ].filter(Boolean).join(' ');
+
+  return (
+    <div ref={slotRef} className="mbot-composer-add-slot">
+      <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="mbot-composer-file-input" onChange={onFileInput} />
+      <button type="button" disabled={disabled} className={btnClass} aria-expanded={isOpen} aria-haspopup="menu" aria-label="添加内容或快捷操作" title="添加图片、@点名或快捷操作" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!isOpen)}>
+        <Plus size={size === 'md' ? 15 : 14} strokeWidth={2} aria-hidden="true" />
+      </button>
+      {isOpen ? (
+        <div className="mbot-composer-add-menu" role="menu" aria-label="添加与快捷操作">
+          {actions.map((action) => <AddMenuRow key={action.id} action={action} onClose={() => setOpen(false)} />)}
+        </div>
+      ) : null}
+    </div>
+  );
+}

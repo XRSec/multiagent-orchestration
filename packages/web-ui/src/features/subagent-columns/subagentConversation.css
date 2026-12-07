@@ -1,0 +1,89 @@
+/**
+ * Purpose: Scoped styles for chat-aligned subagent conversation stream (760px column, quiet partner metadata row, status dots, refresh icon).
+ * Context: Split from subagentColumns.css to keep every stylesheet <= 500 lines.
+ * Exports/Usage: Imported by SubagentConversationPrimitives.tsx.
+ * Prerequisites: src/styles/tokens.css and ../chat/chat.css.
+ */
+
+.mbot-subagent-chat-col {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.mbot-subagent-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.mbot-subagent-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-subagent-status-inline__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--status-ok);
+}
+
+.mbot-subagent-status-inline--running .mbot-subagent-status-inline__dot {
+  background-color: var(--accent-thinking);
+  animation: mbot-thinking-pulse 1.4s ease-in-out infinite;
+}
+
+.mbot-subagent-status-inline--failed .mbot-subagent-status-inline__dot {
+  background-color: var(--status-danger);
+}
+
+.mbot-subagent-meta-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-subagent-meta-sep {
+  opacity: 0.6;
+}
+
+.mbot-subagent-meta-action {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mbot-subagent-meta-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.mbot-subagent-meta-refresh:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}

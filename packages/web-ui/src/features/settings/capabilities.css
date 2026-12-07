@@ -1,0 +1,206 @@
+/**
+ * Purpose: Styles for abstracted Workspace Capabilities Hub (segmented filter bar, unified capability cards, partner usage pills, and modals).
+ * Context: Used inside SettingsView ('capabilities' tab).
+ * Exports/Usage: Imported by CapabilitiesHubSection.tsx.
+ * Prerequisites: ../styles/tokens.css.
+ */
+.mbot-cap-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mbot-cap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mbot-cap-header__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-cap-header__sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mbot-cap-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-cap-filterbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mbot-cap-filterbar__search {
+  flex: 1 1 240px;
+  max-width: 340px;
+  min-width: 200px;
+}
+
+.mbot-cap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.mbot-cap-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  transition: border-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-cap-card:hover {
+  border-color: var(--border-strong);
+}
+
+.mbot-cap-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-cap-card__title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.mbot-cap-card__icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mbot-cap-card__name {
+  font-size: 13.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-cap-card__meta {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-cap-card__desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.mbot-cap-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mbot-cap-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-cap-empty {
+  padding: 36px 16px;
+  text-align: center;
+  border-radius: var(--radius-card);
+  border: 1px dashed var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+
+.mbot-cap-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mbot-cap-form__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mbot-cap-banner {
+  padding: 9px 12px;
+  border-radius: var(--radius-composer);
+  font-size: 12.5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.mbot-cap-banner--danger {
+  border-color: var(--status-danger);
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+@media (max-width: 640px) {
+  .mbot-cap-section { gap: 12px; }
+  .mbot-cap-header { flex-direction: column; align-items: stretch; gap: 10px; }
+  .mbot-cap-header .mbot-cap-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .mbot-cap-header .mbot-cap-actions .mbot-btn { width: 100%; min-height: 36px; }
+  .mbot-cap-filterbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mbot-cap-filterbar__search { flex: none; width: 100%; max-width: none; min-width: 0; }
+  .mbot-cap-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .mbot-cap-card { padding: 12px; }
+  .mbot-cap-card__foot { flex-wrap: wrap; gap: 8px; }
+  .mbot-cap-form__row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .mbot-modal-scrim:has(.mbot-cap-modal-form) { align-items: flex-end; padding: 0; }
+  .mbot-modal-panel:has(.mbot-cap-modal-form) {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 92dvh;
+    border-radius: 18px 18px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .mbot-modal-panel:has(.mbot-cap-modal-form) .mbot-modal-footer { flex-wrap: wrap; }
+  .mbot-modal-panel:has(.mbot-cap-modal-form) .mbot-modal-footer .mbot-btn { flex: 1 1 0; min-height: 40px; }
+}

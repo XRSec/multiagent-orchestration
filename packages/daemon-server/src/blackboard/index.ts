@@ -1,0 +1,120 @@
+/**
+ * Purpose: Barrel entrypoint for SQLite Group Blackboard store, perception, compact + learn, companion distiller, epochs, and resolvers.
+ * Context: Re-exports Phase 7 Module B and Phase 8 blackboard services, stores, and types.
+ * Exports/Usage: Import GroupBlackboardStore, EpochStore, SessionIdResolver, BlackboardTransactionDispatcher, CompanionDistillerService, etc.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly).
+ */
+export * from './types.ts';
+export {
+  normalizeWorkspaceRoot,
+  resolveConversationCwd,
+  defaultDigestPrefixForScope,
+  inferDigestScopeType,
+  type ListDigestsQueryOptions,
+} from './workspace-scope-helper.ts';
+export {
+  GroupBlackboardStore,
+  type ConversationDistillMode,
+  type ExtendedAppendBlackboardEntryInput,
+  type ExtendedBlackboardEntryRecord,
+  type PeerActivityIndexItem,
+  type QueryPeerActivityParams,
+} from './group-blackboard-store.ts';
+export {
+  MAX_PERCEIVED_INTENT_TOKENS,
+  DEFAULT_HOT_LEASE_TTL_MS,
+  estimateTokenCount,
+  capToTokenBudget,
+  shouldBypassL0Perception,
+  distillPreTurnIntent,
+  assembleBlackboardOutboundPrompt,
+  buildToolFootprintDigest,
+  recordPostTurnEntry,
+  type BypassGateInput,
+  type BypassGateResult,
+  type PerceptionPartnerInfo,
+  type L0PerceptionContext,
+  type L0DistillerOutput,
+  type L0DistillerFn,
+  type DistillPreTurnInput,
+  type PreTurnPerceptionResult,
+  type AssembleOutboundPromptInput,
+  type AssembleOutboundPromptResult,
+} from './perception-distiller.ts';
+export {
+  BLACKBOARD_HIGH_WATERMARK,
+  BLACKBOARD_FOLD_COUNT,
+  BLACKBOARD_KEEP_COUNT,
+  compactAndLearn,
+  type CompactLearnDistillContext,
+  type CompactLearnDistillerFn,
+  type CompactAndLearnInput,
+  type CompactAndLearnResult,
+} from './compact-learn.ts';
+export {
+  DISTILL_TRIM_PASS_THROUGH_CHARS,
+  DISTILL_TRIM_HEAD_CHARS,
+  DISTILL_TRIM_MID_CHARS,
+  DISTILL_TRIM_TAIL_CHARS,
+  DISTILL_TRIM_MIN_LOG_RUN_LINES,
+  trimMessageForDistiller,
+  type TrimmedDistillMessage,
+} from './message-trimmer.ts';
+export {
+  DISTILL_PRE_TURN_TIMEOUT_MS,
+  COMPANION_TOKEN_WATERMARK,
+  EPOCH_SOFT_PREWARM_TOKENS,
+  EPOCH_HARD_ROLLOVER_TOKENS,
+  EPOCH_TAIL_VERBATIM_TURNS,
+  shouldDistillConversation,
+  appendCompanionBriefToUserPrompt,
+  CompanionSessionQueue,
+  CompanionDistillerService,
+  type CompanionBriefResult,
+  type CompanionSessionTurnInput,
+  type CompanionSessionTurnOutput,
+  type CompanionSessionRunner,
+  type Beat1PreTurnInput,
+  type Beat2DistilledPayload,
+  type Beat2PostTurnInput,
+  type CompanionDistillerOptions,
+} from './companion-distiller.ts';
+export {
+  COMPANION_SYSTEM_PROMPT,
+  parseCompanionOutput,
+  parseDigestPatches,
+  type Beat2PromptContext,
+  type ParsedCompanionOutput,
+} from './companion-distiller-prompts.ts';
+export {
+  CompanionSessionStore,
+  type CompanionSessionRecord,
+} from './companion-session-store.ts';
+export {
+  BrokerCompanionSessionRunner,
+  type BrokerCompanionSessionRunnerOptions,
+} from './companion-session-runner.ts';
+export {
+  EpochStore,
+  type SessionEpochStatus,
+  type SessionEpochRecord,
+  type RotateEpochInput,
+} from './epoch-store.ts';
+export {
+  buildEpochHandoffPacket,
+  formatEpochHandoffPrompt,
+  type EpochHandoffTurn,
+  type EpochHandoffPacket,
+  type BuildEpochHandoffInput,
+} from './handoff-packet.ts';
+export {
+  SessionIdResolver,
+  type ResolvedParticipantSession,
+} from './session-id-resolver.ts';
+export {
+  BlackboardTransactionDispatcher,
+  type BlackboardTransactionSender,
+  type BlackboardTransactionInput,
+  type BlackboardTransactionResult,
+  type BlackboardTransactionDispatcherOptions,
+} from './transaction-dispatcher.ts';

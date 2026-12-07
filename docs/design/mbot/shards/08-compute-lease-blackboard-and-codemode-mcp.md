@@ -1,0 +1,104 @@
+---
+doc_id: DOCS-DESIGN-MBOT-COMPUTE-LEASE-BLACKBOARD
+status: CURRENT
+version: 2.1.0
+last_verified: 2026-12-07
+language: en-US
+---
+
+# Shard 08: Compute-Lease Kernels, LSM-Tree Group Blackboard & Self-Owned `codemode` MCP
+
+Parent router: [../INDEX.md](../INDEX.md). Authoritative Phase 7 architecture specification transitioning **MBot** from vendor-coupled session state and split DM/Group silos to **stateless compute-lease harness kernels**, a **self-owned `mbot-runtime` `codemode` Meta-MCP**, an **LSM-Tree single-axis Group Blackboard** (`20`-entry distilled hot window + agent self-paging + `compact / learn` Tier-2 distillation), and a **two-surface Group-centric workbench**.
+
+> **Status (`CURRENT`)**: Implemented and verified across `packages/agent-bridge/`, `packages/daemon-server/`, and `packages/web-ui/`.
+
+---
+
+## 1. Pure Compute-Lease Harness Kernels & Zero Host Inheritance
+
+Treat underlying CLI runtimes (`agy` and `claude`) strictly as transient execution kernels leased by `@multiagent/daemon-server`, never as authoritative owners of conversation history, skills, or MCP registries.
+
+1. **Byte-0 Persona & Blackboard Contract Only**:
+   - Use `agy acp --agent <partner-id>` and `claude -p --system-prompt <compiled-prompt>` solely to place the partner's pure `SOUL.md`, pinned core directives, and the 5-line Group Blackboard contract into the immutable Byte-0 System Prompt while stripping built-in vendor boilerplate.
+2. **Hard Cut of Host Skill & MCP Inheritance**:
+   - **Antigravity (`agy`)**: Enforce `inheritCustomizations: false`, empty host `skills: []`, and mount exclusively `[ { name: "mbot-runtime" } ]` in `mcpServers` via `injectRuntimeMcpGrant`.
+   - **Claude Code (`claude`)**: Enforce `--setting-sources ""`, `--strict-mcp-config`, and `--disable-slash-commands` (omitting `~/.claude/CLAUDE.md`, project `CLAUDE.md`, and external plugins), mounting exclusively `mbot-runtime` in `--mcp-config`.
+3. **Ephemeral Session Lease Lifecycle (`SessionLeasePolicy` & `evaluatePartnerSessionLease`)**:
+   - Decouple durable UI group timelines from underlying CLI session IDs (`evaluateSessionLease` in `packages/agent-bridge/src/contracts.ts`, `evaluatePartnerSessionLease` & `buildScopeSessionRequest` in `packages/daemon-server/src/orchestrator/session-lease-helper.ts`).
+   - **Hot Lease Reuse**: Reuse a warm `SessionRunnerBroker` process within the active TTL (`DEFAULT_HOT_LEASE_IDLE_MS = 1_200_000`, `DEFAULT_HOT_LEASE_TOKEN_WATERMARK = 80_000`, zero `SUPERSEDE` premise invalidation), transmitting only net-new `E-<seq>` blackboard delta entries (`seq > lastSeenEntrySeq`) inside `<untrusted-json-block>`.
+   - **Clean Lease Rotation**: Automatically close the old harness session and spawn a fresh process hydrated from the Group Blackboard snapshot upon idle cache expiry, post-`compact` archival, `SUPERSEDE` premise invalidation, context watermark breach, or model/harness switch.
+
+---
+
+## 2. Self-Owned Capability Registry & `mbot-runtime` `codemode` Meta-MCP
+
+Consolidate all Skill discovery, external MCP upstream multiplexing, blackboard queries, Broker-managed child harnesses, and scoped read-only CLI inspection behind a single MBot-managed Meta-MCP (`MbotRuntimeMcpServer` + `RuntimeMcpHost`) so Byte-0 tool schemas remain 100% static across turns (preventing `notifications/tools/list_changed` Prompt Cache prefix invalidation). Both `MbotRuntimeMcpServer` (`packages/agent-bridge/src/codemode/mbot-runtime-server.ts`) and `RuntimeMcpHost` (`packages/daemon-server/src/orchestrator/runtime-mcp-host.ts`) enforce `DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS = 65_000` so chunked `wait_harness` calls (`45_000ms` default wait) settle cleanly before HTTP transport timeout.
+
+| Capability Layer | Storage & Discovery Contract | Runtime Exposure Inside `mbot-runtime` |
+| :--- | :--- | :--- |
+| **Self-Managed Skills** (`.mbot/skills/<id>/SKILL.md`) | Indexed by `CapabilityRegistryService` with `computeContentSha256` & `parseSkillFrontmatter`; importable via `scanLocalCapabilities` / `importLocalCapabilities` from `~/.claude/skills`, `~/.agents/skills`, `~/.config/alma/skills`, and `extensions/maka` | Per-partner `SkillGrantPolicy` (`{ enabled, pinned }`): `pinned: true` compiles into Byte-0 prompt; `pinned: false` appends a 1-line `id: description` index and loads body/resources on demand via `tools.load_skill` |
+| **Self-Managed MCP Pool** (`.mbot/mcp.json`) | Managed stdio/Streamable-HTTP upstream pool with per-partner allowlist filtering; importable from `~/.claude/settings.json`, `~/.config/alma/mcp.json`, and `~/.cc-switch/cc-switch.db` | Hidden from root tool list; discoverable via `tools.search_tools` / `tools.describe_namespace` and invoked inside `codemode` via `tools.call_mcp` |
+| **`codemode` JS Sandbox** | Isolated sandbox VM (`executeCodemode` + `CODEMODE_TOOL_DESCRIPTOR` single static MCP tool; zero raw host FS/net outside allowlisted bridges; nested `codemode` blocked; output byte cap) | Batches parallel MCP/skill/board calls (`Promise.allSettled`), slices/filters large outputs in JS, and returns compact structured payloads to model context |
+| **Broker Child Harnesses & Spawn-and-Wake** | `ManagedHarnessManager` + `managed-harness-dedupe.ts` (`DEFAULT_SPAWN_DEDUPE_WINDOW_MS = 15_000`, `findRecentDuplicateRunningHarness` keyed by `(parentConversationId, parentThreadId, harness, role, normalizeSpawnTitle(title))`) + `HarnessCompletionWake` (`harness-completion-wake.ts`) | `tools.spawn_harness` accepts `notifyOnComplete: true` for non-blocking `Spawn-and-Wake` completion delivery (`<managed_harness_completed>` via `buildManagedHarnessWakePrompt` into parent durable queue); `wait_harness`, `list_harnesses`, `read_harness`, `steer_harness`, `abort_harness` remain re-entrant across daemon restarts |
+| **Scoped Read-Only `lo-scout` CLI** | `readonly-cli.ts` + `readonly-cli-paths.ts` (`executeReadonlyCli`, `validateReadonlyCliCommand`, `assertSafeCwd`, `assertPathInsideWorkspace`) + `scout-readonly-binding.ts` (`isReadonlyScoutRun`, `buildScoutReadonlyToolsApi`, `attachScoutReadonlyBinding`) | `CodemodeToolsApi.run_readonly_cmd` executes strict allowlisted inspection binaries (`wc`, `ls`, `stat`, `head`, `tail`, `cat`, `rg`, `grep`, `find`, read-only `git` subcommands, and `node` under `tools/` or `scripts/`) via `execFile(..., { shell: false })` confined to `workspaceRoot`. `lo-scout` child harnesses receive a minimal read-only `mbot-runtime` binding exposing only `run_readonly_cmd` and read-only board tools while blocking writes, MCP calls, and child spawns (`[SCOUT_READONLY_FORBIDDEN]`) |
+| **Direct Workspace Tools** | Harness-native minimal file read/edit/shell tools mapped per partner `nativeTools` allowlist + `delegatesTo` partner allowlist | Preserves native diff/trajectory streaming while keeping all cross-platform extensions 100% identical across AGY and Claude Code |
+
+### 2.1 `codemode` Sandbox Host API (`createCodemodeToolsApi` -> `tools.*`)
+
+| Sandbox Function | Input Contract | Deterministic Authorization Guard |
+| :--- | :--- | :--- |
+| `tools.list_skills()` | `{}` | Returns only `{ id, name, description, pinned, resourceFiles }` granted to the calling `partnerId` |
+| `tools.load_skill(args)` | `{ id: string, resourcePath?: string }` | Verifies `partnerId` skill allowlist and canonical path confinement inside `.mbot/skills/<id>/` |
+| `tools.search_tools(args)` | `{ query?: string, namespace?: string }` | Filters upstream MCP tool metadata strictly by `partnerId` `mcpServers` allowlist |
+| `tools.describe_namespace(args)` | `{ namespace: string }` | Returns JSON parameter schemas for one allowlisted upstream MCP server |
+| `tools.call_mcp(args)` | `{ server: string, tool: string, args?: Record<string, unknown> }` | Enforces `partnerId` MCP grant, pre-warms connection via `DefaultMcpLifecycleManager`, and normalizes result into `McpToolResultBucket` |
+| `tools.board_page(args)` | `{ beforeSeq?: number, limit?: number, includeArchived?: boolean }` | Scoped strictly to the caller's bound `conversationId` via `BlackboardReader` (`createBlackboardReader` / `InMemoryBlackboardReader`) |
+| `tools.board_search(args)` | `{ query: string, limit?: number }` | Searches Tier-2 digests (`global` + `cwd`-scoped `workspace` + `group`) and Tier-1 + archived `E-*` entries within `conversationId` |
+| `tools.board_raw(args)` | `{ entrySeq: number }` | Returns exact underlying `messages.content` and `ToolFootprintDigest` for `E-<entrySeq>` in `conversationId` |
+| `tools.run_readonly_cmd(args)` | `{ command: string, args?: string[], cwd?: string, timeoutMs?: number }` | Validates binary/subcommand allowlist (`readonly-cli.ts`), enforces symlink-resolved `workspaceRoot` confinement (`readonly-cli-paths.ts`), and executes shell-free `execFile` (`256 KiB` / `30_000ms` caps) |
+
+---
+
+## 3. LSM-Tree Single-Axis Group Blackboard (`compact` + `learn` Pipeline)
+
+Replace rigid in-group task/topic partitioning with an autonomous **two-tier LSM-Tree Group Blackboard** managed by `GroupBlackboardStore` and `BlackboardCoordinator` in SQLite WAL (`group_blackboard_digests`, `group_blackboard_entries`, `partner_group_cursors`) and projected to `.mbot/groups/<groupId>/blackboard.json`.
+
+### 3.1 Static System-Prompt Blackboard Contract (`<= 120` Tokens)
+Every partner's compiled System Prompt includes a fixed 5-line instruction block stating:
+1. User turns attach `<group_blackboard>` containing Tier-2 settled state/preferences (`G-*` global, `W-*` workspace `cwd`-scoped, `S-*` / `U-*` group) plus the latest `20` Tier-1 distilled interaction entries (`E-*`), followed by the verbatim user message and optional `<perceived_intent>`.
+2. Treat `[raw:<bytes>]` and `[files:...]` tags on `E-*` lines as lossless pointers; call `tools.board_page`, `tools.board_search`, or `tools.board_raw` via `codemode` whenever earlier history or exact raw error stacks/diffs are required.
+3. Never copy-paste history back into replies; emit exact `NO_REPLY` when unaddressed with nothing substantive to add.
+
+### 3.2 Two-Tier Data Structure, SQLite Tables & Token Bounds
+
+| Blackboard Tier / Table | Key Prefix & Schema | Cardinality & Budget Cap | Mutation & Retention Rule |
+| :--- | :--- | :--- | :--- |
+| **Global Priors** (`group_blackboard_digests`, `scope_type = "global"`) | `G-<id>: <rule>` (terminology corrections, global safety redlines, cross-project habits) | `<= 15` active keys (`<= 250` tokens) | Patch-only (`ADD` / `SUPERSEDE` / `REVOKE`); shared read-only across all groups |
+| **Workspace Priors** (`group_blackboard_digests`, `scope_type = "workspace"`) | `W-<id>: <repo rule / architecture invariant / build-test tooling>` (`DigestScopeType = 'global' \| 'workspace' \| 'group'`, `DigestPrefix = 'G' \| 'W' \| 'S' \| 'U'`) | `<= 20` active keys per `cwd` (`<= 350` tokens) | Zero-migration `path.resolve(cwd)` keying (`workspace-scope-helper.ts`: `normalizeWorkspaceRoot`, `resolveConversationCwd`, `buildListDigestsQuery`, `buildSearchDigestScopeClause`, `resolveDigestWriteTarget`) stores normalized `cwd` in `conversation_id`; isolated automatically across `GroupBlackboardStore.listDigests`, `perception-distiller.ts`, `compact-learn.ts`, `side-question-service.ts`, and `companion-distiller-prompts.ts`, surfaced in Web UI as `'工作区'` |
+| **Tier-2 Group Digest** (`group_blackboard_digests`, `scope_type = "group"`) | `S-<id>: <settled project state / active constraint>` and `U-<id>: <group user behavior / requirement prior>` | `<= 25` active keys (`<= 500` tokens) | Updated via `compactAndLearn` pass or operator UI using `ADD` / `SUPERSEDE` / `REVOKE` (zero summary-of-summary drift) |
+| **Tier-1 Hot Window** (`group_blackboard_entries`, `archived = 0`) | `E-<seq>: [<actor>] <1-line LLM-distilled fact> [raw:<n>b] [files:<list>]` | Default `20` newest unarchived entries (`<= 600` tokens) | Appended per turn by `recordPostTurnEntry` + deterministic `buildToolFootprintDigest` extractor |
+| **Cold Archive & Cursors** (`archived = 1` + `partner_group_cursors`) | Full `E-<seq>` history linked to `messages.id` + per-partner `(last_seen_entry_seq, lease_epoch)` | Unbounded on disk (`0` active prompt tokens) | Retained permanently after `compactAndLearn` marks rows `archived = 1`; queryable via `board_page` / `board_search` / `board_raw` |
+
+### 3.3 L0 Perception & Distillation Middleware + `compact / learn` Archival
+1. **Deterministic `< 1ms` Bypass Gate (`shouldBypassL0Perception`)**: Short explicit `@partner` commands (`ok`, `继续`, `/slash`, pure stack-trace pastes without referential ambiguity) dispatch in `0ms` without blocking on L0 pre-turn inference; `recordPostTurnEntry` still appends `E-<seq>` asynchronously post-turn (`Fail-Open` timeout guard).
+2. **L0 Pre-Turn Perception (`distillPreTurnIntent` & `assembleBlackboardOutboundPrompt`)**: On unaddressed group messages, colloquial/typo-heavy prompts, or requirement pivots, a toolless fast LLM call reads `G-*` + `W-*` + `S-*` + `U-*` + latest `20` `E-*` + deterministic `workspaceTouchpoints` and outputs:
+   - Target `partnerIds` (respecting `delegatesTo` bounds; routing to domain specialist(s) or to L1 `全局助理` / Group Lead when multi-partner decomposition or `Red` human confirmation is needed);
+   - Immediate constraint patches (`SUPERSEDE` / `REVOKE` triggering Orca-style queue sweep to cancel or steer stale in-flight partner turns);
+   - Compact `<perceived_intent>` (`<= MAX_PERCEIVED_INTENT_TOKENS`) appended **after** the user's unedited verbatim message (preserving Byte-0 prefix cache and exact code identifiers).
+3. **Unified `compact` + `learn` Archival Pass (`compactAndLearn` / `POST /api/conversations/:id/blackboard/compact`)**:
+   - Triggered automatically when unarchived `E-*` count reaches `BLACKBOARD_HIGH_WATERMARK = 36` (folding `BLACKBOARD_FOLD_COUNT = 20` oldest entries while retaining `BLACKBOARD_KEEP_COUNT = 16` newest), during idle sleep-time, or via explicit UI / `/compact` / `/learn` command.
+   - Consumes **already-distilled `E-*` entries** rather than noisy raw `tool_result` logs, upserting settled project state into `S-*` and learned operator behavior/requirement priors into `U-*` (promoting repo-wide invariants to `W-*` and cross-project habits to `G-*`), marking those `20` `E-*` rows `archived = 1`, and bumping `lease_epoch` for clean session rotation.
+
+---
+
+## 4. Two-Surface Group-Centric Workbench & REST Surface
+
+1. **Surface 1 — Groups Workspace (Primary View, Zero Separate DM Silo)**:
+   - Every workspace conversation is a **Group** (a 1-partner session is a 1-member Group expandable at any time via `@mention` or `addConversationMember`; legacy `kind = "dm"` rows project seamlessly as 1-partner Groups).
+   - `ConversationHeaderBar` mounts `UnifiedModelSelector` and a slide-over `GroupBlackboardDrawer` backed by `buildPhase7Actions` (`daemonStorePhase7.ts`), `daemonClientPhase7.ts`, and `buildBlackboardRoutes` (`GET /api/conversations/:id/blackboard`, `GET /api/conversations/:id/blackboard/entries`, `POST/PATCH /api/conversations/:id/blackboard/digests*`, and one-click `POST /api/conversations/:id/blackboard/compact` **`Compact & Learn`**).
+2. **Surface 2 — Partners & Capabilities Hub (Unified Configuration View)**:
+   - Consolidates `PartnersView` / `PartnerEditorDrawer` / `PartnerGrantsSection` (`SOUL.md`, default harness/model/effort/permission, `delegatesTo`, `{ enabled, pinned }` Skill & MCP grants), `CapabilitiesHubSection` (`buildCapabilityRoutes`: `GET/POST/PUT/DELETE /api/capabilities/*` + `POST /api/capabilities/import-local` from Claude/Alma/Maka/`cc-switch`), `EnginesSettingsSection` + `ModelsCatalogTable`, `RoutinesView`, and 2-Source (`Antigravity` 5-variant + `Claude`) `InlineSessionImportSection`.
+
+## 5. Verification Gates
+
+Verify Phase 7 via `npm run verify` (`packages/agent-bridge`, `packages/daemon-server`, and `packages/web-ui`), asserting zero Byte-0 tool-list mutation across `codemode` skill/MCP loads, lossless `board_page` / `board_raw` drill-down, and bounded token count across repeated `compactAndLearn` cycles.

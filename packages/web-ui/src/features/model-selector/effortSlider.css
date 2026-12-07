@@ -1,0 +1,123 @@
+/**
+ * Purpose: Segmented EffortSlider styles for compact footer and full popover modes.
+ * Context: Imported by EffortSlider.tsx; uses tokens.css semantic tokens.
+ * Exports/Usage: Styles .mbot-effort-slider and .mbot-effort-stop classes.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-effort-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-effort-slider--compact {
+  gap: 0;
+}
+
+.mbot-effort-slider--disabled {
+  opacity: 0.55;
+}
+
+.mbot-effort-slider__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.mbot-effort-slider__title {
+  color: var(--text-tertiary);
+  font-weight: var(--weight-medium);
+}
+
+.mbot-effort-slider__current {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-effort-slider__track-wrap {
+  position: relative;
+  padding-top: 2px;
+}
+
+.mbot-effort-slider__rail {
+  position: absolute;
+  top: 7px;
+  left: 10px;
+  right: 10px;
+  height: 3px;
+  border-radius: var(--radius-full);
+  background-color: var(--border-subtle);
+  overflow: hidden;
+}
+
+.mbot-effort-slider__fill {
+  height: 100%;
+  background-color: var(--focus-ring);
+  transition: width var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-effort-slider__stops {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mbot-effort-stop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mbot-effort-slider--compact .mbot-effort-slider__track-wrap {
+  padding-top: 0;
+}
+
+.mbot-effort-slider--compact .mbot-effort-slider__rail {
+  top: 7.5px;
+}
+
+.mbot-effort-slider--compact .mbot-effort-stop {
+  gap: 0;
+  padding: 4px 2px;
+}
+
+.mbot-effort-stop__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  transition: transform var(--motion-instant), border-color var(--motion-instant), background-color var(--motion-instant);
+}
+
+.mbot-effort-stop--passed .mbot-effort-stop__dot {
+  border-color: var(--focus-ring);
+}
+
+.mbot-effort-stop--active .mbot-effort-stop__dot {
+  border-color: var(--focus-ring);
+  background-color: var(--focus-ring);
+  transform: scale(1.18);
+}
+
+.mbot-effort-stop__label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-effort-stop--active .mbot-effort-stop__label {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}

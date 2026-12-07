@@ -1,0 +1,164 @@
+/**
+ * Purpose: Nested subagent dispatch trace styling (thinking fold, child tool calls, final output).
+ * Context: Companion stylesheet to SubagentNestedTrace.tsx using shared Cindy design tokens.
+ * Exports/Usage: Imported by SubagentNestedTrace.tsx.
+ * Prerequisites: src/styles/tokens.css and trajectory.css.
+ */
+
+.mbot-traj-subagent-panel {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-traj-subagent-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mbot-traj-subagent-section__title {
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mbot-traj-subagent-objective {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-traj-subagent-thinking-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: none;
+  border-radius: var(--radius-keycap);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.mbot-traj-subagent-thinking-toggle:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-traj-subagent-thinking {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 180px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  border-left: 1.5px solid var(--border-subtle);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-traj-subagent-tools {
+  padding-left: 10px;
+  border-left: 1.5px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mbot-traj-subagent-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mbot-traj-subagent-tool__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-traj-subagent-tool__info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-traj-subagent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+  background-color: var(--text-tertiary);
+}
+
+.mbot-traj-subagent-dot--completed {
+  background-color: var(--status-ok);
+}
+
+.mbot-traj-subagent-dot--failed {
+  background-color: var(--status-danger);
+}
+
+.mbot-traj-subagent-dot--running,
+.mbot-traj-subagent-dot--pending {
+  background-color: var(--accent-thinking);
+}
+
+.mbot-traj-subagent-tool__name {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-traj-subagent-tool__args {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-traj-subagent-tool__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.mbot-traj-subagent-output {
+  max-height: 160px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 6px 8px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--code-bg, var(--bg-chip));
+  border: 1px solid var(--code-border, var(--border-subtle));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

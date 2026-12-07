@@ -1,0 +1,282 @@
+/**
+ * Purpose: Scoped styles for LiveRunningTasksHeaderTrigger, LiveRunningTasksBottomOrb, and the shared running-only tasks popover.
+ * Context: Provides non-intrusive pulsing indicators at top-right header and bottom-right above ComposerBar when tasks are actively running.
+ * Exports/Usage: Imported by LiveRunningTasksIndicator.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+.mbot-live-tasks-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Top-right header compact running button */
+.mbot-live-tasks-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--accent-thinking) 35%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--accent-thinking-soft) 75%, var(--bg-surface));
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.mbot-live-tasks-header-btn:hover,
+.mbot-live-tasks-header-btn--open {
+  border-color: var(--accent-thinking);
+  background-color: var(--accent-thinking-soft);
+}
+
+/* Bottom-right circular orb floating right above ComposerBar */
+.mbot-live-tasks-bottom-anchor {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: var(--z-float, 50);
+  display: inline-flex;
+  align-items: center;
+}
+
+.mbot-live-tasks-orb {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--accent-thinking) 45%, var(--border-subtle));
+  background-color: var(--bg-elevated);
+  color: var(--accent-thinking);
+  box-shadow: var(--shadow-menu, 0 4px 14px rgba(0, 0, 0, 0.1));
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.mbot-live-tasks-orb:hover,
+.mbot-live-tasks-orb--open {
+  transform: translateY(-1px);
+  border-color: var(--accent-thinking);
+  background-color: var(--bg-surface);
+}
+
+.mbot-live-tasks-orb__badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-thinking);
+  color: #fff;
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}
+
+.mbot-live-tasks-spin {
+  animation: mbot-live-spin 1.1s linear infinite;
+}
+
+@keyframes mbot-live-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Shared Running-Only Popover */
+.mbot-live-tasks-popover {
+  position: absolute;
+  right: 0;
+  width: min(360px, calc(100vw - 24px));
+  max-height: 340px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-menu, 0 10px 30px rgba(0, 0, 0, 0.14));
+  overflow: hidden;
+  z-index: calc(var(--z-float, 50) + 10);
+}
+
+.mbot-live-tasks-popover--down {
+  top: calc(100% + 6px);
+}
+
+.mbot-live-tasks-popover--up {
+  bottom: calc(100% + 8px);
+}
+
+.mbot-live-tasks-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-live-tasks-popover__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-live-tasks-popover__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: var(--radius-keycap);
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.mbot-live-tasks-popover__link:hover {
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
+}
+
+.mbot-live-tasks-popover__list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 6px;
+  gap: 4px;
+}
+
+.mbot-live-tasks-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background-color: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.mbot-live-tasks-row:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--border-subtle);
+}
+
+.mbot-live-tasks-row__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background-color: var(--accent-thinking-soft);
+  color: var(--accent-thinking);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mbot-live-tasks-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-live-tasks-row__title {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-live-tasks-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.mbot-live-tasks-row__elapsed {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent-thinking);
+}
+
+.mbot-live-tasks-row__arrow {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .mbot-live-tasks-bottom-anchor {
+    right: max(4px, env(safe-area-inset-right, 0px));
+    bottom: calc(100% + max(8px, env(safe-area-inset-bottom, 0px)));
+  }
+
+  .mbot-live-tasks-orb {
+    width: 36px;
+    height: 36px;
+  }
+
+  .mbot-live-tasks-orb__badge {
+    top: -3px;
+    right: -3px;
+  }
+
+  .mbot-live-tasks-header-btn {
+    height: 32px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .mbot-live-tasks-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+    max-height: min(60dvh, 360px);
+  }
+
+  .mbot-live-tasks-popover--down {
+    top: calc(var(--content-header-h, 46px) + env(safe-area-inset-top, 0px) + 8px);
+    bottom: auto;
+  }
+
+  .mbot-live-tasks-popover--up {
+    top: auto;
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mbot-live-tasks-row {
+    min-height: 44px;
+    padding: 9px 10px;
+  }
+}
+

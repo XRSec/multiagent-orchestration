@@ -1,0 +1,297 @@
+/**
+ * Purpose: Cindy 30px circular Send / Rainbow Stop button styles (composer.md).
+ * Context: Separated to keep composer.css strictly <= 500 lines; imported by ComposerSendButton.tsx.
+ * Exports/Usage: Imported by ComposerSendButton.tsx and composer.css.
+ * Prerequisites: src/styles/tokens.css loaded globally.
+ */
+
+@keyframes mbot-stop-rim-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mbot-composer-send-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mbot-composer-send-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+  isolation: isolate;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-out),
+    background-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-composer-send-btn:disabled:not(.mbot-composer-send-btn--busy) {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mbot-composer-send-btn--busy {
+  opacity: 1;
+  cursor: progress;
+}
+
+.mbot-composer-send-btn:not(:disabled):hover {
+  background-color: var(--accent-cta-hover);
+}
+
+.mbot-composer-send-btn:not(:disabled):active {
+  background-color: var(--accent-cta-pressed);
+  transform: scale(0.95);
+}
+
+.mbot-composer-send-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+/* 8-hue working glow clipped strictly to 30px Stop button rim per composer.md */
+.mbot-composer-send-btn--stop::before {
+  content: '';
+  position: absolute;
+  inset: -45%;
+  z-index: -2;
+  background: conic-gradient(
+    from 0deg,
+    #32c850,
+    #1eb9aa,
+    #ff7828,
+    #6446ff,
+    #f032b4,
+    #b428f0,
+    #288cff,
+    #ff3264,
+    #32c850
+  );
+  animation: mbot-stop-rim-spin 2.4s linear infinite;
+}
+
+.mbot-composer-send-btn--stop::after {
+  content: '';
+  position: absolute;
+  inset: 1.75px;
+  z-index: -1;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-cta-bg);
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-composer-send-btn--stop:not(:disabled):hover::after {
+  background-color: var(--accent-cta-hover);
+}
+
+.mbot-composer-icon-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+.mbot-composer-icon-layer {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-base) var(--motion-ease-out);
+}
+
+.mbot-composer-icon-layer--hidden {
+  opacity: 0;
+  transform: scale(0.55);
+  pointer-events: none;
+}
+
+.mbot-composer-stop-square {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-micro);
+  background-color: currentColor;
+}
+
+.mbot-send-mode-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-send-mode-trigger:hover,
+.mbot-send-mode-trigger--open {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-send-mode-trigger:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-send-mode-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: var(--z-float);
+  width: min(296px, calc(100vw - 36px));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-menu);
+}
+
+.mbot-send-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: var(--radius-composer);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-send-mode-option:hover,
+.mbot-send-mode-option--active {
+  background-color: var(--surface-hover);
+}
+
+.mbot-send-mode-option--danger:hover {
+  background-color: var(--status-danger-soft);
+}
+
+.mbot-send-mode-option__icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.mbot-send-mode-option--danger .mbot-send-mode-option__icon,
+.mbot-send-mode-option--danger .mbot-send-mode-option__title {
+  color: var(--status-danger);
+}
+
+.mbot-send-mode-option__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-send-mode-option__title {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-send-mode-option__hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+
+.mbot-send-mode-option__check {
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--status-ok);
+}
+
+@media (max-width: 640px) {
+  .mbot-composer-send-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .mbot-send-mode-trigger {
+    width: 28px;
+    height: 34px;
+  }
+
+  .mbot-send-mode-popover {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: calc(var(--z-modal, 1000) + 10);
+    width: auto;
+    max-width: none;
+    gap: 6px;
+    padding: 12px 12px max(16px, env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+    border-bottom: none;
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.18);
+  }
+
+  .mbot-send-mode-option {
+    min-height: 44px;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .mbot-send-mode-option__title {
+    font-size: 13.5px;
+  }
+
+  .mbot-send-mode-option__hint {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-composer-send-btn,
+  .mbot-composer-icon-layer {
+    transition: none;
+  }
+
+  .mbot-composer-send-btn--stop::before {
+    animation: none;
+  }
+}

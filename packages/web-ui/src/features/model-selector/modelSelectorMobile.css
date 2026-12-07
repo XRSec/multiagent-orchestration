@@ -1,0 +1,150 @@
+/**
+ * Purpose: Paseo-style mobile Bottom Sheet layout (<= 640px) for UnifiedModelSelector popover, backdrop, drag handle, and touch controls.
+ * Context: Imported AFTER modelSelector.css in UnifiedModelSelector.tsx so mobile rules cleanly override desktop absolute positioning.
+ * Exports/Usage: Imported by ./UnifiedModelSelector.tsx.
+ * Prerequisites: src/styles/tokens.css and ./modelSelector.css.
+ */
+
+.mbot-msel-mobile-backdrop,
+.mbot-msel-sheet-head {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .mbot-msel-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-modal) + 9);
+    background-color: rgba(0, 0, 0, 0.38);
+  }
+
+  .mbot-msel-popover,
+  .mbot-msel-popover--top,
+  .mbot-msel-popover--bottom,
+  .mbot-msel-popover--right {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: calc(var(--z-modal) + 10);
+    width: 100%;
+    max-width: 100%;
+    height: min(68dvh, 500px);
+    max-height: min(82dvh, 560px);
+    border-radius: 20px 20px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.18);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .mbot-msel-sheet-head {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px 14px 6px;
+    border-bottom: 1px solid var(--border-subtle);
+    background-color: var(--bg-elevated);
+  }
+
+  .mbot-msel-sheet-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: var(--radius-full);
+    background-color: var(--border-strong);
+    margin: 0 auto 8px;
+  }
+
+  .mbot-msel-sheet-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .mbot-msel-sheet-title {
+    font-size: 15px;
+    font-weight: var(--weight-semibold);
+    color: var(--text-primary);
+  }
+
+  .mbot-msel-sheet-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .mbot-msel-sheet-close:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .mbot-msel-search {
+    padding: 9px 12px;
+  }
+
+  .mbot-msel-search__input {
+    font-size: 14px;
+  }
+
+  .mbot-msel-body {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .mbot-msel-rail {
+    width: 46px;
+    padding: 8px 5px;
+    gap: 4px;
+  }
+
+  .mbot-msel-rail__btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .mbot-msel-row {
+    padding: 9px 8px;
+    gap: 8px;
+  }
+
+  .mbot-msel-row__name {
+    font-size: 13.5px;
+  }
+
+  .mbot-msel-footer {
+    gap: 8px;
+    padding: 10px 12px;
+    flex-wrap: nowrap;
+  }
+
+  .mbot-msel-footer__connect {
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .mbot-msel-footer__controls {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .mbot-msel-footer__slider {
+    flex: 1 1 120px;
+    min-width: 84px;
+    max-width: 176px;
+  }
+}

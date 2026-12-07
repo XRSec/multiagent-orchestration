@@ -4,14 +4,23 @@
 *.env
 !.env.example
 
-extensions/*
+# Compiled Partner Runtime Artifacts & Local Scratch
+.bridge/
+packages/*/.agents/
+.mbot/
+.cindy-worktrees/
 .dev/
+
+# External Reference Clones & Dependencies
+extensions/*
 node_modules/
 dist/
 build/
 .DS_Store
 *.log
-paseo-bots-plugin-data/shared/Bots/*/memory/log/
-paseo-bots-plugin-data/shared/Bots/*/sessions/
-paseo-bots-plugin-data/shared/Teams/*/sessions/
-paseo-bots-plugin-data/shared/Teams/*/agents/
+
+# Archived Paseo Ephemeral Runtime Directories
+archive/paseo/paseo-bots-plugin-data/shared/Bots/*/memory/log/
+archive/paseo/paseo-bots-plugin-data/shared/Bots/*/sessions/
+archive/paseo/paseo-bots-plugin-data/shared/Teams/*/sessions/
+archive/paseo/paseo-bots-plugin-data/shared/Teams/*/agents/

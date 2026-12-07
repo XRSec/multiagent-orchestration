@@ -1,0 +1,80 @@
+/**
+ * Purpose: Scoped stylesheet for PartnerGrantsSection (skillGrants list, pin toggle, and delegatesTo partner chips).
+ * Context: Split from partnerEditor.css to keep stylesheets modular and under 500 lines.
+ * Exports/Usage: Imported by PartnerGrantsSection.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-pedit-grants-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-pedit-grant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.mbot-pedit-grant-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.mbot-pedit-grant-name {
+  font-weight: var(--weight-medium);
+}
+
+.mbot-pedit-grant-id {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+}
+
+.mbot-pedit-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mbot-pedit-pin-btn--active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft, rgba(59, 130, 246, 0.1));
+}
+
+.mbot-pedit-delegates-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mbot-pedit-delegate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}

@@ -1,0 +1,236 @@
+/**
+ * Purpose: Styles for HeroComposer floating toolbar popovers (Workspace, PermissionMode).
+ * Context: Separated from home.css so every stylesheet stays strictly <= 500 lines.
+ * Exports/Usage: Imported by home.css and HeroToolbarPopovers.tsx.
+ * Prerequisites: src/styles/tokens.css loaded globally.
+ */
+
+.mbot-hero-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: var(--z-float);
+  width: min(340px, calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-menu);
+}
+
+.mbot-hero-popover--wide {
+  width: min(400px, calc(100vw - 40px));
+}
+
+.mbot-hero-popover--bottom-right {
+  top: calc(100% + 6px);
+  right: 0;
+  left: auto;
+  bottom: auto;
+}
+
+.mbot-hero-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-hero-popover__title {
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-hero-popover__list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.mbot-hero-cwd-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-composer);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mbot-hero-cwd-option:hover,
+.mbot-hero-cwd-option--active {
+  background-color: var(--surface-hover);
+}
+
+.mbot-hero-cwd-option__icon,
+.mbot-hero-cwd-option__check {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.mbot-hero-cwd-option__check {
+  color: var(--status-ok);
+}
+
+.mbot-hero-cwd-option__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-hero-cwd-option__name {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-hero-cwd-option__path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-hero-popover__custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mbot-hero-engine-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px;
+}
+
+.mbot-hero-engine-meta__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.mbot-hero-engine-meta__key {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.mbot-perm-confirm__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--status-warn);
+}
+
+.mbot-perm-confirm__list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-composer);
+  overflow: hidden;
+}
+
+.mbot-perm-confirm__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.mbot-perm-confirm__item + .mbot-perm-confirm__item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mbot-perm-confirm__icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.mbot-perm-confirm__text {
+  min-width: 0;
+}
+
+.mbot-perm-confirm__item-title {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-perm-confirm__item-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mbot-perm-confirm__note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+.mbot-perm-confirm__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .mbot-hero-popover,
+  .mbot-hero-popover--wide,
+  .mbot-hero-popover--bottom-right {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: calc(var(--z-modal) + 10);
+    width: 100%;
+    max-width: 100%;
+    max-height: min(78dvh, 520px);
+    padding: 10px 14px max(16px, env(safe-area-inset-bottom, 0px));
+    border-radius: 20px 20px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.18);
+  }
+
+  .mbot-hero-popover::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 0 auto 4px;
+    border-radius: var(--radius-full);
+    background-color: var(--border-strong);
+    flex-shrink: 0;
+  }
+
+  .mbot-hero-popover__list {
+    max-height: min(56dvh, 360px);
+  }
+}

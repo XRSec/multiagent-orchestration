@@ -1,0 +1,408 @@
+/**
+ * Purpose: Pure DOM-free form state, validation, and PartnerDetailRecord <-> UpsertPartnerInput mappers.
+ * Context: Powers PartnerEditorDrawer and PartnerMcpEditor while enabling fast Node unit tests.
+ * Exports/Usage: Import PartnerEditorDraft, McpServerDraftRow, COMMON_NATIVE_TOOLS, and conversion helpers.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
+ */
+import type {
+  BundledPartnerTemplateSummary,
+  EffortLevel,
+  HarnessId,
+  ModelTier,
+  PartnerDetailRecord,
+  PartnerMcpServerDefinition,
+  PartnerSkillGrant,
+  PassiveModelsConfig,
+  PermissionMode,
+  UpsertPartnerInput,
+} from '../../types/index.ts';
+
+export const COMMON_NATIVE_TOOLS: readonly { readonly id: string; readonly hint: string }[] = [
+  { id: 'read_file', hint: '读取源码与文档' },
+  { id: 'write_file', hint: '创建或覆盖文件' },
+  { id: 'edit_file', hint: '精确块替换编辑' },
+  { id: 'grep_search', hint: '全文代码检索' },
+  { id: 'find_by_name', hint: '按文件名查找' },
+  { id: 'list_dir', hint: '浏览目录结构' },
+  { id: 'run_command', hint: '执行终端命令' },
+  { id: 'search_web', hint: '联网检索信息' },
+];
+
+export const READONLY_TOOL_PRESET = ['read_file', 'grep_search', 'find_by_name', 'list_dir'] as const;
+
+export interface McpServerDraftRow {
+  readonly rowId: string;
+  readonly name: string;
+  readonly type: 'http' | 'stdio';
+  readonly url: string;
+  readonly warmup: boolean;
+  readonly command: string;
+  readonly argsText: string;
+  readonly cwd: string;
+}
+
+export interface PartnerEditorDraft {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly mainAgent: boolean;
+  readonly subagent: boolean;
+  readonly defaultHarness: HarnessId;
+  readonly explicitHarness?: boolean;
+  readonly modelTier: ModelTier;
+  readonly defaultModel: string;
+  readonly defaultEffort: EffortLevel;
+  readonly ultracode: boolean;
+  readonly fallbackModels: string[];
+  readonly defaultPermissionMode: PermissionMode;
+  readonly agyModel: string;
+  readonly claudeModel: string;
+  readonly nativeTools: string[];
+  readonly soulMarkdown: string;
+  readonly mcpRows: McpServerDraftRow[];
+  readonly skillsText: string;
+  readonly tagsText: string;
+  readonly skillGrants: Record<string, PartnerSkillGrant>;
+  readonly delegatesTo: string[];
+  readonly passiveModels?: PassiveModelsConfig | null;
+}
+
+const DEFAULT_SOUL_TEMPLATE = [
+  '# Role & Mission',
+  '',
+  'You are a specialized MBot engineering partner.',
+  '',
+  '## Operating Principles',
+  '- Read contracts and schemas before proposing changes.',
+  '- Keep edits minimal, verifiable, and strictly scoped.',
+].join('\n');
+
+export function slugifyPartnerId(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
+export function createMcpDraftRow(type: 'http' | 'stdio', index = 1): McpServerDraftRow {
+  return {
+    rowId: `mcp-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+    name: '',
+    type,
+    url: '',
+    warmup: false,
+    command: '',
+    argsText: '',
+    cwd: '',
+  };
+}
+
+export function isDefaultPartnerId(partnerId: string | null | undefined): boolean {
+  const pid = (partnerId ?? '').trim();
+  return pid === 'default' || pid === 'default-agy' || pid === 'default-claude';
+}
+
+export function isCustomDeletablePartner(
+  partner:
+    | {
+        readonly partnerId?: string;
+        readonly id?: string;
+        readonly builtIn?: boolean;
+        readonly readOnly?: boolean;
+        readonly useDefaultAgent?: boolean;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!partner) return false;
+  const pid = (partner.partnerId ?? partner.id ?? '').trim();
+  if (!pid || isDefaultPartnerId(pid)) return false;
+  if (partner.builtIn || partner.readOnly || partner.useDefaultAgent) return false;
+  return true;
+}
+
+export function createBlankPartnerDraft(
+  defaultHarness: HarnessId = 'agy',
+  defaultPermissionMode: PermissionMode = 'default',
+): PartnerEditorDraft {
+  return {
+    id: '',
+    name: '',
+    description: '',
+    mainAgent: true,
+    subagent: true,
+    defaultHarness,
+    modelTier: 'inherit',
+    defaultModel: '',
+    defaultEffort: 'high',
+    ultracode: false,
+    fallbackModels: [],
+    defaultPermissionMode,
+    agyModel: '',
+    claudeModel: '',
+    nativeTools: [...READONLY_TOOL_PRESET],
+    soulMarkdown: DEFAULT_SOUL_TEMPLATE,
+    mcpRows: [],
+    skillsText: '',
+    tagsText: '',
+    skillGrants: {},
+    delegatesTo: [],
+  };
+}
+
+function mcpServersToRows(
+  servers: Readonly<Record<string, PartnerMcpServerDefinition>>,
+): McpServerDraftRow[] {
+  return Object.entries(servers).map(([name, def], idx) => {
+    const base = createMcpDraftRow(def.type, idx);
+    if (def.type === 'http') {
+      return { ...base, name, type: 'http', url: def.url, warmup: Boolean(def.warmup) };
+    }
+    return {
+      ...base,
+      name,
+      type: 'stdio',
+      command: def.command,
+      argsText: (def.args ?? []).join(' '),
+      cwd: def.cwd ?? '',
+    };
+  });
+}
+
+export function detailToPartnerDraft(detail: PartnerDetailRecord): PartnerEditorDraft {
+  const m = detail.manifest;
+  const inferredModel =
+    m.defaultModel ??
+    (detail.defaultHarness === 'claude-code' ? m.harnessModels?.['claude-code'] : m.harnessModels?.agy) ??
+    '';
+  const skillGrants: Record<string, PartnerSkillGrant> = {};
+  if (m.skillGrants) {
+    for (const [k, v] of Object.entries(m.skillGrants)) {
+      skillGrants[k] = { enabled: Boolean(v.enabled), ...(v.pinned ? { pinned: true } : {}) };
+    }
+  }
+  for (const skillId of m.skills) {
+    if (!skillGrants[skillId]) skillGrants[skillId] = { enabled: true };
+  }
+  return {
+    id: detail.id,
+    name: m.name,
+    description: m.description,
+    mainAgent: m.mainAgent ?? true,
+    subagent: m.subagent ?? true,
+    defaultHarness: m.defaultHarness ?? detail.defaultHarness,
+    modelTier: m.modelTier,
+    defaultModel: inferredModel,
+    defaultEffort: m.defaultEffort ?? 'high',
+    ultracode: Boolean(m.ultracode),
+    fallbackModels: m.fallbackModels ? [...m.fallbackModels] : [],
+    defaultPermissionMode: m.defaultPermissionMode ?? 'default',
+    agyModel: m.harnessModels?.agy ?? '',
+    claudeModel: m.harnessModels?.['claude-code'] ?? '',
+    nativeTools: [...m.nativeTools],
+    soulMarkdown: detail.soulMarkdown,
+    mcpRows: mcpServersToRows(detail.mcpConfig.servers),
+    skillsText: m.skills.join(', '),
+    tagsText: (m.tags ?? []).join(', '),
+    skillGrants,
+    delegatesTo: m.delegatesTo ? [...m.delegatesTo] : [],
+    ...(m.passiveModels ? { passiveModels: { ...m.passiveModels } } : {}),
+  };
+}
+
+export function clonePartnerDraft(detail: PartnerDetailRecord): PartnerEditorDraft {
+  const base = detailToPartnerDraft(detail);
+  return {
+    ...base,
+    id: slugifyPartnerId(`${detail.id}-custom`),
+    name: `${detail.manifest.name} (自定义副本)`,
+  };
+}
+
+function splitCsvTokens(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+function splitSpaceArgs(raw: string): string[] {
+  return raw
+    .trim()
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function validatePartnerDraft(
+  draft: PartnerEditorDraft,
+  mode: 'create' | 'edit',
+): string | null {
+  if (!draft.name.trim()) return '请填写伙伴显示名称。';
+  const resolvedId = mode === 'create' ? (draft.id.trim() || slugifyPartnerId(draft.name)) : draft.id.trim();
+  if (mode === 'create' && !resolvedId) {
+    return '请填写合法的伙伴标识 ID（小写字母、数字、连字符或下划线）。';
+  }
+  if (mode === 'create' && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(resolvedId)) {
+    return '伙伴 ID 需以小写字母或数字开头，仅限 a-z、0-9、- 与 _。';
+  }
+  const seenNames = new Set<string>();
+  for (const row of draft.mcpRows) {
+    const serverName = row.name.trim();
+    if (!serverName) return 'MCP 服务条目名称不能为空。';
+    if (seenNames.has(serverName)) return `MCP 服务名称重复：${serverName}`;
+    seenNames.add(serverName);
+    if (row.type === 'http' && !row.url.trim()) return `MCP 服务「${serverName}」需填写 HTTP URL。`;
+    if (row.type === 'stdio' && !row.command.trim()) return `MCP 服务「${serverName}」需填写启动命令。`;
+  }
+  return null;
+}
+
+function rowsToMcpRecord(rows: readonly McpServerDraftRow[]): Record<string, PartnerMcpServerDefinition> {
+  const servers: Record<string, PartnerMcpServerDefinition> = {};
+  for (const row of rows) {
+    const key = row.name.trim();
+    if (!key) continue;
+    if (row.type === 'http') {
+      servers[key] = {
+        type: 'http',
+        url: row.url.trim(),
+        ...(row.warmup ? { warmup: true } : {}),
+      };
+    } else {
+      const args = splitSpaceArgs(row.argsText);
+      const cwd = row.cwd.trim();
+      servers[key] = {
+        type: 'stdio',
+        command: row.command.trim(),
+        ...(args.length > 0 ? { args } : {}),
+        ...(cwd ? { cwd } : {}),
+      };
+    }
+  }
+  return servers;
+}
+
+export function inferPartnerHarness(
+  defaultModel: string,
+  fallbackHarness: HarnessId = 'agy',
+): HarnessId {
+  const clean = defaultModel.trim().toLowerCase();
+  if (!clean) return fallbackHarness;
+  if (/(?:claude|fable|sonnet|opus|haiku)/.test(clean)) return 'claude-code';
+  if (/(?:gemini|gpt|o1|o3|o4|antigravity)/.test(clean)) return 'agy';
+  return fallbackHarness;
+}
+
+export function draftToUpsertPartnerInput(
+  draft: PartnerEditorDraft,
+  mode: 'create' | 'edit',
+): UpsertPartnerInput {
+  const resolvedId = mode === 'create' ? (draft.id.trim() || slugifyPartnerId(draft.name)) : draft.id.trim();
+  const cleanDefaultModel = draft.defaultModel.trim();
+  const inferredHarness = draft.explicitHarness
+    ? draft.defaultHarness
+    : inferPartnerHarness(cleanDefaultModel, draft.defaultHarness);
+  const agy = draft.agyModel.trim() || (inferredHarness === 'agy' ? cleanDefaultModel : '');
+  const cc = draft.claudeModel.trim() || (inferredHarness === 'claude-code' ? cleanDefaultModel : '');
+  const grantedSkills = Object.entries(draft.skillGrants)
+    .filter(([, g]) => g.enabled)
+    .map(([id]) => id);
+  const skills = Array.from(new Set([...splitCsvTokens(draft.skillsText), ...grantedSkills]));
+  const tags = splitCsvTokens(draft.tagsText);
+  const fallbacks = Array.from(new Set(draft.fallbackModels.map((f) => f.trim()).filter(Boolean)));
+  const delegatesTo = Array.from(new Set(draft.delegatesTo.map((d) => d.trim()).filter(Boolean)));
+
+  return {
+    ...(resolvedId ? { id: resolvedId } : {}),
+    name: draft.name.trim(),
+    description: draft.description.trim(),
+    mainAgent: draft.mainAgent,
+    subagent: draft.subagent,
+    defaultHarness: inferredHarness,
+    modelTier: draft.modelTier,
+    ...(cleanDefaultModel ? { defaultModel: cleanDefaultModel } : mode === 'edit' ? { defaultModel: null } : {}),
+    defaultEffort: draft.defaultEffort,
+    ultracode: inferredHarness === 'claude-code' ? draft.ultracode : false,
+    fallbackModels: fallbacks,
+    defaultPermissionMode: draft.defaultPermissionMode,
+    ...(agy || cc
+      ? {
+          harnessModels: {
+            ...(agy ? { agy } : {}),
+            ...(cc ? { 'claude-code': cc } : {}),
+          },
+        }
+      : {}),
+    nativeTools: Array.from(new Set(draft.nativeTools.map((t) => t.trim()).filter(Boolean))),
+    soulMarkdown: draft.soulMarkdown,
+    mcpConfig: { servers: rowsToMcpRecord(draft.mcpRows) },
+    skills,
+    tags,
+    skillGrants: draft.skillGrants,
+    delegatesTo,
+    ...(draft.passiveModels !== undefined ? { passiveModels: draft.passiveModels } : {}),
+  };
+}
+
+export function countSoulMetrics(markdown: string): { lines: number; chars: number } {
+  const chars = markdown.length;
+  const lines = chars === 0 ? 1 : markdown.split(/\r?\n/).length;
+  return { lines, chars };
+}
+
+export function getInitialSelectedBundledIds(
+  items: readonly BundledPartnerTemplateSummary[],
+): string[] {
+  return items.filter((item) => !item.installed).map((item) => item.id);
+}
+
+export function resolveBundledSelectionOnOverwriteToggle(
+  items: readonly BundledPartnerTemplateSummary[],
+  currentSelectedIds: readonly string[],
+  nextOverwriteExisting: boolean,
+): string[] {
+  if (nextOverwriteExisting && currentSelectedIds.length === 0) {
+    return items.map((item) => item.id);
+  }
+  return [...currentSelectedIds];
+}
+
+export function resolveEligibleRestorePartnerIds(
+  items: readonly BundledPartnerTemplateSummary[],
+  selectedIds: readonly string[],
+  overwriteExisting: boolean,
+): string[] {
+  const selectedSet = new Set(selectedIds);
+  return items
+    .filter((item) => selectedSet.has(item.id) && (overwriteExisting || !item.installed))
+    .map((item) => item.id);
+}
+
+export function canSubmitBundledRestore(
+  items: readonly BundledPartnerTemplateSummary[],
+  selectedIds: readonly string[],
+  overwriteExisting: boolean,
+): boolean {
+  return resolveEligibleRestorePartnerIds(items, selectedIds, overwriteExisting).length > 0;
+}
+
+export function getBundledRestoreHint(
+  items: readonly BundledPartnerTemplateSummary[],
+  selectedIds: readonly string[],
+  overwriteExisting: boolean,
+): string | null {
+  if (items.length === 0) return null;
+  if (selectedIds.length === 0) return '请至少选择一位内置伙伴。';
+  const eligible = resolveEligibleRestorePartnerIds(items, selectedIds, overwriteExisting);
+  if (eligible.length === 0) {
+    return '所选内置伙伴均已安装；如需重置，请勾选下方“覆盖并重置已存在的内置伙伴为出厂配置”。';
+  }
+  return null;
+}

@@ -1,0 +1,372 @@
+/**
+ * Purpose: Companion sidebar stylesheet for ConversationRow, stacked group avatars, hover menu, and 4px resize bar.
+ * Context: Keeps sidebar CSS modular with every file well below 500 lines.
+ * Exports/Usage: Imported automatically via @import in ./sidebar.css.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-partner-row__thinking,
+.mbot-conv-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--accent-thinking);
+}
+
+.mbot-conv-progress__text {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-inline-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.mbot-inline-status-dot--ok { background-color: var(--status-ok); }
+.mbot-inline-status-dot--awaiting { background-color: var(--status-awaiting); }
+
+.mbot-conv-row-wrap {
+  position: relative;
+  border-radius: 8px;
+}
+
+.mbot-conv-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-conv-lead-slot,
+.mbot-conv-lead-spacer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-conv-row-wrap:hover .mbot-conv-row:not(.mbot-conv-row--selected) {
+  background-color: var(--sidebar-item-hover);
+}
+
+.mbot-conv-row--selected,
+.mbot-conv-row--selected:hover {
+  background-color: var(--sidebar-item-active-bg);
+  color: var(--sidebar-item-active-fg);
+  box-shadow: inset 0 0 0 1px var(--sidebar-item-active-border);
+}
+
+.mbot-conv-avatar {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-conv-avatar__stack { position: relative; width: 100%; height: 100%; }
+
+.mbot-conv-avatar__mini {
+  position: absolute;
+  width: 21px;
+  height: 21px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  border: 1.5px solid var(--bg-sidebar);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-conv-row--selected .mbot-conv-avatar__mini { border-color: var(--sidebar-item-active-bg); }
+.mbot-conv-avatar__mini--a { top: 2px; left: 2px; }
+.mbot-conv-avatar__mini--b { bottom: 2px; right: 2px; }
+
+.mbot-conv-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+
+.mbot-conv-top,
+.mbot-conv-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-conv-title-group { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 auto; }
+.mbot-conv-pin-icon { flex-shrink: 0; color: var(--text-tertiary); }
+
+.mbot-conv-label-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.mbot-conv-muted-icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-conv-title {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-conv-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-conv-row-wrap:hover .mbot-conv-time,
+.mbot-conv-row-wrap:focus-within .mbot-conv-time,
+.mbot-conv-row-wrap--menu-open .mbot-conv-time {
+  opacity: 0;
+}
+
+.mbot-conv-subtitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-conv-status-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.mbot-sidebar-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-thinking);
+  flex-shrink: 0;
+}
+
+.mbot-conv-actions {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-conv-row-wrap:hover .mbot-conv-actions,
+.mbot-conv-row-wrap:focus-within .mbot-conv-actions,
+.mbot-conv-actions--open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mbot-conv-action-btn,
+.mbot-conv-more-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mbot-conv-action-btn:hover,
+.mbot-conv-more-btn:hover { color: var(--text-primary); }
+
+.mbot-conv-action-btn:focus-visible,
+.mbot-conv-more-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+
+.mbot-archived-section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.mbot-archived-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--motion-instant), background-color var(--motion-instant);
+}
+
+.mbot-archived-toggle:hover {
+  color: var(--text-secondary);
+  background-color: var(--sidebar-item-hover);
+}
+
+.mbot-archived-toggle__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mbot-trash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.mbot-trash-head .mbot-archived-toggle {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.mbot-trash-empty-btn {
+  flex-shrink: 0;
+  padding: 3px 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--status-danger);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.mbot-trash-empty-btn:hover {
+  background-color: var(--status-danger-soft);
+}
+
+.mbot-trash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+}
+
+.mbot-trash-row:hover {
+  background-color: var(--sidebar-item-hover);
+}
+
+.mbot-trash-row--selected {
+  background-color: var(--sidebar-item-active-bg);
+}
+
+.mbot-trash-row__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.mbot-trash-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mbot-trash-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mbot-trash-act-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.mbot-trash-act-btn--danger {
+  color: var(--status-danger);
+}
+
+.mbot-trash-act-btn--danger:hover {
+  background-color: var(--status-danger-soft);
+  border-color: var(--status-danger);
+}
+
+.mbot-sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: 0;
+  width: 4px;
+  z-index: var(--z-raised);
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-sidebar-resizer:hover,
+.mbot-sidebar-resizer--active {
+  background-color: var(--focus-ring);
+}

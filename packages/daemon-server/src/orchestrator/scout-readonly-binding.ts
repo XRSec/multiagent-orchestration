@@ -1,0 +1,167 @@
+/**
+ * Purpose: Minimal-privilege read-only mbot-runtime CodemodeToolsApi builder and session binding helper for lo-scout child harnesses.
+ * Context: Exposes only run_readonly_cmd and read-only Group Blackboard views while blocking writes, MCP calls, and child spawns.
+ * Exports/Usage: Export isReadonlyScoutRun, buildScoutReadonlyToolsApi, attachScoutReadonlyBinding, maybeAttachScoutReadonlyBinding, releaseScoutReadonlyBinding.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ./runtime-mcp-host.ts, ./session-lease-helper.ts.
+ */
+import path from 'node:path';
+import {
+  createCodemodeBoardTools,
+  executeReadonlyCli,
+  type BlackboardReader,
+  type CodemodeToolsApi,
+} from '@multiagent/agent-bridge';
+import type { CompiledPartnerArtifact } from '@multiagent/agent-bridge/contracts';
+import type { RuntimeMcpHost } from './runtime-mcp-host.ts';
+import { injectRuntimeMcpGrant } from './session-lease-helper.ts';
+
+export const SCOUT_READONLY_RUNTIME_NOTE =
+  'Runtime note: `mbot-runtime` `codemode` provides `tools.run_readonly_cmd({ command, args })` for safe read-only inspection (`git status`, `wc -l`, `node tools/mbot-task-reader/cli.mjs`).';
+
+export interface BuildScoutReadonlyToolsApiOptions {
+  readonly workspaceRoot: string;
+  readonly cwd?: string;
+  readonly conversationId: string;
+  readonly blackboard: BlackboardReader;
+}
+
+export interface AttachScoutReadonlyBindingInput {
+  readonly runtimeMcpHost: RuntimeMcpHost;
+  readonly runId: string;
+  readonly conversationId: string;
+  readonly workspaceRoot: string;
+  readonly cwd: string;
+  readonly artifact: CompiledPartnerArtifact;
+}
+
+export interface AttachScoutReadonlyBindingResult {
+  readonly artifact: CompiledPartnerArtifact;
+  readonly token: string;
+  readonly unbind: () => void;
+}
+
+function forbidScoutMethod(method: string): () => Promise<never> {
+  return async () => {
+    throw new Error(`[SCOUT_READONLY_FORBIDDEN] "${method}" is forbidden in read-only lo-scout runtime.`);
+  };
+}
+
+export function isReadonlyScoutRun(role?: string | null, agentName?: string | null): boolean {
+  return role?.trim() === 'lo-scout' || agentName?.trim() === 'lo-scout';
+}
+
+export function buildScoutReadonlyToolsApi(options: BuildScoutReadonlyToolsApiOptions): CodemodeToolsApi {
+  const boardTools = createCodemodeBoardTools(options.conversationId, options.blackboard);
+  const workspaceRoot = path.resolve(options.workspaceRoot);
+  const defaultCwd = options.cwd ? path.resolve(options.cwd) : workspaceRoot;
+
+  return {
+    async run_readonly_cmd(input) {
+      return executeReadonlyCli({
+        command: input.command,
+        args: input.args,
+        cwd: input.cwd ?? defaultCwd,
+        workspaceRoot,
+        timeoutMs: input.timeoutMs,
+      });
+    },
+    board_digests: (input) => boardTools.board_digests(input),
+    board_page: (input) => boardTools.board_page(input),
+    board_search: (input) => boardTools.board_search(input),
+    board_raw: (input) => boardTools.board_raw(input),
+    peer_activity: (input) => boardTools.peer_activity(input),
+    board_digest_upsert: forbidScoutMethod('board_digest_upsert'),
+    board_digest_patch: forbidScoutMethod('board_digest_patch'),
+    board_compact: forbidScoutMethod('board_compact'),
+    spawn_harness: forbidScoutMethod('spawn_harness'),
+    wait_harness: forbidScoutMethod('wait_harness'),
+    list_harnesses: forbidScoutMethod('list_harnesses'),
+    read_harness: forbidScoutMethod('read_harness'),
+    steer_harness: forbidScoutMethod('steer_harness'),
+    abort_harness: forbidScoutMethod('abort_harness'),
+    list_skills: forbidScoutMethod('list_skills'),
+    load_skill: forbidScoutMethod('load_skill'),
+    search_tools: forbidScoutMethod('search_tools'),
+    describe_namespace: forbidScoutMethod('describe_namespace'),
+    call_mcp: forbidScoutMethod('call_mcp'),
+  };
+}
+
+function appendScoutRuntimeNote(artifact: CompiledPartnerArtifact): CompiledPartnerArtifact {
+  const existing = artifact.subagentSpec.systemPrompt.trim();
+  if (existing.includes(SCOUT_READONLY_RUNTIME_NOTE)) {
+    return artifact;
+  }
+  const nextPrompt = existing ? `${existing}\n\n${SCOUT_READONLY_RUNTIME_NOTE}` : SCOUT_READONLY_RUNTIME_NOTE;
+  return {
+    ...artifact,
+    subagentSpec: {
+      ...artifact.subagentSpec,
+      systemPrompt: nextPrompt,
+    },
+  };
+}
+
+export async function attachScoutReadonlyBinding(
+  input: AttachScoutReadonlyBindingInput,
+): Promise<AttachScoutReadonlyBindingResult> {
+  const toolsApi = buildScoutReadonlyToolsApi({
+    workspaceRoot: input.workspaceRoot,
+    cwd: input.cwd,
+    conversationId: input.conversationId,
+    blackboard: input.runtimeMcpHost.blackboard,
+  });
+  const { token, grant } = await input.runtimeMcpHost.bindScopedSession({
+    sessionKey: `scout:${input.runId}`,
+    toolsApi,
+  });
+  const withGrant = injectRuntimeMcpGrant(input.artifact, grant);
+  const augmented = appendScoutRuntimeNote(withGrant);
+  let unbound = false;
+  const unbind = (): void => {
+    if (unbound) return;
+    unbound = true;
+    input.runtimeMcpHost.unbindScopedSession(token);
+  };
+  return { artifact: augmented, token, unbind };
+}
+
+export async function maybeAttachScoutReadonlyBinding(input: {
+  readonly runtimeMcpHost?: RuntimeMcpHost;
+  readonly runId: string;
+  readonly role: string;
+  readonly agentName?: string;
+  readonly conversationId: string;
+  readonly workspaceRoot: string;
+  readonly cwd: string;
+  readonly artifact: CompiledPartnerArtifact;
+  readonly unbindRegistry: Map<string, () => void>;
+}): Promise<CompiledPartnerArtifact> {
+  if (!input.runtimeMcpHost || !isReadonlyScoutRun(input.role, input.agentName)) {
+    return input.artifact;
+  }
+  const bound = await attachScoutReadonlyBinding({
+    runtimeMcpHost: input.runtimeMcpHost,
+    runId: input.runId,
+    conversationId: input.conversationId,
+    workspaceRoot: input.workspaceRoot,
+    cwd: input.cwd,
+    artifact: input.artifact,
+  });
+  input.unbindRegistry.set(input.runId, bound.unbind);
+  return bound.artifact;
+}
+
+export function releaseScoutReadonlyBinding(
+  unbindRegistry: Map<string, () => void>,
+  runId: string,
+): void {
+  const unbind = unbindRegistry.get(runId);
+  if (!unbind) return;
+  unbindRegistry.delete(runId);
+  try {
+    unbind();
+  } catch {
+    // Isolate scoped unbind errors during cleanup.
+  }
+}

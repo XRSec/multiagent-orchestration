@@ -1,0 +1,437 @@
+/**
+ * Purpose: Scoped stylesheet for resizable ThreadDrawer, PermissionTicketCard, TaskHandoffCard, and HandoffCreateDialog.
+ * Context: Implements Cindy §Desktop chat threads unified scroll container (46px header, 4px left drag resizer, zero root clipping).
+ * Exports/Usage: Imported by ThreadDrawer.tsx, PermissionTicketCard.tsx, TaskHandoffCard.tsx, ConversationInlineCards.tsx.
+ * Prerequisites: src/styles/tokens.css and src/styles/components.css.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Right-Side Isolated Topic Thread Drawer (Cindy §Desktop chat threads)
+ * --------------------------------------------------------------------------- */
+.mbot-thread-drawer {
+  position: relative;
+  width: 380px;
+  min-width: 320px;
+  max-width: min(560px, 100%);
+  height: 100%;
+  min-height: 0;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-elevated);
+  border-left: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.mbot-thread-drawer__resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -2px;
+  width: 4px;
+  z-index: var(--z-raised);
+  cursor: col-resize;
+  background-color: transparent;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-thread-drawer__resizer:hover,
+.mbot-thread-drawer__resizer:focus-visible,
+.mbot-thread-drawer[data-resizing='true'] .mbot-thread-drawer__resizer {
+  background-color: var(--focus-ring);
+}
+
+.mbot-thread-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: var(--content-header-h, 46px);
+  min-height: var(--content-header-h, 46px);
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.mbot-thread-drawer__title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-thread-drawer__title {
+  font-size: 14px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Unified scroll container: root message + reply divider + thread replies */
+.mbot-thread-drawer__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Prevent nested scrollbars when ScopeMessageStream renders inside ThreadDrawer */
+.mbot-thread-drawer__scroll .mbot-chat-stream {
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow: visible;
+  padding: 0;
+}
+
+.mbot-thread-drawer__snapshot {
+  padding: 14px 14px 12px;
+  background-color: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.mbot-thread-drawer__snapshot-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.mbot-thread-drawer__snapshot-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-thread-drawer__snapshot-body {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-thread-drawer__divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background-color: var(--bg-elevated);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.mbot-thread-drawer__divider-label {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.mbot-thread-drawer__divider-line {
+  flex: 1 1 auto;
+  height: 1px;
+  background-color: var(--border-subtle);
+}
+
+.mbot-thread-drawer__replies {
+  flex: 1 0 auto;
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.mbot-thread-drawer__fallback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mbot-thread-drawer__empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.mbot-thread-drawer__msg {
+  padding: 9px 11px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-thread-drawer__msg--user {
+  background-color: var(--bg-chip);
+}
+
+.mbot-thread-drawer__msg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.mbot-thread-drawer__msg-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-thread-drawer__msg-body {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-thread-drawer__time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mbot-thread-drawer__composer {
+  flex-shrink: 0;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-thread-drawer__composer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-thread-drawer__composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-thread-drawer__hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-thread-drawer__err {
+  font-size: 12px;
+  color: var(--status-danger);
+}
+
+/* ---------------------------------------------------------------------------
+ * Permission Ticket & Task Handoff Inline Cards
+ * --------------------------------------------------------------------------- */
+.mbot-inline-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mbot-inline-cards__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mbot-inline-cards__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.mbot-inline-cards__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-ticket-card,
+.mbot-handoff-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  transition: border-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-ticket-card--compact,
+.mbot-handoff-card--compact {
+  padding: 10px 12px;
+  gap: 6px;
+}
+
+.mbot-ticket-card--pending {
+  border-color: var(--border-strong);
+}
+
+.mbot-handoff-card[data-status='running'] {
+  border-color: var(--accent-thinking);
+}
+
+.mbot-handoff-card[data-status='failed'] {
+  border-color: var(--status-danger);
+}
+
+.mbot-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-card-title__name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.mbot-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+.mbot-card-summary {
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-ticket-card__operation {
+  padding: 8px 10px;
+  max-height: 140px;
+  overflow-y: auto;
+  border-radius: var(--radius-composer);
+  background-color: var(--code-bg);
+  border: 1px solid var(--code-border);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-ticket-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-handoff-card__result {
+  padding: 8px 10px;
+  border-radius: var(--radius-composer);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-handoff-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.mbot-handoff-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mbot-handoff-form__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mbot-handoff-form__row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mbot-handoff-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-handoff-form__label {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.mbot-handoff-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.mbot-handoff-select:focus-visible {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring-soft);
+}

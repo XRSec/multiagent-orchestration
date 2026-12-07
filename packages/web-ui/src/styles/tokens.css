@@ -1,0 +1,257 @@
+/**
+ * Purpose: Cindy-aligned design tokens (light/dark themes, sidebar/chrome/code surfaces, radii, motion) for @multiagent/web-ui.
+ * Context: Consumed by global.css and atomic UI primitives; document.documentElement.dataset.theme switches light/dark.
+ * Exports/Usage: Imported once by src/styles/global.css.
+ * Prerequisites: None (pure CSS custom properties and keyframes).
+ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Ink hierarchy (translucent black ramp over warm ivory) */
+  --text-primary: rgba(0, 0, 0, 0.88);
+  --text-secondary: rgba(0, 0, 0, 0.56);
+  --text-tertiary: rgba(0, 0, 0, 0.44);
+  --text-placeholder: rgba(0, 0, 0, 0.32);
+  --text-inverse: #ffffff;
+
+  /* Surface layers (warm ivory light palette) */
+  --bg-app: #f2f2ed;
+  --bg-sidebar: #eeeee9;
+  --bg-surface: #f2f2ed;
+  --bg-elevated: #fdfdf8;
+  --bg-chip: rgba(0, 0, 0, 0.05);
+  --bg-hover: rgba(0, 0, 0, 0.05);
+  --bg-active: rgba(0, 0, 0, 0.08);
+  --surface-hover: rgba(0, 0, 0, 0.05);
+  --titlebar-button-hover: rgba(0, 0, 0, 0.06);
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.16);
+
+  /* Cindy sidebar & chrome tokens */
+  --sidebar-nav-text: #3c3f43;
+  --sidebar-list-muted: #9a9da3;
+  --sidebar-item-hover: rgba(0, 0, 0, 0.06);
+  --sidebar-item-active-bg: #e2e2dc;
+  --sidebar-item-active-fg: var(--text-primary);
+  --sidebar-item-active-border: rgba(0, 0, 0, 0.08);
+  --sidebar-search-bg: #fdfdf8;
+  --titlebar-h: 46px;
+  --content-header-h: 46px;
+  --mbot-sidebar-w: 268px;
+  --mbot-sidebar-rail-w: 52px;
+
+  /* Code block & header tokens */
+  --code-header-bg: #e7e7e1;
+  --code-bg: #f7f7f2;
+  --code-border: rgba(0, 0, 0, 0.09);
+
+  /* Accent & interactive states */
+  --accent-thinking: #ea6b17;
+  --accent-thinking-soft: rgba(234, 107, 23, 0.12);
+  --focus-ring: #417cdd;
+  --focus-ring-soft: rgba(65, 124, 221, 0.5);
+  --accent-cta-bg: #181818;
+  --accent-cta-hover: #2d2d2d;
+  --accent-cta-pressed: #3f3f3f;
+  --accent-cta-fg: #ffffff;
+
+  /* Controls */
+  --btn-primary-bg: rgba(0, 0, 0, 0.06);
+  --btn-primary-hover: rgba(0, 0, 0, 0.11);
+  --btn-primary-pressed: rgba(0, 0, 0, 0.16);
+  --btn-secondary-bg: #fdfdf8;
+  --btn-secondary-hover: rgba(0, 0, 0, 0.04);
+  --btn-secondary-pressed: rgba(0, 0, 0, 0.08);
+  --segmented-track: rgba(0, 0, 0, 0.06);
+  --segmented-selected-bg: #fdfdf8;
+  --segmented-selected-border: #f0f0eb;
+  --segmented-selected-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --switch-track-on: #417cdd;
+  --switch-track-off: #808080;
+  --switch-thumb: #fdfdf8;
+
+  /* Overlays & floating elevation */
+  --overlay-modal: rgba(0, 0, 0, 0.5);
+  --shadow-menu: 0 4px 16px rgba(0, 0, 0, 0.15);
+
+  /* Semantic status colors */
+  --status-ok: #177c3c;
+  --status-ok-soft: rgba(23, 124, 60, 0.12);
+  --status-warn: #b58a1f;
+  --status-warn-soft: rgba(181, 138, 31, 0.12);
+  --status-danger: #d91f37;
+  --status-danger-soft: rgba(217, 31, 55, 0.12);
+  --status-info: #1d4ed8;
+  --status-info-soft: rgba(29, 78, 216, 0.12);
+  --status-awaiting: #0b726b;
+
+  /* Radii */
+  --radius-full: 9999px;
+  --radius-composer: 8px;
+  --radius-micro: 2px;
+  --radius-keycap: 4px;
+  --radius-card: 12px;
+
+  /* Typography */
+  --font-sans: 'Google Sans Flex', Inter, 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Google Sans Code', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'PingFang SC', monospace;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Motion */
+  --motion-instant: 80ms;
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Z-index scale */
+  --z-raised: 10;
+  --z-float: 50;
+  --z-modal: 1000;
+  --z-tooltip: 1100;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Ink hierarchy (translucent white ramp over pure neutral dark) */
+  --text-primary: rgba(255, 255, 255, 0.82);
+  --text-secondary: rgba(255, 255, 255, 0.55);
+  --text-tertiary: rgba(255, 255, 255, 0.4);
+  --text-placeholder: rgba(255, 255, 255, 0.3);
+  --text-inverse: #181818;
+
+  /* Surface layers (pure neutral near-black) */
+  --bg-app: #181818;
+  --bg-sidebar: #141414;
+  --bg-surface: #181818;
+  --bg-elevated: #1f1f1f;
+  --bg-chip: rgba(255, 255, 255, 0.06);
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 255, 255, 0.1);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --titlebar-button-hover: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+
+  /* Cindy sidebar & chrome tokens */
+  --sidebar-nav-text: #d4d4d4;
+  --sidebar-list-muted: #6f6f6f;
+  --sidebar-item-hover: rgba(255, 255, 255, 0.07);
+  --sidebar-item-active-bg: #2b2b29;
+  --sidebar-item-active-fg: var(--text-primary);
+  --sidebar-item-active-border: rgba(255, 255, 255, 0.1);
+  --sidebar-search-bg: #1f1f1f;
+
+  /* Code block & header tokens */
+  --code-header-bg: #222222;
+  --code-bg: #141414;
+  --code-border: rgba(255, 255, 255, 0.1);
+
+  /* Accent & interactive states */
+  --accent-thinking: #ea6b17;
+  --accent-thinking-soft: rgba(234, 107, 23, 0.18);
+  --focus-ring: #417cdd;
+  --focus-ring-soft: rgba(65, 124, 221, 0.5);
+  --accent-cta-bg: #fcfcfc;
+  --accent-cta-hover: #e5e5e5;
+  --accent-cta-pressed: #d4d4d4;
+  --accent-cta-fg: #181818;
+
+  /* Controls */
+  --btn-primary-bg: rgba(255, 255, 255, 0.08);
+  --btn-primary-hover: rgba(255, 255, 255, 0.14);
+  --btn-primary-pressed: rgba(255, 255, 255, 0.2);
+  --btn-secondary-bg: #1f1f1f;
+  --btn-secondary-hover: rgba(255, 255, 255, 0.08);
+  --btn-secondary-pressed: rgba(255, 255, 255, 0.14);
+  --segmented-track: rgba(255, 255, 255, 0.08);
+  --segmented-selected-bg: #353535;
+  --segmented-selected-border: #3b3b3b;
+  --segmented-selected-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --switch-track-on: #417cdd;
+  --switch-track-off: rgba(255, 255, 255, 0.24);
+  --switch-thumb: #fcfcfc;
+
+  /* Overlays & floating elevation */
+  --overlay-modal: rgba(0, 0, 0, 0.7);
+  --shadow-menu: 0 4px 16px rgba(0, 0, 0, 0.5);
+
+  /* Semantic status colors */
+  --status-ok: #2aae5b;
+  --status-ok-soft: rgba(42, 174, 91, 0.16);
+  --status-warn: #f3a115;
+  --status-warn-soft: rgba(243, 161, 21, 0.16);
+  --status-danger: #f87171;
+  --status-danger-soft: rgba(248, 113, 113, 0.18);
+  --status-info: #60a5fa;
+  --status-info-soft: rgba(96, 165, 250, 0.16);
+  --status-awaiting: #19d2c1;
+}
+
+@keyframes mbot-thinking-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+}
+
+@keyframes mbot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 8-hue working-glow keyframes for active composer / send action beam */
+@keyframes mbot-send-beam {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1.5px rgba(234, 107, 23, 0.65), 0 0 12px rgba(234, 107, 23, 0.28);
+  }
+  12.5% {
+    box-shadow: 0 0 0 1.5px rgba(243, 161, 21, 0.65), 0 0 12px rgba(243, 161, 21, 0.28);
+  }
+  25% {
+    box-shadow: 0 0 0 1.5px rgba(42, 174, 91, 0.65), 0 0 12px rgba(42, 174, 91, 0.28);
+  }
+  37.5% {
+    box-shadow: 0 0 0 1.5px rgba(25, 210, 193, 0.65), 0 0 12px rgba(25, 210, 193, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 1.5px rgba(65, 124, 221, 0.68), 0 0 12px rgba(65, 124, 221, 0.3);
+  }
+  62.5% {
+    box-shadow: 0 0 0 1.5px rgba(99, 102, 241, 0.65), 0 0 12px rgba(99, 102, 241, 0.28);
+  }
+  75% {
+    box-shadow: 0 0 0 1.5px rgba(168, 85, 247, 0.65), 0 0 12px rgba(168, 85, 247, 0.28);
+  }
+  87.5% {
+    box-shadow: 0 0 0 1.5px rgba(236, 72, 153, 0.65), 0 0 12px rgba(236, 72, 153, 0.28);
+  }
+}
+
+.mbot-thinking-pulse {
+  color: var(--accent-thinking);
+  animation: mbot-thinking-pulse 1.6s ease-in-out infinite;
+}
+
+.mbot-send-beam {
+  animation: mbot-send-beam 4.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-thinking-pulse,
+  .mbot-send-beam {
+    animation: none;
+  }
+}

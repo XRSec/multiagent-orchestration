@@ -1,0 +1,299 @@
+/**
+ * Purpose: Unified MBot + custom partner state & action controller hook for NewCollaborationHome and HeroComposer.
+ * Context: Defaults to MBot (@default), supports 1-DM / N-Group collaboration, synced model->harness selection, and settings permission inheritance.
+ * Exports/Usage: Export useHeroComposerState for HeroComposer.tsx and NewCollaborationHome.tsx.
+ * Prerequisites: React 19, ../../store/daemonStore.ts, ../composer/*, ../model-selector/*, ./homeModel.ts.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import type {
+  EffortLevel,
+  GroupReplyMode,
+  HarnessId,
+  ImageAttachment,
+  PermissionMode,
+  RegisteredPartnerRecord,
+} from '../../types/index.ts';
+import { extractMentionsFromText, useImageAttachments, type MentionCandidate } from '../composer/index.ts';
+import {
+  useAutoResizeTextarea,
+  useImeComposition,
+  useImeEnterKeyDown,
+  useMentionPicker,
+  useTriggerInserter,
+} from '../composer/useComposerState.ts';
+import type { PartnerPickerMode, UnifiedModelSelectionPatch } from '../model-selector/index.ts';
+import { composerDraftPersistence, HOME_DRAFT_SCOPE } from '../../utils/composerDraftPersistence.ts';
+import type { ActiveHeroPopover } from './HeroToolbarPopovers.tsx';
+import {
+  buildSelectableHeroPartners,
+  extractFolderBasename,
+  harvestWorkspaceOptions,
+  normalizePartnerId,
+  reconcileSelectedPartnerIds,
+  resolveHeroLaunchSummary,
+  resolveHeroSubmissionSpec,
+  resolveInitialWorkspaceCwd,
+  type StarterSuggestion,
+} from './homeModel.ts';
+
+function useHeroWorkspaceState() {
+  const conversations = useDaemonStore((s) => s.conversations);
+  const importScan = useDaemonStore((s) => s.importScan);
+  const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
+  const [cwd, setCwd] = useState(() => resolveInitialWorkspaceCwd(conversations, importScan, defaultCwd));
+  const [customized, setCustomized] = useState(false);
+
+  useEffect(() => {
+    if (customized) return;
+    const next = resolveInitialWorkspaceCwd(conversations, importScan, defaultCwd);
+    if (next) setCwd(next);
+  }, [conversations, importScan, defaultCwd, customized]);
+
+  const selectCwd = useCallback((nextCwd: string) => {
+    setCwd(nextCwd.trim() || '.');
+    setCustomized(true);
+  }, []);
+  const options = useMemo(
+    () => harvestWorkspaceOptions(conversations, importScan, cwd, defaultCwd),
+    [conversations, importScan, cwd, defaultCwd],
+  );
+  return { cwd, cwdBasename: extractFolderBasename(cwd), options, selectCwd };
+}
+
+function useHeroModelOverrides(defaultTaskPermissionMode: PermissionMode) {
+  const [modelOverride, setModelOverride] = useState<string | null>(null);
+  const [engineOverride, setEngineOverride] = useState<HarnessId | null>(null);
+  const [effortLevel, setEffortLevel] = useState<EffortLevel>('high');
+  const [ultracode, setUltracode] = useState(false);
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(defaultTaskPermissionMode);
+  const [permissionCustomized, setPermissionCustomized] = useState(false);
+
+  useEffect(() => {
+    if (!permissionCustomized) setPermissionMode(defaultTaskPermissionMode);
+  }, [defaultTaskPermissionMode, permissionCustomized]);
+
+  const selectPermissionMode = useCallback((next: PermissionMode) => {
+    setPermissionMode(next);
+    setPermissionCustomized(true);
+  }, []);
+
+  const resetPermissionMode = useCallback(() => {
+    setPermissionMode(defaultTaskPermissionMode);
+    setPermissionCustomized(false);
+  }, [defaultTaskPermissionMode]);
+
+  const applyPartnerDefaults = useCallback((p: RegisteredPartnerRecord | undefined) => {
+    setEngineOverride(null);
+    if (!p) { setModelOverride(null); resetPermissionMode(); return; }
+    setModelOverride(p.defaultModel?.trim() || p.model?.trim() || null);
+    if (p.defaultEffort) setEffortLevel(p.defaultEffort);
+    setUltracode(Boolean(p.ultracode));
+    if (p.defaultPermissionMode) { setPermissionMode(p.defaultPermissionMode); setPermissionCustomized(true); }
+    else resetPermissionMode();
+  }, [resetPermissionMode]);
+
+  return {
+    modelOverride, setModelOverride, engineOverride, setEngineOverride,
+    effortLevel, setEffortLevel, ultracode, setUltracode,
+    permissionMode, selectPermissionMode, resetPermissionMode, applyPartnerDefaults,
+  };
+}
+
+function useHeroPartnerActions(
+  selectablePartners: readonly RegisteredPartnerRecord[],
+  setRawSelectedIds: Dispatch<SetStateAction<string[]>>,
+  setModeState: Dispatch<SetStateAction<PartnerPickerMode>>,
+  ov: ReturnType<typeof useHeroModelOverrides>,
+) {
+  const toggleGroupMember = useCallback((rawId: string) => {
+    const partnerId = normalizePartnerId(rawId);
+    ov.setEngineOverride(null);
+    setRawSelectedIds((prev) => {
+      const base = reconcileSelectedPartnerIds(prev, selectablePartners);
+      return base.includes(partnerId) ? (base.length > 1 ? base.filter((id) => id !== partnerId) : base) : [...base, partnerId];
+    });
+  }, [selectablePartners, ov, setRawSelectedIds]);
+
+  const selectSolo = useCallback((rawId: string) => {
+    const id = normalizePartnerId(rawId);
+    setModeState('solo');
+    setRawSelectedIds([id]);
+    ov.applyPartnerDefaults(selectablePartners.find((p) => p.partnerId === id));
+  }, [selectablePartners, ov, setRawSelectedIds, setModeState]);
+
+  const setMode = useCallback((nextMode: PartnerPickerMode) => {
+    setModeState(nextMode);
+    if (nextMode === 'solo') {
+      ov.setEngineOverride(null);
+      setRawSelectedIds((prev) => {
+        const reconciled = reconcileSelectedPartnerIds(prev, selectablePartners);
+        return reconciled.slice(0, 1);
+      });
+    }
+  }, [selectablePartners, ov, setRawSelectedIds, setModeState]);
+
+  const ensureIncluded = useCallback((rawId: string) => {
+    if (rawId === 'all') return;
+    const id = normalizePartnerId(rawId);
+    setRawSelectedIds((prev) => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      if (next.length >= 2) setModeState('group');
+      return next;
+    });
+  }, [setRawSelectedIds, setModeState]);
+
+  return { toggleGroupMember, togglePartner: toggleGroupMember, selectSolo, setMode, ensureIncluded };
+}
+
+function useHeroRuntimeAndModeState() {
+  const partners = useDaemonStore((s) => s.partners);
+  const defaultHarness = useDaemonStore((s) => s.settings.defaultHarness);
+  const defaultTaskPermissionMode = useDaemonStore((s) => s.settings.defaultTaskPermissionMode);
+  const selectablePartners = useMemo(() => buildSelectableHeroPartners(partners, defaultHarness), [partners, defaultHarness]);
+  const [rawSelectedIds, setRawSelectedIds] = useState<string[]>([]);
+  const [mode, setModeState] = useState<PartnerPickerMode>('solo');
+  const [replyMode, setReplyMode] = useState<GroupReplyMode>('mentioned');
+  const ov = useHeroModelOverrides(defaultTaskPermissionMode);
+
+  const selectedIds = useMemo(() => reconcileSelectedPartnerIds(rawSelectedIds, selectablePartners), [rawSelectedIds, selectablePartners]);
+  const leadPartner = useMemo(() => selectablePartners.find((p) => p.partnerId === selectedIds[0]), [selectablePartners, selectedIds]);
+  const activeEngine: HarnessId = ov.engineOverride ?? leadPartner?.defaultHarness ?? defaultHarness;
+
+  const applyModelPatch = useCallback((patch: UnifiedModelSelectionPatch) => {
+    ov.setModelOverride(patch.modelId);
+    ov.setEffortLevel(patch.effortLevel);
+    ov.setUltracode(patch.ultracode);
+    ov.setEngineOverride(patch.modelId === null ? null : patch.engine);
+  }, [ov]);
+
+  const actions = useHeroPartnerActions(selectablePartners, setRawSelectedIds, setModeState, ov);
+  return {
+    partners, defaultHarness, selectablePartners, engineOverride: ov.engineOverride,
+    mode, selectedIds, setRawSelectedIds, leadPartner, replyMode, setReplyMode, activeEngine,
+    modelOverride: ov.modelOverride, effortLevel: ov.effortLevel, ultracode: ov.ultracode,
+    permissionMode: ov.permissionMode, setPermissionMode: ov.selectPermissionMode,
+    resetPermissionMode: ov.resetPermissionMode,
+    launchSummary: resolveHeroLaunchSummary(leadPartner, activeEngine),
+    applyModelPatch, ...actions,
+  };
+}
+
+function buildHeroCreateAndSendPayload(
+  content: string,
+  selection: ReturnType<typeof useHeroRuntimeAndModeState>,
+  cwd: string,
+  attachments: readonly ImageAttachment[],
+) {
+  const spec = resolveHeroSubmissionSpec({
+    engineOverride: selection.engineOverride,
+    selectedPartnerIds: selection.selectedIds,
+    partners: selection.selectablePartners,
+    defaultHarness: selection.defaultHarness,
+    modelOverride: selection.modelOverride,
+    effortLevel: selection.effortLevel,
+    ultracode: selection.ultracode,
+  });
+  const isGroup = spec.members.length >= 2;
+  return {
+    content,
+    members: spec.members,
+    kind: 'group' as const,
+    replyMode: isGroup ? selection.replyMode : ('all' as const),
+    cwd,
+    mentions: extractMentionsFromText(content, selection.selectedIds),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    defaultHarness: spec.activeEngine,
+    harness: spec.activeEngine,
+    modelOverride: spec.modelOverride,
+    effortLevel: spec.effortLevel,
+    ultracode: spec.ultracode,
+    permissionMode: selection.permissionMode,
+  };
+}
+
+function useHeroSubmitAction(params: {
+  draft: string;
+  attachments: readonly ImageAttachment[];
+  clearAttachments: () => void;
+  selection: ReturnType<typeof useHeroRuntimeAndModeState>;
+  cwd: string;
+  setDraft: (v: string) => void;
+  setCursorPos: (v: number) => void;
+  closePopover: () => void;
+}) {
+  const { draft, attachments, clearAttachments, selection, cwd, setDraft, setCursorPos, closePopover } = params;
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const handleSubmit = useCallback(async () => {
+    const content = draft.trim();
+    if ((!content && attachments.length === 0) || submitting || selection.selectedIds.length === 0) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    closePopover();
+    try {
+      await daemonStore.createAndSend(buildHeroCreateAndSendPayload(content, selection, cwd, attachments));
+      composerDraftPersistence.clearDraftNow(HOME_DRAFT_SCOPE);
+      clearAttachments();
+      setDraft('');
+      setCursorPos(0);
+      selection.resetPermissionMode();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : '创建协作会话失败');
+    } finally {
+      setSubmitting(false);
+    }
+  }, [draft, attachments, clearAttachments, submitting, selection, cwd, setDraft, setCursorPos, closePopover]);
+
+  return { submitting, submitError, setSubmitError, handleSubmit };
+}
+
+export function useHeroComposerState() {
+  const workspace = useHeroWorkspaceState();
+  const selection = useHeroRuntimeAndModeState();
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [draft, setDraft] = useState(() => composerDraftPersistence.getDraft(HOME_DRAFT_SCOPE));
+  const [cursorPos, setCursorPos] = useState(0);
+  const [activePopover, setActivePopover] = useState<ActiveHeroPopover>(null);
+  const closePopover = useCallback(() => setActivePopover(null), []);
+  const togglePopover = useCallback((t: Exclude<ActiveHeroPopover, null>) => setActivePopover((p) => (p === t ? null : t)), []);
+  const ime = useImeComposition(draft.length, setCursorPos);
+  const imageAttachments = useImageAttachments();
+
+  useAutoResizeTextarea(textareaRef, draft, 200);
+  const submit = useHeroSubmitAction({ draft, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments, selection, cwd: workspace.cwd, setDraft, setCursorPos, closePopover });
+  const mentionCandidates: MentionCandidate[] = useMemo(
+    () => selection.selectablePartners.map((p) => ({ id: p.partnerId, label: p.name, subtitle: selection.selectedIds.includes(p.partnerId) ? '已选' : p.description || `@${p.partnerId}` })),
+    [selection.selectablePartners, selection.selectedIds],
+  );
+  const updateDraft = useCallback((nextText: string, nextCursor?: number) => {
+    submit.setSubmitError(null);
+    setDraft(nextText);
+    composerDraftPersistence.scheduleDraft(HOME_DRAFT_SCOPE, nextText);
+    if (nextCursor !== undefined) setCursorPos(nextCursor);
+  }, [submit.setSubmitError]);
+  const mentionPicker = useMentionPicker({
+    draft, cursorPos, candidates: mentionCandidates,
+    isGroupChat: selection.selectedIds.length >= 2 || selection.selectablePartners.length >= 2,
+    textareaRef, onUpdateDraft: updateDraft, onPickedCandidate: (c) => selection.ensureIncluded(c.id),
+  });
+  const { insertMentionTrigger } = useTriggerInserter(draft, cursorPos, textareaRef, updateDraft);
+  const handleKeyDown = useImeEnterKeyDown(mentionPicker.handleKeyDown, ime.composingRef, submit.handleSubmit);
+  const applySuggestion = useCallback((s: StarterSuggestion) => {
+    if (s.presetMode === 'group' && s.partnerIds.length >= 2) {
+      selection.setMode('group'); selection.setRawSelectedIds(s.partnerIds); selection.setReplyMode('mentioned');
+    }
+    updateDraft(s.prompt, s.prompt.length);
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [selection, updateDraft]);
+
+  return {
+    textareaRef, draft, updateDraft, setCursorPos, workspace, selection, mentionPicker, imageAttachments,
+    activePopover, togglePopover, closePopover, submitting: submit.submitting, insertMentionTrigger,
+    submitError: submit.submitError, dismissError: () => submit.setSubmitError(null),
+    canSend: (draft.trim().length > 0 || imageAttachments.attachments.length > 0) && selection.selectedIds.length > 0 && !submit.submitting,
+    handleSubmit: submit.handleSubmit, handleKeyDown, applySuggestion,
+    handleCompositionStart: ime.handleCompositionStart, handleCompositionEnd: ime.handleCompositionEnd,
+  };
+}

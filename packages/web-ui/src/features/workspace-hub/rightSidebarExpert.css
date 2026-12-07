@@ -1,0 +1,326 @@
+/**
+ * Purpose: Scoped styles for Right Sidebar Expert Mode ("专家") tab, collapsible command viewer, and embedded companion brief cards.
+ * Context: Imported by RightSidebarExpertTab.tsx; consumes Wave 1 light/dark design tokens from tokens.css.
+ * Exports/Usage: Styles .mbot-expert-* classes.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-expert-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-expert-topbar__lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-expert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-expert-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-expert-card__head {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mbot-expert-card__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-expert-card__name {
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-expert-card__subtitle {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.mbot-expert-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mbot-expert-kv {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-expert-mono {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mbot-expert-muted {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-expert-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mbot-expert-cmd__empty {
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-expert-cmd__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mbot-expert-cmd__cwd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+}
+
+.mbot-expert-cmd__cwd > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-expert-cmd__box {
+  border-radius: 8px;
+  border: 1px solid var(--code-border);
+  background-color: var(--code-bg);
+  overflow: hidden;
+}
+
+.mbot-expert-cmd__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--code-border);
+  background-color: var(--code-header-bg);
+}
+
+.mbot-expert-cmd__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+}
+
+.mbot-expert-cmd__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.mbot-expert-cmd__btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-expert-cmd__btn--done {
+  color: var(--status-ok);
+}
+
+.mbot-expert-cmd__pre {
+  margin: 0;
+  padding: 8px 9px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.mbot-expert-cmd__env {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mbot-expert-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mbot-expert-meter__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-expert-meter__track {
+  height: 5px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  overflow: hidden;
+}
+
+.mbot-expert-meter__fill {
+  height: 100%;
+  background-color: var(--focus-ring);
+  transition: width 200ms ease;
+}
+
+.mbot-expert-meter__fill--warn {
+  background-color: var(--status-warn);
+}
+
+.mbot-expert-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.mbot-expert-subblock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.mbot-expert-digests {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mbot-expert-digest-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-expert-digest-row__text {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.mbot-expert-brief-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-expert-brief {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-expert-brief__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mbot-expert-brief__line {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.mbot-expert-brief__tag {
+  display: inline-block;
+  margin-right: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.mbot-expert-brief__tag--intent {
+  color: var(--accent-thinking);
+}
+
+.mbot-expert-brief__summary {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
