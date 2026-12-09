@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight, Clock, Folder, FolderOpen, Pin, Plus, Users 
 import { showToast } from '../../components/ui/index.ts';
 import { useConversationCompanionPresence } from '../../api/companionClient.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { useResolvedSubagentStatuses, type ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
   toScopeKey,
   type ActivePartnerTurn,
@@ -63,9 +64,13 @@ export interface ConversationListProps {
   display?: SidebarDisplayOptions;
   titleDisplay?: SidebarTitleDisplay;
   knownProjects?: readonly DiscoveredSidebarProject[];
+  resolvedStatuses?: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
   onSelect: (id: string) => void;
   onMarkRead: (id: string) => void;
   onRename: (conv: ConversationRecord) => void;
+  onTrash?: (conv: ConversationRecord) => void;
+  onOpenGroupSettings?: (conversation: ConversationRecord) => void;
+  minimalGroupRow?: boolean;
 }
 
 function useConversationTreeItemModel(conv: ConversationRecord, props: ConversationListProps) {
@@ -76,6 +81,8 @@ function useConversationTreeItemModel(conv: ConversationRecord, props: Conversat
     baseUrl: daemonBaseUrl,
     enabled: selected || expanded,
   });
+  const storeResolvedStatuses = useResolvedSubagentStatuses();
+  const resolvedStatuses = props.resolvedStatuses ?? storeResolvedStatuses;
   const scopeKey = toScopeKey(conv.id, null);
   const rootMessages = props.messagesByScope[scopeKey];
   const subagentNodes = collectConversationSubagentTree({
@@ -84,6 +91,7 @@ function useConversationTreeItemModel(conv: ConversationRecord, props: Conversat
     messages: rootMessages,
     managedRuns: props.managedHarnessesByConv?.[conv.id],
     companionSnapshot,
+    resolvedStatuses,
   });
   const attention = getConversationAttention({
     conversationId: conv.id,
@@ -109,7 +117,7 @@ function buildRowActionHandlers(props: ConversationListProps, rootMessages: read
   return {
     onTogglePin: (id: string) => daemonStore.togglePinConversation(id),
     onToggleArchive: (c: ConversationRecord) => void daemonStore.setConversationArchived(c.id, !c.archivedAt),
-    onDelete: (c: ConversationRecord) => void daemonStore.trashConversation(c.id),
+    onDelete: (c: ConversationRecord) => (props.onTrash ? props.onTrash(c) : void daemonStore.trashConversation(c.id)),
     onToggleMuted: (c: ConversationRecord) => {
       const nextMuted = !getConversationMuted(c);
       void daemonStore.updateConversationMeta(c.id, { muted: nextMuted });
@@ -129,27 +137,49 @@ function buildRowActionHandlers(props: ConversationListProps, rootMessages: read
   };
 }
 
+function buildConversationRowProps(
+  conv: ConversationRecord,
+  props: ConversationListProps,
+  model: ReturnType<typeof useConversationTreeItemModel>,
+  showSubagentTree: boolean,
+) {
+  const handlers = buildRowActionHandlers(props, model.rootMessages);
+  return {
+    conversation: conv,
+    partners: props.partners,
+    rootMessages: model.rootMessages,
+    preview: getConversationPreview(conv, props.messagesByScope, props.partners),
+    runningSummary: getConversationRunningSummary(conv.id, props.activeTurnsByScope, props.partners),
+    attention: model.attention,
+    selected: model.selected,
+    pinned: props.pinnedSet.has(conv.id),
+    subagentCount: showSubagentTree ? model.totalSubagents : 0,
+    hasRunningSubagents: showSubagentTree ? model.hasRunningSubagents : false,
+    subagentsExpanded: model.expanded,
+    showTime: props.display?.showTime ?? true,
+    showProgress: props.display?.showProgress ?? true,
+    titleDisplay: props.titleDisplay ?? 'title',
+    knownProjects: props.knownProjects,
+    minimalGroupRow: props.minimalGroupRow,
+    onToggleSubagents: showSubagentTree ? () => model.setExpanded((v) => !v) : undefined,
+    onSelect: props.onSelect,
+    onMarkRead: props.onMarkRead,
+    onRename: props.onRename,
+    onOpenGroupSettings: props.onOpenGroupSettings,
+    ...handlers,
+    ...(props.minimalGroupRow ? { onToggleArchive: undefined } : {}),
+  };
+}
+
 function ConversationTreeItem({ conv, props }: { conv: ConversationRecord; props: ConversationListProps }) {
   const model = useConversationTreeItemModel(conv, props);
   const showSubagentTree = props.display?.showSubagentTree ?? true;
-  const rowHandlers = buildRowActionHandlers(props, model.rootMessages);
+  const rowProps = buildConversationRowProps(conv, props, model, showSubagentTree);
+  const showBranch = showSubagentTree && model.expanded && model.subagentNodes.length > 0;
   return (
     <div className="mbot-conv-tree-item">
-      <ConversationRow
-        conversation={conv} partners={props.partners} rootMessages={model.rootMessages}
-        preview={getConversationPreview(conv, props.messagesByScope, props.partners)}
-        runningSummary={getConversationRunningSummary(conv.id, props.activeTurnsByScope, props.partners)}
-        attention={model.attention} selected={model.selected} pinned={props.pinnedSet.has(conv.id)}
-        subagentCount={showSubagentTree ? model.totalSubagents : 0}
-        hasRunningSubagents={showSubagentTree ? model.hasRunningSubagents : false}
-        subagentsExpanded={model.expanded} showTime={props.display?.showTime ?? true}
-        showProgress={props.display?.showProgress ?? true} titleDisplay={props.titleDisplay ?? 'title'}
-        knownProjects={props.knownProjects}
-        onToggleSubagents={showSubagentTree ? () => model.setExpanded((v) => !v) : undefined}
-        onSelect={props.onSelect} onMarkRead={props.onMarkRead} onRename={props.onRename}
-        {...rowHandlers}
-      />
-      {showSubagentTree && model.expanded && model.subagentNodes.length > 0 ? (
+      <ConversationRow {...rowProps} />
+      {showBranch ? (
         <div className="mbot-conv-subagent-branch">
           <SidebarSubagentTree nodes={model.subagentNodes} onSelectConversation={props.onSelect} />
         </div>
@@ -282,11 +312,14 @@ function ProjectGroupsEmptyState({
   searchQuery,
   isFiltered,
   hasPinnedAbove,
+  hasGroupChatsAbove,
 }: {
   searchQuery: string;
   isFiltered: boolean;
   hasPinnedAbove: boolean;
+  hasGroupChatsAbove?: boolean;
 }) {
+  if (hasGroupChatsAbove) return null;
   if (searchQuery.trim()) return <p className="mbot-quiet-empty">无匹配对话</p>;
   if (isFiltered) {
     return (
@@ -306,6 +339,7 @@ export function ProjectGroupsSection(
   props: ConversationListProps & {
     groups: readonly SidebarConversationGroup[];
     hasPinnedAbove: boolean;
+    hasGroupChatsAbove?: boolean;
     viewOptions: SidebarViewOptions;
     discoveredProjects: readonly DiscoveredSidebarProject[];
     onNewInProject: (cwd: string) => void;
@@ -327,7 +361,12 @@ export function ProjectGroupsSection(
         </span>
       </div>
       {props.groups.length === 0 ? (
-        <ProjectGroupsEmptyState searchQuery={props.searchQuery} isFiltered={isFiltered} hasPinnedAbove={props.hasPinnedAbove} />
+        <ProjectGroupsEmptyState
+          searchQuery={props.searchQuery}
+          isFiltered={isFiltered}
+          hasPinnedAbove={props.hasPinnedAbove}
+          hasGroupChatsAbove={props.hasGroupChatsAbove}
+        />
       ) : (
         props.groups.map((group) => (
           <ProjectGroupItem

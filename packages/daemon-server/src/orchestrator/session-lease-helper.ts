@@ -154,12 +154,91 @@ export function injectRuntimeMcpGrant(
   };
 }
 
+function resolveAgentModeFlags(
+  artifact: CompiledPartnerArtifact,
+  launchSpec: SessionLaunchSpec | undefined,
+  convConfig?: ConversationRuntimeConfig,
+) {
+  const hasCompiledPrompt = artifact.subagentSpec.systemPrompt.trim().length > 0;
+  const useArtifactDefaultAgent = artifact.useDefaultAgent ?? false;
+  const fallbackMode = launchSpec?.useDefaultAgent || (useArtifactDefaultAgent && !hasCompiledPrompt) ? 'main-agent' : 'custom-partner';
+  const sessionMode = convConfig?.agentMode ?? fallbackMode;
+  const fallbackUseDefault = launchSpec?.useDefaultAgent ?? (hasCompiledPrompt ? false : useArtifactDefaultAgent);
+  const useDefaultAgent = sessionMode === 'main-agent' ? true : fallbackUseDefault;
+  return { sessionMode, useDefaultAgent };
+}
+
+function resolveSessionParamOverrides(opts: {
+  artifact: CompiledPartnerArtifact;
+  launchSpec: SessionLaunchSpec | undefined;
+  permissionPolicy: PermissionPolicy | undefined;
+  convConfig?: ConversationRuntimeConfig;
+  partnerRecord?: RegisteredPartnerRecord;
+}) {
+  const { artifact, launchSpec, permissionPolicy, convConfig, partnerRecord } = opts;
+  const modelOverride = convConfig?.modelOverride ?? launchSpec?.modelOverride ?? partnerRecord?.defaultModel ?? artifact.harnessModel;
+  const effortLevel = convConfig?.effortLevel ?? partnerRecord?.defaultEffort;
+  const ultracode = convConfig?.ultracode ?? partnerRecord?.ultracode;
+  const policyDefault = permissionPolicy === 'auto-allow' ? 'bypass' : undefined;
+  const permissionMode = convConfig?.permissionMode ?? partnerRecord?.defaultPermissionMode ?? policyDefault;
+  return { modelOverride, effortLevel, ultracode, permissionMode };
+}
+
+function resolveScopeSessionModes(opts: {
+  artifact: CompiledPartnerArtifact;
+  launchSpec: SessionLaunchSpec | undefined;
+  permissionPolicy: PermissionPolicy | undefined;
+  convConfig?: ConversationRuntimeConfig;
+  partnerRecord?: RegisteredPartnerRecord;
+}) {
+  return {
+    ...resolveAgentModeFlags(opts.artifact, opts.launchSpec, opts.convConfig),
+    ...resolveSessionParamOverrides(opts),
+  };
+}
+
+function pickTruthyFields(entries: ReadonlyArray<readonly [string, unknown]>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of entries) {
+    if (val) out[key] = val;
+  }
+  return out;
+}
+
+function buildOptionalScopeSessionFields(opts: {
+  input: { sessionName?: string; launchOverride?: { appDataDir?: string; forkSession?: boolean } };
+  sessionName?: string;
+  resumeExternalSessionId: string | undefined;
+  permissionPolicy: PermissionPolicy | undefined;
+  binaryPathOverride?: string;
+  extraEnv?: Record<string, string>;
+  geminiDir?: string;
+  appDataDir?: string;
+}): Partial<OpenPartnerSessionRequest> {
+  const appDataDir = opts.input.launchOverride?.appDataDir ?? opts.appDataDir;
+  const forkSession = opts.resumeExternalSessionId ? opts.input.launchOverride?.forkSession : undefined;
+  const trimmedSessionName = (opts.sessionName ?? opts.input.sessionName)?.trim() || undefined;
+  return {
+    ...(forkSession !== undefined ? { forkSession } : {}),
+    ...(opts.permissionPolicy !== undefined ? { permissionPolicy: opts.permissionPolicy } : {}),
+    ...pickTruthyFields([
+      ['binaryPathOverride', opts.binaryPathOverride],
+      ['extraEnv', opts.extraEnv],
+      ['appDataDir', appDataDir],
+      ['geminiDir', opts.geminiDir],
+      ['sessionName', trimmedSessionName],
+    ]),
+  };
+}
+
 export function buildScopeSessionRequest(opts: {
   input: {
     partnerId: string;
     cwd: string;
+    readonly sessionName?: string;
     launchOverride?: { appDataDir?: string; forkSession?: boolean };
   };
+  readonly sessionName?: string;
   artifact: CompiledPartnerArtifact;
   launchSpec: SessionLaunchSpec | undefined;
   resumeExternalSessionId: string | undefined;
@@ -168,33 +247,24 @@ export function buildScopeSessionRequest(opts: {
   partnerRecord?: RegisteredPartnerRecord;
   binaryPathOverride?: string;
   extraEnv?: Record<string, string>;
+  geminiDir?: string;
+  appDataDir?: string;
 }): OpenPartnerSessionRequest {
-  const { input, artifact, launchSpec, resumeExternalSessionId, permissionPolicy, convConfig, partnerRecord, binaryPathOverride, extraEnv } = opts;
   const daemonSessionId = randomUUID();
-  const hasCompiledPrompt = artifact.subagentSpec.systemPrompt.trim().length > 0;
-  const useArtifactDefaultAgent = artifact.useDefaultAgent ?? false;
-  const sessionMode =
-    convConfig?.agentMode ??
-    (launchSpec?.useDefaultAgent || (useArtifactDefaultAgent && !hasCompiledPrompt) ? 'main-agent' : 'custom-partner');
-  const useDefaultAgent =
-    sessionMode === 'main-agent' ? true : (launchSpec?.useDefaultAgent ?? (hasCompiledPrompt ? false : useArtifactDefaultAgent));
-  const modelOverride = convConfig?.modelOverride ?? launchSpec?.modelOverride ?? partnerRecord?.defaultModel ?? artifact.harnessModel;
-  const effortLevel = convConfig?.effortLevel ?? partnerRecord?.defaultEffort;
-  const ultracode = convConfig?.ultracode ?? partnerRecord?.ultracode;
-  const permissionMode = convConfig?.permissionMode ?? partnerRecord?.defaultPermissionMode ?? (permissionPolicy === 'auto-allow' ? 'bypass' : undefined);
+  const modes = resolveScopeSessionModes(opts);
+  const optional = buildOptionalScopeSessionFields(opts);
   return {
-    daemonSessionId, sessionId: daemonSessionId, artifact, cwd: input.cwd, resumeExternalSessionId, sessionMode,
-    ...(resumeExternalSessionId && input.launchOverride?.forkSession !== undefined
-      ? { forkSession: input.launchOverride.forkSession }
-      : {}),
-    ...(permissionPolicy !== undefined ? { permissionPolicy } : {}),
-    ...(useDefaultAgent !== undefined ? { useDefaultAgent } : {}),
-    ...(modelOverride ? { modelOverride } : {}),
-    ...(effortLevel ? { effortLevel } : {}),
-    ...(ultracode !== undefined ? { ultracode } : {}),
-    ...(permissionMode ? { permissionMode } : {}),
-    ...(binaryPathOverride ? { binaryPathOverride } : {}),
-    ...(extraEnv ? { extraEnv } : {}),
-    ...(input.launchOverride?.appDataDir ? { appDataDir: input.launchOverride.appDataDir } : {}),
+    daemonSessionId,
+    sessionId: daemonSessionId,
+    artifact: opts.artifact,
+    cwd: opts.input.cwd,
+    resumeExternalSessionId: opts.resumeExternalSessionId,
+    sessionMode: modes.sessionMode,
+    ...(modes.useDefaultAgent !== undefined ? { useDefaultAgent: modes.useDefaultAgent } : {}),
+    ...(modes.modelOverride ? { modelOverride: modes.modelOverride } : {}),
+    ...(modes.effortLevel ? { effortLevel: modes.effortLevel } : {}),
+    ...(modes.ultracode !== undefined ? { ultracode: modes.ultracode } : {}),
+    ...(modes.permissionMode ? { permissionMode: modes.permissionMode } : {}),
+    ...optional,
   };
 }

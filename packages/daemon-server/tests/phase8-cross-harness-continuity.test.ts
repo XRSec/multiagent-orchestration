@@ -109,6 +109,46 @@ function makeEmptyCalls(): RecordedHarnessCalls {
   return { openRequests: [], sentPrompts: [], configPatches: [] };
 }
 
+function seedReadyRouteCredentials(
+  daemon: ReturnType<typeof createMbotDaemon>,
+  claudeProvider: { id: string; baseUrl?: string; authToken?: string } = { id: 'relay-1' },
+): void {
+  const now = new Date().toISOString();
+  daemon.service.engineService?.configStore.upsertAgyAccount(
+    {
+      id: 'agy-test-acc',
+      label: 'AGY Test Account',
+      email: 'agy-test@example.com',
+      fingerprint: 'fp-agy-test',
+      subscriptionTier: 'pro',
+      paused: false,
+      weight: 1,
+      concurrencyLimit: null,
+      verificationRequired: false,
+      verificationUrl: null,
+      quotaGroups: [],
+      quotaUpdatedAt: now,
+      cooldownUntil: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    { setDefault: true },
+  );
+  daemon.service.engineService?.configStore.upsertClaudeProvider(
+    {
+      id: claudeProvider.id,
+      name: `Claude ${claudeProvider.id}`,
+      providerKind: 'custom',
+      source: 'snippet',
+      ...(claudeProvider.baseUrl ? { baseUrl: claudeProvider.baseUrl } : {}),
+      ...(claudeProvider.authToken ? { authToken: claudeProvider.authToken } : {}),
+      updatedAt: now,
+    },
+    { activate: true },
+  );
+}
+
 async function waitUntil(predicate: () => boolean, timeoutMs = 1500): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -141,6 +181,7 @@ describe('Phase 8 cross-harness continuity & Smart Route failover', () => {
         'claude-code': createScriptedAdapter('claude-code', [], ccCalls),
       },
     });
+    seedReadyRouteCredentials(daemon);
     try {
       const conv = await daemon.service.coordinator.createConversation({
         kind: 'dm', title: 'Route Init', agentMode: 'main-agent', modelOverride: 'route:combo', cwd: workspaceRoot,
@@ -243,14 +284,10 @@ describe('Phase 8 cross-harness continuity & Smart Route failover', () => {
         ], ccCalls),
       },
     });
-    daemon.service.engineService?.configStore.upsertClaudeProvider({
+    seedReadyRouteCredentials(daemon, {
       id: 'relay-1',
-      name: 'Relay One',
-      providerKind: 'custom',
-      source: 'snippet',
       baseUrl: 'https://relay.example.com',
       authToken: 'sk-relay-secret',
-      updatedAt: new Date().toISOString(),
     });
     try {
       const conv = await daemon.service.coordinator.createConversation({
@@ -308,6 +345,7 @@ describe('Phase 8 cross-harness continuity & Smart Route failover', () => {
         ], ccCalls),
       },
     });
+    seedReadyRouteCredentials(daemon);
     try {
       const conv1 = await daemon.service.coordinator.createConversation({
         kind: 'dm', title: 'Non-recoverable', agentMode: 'main-agent', modelOverride: 'route:strict-route', cwd: workspaceRoot,
@@ -361,6 +399,7 @@ describe('Phase 8 cross-harness continuity & Smart Route failover', () => {
         'claude-code': createScriptedAdapter('claude-code', [{ kind: 'turn_error', code: 'RATE_LIMIT', message: '429 over quota' }], ccCalls),
       },
     });
+    seedReadyRouteCredentials(daemon);
     const syncEvents: Array<{ modelId: string; previousTier: string; desiredTier: string }> = [];
     daemon.service.sessionPool.setOnSyncAgyModelTier((ev) => { syncEvents.push(ev); });
 

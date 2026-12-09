@@ -5,7 +5,9 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, and ./settings-partner-routes.ts.
  */
 import {
+  ImportDiscoveredSkillBodySchema,
   ImportLocalCapabilitiesBodySchema,
+  ImportPluginBodySchema,
   UpsertCapabilityMcpBodySchema,
   UpsertCapabilitySkillBodySchema,
   type DaemonServiceFacade,
@@ -19,13 +21,43 @@ function requireBodyId(id: string | undefined, kind: string): string {
   return id.trim();
 }
 
+function readOptionalQueryParam(query: URLSearchParams, key: string): string | undefined {
+  const raw = query.get(key);
+  if (raw === null) return undefined;
+  if (raw.includes('\0')) throw new Error(`Invalid query parameter "${key}".`);
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function buildSkillCapabilityRoutes(facade: DaemonServiceFacade, helpers: HttpRouteHelpers): RouteDef[] {
   const { route, sendJson, readJsonBody, parseSchema } = helpers;
   return [
+    route('GET', '/api/capabilities/skills', async ({ res, url }) => {
+      const cwd = readOptionalQueryParam(url.searchParams, 'cwd');
+      const partnerId = readOptionalQueryParam(url.searchParams, 'partnerId');
+      const items = await facade.listDiscoveredSkills({
+        ...(cwd ? { cwd } : {}),
+        ...(partnerId ? { partnerId } : {}),
+      });
+      sendJson(res, 200, { ok: true, data: { items } });
+    }),
+    route('GET', '/api/capabilities/skills/updates', ({ res, url }) => {
+      const rawForce = url.searchParams.get('force');
+      const force = rawForce === '1' || rawForce === 'true';
+      sendJson(res, 200, { ok: true, data: facade.checkSkillUpdates({ force }) });
+    }),
     route('GET', '/api/capabilities/skills/:id', ({ res }, params) => {
       const skill = facade.getCapabilitySkill(params.id);
       if (!skill) throw new Error(`Skill not found: ${params.id}`);
       sendJson(res, 200, { ok: true, data: skill });
+    }),
+    route('POST', '/api/capabilities/skills/import', async ({ req, res }) => {
+      const body = parseSchema(ImportDiscoveredSkillBodySchema, await readJsonBody(req));
+      const skill = await facade.importDiscoveredSkill(body);
+      sendJson(res, 200, { ok: true, data: { skill } });
+    }),
+    route('POST', '/api/capabilities/skills/:id/sync-update', ({ res }, params) => {
+      sendJson(res, 200, { ok: true, data: facade.syncSkillUpdate(params.id) });
     }),
     route('POST', '/api/capabilities/skills', async ({ req, res }) => {
       const body = parseSchema(UpsertCapabilitySkillBodySchema, await readJsonBody(req));
@@ -85,6 +117,13 @@ export function buildCapabilityRoutes(
     }),
     ...buildSkillCapabilityRoutes(facade, helpers),
     ...buildMcpCapabilityRoutes(facade, helpers),
+    route('GET', '/api/capabilities/plugins', ({ res }) => {
+      sendJson(res, 200, { ok: true, data: facade.listDiscoveredPlugins() });
+    }),
+    route('POST', '/api/capabilities/plugins/import', async ({ req, res }) => {
+      const body = parseSchema(ImportPluginBodySchema, await readJsonBody(req));
+      sendJson(res, 200, { ok: true, data: await facade.importDiscoveredPlugin(body) });
+    }),
     route('POST', '/api/capabilities/import-local', async ({ req, res }) => {
       const body = parseSchema(ImportLocalCapabilitiesBodySchema, await readJsonBody(req));
       if (body.mode === 'scan') {

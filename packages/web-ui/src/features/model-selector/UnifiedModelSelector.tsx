@@ -44,6 +44,7 @@ import {
   sortCatalogModels,
   type ModelRailFilter,
 } from './modelSelectorModel.ts';
+import { isClaudeHarnessAvailable } from '../settings/providerAvailability.ts';
 import { MOBILE_POPOVER_BREAKPOINT_PX } from './mobilePopoverPosition.ts';
 import './modelSelector.css';
 import './modelSelectorMobile.css';
@@ -180,7 +181,12 @@ function useModelSelectorState(props: UnifiedModelSelectorProps) {
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => readStoredModelFavorites());
   const [recentIds, setRecentIds] = useState<string[]>(() => readStoredModelRecents());
 
-  const sortedModels = useMemo(() => sortCatalogModels(resolveEffectiveCatalog(modelsCatalog), engineFilter), [modelsCatalog, engineFilter]);
+  const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
+  const sortedModels = useMemo(() => {
+    const effective = resolveEffectiveCatalog(modelsCatalog);
+    const scoped = !claudeAvailable && engineFilter !== 'claude-code' ? effective.filter((m) => m.engine !== 'claude-code') : effective;
+    return sortCatalogModels(scoped, engineFilter);
+  }, [modelsCatalog, engineFilter, claudeAvailable]);
   const customProviderName = useMemo(
     () => resolveActiveCustomProviderName(claudeProviders, activeClaudeProviderId, sortedModels),
     [claudeProviders, activeClaudeProviderId, sortedModels],

@@ -390,4 +390,53 @@ describe('Daemon HTTP + SSE Keep-Daemon-Alive reconnect & REST endpoints', () =>
       await daemon.stop({ shutdownSessions: true });
     }
   });
+
+  it('includes activeTurns in GET /api/conversations/:id while running and returns [] once settled', async () => {
+    const { workspaceRoot, partnersRootDir, dbPath } = createSandbox();
+    const rig = createPermissionRig();
+    const daemon = createMbotDaemon({
+      host: '127.0.0.1', port: 0, dbPath, workspaceRoot, partnersRootDir,
+      brokerMode: 'in-process',
+      adapters: { agy: rig.adapter, 'claude-code': rig.adapter }, autoStartScheduler: false, sseKeepaliveMs: 0,
+    });
+
+    try {
+      const addr = await daemon.start();
+      await fetch(`${addr.baseUrl}/api/conversations`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'conv_active', kind: 'dm', title: 'Active Turns Check', cwd: workspaceRoot, members: [{ partnerId: 'worker-alpha', role: 'lead' }] }),
+      });
+
+      const idleRes = await fetch(`${addr.baseUrl}/api/conversations/conv_active`);
+      assert.equal(idleRes.status, 200);
+      const idleJson = (await idleRes.json()) as { data: { activeTurns: unknown[] } };
+      assert.deepEqual(idleJson.data.activeTurns, []);
+
+      await fetch(`${addr.baseUrl}/api/conversations/conv_active/messages`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'HOLD_FOR_ABORT' }),
+      });
+      await new Promise((r) => setTimeout(r, 25));
+
+      const runningRes = await fetch(`${addr.baseUrl}/api/conversations/conv_active`);
+      assert.equal(runningRes.status, 200);
+      const runningJson = (await runningRes.json()) as {
+        data: { activeTurns: Array<{ conversationId: string; partnerId: string; status: string; daemonSessionId: string }> };
+      };
+      assert.equal(runningJson.data.activeTurns.length, 1);
+      assert.equal(runningJson.data.activeTurns[0].conversationId, 'conv_active');
+      assert.equal(runningJson.data.activeTurns[0].partnerId, 'worker-alpha');
+      assert.equal(runningJson.data.activeTurns[0].status, 'running');
+
+      const abortRes = await fetch(`${addr.baseUrl}/api/sessions/${runningJson.data.activeTurns[0].daemonSessionId}/abort`, { method: 'POST' });
+      assert.equal(abortRes.status, 200);
+      await new Promise((r) => setTimeout(r, 25));
+
+      const settledRes = await fetch(`${addr.baseUrl}/api/conversations/conv_active`);
+      assert.equal(settledRes.status, 200);
+      const settledJson = (await settledRes.json()) as { data: { activeTurns: unknown[] } };
+      assert.deepEqual(settledJson.data.activeTurns, []);
+    } finally {
+      await daemon.stop({ shutdownSessions: true });
+    }
+  });
 });

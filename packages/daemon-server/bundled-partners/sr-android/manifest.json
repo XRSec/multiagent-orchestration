@@ -1,0 +1,22 @@
+{
+  "id": "sr-android",
+  "name": "SR-Android",
+  "description": "专职开发 Screen Remote Android 客户端（Kotlin / Compose / scrcpy）与 Android Wiki",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "screen-remote"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "id": "tunnelflow-dev",
+  "title": "TunnelFlow",
+  "description": "TunnelFlow 跨平台 SSH 隧道与端口转发管理器（Tauri v2 / Rust / React 19 / TypeScript）研发协同群。",
+  "replyMode": "lead",
+  "cwdTemplate": "~/IDEA.localized/TunnelFlow",
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "tunnelflow",
+      "role": "specialist"
+    }
+  ],
+  "defaultWorkflow": {
+    "name": "Focused Dev & Verify",
+    "description": "Plan & scope freeze -> TunnelFlow implementation -> independent verification.",
+    "activationHint": "Activate via workflow_activate only for multi-step engineering tasks.",
+    "enabled": true,
+    "stages": [
+      {
+        "id": "plan",
+        "label": "Plan & Scope Freeze",
+        "ownerPartnerId": "lead-orchestrator",
+        "mode": "serial"
+      },
+      {
+        "id": "implement",
+        "label": "Implementation",
+        "ownerPartnerId": "tunnelflow",
+        "mode": "serial"
+      },
+      {
+        "id": "verify",
+        "label": "Independent Verification",
+        "ownerPartnerId": "lead-orchestrator",
+        "mode": "serial",
+        "gateVerdict": true
+      }
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * Purpose: Scoped styles for chat-aligned subagent conversation stream (760px column, quiet partner metadata row, status dots, refresh icon).
+ * Purpose: Scoped styles for chat-aligned subagent conversation stream (responsive reading column, quiet partner metadata row, status dots, refresh icon).
  * Context: Split from subagentColumns.css to keep every stylesheet <= 500 lines.
  * Exports/Usage: Imported by SubagentConversationPrimitives.tsx.
  * Prerequisites: src/styles/tokens.css and ../chat/chat.css.
@@ -7,7 +7,7 @@
 
 .mbot-subagent-chat-col {
   width: 100%;
-  max-width: 760px;
+  max-width: var(--mbot-reading-max-w);
   margin: 0 auto;
   display: flex;
   flex-direction: column;

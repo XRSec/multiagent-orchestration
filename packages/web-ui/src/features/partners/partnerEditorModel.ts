@@ -64,7 +64,9 @@ export interface PartnerEditorDraft {
   readonly tagsText: string;
   readonly skillGrants: Record<string, PartnerSkillGrant>;
   readonly delegatesTo: string[];
+  readonly mbotControlEnabled: boolean;
   readonly passiveModels?: PassiveModelsConfig | null;
+  readonly guideOnly?: boolean;
 }
 
 const DEFAULT_SOUL_TEMPLATE = [
@@ -104,6 +106,17 @@ export function isDefaultPartnerId(partnerId: string | null | undefined): boolea
   return pid === 'default' || pid === 'default-agy' || pid === 'default-claude';
 }
 
+function hasBlockedPartnerFlags(partner: {
+  readonly builtIn?: boolean;
+  readonly readOnly?: boolean;
+  readonly useDefaultAgent?: boolean;
+  readonly guideOnly?: boolean;
+  readonly manifest?: { readonly guideOnly?: boolean };
+}): boolean {
+  if (partner.builtIn || partner.readOnly || partner.useDefaultAgent) return true;
+  return Boolean(partner.guideOnly || partner.manifest?.guideOnly);
+}
+
 export function isCustomDeletablePartner(
   partner:
     | {
@@ -112,6 +125,8 @@ export function isCustomDeletablePartner(
         readonly builtIn?: boolean;
         readonly readOnly?: boolean;
         readonly useDefaultAgent?: boolean;
+        readonly guideOnly?: boolean;
+        readonly manifest?: { readonly guideOnly?: boolean };
       }
     | null
     | undefined,
@@ -119,8 +134,7 @@ export function isCustomDeletablePartner(
   if (!partner) return false;
   const pid = (partner.partnerId ?? partner.id ?? '').trim();
   if (!pid || isDefaultPartnerId(pid)) return false;
-  if (partner.builtIn || partner.readOnly || partner.useDefaultAgent) return false;
-  return true;
+  return !hasBlockedPartnerFlags(partner);
 }
 
 export function createBlankPartnerDraft(
@@ -149,6 +163,7 @@ export function createBlankPartnerDraft(
     tagsText: '',
     skillGrants: {},
     delegatesTo: [],
+    mbotControlEnabled: false,
   };
 }
 
@@ -171,44 +186,72 @@ function mcpServersToRows(
   });
 }
 
-export function detailToPartnerDraft(detail: PartnerDetailRecord): PartnerEditorDraft {
+function resolveSkillGrants(
+  manifest: PartnerDetailRecord['manifest'],
+): Record<string, PartnerSkillGrant> {
+  const grants: Record<string, PartnerSkillGrant> = {};
+  for (const [k, v] of Object.entries(manifest.skillGrants ?? {})) {
+    grants[k] = { enabled: Boolean(v.enabled), ...(v.pinned ? { pinned: true } : {}) };
+  }
+  for (const skillId of manifest.skills) {
+    if (!grants[skillId]) grants[skillId] = { enabled: true };
+  }
+  return grants;
+}
+
+function resolveHarnessModelPair(
+  manifest: PartnerDetailRecord['manifest'],
+  defaultHarness: HarnessId,
+): { readonly agyModel: string; readonly claudeModel: string; readonly fallbackModel: string } {
+  const models = manifest.harnessModels;
+  const agyModel = models?.agy ?? '';
+  const claudeModel = models?.['claude-code'] ?? '';
+  const fallbackModel = defaultHarness === 'claude-code' ? claudeModel : agyModel;
+  return { agyModel, claudeModel, fallbackModel };
+}
+
+function resolveDraftModelFields(detail: PartnerDetailRecord) {
   const m = detail.manifest;
-  const inferredModel =
-    m.defaultModel ??
-    (detail.defaultHarness === 'claude-code' ? m.harnessModels?.['claude-code'] : m.harnessModels?.agy) ??
-    '';
-  const skillGrants: Record<string, PartnerSkillGrant> = {};
-  if (m.skillGrants) {
-    for (const [k, v] of Object.entries(m.skillGrants)) {
-      skillGrants[k] = { enabled: Boolean(v.enabled), ...(v.pinned ? { pinned: true } : {}) };
-    }
-  }
-  for (const skillId of m.skills) {
-    if (!skillGrants[skillId]) skillGrants[skillId] = { enabled: true };
-  }
+  const { agyModel, claudeModel, fallbackModel } = resolveHarnessModelPair(m, detail.defaultHarness);
   return {
-    id: detail.id,
-    name: m.name,
-    description: m.description,
-    mainAgent: m.mainAgent ?? true,
-    subagent: m.subagent ?? true,
     defaultHarness: m.defaultHarness ?? detail.defaultHarness,
     modelTier: m.modelTier,
-    defaultModel: inferredModel,
+    defaultModel: m.defaultModel ?? fallbackModel,
     defaultEffort: m.defaultEffort ?? 'high',
     ultracode: Boolean(m.ultracode),
     fallbackModels: m.fallbackModels ? [...m.fallbackModels] : [],
     defaultPermissionMode: m.defaultPermissionMode ?? 'default',
-    agyModel: m.harnessModels?.agy ?? '',
-    claudeModel: m.harnessModels?.['claude-code'] ?? '',
+    agyModel,
+    claudeModel,
+  };
+}
+
+function resolveDraftFlags(detail: PartnerDetailRecord) {
+  const m = detail.manifest;
+  return {
+    mainAgent: m.mainAgent ?? true,
+    subagent: m.subagent ?? true,
+    mbotControlEnabled: Boolean(m.mbotControlEnabled ?? isDefaultPartnerId(detail.id)),
+    ...(m.passiveModels ? { passiveModels: { ...m.passiveModels } } : {}),
+    ...(m.guideOnly !== undefined ? { guideOnly: Boolean(m.guideOnly) } : {}),
+  };
+}
+
+export function detailToPartnerDraft(detail: PartnerDetailRecord): PartnerEditorDraft {
+  const m = detail.manifest;
+  return {
+    id: detail.id,
+    name: m.name,
+    description: m.description,
+    ...resolveDraftFlags(detail),
+    ...resolveDraftModelFields(detail),
     nativeTools: [...m.nativeTools],
     soulMarkdown: detail.soulMarkdown,
     mcpRows: mcpServersToRows(detail.mcpConfig.servers),
     skillsText: m.skills.join(', '),
     tagsText: (m.tags ?? []).join(', '),
-    skillGrants,
+    skillGrants: resolveSkillGrants(m),
     delegatesTo: m.delegatesTo ? [...m.delegatesTo] : [],
-    ...(m.passiveModels ? { passiveModels: { ...m.passiveModels } } : {}),
   };
 }
 
@@ -218,6 +261,9 @@ export function clonePartnerDraft(detail: PartnerDetailRecord): PartnerEditorDra
     ...base,
     id: slugifyPartnerId(`${detail.id}-custom`),
     name: `${detail.manifest.name} (自定义副本)`,
+    guideOnly: false,
+    mainAgent: true,
+    subagent: true,
   };
 }
 
@@ -300,54 +346,75 @@ export function inferPartnerHarness(
   return fallbackHarness;
 }
 
+function resolveHarnessModels(
+  draft: PartnerEditorDraft,
+  inferredHarness: HarnessId,
+  cleanDefaultModel: string,
+): UpsertPartnerInput['harnessModels'] {
+  const agy = draft.agyModel.trim() || (inferredHarness === 'agy' ? cleanDefaultModel : '');
+  const cc = draft.claudeModel.trim() || (inferredHarness === 'claude-code' ? cleanDefaultModel : '');
+  if (!agy && !cc) return undefined;
+  return { ...(agy ? { agy } : {}), ...(cc ? { 'claude-code': cc } : {}) };
+}
+
+function resolveTargetPartnerId(draft: PartnerEditorDraft, mode: 'create' | 'edit'): string {
+  return mode === 'create' ? (draft.id.trim() || slugifyPartnerId(draft.name)) : draft.id.trim();
+}
+
+function buildUpsertMetadata(
+  draft: PartnerEditorDraft,
+  mode: 'create' | 'edit',
+  cleanDefaultModel: string,
+): Pick<UpsertPartnerInput, 'id' | 'defaultModel' | 'passiveModels' | 'guideOnly'> {
+  const resolvedId = resolveTargetPartnerId(draft, mode);
+  const defaultModelPatch = cleanDefaultModel
+    ? { defaultModel: cleanDefaultModel }
+    : mode === 'edit'
+      ? { defaultModel: null }
+      : {};
+  return {
+    ...(resolvedId ? { id: resolvedId } : {}),
+    ...defaultModelPatch,
+    ...(draft.passiveModels !== undefined ? { passiveModels: draft.passiveModels } : {}),
+    ...(draft.guideOnly !== undefined ? { guideOnly: draft.guideOnly } : {}),
+  };
+}
+
 export function draftToUpsertPartnerInput(
   draft: PartnerEditorDraft,
   mode: 'create' | 'edit',
 ): UpsertPartnerInput {
-  const resolvedId = mode === 'create' ? (draft.id.trim() || slugifyPartnerId(draft.name)) : draft.id.trim();
   const cleanDefaultModel = draft.defaultModel.trim();
   const inferredHarness = draft.explicitHarness
     ? draft.defaultHarness
     : inferPartnerHarness(cleanDefaultModel, draft.defaultHarness);
-  const agy = draft.agyModel.trim() || (inferredHarness === 'agy' ? cleanDefaultModel : '');
-  const cc = draft.claudeModel.trim() || (inferredHarness === 'claude-code' ? cleanDefaultModel : '');
+  const harnessModels = resolveHarnessModels(draft, inferredHarness, cleanDefaultModel);
   const grantedSkills = Object.entries(draft.skillGrants)
     .filter(([, g]) => g.enabled)
     .map(([id]) => id);
   const skills = Array.from(new Set([...splitCsvTokens(draft.skillsText), ...grantedSkills]));
-  const tags = splitCsvTokens(draft.tagsText);
-  const fallbacks = Array.from(new Set(draft.fallbackModels.map((f) => f.trim()).filter(Boolean)));
-  const delegatesTo = Array.from(new Set(draft.delegatesTo.map((d) => d.trim()).filter(Boolean)));
 
   return {
-    ...(resolvedId ? { id: resolvedId } : {}),
+    ...buildUpsertMetadata(draft, mode, cleanDefaultModel),
     name: draft.name.trim(),
     description: draft.description.trim(),
     mainAgent: draft.mainAgent,
     subagent: draft.subagent,
     defaultHarness: inferredHarness,
     modelTier: draft.modelTier,
-    ...(cleanDefaultModel ? { defaultModel: cleanDefaultModel } : mode === 'edit' ? { defaultModel: null } : {}),
     defaultEffort: draft.defaultEffort,
     ultracode: inferredHarness === 'claude-code' ? draft.ultracode : false,
-    fallbackModels: fallbacks,
+    fallbackModels: Array.from(new Set(draft.fallbackModels.map((f) => f.trim()).filter(Boolean))),
     defaultPermissionMode: draft.defaultPermissionMode,
-    ...(agy || cc
-      ? {
-          harnessModels: {
-            ...(agy ? { agy } : {}),
-            ...(cc ? { 'claude-code': cc } : {}),
-          },
-        }
-      : {}),
+    ...(harnessModels ? { harnessModels } : {}),
     nativeTools: Array.from(new Set(draft.nativeTools.map((t) => t.trim()).filter(Boolean))),
     soulMarkdown: draft.soulMarkdown,
     mcpConfig: { servers: rowsToMcpRecord(draft.mcpRows) },
     skills,
-    tags,
+    tags: splitCsvTokens(draft.tagsText),
     skillGrants: draft.skillGrants,
-    delegatesTo,
-    ...(draft.passiveModels !== undefined ? { passiveModels: draft.passiveModels } : {}),
+    delegatesTo: Array.from(new Set(draft.delegatesTo.map((d) => d.trim()).filter(Boolean))),
+    mbotControlEnabled: draft.mbotControlEnabled,
   };
 }
 

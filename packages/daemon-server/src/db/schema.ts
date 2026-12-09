@@ -12,6 +12,7 @@ import type {
   ScheduleKind, SenderKind, SessionImportRecord, TaskHandoffRecord, TaskHandoffStatus, TopicThreadRecord,
 } from '../contracts.ts';
 import { normalizeImportSourceId, type LegacyImportSourceId } from '../imports/types.ts';
+import { ensureAgyAccountColumn } from './agy-account-column.ts';
 import { initializeBlackboardSchema } from './blackboard-schema.ts';
 import { ensureConversationMetaColumn, parseConversationMetaJson } from './conversation-meta-migration.ts';
 import { ensureLaunchCommandColumn, parseLaunchCommandJson, serializeLaunchCommand } from './launch-command-column.ts';
@@ -88,6 +89,7 @@ CREATE TABLE IF NOT EXISTS partner_thread_sessions (
   harness TEXT NOT NULL,
   daemon_session_id TEXT NOT NULL UNIQUE,
   external_session_id TEXT,
+  agy_account_id TEXT,
   runtime_epoch_sha256 TEXT NOT NULL,
   launch_command_json TEXT,
   updated_at TEXT NOT NULL
@@ -244,6 +246,7 @@ export function initializeDatabase(db: DatabaseSync): void {
   }
   ensureConversationMetaColumn(db);
   ensureLaunchCommandColumn(db, 'partner_thread_sessions');
+  ensureAgyAccountColumn(db, 'partner_thread_sessions');
   initializeBlackboardSchema(db);
 }
 
@@ -276,6 +279,7 @@ interface PartnerConfigBlob {
   defaultPermissionMode?: SessionPermissionMode;
   mainAgent?: boolean;
   subagent?: boolean;
+  guideOnly?: boolean;
 }
 
 export function mapPartnerRow(row: SqlRow): RegisteredPartnerRecord {
@@ -293,6 +297,7 @@ export function mapPartnerRow(row: SqlRow): RegisteredPartnerRecord {
     ...(cfg.defaultPermissionMode ? { defaultPermissionMode: cfg.defaultPermissionMode } : {}),
     ...(cfg.mainAgent !== undefined ? { mainAgent: cfg.mainAgent } : {}),
     ...(cfg.subagent !== undefined ? { subagent: cfg.subagent } : {}),
+    ...(cfg.guideOnly !== undefined ? { guideOnly: cfg.guideOnly } : {}),
     allowedTools: parseJson<string[]>(row.allowed_tools_json, []),
     skills: parseJson<string[]>(row.skills_json, []),
     mcpServers: parseJson<string[]>(row.mcp_servers_json, []),
@@ -362,6 +367,7 @@ export function mapScopeSessionRow(row: SqlRow): PartnerScopeSessionRecord {
     harness: asString(row.harness) as HarnessId,
     daemonSessionId: asString(row.daemon_session_id),
     externalSessionId: asOptString(row.external_session_id),
+    agyAccountId: asOptString(row.agy_account_id) ?? null,
     runtimeEpochSha256: asString(row.runtime_epoch_sha256),
     ...(launchCommand ? { launchCommand } : {}),
     updatedAt: asString(row.updated_at),

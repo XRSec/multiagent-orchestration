@@ -4,10 +4,13 @@
  * Exports/Usage: Export extractTouchedFiles, collectActiveGroupDigestHints, and runBeat1WithAsyncBackfill.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../blackboard/index.ts, ../blackboard/companion-distiller.ts.
  */
-import type { CompanionBriefResult, CompanionDistillerService } from '../blackboard/companion-distiller.ts';
-import { recordPostTurnEntry, type GroupBlackboardStore } from '../blackboard/index.ts';
+import { EPOCH_TAIL_VERBATIM_TURNS, type CompanionBriefResult, type CompanionDistillerService } from '../blackboard/companion-distiller.ts';
+import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
+import { buildEpochHandoffPacket, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
+import { recordPostTurnEntry, type GroupAffairsStore, type GroupBlackboardStore } from '../blackboard/index.ts';
 import type { DigestPatch, PartnerGroupCursorRecord } from '../blackboard/types.ts';
 import type {
+  ConversationBlackboardSnapshot,
   ConversationRecord,
   CreateBlackboardDigestInput,
   PatchBlackboardDigestInput,
@@ -16,16 +19,61 @@ import type { ActiveTurnTracker } from './turn-trajectory.ts';
 
 const MAX_PROMPT_ACTIVE_DIGESTS = 10;
 const MAX_DIGEST_HINT_CHARS = 180;
+const MAX_PROMPT_ACTIVE_AFFAIRS = 12;
+const MAX_AFFAIR_HINT_CHARS = 160;
+const MAX_TOUCHED_FILES = 32;
+const MAX_SUBAGENT_WALK_DEPTH = 4;
+const FILE_PATH_ARG_KEYS = ['Path', 'AbsolutePath', 'targetPath', 'path', 'file', 'file_path', 'TargetFile'] as const;
+const READ_ONLY_TOOL_RE = /^(?:read_file|view_file|view_file_outline|view_code_item|list_dir|grep_search|find_by_name|glob|grep|ls|cat)$/i;
+const MUTATING_TOOL_RE = /(?:^|_|-)(?:write|edit|patch|create|replace|delete|remove|rename|move|insert|append)(?:_|-|$)|^write_to_file$|^apply_patch$|^replace_file_content$|^multi_replace_file_content$|^notebookedit$/i;
 
-function extractToolCallFilePath(call: unknown): string | null {
+interface ToolCallLike {
+  readonly toolName?: unknown;
+  readonly canonicalName?: unknown;
+  readonly name?: unknown;
+  readonly arguments?: Record<string, unknown>;
+  readonly subagent?: { readonly toolCalls?: readonly unknown[] };
+}
+
+function readToolCallName(call: ToolCallLike): string {
+  const raw = call.toolName ?? call.canonicalName ?? call.name;
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
+export function isMutatingFileToolCall(call: unknown): boolean {
+  if (!call || typeof call !== 'object') return false;
+  const name = readToolCallName(call as ToolCallLike);
+  if (!name || READ_ONLY_TOOL_RE.test(name)) return false;
+  return MUTATING_TOOL_RE.test(name);
+}
+
+export function extractToolCallFilePath(call: unknown): string | null {
   if (!call || typeof call !== 'object') return null;
-  const args = (call as { arguments?: Record<string, unknown> }).arguments;
-  if (!args) return null;
-  for (const key of ['path', 'file', 'file_path', 'TargetFile']) {
+  const args = (call as ToolCallLike).arguments;
+  if (!args || typeof args !== 'object') return null;
+  for (const key of FILE_PATH_ARG_KEYS) {
     const val = args[key];
     if (typeof val === 'string' && val.trim()) return val.trim();
   }
   return null;
+}
+
+function visitSingleToolCall(call: unknown, files: Set<string>, depth: number): void {
+  if (!call || typeof call !== 'object') return;
+  if (isMutatingFileToolCall(call)) {
+    const filePath = extractToolCallFilePath(call);
+    if (filePath) files.add(filePath);
+  }
+  const nested = (call as ToolCallLike).subagent?.toolCalls;
+  if (Array.isArray(nested) && nested.length > 0) collectMutatingPaths(nested, files, depth + 1);
+}
+
+function collectMutatingPaths(calls: readonly unknown[], files: Set<string>, depth: number): void {
+  if (depth > MAX_SUBAGENT_WALK_DEPTH || files.size >= MAX_TOUCHED_FILES) return;
+  for (const call of calls) {
+    visitSingleToolCall(call, files, depth);
+    if (files.size >= MAX_TOUCHED_FILES) return;
+  }
 }
 
 export function extractTouchedFiles(settled: ActiveTurnTracker | null): string[] {
@@ -33,11 +81,23 @@ export function extractTouchedFiles(settled: ActiveTurnTracker | null): string[]
   const meta = settled.trajectory.buildMeta(new Date().toISOString());
   const toolCalls = Array.isArray(meta.trajectory.toolCalls) ? meta.trajectory.toolCalls : [];
   const files = new Set<string>();
-  for (const call of toolCalls) {
-    const filePath = extractToolCallFilePath(call);
-    if (filePath) files.add(filePath);
-  }
-  return Array.from(files).slice(0, 16);
+  collectMutatingPaths(toolCalls, files, 0);
+  return Array.from(files).slice(0, MAX_TOUCHED_FILES);
+}
+
+export function collectActiveAffairHints(
+  affairsStore: GroupAffairsStore | undefined,
+  conversationId: string,
+  limit = MAX_PROMPT_ACTIVE_AFFAIRS,
+): string[] {
+  if (!affairsStore) return [];
+  const snap = affairsStore.listAffairs(conversationId);
+  const ordered = [...snap.inProgress, ...snap.awaitingVerify, ...snap.todo];
+  return ordered.slice(0, Math.max(1, limit)).map((a) => {
+    const meta = [a.owner ? `owner=${a.owner}` : '', a.verdict !== 'pending' ? `verdict=${a.verdict}` : ''].filter(Boolean).join(', ');
+    const line = `${a.affairKey} [${a.status}${meta ? `; ${meta}` : ''}] ${a.title.replace(/\s+/g, ' ').trim()}`;
+    return line.slice(0, MAX_AFFAIR_HINT_CHARS);
+  });
 }
 
 export function collectActiveGroupDigestHints(
@@ -156,4 +216,50 @@ export async function runBeat1WithAsyncBackfill(input: {
     persistUserBeat1Entry(input.blackboard, input.conversation, input.userText, brief, input.rawMessageId);
   }
   return brief;
+}
+
+export function buildCoordinatorHandoffPacket(input: {
+  readonly blackboard: GroupBlackboardStore;
+  readonly affairsStore?: GroupAffairsStore;
+  readonly workflowStore?: GroupWorkflowStore;
+  readonly conversationId: string;
+  readonly epochNo: number;
+}): EpochHandoffPacket {
+  const digests = [
+    ...input.blackboard.listDigests({ scopeType: 'global', status: 'active' }),
+    ...input.blackboard.listDigests({ scopeType: 'workspace', conversationId: input.conversationId, status: 'active' }),
+    ...input.blackboard.listDigests({ scopeType: 'group', conversationId: input.conversationId, status: 'active' }),
+  ];
+  const entries = input.blackboard.listEntries(input.conversationId, { archived: false, limit: 30, order: 'desc' }).reverse();
+  const recentTurns = input.blackboard.listRecentRawMessages(input.conversationId, EPOCH_TAIL_VERBATIM_TURNS).map((m) => ({
+    role: m.senderKind, actor: m.senderId, content: m.content, rawMessageId: m.id,
+  }));
+  return buildEpochHandoffPacket({
+    epochNo: input.epochNo,
+    digests,
+    entries,
+    recentTurns,
+    tailTurnsLimit: EPOCH_TAIL_VERBATIM_TURNS,
+    affairs: input.affairsStore?.listAffairs(input.conversationId),
+    workflow: input.workflowStore?.getWorkflowSnapshot(input.conversationId),
+  });
+}
+
+export function buildConversationBlackboardSnapshot(
+  blackboard: GroupBlackboardStore,
+  conversationId: string,
+): ConversationBlackboardSnapshot {
+  const unarchived = blackboard.listEntries(conversationId, { archived: false, order: 'asc' });
+  return {
+    conversationId,
+    leaseEpoch: blackboard.getGroupLeaseEpoch(conversationId),
+    unarchivedCount: unarchived.length,
+    digests: {
+      global: blackboard.listDigests({ scopeType: 'global', status: 'active' }),
+      workspace: blackboard.listDigests({ scopeType: 'workspace', conversationId, status: 'active' }),
+      group: blackboard.listDigests({ scopeType: 'group', conversationId, status: 'active' }),
+    },
+    entries: unarchived,
+    cursors: blackboard.listCursors(conversationId),
+  };
 }

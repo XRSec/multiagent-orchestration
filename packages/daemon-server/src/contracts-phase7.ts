@@ -16,19 +16,37 @@ import type {
   BlackboardPageResult,
   DigestPrefix,
   DigestScopeType,
+  GroupAffairsSnapshot,
+  GroupWorkflowSnapshot,
   PartnerGroupCursorRecord,
 } from './blackboard/types.ts';
 import type { CompactAndLearnResult } from './blackboard/index.ts';
 import type {
   CapabilityProbePaths,
   CapabilitySourceId,
+  DiscoveredPluginMcpServer,
+  DiscoveredPluginSkill,
+  DiscoveredPluginSource,
+  DiscoveredPluginSummary,
+  DiscoveredPluginsSnapshot,
+  DiscoveredSkillSource,
+  DiscoveredSkillSummary,
   ImportCapabilitiesInput,
   ImportCapabilitiesResult,
+  ImportPluginInput,
+  ImportPluginResult,
   LocalCapabilityCandidate,
+  PluginDiscoveryRoots,
+  PluginImportStatus,
   SelfOwnedMcpServerEntry,
   SelfOwnedSkillDetail,
   SelfOwnedSkillSummary,
-} from './capabilities/types.ts';
+  SkillOriginMetadata,
+  SkillSyncUpdateResult,
+  SkillUpdateEntry,
+  SkillUpdateStatus,
+  SkillUpdatesSnapshot,
+} from './capabilities/index.ts';
 import {
   UpsertPartnerInputSchema,
   type PartnerDetailRecord,
@@ -80,7 +98,7 @@ export interface UpsertCapabilitySkillInput {
   readonly content: string;
 }
 
-export const CAPABILITY_SOURCE_IDS = ['self', 'claude', 'agents', 'alma', 'cc-switch'] as const;
+export const CAPABILITY_SOURCE_IDS = ['self', 'antigravity', 'claude', 'agents', 'alma', 'cc-switch'] as const;
 
 export const UpsertCapabilityMcpBodySchema = z.object({
   id: z.string().trim().min(1).optional(),
@@ -116,14 +134,54 @@ export const ImportLocalCapabilitiesBodySchema = z.object({
 
 export type ImportLocalCapabilitiesRequest = z.input<typeof ImportLocalCapabilitiesBodySchema>;
 
+export const ImportDiscoveredSkillBodySchema = z.object({
+  id: z.string().trim().min(1),
+  sourceDir: z.string().trim().min(1),
+  cwd: z.string().trim().min(1).optional(),
+  partnerId: z.string().trim().min(1).optional(),
+});
+
+export type ImportDiscoveredSkillInput = z.infer<typeof ImportDiscoveredSkillBodySchema>;
+
+export const DISCOVERED_PLUGIN_SOURCES = ['antigravity', 'claude-code', 'agents'] as const;
+
+export const ImportPluginBodySchema = z.object({
+  pluginId: z.string().trim().min(1),
+  source: z.enum(DISCOVERED_PLUGIN_SOURCES),
+  includeSkills: z.boolean().optional(),
+  includeMcp: z.boolean().optional(),
+  skillIds: z.array(z.string().trim().min(1)).optional(),
+  mcpServerNames: z.array(z.string().trim().min(1)).optional(),
+  overwrite: z.boolean().optional(),
+  grantToPartnerIds: z.array(z.string().trim().min(1)).optional(),
+});
+
+export type ImportPluginRequest = z.input<typeof ImportPluginBodySchema>;
+
 export type {
   CapabilityProbePaths,
+  DiscoveredPluginMcpServer,
+  DiscoveredPluginSkill,
+  DiscoveredPluginSource,
+  DiscoveredPluginSummary,
+  DiscoveredPluginsSnapshot,
+  DiscoveredSkillSource,
+  DiscoveredSkillSummary,
   ImportCapabilitiesInput,
   ImportCapabilitiesResult,
+  ImportPluginInput,
+  ImportPluginResult,
   LocalCapabilityCandidate,
+  PluginDiscoveryRoots,
+  PluginImportStatus,
   SelfOwnedMcpServerEntry,
   SelfOwnedSkillDetail,
   SelfOwnedSkillSummary,
+  SkillOriginMetadata,
+  SkillSyncUpdateResult,
+  SkillUpdateEntry,
+  SkillUpdateStatus,
+  SkillUpdatesSnapshot,
 };
 
 // ---------------------------------------------------------------------------
@@ -141,6 +199,8 @@ export interface ConversationBlackboardSnapshot {
   };
   readonly entries: readonly BlackboardEntryRecord[];
   readonly cursors: readonly PartnerGroupCursorRecord[];
+  readonly affairs?: GroupAffairsSnapshot;
+  readonly workflow?: GroupWorkflowSnapshot;
 }
 
 export const CreateBlackboardDigestBodySchema = z.object({
@@ -196,6 +256,10 @@ export type {
 
 export interface DaemonPhase7Facade {
   listCapabilities(): CapabilitiesSnapshot;
+  listDiscoveredSkills(query?: { cwd?: string; partnerId?: string }): Promise<DiscoveredSkillSummary[]>;
+  importDiscoveredSkill(input: { id: string; sourceDir: string; cwd?: string; partnerId?: string }): Promise<SelfOwnedSkillSummary>;
+  checkSkillUpdates(options?: { force?: boolean }): SkillUpdatesSnapshot;
+  syncSkillUpdate(skillId: string): SkillSyncUpdateResult;
   getCapabilitySkill(id: string): SelfOwnedSkillDetail | undefined;
   upsertCapabilitySkill(input: UpsertCapabilitySkillInput): SelfOwnedSkillSummary;
   deleteCapabilitySkill(id: string): boolean;
@@ -203,6 +267,8 @@ export interface DaemonPhase7Facade {
   deleteCapabilityMcp(id: string): boolean;
   scanLocalCapabilities(): LocalCapabilityCandidate[];
   importLocalCapabilities(input?: ImportCapabilitiesInput): ImportCapabilitiesResult;
+  listDiscoveredPlugins(): DiscoveredPluginsSnapshot;
+  importDiscoveredPlugin(input: ImportPluginInput): Promise<ImportPluginResult>;
   getConversationBlackboard(conversationId: string): ConversationBlackboardSnapshot;
   pageBlackboardEntries(input: {
     conversationId: string;

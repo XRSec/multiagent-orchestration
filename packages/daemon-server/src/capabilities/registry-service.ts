@@ -12,6 +12,7 @@ import type {
   CapabilitySourceId, SelfOwnedMcpConfig, SelfOwnedMcpServerEntry,
   SelfOwnedSkillDetail, SelfOwnedSkillSummary,
 } from './types.ts';
+import { SKILL_ORIGIN_FILENAME, writeSkillOriginMetadata } from './skill-update-checker.ts';
 
 const SAFE_CAPABILITY_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
@@ -53,7 +54,14 @@ function writeFileAtomic(targetPath: string, content: string): void {
 function copySkillDirRecursive(srcDir: string, dstDir: string): void {
   fs.mkdirSync(dstDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    if (entry.name.endsWith('.lock') || entry.name === '.git') continue;
+    if (
+      entry.name.endsWith('.lock') ||
+      entry.name === '.git' ||
+      entry.name === '.DS_Store' ||
+      entry.name === SKILL_ORIGIN_FILENAME
+    ) {
+      continue;
+    }
     const srcPath = path.join(srcDir, entry.name);
     const dstPath = path.join(dstDir, entry.name);
     if (entry.isDirectory()) {
@@ -118,14 +126,26 @@ export class CapabilityRegistryService {
     return this.buildSkillSummary(safeId, skillMdPath, Buffer.from(content, 'utf8'));
   }
 
-  importSkillDir(id: string, sourceDir: string): SelfOwnedSkillSummary {
+  importSkillDir(
+    id: string,
+    sourceDir: string,
+    options?: { source?: string; importedAt?: string },
+  ): SelfOwnedSkillSummary {
     const safeId = assertSafeCapabilityId(id);
     const srcSkillMd = path.join(sourceDir, 'SKILL.md');
     if (!fs.existsSync(srcSkillMd)) {
       throw new Error(`Source skill directory "${sourceDir}" is missing SKILL.md.`);
     }
     const dstDir = path.join(this.skillsDir, safeId);
+    if (path.resolve(sourceDir) !== path.resolve(dstDir) && fs.existsSync(dstDir)) {
+      fs.rmSync(dstDir, { recursive: true, force: true });
+    }
     copySkillDirRecursive(sourceDir, dstDir);
+    writeSkillOriginMetadata(dstDir, {
+      sourceDir,
+      source: options?.source ?? 'local',
+      importedAt: options?.importedAt,
+    });
     const dstSkillMd = path.join(dstDir, 'SKILL.md');
     return this.buildSkillSummary(safeId, dstSkillMd, fs.readFileSync(dstSkillMd));
   }

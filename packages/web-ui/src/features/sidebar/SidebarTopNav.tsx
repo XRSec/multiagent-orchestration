@@ -92,7 +92,7 @@ export function SidebarTopNav(props: SidebarTopNavProps) {
 
   const newChatRow: NavRowSpec = {
     id: 'new-collab',
-    label: '新建群组对话',
+    label: '新建对话',
     icon: CirclePlus,
     active: props.activeNav === 'chat' && props.activeConversationId === null,
     shortcutHint: '⌘N',

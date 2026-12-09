@@ -12,8 +12,9 @@ import type {
   UpdateAgyModelsResult,
 } from '../types/index.ts';
 import type { StoreRuntime } from './daemonSse.ts';
+import { buildAgyPoolStoreActions, type AgyPoolStoreActions } from './daemonStoreAgyPool.ts';
 
-export interface AntigravityStoreActions {
+export interface AntigravityStoreActions extends Partial<AgyPoolStoreActions> {
   importAntigravityOAuthToken(rawToken: string): Promise<ImportAntigravityTokenResult>;
   importAntigravityLocalAuth(input?: { readonly skipLiveVerify?: boolean }): Promise<ImportLocalAntigravityResult>;
   resetAntigravityOAuth(): Promise<EngineRuntimeStatus>;
@@ -34,11 +35,52 @@ function mergePreservedQuota(
   };
 }
 
+async function updateAntigravityModelsAction(
+  rt: StoreRuntime,
+  input: UpdateAgyModelsInput,
+): Promise<UpdateAgyModelsResult> {
+  const client = rt.getClient();
+  if (!client.updateAntigravityModels) throw new Error('Daemon client does not support updateAntigravityModels.');
+  const snapshot = rt.getState();
+  const prevAgy = snapshot.enginesStatus.agy;
+  const prevCatalog = snapshot.modelsCatalog;
+  const curIds: string[] = prevAgy.disabledModelIds
+    ? [...prevAgy.disabledModelIds]
+    : prevCatalog.models.filter((m) => m.engine === 'agy' && m.enabled === false).map((m) => m.id);
+  const nextDisabled: string[] = input.disabledModelIds !== undefined
+    ? [...new Set(input.disabledModelIds)]
+    : input.modelId
+      ? (input.enabled ? curIds.filter((id) => id !== input.modelId) : [...new Set([...curIds, input.modelId])])
+      : curIds;
+  const nextSet = new Set(nextDisabled);
+  rt.setState((prev) => ({
+    ...prev,
+    enginesStatus: { ...prev.enginesStatus, agy: mergePreservedQuota(prev.enginesStatus.agy, nextDisabled) },
+    modelsCatalog: {
+      ...prev.modelsCatalog,
+      models: prev.modelsCatalog.models.map((m) => (m.engine === 'agy' ? { ...m, enabled: !nextSet.has(m.id) } : m)),
+    },
+  }));
+  try {
+    const res = await client.updateAntigravityModels(input);
+    rt.setState((prev) => ({
+      ...prev,
+      enginesStatus: { ...prev.enginesStatus, agy: mergePreservedQuota(prev.enginesStatus.agy, res.disabledModelIds) },
+      modelsCatalog: res.catalog,
+    }));
+    return res;
+  } catch (err) {
+    rt.setState((prev) => ({ ...prev, enginesStatus: { ...prev.enginesStatus, agy: prevAgy }, modelsCatalog: prevCatalog }));
+    throw err;
+  }
+}
+
 export function buildAntigravityStoreActions(
   rt: StoreRuntime,
   refreshCatalogSilently: () => void,
-): AntigravityStoreActions {
+): AntigravityStoreActions & AgyPoolStoreActions {
   return {
+    ...buildAgyPoolStoreActions(rt, refreshCatalogSilently),
     async importAntigravityOAuthToken(rawToken) {
       const client = rt.getClient();
       if (!client.importAntigravityToken) throw new Error('Daemon client does not support importAntigravityToken.');
@@ -67,41 +109,6 @@ export function buildAntigravityStoreActions(
       refreshCatalogSilently();
       return nextAgy;
     },
-    async updateAntigravityModels(input) {
-      const client = rt.getClient();
-      if (!client.updateAntigravityModels) throw new Error('Daemon client does not support updateAntigravityModels.');
-      const snapshot = rt.getState();
-      const prevAgy = snapshot.enginesStatus.agy;
-      const prevCatalog = snapshot.modelsCatalog;
-      const curIds: string[] = prevAgy.disabledModelIds
-        ? [...prevAgy.disabledModelIds]
-        : prevCatalog.models.filter((m) => m.engine === 'agy' && m.enabled === false).map((m) => m.id);
-      const nextDisabled: string[] = input.disabledModelIds !== undefined
-        ? [...new Set(input.disabledModelIds)]
-        : input.modelId
-          ? (input.enabled ? curIds.filter((id) => id !== input.modelId) : [...new Set([...curIds, input.modelId])])
-          : curIds;
-      const nextSet = new Set(nextDisabled);
-      rt.setState((prev) => ({
-        ...prev,
-        enginesStatus: { ...prev.enginesStatus, agy: mergePreservedQuota(prev.enginesStatus.agy, nextDisabled) },
-        modelsCatalog: {
-          ...prev.modelsCatalog,
-          models: prev.modelsCatalog.models.map((m) => (m.engine === 'agy' ? { ...m, enabled: !nextSet.has(m.id) } : m)),
-        },
-      }));
-      try {
-        const res = await client.updateAntigravityModels(input);
-        rt.setState((prev) => ({
-          ...prev,
-          enginesStatus: { ...prev.enginesStatus, agy: mergePreservedQuota(prev.enginesStatus.agy, res.disabledModelIds) },
-          modelsCatalog: res.catalog,
-        }));
-        return res;
-      } catch (err) {
-        rt.setState((prev) => ({ ...prev, enginesStatus: { ...prev.enginesStatus, agy: prevAgy }, modelsCatalog: prevCatalog }));
-        throw err;
-      }
-    },
+    updateAntigravityModels: (input) => updateAntigravityModelsAction(rt, input),
   };
 }

@@ -5,6 +5,7 @@
  * Prerequisites: React 19 and src/styles/global.css modal classes.
  */
 import { useEffect, useId, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface DialogProps {
   open: boolean;
@@ -50,7 +51,7 @@ export function Dialog({
     .filter(Boolean)
     .join(' ');
 
-  return (
+  const node = (
     <div className="mbot-modal-scrim" role="presentation">
       <div
         className={panelClass}
@@ -68,4 +69,6 @@ export function Dialog({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' && document.body ? createPortal(node, document.body) : node;
 }

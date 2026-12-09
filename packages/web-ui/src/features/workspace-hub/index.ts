@@ -5,6 +5,18 @@
  * Prerequisites: ./WorkspaceHubPane.tsx, ./RightSidebarTabBar.tsx, ./RightSidebarEmptyState.tsx, ./workspaceHubStore.ts, ./backgroundTasksModel.ts.
  */
 export { WorkspaceHubPane, type WorkspaceHubPaneProps } from './WorkspaceHubPane.tsx';
+export { RightInspectorPaneHost } from './RightInspectorPaneHost.tsx';
+export {
+  closeGroupSettingsPane,
+  closeRightInspector,
+  getRightInspectorTarget,
+  openGroupSettingsPane,
+  openPartnerSettingsPane,
+  resetRightInspectorForTest,
+  subscribeRightInspector,
+  useRightInspectorTarget,
+  type RightInspectorTarget,
+} from './rightInspectorStore.ts';
 export { RightSidebarTabBar, type RightSidebarTabBarProps } from './RightSidebarTabBar.tsx';
 export { RightSidebarEmptyState, type RightSidebarEmptyStateProps } from './RightSidebarEmptyState.tsx';
 export { RightSidebarExpertTab, type RightSidebarExpertTabProps } from './RightSidebarExpertTab.tsx';

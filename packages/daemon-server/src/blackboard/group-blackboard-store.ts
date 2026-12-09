@@ -14,16 +14,21 @@ import { asNumber, asOptString, asString, mapMessageRow, parseJson, type SqlRow 
 import type {
   AppendBlackboardEntryInput, BlackboardDigestRecord, BlackboardEntryRecord,
   BlackboardJsonProjection, BlackboardPageResult, BlackboardSearchResult,
-  DigestPatch, DigestPrefix, DigestScopeType, PartnerGroupCursorRecord,
+  DigestPatch, DigestPrefix, DigestScopeType, GroupAffairsSnapshot, GroupWorkflowSnapshot,
+  PartnerGroupCursorRecord,
 } from './types.ts';
 import {
-  buildListDigestsQuery,
-  buildSearchDigestScopeClause,
-  defaultDigestPrefixForScope,
-  inferDigestScopeType,
-  mapDigestRowWithWorkspace,
-  resolveDigestWriteTarget,
-  type ListDigestsQueryOptions,
+  buildPageEntriesQuery,
+  buildPageEntriesResult,
+  mapEntryRow,
+  mergeProjectionExtras,
+  prepareAppendEntryParams,
+} from './blackboard-row-helpers.ts';
+import { buildProjectedEntry } from './blackboard-projection.ts';
+import { GroupAffairsStore } from './group-affairs-store.ts';
+import {
+  buildListDigestsQuery, buildSearchDigestScopeClause, defaultDigestPrefixForScope,
+  inferDigestScopeType, mapDigestRowWithWorkspace, resolveDigestWriteTarget, type ListDigestsQueryOptions,
 } from './workspace-scope-helper.ts';
 
 export type ConversationDistillMode = 'auto' | 'off';
@@ -62,19 +67,17 @@ export interface PeerActivityIndexItem {
   readonly createdAt: string;
 }
 
+export interface BlackboardProjectionExtras {
+  readonly affairs?: GroupAffairsSnapshot;
+  readonly workflow?: GroupWorkflowSnapshot | null;
+  readonly boardRevision?: number;
+}
+
+export type BlackboardProjectionExtrasProvider = (conversationId: string) => BlackboardProjectionExtras | undefined;
+
 const SAFE_CONV_ID_RE = /^[a-zA-Z0-9._-]+$/;
 const GROUP_EPOCH_SENTINEL_PARTNER_ID = '__group_epoch__';
-
-function mapEntryRow(row: SqlRow): ExtendedBlackboardEntryRecord {
-  return {
-    id: asString(row.id), conversationId: asString(row.conversation_id), entrySeq: asNumber(row.entry_seq),
-    actorId: asString(row.actor_id), summary: asString(row.summary),
-    rawMessageId: asOptString(row.raw_message_id) ?? null, rawBytes: asNumber(row.raw_bytes),
-    touchedFiles: parseJson<string[]>(row.touched_files_json, []), archived: asNumber(row.archived) === 1,
-    createdAt: asString(row.created_at), cwd: asOptString(row.cwd) ?? null,
-    fact: asOptString(row.fact) ?? null, inferredIntent: asOptString(row.inferred_intent) ?? null,
-  };
-}
+const pickNum = (a: number | undefined, b: number | undefined, fallback: number): number => a ?? b ?? fallback;
 
 function mapDigestRow(row: SqlRow): BlackboardDigestRecord {
   return mapDigestRowWithWorkspace(row);
@@ -110,11 +113,18 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
 export class GroupBlackboardStore {
   readonly db: DatabaseSync;
   readonly mbotDir?: string;
+  private readonly affairsStore: GroupAffairsStore;
+  private projectionExtrasProvider?: BlackboardProjectionExtrasProvider | null;
 
   constructor(db: DatabaseSync, options?: { mbotDir?: string }) {
     this.db = db;
     this.mbotDir = options?.mbotDir ? path.resolve(options.mbotDir) : undefined;
     initializeBlackboardSchema(this.db);
+    this.affairsStore = new GroupAffairsStore(this.db);
+  }
+
+  setProjectionExtrasProvider(provider: BlackboardProjectionExtrasProvider | null): void {
+    this.projectionExtrasProvider = provider;
   }
 
   private withTx<T>(fn: () => T): T {
@@ -136,19 +146,14 @@ export class GroupBlackboardStore {
         .prepare('SELECT COALESCE(MAX(entry_seq), 0) AS max_seq FROM group_blackboard_entries WHERE conversation_id = ?')
         .get(input.conversationId) as { max_seq?: number } | undefined;
       const entrySeq = (maxRow?.max_seq ?? 0) + 1;
-      const id = input.id ?? `bb_e_${randomUUID()}`;
-      const createdAt = input.createdAt ?? new Date().toISOString();
+      const { id, values } = prepareAppendEntryParams(input, entrySeq);
       this.db
         .prepare(
           `INSERT INTO group_blackboard_entries
-             (id, conversation_id, entry_seq, actor_id, summary, cwd, fact, inferred_intent, raw_message_id, raw_bytes, touched_files_json, archived, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+             (id, conversation_id, entry_seq, actor_id, summary, cwd, fact, inferred_intent, raw_message_id, raw_bytes, touched_files_json, payload_json, affair_id, topic, sub_index, archived, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
         )
-        .run(
-          id, input.conversationId, entrySeq, input.actorId, input.summary,
-          input.cwd ?? null, input.fact ?? null, input.inferredIntent ?? null,
-          input.rawMessageId ?? null, input.rawBytes ?? 0, JSON.stringify(input.touchedFiles ?? []), createdAt,
-        );
+        .run(...values);
       return this.db.prepare('SELECT * FROM group_blackboard_entries WHERE id = ?').get(id) as SqlRow;
     });
     const mapped = mapEntryRow(entry);
@@ -176,27 +181,10 @@ export class GroupBlackboardStore {
     conversationId: string,
     options?: { cursor?: number; limit?: number; includeArchived?: boolean; order?: 'asc' | 'desc' },
   ): BlackboardPageResult {
-    const limit = Math.max(1, Math.min(200, options?.limit ?? 20));
-    const order = options?.order ?? 'desc';
-    const clauses = ['conversation_id = ?'];
-    const baseArgs: SQLInputValue[] = [conversationId];
-    if (!options?.includeArchived) clauses.push('archived = 0');
-    const totalRow = this.db
-      .prepare(`SELECT COUNT(*) AS cnt FROM group_blackboard_entries WHERE ${clauses.join(' AND ')}`)
-      .get(...baseArgs) as { cnt?: number } | undefined;
-    const pageClauses = [...clauses];
-    const pageArgs = [...baseArgs];
-    if (options?.cursor !== undefined) {
-      pageClauses.push(order === 'desc' ? 'entry_seq < ?' : 'entry_seq > ?');
-      pageArgs.push(options.cursor);
-    }
-    const rows = this.db
-      .prepare(`SELECT * FROM group_blackboard_entries WHERE ${pageClauses.join(' AND ')} ORDER BY entry_seq ${order === 'desc' ? 'DESC' : 'ASC'} LIMIT ?`)
-      .all(...pageArgs, limit + 1) as SqlRow[];
-    const hasMore = rows.length > limit;
-    const entries = (hasMore ? rows.slice(0, limit) : rows).map(mapEntryRow);
-    const nextCursor = hasMore && entries.length > 0 ? entries[entries.length - 1].entrySeq : null;
-    return { entries, nextCursor, total: totalRow?.cnt ?? 0 };
+    const spec = buildPageEntriesQuery(conversationId, options);
+    const totalRow = this.db.prepare(spec.countSql).get(...spec.countArgs) as { cnt?: number } | undefined;
+    const rows = this.db.prepare(spec.pageSql).all(...spec.pageArgs) as SqlRow[];
+    return buildPageEntriesResult(rows, spec.limit, totalRow?.cnt ?? 0);
   }
 
   getRawEntry(conversationId: string, keyOrId: string): ExtendedBlackboardEntryRecord | undefined {
@@ -219,8 +207,8 @@ export class GroupBlackboardStore {
   ): BlackboardSearchResult {
     const needle = `%${query.trim()}%`;
     const limit = Math.max(1, Math.min(100, options?.limit ?? 20));
-    const entryClauses = ['(summary LIKE ? COLLATE NOCASE OR touched_files_json LIKE ? COLLATE NOCASE)'];
-    const entryArgs: SQLInputValue[] = [needle, needle];
+    const entryClauses = ["(summary LIKE ? COLLATE NOCASE OR touched_files_json LIKE ? COLLATE NOCASE OR COALESCE(topic, '') LIKE ? COLLATE NOCASE OR COALESCE(affair_id, '') LIKE ? COLLATE NOCASE OR COALESCE(payload_json, '') LIKE ? COLLATE NOCASE)"];
+    const entryArgs: SQLInputValue[] = [needle, needle, needle, needle, needle];
     if (options?.conversationId) { entryClauses.push('conversation_id = ?'); entryArgs.push(options.conversationId); }
     if (!options?.includeArchived) entryClauses.push('archived = 0');
     const entryRows = this.db
@@ -317,25 +305,37 @@ export class GroupBlackboardStore {
     );
   }
 
+  private applyAddDigestPatch(
+    conversationId: string,
+    patch: Extract<DigestPatch, { op: 'ADD' }>,
+    now: string,
+  ): BlackboardDigestRecord {
+    const requestedScope: DigestScopeType = patch.keyId?.startsWith('W-') ? 'workspace' : patch.scopeType;
+    const target = resolveDigestWriteTarget(this.db, conversationId, requestedScope, patch.workspaceRoot);
+    const prefix = patch.prefix ?? defaultDigestPrefixForScope(target.scopeType);
+    const keyId = patch.keyId ?? this.nextDigestKeyId(target.scopeType, target.dbConvId, prefix);
+    return this.upsertDigestRow(target.scopeType, target.dbConvId, keyId, patch.content, now);
+  }
+
+  private applyRevokeDigestPatch(
+    target: { scopeType: DigestScopeType; dbConvId: string },
+    targetKeyId: string,
+    now: string,
+  ): BlackboardDigestRecord | undefined {
+    this.db
+      .prepare("UPDATE group_blackboard_digests SET status = 'revoked', updated_at = ? WHERE scope_type = ? AND conversation_id = ? AND key_id = ?")
+      .run(now, target.scopeType, target.dbConvId, targetKeyId);
+    const row = this.db
+      .prepare('SELECT * FROM group_blackboard_digests WHERE scope_type = ? AND conversation_id = ? AND key_id = ?')
+      .get(target.scopeType, target.dbConvId, targetKeyId) as SqlRow | undefined;
+    return row ? mapDigestRow(row) : undefined;
+  }
+
   private applySinglePatch(conversationId: string, patch: DigestPatch, now: string): BlackboardDigestRecord | undefined {
-    if (patch.op === 'ADD') {
-      const requestedScope: DigestScopeType = patch.keyId?.startsWith('W-') ? 'workspace' : patch.scopeType;
-      const target = resolveDigestWriteTarget(this.db, conversationId, requestedScope, patch.workspaceRoot);
-      const prefix = patch.prefix ?? defaultDigestPrefixForScope(target.scopeType);
-      const keyId = patch.keyId ?? this.nextDigestKeyId(target.scopeType, target.dbConvId, prefix);
-      return this.upsertDigestRow(target.scopeType, target.dbConvId, keyId, patch.content, now);
-    }
+    if (patch.op === 'ADD') return this.applyAddDigestPatch(conversationId, patch, now);
     const inferredScope = inferDigestScopeType(patch.targetKeyId, patch.scopeType);
     const target = resolveDigestWriteTarget(this.db, conversationId, inferredScope, patch.workspaceRoot);
-    if (patch.op === 'REVOKE') {
-      this.db
-        .prepare("UPDATE group_blackboard_digests SET status = 'revoked', updated_at = ? WHERE scope_type = ? AND conversation_id = ? AND key_id = ?")
-        .run(now, target.scopeType, target.dbConvId, patch.targetKeyId);
-      const row = this.db
-        .prepare('SELECT * FROM group_blackboard_digests WHERE scope_type = ? AND conversation_id = ? AND key_id = ?')
-        .get(target.scopeType, target.dbConvId, patch.targetKeyId) as SqlRow | undefined;
-      return row ? mapDigestRow(row) : undefined;
-    }
+    if (patch.op === 'REVOKE') return this.applyRevokeDigestPatch(target, patch.targetKeyId, now);
     const prefix = (patch.targetKeyId.match(/^([GWSU])-/)?.[1] as DigestPrefix | undefined) ?? defaultDigestPrefixForScope(target.scopeType);
     const newKeyId = patch.newKeyId ?? this.nextDigestKeyId(target.scopeType, target.dbConvId, prefix);
     this.db
@@ -391,21 +391,17 @@ export class GroupBlackboardStore {
   }
 
   upsertCursor(input: {
-    conversationId: string;
-    partnerId: string;
-    lastSeenEntrySeq?: number;
-    leaseEpoch?: number;
-    lastTurnAtMs?: number;
-    estimatedTokens?: number;
+    conversationId: string; partnerId: string; lastSeenEntrySeq?: number;
+    leaseEpoch?: number; lastTurnAtMs?: number; estimatedTokens?: number;
   }): PartnerGroupCursorRecord {
     const existing = this.getCursor(input.conversationId, input.partnerId);
     const next: PartnerGroupCursorRecord = {
       conversationId: input.conversationId,
       partnerId: input.partnerId,
-      lastSeenEntrySeq: input.lastSeenEntrySeq ?? existing?.lastSeenEntrySeq ?? 0,
-      leaseEpoch: input.leaseEpoch ?? existing?.leaseEpoch ?? this.getGroupLeaseEpoch(input.conversationId),
-      lastTurnAtMs: input.lastTurnAtMs ?? existing?.lastTurnAtMs ?? Date.now(),
-      estimatedTokens: input.estimatedTokens ?? existing?.estimatedTokens ?? 0,
+      lastSeenEntrySeq: pickNum(input.lastSeenEntrySeq, existing?.lastSeenEntrySeq, 0),
+      leaseEpoch: pickNum(input.leaseEpoch, existing?.leaseEpoch, this.getGroupLeaseEpoch(input.conversationId)),
+      lastTurnAtMs: pickNum(input.lastTurnAtMs, existing?.lastTurnAtMs, Date.now()),
+      estimatedTokens: pickNum(input.estimatedTokens, existing?.estimatedTokens, 0),
     };
     this.db
       .prepare(
@@ -418,6 +414,40 @@ export class GroupBlackboardStore {
       .run(next.conversationId, next.partnerId, next.lastSeenEntrySeq, next.leaseEpoch, next.lastTurnAtMs, next.estimatedTokens);
     this.projectBlackboardJson(input.conversationId);
     return next;
+  }
+
+  deleteCursor(conversationId: string, partnerId: string): boolean {
+    if (!partnerId || partnerId === GROUP_EPOCH_SENTINEL_PARTNER_ID) return false;
+    const info = this.db
+      .prepare('DELETE FROM partner_group_cursors WHERE conversation_id = ? AND partner_id = ?')
+      .run(conversationId, partnerId);
+    if (Number(info.changes ?? 0) === 0) return false;
+    this.projectBlackboardJson(conversationId);
+    return true;
+  }
+
+  pruneOrphanCursors(conversationId: string, activeMemberIds?: readonly string[]): string[] {
+    let activeSet: Set<string>;
+    if (activeMemberIds !== undefined) {
+      activeSet = new Set(activeMemberIds);
+    } else {
+      try {
+        const rows = this.db
+          .prepare('SELECT partner_id FROM conversation_members WHERE conversation_id = ?')
+          .all(conversationId) as Array<{ partner_id?: string }>;
+        if (rows.length === 0) return [];
+        activeSet = new Set(rows.map((r) => asString(r.partner_id)));
+      } catch {
+        return [];
+      }
+    }
+    const pruned: string[] = [];
+    for (const cursor of this.listCursors(conversationId)) {
+      if (!activeSet.has(cursor.partnerId) && this.deleteCursor(conversationId, cursor.partnerId)) {
+        pruned.push(cursor.partnerId);
+      }
+    }
+    return pruned;
   }
 
   incrementGroupLeaseEpoch(conversationId: string): number {
@@ -433,20 +463,28 @@ export class GroupBlackboardStore {
     return nextEpoch;
   }
 
-  projectBlackboardJson(conversationId: string): string | undefined {
+  projectBlackboardJson(conversationId: string, extras?: BlackboardProjectionExtras): string | undefined {
     if (!this.mbotDir || !SAFE_CONV_ID_RE.test(conversationId)) return undefined;
     const outPath = path.join(this.mbotDir, 'groups', conversationId, 'blackboard.json');
+    const provided = this.projectionExtrasProvider ? this.projectionExtrasProvider(conversationId) : undefined;
+    const resolved = mergeProjectionExtras(extras, provided, () => this.affairsStore.listAffairs(conversationId));
+    const entries = this.listEntries(conversationId, { archived: false, limit: 20, order: 'desc' })
+      .reverse()
+      .map((entry) => buildProjectedEntry(entry));
     const projection: BlackboardJsonProjection = {
       conversationId,
       leaseEpoch: this.getGroupLeaseEpoch(conversationId),
+      ...(resolved.boardRevision !== undefined ? { boardRevision: resolved.boardRevision } : {}),
       updatedAt: new Date().toISOString(),
       digests: {
         global: this.listDigests({ scopeType: 'global', status: 'active' }),
         workspace: this.listDigests({ scopeType: 'workspace', conversationId, status: 'active' }),
         group: this.listDigests({ scopeType: 'group', conversationId, status: 'active' }),
       },
-      entries: this.listEntries(conversationId, { archived: false, limit: 20, order: 'desc' }).reverse(),
+      entries,
       cursors: this.listCursors(conversationId),
+      affairs: resolved.affairs,
+      ...(resolved.workflow !== undefined ? { workflow: resolved.workflow } : {}),
     };
     writeJsonAtomic(outPath, projection);
     return outPath;

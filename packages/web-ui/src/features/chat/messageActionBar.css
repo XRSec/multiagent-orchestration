@@ -1,0 +1,113 @@
+/**
+ * Purpose: Styles for MessageActionBar overflow popover, copy-link confirmation, and 2s deep-link message highlight.
+ * Context: Extracted alongside MessageActionBar.tsx so chat.css stays safely under 500 lines.
+ * Exports/Usage: Imported inside MessageActionBar.tsx.
+ * Prerequisites: src/styles/tokens.css and src/features/chat/chat.css.
+ */
+
+.mbot-msg-actions--menu-open {
+  opacity: 1;
+}
+
+.mbot-msg-action-btn--copied {
+  color: var(--status-ok);
+}
+
+.mbot-msg-action-btn--icon {
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--text-secondary);
+}
+
+.mbot-msg-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mbot-msg-more-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 168px;
+  padding: 5px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+  z-index: var(--z-float, 50);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mbot-msg-row--user .mbot-msg-more-menu {
+  left: auto;
+  right: 0;
+}
+
+.mbot-msg-more-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.mbot-msg-more-menu__item:hover {
+  background-color: var(--bg-hover);
+}
+
+.mbot-msg-more-menu__item:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+  outline: none;
+}
+
+.mbot-msg-more-menu__divider {
+  height: 1px;
+  margin: 3px 4px;
+  background-color: var(--border-subtle);
+}
+
+.mbot-msg-more-menu__meta {
+  padding: 3px 9px 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@keyframes mbot-deep-link-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--accent-primary, #6366f1) 18%, transparent);
+  }
+  70% {
+    background-color: color-mix(in srgb, var(--accent-primary, #6366f1) 10%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.mbot-msg-row--deep-link-highlight {
+  border-radius: 10px;
+  animation: mbot-deep-link-flash 2.2s var(--motion-ease-out, ease-out) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-msg-row--deep-link-highlight {
+    animation: none;
+    outline: 1.5px solid color-mix(in srgb, var(--accent-primary, #6366f1) 45%, transparent);
+  }
+}

@@ -112,10 +112,14 @@ export function parseFileReference(raw: string): ParsedFileReference | null {
   return { filePath: candidate, ...(line !== undefined ? { line } : {}) };
 }
 
+function stripSurroundingQuotes(raw: string): string {
+  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
 export function formatFileChipLabel(ref: ParsedFileReference): string {
-  const normalized = ref.filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normalized = stripSurroundingQuotes(ref.filePath).replace(/\\/g, '/').replace(/\/+$/, '');
   const lastSlash = normalized.lastIndexOf('/');
-  const base = lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
+  const base = stripSurroundingQuotes(lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized);
   const label = base || normalized || ref.filePath;
   return ref.line !== undefined ? `${label}:${ref.line}` : label;
 }
@@ -190,7 +194,7 @@ function pickFirstPositiveInt(args: Record<string, unknown>, keys: readonly stri
 
 export function extractToolCallFileTarget(call: NormalizedToolCall): ParsedFileReference | null {
   if (!isFileOperationTool(call, false)) return null;
-  const rawPath = pickFirstStringArg(call.arguments, FILE_TOOL_PATH_KEYS);
+  const rawPath = stripSurroundingQuotes(pickFirstStringArg(call.arguments, FILE_TOOL_PATH_KEYS));
   if (!rawPath || DISALLOWED_SCHEMES.test(rawPath)) return null;
   const explicitLine = pickFirstPositiveInt(call.arguments, FILE_TOOL_LINE_KEYS);
   const parsed = parseFileReference(rawPath);
@@ -205,7 +209,7 @@ export function extractEditedPathsFromTurn(turn: ActivePartnerTurn): string[] {
   for (const id of orderedIds) {
     const call = turn.toolCalls[id];
     if (!call || call.status !== 'completed' || !isFileOperationTool(call, true)) continue;
-    const rawPath = pickFirstStringArg(call.arguments, FILE_TOOL_PATH_KEYS);
+    const rawPath = stripSurroundingQuotes(pickFirstStringArg(call.arguments, FILE_TOOL_PATH_KEYS));
     if (!rawPath || DISALLOWED_SCHEMES.test(rawPath)) continue;
     const parsed = parseFileReference(rawPath);
     seen.add(parsed?.filePath ?? rawPath);

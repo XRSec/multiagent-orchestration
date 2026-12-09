@@ -33,6 +33,8 @@ export interface BackgroundTasksSectionProps {
   summary: BackgroundTasksSummary;
   searchQuery: string;
   openSubagentPanes: readonly SubagentPaneEntry[];
+  conversationId?: string | null;
+  baseUrl?: string;
 }
 
 function useLiveTicker(active: boolean): number {
@@ -92,22 +94,28 @@ function formatHarnessBadge(harness?: BackgroundTaskItem['harness']): string {
   return '';
 }
 
-function TaskMetaLine({ item, elapsed }: { item: BackgroundTaskItem; elapsed: string }) {
+function TaskMetaBadges({ item }: { item: BackgroundTaskItem }) {
   const harnessLabel = formatHarnessBadge(item.harness);
   const modelLabel = item.resolvedModel || item.model;
-  const tokenLabel = formatCompactTokens(item.contextTokens);
   return (
-    <span className="mbot-hub-task__meta">
+    <>
       {item.brokerManaged ? (
-        <Badge tone="accent" size="xs" title="独立运行于 SessionRunnerBroker，关闭 MBot 后仍继续执行">
-          Broker 托管
-        </Badge>
+        <Badge tone="accent" size="xs" title="独立运行于 SessionRunnerBroker，关闭 MBot 后仍继续执行">Broker 托管</Badge>
       ) : null}
       {harnessLabel ? <Badge tone="info" size="xs">{harnessLabel}</Badge> : null}
       {item.role ? <Badge tone="neutral" size="xs">{item.role}</Badge> : null}
       {modelLabel ? <Badge tone="outline" size="xs" mono>{modelLabel}</Badge> : null}
       {item.rawStatus === 'aborted' ? <Badge tone="warn" size="xs">已终止</Badge> : null}
       {item.depth > 1 ? <Badge tone="thinking" size="xs">L{item.depth}</Badge> : null}
+    </>
+  );
+}
+
+function TaskMetaLine({ item, elapsed }: { item: BackgroundTaskItem; elapsed: string }) {
+  const tokenLabel = formatCompactTokens(item.contextTokens);
+  return (
+    <span className="mbot-hub-task__meta">
+      <TaskMetaBadges item={item} />
       {item.toolCallCount ? <span className="mbot-hub-task__elapsed">{item.toolCallCount}步</span> : null}
       {tokenLabel ? <span className="mbot-hub-task__elapsed">{tokenLabel}</span> : null}
       {elapsed ? <span className="mbot-hub-task__elapsed">{elapsed}</span> : null}
@@ -359,7 +367,11 @@ function FinishedTasksGroup({
   );
 }
 
-export function BackgroundTasksSection({ summary, searchQuery, openSubagentPanes }: BackgroundTasksSectionProps) {
+export function BackgroundTasksSection({
+  summary,
+  searchQuery,
+  openSubagentPanes,
+}: BackgroundTasksSectionProps) {
   const [userExpandedFinished, setUserExpandedFinished] = useState<boolean | null>(null);
   const nowMs = useLiveTicker(summary.running.length > 0);
   const hasSearch = searchQuery.trim().length > 0;
@@ -379,27 +391,20 @@ export function BackgroundTasksSection({ summary, searchQuery, openSubagentPanes
           </Badge>
         ) : null}
       </header>
-      {summary.totalCount === 0 ? (
-        <div className="mbot-hub-empty">{hasSearch ? '没有匹配的后台任务' : '当前会话暂无后台任务'}</div>
-      ) : null}
+      {summary.totalCount === 0 ? <div className="mbot-hub-empty">{hasSearch ? '没有匹配的后台任务' : '当前会话暂无后台任务'}</div> : null}
       {summary.running.length > 0 ? (
         <div className="mbot-hub-tasks__group">
           <div className="mbot-hub-tasks__group-head">
             <span className="mbot-hub-tasks__group-label">运行中 ({summary.running.length})</span>
           </div>
           <div className="mbot-hub-tasks__list">
-            {summary.running.map((item) => (
-              <TaskItemRow key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes} />
-            ))}
+            {summary.running.map((item) => <TaskItemRow key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes} />)}
           </div>
         </div>
       ) : null}
       <FinishedTasksGroup
-        items={summary.finished}
-        expanded={finishedExpanded}
-        nowMs={nowMs}
-        openSubagentPanes={openSubagentPanes}
-        onToggle={() => setUserExpandedFinished(!finishedExpanded)}
+        items={summary.finished} expanded={finishedExpanded} nowMs={nowMs}
+        openSubagentPanes={openSubagentPanes} onToggle={() => setUserExpandedFinished(!finishedExpanded)}
       />
     </section>
   );

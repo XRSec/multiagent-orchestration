@@ -355,3 +355,100 @@
   color: var(--status-ok);
   font-weight: var(--weight-medium);
 }
+
+/* ---------------------------------------------------------------------------
+ * T55 Runtime Process Controls (Always-Alive ⌘Q, Launch Restart, Daemon/Broker)
+ * --------------------------------------------------------------------------- */
+.mbot-runtime-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-runtime-controls__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-runtime-controls__head .mbot-health-section-label {
+  margin: 0;
+}
+
+.mbot-runtime-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mbot-runtime-banner__icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--status-info);
+}
+
+.mbot-runtime-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-runtime-toggle-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mbot-runtime-toggle-row__title {
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-runtime-toggle-row__desc {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.mbot-runtime-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-runtime-feedback {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background-color: var(--status-ok-soft);
+  color: var(--status-ok);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+}
+
+.mbot-runtime-dialog-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}

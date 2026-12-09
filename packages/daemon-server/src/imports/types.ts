@@ -7,6 +7,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { HarnessId, NormalizedToolCall } from '@multiagent/agent-bridge/contracts';
+import type { TurnTrajectorySegment } from '../orchestrator/turn-segments.ts';
 
 export type ImportSourceId = 'antigravity' | 'claude';
 export type LegacyImportSourceId = ImportSourceId | 'antigravity-cli' | 'claude-code';
@@ -26,6 +27,9 @@ export interface MessageTrajectoryMeta {
   readonly agentName?: string | null;
   readonly stepCount?: number;
   readonly toolCalls: readonly NormalizedToolCall[];
+  readonly segments?: readonly TurnTrajectorySegment[];
+  readonly interrupted?: boolean;
+  readonly interruptReason?: string;
 }
 
 export interface ImportCandidateSummary {

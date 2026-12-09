@@ -1,0 +1,22 @@
+{
+  "id": "gemini-quick-intel",
+  "name": "Gemini 速查情报员",
+  "description": "专职低延迟事实核验、即时资讯检索与单点技术参数速查，快进快出零污染",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "quant-research"
+  ]
+}

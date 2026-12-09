@@ -5,6 +5,7 @@
  * Prerequisites: ./SettingsView.tsx, ./EnginesSettingsSection.tsx, ./tokenAutocomplete.ts.
  */
 export { SettingsView } from './SettingsView.tsx';
+export { DaemonSettingsSection } from './DaemonSettingsSection.tsx';
 export { GeneralSettingsSection } from './GeneralSettingsSection.tsx';
 export { EnginesSettingsSection } from './EnginesSettingsSection.tsx';
 export { ProviderRailSidebar } from './ProviderRailSidebar.tsx';

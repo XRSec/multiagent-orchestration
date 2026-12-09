@@ -16,6 +16,9 @@ import type {
 } from '../contracts.ts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { backfillMissedTerminalTurn } from './broker-reconciler-backfill.ts';
+import type { ChatMessageAppender } from './scope-turn-handler.ts';
+import { reconcileStaleStreamTurns } from './stale-turn-reconciler.ts';
 import {
   reconstructActiveTurnFromEvents,
   type ActiveTurnTracker,
@@ -28,6 +31,7 @@ export interface ReconciledSessionRegistration {
   partnerId: string;
   harness: BrokerSessionDescriptor['harness'];
   cwd: string;
+  readonly agyAccountId?: string;
   handle: import('@multiagent/agent-bridge/contracts').HarnessSessionHandle;
   activeTurn: ActiveTurnTracker | null;
 }
@@ -38,6 +42,7 @@ export interface ReconcileBrokerOptions {
   importStore: DaemonImportStore;
   hasActiveScope: (scopeKey: string) => boolean;
   registerSession: (session: ReconciledSessionRegistration, lastPersistedSeq: number) => void;
+  appendChatMessage?: ChatMessageAppender;
   emitStreamEvent: (input: {
     conversationId?: string;
     threadId?: string | null;
@@ -89,6 +94,42 @@ function reconcilePendingPermissions(
   }
 }
 
+function syncAttachedScopeMetadata(
+  store: DaemonSqliteStore,
+  scopeRecord: NonNullable<ReturnType<DaemonSqliteStore['getPartnerScopeSessionByDaemonId']>>,
+  attached: Awaited<ReturnType<SessionRunnerBrokerClient['attachSession']>>,
+): void {
+  const launchCommand = attached.descriptor.launchCommand ?? attached.handle.launchCommand;
+  if (!attached.descriptor.externalSessionId && !launchCommand) return;
+  store.upsertPartnerScopeSession({
+    ...scopeRecord,
+    ...(attached.descriptor.externalSessionId ? { externalSessionId: attached.descriptor.externalSessionId } : {}),
+    ...(launchCommand ? { launchCommand } : {}),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function resolveReattachedAfterSeq(
+  attached: Awaited<ReturnType<SessionRunnerBrokerClient['attachSession']>>,
+  scopeRecord: NonNullable<ReturnType<DaemonSqliteStore['getPartnerScopeSessionByDaemonId']>>,
+  lastPersistedSeq: number,
+  options: ReconcileBrokerOptions,
+): number {
+  if (!options.appendChatMessage) return lastPersistedSeq;
+  return backfillMissedTerminalTurn({
+    descriptor: attached.descriptor,
+    currentTurnEvents: attached.currentTurnEvents,
+    lastPersistedSeq,
+    conversationId: scopeRecord.conversationId,
+    threadId: scopeRecord.threadId,
+    partnerId: scopeRecord.partnerId,
+    store: options.store,
+    importStore: options.importStore,
+    appendChatMessage: options.appendChatMessage,
+    emitStreamEvent: options.emitStreamEvent,
+  }).nextAfterSeq;
+}
+
 async function reattachBrokerSession(
   descriptor: BrokerSessionDescriptor,
   options: ReconcileBrokerOptions,
@@ -103,17 +144,9 @@ async function reattachBrokerSession(
   const attached = await options.brokerClient.attachSession(descriptor.daemonSessionId, {
     afterSeq: lastPersistedSeq,
   });
-  const activeTurn = reconstructActiveTurnFromEvents(attached.currentTurnEvents, lastPersistedSeq);
-
-  const launchCommand = attached.descriptor.launchCommand ?? attached.handle.launchCommand;
-  if (attached.descriptor.externalSessionId || launchCommand) {
-    options.store.upsertPartnerScopeSession({
-      ...scopeRecord,
-      ...(attached.descriptor.externalSessionId ? { externalSessionId: attached.descriptor.externalSessionId } : {}),
-      ...(launchCommand ? { launchCommand } : {}),
-      updatedAt: new Date().toISOString(),
-    });
-  }
+  syncAttachedScopeMetadata(options.store, scopeRecord, attached);
+  const nextAfterSeq = resolveReattachedAfterSeq(attached, scopeRecord, lastPersistedSeq, options);
+  const activeTurn = reconstructActiveTurnFromEvents(attached.currentTurnEvents, nextAfterSeq);
 
   options.registerSession(
     {
@@ -123,10 +156,11 @@ async function reattachBrokerSession(
       partnerId: scopeRecord.partnerId,
       harness: attached.descriptor.harness,
       cwd: attached.descriptor.cwd || conversation.cwd,
+      agyAccountId: scopeRecord.agyAccountId ?? undefined,
       handle: attached.handle,
       activeTurn,
     },
-    lastPersistedSeq,
+    nextAfterSeq,
   );
 
   reconcilePendingPermissions(
@@ -141,12 +175,19 @@ async function reattachBrokerSession(
 
 export async function reconcileBrokerSessions(options: ReconcileBrokerOptions): Promise<number> {
   const descriptors = await options.brokerClient.listSessions();
+  const liveDaemonSessionIds = new Set<string>();
   let reattachedCount = 0;
   for (const descriptor of descriptors) {
     if (descriptor.state === 'closed') continue;
+    liveDaemonSessionIds.add(descriptor.daemonSessionId);
     const ok = await reattachBrokerSession(descriptor, options);
     if (ok) reattachedCount += 1;
   }
+  reconcileStaleStreamTurns({
+    store: options.store,
+    emitStreamEvent: options.emitStreamEvent,
+    liveDaemonSessionIds,
+  });
   return reattachedCount;
 }
 

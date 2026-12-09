@@ -4,7 +4,7 @@
  * Exports/Usage: Export RoutineFormDialog and RoutineFormDialogProps from './RoutineFormDialog.tsx'.
  * Prerequisites: React 19, ../../components/ui/index.ts, ./routineFormatters.ts, ../../types/index.ts.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Dialog,
@@ -26,6 +26,7 @@ import type {
   TopicThreadRecord,
   UpdateRoutineInput,
 } from '../../types/index.ts';
+import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import {
   CRON_PRESETS,
   buildRoutineFormInitial,
@@ -369,7 +370,8 @@ function RoutineFormFields(props: {
 
 export function RoutineFormDialog(props: RoutineFormDialogProps) {
   const isEditing = props.editingRoutine !== null;
-  const state = useRoutineDialogState(props);
+  const selectablePartners = useMemo(() => filterSelectablePartners(props.partners), [props.partners]);
+  const state = useRoutineDialogState({ ...props, partners: selectablePartners });
 
   return (
     <Dialog
@@ -390,7 +392,7 @@ export function RoutineFormDialog(props: RoutineFormDialogProps) {
       <RoutineFormFields
         form={state.form}
         isEditing={isEditing}
-        partners={props.partners}
+        partners={selectablePartners}
         conversations={props.conversations}
         threadsByConv={props.threadsByConv}
         harnessTouched={state.harnessTouched}

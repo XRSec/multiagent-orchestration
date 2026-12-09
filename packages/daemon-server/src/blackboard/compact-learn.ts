@@ -4,6 +4,13 @@
  * Exports/Usage: Export BLACKBOARD_HIGH_WATERMARK, BLACKBOARD_FOLD_COUNT, BLACKBOARD_KEEP_COUNT, compactAndLearn.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ./group-blackboard-store.ts.
  */
+import {
+  MAX_ACTIVE_GROUP_STATE_DIGESTS,
+  buildDistilledFoldSummary,
+  buildGroupDigestConsolidationPatches,
+  isMechanicalFoldedDigest,
+} from './digest-consolidator.ts';
+import type { GroupAffairsStore } from './group-affairs-store.ts';
 import type { GroupBlackboardStore } from './group-blackboard-store.ts';
 import type { BlackboardDigestRecord, BlackboardEntryRecord, DigestPatch } from './types.ts';
 
@@ -26,6 +33,8 @@ export interface CompactAndLearnInput {
   readonly store: GroupBlackboardStore;
   readonly force?: boolean;
   readonly distiller?: CompactLearnDistillerFn;
+  readonly protectedEntrySeqs?: ReadonlySet<number>;
+  readonly affairsStore?: GroupAffairsStore;
 }
 
 export interface CompactAndLearnResult {
@@ -35,49 +44,50 @@ export interface CompactAndLearnResult {
   readonly keptCount: number;
   readonly archivedEntryIds: readonly string[];
   readonly patches: readonly DigestPatch[];
+  readonly consolidatedCount?: number;
+  readonly prunedCursors?: readonly string[];
   readonly newLeaseEpoch: number;
+}
+
+function collectFoldFiles(entries: readonly BlackboardEntryRecord[]): string[] {
+  const allFiles = new Set<string>();
+  for (const entry of entries) {
+    for (const file of entry.touchedFiles) {
+      if (file) allFiles.add(file);
+    }
+  }
+  return Array.from(allFiles);
+}
+
+function hasNewDigestSignal(
+  distilled: string,
+  files: readonly string[],
+  meaningfulStates: readonly BlackboardDigestRecord[],
+): boolean {
+  if (meaningfulStates.length === 0) return true;
+  const combined = meaningfulStates.map((d) => d.content.toLowerCase()).join('\n');
+  for (const file of files) {
+    const base = file.replace(/\\/g, '/').split('/').pop()?.trim().toLowerCase() ?? '';
+    if (base && !combined.includes(base)) return true;
+  }
+  const colonIdx = distilled.indexOf('milestone:');
+  const body = (colonIdx >= 0 ? distilled.slice(colonIdx + 'milestone:'.length) : distilled)
+    .replace(/\[files:[^\]]*\]/g, '')
+    .trim();
+  const segments = body.split(';').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return segments.some((seg) => !combined.includes(seg));
 }
 
 function heuristicCompactDistill(ctx: CompactLearnDistillContext): DigestPatch[] {
   const patches: DigestPatch[] = [];
-  const allFiles = new Set<string>();
-  const actors = new Set<string>();
-  const preferenceNotes: string[] = [];
+  const files = collectFoldFiles(ctx.entriesToFold);
+  const distilled = buildDistilledFoldSummary(ctx.entriesToFold, files);
+  const meaningfulStates = ctx.activeDigests.filter(
+    (d) => d.scopeType === 'group' && d.status === 'active' && d.keyId.startsWith('S-') && !isMechanicalFoldedDigest(d.content),
+  );
 
-  for (const entry of ctx.entriesToFold) {
-    actors.add(entry.actorId);
-    for (const file of entry.touchedFiles) {
-      if (file) allFiles.add(file);
-    }
-    if (/(?:prefer|always|never|偏好|要求|约定)/i.test(entry.summary)) {
-      preferenceNotes.push(entry.summary.replace(/\s*\[raw:\d+b\]\s*\[files:[^\]]*\]$/, '').trim());
-    }
-  }
-
-  const firstSeq = ctx.entriesToFold[0]?.entrySeq ?? 0;
-  const lastSeq = ctx.entriesToFold[ctx.entriesToFold.length - 1]?.entrySeq ?? 0;
-  const fileList = Array.from(allFiles).slice(0, 8).join(', ') || 'none';
-  const stateContent = `Folded E-${firstSeq}..E-${lastSeq} (${ctx.entriesToFold.length} turns by ${Array.from(actors).join(',')}); files=[${fileList}]`;
-
-  const existingState = ctx.activeDigests.find((d) => d.scopeType === 'group' && d.keyId.startsWith('S-'));
-  if (existingState) {
-    patches.push({
-      op: 'SUPERSEDE',
-      scopeType: 'group',
-      targetKeyId: existingState.keyId,
-      content: stateContent,
-    });
-  } else {
-    patches.push({ op: 'ADD', scopeType: 'group', prefix: 'S', content: stateContent });
-  }
-
-  if (preferenceNotes.length > 0) {
-    patches.push({
-      op: 'ADD',
-      scopeType: 'group',
-      prefix: 'U',
-      content: preferenceNotes.slice(0, 3).join(' | ').slice(0, 240),
-    });
+  if (distilled && hasNewDigestSignal(distilled, files, meaningfulStates)) {
+    patches.push({ op: 'ADD', scopeType: 'group', prefix: 'S', content: distilled });
   }
   return patches;
 }
@@ -90,47 +100,97 @@ function noOpCompactResult(unarchivedCount: number, currentEpoch: number): Compa
     keptCount: unarchivedCount,
     archivedEntryIds: [],
     patches: [],
+    consolidatedCount: 0,
+    prunedCursors: [],
     newLeaseEpoch: currentEpoch,
   };
 }
 
-export async function compactAndLearn(input: CompactAndLearnInput): Promise<CompactAndLearnResult> {
-  const unarchived = input.store.listEntries(input.conversationId, { archived: false, order: 'asc' });
-  const currentEpoch = input.store.getGroupLeaseEpoch(input.conversationId);
-  if (!input.force && unarchived.length < BLACKBOARD_HIGH_WATERMARK) {
-    return noOpCompactResult(unarchived.length, currentEpoch);
+function collectProtectedSeqs(input: CompactAndLearnInput): Set<number> {
+  const protectedSeqs = new Set<number>();
+  if (input.protectedEntrySeqs) {
+    for (const seq of input.protectedEntrySeqs) protectedSeqs.add(seq);
   }
-
-  const foldCount = Math.min(BLACKBOARD_FOLD_COUNT, unarchived.length);
-  const entriesToFold = unarchived.slice(0, foldCount);
-  if (entriesToFold.length === 0) {
-    return noOpCompactResult(0, currentEpoch);
+  if (input.affairsStore) {
+    for (const seq of input.affairsStore.getActiveProtectedEntrySeqs(input.conversationId)) {
+      protectedSeqs.add(seq);
+    }
   }
+  return protectedSeqs;
+}
 
+async function runDistillerIfNeeded(
+  input: CompactAndLearnInput,
+  entriesToFold: readonly BlackboardEntryRecord[],
+): Promise<readonly DigestPatch[]> {
+  if (entriesToFold.length === 0) return [];
   const activeDigests = input.store.listDigests({
     conversationId: input.conversationId,
     status: 'active',
     includeGlobal: true,
     includeWorkspace: true,
   });
-  const patches = input.distiller
-    ? await input.distiller({ conversationId: input.conversationId, entriesToFold, activeDigests })
+  return input.distiller
+    ? input.distiller({ conversationId: input.conversationId, entriesToFold, activeDigests })
     : heuristicCompactDistill({ conversationId: input.conversationId, entriesToFold, activeDigests });
+}
 
-  if (patches.length > 0) {
-    input.store.applyDigestPatches(input.conversationId, patches);
+function selectEntriesToFold(
+  input: CompactAndLearnInput,
+  unarchived: readonly BlackboardEntryRecord[],
+): BlackboardEntryRecord[] | null {
+  if (!input.force && unarchived.length < BLACKBOARD_HIGH_WATERMARK) return null;
+  const protectedSeqs = collectProtectedSeqs(input);
+  const eligible = protectedSeqs.size > 0
+    ? unarchived.filter((entry) => !protectedSeqs.has(entry.entrySeq))
+    : unarchived;
+  if (!input.force && eligible.length < BLACKBOARD_FOLD_COUNT) return null;
+  return eligible.slice(0, Math.min(BLACKBOARD_FOLD_COUNT, eligible.length));
+}
+
+function consolidateAndPrune(store: GroupBlackboardStore, conversationId: string): {
+  consolidationPatches: DigestPatch[];
+  prunedCursors: string[];
+} {
+  const activeGroupDigests = store.listDigests({ scopeType: 'group', conversationId, status: 'active' });
+  const consolidationPatches = buildGroupDigestConsolidationPatches(activeGroupDigests, MAX_ACTIVE_GROUP_STATE_DIGESTS);
+  if (consolidationPatches.length > 0) {
+    store.applyDigestPatches(conversationId, consolidationPatches);
+  }
+  const prunedCursors = store.pruneOrphanCursors(conversationId);
+  return { consolidationPatches, prunedCursors };
+}
+
+export async function compactAndLearn(input: CompactAndLearnInput): Promise<CompactAndLearnResult> {
+  const unarchived = input.store.listEntries(input.conversationId, { archived: false, order: 'asc' });
+  const currentEpoch = input.store.getGroupLeaseEpoch(input.conversationId);
+  const entriesToFold = selectEntriesToFold(input, unarchived);
+  if (!entriesToFold) {
+    return noOpCompactResult(unarchived.length, currentEpoch);
+  }
+
+  const initialPatches = await runDistillerIfNeeded(input, entriesToFold);
+  if (initialPatches.length > 0) {
+    input.store.applyDigestPatches(input.conversationId, initialPatches);
   }
   const archivedEntryIds = entriesToFold.map((e) => e.id);
-  input.store.archiveEntries(input.conversationId, archivedEntryIds);
-  const newLeaseEpoch = input.store.incrementGroupLeaseEpoch(input.conversationId);
+  if (archivedEntryIds.length > 0) {
+    input.store.archiveEntries(input.conversationId, archivedEntryIds);
+  }
+
+  const { consolidationPatches, prunedCursors } = consolidateAndPrune(input.store, input.conversationId);
+  const didMutateBoard = archivedEntryIds.length > 0 || initialPatches.length > 0 || consolidationPatches.length > 0;
+  const newLeaseEpoch = didMutateBoard ? input.store.incrementGroupLeaseEpoch(input.conversationId) : currentEpoch;
 
   return {
-    compacted: true,
+    compacted: didMutateBoard || prunedCursors.length > 0,
     unarchivedCount: unarchived.length - entriesToFold.length,
     foldedCount: entriesToFold.length,
     keptCount: unarchived.length - entriesToFold.length,
     archivedEntryIds,
-    patches,
+    patches: [...initialPatches, ...consolidationPatches],
+    consolidatedCount: consolidationPatches.length,
+    prunedCursors,
     newLeaseEpoch,
   };
 }

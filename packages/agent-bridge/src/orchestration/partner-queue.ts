@@ -36,6 +36,7 @@ export interface SendPartnerMessageInput {
   provenance: CallerProvenance;
   recipientId: string;
   text: string;
+  messageId?: string;
   attachments?: readonly ImageAttachment[];
   deliveryMode?: MessageDeliveryMode;
   target?: PartnerDeliveryTarget;
@@ -94,10 +95,11 @@ function createQueuedMessage(
   text: string,
   deliveryMode: MessageDeliveryMode,
   attachments?: readonly ImageAttachment[],
+  messageId?: string,
 ): QueuedPartnerMessage {
   const now = new Date().toISOString();
   return {
-    messageId: crypto.randomUUID(),
+    messageId: messageId?.trim() || crypto.randomUUID(),
     senderId,
     recipientId,
     text,
@@ -182,6 +184,7 @@ export class PartnerOrchestrationHub {
         deliveryMode,
         undefined,
         input.attachments,
+        input.messageId,
       );
     }
 
@@ -215,6 +218,7 @@ export class PartnerOrchestrationHub {
       deliveryMode,
       undefined,
       input.attachments,
+      input.messageId,
     );
     const drained = this.drainNextForRecipient(input.recipientId);
     if (drained) {
@@ -251,6 +255,7 @@ export class PartnerOrchestrationHub {
         deliveryMode,
         steerRes.reason,
         input.attachments,
+        input.messageId,
       );
     }
     return this.enqueueAndBuildReceipt(
@@ -261,6 +266,7 @@ export class PartnerOrchestrationHub {
       deliveryMode,
       undefined,
       input.attachments,
+      input.messageId,
     );
   }
 
@@ -465,8 +471,9 @@ export class PartnerOrchestrationHub {
     deliveryMode: MessageDeliveryMode,
     steerFallbackReason?: SteerFallbackReason,
     attachments?: readonly ImageAttachment[],
+    messageId?: string,
   ): DelegationReceipt {
-    const msg = createQueuedMessage(senderId, recipientId, text, deliveryMode, attachments);
+    const msg = createQueuedMessage(senderId, recipientId, text, deliveryMode, attachments, messageId);
     state.items.push(msg);
     this.notifyQueueMutated(recipientId, state);
     return {

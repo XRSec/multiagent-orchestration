@@ -6,7 +6,9 @@
  */
 import type { ReactNode } from 'react';
 import { Bot, History, LayoutGrid, Sparkles, Star } from 'lucide-react';
+import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { HarnessId } from '../../types/index.ts';
+import { isClaudeHarnessAvailable } from '../settings/providerAvailability.ts';
 import { MODEL_RAIL_META } from './modelSelectorModel.ts';
 import type { SelectorPaneRail } from './modelSelectorPartner.ts';
 
@@ -105,11 +107,13 @@ function RailEngineGroup({
   activeRail,
   engineFilter,
   claudeLabel,
+  showClaudeEngine,
   onSelectRail,
 }: {
   activeRail: SelectorPaneRail;
   engineFilter: HarnessId | 'all';
   claudeLabel?: string | null;
+  showClaudeEngine: boolean;
   onSelectRail: (rail: SelectorPaneRail) => void;
 }) {
   return (
@@ -122,15 +126,17 @@ function RailEngineGroup({
       >
         <EngineMarkIcon engine="agy" size={16} />
       </RailItemButton>
-      <RailItemButton
-        rail="claude-code"
-        active={activeRail === 'claude-code'}
-        disabled={engineFilter === 'agy'}
-        tooltipOverride={claudeLabel}
-        onSelect={onSelectRail}
-      >
-        <EngineMarkIcon engine="claude-code" size={15} />
-      </RailItemButton>
+      {showClaudeEngine ? (
+        <RailItemButton
+          rail="claude-code"
+          active={activeRail === 'claude-code'}
+          disabled={engineFilter === 'agy'}
+          tooltipOverride={claudeLabel}
+          onSelect={onSelectRail}
+        >
+          <EngineMarkIcon engine="claude-code" size={15} />
+        </RailItemButton>
+      ) : null}
     </>
   );
 }
@@ -150,6 +156,12 @@ export function ModelSelectorRail({
   showPartnersRail?: boolean;
   onSelectRail: (rail: SelectorPaneRail) => void;
 }) {
+  const claudeProviders = useDaemonStore((s) => s.claudeProviders);
+  const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
+  const showClaudeEngine =
+    isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId) ||
+    activeRail === 'claude-code' ||
+    engineFilter === 'claude-code';
   return (
     <nav className="mbot-msel-rail" aria-label="模型分类筛选栏">
       <RailPrimaryGroup activeRail={activeRail} routeCount={routeCount} onSelectRail={onSelectRail} />
@@ -158,6 +170,7 @@ export function ModelSelectorRail({
         activeRail={activeRail}
         engineFilter={engineFilter}
         claudeLabel={claudeLabel}
+        showClaudeEngine={showClaudeEngine}
         onSelectRail={onSelectRail}
       />
       {showPartnersRail ? (

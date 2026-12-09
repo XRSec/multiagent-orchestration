@@ -4,8 +4,11 @@
  * Exports/Usage: Export MBOT_MCP_TOOLS and executeMbotMcpTool from './mbot-mcp-tools.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax), zod, ../contracts.ts, ./mbot-mcp-projection.ts.
  */
+import path from 'node:path';
 import { z } from 'zod';
+import { isMbotControlAuthorized } from '@multiagent/agent-bridge';
 import { EffortLevelSchema, HarnessIdSchema, SessionPermissionModeSchema } from '@multiagent/agent-bridge/contracts';
+import { projectBlackboardPayload } from '../blackboard/blackboard-projection.ts';
 import {
   ConversationKindSchema, ConversationOriginSchema, DistillModeSchema, ManagedHarnessRunStatusSchema,
   MessageDeliveryModeSchema, type CallerIdentity, type DaemonServiceFacade,
@@ -50,6 +53,7 @@ export const MBOT_MCP_TOOLS = [
         systemPrompt: { type: 'string' }, role: { type: 'string' }, title: { type: 'string' }, cwd: { type: 'string' },
         model: { type: 'string' }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'max'] },
         permissionMode: { type: 'string', enum: ['default', 'acceptEdits', 'bypass', 'plan'] },
+        affairKey: { type: 'string' },
         wait: { type: 'boolean' }, timeoutMs: { type: 'number' }, notifyOnComplete: { type: 'boolean' },
       },
       required: ['prompt'],
@@ -72,14 +76,17 @@ export const MBOT_MCP_TOOLS = [
   },
   {
     name: 'mbot_read_blackboard',
-    description: 'Read a conversation active Group Blackboard G/S/U digests and recent E-seq entries (supports conversationId short prefix).',
+    description: 'Read a conversation active Group Blackboard digests, affairs, workflow, and recent E-seq entries (supports conversationId short prefix or cwd lookup, and field/preset filtering).',
     inputSchema: {
       type: 'object',
       properties: {
-        conversationId: { type: 'string' }, beforeSeq: { type: 'number' },
-        limit: { type: 'number' }, includeArchived: { type: 'boolean' },
+        conversationId: { type: 'string' }, cwd: { type: 'string' },
+        fields: { type: 'array', items: { type: 'string' } },
+        excludeFields: { type: 'array', items: { type: 'string' } },
+        preset: { type: 'string', enum: ['compact', 'affairs_only', 'worker_brief', 'verifier_audit', 'distiller', 'full'] },
+        beforeSeq: { type: 'number' }, limit: { type: 'number' }, includeArchived: { type: 'boolean' },
+        callerConversationId: { type: 'string' }, callerPartnerId: { type: 'string' }, callerCwd: { type: 'string' },
       },
-      required: ['conversationId'],
       additionalProperties: false,
     },
   },
@@ -138,6 +145,7 @@ const SpawnHarnessArgsSchema = z.object({
   model: z.string().trim().min(1).optional(),
   effort: EffortLevelSchema.optional(),
   permissionMode: SessionPermissionModeSchema.optional(),
+  affairKey: z.string().trim().min(1).optional(),
   wait: z.boolean().optional(),
   timeoutMs: z.number().finite().positive().optional(),
   notifyOnComplete: z.boolean().optional(),
@@ -154,12 +162,23 @@ const GetStatusArgsSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
 });
 
-const ReadBlackboardArgsSchema = z.object({
-  conversationId: z.string().trim().min(1),
-  beforeSeq: z.number().int().min(1).optional(),
-  limit: z.number().int().min(1).max(100).optional(),
-  includeArchived: z.boolean().optional(),
-});
+const ReadBlackboardArgsSchema = z
+  .object({
+    conversationId: z.string().trim().min(1).optional(),
+    cwd: z.string().trim().min(1).optional(),
+    fields: z.array(z.string().trim().min(1)).optional(),
+    excludeFields: z.array(z.string().trim().min(1)).optional(),
+    preset: z.enum(['compact', 'affairs_only', 'worker_brief', 'verifier_audit', 'distiller', 'full']).optional(),
+    beforeSeq: z.number().int().min(1).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    includeArchived: z.boolean().optional(),
+    callerConversationId: z.string().trim().min(1).optional(),
+    callerPartnerId: z.string().trim().min(1).optional(),
+    callerCwd: z.string().trim().min(1).optional(),
+  })
+  .refine((d) => Boolean(d.conversationId || d.cwd), {
+    message: 'mbot_read_blackboard requires either conversationId or cwd.',
+  });
 
 const ManageHarnessArgsSchema = z.object({
   action: z.enum(['wait', 'steer', 'abort']),
@@ -298,17 +317,26 @@ function runGetStatus(facade: DaemonServiceFacade, rawArgs: unknown): unknown {
   return projectCompactStatusOverview(facade, health, args);
 }
 
-function runReadBlackboard(facade: DaemonServiceFacade, rawArgs: unknown): unknown {
-  const args = ReadBlackboardArgsSchema.parse(rawArgs);
-  const resolvedConvId = resolveConversationIdPrefix(facade, args.conversationId);
-  const snapshot = facade.getConversationBlackboard(resolvedConvId);
+function resolveConversationByCwd(facade: DaemonServiceFacade, cwd: string): string {
+  const norm = path.resolve(cwd.trim());
+  const match = facade.listConversations().find((c) => c.cwd && path.resolve(c.cwd) === norm);
+  if (!match) throw new Error(`Conversation not found for cwd: ${cwd}`);
+  return match.id;
+}
+
+function buildBlackboardFallbackPayload(
+  facade: DaemonServiceFacade,
+  convId: string,
+  args: z.infer<typeof ReadBlackboardArgsSchema>,
+): Record<string, unknown> {
+  const snapshot = facade.getConversationBlackboard(convId);
   const page = facade.pageBlackboardEntries({
-    conversationId: resolvedConvId,
+    conversationId: convId,
     beforeSeq: args.beforeSeq,
     limit: args.limit ?? 20,
     includeArchived: args.includeArchived ?? false,
   });
-  return {
+  const payload: Record<string, unknown> = {
     conversationId: snapshot.conversationId,
     leaseEpoch: snapshot.leaseEpoch,
     unarchivedCount: snapshot.unarchivedCount,
@@ -317,6 +345,48 @@ function runReadBlackboard(facade: DaemonServiceFacade, rawArgs: unknown): unkno
     nextCursor: page.nextCursor,
     total: page.total,
   };
+  const wb = facade.workflowBlackboard;
+  const affairs = snapshot.affairs ?? (typeof wb?.getConversationAffairs === 'function' ? wb.getConversationAffairs(convId) : undefined);
+  const workflow = snapshot.workflow ?? (typeof wb?.getConversationWorkflow === 'function' ? wb.getConversationWorkflow(convId) : undefined);
+  if (affairs !== undefined) payload.affairs = affairs;
+  if (workflow !== undefined) payload.workflow = workflow;
+  return payload;
+}
+
+function resolveCallerAuth(facade: DaemonServiceFacade, partnerId: string): boolean {
+  const partner = facade.listPartners().find((p) => p.partnerId === partnerId);
+  return isMbotControlAuthorized({ partnerId, mbotControlEnabled: partner?.mbotControlEnabled });
+}
+
+function canUseFilteredRead(
+  facade: DaemonServiceFacade,
+  args: z.infer<typeof ReadBlackboardArgsSchema>,
+  wantsProjection: boolean,
+): boolean {
+  if (typeof facade.workflowBlackboard?.readBlackboardFiltered !== 'function') return false;
+  if (args.beforeSeq !== undefined || args.includeArchived !== undefined) return false;
+  return wantsProjection || Boolean(args.cwd) || Boolean(args.callerConversationId);
+}
+
+function runReadBlackboard(facade: DaemonServiceFacade, rawArgs: unknown, caller: CallerIdentity): unknown {
+  const args = ReadBlackboardArgsSchema.parse(rawArgs);
+  const resolvedConvId = args.conversationId ? resolveConversationIdPrefix(facade, args.conversationId) : undefined;
+  const wantsProjection = [args.fields?.length, args.excludeFields?.length, args.preset].some(Boolean);
+  if (canUseFilteredRead(facade, args, wantsProjection)) {
+    const callerPartnerId = args.callerPartnerId ?? caller.callerId;
+    const isMbotControlAuthorized = args.callerConversationId ? resolveCallerAuth(facade, callerPartnerId) : undefined;
+    return facade.workflowBlackboard!.readBlackboardFiltered({
+      conversationId: resolvedConvId, cwd: args.cwd, fields: args.fields,
+      excludeFields: args.excludeFields, preset: args.preset, entryLimit: args.limit,
+      callerConversationId: args.callerConversationId, callerPartnerId,
+      callerCwd: args.callerCwd, isMbotControlAuthorized,
+    });
+  }
+  const convId = resolvedConvId ?? resolveConversationByCwd(facade, args.cwd!);
+  const payload = buildBlackboardFallbackPayload(facade, convId, args);
+  return wantsProjection
+    ? projectBlackboardPayload(payload, { fields: args.fields, excludeFields: args.excludeFields, preset: args.preset })
+    : payload;
 }
 
 async function runManageHarnessWait(
@@ -368,7 +438,7 @@ const MCP_TOOL_EXECUTORS: Record<string, McpToolExecutor> = {
   mbot_dispatch_conversation: (facade, rawArgs, caller) => runDispatchConversation(facade, rawArgs, caller),
   mbot_spawn_harness: (facade, rawArgs) => runSpawnHarness(facade, rawArgs),
   mbot_get_status: (facade, rawArgs) => runGetStatus(facade, rawArgs),
-  mbot_read_blackboard: (facade, rawArgs) => runReadBlackboard(facade, rawArgs),
+  mbot_read_blackboard: (facade, rawArgs, caller) => runReadBlackboard(facade, rawArgs, caller),
   mbot_manage_harness: (facade, rawArgs) => runManageHarness(facade, rawArgs),
   mbot_respond_permission: (facade, rawArgs) => runRespondPermission(facade, rawArgs),
 };

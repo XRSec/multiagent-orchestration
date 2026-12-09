@@ -16,6 +16,7 @@ import type {
   RoutineRecord, SenderKind, TaskHandoffRecord, TaskHandoffStatus, TopicThreadRecord,
   UpdateConversationInput, UpdateRoutineInput,
 } from '../contracts.ts';
+import { resolveScopeAgyAccountId, UPSERT_PARTNER_SCOPE_SESSION_SQL } from './agy-account-column.ts';
 import { buildConversationUpdateParams, serializeConversationMeta } from './conversation-meta-migration.ts';
 import {
   asNumber, asOptString, initializeDatabase, mapConversationBase, mapHandoffRow, mapMemberRow,
@@ -34,6 +35,10 @@ export class DaemonSqliteStore {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
     initializeDatabase(this.db);
+  }
+
+  get database(): DatabaseSync {
+    return this.db;
   }
 
   close(): void {
@@ -72,6 +77,7 @@ export class DaemonSqliteStore {
       ...(record.defaultPermissionMode ? { defaultPermissionMode: record.defaultPermissionMode } : {}),
       ...(record.mainAgent !== undefined ? { mainAgent: record.mainAgent } : {}),
       ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
+      ...(record.guideOnly !== undefined ? { guideOnly: record.guideOnly } : {}),
     };
     this.db.prepare(
       `INSERT INTO partners (partner_id, name, description, default_harness, model_tier,
@@ -145,8 +151,8 @@ export class DaemonSqliteStore {
     const existing = this.getConversation(conversationId);
     if (!existing) throw new Error(`Conversation not found: ${conversationId}`);
     const next = buildConversationUpdateParams(existing, patch, new Date().toISOString());
-    this.db.prepare('UPDATE conversations SET title = ?, cwd = ?, meta_json = ?, archived_at = ?, trashed_at = ?, updated_at = ? WHERE id = ?')
-      .run(next.title, next.cwd, next.metaJson, next.archivedAt, next.trashedAt, next.updatedAt, conversationId);
+    this.db.prepare('UPDATE conversations SET title = ?, reply_mode = ?, cwd = ?, meta_json = ?, archived_at = ?, trashed_at = ?, updated_at = ? WHERE id = ?')
+      .run(next.title, patch.replyMode ?? existing.replyMode, next.cwd, next.metaJson, next.archivedAt, next.trashedAt, next.updatedAt, conversationId);
     return this.getConversation(conversationId)!;
   }
 
@@ -248,18 +254,12 @@ export class DaemonSqliteStore {
   upsertPartnerScopeSession(record: Omit<PartnerScopeSessionRecord, 'scopeKey'> & { scopeKey?: string }): PartnerScopeSessionRecord {
     const scopeKey = record.scopeKey ?? buildScopeKey(record.conversationId, record.threadId, record.partnerId);
     const full: PartnerScopeSessionRecord = { ...record, scopeKey };
-    this.db.prepare(
-      `INSERT INTO partner_thread_sessions (
-         scope_key, conversation_id, thread_id, partner_id, harness,
-         daemon_session_id, external_session_id, runtime_epoch_sha256, launch_command_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(scope_key) DO UPDATE SET
-         harness = excluded.harness, daemon_session_id = excluded.daemon_session_id,
-         external_session_id = COALESCE(excluded.external_session_id, partner_thread_sessions.external_session_id),
-         runtime_epoch_sha256 = excluded.runtime_epoch_sha256,
-         launch_command_json = COALESCE(excluded.launch_command_json, partner_thread_sessions.launch_command_json),
-         updated_at = excluded.updated_at`,
-    ).run(full.scopeKey, full.conversationId, full.threadId, full.partnerId, full.harness, full.daemonSessionId, full.externalSessionId ?? null, full.runtimeEpochSha256, serializeLaunchCommand(full.launchCommand), full.updatedAt);
+    this.db.prepare(UPSERT_PARTNER_SCOPE_SESSION_SQL).run(
+      full.scopeKey, full.conversationId, full.threadId, full.partnerId, full.harness,
+      full.daemonSessionId, full.externalSessionId ?? null,
+      resolveScopeAgyAccountId(full.harness, full.agyAccountId),
+      full.runtimeEpochSha256, serializeLaunchCommand(full.launchCommand), full.updatedAt,
+    );
     return full;
   }
 

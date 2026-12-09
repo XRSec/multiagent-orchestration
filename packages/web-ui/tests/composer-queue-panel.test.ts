@@ -37,6 +37,11 @@ import {
   subscribeComposerFocus,
 } from '../src/features/composer/queueEditStore.ts';
 import {
+  getMessageEditTarget,
+  resetMessageEditStore,
+  startMessageEdit,
+} from '../src/features/composer/messageEditStore.ts';
+import {
   toScopeKey,
   type ChatMessageRecord,
   type ConversationQueueItem,
@@ -376,13 +381,29 @@ test('daemonStore previewRewind, commitRewind (draft refill & reload), and forkC
   assert.deepEqual(store.getState().messagesByScope[scopeKey]?.map((m) => m.id), ['m1', 'm2']);
   assert.equal(store.getState().draftsByScope[scopeKey], 'Follow-up prompt');
 
-  // When includeTarget is true (inline edit-and-resend), commitRewind should not overwrite composer draft.
-  store.setDraft('c1', null, 'Keep my composer draft');
-  await store.commitRewind('c1', {
-    targetMessageId: 'm1',
+  // Default commitRewind refills composer draft even when includeTarget is true (inclusive RewindConfirmDialog).
+  store.setDraft('c1', null, 'Old unsent draft');
+  const inclusiveRes = await store.commitRewind('c1', {
+    targetMessageId: 'm2',
     includeTarget: true,
     restoreFiles: false,
+    threadId: null,
   });
+  assert.equal(inclusiveRes.includeTarget, true);
+  assert.equal(store.getState().draftsByScope[scopeKey], 'Follow-up prompt');
+
+  // When refillDraft is explicitly false (Edit-and-Resend), commitRewind preserves the active composer draft.
+  store.setDraft('c1', null, 'Keep my composer draft');
+  await store.commitRewind(
+    'c1',
+    {
+      targetMessageId: 'm1',
+      includeTarget: true,
+      restoreFiles: false,
+      threadId: null,
+    },
+    { refillDraft: false },
+  );
   assert.equal(store.getState().draftsByScope[scopeKey], 'Keep my composer draft');
   assert.deepEqual(store.getState().messagesByScope[scopeKey], []);
 
@@ -523,7 +544,11 @@ test('createSseController registers queue_updated and messages_rewound listeners
 
 test('T16B queueEditStore stashes/restores draft across switching, cancel, save, pull-back, and external drain', async (t) => {
   resetQueueEditStore();
-  t.after(() => resetQueueEditStore());
+  resetMessageEditStore();
+  t.after(() => {
+    resetQueueEditStore();
+    resetMessageEditStore();
+  });
 
   const q1 = makeQueueItem({ messageId: 'q-1', recipientId: 'alpha', position: 0, text: 'Alpha prompt' });
   const q2 = makeQueueItem({ messageId: 'q-2', recipientId: 'beta', position: 1, text: 'Beta prompt' });
@@ -600,6 +625,22 @@ test('T16B queueEditStore stashes/restores draft across switching, cancel, save,
   assert.equal(reconcileQueueEditWithItems(scopeKey, []), true);
   assert.equal(getQueueEditTarget(scopeKey), null);
   assert.equal(store.getState().draftsByScope[scopeKey], 'In-progress edit text');
+
+  // Mutual exclusion: starting queue item edit cancels an active messageEditTarget while preserving the original unsent draft.
+  store.setDraft('c1', null, 'Original unsent draft');
+  startMessageEdit({ conversationId: 'c1', threadId: null, messageId: 'm-user-1', text: 'User message text' }, store);
+  assert.equal(getMessageEditTarget(scopeKey)?.messageId, 'm-user-1');
+  assert.equal(store.getState().draftsByScope[scopeKey], 'User message text');
+
+  const mutexQueueTarget = startQueueItemEdit(
+    { conversationId: 'c1', threadId: null, messageId: q1.messageId, recipientId: q1.recipientId, text: q1.text },
+    store,
+  );
+  assert.equal(getMessageEditTarget(scopeKey), null);
+  assert.equal(mutexQueueTarget.stashedDraft, 'Original unsent draft');
+  assert.equal(store.getState().draftsByScope[scopeKey], q1.text);
+  cancelQueueItemEdit(scopeKey, store);
+  assert.equal(store.getState().draftsByScope[scopeKey], 'Original unsent draft');
 });
 
 test('T16B source contracts: zero nested textarea in ComposerQueuePanel and <= 500L / <= 50L AST limits', () => {

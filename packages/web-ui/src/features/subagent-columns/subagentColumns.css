@@ -62,7 +62,7 @@
 
 .mbot-subagent-pane--route .mbot-managed-pane__controls {
   width: 100%;
-  max-width: 760px;
+  max-width: var(--mbot-reading-max-w);
   margin: 0 auto;
 }
 

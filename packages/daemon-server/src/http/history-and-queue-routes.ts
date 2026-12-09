@@ -6,6 +6,7 @@
  */
 import {
   ForkConversationBodySchema,
+  GroupWakeSteerBodySchema,
   MoveQueueMessageBodySchema,
   QueueTargetBodySchema,
   RewindCommitBodySchema,
@@ -77,6 +78,31 @@ function buildRewindAndForkRoutes(facade: DaemonServiceFacade, helpers: HttpRout
   ];
 }
 
+function buildGroupWakeRoutes(facade: DaemonServiceFacade, helpers: HttpRouteHelpers): RouteDef[] {
+  const { route, sendJson, readJsonBody, parseSchema } = helpers;
+  return [
+    route('GET', '/api/conversations/:id/group-wake', ({ res, url }, params) => {
+      const threadId = parseQueryThreadId(url.searchParams);
+      const wakes = facade.listGroupWakes(params.id, threadId);
+      sendJson(res, 200, { ok: true, data: { conversationId: params.id, threadId, wakes } });
+    }),
+    route('DELETE', '/api/conversations/:id/group-wake/:partnerId', ({ res, url }, params) => {
+      const data = facade.cancelGroupWake(params.id, params.partnerId, parseQueryThreadId(url.searchParams));
+      sendJson(res, 200, { ok: true, data });
+    }),
+    route('POST', '/api/conversations/:id/group-wake/:partnerId/steer', async ({ req, res, url }, params) => {
+      const body = parseSchema(GroupWakeSteerBodySchema, await readJsonBody(req));
+      const threadId = body.threadId !== undefined ? body.threadId : parseQueryThreadId(url.searchParams);
+      const data = await facade.steerGroupWake(params.id, params.partnerId, threadId);
+      sendJson(res, 200, { ok: true, data });
+    }),
+  ];
+}
+
 export function buildHistoryAndQueueRoutes(facade: DaemonServiceFacade, helpers: HttpRouteHelpers): RouteDef[] {
-  return [...buildQueueRoutes(facade, helpers), ...buildRewindAndForkRoutes(facade, helpers)];
+  return [
+    ...buildQueueRoutes(facade, helpers),
+    ...buildRewindAndForkRoutes(facade, helpers),
+    ...buildGroupWakeRoutes(facade, helpers),
+  ];
 }

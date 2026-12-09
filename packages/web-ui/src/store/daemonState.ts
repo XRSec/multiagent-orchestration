@@ -6,22 +6,25 @@
  */
 import {
   createEmptyCapabilitiesSnapshot, createDefaultEnginesStatus, createDefaultModelsCatalog, createDefaultWorkbenchSettings, toScopeKey,
-  type ActivePartnerTurn, type BlackboardSnapshot, type CapabilitiesSnapshot, type ChatMessageRecord,
+  type ActivePartnerTurn, type AgyPoolStrategy, type AntigravityAccountSummary, type BlackboardSnapshot, type CapabilitiesSnapshot, type ChatMessageRecord,
   type ClaudeLocalProviderSummary, type ClaudeProviderProfile, type ConnectionStatus, type ConversationQueueItem, type ConversationRecord,
-  type DaemonHealthSnapshot, type DaemonStreamEnvelope, type EnginesStatusSnapshot, type ImportScanResult,
-  type ManagedHarnessRunRecord, type MessageDispatchResult, type ModelsCatalogSnapshot, type NormalizedToolCall, type NormalizedTurnEvent,
+  type DaemonAgyApiProvidersState, type DaemonHealthSnapshot, type DaemonStreamEnvelope, type DaemonStreamPayload, type DiscoveredSkillSummary, type EnginesStatusSnapshot, type GroupWakeRecord, type ImportScanResult,
+  type ManagedHarnessRunRecord, type MessageDispatchResult, type ModelsCatalogSnapshot, type NormalizedTurnEvent,
   type PartnerDetailRecord, type PermissionTicketRecord, type RegisteredPartnerRecord, type ReplyQuoteTarget,
   type RoutineRecord, type ScopeKey, type SettingsTabId, type SmartRouteRecord, type SubagentPaneEntry,
   type TaskHandoffRecord, type ThemeMode, type TopicThreadRecord, type WorkbenchNavTab, type WorkbenchSettings,
 } from '../types/index.ts';
 import { upsertManagedHarnessRun } from './managedHarnessState.ts';
 import { applyMessagesRewoundEnvelope, applyQueueUpdatedEnvelope } from './daemonStateHistory.ts';
+import { applyGroupWakeUpdated, clearConversationGroupWakes } from './groupWakeState.ts';
+import { createTurnRecord, reconcileActiveTurnSegments, reduceTurnEvent } from './turnSegments.ts';
+import { applyWorkflowUpdatedToState, createInitialWorkflowSlice, type WorkflowStoreSlice } from './workflowState.ts';
 import {
   SIDEBAR_WIDTH_DEFAULT, SUBAGENT_PANE_WIDTH_DEFAULT, THREAD_DRAWER_WIDTH_DEFAULT,
   clampSidebarWidth, clampSubagentPaneWidth, clampThreadDrawerWidth,
 } from './storage.ts';
 
-export interface DaemonState {
+export interface DaemonState extends DaemonAgyApiProvidersState, WorkflowStoreSlice {
   daemonBaseUrl: string; connectionStatus: ConnectionStatus; lastError: string | null;
   health: DaemonHealthSnapshot | null; latestSeq: number; theme: ThemeMode; activeNav: WorkbenchNavTab;
   activeConversationId: string | null; activeThreadId: string | null;
@@ -41,6 +44,7 @@ export interface DaemonState {
   lastReadSeqByConv: Record<string, number>;
   lastDispatchesByScope: Record<ScopeKey, MessageDispatchResult[]>;
   queuedItemsByScope: Record<ScopeKey, ConversationQueueItem[]>;
+  groupWakesByScope: Record<ScopeKey, GroupWakeRecord[]>;
   sidebarCollapsed: boolean; sidebarWidth: number; partnersSectionCollapsed: boolean;
   sidebarSearchQuery: string; pinnedConversationIds: string[];
   threadDrawerWidth: number; openSubagentPanes: SubagentPaneEntry[]; subagentPaneWidth: number;
@@ -49,10 +53,11 @@ export interface DaemonState {
   partnerSoulCache: Record<string, string>; settings: WorkbenchSettings; settingsSaving: boolean;
   activeSettingsTab: SettingsTabId; partnerDetailsById: Record<string, PartnerDetailRecord>;
   enginesStatus: EnginesStatusSnapshot; enginesLoading: boolean;
+  agyAccounts: AntigravityAccountSummary[]; agyPoolStrategy: AgyPoolStrategy; agyAccountsLoading: boolean; agyBrowserLoginRunning: boolean; agyBrowserLoginError: string | null;
   modelsCatalog: ModelsCatalogSnapshot; modelsLoading: boolean; smartRoutes: SmartRouteRecord[];
   claudeLocalProviders: ClaudeLocalProviderSummary[]; claudeProviders: ClaudeProviderProfile[];
   activeClaudeProviderId: string | null; claudeProvidersLoading: boolean;
-  capabilities: CapabilitiesSnapshot; capabilitiesLoading: boolean;
+  capabilities: CapabilitiesSnapshot; capabilitiesLoading: boolean; discoveredSkills: DiscoveredSkillSummary[];
   blackboardByConv: Record<string, BlackboardSnapshot>; blackboardLoadingByConv: Record<string, boolean>;
 }
 
@@ -82,10 +87,13 @@ function buildInitialConfigSlice(options?: InitialDaemonStateOptions) {
     partnerSoulCache: {}, settings: options?.settings ?? createDefaultWorkbenchSettings(), settingsSaving: false,
     activeSettingsTab: 'general' as SettingsTabId, partnerDetailsById: {},
     enginesStatus: createDefaultEnginesStatus(), enginesLoading: false,
+    agyAccounts: [], agyPoolStrategy: 'least-busy' as AgyPoolStrategy, agyAccountsLoading: false, agyBrowserLoginRunning: false, agyBrowserLoginError: null,
+    agyApiProviders: [], agyApiProvidersLoading: false,
     modelsCatalog: createDefaultModelsCatalog(), modelsLoading: false,
     smartRoutes: [], claudeLocalProviders: [], claudeProviders: [], activeClaudeProviderId: null, claudeProvidersLoading: false,
-    capabilities: createEmptyCapabilitiesSnapshot(), capabilitiesLoading: false,
+    capabilities: createEmptyCapabilitiesSnapshot(), capabilitiesLoading: false, discoveredSkills: [],
     blackboardByConv: {}, blackboardLoadingByConv: {},
+    ...createInitialWorkflowSlice(),
   };
 }
 
@@ -96,7 +104,7 @@ export function createInitialDaemonState(options?: InitialDaemonStateOptions): D
     partners: [], conversations: [], threadsByConv: {}, messagesByScope: {},
     hasMoreOlderByScope: {}, loadingOlderByScope: {}, oldestRowIdByScope: {}, activeTurnsByScope: {},
     permissionsByConv: {}, handoffsByConv: {}, managedHarnessesByConv: {}, routines: [],
-    draftsByScope: {}, replyTargetByScope: {}, lastReadSeqByConv: options?.lastReadSeqByConv ?? {}, lastDispatchesByScope: {}, queuedItemsByScope: {},
+    draftsByScope: {}, replyTargetByScope: {}, lastReadSeqByConv: options?.lastReadSeqByConv ?? {}, lastDispatchesByScope: {}, queuedItemsByScope: {}, groupWakesByScope: {},
     ...buildInitialLayoutSlice(options),
     ...buildInitialConfigSlice(options),
   };
@@ -166,72 +174,34 @@ export function applyPendingPermissionsSnapshot(
   return { ...state, permissionsByConv: grouped };
 }
 
-export function applyActiveTurnsSnapshot(
-  state: DaemonState,
-  turns: readonly ActivePartnerTurn[],
-): DaemonState {
+function collectKeptErrorTurns(
+  activeTurnsByScope: Record<ScopeKey, Record<string, ActivePartnerTurn>>,
+): Record<ScopeKey, Record<string, ActivePartnerTurn>> {
   const nextByScope: Record<ScopeKey, Record<string, ActivePartnerTurn>> = {};
-  for (const [scopeKey, byPartner] of Object.entries(state.activeTurnsByScope)) {
+  for (const [scopeKey, byPartner] of Object.entries(activeTurnsByScope)) {
     const keptErrors: Record<string, ActivePartnerTurn> = {};
     for (const [pid, turn] of Object.entries(byPartner)) {
       if (turn.status === 'error') keptErrors[pid] = turn;
     }
     if (Object.keys(keptErrors).length > 0) nextByScope[scopeKey] = keptErrors;
   }
+  return nextByScope;
+}
+
+export function applyActiveTurnsSnapshot(
+  state: DaemonState,
+  turns: readonly ActivePartnerTurn[],
+): DaemonState {
+  const nextByScope = collectKeptErrorTurns(state.activeTurnsByScope);
   for (const turn of turns) {
     if (!turn || !turn.conversationId || !turn.partnerId) continue;
     const scopeKey = toScopeKey(turn.conversationId, turn.threadId ?? null);
+    const existing = state.activeTurnsByScope[scopeKey]?.[turn.partnerId];
     const scopeMap = nextByScope[scopeKey] ?? {};
-    scopeMap[turn.partnerId] = turn;
+    scopeMap[turn.partnerId] = reconcileActiveTurnSegments(turn, existing);
     nextByScope[scopeKey] = scopeMap;
   }
   return { ...state, activeTurnsByScope: nextByScope };
-}
-
-function createTurnRecord(
-  conversationId: string,
-  threadId: string | null,
-  daemonSessionId: string,
-  event: NormalizedTurnEvent,
-): ActivePartnerTurn {
-  return {
-    daemonSessionId, turnId: event.turnId, partnerId: event.partnerId, conversationId, threadId,
-    status: 'running', textBuffer: '', thinkingBuffer: '', toolCalls: {}, toolCallOrder: [],
-    startedAt: event.timestamp, updatedAt: event.timestamp,
-  };
-}
-
-function upsertToolCall(turn: ActivePartnerTurn, call: NormalizedToolCall): ActivePartnerTurn {
-  const exists = call.toolCallId in turn.toolCalls;
-  return {
-    ...turn,
-    toolCalls: { ...turn.toolCalls, [call.toolCallId]: call },
-    toolCallOrder: exists ? turn.toolCallOrder : [...turn.toolCallOrder, call.toolCallId],
-  };
-}
-
-function reduceTurnEvent(
-  turn: ActivePartnerTurn,
-  event: NormalizedTurnEvent,
-): ActivePartnerTurn {
-  const updated = { ...turn, updatedAt: event.timestamp };
-  switch (event.kind) {
-    case 'text_delta':
-      return { ...updated, textBuffer: `${updated.textBuffer}${event.delta}` };
-    case 'thinking_delta':
-      return { ...updated, thinkingBuffer: `${updated.thinkingBuffer}${event.delta}` };
-    case 'tool_call':
-    case 'tool_call_update':
-      return upsertToolCall(updated, event.call);
-    case 'turn_completed':
-      return turn.status === 'error'
-        ? { ...updated, stopReason: event.stopReason }
-        : { ...updated, status: 'completed', stopReason: event.stopReason };
-    case 'turn_error':
-      return { ...updated, status: 'error', errorMessage: event.message };
-    default:
-      return updated;
-  }
 }
 
 function removePartnerTurn(
@@ -330,21 +300,24 @@ function updateThreadsTimestamp(
   };
 }
 
+function reconcileTurnsOnMessageCreated(
+  turnsByScope: Record<ScopeKey, Record<string, ActivePartnerTurn>>,
+  scopeKey: ScopeKey,
+  message: ChatMessageRecord,
+): Record<ScopeKey, Record<string, ActivePartnerTurn>> {
+  const isTurnError = message.meta?.kind === 'turn_error';
+  if (message.senderKind !== 'partner') {
+    return isTurnError ? removeMatchingErrorTurns(turnsByScope, scopeKey, message.turnId) : turnsByScope;
+  }
+  const currentTurn = turnsByScope[scopeKey]?.[message.senderId];
+  const shouldClear = !currentTurn || currentTurn.turnId === message.turnId || !message.turnId || (isTurnError && currentTurn.status === 'error');
+  return shouldClear ? removePartnerTurn(turnsByScope, scopeKey, message.senderId) : turnsByScope;
+}
+
 function applyMessageCreatedPayload(state: DaemonState, message: ChatMessageRecord): DaemonState {
   const scopeKey = toScopeKey(message.conversationId, message.threadId);
-  const isSuppressedNoReply = message.senderKind === 'partner' && message.content.trim() === 'NO_REPLY';
-  let nextTurns = state.activeTurnsByScope;
-
-  const isTurnError = message.meta?.kind === 'turn_error';
-  if (message.senderKind === 'partner') {
-    const currentTurn = nextTurns[scopeKey]?.[message.senderId];
-    if (!currentTurn || currentTurn.turnId === message.turnId || !message.turnId || (isTurnError && currentTurn.status === 'error')) {
-      nextTurns = removePartnerTurn(nextTurns, scopeKey, message.senderId);
-    }
-  } else if (isTurnError) {
-    nextTurns = removeMatchingErrorTurns(nextTurns, scopeKey, message.turnId);
-  }
-  if (isSuppressedNoReply) {
+  const nextTurns = reconcileTurnsOnMessageCreated(state.activeTurnsByScope, scopeKey, message);
+  if (message.senderKind === 'partner' && message.content.trim() === 'NO_REPLY') {
     return nextTurns === state.activeTurnsByScope ? state : { ...state, activeTurnsByScope: nextTurns };
   }
 
@@ -426,6 +399,7 @@ function clearDeletedConvTransientMaps(state: DaemonState, conversationId: strin
     managedHarnessesByConv: omitByKey(state.managedHarnessesByConv, conversationId),
     blackboardByConv: omitByKey(state.blackboardByConv, conversationId),
     blackboardLoadingByConv: omitByKey(state.blackboardLoadingByConv, conversationId),
+    workflowByConv: omitByKey(state.workflowByConv, conversationId), workflowBusyByConv: omitByKey(state.workflowBusyByConv, conversationId),
     lastReadSeqByConv: omitByKey(state.lastReadSeqByConv, conversationId),
     messagesByScope: omitByScopePrefix(state.messagesByScope, conversationId),
     hasMoreOlderByScope: omitByScopePrefix(state.hasMoreOlderByScope, conversationId),
@@ -436,6 +410,7 @@ function clearDeletedConvTransientMaps(state: DaemonState, conversationId: strin
     replyTargetByScope: omitByScopePrefix(state.replyTargetByScope, conversationId),
     lastDispatchesByScope: omitByScopePrefix(state.lastDispatchesByScope, conversationId),
     queuedItemsByScope: omitByScopePrefix(state.queuedItemsByScope, conversationId),
+    groupWakesByScope: clearConversationGroupWakes(state.groupWakesByScope, conversationId),
   };
 }
 
@@ -451,39 +426,47 @@ function applyConversationDeletedPayload(state: DaemonState, conversationId: str
   };
 }
 
+function applyPartnerSkippedPayload(
+  state: DaemonState,
+  envelope: DaemonStreamEnvelope,
+  partnerId: string,
+): DaemonState {
+  if (!envelope.conversationId) return state;
+  const scopeKey = toScopeKey(envelope.conversationId, envelope.threadId ?? null);
+  const nextTurns = removePartnerTurn(state.activeTurnsByScope, scopeKey, partnerId);
+  return nextTurns === state.activeTurnsByScope ? state : { ...state, activeTurnsByScope: nextTurns };
+}
+
+type StreamPayloadType = DaemonStreamPayload['type'];
+type StreamEnvelopeHandler<K extends StreamPayloadType> = (
+  state: DaemonState,
+  envelope: DaemonStreamEnvelope,
+  payload: Extract<DaemonStreamPayload, { type: K }>,
+) => DaemonState;
+type StreamEnvelopeHandlerMap = {
+  [K in StreamPayloadType]: StreamEnvelopeHandler<K>;
+};
+
+const STREAM_ENVELOPE_HANDLERS: StreamEnvelopeHandlerMap = {
+  turn_event: (s, env, p) => applyTurnEventPayload(s, env, p.daemonSessionId, p.event),
+  message_created: (s, _env, p) => applyMessageCreatedPayload(s, p.message),
+  partner_skipped: (s, env, p) => applyPartnerSkippedPayload(s, env, p.partnerId),
+  permission_ticket: (s, _env, p) => applyPermissionTicketPayload(s, p.ticket),
+  handoff_updated: (s, _env, p) => applyHandoffUpdatedPayload(s, p.handoff),
+  routine_triggered: (s, env, p) => applyRoutineTriggeredPayload(s, env, p.routineId, p.suppressedIdle),
+  managed_harness_updated: (s, _env, p) => upsertManagedHarnessRun(s, p.run),
+  conversation_upserted: (s, _env, p) => applyConversationUpsertedPayload(s, p.conversation),
+  conversation_deleted: (s, _env, p) => applyConversationDeletedPayload(s, p.conversationId),
+  queue_updated: (s, _env, p) => applyQueueUpdatedEnvelope(s, p),
+  messages_rewound: (s, _env, p) => applyMessagesRewoundEnvelope(s, p),
+  workflow_updated: (s, _env, p) => applyWorkflowUpdatedToState(s, p.conversationId, p.workflow),
+  group_wake_updated: (s, _env, p) => ({ ...s, groupWakesByScope: applyGroupWakeUpdated(s.groupWakesByScope, p) }),
+};
+
 export function applyStreamEnvelope(state: DaemonState, envelope: DaemonStreamEnvelope): DaemonState {
   const nextSeq = Math.max(state.latestSeq, envelope.seq);
   const baseState = nextSeq === state.latestSeq ? state : { ...state, latestSeq: nextSeq };
   const payload = envelope.payload;
-
-  switch (payload.type) {
-    case 'turn_event':
-      return applyTurnEventPayload(baseState, envelope, payload.daemonSessionId, payload.event);
-    case 'message_created':
-      return applyMessageCreatedPayload(baseState, payload.message);
-    case 'partner_skipped': {
-      if (!envelope.conversationId) return baseState;
-      const scopeKey = toScopeKey(envelope.conversationId, envelope.threadId ?? null);
-      const nextTurns = removePartnerTurn(baseState.activeTurnsByScope, scopeKey, payload.partnerId);
-      return nextTurns === baseState.activeTurnsByScope
-        ? baseState
-        : { ...baseState, activeTurnsByScope: nextTurns };
-    }
-    case 'permission_ticket':
-      return applyPermissionTicketPayload(baseState, payload.ticket);
-    case 'handoff_updated':
-      return applyHandoffUpdatedPayload(baseState, payload.handoff);
-    case 'routine_triggered':
-      return applyRoutineTriggeredPayload(baseState, envelope, payload.routineId, payload.suppressedIdle);
-    case 'managed_harness_updated':
-      return upsertManagedHarnessRun(baseState, payload.run);
-    case 'conversation_upserted':
-      return applyConversationUpsertedPayload(baseState, payload.conversation);
-    case 'conversation_deleted':
-      return applyConversationDeletedPayload(baseState, payload.conversationId);
-    case 'queue_updated':
-      return applyQueueUpdatedEnvelope(baseState, payload);
-    case 'messages_rewound':
-      return applyMessagesRewoundEnvelope(baseState, payload);
-  }
+  const handler = STREAM_ENVELOPE_HANDLERS[payload.type] as StreamEnvelopeHandler<typeof payload.type> | undefined;
+  return handler ? handler(baseState, envelope, payload) : baseState;
 }

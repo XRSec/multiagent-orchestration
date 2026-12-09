@@ -1,0 +1,183 @@
+/**
+ * Purpose: Store actions for the Track T28 Antigravity multi-account pool (load, batch/local import, browser OAuth login/cancel, pause/delete, strategy, and per-account usage refresh).
+ * Context: Composed into daemonStoreAntigravity.ts to keep every store module <= 260 lines and every function <= 45 lines.
+ * Exports/Usage: Export AgyPoolStoreActions and buildAgyPoolStoreActions.
+ * Prerequisites: ../types/index.ts and ./daemonSse.ts.
+ */
+import type {
+  AgyAccountDeleteResult,
+  AgyAccountMutationResult,
+  AgyBrowserLoginResult,
+  AgyCancelBrowserLoginResult,
+  AgyPoolStrategy,
+  AntigravityAccountsSnapshot,
+  ImportAgyBatchResult,
+  UpdateAgyAccountInput,
+  UpdateAgyAllocationsInput,
+} from '../types/index.ts';
+import type { StoreRuntime } from './daemonSse.ts';
+
+export interface AgyPoolStoreActions {
+  loadAntigravityAccounts(): Promise<AntigravityAccountsSnapshot>;
+  importAntigravityTokens(rawInput: string, label?: string): Promise<ImportAgyBatchResult>;
+  importLocalAntigravityAccounts(): Promise<ImportAgyBatchResult>;
+  loginAntigravityAccountBrowser(label?: string): Promise<AgyBrowserLoginResult>;
+  cancelAntigravityBrowserLogin(): Promise<AgyCancelBrowserLoginResult>;
+  updateAntigravityAccount(id: string, patch: UpdateAgyAccountInput): Promise<AgyAccountMutationResult>;
+  deleteAntigravityAccount(id: string): Promise<AgyAccountDeleteResult>;
+  updateAntigravityPoolStrategy(strategy: AgyPoolStrategy): Promise<AntigravityAccountsSnapshot>;
+  updateAntigravityAllocations(input: UpdateAgyAllocationsInput): Promise<boolean>;
+  refreshAntigravityAccountUsage(id: string): Promise<AgyAccountMutationResult>;
+}
+
+function readFallbackPoolSnapshot(rt: StoreRuntime): AntigravityAccountsSnapshot {
+  const s = rt.getState();
+  return {
+    strategy: s.agyPoolStrategy,
+    defaultAccountId: s.agyAccounts.find((a) => a.isDefault)?.id ?? null,
+    accounts: s.agyAccounts,
+    browserLogin: {
+      running: s.agyBrowserLoginRunning,
+      startedAt: null,
+      stage: null,
+      lastError: s.agyBrowserLoginError,
+    },
+  };
+}
+
+function applyPoolSnapshot(rt: StoreRuntime, snapshot: AntigravityAccountsSnapshot): void {
+  rt.setState((prev) => ({
+    ...prev,
+    agyAccounts: snapshot.accounts,
+    agyPoolStrategy: snapshot.strategy,
+    agyAccountsLoading: false,
+    agyBrowserLoginRunning: snapshot.browserLogin.running,
+    agyBrowserLoginError: snapshot.browserLogin.lastError,
+  }));
+}
+
+function refreshStatusAndCatalog(rt: StoreRuntime, refreshCatalogSilently: () => void): void {
+  const client = rt.getClient();
+  if (client.getEnginesStatus) {
+    void client.getEnginesStatus(false)
+      .then((enginesStatus) => rt.setState((prev) => ({ ...prev, enginesStatus })))
+      .catch(() => null);
+  }
+  refreshCatalogSilently();
+}
+
+async function runPoolMutation<T extends { readonly snapshot: AntigravityAccountsSnapshot }>(
+  rt: StoreRuntime,
+  refreshCatalogSilently: () => void,
+  work: () => Promise<T>,
+): Promise<T> {
+  const res = await work();
+  applyPoolSnapshot(rt, res.snapshot);
+  refreshStatusAndCatalog(rt, refreshCatalogSilently);
+  return res;
+}
+
+function buildLoginAndImportActions(
+  rt: StoreRuntime,
+  refreshCatalogSilently: () => void,
+): Pick<
+  AgyPoolStoreActions,
+  'importAntigravityTokens' | 'importLocalAntigravityAccounts' | 'loginAntigravityAccountBrowser' | 'cancelAntigravityBrowserLogin'
+> {
+  return {
+    importAntigravityTokens(rawInput, label) {
+      const client = rt.getClient();
+      if (!client.importAntigravityTokens) throw new Error('Daemon client does not support importAntigravityTokens.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.importAntigravityTokens!(rawInput, label));
+    },
+    importLocalAntigravityAccounts() {
+      const client = rt.getClient();
+      if (!client.importLocalAntigravityAccounts) throw new Error('Daemon client does not support importLocalAntigravityAccounts.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.importLocalAntigravityAccounts!());
+    },
+    async loginAntigravityAccountBrowser(label) {
+      const client = rt.getClient();
+      if (!client.loginAntigravityAccountBrowser) throw new Error('Daemon client does not support loginAntigravityAccountBrowser.');
+      rt.setState((prev) => ({ ...prev, agyBrowserLoginRunning: true, agyBrowserLoginError: null }));
+      try {
+        return await runPoolMutation(rt, refreshCatalogSilently, () => client.loginAntigravityAccountBrowser!(label));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '浏览器登录 Antigravity 失败。';
+        rt.setState((prev) => ({ ...prev, agyBrowserLoginRunning: false, agyBrowserLoginError: message }));
+        throw err;
+      }
+    },
+    cancelAntigravityBrowserLogin() {
+      const client = rt.getClient();
+      if (!client.cancelAntigravityBrowserLogin) throw new Error('Daemon client does not support cancelAntigravityBrowserLogin.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.cancelAntigravityBrowserLogin!());
+    },
+  };
+}
+
+type AccountCrudActionKeys =
+  | 'updateAntigravityAccount'
+  | 'deleteAntigravityAccount'
+  | 'updateAntigravityPoolStrategy'
+  | 'updateAntigravityAllocations'
+  | 'refreshAntigravityAccountUsage';
+
+function buildAccountCrudActions(
+  rt: StoreRuntime,
+  refreshCatalogSilently: () => void,
+): Pick<AgyPoolStoreActions, AccountCrudActionKeys> {
+  return {
+    updateAntigravityAccount(id, patch) {
+      const client = rt.getClient();
+      if (!client.updateAntigravityAccount) throw new Error('Daemon client does not support updateAntigravityAccount.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.updateAntigravityAccount!(id, patch));
+    },
+    deleteAntigravityAccount(id) {
+      const client = rt.getClient();
+      if (!client.deleteAntigravityAccount) throw new Error('Daemon client does not support deleteAntigravityAccount.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.deleteAntigravityAccount!(id));
+    },
+    async updateAntigravityPoolStrategy(strategy) {
+      const client = rt.getClient();
+      if (!client.updateAntigravityPoolStrategy) throw new Error('Daemon client does not support updateAntigravityPoolStrategy.');
+      const snapshot = await client.updateAntigravityPoolStrategy(strategy);
+      applyPoolSnapshot(rt, snapshot);
+      refreshStatusAndCatalog(rt, refreshCatalogSilently);
+      return snapshot;
+    },
+    async updateAntigravityAllocations(input) {
+      const client = rt.getClient();
+      if (!client.updateAntigravityAllocations) throw new Error('Daemon client does not support updateAntigravityAllocations.');
+      const res = await runPoolMutation(rt, refreshCatalogSilently, () => client.updateAntigravityAllocations!(input));
+      return res.ok ?? true;
+    },
+    refreshAntigravityAccountUsage(id) {
+      const client = rt.getClient();
+      if (!client.refreshAntigravityAccountUsage) throw new Error('Daemon client does not support refreshAntigravityAccountUsage.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.refreshAntigravityAccountUsage!(id));
+    },
+  };
+}
+
+export function buildAgyPoolStoreActions(
+  rt: StoreRuntime,
+  refreshCatalogSilently: () => void,
+): AgyPoolStoreActions {
+  return {
+    async loadAntigravityAccounts() {
+      const client = rt.getClient();
+      if (!client.listAntigravityAccounts) return readFallbackPoolSnapshot(rt);
+      rt.setState((prev) => ({ ...prev, agyAccountsLoading: true }));
+      try {
+        const snapshot = await client.listAntigravityAccounts();
+        applyPoolSnapshot(rt, snapshot);
+        return snapshot;
+      } catch (err) {
+        rt.setState((prev) => ({ ...prev, agyAccountsLoading: false }));
+        throw err;
+      }
+    },
+    ...buildLoginAndImportActions(rt, refreshCatalogSilently),
+    ...buildAccountCrudActions(rt, refreshCatalogSilently),
+  };
+}

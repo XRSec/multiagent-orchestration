@@ -5,6 +5,7 @@
  * Prerequisites: ../types/index.ts.
  */
 import {
+  normalizeBlackboardEntriesPage,
   normalizeBlackboardSnapshot,
   type AddBlackboardDigestInput,
   type BlackboardDigestRecord,
@@ -16,18 +17,29 @@ import {
   type CapabilitySkillRecord,
   type CompactBlackboardResult,
   type ConversationRecord,
+  type DiscoveredSkillSummary,
   type HarnessId,
+  type ImportDiscoveredSkillInput,
   type ImportLocalCapabilitiesInput,
   type ImportLocalCapabilitiesResult,
   type MemberRole,
   type PatchBlackboardDigestInput,
+  type SkillSyncUpdateResult,
+  type SkillUpdatesSnapshot,
   type UpsertCapabilityMcpInput,
   type UpsertCapabilitySkillInput,
 } from '../types/index.ts';
 
+import {
+  buildGroupSettingsMethods,
+  unwrapConversationPayload,
+  type GroupSettingsDaemonClientMethods,
+  type GroupSettingsOptionalClientMethods,
+} from './daemonClientGroupSettings.ts';
+
 export { normalizeBlackboardSnapshot };
 
-export interface Phase7OptionalClientMethods {
+export interface Phase7OptionalClientMethods extends GroupSettingsOptionalClientMethods {
   getCapabilities?(): Promise<CapabilitiesSnapshot>;
   createCapabilitySkill?(input: UpsertCapabilitySkillInput): Promise<CapabilitySkillRecord>;
   updateCapabilitySkill?(id: string, input: Partial<UpsertCapabilitySkillInput>): Promise<CapabilitySkillRecord>;
@@ -36,6 +48,10 @@ export interface Phase7OptionalClientMethods {
   updateCapabilityMcp?(name: string, input: Partial<UpsertCapabilityMcpInput>): Promise<CapabilityMcpServerRecord>;
   deleteCapabilityMcp?(name: string): Promise<{ deleted: boolean }>;
   importLocalCapabilities?(input?: ImportLocalCapabilitiesInput): Promise<ImportLocalCapabilitiesResult>;
+  getDiscoveredSkills?(params?: { cwd?: string; partnerId?: string }): Promise<DiscoveredSkillSummary[]>;
+  importDiscoveredSkill?(input: ImportDiscoveredSkillInput): Promise<CapabilitySkillRecord>;
+  getSkillUpdates?(force?: boolean): Promise<SkillUpdatesSnapshot>;
+  syncSkillUpdate?(id: string): Promise<SkillSyncUpdateResult>;
   getConversationBlackboard?(conversationId: string): Promise<BlackboardSnapshot>;
   listBlackboardEntries?(
     conversationId: string,
@@ -54,7 +70,7 @@ export interface Phase7OptionalClientMethods {
   ): Promise<ConversationRecord>;
 }
 
-export interface Phase7DaemonClientMethods {
+export interface Phase7DaemonClientMethods extends GroupSettingsDaemonClientMethods {
   getCapabilities(): Promise<CapabilitiesSnapshot>;
   createCapabilitySkill(input: UpsertCapabilitySkillInput): Promise<CapabilitySkillRecord>;
   updateCapabilitySkill(id: string, input: Partial<UpsertCapabilitySkillInput>): Promise<CapabilitySkillRecord>;
@@ -63,6 +79,10 @@ export interface Phase7DaemonClientMethods {
   updateCapabilityMcp(name: string, input: Partial<UpsertCapabilityMcpInput>): Promise<CapabilityMcpServerRecord>;
   deleteCapabilityMcp(name: string): Promise<{ deleted: boolean }>;
   importLocalCapabilities(input?: ImportLocalCapabilitiesInput): Promise<ImportLocalCapabilitiesResult>;
+  getDiscoveredSkills(params?: { cwd?: string; partnerId?: string }): Promise<DiscoveredSkillSummary[]>;
+  importDiscoveredSkill(input: ImportDiscoveredSkillInput): Promise<CapabilitySkillRecord>;
+  getSkillUpdates(force?: boolean): Promise<SkillUpdatesSnapshot>;
+  syncSkillUpdate(id: string): Promise<SkillSyncUpdateResult>;
   getConversationBlackboard(conversationId: string): Promise<BlackboardSnapshot>;
   listBlackboardEntries(
     conversationId: string,
@@ -98,26 +118,40 @@ function buildEntriesQuery(params?: {
   return qs ? `?${qs}` : '';
 }
 
+function pickDigestFromList(
+  list: readonly BlackboardDigestRecord[],
+  keyId: string,
+  scopeType?: BlackboardScopeType,
+): BlackboardDigestRecord | undefined {
+  return (
+    list.find((d) => d.keyId === keyId && (!scopeType || d.scopeType === scopeType)) ??
+    list.find((d) => d.keyId === keyId) ??
+    list[0]
+  );
+}
+
+function resolveDigestCandidate(
+  conversationId: string,
+  raw: unknown,
+  match: { keyId: string; scopeType?: BlackboardScopeType },
+): BlackboardDigestRecord | undefined {
+  if (Array.isArray(raw)) {
+    return pickDigestFromList(raw as BlackboardDigestRecord[], match.keyId, match.scopeType);
+  }
+  if (!raw || typeof raw !== 'object') return undefined;
+  if ('digests' in raw) {
+    return pickDigestFromList(normalizeBlackboardSnapshot(conversationId, raw).digests, match.keyId, match.scopeType);
+  }
+  return 'keyId' in raw ? (raw as BlackboardDigestRecord) : undefined;
+}
+
 function normalizeBlackboardDigestResponse(
   conversationId: string,
   raw: unknown,
   match: { keyId: string; scopeType?: BlackboardScopeType; content?: string },
 ): BlackboardDigestRecord {
-  const pickFromList = (list: readonly BlackboardDigestRecord[]): BlackboardDigestRecord | undefined =>
-    list.find((d) => d.keyId === match.keyId && (!match.scopeType || d.scopeType === match.scopeType)) ??
-    list.find((d) => d.keyId === match.keyId) ??
-    list[0];
-
-  if (Array.isArray(raw)) {
-    const picked = pickFromList(raw as BlackboardDigestRecord[]);
-    if (picked) return picked;
-  } else if (raw && typeof raw === 'object' && 'digests' in raw) {
-    const picked = pickFromList(normalizeBlackboardSnapshot(conversationId, raw).digests);
-    if (picked) return picked;
-  } else if (raw && typeof raw === 'object' && 'keyId' in raw) {
-    return raw as BlackboardDigestRecord;
-  }
-
+  const resolved = resolveDigestCandidate(conversationId, raw, match);
+  if (resolved) return resolved;
   return {
     keyId: match.keyId,
     scopeType: match.scopeType ?? 'group',
@@ -146,6 +180,30 @@ function normalizeCompactBlackboardResponse(
   return { archivedCount, leaseEpoch, ...(snapshot ? { snapshot } : {}) };
 }
 
+function buildDiscoveredSkillsQuery(params?: { cwd?: string; partnerId?: string }): string {
+  if (!params) return '';
+  const search = new URLSearchParams();
+  if (params.cwd?.trim()) search.set('cwd', params.cwd.trim());
+  if (params.partnerId?.trim()) search.set('partnerId', params.partnerId.trim());
+  const qs = search.toString();
+  return qs ? `?${qs}` : '';
+}
+
+function unwrapDiscoveredSkills(raw: unknown): DiscoveredSkillSummary[] {
+  if (Array.isArray(raw)) return raw as DiscoveredSkillSummary[];
+  if (raw && typeof raw === 'object' && 'items' in raw && Array.isArray((raw as { items?: unknown }).items)) {
+    return (raw as { items: DiscoveredSkillSummary[] }).items;
+  }
+  return [];
+}
+
+function unwrapImportedSkill(raw: unknown): CapabilitySkillRecord {
+  if (raw && typeof raw === 'object' && 'skill' in raw) {
+    return (raw as { skill: CapabilitySkillRecord }).skill;
+  }
+  return raw as CapabilitySkillRecord;
+}
+
 function buildCapabilityMethods(get: GetFn, send: SendFn) {
   return {
     getCapabilities: () => get<CapabilitiesSnapshot>('/api/capabilities'),
@@ -163,6 +221,14 @@ function buildCapabilityMethods(get: GetFn, send: SendFn) {
       send<{ deleted: boolean }>('DELETE', `/api/capabilities/mcp/${encodeURIComponent(name)}`),
     importLocalCapabilities: (input?: ImportLocalCapabilitiesInput) =>
       send<ImportLocalCapabilitiesResult>('POST', '/api/capabilities/import-local', input ?? {}),
+    getDiscoveredSkills: async (params?: { cwd?: string; partnerId?: string }) =>
+      unwrapDiscoveredSkills(await get<unknown>(`/api/capabilities/skills${buildDiscoveredSkillsQuery(params)}`)),
+    importDiscoveredSkill: async (input: ImportDiscoveredSkillInput) =>
+      unwrapImportedSkill(await send<unknown>('POST', '/api/capabilities/skills/import', input)),
+    getSkillUpdates: (force = false) =>
+      get<SkillUpdatesSnapshot>(`/api/capabilities/skills/updates${force ? '?force=1' : ''}`),
+    syncSkillUpdate: (id: string) =>
+      send<SkillSyncUpdateResult>('POST', `/api/capabilities/skills/${encodeURIComponent(id)}/sync-update`, {}),
   };
 }
 
@@ -173,9 +239,11 @@ function buildBlackboardMethods(get: GetFn, send: SendFn) {
         conversationId,
         await get<unknown>(`/api/conversations/${encodeURIComponent(conversationId)}/blackboard`),
       ),
-    listBlackboardEntries: (conversationId: string, params?: { beforeSeq?: number; limit?: number; includeArchived?: boolean }) =>
-      get<BlackboardEntriesPage>(
-        `/api/conversations/${encodeURIComponent(conversationId)}/blackboard/entries${buildEntriesQuery(params)}`,
+    listBlackboardEntries: async (conversationId: string, params?: { beforeSeq?: number; limit?: number; includeArchived?: boolean }) =>
+      normalizeBlackboardEntriesPage(
+        await get<unknown>(
+          `/api/conversations/${encodeURIComponent(conversationId)}/blackboard/entries${buildEntriesQuery(params)}`,
+        ),
       ),
     addBlackboardDigest: async (conversationId: string, input: AddBlackboardDigestInput) => {
       const raw = await send<unknown>('POST', `/api/conversations/${encodeURIComponent(conversationId)}/blackboard/digests`, input);
@@ -201,7 +269,10 @@ export function buildPhase7Methods(get: GetFn, send: SendFn): Phase7DaemonClient
   return {
     ...buildCapabilityMethods(get, send),
     ...buildBlackboardMethods(get, send),
-    addConversationMember: (conversationId, input) =>
-      send<ConversationRecord>('POST', `/api/conversations/${encodeURIComponent(conversationId)}/members`, input),
+    ...buildGroupSettingsMethods(send),
+    addConversationMember: async (conversationId, input) =>
+      unwrapConversationPayload(
+        await send<unknown>('POST', `/api/conversations/${encodeURIComponent(conversationId)}/members`, input),
+      ),
   };
 }

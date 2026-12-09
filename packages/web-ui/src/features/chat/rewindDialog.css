@@ -1,85 +1,9 @@
 /**
- * Purpose: Cindy-aligned styles for InlineUserMessageEditor and RewindConfirmDialog.
- * Context: Keeps chat.css <= 500 lines while styling inline user prompt editing and dual-option rewind confirmation.
- * Exports/Usage: Imported by InlineUserMessageEditor.tsx and RewindConfirmDialog.tsx.
+ * Purpose: Cindy-aligned styles for RewindConfirmDialog.
+ * Context: Keeps chat.css <= 500 lines while styling dual-option rewind confirmation.
+ * Exports/Usage: Imported by RewindConfirmDialog.tsx.
  * Prerequisites: src/styles/tokens.css and src/styles/global.css.
  */
-
-.mbot-inline-editor {
-  width: clamp(280px, 48vw, 560px);
-  max-width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--focus-ring);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 14%, transparent);
-}
-
-.mbot-inline-editor__textarea {
-  width: 100%;
-  min-height: 72px;
-  max-height: 240px;
-  padding: 8px 10px;
-  border-radius: var(--radius-composer);
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-app);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.55;
-  resize: vertical;
-}
-
-.mbot-inline-editor__textarea:focus-visible {
-  outline: none;
-  border-color: var(--focus-ring);
-}
-
-.mbot-inline-editor__alert {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 7px 10px;
-  border-radius: var(--radius-composer);
-  border: 1px solid color-mix(in srgb, var(--status-danger) 35%, transparent);
-  background-color: var(--status-danger-soft);
-  color: var(--status-danger);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.mbot-inline-editor__alert-msg {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 200px;
-}
-
-.mbot-inline-editor__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.mbot-inline-editor__hint {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-}
-
-.mbot-inline-editor__actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
 
 .mbot-rewind-body {
   display: flex;
@@ -89,9 +13,9 @@
 
 .mbot-rewind-summary {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   padding: 9px 12px;
   border-radius: var(--radius-composer);
   border: 1px solid var(--border-subtle);
@@ -225,10 +149,6 @@
   }
   .mbot-modal-panel:has(.mbot-rewind-footer) .mbot-modal-footer {
     padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
-  }
-  .mbot-inline-editor {
-    width: 100%;
-    padding: 10px;
   }
   .mbot-rewind-summary {
     flex-direction: column;

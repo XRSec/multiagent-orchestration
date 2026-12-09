@@ -10,13 +10,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { EffortLevel } from '@multiagent/agent-bridge/contracts';
-import type { CatalogModelEntry, ClaudeProviderProfile, ModelsCatalogResponse } from '../contracts.ts';
+import type {
+  AgyApiProviderStoredProfile,
+  CatalogModelEntry,
+  ClaudeProviderProfile,
+  ModelsCatalogResponse,
+} from '../contracts.ts';
 import {
   buildClaudeCatalogModels,
   collectClaudeEnvAndSettingsModels,
   probeClaudeCatalogViaCli,
   type ProbeClaudeModelsFn,
 } from './claude-model-catalog.ts';
+import { resolveModelDisplayInfo } from './model-display-name.ts';
 
 export {
   buildClaudeCatalogModels,
@@ -313,6 +319,45 @@ async function probeAgyModelsSafe(input: {
   return { agyModels, agyModes, subscriptionTier };
 }
 
+export function buildAgyApiProviderCatalogModels(
+  providers?: readonly AgyApiProviderStoredProfile[],
+): CatalogModelEntry[] {
+  if (!providers || providers.length === 0) return [];
+  const entries: CatalogModelEntry[] = [];
+  for (const profile of providers) {
+    if (!profile.enabled) continue;
+    for (const m of profile.models) {
+      if (m.enabled === false) continue;
+      entries.push({
+        id: m.id,
+        name: resolveModelDisplayInfo({ id: m.id, displayName: m.displayName, nameExplicit: m.nameExplicit }).displayName,
+        engine: 'agy',
+        providerId: profile.id,
+        providerName: profile.name,
+        isOrchestrator: true,
+        effortLevels: ['low', 'medium', 'high'],
+        defaultEffort: 'high',
+        supportsUltracode: false,
+        available: true,
+        enabled: true,
+      });
+    }
+  }
+  return entries;
+}
+
+export function dedupeCatalogModels(models: readonly CatalogModelEntry[]): CatalogModelEntry[] {
+  const seen = new Set<string>();
+  const out: CatalogModelEntry[] = [];
+  for (const m of models) {
+    const key = `${m.engine}:${m.providerId ?? ''}:${m.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(m);
+  }
+  return out;
+}
+
 export function applyAgyDisabledModelIds(
   catalog: ModelsCatalogResponse,
   agyDisabledModelIds: readonly string[],
@@ -321,7 +366,7 @@ export function applyAgyDisabledModelIds(
   return {
     ...catalog,
     models: catalog.models.map((m) =>
-      m.engine === 'agy'
+      m.engine === 'agy' && !m.providerId
         ? { ...m, enabled: !disabledSet.has(m.id) }
         : m.enabled === undefined
           ? { ...m, enabled: true }
@@ -335,6 +380,7 @@ export async function buildModelsCatalog(input: {
   agyInstalled: boolean;
   agyExtraEnv?: Record<string, string>;
   agyDisabledModelIds?: readonly string[];
+  agyApiProviders?: readonly AgyApiProviderStoredProfile[];
   claudeBinaryPath?: string | null;
   claudeInstalled: boolean;
   claudeCustomModel?: string;
@@ -348,10 +394,11 @@ export async function buildModelsCatalog(input: {
   claudeModels?: readonly CatalogModelEntry[];
 }): Promise<{ response: ModelsCatalogResponse; subscriptionTier: string | null }> {
   const { agyModels, agyModes, subscriptionTier } = await probeAgyModelsSafe(input);
+  const agyApiModels = buildAgyApiProviderCatalogModels(input.agyApiProviders);
   const claudeModels = input.claudeModels ?? (await buildDefaultClaudeModels(input));
   const response = applyAgyDisabledModelIds(
     {
-      models: sortCatalogModels([...agyModels, ...claudeModels]),
+      models: sortCatalogModels(dedupeCatalogModels([...agyModels, ...agyApiModels, ...claudeModels])),
       agyModes: [...agyModes],
       fetchedAt: new Date().toISOString(),
       fromCache: false,
@@ -397,11 +444,14 @@ export function buildSyncFallbackCatalog(
   activeProvider: ClaudeProviderProfile | null | undefined,
   customModel?: string,
   agyDisabledModelIds?: readonly string[],
+  agyApiProviders?: readonly AgyApiProviderStoredProfile[],
+  omitClaudeModels = false,
 ): ModelsCatalogResponse {
-  const claudeModels = buildClaudeCatalogModels(true, customModel, { activeProvider });
+  const agyApiModels = buildAgyApiProviderCatalogModels(agyApiProviders);
+  const claudeModels = omitClaudeModels ? [] : buildClaudeCatalogModels(true, customModel, { activeProvider });
   return applyAgyDisabledModelIds(
     {
-      models: sortCatalogModels([...FALLBACK_AGY_MODELS, ...claudeModels]),
+      models: sortCatalogModels(dedupeCatalogModels([...FALLBACK_AGY_MODELS, ...agyApiModels, ...claudeModels])),
       agyModes: [...DEFAULT_AGY_MODES],
       fetchedAt: new Date().toISOString(),
       fromCache: true,

@@ -10,6 +10,7 @@ import {
   Brain,
   ChevronRight,
   Clock3,
+  CopyPlus,
   FolderCog,
   FolderOpen,
   History,
@@ -51,6 +52,7 @@ import {
 } from './PartnerWorkspaceSubpages.tsx';
 import { PartnerModelSubpage } from './PartnerModelSubpage.tsx';
 import { PartnerCapabilitiesSubpage } from './PartnerCapabilitiesSubpage.tsx';
+import { PartnerEnvironmentBar } from './PartnerEnvironmentBar.tsx';
 import { PartnerAdvancedSubpage } from './PartnerAdvancedSubpage.tsx';
 
 export interface PartnerSettingsPanelProps {
@@ -77,18 +79,92 @@ const MENU_ICONS: Record<PartnerSubPageId, ReactNode> = {
   advanced: <FolderCog size={16} aria-hidden="true" />,
 };
 
-function PartnerHomeHeader({ partner, detail, reloading, onEditProfile, onOpenChat, onReload, onRequestDelete }: {
+function resolvePartnerGuideOnly(
+  partner: RegisteredPartnerRecord,
+  detail: PartnerDetailRecord | null,
+): boolean {
+  return Boolean(partner.guideOnly || detail?.manifest.guideOnly);
+}
+
+function resolvePartnerReadOnly(
+  partner: RegisteredPartnerRecord,
+  detail: PartnerDetailRecord | null,
+): boolean {
+  return Boolean(partner.readOnly || partner.guideOnly || detail?.readOnly || detail?.manifest.guideOnly);
+}
+
+function PartnerHeaderBadges({
+  name,
+  isDefault,
+  isGuideOnly,
+  isReadOnly,
+}: {
+  readonly name: string;
+  readonly isDefault: boolean;
+  readonly isGuideOnly: boolean;
+  readonly isReadOnly: boolean;
+}) {
+  return (
+    <div className="mbot-cindy-home__title-row">
+      <h2 className="mbot-cindy-home__name">{name}</h2>
+      {isDefault ? <Badge tone="accent" size="xs">默认</Badge> : null}
+      {isGuideOnly ? (
+        <Badge tone="outline" size="xs">参考模板 · 不可选用</Badge>
+      ) : isReadOnly ? (
+        <Badge tone="outline" size="xs">只读</Badge>
+      ) : null}
+    </div>
+  );
+}
+
+function PartnerHeaderActions({
+  isGuideOnly,
+  canClone,
+  canDelete,
+  reloading,
+  partnerName,
+  onOpenChat,
+  onClone,
+  onReload,
+  onRequestDelete,
+}: {
+  readonly isGuideOnly: boolean;
+  readonly canClone: boolean;
+  readonly canDelete: boolean;
+  readonly reloading: boolean;
+  readonly partnerName: string;
+  readonly onOpenChat: () => void;
+  readonly onClone: () => void;
+  readonly onReload: () => void;
+  readonly onRequestDelete: () => void;
+}) {
+  return (
+    <div className="mbot-cindy-home__actions">
+      {!isGuideOnly ? (
+        <Button type="button" variant="primary" size="sm" onClick={onOpenChat}><MessageSquare size={13} /><span>进入专属对话</span></Button>
+      ) : canClone ? (
+        <Button type="button" variant="primary" size="sm" onClick={onClone}><CopyPlus size={13} /><span>克隆为可用伙伴</span></Button>
+      ) : null}
+      <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onReload}><RefreshCw size={13} className={reloading ? 'mbot-spin' : ''} /><span>热重载</span></Button>
+      {canDelete ? <Button type="button" variant="ghost" size="sm" onClick={onRequestDelete} aria-label={`删除伙伴 ${partnerName}`}><Trash2 size={13} /><span>删除</span></Button> : null}
+    </div>
+  );
+}
+
+function PartnerHomeHeader({ partner, detail, reloading, onEditProfile, onOpenChat, onClone, onReload, onRequestDelete }: {
   readonly partner: RegisteredPartnerRecord;
   readonly detail: PartnerDetailRecord | null;
   readonly reloading: boolean;
   readonly onEditProfile: () => void;
   readonly onOpenChat: () => void;
+  readonly onClone: () => void;
   readonly onReload: () => void;
   readonly onRequestDelete: () => void;
 }) {
   const initial = (partner.name || partner.partnerId).trim().slice(0, 1).toUpperCase() || '?';
-  const canDelete = isCustomDeletablePartner(detail);
-  const isDefault = isDefaultPartnerId(partner.partnerId);
+  const isGuideOnly = resolvePartnerGuideOnly(partner, detail);
+  const isReadOnly = resolvePartnerReadOnly(partner, detail);
+  const canDelete = !isGuideOnly && isCustomDeletablePartner(detail);
 
   return (
     <div className="mbot-cindy-home__hero">
@@ -96,20 +172,22 @@ function PartnerHomeHeader({ partner, detail, reloading, onEditProfile, onOpenCh
         <div className="mbot-cindy-avatar" aria-hidden="true">{initial}</div>
         <button type="button" className="mbot-cindy-avatar-edit" aria-label="编辑伙伴资料" onClick={onEditProfile}><Pencil size={12} aria-hidden="true" /></button>
       </div>
-      <div className="mbot-cindy-home__title-row">
-        <h2 className="mbot-cindy-home__name">{partner.name}</h2>
-        {isDefault ? <Badge tone="accent" size="xs">默认</Badge> : null}
-        {partner.readOnly ? <Badge tone="outline" size="xs">只读</Badge> : null}
-      </div>
+      <PartnerHeaderBadges name={partner.name} isDefault={isDefaultPartnerId(partner.partnerId)} isGuideOnly={isGuideOnly} isReadOnly={isReadOnly} />
       <div className="mbot-cindy-home__meta">
         <span>@{partner.partnerId}</span>
         {partner.description ? <span>· {partner.description}</span> : null}
       </div>
-      <div className="mbot-cindy-home__actions">
-        <Button type="button" variant="primary" size="sm" onClick={onOpenChat}><MessageSquare size={13} /><span>进入专属对话</span></Button>
-        <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onReload}><RefreshCw size={13} className={reloading ? 'mbot-spin' : ''} /><span>热重载</span></Button>
-        {canDelete ? <Button type="button" variant="ghost" size="sm" onClick={onRequestDelete} aria-label={`删除伙伴 ${partner.name}`}><Trash2 size={13} /><span>删除</span></Button> : null}
-      </div>
+      <PartnerHeaderActions
+        isGuideOnly={isGuideOnly}
+        canClone={Boolean(detail)}
+        canDelete={canDelete}
+        reloading={reloading}
+        partnerName={partner.name}
+        onOpenChat={onOpenChat}
+        onClone={onClone}
+        onReload={onReload}
+        onRequestDelete={onRequestDelete}
+      />
     </div>
   );
 }
@@ -149,7 +227,7 @@ function PartnerSubPageBar({ pageId, dirty, readOnly, saving, onBack, onSave }: 
       </div>
       <div className="mbot-cindy-subbar__right">
         {dirty && !readOnly ? <Badge tone="warn" size="xs">未保存更改</Badge> : null}
-        {!readOnly ? <Button type="button" variant="primary" size="sm" disabled={saving || !dirty} onClick={onSave}>{saving ? '保存中…' : '保存更改'}</Button> : null}
+        {!readOnly ? <Button type="button" variant={dirty ? 'cta' : 'secondary'} size="sm" disabled={saving || !dirty} onClick={onSave}>{saving ? '保存中…' : '保存更改'}</Button> : null}
       </div>
     </div>
   );
@@ -233,7 +311,7 @@ function usePartnerPanelState(
 
   const patchDraft = (patch: Partial<PartnerEditorDraft>): void => { setDraft((p) => (p ? { ...p, ...patch } : p)); setDirty(true); setError(null); };
   const saveDraft = async (): Promise<void> => {
-    if (!draft || !partner || saving) return;
+    if (!draft || !partner || saving || resolvePartnerReadOnly(partner, detail)) return;
     const err = validatePartnerDraft(draft, 'edit');
     if (err) { setError(err); return; }
     setSaving(true);
@@ -256,6 +334,9 @@ function usePartnerMenuSummaries(partner: RegisteredPartnerRecord | null, draft:
   const conversations = useDaemonStore((s) => s.conversations);
   const routines = useDaemonStore((s) => s.routines);
   const blackboardByConv = useDaemonStore((s) => s.blackboardByConv);
+  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
+  const defaultStartupModel = useDaemonStore((s) => s.settings.defaultStartupModel);
 
   return useMemo(() => {
     if (!partner || !draft) return null;
@@ -271,8 +352,54 @@ function usePartnerMenuSummaries(partner: RegisteredPartnerRecord | null, draft:
       conversationCount: partnerConvs.length,
       routines: matchedRoutines,
       memoryDigestCount: digestCount,
+      smartRoutes,
+      modelsCatalog,
+      defaultStartupModel,
     });
-  }, [partner, draft, conversations, routines, blackboardByConv]);
+  }, [partner, draft, conversations, routines, blackboardByConv, smartRoutes, modelsCatalog, defaultStartupModel]);
+}
+
+function PartnerSubViewShell({
+  page,
+  partnerId,
+  detail,
+  draft,
+  dirty,
+  readOnly,
+  loading,
+  saving,
+  error,
+  onBack,
+  onSave,
+  onPatch,
+  onClone,
+  onRequestDelete,
+}: {
+  readonly page: PartnerSettingsPageId;
+  readonly partnerId: string;
+  readonly detail: PartnerDetailRecord | null;
+  readonly draft: PartnerEditorDraft | null;
+  readonly dirty: boolean;
+  readonly readOnly: boolean;
+  readonly loading: boolean;
+  readonly saving: boolean;
+  readonly error: string | null;
+  readonly onBack: () => void;
+  readonly onSave: () => void;
+  readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+  readonly onClone: () => void;
+  readonly onRequestDelete: () => void;
+}) {
+  const subPageId: PartnerSubPageId = page === 'home' ? 'profile' : page;
+  return (
+    <div className="mbot-cindy-subshell">
+      <PartnerSubPageBar pageId={subPageId} dirty={dirty} readOnly={readOnly} saving={saving} onBack={onBack} onSave={onSave} />
+      {error ? <div className="mbot-pedit-error" role="alert">{error}</div> : null}
+      {loading || !draft ? <div className="mbot-pedit-hint">正在加载伙伴详细配置…</div> : (
+        <SubPageBody page={subPageId} partnerId={partnerId} detail={detail} draft={draft} readOnly={readOnly} onPatch={onPatch} onClone={onClone} onRequestDelete={onRequestDelete} />
+      )}
+    </div>
+  );
 }
 
 export function PartnerSettingsPanel({
@@ -293,22 +420,22 @@ export function PartnerSettingsPanel({
     return <div className="mbot-cindy-empty"><p>从左侧选择一位伙伴，查看或配置其角色性格、模型与能力。</p></div>;
   }
 
+  const isReadOnly = resolvePartnerReadOnly(partner, detail);
+  const handlePatch = (patch: Partial<PartnerEditorDraft>): void => { if (!isReadOnly) st.patchDraft(patch); };
+  const handleSave = (): void => { if (!isReadOnly) void st.saveDraft(); };
+  const handleClone = (): void => { if (detail) onClonePartner(detail); };
+
   return (
     <div className="mbot-cindy-detail">
       {st.page === 'home' && summaries ? (
         <div className="mbot-cindy-home">
-          <PartnerHomeHeader partner={partner} detail={detail} reloading={reloading} onEditProfile={() => st.setPage('profile')} onOpenChat={() => onOpenDedicatedChat(partner)} onReload={onReload} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
+          <PartnerHomeHeader partner={partner} detail={detail} reloading={reloading} onEditProfile={() => st.setPage('profile')} onOpenChat={() => onOpenDedicatedChat(partner)} onClone={handleClone} onReload={onReload} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
+          {detail ? <PartnerEnvironmentBar partner={partner} detail={detail} readOnly={isReadOnly} onSaved={onSaved} /> : null}
           {st.error ? <div className="mbot-pedit-error" role="alert">{st.error}</div> : null}
           <PartnerHomeMenuCard summaries={summaries} onSelectPage={st.setPage} />
         </div>
       ) : (
-        <div className="mbot-cindy-subshell">
-          <PartnerSubPageBar pageId={st.page === 'home' ? 'profile' : st.page} dirty={st.dirty} readOnly={Boolean(partner.readOnly)} saving={st.saving} onBack={() => st.setPage('home')} onSave={() => void st.saveDraft()} />
-          {st.error ? <div className="mbot-pedit-error" role="alert">{st.error}</div> : null}
-          {loading || !st.draft ? <div className="mbot-pedit-hint">正在加载伙伴详细配置…</div> : (
-            <SubPageBody page={st.page === 'home' ? 'profile' : st.page} partnerId={partner.partnerId} detail={detail} draft={st.draft} readOnly={Boolean(partner.readOnly)} onPatch={st.patchDraft} onClone={() => detail && onClonePartner(detail)} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
-          )}
-        </div>
+        <PartnerSubViewShell page={st.page} partnerId={partner.partnerId} detail={detail} draft={st.draft} dirty={st.dirty} readOnly={isReadOnly} loading={loading} saving={st.saving} error={st.error} onBack={() => st.setPage('home')} onSave={handleSave} onPatch={handlePatch} onClone={handleClone} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
       )}
       <DeletePartnerConfirmDialog partner={partner} open={st.confirmDeleteOpen} saving={st.saving} onClose={() => st.setConfirmDeleteOpen(false)} onConfirm={() => void st.confirmDelete()} />
     </div>

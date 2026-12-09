@@ -1,0 +1,49 @@
+/**
+ * Purpose: Dedicated styles for the grouped SlashCommandPalette (commands + multi-source inline skills).
+ * Context: Keeps composer.css under the 500-line ceiling while reusing Cindy popover geometry.
+ * Exports/Usage: Imported by SlashCommandPalette.tsx.
+ * Prerequisites: ./composer.css and ../../styles/tokens.css.
+ */
+.mbot-slash-palette {
+  max-height: 276px;
+}
+
+.mbot-slash-group-label {
+  padding: 5px 10px 3px;
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.mbot-slash-group-label + .mbot-slash-group-label,
+.mbot-mention-option + .mbot-slash-group-label {
+  margin-top: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mbot-slash-palette .mbot-mention-option__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mbot-slash-skill-id {
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.mbot-slash-skill-desc {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mbot-slash-skill-badge {
+  flex-shrink: 0;
+}

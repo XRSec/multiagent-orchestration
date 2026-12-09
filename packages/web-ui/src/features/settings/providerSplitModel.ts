@@ -4,7 +4,13 @@
  * Exports/Usage: Export ProviderSelection and pure helper functions from './providerSplitModel.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
-import type { CatalogModelEntry, ClaudeProviderModelEntry, ClaudeProviderProfile, EngineRuntimeStatus } from '../../types/index.ts';
+import type {
+  AgyApiProviderProfile,
+  CatalogModelEntry,
+  ClaudeProviderModelEntry,
+  ClaudeProviderProfile,
+  EngineRuntimeStatus,
+} from '../../types/index.ts';
 import { countEnabledClaudeModels } from './claudeProviderModel.ts';
 
 export type ProviderSelection =
@@ -12,12 +18,27 @@ export type ProviderSelection =
   | 'import'
   | 'agy'
   | { readonly kind: 'smart-routes' }
+  | { readonly kind: 'agy-api'; readonly providerId: string }
   | { readonly providerId: string };
 
 export const SMART_ROUTES_SELECTION: ProviderSelection = { kind: 'smart-routes' };
 
-export function isSmartRoutesSelection(selection: ProviderSelection): boolean {
+export function isSmartRoutesSelection(
+  selection: ProviderSelection,
+): selection is { readonly kind: 'smart-routes' } {
   return typeof selection === 'object' && 'kind' in selection && selection.kind === 'smart-routes';
+}
+
+export function isAgyApiSelection(
+  selection: ProviderSelection,
+): selection is { readonly kind: 'agy-api'; readonly providerId: string } {
+  return typeof selection === 'object' && 'kind' in selection && selection.kind === 'agy-api';
+}
+
+export function isClaudeProviderSelection(
+  selection: ProviderSelection,
+): selection is { readonly providerId: string } {
+  return typeof selection === 'object' && !('kind' in selection) && 'providerId' in selection;
 }
 
 export function resolveProviderBadgeInitial(name: string): string {
@@ -41,8 +62,14 @@ export function reconcileProviderSelection(
   providers: readonly ClaudeProviderProfile[],
   activeProviderId: string | null,
   hasUserSelected: boolean,
+  agyApiProviders: readonly AgyApiProviderProfile[] = [],
 ): ProviderSelection {
   if (isSmartRoutesSelection(current)) return current;
+  if (isAgyApiSelection(current)) {
+    return agyApiProviders.some((p) => p.id === current.providerId)
+      ? current
+      : resolveDefaultProviderSelection(providers, activeProviderId);
+  }
   if (
     !hasUserSelected &&
     current === 'agy' &&
@@ -51,23 +78,21 @@ export function reconcileProviderSelection(
   ) {
     return { providerId: activeProviderId };
   }
-  if (
-    typeof current === 'object' &&
-    'providerId' in current &&
-    !providers.some((p) => p.id === current.providerId)
-  ) {
+  if (isClaudeProviderSelection(current) && !providers.some((p) => p.id === current.providerId)) {
     return resolveDefaultProviderSelection(providers, activeProviderId);
   }
   return current;
 }
 
+function providerSelectionKey(sel: ProviderSelection): string {
+  if (typeof sel === 'string') return `str:${sel}`;
+  if (isSmartRoutesSelection(sel)) return 'kind:smart-routes';
+  if (isAgyApiSelection(sel)) return `agy-api:${sel.providerId}`;
+  return `claude:${sel.providerId}`;
+}
+
 export function isProviderSelectionMatch(a: ProviderSelection, b: ProviderSelection): boolean {
-  if (typeof a === 'string' && typeof b === 'string') return a === b;
-  if (typeof a === 'object' && typeof b === 'object') {
-    if ('kind' in a && 'kind' in b) return a.kind === b.kind;
-    if ('providerId' in a && 'providerId' in b) return a.providerId === b.providerId;
-  }
-  return false;
+  return providerSelectionKey(a) === providerSelectionKey(b);
 }
 
 export function filterAgyCatalogModels(
@@ -170,4 +195,17 @@ export function partitionClaudeModelsByEnabled(models: readonly ClaudeProviderMo
     else disabled.push(m);
   }
   return { enabled, disabled };
+}
+
+export function partitionAgyApiProviders(providers: readonly AgyApiProviderProfile[]): {
+  active: AgyApiProviderProfile[];
+  inactive: AgyApiProviderProfile[];
+} {
+  const active: AgyApiProviderProfile[] = [];
+  const inactive: AgyApiProviderProfile[] = [];
+  for (const p of providers) {
+    if (p.enabled) active.push(p);
+    else inactive.push(p);
+  }
+  return { active, inactive };
 }

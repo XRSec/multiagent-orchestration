@@ -44,6 +44,7 @@ export {
   groupPartnerProjects,
   partnerIdMatches,
   reconcileSelectedPartnerId,
+  formatCatalogOrRouteLabel,
   resolvePartnerMenuSummaries,
   searchPartnerHistory,
   sortAndFoldCapabilities,
@@ -66,3 +67,9 @@ export {
   type SoulBlock,
   type SoulInlineToken,
 } from './partnerSoulMarkdown.ts';
+export {
+  filterSelectablePartners,
+  isGuideOnlyPartner,
+  isSelectablePartner,
+  type GuideOnlyPartnerLike,
+} from './partnerVisibility.ts';

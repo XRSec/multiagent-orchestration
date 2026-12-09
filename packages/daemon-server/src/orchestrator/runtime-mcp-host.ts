@@ -13,10 +13,13 @@ import {
   MbotRuntimeMcpServer,
   McpToolResultBucket,
   StdioMcpPool,
+  createCodemodeControlTools,
   createCodemodeToolsApi,
+  isMbotControlAuthorized,
   type BlackboardEntry,
   type BlackboardReader,
   type CodemodeToolsApi,
+  type ExternalSkillSource,
   type ManagedHarnessToolBridge,
   type MissingSessionResolver,
 } from '@multiagent/agent-bridge';
@@ -27,9 +30,20 @@ import type {
   ResolvedMcpGrant,
   RuntimeMcpBinding,
 } from '@multiagent/agent-bridge/contracts';
-import { compactAndLearn, type GroupBlackboardStore } from '../blackboard/index.ts';
-import type { BlackboardEntryRecord } from '../blackboard/types.ts';
+import {
+  GroupAffairsStore,
+  buildProjectedEntry,
+  compactAndLearn,
+  projectBlackboardPayload,
+  resolveConversationCwd,
+  type GroupBlackboardStore,
+} from '../blackboard/index.ts';
+import type { AffairPatch, BlackboardEntryRecord } from '../blackboard/types.ts';
+import type { BlackboardProjectionPreset } from '../blackboard/workflow-types.ts';
 import type { CapabilityRegistryService } from '../capabilities/index.ts';
+import type { DaemonWorkflowBlackboardFacade } from '../contracts-workflow.ts';
+import type { MbotControlBridgeFactory } from './mbot-control-bridge.ts';
+import { createWorkflowRuntimeBridge } from './workflow-blackboard-service.ts';
 
 export interface HarnessBridgeContext {
   readonly partnerId: string;
@@ -46,66 +60,113 @@ export interface RuntimeMcpHostOptions {
   readonly resultBucket?: McpToolResultBucket;
   readonly stdioPool?: StdioMcpPool;
   readonly createHarnessBridge?: HarnessBridgeFactory;
+  readonly createControlBridge?: MbotControlBridgeFactory;
+  readonly resolveControlEnabled?: (partnerId: string) => boolean | undefined;
+  readonly resolveConversationCwd?: (conversationId: string) => string | null;
+  readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   readonly codemodeTimeoutMs?: number;
 }
 
-function toBridgeEntry(record: BlackboardEntryRecord): BlackboardEntry {
-  return {
-    seq: record.entrySeq,
-    authorId: record.actorId,
-    kind: 'turn',
-    summary: record.summary,
-    archived: record.archived,
-    createdAt: record.createdAt,
-  };
+function toBridgeEntry(r: BlackboardEntryRecord): BlackboardEntry {
+  return { seq: r.entrySeq, authorId: r.actorId, kind: 'turn', summary: r.summary, archived: r.archived, createdAt: r.createdAt };
 }
 
-export function createBlackboardReader(store: GroupBlackboardStore): BlackboardReader {
+type WorkflowBlackboardRef =
+  | DaemonWorkflowBlackboardFacade
+  | (() => DaemonWorkflowBlackboardFacade | undefined);
+
+function resolveFacadeRef(ref?: WorkflowBlackboardRef): DaemonWorkflowBlackboardFacade | undefined {
+  return typeof ref === 'function' ? ref() : ref;
+}
+
+function readFilteredFallback(
+  store: GroupBlackboardStore,
+  input: { conversationId?: string; cwd?: string; fields?: readonly string[]; excludeFields?: readonly string[]; preset?: BlackboardProjectionPreset; entryLimit?: number; defaultConversationId: string },
+): Record<string, unknown> {
+  const convId = input.conversationId?.trim() || input.defaultConversationId;
+  const limit = input.entryLimit && input.entryLimit > 0 ? Math.min(input.entryLimit, 200) : 20;
+  const entries = store.listEntries(convId, { archived: false, limit, order: 'desc' }).reverse().map((e) => buildProjectedEntry(e));
+  const affairsStore = new GroupAffairsStore(store.db);
+  const fullPayload: Record<string, unknown> = {
+    conversationId: convId,
+    leaseEpoch: store.getGroupLeaseEpoch(convId),
+    boardRevision: affairsStore.getBoardRevision(convId),
+    updatedAt: new Date().toISOString(),
+    digests: {
+      global: store.listDigests({ scopeType: 'global', status: 'active' }),
+      workspace: store.listDigests({ scopeType: 'workspace', conversationId: convId, workspaceRoot: input.cwd, status: 'active' }),
+      group: store.listDigests({ scopeType: 'group', conversationId: convId, status: 'active' }),
+    },
+    entries,
+    cursors: store.listCursors(convId),
+    affairs: affairsStore.listAffairs(convId),
+  };
+  return projectBlackboardPayload(fullPayload, { fields: input.fields, excludeFields: input.excludeFields, preset: input.preset });
+}
+
+function buildBlackboardReadMethods(
+  store: GroupBlackboardStore,
+  workflowBlackboardRef?: WorkflowBlackboardRef,
+): Pick<BlackboardReader, 'readFiltered' | 'patchAffairs' | 'page' | 'search' | 'raw'> {
   return {
+    async readFiltered(input) {
+      const wb = resolveFacadeRef(workflowBlackboardRef);
+      if (wb) {
+        const hasTarget = Boolean(input.conversationId?.trim() || input.cwd?.trim());
+        return wb.readBlackboardFiltered({
+          conversationId: hasTarget ? input.conversationId : input.defaultConversationId,
+          cwd: input.cwd, fields: input.fields, excludeFields: input.excludeFields, preset: input.preset, entryLimit: input.entryLimit,
+        });
+      }
+      return readFilteredFallback(store, input);
+    },
+    async patchAffairs(conversationId, patches) {
+      const wb = resolveFacadeRef(workflowBlackboardRef);
+      const res = wb
+        ? wb.patchConversationAffairs(conversationId, patches as readonly AffairPatch[])
+        : new GroupAffairsStore(store.db).applyAffairPatches(conversationId, patches as readonly AffairPatch[]);
+      if (!wb) store.projectBlackboardJson(conversationId, { affairs: res.affairs });
+      return { affairs: res.affairs as unknown as Record<string, unknown>, applied: res.applied };
+    },
     async page(input) {
-      const res = store.pageEntries(input.conversationId, {
-        cursor: input.beforeSeq,
-        limit: input.limit,
-        includeArchived: input.includeArchived,
-      });
-      return {
-        entries: res.entries.map(toBridgeEntry),
-        ...(res.nextCursor !== null ? { nextBeforeSeq: res.nextCursor } : {}),
-      };
+      const res = store.pageEntries(input.conversationId, { cursor: input.beforeSeq, limit: input.limit, includeArchived: input.includeArchived });
+      return { entries: res.entries.map(toBridgeEntry), ...(res.nextCursor !== null ? { nextBeforeSeq: res.nextCursor } : {}) };
     },
     async search(input) {
-      const res = store.searchBlackboard(input.query, {
-        conversationId: input.conversationId,
-        limit: input.limit,
-      });
+      const res = store.searchBlackboard(input.query, { conversationId: input.conversationId, limit: input.limit });
       return { entries: res.entries.map(toBridgeEntry) };
     },
     async raw(input) {
       const found = store.getRawEntry(input.conversationId, `E-${input.entrySeq}`);
       return found ? toBridgeEntry(found) : null;
     },
-    async listDigests(input) {
-      return { digests: store.listDigests(input) };
-    },
-    async applyDigestPatches(input) {
-      return { digests: store.applyDigestPatches(input.conversationId, input.patches) };
-    },
-    async compactAndLearn(input) {
-      return compactAndLearn({ conversationId: input.conversationId, store, force: input.force });
-    },
+  };
+}
+
+function buildBlackboardDigestMethods(
+  store: GroupBlackboardStore,
+): Pick<BlackboardReader, 'listDigests' | 'applyDigestPatches' | 'compactAndLearn' | 'peerActivity'> {
+  return {
+    listDigests: async (input) => ({ digests: store.listDigests(input) }),
+    applyDigestPatches: async (input) => ({ digests: store.applyDigestPatches(input.conversationId, input.patches) }),
+    compactAndLearn: async (input) => compactAndLearn({ conversationId: input.conversationId, store, force: input.force }),
     async peerActivity(params) {
       return store.queryPeerActivityIndex(params).map((row) => ({
-        partnerId: row.partnerId,
-        conversationId: row.conversationId,
-        cwd: row.cwd ?? null,
-        latestEntrySeq: row.entrySeq,
-        fact: row.fact ?? row.summary,
-        inferredIntent: row.inferredIntent ?? null,
-        touchedFiles: [...row.touchedFiles],
-        rawMessageId: null,
-        createdAt: row.createdAt,
+        partnerId: row.partnerId, conversationId: row.conversationId, cwd: row.cwd ?? null,
+        latestEntrySeq: row.entrySeq, fact: row.fact ?? row.summary, inferredIntent: row.inferredIntent ?? null,
+        touchedFiles: [...row.touchedFiles], rawMessageId: null, createdAt: row.createdAt,
       }));
     },
+  };
+}
+
+export function createBlackboardReader(
+  store: GroupBlackboardStore,
+  workflowBlackboardRef?: WorkflowBlackboardRef,
+): BlackboardReader {
+  return {
+    ...buildBlackboardReadMethods(store, workflowBlackboardRef),
+    ...buildBlackboardDigestMethods(store),
   };
 }
 
@@ -122,26 +183,16 @@ function resolvePrivateSkillsDir(privateSkillsDir?: string, partnerDir?: string)
   return undefined;
 }
 
-function buildRuntimeMcpGrantAndBinding(sessionUrl: string): {
-  binding: RuntimeMcpBinding;
-  grant: ResolvedMcpGrant;
-} {
+function normalizeRuntimeScopeKey(scopeKey: string): string {
+  const parts = scopeKey.trim().split('::');
+  return parts.length === 3 && (parts[1] === 'main' || parts[1].startsWith('thread:')) ? `${parts[0]}::${parts[2]}` : scopeKey.trim();
+}
+
+function buildRuntimeMcpGrantAndBinding(sessionUrl: string): { binding: RuntimeMcpBinding; grant: ResolvedMcpGrant } {
   const spec = { type: 'http' as const, url: sessionUrl, warmup: true };
-  const binding: RuntimeMcpBinding = {
-    name: 'mbot-runtime',
-    transport: 'http',
-    effectiveSpec: spec,
-    warmedUp: true,
-    fallbackUsed: false,
-  };
+  const binding: RuntimeMcpBinding = { name: 'mbot-runtime', transport: 'http', effectiveSpec: spec, warmedUp: true, fallbackUsed: false };
   const configSha256 = createHash('sha256').update(JSON.stringify(spec)).digest('hex');
-  const grant: ResolvedMcpGrant = {
-    name: 'mbot-runtime',
-    source: 'shared',
-    transport: 'http',
-    spec,
-    configSha256,
-  };
+  const grant: ResolvedMcpGrant = { name: 'mbot-runtime', source: 'shared', transport: 'http', spec, configSha256 };
   return { binding, grant };
 }
 
@@ -170,23 +221,35 @@ export function deriveScopedSessionToken(sessionKey: string): string {
 
 export class RuntimeMcpHost {
   readonly #capabilityRegistry: CapabilityRegistryService;
+  readonly #blackboardStore: GroupBlackboardStore;
   readonly #blackboard: BlackboardReader;
   readonly #mcpLifecycle: DefaultMcpLifecycleManager;
   readonly #resultBucket: McpToolResultBucket;
   readonly #stdioPool: StdioMcpPool;
   readonly #sessions = new Map<string, BoundSessionState>();
+  readonly #extraSkillsByScope = new Map<string, readonly ExternalSkillSource[]>();
   readonly #scopedSessions = new Map<string, string>();
   readonly #inflightRebinds = new Map<string, Promise<CodemodeToolsApi | undefined>>();
   readonly #server: MbotRuntimeMcpServer;
   #createHarnessBridge?: HarnessBridgeFactory;
+  #createControlBridge?: MbotControlBridgeFactory;
+  #resolveControlEnabled?: (partnerId: string) => boolean | undefined;
+  #resolveConversationCwd?: (conversationId: string) => string | null;
+  #facadeCwdResolver?: (conversationId: string) => string | null;
+  #workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   #startPromise?: Promise<string>;
 
   constructor(options: RuntimeMcpHostOptions) {
     this.#capabilityRegistry = options.capabilityRegistry;
-    this.#blackboard = createBlackboardReader(options.blackboardStore);
+    this.#blackboardStore = options.blackboardStore;
+    this.#workflowBlackboard = options.workflowBlackboard;
+    this.#resolveConversationCwd = options.resolveConversationCwd;
+    this.#blackboard = createBlackboardReader(options.blackboardStore, () => this.#workflowBlackboard);
     this.#resultBucket = options.resultBucket ?? new McpToolResultBucket();
     this.#stdioPool = options.stdioPool ?? new StdioMcpPool();
     this.#createHarnessBridge = options.createHarnessBridge;
+    this.#createControlBridge = options.createControlBridge;
+    this.#resolveControlEnabled = options.resolveControlEnabled;
     this.#mcpLifecycle =
       options.mcpLifecycle ??
       new DefaultMcpLifecycleManager({
@@ -205,6 +268,31 @@ export class RuntimeMcpHost {
 
   setHarnessBridgeFactory(factory?: HarnessBridgeFactory): void {
     this.#createHarnessBridge = factory;
+  }
+
+  setControlBridgeFactory(
+    factory?: MbotControlBridgeFactory,
+    resolveControlEnabled?: (partnerId: string) => boolean | undefined,
+  ): void {
+    this.#createControlBridge = factory;
+    this.#resolveControlEnabled = resolveControlEnabled;
+  }
+
+  setWorkflowBlackboard(facade?: DaemonWorkflowBlackboardFacade): void {
+    this.#workflowBlackboard = facade;
+    const maybeResolver = (facade as { resolveConversationCwd?: (id: string) => string | null } | undefined)?.resolveConversationCwd;
+    this.#facadeCwdResolver = typeof maybeResolver === 'function' ? maybeResolver : undefined;
+  }
+
+  setResolveConversationCwd(resolver?: (conversationId: string) => string | null): void {
+    this.#resolveConversationCwd = resolver;
+  }
+
+  setTurnRequestedSkills(scopeKey: string, skills: readonly ExternalSkillSource[]): void {
+    const key = normalizeRuntimeScopeKey(scopeKey);
+    if (!key) return;
+    if (skills.length === 0) this.#extraSkillsByScope.delete(key);
+    else this.#extraSkillsByScope.set(key, [...skills]);
   }
 
   attachExternalBaseUrl(baseUrl: string): void {
@@ -248,6 +336,8 @@ export class RuntimeMcpHost {
     snapshot: PartnerRuntimeSnapshot;
     partnerDir?: string;
     privateSkillsDir?: string;
+    mbotControlEnabled?: boolean;
+    isManagedChild?: boolean;
   }): Promise<{ token: string; binding: RuntimeMcpBinding; grant: ResolvedMcpGrant; tools: CodemodeToolsApi }> {
     await this.ensureStarted();
     const key = `${input.conversationId}::${input.partnerId}`;
@@ -262,30 +352,68 @@ export class RuntimeMcpHost {
       ...input.snapshot,
       resolvedMcpServers: nonRuntimeGrants,
     });
-    const privateSkillsDir = resolvePrivateSkillsDir(input.privateSkillsDir, input.partnerDir);
     const token = deriveRuntimeSessionToken(input.conversationId, input.partnerId);
-    const managedHarnesses = this.#createHarnessBridge?.({
-      partnerId: input.partnerId,
-      conversationId: input.conversationId,
-      workspaceRoot: input.workspaceRoot,
-    });
-    const tools = createCodemodeToolsApi({
-      partnerId: input.partnerId,
-      conversationId: input.conversationId,
-      workspaceRoot: input.workspaceRoot,
-      skillsRootDir: this.#capabilityRegistry.skillsDir,
-      ...(privateSkillsDir ? { privateSkillsDir } : {}),
-      snapshot: input.snapshot,
-      preparedMcp,
-      stdioPool: this.#stdioPool,
-      resultBucket: this.#resultBucket,
-      blackboard: this.#blackboard,
-      ...(managedHarnesses ? { managedHarnesses } : {}),
-    });
+    const tools = this.#buildSessionToolsApi(input, preparedMcp);
     this.#server.registerSession(token, tools);
     const { binding, grant } = buildRuntimeMcpGrantAndBinding(this.#server.getSessionUrl(token));
     this.#sessions.set(key, { token, tools, preparedMcp, binding });
     return { token, binding, grant, tools };
+  }
+
+  #resolveSessionBridges(input: {
+    partnerId: string;
+    conversationId: string;
+    workspaceRoot: string;
+    partnerDir?: string;
+    privateSkillsDir?: string;
+    mbotControlEnabled?: boolean;
+    isManagedChild?: boolean;
+  }) {
+    const privateSkillsDir = resolvePrivateSkillsDir(input.privateSkillsDir, input.partnerDir);
+    const bridgeCtx = { partnerId: input.partnerId, conversationId: input.conversationId, workspaceRoot: input.workspaceRoot };
+    const managedHarnesses = this.#createHarnessBridge?.(bridgeCtx);
+    const effectiveControlEnabled = input.mbotControlEnabled ?? this.#resolveControlEnabled?.(input.partnerId);
+    const allowControl = isMbotControlAuthorized({
+      partnerId: input.partnerId, mbotControlEnabled: effectiveControlEnabled, isManagedChild: input.isManagedChild,
+    });
+    const controlBridge = allowControl ? this.#createControlBridge?.(bridgeCtx) : undefined;
+    const workflow = this.#workflowBlackboard
+      ? createWorkflowRuntimeBridge(this.#workflowBlackboard, input.conversationId, input.partnerId)
+      : undefined;
+    return { privateSkillsDir, managedHarnesses, effectiveControlEnabled, allowControl, controlBridge, workflow };
+  }
+
+  #buildSessionToolsApi(
+    input: {
+      partnerId: string; conversationId: string; workspaceRoot: string; snapshot: PartnerRuntimeSnapshot;
+      partnerDir?: string; privateSkillsDir?: string; mbotControlEnabled?: boolean; isManagedChild?: boolean;
+    },
+    preparedMcp: PreparedMcpGatewaySession,
+  ): CodemodeToolsApi {
+    const b = this.#resolveSessionBridges(input);
+    const scopeKey = `${input.conversationId}::${input.partnerId}`;
+    return createCodemodeToolsApi({
+      partnerId: input.partnerId, conversationId: input.conversationId, workspaceRoot: input.workspaceRoot,
+      skillsRootDir: this.#capabilityRegistry.skillsDir, snapshot: input.snapshot, preparedMcp,
+      stdioPool: this.#stdioPool, resultBucket: this.#resultBucket, blackboard: this.#blackboard,
+      extraSkills: () => this.#extraSkillsByScope.get(scopeKey) ?? [],
+      ...(b.privateSkillsDir ? { privateSkillsDir: b.privateSkillsDir } : {}),
+      ...(b.managedHarnesses ? { managedHarnesses: b.managedHarnesses } : {}),
+      ...(b.effectiveControlEnabled !== undefined ? { mbotControlEnabled: b.effectiveControlEnabled } : {}),
+      ...(input.isManagedChild !== undefined ? { isManagedChild: input.isManagedChild } : {}),
+      ...(b.controlBridge ? { controlBridge: b.controlBridge } : {}),
+      ...(b.workflow ? { workflow: b.workflow } : {}),
+      isCrossConvAuthorized: b.allowControl, currentConversationId: input.conversationId,
+      currentCwd: this.#resolveConvCwd(input.conversationId) ?? input.workspaceRoot,
+      isMbotControlAuthorized: b.allowControl, resolveConversationCwd: (convId: string) => this.#resolveConvCwd(convId),
+      isReadonlyScout: false,
+    });
+  }
+
+  #resolveConvCwd(conversationId: string): string | null {
+    return this.#resolveConversationCwd?.(conversationId)
+      ?? this.#facadeCwdResolver?.(conversationId)
+      ?? resolveConversationCwd(this.#blackboardStore.db, conversationId);
   }
 
   async unbindSession(token: string): Promise<boolean> {
@@ -293,6 +421,7 @@ export class RuntimeMcpHost {
     for (const [key, state] of this.#sessions.entries()) {
       if (state.token === token) {
         this.#sessions.delete(key);
+        this.#extraSkillsByScope.delete(key);
         await state.preparedMcp.dispose().catch(() => {});
         break;
       }
@@ -307,7 +436,11 @@ export class RuntimeMcpHost {
     const prevToken = this.#scopedSessions.get(sessionKey);
     if (prevToken) this.#server.unregisterSession(prevToken);
     const token = input.token?.trim() || deriveScopedSessionToken(sessionKey);
-    this.#server.registerSession(token, input.toolsApi);
+    const guardedToolsApi: CodemodeToolsApi = {
+      ...input.toolsApi,
+      ...createCodemodeControlTools({ partnerId: 'managed-child', isManagedChild: true }),
+    };
+    this.#server.registerSession(token, guardedToolsApi);
     this.#scopedSessions.set(sessionKey, token);
     const { binding, grant } = buildRuntimeMcpGrantAndBinding(this.#server.getSessionUrl(token));
     return { token, mcpServerSpec: binding.effectiveSpec, binding, grant };
@@ -340,6 +473,7 @@ export class RuntimeMcpHost {
       await state.preparedMcp.dispose().catch(() => {});
     }
     this.#sessions.clear();
+    this.#extraSkillsByScope.clear();
     for (const token of this.#scopedSessions.values()) {
       this.#server.unregisterSession(token);
     }

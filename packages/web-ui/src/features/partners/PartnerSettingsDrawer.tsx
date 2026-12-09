@@ -118,6 +118,7 @@ function usePartnerDrawerController(drawerPartnerId: string) {
   };
 
   const handleOpenChat = async (target: RegisteredPartnerRecord): Promise<void> => {
+    if (target.guideOnly) return;
     try {
       await openPartnerDedicatedChat(conversations, defaultCwd, target);
       closePartnerSettingsDrawer();
@@ -141,11 +142,65 @@ function usePartnerDrawerController(drawerPartnerId: string) {
   };
 }
 
-function PartnerDrawerContent({ drawerPartnerId }: { drawerPartnerId: string }) {
+export interface PartnerSettingsDrawerProps {
+  docked?: boolean;
+}
+
+function PartnerDrawerBody({
+  titleId,
+  displayName,
+  displayTag,
+  ctrl,
+}: {
+  titleId: string;
+  displayName: string;
+  displayTag: string;
+  ctrl: ReturnType<typeof usePartnerDrawerController>;
+}) {
+  return (
+    <>
+      <PartnerDrawerHeader titleId={titleId} displayName={displayName} displayTag={displayTag} onOpenHub={() => openPartnerInHub(ctrl.targetId)} />
+      <div className="mbot-partner-drawer__body">
+        <PartnerSettingsPanel
+          partner={ctrl.partner}
+          detail={ctrl.detail}
+          loading={ctrl.loading}
+          reloading={ctrl.reloading}
+          onReload={() => void ctrl.handleReload()}
+          onOpenDedicatedChat={(target) => void ctrl.handleOpenChat(target)}
+          onClonePartner={(d) => ctrl.setCloneSource(d)}
+          onSaved={ctrl.handleSaved}
+          onDeleted={ctrl.handleDeleted}
+        />
+      </div>
+    </>
+  );
+}
+
+function PartnerDrawerContent({ drawerPartnerId, docked }: { drawerPartnerId: string; docked: boolean }) {
   const titleId = useId();
   const ctrl = usePartnerDrawerController(drawerPartnerId);
   const displayName = ctrl.partner?.name || drawerPartnerId;
   const displayTag = isDefaultPartnerId(ctrl.targetId) ? 'default' : ctrl.targetId;
+  const cloneDialog = (
+    <CreatePartnerDialog
+      open={ctrl.cloneSource !== null}
+      cloneSource={ctrl.cloneSource}
+      onClose={() => ctrl.setCloneSource(null)}
+      onCreated={(newId) => { ctrl.setCloneSource(null); openPartnerSettingsDrawer(newId); showToast({ kind: 'success', title: `已创建伙伴 @${newId}` }); }}
+    />
+  );
+
+  if (docked) {
+    return (
+      <>
+        <div className="mbot-partner-drawer-panel mbot-partner-drawer-panel--docked" aria-labelledby={titleId} data-testid="partner-settings-drawer">
+          <PartnerDrawerBody titleId={titleId} displayName={displayName} displayTag={displayTag} ctrl={ctrl} />
+        </div>
+        {cloneDialog}
+      </>
+    );
+  }
 
   return (
     <div
@@ -155,39 +210,21 @@ function PartnerDrawerContent({ drawerPartnerId }: { drawerPartnerId: string }) 
       onClick={(event) => { if (event.target === event.currentTarget) closePartnerSettingsDrawer(); }}
     >
       <aside className="mbot-drawer-panel mbot-partner-drawer-panel" role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="partner-settings-drawer">
-        <PartnerDrawerHeader titleId={titleId} displayName={displayName} displayTag={displayTag} onOpenHub={() => openPartnerInHub(ctrl.targetId)} />
-        <div className="mbot-partner-drawer__body">
-          <PartnerSettingsPanel
-            partner={ctrl.partner}
-            detail={ctrl.detail}
-            loading={ctrl.loading}
-            reloading={ctrl.reloading}
-            onReload={() => void ctrl.handleReload()}
-            onOpenDedicatedChat={(target) => void ctrl.handleOpenChat(target)}
-            onClonePartner={(d) => ctrl.setCloneSource(d)}
-            onSaved={ctrl.handleSaved}
-            onDeleted={ctrl.handleDeleted}
-          />
-        </div>
+        <PartnerDrawerBody titleId={titleId} displayName={displayName} displayTag={displayTag} ctrl={ctrl} />
       </aside>
-      <CreatePartnerDialog
-        open={ctrl.cloneSource !== null}
-        cloneSource={ctrl.cloneSource}
-        onClose={() => ctrl.setCloneSource(null)}
-        onCreated={(newId) => { ctrl.setCloneSource(null); openPartnerSettingsDrawer(newId); showToast({ kind: 'success', title: `已创建伙伴 @${newId}` }); }}
-      />
+      {cloneDialog}
     </div>
   );
 }
 
-export function PartnerSettingsDrawer() {
+export function PartnerSettingsDrawer({ docked = false }: PartnerSettingsDrawerProps = {}) {
   const drawerPartnerId = useSyncExternalStore(
     subscribePartnerDrawer,
     getPartnerDrawerId,
-    () => null,
+    getPartnerDrawerId,
   );
-  usePartnerDrawerEscape(drawerPartnerId !== null);
+  usePartnerDrawerEscape(drawerPartnerId !== null && !docked);
 
   if (!drawerPartnerId) return null;
-  return <PartnerDrawerContent key={drawerPartnerId} drawerPartnerId={drawerPartnerId} />;
+  return <PartnerDrawerContent key={drawerPartnerId} drawerPartnerId={drawerPartnerId} docked={docked} />;
 }

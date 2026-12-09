@@ -13,6 +13,7 @@ import type {
   ImportSessionCandidate,
   RegisteredPartnerRecord,
 } from '../../types/index.ts';
+import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 
 const KEY_SESSION_PREFIXES = ['b72a43f6', '7514d656'] as const;
 
@@ -71,12 +72,13 @@ export function buildSelectableHeroPartners(
   partners: readonly RegisteredPartnerRecord[],
   defaultHarness: HarnessId = 'agy',
 ): RegisteredPartnerRecord[] {
+  const selectablePartners = filterSelectablePartners(partners);
   const preferredLegacyId = defaultHarness === 'claude-code' ? 'default-claude' : 'default-agy';
   const canonical =
-    partners.find((p) => p.partnerId === 'default') ??
-    partners.find((p) => p.partnerId === preferredLegacyId) ??
-    partners.find((p) => isDefaultPartnerAlias(p.partnerId)) ??
-    partners.find((p) => p.useDefaultAgent === true);
+    selectablePartners.find((p) => p.partnerId === 'default') ??
+    selectablePartners.find((p) => p.partnerId === preferredLegacyId) ??
+    selectablePartners.find((p) => isDefaultPartnerAlias(p.partnerId)) ??
+    selectablePartners.find((p) => p.useDefaultAgent === true);
 
   const mbotPartner: RegisteredPartnerRecord = canonical
     ? { ...canonical, partnerId: 'default', name: 'MBot', useDefaultAgent: true, builtIn: true }
@@ -99,7 +101,7 @@ export function buildSelectableHeroPartners(
         subagent: true,
       };
 
-  const customPartners = partners.filter(
+  const customPartners = selectablePartners.filter(
     (p) => p.mainAgent !== false && !isDefaultPartnerAlias(p.partnerId) && !p.useDefaultAgent,
   );
   return [mbotPartner, ...customPartners];
@@ -109,11 +111,12 @@ export function buildSelectableHeroPartners(
 export function resolveDefaultPartnerIds(
   partners: readonly RegisteredPartnerRecord[],
 ): string[] {
-  if (partners.length === 0) return [];
-  if (partners.some((p) => isDefaultPartnerAlias(p.partnerId))) return ['default'];
-  const explicitDefault = partners.find((p) => p.useDefaultAgent === true);
+  const selectable = filterSelectablePartners(partners);
+  if (selectable.length === 0) return [];
+  if (selectable.some((p) => isDefaultPartnerAlias(p.partnerId))) return ['default'];
+  const explicitDefault = selectable.find((p) => p.useDefaultAgent === true);
   if (explicitDefault) return [explicitDefault.partnerId];
-  return [partners[0].partnerId];
+  return [selectable[0].partnerId];
 }
 
 /** Preserves valid selected partner IDs in order, normalizing legacy default aliases to `default` (MBot). */
@@ -121,8 +124,9 @@ export function reconcileSelectedPartnerIds(
   currentIds: readonly string[],
   partners: readonly RegisteredPartnerRecord[],
 ): string[] {
-  if (partners.length === 0) return [];
-  const available = new Set(partners.map((p) => normalizePartnerId(p.partnerId)));
+  const selectable = filterSelectablePartners(partners);
+  if (selectable.length === 0) return [];
+  const available = new Set(selectable.map((p) => normalizePartnerId(p.partnerId)));
   const valid = Array.from(
     new Set(
       currentIds
@@ -130,7 +134,7 @@ export function reconcileSelectedPartnerIds(
         .filter((id) => available.has(id)),
     ),
   );
-  return valid.length > 0 ? valid : resolveDefaultPartnerIds(partners);
+  return valid.length > 0 ? valid : resolveDefaultPartnerIds(selectable);
 }
 
 /** Builds ordered CreateConversationMemberInput items with lead first and specialists following. */

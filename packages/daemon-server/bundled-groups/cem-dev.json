@@ -1,0 +1,44 @@
+{
+  "id": "cem-dev",
+  "title": "cloudflare-email-manager",
+  "description": "XRSec/cloudflare-email-manager（Cloudflare Workers + D1/R2 + Vue 3）研发与邮件运维协同群，推进专属 CLI 与前端体验增强。",
+  "replyMode": "lead",
+  "cwdTemplate": "~/IDEA.localized/cloudflare-email-manager",
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "cem",
+      "role": "specialist"
+    }
+  ],
+  "defaultWorkflow": {
+    "name": "Focused Dev & Verify",
+    "description": "Plan & scope freeze -> CEM implementation -> independent verification.",
+    "activationHint": "Activate via workflow_activate only for multi-step engineering tasks.",
+    "enabled": true,
+    "stages": [
+      {
+        "id": "plan",
+        "label": "Plan & Scope Freeze",
+        "ownerPartnerId": "lead-orchestrator",
+        "mode": "serial"
+      },
+      {
+        "id": "implement",
+        "label": "Implementation",
+        "ownerPartnerId": "cem",
+        "mode": "serial"
+      },
+      {
+        "id": "verify",
+        "label": "Independent Verification",
+        "ownerPartnerId": "lead-orchestrator",
+        "mode": "serial",
+        "gateVerdict": true
+      }
+    ]
+  }
+}

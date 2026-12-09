@@ -1,0 +1,108 @@
+/**
+ * Purpose: Elevated reply card surfaces, distinct user bubble tint, clamp fade, and code/table contrast rules.
+ * Context: Extracted from chat.css to keep chat stylesheets <= 500 lines across Light and Dark themes.
+ * Exports/Usage: Imported by ./chat.css for MessageBubble, InterleavedTurnSegments, and ActiveTurnTrajectory.
+ * Prerequisites: src/styles/tokens.css and ./trajectory.css.
+ */
+
+.mbot-msg-bubble {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.mbot-msg-bubble--user {
+  --mbot-user-bubble-bg: color-mix(in srgb, var(--focus-ring) 5%, var(--bg-elevated));
+  padding: 10px 16px;
+  border-radius: 16px;
+  background-color: var(--mbot-user-bubble-bg);
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 14%, var(--border-subtle));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.58;
+}
+
+.mbot-msg-row--editing .mbot-msg-bubble--user {
+  --mbot-user-bubble-bg: color-mix(in srgb, var(--focus-ring) 8%, var(--bg-elevated));
+  border-color: var(--focus-ring);
+  background-color: var(--mbot-user-bubble-bg);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 14%, transparent);
+}
+
+.mbot-msg-row--editing .mbot-msg-actions {
+  opacity: 1;
+}
+
+.mbot-msg-user-body--clamped {
+  position: relative;
+  max-height: 148px;
+  overflow: hidden;
+}
+
+.mbot-msg-user-body--clamped::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44px;
+  background: linear-gradient(to bottom, transparent, var(--mbot-user-bubble-bg));
+  pointer-events: none;
+}
+
+.mbot-msg-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), color var(--motion-fast);
+}
+
+.mbot-msg-expand-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-msg-bubble--partner {
+  padding: 13px 18px;
+  border-radius: 14px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.035);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.65;
+  letter-spacing: 0.004em;
+}
+
+[data-theme='dark'] .mbot-msg-bubble--partner {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+/* Contrast surfaces for nested Markdown code blocks, tables, and raw pre inside elevated partner cards */
+.mbot-msg-bubble--partner .mbot-md__code-wrap {
+  background-color: color-mix(in srgb, var(--bg-surface) 65%, var(--code-bg));
+  border-color: var(--code-border);
+}
+
+.mbot-msg-bubble--partner .mbot-md__table-wrap {
+  background-color: var(--bg-surface);
+}
+
+.mbot-msg-bubble--partner pre:not([class]) {
+  margin: 4px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--code-border);
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--bg-surface) 65%, var(--code-bg));
+  overflow-x: auto;
+}

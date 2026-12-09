@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, and Button from './Button.tsx'.
  */
 import { useEffect, useId, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Button } from './Button.tsx';
 
@@ -50,7 +51,7 @@ export function Drawer({
   const justifyContent = side === 'right' ? 'flex-end' : 'flex-start';
   const panelClass = ['mbot-drawer-panel', side === 'left' ? 'mbot-drawer-panel--left' : ''].filter(Boolean).join(' ');
 
-  return (
+  const node = (
     <div
       className="mbot-drawer-scrim"
       style={{ justifyContent }}
@@ -69,4 +70,6 @@ export function Drawer({
       </aside>
     </div>
   );
+
+  return typeof document !== 'undefined' && document.body ? createPortal(node, document.body) : node;
 }

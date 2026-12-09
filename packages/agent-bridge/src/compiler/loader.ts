@@ -21,11 +21,13 @@ import {
   type ResolvedSkillGrant,
 } from '../contracts.ts';
 import { mapNativeToolsForHarness } from './tool-name-mapper.ts';
+import type { ExternalSkillSource } from './skill-projection-helper.ts';
 
 export interface ResolvePartnerRuntimeSnapshotInput {
   bundle: PartnerSourceBundle;
   harness: HarnessId;
   sharedSkillsRootDir?: string;
+  externalSkills?: readonly ExternalSkillSource[];
   sharedMcpPool?: Record<string, McpServerSpec>;
 }
 
@@ -227,49 +229,93 @@ function extractSkillDescription(rawSkillMd: string): string {
   return 'No description';
 }
 
+async function resolveSkillLocation(
+  skillName: string,
+  forceShared: boolean,
+  bundle: PartnerSourceBundle,
+  sharedSkillsRootDir?: string,
+  externalSkillMap?: ReadonlyMap<string, ExternalSkillSource>,
+): Promise<{
+  source: 'private' | 'shared';
+  sourceDir: string;
+  skillMdPath: string;
+  fallbackDescription?: string;
+} | null> {
+  if (!forceShared && bundle.privateSkillDirs[skillName]) {
+    const dir = bundle.privateSkillDirs[skillName];
+    const md = path.join(dir, 'SKILL.md');
+    if (await isExistingFile(md)) return { source: 'private', sourceDir: dir, skillMdPath: md };
+  }
+  if (sharedSkillsRootDir) {
+    const candidate = path.join(path.resolve(sharedSkillsRootDir), skillName);
+    const md = path.join(candidate, 'SKILL.md');
+    if ((await isExistingDir(candidate)) && (await isExistingFile(md))) {
+      return { source: 'shared', sourceDir: candidate, skillMdPath: md };
+    }
+  }
+  const ext = externalSkillMap?.get(skillName);
+  if (ext) {
+    const md = ext.skillMdPath || path.join(ext.sourceDir, 'SKILL.md');
+    if ((await isExistingDir(ext.sourceDir)) && (await isExistingFile(md))) {
+      return { source: 'shared', sourceDir: ext.sourceDir, skillMdPath: md, fallbackDescription: ext.description };
+    }
+  }
+  return null;
+}
+
 async function resolveSingleSkill(
   entry: string,
   bundle: PartnerSourceBundle,
   sharedSkillsRootDir?: string,
   pinned = false,
+  externalSkillMap?: ReadonlyMap<string, ExternalSkillSource>,
 ): Promise<ResolvedSkillGrant> {
   const { skillName, forceShared } = parseSkillEntry(entry);
-  let source: 'private' | 'shared' | undefined;
-  let sourceDir: string | undefined;
-
-  if (!forceShared && bundle.privateSkillDirs[skillName]) {
-    source = 'private';
-    sourceDir = bundle.privateSkillDirs[skillName];
-  } else if (sharedSkillsRootDir) {
-    const candidate = path.join(path.resolve(sharedSkillsRootDir), skillName);
-    if ((await isExistingDir(candidate)) && (await isExistingFile(path.join(candidate, 'SKILL.md')))) {
-      source = 'shared';
-      sourceDir = candidate;
-    }
-  }
-
-  const skillMdPath = sourceDir ? path.join(sourceDir, 'SKILL.md') : undefined;
-  if (!source || !sourceDir || !skillMdPath || !(await isExistingFile(skillMdPath))) {
+  const location = await resolveSkillLocation(
+    skillName,
+    forceShared,
+    bundle,
+    sharedSkillsRootDir,
+    externalSkillMap,
+  );
+  if (!location) {
     throw new Error(
       `Allowlisted skill "${entry}" for partner "${bundle.manifest.id}" not found or missing SKILL.md.`,
     );
   }
 
-  const rawSkillMd = await fs.readFile(skillMdPath, 'utf8');
+  const rawSkillMd = await fs.readFile(location.skillMdPath, 'utf8');
+  const parsedDesc = extractSkillDescription(rawSkillMd);
+  const description =
+    parsedDesc === 'No description' && location.fallbackDescription?.trim()
+      ? location.fallbackDescription.trim()
+      : parsedDesc;
   return {
     name: skillName,
-    source,
-    sourceDir,
+    source: location.source,
+    sourceDir: location.sourceDir,
     relativeMountPath: `./skills/${bundle.manifest.id}/${skillName}`,
-    contentSha256: await hashDirectoryRecursive(sourceDir),
+    contentSha256: await hashDirectoryRecursive(location.sourceDir),
     pinned,
-    description: extractSkillDescription(rawSkillMd),
+    description,
   };
+}
+
+function buildExternalSkillMap(
+  externalSkills?: readonly ExternalSkillSource[],
+): ReadonlyMap<string, ExternalSkillSource> | undefined {
+  if (!externalSkills || externalSkills.length === 0) return undefined;
+  const map = new Map<string, ExternalSkillSource>();
+  for (const ext of externalSkills) {
+    if (!map.has(ext.id)) map.set(ext.id, ext);
+  }
+  return map;
 }
 
 async function resolveSkillGrants(
   bundle: PartnerSourceBundle,
   sharedSkillsRootDir?: string,
+  externalSkills?: readonly ExternalSkillSource[],
 ): Promise<ResolvedSkillGrant[]> {
   const effectivePolicies = new Map<string, { enabled: boolean; pinned: boolean }>();
   const seenRaw = new Set<string>();
@@ -293,11 +339,18 @@ async function resolveSkillGrants(
     }
   }
 
+  const externalMap = buildExternalSkillMap(externalSkills);
   const grants: ResolvedSkillGrant[] = [];
   const seenResolved = new Set<string>();
   for (const [entry, policy] of effectivePolicies.entries()) {
     if (!policy.enabled) continue;
-    const grant = await resolveSingleSkill(entry, bundle, sharedSkillsRootDir, policy.pinned);
+    const grant = await resolveSingleSkill(
+      entry,
+      bundle,
+      sharedSkillsRootDir,
+      policy.pinned,
+      externalMap,
+    );
     if (seenResolved.has(grant.name)) {
       throw new Error(
         `Duplicate allowlisted skill "${grant.name}" in partner "${bundle.manifest.id}".`,
@@ -387,7 +440,11 @@ export async function resolvePartnerRuntimeSnapshot(
     throw new Error(`Partner "${manifest.id}" must enforce allowlist mode for skills and mcpServers.`);
   }
 
-  const resolvedSkills = await resolveSkillGrants(bundle, input.sharedSkillsRootDir);
+  const resolvedSkills = await resolveSkillGrants(
+    bundle,
+    input.sharedSkillsRootDir,
+    input.externalSkills,
+  );
   const allowedNativeTools = mapNativeToolsForHarness(manifest.nativeTools, harness, {
     hasGrantedSkills: resolvedSkills.length > 0,
   });

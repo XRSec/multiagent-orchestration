@@ -8,9 +8,27 @@
 import { PERMISSION_MODES, type EffortLevel, type PermissionMode } from './engines.ts';
 import type { ModelTier } from './index.ts';
 import type { PartnerSkillGrant } from './phase7.ts';
+import {
+  DEFAULT_REMOTE_ACCESS_SETTINGS,
+  mergeRemoteAccessSettings,
+  normalizeRemoteAccessSettings,
+  type RemoteAccessSettings,
+  type UpdateRemoteAccessSettingsInput,
+} from './remoteAccess.ts';
+
+export * from './remoteAccess.ts';
 
 export type PermissionPolicyMode = 'auto-allow' | 'ask';
-export type SettingsTabId = 'general' | 'engines' | 'partners' | 'capabilities' | 'imports' | 'routines';
+export type SettingsTabId =
+  | 'general'
+  | 'engines'
+  | 'partners'
+  | 'capabilities'
+  | 'imports'
+  | 'routines'
+  | 'usage'
+  | 'remote'
+  | 'daemon';
 export type PartnerSourceOrigin = 'workspace' | 'imported' | 'builtin';
 
 export interface PassiveModelsConfig {
@@ -42,6 +60,7 @@ export interface WorkbenchSettings {
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts: SidebarShortcutsConfig;
   readonly idleRelease: IdleReleaseSettings;
+  readonly remoteAccess: RemoteAccessSettings;
   readonly updatedAt: string;
 }
 
@@ -56,6 +75,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
   readonly idleRelease?: Partial<IdleReleaseSettings>;
+  readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
 }
 
 export interface PartnerSkillSummary {
@@ -111,6 +131,8 @@ export interface PartnerDetailRecord {
     readonly defaultPermissionMode?: PermissionMode;
     readonly skillGrants?: Readonly<Record<string, PartnerSkillGrant>>;
     readonly delegatesTo?: readonly string[];
+    readonly mbotControlEnabled?: boolean;
+    readonly guideOnly?: boolean;
   };
   readonly soulMarkdown: string;
   readonly mcpConfig: {
@@ -146,6 +168,8 @@ export interface UpsertPartnerInput {
   readonly defaultPermissionMode?: PermissionMode;
   readonly skillGrants?: Readonly<Record<string, PartnerSkillGrant>>;
   readonly delegatesTo?: readonly string[];
+  readonly mbotControlEnabled?: boolean;
+  readonly guideOnly?: boolean;
 }
 
 export const DEFAULT_SIDEBAR_SHORTCUTS: SidebarShortcutsConfig = {
@@ -265,6 +289,7 @@ export function createDefaultWorkbenchSettings(): WorkbenchSettings {
     defaultPassiveModels: { agy: 'inherit', 'claude-code': 'inherit' },
     sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
     idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
+    remoteAccess: { ...DEFAULT_REMOTE_ACCESS_SETTINGS, allowedDomains: [], remoteServers: [] },
     updatedAt: '',
   };
 }
@@ -302,6 +327,7 @@ export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
       routines: Boolean(rawShortcuts.routines),
     },
     idleRelease: normalizeIdleReleaseSettings(obj.idleRelease),
+    remoteAccess: normalizeRemoteAccessSettings(obj.remoteAccess),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
   };
 }
@@ -348,6 +374,7 @@ export function mergeWorkbenchSettings(
         }
       : current.sidebarShortcuts,
     idleRelease: mergeIdleReleaseSettings(current.idleRelease, patch.idleRelease),
+    remoteAccess: mergeRemoteAccessSettings(current.remoteAccess, patch.remoteAccess),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -364,6 +391,7 @@ export type ClaudeProviderKind = (typeof CLAUDE_PROVIDER_KINDS)[number];
 export interface ClaudeProviderModelEntry {
   readonly id: string;
   readonly displayName?: string;
+  readonly nameExplicit?: boolean;
   readonly enabled: boolean;
   readonly source?: string;
 }

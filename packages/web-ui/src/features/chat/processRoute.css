@@ -1,0 +1,145 @@
+/**
+ * Purpose: Styles for the full-page conversation-style ProcessSessionRouteView ("看过程") route.
+ * Context: Consumed by ProcessSessionRouteView.tsx inside SubagentColumnPane (routeMode); reuses chat.css and subagentAnchor.css primitives.
+ * Exports/Usage: Imported directly by ProcessSessionRouteView.tsx.
+ * Prerequisites: src/styles/tokens.css, ./chat.css, ../subagent-columns/subagentConversation.css.
+ */
+
+.mbot-process-route {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  background-color: var(--bg-surface);
+}
+
+.mbot-process-route__header {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  padding: 10px clamp(16px, 4vw, 48px);
+}
+
+.mbot-process-route__header-inner {
+  width: 100%;
+  max-width: var(--mbot-reading-max-w);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mbot-process-route__tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background-color: var(--bg-chip);
+  border: 1px solid var(--border-subtle);
+}
+
+.mbot-process-route__tab {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-process-route__tab:hover {
+  color: var(--text-primary);
+}
+
+.mbot-process-route__tab--active {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.mbot-process-route__tab:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-process-route__header-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mbot-process-route__meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mbot-process-route__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mbot-process-route__turn-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 0;
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+}
+
+.mbot-process-route__turn-divider::before,
+.mbot-process-route__turn-divider::after {
+  content: '';
+  flex: 1 1 auto;
+  height: 1px;
+  background-color: var(--border-subtle);
+}
+
+.mbot-process-route__turn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mbot-process-route__notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.mbot-process-route__notice--error {
+  border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.mbot-process-route__status {
+  padding: 16px 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.mbot-process-route__subagent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

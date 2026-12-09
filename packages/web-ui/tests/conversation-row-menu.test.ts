@@ -179,7 +179,7 @@ test('T16-2: source contracts and AST file/function size limits across Lane 2 ow
   }
 
   const appSrc = fs.readFileSync(path.join(webRoot, 'src/App.tsx'), 'utf8');
-  assert.match(appSrc, /readConvIdFromSearch/);
+  assert.match(appSrc, /readConvIdFromSearch|parseWorkbenchDeepLink/);
 
   const ownedNonTestFiles = [
     'src/api/daemonClientPhase6.ts',

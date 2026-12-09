@@ -22,23 +22,24 @@ import {
   type SessionRunState,
   type SessionRuntimeConfigPatch,
   type SteerFallbackReason,
+  type TurnUsageMetrics,
 } from '../contracts.ts';
 import { SessionEventReplayLog, type NormalizedTurnEventInput } from '../daemon/session-supervisor.ts';
 import { DefaultMcpLifecycleManager, McpToolResultBucket } from '../gateway/index.ts';
 import { AcpPermissionGate } from './acp-permission-gate.ts';
 import {
   AcpRpcError,
-  buildAgyAcpSpawnArgs,
   createStdioAcpTransport,
-  type AcpSpawnSpec,
   type AcpTransport,
   type AcpTransportFactory,
 } from './acp-stdio-transport.ts';
 import {
   asRecord,
   buildAcpPromptBlocks,
+  buildAgySpawnSpec,
   createSessionToolNormalizer,
   defaultNormalizeToolFrame,
+  extractAcpTurnUsage,
   isAuthRequiredRpcError,
   parseAcpConfigOptions,
   resolveAgyPermissionMode,
@@ -81,29 +82,6 @@ interface AgySessionInit {
   launchCommand?: HarnessLaunchCommand;
 }
 
-function buildAgySpawnSpec(
-  request: OpenPartnerSessionRequest,
-  options: AgyHarnessAdapterOptions,
-): AcpSpawnSpec {
-  const { artifact } = request;
-  const isMainAgent = Boolean(request.useDefaultAgent || request.sessionMode === 'main-agent' || artifact.useDefaultAgent);
-  const model = (request.modelOverride ?? artifact.harnessModel ?? artifact.manifest?.defaultModel)?.trim() || undefined;
-  const env = request.env || request.extraEnv ? { ...(request.env ?? {}), ...(request.extraEnv ?? {}) } : undefined;
-  return {
-    command: request.binaryPathOverride?.trim() || options.agyCommand || 'agy',
-    args: buildAgyAcpSpawnArgs(artifact.partnerId, {
-      model,
-      appDataDir: request.appDataDir?.trim() || undefined,
-      useDefaultAgent: isMainAgent,
-      sessionMode: request.sessionMode,
-      addDirs: artifact.addDirs,
-      extraArgs: options.extraArgs,
-    }),
-    cwd: request.cwd,
-    env,
-  };
-}
-
 class AgySessionHandle implements HarnessSessionHandle {
   readonly sessionId: string;
   readonly partnerId: string;
@@ -116,6 +94,7 @@ class AgySessionHandle implements HarnessSessionHandle {
   #activeTurnId?: string;
   #pendingPromptCount = 0;
   #latestStopReason = 'end_turn';
+  #latestTurnUsage?: TurnUsageMetrics;
   #turnError?: Error;
   #turnResolve?: () => void;
   #turnReject?: (err: Error) => void;
@@ -195,6 +174,7 @@ class AgySessionHandle implements HarnessSessionHandle {
     this.#activeTurnId = turnId;
     this.#pendingPromptCount = 1;
     this.#latestStopReason = 'end_turn';
+    this.#latestTurnUsage = undefined;
     this.#turnError = undefined;
     this.#updatedAt = new Date().toISOString();
     this.#emit({ turnId, kind: 'turn_started', promptText: input.text });
@@ -308,8 +288,10 @@ class AgySessionHandle implements HarnessSessionHandle {
     return { outcome: 'injected' };
   }
 
-  #onPromptSuccess(turnId: string, res: { stopReason?: string } | undefined): void {
+  #onPromptSuccess(turnId: string, res: { stopReason?: string; usage?: unknown } | undefined): void {
     if (res?.stopReason) this.#latestStopReason = res.stopReason;
+    const usage = extractAcpTurnUsage(res);
+    if (usage) this.#latestTurnUsage = usage;
     this.#pendingPromptCount = Math.max(0, this.#pendingPromptCount - 1);
     if (this.#pendingPromptCount === 0) this.#finalizeTurn(turnId);
   }
@@ -332,7 +314,12 @@ class AgySessionHandle implements HarnessSessionHandle {
       return;
     }
     this.#activeTurnId = undefined;
-    this.#updatedAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    this.#updatedAt = now;
+    const terminalStatus = err ? 'failed' : 'completed';
+    for (const call of this.#subagentTracker.finalizeActiveSubagents(now, terminalStatus)) {
+      this.#emit({ turnId, kind: 'tool_call_update', call });
+    }
     if (err) {
       this.#state = 'errored';
       this.#emit({ turnId, kind: 'turn_error', code: err instanceof AcpRpcError ? String(err.code) : 'PROMPT_FAILED', message: err.message });
@@ -340,7 +327,9 @@ class AgySessionHandle implements HarnessSessionHandle {
       return;
     }
     this.#state = 'idle';
-    this.#emit({ turnId, kind: 'turn_completed', stopReason: this.#latestStopReason });
+    const usage = this.#latestTurnUsage;
+    this.#latestTurnUsage = undefined;
+    this.#emit({ turnId, kind: 'turn_completed', stopReason: this.#latestStopReason, ...(usage ? { usage } : {}) });
     resolve?.();
   }
 
@@ -355,10 +344,13 @@ class AgySessionHandle implements HarnessSessionHandle {
     if (method !== 'session/update') return;
     const raw = asRecord(params);
     if (!raw) return;
+    const update = asRecord(raw.update) ?? raw;
+    const usage = extractAcpTurnUsage(update) ?? extractAcpTurnUsage(raw);
+    if (usage) this.#latestTurnUsage = usage;
     const now = new Date().toISOString();
     const payload = this.#subagentTracker.processNotification({
       raw,
-      update: asRecord(raw.update) ?? raw,
+      update,
       externalSessionId: this.externalSessionId,
       allowedServerNames: this.#allowedServerNames,
       normalizeToolFrame: this.#normalizeToolFrame,

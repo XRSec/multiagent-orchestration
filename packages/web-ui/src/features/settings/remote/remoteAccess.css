@@ -1,0 +1,298 @@
+/**
+ * Purpose: Paseo-style flat hairline stylesheet for the Remote Access settings tab.
+ * Context: Uses exclusively tokens.css variables with mobile-friendly wrapping and zero nested heavy boxes.
+ * Exports/Usage: Imported by RemoteAccessSettingsSection.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-remote-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  max-width: 780px;
+  isolation: isolate;
+  contain: layout style;
+}
+
+.mbot-remote-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-remote-header__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.mbot-remote-header__sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.mbot-remote-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-remote-group__title {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.mbot-remote-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.mbot-remote-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-remote-row--column {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.mbot-remote-row:last-child {
+  border-bottom: none;
+}
+
+.mbot-remote-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-remote-row__title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-remote-row__title {
+  font-size: 13.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-remote-row__sub {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.mbot-remote-row__right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mbot-remote-port-input {
+  width: 112px;
+}
+
+.mbot-remote-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-remote-inline-row > :first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.mbot-remote-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mbot-remote-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.mbot-remote-tag__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.mbot-remote-tag__remove:hover {
+  color: var(--status-danger);
+}
+
+.mbot-remote-url-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-remote-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mbot-remote-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-remote-feedback {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--status-ok);
+}
+
+.mbot-remote-error {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--status-danger);
+}
+
+.mbot-remote-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-remote-session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-remote-session-item__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mbot-remote-empty {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.mbot-remote-banner {
+  background-color: var(--bg-surface);
+}
+
+.mbot-remote-server-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.mbot-remote-server-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mbot-remote-form-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(220px, 1.6fr);
+  gap: 10px;
+}
+
+.mbot-remote-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .mbot-remote-page {
+    gap: 16px;
+  }
+  .mbot-remote-header__title {
+    font-size: 19px;
+  }
+  .mbot-remote-row {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  .mbot-remote-row__right {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .mbot-remote-server-top {
+    flex-wrap: wrap;
+  }
+  .mbot-remote-server-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .mbot-remote-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .mbot-remote-url-box {
+    flex-wrap: wrap;
+  }
+}

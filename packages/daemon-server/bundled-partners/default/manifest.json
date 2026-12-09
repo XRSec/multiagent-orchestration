@@ -9,6 +9,7 @@
   "defaultPermissionMode": "bypass",
   "mainAgent": true,
   "subagent": true,
+  "mbotControlEnabled": true,
   "inheritCustomizations": false,
   "nativeTools": [
     "read_file",

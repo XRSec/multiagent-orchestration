@@ -1,0 +1,22 @@
+{
+  "id": "gemini-deep-research",
+  "name": "Gemini 深度研报官",
+  "description": "专职驱动远端无头 Gemini Deep Research 引擎并生产完整溯源交付物的深度调研指挥官",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "quant-research"
+  ]
+}

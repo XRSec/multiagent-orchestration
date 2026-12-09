@@ -1,12 +1,22 @@
 /**
  * Purpose: Per-scope external store coordinating queued-message editing inside the main ComposerBar input.
  * Context: Eliminates nested queue textareas by stashing the active draft, loading queued text, and coordinating focus.
- * Exports/Usage: Export ActiveQueueEditTarget, useQueueEditTarget, start/cancel/clear/save/pullBack helpers, and focus bus.
- * Prerequisites: React 19 (useSyncExternalStore), ../../store/daemonStore.ts, ../../types/index.ts.
+ * Exports/Usage: Export ActiveQueueEditTarget, useQueueEditTarget, start/cancel/clear/save/pullBack helpers, and focus bus re-exports.
+ * Prerequisites: React 19 (useSyncExternalStore), ../../store/daemonStore.ts, ../../types/index.ts, ./composerFocusBus.ts.
  */
 import { useSyncExternalStore } from 'react';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey, type ConversationQueueItem } from '../../types/index.ts';
+import {
+  cancelOtherComposerEditModes,
+  registerComposerEditCanceler,
+  requestComposerFocus,
+  resetComposerFocusBus,
+  subscribeComposerFocus,
+  type ComposerFocusListener,
+} from './composerFocusBus.ts';
+
+export { requestComposerFocus, subscribeComposerFocus, type ComposerFocusListener };
 
 export interface ActiveQueueEditTarget {
   readonly scopeKey: string;
@@ -46,7 +56,6 @@ export interface QueueEditActionStore extends QueueEditDraftBridge {
 
 let targetsByScope: Readonly<Record<string, ActiveQueueEditTarget>> = {};
 const storeListeners = new Set<() => void>();
-const focusListenersByScope = new Map<string, Set<() => void>>();
 
 function emitStoreChange(): void {
   for (const listener of storeListeners) listener();
@@ -71,32 +80,12 @@ export function useQueueEditTarget(scopeKey: string): ActiveQueueEditTarget | nu
   );
 }
 
-export function requestComposerFocus(scopeKey: string): void {
-  const listeners = focusListenersByScope.get(scopeKey);
-  if (!listeners) return;
-  for (const listener of listeners) listener();
-}
-
-export function subscribeComposerFocus(scopeKey: string, listener: () => void): () => void {
-  let listeners = focusListenersByScope.get(scopeKey);
-  if (!listeners) {
-    listeners = new Set();
-    focusListenersByScope.set(scopeKey, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    const current = focusListenersByScope.get(scopeKey);
-    if (!current) return;
-    current.delete(listener);
-    if (current.size === 0) focusListenersByScope.delete(scopeKey);
-  };
-}
-
 export function startQueueItemEdit(
   input: StartQueueItemEditInput,
   store: QueueEditDraftBridge = daemonStore,
 ): ActiveQueueEditTarget {
   const scopeKey = toScopeKey(input.conversationId, input.threadId);
+  cancelOtherComposerEditModes('queue', scopeKey, store);
   const existing = targetsByScope[scopeKey] ?? null;
   const stashedDraft = existing
     ? existing.stashedDraft
@@ -186,5 +175,7 @@ export function reconcileQueueEditWithItems(
 export function resetQueueEditStore(): void {
   targetsByScope = {};
   storeListeners.clear();
-  focusListenersByScope.clear();
+  resetComposerFocusBus();
 }
+
+registerComposerEditCanceler('queue', (scopeKey, store) => cancelQueueItemEdit(scopeKey, store) !== null);

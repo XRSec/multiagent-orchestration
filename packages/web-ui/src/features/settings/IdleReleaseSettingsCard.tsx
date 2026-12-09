@@ -157,14 +157,32 @@ function IdleReleaseFieldRow({
 export interface IdleReleaseSettingsCardProps {
   readonly idleRelease: IdleReleaseSettings;
   readonly disabled?: boolean;
+  readonly embedded?: boolean;
   readonly onUpdate: (patch: Partial<IdleReleaseSettings>) => void;
 }
 
 export function IdleReleaseSettingsCard({
   idleRelease,
   disabled,
+  embedded = false,
   onUpdate,
 }: IdleReleaseSettingsCardProps) {
+  const rows = (
+    <div className="mbot-shortcut-rows">
+      {IDLE_RELEASE_FIELDS.map((field) => (
+        <IdleReleaseFieldRow
+          key={field.key}
+          field={field}
+          value={idleRelease[field.key]}
+          disabled={disabled}
+          onSelect={(nextValue) => onUpdate({ [field.key]: nextValue })}
+        />
+      ))}
+    </div>
+  );
+
+  if (embedded) return rows;
+
   return (
     <section className="mbot-settings-card" aria-label="空闲会话回收">
       <div className="mbot-settings-card__head">
@@ -175,17 +193,7 @@ export function IdleReleaseSettingsCard({
           </p>
         </div>
       </div>
-      <div className="mbot-shortcut-rows">
-        {IDLE_RELEASE_FIELDS.map((field) => (
-          <IdleReleaseFieldRow
-            key={field.key}
-            field={field}
-            value={idleRelease[field.key]}
-            disabled={disabled}
-            onSelect={(nextValue) => onUpdate({ [field.key]: nextValue })}
-          />
-        ))}
-      </div>
+      {rows}
     </section>
   );
 }

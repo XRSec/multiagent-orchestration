@@ -315,13 +315,14 @@ export function PartnerSoulDrawer({
         <span className="mbot-soul-drawer__title">
           <span>{displayName}</span>
           <Badge tone="outline" size="xs" mono>@{displayId}</Badge>
+          {partner.guideOnly ? <Badge tone="outline" size="xs">参考模板 · 不可选用</Badge> : null}
         </span>
       }
       subtitle="SOUL.md 角色宪章与运行契约"
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose}>关闭</Button>
-          {onStartDm ? (
+          {onStartDm && !partner.guideOnly ? (
             <Button variant="cta" size="sm" loading={startingChat} onClick={() => onStartDm(partner)}>
               <MessageSquarePlus size={14} />
               <span>发起单聊</span>

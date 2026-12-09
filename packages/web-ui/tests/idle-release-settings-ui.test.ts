@@ -234,8 +234,10 @@ test('createDaemonStore persists partial idleRelease updates via saveSettings', 
   });
 });
 
-test('IdleReleaseSettingsCard and GeneralSettingsSection satisfy UI contracts, AST <= 500L/<= 50L limits, and wiring', () => {
+test('IdleReleaseSettingsCard, DaemonSettingsDialogs, and DaemonSettingsSection satisfy UI contracts, AST <= 500L/<= 50L limits, and wiring', () => {
   const cardSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/IdleReleaseSettingsCard.tsx'), 'utf8');
+  const dialogsSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/DaemonSettingsDialogs.tsx'), 'utf8');
+  const daemonSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/DaemonSettingsSection.tsx'), 'utf8');
   const generalSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/GeneralSettingsSection.tsx'), 'utf8');
 
   assert.equal(cardSrc.includes('空闲会话回收'), true);
@@ -257,18 +259,23 @@ test('IdleReleaseSettingsCard and GeneralSettingsSection satisfy UI contracts, A
     '不限制 (0)',
     '（自定义）',
     'buildIdleReleaseSelectOptions',
+    'embedded',
   ]) {
     assert.equal(cardSrc.includes(needle), true, `Missing expected UI string/symbol: ${needle}`);
   }
 
-  assert.equal(generalSrc.includes("from './IdleReleaseSettingsCard.tsx'"), true);
-  assert.equal(generalSrc.includes('<IdleReleaseSettingsCard'), true);
-  assert.equal(generalSrc.includes('settings.idleRelease'), true);
-  assert.equal(generalSrc.includes('persistPatch({ idleRelease })'), true);
+  assert.equal(dialogsSrc.includes("from './IdleReleaseSettingsCard.tsx'"), true);
+  assert.equal(dialogsSrc.includes('<IdleReleaseSettingsCard'), true);
+  assert.equal(dialogsSrc.includes('embedded'), true);
+  assert.equal(daemonSrc.includes('s.settings.idleRelease'), true);
+  assert.equal(daemonSrc.includes('idleRelease: patch'), true);
+  assert.equal(generalSrc.includes('IdleReleaseSettingsCard'), false);
 
   const ownedFiles = [
     'src/types/settings.ts',
     'src/features/settings/IdleReleaseSettingsCard.tsx',
+    'src/features/settings/DaemonSettingsDialogs.tsx',
+    'src/features/settings/DaemonSettingsSection.tsx',
     'src/features/settings/GeneralSettingsSection.tsx',
   ];
 

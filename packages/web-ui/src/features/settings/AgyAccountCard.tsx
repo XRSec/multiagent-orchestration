@@ -1,0 +1,264 @@
+/**
+ * Purpose: Per-account card component for the Antigravity multi-account pool (status pill, tier badge, verification link, 5h/weekly QuotaBar rows, and pause/refresh/remove controls).
+ * Context: Rendered inside AgyAccountsSection.tsx for each AntigravityAccountSummary entry.
+ * Exports/Usage: Export AgyAccountCard from './AgyAccountCard.tsx'.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./QuotaBar.tsx.
+ */
+import { useState } from 'react';
+import { Check, ExternalLink, Pause, Pencil, Play, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react';
+import { Badge, Button, Input, type BadgeTone } from '../../components/ui/index.ts';
+import type { AgyAccountStatus, AntigravityAccountSummary, EngineQuotaBucket } from '../../types/index.ts';
+import { AGY_PLAN_META, resolveAccountPlan } from './agyAllocationModel.ts';
+import {
+  QuotaBar,
+  clampQuotaPercent,
+  classifyQuotaWindow,
+  formatQuotaUpdatedAt,
+  formatQuotaWindowTag,
+} from './QuotaBar.tsx';
+
+const ACCOUNT_STATUS_META: Record<AgyAccountStatus, { readonly label: string; readonly tone: BadgeTone }> = {
+  ready: { label: '就绪', tone: 'ok' },
+  cooldown: { label: '冷却中', tone: 'warn' },
+  'verification-required': { label: '需验证', tone: 'danger' },
+  paused: { label: '已暂停', tone: 'neutral' },
+};
+
+function isSafeHttpUrl(raw: string | null | undefined): raw is string {
+  return Boolean(raw && /^https?:\/\//i.test(raw.trim()));
+}
+
+interface GroupedAccountBucket {
+  readonly groupName: string;
+  readonly bucket: EngineQuotaBucket;
+}
+
+function collectAccountBuckets(account: AntigravityAccountSummary): GroupedAccountBucket[] {
+  const flat: GroupedAccountBucket[] = [];
+  for (const group of account.quotaGroups) {
+    for (const bucket of group.buckets) flat.push({ groupName: group.groupName, bucket });
+  }
+  return flat;
+}
+
+function shortQuotaGroupName(groupName: string): string {
+  if (/gemini/i.test(groupName)) return 'Gemini';
+  if (/claude|gpt/i.test(groupName)) return 'Claude/GPT';
+  return groupName;
+}
+
+function formatResetLabel(resetTime: string | null): string {
+  if (!resetTime) return '重置时间未知';
+  const formatted = formatQuotaUpdatedAt(resetTime);
+  return formatted ? `重置 ${formatted}` : resetTime;
+}
+
+function AccountQuotaRow({ groupName, bucket }: GroupedAccountBucket) {
+  const remainingPct = Math.round(clampQuotaPercent(bucket.remainingPercent));
+  const kind = classifyQuotaWindow(bucket.window);
+  return (
+    <div className="mbot-agy-card__quota-item">
+      <div className="mbot-agy-card__quota-top">
+        <span className="mbot-agy-card__quota-label">
+          <span>{`${shortQuotaGroupName(groupName)} · ${bucket.label}`}</span>
+          <Badge tone={kind === '5h' ? 'info' : 'neutral'} size="xs">{formatQuotaWindowTag(bucket.window)}</Badge>
+        </span>
+        <span className="mbot-agy-card__quota-meta">{`剩余 ${remainingPct}% · ${formatResetLabel(bucket.resetTime)}`}</span>
+      </div>
+      <QuotaBar
+        usedPercent={100 - remainingPct}
+        showRemaining
+        ariaLabel={`${bucket.label} ${bucket.window} 配额`}
+        ariaValueText={`剩余 ${remainingPct}%`}
+      />
+    </div>
+  );
+}
+
+function AccountVerificationAlert({ url }: { readonly url: string }) {
+  return (
+    <div className="mbot-agy-card__alert mbot-agy-card__alert--danger">
+      <ShieldAlert size={13} />
+      <span>账号需要完成安全验证后才能继续调用</span>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="mbot-agy-card__verify-link">
+        <span>前往验证</span>
+        <ExternalLink size={11} />
+      </a>
+    </div>
+  );
+}
+
+function AccountAlertStrip({ account }: { readonly account: AntigravityAccountSummary }) {
+  const showVerify = account.verificationRequired && isSafeHttpUrl(account.verificationUrl);
+  const cooldownLabel = account.cooldownUntil ? formatQuotaUpdatedAt(account.cooldownUntil) : null;
+  const hasWarn = Boolean(cooldownLabel || account.lastError);
+  if (!showVerify && !hasWarn) return null;
+
+  return (
+    <div className="mbot-agy-card__alerts">
+      {showVerify ? <AccountVerificationAlert url={account.verificationUrl!} /> : null}
+      {hasWarn ? (
+        <div className="mbot-agy-card__alert mbot-agy-card__alert--warn">
+          {cooldownLabel ? <span>{`冷却至 ${cooldownLabel}`}</span> : null}
+          {account.lastError ? <span className="mbot-agy-card__error-text">{account.lastError}</span> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function formatActiveLeasesBadge(activeLeases: number, concurrencyLimit: number | null): string | null {
+  if (activeLeases <= 0) return null;
+  return concurrencyLimit != null ? `并发 ${activeLeases}/${concurrencyLimit}` : `并发 ${activeLeases}`;
+}
+
+function formatAccountSubText(account: AntigravityAccountSummary, updatedLabel: string | null): string | null {
+  const parts: string[] = [];
+  if (account.email && account.label && account.label !== account.email) parts.push(account.label);
+  if (updatedLabel) parts.push(`额度更新 ${updatedLabel}`);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+function AccountIdentityBlock({
+  account,
+  primaryName,
+  updatedLabel,
+}: {
+  readonly account: AntigravityAccountSummary;
+  readonly primaryName: string;
+  readonly updatedLabel: string | null;
+}) {
+  const statusMeta = ACCOUNT_STATUS_META[account.status] ?? ACCOUNT_STATUS_META.ready;
+  const leasesLabel = formatActiveLeasesBadge(account.activeLeases, account.concurrencyLimit);
+  const subText = formatAccountSubText(account, updatedLabel);
+  const planMeta = AGY_PLAN_META[resolveAccountPlan(account)];
+  const rawTier = account.subscriptionTier?.trim();
+  const planTitle = rawTier && rawTier.toLowerCase() !== planMeta.label.toLowerCase()
+    ? `原始套餐: ${rawTier}`
+    : undefined;
+
+  return (
+    <div className="mbot-agy-card__identity">
+      <div className="mbot-agy-card__title-row">
+        <span className="mbot-agy-card__email">{primaryName}</span>
+        <Badge tone={statusMeta.tone} size="xs">{statusMeta.label}</Badge>
+        <Badge tone={planMeta.tone} size="xs" title={planTitle}>{planMeta.label}</Badge>
+        {account.isDefault ? <Badge tone="info" size="xs">默认</Badge> : null}
+        {leasesLabel ? <Badge tone="neutral" size="xs">{leasesLabel}</Badge> : null}
+      </div>
+      {subText ? <div className="mbot-agy-card__sub">{subText}</div> : null}
+    </div>
+  );
+}
+
+function AccountCardActions({
+  account,
+  busy,
+  refreshing,
+  onStartEditLabel,
+  onTogglePause,
+  onRefreshUsage,
+  onDelete,
+}: AgyAccountCardProps & { readonly onStartEditLabel: () => void }) {
+  return (
+    <div className="mbot-agy-card__actions">
+      <Button type="button" variant="ghost" size="xs" disabled={busy} title="修改备注" onClick={onStartEditLabel}>
+        <Pencil size={12} />
+        <span>备注</span>
+      </Button>
+      <Button type="button" variant="secondary" size="xs" disabled={busy} onClick={() => onTogglePause(account)}>
+        {account.paused ? <Play size={12} /> : <Pause size={12} />}
+        <span>{account.paused ? '恢复' : '暂停'}</span>
+      </Button>
+      <Button type="button" variant="secondary" size="xs" loading={refreshing} disabled={busy} onClick={() => onRefreshUsage(account)}>
+        {!refreshing ? <RefreshCw size={12} /> : null}
+        <span>刷新额度</span>
+      </Button>
+      <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}>
+        <Trash2 size={12} />
+        <span>移除</span>
+      </Button>
+    </div>
+  );
+}
+
+function InlineLabelEditor({
+  value,
+  busy,
+  onChange,
+  onSave,
+  onCancel,
+}: {
+  readonly value: string;
+  readonly busy: boolean;
+  readonly onChange: (next: string) => void;
+  readonly onSave: () => void;
+  readonly onCancel: () => void;
+}) {
+  return (
+    <div className="mbot-agy-card__label-edit">
+      <Input
+        size="sm"
+        value={value}
+        placeholder="输入账号备注"
+        aria-label="账号备注"
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onCancel(); }}
+      />
+      <Button type="button" variant="primary" size="xs" disabled={busy || !value.trim()} onClick={onSave}>
+        <Check size={12} /><span>保存</span>
+      </Button>
+      <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onCancel}>
+        <X size={12} /><span>取消</span>
+      </Button>
+    </div>
+  );
+}
+
+export interface AgyAccountCardProps {
+  readonly account: AntigravityAccountSummary;
+  readonly busy: boolean;
+  readonly refreshing: boolean;
+  readonly onRenameLabel?: (account: AntigravityAccountSummary, label: string) => void;
+  readonly onTogglePause: (account: AntigravityAccountSummary) => void;
+  readonly onRefreshUsage: (account: AntigravityAccountSummary) => void;
+  readonly onDelete: (account: AntigravityAccountSummary) => void;
+}
+
+export function AgyAccountCard(props: AgyAccountCardProps) {
+  const { account } = props;
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [labelDraft, setLabelDraft] = useState(account.label);
+  const primaryName = account.email || account.label || account.id;
+  const buckets = collectAccountBuckets(account);
+  const updatedLabel = formatQuotaUpdatedAt(account.quotaUpdatedAt);
+  const startEdit = () => { setLabelDraft(account.label || account.email || ''); setEditingLabel(true); };
+  const saveEdit = () => {
+    const trimmed = labelDraft.trim();
+    if (trimmed && props.onRenameLabel) props.onRenameLabel(account, trimmed);
+    setEditingLabel(false);
+  };
+
+  return (
+    <article
+      className={`mbot-agy-card${account.paused ? ' mbot-agy-card--paused' : ''}`}
+      aria-label={`Antigravity 账号 ${primaryName}`}
+    >
+      <div className="mbot-agy-card__head">
+        <AccountIdentityBlock account={account} primaryName={primaryName} updatedLabel={updatedLabel} />
+        <AccountCardActions {...props} onStartEditLabel={startEdit} />
+      </div>
+      {editingLabel ? (
+        <InlineLabelEditor value={labelDraft} busy={props.busy} onChange={setLabelDraft} onSave={saveEdit} onCancel={() => setEditingLabel(false)} />
+      ) : null}
+      <AccountAlertStrip account={account} />
+      {buckets.length > 0 ? (
+        <div className="mbot-agy-card__quotas">
+          {buckets.map((entry) => <AccountQuotaRow key={`${entry.groupName}:${entry.bucket.id}`} {...entry} />)}
+        </div>
+      ) : (
+        <div className="mbot-agy-card__quota-empty">暂无配额数据，点击「刷新额度」拉取 5h / 周度配额。</div>
+      )}
+    </article>
+  );
+}

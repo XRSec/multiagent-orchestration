@@ -4,10 +4,11 @@
  * Exports/Usage: Run `npm run start:daemon` (stable, no watch) or `npm run dev:daemon` (watch reload) from workspace root.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ./index.ts.
  */
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMbotDaemon } from './index.ts';
+import { createMbotDaemon, type MbotDaemon } from './index.ts';
 
 interface CliConfig {
   help: boolean;
@@ -52,7 +53,67 @@ function parsePort(raw: string): number {
   return port;
 }
 
-export function parseCliArgs(argv: readonly string[]): CliConfig {
+function extractValidDiskPort(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isInteger(raw)) return undefined;
+  return raw >= 1024 && raw <= 65_535 ? raw : undefined;
+}
+
+function extractValidDiskHost(raw: unknown): string | undefined {
+  return raw === '0.0.0.0' || raw === '127.0.0.1' ? raw : undefined;
+}
+
+function readRemoteAccessDiskConfig(stateDir: string): { listenPort?: number; bindHost?: string } {
+  const filePath = path.join(stateDir, 'settings.json');
+  if (!fs.existsSync(filePath)) return {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { remoteAccess?: Record<string, unknown> };
+    const remote = parsed?.remoteAccess;
+    if (!remote || typeof remote !== 'object') return {};
+    const listenPort = extractValidDiskPort(remote.listenPort);
+    const bindHost = extractValidDiskHost(remote.bindHost);
+    return {
+      ...(listenPort !== undefined ? { listenPort } : {}),
+      ...(bindHost !== undefined ? { bindHost } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function upsertCliFlag(argv: readonly string[], flag: string, value: string): string[] {
+  const next: string[] = [];
+  let replaced = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === flag) {
+      next.push(flag, value);
+      replaced = true;
+      if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) i += 1;
+      continue;
+    }
+    if (token.startsWith(`${flag}=`)) {
+      next.push(`${flag}=${value}`);
+      replaced = true;
+      continue;
+    }
+    next.push(token);
+  }
+  if (!replaced) next.push(flag, value);
+  return next;
+}
+
+export function applyLatestRemoteSettingsToArgv(rawArgv: readonly string[], stateDir: string): string[] {
+  const latest = readRemoteAccessDiskConfig(stateDir);
+  let next = [...rawArgv];
+  if (latest.listenPort !== undefined) next = upsertCliFlag(next, '--port', String(latest.listenPort));
+  if (latest.bindHost !== undefined) next = upsertCliFlag(next, '--host', latest.bindHost);
+  return next;
+}
+
+export function parseCliArgs(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): CliConfig {
   const values = new Map<string, string>();
   let help = false;
   let killSessions = false;
@@ -72,9 +133,60 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   const partnersRootDir = path.resolve(values.get('--partners-dir') ?? path.join(workspaceRoot, 'partners'));
   const rawDb = values.get('--db');
   const dbPath = rawDb === ':memory:' ? ':memory:' : path.resolve(rawDb ?? path.join(stateDir, 'daemon.sqlite'));
-  const host = values.get('--host') ?? process.env.MBOT_DAEMON_HOST ?? '127.0.0.1';
-  const port = parsePort(values.get('--port') ?? process.env.MBOT_DAEMON_PORT ?? '4310');
+  const diskRemote = readRemoteAccessDiskConfig(stateDir);
+  const host = values.get('--host') ?? env.MBOT_DAEMON_HOST ?? diskRemote.bindHost ?? '127.0.0.1';
+  const rawPort = values.get('--port') ?? env.MBOT_DAEMON_PORT ?? (diskRemote.listenPort !== undefined ? String(diskRemote.listenPort) : '4310');
+  const port = parsePort(rawPort);
   return { help, host, port, workspaceRoot, stateDir, partnersRootDir, dbPath, killSessions };
+}
+
+export interface DaemonRespawnSpec {
+  readonly command: string;
+  readonly args: string[];
+  readonly cwd: string;
+}
+
+export function buildDaemonRespawnSpec(
+  rawArgv: readonly string[],
+  options?: { execPath?: string; execArgv?: readonly string[]; scriptPath?: string; cwd?: string },
+): DaemonRespawnSpec {
+  const command = options?.execPath ?? process.execPath;
+  const execArgv = options?.execArgv ?? process.execArgv;
+  const scriptPath = options?.scriptPath ?? fileURLToPath(import.meta.url);
+  return {
+    command,
+    args: [...execArgv, scriptPath, ...rawArgv],
+    cwd: options?.cwd ?? process.cwd(),
+  };
+}
+
+export function createCliDaemonReloadHandler(
+  daemonOrGetter: MbotDaemon | (() => MbotDaemon),
+  rawArgv: readonly string[],
+  deps?: { spawnFn?: typeof spawn; exitFn?: (code: number) => void; cwd?: string; stateDir?: string },
+): () => Promise<void> {
+  let reloading = false;
+  return async () => {
+    if (reloading) return;
+    reloading = true;
+    const daemon = typeof daemonOrGetter === 'function' ? daemonOrGetter() : daemonOrGetter;
+    await daemon.stop({ killSessions: false });
+    const resolvedStateDir = deps?.stateDir ?? (() => { try { return parseCliArgs(rawArgv).stateDir; } catch { return ''; } })();
+    const updatedArgv = resolvedStateDir ? applyLatestRemoteSettingsToArgv(rawArgv, resolvedStateDir) : [...rawArgv];
+    const spec = buildDaemonRespawnSpec(updatedArgv, { cwd: deps?.cwd });
+    const nextEnv = { ...process.env };
+    const latestRemote = resolvedStateDir ? readRemoteAccessDiskConfig(resolvedStateDir) : {};
+    if (latestRemote.listenPort !== undefined) nextEnv.MBOT_DAEMON_PORT = String(latestRemote.listenPort);
+    if (latestRemote.bindHost !== undefined) nextEnv.MBOT_DAEMON_HOST = latestRemote.bindHost;
+    const child = (deps?.spawnFn ?? spawn)(spec.command, spec.args, {
+      cwd: spec.cwd,
+      env: nextEnv,
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    (deps?.exitFn ?? ((code) => process.exit(code)))(0);
+  };
 }
 
 async function runCli(argv: readonly string[]): Promise<void> {
@@ -90,7 +202,8 @@ async function runCli(argv: readonly string[]): Promise<void> {
   const workspaceWebUiDist = path.resolve(config.workspaceRoot, 'packages/web-ui/dist');
   const packageWebUiDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web-ui/dist');
   const webUiDistDir = fs.existsSync(workspaceWebUiDist) ? workspaceWebUiDist : packageWebUiDist;
-  const daemon = createMbotDaemon({
+  let daemon!: MbotDaemon;
+  daemon = createMbotDaemon({
     host: config.host,
     port: config.port,
     dbPath: config.dbPath,
@@ -100,6 +213,7 @@ async function runCli(argv: readonly string[]): Promise<void> {
     webUiDistDir,
     keepDaemonAlive: true,
     brokerMode: 'auto',
+    onRestartDaemon: createCliDaemonReloadHandler(() => daemon, argv),
   });
   let shuttingDown = false;
   const shutdown = (): void => {

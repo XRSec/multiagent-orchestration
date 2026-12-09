@@ -60,6 +60,7 @@ const STDERR_TAIL_LIMIT = 2_048;
 
 export interface AgyAcpSpawnOptions {
   model?: string;
+  geminiDir?: string;
   appDataDir?: string;
   useDefaultAgent?: boolean;
   sessionMode?: SessionAgentMode;
@@ -92,40 +93,49 @@ function validateAgyExtraArgs(extraArgs: readonly string[]): void {
   }
 }
 
+function normalizeOptionalSpawnOption(value: string | undefined, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error(`${name} must be a non-empty string.`);
+  return trimmed;
+}
+
+function normalizeSpawnInputs(
+  optionsOrExtraArgs?: string[] | AgyAcpSpawnOptions,
+): { options: AgyAcpSpawnOptions; extraArgs: string[] } {
+  if (Array.isArray(optionsOrExtraArgs)) return { options: {}, extraArgs: optionsOrExtraArgs };
+  const options = optionsOrExtraArgs ?? {};
+  return { options, extraArgs: options.extraArgs ?? [] };
+}
+
+function pushFlagPair(args: string[], flag: string, value: string | undefined): void {
+  if (value) args.push(flag, value);
+}
+
 export function buildAgyAcpSpawnArgs(
   partnerId: string,
   optionsOrExtraArgs?: string[] | AgyAcpSpawnOptions,
 ): string[] {
-  const options = Array.isArray(optionsOrExtraArgs) ? undefined : optionsOrExtraArgs;
-  const useDefaultAgent =
-    options?.useDefaultAgent === true || options?.sessionMode === 'main-agent';
+  const { options, extraArgs } = normalizeSpawnInputs(optionsOrExtraArgs);
+  const useDefaultAgent = options.useDefaultAgent === true || options.sessionMode === 'main-agent';
   const normalizedId = partnerId.trim();
   if (!useDefaultAgent && !normalizedId) {
     throw new Error('partnerId must be a non-empty string for AGY ACP spawn');
   }
-  const extraArgs = Array.isArray(optionsOrExtraArgs)
-    ? optionsOrExtraArgs
-    : (options?.extraArgs ?? []);
-  const model = options?.model?.trim();
-  if (options?.model !== undefined && !model) {
-    throw new Error('model must be a non-empty string when specified for AGY ACP spawn');
-  }
-  const appDataDir = options?.appDataDir?.trim();
-  if (options?.appDataDir !== undefined && !appDataDir) {
-    throw new Error('appDataDir must be a non-empty string when specified for AGY ACP spawn');
-  }
+  const model = normalizeOptionalSpawnOption(options.model, 'model');
+  const geminiDir = normalizeOptionalSpawnOption(options.geminiDir, 'geminiDir');
+  const explicitAppDataDir = normalizeOptionalSpawnOption(options.appDataDir, 'appDataDir');
+  const effectiveAppDataDir = explicitAppDataDir ?? (geminiDir ? 'antigravity-cli' : undefined);
   validateAgyExtraArgs(extraArgs);
-  return [
-    '--settings',
-    ANTI_BILLING_SETTINGS,
-    ...(model ? ['--model', model] : []),
-    'acp',
-    '--disable-telemetry',
-    ...(appDataDir ? ['--app-data-dir', appDataDir] : []),
-    ...buildAgyAddDirArgs(options?.addDirs),
-    ...(useDefaultAgent ? [] : ['--agent', normalizedId]),
-    ...extraArgs,
-  ];
+  const args: string[] = ['--settings', ANTI_BILLING_SETTINGS];
+  pushFlagPair(args, '--model', model);
+  args.push('acp', '--disable-telemetry');
+  pushFlagPair(args, '--gemini-dir', geminiDir);
+  pushFlagPair(args, '--app-data-dir', effectiveAppDataDir);
+  args.push(...buildAgyAddDirArgs(options.addDirs));
+  if (!useDefaultAgent) args.push('--agent', normalizedId);
+  args.push(...extraArgs);
+  return args;
 }
 
 interface PendingRpc {

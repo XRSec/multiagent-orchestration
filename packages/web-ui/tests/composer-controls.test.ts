@@ -282,8 +282,8 @@ test('HeroComposer and ComposerBar dock right-aligned UnifiedModelSelector next 
   assert.equal(composerSrc.includes('partnerPicker'), false);
   assert.ok(composerSrc.includes('align="right"'), 'ComposerRuntimeSelectorSlot must set align="right"');
 
-  // Unified 760px Hero width & 16px elevated composer cards
-  assert.ok(homeCss.includes('max-width: 760px'), 'home.css must unify max-width at 760px');
+  // Unified min(880px, 100%) Hero width & 16px elevated composer cards
+  assert.ok(homeCss.includes('max-width: min(880px, 100%)'), 'home.css must unify max-width at min(880px, 100%)');
   assert.ok(homeCss.includes('border-radius: 16px'), 'home.css must use 16px elevated card radius');
   assert.ok(composerCss.includes('border-radius: 16px'), 'composer.css must use 16px elevated card radius');
   assert.equal(composerCss.includes('.mbot-composer-hint'), false);

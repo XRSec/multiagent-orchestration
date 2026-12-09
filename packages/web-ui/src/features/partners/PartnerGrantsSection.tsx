@@ -10,6 +10,7 @@ import { Badge } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { PartnerSkillGrant } from '../../types/index.ts';
 import type { PartnerEditorDraft } from './partnerEditorModel.ts';
+import { filterSelectablePartners } from './partnerVisibility.ts';
 import './partnerGrants.css';
 
 interface PartnerGrantsSectionProps {
@@ -143,7 +144,10 @@ export function PartnerGrantsSection({ draft, readOnly, onPatch }: PartnerGrants
     return Array.from(map.values());
   }, [skills, draft.skillGrants]);
 
-  const peerPartners = useMemo(() => partners.filter((p) => p.partnerId !== draft.id), [partners, draft.id]);
+  const peerPartners = useMemo(
+    () => filterSelectablePartners(partners).filter((p) => p.partnerId !== draft.id),
+    [partners, draft.id],
+  );
 
   return (
     <section className="mbot-pedit-section" aria-label="技能授权与委派白名单">

@@ -67,15 +67,20 @@ function createMockAgyFactory(): {
   factory: AcpTransportFactory;
   emitNotification: (method: string, params: unknown) => void;
   resolvePrompt: (stopReason?: string) => void;
+  rejectPrompt: (err?: Error) => void;
 } {
   const notifListeners = new Set<(method: string, params: unknown) => void>();
   let promptResolve: ((val: { stopReason?: string }) => void) | undefined;
+  let promptReject: ((err: Error) => void) | undefined;
   const factory: AcpTransportFactory = async () => ({
     async request<T>(method: string): Promise<T> {
       if (method === 'initialize') return { protocolVersion: 1 } as T;
       if (method === 'session/new') return { sessionId: 'agy-root-sess' } as T;
       if (method === 'session/prompt') {
-        return await new Promise<{ stopReason?: string }>((resolve) => { promptResolve = resolve; }) as T;
+        return await new Promise<{ stopReason?: string }>((resolve, reject) => {
+          promptResolve = resolve;
+          promptReject = reject;
+        }) as T;
       }
       return {} as T;
     },
@@ -88,6 +93,7 @@ function createMockAgyFactory(): {
     factory,
     emitNotification(method, params) { for (const fn of notifListeners) fn(method, params); },
     resolvePrompt(stopReason = 'end_turn') { promptResolve?.({ stopReason }); },
+    rejectPrompt(err = new Error('ACP prompt failed')) { promptReject?.(err); },
   };
 }
 
@@ -333,6 +339,101 @@ test('extracts <task_brief> objective title and preserves redirect .json path on
   const doneCall = events.filter((e): e is Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }> => e.kind === 'tool_call_update').pop()?.call;
   assert.equal(doneCall?.arguments.redirectOutputPath, '/tmp/out.json');
   assert.equal(doneCall?.arguments.CommandLine, taskCmd);
+  await handle.close();
+});
+
+test('keeps async invoke_subagent running across empty dispatch ack and settles on parent turn completion', async () => {
+  const mock = createMockAgyFactory();
+  const handle = await new AgyHarnessAdapter({ transportFactory: mock.factory }).openSession({ sessionId: 's-agy-async-ok', artifact: makeArtifact('agy'), cwd: '/tmp' });
+  const events: NormalizedTurnEvent[] = [];
+  handle.subscribe((ev) => events.push(ev));
+
+  const p = handle.sendPrompt({ turnId: 'turn-async-ok', text: 'Run async worker' });
+  await new Promise((r) => setTimeout(r, 5));
+  mock.emitNotification('session/update', {
+    sessionId: 'agy-root-sess',
+    update: { sessionUpdate: 'tool_call', toolCallId: 'agy_async_1', name: 'invoke_subagent', status: 'running', rawInput: { Role: 'researcher', Prompt: 'Inspect' } },
+  });
+  mock.emitNotification('session/update', {
+    sessionId: 'agy-root-sess',
+    update: { sessionUpdate: 'tool_call_update', toolCallId: 'agy_async_1', status: 'completed', rawOutput: undefined },
+  });
+
+  const ackCall = events.filter((e): e is Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }> => e.kind === 'tool_call_update').pop()?.call;
+  assert.equal(ackCall?.status, 'running');
+  assert.equal(ackCall?.subagent?.status, 'running');
+
+  mock.emitNotification('session/update', { sessionId: 'agy-async-child-1', update: { sessionUpdate: 'agent_thought_chunk', text: 'Async thinking.' } });
+  mock.emitNotification('session/update', {
+    sessionId: 'agy-async-child-1',
+    update: { sessionUpdate: 'tool_call', toolCallId: 'async_child_read', name: 'Read', status: 'completed', rawInput: { path: 'a.ts' }, rawOutput: 'file-contents' },
+  });
+  mock.emitNotification('session/update', { sessionId: 'agy-async-child-1', update: { sessionUpdate: 'agent_message_chunk', text: 'Async answer.' } });
+
+  const midCall = events.filter((e): e is Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }> => e.kind === 'tool_call_update').pop()?.call;
+  assert.equal(midCall?.status, 'running');
+  assert.equal(midCall?.subagent?.status, 'running');
+  assert.equal(midCall?.subagent?.agentId, 'agy-async-child-1');
+  assert.equal(midCall?.subagent?.thinking, 'Async thinking.');
+  assert.equal(midCall?.subagent?.toolCalls?.length, 1);
+
+  mock.resolvePrompt('end_turn');
+  await p;
+
+  const finalUpdateIdx = events.map((e, i) => (e.kind === 'tool_call_update' && e.call.toolCallId === 'agy_async_1' ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
+  const turnCompletedIdx = events.findIndex((e) => e.kind === 'turn_completed');
+  assert.ok(finalUpdateIdx >= 0 && turnCompletedIdx > finalUpdateIdx);
+
+  const finalCall = (events[finalUpdateIdx] as Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }>).call;
+  assert.equal(finalCall.status, 'completed');
+  assert.equal(finalCall.subagent?.status, 'completed');
+  assert.equal(typeof finalCall.subagent?.durationMs, 'number');
+  assert.equal(finalCall.subagent?.finalOutput, 'Async answer.');
+  await handle.close();
+});
+
+test('binds dispatch receipt conversationId, keeps running, and settles to failed before turn_error', async () => {
+  const mock = createMockAgyFactory();
+  const handle = await new AgyHarnessAdapter({ transportFactory: mock.factory }).openSession({ sessionId: 's-agy-async-fail', artifact: makeArtifact('agy'), cwd: '/tmp' });
+  const events: NormalizedTurnEvent[] = [];
+  handle.subscribe((ev) => events.push(ev));
+
+  const p = handle.sendPrompt({ turnId: 'turn-async-fail', text: 'Run async receipt' });
+  await new Promise((r) => setTimeout(r, 5));
+  mock.emitNotification('session/update', {
+    sessionId: 'agy-root-sess',
+    update: { sessionUpdate: 'tool_call', toolCallId: 'agy_receipt_1', name: 'invoke_subagent', status: 'running', rawInput: { Role: 'worker', Prompt: 'Do work' } },
+  });
+  mock.emitNotification('session/update', {
+    sessionId: 'agy-root-sess',
+    update: { sessionUpdate: 'tool_call_update', toolCallId: 'agy_receipt_1', status: 'completed', rawOutput: { conversationId: 'agy-async-receipt', status: 'dispatched' } },
+  });
+
+  const ackCall = events.filter((e): e is Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }> => e.kind === 'tool_call_update').pop()?.call;
+  assert.equal(ackCall?.status, 'running');
+  assert.equal(ackCall?.subagent?.status, 'running');
+  assert.equal(ackCall?.subagent?.agentId, 'agy-async-receipt');
+
+  mock.emitNotification('session/update', { sessionId: 'agy-async-receipt', update: { sessionUpdate: 'agent_thought_chunk', text: 'Working...' } });
+  mock.emitNotification('session/update', {
+    sessionId: 'agy-async-receipt',
+    update: { sessionUpdate: 'tool_call', toolCallId: 'receipt_child_grep', name: 'Grep', status: 'completed', rawInput: { pattern: 'x' }, rawOutput: 'match' },
+  });
+  mock.emitNotification('session/update', { sessionId: 'agy-async-receipt', update: { sessionUpdate: 'agent_message_chunk', text: 'Partial output' } });
+
+  mock.rejectPrompt(new Error('Parent prompt failed'));
+  await assert.rejects(p, /Parent prompt failed/);
+
+  const finalUpdateIdx = events.map((e, i) => (e.kind === 'tool_call_update' && e.call.toolCallId === 'agy_receipt_1' ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
+  const turnErrorIdx = events.findIndex((e) => e.kind === 'turn_error');
+  assert.ok(finalUpdateIdx >= 0 && turnErrorIdx > finalUpdateIdx);
+
+  const finalCall = (events[finalUpdateIdx] as Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }>).call;
+  assert.equal(finalCall.status, 'failed');
+  assert.equal(finalCall.subagent?.status, 'failed');
+  assert.equal(typeof finalCall.subagent?.durationMs, 'number');
+  assert.equal(finalCall.subagent?.toolCalls?.length, 1);
+  assert.equal(finalCall.subagent?.finalOutput, 'Partial output');
   await handle.close();
 });
 

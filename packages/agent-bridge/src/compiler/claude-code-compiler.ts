@@ -26,6 +26,11 @@ import {
 import { compileByteZeroSystemPrompt } from './compute-lease.ts';
 import { loadPartnerSourceBundle, resolvePartnerRuntimeSnapshot } from './loader.ts';
 import { resolvePartnerHarnessModel } from './model-resolver.ts';
+import {
+  collectResolvedSkillEntries,
+  syncClaudePluginSkillsDir,
+  type MaterializeSkillEntry,
+} from './skill-projection-helper.ts';
 
 function quoteYamlString(value: string): string {
   return JSON.stringify(value);
@@ -80,16 +85,17 @@ function renderClaudeMarkdown(
 async function syncCompiledClaudeSkills(
   partnerPluginDir: string,
   compiledSkillsDir: string,
+  manifest: PartnerManifest,
   snapshot: PartnerRuntimeSnapshot,
-): Promise<void> {
-  // Remove any legacy host plugin directory to prevent host skill plugin leakage.
-  fsSync.rmSync(partnerPluginDir, { recursive: true, force: true });
+  resolvedEntries: readonly MaterializeSkillEntry[],
+): Promise<string | undefined> {
   fsSync.rmSync(compiledSkillsDir, { recursive: true, force: true });
   await fs.mkdir(compiledSkillsDir, { recursive: true });
   for (const skill of snapshot.resolvedSkills) {
     const targetDir = path.join(compiledSkillsDir, skill.name);
     await fs.cp(skill.sourceDir, targetDir, { recursive: true, force: true });
   }
+  return syncClaudePluginSkillsDir(partnerPluginDir, manifest, resolvedEntries);
 }
 
 function nonEmptyTrimmed(value: string | null | undefined): string | undefined {
@@ -156,6 +162,7 @@ async function buildClaudeRosterFile(
       bundle: peer,
       harness: 'claude-code',
       sharedSkillsRootDir: options.sharedSkillsRootDir,
+      externalSkills: options.externalSkills,
       sharedMcpPool: options.sharedMcpPool,
     });
     const peerPrompt = await compileByteZeroSystemPrompt({
@@ -191,17 +198,25 @@ async function compileClaudePartnerFiles(
   bundle: PartnerSourceBundle,
   snapshot: PartnerRuntimeSnapshot,
   compiledRootDir: string,
+  resolvedEntries: readonly MaterializeSkillEntry[],
 ): Promise<{
   compiledFilePath: string;
   compiledSkillsDir: string;
+  compiledPluginDir?: string;
   byteZeroPrompt: string;
 }> {
   const claudeAgentsDir = path.join(compiledRootDir, 'claude-agents');
   await fs.mkdir(claudeAgentsDir, { recursive: true });
 
-  const legacyPluginDir = path.join(compiledRootDir, 'claude-plugins', bundle.manifest.id);
+  const partnerPluginDir = path.join(compiledRootDir, 'claude-plugins', bundle.manifest.id);
   const compiledSkillsDir = path.join(compiledRootDir, 'skills', bundle.manifest.id);
-  await syncCompiledClaudeSkills(legacyPluginDir, compiledSkillsDir, snapshot);
+  const compiledPluginDir = await syncCompiledClaudeSkills(
+    partnerPluginDir,
+    compiledSkillsDir,
+    bundle.manifest,
+    snapshot,
+    resolvedEntries,
+  );
 
   const byteZeroPrompt = await compileByteZeroSystemPrompt({
     soulMarkdown: bundle.soulMarkdown,
@@ -213,7 +228,7 @@ async function compileClaudePartnerFiles(
   const markdown = renderClaudeMarkdown(bundle.manifest, snapshot, byteZeroPrompt);
   await fs.writeFile(compiledFilePath, markdown, 'utf8');
 
-  return { compiledFilePath, compiledSkillsDir, byteZeroPrompt };
+  return { compiledFilePath, compiledSkillsDir, compiledPluginDir, byteZeroPrompt };
 }
 
 export class ClaudeCodePartnerCompiler implements PartnerCompiler {
@@ -225,14 +240,21 @@ export class ClaudeCodePartnerCompiler implements PartnerCompiler {
       bundle,
       harness: this.harness,
       sharedSkillsRootDir: options.sharedSkillsRootDir,
+      externalSkills: options.externalSkills,
       sharedMcpPool: options.sharedMcpPool,
     });
+    const resolvedEntries = collectResolvedSkillEntries(
+      snapshot,
+      new Map(Object.entries(bundle.privateSkillDirs)),
+      options.sharedSkillsRootDir,
+      options.externalSkills,
+    );
 
     const workspaceRoot = path.resolve(options.workspaceRoot);
     const compiledRootDir = path.resolve(
       options.compiledRootDir ?? path.join(workspaceRoot, '.bridge', 'compiled-partners'),
     );
-    const files = await compileClaudePartnerFiles(bundle, snapshot, compiledRootDir);
+    const files = await compileClaudePartnerFiles(bundle, snapshot, compiledRootDir, resolvedEntries);
 
     const runtimeClaudeDir = path.resolve(
       options.runtimeClaudeDir?.trim() || path.join(compiledRootDir, 'claude-runtime'),
@@ -257,6 +279,7 @@ export class ClaudeCodePartnerCompiler implements PartnerCompiler {
       manifest: bundle.manifest,
       compiledFilePath: files.compiledFilePath,
       compiledSkillsDir: files.compiledSkillsDir,
+      ...(files.compiledPluginDir ? { compiledPluginDir: files.compiledPluginDir } : {}),
       ...(systemPromptFile ? { systemPromptFile } : {}),
       ...(agentsRosterFile ? { agentsRosterFile } : {}),
       subagentSpec: buildSubagentDispatchSpec(bundle.manifest, files.byteZeroPrompt, snapshot),

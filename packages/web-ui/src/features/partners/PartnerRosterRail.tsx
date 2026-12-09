@@ -1,14 +1,25 @@
 /**
  * Purpose: Left master roster rail for Cindy-style 2-pane Partner Settings view.
- * Context: Provides search filtering, quick "+ 新建伙伴" creation trigger, hot reload, and direct partner chat launch.
+ * Context: Provides search filtering, 全部/核心/内置/自定义 category pills, pastel avatars, quick "+ 新建伙伴" trigger, hot reload, and hover/focus-visible partner chat launch.
  * Exports/Usage: Export PartnerRosterRail and PartnerRosterRailProps from './PartnerRosterRail.tsx'.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../sidebar/sidebarSelectors.ts.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../chat/TrajectoryTree.tsx, ../sidebar/sidebarSelectors.ts, ./partnerRosterModel.ts, ./partnerRosterRail.css.
  */
+import { useMemo, useState } from 'react';
 import { MessageSquare, Plus, RefreshCw, RotateCcw, Search, X } from 'lucide-react';
 import { Badge, Button, Input, Tooltip } from '../../components/ui/index.ts';
-import type { RegisteredPartnerRecord } from '../../types/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import type { CatalogModelEntry, RegisteredPartnerRecord, SmartRouteRecord } from '../../types/index.ts';
+import { getPartnerAvatarStyle } from '../chat/TrajectoryTree.tsx';
 import { getPartnerDisplayName, getPartnerInitial } from '../sidebar/sidebarSelectors.ts';
 import { isDefaultPartnerId } from './partnerEditorModel.ts';
+import { formatCatalogOrRouteLabel } from './partnerSettingsModel.ts';
+import {
+  PARTNER_ROSTER_FILTER_OPTIONS,
+  countPartnerCategories,
+  filterPartnerRoster,
+  type PartnerRosterCategory,
+} from './partnerRosterModel.ts';
+import './partnerRosterRail.css';
 
 export interface PartnerRosterRailProps {
   readonly partners: readonly RegisteredPartnerRecord[];
@@ -17,6 +28,10 @@ export interface PartnerRosterRailProps {
   readonly searchQuery: string;
   readonly reloading: boolean;
   readonly startingChatId?: string | null;
+  readonly category?: PartnerRosterCategory;
+  readonly categoryCounts?: Readonly<Record<PartnerRosterCategory, number>>;
+  readonly bundledPartnerIds?: ReadonlySet<string>;
+  readonly onCategoryChange?: (next: PartnerRosterCategory) => void;
   readonly onSearchChange: (next: string) => void;
   readonly onSelectPartner: (partnerId: string) => void;
   readonly onCreatePartner: () => void;
@@ -25,118 +40,326 @@ export interface PartnerRosterRailProps {
   readonly onOpenDedicatedChat: (partner: RegisteredPartnerRecord) => void;
 }
 
+function formatPartnerRowMeta(
+  partner: RegisteredPartnerRecord,
+  smartRoutes: readonly SmartRouteRecord[],
+  modelsCatalog: readonly CatalogModelEntry[],
+): string {
+  const harnessTag = partner.defaultHarness === 'claude-code' ? 'Claude' : 'AGY';
+  const resolvedModel = formatCatalogOrRouteLabel(partner.defaultModel ?? partner.model, { smartRoutes, modelsCatalog });
+  if (resolvedModel) return `${resolvedModel} · ${harnessTag}`;
+  const isDefault = isDefaultPartnerId(partner.partnerId);
+  const roleOrTier = partner.modelTier !== 'inherit'
+    ? partner.modelTier
+    : partner.description.trim() || `@${isDefault ? 'default' : partner.partnerId}`;
+  return `${harnessTag} · ${roleOrTier}`;
+}
+
+function PartnerRailRowMeta({
+  partner,
+  displayName,
+  subText,
+}: {
+  readonly partner: RegisteredPartnerRecord;
+  readonly displayName: string;
+  readonly subText: string;
+}) {
+  const initial = getPartnerInitial(displayName);
+  const isDefault = isDefaultPartnerId(partner.partnerId);
+  return (
+    <>
+      <span className="mbot-partner-row__avatar" style={getPartnerAvatarStyle(partner.partnerId)} aria-hidden="true">
+        {initial}
+      </span>
+      <span className="mbot-partner-row__body">
+        <span className="mbot-partner-row__top">
+          <span className="mbot-partner-row__name">{displayName}</span>
+          {isDefault ? <Badge tone="accent" size="xs">默认</Badge> : null}
+          {partner.guideOnly ? <Badge tone="outline" size="xs">参考模板</Badge> : null}
+        </span>
+        <span className="mbot-partner-row__sub">{subText}</span>
+      </span>
+    </>
+  );
+}
+
+function PartnerRailRowChatBtn({
+  displayName,
+  startingChat,
+  onOpenChat,
+}: {
+  readonly displayName: string;
+  readonly startingChat: boolean;
+  readonly onOpenChat: () => void;
+}) {
+  return (
+    <Tooltip content={`进入与 ${displayName} 的专属对话`}>
+      <button
+        type="button"
+        className="mbot-partner-row__chat"
+        aria-label={`进入 ${displayName} 对话`}
+        disabled={startingChat}
+        onClick={onOpenChat}
+      >
+        <MessageSquare size={13} aria-hidden="true" />
+      </button>
+    </Tooltip>
+  );
+}
+
 function PartnerRailRow({
   partner,
+  smartRoutes,
+  modelsCatalog,
   selected,
   startingChat,
   onSelect,
   onOpenChat,
 }: {
   readonly partner: RegisteredPartnerRecord;
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly modelsCatalog: readonly CatalogModelEntry[];
   readonly selected: boolean;
   readonly startingChat: boolean;
   readonly onSelect: () => void;
   readonly onOpenChat: () => void;
 }) {
   const displayName = getPartnerDisplayName(partner.partnerId, [partner]);
-  const initial = getPartnerInitial(displayName);
-  const isDefault = isDefaultPartnerId(partner.partnerId);
-  const subText = partner.description.trim() || (partner.defaultModel ?? partner.model ?? '').trim() || `@${isDefault ? 'default' : partner.partnerId}`;
-
+  const subText = formatPartnerRowMeta(partner, smartRoutes, modelsCatalog);
   return (
     <div className={`mbot-partner-row${selected ? ' mbot-partner-row--selected' : ''}`} role="listitem">
-      <button type="button" className="mbot-partner-row__main" aria-current={selected ? 'true' : undefined} onClick={onSelect}>
-        <span className="mbot-partner-row__avatar" aria-hidden="true">{initial}</span>
-        <span className="mbot-partner-row__body">
-          <span className="mbot-partner-row__top">
-            <span className="mbot-partner-row__name">{displayName}</span>
-            {isDefault ? <Badge tone="accent" size="xs">默认</Badge> : null}
-          </span>
-          <span className="mbot-partner-row__sub">{subText}</span>
-        </span>
+      <button
+        type="button"
+        className="mbot-partner-row__main"
+        aria-current={selected ? 'true' : undefined}
+        title={partner.description.trim() || displayName}
+        onClick={onSelect}
+      >
+        <PartnerRailRowMeta partner={partner} displayName={displayName} subText={subText} />
       </button>
-      <Tooltip content={`进入与 ${displayName} 的专属对话`}>
-        <button type="button" className="mbot-partner-row__chat" aria-label={`进入 ${displayName} 对话`} disabled={startingChat} onClick={onOpenChat}>
-          <MessageSquare size={13} aria-hidden="true" />
-        </button>
+      {!partner.guideOnly ? (
+        <PartnerRailRowChatBtn displayName={displayName} startingChat={startingChat} onOpenChat={onOpenChat} />
+      ) : null}
+    </div>
+  );
+}
+
+function RosterFilterPills({
+  activeCategory,
+  counts,
+  onSelectCategory,
+}: {
+  readonly activeCategory: PartnerRosterCategory;
+  readonly counts: Readonly<Record<PartnerRosterCategory, number>>;
+  readonly onSelectCategory: (next: PartnerRosterCategory) => void;
+}) {
+  return (
+    <div className="mbot-partners-rail__filters" role="tablist" aria-label="伙伴分类筛选">
+      {PARTNER_ROSTER_FILTER_OPTIONS.map((opt) => {
+        const active = activeCategory === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            data-testid={`partner-filter-${opt.id}`}
+            className={`mbot-partners-filter-pill${active ? ' mbot-partners-filter-pill--active' : ''}`}
+            onClick={() => onSelectCategory(opt.id)}
+          >
+            <span>{opt.label}</span>
+            <span className="mbot-partners-filter-pill__count">{counts[opt.id]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function RosterHeaderActions({
+  reloading,
+  onReload,
+  onRestoreBundled,
+}: {
+  readonly reloading: boolean;
+  readonly onReload: () => void;
+  readonly onRestoreBundled?: () => void;
+}) {
+  return (
+    <div className="mbot-partners-rail__header-actions">
+      <Tooltip content="恢复或重置内置伙伴">
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          data-testid="restore-bundled-partners-btn"
+          aria-label="恢复内置伙伴"
+          onClick={onRestoreBundled}
+        >
+          <RotateCcw size={12} aria-hidden="true" />
+          <span>恢复内置</span>
+        </Button>
+      </Tooltip>
+      <Tooltip content="热重载本地伙伴目录">
+        <Button type="button" variant="ghost" size="xs" iconOnly loading={reloading} aria-label="热重载伙伴目录" onClick={onReload}>
+          {!reloading ? <RefreshCw size={13} /> : null}
+        </Button>
       </Tooltip>
     </div>
   );
 }
 
-function RosterRailHeader({ totalCount, searchQuery, reloading, onSearchChange, onReload, onRestoreBundled }: {
-  readonly totalCount: number;
+function RosterSearchInput({
+  searchQuery,
+  onSearchChange,
+}: {
   readonly searchQuery: string;
-  readonly reloading: boolean;
   readonly onSearchChange: (next: string) => void;
-  readonly onReload: () => void;
-  readonly onRestoreBundled?: () => void;
 }) {
   const clearBtn = searchQuery ? (
     <Button variant="ghost" size="xs" iconOnly aria-label="清空伙伴搜索" onClick={() => onSearchChange('')}>
       <X size={12} />
     </Button>
   ) : null;
+  return (
+    <Input
+      size="sm"
+      value={searchQuery}
+      placeholder="搜索伙伴…"
+      aria-label="搜索伙伴列表"
+      leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />}
+      trailing={clearBtn}
+      onChange={(e) => onSearchChange(e.target.value)}
+    />
+  );
+}
 
+interface RosterRailHeaderProps {
+  readonly totalCount: number;
+  readonly searchQuery: string;
+  readonly reloading: boolean;
+  readonly activeCategory: PartnerRosterCategory;
+  readonly counts: Readonly<Record<PartnerRosterCategory, number>>;
+  readonly onCategoryChange: (next: PartnerRosterCategory) => void;
+  readonly onSearchChange: (next: string) => void;
+  readonly onReload: () => void;
+  readonly onRestoreBundled?: () => void;
+}
+
+function RosterRailHeader(p: RosterRailHeaderProps) {
   return (
     <div className="mbot-partners-rail__header">
       <div className="mbot-partners-rail__title-row">
         <div className="mbot-partners-rail__title-wrap">
           <h2 className="mbot-partners-rail__title">伙伴</h2>
-          <Badge tone="neutral" size="xs" mono>{totalCount}</Badge>
+          <Badge tone="neutral" size="xs" mono>{p.totalCount}</Badge>
         </div>
-        <div className="mbot-partners-rail__header-actions">
-          <Tooltip content="恢复或重置内置伙伴">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              data-testid="restore-bundled-partners-btn"
-              aria-label="恢复内置伙伴"
-              onClick={onRestoreBundled}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>恢复内置</span>
-            </Button>
-          </Tooltip>
-          <Tooltip content="热重载本地伙伴目录">
-            <Button type="button" variant="ghost" size="xs" iconOnly loading={reloading} aria-label="热重载伙伴目录" onClick={onReload}>
-              {!reloading ? <RefreshCw size={13} /> : null}
-            </Button>
-          </Tooltip>
-        </div>
+        <RosterHeaderActions reloading={p.reloading} onReload={p.onReload} onRestoreBundled={p.onRestoreBundled} />
       </div>
-      <Input size="sm" value={searchQuery} placeholder="搜索伙伴…" aria-label="搜索伙伴列表" leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />} trailing={clearBtn} onChange={(e) => onSearchChange(e.target.value)} />
+      <RosterSearchInput searchQuery={p.searchQuery} onSearchChange={p.onSearchChange} />
+      <RosterFilterPills activeCategory={p.activeCategory} counts={p.counts} onSelectCategory={p.onCategoryChange} />
     </div>
   );
 }
 
+function RosterRailList({
+  partners,
+  totalCount,
+  selectedId,
+  startingChatId,
+  smartRoutes,
+  modelsCatalog,
+  onSelectPartner,
+  onOpenDedicatedChat,
+}: {
+  readonly partners: readonly RegisteredPartnerRecord[];
+  readonly totalCount: number;
+  readonly selectedId: string | null;
+  readonly startingChatId?: string | null;
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly modelsCatalog: readonly CatalogModelEntry[];
+  readonly onSelectPartner: (partnerId: string) => void;
+  readonly onOpenDedicatedChat: (partner: RegisteredPartnerRecord) => void;
+}) {
+  return (
+    <div className="mbot-partners-rail__list" role="list">
+      {partners.length === 0 ? (
+        <div className="mbot-partners-rail__empty">{totalCount === 0 ? '暂无已注册伙伴' : '无匹配伙伴'}</div>
+      ) : (
+        partners.map((partner) => (
+          <PartnerRailRow
+            key={partner.partnerId}
+            smartRoutes={smartRoutes}
+            modelsCatalog={modelsCatalog}
+            partner={partner}
+            selected={partner.partnerId === selectedId}
+            startingChat={startingChatId === partner.partnerId}
+            onSelect={() => onSelectPartner(partner.partnerId)}
+            onOpenChat={() => onOpenDedicatedChat(partner)}
+          />
+        ))
+      )}
+    </div>
+  );
+}
+
+function RosterRailFooter({ onCreatePartner }: { readonly onCreatePartner: () => void }) {
+  return (
+    <div className="mbot-partners-rail__footer">
+      <Button type="button" variant="secondary" size="sm" style={{ width: '100%' }} onClick={onCreatePartner}>
+        <Plus size={14} aria-hidden="true" />
+        <span>新建伙伴</span>
+      </Button>
+    </div>
+  );
+}
+
+function useRosterCategoryState(props: PartnerRosterRailProps) {
+  const [localCategory, setLocalCategory] = useState<PartnerRosterCategory>('all');
+  const isControlled = props.onCategoryChange !== undefined;
+  const activeCategory = props.category ?? localCategory;
+  const onCategoryChange = props.onCategoryChange ?? setLocalCategory;
+
+  const counts = useMemo(
+    () => props.categoryCounts ?? countPartnerCategories(props.partners, props.bundledPartnerIds),
+    [props.categoryCounts, props.partners, props.bundledPartnerIds],
+  );
+  const visiblePartners = useMemo(
+    () => (isControlled ? props.partners : filterPartnerRoster(props.partners, { query: '', category: activeCategory, bundledIds: props.bundledPartnerIds })),
+    [isControlled, props.partners, activeCategory, props.bundledPartnerIds],
+  );
+  return { activeCategory, onCategoryChange, counts, visiblePartners };
+}
+
 export function PartnerRosterRail(props: PartnerRosterRailProps) {
+  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
+  const state = useRosterCategoryState(props);
+
   return (
     <aside className="mbot-partners-rail" aria-label="伙伴列表导航">
-      <RosterRailHeader totalCount={props.totalCount} searchQuery={props.searchQuery} reloading={props.reloading} onSearchChange={props.onSearchChange} onReload={props.onReload} onRestoreBundled={props.onRestoreBundled} />
-      <div className="mbot-partners-rail__list" role="list">
-        {props.partners.length === 0 ? (
-          <div className="mbot-partners-rail__empty">{props.totalCount === 0 ? '暂无已注册伙伴' : '无匹配伙伴'}</div>
-        ) : (
-          props.partners.map((partner) => (
-            <PartnerRailRow
-              key={partner.partnerId}
-              partner={partner}
-              selected={partner.partnerId === props.selectedId}
-              startingChat={props.startingChatId === partner.partnerId}
-              onSelect={() => props.onSelectPartner(partner.partnerId)}
-              onOpenChat={() => props.onOpenDedicatedChat(partner)}
-            />
-          ))
-        )}
-      </div>
-      <div className="mbot-partners-rail__footer">
-        <Button type="button" variant="secondary" size="sm" style={{ width: '100%' }} onClick={props.onCreatePartner}>
-          <Plus size={14} aria-hidden="true" />
-          <span>新建伙伴</span>
-        </Button>
-      </div>
+      <RosterRailHeader
+        totalCount={props.totalCount}
+        searchQuery={props.searchQuery}
+        reloading={props.reloading}
+        activeCategory={state.activeCategory}
+        counts={state.counts}
+        onCategoryChange={state.onCategoryChange}
+        onSearchChange={props.onSearchChange}
+        onReload={props.onReload}
+        onRestoreBundled={props.onRestoreBundled}
+      />
+      <RosterRailList
+        partners={state.visiblePartners}
+        totalCount={props.totalCount}
+        selectedId={props.selectedId}
+        startingChatId={props.startingChatId}
+        smartRoutes={smartRoutes}
+        modelsCatalog={modelsCatalog}
+        onSelectPartner={props.onSelectPartner}
+        onOpenDedicatedChat={props.onOpenDedicatedChat}
+      />
+      <RosterRailFooter onCreatePartner={props.onCreatePartner} />
     </aside>
   );
 }

@@ -19,6 +19,7 @@ import type {
   SessionRunState,
   SessionRuntimeConfigPatch,
   SteerFallbackReason,
+  TurnUsageMetrics,
 } from '../contracts.ts';
 import { SessionEventReplayLog, type NormalizedTurnEventInput } from '../daemon/session-supervisor.ts';
 import type { McpToolResultBucket } from '../gateway/index.ts';
@@ -36,6 +37,7 @@ import {
   buildClaudeFlagSettingsPatch,
   buildClaudeToolCall,
   buildClaudeToolResultUpdate,
+  extractClaudeTurnUsage,
   extractTurnError,
   loadWorkspaceCharter,
   readString,
@@ -73,6 +75,7 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
   #controlSeq = 0;
   #streamedTextForMessage = false;
   #streamedThinkingForMessage = false;
+  #latestTurnUsage?: TurnUsageMetrics;
   #permissionPolicy: PermissionPolicy;
   #ultracode: boolean;
   #effortLevel?: EffortLevel;
@@ -143,6 +146,7 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     this.#pendingPromptCount = 1;
     this.#streamedTextForMessage = false;
     this.#streamedThinkingForMessage = false;
+    this.#latestTurnUsage = undefined;
     this.#emit({ turnId, kind: 'turn_started', promptText: input.text });
 
     const turnDone = new Promise<void>((resolve, reject) => {
@@ -336,6 +340,8 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
       this.#emitSubagentUpdate(turnId, this.#subagentTracker.handleChildAssistant(parentToolUseId, frame, now));
       return;
     }
+    const assistantUsage = extractClaudeTurnUsage(frame);
+    if (assistantUsage) this.#latestTurnUsage = assistantUsage;
     const rawContent = asRecord(frame.message)?.content;
     const content = Array.isArray(rawContent) ? rawContent : [];
     let sawText = false;
@@ -367,6 +373,8 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
       this.#emitSubagentUpdate(turnId, this.#subagentTracker.handleChildUser(parentToolUseId, frame, now));
       return;
     }
+    const assistantUsage = extractClaudeTurnUsage(frame);
+    if (assistantUsage) this.#latestTurnUsage = assistantUsage;
     const rawContent = asRecord(frame.message)?.content;
     const content = Array.isArray(rawContent) ? rawContent : [];
     for (const rawBlock of content) {
@@ -419,9 +427,11 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     }
     if (this.#pendingPromptCount > 0) return;
     const stopReason = readString(frame.stop_reason) ?? readString(frame.subtype) ?? 'end_turn';
+    const usage = this.#latestTurnUsage ?? extractClaudeTurnUsage(frame);
+    this.#latestTurnUsage = undefined;
     this.#state = 'idle';
     this.#activeTurnId = undefined;
-    this.#emit({ turnId, kind: 'turn_completed', stopReason });
+    this.#emit({ turnId, kind: 'turn_completed', stopReason, ...(usage ? { usage } : {}) });
     const resolve = this.#turnResolve;
     this.#turnResolve = undefined;
     this.#turnReject = undefined;

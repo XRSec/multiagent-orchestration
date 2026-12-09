@@ -5,18 +5,18 @@
  * Prerequisites: ../../store/daemonStore.ts.
  */
 import { daemonStore } from '../../store/daemonStore.ts';
+import {
+  closeRightInspector,
+  getRightInspectorTarget,
+  openPartnerSettingsPane,
+  subscribeRightInspector,
+} from '../workspace-hub/rightInspectorStore.ts';
 
 let pendingPartnerId: string | null = null;
-let drawerPartnerId: string | null = null;
 const listeners = new Set<() => void>();
-const drawerListeners = new Set<() => void>();
 
 function notify(): void {
   for (const listener of listeners) listener();
-}
-
-function notifyDrawer(): void {
-  for (const listener of drawerListeners) listener();
 }
 
 export function subscribePartnerNavTarget(listener: () => void): () => void {
@@ -27,35 +27,32 @@ export function subscribePartnerNavTarget(listener: () => void): () => void {
 }
 
 export function subscribePartnerDrawer(listener: () => void): () => void {
-  drawerListeners.add(listener);
-  return () => {
-    drawerListeners.delete(listener);
-  };
+  let prevId = getPartnerDrawerId();
+  return subscribeRightInspector(() => {
+    const nextId = getPartnerDrawerId();
+    if (nextId === prevId) return;
+    prevId = nextId;
+    listener();
+  });
 }
 
 export function getPartnerDrawerId(): string | null {
-  return drawerPartnerId;
+  const target = getRightInspectorTarget();
+  return target?.kind === 'partner-settings' ? target.partnerId : null;
 }
 
 export function openPartnerSettingsDrawer(partnerId: string): void {
-  const cleanId = partnerId.trim();
-  if (!cleanId) return;
-  drawerPartnerId = cleanId;
-  notifyDrawer();
+  openPartnerSettingsPane(partnerId);
 }
 
 export function closePartnerSettingsDrawer(): void {
-  if (drawerPartnerId === null) return;
-  drawerPartnerId = null;
-  notifyDrawer();
+  if (getRightInspectorTarget()?.kind !== 'partner-settings') return;
+  closeRightInspector();
 }
 
 export function openPartnerInHub(partnerId?: string | null): void {
   pendingPartnerId = partnerId?.trim() || null;
-  if (drawerPartnerId !== null) {
-    drawerPartnerId = null;
-    notifyDrawer();
-  }
+  closePartnerSettingsDrawer();
   daemonStore.openSettings('partners');
   notify();
 }

@@ -133,6 +133,7 @@ describe('Phase 6 Polish: Archive, Cascade Delete & Universal Model/Harness Over
     const daemon = createMbotDaemon({
       host: '127.0.0.1', port: 0, dbPath: sb.dbPath, stateDir: sb.stateDir,
       workspaceRoot: sb.root, partnersRootDir: sb.partnersRootDir,
+      seedOptionalBundled: false,
       adapters: { agy: rig.adapter, 'claude-code': rig.adapter },
       brokerMode: 'in-process',
       autoStartScheduler: false, sseKeepaliveMs: 0,

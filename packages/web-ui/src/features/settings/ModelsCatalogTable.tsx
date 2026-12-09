@@ -11,6 +11,7 @@ import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { CatalogModelEntry, HarnessId } from '../../types/index.ts';
 import { EFFORT_META, resolveEffectiveCatalog, sortCatalogModels } from '../model-selector/index.ts';
 import { resolveActiveCustomProviderName } from '../model-selector/modelSelectorModel.ts';
+import { isClaudeHarnessAvailable, shouldShowClaudeCatalogTab } from './providerAvailability.ts';
 
 function ModelCatalogRow({ model }: { model: CatalogModelEntry }) {
   const sourceLabel = model.providerName || (model.engine === 'agy' ? 'Antigravity' : 'Claude Code');
@@ -112,16 +113,26 @@ export function ModelsCatalogTable() {
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
   const [engineFilter, setEngineFilter] = useState<HarnessId | 'all'>('all');
   const [refreshErr, setRefreshErr] = useState<string | null>(null);
-  const models = useMemo(() => sortCatalogModels(resolveEffectiveCatalog(catalog), engineFilter), [catalog, engineFilter]);
+  const allModels = useMemo(() => resolveEffectiveCatalog(catalog), [catalog]);
+  const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
+  const showClaudeTab = useMemo(
+    () => shouldShowClaudeCatalogTab(claudeAvailable, allModels),
+    [claudeAvailable, allModels],
+  );
+  const effectiveFilter: HarnessId | 'all' = !showClaudeTab && engineFilter === 'claude-code' ? 'all' : engineFilter;
+  const models = useMemo(() => sortCatalogModels(allModels, effectiveFilter), [allModels, effectiveFilter]);
   const customProviderName = useMemo(
     () => resolveActiveCustomProviderName(claudeProviders, activeClaudeProviderId, catalog.models),
     [claudeProviders, activeClaudeProviderId, catalog.models],
   );
-  const engineFilterOptions: readonly SegmentedOption<HarnessId | 'all'>[] = useMemo(() => [
-    { value: 'all', label: '全部引擎' },
-    { value: 'agy', label: 'Antigravity' },
-    { value: 'claude-code', label: customProviderName ?? 'Claude Code' },
-  ], [customProviderName]);
+  const engineFilterOptions: readonly SegmentedOption<HarnessId | 'all'>[] = useMemo(() => {
+    const opts: SegmentedOption<HarnessId | 'all'>[] = [
+      { value: 'all', label: '全部引擎' },
+      { value: 'agy', label: 'Antigravity' },
+    ];
+    if (showClaudeTab) opts.push({ value: 'claude-code', label: customProviderName ?? 'Claude Code' });
+    return opts;
+  }, [showClaudeTab, customProviderName]);
 
   const handleRefresh = async (): Promise<void> => {
     setRefreshErr(null);
@@ -134,7 +145,7 @@ export function ModelsCatalogTable() {
       <ModelsCatalogHeader
         modelCount={models.length}
         engineFilterOptions={engineFilterOptions}
-        engineFilter={engineFilter}
+        engineFilter={effectiveFilter}
         onFilterChange={setEngineFilter}
         loading={loading}
         onRefresh={() => void handleRefresh()}

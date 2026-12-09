@@ -127,27 +127,23 @@ function extractBriefLabelFromCmd(cmd: string): string {
   return '';
 }
 
+function resolveCliRoleLabel(match: RegExpExecArray): string {
+  const fileLabel = match[2] ? extractBasename(match[2]).replace(/\.(md|txt)$/i, '') : '';
+  return match[1] || fileLabel || (match[3] ? 'claude-resume' : 'claude-cli');
+}
+
 export function parseCliSubagentFromCommand(
   call: Pick<NormalizedToolCall, 'toolName' | 'canonicalName' | 'arguments'>,
 ): { roleLabel: string; modelLabel: string | null; description: string } | null {
   const key = normalizeToolKey(call as NormalizedToolCall);
   if (!COMMAND_NAMES.has(key) && !COMMAND_NAMES.has(call.canonicalName.trim().toLowerCase())) return null;
   const cmd = pickStringArg(call.arguments, ['CommandLine', 'command', 'cmd', 'script']);
-  if (!cmd) return null;
-  const match = CLI_SUBAGENT_CMD_RE.exec(cmd);
+  const match = cmd ? CLI_SUBAGENT_CMD_RE.exec(cmd) : null;
   if (!match) return null;
-  const fileLabel = match[2]
-    ? extractBasename(match[2].replace(/^['"]|['"]$/g, '')).replace(/\.(md|txt)$/i, '')
-    : '';
-  const roleLabel = match[1] || fileLabel || (match[3] ? 'claude-resume' : 'claude-cli');
+  const roleLabel = resolveCliRoleLabel(match);
   const modelMatch = /--model\s+['"]?([^\s'"]+)['"]?/.exec(cmd);
-  const briefTitle = extractBriefLabelFromCmd(cmd);
-  const argDesc = pickStringArg(call.arguments, ['Description', 'description']);
-  return {
-    roleLabel,
-    modelLabel: modelMatch?.[1] ?? null,
-    description: briefTitle || argDesc || roleLabel,
-  };
+  const description = extractBriefLabelFromCmd(cmd) || pickStringArg(call.arguments, ['Description', 'description']) || roleLabel;
+  return { roleLabel, modelLabel: modelMatch?.[1] ?? null, description };
 }
 
 export function isSubagentToolCall(call: NormalizedToolCall): boolean {
@@ -175,11 +171,17 @@ function pickStringArg(args: Record<string, unknown>, keys: readonly string[]): 
   return '';
 }
 
-function extractBasename(filePath: string): string {
-  if (!filePath) return '';
-  const cleaned = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+export function stripSurroundingQuotes(raw: string): string {
+  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
+export function extractBasename(pathValue: string): string {
+  const unquoted = stripSurroundingQuotes(pathValue);
+  if (!unquoted) return '';
+  const cleaned = unquoted.replace(/\\/g, '/').replace(/\/+$/, '');
   const idx = cleaned.lastIndexOf('/');
-  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+  const base = idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+  return stripSurroundingQuotes(base);
 }
 
 function truncateText(text: string, maxLen: number): string {
@@ -217,23 +219,22 @@ function classifyStepCategory(call: NormalizedToolCall, isMcp: boolean): Traject
 
 function extractTargetSnippet(call: NormalizedToolCall, category: TrajectoryStepCategory): string {
   const args = call.arguments;
-  if (category === 'define_subagent') return pickStringArg(args, ['Name', 'name', 'Role', 'TypeName', 'AgentName']);
+  if (category === 'define_subagent') {
+    return stripSurroundingQuotes(pickStringArg(args, ['Name', 'name', 'Role', 'TypeName', 'AgentName']));
+  }
   if (category === 'command') {
-    const cmd = pickStringArg(args, ['CommandLine', 'command', 'cmd', 'script']);
-    return cmd ? truncateText(cmd, 42) : '';
+    return truncateText(pickStringArg(args, ['CommandLine', 'command', 'cmd', 'script']), 42);
   }
   if (category === 'read' || category === 'edit') {
-    return extractBasename(pickStringArg(args, ['Path', 'path', 'TargetFile', 'file_path', 'file', 'uri']));
+    return extractBasename(pickStringArg(args, ['Path', 'path', 'TargetFile', 'target_file', 'file_path', 'filePath', 'AbsolutePath', 'file', 'uri']));
   }
   if (category === 'search') {
-    const query = pickStringArg(args, ['Query', 'query', 'Pattern', 'pattern', 'SearchPath', 'path']);
-    return query ? truncateText(query, 36) : '';
+    return truncateText(stripSurroundingQuotes(pickStringArg(args, ['Query', 'query', 'Pattern', 'pattern', 'SearchPath', 'path'])), 36);
   }
   if (category === 'plan') {
     const stepCount = extractPlanStepCount(call);
     if (stepCount !== null) return formatPlural(stepCount, 'step', 'steps');
-    const focus = pickStringArg(args, ['focus', 'Focus', 'status']);
-    return focus ? truncateText(focus, 36) : '';
+    return truncateText(pickStringArg(args, ['focus', 'Focus', 'status']), 36);
   }
   return '';
 }

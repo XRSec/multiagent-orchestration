@@ -178,7 +178,11 @@ function PartnerEditorFormBody({
     <form id="mbot-partner-editor-form" className="mbot-pedit-form" onSubmit={onSubmit}>
       {isReadOnly ? (
         <div className="mbot-pedit-readonly-banner">
-          <span>该伙伴为系统内置只读伙伴，不可直接覆写；您可以将其克隆为新的自定义伙伴自由定制。</span>
+          <span>
+            {ctl.detail?.manifest.guideOnly
+              ? '该伙伴为参考模板（不可选用、对话或直接覆写）；您可以将其克隆为新的自定义伙伴自由定制。'
+              : '该伙伴为系统内置只读伙伴，不可直接覆写；您可以将其克隆为新的自定义伙伴自由定制。'}
+          </span>
           <Button type="button" variant="secondary" size="xs" onClick={ctl.switchToCloneCreate}>克隆新建</Button>
         </div>
       ) : isDefaultPartner ? (
@@ -241,15 +245,18 @@ function PartnerDrawerFooter(props: PartnerDrawerFooterProps) {
 
 export function PartnerEditorDrawer(props: PartnerEditorDrawerProps) {
   const ctl = usePartnerEditorController(props);
-  const isReadOnly = ctl.activeMode === 'edit' && Boolean(ctl.detail?.readOnly);
+  const isGuideOnly = ctl.activeMode === 'edit' && Boolean(ctl.detail?.manifest.guideOnly);
+  const isReadOnly = ctl.activeMode === 'edit' && Boolean(ctl.detail?.readOnly || ctl.detail?.manifest.guideOnly);
   const canDelete = ctl.activeMode === 'edit' && isCustomDeletablePartner(ctl.detail);
   const { handleSubmit, handleDelete } = usePartnerEditorSubmissions(props, ctl, isReadOnly);
   const titleText =
     ctl.activeMode === 'create'
       ? '新建智能体伙伴'
-      : isReadOnly
-        ? '查看内置伙伴配置'
-        : `编辑伙伴 · ${ctl.draft.name || ctl.draft.id}`;
+      : isGuideOnly
+        ? '查看参考模板配置'
+        : isReadOnly
+          ? '查看内置伙伴配置'
+          : `编辑伙伴 · ${ctl.draft.name || ctl.draft.id}`;
 
   return (
     <Drawer
@@ -261,6 +268,7 @@ export function PartnerEditorDrawer(props: PartnerEditorDrawerProps) {
         <span className="mbot-soul-drawer__title">
           <span>{titleText}</span>
           {ctl.activeMode === 'edit' && ctl.draft.id ? <Badge tone="outline" size="xs" mono>@{ctl.draft.id}</Badge> : null}
+          {isGuideOnly ? <Badge tone="outline" size="xs">参考模板 · 不可选用</Badge> : null}
         </span>
       }
       subtitle="配置模型路由、SOUL.md 角色宪章、原生工具权限与专属 MCP 服务"

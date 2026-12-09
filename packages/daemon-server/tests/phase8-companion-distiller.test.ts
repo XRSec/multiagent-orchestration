@@ -66,12 +66,12 @@ function makeEntry(seq: number, summary: string, rawBytes = 128): BlackboardEntr
 }
 
 describe('Phase 8 Message Pre-Trimmer', () => {
-  it('passes messages <= 800 chars verbatim without truncation', () => {
+  it('passes messages <= 2400 chars verbatim without truncation', () => {
     const exact = 'a'.repeat(DISTILL_TRIM_PASS_THROUGH_CHARS);
-    const res = trimMessageForDistiller(exact, 'msg-800');
+    const res = trimMessageForDistiller(exact, 'msg-2400');
     assert.equal(res.text, exact);
     assert.equal(res.truncated, false);
-    assert.equal(res.originalChars, 800);
+    assert.equal(res.originalChars, 2_400);
     assert.equal(res.collapsedBlocks, 0);
   });
 
@@ -89,20 +89,20 @@ describe('Phase 8 Message Pre-Trimmer', () => {
     assert.ok(res.text.includes('Keep the API backwards-compatible.'));
   });
 
-  it('samples Head(250) + Middle(150) + Tail(250) with raw_message_id notice when still > 800 chars', () => {
+  it('applies tail-weighted Head(300) + Tail(1800) with raw_message_id notice when > 2400 chars', () => {
     const headMarker = `HEAD_START_${'H'.repeat(DISTILL_TRIM_HEAD_CHARS)}`;
-    const midMarker = `${'M'.repeat(400)}MID_ANCHOR_${'N'.repeat(400)}`;
+    const midNoise = `${'M'.repeat(1_200)}MID_NOISE_${'N'.repeat(1_200)}`;
     const tailMarker = `${'T'.repeat(DISTILL_TRIM_TAIL_CHARS)}_TAIL_END`;
-    const prose = `${headMarker}${midMarker}${tailMarker}`;
+    const prose = `${headMarker}${midNoise}${tailMarker}`;
 
     const res = trimMessageForDistiller(prose, 'raw-msg-99');
     assert.equal(res.truncated, true);
     assert.equal(res.originalChars, prose.length);
     assert.ok(res.text.startsWith(headMarker.slice(0, DISTILL_TRIM_HEAD_CHARS)));
     assert.ok(res.text.endsWith(tailMarker.slice(tailMarker.length - DISTILL_TRIM_TAIL_CHARS)));
-    assert.ok(res.text.includes('MID_ANCHOR_'));
+    assert.ok(!res.text.includes('MID_NOISE_'));
     assert.ok(res.text.includes(`原长 ${prose.length} 字符, raw_message_id: raw-msg-99`));
-    assert.equal(DISTILL_TRIM_MID_CHARS, 150);
+    assert.equal(DISTILL_TRIM_MID_CHARS, 0);
   });
 });
 
@@ -147,8 +147,8 @@ describe('Phase 8 CompanionDistillerService Lifecycle', () => {
   it('exports expected lifecycle token and timeout constants', () => {
     assert.equal(DISTILL_PRE_TURN_TIMEOUT_MS, 2_800);
     assert.equal(COMPANION_TOKEN_WATERMARK, 80_000);
-    assert.equal(EPOCH_SOFT_PREWARM_TOKENS, 180_000);
-    assert.equal(EPOCH_HARD_ROLLOVER_TOKENS, 250_000);
+    assert.equal(EPOCH_SOFT_PREWARM_TOKENS, 120_000);
+    assert.equal(EPOCH_HARD_ROLLOVER_TOKENS, 160_000);
     assert.equal(EPOCH_TAIL_VERBATIM_TURNS, 5);
   });
 

@@ -21,6 +21,7 @@ import {
   createPartnerBridgeRuntime,
   createPartnerCompiler,
   createStdioClaudeTransport,
+  sanitizeClaudeSessionName,
   type AcpSpawnSpec,
   type AcpTransport,
   type AcpTransportFactory,
@@ -221,13 +222,16 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
     assert.deepEqual(agyArtifact.snapshot.allowedNativeTools, ['read_file', 'grep_search', 'find_by_name']);
     assert.deepEqual(claudeArtifact.snapshot.allowedNativeTools, ['Read', 'Grep', 'Glob', 'Skill']);
     assert.equal(agyArtifact.subagentSpec.systemPrompt, claudeArtifact.subagentSpec.systemPrompt);
-    assert.equal(claudeArtifact.compiledPluginDir, undefined);
+    assert.equal(
+      claudeArtifact.compiledPluginDir,
+      path.join(workspaceRoot, '.bridge', 'compiled-partners', 'claude-plugins', 'research-auditor'),
+    );
 
     const agyHandle = await runtime.daemon.openManagedSession(runtime.agyAdapter, { sessionId: 'switch-agy', artifact: agyArtifact, cwd: workspaceRoot });
     const claudeHandle = await runtime.daemon.openManagedSession(runtime.claudeCodeAdapter, { sessionId: 'switch-cc', artifact: claudeArtifact, cwd: workspaceRoot });
     const spawnArgs = claudeMock.spawnSpecs[0]?.args ?? [];
     assert.equal(readArgValue(spawnArgs, '--tools'), 'Read,Grep,Glob,Skill');
-    assert.equal(spawnArgs.includes('--plugin-dir'), false);
+    assert.equal(readArgValue(spawnArgs, '--plugin-dir'), claudeArtifact.compiledPluginDir);
     assert.ok(spawnArgs.includes('--disable-slash-commands'));
 
     const agyTurn = agyHandle.sendPrompt({ turnId: 't-agy', text: 'Audit' });
@@ -443,7 +447,10 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
     const mcpServer = await startEphemeralMcpServer();
     const { partnerDir, workspaceRoot } = createTempPartnerSandbox(mcpServer.url);
     const artifact = await createPartnerCompiler('claude-code').compile({ partnerDir, workspaceRoot });
-    assert.equal(artifact.compiledPluginDir, undefined);
+    assert.equal(
+      artifact.compiledPluginDir,
+      path.join(workspaceRoot, '.bridge', 'compiled-partners', 'claude-plugins', 'research-auditor'),
+    );
 
     const spawnArgs = buildClaudeCodeSpawnArgs({
       systemPrompt: artifact.subagentSpec.systemPrompt,
@@ -648,5 +655,74 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
     });
     mock.emitFrame({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn' });
     await resumedTurn;
+  });
+
+  it('sanitizes sessionName and emits --name only on fresh or forked Claude spawns while blocking --name in extraArgs', async () => {
+    assert.equal(sanitizeClaudeSessionName(undefined), undefined);
+    assert.equal(sanitizeClaudeSessionName('   \r\n\t\x00\x1f\x7f  '), undefined);
+    assert.equal(sanitizeClaudeSessionName('  [Distiller]\n\tRun\x07   Title  '), '[Distiller] Run Title');
+    const longInput = `${'a'.repeat(118)}   ${'b'.repeat(20)}`;
+    const sanitizedLong = sanitizeClaudeSessionName(longInput);
+    assert.ok(sanitizedLong !== undefined && sanitizedLong.length <= 120);
+    assert.equal(sanitizedLong, `${'a'.repeat(118)} b`);
+
+    const freshArgs = buildClaudeCodeSpawnArgs({
+      systemPrompt: 'PURE SOUL',
+      allowedTools: ['Read'],
+      sessionName: '  Main\nSession\tTitle  ',
+    });
+    assert.equal(readArgValue(freshArgs, '--name'), 'Main Session Title');
+
+    const forkArgs = buildClaudeCodeSpawnArgs({
+      systemPrompt: 'PURE SOUL',
+      allowedTools: ['Read'],
+      resumeSessionId: 'cc-prev-1',
+      forkSession: true,
+      sessionName: 'Forked Title',
+    });
+    assert.equal(readArgValue(forkArgs, '--name'), 'Forked Title');
+    assert.ok(forkArgs.includes('--fork-session'));
+
+    const resumeArgs = buildClaudeCodeSpawnArgs({
+      systemPrompt: 'PURE SOUL',
+      allowedTools: ['Read'],
+      resumeSessionId: 'cc-prev-1',
+      sessionName: 'Should Not Emit',
+    });
+    assert.equal(resumeArgs.includes('--name'), false);
+
+    assert.throws(
+      () => buildClaudeCodeSpawnArgs({ systemPrompt: 'ok', allowedTools: [], extraArgs: ['--name', 'spoof'] }),
+      /Forbidden Claude Code flag/,
+    );
+    assert.throws(
+      () => buildClaudeCodeSpawnArgs({ systemPrompt: 'ok', allowedTools: [], extraArgs: ['--name=spoof'] }),
+      /Forbidden Claude Code flag/,
+    );
+
+    const mcpServer = await startEphemeralMcpServer();
+    const { partnerDir, workspaceRoot } = createTempPartnerSandbox(mcpServer.url);
+    const mock = createMockClaudeTransportFactory();
+    const adapter = new ClaudeCodeHarnessAdapter({ transportFactory: mock.factory });
+    const artifact = await createPartnerCompiler('claude-code').compile({ partnerDir, workspaceRoot });
+
+    const freshHandle = await adapter.openSession({
+      sessionId: 'cc-named-fresh',
+      artifact,
+      cwd: workspaceRoot,
+      sessionName: 'Adapter\nFresh\tName',
+    });
+    cleanupQueue.push(() => freshHandle.close());
+    assert.equal(readArgValue(mock.spawnSpecs[0]?.args ?? [], '--name'), 'Adapter Fresh Name');
+
+    const resumedHandle = await adapter.openSession({
+      sessionId: 'cc-named-resumed',
+      artifact,
+      cwd: workspaceRoot,
+      resumeExternalSessionId: 'cc-ext-99',
+      sessionName: 'Ignored On Resume',
+    });
+    cleanupQueue.push(() => resumedHandle.close());
+    assert.equal((mock.spawnSpecs[1]?.args ?? []).includes('--name'), false);
   });
 });

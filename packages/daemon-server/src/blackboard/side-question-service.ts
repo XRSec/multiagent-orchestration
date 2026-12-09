@@ -26,7 +26,7 @@ import {
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { EngineService } from '../engines/engine-service.ts';
-import { resolveHarnessForModel } from '../engines/model-harness-router.ts';
+import { createEngineRouteSourceAvailabilityChecker, resolveHarnessForModel } from '../engines/model-harness-router.ts';
 import {
   resolveManagedHarnessModelAndEnv,
   type ResolvedManagedHarnessModel,
@@ -256,6 +256,7 @@ export class SideQuestionService {
       cachedCatalog?.models,
       defaultHarness,
       smartRoutes,
+      createEngineRouteSourceAvailabilityChecker(this.#opts.engineService),
     );
     return resolveManagedHarnessModelAndEnv({
       harness: targetHarness,

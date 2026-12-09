@@ -1,0 +1,22 @@
+{
+  "id": "sr-desktop",
+  "name": "SR-Desktop",
+  "description": "专职开发 Screen Remote Desktop 客户端（Tauri / Rust / React / TypeScript）",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "screen-remote"
+  ]
+}

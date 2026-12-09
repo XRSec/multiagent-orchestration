@@ -5,6 +5,14 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly).
  */
 
+import type {
+  BlackboardEntryPayload,
+  GroupAffairsSnapshot,
+  GroupWorkflowSnapshot,
+} from './workflow-types.ts';
+
+export * from './workflow-types.ts';
+
 export type DigestScopeType = 'global' | 'workspace' | 'group';
 export type DigestStatus = 'active' | 'superseded' | 'revoked';
 export type DigestPrefix = 'G' | 'W' | 'S' | 'U';
@@ -20,6 +28,10 @@ export interface BlackboardEntryRecord {
   readonly touchedFiles: readonly string[];
   readonly archived: boolean;
   readonly createdAt: string;
+  readonly payload?: BlackboardEntryPayload | null;
+  readonly affairId?: string | null;
+  readonly topic?: string | null;
+  readonly subIndex?: number;
 }
 
 export interface AppendBlackboardEntryInput {
@@ -31,6 +43,10 @@ export interface AppendBlackboardEntryInput {
   readonly rawBytes?: number;
   readonly touchedFiles?: readonly string[];
   readonly createdAt?: string;
+  readonly payload?: BlackboardEntryPayload | null;
+  readonly affairId?: string | null;
+  readonly topic?: string | null;
+  readonly subIndex?: number;
 }
 
 export interface BlackboardDigestRecord {
@@ -89,15 +105,42 @@ export interface BlackboardSearchResult {
   readonly entries: readonly BlackboardEntryRecord[];
 }
 
+export interface ProjectedBlackboardEntry {
+  readonly id?: string;
+  readonly conversationId?: string;
+  readonly entrySeq: number;
+  readonly actorId: string;
+  readonly summary: string;
+  readonly fact?: string | null;
+  readonly inferredIntent?: string | null;
+  readonly rawMessageId?: string | null;
+  readonly rawBytes?: number;
+  readonly touchedFiles: readonly string[];
+  readonly archived?: boolean;
+  readonly createdAt: string;
+  readonly cwd?: string | null;
+  readonly payload?: BlackboardEntryPayload | null;
+  readonly topic?: string | null;
+  readonly affairId?: string | null;
+  readonly subIndex?: number;
+  readonly userRequest?: BlackboardEntryPayload['userRequest'];
+  readonly companionUnderstanding?: BlackboardEntryPayload['companionUnderstanding'];
+  readonly botReply?: BlackboardEntryPayload['botReply'];
+  readonly workflow?: BlackboardEntryPayload['workflow'];
+}
+
 export interface BlackboardJsonProjection {
   readonly conversationId: string;
   readonly leaseEpoch: number;
+  readonly boardRevision?: number;
   readonly updatedAt: string;
   readonly digests: {
     readonly global: readonly BlackboardDigestRecord[];
     readonly workspace?: readonly BlackboardDigestRecord[];
     readonly group: readonly BlackboardDigestRecord[];
   };
-  readonly entries: readonly BlackboardEntryRecord[];
+  readonly entries: readonly ProjectedBlackboardEntry[];
   readonly cursors: readonly PartnerGroupCursorRecord[];
+  readonly affairs?: GroupAffairsSnapshot;
+  readonly workflow?: GroupWorkflowSnapshot | null;
 }

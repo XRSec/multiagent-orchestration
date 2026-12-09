@@ -12,6 +12,7 @@ export const ConversationMetaPatchSchema = z.record(z.string().min(1), z.unknown
 
 export interface UpdateConversationMetaInput {
   readonly title?: string;
+  readonly replyMode?: 'lead' | 'mentioned' | 'all';
   readonly archived?: boolean;
   readonly trashed?: boolean;
   readonly cwd?: string;
@@ -20,6 +21,7 @@ export interface UpdateConversationMetaInput {
 
 export const UpdateConversationMetaInputSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
+  replyMode: z.enum(['lead', 'mentioned', 'all']).optional(),
   archived: z.boolean().optional(),
   trashed: z.boolean().optional(),
   cwd: z.string().trim().min(1).optional(),

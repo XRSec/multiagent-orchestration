@@ -72,22 +72,36 @@ export function ConversationDeleteDialog({ conversation, onClose }: Conversation
     finally { setDeleting(false); }
   };
 
+  const isGroup = conversation?.kind === 'group';
+
   return (
     <Dialog
       open={conversation !== null}
       onClose={() => !deleting && onClose()}
       maxWidth="sm"
-      title="确认彻底删除"
-      description={conversation ? `确定要从垃圾篓中彻底删除对话「${conversation.title}」吗？` : undefined}
+      title={isGroup ? '确认彻底删除群聊' : '确认彻底删除'}
+      description={
+        conversation
+          ? isGroup
+            ? `确定要彻底删除群聊「${conversation.title}」吗？`
+            : `确定要从垃圾篓中彻底删除对话「${conversation.title}」吗？`
+          : undefined
+      }
       footer={
         <>
           <Button variant="secondary" size="sm" disabled={deleting} onClick={onClose}>取消</Button>
-          <Button variant="danger" size="sm" loading={deleting} onClick={() => void handleConfirm()}><Trash2 size={13} /><span>彻底删除</span></Button>
+          <Button variant="danger" size="sm" loading={deleting} onClick={() => void handleConfirm()}>
+            <Trash2 size={13} /><span>{isGroup ? '彻底删除群聊' : '彻底删除'}</span>
+          </Button>
         </>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-        <span>彻底删除后该会话及其全部关联消息将被永久销毁，无法恢复。</span>
+        <span>
+          {isGroup
+            ? '彻底删除后该群聊及其全部关联消息与黑板数据将被永久销毁，无法恢复。'
+            : '彻底删除后该会话及其全部关联消息将被永久销毁，无法恢复。'}
+        </span>
         {error ? <span style={{ color: 'var(--status-danger)' }}>{error}</span> : null}
       </div>
     </Dialog>

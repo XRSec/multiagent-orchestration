@@ -39,6 +39,7 @@ export interface ClaudeCodeSpawnOptions {
   model?: string;
   resumeSessionId?: string;
   forkSession?: boolean;
+  sessionName?: string;
   permissionMode?: SessionPermissionMode;
   effortLevel?: EffortLevel;
   ultracode?: boolean;
@@ -50,9 +51,31 @@ export type ClaudeMcpServerEntry =
   | { type: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
 
 const FORBIDDEN_CLAUDE_FLAG_PATTERN =
-  /^--(?:append-system-prompt|system-prompt-append|prompt-append|system-prompt|system-prompt-file|agents|setting-sources|mcp-config|strict-mcp-config|plugin-dir|tools|allowedTools|allowed-tools|disallowedTools|disallowed-tools|permission-mode|dangerously-skip-permissions|settings)(?:=|$)/i;
+  /^--(?:append-system-prompt|system-prompt-append|prompt-append|system-prompt|system-prompt-file|agents|setting-sources|mcp-config|strict-mcp-config|plugin-dir|tools|allowedTools|allowed-tools|disallowedTools|disallowed-tools|permission-mode|dangerously-skip-permissions|settings|name)(?:=|$)/i;
 const CLOSE_GRACE_MS = 1_500;
 const STDERR_TAIL_LIMIT = 2_048;
+const MAX_CLAUDE_SESSION_NAME_LENGTH = 120;
+
+export function sanitizeClaudeSessionName(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const collapsed = raw
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_CLAUDE_SESSION_NAME_LENGTH)
+    .trim();
+  return collapsed.length > 0 ? collapsed : undefined;
+}
+
+function buildClaudeSessionNameArgs(
+  rawSessionName?: string,
+  resumeSessionId?: string,
+  forkSession?: boolean,
+): string[] {
+  if (resumeSessionId && !forkSession) return [];
+  const sanitized = sanitizeClaudeSessionName(rawSessionName);
+  return sanitized ? ['--name', sanitized] : [];
+}
 
 function validateClaudeExtraArgs(extraArgs: readonly string[]): void {
   for (const arg of extraArgs) {
@@ -169,21 +192,24 @@ function validateClaudeSpawnOptions(options: ClaudeCodeSpawnOptions): ValidatedC
   };
 }
 
+function buildClaudePromptArgs(params: ValidatedClaudeSpawnParams, rawSystemPrompt?: string): string[] {
+  if (params.trimmedPromptFile) return ['--system-prompt-file', params.trimmedPromptFile];
+  if (params.trimmedPrompt && rawSystemPrompt) return ['--system-prompt', rawSystemPrompt];
+  return [];
+}
+
+function buildClaudeResumeArgs(resumeSessionId?: string, forkSession?: boolean): string[] {
+  if (!resumeSessionId) return [];
+  return forkSession ? ['--resume', resumeSessionId, '--fork-session'] : ['--resume', resumeSessionId];
+}
+
 export function buildClaudeCodeSpawnArgs(options: ClaudeCodeSpawnOptions): string[] {
-  const {
-    isMainAgent,
-    trimmedPrompt,
-    trimmedPromptFile,
-    trimmedAgentsFile,
-    model,
-    resumeSessionId,
-    extraArgs,
-  } = validateClaudeSpawnOptions(options);
+  const params = validateClaudeSpawnOptions(options);
   const runtimeMcpBindings = (options.mcpBindings ?? []).filter(
     (binding) => binding.name === 'mbot-runtime',
   );
   const mcpServers = serializeClaudeMcpServers(runtimeMcpBindings);
-  const includeTools = !isMainAgent && options.allowedTools !== undefined;
+  const includeTools = !params.isMainAgent && options.allowedTools !== undefined;
   const settingsJson = buildClaudeSettingsJson({
     ultracode: options.ultracode,
     effortLevel: options.effortLevel,
@@ -193,22 +219,17 @@ export function buildClaudeCodeSpawnArgs(options: ClaudeCodeSpawnOptions): strin
     '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json',
     '--include-partial-messages', '--strict-mcp-config', '--setting-sources', '',
     '--disable-slash-commands', '--permission-prompt-tool=stdio', '--disallowedTools', 'Workflow',
-    ...(trimmedPromptFile
-      ? ['--system-prompt-file', trimmedPromptFile]
-      : trimmedPrompt
-        ? ['--system-prompt', options.systemPrompt!]
-        : []),
-    ...(trimmedAgentsFile ? ['--agents', trimmedAgentsFile] : []),
-    ...(model ? ['--model', model] : []),
-    ...(resumeSessionId
-      ? ['--resume', resumeSessionId, ...(options.forkSession ? ['--fork-session'] : [])]
-      : []),
+    ...buildClaudePromptArgs(params, options.systemPrompt),
+    ...(params.trimmedAgentsFile ? ['--agents', params.trimmedAgentsFile] : []),
+    ...(params.model ? ['--model', params.model] : []),
+    ...buildClaudeResumeArgs(params.resumeSessionId, options.forkSession),
+    ...buildClaudeSessionNameArgs(options.sessionName, params.resumeSessionId, options.forkSession),
     ...(includeTools ? ['--tools', options.allowedTools!.join(',')] : []),
     ...buildPluginDirArgs(options.pluginDirs),
     ...buildClaudePermissionArgs(options.permissionMode),
     ...(settingsJson ? ['--settings', settingsJson] : []),
     '--mcp-config', JSON.stringify({ mcpServers }),
-    ...extraArgs,
+    ...params.extraArgs,
   ];
 }
 

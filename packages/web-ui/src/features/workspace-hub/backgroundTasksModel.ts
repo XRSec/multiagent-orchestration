@@ -168,7 +168,9 @@ function buildSubagentItem(
     status === 'running'
       ? undefined
       : (parseTimestampMs(call.subagent?.completedAt) ?? completedFromDuration ?? ctx.fallbackFinishedAtMs);
-  const title = summary.promptPreview || summary.roleLabel || '子代理任务';
+  const rawPrompt = summary.promptPreview?.trim() ?? '';
+  const useRoleTitle = Boolean(summary.roleLabel && (!rawPrompt || /^<task_brief>|JOB_ID\s*&/i.test(rawPrompt)));
+  const title = (useRoleTitle ? summary.roleLabel : rawPrompt) || summary.roleLabel || '子代理任务';
   const liveAction =
     status === 'running' && call.subagent?.toolCalls
       ? resolveLiveActionTitle(call.subagent.toolCalls as readonly NormalizedToolCall[])

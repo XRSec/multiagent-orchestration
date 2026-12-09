@@ -1,0 +1,30 @@
+{
+  "id": "mtcode-demo",
+  "name": "MTcode-demo",
+  "description": "Read-only, non-selectable dual-harness (Claude Code + Antigravity / AGY) subagent orchestration reference guide & cloneable blueprint. Click 「克隆为可用伙伴」 to instantiate an active orchestrator partner.",
+  "guideOnly": true,
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultEffort": "high",
+  "ultracode": false,
+  "defaultPermissionMode": "bypass",
+  "mainAgent": false,
+  "subagent": false,
+  "inheritCustomizations": false,
+  "nativeTools": [
+    "ask_question",
+    "update_steps",
+    "run_command",
+    "manage_task",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
+    "read_file",
+    "search_web"
+  ],
+  "skillMode": "allowlist",
+  "skills": [],
+  "delegatesTo": [],
+  "mcpMode": "allowlist",
+  "mcpServers": []
+}

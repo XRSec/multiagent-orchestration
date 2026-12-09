@@ -1,18 +1,25 @@
 /**
  * Purpose: Pure DOM-free Capability Registry abstraction unifying Workspace Skills, MCP Servers, and Built-in Runtime Capabilities.
  * Context: Powers CapabilitiesHubSection and CapabilitiesHubForms while computing live partner usage badges.
- * Exports/Usage: Export CapabilityKind, CapabilityFilterTab, AbstractCapabilityItem, BUILTIN_RUNTIME_CAPABILITIES, buildAbstractCapabilities, filterAbstractCapabilities, and countCapabilitiesByKind.
+ * Exports/Usage: Export CapabilityKind, CapabilityFilterTab, CapabilitiesHubTab, AbstractCapabilityItem, BUILTIN_RUNTIME_CAPABILITIES, buildAbstractCapabilities, filterAbstractCapabilities, and countCapabilitiesByKind.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
 import type {
   CapabilitiesSnapshot,
   CapabilityMcpServerRecord,
   CapabilitySkillRecord,
+  DiscoveredSkillSource,
+  DiscoveredSkillSummary,
   RegisteredPartnerRecord,
+  SkillUpdateStatus,
+  SkillUpdatesSnapshot,
 } from '../../types/index.ts';
+import { formatSkillSourceBadge } from '../composer/composerSkills.ts';
+import { isDefaultPartnerId } from '../partners/partnerEditorModel.ts';
 
 export type CapabilityKind = 'skill' | 'mcp' | 'runtime';
 export type CapabilityFilterTab = 'all' | CapabilityKind;
+export type CapabilitiesHubTab = CapabilityFilterTab | 'plugins';
 
 export interface AbstractCapabilityItem {
   readonly key: string;
@@ -26,7 +33,13 @@ export interface AbstractCapabilityItem {
   readonly usedByPartnerIds: readonly string[];
   readonly usedByPartnerNames: readonly string[];
   readonly readOnly: boolean;
+  readonly skillSource?: DiscoveredSkillSource;
+  readonly sourceBadge?: string;
+  readonly canImport?: boolean;
+  readonly imported?: boolean;
+  readonly updateStatus?: SkillUpdateStatus;
   readonly rawSkill?: CapabilitySkillRecord;
+  readonly rawDiscoveredSkill?: DiscoveredSkillSummary;
   readonly rawMcp?: CapabilityMcpServerRecord;
 }
 
@@ -65,6 +78,13 @@ export const BUILTIN_RUNTIME_CAPABILITIES: readonly BuiltinRuntimeCapabilitySpec
     metaTag: 'Workspace',
     endpointOrPath: 'mbot-runtime://workspace-files',
   },
+  {
+    id: 'mbot-control',
+    name: 'MBot 编排与配置控制面',
+    summary: '内置受控管理能力（不可删除）：支持伙伴 CRUD、非密钥工作台设置读写、智能路由查询与受深度保护的对话派发。高权限能力仅默认对 @default 开启，受管子 Harness 强制禁用，不暴露权限审批或明文密钥。',
+    metaTag: '受管引擎 Runtime · 高权限',
+    endpointOrPath: 'mbot-runtime://control',
+  },
 ];
 
 function partnerUsesSkill(partner: RegisteredPartnerRecord, skillId: string): boolean {
@@ -79,6 +99,9 @@ function partnerUsesRuntime(partner: RegisteredPartnerRecord, runtimeId: string)
   }
   if (runtimeId === 'workspace-files') {
     return partner.allowedTools.includes('read_file') || partner.allowedTools.includes('list_dir');
+  }
+  if (runtimeId === 'mbot-control') {
+    return Boolean(partner.mbotControlEnabled ?? isDefaultPartnerId(partner.partnerId));
   }
   return false;
 }
@@ -107,6 +130,7 @@ function formatMcpEndpoint(server: CapabilityMcpServerRecord): string {
 function mapSkillCapability(
   skill: CapabilitySkillRecord,
   partners: readonly RegisteredPartnerRecord[],
+  updateStatus?: SkillUpdateStatus,
 ): AbstractCapabilityItem {
   const usage = collectPartnerUsage(partners, (p) => partnerUsesSkill(p, skill.id));
   return {
@@ -116,12 +140,44 @@ function mapSkillCapability(
     name: skill.name,
     summary: skill.description || '共享工作区技能包 (SKILL.md)',
     source: 'shared',
+    skillSource: 'mbot',
+    sourceBadge: formatSkillSourceBadge('mbot'),
     metaTag: 'SKILL.md',
     endpointOrPath: `.mbot/skills/${skill.id}/SKILL.md`,
     usedByPartnerIds: usage.ids,
     usedByPartnerNames: usage.names,
     readOnly: false,
+    canImport: false,
+    imported: true,
+    ...(updateStatus ? { updateStatus } : {}),
     rawSkill: skill,
+  };
+}
+
+function mapDiscoveredSkillCapability(
+  skill: DiscoveredSkillSummary,
+  partners: readonly RegisteredPartnerRecord[],
+): AbstractCapabilityItem {
+  const isMbot = skill.source === 'mbot';
+  const badge = formatSkillSourceBadge(skill.source);
+  const usage = collectPartnerUsage(partners, (p) => partnerUsesSkill(p, skill.id));
+  return {
+    key: isMbot ? `skill:${skill.id}` : `skill:${skill.source}:${skill.id}:${skill.sourceDir}`,
+    id: skill.id,
+    kind: 'skill',
+    name: skill.name || skill.id,
+    summary: skill.description || '外部发现技能 (SKILL.md)',
+    source: 'shared',
+    skillSource: skill.source,
+    sourceBadge: badge,
+    metaTag: `${badge} · SKILL.md`,
+    endpointOrPath: skill.skillMdPath || skill.sourceDir,
+    usedByPartnerIds: usage.ids,
+    usedByPartnerNames: usage.names,
+    readOnly: !isMbot,
+    canImport: !isMbot && !skill.imported,
+    imported: skill.imported,
+    rawDiscoveredSkill: skill,
   };
 }
 
@@ -169,9 +225,16 @@ function mapRuntimeCapability(
 export function buildAbstractCapabilities(
   snapshot: CapabilitiesSnapshot,
   partners: readonly RegisteredPartnerRecord[],
+  discoveredSkills: readonly DiscoveredSkillSummary[] = [],
+  skillUpdates: SkillUpdatesSnapshot | null = null,
 ): AbstractCapabilityItem[] {
+  const mbotIds = new Set(snapshot.skills.map((s) => s.id));
+  const extraDiscovered = discoveredSkills
+    .filter((d) => !(d.source === 'mbot' && mbotIds.has(d.id)))
+    .map((d) => mapDiscoveredSkillCapability(d, partners));
   return [
-    ...snapshot.skills.map((s) => mapSkillCapability(s, partners)),
+    ...snapshot.skills.map((s) => mapSkillCapability(s, partners, skillUpdates?.items[s.id]?.status)),
+    ...extraDiscovered,
     ...snapshot.mcpServers.map((m) => mapMcpCapability(m, partners)),
     ...BUILTIN_RUNTIME_CAPABILITIES.map((rt) => mapRuntimeCapability(rt, partners)),
   ];
@@ -190,6 +253,7 @@ export function filterAbstractCapabilities(
       item.name,
       item.summary,
       item.metaTag,
+      item.sourceBadge ?? '',
       item.endpointOrPath ?? '',
       ...item.usedByPartnerNames,
     ]

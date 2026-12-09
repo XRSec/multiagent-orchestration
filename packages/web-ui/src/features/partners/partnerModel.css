@@ -1,0 +1,290 @@
+/**
+ * Purpose: Scoped polish stylesheet for PartnerModelSubpage ('模型') cards, key-value setting rows, passive model alignment, and fallback chain controls.
+ * Context: Eliminates stretched segmented tracks, removes rogue 38px SmartRoutes indent inside partner subpage, and establishes clear visual hierarchy.
+ * Exports/Usage: Imported by PartnerModelSubpage.tsx.
+ * Prerequisites: src/styles/tokens.css, ./partnerEditor.css, ../settings/smartRoutes.css.
+ */
+
+.mbot-pmodel-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mbot-pmodel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
+  overflow: hidden;
+}
+
+.mbot-pmodel-card--locked {
+  opacity: 0.62;
+}
+
+.mbot-pmodel-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: color-mix(in srgb, var(--bg-surface) 55%, var(--bg-elevated));
+}
+
+.mbot-pmodel-card__title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mbot-pmodel-card__title {
+  font-size: 13.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-pmodel-card__body {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 16px 14px;
+}
+
+.mbot-pmodel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 72%, transparent);
+}
+
+.mbot-pmodel-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.mbot-pmodel-row__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mbot-pmodel-row__label {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-pmodel-row__desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+.mbot-pmodel-row__control {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.mbot-pmodel-selector-wrap {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+
+.mbot-pmodel-selector-wrap:hover {
+  border-color: var(--border-strong);
+}
+
+.mbot-pmodel-note {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background-color: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* Override SmartRoutes 38px avatar-alignment indent & double-box nesting inside PartnerModelSubpage */
+.mbot-pmodel-page .mbot-sr-partner-passive-bar {
+  margin-left: 0;
+  padding: 12px 0 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mbot-pmodel-page .mbot-sr-partner-passive-bar__label {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-pmodel-page .mbot-sr-passive-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-pmodel-page .mbot-sr-passive-pill {
+  gap: 8px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-pmodel-page .mbot-sr-passive-pill__label {
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-pmodel-page .mbot-sr-passive-select {
+  height: 26px;
+  padding: 0 28px 0 11px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  background-color: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.mbot-pmodel-page .mbot-sr-passive-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background-color: var(--surface-hover);
+}
+
+/* Fallback Chain Section */
+.mbot-pmodel-fallback-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 13px 16px 15px;
+}
+
+.mbot-pmodel-fallback-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mbot-pmodel-fallback-bar .mbot-input-wrap {
+  flex: 1 1 auto;
+  border-radius: 10px;
+}
+
+.mbot-pmodel-fallback-bar .mbot-btn {
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+
+.mbot-pmodel-fallback-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mbot-pmodel-fallback-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.mbot-pmodel-fallback-item__idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-pmodel-suggest-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.mbot-pmodel-suggest-label {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.mbot-pmodel-suggest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-subtle);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.mbot-pmodel-suggest-chip:hover {
+  border-style: solid;
+  border-color: var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+@media (max-width: 640px) {
+  .mbot-pmodel-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .mbot-pmodel-row__control,
+  .mbot-pmodel-selector-wrap {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .mbot-pmodel-page .mbot-sr-partner-passive-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

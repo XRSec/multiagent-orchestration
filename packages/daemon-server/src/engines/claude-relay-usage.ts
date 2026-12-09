@@ -196,6 +196,7 @@ function cleanProviderModels(models: readonly ClaudeProviderModelItem[] | undefi
     out.push({
       id,
       ...(m.displayName?.trim() ? { displayName: m.displayName.trim() } : {}),
+      ...(m.nameExplicit === true ? { nameExplicit: true } : {}),
       enabled: Boolean(m.enabled),
       ...(m.source ? { source: m.source } : {}),
     });

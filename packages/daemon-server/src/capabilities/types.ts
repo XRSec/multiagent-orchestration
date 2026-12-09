@@ -6,7 +6,7 @@
  */
 import type { McpServerSpec } from '@multiagent/agent-bridge/contracts';
 
-export type CapabilitySourceId = 'self' | 'claude' | 'agents' | 'alma' | 'cc-switch';
+export type CapabilitySourceId = 'self' | 'antigravity' | 'claude' | 'agents' | 'alma' | 'cc-switch';
 
 export interface SelfOwnedSkillSummary {
   readonly id: string;
@@ -80,4 +80,72 @@ export interface ImportCapabilitiesResult {
   readonly importedSkills: readonly SelfOwnedSkillSummary[];
   readonly importedMcpServers: readonly string[];
   readonly skipped: readonly SkippedCapabilityItem[];
+}
+
+export type DiscoveredPluginSource = 'antigravity' | 'claude-code' | 'agents';
+export type PluginImportStatus = 'not_imported' | 'partial' | 'imported';
+
+export interface DiscoveredPluginSkill {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly sourceDir: string;
+  readonly alreadyImported: boolean;
+}
+
+export interface DiscoveredPluginMcpServer {
+  readonly name: string;
+  readonly type: 'stdio' | 'http' | 'sse';
+  readonly urlOrCommand: string;
+  readonly alreadyImported: boolean;
+}
+
+export interface DiscoveredPluginSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly displayName?: string;
+  readonly source: DiscoveredPluginSource;
+  readonly version?: string;
+  readonly description: string;
+  readonly enabledInHost: boolean;
+  readonly installPath: string;
+  readonly skills: readonly DiscoveredPluginSkill[];
+  readonly mcpServers: readonly DiscoveredPluginMcpServer[];
+  readonly rules: readonly string[];
+  readonly hooks: readonly string[];
+  readonly importStatus: PluginImportStatus;
+}
+
+export interface DiscoveredPluginsSnapshot {
+  readonly plugins: readonly DiscoveredPluginSummary[];
+  readonly scannedAt: string;
+}
+
+export interface ImportPluginInput {
+  readonly pluginId: string;
+  readonly source: DiscoveredPluginSource;
+  readonly includeSkills?: boolean;
+  readonly includeMcp?: boolean;
+  readonly skillIds?: readonly string[];
+  readonly mcpServerNames?: readonly string[];
+  readonly overwrite?: boolean;
+  readonly grantToPartnerIds?: readonly string[];
+}
+
+export interface ImportPluginResult {
+  readonly pluginId: string;
+  readonly source: DiscoveredPluginSource;
+  readonly importedSkills: readonly string[];
+  readonly importedMcpServers: readonly string[];
+  readonly skippedSkills: readonly string[];
+  readonly skippedMcpServers: readonly string[];
+  readonly grantedPartnerIds: readonly string[];
+}
+
+export interface PluginDiscoveryRoots {
+  readonly agyPluginsDir?: string;
+  readonly agentsPluginsDir?: string;
+  readonly claudeInstalledPluginsPath?: string;
+  readonly claudeSettingsPath?: string;
+  readonly enableCliFallback?: boolean;
 }

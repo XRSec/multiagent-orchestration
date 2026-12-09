@@ -7,6 +7,7 @@
 import path from 'node:path';
 import {
   createCodemodeBoardTools,
+  createCodemodeControlTools,
   executeReadonlyCli,
   type BlackboardReader,
   type CodemodeToolsApi,
@@ -19,6 +20,7 @@ export const SCOUT_READONLY_RUNTIME_NOTE =
   'Runtime note: `mbot-runtime` `codemode` provides `tools.run_readonly_cmd({ command, args })` for safe read-only inspection (`git status`, `wc -l`, `node tools/mbot-task-reader/cli.mjs`).';
 
 export interface BuildScoutReadonlyToolsApiOptions {
+  readonly partnerId?: string;
   readonly workspaceRoot: string;
   readonly cwd?: string;
   readonly conversationId: string;
@@ -65,14 +67,19 @@ export function buildScoutReadonlyToolsApi(options: BuildScoutReadonlyToolsApiOp
         timeoutMs: input.timeoutMs,
       });
     },
+    board_read: (input) => boardTools.board_read(input),
     board_digests: (input) => boardTools.board_digests(input),
     board_page: (input) => boardTools.board_page(input),
     board_search: (input) => boardTools.board_search(input),
     board_raw: (input) => boardTools.board_raw(input),
     peer_activity: (input) => boardTools.peer_activity(input),
+    board_affairs_patch: forbidScoutMethod('board_affairs_patch'),
     board_digest_upsert: forbidScoutMethod('board_digest_upsert'),
     board_digest_patch: forbidScoutMethod('board_digest_patch'),
     board_compact: forbidScoutMethod('board_compact'),
+    workflow_activate: forbidScoutMethod('workflow_activate'),
+    workflow_advance: forbidScoutMethod('workflow_advance'),
+    workflow_control: forbidScoutMethod('workflow_control'),
     spawn_harness: forbidScoutMethod('spawn_harness'),
     wait_harness: forbidScoutMethod('wait_harness'),
     list_harnesses: forbidScoutMethod('list_harnesses'),
@@ -81,9 +88,14 @@ export function buildScoutReadonlyToolsApi(options: BuildScoutReadonlyToolsApiOp
     abort_harness: forbidScoutMethod('abort_harness'),
     list_skills: forbidScoutMethod('list_skills'),
     load_skill: forbidScoutMethod('load_skill'),
+    read_skill: forbidScoutMethod('read_skill'),
     search_tools: forbidScoutMethod('search_tools'),
     describe_namespace: forbidScoutMethod('describe_namespace'),
     call_mcp: forbidScoutMethod('call_mcp'),
+    ...createCodemodeControlTools({
+      partnerId: options.partnerId ?? 'lo-scout',
+      isManagedChild: true,
+    }),
   };
 }
 
@@ -106,6 +118,7 @@ export async function attachScoutReadonlyBinding(
   input: AttachScoutReadonlyBindingInput,
 ): Promise<AttachScoutReadonlyBindingResult> {
   const toolsApi = buildScoutReadonlyToolsApi({
+    partnerId: input.artifact.partnerId,
     workspaceRoot: input.workspaceRoot,
     cwd: input.cwd,
     conversationId: input.conversationId,

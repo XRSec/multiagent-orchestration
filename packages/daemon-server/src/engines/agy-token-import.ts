@@ -99,7 +99,8 @@ function parseJsonTokenObject(trimmed: string): ParsedAntigravityImportToken {
     : 'Bearer';
   const expiryRaw = nested?.expiry ?? obj.expiry;
   const expiry = typeof expiryRaw === 'string' && expiryRaw.trim() ? expiryRaw.trim() : DEFAULT_EXPIRY;
-  const email = typeof obj.id_token_email === 'string' && obj.id_token_email.trim() ? obj.id_token_email.trim() : undefined;
+  const rawEmail = obj.id_token_email ?? obj.email ?? nested?.id_token_email ?? nested?.email;
+  const email = typeof rawEmail === 'string' && rawEmail.trim() ? rawEmail.trim() : undefined;
   const wasAutoCompleted = !nested || typeof obj.auth_method !== 'string' || typeof nested.access_token !== 'string' || typeof nested.expiry !== 'string';
   const normalized: StoredAntigravityToken = {
     auth_method: authMethod,

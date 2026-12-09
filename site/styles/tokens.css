@@ -1,0 +1,97 @@
+/*
+ * Purpose: Design tokens for MBot Stack static visualizer (light default + dark mode).
+ * Context: Consumed by layout.css and visualizer.css via relative imports.
+ */
+
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  --bg-page: #f7f8fa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f4f9;
+  --bg-code: #0f172a;
+  --bg-header: rgba(247, 248, 250, 0.88);
+
+  --ink-primary: #0f172a;
+  --ink-secondary: #334155;
+  --ink-muted: #64748b;
+  --ink-code: #e2e8f0;
+  --ink-inverse: #ffffff;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --success: #059669;
+  --success-soft: rgba(5, 150, 105, 0.12);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
+
+  /* 5-Node semantic palette */
+  --node-gemini: #2563eb;
+  --node-gemini-soft: rgba(37, 99, 235, 0.12);
+  --node-aura: #7c3aed;
+  --node-aura-soft: rgba(124, 58, 237, 0.12);
+  --node-pi: #0891b2;
+  --node-pi-soft: rgba(8, 145, 178, 0.12);
+  --node-mbot: #059669;
+  --node-mbot-soft: rgba(5, 150, 105, 0.12);
+  --node-castor: #ea580c;
+  --node-castor-soft: rgba(234, 88, 12, 0.12);
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.07);
+  --shadow-glow: 0 0 0 4px rgba(37, 99, 235, 0.18);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 9999px;
+
+  --container-max: 1240px;
+  --header-height: 64px;
+  --transition-fast: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme="dark"] {
+  --bg-page: #0b1120;
+  --bg-surface: #111827;
+  --bg-elevated: #1e293b;
+  --bg-code: #020617;
+  --bg-header: rgba(11, 17, 32, 0.88);
+
+  --ink-primary: #f1f5f9;
+  --ink-secondary: #cbd5e1;
+  --ink-muted: #94a3b8;
+  --ink-code: #e2e8f0;
+  --ink-inverse: #0f172a;
+
+  --border-subtle: #1e293b;
+  --border-strong: #334155;
+
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.16);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.16);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.16);
+
+  --node-gemini: #60a5fa;
+  --node-gemini-soft: rgba(96, 165, 250, 0.16);
+  --node-aura: #a78bfa;
+  --node-aura-soft: rgba(167, 139, 250, 0.16);
+  --node-pi: #22d3ee;
+  --node-pi-soft: rgba(34, 211, 238, 0.16);
+  --node-mbot: #34d399;
+  --node-mbot-soft: rgba(52, 211, 153, 0.16);
+  --node-castor: #fb923c;
+  --node-castor-soft: rgba(251, 146, 60, 0.16);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-glow: 0 0 0 4px rgba(96, 165, 250, 0.22);
+}

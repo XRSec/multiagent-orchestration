@@ -101,14 +101,14 @@ export function applyMessagesRewoundEnvelope(
 export function applyCommitRewindResult(
   state: DaemonState,
   result: RewindCommitResult,
-  includeTarget = false,
+  refillDraft = true,
 ): DaemonState {
   const nextState = applyRewindScopeRemoval(state, {
     conversationId: result.conversationId,
     threadId: result.threadId ?? null,
     removedMessageIds: result.removedMessageIds,
   });
-  const shouldRefillDraft = !includeTarget && result.draftText.trim().length > 0;
+  const shouldRefillDraft = refillDraft && result.draftText.trim().length > 0;
   if (!shouldRefillDraft) return nextState;
   const scopeKey = toScopeKey(result.conversationId, result.threadId ?? null);
   return {

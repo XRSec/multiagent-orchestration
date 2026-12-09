@@ -12,6 +12,23 @@ export {
   type DaemonHttpServerOptions,
 } from './daemon-http-server.ts';
 export {
+  applyCorsHeaders,
+  collectEffectiveAllowedDomains,
+  enforceRemoteAccessAuth,
+  isAllowedBindHost,
+  isAllowedRequestHost,
+  isAllowedRequestOrigin,
+  isDirectLoopbackRequest,
+  matchesAllowedDomain,
+} from './remote-access-guard.ts';
+export {
+  RemoteAuthSessionStore,
+  SESSION_COOKIE_NAME,
+  type RemoteAuthSessionRecord,
+  type RemoteAuthSessionStoreOptions,
+} from './remote-auth-store.ts';
+export { buildRemoteAuthRoutes } from './remote-auth-routes.ts';
+export {
   buildSettingsAndPartnerCrudRoutes,
   type HttpRouteHelpers,
   type RouteDef,
@@ -21,6 +38,8 @@ export {
 } from './settings-partner-routes.ts';
 export { buildCapabilityRoutes } from './capability-routes.ts';
 export { buildBlackboardRoutes } from './blackboard-routes.ts';
+export { buildWorkflowRoutes } from './workflow-routes.ts';
+export { buildGroupSettingsRoutes } from './group-settings-routes.ts';
 export { createStaticUiHandler, type StaticUiHandler } from './static-ui-handler.ts';
 export {
   createSseHub,

@@ -7,6 +7,7 @@
 import { Button, Dialog } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { resolveBrokerHealth } from '../../types/index.ts';
+import { formatDaemonExampleUrl } from '../settings/daemonSettingsModel.ts';
 import { HealthMetricsBody, useDaemonUrlForm } from './DaemonBrokerDiagnosticsPanel.tsx';
 import { Input } from '../../components/ui/index.ts';
 
@@ -22,8 +23,10 @@ export function DaemonHealthDialog({ open, onClose }: DaemonHealthDialogProps) {
   const latestSeq = useDaemonStore((s) => s.latestSeq);
   const partners = useDaemonStore((s) => s.partners);
   const lastError = useDaemonStore((s) => s.lastError);
+  const configuredPort = useDaemonStore((s) => s.settings.remoteAccess?.listenPort);
   const form = useDaemonUrlForm(daemonBaseUrl, open, onClose);
   const bannerError = form.formError ?? resolveBrokerHealth(health).error ?? lastError;
+  const exampleUrl = formatDaemonExampleUrl(health, configuredPort);
 
   return (
     <Dialog
@@ -58,7 +61,7 @@ export function DaemonHealthDialog({ open, onClose }: DaemonHealthDialogProps) {
             size="md"
             value={form.urlInput}
             onChange={(e) => form.setUrlInput(e.target.value)}
-            placeholder="例如 http://127.0.0.1:4310"
+            placeholder={`例如 ${exampleUrl}`}
           />
         </div>
       </form>

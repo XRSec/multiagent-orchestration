@@ -1,12 +1,16 @@
 /**
- * Purpose: Modular header, unified AbstractCapabilityCard, and Dialog modal editors for the abstracted Capabilities Hub.
- * Context: Used by CapabilitiesHubSection.tsx; keeps every function <= 50 lines and avoids raw filesystem jargon in primary copy.
+ * Purpose: Modular header, elevated AbstractCapabilityCard, and Dialog modal editors/inspector for the Capabilities Hub.
+ * Context: Used by CapabilitiesHubSection.tsx; keeps every function <= 50 lines and CC <= 10 with clean Cindy-style hierarchy.
  * Exports/Usage: Export SkillFormState, McpFormState, CapabilityFeedback, CapabilitiesHeader, AbstractCapabilityCard, SkillEditorDialog, McpEditorDialog, RuntimeCapabilityDialog.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./capabilitiesModel.ts.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../file-viewer/index.ts, ./capabilitiesModel.ts.
  */
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import {
+  Check,
+  Copy,
   Cpu,
+  Download,
+  ExternalLink,
   Info,
   Pencil,
   Plus,
@@ -17,7 +21,10 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { Badge, Button, Dialog, Input, SegmentedControl, Textarea } from '../../components/ui/index.ts';
+import { Badge, Button, Dialog, Input, SegmentedControl, Textarea, Tooltip, type BadgeTone } from '../../components/ui/index.ts';
+import type { DiscoveredSkillSource, SkillUpdateStatus } from '../../types/index.ts';
+import { openFileViewer } from '../file-viewer/index.ts';
+import { copyTextToClipboard } from '../sidebar/conversationRowActions.ts';
 import type { AbstractCapabilityItem, CapabilityKind } from './capabilitiesModel.ts';
 
 export interface SkillFormState {
@@ -39,92 +46,184 @@ export interface McpFormState {
 
 export type CapabilityFeedback = { kind: 'ok' | 'danger'; text: string } | null;
 
-const KIND_META: Record<CapabilityKind, { label: string; tone: 'accent' | 'info' | 'neutral' }> = {
-  skill: { label: '技能包 Skill', tone: 'accent' },
-  mcp: { label: '外部工具 MCP', tone: 'info' },
-  runtime: { label: '受管引擎 Runtime', tone: 'neutral' },
+const SKILL_SOURCE_TONE: Record<DiscoveredSkillSource, BadgeTone> = {
+  'gemini-native': 'thinking',
+  workspace: 'info',
+  mbot: 'ok',
+  partner: 'neutral',
 };
 
 function KindIcon({ kind }: { readonly kind: CapabilityKind }) {
-  if (kind === 'skill') return <Sparkles size={14} aria-hidden="true" />;
-  if (kind === 'mcp') return <Server size={14} aria-hidden="true" />;
-  return <Cpu size={14} aria-hidden="true" />;
+  if (kind === 'skill') return <Sparkles size={15} aria-hidden="true" />;
+  if (kind === 'mcp') return <Server size={15} aria-hidden="true" />;
+  return <Cpu size={15} aria-hidden="true" />;
+}
+
+function formatCardSubtitle(item: AbstractCapabilityItem): string {
+  if (item.kind === 'skill') return `/${item.id}`;
+  if (item.kind === 'mcp') return item.endpointOrPath || item.metaTag;
+  return `@${item.id}`;
 }
 
 export function CapabilitiesHeader({
   loading,
   importing,
+  checkingUpdates,
   onRefresh,
+  onCheckSkillUpdates,
   onScanImport,
   onNewSkill,
   onNewMcp,
 }: {
   readonly loading: boolean;
   readonly importing: boolean;
+  readonly checkingUpdates?: boolean;
   readonly onRefresh: () => void;
+  readonly onCheckSkillUpdates?: () => void;
   readonly onScanImport: () => void;
   readonly onNewSkill: () => void;
   readonly onNewMcp: () => void;
 }) {
   return (
     <header className="mbot-cap-header">
-      <div>
+      <div className="mbot-cap-header__title-wrap">
         <h2 className="mbot-cap-header__title">工作区能力库</h2>
-        <p className="mbot-cap-header__sub">统一管理可复用技能包、外部工具协议 (MCP) 与内置受管运行时，并在伙伴设置中按需授权。</p>
+        <p className="mbot-cap-header__sub">统一管理技能包 (Skills)、外部工具协议 (MCP) 与受管运行时，可在输入框用 / 随叫随用或按伙伴授权。</p>
       </div>
       <div className="mbot-cap-actions">
-        <Button variant="secondary" size="sm" loading={loading} onClick={onRefresh}><RefreshCw size={13} /><span>刷新</span></Button>
-        <Button variant="secondary" size="sm" loading={importing} onClick={onScanImport}><ScanSearch size={13} /><span>扫描导入本地能力</span></Button>
-        <Button variant="cta" size="sm" onClick={onNewSkill}><Plus size={13} /><span>新建 Skill</span></Button>
-        <Button variant="secondary" size="sm" onClick={onNewMcp}><Server size={13} /><span>新建 MCP</span></Button>
+        <Tooltip content="重新扫描本地与工作区能力">
+          <Button variant="ghost" size="sm" iconOnly loading={loading} aria-label="刷新能力库" onClick={onRefresh}>
+            {!loading ? <RefreshCw size={14} /> : null}
+          </Button>
+        </Tooltip>
+        {onCheckSkillUpdates ? (
+          <Button variant="secondary" size="sm" loading={Boolean(checkingUpdates)} data-testid="capabilities-check-updates-btn" onClick={onCheckSkillUpdates}>
+            {!checkingUpdates ? <RefreshCw size={13} /> : null}<span>检查更新</span>
+          </Button>
+        ) : null}
+        <Button variant="secondary" size="sm" loading={importing} onClick={onScanImport}>
+          <ScanSearch size={13} /><span>扫描导入</span>
+        </Button>
+        <Button variant="secondary" size="sm" onClick={onNewMcp}>
+          <Server size={13} /><span>新建 MCP</span>
+        </Button>
+        <Button variant="cta" size="sm" onClick={onNewSkill}>
+          <Plus size={13} /><span>新建 Skill</span>
+        </Button>
       </div>
     </header>
   );
 }
 
-export function AbstractCapabilityCard({
-  item,
-  onInspect,
-  onEdit,
-  onDelete,
-}: {
+function SkillSourceBadge({ item }: { readonly item: AbstractCapabilityItem }) {
+  const isExternal = Boolean(item.skillSource && item.skillSource !== 'mbot');
+  const sourceEl = item.sourceBadge && item.skillSource ? (
+    <Badge tone={SKILL_SOURCE_TONE[item.skillSource]} size="xs">{item.sourceBadge}</Badge>
+  ) : null;
+  if (!isExternal) return sourceEl;
+  const stateEl = item.imported
+    ? <Badge tone="ok" size="xs">已导入</Badge>
+    : item.readOnly ? <Badge tone="outline" size="xs">只读</Badge> : null;
+  return <>{sourceEl}{stateEl}</>;
+}
+
+function SkillUpdateStatusBadge({ id, status }: { readonly id: string; readonly status?: SkillUpdateStatus }) {
+  if (status === 'update-available') {
+    return <Badge tone="warn" size="xs" data-testid={`skill-update-badge-${id}`}>有更新</Badge>;
+  }
+  if (status === 'local-modified') return <Badge tone="info" size="xs">本地已改</Badge>;
+  if (status === 'source-missing') return <Badge tone="danger" size="xs">源缺失</Badge>;
+  return null;
+}
+
+function CapabilityCardBadges({ item }: { readonly item: AbstractCapabilityItem }) {
+  if (item.kind === 'skill') {
+    return (
+      <div className="mbot-cap-card__badges">
+        <SkillSourceBadge item={item} />
+        <SkillUpdateStatusBadge id={item.id} status={item.updateStatus} />
+      </div>
+    );
+  }
+  const isMcp = item.kind === 'mcp';
+  return (
+    <div className="mbot-cap-card__badges">
+      <Badge tone={isMcp ? 'info' : 'neutral'} size="xs" mono={isMcp}>
+        {isMcp ? item.metaTag : '内置受管'}
+      </Badge>
+    </div>
+  );
+}
+
+interface CapabilityCardActionProps {
   readonly item: AbstractCapabilityItem;
+  readonly importingKey?: string | null;
+  readonly syncingSkillId?: string | null;
   readonly onInspect: (item: AbstractCapabilityItem) => void;
   readonly onEdit: (item: AbstractCapabilityItem) => void;
   readonly onDelete: (item: AbstractCapabilityItem) => void;
-}) {
-  const kindMeta = KIND_META[item.kind];
+  readonly onImportDiscoveredSkill?: (item: AbstractCapabilityItem) => void;
+  readonly onSyncSkillUpdate?: (item: AbstractCapabilityItem) => void;
+}
+
+function CapabilityCardActions({
+  item, importingKey, syncingSkillId, onInspect, onEdit, onDelete, onImportDiscoveredSkill, onSyncSkillUpdate,
+}: CapabilityCardActionProps) {
+  if (item.readOnly) {
+    return (
+      <div className="mbot-cap-actions">
+        <Button type="button" variant="ghost" size="xs" onClick={() => onInspect(item)}>
+          <Info size={12} /><span>详情</span>
+        </Button>
+        {item.canImport && onImportDiscoveredSkill ? (
+          <Button type="button" variant="secondary" size="xs" loading={importingKey === item.key} onClick={() => onImportDiscoveredSkill(item)}>
+            <Download size={12} /><span>导入到 MBot</span>
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+  const canSync = item.kind === 'skill' && item.updateStatus === 'update-available' && Boolean(onSyncSkillUpdate);
+  return (
+    <div className="mbot-cap-actions">
+      {canSync ? (
+        <Button type="button" variant="cta" size="xs" loading={syncingSkillId === item.id} data-testid={`skill-sync-update-btn-${item.id}`} onClick={() => onSyncSkillUpdate?.(item)}>
+          <Download size={12} /><span>更新</span>
+        </Button>
+      ) : null}
+      <Button type="button" variant="ghost" size="xs" onClick={() => onEdit(item)}><Pencil size={12} /><span>配置</span></Button>
+      <Button type="button" variant="ghost" size="xs" onClick={() => onDelete(item)} aria-label={`移除能力 ${item.name}`}><Trash2 size={12} /><span>移除</span></Button>
+    </div>
+  );
+}
+
+export function AbstractCapabilityCard({
+  item, importingKey, syncingSkillId, onInspect, onEdit, onDelete, onImportDiscoveredSkill, onSyncSkillUpdate,
+}: CapabilityCardActionProps) {
   const partnerNames = item.usedByPartnerNames.join('、');
-  const usageLabel = item.usedByPartnerIds.length > 0 ? `被 ${item.usedByPartnerIds.length} 位伙伴使用` : '尚未分配给伙伴';
+  const hasUsage = item.usedByPartnerIds.length > 0;
+  const usageLabel = hasUsage ? `${item.usedByPartnerIds.length} 位伙伴已启用` : '未分配伙伴';
+  const hasUpdate = item.updateStatus === 'update-available';
 
   return (
-    <article className="mbot-cap-card" data-testid={`capability-card-${item.kind}-${item.id}`}>
+    <article className={`mbot-cap-card${hasUpdate ? ' mbot-cap-card--update-available' : ''}`} data-testid={`capability-card-${item.kind}-${item.id}`}>
       <div className="mbot-cap-card__head">
         <div className="mbot-cap-card__title-wrap">
-          <span className="mbot-cap-card__icon"><KindIcon kind={item.kind} /></span>
-          <div>
-            <div className="mbot-cap-card__name">{item.name}</div>
-            <div className="mbot-cap-card__meta">@{item.id} · {item.metaTag}</div>
+          <span className={`mbot-cap-card__icon mbot-cap-card__icon--${item.kind}`}><KindIcon kind={item.kind} /></span>
+          <div className="mbot-cap-card__title-meta">
+            <div className="mbot-cap-card__name" title={item.name}>{item.name}</div>
+            <div className="mbot-cap-card__meta" title={item.endpointOrPath || item.id}>{formatCardSubtitle(item)}</div>
           </div>
         </div>
-        <Badge tone={kindMeta.tone} size="xs">{kindMeta.label}</Badge>
+        <CapabilityCardBadges item={item} />
       </div>
-      <div className="mbot-cap-card__desc">{item.summary || '暂无能力描述'}</div>
+      <div className="mbot-cap-card__desc" title={item.summary || undefined}>{item.summary || '暂无能力描述'}</div>
       <div className="mbot-cap-card__foot">
-        <span className="mbot-cap-usage" title={partnerNames || '暂无伙伴引用此能力'}>
+        <span className={`mbot-cap-usage${hasUsage ? ' mbot-cap-usage--active' : ''}`} title={partnerNames || '可在伙伴设置「能力」页按需启用'}>
           <Users size={11} aria-hidden="true" />
           <span>{usageLabel}</span>
         </span>
-        {item.readOnly ? (
-          <Button type="button" variant="ghost" size="xs" onClick={() => onInspect(item)}>
-            <Info size={12} /><span>查看说明</span>
-          </Button>
-        ) : (
-          <div className="mbot-cap-actions">
-            <Button type="button" variant="ghost" size="xs" onClick={() => onEdit(item)}><Pencil size={12} /><span>配置</span></Button>
-            <Button type="button" variant="ghost" size="xs" onClick={() => onDelete(item)} aria-label={`移除能力 ${item.name}`}><Trash2 size={12} /><span>移除</span></Button>
-          </div>
-        )}
+        <CapabilityCardActions item={item} importingKey={importingKey} syncingSkillId={syncingSkillId} onInspect={onInspect} onEdit={onEdit} onDelete={onDelete} onImportDiscoveredSkill={onImportDiscoveredSkill} onSyncSkillUpdate={onSyncSkillUpdate} />
       </div>
     </article>
   );
@@ -148,7 +247,7 @@ export function SkillEditorDialog({
       open={form !== null}
       onClose={() => !saving && onClose()}
       title={form?.mode === 'edit' ? `配置技能包「${form.name || form.id}」` : '新建技能包 (Skill)'}
-      description="技能包可在伙伴设置「能力」页中按需开关并置顶。"
+      description="技能包可在伙伴设置「能力」页按需授权，或在对话输入框输入 / 直接调用。"
       maxWidth="md"
       footer={
         form ? (
@@ -226,32 +325,101 @@ export function McpEditorDialog({
   );
 }
 
-export function RuntimeCapabilityDialog({ item, onClose }: {
-  readonly item: AbstractCapabilityItem | null;
-  readonly onClose: () => void;
+function InspectDialogPathRow({
+  item,
+  onOpenFile,
+}: {
+  readonly item: AbstractCapabilityItem;
+  readonly onOpenFile: (filePath: string) => void;
 }) {
+  const [copied, setCopied] = useState(false);
+  const filePath = item.rawDiscoveredSkill?.skillMdPath || (item.kind === 'skill' ? item.endpointOrPath : undefined);
+  const displayTarget = filePath || item.endpointOrPath;
+  if (!displayTarget) return null;
+
+  const handleCopySlash = (): void => {
+    void copyTextToClipboard(`/${item.id}`).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    });
+  };
+
+  return (
+    <div className="mbot-cap-detail-path">
+      <code className="mbot-cap-detail-path__code" title={displayTarget}>{displayTarget}</code>
+      <div className="mbot-cap-actions">
+        {item.kind === 'skill' ? (
+          <Button type="button" variant="ghost" size="xs" onClick={handleCopySlash}>
+            {copied ? <Check size={12} /> : <Copy size={12} />}<span>{copied ? '已复制' : `/${item.id}`}</span>
+          </Button>
+        ) : null}
+        {filePath && !filePath.startsWith('mbot-runtime://') ? (
+          <Button type="button" variant="secondary" size="xs" onClick={() => onOpenFile(filePath)}>
+            <ExternalLink size={12} /><span>打开 SKILL.md</span>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function InspectDialogBody({
+  item,
+  onOpenFile,
+}: {
+  readonly item: AbstractCapabilityItem;
+  readonly onOpenFile: (filePath: string) => void;
+}) {
+  return (
+    <div className="mbot-cap-modal-form">
+      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.65, color: 'var(--text-secondary)' }}>{item.summary}</p>
+      <InspectDialogPathRow item={item} onOpenFile={onOpenFile} />
+      {item.usedByPartnerNames.length > 0 ? (
+        <div className="mbot-cap-detail-partners">
+          {item.usedByPartnerNames.map((name) => <Badge key={name} tone="neutral" size="xs">{name}</Badge>)}
+        </div>
+      ) : (
+        <div className="mbot-cap-usage">
+          <Users size={12} aria-hidden="true" />
+          <span>{item.kind === 'runtime' ? '工作台基础受管能力，按会话需要自动介入。' : '尚未在伙伴设置中单独启用，可在输入框使用 / 直接调用。'}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function RuntimeCapabilityDialog({
+  item,
+  importingKey,
+  onClose,
+  onImportDiscoveredSkill,
+}: {
+  readonly item: AbstractCapabilityItem | null;
+  readonly importingKey?: string | null;
+  readonly onClose: () => void;
+  readonly onImportDiscoveredSkill?: (item: AbstractCapabilityItem) => void;
+}) {
+  const handleOpenFile = (filePath: string): void => { openFileViewer({ filePath }); onClose(); };
   return (
     <Dialog
       open={item !== null}
       onClose={onClose}
-      title={item?.name ?? '受管运行时能力'}
-      description={item ? `@${item.id} · ${item.metaTag}` : undefined}
-      maxWidth="sm"
-      footer={<Button type="button" variant="primary" size="sm" onClick={onClose}>关闭</Button>}
-    >
-      {item ? (
-        <div className="mbot-cap-modal-form">
-          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--text-secondary)' }}>{item.summary}</p>
-          <div className="mbot-cap-usage">
-            <Users size={12} aria-hidden="true" />
-            <span>
-              {item.usedByPartnerNames.length > 0
-                ? `当前关联伙伴：${item.usedByPartnerNames.join('、')}`
-                : '当前为工作台基础受管能力，按会话需要自动介入。'}
-            </span>
-          </div>
+      title={item?.name ?? '能力详情'}
+      description={item ? `${formatCardSubtitle(item)} · ${item.metaTag}` : undefined}
+      maxWidth="md"
+      footer={
+        <div className="mbot-cap-actions" style={{ justifyContent: 'flex-end', width: '100%' }}>
+          {item?.canImport && onImportDiscoveredSkill ? (
+            <Button type="button" variant="secondary" size="sm" loading={importingKey === item.key} onClick={() => onImportDiscoveredSkill(item)}>
+              <Download size={13} /><span>导入到 MBot</span>
+            </Button>
+          ) : null}
+          <Button type="button" variant="primary" size="sm" onClick={onClose}>关闭</Button>
         </div>
-      ) : null}
+      }
+    >
+      {item ? <InspectDialogBody item={item} onOpenFile={handleOpenFile} /> : null}
     </Dialog>
   );
 }

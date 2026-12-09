@@ -41,6 +41,7 @@
   --content-header-h: 46px;
   --mbot-sidebar-w: 268px;
   --mbot-sidebar-rail-w: 52px;
+  --mbot-reading-max-w: min(1040px, 100%);
 
   /* Code block & header tokens */
   --code-header-bg: #e7e7e1;

@@ -14,6 +14,9 @@ import {
   type DaemonHealthSnapshot,
   type ResolvedBrokerHealth,
 } from '../../types/index.ts';
+import { formatRuntimePid, resolveBrokerPidDisplay } from './runtimeProcessControlModel.ts';
+import { formatDaemonExampleUrl } from '../settings/daemonSettingsModel.ts';
+import { RuntimeProcessControls } from './RuntimeProcessControls.tsx';
 
 export interface DaemonBrokerDiagnosticsPanelProps {
   inline?: boolean;
@@ -43,20 +46,11 @@ const BROKER_TONE: Record<ResolvedBrokerHealth['status'], BadgeTone> = {
   unknown: 'neutral',
 };
 
-function readBrokerExtraMetrics(health: DaemonHealthSnapshot | null): { pidLabel: string; sessionsLabel: string } {
+function readBrokerSessionsLabel(health: DaemonHealthSnapshot | null): string {
   const raw = health?.broker as Record<string, unknown> | null | undefined;
-  const rawPid = raw?.pid ?? (health as Record<string, unknown> | null)?.brokerPid;
-  const pidLabel =
-    typeof rawPid === 'number' && Number.isFinite(rawPid)
-      ? String(rawPid)
-      : typeof rawPid === 'string' && rawPid.trim()
-        ? rawPid.trim()
-        : 'In-process / —';
   const rawActive = raw?.activeSessions ?? raw?.sessions;
   const peers = typeof raw?.connectedPeers === 'number' && Number.isFinite(raw.connectedPeers) ? raw.connectedPeers : 0;
-  const sessionsLabel =
-    typeof rawActive === 'number' && Number.isFinite(rawActive) ? `${rawActive} 活跃 / ${peers} 节点` : `${peers} 连接节点`;
-  return { pidLabel, sessionsLabel };
+  return typeof rawActive === 'number' && Number.isFinite(rawActive) ? `${rawActive} 活跃 / ${peers} 节点` : `${peers} 连接节点`;
 }
 
 function HealthStatCard({ label, value, mono = false }: { label: string; value: string | number; mono?: boolean }) {
@@ -76,7 +70,9 @@ export function HealthMetricsBody(props: {
   daemonBaseUrl: string;
 }) {
   const broker = resolveBrokerHealth(props.health);
-  const extra = readBrokerExtraMetrics(props.health);
+  const daemonPidLabel = formatRuntimePid(props.health?.daemonPid);
+  const brokerPidLabel = resolveBrokerPidDisplay(props.health);
+  const sessionsLabel = readBrokerSessionsLabel(props.health);
   const keepAliveText = props.health ? (props.health.keepDaemonAlive ? 'KeepAlive 开启' : 'KeepAlive 关闭') : 'KeepAlive 未知';
 
   return (
@@ -88,6 +84,7 @@ export function HealthMetricsBody(props: {
       </div>
       <div className="mbot-health-section-label">Daemon 指标</div>
       <div className="mbot-health-grid">
+        <HealthStatCard label="Daemon PID" value={daemonPidLabel} mono />
         <HealthStatCard label="事件序号 (latestSeq)" value={props.health?.latestSeq ?? props.latestSeq} />
         <HealthStatCard label="活跃会话 (activeSessions)" value={props.health?.activeSessions ?? 0} />
         <HealthStatCard label="注册伙伴 (partnerCount)" value={props.health?.partnerCount ?? props.partnerCount} />
@@ -96,8 +93,8 @@ export function HealthMetricsBody(props: {
       <div className="mbot-health-section-label">Broker 状态</div>
       <div className="mbot-health-grid">
         <HealthStatCard label="连接状态" value={broker.label} />
-        <HealthStatCard label="Broker PID" value={extra.pidLabel} mono />
-        <HealthStatCard label="Broker 会话 / 节点" value={extra.sessionsLabel} />
+        <HealthStatCard label="Broker PID" value={brokerPidLabel} mono />
+        <HealthStatCard label="Broker 会话 / 节点" value={sessionsLabel} />
         <HealthStatCard label="Broker 地址" value={broker.url || 'In-process 总线'} mono />
       </div>
     </>
@@ -160,17 +157,20 @@ export function DaemonBrokerDiagnosticsPanel({
   const latestSeq = useDaemonStore((s) => s.latestSeq);
   const partners = useDaemonStore((s) => s.partners);
   const lastError = useDaemonStore((s) => s.lastError);
+  const configuredPort = useDaemonStore((s) => s.settings.remoteAccess?.listenPort);
   const form = useDaemonUrlForm(daemonBaseUrl, inline, onSaved);
   const bannerError = form.formError ?? resolveBrokerHealth(health).error ?? lastError;
+  const exampleUrl = formatDaemonExampleUrl(health, configuredPort);
 
   return (
     <div className="mbot-diagnostics-panel">
       <HealthMetricsBody connectionStatus={connectionStatus} health={health} latestSeq={latestSeq} partnerCount={partners.length} daemonBaseUrl={daemonBaseUrl} />
       {bannerError ? <div className="mbot-sidebar-error" role="alert">{bannerError}</div> : null}
+      <RuntimeProcessControls daemonBaseUrl={daemonBaseUrl} health={health} onRefreshed={() => daemonStore.bootstrap()} />
       <form id={formId} className="mbot-sidebar-form" onSubmit={(e) => void form.applyUrl(e)}>
         <div className="mbot-sidebar-field">
           <label htmlFor={`${formId}-input`} className="mbot-sidebar-field__label">自定义 Daemon URL（留空则使用同源 /api 代理）</label>
-          <Input id={`${formId}-input`} size="md" value={form.urlInput} onChange={(e) => form.setUrlInput(e.target.value)} placeholder="例如 http://127.0.0.1:4310" />
+          <Input id={`${formId}-input`} size="md" value={form.urlInput} onChange={(e) => form.setUrlInput(e.target.value)} placeholder={`例如 ${exampleUrl}`} />
         </div>
         {inline ? (
           <div className="mbot-diagnostics-inline-actions">

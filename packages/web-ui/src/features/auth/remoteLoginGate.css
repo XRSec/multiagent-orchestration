@@ -1,0 +1,137 @@
+/**
+ * Purpose: Mobile-friendly password-only login screen stylesheet for RemoteLoginGate.
+ * Context: Uses exclusively tokens.css variables with flat elevated surface aesthetic.
+ * Exports/Usage: Imported by RemoteLoginGate.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-auth-shell {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+}
+
+.mbot-auth-card {
+  width: min(400px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 26px 24px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mbot-auth-emblem {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-composer);
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: var(--weight-bold);
+  flex-shrink: 0;
+}
+
+.mbot-auth-brand__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mbot-auth-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.mbot-auth-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mbot-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-auth-label {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-auth-password-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mbot-auth-password-wrap > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mbot-auth-error {
+  padding: 10px 12px;
+  border-radius: var(--radius-composer);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.mbot-auth-notice {
+  padding: 12px;
+  border-radius: var(--radius-composer);
+  background-color: var(--status-warn-soft);
+  color: var(--status-warn);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.mbot-auth-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.mbot-auth-checking {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 480px) {
+  .mbot-auth-card {
+    padding: 22px 18px;
+  }
+}

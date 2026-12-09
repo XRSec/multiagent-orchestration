@@ -1,0 +1,433 @@
+/**
+ * Purpose: Flat, unboxed visual layer for Right Sidebar (WorkspaceHubPane) eliminating nested mini-boxes and pill tab clutter.
+ * Context: Imported last in WorkspaceHubPane.tsx after workspaceHub.css and rightSidebar.css; preserves <= 640px mobile drawer layout.
+ * Exports/Usage: Styles .mbot-hub-pane seamless surface, flat underline tabs, .mbot-rs-drag-spacer, and hairline list rows.
+ * Prerequisites: src/styles/tokens.css, ./workspaceHub.css, ./rightSidebar.css, ./workspaceHubTasks.css.
+ */
+
+.mbot-hub-pane {
+  background-color: var(--bg-surface);
+}
+
+.mbot-hub-pane .mbot-rs-topbar {
+  gap: 6px;
+  padding: 0 10px 0 12px;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+
+.mbot-hub-pane .mbot-rs-topbar__left {
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.mbot-hub-pane .mbot-rs-topbar__left > .mbot-header-expand-btn {
+  align-self: center;
+}
+
+.mbot-hub-pane .mbot-rs-tabs {
+  align-items: stretch;
+  gap: 2px;
+}
+
+.mbot-hub-pane .mbot-rs-tab {
+  position: relative;
+  height: 100%;
+  gap: 4px;
+  padding: 0 5px 0 9px;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+
+.mbot-hub-pane .mbot-rs-tab__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 2px 0 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mbot-hub-pane .mbot-rs-tab__close {
+  opacity: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+}
+
+.mbot-hub-pane .mbot-rs-tab:hover .mbot-rs-tab__close,
+.mbot-hub-pane .mbot-rs-tab:focus-within .mbot-rs-tab__close,
+.mbot-hub-pane .mbot-rs-tab--active .mbot-rs-tab__close {
+  opacity: 1;
+}
+
+.mbot-hub-pane .mbot-rs-tab__close:hover {
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+}
+
+.mbot-hub-pane .mbot-rs-add-wrap {
+  align-self: center;
+  margin-left: 2px;
+}
+
+.mbot-hub-pane .mbot-rs-add-btn {
+  color: var(--text-secondary);
+}
+
+.mbot-hub-pane .mbot-rs-add-btn[aria-expanded='true'] {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mbot-hub-pane .mbot-rs-add-menu {
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+}
+
+.mbot-hub-pane .mbot-rs-restore-btn {
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  gap: 5px;
+  border-radius: var(--radius-composer, 8px);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+}
+
+.mbot-hub-pane .mbot-rs-restore-btn:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.mbot-hub-pane .mbot-rs-tab:hover {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mbot-hub-pane .mbot-rs-tab--active {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-hub-pane .mbot-rs-tab--active::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background-color: var(--text-primary);
+}
+
+.mbot-rs-drag-spacer,
+.mbot-drag-spacer {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 12px;
+  -webkit-app-region: drag;
+}
+
+.mbot-hub-pane .mbot-hub-files__list,
+.mbot-hub-pane .mbot-hub-tasks__list,
+.mbot-hub-pane .mbot-rs-thread-list,
+.mbot-hub-pane .mbot-expert-list,
+.mbot-hub-pane .mbot-expert-digests,
+.mbot-hub-pane .mbot-expert-brief-list,
+.mbot-hub-pane .mbot-bb-digests-list,
+.mbot-hub-pane .mbot-bb-entries-list,
+.mbot-hub-pane .mbot-bb-affair-group__list {
+  gap: 0;
+}
+
+.mbot-hub-pane .mbot-hub-task__card,
+.mbot-hub-pane .mbot-hub-task__row-shell {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.mbot-hub-pane .mbot-hub-task__row-shell:hover,
+.mbot-hub-pane .mbot-hub-task__card > .mbot-hub-task__row:hover:not(:disabled),
+.mbot-hub-pane .mbot-hub-file-row:hover,
+.mbot-hub-pane .mbot-rs-thread-item:hover,
+.mbot-hub-pane .mbot-bb-digest-card:hover,
+.mbot-hub-pane .mbot-bb-entry:hover,
+.mbot-hub-pane .mbot-bb-affair-card:hover,
+.mbot-hub-pane .mbot-rs-empty__row:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+}
+
+.mbot-hub-pane .mbot-hub-task__row-shell .mbot-hub-task__row:hover:not(:disabled) {
+  background-color: transparent;
+}
+
+.mbot-hub-pane .mbot-hub-task__row-shell--active {
+  background-color: var(--sidebar-item-active-bg);
+}
+
+.mbot-hub-pane .mbot-hub-task__row {
+  padding: 9px 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.mbot-hub-pane .mbot-hub-task__lead {
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  background: transparent;
+  margin-top: 2px;
+}
+
+.mbot-hub-pane .mbot-hub-task__title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  line-height: 1.38;
+}
+
+.mbot-hub-pane .mbot-hub-task__accordion {
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  background-color: var(--code-bg);
+  padding: 8px 6px;
+}
+
+.mbot-hub-pane .mbot-hub-task__output {
+  border: none;
+  border-radius: 4px;
+  background-color: transparent;
+  padding: 4px 2px;
+}
+
+.mbot-hub-pane .mbot-rs-cwd-bar,
+.mbot-hub-pane .mbot-expert-topbar {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 4px 2px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.mbot-hub-pane .mbot-hub-file-row,
+.mbot-hub-pane .mbot-rs-thread-item {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 8px 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.mbot-hub-pane .mbot-expert-card,
+.mbot-hub-pane .mbot-expert-digest-row,
+.mbot-hub-pane .mbot-expert-brief,
+.mbot-hub-pane .mbot-bb-digest-card,
+.mbot-hub-pane .mbot-bb-entry,
+.mbot-hub-pane .mbot-bb-affair-card,
+.mbot-hub-pane .mbot-bb-wf-preview,
+.mbot-hub-pane .mbot-bb-add-form {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 9px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.mbot-hub-pane .mbot-bb-entry__rich {
+  background: transparent;
+  border-left: 2px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  border-radius: 0;
+  padding: 2px 0 2px 8px;
+}
+
+.mbot-hub-pane .mbot-btw-feed {
+  gap: 0;
+  padding: 4px 14px 12px;
+}
+
+.mbot-hub-pane .mbot-btw-card,
+.mbot-hub-pane .mbot-btw-pending {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 12px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.mbot-hub-pane .mbot-btw-card__question {
+  background: transparent;
+  border: none;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0;
+  padding: 2px 0 2px 10px;
+}
+
+.mbot-hub-pane .mbot-rs-empty__list {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.mbot-hub-pane .mbot-rs-empty__row {
+  padding: 10px 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.mbot-hub-pane--maximized .mbot-rs-topbar {
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-hub-pane--maximized .mbot-rs-tabpanel--scroll {
+  padding: 18px 28px 36px;
+  gap: 14px;
+}
+
+.mbot-hub-pane--maximized .mbot-rs-tabpanel--scroll > * {
+  width: 100%;
+  max-width: var(--mbot-reading-max-w, 1040px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mbot-hub-pane--maximized .mbot-rs-thread-list-wrap {
+  width: 100%;
+  max-width: var(--mbot-reading-max-w, 1040px);
+  margin-left: auto;
+  margin-right: auto;
+  padding: 18px 28px 36px;
+}
+
+.mbot-hub-pane--maximized .mbot-thread-drawer__header {
+  padding-left: max(28px, calc((100% - 1040px) / 2));
+  padding-right: max(28px, calc((100% - 1040px) / 2));
+}
+
+.mbot-hub-pane--maximized .mbot-thread-drawer__scroll {
+  padding: 18px 28px 28px;
+}
+
+.mbot-hub-pane--maximized .mbot-thread-drawer__scroll > *,
+.mbot-hub-pane--maximized .mbot-thread-drawer__composer > * {
+  width: 100%;
+  max-width: var(--mbot-reading-max-w, 1040px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mbot-hub-pane--maximized .mbot-thread-drawer__composer {
+  padding: 12px 28px 18px;
+}
+
+.mbot-hub-pane--maximized .mbot-btw-header {
+  padding: 10px max(28px, calc((100% - 1040px) / 2));
+}
+
+.mbot-hub-pane--maximized .mbot-btw-feed {
+  padding: 18px 28px 24px;
+}
+
+.mbot-hub-pane--maximized .mbot-btw-feed > *,
+.mbot-hub-pane--maximized .mbot-btw-composer__box {
+  width: 100%;
+  max-width: var(--mbot-reading-max-w, 1040px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mbot-hub-pane--maximized .mbot-btw-error {
+  width: calc(100% - 56px);
+  max-width: var(--mbot-reading-max-w, 1040px);
+  margin: 0 auto 10px;
+}
+
+.mbot-hub-pane--maximized .mbot-btw-composer {
+  padding: 12px 28px 18px;
+}
+
+.mbot-hub-pane--maximized .mbot-rs-empty {
+  padding: 28px;
+}
+
+.mbot-hub-pane--maximized .mbot-rs-empty__card {
+  max-width: min(460px, var(--mbot-reading-max-w, 1040px));
+}
+
+.mbot-hub-pane--maximized .mbot-rs-tabpanel > .mbot-hub-empty {
+  width: calc(100% - 56px);
+  max-width: var(--mbot-reading-max-w, 1040px);
+  margin: 24px auto;
+}
+
+@media (hover: none) {
+  .mbot-hub-pane .mbot-rs-tab__close {
+    opacity: 0.72;
+  }
+}
+
+@media (max-width: 640px) {
+  :root .mbot-hub-pane .mbot-rs-tab {
+    border-radius: 0;
+    padding: 0 6px 0 9px;
+  }
+
+  :root .mbot-hub-pane .mbot-rs-restore-btn {
+    width: auto;
+    height: 32px;
+    padding: 0 10px;
+  }
+
+  :root .mbot-hub-pane .mbot-rs-drag-spacer {
+    min-width: 4px;
+  }
+
+  :root .mbot-hub-pane--maximized .mbot-rs-tabpanel--scroll {
+    padding: 10px max(12px, env(safe-area-inset-right, 0px)) max(18px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-hub-pane--maximized .mbot-rs-thread-list-wrap,
+  :root .mbot-hub-pane--maximized .mbot-thread-drawer__scroll {
+    padding: 12px max(12px, env(safe-area-inset-right, 0px)) max(18px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-hub-pane--maximized .mbot-btw-header {
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-hub-pane--maximized .mbot-btw-feed {
+    padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-hub-pane--maximized .mbot-btw-composer,
+  :root .mbot-hub-pane--maximized .mbot-thread-drawer__composer {
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+}

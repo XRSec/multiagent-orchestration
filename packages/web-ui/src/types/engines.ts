@@ -5,6 +5,10 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
 import type { HarnessId } from './index.ts';
+import type { AgyAccountPlan, AgyModelWeights, AgyPoolStrategy } from './agyAccounts.ts';
+
+export * from './agyApiProviders.ts';
+export * from './agyAccounts.ts';
 
 export const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
@@ -226,6 +230,9 @@ export function createDefaultModelsCatalog(): ModelsCatalogSnapshot {
 
 export const SMART_ROUTE_PREFIX = 'route:';
 
+export type SmartRouteStrategy = 'auto' | 'ordered';
+export type SmartRouteSourceTier = 'primary' | 'secondary' | 'fallback';
+
 export interface SmartRouteSource {
   engine: HarnessId;
   providerId?: string;
@@ -233,13 +240,14 @@ export interface SmartRouteSource {
   modelId: string;
   label?: string;
   effortLevel?: EffortLevel;
+  tier?: SmartRouteSourceTier;
 }
 
 export interface SmartRouteRecord {
   id: string;
   name: string;
   description?: string;
-  strategy: 'ordered';
+  strategy: SmartRouteStrategy;
   sources: SmartRouteSource[];
   updatedAt: string;
 }
@@ -248,8 +256,35 @@ export interface UpsertSmartRouteInput {
   id?: string;
   name: string;
   description?: string;
-  strategy?: 'ordered';
+  strategy?: SmartRouteStrategy;
   sources: SmartRouteSource[];
+}
+
+export interface SmartRouteDryRunAccountSummary {
+  readonly id: string;
+  readonly label: string;
+  readonly email: string | null;
+  readonly remainingPercent?: number | null;
+}
+
+export interface SmartRouteDryRunSkippedSource {
+  readonly sourceKey: string;
+  readonly engine: HarnessId;
+  readonly modelId: string;
+  readonly providerId?: string;
+  readonly providerName?: string;
+  readonly tier: SmartRouteSourceTier;
+  readonly reason: string;
+}
+
+export interface SmartRouteDryRunResult {
+  readonly routeId: string;
+  readonly strategy: SmartRouteStrategy;
+  readonly selectedSource: SmartRouteSource | null;
+  readonly selectedTier?: SmartRouteSourceTier;
+  readonly selectedAccount?: SmartRouteDryRunAccountSummary;
+  readonly skippedSources: readonly SmartRouteDryRunSkippedSource[];
+  readonly explanation: string;
 }
 
 export function extractSmartRouteId(modelId: string | null | undefined): string | null {
@@ -260,4 +295,94 @@ export function extractSmartRouteId(modelId: string | null | undefined): string 
 
 export function isSmartRouteModelId(modelId: string | null | undefined): boolean {
   return extractSmartRouteId(modelId) !== null;
+}
+
+export type AgyAccountStatus = 'ready' | 'cooldown' | 'verification-required' | 'paused';
+
+export interface AntigravityAccountSummary {
+  id: string;
+  label: string;
+  email: string | null;
+  fingerprint: string;
+  subscriptionTier: string | null;
+  readonly plan?: AgyAccountPlan;
+  readonly modelWeights?: AgyModelWeights;
+  paused: boolean;
+  weight: number;
+  concurrencyLimit: number | null;
+  activeLeases: number;
+  status: AgyAccountStatus;
+  verificationRequired: boolean;
+  verificationUrl: string | null;
+  quotaGroups: EngineQuotaGroup[];
+  quotaUpdatedAt: string | null;
+  cooldownUntil: string | null;
+  lastError: string | null;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AntigravityBrowserLoginStatus {
+  running: boolean;
+  startedAt: string | null;
+  stage: string | null;
+  lastError: string | null;
+}
+
+export interface AntigravityAccountsSnapshot {
+  strategy: AgyPoolStrategy;
+  defaultAccountId: string | null;
+  accounts: AntigravityAccountSummary[];
+  browserLogin: AntigravityBrowserLoginStatus;
+}
+
+export interface ImportAgyAccountItemResult {
+  ok: boolean;
+  account?: AntigravityAccountSummary;
+  action?: 'created' | 'updated';
+  email?: string | null;
+  source?: string;
+  error?: string;
+}
+
+export interface ImportAgyBatchResult {
+  importedCount: number;
+  createdCount: number;
+  updatedCount: number;
+  failedCount: number;
+  results: ImportAgyAccountItemResult[];
+  snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface UpdateAgyAccountInput {
+  label?: string;
+  paused?: boolean;
+  weight?: number;
+  concurrencyLimit?: number | null;
+  setDefault?: boolean;
+  readonly plan?: AgyAccountPlan;
+  readonly modelWeights?: AgyModelWeights;
+}
+
+export interface AgyBrowserLoginResult {
+  account: AntigravityAccountSummary;
+  action: 'created' | 'updated';
+  snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyCancelBrowserLoginResult {
+  cancelled: boolean;
+  snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyAccountMutationResult {
+  readonly ok?: boolean;
+  readonly account?: AntigravityAccountSummary;
+  readonly snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyAccountDeleteResult {
+  deletedId: string;
+  snapshot: AntigravityAccountsSnapshot;
 }

@@ -1,11 +1,13 @@
 /**
  * Purpose: 3-Layer Sandwich Handoff Packet builder and prompt formatter for 250K / manual session epoch rollovers.
- * Context: Hydrates Epoch N+1 Turn 0 with L1 verbatim G/S/U pins, L2 E-<seq> milestones, and L3 tail verbatim turns.
+ * Context: Hydrates Epoch N+1 Turn 0 with L1 verbatim G/S/U pins, L1.5 active affairs/workflow, L2 milestones, and L3 tail turns.
  * Exports/Usage: Export EpochHandoffTurn, EpochHandoffPacket, BuildEpochHandoffInput, buildEpochHandoffPacket, formatEpochHandoffPrompt.
- * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./companion-distiller.ts, and ./types.ts.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./affair-handoff-helper.ts, ./companion-distiller.ts, and ./types.ts.
  */
+import { buildL15HandoffLines, formatL15HandoffSection } from './affair-handoff-helper.ts';
 import { EPOCH_TAIL_VERBATIM_TURNS } from './companion-distiller.ts';
 import type { BlackboardDigestRecord, BlackboardEntryRecord } from './types.ts';
+import type { GroupAffairsSnapshot, GroupWorkflowSnapshot } from './workflow-types.ts';
 
 export interface EpochHandoffTurn {
   readonly role: string;
@@ -19,6 +21,8 @@ export interface EpochHandoffPacket {
   readonly epochNo: number;
   readonly generatedAt: string;
   readonly l1VerbatimPins: readonly string[];
+  readonly l15ActiveAffairs?: readonly string[];
+  readonly l15ActiveWorkflow?: string | null;
   readonly l2Milestones: readonly string[];
   readonly l3TailVerbatimTurns: readonly EpochHandoffTurn[];
 }
@@ -28,10 +32,14 @@ export interface BuildEpochHandoffInput {
   readonly generatedAt?: string;
   readonly digests?: readonly BlackboardDigestRecord[];
   readonly l1VerbatimPins?: readonly string[];
+  readonly l15ActiveAffairs?: readonly string[];
+  readonly l15ActiveWorkflow?: string | null;
   readonly entries?: readonly BlackboardEntryRecord[];
   readonly l2Milestones?: readonly string[];
   readonly recentTurns?: readonly EpochHandoffTurn[];
   readonly tailTurnsLimit?: number;
+  readonly affairs?: GroupAffairsSnapshot | null;
+  readonly workflow?: GroupWorkflowSnapshot | null;
 }
 
 function buildL1Pins(input: BuildEpochHandoffInput): readonly string[] {
@@ -42,6 +50,20 @@ function buildL1Pins(input: BuildEpochHandoffInput): readonly string[] {
   return input.digests
     .filter((d) => d.status === 'active')
     .map((d) => `${d.keyId}: ${d.content}`);
+}
+
+function resolveL15Data(input: BuildEpochHandoffInput): {
+  l15ActiveAffairs: readonly string[];
+  l15ActiveWorkflow: string | null;
+} {
+  const derived = buildL15HandoffLines(input.affairs, input.workflow);
+  const l15ActiveAffairs = input.l15ActiveAffairs
+    ? input.l15ActiveAffairs.map((line) => line.trim()).filter(Boolean)
+    : derived.l15ActiveAffairs;
+  const l15ActiveWorkflow = input.l15ActiveWorkflow !== undefined
+    ? (input.l15ActiveWorkflow?.trim() || null)
+    : derived.l15ActiveWorkflow;
+  return { l15ActiveAffairs, l15ActiveWorkflow };
 }
 
 function formatMilestoneEntry(entry: BlackboardEntryRecord): string {
@@ -68,48 +90,50 @@ function buildL3TailTurns(input: BuildEpochHandoffInput): readonly EpochHandoffT
 }
 
 export function buildEpochHandoffPacket(input: BuildEpochHandoffInput): EpochHandoffPacket {
+  const l15 = resolveL15Data(input);
   return {
     version: 1,
     epochNo: input.epochNo,
     generatedAt: input.generatedAt ?? new Date().toISOString(),
     l1VerbatimPins: buildL1Pins(input),
+    l15ActiveAffairs: l15.l15ActiveAffairs,
+    l15ActiveWorkflow: l15.l15ActiveWorkflow,
     l2Milestones: buildL2Milestones(input),
     l3TailVerbatimTurns: buildL3TailTurns(input),
   };
+}
+
+function formatTurnsBlock(turns: readonly EpochHandoffTurn[]): string[] {
+  if (turns.length === 0) return ['(none)'];
+  const out: string[] = [];
+  for (const turn of turns) {
+    out.push(
+      `<turn role="${turn.role}" actor="${turn.actor}" raw_message_id="${turn.rawMessageId}">`,
+      turn.content,
+      '</turn>',
+    );
+  }
+  return out;
 }
 
 export function formatEpochHandoffPrompt(packet: EpochHandoffPacket): string {
   const lines: string[] = [
     `<epoch_handoff version="${packet.version}" epoch_no="${packet.epochNo}" generated_at="${packet.generatedAt}">`,
     '## L1 Verbatim Pin (G/S/U Contracts & Constraints)',
+    ...(packet.l1VerbatimPins.length === 0 ? ['- (none)'] : packet.l1VerbatimPins.map((pin) => `- ${pin}`)),
   ];
 
-  if (packet.l1VerbatimPins.length === 0) {
-    lines.push('- (none)');
-  } else {
-    for (const pin of packet.l1VerbatimPins) lines.push(`- ${pin}`);
-  }
+  const l15Section = formatL15HandoffSection(packet.l15ActiveAffairs, packet.l15ActiveWorkflow);
+  if (l15Section) lines.push('', l15Section);
 
-  lines.push('', '## L2 Distilled Milestones (E-<seq>)');
-  if (packet.l2Milestones.length === 0) {
-    lines.push('- (none)');
-  } else {
-    for (const milestone of packet.l2Milestones) lines.push(`- ${milestone}`);
-  }
-
-  lines.push('', '## L3 Tail Verbatim Window');
-  if (packet.l3TailVerbatimTurns.length === 0) {
-    lines.push('(none)');
-  } else {
-    for (const turn of packet.l3TailVerbatimTurns) {
-      lines.push(
-        `<turn role="${turn.role}" actor="${turn.actor}" raw_message_id="${turn.rawMessageId}">`,
-        turn.content,
-        '</turn>',
-      );
-    }
-  }
-
-  lines.push('</epoch_handoff>');
+  lines.push(
+    '',
+    '## L2 Distilled Milestones (E-<seq>)',
+    ...(packet.l2Milestones.length === 0 ? ['- (none)'] : packet.l2Milestones.map((m) => `- ${m}`)),
+    '',
+    '## L3 Tail Verbatim Window',
+    ...formatTurnsBlock(packet.l3TailVerbatimTurns),
+    '</epoch_handoff>',
+  );
   return lines.join('\n');
 }

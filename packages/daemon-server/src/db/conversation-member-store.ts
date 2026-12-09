@@ -1,0 +1,221 @@
+/**
+ * Purpose: Transactional SQLite store for group conversation settings and member role/harness mutations.
+ * Context: Shares DaemonSqliteStore without altering sqlite-store.ts line budget or core schema.
+ * Exports/Usage: Export ConversationMemberStore from './db/conversation-member-store.ts'.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, and ./sqlite-store.ts.
+ */
+import type { HarnessId } from '@multiagent/agent-bridge/contracts';
+import {
+  GroupSettingsError,
+  type ConversationMemberRecord,
+  type ConversationRecord,
+  type GroupReplyMode,
+  type MemberRole,
+} from '../contracts.ts';
+import type { DaemonSqliteStore } from './sqlite-store.ts';
+
+export interface AddMemberStoreInput {
+  readonly partnerId: string;
+  readonly harness: HarnessId;
+  readonly role?: MemberRole;
+}
+
+export interface UpdateMemberStoreInput {
+  readonly role?: MemberRole;
+  readonly harness?: HarnessId;
+}
+
+function pickLowestPositionMember(members: readonly ConversationMemberRecord[]): ConversationMemberRecord | undefined {
+  if (members.length === 0) return undefined;
+  return [...members].sort((a, b) => a.position - b.position || a.partnerId.localeCompare(b.partnerId))[0];
+}
+
+function computeNextPosition(members: readonly ConversationMemberRecord[]): number {
+  let maxPos = -1;
+  for (const m of members) {
+    if (m.position > maxPos) maxPos = m.position;
+  }
+  return maxPos + 1;
+}
+
+export class ConversationMemberStore {
+  readonly #store: DaemonSqliteStore;
+
+  constructor(store: DaemonSqliteStore) {
+    this.#store = store;
+  }
+
+  assertGroupConversation(conversationId: string): ConversationRecord {
+    const existing = this.#store.getConversation(conversationId);
+    if (!existing) {
+      throw new GroupSettingsError(404, 'NOT_FOUND', `Conversation not found: ${conversationId}`);
+    }
+    if (existing.kind !== 'group') {
+      throw new GroupSettingsError(400, 'BAD_REQUEST', `Conversation ${conversationId} is not a group conversation.`);
+    }
+    return existing;
+  }
+
+  updateGroupSettings(
+    conversationId: string,
+    patch: { readonly title?: string; readonly replyMode?: GroupReplyMode },
+  ): ConversationRecord {
+    return this.#store.withTransaction(() => {
+      const existing = this.assertGroupConversation(conversationId);
+      const nextTitle = patch.title !== undefined ? patch.title.trim() : existing.title;
+      if (nextTitle.length === 0) {
+        throw new GroupSettingsError(400, 'VALIDATION_ERROR', 'Group title cannot be empty.');
+      }
+      const nextReplyMode = patch.replyMode ?? existing.replyMode;
+      const now = new Date().toISOString();
+      this.#store.db
+        .prepare('UPDATE conversations SET title = ?, reply_mode = ?, updated_at = ? WHERE id = ?')
+        .run(nextTitle, nextReplyMode, now, conversationId);
+      return this.#store.getConversation(conversationId)!;
+    });
+  }
+
+  addMember(
+    conversationId: string,
+    input: AddMemberStoreInput,
+  ): { readonly conversation: ConversationRecord; readonly added: boolean } {
+    return this.#store.withTransaction(() => {
+      const existing = this.assertGroupConversation(conversationId);
+      const current = existing.members.find((m) => m.partnerId === input.partnerId);
+      if (current) return this.#handleExistingAdd(existing, current, input.role);
+      const role: MemberRole = input.role ?? 'specialist';
+      const now = new Date().toISOString();
+      if (role === 'lead') this.#demoteAllLeads(conversationId);
+      const pos = computeNextPosition(existing.members);
+      this.#store.db
+        .prepare(
+          'INSERT INTO conversation_members (conversation_id, partner_id, harness, role, position, last_seen_seq) VALUES (?, ?, ?, ?, ?, 0)',
+        )
+        .run(conversationId, input.partnerId, input.harness, role, pos);
+      this.#store.touchConversation(conversationId, now);
+      return { conversation: this.#store.getConversation(conversationId)!, added: true };
+    });
+  }
+
+  updateMember(
+    conversationId: string,
+    partnerId: string,
+    patch: UpdateMemberStoreInput,
+  ): { readonly conversation: ConversationRecord; readonly harnessChanged: boolean } {
+    return this.#store.withTransaction(() => {
+      const existing = this.assertGroupConversation(conversationId);
+      const target = this.#requireMember(existing, partnerId);
+      const harnessChanged = patch.harness !== undefined && patch.harness !== target.harness;
+      if (patch.harness !== undefined) {
+        this.#store.db
+          .prepare('UPDATE conversation_members SET harness = ? WHERE conversation_id = ? AND partner_id = ?')
+          .run(patch.harness, conversationId, partnerId);
+      }
+      if (patch.role !== undefined) this.#applyRoleUpdate(existing, target, patch.role);
+      this.#store.touchConversation(conversationId, new Date().toISOString());
+      return { conversation: this.#store.getConversation(conversationId)!, harnessChanged };
+    });
+  }
+
+  removeMember(conversationId: string, partnerId: string): ConversationRecord {
+    return this.#store.withTransaction(() => {
+      const existing = this.assertGroupConversation(conversationId);
+      const target = this.#requireMember(existing, partnerId);
+      if (existing.members.length <= 1) {
+        throw new GroupSettingsError(
+          400,
+          'LAST_MEMBER_FORBIDDEN',
+          'Cannot remove the last remaining member of a group conversation.',
+        );
+      }
+      this.#store.db
+        .prepare('DELETE FROM conversation_members WHERE conversation_id = ? AND partner_id = ?')
+        .run(conversationId, partnerId);
+      const remaining = existing.members.filter((m) => m.partnerId !== partnerId);
+      if (target.role === 'lead' && !remaining.some((m) => m.role === 'lead')) {
+        const successor = pickLowestPositionMember(remaining);
+        if (successor) this.#setMemberRole(conversationId, successor.partnerId, 'lead');
+      }
+      this.#store.touchConversation(conversationId, new Date().toISOString());
+      return this.#store.getConversation(conversationId)!;
+    });
+  }
+
+  removePartnerFromAllConversations(partnerId: string): ConversationRecord[] {
+    return this.#store.withTransaction(() => {
+      const rows = this.#store.db
+        .prepare('SELECT DISTINCT conversation_id FROM conversation_members WHERE partner_id = ?')
+        .all(partnerId) as Array<{ conversation_id?: unknown }>;
+      const conversationIds = rows.map((r) => String(r.conversation_id ?? '')).filter(Boolean);
+      if (conversationIds.length === 0) return [];
+      this.#store.db.prepare('DELETE FROM conversation_members WHERE partner_id = ?').run(partnerId);
+      const now = new Date().toISOString();
+      const updated: ConversationRecord[] = [];
+      for (const conversationId of conversationIds) {
+        const conv = this.#store.getConversation(conversationId);
+        if (!conv) continue;
+        if (conv.kind === 'group' && conv.members.length >= 1 && !conv.members.some((m) => m.role === 'lead')) {
+          const successor =
+            conv.members.find((m) => m.partnerId === 'lead-orchestrator') ?? pickLowestPositionMember(conv.members);
+          if (successor) this.#setMemberRole(conversationId, successor.partnerId, 'lead');
+        }
+        this.#store.touchConversation(conversationId, now);
+        const next = this.#store.getConversation(conversationId);
+        if (next) updated.push(next);
+      }
+      return updated;
+    });
+  }
+
+  #handleExistingAdd(
+    existing: ConversationRecord,
+    current: ConversationMemberRecord,
+    requestedRole?: MemberRole,
+  ): { readonly conversation: ConversationRecord; readonly added: boolean } {
+    if (requestedRole === 'lead' && current.role !== 'lead') {
+      this.#demoteAllLeads(existing.id);
+      this.#setMemberRole(existing.id, current.partnerId, 'lead');
+      this.#store.touchConversation(existing.id, new Date().toISOString());
+      return { conversation: this.#store.getConversation(existing.id)!, added: false };
+    }
+    return { conversation: existing, added: false };
+  }
+
+  #applyRoleUpdate(existing: ConversationRecord, target: ConversationMemberRecord, nextRole: MemberRole): void {
+    if (nextRole === 'lead') {
+      this.#demoteAllLeads(existing.id);
+      this.#setMemberRole(existing.id, target.partnerId, 'lead');
+      return;
+    }
+    this.#setMemberRole(existing.id, target.partnerId, 'specialist');
+    const others = existing.members.filter((m) => m.partnerId !== target.partnerId);
+    if (others.length > 0 && !others.some((m) => m.role === 'lead')) {
+      const successor = pickLowestPositionMember(others);
+      if (successor) this.#setMemberRole(existing.id, successor.partnerId, 'lead');
+    }
+  }
+
+  #requireMember(conversation: ConversationRecord, partnerId: string): ConversationMemberRecord {
+    const member = conversation.members.find((m) => m.partnerId === partnerId);
+    if (!member) {
+      throw new GroupSettingsError(
+        404,
+        'NOT_FOUND',
+        `Member not found in conversation ${conversation.id}: ${partnerId}`,
+      );
+    }
+    return member;
+  }
+
+  #demoteAllLeads(conversationId: string): void {
+    this.#store.db
+      .prepare("UPDATE conversation_members SET role = 'specialist' WHERE conversation_id = ? AND role = 'lead'")
+      .run(conversationId);
+  }
+
+  #setMemberRole(conversationId: string, partnerId: string, role: MemberRole): void {
+    this.#store.db
+      .prepare('UPDATE conversation_members SET role = ? WHERE conversation_id = ? AND partner_id = ?')
+      .run(role, conversationId, partnerId);
+  }
+}

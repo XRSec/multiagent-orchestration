@@ -15,7 +15,13 @@ import {
   sortQueueItems,
 } from '../../store/daemonStateHistory.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import { toScopeKey, type ConversationQueueItem, type RegisteredPartnerRecord } from '../../types/index.ts';
+import {
+  isTrueMultiMemberGroupChat,
+  toScopeKey,
+  type ConversationQueueItem,
+  type ConversationRecord,
+  type RegisteredPartnerRecord,
+} from '../../types/index.ts';
 import {
   cancelQueueItemEdit,
   reconcileQueueEditWithItems,
@@ -250,6 +256,13 @@ function QueueDockHeader({
   );
 }
 
+export function shouldShowComposerQueuePanel(
+  conversation: ConversationRecord | null | undefined,
+  itemCount: number,
+): boolean {
+  return itemCount > 0 && !isTrueMultiMemberGroupChat(conversation);
+}
+
 export function ComposerQueuePanel({ conversationId, threadId = null, compact = false }: ComposerQueuePanelProps) {
   const scopeKey = toScopeKey(conversationId, threadId);
   const rawItems = useDaemonStore((s) => s.queuedItemsByScope[scopeKey] ?? EMPTY_QUEUE);
@@ -258,7 +271,7 @@ export function ComposerQueuePanel({ conversationId, threadId = null, compact = 
   const items = useMemo(() => sortQueueItems(rawItems), [rawItems]);
   const ctrl = useComposerQueueController(conversationId, threadId, scopeKey, items);
 
-  if (items.length === 0) return null;
+  if (!shouldShowComposerQueuePanel(conversation, items.length)) return null;
   const dockClass = compact ? 'mbot-queue-dock mbot-queue-dock--compact' : 'mbot-queue-dock';
 
   return (

@@ -63,7 +63,7 @@ async function requestFileEnvelope<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const normalizedBase = normalizeBaseUrl(baseUrl);
-  const response = await globalThis.fetch(`${normalizedBase}${routePath}`, { method: 'GET', signal });
+  const response = await globalThis.fetch(`${normalizedBase}${routePath}`, { method: 'GET', credentials: 'include', signal });
   const text = await response.text();
   let parsed: ApiEnvelope<T> | null = null;
   if (text.trim().length > 0) {

@@ -7,6 +7,20 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { PeerActivityItem } from '../contracts.ts';
+import {
+  BOARD_CROSS_CWD_FORBIDDEN_CODE, applyInMemoryAffairPatches, createBoardReadAndAffairsTools, getInMemoryAffairsSnapshot, mapInMemoryEntry, projectBoardPayload,
+  type BoardAffairAction, type BoardAffairActorRole, type BoardAffairDeliverable, type BoardAffairDeliverableInput, type BoardAffairEvidence,
+  type BoardAffairEvidenceInput, type BoardAffairPatchInput, type BoardAffairsPatchCallInput, type BoardAffairStatus, type BoardAffairVerdict,
+  type BoardProjectionPreset, type BoardReadAccessContext, type BoardReadCapabilities, type BoardReadInput, type CodemodeBoardReadTools,
+  type CreateBoardToolsOptions, type InMemoryAffairRecord,
+} from './board-tools-read.ts';
+
+export { BOARD_CROSS_CWD_FORBIDDEN_CODE };
+export type {
+  BoardAffairAction, BoardAffairActorRole, BoardAffairDeliverable, BoardAffairDeliverableInput, BoardAffairEvidence, BoardAffairEvidenceInput,
+  BoardAffairPatchInput, BoardAffairsPatchCallInput, BoardAffairStatus, BoardAffairVerdict, BoardProjectionPreset, BoardReadAccessContext,
+  BoardReadCapabilities, BoardReadInput, CodemodeBoardReadTools, CreateBoardToolsOptions,
+};
 
 export interface BlackboardEntry {
   seq: number;
@@ -16,6 +30,10 @@ export interface BlackboardEntry {
   content?: string;
   archived?: boolean;
   createdAt: string;
+  topic?: string | null;
+  affairId?: string | null;
+  subIndex?: number;
+  payload?: Record<string, unknown> | null;
 }
 
 export type BlackboardDigestScopeType = 'global' | 'workspace' | 'group';
@@ -35,28 +53,9 @@ export interface BlackboardDigestRecord {
 }
 
 export type BlackboardDigestPatch =
-  | {
-      readonly op: 'ADD';
-      readonly scopeType: BlackboardDigestScopeType;
-      readonly keyId?: string;
-      readonly prefix?: BlackboardDigestPrefix;
-      readonly workspaceRoot?: string | null;
-      readonly content: string;
-    }
-  | {
-      readonly op: 'SUPERSEDE';
-      readonly scopeType?: BlackboardDigestScopeType;
-      readonly targetKeyId: string;
-      readonly newKeyId?: string;
-      readonly workspaceRoot?: string | null;
-      readonly content: string;
-    }
-  | {
-      readonly op: 'REVOKE';
-      readonly scopeType?: BlackboardDigestScopeType;
-      readonly targetKeyId: string;
-      readonly workspaceRoot?: string | null;
-    };
+  | { readonly op: 'ADD'; readonly scopeType: BlackboardDigestScopeType; readonly keyId?: string; readonly prefix?: BlackboardDigestPrefix; readonly workspaceRoot?: string | null; readonly content: string }
+  | { readonly op: 'SUPERSEDE'; readonly scopeType?: BlackboardDigestScopeType; readonly targetKeyId: string; readonly newKeyId?: string; readonly workspaceRoot?: string | null; readonly content: string }
+  | { readonly op: 'REVOKE'; readonly scopeType?: BlackboardDigestScopeType; readonly targetKeyId: string; readonly workspaceRoot?: string | null };
 
 export interface BlackboardCompactResult {
   readonly compacted: boolean;
@@ -75,49 +74,22 @@ export interface PeerActivityQueryParams {
   limit?: number;
 }
 
-export interface BlackboardReader {
-  page(input: {
-    conversationId: string;
-    beforeSeq?: number;
-    limit?: number;
-    includeArchived?: boolean;
-  }): Promise<{ entries: BlackboardEntry[]; nextBeforeSeq?: number }>;
+export interface BlackboardReader extends BoardReadCapabilities {
+  page(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): Promise<{ entries: BlackboardEntry[]; nextBeforeSeq?: number }>;
   search(input: { conversationId: string; query: string; limit?: number }): Promise<{ entries: BlackboardEntry[] }>;
   raw(input: { conversationId: string; entrySeq: number }): Promise<BlackboardEntry | null>;
-  listDigests?(input: {
-    conversationId: string;
-    workspaceRoot?: string;
-    scopeType?: BlackboardDigestScopeType;
-    status?: BlackboardDigestStatus | 'all';
-    includeGlobal?: boolean;
-    includeWorkspace?: boolean;
-  }): Promise<{ digests: BlackboardDigestRecord[] }>;
-  applyDigestPatches?(input: {
-    conversationId: string;
-    patches: readonly BlackboardDigestPatch[];
-  }): Promise<{ digests: BlackboardDigestRecord[] }>;
+  listDigests?(input: { conversationId: string; workspaceRoot?: string; scopeType?: BlackboardDigestScopeType; status?: BlackboardDigestStatus | 'all'; includeGlobal?: boolean; includeWorkspace?: boolean }): Promise<{ digests: BlackboardDigestRecord[] }>;
+  applyDigestPatches?(input: { conversationId: string; patches: readonly BlackboardDigestPatch[] }): Promise<{ digests: BlackboardDigestRecord[] }>;
   compactAndLearn?(input: { conversationId: string; force?: boolean }): Promise<BlackboardCompactResult>;
   peerActivity?(params: PeerActivityQueryParams): Promise<readonly PeerActivityItem[]> | readonly PeerActivityItem[];
 }
 
-export interface CodemodeBoardTools {
+export interface CodemodeBoardTools extends CodemodeBoardReadTools {
   board_page(input?: { beforeSeq?: number; limit?: number; includeArchived?: boolean }): Promise<{ entries: BlackboardEntry[]; nextBeforeSeq?: number }>;
   board_search(input: { query: string; limit?: number }): Promise<{ entries: BlackboardEntry[] }>;
   board_raw(input: { entrySeq: number }): Promise<BlackboardEntry | null>;
-  board_digests(input?: {
-    workspaceRoot?: string;
-    scopeType?: BlackboardDigestScopeType;
-    status?: BlackboardDigestStatus | 'all';
-    includeGlobal?: boolean;
-    includeWorkspace?: boolean;
-  }): Promise<{ digests: BlackboardDigestRecord[] }>;
-  board_digest_upsert(input: {
-    scopeType?: BlackboardDigestScopeType;
-    keyId?: string;
-    prefix?: BlackboardDigestPrefix;
-    workspaceRoot?: string;
-    content: string;
-  }): Promise<{ digest: BlackboardDigestRecord; digests: BlackboardDigestRecord[] }>;
+  board_digests(input?: { workspaceRoot?: string; scopeType?: BlackboardDigestScopeType; status?: BlackboardDigestStatus | 'all'; includeGlobal?: boolean; includeWorkspace?: boolean }): Promise<{ digests: BlackboardDigestRecord[] }>;
+  board_digest_upsert(input: { scopeType?: BlackboardDigestScopeType; keyId?: string; prefix?: BlackboardDigestPrefix; workspaceRoot?: string; content: string }): Promise<{ digest: BlackboardDigestRecord; digests: BlackboardDigestRecord[] }>;
   board_digest_patch(input: { patches: readonly BlackboardDigestPatch[] }): Promise<{ digests: BlackboardDigestRecord[] }>;
   board_compact(input?: { force?: boolean }): Promise<BlackboardCompactResult>;
   peer_activity(input?: PeerActivityQueryParams): Promise<{ items: PeerActivityItem[] }>;
@@ -212,27 +184,14 @@ function resolveUpsertScope(
   return 'group';
 }
 
-function resolveUpsertPatch(input: {
-  scopeType?: BlackboardDigestScopeType;
-  keyId?: string;
-  prefix?: BlackboardDigestPrefix;
-  workspaceRoot?: string;
-  content: string;
-}): BlackboardDigestPatch {
+function resolveUpsertPatch(input: { scopeType?: BlackboardDigestScopeType; keyId?: string; prefix?: BlackboardDigestPrefix; workspaceRoot?: string; content: string }): BlackboardDigestPatch {
   const content = requireNonEmptyString(input?.content, 'content');
   const keyId = input.keyId !== undefined ? requireNonEmptyString(input.keyId, 'keyId') : undefined;
   const prefix = input.prefix !== undefined ? validatePrefix(input.prefix) : undefined;
   const inferredPrefix = inferUpsertPrefix(prefix, keyId);
   const scopeType = resolveUpsertScope(input.scopeType, inferredPrefix);
   const ws = optTrimmed(input.workspaceRoot);
-  return {
-    op: 'ADD',
-    scopeType,
-    ...(keyId !== undefined ? { keyId } : {}),
-    prefix: inferredPrefix ?? defaultPrefixForScope(scopeType),
-    ...(ws ? { workspaceRoot: ws } : {}),
-    content,
-  };
+  return { op: 'ADD', scopeType, ...(keyId !== undefined ? { keyId } : {}), prefix: inferredPrefix ?? defaultPrefixForScope(scopeType), ...(ws ? { workspaceRoot: ws } : {}), content };
 }
 
 function normalizeWs(ws?: string | null): string | null {
@@ -265,11 +224,14 @@ export class InMemoryBlackboardReader implements BlackboardReader {
   readonly #digestsByKey = new Map<string, BlackboardDigestRecord>();
   readonly #leaseEpochs = new Map<string, number>();
   readonly #workspaceByConv = new Map<string, string>();
+  readonly #affairsByConv = new Map<string, Map<string, InMemoryAffairRecord>>();
 
   setConversationWorkspace(conversationId: string, cwd: string): void {
     const norm = normalizeWs(cwd);
     if (norm) this.#workspaceByConv.set(conversationId, norm);
   }
+
+  getConversationCwd(conversationId: string): string | null { return this.#workspaceByConv.get(conversationId) ?? null; }
 
   append(conversationId: string, entry: BlackboardEntry): void {
     const list = this.#entriesByConversation.get(conversationId) ?? [];
@@ -291,7 +253,7 @@ export class InMemoryBlackboardReader implements BlackboardReader {
     const q = input.query.trim().toLowerCase();
     const all = this.#entriesByConversation.get(input.conversationId) ?? [];
     const limit = Math.max(1, Math.min(input.limit ?? 20, 100));
-    const matches = all.filter((e) => !e.archived && `${e.summary}\n${e.content ?? ''}\n${e.authorId}`.toLowerCase().includes(q));
+    const matches = all.filter((e) => !e.archived && `${e.summary}\n${e.content ?? ''}\n${e.authorId}\n${e.topic ?? ''}\n${e.affairId ?? ''}`.toLowerCase().includes(q));
     return { entries: matches.slice(-limit) };
   }
 
@@ -349,6 +311,49 @@ export class InMemoryBlackboardReader implements BlackboardReader {
       compacted: true, unarchivedCount: unarchived.length, foldedCount: entriesToFold.length,
       keptCount: unarchived.length - entriesToFold.length, archivedEntryIds: entriesToFold.map((e) => `E-${e.seq}`), patches, newLeaseEpoch,
     };
+  }
+
+  async readFiltered(input: BoardReadInput & { defaultConversationId: string }): Promise<Record<string, unknown>> {
+    const targetConvId = this.#resolveFilteredConvId(input);
+    const limit = input.entryLimit && input.entryLimit > 0 ? Math.min(input.entryLimit, 100) : 20;
+    const { entries } = await this.page({ conversationId: targetConvId, limit });
+    const { digests } = await this.listDigests({ conversationId: targetConvId, ...(input.cwd ? { workspaceRoot: input.cwd } : {}) });
+    const convCwd = this.#workspaceByConv.get(targetConvId);
+    const boardRevision = [...(this.#affairsByConv.get(targetConvId)?.values() ?? [])].reduce((sum, a) => sum + a.revision, 0);
+    const payload: Record<string, unknown> = {
+      conversationId: targetConvId, ...(convCwd ? { cwd: convCwd } : {}),
+      leaseEpoch: this.#leaseEpochs.get(targetConvId) ?? 0, boardRevision, updatedAt: new Date().toISOString(),
+      digests: {
+        global: digests.filter((d) => d.scopeType === 'global'),
+        workspace: digests.filter((d) => d.scopeType === 'workspace'),
+        group: digests.filter((d) => d.scopeType === 'group'),
+      },
+      entries: entries.map((e) => mapInMemoryEntry(e as unknown as Record<string, unknown>)),
+      affairs: getInMemoryAffairsSnapshot(this.#affairsByConv, targetConvId),
+    };
+    return projectBoardPayload(payload, input);
+  }
+
+  async patchAffairs(conversationId: string, patches: readonly BoardAffairPatchInput[]) {
+    return applyInMemoryAffairPatches(this.#affairsByConv, conversationId, patches);
+  }
+
+  #resolveFilteredConvId(input: BoardReadInput & { defaultConversationId: string }): string {
+    if (input.conversationId?.trim()) {
+      const needle = input.conversationId.trim();
+      const known = new Set([...this.#entriesByConversation.keys(), ...this.#workspaceByConv.keys(), ...this.#affairsByConv.keys(), ...this.#leaseEpochs.keys()]);
+      if (known.has(needle)) return needle;
+      const matches = [...known].filter((id) => id.startsWith(needle));
+      if (matches.length === 1) return matches[0]!;
+      if (matches.length > 1) throw new Error(`Ambiguous conversationId prefix "${needle}".`);
+      return needle;
+    }
+    if (input.cwd?.trim()) {
+      const norm = normalizeWs(input.cwd);
+      for (const [cid, ws] of this.#workspaceByConv.entries()) if (ws === norm) return cid;
+      throw new Error(`No conversation found for cwd: ${input.cwd}`);
+    }
+    return input.defaultConversationId;
   }
 
   async #buildCompactPatches(conversationId: string, entriesToFold: readonly BlackboardEntry[]): Promise<BlackboardDigestPatch[]> {
@@ -441,23 +446,19 @@ function requireMethod<K extends 'listDigests' | 'applyDigestPatches' | 'compact
   return fn.bind(reader) as NonNullable<BlackboardReader[K]>;
 }
 
-export function createCodemodeBoardTools(conversationId: string, blackboard?: BlackboardReader): CodemodeBoardTools {
+export function createCodemodeBoardTools(conversationId: string, blackboard?: BlackboardReader, options?: CreateBoardToolsOptions): CodemodeBoardTools & Required<CodemodeBoardReadTools> {
   return {
+    ...createBoardReadAndAffairsTools(conversationId, blackboard, options),
     async board_page(input = {}) { return requireReader(blackboard).page({ conversationId, beforeSeq: input.beforeSeq, limit: input.limit, includeArchived: input.includeArchived }); },
     async board_search(input) { return requireReader(blackboard).search({ conversationId, query: input.query, limit: input.limit }); },
     async board_raw(input) { return requireReader(blackboard).raw({ conversationId, entrySeq: input.entrySeq }); },
     async board_digests(input = {}) {
-      return requireMethod(blackboard, 'listDigests')({
-        conversationId, workspaceRoot: input.workspaceRoot, scopeType: input.scopeType,
-        status: input.status, includeGlobal: input.includeGlobal, includeWorkspace: input.includeWorkspace,
-      });
+      return requireMethod(blackboard, 'listDigests')({ conversationId, workspaceRoot: input.workspaceRoot, scopeType: input.scopeType, status: input.status, includeGlobal: input.includeGlobal, includeWorkspace: input.includeWorkspace });
     },
     async board_digest_upsert(input) {
-      const applyDigestPatches = requireMethod(blackboard, 'applyDigestPatches');
-      const { digests } = await applyDigestPatches({ conversationId, patches: [resolveUpsertPatch(input)] });
-      const digest = digests[0];
-      if (!digest) throw new Error('Blackboard digest upsert did not produce a digest record.');
-      return { digest, digests };
+      const { digests } = await requireMethod(blackboard, 'applyDigestPatches')({ conversationId, patches: [resolveUpsertPatch(input)] });
+      if (!digests[0]) throw new Error('Blackboard digest upsert did not produce a digest record.');
+      return { digest: digests[0], digests };
     },
     async board_digest_patch(input) {
       const applyDigestPatches = requireMethod(blackboard, 'applyDigestPatches');
@@ -468,10 +469,7 @@ export function createCodemodeBoardTools(conversationId: string, blackboard?: Bl
     async peer_activity(input = {}) {
       if (!blackboard || typeof blackboard.peerActivity !== 'function') return { items: [] };
       const q = input ?? {};
-      const items = await blackboard.peerActivity({
-        ...(q.cwd !== undefined ? { cwd: q.cwd } : {}), ...(q.partnerId !== undefined ? { partnerId: q.partnerId } : {}),
-        excludeConversationId: q.excludeConversationId ?? conversationId, ...(q.limit !== undefined ? { limit: q.limit } : {}),
-      });
+      const items = await blackboard.peerActivity({ ...(q.cwd !== undefined ? { cwd: q.cwd } : {}), ...(q.partnerId !== undefined ? { partnerId: q.partnerId } : {}), excludeConversationId: q.excludeConversationId ?? conversationId, ...(q.limit !== undefined ? { limit: q.limit } : {}) });
       return { items: [...items] };
     },
   };

@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "custom_prism": {
+      "type": "stdio",
+      "command": "/Applications/Prism Browser.app/Contents/Resources/pro-agent/prism-pro-agent",
+      "args": []
+    }
+  }
+}

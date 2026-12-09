@@ -13,7 +13,12 @@ import type {
 } from '@multiagent/agent-bridge/contracts';
 import {
   DEFAULT_IDLE_RELEASE_SETTINGS,
+  DEFAULT_REMOTE_ACCESS_SETTINGS,
   UpdateWorkbenchSettingsInputSchema,
+  normalizeAllowedDomains,
+  normalizePublicBaseUrl,
+  type RemoteAccessSettings,
+  type UpdateRemoteAccessSettingsInput,
   type UpdateWorkbenchSettingsInput,
   type WorkbenchSettings,
 } from '../contracts.ts';
@@ -53,6 +58,7 @@ export class WorkbenchSettingsStore {
       defaultPassiveModels: { agy: 'inherit', 'claude-code': 'inherit' },
       sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
       idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
+      remoteAccess: cloneRemoteAccessSettings(DEFAULT_REMOTE_ACCESS_SETTINGS),
       updatedAt: new Date().toISOString(),
     };
   }
@@ -145,7 +151,42 @@ function mergeSettings(
       companionMinutes: patch.idleRelease?.companionMinutes ?? base.idleRelease.companionMinutes,
       maxIdleResident: patch.idleRelease?.maxIdleResident ?? base.idleRelease.maxIdleResident,
     },
+    remoteAccess: mergeRemoteAccessSettings(base.remoteAccess, patch.remoteAccess),
     updatedAt,
+  };
+}
+
+function mergeRemoteAccessSettings(
+  base: RemoteAccessSettings | undefined,
+  patch: UpdateRemoteAccessSettingsInput | undefined,
+): RemoteAccessSettings {
+  const current = base ?? DEFAULT_REMOTE_ACCESS_SETTINGS;
+  return {
+    listenPort: patch?.listenPort ?? current.listenPort,
+    bindHost: patch?.bindHost ?? current.bindHost,
+    allowedDomains:
+      patch?.allowedDomains !== undefined
+        ? normalizeAllowedDomains(patch.allowedDomains)
+        : normalizeAllowedDomains(current.allowedDomains),
+    publicBaseUrl:
+      patch?.publicBaseUrl !== undefined
+        ? normalizePublicBaseUrl(patch.publicBaseUrl)
+        : normalizePublicBaseUrl(current.publicBaseUrl),
+    password: patch?.password !== undefined ? patch.password : current.password,
+    connectionMode: patch?.connectionMode ?? current.connectionMode,
+    remoteServers:
+      patch?.remoteServers !== undefined
+        ? patch.remoteServers.map((server) => ({ ...server }))
+        : current.remoteServers.map((server) => ({ ...server })),
+  };
+}
+
+function cloneRemoteAccessSettings(settings: RemoteAccessSettings | undefined): RemoteAccessSettings {
+  const current = settings ?? DEFAULT_REMOTE_ACCESS_SETTINGS;
+  return {
+    ...current,
+    allowedDomains: [...current.allowedDomains],
+    remoteServers: current.remoteServers.map((server) => ({ ...server })),
   };
 }
 
@@ -157,5 +198,6 @@ function cloneSettings(settings: WorkbenchSettings): WorkbenchSettings {
       : {}),
     sidebarShortcuts: { ...settings.sidebarShortcuts },
     idleRelease: { ...settings.idleRelease },
+    remoteAccess: cloneRemoteAccessSettings(settings.remoteAccess),
   };
 }

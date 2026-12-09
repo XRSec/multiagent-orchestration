@@ -11,6 +11,7 @@ import type {
   SubagentTrajectory,
 } from '@multiagent/agent-bridge/contracts';
 import type { MessageTrajectoryMeta } from '../imports/types.ts';
+import { appendEventToSegments, type TurnTrajectorySegment } from './turn-segments.ts';
 
 export interface TurnCompletionResult {
   replyText: string;
@@ -154,6 +155,7 @@ export class TurnTrajectoryAccumulator {
   #startedAt?: string;
   #thinking = '';
   readonly #toolCalls = new Map<string, NormalizedToolCall>();
+  #segments: TurnTrajectorySegment[] = [];
 
   applyEvent(event: NormalizedTurnEvent): void {
     if (event.kind === 'turn_started') {
@@ -162,11 +164,17 @@ export class TurnTrajectoryAccumulator {
     }
     if (event.kind === 'thinking_delta') {
       this.#thinking += event.delta;
+      this.#segments = appendEventToSegments(this.#segments, event);
+      return;
+    }
+    if (event.kind === 'text_delta') {
+      this.#segments = appendEventToSegments(this.#segments, event);
       return;
     }
     if (event.kind === 'tool_call' || event.kind === 'tool_call_update') {
       const merged = mergeToolCall(this.#toolCalls.get(event.call.toolCallId), event.call);
       this.#toolCalls.set(event.call.toolCallId, merged);
+      this.#segments = appendEventToSegments(this.#segments, event);
     }
   }
 
@@ -181,15 +189,17 @@ export class TurnTrajectoryAccumulator {
       ...(this.#startedAt ? { startedAt: this.#startedAt } : {}),
       completedAt,
       toolCalls: [...this.#toolCalls.values()],
+      ...(this.#segments.length > 0 ? { segments: [...this.#segments] } : {}),
     };
     return { trajectory };
   }
 
-  snapshot(): { thinking: string; startedAt?: string; toolCalls: NormalizedToolCall[] } {
+  snapshot(): { thinking: string; startedAt?: string; toolCalls: NormalizedToolCall[]; segments: TurnTrajectorySegment[] } {
     return {
       thinking: this.#thinking,
       ...(this.#startedAt ? { startedAt: this.#startedAt } : {}),
       toolCalls: [...this.#toolCalls.values()],
+      segments: [...this.#segments],
     };
   }
 }
@@ -220,6 +230,7 @@ export interface ActiveTurnSnapshot {
   thinkingBuffer: string;
   toolCalls: Record<string, NormalizedToolCall>;
   toolCallOrder: string[];
+  segments?: TurnTrajectorySegment[];
   startedAt: string;
   updatedAt: string;
 }
@@ -257,6 +268,7 @@ export function buildActiveTurnSnapshots(
       thinkingBuffer: snap.thinking,
       toolCalls,
       toolCallOrder,
+      ...(snap.segments.length > 0 ? { segments: snap.segments } : {}),
       startedAt: snap.startedAt ?? now,
       updatedAt: now,
     });
@@ -281,6 +293,7 @@ export function reconstructActiveTurnFromEvents(
     if (!tracker) tracker = createActiveTurnTracker({ turnId: event.turnId });
     if (event.kind === 'text_delta') {
       tracker.textBuffer += event.delta;
+      tracker.trajectory.applyEvent(event);
     } else if (event.kind === 'turn_completed' || event.kind === 'turn_error') {
       tracker = null;
     } else {

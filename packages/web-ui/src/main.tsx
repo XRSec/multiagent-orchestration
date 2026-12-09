@@ -9,6 +9,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.css';
 import { App } from './App.tsx';
+import { RemoteLoginGate } from './features/auth/RemoteLoginGate.tsx';
 
 installInsecureContextPolyfills();
 
@@ -19,6 +20,8 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <App />
+    <RemoteLoginGate>
+      <App />
+    </RemoteLoginGate>
   </StrictMode>,
 );

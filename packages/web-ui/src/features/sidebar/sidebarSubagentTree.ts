@@ -7,7 +7,9 @@
 import { isCompanionAvailable } from '../../api/companionClient.ts';
 import { buildManagedHarnessPaneEntry } from '../../store/daemonStoreManagedHarness.ts';
 import { sortManagedHarnessRuns } from '../../store/managedHarnessState.ts';
+import { resolveLeafToolCallId } from '../../store/runningTasksSelector.ts';
 import { childToolCallToNormalized, isNestedSubagentChild } from '../../store/subagentPaneSelectors.ts';
+import type { ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
   extractHistoricalTrajectory,
   type ActivePartnerTurn,
@@ -283,6 +285,37 @@ export function buildCompanionSubagentNode(
   };
 }
 
+function findResolvedTerminalNodeStatus(
+  node: SidebarSubagentNode,
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>,
+): 'completed' | 'failed' | undefined {
+  if (node.brokerManaged || node.paneEntry.kind === 'managed') return undefined;
+  const leafId = resolveLeafToolCallId(node.paneEntry);
+  const directId = node.paneEntry.toolCallId;
+  const entry =
+    (leafId ? resolvedStatuses.get(leafId) : undefined) ??
+    (directId ? resolvedStatuses.get(directId) : undefined);
+  if (entry && (entry.status === 'completed' || entry.status === 'failed')) return entry.status;
+  return undefined;
+}
+
+function reconcileSubagentNode(
+  node: SidebarSubagentNode,
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>,
+): SidebarSubagentNode {
+  const nextChildren = node.children.map((child) => reconcileSubagentNode(child, resolvedStatuses));
+  const terminalStatus =
+    node.status === 'running' || node.status === 'pending'
+      ? findResolvedTerminalNodeStatus(node, resolvedStatuses)
+      : undefined;
+  if (!terminalStatus && nextChildren.every((c, idx) => c === node.children[idx])) return node;
+  return {
+    ...node,
+    ...(terminalStatus ? { status: terminalStatus } : {}),
+    children: nextChildren,
+  };
+}
+
 export function collectConversationSubagentTree(params: {
   conversationId: string;
   activeTurns?: Record<string, ActivePartnerTurn>;
@@ -290,6 +323,7 @@ export function collectConversationSubagentTree(params: {
   managedRuns?: readonly ManagedHarnessRunRecord[];
   companionSnapshot?: ConversationCompanionSnapshot | null;
   hasCompanion?: boolean;
+  resolvedStatuses?: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
 }): SidebarSubagentNode[] {
   const scopedRuns = (params.managedRuns ?? []).filter((r) => r.parentConversationId === params.conversationId);
   const managedNodes = sortManagedHarnessRuns(scopedRuns).map(buildManagedSubagentNode);
@@ -309,7 +343,10 @@ export function collectConversationSubagentTree(params: {
   const companionNodes = params.hasCompanion || isCompanionAvailable(params.companionSnapshot)
     ? [buildCompanionSubagentNode(params.conversationId, params.companionSnapshot)]
     : [];
-  return [...managedNodes, ...rawNodes, ...companionNodes];
+  const nodes = [...managedNodes, ...rawNodes, ...companionNodes];
+  const resolvedStatuses = params.resolvedStatuses;
+  if (!resolvedStatuses || resolvedStatuses.size === 0) return nodes;
+  return nodes.map((node) => reconcileSubagentNode(node, resolvedStatuses));
 }
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {

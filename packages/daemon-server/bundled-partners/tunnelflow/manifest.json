@@ -1,0 +1,22 @@
+{
+  "id": "tunnelflow",
+  "name": "TunnelFlow",
+  "description": "专职开发与维护 TunnelFlow（Tauri v2 / Rust / React 19 / TypeScript 跨平台 SSH 隧道与端口转发管理器）",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "tunnelflow"
+  ]
+}

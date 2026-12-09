@@ -1,0 +1,491 @@
+/**
+ * Purpose: Scoped stylesheet for Track T32 3-column SmartRouteTopologyGraph, strategy/tier controls, and dry-run preview panel.
+ * Context: Consumes Cindy design tokens from src/styles/tokens.css alongside smartRoutes.css.
+ * Exports/Usage: Imported by SmartRouteTopologyGraph.tsx, SmartRouteDryRunPanel.tsx, and SmartRouteStrategyControls.tsx.
+ * Prerequisites: src/styles/tokens.css and ./smartRoutes.css.
+ */
+
+/* 2-col / 3-col Topology Grid */
+.mbot-srt-graph-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mbot-srt-cols-head {
+  display: grid;
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  padding: 0 2px;
+}
+
+.mbot-srt-cols-head--2col,
+.mbot-srt-graph--2col {
+  grid-template-columns: minmax(168px, 1fr) minmax(76px, 128px) minmax(200px, 1.2fr);
+  min-width: 470px;
+}
+
+.mbot-srt-cols-head--3col,
+.mbot-srt-graph--3col {
+  grid-template-columns: minmax(146px, 0.95fr) minmax(54px, 84px) minmax(176px, 1.15fr) minmax(54px, 84px) minmax(166px, 1fr);
+  min-width: 610px;
+}
+
+.mbot-srt-graph {
+  position: relative;
+  display: grid;
+  align-items: stretch;
+}
+
+.mbot-srt-col {
+  position: relative;
+}
+
+.mbot-srt-svg {
+  width: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.mbot-srt-edge {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke var(--motion-fast) var(--motion-ease-out), opacity var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-srt-edge--primary {
+  stroke: var(--focus-ring);
+  stroke-width: 1.9;
+  opacity: 0.78;
+}
+
+.mbot-srt-edge--fallback {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  opacity: 0.84;
+}
+
+.mbot-srt-edge--pool {
+  stroke: var(--status-info);
+  stroke-width: 1.5;
+  opacity: 0.56;
+}
+
+.mbot-srt-edge--active {
+  stroke: var(--focus-ring);
+  stroke-width: 2.5;
+  opacity: 1;
+}
+
+.mbot-srt-edge--offline {
+  stroke: var(--border-strong);
+  stroke-dasharray: 4 4;
+  opacity: 0.35;
+}
+
+.mbot-srt-node {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  text-align: left;
+  overflow: hidden;
+  transition: border-color var(--motion-fast) var(--motion-ease-out), background-color var(--motion-fast) var(--motion-ease-out), opacity var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-srt-node--route,
+.mbot-srt-node--interactive {
+  cursor: pointer;
+}
+
+.mbot-srt-node--route:hover,
+.mbot-srt-node--interactive:hover,
+.mbot-srt-node:focus-visible,
+.mbot-srt-node--active {
+  border-color: var(--focus-ring);
+  background-color: color-mix(in srgb, var(--status-info-soft) 55%, var(--bg-elevated));
+  outline: none;
+}
+
+.mbot-srt-dimmed {
+  opacity: 0.28;
+}
+
+.mbot-srt-offline {
+  opacity: 0.56;
+  border-style: dashed;
+  border-color: var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-srt-offline .mbot-srt-node__title,
+.mbot-srt-offline .mbot-srt-node__model {
+  color: var(--text-tertiary);
+}
+
+.mbot-srt-node__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-srt-node__title-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mbot-srt-node__model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-srt-node__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.mbot-srt-node__meta-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Badges & Quota Pills */
+.mbot-srt-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-keycap);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mbot-srt-tag--auto {
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+}
+
+.mbot-srt-tag--ordered {
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+}
+
+.mbot-srt-tag--tier-primary {
+  background-color: var(--status-ok-soft);
+  color: var(--status-ok);
+}
+
+.mbot-srt-tag--tier-secondary {
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+}
+
+.mbot-srt-tag--tier-fallback {
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+}
+
+.mbot-srt-pool-status--ready {
+  background-color: var(--status-ok-soft);
+  color: var(--status-ok);
+}
+
+.mbot-srt-pool-status--cooldown {
+  background-color: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.mbot-srt-pool-status--paused {
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+}
+
+.mbot-srt-pool-status--warning {
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.mbot-srt-quota {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-keycap);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mbot-srt-quota--neutral {
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+}
+
+.mbot-srt-quota--warn {
+  background-color: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.mbot-srt-quota--danger {
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+/* Route List Row Wrapper + Inline Try Button */
+.mbot-sr-route-item {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-sr-route-item:last-child {
+  border-bottom: none;
+}
+
+.mbot-sr-route-row-shell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 8px 0;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-sr-route-row-shell:hover {
+  background-color: var(--surface-hover);
+}
+
+.mbot-sr-route-row-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px 3px 13px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mbot-sr-route-row__tiers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mbot-sr-try-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-sr-try-btn:hover:not(:disabled) {
+  border-color: var(--focus-ring);
+  color: var(--focus-ring);
+}
+
+.mbot-sr-try-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Strategy & Tier Controls in SmartRouteEditor */
+.mbot-sr-strategy-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-composer);
+  background-color: var(--segmented-track);
+  width: fit-content;
+}
+
+.mbot-sr-strategy-btn {
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-sr-strategy-btn--active {
+  background-color: var(--segmented-selected-bg);
+  border-color: var(--segmented-selected-border);
+  box-shadow: var(--segmented-selected-shadow);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-sr-strategy-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-sr-tier-select {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Dry-run Preview Panel */
+.mbot-sr-dryrun-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-sr-dryrun-wrap--inline {
+  padding: 0 13px 11px 13px;
+}
+
+.mbot-sr-dryrun-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-sr-dryrun-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 28%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--status-info-soft) 24%, var(--bg-surface));
+  font-size: 12px;
+}
+
+.mbot-sr-dryrun-card__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mbot-sr-dryrun-card__label {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-weight: var(--weight-medium);
+}
+
+.mbot-sr-dryrun-card__model {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.mbot-sr-dryrun-card__explain {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mbot-sr-dryrun-skipped {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.mbot-sr-dryrun-skipped__item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .mbot-sr-route-row-shell {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+
+  .mbot-sr-route-row-trigger {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    padding: 2px 0;
+  }
+
+  .mbot-sr-try-btn {
+    margin-left: auto;
+  }
+
+  .mbot-sr-strategy-seg {
+    width: 100%;
+  }
+
+  .mbot-sr-strategy-btn {
+    flex: 1 1 0;
+  }
+
+  .mbot-sr-tier-select {
+    flex: 1 1 90px;
+    height: 32px;
+    font-size: 12.5px;
+  }
+}

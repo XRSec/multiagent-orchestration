@@ -38,11 +38,28 @@ import { buildManagedHarnessRoutes } from './managed-harness-routes.ts';
 import { buildHistoryAndQueueRoutes } from './history-and-queue-routes.ts';
 import { applyCallerIdentityToCreateConversation, applyCallerIdentityToPostMessage } from './caller-identity.ts';
 import { buildMbotMcpRoutes } from './mbot-mcp-routes.ts';
+import { buildWorkflowRoutes } from './workflow-routes.ts';
+import { buildGroupSettingsRoutes } from './group-settings-routes.ts';
+import { buildRuntimeControlRoutes } from './runtime-control-routes.ts';
+import { buildUsageAnalyticsRoutes } from './usage-analytics-routes.ts';
+import type { RuntimeUpdateService } from '../orchestrator/runtime-update-service.ts';
+import type { UsageSourceRoots } from '../usage/types.ts';
 import { createStaticUiHandler, type StaticUiHandler } from './static-ui-handler.ts';
+import {
+  applyCorsHeaders,
+  collectEffectiveAllowedDomains,
+  enforceRemoteAccessAuth,
+  isAllowedBindHost,
+  isAllowedRequestHost,
+  isLoopbackHostHeader,
+  resolveRemoteAccessSettings,
+} from './remote-access-guard.ts';
+import { RemoteAuthSessionStore } from './remote-auth-store.ts';
+import { buildRemoteAuthRoutes } from './remote-auth-routes.ts';
+
+export { isLoopbackHostHeader };
 
 const MAX_JSON_BODY_BYTES = 24 * 1024 * 1024;
-const LOOPBACK_BIND_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
-const HOST_HEADER_PATTERN = /^(localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
 
 const UpdatePartnerHarnessSchema = z.object({ harness: HarnessIdSchema });
 const SteerSessionBodySchema = z
@@ -58,10 +75,14 @@ const RespondPermissionBodySchema = z.object({ optionId: z.string().min(1).optio
 export interface DaemonHttpServerOptions {
   host?: string;
   port?: number;
+  stateDir?: string;
   keepaliveMs?: number;
   closeFacadeOnStop?: boolean;
   webUiDistDir?: string | false;
   importSourceRoots?: ImportSourceRoots;
+  usageSourceRoots?: UsageSourceRoots;
+  onRestartDaemon?: () => Promise<void> | void;
+  runtimeUpdateService?: RuntimeUpdateService;
 }
 
 type FacadeWithStore = DaemonServiceFacade & { readonly store?: DaemonSqliteStore };
@@ -80,45 +101,7 @@ export interface DaemonHttpServer {
 class HttpError extends Error {
   readonly status: number;
   readonly code: string;
-
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.name = 'HttpError';
-    this.status = status;
-    this.code = code;
-  }
-}
-
-export function isLoopbackHostHeader(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return false;
-  const match = HOST_HEADER_PATTERN.exec(hostHeader.trim());
-  if (!match) return false;
-  if (!match[2]) return true;
-  const port = Number(match[2]);
-  return Number.isInteger(port) && port >= 1 && port <= 65_535;
-}
-
-function isAllowedCorsOrigin(origin: string | undefined): boolean {
-  if (!origin) return false;
-  if (origin === 'tauri://localhost') return true;
-  try {
-    const parsed = new URL(origin);
-    if (parsed.protocol !== 'http:') return false;
-    return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
-  } catch {
-    return false;
-  }
-}
-
-function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
-  const origin = req.headers.origin;
-  if (typeof origin === 'string' && isAllowedCorsOrigin(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Last-Event-ID, X-MBot-Caller-Kind, X-MBot-Caller-Id, Mcp-Session-Id');
-  res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+  constructor(status: number, code: string, message: string) { super(message); this.name = 'HttpError'; this.status = status; this.code = code; }
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -175,22 +158,25 @@ function parseOptionalIntParam(query: URLSearchParams, key: string, min: number)
   return value;
 }
 
+const MESSAGE_ERROR_RULES: ReadonlyArray<readonly [RegExp, number, string]> = [
+  [/not found/i, 404, 'NOT_FOUND'], [/conflict|already exists/i, 409, 'CONFLICT'], [/invalid|required|must/i, 400, 'BAD_REQUEST'],
+];
+
+function extractObjectHttpError(err: unknown): HttpError | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const c = err as { status?: unknown; statusCode?: unknown; code?: unknown; message?: unknown };
+  const rawStatus = c.status ?? c.statusCode;
+  if (typeof rawStatus !== 'number' || rawStatus < 400 || rawStatus >= 600) return undefined;
+  return new HttpError(rawStatus, String(c.code || 'FACADE_ERROR'), String(c.message || 'Request failed.'));
+}
+
 function toHttpError(err: unknown): HttpError {
   if (err instanceof HttpError) return err;
-  if (typeof err === 'object' && err !== null) {
-    const candidate = err as { status?: unknown; statusCode?: unknown; code?: unknown; message?: unknown };
-    const status = typeof candidate.status === 'number' ? candidate.status : candidate.statusCode;
-    if (typeof status === 'number' && status >= 400 && status < 600) {
-      const code = typeof candidate.code === 'string' ? candidate.code : 'FACADE_ERROR';
-      const msg = typeof candidate.message === 'string' ? candidate.message : 'Request failed.';
-      return new HttpError(status, code, msg);
-    }
-  }
+  const objErr = extractObjectHttpError(err);
+  if (objErr) return objErr;
   const message = err instanceof Error ? err.message : 'Unexpected daemon server error.';
-  if (/not found/i.test(message)) return new HttpError(404, 'NOT_FOUND', message);
-  if (/conflict|already exists/i.test(message)) return new HttpError(409, 'CONFLICT', message);
-  if (/invalid|required|must/i.test(message)) return new HttpError(400, 'BAD_REQUEST', message);
-  return new HttpError(500, 'INTERNAL_ERROR', message);
+  const hit = MESSAGE_ERROR_RULES.find(([re]) => re.test(message));
+  return hit ? new HttpError(hit[1], hit[2], message) : new HttpError(500, 'INTERNAL_ERROR', message);
 }
 
 function route(method: string, pathSpec: string, handler: RouteHandler): RouteDef {
@@ -202,9 +188,17 @@ function route(method: string, pathSpec: string, handler: RouteHandler): RouteDe
   return { method, pattern: new RegExp(`^${regexBody}$`), paramNames, handler };
 }
 
-function buildPartnerRoutes(facade: DaemonServiceFacade): RouteDef[] {
+function buildPartnerRoutes(
+  facade: DaemonServiceFacade,
+  getBoundAddress: () => DaemonHttpServerAddress | undefined,
+): RouteDef[] {
   return [
-    route('GET', '/api/health', ({ res }) => sendJson(res, 200, { ok: true, data: facade.getHealth() })),
+    route('GET', '/api/health', ({ res }) => {
+      const bound = getBoundAddress();
+      const base = facade.getHealth();
+      const data = bound ? { ...base, listenPort: bound.port, bindHost: bound.host } : base;
+      sendJson(res, 200, { ok: true, data });
+    }),
     route('GET', '/api/partners', ({ res }) => sendJson(res, 200, { ok: true, data: facade.listPartners() })),
     route('POST', '/api/partners/reload', async ({ res }) => sendJson(res, 200, { ok: true, data: await facade.reloadPartners() })),
     route('PATCH', '/api/partners/:partnerId/harness', async ({ req, res }, params) => {
@@ -260,7 +254,8 @@ function buildConversationRoutes(facade: DaemonServiceFacade): RouteDef[] {
     route('GET', '/api/conversations/:id', ({ res }, params) => {
       const conversation = facade.getConversation(params.id);
       if (!conversation) throw new HttpError(404, 'NOT_FOUND', `Conversation not found: ${params.id}`);
-      sendJson(res, 200, { ok: true, data: { ...conversation, pendingPermissions: facade.listPendingPermissions(params.id) } });
+      const activeTurns = typeof facade.listActiveTurns === 'function' ? facade.listActiveTurns(params.id) : [];
+      sendJson(res, 200, { ok: true, data: { ...conversation, pendingPermissions: facade.listPendingPermissions(params.id), activeTurns } });
     }),
     route('GET', '/api/conversations/:id/threads', ({ res }, params) => {
       sendJson(res, 200, { ok: true, data: facade.listThreads(params.id) });
@@ -382,32 +377,39 @@ function matchRoute(
   return undefined;
 }
 
-async function handleRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-  routes: readonly RouteDef[],
-  staticUiHandler: StaticUiHandler,
-): Promise<void> {
-  if (!isLoopbackHostHeader(req.headers.host)) {
-    sendJson(res, 403, {
-      ok: false,
-      error: { code: 'FORBIDDEN_HOST', message: 'Forbidden Host header; loopback access only.' },
-    });
+interface RequestDispatchContext {
+  readonly bindHost: string;
+  readonly facade: DaemonServiceFacade;
+  readonly authStore: RemoteAuthSessionStore;
+  readonly routes: readonly RouteDef[];
+  readonly staticUiHandler: StaticUiHandler;
+}
+
+const WILDCARD_BIND_HOSTS = new Set(['0.0.0.0', '::']);
+
+async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: RequestDispatchContext): Promise<void> {
+  const remoteAccess = resolveRemoteAccessSettings(ctx.facade);
+  const allowedDomains = collectEffectiveAllowedDomains(remoteAccess);
+  const allowPrivateIps = WILDCARD_BIND_HOSTS.has(remoteAccess.bindHost) || WILDCARD_BIND_HOSTS.has(ctx.bindHost);
+  if (!isAllowedRequestHost(req, allowedDomains, { allowPrivateIps })) {
+    sendJson(res, 403, { ok: false, error: { code: 'FORBIDDEN_HOST', message: 'Forbidden Host header; host is not loopback or in allowedDomains.' } });
     return;
   }
 
-  applyCorsHeaders(req, res);
-  if (req.method === 'OPTIONS') {
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
+  applyCorsHeaders(req, res, allowedDomains, remoteAccess.publicBaseUrl, { allowPrivateIps });
+  if (req.method === 'OPTIONS') { res.statusCode = 204; res.end(); return; }
 
   const method = req.method ?? 'GET';
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
-  const matched = matchRoute(routes, method, url.pathname);
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  const auth = enforceRemoteAccessAuth(req, url.pathname, remoteAccess, ctx.authStore, url.searchParams);
+  if (!auth.ok) {
+    sendJson(res, auth.status, { ok: false, error: { code: auth.code, message: auth.message } });
+    return;
+  }
+
+  const matched = matchRoute(ctx.routes, method, url.pathname);
   if (!matched) {
-    if (staticUiHandler(req, res, url.pathname)) return;
+    if (ctx.staticUiHandler(req, res, url.pathname)) return;
     sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: `Route not found: ${method} ${url.pathname}` } });
     return;
   }
@@ -415,7 +417,8 @@ async function handleRequest(
 }
 
 function formatBaseUrl(host: string, port: number): string {
-  const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  const clientHost = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
+  const formattedHost = clientHost.includes(':') && !clientHost.startsWith('[') ? `[${clientHost}]` : clientHost;
   return `http://${formattedHost}:${port}`;
 }
 
@@ -445,39 +448,34 @@ async function closeHttpServer(httpServer: ReturnType<typeof createServer>): Pro
 
 export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: DaemonHttpServerOptions): DaemonHttpServer {
   const bindHost = options?.host ?? '127.0.0.1';
-  if (!LOOPBACK_BIND_HOSTS.has(bindHost)) {
-    throw new Error(`Daemon HTTP server must bind to a loopback host, received: ${bindHost}`);
-  }
+  if (!isAllowedBindHost(bindHost)) throw new Error(`Daemon HTTP server bind host is not allowed, received: ${bindHost}`);
   const requestedPort = options?.port ?? 0;
   const closeFacadeOnStop = options?.closeFacadeOnStop ?? false;
+  const resolvedStateDir = options?.stateDir ?? (() => { try { return facade.getHealth().stateDir; } catch { return undefined; } })();
+  const authStore = new RemoteAuthSessionStore({ stateDir: resolvedStateDir });
   const sseHub = createSseHub({ keepaliveMs: options?.keepaliveMs });
   const staticUiHandler = createStaticUiHandler(options?.webUiDistDir);
   const trajectoryReader = new TrajectoryCacheReader({ roots: options?.importSourceRoots });
   const routeHelpers = { route, sendJson, readJsonBody, parseSchema };
+  let boundAddress: DaemonHttpServerAddress | undefined;
   const routes: RouteDef[] = [
-    ...buildPartnerRoutes(facade),
+    ...buildPartnerRoutes(facade, () => boundAddress), ...buildRemoteAuthRoutes(facade, routeHelpers, authStore),
     ...buildSettingsAndPartnerCrudRoutes(facade, routeHelpers),
-    ...buildEnginesModelsAndRuntimeRoutes(facade, routeHelpers),
-    ...buildCapabilityRoutes(facade, routeHelpers),
-    ...buildBlackboardRoutes(facade, routeHelpers),
-    ...buildWorkspaceFileRoutes(facade, routeHelpers),
+    ...buildEnginesModelsAndRuntimeRoutes(facade, routeHelpers), ...buildCapabilityRoutes(facade, routeHelpers),
+    ...buildBlackboardRoutes(facade, routeHelpers), ...buildWorkspaceFileRoutes(facade, routeHelpers),
     ...buildSubagentSessionRoutes(facade, routeHelpers, { claudeProjectsDir: options?.importSourceRoots?.claudeProjectsDir }),
-    ...buildManagedHarnessRoutes(facade, routeHelpers),
-    ...buildHistoryAndQueueRoutes(facade, routeHelpers),
-    ...buildConversationRoutes(facade),
-    ...buildTrajectoryRoutes(facade, trajectoryReader),
-    ...buildSessionAndHandoffRoutes(facade),
-    ...buildRoutineAndEventRoutes(facade, sseHub),
-    ...buildImportRoutes(facade),
-    ...buildMbotMcpRoutes(facade, routeHelpers),
+    ...buildManagedHarnessRoutes(facade, routeHelpers), ...buildHistoryAndQueueRoutes(facade, routeHelpers),
+    ...buildConversationRoutes(facade), ...buildTrajectoryRoutes(facade, trajectoryReader),
+    ...buildSessionAndHandoffRoutes(facade), ...buildRoutineAndEventRoutes(facade, sseHub),
+    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }),
   ];
+  const dispatchCtx: RequestDispatchContext = { bindHost, facade, authStore, routes, staticUiHandler };
   const httpServer = createServer((req, res) => {
-    void handleRequest(req, res, routes, staticUiHandler).catch((err: unknown) => {
+    void handleRequest(req, res, dispatchCtx).catch((err: unknown) => {
       const httpErr = toHttpError(err);
       sendJson(res, httpErr.status, { ok: false, error: { code: httpErr.code, message: httpErr.message } });
     });
   });
-  let boundAddress: DaemonHttpServerAddress | undefined;
 
   return {
     async start() {

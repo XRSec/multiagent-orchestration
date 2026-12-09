@@ -25,6 +25,11 @@ import {
 import { compileByteZeroSystemPrompt } from './compute-lease.ts';
 import { loadPartnerSourceBundle, resolvePartnerRuntimeSnapshot } from './loader.ts';
 import { resolvePartnerHarnessModel } from './model-resolver.ts';
+import {
+  collectResolvedSkillEntries,
+  materializeSkillsToDir,
+  type MaterializeSkillEntry,
+} from './skill-projection-helper.ts';
 
 const WRITE_OR_EXEC_TOOLS = new Set([
   'write_file',
@@ -74,6 +79,23 @@ function renderAgyMcpServers(servers: AgyAgentFrontmatter['mcpServers']): string
 const FLASH_LITE_TIER_RE = /(?:^|[^a-z0-9])(flash[-_]?lite|haiku|mini)(?:$|[^a-z0-9])/;
 const FLASH_TIER_RE = /(?:^|[^a-z0-9])(hydrogen|flash|sonnet|neon|fable)(?:$|[^a-z0-9])/;
 const PRO_TIER_RE = /(?:^|[^a-z0-9])(carbon|opus|pro)(?:$|[^a-z0-9])/;
+const AGY_PLAN_EXECUTE_ONLY_TOOLS = new Set(['enter_plan_mode', 'exit_plan_mode']);
+
+export function isAgyPlanExecuteModel(modelId?: string | null): boolean {
+  const trimmed = modelId?.trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'inherit' || lower.startsWith('route:')) return true;
+  return lower.includes('orchestrator');
+}
+
+export function filterAgyToolsForModel(
+  tools: readonly string[],
+  modelId?: string | null,
+): string[] {
+  if (isAgyPlanExecuteModel(modelId)) return [...tools];
+  return tools.filter((tool) => !AGY_PLAN_EXECUTE_ONLY_TOOLS.has(tool));
+}
 
 export function inferAgyModelTierFromModelId(modelId?: string | null): ModelTier | null {
   const trimmed = modelId?.trim();
@@ -100,25 +122,47 @@ function parseFrontmatterModelTier(frontmatter: string): ModelTier | undefined {
   return raw.replace(/^["']|["']$/g, '') as ModelTier;
 }
 
-function replaceFrontmatterModelTier(
+function replaceFrontmatterTools(frontmatter: string, tools: readonly string[]): string {
+  const rendered = renderYamlStringArray('tools', tools).join('\n');
+  const toolsBlockRe = /^tools:(?:\s*\[\]|(?:\r?\n[ \t]+- .*)*)/m;
+  return toolsBlockRe.test(frontmatter)
+    ? frontmatter.replace(toolsBlockRe, rendered)
+    : `${frontmatter}\n${rendered}`;
+}
+
+function replaceFrontmatterModelAndTools(
   markdown: string,
   desiredTier: ModelTier,
+  desiredTools?: readonly string[],
 ): { next: string; previous?: ModelTier } | null {
   const fmMatch = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/);
   if (!fmMatch) return null;
   const previous = parseFrontmatterModelTier(fmMatch[1]);
-  if (previous === desiredTier) return { next: markdown, previous };
-  const modelLine = `model: ${quoteYamlString(desiredTier)}`;
-  const nextFm = /^model:\s*.+$/m.test(fmMatch[1])
-    ? fmMatch[1].replace(/^model:\s*.+$/m, modelLine)
-    : `${fmMatch[1]}\n${modelLine}`;
+  let nextFm = fmMatch[1];
+  if (previous !== desiredTier) {
+    const modelLine = `model: ${quoteYamlString(desiredTier)}`;
+    nextFm = /^model:\s*.+$/m.test(nextFm)
+      ? nextFm.replace(/^model:\s*.+$/m, modelLine)
+      : `${nextFm}\n${modelLine}`;
+  }
+  if (desiredTools !== undefined) nextFm = replaceFrontmatterTools(nextFm, desiredTools);
+  if (nextFm === fmMatch[1]) return { next: markdown, previous };
   return { next: `---\n${nextFm}\n---${fmMatch[2]}${markdown.slice(fmMatch[0].length)}`, previous };
+}
+
+export interface SyncAgyAgentFilesOptions {
+  readonly allowedTools?: readonly string[];
+  readonly modelId?: string | null;
 }
 
 export async function syncAgyAgentFilesModelTier(
   filePaths: readonly string[],
   desiredTier: ModelTier,
+  options?: SyncAgyAgentFilesOptions,
 ): Promise<{ changed: boolean; previousTier?: ModelTier }> {
+  const desiredTools = options?.allowedTools
+    ? filterAgyToolsForModel(options.allowedTools, options.modelId)
+    : undefined;
   const seen = new Set<string>();
   let changed = false;
   let previousTier: ModelTier | undefined;
@@ -135,7 +179,7 @@ export async function syncAgyAgentFilesModelTier(
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw err;
     }
-    const updated = replaceFrontmatterModelTier(content, desiredTier);
+    const updated = replaceFrontmatterModelAndTools(content, desiredTier, desiredTools);
     if (!updated) continue;
     previousTier ??= updated.previous;
     if (updated.next !== content) {
@@ -160,11 +204,26 @@ function resolveAgyPassiveModel(
   return defaultPassiveModels?.agy ?? manifest.modelTier ?? 'inherit';
 }
 
+export function resolveAgyDelegatedAgents(manifest: PartnerManifest): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const rawId of manifest.delegatesTo ?? []) {
+    const id = rawId.trim();
+    if (!id || id === manifest.id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
 function buildAgyFrontmatter(
   manifest: PartnerManifest,
   snapshot: PartnerRuntimeSnapshot,
+  resolvedSkillIds: readonly string[],
   defaultPassiveModels?: PassiveModelsConfig | null,
+  harnessModel?: string,
 ): AgyAgentFrontmatter {
+  const agents = resolveAgyDelegatedAgents(manifest);
   return {
     name: manifest.id,
     description: manifest.description,
@@ -172,8 +231,9 @@ function buildAgyFrontmatter(
     subagent: manifest.subagent,
     model: resolveAgyPassiveModel(manifest, defaultPassiveModels),
     inheritCustomizations: false,
-    tools: snapshot.allowedNativeTools,
-    skills: [],
+    tools: filterAgyToolsForModel(snapshot.allowedNativeTools, harnessModel),
+    ...(agents.length > 0 ? { agents } : {}),
+    skills: [...resolvedSkillIds],
     mcpServers: [{ name: 'mbot-runtime' }],
   };
 }
@@ -196,6 +256,9 @@ function renderAgyMarkdown(
 
   lines.push('inheritCustomizations: false');
   lines.push(...renderYamlStringArray('tools', frontmatter.tools));
+  if (frontmatter.agents && frontmatter.agents.length > 0) {
+    lines.push(...renderYamlStringArray('agents', frontmatter.agents));
+  }
   lines.push(...renderYamlStringArray('skills', frontmatter.skills));
   lines.push(...renderAgyMcpServers(frontmatter.mcpServers));
   lines.push('---', '');
@@ -300,6 +363,7 @@ async function writeRuntimeAgyProjection(
   runtimeAgyDir: string | undefined,
   partnerId: string,
   compiledMarkdown: string,
+  resolvedEntries: readonly MaterializeSkillEntry[],
 ): Promise<string[] | undefined> {
   const trimmed = runtimeAgyDir?.trim();
   if (!trimmed) {
@@ -309,14 +373,43 @@ async function writeRuntimeAgyProjection(
   const agentPath = path.join(resolvedDir, '.agents', 'agents', `${partnerId}.md`);
   await fs.mkdir(path.dirname(agentPath), { recursive: true });
   await fs.writeFile(agentPath, compiledMarkdown, 'utf8');
+  await materializeSkillsToDir(path.join(resolvedDir, '.agents', 'skills'), resolvedEntries);
   return [resolvedDir];
+}
+
+export async function pruneStaleRuntimeAgyAgents(
+  runtimeAgyDir: string | undefined,
+  activePartnerIds: Iterable<string>,
+): Promise<string[]> {
+  const trimmed = runtimeAgyDir?.trim();
+  if (!trimmed) return [];
+  const agentsDir = path.join(path.resolve(trimmed), '.agents', 'agents');
+  let entries: fsSync.Dirent[];
+  try {
+    entries = await fs.readdir(agentsDir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const activeSet = new Set(Array.from(activePartnerIds, (id) => id.trim()).filter(Boolean));
+  const pruned: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const stem = entry.name.slice(0, -3);
+    if (activeSet.has(stem)) continue;
+    fsSync.rmSync(path.join(agentsDir, entry.name), { force: true });
+    pruned.push(stem);
+  }
+  return pruned.sort();
 }
 
 async function compileAgyPartnerFiles(
   bundle: PartnerSourceBundle,
   snapshot: PartnerRuntimeSnapshot,
   compiledRootDir: string,
+  resolvedEntries: readonly MaterializeSkillEntry[],
   defaultPassiveModels?: PassiveModelsConfig | null,
+  harnessModel?: string,
 ): Promise<{
   compiledFilePath: string;
   compiledSkillsDir: string;
@@ -332,8 +425,16 @@ async function compileAgyPartnerFiles(
     resolvedSkills: snapshot.resolvedSkills,
     harness: 'agy',
     allowedNativeTools: snapshot.allowedNativeTools,
+    delegatesTo: resolveAgyDelegatedAgents(bundle.manifest),
   });
-  const frontmatter = buildAgyFrontmatter(bundle.manifest, snapshot, defaultPassiveModels);
+  const resolvedSkillIds = resolvedEntries.map((entry) => entry.id);
+  const frontmatter = buildAgyFrontmatter(
+    bundle.manifest,
+    snapshot,
+    resolvedSkillIds,
+    defaultPassiveModels,
+    harnessModel,
+  );
   const compiledMarkdown = renderAgyMarkdown(frontmatter, byteZeroPrompt);
   const compiledFilePath = path.join(compiledRootDir, `${bundle.manifest.id}.md`);
   await fs.writeFile(compiledFilePath, compiledMarkdown, 'utf8');
@@ -350,27 +451,28 @@ export class AgyPartnerCompiler implements PartnerCompiler {
       bundle,
       harness: this.harness,
       sharedSkillsRootDir: options.sharedSkillsRootDir,
+      externalSkills: options.externalSkills,
       sharedMcpPool: options.sharedMcpPool,
     });
+    const resolvedEntries = collectResolvedSkillEntries(
+      snapshot,
+      new Map(Object.entries(bundle.privateSkillDirs)),
+      options.sharedSkillsRootDir,
+      options.externalSkills,
+    );
 
     const workspaceRoot = path.resolve(options.workspaceRoot);
     const compiledRootDir = path.resolve(
       options.compiledRootDir ?? path.join(workspaceRoot, '.bridge', 'compiled-partners'),
     );
+    const harnessModel = resolvePartnerHarnessModel(bundle.manifest, 'agy');
     const files = await compileAgyPartnerFiles(
-      bundle,
-      snapshot,
-      compiledRootDir,
-      options.defaultPassiveModels,
+      bundle, snapshot, compiledRootDir, resolvedEntries, options.defaultPassiveModels, harnessModel,
     );
     const agentsRegistryPath = await registerCompiledMount(options, workspaceRoot, compiledRootDir);
     const addDirs = await writeRuntimeAgyProjection(
-      options.runtimeAgyDir,
-      bundle.manifest.id,
-      files.compiledMarkdown,
+      options.runtimeAgyDir, bundle.manifest.id, files.compiledMarkdown, resolvedEntries,
     );
-
-    const harnessModel = resolvePartnerHarnessModel(bundle.manifest, 'agy');
     return {
       partnerId: bundle.manifest.id,
       harness: this.harness,
@@ -380,12 +482,7 @@ export class AgyPartnerCompiler implements PartnerCompiler {
       compiledSkillsDir: files.compiledSkillsDir,
       ...(agentsRegistryPath ? { agentsRegistryPath } : {}),
       ...(addDirs ? { addDirs } : {}),
-      subagentSpec: buildSubagentDispatchSpec(
-        bundle.manifest,
-        files.byteZeroPrompt,
-        snapshot,
-        options.defaultPassiveModels,
-      ),
+      subagentSpec: buildSubagentDispatchSpec(bundle.manifest, files.byteZeroPrompt, snapshot, options.defaultPassiveModels),
       snapshot,
     };
   }

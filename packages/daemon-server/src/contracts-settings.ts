@@ -23,6 +23,15 @@ import {
 export { PassiveModelsConfigSchema, type PassiveModelsConfig };
 
 import type { ImportSourceId } from './imports/types.ts';
+import {
+  DEFAULT_REMOTE_ACCESS_SETTINGS,
+  RemoteAccessSettingsSchema,
+  UpdateRemoteAccessSettingsInputSchema,
+  type RemoteAccessSettings,
+  type UpdateRemoteAccessSettingsInput,
+} from './contracts-remote-access.ts';
+
+export * from './contracts-remote-access.ts';
 
 // ---------------------------------------------------------------------------
 // Session Import Wire Contracts
@@ -115,6 +124,7 @@ export interface WorkbenchSettings {
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts: SidebarShortcutsConfig;
   readonly idleRelease: IdleReleaseSettings;
+  readonly remoteAccess?: RemoteAccessSettings;
   readonly updatedAt: string;
 }
 
@@ -129,6 +139,7 @@ export const WorkbenchSettingsSchema = z.object({
   defaultPassiveModels: PassiveModelsConfigSchema.nullable().optional(),
   sidebarShortcuts: SidebarShortcutsConfigSchema,
   idleRelease: IdleReleaseSettingsSchema,
+  remoteAccess: RemoteAccessSettingsSchema.optional(),
   updatedAt: z.string().min(1),
 });
 
@@ -143,6 +154,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
   readonly idleRelease?: Partial<IdleReleaseSettings>;
+  readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
 }
 
 export const UpdateWorkbenchSettingsInputSchema = z.object({
@@ -156,7 +168,10 @@ export const UpdateWorkbenchSettingsInputSchema = z.object({
   defaultPassiveModels: PassiveModelsConfigSchema.nullable().optional(),
   sidebarShortcuts: SidebarShortcutsConfigSchema.partial().optional(),
   idleRelease: IdleReleaseSettingsSchema.partial().optional(),
+  remoteAccess: UpdateRemoteAccessSettingsInputSchema.optional(),
 });
+
+export { DEFAULT_REMOTE_ACCESS_SETTINGS };
 
 // ---------------------------------------------------------------------------
 // Partner Detail & CRUD Contracts
@@ -209,6 +224,8 @@ export interface PartnerDetailRecord {
     readonly defaultPermissionMode?: SessionPermissionMode;
     readonly mainAgent?: boolean;
     readonly subagent?: boolean;
+    readonly mbotControlEnabled?: boolean;
+    readonly guideOnly?: boolean;
     readonly nativeTools: readonly string[];
     readonly skills: readonly string[];
     readonly mcpServers: readonly string[];
@@ -239,6 +256,8 @@ export interface UpsertPartnerInput {
   readonly defaultPermissionMode?: SessionPermissionMode | null;
   readonly mainAgent?: boolean;
   readonly subagent?: boolean;
+  readonly mbotControlEnabled?: boolean;
+  readonly guideOnly?: boolean;
   readonly nativeTools: readonly string[];
   readonly soulMarkdown: string;
   readonly mcpConfig?: {
@@ -269,6 +288,8 @@ export const UpsertPartnerInputSchema = z.object({
   defaultPermissionMode: SessionPermissionModeSchema.nullable().optional(),
   mainAgent: z.boolean().optional(),
   subagent: z.boolean().optional(),
+  mbotControlEnabled: z.boolean().optional(),
+  guideOnly: z.boolean().optional(),
   nativeTools: z.array(z.string().trim().min(1)),
   soulMarkdown: z.string().refine((value) => value.trim().length > 0, {
     message: 'soulMarkdown must not be empty.',
@@ -288,9 +309,13 @@ export interface DeletePartnerResult {
 // Smart Routes Contracts
 // ---------------------------------------------------------------------------
 
-export const SMART_ROUTE_STRATEGIES = ['ordered'] as const;
+export const SMART_ROUTE_STRATEGIES = ['auto', 'ordered'] as const;
 export const SmartRouteStrategySchema = z.enum(SMART_ROUTE_STRATEGIES);
 export type SmartRouteStrategy = z.infer<typeof SmartRouteStrategySchema>;
+
+export const SMART_ROUTE_SOURCE_TIERS = ['primary', 'secondary', 'fallback'] as const;
+export const SmartRouteSourceTierSchema = z.enum(SMART_ROUTE_SOURCE_TIERS);
+export type SmartRouteSourceTier = z.infer<typeof SmartRouteSourceTierSchema>;
 
 export const SmartRouteSourceSchema = z.object({
   engine: HarnessIdSchema,
@@ -299,16 +324,44 @@ export const SmartRouteSourceSchema = z.object({
   modelId: z.string().trim().min(1),
   label: z.string().trim().min(1).optional(),
   effortLevel: EffortLevelSchema.optional(),
+  tier: SmartRouteSourceTierSchema.optional(),
 });
 
 export type SmartRouteSource = z.infer<typeof SmartRouteSourceSchema>;
+
+export interface SmartRouteDryRunAccountSummary {
+  readonly id: string;
+  readonly label: string;
+  readonly email: string | null;
+  readonly remainingPercent?: number | null;
+}
+
+export interface SmartRouteDryRunSkippedSource {
+  readonly sourceKey: string;
+  readonly engine: HarnessId;
+  readonly modelId: string;
+  readonly providerId?: string;
+  readonly providerName?: string;
+  readonly tier: SmartRouteSourceTier;
+  readonly reason: string;
+}
+
+export interface SmartRouteDryRunResult {
+  readonly routeId: string;
+  readonly strategy: SmartRouteStrategy;
+  readonly selectedSource: SmartRouteSource | null;
+  readonly selectedTier?: SmartRouteSourceTier;
+  readonly selectedAccount?: SmartRouteDryRunAccountSummary;
+  readonly skippedSources: readonly SmartRouteDryRunSkippedSource[];
+  readonly explanation: string;
+}
 
 export const SmartRouteRecordSchema = z.object({
   id: z.string().trim().min(1),
   name: z.string().trim().min(1),
   description: z.string().trim().optional(),
   strategy: SmartRouteStrategySchema,
-  sources: z.array(SmartRouteSourceSchema).min(1),
+  sources: z.array(SmartRouteSourceSchema).min(0),
   updatedAt: z.string().min(1),
 });
 

@@ -11,6 +11,7 @@ import { useDaemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import type { PartnerDetailRecord } from '../../types/index.ts';
 import { isCustomDeletablePartner, type PartnerEditorDraft } from './partnerEditorModel.ts';
+import { filterSelectablePartners } from './partnerVisibility.ts';
 
 function CopyValueButton({ value, label }: { readonly value: string; readonly label: string }) {
   const [copied, setCopied] = useState(false);
@@ -64,7 +65,7 @@ function PartnerDelegatesCard({ partnerId, delegatesTo, readOnly, onChange }: {
   readonly onChange: (next: string[]) => void;
 }) {
   const partners = useDaemonStore((s) => s.partners);
-  const peers = useMemo(() => partners.filter((p) => p.partnerId !== partnerId), [partners, partnerId]);
+  const peers = useMemo(() => filterSelectablePartners(partners).filter((p) => p.partnerId !== partnerId), [partners, partnerId]);
 
   const toggleDelegate = (id: string, enabled: boolean): void => {
     if (!readOnly) onChange(enabled ? Array.from(new Set([...delegatesTo, id])) : delegatesTo.filter((x) => x !== id));
@@ -101,7 +102,7 @@ export function PartnerAdvancedSubpage({ detail, draft, readOnly, onPatch, onClo
   readonly onClone: () => void;
   readonly onRequestDelete: () => void;
 }) {
-  const canDelete = isCustomDeletablePartner(detail);
+  const canDelete = !detail?.manifest.guideOnly && isCustomDeletablePartner(detail);
   const sourcePath = detail?.sourceDir || `.mbot/partners/${draft.id}`;
 
   return (

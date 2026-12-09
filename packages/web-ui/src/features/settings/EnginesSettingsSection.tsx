@@ -10,6 +10,7 @@ import { Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { ClaudeLocalProviderSummary } from '../../types/index.ts';
 import { resolveEffectiveCatalog } from '../model-selector/index.ts';
+import { AgyApiProviderDetailPane } from './AgyApiProviderDetailPane.tsx';
 import { AntigravityDetailPane } from './AntigravityDetailPane.tsx';
 import { ClaudeProviderEditor } from './ClaudeProviderEditor.tsx';
 import { CustomProviderDetailPane } from './CustomProviderDetailPane.tsx';
@@ -17,6 +18,8 @@ import { ProviderRailSidebar } from './ProviderRailSidebar.tsx';
 import { SmartRoutesDetailPane } from './SmartRoutesDetailPane.tsx';
 import {
   countAgyCatalogModels,
+  isAgyApiSelection,
+  isClaudeProviderSelection,
   isSmartRoutesSelection,
   reconcileProviderSelection,
   resolveDefaultProviderSelection,
@@ -60,20 +63,22 @@ interface DetailSwitchProps {
 function ProviderDetailSwitch(props: DetailSwitchProps) {
   const enginesStatus = useDaemonStore((s) => s.enginesStatus);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
+  const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
   const { selection } = props;
   if (isSmartRoutesSelection(selection)) return <SmartRoutesDetailPane />;
-  const selectedProfile =
-    typeof selection === 'object' && 'providerId' in selection
-      ? claudeProviders.find((p) => p.id === selection.providerId) ?? null
-      : null;
   const returnDefault = (): void => { props.onClearSnippet(); props.onSelectExplicit(resolveDefaultProviderSelection(claudeProviders, props.activeClaudeProviderId)); };
 
   if (selection === 'create') {
-    return <ClaudeProviderEditor mode="create" editingProfile={null} isActiveProfile={false} initialSnippet={props.prefillSnippet} onCancel={returnDefault} onSaved={(saved) => { props.onClearSnippet(); props.onSelectExplicit({ providerId: saved.id }); }} />;
+    return <ClaudeProviderEditor mode="create" editingProfile={null} isActiveProfile={false} initialSnippet={props.prefillSnippet} onCancel={returnDefault} onSaved={(saved) => { props.onClearSnippet(); props.onSelectExplicit({ providerId: saved.id }); }} onAgySaved={(saved) => { props.onClearSnippet(); props.onSelectExplicit({ kind: 'agy-api', providerId: saved.id }); }} />;
   }
   if (selection === 'import') {
     return <ClaudeProviderEditor mode="import" editingProfile={null} isActiveProfile={false} onCancel={returnDefault} onImported={(imported) => props.onSelectExplicit({ providerId: imported.id })} onFillCreateFromImport={props.onFillCreateWithSnippet} onDirectApplied={(activeId) => { if (activeId) props.onSelectExplicit({ providerId: activeId }); }} />;
   }
+  if (isAgyApiSelection(selection)) {
+    const agyApiProfile = agyApiProviders.find((p) => p.id === selection.providerId) ?? null;
+    if (agyApiProfile) return <AgyApiProviderDetailPane profile={agyApiProfile} onAfterDelete={() => props.onSelectExplicit(resolveDefaultProviderSelection(claudeProviders, props.activeClaudeProviderId))} />;
+  }
+  const selectedProfile = isClaudeProviderSelection(selection) ? claudeProviders.find((p) => p.id === selection.providerId) ?? null : null;
   if (selectedProfile) {
     return (
       <CustomProviderDetailPane
@@ -87,9 +92,20 @@ function ProviderDetailSwitch(props: DetailSwitchProps) {
   return <AntigravityDetailPane agyStatus={enginesStatus.agy} loading={props.loading} onRefreshQuota={() => void props.runGuarded(() => daemonStore.refreshEnginesStatus(true), '刷新 Antigravity 额度失败。')} onSaveCustomPath={(p) => void props.runGuarded(() => daemonStore.saveEngineCustomPaths({ agyCustomPath: p }), '保存 Antigravity CLI 路径失败。')} />;
 }
 
+function hydrateAllProvidersInitial(): void {
+  void daemonStore.refreshEnginesStatus(false).catch(() => null);
+  void daemonStore.refreshModelsCatalog(false).catch(() => null);
+  void daemonStore.loadClaudeProviders().catch(() => null);
+  void daemonStore.fetchClaudeLocalProviders().catch(() => null);
+  void daemonStore.refreshSmartRoutes().catch(() => null);
+  void daemonStore.loadAntigravityAccounts?.().catch(() => null);
+  void daemonStore.loadAgyApiProviders?.().catch(() => null);
+}
+
 function useProvidersSplitController() {
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
+  const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
   const [initialNav] = useState<ProviderSelection | null>(() => consumeProviderNavSelection());
   const [selection, setSelection] = useState<ProviderSelection>(
     () => initialNav ?? resolveDefaultProviderSelection(claudeProviders, activeClaudeProviderId),
@@ -100,11 +116,7 @@ function useProvidersSplitController() {
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   useEffect(() => {
-    void daemonStore.refreshEnginesStatus(false).catch(() => null);
-    void daemonStore.refreshModelsCatalog(false).catch(() => null);
-    void daemonStore.loadClaudeProviders().catch(() => null);
-    void daemonStore.fetchClaudeLocalProviders().catch(() => null);
-    void daemonStore.refreshSmartRoutes().catch(() => null);
+    hydrateAllProvidersInitial();
   }, []);
 
   useEffect(() => subscribeProviderNavTarget(() => {
@@ -115,8 +127,8 @@ function useProvidersSplitController() {
   }), []);
 
   useEffect(() => {
-    setSelection((prev) => reconcileProviderSelection(prev, claudeProviders, activeClaudeProviderId, hasUserSelected));
-  }, [claudeProviders, activeClaudeProviderId, hasUserSelected]);
+    setSelection((prev) => reconcileProviderSelection(prev, claudeProviders, activeClaudeProviderId, hasUserSelected, agyApiProviders));
+  }, [claudeProviders, activeClaudeProviderId, agyApiProviders, hasUserSelected]);
 
   const selectExplicit = (next: ProviderSelection): void => { setHasUserSelected(true); setSelection(next); };
   const runGuarded = async (work: () => Promise<unknown>, fallbackMsg: string): Promise<void> => {
@@ -146,6 +158,8 @@ export function EnginesSettingsSection() {
   const localClaudeProviders = useDaemonStore((s) => s.claudeLocalProviders);
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog);
+  const agyAccounts = useDaemonStore((s) => s.agyAccounts);
+  const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
   const agyModelCounts = useMemo(
     () => countAgyCatalogModels(resolveEffectiveCatalog(modelsCatalog, { includeDisabled: true })),
     [modelsCatalog],
@@ -156,13 +170,13 @@ export function EnginesSettingsSection() {
     <div className="mbot-settings-stack">
       <ProvidersPageHeader
         loading={loading}
-        onRefreshAll={() => void ctrl.runGuarded(() => Promise.all([daemonStore.refreshEnginesStatus(true), daemonStore.refreshModelsCatalog(true), daemonStore.loadClaudeProviders(), daemonStore.fetchClaudeLocalProviders(), daemonStore.refreshSmartRoutes()]), '刷新供应商检测失败。')}
+        onRefreshAll={() => void ctrl.runGuarded(() => Promise.all([daemonStore.refreshEnginesStatus(true), daemonStore.refreshModelsCatalog(true), daemonStore.loadClaudeProviders(), daemonStore.fetchClaudeLocalProviders(), daemonStore.refreshSmartRoutes(), daemonStore.loadAntigravityAccounts?.() ?? Promise.resolve(null), daemonStore.loadAgyApiProviders?.() ?? Promise.resolve(null)]), '刷新供应商检测失败。')}
       />
       {ctrl.bannerError ? <div className="mbot-sidebar-error" role="alert">{ctrl.bannerError}</div> : null}
       <div className="mbot-providers-split">
         <ProviderRailSidebar
-          providers={claudeProviders} activeProviderId={activeClaudeProviderId} agyStatus={enginesStatus.agy}
-          agyModelCounts={agyModelCounts} localProviders={localClaudeProviders} selection={ctrl.selection}
+          providers={claudeProviders} activeProviderId={activeClaudeProviderId} agyApiProviders={agyApiProviders} agyStatus={enginesStatus.agy}
+          agyModelCounts={agyModelCounts} agyAccountsCount={agyAccounts.length} localProviders={localClaudeProviders} selection={ctrl.selection}
           smartRoutesCount={smartRoutes.length} quickImporting={ctrl.quickImporting}
           onSelect={(next) => { ctrl.setPrefillSnippet(null); ctrl.selectExplicit(next); }}
           onQuickImportLocal={(item) => void ctrl.quickImportLocal(item)}

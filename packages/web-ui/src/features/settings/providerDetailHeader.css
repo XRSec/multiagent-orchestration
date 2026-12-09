@@ -1,0 +1,234 @@
+/**
+ * Purpose: Scoped stylesheet for the unified 72px ProviderDetailHeaderShell and matching left-rail header alignment.
+ * Context: Consumed by ProviderDetailHeaderShell.tsx and future provider rail headers inside Settings -> 模型供应商.
+ * Exports/Usage: Imported by ProviderDetailHeaderShell.tsx.
+ * Prerequisites: src/styles/tokens.css and src/styles/components.css.
+ */
+
+.mbot-pr-smart-rail-header {
+  min-height: 72px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+}
+
+.mbot-pdh-wrap {
+  min-height: 72px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+}
+
+.mbot-pdh {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  width: 100%;
+  min-width: 0;
+}
+
+.mbot-pdh__identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.mbot-pdh__avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: var(--weight-semibold);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.mbot-pdh__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-pdh__name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mbot-pdh__title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.mbot-pdh__subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-pdh__actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.mbot-pdh__status {
+  flex-shrink: 0;
+}
+
+.mbot-pdh__primary-btn {
+  height: 32px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mbot-pdh-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mbot-pdh-more-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-pdh-more-btn:hover,
+.mbot-pdh-more-btn--open {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-pdh-more-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mbot-pdh-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-float);
+  min-width: 176px;
+  padding: 5px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mbot-pdh-menu__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background-color: var(--border-subtle);
+}
+
+.mbot-pdh-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-composer);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-pdh-menu__item:hover:not(:disabled),
+.mbot-pdh-menu__item:focus-visible:not(:disabled) {
+  background-color: var(--surface-hover);
+  outline: none;
+}
+
+.mbot-pdh-menu__item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.mbot-pdh-menu__item--danger {
+  color: var(--status-danger);
+}
+
+.mbot-pdh-menu__item--danger:hover:not(:disabled),
+.mbot-pdh-menu__item--danger:focus-visible:not(:disabled) {
+  background-color: var(--status-danger-soft);
+}
+
+.mbot-pdh-menu__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mbot-pdh__notice {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 520px) {
+  .mbot-pdh__actions {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+}

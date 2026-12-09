@@ -14,6 +14,36 @@ export {
 } from './SidebarIconButton.tsx';
 export { SidebarIconRail, type SidebarIconRailProps } from './SidebarIconRail.tsx';
 export { PartnersRosterSection, type PartnersRosterSectionProps } from './PartnersRosterSection.tsx';
+export { GroupChatsSection, type GroupChatsSectionProps } from './GroupChatsSection.tsx';
+export {
+  RestoreBundledGroupsDialog,
+  type RestoreBundledGroupsDialogProps,
+} from './RestoreBundledGroupsDialog.tsx';
+export {
+  canSubmitBundledGroupRestore,
+  getBundledGroupRestoreHint,
+  getInitialSelectedBundledGroupIds,
+  resolveBundledGroupSelectionOnOverwriteToggle,
+  resolveEligibleRestoreGroupIds,
+  shouldRenderGroupChatsSection,
+  type GroupChatsVisibilityInput,
+} from './bundledGroupsModel.ts';
+export {
+  GROUP_CHATS_COLLAPSED_STORAGE_KEY,
+  deriveSidebarGroupChats,
+  filterAndSortGroupChats,
+  isSidebarGroupChat,
+  partitionGroupChatsAndSessions,
+  readGroupChatsCollapsed,
+  summarizeCollapsedGroupAttention,
+  writeGroupChatsCollapsed,
+  type CollapsedGroupAttentionSummary,
+  type DeriveSidebarGroupChatsInput,
+  type DeriveSidebarGroupChatsResult,
+  type FilterAndSortGroupChatsInput,
+  type GroupAttentionInput,
+  type GroupChatsPartition,
+} from './sidebarGroupChats.ts';
 export { ConversationRow, type ConversationRowProps } from './ConversationRow.tsx';
 export {
   ConversationDeleteDialog,

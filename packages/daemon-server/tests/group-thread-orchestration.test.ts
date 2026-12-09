@@ -451,12 +451,12 @@ describe('Multi-partner group, thread isolation, FIFO/steer, handoff, and harnes
       assert.deepEqual(updated.allowedTools, ['Read', 'Grep', 'Glob', 'Skill']);
       assert.deepEqual(service.listPartners().find((p) => p.partnerId === 'skill-auditor')?.allowedTools, ['Read', 'Grep', 'Glob', 'Skill']);
       const claudeArtifact = await service.sessionPool.compilePartner('skill-auditor', 'claude-code', externalProjectDir);
-      assert.equal(claudeArtifact.compiledPluginDir, undefined);
+      assert.ok(claudeArtifact.compiledPluginDir, 'Claude Code projects granted skills into compiledPluginDir');
       const compiledMarkdown = fs.readFileSync(claudeArtifact.compiledFilePath, 'utf8');
       assert.match(compiledMarkdown, /^mcpServers:\n  - "mbot-runtime"$/m);
       assert.equal(
-        fs.existsSync(path.join(path.dirname(claudeArtifact.compiledFilePath), '..', 'claude-plugins', 'skill-auditor')),
-        false,
+        fs.existsSync(path.join(claudeArtifact.compiledPluginDir, 'skills')),
+        true,
       );
       assert.deepEqual(claudeArtifact.snapshot.allowedNativeTools, ['Read', 'Grep', 'Glob', 'Skill']);
     } finally {

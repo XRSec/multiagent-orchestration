@@ -56,7 +56,11 @@ CREATE TABLE IF NOT EXISTS managed_harness_runs (
   duration_ms INTEGER,
   launch_command_json TEXT,
   notify_on_complete INTEGER NOT NULL DEFAULT 0,
-  completion_notified_at TEXT
+  completion_notified_at TEXT,
+  affair_key TEXT,
+  provider_id TEXT,
+  agy_account_id TEXT,
+  gemini_dir TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_managed_harness_runs_conv_started
@@ -119,6 +123,10 @@ function mapRunRow(row: SqlRow): ManagedHarnessRunRecord {
     ...(launchCommand ? { launchCommand } : {}),
     notifyOnComplete: row.notify_on_complete === 1 || row.notify_on_complete === true,
     completionNotifiedAt: asOptString(row.completion_notified_at),
+    affairKey: asOptString(row.affair_key),
+    providerId: asOptString(row.provider_id),
+    agyAccountId: asOptString(row.agy_account_id),
+    geminiDir: asOptString(row.gemini_dir),
   };
 }
 
@@ -131,6 +139,23 @@ function ensureCompletionNotifyColumns(db: DatabaseSync): void {
   if (!names.has('completion_notified_at')) {
     db.exec('ALTER TABLE managed_harness_runs ADD COLUMN completion_notified_at TEXT;');
   }
+  if (!names.has('affair_key')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN affair_key TEXT;');
+  }
+}
+
+function ensureProvenanceColumns(db: DatabaseSync): void {
+  const cols = db.prepare('PRAGMA table_info(managed_harness_runs)').all() as Array<{ name?: string }>;
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('provider_id')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN provider_id TEXT;');
+  }
+  if (!names.has('agy_account_id')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN agy_account_id TEXT;');
+  }
+  if (!names.has('gemini_dir')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN gemini_dir TEXT;');
+  }
 }
 
 const UPSERT_RUN_SQL = `
@@ -140,8 +165,9 @@ INSERT INTO managed_harness_runs (
   requested_model, resolved_model, model_source, effort_level, permission_mode,
   status, broker_managed, prompt, thinking_buffer, text_buffer, tool_calls_json,
   final_output, error_message, context_tokens, started_at, updated_at,
-  completed_at, duration_ms, launch_command_json, notify_on_complete, completion_notified_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  completed_at, duration_ms, launch_command_json, notify_on_complete, completion_notified_at, affair_key,
+  provider_id, agy_account_id, gemini_dir
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id) DO UPDATE SET
   parent_conversation_id = excluded.parent_conversation_id,
   parent_thread_id = excluded.parent_thread_id,
@@ -172,7 +198,11 @@ ON CONFLICT(run_id) DO UPDATE SET
   duration_ms = excluded.duration_ms,
   launch_command_json = COALESCE(excluded.launch_command_json, managed_harness_runs.launch_command_json),
   notify_on_complete = excluded.notify_on_complete,
-  completion_notified_at = COALESCE(excluded.completion_notified_at, managed_harness_runs.completion_notified_at)
+  completion_notified_at = COALESCE(excluded.completion_notified_at, managed_harness_runs.completion_notified_at),
+  affair_key = COALESCE(excluded.affair_key, managed_harness_runs.affair_key),
+  provider_id = COALESCE(excluded.provider_id, managed_harness_runs.provider_id),
+  agy_account_id = COALESCE(excluded.agy_account_id, managed_harness_runs.agy_account_id),
+  gemini_dir = COALESCE(excluded.gemini_dir, managed_harness_runs.gemini_dir)
 `;
 
 export class ManagedHarnessStore {
@@ -183,6 +213,7 @@ export class ManagedHarnessStore {
     this.db.exec(MANAGED_HARNESS_SCHEMA_SQL);
     ensureLaunchCommandColumn(this.db, 'managed_harness_runs');
     ensureCompletionNotifyColumns(this.db);
+    ensureProvenanceColumns(this.db);
   }
 
   upsertRun(record: ManagedHarnessRunRecord): ManagedHarnessRunRecord {
@@ -218,6 +249,10 @@ export class ManagedHarnessStore {
       serializeLaunchCommand(record.launchCommand),
       record.notifyOnComplete ? 1 : 0,
       record.completionNotifiedAt ?? null,
+      record.affairKey ?? null,
+      record.providerId ?? null,
+      record.agyAccountId ?? null,
+      record.geminiDir ?? null,
     ];
     this.db.prepare(UPSERT_RUN_SQL).run(...params);
     return record;

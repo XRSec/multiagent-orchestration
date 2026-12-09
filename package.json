@@ -13,6 +13,8 @@
     "dev:broker": "node packages/agent-bridge/src/broker/cli.ts",
     "dev:daemon": "node --watch packages/daemon-server/src/cli.ts",
     "dev:ui": "npm --prefix packages/web-ui run dev",
+    "dev:desktop": "npm --prefix packages/desktop run dev",
+    "build:desktop": "npm run build:ui && npm --prefix packages/desktop run build:mac",
     "verify": "npm --prefix packages/agent-bridge run verify && npm --prefix packages/daemon-server run verify && npm --prefix packages/web-ui run verify"
   }
 }

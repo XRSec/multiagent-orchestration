@@ -1,0 +1,22 @@
+{
+  "id": "github-monitor",
+  "name": "GitHub",
+  "description": "GitHub PR、Issues 与关注动态监控官：实时监控个人 PR、指派/参与的 Issues、关注仓库与 Issues 动态，通过 gh CLI 拉取状态变化并输出高信噪比行动简报。",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "intelligence"
+  ]
+}

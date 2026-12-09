@@ -12,6 +12,7 @@ import type {
   ResolvedSkillGrant,
   RuntimeMcpBinding,
 } from '../contracts.ts';
+import type { ExternalSkillSource } from '../compiler/skill-projection-helper.ts';
 import type { McpToolResultBucket } from '../gateway/index.ts';
 import { postHttpMcpJsonRpc } from './http-mcp-client.ts';
 import { StdioMcpPool } from './stdio-mcp-pool.ts';
@@ -26,6 +27,7 @@ import {
   type BlackboardDigestStatus,
   type BlackboardEntry,
   type BlackboardReader,
+  type BoardReadAccessContext,
   type CodemodeBoardTools,
   type PeerActivityQueryParams,
 } from './board-tools.ts';
@@ -46,33 +48,49 @@ import {
   type ReadonlyCliInput,
   type ReadonlyCliResult,
 } from './readonly-cli.ts';
+import {
+  MBOT_CONTROL_FORBIDDEN_CODE,
+  createCodemodeControlTools,
+  isMbotControlAuthorized,
+  type CodemodeControlTools,
+  type CreateCodemodeControlToolsOptions,
+  type MbotControlAuthInput,
+  type MbotControlBridge,
+} from './control-tools.ts';
+import {
+  MBOT_WORKFLOW_FORBIDDEN_CODE,
+  SCOUT_WORKFLOW_FORBIDDEN_CODE,
+  createCodemodeWorkflowTools,
+  type ActivateWorkflowToolInput,
+  type AdvanceWorkflowToolInput,
+  type CodemodeWorkflowTools,
+  type ControlWorkflowToolInput,
+  type CreateCodemodeWorkflowToolsOptions,
+  type WorkflowControlActionInput,
+  type WorkflowRuntimeBridge,
+  type WorkflowStageDefInput,
+  type WorkflowStageStatusInput,
+} from './workflow-tools.ts';
 
 export {
-  createCodemodeBoardTools,
-  InMemoryBlackboardReader,
-  type BlackboardCompactResult,
-  type BlackboardDigestPatch,
-  type BlackboardDigestPrefix,
-  type BlackboardDigestRecord,
-  type BlackboardDigestScopeType,
-  type BlackboardDigestStatus,
-  type BlackboardEntry,
-  type BlackboardReader,
-  type CodemodeBoardTools,
-  type PeerActivityQueryParams,
+  createCodemodeBoardTools, InMemoryBlackboardReader,
+  type BlackboardCompactResult, type BlackboardDigestPatch, type BlackboardDigestPrefix,
+  type BlackboardDigestRecord, type BlackboardDigestScopeType, type BlackboardDigestStatus,
+  type BlackboardEntry, type BlackboardReader, type BoardReadAccessContext,
+  type CodemodeBoardTools, type PeerActivityQueryParams,
   createCodemodeHarnessTools,
-  type CodemodeHarnessTools,
-  type ManagedHarnessAbortResult,
-  type ManagedHarnessListItem,
-  type ManagedHarnessReadResult,
-  type ManagedHarnessSpawnResult,
-  type ManagedHarnessSteerResult,
-  type ManagedHarnessToolBridge,
-  type ManagedHarnessWaitSummary,
-  type SpawnHarnessInput,
-  executeReadonlyCli,
-  type ReadonlyCliInput,
-  type ReadonlyCliResult,
+  type CodemodeHarnessTools, type ManagedHarnessAbortResult, type ManagedHarnessListItem,
+  type ManagedHarnessReadResult, type ManagedHarnessSpawnResult, type ManagedHarnessSteerResult,
+  type ManagedHarnessToolBridge, type ManagedHarnessWaitSummary, type SpawnHarnessInput,
+  executeReadonlyCli, type ReadonlyCliInput, type ReadonlyCliResult,
+  MBOT_CONTROL_FORBIDDEN_CODE, createCodemodeControlTools, isMbotControlAuthorized,
+  type CodemodeControlTools, type CreateCodemodeControlToolsOptions,
+  type MbotControlAuthInput, type MbotControlBridge,
+  MBOT_WORKFLOW_FORBIDDEN_CODE, SCOUT_WORKFLOW_FORBIDDEN_CODE, createCodemodeWorkflowTools,
+  type ActivateWorkflowToolInput, type AdvanceWorkflowToolInput, type CodemodeWorkflowTools,
+  type ControlWorkflowToolInput, type CreateCodemodeWorkflowToolsOptions,
+  type WorkflowControlActionInput, type WorkflowRuntimeBridge,
+  type WorkflowStageDefInput, type WorkflowStageStatusInput,
 };
 
 export interface McpToolDescriptor {
@@ -82,7 +100,8 @@ export interface McpToolDescriptor {
   inputSchema?: Record<string, unknown>;
 }
 
-export interface CodemodeToolsApi extends CodemodeBoardTools, CodemodeHarnessTools {
+export interface CodemodeToolsApi
+  extends CodemodeBoardTools, CodemodeHarnessTools, CodemodeControlTools, CodemodeWorkflowTools {
   list_skills(input?: Record<string, never>): Promise<{
     skills: Array<{
       id: string;
@@ -93,6 +112,11 @@ export interface CodemodeToolsApi extends CodemodeBoardTools, CodemodeHarnessToo
     }>;
   }>;
   load_skill(input: { id: string; resourcePath?: string }): Promise<{
+    id: string;
+    resourcePath: string;
+    content: string;
+  }>;
+  read_skill(input: { id: string; resourcePath?: string }): Promise<{
     id: string;
     resourcePath: string;
     content: string;
@@ -125,12 +149,24 @@ export interface CreateCodemodeToolsApiOptions {
   skillsRootDir?: string;
   privateSkillsDir?: string;
   resolveSkillRoot?: (skill: ResolvedSkillGrant) => string;
+  extraSkills?: () => readonly ExternalSkillSource[];
   snapshot: PartnerRuntimeSnapshot;
   preparedMcp?: PreparedMcpGatewaySession;
   stdioPool?: StdioMcpPool;
   resultBucket?: McpToolResultBucket;
   blackboard?: BlackboardReader;
   managedHarnesses?: ManagedHarnessToolBridge;
+  mbotControlEnabled?: boolean;
+  isManagedChild?: boolean;
+  readonly isReadonlyScout?: boolean;
+  readonly isCrossConvAuthorized?: boolean;
+  readonly currentConversationId?: string;
+  readonly currentCwd?: string;
+  readonly isMbotControlAuthorized?: boolean;
+  readonly resolveConversationCwd?: (conversationId: string) => Promise<string | null> | string | null;
+  readonly boardAccessContext?: BoardReadAccessContext;
+  controlBridge?: MbotControlBridge;
+  readonly workflow?: WorkflowRuntimeBridge;
   mcpCallTimeoutMs?: number;
   customMcpInvoker?: (input: {
     binding: RuntimeMcpBinding;
@@ -239,16 +275,60 @@ function requireAllowedBinding(
   return binding;
 }
 
+function toExtraSkillGrant(ext: ExternalSkillSource): ResolvedSkillGrant {
+  return {
+    name: ext.id,
+    source: ext.source === 'partner' ? 'private' : 'shared',
+    sourceDir: ext.sourceDir,
+    relativeMountPath: `./skills/${ext.id}`,
+    contentSha256: '',
+    pinned: false,
+    description: ext.description ?? '',
+  };
+}
+
+function collectEffectiveSkillGrants(
+  grantMap: Map<string, ResolvedSkillGrant>,
+  extraSkills?: () => readonly ExternalSkillSource[],
+): Map<string, ResolvedSkillGrant> {
+  const effective = new Map<string, ResolvedSkillGrant>(grantMap);
+  for (const ext of extraSkills?.() ?? []) {
+    if (!effective.has(ext.id)) {
+      effective.set(ext.id, toExtraSkillGrant(ext));
+    }
+  }
+  return effective;
+}
+
 function buildSkillTools(
   partnerId: string,
   skillsRootDir: string,
   grantMap: Map<string, ResolvedSkillGrant>,
   privateSkillsDir?: string,
   resolveSkillRoot?: (skill: ResolvedSkillGrant) => string,
-): Pick<CodemodeToolsApi, 'list_skills' | 'load_skill'> {
+  extraSkills?: () => readonly ExternalSkillSource[],
+): Pick<CodemodeToolsApi, 'list_skills' | 'load_skill' | 'read_skill'> {
+  const readSkill = async (input: { id: string; resourcePath?: string }) => {
+    const skillId = validateSkillId(input.id);
+    const effective = collectEffectiveSkillGrants(grantMap, extraSkills);
+    const grant = effective.get(skillId);
+    if (!grant) {
+      throw new Error(`Skill "${skillId}" is not granted to partner "${partnerId}".`);
+    }
+    const skillRoot = resolveSkillRoot
+      ? path.resolve(resolveSkillRoot(grant))
+      : grant.sourceDir?.trim()
+        ? path.resolve(grant.sourceDir)
+        : grant.source === 'private' && privateSkillsDir
+          ? path.resolve(privateSkillsDir, skillId)
+          : path.resolve(skillsRootDir, skillId);
+    const { safeRelPath, absPath } = await resolveConfinedSkillFile(skillRoot, skillId, input.resourcePath);
+    const content = await fs.readFile(absPath, 'utf8');
+    return { id: skillId, resourcePath: safeRelPath, content };
+  };
   return {
     async list_skills() {
-      const skills = [...grantMap.values()]
+      const skills = [...collectEffectiveSkillGrants(grantMap, extraSkills).values()]
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((skill) => ({
           id: skill.name,
@@ -259,25 +339,8 @@ function buildSkillTools(
         }));
       return { skills };
     },
-    async load_skill(input) {
-      const skillId = validateSkillId(input.id);
-      const grant = grantMap.get(skillId);
-      if (!grant) {
-        throw new Error(`Skill "${skillId}" is not granted to partner "${partnerId}".`);
-      }
-      const skillRoot = resolveSkillRoot
-        ? path.resolve(resolveSkillRoot(grant))
-        : grant.source === 'private' && privateSkillsDir
-          ? path.resolve(privateSkillsDir, skillId)
-          : path.resolve(skillsRootDir, skillId);
-      const { safeRelPath, absPath } = await resolveConfinedSkillFile(
-        skillRoot,
-        skillId,
-        input.resourcePath,
-      );
-      const content = await fs.readFile(absPath, 'utf8');
-      return { id: skillId, resourcePath: safeRelPath, content };
-    },
+    read_skill: readSkill,
+    load_skill: readSkill,
   };
 }
 
@@ -340,7 +403,12 @@ function buildMcpTools(
   };
 }
 
-export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): CodemodeToolsApi {
+function buildSkillAndMcpTools(
+  options: CreateCodemodeToolsApiOptions,
+): Pick<
+  CodemodeToolsApi,
+  'list_skills' | 'load_skill' | 'read_skill' | 'search_tools' | 'describe_namespace' | 'call_mcp'
+> {
   const skillsRootDir = path.resolve(
     options.skillsRootDir ?? path.join(path.resolve(options.workspaceRoot), '.mbot', 'skills'),
   );
@@ -352,10 +420,8 @@ export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): 
     (options.preparedMcp?.activeBindings ?? []).map((binding) => [binding.name, binding]),
   );
   const allowedServers = new Set(options.snapshot.resolvedMcpServers.map((s) => s.name));
-  const blackboard = options.blackboard ?? new InMemoryBlackboardReader();
   const timeoutMs = options.mcpCallTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS;
   const stdioPool = options.stdioPool ?? new StdioMcpPool();
-
   return {
     ...buildSkillTools(
       options.partnerId,
@@ -363,10 +429,49 @@ export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): 
       grantMap,
       privateSkillsDir,
       options.resolveSkillRoot,
+      options.extraSkills,
     ),
     ...buildMcpTools(options, allowedServers, bindingMap, timeoutMs, stdioPool),
-    ...createCodemodeBoardTools(options.conversationId, blackboard),
+  };
+}
+
+function buildBoardToolsSection(options: CreateCodemodeToolsApiOptions): CodemodeBoardTools {
+  const blackboard = options.blackboard ?? new InMemoryBlackboardReader();
+  const controlAuth =
+    options.isMbotControlAuthorized ??
+    isMbotControlAuthorized({
+      partnerId: options.partnerId,
+      mbotControlEnabled: options.mbotControlEnabled,
+      isManagedChild: options.isManagedChild,
+    });
+  const isCrossConvAuthorized = options.isCrossConvAuthorized ?? controlAuth;
+  return createCodemodeBoardTools(options.conversationId, blackboard, {
+    currentConversationId: options.currentConversationId ?? options.conversationId,
+    currentCwd: options.currentCwd ?? options.workspaceRoot,
+    isMbotControlAuthorized: controlAuth,
+    isCrossConvAuthorized,
+    ...(options.resolveConversationCwd ? { resolveConversationCwd: options.resolveConversationCwd } : {}),
+    ...(options.boardAccessContext ? { accessContext: options.boardAccessContext } : {}),
+  });
+}
+
+export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): CodemodeToolsApi {
+  return {
+    ...buildSkillAndMcpTools(options),
+    ...buildBoardToolsSection(options),
     ...createCodemodeHarnessTools(options.managedHarnesses),
+    ...createCodemodeControlTools({
+      partnerId: options.partnerId,
+      mbotControlEnabled: options.mbotControlEnabled,
+      isManagedChild: options.isManagedChild,
+      bridge: options.controlBridge,
+    }),
+    ...createCodemodeWorkflowTools({
+      bridge: options.workflow,
+      partnerId: options.partnerId,
+      isManagedChild: options.isManagedChild,
+      isReadonlyScout: options.isReadonlyScout,
+    }),
     async run_readonly_cmd(input) {
       return executeReadonlyCli({
         command: input.command,

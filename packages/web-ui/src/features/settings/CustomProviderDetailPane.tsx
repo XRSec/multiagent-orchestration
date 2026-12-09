@@ -6,23 +6,23 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
-  Pencil,
   Plus,
-  Power,
   RefreshCw,
   Search,
   Square,
-  Trash2,
-  Unplug,
 } from 'lucide-react';
-import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
+import { Badge, Button, Input } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ClaudeProviderModelEntry, ClaudeProviderProfile, EngineRuntimeStatus } from '../../types/index.ts';
 import { ProviderConfigEditPanel, ProviderConfigSummaryStrip } from './CustomProviderConfigForm.tsx';
+import {
+  ProviderDetailHeaderShell,
+  buildCanonicalProviderMenuItems,
+  sanitizeProviderSubtitleUrl,
+} from './ProviderDetailHeaderShell.tsx';
 import {
   addManualClaudeModel,
   buildFetchModelsInput,
@@ -36,65 +36,86 @@ import {
   validateClaudeProviderDraft,
   type ClaudeProviderDraft,
 } from './claudeProviderModel.ts';
+import { ProviderModelRowItem } from './ProviderModelRowItem.tsx';
+import { renameProviderModel, serializeProviderModels } from './modelDisplayName.ts';
 import { partitionClaudeModelsByEnabled, resolveProviderBadgeInitial } from './providerSplitModel.ts';
+import './agyApiProvider.css';
 
 type DetailFeedback = { readonly tone: 'ok' | 'danger'; readonly text: string } | null;
 
 interface DetailHeaderProps {
   readonly profile: ClaudeProviderProfile;
   readonly isActive: boolean;
-  readonly hasOverride: boolean;
-  readonly editingConfig: boolean;
   readonly busy: boolean;
   readonly onActivate: () => void;
+  readonly onStartRename: () => void;
   readonly onToggleEdit: () => void;
   readonly onDisconnect: () => void;
   readonly onDelete: () => void;
 }
 
 function ProviderDetailHeader(props: DetailHeaderProps) {
-  const initial = resolveProviderBadgeInitial(props.profile.name);
+  const toggleAction = props.isActive ? props.onDisconnect : props.onActivate;
+  const overflowItems = buildCanonicalProviderMenuItems({
+    onRename: props.onStartRename,
+    onEditSettings: props.onToggleEdit,
+    isEnabled: props.isActive,
+    onToggleEnabled: toggleAction,
+    onDelete: props.onDelete,
+    renameDisabled: props.busy,
+    editSettingsDisabled: props.busy,
+    toggleDisabled: props.busy,
+    deleteDisabled: props.busy,
+  });
   return (
-    <div className="mbot-pd-head">
-      <div className="mbot-pd-head__identity">
-        <span className="mbot-pd-head__avatar" aria-hidden="true">{initial}</span>
-        <div className="mbot-pd-head__titles">
-          <div className="mbot-pd-head__name-row">
-            <h3 className="mbot-pd-head__title">{props.profile.name}</h3>
-            <Badge tone={props.isActive ? 'ok' : 'neutral'} size="xs">
-              {props.isActive ? <><CheckCircle2 size={10} /><span>使用中</span></> : '未激活'}
-            </Badge>
-          </div>
-          <div className="mbot-pd-head__sub">Claude Code · 自定义</div>
-        </div>
-      </div>
-      <div className="mbot-pd-head__actions">
-        {!props.isActive ? <Button type="button" variant="cta" size="xs" disabled={props.busy} onClick={props.onActivate}><Power size={12} /><span>启用</span></Button> : null}
-        <Button type="button" variant="secondary" size="xs" disabled={props.busy} onClick={props.onToggleEdit}><Pencil size={12} /><span>{props.editingConfig ? '收起配置' : '编辑配置'}</span></Button>
-        {props.isActive || props.hasOverride ? <Button type="button" variant="ghost" size="xs" disabled={props.busy} onClick={props.onDisconnect}><Unplug size={12} /><span>断开</span></Button> : null}
-        <Button type="button" variant="danger" size="xs" disabled={props.busy} onClick={props.onDelete}><Trash2 size={12} /><span>删除</span></Button>
-      </div>
-    </div>
+    <ProviderDetailHeaderShell
+      avatar={resolveProviderBadgeInitial(props.profile.name)}
+      name={props.profile.name}
+      accessBadge="Anthropic API"
+      subtitle={sanitizeProviderSubtitleUrl(props.profile.baseUrl) ?? 'Claude Code · 自定义'}
+      statusBadge={props.isActive ? { label: '已启用', tone: 'connected' } : { label: '未启用', tone: 'disabled' }}
+      primaryAction={{
+        label: props.isActive ? '停用' : '启用',
+        variant: props.isActive ? 'secondary' : 'primary',
+        disabled: props.busy,
+        onClick: toggleAction,
+      }}
+      overflowItems={overflowItems}
+      testId="custom-provider-detail-header"
+    />
   );
 }
 
-function ProviderModelRow({
-  model,
+function CustomProviderInlineRename({
+  initialName,
   busy,
-  onToggle,
+  onSave,
+  onCancel,
 }: {
-  readonly model: ClaudeProviderModelEntry;
+  readonly initialName: string;
   readonly busy: boolean;
-  readonly onToggle: (id: string, enabled: boolean) => void;
+  readonly onSave: (nextName: string) => void;
+  readonly onCancel: () => void;
 }) {
+  const [nameInput, setNameInput] = useState(initialName);
+  const trimmed = nameInput.trim();
   return (
-    <div className={`mbot-cp-model-row${model.enabled ? '' : ' mbot-cp-model-row--disabled'}`} role="listitem">
-      <div className="mbot-cp-model-row__meta">
-        <span className="mbot-cp-model-row__name">{model.displayName && model.displayName !== model.id ? model.displayName : model.id}</span>
-        {model.displayName && model.displayName !== model.id ? <code className="mbot-cp-model-row__id">{model.id}</code> : null}
-        {model.source ? <Badge tone="outline" size="xs" mono>{model.source}</Badge> : null}
+    <div className="mbot-pd-rename-bar" role="region" aria-label="重命名供应商">
+      <Input
+        size="sm"
+        value={nameInput}
+        placeholder="输入新的供应商名称"
+        aria-label="新的供应商名称"
+        onChange={(e) => setNameInput(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && trimmed) { e.preventDefault(); onSave(trimmed); }
+          if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+        }}
+      />
+      <div className="mbot-pd-rename-bar__actions">
+        <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onCancel}>取消</Button>
+        <Button type="button" variant="cta" size="xs" loading={busy} disabled={!trimmed} onClick={() => onSave(trimmed)}>保存名称</Button>
       </div>
-      <Switch checked={model.enabled} disabled={busy} ariaLabel={`启用模型 ${model.id}`} onCheckedChange={(checked) => onToggle(model.id, checked)} />
     </div>
   );
 }
@@ -106,6 +127,7 @@ function ProviderDisabledModelsCollapse({
   busy,
   onToggleExpanded,
   onToggleModel,
+  onRenameModel,
 }: {
   readonly disabledModels: readonly ClaudeProviderModelEntry[];
   readonly isSearching: boolean;
@@ -113,6 +135,7 @@ function ProviderDisabledModelsCollapse({
   readonly busy: boolean;
   readonly onToggleExpanded: () => void;
   readonly onToggleModel: (id: string, enabled: boolean) => void;
+  readonly onRenameModel: (id: string, nextDisplayName: string) => void;
 }) {
   if (disabledModels.length === 0) return null;
   const open = isSearching || expanded;
@@ -124,7 +147,9 @@ function ProviderDisabledModelsCollapse({
       </button>
       {open ? (
         <div className="mbot-pd-models-list" role="list" aria-label="已停用的供应商模型">
-          {disabledModels.map((m) => <ProviderModelRow key={m.id} model={m} busy={busy} onToggle={onToggleModel} />)}
+          {disabledModels.map((m) => (
+            <ProviderModelRowItem key={m.id} model={m} busy={busy} onToggle={onToggleModel} onRename={onRenameModel} />
+          ))}
         </div>
       ) : null}
     </div>
@@ -186,6 +211,7 @@ function ProviderModelsListBody({
   busy,
   onToggleExpanded,
   onToggleModel,
+  onRenameModel,
 }: {
   readonly models: readonly ClaudeProviderModelEntry[];
   readonly filtered: readonly ClaudeProviderModelEntry[];
@@ -195,6 +221,7 @@ function ProviderModelsListBody({
   readonly busy: boolean;
   readonly onToggleExpanded: () => void;
   readonly onToggleModel: (id: string, checked: boolean) => void;
+  readonly onRenameModel: (id: string, nextDisplayName: string) => void;
 }) {
   if (models.length === 0) return <div className="mbot-cp-models-empty">暂无模型，点击「拉取模型」或「添加模型」加入可用模型。</div>;
   if (filtered.length === 0) return <div className="mbot-cp-models-empty">{`未找到匹配「${searchQuery}」的模型。`}</div>;
@@ -202,14 +229,17 @@ function ProviderModelsListBody({
     <>
       {partitioned.enabled.length > 0 ? (
         <div className="mbot-pd-models-list" role="list" aria-label="供应商模型列表">
-          {partitioned.enabled.map((m) => <ProviderModelRow key={m.id} model={m} busy={busy} onToggle={onToggleModel} />)}
+          {partitioned.enabled.map((m) => (
+            <ProviderModelRowItem key={m.id} model={m} busy={busy} onToggle={onToggleModel} onRename={onRenameModel} />
+          ))}
         </div>
       ) : (
         <div className="mbot-cp-models-empty">当前筛选下无已启用模型，可在下方「已停用」分组重新开启。</div>
       )}
       <ProviderDisabledModelsCollapse
         disabledModels={partitioned.disabled} isSearching={searchQuery.trim().length > 0}
-        expanded={disabledExpanded} busy={busy} onToggleExpanded={onToggleExpanded} onToggleModel={onToggleModel}
+        expanded={disabledExpanded} busy={busy} onToggleExpanded={onToggleExpanded}
+        onToggleModel={onToggleModel} onRenameModel={onRenameModel}
       />
     </>
   );
@@ -220,14 +250,17 @@ function ProviderModelsSection(props: {
   readonly searchQuery: string;
   readonly showAddModel: boolean;
   readonly manualModelId: string;
+  readonly manualDisplayName: string;
   readonly busy: boolean;
   readonly fetching: boolean;
   readonly onSearchChange: (v: string) => void;
   readonly onToggleAddModel: () => void;
   readonly onManualInputChange: (v: string) => void;
+  readonly onManualDisplayNameChange: (v: string) => void;
   readonly onFetchModels: () => void;
   readonly onAddManualModel: () => void;
   readonly onToggleModel: (id: string, checked: boolean) => void;
+  readonly onRenameModel: (id: string, nextDisplayName: string) => void;
   readonly onBatchToggle: (enabled: boolean) => void;
 }) {
   const [disabledExpanded, setDisabledExpanded] = useState(false);
@@ -246,6 +279,7 @@ function ProviderModelsSection(props: {
       {props.showAddModel ? (
         <div className="mbot-cp-models-toolbar">
           <Input size="sm" value={props.manualModelId} placeholder="输入模型 ID（如 claude-sonnet-4-5）" aria-label="新增模型 ID" onChange={(e) => props.onManualInputChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); props.onAddManualModel(); } }} />
+          <Input size="sm" value={props.manualDisplayName} placeholder="显示名（留空自动美化）" aria-label="显示名" onChange={(e) => props.onManualDisplayNameChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); props.onAddManualModel(); } }} />
           <Button type="button" variant="cta" size="sm" disabled={props.busy || !props.manualModelId.trim()} onClick={props.onAddManualModel}>确认添加</Button>
         </div>
       ) : null}
@@ -253,6 +287,7 @@ function ProviderModelsSection(props: {
         models={models} filtered={filtered} partitioned={partitioned} searchQuery={props.searchQuery}
         disabledExpanded={disabledExpanded} busy={props.busy || props.fetching}
         onToggleExpanded={() => setDisabledExpanded((v) => !v)} onToggleModel={props.onToggleModel}
+        onRenameModel={props.onRenameModel}
       />
     </div>
   );
@@ -269,7 +304,11 @@ async function persistProviderModels(
   if (lockUi) setBusy(true);
   setFeedback(null);
   try {
-    await daemonStore.saveClaudeProvider({ ...profile, models: [...nextModels], updatedAt: new Date().toISOString() });
+    await daemonStore.saveClaudeProvider({
+      ...profile,
+      models: serializeProviderModels(nextModels),
+      updatedAt: new Date().toISOString(),
+    });
     if (successMsg) setFeedback({ tone: 'ok', text: successMsg });
   } catch (err) {
     setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '保存模型列表失败。' });
@@ -288,7 +327,11 @@ async function fetchAndSaveModels(
   try {
     const res = await daemonStore.fetchClaudeProviderModels(input);
     const merged = mergeFetchedClaudeModels(profile.models ?? [], res.models);
-    await daemonStore.saveClaudeProvider({ ...profile, models: merged, updatedAt: new Date().toISOString() });
+    await daemonStore.saveClaudeProvider({
+      ...profile,
+      models: serializeProviderModels(merged),
+      updatedAt: new Date().toISOString(),
+    });
     setFeedback({ tone: 'ok', text: `已拉取 ${res.models.length} 个模型并保存，当前共 ${merged.length} 个。` });
   } catch (err) {
     setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '拉取模型失败。' });
@@ -309,22 +352,22 @@ async function executeDetailMutation(
 }
 
 function useCustomProviderDetailController(profile: ClaudeProviderProfile, onAfterDelete: (deleted: ClaudeProviderProfile) => void) {
+  const [renaming, setRenaming] = useState(false);
   const [editingConfig, setEditingConfig] = useState(false);
   const [draft, setDraft] = useState<ClaudeProviderDraft>(() => profileToClaudeProviderDraft(profile));
   const [showSecrets, setShowSecrets] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddModel, setShowAddModel] = useState(false);
   const [manualModelId, setManualModelId] = useState('');
+  const [manualDisplayName, setManualDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [feedback, setFeedback] = useState<DetailFeedback>(null);
 
   useEffect(() => {
     setDraft(profileToClaudeProviderDraft(profile));
-    setEditingConfig(false);
-    setShowSecrets(false);
-    setShowAddModel(false);
-    setFeedback(null);
+    setRenaming(false); setEditingConfig(false); setShowSecrets(false);
+    setShowAddModel(false); setManualDisplayName(''); setFeedback(null);
   }, [profile.id]);
 
   useEffect(() => {
@@ -338,18 +381,18 @@ function useCustomProviderDetailController(profile: ClaudeProviderProfile, onAft
     await runMutation(async () => {
       const payload = draftToClaudeProviderProfile({ ...draft, models: profile.models ?? [] });
       await daemonStore.saveClaudeProvider(payload);
-      setEditingConfig(false);
-      setShowSecrets(false);
+      setEditingConfig(false); setShowSecrets(false);
       return `已保存供应商「${payload.name}」配置。`;
     }, '保存供应商配置失败。');
   };
 
   return {
-    editingConfig, setEditingConfig, draft, setDraft, showSecrets, setShowSecrets,
+    renaming, setRenaming, editingConfig, setEditingConfig, draft, setDraft, showSecrets, setShowSecrets,
     searchQuery, setSearchQuery, showAddModel, setShowAddModel, manualModelId, setManualModelId,
-    busy, setBusy, fetching, setFetching, feedback, setFeedback,
+    manualDisplayName, setManualDisplayName, busy, setBusy, fetching, setFetching, feedback, setFeedback,
     activate: () => void runMutation(async () => { await daemonStore.activateClaudeProvider(profile.id); return `已启用供应商「${profile.name}」。`; }, '启用失败。'),
-    disconnect: () => void runMutation(async () => { await daemonStore.applyClaudeProviderConfig({ clear: true }); await daemonStore.loadClaudeProviders().catch(() => null); return '已断开当前激活供应商，恢复默认环境。'; }, '断开失败。'),
+    disconnect: () => void runMutation(async () => { await daemonStore.applyClaudeProviderConfig({ clear: true }); await daemonStore.loadClaudeProviders().catch(() => null); return '已停用当前激活供应商，恢复默认环境。'; }, '停用失败。'),
+    rename: (nextName: string) => void runMutation(async () => { await daemonStore.saveClaudeProvider({ ...profile, ...(profile.models ? { models: serializeProviderModels(profile.models) } : {}), name: nextName, updatedAt: new Date().toISOString() }); setRenaming(false); return `已重命名为「${nextName}」。`; }, '重命名失败。'),
     remove: () => void runMutation(async () => { await daemonStore.deleteClaudeProvider(profile.id); onAfterDelete(profile); return `已删除「${profile.name}」。`; }, '删除失败。'),
     saveConfig: () => void saveConfig(),
   };
@@ -373,7 +416,13 @@ export function CustomProviderDetailPane({
   const c = useCustomProviderDetailController(profile, onAfterDelete);
   return (
     <div className="mbot-pd-pane" aria-label={`${profile.name} 详情`}>
-      <ProviderDetailHeader profile={profile} isActive={isActive} hasOverride={claudeStatus.authSource === 'env-override'} editingConfig={c.editingConfig} busy={c.busy || c.fetching} onActivate={c.activate} onToggleEdit={() => { c.setDraft(profileToClaudeProviderDraft(profile)); c.setShowSecrets(false); c.setEditingConfig((v) => !v); }} onDisconnect={c.disconnect} onDelete={c.remove} />
+      <ProviderDetailHeader
+        profile={profile} isActive={isActive} busy={c.busy || c.fetching}
+        onActivate={c.activate} onStartRename={() => { c.setEditingConfig(false); c.setRenaming(true); }}
+        onToggleEdit={() => { c.setRenaming(false); c.setDraft(profileToClaudeProviderDraft(profile)); c.setShowSecrets(false); c.setEditingConfig((v) => !v); }}
+        onDisconnect={c.disconnect} onDelete={c.remove}
+      />
+      {c.renaming ? <CustomProviderInlineRename initialName={profile.name} busy={c.busy} onSave={c.rename} onCancel={() => c.setRenaming(false)} /> : null}
       {c.editingConfig ? (
         <ProviderConfigEditPanel draft={c.draft} claudeStatus={claudeStatus} showSecrets={c.showSecrets} saving={c.busy} enginesSaving={enginesSaving} onToggleSecrets={() => c.setShowSecrets((v) => !v)} onPatch={(p) => c.setDraft((prev) => ({ ...prev, ...p }))} onSaveCustomPath={onSaveCustomPath} onCancel={() => { c.setDraft(profileToClaudeProviderDraft(profile)); c.setShowSecrets(false); c.setEditingConfig(false); }} onSave={c.saveConfig} />
       ) : (
@@ -381,11 +430,14 @@ export function CustomProviderDetailPane({
       )}
       {c.feedback ? <div className={`mbot-eng-feedback mbot-eng-feedback--${c.feedback.tone}`}>{c.feedback.text}</div> : null}
       <ProviderModelsSection
-        profile={profile} searchQuery={c.searchQuery} showAddModel={c.showAddModel} manualModelId={c.manualModelId} busy={c.busy} fetching={c.fetching}
-        onSearchChange={c.setSearchQuery} onToggleAddModel={() => c.setShowAddModel((v) => !v)} onManualInputChange={c.setManualModelId}
+        profile={profile} searchQuery={c.searchQuery} showAddModel={c.showAddModel} manualModelId={c.manualModelId}
+        manualDisplayName={c.manualDisplayName} busy={c.busy} fetching={c.fetching}
+        onSearchChange={c.setSearchQuery} onToggleAddModel={() => c.setShowAddModel((v) => !v)}
+        onManualInputChange={c.setManualModelId} onManualDisplayNameChange={c.setManualDisplayName}
         onFetchModels={() => void fetchAndSaveModels(profile, c.setFetching, c.setFeedback)}
-        onAddManualModel={() => { const next = addManualClaudeModel(profile.models ?? [], c.manualModelId); c.setManualModelId(''); c.setShowAddModel(false); void persistProviderModels(profile, next, c.setBusy, c.setFeedback, '已添加模型并保存。'); }}
+        onAddManualModel={() => { if (!c.manualModelId.trim()) return; const next = addManualClaudeModel(profile.models ?? [], c.manualModelId, c.manualDisplayName); c.setManualModelId(''); c.setManualDisplayName(''); c.setShowAddModel(false); void persistProviderModels(profile, next, c.setBusy, c.setFeedback, '已添加模型并保存。'); }}
         onToggleModel={(id, checked) => void persistProviderModels(profile, toggleClaudeModelEnabled(profile.models ?? [], id, checked), c.setBusy, c.setFeedback, undefined, false)}
+        onRenameModel={(id, nextName) => void persistProviderModels(profile, renameProviderModel(profile.models ?? [], id, nextName), c.setBusy, c.setFeedback, undefined, false)}
         onBatchToggle={(enabled) => void persistProviderModels(profile, setFilteredClaudeModelsEnabled(profile.models ?? [], c.searchQuery, enabled), c.setBusy, c.setFeedback)}
       />
     </div>

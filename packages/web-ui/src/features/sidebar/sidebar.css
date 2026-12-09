@@ -84,6 +84,7 @@
 .mbot-header-icon-btn:focus-visible,
 .mbot-nav-row:focus-visible,
 .mbot-partner-row:focus-visible,
+.mbot-partner-row__config-btn:focus-visible,
 .mbot-partner-strip__hit:focus-visible,
 .mbot-conv-row:focus-visible,
 .mbot-conv-more-btn:focus-visible,
@@ -253,6 +254,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 0 8px 12px;
   display: flex;
   flex-direction: column;
@@ -275,6 +278,8 @@
   font-size: 11.5px;
   font-weight: var(--weight-medium);
   white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
   cursor: pointer;
 }
 
@@ -365,6 +370,8 @@
   align-items: center;
   gap: 2px;
   border-radius: 8px;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color var(--motion-fast) var(--motion-ease-out);
 }
 
@@ -374,6 +381,7 @@
 
 .mbot-partner-row-wrap--selected,
 .mbot-partner-row-wrap--selected:hover {
+  border-radius: 8px;
   background-color: var(--sidebar-item-active-bg);
   color: var(--sidebar-item-active-fg);
   box-shadow: inset 0 0 0 1px var(--sidebar-item-active-border);
@@ -390,9 +398,20 @@
   border: none;
   border-radius: 8px;
   background: transparent;
+  box-shadow: none;
   color: inherit;
   text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
   cursor: pointer;
+}
+
+.mbot-partner-row:hover,
+.mbot-partner-row--selected,
+.mbot-partner-row--selected:hover {
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .mbot-partner-row__config-btn {
@@ -415,7 +434,7 @@
 }
 
 .mbot-partner-row-wrap:hover .mbot-partner-row__config-btn,
-.mbot-partner-row-wrap:focus-within .mbot-partner-row__config-btn {
+.mbot-partner-row__config-btn:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
@@ -423,6 +442,17 @@
 .mbot-partner-row__config-btn:hover {
   background-color: var(--bg-elevated);
   color: var(--text-primary);
+}
+
+.mbot-partner-row-wrap--selected:hover .mbot-partner-row__config-btn,
+.mbot-partner-row-wrap--selected .mbot-partner-row__config-btn:focus-visible { color: var(--sidebar-item-active-fg); }
+
+.mbot-partner-row-wrap--selected .mbot-partner-row__config-btn:hover {
+  background-color: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+
+@media (hover: none) {
+  .mbot-partner-row__config-btn { opacity: 0.85; pointer-events: auto; }
 }
 
 .mbot-partner-row__avatar {

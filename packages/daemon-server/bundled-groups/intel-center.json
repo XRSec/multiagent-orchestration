@@ -1,0 +1,33 @@
+{
+  "id": "intel-center",
+  "title": "情报中心",
+  "description": "聚合 GitHub、X、小红书与 Gemini 情报通道动态，提炼跨平台关联趋势与待办行动项，按定时巡检与结论优先格式汇报。",
+  "replyMode": "lead",
+  "cwdTemplate": "~",
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "github-monitor",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "x-intel",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "xhs-intel",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "gemini-quick-intel",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "gemini-deep-research",
+      "role": "specialist"
+    }
+  ]
+}

@@ -158,4 +158,15 @@ export class DaemonImportStore {
       .get(daemonSessionId) as SqlRow | undefined;
     return row ? asNumber(row.max_seq) : 0;
   }
+
+  hasPartnerMessageForTurn(conversationId: string, turnId: string, threadId: string | null = null): boolean {
+    const row = this.#store.db
+      .prepare(
+        `SELECT 1 FROM messages
+         WHERE conversation_id = ? AND turn_id = ? AND sender_kind = 'partner' AND thread_id IS ?
+         LIMIT 1`,
+      )
+      .get(conversationId, turnId, threadId) as SqlRow | undefined;
+    return Boolean(row);
+  }
 }

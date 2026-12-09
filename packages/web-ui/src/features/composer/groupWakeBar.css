@@ -1,0 +1,100 @@
+/**
+ * Purpose: Subtle inline status pill bar styles for coalesced multi-member group wakes above ComposerBar.
+ * Context: Replaces heavy ComposerQueuePanel drawer in multi-member group chats using tokens.css variables.
+ * Exports/Usage: Imported by GroupWakeBar.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-group-wake-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 4px 6px;
+}
+
+.mbot-group-wake-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 6px 3px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--bg-elevated) 78%, var(--bg-sidebar));
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.mbot-group-wake-label {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.mbot-group-wake-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mbot-group-wake-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border: none;
+  border-radius: var(--radius-full);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    opacity var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-group-wake-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.mbot-group-wake-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mbot-group-wake-btn--steer {
+  color: var(--status-info);
+  background-color: var(--status-info-soft);
+}
+
+.mbot-group-wake-btn--steer:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--status-info) 20%, transparent);
+}
+
+.mbot-group-wake-btn--cancel {
+  color: var(--text-tertiary);
+  background-color: transparent;
+}
+
+.mbot-group-wake-btn--cancel:hover:not(:disabled) {
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-group-wake-btn {
+    transition: none;
+  }
+}

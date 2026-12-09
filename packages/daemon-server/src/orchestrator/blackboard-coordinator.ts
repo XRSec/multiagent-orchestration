@@ -8,19 +8,19 @@ import type { PartnerOrchestrationHub } from '@multiagent/agent-bridge';
 import type { HarnessId, SessionRole, TurnUsageMetrics } from '@multiagent/agent-bridge/contracts';
 import {
   BLACKBOARD_HIGH_WATERMARK, assembleBlackboardOutboundPrompt, buildToolFootprintDigest,
-  compactAndLearn, distillPreTurnIntent, estimateTokenCount,
+  compactAndLearn, distillPreTurnIntent, persistBeat2RichEntries,
   recordPostTurnEntry, shouldBypassL0Perception, type CompactAndLearnResult,
-  type GroupBlackboardStore, type PerceptionPartnerInfo, type PreTurnPerceptionResult,
+  type GroupAffairsStore, type GroupBlackboardStore, type PerceptionPartnerInfo, type PreTurnPerceptionResult,
 } from '../blackboard/index.ts';
-import { computeContextTokensFromUsage } from '../blackboard/perception-distiller.ts';
 import {
-  EPOCH_HARD_ROLLOVER_TOKENS, EPOCH_SOFT_PREWARM_TOKENS, EPOCH_TAIL_VERBATIM_TURNS,
-  shouldDistillConversation, type CompanionBriefResult, type CompanionDistillerService,
+  EPOCH_HARD_ROLLOVER_TOKENS, EPOCH_SOFT_PREWARM_TOKENS,
+  shouldDistillConversation, type Beat2DistilledPayload, type CompanionBriefResult, type CompanionDistillerService,
 } from '../blackboard/companion-distiller.ts';
+import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
 import { CompanionSessionStore } from '../blackboard/companion-session-store.ts';
 import { buildConversationCompanionSnapshot } from '../blackboard/companion-snapshot.ts';
 import { EpochStore, type SessionEpochRecord } from '../blackboard/epoch-store.ts';
-import { buildEpochHandoffPacket, formatEpochHandoffPrompt, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
+import { formatEpochHandoffPrompt, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
 import type { BlackboardDigestRecord, BlackboardPageResult } from '../blackboard/types.ts';
 import type {
   ChatMessageRecord, ConversationBlackboardSnapshot, ConversationCompanionSnapshot,
@@ -28,14 +28,17 @@ import type {
 } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import {
+  buildConversationBlackboardSnapshot,
+  buildCoordinatorHandoffPacket,
   buildCreateDigestPatch,
   buildMutateDigestPatch,
+  collectActiveAffairHints,
   collectActiveGroupDigestHints,
   extractTouchedFiles,
   isEpochHydrationNeeded,
   runBeat1WithAsyncBackfill,
 } from './blackboard-coordinator-helpers.ts';
-import { getTurnExternalSessionId, getTurnPromptTokens, getTurnUsage } from './scope-turn-handler.ts';
+import { resolveTurnEpochUsageAndSync } from './epoch-usage-helper.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
 
 export interface BlackboardCoordinatorOptions {
@@ -43,10 +46,13 @@ export interface BlackboardCoordinatorOptions {
   readonly blackboardStore: GroupBlackboardStore;
   readonly orchestration: PartnerOrchestrationHub;
   readonly epochStore?: EpochStore;
+  readonly affairsStore?: GroupAffairsStore;
+  readonly workflowStore?: GroupWorkflowStore;
   readonly companionDistiller?: CompanionDistillerService;
   readonly getSessionRole?: (conversationId: string, partnerId?: string) => SessionRole | undefined;
   readonly prewarmTokens?: number;
   readonly rolloverTokens?: number;
+  readonly stateDir?: string;
   readonly getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
   readonly appendChatMessage: (input: {
     conversationId: string; threadId?: string | null; senderKind: SenderKind; senderId: string;
@@ -67,9 +73,12 @@ export class BlackboardCoordinator {
   readonly #epochStore: EpochStore;
   readonly #companionSessionStore: CompanionSessionStore;
   readonly #companionDistiller?: CompanionDistillerService;
+  #affairsStore?: GroupAffairsStore;
+  #workflowStore?: GroupWorkflowStore;
   readonly #getSessionRole?: (conversationId: string, partnerId?: string) => SessionRole | undefined;
   readonly #prewarmTokens: number;
   readonly #rolloverTokens: number;
+  readonly #stateDir?: string;
   readonly #getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
   readonly #appendChatMessage: BlackboardCoordinatorOptions['appendChatMessage'];
   readonly #pendingWork = new Map<string, Promise<void>>();
@@ -85,15 +94,20 @@ export class BlackboardCoordinator {
     this.#epochStore = options.epochStore ?? new EpochStore(options.blackboardStore.db);
     this.#companionSessionStore = new CompanionSessionStore(options.blackboardStore.db);
     this.#companionDistiller = options.companionDistiller;
+    this.#affairsStore = options.affairsStore;
+    this.#workflowStore = options.workflowStore;
     this.#getSessionRole = options.getSessionRole;
     this.#prewarmTokens = options.prewarmTokens ?? EPOCH_SOFT_PREWARM_TOKENS;
     this.#rolloverTokens = options.rolloverTokens ?? EPOCH_HARD_ROLLOVER_TOKENS;
+    this.#stateDir = options.stateDir;
     this.#getPartnerDelegates = options.getPartnerDelegates;
     this.#appendChatMessage = options.appendChatMessage;
   }
 
   get epochStore(): EpochStore { return this.#epochStore; }
   get companionDistiller(): CompanionDistillerService | undefined { return this.#companionDistiller; }
+  setAffairsStore(affairsStore?: GroupAffairsStore): void { this.#affairsStore = affairsStore; }
+  setWorkflowStore(workflowStore?: GroupWorkflowStore): void { this.#workflowStore = workflowStore; }
   isCompactOrLearnCommand(content: string): boolean { return SLASH_COMPACT_LEARN_RE.test(content.trim()); }
 
   recordManagedHarnessFootprint(conversationId: string, touchedFiles: readonly string[]): void {
@@ -137,7 +151,7 @@ export class BlackboardCoordinator {
         }
       }
     }
-    const result = await compactAndLearn({ conversationId, store: this.#blackboard, force: true });
+    const result = await this.#compactBoard(conversationId, true);
     const summary = result.compacted
       ? `Blackboard compacted: folded ${result.foldedCount} entries, kept ${result.keptCount}, patches=${result.patches.length}, lease_epoch=${result.newLeaseEpoch}.`
       : `Blackboard compact skipped: unarchived=${result.unarchivedCount}, lease_epoch=${result.newLeaseEpoch}.`;
@@ -163,17 +177,9 @@ export class BlackboardCoordinator {
     if (this.#companionDistiller && shouldDistillConversation(sessionRole, distillMode)) {
       const peerIndexHint = this.buildPeerIndexHint(input.conversation.cwd, input.conversation.id);
       companionBrief = await runBeat1WithAsyncBackfill({
-        distiller: this.#companionDistiller,
-        blackboard: this.#blackboard,
-        pendingTurnUserTexts: this.#pendingTurnUserTexts,
-        conversation: input.conversation,
-        userText: input.userText,
-        rawMessageId: input.rawMessageId,
-        sessionRole,
-        distillMode,
-        peerIndexHint,
-        knownPartnerIds: partners.map((p) => p.partnerId),
-        mentions: input.explicitMentions,
+        distiller: this.#companionDistiller, blackboard: this.#blackboard, pendingTurnUserTexts: this.#pendingTurnUserTexts,
+        conversation: input.conversation, userText: input.userText, rawMessageId: input.rawMessageId,
+        sessionRole, distillMode, peerIndexHint, knownPartnerIds: partners.map((p) => p.partnerId), mentions: input.explicitMentions,
       });
     }
     const gate = shouldBypassL0Perception({ text: input.userText, knownPartnerIds: partners.map((p) => p.partnerId), mentions: input.explicitMentions });
@@ -202,12 +208,8 @@ export class BlackboardCoordinator {
     const packet = this.buildHandoffPacket(input.conversationId, previousEpoch.epochNo + 1);
     const endEntrySeq = this.getLatestEntrySeq(input.conversationId);
     const nextEpoch = this.#epochStore.rotateEpoch({
-      conversationId: input.conversationId,
-      partnerId: input.partnerId,
-      endEntrySeq,
-      handoffPacketJson: JSON.stringify(packet),
-      harness: input.nextHarness,
-      nextHarness: input.nextHarness,
+      conversationId: input.conversationId, partnerId: input.partnerId, endEntrySeq,
+      handoffPacketJson: JSON.stringify(packet), harness: input.nextHarness, nextHarness: input.nextHarness,
     });
     this.#blackboard.incrementGroupLeaseEpoch(input.conversationId);
     this.#pendingHandoffPrompts.set(nextEpoch.id, formatEpochHandoffPrompt(packet));
@@ -234,10 +236,14 @@ export class BlackboardCoordinator {
     const hasActiveEngineSession = pendingHandoff ? false : (input.hasActiveEngineSession ?? Boolean(persisted?.externalSessionId));
     const handoffPrompt =
       pendingHandoff ?? this.resolveHandoffPromptIfTurnZero(input.conversationId, input.partnerId, activeEpoch, forceFresh);
+    const cursor = this.#blackboard.getCursor(input.conversationId, input.partnerId);
     const assembled = assembleBlackboardOutboundPrompt({
       conversationId: input.conversationId, partnerId: input.partnerId, userText: input.userText,
       store: this.#blackboard, perceivedIntent: input.perceivedIntent, companionBrief: input.companionBrief,
       handoffPrompt, hasActiveEngineSession, forceFresh, nowMs: input.nowMs, hotLeaseTtlMs: input.hotLeaseTtlMs,
+      affairs: this.#affairsStore?.listAffairs(input.conversationId),
+      workflow: this.#workflowStore?.getWorkflowSnapshot(input.conversationId),
+      sinceMs: cursor?.lastTurnAtMs,
     });
     if (assembled.mode === 'snapshot' && handoffPrompt) {
       this.#hydratedEpochIds.add(activeEpoch.id);
@@ -256,17 +262,14 @@ export class BlackboardCoordinator {
     usage?: TurnUsageMetrics;
   }): void {
     const conv = this.#store.getConversation(input.conversationId);
-    const activeEpoch = this.#epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.harness);
-    this.#pendingHandoffPrompts.delete(activeEpoch.id);
-    const cursor = this.#blackboard.getCursor(input.conversationId, input.partnerId);
-    const prevTokens = Math.max(cursor?.estimatedTokens ?? 0, activeEpoch.contextTokens);
-    const usage = input.usage ?? getTurnUsage(input.settled);
-    const usageTokens = computeContextTokensFromUsage(usage);
-    const deltaEstimate = (getTurnPromptTokens(input.settled) ?? 0) + estimateTokenCount(input.replyText);
-    const contextTokens = usageTokens ?? (prevTokens + Math.max(1, deltaEstimate));
-    const updatedEpoch =
-      this.#epochStore.updateEpochTokens(activeEpoch.id, contextTokens, getTurnExternalSessionId(input.settled), undefined, input.harness) ??
-      activeEpoch;
+    const { activeEpoch: updatedEpoch, contextTokens, deltaEstimate } = resolveTurnEpochUsageAndSync({
+      epochStore: this.#epochStore, blackboard: this.#blackboard, store: this.#store, stateDir: this.#stateDir,
+      conversationId: input.conversationId, partnerId: input.partnerId, harness: input.harness,
+      settled: input.settled, replyText: input.replyText, explicitUsage: input.usage,
+      getLatestEntrySeq: () => this.getLatestEntrySeq(input.conversationId),
+      buildHandoffPacket: (epochNo) => this.buildHandoffPacket(input.conversationId, epochNo),
+    });
+    this.#pendingHandoffPrompts.delete(updatedEpoch.id);
 
     const distillMode = this.#blackboard.getConversationDistillMode(input.conversationId);
     const sessionRole = this.#getSessionRole?.(input.conversationId, input.partnerId) ?? 'primary';
@@ -302,23 +305,60 @@ export class BlackboardCoordinator {
     const pendingUserText = this.#pendingTurnUserTexts.get(input.conversationId);
     this.#pendingTurnUserTexts.delete(input.conversationId);
     const activeDigests = collectActiveGroupDigestHints(this.#blackboard, input.conversationId);
+    const activeAffairs = collectActiveAffairHints(this.#affairsStore, input.conversationId);
     const footprint = buildToolFootprintDigest({ summary: `${input.partnerId} turn`, rawBytes, touchedFiles });
     void this.#companionDistiller.enqueueBeat2PostTurn({
       conversationId: input.conversationId, actorId: input.partnerId, content: input.replyText,
       userText: pendingUserText, assistantReply: input.replyText,
       rawMessageId: input.settled?.turnId, cwd: input.cwd, toolFootprint: footprint, touchedFiles, activeDigests,
+      ...(activeAffairs.length > 0 ? { activeAffairs } : {}),
       coalesceKey: `${input.conversationId}:${input.partnerId}`,
-      onDistilled: (payload) => {
-        recordPostTurnEntry(this.#blackboard, {
-          conversationId: input.conversationId, actorId: input.partnerId, summary: payload.fact,
-          cwd: payload.cwd ?? input.cwd ?? null, fact: payload.fact, inferredIntent: payload.inferredIntent,
-          rawMessageId: input.settled?.turnId, rawBytes, touchedFiles, updateCursorPartnerId: input.partnerId,
-          contextTokens: input.contextTokens, deltaTokensEstimate: input.deltaEstimate,
-        });
-        if (payload.digestPatches && payload.digestPatches.length > 0) {
-          try { this.#blackboard.applyDigestPatches(input.conversationId, payload.digestPatches); } catch { /* Non-fatal. */ }
-        }
-      },
+      onDistilled: (payload) => this.persistDistilledBeat2(input, rawBytes, touchedFiles, pendingUserText, payload),
+    });
+  }
+
+  private persistDistilledBeat2(
+    input: {
+      conversationId: string; partnerId: string; settled: ActiveTurnTracker | null;
+      replyText: string; cwd?: string; contextTokens: number; deltaEstimate: number;
+    },
+    rawBytes: number, touchedFiles: readonly string[], pendingUserText: string | undefined, payload: Beat2DistilledPayload,
+  ): void {
+    const cwd = payload.cwd ?? input.cwd ?? null;
+    const rawMessageId = input.settled?.turnId ?? null;
+    if (this.#affairsStore) {
+      this.#persistRichBeat2(this.#affairsStore, input, { rawBytes, touchedFiles, pendingUserText, payload, cwd, rawMessageId });
+    } else {
+      recordPostTurnEntry(this.#blackboard, {
+        conversationId: input.conversationId, actorId: input.partnerId, summary: payload.fact,
+        cwd, fact: payload.fact, inferredIntent: payload.inferredIntent, rawMessageId: rawMessageId ?? undefined,
+        rawBytes, touchedFiles, updateCursorPartnerId: input.partnerId,
+        contextTokens: input.contextTokens, deltaTokensEstimate: input.deltaEstimate,
+      });
+    }
+    if (payload.digestPatches?.length) {
+      try { this.#blackboard.applyDigestPatches(input.conversationId, payload.digestPatches); } catch { /* Non-fatal. */ }
+    }
+  }
+
+  #persistRichBeat2(
+    affairsStore: GroupAffairsStore,
+    input: { conversationId: string; partnerId: string; replyText: string; contextTokens: number },
+    meta: { rawBytes: number; touchedFiles: readonly string[]; pendingUserText?: string; payload: Beat2DistilledPayload; cwd: string | null; rawMessageId: string | null },
+  ): void {
+    const { payload } = meta;
+    const res = persistBeat2RichEntries({
+      store: this.#blackboard, affairsStore, conversationId: input.conversationId, actorId: input.partnerId,
+      fact: payload.fact, inferredIntent: payload.inferredIntent, anchors: payload.anchors, normalized: payload.normalized,
+      corrections: payload.corrections, userText: payload.userText ?? meta.pendingUserText,
+      assistantReply: payload.assistantReply ?? input.replyText, rawMessageId: meta.rawMessageId, rawBytes: meta.rawBytes,
+      cwd: meta.cwd, touchedFiles: meta.touchedFiles, items: payload.items, affairPatches: payload.affairPatches,
+    });
+    const lastSeq = res.entries[res.entries.length - 1]?.entrySeq;
+    if (lastSeq === undefined) return;
+    this.#blackboard.upsertCursor({
+      conversationId: input.conversationId, partnerId: input.partnerId,
+      lastSeenEntrySeq: lastSeq, estimatedTokens: input.contextTokens, lastTurnAtMs: Date.now(),
     });
   }
 
@@ -337,7 +377,7 @@ export class BlackboardCoordinator {
       });
     }
     if (allowDistill && this.#blackboard.listEntries(conversationId, { archived: false }).length >= BLACKBOARD_HIGH_WATERMARK) {
-      void compactAndLearn({ conversationId, store: this.#blackboard });
+      void this.#compactBoard(conversationId);
     }
   }
 
@@ -375,16 +415,9 @@ export class BlackboardCoordinator {
   }
 
   private buildHandoffPacket(conversationId: string, epochNo: number): EpochHandoffPacket {
-    const digests = [
-      ...this.#blackboard.listDigests({ scopeType: 'global', status: 'active' }),
-      ...this.#blackboard.listDigests({ scopeType: 'workspace', conversationId, status: 'active' }),
-      ...this.#blackboard.listDigests({ scopeType: 'group', conversationId, status: 'active' }),
-    ];
-    const entries = this.#blackboard.listEntries(conversationId, { archived: false, limit: 30, order: 'desc' }).reverse();
-    const recentTurns = this.#blackboard.listRecentRawMessages(conversationId, EPOCH_TAIL_VERBATIM_TURNS).map((m) => ({
-      role: m.senderKind, actor: m.senderId, content: m.content, rawMessageId: m.id,
-    }));
-    return buildEpochHandoffPacket({ epochNo, digests, entries, recentTurns, tailTurnsLimit: EPOCH_TAIL_VERBATIM_TURNS });
+    return buildCoordinatorHandoffPacket({
+      blackboard: this.#blackboard, affairsStore: this.#affairsStore, workflowStore: this.#workflowStore, conversationId, epochNo,
+    });
   }
 
   private getLatestEntrySeq(conversationId: string): number {
@@ -400,25 +433,12 @@ export class BlackboardCoordinator {
 
   getConversationBlackboard(conversationId: string): ConversationBlackboardSnapshot {
     this.requireConversation(conversationId);
-    const unarchived = this.#blackboard.listEntries(conversationId, { archived: false, order: 'asc' });
-    return {
-      conversationId, leaseEpoch: this.#blackboard.getGroupLeaseEpoch(conversationId), unarchivedCount: unarchived.length,
-      digests: {
-        global: this.#blackboard.listDigests({ scopeType: 'global', status: 'active' }),
-        workspace: this.#blackboard.listDigests({ scopeType: 'workspace', conversationId, status: 'active' }),
-        group: this.#blackboard.listDigests({ scopeType: 'group', conversationId, status: 'active' }),
-      },
-      entries: unarchived, cursors: this.#blackboard.listCursors(conversationId),
-    };
+    return buildConversationBlackboardSnapshot(this.#blackboard, conversationId);
   }
 
   getConversationCompanionSnapshot(conversationId: string): ConversationCompanionSnapshot {
     this.requireConversation(conversationId);
-    return buildConversationCompanionSnapshot({
-      conversationId,
-      blackboard: this.#blackboard,
-      sessionStore: this.#companionSessionStore,
-    });
+    return buildConversationCompanionSnapshot({ conversationId, blackboard: this.#blackboard, sessionStore: this.#companionSessionStore });
   }
 
   pageBlackboardEntries(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): BlackboardPageResult {
@@ -438,7 +458,15 @@ export class BlackboardCoordinator {
 
   compactConversationBlackboard(conversationId: string, options?: { force?: boolean }): Promise<CompactAndLearnResult> {
     this.requireConversation(conversationId);
-    return compactAndLearn({ conversationId, store: this.#blackboard, force: options?.force ?? true });
+    return this.#compactBoard(conversationId, options?.force ?? true);
+  }
+
+  #compactBoard(conversationId: string, force?: boolean): Promise<CompactAndLearnResult> {
+    const protectedEntrySeqs = this.#affairsStore?.getActiveProtectedEntrySeqs(conversationId);
+    return compactAndLearn({
+      conversationId, store: this.#blackboard, affairsStore: this.#affairsStore,
+      ...(protectedEntrySeqs ? { protectedEntrySeqs } : {}), ...(force !== undefined ? { force } : {}),
+    });
   }
 
   private requireConversation(conversationId: string): ConversationRecord {

@@ -182,6 +182,50 @@ function NativeToolsCapabilityGroup({ nativeTools, query, readOnly, onChange }: 
   );
 }
 
+function matchesMbotControlQuery(query: string): boolean {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return true;
+  return 'mbot-control mbot 管理控制面 控制面 创建伙伴 修改配置 派发对话 高权限'.includes(clean);
+}
+
+function MbotControlCapabilityGroup({ draft, query, readOnly, onPatch }: {
+  readonly draft: PartnerEditorDraft;
+  readonly query: string;
+  readonly readOnly: boolean;
+  readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+}) {
+  if (!matchesMbotControlQuery(query)) return null;
+  return (
+    <div className="mbot-pedit-section" data-testid="partner-cap-mbot-control">
+      <div className="mbot-pedit-section__head">
+        <div className="mbot-pedit-section__title-wrap">
+          <span className="mbot-pedit-section__title">控制面与编排能力</span>
+          <Badge tone="warn" size="xs">高权限 · 仅默认对 @default 开启</Badge>
+        </div>
+      </div>
+      <div className="mbot-cindy-cap-row">
+        <div className="mbot-cindy-cap-row__info">
+          <div className="mbot-cindy-cap-row__title">
+            <span>MBot 管理控制面 (创建伙伴 / 修改配置 / 派发对话)</span>
+            <span className="mbot-cindy-cap-row__id">@mbot-control</span>
+          </div>
+          <div className="mbot-cindy-cap-row__desc mbot-cindy-cap-row__desc--wrap">
+            受管子 Harness 强制禁用；不暴露权限审批或明文密钥
+          </div>
+        </div>
+        <div className="mbot-cindy-cap-row__actions">
+          <Switch
+            checked={draft.mbotControlEnabled}
+            disabled={readOnly}
+            ariaLabel="启用 MBot 管理控制面"
+            onCheckedChange={(checked) => onPatch({ mbotControlEnabled: checked })}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function PartnerCapabilitiesSubpage({ draft, readOnly, onPatch }: {
   readonly draft: PartnerEditorDraft;
   readonly readOnly: boolean;
@@ -199,12 +243,13 @@ export function PartnerCapabilitiesSubpage({ draft, readOnly, onPatch }: {
       <Input
         size="sm"
         value={query}
-        placeholder="搜索技能包或原生工具…"
+        placeholder="搜索技能包、原生工具或控制面…"
         aria-label="搜索伙伴能力"
         leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />}
         trailing={query ? <Button type="button" variant="ghost" size="xs" iconOnly aria-label="清空能力搜索" onClick={() => setQuery('')}><X size={12} /></Button> : null}
         onChange={(e) => setQuery(e.target.value)}
       />
+      <MbotControlCapabilityGroup draft={draft} query={query} readOnly={readOnly} onPatch={onPatch} />
       <SkillsCapabilityGroup draft={draft} query={query} readOnly={readOnly} onPatch={onPatch} />
       <NativeToolsCapabilityGroup nativeTools={draft.nativeTools} query={query} readOnly={readOnly} onChange={(nativeTools) => onPatch({ nativeTools })} />
       <PartnerMcpEditor rows={draft.mcpRows} readOnly={readOnly} onChange={(mcpRows) => onPatch({ mcpRows })} />

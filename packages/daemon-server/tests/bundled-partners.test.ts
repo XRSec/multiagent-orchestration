@@ -21,6 +21,7 @@ import {
   type OpenPartnerSessionRequest,
 } from '@multiagent/agent-bridge/contracts';
 import {
+  BundledPartnerSeeder,
   createMbotDaemon,
   type BundledPartnerTemplateSummary,
   type PartnerDetailRecord,
@@ -110,16 +111,16 @@ function createSandboxDaemon(opts?: { preSeedWorkspaceDefault?: boolean; preSeed
 
   if (opts?.preSeedCustomMtcodeIn) {
     const targetBase = opts.preSeedCustomMtcodeIn === 'workspace' ? partnersRootDir : path.join(stateDir, 'partners');
-    const mtDir = path.join(targetBase, 'mtcode');
+    const mtDir = path.join(targetBase, 'mtcode-demo');
     fs.mkdirSync(mtDir, { recursive: true });
     fs.writeFileSync(
       path.join(mtDir, 'manifest.json'),
       JSON.stringify({
-        id: 'mtcode', name: 'My Custom MTCode', description: 'Operator customized mtcode',
+        id: 'mtcode-demo', name: 'My Custom MTcode-demo', description: 'Operator customized mtcode-demo',
         modelTier: 'inherit', nativeTools: ['read_file'], skills: [], mcpServers: [],
       }),
     );
-    fs.writeFileSync(path.join(mtDir, 'SOUL.md'), '# My Custom MTCode\nPreserve operator tweaks.\n');
+    fs.writeFileSync(path.join(mtDir, 'SOUL.md'), '# My Custom MTcode-demo\nPreserve operator tweaks.\n');
   }
 
   const daemon = createMbotDaemon({
@@ -139,22 +140,32 @@ function createSandboxDaemon(opts?: { preSeedWorkspaceDefault?: boolean; preSeed
   return { root, partnersRootDir, stateDir, daemon };
 }
 
+const CORE_BUNDLED_PARTNER_IDS = ['default', 'lead-code', 'lead-orchestrator', 'mtcode-demo', 'track-dispatcher'] as const;
+const SPECIALIST_BUNDLED_PARTNER_IDS = [
+  'cem', 'gemini-deep-research', 'gemini-quick-intel', 'github-monitor',
+  'ops-steward', 'prism', 'rea', 'sr-android', 'sr-desktop', 'sr-protocol',
+  'tunnelflow', 'x-intel', 'xhs-intel',
+] as const;
+const ALL_BUNDLED_PARTNER_IDS = [...CORE_BUNDLED_PARTNER_IDS, ...SPECIALIST_BUNDLED_PARTNER_IDS].sort();
+
 describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore', () => {
-  it('seeds all 4 bundled partners on fresh stateDir and writes seeded-bundled-partners.json', async () => {
+  it('seeds all 18 curated bundled partners (5 core + 13 specialists) on fresh stateDir and copies skills/', async () => {
     const { stateDir, daemon } = createSandboxDaemon();
     try {
       const addr = await daemon.start();
       const partnersRes = await apiJson<RegisteredPartnerRecord[]>(addr.baseUrl, 'GET', '/api/partners');
       assert.equal(partnersRes.status, 200);
       const ids = (partnersRes.json.data ?? []).map((p) => p.partnerId);
-      for (const expectedId of ['default', 'mtcode', 'lead-orchestrator', 'track-dispatcher']) {
+      for (const expectedId of ALL_BUNDLED_PARTNER_IDS) {
         assert.ok(ids.includes(expectedId), `Expected seeded partner "${expectedId}" in /api/partners`);
       }
 
-      for (const id of ['mtcode', 'lead-orchestrator', 'track-dispatcher']) {
+      for (const id of ALL_BUNDLED_PARTNER_IDS.filter((p) => p !== 'default')) {
         assert.equal(fs.existsSync(path.join(stateDir, 'partners', id, 'manifest.json')), true);
         assert.equal(fs.existsSync(path.join(stateDir, 'partners', id, 'SOUL.md')), true);
       }
+      assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'prism', 'skills', 'prism-browser', 'SKILL.md')), true);
+      assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'x-intel', 'skills', 'read-twitter', 'SKILL.md')), true);
 
       const ledgerPath = path.join(stateDir, 'seeded-bundled-partners.json');
       assert.equal(fs.existsSync(ledgerPath), true);
@@ -163,7 +174,7 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
         seeded: Record<string, { seededAt: string }>;
       };
       assert.equal(ledger.version, 1);
-      for (const id of ['default', 'mtcode', 'lead-orchestrator', 'track-dispatcher']) {
+      for (const id of ALL_BUNDLED_PARTNER_IDS) {
         assert.equal(typeof ledger.seeded[id]?.seededAt, 'string');
       }
     } finally {
@@ -193,28 +204,28 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
       assert.equal(editDefault.status, 200);
       assert.equal(editDefault.json.data?.manifest.name, 'MBot Custom');
 
-      // mtcode: builtIn=false, readOnly=false, editable & deletable
-      const mtDetail = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/mtcode/detail');
+      // mtcode-demo: builtIn=false, readOnly=false, editable & deletable
+      const mtDetail = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/mtcode-demo/detail');
       assert.equal(mtDetail.status, 200);
       assert.equal(mtDetail.json.data?.builtIn, false);
       assert.equal(mtDetail.json.data?.readOnly, false);
 
-      const editMt = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'PUT', '/api/partners/mtcode', {
-        name: 'MTCode Edited', description: 'Customized mtcode', modelTier: 'inherit',
-        nativeTools: ['read_file', 'run_command'], soulMarkdown: '# MTCode Edited\nCustom.\n',
+      const editMt = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'PUT', '/api/partners/mtcode-demo', {
+        name: 'MTcode-demo Edited', description: 'Customized mtcode-demo', modelTier: 'inherit',
+        nativeTools: ['read_file', 'run_command'], soulMarkdown: '# MTcode-demo Edited\nCustom.\n',
       });
       assert.equal(editMt.status, 200);
-      assert.equal(editMt.json.data?.manifest.name, 'MTCode Edited');
+      assert.equal(editMt.json.data?.manifest.name, 'MTcode-demo Edited');
 
-      const delMt = await apiJson(addr.baseUrl, 'DELETE', '/api/partners/mtcode');
+      const delMt = await apiJson(addr.baseUrl, 'DELETE', '/api/partners/mtcode-demo');
       assert.equal(delMt.status, 200);
-      assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'mtcode')), false);
+      assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'mtcode-demo')), false);
 
-      // Reload MUST NOT resurrect deleted mtcode
+      // Reload MUST NOT resurrect deleted mtcode-demo
       const reloaded = await apiJson<RegisteredPartnerRecord[]>(addr.baseUrl, 'POST', '/api/partners/reload');
       assert.equal(reloaded.status, 200);
-      assert.equal((reloaded.json.data ?? []).some((p) => p.partnerId === 'mtcode'), false);
-      assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'mtcode')), false);
+      assert.equal((reloaded.json.data ?? []).some((p) => p.partnerId === 'mtcode-demo'), false);
+      assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'mtcode-demo')), false);
     } finally {
       await daemon.stop({ shutdownSessions: true });
     }
@@ -228,8 +239,8 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
       assert.equal(defDetail.json.data?.manifest.name, 'Custom MBot');
       assert.match(defDetail.json.data?.soulMarkdown ?? '', /Do not overwrite me/);
 
-      const mtDetail = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/mtcode/detail');
-      assert.equal(mtDetail.json.data?.manifest.name, 'My Custom MTCode');
+      const mtDetail = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/mtcode-demo/detail');
+      assert.equal(mtDetail.json.data?.manifest.name, 'My Custom MTcode-demo');
       assert.match(mtDetail.json.data?.soulMarkdown ?? '', /Preserve operator tweaks/);
     } finally {
       await wsCase.daemon.stop({ shutdownSessions: true });
@@ -238,8 +249,8 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
     const stateCase = createSandboxDaemon({ preSeedCustomMtcodeIn: 'state' });
     try {
       const addr = await stateCase.daemon.start();
-      const mtDetail = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/mtcode/detail');
-      assert.equal(mtDetail.json.data?.manifest.name, 'My Custom MTCode');
+      const mtDetail = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/mtcode-demo/detail');
+      assert.equal(mtDetail.json.data?.manifest.name, 'My Custom MTcode-demo');
       assert.match(mtDetail.json.data?.soulMarkdown ?? '', /Preserve operator tweaks/);
     } finally {
       await stateCase.daemon.stop({ shutdownSessions: true });
@@ -251,37 +262,48 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
     try {
       const addr = await daemon.start();
 
-      // Initially all 4 installed
+      // Initially all 18 installed (5 core priority first, 13 specialists sorted)
       const bundled1 = await apiJson<{ items: BundledPartnerTemplateSummary[] }>(addr.baseUrl, 'GET', '/api/partners/bundled');
       assert.equal(bundled1.status, 200);
+      const items1 = bundled1.json.data?.items ?? [];
+      assert.equal(items1.length, ALL_BUNDLED_PARTNER_IDS.length);
       assert.deepEqual(
-        bundled1.json.data?.items.map((i) => ({ id: i.id, protected: i.protected, installed: i.installed })),
+        items1.slice(0, 5).map((i) => ({ id: i.id, protected: i.protected, installed: i.installed })),
         [
           { id: 'default', protected: true, installed: true },
-          { id: 'mtcode', protected: false, installed: true },
+          { id: 'mtcode-demo', protected: false, installed: true },
           { id: 'lead-orchestrator', protected: false, installed: true },
+          { id: 'lead-code', protected: false, installed: true },
           { id: 'track-dispatcher', protected: false, installed: true },
         ],
       );
+      assert.equal(items1.every((i) => i.installed && i.protected === (i.id === 'default')), true);
 
-      // Delete mtcode & customize lead-orchestrator
-      assert.equal((await apiJson(addr.baseUrl, 'DELETE', '/api/partners/mtcode')).status, 200);
+      // Delete mtcode-demo & customize lead-orchestrator
+      assert.equal((await apiJson(addr.baseUrl, 'DELETE', '/api/partners/mtcode-demo')).status, 200);
       assert.equal((await apiJson(addr.baseUrl, 'PUT', '/api/partners/lead-orchestrator', {
         name: 'Lead Custom', description: 'Tweaked lead', modelTier: 'inherit',
         nativeTools: ['read_file'], soulMarkdown: '# Lead Custom\nKeep my tweak.\n',
       })).status, 200);
 
       const bundled2 = await apiJson<{ items: BundledPartnerTemplateSummary[] }>(addr.baseUrl, 'GET', '/api/partners/bundled');
-      const mtSummary = bundled2.json.data?.items.find((i) => i.id === 'mtcode');
+      const mtSummary = bundled2.json.data?.items.find((i) => i.id === 'mtcode-demo');
       assert.equal(mtSummary?.installed, false);
 
-      // Default restore (overwriteExisting: false) restores ONLY missing mtcode and skips customized lead-orchestrator
+      // Default restore (overwriteExisting: false) restores ONLY missing mtcode-demo and skips customized lead-orchestrator
       const restoreMissing = await apiJson<RestoreBundledPartnersResult>(addr.baseUrl, 'POST', '/api/partners/restore-bundled', {});
       assert.equal(restoreMissing.status, 200);
-      assert.deepEqual(restoreMissing.json.data?.restoredIds, ['mtcode']);
-      assert.deepEqual(restoreMissing.json.data?.skippedIds, ['default', 'lead-orchestrator', 'track-dispatcher']);
-      assert.deepEqual(restoreMissing.json.data?.bundledIds, ['default', 'mtcode', 'lead-orchestrator', 'track-dispatcher']);
-      assert.equal(restoreMissing.json.data?.partners.some((p) => p.partnerId === 'mtcode'), true);
+      assert.deepEqual(restoreMissing.json.data?.restoredIds, ['mtcode-demo']);
+      const skipped = restoreMissing.json.data?.skippedIds ?? [];
+      assert.equal(skipped.length, ALL_BUNDLED_PARTNER_IDS.length - 1);
+      assert.equal(skipped.includes('mtcode-demo'), false);
+      for (const id of ['default', 'lead-orchestrator', 'lead-code', 'track-dispatcher']) {
+        assert.equal(skipped.includes(id), true);
+      }
+      const bundledIds = restoreMissing.json.data?.bundledIds ?? [];
+      assert.equal(bundledIds.length, ALL_BUNDLED_PARTNER_IDS.length);
+      assert.deepEqual(bundledIds.slice(0, 5), ['default', 'mtcode-demo', 'lead-orchestrator', 'lead-code', 'track-dispatcher']);
+      assert.equal(restoreMissing.json.data?.partners.some((p) => p.partnerId === 'mtcode-demo'), true);
 
       const leadAfterMissingRestore = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/lead-orchestrator/detail');
       assert.equal(leadAfterMissingRestore.json.data?.manifest.name, 'Lead Custom');
@@ -297,7 +319,7 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
 
       const leadReset = await apiJson<PartnerDetailRecord>(addr.baseUrl, 'GET', '/api/partners/lead-orchestrator/detail');
       assert.equal(leadReset.json.data?.manifest.name, 'lead-orchestrator');
-      assert.match(leadReset.json.data?.soulMarkdown ?? '', /Pure-Thinking Async/);
+      assert.match(leadReset.json.data?.soulMarkdown ?? '', /Two-Tier Neon/);
 
       // Reject unknown bundled partner ID cleanly
       const badRestore = await apiJson(addr.baseUrl, 'POST', '/api/partners/restore-bundled', {
@@ -310,13 +332,14 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
     }
   });
 
-  it('static audit: bundled-partners/ contains 4 valid sanitized templates with zero leaks or hardcoded models', async () => {
+  it('static audit: bundled-partners/ contains 18 valid sanitized templates (5 core + 13 specialists) with zero leaks', async () => {
     const bundledRoot = fileURLToPath(new URL('../bundled-partners', import.meta.url));
     const dirs = fs.readdirSync(bundledRoot, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
       .sort();
-    assert.deepEqual(dirs, ['default', 'lead-orchestrator', 'mtcode', 'track-dispatcher']);
+    assert.deepEqual(dirs, ALL_BUNDLED_PARTNER_IDS);
+    const coreSet = new Set<string>(CORE_BUNDLED_PARTNER_IDS);
 
     for (const id of dirs) {
       const dir = path.join(bundledRoot, id);
@@ -327,14 +350,62 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
       const manifestObj = JSON.parse(manifestRaw) as Record<string, unknown>;
       const parsedManifest = PartnerManifestSchema.parse(manifestObj);
       assert.equal(parsedManifest.id, id);
-      assert.equal(parsedManifest.modelTier, 'inherit');
-      assert.equal(manifestObj.defaultModel, undefined);
-      assert.equal(manifestObj.harnessModels, undefined);
-      assert.equal(manifestObj.passiveModels, undefined);
-      assert.deepEqual(parsedManifest.mcpServers, []);
-
+      assert.equal(parsedManifest.modelTier, id === 'lead-code' ? 'flash' : 'inherit');
       const parsedMcp = PartnerMcpConfigSchema.parse(JSON.parse(mcpRaw));
-      assert.deepEqual(parsedMcp, { servers: {} });
+      if (id === 'prism') {
+        assert.deepEqual(parsedManifest.mcpServers, ['custom_prism']);
+        assert.deepEqual(parsedManifest.skills, ['prism-browser']);
+        assert.deepEqual(parsedMcp, {
+          servers: {
+            custom_prism: {
+              type: 'stdio',
+              command: '/Applications/Prism Browser.app/Contents/Resources/pro-agent/prism-pro-agent',
+              args: [],
+            },
+          },
+        });
+        assert.equal(fs.existsSync(path.join(dir, 'skills', 'prism-browser', 'SKILL.md')), true);
+      } else {
+        assert.deepEqual(parsedManifest.mcpServers, []);
+        assert.deepEqual(parsedMcp, { servers: {} });
+      }
+
+      if (id === 'lead-orchestrator') {
+        assert.equal(parsedManifest.defaultHarness, 'agy');
+        assert.equal(parsedManifest.defaultModel, 'gemini-4-neon');
+        assert.equal(parsedManifest.defaultEffort, 'high');
+        assert.equal(manifestObj.harnessModels, undefined);
+        assert.equal(manifestObj.passiveModels, undefined);
+      } else if (id === 'lead-code') {
+        assert.equal(parsedManifest.defaultHarness, 'agy');
+        assert.equal(parsedManifest.defaultModel, 'gemini-4-hydrogen');
+        assert.equal(parsedManifest.defaultEffort, 'high');
+        assert.equal(parsedManifest.defaultPermissionMode, 'bypass');
+        assert.equal(parsedManifest.harnessModels?.agy, 'gemini-4-hydrogen');
+        assert.equal(parsedManifest.mbotControlEnabled, false);
+        assert.equal(parsedManifest.mainAgent, true);
+        assert.equal(parsedManifest.subagent, true);
+      } else if (coreSet.has(id)) {
+        assert.equal(manifestObj.defaultModel, undefined);
+        assert.equal(manifestObj.harnessModels, undefined);
+        assert.equal(manifestObj.passiveModels, undefined);
+      } else {
+        assert.equal(parsedManifest.defaultHarness, 'agy');
+        assert.equal(parsedManifest.defaultModel, 'gemini-4-hydrogen');
+        assert.equal(parsedManifest.defaultEffort, 'medium');
+        assert.equal(parsedManifest.defaultPermissionMode, 'bypass');
+      }
+
+      if (id === 'mtcode-demo') {
+        assert.equal(parsedManifest.name, 'MTcode-demo');
+        assert.equal(parsedManifest.guideOnly, true);
+        assert.equal(parsedManifest.mainAgent, false);
+        assert.equal(parsedManifest.subagent, false);
+        assert.match(soulRaw, /tools\.spawn_harness/);
+        assert.match(soulRaw, /mbot-agy/);
+        assert.match(soulRaw, /mbot-claude/);
+        assert.match(soulRaw, /NEVER invoke bare `agy` or `claude`/);
+      }
 
       const bundle = await loadPartnerSourceBundle(dir);
       assert.equal(bundle.manifest.id, id);
@@ -346,5 +417,27 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
         assert.equal(/codem0de/i.test(content), false, `Found codem0de typo in bundled-partners/${id}`);
       }
     }
+  });
+
+  it('BundledPartnerSeeder recursively copies template skills/ subdirectories during seed and restore', async () => {
+    const root = makeTempDir('mbot-seeder-skills-');
+    const partnersRootDir = path.join(root, 'partners');
+    const stateDir = path.join(root, '.mbot');
+    fs.mkdirSync(partnersRootDir, { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const seeder = new BundledPartnerSeeder({ partnersRootDir, stateDir });
+    await seeder.seedMissingBundledPartners();
+
+    assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'prism', 'skills', 'prism-browser', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'x-intel', 'skills', 'read-twitter', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'x-intel', 'skills', 'ego-browser', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'xhs-intel', 'skills', 'ego-browser', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'ops-steward', 'skills', 'cslite-remote', 'SKILL.md')), true);
+
+    fs.rmSync(path.join(stateDir, 'partners', 'prism', 'skills'), { recursive: true, force: true });
+    const restored = await seeder.restoreBundledPartners({ partnerIds: ['prism'], overwriteExisting: true });
+    assert.deepEqual(restored.restoredIds, ['prism']);
+    assert.equal(fs.existsSync(path.join(stateDir, 'partners', 'prism', 'skills', 'prism-browser', 'SKILL.md')), true);
   });
 });

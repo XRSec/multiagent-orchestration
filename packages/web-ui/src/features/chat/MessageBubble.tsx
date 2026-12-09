@@ -4,30 +4,39 @@
  * Exports/Usage: Import MessageBubble and MessageBubbleProps from './MessageBubble.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../types/index.ts, ./MarkdownContent.tsx, ./MessageTrajectory.tsx.
  */
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, Check, ChevronDown, ChevronRight, Copy, GitBranch, MessageSquarePlus, MessagesSquare, Pencil, Quote, RotateCcw, X,
+  AlertTriangle, ChevronDown, ChevronRight, MessagesSquare, X,
 } from 'lucide-react';
-import { Badge, showToast } from '../../components/ui/index.ts';
+import { Badge } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
-import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import {
   extractHistoricalTrajectory,
+  extractTrajectorySegments,
   IMAGE_ATTACHMENT_MIME_TYPES,
+  toScopeKey,
   type ChatMessageRecord,
   type HistoricalTrajectoryData,
   type ImageAttachment,
   type ImageAttachmentMimeType,
   type MessageTrajectoryRef,
+  type NormalizedToolCall,
   type TopicThreadRecord,
+  type TurnTrajectorySegment,
 } from '../../types/index.ts';
-import { InlineUserMessageEditor } from './InlineUserMessageEditor.tsx';
+import { startMessageEdit, useIsMessageEditTarget } from '../composer/messageEditStore.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
-import { formatProcessSummaryLine, HistoricalTrajectoryBlock, ProcessSummaryBar } from './MessageTrajectory.tsx';
-import { executeForkConversationAction, RewindConfirmDialog } from './RewindConfirmDialog.tsx';
+import { MessageActionBar } from './MessageActionBar.tsx';
+import { RewindConfirmDialog } from './RewindConfirmDialog.tsx';
+import {
+  extractTrajectoryRef,
+  partitionSettledSegments,
+  SettledExecutionSummary,
+} from './SettledExecutionSummary.tsx';
 import { getPartnerAvatarStyle, getPartnerInitials } from './TrajectoryTree.tsx';
 import { isSuppressedPartnerMessage, summarizeStepGroup } from './trajectoryModel.ts';
 import './chat.css';
+import './interleavedSegments.css';
 
 export interface MessageBubbleProps {
   message: ChatMessageRecord;
@@ -38,6 +47,8 @@ export interface MessageBubbleProps {
   linkedThreadReplyCount?: number;
   compact?: boolean;
   isDedicatedPartnerChat?: boolean;
+  highlighted?: boolean;
+  isMidTurnSteer?: boolean;
   onInspectProcess?: (message: ChatMessageRecord) => void;
 }
 
@@ -52,132 +63,20 @@ function buildFallbackText(message: ChatMessageRecord, trajectory: HistoricalTra
   return trajectory.toolCalls.length > 0 ? summarizeStepGroup(trajectory.toolCalls) : trajectory.thinking.trim();
 }
 
-function buildExcerpt(raw: string, maxLen = 96): string {
-  const clean = raw.replace(/\s+/g, ' ').trim();
-  if (!clean) return '历史执行轨迹';
-  return clean.length <= maxLen ? clean : `${clean.slice(0, maxLen - 1)}…`;
-}
-
-function deriveThreadTitle(raw: string): string {
-  const firstLine = (raw.trim().split('\n')[0] ?? '').replace(/^[#>*`\s]+/, '').trim();
-  if (!firstLine) return '新话题';
-  return firstLine.length <= 40 ? firstLine : `${firstLine.slice(0, 39)}…`;
-}
-
-function triggerReplyQuote(
-  message: ChatMessageRecord,
-  copySource: string,
-  conversationId: string,
-  threadId: string | null,
-): void {
-  daemonStore.setReplyTarget(conversationId, threadId, {
-    messageId: message.id,
-    senderKind: message.senderKind,
-    senderId: message.senderId,
-    excerpt: buildExcerpt(copySource),
-  });
-}
-
-function triggerOpenThread(messageId: string, copySource: string, conversationId: string): void {
-  void daemonStore.startOrOpenThread({
-    conversationId,
-    threadRootId: messageId,
-    title: deriveThreadTitle(copySource),
-  });
-}
-
-function MessageForkButton({
-  conversationId,
-  threadId,
-  messageId,
-}: {
-  conversationId: string;
-  threadId: string | null;
-  messageId: string;
-}) {
-  const [forking, setForking] = useState(false);
-  const handleFork = async () => {
-    if (forking) return;
-    setForking(true);
-    try {
-      await executeForkConversationAction(
-        { forkConversation: daemonStore.forkConversation, notifyToast: showToast },
-        { conversationId, targetMessageId: messageId, threadId },
-      );
-    } finally {
-      setForking(false);
-    }
-  };
-  return (
-    <button type="button" className="mbot-msg-action-btn" disabled={forking} data-testid="msg-action-fork" onClick={() => void handleFork()}>
-      <GitBranch size={12} aria-hidden="true" />
-      <span>{forking ? '分叉中...' : '分叉'}</span>
-    </button>
-  );
-}
-
-interface MessageActionBarProps {
-  message: ChatMessageRecord;
-  copySource: string;
-  conversationId: string;
-  threadId: string | null;
-  hasThread: boolean;
-  onStartEdit: () => void;
-  onOpenRewind: () => void;
-}
-
-function MessageActionBar({
-  message, copySource, conversationId, threadId, hasThread, onStartEdit, onOpenRewind,
-}: MessageActionBarProps) {
-  const [copied, setCopied] = useState(false);
-  const isUser = message.senderKind === 'user';
-  const canFork = isUser || message.senderKind === 'partner';
-  const handleCopy = () => {
-    if (!copySource) return;
-    void copyTextToClipboard(copySource).then((ok) => {
-      if (!ok) return;
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    });
-  };
-
-  return (
-    <div className="mbot-msg-actions" role="toolbar" aria-label="消息操作">
-      {threadId === null ? (
-        <button type="button" className="mbot-msg-action-btn" onClick={() => triggerOpenThread(message.id, copySource, conversationId)}>
-          <MessageSquarePlus size={12} aria-hidden="true" /><span>{hasThread ? '查看话题' : '开启话题'}</span>
-        </button>
-      ) : null}
-      <button type="button" className="mbot-msg-action-btn" onClick={() => triggerReplyQuote(message, copySource, conversationId, threadId)}>
-        <Quote size={12} aria-hidden="true" /><span>引用</span>
-      </button>
-      {copySource ? (
-        <button type="button" className="mbot-msg-action-btn" onClick={handleCopy}>
-          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}<span>{copied ? '已复制' : '复制'}</span>
-        </button>
-      ) : null}
-      {isUser ? (
-        <>
-          <button type="button" className="mbot-msg-action-btn" data-testid="msg-action-edit" onClick={onStartEdit}>
-            <Pencil size={12} aria-hidden="true" /><span>编辑</span>
-          </button>
-          <button type="button" className="mbot-msg-action-btn" data-testid="msg-action-rewind" onClick={onOpenRewind}>
-            <RotateCcw size={12} aria-hidden="true" /><span>回退</span>
-          </button>
-        </>
-      ) : null}
-      {canFork ? <MessageForkButton conversationId={conversationId} threadId={threadId} messageId={message.id} /> : null}
-    </div>
-  );
+function resolvePartnerBadgeText(isUser: boolean, senderId: string, agentSlug?: string | null): string | null {
+  if (isUser) return null;
+  const raw = agentSlug && agentSlug !== senderId ? agentSlug : senderId;
+  if (raw === 'default-agy' || raw === 'default-claude') return 'default';
+  return raw || null;
 }
 
 function MessageHeaderRow({
-  isUser, senderLabel, senderId, agentSlug, timeLabel,
+  isUser, senderLabel, senderId, agentSlug, timeLabel, isEditingTarget, showSteerBadge,
 }: {
-  isUser: boolean; senderLabel: string; senderId: string; agentSlug?: string | null; timeLabel: string;
+  isUser: boolean; senderLabel: string; senderId: string; agentSlug?: string | null;
+  timeLabel: string; isEditingTarget: boolean; showSteerBadge: boolean;
 }) {
-  const rawBadgeText = agentSlug && agentSlug !== senderId ? agentSlug : senderId;
-  const badgeText = rawBadgeText === 'default-agy' || rawBadgeText === 'default-claude' ? 'default' : rawBadgeText;
+  const badgeText = resolvePartnerBadgeText(isUser, senderId, agentSlug);
   return (
     <div className="mbot-msg-meta">
       {!isUser ? (
@@ -186,20 +85,21 @@ function MessageHeaderRow({
         </span>
       ) : null}
       <span className="mbot-msg-sender">{senderLabel}</span>
-      {!isUser && badgeText ? <Badge tone="neutral" size="xs" mono>{badgeText}</Badge> : null}
+      {badgeText ? <Badge tone="neutral" size="xs" mono>{badgeText}</Badge> : null}
+      {showSteerBadge ? <span className="mbot-steer-badge" data-testid="steer-badge">中途引导</span> : null}
+      {isEditingTarget ? <Badge tone="info" size="xs">正在编辑</Badge> : null}
       {timeLabel ? <span className="mbot-msg-time">{timeLabel}</span> : null}
-      {isUser ? (
-        <span className="mbot-avatar mbot-avatar--inline mbot-avatar--user" aria-hidden="true">你</span>
-      ) : null}
+      {isUser ? <span className="mbot-avatar mbot-avatar--inline mbot-avatar--user" aria-hidden="true">你</span> : null}
     </div>
   );
 }
 
 function MessageThreadFooter({
-  conversationId, linkedThread, replyCount,
+  conversationId, threadId, linkedThread, replyCount,
 }: {
-  conversationId: string; linkedThread: TopicThreadRecord; replyCount: number;
+  conversationId: string; threadId: string | null; linkedThread?: TopicThreadRecord; replyCount: number;
 }) {
+  if (threadId !== null || !linkedThread) return null;
   return (
     <button type="button" className="mbot-thread-entry" onClick={() => void daemonStore.openThread(conversationId, linkedThread.id)}>
       <MessagesSquare size={12} aria-hidden="true" />
@@ -208,23 +108,28 @@ function MessageThreadFooter({
   );
 }
 
+function readNonEmptyStr(val: unknown): string | undefined {
+  return typeof val === 'string' && val ? val : undefined;
+}
+
+function parseOneImageAttachment(item: unknown, idx: number): ImageAttachment | null {
+  if (!item || typeof item !== 'object') return null;
+  const rec = item as Record<string, unknown>;
+  const mime = (readNonEmptyStr(rec.mimeType) ?? '').toLowerCase();
+  const dataBase64 = readNonEmptyStr(rec.dataBase64);
+  if (!dataBase64 || !(IMAGE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime)) return null;
+  const id = readNonEmptyStr(rec.id) ?? `att-${idx}`;
+  const name = readNonEmptyStr(rec.name);
+  return { id, ...(name ? { name } : {}), mimeType: mime as ImageAttachmentMimeType, dataBase64 };
+}
+
 function extractMessageImageAttachments(meta?: Record<string, unknown>): ImageAttachment[] {
   const raw = meta?.attachments;
   if (!Array.isArray(raw)) return [];
   const valid: ImageAttachment[] = [];
   for (let i = 0; i < raw.length; i += 1) {
-    const item = raw[i];
-    if (!item || typeof item !== 'object') continue;
-    const rec = item as Record<string, unknown>;
-    const mime = typeof rec.mimeType === 'string' ? rec.mimeType.toLowerCase() : '';
-    const dataBase64 = typeof rec.dataBase64 === 'string' ? rec.dataBase64 : '';
-    if (!(IMAGE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime) || !dataBase64) continue;
-    valid.push({
-      id: typeof rec.id === 'string' && rec.id ? rec.id : `att-${i}`,
-      ...(typeof rec.name === 'string' && rec.name ? { name: rec.name } : {}),
-      mimeType: mime as ImageAttachmentMimeType,
-      dataBase64,
-    });
+    const parsed = parseOneImageAttachment(raw[i], i);
+    if (parsed) valid.push(parsed);
   }
   return valid;
 }
@@ -299,6 +204,35 @@ function shouldClampUserContent(content: string): boolean {
   return content.length > 260 || countContentLines(content) > 5;
 }
 
+function UserPromptExpandButton({
+  expanded,
+  lineCount,
+  onToggle,
+}: {
+  expanded: boolean;
+  lineCount: number;
+  onToggle: () => void;
+}) {
+  const collapsedLabel = `展开全部${lineCount > 1 ? ` (${lineCount} 行)` : ''}`;
+  return (
+    <button
+      type="button"
+      className="mbot-msg-expand-btn"
+      aria-expanded={expanded}
+      data-testid="user-prompt-expand-toggle"
+      onClick={onToggle}
+    >
+      {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+      <span>{expanded ? '收起请求' : collapsedLabel}</span>
+    </button>
+  );
+}
+
+function BubbleProseBody({ showProse, clamped, content }: { showProse: boolean; clamped: boolean; content: string }) {
+  if (!showProse) return null;
+  return <div className={clamped ? 'mbot-msg-user-body--clamped' : undefined}><MarkdownContent content={content} /></div>;
+}
+
 function MessageContentBubble({
   isUser,
   attachments,
@@ -315,167 +249,216 @@ function MessageContentBubble({
   const [expanded, setExpanded] = useState(false);
   if (!showProse && attachments.length === 0) return null;
   const clampable = isUser && showProse && shouldClampUserContent(content);
-  const clamped = clampable && !expanded;
-  const lineCount = clampable ? countContentLines(content) : 0;
+  const bubbleClass = isUser ? 'mbot-msg-bubble mbot-msg-bubble--user' : 'mbot-msg-bubble mbot-msg-bubble--partner';
 
   return (
-    <div className={`mbot-msg-bubble ${isUser ? 'mbot-msg-bubble--user' : 'mbot-msg-bubble--partner'}`}>
+    <div className={bubbleClass}>
       {attachments.length > 0 ? <MessageAttachmentsGrid attachments={attachments} onPreview={onPreview} /> : null}
-      {showProse ? (
-        <div className={clamped ? 'mbot-msg-user-body--clamped' : undefined}>
-          <MarkdownContent content={content} />
-        </div>
-      ) : null}
-      {clampable ? (
-        <button
-          type="button"
-          className="mbot-msg-expand-btn"
-          aria-expanded={expanded}
-          data-testid="user-prompt-expand-toggle"
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-          <span>{expanded ? '收起请求' : `展开全部${lineCount > 1 ? ` (${lineCount} 行)` : ''}`}</span>
-        </button>
-      ) : null}
+      <BubbleProseBody showProse={showProse} clamped={clampable && !expanded} content={content} />
+      {clampable ? <UserPromptExpandButton expanded={expanded} lineCount={countContentLines(content)} onToggle={() => setExpanded((v) => !v)} /> : null}
     </div>
   );
 }
 
-function extractTrajectoryRef(meta?: Record<string, unknown>): MessageTrajectoryRef | null {
-  const raw = meta?.trajectoryRef;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const rec = raw as Record<string, unknown>;
-  const harness = typeof rec.harness === 'string' ? rec.harness.trim() : '';
-  const externalSessionId = typeof rec.externalSessionId === 'string' ? rec.externalSessionId.trim() : '';
-  if (!harness || !externalSessionId) return null;
-  return {
-    harness,
-    externalSessionId,
-    ...(typeof rec.turnId === 'string' ? { turnId: rec.turnId } : {}),
-    ...(typeof rec.epochNo === 'number' ? { epochNo: rec.epochNo } : {}),
-    ...(typeof rec.cwd === 'string' ? { cwd: rec.cwd } : {}),
-  };
-}
-
-function PartnerProcessBlock({
+function SystemMessageRow({
   message,
-  conversationId,
-  threadId,
-  senderLabel,
-  trajectory,
-  isDedicatedPartnerChat,
-  onInspectProcess,
+  isTurnError,
+  highlighted,
 }: {
   message: ChatMessageRecord;
-  conversationId: string;
-  threadId: string | null;
-  senderLabel: string;
-  trajectory: HistoricalTrajectoryData | null;
-  isDedicatedPartnerChat: boolean;
-  onInspectProcess?: (message: ChatMessageRecord) => void;
+  isTurnError: boolean;
+  highlighted: boolean;
 }) {
-  const trajectoryRef = extractTrajectoryRef(message.meta);
-
-  if (isDedicatedPartnerChat) {
-    const summaryLine = formatProcessSummaryLine(message);
-    if (summaryLine) {
-      return <ProcessSummaryBar summary={summaryLine} onInspect={() => onInspectProcess?.(message)} />;
-    }
-    if (trajectory === null && trajectoryRef === null) return null;
-  }
-  if (trajectory === null && trajectoryRef === null) return null;
-  return (
-    <HistoricalTrajectoryBlock
-      trajectory={trajectory}
-      partnerName={senderLabel}
-      conversationId={conversationId}
-      threadId={threadId}
-      messageId={message.id}
-      trajectoryRef={trajectoryRef}
-    />
-  );
-}
-
-function SystemMessageRow({ message, isTurnError }: { message: ChatMessageRecord; isTurnError: boolean }) {
+  const hlClass = highlighted ? ' mbot-msg-row--deep-link-highlight' : '';
   if (isTurnError) {
     return (
-      <div className="mbot-msg-row mbot-msg-row--system-error" data-message-id={message.id}>
+      <div className={`mbot-msg-row mbot-msg-row--system-error${hlClass}`} data-message-id={message.id}>
         <TurnErrorCard message={message} />
       </div>
     );
   }
   return (
-    <div className="mbot-msg-row mbot-msg-row--system">
+    <div className={`mbot-msg-row mbot-msg-row--system${hlClass}`} data-message-id={message.id}>
       <span className="mbot-msg-system-pill chat-content-text">{message.content}</span>
     </div>
   );
 }
 
 function MessagePrimaryBody({
-  isUser, isTurnError, editing, message, attachments, showProse, conversationId, threadId, onPreview, onCloseEdit,
+  isUser, isTurnError, message, proseContent, attachments, showProse, onPreview,
 }: {
-  isUser: boolean; isTurnError: boolean; editing: boolean; message: ChatMessageRecord;
-  attachments: readonly ImageAttachment[]; showProse: boolean; conversationId: string; threadId: string | null;
-  onPreview: (item: ImageAttachment) => void; onCloseEdit: () => void;
+  isUser: boolean; isTurnError: boolean; message: ChatMessageRecord; proseContent: string;
+  attachments: readonly ImageAttachment[]; showProse: boolean; onPreview: (item: ImageAttachment) => void;
 }) {
   if (isTurnError) return <TurnErrorCard message={message} />;
-  if (isUser && editing) {
-    return (
-      <InlineUserMessageEditor
-        conversationId={conversationId} threadId={threadId} messageId={message.id} initialContent={message.content} onClose={onCloseEdit}
-      />
-    );
-  }
-  return <MessageContentBubble isUser={isUser} attachments={attachments} showProse={showProse} content={message.content} onPreview={onPreview} />;
+  return <MessageContentBubble isUser={isUser} attachments={attachments} showProse={showProse} content={proseContent} onPreview={onPreview} />;
 }
 
-export function MessageBubble(props: MessageBubbleProps) {
-  const {
-    message, conversationId, threadId, senderLabel, linkedThread,
-    linkedThreadReplyCount = 0, compact = false, isDedicatedPartnerChat = false, onInspectProcess,
-  } = props;
-  const [previewAttachment, setPreviewAttachment] = useState<ImageAttachment | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [rewindOpen, setRewindOpen] = useState(false);
-  const isTurnError = isTurnErrorMessage(message);
-  if (!isTurnError && isSuppressedPartnerMessage(message)) return null;
-  if (message.senderKind === 'system') return <SystemMessageRow message={message} isTurnError={isTurnError} />;
+function resolveMessageRowClasses(isUser: boolean, compact: boolean, isEditingTarget: boolean, highlighted: boolean) {
+  const rowClass = `mbot-msg-row ${isUser ? 'mbot-msg-row--user' : 'mbot-msg-row--partner'}${isEditingTarget ? ' mbot-msg-row--editing' : ''}${highlighted ? ' mbot-msg-row--deep-link-highlight' : ''}`;
+  const avatarClass = `mbot-avatar${compact ? ' mbot-avatar--compact' : ''}${isUser ? ' mbot-avatar--user' : ''}`;
+  return { rowClass, avatarClass };
+}
 
-  const isUser = message.senderKind === 'user';
-  const avatarClass = `mbot-avatar ${compact ? 'mbot-avatar--compact' : ''} ${isUser ? 'mbot-avatar--user' : ''}`;
-  const trajectory = !isUser ? extractHistoricalTrajectory(message) : null;
-  const attachments = extractMessageImageAttachments(message.meta);
-  const trimmedProse = message.content.trim();
+function indexTrajectoryToolCalls(trajectory: HistoricalTrajectoryData | null): Record<string, NormalizedToolCall> {
+  if (!trajectory) return {};
+  const byId: Record<string, NormalizedToolCall> = {};
+  for (const call of trajectory.toolCalls) byId[call.toolCallId] = call;
+  return byId;
+}
+
+function hasPartnerProcessContent(
+  trajectory: HistoricalTrajectoryData | null,
+  processSegments: readonly TurnTrajectorySegment[],
+  trajectoryRef: MessageTrajectoryRef | null,
+): boolean {
+  if (trajectoryRef !== null || processSegments.length > 0) return true;
+  if (!trajectory) return false;
+  return trajectory.toolCalls.length > 0 || trajectory.thinking.trim().length > 0;
+}
+
+function resolveProseAndCopy(
+  message: ChatMessageRecord,
+  isUser: boolean,
+  isTurnError: boolean,
+  trajectory: HistoricalTrajectoryData | null,
+) {
+  const segments = isUser ? [] : extractTrajectorySegments(message.meta?.trajectory);
+  const { processSegments, finalProse } = isUser
+    ? { processSegments: [] as TurnTrajectorySegment[], finalProse: message.content }
+    : partitionSettledSegments(segments, message.content);
+  const proseContent = isUser ? message.content : finalProse;
+  const trimmedProse = proseContent.trim();
   const showProse = trimmedProse.length > 0 && (isUser || trimmedProse !== 'NO_REPLY');
-  const copySource = isTurnError ? resolveTurnErrorText(message) : buildFallbackText(message, trajectory);
+  const copySource = isTurnError
+    ? resolveTurnErrorText(message)
+    : (trimmedProse.length > 0 ? proseContent : buildFallbackText(message, trajectory));
+  return { processSegments, proseContent, showProse, copySource };
+}
 
+function resolveMessageBubbleViewModel(
+  message: ChatMessageRecord,
+  compact: boolean,
+  isTurnError: boolean,
+  isEditTarget: boolean,
+  highlighted: boolean,
+  isMidTurnSteer: boolean,
+) {
+  const isUser = message.senderKind === 'user';
+  const isEditingTarget = isUser && isEditTarget;
+  const trajectory = isUser ? null : extractHistoricalTrajectory(message);
+  const trajectoryRef = isUser ? null : extractTrajectoryRef(message.meta);
+  const prose = resolveProseAndCopy(message, isUser, isTurnError, trajectory);
+  const hasAnyProcess = !isUser && !isTurnError && hasPartnerProcessContent(trajectory, prose.processSegments, trajectoryRef);
+  const showSteerBadge = isUser && Boolean(isMidTurnSteer || message.meta?.deliveryMode === 'steer');
+  const { rowClass, avatarClass } = resolveMessageRowClasses(isUser, compact, isEditingTarget, highlighted);
+  return {
+    isUser, isEditingTarget, trajectory, trajectoryRef,
+    ...prose, hasAnyProcess, showSteerBadge, rowClass, avatarClass,
+  };
+}
+
+function MessageBubbleContent(props: {
+  isUser: boolean;
+  isTurnError: boolean;
+  message: ChatMessageRecord;
+  conversationId: string;
+  threadId: string | null;
+  senderLabel: string;
+  trajectory: HistoricalTrajectoryData | null;
+  trajectoryRef: MessageTrajectoryRef | null;
+  processSegments: readonly TurnTrajectorySegment[];
+  hasAnyProcess: boolean;
+  proseContent: string;
+  attachments: readonly ImageAttachment[];
+  showProse: boolean;
+  compact: boolean;
+  onInspect?: () => void;
+  onPreview: (item: ImageAttachment) => void;
+}) {
+  const {
+    isUser, isTurnError, message, conversationId, threadId, senderLabel, trajectory, trajectoryRef,
+    processSegments, hasAnyProcess, proseContent, attachments, showProse, compact, onInspect, onPreview,
+  } = props;
+  const toolCallsById = useMemo(() => indexTrajectoryToolCalls(trajectory), [trajectory]);
   return (
-    <article className={`mbot-msg-row ${isUser ? 'mbot-msg-row--user' : 'mbot-msg-row--partner'}`} data-message-id={message.id}>
-      {!isUser ? <div className={avatarClass} style={getPartnerAvatarStyle(message.senderId)} aria-hidden="true">{getPartnerInitials(senderLabel)}</div> : null}
-      <div className="mbot-msg-body">
-        <MessageHeaderRow isUser={isUser} senderLabel={senderLabel} senderId={message.senderId} agentSlug={trajectory?.agentSlug} timeLabel={formatMessageTime(message.createdAt)} />
-        {!isUser ? (
-          <PartnerProcessBlock
-            message={message} conversationId={conversationId} threadId={threadId} senderLabel={senderLabel} trajectory={trajectory}
-            isDedicatedPartnerChat={isDedicatedPartnerChat} onInspectProcess={onInspectProcess}
-          />
-        ) : null}
-        <MessagePrimaryBody
-          isUser={isUser} isTurnError={isTurnError} editing={editing} message={message} attachments={attachments}
-          showProse={showProse} conversationId={conversationId} threadId={threadId} onPreview={setPreviewAttachment} onCloseEdit={() => setEditing(false)}
+    <>
+      {hasAnyProcess ? (
+        <SettledExecutionSummary
+          message={message}
+          conversationId={conversationId}
+          threadId={threadId}
+          senderLabel={senderLabel}
+          trajectory={trajectory}
+          trajectoryRef={trajectoryRef}
+          processSegments={processSegments}
+          toolCallsById={toolCallsById}
+          compact={compact}
+          onInspect={onInspect}
         />
-        {threadId === null && linkedThread ? <MessageThreadFooter conversationId={conversationId} linkedThread={linkedThread} replyCount={linkedThreadReplyCount} /> : null}
-        {!editing ? (
-          <MessageActionBar
-            message={message} copySource={copySource} conversationId={conversationId} threadId={threadId}
-            hasThread={Boolean(linkedThread)} onStartEdit={() => setEditing(true)} onOpenRewind={() => setRewindOpen(true)}
-          />
-        ) : null}
-      </div>
-      {isUser ? <div className={avatarClass} aria-hidden="true">你</div> : null}
-      <MessageImageLightbox attachment={previewAttachment} onClose={() => setPreviewAttachment(null)} />
-      {isUser && rewindOpen ? <RewindConfirmDialog open={rewindOpen} conversationId={conversationId} threadId={threadId} targetMessageId={message.id} onClose={() => setRewindOpen(false)} /> : null}
-    </article>
+      ) : null}
+      <MessagePrimaryBody
+        isUser={isUser} isTurnError={isTurnError} message={message} proseContent={proseContent}
+        attachments={attachments} showProse={showProse} onPreview={onPreview}
+      />
+    </>
   );
 }
+
+function useMessageBubbleHandlers(props: MessageBubbleProps, isTurnError: boolean, isEditTarget: boolean) {
+  const { message, conversationId, threadId, compact = false, highlighted = false, isMidTurnSteer = false, onInspectProcess } = props;
+  const vm = useMemo(
+    () => resolveMessageBubbleViewModel(message, compact, isTurnError, isEditTarget, highlighted, isMidTurnSteer),
+    [message, compact, isTurnError, isEditTarget, highlighted, isMidTurnSteer],
+  );
+  const attachments = useMemo(() => extractMessageImageAttachments(message.meta), [message.meta]);
+  const handleInspect = useMemo(() => (onInspectProcess ? () => onInspectProcess(message) : undefined), [onInspectProcess, message]);
+  const handleStartEdit = useCallback(
+    () => startMessageEdit({ conversationId, threadId, messageId: message.id, text: message.content }),
+    [conversationId, threadId, message.id, message.content],
+  );
+  return { vm, attachments, handleInspect, handleStartEdit };
+}
+
+export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
+  const { message, conversationId, threadId, senderLabel, linkedThread, linkedThreadReplyCount = 0, compact = false, highlighted = false } = props;
+  const [previewAttachment, setPreviewAttachment] = useState<ImageAttachment | null>(null);
+  const [rewindOpen, setRewindOpen] = useState(false);
+  const isEditTarget = useIsMessageEditTarget(toScopeKey(conversationId, threadId), message.id);
+  const isTurnError = isTurnErrorMessage(message);
+  const { vm, attachments, handleInspect, handleStartEdit } = useMessageBubbleHandlers(props, isTurnError, isEditTarget);
+  const handleOpenRewind = useCallback(() => setRewindOpen(true), []);
+  const handleClosePreview = useCallback(() => setPreviewAttachment(null), []);
+  const handleCloseRewind = useCallback(() => setRewindOpen(false), []);
+
+  if (!isTurnError && isSuppressedPartnerMessage(message)) return null;
+  if (message.senderKind === 'system') return <SystemMessageRow message={message} isTurnError={isTurnError} highlighted={highlighted} />;
+
+  return (
+    <article className={vm.rowClass} data-message-id={message.id}>
+      {!vm.isUser ? <div className={vm.avatarClass} style={getPartnerAvatarStyle(message.senderId)} aria-hidden="true">{getPartnerInitials(senderLabel)}</div> : null}
+      <div className="mbot-msg-body">
+        <MessageHeaderRow
+          isUser={vm.isUser} senderLabel={senderLabel} senderId={message.senderId} agentSlug={vm.trajectory?.agentSlug}
+          timeLabel={formatMessageTime(message.createdAt)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
+        />
+        <MessageBubbleContent
+          isUser={vm.isUser} isTurnError={isTurnError} message={message} conversationId={conversationId}
+          threadId={threadId} senderLabel={senderLabel} trajectory={vm.trajectory} trajectoryRef={vm.trajectoryRef}
+          processSegments={vm.processSegments} hasAnyProcess={vm.hasAnyProcess} proseContent={vm.proseContent}
+          attachments={attachments} showProse={vm.showProse} compact={compact}
+          onInspect={handleInspect} onPreview={setPreviewAttachment}
+        />
+        <MessageThreadFooter conversationId={conversationId} threadId={threadId} linkedThread={linkedThread} replyCount={linkedThreadReplyCount} />
+        <MessageActionBar
+          message={message} copySource={vm.copySource} conversationId={conversationId} threadId={threadId}
+          hasThread={Boolean(linkedThread)} canInspectProcess={vm.hasAnyProcess && Boolean(handleInspect)}
+          onInspectProcess={handleInspect} onStartEdit={handleStartEdit} onOpenRewind={handleOpenRewind}
+        />
+      </div>
+      {vm.isUser ? <div className={vm.avatarClass} aria-hidden="true">你</div> : null}
+      <MessageImageLightbox attachment={previewAttachment} onClose={handleClosePreview} />
+      {vm.isUser && rewindOpen ? <RewindConfirmDialog open={rewindOpen} conversationId={conversationId} threadId={threadId} targetMessageId={message.id} onClose={handleCloseRewind} /> : null}
+    </article>
+  );
+});

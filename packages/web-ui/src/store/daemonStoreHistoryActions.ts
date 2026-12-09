@@ -1,17 +1,20 @@
 /**
  * Purpose: Store actions for Track T12 interactive queue management, dual-option rewind, and conversation fork.
  * Context: Keeps daemonStore.ts <= 500 lines while exposing frozen HistoryAndQueueStoreActions for ComposerQueuePanel and Lane 3.
- * Exports/Usage: Export HistoryAndQueueStoreActions, buildHistoryAndQueueActions, and loadConversationQueueNonFatal.
+ * Exports/Usage: Export CommitRewindActionOptions, HistoryAndQueueStoreActions, buildHistoryAndQueueActions, and loadConversationQueueNonFatal.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../api/historyAndQueueClient.ts.
  */
 import {
+  cancelConversationGroupWake,
   cancelQueuedMessage,
   commitConversationRewind,
+  fetchConversationGroupWakes,
   forkConversationAtMessage,
   listConversationQueue,
   moveQueuedMessage,
   previewConversationRewind,
   promoteQueuedMessage,
+  steerConversationGroupWake,
   updateQueuedMessage,
 } from '../api/historyAndQueueClient.ts';
 import {
@@ -20,6 +23,7 @@ import {
   type ConversationQueueItem,
   type ConversationRecord,
   type ForkConversationInput,
+  type GroupWakeRecord,
   type MoveQueuedMessageInput,
   type MoveQueuedMessageResult,
   type PromoteQueuedMessageInput,
@@ -33,7 +37,12 @@ import {
 } from '../types/index.ts';
 import { mergeConversationMessages, sortConversationsDescending, type DaemonState } from './daemonState.ts';
 import { applyCommitRewindResult, setConversationQueueItems } from './daemonStateHistory.ts';
+import { removePartnerGroupWake, setScopeGroupWakes } from './groupWakeState.ts';
 import type { StoreRuntime } from './daemonSse.ts';
+
+export interface CommitRewindActionOptions {
+  refillDraft?: boolean;
+}
 
 export interface HistoryAndQueueStoreActions {
   loadConversationQueue(conversationId: string, threadId?: string | null): Promise<ConversationQueueItem[]>;
@@ -58,12 +67,38 @@ export interface HistoryAndQueueStoreActions {
     input: MoveQueuedMessageInput,
   ): Promise<MoveQueuedMessageResult>;
   previewRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult>;
-  commitRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult>;
+  commitRewind(
+    conversationId: string,
+    input: RewindCommitInput,
+    options?: CommitRewindActionOptions,
+  ): Promise<RewindCommitResult>;
   forkConversation(conversationId: string, input: ForkConversationInput): Promise<ConversationRecord>;
+  loadConversationGroupWakes(conversationId: string, threadId?: string | null): Promise<GroupWakeRecord[]>;
+  cancelGroupWake(conversationId: string, partnerId: string, threadId?: string | null): Promise<GroupWakeRecord[]>;
+  steerGroupWake(conversationId: string, partnerId: string, threadId?: string | null): Promise<GroupWakeRecord[]>;
 }
 
 function resolveBaseUrl(rt: StoreRuntime): string {
   return rt.getState().daemonBaseUrl || rt.getClient().baseUrl || '';
+}
+
+export async function loadConversationGroupWakesNonFatal(
+  baseUrl: string,
+  setState: (updater: (prev: DaemonState) => DaemonState) => void,
+  conversationId: string,
+  threadId: string | null = null,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<void> {
+  try {
+    const res = await fetchConversationGroupWakes(baseUrl, conversationId, threadId, fetchFn);
+    const scopeKey = toScopeKey(conversationId, threadId);
+    setState((prev) => ({
+      ...prev,
+      groupWakesByScope: setScopeGroupWakes(prev.groupWakesByScope, scopeKey, res.wakes),
+    }));
+  } catch {
+    // Non-fatal: older daemons or offline mocks may not expose /group-wake.
+  }
 }
 
 export async function loadConversationQueueNonFatal(
@@ -72,7 +107,11 @@ export async function loadConversationQueueNonFatal(
   conversationId: string,
   threadId: string | null = null,
   fetchFn?: typeof globalThis.fetch,
+  isGroupChat = false,
 ): Promise<void> {
+  if (isGroupChat) {
+    void loadConversationGroupWakesNonFatal(baseUrl, setState, conversationId, threadId, fetchFn);
+  }
   try {
     const res = await listConversationQueue(baseUrl, conversationId, threadId, fetchFn);
     if (!Array.isArray(res.items)) return;
@@ -152,11 +191,11 @@ function buildRewindAndForkActions(
   return {
     previewRewind: (conversationId, input) =>
       previewConversationRewind(resolveBaseUrl(rt), conversationId, input, fetchFn),
-    async commitRewind(conversationId, input) {
+    async commitRewind(conversationId, input, options) {
       const baseUrl = resolveBaseUrl(rt);
       const result = await commitConversationRewind(baseUrl, conversationId, input, fetchFn);
       const threadId = input.threadId ?? result.threadId ?? null;
-      rt.setState((prev) => applyCommitRewindResult(prev, result, Boolean(input.includeTarget)));
+      rt.setState((prev) => applyCommitRewindResult(prev, result, options?.refillDraft ?? true));
       await reloadScopeAfterRewindNonFatal(rt, conversationId, threadId);
       void loadConversationQueueNonFatal(baseUrl, rt.setState, conversationId, threadId, fetchFn);
       return result;
@@ -178,6 +217,48 @@ function buildRewindAndForkActions(
   };
 }
 
+function applyGroupWakeMutationResult(
+  rt: StoreRuntime,
+  conversationId: string,
+  threadId: string | null,
+  partnerId: string,
+  wakes?: GroupWakeRecord[],
+): GroupWakeRecord[] {
+  const scopeKey = toScopeKey(conversationId, threadId);
+  rt.setState((prev) => ({
+    ...prev,
+    groupWakesByScope: Array.isArray(wakes)
+      ? setScopeGroupWakes(prev.groupWakesByScope, scopeKey, wakes)
+      : removePartnerGroupWake(prev.groupWakesByScope, scopeKey, partnerId),
+  }));
+  return rt.getState().groupWakesByScope[scopeKey] ?? [];
+}
+
+function buildGroupWakeActions(
+  rt: StoreRuntime,
+  fetchFn?: typeof globalThis.fetch,
+): Pick<HistoryAndQueueStoreActions, 'loadConversationGroupWakes' | 'cancelGroupWake' | 'steerGroupWake'> {
+  return {
+    async loadConversationGroupWakes(conversationId, threadId = null) {
+      const res = await fetchConversationGroupWakes(resolveBaseUrl(rt), conversationId, threadId, fetchFn);
+      const scopeKey = toScopeKey(conversationId, threadId ?? null);
+      rt.setState((prev) => ({
+        ...prev,
+        groupWakesByScope: setScopeGroupWakes(prev.groupWakesByScope, scopeKey, res.wakes),
+      }));
+      return rt.getState().groupWakesByScope[scopeKey] ?? [];
+    },
+    async cancelGroupWake(conversationId, partnerId, threadId = null) {
+      const res = await cancelConversationGroupWake(resolveBaseUrl(rt), conversationId, partnerId, threadId, fetchFn);
+      return applyGroupWakeMutationResult(rt, conversationId, threadId ?? null, partnerId, res.wakes);
+    },
+    async steerGroupWake(conversationId, partnerId, threadId = null) {
+      const res = await steerConversationGroupWake(resolveBaseUrl(rt), conversationId, partnerId, threadId, fetchFn);
+      return applyGroupWakeMutationResult(rt, conversationId, threadId ?? null, partnerId, res.wakes);
+    },
+  };
+}
+
 export function buildHistoryAndQueueActions(
   rt: StoreRuntime,
   fetchFn?: typeof globalThis.fetch,
@@ -185,5 +266,6 @@ export function buildHistoryAndQueueActions(
   return {
     ...buildQueueActions(rt, fetchFn),
     ...buildRewindAndForkActions(rt, fetchFn),
+    ...buildGroupWakeActions(rt, fetchFn),
   };
 }

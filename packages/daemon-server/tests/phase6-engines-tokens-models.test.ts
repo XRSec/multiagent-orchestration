@@ -268,10 +268,10 @@ describe('Phase 6A: Pure parsers (Antigravity token, Claude env/JSON, agy usage 
     );
   });
 
-  it('probes agy usage via `-p /usage --output-format stream-json` with closed stdin', async () => {
+  it('probes agy usage via `usage --json` with closed stdin', async () => {
     const sb = createSandbox();
     const argsLog = path.join(sb.root, 'agy-args.txt');
-    const fakeStreamAgy = path.join(sb.binDir, 'agy-stream');
+    const fakeStreamAgy = path.join(sb.binDir, 'agy-usage');
     fs.writeFileSync(
       fakeStreamAgy,
       [
@@ -279,8 +279,7 @@ describe('Phase 6A: Pure parsers (Antigravity token, Claude env/JSON, agy usage 
         `printf '%s\\n' "$@" > "${argsLog}"`,
         // Reading stdin must hit EOF immediately (not block) when stdin is ignored.
         'IFS= read -r _stdin_line || true',
-        'echo \'{"event":"command_result","command":{"name":"usage","data":{"groups":[]}}}\'',
-        'echo \'{"event":"result","result":{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.62,"reset_time":"2026-12-03T12:00:00Z"}]}]}}}}\'',
+        'echo \'{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.62,"reset_time":"2026-12-03T12:00:00Z"}]}]}}}\'',
       ].join('\n'),
       { mode: 0o755 },
     );
@@ -291,7 +290,7 @@ describe('Phase 6A: Pure parsers (Antigravity token, Claude env/JSON, agy usage 
     assert.equal(okRes.quotaGroups[0].buckets[0]?.id, 'gemini-models:5h');
     assert.equal(okRes.quotaGroups[0].buckets[0]?.label, '5 小时限额');
     assert.equal(okRes.quotaGroups[0].buckets[0]?.remainingPercent, 62);
-    assert.deepEqual(fs.readFileSync(argsLog, 'utf8').trim().split('\n'), ['-p', '/usage', '--output-format', 'stream-json']);
+    assert.deepEqual(fs.readFileSync(argsLog, 'utf8').trim().split('\n'), ['usage', '--json']);
 
     const failAgy = path.join(sb.binDir, 'agy-fail');
     fs.writeFileSync(failAgy, '#!/bin/sh\necho "not logged in" >&2\nexit 1\n', { mode: 0o755 });

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inferAgyModelTierFromModelId } from '@multiagent/agent-bridge';
+import { filterAgyToolsForModel, inferAgyModelTierFromModelId } from '@multiagent/agent-bridge';
 import type { CompiledPartnerArtifact, SessionAgentMode } from '@multiagent/agent-bridge/contracts';
 
 export interface MaterializeAgyChildInput {
@@ -41,7 +41,7 @@ function renderAgyChildMarkdown(artifact: CompiledPartnerArtifact, resolvedModel
     'subagent: true',
     `model: ${JSON.stringify(tier)}`,
     'inheritCustomizations: false',
-    ...renderYamlStringArray('tools', artifact.snapshot.allowedNativeTools),
+    ...renderYamlStringArray('tools', filterAgyToolsForModel(artifact.snapshot.allowedNativeTools, resolvedModel)),
     'skills: []',
     ...renderAgyMcpServers(artifact),
     '---',

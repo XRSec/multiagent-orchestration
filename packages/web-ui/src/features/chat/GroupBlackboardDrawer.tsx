@@ -17,6 +17,7 @@ import {
   BlackboardEntriesSection,
   BlackboardTopBar,
 } from './GroupBlackboardSections.tsx';
+import { GroupAffairsSection } from './GroupAffairsSection.tsx';
 import './blackboard.css';
 
 export interface GroupBlackboardBodyProps {
@@ -97,6 +98,7 @@ async function fetchMoreEntries(
 
 export function GroupBlackboardBody({ conversationId, active = true }: GroupBlackboardBodyProps) {
   const storedSnapshot = useDaemonStore((s) => s.blackboardByConv[conversationId]);
+  const workflowSnapshot = useDaemonStore((s) => s.workflowByConv[conversationId]);
   const snapshot = storedSnapshot ?? createEmptyBlackboardSnapshot(conversationId);
   const loading = useDaemonStore((s) => Boolean(s.blackboardLoadingByConv[conversationId]));
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -108,6 +110,7 @@ export function GroupBlackboardBody({ conversationId, active = true }: GroupBlac
     if (!active) return;
     setFeedback(null);
     void daemonStore.loadConversationBlackboard(conversationId).catch(() => undefined);
+    void daemonStore.loadConversationWorkflow(conversationId);
   }, [active, conversationId]);
 
   const visibleEntries = includeArchived ? snapshot.entries.slice(0, 40) : snapshot.entries.filter((e) => !e.archived).slice(0, 20);
@@ -119,6 +122,7 @@ export function GroupBlackboardBody({ conversationId, active = true }: GroupBlac
       {feedback ? (
         <div className={`mbot-bb-feedback${feedback.kind === 'danger' ? ' mbot-bb-feedback--danger' : ''}`} role="status">{feedback.text}</div>
       ) : null}
+      <GroupAffairsSection affairs={snapshot.affairs} workflow={workflowSnapshot ?? snapshot.workflow} />
       <BlackboardDigestsSection digests={snapshot.digests} busy={mutations.busy} onAdd={mutations.handleAdd} onSupersede={mutations.handleSupersede} onRevoke={mutations.handleRevoke} />
       <BlackboardEntriesSection
         visibleEntries={visibleEntries}

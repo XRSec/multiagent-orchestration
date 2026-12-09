@@ -50,34 +50,6 @@
   border: none;
 }
 
-.mbot-step-file-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 220px;
-  padding: 1px 7px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-chip);
-  color: var(--focus-ring);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color var(--motion-instant), border-color var(--motion-instant);
-}
-.mbot-step-file-pill:hover {
-  background-color: var(--bg-hover);
-  border-color: var(--focus-ring);
-}
-.mbot-step-file-pill:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring);
-}
-
 /* Global File Viewer Lightbox Shell */
 .mbot-file-viewer-scrim {
   position: fixed;

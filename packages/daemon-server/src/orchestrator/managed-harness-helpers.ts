@@ -4,28 +4,42 @@
  * Exports/Usage: Export resolveManagedHarnessModelAndEnv, buildManagedChildArtifact, applyTurnEventToRun, rebuildRunFromReplayEvents, settleReplayedRun, buildFailedRunRecord, extractTouchedFilesFromRun, isTransientBrokerDisconnectError.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../contracts.ts, ../engines/*.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createDefaultBuiltInArtifact, isModelValidForHarness, mapNativeToolsForHarness } from '@multiagent/agent-bridge';
+import {
+  createDefaultBuiltInArtifact,
+  mapNativeToolsForHarness,
+  type BrokerSessionDescriptor,
+  type ManagedHarnessReadResult,
+  type ManagedHarnessSpawnResult,
+  type ManagedHarnessWaitSummary,
+  type SessionRunnerBrokerClient,
+} from '@multiagent/agent-bridge';
 import type {
   CompiledPartnerArtifact,
   HarnessId,
+  OpenPartnerSessionRequest,
   PassiveModelsConfig,
   SessionAgentMode,
 } from '@multiagent/agent-bridge/contracts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type {
-  CatalogModelEntry,
-  ManagedHarnessModelSource,
-  ModelsCatalogResponse,
+  ManagedHarnessRunRecord,
   RegisteredPartnerRecord,
-  SmartRouteRecord,
-  WorkbenchSettings,
+  SpawnManagedHarnessInput,
 } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
-import { resolveEngineExtraEnvWithProvider, resolveHarnessForModel } from '../engines/model-harness-router.ts';
-import { isSmartRouteModelId, resolveSmartRouteTarget } from '../engines/smart-route-resolver.ts';
+import type { ResolvedManagedHarnessModel } from './managed-harness-routing.ts';
+
+export {
+  createManagedRouteSourceAvailabilityChecker,
+  resolveManagedHarnessModelAndEnv,
+  type ManagedHarnessModelResolution,
+  type ResolvedManagedHarnessModel,
+  type ResolveManagedHarnessModelInput,
+} from './managed-harness-routing.ts';
 
 export {
   applyTurnEventToRun,
@@ -36,99 +50,7 @@ export {
   settleReplayedRun,
 } from './managed-harness-event-helpers.ts';
 
-const DEFAULT_CLAUDE_MODEL = 'auto/gemini-4-hydrogen';
-const DEFAULT_AGY_MODEL = 'gemini-2.5-pro';
 const DEFAULT_SUBAGENT_NATIVE_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'Bash', 'Glob', 'Grep'] as const;
-
-export interface ResolvedManagedHarnessModel {
-  readonly harness: HarnessId;
-  readonly requestedModel: string | null;
-  readonly resolvedModel: string;
-  readonly modelSource: ManagedHarnessModelSource;
-  readonly providerId?: string;
-  readonly extraEnv?: Record<string, string>;
-  readonly binaryPathOverride?: string;
-}
-
-export interface ResolveManagedHarnessModelInput {
-  readonly harness?: HarnessId;
-  readonly model?: string | null;
-  readonly parentPartner?: RegisteredPartnerRecord;
-  readonly settings?: WorkbenchSettings;
-  readonly smartRoutes: readonly SmartRouteRecord[];
-  readonly engineService?: EngineService;
-  readonly cachedCatalog?: ModelsCatalogResponse;
-}
-
-function resolveCandidateForHarness(
-  rawCandidate: string | null | undefined,
-  harness: HarnessId,
-  smartRoutes: readonly SmartRouteRecord[],
-  allowDirectNonRoute: boolean,
-): { modelId: string; providerId?: string } | null {
-  const trimmed = rawCandidate?.trim();
-  if (!trimmed || trimmed === 'inherit') return null;
-  if (isSmartRouteModelId(trimmed)) {
-    const target = resolveSmartRouteTarget(trimmed, smartRoutes);
-    if (!target || target.engine !== harness) return null;
-    return { modelId: target.modelId, ...(target.providerId ? { providerId: target.providerId } : {}) };
-  }
-  if (allowDirectNonRoute || isModelValidForHarness(trimmed, harness)) return { modelId: trimmed };
-  return null;
-}
-
-function resolveFallbackAgyModel(catalog?: ModelsCatalogResponse): string {
-  const entry = catalog?.models.find((m: CatalogModelEntry) => m.engine === 'agy' && m.enabled !== false);
-  return entry?.id ?? DEFAULT_AGY_MODEL;
-}
-
-function resolveModelChoice(
-  harness: HarnessId,
-  input: ResolveManagedHarnessModelInput,
-): { resolvedModel: string; modelSource: ManagedHarnessModelSource; providerId?: string } {
-  const explicit = input.model?.trim();
-  if (explicit) {
-    const hit = resolveCandidateForHarness(explicit, harness, input.smartRoutes, true);
-    return { resolvedModel: hit?.modelId ?? explicit, modelSource: 'explicit', providerId: hit?.providerId };
-  }
-  const passiveHit = resolveCandidateForHarness(input.parentPartner?.passiveModels?.[harness], harness, input.smartRoutes, false);
-  if (passiveHit) return { resolvedModel: passiveHit.modelId, modelSource: 'partner-passive', providerId: passiveHit.providerId };
-
-  if (harness === 'claude-code') {
-    const activeProvider = input.engineService?.configStore.getActiveClaudeProvider();
-    const slotModel = activeProvider?.modelSlots?.subagentModel?.trim() || activeProvider?.modelSlots?.defaultModel?.trim();
-    if (slotModel) return { resolvedModel: slotModel, modelSource: 'provider-slot', providerId: activeProvider?.id };
-  }
-  const wbCandidates = [input.settings?.defaultPassiveModels?.[harness], input.settings?.defaultAuxModel, input.settings?.defaultStartupModel];
-  for (const cand of wbCandidates) {
-    const hit = resolveCandidateForHarness(cand, harness, input.smartRoutes, false);
-    if (hit) return { resolvedModel: hit.modelId, modelSource: 'workbench-default', providerId: hit.providerId };
-  }
-  return {
-    resolvedModel: harness === 'claude-code' ? DEFAULT_CLAUDE_MODEL : resolveFallbackAgyModel(input.cachedCatalog),
-    modelSource: 'harness-default',
-  };
-}
-
-export function resolveManagedHarnessModelAndEnv(input: ResolveManagedHarnessModelInput): ResolvedManagedHarnessModel {
-  const requestedModel = input.model?.trim() || null;
-  const fallbackHarness: HarnessId = input.parentPartner?.defaultHarness ?? 'claude-code';
-  const harness: HarnessId = input.harness ?? resolveHarnessForModel(
-    requestedModel, undefined, input.cachedCatalog?.models, fallbackHarness, input.smartRoutes,
-  );
-  const chosen = resolveModelChoice(harness, input);
-  const extraEnv = resolveEngineExtraEnvWithProvider(input.engineService, harness, chosen.providerId, chosen.resolvedModel);
-  const binaryPathOverride = input.engineService?.getBinaryPathOverride(harness);
-  return {
-    harness,
-    requestedModel,
-    resolvedModel: chosen.resolvedModel,
-    modelSource: chosen.modelSource,
-    ...(chosen.providerId ? { providerId: chosen.providerId } : {}),
-    ...(extraEnv ? { extraEnv } : {}),
-    ...(binaryPathOverride ? { binaryPathOverride } : {}),
-  };
-}
 
 interface ParsedAgentFile {
   readonly systemPrompt: string;
@@ -276,6 +198,175 @@ const TRANSIENT_DISCONNECT_CODES = new Set([
   'ERR_SOCKET_CLOSED',
   'BROKER_LIVE_UNREACHABLE',
 ]);
+
+function summarizeRunTitle(prompt: string, role: string): string {
+  const firstLine = prompt.trim().split(/\r?\n/)[0]?.trim() ?? '';
+  if (!firstLine) return `Child harness (${role})`;
+  return firstLine.length > 72 ? `${firstLine.slice(0, 69)}...` : firstLine;
+}
+
+function resolveInitialRunDefaults(
+  input: SpawnManagedHarnessInput,
+  role: string,
+  parentPartner?: RegisteredPartnerRecord,
+) {
+  return {
+    parentThreadId: input.parentThreadId ?? null,
+    parentPartnerId: input.parentPartnerId?.trim() || 'default',
+    title: input.title?.trim() || summarizeRunTitle(input.prompt, role),
+    effortLevel: input.effort ?? parentPartner?.defaultEffort ?? 'high',
+    permissionMode: input.permissionMode ?? parentPartner?.defaultPermissionMode ?? 'bypass',
+    affairKey: input.affairKey?.trim() || null,
+  };
+}
+
+export function buildInitialManagedHarnessRecord(
+  input: SpawnManagedHarnessInput,
+  resolved: {
+    cwd: string;
+    role: string;
+    modelInfo: ResolvedManagedHarnessModel;
+    parentPartner?: RegisteredPartnerRecord;
+  },
+): ManagedHarnessRunRecord {
+  const nowIso = new Date().toISOString();
+  const defaults = resolveInitialRunDefaults(input, resolved.role, resolved.parentPartner);
+  return {
+    runId: randomUUID(), parentConversationId: input.parentConversationId,
+    parentThreadId: defaults.parentThreadId, parentPartnerId: defaults.parentPartnerId,
+    daemonSessionId: randomUUID(), externalSessionId: null,
+    harness: resolved.modelInfo.harness, role: resolved.role,
+    title: defaults.title, cwd: resolved.cwd,
+    requestedModel: resolved.modelInfo.requestedModel, resolvedModel: resolved.modelInfo.resolvedModel,
+    modelSource: resolved.modelInfo.modelSource,
+    effortLevel: defaults.effortLevel, permissionMode: defaults.permissionMode,
+    status: 'running', brokerManaged: true, prompt: input.prompt,
+    thinkingBuffer: '', textBuffer: '', toolCalls: [], finalOutput: null, errorMessage: null,
+    contextTokens: 0, startedAt: nowIso, updatedAt: nowIso, completedAt: null, durationMs: null,
+    notifyOnComplete: Boolean(input.notifyOnComplete), completionNotifiedAt: null,
+    affairKey: defaults.affairKey,
+    providerId: resolved.modelInfo.providerId ?? null,
+    agyAccountId: resolved.modelInfo.agyAccountId ?? null,
+    geminiDir: resolved.modelInfo.geminiDir ?? null,
+  };
+}
+
+function resolveSessionName(initial: ManagedHarnessRunRecord, input: SpawnManagedHarnessInput): string | undefined {
+  return initial.title?.trim() || input.agentName?.trim() || input.role?.trim() || undefined;
+}
+
+function buildOptionalSessionEnv(
+  modelInfo: ResolvedManagedHarnessModel,
+  sessionName: string | undefined,
+): Partial<OpenPartnerSessionRequest> {
+  return {
+    ...(sessionName ? { sessionName } : {}),
+    ...(modelInfo.binaryPathOverride ? { binaryPathOverride: modelInfo.binaryPathOverride } : {}),
+    ...(modelInfo.extraEnv ? { extraEnv: modelInfo.extraEnv } : {}),
+    ...(modelInfo.geminiDir ? { geminiDir: modelInfo.geminiDir } : {}),
+    ...(modelInfo.appDataDir ? { appDataDir: modelInfo.appDataDir } : {}),
+  };
+}
+
+export function buildManagedOpenSessionRequest(opts: {
+  readonly initial: ManagedHarnessRunRecord;
+  readonly input: SpawnManagedHarnessInput;
+  readonly artifact: CompiledPartnerArtifact;
+  readonly sessionMode: SessionAgentMode;
+  readonly useDefaultAgent: boolean;
+  readonly modelInfo: ResolvedManagedHarnessModel;
+}): OpenPartnerSessionRequest {
+  const sessionName = resolveSessionName(opts.initial, opts.input);
+  return {
+    daemonSessionId: opts.initial.daemonSessionId,
+    sessionId: opts.initial.daemonSessionId,
+    artifact: opts.artifact,
+    cwd: opts.initial.cwd,
+    sessionMode: opts.sessionMode,
+    sessionRole: 'subagent',
+    useDefaultAgent: opts.useDefaultAgent,
+    permissionPolicy: opts.initial.permissionMode === 'bypass' ? 'auto-allow' : 'ask',
+    permissionMode: opts.initial.permissionMode,
+    modelOverride: opts.initial.resolvedModel,
+    effortLevel: opts.initial.effortLevel,
+    ...buildOptionalSessionEnv(opts.modelInfo, sessionName),
+  };
+}
+
+export function acquireManagedAgyLease(
+  engineService: EngineService | undefined,
+  agyAccountId: string | undefined,
+): (() => void) | undefined {
+  if (!engineService || !agyAccountId) return undefined;
+  return engineService.agyAccountPool.acquireLease(agyAccountId);
+}
+
+export function releaseManagedAgyLease(active?: { releaseAgyLease?: () => void }): void {
+  const releaser = active?.releaseAgyLease;
+  if (!releaser) return;
+  active.releaseAgyLease = undefined;
+  releaser();
+}
+
+function extractProvenanceFields(run: ManagedHarnessRunRecord): {
+  providerId?: string;
+  agyAccountId?: string;
+  geminiDir?: string;
+} {
+  return {
+    ...(run.providerId ? { providerId: run.providerId } : {}),
+    ...(run.agyAccountId ? { agyAccountId: run.agyAccountId } : {}),
+    ...(run.geminiDir ? { geminiDir: run.geminiDir } : {}),
+  };
+}
+
+export function toManagedSpawnResult(run: ManagedHarnessRunRecord): ManagedHarnessSpawnResult {
+  return {
+    runId: run.runId, daemonSessionId: run.daemonSessionId, harness: run.harness, role: run.role,
+    title: run.title, resolvedModel: run.resolvedModel, modelSource: run.modelSource, status: run.status,
+    brokerManaged: true,
+    ...extractProvenanceFields(run),
+    ...(run.status !== 'running' ? { finalOutput: run.finalOutput, errorMessage: run.errorMessage, durationMs: run.durationMs } : {}),
+  };
+}
+
+export function toManagedWaitSummary(run: ManagedHarnessRunRecord): ManagedHarnessWaitSummary {
+  return {
+    runId: run.runId, harness: run.harness, role: run.role, title: run.title, status: run.status,
+    resolvedModel: run.resolvedModel, durationMs: run.durationMs, contextTokens: run.contextTokens,
+    finalOutput: run.finalOutput, errorMessage: run.errorMessage,
+    ...extractProvenanceFields(run),
+    ...(run.status === 'running' ? { timedOut: true } : {}),
+  };
+}
+
+export function toManagedReadResult(run: ManagedHarnessRunRecord, recentToolLimit: number, tailThinkingChars: number, tailTextChars: number): ManagedHarnessReadResult {
+  const recentToolCalls = run.toolCalls.slice(-recentToolLimit).map((tc) => ({
+    toolCallId: tc.toolCallId, toolName: tc.toolName, status: tc.status,
+  }));
+  return {
+    runId: run.runId, daemonSessionId: run.daemonSessionId, harness: run.harness, role: run.role,
+    title: run.title, resolvedModel: run.resolvedModel, modelSource: run.modelSource, status: run.status,
+    brokerManaged: true, contextTokens: run.contextTokens, durationMs: run.durationMs,
+    toolCallCount: run.toolCalls.length, recentToolCalls,
+    thinkingTail: run.thinkingBuffer.slice(-tailThinkingChars), textTail: run.textBuffer.slice(-tailTextChars),
+    finalOutput: run.finalOutput, errorMessage: run.errorMessage,
+    ...extractProvenanceFields(run),
+  };
+}
+
+export function mergeAttachedRunMetadata(
+  run: ManagedHarnessRunRecord,
+  attached: Awaited<ReturnType<SessionRunnerBrokerClient['attachSession']>>,
+  desc: BrokerSessionDescriptor,
+): ManagedHarnessRunRecord {
+  let next = run;
+  const extId = attached.descriptor.externalSessionId ?? desc.externalSessionId;
+  if (extId && extId !== run.externalSessionId) next = { ...next, externalSessionId: extId };
+  const cmd = attached.descriptor.launchCommand ?? attached.handle.launchCommand;
+  if (cmd && !run.launchCommand) next = { ...next, launchCommand: cmd };
+  return next;
+}
 
 export function isTransientBrokerDisconnectError(err: unknown): boolean {
   if (!err) return false;

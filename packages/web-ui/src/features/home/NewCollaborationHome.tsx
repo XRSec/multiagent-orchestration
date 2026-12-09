@@ -5,8 +5,11 @@
  * Prerequisites: React 19, lucide-react, ./HeroComposer.tsx, ./RecentLocalSessionsStrip.tsx, ./useHeroComposerState.ts.
  */
 import { useMemo, useRef } from 'react';
-import { ChevronDown, Folder, Sparkles, Users } from 'lucide-react';
+import { ChevronDown, Folder, PanelLeftOpen, Sparkles, Users } from 'lucide-react';
 import { Tooltip } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import { useMobileNav } from '../sidebar/mobileNavContext.ts';
+import { useSidebarPeekContext } from '../sidebar/useSidebarPeek.ts';
 import { HeroComposer } from './HeroComposer.tsx';
 import { WorkspacePopover, useDismissiblePopover } from './HeroToolbarPopovers.tsx';
 import { RecentLocalSessionsStrip } from './RecentLocalSessionsStrip.tsx';
@@ -82,6 +85,32 @@ function ComposerTopWorkspaceBar({ controller }: { controller: ReturnType<typeof
   );
 }
 
+function HomeDesktopTopbar() {
+  const { isMobile } = useMobileNav();
+  const peek = useSidebarPeekContext();
+  const storeCollapsed = useDaemonStore((s) => s.sidebarCollapsed);
+  const sidebarCollapsed = peek.hasProvider ? peek.effectiveCollapsed : storeCollapsed;
+  if (isMobile) return null;
+  return (
+    <div className="mbot-home-desktop-topbar" data-tauri-drag-region="" data-testid="home-desktop-topbar">
+      {sidebarCollapsed ? (
+        <button
+          type="button"
+          className="mbot-header-bare-btn mbot-header-expand-btn"
+          aria-label="展开侧栏 (⌘\)"
+          title="展开侧栏 (⌘\)"
+          data-testid="sidebar-expand-btn"
+          onMouseEnter={peek.openPeek}
+          onMouseLeave={peek.scheduleClosePeek}
+          onClick={peek.expandSidebar}
+        >
+          <PanelLeftOpen size={16} strokeWidth={1.85} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function NewCollaborationHome({ className }: NewCollaborationHomeProps) {
   const controller = useHeroComposerState();
   const suggestions = useMemo(
@@ -92,6 +121,7 @@ export function NewCollaborationHome({ className }: NewCollaborationHomeProps) {
 
   return (
     <div className={rootClass} data-testid="new-collaboration-home">
+      <HomeDesktopTopbar />
       <div className="mbot-home__surface">
         <div className="mbot-home__column">
           <header className="mbot-home__header">

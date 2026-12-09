@@ -7,7 +7,7 @@
 import { useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import {
   Archive, ArchiveRestore, BellOff, Bot, ChevronDown, ChevronRight,
-  MessageSquare, MoreVertical, Pin, Sparkles, Users,
+  MessageSquare, MoreVertical, Pin, SlidersHorizontal, Sparkles, Users,
 } from 'lucide-react';
 import { CountBadge, showToast } from '../../components/ui/index.ts';
 import type { ChatMessageRecord, ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
@@ -45,6 +45,7 @@ export interface ConversationRowProps {
   onSetLabelColor?: (conversation: ConversationRecord, color: ConversationLabelColor | null) => void;
   onMoveToProject?: (conversation: ConversationRecord, cwd: string) => void;
   onExport?: (conversation: ConversationRecord) => void;
+  onOpenGroupSettings?: (conversation: ConversationRecord) => void;
   subagentCount?: number;
   hasRunningSubagents?: boolean;
   subagentsExpanded?: boolean;
@@ -52,6 +53,7 @@ export interface ConversationRowProps {
   showTime?: boolean;
   showProgress?: boolean;
   titleDisplay?: SidebarTitleDisplay;
+  minimalGroupRow?: boolean;
 }
 
 function ConversationLeadGlyph({ conversation }: { conversation: ConversationRecord }) {
@@ -70,6 +72,7 @@ function ConversationMcpBadge({ conversation }: { conversation: ConversationReco
     <span
       title={mcp.title}
       aria-label={mcp.title}
+      className="mbot-conv-mcp-badge"
       data-testid="conv-mcp-badge"
       style={{
         flexShrink: 0,
@@ -90,6 +93,43 @@ function ConversationMcpBadge({ conversation }: { conversation: ConversationReco
   );
 }
 
+function ConversationStatusSlot({
+  attention,
+  muted,
+  subagentCount,
+  hasRunningSubagents,
+  showThinkingDot,
+}: {
+  attention: ConversationAttention;
+  muted: boolean;
+  subagentCount: number;
+  hasRunningSubagents: boolean;
+  showThinkingDot: boolean;
+}) {
+  const subagentLabel = `${subagentCount} 个子代理${hasRunningSubagents ? '（运行中）' : ''}`;
+  return (
+    <span className="mbot-conv-status-slot">
+      {subagentCount > 0 ? (
+        <span className={`mbot-conv-sub-badge${hasRunningSubagents ? ' mbot-conv-sub-badge--running' : ''}`} title={subagentLabel}>
+          <Bot size={10} aria-hidden="true" />
+          <span>{subagentCount}</span>
+        </span>
+      ) : null}
+      {attention.pendingPermissionCount > 0 ? (
+        <span className="mbot-inline-status-dot mbot-inline-status-dot--awaiting" title={`${attention.pendingPermissionCount} 条待处理权限审批`} aria-label={`${attention.pendingPermissionCount} 条待处理权限审批`} />
+      ) : null}
+      {showThinkingDot ? (
+        <span className="mbot-sidebar-pulse-dot mbot-thinking-pulse" title="伙伴正在工作" aria-label="伙伴正在工作" />
+      ) : null}
+      {muted ? (
+        <BellOff size={11} className="mbot-conv-muted-icon" aria-label="已开启消息免打扰" />
+      ) : (
+        <CountBadge count={attention.unreadCount} tone="unread" label={`${attention.unreadCount} 条未读消息`} />
+      )}
+    </span>
+  );
+}
+
 function ConversationBottomLine(props: {
   showDmProgress: boolean;
   showProgress: boolean;
@@ -103,6 +143,7 @@ function ConversationBottomLine(props: {
 }) {
   const { attention, muted, subagentCount, hasRunningSubagents } = props;
   const subCls = `mbot-conv-subtitle${props.titleDisplay === 'preview' ? ' mbot-conv-subtitle--emphasized' : ''}`;
+  const showThinkingDot = props.showProgress && !props.showDmProgress && attention.isThinking;
   return (
     <span className="mbot-conv-bottom">
       {props.showDmProgress ? (
@@ -113,28 +154,13 @@ function ConversationBottomLine(props: {
       ) : (
         <span className={subCls}>{props.previewText}</span>
       )}
-      <span className="mbot-conv-status-slot">
-        {subagentCount > 0 ? (
-          <span
-            className={`mbot-conv-sub-badge${hasRunningSubagents ? ' mbot-conv-sub-badge--running' : ''}`}
-            title={`${subagentCount} 个子代理${hasRunningSubagents ? '（运行中）' : ''}`}
-          >
-            <Bot size={10} aria-hidden="true" />
-            <span>{subagentCount}</span>
-          </span>
-        ) : null}
-        {attention.pendingPermissionCount > 0 ? (
-          <span className="mbot-inline-status-dot mbot-inline-status-dot--awaiting" title={`${attention.pendingPermissionCount} 条待处理权限审批`} aria-label={`${attention.pendingPermissionCount} 条待处理权限审批`} />
-        ) : null}
-        {props.showProgress && !props.showDmProgress && attention.isThinking ? (
-          <span className="mbot-sidebar-pulse-dot mbot-thinking-pulse" title="伙伴正在工作" aria-label="伙伴正在工作" />
-        ) : null}
-        {muted ? (
-          <BellOff size={11} className="mbot-conv-muted-icon" aria-label="已开启消息免打扰" />
-        ) : (
-          <CountBadge count={attention.unreadCount} tone="unread" label={`${attention.unreadCount} 条未读消息`} />
-        )}
-      </span>
+      <ConversationStatusSlot
+        attention={attention}
+        muted={muted}
+        subagentCount={subagentCount}
+        hasRunningSubagents={hasRunningSubagents}
+        showThinkingDot={showThinkingDot}
+      />
     </span>
   );
 }
@@ -159,19 +185,44 @@ function ConversationExpandChevron({
   );
 }
 
-function RowHoverActionButtons({
-  archived, menuOpen, actionsRef, moreBtnRef, onToggleMenu, onToggleArchive,
+function RowGroupSettingsButton({
+  conversation,
+  onOpenGroupSettings,
 }: {
+  conversation: ConversationRecord;
+  onOpenGroupSettings: (conversation: ConversationRecord) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="mbot-conv-action-btn mbot-conv-action-btn--group-settings"
+      data-testid={`group-chat-settings-btn-${conversation.id}`}
+      aria-label={`群聊设置 ${conversation.title}`}
+      title="群聊设置"
+      onClick={(e) => { e.stopPropagation(); onOpenGroupSettings(conversation); }}
+    >
+      <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
+    </button>
+  );
+}
+
+function RowHoverActionButtons({
+  conversation, archived, menuOpen, minimalGroupRow, actionsRef, moreBtnRef, onToggleMenu, onToggleArchive, onOpenGroupSettings,
+}: {
+  conversation: ConversationRecord;
   archived: boolean;
   menuOpen: boolean;
+  minimalGroupRow?: boolean;
   actionsRef: RefObject<HTMLDivElement | null>;
   moreBtnRef: RefObject<HTMLButtonElement | null>;
   onToggleMenu: () => void;
   onToggleArchive?: () => void;
+  onOpenGroupSettings?: (conversation: ConversationRecord) => void;
 }) {
   return (
     <div ref={actionsRef} className={`mbot-conv-actions${menuOpen ? ' mbot-conv-actions--open' : ''}`}>
-      {onToggleArchive ? (
+      {onOpenGroupSettings ? <RowGroupSettingsButton conversation={conversation} onOpenGroupSettings={onOpenGroupSettings} /> : null}
+      {!minimalGroupRow && onToggleArchive ? (
         <button
           type="button"
           className="mbot-conv-action-btn"
@@ -183,18 +234,20 @@ function RowHoverActionButtons({
           {archived ? <ArchiveRestore size={13} strokeWidth={1.8} aria-hidden="true" /> : <Archive size={13} strokeWidth={1.8} aria-hidden="true" />}
         </button>
       ) : null}
-      <button
-        ref={moreBtnRef}
-        type="button"
-        className="mbot-conv-more-btn"
-        data-testid="conv-row-more-btn"
-        aria-label="对话快捷操作"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onClick={(e) => { e.stopPropagation(); onToggleMenu(); }}
-      >
-        <MoreVertical size={14} strokeWidth={1.8} aria-hidden="true" />
-      </button>
+      {!minimalGroupRow ? (
+        <button
+          ref={moreBtnRef}
+          type="button"
+          className="mbot-conv-more-btn"
+          data-testid="conv-row-more-btn"
+          aria-label="对话快捷操作"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(e) => { e.stopPropagation(); onToggleMenu(); }}
+        >
+          <MoreVertical size={14} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -203,6 +256,31 @@ function resolveShowDmProgress(props: ConversationRowProps, showProgress: boolea
   if (!showProgress) return false;
   const isDm = props.conversation.kind === 'dm' || props.conversation.members.length <= 1;
   return isDm && props.attention.isThinking && props.attention.unreadCount === 0;
+}
+
+function buildRowButtonClassName(selected: boolean, hasSubagents: boolean, titleDisplay: SidebarTitleDisplay): string {
+  return [
+    'mbot-conv-row',
+    selected ? 'mbot-conv-row--selected' : '',
+    hasSubagents ? 'mbot-conv-row--has-branch' : '',
+    titleDisplay === 'preview' ? 'mbot-conv-row--preview' : '',
+  ].filter(Boolean).join(' ');
+}
+
+function ConversationTitleGroup({ conversation, pinned }: { conversation: ConversationRecord; pinned: boolean }) {
+  const labelColor = getConversationLabelColor(conversation);
+  const labelHex = getConversationLabelColorHex(labelColor);
+  const labelMeta = getConversationLabelColorMeta(labelColor);
+  return (
+    <span className="mbot-conv-title-group">
+      {pinned ? <Pin size={11} strokeWidth={2} className="mbot-conv-pin-icon" aria-label="已置顶" /> : null}
+      {labelHex ? (
+        <span className="mbot-conv-label-dot" style={{ backgroundColor: labelHex }} title={labelMeta ? `标签：${labelMeta.label}` : undefined} aria-hidden="true" />
+      ) : null}
+      <span className="mbot-conv-title">{conversation.title}</span>
+      <ConversationMcpBadge conversation={conversation} />
+    </span>
+  );
 }
 
 function ConversationRowButton(props: {
@@ -216,24 +294,14 @@ function ConversationRowButton(props: {
   const showProgress = rowProps.showProgress ?? true;
   const titleDisplay = rowProps.titleDisplay ?? 'title';
   const showDmProgress = resolveShowDmProgress(rowProps, showProgress);
-  const labelColor = getConversationLabelColor(rowProps.conversation);
-  const labelHex = getConversationLabelColorHex(labelColor);
-  const labelMeta = getConversationLabelColorMeta(labelColor);
-  const rowCls = `mbot-conv-row${rowProps.selected ? ' mbot-conv-row--selected' : ''}${hasSubagents ? ' mbot-conv-row--has-branch' : ''}${titleDisplay === 'preview' ? ' mbot-conv-row--preview' : ''}`;
+  const rowCls = buildRowButtonClassName(rowProps.selected, hasSubagents, titleDisplay);
 
   return (
     <button type="button" className={rowCls} aria-current={rowProps.selected ? 'true' : undefined} onClick={onClick}>
       {hasSubagents ? <span className="mbot-conv-lead-spacer" aria-hidden="true" /> : <ConversationLeadGlyph conversation={rowProps.conversation} />}
       <span className="mbot-conv-body">
         <span className="mbot-conv-top">
-          <span className="mbot-conv-title-group">
-            {rowProps.pinned ? <Pin size={11} strokeWidth={2} className="mbot-conv-pin-icon" aria-label="已置顶" /> : null}
-            {labelHex ? (
-              <span className="mbot-conv-label-dot" style={{ backgroundColor: labelHex }} title={labelMeta ? `标签：${labelMeta.label}` : undefined} aria-hidden="true" />
-            ) : null}
-            <span className="mbot-conv-title">{rowProps.conversation.title}</span>
-            <ConversationMcpBadge conversation={rowProps.conversation} />
-          </span>
+          <ConversationTitleGroup conversation={rowProps.conversation} pinned={rowProps.pinned} />
           {showTime ? <span className="mbot-conv-time">{formatSidebarTime(rowProps.preview.timestamp)}</span> : null}
         </span>
         <ConversationBottomLine
@@ -276,41 +344,59 @@ function buildConversationRowMenuProps(
   };
 }
 
+function dispatchRowClick(
+  event: ReactMouseEvent<HTMLButtonElement>,
+  props: ConversationRowProps,
+  hasSubagents: boolean,
+): void {
+  if (event.metaKey || event.ctrlKey) {
+    event.preventDefault();
+    openConversationInNewTab(props.conversation.id);
+    return;
+  }
+  if (props.selected && hasSubagents && props.onToggleSubagents) {
+    props.onToggleSubagents();
+    return;
+  }
+  props.onSelect(props.conversation.id);
+}
+
 export function ConversationRow(props: ConversationRowProps) {
   const [menuTarget, setMenuTarget] = useState<MenuPositionTarget | null>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const subagentCount = props.subagentCount ?? 0;
   const hasSubagents = subagentCount > 0;
-  const menuOpen = menuTarget !== null;
-
-  const handleRowClick = (event: ReactMouseEvent<HTMLButtonElement>): void => {
-    if (event.metaKey || event.ctrlKey) { event.preventDefault(); openConversationInNewTab(props.conversation.id); return; }
-    if (props.selected && hasSubagents && props.onToggleSubagents) { props.onToggleSubagents(); return; }
-    props.onSelect(props.conversation.id);
-  };
-
-  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
-    event.preventDefault();
-    event.stopPropagation();
-    setMenuTarget({ anchorRect: null, pointer: { x: event.clientX, y: event.clientY } });
-  };
+  const minimalGroupRow = Boolean(props.minimalGroupRow);
+  const menuOpen = !minimalGroupRow && menuTarget !== null;
+  const wrapClass = `mbot-conv-row-wrap${props.selected ? ' mbot-conv-row-wrap--selected' : ''}${menuOpen ? ' mbot-conv-row-wrap--menu-open' : ''}`;
+  const toggleMenu = () => setMenuTarget(menuOpen ? null : { anchorRect: moreBtnRef.current?.getBoundingClientRect() ?? null, pointer: null });
+  const archiveHandler = !minimalGroupRow && props.onToggleArchive ? () => props.onToggleArchive?.(props.conversation) : undefined;
 
   return (
     <div
-      className={`mbot-conv-row-wrap${props.selected ? ' mbot-conv-row-wrap--selected' : ''}${menuOpen ? ' mbot-conv-row-wrap--menu-open' : ''}`}
-      onContextMenu={handleContextMenu}
+      className={wrapClass}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
+        if (!minimalGroupRow) {
+          setMenuTarget({ anchorRect: null, pointer: { x: event.clientX, y: event.clientY } });
+        }
+      }}
     >
       {hasSubagents && props.onToggleSubagents ? (
         <ConversationExpandChevron conversationId={props.conversation.id} subagentCount={subagentCount} expanded={Boolean(props.subagentsExpanded)} onToggle={props.onToggleSubagents} />
       ) : null}
-      <ConversationRowButton rowProps={props} subagentCount={subagentCount} hasSubagents={hasSubagents} onClick={handleRowClick} />
+      <ConversationRowButton rowProps={props} subagentCount={subagentCount} hasSubagents={hasSubagents} onClick={(e) => dispatchRowClick(e, props, hasSubagents)} />
       <RowHoverActionButtons
-        archived={Boolean(props.conversation.archivedAt)} menuOpen={menuOpen} actionsRef={actionsRef} moreBtnRef={moreBtnRef}
-        onToggleMenu={() => setMenuTarget(menuOpen ? null : { anchorRect: moreBtnRef.current?.getBoundingClientRect() ?? null, pointer: null })}
-        onToggleArchive={props.onToggleArchive ? () => props.onToggleArchive?.(props.conversation) : undefined}
+        conversation={props.conversation}
+        archived={Boolean(props.conversation.archivedAt)} menuOpen={menuOpen} minimalGroupRow={minimalGroupRow} actionsRef={actionsRef} moreBtnRef={moreBtnRef}
+        onToggleMenu={toggleMenu}
+        onToggleArchive={archiveHandler}
+        onOpenGroupSettings={props.onOpenGroupSettings}
       />
-      <ConversationRowMenu {...buildConversationRowMenuProps(props, menuTarget, actionsRef, setMenuTarget)} />
+      {!minimalGroupRow ? <ConversationRowMenu {...buildConversationRowMenuProps(props, menuTarget, actionsRef, setMenuTarget)} /> : null}
     </div>
   );
 }

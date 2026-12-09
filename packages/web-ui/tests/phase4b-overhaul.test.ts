@@ -303,7 +303,7 @@ test('daemonStore.createAndSend creates hero conversation with <= 48 char title 
           id: 'conv-hero-group',
           kind: input.kind,
           title: input.title,
-          replyMode: input.replyMode ?? 'mentioned',
+          replyMode: input.replyMode ?? 'lead',
           cwd: input.cwd,
           keepAlive: true,
           members: input.members.map((m, idx) => ({
@@ -332,7 +332,7 @@ test('daemonStore.createAndSend creates hero conversation with <= 48 char title 
       mentions: ['lead-orchestrator'],
     });
     assert.equal(created.kind, 'group');
-    assert.equal(created.replyMode, 'mentioned');
+    assert.equal(created.replyMode, 'lead');
     assert.equal(created.title.length <= 48, true);
     assert.equal(postedMessages.length, 1);
     assert.equal(store.getState().messagesByScope[toScopeKey('conv-hero-group', null)]?.length, 1);

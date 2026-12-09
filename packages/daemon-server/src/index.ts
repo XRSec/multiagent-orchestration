@@ -11,6 +11,7 @@ export * from './imports/index.ts';
 export * from './orchestrator/index.ts';
 export * from './scheduler/index.ts';
 export * from './settings/settings-store.ts';
+export * from './usage/index.ts';
 export * from './http/index.ts';
 
 import path from 'node:path';
@@ -30,6 +31,7 @@ export interface MbotDaemonOptions extends MbotDaemonServiceOptions {
   port?: number;
   sseKeepaliveMs?: number;
   webUiDistDir?: string | false;
+  onRestartDaemon?: () => Promise<void> | void;
 }
 
 export interface MbotDaemon {
@@ -48,20 +50,29 @@ export function createMbotDaemon(options: MbotDaemonOptions): MbotDaemon {
   const httpServer = createDaemonHttpServer(service, {
     host: options.host,
     port: options.port,
+    stateDir: options.stateDir,
     keepaliveMs: options.sseKeepaliveMs,
     closeFacadeOnStop: false,
+    onRestartDaemon: options.onRestartDaemon,
     webUiDistDir:
       options.webUiDistDir !== undefined
         ? options.webUiDistDir
         : path.resolve(options.workspaceRoot, 'packages/web-ui/dist'),
   });
 
+  let managedDaemonPortEnv = false;
+
   return {
     service,
     httpServer,
     async start() {
       await service.reloadPartners();
+      await service.seedBundledGroups();
       const addr = await httpServer.start();
+      if (!process.env.MBOT_DAEMON_PORT && addr.port > 0) {
+        process.env.MBOT_DAEMON_PORT = String(addr.port);
+        managedDaemonPortEnv = true;
+      }
       service.sessionPool.runtimeMcpHost.attachExternalBaseUrl(`${addr.baseUrl}/mcp/runtime`);
       try {
         await service.reconcileBrokerSessions();
@@ -71,12 +82,20 @@ export function createMbotDaemon(options: MbotDaemonOptions): MbotDaemon {
         return addr;
       } catch (error) {
         service.stopScheduler();
+        if (managedDaemonPortEnv) {
+          delete process.env.MBOT_DAEMON_PORT;
+          managedDaemonPortEnv = false;
+        }
         await httpServer.stop().catch(() => {});
         throw error;
       }
     },
     async stop(stopOptions) {
       await httpServer.stop();
+      if (managedDaemonPortEnv) {
+        delete process.env.MBOT_DAEMON_PORT;
+        managedDaemonPortEnv = false;
+      }
       if (service.isBrokerBacked) {
         await service.close({ killSessions: stopOptions?.killSessions === true });
         return;

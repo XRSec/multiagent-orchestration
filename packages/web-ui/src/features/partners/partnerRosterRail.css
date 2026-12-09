@@ -1,0 +1,154 @@
+/**
+ * Purpose: Scoped T49 stylesheet for PartnerRosterRail (category filter pills, compact 2-line rows, pastel avatar selection ring, and hover/focus chat reveal).
+ * Context: Imported by PartnerRosterRail.tsx alongside partners.css; keeps T48 dual-scroll selectors inside partners.css untouched.
+ * Exports/Usage: Imported directly by PartnerRosterRail.tsx.
+ * Prerequisites: src/styles/tokens.css and ./partners.css.
+ */
+
+.mbot-partners-rail__header,
+.mbot-partners-rail__filters,
+.mbot-partners-rail .mbot-partner-row {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mbot-partners-rail__header input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.mbot-partners-rail__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mbot-partners-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-partners-filter-pill:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-partners-filter-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.mbot-partners-filter-pill--active,
+.mbot-partners-filter-pill--active:hover {
+  background-color: var(--accent-cta-bg);
+  border-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+}
+
+.mbot-partners-filter-pill__count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.mbot-partners-filter-pill--active .mbot-partners-filter-pill__count {
+  opacity: 0.9;
+}
+
+/* Compact 2-line roster density for 33+ partners */
+.mbot-partners-rail .mbot-partners-rail__list {
+  gap: 2px;
+  padding: 6px 8px;
+}
+
+.mbot-partners-rail .mbot-partner-row {
+  padding: 7px 9px;
+  gap: 8px;
+}
+
+.mbot-partners-rail .mbot-partner-row__main {
+  padding: 0;
+  gap: 8px;
+}
+
+.mbot-partners-rail .mbot-partner-row__avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.mbot-partners-rail .mbot-partner-row--selected .mbot-partner-row__avatar {
+  box-shadow: 0 0 0 1.5px var(--border-strong);
+}
+
+.mbot-partners-rail .mbot-partner-row__body {
+  gap: 1px;
+  line-height: 1.3;
+}
+
+.mbot-partners-rail .mbot-partner-row__name {
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.mbot-partners-rail .mbot-partner-row__sub {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+/* Strictly hide quick-chat icon on desktop until row :hover or button :focus-visible */
+.mbot-partners-rail .mbot-partner-row__chat {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease,
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-partners-rail .mbot-partner-row:hover .mbot-partner-row__chat,
+.mbot-partners-rail .mbot-partner-row__chat:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mbot-partners-rail .mbot-partner-row__chat:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+@media (hover: none), (max-width: 640px) {
+  .mbot-partners-rail .mbot-partner-row__chat {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .mbot-partners-rail .mbot-partner-row {
+    padding: 3px 8px 3px 3px;
+    gap: 6px;
+  }
+
+  .mbot-partners-rail .mbot-partner-row__avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 9999px;
+    font-size: 11px;
+  }
+}

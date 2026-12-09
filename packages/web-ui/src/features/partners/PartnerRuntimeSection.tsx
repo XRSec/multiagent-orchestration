@@ -20,6 +20,7 @@ import {
   isSmartRouteModelId,
   type PermissionMode,
   type SmartRouteRecord,
+  type CatalogModelEntry,
 } from '../../types/index.ts';
 import {
   PERMISSION_MODE_META,
@@ -28,6 +29,7 @@ import {
   sortCatalogModels,
 } from '../model-selector/index.ts';
 import type { PartnerEditorDraft } from './partnerEditorModel.ts';
+import { formatCatalogOrRouteLabel } from './partnerSettingsModel.ts';
 
 const PERM_OPTIONS: readonly SegmentedOption<PermissionMode>[] = [
   { value: 'default', label: PERMISSION_MODE_META.default.label },
@@ -38,10 +40,12 @@ const PERM_OPTIONS: readonly SegmentedOption<PermissionMode>[] = [
 
 function FallbackChipsList({
   fallbackModels,
+  modelsCatalog,
   readOnly,
   onRemove,
 }: {
   fallbackModels: readonly string[];
+  modelsCatalog: readonly CatalogModelEntry[];
   readOnly: boolean;
   onRemove: (id: string) => void;
 }) {
@@ -50,20 +54,22 @@ function FallbackChipsList({
   }
   return (
     <div className="mbot-custom-tools-chips">
-      {fallbackModels.map((id, idx) => (
-        <span key={id} className="mbot-custom-tool-chip">
-          <span>{`${idx + 1}. ${id}`}</span>
-          {!readOnly ? (
-            <button type="button" className="mbot-custom-tool-chip__rm" aria-label={`移除备选模型 ${id}`} onClick={() => onRemove(id)}>
-              <X size={11} />
-            </button>
-          ) : null}
-        </span>
-      ))}
+      {fallbackModels.map((id, idx) => {
+        const displayLabel = formatCatalogOrRouteLabel(id, { modelsCatalog }) ?? id;
+        return (
+          <span key={id} className="mbot-custom-tool-chip" title={id}>
+            <span>{`${idx + 1}. ${displayLabel}`}</span>
+            {!readOnly ? (
+              <button type="button" className="mbot-custom-tool-chip__rm" aria-label={`移除备选模型 ${displayLabel}`} onClick={() => onRemove(id)}>
+                <X size={11} />
+              </button>
+            ) : null}
+          </span>
+        );
+      })}
     </div>
   );
 }
-
 function FallbackModelsCollapse({
   fallbackModels,
   primaryModel,
@@ -95,7 +101,7 @@ function FallbackModelsCollapse({
         <Badge tone="outline" size="xs" mono>{fallbackModels.length}</Badge>
       </summary>
       <div className="mbot-pedit-fallbacks__body">
-        <FallbackChipsList fallbackModels={fallbackModels} readOnly={readOnly} onRemove={(id) => onChange(fallbackModels.filter((x) => x !== id))} />
+        <FallbackChipsList fallbackModels={fallbackModels} modelsCatalog={rawModels} readOnly={readOnly} onRemove={(id) => onChange(fallbackModels.filter((x) => x !== id))} />
         {!readOnly ? (
           <div className="mbot-custom-tools-bar">
             <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder="输入备选 Model ID 或点击下方快捷添加…" aria-label="备选模型 ID" />
@@ -104,7 +110,7 @@ function FallbackModelsCollapse({
         ) : null}
         {!readOnly && catalogIds.length > 0 ? (
           <div className="mbot-custom-tools-chips">
-            {catalogIds.slice(0, 5).map((id) => <button key={id} type="button" className="mbot-settings-cwd-chip" onClick={() => append(id)}>+ {id}</button>)}
+                {catalogIds.slice(0, 5).map((id) => <button key={id} type="button" className="mbot-settings-cwd-chip" title={id} onClick={() => append(id)}>+ {formatCatalogOrRouteLabel(id, { modelsCatalog: rawModels }) ?? id}</button>)}
           </div>
         ) : null}
       </div>

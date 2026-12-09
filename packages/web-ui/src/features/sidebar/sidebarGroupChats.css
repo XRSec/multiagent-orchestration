@@ -1,0 +1,257 @@
+/**
+ * Purpose: Scoped stylesheet for the collapsible sidebar 「群聊」 section header, collapsed attention badges, and mobile touch targets.
+ * Context: Matches .mbot-roster-section and .mbot-project-header styling while keeping sidebar.css <= 500 lines.
+ * Exports/Usage: Imported directly by GroupChatsSection.tsx.
+ * Prerequisites: src/styles/tokens.css and ./sidebar.css.
+ */
+
+.mbot-group-chats-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding-right: 2px;
+  border-radius: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-group-chats-header:hover {
+  background-color: var(--sidebar-item-hover);
+}
+
+.mbot-group-chats-header__toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 26px;
+  gap: 5px;
+  padding: 0 4px 0 6px;
+}
+
+.mbot-group-chats-header__toggle:hover {
+  background: transparent;
+}
+
+.mbot-group-chats-header__toggle .mbot-section-header__chevron {
+  margin-left: 0;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-group-chats-header__icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-group-chats-header__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.mbot-group-chats-header__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.mbot-group-chats-header__dot--awaiting {
+  background-color: var(--status-awaiting);
+}
+
+.mbot-group-chats-header__dot--running {
+  background-color: var(--accent-thinking);
+}
+
+.mbot-group-chats-header__unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mbot-group-chats-header__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  opacity: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    opacity var(--motion-instant),
+    background-color var(--motion-instant),
+    color var(--motion-instant);
+}
+
+.mbot-group-chats-header--empty .mbot-group-chats-header__action,
+.mbot-group-chats-header:hover .mbot-group-chats-header__action,
+.mbot-group-chats-header:focus-within .mbot-group-chats-header__action,
+.mbot-group-chats-header__action:focus-visible {
+  opacity: 1;
+}
+
+.mbot-group-chats-header__action:hover {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.mbot-group-chats-header__toggle:focus-visible,
+.mbot-group-chats-header__action:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-group-chats-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px dashed var(--border-subtle);
+  background-color: var(--bg-surface);
+  font-size: 12px;
+}
+
+.mbot-group-chats-empty__text {
+  color: var(--sidebar-list-muted);
+}
+
+.mbot-group-chats-empty__restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-group-chats-empty__restore:hover {
+  border-color: var(--border-strong);
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mbot-group-chats-empty__restore:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-bundled-groups-form { display: flex; flex-direction: column; gap: 12px; }
+.mbot-bundled-groups-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
+.mbot-bundled-groups-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  cursor: pointer;
+}
+.mbot-bundled-groups-row:hover { border-color: var(--border-strong); background-color: var(--surface-hover); }
+.mbot-bundled-groups-row__checkbox { margin-top: 2px; flex-shrink: 0; }
+.mbot-bundled-groups-row__info { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; }
+.mbot-bundled-groups-row__title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: var(--weight-medium); color: var(--text-primary); }
+.mbot-bundled-groups-row__desc { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+.mbot-bundled-groups-options { display: flex; flex-direction: column; gap: 6px; }
+.mbot-bundled-groups-checkbox { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
+.mbot-bundled-groups-error {
+  padding: 9px 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--status-danger);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12.5px;
+}
+.mbot-bundled-groups-hint { font-size: 11.5px; color: var(--text-tertiary); }
+
+.mbot-group-chats-section .mbot-conv-row-wrap:hover .mbot-conv-actions,
+.mbot-group-chats-section .mbot-conv-row-wrap:has(.mbot-conv-actions :focus-visible) .mbot-conv-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mbot-conv-action-btn--group-settings {
+  background: transparent;
+  border-color: transparent;
+}
+
+.mbot-conv-action-btn--group-settings:hover {
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+}
+
+@media (hover: none) {
+  .mbot-group-chats-header__action {
+    opacity: 0.85;
+  }
+
+  .mbot-group-chats-section .mbot-conv-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .mbot-group-chats-section .mbot-conv-time,
+  .mbot-group-chats-section .mbot-conv-mcp-badge {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .mbot-group-chats-header,
+  .mbot-group-chats-header__toggle {
+    min-height: 36px;
+    height: auto;
+  }
+
+  .mbot-group-chats-header__action {
+    width: 36px;
+    height: 36px;
+    opacity: 0.9;
+  }
+
+  .mbot-group-chats-empty__restore {
+    min-height: 32px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-group-chats-section .mbot-conv-row {
+    padding-right: 44px;
+  }
+
+  .mbot-group-chats-section .mbot-conv-actions {
+    top: 50%;
+    transform: translateY(-50%);
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .mbot-group-chats-section .mbot-conv-action-btn--group-settings {
+    width: 36px;
+    height: 36px;
+  }
+}

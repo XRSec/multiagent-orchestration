@@ -5,6 +5,7 @@
  * Prerequisites: ../types/index.ts and ../api/daemonClient.ts.
  */
 import { normalizeBaseUrl } from '../api/daemonClient.ts';
+import { resolveDefaultDaemonBaseUrl } from '../utils/desktopBridge.ts';
 import {
   createDefaultWorkbenchSettings,
   normalizeWorkbenchSettings,
@@ -12,6 +13,7 @@ import {
   type WorkbenchSettings,
 } from '../types/index.ts';
 
+const DAEMON_BASE_URL_KEY = 'mbot.daemonBaseUrl';
 const SEQ_STORAGE_PREFIX = 'mbot.sse.afterSeq:';
 const THEME_STORAGE_KEY = 'mbot.theme';
 const READ_SEQ_STORAGE_KEY = 'mbot.lastReadSeq';
@@ -64,6 +66,19 @@ function getStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+export function readStoredDaemonBaseUrl(): string {
+  const raw = getStorage()?.getItem(DAEMON_BASE_URL_KEY) ?? undefined;
+  return normalizeBaseUrl(resolveDefaultDaemonBaseUrl(raw));
+}
+
+export function writeStoredDaemonBaseUrl(baseUrl: string): void {
+  const storage = getStorage();
+  if (!storage) return;
+  const normalized = normalizeBaseUrl(baseUrl);
+  if (normalized) storage.setItem(DAEMON_BASE_URL_KEY, normalized);
+  else storage.removeItem(DAEMON_BASE_URL_KEY);
 }
 
 export function getSeqStorageKey(baseUrl: string): string {

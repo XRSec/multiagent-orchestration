@@ -9,6 +9,7 @@ import { MessageSquare } from 'lucide-react';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { ConversationHeaderBar } from './ConversationHeaderBar.tsx';
 import { ScopeMessageStream } from './ScopeMessageStream.tsx';
+import { WorkflowProgressStrip } from './WorkflowProgressStrip.tsx';
 import './chat.css';
 
 export interface ChatTimelinePaneProps {
@@ -51,6 +52,7 @@ export function ChatTimelinePane({
   return (
     <section className={paneClasses} aria-label={`对话: ${conversation.title}`}>
       <ConversationHeaderBar conversation={conversation} />
+      <WorkflowProgressStrip conversationId={conversation.id} />
       {overrideBody ? (
         overrideBody
       ) : (

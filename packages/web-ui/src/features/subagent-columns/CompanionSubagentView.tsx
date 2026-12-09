@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../api/companionClient.ts, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../workspace-hub/companionDisplayHelpers.ts.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
-import { FileCode2, RefreshCw, Sparkles, X } from 'lucide-react';
+import { FileCode2, Link2, RefreshCw, Sparkles, X } from 'lucide-react';
 import {
   computeCompanionTokenProgress,
   DEFAULT_COMPANION_TOKEN_WATERMARK,
@@ -14,8 +14,10 @@ import {
   getCachedCompanionSnapshot,
   resolveCompanionDigestScopeTag,
 } from '../../api/companionClient.ts';
-import { Badge, Button, type BadgeTone } from '../../components/ui/index.ts';
+import { Badge, Button, showToast, type BadgeTone } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
+import { copyTextToClipboard } from '../../utils/clipboard.ts';
+import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
 import type {
   BlackboardDigestRecord,
   ConversationCompanionEntry,
@@ -100,12 +102,21 @@ function useCompanionSnapshotState(conversationId: string, baseUrl: string) {
   return { snapshot, loading, error, refresh };
 }
 
+function copyCompanionSubagentLink(conversationId: string): void {
+  const link = buildSubagentDeepLink({ conversationId, kind: 'companion', roleLabel: '伴生理解' });
+  void copyTextToClipboard(link).then((ok) => {
+    if (ok) showToast({ kind: 'success', title: '已复制子会话链接' });
+  });
+}
+
 function CompanionColumnHeader({
+  conversationId,
   snapshot,
   loading,
   onRefresh,
   onClose,
 }: {
+  conversationId: string;
   snapshot: ConversationCompanionSnapshot | null;
   loading: boolean;
   onRefresh: () => void;
@@ -120,6 +131,17 @@ function CompanionColumnHeader({
         <Badge tone={active ? 'ok' : 'neutral'} size="xs">{active ? '活跃' : '待命'}</Badge>
       </div>
       <div className="mbot-subagent-pane__header-actions">
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          aria-label="复制子会话链接"
+          title="复制子会话链接"
+          data-testid="subagent-col-copy-link"
+          onClick={() => copyCompanionSubagentLink(conversationId)}
+        >
+          <Link2 size={14} />
+        </Button>
         <Button variant="ghost" size="sm" iconOnly aria-label="刷新伴生理解" title="刷新伴生理解" onClick={onRefresh}>
           <RefreshCw size={14} className={loading ? 'mbot-subagent-pane__refresh-spin' : undefined} />
         </Button>
@@ -366,7 +388,13 @@ export function CompanionSubagentView({ conversationId, routeMode = false, onClo
   return (
     <>
       {!routeMode ? (
-        <CompanionColumnHeader snapshot={snapshot} loading={loading} onRefresh={() => void refresh()} onClose={onClose} />
+        <CompanionColumnHeader
+          conversationId={conversationId}
+          snapshot={snapshot}
+          loading={loading}
+          onRefresh={() => void refresh()}
+          onClose={onClose}
+        />
       ) : null}
       <div className="mbot-subagent-pane__scroll">
         <div className="mbot-subagent-chat-col" data-testid="companion-subagent-view">

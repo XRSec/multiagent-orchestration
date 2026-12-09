@@ -1,35 +1,38 @@
 /**
- * Purpose: 46px Cindy-style unified TabBar with open panel pills, bare `+` add-panel dropdown, maximize toggle, and close button.
- * Context: Rendered at the top of WorkspaceHubPane (RightSidebarShell); keeps functions <= 50 lines and erasableSyntaxOnly-compliant.
+ * Purpose: 46px unified Right Sidebar TabBar with on-demand openTabs, per-tab close, `+` add dropdown, drag spacer, and restore/maximize controls.
+ * Context: Rendered at the top of WorkspaceHubPane; keeps functions <= 50 lines and erasableSyntaxOnly-compliant.
  * Exports/Usage: Export RightSidebarTabBar and RightSidebarTabBarProps from './RightSidebarTabBar.tsx'.
  * Prerequisites: React 19, lucide-react, ./workspaceHubStore.ts.
  */
-import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react';
 import {
   Activity,
   Cpu,
   FolderSearch,
-  GitPullRequest,
   Layers,
   Maximize2,
   MessageCircleQuestion,
   MessagesSquare,
   Minimize2,
+  PanelLeftOpen,
   Plus,
-  Terminal,
   X,
 } from 'lucide-react';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import { useMobileNav } from '../sidebar/mobileNavContext.ts';
+import { useSidebarPeekContext } from '../sidebar/useSidebarPeek.ts';
 import type { RightSidebarTabId } from './workspaceHubStore.ts';
 
 export interface RightSidebarTabBarProps {
   openTabs: readonly RightSidebarTabId[];
   activeTab: RightSidebarTabId | null;
   maximized: boolean;
+  isGroupChat?: boolean;
   runningTaskCount: number;
   blackboardActiveCount: number;
   onSelectTab: (tab: RightSidebarTabId) => void;
-  onCloseTab: (tab: RightSidebarTabId) => void;
-  onAddTab: (tab: RightSidebarTabId) => void;
+  onCloseTab?: (tab: RightSidebarTabId) => void;
+  onAddTab?: (tab: RightSidebarTabId) => void;
   onToggleMaximize: () => void;
   onClosePanel: () => void;
 }
@@ -52,66 +55,102 @@ const TAB_METAS: readonly TabMeta[] = [
 
 const TAB_META_MAP = new Map<RightSidebarTabId, TabMeta>(TAB_METAS.map((item) => [item.id, item]));
 
-function useDropdownDismiss(open: boolean, wrapRef: React.RefObject<HTMLDivElement | null>, onClose: () => void): void {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose();
-    };
-    const onPointerDown = (event: MouseEvent): void => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('mousedown', onPointerDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('mousedown', onPointerDown);
-    };
-  }, [open, wrapRef, onClose]);
+const TAB_DISPLAY_LABELS: Partial<Record<RightSidebarTabId, string>> = {
+  expert: '专家',
+  btw: '追问',
+};
+
+function getVisibleTabIds(
+  isGroupChat: boolean,
+  openTabs: readonly RightSidebarTabId[],
+  activeTab: RightSidebarTabId | null,
+): RightSidebarTabId[] {
+  const showBlackboard = isGroupChat || openTabs.includes('blackboard') || activeTab === 'blackboard';
+  const ordered: RightSidebarTabId[] = [];
+  const pushUnique = (tabId: RightSidebarTabId | null): void => {
+    if (!tabId || !TAB_META_MAP.has(tabId) || ordered.includes(tabId)) return;
+    if (tabId === 'blackboard' && !showBlackboard) return;
+    ordered.push(tabId);
+  };
+  for (const tabId of openTabs) pushUnique(tabId);
+  pushUnique(activeTab);
+  return ordered;
 }
 
-function TabPillItem({
-  tabId,
-  active,
-  badgeCount,
-  badgePulse,
-  onSelect,
-  onClose,
-}: {
+function getAvailableAddTabs(
+  isGroupChat: boolean,
+  visibleTabIds: readonly RightSidebarTabId[],
+): readonly TabMeta[] {
+  return TAB_METAS.filter((meta) => {
+    if (meta.id === 'blackboard' && !isGroupChat) return false;
+    return !visibleTabIds.includes(meta.id);
+  });
+}
+
+function useDismissibleMenu(containerRef: RefObject<HTMLDivElement | null>) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Node && containerRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, containerRef]);
+
+  return { open, setOpen };
+}
+
+interface FlatTabItemProps {
   tabId: RightSidebarTabId;
   active: boolean;
   badgeCount: number;
   badgePulse: boolean;
   onSelect: () => void;
   onClose: () => void;
-}) {
+}
+
+function FlatTabItem({ tabId, active, badgeCount, badgePulse, onSelect, onClose }: FlatTabItemProps) {
   const meta = TAB_META_MAP.get(tabId);
   if (!meta) return null;
   const Icon = meta.Icon;
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); }
-  };
+  const displayLabel = TAB_DISPLAY_LABELS[tabId] ?? meta.label;
 
   return (
-    <div
-      role="tab"
-      aria-selected={active}
-      tabIndex={active ? 0 : -1}
-      title={meta.menuLabel}
-      className={`mbot-rs-tab${active ? ' mbot-rs-tab--active' : ''}`}
-      data-testid={`right-sidebar-tab-${tabId}`}
-      onClick={onSelect}
-      onKeyDown={handleKeyDown}
-    >
-      <Icon size={13} className="mbot-rs-tab__icon" aria-hidden={true} />
-      <span className="mbot-rs-tab__label">{meta.label}</span>
-      {badgeCount > 0 ? (
-        <span className={`mbot-rs-tab__badge${badgePulse ? ' mbot-rs-tab__badge--pulse' : ''}`}>{badgeCount}</span>
-      ) : null}
+    <div className={`mbot-rs-tab${active ? ' mbot-rs-tab--active' : ''}`}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        tabIndex={active ? 0 : -1}
+        title={meta.menuLabel}
+        aria-label={meta.menuLabel}
+        className="mbot-rs-tab__trigger"
+        data-testid={`right-sidebar-tab-${tabId}`}
+        onClick={onSelect}
+      >
+        <Icon size={13} className="mbot-rs-tab__icon" aria-hidden={true} />
+        <span className="mbot-rs-tab__label">{displayLabel}</span>
+        {badgeCount > 0 ? (
+          <span className={`mbot-rs-tab__badge${badgePulse ? ' mbot-rs-tab__badge--pulse' : ''}`}>{badgeCount}</span>
+        ) : null}
+      </button>
       <button
         type="button"
         className="mbot-rs-tab__close"
-        aria-label={`关闭${meta.menuLabel}`}
+        aria-label={`关闭${meta.label}`}
+        title={`关闭${meta.label}`}
+        data-testid={`right-sidebar-tab-close-${tabId}`}
         onClick={(e) => { e.stopPropagation(); onClose(); }}
       >
         <X size={11} aria-hidden="true" />
@@ -120,57 +159,56 @@ function TabPillItem({
   );
 }
 
-function AddTabDropdown({
-  openTabs,
-  onSelect,
-}: {
-  openTabs: readonly RightSidebarTabId[];
-  onSelect: (tab: RightSidebarTabId) => void;
-}) {
+function AddMenuOption({ meta, onPick }: { meta: TabMeta; onPick: (id: RightSidebarTabId) => void }) {
+  const Icon = meta.Icon;
   return (
-    <div className="mbot-rs-dropdown" role="menu" aria-label="添加面板" data-testid="right-sidebar-add-menu">
-      {TAB_METAS.map((meta) => {
-        const Icon = meta.Icon;
-        return (
-          <button key={meta.id} type="button" role="menuitem" className="mbot-rs-dropdown__item" onClick={() => onSelect(meta.id)}>
-            <span className="mbot-rs-dropdown__lead"><Icon size={14} aria-hidden={true} /><span>{meta.menuLabel}</span></span>
-            {openTabs.includes(meta.id) ? <span className="mbot-rs-dropdown__hint">已打开</span> : null}
-          </button>
-        );
-      })}
-      <div className="mbot-rs-dropdown__divider" role="separator" />
-      <button type="button" role="menuitem" className="mbot-rs-dropdown__item mbot-rs-dropdown__item--disabled" disabled>
-        <span className="mbot-rs-dropdown__lead"><GitPullRequest size={14} aria-hidden="true" /><span>审查</span></span>
-        <span className="mbot-rs-dropdown__hint">⌘D · 待接入</span>
-      </button>
-      <button type="button" role="menuitem" className="mbot-rs-dropdown__item mbot-rs-dropdown__item--disabled" disabled>
-        <span className="mbot-rs-dropdown__lead"><Terminal size={14} aria-hidden="true" /><span>终端</span></span>
-        <span className="mbot-rs-dropdown__hint">^` · 待接入</span>
-      </button>
-    </div>
+    <button
+      type="button"
+      role="menuitem"
+      className="mbot-rs-dropdown__item"
+      data-testid={`right-sidebar-add-item-${meta.id}`}
+      onClick={() => onPick(meta.id)}
+    >
+      <span className="mbot-rs-dropdown__lead">
+        <Icon size={13} aria-hidden={true} />
+        <span>{meta.menuLabel}</span>
+      </span>
+    </button>
   );
 }
 
-function TopBarAddButton({ openTabs, onAddTab }: { openTabs: readonly RightSidebarTabId[]; onAddTab: (tab: RightSidebarTabId) => void }) {
-  const [addOpen, setAddOpen] = useState(false);
-  const addWrapRef = useRef<HTMLDivElement | null>(null);
-  useDropdownDismiss(addOpen, addWrapRef, () => setAddOpen(false));
+function RightSidebarAddMenu({
+  availableTabs,
+  onAddTab,
+}: {
+  availableTabs: readonly TabMeta[];
+  onAddTab?: (tab: RightSidebarTabId) => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const { open, setOpen } = useDismissibleMenu(wrapRef);
+  if (availableTabs.length === 0) return null;
 
   return (
-    <div ref={addWrapRef} className="mbot-rs-add-wrap">
+    <div ref={wrapRef} className="mbot-rs-add-wrap">
       <button
         type="button"
-        className={`mbot-rs-icon-btn${addOpen ? ' mbot-rs-icon-btn--active' : ''}`}
-        aria-label="添加右侧栏面板"
+        className="mbot-rs-icon-btn mbot-rs-add-btn"
+        aria-label="添加面板"
         title="添加面板"
         aria-haspopup="menu"
-        aria-expanded={addOpen}
-        data-testid="right-sidebar-add-btn"
-        onClick={() => setAddOpen((prev) => !prev)}
+        aria-expanded={open}
+        data-testid="right-sidebar-add-tab-btn"
+        onClick={() => setOpen((prev) => !prev)}
       >
-        <Plus size={15} aria-hidden="true" />
+        <Plus size={14} aria-hidden="true" />
       </button>
-      {addOpen ? <AddTabDropdown openTabs={openTabs} onSelect={(tab) => { onAddTab(tab); setAddOpen(false); }} /> : null}
+      {open ? (
+        <div className="mbot-rs-dropdown mbot-rs-add-menu" role="menu" aria-label="添加面板" data-testid="right-sidebar-add-menu">
+          {availableTabs.map((meta) => (
+            <AddMenuOption key={meta.id} meta={meta} onPick={(id) => { onAddTab?.(id); setOpen(false); }} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -188,14 +226,21 @@ function TopBarActions({
     <div className="mbot-rs-topbar__actions">
       <button
         type="button"
-        className={`mbot-rs-icon-btn${maximized ? ' mbot-rs-icon-btn--active' : ''}`}
-        aria-label={maximized ? '还原右侧栏宽度' : '最大化右侧栏'}
-        title={maximized ? '还原' : '最大化'}
+        className={`mbot-rs-icon-btn${maximized ? ' mbot-rs-icon-btn--active mbot-rs-restore-btn' : ''}`}
+        aria-label={maximized ? '退出最大化' : '最大化右侧栏'}
+        title={maximized ? '退出最大化 / 还原' : '最大化'}
         aria-pressed={maximized}
         data-testid="right-sidebar-maximize-btn"
         onClick={onToggleMaximize}
       >
-        {maximized ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+        {maximized ? (
+          <>
+            <Minimize2 size={13} aria-hidden="true" />
+            <span className="mbot-rs-restore-btn__label">还原</span>
+          </>
+        ) : (
+          <Maximize2 size={14} aria-hidden="true" />
+        )}
       </button>
       <button
         type="button"
@@ -211,10 +256,33 @@ function TopBarActions({
   );
 }
 
+function MaximizedHubExpandButton({ maximized }: { maximized: boolean }) {
+  const { isMobile } = useMobileNav();
+  const peek = useSidebarPeekContext();
+  const storeCollapsed = useDaemonStore((s) => s.sidebarCollapsed);
+  const sidebarCollapsed = peek.hasProvider ? peek.effectiveCollapsed : storeCollapsed;
+  if (!maximized || isMobile || !sidebarCollapsed) return null;
+  return (
+    <button
+      type="button"
+      className="mbot-rs-icon-btn mbot-header-expand-btn"
+      aria-label="展开侧栏 (⌘\)"
+      title="展开侧栏 (⌘\)"
+      data-testid="sidebar-expand-btn"
+      onMouseEnter={peek.openPeek}
+      onMouseLeave={peek.scheduleClosePeek}
+      onClick={peek.expandSidebar}
+    >
+      <PanelLeftOpen size={15} aria-hidden="true" />
+    </button>
+  );
+}
+
 export function RightSidebarTabBar({
   openTabs,
   activeTab,
   maximized,
+  isGroupChat = false,
   runningTaskCount,
   blackboardActiveCount,
   onSelectTab,
@@ -223,24 +291,29 @@ export function RightSidebarTabBar({
   onToggleMaximize,
   onClosePanel,
 }: RightSidebarTabBarProps) {
+  const visibleTabIds = getVisibleTabIds(isGroupChat, openTabs, activeTab);
+  const availableToAdd = getAvailableAddTabs(isGroupChat, visibleTabIds);
+
   return (
-    <header className="mbot-rs-topbar" data-testid="right-sidebar-topbar">
+    <header className="mbot-rs-topbar" data-testid="right-sidebar-topbar" data-tauri-drag-region="">
       <div className="mbot-rs-topbar__left">
+        <MaximizedHubExpandButton maximized={maximized} />
         <div className="mbot-rs-tabs" role="tablist" aria-label="右侧栏面板">
-          {openTabs.map((tabId) => (
-            <TabPillItem
+          {visibleTabIds.map((tabId) => (
+            <FlatTabItem
               key={tabId}
               tabId={tabId}
               active={activeTab === tabId}
               badgeCount={tabId === 'tasks' ? runningTaskCount : tabId === 'blackboard' ? blackboardActiveCount : 0}
               badgePulse={tabId === 'tasks' && runningTaskCount > 0}
               onSelect={() => onSelectTab(tabId)}
-              onClose={() => onCloseTab(tabId)}
+              onClose={() => onCloseTab?.(tabId)}
             />
           ))}
         </div>
-        <TopBarAddButton openTabs={openTabs} onAddTab={onAddTab} />
+        <RightSidebarAddMenu availableTabs={availableToAdd} onAddTab={onAddTab} />
       </div>
+      <div className="mbot-rs-drag-spacer mbot-drag-spacer" data-tauri-drag-region="" />
       <TopBarActions maximized={maximized} onToggleMaximize={onToggleMaximize} onClosePanel={onClosePanel} />
     </header>
   );

@@ -16,6 +16,8 @@
   overflow: hidden;
 }
 
+.mbot-settings-content--split .mbot-providers-split { flex: 1 1 auto; min-height: 0; height: 100%; grid-template-rows: minmax(0, 1fr); }
+
 .mbot-providers-rail {
   display: flex;
   flex-direction: column;
@@ -23,9 +25,13 @@
   background-color: var(--bg-app);
   border-right: 1px solid var(--border-subtle);
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .mbot-providers-rail__top {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -115,6 +121,7 @@
 .mbot-providers-rail__local-meta { font-size: 11px; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .mbot-providers-rail__footer {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -145,11 +152,22 @@
 
 .mbot-providers-detail {
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   background-color: var(--bg-elevated);
+}
+
+@media (max-width: 900px) {
+  .mbot-settings-content--split .mbot-providers-split,
+  .mbot-providers-split { flex: none; height: auto; min-height: 0; overflow: visible; grid-template-rows: auto; }
+  .mbot-providers-rail,
+  .mbot-providers-rail__top,
+  .mbot-providers-detail { height: auto; min-height: 0; overflow: visible; }
 }
 
 @media (max-width: 760px) {

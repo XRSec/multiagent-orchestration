@@ -1,9 +1,10 @@
 /**
- * Purpose: Feature-scoped stylesheet for 760px chat stream column, unread divider, frameless partner rows, and user bubbles.
- * Context: Consumes Wave 1 Cindy design tokens; paired with conversationHeader.css and trajectory.css.
+ * Purpose: Feature-scoped stylesheet for responsive chat stream column, unread divider, message rows, and attachments.
+ * Context: Consumes Wave 1 Cindy design tokens; paired with chatCards.css, conversationHeader.css, and trajectory.css.
  * Exports/Usage: Imported inside ChatTimelinePane.tsx, ScopeMessageStream.tsx, and MessageBubble.tsx.
  * Prerequisites: src/styles/tokens.css and src/styles/global.css.
  */
+@import './chatCards.css';
 @import './chatMobile.css';
 
 .mbot-chat-pane {
@@ -45,12 +46,14 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Scope Message Stream & Unread NEW Divider (760px Desktop Reading Column)
+ * Scope Message Stream & Unread NEW Divider (Responsive Desktop Reading Column)
  * --------------------------------------------------------------------------- */
 .mbot-chat-stream {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 24px clamp(20px, 4vw, 48px) 44px;
 }
 
@@ -60,7 +63,7 @@
 
 .mbot-chat-stream__col {
   width: 100%;
-  max-width: 760px;
+  max-width: var(--mbot-reading-max-w);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -128,13 +131,29 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Message Rows, Avatars, Frameless Partner Column & User Bubbles
+ * Message Rows, Avatars, Partner Column & User Bubble Column
  * --------------------------------------------------------------------------- */
 .mbot-msg-row {
   position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
+}
+
+.mbot-msg-row:not(.mbot-msg-row--editing) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+.mbot-msg-row:focus-within,
+.mbot-msg-row:has(.mbot-msg-actions--menu-open) {
+  content-visibility: visible;
+  contain: layout style;
+}
+
+.mbot-msg-row:has(.mbot-lightbox-backdrop) {
+  content-visibility: visible;
+  contain: none;
 }
 
 .mbot-msg-row--user {
@@ -228,7 +247,7 @@
 
 .mbot-msg-row--user .mbot-msg-body {
   align-items: flex-end;
-  max-width: min(580px, 88%);
+  max-width: min(780px, 86%);
 }
 
 .mbot-msg-row--partner .mbot-msg-body {
@@ -253,69 +272,6 @@
   font-size: 11px;
   color: var(--text-tertiary);
   white-space: nowrap;
-}
-
-.mbot-msg-bubble {
-  position: relative;
-  min-width: 0;
-  max-width: 100%;
-  word-break: break-word;
-}
-
-.mbot-msg-bubble--user {
-  padding: 10px 16px;
-  border-radius: 16px;
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  color: var(--text-primary);
-  font-size: 14px;
-  line-height: 1.58;
-}
-
-.mbot-msg-user-body--clamped {
-  position: relative;
-  max-height: 148px;
-  overflow: hidden;
-}
-
-.mbot-msg-user-body--clamped::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 44px;
-  background: linear-gradient(to bottom, transparent, var(--bg-elevated));
-  pointer-events: none;
-}
-
-.mbot-msg-expand-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: border-color var(--motion-fast), color var(--motion-fast);
-}
-
-.mbot-msg-expand-btn:hover {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.mbot-msg-bubble--partner {
-  padding: 2px 0;
-  color: var(--text-primary);
-  font-size: 14px;
-  line-height: 1.65;
-  letter-spacing: 0.004em;
 }
 
 .mbot-msg-actions {

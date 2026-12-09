@@ -9,6 +9,19 @@ export { ComposerAddButton, type ComposerAddButtonProps, type ComposerAddMenuAct
 export { ComposerBar, type ComposerBarProps } from './ComposerBar.tsx';
 export { ComposerSendButton, type ComposerSendButtonProps } from './ComposerSendButton.tsx';
 export { MentionPicker, type MentionPickerProps } from './MentionPicker.tsx';
+export { SlashCommandPalette, type SlashCommandPaletteProps } from './SlashCommandPalette.tsx';
+export {
+  MAX_REQUESTED_SKILLS,
+  detectInlineSlashQuery,
+  extractRequestedSkillsFromText,
+  filterSlashPaletteEntries,
+  formatSkillSourceBadge,
+  mergeAvailableComposerSkills,
+  replaceInlineSlashQuery,
+  type FilteredSlashPaletteEntries,
+  type InlineSlashQueryMatch,
+  type SlashPaletteFlatItem,
+} from './composerSkills.ts';
 export {
   MAX_IMAGE_ATTACHMENTS,
   isSupportedImageMimeType,

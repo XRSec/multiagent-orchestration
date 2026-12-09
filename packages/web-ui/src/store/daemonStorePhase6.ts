@@ -12,6 +12,7 @@ import {
   type ImportScanResult, type ModelsCatalogSnapshot, type SmartRouteRecord,
   type UpdateConversationRuntimeConfigInput, type UpdateEnginesStatusInput, type UpsertSmartRouteInput,
 } from '../types/index.ts';
+import type { DeleteClaudeProviderSnapshot } from '../api/daemonClientPhase6.ts';
 import type { StoreRuntime } from './daemonSse.ts';
 import { buildAntigravityStoreActions, type AntigravityStoreActions } from './daemonStoreAntigravity.ts';
 import { writeStoredPinnedConversationIds } from './storage.ts';
@@ -24,7 +25,7 @@ export interface Phase6StoreActions extends AntigravityStoreActions {
   loadClaudeProviders(): Promise<ClaudeProvidersSnapshot>;
   saveClaudeProvider(profile: ClaudeProviderProfile): Promise<ClaudeProvidersSnapshot>;
   activateClaudeProvider(providerId: string): Promise<ClaudeProvidersSnapshot>;
-  deleteClaudeProvider(providerId: string): Promise<ClaudeProvidersSnapshot>;
+  deleteClaudeProvider(providerId: string): Promise<DeleteClaudeProviderSnapshot>;
   fetchClaudeProviderModels(input: FetchClaudeProviderModelsInput): Promise<FetchClaudeProviderModelsResult>;
   refreshModelsCatalog(forceRefresh?: boolean): Promise<ModelsCatalogSnapshot>;
   refreshSmartRoutes(): Promise<SmartRouteRecord[]>;
@@ -174,7 +175,15 @@ function buildClaudeProviderActions(
     async deleteClaudeProvider(providerId) {
       const client = rt.getClient();
       if (!client.deleteClaudeProvider) throw new Error('Daemon client does not support deleteClaudeProvider.');
-      return syncProviderSnapshot(rt, await client.deleteClaudeProvider(providerId), refreshCatalogSilently);
+      const res = await client.deleteClaudeProvider(providerId);
+      syncProviderSnapshot(rt, res, refreshCatalogSilently);
+      if (Array.isArray(res.smartRoutes)) {
+        const smartRoutes = res.smartRoutes;
+        rt.setState((prev) => ({ ...prev, smartRoutes }));
+      } else if (client.listSmartRoutes) {
+        await client.listSmartRoutes().then((smartRoutes) => rt.setState((prev) => ({ ...prev, smartRoutes }))).catch(() => null);
+      }
+      return res;
     },
     async fetchClaudeProviderModels(input) {
       const client = rt.getClient();

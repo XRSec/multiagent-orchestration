@@ -5,9 +5,18 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge/contracts, and ./group-blackboard-store.ts.
  */
 import type { TurnUsageMetrics } from '@multiagent/agent-bridge/contracts';
+import { buildAffairsPromptBlock } from './affair-handoff-helper.ts';
+import {
+  extractPartnerMentions,
+  resolveEffectivePostMessageMentions,
+  stripCodeFromMarkdown,
+} from '../orchestrator/mention-parser.ts';
 import type { CompanionBriefResult } from './companion-distiller.ts';
 import type { GroupBlackboardStore } from './group-blackboard-store.ts';
-import type { BlackboardDigestRecord, BlackboardEntryRecord, DigestPatch } from './types.ts';
+import type {
+  BlackboardDigestRecord, BlackboardEntryPayload, BlackboardEntryRecord, DigestPatch,
+  GroupAffairsSnapshot, GroupWorkflowSnapshot,
+} from './types.ts';
 
 export const MAX_PERCEIVED_INTENT_TOKENS = 90;
 export const DEFAULT_HOT_LEASE_TTL_MS = 10 * 60 * 1000;
@@ -39,6 +48,7 @@ export interface L0PerceptionContext {
   readonly recentEntries: readonly BlackboardEntryRecord[];
   readonly workspaceTouchpoints: readonly string[];
   readonly partners: readonly PerceptionPartnerInfo[];
+  readonly explicitMentions?: readonly string[];
 }
 
 export interface L0DistillerOutput {
@@ -80,6 +90,9 @@ export interface AssembleOutboundPromptInput {
   readonly forceFresh?: boolean;
   readonly nowMs?: number;
   readonly hotLeaseTtlMs?: number;
+  readonly affairs?: GroupAffairsSnapshot | null;
+  readonly workflow?: GroupWorkflowSnapshot | null;
+  readonly sinceMs?: number;
 }
 
 export interface AssembleOutboundPromptResult {
@@ -94,23 +107,20 @@ const CONFIRMATION_TOKEN_RE = /^(ok|okay|yes|yep|sure|go|proceed|continue|approv
 const ERROR_HEADER_RE = /^(?:[A-Z][a-zA-Z0-9]*Error:|Traceback \(most recent call last\):|FATAL:|panic:|ENOENT:|EACCES:|SQLITE_)/;
 const STACK_FRAME_RE = /^\s+(?:at\s+.+\(.+:\d+:\d+\)|at\s+\S+:\d+:\d+|File ".+", line \d+)/m;
 
+function sumUsagePromptTokens(usage: TurnUsageMetrics): number | undefined {
+  const parts = [usage.inputTokens, usage.cacheReadInputTokens, usage.cacheCreationInputTokens];
+  if (parts.every((part) => part === undefined)) return undefined;
+  return Math.floor(parts.reduce<number>((acc, part) => acc + (part ?? 0), 0));
+}
+
 export function computeContextTokensFromUsage(usage?: TurnUsageMetrics): number | undefined {
   if (!usage) return undefined;
-  const hasPromptParts =
-    usage.inputTokens !== undefined ||
-    usage.cacheReadInputTokens !== undefined ||
-    usage.cacheCreationInputTokens !== undefined;
-  if (hasPromptParts) {
-    const sum =
-      (usage.inputTokens ?? 0) +
-      (usage.cacheReadInputTokens ?? 0) +
-      (usage.cacheCreationInputTokens ?? 0);
-    if (sum > 0) return Math.floor(sum);
-  }
+  const promptSum = sumUsagePromptTokens(usage);
+  if (promptSum !== undefined && promptSum > 0) return promptSum;
   if (usage.totalContextTokens !== undefined && usage.totalContextTokens >= 0) {
     return Math.floor(usage.totalContextTokens);
   }
-  return hasPromptParts ? 0 : undefined;
+  return promptSum === 0 ? 0 : undefined;
 }
 
 export function estimateTokenCount(text: string): number {
@@ -134,25 +144,30 @@ export function capToTokenBudget(text: string, maxTokens = MAX_PERCEIVED_INTENT_
   return normalized.slice(0, Math.max(1, lo)).trimEnd();
 }
 
+function isMentionConfirmationBypass(trimmed: string, mentions?: readonly string[]): boolean {
+  const codeStripped = stripCodeFromMarkdown(trimmed);
+  const parsedMentions = extractPartnerMentions(codeStripped);
+  const hasExplicit = Boolean(mentions?.some((m) => m.trim().length > 0));
+  if (!hasExplicit && parsedMentions.length === 0) return false;
+  const withoutMentions = codeStripped
+    .replace(/(?<![a-zA-Z0-9._-])@[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}(?![a-zA-Z0-9_-])/g, '')
+    .trim();
+  return !withoutMentions || CONFIRMATION_TOKEN_RE.test(withoutMentions);
+}
+
+function isErrorStackTrace(trimmed: string): boolean {
+  const stackHits = trimmed.split(/\r?\n/).filter((l) => STACK_FRAME_RE.test(l)).length;
+  return stackHits >= 2 || (ERROR_HEADER_RE.test(trimmed) && stackHits >= 1);
+}
+
 export function shouldBypassL0Perception(input: BypassGateInput): BypassGateResult {
   const trimmed = input.text.trim();
   if (!trimmed) return { bypass: true, reason: 'explicit_mention_confirmation' };
   if (SLASH_CMD_RE.test(trimmed)) return { bypass: true, reason: 'slash_command' };
-
-  const mentionMatches = trimmed.match(/@([a-zA-Z0-9._-]+)/g) ?? [];
-  const hasExplicitMention = (input.mentions && input.mentions.length > 0) || mentionMatches.length > 0;
-  if (hasExplicitMention) {
-    const stripped = trimmed.replace(/@[a-zA-Z0-9._-]+/g, '').trim();
-    if (!stripped || CONFIRMATION_TOKEN_RE.test(stripped)) {
-      return { bypass: true, reason: 'explicit_mention_confirmation' };
-    }
+  if (isMentionConfirmationBypass(trimmed, input.mentions)) {
+    return { bypass: true, reason: 'explicit_mention_confirmation' };
   }
-
-  const lines = trimmed.split(/\r?\n/);
-  const stackHits = lines.filter((l) => STACK_FRAME_RE.test(l)).length;
-  if (stackHits >= 2 || (ERROR_HEADER_RE.test(trimmed) && stackHits >= 1)) {
-    return { bypass: true, reason: 'error_stack_trace' };
-  }
+  if (isErrorStackTrace(trimmed)) return { bypass: true, reason: 'error_stack_trace' };
   return { bypass: false };
 }
 
@@ -182,8 +197,25 @@ function resolveDelegates(
   return out;
 }
 
+function resolveHeuristicTargetIds(ctx: L0PerceptionContext): string[] {
+  const explicitIds = (ctx.explicitMentions ?? []).map((id) => id.trim().toLowerCase()).filter(Boolean);
+  if (explicitIds.length > 0) {
+    const partnerByLower = new Map(ctx.partners.map((p) => [p.partnerId.toLowerCase(), p.partnerId]));
+    const validExplicit = explicitIds.map((id) => partnerByLower.get(id)).filter((id): id is string => Boolean(id));
+    return resolveDelegates(validExplicit, ctx.partners);
+  }
+  const codeStripped = stripCodeFromMarkdown(ctx.userText);
+  const mentionedSet = new Set(extractPartnerMentions(codeStripped));
+  const lowerStripped = codeStripped.toLowerCase();
+  const explicitHits = ctx.partners
+    .filter((p) => mentionedSet.has(p.partnerId.toLowerCase()) || (p.name.trim().length > 0 && lowerStripped.includes(p.name.toLowerCase())))
+    .map((p) => p.partnerId);
+  const lead = ctx.partners.find((p) => p.role === 'lead') ?? ctx.partners[0];
+  const baseTargets = explicitHits.length > 0 ? explicitHits : lead ? [lead.partnerId] : [];
+  return resolveDelegates(baseTargets, ctx.partners);
+}
+
 function heuristicDistill(ctx: L0PerceptionContext): L0DistillerOutput {
-  const lower = ctx.userText.toLowerCase();
   const immediatePatches: DigestPatch[] = [];
   const revokeMatch = ctx.userText.match(/(?:revoke|forget|取消|作废|移除)\s+([GWSU]-\d+)/i);
   if (revokeMatch) {
@@ -198,12 +230,7 @@ function heuristicDistill(ctx: L0PerceptionContext): L0DistillerOutput {
     });
   }
 
-  const explicitHits = ctx.partners
-    .filter((p) => lower.includes(`@${p.partnerId.toLowerCase()}`) || lower.includes(p.name.toLowerCase()))
-    .map((p) => p.partnerId);
-  const lead = ctx.partners.find((p) => p.role === 'lead') ?? ctx.partners[0];
-  const baseTargets = explicitHits.length > 0 ? explicitHits : lead ? [lead.partnerId] : [];
-  const targetPartnerIds = resolveDelegates(baseTargets, ctx.partners);
+  const targetPartnerIds = resolveHeuristicTargetIds(ctx);
 
   const touchHint = ctx.workspaceTouchpoints.length > 0
     ? ` files=${ctx.workspaceTouchpoints.slice(0, 3).join(',')}`
@@ -221,11 +248,13 @@ function buildBypassPerceptionResult(
   input: DistillPreTurnInput,
   bypassReason: BypassGateResult['reason'],
 ): PreTurnPerceptionResult {
-  const mentions = input.explicitMentions && input.explicitMentions.length > 0
-    ? input.explicitMentions
-    : Array.from(input.userText.matchAll(/@([a-zA-Z0-9._-]+)/g), (m) => m[1]);
+  const mentions = resolveEffectivePostMessageMentions(input.userText, input.explicitMentions);
+  const partnerByLower = new Map(input.partners.map((p) => [p.partnerId.toLowerCase(), p.partnerId]));
+  const normalizedMentions = mentions
+    .map((id) => partnerByLower.get(id.toLowerCase()) ?? id)
+    .filter(Boolean);
   const targetPartnerIds = resolveDelegates(
-    mentions.length > 0 ? mentions : input.partners.slice(0, 1).map((p) => p.partnerId),
+    normalizedMentions.length > 0 ? normalizedMentions : input.partners.slice(0, 1).map((p) => p.partnerId),
     input.partners,
   );
   return { bypassed: true, bypassReason, targetPartnerIds, immediatePatches: [], perceivedIntent: '' };
@@ -262,6 +291,7 @@ export async function distillPreTurnIntent(input: DistillPreTurnInput): Promise<
     recentEntries,
     workspaceTouchpoints: input.workspaceTouchpoints ?? [],
     partners: input.partners,
+    explicitMentions: input.explicitMentions,
   };
   const output = input.distiller ? await input.distiller(ctx) : heuristicDistill(ctx);
   if (input.applyPatches !== false && output.immediatePatches.length > 0) {
@@ -279,25 +309,28 @@ function formatEntryLine(entry: BlackboardEntryRecord): string {
   return `- E-${entry.entrySeq} [${entry.actorId}] ${entry.summary}`;
 }
 
+function hasValidHotLease(
+  cursor: ReturnType<GroupBlackboardStore['getCursor']>,
+  currentEpoch: number,
+  nowMs: number,
+  ttlMs: number,
+): boolean {
+  if (!cursor || cursor.lastSeenEntrySeq <= 0 || cursor.leaseEpoch !== currentEpoch) return false;
+  return cursor.lastTurnAtMs > 0 && nowMs - cursor.lastTurnAtMs <= ttlMs;
+}
+
 function resolveOutboundMode(
   input: AssembleOutboundPromptInput,
   cursor: ReturnType<GroupBlackboardStore['getCursor']>,
   currentEpoch: number,
 ): 'delta' | 'snapshot' {
-  if (input.forceFresh) return 'snapshot';
-  if (cursor && cursor.leaseEpoch !== currentEpoch) return 'snapshot';
-  if (input.hasActiveEngineSession === true) return 'delta';
-  if (input.hasActiveEngineSession === false) return 'snapshot';
+  if (input.forceFresh || (cursor && cursor.leaseEpoch !== currentEpoch)) return 'snapshot';
+  if (input.hasActiveEngineSession !== undefined) {
+    return input.hasActiveEngineSession ? 'delta' : 'snapshot';
+  }
   const nowMs = input.nowMs ?? Date.now();
   const ttlMs = input.hotLeaseTtlMs ?? DEFAULT_HOT_LEASE_TTL_MS;
-  const isHotLease = Boolean(
-    cursor &&
-    cursor.lastSeenEntrySeq > 0 &&
-    cursor.leaseEpoch === currentEpoch &&
-    cursor.lastTurnAtMs > 0 &&
-    nowMs - cursor.lastTurnAtMs <= ttlMs,
-  );
-  return isHotLease ? 'delta' : 'snapshot';
+  return hasValidHotLease(cursor, currentEpoch, nowMs, ttlMs) ? 'delta' : 'snapshot';
 }
 
 function buildBlackboardSection(
@@ -346,6 +379,13 @@ export function assembleBlackboardOutboundPrompt(
     ? `${input.userText}\n\n<companion_brief>\n${briefText}\n</companion_brief>`
     : input.userText;
   const sections = [userSection, block];
+  const affairsBlock = buildAffairsPromptBlock({
+    mode,
+    affairs: input.affairs,
+    workflow: input.workflow,
+    afterMs: input.sinceMs ?? cursor?.lastTurnAtMs ?? null,
+  });
+  if (affairsBlock) sections.push(affairsBlock);
   if (mode === 'snapshot' && input.handoffPrompt && input.handoffPrompt.trim()) {
     sections.push(input.handoffPrompt.trim());
   }
@@ -384,6 +424,10 @@ export interface RecordPostTurnEntryInput {
   readonly usage?: TurnUsageMetrics;
   readonly deltaTokensEstimate?: number;
   readonly estimatedTokens?: number;
+  readonly payload?: BlackboardEntryPayload | null;
+  readonly affairId?: string | null;
+  readonly topic?: string | null;
+  readonly subIndex?: number;
 }
 
 export function recordPostTurnEntry(
@@ -405,6 +449,10 @@ export function recordPostTurnEntry(
     rawMessageId: input.rawMessageId,
     rawBytes: input.rawBytes,
     touchedFiles: input.touchedFiles,
+    payload: input.payload,
+    affairId: input.affairId,
+    topic: input.topic,
+    subIndex: input.subIndex,
   });
   if (input.updateCursorPartnerId) {
     const existing = store.getCursor(input.conversationId, input.updateCursorPartnerId);

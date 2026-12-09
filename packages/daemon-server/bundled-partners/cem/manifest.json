@@ -1,0 +1,22 @@
+{
+  "id": "cem",
+  "name": "CEM",
+  "description": "专职开发与维护 XRSec/cloudflare-email-manager（Cloudflare Workers + D1/R2 + Vue 3 邮箱管理系统、CLI 读取/发送工具与前端页面增强）",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "cem"
+  ]
+}

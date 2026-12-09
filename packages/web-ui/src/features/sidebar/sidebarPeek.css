@@ -1,0 +1,211 @@
+/**
+ * Purpose: Cindy-style 0px collapse, 10px edge peek, zero-replay pinning, fixed 78px/12px toggle geometry, drag spacers, and footer status pill.
+ * Context: Loaded after global.css/sidebar.css/header CSS to avoid editing 495L sidebar.css or 489L global.css.
+ * Exports/Usage: Imported by App.tsx.
+ * Prerequisites: src/styles/tokens.css, src/styles/global.css, and [data-desktop-titlebar="overlay"].
+ */
+
+/* ---------------------------------------------------------------------------
+ * Desktop Collapsed Shell (0px rail-free collapse + 10px edge hover-peek)
+ * --------------------------------------------------------------------------- */
+.mbot-shell.mbot-shell--collapsed:not(.mbot-shell--mobile) {
+  --mbot-sidebar-w: 0px;
+  grid-template-columns: 0px minmax(0, 1fr);
+}
+
+.mbot-shell.mbot-shell--collapsed:not(.mbot-shell--mobile) > .mbot-shell__sidebar {
+  border-right: none;
+  overflow: visible;
+}
+
+.mbot-shell.mbot-shell--collapsed:not(.mbot-shell--mobile) .mbot-sidebar-resizer {
+  display: none;
+}
+
+.mbot-sidebar-peek-edge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 10px;
+  z-index: 80;
+  background: transparent;
+}
+
+.mbot-shell--collapsed .mbot-sidebar-pane--peek {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--mbot-sidebar-expanded-w, 268px);
+  z-index: 90;
+  transform: translateX(-100%);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    visibility 180ms ease;
+}
+
+.mbot-shell--collapsed .mbot-sidebar-pane--peek.mbot-sidebar-pane--peek-open {
+  transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.mbot-sidebar-pane[data-peek-state='pinning'],
+.mbot-shell[data-peek-state='pinning'] .mbot-sidebar-pane {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * In-Place Fixed Toggle Geometry (12px browser / 78px macOS Overlay) & Topbar
+ * --------------------------------------------------------------------------- */
+.mbot-sidebar-collapse-btn,
+.mbot-header-expand-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-sidebar-collapse-btn:hover {
+  color: var(--text-primary);
+}
+
+.mbot-shell--collapsed:not(.mbot-shell--mobile) .mbot-conv-header,
+.mbot-shell--collapsed:not(.mbot-shell--mobile) .mbot-home-desktop-topbar {
+  padding-left: 12px;
+}
+
+.mbot-home {
+  position: relative;
+}
+
+.mbot-home-desktop-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  height: 46px;
+  min-height: 46px;
+  margin-bottom: -46px;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.mbot-home-desktop-topbar > * {
+  pointer-events: auto;
+}
+
+.mbot-drag-spacer {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 16px;
+  -webkit-app-region: drag;
+}
+
+/* ---------------------------------------------------------------------------
+ * Sidebar Footer Left Group & Live Connection Status Pill
+ * --------------------------------------------------------------------------- */
+.mbot-sidebar-footer__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-footer-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-footer-conn-pill:hover {
+  background-color: var(--sidebar-item-hover);
+  color: var(--text-primary);
+}
+
+.mbot-footer-conn-pill:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+  outline: none;
+}
+
+.mbot-footer-conn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+  background-color: currentColor;
+}
+
+.mbot-footer-conn-dot--connected { color: var(--status-ok); }
+.mbot-footer-conn-dot--warn { color: var(--status-warn); }
+.mbot-footer-conn-dot--offline { color: var(--status-danger); }
+
+/* ---------------------------------------------------------------------------
+ * macOS Tauri Overlay Titlebar (78px Traffic-Light Clearance + Drag Region)
+ * --------------------------------------------------------------------------- */
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] {
+  -webkit-app-region: drag;
+  pointer-events: auto;
+}
+
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] button,
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] a,
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] input,
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] select,
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] textarea,
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] [role='button'],
+[data-desktop-titlebar='overlay'] [data-tauri-drag-region] [role='tab'] {
+  -webkit-app-region: no-drag;
+}
+
+[data-desktop-titlebar='overlay'] .mbot-sidebar-header {
+  padding-left: 78px;
+  padding-right: 8px;
+  min-height: 46px;
+  height: 46px;
+  gap: 6px;
+}
+
+[data-desktop-titlebar='overlay'] .mbot-shell--collapsed:not(.mbot-shell--mobile) .mbot-conv-header {
+  padding-left: 78px;
+}
+
+[data-desktop-titlebar='overlay'] .mbot-shell--collapsed:not(.mbot-shell--mobile) .mbot-home-desktop-topbar {
+  padding-left: 78px;
+}
+
+[data-desktop-titlebar='overlay'] .mbot-shell--collapsed:not(.mbot-shell--mobile) .mbot-hub-pane--maximized .mbot-rs-topbar {
+  padding-left: 78px;
+}
+
+[data-desktop-titlebar='overlay'] .mbot-settings-topbar {
+  padding-left: 78px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-shell--collapsed .mbot-sidebar-pane--peek {
+    transition: none;
+  }
+}

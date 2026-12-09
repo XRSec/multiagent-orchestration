@@ -6,26 +6,26 @@
  */
 import type { DaemonApiClient } from '../api/daemonClient.ts';
 import { crossMarkImportedCandidates } from '../api/importNormalizers.ts';
+import { openAuthenticatedEventSource } from '../api/remoteServerTransport.ts';
 import type {
-  ActivePartnerTurn,
-  ConversationRecord,
-  DaemonStreamEnvelope,
-  DaemonStreamPayload,
-  ImportScanResult,
-  ManagedHarnessRunRecord,
-  PendingPermissionsEventPayload,
+  ActivePartnerTurn, ConversationRecord, DaemonStreamEnvelope, DaemonStreamPayload,
+  ImportScanResult, ManagedHarnessRunRecord, PendingPermissionsEventPayload,
 } from '../types/index.ts';
 import {
-  applyActiveTurnsSnapshot,
-  applyPendingPermissionsSnapshot,
-  applyStreamEnvelope,
-  sortConversationsDescending,
-  type DaemonState,
+  applyActiveTurnsSnapshot, applyPendingPermissionsSnapshot, applyStreamEnvelope,
+  sortConversationsDescending, type DaemonState,
 } from './daemonState.ts';
 import { applyManagedHarnessesSnapshot } from './managedHarnessState.ts';
+import { createFocusTurnsSync } from './activeTurnsReconcile.ts';
+import {
+  BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS,
+  computeReconnectDelayMs, createReconnectCoordinator, toReconnectErrorMessage, withTimeoutRace,
+} from './daemonReconnect.ts';
+import { createSseDeltaBatcher, type SseDeltaBatcher } from './sseDeltaBatcher.ts';
+import { notifyDesktopForStreamEnvelope } from '../utils/desktopBridge.ts';
 import { readStoredSeq, writeStoredSeq, writeStoredSettings } from './storage.ts';
 
-export const RECONNECT_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
+export { BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS, computeReconnectDelayMs };
 
 const STREAM_EVENT_NAMES = [
   'turn_event',
@@ -39,6 +39,8 @@ const STREAM_EVENT_NAMES = [
   'conversation_deleted',
   'queue_updated',
   'messages_rewound',
+  'workflow_updated',
+  'group_wake_updated',
 ] as const satisfies readonly DaemonStreamPayload['type'][];
 
 const MISSING_CONVERSATION_REFRESH_DEBOUNCE_MS = 300;
@@ -58,6 +60,7 @@ export interface StoreRuntime {
   setState(updater: (prev: DaemonState) => DaemonState): void;
   connectSse(afterSeq?: number): void;
   disconnectSse(): void;
+  reconnectNow?(): Promise<void>;
   loadConversationScope(conversationId: string): Promise<void>;
   refreshImportScan(): Promise<ImportScanResult | null>;
 }
@@ -66,11 +69,21 @@ export interface SseControllerOptions {
   scheduleTimeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimeoutFn?: (id: ReturnType<typeof setTimeout>) => void;
   onEnvelope?: (envelope: DaemonStreamEnvelope) => void;
+  disableDeltaBatching?: boolean;
+  scheduleAnimationFrame?: (cb: () => void) => number;
+  cancelAnimationFrame?: (id: number) => void;
+  probeTimeoutMs?: number;
+  healthTimeoutMs?: number;
+  bootstrapTimeoutMs?: number;
+  stuckConnectingMs?: number;
+  now?: () => number;
 }
 
 const runtimeByConnectFn = new WeakMap<object, StoreRuntime>();
 const runtimeByDisconnectFn = new WeakMap<object, StoreRuntime>();
 const reconnectTriggerByConnectFn = new WeakMap<object, () => void>();
+const markConnectingByConnectFn = new WeakMap<object, () => void>();
+const bootstrapTimeoutByConnectFn = new WeakMap<object, number>();
 const bootstrapGenByRt = new WeakMap<StoreRuntime, number>();
 
 function getBootstrapGen(rt: StoreRuntime): number {
@@ -83,15 +96,6 @@ function bumpBootstrapGen(rt: StoreRuntime): number {
   return next;
 }
 
-export function computeReconnectDelayMs(attempt: number): number {
-  const idx = Math.min(Math.max(0, Math.floor(attempt)), RECONNECT_BACKOFF_MS.length - 1);
-  return RECONNECT_BACKOFF_MS[idx];
-}
-
-function toErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 function parseJsonData<T>(raw: string): T | null {
   try {
     return JSON.parse(raw) as T;
@@ -101,7 +105,7 @@ function parseJsonData<T>(raw: string): T | null {
 }
 
 export function defaultEventSourceFactory(url: string): EventSourceLike {
-  const source = new EventSource(url);
+  const source = new EventSource(url, { withCredentials: true });
   let openHandler: ((event: unknown) => void) | null = null;
   let errorHandler: ((event: unknown) => void) | null = null;
   return {
@@ -115,128 +119,45 @@ export function defaultEventSourceFactory(url: string): EventSourceLike {
   };
 }
 
-function attachRecoveryListeners(onRecoverableSignal: () => void): () => void {
-  const hasWindow = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
-  const hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
-  const handleOnline = () => onRecoverableSignal();
-  const handleVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') onRecoverableSignal();
-  };
-  const handleFocus = () => onRecoverableSignal();
-  if (hasWindow) {
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocus);
-  }
-  if (hasDoc) document.addEventListener('visibilitychange', handleVisibility);
-  return () => {
-    if (hasWindow) {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocus);
-    }
-    if (hasDoc) document.removeEventListener('visibilitychange', handleVisibility);
-  };
-}
-
 function bindStreamListeners(
   es: EventSourceLike,
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
+  batcher: SseDeltaBatcher,
   onActivity?: () => void,
-  onEnvelope?: (envelope: DaemonStreamEnvelope) => void,
 ): void {
   es.addEventListener('heartbeat', () => { onActivity?.(); });
   es.addEventListener('pending_permissions', (event) => {
     onActivity?.();
     const payload = parseJsonData<PendingPermissionsEventPayload>(event.data);
-    if (payload && Array.isArray(payload.tickets)) setState((prev) => applyPendingPermissionsSnapshot(prev, payload.tickets));
+    if (payload && Array.isArray(payload.tickets)) {
+      batcher.flush();
+      setState((prev) => applyPendingPermissionsSnapshot(prev, payload.tickets));
+    }
   });
   es.addEventListener('active_turns', (event) => {
     onActivity?.();
     const turns = parseJsonData<{ turns?: ActivePartnerTurn[] }>(event.data)?.turns;
-    if (Array.isArray(turns)) setState((prev) => applyActiveTurnsSnapshot(prev, turns));
+    if (Array.isArray(turns)) {
+      batcher.flush();
+      setState((prev) => applyActiveTurnsSnapshot(prev, turns));
+    }
   });
   es.addEventListener('managed_harnesses', (event) => {
     onActivity?.();
     const runs = parseJsonData<{ runs?: ManagedHarnessRunRecord[] }>(event.data)?.runs;
-    if (Array.isArray(runs)) setState((prev) => applyManagedHarnessesSnapshot(prev, runs));
+    if (Array.isArray(runs)) {
+      batcher.flush();
+      setState((prev) => applyManagedHarnessesSnapshot(prev, runs));
+    }
   });
   for (const eventName of STREAM_EVENT_NAMES) {
     es.addEventListener(eventName, (event) => {
       onActivity?.();
       const envelope = parseJsonData<DaemonStreamEnvelope>(event.data);
       if (!envelope) return;
-      setState((prev) => { const next = applyStreamEnvelope(prev, envelope); writeStoredSeq(next.daemonBaseUrl, next.latestSeq); return next; });
-      onEnvelope?.(envelope);
+      batcher.enqueue(envelope);
     });
   }
-}
-
-async function probeHealthAndRecover(
-  getClient: () => DaemonApiClient,
-  setState: (updater: (prev: DaemonState) => DaemonState) => void,
-  onRecover: () => Promise<void>,
-  isDisposed: () => boolean,
-  onSuccess: () => void,
-  onFailure: () => void,
-): Promise<void> {
-  setState((prev) => (prev.connectionStatus === 'connected' ? prev : { ...prev, connectionStatus: 'reconnecting' }));
-  try {
-    await getClient().getHealth();
-    if (isDisposed()) return;
-    onSuccess();
-    await onRecover();
-  } catch (err) {
-    if (isDisposed()) return;
-    setState((prev) => ({ ...prev, connectionStatus: 'offline', lastError: toErrorMessage(err) }));
-    onFailure();
-  }
-}
-
-function createReconnectCoordinator(
-  getClient: () => DaemonApiClient,
-  getState: () => DaemonState,
-  setState: (updater: (prev: DaemonState) => DaemonState) => void,
-  onRecover: () => Promise<void>,
-  options?: SseControllerOptions,
-) {
-  const scheduleTimeout = options?.scheduleTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
-  const clearTimeoutFn = options?.clearTimeoutFn ?? ((id) => globalThis.clearTimeout(id));
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let detachListeners: (() => void) | null = null;
-  let attempt = 0;
-  let probing = false;
-  let disposed = false;
-
-  const clearTimer = (): void => {
-    if (timer !== null) { clearTimeoutFn(timer); timer = null; }
-  };
-  const schedule = (): void => {
-    if (disposed || timer !== null) return;
-    timer = scheduleTimeout(() => { timer = null; void probeAndRecover(); }, computeReconnectDelayMs(attempt));
-  };
-  const probeAndRecover = async (): Promise<void> => {
-    if (disposed || probing) return;
-    probing = true;
-    try {
-      await probeHealthAndRecover(getClient, setState, onRecover, () => disposed, () => { attempt = 0; }, () => { attempt += 1; schedule(); });
-    } finally {
-      probing = false;
-    }
-  };
-  const triggerNow = (): void => {
-    const st = getState().connectionStatus;
-    if (disposed || (st !== 'reconnecting' && st !== 'offline')) return;
-    clearTimer();
-    attempt = 0;
-    void probeAndRecover();
-  };
-
-  return {
-    isDisposed: () => disposed,
-    activate: () => { disposed = false; if (!detachListeners) detachListeners = attachRecoveryListeners(triggerNow); },
-    reset: () => { attempt = 0; clearTimer(); },
-    schedule,
-    dispose: () => { disposed = true; clearTimer(); detachListeners?.(); detachListeners = null; },
-  };
 }
 
 function closeEventSourceSafely(es: EventSourceLike | null): null {
@@ -355,16 +276,15 @@ function createMissingConversationRefresher(
   };
 }
 
-function openManagedEventSource(params: {
-  url: string;
-  makeEventSource: (url: string) => EventSourceLike;
+function attachManagedEventSource(params: {
+  es: EventSourceLike;
   setState: (updater: (prev: DaemonState) => DaemonState) => void;
   watchdog: StreamWatchdog;
   resetReconnect: () => void;
   onError: () => void;
-  onEnvelope: (envelope: DaemonStreamEnvelope) => void;
+  batcher: SseDeltaBatcher;
 }): EventSourceLike {
-  const es = params.makeEventSource(params.url);
+  const { es } = params;
   params.watchdog.markConnect();
   params.setState((prev) => ({ ...prev, connectionStatus: 'connecting' }));
   es.onopen = () => {
@@ -373,9 +293,54 @@ function openManagedEventSource(params: {
     params.setState((prev) => ({ ...prev, connectionStatus: 'connected', lastError: null }));
   };
   es.onerror = params.onError;
-  bindStreamListeners(es, params.setState, params.watchdog.markActivity, params.onEnvelope);
+  bindStreamListeners(es, params.setState, params.batcher, params.watchdog.markActivity);
   params.watchdog.start();
   return es;
+}
+
+function createControllerDeltaBatcher(
+  setState: (updater: (prev: DaemonState) => DaemonState) => void,
+  onEnvelope: (envelope: DaemonStreamEnvelope) => void,
+  options?: SseControllerOptions,
+): SseDeltaBatcher {
+  const synchronous = Boolean(options?.disableDeltaBatching || (options?.scheduleTimeout && !options?.scheduleAnimationFrame));
+  return createSseDeltaBatcher((batch) => {
+    setState((prev) => {
+      let next = prev;
+      for (const env of batch) next = applyStreamEnvelope(next, env);
+      writeStoredSeq(next.daemonBaseUrl, next.latestSeq);
+      return next;
+    });
+    for (const env of batch) onEnvelope(env);
+  }, {
+    synchronous,
+    scheduleFrame: options?.scheduleAnimationFrame,
+    cancelFrame: options?.cancelAnimationFrame,
+  });
+}
+
+function registerControllerHooks(
+  connectSse: (afterSeq?: number) => void,
+  reconnect: ReturnType<typeof createReconnectCoordinator>,
+  bootstrapTimeoutMs?: number,
+): void {
+  reconnectTriggerByConnectFn.set(connectSse, () => { reconnect.activate(); reconnect.schedule(); });
+  markConnectingByConnectFn.set(connectSse, () => { reconnect.markConnecting(); });
+  if (bootstrapTimeoutMs !== undefined) bootstrapTimeoutByConnectFn.set(connectSse, bootstrapTimeoutMs);
+}
+
+function startManagedStream(
+  p: Omit<Parameters<typeof attachManagedEventSource>[0], 'es'> & {
+    client: DaemonApiClient; afterSeq: number; fallbackBaseUrl: string;
+    makeEventSource: (url: string) => EventSourceLike; onAssigned: (es: EventSourceLike | null) => void;
+  },
+): () => void {
+  p.setState((prev) => (prev.connectionStatus === 'connecting' ? prev : { ...prev, connectionStatus: 'connecting' }));
+  return openAuthenticatedEventSource({
+    eventsUrl: p.client.buildEventsUrl(p.afterSeq), baseUrl: p.client.baseUrl || p.fallbackBaseUrl, makeEventSource: p.makeEventSource,
+    onOpened: (es) => p.onAssigned(attachManagedEventSource({ es, ...p })),
+    onTicketError: () => { p.onAssigned(null); p.onError(); },
+  });
 }
 
 export function createSseController(
@@ -384,46 +349,46 @@ export function createSseController(
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
   makeEventSource: (url: string) => EventSourceLike,
   options?: SseControllerOptions,
-): { connectSse: (afterSeq?: number) => void; disconnectSse: () => void } {
+): { connectSse: (afterSeq?: number) => void; disconnectSse: () => void; reconnectNow: () => Promise<void> } {
   let eventSource: EventSourceLike | null = null;
+  let cancelPending: (() => void) | null = null;
   const missingConvRefresher = createMissingConversationRefresher(getClient, getState, setState, options);
+  const focusSync = createFocusTurnsSync({ getClient, getState, setState });
+  const deltaBatcher = createControllerDeltaBatcher(setState, (env) => {
+    missingConvRefresher.onEnvelope(env);
+    void notifyDesktopForStreamEnvelope(env, { partners: getState().partners });
+    options?.onEnvelope?.(env);
+  }, options);
+  const closeCurrentStream = (): void => { cancelPending?.(); cancelPending = null; deltaBatcher.flush(); watchdog.stop(); eventSource = closeEventSourceSafely(eventSource); };
   const onRecover = async () => {
     const rt = runtimeByConnectFn.get(connectSse);
-    if (rt) await runBootstrap(rt);
+    if (rt) await runBootstrap(rt, options?.bootstrapTimeoutMs);
     else connectSse(getState().latestSeq);
   };
-  const reconnect = createReconnectCoordinator(getClient, getState, setState, onRecover, options);
+  const reconnect = createReconnectCoordinator(getClient, getState, setState, onRecover, {
+    ...options, onConnectedRecovery: () => { void focusSync.trigger(); }, onBeforeForceProbe: closeCurrentStream,
+  });
   const triggerStreamDrop = (): void => {
     if (reconnect.isDisposed()) return;
-    watchdog.stop();
-    eventSource = closeEventSourceSafely(eventSource);
-    setState((prev) => ({ ...prev, connectionStatus: 'reconnecting' }));
-    reconnect.schedule();
+    closeCurrentStream(); setState((prev) => ({ ...prev, connectionStatus: 'reconnecting' })); reconnect.schedule();
   };
   const watchdog = createStreamWatchdog(getState, reconnect.isDisposed, triggerStreamDrop, Boolean(options?.scheduleTimeout));
   const connectSse = (afterSeq?: number): void => {
-    reconnect.activate();
-    reconnect.reset();
-    missingConvRefresher.activate();
-    watchdog.stop();
-    eventSource = closeEventSourceSafely(eventSource);
-    const url = getClient().buildEventsUrl(afterSeq ?? getState().latestSeq);
-    eventSource = openManagedEventSource({
-      url, makeEventSource, setState, watchdog, resetReconnect: reconnect.reset,
-      onError: triggerStreamDrop,
-      onEnvelope: (env) => { missingConvRefresher.onEnvelope(env); options?.onEnvelope?.(env); },
+    focusSync.activate(); reconnect.activate(); reconnect.reset(); reconnect.markConnecting(); missingConvRefresher.activate();
+    closeCurrentStream();
+    cancelPending = startManagedStream({
+      client: getClient(), afterSeq: afterSeq ?? getState().latestSeq, fallbackBaseUrl: getState().daemonBaseUrl, makeEventSource, setState,
+      watchdog, resetReconnect: reconnect.reset, onError: triggerStreamDrop, batcher: deltaBatcher, onAssigned: (es) => { cancelPending = null; eventSource = es; },
     });
   };
-  reconnectTriggerByConnectFn.set(connectSse, () => { reconnect.activate(); reconnect.schedule(); });
+  registerControllerHooks(connectSse, reconnect, options?.bootstrapTimeoutMs);
+  const reconnectNow = async (): Promise<void> => { focusSync.activate(); missingConvRefresher.activate(); await reconnect.triggerNow(); };
   const disconnectSse = (): void => {
-    watchdog.stop();
-    reconnect.dispose();
-    missingConvRefresher.dispose();
-    eventSource = closeEventSourceSafely(eventSource);
+    closeCurrentStream(); reconnect.dispose(); focusSync.dispose(); missingConvRefresher.dispose();
     const rt = runtimeByConnectFn.get(connectSse) ?? runtimeByDisconnectFn.get(disconnectSse);
     if (rt) bumpBootstrapGen(rt);
   };
-  return { connectSse, disconnectSse };
+  return { connectSse, disconnectSse, reconnectNow };
 }
 
 async function hydrateSettingsNonFatal(rt: StoreRuntime, isStale: () => boolean): Promise<void> {
@@ -457,41 +422,60 @@ async function hydrateSettingsNonFatal(rt: StoreRuntime, isStale: () => boolean)
   if (tasks.length > 0) await Promise.all(tasks);
 }
 
-export async function runBootstrap(rt: StoreRuntime): Promise<void> {
+function resolveBootstrapCursor(baseUrl: string, healthLatestSeq: number): number {
+  const stored = readStoredSeq(baseUrl);
+  if (healthLatestSeq < stored) {
+    writeStoredSeq(baseUrl, 0);
+    return 0;
+  }
+  return stored;
+}
+
+function pickSelectedConversationId(currentId: string | null, sorted: readonly ConversationRecord[]): string | null {
+  return currentId && sorted.some((c) => c.id === currentId) ? currentId : (sorted[0]?.id ?? null);
+}
+
+async function executeBootstrapSequence(rt: StoreRuntime, isStale: () => boolean): Promise<void> {
+  const client = rt.getClient();
+  const health = await client.getHealth();
+  if (isStale()) return;
+  const cursor = resolveBootstrapCursor(rt.getState().daemonBaseUrl, health.latestSeq);
+  const [partners, conversations, pendingPermissions, routines] = await Promise.all([
+    client.listPartners(), client.listConversations(), client.listPendingPermissions(), client.listRoutines(),
+  ]);
+  if (isStale()) return;
+  await hydrateSettingsNonFatal(rt, isStale);
+  if (isStale()) return;
+  const sorted = sortConversationsDescending(conversations);
+  const selectedId = pickSelectedConversationId(rt.getState().activeConversationId, sorted);
+  rt.setState((prev) => applyPendingPermissionsSnapshot({
+    ...prev, health, latestSeq: cursor, partners, conversations: sorted, routines, activeConversationId: selectedId,
+    importScan: prev.importScan ? crossMarkImportedCandidates(prev.importScan, sorted) : null,
+  }, pendingPermissions));
+  if (selectedId) await rt.loadConversationScope(selectedId);
+  if (isStale()) return;
+  rt.connectSse(cursor);
+  void rt.refreshImportScan().catch(() => null);
+}
+
+export async function runBootstrap(rt: StoreRuntime, bootstrapTimeoutMs?: number): Promise<void> {
   runtimeByConnectFn.set(rt.connectSse, rt);
   runtimeByDisconnectFn.set(rt.disconnectSse, rt);
   const gen = bumpBootstrapGen(rt);
   const isStale = (): boolean => getBootstrapGen(rt) !== gen;
+  markConnectingByConnectFn.get(rt.connectSse)?.();
   rt.setState((prev) => ({ ...prev, connectionStatus: 'connecting', lastError: null }));
+  const effectiveTimeout = bootstrapTimeoutMs ?? bootstrapTimeoutByConnectFn.get(rt.connectSse) ?? BOOTSTRAP_TIMEOUT_MS;
   try {
-    const client = rt.getClient();
-    const health = await client.getHealth();
-    if (isStale()) return;
-    let cursor = readStoredSeq(rt.getState().daemonBaseUrl);
-    if (health.latestSeq < cursor) {
-      cursor = 0;
-      writeStoredSeq(rt.getState().daemonBaseUrl, 0);
-    }
-    const [partners, conversations, pendingPermissions, routines] = await Promise.all([
-      client.listPartners(), client.listConversations(), client.listPendingPermissions(), client.listRoutines(),
-    ]);
-    if (isStale()) return;
-    await hydrateSettingsNonFatal(rt, isStale);
-    if (isStale()) return;
-    const sorted = sortConversationsDescending(conversations);
-    const currentId = rt.getState().activeConversationId;
-    const selectedId = currentId && sorted.some((c) => c.id === currentId) ? currentId : (sorted[0]?.id ?? null);
-    rt.setState((prev) => applyPendingPermissionsSnapshot({
-      ...prev, health, latestSeq: cursor, partners, conversations: sorted, routines, activeConversationId: selectedId,
-      importScan: prev.importScan ? crossMarkImportedCandidates(prev.importScan, sorted) : null,
-    }, pendingPermissions));
-    if (selectedId) await rt.loadConversationScope(selectedId);
-    if (isStale()) return;
-    rt.connectSse(cursor);
-    void rt.refreshImportScan().catch(() => null);
+    await withTimeoutRace(
+      executeBootstrapSequence(rt, isStale),
+      effectiveTimeout,
+      `Bootstrap timed out after ${effectiveTimeout}ms`,
+    );
   } catch (err) {
     if (isStale()) return;
-    rt.setState((prev) => ({ ...prev, connectionStatus: 'offline', lastError: toErrorMessage(err) }));
+    bumpBootstrapGen(rt);
+    rt.setState((prev) => ({ ...prev, connectionStatus: 'offline', lastError: toReconnectErrorMessage(err) }));
     reconnectTriggerByConnectFn.get(rt.connectSse)?.();
   }
 }

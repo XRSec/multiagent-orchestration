@@ -5,10 +5,13 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ../types/index.ts.
  */
 import type {
+  CancelGroupWakeResult,
   CancelQueuedMessageResult,
   ConversationQueueListResponse,
   ForkConversationInput,
   ForkConversationResult,
+  GroupWakeListResponse,
+  GroupWakeRecord,
   MoveQueuedMessageInput,
   MoveQueuedMessageResult,
   PromoteQueuedMessageInput,
@@ -17,10 +20,11 @@ import type {
   RewindCommitResult,
   RewindPreviewInput,
   RewindPreviewResult,
+  SteerGroupWakeResult,
   UpdateQueuedMessageInput,
   UpdateQueuedMessageResult,
 } from '../types/index.ts';
-import { DaemonApiError, normalizeBaseUrl } from './daemonClient.ts';
+import { DaemonApiError, HUMAN_CALLER_HEADERS, normalizeBaseUrl } from './daemonClient.ts';
 
 type ApiEnvelope<T> =
   | { ok: true; data: T }
@@ -185,4 +189,66 @@ export function forkConversationAtMessage(
     { method: 'POST', body: JSON.stringify(input) },
     fetchFn,
   );
+}
+
+export async function fetchConversationGroupWakes(
+  baseUrl: string,
+  conversationId: string,
+  threadId?: string | null,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<GroupWakeListResponse> {
+  const path = `/api/conversations/${encodeURIComponent(conversationId)}/group-wake${buildQueueQuery({ threadId })}`;
+  const raw = await requestHistoryJson<GroupWakeListResponse | GroupWakeRecord[]>(
+    baseUrl,
+    path,
+    { method: 'GET' },
+    fetchFn,
+  );
+  if (Array.isArray(raw)) return { wakes: raw };
+  return { wakes: Array.isArray(raw?.wakes) ? raw.wakes : [] };
+}
+
+export async function cancelConversationGroupWake(
+  baseUrl: string,
+  conversationId: string,
+  partnerId: string,
+  threadId?: string | null,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<CancelGroupWakeResult> {
+  const path = `/api/conversations/${encodeURIComponent(conversationId)}/group-wake/${encodeURIComponent(partnerId)}${buildQueueQuery({ threadId })}`;
+  const raw = await requestHistoryJson<Partial<CancelGroupWakeResult>>(
+    baseUrl,
+    path,
+    { method: 'DELETE', headers: HUMAN_CALLER_HEADERS },
+    fetchFn,
+  );
+  return {
+    cancelled: raw?.cancelled ?? true,
+    ...(Array.isArray(raw?.wakes) ? { wakes: raw.wakes } : {}),
+  };
+}
+
+export async function steerConversationGroupWake(
+  baseUrl: string,
+  conversationId: string,
+  partnerId: string,
+  threadId?: string | null,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<SteerGroupWakeResult> {
+  const path = `/api/conversations/${encodeURIComponent(conversationId)}/group-wake/${encodeURIComponent(partnerId)}/steer`;
+  const raw = await requestHistoryJson<Partial<SteerGroupWakeResult>>(
+    baseUrl,
+    path,
+    {
+      method: 'POST',
+      headers: HUMAN_CALLER_HEADERS,
+      body: JSON.stringify({ threadId: threadId ?? null }),
+    },
+    fetchFn,
+  );
+  return {
+    promoted: raw?.promoted ?? false,
+    result: raw?.result ?? null,
+    wakes: Array.isArray(raw?.wakes) ? raw.wakes : [],
+  };
 }

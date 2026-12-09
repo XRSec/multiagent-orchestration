@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ./modelSelectorPartner.ts, ./modelSelectorPartnerBar.css.
  */
 import { Bot, Check } from 'lucide-react';
+import type { GroupReplyMode } from '../../types/index.ts';
 import {
   resolveModelSelectorPartnerChips,
   type ModelSelectorPartnerChipView,
@@ -48,30 +49,35 @@ function PartnerReplyModeBar({
   replyMode,
   onReplyModeChange,
 }: {
-  replyMode: 'mentioned' | 'all';
-  onReplyModeChange: (mode: 'mentioned' | 'all') => void;
+  replyMode: GroupReplyMode;
+  onReplyModeChange: (mode: GroupReplyMode) => void;
 }) {
+  const normalized: 'lead' | 'mentioned' = replyMode === 'mentioned' ? 'mentioned' : 'lead';
   return (
     <div className="mbot-msel-partner-reply-bar" data-partner-reply-bar>
       <span className="mbot-msel-partner-reply-bar__label">群聊回复</span>
       <div className="mbot-msel-partner-seg" role="group" aria-label="群聊回复模式">
         <button
           type="button"
-          data-reply-mode="mentioned"
-          aria-pressed={replyMode === 'mentioned'}
-          className={`mbot-msel-partner-seg__btn${replyMode === 'mentioned' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
-          onClick={() => onReplyModeChange('mentioned')}
+          data-reply-mode="lead"
+          aria-pressed={normalized === 'lead'}
+          title="未指定时负责人接话"
+          aria-label="未指定时负责人接话"
+          className={`mbot-msel-partner-seg__btn${normalized === 'lead' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
+          onClick={() => onReplyModeChange('lead')}
         >
-          @提及回复
+          负责人接话
         </button>
         <button
           type="button"
-          data-reply-mode="all"
-          aria-pressed={replyMode === 'all'}
-          className={`mbot-msel-partner-seg__btn${replyMode === 'all' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
-          onClick={() => onReplyModeChange('all')}
+          data-reply-mode="mentioned"
+          aria-pressed={normalized === 'mentioned'}
+          title="仅 @ 点名回复"
+          aria-label="仅 @ 点名回复"
+          className={`mbot-msel-partner-seg__btn${normalized === 'mentioned' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
+          onClick={() => onReplyModeChange('mentioned')}
         >
-          全员回复
+          仅 @ 点名
         </button>
       </div>
     </div>
@@ -119,6 +125,52 @@ function PartnerOptionRow({
   );
 }
 
+function PartnerPageHeader({
+  mode,
+  onModeChange,
+  onBackToModels,
+}: {
+  mode: PartnerPickerMode;
+  onModeChange?: (next: PartnerPickerMode) => void;
+  onBackToModels: () => void;
+}) {
+  return (
+    <div className="mbot-msel-rail-header">
+      <span className="mbot-msel-rail-header__title">选择伙伴</span>
+      <div className="mbot-msel-partner-header__actions">
+        {onModeChange ? <PartnerModeSwitcher mode={mode} onModeChange={onModeChange} /> : null}
+        <button type="button" className="mbot-msel-partner-page__back" onClick={onBackToModels}>
+          选择模型
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PartnerOptionList({
+  items,
+  isGroup,
+  onSelect,
+}: {
+  items: readonly ModelSelectorPartnerChipView[];
+  isGroup: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div
+      className="mbot-msel-list"
+      role="listbox"
+      aria-label="协作伙伴列表"
+      aria-multiselectable={isGroup || undefined}
+    >
+      {items.map((partner) => (
+        <PartnerOptionRow key={partner.id} partner={partner} isGroup={isGroup} onSelect={onSelect} />
+      ))}
+      {items.length === 0 ? <div className="mbot-msel-empty">未找到匹配的伙伴</div> : null}
+    </div>
+  );
+}
+
 export function ModelSelectorPartnerPage({
   partnerPicker,
   searchQuery = '',
@@ -136,34 +188,18 @@ export function ModelSelectorPartnerPage({
 
   return (
     <div className="mbot-msel-main" data-model-partner-page>
-      <div className="mbot-msel-rail-header">
-        <span className="mbot-msel-rail-header__title">选择伙伴</span>
-        <div className="mbot-msel-partner-header__actions">
-          {supportsGroup && partnerPicker.onModeChange ? (
-            <PartnerModeSwitcher mode={mode} onModeChange={partnerPicker.onModeChange} />
-          ) : null}
-          <button type="button" className="mbot-msel-partner-page__back" onClick={onBackToModels}>
-            选择模型
-          </button>
-        </div>
-      </div>
+      <PartnerPageHeader
+        mode={mode}
+        onModeChange={supportsGroup ? partnerPicker.onModeChange : undefined}
+        onBackToModels={onBackToModels}
+      />
       {isGroup && partnerPicker.onReplyModeChange ? (
         <PartnerReplyModeBar
-          replyMode={partnerPicker.replyMode ?? 'mentioned'}
+          replyMode={partnerPicker.replyMode ?? 'lead'}
           onReplyModeChange={partnerPicker.onReplyModeChange}
         />
       ) : null}
-      <div
-        className="mbot-msel-list"
-        role="listbox"
-        aria-label="协作伙伴列表"
-        aria-multiselectable={isGroup || undefined}
-      >
-        {items.map((partner) => (
-          <PartnerOptionRow key={partner.id} partner={partner} isGroup={isGroup} onSelect={handleSelect} />
-        ))}
-        {items.length === 0 ? <div className="mbot-msel-empty">未找到匹配的伙伴</div> : null}
-      </div>
+      <PartnerOptionList items={items} isGroup={isGroup} onSelect={handleSelect} />
     </div>
   );
 }

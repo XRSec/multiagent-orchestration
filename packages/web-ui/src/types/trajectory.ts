@@ -98,6 +98,8 @@ export interface MessageTrajectoryMeta {
   readonly model?: string;
   readonly agentName?: string | null;
   readonly stepCount?: number;
+  readonly interrupted?: boolean;
+  readonly interruptReason?: string;
   readonly toolCalls: readonly HistoricalToolCall[];
 }
 
@@ -513,7 +515,7 @@ export function resolveBrokerHealth(health: DaemonHealthSnapshot | null): Resolv
       available: false,
       healthy: false,
       status: 'offline',
-      label: 'Daemon offline',
+      label: 'Daemon 已离线',
       url: null,
       connectedPeers: 0,
       error: null,
@@ -533,14 +535,14 @@ export function resolveBrokerHealth(health: DaemonHealthSnapshot | null): Resolv
       available: false,
       healthy: true,
       status: 'unknown',
-      label: 'In-process bus active',
+      label: '本地内置总线运行中',
       url: null,
       connectedPeers: 0,
       error: null,
     };
   }
   if (broker?.enabled === false || rawStatus === 'disabled') {
-    return { available: false, healthy: true, status: 'disabled', label: 'Broker disabled', url, connectedPeers, error };
+    return { available: false, healthy: true, status: 'disabled', label: 'Broker 已禁用', url, connectedPeers, error };
   }
   const healthy =
     broker?.healthy ?? health.brokerHealthy ?? (rawStatus === 'healthy' || rawStatus === 'ok' || rawStatus === 'connected');
@@ -551,9 +553,9 @@ export function resolveBrokerHealth(health: DaemonHealthSnapshot | null): Resolv
       : 'offline';
   const label =
     status === 'healthy'
-      ? 'Broker connected'
+      ? 'Broker 已连接'
       : status === 'degraded'
-        ? 'Broker degraded'
-        : error || 'Broker unreachable';
+        ? 'Broker 降级'
+        : error || 'Broker 不可达';
   return { available: true, healthy, status, label, url, connectedPeers, error };
 }

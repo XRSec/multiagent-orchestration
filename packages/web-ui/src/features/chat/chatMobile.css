@@ -22,6 +22,7 @@
   }
 
   :root .mbot-step-row__trigger:hover:not(:disabled),
+  :root .mbot-step-row__head--interactive:hover,
   :root .mbot-subagent-anchor:hover {
     background-color: transparent;
   }
@@ -41,6 +42,16 @@
   :root .mbot-msg-bubble {
     min-width: 0;
     max-width: 100%;
+  }
+
+  :root .mbot-msg-bubble.mbot-msg-bubble--partner {
+    padding: 11px 13px;
+    border-radius: 12px;
+  }
+
+  :root .mbot-interleaved-segments .mbot-msg-bubble.mbot-msg-bubble--progress {
+    padding: 6px 10px;
+    border-radius: 10px;
   }
 
   :root .mbot-msg-meta {
@@ -140,6 +151,15 @@
     margin-left: 2px;
     padding-left: 9px;
     max-height: 300px;
+  }
+
+  :root .mbot-step-row__head {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  :root .mbot-step-file-pill {
+    max-width: 52%;
   }
 
   :root .mbot-step-row__details {

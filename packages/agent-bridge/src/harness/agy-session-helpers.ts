@@ -1,7 +1,7 @@
 /**
  * Purpose: Pure helper utilities for AGY ACP event normalization, configOptions parsing, and session config sync.
  * Context: Keeps AgyHarnessAdapter compact while handling ACP tool payloads, auth-error detection, and Phase 6B config RPCs.
- * Exports/Usage: Export ToolNotificationNormalizer, AcpConfigOption, defaultNormalizeToolFrame, syncAgySessionConfig, etc.
+ * Exports/Usage: Export ToolNotificationNormalizer, AcpConfigOption, buildAgySpawnSpec, defaultNormalizeToolFrame, syncAgySessionConfig, etc.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly TS), ../contracts.ts, ../gateway/index.ts, and ./acp-stdio-transport.ts.
  */
 import type {
@@ -13,13 +13,24 @@ import type {
   RuntimeMcpBinding,
   SessionPermissionMode,
   SessionRuntimeConfigPatch,
+  TurnUsageMetrics,
 } from '../contracts.ts';
 import {
   AgyToolEventNormalizer,
   McpToolResultBucket,
   type RawAcpToolFrame,
 } from '../gateway/index.ts';
-import { AcpRpcError, type AcpTransport } from './acp-stdio-transport.ts';
+import {
+  AcpRpcError,
+  buildAgyAcpSpawnArgs,
+  type AcpSpawnSpec,
+  type AcpTransport,
+} from './acp-stdio-transport.ts';
+
+export interface AgySpawnSpecOptions {
+  agyCommand?: string;
+  extraArgs?: string[];
+}
 
 export type ToolNotificationNormalizer = (
   frame: Record<string, unknown>,
@@ -45,6 +56,55 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+function pickNonNegInt(src: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    const val = src[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return Math.floor(val);
+  }
+  return undefined;
+}
+
+function buildUsageMetrics(
+  inputTokens: number | undefined,
+  outputTokens: number | undefined,
+  cacheReadInputTokens: number | undefined,
+  cacheCreationInputTokens: number | undefined,
+  explicitTotal: number | undefined,
+): TurnUsageMetrics | undefined {
+  const out: TurnUsageMetrics = {};
+  let contextSum = 0;
+  let hasContext = false;
+  if (inputTokens !== undefined) { out.inputTokens = inputTokens; contextSum += inputTokens; hasContext = true; }
+  if (outputTokens !== undefined) out.outputTokens = outputTokens;
+  if (cacheReadInputTokens !== undefined) { out.cacheReadInputTokens = cacheReadInputTokens; contextSum += cacheReadInputTokens; hasContext = true; }
+  if (cacheCreationInputTokens !== undefined) { out.cacheCreationInputTokens = cacheCreationInputTokens; contextSum += cacheCreationInputTokens; hasContext = true; }
+  const totalContextTokens = explicitTotal ?? (hasContext ? contextSum : undefined);
+  if (totalContextTokens !== undefined) out.totalContextTokens = totalContextTokens;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseUsageContainer(src: Record<string, unknown> | undefined): TurnUsageMetrics | undefined {
+  if (!src) return undefined;
+  return buildUsageMetrics(
+    pickNonNegInt(src, ['inputTokens', 'input_tokens', 'promptTokens', 'prompt_tokens']),
+    pickNonNegInt(src, ['outputTokens', 'output_tokens', 'completionTokens', 'completion_tokens']),
+    pickNonNegInt(src, ['cacheReadInputTokens', 'cache_read_input_tokens', 'cacheReadTokens', 'cache_read_tokens']),
+    pickNonNegInt(src, ['cacheCreationInputTokens', 'cache_creation_input_tokens', 'cacheCreationTokens', 'cache_creation_tokens']),
+    pickNonNegInt(src, ['totalContextTokens', 'total_context_tokens']),
+  );
+}
+
+export function extractAcpTurnUsage(raw: unknown): TurnUsageMetrics | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  return (
+    parseUsageContainer(asRecord(obj.usage)) ??
+    parseUsageContainer(asRecord(obj.tokenUsage)) ??
+    parseUsageContainer(asRecord(obj.metrics)) ??
+    parseUsageContainer(obj)
+  );
 }
 
 export function isAuthRequiredRpcError(err: unknown): boolean {
@@ -190,6 +250,44 @@ export function buildAcpPromptBlocks(
       mimeType: attachment.mimeType,
     })) ?? []),
   ];
+}
+
+function pickAgyModel(request: OpenPartnerSessionRequest): string | undefined {
+  const raw = request.modelOverride ?? request.artifact.harnessModel ?? request.artifact.manifest?.defaultModel;
+  return raw?.trim() || undefined;
+}
+
+export function buildAgySpawnEnv(
+  request: OpenPartnerSessionRequest,
+  geminiDir?: string,
+): Record<string, string> | undefined {
+  const env: Record<string, string> = { ...request.env, ...request.extraEnv };
+  if (geminiDir?.trim()) {
+    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
+  }
+  return Object.keys(env).length > 0 ? env : undefined;
+}
+
+export function buildAgySpawnSpec(
+  request: OpenPartnerSessionRequest,
+  options: AgySpawnSpecOptions,
+): AcpSpawnSpec {
+  const { artifact } = request;
+  const useDefaultAgent = Boolean(request.useDefaultAgent || request.sessionMode === 'main-agent' || artifact.useDefaultAgent);
+  return {
+    command: request.binaryPathOverride?.trim() || options.agyCommand || 'agy',
+    args: buildAgyAcpSpawnArgs(artifact.partnerId, {
+      model: pickAgyModel(request),
+      geminiDir: request.geminiDir,
+      appDataDir: request.appDataDir?.trim() || undefined,
+      useDefaultAgent,
+      sessionMode: request.sessionMode,
+      addDirs: artifact.addDirs,
+      extraArgs: options.extraArgs,
+    }),
+    cwd: request.cwd,
+    env: buildAgySpawnEnv(request, request.geminiDir),
+  };
 }
 
 export async function syncAgySessionConfig(input: {

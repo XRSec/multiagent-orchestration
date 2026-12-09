@@ -184,7 +184,8 @@ test('Track T11 Pillar B & C wiring invariants and <= 500 line budget hold', () 
   assert.match(drawerSrc, /<PartnerSettingsPanel\b/);
 
   const appSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/App.tsx'), 'utf8');
-  assert.match(appSrc, /<PartnerSettingsDrawer\s*\/>/);
+  assert.match(appSrc, /<RightInspectorPaneHost\s*\/>/);
+  assert.doesNotMatch(appSrc, /<PartnerSettingsDrawer/);
 
   const ownedFiles = [
     'src/features/sidebar/SidebarTopNav.tsx',

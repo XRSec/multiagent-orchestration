@@ -303,13 +303,13 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
     }
   });
 
-  it('pre-warms 3-Layer Handoff at 180K without rotating, rolls over at 250K, and hydrates Epoch 2 Turn 0 once', async () => {
+  it('pre-warms 3-Layer Handoff at 120K without rotating, rolls over at 160K, and hydrates Epoch 1 Turn 0 once', async () => {
     const { workspaceRoot, partnersRootDir, stateDir } = setupWorkspace();
     const store = new DaemonSqliteStore(path.join(stateDir, 'daemon.db'));
     const bb = new GroupBlackboardStore(store.db, { mbotDir: stateDir });
     const fakeCompanion = createFakeCompanionRunner();
     const companion = new CompanionDistillerService({ runner: fakeCompanion.runner, preTurnTimeoutMs: 500 });
-    let nextUsage: TurnUsageMetrics = { inputTokens: 185_000, cacheReadInputTokens: 0, outputTokens: 200 };
+    let nextUsage: TurnUsageMetrics = { inputTokens: 125_000, cacheReadInputTokens: 0, outputTokens: 200 };
     const rig = createScriptedAdapters(() => nextUsage);
     const coordinator = new ConversationCoordinator({
       store,
@@ -325,23 +325,23 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
       });
       bb.applyDigestPatches(conv.id, [{ op: 'ADD', scopeType: 'group', prefix: 'G', content: 'Preserve KV prefix invariants' }]);
 
-      // Turn 1 -> 185K: soft pre-warm only, NO rotation
-      await coordinator.postMessage({ conversationId: conv.id, content: 'Turn at 185K' });
-      await waitUntil(() => rig.sessions.length === 1 && rig.sessions[0]!.completedCount === 1, '185K turn');
+      // Turn 1 -> 125K: soft pre-warm only, NO rotation
+      await coordinator.postMessage({ conversationId: conv.id, content: 'Turn at 125K' });
+      await waitUntil(() => rig.sessions.length === 1 && rig.sessions[0]!.completedCount === 1, '125K turn');
       await coordinator.blackboard.awaitPendingRollovers(conv.id);
 
       const epoch0Prewarm = coordinator.blackboard.epochStore.getActiveEpoch(conv.id, 'lead-dev');
       assert.equal(epoch0Prewarm?.epochNo, 0);
       assert.equal(epoch0Prewarm?.status, 'active');
       assert.equal(bb.getGroupLeaseEpoch(conv.id), 0);
-      assert.ok(epoch0Prewarm?.handoffPacketJson, '180K pre-warm must persist handoffPacketJson');
+      assert.ok(epoch0Prewarm?.handoffPacketJson, '120K pre-warm must persist handoffPacketJson');
       const prewarmPacket = JSON.parse(epoch0Prewarm!.handoffPacketJson!) as EpochHandoffPacket;
       assert.ok(prewarmPacket.l1VerbatimPins.some((p) => p.includes('Preserve KV prefix invariants')));
 
-      // Turn 2 -> 255K: hard rollover -> closes Epoch 0, opens Epoch 1, bumps group lease epoch
-      nextUsage = { inputTokens: 255_000, cacheReadInputTokens: 0, outputTokens: 300 };
-      await coordinator.postMessage({ conversationId: conv.id, content: 'Turn hitting 255K' });
-      await waitUntil(() => rig.sessions[0]!.completedCount === 2, '255K turn');
+      // Turn 2 -> 165K: hard rollover -> closes Epoch 0, opens Epoch 1, bumps group lease epoch
+      nextUsage = { inputTokens: 165_000, cacheReadInputTokens: 0, outputTokens: 300 };
+      await coordinator.postMessage({ conversationId: conv.id, content: 'Turn hitting 165K' });
+      await waitUntil(() => rig.sessions[0]!.completedCount === 2, '165K turn');
       await coordinator.blackboard.awaitPendingRollovers(conv.id);
 
       const epochsAfter255 = coordinator.blackboard.epochStore.listEpochs(conv.id, 'lead-dev');
@@ -363,7 +363,7 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
       assert.ok(epoch1Turn0.includes('<group_blackboard mode="snapshot"'));
       assert.ok(epoch1Turn0.includes('<epoch_handoff version="1" epoch_no="1"'));
       assert.ok(epoch1Turn0.includes('Preserve KV prefix invariants'));
-      assert.ok(epoch1Turn0.includes('Turn hitting 255K'));
+      assert.ok(epoch1Turn0.includes('Turn hitting 165K'));
 
       // Epoch 1 Turn 1 -> delta mode, NO repeated <epoch_handoff>
       await coordinator.postMessage({ conversationId: conv.id, content: 'Epoch 1 Turn 1 continue' });

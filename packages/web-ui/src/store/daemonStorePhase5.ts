@@ -63,6 +63,8 @@ export function synthesizeFallbackPartnerDetail(
       nativeTools: [...partner.allowedTools],
       skills: [...partner.skills],
       mcpServers: [...partner.mcpServers],
+      ...(partner.mbotControlEnabled !== undefined ? { mbotControlEnabled: partner.mbotControlEnabled } : {}),
+      ...(partner.guideOnly !== undefined ? { guideOnly: partner.guideOnly } : {}),
     },
     soulMarkdown: cachedSoul ?? partner.soulMarkdown ?? '',
     mcpConfig: { servers: {} },
@@ -104,6 +106,10 @@ function detailToRegisteredPartner(
     ultracode: detail.manifest.ultracode,
     fallbackModels: detail.manifest.fallbackModels ? [...detail.manifest.fallbackModels] : undefined,
     defaultPermissionMode: detail.manifest.defaultPermissionMode,
+    ...(detail.manifest.mbotControlEnabled !== undefined
+      ? { mbotControlEnabled: detail.manifest.mbotControlEnabled }
+      : {}),
+    ...(detail.manifest.guideOnly !== undefined ? { guideOnly: detail.manifest.guideOnly } : {}),
   };
 }
 

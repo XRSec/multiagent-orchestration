@@ -4,6 +4,7 @@
  * Exports/Usage: Imported inside MarkdownContent.tsx, ThinkingFold.tsx, InlinePermissionBar.tsx, and TrajectoryTree.tsx.
  * Prerequisites: src/styles/tokens.css and src/styles/global.css.
  */
+@import './stepFilePill.css';
 
 /* ---------------------------------------------------------------------------
  * Flagship CJK/Latin Markdown Typography, Rounded Tables & Adaptive Code Blocks
@@ -16,7 +17,7 @@
   line-height: 1.68;
   letter-spacing: 0.005em;
   color: var(--text-primary);
-  max-width: 760px;
+  max-width: var(--mbot-reading-max-w);
 }
 
 .mbot-md > :first-child {
@@ -73,6 +74,8 @@
   border: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-size: 12.5px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .mbot-md__link {
@@ -324,50 +327,35 @@
 }
 
 .mbot-step-row { display: flex; flex-direction: column; gap: 4px; }
-.mbot-step-row__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mbot-step-row__head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.mbot-step-row__head--file {
+  padding: 2px 6px; margin-left: -6px; border-radius: 6px;
+  transition: background-color var(--motion-instant);
+}
+.mbot-step-row__head--interactive { cursor: pointer; }
+.mbot-step-row__head--interactive:hover { background-color: var(--bg-hover); }
 .mbot-step-row__trigger {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; min-width: 0;
   width: 100%; padding: 2px 6px; margin-left: -6px; border: none; border-radius: 6px;
   background: transparent; color: inherit; text-align: start; cursor: pointer;
   transition: background-color var(--motion-instant);
 }
+.mbot-step-row__head > .mbot-step-row__trigger { flex: 1 1 auto; width: auto; }
+.mbot-step-row__head > .mbot-step-row__trigger--verb { flex: 0 0 auto; padding: 0; margin-left: 0; }
 .mbot-step-row__trigger:hover:not(:disabled) { background-color: var(--bg-hover); }
+.mbot-step-row__trigger--verb:hover:not(:disabled) { background-color: transparent; }
 .mbot-step-row__trigger:disabled { cursor: default; }
 .mbot-step-row__trigger:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
 .mbot-step-row__details { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; }
 
-.mbot-step-row__label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  min-width: 0;
-}
+.mbot-step-row__label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-primary); min-width: 0; flex: 1 1 auto; }
+.mbot-step-row__trigger--verb .mbot-step-row__label { flex: 0 0 auto; }
 
-.mbot-step-row__name {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.mbot-step-row__label--failed {
-  color: var(--status-danger);
-}
-
-.mbot-step-row__duration {
-  color: var(--text-tertiary);
-  font-size: 11px;
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
-.mbot-step-row__controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
+.mbot-step-row__name { font-family: var(--font-mono); font-size: 12px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mbot-step-row__name--verb { flex: 0 0 auto; }
+.mbot-step-row__label--failed { color: var(--status-danger); }
+.mbot-step-row__duration { color: var(--text-tertiary); font-size: 11px; font-family: var(--font-mono); white-space: nowrap; }
+.mbot-step-row__controls { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto; }
 
 .mbot-step-args-toggle {
   border: none;

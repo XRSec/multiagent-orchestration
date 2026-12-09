@@ -4,6 +4,7 @@
  * Exports/Usage: Export SelectorPaneRail, ModelSelectorPartnerOption, ModelSelectorPartnerPickerProps, and pure helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./modelSelectorModel.ts.
  */
+import type { GroupReplyMode } from '../../types/index.ts';
 import type { ModelRailFilter } from './modelSelectorModel.ts';
 
 export type SelectorPaneRail = ModelRailFilter | 'partners';
@@ -24,8 +25,8 @@ export interface ModelSelectorPartnerPickerProps {
   readonly selectedIds?: readonly string[];
   readonly onModeChange?: (mode: PartnerPickerMode) => void;
   readonly onTogglePartner?: (partnerId: string) => void;
-  readonly replyMode?: 'mentioned' | 'all';
-  readonly onReplyModeChange?: (mode: 'mentioned' | 'all') => void;
+  readonly replyMode?: GroupReplyMode;
+  readonly onReplyModeChange?: (mode: GroupReplyMode) => void;
 }
 
 export interface ModelSelectorPartnerChipView extends ModelSelectorPartnerOption {

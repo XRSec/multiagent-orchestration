@@ -19,6 +19,7 @@ import type {
   ClaudeProviderProfile,
 } from '../contracts.ts';
 import { ClaudeConfigImportError, extractModelSlotsFromFields, normalizeBaseUrl } from './claude-provider-import.ts';
+import { extractModelPayloadList, pickDefinedString, resolveModelDisplayInfo } from './model-display-name.ts';
 
 const VALID_EFFORTS = new Set<EffortLevel>(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const CLAUDE_EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -222,24 +223,17 @@ function buildModelsEndpointUrl(baseUrl: string): string {
 }
 
 function parseDiscoveredModelsPayload(payload: unknown): ClaudeProviderModelItem[] {
-  const rawList = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === 'object'
-      ? ((payload as { data?: unknown; models?: unknown }).data ?? (payload as { models?: unknown }).models)
-      : [];
-  if (!Array.isArray(rawList)) return [];
   const seen = new Set<string>();
   const items: ClaudeProviderModelItem[] = [];
-  for (const raw of rawList) {
+  for (const raw of extractModelPayloadList(payload)) {
     if (!raw || typeof raw !== 'object') continue;
     const obj = raw as Record<string, unknown>;
-    const rawId = obj.id ?? obj.model ?? obj.value;
-    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    const id = pickDefinedString(obj, ['id', 'model', 'value']);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const rawName = obj.display_name ?? obj.displayName ?? obj.name;
-    const displayName = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : undefined;
-    items.push({ id, ...(displayName ? { displayName } : {}), enabled: true, source: 'discovered' });
+    const rawDisplay = pickDefinedString(obj, ['display_name', 'displayName', 'name']) || undefined;
+    const displayName = resolveModelDisplayInfo({ id, displayName: rawDisplay }).displayName;
+    items.push({ id, displayName, enabled: true, source: 'discovered' });
   }
   return items;
 }
@@ -325,6 +319,24 @@ export function isCustomClaudeProvider(provider: ClaudeProviderProfile | null | 
   return Boolean(provider.baseUrl && !isOfficialEndpointUrl(provider.baseUrl));
 }
 
+function addSlotModels(
+  byId: Map<string, CatalogModelEntry>,
+  claudeInstalled: boolean,
+  disabledIds: Set<string>,
+  provider: ClaudeProviderProfile | null | undefined,
+  slotEntries: ReadonlyArray<{ id: string; name?: string; description: string }>,
+): void {
+  for (const slot of slotEntries) {
+    if (disabledIds.has(slot.id)) continue;
+    const existing = byId.get(slot.id);
+    if (existing) {
+      if (existing.name === existing.id && slot.name) byId.set(slot.id, { ...existing, name: slot.name });
+      continue;
+    }
+    byId.set(slot.id, toClaudeEntry({ id: slot.id, name: slot.name || slot.id, description: slot.description, available: claudeInstalled, provider }));
+  }
+}
+
 function addProviderAndSlotModels(
   byId: Map<string, CatalogModelEntry>,
   claudeInstalled: boolean,
@@ -335,29 +347,19 @@ function addProviderAndSlotModels(
 ): void {
   for (const m of provider?.models ?? []) {
     if (!m.enabled || byId.has(m.id)) continue;
-    byId.set(m.id, toClaudeEntry({
-      id: m.id,
-      name: m.displayName?.trim() || slotNames.get(m.id) || m.id,
-      description: 'Provider configured model.',
-      available: claudeInstalled,
-      provider,
-    }));
+    const displayName = m.displayName?.trim() || slotNames.get(m.id);
+    byId.set(
+      m.id,
+      toClaudeEntry({
+        id: m.id,
+        name: resolveModelDisplayInfo({ id: m.id, displayName, nameExplicit: m.nameExplicit }).displayName,
+        description: 'Provider configured model.',
+        available: claudeInstalled,
+        provider,
+      }),
+    );
   }
-  for (const slot of slotEntries) {
-    if (disabledIds.has(slot.id)) continue;
-    const existing = byId.get(slot.id);
-    if (existing) {
-      if (existing.name === existing.id && slot.name) byId.set(slot.id, { ...existing, name: slot.name });
-      continue;
-    }
-    byId.set(slot.id, toClaudeEntry({
-      id: slot.id,
-      name: slot.name || slot.id,
-      description: slot.description,
-      available: claudeInstalled,
-      provider,
-    }));
-  }
+  addSlotModels(byId, claudeInstalled, disabledIds, provider, slotEntries);
 }
 
 export function buildClaudeCatalogModels(
@@ -422,7 +424,9 @@ async function fetchProviderDiscoveredEntries(
       fetchFn,
       timeoutMs: 2_500,
     });
-    return fetched.models.map((m) => toClaudeEntry({ id: m.id, name: m.displayName ?? m.id, available: installed, provider }));
+    return fetched.models.map((m) =>
+      toClaudeEntry({ id: m.id, name: resolveModelDisplayInfo({ id: m.id, displayName: m.displayName }).displayName, available: installed, provider }),
+    );
   } catch {
     return [];
   }

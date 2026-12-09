@@ -9,6 +9,7 @@ import { Archive, Ban, ChevronDown, ChevronRight, Layers, Pencil, Plus, Sparkles
 import { Badge, Button, Input, Textarea } from '../../components/ui/index.ts';
 import type {
   BlackboardDigestRecord,
+  BlackboardEntryPayload,
   BlackboardEntryRecord,
   BlackboardScopeType,
   BlackboardWatermark,
@@ -101,42 +102,103 @@ function DigestCard({
   );
 }
 
-function EntryStreamRow({ entry }: { entry: BlackboardEntryRecord }) {
+function EntryRichDetails({ payload }: { payload: BlackboardEntryPayload | null | undefined }) {
+  if (!payload) return null;
+  const userText = payload.userRequest?.raw;
+  const companionText = payload.companionUnderstanding?.normalized ?? payload.companionUnderstanding?.inferredIntent;
+  const replyText = payload.botReply?.summary;
+  if (!userText && !companionText && !replyText) return null;
+
+  return (
+    <div className="mbot-bb-entry__rich">
+      {userText ? (
+        <div className="mbot-bb-entry__rich-row">
+          <span className="mbot-bb-entry__rich-label">用户需求</span>
+          <span className="mbot-bb-entry__rich-val">{userText}</span>
+        </div>
+      ) : null}
+      {companionText ? (
+        <div className="mbot-bb-entry__rich-row">
+          <span className="mbot-bb-entry__rich-label">伴生理解</span>
+          <span className="mbot-bb-entry__rich-val">{companionText}</span>
+        </div>
+      ) : null}
+      {replyText ? (
+        <div className="mbot-bb-entry__rich-row">
+          <span className="mbot-bb-entry__rich-label">回复摘要</span>
+          <span className="mbot-bb-entry__rich-val">{replyText}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function EntryStreamHeader({ entry }: { entry: BlackboardEntryRecord }) {
+  const topicLabel = entry.topic ?? entry.payload?.topic;
+  const seqLabel = entry.partnerId ? `E-${entry.seq} · @${entry.partnerId}` : `E-${entry.seq}`;
+  const timeLabel = new Date(entry.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+
+  return (
+    <div className="mbot-bb-entry__head">
+      <div className="mbot-bb-entry__meta">
+        <span className="mbot-bb-entry__seq">{seqLabel}</span>
+        {topicLabel ? <Badge tone="info" size="xs">{topicLabel}</Badge> : null}
+        {entry.affairId ? <Badge tone="outline" size="xs" mono>{entry.affairId}</Badge> : null}
+      </div>
+      <div className="mbot-bb-digest-card__badges">
+        {entry.archived ? <Badge tone="outline" size="xs">已归档</Badge> : null}
+        <span>{timeLabel}</span>
+      </div>
+    </div>
+  );
+}
+
+function EntryExpandedBody({ files, raw }: { files?: readonly string[]; raw?: unknown }) {
+  const hasFiles = (files?.length ?? 0) > 0;
+  const hasRaw = raw !== undefined && raw !== null;
+
+  return (
+    <div>
+      {hasFiles ? <div className="mbot-bb-entry__pre">{files!.join('\n')}</div> : null}
+      {hasRaw ? <pre className="mbot-bb-entry__pre">{JSON.stringify(raw, null, 2)}</pre> : null}
+    </div>
+  );
+}
+
+function EntryStreamDetails({ files, raw }: { files?: readonly string[]; raw?: unknown }) {
   const [expanded, setExpanded] = useState(false);
-  const hasFiles = Boolean(entry.files && entry.files.length > 0);
-  const hasRaw = entry.raw !== undefined && entry.raw !== null;
+  const fileCount = files?.length ?? 0;
+  const hasFiles = fileCount > 0;
+  const hasRaw = raw !== undefined && raw !== null;
+  if (!hasFiles && !hasRaw) return null;
+  const toggleLabel = hasFiles ? `files (${fileCount})` : 'raw details';
+
+  return (
+    <div className="mbot-bb-entry__details">
+      <button
+        type="button"
+        className="mbot-header-icon-btn"
+        style={{ width: 'auto', height: 'auto', padding: '2px 4px', fontSize: 11, gap: 4 }}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+        <span>{toggleLabel}</span>
+      </button>
+      {expanded ? <EntryExpandedBody files={files} raw={raw} /> : null}
+    </div>
+  );
+}
+
+function EntryStreamRow({ entry }: { entry: BlackboardEntryRecord }) {
+  const replySummary = entry.payload?.botReply?.summary;
+  const showSummary = Boolean(entry.summary && entry.summary !== replySummary);
 
   return (
     <article className="mbot-bb-entry">
-      <div className="mbot-bb-entry__head">
-        <span className="mbot-bb-entry__seq">
-          E-{entry.seq}{entry.partnerId ? ` · @${entry.partnerId}` : ''}
-        </span>
-        <div className="mbot-bb-digest-card__badges">
-          {entry.archived ? <Badge tone="outline" size="xs">已归档</Badge> : null}
-          <span>{new Date(entry.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>
-        </div>
-      </div>
-      <div className="mbot-bb-entry__summary">{entry.summary}</div>
-      {hasFiles || hasRaw ? (
-        <div className="mbot-bb-entry__details">
-          <button
-            type="button"
-            className="mbot-header-icon-btn"
-            style={{ width: 'auto', height: 'auto', padding: '2px 4px', fontSize: 11, gap: 4 }}
-            onClick={() => setExpanded((v) => !v)}
-          >
-            {expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-            <span>{hasFiles ? `files (${entry.files!.length})` : 'raw details'}</span>
-          </button>
-          {expanded ? (
-            <div>
-              {hasFiles ? <div className="mbot-bb-entry__pre">{entry.files!.join('\n')}</div> : null}
-              {hasRaw ? <pre className="mbot-bb-entry__pre">{JSON.stringify(entry.raw, null, 2)}</pre> : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      <EntryStreamHeader entry={entry} />
+      {showSummary ? <div className="mbot-bb-entry__summary">{entry.summary}</div> : null}
+      <EntryRichDetails payload={entry.payload} />
+      <EntryStreamDetails files={entry.files} raw={entry.raw} />
     </article>
   );
 }

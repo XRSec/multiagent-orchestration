@@ -1,0 +1,155 @@
+/**
+ * Purpose: Backfills missed terminal partner replies (`turn_completed` / `turn_error`) during broker hot-restart reconnect.
+ * Context: Prevents dropped replies when a broker-managed turn finishes while no daemon-server is attached.
+ * Exports/Usage: Export backfillMissedTerminalTurn and related input/result types from './broker-reconciler-backfill.ts'.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../db/*.ts, and ./turn-trajectory.ts.
+ */
+import type { BrokerSessionDescriptor } from '@multiagent/agent-bridge';
+import type { NormalizedTurnEvent } from '@multiagent/agent-bridge/contracts';
+import type { DaemonImportStore } from '../db/import-store.ts';
+import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
+import type { ChatMessageAppender, StreamEmitter } from './scope-turn-handler.ts';
+import { TurnTrajectoryAccumulator } from './turn-trajectory.ts';
+
+export interface BackfillMissedTerminalTurnInput {
+  descriptor: BrokerSessionDescriptor;
+  currentTurnEvents: readonly NormalizedTurnEvent[];
+  lastPersistedSeq: number;
+  conversationId: string;
+  threadId: string | null;
+  partnerId: string;
+  store: DaemonSqliteStore;
+  importStore: DaemonImportStore;
+  appendChatMessage: ChatMessageAppender;
+  emitStreamEvent: StreamEmitter;
+}
+
+export interface BackfillMissedTerminalTurnResult {
+  backfilled: boolean;
+  nextAfterSeq: number;
+}
+
+type TerminalTurnEvent = Extract<NormalizedTurnEvent, { kind: 'turn_completed' | 'turn_error' }>;
+
+function findLatestTerminalEvent(events: readonly NormalizedTurnEvent[]): TerminalTurnEvent | undefined {
+  const sorted = [...events].sort((a, b) => a.seq - b.seq);
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    const ev = sorted[i];
+    if ((ev.kind === 'turn_completed' || ev.kind === 'turn_error') && ev.turnId.trim().length > 0) {
+      return ev;
+    }
+  }
+  return undefined;
+}
+
+function reconstructSettledTurn(
+  events: readonly NormalizedTurnEvent[],
+  turnId: string,
+): { textBuffer: string; trajectory: TurnTrajectoryAccumulator } {
+  const sorted = events.filter((ev) => ev.turnId === turnId).sort((a, b) => a.seq - b.seq);
+  const trajectory = new TurnTrajectoryAccumulator();
+  let textBuffer = '';
+  for (const ev of sorted) {
+    if (ev.kind === 'text_delta') {
+      textBuffer += ev.delta;
+      trajectory.applyEvent(ev);
+    } else if (
+      ev.kind === 'turn_started' ||
+      ev.kind === 'thinking_delta' ||
+      ev.kind === 'tool_call' ||
+      ev.kind === 'tool_call_update'
+    ) {
+      trajectory.applyEvent(ev);
+    }
+  }
+  return { textBuffer, trajectory };
+}
+
+function emitTerminalTurnEvent(input: BackfillMissedTerminalTurnInput, terminalEvent: TerminalTurnEvent): void {
+  if (terminalEvent.seq <= input.lastPersistedSeq) return;
+  const canonical =
+    'isReplay' in terminalEvent && terminalEvent.isReplay !== undefined
+      ? ({ ...terminalEvent, isReplay: undefined } as NormalizedTurnEvent)
+      : terminalEvent;
+  input.emitStreamEvent({
+    conversationId: input.conversationId,
+    threadId: input.threadId,
+    timestamp: canonical.timestamp,
+    payload: { type: 'turn_event', daemonSessionId: input.descriptor.daemonSessionId, event: canonical },
+  });
+}
+
+function backfillCompletedTurn(
+  input: BackfillMissedTerminalTurnInput,
+  terminalEvent: Extract<TerminalTurnEvent, { kind: 'turn_completed' }>,
+  nextAfterSeq: number,
+): BackfillMissedTerminalTurnResult {
+  const settled = reconstructSettledTurn(input.currentTurnEvents, terminalEvent.turnId);
+  const replyText = settled.textBuffer;
+  const trimmed = replyText.trim();
+  if (trimmed.length === 0 || trimmed === 'NO_REPLY') {
+    return { backfilled: false, nextAfterSeq };
+  }
+  const built = settled.trajectory.buildMeta(terminalEvent.timestamp);
+  const meta = buildCompletedTurnMeta({
+    store: input.store,
+    conversationId: input.conversationId,
+    partnerId: input.partnerId,
+    harness: input.descriptor.harness,
+    externalSessionId: input.descriptor.externalSessionId,
+    turnId: terminalEvent.turnId,
+    trajectory: built.trajectory,
+  });
+  emitTerminalTurnEvent(input, terminalEvent);
+  input.appendChatMessage({
+    conversationId: input.conversationId,
+    threadId: input.threadId,
+    senderKind: 'partner',
+    senderId: input.partnerId,
+    content: replyText,
+    turnId: terminalEvent.turnId,
+    meta,
+  });
+  return { backfilled: true, nextAfterSeq };
+}
+
+function backfillErrorTurn(
+  input: BackfillMissedTerminalTurnInput,
+  terminalEvent: Extract<TerminalTurnEvent, { kind: 'turn_error' }>,
+  nextAfterSeq: number,
+): BackfillMissedTerminalTurnResult {
+  const content = terminalEvent.message?.trim() || '执行失败';
+  emitTerminalTurnEvent(input, terminalEvent);
+  input.appendChatMessage({
+    conversationId: input.conversationId,
+    threadId: input.threadId,
+    senderKind: 'partner',
+    senderId: input.partnerId,
+    content,
+    turnId: terminalEvent.turnId,
+    meta: {
+      kind: 'turn_error',
+      turnId: terminalEvent.turnId,
+      errorCode: terminalEvent.code,
+    },
+  });
+  return { backfilled: true, nextAfterSeq };
+}
+
+export function backfillMissedTerminalTurn(
+  input: BackfillMissedTerminalTurnInput,
+): BackfillMissedTerminalTurnResult {
+  const terminalEvent = findLatestTerminalEvent(input.currentTurnEvents);
+  if (!terminalEvent) {
+    return { backfilled: false, nextAfterSeq: input.lastPersistedSeq };
+  }
+  const nextAfterSeq = Math.max(input.lastPersistedSeq, terminalEvent.seq);
+  if (input.importStore.hasPartnerMessageForTurn(input.conversationId, terminalEvent.turnId, input.threadId)) {
+    return { backfilled: false, nextAfterSeq };
+  }
+  if (terminalEvent.kind === 'turn_completed') {
+    return backfillCompletedTurn(input, terminalEvent, nextAfterSeq);
+  }
+  return backfillErrorTurn(input, terminalEvent, nextAfterSeq);
+}

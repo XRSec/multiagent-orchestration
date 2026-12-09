@@ -7,12 +7,13 @@
 import { useMemo, useRef } from 'react';
 import { ChevronDown, FolderOpen, X } from 'lucide-react';
 import { Button } from '../../components/ui/index.ts';
-import { AttachmentStrip, ComposerAddButton, ComposerSendButton, MentionPicker } from '../composer/index.ts';
+import { AttachmentStrip, ComposerAddButton, ComposerSendButton, MentionPicker, SlashCommandPalette } from '../composer/index.ts';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
 import {
   PermissionModePopover,
   useDismissiblePopover,
 } from './HeroToolbarPopovers.tsx';
+import { HeroDeviceSelector } from './HeroDeviceSelector.tsx';
 import type { useHeroComposerState } from './useHeroComposerState.ts';
 import './home.css';
 
@@ -83,6 +84,7 @@ function HeroToolbarLeftPills({ controller }: { controller: ReturnType<typeof us
         <span className="mbot-hero-pill__label">{permMeta.short}</span>
         <ChevronDown size={11} className="mbot-hero-pill__caret" aria-hidden="true" />
       </button>
+      <HeroDeviceSelector />
     </div>
   );
 }
@@ -164,12 +166,9 @@ function resolveHeroPlaceholder(selection: ReturnType<typeof useHeroComposerStat
     : '输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同 · Enter 立即发送';
 }
 
-export function HeroComposer({ controller }: HeroComposerProps) {
-  const placeholder = resolveHeroPlaceholder(controller.selection);
-  const syncCursor = (el: HTMLTextAreaElement) => controller.setCursorPos(el.selectionStart ?? controller.draft.length);
-
+function HeroComposerPickers({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
   return (
-    <div className="mbot-hero-composer-wrap">
+    <>
       {controller.mentionPicker.pickerOpen ? (
         <MentionPicker
           candidates={controller.mentionPicker.filteredCandidates}
@@ -179,6 +178,27 @@ export function HeroComposer({ controller }: HeroComposerProps) {
           onDismiss={controller.mentionPicker.dismiss}
         />
       ) : null}
+      {controller.skillPalette.paletteOpen ? (
+        <SlashCommandPalette
+          commands={[]}
+          skills={controller.skillPalette.filteredSkills}
+          activeIndex={controller.skillPalette.activeIndex}
+          onSelectSkill={controller.skillPalette.selectSkill}
+          onHoverIndex={controller.skillPalette.setActiveIndex}
+          onDismiss={controller.skillPalette.dismissPalette}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function HeroComposer({ controller }: HeroComposerProps) {
+  const placeholder = resolveHeroPlaceholder(controller.selection);
+  const syncCursor = (el: HTMLTextAreaElement) => controller.setCursorPos(el.selectionStart ?? controller.draft.length);
+
+  return (
+    <div className="mbot-hero-composer-wrap">
+      <HeroComposerPickers controller={controller} />
       <div className="mbot-hero-box" data-testid="hero-composer" onDragOver={controller.imageAttachments.handleDragOver} onDrop={controller.imageAttachments.handleDrop}>
         <AttachmentStrip
           attachments={controller.imageAttachments.attachments}
@@ -196,6 +216,7 @@ export function HeroComposer({ controller }: HeroComposerProps) {
           onChange={(e) => controller.updateDraft(e.target.value, e.target.selectionStart ?? e.target.value.length)}
           onClick={(e) => syncCursor(e.currentTarget)}
           onKeyUp={(e) => syncCursor(e.currentTarget)}
+          onSelect={(e) => syncCursor(e.currentTarget)}
           onKeyDown={controller.handleKeyDown}
           onPaste={controller.imageAttachments.handlePaste}
           onCompositionStart={controller.handleCompositionStart}

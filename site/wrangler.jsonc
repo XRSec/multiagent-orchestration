@@ -1,0 +1,17 @@
+// Cloudflare Workers Static Assets configuration for MBot Stack Site (primary host: mbot.xrsec.fun).
+// Deploy from `site/`: `cd site && npx wrangler deploy`
+{
+  "name": "mbot-stack-site",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "mbot.xrsec.fun",
+      "custom_domain": true
+    }
+  ],
+  "assets": {
+    "directory": ".",
+    "not_found_handling": "single-page-application"
+  }
+}

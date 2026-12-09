@@ -21,6 +21,7 @@ import {
   groupPartnerProjects,
   hasPartnerCustomModelConfig,
   reconcileSelectedPartnerId,
+  formatCatalogOrRouteLabel,
   resolvePartnerMenuSummaries,
   searchPartnerHistory,
   sortAndFoldCapabilities,
@@ -189,8 +190,41 @@ test('reconcileSelectedPartnerId, groupPartnerProjects, filterPartnerRoutines, s
   assert.equal(summaries.memory, '3 条黑板摘要');
   assert.equal(summaries.projects, '2 个项目 · 2 个对话');
   assert.equal(summaries.automations, '1/1 已启用');
-  assert.equal(summaries.model, '自定义 · claude-sonnet-4-5');
+  assert.equal(summaries.model, 'claude-sonnet-4-5');
   assert.equal(hasPartnerCustomModelConfig(draft), true);
+
+  // Resolves catalog friendly name + real provider (no misleading '自定义 · raw-slug') and smart route names
+  const sampleCatalog = [
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', engine: 'agy' as const, source: 'builtin' as const, isOrchestrator: false, effortLevels: ['low', 'medium', 'high'] as const, supportsUltracode: false, available: true },
+    { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', engine: 'claude-code' as const, providerName: 'CPA', source: 'custom' as const, isOrchestrator: false, effortLevels: ['low', 'medium', 'high'] as const, supportsUltracode: true, available: true },
+  ];
+  const sampleRoutes = [
+    { id: 'route-main', name: '伙伴模型', strategy: 'ordered' as const, sources: [{ engine: 'agy' as const, modelId: 'gemini-4-neon' }], updatedAt: '2026-12-07T00:00:00.000Z' },
+  ];
+  assert.equal(formatCatalogOrRouteLabel('gemini-4-neon', { modelsCatalog: sampleCatalog, includeProvider: true }), 'Antigravity · Gemini 4 Neon');
+  assert.equal(formatCatalogOrRouteLabel('route:route-main', { smartRoutes: sampleRoutes, includeProvider: true }), '✨ 伙伴模型');
+  const catalogResolved = resolvePartnerMenuSummaries({
+    partner: partners[0]!,
+    draft: { ...draft, defaultModel: 'gemini-4-neon' },
+    projectGroupsCount: 2,
+    conversationCount: 2,
+    routines: filterPartnerRoutines(routines, 'coder'),
+    memoryDigestCount: 3,
+    modelsCatalog: sampleCatalog,
+    smartRoutes: sampleRoutes,
+  });
+  assert.equal(catalogResolved.model, 'Antigravity · Gemini 4 Neon');
+  const routeResolved = resolvePartnerMenuSummaries({
+    partner: partners[0]!,
+    draft: { ...draft, defaultModel: 'route:route-main' },
+    projectGroupsCount: 2,
+    conversationCount: 2,
+    routines: filterPartnerRoutines(routines, 'coder'),
+    memoryDigestCount: 3,
+    modelsCatalog: sampleCatalog,
+    smartRoutes: sampleRoutes,
+  });
+  assert.equal(routeResolved.model, '✨ 伙伴模型');
 
   const resetDraft = { ...draft, ...buildPartnerDefaultModelResetPatch() };
   assert.equal(hasPartnerCustomModelConfig(resetDraft), false);
@@ -203,6 +237,18 @@ test('reconcileSelectedPartnerId, groupPartnerProjects, filterPartnerRoutines, s
     memoryDigestCount: 3,
   });
   assert.equal(defaultSummaries.model, '使用默认配置');
+  const inheritedSummaries = resolvePartnerMenuSummaries({
+    partner: partners[0]!,
+    draft: resetDraft,
+    projectGroupsCount: 2,
+    conversationCount: 2,
+    routines: filterPartnerRoutines(routines, 'coder'),
+    memoryDigestCount: 3,
+    smartRoutes: sampleRoutes,
+    modelsCatalog: sampleCatalog,
+    defaultStartupModel: 'route:route-main',
+  });
+  assert.equal(inheritedSummaries.model, '跟随默认 · ✨ 伙伴模型');
 });
 
 test('partnerEditorModel preserves passiveModels through detailToPartnerDraft and draftToUpsertPartnerInput', () => {
@@ -235,8 +281,8 @@ test('partnerEditorModel preserves passiveModels through detailToPartnerDraft an
   assert.deepEqual(payload.passiveModels, { agy: 'flash_lite', 'claude-code': 'claude-haiku-4-5' });
 });
 
-test('capabilitiesModel unifies Skills, MCP, and 3 built-in Runtime capabilities with partner usage tracking', () => {
-  assert.equal(BUILTIN_RUNTIME_CAPABILITIES.length, 3);
+test('capabilitiesModel unifies Skills, MCP, and 4 built-in Runtime capabilities with partner usage tracking', () => {
+  assert.equal(BUILTIN_RUNTIME_CAPABILITIES.length, 4);
   const snapshot: CapabilitiesSnapshot = {
     skills: [{ id: 'code-audit', name: '代码审计', description: '静态审计', contentSha256: '12345678', resourceFiles: [] }],
     mcpServers: [{ name: 'context7', transport: 'stdio', command: 'npx', args: ['-y', '@upstash/context7-mcp'] }],
@@ -244,7 +290,12 @@ test('capabilitiesModel unifies Skills, MCP, and 3 built-in Runtime capabilities
   const partners = [makePartner()];
   const items = buildAbstractCapabilities(snapshot, partners);
   const counts = countCapabilitiesByKind(items);
-  assert.deepEqual(counts, { all: 5, skill: 1, mcp: 1, runtime: 3 });
+  assert.deepEqual(counts, { all: 6, skill: 1, mcp: 1, runtime: 4 });
+
+  const controlItem = items.find((i) => i.kind === 'runtime' && i.id === 'mbot-control');
+  assert.equal(controlItem?.source, 'builtin');
+  assert.equal(controlItem?.readOnly, true);
+  assert.deepEqual(controlItem?.usedByPartnerIds, []);
 
   const skillItem = items.find((i) => i.kind === 'skill' && i.id === 'code-audit');
   assert.deepEqual(skillItem?.usedByPartnerIds, ['coder']);

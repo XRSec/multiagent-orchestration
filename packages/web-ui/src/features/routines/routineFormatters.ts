@@ -12,6 +12,7 @@ import type {
   RoutineRecord,
   ScheduleKind,
 } from '../../types/index.ts';
+import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 
 export type RoutineFilter = 'all' | 'enabled' | 'paused';
 export type RoutineViewMode = 'table' | 'cards';
@@ -126,7 +127,7 @@ export function buildRoutineFormInitial(
       persistentSession: routine.persistentSession,
     };
   }
-  const firstPartner = partners[0];
+  const firstPartner = filterSelectablePartners(partners)[0];
   const firstConversation = conversations[0];
   return {
     name: '',

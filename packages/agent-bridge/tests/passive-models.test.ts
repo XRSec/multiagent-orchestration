@@ -12,7 +12,9 @@ import { afterEach, describe, it } from 'node:test';
 import {
   AgyPartnerCompiler,
   ClaudeCodePartnerCompiler,
+  filterAgyToolsForModel,
   inferAgyModelTierFromModelId,
+  isAgyPlanExecuteModel,
   loadPartnerSourceBundle,
   PassiveModelsConfigSchema,
   syncAgyAgentFilesModelTier,
@@ -281,5 +283,54 @@ describe('inferAgyModelTierFromModelId and automatic defaultModel tier inference
 
     const artExplicitTier = await compiler.compile({ partnerDir: explicitTierDir, workspaceRoot: sandbox, defaultPassiveModels: null });
     assert.equal(readFrontmatterModel(fs.readFileSync(artExplicitTier.compiledFilePath, 'utf8')), 'pro');
+  });
+
+  it('strips enter_plan_mode/exit_plan_mode for direct AGY models and preserves or restores them for orchestrator models', async () => {
+    assert.equal(isAgyPlanExecuteModel('gemini-pro-orchestrator'), true);
+    assert.equal(isAgyPlanExecuteModel('gemini-pro-orchestrator-neon'), true);
+    assert.equal(isAgyPlanExecuteModel(undefined), true);
+    assert.equal(isAgyPlanExecuteModel('gemini-4-neon'), false);
+    assert.equal(isAgyPlanExecuteModel('gemini-4-hydrogen'), false);
+
+    const fullTools = ['ask_question', 'enter_plan_mode', 'exit_plan_mode', 'invoke_subagent', 'read_file'];
+    assert.deepEqual(filterAgyToolsForModel(fullTools, 'gemini-4-neon'), ['ask_question', 'invoke_subagent', 'read_file']);
+    assert.deepEqual(filterAgyToolsForModel(fullTools, 'gemini-pro-orchestrator'), fullTools);
+
+    const sandbox = createSandbox();
+    const partnersDir = path.join(sandbox, 'partners');
+    const compiler = new AgyPartnerCompiler();
+    const directDir = writePartnerBundle(partnersDir, {
+      id: 'lead-direct',
+      name: 'Lead Direct',
+      description: 'Direct Neon orchestrator',
+      modelTier: 'inherit',
+      defaultHarness: 'agy',
+      defaultModel: 'gemini-4-neon',
+      nativeTools: fullTools,
+      skills: [],
+      mcpServers: [],
+    });
+    const art = await compiler.compile({ partnerDir: directDir, workspaceRoot: sandbox, defaultPassiveModels: null });
+    const compiledMd = fs.readFileSync(art.compiledFilePath, 'utf8');
+    assert.doesNotMatch(compiledMd, /enter_plan_mode|exit_plan_mode/);
+    assert.match(compiledMd, /invoke_subagent/);
+    assert.deepEqual(art.snapshot.allowedNativeTools, fullTools);
+
+    // Switching runtime model back to Orchestrator restores plan tools on disk
+    const toOrch = await syncAgyAgentFilesModelTier([art.compiledFilePath], 'pro', {
+      allowedTools: art.snapshot.allowedNativeTools,
+      modelId: 'gemini-pro-orchestrator',
+    });
+    assert.equal(toOrch.changed, true);
+    assert.match(fs.readFileSync(art.compiledFilePath, 'utf8'), /enter_plan_mode/);
+    assert.match(fs.readFileSync(art.compiledFilePath, 'utf8'), /exit_plan_mode/);
+
+    // Switching back to a direct model strips plan tools again
+    const toDirect = await syncAgyAgentFilesModelTier([art.compiledFilePath], 'flash', {
+      allowedTools: art.snapshot.allowedNativeTools,
+      modelId: 'gemini-4-hydrogen',
+    });
+    assert.equal(toDirect.changed, true);
+    assert.doesNotMatch(fs.readFileSync(art.compiledFilePath, 'utf8'), /enter_plan_mode|exit_plan_mode/);
   });
 });

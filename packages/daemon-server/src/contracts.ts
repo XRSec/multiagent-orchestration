@@ -30,10 +30,14 @@ import type {
 } from './contracts-settings.ts';
 import type { DaemonCompanionFacade } from './contracts-companion.ts';
 import type { DaemonExpertRuntimeFacade } from './contracts-expert-runtime.ts';
-import type { ConversationQueueItem, DaemonHistoryActionsFacade } from './contracts-history-actions.ts';
+import type { ConversationQueueItem, DaemonHistoryActionsFacade, GroupWakeRecord } from './contracts-history-actions.ts';
+import type { TurnTrajectorySegment } from './orchestrator/turn-segments.ts';
 import type { DaemonBundledPartnersFacade } from './contracts-partner-bundled.ts';
 import type { CreateRoutineInput, RoutineRecord, UpdateRoutineInput } from './contracts-routine.ts';
 import type { DaemonSideQuestionFacade, UpdateConversationMetaInput as UpdateConversationInput } from './contracts-btw.ts';
+import type { DaemonWorkflowBlackboardFacade, WorkflowUpdatedStreamPayload } from './contracts-workflow.ts';
+import type { DaemonGroupSettingsFacade } from './contracts-group-settings.ts';
+import type { DaemonBundledGroupsFacade } from './contracts-group-bundled.ts';
 import { ConversationOriginSchema, DistillModeSchema, type DaemonMcpCallerFacade } from './contracts-mcp.ts';
 
 export * from './contracts-settings.ts';
@@ -47,6 +51,9 @@ export * from './contracts-partner-bundled.ts';
 export * from './contracts-routine.ts';
 export * from './contracts-btw.ts';
 export * from './contracts-mcp.ts';
+export * from './contracts-workflow.ts';
+export * from './contracts-group-settings.ts';
+export * from './contracts-group-bundled.ts';
 export { UpdateConversationMetaInputSchema as UpdateConversationInputSchema, type UpdateConversationMetaInput as UpdateConversationInput } from './contracts-btw.ts';
 export type { MessageProcessSummary, MessageTrajectoryReadResult, MessageTrajectoryRef, SessionTrajectoryReadResult, SessionTrajectoryTurn } from './imports/trajectory-cache-reader.ts';
 
@@ -55,7 +62,7 @@ export type { MessageProcessSummary, MessageTrajectoryReadResult, MessageTraject
 export const CONVERSATION_KINDS = ['dm', 'group'] as const;
 export type ConversationKind = (typeof CONVERSATION_KINDS)[number];
 export const ConversationKindSchema = z.enum(CONVERSATION_KINDS);
-export const GROUP_REPLY_MODES = ['all', 'mentioned'] as const;
+export const GROUP_REPLY_MODES = ['lead', 'mentioned', 'all'] as const;
 export type GroupReplyMode = (typeof GROUP_REPLY_MODES)[number];
 export const GroupReplyModeSchema = z.enum(GROUP_REPLY_MODES);
 export const MEMBER_ROLES = ['lead', 'specialist'] as const;
@@ -82,6 +89,8 @@ export const RegisteredPartnerRecordSchema = z.object({
   skillGrants: z.record(z.string().min(1), SkillGrantPolicySchema).optional(),
   delegatesTo: z.array(z.string().min(1)).optional(),
   mcpServers: z.array(z.string()),
+  mbotControlEnabled: z.boolean().optional(),
+  guideOnly: z.boolean().optional(),
   runtimeEpochSha256: z.string().min(1),
   updatedAt: z.string().min(1),
 });
@@ -105,6 +114,8 @@ export interface RegisteredPartnerRecord {
   skillGrants?: Record<string, SkillGrantPolicy>;
   delegatesTo?: string[];
   mcpServers: string[];
+  readonly mbotControlEnabled?: boolean;
+  readonly guideOnly?: boolean;
   runtimeEpochSha256: string;
   updatedAt: string;
 }
@@ -163,6 +174,7 @@ export interface PartnerScopeSessionRecord {
   harness: HarnessId;
   daemonSessionId: string;
   externalSessionId?: string;
+  readonly agyAccountId?: string | null;
   runtimeEpochSha256: string;
   launchCommand?: HarnessLaunchCommand;
   updatedAt: string;
@@ -228,7 +240,9 @@ export type DaemonStreamPayload =
   | { type: 'conversation_upserted'; conversation: ConversationRecord }
   | { type: 'conversation_deleted'; conversationId: string }
   | { type: 'queue_updated'; conversationId: string; threadId: string | null; items: ConversationQueueItem[] }
-  | { type: 'messages_rewound'; conversationId: string; threadId: string | null; targetMessageId: string; includeTarget: boolean; removedMessageIds: string[]; restoredFiles: string[] };
+  | { type: 'group_wake_updated'; conversationId: string; threadId: string | null; wakes: GroupWakeRecord[] }
+  | { type: 'messages_rewound'; conversationId: string; threadId: string | null; targetMessageId: string; includeTarget: boolean; removedMessageIds: string[]; restoredFiles: string[] }
+  | WorkflowUpdatedStreamPayload;
 
 export interface DaemonStreamEnvelope {
   seq: number;
@@ -295,6 +309,7 @@ export const PostConversationMessageInputSchema = z
     clientMsgId: z.string().min(1).optional(),
     senderId: z.string().min(1).optional(),
     mentions: z.array(PartnerIdSchema).optional(),
+    requestedSkills: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
     deliveryMode: MessageDeliveryModeSchema.optional(),
     harness: HarnessIdSchema.optional(),
     modelOverride: z.string().nullable().optional(),
@@ -357,16 +372,56 @@ export interface MessageDispatchResult {
   reason?: string;
 }
 
+export interface BrokerHealthSnapshot {
+  enabled: boolean;
+  healthy: boolean;
+  status: 'running' | 'offline' | 'in-process';
+  pid: number | null;
+  url: string | null;
+  activeSessions: number;
+  startedAt?: string | null;
+}
+
 export interface DaemonHealthSnapshot {
   ok: true;
   keepDaemonAlive: boolean;
+  daemonPid: number;
   activeSessions: number;
   latestSeq: number;
   partnerCount: number;
+  version?: string;
+  stateDir?: string;
+  logPath?: string;
+  listenPort?: number;
+  bindHost?: string;
+  broker: BrokerHealthSnapshot;
+}
+
+export const RestartBrokerInputSchema = z.object({
+  force: z.boolean().optional(),
+});
+
+export type RestartBrokerInput = z.input<typeof RestartBrokerInputSchema>;
+
+export interface RestartBrokerResult {
+  restarted: true;
+  previousPid: number | null;
+  brokerPid: number | null;
+  activeSessions: number;
+}
+
+export interface RestartDaemonResult {
+  restarting: true;
+  previousPid: number;
+  brokerPreserved: true;
 }
 
 export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade {
+  readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
+  readonly groupSettings?: DaemonGroupSettingsFacade;
+  readonly bundledGroups?: DaemonBundledGroupsFacade;
   getHealth(): DaemonHealthSnapshot;
+  restartBroker?(options?: { force?: boolean }): Promise<RestartBrokerResult>;
   getSettings(): WorkbenchSettings;
   updateSettings(input: UpdateWorkbenchSettingsInput): WorkbenchSettings;
   getEnginesStatus(options?: { refresh?: boolean }): Promise<EnginesStatusSnapshot>;
@@ -411,6 +466,7 @@ export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHa
     thinkingBuffer: string;
     toolCalls: Record<string, import('@multiagent/agent-bridge/contracts').NormalizedToolCall>;
     toolCallOrder: string[];
+    segments?: TurnTrajectorySegment[];
     startedAt: string;
     updatedAt: string;
   }>;

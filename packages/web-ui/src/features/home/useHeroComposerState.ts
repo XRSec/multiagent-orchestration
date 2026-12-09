@@ -4,7 +4,7 @@
  * Exports/Usage: Export useHeroComposerState for HeroComposer.tsx and NewCollaborationHome.tsx.
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../composer/*, ../model-selector/*, ./homeModel.ts.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   EffortLevel,
@@ -14,7 +14,12 @@ import type {
   PermissionMode,
   RegisteredPartnerRecord,
 } from '../../types/index.ts';
-import { extractMentionsFromText, useImageAttachments, type MentionCandidate } from '../composer/index.ts';
+import {
+  extractMentionsFromText,
+  extractRequestedSkillsFromText,
+  useImageAttachments,
+  type MentionCandidate,
+} from '../composer/index.ts';
 import {
   useAutoResizeTextarea,
   useImeComposition,
@@ -22,6 +27,7 @@ import {
   useMentionPicker,
   useTriggerInserter,
 } from '../composer/useComposerState.ts';
+import { useInlineSkillPalette, useSyncedDiscoveredSkills } from '../composer/useSlashCommandController.ts';
 import type { PartnerPickerMode, UnifiedModelSelectionPatch } from '../model-selector/index.ts';
 import { composerDraftPersistence, HOME_DRAFT_SCOPE } from '../../utils/composerDraftPersistence.ts';
 import type { ActiveHeroPopover } from './HeroToolbarPopovers.tsx';
@@ -38,11 +44,16 @@ import {
 } from './homeModel.ts';
 
 function useHeroWorkspaceState() {
+  const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const conversations = useDaemonStore((s) => s.conversations);
   const importScan = useDaemonStore((s) => s.importScan);
   const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
   const [cwd, setCwd] = useState(() => resolveInitialWorkspaceCwd(conversations, importScan, defaultCwd));
   const [customized, setCustomized] = useState(false);
+
+  useEffect(() => {
+    setCustomized(false);
+  }, [daemonBaseUrl]);
 
   useEffect(() => {
     if (customized) return;
@@ -153,7 +164,7 @@ function useHeroRuntimeAndModeState() {
   const selectablePartners = useMemo(() => buildSelectableHeroPartners(partners, defaultHarness), [partners, defaultHarness]);
   const [rawSelectedIds, setRawSelectedIds] = useState<string[]>([]);
   const [mode, setModeState] = useState<PartnerPickerMode>('solo');
-  const [replyMode, setReplyMode] = useState<GroupReplyMode>('mentioned');
+  const [replyMode, setReplyMode] = useState<GroupReplyMode>('lead');
   const ov = useHeroModelOverrides(defaultTaskPermissionMode);
 
   const selectedIds = useMemo(() => reconcileSelectedPartnerIds(rawSelectedIds, selectablePartners), [rawSelectedIds, selectablePartners]);
@@ -179,9 +190,22 @@ function useHeroRuntimeAndModeState() {
   };
 }
 
-function buildHeroCreateAndSendPayload(
+export interface HeroCreatePayloadSelection {
+  readonly engineOverride: HarnessId | null;
+  readonly selectedIds: readonly string[];
+  readonly selectablePartners: readonly RegisteredPartnerRecord[];
+  readonly defaultHarness: HarnessId;
+  readonly modelOverride: string | null;
+  readonly effortLevel: EffortLevel;
+  readonly ultracode: boolean;
+  readonly replyMode: GroupReplyMode;
+  readonly permissionMode: PermissionMode;
+  readonly availableSkillIds?: readonly string[];
+}
+
+export function buildHeroCreateAndSendPayload(
   content: string,
-  selection: ReturnType<typeof useHeroRuntimeAndModeState>,
+  selection: HeroCreatePayloadSelection,
   cwd: string,
   attachments: readonly ImageAttachment[],
 ) {
@@ -195,13 +219,17 @@ function buildHeroCreateAndSendPayload(
     ultracode: selection.ultracode,
   });
   const isGroup = spec.members.length >= 2;
+  const requestedSkills = selection.availableSkillIds
+    ? extractRequestedSkillsFromText(content, selection.availableSkillIds)
+    : [];
   return {
     content,
     members: spec.members,
-    kind: 'group' as const,
+    kind: isGroup ? ('group' as const) : ('dm' as const),
     replyMode: isGroup ? selection.replyMode : ('all' as const),
     cwd,
     mentions: extractMentionsFromText(content, selection.selectedIds),
+    ...(requestedSkills.length > 0 ? { requestedSkills } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     defaultHarness: spec.activeEngine,
     harness: spec.activeEngine,
@@ -217,12 +245,13 @@ function useHeroSubmitAction(params: {
   attachments: readonly ImageAttachment[];
   clearAttachments: () => void;
   selection: ReturnType<typeof useHeroRuntimeAndModeState>;
+  availableSkillIds: readonly string[];
   cwd: string;
   setDraft: (v: string) => void;
   setCursorPos: (v: number) => void;
   closePopover: () => void;
 }) {
-  const { draft, attachments, clearAttachments, selection, cwd, setDraft, setCursorPos, closePopover } = params;
+  const { draft, attachments, clearAttachments, selection, availableSkillIds, cwd, setDraft, setCursorPos, closePopover } = params;
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -233,7 +262,7 @@ function useHeroSubmitAction(params: {
     setSubmitError(null);
     closePopover();
     try {
-      await daemonStore.createAndSend(buildHeroCreateAndSendPayload(content, selection, cwd, attachments));
+      await daemonStore.createAndSend(buildHeroCreateAndSendPayload(content, { ...selection, availableSkillIds }, cwd, attachments));
       composerDraftPersistence.clearDraftNow(HOME_DRAFT_SCOPE);
       clearAttachments();
       setDraft('');
@@ -244,9 +273,53 @@ function useHeroSubmitAction(params: {
     } finally {
       setSubmitting(false);
     }
-  }, [draft, attachments, clearAttachments, submitting, selection, cwd, setDraft, setCursorPos, closePopover]);
+  }, [draft, attachments, clearAttachments, submitting, selection, availableSkillIds, cwd, setDraft, setCursorPos, closePopover]);
 
   return { submitting, submitError, setSubmitError, handleSubmit };
+}
+
+function buildHeroMentionCandidates(
+  partners: readonly RegisteredPartnerRecord[],
+  selectedIds: readonly string[],
+): MentionCandidate[] {
+  return partners.map((p) => ({
+    id: p.partnerId,
+    label: p.name,
+    subtitle: selectedIds.includes(p.partnerId) ? '已选' : p.description || `@${p.partnerId}`,
+  }));
+}
+
+function canSubmitHeroComposer(draft: string, attachmentCount: number, selectedCount: number, submitting: boolean): boolean {
+  return (draft.trim().length > 0 || attachmentCount > 0) && selectedCount > 0 && !submitting;
+}
+
+function useHeroDraftPickers(params: {
+  draft: string;
+  cursorPos: number;
+  selection: ReturnType<typeof useHeroRuntimeAndModeState>;
+  availableSkills: ReturnType<typeof useSyncedDiscoveredSkills>;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  updateDraft: (nextText: string, nextCursor?: number) => void;
+}) {
+  const { draft, cursorPos, selection, availableSkills, textareaRef, updateDraft } = params;
+  const mentionCandidates = useMemo(
+    () => buildHeroMentionCandidates(selection.selectablePartners, selection.selectedIds),
+    [selection.selectablePartners, selection.selectedIds],
+  );
+  const mentionPicker = useMentionPicker({
+    draft, cursorPos, candidates: mentionCandidates,
+    isGroupChat: selection.selectedIds.length >= 2 || selection.selectablePartners.length >= 2,
+    textareaRef, onUpdateDraft: updateDraft, onPickedCandidate: (c) => selection.ensureIncluded(c.id),
+  });
+  const skillPalette = useInlineSkillPalette({
+    draft, cursorPos, mentionPickerOpen: mentionPicker.pickerOpen, skills: availableSkills, textareaRef, updateDraft,
+  });
+  const { insertMentionTrigger } = useTriggerInserter(draft, cursorPos, textareaRef, updateDraft);
+  const pickerKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLTextAreaElement>) => mentionPicker.handleKeyDown(e) || skillPalette.handleKeyDown(e),
+    [mentionPicker.handleKeyDown, skillPalette.handleKeyDown],
+  );
+  return { mentionPicker, skillPalette, insertMentionTrigger, pickerKeyDown };
 }
 
 export function useHeroComposerState() {
@@ -262,37 +335,31 @@ export function useHeroComposerState() {
   const imageAttachments = useImageAttachments();
 
   useAutoResizeTextarea(textareaRef, draft, 200);
-  const submit = useHeroSubmitAction({ draft, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments, selection, cwd: workspace.cwd, setDraft, setCursorPos, closePopover });
-  const mentionCandidates: MentionCandidate[] = useMemo(
-    () => selection.selectablePartners.map((p) => ({ id: p.partnerId, label: p.name, subtitle: selection.selectedIds.includes(p.partnerId) ? '已选' : p.description || `@${p.partnerId}` })),
-    [selection.selectablePartners, selection.selectedIds],
-  );
+  const availableSkills = useSyncedDiscoveredSkills(workspace.cwd, selection.selectedIds[0]);
+  const availableSkillIds = useMemo(() => availableSkills.map((s) => s.id), [availableSkills]);
+  const submit = useHeroSubmitAction({ draft, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments, selection, availableSkillIds, cwd: workspace.cwd, setDraft, setCursorPos, closePopover });
   const updateDraft = useCallback((nextText: string, nextCursor?: number) => {
     submit.setSubmitError(null);
     setDraft(nextText);
     composerDraftPersistence.scheduleDraft(HOME_DRAFT_SCOPE, nextText);
     if (nextCursor !== undefined) setCursorPos(nextCursor);
   }, [submit.setSubmitError]);
-  const mentionPicker = useMentionPicker({
-    draft, cursorPos, candidates: mentionCandidates,
-    isGroupChat: selection.selectedIds.length >= 2 || selection.selectablePartners.length >= 2,
-    textareaRef, onUpdateDraft: updateDraft, onPickedCandidate: (c) => selection.ensureIncluded(c.id),
-  });
-  const { insertMentionTrigger } = useTriggerInserter(draft, cursorPos, textareaRef, updateDraft);
-  const handleKeyDown = useImeEnterKeyDown(mentionPicker.handleKeyDown, ime.composingRef, submit.handleSubmit);
+  const pickers = useHeroDraftPickers({ draft, cursorPos, selection, availableSkills, textareaRef, updateDraft });
+  const handleKeyDown = useImeEnterKeyDown(pickers.pickerKeyDown, ime.composingRef, submit.handleSubmit);
   const applySuggestion = useCallback((s: StarterSuggestion) => {
     if (s.presetMode === 'group' && s.partnerIds.length >= 2) {
-      selection.setMode('group'); selection.setRawSelectedIds(s.partnerIds); selection.setReplyMode('mentioned');
+      selection.setMode('group'); selection.setRawSelectedIds(s.partnerIds); selection.setReplyMode('lead');
     }
     updateDraft(s.prompt, s.prompt.length);
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }, [selection, updateDraft]);
 
   return {
-    textareaRef, draft, updateDraft, setCursorPos, workspace, selection, mentionPicker, imageAttachments,
-    activePopover, togglePopover, closePopover, submitting: submit.submitting, insertMentionTrigger,
+    textareaRef, draft, updateDraft, setCursorPos, workspace, selection,
+    mentionPicker: pickers.mentionPicker, skillPalette: pickers.skillPalette, imageAttachments,
+    activePopover, togglePopover, closePopover, submitting: submit.submitting, insertMentionTrigger: pickers.insertMentionTrigger,
     submitError: submit.submitError, dismissError: () => submit.setSubmitError(null),
-    canSend: (draft.trim().length > 0 || imageAttachments.attachments.length > 0) && selection.selectedIds.length > 0 && !submit.submitting,
+    canSend: canSubmitHeroComposer(draft, imageAttachments.attachments.length, selection.selectedIds.length, submit.submitting),
     handleSubmit: submit.handleSubmit, handleKeyDown, applySuggestion,
     handleCompositionStart: ime.handleCompositionStart, handleCompositionEnd: ime.handleCompositionEnd,
   };

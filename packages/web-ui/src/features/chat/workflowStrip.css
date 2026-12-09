@@ -1,0 +1,140 @@
+/**
+ * Purpose: Compact single-row read-only WorkflowProgressStrip styling using Cindy tokens.
+ * Context: Mounted directly beneath ConversationHeaderBar inside ChatTimelinePane when a workflow run is active.
+ * Exports/Usage: Imported by WorkflowProgressStrip.tsx.
+ * Prerequisites: ../../styles/tokens.css.
+ */
+
+.mbot-wf-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 5px 20px;
+  flex-shrink: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  background-color: var(--bg-elevated);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.mbot-wf-strip__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mbot-wf-strip__name {
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-wf-strip__stages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 1px 0;
+}
+
+.mbot-wf-strip__arrow {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.mbot-wf-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.mbot-wf-stage--running {
+  border-color: var(--accent-thinking);
+  background-color: var(--accent-thinking-soft);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.mbot-wf-stage--completed {
+  border-color: color-mix(in srgb, var(--status-ok) 35%, transparent);
+  background-color: var(--status-ok-soft);
+  color: var(--status-ok);
+}
+
+.mbot-wf-stage--skipped {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+
+.mbot-wf-stage--failed {
+  border-color: color-mix(in srgb, var(--status-danger) 40%, transparent);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.mbot-wf-stage__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.mbot-wf-stage__dot--running {
+  background-color: var(--accent-thinking);
+  animation: mbot-thinking-pulse 1.5s ease-in-out infinite;
+}
+
+.mbot-wf-stage__dot--failed {
+  background-color: var(--status-danger);
+}
+
+.mbot-wf-stage__dot--pending {
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.mbot-wf-strip__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mbot-wf-strip__btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mbot-wf-strip__error {
+  font-size: 11px;
+  color: var(--status-danger);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-wf-stage__dot--running {
+    animation: none;
+  }
+}

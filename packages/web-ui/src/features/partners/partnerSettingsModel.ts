@@ -5,12 +5,15 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./partnerEditorModel.ts.
  */
 import {
+  extractSmartRouteId,
   toScopeKey,
+  type CatalogModelEntry,
   type ChatMessageRecord,
   type ConversationRecord,
   type RegisteredPartnerRecord,
   type RoutineRecord,
   type ScopeKey,
+  type SmartRouteRecord,
 } from '../../types/index.ts';
 import { isDefaultPartnerId, type PartnerEditorDraft } from './partnerEditorModel.ts';
 
@@ -229,6 +232,43 @@ export interface PartnerMenuSummaryInput {
   readonly conversationCount: number;
   readonly routines: readonly RoutineRecord[];
   readonly memoryDigestCount: number;
+  readonly smartRoutes?: readonly SmartRouteRecord[];
+  readonly modelsCatalog?: readonly CatalogModelEntry[];
+  readonly defaultStartupModel?: string | null;
+}
+
+export interface FormatCatalogOrRouteOptions {
+  readonly smartRoutes?: readonly SmartRouteRecord[];
+  readonly modelsCatalog?: readonly CatalogModelEntry[];
+  readonly includeProvider?: boolean;
+}
+
+export function formatCatalogOrRouteLabel(
+  rawModel: string | null | undefined,
+  options?: FormatCatalogOrRouteOptions,
+): string | null {
+  const clean = rawModel?.trim();
+  if (!clean) return null;
+  const routeId = extractSmartRouteId(clean);
+  if (routeId) {
+    const matchedRoute = options?.smartRoutes?.find((r) => r.id === routeId);
+    return `✨ ${matchedRoute?.name.trim() || routeId}`;
+  }
+  const matched = options?.modelsCatalog?.find((m) => m.id === clean);
+  const name = matched?.name?.trim() || clean;
+  if (!options?.includeProvider || !matched) return name;
+  const provider = matched.providerName?.trim() || (matched.engine === 'agy' ? 'Antigravity' : 'Claude Code');
+  return `${provider} · ${name}`;
+}
+
+function resolvePartnerModelMenuSummary(input: PartnerMenuSummaryInput): string {
+  const { draft, smartRoutes, modelsCatalog, defaultStartupModel } = input;
+  if (!hasPartnerCustomModelConfig(draft)) {
+    const inherited = formatCatalogOrRouteLabel(defaultStartupModel, { smartRoutes, modelsCatalog });
+    return inherited ? `跟随默认 · ${inherited}` : '使用默认配置';
+  }
+  const explicit = formatCatalogOrRouteLabel(draft.defaultModel, { smartRoutes, modelsCatalog, includeProvider: true });
+  return explicit ?? '独立策略';
 }
 
 export function resolvePartnerMenuSummaries(
@@ -239,20 +279,14 @@ export function resolvePartnerMenuSummaries(
   const enabledRoutines = routines.filter((r) => r.enabled).length;
   const enabledSkills = Object.values(draft.skillGrants).filter((g) => g.enabled).length;
   const displayId = isDefaultPartnerId(partner.partnerId) ? 'default' : partner.partnerId;
-  const isCustomModel = hasPartnerCustomModelConfig(draft);
-  const modelLabel = !isCustomModel
-    ? '使用默认配置'
-    : draft.defaultModel.trim()
-      ? `自定义 · ${draft.defaultModel.trim()}`
-      : '自定义策略';
   return {
     profile: `@${displayId}`,
     personality: soulLines > 0 ? `${soulLines} 行 SOUL.md` : '未编写',
     memory: memoryDigestCount > 0 ? `${memoryDigestCount} 条黑板摘要` : 'SOUL 与黑板',
     projects: conversationCount > 0 ? `${projectGroupsCount} 个项目 · ${conversationCount} 个对话` : '暂无对话',
     automations: routines.length > 0 ? `${enabledRoutines}/${routines.length} 已启用` : '无定时任务',
-    model: modelLabel,
-    capabilities: `${enabledSkills} 技能 · ${draft.mcpRows.length} MCP`,
+    model: resolvePartnerModelMenuSummary(input),
+    capabilities: `${enabledSkills} 技能 · ${draft.mcpRows.length} MCP${draft.mbotControlEnabled ? ' · 控制面' : ''}`,
     history: `${conversationCount} 个会话`,
     advanced: `${draft.delegatesTo.length} 委派`,
   };

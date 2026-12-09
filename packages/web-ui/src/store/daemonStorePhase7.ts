@@ -16,22 +16,49 @@ import {
   type CapabilitySkillRecord,
   type CompactBlackboardResult,
   type ConversationRecord,
+  type DiscoveredSkillSummary,
+  type GroupWorkflowSnapshot,
+  type ImportDiscoveredSkillInput,
   type ImportLocalCapabilitiesInput,
   type ImportLocalCapabilitiesResult,
   type PatchBlackboardDigestInput,
   type SettingsTabId,
+  type SkillSyncUpdateResult,
+  type SkillUpdatesSnapshot,
   type UpsertCapabilityMcpInput,
   type UpsertCapabilitySkillInput,
+  type WorkflowControlAction,
+  type WorkflowControlResult,
 } from '../types/index.ts';
+import type { DaemonApiClient } from '../api/daemonClient.ts';
+import type { DaemonState } from './daemonState.ts';
 import type { StoreRuntime } from './daemonSse.ts';
+import { applyWorkflowUpdatedToState } from './workflowState.ts';
+import {
+  buildGroupSettingsActions,
+  replaceConversationInState,
+  type GroupSettingsStoreActions,
+} from './daemonStoreGroupSettings.ts';
 
-export interface Phase7StoreActions {
+export interface SkillUpdatesSliceState {
+  readonly skillUpdates: SkillUpdatesSnapshot | null;
+  readonly checkingSkillUpdates: boolean;
+  readonly syncingSkillId: string | null;
+}
+
+export interface Phase7StoreActions extends GroupSettingsStoreActions {
   loadCapabilities(): Promise<CapabilitiesSnapshot>;
   saveCapabilitySkill(mode: 'create' | 'edit', input: UpsertCapabilitySkillInput): Promise<CapabilitySkillRecord>;
   removeCapabilitySkill(id: string): Promise<void>;
   saveCapabilityMcp(mode: 'create' | 'edit', input: UpsertCapabilityMcpInput): Promise<CapabilityMcpServerRecord>;
   removeCapabilityMcp(name: string): Promise<void>;
   importLocalCapabilities(input?: ImportLocalCapabilitiesInput): Promise<ImportLocalCapabilitiesResult>;
+  loadDiscoveredSkills(params?: { cwd?: string; partnerId?: string }): Promise<DiscoveredSkillSummary[]>;
+  importDiscoveredSkill(input: ImportDiscoveredSkillInput): Promise<CapabilitySkillRecord>;
+  getSkillUpdatesState(): SkillUpdatesSliceState;
+  subscribeSkillUpdates(listener: () => void): () => void;
+  getSkillUpdates(force?: boolean): Promise<SkillUpdatesSnapshot | null>;
+  syncSkillUpdate(id: string): Promise<SkillSyncUpdateResult>;
   loadConversationBlackboard(conversationId: string): Promise<BlackboardSnapshot>;
   loadMoreBlackboardEntries(
     conversationId: string,
@@ -46,6 +73,12 @@ export interface Phase7StoreActions {
   compactBlackboard(conversationId: string): Promise<CompactBlackboardResult>;
   addConversationMember(conversationId: string, partnerId: string): Promise<ConversationRecord | null>;
   openPartnersAndCapabilitiesHub(tab?: SettingsTabId): void;
+  loadConversationWorkflow(conversationId: string): Promise<GroupWorkflowSnapshot | null>;
+  controlConversationWorkflowRun(
+    conversationId: string,
+    runId: string,
+    action: WorkflowControlAction,
+  ): Promise<WorkflowControlResult>;
 }
 
 function mergeBlackboardEntries(
@@ -83,6 +116,65 @@ async function loadCapabilitiesAction(rt: StoreRuntime): Promise<CapabilitiesSna
   }
 }
 
+interface SkillUpdatesSliceChannel {
+  get(): SkillUpdatesSliceState;
+  set(patch: Partial<SkillUpdatesSliceState>): void;
+  subscribe(listener: () => void): () => void;
+}
+
+const skillUpdatesSliceMap = new WeakMap<StoreRuntime, SkillUpdatesSliceChannel>();
+
+function getSkillUpdatesChannel(rt: StoreRuntime): SkillUpdatesSliceChannel {
+  const existing = skillUpdatesSliceMap.get(rt);
+  if (existing) return existing;
+  let state: SkillUpdatesSliceState = { skillUpdates: null, checkingSkillUpdates: false, syncingSkillId: null };
+  const listeners = new Set<() => void>();
+  const channel: SkillUpdatesSliceChannel = {
+    get: () => state,
+    set(patch) {
+      state = { ...state, ...patch };
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+  skillUpdatesSliceMap.set(rt, channel);
+  return channel;
+}
+
+async function getSkillUpdatesAction(rt: StoreRuntime, force = false): Promise<SkillUpdatesSnapshot | null> {
+  const client = rt.getClient();
+  const channel = getSkillUpdatesChannel(rt);
+  if (!client.getSkillUpdates) return channel.get().skillUpdates;
+  channel.set({ checkingSkillUpdates: true });
+  try {
+    const skillUpdates = await client.getSkillUpdates(force);
+    channel.set({ skillUpdates, checkingSkillUpdates: false });
+    return skillUpdates;
+  } catch (err) {
+    channel.set({ checkingSkillUpdates: false });
+    throw err;
+  }
+}
+
+async function syncSkillUpdateAction(rt: StoreRuntime, id: string): Promise<SkillSyncUpdateResult> {
+  const client = rt.getClient();
+  if (!client.syncSkillUpdate) throw new Error('Daemon client does not support syncing skill updates.');
+  const channel = getSkillUpdatesChannel(rt);
+  channel.set({ syncingSkillId: id });
+  try {
+    const res = await client.syncSkillUpdate(id);
+    channel.set({ skillUpdates: res.snapshot, syncingSkillId: null });
+    await loadCapabilitiesAction(rt).catch(() => undefined);
+    return res;
+  } catch (err) {
+    channel.set({ syncingSkillId: null });
+    throw err;
+  }
+}
+
 async function removeCapabilitySkillAction(rt: StoreRuntime, id: string): Promise<void> {
   const client = rt.getClient();
   if (!client.deleteCapabilitySkill) throw new Error('Daemon client does not support deleting capability skills.');
@@ -91,6 +183,13 @@ async function removeCapabilitySkillAction(rt: StoreRuntime, id: string): Promis
     ...prev,
     capabilities: { ...prev.capabilities, skills: prev.capabilities.skills.filter((s) => s.id !== id) },
   }));
+  const channel = getSkillUpdatesChannel(rt);
+  const currentUpdates = channel.get().skillUpdates;
+  if (currentUpdates && id in currentUpdates.items) {
+    const nextItems = { ...currentUpdates.items };
+    delete nextItems[id];
+    channel.set({ skillUpdates: { ...currentUpdates, items: nextItems } });
+  }
 }
 
 async function removeCapabilityMcpAction(rt: StoreRuntime, name: string): Promise<void> {
@@ -103,6 +202,31 @@ async function removeCapabilityMcpAction(rt: StoreRuntime, name: string): Promis
   }));
 }
 
+async function loadDiscoveredSkillsAction(
+  rt: StoreRuntime,
+  params?: { cwd?: string; partnerId?: string },
+): Promise<DiscoveredSkillSummary[]> {
+  const client = rt.getClient();
+  if (!client.getDiscoveredSkills) return rt.getState().discoveredSkills;
+  const discoveredSkills = await client.getDiscoveredSkills(params);
+  rt.setState((prev) => ({ ...prev, discoveredSkills }));
+  return discoveredSkills;
+}
+
+async function importDiscoveredSkillAction(
+  rt: StoreRuntime,
+  input: ImportDiscoveredSkillInput,
+): Promise<CapabilitySkillRecord> {
+  const client = rt.getClient();
+  if (!client.importDiscoveredSkill) throw new Error('Daemon client does not support importing discovered skills.');
+  const skill = await client.importDiscoveredSkill(input);
+  await Promise.all([
+    loadCapabilitiesAction(rt).catch(() => undefined),
+    loadDiscoveredSkillsAction(rt, { cwd: input.cwd, partnerId: input.partnerId }).catch(() => undefined),
+  ]);
+  return skill;
+}
+
 function buildCapabilityActions(rt: StoreRuntime): Pick<
   Phase7StoreActions,
   | 'loadCapabilities'
@@ -111,6 +235,12 @@ function buildCapabilityActions(rt: StoreRuntime): Pick<
   | 'saveCapabilityMcp'
   | 'removeCapabilityMcp'
   | 'importLocalCapabilities'
+  | 'loadDiscoveredSkills'
+  | 'importDiscoveredSkill'
+  | 'getSkillUpdatesState'
+  | 'subscribeSkillUpdates'
+  | 'getSkillUpdates'
+  | 'syncSkillUpdate'
 > {
   return {
     loadCapabilities: () => loadCapabilitiesAction(rt),
@@ -137,6 +267,12 @@ function buildCapabilityActions(rt: StoreRuntime): Pick<
       if (!input?.dryRun) await loadCapabilitiesAction(rt).catch(() => undefined);
       return res;
     },
+    loadDiscoveredSkills: (params) => loadDiscoveredSkillsAction(rt, params),
+    importDiscoveredSkill: (input) => importDiscoveredSkillAction(rt, input),
+    getSkillUpdatesState: () => getSkillUpdatesChannel(rt).get(),
+    subscribeSkillUpdates: (listener) => getSkillUpdatesChannel(rt).subscribe(listener),
+    getSkillUpdates: (force = false) => getSkillUpdatesAction(rt, force),
+    syncSkillUpdate: (id) => syncSkillUpdateAction(rt, id),
   };
 }
 
@@ -165,11 +301,14 @@ async function loadConversationBlackboardAction(rt: StoreRuntime, conversationId
   }));
   try {
     const snapshot = await client.getConversationBlackboard(conversationId);
-    rt.setState((prev) => ({
-      ...prev,
-      blackboardByConv: { ...prev.blackboardByConv, [conversationId]: snapshot },
-      blackboardLoadingByConv: { ...prev.blackboardLoadingByConv, [conversationId]: false },
-    }));
+    rt.setState((prev) => {
+      const nextBase = {
+        ...prev,
+        blackboardByConv: { ...prev.blackboardByConv, [conversationId]: snapshot },
+        blackboardLoadingByConv: { ...prev.blackboardLoadingByConv, [conversationId]: false },
+      };
+      return snapshot.workflow ? applyWorkflowUpdatedToState(nextBase, conversationId, snapshot.workflow) : nextBase;
+    });
     return snapshot;
   } catch (err) {
     rt.setState((prev) => ({
@@ -236,44 +375,69 @@ function buildBlackboardActions(rt: StoreRuntime): Pick<
   };
 }
 
+export async function loadConversationWorkflowNonFatal(
+  client: DaemonApiClient,
+  setState: (updater: (prev: DaemonState) => DaemonState) => void,
+  conversationId: string,
+): Promise<GroupWorkflowSnapshot | null> {
+  if (!client.getConversationWorkflow) return null;
+  try {
+    const workflow = await client.getConversationWorkflow(conversationId);
+    setState((prev) => applyWorkflowUpdatedToState(prev, conversationId, workflow));
+    return workflow;
+  } catch {
+    return null;
+  }
+}
+
+async function controlWorkflowRunAction(
+  rt: StoreRuntime,
+  conversationId: string,
+  runId: string,
+  action: WorkflowControlAction,
+): Promise<WorkflowControlResult> {
+  const client = rt.getClient();
+  if (!client.controlConversationWorkflowRun) throw new Error('Daemon client does not support workflow control.');
+  rt.setState((prev) => ({ ...prev, workflowBusyByConv: { ...prev.workflowBusyByConv, [conversationId]: true } }));
+  try {
+    const res = await client.controlConversationWorkflowRun(conversationId, runId, action);
+    rt.setState((prev) => ({
+      ...applyWorkflowUpdatedToState(prev, conversationId, res.workflow),
+      workflowBusyByConv: { ...prev.workflowBusyByConv, [conversationId]: false },
+    }));
+    return res;
+  } catch (err) {
+    rt.setState((prev) => ({ ...prev, workflowBusyByConv: { ...prev.workflowBusyByConv, [conversationId]: false } }));
+    throw err;
+  }
+}
+
+async function addConversationMemberAction(
+  rt: StoreRuntime,
+  conversationId: string,
+  partnerId: string,
+): Promise<ConversationRecord | null> {
+  const state = rt.getState();
+  const conv = state.conversations.find((c) => c.id === conversationId);
+  if (!conv) return null;
+  if (conv.members.some((m) => m.partnerId === partnerId)) return conv;
+  const partner = state.partners.find((p) => p.partnerId === partnerId);
+  const harness = partner?.defaultHarness ?? state.settings.defaultHarness;
+  const client = rt.getClient();
+  if (!client.addConversationMember) {
+    throw new Error('Daemon client does not support adding conversation members.');
+  }
+  const updated = await client.addConversationMember(conversationId, { partnerId, harness, role: 'specialist' });
+  replaceConversationInState(rt, conversationId, updated);
+  return updated;
+}
+
 export function buildPhase7Actions(rt: StoreRuntime): Phase7StoreActions {
   return {
     ...buildCapabilityActions(rt),
     ...buildBlackboardActions(rt),
-    async addConversationMember(conversationId, partnerId) {
-      const state = rt.getState();
-      const conv = state.conversations.find((c) => c.id === conversationId);
-      if (!conv) return null;
-      if (conv.members.some((m) => m.partnerId === partnerId)) return conv;
-      const partner = state.partners.find((p) => p.partnerId === partnerId);
-      const harness = partner?.defaultHarness ?? state.settings.defaultHarness;
-      const client = rt.getClient();
-      if (client.addConversationMember) {
-        try {
-          const updated = await client.addConversationMember(conversationId, { partnerId, harness, role: 'specialist' });
-          rt.setState((prev) => ({
-            ...prev,
-            conversations: prev.conversations.map((c) => (c.id === conversationId ? updated : c)),
-          }));
-          return updated;
-        } catch {
-          // Fall back to optimistic member append if endpoint is not yet active on legacy daemon
-        }
-      }
-      const nextConv: ConversationRecord = {
-        ...conv,
-        kind: 'group',
-        members: [
-          ...conv.members,
-          { conversationId, partnerId, harness, role: 'specialist', position: conv.members.length, lastSeenSeq: 0 },
-        ],
-      };
-      rt.setState((prev) => ({
-        ...prev,
-        conversations: prev.conversations.map((c) => (c.id === conversationId ? nextConv : c)),
-      }));
-      return nextConv;
-    },
+    ...buildGroupSettingsActions(rt),
+    addConversationMember: (conversationId, partnerId) => addConversationMemberAction(rt, conversationId, partnerId),
     openPartnersAndCapabilitiesHub(tab = 'partners') {
       rt.setState((prev) => ({
         ...prev,
@@ -281,5 +445,9 @@ export function buildPhase7Actions(rt: StoreRuntime): Phase7StoreActions {
         activeSettingsTab: tab,
       }));
     },
+    loadConversationWorkflow: (conversationId) =>
+      loadConversationWorkflowNonFatal(rt.getClient(), rt.setState, conversationId),
+    controlConversationWorkflowRun: (conversationId, runId, action) =>
+      controlWorkflowRunAction(rt, conversationId, runId, action),
   };
 }

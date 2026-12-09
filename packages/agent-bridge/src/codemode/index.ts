@@ -1,7 +1,7 @@
 /**
  * Purpose: Barrel entry point for the mbot-runtime Meta-MCP server and restricted codemode sandbox.
  * Context: Exposes sandbox execution, session-bound tools.* APIs, blackboard/harness tools, and MbotRuntimeMcpServer.
- * Exports/Usage: Re-export symbols from ./sandbox.ts, ./board-tools.ts, ./harness-tools.ts, ./tools-api.ts, ./mbot-runtime-server.ts, and ./stdio-mcp-pool.ts.
+ * Exports/Usage: Re-export symbols from ./sandbox.ts, ./board-tools.ts, ./harness-tools.ts, ./control-tools.ts, ./workflow-tools.ts, ./tools-api.ts, ./mbot-runtime-server.ts, and ./stdio-mcp-pool.ts.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly TS).
  */
 export {
@@ -36,6 +36,29 @@ export {
   type ManagedHarnessWaitSummary,
   type SpawnHarnessInput,
 } from './harness-tools.ts';
+export {
+  MBOT_CONTROL_FORBIDDEN_CODE,
+  createCodemodeControlTools,
+  isMbotControlAuthorized,
+  type CodemodeControlTools,
+  type CreateCodemodeControlToolsOptions,
+  type MbotControlAuthInput,
+  type MbotControlBridge,
+} from './control-tools.ts';
+export {
+  MBOT_WORKFLOW_FORBIDDEN_CODE,
+  SCOUT_WORKFLOW_FORBIDDEN_CODE,
+  createCodemodeWorkflowTools,
+  type ActivateWorkflowToolInput,
+  type AdvanceWorkflowToolInput,
+  type CodemodeWorkflowTools,
+  type ControlWorkflowToolInput,
+  type CreateCodemodeWorkflowToolsOptions,
+  type WorkflowControlActionInput,
+  type WorkflowRuntimeBridge,
+  type WorkflowStageDefInput,
+  type WorkflowStageStatusInput,
+} from './workflow-tools.ts';
 export {
   createCodemodeToolsApi,
   type CodemodeToolsApi,

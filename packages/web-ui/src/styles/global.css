@@ -244,6 +244,12 @@ kbd {
   transform: translateY(-50%);
 }
 
+.mbot-tooltip-bubble--top-start,
+.mbot-tooltip-bubble--bottom-start { left: 0; transform: none; }
+
+.mbot-tooltip-bubble--top-end,
+.mbot-tooltip-bubble--bottom-end { left: auto; right: 0; transform: none; }
+
 /* ---------------------------------------------------------------------------
  * Workbench Shell (Resizable Sidebar + 52px Rail Support)
  * --------------------------------------------------------------------------- */
@@ -339,7 +345,7 @@ kbd {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 760px;
+  max-width: var(--mbot-reading-max-w);
   margin: 0 auto;
 }
 

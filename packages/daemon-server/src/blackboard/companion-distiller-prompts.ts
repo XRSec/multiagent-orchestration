@@ -5,7 +5,12 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ./types.ts.
  */
 import path from 'node:path';
-import type { DigestPatch, DigestPrefix, DigestScopeType } from './types.ts';
+import {
+  parseBeat1Understanding,
+  parseBeat2MultiItems,
+  type Beat2DistilledItem,
+} from './companion-multi-item.ts';
+import type { AffairPatch, DigestPatch, DigestPrefix, DigestScopeType } from './types.ts';
 
 export const COMPANION_SYSTEM_PROMPT = [
   'You are the 1:1 zero-tool Companion Distiller for an MBot conversation.',
@@ -13,8 +18,9 @@ export const COMPANION_SYSTEM_PROMPT = [
   '',
   '## Output Schema & Reasoning Order',
   '- Always put "_think" (1-2 crisp sentences of silent verification) as the FIRST JSON key; it is stripped before storage.',
-  '- Beat 1 (pre-turn): { "_think", "fact", "inferred_intent", "anchors", "brief" }.',
-  '- Beat 2 (post-turn): { "_think", "fact", "inferred_intent", "anchors", "digest_patches"? }.',
+  '- Beat 1 (pre-turn): { "_think", "fact", "inferred_intent", "anchors", "brief", "normalized"?, "corrections"? }.',
+  '- Beat 2 (post-turn): { "_think", "fact", "inferred_intent", "anchors", "digest_patches"?, "items"?, "affair_patches"? }.',
+  '- Affair tracking: emit "affair_patches" (ADD/UPDATE/DONE/DROP) whenever a track/task starts, advances, awaits verification, or passes—referencing existing A-* keys from Active affairs when present. When a turn spans >=2 distinct topics/tasks, also split into "items": [{ "topic", "fact", "inferred_intent", "user_request", "bot_summary", "deliverables"?, "affair_patch"? }] (max 5).',
   '',
   '## Signal Over Narration',
   '- Distill verified outcomes, concrete decisions, constraints, and file/symbol anchors.',
@@ -38,7 +44,8 @@ export const COMPANION_SYSTEM_PROMPT = [
   '',
   '## Contrastive Examples',
   '- Beat 2 BAD: {"_think":"...","fact":"汇报了修改认证文件的结果并记录了缓存的状态","inferred_intent":"继续开发","anchors":[]}',
-  '- Beat 2 GOOD: {"_think":"User rejected Redis and partner switched cache.ts to SQLite TTL; tests pass.","fact":"Switched auth token cache to SQLite TTL in cache.ts; unit tests pass.","inferred_intent":"目标: 去掉外部依赖完成认证缓存 | 隐含偏好: 仅用本地 SQLite，不用 Redis | 遗留风险: 过期清理尚未接入 | 预测下步: 补写过期清理定时逻辑","anchors":["packages/auth/cache.ts","S-2"],"digest_patches":[{"op":"SUPERSEDE","scopeType":"group","targetKeyId":"S-1","content":"Auth cache uses SQLite TTL (no Redis)"},{"op":"ADD","scopeType":"group","prefix":"U","content":"Avoid Redis; prefer local SQLite"}]}',
+  '- Beat 2 GOOD: {"_think":"User rejected Redis and partner switched cache.ts to SQLite TTL; tests pass.","fact":"Switched auth token cache to SQLite TTL in cache.ts; unit tests pass.","inferred_intent":"目标: 去掉外部依赖完成认证缓存 | 隐含偏好: 仅用本地 SQLite，不用 Redis | 遗留风险: 过期清理尚未接入 | 预测下步: 补写过期清理定时逻辑","anchors":["packages/auth/cache.ts","S-2"],"digest_patches":[{"op":"SUPERSEDE","scopeType":"group","targetKeyId":"S-1","content":"Auth cache uses SQLite TTL (no Redis)"},{"op":"ADD","scopeType":"group","prefix":"U","content":"Avoid Redis; prefer local SQLite"}],"affair_patches":[{"action":"DONE","affairKey":"A-1","status":"done","outcome":"SQLite TTL auth cache verified passing","files":["packages/auth/cache.ts"]}]}',
+  '- Beat 2 Affair ADD: {"_think":"User dispatched Track T54 to fix blackboard trimmer and epoch rollover.","fact":"Dispatched Track T54 covering message-trimmer, real epoch usage, and Neon direct-first SOUL.","inferred_intent":"目标: 落地 T54 黑板保真与真实换代闭环","anchors":["message-trimmer.ts"],"affair_patches":[{"action":"ADD","status":"in_progress","title":"Track T54: Blackboard fidelity & real epoch rollover","files":["packages/daemon-server/src/blackboard/message-trimmer.ts"]}]}',
   '- Beat 1 Abstain: {"_think":"Direct request with explicit file path and no hidden constraint.","fact":"User asks to add unit tests for parser.ts.","inferred_intent":"目标: 为 parser.ts 补充单元测试","anchors":["parser.ts"],"brief":""}',
   '- Beat 1 Disambiguate: {"_think":"\'那两个文件\' refers to routes.ts and store.ts (E-4); U-1 forbids breaking existing API.","fact":"User asks to refactor \'those two files\' while keeping API compatible.","inferred_intent":"目标: 重构上轮涉及的路由与存储模块 | 隐含偏好: 保持现有 API 契约兼容 | 预测下步: 运行回归验证","anchors":["routes.ts","store.ts","U-1"],"brief":"Deictic \'那两个文件\' = routes.ts + store.ts (E-4); constraint U-1: keep existing API backward-compatible."}',
 ].join('\n');
@@ -48,7 +55,11 @@ export interface ParsedCompanionOutput {
   readonly inferredIntent: string;
   readonly anchors: readonly string[];
   readonly brief?: string;
+  readonly normalized?: string;
+  readonly corrections?: readonly string[];
   readonly digestPatches?: readonly DigestPatch[];
+  readonly items?: readonly Beat2DistilledItem[];
+  readonly affairPatches?: readonly AffairPatch[];
   readonly source: 'companion' | 'fallback';
 }
 
@@ -58,6 +69,7 @@ export interface Beat2PromptContext {
   readonly toolFootprint?: string;
   readonly touchedFiles?: readonly string[];
   readonly activeDigests?: readonly string[];
+  readonly activeAffairs?: readonly string[];
 }
 
 const KEY_ID_RE = /^([GWSU])-(\d+)$/i;
@@ -210,26 +222,44 @@ function extractInferredIntent(parsed: Record<string, unknown>): string {
   return '';
 }
 
-export function parseCompanionOutput(rawText: string, fallbackFact: string): ParsedCompanionOutput {
-  const cleaned = stripCodeFences(rawText);
+function parseJsonRecord(cleaned: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(cleaned) as unknown;
-    if (isPlainRecord(parsed)) {
-      // Explicitly strip _think by constructing output from whitelisted fields only.
-      const fact = typeof parsed.fact === 'string' && parsed.fact.trim() ? parsed.fact.trim() : fallbackFact;
-      const brief = typeof parsed.brief === 'string' ? parsed.brief.trim() : undefined;
-      const digestPatches = parseDigestPatches(parsed.digest_patches ?? parsed.digestPatches);
-      return {
-        fact,
-        inferredIntent: extractInferredIntent(parsed),
-        anchors: normalizeAnchors(parsed.anchors),
-        brief,
-        ...(digestPatches.length > 0 ? { digestPatches } : {}),
-        source: 'companion',
-      };
-    }
+    return isPlainRecord(parsed) ? parsed : null;
   } catch {
-    // Fall through to deterministic fallback below.
+    return null;
+  }
+}
+
+function pickCompanionExtras(
+  parsed: Record<string, unknown>,
+): Pick<ParsedCompanionOutput, 'normalized' | 'corrections' | 'digestPatches' | 'items' | 'affairPatches'> {
+  const digestPatches = parseDigestPatches(parsed.digest_patches ?? parsed.digestPatches);
+  const understanding = parseBeat1Understanding(parsed);
+  const multi = parseBeat2MultiItems(parsed);
+  return {
+    ...(understanding.normalized ? { normalized: understanding.normalized } : {}),
+    ...(understanding.corrections.length > 0 ? { corrections: understanding.corrections } : {}),
+    ...(digestPatches.length > 0 ? { digestPatches } : {}),
+    ...(multi.items.length > 0 ? { items: multi.items } : {}),
+    ...(multi.affairPatches.length > 0 ? { affairPatches: multi.affairPatches } : {}),
+  };
+}
+
+export function parseCompanionOutput(rawText: string, fallbackFact: string): ParsedCompanionOutput {
+  const cleaned = stripCodeFences(rawText);
+  const parsed = parseJsonRecord(cleaned);
+  if (parsed) {
+    // Explicitly strip _think by constructing output from whitelisted fields only.
+    const rawFact = typeof parsed.fact === 'string' ? parsed.fact.trim() : '';
+    return {
+      fact: rawFact || fallbackFact,
+      inferredIntent: extractInferredIntent(parsed),
+      anchors: normalizeAnchors(parsed.anchors),
+      brief: typeof parsed.brief === 'string' ? parsed.brief.trim() : undefined,
+      ...pickCompanionExtras(parsed),
+      source: 'companion',
+    };
   }
   const compact = cleaned.replace(/\s+/g, ' ').trim();
   return {
@@ -256,7 +286,7 @@ export function buildBeat1Prompt(
   activeDigests?: readonly string[],
 ): string {
   const lines = [
-    '[BEAT-1 PRE-TURN DISTILL] Return JSON { "_think": string, "fact": string, "inferred_intent": string, "anchors": string[], "brief": string }.',
+    '[BEAT-1 PRE-TURN DISTILL] Return JSON { "_think": string, "fact": string, "inferred_intent": string, "anchors": string[], "brief": string, "normalized"?: string, "corrections"?: string[] }.',
     'Guidance: Put concise <companion_brief> disambiguation/constraint/conflict notes in "brief" ONLY when needed; set "brief" to "" if user intent is already unambiguous. Never rewrite or mutate user text.',
   ];
   const cappedDigests = capActiveDigestsForPrompt(activeDigests);
@@ -273,14 +303,17 @@ export function buildBeat2Prompt(
   rolloverSeeds: readonly string[],
   trimmedUserText?: string,
   activeDigests?: readonly string[],
+  activeAffairs?: readonly string[],
 ): string {
   const lines = [
-    '[BEAT-2 POST-TURN DISTILL] Return JSON { "_think": string, "fact": string, "inferred_intent": string, "anchors": string[], "digest_patches"?: Array<{ "op": "ADD"|"SUPERSEDE"|"REVOKE", "scopeType"?: "group"|"workspace"|"global", "prefix"?: "G"|"W"|"S"|"U", "keyId"?: string, "targetKeyId"?: string, "newKeyId"?: string, "content"?: string }> }.',
+    '[BEAT-2 POST-TURN DISTILL] Return JSON { "_think": string, "fact": string, "inferred_intent": string, "anchors": string[], "digest_patches"?: Array<{ "op": "ADD"|"SUPERSEDE"|"REVOKE", "scopeType"?: "group"|"workspace"|"global", "prefix"?: "G"|"W"|"S"|"U", "keyId"?: string, "targetKeyId"?: string, "newKeyId"?: string, "content"?: string }>, "items"?: Array<{ "topic"?: string, "fact": string, "inferred_intent"?: string, "user_request"?: string, "bot_summary"?: string, "deliverables"?: string[], "affair_patch"?: object }>, "affair_patches"?: Array<{ "action": "ADD"|"UPDATE"|"DONE"|"DROP", "affairKey"?: string, "status"?: "todo"|"in_progress"|"done"|"dropped", "title"?: string, "outcome"?: string, "files"?: string[] }> }.',
     'Scope rule: repo laws/architecture/tooling -> scopeType "workspace" (W-*); cross-project user prefs -> scopeType "global" (G-*); conversation milestones/prefs -> scopeType "group" (S-*/U-*).',
   ];
   lines.push(`Actor: ${input.actorId}${input.cwd ? ` | cwd: ${input.cwd}` : ''}`);
   const cappedDigests = capActiveDigestsForPrompt(activeDigests ?? input.activeDigests);
   if (cappedDigests.length > 0) lines.push(`Active group digests:\n${cappedDigests.map((d) => `- ${d}`).join('\n')}`);
+  const cappedAffairs = capActiveDigestsForPrompt(activeAffairs ?? input.activeAffairs);
+  if (cappedAffairs.length > 0) lines.push(`Active affairs:\n${cappedAffairs.map((a) => `- ${a}`).join('\n')}`);
   if (rolloverSeeds.length > 0) lines.push(`Rollover seeds: ${rolloverSeeds.join(' ; ')}`);
   if (input.toolFootprint) lines.push(`Tool footprint: ${input.toolFootprint}`);
   const touched = normalizeTouchedFilesForPrompt(input.touchedFiles, input.cwd);

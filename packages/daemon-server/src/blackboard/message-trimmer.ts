@@ -1,14 +1,14 @@
 /**
  * Purpose: Deterministic 0ms pre-trimmer normalizing oversized turns before companion distillation.
- * Context: Collapses fenced code/log blocks and samples Head/Middle/Tail while preserving raw_message_id provenance.
+ * Context: Collapses fenced code/log blocks and applies tail-weighted sampling while preserving final delivery headings and raw_message_id.
  * Exports/Usage: Export DISTILL_TRIM_* constants, TrimmedDistillMessage, and trimMessageForDistiller.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly).
  */
 
-export const DISTILL_TRIM_PASS_THROUGH_CHARS = 800;
-export const DISTILL_TRIM_HEAD_CHARS = 250;
-export const DISTILL_TRIM_MID_CHARS = 150;
-export const DISTILL_TRIM_TAIL_CHARS = 250;
+export const DISTILL_TRIM_PASS_THROUGH_CHARS = 2_400;
+export const DISTILL_TRIM_HEAD_CHARS = 300;
+export const DISTILL_TRIM_MID_CHARS = 0;
+export const DISTILL_TRIM_TAIL_CHARS = 1_800;
 export const DISTILL_TRIM_MIN_LOG_RUN_LINES = 8;
 
 export interface TrimmedDistillMessage {
@@ -81,18 +81,31 @@ function buildTruncationNotice(originalChars: number, rawMessageId?: string | nu
   return `[部分内容已截断，原长 ${originalChars} 字符${idPart}，这是用户/伙伴消息]`;
 }
 
-function sampleHeadMidTail(text: string, originalChars: number, rawMessageId?: string | null): string {
+const MARKDOWN_HEADING_RE = /^#{2,3}\s+[^\n]+/gm;
+const MIN_HEADING_TAIL_CHARS = 360;
+
+function extractTailWithHeadingPreservation(text: string): string {
+  const rawStart = Math.max(DISTILL_TRIM_HEAD_CHARS, text.length - DISTILL_TRIM_TAIL_CHARS);
+  const headings = [...text.matchAll(MARKDOWN_HEADING_RE)];
+  const inTail = headings.find((m) => (m.index ?? 0) >= rawStart);
+  if (inTail && inTail.index !== undefined && text.length - inTail.index >= MIN_HEADING_TAIL_CHARS) {
+    return text.slice(inTail.index).trim();
+  }
+  const prior = [...headings].reverse().find((m) => {
+    const idx = m.index ?? -1;
+    return idx >= DISTILL_TRIM_HEAD_CHARS && idx < rawStart;
+  });
+  if (!prior) return text.slice(rawStart).trimStart();
+  const headingLine = prior[0].trim();
+  const remaining = Math.max(120, DISTILL_TRIM_TAIL_CHARS - headingLine.length - 5);
+  return `${headingLine}\n...\n${text.slice(text.length - remaining).trimStart()}`;
+}
+
+function sampleHeadAndTail(text: string, originalChars: number, rawMessageId?: string | null): string {
   const head = text.slice(0, DISTILL_TRIM_HEAD_CHARS).trimEnd();
-  const maxMidStart = Math.max(
-    DISTILL_TRIM_HEAD_CHARS,
-    text.length - DISTILL_TRIM_TAIL_CHARS - DISTILL_TRIM_MID_CHARS,
-  );
-  const rawMidStart = Math.floor((text.length - DISTILL_TRIM_MID_CHARS) / 2);
-  const midStart = Math.min(maxMidStart, Math.max(DISTILL_TRIM_HEAD_CHARS, rawMidStart));
-  const mid = text.slice(midStart, midStart + DISTILL_TRIM_MID_CHARS).trim();
-  const tail = text.slice(text.length - DISTILL_TRIM_TAIL_CHARS).trimStart();
+  const tail = extractTailWithHeadingPreservation(text);
   const notice = buildTruncationNotice(originalChars, rawMessageId);
-  return `${head}\n${notice}\n${mid}\n...\n${tail}`;
+  return `${head}\n${notice}\n${tail}`;
 }
 
 export function trimMessageForDistiller(
@@ -100,10 +113,6 @@ export function trimMessageForDistiller(
   rawMessageId?: string | null,
 ): TrimmedDistillMessage {
   const originalChars = content.length;
-  if (originalChars <= DISTILL_TRIM_PASS_THROUGH_CHARS) {
-    return { text: content, truncated: false, originalChars, collapsedBlocks: 0 };
-  }
-
   const codeCollapsed = collapseFencedCodeBlocks(content);
   const logCollapsed = collapseLogRuns(codeCollapsed.text);
   const collapsedBlocks = codeCollapsed.count + logCollapsed.count;
@@ -118,7 +127,7 @@ export function trimMessageForDistiller(
   }
 
   return {
-    text: sampleHeadMidTail(logCollapsed.text, originalChars, rawMessageId),
+    text: sampleHeadAndTail(logCollapsed.text, originalChars, rawMessageId),
     truncated: true,
     originalChars,
     collapsedBlocks,

@@ -18,7 +18,7 @@ import { SubagentAnchorStrip } from './SubagentAnchorStrip.tsx';
 import { SubagentNestedTrace, resolveSubagentStatusLabel } from './SubagentNestedTrace.tsx';
 import { StepCallDetailsPanel } from './StepCommandDetails.tsx';
 import { daemonStore } from '../../store/daemonStore.ts';
-import { extractToolCallFileTarget, openFileViewer } from '../file-viewer/index.ts';
+import { extractToolCallFileTarget, openFileViewer, type ParsedFileReference } from '../file-viewer/index.ts';
 import '../file-viewer/fileViewer.css';
 import './trajectory.css';
 
@@ -57,10 +57,11 @@ function renderStepStatusIcon(status: NormalizedToolCall['status']): ReactNode {
   return <CheckCircle2 size={12} aria-hidden="true" />;
 }
 
-function StepFilePill({ detail, conversationId }: { detail: StepCallDetail; conversationId?: string }) {
-  const target = extractToolCallFileTarget(detail.call);
-  if (!target) return null;
-  const label = detail.targetSnippet || target.filePath.split(/[\\/]/).pop() || target.filePath;
+function resolveStepVerbLabel(detail: StepCallDetail): string {
+  return detail.mcpLabel ?? (detail.call.toolName || detail.call.canonicalName);
+}
+
+function StepFilePill({ target, label, conversationId }: { target: ParsedFileReference; label: string; conversationId?: string }) {
   const onOpen = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     const st = daemonStore.getState();
@@ -69,9 +70,58 @@ function StepFilePill({ detail, conversationId }: { detail: StepCallDetail; conv
     openFileViewer({ filePath: target.filePath, initialLine: target.line, cwd, conversationId: convId });
   };
   return (
-    <button type="button" className="mbot-step-file-pill" onClick={onOpen} title={`打开文件: ${target.filePath}${target.line ? `:${target.line}` : ''}`}>
-      {label}
+    <button
+      type="button"
+      className="mbot-step-file-pill"
+      onClick={onOpen}
+      title={`打开文件: ${target.filePath}${target.line ? `:${target.line}` : ''}`}
+    >
+      <span className="mbot-step-file-pill__text">{label}</span>
     </button>
+  );
+}
+
+function StepRowControls({ status, hasDetails, isOpen }: { status: NormalizedToolCall['status']; hasDetails: boolean; isOpen: boolean }) {
+  return (
+    <span className="mbot-step-row__controls">
+      <Badge tone={statusToTone(status)} size="xs">{status}</Badge>
+      {hasDetails ? (isOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />) : null}
+    </span>
+  );
+}
+
+function StepFileHead({ detail, fileTarget, hasDetails, isOpen, onToggle, conversationId }: {
+  detail: StepCallDetail;
+  fileTarget: ParsedFileReference;
+  hasDetails: boolean;
+  isOpen: boolean;
+  onToggle: () => void;
+  conversationId?: string;
+}) {
+  const { call } = detail;
+  const verbLabel = resolveStepVerbLabel(detail);
+  const pillLabel = detail.targetSnippet || fileTarget.filePath.split(/[\\/]/).pop() || fileTarget.filePath;
+  const labelClass = `mbot-step-row__label ${call.status === 'failed' ? 'mbot-step-row__label--failed' : ''}`;
+  const headClass = `mbot-step-row__head mbot-step-row__head--file${hasDetails ? ' mbot-step-row__head--interactive' : ''}`;
+
+  return (
+    <div className={headClass} onClick={hasDetails ? onToggle : undefined}>
+      <button
+        type="button"
+        className="mbot-step-row__trigger mbot-step-row__trigger--verb"
+        aria-expanded={hasDetails ? isOpen : undefined}
+        aria-label={detail.label}
+        disabled={!hasDetails}
+        onClick={(e) => { e.stopPropagation(); onToggle(); }}
+      >
+        <span className={labelClass}>
+          {renderStepStatusIcon(call.status)}
+          <span className="mbot-step-row__name mbot-step-row__name--verb" title={verbLabel}>{verbLabel}</span>
+        </span>
+      </button>
+      <StepFilePill target={fileTarget} label={pillLabel} conversationId={conversationId} />
+      <StepRowControls status={call.status} hasDetails={hasDetails} isOpen={isOpen} />
+    </div>
   );
 }
 
@@ -87,29 +137,25 @@ export function StepCallRow({ detail, tickets, partnerName, conversationId }: {
   const outputPreview = formatToolOutputPreview(call.output);
   const hasDetails = hasArgs || Boolean(outputPreview);
   const isOpen = rowOpen || tickets.length > 0;
+  const fileTarget = extractToolCallFileTarget(call);
+  const toggleDetails = () => { if (hasDetails) setRowOpen((v) => !v); };
+  const labelClass = `mbot-step-row__label ${call.status === 'failed' ? 'mbot-step-row__label--failed' : ''}`;
 
   return (
     <div className="mbot-step-row">
-      <div className="mbot-step-row__head">
-        <button
-          type="button"
-          className="mbot-step-row__trigger"
-          style={{ flex: 1, minWidth: 0, width: 'auto' }}
-          onClick={() => { if (hasDetails) setRowOpen((v) => !v); }}
-          aria-expanded={hasDetails ? isOpen : undefined}
-          disabled={!hasDetails}
-        >
-          <span className={`mbot-step-row__label ${call.status === 'failed' ? 'mbot-step-row__label--failed' : ''}`}>
-            {renderStepStatusIcon(call.status)}
-            <span className="mbot-step-row__name">{detail.label}</span>
-          </span>
-          <span className="mbot-step-row__controls">
-            <Badge tone={statusToTone(call.status)} size="xs">{call.status}</Badge>
-            {hasDetails ? (isOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />) : null}
-          </span>
-        </button>
-        <StepFilePill detail={detail} conversationId={conversationId} />
-      </div>
+      {fileTarget ? (
+        <StepFileHead detail={detail} fileTarget={fileTarget} hasDetails={hasDetails} isOpen={isOpen} onToggle={toggleDetails} conversationId={conversationId} />
+      ) : (
+        <div className="mbot-step-row__head">
+          <button type="button" className="mbot-step-row__trigger" aria-expanded={hasDetails ? isOpen : undefined} disabled={!hasDetails} onClick={toggleDetails}>
+            <span className={labelClass}>
+              {renderStepStatusIcon(call.status)}
+              <span className="mbot-step-row__name" title={detail.label}>{detail.label}</span>
+            </span>
+            <StepRowControls status={call.status} hasDetails={hasDetails} isOpen={isOpen} />
+          </button>
+        </div>
+      )}
       {isOpen && hasDetails ? <StepCallDetailsPanel detail={detail} /> : null}
       {tickets.map((ticket) => <InlinePermissionBar key={ticket.requestId} ticket={ticket} partnerName={partnerName} />)}
     </div>

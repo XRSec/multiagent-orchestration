@@ -28,13 +28,25 @@ import type {
   UpdateEnginesStatusInput,
   UpsertSmartRouteInput,
 } from '../types/index.ts';
+import { buildAgyAccountsClientMethods, type AgyAccountsClientMethods } from './agyAccountsClient.ts';
+import {
+  buildAgyApiProvidersClientMethods,
+  type AgyApiProvidersClientMethods,
+} from './agyApiProvidersClient.ts';
+
+export interface DeleteClaudeProviderSnapshot extends ClaudeProvidersSnapshot {
+  readonly deletedId?: string;
+  readonly prunedRouteSourcesCount?: number;
+  readonly smartRoutes?: SmartRouteRecord[];
+}
 
 export interface UpdateConversationPatch extends UpdateConversationMetadataInput {
   readonly cwd?: string;
   readonly meta?: Record<string, unknown>;
 }
 
-export interface Phase6OptionalClientMethods {
+export interface Phase6OptionalClientMethods
+  extends Partial<AgyAccountsClientMethods>, Partial<AgyApiProvidersClientMethods> {
   getEnginesStatus?(refresh?: boolean): Promise<EnginesStatusSnapshot>;
   updateEnginesStatus?(input: UpdateEnginesStatusInput): Promise<EnginesStatusSnapshot>;
   importAntigravityToken?(rawToken: string): Promise<ImportAntigravityTokenResult>;
@@ -46,7 +58,7 @@ export interface Phase6OptionalClientMethods {
   listClaudeProviders?(): Promise<ClaudeProvidersSnapshot>;
   saveClaudeProvider?(profile: ClaudeProviderProfile): Promise<ClaudeProvidersSnapshot>;
   activateClaudeProvider?(providerId: string): Promise<ClaudeProvidersSnapshot>;
-  deleteClaudeProvider?(providerId: string): Promise<ClaudeProvidersSnapshot>;
+  deleteClaudeProvider?(providerId: string): Promise<DeleteClaudeProviderSnapshot>;
   fetchClaudeProviderModels?(input: FetchClaudeProviderModelsInput): Promise<FetchClaudeProviderModelsResult>;
   getModelsCatalog?(refresh?: boolean): Promise<ModelsCatalogSnapshot>;
   listSmartRoutes?(): Promise<SmartRouteRecord[]>;
@@ -67,7 +79,8 @@ export interface Phase6OptionalClientMethods {
   emptyConversationTrash?(): Promise<PurgeTrashResult>;
 }
 
-export interface Phase6DaemonClientMethods {
+export interface Phase6DaemonClientMethods
+  extends AgyAccountsClientMethods, AgyApiProvidersClientMethods {
   getEnginesStatus(refresh?: boolean): Promise<EnginesStatusSnapshot>;
   updateEnginesStatus(input: UpdateEnginesStatusInput): Promise<EnginesStatusSnapshot>;
   importAntigravityToken(rawToken: string): Promise<ImportAntigravityTokenResult>;
@@ -79,7 +92,7 @@ export interface Phase6DaemonClientMethods {
   listClaudeProviders(): Promise<ClaudeProvidersSnapshot>;
   saveClaudeProvider(profile: ClaudeProviderProfile): Promise<ClaudeProvidersSnapshot>;
   activateClaudeProvider(providerId: string): Promise<ClaudeProvidersSnapshot>;
-  deleteClaudeProvider(providerId: string): Promise<ClaudeProvidersSnapshot>;
+  deleteClaudeProvider(providerId: string): Promise<DeleteClaudeProviderSnapshot>;
   fetchClaudeProviderModels(input: FetchClaudeProviderModelsInput): Promise<FetchClaudeProviderModelsResult>;
   getModelsCatalog(refresh?: boolean): Promise<ModelsCatalogSnapshot>;
   listSmartRoutes(): Promise<SmartRouteRecord[]>;
@@ -131,7 +144,7 @@ function buildClaudeProviderClientMethods(get: GetFn, send: SendFn): ClaudeProvi
         {},
       ),
     deleteClaudeProvider: (providerId) =>
-      send<ClaudeProvidersSnapshot>(
+      send<DeleteClaudeProviderSnapshot>(
         'DELETE',
         `/api/engines/claude/providers/${encodeURIComponent(providerId)}`,
       ),
@@ -178,6 +191,8 @@ export function buildPhase6Methods(get: GetFn, send: SendFn): Phase6DaemonClient
       send<ResetAntigravityAuthResult>('POST', '/api/engines/antigravity/reset-auth', {}),
     updateAntigravityModels: (input) =>
       send<UpdateAgyModelsResult>('PUT', '/api/engines/antigravity/models', input),
+    ...buildAgyAccountsClientMethods(get, send),
+    ...buildAgyApiProvidersClientMethods(get, send),
     ...buildClaudeProviderClientMethods(get, send),
     getModelsCatalog: (refresh) =>
       get<ModelsCatalogSnapshot>(`/api/models/catalog${refresh ? '?refresh=true' : ''}`),

@@ -293,7 +293,7 @@ describe('Track T4: Isolated Antigravity auth, import-local, reset-auth, and per
     }
   });
 
-  it('falls back to host ~/.cc-switch/agy_accounts.json and returns 404 ANTIGRAVITY_LOCAL_TOKEN_NOT_FOUND when missing', async () => {
+  it('returns 404 ANTIGRAVITY_LOCAL_TOKEN_NOT_FOUND when host ~/.gemini token is missing and ignores ~/.cc-switch/agy_accounts.json', async () => {
     const sb = createT4Sandbox();
     const daemon = createMbotDaemon({
       host: '127.0.0.1', port: 0, dbPath: sb.dbPath, stateDir: sb.stateDir,
@@ -310,15 +310,6 @@ describe('Track T4: Isolated Antigravity auth, import-local, reset-auth, and per
 
     try {
       const addr = await daemon.start();
-      const missingRes = await fetch(`${addr.baseUrl}/api/engines/antigravity/import-local`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      });
-      assert.equal(missingRes.status, 404);
-      const errBody = (await missingRes.json()) as { error?: { code?: string } };
-      assert.equal(errBody.error?.code, 'ANTIGRAVITY_LOCAL_TOKEN_NOT_FOUND');
-
       const ccSwitchDir = path.join(sb.hostHomeDir, '.cc-switch');
       fs.mkdirSync(ccSwitchDir, { recursive: true });
       fs.writeFileSync(
@@ -331,17 +322,14 @@ describe('Track T4: Isolated Antigravity auth, import-local, reset-auth, and per
         }),
       );
 
-      const ccRes = await fetch(`${addr.baseUrl}/api/engines/antigravity/import-local`, {
+      const missingRes = await fetch(`${addr.baseUrl}/api/engines/antigravity/import-local`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skipLiveVerify: true }),
+        body: '{}',
       });
-      assert.equal(ccRes.status, 200);
-      const ccBody = ((await ccRes.json()) as { data: ImportLocalAntigravityTokenResult }).data;
-      assert.equal(ccBody.source, 'cc-switch');
-      assert.equal(ccBody.email, 'ccswitch-agy@example.com');
-      assert.equal(ccBody.status.loggedIn, true);
-      assert.equal(ccBody.status.authSource, 'imported-token');
+      assert.equal(missingRes.status, 404);
+      const errBody = (await missingRes.json()) as { error?: { code?: string } };
+      assert.equal(errBody.error?.code, 'ANTIGRAVITY_LOCAL_TOKEN_NOT_FOUND');
     } finally {
       await daemon.stop({ shutdownSessions: true, killSessions: true });
     }

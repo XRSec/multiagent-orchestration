@@ -49,6 +49,7 @@ export interface CreateAndSendInput {
   cwd: string;
   title?: string;
   mentions?: string[];
+  requestedSkills?: string[];
   attachments?: readonly ImageAttachment[];
   defaultHarness?: HarnessId;
   harness?: HarnessId;
@@ -232,6 +233,7 @@ interface Phase4ActionDeps {
     threadId?: string | null;
     content: string;
     mentions?: string[];
+    requestedSkills?: string[];
     attachments?: readonly ImageAttachment[];
   }) => Promise<MessageDispatchResult[]>;
 }
@@ -286,15 +288,8 @@ function buildImportStoreActions(
   };
 }
 
-function toCreateConversationPayload(input: CreateAndSendInput): CreateConversationInput {
-  const kind: ConversationKind = input.kind ?? 'group';
-  const replyMode: GroupReplyMode = input.replyMode ?? (input.members.length > 1 ? 'mentioned' : 'all');
+function toOptionalCreateFields(input: CreateAndSendInput): Partial<CreateConversationInput> {
   return {
-    kind,
-    title: deriveCollaborationTitle(input.content, input.title),
-    replyMode,
-    cwd: input.cwd,
-    members: input.members,
     ...(input.defaultHarness ? { defaultHarness: input.defaultHarness } : {}),
     ...(input.harness ? { harness: input.harness } : {}),
     ...(input.agentMode ? { agentMode: input.agentMode } : {}),
@@ -303,6 +298,36 @@ function toCreateConversationPayload(input: CreateAndSendInput): CreateConversat
     ...(input.ultracode !== undefined ? { ultracode: input.ultracode } : {}),
     ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
   };
+}
+
+function toCreateConversationPayload(input: CreateAndSendInput): CreateConversationInput {
+  const kind: ConversationKind = input.kind ?? 'group';
+  const replyMode: GroupReplyMode = input.replyMode ?? (input.members.length > 1 ? 'lead' : 'all');
+  return {
+    kind,
+    title: deriveCollaborationTitle(input.content, input.title),
+    replyMode,
+    cwd: input.cwd,
+    members: input.members,
+    ...toOptionalCreateFields(input),
+  };
+}
+
+async function fetchPartnerDetailSoul(rt: StoreRuntime, partnerId: string): Promise<string | null> {
+  const client = rt.getClient();
+  if (!client.getPartnerDetail || partnerId === 'default-agy' || partnerId === 'default-claude') return null;
+  try {
+    const detail = await client.getPartnerDetail(partnerId);
+    const soul = detail.soulMarkdown ?? '';
+    rt.setState((prev) => ({
+      ...prev,
+      partnerDetailsById: { ...prev.partnerDetailsById, [detail.id]: detail },
+      partnerSoulCache: { ...prev.partnerSoulCache, [partnerId]: soul },
+    }));
+    return soul;
+  } catch {
+    return null;
+  }
 }
 
 async function resolvePartnerSoulMarkdown(rt: StoreRuntime, partnerId: string): Promise<string> {
@@ -314,23 +339,10 @@ async function resolvePartnerSoulMarkdown(rt: StoreRuntime, partnerId: string): 
     rt.setState((prev) => ({ ...prev, partnerSoulCache: { ...prev.partnerSoulCache, [partnerId]: inlineSoul } }));
     return inlineSoul;
   }
-  const client = rt.getClient();
-  if (client.getPartnerDetail && partnerId !== 'default-agy' && partnerId !== 'default-claude') {
-    try {
-      const detail = await client.getPartnerDetail(partnerId);
-      const soul = detail.soulMarkdown ?? '';
-      rt.setState((prev) => ({
-        ...prev,
-        partnerDetailsById: { ...prev.partnerDetailsById, [detail.id]: detail },
-        partnerSoulCache: { ...prev.partnerSoulCache, [partnerId]: soul },
-      }));
-      return soul;
-    } catch {
-      // Fall back to getPartnerSoul below if detail endpoint fails on partial mocks.
-    }
-  }
+  const detailSoul = await fetchPartnerDetailSoul(rt, partnerId);
+  if (detailSoul !== null) return detailSoul;
   try {
-    const content = (await client.getPartnerSoul?.(partnerId))?.content ?? '';
+    const content = (await rt.getClient().getPartnerSoul?.(partnerId))?.content ?? '';
     rt.setState((prev) => ({ ...prev, partnerSoulCache: { ...prev.partnerSoulCache, [partnerId]: content } }));
     return content;
   } catch {
@@ -360,6 +372,7 @@ function buildCollabAndSoulActions(
         threadId: null,
         content: input.content,
         mentions: input.mentions,
+        ...(input.requestedSkills && input.requestedSkills.length > 0 ? { requestedSkills: input.requestedSkills } : {}),
         ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
       });
       return rt.getState().conversations.find((c) => c.id === created.id) ?? created;

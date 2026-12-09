@@ -36,6 +36,16 @@
 .mbot-conv-row-wrap {
   position: relative;
   border-radius: 8px;
+  user-select: none;
+  -webkit-user-select: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}
+
+.mbot-conv-row-wrap:focus-within,
+.mbot-conv-row-wrap--menu-open {
+  content-visibility: visible;
+  contain: layout style;
 }
 
 .mbot-conv-row {
@@ -48,6 +58,8 @@
   border-radius: 8px;
   background: transparent;
   text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--motion-ease-out);
 }
@@ -153,9 +165,14 @@
   transition: opacity var(--motion-instant) var(--motion-ease-out);
 }
 
+.mbot-conv-mcp-badge { transition: opacity var(--motion-instant) var(--motion-ease-out); }
+
 .mbot-conv-row-wrap:hover .mbot-conv-time,
-.mbot-conv-row-wrap:focus-within .mbot-conv-time,
-.mbot-conv-row-wrap--menu-open .mbot-conv-time {
+.mbot-conv-row-wrap:hover .mbot-conv-mcp-badge,
+.mbot-conv-row-wrap--menu-open .mbot-conv-time,
+.mbot-conv-row-wrap--menu-open .mbot-conv-mcp-badge,
+.mbot-conv-row-wrap:has(.mbot-conv-actions :focus-visible) .mbot-conv-time,
+.mbot-conv-row-wrap:has(.mbot-conv-actions :focus-visible) .mbot-conv-mcp-badge {
   opacity: 0;
 }
 
@@ -200,7 +217,7 @@
 }
 
 .mbot-conv-row-wrap:hover .mbot-conv-actions,
-.mbot-conv-row-wrap:focus-within .mbot-conv-actions,
+.mbot-conv-row-wrap:has(.mbot-conv-actions :focus-visible) .mbot-conv-actions,
 .mbot-conv-actions--open {
   opacity: 1;
   pointer-events: auto;
@@ -295,6 +312,13 @@
   gap: 6px;
   padding: 5px 8px;
   border-radius: 7px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}
+
+.mbot-trash-row:focus-within {
+  content-visibility: visible;
+  contain: layout style;
 }
 
 .mbot-trash-row:hover {

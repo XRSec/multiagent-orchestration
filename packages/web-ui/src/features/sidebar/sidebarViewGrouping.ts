@@ -4,6 +4,7 @@
  * Exports/Usage: Export SidebarConversationGroup, DiscoveredSidebarProject, resolveConversationStatusBucket, filterSortAndGroupConversations, and discoverSidebarProjects.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./sidebarProjectGroups.ts, ./sidebarSelectors.ts, ./sidebarSubagentTree.ts.
  */
+import type { ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
   toScopeKey,
   type ActivePartnerTurn,
@@ -54,6 +55,7 @@ export interface FilterSortGroupInput {
   effectiveReadSeqByConv: Record<string, number>;
   activeConversationId: string | null;
   nowMs?: number;
+  resolvedStatuses?: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
 }
 
 interface ConvRuntimeInfo {
@@ -136,6 +138,7 @@ function hasConvRunningSubagents(convId: string, input: FilterSortGroupInput): b
     activeTurns: input.activeTurnsByScope[scopeKey],
     messages: input.messagesByScope[scopeKey],
     managedRuns: input.managedHarnessesByConv?.[convId],
+    resolvedStatuses: input.resolvedStatuses,
   });
   return hasRunningSubagentNode(nodes);
 }

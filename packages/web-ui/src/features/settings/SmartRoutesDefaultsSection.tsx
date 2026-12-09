@@ -21,7 +21,9 @@ import {
 } from '../../types/index.ts';
 import { UnifiedModelSelector, type UnifiedModelSelectionPatch } from '../model-selector/UnifiedModelSelector.tsx';
 import { isDefaultPartnerId } from '../partners/partnerEditorModel.ts';
+import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import { getPartnerDisplayName, getPartnerInitial } from '../sidebar/sidebarSelectors.ts';
+import { formatPassiveSummary, isClaudeHarnessAvailable } from './providerAvailability.ts';
 import { resolveEffectivePartnerModelDisplay } from './smartRoutesModel.ts';
 import { consumeSmartRoutesFocusPartnerId, subscribeProviderNavTarget } from './providerNavTarget.ts';
 import {
@@ -59,6 +61,7 @@ interface DefaultModelsCardProps {
   readonly passiveModels: PassiveModelsConfig | null;
   readonly smartRoutes: readonly SmartRouteRecord[];
   readonly catalog: readonly CatalogModelEntry[];
+  readonly claudeAvailable: boolean;
   readonly savingKey: 'startup' | 'aux' | 'passive' | null;
   readonly refreshing: boolean;
   readonly onRefresh: () => void;
@@ -75,6 +78,7 @@ interface PartnerOverrideRowProps {
   readonly globalDefaultPassive: PassiveModelsConfig | null;
   readonly smartRoutes: readonly SmartRouteRecord[];
   readonly catalog: readonly CatalogModelEntry[];
+  readonly claudeAvailable: boolean;
   readonly saving: boolean;
   readonly onSelectActive: (patch: UnifiedModelSelectionPatch) => void;
   readonly onChangePassiveAgy: (tier: ModelTier | null) => void;
@@ -91,6 +95,7 @@ interface PartnersOverrideCardProps {
   readonly globalDefaultPassive: PassiveModelsConfig | null;
   readonly smartRoutes: readonly SmartRouteRecord[];
   readonly catalog: readonly CatalogModelEntry[];
+  readonly claudeAvailable: boolean;
   readonly savingPartnerId: string | null;
   readonly onAddOverride: (partnerId: string) => void;
   readonly onSelectPartnerActive: (p: RegisteredPartnerRecord, name: string, patch: UnifiedModelSelectionPatch) => void;
@@ -121,7 +126,7 @@ function useSettingsModelDefaults() {
   useEffect(() => {
     if (settings.updatedAt) return;
     let alive = true;
-    void fetch(`${daemonBaseUrl}/api/settings`)
+    void fetch(`${daemonBaseUrl}/api/settings`, { credentials: 'include' })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { ok?: boolean; data?: unknown } | null) => {
         if (!alive || !body?.ok || !body.data) return;
@@ -164,11 +169,11 @@ function DefaultModelAssignmentRow({
 }
 
 function AdvancedDefaultsCollapse({
-  defaultHarness, auxModel, passiveModels, smartRoutes, catalog, savingKey, onSaveAux, onSavePassive,
-}: Pick<DefaultModelsCardProps, 'defaultHarness' | 'auxModel' | 'passiveModels' | 'smartRoutes' | 'catalog' | 'savingKey' | 'onSaveAux' | 'onSavePassive'>) {
+  defaultHarness, auxModel, passiveModels, smartRoutes, catalog, claudeAvailable, savingKey, onSaveAux, onSavePassive,
+}: Pick<DefaultModelsCardProps, 'defaultHarness' | 'auxModel' | 'passiveModels' | 'smartRoutes' | 'catalog' | 'claudeAvailable' | 'savingKey' | 'onSaveAux' | 'onSavePassive'>) {
   const [expanded, setExpanded] = useState(false);
   const auxSummary = resolveAuxSummaryLabel(auxModel, smartRoutes, catalog);
-  const passiveSummary = `AGY ${passiveModels?.agy ?? 'inherit'} · Claude ${passiveModels?.['claude-code'] ?? 'inherit'}`;
+  const passiveSummary = formatPassiveSummary(passiveModels, claudeAvailable);
 
   return (
     <div className="mbot-sr-sub-section">
@@ -186,7 +191,7 @@ function AdvancedDefaultsCollapse({
             modelId={auxModel} inheritLabel="跟随默认模型" saving={savingKey === 'aux'} onSelect={onSaveAux}
           />
           <DefaultPassiveModelsRow
-            passiveModels={passiveModels} catalog={catalog} saving={savingKey === 'passive'}
+            passiveModels={passiveModels} catalog={catalog} saving={savingKey === 'passive'} showClaude={claudeAvailable}
             onChangeAgy={(agy) => onSavePassive({ agy })} onChangeClaude={(claude) => onSavePassive({ 'claude-code': claude })}
           />
         </div>
@@ -228,7 +233,7 @@ function DefaultModelsCard(props: DefaultModelsCardProps) {
 function PartnerOverrideRow(props: PartnerOverrideRowProps) {
   const {
     partner, partnerPassiveModels, globalDefaultPassive, displayName, startupModel,
-    smartRoutes, catalog, saving, onSelectActive, onChangePassiveAgy, onChangePassiveClaude, onReset,
+    smartRoutes, catalog, claudeAvailable, saving, onSelectActive, onChangePassiveAgy, onChangePassiveClaude, onReset,
   } = props;
   const isDefault = isDefaultPartnerId(partner.partnerId);
   const effective = resolveEffectivePartnerModelDisplay(partner, startupModel, smartRoutes, catalog);
@@ -265,7 +270,7 @@ function PartnerOverrideRow(props: PartnerOverrideRowProps) {
       </div>
       <PartnerPassiveModelsBar
         partnerName={displayName} passiveModels={partnerPassiveModels} globalDefaultPassive={globalDefaultPassive}
-        catalog={catalog} disabled={isDisabled} onChangeAgy={onChangePassiveAgy} onChangeClaude={onChangePassiveClaude}
+        catalog={catalog} disabled={isDisabled} showClaude={claudeAvailable} onChangeAgy={onChangePassiveAgy} onChangeClaude={onChangePassiveClaude}
       />
     </div>
   );
@@ -298,7 +303,7 @@ function PartnersOverrideEmptyRow({
 function PartnersOverrideCard(props: PartnersOverrideCardProps) {
   const {
     partners, overriddenPartners, unoverriddenPartners, partnerDetailsById, startupModel, globalDefaultPassive,
-    smartRoutes, catalog, savingPartnerId, onAddOverride, onSelectPartnerActive, onSavePartnerPassive, onResetPartner,
+    smartRoutes, catalog, claudeAvailable, savingPartnerId, onAddOverride, onSelectPartnerActive, onSavePartnerPassive, onResetPartner,
   } = props;
 
   return (
@@ -316,7 +321,7 @@ function PartnersOverrideCard(props: PartnersOverrideCardProps) {
                 <PartnerOverrideRow
                   key={partner.partnerId} partner={partner} partnerPassiveModels={passive} globalDefaultPassive={globalDefaultPassive}
                   displayName={displayName} startupModel={startupModel} smartRoutes={smartRoutes} catalog={catalog}
-                  saving={savingPartnerId === partner.partnerId}
+                  claudeAvailable={claudeAvailable} saving={savingPartnerId === partner.partnerId}
                   onSelectActive={(patch) => onSelectPartnerActive(partner, displayName, patch)}
                   onChangePassiveAgy={(agy) => onSavePartnerPassive(partner, displayName, { agy })}
                   onChangePassiveClaude={(claude) => onSavePartnerPassive(partner, displayName, { 'claude-code': claude })}
@@ -445,10 +450,14 @@ function useFocusNavigatedPartner(): void {
 }
 
 export function SmartRoutesDefaultsSection({ onFeedback, onError }: SmartRoutesDefaultsSectionProps) {
-  const partners = useDaemonStore((s) => s.partners);
+  const rawPartners = useDaemonStore((s) => s.partners);
+  const partners = useMemo(() => filterSelectablePartners(rawPartners), [rawPartners]);
   const partnerDetailsById = useDaemonStore((s) => s.partnerDetailsById);
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const catalog = useDaemonStore((s) => s.modelsCatalog.models);
+  const claudeProviders = useDaemonStore((s) => s.claudeProviders);
+  const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
+  const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
   const { defaultHarness, startupModel, auxModel, passiveModels, setFallbackDefaults } = useSettingsModelDefaults();
   const defaultsMut = useDefaultModelMutations(passiveModels, setFallbackDefaults, onFeedback, onError);
   const partnerMut = usePartnerOverrideMutations(partnerDetailsById, onFeedback, onError);
@@ -468,7 +477,7 @@ export function SmartRoutesDefaultsSection({ onFeedback, onError }: SmartRoutesD
       </div>
       <DefaultModelsCard
         defaultHarness={defaultHarness} startupModel={startupModel} auxModel={auxModel} passiveModels={passiveModels}
-        smartRoutes={smartRoutes} catalog={catalog} savingKey={defaultsMut.savingKey} refreshing={defaultsMut.refreshing}
+        smartRoutes={smartRoutes} catalog={catalog} claudeAvailable={claudeAvailable} savingKey={defaultsMut.savingKey} refreshing={defaultsMut.refreshing}
         onRefresh={() => void defaultsMut.refreshModelsAndRoutes()}
         onSaveStartup={(patch) => void defaultsMut.saveDefaultSlot('startup', patch)}
         onSaveAux={(patch) => void defaultsMut.saveDefaultSlot('aux', patch)}
@@ -477,7 +486,7 @@ export function SmartRoutesDefaultsSection({ onFeedback, onError }: SmartRoutesD
       <PartnersOverrideCard
         partners={partners} overriddenPartners={overriddenPartners} unoverriddenPartners={unoverriddenPartners}
         partnerDetailsById={partnerDetailsById} startupModel={startupModel} globalDefaultPassive={passiveModels}
-        smartRoutes={smartRoutes} catalog={catalog} savingPartnerId={partnerMut.savingPartnerId}
+        smartRoutes={smartRoutes} catalog={catalog} claudeAvailable={claudeAvailable} savingPartnerId={partnerMut.savingPartnerId}
         onAddOverride={partnerMut.addOverrideId}
         onSelectPartnerActive={(p, name, patch) => void partnerMut.savePartnerOverride(p, name, patch)}
         onSavePartnerPassive={(p, name, patch) => void partnerMut.savePartnerPassive(p, name, patch)}

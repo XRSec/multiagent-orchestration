@@ -4,45 +4,38 @@
  * Exports/Usage: Export ComposerBar and ComposerBarProps from './ComposerBar.tsx' or './index.ts'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./useComposerState.ts, ./composerModel.ts.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, CornerDownRight, Terminal, X } from 'lucide-react';
 import { Badge, Button, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
+  isTrueMultiMemberGroupChat,
   readConversationRuntime,
-  toScopeKey,
   type ConversationRecord,
-  type MessageDeliveryMode,
   type MessageDispatchResult,
   type ReplyQuoteTarget,
 } from '../../types/index.ts';
-import {
-  buildConversationExportFilename,
-  copyMarkdownToClipboard,
-  downloadMarkdownFile,
-  formatConversationMarkdown,
-} from '../chat/conversationExport.ts';
 import { PermissionModePopover, useDismissiblePopover } from '../home/HeroToolbarPopovers.tsx';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
+import { formatCatalogOrRouteLabel } from '../partners/partnerSettingsModel.ts';
 import { AttachmentStrip } from './AttachmentStrip.tsx';
 import { ComposerAddButton } from './ComposerAddButton.tsx';
+import { ComposerMessageEditBanner } from './ComposerMessageEditBanner.tsx';
 import { ComposerQueueEditBanner } from './ComposerQueueEditBanner.tsx';
 import { ComposerQueuePanel } from './ComposerQueuePanel.tsx';
 import { ComposerSendButton } from './ComposerSendButton.tsx';
+import { GroupWakeBar } from './GroupWakeBar.tsx';
 import { MentionPicker } from './MentionPicker.tsx';
 import { RunningControlBar } from './RunningControlBar.tsx';
 import { SlashCommandPalette } from './SlashCommandPalette.tsx';
 import {
-  COMPOSER_SLASH_COMMANDS,
-  detectActiveSlashQuery,
-  filterSlashCommands,
   formatDispatchBadgeLabel,
   resolveComposerSendCopy,
   resolveConversationLeadHarness,
   resolveConversationPermissionMode,
-  type SlashCommandItem,
 } from './composerModel.ts';
 import { useComposerState } from './useComposerState.ts';
+import { useSlashCommandController } from './useSlashCommandController.ts';
 import './composer.css';
 import './composerMobile.css';
 
@@ -78,13 +71,16 @@ function ReplyQuoteBanner({ target, onClear }: { target: ReplyQuoteTarget; onCle
 
 function ComposerRuntimeSelectorSlot({ conversation }: { conversation: ConversationRecord | undefined }) {
   const partners = useDaemonStore((s) => s.partners);
+  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
   if (!conversation) return null;
   const rtCfg = readConversationRuntime(conversation);
   const leadMember = conversation.members[0];
   const leadPartner = leadMember ? partners.find((p) => p.partnerId === leadMember.partnerId) : undefined;
   const leadHarness = rtCfg.harness ?? leadMember?.harness ?? leadPartner?.defaultHarness ?? 'agy';
   const partnerDefaultModel = leadPartner?.defaultModel?.trim() || leadPartner?.model?.trim() || '';
-  const inheritLabel = partnerDefaultModel ? `默认 · ${partnerDefaultModel}` : '跟随默认';
+  const resolvedDefaultLabel = formatCatalogOrRouteLabel(partnerDefaultModel, { smartRoutes, modelsCatalog });
+  const inheritLabel = resolvedDefaultLabel ? `默认 · ${resolvedDefaultLabel}` : '跟随默认';
 
   return (
     <UnifiedModelSelector
@@ -170,10 +166,9 @@ function ComposerMetaRow({
         extraActions={[
           {
             id: 'slash',
-            label: '/ 快捷指令',
-            subtitle: hasDraftText ? '清空输入后可用 / 指令' : '打开 /compact · /learn · /export · /clear',
+            label: hasDraftText ? '/ 技能 Skill' : '/ 快捷指令与技能',
+            subtitle: hasDraftText ? '在光标处插入 / 调用技能 Skill' : '打开 /compact · /learn · /export · /clear 或技能',
             icon: Terminal,
-            disabled: hasDraftText,
             onSelect: state.insertSlashTrigger,
           },
         ]}
@@ -206,9 +201,13 @@ function ComposerFooter({
   const leadHarness = resolveConversationLeadHarness(conversation, partners);
   const isRunning = state.runningTurns.length > 0;
   const isEditingQueue = Boolean(state.queueEditTarget);
+  const isEditingMessage = Boolean(state.messageEditTarget);
+  const isEditMode = isEditingQueue || isEditingMessage;
   const { sendLabel } = isEditingQueue
     ? { sendLabel: '保存排队消息' }
-    : resolveComposerSendCopy(isRunning, canSend, state.deliveryMode);
+    : isEditingMessage
+      ? { sendLabel: state.messageEditTarget?.submitting ? '正在重发…' : '回退并重发' }
+      : resolveComposerSendCopy(isRunning, canSend, state.deliveryMode);
 
   return (
     <div className="mbot-composer-footer">
@@ -224,9 +223,9 @@ function ComposerFooter({
           stopLabel="停止当前运行中的伙伴"
           engine={leadHarness}
           deliveryMode={state.deliveryMode}
-          onSelectDeliveryMode={isEditingQueue ? undefined : state.setDeliveryMode}
-          onSendWithMode={isEditingQueue ? undefined : (mode) => void state.handleSendWithMode(mode)}
-          onInterruptAndSend={isEditingQueue ? undefined : () => void state.handleInterruptAndSend()}
+          onSelectDeliveryMode={isEditMode ? undefined : state.setDeliveryMode}
+          onSendWithMode={isEditMode ? undefined : (mode) => void state.handleSendWithMode(mode)}
+          onInterruptAndSend={isEditMode ? undefined : () => void state.handleInterruptAndSend()}
           onSend={() => void state.handleSend()}
           onStop={() => void state.handleAbortAllRunning()}
         />
@@ -257,6 +256,7 @@ function ComposerInputField({
       onChange={(e) => state.updateDraft(e.target.value, e.target.selectionStart ?? e.target.value.length)}
       onClick={(e) => state.setCursorPos(e.currentTarget.selectionStart ?? state.draft.length)}
       onKeyUp={(e) => state.setCursorPos(e.currentTarget.selectionStart ?? state.draft.length)}
+      onSelect={(e) => state.setCursorPos(e.currentTarget.selectionStart ?? state.draft.length)}
       onKeyDown={onKeyDown}
       onPaste={state.imageAttachments.handlePaste}
       onCompositionStart={state.handleCompositionStart}
@@ -304,23 +304,47 @@ function ComposerNoticeBanner({
   );
 }
 
+function resolveComposerCanSend(state: ReturnType<typeof useComposerState>, hasText: boolean): boolean {
+  if (state.sending || state.messageEditTarget?.submitting) return false;
+  if (state.queueEditTarget || state.messageEditTarget) return hasText;
+  return hasText || state.imageAttachments.attachments.length > 0;
+}
+
+function ComposerEditBannerSlot({ state, hasText }: { state: ReturnType<typeof useComposerState>; hasText: boolean }) {
+  if (state.queueEditTarget) {
+    return (
+      <ComposerQueueEditBanner
+        target={state.queueEditTarget}
+        canSave={hasText}
+        busy={state.sending}
+        onPullToDraft={() => void state.pullBackQueueEditToDraft()}
+        onCancel={state.cancelQueueEdit}
+        onSave={() => void state.saveQueueEdit()}
+      />
+    );
+  }
+  if (state.messageEditTarget) {
+    return (
+      <ComposerMessageEditBanner
+        target={state.messageEditTarget}
+        canSubmit={hasText && !state.sending}
+        onCancel={state.cancelMessageEdit}
+        onSubmit={() => void state.submitMessageEdit()}
+        onAbortAndResend={() => void state.abortAndResendMessageEdit()}
+      />
+    );
+  }
+  return null;
+}
+
 function ComposerSurface(p: ComposerSurfaceProps) {
   const { state, compact } = p;
   const hasText = state.draft.trim().length > 0;
-  const canSend = (state.queueEditTarget ? hasText : (hasText || state.imageAttachments.attachments.length > 0)) && !state.sending;
+  const canSend = resolveComposerCanSend(state, hasText);
   const boxClass = compact ? 'mbot-composer-box mbot-composer-box--compact' : 'mbot-composer-box';
   return (
     <div className={boxClass} onDragOver={state.imageAttachments.handleDragOver} onDrop={state.imageAttachments.handleDrop}>
-      {state.queueEditTarget ? (
-        <ComposerQueueEditBanner
-          target={state.queueEditTarget}
-          canSave={hasText}
-          busy={state.sending}
-          onPullToDraft={() => void state.pullBackQueueEditToDraft()}
-          onCancel={state.cancelQueueEdit}
-          onSave={() => void state.saveQueueEdit()}
-        />
-      ) : null}
+      <ComposerEditBannerSlot state={state} hasText={hasText} />
       {state.replyTarget ? <ReplyQuoteBanner target={state.replyTarget} onClear={state.clearReplyTarget} /> : null}
       <RunningControlBar runningTurns={state.runningTurns} abortingSessionIds={state.abortingIds} onAbortSession={(id) => void state.handleAbortSession(id)} />
       <AttachmentStrip
@@ -336,128 +360,6 @@ function ComposerSurface(p: ComposerSurfaceProps) {
   );
 }
 
-async function executeSlashCommandAction(params: {
-  item: SlashCommandItem;
-  conversationId: string;
-  threadId: string | null;
-  state: ReturnType<typeof useComposerState>;
-  setSlashNotice: (msg: string | null) => void;
-}): Promise<void> {
-  const { item, conversationId, threadId, state, setSlashNotice } = params;
-  if (item.id === 'clear') {
-    state.updateDraft('', 0);
-    state.textareaRef.current?.focus();
-    return;
-  }
-  if (item.id === 'learn' || item.id === 'btw') {
-    const prefix = `${item.command} `;
-    state.updateDraft(prefix, prefix.length);
-    window.requestAnimationFrame(() => {
-      state.textareaRef.current?.focus();
-      state.textareaRef.current?.setSelectionRange(prefix.length, prefix.length);
-    });
-    return;
-  }
-  state.updateDraft('', 0);
-  if (item.id === 'compact') {
-    try {
-      const res = await daemonStore.compactBlackboard(conversationId);
-      setSlashNotice(`已沉淀归档 ${res.archivedCount} 条热事件`);
-    } catch (err) {
-      setSlashNotice(err instanceof Error ? err.message : '黑板归档失败');
-    }
-    return;
-  }
-  if (item.id === 'export') {
-    const storeState = daemonStore.getState();
-    const conv = storeState.conversations.find((c) => c.id === conversationId);
-    if (!conv) return;
-    const messages = storeState.messagesByScope[toScopeKey(conversationId, threadId)] ?? [];
-    const md = formatConversationMarkdown({ conversation: conv, messages, partners: storeState.partners });
-    downloadMarkdownFile(buildConversationExportFilename(conv.title, conv.id), md);
-    void copyMarkdownToClipboard(md);
-    setSlashNotice('已导出对话 Markdown');
-  }
-}
-
-function handleSlashPaletteKeyDown(
-  event: KeyboardEvent<HTMLTextAreaElement>,
-  filteredCommands: readonly SlashCommandItem[],
-  activeIndex: number,
-  setActiveIndex: (updater: (prev: number) => number) => void,
-  executeCommand: (item: SlashCommandItem) => Promise<void>,
-  setDismissed: (value: boolean) => void,
-): boolean {
-  if (event.nativeEvent.isComposing || event.keyCode === 229) return false;
-  if (event.key === 'ArrowDown') {
-    event.preventDefault();
-    setActiveIndex((p) => (p + 1) % filteredCommands.length);
-    return true;
-  }
-  if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    setActiveIndex((p) => (p - 1 + filteredCommands.length) % filteredCommands.length);
-    return true;
-  }
-  if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-    event.preventDefault();
-    const chosen = filteredCommands[activeIndex] ?? filteredCommands[0];
-    if (chosen) void executeCommand(chosen);
-    return true;
-  }
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    setDismissed(true);
-    return true;
-  }
-  return false;
-}
-
-function useSlashCommandController(
-  conversationId: string,
-  threadId: string | null,
-  state: ReturnType<typeof useComposerState>,
-) {
-  const [dismissed, setDismissed] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [slashNotice, setSlashNotice] = useState<string | null>(null);
-
-  const slashQuery = useMemo(
-    () => (state.mentionPicker.pickerOpen ? null : detectActiveSlashQuery(state.draft, state.draft.length)),
-    [state.draft, state.mentionPicker.pickerOpen],
-  );
-  const filteredCommands = useMemo(
-    () => (slashQuery && !dismissed ? filterSlashCommands(COMPOSER_SLASH_COMMANDS, slashQuery.query) : []),
-    [slashQuery, dismissed],
-  );
-  const paletteOpen = filteredCommands.length > 0;
-
-  useEffect(() => { setDismissed(false); setActiveIndex(0); }, [state.draft]);
-  useEffect(() => {
-    if (!slashNotice) return;
-    const timer = window.setTimeout(() => setSlashNotice(null), 3000);
-    return () => window.clearTimeout(timer);
-  }, [slashNotice]);
-
-  const executeCommand = useCallback((item: SlashCommandItem) => {
-    setDismissed(true);
-    return executeSlashCommandAction({ item, conversationId, threadId, state, setSlashNotice });
-  }, [conversationId, threadId, state]);
-
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (paletteOpen && handleSlashPaletteKeyDown(event, filteredCommands, activeIndex, setActiveIndex, executeCommand, setDismissed)) {
-      return;
-    }
-    state.handleKeyDown(event);
-  }, [paletteOpen, filteredCommands, activeIndex, executeCommand, state]);
-
-  return {
-    paletteOpen, filteredCommands, activeIndex, setActiveIndex, slashNotice,
-    dismissSlashNotice: () => setSlashNotice(null), dismissPalette: () => setDismissed(true),
-    executeCommand, handleKeyDown,
-  };
-}
-
 export function ComposerBar({
   conversationId,
   threadId = null,
@@ -466,17 +368,31 @@ export function ComposerBar({
 }: ComposerBarProps) {
   const state = useComposerState({ conversationId, threadId, compact });
   const slash = useSlashCommandController(conversationId, threadId, state);
-  const conversation = useDaemonStore((s) => (threadId === null ? s.conversations.find((c) => c.id === conversationId) : undefined));
+  const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
+  const surfaceConversation = threadId === null ? (conversation ?? undefined) : undefined;
+  const isGroupChat = isTrueMultiMemberGroupChat(conversation);
   return (
     <div className="mbot-composer-wrap">
       {state.mentionPicker.pickerOpen ? (
         <MentionPicker candidates={state.mentionPicker.filteredCandidates} activeIndex={state.mentionPicker.activeIndex} onSelect={state.mentionPicker.selectCandidate} onHoverIndex={state.mentionPicker.setActiveIndex} onDismiss={state.mentionPicker.dismiss} />
       ) : null}
       {slash.paletteOpen ? (
-        <SlashCommandPalette commands={slash.filteredCommands} activeIndex={slash.activeIndex} onSelect={(cmd) => void slash.executeCommand(cmd)} onHoverIndex={slash.setActiveIndex} onDismiss={slash.dismissPalette} />
+        <SlashCommandPalette
+          commands={slash.filteredCommands}
+          skills={slash.filteredSkills}
+          activeIndex={slash.activeIndex}
+          onSelect={(cmd) => void slash.executeCommand(cmd)}
+          onSelectSkill={slash.selectSkill}
+          onHoverIndex={slash.setActiveIndex}
+          onDismiss={slash.dismissPalette}
+        />
       ) : null}
-      <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />
-      <ComposerSurface conversation={conversation} state={state} compact={compact} placeholder={placeholder} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
+      {isGroupChat ? (
+        <GroupWakeBar conversationId={conversationId} threadId={threadId} />
+      ) : (
+        <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />
+      )}
+      <ComposerSurface conversation={surfaceConversation} state={state} compact={compact} placeholder={placeholder} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
     </div>
   );
 }

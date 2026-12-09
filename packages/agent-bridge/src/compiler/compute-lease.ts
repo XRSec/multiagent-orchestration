@@ -29,8 +29,20 @@ export function hasSubagentOrchestrationTools(tools: readonly string[]): boolean
   return tools.some((tool) => SUBAGENT_ORCHESTRATION_TOOLS.has(tool));
 }
 
-export function buildHarnessSubagentBindingBlock(harness: HarnessId): string {
+export function buildHarnessSubagentBindingBlock(
+  harness: HarnessId,
+  delegatesTo?: readonly string[],
+): string {
   if (harness === 'agy') {
+    const staticAgents = (delegatesTo ?? []).map((id) => id.trim()).filter(Boolean);
+    if (staticAgents.length > 0) {
+      const quotedIds = staticAgents.map((id) => `"${id}"`).join(', ');
+      return [
+        '<harness_subagent_binding harness="agy">',
+        `Dispatch precompiled static subagents directly via native \`invoke_subagent({ TypeName: "<id>", Model: "flash" })\` using allowed TypeName IDs (${quotedIds}; reserve \`inherit\` for complex architecture or math proofs), even if \`SOUL.md\` mentions Claude \`Agent\` or \`Task\`. Do not call \`define_subagent\` when an allowlisted static subagent matches.`,
+        '</harness_subagent_binding>',
+      ].join('\n');
+    }
     return [
       '<harness_subagent_binding harness="agy">',
       'Dispatch subagents exclusively via native `define_subagent` + `invoke_subagent` (pass `model: "flash"` by default for scouts, workers, verifiers, and integrators; reserve `inherit` for complex architecture or math proofs), even if `SOUL.md` mentions Claude `Agent` or `Task`.',
@@ -49,6 +61,7 @@ export async function compileByteZeroSystemPrompt(input: {
   resolvedSkills: readonly ResolvedSkillGrant[];
   harness?: HarnessId;
   allowedNativeTools?: readonly string[];
+  delegatesTo?: readonly string[];
 }): Promise<string> {
   const sections: string[] = [
     input.soulMarkdown.trimEnd(),
@@ -78,7 +91,7 @@ export async function compileByteZeroSystemPrompt(input: {
   }
 
   if (input.harness && input.allowedNativeTools && hasSubagentOrchestrationTools(input.allowedNativeTools)) {
-    sections.push(buildHarnessSubagentBindingBlock(input.harness));
+    sections.push(buildHarnessSubagentBindingBlock(input.harness, input.delegatesTo));
   }
 
   return `${sections.join('\n\n')}\n`;

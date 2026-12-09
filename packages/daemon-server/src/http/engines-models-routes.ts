@@ -15,13 +15,15 @@ import {
   UpdateConversationInputSchema,
   UpdateConversationRuntimeConfigInputSchema,
   UpdateEnginePathsInputSchema,
-  UpsertSmartRouteInputSchema,
   type ClaudeProviderUpsertRequest,
   type DaemonServiceFacade,
 } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import { SmartRouteStore } from '../engines/smart-route-store.ts';
+import { buildAgyAccountsRoutes } from './agy-accounts-routes.ts';
+import { buildAgyApiProviderRoutes } from './agy-api-providers-routes.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
+import { buildSmartRoutesRoutes } from './smart-routes-routes.ts';
 
 type ClaudeProviderOps = Pick<
   EngineService,
@@ -110,33 +112,6 @@ function resolveSmartRouteStore(facade: DaemonServiceFacade): SmartRouteStore {
   return store;
 }
 
-function buildSmartRoutesRoutes(
-  facade: DaemonServiceFacade,
-  helpers: HttpRouteHelpers,
-): RouteDef[] {
-  const { route, sendJson, readJsonBody, parseSchema } = helpers;
-  return [
-    route('GET', '/api/models/routes', ({ res }) => {
-      const store = resolveSmartRouteStore(facade);
-      sendJson(res, 200, { ok: true, data: { routes: store.listRoutes() } });
-    }),
-    route('PUT', '/api/models/routes', async ({ req, res }) => {
-      const input = parseSchema(UpsertSmartRouteInputSchema, await readJsonBody(req));
-      const store = resolveSmartRouteStore(facade);
-      const routeRecord = store.upsertRoute(input);
-      sendJson(res, 200, { ok: true, data: { route: routeRecord, routes: store.listRoutes() } });
-    }),
-    route('DELETE', '/api/models/routes/:id', ({ res }, params) => {
-      const store = resolveSmartRouteStore(facade);
-      const deleted = store.deleteRoute(params.id);
-      if (!deleted) {
-        throw Object.assign(new Error(`Smart route not found: ${params.id}`), { status: 404, code: 'NOT_FOUND' });
-      }
-      sendJson(res, 200, { ok: true, data: { deleted: true, routes: store.listRoutes() } });
-    }),
-  ];
-}
-
 function buildClaudeProviderRoutes(
   facade: DaemonServiceFacade,
   helpers: HttpRouteHelpers,
@@ -154,7 +129,12 @@ function buildClaudeProviderRoutes(
       sendJson(res, 200, { ok: true, data: await resolveClaudeProviderOps(facade).activateClaudeProvider(params.id) });
     }),
     route('DELETE', '/api/engines/claude/providers/:id', async ({ res }, params) => {
-      sendJson(res, 200, { ok: true, data: await resolveClaudeProviderOps(facade).deleteClaudeProvider(params.id) });
+      const deleted = await resolveClaudeProviderOps(facade).deleteClaudeProvider(params.id);
+      const pruned = resolveSmartRouteStore(facade).pruneProviderSources(params.id);
+      sendJson(res, 200, {
+        ok: true,
+        data: { ...deleted, prunedRouteSourcesCount: pruned.prunedCount, smartRoutes: pruned.updatedRoutes },
+      });
     }),
     route('POST', '/api/engines/claude/fetch-models', async ({ req, res }) => {
       const input = parseSchema(ClaudeFetchModelsRequestSchema, await readJsonBody(req));
@@ -192,6 +172,8 @@ export function buildEnginesModelsAndRuntimeRoutes(
       const input = parseSchema(UpdateAgyModelsInputSchema, await readJsonBody(req));
       sendJson(res, 200, { ok: true, data: await resolveAgyEngineOps(facade).updateAgyModels(input) });
     }),
+    ...buildAgyAccountsRoutes(facade, helpers),
+    ...buildAgyApiProviderRoutes(facade, helpers, (id) => resolveSmartRouteStore(facade).pruneProviderSources(id)),
     route('GET', '/api/engines/claude/local-providers', async ({ res }) => {
       sendJson(res, 200, { ok: true, data: await facade.listLocalClaudeProviders() });
     }),
@@ -204,7 +186,7 @@ export function buildEnginesModelsAndRuntimeRoutes(
       const refresh = isTruthQuery(url.searchParams.get('refresh'));
       sendJson(res, 200, { ok: true, data: await facade.getModelsCatalog({ refresh }) });
     }),
-    ...buildSmartRoutesRoutes(facade, helpers),
+    ...buildSmartRoutesRoutes(facade, helpers, resolveSmartRouteStore),
     ...buildConversationLifecycleRoutes(facade, helpers),
   ];
 }

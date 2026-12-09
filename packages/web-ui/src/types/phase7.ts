@@ -5,6 +5,16 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
 
+import type { GroupReplyMode, HarnessId, MemberRole } from './index.ts';
+import {
+  normalizeBlackboardEntryPayload,
+  normalizeGroupAffairsSnapshot,
+  normalizeGroupWorkflowSnapshot,
+  type BlackboardEntryPayload,
+  type GroupAffairsSnapshot,
+  type GroupWorkflowSnapshot,
+} from './workflow.ts';
+
 export interface PartnerSkillGrant {
   readonly enabled: boolean;
   readonly pinned?: boolean;
@@ -60,6 +70,59 @@ export interface ImportLocalCapabilitiesInput {
   readonly mcpNames?: readonly string[];
 }
 
+export type DiscoveredSkillSource = 'partner' | 'workspace' | 'mbot' | 'gemini-native';
+
+export interface DiscoveredSkillSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly source: DiscoveredSkillSource;
+  readonly sourceDir: string;
+  readonly skillMdPath: string;
+  readonly disableModelInvocation: boolean;
+  readonly imported: boolean;
+}
+
+export interface DiscoveredSkillsResponse {
+  readonly items: readonly DiscoveredSkillSummary[];
+}
+
+export interface ImportDiscoveredSkillInput {
+  readonly id: string;
+  readonly sourceDir: string;
+  readonly cwd?: string;
+  readonly partnerId?: string;
+}
+
+export type SkillUpdateStatus =
+  | 'up-to-date'
+  | 'update-available'
+  | 'source-missing'
+  | 'local-modified'
+  | 'no-origin';
+
+export interface SkillUpdateEntry {
+  readonly skillId: string;
+  readonly status: SkillUpdateStatus;
+  readonly sourceDir?: string;
+  readonly source?: string;
+  readonly importedAt?: string;
+  readonly checkedAt?: string;
+}
+
+export interface SkillUpdatesSnapshot {
+  readonly lastCheckedAt: string | null;
+  readonly cooldownMs: number;
+  readonly fromCache: boolean;
+  readonly items: Readonly<Record<string, SkillUpdateEntry>>;
+}
+
+export interface SkillSyncUpdateResult {
+  readonly skill: CapabilitySkillRecord;
+  readonly entry: SkillUpdateEntry;
+  readonly snapshot: SkillUpdatesSnapshot;
+}
+
 export interface ImportLocalCapabilitiesResult {
   readonly scanned: CapabilitiesSnapshot;
   readonly imported: {
@@ -88,6 +151,10 @@ export interface BlackboardEntryRecord {
   readonly kind?: string;
   readonly partnerId?: string | null;
   readonly summary: string;
+  readonly topic?: string | null;
+  readonly affairId?: string | null;
+  readonly subIndex?: number;
+  readonly payload?: BlackboardEntryPayload | null;
   readonly files?: readonly string[];
   readonly raw?: unknown;
   readonly archived?: boolean;
@@ -105,6 +172,8 @@ export interface BlackboardSnapshot {
   readonly digests: readonly BlackboardDigestRecord[];
   readonly entries: readonly BlackboardEntryRecord[];
   readonly watermark: BlackboardWatermark;
+  readonly affairs?: GroupAffairsSnapshot;
+  readonly workflow?: GroupWorkflowSnapshot;
 }
 
 export interface BlackboardEntriesPage {
@@ -156,24 +225,85 @@ function normalizeBlackboardDigests(rawDigests: unknown): BlackboardDigestRecord
   return [...mapGroup(grouped.group, 'group'), ...mapGroup(grouped.workspace, 'workspace'), ...mapGroup(grouped.global, 'global')];
 }
 
+function normalizeOptionalStringField(value: unknown, fallback?: string | null): string | null | undefined {
+  if (typeof value === 'string' && value.length > 0) return value;
+  if (fallback != null) return fallback;
+  return value === null ? null : undefined;
+}
+
+function pickEntryOptionals(
+  obj: Record<string, unknown>,
+  payload: BlackboardEntryPayload | null | undefined,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  const topic = normalizeOptionalStringField(obj.topic, payload?.topic);
+  const affairId = normalizeOptionalStringField(obj.affairId);
+  if (topic !== undefined) patch.topic = topic;
+  if (affairId !== undefined) patch.affairId = affairId;
+  if (typeof obj.subIndex === 'number') patch.subIndex = obj.subIndex;
+  if (payload) patch.payload = payload;
+  else if (obj.payload === null) patch.payload = null;
+  return patch;
+}
+
+function normalizeBlackboardEntry(raw: unknown): BlackboardEntryRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const payload = normalizeBlackboardEntryPayload(obj);
+  return { ...(raw as BlackboardEntryRecord), ...pickEntryOptionals(obj, payload) };
+}
+
+function normalizeBlackboardEntriesList(rawEntries: unknown): BlackboardEntryRecord[] {
+  if (!Array.isArray(rawEntries)) return [];
+  return rawEntries.map(normalizeBlackboardEntry).filter((e): e is BlackboardEntryRecord => e !== null);
+}
+
+export function normalizeBlackboardEntriesPage(raw: unknown): BlackboardEntriesPage {
+  if (!raw || typeof raw !== 'object') return { entries: [], hasMore: false };
+  const obj = raw as Record<string, unknown>;
+  return { entries: normalizeBlackboardEntriesList(obj.entries), hasMore: Boolean(obj.hasMore) };
+}
+
+function pickNum(val: unknown, fallback: number): number {
+  return typeof val === 'number' ? val : fallback;
+}
+
+function normalizeBlackboardWatermark(
+  obj: Record<string, unknown>,
+  entries: readonly BlackboardEntryRecord[],
+): BlackboardWatermark {
+  const wm = obj.watermark && typeof obj.watermark === 'object' ? (obj.watermark as Record<string, unknown>) : undefined;
+  const unarchivedCount = entries.filter((e) => !e.archived).length;
+  return {
+    activeEntries: pickNum(wm?.activeEntries, pickNum(obj.unarchivedCount, unarchivedCount)),
+    highWatermark: pickNum(wm?.highWatermark, pickNum(obj.highWatermark, 20)),
+    leaseEpoch: pickNum(wm?.leaseEpoch, pickNum(obj.leaseEpoch, 0)),
+  };
+}
+
+function normalizeIfObject<T>(
+  raw: unknown,
+  normalizer: (input: unknown, conversationId: string) => T,
+  conversationId: string,
+): T | undefined {
+  return raw && typeof raw === 'object' ? normalizer(raw, conversationId) : undefined;
+}
+
 export function normalizeBlackboardSnapshot(conversationId: string, raw: unknown): BlackboardSnapshot {
   if (!raw || typeof raw !== 'object') return createEmptyBlackboardSnapshot(conversationId);
   const obj = raw as Record<string, unknown>;
-  const resolvedConversationId =
+  const resolvedId =
     typeof obj.conversationId === 'string' && obj.conversationId.length > 0 ? obj.conversationId : conversationId;
-  const digests = normalizeBlackboardDigests(obj.digests);
-  const entries: BlackboardEntryRecord[] = Array.isArray(obj.entries) ? (obj.entries as BlackboardEntryRecord[]) : [];
-  const wm = obj.watermark && typeof obj.watermark === 'object' ? (obj.watermark as Record<string, unknown>) : undefined;
-  const pickNum = (val: unknown, fallback: number) => (typeof val === 'number' ? val : fallback);
-  const activeEntries = pickNum(wm?.activeEntries, pickNum(obj.unarchivedCount, entries.filter((e) => !e.archived).length));
-  const highWatermark = pickNum(wm?.highWatermark, pickNum(obj.highWatermark, 20));
-  const leaseEpoch = pickNum(wm?.leaseEpoch, pickNum(obj.leaseEpoch, 0));
-
+  const entries = normalizeBlackboardEntriesList(obj.entries);
+  const affairs = normalizeIfObject(obj.affairs, normalizeGroupAffairsSnapshot, resolvedId);
+  const workflow = normalizeIfObject(obj.workflow, normalizeGroupWorkflowSnapshot, resolvedId);
   return {
-    conversationId: resolvedConversationId,
-    digests,
+    conversationId: resolvedId,
+    digests: normalizeBlackboardDigests(obj.digests),
     entries,
-    watermark: { activeEntries, highWatermark, leaseEpoch },
+    watermark: normalizeBlackboardWatermark(obj, entries),
+    ...(affairs ? { affairs } : {}),
+    ...(workflow ? { workflow } : {}),
   };
 }
 
@@ -206,4 +336,22 @@ export function countActiveBlackboardDigests(snapshot: BlackboardSnapshot | unde
     activeEntries: snapshot.watermark?.activeEntries ?? 0,
     highWatermark: snapshot.watermark?.highWatermark ?? 20,
   };
+}
+
+export type ConversationDistillMode = 'auto' | 'off';
+
+export interface SetDistillModeResult {
+  readonly conversationId: string;
+  readonly distillMode: ConversationDistillMode;
+  readonly distillModeManualOff: boolean;
+}
+
+export interface UpdateGroupSettingsPatch {
+  readonly title?: string;
+  readonly replyMode?: GroupReplyMode;
+}
+
+export interface UpdateGroupMemberPatch {
+  readonly role?: MemberRole;
+  readonly harness?: HarnessId;
 }

@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { createDaemonClient, normalizeBaseUrl, type DaemonApiClient } from '../api/daemonClient.ts';
 import {
-  toScopeKey, type ConversationRecord, type CreateConversationInput, type CreateRoutineInput,
+  isTrueMultiMemberGroupChat, toScopeKey, type ConversationRecord, type CreateConversationInput, type CreateRoutineInput,
   type CreateTaskHandoffInput, type HarnessId, type ImageAttachment, type MessageDeliveryMode,
   type MessageDispatchResult, type MessagePageResult, type PermissionRespondInput, type ReplyQuoteTarget,
   type RoutineRecord, type RoutineTriggerResult, type SessionTrajectoryResponse, type SteerSessionResult,
@@ -18,24 +18,28 @@ import {
   deriveCollaborationTitle, mergeConversationMessages, sortConversationsDescending, type DaemonState,
 } from './daemonState.ts';
 import { createSseController, defaultEventSourceFactory, runBootstrap, type EventSourceLike, type StoreRuntime } from './daemonSse.ts';
+import { hydrateConversationDetailNonFatal } from './activeTurnsReconcile.ts';
 import { buildPhase4Actions, executeNonFatalImportScan, type CreateAndSendInput, type Phase4StoreActions } from './daemonStorePhase4.ts';
 import { buildPhase5Actions, type Phase5StoreActions } from './daemonStorePhase5.ts';
 import { buildPhase6Actions, type Phase6StoreActions } from './daemonStorePhase6.ts';
-import { buildPhase7Actions, type Phase7StoreActions } from './daemonStorePhase7.ts';
+import { buildPhase7Actions, loadConversationWorkflowNonFatal, type Phase7StoreActions } from './daemonStorePhase7.ts';
 import { buildSubagentPaneActions, type SubagentStoreActions } from './daemonStoreSubagent.ts';
 import { buildManagedHarnessActions, loadConversationManagedHarnessesNonFatal, type ManagedHarnessStoreActions } from './daemonStoreManagedHarness.ts';
 import { buildHistoryAndQueueActions, loadConversationQueueNonFatal, type HistoryAndQueueStoreActions } from './daemonStoreHistoryActions.ts';
 import { buildPartnerBundledActions, type PartnerBundledStoreActions } from './daemonStorePartnerActions.ts';
+import { buildGroupBundledActions, type GroupBundledStoreActions } from './daemonStoreGroupBundledActions.ts';
+import { createAgyApiProvidersActions, type AgyApiProvidersStoreActions } from './daemonStoreAgyApiProviders.ts';
 import { resolveLiveOrPersistedSubagent, type ResolvedSubagentResult } from './subagentPaneSelectors.ts';
 import { composerDraftPersistence, type ComposerDraftPersistence } from '../utils/composerDraftPersistence.ts';
+import { resolveDefaultDaemonBaseUrl } from '../utils/desktopBridge.ts';
 import {
   SIDEBAR_WIDTH_DEFAULT, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN,
   SUBAGENT_PANE_WIDTH_DEFAULT, SUBAGENT_PANE_WIDTH_MAX, SUBAGENT_PANE_WIDTH_MIN,
   THREAD_DRAWER_WIDTH_DEFAULT, THREAD_DRAWER_WIDTH_MAX, THREAD_DRAWER_WIDTH_MIN,
-  clampSidebarWidth, clampSubagentPaneWidth, clampThreadDrawerWidth, readStoredLastReadSeq,
+  clampSidebarWidth, clampSubagentPaneWidth, clampThreadDrawerWidth, readStoredDaemonBaseUrl, readStoredLastReadSeq,
   readStoredPartnersCollapsed, readStoredPinnedConversationIds, readStoredSettings,
   readStoredSidebarCollapsed, readStoredSidebarWidth, readStoredSubagentPaneWidth,
-  readStoredTheme, readStoredThreadDrawerWidth, writeStoredLastReadSeq, writeStoredTheme,
+  readStoredTheme, readStoredThreadDrawerWidth, writeStoredDaemonBaseUrl, writeStoredLastReadSeq, writeStoredTheme,
 } from './storage.ts';
 
 export {
@@ -58,15 +62,17 @@ export interface SendMessageOptions {
   threadId?: string | null;
   content: string;
   mentions?: string[];
+  requestedSkills?: string[];
   deliveryMode?: MessageDeliveryMode;
   attachments?: readonly ImageAttachment[];
 }
 
 export interface DaemonStore
-  extends Phase4StoreActions, Phase5StoreActions, Phase6StoreActions, Phase7StoreActions, SubagentStoreActions, ManagedHarnessStoreActions, HistoryAndQueueStoreActions, PartnerBundledStoreActions {
+  extends Phase4StoreActions, Phase5StoreActions, Phase6StoreActions, Phase7StoreActions, SubagentStoreActions, ManagedHarnessStoreActions, HistoryAndQueueStoreActions, PartnerBundledStoreActions, GroupBundledStoreActions, AgyApiProvidersStoreActions {
   getState(): DaemonState;
   subscribe(listener: () => void): () => void;
   bootstrap(): Promise<void>;
+  reconnectNow(): Promise<void>;
   connectSse(afterSeq?: number): void;
   disconnectSse(): void;
   setDaemonBaseUrl(baseUrl: string): Promise<void>;
@@ -160,7 +166,8 @@ function buildThreadSelectionActions(rt: StoreRuntime): Pick<
       });
       const scopeKey = toScopeKey(conversationId, threadId);
       rt.setState((prev) => ({ ...prev, ...applyLatestPageToScope(prev, scopeKey, page) }));
-      void loadConversationQueueNonFatal(rt.getState().daemonBaseUrl || rt.getClient().baseUrl, rt.setState, conversationId, threadId);
+      const isGroup = isTrueMultiMemberGroupChat(rt.getState().conversations.find((c) => c.id === conversationId));
+      void loadConversationQueueNonFatal(rt.getState().daemonBaseUrl || rt.getClient().baseUrl, rt.setState, conversationId, threadId, undefined, isGroup);
     },
     closeThread() {
       rt.setState((prev) => (prev.activeThreadId === null ? prev : { ...prev, activeThreadId: null }));
@@ -334,6 +341,7 @@ async function hydrateConversationScope(
     client.listThreads(conversationId),
     fetchMessagesPageCompat(client, { conversationId, threadId: null, latest: true, limit: LATEST_MESSAGES_LIMIT }),
     client.listTaskHandoffs(conversationId),
+    hydrateConversationDetailNonFatal(client, setState, conversationId),
   ]);
   const current = getState();
   const rootScope = toScopeKey(conversationId, null);
@@ -349,7 +357,9 @@ async function hydrateConversationScope(
     lastReadSeqByConv: nextReadMap,
   }));
   void loadConversationManagedHarnessesNonFatal(current.daemonBaseUrl || client.baseUrl, setState, conversationId);
-  void loadConversationQueueNonFatal(current.daemonBaseUrl || client.baseUrl, setState, conversationId, null, fetchFn);
+  const isGroup = isTrueMultiMemberGroupChat(current.conversations.find((c) => c.id === conversationId));
+  void loadConversationQueueNonFatal(current.daemonBaseUrl || client.baseUrl, setState, conversationId, null, fetchFn, isGroup);
+  void loadConversationWorkflowNonFatal(client, setState, conversationId);
 }
 
 function createInitialStoreState(initialBase: string, drafts: ComposerDraftPersistence): DaemonState {
@@ -367,7 +377,7 @@ function createInitialStoreState(initialBase: string, drafts: ComposerDraftPersi
 function createStoreRuntime(options?: DaemonStoreOptions): {
   rt: StoreRuntime; listeners: Set<() => void>; makeClient: (baseUrl: string) => DaemonApiClient; drafts: ComposerDraftPersistence;
 } {
-  const initialBase = normalizeBaseUrl(options?.initialBaseUrl);
+  const initialBase = options?.initialBaseUrl !== undefined ? normalizeBaseUrl(options.initialBaseUrl) : readStoredDaemonBaseUrl();
   const makeClient = options?.createClient ?? ((url: string) => createDaemonClient(url));
   const makeEventSource = options?.createEventSource ?? defaultEventSourceFactory;
   const drafts = options?.draftPersistence ?? composerDraftPersistence;
@@ -388,6 +398,7 @@ function createStoreRuntime(options?: DaemonStoreOptions): {
     setState,
     connectSse: sse.connectSse,
     disconnectSse: sse.disconnectSse,
+    reconnectNow: sse.reconnectNow,
     refreshImportScan: () => executeNonFatalImportScan(rt),
     loadConversationScope: (id) => hydrateConversationScope(client, () => state, setState, id, options?.fetch),
   };
@@ -419,7 +430,8 @@ function buildCoreStoreControls(
 ): Pick<DaemonStore, 'setDaemonBaseUrl' | 'setTheme' | 'toggleTheme' | 'setActiveNav' | 'setDraft' | 'setReplyTarget'> {
   return {
     async setDaemonBaseUrl(baseUrl) {
-      const normalized = normalizeBaseUrl(baseUrl);
+      const normalized = normalizeBaseUrl(resolveDefaultDaemonBaseUrl(baseUrl));
+      writeStoredDaemonBaseUrl(normalized);
       rt.disconnectSse();
       rt.setClient(makeClient(normalized));
       rt.setState((prev) => resetStateForBaseUrl(prev, normalized, drafts));
@@ -461,6 +473,7 @@ export function createDaemonStore(options?: DaemonStoreOptions): DaemonStore {
     getState: rt.getState,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     bootstrap: () => runFullBootstrap(rt, phase6Actions.refreshSmartRoutes),
+    reconnectNow: () => (rt.reconnectNow ? rt.reconnectNow() : runFullBootstrap(rt, phase6Actions.refreshSmartRoutes)),
     connectSse: rt.connectSse,
     disconnectSse: rt.disconnectSse,
     ...buildCoreStoreControls(rt, makeClient, phase6Actions.refreshSmartRoutes, drafts),
@@ -471,7 +484,7 @@ export function createDaemonStore(options?: DaemonStoreOptions): DaemonStore {
       createConversation: (input) => convActions.createConversation(input),
       sendMessage: (input) => convActions.sendMessage(input),
     }),
-    ...buildPhase5Actions(rt), ...phase6Actions, ...buildPhase7Actions(rt), ...buildSubagentPaneActions(rt), ...buildManagedHarnessActions(rt), ...buildHistoryAndQueueActions(rt, options?.fetch), ...buildPartnerBundledActions(rt, options?.fetch),
+    ...buildPhase5Actions(rt), ...phase6Actions, ...buildPhase7Actions(rt), ...buildSubagentPaneActions(rt), ...buildManagedHarnessActions(rt), ...buildHistoryAndQueueActions(rt, options?.fetch), ...buildPartnerBundledActions(rt, options?.fetch), ...buildGroupBundledActions(rt, options?.fetch), ...createAgyApiProvidersActions(rt, phase6Actions.refreshModelsCatalog),
   };
 }
 
@@ -480,3 +493,6 @@ export const daemonStore = createDaemonStore();
 export function useDaemonStore<T>(selector: (state: DaemonState) => T): T {
   return useSyncExternalStore(daemonStore.subscribe, () => selector(daemonStore.getState()), () => selector(daemonStore.getState()));
 }
+
+const hmr = (import.meta as ImportMeta & { hot?: { dispose(cb: () => void): void } }).hot;
+hmr?.dispose(() => { daemonStore.disconnectSse(); globalThis.window?.location?.reload(); });

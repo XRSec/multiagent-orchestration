@@ -1,11 +1,12 @@
 /**
  * Purpose: Account identity and quota usage probe for the Antigravity (`agy`) engine.
- * Context: Executes `agy -p /usage --output-format stream-json` with closed stdin and reads local non-secret account metadata (~/.gemini/google_accounts.json).
- * Exports/Usage: Export parseAgyUsageJson, probeAgyUsage, probeAgyAccountUsage, and readAgyLocalIdentity from './agy-account-usage.ts'.
+ * Context: Executes `agy usage --json` with closed stdin and reads local non-secret account metadata (~/.gemini/google_accounts.json).
+ * Exports/Usage: Export buildAgyUsageSpawnEnv, parseAgyUsageJson, probeAgyUsage, probeAgyAccountUsage, and readAgyLocalIdentity from './agy-account-usage.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../contracts.ts.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import type { QuotaBucketStatus, QuotaGroupStatus } from '../contracts.ts';
 
 const AGY_USAGE_TIMEOUT_MS = 15_000;
@@ -186,15 +187,27 @@ export function parseAgyUsageJson(rawStdout: string): QuotaGroupStatus[] {
   return result;
 }
 
+export function buildAgyUsageSpawnEnv(extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = extraEnv ? { ...process.env, ...extraEnv } : { ...process.env };
+  const homeVal = typeof env.HOME === 'string' ? env.HOME.trim() : '';
+  if (homeVal) {
+    env.HOME = path.resolve(homeVal);
+  }
+  if (process.platform === 'win32' && !env.AGY_CLI_DISABLE_AUTO_UPDATE) {
+    env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
+  }
+  return env;
+}
+
 function spawnAgyUsage(
   binaryPath: string,
   extraEnv?: Record<string, string>,
   timeoutMs = AGY_USAGE_TIMEOUT_MS,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binaryPath, ['-p', '/usage', '--output-format', 'stream-json'], {
+    const child = spawn(binaryPath, ['usage', '--json'], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+      env: buildAgyUsageSpawnEnv(extraEnv),
     });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -218,7 +231,7 @@ function spawnAgyUsage(
       const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
       if (code === 0) return finish(undefined, stdout);
       const detail = stderr || (signal ? `signal ${signal}` : `exit code ${String(code)}`);
-      finish(new Error(`Command failed: ${binaryPath} -p /usage --output-format stream-json (${detail})`));
+      finish(new Error(`Command failed: ${binaryPath} usage --json (${detail})`));
     });
   });
 }

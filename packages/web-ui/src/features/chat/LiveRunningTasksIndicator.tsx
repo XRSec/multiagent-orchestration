@@ -1,8 +1,8 @@
 /**
  * Purpose: Running-only live background tasks indicators for both top-right header and bottom-of-chat circular floating orb.
- * Context: Lets users inspect currently running subagents, managed harnesses, and tools without scrolling back to the top of long replies.
+ * Context: Compact single-line task rows displaying the clean task/role name and elapsed time without overflow or prompt clutter.
  * Exports/Usage: Export LiveRunningTasksHeaderTrigger and LiveRunningTasksBottomOrb from './LiveRunningTasksIndicator.tsx'.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./liveRunningTasksModel.ts.
+ * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../store/subagentResolvedStatusStore.ts, ./liveRunningTasksModel.ts.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -11,32 +11,51 @@ import {
   ChevronRight,
   GitCommitHorizontal,
   Loader2,
-  ShieldCheck,
   Terminal,
   Wrench,
 } from 'lucide-react';
-import { Badge } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { selectLiveRunningTasks } from '../../store/runningTasksSelector.ts';
+import { useResolvedSubagentStatuses } from '../../store/subagentResolvedStatusStore.ts';
 import { toScopeKey } from '../../types/index.ts';
 import { openRightSidebarTab } from '../workspace-hub/index.ts';
 import { usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import {
-  collectLiveRunningTasks,
   formatLiveElapsed,
   type LiveRunningTaskItem,
 } from './liveRunningTasksModel.ts';
 import './liveRunningTasks.css';
+
+const RAW_TASK_BRIEF_RE = /^<task_brief>|JOB_ID\s*&/i;
+
+function resolveCompactTaskLabel(item: LiveRunningTaskItem): string {
+  const role = item.role?.trim() ?? '';
+  const title = item.title.trim();
+  if (role && (RAW_TASK_BRIEF_RE.test(title) || !title || (item.kind === 'subagent' && role.includes('[')))) {
+    return role;
+  }
+  return title || role || '后台任务';
+}
+
+function buildTaskTooltip(item: LiveRunningTaskItem, label: string): string {
+  const parts = [label];
+  if (item.model) parts.push(item.model);
+  if (item.liveAction && item.liveAction !== label) parts.push(item.liveAction);
+  return parts.join(' · ');
+}
 
 function useLiveRunningTasks(conversationId: string, threadId: string | null) {
   const scopeKey = toScopeKey(conversationId, threadId);
   const activeTurns = useDaemonStore((s) => s.activeTurnsByScope[scopeKey]);
   const managedRuns = useDaemonStore((s) => s.managedHarnessesByConv[conversationId]);
   const handoffs = useDaemonStore((s) => s.handoffsByConv[conversationId]);
+  const resolvedStatuses = useResolvedSubagentStatuses();
 
   const items = useMemo(
-    () => collectLiveRunningTasks({ conversationId, threadId, activeTurns, managedRuns, handoffs }),
-    [conversationId, threadId, activeTurns, managedRuns, handoffs],
+    () => selectLiveRunningTasks({ conversationId, threadId, activeTurns, managedRuns, handoffs, resolvedStatuses }),
+    [conversationId, threadId, activeTurns, managedRuns, handoffs, resolvedStatuses],
   );
+
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -66,36 +85,19 @@ function LiveRunningTaskRow({
   readonly onSelect: () => void;
 }) {
   const elapsed = formatLiveElapsed(item.startedAtMs, nowMs);
+  const label = resolveCompactTaskLabel(item);
+  const tooltip = buildTaskTooltip(item, label);
   return (
     <button
       type="button"
       className="mbot-live-tasks-row"
       data-testid="live-running-task-row"
+      title={tooltip}
       onClick={onSelect}
     >
       <span className="mbot-live-tasks-row__icon">{renderTaskKindIcon(item.kind)}</span>
-      <span className="mbot-live-tasks-row__body">
-        <span className="mbot-live-tasks-row__title" title={item.title}>{item.title}</span>
-        {item.liveAction ? (
-          <span
-            key={item.liveAction}
-            className="mbot-live-tasks-row__elapsed mbot-live-title-shift"
-            style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            title={item.liveAction}
-            data-testid="live-task-live-action"
-          >
-            {item.liveAction}
-          </span>
-        ) : null}
-        <span className="mbot-live-tasks-row__meta">
-          {elapsed ? <span className="mbot-live-tasks-row__elapsed">{elapsed}</span> : null}
-          {item.brokerManaged ? (
-            <Badge tone="info" size="xs"><ShieldCheck size={10} /><span>Broker</span></Badge>
-          ) : null}
-          {item.role ? <Badge tone="neutral" size="xs">{item.role}</Badge> : null}
-          {item.model ? <Badge tone="outline" size="xs" mono>{item.model}</Badge> : null}
-        </span>
-      </span>
+      <span className="mbot-live-tasks-row__title">{label}</span>
+      {elapsed ? <span className="mbot-live-tasks-row__elapsed">{elapsed}</span> : null}
       <ChevronRight size={13} className="mbot-live-tasks-row__arrow" aria-hidden="true" />
     </button>
   );
@@ -168,6 +170,7 @@ export function LiveRunningTasksHeaderTrigger({
   }, [items.length, open]);
 
   if (items.length === 0) return null;
+  const firstLabel = items[0] ? resolveCompactTaskLabel(items[0]) : '';
 
   return (
     <div ref={wrapRef} className="mbot-live-tasks-wrap">
@@ -176,7 +179,7 @@ export function LiveRunningTasksHeaderTrigger({
         className={`mbot-live-tasks-header-btn${open ? ' mbot-live-tasks-header-btn--open' : ''}`}
         aria-expanded={open}
         aria-label={`查看 ${items.length} 个正在运行的任务`}
-        title={`正在运行：${items[0]?.liveAction ?? items[0]?.title ?? ''}`}
+        title={`正在运行：${firstLabel}`}
         data-testid="live-tasks-header-trigger"
         onClick={() => setOpen((v) => !v)}
       >
@@ -205,6 +208,7 @@ export function LiveRunningTasksBottomOrb({
   }, [items.length, open]);
 
   if (items.length === 0) return null;
+  const firstLabel = items[0] ? resolveCompactTaskLabel(items[0]) : '';
 
   return (
     <div ref={wrapRef} className="mbot-live-tasks-bottom-anchor">
@@ -213,7 +217,7 @@ export function LiveRunningTasksBottomOrb({
         className={`mbot-live-tasks-orb${open ? ' mbot-live-tasks-orb--open' : ''}`}
         aria-expanded={open}
         aria-label={`查看 ${items.length} 个正在运行的后台任务`}
-        title={`正在运行 (${items.length})：${items[0]?.liveAction ?? items[0]?.title ?? ''}`}
+        title={`正在运行 (${items.length})：${firstLabel}`}
         data-testid="live-tasks-bottom-orb"
         onClick={() => setOpen((v) => !v)}
       >

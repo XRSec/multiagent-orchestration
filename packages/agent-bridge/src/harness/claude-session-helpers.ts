@@ -15,6 +15,7 @@ import type {
   PermissionPolicy,
   SessionPermissionMode,
   SessionRuntimeConfigPatch,
+  TurnUsageMetrics,
 } from '../contracts.ts';
 import type { McpToolResultBucket } from '../gateway/index.ts';
 import { clampEffortForClaude, parseClaudeToolIdentity } from './claude-code-stdio-transport.ts';
@@ -45,6 +46,51 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
 
 export function readString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function pickNonNegInt(src: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    const val = src[key];
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return Math.floor(val);
+  }
+  return undefined;
+}
+
+function buildClaudeUsageMetrics(
+  inputTokens: number | undefined,
+  outputTokens: number | undefined,
+  cacheReadInputTokens: number | undefined,
+  cacheCreationInputTokens: number | undefined,
+  explicitTotal: number | undefined,
+): TurnUsageMetrics | undefined {
+  const out: TurnUsageMetrics = {};
+  let contextSum = 0;
+  let hasContext = false;
+  if (inputTokens !== undefined) { out.inputTokens = inputTokens; contextSum += inputTokens; hasContext = true; }
+  if (outputTokens !== undefined) out.outputTokens = outputTokens;
+  if (cacheReadInputTokens !== undefined) { out.cacheReadInputTokens = cacheReadInputTokens; contextSum += cacheReadInputTokens; hasContext = true; }
+  if (cacheCreationInputTokens !== undefined) { out.cacheCreationInputTokens = cacheCreationInputTokens; contextSum += cacheCreationInputTokens; hasContext = true; }
+  const totalContextTokens = explicitTotal ?? (hasContext ? contextSum : undefined);
+  if (totalContextTokens !== undefined) out.totalContextTokens = totalContextTokens;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseClaudeUsageObject(src: Record<string, unknown> | undefined): TurnUsageMetrics | undefined {
+  if (!src) return undefined;
+  return buildClaudeUsageMetrics(
+    pickNonNegInt(src, ['input_tokens', 'inputTokens']),
+    pickNonNegInt(src, ['output_tokens', 'outputTokens']),
+    pickNonNegInt(src, ['cache_read_input_tokens', 'cacheReadInputTokens', 'cache_read_tokens']),
+    pickNonNegInt(src, ['cache_creation_input_tokens', 'cacheCreationInputTokens', 'cache_creation_tokens']),
+    pickNonNegInt(src, ['total_context_tokens', 'totalContextTokens']),
+  );
+}
+
+export function extractClaudeTurnUsage(frame: Record<string, unknown>): TurnUsageMetrics | undefined {
+  return (
+    parseClaudeUsageObject(asRecord(asRecord(frame.message)?.usage)) ??
+    parseClaudeUsageObject(asRecord(frame.usage))
+  );
 }
 
 export function extractTurnError(frame: Record<string, unknown>): { code: string; message: string } {

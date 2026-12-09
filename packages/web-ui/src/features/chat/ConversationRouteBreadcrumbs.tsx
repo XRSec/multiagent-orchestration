@@ -10,6 +10,14 @@ import { useConversationCompanionPresence } from '../../api/companionClient.ts';
 import { Badge } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
+  isSubagentPaneResolvedTerminal,
+  reconcileSubagentRouteOptions,
+} from '../../store/runningTasksSelector.ts';
+import {
+  useResolvedSubagentStatuses,
+  type ResolvedSubagentStatusEntry,
+} from '../../store/subagentResolvedStatusStore.ts';
+import {
   collectConversationSubagentOptions,
   resolveConversationBreadcrumbRoute,
   type SubagentRouteOption,
@@ -51,26 +59,28 @@ function isToolCallNodeRunning(
   return isToolCallNodeRunning(target.subagent?.toolCalls, pathIds, depthIdx + 1);
 }
 
+function isTurnSubagentRunning(turn: ActivePartnerTurn, pane: SubagentPaneEntry): boolean {
+  if (turn.status !== 'running') return false;
+  const rootCall = turn.toolCalls[pane.rootToolCallId];
+  if (!rootCall) return false;
+  if (pane.pathToolCallIds.length <= 1) {
+    return rootCall.status === 'running' || rootCall.subagent?.status === 'running';
+  }
+  return isToolCallNodeRunning(rootCall.subagent?.toolCalls, pane.pathToolCallIds, 1);
+}
+
 function isSubagentPaneRunning(
   pane: SubagentPaneEntry,
   activeTurns: Record<string, ActivePartnerTurn> | undefined,
   managedRuns: readonly ManagedHarnessRunRecord[] | undefined,
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>,
 ): boolean {
+  if (isSubagentPaneResolvedTerminal(pane, resolvedStatuses)) return false;
   if (pane.managedRunId) {
     return Boolean(managedRuns?.some((r) => r.runId === pane.managedRunId && r.status === 'running'));
   }
   if (!activeTurns) return false;
-  for (const turn of Object.values(activeTurns)) {
-    if (turn.status !== 'running') continue;
-    const rootCall = turn.toolCalls[pane.rootToolCallId];
-    if (!rootCall) continue;
-    if (pane.pathToolCallIds.length <= 1) {
-      if (rootCall.status === 'running' || rootCall.subagent?.status === 'running') return true;
-    } else if (isToolCallNodeRunning(rootCall.subagent?.toolCalls, pane.pathToolCallIds, 1)) {
-      return true;
-    }
-  }
-  return false;
+  return Object.values(activeTurns).some((turn) => isTurnSubagentRunning(turn, pane));
 }
 
 function openSubagentLineage(panes: readonly SubagentPaneEntry[]): void {
@@ -82,32 +92,35 @@ function ActiveSubagentBreadcrumbItems({
   panes,
   activeTurns,
   managedRuns,
+  resolvedStatuses,
 }: {
   panes: readonly SubagentPaneEntry[];
   activeTurns: Record<string, ActivePartnerTurn> | undefined;
   managedRuns: readonly ManagedHarnessRunRecord[] | undefined;
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
 }) {
   return (
     <>
       {panes.map((pane, idx) => {
         const isLast = idx === panes.length - 1;
-        const running = isSubagentPaneRunning(pane, activeTurns, managedRuns);
+        const label = pane.kind === 'process' ? (pane.roleLabel || '执行过程') : pane.roleLabel;
+        const running = isSubagentPaneRunning(pane, activeTurns, managedRuns, resolvedStatuses);
         return (
           <span key={pane.paneId} className="mbot-crumb-segment">
             <ChevronRight size={13} className="mbot-crumb-sep" aria-hidden="true" />
             {isLast ? (
-              <span className="mbot-crumb mbot-crumb--current" aria-current="page" title={pane.roleLabel}>
+              <span className="mbot-crumb mbot-crumb--current" aria-current="page" title={label}>
                 {running ? <span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" /> : null}
-                <span className="mbot-crumb__text">{pane.roleLabel}</span>
+                <span className="mbot-crumb__text">{label}</span>
               </span>
             ) : (
               <button
                 type="button"
                 className="mbot-crumb mbot-crumb--link"
-                title={`返回 ${pane.roleLabel}`}
+                title={`返回 ${label}`}
                 onClick={() => daemonStore.closeSubagentPaneFromDepth(pane.depth + 1)}
               >
-                <span className="mbot-crumb__text">{pane.roleLabel}</span>
+                <span className="mbot-crumb__text">{label}</span>
               </button>
             )}
           </span>
@@ -121,17 +134,20 @@ function RememberedSubagentBreadcrumbItems({
   panes,
   activeTurns,
   managedRuns,
+  resolvedStatuses,
   onEnterSlice,
 }: {
   panes: readonly SubagentPaneEntry[];
   activeTurns: Record<string, ActivePartnerTurn> | undefined;
   managedRuns: readonly ManagedHarnessRunRecord[] | undefined;
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
   onEnterSlice: (slice: readonly SubagentPaneEntry[]) => void;
 }) {
   return (
     <>
       {panes.map((pane, idx) => {
-        const running = isSubagentPaneRunning(pane, activeTurns, managedRuns);
+        const label = pane.kind === 'process' ? (pane.roleLabel || '执行过程') : pane.roleLabel;
+        const running = isSubagentPaneRunning(pane, activeTurns, managedRuns, resolvedStatuses);
         return (
           <span key={pane.paneId} className="mbot-crumb-segment">
             <ChevronRight size={13} className="mbot-crumb-sep mbot-crumb-sep--muted" aria-hidden="true" />
@@ -139,11 +155,11 @@ function RememberedSubagentBreadcrumbItems({
               type="button"
               className="mbot-crumb mbot-crumb--remembered"
               data-testid="remembered-subagent-crumb"
-              title={`回到子代理视图：${pane.roleLabel}`}
+              title={pane.kind === 'process' ? `回到执行过程：${label}` : `回到子代理视图：${label}`}
               onClick={() => onEnterSlice(panes.slice(0, idx + 1))}
             >
               {running ? <span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" /> : null}
-              <span className="mbot-crumb__text">{pane.roleLabel}</span>
+              <span className="mbot-crumb__text">{label}</span>
             </button>
           </span>
         );
@@ -177,20 +193,21 @@ function useBreadcrumbRouteData(conversation: ConversationRecord) {
   const managedRuns = useDaemonStore((s) => s.managedHarnessesByConv[conversation.id]);
   const companionSnapshot = useConversationCompanionPresence(conversation.id, { baseUrl: daemonBaseUrl });
   const routeState = useSubagentRouteStore();
+  const resolvedStatuses = useResolvedSubagentStatuses();
 
-  const rankedOptions = useMemo(
-    () => collectConversationSubagentOptions({
+  const rankedOptions = useMemo(() => {
+    const rawOptions = collectConversationSubagentOptions({
       conversationId: conversation.id, threadId: activeThreadId, activeTurns, messages, managedRuns, companionSnapshot,
-    }),
-    [conversation.id, activeThreadId, activeTurns, messages, managedRuns, companionSnapshot],
-  );
+    });
+    return reconcileSubagentRouteOptions(rawOptions, resolvedStatuses);
+  }, [conversation.id, activeThreadId, activeTurns, messages, managedRuns, companionSnapshot, resolvedStatuses]);
   const route = useMemo(
     () => resolveConversationBreadcrumbRoute({
       conversationId: conversation.id, openSubagentPanes, routeState, rankedOptions,
     }),
     [conversation.id, openSubagentPanes, routeState, rankedOptions],
   );
-  return { activeTurns, managedRuns, rankedOptions, route };
+  return { activeTurns, managedRuns, resolvedStatuses, rankedOptions, route };
 }
 
 function Level2ConvBreadcrumb({
@@ -237,52 +254,108 @@ function Level2ConvBreadcrumb({
   );
 }
 
+function resolveProjectLabel(conversation: ConversationRecord): string {
+  const isDedicatedPartner = Boolean(conversation.dedicatedPartnerId?.trim());
+  if (isDedicatedPartner || !conversation.cwd) return '';
+  return getCwdBasename(conversation.cwd);
+}
+
+function ProjectCrumbSegment({ cwd, label }: { cwd: string; label: string }) {
+  if (!label) return null;
+  return (
+    <span className="mbot-crumb-segment">
+      <span className="mbot-crumb mbot-crumb--project" title={cwd}>
+        <Folder size={13} className="mbot-crumb__icon" aria-hidden="true" />
+        <span className="mbot-crumb__text">{label}</span>
+      </span>
+      <ChevronRight size={13} className="mbot-crumb-sep" aria-hidden="true" />
+    </span>
+  );
+}
+
+function ConversationStatusBadge({ conversation }: { conversation: ConversationRecord }) {
+  if (conversation.trashedAt) return <Badge tone="danger" size="xs">垃圾篓</Badge>;
+  if (conversation.archivedAt) return <Badge tone="warn" size="xs">已归档</Badge>;
+  return null;
+}
+
+function SubagentRouteTrail({
+  isL3Active,
+  activePanes,
+  rememberedPanes,
+  activeTurns,
+  managedRuns,
+  resolvedStatuses,
+  onEnterSlice,
+}: {
+  isL3Active: boolean;
+  activePanes: readonly SubagentPaneEntry[];
+  rememberedPanes: readonly SubagentPaneEntry[];
+  activeTurns: Record<string, ActivePartnerTurn> | undefined;
+  managedRuns: readonly ManagedHarnessRunRecord[] | undefined;
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
+  onEnterSlice: (slice: readonly SubagentPaneEntry[]) => void;
+}) {
+  if (isL3Active) {
+    return (
+      <ActiveSubagentBreadcrumbItems
+        panes={activePanes}
+        activeTurns={activeTurns}
+        managedRuns={managedRuns}
+        resolvedStatuses={resolvedStatuses}
+      />
+    );
+  }
+  if (rememberedPanes.length === 0) return null;
+  return (
+    <RememberedSubagentBreadcrumbItems
+      panes={rememberedPanes}
+      activeTurns={activeTurns}
+      managedRuns={managedRuns}
+      resolvedStatuses={resolvedStatuses}
+      onEnterSlice={onEnterSlice}
+    />
+  );
+}
+
 export function ConversationRouteBreadcrumbs({ conversation }: ConversationRouteBreadcrumbsProps) {
-  const { activeTurns, managedRuns, rankedOptions, route } = useBreadcrumbRouteData(conversation);
+  const { activeTurns, managedRuns, resolvedStatuses, rankedOptions, route } = useBreadcrumbRouteData(conversation);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const convWrapRef = useRef<HTMLDivElement | null>(null);
   const closeSwitcher = useCallback(() => setSwitcherOpen(false), []);
   usePopoverDismiss(switcherOpen, convWrapRef, closeSwitcher);
   useEffect(() => { setSwitcherOpen(false); }, [conversation.id]);
 
-  const isDedicatedPartner = Boolean(conversation.dedicatedPartnerId && conversation.dedicatedPartnerId.trim().length > 0);
-  const projectLabel = !isDedicatedPartner && conversation.cwd ? getCwdBasename(conversation.cwd) : '';
-  const selectedPane = route.isL3Active
-    ? (route.activePanes[route.activePanes.length - 1] ?? null)
-    : (route.rememberedPanes[route.rememberedPanes.length - 1] ?? null);
+  const projectLabel = resolveProjectLabel(conversation);
+  const activeLast = route.activePanes[route.activePanes.length - 1] ?? null;
+  const rememberedLast = route.rememberedPanes[route.rememberedPanes.length - 1] ?? null;
+  const selectedPane = route.isL3Active ? activeLast : rememberedLast;
 
   const handleConvClick = (): void => {
     if (route.isL3Active) { setSwitcherOpen(false); daemonStore.clearSubagentPanes(); }
     else if (rankedOptions.length > 0) setSwitcherOpen((v) => !v);
   };
+  const enterLineage = (slice: readonly SubagentPaneEntry[]): void => {
+    setSwitcherOpen(false);
+    openSubagentLineage(slice);
+  };
 
   return (
     <nav className="mbot-breadcrumbs" aria-label="会话路由面包屑" data-testid="conversation-breadcrumbs">
-      {route.isL3Active ? <BreadcrumbBackButton targetDepth={route.activePanes[route.activePanes.length - 1]!.depth} /> : null}
-      {projectLabel ? (
-        <span className="mbot-crumb-segment">
-          <span className="mbot-crumb mbot-crumb--project" title={conversation.cwd}>
-            <Folder size={13} className="mbot-crumb__icon" aria-hidden="true" />
-            <span className="mbot-crumb__text">{projectLabel}</span>
-          </span>
-          <ChevronRight size={13} className="mbot-crumb-sep" aria-hidden="true" />
-        </span>
-      ) : null}
+      {activeLast ? <BreadcrumbBackButton targetDepth={activeLast.depth} /> : null}
+      <ProjectCrumbSegment cwd={conversation.cwd} label={projectLabel} />
       <Level2ConvBreadcrumb
         conversation={conversation} isL3Active={route.isL3Active} rankedOptions={rankedOptions}
         selectedPane={selectedPane} switcherOpen={switcherOpen} convWrapRef={convWrapRef}
         onConvClick={handleConvClick} onToggleSwitcher={() => setSwitcherOpen((v) => !v)}
-        onSelectOption={(opt) => { setSwitcherOpen(false); openSubagentLineage(opt.lineage); }}
+        onSelectOption={(opt) => enterLineage(opt.lineage)}
       />
-      {route.isL3Active ? (
-        <ActiveSubagentBreadcrumbItems panes={route.activePanes} activeTurns={activeTurns} managedRuns={managedRuns} />
-      ) : route.rememberedPanes.length > 0 ? (
-        <RememberedSubagentBreadcrumbItems
-          panes={route.rememberedPanes} activeTurns={activeTurns} managedRuns={managedRuns}
-          onEnterSlice={(slice) => { setSwitcherOpen(false); openSubagentLineage(slice); }}
-        />
-      ) : null}
-      {conversation.trashedAt ? <Badge tone="danger" size="xs">垃圾篓</Badge> : conversation.archivedAt ? <Badge tone="warn" size="xs">已归档</Badge> : null}
+      <SubagentRouteTrail
+        isL3Active={route.isL3Active} activePanes={route.activePanes} rememberedPanes={route.rememberedPanes}
+        activeTurns={activeTurns} managedRuns={managedRuns} resolvedStatuses={resolvedStatuses}
+        onEnterSlice={enterLineage}
+      />
+      <ConversationStatusBadge conversation={conversation} />
     </nav>
   );
 }

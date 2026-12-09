@@ -39,12 +39,14 @@ export function createRuntimeMcpLazyResolver(deps: RuntimeMcpLazyResolverDeps): 
     try {
       const artifact = await deps.registry.compilePartner(match.partnerId, match.harness, workspaceRoot);
       const partnerDir = resolvePartnerDir(deps.registry, match.partnerId);
+      const mbotControlEnabled = artifact.manifest?.mbotControlEnabled;
       const bound = await deps.runtimeMcpHost.bindSession({
         partnerId: match.partnerId,
         conversationId: match.conversationId,
         workspaceRoot,
         snapshot: artifact.snapshot,
         partnerDir,
+        ...(mbotControlEnabled !== undefined ? { mbotControlEnabled } : {}),
       });
       return bound.tools;
     } catch {

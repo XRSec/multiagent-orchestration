@@ -9,12 +9,14 @@ import { useId, useState, type ReactNode } from 'react';
 export interface TooltipProps {
   content: ReactNode;
   side?: 'top' | 'bottom' | 'left' | 'right';
+  align?: 'center' | 'start' | 'end';
   children: ReactNode;
 }
 
-export function Tooltip({ content, side = 'top', children }: TooltipProps) {
+export function Tooltip({ content, side = 'top', align = 'center', children }: TooltipProps) {
   const [visible, setVisible] = useState(false);
   const tooltipId = useId();
+  const alignClass = align !== 'center' ? ` mbot-tooltip-bubble--${side}-${align}` : '';
 
   return (
     <span
@@ -27,7 +29,7 @@ export function Tooltip({ content, side = 'top', children }: TooltipProps) {
     >
       {children}
       {visible ? (
-        <span id={tooltipId} role="tooltip" className={`mbot-tooltip-bubble mbot-tooltip-bubble--${side}`}>
+        <span id={tooltipId} role="tooltip" className={`mbot-tooltip-bubble mbot-tooltip-bubble--${side}${alignClass}`}>
           {content}
         </span>
       ) : null}

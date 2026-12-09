@@ -6,6 +6,7 @@
  */
 import { useEffect } from 'react';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
+import { buildConversationDeepLink, readConvIdFromSearch } from '../../utils/deepLinks.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type {
   ChatMessageRecord,
@@ -73,26 +74,7 @@ export function getNextConversationLabelColor(
   return CONVERSATION_LABEL_COLORS[idx + 1].id;
 }
 
-export function buildConversationDeepLink(
-  conversationId: string,
-  origin?: string,
-  pathname?: string,
-): string {
-  const resolvedOrigin = origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
-  const resolvedPath = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
-  return `${resolvedOrigin}${resolvedPath}?conv=${encodeURIComponent(conversationId)}`;
-}
-
-export function readConvIdFromSearch(search: string): string | null {
-  if (!search) return null;
-  try {
-    const raw = new URLSearchParams(search).get('conv');
-    const clean = raw?.trim() ?? '';
-    return clean.length > 0 ? clean : null;
-  } catch {
-    return null;
-  }
-}
+export { buildConversationDeepLink, readConvIdFromSearch };
 
 export function openConversationInNewTab(conversationId: string): void {
   if (typeof window === 'undefined' || typeof window.open !== 'function') return;
@@ -178,6 +160,7 @@ function executeShortcutAction(
   action: SidebarConversationShortcutAction,
   conv: ConversationRecord,
   onNotify?: SidebarNotifyFn,
+  onTrash?: (conv: ConversationRecord) => void,
 ): void {
   if (action === 'archive') {
     const nextArchived = !conv.archivedAt;
@@ -186,6 +169,10 @@ function executeShortcutAction(
     return;
   }
   if (action === 'trash') {
+    if (onTrash) {
+      onTrash(conv);
+      return;
+    }
     void daemonStore.trashConversation(conv.id);
     onNotify?.({ kind: 'info', title: '已移入垃圾篓', detail: conv.title });
     return;
@@ -203,6 +190,7 @@ function executeShortcutAction(
 export function useSidebarConversationShortcuts(
   activeConversation: ConversationRecord | null,
   onNotify?: SidebarNotifyFn,
+  onTrash?: (conv: ConversationRecord) => void,
 ): void {
   useEffect(() => {
     if (!activeConversation || typeof window === 'undefined') return;
@@ -211,9 +199,9 @@ export function useSidebarConversationShortcuts(
       const action = resolveSidebarConversationShortcutAction(event);
       if (!action) return;
       event.preventDefault();
-      executeShortcutAction(action, activeConversation, onNotify);
+      executeShortcutAction(action, activeConversation, onNotify, onTrash);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeConversation, onNotify]);
+  }, [activeConversation, onNotify, onTrash]);
 }

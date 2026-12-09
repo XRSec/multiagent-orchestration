@@ -1,0 +1,53 @@
+{
+  "id": "screen-remote",
+  "title": "Screen Remote",
+  "description": "Screen Remote 全端研发协同群：覆盖 DADB 底层协议库、Android 客户端（Compose）与 Desktop 客户端（Tauri/React）。",
+  "replyMode": "lead",
+  "cwdTemplate": "~/IDEA.localized/Screen-Remote",
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "sr-protocol",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "sr-desktop",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "sr-android",
+      "role": "specialist"
+    }
+  ],
+  "defaultWorkflow": {
+    "name": "Screen Remote Delivery",
+    "description": "Protocol contract freeze -> parallel Desktop/Android client delivery -> Lead verdict review.",
+    "activationHint": "Activate via workflow_activate only for multi-step cross-client engineering tasks.",
+    "enabled": true,
+    "stages": [
+      {
+        "id": "protocol",
+        "label": "Protocol & Contract Freeze",
+        "ownerPartnerId": "sr-protocol",
+        "mode": "serial"
+      },
+      {
+        "id": "clients",
+        "label": "Client Implementation",
+        "ownerPartnerId": "sr-desktop",
+        "mode": "parallel",
+        "description": "Run sr-desktop and sr-android implementation in parallel against frozen protocol contracts."
+      },
+      {
+        "id": "review",
+        "label": "Cross-Client Review",
+        "ownerPartnerId": "lead-orchestrator",
+        "mode": "serial",
+        "gateVerdict": true
+      }
+    ]
+  }
+}

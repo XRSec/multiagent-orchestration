@@ -1,0 +1,408 @@
+/**
+ * Purpose: Antigravity multi-account pool management panel (browser OAuth login/cancel, local ~/.gemini import, multi-token/JSON-array paste importer, strategy selector, and per-account cards).
+ * Context: Mounted inside AntigravityDetailPane.tsx and hydrated by EnginesSettingsSection.tsx.
+ * Exports/Usage: Export AgyAccountsSection from './AgyAccountsSection.tsx'.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./tokenAutocomplete.ts, ./AgyAccountCard.tsx.
+ */
+import { useMemo, useState } from 'react';
+import { Download, Globe, KeyRound, Layers, RefreshCw, Upload, X } from 'lucide-react';
+import { Badge, Button, Input, SegmentedControl, Textarea } from '../../components/ui/index.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import type {
+  AgyPoolStrategy,
+  AntigravityAccountSummary,
+  ImportAgyBatchResult,
+  UpdateAgyAllocationsInput,
+} from '../../types/index.ts';
+import { AgyAccountCard } from './AgyAccountCard.tsx';
+import { AgyModelAllocationMatrix } from './AgyModelAllocationMatrix.tsx';
+import {
+  parseAntigravityBatchImportTokens,
+  type AntigravityBatchImportPreviewItem,
+  type AntigravityBatchTokenParseResult,
+} from './tokenAutocomplete.ts';
+import './agyAccounts.css';
+
+type PoolFeedback = { readonly tone: 'ok' | 'danger'; readonly text: string } | null;
+
+const STRATEGY_OPTIONS: ReadonlyArray<{ readonly value: AgyPoolStrategy; readonly label: string }> = [
+  { value: 'model-weighted', label: '按模型比例' },
+  { value: 'least-busy', label: '最少占用' },
+  { value: 'round-robin', label: '轮询' },
+  { value: 'order', label: '按顺序' },
+];
+
+function formatBatchImportSummary(prefix: string, res: ImportAgyBatchResult): string {
+  const parts = [`新增 ${res.createdCount}`, `更新 ${res.updatedCount}`];
+  if (res.failedCount > 0) parts.push(`失败 ${res.failedCount}`);
+  return `${prefix}：共处理 ${res.importedCount} 个账号（${parts.join(' / ')}）。`;
+}
+
+function BatchPreviewRow({ item }: { readonly item: AntigravityBatchImportPreviewItem }) {
+  return (
+    <li className="mbot-agy-batch-preview__item">
+      <Badge tone={item.ok ? 'ok' : 'danger'} size="xs">{item.ok ? '有效' : '无效'}</Badge>
+      {item.email ? <span className="mbot-agy-batch-preview__email">{item.email}</span> : null}
+      {item.maskedToken ? <code className="mbot-eng-preview__mono">{item.maskedToken}</code> : null}
+      {item.error ? <span className="mbot-agy-batch-preview__err">{item.error}</span> : null}
+    </li>
+  );
+}
+
+function BatchPreviewList({ preview }: { readonly preview: AntigravityBatchTokenParseResult | null }) {
+  if (!preview || preview.items.length === 0) return null;
+  const toneClass = preview.validCount > 0 ? 'mbot-agy-batch-preview--ok' : 'mbot-agy-batch-preview--err';
+  return (
+    <div className={`mbot-agy-batch-preview ${toneClass}`}>
+      <div className="mbot-agy-batch-preview__summary">
+        <span>{`识别到 ${preview.items.length} 条记录，其中 ${preview.validCount} 条有效`}</span>
+      </div>
+      <ul className="mbot-agy-batch-preview__list">
+        {preview.items.slice(0, 6).map((item, idx) => (
+          <BatchPreviewRow key={`${item.email ?? 'item'}-${idx}`} item={item} />
+        ))}
+        {preview.items.length > 6 ? <li className="mbot-agy-batch-preview__more">{`… 还有 ${preview.items.length - 6} 条`}</li> : null}
+      </ul>
+    </div>
+  );
+}
+
+function useBatchPasteImporter({
+  onClose,
+  onImported,
+  onError,
+}: {
+  readonly onClose: () => void;
+  readonly onImported: (message: string) => void;
+  readonly onError: (message: string) => void;
+}) {
+  const [rawInput, setRawInput] = useState('');
+  const [labelInput, setLabelInput] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const preview = useMemo(() => (rawInput.trim() ? parseAntigravityBatchImportTokens(rawInput) : null), [rawInput]);
+
+  const handleSubmit = async (): Promise<void> => {
+    if (!daemonStore.importAntigravityTokens) return;
+    setSubmitting(true);
+    try {
+      const res = await daemonStore.importAntigravityTokens(rawInput, labelInput.trim() || undefined);
+      setRawInput('');
+      setLabelInput('');
+      onImported(formatBatchImportSummary('Token 导入完成', res));
+      onClose();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '导入 Antigravity Token 失败。');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return { rawInput, setRawInput, labelInput, setLabelInput, submitting, preview, handleSubmit };
+}
+
+function BatchPasteImportBox(props: {
+  readonly open: boolean;
+  readonly busy: boolean;
+  readonly onClose: () => void;
+  readonly onImported: (message: string) => void;
+  readonly onError: (message: string) => void;
+}) {
+  const imp = useBatchPasteImporter(props);
+  if (!props.open) return null;
+  const validCount = imp.preview?.validCount ?? 0;
+
+  return (
+    <div className="mbot-agy-batch-box">
+      <div className="mbot-agy-batch-box__head">
+        <span className="mbot-eng-import-box__title"><KeyRound size={13} /><span>批量粘贴 Token / OAuth JSON</span></span>
+        <Button type="button" variant="ghost" size="xs" disabled={imp.submitting} onClick={props.onClose}>
+          <X size={12} /><span>收起</span>
+        </Button>
+      </div>
+      <Input size="sm" value={imp.labelInput} onChange={(e) => imp.setLabelInput(e.target.value)} placeholder="账号备注（可选，批量导入时可留空）" aria-label="Antigravity 账号备注" />
+      <Textarea rows={4} value={imp.rawInput} onChange={(e) => imp.setRawInput(e.target.value)} placeholder="支持每行一个 refresh_token（如 1//0g...）、单个 OAuth JSON 对象，或 JSON 数组 [...]" aria-label="批量粘贴 Antigravity Token 输入框" style={{ minHeight: 84, fontFamily: 'var(--font-mono)', fontSize: 12 }} />
+      <BatchPreviewList preview={imp.preview} />
+      <div className="mbot-agy-batch-box__actions">
+        <Button type="button" variant="cta" size="sm" loading={imp.submitting} disabled={props.busy || imp.submitting || validCount === 0} onClick={() => void imp.handleSubmit()}>
+          <Upload size={13} /><span>{`导入有效账号${validCount > 0 ? ` (${validCount})` : ''}`}</span>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+interface PoolActionToolbarProps {
+  readonly browserLoginRunning: boolean;
+  readonly importingLocal: boolean;
+  readonly refreshingAll: boolean;
+  readonly hasAccounts: boolean;
+  readonly pasteOpen: boolean;
+  readonly anyBusy: boolean;
+  readonly onBrowserLogin: () => void;
+  readonly onCancelBrowserLogin: () => void;
+  readonly onImportLocal: () => void;
+  readonly onRefreshAllUsage: () => void;
+  readonly onTogglePaste: () => void;
+}
+
+function PoolActionToolbar(p: PoolActionToolbarProps) {
+  return (
+    <div className="mbot-agy-pool__actions">
+      <Button type="button" variant="cta" size="sm" loading={p.browserLoginRunning} disabled={p.anyBusy && !p.browserLoginRunning} onClick={p.onBrowserLogin}>
+        {!p.browserLoginRunning ? <Globe size={13} /> : null}
+        <span>{p.browserLoginRunning ? '浏览器登录中…' : '浏览器登录添加'}</span>
+      </Button>
+      {p.browserLoginRunning ? (
+        <Button type="button" variant="secondary" size="sm" onClick={p.onCancelBrowserLogin}><X size={13} /><span>取消登录</span></Button>
+      ) : null}
+      <Button type="button" variant="secondary" size="sm" loading={p.importingLocal} disabled={p.anyBusy} onClick={p.onImportLocal}>
+        {!p.importingLocal ? <Download size={13} /> : null}<span>从本机导入</span>
+      </Button>
+      <Button type="button" variant={p.pasteOpen ? 'primary' : 'secondary'} size="sm" disabled={p.anyBusy} onClick={p.onTogglePaste}>
+        <KeyRound size={13} /><span>粘贴 Token / JSON 导入</span>
+      </Button>
+      {p.hasAccounts ? (
+        <Button type="button" variant="secondary" size="sm" loading={p.refreshingAll} disabled={p.anyBusy} onClick={p.onRefreshAllUsage}>
+          {!p.refreshingAll ? <RefreshCw size={13} /> : null}<span>刷新全部额度</span>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+async function runPoolUiAction(
+  setFeedback: (fb: PoolFeedback) => void,
+  work: () => Promise<string | null>,
+  fallbackErr: string,
+): Promise<void> {
+  setFeedback(null);
+  try {
+    const msg = await work();
+    if (msg) setFeedback({ tone: 'ok', text: msg });
+  } catch (err) {
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : fallbackErr });
+  }
+}
+
+function useAgyPoolAccountActions(setFeedback: (fb: PoolFeedback) => void) {
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+
+  const handleTogglePause = (account: AntigravityAccountSummary) => void runPoolUiAction(setFeedback, async () => {
+    if (!daemonStore.updateAntigravityAccount) return null;
+    setBusyAccountId(account.id);
+    try {
+      await daemonStore.updateAntigravityAccount(account.id, { paused: !account.paused });
+      return `${account.paused ? '已恢复' : '已暂停'}账号「${account.email ?? account.label}」。`;
+    } finally { setBusyAccountId(null); }
+  }, '更新账号状态失败。');
+
+  const handleRefreshUsage = (account: AntigravityAccountSummary) => void runPoolUiAction(setFeedback, async () => {
+    if (!daemonStore.refreshAntigravityAccountUsage) return null;
+    setBusyAccountId(account.id);
+    setRefreshingId(account.id);
+    try {
+      await daemonStore.refreshAntigravityAccountUsage(account.id);
+      return `已刷新「${account.email ?? account.label}」额度。`;
+    } finally { setBusyAccountId(null); setRefreshingId(null); }
+  }, '刷新账号额度失败。');
+
+  const handleDelete = (account: AntigravityAccountSummary) => void runPoolUiAction(setFeedback, async () => {
+    if (!daemonStore.deleteAntigravityAccount) return null;
+    setBusyAccountId(account.id);
+    try {
+      await daemonStore.deleteAntigravityAccount(account.id);
+      return `已移除账号「${account.email ?? account.label}」。`;
+    } finally { setBusyAccountId(null); }
+  }, '移除账号失败。');
+
+  const handleRenameLabel = (account: AntigravityAccountSummary, label: string) => void runPoolUiAction(setFeedback, async () => {
+    if (!daemonStore.updateAntigravityAccount) return null;
+    setBusyAccountId(account.id);
+    try {
+      await daemonStore.updateAntigravityAccount(account.id, { label });
+      return `已更新账号备注为「${label}」。`;
+    } finally { setBusyAccountId(null); }
+  }, '更新账号备注失败。');
+
+  return { busyAccountId, refreshingId, handleTogglePause, handleRefreshUsage, handleRenameLabel, handleDelete };
+}
+
+function useAgyPoolSectionController() {
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [importingLocal, setImportingLocal] = useState(false);
+  const [refreshingAll, setRefreshingAll] = useState(false);
+  const [feedback, setFeedback] = useState<PoolFeedback>(null);
+  const accountActions = useAgyPoolAccountActions(setFeedback);
+
+  const handleBrowserLogin = () => void runPoolUiAction(setFeedback, async () => {
+    if (!daemonStore.loginAntigravityAccountBrowser) return null;
+    const res = await daemonStore.loginAntigravityAccountBrowser();
+    return `已通过浏览器登录账号（${res.account.email ?? res.account.label}）。`;
+  }, '浏览器登录 Antigravity 失败。');
+
+  const handleCancelLogin = () => void runPoolUiAction(setFeedback, async () => {
+    if (!daemonStore.cancelAntigravityBrowserLogin) return null;
+    const res = await daemonStore.cancelAntigravityBrowserLogin();
+    return res.cancelled ? '已取消浏览器登录。' : null;
+  }, '取消浏览器登录失败。');
+
+  const handleImportLocal = async () => {
+    if (!daemonStore.importLocalAntigravityAccounts) return;
+    setImportingLocal(true);
+    await runPoolUiAction(setFeedback, async () => formatBatchImportSummary('本机账号导入完成', await daemonStore.importLocalAntigravityAccounts!()), '导入本机 Antigravity 账号失败。');
+    setImportingLocal(false);
+  };
+
+  const handleRefreshAllUsage = async (accounts: readonly AntigravityAccountSummary[]) => {
+    if (!daemonStore.refreshAntigravityAccountUsage || accounts.length === 0) return;
+    setRefreshingAll(true);
+    await runPoolUiAction(setFeedback, async () => {
+      const settled = await Promise.allSettled(accounts.map((a) => daemonStore.refreshAntigravityAccountUsage!(a.id)));
+      const okCount = settled.filter((r) => r.status === 'fulfilled').length;
+      return `已完成配额刷新（成功 ${okCount}/${accounts.length} 个账号）。`;
+    }, '批量刷新账号额度失败。');
+    setRefreshingAll(false);
+  };
+
+  const handleStrategyChange = (strategy: AgyPoolStrategy) => void runPoolUiAction(setFeedback, async () => {
+    await daemonStore.updateAntigravityPoolStrategy?.(strategy);
+    return null;
+  }, '更新调度策略失败。');
+
+  return {
+    pasteOpen, setPasteOpen, importingLocal, refreshingAll, feedback, setFeedback,
+    ...accountActions, handleBrowserLogin, handleCancelLogin, handleImportLocal, handleRefreshAllUsage, handleStrategyChange,
+  };
+}
+
+function AgyPoolHeader({
+  accountCount,
+  strategy,
+  onStrategyChange,
+}: {
+  readonly accountCount: number;
+  readonly strategy: AgyPoolStrategy;
+  readonly onStrategyChange: (next: AgyPoolStrategy) => void;
+}) {
+  return (
+    <div className="mbot-agy-pool__head">
+      <div className="mbot-agy-pool__title-wrap">
+        <Layers size={14} />
+        <h4 className="mbot-agy-pool__title">Antigravity 多账号池</h4>
+        <Badge tone={accountCount > 0 ? 'ok' : 'neutral'} size="xs">{`${accountCount} 个账号`}</Badge>
+      </div>
+      {accountCount >= 2 ? (
+        <div className="mbot-agy-pool__strategy">
+          <span className="mbot-agy-pool__strategy-label">调度策略</span>
+          <SegmentedControl size="xs" ariaLabel="Antigravity 账号池调度策略" options={STRATEGY_OPTIONS} value={strategy} onChange={onStrategyChange} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AgyPoolAccountsBody({
+  accounts,
+  loading,
+  busyAccountId,
+  refreshingId,
+  onRenameLabel,
+  onTogglePause,
+  onRefreshUsage,
+  onDelete,
+}: {
+  readonly accounts: readonly AntigravityAccountSummary[];
+  readonly loading: boolean;
+  readonly busyAccountId: string | null;
+  readonly refreshingId: string | null;
+  readonly onRenameLabel: (account: AntigravityAccountSummary, label: string) => void;
+  readonly onTogglePause: (account: AntigravityAccountSummary) => void;
+  readonly onRefreshUsage: (account: AntigravityAccountSummary) => void;
+  readonly onDelete: (account: AntigravityAccountSummary) => void;
+}) {
+  if (accounts.length === 0) {
+    return (
+      <div className="mbot-agy-pool__empty">
+        {loading
+          ? '正在读取 Antigravity 账号池…'
+          : '尚未添加 Antigravity 账号：点击上方「浏览器登录添加」、「从本机导入」，或「粘贴 Token / JSON 导入」开始使用。'}
+      </div>
+    );
+  }
+  return (
+    <div className="mbot-agy-pool__list" role="list" aria-label="Antigravity 账号列表">
+      {accounts.map((account) => (
+        <AgyAccountCard
+          key={account.id}
+          account={account}
+          busy={busyAccountId === account.id}
+          refreshing={refreshingId === account.id}
+          onRenameLabel={onRenameLabel}
+          onTogglePause={onTogglePause}
+          onRefreshUsage={onRefreshUsage}
+          onDelete={onDelete}
+        />
+      ))}
+    </div>
+  );
+}
+
+async function saveAgyAllocationsAction(
+  payload: UpdateAgyAllocationsInput,
+  setFeedback: (fb: PoolFeedback) => void,
+): Promise<boolean> {
+  if (!daemonStore.updateAntigravityAllocations) return false;
+  setFeedback(null);
+  try {
+    return await daemonStore.updateAntigravityAllocations(payload);
+  } catch (err) {
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '保存账号分配比例失败。' });
+    return false;
+  }
+}
+
+export function AgyAccountsSection() {
+  const accounts = useDaemonStore((s) => s.agyAccounts);
+  const strategy = useDaemonStore((s) => s.agyPoolStrategy);
+  const loading = useDaemonStore((s) => s.agyAccountsLoading);
+  const browserLoginRunning = useDaemonStore((s) => s.agyBrowserLoginRunning);
+  const browserLoginError = useDaemonStore((s) => s.agyBrowserLoginError);
+  const ctrl = useAgyPoolSectionController();
+  const anyBusy = ctrl.importingLocal || ctrl.refreshingAll || browserLoginRunning;
+
+  return (
+    <section className="mbot-agy-pool" aria-label="Antigravity 多账号池">
+      <AgyPoolHeader accountCount={accounts.length} strategy={strategy} onStrategyChange={ctrl.handleStrategyChange} />
+      {strategy === 'model-weighted' ? (
+        <div className="mbot-agy-pool__strategy-hint">
+          新建对话按各模型配置比例分配账号，绑定后全程固定单号以最大化 Token 缓存命中率，仅在额度耗尽或不可用时自动切换。
+        </div>
+      ) : null}
+      <PoolActionToolbar
+        browserLoginRunning={browserLoginRunning} importingLocal={ctrl.importingLocal} refreshingAll={ctrl.refreshingAll}
+        hasAccounts={accounts.length > 0} pasteOpen={ctrl.pasteOpen} anyBusy={anyBusy}
+        onBrowserLogin={ctrl.handleBrowserLogin} onCancelBrowserLogin={ctrl.handleCancelLogin}
+        onImportLocal={() => void ctrl.handleImportLocal()} onRefreshAllUsage={() => void ctrl.handleRefreshAllUsage(accounts)}
+        onTogglePaste={() => ctrl.setPasteOpen((v) => !v)}
+      />
+      <BatchPasteImportBox
+        open={ctrl.pasteOpen} busy={anyBusy} onClose={() => ctrl.setPasteOpen(false)}
+        onImported={(text) => ctrl.setFeedback({ tone: 'ok', text })} onError={(text) => ctrl.setFeedback({ tone: 'danger', text })}
+      />
+      {browserLoginError && !ctrl.feedback ? <div className="mbot-eng-feedback mbot-eng-feedback--danger">{browserLoginError}</div> : null}
+      {ctrl.feedback ? <div className={`mbot-eng-feedback mbot-eng-feedback--${ctrl.feedback.tone}`}>{ctrl.feedback.text}</div> : null}
+      {accounts.length > 0 ? (
+        <AgyModelAllocationMatrix
+          accounts={accounts}
+          strategy={strategy}
+          busy={anyBusy}
+          onSave={(payload) => saveAgyAllocationsAction(payload, ctrl.setFeedback)}
+        />
+      ) : null}
+      <AgyPoolAccountsBody
+        accounts={accounts} loading={loading} busyAccountId={ctrl.busyAccountId} refreshingId={ctrl.refreshingId}
+        onRenameLabel={ctrl.handleRenameLabel} onTogglePause={ctrl.handleTogglePause} onRefreshUsage={ctrl.handleRefreshUsage} onDelete={ctrl.handleDelete}
+      />
+    </section>
+  );
+}

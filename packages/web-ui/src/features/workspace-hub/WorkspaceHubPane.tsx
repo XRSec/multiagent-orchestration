@@ -14,8 +14,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { selectReconciledConversationTasks } from '../../store/runningTasksSelector.ts';
+import { useResolvedSubagentStatuses } from '../../store/subagentResolvedStatusStore.ts';
 import { countActiveBlackboardDigests, toScopeKey } from '../../types/index.ts';
 import { GroupBlackboardBody } from '../chat/GroupBlackboardDrawer.tsx';
+import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
 import { BackgroundTasksSection } from './BackgroundTasksSection.tsx';
 import { RightSidebarBtwTab } from './RightSidebarBtwTab.tsx';
 import { RightSidebarEmptyState } from './RightSidebarEmptyState.tsx';
@@ -24,7 +27,6 @@ import { HubSearchInput, RightSidebarFilesTab } from './RightSidebarFilesTab.tsx
 import { RightSidebarTabBar } from './RightSidebarTabBar.tsx';
 import { RightSidebarThreadTab } from './RightSidebarThreadTab.tsx';
 import {
-  collectConversationBackgroundTasks,
   filterBackgroundTasks,
   type BackgroundTasksSummary,
 } from './backgroundTasksModel.ts';
@@ -43,6 +45,7 @@ import {
 } from './workspaceHubStore.ts';
 import './workspaceHub.css';
 import './rightSidebar.css';
+import './rightSidebarFlat.css';
 
 export interface WorkspaceHubPaneProps {
   conversationId: string | null;
@@ -84,7 +87,17 @@ function useHubResize(currentWidth: number) {
   return { resizing, handlePointerDown, handleKeyDown };
 }
 
-function TasksTabPanel({ active, summary }: { active: boolean; summary: BackgroundTasksSummary }) {
+function TasksTabPanel({
+  active,
+  summary,
+  conversationId,
+  baseUrl,
+}: {
+  active: boolean;
+  summary: BackgroundTasksSummary;
+  conversationId: string | null;
+  baseUrl: string;
+}) {
   const [taskQuery, setTaskQuery] = useState('');
   const openSubagentPanes = useDaemonStore((s) => s.openSubagentPanes);
   const filteredSummary = useMemo(() => filterBackgroundTasks(summary, taskQuery), [summary, taskQuery]);
@@ -98,7 +111,13 @@ function TasksTabPanel({ active, summary }: { active: boolean; summary: Backgrou
         onChange={setTaskQuery}
         onClear={() => setTaskQuery('')}
       />
-      <BackgroundTasksSection summary={filteredSummary} searchQuery={taskQuery} openSubagentPanes={openSubagentPanes} />
+      <BackgroundTasksSection
+        summary={filteredSummary}
+        searchQuery={taskQuery}
+        openSubagentPanes={openSubagentPanes}
+        conversationId={conversationId}
+        baseUrl={baseUrl}
+      />
     </div>
   );
 }
@@ -137,23 +156,26 @@ function useConversationHubData(conversationId: string | null) {
   const handoffsByConv = useDaemonStore((s) => s.handoffsByConv);
   const managedHarnessesByConv = useDaemonStore((s) => s.managedHarnessesByConv);
   const blackboard = useDaemonStore((s) => (conversationId ? s.blackboardByConv[conversationId] : undefined));
+  const resolvedStatuses = useResolvedSubagentStatuses();
   const conv = conversationId ? conversations.find((c) => c.id === conversationId) : undefined;
   const scopeKey = conversationId ? toScopeKey(conversationId, activeThreadId) : '';
 
   const summary = useMemo(() => {
     if (!conversationId) return EMPTY_SUMMARY;
-    return collectConversationBackgroundTasks({
+    return selectReconciledConversationTasks({
       conversationId,
       threadId: activeThreadId,
       activeTurns: activeTurnsByScope[scopeKey],
       messages: messagesByScope[scopeKey],
       handoffs: handoffsByConv[conversationId],
       managedRuns: managedHarnessesByConv[conversationId],
+      resolvedStatuses,
     });
-  }, [conversationId, activeThreadId, activeTurnsByScope, messagesByScope, handoffsByConv, managedHarnessesByConv, scopeKey]);
+  }, [conversationId, activeThreadId, activeTurnsByScope, messagesByScope, handoffsByConv, managedHarnessesByConv, scopeKey, resolvedStatuses]);
 
   const blackboardActiveCount = countActiveBlackboardDigests(blackboard).activeSuCount;
-  return { activeThreadId, summary, cwd: conv?.cwd ?? '', blackboardActiveCount };
+  const isGroupChat = conv ? isSidebarGroupChat(conv) : false;
+  return { activeThreadId, summary, cwd: conv?.cwd ?? '', blackboardActiveCount, isGroupChat };
 }
 
 function useAutoOpenThreadTab(activeThreadId: string | null): void {
@@ -164,6 +186,14 @@ function useAutoOpenThreadTab(activeThreadId: string | null): void {
     }
     prevThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
+}
+
+function RightSidebarBlackboardPanel({ active, conversationId }: { active: boolean; conversationId: string | null }) {
+  return (
+    <div className="mbot-rs-tabpanel mbot-rs-tabpanel--scroll" style={{ display: active ? 'flex' : 'none' }} data-testid="right-sidebar-panel-blackboard">
+      {conversationId ? <GroupBlackboardBody conversationId={conversationId} active={active} /> : <div className="mbot-hub-empty">请先选择一个对话</div>}
+    </div>
+  );
 }
 
 function RightSidebarTabContent({
@@ -189,26 +219,16 @@ function RightSidebarTabContent({
 
   return (
     <>
-      {openTabs.includes('files') ? (
-        <RightSidebarFilesTab active={activeTab === 'files'} baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} query={searchQuery} />
-      ) : null}
-      {openTabs.includes('tasks') ? <TasksTabPanel active={activeTab === 'tasks'} summary={summary} /> : null}
-      {openTabs.includes('blackboard') ? (
-        <div className="mbot-rs-tabpanel mbot-rs-tabpanel--scroll" style={{ display: activeTab === 'blackboard' ? 'flex' : 'none' }} data-testid="right-sidebar-panel-blackboard">
-          {conversationId ? <GroupBlackboardBody conversationId={conversationId} active={activeTab === 'blackboard'} /> : <div className="mbot-hub-empty">请先选择一个对话</div>}
-        </div>
-      ) : null}
+      {openTabs.includes('files') ? <RightSidebarFilesTab active={activeTab === 'files'} baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} query={searchQuery} /> : null}
+      {openTabs.includes('tasks') ? <TasksTabPanel active={activeTab === 'tasks'} summary={summary} conversationId={conversationId} baseUrl={baseUrl} /> : null}
+      {openTabs.includes('blackboard') ? <RightSidebarBlackboardPanel active={activeTab === 'blackboard'} conversationId={conversationId} /> : null}
       {openTabs.includes('thread') ? (
         <div className="mbot-rs-tabpanel" style={{ display: activeTab === 'thread' ? 'flex' : 'none' }} data-testid="right-sidebar-panel-thread">
           <RightSidebarThreadTab conversationId={conversationId} />
         </div>
       ) : null}
-      {openTabs.includes('expert') ? (
-        <RightSidebarExpertTab active={activeTab === 'expert'} conversationId={conversationId} baseUrl={baseUrl} />
-      ) : null}
-      {openTabs.includes('btw') ? (
-        <RightSidebarBtwTab active={activeTab === 'btw'} conversationId={conversationId} baseUrl={baseUrl} />
-      ) : null}
+      {openTabs.includes('expert') ? <RightSidebarExpertTab active={activeTab === 'expert'} conversationId={conversationId} baseUrl={baseUrl} /> : null}
+      {openTabs.includes('btw') ? <RightSidebarBtwTab active={activeTab === 'btw'} conversationId={conversationId} baseUrl={baseUrl} /> : null}
     </>
   );
 }
@@ -222,7 +242,7 @@ export function WorkspaceHubPane({ conversationId }: WorkspaceHubPaneProps) {
   const hub = useWorkspaceHubStore();
   const baseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const resize = useHubResize(hub.width);
-  const { activeThreadId, summary, cwd, blackboardActiveCount } = useConversationHubData(conversationId);
+  const { activeThreadId, summary, cwd, blackboardActiveCount, isGroupChat } = useConversationHubData(conversationId);
   useAutoOpenThreadTab(activeThreadId);
 
   if (!hub.open) return null;
@@ -242,6 +262,7 @@ export function WorkspaceHubPane({ conversationId }: WorkspaceHubPaneProps) {
         openTabs={hub.openTabs}
         activeTab={hub.activeTab}
         maximized={hub.maximized}
+        isGroupChat={isGroupChat}
         runningTaskCount={summary.runningCount}
         blackboardActiveCount={blackboardActiveCount}
         onSelectTab={setActiveRightSidebarTab}

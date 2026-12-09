@@ -12,6 +12,11 @@ import type {
   FetchClaudeProviderModelsInput,
 } from '../../types/index.ts';
 import { maskSecretValue, stripWrappingQuotes } from './tokenAutocomplete.ts';
+import {
+  addManualModelWithDisplayName,
+  mergeFetchedModelsPreservingExplicitName,
+  serializeProviderModels,
+} from './modelDisplayName.ts';
 
 export interface ClaudeProviderPresetMeta {
   readonly kind: ClaudeProviderKind;
@@ -188,35 +193,21 @@ function buildModelSlotsPayload(draft: ClaudeProviderDraft): ClaudeModelSlots | 
 
 export function draftToClaudeProviderProfile(draft: ClaudeProviderDraft): ClaudeProviderProfile {
   const baseUrl = normalizeClaudeProviderBaseUrl(draft.baseUrl);
-  const authToken = stripWrappingQuotes(draft.authToken);
-  const apiKey = stripWrappingQuotes(draft.apiKey);
   const customHeaders = parseCustomHeadersText(draft.customHeadersText);
   const modelSlots = buildModelSlotsPayload(draft);
   const websiteUrl = normalizeClaudeProviderBaseUrl(draft.websiteUrl);
-  const seen = new Set<string>();
-  const models: ClaudeProviderModelEntry[] = [];
-  for (const item of draft.models) {
-    const cleanId = item.id.trim();
-    if (!cleanId || seen.has(cleanId)) continue;
-    seen.add(cleanId);
-    models.push({
-      id: cleanId,
-      ...(item.displayName?.trim() ? { displayName: item.displayName.trim() } : {}),
-      enabled: Boolean(item.enabled),
-      ...(item.source?.trim() ? { source: item.source.trim() } : {}),
-    });
-  }
+  const source = draft.source.trim();
   return {
     id: draft.id.trim() || `claude-provider-${Date.now().toString(36)}`,
     name: draft.name.trim(),
     providerKind: draft.providerKind,
-    ...(draft.source.trim() ? { source: draft.source.trim() } : {}),
+    ...(source ? { source } : {}),
     ...(baseUrl ? { baseUrl } : {}),
-    authToken,
-    apiKey,
+    authToken: stripWrappingQuotes(draft.authToken),
+    apiKey: stripWrappingQuotes(draft.apiKey),
     ...(Object.keys(customHeaders).length > 0 ? { customHeaders } : {}),
     ...(modelSlots ? { modelSlots } : {}),
-    models,
+    models: serializeProviderModels(draft.models),
     ...(websiteUrl ? { websiteUrl } : {}),
     updatedAt: new Date().toISOString(),
   };
@@ -259,44 +250,15 @@ export function mergeFetchedClaudeModels(
   existing: readonly ClaudeProviderModelEntry[],
   fetched: readonly ClaudeProviderModelEntry[],
 ): ClaudeProviderModelEntry[] {
-  const existingById = new Map<string, ClaudeProviderModelEntry>();
-  for (const item of existing) {
-    if (item.id.trim()) existingById.set(item.id.trim(), item);
-  }
-  const seen = new Set<string>();
-  const merged: ClaudeProviderModelEntry[] = [];
-  for (const item of fetched) {
-    const cleanId = item.id.trim();
-    if (!cleanId || seen.has(cleanId)) continue;
-    seen.add(cleanId);
-    const prev = existingById.get(cleanId);
-    merged.push({
-      id: cleanId,
-      displayName: item.displayName?.trim() || prev?.displayName || cleanId,
-      enabled: prev ? prev.enabled : item.enabled,
-      source: item.source ?? prev?.source ?? 'fetched',
-    });
-  }
-  for (const item of existing) {
-    const cleanId = item.id.trim();
-    if (!cleanId || seen.has(cleanId)) continue;
-    seen.add(cleanId);
-    merged.push(item);
-  }
-  return merged;
+  return mergeFetchedModelsPreservingExplicitName(existing, fetched);
 }
 
 export function addManualClaudeModel(
   existing: readonly ClaudeProviderModelEntry[],
   rawModelId: string,
+  customDisplayName?: string,
 ): ClaudeProviderModelEntry[] {
-  const cleanId = rawModelId.trim();
-  if (!cleanId) return [...existing];
-  const exists = existing.some((m) => m.id === cleanId);
-  if (exists) {
-    return existing.map((m) => (m.id === cleanId ? { ...m, enabled: true } : m));
-  }
-  return [...existing, { id: cleanId, displayName: cleanId, enabled: true, source: 'manual' }];
+  return addManualModelWithDisplayName(existing, rawModelId, customDisplayName);
 }
 
 export function toggleClaudeModelEnabled(

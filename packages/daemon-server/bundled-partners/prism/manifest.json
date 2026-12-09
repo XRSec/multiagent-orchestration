@@ -1,0 +1,26 @@
+{
+  "id": "prism",
+  "name": "Prism",
+  "description": "Prism antidetect browser & fingerprint profile automation specialist",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [
+    "prism-browser"
+  ],
+  "mcpMode": "allowlist",
+  "mcpServers": [
+    "custom_prism"
+  ],
+  "tags": [
+    "cindy-migrated",
+    "browser-automation"
+  ]
+}

@@ -5,7 +5,30 @@
  * Prerequisites: React 19, ./trajectoryModel.ts, ./markdownParser.ts, and feature components under src/features/chat/.
  */
 export { ChatTimelinePane, type ChatTimelinePaneProps } from './ChatTimelinePane.tsx';
-export { ConversationHeaderBar, type ConversationHeaderBarProps } from './ConversationHeaderBar.tsx';
+export {
+  ConversationHeaderBar,
+  MoreMenuDropdown,
+  type ConversationHeaderBarProps,
+} from './ConversationHeaderBar.tsx';
+export {
+  ConfirmTrashRunningDialog,
+  useGuardedTrashConversation,
+  type ConfirmTrashRunningDialogProps,
+  type GuardedTrashController,
+  type GuardedTrashOptions,
+} from './ConfirmTrashRunningDialog.tsx';
+export {
+  buildTrashRunningWarningText,
+  countRunningTasksForConversation,
+  dispatchGuardedTrashRequest,
+  evaluateTrashInterception,
+  type GuardScopeTurnValue,
+  type GuardTurnEntry,
+  type PendingTrashTarget,
+  type RequestGuardedTrashParams,
+  type RunningConversationGuardState,
+  type TrashInterceptionDecision,
+} from './runningConversationGuard.ts';
 export { LiveRunningTasksBottomOrb, LiveRunningTasksHeaderTrigger } from './LiveRunningTasksIndicator.tsx';
 export {
   GroupBlackboardBody,
@@ -24,6 +47,14 @@ export {
   type MessageTrajectoryProps,
 } from './MessageTrajectory.tsx';
 export { MessageBubble, type MessageBubbleProps } from './MessageBubble.tsx';
+export {
+  SettledExecutionSummary,
+  partitionSettledSegments,
+  type SettledExecutionSummaryProps,
+  type SettledSegmentPartition,
+} from './SettledExecutionSummary.tsx';
+export { ProcessSessionRouteView, type ProcessSessionRouteViewProps } from './ProcessSessionRouteView.tsx';
+export { SessionProcessDrawer, type SessionProcessDrawerProps } from './SessionProcessDrawer.tsx';
 export {
   SubagentAnchorCard,
   SubagentAnchorStrip,

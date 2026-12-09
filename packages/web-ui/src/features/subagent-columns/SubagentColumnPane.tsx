@@ -5,12 +5,12 @@
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../store/subagentPaneSelectors.ts, ./SubagentConversationPrimitives.tsx.
  */
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
-import { ArrowRight, RefreshCw, X } from 'lucide-react';
+import { ArrowRight, Link2, RefreshCw, X } from 'lucide-react';
 import {
   cacheHydratedSubagentLineage,
   resolveHydratedNestedSubagent,
 } from '../../api/subagentSessionClient.ts';
-import { Badge, Button } from '../../components/ui/index.ts';
+import { Badge, Button, showToast } from '../../components/ui/index.ts';
 import { SUBAGENT_PANE_WIDTH_DEFAULT, daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   childToolCallToNormalized,
@@ -19,7 +19,10 @@ import {
   resolveLiveOrPersistedSubagent,
 } from '../../store/subagentPaneSelectors.ts';
 import { toScopeKey, type SubagentChildToolCall, type SubagentPaneEntry, type SubagentTrajectory } from '../../types/index.ts';
+import { copyTextToClipboard } from '../../utils/clipboard.ts';
+import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
+import { ProcessSessionRouteView } from '../chat/ProcessSessionRouteView.tsx';
 import { resolveSubagentStatusLabel, statusToBadgeTone } from '../chat/SubagentNestedTrace.tsx';
 import { ThinkingFold } from '../chat/ThinkingFold.tsx';
 import { StepCallRow, getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
@@ -32,6 +35,13 @@ import {
   SubagentStepsCollapsible,
 } from './SubagentConversationPrimitives.tsx';
 import { SubagentStatusBar } from './SubagentStatusBar.tsx';
+import {
+  buildUnifiedSubagentLiveSync,
+  isAgySubagentCandidate,
+  useAgySubagentLiveSync,
+  type UnifiedSubagentLiveSync,
+  type UseAgySubagentLiveSyncResult,
+} from './useAgySubagentLiveSync.ts';
 import { useClaudeCliSubagentLiveSync, type UseClaudeCliSubagentLiveSyncResult } from './useClaudeCliSubagentLiveSync.ts';
 import './subagentColumns.css';
 
@@ -82,13 +92,18 @@ function PaneResizeHandle({ currentWidth }: { currentWidth: number }) {
   );
 }
 
-function resolveClaudeSourceLabel(liveSync: UseClaudeCliSubagentLiveSyncResult): string | null {
-  if (!liveSync.isClaudeCandidate) return null;
-  if (liveSync.snapshot?.available && liveSync.snapshot.sessionId) {
-    return `Claude ${liveSync.snapshot.sessionId.slice(0, 8)}`;
-  }
-  if (liveSync.loading) return '读取 Claude 会话…';
-  return liveSync.snapshot?.available ? 'Claude 会话' : null;
+function handleCopySubagentLink(entry: SubagentPaneEntry): void {
+  const toolCallId = entry.pathToolCallIds[entry.pathToolCallIds.length - 1] ?? entry.rootToolCallId;
+  const url = buildSubagentDeepLink({
+    conversationId: entry.conversationId,
+    threadId: entry.threadId,
+    toolCallId,
+    kind: entry.kind,
+    roleLabel: entry.roleLabel,
+  });
+  void copyTextToClipboard(url).then((ok) => {
+    if (ok) showToast({ kind: 'success', title: '已复制子会话链接' });
+  });
 }
 
 function LegacyColumnHeader({
@@ -101,11 +116,11 @@ function LegacyColumnHeader({
   entry: SubagentPaneEntry;
   modelLabel?: string | null;
   status: string;
-  liveSync: UseClaudeCliSubagentLiveSyncResult;
+  liveSync: UnifiedSubagentLiveSync;
   onClose: () => void;
 }) {
   const depthText = entry.depth === 1 ? '子代理' : `子代理 L${entry.depth}`;
-  const sourceLabel = resolveClaudeSourceLabel(liveSync);
+  const sourceLabel = liveSync.sourceLabel;
   return (
     <header className="mbot-subagent-pane__header">
       <div className="mbot-subagent-pane__title-wrap">
@@ -116,8 +131,19 @@ function LegacyColumnHeader({
         {sourceLabel ? <span className="mbot-subagent-pane__source-pill">{sourceLabel}</span> : null}
       </div>
       <div className="mbot-subagent-pane__header-actions">
-        {liveSync.isClaudeCandidate ? (
-          <Button variant="ghost" size="sm" iconOnly aria-label="刷新 Claude 会话" title="刷新 Claude 会话" onClick={liveSync.refreshNow}>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          aria-label="复制子会话链接"
+          title="复制子会话链接"
+          data-testid="subagent-col-copy-link"
+          onClick={() => handleCopySubagentLink(entry)}
+        >
+          <Link2 size={14} />
+        </Button>
+        {liveSync.active ? (
+          <Button variant="ghost" size="sm" iconOnly aria-label={liveSync.refreshLabel} title={liveSync.refreshLabel} onClick={liveSync.refreshNow}>
             <RefreshCw size={14} className={liveSync.refreshing ? 'mbot-subagent-pane__refresh-spin' : undefined} />
           </Button>
         ) : null}
@@ -144,6 +170,17 @@ function buildNestedSubagentEntry(tool: SubagentChildToolCall, parentEntry: Suba
   };
 }
 
+function resolveNestedCardLabels(tool: SubagentChildToolCall, parentDepth: number, isSelectedChild: boolean) {
+  return {
+    childCount: tool.subagent?.toolCalls?.length ?? 0,
+    nestedCount: countNestedSubagents(tool.subagent),
+    roleLabel: tool.subagent?.subagentType || tool.toolName || tool.canonicalName,
+    modelLabel: tool.subagent?.model,
+    status: tool.subagent?.status ?? tool.status,
+    ctaLabel: isSelectedChild ? '正在查看' : `进入 L${parentDepth + 1}`,
+  };
+}
+
 function NestedSubagentPaneCard({
   tool,
   parentEntry,
@@ -153,31 +190,26 @@ function NestedSubagentPaneCard({
   parentEntry: SubagentPaneEntry;
   isSelectedChild: boolean;
 }) {
-  const childCount = tool.subagent?.toolCalls?.length ?? 0;
-  const nestedCount = countNestedSubagents(tool.subagent);
-  const roleLabel = tool.subagent?.subagentType || tool.toolName || tool.canonicalName;
-  const modelLabel = tool.subagent?.model;
-  const status = tool.subagent?.status ?? tool.status;
-  const nextDepth = parentEntry.depth + 1;
+  const info = resolveNestedCardLabels(tool, parentEntry.depth, isSelectedChild);
 
   return (
     <button
       type="button"
       className={`mbot-subagent-pane__nested-card${isSelectedChild ? ' mbot-subagent-pane__nested-card--active' : ''}`}
       data-testid="nested-subagent-card"
-      onClick={() => daemonStore.openSubagentPane(buildNestedSubagentEntry(tool, parentEntry, roleLabel, modelLabel))}
+      onClick={() => daemonStore.openSubagentPane(buildNestedSubagentEntry(tool, parentEntry, info.roleLabel, info.modelLabel))}
     >
       <div className="mbot-subagent-pane__nested-head">
         <span className="mbot-subagent-pane__nested-left">
-          <Badge tone="info" size="xs">{roleLabel}</Badge>
-          {modelLabel ? <Badge tone="outline" size="xs" mono>{modelLabel}</Badge> : null}
-          {childCount > 0 ? <Badge tone="neutral" size="xs">{childCount} 步工具</Badge> : null}
-          {nestedCount > 0 ? <Badge tone="thinking" size="xs">含 {nestedCount} 个子代理</Badge> : null}
+          <Badge tone="info" size="xs">{info.roleLabel}</Badge>
+          {info.modelLabel ? <Badge tone="outline" size="xs" mono>{info.modelLabel}</Badge> : null}
+          {info.childCount > 0 ? <Badge tone="neutral" size="xs">{info.childCount} 步工具</Badge> : null}
+          {info.nestedCount > 0 ? <Badge tone="thinking" size="xs">含 {info.nestedCount} 个子代理</Badge> : null}
         </span>
         <span className="mbot-subagent-pane__nested-right">
-          <Badge tone={statusToBadgeTone(status)} size="xs">{resolveSubagentStatusLabel(status)}</Badge>
+          <Badge tone={statusToBadgeTone(info.status)} size="xs">{resolveSubagentStatusLabel(info.status)}</Badge>
           <span className="mbot-subagent-pane__nested-cta">
-            <span>{isSelectedChild ? '正在查看' : `进入 L${nextDepth}`}</span>
+            <span>{info.ctaLabel}</span>
             <ArrowRight size={11} aria-hidden="true" />
           </span>
         </span>
@@ -231,7 +263,7 @@ interface PaneBodyProps {
   nextPane: SubagentPaneEntry | undefined;
   hasTarget: boolean;
   effectiveSubagent: SubagentTrajectory | null;
-  liveSync: UseClaudeCliSubagentLiveSyncResult;
+  liveSync: UnifiedSubagentLiveSync;
   isLive: boolean;
   promptText: string;
   finalOutput: string;
@@ -240,37 +272,51 @@ interface PaneBodyProps {
   durationMs?: number;
 }
 
-function PaneBodyContent(p: PaneBodyProps) {
-  const { entry, nextPane, hasTarget, effectiveSubagent, liveSync, isLive, promptText, finalOutput, modelLabel, status, durationMs } = p;
-  const thinking = effectiveSubagent?.thinking || '';
-  const toolCalls = effectiveSubagent?.toolCalls ?? [];
-  const showClaudeLoading = liveSync.isClaudeCandidate && liveSync.loading && !finalOutput && toolCalls.length === 0;
-  if (!hasTarget && !effectiveSubagent && !showClaudeLoading) {
-    return <div className="mbot-subagent-pane__empty">该子代理轨迹暂不可用或已被清理</div>;
-  }
-  const sourceLabel = resolveClaudeSourceLabel(liveSync);
-  const refreshBtn = liveSync.isClaudeCandidate ? (
-    <button type="button" className="mbot-subagent-meta-refresh" aria-label="刷新 Claude 会话" title="刷新 Claude 会话" onClick={liveSync.refreshNow}>
+function renderLiveRefreshButton(liveSync: UnifiedSubagentLiveSync) {
+  if (!liveSync.active) return null;
+  return (
+    <button type="button" className="mbot-subagent-meta-refresh" aria-label={liveSync.refreshLabel} title={liveSync.refreshLabel} onClick={liveSync.refreshNow}>
       <RefreshCw size={12} className={liveSync.refreshing ? 'mbot-subagent-pane__refresh-spin' : undefined} />
     </button>
-  ) : null;
+  );
+}
 
+function isStreamingThought(isLive: boolean, status: string, finalOutput: string, toolCount: number): boolean {
+  return isLive && (status === 'running' || status === 'pending') && !finalOutput && toolCount === 0;
+}
+
+function PaneLoadingNotice({ show, text }: { show: boolean; text: string }) {
+  if (!show) return null;
+  return (
+    <div className="mbot-subagent-pane__loading" role="status">
+      <RefreshCw size={13} className="mbot-subagent-pane__refresh-spin" aria-hidden="true" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+function isShowLiveLoading(liveSync: UnifiedSubagentLiveSync, finalOutput: string, toolCount: number): boolean {
+  return liveSync.active && liveSync.loading && !finalOutput && toolCount === 0;
+}
+
+function PaneBodyContent(p: PaneBodyProps) {
+  const { entry, nextPane, hasTarget, effectiveSubagent, liveSync, isLive, promptText, finalOutput, modelLabel, status, durationMs } = p;
+  const toolCalls = effectiveSubagent?.toolCalls ?? [];
+  const showLiveLoading = isShowLiveLoading(liveSync, finalOutput, toolCalls.length);
+  if (!hasTarget && !effectiveSubagent && !showLiveLoading) {
+    return <div className="mbot-subagent-pane__empty">该子代理轨迹暂不可用或已被清理</div>;
+  }
   return (
     <div className="mbot-subagent-chat-col">
       <SubagentPromptMessage prompt={promptText} />
       <article className="mbot-msg-row mbot-msg-row--partner">
         <div className="mbot-avatar" style={getPartnerAvatarStyle(entry.roleLabel)} aria-hidden="true">{getPartnerInitials(entry.roleLabel)}</div>
         <div className="mbot-msg-body">
-          <SubagentPartnerMetaRow roleLabel={entry.roleLabel} status={status} statusLabel={resolveSubagentStatusLabel(status)} metaItems={[modelLabel, sourceLabel]} action={refreshBtn} />
-          {showClaudeLoading ? (
-            <div className="mbot-subagent-pane__loading" role="status">
-              <RefreshCw size={13} className="mbot-subagent-pane__refresh-spin" aria-hidden="true" />
-              <span>正在实时读取 Claude Code 会话日志…</span>
-            </div>
-          ) : null}
+          <SubagentPartnerMetaRow roleLabel={entry.roleLabel} status={status} statusLabel={resolveSubagentStatusLabel(status)} metaItems={[modelLabel, liveSync.sourceLabel]} action={renderLiveRefreshButton(liveSync)} />
+          <PaneLoadingNotice show={showLiveLoading} text={liveSync.loadingText} />
           <div className="mbot-trajectory">
             <ThinkingFold
-              thinkingBuffer={thinking} isStreamingThinking={isLive && !finalOutput && toolCalls.length === 0}
+              thinkingBuffer={effectiveSubagent?.thinking || ''} isStreamingThinking={isStreamingThought(isLive, status, finalOutput, toolCalls.length)}
               startedAt={effectiveSubagent?.startedAt} updatedAt={effectiveSubagent?.completedAt}
               durationMs={durationMs} model={modelLabel ?? undefined}
             />
@@ -283,31 +329,75 @@ function PaneBodyContent(p: PaneBodyProps) {
   );
 }
 
-function useSubagentPaneModel(entry: SubagentPaneEntry) {
-  const daemonBaseUrl = useDaemonStore((state) => state.daemonBaseUrl);
-  const conversationCwd = useDaemonStore((state) => state.conversations.find((c) => c.id === entry.conversationId)?.cwd);
+function pickFirstString(...values: Array<string | null | undefined>): string {
+  for (const val of values) {
+    if (typeof val === 'string' && val.length > 0) return val;
+  }
+  return '';
+}
+
+function resolveEffectivePaneSubagent(
+  claudeSync: UseClaudeCliSubagentLiveSyncResult,
+  agySync: UseAgySubagentLiveSyncResult,
+  agyEligible: boolean,
+  fallback: SubagentTrajectory | null,
+): SubagentTrajectory | null {
+  if (claudeSync.isClaudeCandidate) return claudeSync.mergedSubagent ?? fallback;
+  if (agyEligible) return agySync.mergedSubagent ?? fallback;
+  return fallback;
+}
+
+function buildPaneOutputFields(params: {
+  entry: SubagentPaneEntry;
+  resolvedCall: ReturnType<typeof resolveLiveOrPersistedSubagent>['call'];
+  effectiveSubagent: SubagentTrajectory | null;
+  liveSync: UnifiedSubagentLiveSync;
+  livePrompt?: string;
+  isLive: boolean;
+}) {
+  const { entry, resolvedCall, effectiveSubagent, liveSync, livePrompt, isLive } = params;
+  const callSummary = resolvedCall ? describeSubagentCall(resolvedCall) : null;
+  const callOut = resolvedCall ? formatToolOutputPreview(resolvedCall.output, 12000) : '';
+  return {
+    hasTarget: Boolean(resolvedCall),
+    effectiveSubagent,
+    liveSync,
+    isLive,
+    promptText: pickFirstString(livePrompt, effectiveSubagent?.prompt, effectiveSubagent?.description, callSummary?.promptPreview),
+    finalOutput: pickFirstString(effectiveSubagent?.finalOutput, callOut),
+    modelLabel: pickFirstString(effectiveSubagent?.model, entry.modelLabel, callSummary?.modelLabel) || null,
+    status: effectiveSubagent?.status ?? resolvedCall?.status ?? (isLive ? 'running' : 'completed'),
+    durationMs: effectiveSubagent?.durationMs ?? callSummary?.durationMs,
+  };
+}
+
+function useResolvedSubagentEntry(entry: SubagentPaneEntry) {
   const scopeKey = toScopeKey(entry.conversationId, entry.threadId ?? null);
   const scopeTurns = useDaemonStore((state) => state.activeTurnsByScope[scopeKey]);
   const scopeMessages = useDaemonStore((state) => state.messagesByScope[scopeKey]);
   const storeResolved = useMemo(() => resolveLiveOrPersistedSubagent(daemonStore.getState(), entry), [scopeTurns, scopeMessages, entry]);
-  const fallbackNested = !storeResolved.call && !storeResolved.subagent ? resolveHydratedNestedSubagent(entry) : null;
-  const resolved = fallbackNested ? { call: fallbackNested.call, subagent: fallbackNested.subagent, isLive: false } : storeResolved;
-  const liveSync = useClaudeCliSubagentLiveSync({ baseUrl: daemonBaseUrl, cwd: conversationCwd, call: resolved.call, subagent: resolved.subagent });
-  const effectiveSubagent = liveSync.mergedSubagent ?? resolved.subagent;
+  if (storeResolved.call || storeResolved.subagent) return storeResolved;
+  const nested = resolveHydratedNestedSubagent(entry);
+  return nested ? { call: nested.call, subagent: nested.subagent, isLive: false } : storeResolved;
+}
+
+function useSubagentPaneModel(entry: SubagentPaneEntry) {
+  const daemonBaseUrl = useDaemonStore((state) => state.daemonBaseUrl);
+  const conversationCwd = useDaemonStore((state) => state.conversations.find((c) => c.id === entry.conversationId)?.cwd);
+  const resolved = useResolvedSubagentEntry(entry);
+  const claudeSync = useClaudeCliSubagentLiveSync({ baseUrl: daemonBaseUrl, cwd: conversationCwd, call: resolved.call, subagent: resolved.subagent });
+  const agyEligible = !claudeSync.isClaudeCandidate && isAgySubagentCandidate(resolved.subagent, resolved.call);
+  const toolCallId = entry.pathToolCallIds[entry.pathToolCallIds.length - 1] ?? entry.rootToolCallId;
+  const agySync = useAgySubagentLiveSync({ baseUrl: daemonBaseUrl, conversationId: entry.conversationId, call: resolved.call, subagent: resolved.subagent, roleLabel: entry.roleLabel, toolCallId, enabled: agyEligible });
+  const effectiveSubagent = resolveEffectivePaneSubagent(claudeSync, agySync, agyEligible, resolved.subagent);
   useEffect(() => { cacheHydratedSubagentLineage(entry, effectiveSubagent); }, [entry, effectiveSubagent]);
-  const callSummary = resolved.call ? describeSubagentCall(resolved.call) : null;
-  const isLive = resolved.isLive || Boolean(liveSync.snapshot?.isLikelyRunning);
-  return {
-    hasTarget: Boolean(resolved.call),
-    effectiveSubagent,
-    liveSync,
-    isLive,
-    promptText: liveSync.snapshot?.prompt || effectiveSubagent?.prompt || effectiveSubagent?.description || callSummary?.promptPreview || '',
-    finalOutput: effectiveSubagent?.finalOutput || (resolved.call ? formatToolOutputPreview(resolved.call.output, 12000) : ''),
-    modelLabel: effectiveSubagent?.model || entry.modelLabel || callSummary?.modelLabel || null,
-    status: effectiveSubagent?.status ?? resolved.call?.status ?? (isLive ? 'running' : 'completed'),
-    durationMs: effectiveSubagent?.durationMs ?? callSummary?.durationMs,
-  };
+  const liveSync = useMemo(() => buildUnifiedSubagentLiveSync(claudeSync, agySync, agyEligible), [claudeSync, agySync, agyEligible]);
+  const isTerminalStatus = effectiveSubagent?.status === 'completed' || effectiveSubagent?.status === 'failed';
+  return buildPaneOutputFields({
+    entry, resolvedCall: resolved.call, effectiveSubagent, liveSync,
+    livePrompt: claudeSync.snapshot?.prompt || agySync.snapshot?.prompt,
+    isLive: isTerminalStatus ? false : (resolved.isLive || liveSync.isLikelyRunning),
+  });
 }
 
 function LegacySubagentColumnContent({
@@ -335,7 +425,7 @@ function LegacySubagentColumnContent({
         />
       </div>
       <SubagentStatusBar
-        harnessLabel={resolveHarnessLabel(vm.modelLabel ?? (vm.liveSync.isClaudeCandidate ? 'claude' : null))}
+        harnessLabel={resolveHarnessLabel(vm.modelLabel ?? vm.liveSync.kind)}
         modelLabel={vm.modelLabel ?? 'default'} status={vm.status} isLive={vm.isLive} durationMs={vm.durationMs}
         parentLabel={entry.depth === 1 ? '主对话' : `L${entry.depth - 1}`} onReturnParent={onClose}
       />
@@ -343,33 +433,33 @@ function LegacySubagentColumnContent({
   );
 }
 
+function resolvePaneMeta(entry: SubagentPaneEntry) {
+  const isProcess = entry.kind === 'process';
+  const isCompanion = entry.kind === 'companion';
+  const isManaged = !isCompanion && !isProcess && Boolean(entry.managedRunId);
+  const ariaLabel = isProcess ? `${entry.roleLabel || '执行过程'} 过程视图` : isCompanion ? '伴生理解（推测伙伴）视图' : isManaged ? `${entry.roleLabel} 托管子 Harness 视图` : `${entry.roleLabel} 子代理视图`;
+  const testId = isProcess ? 'subagent-pane-process' : isCompanion ? 'subagent-pane-companion' : entry.managedRunId ? `subagent-pane-managed-${entry.managedRunId}` : `subagent-pane-depth-${entry.depth}`;
+  return { isProcess, isCompanion, isManaged, ariaLabel, testId };
+}
+
 export function SubagentColumnPane({ entry, allPanes, paneWidth, paneRef, routeMode = false }: SubagentColumnPaneProps) {
   const closeSelf = (): void => daemonStore.closeSubagentPaneFromDepth(entry.depth);
-  const isCompanion = entry.kind === 'companion';
-  const isManaged = !isCompanion && Boolean(entry.managedRunId);
-  const ariaLabel = isCompanion
-    ? '伴生理解（推测伙伴）视图'
-    : isManaged
-      ? `${entry.roleLabel} 托管子 Harness 视图`
-      : `${entry.roleLabel} 子代理视图`;
-  const testId = isCompanion
-    ? 'subagent-pane-companion'
-    : entry.managedRunId
-      ? `subagent-pane-managed-${entry.managedRunId}`
-      : `subagent-pane-depth-${entry.depth}`;
+  const meta = resolvePaneMeta(entry);
 
   return (
     <aside
       ref={paneRef}
       className={`mbot-subagent-pane${routeMode ? ' mbot-subagent-pane--route' : ''}`}
       style={routeMode ? undefined : { width: `${paneWidth}px` }}
-      aria-label={ariaLabel}
-      data-testid={testId}
+      aria-label={meta.ariaLabel}
+      data-testid={meta.testId}
     >
       {!routeMode ? <PaneResizeHandle currentWidth={paneWidth} /> : null}
-      {isCompanion ? (
+      {meta.isProcess ? (
+        <ProcessSessionRouteView entry={entry} onClose={closeSelf} />
+      ) : meta.isCompanion ? (
         <CompanionSubagentView conversationId={entry.conversationId} routeMode={routeMode} onClose={closeSelf} />
-      ) : isManaged ? (
+      ) : meta.isManaged ? (
         <ManagedHarnessColumnView entry={entry} routeMode={routeMode} onClose={closeSelf} />
       ) : (
         <LegacySubagentColumnContent entry={entry} allPanes={allPanes} routeMode={routeMode} onClose={closeSelf} />

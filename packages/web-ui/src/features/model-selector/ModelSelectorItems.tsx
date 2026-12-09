@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./ModelSelectorRail.tsx, ./modelSelectorModel.ts.
  */
 import { Check, ChevronDown, RotateCcw, Search, Sparkles, Star, X, Zap } from 'lucide-react';
+import { Badge } from '../../components/ui/index.ts';
 import { isSmartRouteModelId, type CatalogModelEntry, type EffortLevel } from '../../types/index.ts';
+import { isFreeTierModelId } from '../settings/modelDisplayName.ts';
 import { EngineMarkIcon } from './ModelSelectorRail.tsx';
 import { shouldAutoFocusSearchInput } from './mobilePopoverPosition.ts';
 import {
@@ -136,6 +138,9 @@ function ModelOptionLeading({
           <span className="mbot-msel-row__name" title={isRoute ? entry.name : `${entry.name} (${entry.id})`}>
             {entry.name}
           </span>
+          {!isRoute && isFreeTierModelId(entry.id) ? (
+            <Badge tone="ok" size="xs">free</Badge>
+          ) : null}
           {isRoute ? (
             <span className="mbot-msel-row__route-badge" title="智能路由">
               <Sparkles size={10} aria-hidden="true" />

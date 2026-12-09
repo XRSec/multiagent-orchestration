@@ -1,0 +1,119 @@
+/**
+ * Purpose: Code-block and inline-backtick safe @partner mention parser for MBot conversations.
+ * Context: Prevents false partner wakeups from @partnerId tokens inside fenced code blocks or inline backticks.
+ * Exports/Usage: Export stripCodeFromMarkdown, extractPartnerMentions, and resolveEffectivePostMessageMentions.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly).
+ */
+
+const PARTNER_MENTION_RE = /(?<![a-zA-Z0-9._-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,62})(?![a-zA-Z0-9_-])/g;
+
+function isAtLineStart(content: string, idx: number): boolean {
+  let i = idx - 1;
+  let spaces = 0;
+  while (i >= 0 && (content[i] === ' ' || content[i] === '\t')) {
+    spaces += 1;
+    i -= 1;
+  }
+  return spaces <= 3 && (i < 0 || content[i] === '\n');
+}
+
+function matchFenceCloseLine(
+  line: string,
+  lineStart: number,
+  lineEnd: number,
+  closeRe: RegExp,
+  strictLine: boolean,
+): number {
+  const match = closeRe.exec(line.replace(/\r$/, ''));
+  if (!match) return -1;
+  return strictLine ? lineEnd : lineStart + match[1].length;
+}
+
+function findFenceCloseEnd(content: string, bodyStart: number, ch: string, len: number, strictLine: boolean): number {
+  const closeRe = strictLine
+    ? new RegExp(`^[ \\t]{0,3}${ch}{${len},}[ \\t]*$`)
+    : new RegExp(`^([ \\t]{0,3}${ch}{${len},})`);
+  let pos = bodyStart;
+  while (pos < content.length) {
+    const nl = content.indexOf('\n', pos);
+    const end = nl === -1 ? content.length : nl;
+    const hit = matchFenceCloseLine(content.slice(pos, end), pos, end, closeRe, strictLine);
+    if (hit !== -1) return hit;
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return -1;
+}
+
+function findInlineBacktickEnd(content: string, fromIdx: number, len: number): number {
+  const nl = content.indexOf('\n', fromIdx);
+  const limit = nl === -1 ? content.length : nl;
+  let i = fromIdx;
+  while (i < limit) {
+    if (content[i] !== '`') { i += 1; continue; }
+    let run = 0;
+    while (i + run < limit && content[i + run] === '`') run += 1;
+    if (run === len) return i + run;
+    i += run;
+  }
+  return -1;
+}
+
+function tryConsumeFencedCode(content: string, start: number, ch: string, len: number): number {
+  const atStart = isAtLineStart(content, start);
+  if (len < 3 || (!atStart && ch !== '`')) return -1;
+  const nl = content.indexOf('\n', start + len);
+  const lineEnd = nl === -1 ? content.length : nl;
+  if (content.slice(start + len, lineEnd).includes(ch)) return -1;
+  const closeEnd = nl === -1 ? -1 : findFenceCloseEnd(content, nl + 1, ch, len, atStart);
+  if (closeEnd !== -1) return closeEnd;
+  return atStart ? content.length : -1;
+}
+
+function consumeCodeSpan(content: string, start: number, ch: string, len: number): number {
+  const fenceEnd = tryConsumeFencedCode(content, start, ch, len);
+  if (fenceEnd !== -1) return fenceEnd;
+  return ch === '`' ? findInlineBacktickEnd(content, start + len, len) : -1;
+}
+
+export function stripCodeFromMarkdown(content: string): string {
+  if (!content) return '';
+  let out = '';
+  let i = 0;
+  while (i < content.length) {
+    const ch = content[i];
+    if (ch !== '`' && ch !== '~') { out += ch; i += 1; continue; }
+    let len = 0;
+    while (i + len < content.length && content[i + len] === ch) len += 1;
+    const spanEnd = consumeCodeSpan(content, i, ch, len);
+    if (spanEnd !== -1) { out += ' '; i = spanEnd; continue; }
+    out += content.slice(i, i + len);
+    i += len;
+  }
+  return out;
+}
+
+export function extractPartnerMentions(content: string): string[] {
+  const cleaned = stripCodeFromMarkdown(content);
+  const found = new Set<string>();
+  for (const match of cleaned.matchAll(PARTNER_MENTION_RE)) {
+    const id = match[1]?.trim().toLowerCase();
+    if (id) found.add(id);
+  }
+  return [...found];
+}
+
+export function resolveEffectivePostMessageMentions(
+  content: string,
+  explicitMentions?: readonly string[],
+): string[] {
+  if (explicitMentions && explicitMentions.length > 0) {
+    const normalized = new Set<string>();
+    for (const raw of explicitMentions) {
+      const id = raw.trim().toLowerCase();
+      if (id) normalized.add(id);
+    }
+    if (normalized.size > 0) return [...normalized];
+  }
+  return extractPartnerMentions(content);
+}

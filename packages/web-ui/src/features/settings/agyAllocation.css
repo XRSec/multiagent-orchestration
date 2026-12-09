@@ -1,0 +1,240 @@
+/**
+ * Purpose: Scoped stylesheet for Antigravity account × model allocation matrix and sticky-routing strategy hint.
+ * Context: Shares Cindy design tokens from src/styles/tokens.css; supports light/dark themes and <= 640px horizontal scroll.
+ * Exports/Usage: Imported by AgyModelAllocationMatrix.tsx and AgyAccountsSection.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-agy-pool__strategy-hint {
+  padding: 8px 11px;
+  border-radius: var(--radius-composer);
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 22%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--focus-ring) 7%, var(--bg-elevated));
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mbot-agy-alloc {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000000 4%, transparent);
+  overflow: hidden;
+}
+
+.mbot-agy-alloc__toggle-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-agy-alloc__toggle-bar:hover {
+  background-color: color-mix(in srgb, var(--surface-hover) 55%, transparent);
+}
+
+.mbot-agy-alloc__toggle-bar:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.mbot-agy-alloc__toggle-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mbot-agy-alloc__toggle-label {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-agy-alloc__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+[data-theme='dark'] .mbot-agy-alloc {
+  background-color: color-mix(in srgb, var(--bg-elevated) 92%, var(--bg-surface));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.mbot-agy-alloc__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mbot-agy-alloc__title-block { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 260px; }
+.mbot-agy-alloc__title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.mbot-agy-alloc__title { margin: 0; font-size: 13px; font-weight: var(--weight-semibold); color: var(--text-primary); }
+.mbot-agy-alloc__sub { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--text-tertiary); }
+.mbot-agy-alloc__actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.mbot-agy-alloc-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-agy-alloc-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mbot-agy-alloc-table th,
+.mbot-agy-alloc-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.mbot-agy-alloc-table th + th,
+.mbot-agy-alloc-table td + td {
+  border-left: 1px solid color-mix(in srgb, var(--border-subtle) 55%, transparent);
+}
+
+.mbot-agy-alloc-table thead th {
+  background-color: color-mix(in srgb, var(--bg-surface) 68%, var(--bg-app));
+  border-bottom: 1px solid var(--border-subtle);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-agy-alloc-table tbody tr {
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-agy-alloc-table tbody tr:hover td {
+  background-color: color-mix(in srgb, var(--surface-hover) 65%, transparent);
+}
+
+.mbot-agy-alloc-table tfoot td {
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: none;
+  background-color: color-mix(in srgb, var(--bg-surface) 68%, var(--bg-app));
+  font-size: 11.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.mbot-agy-alloc__col-hint { font-size: 10.5px; font-weight: var(--weight-regular); color: var(--text-tertiary); }
+.mbot-agy-alloc__row--paused { opacity: 0.7; }
+
+.mbot-agy-alloc__account-cell { min-width: 196px; display: flex; flex-direction: column; gap: 5px; }
+.mbot-agy-alloc__account-top { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.mbot-agy-alloc__account-name {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  max-width: 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mbot-agy-alloc__account-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.mbot-agy-alloc__plan-select {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-keycap);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.mbot-agy-alloc__plan-select:focus-visible,
+.mbot-agy-alloc__num:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+.mbot-agy-alloc__weight-wrap { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-tertiary); }
+
+.mbot-agy-alloc__num {
+  width: 50px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius-keycap);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.mbot-agy-alloc__num--sm { width: 44px; }
+.mbot-agy-alloc-cell { display: flex; flex-direction: column; gap: 4px; min-width: 102px; }
+.mbot-agy-alloc-cell--disabled .mbot-agy-alloc__num {
+  opacity: 0.52;
+  color: var(--text-tertiary);
+  background-color: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  border: 1px dashed var(--border-subtle);
+}
+
+.mbot-agy-alloc-cell--disabled .mbot-agy-alloc-cell__bar { opacity: 0.55; }
+.mbot-agy-alloc-cell__top { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.mbot-agy-alloc-cell__share { font-family: var(--font-mono); font-size: 11px; font-weight: var(--weight-semibold); color: var(--text-secondary); }
+
+.mbot-agy-alloc-cell__toggle {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.mbot-agy-alloc-cell__toggle:hover:not(:disabled) { color: var(--text-primary); text-decoration: underline; }
+
+.mbot-agy-alloc-cell__bar {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--bg-chip) 70%, transparent);
+  overflow: hidden;
+}
+
+.mbot-agy-alloc-cell__fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--focus-ring) 72%, var(--bg-elevated));
+  transition: width var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-agy-alloc__total--warn { color: var(--status-warn); }
+
+@media (max-width: 640px) {
+  .mbot-agy-alloc__toggle-bar { padding: 8px 10px; }
+  .mbot-agy-alloc__body { padding: 8px 10px 10px; }
+  .mbot-agy-alloc__head { flex-direction: column; align-items: stretch; }
+  .mbot-agy-alloc__actions { justify-content: flex-start; }
+}

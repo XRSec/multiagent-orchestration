@@ -1,8 +1,8 @@
 ---
 doc_id: PROJ-REPO-OVERVIEW
 status: CURRENT
-version: 2.1.0
-last_verified: 2026-12-06
+version: 2.2.0
+last_verified: 2026-12-08
 language: en-US
 ---
 
@@ -18,9 +18,10 @@ Concentrate all MBot development inside `packages/`, `partners/`, `.agents/`, an
 | :--- | :--- | :--- | :--- |
 | `packages/agent-bridge/` | Production Core | `@multiagent/agent-bridge` (`src/index.ts`, `src/contracts.ts`): Folder-per-Partner compilers, loopback MCP warmup relay, `MbotRuntimeMcpServer` (`codemode` Meta-MCP), ACP tool/permission normalizer, AGY/Claude adapters, `SessionRunnerBroker`, `DaemonSessionSupervisor`, and `PartnerOrchestrationHub` | `CURRENT` |
 | `packages/daemon-server/` | Production Core | `@multiagent/daemon-server` (`src/index.ts`, `src/cli.ts`): persistent `node:sqlite` WAL HTTP/SSE server, `:4310/mcp` + `/mcp/runtime/:token` MCP host, `ManagedHarnessManager` (`Spawn-and-Wake` + `45s` `wait_harness`), `BundledPartnerSeeder`, `CompanionDistillerService`, `EpochStore`, `IdleReleaseWatcher`, `PendingQueueRecovery`, multi-source session import, and routine scheduler | `CURRENT` |
-| `packages/web-ui/` | Production Core | `@multiagent/web-ui` (`src/App.tsx`): Pure-Web Vite + React 19 Cindy macro shell × Antigravity micro-trajectory workbench (`Groups Workspace` + `Partners & Capabilities Hub`) | `CURRENT` |
+| `packages/web-ui/` | Production Core | `@multiagent/web-ui` (`src/App.tsx`): Pure-Web Vite + React 19 Cindy macro shell × Antigravity micro-trajectory workbench (`Groups Workspace`, `Usage` analytics, `Daemon` control, and `Partners & Capabilities Hub`) | `CURRENT` |
+| `packages/desktop/` | Production Core | Native Tauri 2 desktop shell **MBot** (`com.xrsec.mbot`, `src-tauri/src/lib.rs`, `macos_accel.rs`, `quit_policy.rs`): macOS `WKWebView` host with tray controls, 2-switch daemon/broker quit policy, and Core Animation/Metal acceleration | `CURRENT` |
 | `partners/` | Partner SSOT | Engine-agnostic Folder-per-Partner source bundles (`<partner-id>/{manifest.json,SOUL.md,mcp.json,skills/}`; reference bundles: `partners/research-auditor/`, `partners/track-dispatcher/`) | `CURRENT` |
-| `.agents/` | Orchestrator & Mounts | Workspace orchestrator agent (`.agents/agents/lead-orchestrator.md`) and compiled partner registry (`.agents/agents.json`) | `CURRENT` |
+| `.agents/` | Compiled Mount | Compiled partner registry mount (`.agents/agents.json` only; legacy loose `lead-orchestrator.md` removed) | `CURRENT` |
 | `.bridge/` | Ephemeral Build Cache | Git-ignored compiled partner Markdown and staged allowlisted skills (`.bridge/compiled-partners/`) | `GENERATED` |
 | `.mbot/` | Runtime State | Git-ignored default runtime state (`daemon.sqlite`, `broker.json`, `broker.sock`, `settings.json`, `seeded-bundled-partners.json`, materialized `partners/`, `dev-blackboard/`) | `GENERATED` |
 | `docs/` | Knowledge Tree | Progressive-disclosure agent documentation (`docs/INDEX.md`, `project/`, `design/mbot/`, `design/patterns/`, `research/`, `references/`) and operator intent ledger (`docs/intent-blackboard.json`) | `CURRENT` |

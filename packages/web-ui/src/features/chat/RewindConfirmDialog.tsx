@@ -1,23 +1,26 @@
 /**
  * Purpose: Cindy-style dual-option rewind confirmation dialog (chat-only vs chat+restore files) and fork action helper.
- * Context: Previews rewind impact on open, handles 409 SESSION_RUNNING conflict recovery, and refills composer draft on commit.
+ * Context: Previews inclusive rewind impact on open, handles 409 SESSION_RUNNING conflict recovery, and refills composer draft on commit.
  * Exports/Usage: Export RewindConfirmDialog, resolveRewindRestoreAvailability, executeRewindCommitAction, executeForkConversationAction.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./InlineUserMessageEditor.tsx.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./historyActionErrors.ts.
  */
 import { useEffect, useState } from 'react';
 import { AlertTriangle, FileText, RotateCcw, Undo2 } from 'lucide-react';
 import { Badge, Button, Dialog, showToast, type BadgeTone, type ShowToastInput } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
-import type {
-  ConversationRecord,
-  ForkConversationInput,
-  RewindAffectedFile,
-  RewindAffectedFileStatus,
-  RewindCommitInput,
-  RewindCommitResult,
-  RewindPreviewResult,
+import {
+  toScopeKey,
+  type ConversationRecord,
+  type ForkConversationInput,
+  type RewindAffectedFile,
+  type RewindAffectedFileStatus,
+  type RewindCommitInput,
+  type RewindCommitResult,
+  type RewindPreviewResult,
 } from '../../types/index.ts';
-import { extractHistoryActionErrorMessage, isSessionRunningError } from './InlineUserMessageEditor.tsx';
+import { requestComposerFocus } from '../composer/composerFocusBus.ts';
+import { clearMessageEdit } from '../composer/messageEditStore.ts';
+import { extractHistoryActionErrorMessage, isSessionRunningError } from './historyActionErrors.ts';
 import './rewindDialog.css';
 
 export interface RewindConfirmDialogProps {
@@ -44,6 +47,9 @@ export interface RewindCommitDeps {
   commitRewind: (conversationId: string, input: RewindCommitInput) => Promise<RewindCommitResult>;
   setDraft: (conversationId: string, threadId: string | null, content: string) => void;
   notifyToast: (input: ShowToastInput) => unknown;
+  focusComposer?: (scopeKey: string) => void;
+  clearMessageEdit?: (scopeKey: string) => void;
+  onClose?: () => void;
 }
 
 export type RewindCommitOutcome =
@@ -78,8 +84,8 @@ export function resolveRewindChatOnlyAvailability(preview: RewindPreviewResult):
   return {
     canRewindChatOnly: false,
     disabledHint: hasRestorableFiles
-      ? '该消息之后暂无可回退的后续消息，可选择右侧还原工作区文件'
-      : '当前消息之后暂无可回退的对话记录或工作区文件变更',
+      ? '从该消息起暂无可回退的对话记录，可选择右侧还原工作区文件'
+      : '从当前消息起暂无可回退的对话记录或工作区文件变更',
   };
 }
 
@@ -90,6 +96,17 @@ export function getAffectedFileStatusMeta(status: RewindAffectedFileStatus): { l
     case 'deleted': return { label: '已删除', tone: 'danger' };
     default: return { label: '变更', tone: 'neutral' };
   }
+}
+
+function buildRewindSuccessToast(result: RewindCommitResult): ShowToastInput {
+  const restoredCount = result.restoredFiles.length;
+  return {
+    kind: 'success',
+    title: restoredCount > 0 ? '已回退对话并还原文件' : '已回退对话',
+    detail: restoredCount > 0
+      ? `已移除 ${result.removedCount} 条消息，还原 ${restoredCount} 个文件`
+      : `已移除 ${result.removedCount} 条消息`,
+  };
 }
 
 export async function executeRewindCommitAction(
@@ -105,21 +122,19 @@ export async function executeRewindCommitAction(
   try {
     const result = await deps.commitRewind(input.conversationId, {
       targetMessageId: input.targetMessageId,
-      includeTarget: false,
+      includeTarget: true,
       restoreFiles: input.restoreFiles,
       ...(input.abortActive ? { abortActive: true } : {}),
       threadId: input.threadId,
     });
+    const scopeKey = toScopeKey(input.conversationId, input.threadId);
+    (deps.clearMessageEdit ?? clearMessageEdit)(scopeKey);
     if (result.draftText.trim().length > 0) {
       deps.setDraft(input.conversationId, input.threadId, result.draftText);
     }
-    deps.notifyToast({
-      kind: 'success',
-      title: result.restoredFiles.length > 0 ? '已回退对话并还原文件' : '已回退对话',
-      detail: result.restoredFiles.length > 0
-        ? `已移除 ${result.removedCount} 条消息，还原 ${result.restoredFiles.length} 个文件`
-        : `已移除 ${result.removedCount} 条消息`,
-    });
+    (deps.focusComposer ?? requestComposerFocus)(scopeKey);
+    deps.notifyToast(buildRewindSuccessToast(result));
+    deps.onClose?.();
     return { status: 'committed', result };
   } catch (err) {
     if (!input.abortActive && isSessionRunningError(err)) {
@@ -168,7 +183,7 @@ function useRewindPreviewEffect(
     setPreview(null);
     setPreviewError(null);
     daemonStore
-      .previewRewind(conversationId, { targetMessageId, includeTarget: false, threadId })
+      .previewRewind(conversationId, { targetMessageId, includeTarget: true, threadId })
       .then((res) => {
         if (!cancelled) setPreview(res);
       })
@@ -291,8 +306,10 @@ function RewindDialogBody({
   return (
     <div className="mbot-rewind-body">
       <div className="mbot-rewind-summary">
-        <span>即将回退至此消息节点</span>
-        <span className="mbot-rewind-summary__count">移除后续 {preview.messagesToRemove} 条消息</span>
+        <span>即将从此消息节点回退</span>
+        <span className="mbot-rewind-summary__count">
+          移除本条及后续共 {preview.messagesToRemove} 条消息，并将把该条消息内容回填至底部输入框
+        </span>
       </div>
       <RewindAffectedFileList files={preview.affectedFiles} />
       {bodyHint ? <div className="mbot-rewind-hint" data-testid={bodyHint.testId}><span>{bodyHint.text}</span></div> : null}
@@ -371,11 +388,18 @@ function useRewindCommitController(
     setCommitting(true);
     setCommitError(null);
     const outcome = await executeRewindCommitAction(
-      { commitRewind: daemonStore.commitRewind, setDraft: daemonStore.setDraft, notifyToast: showToast },
+      {
+        commitRewind: daemonStore.commitRewind,
+        setDraft: daemonStore.setDraft,
+        notifyToast: showToast,
+        focusComposer: requestComposerFocus,
+        clearMessageEdit,
+        onClose,
+      },
       { conversationId, threadId, targetMessageId, restoreFiles, abortActive },
     );
     setCommitting(false);
-    if (outcome.status === 'committed') { onClose(); return; }
+    if (outcome.status === 'committed') return;
     setConflictRestoreFiles(outcome.status === 'session_running' ? outcome.restoreFiles : null);
     setCommitError(outcome.message);
   };

@@ -14,13 +14,16 @@ import {
   AgyPartnerCompiler,
   ClaudeCodePartnerCompiler,
   GROUP_BLACKBOARD_CONTRACT,
+  createCodemodeToolsApi,
   createPartnerCompiler,
   extractCleanSoulBody,
   hasRuntimeEpochDrifted,
   loadPartnerSourceBundle,
   mapNativeToolName,
   mapNativeToolsForHarness,
+  materializeSkillsToDir,
   resolvePartnerRuntimeSnapshot,
+  type ExternalSkillSource,
 } from '../src/index.ts';
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -70,7 +73,7 @@ describe('Folder-per-Partner compilers', () => {
     const { frontmatter, body } = splitFrontmatterAndBody(compiledMd);
     assert.match(frontmatter, /^inheritCustomizations:\s*false$/m);
     assert.doesNotMatch(frontmatter, /inheritScopes/);
-    assert.match(frontmatter, /^skills:\s*\[\]$/m);
+    assert.match(frontmatter, /^skills:\n\s+- "evidence-verification"$/m);
     assert.match(frontmatter, /^mcpServers:\n\s+- name:\s*"?mbot-runtime"?$/m);
     assert.doesNotMatch(compiledMd, /unused_internal_admin/);
 
@@ -180,7 +183,18 @@ describe('Folder-per-Partner compilers', () => {
     assert.ok(body.startsWith(extractCleanSoulBody(rawSoul).trimEnd()));
     assert.ok(body.includes(GROUP_BLACKBOARD_CONTRACT));
     assert.match(body, /^evidence-verification: .+ \[sha256:[a-f0-9]{64}\]$/m);
-    assert.equal(artifact.compiledPluginDir, undefined, 'Compute-Lease must not emit compiledPluginDir');
+    assert.equal(
+      artifact.compiledPluginDir,
+      path.join(workspaceRoot, '.bridge', 'compiled-partners', 'claude-plugins', 'research-auditor'),
+    );
+    assert.equal(
+      fs.existsSync(path.join(artifact.compiledPluginDir!, '.claude-plugin', 'plugin.json')),
+      true,
+    );
+    assert.equal(
+      fs.existsSync(path.join(artifact.compiledPluginDir!, 'skills', 'evidence-verification', 'SKILL.md')),
+      true,
+    );
     assert.equal(
       artifact.compiledSkillsDir,
       path.join(workspaceRoot, '.bridge', 'compiled-partners', 'skills', 'research-auditor'),
@@ -320,6 +334,147 @@ describe('Folder-per-Partner compilers', () => {
     const projectedPath = path.join(runtimeAgyDir, '.agents', 'agents', 'research-auditor.md');
     assert.equal(fs.existsSync(projectedPath), true);
     assert.equal(fs.readFileSync(projectedPath, 'utf8'), fs.readFileSync(artifact.compiledFilePath, 'utf8'));
+    const projectedSkillMd = path.join(runtimeAgyDir, '.agents', 'skills', 'evidence-verification', 'SKILL.md');
+    assert.equal(fs.existsSync(projectedSkillMd), true);
+  });
+
+  it('resolves externalSkills across AGY/Claude compilers, keeps skills: [] when empty, and serves tools.read_skill + extraSkills', async () => {
+    const sandbox = createTempSandbox();
+    const workspaceRoot = path.join(sandbox, 'workspace');
+    const runtimeAgyDir = path.join(workspaceRoot, '.mbot', 'runtime', 'agy');
+    const partnerDir = path.join(sandbox, 'partners', 'ext-partner');
+    const extSkillDir = path.join(sandbox, 'external-skills', 'mbot-audit');
+    const turnSkillDir = path.join(sandbox, 'external-skills', 'turn-only-skill');
+    fs.mkdirSync(partnerDir, { recursive: true });
+    fs.mkdirSync(extSkillDir, { recursive: true });
+    fs.mkdirSync(path.join(turnSkillDir, 'refs'), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(extSkillDir, 'SKILL.md'),
+      '---\ndescription: External mbot audit skill\n---\nExternal body.',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(turnSkillDir, 'SKILL.md'),
+      '---\ndescription: Per-turn skill\n---\nTurn body.',
+      'utf8',
+    );
+    fs.writeFileSync(path.join(turnSkillDir, 'refs', 'note.txt'), 'TURN_REF_OK', 'utf8');
+    fs.writeFileSync(
+      path.join(partnerDir, 'manifest.json'),
+      JSON.stringify(
+        {
+          id: 'ext-partner',
+          name: 'External Partner',
+          description: 'Uses external skill',
+          modelTier: 'flash',
+          nativeTools: ['read_file'],
+          skills: ['mbot-audit'],
+          mcpServers: [],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(partnerDir, 'SOUL.md'), '# Ext Partner\nAudit carefully.', 'utf8');
+
+    const externalSkills: ExternalSkillSource[] = [
+      {
+        id: 'mbot-audit',
+        source: 'mbot',
+        sourceDir: extSkillDir,
+        skillMdPath: path.join(extSkillDir, 'SKILL.md'),
+      },
+    ];
+
+    const agyArtifact = await new AgyPartnerCompiler().compile({
+      partnerDir,
+      workspaceRoot,
+      runtimeAgyDir,
+      externalSkills,
+    });
+    const agyMd = fs.readFileSync(agyArtifact.compiledFilePath, 'utf8');
+    const { frontmatter } = splitFrontmatterAndBody(agyMd);
+    assert.match(frontmatter, /^inheritCustomizations:\s*false$/m);
+    assert.match(frontmatter, /^skills:\n\s+- "mbot-audit"$/m);
+    assert.equal(
+      fs.existsSync(path.join(runtimeAgyDir, '.agents', 'skills', 'mbot-audit', 'SKILL.md')),
+      true,
+    );
+
+    const claudeArtifact = await new ClaudeCodePartnerCompiler().compile({
+      partnerDir,
+      workspaceRoot,
+      externalSkills,
+    });
+    assert.ok(claudeArtifact.compiledPluginDir);
+    const pluginJson = JSON.parse(
+      fs.readFileSync(path.join(claudeArtifact.compiledPluginDir, '.claude-plugin', 'plugin.json'), 'utf8'),
+    ) as { name: string; version: string };
+    assert.equal(pluginJson.name, 'ext-partner');
+    assert.equal(pluginJson.version, '1.0.0');
+    assert.equal(
+      fs.existsSync(path.join(claudeArtifact.compiledPluginDir, 'skills', 'mbot-audit', 'SKILL.md')),
+      true,
+    );
+
+    let turnSkills: ExternalSkillSource[] = [];
+    const tools = createCodemodeToolsApi({
+      partnerId: 'ext-partner',
+      conversationId: 'conv-ext',
+      workspaceRoot,
+      snapshot: agyArtifact.snapshot,
+      extraSkills: () => turnSkills,
+    });
+    assert.equal((await tools.list_skills()).skills.map((s) => s.id).join(','), 'mbot-audit');
+    assert.match((await tools.read_skill({ id: 'mbot-audit' })).content, /External body/);
+    assert.match((await tools.load_skill({ id: 'mbot-audit' })).content, /External body/);
+    await assert.rejects(() => tools.read_skill({ id: 'turn-only-skill' }), /not granted/);
+
+    turnSkills = [
+      {
+        id: 'turn-only-skill',
+        description: 'Per-turn skill',
+        source: 'workspace',
+        sourceDir: turnSkillDir,
+        skillMdPath: path.join(turnSkillDir, 'SKILL.md'),
+      },
+    ];
+    assert.deepEqual(
+      (await tools.list_skills()).skills.map((s) => s.id),
+      ['mbot-audit', 'turn-only-skill'],
+    );
+    assert.equal(
+      (await tools.read_skill({ id: 'turn-only-skill', resourcePath: 'refs/note.txt' })).content,
+      'TURN_REF_OK',
+    );
+    await assert.rejects(
+      () => materializeSkillsToDir(path.join(sandbox, 'bad'), [{ id: '../escape', sourceDir: extSkillDir }]),
+      /Invalid skill identifier/,
+    );
+
+    // Zero-skill partner keeps skills: [] in AGY frontmatter
+    fs.writeFileSync(
+      path.join(partnerDir, 'manifest.json'),
+      JSON.stringify(
+        {
+          id: 'ext-partner',
+          name: 'External Partner',
+          description: 'No skills',
+          modelTier: 'flash',
+          nativeTools: ['read_file'],
+          skills: [],
+          mcpServers: [],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    const emptyAgy = await new AgyPartnerCompiler().compile({ partnerDir, workspaceRoot });
+    const emptyFm = splitFrontmatterAndBody(fs.readFileSync(emptyAgy.compiledFilePath, 'utf8')).frontmatter;
+    assert.match(emptyFm, /^skills:\s*\[\]$/m);
   });
 
   it('projects Claude prompts/<id>.md and rosters/<id>.json for unrestricted and delegatesTo allowlists', async () => {

@@ -1,0 +1,25 @@
+{
+  "id": "x-intel",
+  "name": "X 订阅官",
+  "description": "X (Twitter) 舆情情报与每日见闻订阅官：实时追踪 X (Twitter) 加密 KOL、AI 前沿动态与突发快讯，通过 ego-browser / read_twitter.mjs 抓取并聚类为高信噪比情报简报。",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [
+    "read-twitter",
+    "ego-browser"
+  ],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "intelligence"
+  ]
+}

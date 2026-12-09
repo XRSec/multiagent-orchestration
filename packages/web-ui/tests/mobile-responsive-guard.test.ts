@@ -66,6 +66,7 @@ const REQUIRED_MOBILE_CSS_ENTRIES: readonly string[] = [
   'features/settings/capabilities.css',
   'features/settings/smartRoutes.css',
   'features/settings/enginesSettings.css',
+  'features/settings/agyAccounts.css',
   'features/settings/claudeProvider.css',
   'features/partners/partners.css',
   'features/partners/partnerEditor.css',

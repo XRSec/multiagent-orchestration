@@ -5,8 +5,6 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
 import {
-  EFFORT_LEVELS,
-  SMART_ROUTE_PREFIX,
   extractSmartRouteId,
   isSmartRouteModelId,
   type CatalogModelEntry,
@@ -23,8 +21,14 @@ import {
   FALLBACK_CATALOG_MODELS,
   isModelEntryCompatibleWithEngine,
 } from './modelSelectorCompatibility.ts';
+import { buildSmartRouteCatalogEntries } from './smartRouteSelectorModel.ts';
 
 export { FALLBACK_CATALOG_MODELS, isModelEntryCompatibleWithEngine };
+export {
+  buildSmartRouteCatalogEntries,
+  formatSmartRouteStrategyLabel,
+  normalizeEffortStops,
+} from './smartRouteSelectorModel.ts';
 
 export const EFFORT_META: Record<
   EffortLevel,
@@ -88,41 +92,6 @@ export function buildModelSelectionPatch(
   };
 }
 
-function formatSmartRouteDescription(route: SmartRouteRecord): string {
-  const first = route.sources[0];
-  if (!first) return '0 个来源 · 未配置';
-  const preview = first.label?.trim() || first.modelId;
-  return `${route.sources.length} 个来源 · 按顺序用 · ${preview}`;
-}
-
-export function buildSmartRouteCatalogEntries(
-  routes: readonly SmartRouteRecord[],
-  catalog: readonly CatalogModelEntry[] = [],
-): CatalogModelEntry[] {
-  return routes.map((route) => {
-    const first = route.sources[0];
-    const match = first
-      ? catalog.find((c) => c.id === first.modelId && c.engine === first.engine && (!first.providerId || c.providerId === first.providerId))
-      : undefined;
-    const baseStops = match?.effortLevels && match.effortLevels.length > 0 ? match.effortLevels : (['low', 'medium', 'high', 'max'] as const);
-    const effortLevels = normalizeEffortStops(first?.effortLevel ? [...baseStops, first.effortLevel] : baseStops);
-    return {
-      id: `${SMART_ROUTE_PREFIX}${route.id}`,
-      name: route.name,
-      engine: first?.engine ?? 'agy',
-      providerName: '智能路由',
-      providerKind: 'smart-route',
-      group: '智能路由',
-      description: formatSmartRouteDescription(route),
-      isOrchestrator: false,
-      effortLevels,
-      defaultEffort: first?.effortLevel ?? match?.defaultEffort ?? 'high',
-      supportsUltracode: first?.engine === 'claude-code',
-      available: route.sources.length > 0,
-    };
-  });
-}
-
 export function resolveEffectiveCatalog(
   modelsCatalog: ModelsCatalogSnapshot | readonly CatalogModelEntry[] | null | undefined,
   options?: { readonly includeDisabled?: boolean },
@@ -180,13 +149,6 @@ export function resolveEffectiveEffort(
   return stops[stops.length - 1] ?? 'high';
 }
 
-export function normalizeEffortStops(levels: readonly EffortLevel[] | undefined): EffortLevel[] {
-  if (!levels || levels.length === 0) return ['low', 'medium', 'high'];
-  const validSet = new Set(levels);
-  const ordered = EFFORT_LEVELS.filter((lvl) => validSet.has(lvl));
-  return ordered.length > 0 ? ordered : ['low', 'medium', 'high'];
-}
-
 export interface ModelRowTrailingTuple {
   readonly engineBadge: 'Antigravity' | 'Claude';
   readonly effortBadge: string;
@@ -227,6 +189,23 @@ export interface SelectorTriggerSummary {
   readonly activeModel: CatalogModelEntry | undefined;
 }
 
+function resolveSmartRouteTriggerSummary(
+  engine: HarnessId,
+  cleanId: string,
+  routeId: string,
+  sortedModels: readonly CatalogModelEntry[],
+  smartRoutes: readonly SmartRouteRecord[],
+): SelectorTriggerSummary {
+  const route = smartRoutes.find((r) => r.id === routeId);
+  const routeEntry = route ? buildSmartRouteCatalogEntries([route], sortedModels)[0] : sortedModels.find((m) => m.id === cleanId);
+  return {
+    isInherit: false,
+    effectiveEngine: routeEntry?.engine ?? engine,
+    displayName: routeEntry?.name ?? routeId,
+    activeModel: routeEntry,
+  };
+}
+
 export function resolveSelectorTriggerSummary(
   engine: HarnessId,
   modelId: string | null | undefined,
@@ -240,16 +219,7 @@ export function resolveSelectorTriggerSummary(
   }
   const cleanId = modelId!.trim();
   const routeId = extractSmartRouteId(cleanId);
-  if (routeId) {
-    const route = smartRoutes.find((r) => r.id === routeId);
-    const routeEntry = route ? buildSmartRouteCatalogEntries([route], sortedModels)[0] : sortedModels.find((m) => m.id === cleanId);
-    return {
-      isInherit: false,
-      effectiveEngine: routeEntry?.engine ?? engine,
-      displayName: routeEntry?.name ?? routeId,
-      activeModel: routeEntry,
-    };
-  }
+  if (routeId) return resolveSmartRouteTriggerSummary(engine, cleanId, routeId, sortedModels, smartRoutes);
   const matched = sortedModels.find((m) => m.id === cleanId && m.engine === engine) ?? sortedModels.find((m) => m.id === cleanId);
   return {
     isInherit: false,

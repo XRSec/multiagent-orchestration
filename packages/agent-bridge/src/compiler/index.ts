@@ -16,7 +16,12 @@ export {
   resolvePartnerRuntimeSnapshot,
   type ResolvePartnerRuntimeSnapshotInput,
 } from './loader.ts';
-export { AgyPartnerCompiler, buildSubagentDispatchSpec } from './agy-compiler.ts';
+export {
+  AgyPartnerCompiler,
+  buildSubagentDispatchSpec,
+  pruneStaleRuntimeAgyAgents,
+  resolveAgyDelegatedAgents,
+} from './agy-compiler.ts';
 export { ClaudeCodePartnerCompiler } from './claude-code-compiler.ts';
 export {
   buildHarnessSubagentBindingBlock,

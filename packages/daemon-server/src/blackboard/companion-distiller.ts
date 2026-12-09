@@ -11,15 +11,16 @@ import {
   parseCompanionOutput,
   type ParsedCompanionOutput,
 } from './companion-distiller-prompts.ts';
+import type { Beat2DistilledItem } from './companion-multi-item.ts';
 import type { CompanionSessionStore } from './companion-session-store.ts';
 import { trimMessageForDistiller } from './message-trimmer.ts';
 import { estimateTokenCount, shouldBypassL0Perception } from './perception-distiller.ts';
-import type { DigestPatch } from './types.ts';
+import type { AffairPatch, DigestPatch } from './types.ts';
 
 export const DISTILL_PRE_TURN_TIMEOUT_MS = 2_800;
 export const COMPANION_TOKEN_WATERMARK = 80_000;
-export const EPOCH_SOFT_PREWARM_TOKENS = 180_000;
-export const EPOCH_HARD_ROLLOVER_TOKENS = 250_000;
+export const EPOCH_SOFT_PREWARM_TOKENS = 120_000;
+export const EPOCH_HARD_ROLLOVER_TOKENS = 160_000;
 export const EPOCH_TAIL_VERBATIM_TURNS = 5;
 
 const ALLOWED_SESSION_ROLE = 'primary';
@@ -31,6 +32,8 @@ export interface CompanionBriefResult {
   readonly fact: string;
   readonly inferredIntent: string;
   readonly anchors: readonly string[];
+  readonly normalized?: string;
+  readonly corrections?: readonly string[];
   readonly timedOut: boolean;
   readonly source: 'companion' | 'fallback';
 }
@@ -75,7 +78,13 @@ export interface Beat2DistilledPayload {
   readonly fact: string;
   readonly inferredIntent: string;
   readonly anchors: readonly string[];
+  readonly normalized?: string;
+  readonly corrections?: readonly string[];
+  readonly userText?: string;
+  readonly assistantReply?: string;
   readonly digestPatches?: readonly DigestPatch[];
+  readonly items?: readonly Beat2DistilledItem[];
+  readonly affairPatches?: readonly AffairPatch[];
   readonly toolFootprint?: string;
   readonly touchedFiles?: readonly string[];
   readonly source: 'companion' | 'fallback';
@@ -96,6 +105,7 @@ export interface Beat2PostTurnInput {
   readonly toolFootprint?: string;
   readonly touchedFiles?: readonly string[];
   readonly activeDigests?: readonly string[];
+  readonly activeAffairs?: readonly string[];
   readonly digestSeedHints?: readonly string[];
   readonly coalesceKey?: string;
   readonly onDistilled?: (payload: Beat2DistilledPayload) => void | Promise<void>;
@@ -256,9 +266,34 @@ function buildBriefResult(parsed: ParsedCompanionOutput, timedOut: boolean): Com
     fact: parsed.fact,
     inferredIntent: parsed.inferredIntent,
     anchors: parsed.anchors,
+    ...(parsed.normalized ? { normalized: parsed.normalized } : {}),
+    ...(parsed.corrections && parsed.corrections.length > 0 ? { corrections: parsed.corrections } : {}),
     timedOut,
     source: parsed.source,
   };
+}
+
+function pickBeat2OptionalPayload(
+  input: Beat2PostTurnInput,
+  parsed: ParsedCompanionOutput,
+  trimmedUserText?: string,
+): Partial<Beat2DistilledPayload> {
+  const reply = input.assistantReply ?? input.content;
+  const out: Record<string, unknown> = {};
+  const optArrays: ReadonlyArray<[string, readonly unknown[] | undefined]> = [
+    ['corrections', parsed.corrections],
+    ['digestPatches', parsed.digestPatches],
+    ['items', parsed.items],
+    ['affairPatches', parsed.affairPatches],
+    ['touchedFiles', input.touchedFiles],
+  ];
+  for (const [key, val] of optArrays) {
+    if (val && val.length > 0) out[key] = val;
+  }
+  if (parsed.normalized) out.normalized = parsed.normalized;
+  if (trimmedUserText) out.userText = trimmedUserText;
+  if (reply) out.assistantReply = reply;
+  return out as Partial<Beat2DistilledPayload>;
 }
 
 export class CompanionDistillerService {
@@ -407,7 +442,7 @@ export class CompanionDistillerService {
     try {
       const res = await this.runCompanionTurn(
         input.conversationId,
-        (seeds) => buildBeat2Prompt(input, trimmedReply, seeds, trimmedUserText, input.activeDigests),
+        (seeds) => buildBeat2Prompt(input, trimmedReply, seeds, trimmedUserText, input.activeDigests, input.activeAffairs),
         undefined,
         input.digestSeedHints,
       );
@@ -426,9 +461,8 @@ export class CompanionDistillerService {
       fact: parsed.fact,
       inferredIntent: parsed.inferredIntent,
       anchors: parsed.anchors,
-      ...(parsed.digestPatches && parsed.digestPatches.length > 0 ? { digestPatches: parsed.digestPatches } : {}),
+      ...pickBeat2OptionalPayload(input, parsed, trimmedUserText),
       toolFootprint: input.toolFootprint,
-      ...(input.touchedFiles && input.touchedFiles.length > 0 ? { touchedFiles: input.touchedFiles } : {}),
       source: parsed.source,
       rotatedCompanionSession: rotated,
       companionTokens: totalTokens,

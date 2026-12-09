@@ -1,0 +1,17 @@
+{
+  "id": "ops-hub",
+  "title": "服务器与软件运维",
+  "description": "远程服务器（VPS1 等）与本机 macOS 软件、CLI 工具链、代理网络配置及定时任务的长期运维台账与协同频道。",
+  "replyMode": "lead",
+  "cwdTemplate": "~",
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "ops-steward",
+      "role": "specialist"
+    }
+  ]
+}

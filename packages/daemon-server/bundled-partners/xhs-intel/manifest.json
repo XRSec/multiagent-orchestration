@@ -1,0 +1,24 @@
+{
+  "id": "xhs-intel",
+  "name": "小红书订阅官",
+  "description": "小红书内容订阅与趋势简报官：追踪小红书首页推荐、关注博主与指定关键词动态，通过 ego-browser 读取内容并聚类为结构化趋势与灵感简报。",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [
+    "ego-browser"
+  ],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "intelligence"
+  ]
+}

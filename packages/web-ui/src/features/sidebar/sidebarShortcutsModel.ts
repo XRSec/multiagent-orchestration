@@ -15,6 +15,7 @@ import {
   type SettingsTabId,
   type SidebarShortcutsConfig,
 } from '../../types/index.ts';
+import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 
 export interface SidebarSettingsAlert {
   readonly hasAlert: boolean;
@@ -225,7 +226,7 @@ function buildImportEntries(
 }
 
 function buildPartnerEntries(partners: readonly RegisteredPartnerRecord[]): CommandPaletteEntry[] {
-  return partners.map((partner) => ({
+  return filterSelectablePartners(partners).map((partner) => ({
     id: `partner:${partner.partnerId}`,
     section: 'partners',
     title: partner.name,

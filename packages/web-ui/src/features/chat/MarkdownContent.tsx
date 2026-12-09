@@ -4,7 +4,7 @@
  * Exports/Usage: Import MarkdownContent and MarkdownContentProps from './MarkdownContent.tsx'.
  * Prerequisites: React 19, lucide-react, ./markdownParser.ts, and ./trajectory.css.
  */
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Copy, FileText } from 'lucide-react';
 import {
   parseMarkdownBlocks,
@@ -103,41 +103,45 @@ function renderInlineSpans(spans: readonly MarkdownInlineSpan[], keyPrefix: stri
   });
 }
 
-function CodeTokenizedBody({ lines, lang }: { lines: readonly string[]; lang: string }) {
+const CodeTokenizedBody = memo(function CodeTokenizedBody({ lines, lang }: { lines: readonly string[]; lang: string }) {
+  const tokenizedLines = useMemo(
+    () => lines.map((line) => tokenizeCodeLine(line, lang)),
+    [lines, lang],
+  );
   return (
     <pre className="mbot-md__code-pre" dir="ltr">
       <code>
-        {lines.map((line, lineIdx) => (
+        {tokenizedLines.map((tokens, lineIdx) => (
           <Fragment key={lineIdx}>
-            {tokenizeCodeLine(line, lang).map((tok, tokIdx) =>
+            {tokens.map((tok, tokIdx) =>
               tok.kind === 'plain' ? (
                 <Fragment key={tokIdx}>{tok.value}</Fragment>
               ) : (
                 <span key={tokIdx} className={`mbot-tok-${tok.kind}`}>{tok.value}</span>
               ),
             )}
-            {lineIdx < lines.length - 1 ? '\n' : null}
+            {lineIdx < tokenizedLines.length - 1 ? '\n' : null}
           </Fragment>
         ))}
       </code>
     </pre>
   );
-}
+});
 
-function CodeBlockCard({ lang, code }: { lang: string; code: string }) {
+const CodeBlockCard = memo(function CodeBlockCard({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
-  const lines = code.length === 0 ? [''] : code.split('\n');
+  const lines = useMemo(() => (code.length === 0 ? [''] : code.split('\n')), [code]);
   const lineCount = code.length === 0 ? 0 : lines.length;
   const lineCountLabel = lineCount === 1 ? '1 line' : `${lineCount} lines`;
   const normalizedLang = lang.trim() ? lang.trim().toLowerCase() : 'text';
 
-  const handleCopy = () => {
+  const handleCopy = useCallback(() => {
     void copyTextToClipboard(code).then((ok) => {
       if (!ok) return;
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });
-  };
+  }, [code]);
 
   return (
     <div className="mbot-md__code-wrap">
@@ -159,7 +163,7 @@ function CodeBlockCard({ lang, code }: { lang: string; code: string }) {
       <CodeTokenizedBody lines={lines} lang={normalizedLang} />
     </div>
   );
-}
+});
 
 function renderHeading(depth: number, spans: readonly MarkdownInlineSpan[], key: string): ReactNode {
   const cls = `mbot-md__h mbot-md__h${Math.min(6, Math.max(1, depth))} chat-content-text`;
@@ -242,8 +246,8 @@ function renderBlock(block: MarkdownBlock, idx: number): ReactNode {
   }
 }
 
-export function MarkdownContent({ content, className = '' }: MarkdownContentProps) {
-  const blocks = parseMarkdownBlocks(content);
+export const MarkdownContent = memo(function MarkdownContent({ content, className = '' }: MarkdownContentProps) {
+  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
   const classes = ['mbot-md', className].filter(Boolean).join(' ');
   return <div className={classes}>{blocks.map((block, idx) => renderBlock(block, idx))}</div>;
-}
+});

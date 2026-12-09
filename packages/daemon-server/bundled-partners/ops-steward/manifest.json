@@ -1,0 +1,24 @@
+{
+  "id": "ops-steward",
+  "name": "运维管家",
+  "description": "专职管理 VPS 服务器（VPS1 等）、本机 macOS 软件/CLI/代理配置与变更台账，持续沉淀可追溯运维记忆",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultModel": "gemini-4-hydrogen",
+  "defaultEffort": "medium",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": true,
+  "subagent": true,
+  "inheritCustomizations": false,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [
+    "cslite-remote"
+  ],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "tags": [
+    "cindy-migrated",
+    "ops"
+  ]
+}

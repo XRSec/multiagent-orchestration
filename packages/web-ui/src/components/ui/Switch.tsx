@@ -13,6 +13,7 @@ export interface SwitchProps {
   label?: ReactNode;
   id?: string;
   ariaLabel?: string;
+  'data-testid'?: string;
 }
 
 export function Switch({
@@ -22,6 +23,7 @@ export function Switch({
   label,
   id,
   ariaLabel,
+  'data-testid': testId,
 }: SwitchProps) {
   const generatedId = useId();
   const controlId = id ?? generatedId;
@@ -34,6 +36,7 @@ export function Switch({
       className="mbot-switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      data-testid={testId}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
     >

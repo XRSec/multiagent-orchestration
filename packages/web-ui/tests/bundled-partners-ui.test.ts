@@ -63,7 +63,7 @@ function makeSummary(
 test('listBundledPartners and restoreBundledPartners handle REST contracts and DaemonApiError envelopes', async () => {
   const summaries: BundledPartnerTemplateSummary[] = [
     makeSummary('default', true, true),
-    makeSummary('mtcode', false, false),
+    makeSummary('mtcode-demo', false, false),
     makeSummary('lead-orchestrator', true, false),
     makeSummary('track-dispatcher', false, false),
   ];
@@ -83,22 +83,22 @@ test('listBundledPartners and restoreBundledPartners handle REST contracts and D
   assert.equal(calls[0]?.url, 'http://127.0.0.1:4310/api/partners/bundled');
   assert.equal(calls[0]?.method, 'GET');
   assert.equal(fetched.length, 4);
-  assert.equal(fetched[1]?.id, 'mtcode');
+  assert.equal(fetched[1]?.id, 'mtcode-demo');
 
   const restoreResult: RestoreBundledPartnersResult = {
-    restoredIds: ['mtcode', 'track-dispatcher'],
+    restoredIds: ['mtcode-demo', 'track-dispatcher'],
     skippedIds: ['default', 'lead-orchestrator'],
-    bundledIds: ['default', 'mtcode', 'lead-orchestrator', 'track-dispatcher'],
+    bundledIds: ['default', 'mtcode-demo', 'lead-orchestrator', 'track-dispatcher'],
     partners: [
       makePartner('default', { builtIn: true }),
-      makePartner('mtcode'),
+      makePartner('mtcode-demo'),
       makePartner('lead-orchestrator'),
       makePartner('track-dispatcher'),
     ],
   };
 
   const restored = await restoreBundledPartners(
-    { partnerIds: ['mtcode', 'track-dispatcher'], overwriteExisting: false },
+    { partnerIds: ['mtcode-demo', 'track-dispatcher'], overwriteExisting: false },
     {
       baseUrl: 'http://127.0.0.1:4310',
       fetch: async (input, init) => {
@@ -114,10 +114,10 @@ test('listBundledPartners and restoreBundledPartners handle REST contracts and D
   assert.equal(calls[1]?.url, 'http://127.0.0.1:4310/api/partners/restore-bundled');
   assert.equal(calls[1]?.method, 'POST');
   assert.deepEqual(JSON.parse(calls[1]?.body ?? '{}'), {
-    partnerIds: ['mtcode', 'track-dispatcher'],
+    partnerIds: ['mtcode-demo', 'track-dispatcher'],
     overwriteExisting: false,
   });
-  assert.deepEqual(restored.restoredIds, ['mtcode', 'track-dispatcher']);
+  assert.deepEqual(restored.restoredIds, ['mtcode-demo', 'track-dispatcher']);
 
   await assert.rejects(
     () =>
@@ -146,12 +146,12 @@ test('listBundledPartners and restoreBundledPartners handle REST contracts and D
 });
 
 test('daemonStore.listBundledPartners and restoreBundledPartners update reactive store partners state', async () => {
-  const summaries = [makeSummary('default', true, true), makeSummary('mtcode', false, false)];
+  const summaries = [makeSummary('default', true, true), makeSummary('mtcode-demo', false, false)];
   const restorePayload: RestoreBundledPartnersResult = {
-    restoredIds: ['mtcode'],
+    restoredIds: ['mtcode-demo'],
     skippedIds: [],
-    bundledIds: ['default', 'mtcode'],
-    partners: [makePartner('default', { builtIn: true }), makePartner('mtcode')],
+    bundledIds: ['default', 'mtcode-demo'],
+    partners: [makePartner('default', { builtIn: true }), makePartner('mtcode-demo')],
   };
 
   const store = createDaemonStore({
@@ -183,12 +183,12 @@ test('daemonStore.listBundledPartners and restoreBundledPartners update reactive
   assert.equal(listed.length, 2);
   assert.equal(notifications, 0);
 
-  const result = await store.restoreBundledPartners({ partnerIds: ['mtcode'], overwriteExisting: false });
-  assert.deepEqual(result.restoredIds, ['mtcode']);
+  const result = await store.restoreBundledPartners({ partnerIds: ['mtcode-demo'], overwriteExisting: false });
+  assert.deepEqual(result.restoredIds, ['mtcode-demo']);
   assert.equal(notifications, 1);
   assert.deepEqual(
     store.getState().partners.map((p) => p.partnerId),
-    ['default', 'mtcode'],
+    ['default', 'mtcode-demo'],
   );
   unsubscribe();
 });
@@ -201,6 +201,8 @@ test('isCustomDeletablePartner protects only default/MBot and allows deleting mt
   assert.equal(isCustomDeletablePartner({ partnerId: 'custom', builtIn: true }), false);
   assert.equal(isCustomDeletablePartner({ partnerId: 'custom', readOnly: true }), false);
   assert.equal(isCustomDeletablePartner({ partnerId: 'custom', useDefaultAgent: true }), false);
+  assert.equal(isCustomDeletablePartner({ partnerId: 'mtcode-demo', builtIn: false, readOnly: false, guideOnly: true }), false);
+  assert.equal(isCustomDeletablePartner({ id: 'mtcode-demo', builtIn: false, readOnly: false, manifest: { guideOnly: true } }), false);
 
   assert.equal(isCustomDeletablePartner({ partnerId: 'mtcode', builtIn: false, readOnly: false }), true);
   assert.equal(isCustomDeletablePartner({ partnerId: 'lead-orchestrator', builtIn: false, readOnly: false }), true);
@@ -211,15 +213,15 @@ test('isCustomDeletablePartner protects only default/MBot and allows deleting mt
 test('bundled partner selection helpers default to missing-only and handle overwriteExisting mode cleanly', () => {
   const partialMissing: BundledPartnerTemplateSummary[] = [
     makeSummary('default', true, true),
-    makeSummary('mtcode', false, false),
+    makeSummary('mtcode-demo', false, false),
     makeSummary('lead-orchestrator', true, false),
     makeSummary('track-dispatcher', false, false),
   ];
 
-  assert.deepEqual(getInitialSelectedBundledIds(partialMissing), ['mtcode', 'track-dispatcher']);
+  assert.deepEqual(getInitialSelectedBundledIds(partialMissing), ['mtcode-demo', 'track-dispatcher']);
   assert.deepEqual(
-    resolveEligibleRestorePartnerIds(partialMissing, ['default', 'mtcode'], false),
-    ['mtcode'],
+    resolveEligibleRestorePartnerIds(partialMissing, ['default', 'mtcode-demo'], false),
+    ['mtcode-demo'],
   );
   assert.equal(canSubmitBundledRestore(partialMissing, ['default'], false), false);
   assert.match(getBundledRestoreHint(partialMissing, ['default'], false) ?? '', /覆盖并重置/);
@@ -230,13 +232,13 @@ test('bundled partner selection helpers default to missing-only and handle overw
 
   const allInstalled: BundledPartnerTemplateSummary[] = [
     makeSummary('default', true, true),
-    makeSummary('mtcode', true, false),
+    makeSummary('mtcode-demo', true, false),
     makeSummary('lead-orchestrator', true, false),
     makeSummary('track-dispatcher', true, false),
   ];
   assert.deepEqual(getInitialSelectedBundledIds(allInstalled), []);
   const afterOverwriteOn = resolveBundledSelectionOnOverwriteToggle(allInstalled, [], true);
-  assert.deepEqual(afterOverwriteOn, ['default', 'mtcode', 'lead-orchestrator', 'track-dispatcher']);
+  assert.deepEqual(afterOverwriteOn, ['default', 'mtcode-demo', 'lead-orchestrator', 'track-dispatcher']);
   assert.equal(canSubmitBundledRestore(allInstalled, afterOverwriteOn, true), true);
   assert.equal(canSubmitBundledRestore(allInstalled, afterOverwriteOn, false), false);
 });

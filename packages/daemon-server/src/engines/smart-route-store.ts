@@ -29,6 +29,7 @@ function normalizeSource(source: SmartRouteSource): SmartRouteSource {
     modelId: source.modelId,
     ...(source.label ? { label: source.label } : {}),
     ...(source.effortLevel ? { effortLevel: source.effortLevel } : {}),
+    ...(source.tier ? { tier: source.tier } : {}),
   };
 }
 
@@ -115,6 +116,23 @@ export class SmartRouteStore {
     if (nextRoutes.length === routes.length) return false;
     this.#writeRoutes(nextRoutes);
     return true;
+  }
+
+  pruneProviderSources(providerId: string): { updatedRoutes: SmartRouteRecord[]; prunedCount: number } {
+    const targetId = providerId.trim();
+    const routes = this.#readRoutes();
+    if (!targetId || routes.length === 0) return { updatedRoutes: routes, prunedCount: 0 };
+    let prunedCount = 0;
+    const now = new Date().toISOString();
+    const updatedRoutes = routes.map((route) => {
+      const nextSources = route.sources.filter((source) => source.providerId !== targetId);
+      const removed = route.sources.length - nextSources.length;
+      if (removed === 0) return route;
+      prunedCount += removed;
+      return { ...route, sources: nextSources, updatedAt: now };
+    });
+    if (prunedCount > 0) this.#writeRoutes(updatedRoutes);
+    return { updatedRoutes, prunedCount };
   }
 
   #readRoutes(): SmartRouteRecord[] {

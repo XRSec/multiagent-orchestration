@@ -225,7 +225,7 @@ describe('Phase 8 session_epochs.harness & SessionIdResolver', () => {
 });
 
 describe('Phase 8 BlackboardTransactionDispatcher', () => {
-  it('accepts user & partner transactions, trims >800 char payloads, and respects Three-Gate skips', async () => {
+  it('accepts user & partner transactions, trims >2400 char payloads, and respects Three-Gate skips', async () => {
     const store = new DaemonSqliteStore(':memory:');
     seedPartnerAndConversation(store, 'conv-tx');
     const bb = new GroupBlackboardStore(store.db);
@@ -244,7 +244,7 @@ describe('Phase 8 BlackboardTransactionDispatcher', () => {
     assert.equal(r1.trimmed, false);
     assert.equal(r1.inferredIntent, null);
 
-    const longBody = `START_HEADER ${'x'.repeat(900)} END_FOOTER`;
+    const longBody = `START_HEADER ${'x'.repeat(2_500)} END_FOOTER`;
     const r2 = await dispatcher.dispatch({
       conversationId: 'conv-tx',
       sender: { kind: 'partner', id: 'coder' },

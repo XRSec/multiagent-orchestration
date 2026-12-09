@@ -8,9 +8,18 @@ export * from './contracts.ts';
 export * from './contracts-launch.ts';
 export * from './codemode/index.ts';
 export * from './compiler/index.ts';
-export { inferAgyModelTierFromModelId, syncAgyAgentFilesModelTier } from './compiler/agy-compiler.ts';
+export { filterAgyToolsForModel, inferAgyModelTierFromModelId, isAgyPlanExecuteModel, syncAgyAgentFilesModelTier, type SyncAgyAgentFilesOptions } from './compiler/agy-compiler.ts';
+export {
+  collectResolvedSkillEntries,
+  materializeSkillsToDir,
+  syncClaudePluginSkillsDir,
+  type ExternalSkillOrigin,
+  type ExternalSkillSource,
+  type MaterializeSkillEntry,
+} from './compiler/skill-projection-helper.ts';
 export * from './gateway/index.ts';
 export * from './harness/index.ts';
+export { sanitizeClaudeSessionName } from './harness/claude-code-stdio-transport.ts';
 export * from './daemon/index.ts';
 export * from './orchestration/index.ts';
 export * from './broker/index.ts';

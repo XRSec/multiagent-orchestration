@@ -1,0 +1,178 @@
+/**
+ * Purpose: Scoped styles for PartnerEnvironmentBar and its cross-environment resource diff card.
+ * Context: Embedded inside PartnerSettingsPanel below PartnerHomeHeader when remote profiles exist.
+ * Exports/Usage: Imported by PartnerEnvironmentBar.tsx.
+ * Prerequisites: src/styles/tokens.css loaded globally.
+ */
+
+.mbot-partner-env-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-partner-env-bar__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mbot-partner-env-bar__active {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-partner-env-bar__active-label {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+}
+
+.mbot-partner-env-bar__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-partner-env-bar__select {
+  height: 28px;
+  max-width: 220px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-composer);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+.mbot-partner-env-bar__select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.mbot-partner-env-bar__select:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-partner-env-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-partner-env-diff__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mbot-partner-env-diff__sha {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-partner-env-diff__hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+.mbot-partner-env-diff__error {
+  padding: 6px 9px;
+  border-radius: var(--radius-composer);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12px;
+}
+
+.mbot-partner-env-diff__items {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mbot-partner-env-diff__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 9px;
+  border-radius: var(--radius-composer);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.mbot-partner-env-diff__file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mbot-partner-env-diff__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.mbot-partner-env-diff__dot--same { background-color: var(--status-ok); }
+.mbot-partner-env-diff__dot--changed { background-color: var(--status-warn); }
+.mbot-partner-env-diff__dot--missing { background-color: var(--status-danger); }
+
+.mbot-partner-env-diff__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  text-align: right;
+  min-width: 0;
+}
+
+.mbot-partner-env-diff__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+@media (max-width: 640px) {
+  .mbot-partner-env-bar__row {
+    align-items: stretch;
+  }
+
+  .mbot-partner-env-bar__select {
+    max-width: 100%;
+    flex: 1 1 auto;
+  }
+
+  .mbot-partner-env-diff__item {
+    flex-wrap: wrap;
+  }
+}

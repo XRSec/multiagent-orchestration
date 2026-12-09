@@ -37,6 +37,27 @@ function parseCliArgs(argv: readonly string[]): BrokerCliArgs {
   return { stateDir, agyCommand, claudeCommand };
 }
 
+function createBrokerShutdownHandler(server: SessionRunnerBrokerServer): () => void {
+  let shuttingDown = false;
+  return (): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(1), 5_000);
+    forceTimer.unref();
+    void server.shutdown({ killSessions: true }).then(
+      () => {
+        clearTimeout(forceTimer);
+        process.exit(0);
+      },
+      (err: unknown) => {
+        clearTimeout(forceTimer);
+        process.stderr.write(`mbot-broker shutdown error: ${err instanceof Error ? err.message : String(err)}\n`);
+        process.exit(1);
+      },
+    );
+  };
+}
+
 export async function runBrokerCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const args = parseCliArgs(argv);
   const runtime = createPartnerBridgeRuntime({
@@ -58,15 +79,20 @@ export async function runBrokerCli(argv: readonly string[] = process.argv.slice(
     onStopped: () => resolveStopped?.(),
   });
 
-  process.on('SIGHUP', () => {});
-  const shutdownAndExit = () => {
-    void server.shutdown({ killSessions: true });
-  };
-  process.once('SIGINT', shutdownAndExit);
-  process.once('SIGTERM', shutdownAndExit);
+  const ignoreSighup = () => {};
+  const shutdown = createBrokerShutdownHandler(server);
+  process.on('SIGHUP', ignoreSighup);
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 
-  await server.start();
-  await stoppedPromise;
+  try {
+    await server.start();
+    await stoppedPromise;
+  } finally {
+    process.off('SIGHUP', ignoreSighup);
+    process.off('SIGINT', shutdown);
+    process.off('SIGTERM', shutdown);
+  }
 }
 
 const isEntrypoint =

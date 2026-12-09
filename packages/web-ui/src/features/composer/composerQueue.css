@@ -1,7 +1,7 @@
 /**
- * Purpose: Cindy/Linear-aligned styles for ComposerQueuePanel floating tray and ComposerQueueEditBanner.
- * Context: Uses tokens.css variables for translucent elevated surfaces, hairline dividers, soft hover rows, and reduced-motion guards.
- * Exports/Usage: Imported by ComposerQueuePanel.tsx and ComposerQueueEditBanner.tsx.
+ * Purpose: Cindy/Linear-aligned styles for ComposerQueuePanel floating tray, ComposerQueueEditBanner, and ComposerMessageEditBanner.
+ * Context: Uses tokens.css variables for solid elevated surfaces, hairline dividers, soft hover rows, and reduced-motion guards.
+ * Exports/Usage: Imported by ComposerQueuePanel.tsx, ComposerQueueEditBanner.tsx, and ComposerMessageEditBanner.tsx.
  * Prerequisites: src/styles/tokens.css.
  */
 
@@ -9,9 +9,7 @@
   display: flex;
   flex-direction: column;
   margin: 0 14px -1px;
-  background-color: color-mix(in srgb, var(--bg-elevated) 76%, var(--bg-sidebar));
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background-color: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-bottom: none;
   border-radius: 12px 12px 0 0;
@@ -246,6 +244,95 @@
   background-color: color-mix(in srgb, var(--focus-ring) 88%, #000000);
 }
 
+/* ---------------------------------------------------------------------------
+ * Slim Message-Edit (Rewind & Resend) Banner Inside Main ComposerBar
+ * --------------------------------------------------------------------------- */
+.mbot-message-edit-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--accent-thinking) 7%, var(--bg-chip));
+  border: 1px solid color-mix(in srgb, var(--accent-thinking) 24%, var(--border-subtle));
+}
+
+.mbot-message-edit-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-message-edit-banner__info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mbot-message-edit-banner__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--accent-thinking);
+  flex-shrink: 0;
+}
+
+.mbot-message-edit-banner__label {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-message-edit-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mbot-message-edit-banner__submit {
+  background-color: var(--accent-thinking);
+  color: #ffffff;
+}
+
+.mbot-message-edit-banner__submit:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent-thinking) 88%, #000000);
+}
+
+.mbot-message-edit-banner__conflict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--status-warn-soft);
+  color: var(--status-warn);
+  font-size: 12px;
+}
+
+.mbot-message-edit-banner__conflict-text {
+  font-weight: var(--weight-medium);
+}
+
+.mbot-message-edit-banner__abort-resend {
+  border-color: color-mix(in srgb, var(--status-warn) 35%, var(--border-subtle));
+  color: var(--text-primary);
+}
+
+.mbot-message-edit-banner__error {
+  padding: 4px 8px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12px;
+}
+
 @media (hover: none) {
   .mbot-queue-item__actions {
     opacity: 0.9;
@@ -316,6 +403,29 @@
   }
 
   .mbot-queue-edit-banner__actions button {
+    min-height: 36px;
+  }
+
+  .mbot-message-edit-banner {
+    padding: 6px 8px;
+  }
+
+  .mbot-message-edit-banner__row,
+  .mbot-message-edit-banner__conflict {
+    flex-wrap: wrap;
+  }
+
+  .mbot-message-edit-banner__label {
+    white-space: normal;
+  }
+
+  .mbot-message-edit-banner__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .mbot-message-edit-banner__actions button,
+  .mbot-message-edit-banner__abort-resend {
     min-height: 36px;
   }
 }

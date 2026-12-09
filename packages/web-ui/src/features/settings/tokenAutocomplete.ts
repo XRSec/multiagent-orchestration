@@ -1,7 +1,7 @@
 /**
  * Purpose: Pure DOM-free live preview & auto-completion parsers for Antigravity OAuth tokens and Claude Code env/JSON snippets.
  * Context: Powers real-time preview badges in TokenImportPanels and runs deterministically in Node unit tests.
- * Exports/Usage: Export maskSecretValue, parseAntigravityImportToken, and parseClaudeEnvSnippet.
+ * Exports/Usage: Export maskSecretValue, parseAntigravityImportToken, parseAntigravityBatchImportTokens, and parseClaudeEnvSnippet.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
 
@@ -216,4 +216,82 @@ export function parseClaudeEnvSnippet(rawInput: string): ClaudeEnvParseResult {
     return { valid: false, error: '未识别到 ANTHROPIC_AUTH_TOKEN、ANTHROPIC_API_KEY 或 ANTHROPIC_BASE_URL。' };
   }
   return { valid: true, baseUrl, urlProtocolAutoAdded: autoAdded, maskedApiKey, model: rawModel || null, customHeaders };
+}
+
+export interface AntigravityBatchImportPreviewItem {
+  ok: boolean;
+  email?: string;
+  maskedToken?: string;
+  error?: string;
+}
+
+export interface AntigravityBatchTokenParseResult {
+  validCount: number;
+  items: AntigravityBatchImportPreviewItem[];
+}
+
+function readOptionalEmail(obj: Record<string, unknown>): string | undefined {
+  return typeof obj.email === 'string' && obj.email.trim() ? obj.email.trim() : undefined;
+}
+
+function toBatchObjectItem(obj: Record<string, unknown>): AntigravityBatchImportPreviewItem {
+  const email = readOptionalEmail(obj);
+  const parsed = parseJsonAntigravityToken(obj);
+  if (parsed.valid) {
+    return { ok: true, ...(email ? { email } : {}), maskedToken: parsed.maskedRefreshToken };
+  }
+  return { ok: false, ...(email ? { email } : {}), error: parsed.error };
+}
+
+function toBatchUnknownItem(entry: unknown): AntigravityBatchImportPreviewItem {
+  if (typeof entry === 'string') {
+    const parsed = parseAntigravityImportToken(entry);
+    return parsed.valid
+      ? { ok: true, maskedToken: parsed.maskedRefreshToken }
+      : { ok: false, error: parsed.error };
+  }
+  if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+    return toBatchObjectItem(entry as Record<string, unknown>);
+  }
+  return { ok: false, error: '条目必须是 refresh_token 字符串或 OAuth JSON 对象。' };
+}
+
+function parseBatchJsonArray(trimmed: string): AntigravityBatchImportPreviewItem[] {
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return [{ ok: false, error: 'JSON 数组为空或格式不正确。' }];
+    }
+    return parsed.map(toBatchUnknownItem);
+  } catch {
+    return [{ ok: false, error: 'JSON 数组语法有误，请检查括号或引号。' }];
+  }
+}
+
+function parseBatchSingleOrLines(trimmed: string): AntigravityBatchImportPreviewItem[] {
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return [toBatchObjectItem(parsed as Record<string, unknown>)];
+      }
+      return [{ ok: false, error: 'JSON 顶层结构必须为对象或数组。' }];
+    } catch {
+      const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length <= 1) return [{ ok: false, error: 'JSON 语法格式有误，请检查括号或引号。' }];
+      return lines.map((line) => toBatchUnknownItem(line));
+    }
+  }
+  const lines = trimmed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.map((line) => toBatchUnknownItem(line));
+}
+
+export function parseAntigravityBatchImportTokens(rawInput: string): AntigravityBatchTokenParseResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { validCount: 0, items: [] };
+  const items = trimmed.startsWith('[')
+    ? parseBatchJsonArray(trimmed)
+    : parseBatchSingleOrLines(trimmed);
+  const validCount = items.filter((item) => item.ok).length;
+  return { validCount, items };
 }

@@ -1,6 +1,6 @@
 /**
  * Purpose: Bundled partner template discovery, first-run seeding to <stateDir>/partners, non-resurrection ledger, and restore logic.
- * Context: Ships sanitized default, mtcode, lead-orchestrator, and track-dispatcher templates while preserving operator customizations.
+ * Context: Ships sanitized default, mtcode-demo, lead-orchestrator, and track-dispatcher templates while preserving operator customizations.
  * Exports/Usage: Export BundledPartnerSeeder, BundledPartnerSeederOptions, and BundledTemplateEntry from './bundled-partner-seeder.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, and ../contracts.ts.
  */
@@ -12,8 +12,9 @@ import type { PartnerSourceBundle } from '@multiagent/agent-bridge/contracts';
 import type { BundledPartnerTemplateSummary } from '../contracts.ts';
 
 const DEFAULT_BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../../bundled-partners', import.meta.url));
-const BUNDLED_PRIORITY_ORDER = ['default', 'mtcode', 'lead-orchestrator', 'track-dispatcher'] as const;
+const BUNDLED_PRIORITY_ORDER = ['default', 'mtcode-demo', 'lead-orchestrator', 'lead-code', 'track-dispatcher'] as const;
 const SEEDED_LEDGER_FILE = 'seeded-bundled-partners.json';
+const SKIPPED_SKILL_ENTRY_NAMES = new Set(['.git', '.DS_Store']);
 
 const SYNTHETIC_DEFAULT_MANIFEST = {
   id: 'default',
@@ -102,6 +103,17 @@ function sortBundledTemplates(entries: BundledTemplateEntry[]): BundledTemplateE
   });
 }
 
+function copyDirRecursive(srcDir: string, destDir: string): void {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (SKIPPED_SKILL_ENTRY_NAMES.has(entry.name) || entry.name.endsWith('.lock')) continue;
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) copyDirRecursive(srcPath, destPath);
+    else if (entry.isFile()) fs.copyFileSync(srcPath, destPath);
+  }
+}
+
 function copyTemplateFiles(templateDir: string, targetDir: string): void {
   fs.mkdirSync(targetDir, { recursive: true });
   fs.copyFileSync(path.join(templateDir, 'manifest.json'), path.join(targetDir, 'manifest.json'));
@@ -110,6 +122,10 @@ function copyTemplateFiles(templateDir: string, targetDir: string): void {
   const destMcpPath = path.join(targetDir, 'mcp.json');
   if (fs.existsSync(srcMcpPath)) fs.copyFileSync(srcMcpPath, destMcpPath);
   else fs.writeFileSync(destMcpPath, '{\n  "servers": {}\n}\n', 'utf8');
+  const srcSkillsDir = path.join(templateDir, 'skills');
+  if (fs.existsSync(srcSkillsDir) && fs.statSync(srcSkillsDir).isDirectory()) {
+    copyDirRecursive(srcSkillsDir, path.join(targetDir, 'skills'));
+  }
 }
 
 function writeSyntheticDefaultFiles(targetDir: string): void {

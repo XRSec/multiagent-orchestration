@@ -1,0 +1,358 @@
+/**
+ * Purpose: SQLite WAL-backed store for group_blackboard_affairs with OCC revisions, 3-way merge, and workflow linkage.
+ * Context: Implements Track T34/T35 Pillar 1 affairs bus (todo / in_progress / awaiting_verify / done / dropped).
+ * Exports/Usage: Export GroupAffairsStore, ApplyAffairPatchesResult, AffairRevisionConflictError, AffairRoleForbiddenError.
+ * Prerequisites: Node >= 22.18.0 with built-in node:sqlite, ../db/blackboard-schema.ts, ./affair-occ-merge.ts.
+ */
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { initializeBlackboardSchema } from '../db/blackboard-schema.ts';
+import { asNumber, asOptString, asString, parseJson, type SqlRow } from '../db/schema.ts';
+import {
+  AffairRevisionConflictError,
+  AffairRoleForbiddenError,
+  SCALAR_AFFAIR_FIELDS,
+  computeMergedAffairRecord,
+  dedupeStrings,
+  normalizeAffairStatus,
+  normalizeAffairVerdict,
+  normalizeDeliverable,
+  normalizeDeliverables,
+  normalizeEvidenceItem,
+  normalizeEvidenceList,
+  sanitizePatchForRole,
+  type ScalarAffairField,
+} from './affair-occ-merge.ts';
+import type {
+  AffairDeliverableReceipt,
+  AffairPatch,
+  AffairVerificationEvidence,
+  BlackboardAffairRecord,
+  BlackboardAffairStatus,
+  GroupAffairsSnapshot,
+} from './workflow-types.ts';
+
+export { AffairRevisionConflictError, AffairRoleForbiddenError };
+
+export interface ApplyAffairPatchesResult {
+  readonly affairs: GroupAffairsSnapshot;
+  readonly applied: number;
+  readonly touchedKeys: readonly string[];
+}
+
+const AFFAIR_KEY_RE = /^a-(\d+)$/i;
+const PROTECTED_ENTRY_REF_RE = /^E-(\d+)(?:\.\d+)?$/i;
+
+function normalizeAffairKey(raw?: string | null): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const match = trimmed.match(AFFAIR_KEY_RE);
+  return match ? `A-${match[1]}` : trimmed;
+}
+
+function parseAffairRevision(raw: SqlRow['revision']): number {
+  if (raw === undefined || raw === null) return 1;
+  const num = asNumber(raw);
+  return Number.isFinite(num) && num >= 1 ? Math.trunc(num) : 1;
+}
+
+function mapAffairRow(row: SqlRow): BlackboardAffairRecord {
+  return {
+    id: asString(row.id),
+    conversationId: asString(row.conversation_id),
+    affairKey: asString(row.affair_key),
+    status: normalizeAffairStatus(row.status, 'todo'),
+    title: asString(row.title),
+    outcome: asOptString(row.outcome) ?? null,
+    owner: asOptString(row.owner) ?? null,
+    assignee: asOptString(row.assignee) ?? null,
+    workflowRunId: asOptString(row.workflow_run_id) ?? null,
+    stage: asOptString(row.stage) ?? null,
+    dependsOn: dedupeStrings(parseJson<string[]>(row.depends_on_json, [])),
+    fromEntries: dedupeStrings(parseJson<string[]>(row.from_entries_json, [])),
+    files: dedupeStrings(parseJson<string[]>(row.files_json, [])),
+    revision: parseAffairRevision(row.revision),
+    verdict: normalizeAffairVerdict(row.verdict, 'pending'),
+    deliverables: normalizeDeliverables(parseJson<unknown[]>(row.deliverables_json ?? '[]', [])),
+    evidence: normalizeEvidenceList(parseJson<unknown[]>(row.evidence_json ?? '[]', [])),
+    updatedAt: asString(row.updated_at),
+    createdAt: asString(row.created_at),
+  };
+}
+
+export class GroupAffairsStore {
+  readonly db: DatabaseSync;
+  readonly #fieldRevisions = new Map<string, Map<string, number>>();
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    initializeBlackboardSchema(this.db);
+  }
+
+  private withTx<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
+  private recordFieldRevisions(
+    conversationId: string,
+    affairKey: string,
+    fields: readonly ScalarAffairField[],
+    revision: number,
+    seedRevision?: number,
+  ): void {
+    const compositeKey = `${conversationId}:${affairKey}`;
+    let map = this.#fieldRevisions.get(compositeKey);
+    if (!map) {
+      map = new Map<string, number>();
+      if (seedRevision !== undefined) {
+        for (const field of SCALAR_AFFAIR_FIELDS) map.set(field, seedRevision);
+      }
+      this.#fieldRevisions.set(compositeKey, map);
+    }
+    for (const field of fields) map.set(field, revision);
+  }
+
+  listAffairs(conversationId: string): GroupAffairsSnapshot {
+    const rows = this.db
+      .prepare('SELECT * FROM group_blackboard_affairs WHERE conversation_id = ? ORDER BY updated_at DESC, rowid DESC')
+      .all(conversationId) as SqlRow[];
+    const done: BlackboardAffairRecord[] = [];
+    const awaitingVerify: BlackboardAffairRecord[] = [];
+    const inProgress: BlackboardAffairRecord[] = [];
+    const todo: BlackboardAffairRecord[] = [];
+    const dropped: BlackboardAffairRecord[] = [];
+    for (const row of rows) {
+      const record = mapAffairRow(row);
+      if (record.status === 'done') done.push(record);
+      else if (record.status === 'awaiting_verify') awaitingVerify.push(record);
+      else if (record.status === 'in_progress') inProgress.push(record);
+      else if (record.status === 'dropped') dropped.push(record);
+      else todo.push(record);
+    }
+    return { done, awaitingVerify, inProgress, todo, dropped };
+  }
+
+  getAffairByKey(conversationId: string, affairKey: string): BlackboardAffairRecord | null {
+    const key = normalizeAffairKey(affairKey);
+    if (!key) return null;
+    const row = this.db
+      .prepare('SELECT * FROM group_blackboard_affairs WHERE conversation_id = ? AND affair_key = ?')
+      .get(conversationId, key) as SqlRow | undefined;
+    return row ? mapAffairRow(row) : null;
+  }
+
+  getBoardRevision(conversationId: string): number {
+    const row = this.db
+      .prepare('SELECT COALESCE(SUM(revision), 0) AS total_rev FROM group_blackboard_affairs WHERE conversation_id = ?')
+      .get(conversationId) as { total_rev?: number } | undefined;
+    return Number(row?.total_rev ?? 0);
+  }
+
+  getActiveProtectedEntrySeqs(conversationId: string): Set<number> {
+    const rows = this.db
+      .prepare(
+        "SELECT from_entries_json FROM group_blackboard_affairs WHERE conversation_id = ? AND status IN ('todo', 'in_progress', 'awaiting_verify')",
+      )
+      .all(conversationId) as Array<{ from_entries_json?: string }>;
+    const protectedSeqs = new Set<number>();
+    for (const row of rows) {
+      const refs = parseJson<string[]>(row.from_entries_json ?? '[]', []);
+      for (const ref of refs) {
+        if (typeof ref !== 'string') continue;
+        const match = ref.trim().match(PROTECTED_ENTRY_REF_RE);
+        if (match) protectedSeqs.add(Number(match[1]));
+      }
+    }
+    return protectedSeqs;
+  }
+
+  private nextAffairKey(conversationId: string): string {
+    const rows = this.db
+      .prepare("SELECT affair_key FROM group_blackboard_affairs WHERE conversation_id = ? AND affair_key LIKE 'A-%'")
+      .all(conversationId) as Array<{ affair_key?: string }>;
+    let maxNum = 0;
+    for (const row of rows) {
+      const match = row.affair_key?.match(/^A-(\d+)$/);
+      if (match) maxNum = Math.max(maxNum, Number(match[1]));
+    }
+    return `A-${maxNum + 1}`;
+  }
+
+  private insertNewAffair(conversationId: string, affairKey: string, patch: AffairPatch, now: string): string {
+    const title = patch.title?.trim();
+    if (!title) throw new Error(`Affair ADD requires a non-empty title (key: ${affairKey})`);
+    const status = normalizeAffairStatus(patch.status, 'todo');
+    const verdict = normalizeAffairVerdict(patch.verdict, 'pending');
+    const deliverables = patch.deliverable ? [normalizeDeliverable(patch.deliverable)].filter(Boolean) : [];
+    const evidence = patch.evidence ? [normalizeEvidenceItem(patch.evidence)].filter(Boolean) : [];
+    this.db
+      .prepare(
+        `INSERT INTO group_blackboard_affairs
+           (id, conversation_id, affair_key, status, title, outcome, owner, assignee, workflow_run_id, stage,
+            depends_on_json, from_entries_json, files_json, revision, verdict, deliverables_json, evidence_json, updated_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        `bb_a_${randomUUID()}`,
+        conversationId,
+        affairKey,
+        status,
+        title,
+        patch.outcome ?? null,
+        patch.owner ?? null,
+        patch.assignee ?? null,
+        patch.workflowRunId ?? null,
+        patch.stage ?? null,
+        JSON.stringify(dedupeStrings(patch.dependsOn)),
+        JSON.stringify(dedupeStrings(patch.fromEntries)),
+        JSON.stringify(dedupeStrings(patch.files)),
+        verdict,
+        JSON.stringify(deliverables),
+        JSON.stringify(evidence),
+        now,
+        now,
+      );
+    this.recordFieldRevisions(conversationId, affairKey, SCALAR_AFFAIR_FIELDS, 1);
+    return affairKey;
+  }
+
+  private updateExistingAffair(
+    conversationId: string,
+    existing: BlackboardAffairRecord,
+    patch: AffairPatch,
+    now: string,
+  ): string {
+    const fieldRevs = this.#fieldRevisions.get(`${conversationId}:${existing.affairKey}`);
+    const { next, changedScalarFields } = computeMergedAffairRecord(existing, patch, fieldRevs, now);
+    this.db
+      .prepare(
+        `UPDATE group_blackboard_affairs
+         SET status = ?, title = ?, outcome = ?, owner = ?, assignee = ?, workflow_run_id = ?, stage = ?,
+             depends_on_json = ?, from_entries_json = ?, files_json = ?,
+             revision = ?, verdict = ?, deliverables_json = ?, evidence_json = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        next.status,
+        next.title,
+        next.outcome,
+        next.owner,
+        next.assignee,
+        next.workflowRunId,
+        next.stage,
+        JSON.stringify(next.dependsOn),
+        JSON.stringify(next.fromEntries),
+        JSON.stringify(next.files),
+        next.revision,
+        next.verdict,
+        JSON.stringify(next.deliverables),
+        JSON.stringify(next.evidence),
+        next.updatedAt,
+        existing.id,
+      );
+    this.recordFieldRevisions(conversationId, existing.affairKey, changedScalarFields, next.revision, existing.revision);
+    return existing.affairKey;
+  }
+
+  private applySinglePatch(conversationId: string, patch: AffairPatch, now: string): string {
+    const normalizedKey = normalizeAffairKey(patch.affairKey);
+    if (patch.action === 'ADD') {
+      const targetKey = normalizedKey ?? this.nextAffairKey(conversationId);
+      const existing = normalizedKey ? this.getAffairByKey(conversationId, targetKey) : null;
+      const safePatch = sanitizePatchForRole(patch, existing);
+      return existing
+        ? this.updateExistingAffair(conversationId, existing, safePatch, now)
+        : this.insertNewAffair(conversationId, targetKey, safePatch, now);
+    }
+    if (!normalizedKey) throw new Error(`Affair ${patch.action} requires affairKey`);
+    const existing = this.getAffairByKey(conversationId, normalizedKey);
+    if (!existing) throw new Error(`Affair not found: ${normalizedKey}`);
+    const safePatch = sanitizePatchForRole(patch, existing);
+    return this.updateExistingAffair(conversationId, existing, safePatch, now);
+  }
+
+  applyAffairPatches(conversationId: string, patches: readonly AffairPatch[]): ApplyAffairPatchesResult {
+    if (patches.length === 0) {
+      return { affairs: this.listAffairs(conversationId), applied: 0, touchedKeys: [] };
+    }
+    const touchedKeys = this.withTx(() => {
+      const now = new Date().toISOString();
+      const keys: string[] = [];
+      for (const patch of patches) {
+        keys.push(this.applySinglePatch(conversationId, patch, now));
+      }
+      return keys;
+    });
+    return { affairs: this.listAffairs(conversationId), applied: touchedKeys.length, touchedKeys };
+  }
+
+  appendDeliverableReceipt(
+    conversationId: string,
+    affairKey: string,
+    receipt: AffairDeliverableReceipt,
+    options?: { advanceToAwaitingVerify?: boolean },
+  ): BlackboardAffairRecord | null {
+    const existing = this.getAffairByKey(conversationId, affairKey);
+    if (!existing) return null;
+    this.applyAffairPatches(conversationId, [
+      {
+        action: 'UPDATE',
+        affairKey: existing.affairKey,
+        actorRole: 'worker',
+        files: receipt.files,
+        deliverable: receipt,
+        ...(options?.advanceToAwaitingVerify ? { status: 'awaiting_verify' } : {}),
+      },
+    ]);
+    return this.getAffairByKey(conversationId, existing.affairKey);
+  }
+
+  appendVerificationEvidence(
+    conversationId: string,
+    affairKey: string,
+    evidence: AffairVerificationEvidence,
+  ): BlackboardAffairRecord | null {
+    const existing = this.getAffairByKey(conversationId, affairKey);
+    if (!existing) return null;
+    this.applyAffairPatches(conversationId, [
+      {
+        action: 'UPDATE',
+        affairKey: existing.affairKey,
+        actorRole: 'verifier',
+        verdict: evidence.verdict,
+        evidence,
+      },
+    ]);
+    return this.getAffairByKey(conversationId, existing.affairKey);
+  }
+
+  linkWorkflowToAffair(
+    conversationId: string,
+    affairKey: string,
+    workflowRunId: string,
+    stage: string | null,
+    status: BlackboardAffairStatus = 'in_progress',
+  ): BlackboardAffairRecord | null {
+    const existing = this.getAffairByKey(conversationId, affairKey);
+    if (!existing) return null;
+    this.withTx(() => {
+      this.updateExistingAffair(
+        conversationId,
+        existing,
+        { action: 'UPDATE', actorRole: 'lead', workflowRunId, stage, status },
+        new Date().toISOString(),
+      );
+    });
+    return this.getAffairByKey(conversationId, existing.affairKey);
+  }
+}

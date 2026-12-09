@@ -4,7 +4,7 @@
  * Exports/Usage: Export App for src/main.tsx.
  * Prerequisites: React 19, lucide-react, ./components/ui/index.ts, ./features/*, ./store/daemonStore.ts.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertTriangle, Menu, RefreshCw, SquarePen } from 'lucide-react';
 import { Button, ToastContainer } from './components/ui/index.ts';
 import { ChatTimelinePane, LiveRunningTasksBottomOrb } from './features/chat/index.ts';
@@ -12,19 +12,39 @@ import { ComposerBar } from './features/composer/index.ts';
 import { GlobalFileViewerHost } from './features/file-viewer/index.ts';
 import { NewCollaborationHome } from './features/home/index.ts';
 import { SessionImportModal } from './features/import/index.ts';
-import { PartnerSettingsDrawer } from './features/partners/index.ts';
 import { SettingsView } from './features/settings/index.ts';
 import { SidebarPane } from './features/sidebar/index.ts';
-import { readConvIdFromSearch } from './features/sidebar/conversationRowActions.ts';
+import {
+  SidebarPeekContext,
+  buildShellLayoutMeta,
+  buildSidebarPanePeekProps,
+  buildSidebarPeekContextValue,
+  useSidebarPeek,
+} from './features/sidebar/useSidebarPeek.ts';
+import './features/sidebar/sidebarPeek.css';
+import { buildCompanionSubagentNode } from './features/sidebar/sidebarSubagentTree.ts';
 import { MobileNavContext } from './features/sidebar/mobileNavContext.ts';
 import { CommandPaletteDialog } from './features/sidebar/CommandPaletteDialog.tsx';
 import { SubagentColumnsHost } from './features/subagent-columns/index.ts';
 import { ConversationInlineCards } from './features/threads-cards/index.ts';
-import { WorkspaceHubPane, useWorkspaceHubStore } from './features/workspace-hub/index.ts';
+import { RightInspectorPaneHost, WorkspaceHubPane, useWorkspaceHubStore } from './features/workspace-hub/index.ts';
 import { daemonStore, useDaemonStore } from './store/daemonStore.ts';
-import { isSubagentRouteVisible } from './store/subagentRouteModel.ts';
+import { collectConversationSubagentOptions, isSubagentRouteVisible } from './store/subagentRouteModel.ts';
 import { useSubagentRouteStore } from './store/subagentRouteStore.ts';
-import type { WorkbenchNavTab } from './types/index.ts';
+import { useGlobalRunningTasksSync } from './store/useGlobalRunningTasksSync.ts';
+import { toScopeKey, type SubagentPaneEntry, type WorkbenchNavTab } from './types/index.ts';
+import {
+  clearPendingSubagentTarget,
+  getPendingDeepLinkTarget,
+  hasDeepLinkSubagentAnchor,
+  parseWorkbenchDeepLink,
+  setPendingDeepLinkTarget,
+  subscribeDeepLinkTarget,
+  type ParsedWorkbenchDeepLink,
+} from './utils/deepLinks.ts';
+import { setWindowThemeSurface } from './utils/desktopBridge.ts';
+import { syncDesktopTitlebarAttr } from './utils/desktopTitlebar.ts';
+import { bootstrapWithDesktopPortSync } from './utils/desktopPortSync.ts';
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -40,32 +60,7 @@ function isNonEmptyEditableTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-function handleWorkbenchKeyDown(event: KeyboardEvent, onToggleCommandPalette: () => void): void {
-  if (event.defaultPrevented || event.isComposing || event.altKey) return;
-  const isCmdK = (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'k';
-  const hasBlockingOverlay = Boolean(
-    document.querySelector('.mbot-modal-scrim:not(.mbot-cmdk-scrim), .mbot-drawer-scrim, .mbot-file-viewer-scrim'),
-  );
-  if (document.querySelector('.mbot-slot-picker-popover')) return;
-  if (hasBlockingOverlay) return;
-  if (isCmdK) {
-    event.preventDefault();
-    onToggleCommandPalette();
-    return;
-  }
-  if (document.querySelector('.mbot-cmdk-scrim')) return;
-
-  if (event.key === 'Escape' && daemonStore.getState().activeNav === 'settings') {
-    if (isEditableElement(event.target)) {
-      (event.target as HTMLElement).blur();
-      return;
-    }
-    event.preventDefault();
-    daemonStore.closeSettings();
-    return;
-  }
-
-  if (!(event.metaKey || event.ctrlKey)) return;
+function handleWorkbenchMetaShortcut(event: KeyboardEvent): void {
   const key = event.key.toLowerCase();
   if (!event.shiftKey && key === ',') {
     event.preventDefault();
@@ -73,15 +68,35 @@ function handleWorkbenchKeyDown(event: KeyboardEvent, onToggleCommandPalette: ()
     else daemonStore.openSettings();
     return;
   }
-  if (event.shiftKey && key === 'o') {
+  if ((event.shiftKey && key === 'o') || (!event.shiftKey && key === 'n' && !isNonEmptyEditableTarget(event.target))) {
     event.preventDefault();
     daemonStore.openNewCollaborationHome();
+  }
+}
+
+function isWorkbenchKeyBlocked(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing || event.altKey) return true;
+  return Boolean(document.querySelector('.mbot-slot-picker-popover, .mbot-modal-scrim:not(.mbot-cmdk-scrim), .mbot-drawer-scrim, .mbot-file-viewer-scrim'));
+}
+
+function handleSettingsEscapeKey(event: KeyboardEvent): boolean {
+  if (event.key !== 'Escape' || daemonStore.getState().activeNav !== 'settings') return false;
+  if (isEditableElement(event.target)) { (event.target as HTMLElement).blur(); return true; }
+  event.preventDefault();
+  daemonStore.closeSettings();
+  return true;
+}
+
+function handleWorkbenchKeyDown(event: KeyboardEvent, onToggleCommandPalette: () => void): void {
+  if (isWorkbenchKeyBlocked(event)) return;
+  const hasMod = event.metaKey || event.ctrlKey;
+  if (hasMod && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    onToggleCommandPalette();
     return;
   }
-  if (!event.shiftKey && key === 'n' && !isNonEmptyEditableTarget(event.target)) {
-    event.preventDefault();
-    daemonStore.openNewCollaborationHome();
-  }
+  if (document.querySelector('.mbot-cmdk-scrim') || handleSettingsEscapeKey(event)) return;
+  if (hasMod) handleWorkbenchMetaShortcut(event);
 }
 
 function useGlobalWorkbenchShortcuts(
@@ -161,6 +176,7 @@ function ChatWorkspace({
         <section className="mbot-shell__center" aria-label="新建多智能体协作">
           <NewCollaborationHome />
         </section>
+        <RightInspectorPaneHost />
       </div>
     );
   }
@@ -171,6 +187,7 @@ function ChatWorkspace({
         <ActiveChatCenter conversationId={activeConversationId} hasOpenSubagentPanes={hasOpenSubagentPanes} />
       ) : null}
       <WorkspaceHubPane conversationId={activeConversationId} />
+      <RightInspectorPaneHost />
     </div>
   );
 }
@@ -231,7 +248,7 @@ function MobileHomeTopbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       <button
         type="button"
         className="mbot-mobile-topbar__action-btn"
-        aria-label="新建群组对话"
+        aria-label="新建对话"
         onClick={() => daemonStore.openNewCollaborationHome()}
       >
         <SquarePen size={16} strokeWidth={1.8} aria-hidden="true" />
@@ -240,26 +257,101 @@ function MobileHomeTopbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   );
 }
 
-function useInitialConversationDeepLink(): void {
-  const conversations = useDaemonStore((s) => s.conversations);
+function readCurrentSearchDeepLink(): ParsedWorkbenchDeepLink {
+  return parseWorkbenchDeepLink(typeof window !== 'undefined' ? window.location.search : '');
+}
+
+function resolveDeepLinkSubagentLineage(
+  target: ParsedWorkbenchDeepLink,
+  conversationId: string,
+): readonly SubagentPaneEntry[] | null {
+  if (target.isCompanion) return [buildCompanionSubagentNode(conversationId).paneEntry];
+  const state = daemonStore.getState();
+  const scopeKey = toScopeKey(conversationId, target.threadId);
+  const options = collectConversationSubagentOptions({
+    conversationId,
+    threadId: target.threadId,
+    activeTurns: state.activeTurnsByScope[scopeKey],
+    messages: state.messagesByScope[scopeKey],
+    managedRuns: state.managedHarnessesByConv[conversationId],
+  });
+  if (target.managedRunId) {
+    return options.find((o) => o.managedRunId === target.managedRunId)?.lineage ?? null;
+  }
+  if (target.subagentToolCallId) {
+    const match = options.find((o) => {
+      const ids = o.paneEntry.pathToolCallIds;
+      return ids[ids.length - 1] === target.subagentToolCallId || o.paneEntry.rootToolCallId === target.subagentToolCallId;
+    });
+    return match?.lineage ?? null;
+  }
+  return null;
+}
+
+async function applyConversationDeepLinkSelection(parsed: ParsedWorkbenchDeepLink): Promise<void> {
+  if (!parsed.convId) return;
+  if (daemonStore.getState().activeNav !== 'chat') daemonStore.setActiveNav('chat');
+  if (daemonStore.getState().activeConversationId !== parsed.convId) {
+    await daemonStore.selectConversation(parsed.convId);
+  }
+  if (parsed.threadId && daemonStore.getState().activeThreadId !== parsed.threadId) {
+    await daemonStore.openThread(parsed.convId, parsed.threadId);
+  } else if (!parsed.threadId && daemonStore.getState().activeThreadId !== null) {
+    daemonStore.closeThread();
+  }
+}
+
+function usePendingSubagentDeepLink(): void {
+  const pendingTarget = useSyncExternalStore(subscribeDeepLinkTarget, getPendingDeepLinkTarget, getPendingDeepLinkTarget);
   const activeConversationId = useDaemonStore((s) => s.activeConversationId);
-  const appliedRef = useRef(false);
+  const convId = pendingTarget?.convId ?? '';
+  const scopeKey = convId ? toScopeKey(convId, pendingTarget?.threadId ?? null) : '';
+  const scopeMessages = useDaemonStore((s) => (scopeKey ? s.messagesByScope[scopeKey] : undefined));
+  const scopeTurns = useDaemonStore((s) => (scopeKey ? s.activeTurnsByScope[scopeKey] : undefined));
+  const managedRuns = useDaemonStore((s) => (convId ? s.managedHarnessesByConv[convId] : undefined));
 
   useEffect(() => {
-    if (appliedRef.current || typeof window === 'undefined') return;
-    const targetId = readConvIdFromSearch(window.location.search);
-    if (!targetId) {
-      appliedRef.current = true;
+    if (!activeConversationId || !pendingTarget || !hasDeepLinkSubagentAnchor(pendingTarget) || activeConversationId !== pendingTarget.convId) return;
+    const lineage = resolveDeepLinkSubagentLineage(pendingTarget, activeConversationId);
+    if (!lineage || lineage.length === 0) return;
+    for (const pane of lineage) daemonStore.openSubagentPane(pane);
+    clearPendingSubagentTarget();
+  }, [pendingTarget, activeConversationId, scopeMessages, scopeTurns, managedRuns]);
+}
+
+function useInitialConversationDeepLink(): void {
+  const conversations = useDaemonStore((s) => s.conversations);
+  const [navState, setNavState] = useState<{ seq: number; parsed: ParsedWorkbenchDeepLink }>(() => ({
+    seq: 0,
+    parsed: readCurrentSearchDeepLink(),
+  }));
+  const appliedSeqRef = useRef(-1);
+  usePendingSubagentDeepLink();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const next = readCurrentSearchDeepLink();
+      if (!hasDeepLinkSubagentAnchor(next)) daemonStore.clearSubagentPanes();
+      setNavState((prev) => ({ seq: prev.seq + 1, parsed: next }));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (appliedSeqRef.current === navState.seq || typeof window === 'undefined') return;
+    const { parsed } = navState;
+    if (!parsed.convId) {
+      appliedSeqRef.current = navState.seq;
+      setPendingDeepLinkTarget(null);
       return;
     }
-    const match = conversations.find((c) => c.id === targetId);
-    if (!match) return;
-    appliedRef.current = true;
-    if (daemonStore.getState().activeNav !== 'chat') daemonStore.setActiveNav('chat');
-    if (activeConversationId !== match.id) {
-      void daemonStore.selectConversation(match.id);
-    }
-  }, [conversations, activeConversationId]);
+    if (!conversations.some((c) => c.id === parsed.convId)) return;
+    appliedSeqRef.current = navState.seq;
+    setPendingDeepLinkTarget(parsed);
+    void applyConversationDeepLinkSelection(parsed);
+  }, [conversations, navState]);
 }
 
 function useDaemonShellLifecycle(
@@ -271,12 +363,14 @@ function useDaemonShellLifecycle(
   useInitialConversationDeepLink();
 
   useEffect(() => {
-    void daemonStore.bootstrap();
+    syncDesktopTitlebarAttr();
+    void bootstrapWithDesktopPortSync();
     return () => daemonStore.disconnectSse();
   }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    void setWindowThemeSurface(theme === 'dark');
   }, [theme]);
 }
 
@@ -342,50 +436,64 @@ function useSidebarAutoRail(params: {
   return { effectiveCollapsed, handleExpandFromRail };
 }
 
-export function App() {
-  const theme = useDaemonStore((s) => s.theme);
-  const activeNav = useDaemonStore((s) => s.activeNav);
-  const activeConversationId = useDaemonStore((s) => s.activeConversationId);
-  const sidebarCollapsed = useDaemonStore((s) => s.sidebarCollapsed);
-  const sidebarWidth = useDaemonStore((s) => s.sidebarWidth);
-  const lastError = useDaemonStore((s) => s.lastError);
+function useAppShellState() {
+  const theme = useDaemonStore((s) => s.theme), activeNav = useDaemonStore((s) => s.activeNav);
+  const activeConversationId = useDaemonStore((s) => s.activeConversationId), sidebarCollapsed = useDaemonStore((s) => s.sidebarCollapsed);
+  const sidebarWidth = useDaemonStore((s) => s.sidebarWidth), lastError = useDaemonStore((s) => s.lastError);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-
-  const toggleCommandPalette = useCallback(() => setCommandPaletteOpen((prev) => !prev), []);
+  const toggleCommandPalette = useCallback(() => setCommandPaletteOpen((p) => !p), []);
   const openCommandPalette = useCallback(() => setCommandPaletteOpen(true), []);
   useDaemonShellLifecycle(theme, toggleCommandPalette, openCommandPalette);
-  const { isMobile, mobileSidebarOpen, setMobileSidebarOpen, mobileNavValue } = useMobileNavState();
+  useGlobalRunningTasksSync();
+  const mobile = useMobileNavState();
   const { effectiveCollapsed, handleExpandFromRail } = useSidebarAutoRail({
-    isMobile, activeNav, activeConversationId, sidebarCollapsed,
+    isMobile: mobile.isMobile, activeNav, activeConversationId, sidebarCollapsed,
   });
-
   const isSettingsOpen = activeNav === 'settings' || activeNav === 'partners' || activeNav === 'routines';
-  const shellClass = ['mbot-shell', effectiveCollapsed && !isMobile ? 'mbot-shell--rail' : '', isMobile && mobileSidebarOpen && !isSettingsOpen ? 'mbot-shell--mobile-nav-open' : ''].filter(Boolean).join(' ');
-  const shellStyle = { '--mbot-sidebar-w': effectiveCollapsed && !isMobile ? '52px' : `${sidebarWidth}px` } as CSSProperties;
+  const setCollapsed = useCallback((collapsed: boolean) => {
+    if (collapsed) daemonStore.setSidebarCollapsed(true);
+    else handleExpandFromRail();
+  }, [handleExpandFromRail]);
+  const peek = useSidebarPeek({ effectiveCollapsed, isMobile: mobile.isMobile, isSettingsOpen, onSetCollapsed: setCollapsed });
+  const peekCtx = useMemo(() => buildSidebarPeekContextValue(peek, effectiveCollapsed, peek.handleToggleClick), [peek, effectiveCollapsed]);
+  const peekPaneProps = useMemo(() => buildSidebarPanePeekProps(peek), [peek]);
+  const layout = buildShellLayoutMeta({
+    effectiveCollapsed, isMobile: mobile.isMobile, mobileSidebarOpen: mobile.mobileSidebarOpen, isSettingsOpen, sidebarWidth,
+  });
+  return {
+    activeConversationId, lastError, commandPaletteOpen, setCommandPaletteOpen, mobile, effectiveCollapsed,
+    handleExpandFromRail, isSettingsOpen, peek, peekCtx, peekPaneProps, layout,
+    showMobileHomeTopbar: mobile.isMobile && !isSettingsOpen && activeConversationId === null,
+    mainError: !isSettingsOpen ? lastError : null,
+  };
+}
 
+export function App() {
+  const s = useAppShellState();
   return (
-    <MobileNavContext.Provider value={mobileNavValue}>
-      <div className={shellClass} style={shellStyle}>
-        {isMobile && mobileSidebarOpen && !isSettingsOpen ? (
-          <div className="mbot-mobile-sidebar-scrim" aria-hidden="true" onClick={() => setMobileSidebarOpen(false)} />
-        ) : null}
-        <aside className="mbot-shell__sidebar" aria-label="侧边导航栏" aria-hidden={isSettingsOpen || (isMobile && !mobileSidebarOpen) ? true : undefined}>
-          <SidebarPane effectiveCollapsed={effectiveCollapsed} onExpandFromRail={handleExpandFromRail} />
-        </aside>
-        <main className="mbot-shell__main" aria-hidden={isSettingsOpen ? true : undefined}>
-          {isMobile && !isSettingsOpen && activeConversationId === null ? (
-            <MobileHomeTopbar onOpenSidebar={() => setMobileSidebarOpen(true)} />
+    <MobileNavContext.Provider value={s.mobile.mobileNavValue}>
+      <SidebarPeekContext.Provider value={s.peekCtx}>
+        <div className={s.layout.shellClass} style={s.layout.shellStyle} data-peek-state={s.peek.peekState}>
+          {s.layout.isDesktopCollapsed && !s.isSettingsOpen ? (
+            <div className="mbot-sidebar-peek-edge" data-testid="sidebar-peek-edge" onMouseEnter={s.peek.openPeekImmediate} onMouseLeave={s.peek.clearHoverLock} />
           ) : null}
-          {!isSettingsOpen && lastError ? <DaemonErrorBanner message={lastError} /> : null}
-          <ChatWorkspace activeConversationId={activeConversationId} />
-        </main>
-        {isSettingsOpen ? <FullscreenSettingsLayer lastError={lastError} /> : null}
-        <PartnerSettingsDrawer />
-        <SessionImportModal />
-        <CommandPaletteDialog open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} />
-        <GlobalFileViewerHost />
-        <ToastContainer />
-      </div>
+          {s.layout.isMobileDrawerOpen ? (
+            <div className="mbot-mobile-sidebar-scrim" aria-hidden="true" onClick={() => s.mobile.setMobileSidebarOpen(false)} />
+          ) : null}
+          <aside className="mbot-shell__sidebar" aria-label="侧边导航栏" aria-hidden={s.layout.sidebarHidden ? true : undefined}>
+            <SidebarPane effectiveCollapsed={s.effectiveCollapsed} onExpandFromRail={s.handleExpandFromRail} {...s.peekPaneProps} />
+          </aside>
+          <main className="mbot-shell__main" aria-hidden={s.isSettingsOpen ? true : undefined}>
+            {s.showMobileHomeTopbar ? <MobileHomeTopbar onOpenSidebar={() => s.mobile.setMobileSidebarOpen(true)} /> : null}
+            {s.mainError ? <DaemonErrorBanner message={s.mainError} /> : null}
+            <ChatWorkspace activeConversationId={s.activeConversationId} />
+          </main>
+          {s.isSettingsOpen ? <FullscreenSettingsLayer lastError={s.lastError} /> : null}
+          <SessionImportModal />
+          <CommandPaletteDialog open={s.commandPaletteOpen} onClose={() => s.setCommandPaletteOpen(false)} />
+          <GlobalFileViewerHost /><ToastContainer />
+        </div>
+      </SidebarPeekContext.Provider>
     </MobileNavContext.Provider>
   );
 }

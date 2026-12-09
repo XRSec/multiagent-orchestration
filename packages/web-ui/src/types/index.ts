@@ -4,16 +4,22 @@
  * Exports/Usage: Import all daemon DTOs, Phase 4 import/trajectory contracts, SSE envelopes, and toScopeKey from './types/index.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
-import type { BrokerHealthSnapshot, SubagentPaneEntry as BaseSubagentPaneEntry, SubagentTrajectory } from './trajectory.ts';
+import type {
+  BrokerHealthSnapshot as BaseBrokerHealthSnapshot,
+  SubagentPaneEntry as BaseSubagentPaneEntry,
+  SubagentTrajectory,
+} from './trajectory.ts';
 import type { ConversationAgentMode, ConversationRuntimeConfig, EffortLevel, PermissionMode } from './engines.ts';
 import type { PartnerSourceOrigin, PassiveModelsConfig } from './settings.ts';
 import type { BlackboardDigestRecord, PartnerSkillGrant } from './phase7.ts';
 import type { ManagedHarnessRunRecord } from './managedHarness.ts';
 import type { MessagesRewoundStreamPayload, QueueUpdatedStreamPayload } from './historyActions.ts';
+import type { WorkflowUpdatedStreamPayload } from './workflow.ts';
+import type { GroupWakeUpdatedPayload, TurnTrajectorySegment } from './t46.ts';
 
 export * from './imports.ts';
 export type {
-  BrokerHealthSnapshot, ConversationLaunchBadgeInfo, HistoricalToolCall, HistoricalTrajectoryData,
+  ConversationLaunchBadgeInfo, HistoricalToolCall, HistoricalTrajectoryData,
   MessagePageResult, MessageTrajectoryMeta, ResolvedBrokerHealth, SessionTrajectoryResponse,
   SessionTrajectoryTurn, SubagentChildToolCall, SubagentTrajectory,
 } from './trajectory.ts';
@@ -21,14 +27,21 @@ export {
   extractHistoricalTrajectory, normalizeHistoricalToolCall, resolveBrokerHealth, resolveConversationLaunchInfo,
 } from './trajectory.ts';
 export * from './engines.ts';
+export * from './agyAccounts.ts';
+export * from './agyApiProviders.ts';
 export * from './settings.ts';
+export * from './usage.ts';
 export * from './phase7.ts';
 export * from './managedHarness.ts';
 export * from './historyActions.ts';
 export * from './expertRuntime.ts';
 export * from './bundledPartners.ts';
+export * from './bundledGroups.ts';
 export * from './btw.ts';
 export * from './routines.ts';
+export * from './workflow.ts';
+export * from './t46.ts';
+export * from './plugins.ts';
 
 export const HARNESS_IDS = ['agy', 'claude-code'] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
@@ -39,7 +52,7 @@ export type ModelTier = (typeof MODEL_TIERS)[number];
 export const CONVERSATION_KINDS = ['dm', 'group'] as const;
 export type ConversationKind = (typeof CONVERSATION_KINDS)[number];
 
-export const GROUP_REPLY_MODES = ['all', 'mentioned'] as const;
+export const GROUP_REPLY_MODES = ['lead', 'mentioned', 'all'] as const;
 export type GroupReplyMode = (typeof GROUP_REPLY_MODES)[number];
 
 export const MEMBER_ROLES = ['lead', 'specialist'] as const;
@@ -95,6 +108,8 @@ export interface RegisteredPartnerRecord {
   passiveModels?: PassiveModelsConfig | null;
   skillGrants?: Readonly<Record<string, PartnerSkillGrant>>;
   delegatesTo?: readonly string[];
+  readonly mbotControlEnabled?: boolean;
+  readonly guideOnly?: boolean;
 }
 
 export interface ConversationMemberRecord {
@@ -156,6 +171,7 @@ export interface DeleteConversationResult {
 }
 export interface ConversationDetailRecord extends ConversationRecord {
   pendingPermissions: PermissionTicketRecord[];
+  activeTurns?: ActivePartnerTurn[];
 }
 
 export interface TopicThreadRecord {
@@ -261,7 +277,9 @@ export type DaemonStreamPayload =
   | { type: 'conversation_upserted'; conversation: ConversationRecord }
   | { type: 'conversation_deleted'; conversationId: string }
   | QueueUpdatedStreamPayload
-  | MessagesRewoundStreamPayload;
+  | MessagesRewoundStreamPayload
+  | WorkflowUpdatedStreamPayload
+  | GroupWakeUpdatedPayload;
 
 export interface DaemonStreamEnvelope {
   seq: number;
@@ -283,12 +301,24 @@ export interface MessageDispatchResult {
   reason?: string;
 }
 
+export interface BrokerHealthSnapshot extends BaseBrokerHealthSnapshot {
+  pid?: number | null;
+  activeSessions?: number;
+  startedAt?: string | null;
+}
+
 export interface DaemonHealthSnapshot {
   ok: true;
   keepDaemonAlive: boolean;
+  daemonPid?: number;
   activeSessions: number;
   latestSeq: number;
   partnerCount: number;
+  version?: string;
+  stateDir?: string;
+  logPath?: string;
+  listenPort?: number;
+  bindHost?: string;
   broker?: BrokerHealthSnapshot | null;
   brokerHealthy?: boolean;
   brokerStatus?: string;
@@ -345,6 +375,7 @@ export interface PostConversationMessageInput {
   clientMsgId?: string;
   senderId?: string;
   mentions?: string[];
+  requestedSkills?: string[];
   deliveryMode?: MessageDeliveryMode;
   modelOverride?: string | null;
   effortLevel?: EffortLevel | null;
@@ -393,6 +424,7 @@ export interface ActivePartnerTurn {
   thinkingBuffer: string;
   toolCalls: Record<string, NormalizedToolCall>;
   toolCallOrder: string[];
+  segments?: TurnTrajectorySegment[];
   errorMessage?: string;
   stopReason?: string;
   startedAt: string;
@@ -423,8 +455,12 @@ export interface MessageTrajectoryRef {
   cwd?: string;
 }
 
-export type SubagentPaneKind = 'subagent' | 'managed' | 'companion';
-export interface SubagentPaneEntry extends BaseSubagentPaneEntry { readonly kind?: SubagentPaneKind; }
+export type SubagentPaneKind = 'subagent' | 'managed' | 'companion' | 'process';
+export interface SubagentPaneEntry extends BaseSubagentPaneEntry {
+  readonly kind?: SubagentPaneKind;
+  readonly processMessageId?: string;
+  readonly toolCallId?: string;
+}
 export interface ConversationCompanionSessionInfo {
   readonly daemonSessionId: string | null; readonly externalSessionId: string | null; readonly harness: HarnessId | null;
   readonly model: string | null; readonly cumulativeTokens: number; readonly tokenWatermark: number; readonly updatedAt: string | null;

@@ -9,6 +9,28 @@ import type { NormalizedToolCall } from '@multiagent/agent-bridge/contracts';
 const DEFAULT_MAX_OUTPUT_CHARS = 12_000;
 const HEAD_SLICE_CHARS = 8_000;
 const TAIL_SLICE_CHARS = 3_500;
+const PATH_ARG_KEYS = [
+  'Path', 'path', 'TargetFile', 'target_file', 'file_path', 'filePath',
+  'AbsolutePath', 'absolute_path', 'file', 'File', 'uri', 'SearchPath', 'DirectoryPath',
+] as const;
+
+function stripSurroundingQuotes(raw: string): string {
+  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
+function sanitizePathArgs(args: Record<string, unknown>): Record<string, unknown> {
+  let next: Record<string, unknown> | null = null;
+  for (const key of PATH_ARG_KEYS) {
+    const val = args[key];
+    if (typeof val !== 'string') continue;
+    const cleaned = stripSurroundingQuotes(val);
+    if (cleaned !== val) {
+      if (!next) next = { ...args };
+      next[key] = cleaned;
+    }
+  }
+  return next ?? args;
+}
 
 export function safeJsonParseObject(raw: unknown): Record<string, unknown> {
   if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -119,7 +141,7 @@ export function normalizeToolCall(input: {
     kind: identity.kind,
     ...(identity.serverName ? { serverName: identity.serverName } : {}),
     toolName: identity.toolName,
-    arguments: identity.arguments,
+    arguments: sanitizePathArgs(identity.arguments),
     status: input.status ?? 'pending',
   };
 }

@@ -14,12 +14,32 @@ export {
 } from './workspace-scope-helper.ts';
 export {
   GroupBlackboardStore,
+  type BlackboardProjectionExtras,
+  type BlackboardProjectionExtrasProvider,
   type ConversationDistillMode,
   type ExtendedAppendBlackboardEntryInput,
   type ExtendedBlackboardEntryRecord,
   type PeerActivityIndexItem,
   type QueryPeerActivityParams,
 } from './group-blackboard-store.ts';
+export {
+  GroupAffairsStore,
+  type ApplyAffairPatchesResult,
+} from './group-affairs-store.ts';
+export {
+  parseBeat1Understanding,
+  parseAffairPatches,
+  parseBeat2MultiItems,
+  persistBeat2RichEntries,
+  type Beat2DistilledItem,
+  type PersistBeat2RichEntriesInput,
+  type PersistBeat2RichEntriesResult,
+} from './companion-multi-item.ts';
+export {
+  projectBlackboardPayload,
+  buildProjectedEntry,
+  parseFieldsQueryParam,
+} from './blackboard-projection.ts';
 export {
   MAX_PERCEIVED_INTENT_TOKENS,
   DEFAULT_HOT_LEASE_TTL_MS,
@@ -41,6 +61,12 @@ export {
   type AssembleOutboundPromptInput,
   type AssembleOutboundPromptResult,
 } from './perception-distiller.ts';
+export {
+  MAX_ACTIVE_GROUP_STATE_DIGESTS,
+  isMechanicalFoldedDigest,
+  buildDistilledFoldSummary,
+  buildGroupDigestConsolidationPatches,
+} from './digest-consolidator.ts';
 export {
   BLACKBOARD_HIGH_WATERMARK,
   BLACKBOARD_FOLD_COUNT,

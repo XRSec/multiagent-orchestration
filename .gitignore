@@ -24,3 +24,6 @@ archive/paseo/paseo-bots-plugin-data/shared/Bots/*/memory/log/
 archive/paseo/paseo-bots-plugin-data/shared/Bots/*/sessions/
 archive/paseo/paseo-bots-plugin-data/shared/Teams/*/sessions/
 archive/paseo/paseo-bots-plugin-data/shared/Teams/*/agents/
+
+# Tauri Desktop Rust Build Artifacts
+packages/desktop/src-tauri/target/

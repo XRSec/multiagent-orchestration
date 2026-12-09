@@ -205,6 +205,7 @@ export const ClaudeModelSlotMapSchema = z.object({
 export interface ClaudeProviderModelItem {
   readonly id: string;
   readonly displayName?: string;
+  readonly nameExplicit?: boolean;
   readonly enabled: boolean;
   readonly source?: 'discovered' | 'manual' | 'slot' | 'canonical';
 }
@@ -212,6 +213,7 @@ export interface ClaudeProviderModelItem {
 export const ClaudeProviderModelItemSchema = z.object({
   id: z.string().trim().min(1),
   displayName: z.string().optional(),
+  nameExplicit: z.boolean().optional(),
   enabled: z.boolean(),
   source: z.enum(['discovered', 'manual', 'slot', 'canonical']).optional(),
 });
@@ -430,3 +432,6 @@ export interface EmptyTrashResult {
   readonly purgedIds: string[];
   readonly purgedCount: number;
 }
+
+export * from './contracts-agy-accounts.ts';
+export * from './contracts-agy-providers.ts';

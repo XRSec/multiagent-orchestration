@@ -5,16 +5,18 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../orchestrator/managed-harness-helpers.ts.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { createDefaultBuiltInArtifact, type SessionRunnerBrokerClient } from '@multiagent/agent-bridge';
+import { type SessionRunnerBrokerClient } from '@multiagent/agent-bridge';
 import type {
-  CompiledPartnerArtifact, HarnessId, HarnessLaunchCommand, HarnessSessionHandle,
-  NormalizedTurnEvent, OpenPartnerSessionRequest, TurnUsageMetrics,
+  HarnessId, HarnessLaunchCommand, HarnessSessionHandle,
+  NormalizedTurnEvent, TurnUsageMetrics,
 } from '@multiagent/agent-bridge/contracts';
 import type { DaemonStopOptions, ModelsCatalogResponse, SmartRouteRecord, WorkbenchSettings } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
-import { resolveHarnessForModel } from '../engines/model-harness-router.ts';
+import { createEngineRouteSourceAvailabilityChecker, resolveHarnessForModel } from '../engines/model-harness-router.ts';
 import { resolveManagedHarnessModelAndEnv, type ResolvedManagedHarnessModel } from '../orchestrator/managed-harness-helpers.ts';
+import { prepareCompanionOpenRequest } from './agy-distiller-materializer.ts';
 import type { CompanionSessionRunner, CompanionSessionTurnInput, CompanionSessionTurnOutput } from './companion-distiller.ts';
 import { COMPANION_SYSTEM_PROMPT } from './companion-distiller-prompts.ts';
 import type { CompanionSessionRecord, CompanionSessionStore } from './companion-session-store.ts';
@@ -26,11 +28,13 @@ const PROMPT_HASH_RE = /^[0-9a-f]{16}$/;
 export interface BrokerCompanionSessionRunnerOptions {
   readonly getBrokerClient: () => Promise<SessionRunnerBrokerClient>;
   readonly workspaceRoot: string;
+  readonly stateDir?: string;
   readonly engineService?: EngineService;
   readonly getSettings?: () => WorkbenchSettings;
   readonly getSmartRoutes?: () => SmartRouteRecord[];
   readonly getCachedCatalog?: () => ModelsCatalogResponse | undefined;
   readonly sessionStore?: CompanionSessionStore;
+  readonly getConversationTitle?: (conversationId: string) => string | undefined;
   readonly defaultHarness?: HarnessId;
   readonly systemPrompt?: string;
   readonly now?: () => number;
@@ -57,17 +61,13 @@ interface LiveCompanionHandle {
   externalSessionId: string | null;
   harness: HarnessId;
   model: string | null;
+  agyAccountId?: string;
   launchCommand?: HarnessLaunchCommand;
   lastReportedContextTokens: number;
   lastActivityAt: number;
   inFlight: number;
   promptHash: string;
 }
-
-type CompanionOpenRequest = OpenPartnerSessionRequest & {
-  readonly nativeTools: readonly string[];
-  readonly mcpServers: Readonly<Record<string, unknown>>;
-};
 
 export function computeCompanionPromptHash(prompt = COMPANION_SYSTEM_PROMPT): string {
   return createHash('sha256').update(prompt).digest('hex').slice(0, 16);
@@ -127,11 +127,14 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
   readonly #opts: BrokerCompanionSessionRunnerOptions;
   readonly #liveHandles = new Map<string, LiveCompanionHandle>();
   readonly #knownPromptHashes = new Map<string, string>();
+  readonly #knownAgyAccountIds = new Map<string, string>();
+  readonly #stateDir: string;
   readonly #systemPrompt: string;
   readonly #now: () => number;
 
   constructor(options: BrokerCompanionSessionRunnerOptions) {
     this.#opts = options;
+    this.#stateDir = options.stateDir?.trim() || path.join(options.workspaceRoot, '.mbot');
     this.#systemPrompt = options.systemPrompt ?? COMPANION_SYSTEM_PROMPT;
     this.#now = options.now ?? (() => performance.now());
   }
@@ -234,23 +237,12 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     const defaultHarness = this.#opts.defaultHarness ?? 'claude-code';
     const targetHarness = resolveHarnessForModel(
       requestedAuxModel, defaultHarness, cachedCatalog?.models, defaultHarness, smartRoutes,
+      createEngineRouteSourceAvailabilityChecker(this.#opts.engineService),
     );
     return resolveManagedHarnessModelAndEnv({
       harness: targetHarness, model: requestedAuxModel, settings, smartRoutes,
       engineService: this.#opts.engineService, cachedCatalog,
     });
-  }
-
-  #buildZeroToolArtifact(harness: HarnessId, model: string, promptHash: string): CompiledPartnerArtifact {
-    const base = createDefaultBuiltInArtifact({
-      partnerId: 'companion_distiller', harness, harnessModel: model, snapshotSha: promptHash, useDefaultAgent: false,
-    });
-    return {
-      ...base,
-      useDefaultAgent: false,
-      subagentSpec: { ...base.subagentSpec, systemPrompt: this.#systemPrompt, enableWriteTools: false, enableMcpTools: false },
-      snapshot: { ...base.snapshot, allowedNativeTools: [], resolvedMcpServers: [] },
-    };
   }
 
   async #acquireHandleForTurn(
@@ -264,22 +256,27 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
       existingLive.lastActivityAt = this.#now();
       return existingLive;
     }
+    const preferredAgyAccountId = input.resetSession
+      ? undefined
+      : (existingLive?.agyAccountId ?? this.#knownAgyAccountIds.get(input.conversationId));
     if (existingLive) {
       this.#liveHandles.delete(input.conversationId);
       await existingLive.handle.close().catch(() => undefined);
     }
     if (input.resetSession) {
       this.#opts.sessionStore?.delete(input.conversationId);
+      this.#knownAgyAccountIds.delete(input.conversationId);
       return this.#openAndMarkInFlight(input.conversationId, resolved, promptHash);
     }
     const stored = this.#opts.sessionStore?.get(input.conversationId);
-    if (!stored) return this.#openAndMarkInFlight(input.conversationId, resolved, promptHash);
+    if (!stored) return this.#openAndMarkInFlight(input.conversationId, resolved, promptHash, undefined, preferredAgyAccountId);
     if (isStoredSpecMismatch(stored, resolved, promptHash, this.#knownPromptHashes)) {
       await this.#closeBrokerSessionById(stored.daemonSessionId);
       this.#opts.sessionStore?.delete(input.conversationId);
+      this.#knownAgyAccountIds.delete(input.conversationId);
       return this.#openAndMarkInFlight(input.conversationId, resolved, promptHash);
     }
-    return this.#reattachOrResumeStored(input.conversationId, stored, resolved, promptHash);
+    return this.#reattachOrResumeStored(input.conversationId, stored, resolved, promptHash, preferredAgyAccountId);
   }
 
   #isLiveHandleValid(live: LiveCompanionHandle, resolved: ResolvedManagedHarnessModel, promptHash: string): boolean {
@@ -296,12 +293,16 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     stored: CompanionSessionRecord,
     resolved: ResolvedManagedHarnessModel,
     promptHash: string,
+    preferredAgyAccountId?: string,
   ): Promise<LiveCompanionHandle> {
-    const reattached = await this.#tryReattach(stored.daemonSessionId, stored.externalSessionId, stored.model, promptHash);
+    const reattached = await this.#tryReattach(
+      stored.daemonSessionId, stored.externalSessionId, stored.model, promptHash, preferredAgyAccountId,
+    );
     if (reattached) {
       if (reattached.promptHash !== promptHash || reattached.harness !== resolved.harness || reattached.model !== resolved.resolvedModel) {
         await reattached.handle.close().catch(() => undefined);
         this.#opts.sessionStore?.delete(conversationId);
+        this.#knownAgyAccountIds.delete(conversationId);
         return this.#openAndMarkInFlight(conversationId, resolved, promptHash);
       }
       reattached.inFlight += 1;
@@ -310,7 +311,7 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
       if (reattached.launchCommand && !stored.launchCommand) this.#persistLiveRecord(conversationId, reattached, 0);
       return reattached;
     }
-    return this.#openAndMarkInFlight(conversationId, resolved, promptHash, stored.externalSessionId ?? undefined);
+    return this.#openAndMarkInFlight(conversationId, resolved, promptHash, stored.externalSessionId ?? undefined, preferredAgyAccountId);
   }
 
   async #openAndMarkInFlight(
@@ -318,8 +319,9 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     resolved: ResolvedManagedHarnessModel,
     promptHash: string,
     resumeExternalSessionId?: string,
+    preferredAgyAccountId?: string,
   ): Promise<LiveCompanionHandle> {
-    const live = await this.#openNewSession(conversationId, resolved, promptHash, resumeExternalSessionId);
+    const live = await this.#openNewSession(conversationId, resolved, promptHash, resumeExternalSessionId, preferredAgyAccountId);
     live.inFlight = 1;
     live.lastActivityAt = this.#now();
     return live;
@@ -339,6 +341,7 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     externalSessionId: string | null,
     model: string | null,
     fallbackPromptHash: string,
+    agyAccountId?: string,
   ): Promise<LiveCompanionHandle | null> {
     try {
       const brokerClient = await this.#opts.getBrokerClient();
@@ -355,6 +358,7 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
         handle: attached.handle, daemonSessionId,
         externalSessionId: attached.descriptor.externalSessionId ?? externalSessionId,
         harness: attached.descriptor.harness, model,
+        ...(agyAccountId ? { agyAccountId } : {}),
         ...(launchCommand ? { launchCommand } : {}),
         lastReportedContextTokens: 0, lastActivityAt: this.#now(), inFlight: 0, promptHash,
       };
@@ -368,13 +372,15 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     resolved: ResolvedManagedHarnessModel,
     promptHash: string,
     resumeExternalSessionId?: string,
+    preferredAgyAccountId?: string,
   ): Promise<LiveCompanionHandle> {
     try {
-      return await this.#openBrokerSession(conversationId, resolved, promptHash, resumeExternalSessionId);
+      return await this.#openBrokerSession(conversationId, resolved, promptHash, resumeExternalSessionId, preferredAgyAccountId);
     } catch (err) {
       if (!resumeExternalSessionId) throw err;
       this.#opts.sessionStore?.delete(conversationId);
-      return await this.#openBrokerSession(conversationId, resolved, promptHash, undefined);
+      this.#knownAgyAccountIds.delete(conversationId);
+      return await this.#openBrokerSession(conversationId, resolved, promptHash, undefined, undefined);
     }
   }
 
@@ -383,29 +389,36 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     resolved: ResolvedManagedHarnessModel,
     promptHash: string,
     resumeExternalSessionId?: string,
+    preferredAgyAccountId?: string,
   ): Promise<LiveCompanionHandle> {
     const brokerClient = await this.#opts.getBrokerClient();
     const daemonSessionId = randomUUID();
-    const artifact = this.#buildZeroToolArtifact(resolved.harness, resolved.resolvedModel, promptHash);
-    const request: CompanionOpenRequest = {
-      daemonSessionId, sessionId: daemonSessionId, artifact, cwd: this.#opts.workspaceRoot,
-      sessionRole: 'companion_distiller', sessionMode: 'custom-partner', useDefaultAgent: false,
-      nativeTools: [], mcpServers: {}, effortLevel: 'medium', permissionPolicy: 'auto-allow', permissionMode: 'bypass',
-      modelOverride: resolved.resolvedModel,
-      ...(resolved.binaryPathOverride ? { binaryPathOverride: resolved.binaryPathOverride } : {}),
-      ...(resolved.extraEnv ? { extraEnv: resolved.extraEnv } : {}),
-      ...(resumeExternalSessionId ? { resumeExternalSessionId } : {}),
-    };
+    const { request, agyAccountId } = prepareCompanionOpenRequest({
+      daemonSessionId,
+      conversationId,
+      workspaceRoot: this.#opts.workspaceRoot,
+      stateDir: this.#stateDir,
+      systemPrompt: this.#systemPrompt,
+      promptHash,
+      resolved,
+      engineService: this.#opts.engineService,
+      preferredAgyAccountId,
+      resumeExternalSessionId,
+      getConversationTitle: this.#opts.getConversationTitle,
+    });
     const handle = await brokerClient.openSession(request);
     const live: LiveCompanionHandle = {
       handle, daemonSessionId: handle.sessionId,
       externalSessionId: handle.externalSessionId ?? resumeExternalSessionId ?? null,
       harness: resolved.harness, model: resolved.resolvedModel,
+      ...(agyAccountId ? { agyAccountId } : {}),
       ...(handle.launchCommand ? { launchCommand: handle.launchCommand } : {}),
       lastReportedContextTokens: 0, lastActivityAt: this.#now(), inFlight: 0, promptHash,
     };
     this.#knownPromptHashes.set(live.daemonSessionId, promptHash);
     if (live.externalSessionId) this.#knownPromptHashes.set(live.externalSessionId, promptHash);
+    if (agyAccountId) this.#knownAgyAccountIds.set(conversationId, agyAccountId);
+    else this.#knownAgyAccountIds.delete(conversationId);
     this.#liveHandles.set(conversationId, live);
     this.#persistLiveRecord(conversationId, live, 0);
     return live;

@@ -35,19 +35,19 @@ export type ChatMessageAppender = ScopeTurnHandlerDeps['appendChatMessage'];
 
 export interface PooledScopeSession {
   scopeKey: string; conversationId: string; threadId: string | null; partnerId: string;
-  harness: HarnessId; cwd: string; permissionPolicy?: PermissionPolicy; modelOverride?: string; providerId?: string;
+  harness: HarnessId; cwd: string; permissionPolicy?: PermissionPolicy; modelOverride?: string; providerId?: string; agyAccountId?: string;
   handle: HarnessSessionHandle; unsubscribe: () => void; activeTurn: ActiveTurnTracker | null; draining: boolean; runtimeMcpToken?: string;
 }
 
 export interface EnsureScopeSessionInput {
-  conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string; forceFresh?: boolean;
+  conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string; forceFresh?: boolean; preferredAgyAccountId?: string;
   launchOverride?: SessionLaunchSpec & { resumeExternalSessionId?: string; forkSession?: boolean; appDataDir?: string; forceFresh?: boolean };
 }
 
 export interface DispatchScopeInput {
   conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string;
   promptText: string; attachments?: readonly ImageAttachment[]; deliveryMode: MessageDeliveryMode;
-  provenance: CallerProvenance; handoffId?: string; targetIsLead?: boolean;
+  provenance: CallerProvenance; handoffId?: string; messageId?: string; targetIsLead?: boolean;
   routeModelId?: string; rawPromptText?: string; perceivedIntent?: string; companionBrief?: CompanionBriefResult | null;
 }
 
@@ -480,6 +480,7 @@ export function createScopeTurnEventHandler(deps: ScopeTurnHandlerDeps) {
     } else if (canonical.kind === 'text_delta') {
       if (!target.activeTurn) target.activeTurn = createActiveTurnTracker({ turnId: canonical.turnId });
       target.activeTurn.textBuffer += canonical.delta;
+      target.activeTurn.trajectory.applyEvent(canonical);
     } else if (canonical.kind === 'thinking_delta' || canonical.kind === 'tool_call' || canonical.kind === 'tool_call_update') {
       if (!target.activeTurn) target.activeTurn = createActiveTurnTracker({ turnId: canonical.turnId });
       target.activeTurn.trajectory.applyEvent(canonical);

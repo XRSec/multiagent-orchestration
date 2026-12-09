@@ -85,30 +85,100 @@ CREATE TABLE IF NOT EXISTS companion_sessions (
   launch_command_json TEXT,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS group_blackboard_affairs (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  affair_key TEXT NOT NULL,
+  status TEXT NOT NULL,
+  title TEXT NOT NULL,
+  outcome TEXT,
+  owner TEXT,
+  assignee TEXT,
+  workflow_run_id TEXT,
+  stage TEXT,
+  depends_on_json TEXT NOT NULL DEFAULT '[]',
+  from_entries_json TEXT NOT NULL DEFAULT '[]',
+  files_json TEXT NOT NULL DEFAULT '[]',
+  revision INTEGER NOT NULL DEFAULT 1,
+  verdict TEXT NOT NULL DEFAULT 'pending',
+  deliverables_json TEXT NOT NULL DEFAULT '[]',
+  evidence_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(conversation_id, affair_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_blackboard_affairs_conv_status
+  ON group_blackboard_affairs(conversation_id, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS group_workflows (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  activation_hint TEXT,
+  stages_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS group_workflow_runs (
+  run_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  workflow_id TEXT NOT NULL,
+  workflow_name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  current_stage_id TEXT,
+  affair_id TEXT,
+  stages_json TEXT NOT NULL,
+  stage_states_json TEXT NOT NULL,
+  activated_by TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_workflow_runs_conv_updated
+  ON group_workflow_runs(conversation_id, updated_at DESC);
 `;
+
+const ENTRY_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  ['cwd', 'TEXT'],
+  ['fact', 'TEXT'],
+  ['inferred_intent', 'TEXT'],
+  ['payload_json', 'TEXT'],
+  ['affair_id', 'TEXT'],
+  ['topic', 'TEXT'],
+  ['sub_index', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
+const AFFAIR_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  ['revision', 'INTEGER NOT NULL DEFAULT 1'],
+  ['verdict', "TEXT NOT NULL DEFAULT 'pending'"],
+  ['deliverables_json', "TEXT NOT NULL DEFAULT '[]'"],
+  ['evidence_json', "TEXT NOT NULL DEFAULT '[]'"],
+];
+
+function ensureMissingColumns(
+  db: DatabaseSync,
+  tableName: string,
+  columns: ReadonlyArray<readonly [string, string]>,
+): void {
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: string }>;
+  const existing = new Set(rows.map((c) => c.name));
+  for (const [colName, colDef] of columns) {
+    if (!existing.has(colName)) {
+      db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef};`);
+    }
+  }
+}
 
 export function initializeBlackboardSchema(db: DatabaseSync): void {
   db.exec(BLACKBOARD_SCHEMA_SQL);
-  const entryCols = db
-    .prepare('PRAGMA table_info(group_blackboard_entries)')
-    .all() as Array<{ name?: string }>;
-  const existingNames = new Set(entryCols.map((c) => c.name));
-  if (!existingNames.has('cwd')) {
-    db.exec('ALTER TABLE group_blackboard_entries ADD COLUMN cwd TEXT;');
-  }
-  if (!existingNames.has('fact')) {
-    db.exec('ALTER TABLE group_blackboard_entries ADD COLUMN fact TEXT;');
-  }
-  if (!existingNames.has('inferred_intent')) {
-    db.exec('ALTER TABLE group_blackboard_entries ADD COLUMN inferred_intent TEXT;');
-  }
-  const epochCols = db
-    .prepare('PRAGMA table_info(session_epochs)')
-    .all() as Array<{ name?: string }>;
-  const existingEpochNames = new Set(epochCols.map((c) => c.name));
-  if (!existingEpochNames.has('harness')) {
-    db.exec('ALTER TABLE session_epochs ADD COLUMN harness TEXT;');
-  }
+  ensureMissingColumns(db, 'group_blackboard_entries', ENTRY_MIGRATION_COLUMNS);
+  ensureMissingColumns(db, 'group_blackboard_affairs', AFFAIR_MIGRATION_COLUMNS);
+  ensureMissingColumns(db, 'session_epochs', [['harness', 'TEXT']]);
   ensureLaunchCommandColumn(db, 'companion_sessions');
   db.exec(
     'CREATE INDEX IF NOT EXISTS idx_blackboard_entries_cwd_created ON group_blackboard_entries(cwd, created_at DESC);',

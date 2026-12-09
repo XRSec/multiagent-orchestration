@@ -78,6 +78,10 @@ export const ManagedHarnessRunRecordSchema = z.object({
   launchCommand: HarnessLaunchCommandSchema.nullable().optional(),
   notifyOnComplete: z.boolean().optional(),
   completionNotifiedAt: z.string().nullable().optional(),
+  affairKey: z.string().nullable().optional(),
+  providerId: z.string().nullable().optional(),
+  agyAccountId: z.string().nullable().optional(),
+  geminiDir: z.string().nullable().optional(),
 });
 
 export interface ManagedHarnessRunRecord {
@@ -112,6 +116,10 @@ export interface ManagedHarnessRunRecord {
   readonly launchCommand?: HarnessLaunchCommand | null;
   readonly notifyOnComplete?: boolean;
   readonly completionNotifiedAt?: string | null;
+  readonly affairKey?: string | null;
+  readonly providerId?: string | null;
+  readonly agyAccountId?: string | null;
+  readonly geminiDir?: string | null;
 }
 
 export const SpawnManagedHarnessBodySchema = z.object({
@@ -124,6 +132,9 @@ export const SpawnManagedHarnessBodySchema = z.object({
   prompt: z.string().trim().min(1),
   cwd: z.string().trim().min(1).optional(),
   model: z.string().trim().min(1).nullable().optional(),
+  providerId: z.string().trim().min(1).nullable().optional(),
+  routeId: z.string().trim().min(1).nullable().optional(),
+  accountId: z.string().trim().min(1).nullable().optional(),
   effort: EffortLevelSchema.optional(),
   permissionMode: SessionPermissionModeSchema.optional(),
   systemPrompt: z.string().optional(),
@@ -131,6 +142,7 @@ export const SpawnManagedHarnessBodySchema = z.object({
   wait: z.boolean().optional(),
   timeoutMs: z.number().finite().positive().optional(),
   notifyOnComplete: z.boolean().optional(),
+  affairKey: z.string().trim().min(1).nullable().optional(),
 });
 
 export interface SpawnManagedHarnessInput {
@@ -143,6 +155,9 @@ export interface SpawnManagedHarnessInput {
   readonly prompt: string;
   readonly cwd?: string;
   readonly model?: string | null;
+  readonly providerId?: string | null;
+  readonly routeId?: string | null;
+  readonly accountId?: string | null;
   readonly effort?: EffortLevel;
   readonly permissionMode?: SessionPermissionMode;
   readonly systemPrompt?: string;
@@ -150,6 +165,7 @@ export interface SpawnManagedHarnessInput {
   readonly wait?: boolean;
   readonly timeoutMs?: number;
   readonly notifyOnComplete?: boolean;
+  readonly affairKey?: string | null;
 }
 
 export const SteerManagedHarnessBodySchema = z.object({

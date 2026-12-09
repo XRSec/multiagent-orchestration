@@ -47,6 +47,47 @@ interface ResolvedClaudeLaunch {
   effortLevel?: EffortLevel;
 }
 
+function resolveLaunchAgentFields(
+  request: OpenPartnerSessionRequest,
+  isMainAgent: boolean,
+): Record<string, unknown> {
+  const { artifact } = request;
+  const baseFields = isMainAgent
+    ? {}
+    : {
+        systemPromptFile: artifact.systemPromptFile,
+        systemPrompt: artifact.systemPromptFile ? undefined : artifact.subagentSpec.systemPrompt,
+        allowedTools: artifact.snapshot.allowedNativeTools,
+        pluginDirs: artifact.compiledPluginDir ? [artifact.compiledPluginDir] : [],
+      };
+  return {
+    ...baseFields,
+    ...(artifact.agentsRosterFile ? { agentsFile: artifact.agentsRosterFile } : {}),
+  };
+}
+
+function mergeLaunchEnv(
+  baseEnv?: Record<string, string>,
+  extraEnv?: Readonly<Record<string, string>>,
+): Record<string, string> | undefined {
+  if (!baseEnv && !extraEnv) return undefined;
+  return { ...(baseEnv ?? {}), ...(extraEnv ?? {}) };
+}
+
+function resolveLaunchRuntimeConfig(request: OpenPartnerSessionRequest): {
+  model?: string;
+  effortLevel?: EffortLevel;
+  ultracode: boolean;
+  env?: Record<string, string>;
+} {
+  const { manifest, harnessModel } = request.artifact;
+  const rawModel = request.modelOverride ?? harnessModel ?? manifest?.defaultModel;
+  const model = rawModel ? rawModel.trim() || undefined : undefined;
+  const effortLevel = request.effortLevel ?? manifest?.defaultEffort;
+  const ultracode = Boolean(request.ultracode ?? manifest?.ultracode);
+  return { model, effortLevel, ultracode, env: mergeLaunchEnv(request.env, request.extraEnv) };
+}
+
 function buildClaudeLaunch(
   request: OpenPartnerSessionRequest,
   preparedMcp: PreparedMcpGatewaySession,
@@ -55,28 +96,17 @@ function buildClaudeLaunch(
   const { artifact } = request;
   const isMainAgent = Boolean(request.useDefaultAgent || request.sessionMode === 'main-agent' || artifact.useDefaultAgent);
   const useDefaultAgent = isMainAgent || (!artifact.systemPromptFile && !artifact.subagentSpec.systemPrompt.trim());
-  const model = (request.modelOverride ?? artifact.harnessModel ?? artifact.manifest?.defaultModel)?.trim() || undefined;
-  const effortLevel = request.effortLevel ?? artifact.manifest?.defaultEffort;
-  const ultracode = Boolean(request.ultracode ?? artifact.manifest?.ultracode);
-  const permissionMode = resolveClaudePermissionMode(request);
-  const env = request.env || request.extraEnv ? { ...(request.env ?? {}), ...(request.extraEnv ?? {}) } : undefined;
+  const { model, effortLevel, ultracode, env } = resolveLaunchRuntimeConfig(request);
   const args = buildClaudeCodeSpawnArgs({
-    ...(isMainAgent
-      ? {}
-      : {
-          systemPromptFile: artifact.systemPromptFile,
-          systemPrompt: artifact.systemPromptFile ? undefined : artifact.subagentSpec.systemPrompt,
-          allowedTools: artifact.snapshot.allowedNativeTools,
-          pluginDirs: artifact.compiledPluginDir ? [artifact.compiledPluginDir] : [],
-        }),
-    ...(artifact.agentsRosterFile ? { agentsFile: artifact.agentsRosterFile } : {}),
+    ...resolveLaunchAgentFields(request, isMainAgent),
     useDefaultAgent,
     sessionMode: request.sessionMode,
     mcpBindings: preparedMcp.activeBindings,
     model,
     resumeSessionId: request.resumeExternalSessionId,
     forkSession: Boolean(request.resumeExternalSessionId && request.forkSession),
-    permissionMode,
+    sessionName: request.sessionName,
+    permissionMode: resolveClaudePermissionMode(request),
     effortLevel,
     ultracode,
     extraArgs: options.extraArgs,

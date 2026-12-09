@@ -52,7 +52,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-height: 210px;
+  max-height: min(340px, 55vh);
   overflow-y: auto;
 }
 
@@ -198,7 +198,32 @@
   padding-top: 4px;
 }
 
+.mbot-hero-device-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mbot-hero-pill--device {
+  max-width: 156px;
+}
+
+.mbot-hero-pill--device .mbot-hero-pill__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-hero-device-popover {
+  width: min(300px, calc(100vw - 40px));
+}
+
 @media (max-width: 640px) {
+  .mbot-hero-pill--device {
+    max-width: 112px;
+  }
+
   .mbot-hero-popover,
   .mbot-hero-popover--wide,
   .mbot-hero-popover--bottom-right {

@@ -17,6 +17,7 @@ import {
   type UpsertPartnerInput,
 } from '../../types/index.ts';
 import type { UnifiedModelSelectionPatch } from '../model-selector/UnifiedModelSelector.tsx';
+import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
 import { buildPartnerModelUpdateInput } from './smartRoutesModel.ts';
 
@@ -74,6 +75,7 @@ export interface DefaultPassiveModelsRowProps {
   readonly passiveModels: PassiveModelsConfig | null | undefined;
   readonly catalog: readonly CatalogModelEntry[];
   readonly saving: boolean;
+  readonly showClaude?: boolean;
   readonly onChangeAgy: (tier: ModelTier) => void;
   readonly onChangeClaude: (modelId: string) => void;
 }
@@ -84,6 +86,7 @@ export interface PartnerPassiveModelsBarProps {
   readonly globalDefaultPassive: PassiveModelsConfig | null | undefined;
   readonly catalog: readonly CatalogModelEntry[];
   readonly disabled: boolean;
+  readonly showClaude?: boolean;
   readonly onChangeAgy: (tier: ModelTier | null) => void;
   readonly onChangeClaude: (modelId: string | null) => void;
 }
@@ -265,7 +268,7 @@ function ClaudePassiveSelectInput(props: ClaudePassiveSelectInputProps) {
 }
 
 export function DefaultPassiveModelsRow({
-  passiveModels, catalog, saving, onChangeAgy, onChangeClaude,
+  passiveModels, catalog, saving, showClaude = true, onChangeAgy, onChangeClaude,
 }: DefaultPassiveModelsRowProps) {
   return (
     <div className="mbot-sr-default-row mbot-sr-default-row--passive">
@@ -287,25 +290,27 @@ export function DefaultPassiveModelsRow({
             onChange={(next) => onChangeAgy(next ?? 'inherit')}
           />
         </label>
-        <label className="mbot-sr-passive-pill">
-          <span className="mbot-sr-passive-pill__label">Claude</span>
-          <ClaudePassiveSelectInput
-            ariaLabel="默认 Claude 被动模型"
-            value={passiveModels?.['claude-code']}
-            catalog={catalog}
-            allowGlobalFollow={false}
-            globalFollowLabel=""
-            disabled={saving}
-            onChange={(next) => onChangeClaude(next ?? 'inherit')}
-          />
-        </label>
+        {showClaude ? (
+          <label className="mbot-sr-passive-pill">
+            <span className="mbot-sr-passive-pill__label">Claude</span>
+            <ClaudePassiveSelectInput
+              ariaLabel="默认 Claude 被动模型"
+              value={passiveModels?.['claude-code']}
+              catalog={catalog}
+              allowGlobalFollow={false}
+              globalFollowLabel=""
+              disabled={saving}
+              onChange={(next) => onChangeClaude(next ?? 'inherit')}
+            />
+          </label>
+        ) : null}
       </div>
     </div>
   );
 }
 
 export function PartnerPassiveModelsBar({
-  partnerName, passiveModels, globalDefaultPassive, catalog, disabled, onChangeAgy, onChangeClaude,
+  partnerName, passiveModels, globalDefaultPassive, catalog, disabled, showClaude = true, onChangeAgy, onChangeClaude,
 }: PartnerPassiveModelsBarProps) {
   const globalAgy = globalDefaultPassive?.agy ?? 'inherit';
   const globalClaude = globalDefaultPassive?.['claude-code'] ?? 'inherit';
@@ -325,18 +330,20 @@ export function PartnerPassiveModelsBar({
             onChange={onChangeAgy}
           />
         </label>
-        <label className="mbot-sr-passive-pill">
-          <span className="mbot-sr-passive-pill__label">Claude 被动</span>
-          <ClaudePassiveSelectInput
-            ariaLabel={`${partnerName} Claude 被动模型`}
-            value={passiveModels?.['claude-code']}
-            catalog={catalog}
-            allowGlobalFollow
-            globalFollowLabel={`跟随全局默认 (${globalClaude})`}
-            disabled={disabled}
-            onChange={onChangeClaude}
-          />
-        </label>
+        {showClaude ? (
+          <label className="mbot-sr-passive-pill">
+            <span className="mbot-sr-passive-pill__label">Claude 被动</span>
+            <ClaudePassiveSelectInput
+              ariaLabel={`${partnerName} Claude 被动模型`}
+              value={passiveModels?.['claude-code']}
+              catalog={catalog}
+              allowGlobalFollow
+              globalFollowLabel={`跟随全局默认 (${globalClaude})`}
+              disabled={disabled}
+              onChange={onChangeClaude}
+            />
+          </label>
+        ) : null}
       </div>
     </div>
   );
@@ -351,7 +358,9 @@ export function AddPartnerOverridePicker({
   readonly unoverriddenPartners: readonly RegisteredPartnerRecord[];
   readonly onAddOverride: (partnerId: string) => void;
 }) {
-  const hasEditable = unoverriddenPartners.some((p) => !p.readOnly);
+  const selectableUnoverridden = filterSelectablePartners(unoverriddenPartners);
+  const selectablePartners = filterSelectablePartners(partners);
+  const hasEditable = selectableUnoverridden.some((p) => !p.readOnly);
   return (
     <div className="mbot-sr-partner-picker">
       <select
@@ -363,8 +372,8 @@ export function AddPartnerOverridePicker({
           if (e.target.value) onAddOverride(e.target.value);
         }}
       >
-        <option value="" disabled>{partners.length === 0 ? '暂无可用伙伴' : '为一位伙伴单独设置'}</option>
-        {unoverriddenPartners.map((partner) => {
+        <option value="" disabled>{selectablePartners.length === 0 ? '暂无可用伙伴' : '为一位伙伴单独设置'}</option>
+        {selectableUnoverridden.map((partner) => {
           const name = getPartnerDisplayName(partner.partnerId, partners);
           return (
             <option key={partner.partnerId} value={partner.partnerId} disabled={Boolean(partner.readOnly)}>

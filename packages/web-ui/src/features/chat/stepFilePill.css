@@ -1,0 +1,43 @@
+/**
+ * Purpose: Styles for clickable trajectory step file pills (.mbot-step-file-pill) with inner ellipsis truncation.
+ * Context: Imported by ./trajectory.css to keep fileViewer.css and trajectory.css within the 500-line CSS budget.
+ * Exports/Usage: Imported via `@import './stepFilePill.css';` in trajectory.css.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-step-file-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: clamp(140px, 46%, 340px);
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--focus-ring);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-step-file-pill__text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-step-file-pill:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--focus-ring);
+}
+
+.mbot-step-file-pill:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+  outline: none;
+}

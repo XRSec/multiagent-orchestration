@@ -4,9 +4,16 @@
  * Exports/Usage: Export PartnerRegistryManager from './partner-registry.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../contracts.ts, and ../db/*.
  */
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createDefaultBuiltInArtifact, createPartnerCompiler, loadPartnerSourceBundle } from '@multiagent/agent-bridge';
+import {
+  createDefaultBuiltInArtifact,
+  createPartnerCompiler,
+  isMbotControlAuthorized,
+  loadPartnerSourceBundle,
+  pruneStaleRuntimeAgyAgents,
+} from '@multiagent/agent-bridge';
 import {
   HarnessIdSchema,
   type CompiledPartnerArtifact,
@@ -17,7 +24,7 @@ import {
   type PassiveModelsConfig,
 } from '@multiagent/agent-bridge/contracts';
 import type { RegisteredPartnerRecord } from '../contracts.ts';
-import { CapabilityRegistryService } from '../capabilities/index.ts';
+import { CapabilityRegistryService, discoverMergedSkills } from '../capabilities/index.ts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { WorkbenchSettingsStore } from '../settings/settings-store.ts';
@@ -89,11 +96,16 @@ function toRegisteredPartnerRecord(
     ...(m.defaultPermissionMode ? { defaultPermissionMode: m.defaultPermissionMode } : {}),
     ...(m.mainAgent !== undefined ? { mainAgent: m.mainAgent } : {}),
     ...(m.subagent !== undefined ? { subagent: m.subagent } : {}),
+    ...(m.guideOnly !== undefined ? { guideOnly: m.guideOnly } : {}),
     allowedTools: [...snapshot.allowedNativeTools],
     skills: [...m.skills],
     ...(m.skillGrants ? { skillGrants: { ...m.skillGrants } } : {}),
     ...(m.delegatesTo ? { delegatesTo: [...m.delegatesTo] } : {}),
     mcpServers: [...m.mcpServers],
+    mbotControlEnabled: isMbotControlAuthorized({
+      partnerId: m.id,
+      mbotControlEnabled: m.mbotControlEnabled,
+    }),
     runtimeEpochSha256: snapshot.runtimeEpochSha256,
     updatedAt: new Date().toISOString(),
   };
@@ -103,6 +115,7 @@ function syncPassiveModelsConfigBlob(
   store: DaemonSqliteStore,
   partnerId: string,
   passiveModels?: PassiveModelsConfig | null,
+  guideOnly?: boolean,
 ): void {
   const row = store.db.prepare('SELECT config_json FROM partners WHERE partner_id = ?').get(partnerId) as
     | { config_json: string | null }
@@ -114,6 +127,8 @@ function syncPassiveModelsConfigBlob(
   } else {
     delete parsed.passiveModels;
   }
+  if (guideOnly !== undefined) parsed.guideOnly = guideOnly;
+  else delete parsed.guideOnly;
   store.db.prepare('UPDATE partners SET config_json = ? WHERE partner_id = ?').run(JSON.stringify(parsed), partnerId);
 }
 
@@ -181,6 +196,37 @@ export class PartnerRegistryManager {
     return this.#bundles.get(canonicalizePartnerId(partnerId))?.manifest;
   }
 
+  resolvePartnerDir(partnerId: string): string | undefined {
+    const id = canonicalizePartnerId(partnerId);
+    const cached = this.#bundles.get(id)?.partnerDir;
+    if (cached) return cached;
+    for (const rootDir of [this.#partnersRootDir, this.statePartnersDir]) {
+      const candidate = path.join(rootDir, id);
+      if (fsSync.existsSync(path.join(candidate, 'manifest.json'))) return candidate;
+    }
+    return undefined;
+  }
+
+  isPartnerControlEnabled(partnerId: string): boolean | undefined {
+    const id = canonicalizePartnerId(partnerId);
+    const manifest = this.getPartnerManifest(id);
+    if (manifest && typeof manifest.mbotControlEnabled === 'boolean') {
+      return manifest.mbotControlEnabled;
+    }
+    return this.#store.getPartner(id)?.mbotControlEnabled;
+  }
+
+  #withControlEnabled(record: RegisteredPartnerRecord): RegisteredPartnerRecord {
+    const manifestEnabled = this.getPartnerManifest(record.partnerId)?.mbotControlEnabled;
+    return {
+      ...record,
+      mbotControlEnabled: isMbotControlAuthorized({
+        partnerId: record.partnerId,
+        mbotControlEnabled: manifestEnabled ?? record.mbotControlEnabled,
+      }),
+    };
+  }
+
   invalidateAllCompiled(): void {
     this.#compiledCache.clear();
   }
@@ -205,8 +251,12 @@ export class PartnerRegistryManager {
     const artifact = await this.compilePartner(id, targetHarness);
     const record = toRegisteredPartnerRecord(bundle, targetHarness, artifact.snapshot);
     const saved = this.#store.upsertPartner(record);
-    syncPassiveModelsConfigBlob(this.#store, id, record.passiveModels);
-    return { ...saved, ...(record.passiveModels ? { passiveModels: record.passiveModels } : {}) };
+    syncPassiveModelsConfigBlob(this.#store, id, record.passiveModels, record.guideOnly);
+    return {
+      ...saved,
+      ...(record.passiveModels ? { passiveModels: record.passiveModels } : {}),
+      mbotControlEnabled: record.mbotControlEnabled,
+    };
   }
 
   async reloadPartners(): Promise<RegisteredPartnerRecord[]> {
@@ -228,7 +278,8 @@ export class PartnerRegistryManager {
       }
     }
     this.#store.deleteMissingPartners(activeIds);
-    return this.#store.listPartners();
+    await pruneStaleRuntimeAgyAgents(this.runtimeAgyDir, activeIds);
+    return this.#store.listPartners().map((p) => this.#withControlEnabled(p));
   }
 
   async setPartnerDefaultHarness(partnerId: string, harness: HarnessId): Promise<RegisteredPartnerRecord> {
@@ -245,8 +296,9 @@ export class PartnerRegistryManager {
       updatedAt: new Date().toISOString(),
     });
     const passiveModels = this.getPartnerManifest(id)?.passiveModels ?? existing.passiveModels;
-    syncPassiveModelsConfigBlob(this.#store, id, passiveModels);
-    return { ...saved, ...(passiveModels ? { passiveModels } : {}) };
+    const guideOnly = this.getPartnerManifest(id)?.guideOnly ?? existing.guideOnly;
+    syncPassiveModelsConfigBlob(this.#store, id, passiveModels, guideOnly);
+    return this.#withControlEnabled({ ...saved, ...(passiveModels ? { passiveModels } : {}) });
   }
 
   async compilePartner(
@@ -273,22 +325,15 @@ export class PartnerRegistryManager {
       throw error;
     }
     const peerPartnerBundles = await this.loadAllPeerBundles();
-    const effectiveMcpPool = {
-      ...this.#capabilityRegistry.getSharedMcpPool(),
-      ...this.#sharedMcpPool,
-    };
+    const effectiveMcpPool = { ...this.#capabilityRegistry.getSharedMcpPool(), ...this.#sharedMcpPool };
+    const externalSkills = discoverMergedSkills({
+      cwd: effectiveWorkspaceRoot, stateDir: this.#stateDir, partnerDir: bundle.partnerDir,
+    });
     const artifact = await createPartnerCompiler(harness).compile({
-      partnerDir: bundle.partnerDir,
-      workspaceRoot: effectiveWorkspaceRoot,
-      compiledRootDir: this.#compiledRootDir,
-      runtimeAgyDir: this.runtimeAgyDir,
-      runtimeClaudeDir: this.runtimeClaudeDir,
-      peerPartnerBundles,
-      sharedSkillsRootDir: this.#sharedSkillsRootDir,
-      sharedMcpPool: effectiveMcpPool,
-      defaultPassiveModels,
-      registerAgentsJson: this.#registerAgentsJson,
-      customAgentsJsonPath: this.#customAgentsJsonPath,
+      partnerDir: bundle.partnerDir, workspaceRoot: effectiveWorkspaceRoot, compiledRootDir: this.#compiledRootDir,
+      runtimeAgyDir: this.runtimeAgyDir, runtimeClaudeDir: this.runtimeClaudeDir, peerPartnerBundles,
+      sharedSkillsRootDir: this.#sharedSkillsRootDir, sharedMcpPool: effectiveMcpPool, externalSkills,
+      defaultPassiveModels, registerAgentsJson: this.#registerAgentsJson, customAgentsJsonPath: this.#customAgentsJsonPath,
     });
     this.#compiledCache.set(cacheKey, artifact);
     return artifact;
@@ -316,7 +361,7 @@ export class PartnerRegistryManager {
       const artifact = await this.compilePartner(bundle.manifest.id, defaultHarness);
       const record = toRegisteredPartnerRecord(bundle, defaultHarness, artifact.snapshot);
       this.#store.upsertPartner(record);
-      syncPassiveModelsConfigBlob(this.#store, bundle.manifest.id, record.passiveModels);
+      syncPassiveModelsConfigBlob(this.#store, bundle.manifest.id, record.passiveModels, record.guideOnly);
     }
   }
 

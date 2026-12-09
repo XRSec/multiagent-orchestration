@@ -1,6 +1,6 @@
 /**
  * Purpose: Cindy-aligned styles for NewCollaborationHome, HeroComposer, Starter Chips, and RecentLocalSessionsStrip.
- * Context: Implements new-task-home.md §15.15 golden vertical ratio, 760px unified column, 16px elevated Hero card, and --surface-hover discipline.
+ * Context: Implements new-task-home.md §15.15 golden vertical ratio, min(880px, 100%) unified column, 16px elevated Hero card, and --surface-hover discipline.
  * Exports/Usage: Imported by NewCollaborationHome.tsx, HeroComposer.tsx, and RecentLocalSessionsStrip.tsx.
  * Prerequisites: src/styles/tokens.css and ./homePopovers.css.
  */
@@ -16,6 +16,8 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background-color: var(--bg-surface);
 }
 
@@ -112,7 +114,7 @@
 
 .mbot-home__column {
   width: 100%;
-  max-width: 760px;
+  max-width: min(880px, 100%);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -142,12 +144,12 @@
 }
 
 /* ---------------------------------------------------------------------------
- * 16px Elevated HeroComposer Card (Unified 760px Width)
+ * 16px Elevated HeroComposer Card (Unified min(880px, 100%) Width)
  * --------------------------------------------------------------------------- */
 .mbot-hero-composer-wrap {
   position: relative;
   width: 100%;
-  max-width: 760px;
+  max-width: min(880px, 100%);
 }
 
 .mbot-hero-box {
@@ -163,9 +165,7 @@
   box-shadow:
     0 1px 3px rgba(0, 0, 0, 0.04),
     0 8px 24px rgba(0, 0, 0, 0.05);
-  transition:
-    border-color var(--motion-fast) var(--motion-ease-out),
-    box-shadow var(--motion-fast) var(--motion-ease-out);
+  transition: border-color var(--motion-fast) var(--motion-ease-out);
 }
 
 .mbot-hero-box:focus-within {

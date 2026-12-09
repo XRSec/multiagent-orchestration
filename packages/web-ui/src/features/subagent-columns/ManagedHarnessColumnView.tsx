@@ -5,9 +5,11 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SubagentConversationPrimitives.tsx.
  */
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, Send, ShieldCheck, Square, X } from 'lucide-react';
-import { Badge, Button, type BadgeTone } from '../../components/ui/index.ts';
+import { AlertCircle, Link2, Send, ShieldCheck, Square, X } from 'lucide-react';
+import { Badge, Button, showToast, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { copyTextToClipboard } from '../../utils/clipboard.ts';
+import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
 import type {
   HarnessId,
   ManagedHarnessModelSource,
@@ -83,6 +85,20 @@ function useManagedLiveElapsedMs(run: ManagedHarnessRunRecord | undefined): numb
   return Number.isFinite(endMs) && endMs >= startMs ? endMs - startMs : undefined;
 }
 
+function copyManagedSubagentLink(entry: SubagentPaneEntry): void {
+  const link = buildSubagentDeepLink({
+    conversationId: entry.conversationId,
+    threadId: entry.threadId,
+    managedRunId: entry.managedRunId,
+    toolCallId: entry.rootToolCallId,
+    kind: entry.kind ?? 'managed',
+    roleLabel: entry.roleLabel,
+  });
+  void copyTextToClipboard(link).then((ok) => {
+    if (ok) showToast({ kind: 'success', title: '已复制子会话链接' });
+  });
+}
+
 function ManagedPaneHeader({
   entry,
   run,
@@ -106,6 +122,17 @@ function ManagedPaneHeader({
         <Badge tone={managedStatusTone(status)} size="xs">{managedStatusText(status)}</Badge>
       </div>
       <div className="mbot-subagent-pane__header-actions">
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          aria-label="复制子会话链接"
+          title="复制子会话链接"
+          data-testid="subagent-col-copy-link"
+          onClick={() => copyManagedSubagentLink(entry)}
+        >
+          <Link2 size={14} />
+        </Button>
         <Button variant="ghost" size="sm" iconOnly aria-label="关闭托管子 Harness 分栏" onClick={onClose}><X size={15} /></Button>
       </div>
     </header>

@@ -250,7 +250,8 @@ test('Track T4 UI invariants and <= 500 line budget hold across modified/created
   const railSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/ProviderRailSidebar.tsx'), 'utf8');
 
   assert.match(agyPaneSrc, /未配置 MBot 凭证/);
-  assert.match(agyPaneSrc, /从本机导入 Antigravity 登录/);
+  assert.match(agyPaneSrc, /AgyAccountsSection/);
+  assert.match(agyPaneSrc, /CLI 路径与存储隔离/);
   assert.match(agyPaneSrc, /includeDisabled: true/);
   assert.match(tokenPanelSrc, /清除 MBot 凭证/);
   assert.match(formSrc, /SLOT_ROWS/);

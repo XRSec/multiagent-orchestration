@@ -10,7 +10,7 @@ import type { DaemonSessionSupervisor, PartnerOrchestrationHub, SessionRunnerBro
 import type {
   HarnessAdapter, HarnessId, ImageAttachment, McpServerSpec, PermissionPolicy, SessionLeasePolicy, SteerFallbackReason,
 } from '@multiagent/agent-bridge/contracts';
-import { importLocalCapabilities as importLocalCapabilitiesFn, scanLocalCapabilities as scanLocalCapabilitiesFn, type CapabilityRegistryService } from '../capabilities/index.ts';
+import { checkImportedSkillUpdates, importDiscoveredPlugin as importDiscoveredPluginFn, importDiscoveredSkillEntry, importLocalCapabilities as importLocalCapabilitiesFn, listDiscoveredPlugins as listDiscoveredPluginsFn, listDiscoveredSkillEntries, scanLocalCapabilities as scanLocalCapabilitiesFn, syncImportedSkillUpdate, type CapabilityRegistryService } from '../capabilities/index.ts';
 import { BrokerCompanionSessionRunner, CompanionDistillerService, CompanionSessionStore, type GroupBlackboardStore } from '../blackboard/index.ts';
 import { SideQuestionService, type SideQuestionPromptExecutor } from '../blackboard/side-question-service.ts';
 import type {
@@ -18,17 +18,17 @@ import type {
   ChatMessageRecord, CompactAndLearnResult, ConversationBlackboardSnapshot, ConversationCompanionSnapshot,
   ConversationExpertRuntimeSnapshot, ConversationQueueItem, ConversationRecord, CreateBlackboardDigestInput,
   CreateConversationInput, CreateRoutineInput, CreateTaskHandoffInput, CreateThreadInput, DaemonHealthSnapshot,
-  DaemonServiceFacade, DaemonStopOptions, DaemonStreamEnvelope, DeleteConversationResult, DeletePartnerResult,
+  DaemonServiceFacade, DaemonStopOptions, DaemonStreamEnvelope, DaemonWorkflowBlackboardFacade, DaemonGroupSettingsFacade, DeleteConversationResult, DeletePartnerResult, DiscoveredPluginsSnapshot, DiscoveredSkillSummary,
   EmptyTrashResult, EngineRuntimeStatus, EnginesStatusSnapshot, ExecuteImportInput, ExecuteImportResult,
-  ForkConversationInput, ImportAntigravityTokenInput, ImportAntigravityTokenResult, ImportCapabilitiesInput,
-  ImportCapabilitiesResult, ImportClaudeConfigInput, ImportClaudeConfigResult, ListBundledPartnersResult,
+  ForkConversationInput, GroupWakeRecord, GroupWakeSteerResult, ImportAntigravityTokenInput, ImportAntigravityTokenResult, ImportCapabilitiesInput,
+  ImportCapabilitiesResult, ImportClaudeConfigInput, ImportClaudeConfigResult, ImportPluginInput, ImportPluginResult, ListBundledGroupsResult, ListBundledPartnersResult,
   LocalCapabilityCandidate, LocalClaudeProviderSummary, ManagedHarnessRunRecord, MessageDispatchResult,
   ModelsCatalogResponse, MoveConversationQueueItemInput, PartnerDetailWithGrantsRecord, PatchBlackboardDigestInput,
-  PermissionTicketRecord, PostConversationMessageInput, QueueItemTargetInput, QueuePromoteOutcome,
-  RegisteredPartnerRecord, RestoreBundledPartnersInput, RestoreBundledPartnersResult, RewindCommitInput,
+  PermissionTicketRecord, PluginDiscoveryRoots, PostConversationMessageInput, QueueItemTargetInput, QueuePromoteOutcome,
+  RegisteredPartnerRecord, RestartBrokerResult, RestoreBundledGroupsInput, RestoreBundledGroupsResult, RestoreBundledPartnersInput, RestoreBundledPartnersResult, RewindCommitInput,
   RewindCommitResult, RewindPreviewInput, RewindPreviewResult, RoutineRecord, SelfOwnedMcpServerEntry,
   SelfOwnedSkillDetail, SelfOwnedSkillSummary, SetDistillModeInput, SetDistillModeResult, SideQuestionInput,
-  SideQuestionResult, SpawnManagedHarnessInput,
+  SideQuestionResult, SkillSyncUpdateResult, SkillUpdatesSnapshot, SpawnManagedHarnessInput,
   SteerManagedHarnessResult, TaskHandoffRecord, TopicThreadRecord, UpdateConversationInput,
   UpdateConversationQueueItemInput, UpdateConversationRuntimeConfigInput, UpdateEnginePathsInput,
   UpdateRoutineInput, UpdateWorkbenchSettingsInput, UpsertCapabilityMcpInput, UpsertCapabilitySkillInput,
@@ -44,26 +44,41 @@ import { WorkbenchSettingsStore } from '../settings/settings-store.ts';
 import { connectBrokerClient, createBrokerReconnectWatchdog, type BrokerReconnectWatchdog } from './broker-reconciler.ts';
 import { ConversationCoordinator, extractPartnerMentions, type ConversationCoordinatorOptions } from './conversation-coordinator.ts';
 import { ExpertRuntimeService } from './expert-runtime-service.ts';
+import { GroupSettingsService } from './group-settings-service.ts';
 import { HarnessCompletionWake, type HarnessCompletionWakeOptions } from './harness-completion-wake.ts';
 import { IdleReleaseWatcher, type IdleReleaseSweepSummary } from './idle-release-watcher.ts';
 import { ManagedHarnessManager, type ManagedHarnessManagerOptions } from './managed-harness-manager.ts';
+import { createDaemonControlBridgeFactory } from './mbot-control-bridge.ts';
+import { BundledGroupSeeder } from './bundled-group-seeder.ts';
 import { PartnerCrudService, type PartnerCrudServiceOptions } from './partner-crud-service.ts';
 import { PendingQueueRecovery, type PendingQueueRecoveryOptions } from './pending-queue-recovery.ts';
 import { PartnerSessionPool, type PartnerSessionPoolOptions, type PooledScopeSession, type TurnCompletionResult } from './session-pool.ts';
+import { buildDaemonHealthWithRuntime, restartRuntimeBroker } from './runtime-control-service.ts';
+import { recordWorkerReceiptFromRun } from './worker-receipt-bridge.ts';
+import { wireWorkflowBlackboardService, type WorkflowBlackboardService } from './workflow-blackboard-service.ts';
 
 export { BlackboardCoordinator, type BlackboardCoordinatorOptions } from './blackboard-coordinator.ts';
+export { createProjectionExtrasProvider, createWorkflowBlackboardFacade, createWorkflowRuntimeBridge, wireWorkflowBlackboardSubsystem, type CreateWorkflowBlackboardFacadeOptions, type WorkflowRuntimeBridge } from './workflow-blackboard-facade.ts';
+export { WorkflowBlackboardService, BoardCrossCwdForbiddenError, assertBoardReadScopeAllowed, wireWorkflowBlackboardService, type WorkflowBlackboardServiceOptions } from './workflow-blackboard-service.ts';
+export { recordWorkerReceiptFromRun, recordManagedHarnessReceipt, isVerifierHarnessRun, type WorkerReceiptBridgeInput, type RecordManagedHarnessReceiptInput } from './worker-receipt-bridge.ts';
 export { RuntimeMcpHost, createBlackboardReader, deriveRuntimeSessionToken, type RuntimeMcpHostOptions } from './runtime-mcp-host.ts';
 export { ConversationCoordinator, extractPartnerMentions, type ConversationCoordinatorOptions } from './conversation-coordinator.ts';
 export { ConversationHistoryService, type ConversationHistoryServiceOptions } from './conversation-history-service.ts';
 export { WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
 export { ExpertRuntimeService, type ExpertRuntimeServiceOptions } from './expert-runtime-service.ts';
+export { GroupSettingsService, type GroupSettingsServiceOptions } from './group-settings-service.ts';
+export { GroupWakeCoalescer, buildCoalescedCatchupPrompt, isTrueMultiMemberGroupChat, type GroupWakeEntry } from './group-wake-coalescer.ts';
+export { GroupWakeService, type GroupWakeServiceOptions } from './group-wake-service.ts';
 export { HarnessCompletionWake, type HarnessCompletionWakeOptions } from './harness-completion-wake.ts';
 export { ManagedHarnessManager, type ManagedHarnessManagerOptions } from './managed-harness-manager.ts';
 export { BundledPartnerSeeder, type BundledPartnerSeederOptions } from './bundled-partner-seeder.ts';
+export { BundledGroupSeeder, buildBundledConversationId, resolveBundledGroupCwd, type BundledGroupSeederOptions } from './bundled-group-seeder.ts';
 export { PartnerCrudService, type PartnerCrudServiceOptions } from './partner-crud-service.ts';
 export { PendingQueueRecovery, type PendingQueueRecoveryOptions } from './pending-queue-recovery.ts';
 export { IdleReleaseWatcher, type IdleReleaseSweepSummary } from './idle-release-watcher.ts';
+export { ActiveSessionsExistError, buildBrokerHealthSnapshot, buildDaemonHealthWithRuntime, countActiveRuntimeSessions, enrichDaemonHealth, resolveDaemonLogPath, resolveDaemonVersion, restartRuntimeBroker, scheduleDaemonReload, type RuntimeControlDeps } from './runtime-control-service.ts';
 export { PartnerSessionPool, type DispatchScopeInput, type PartnerSessionPoolOptions, type PooledScopeSession, type TurnCompletionResult } from './session-pool.ts';
+export { persistInterruptedTurnIfNeeded, type PersistInterruptedTurnInput, type TurnInterruptReason } from './interrupted-turn-helper.ts';
 
 export interface MbotDaemonServiceOptions {
   dbPath?: string;
@@ -72,6 +87,8 @@ export interface MbotDaemonServiceOptions {
   workspaceRoot: string;
   stateDir?: string;
   bundledPartnersDir?: string;
+  bundledGroupsDir?: string;
+  seedOptionalBundled?: boolean;
   compiledRootDir?: string;
   sharedSkillsRootDir?: string;
   sharedMcpPool?: Record<string, McpServerSpec>;
@@ -87,6 +104,7 @@ export interface MbotDaemonServiceOptions {
   importSourceRoots?: ImportSourceRoots;
   engineServiceOptions?: Omit<EngineServiceOptions, 'stateDir' | 'workspaceRoot'>;
   capabilityProbePaths?: CapabilityProbePaths;
+  pluginDiscoveryRoots?: PluginDiscoveryRoots;
   sessionLeasePolicy?: Partial<SessionLeasePolicy>;
   permissionPolicy?: PermissionPolicy;
   keepDaemonAlive?: boolean;
@@ -97,27 +115,19 @@ export interface MbotDaemonServiceOptions {
   sideQuestionExecutor?: SideQuestionPromptExecutor;
 }
 
+const resolveSeedOptionalBundled = (o: MbotDaemonServiceOptions): boolean =>
+  o.seedOptionalBundled ?? (o.stateDir !== undefined || o.dbPath !== undefined || o.bundledPartnersDir !== undefined || o.bundledGroupsDir !== undefined);
+
 function buildPoolConfig(
   options: MbotDaemonServiceOptions,
 ): Omit<PartnerSessionPoolOptions, 'store' | 'emitStreamEvent' | 'appendChatMessage'> {
   return {
-    partnersRootDir: options.partnersRootDir,
-    workspaceRoot: options.workspaceRoot,
-    stateDir: options.stateDir,
-    compiledRootDir: options.compiledRootDir,
-    sharedSkillsRootDir: options.sharedSkillsRootDir,
-    sharedMcpPool: options.sharedMcpPool,
-    registerAgentsJson: options.registerAgentsJson,
-    customAgentsJsonPath: options.customAgentsJsonPath,
-    adapters: options.adapters,
-    daemon: options.daemon,
-    orchestration: options.orchestration,
-    brokerMode: options.brokerMode,
-    brokerClient: options.brokerClient,
-    brokerCliPath: options.brokerCliPath,
-    brokerEnv: options.brokerEnv,
-    sessionLeasePolicy: options.sessionLeasePolicy,
-    permissionPolicy: options.permissionPolicy,
+    partnersRootDir: options.partnersRootDir, workspaceRoot: options.workspaceRoot, stateDir: options.stateDir,
+    compiledRootDir: options.compiledRootDir, sharedSkillsRootDir: options.sharedSkillsRootDir, sharedMcpPool: options.sharedMcpPool,
+    registerAgentsJson: options.registerAgentsJson, customAgentsJsonPath: options.customAgentsJsonPath, adapters: options.adapters,
+    daemon: options.daemon, orchestration: options.orchestration, brokerMode: options.brokerMode,
+    brokerClient: options.brokerClient, brokerCliPath: options.brokerCliPath, brokerEnv: options.brokerEnv,
+    sessionLeasePolicy: options.sessionLeasePolicy, permissionPolicy: options.permissionPolicy,
   };
 }
 
@@ -125,6 +135,9 @@ export class MbotDaemonService implements DaemonServiceFacade {
   readonly store: DaemonSqliteStore;
   readonly coordinator: ConversationCoordinator;
   readonly sessionPool: PartnerSessionPool;
+  readonly workflowBlackboard: WorkflowBlackboardService;
+  readonly groupSettings: DaemonGroupSettingsFacade;
+  readonly bundledGroups: BundledGroupSeeder;
   readonly scheduler: RoutineScheduler;
   readonly engineService: EngineService;
   readonly managedHarnessStore: ManagedHarnessStore;
@@ -138,41 +151,42 @@ export class MbotDaemonService implements DaemonServiceFacade {
   readonly #partnerCrud: PartnerCrudService;
   readonly #sideQuestion: SideQuestionService;
   readonly #capabilityProbePaths?: CapabilityProbePaths;
+  readonly #pluginDiscoveryRoots?: PluginDiscoveryRoots;
   readonly #ownsStore: boolean;
+  readonly #seedOptionalBundled: boolean;
   readonly #brokerWatchdog?: BrokerReconnectWatchdog;
   #companionRunner?: BrokerCompanionSessionRunner;
 
   constructor(options: MbotDaemonServiceOptions) {
     this.#ownsStore = !options.store;
     this.#capabilityProbePaths = options.capabilityProbePaths;
+    this.#pluginDiscoveryRoots = options.pluginDiscoveryRoots;
     this.store = options.store ?? new DaemonSqliteStore(options.dbPath ?? ':memory:');
     const stateDir = path.resolve(options.stateDir ?? path.join(options.workspaceRoot, '.mbot'));
-    this.#settingsStore = new WorkbenchSettingsStore({
-      stateDir,
-      workspaceRoot: options.workspaceRoot,
-      defaultPermissionPolicy: options.permissionPolicy,
-    });
-    this.engineService = new EngineService({
-      ...options.engineServiceOptions,
-      brokerEnv: options.brokerEnv,
-      stateDir,
-      workspaceRoot: options.workspaceRoot,
-    });
-    const companionDistiller = this.#initCompanionDistiller(options);
+    this.#settingsStore = new WorkbenchSettingsStore({ stateDir, workspaceRoot: options.workspaceRoot, defaultPermissionPolicy: options.permissionPolicy });
+    this.engineService = new EngineService({ ...options.engineServiceOptions, brokerEnv: options.brokerEnv, stateDir, workspaceRoot: options.workspaceRoot });
+    const companionDistiller = this.#initCompanionDistiller(options, stateDir);
     this.coordinator = new ConversationCoordinator({
-      store: this.store,
-      keepDaemonAlive: options.keepDaemonAlive ?? true,
-      workspaceRoot: options.workspaceRoot,
-      settingsStore: this.#settingsStore,
-      defaultHarnessProvider: () => this.#settingsStore.getSettings().defaultHarness,
-      catalogModelsProvider: () => this.engineService.getCachedModelsCatalog().models,
-      importSourceRoots: options.importSourceRoots,
-      ...(companionDistiller ? { companionDistiller } : {}),
-      poolConfig: { ...buildPoolConfig(options), engineService: this.engineService },
+      store: this.store, keepDaemonAlive: options.keepDaemonAlive ?? true, workspaceRoot: options.workspaceRoot,
+      settingsStore: this.#settingsStore, defaultHarnessProvider: () => this.#settingsStore.getSettings().defaultHarness,
+      catalogModelsProvider: () => this.engineService.getCachedModelsCatalog().models, importSourceRoots: options.importSourceRoots,
+      ...(companionDistiller ? { companionDistiller } : {}), poolConfig: { ...buildPoolConfig(options), engineService: this.engineService },
     });
     this.sessionPool = this.coordinator.sessionPool;
+    this.workflowBlackboard = wireWorkflowBlackboardService({
+      store: this.store, blackboardStore: this.sessionPool.blackboardStore,
+      blackboardCoordinator: this.coordinator.blackboard, runtimeMcpHost: this.sessionPool.runtimeMcpHost,
+      emitWorkflowUpdated: (event) => this.coordinator.emitStreamEvent({ conversationId: event.conversationId, payload: event }),
+    });
+    this.groupSettings = new GroupSettingsService({
+      store: this.store, sessionPool: this.sessionPool, reloadPartners: () => this.reloadPartners(),
+      emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }),
+    });
     if (options.idleReleaseNow) this.sessionPool.setIdleClock(options.idleReleaseNow);
-    this.sessionPool.registry.configureBundledSeeding({ bundledPartnersDir: options.bundledPartnersDir, seedOptionalBundled: options.stateDir !== undefined || options.dbPath !== undefined || options.bundledPartnersDir !== undefined });
+    const seedOptional = resolveSeedOptionalBundled(options);
+    this.#seedOptionalBundled = seedOptional;
+    this.sessionPool.registry.configureBundledSeeding({ bundledPartnersDir: options.bundledPartnersDir, seedOptionalBundled: seedOptional });
+    this.bundledGroups = new BundledGroupSeeder({ store: this.store, stateDir, workspaceRoot: options.workspaceRoot, bundledGroupsDir: options.bundledGroupsDir, workflowStore: this.workflowBlackboard.workflowStore, reloadPartners: () => this.reloadPartners(), listBundledPartners: () => this.listBundledPartners(), restoreBundledPartners: (i) => this.restoreBundledPartners(i), emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }), closeConversationSessions: (id) => this.sessionPool.closeConversationSessions(id) });
     this.sessionPool.setPermissionPolicy(this.#settingsStore.getSettings().permissionPolicy);
     const durable = this.#initDurableQueueAndWake();
     this.pendingQueueStore = durable.pendingQueueStore;
@@ -183,6 +197,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
     const { expertRuntime, partnerCrud, scheduler, sideQuestion } = this.#createAuxiliaryServices(options);
     this.#expertRuntime = expertRuntime;
     this.#partnerCrud = partnerCrud;
+    this.#wireControlBridge();
     this.#sideQuestion = sideQuestion;
     this.scheduler = scheduler;
     if (options.autoStartScheduler) this.scheduler.start(options.tickIntervalMs);
@@ -191,29 +206,26 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.idleReleaseWatcher.start();
   }
 
-  #initDurableQueueAndWake(): {
-    pendingQueueStore: PendingQueueStore;
-    pendingQueueRecovery: PendingQueueRecovery;
-    managedHarnessStore: ManagedHarnessStore;
-    harnessCompletionWake: HarnessCompletionWake;
-  } {
+  #initDurableQueueAndWake(): { pendingQueueStore: PendingQueueStore; pendingQueueRecovery: PendingQueueRecovery; managedHarnessStore: ManagedHarnessStore; harnessCompletionWake: HarnessCompletionWake } {
     const pendingQueueStore = new PendingQueueStore(this.store.db);
     const pendingQueueRecovery = new PendingQueueRecovery({
-      store: this.store,
-      pendingStore: pendingQueueStore,
-      sessionPool: this.sessionPool,
-      subscribeStream: (listener) => this.coordinator.subscribeStream(listener),
-      emitQueueUpdated: (conversationId, threadId) => this.coordinator.historyService.emitQueueUpdated(conversationId, threadId),
+      store: this.store, pendingStore: pendingQueueStore, sessionPool: this.sessionPool,
+      subscribeStream: (l) => this.coordinator.subscribeStream(l),
+      emitQueueUpdated: (c, t) => this.coordinator.historyService.emitQueueUpdated(c, t),
     });
     pendingQueueRecovery.bind();
     const managedHarnessStore = new ManagedHarnessStore(this.store.db);
     const harnessCompletionWake = new HarnessCompletionWake({
-      store: this.store,
-      managedStore: managedHarnessStore,
-      sessionPool: this.sessionPool,
-      emitQueueUpdated: (conversationId, threadId) => this.coordinator.historyService.emitQueueUpdated(conversationId, threadId),
+      store: this.store, managedStore: managedHarnessStore, sessionPool: this.sessionPool,
+      emitQueueUpdated: (c, t) => this.coordinator.historyService.emitQueueUpdated(c, t),
     });
     return { pendingQueueStore, pendingQueueRecovery, managedHarnessStore, harnessCompletionWake };
+  }
+
+  #wireControlBridge(): void {
+    const resolveControl = (id: string) => this.sessionPool.registry.isPartnerControlEnabled(id);
+    const factory = createDaemonControlBridgeFactory({ facade: this, settingsStore: this.#settingsStore, smartRouteStore: this.sessionPool.smartRouteStore, resolveControlEnabled: resolveControl });
+    this.sessionPool.runtimeMcpHost.setControlBridgeFactory(factory, resolveControl);
   }
 
   #createAuxiliaryServices(options: MbotDaemonServiceOptions): {
@@ -225,7 +237,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
     const base = { store: this.store, sessionPool: this.sessionPool };
     return {
       expertRuntime: new ExpertRuntimeService({ ...base, blackboard: this.coordinator.blackboard, managedHarnessStore: this.managedHarnessStore }),
-      partnerCrud: new PartnerCrudService({ ...base, settingsStore: this.#settingsStore }),
+      partnerCrud: new PartnerCrudService({ ...base, settingsStore: this.#settingsStore, emitStreamEvent: (i) => this.coordinator.emitStreamEvent(i) }),
       scheduler: new RoutineScheduler({ ...base, emitStreamEvent: (input) => this.coordinator.emitStreamEvent(input) }),
       sideQuestion: new SideQuestionService({
         store: this.store, blackboardStore: this.sessionPool.blackboardStore, workspaceRoot: options.workspaceRoot,
@@ -243,7 +255,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
     };
   }
 
-  #initCompanionDistiller(options: MbotDaemonServiceOptions): CompanionDistillerService | undefined {
+  #initCompanionDistiller(options: MbotDaemonServiceOptions, stateDir: string): CompanionDistillerService | undefined {
     const brokerBacked = Boolean(options.brokerClient)
       || (options.brokerMode ?? (options.adapters || options.daemon ? 'in-process' : 'auto')) === 'auto';
     if (!brokerBacked) return undefined;
@@ -251,11 +263,13 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.#companionRunner = new BrokerCompanionSessionRunner({
       getBrokerClient: () => this.sessionPool.ensureBrokerClient(),
       workspaceRoot: options.workspaceRoot,
+      stateDir,
       engineService: this.engineService,
       getSettings: () => this.#settingsStore.getSettings(),
       getSmartRoutes: () => this.sessionPool.smartRouteStore.listRoutes(),
       getCachedCatalog: () => this.engineService.getCachedModelsCatalog(),
       sessionStore,
+      getConversationTitle: (id) => this.store.getConversation(id)?.title,
       ...(options.idleReleaseNow ? { now: options.idleReleaseNow } : {}),
     });
     return new CompanionDistillerService({ runner: this.#companionRunner, sessionStore });
@@ -280,6 +294,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
         if (run.parentConversationId && touchedFiles.length > 0) {
           this.coordinator.blackboard.recordManagedHarnessFootprint(run.parentConversationId, touchedFiles);
         }
+        recordWorkerReceiptFromRun({ run, touchedFiles, affairsStore: this.workflowBlackboard.affairsStore });
         void this.harnessCompletionWake.handleRunSettled(run, touchedFiles);
       },
     };
@@ -306,12 +321,18 @@ export class MbotDaemonService implements DaemonServiceFacade {
       }),
       reconcile: async () => {
         const scopes = await this.sessionPool.reconcileBrokerSessions();
-        await this.pendingQueueRecovery.recoverPendingQueues();
-        const harnesses = await this.managedHarnessManager.reconcileRunningHarnesses();
-        await this.harnessCompletionWake.sweepPendingNotifications();
+        const harnesses = await this.#reconcilePostBrokerState();
         return scopes + harnesses;
       },
     });
+  }
+
+  async #reconcilePostBrokerState(): Promise<number> {
+    await this.pendingQueueRecovery.recoverPendingQueues();
+    await this.coordinator.recoverPendingGroupWakes();
+    const harnesses = this.sessionPool.isBrokerBacked ? await this.managedHarnessManager.reconcileRunningHarnesses() : 0;
+    await this.harnessCompletionWake.sweepPendingNotifications();
+    return harnesses;
   }
 
   #initIdleReleaseWatcher(options: MbotDaemonServiceOptions): IdleReleaseWatcher {
@@ -337,7 +358,8 @@ export class MbotDaemonService implements DaemonServiceFacade {
 
   startScheduler(tickIntervalMs?: number): void { this.scheduler.start(tickIntervalMs); }
   stopScheduler(): void { this.scheduler.stop(); }
-  getHealth(): DaemonHealthSnapshot { return this.coordinator.getHealth(); }
+  getHealth(): DaemonHealthSnapshot { return buildDaemonHealthWithRuntime(this.coordinator.getHealth(), { sessionPool: this.sessionPool, managedHarnessManager: this.managedHarnessManager, companionRunner: this.#companionRunner, stateDir: this.sessionPool.stateDir }); }
+  restartBroker(options?: { force?: boolean }): Promise<RestartBrokerResult> { return restartRuntimeBroker({ sessionPool: this.sessionPool, managedHarnessManager: this.managedHarnessManager, companionRunner: this.#companionRunner }, options); }
   getSettings(): WorkbenchSettings { return this.#settingsStore.getSettings(); }
   updateSettings(input: UpdateWorkbenchSettingsInput): WorkbenchSettings {
     const next = this.#settingsStore.updateSettings(input);
@@ -363,37 +385,34 @@ export class MbotDaemonService implements DaemonServiceFacade {
   deletePartner(partnerId: string): Promise<DeletePartnerResult> { return this.#partnerCrud.deletePartner(partnerId); }
   listBundledPartners(): Promise<ListBundledPartnersResult> { return this.#partnerCrud.listBundledPartners(); }
   restoreBundledPartners(input?: RestoreBundledPartnersInput): Promise<RestoreBundledPartnersResult> { return this.#partnerCrud.restoreBundledPartners(input); }
+  seedBundledGroups(): Promise<void> { return this.#seedOptionalBundled ? this.bundledGroups.seedMissingBundledGroups() : Promise.resolve(); }
+  listBundledGroups(): Promise<ListBundledGroupsResult> { return this.bundledGroups.listBundledGroups(); }
+  restoreBundledGroups(input?: RestoreBundledGroupsInput): Promise<RestoreBundledGroupsResult> { return this.bundledGroups.restoreBundledGroups(input); }
 
-  listCapabilities(): CapabilitiesSnapshot {
-    return { skills: this.sessionPool.capabilityRegistry.listSkills(), mcpServers: this.sessionPool.capabilityRegistry.listMcpServers() };
-  }
+  listCapabilities(): CapabilitiesSnapshot { return { skills: this.sessionPool.capabilityRegistry.listSkills(), mcpServers: this.sessionPool.capabilityRegistry.listMcpServers() }; }
   getCapabilitySkill(id: string): SelfOwnedSkillDetail | undefined { return this.sessionPool.capabilityRegistry.getSkill(id); }
   upsertCapabilitySkill(input: UpsertCapabilitySkillInput): SelfOwnedSkillSummary { return this.sessionPool.capabilityRegistry.upsertSkill(input.id, input.content); }
   deleteCapabilitySkill(id: string): boolean { return this.sessionPool.capabilityRegistry.deleteSkill(id); }
-  upsertCapabilityMcp(input: UpsertCapabilityMcpInput): SelfOwnedMcpServerEntry {
-    return this.sessionPool.capabilityRegistry.upsertMcpServer(input.id, input.spec, { enabled: input.enabled, description: input.description, source: input.source });
-  }
+  upsertCapabilityMcp(input: UpsertCapabilityMcpInput): SelfOwnedMcpServerEntry { return this.sessionPool.capabilityRegistry.upsertMcpServer(input.id, input.spec, { enabled: input.enabled, description: input.description, source: input.source }); }
   deleteCapabilityMcp(id: string): boolean { return this.sessionPool.capabilityRegistry.deleteMcpServer(id); }
   scanLocalCapabilities(): LocalCapabilityCandidate[] { return scanLocalCapabilitiesFn(this.sessionPool.capabilityRegistry, this.#capabilityProbePaths); }
   importLocalCapabilities(input?: ImportCapabilitiesInput): ImportCapabilitiesResult { return importLocalCapabilitiesFn(this.sessionPool.capabilityRegistry, input, this.#capabilityProbePaths); }
+  listDiscoveredSkills(query?: { cwd?: string; partnerId?: string }): Promise<DiscoveredSkillSummary[]> { return listDiscoveredSkillEntries(this.sessionPool, query); }
+  importDiscoveredSkill(input: { id: string; sourceDir: string; cwd?: string; partnerId?: string }): Promise<SelfOwnedSkillSummary> { return importDiscoveredSkillEntry(this.sessionPool, input); }
+  listDiscoveredPlugins(): DiscoveredPluginsSnapshot { return listDiscoveredPluginsFn(this.sessionPool.capabilityRegistry, this.#pluginDiscoveryRoots); }
+  importDiscoveredPlugin(input: ImportPluginInput): Promise<ImportPluginResult> { return importDiscoveredPluginFn(this.sessionPool, input, this.#pluginDiscoveryRoots); }
+  checkSkillUpdates(options?: { force?: boolean }): SkillUpdatesSnapshot { return checkImportedSkillUpdates(this.sessionPool.capabilityRegistry, options); }
+  syncSkillUpdate(skillId: string): SkillSyncUpdateResult { return syncImportedSkillUpdate(this.sessionPool.capabilityRegistry, skillId); }
 
   getConversationBlackboard(conversationId: string): ConversationBlackboardSnapshot { return this.coordinator.blackboard.getConversationBlackboard(conversationId); }
   getConversationCompanionSnapshot(conversationId: string): ConversationCompanionSnapshot { return this.coordinator.blackboard.getConversationCompanionSnapshot(conversationId); }
   getConversationExpertRuntime(conversationId: string): ConversationExpertRuntimeSnapshot { return this.#expertRuntime.getConversationExpertRuntime(conversationId); }
-  pageBlackboardEntries(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): BlackboardPageResult {
-    return this.coordinator.blackboard.pageBlackboardEntries(input);
-  }
+  pageBlackboardEntries(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): BlackboardPageResult { return this.coordinator.blackboard.pageBlackboardEntries(input); }
   createBlackboardDigest(input: CreateBlackboardDigestInput): BlackboardDigestRecord[] { return this.coordinator.blackboard.createBlackboardDigest(input); }
   patchBlackboardDigest(input: PatchBlackboardDigestInput): BlackboardDigestRecord[] { return this.coordinator.blackboard.patchBlackboardDigest(input); }
-  compactConversationBlackboard(conversationId: string, options?: { force?: boolean }): Promise<CompactAndLearnResult> {
-    return this.coordinator.blackboard.compactConversationBlackboard(conversationId, options);
-  }
-  askSideQuestion(conversationId: string, input: SideQuestionInput): Promise<SideQuestionResult> {
-    return this.#sideQuestion.ask(conversationId, input);
-  }
-  setConversationDistillMode(conversationId: string, input: SetDistillModeInput): Promise<SetDistillModeResult> {
-    return this.coordinator.setConversationDistillMode(conversationId, input);
-  }
+  compactConversationBlackboard(conversationId: string, options?: { force?: boolean }): Promise<CompactAndLearnResult> { return this.coordinator.blackboard.compactConversationBlackboard(conversationId, options); }
+  askSideQuestion(conversationId: string, input: SideQuestionInput): Promise<SideQuestionResult> { return this.#sideQuestion.ask(conversationId, input); }
+  setConversationDistillMode(conversationId: string, input: SetDistillModeInput): Promise<SetDistillModeResult> { return this.coordinator.setConversationDistillMode(conversationId, input); }
 
   listConversations(): ConversationRecord[] { return this.coordinator.listConversations(); }
   getConversation(conversationId: string): ConversationRecord | undefined { return this.coordinator.getConversation(conversationId); }
@@ -412,30 +431,17 @@ export class MbotDaemonService implements DaemonServiceFacade {
   postMessage(input: PostConversationMessageInput): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }> {
     return this.coordinator.postMessage(input);
   }
-  listConversationQueue(conversationId: string, threadId?: string | null): ConversationQueueItem[] {
-    return this.coordinator.historyService.listConversationQueue(conversationId, threadId);
-  }
-  updateConversationQueueItem(conversationId: string, messageId: string, input: UpdateConversationQueueItemInput): { item: ConversationQueueItem; items: ConversationQueueItem[] } {
-    return this.coordinator.historyService.updateConversationQueueItem(conversationId, messageId, input);
-  }
-  cancelConversationQueueItem(conversationId: string, messageId: string, input: QueueItemTargetInput): { cancelled: boolean; items: ConversationQueueItem[] } {
-    return this.coordinator.historyService.cancelConversationQueueItem(conversationId, messageId, input);
-  }
-  promoteConversationQueueItem(conversationId: string, messageId: string, input: QueueItemTargetInput): Promise<{ outcome: QueuePromoteOutcome; items: ConversationQueueItem[] }> {
-    return this.coordinator.historyService.promoteConversationQueueItem(conversationId, messageId, input);
-  }
-  moveConversationQueueItem(conversationId: string, messageId: string, input: MoveConversationQueueItemInput): { items: ConversationQueueItem[] } {
-    return this.coordinator.historyService.moveConversationQueueItem(conversationId, messageId, input);
-  }
-  previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult> {
-    return this.coordinator.historyService.previewConversationRewind(conversationId, input);
-  }
-  commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult> {
-    return this.coordinator.historyService.commitConversationRewind(conversationId, input);
-  }
-  forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord }> {
-    return this.coordinator.historyService.forkConversation(conversationId, input);
-  }
+  listConversationQueue(conversationId: string, threadId?: string | null): ConversationQueueItem[] { return this.coordinator.historyService.listConversationQueue(conversationId, threadId); }
+  updateConversationQueueItem(conversationId: string, messageId: string, input: UpdateConversationQueueItemInput): { item: ConversationQueueItem; items: ConversationQueueItem[] } { return this.coordinator.historyService.updateConversationQueueItem(conversationId, messageId, input); }
+  cancelConversationQueueItem(conversationId: string, messageId: string, input: QueueItemTargetInput): { cancelled: boolean; items: ConversationQueueItem[] } { return this.coordinator.historyService.cancelConversationQueueItem(conversationId, messageId, input); }
+  promoteConversationQueueItem(conversationId: string, messageId: string, input: QueueItemTargetInput): Promise<{ outcome: QueuePromoteOutcome; items: ConversationQueueItem[] }> { return this.coordinator.historyService.promoteConversationQueueItem(conversationId, messageId, input); }
+  moveConversationQueueItem(conversationId: string, messageId: string, input: MoveConversationQueueItemInput): { items: ConversationQueueItem[] } { return this.coordinator.historyService.moveConversationQueueItem(conversationId, messageId, input); }
+  previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult> { return this.coordinator.historyService.previewConversationRewind(conversationId, input); }
+  commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult> { return this.coordinator.historyService.commitConversationRewind(conversationId, input); }
+  forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord }> { return this.coordinator.historyService.forkConversation(conversationId, input); }
+  listGroupWakes(conversationId: string, threadId?: string | null): GroupWakeRecord[] { return this.coordinator.groupWakeService.listGroupWakes(conversationId, threadId); }
+  cancelGroupWake(conversationId: string, partnerId: string, threadId?: string | null): { cancelled: boolean; wakes: GroupWakeRecord[] } { return this.coordinator.groupWakeService.cancelGroupWake(conversationId, partnerId, threadId); }
+  steerGroupWake(conversationId: string, partnerId: string, threadId?: string | null): Promise<GroupWakeSteerResult> { return this.coordinator.groupWakeService.steerGroupWake(conversationId, partnerId, threadId); }
   steerSession(daemonSessionId: string, text: string, attachments?: readonly ImageAttachment[]): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
     return this.coordinator.steerSession(daemonSessionId, text, attachments);
   }
@@ -464,20 +470,14 @@ export class MbotDaemonService implements DaemonServiceFacade {
 
   async reconcileBrokerSessions(): Promise<number> {
     const count = await this.sessionPool.reconcileBrokerSessions();
-    await this.pendingQueueRecovery.recoverPendingQueues();
-    const harnessCount = this.sessionPool.isBrokerBacked
-      ? await this.managedHarnessManager.reconcileRunningHarnesses()
-      : 0;
-    await this.harnessCompletionWake.sweepPendingNotifications();
+    const harnessCount = await this.#reconcilePostBrokerState();
     this.#brokerWatchdog?.start();
     return count + harnessCount;
   }
 
   scanImports(): ImportCandidateSummary[] { return this.coordinator.scanImports(); }
   executeImport(input: ExecuteImportInput): Promise<ExecuteImportResult> { return this.coordinator.executeImport(input); }
-  subscribeStream(listener: (envelope: DaemonStreamEnvelope) => void, options?: { afterSeq?: number; conversationId?: string }): () => void {
-    return this.coordinator.subscribeStream(listener, options);
-  }
+  subscribeStream(listener: (envelope: DaemonStreamEnvelope) => void, options?: { afterSeq?: number; conversationId?: string }): () => void { return this.coordinator.subscribeStream(listener, options); }
 
   async close(options?: DaemonStopOptions): Promise<void> {
     this.idleReleaseWatcher.stop();

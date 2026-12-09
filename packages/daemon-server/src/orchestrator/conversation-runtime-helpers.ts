@@ -45,26 +45,29 @@ import {
   resolveHarnessForModel,
   resolveModelOrRouteSelection,
 } from '../engines/model-harness-router.ts';
+import type { SmartRouteSourceAvailabilityCheck } from '../engines/smart-route-resolver.ts';
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
+import {
+  extractPartnerMentions,
+  resolveEffectivePostMessageMentions,
+  stripCodeFromMarkdown,
+} from './mention-parser.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 import type { ChatMessageAppender, PooledScopeSession, StreamEmitter } from './scope-turn-handler.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
 
-export { inferHarnessFromPartnerAlias, resolveHarnessForModel, resolveModelOrRouteSelection };
+export {
+  extractPartnerMentions,
+  inferHarnessFromPartnerAlias,
+  resolveEffectivePostMessageMentions,
+  resolveHarnessForModel,
+  resolveModelOrRouteSelection,
+  stripCodeFromMarkdown,
+};
 
 type ParsedCreateConversation = ReturnType<typeof CreateConversationInputSchema.parse>;
 
-const MENTION_PATTERN = /(?:^|[^a-zA-Z0-9._-])@([a-z0-9][a-z0-9-_]{0,62})(?![a-zA-Z0-9-_])/g;
 const THREAD_SNIPPET_MAX_CHARS = 160;
-
-export function extractPartnerMentions(content: string): string[] {
-  const seen = new Set<string>();
-  const mentions: string[] = [];
-  for (const match of content.matchAll(MENTION_PATTERN)) {
-    if (!seen.has(match[1])) { seen.add(match[1]); mentions.push(match[1]); }
-  }
-  return mentions;
-}
 
 export function formatThreadSnippet(content: string): string {
   const collapsed = content.replace(/\s+/g, ' ').trim();
@@ -175,6 +178,7 @@ export function resolveRuntimeUpdatePlan(opts: {
   catalogModels: readonly CatalogModelEntry[];
   fallbackHarness: HarnessId;
   smartRoutes?: readonly SmartRouteRecord[];
+  isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
 }): {
   merged: ConversationRuntimeConfig;
   targetHarness?: HarnessId;
@@ -189,12 +193,14 @@ export function resolveRuntimeUpdatePlan(opts: {
       ? opts.leadPartner.defaultModel
       : undefined);
   const targetHarness = routingModel
-    ? resolveHarnessForModel(routingModel, opts.patch.harness, opts.catalogModels, currentHarness, opts.smartRoutes)
+    ? resolveHarnessForModel(routingModel, opts.patch.harness, opts.catalogModels, currentHarness, opts.smartRoutes, opts.isSourceAvailable)
     : opts.patch.harness;
   const merged: ConversationRuntimeConfig = targetHarness ? { ...mergedBase, harness: targetHarness } : mergedBase;
   const effectiveModel =
     merged.modelOverride ?? (opts.patch.modelOverride !== undefined ? opts.leadPartner?.defaultModel : undefined);
-  const routeSelection = effectiveModel ? resolveModelOrRouteSelection(effectiveModel, opts.smartRoutes ?? []) : null;
+  const routeSelection = effectiveModel
+    ? resolveModelOrRouteSelection(effectiveModel, opts.smartRoutes ?? [], undefined, { isSourceAvailable: opts.isSourceAvailable })
+    : null;
   const sessionModel = routeSelection?.routeId ? routeSelection.modelId : effectiveModel;
   const effectiveEffort =
     merged.effortLevel ??
@@ -223,11 +229,12 @@ export function resolveCreateConversationHarness(
   catalogModels: readonly CatalogModelEntry[] | undefined,
   fallbackHarness: HarnessId,
   smartRoutes?: readonly SmartRouteRecord[],
+  isSourceAvailable?: SmartRouteSourceAvailabilityCheck,
 ): HarnessId | undefined {
   const explicitHarness = parsed.harness ?? parsed.defaultHarness;
   const requestedModel = parsed.modelOverride?.trim() || undefined;
   return requestedModel
-    ? resolveHarnessForModel(requestedModel, explicitHarness, catalogModels, fallbackHarness, smartRoutes)
+    ? resolveHarnessForModel(requestedModel, explicitHarness, catalogModels, fallbackHarness, smartRoutes, isSourceAvailable)
     : explicitHarness;
 }
 
@@ -254,6 +261,7 @@ export function resolveEffectiveMemberHarness(opts: {
   hasExplicitMemberHarness: boolean;
   catalogModels?: readonly CatalogModelEntry[];
   smartRoutes?: readonly SmartRouteRecord[];
+  isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
 }): HarnessId {
   const baseHarness =
     opts.convConfig?.harness ??
@@ -262,7 +270,7 @@ export function resolveEffectiveMemberHarness(opts: {
     opts.member.harness;
   const routingModel = opts.convConfig?.modelOverride ?? (opts.member.partnerId !== 'default' ? opts.partner?.defaultModel : undefined);
   return routingModel
-    ? resolveHarnessForModel(routingModel, baseHarness, opts.catalogModels, baseHarness, opts.smartRoutes)
+    ? resolveHarnessForModel(routingModel, baseHarness, opts.catalogModels, baseHarness, opts.smartRoutes, opts.isSourceAvailable)
     : baseHarness;
 }
 
@@ -328,6 +336,29 @@ export function mapWakeKindToHandoffStatus(wakeKind: WakeKind): TaskHandoffStatu
   return 'queued';
 }
 
+export function assertPartnerSelectableForConversation(partner: RegisteredPartnerRecord): void {
+  if (!partner.guideOnly) return;
+  const err = new Error(
+    `Partner "${partner.partnerId}" is guideOnly and cannot be selected as a conversation member.`,
+  ) as Error & { statusCode: number; code: string };
+  err.statusCode = 400;
+  err.code = 'PARTNER_GUIDE_ONLY';
+  throw err;
+}
+
+export function excludeGuideOnlyTargets(
+  targets: readonly ConversationMemberRecord[],
+  partnersById: ReadonlyMap<string, RegisteredPartnerRecord>,
+): { targets: ConversationMemberRecord[]; skippedGuideOnly: ConversationMemberRecord[] } {
+  const allowed: ConversationMemberRecord[] = [];
+  const skippedGuideOnly: ConversationMemberRecord[] = [];
+  for (const member of targets) {
+    if (partnersById.get(member.partnerId)?.guideOnly === true) skippedGuideOnly.push(member);
+    else allowed.push(member);
+  }
+  return { targets: allowed, skippedGuideOnly };
+}
+
 export function selectConversationTargets(
   conversation: ConversationRecord,
   mentions: readonly string[],
@@ -338,6 +369,12 @@ export function selectConversationTargets(
   if (validMentioned.length > 0) {
     const targetIds = new Set(validMentioned.map((m) => m.partnerId));
     return { targets: validMentioned, skipped: conversation.members.filter((m) => !targetIds.has(m.partnerId)) };
+  }
+  if (conversation.replyMode === 'lead') {
+    const lead = conversation.members.find((m) => m.role === 'lead') ?? conversation.members[0];
+    return lead
+      ? { targets: [lead], skipped: conversation.members.filter((m) => m.partnerId !== lead.partnerId) }
+      : { targets: [], skipped: [] };
   }
   if (conversation.replyMode === 'all') return { targets: [...conversation.members], skipped: [] };
   return { targets: [], skipped: [...conversation.members] };

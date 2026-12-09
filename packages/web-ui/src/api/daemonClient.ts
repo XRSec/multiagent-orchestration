@@ -53,11 +53,10 @@ import {
   type Phase6DaemonClientMethods,
   type Phase6OptionalClientMethods,
 } from './daemonClientPhase6.ts';
-import {
-  buildPhase7Methods,
-  type Phase7DaemonClientMethods,
-  type Phase7OptionalClientMethods,
-} from './daemonClientPhase7.ts';
+import { buildPhase7Methods, type Phase7DaemonClientMethods, type Phase7OptionalClientMethods } from './daemonClientPhase7.ts';
+import { buildWorkflowClientMethods, type WorkflowDaemonClientMethods, type WorkflowOptionalClientMethods } from './daemonClientWorkflow.ts';
+import { DEFAULT_HEALTH_TIMEOUT_MS, fetchWithTimeout, type RequestTimeoutOptions } from './fetchWithTimeout.ts';
+import { applyActiveServerAuthHeader } from './remoteServerTransport.ts';
 
 export const HUMAN_CALLER_HEADERS = {
   'X-MBot-Caller-Kind': 'human',
@@ -82,10 +81,10 @@ export interface DaemonClientOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-export interface DaemonApiClient extends Phase6OptionalClientMethods, Phase7OptionalClientMethods {
+export interface DaemonApiClient extends Phase6OptionalClientMethods, Phase7OptionalClientMethods, WorkflowOptionalClientMethods {
   readonly baseUrl: string;
   buildEventsUrl(afterSeq?: number, conversationId?: string): string;
-  getHealth(): Promise<DaemonHealthSnapshot>;
+  getHealth(options?: RequestTimeoutOptions): Promise<DaemonHealthSnapshot>;
   listPartners(): Promise<RegisteredPartnerRecord[]>;
   reloadPartners(): Promise<RegisteredPartnerRecord[]>;
   setPartnerDefaultHarness(partnerId: string, harness: HarnessId): Promise<RegisteredPartnerRecord>;
@@ -146,7 +145,8 @@ export interface DaemonApiClient extends Phase6OptionalClientMethods, Phase7Opti
 
 export type ConnectedDaemonClient = DaemonApiClient &
   Phase6DaemonClientMethods &
-  Phase7DaemonClientMethods & {
+  Phase7DaemonClientMethods &
+  WorkflowDaemonClientMethods & {
     listMessagesPage(input: {
       conversationId: string;
       threadId?: string | null;
@@ -187,32 +187,35 @@ async function parseJsonSafe(response: Response): Promise<unknown> {
   }
 }
 
-async function requestJson<T>(
-  fetchFn: typeof globalThis.fetch,
-  baseUrl: string,
-  path: string,
-  init?: RequestInit,
-): Promise<T> {
+function buildRequestHeaders(init?: RequestInit): Headers {
   const headers = new Headers(init?.headers);
   const method = (init?.method ?? 'GET').toUpperCase();
   if (MUTATION_HTTP_METHODS.has(method)) {
     if (!headers.has('X-MBot-Caller-Kind')) headers.set('X-MBot-Caller-Kind', HUMAN_CALLER_HEADERS['X-MBot-Caller-Kind']);
     if (!headers.has('X-MBot-Caller-Id')) headers.set('X-MBot-Caller-Id', HUMAN_CALLER_HEADERS['X-MBot-Caller-Id']);
   }
-  if (init?.body !== undefined && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  const response = await fetchFn(`${baseUrl}${path}`, { ...init, headers });
+  if (init?.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  return headers;
+}
+
+async function requestJson<T>(
+  fetchFn: typeof globalThis.fetch,
+  baseUrl: string,
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  const headers = applyActiveServerAuthHeader(buildRequestHeaders(init), baseUrl);
+  const response = await fetchWithTimeout(fetchFn, `${baseUrl}${path}`, {
+    ...init,
+    credentials: init?.credentials ?? 'include',
+    headers,
+  });
   const parsed = (await parseJsonSafe(response)) as ApiEnvelope<T> | null;
   if (parsed && typeof parsed === 'object' && 'ok' in parsed) {
     if (parsed.ok) return parsed.data;
-    const code = parsed.error?.code ?? 'DAEMON_ERROR';
-    const message = parsed.error?.message ?? `Request failed (${response.status})`;
-    throw new DaemonApiError(response.status, code, message);
+    throw new DaemonApiError(response.status, parsed.error?.code ?? 'DAEMON_ERROR', parsed.error?.message ?? `Request failed (${response.status})`);
   }
-  if (!response.ok) {
-    throw new DaemonApiError(response.status, 'HTTP_ERROR', `HTTP ${response.status} on ${path}`);
-  }
+  if (!response.ok) throw new DaemonApiError(response.status, 'HTTP_ERROR', `HTTP ${response.status} on ${path}`);
   throw new DaemonApiError(response.status, 'INVALID_ENVELOPE', `Missing { ok, data } envelope on ${path}`);
 }
 
@@ -338,7 +341,7 @@ async function fetchPartnerSoulGracefully(
   return { partnerId, content: '' };
 }
 
-type GetRequest = <T>(path: string) => Promise<T>;
+type GetRequest = <T>(path: string, options?: RequestTimeoutOptions) => Promise<T>;
 type SendRequest = <T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown) => Promise<T>;
 
 function buildSettingsAndPartnerCrudMethods(get: GetRequest, send: SendRequest) {
@@ -380,7 +383,11 @@ function buildTrajectoryMethods(get: GetRequest, cache: Map<string, SessionTraje
 
 function buildConversationMethods(get: GetRequest, send: SendRequest) {
   return {
-    getHealth: () => get<DaemonHealthSnapshot>('/api/health'),
+    getHealth: (options?: RequestTimeoutOptions) =>
+      get<DaemonHealthSnapshot>('/api/health', {
+        timeoutMs: options?.timeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS,
+        signal: options?.signal,
+      }),
     listPartners: () => get<RegisteredPartnerRecord[]>('/api/partners'),
     reloadPartners: () => send<RegisteredPartnerRecord[]>('POST', '/api/partners/reload'),
     setPartnerDefaultHarness: (partnerId: string, harness: HarnessId) =>
@@ -456,7 +463,8 @@ function buildSessionRoutineImportMethods(get: GetRequest, send: SendRequest) {
 export function createDaemonClient(baseUrl?: string, options?: DaemonClientOptions): ConnectedDaemonClient {
   const normalizedBase = normalizeBaseUrl(baseUrl);
   const fetchFn = options?.fetch ?? globalThis.fetch.bind(globalThis);
-  const get: GetRequest = <T>(path: string) => requestJson<T>(fetchFn, normalizedBase, path, { method: 'GET' });
+  const get: GetRequest = <T>(path: string, reqOpts?: RequestTimeoutOptions) =>
+    requestJson<T>(fetchFn, normalizedBase, path, { method: 'GET', ...reqOpts });
   const send: SendRequest = <T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown) =>
     requestJson<T>(fetchFn, normalizedBase, path, {
       method,
@@ -480,5 +488,6 @@ export function createDaemonClient(baseUrl?: string, options?: DaemonClientOptio
     ...buildSettingsAndPartnerCrudMethods(get, send),
     ...buildPhase6Methods(get, send),
     ...buildPhase7Methods(get, send),
+    ...buildWorkflowClientMethods(get, send),
   };
 }

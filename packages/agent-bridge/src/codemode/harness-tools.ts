@@ -15,10 +15,14 @@ export interface SpawnHarnessInput {
   prompt: string;
   cwd?: string;
   model?: string;
+  providerId?: string;
+  routeId?: string;
+  accountId?: string;
   effort?: EffortLevel;
   permissionMode?: SessionPermissionMode;
   systemPrompt?: string;
   agentName?: string;
+  readonly affairKey?: string;
   wait?: boolean;
   timeoutMs?: number;
   notifyOnComplete?: boolean;
@@ -34,6 +38,9 @@ export interface ManagedHarnessSpawnResult {
   modelSource: string;
   status: 'running' | 'completed' | 'failed' | 'aborted';
   brokerManaged: true;
+  providerId?: string | null;
+  agyAccountId?: string | null;
+  geminiDir?: string | null;
   finalOutput?: string | null;
   errorMessage?: string | null;
   durationMs?: number | null;
@@ -50,6 +57,9 @@ export interface ManagedHarnessWaitSummary {
   contextTokens: number;
   finalOutput: string | null;
   errorMessage: string | null;
+  providerId?: string | null;
+  agyAccountId?: string | null;
+  geminiDir?: string | null;
   timedOut?: boolean;
 }
 
@@ -71,6 +81,9 @@ export interface ManagedHarnessReadResult {
   textTail: string;
   finalOutput: string | null;
   errorMessage: string | null;
+  providerId?: string | null;
+  agyAccountId?: string | null;
+  geminiDir?: string | null;
 }
 
 export interface ManagedHarnessListItem {
@@ -149,6 +162,15 @@ function validateOptionalBoolean(value: unknown, field: string): boolean | undef
   return value;
 }
 
+function normalizeOptionalTrimmedString(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new Error(`Expected string for "${field}".`);
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function normalizeSpawnInput(input: SpawnHarnessInput): SpawnHarnessInput {
   if (!input || typeof input !== 'object') {
     throw new Error('spawn_harness requires an input object.');
@@ -156,11 +178,26 @@ function normalizeSpawnInput(input: SpawnHarnessInput): SpawnHarnessInput {
   const prompt = requireNonEmptyString(input.prompt, 'prompt');
   const timeoutMs = validateOptionalTimeoutMs(input.timeoutMs);
   const notifyOnComplete = validateOptionalBoolean(input.notifyOnComplete, 'notifyOnComplete');
+  const affairKey = normalizeOptionalTrimmedString(input.affairKey, 'affairKey');
+  const providerId = normalizeOptionalTrimmedString(input.providerId, 'providerId');
+  const routeId = normalizeOptionalTrimmedString(input.routeId, 'routeId');
+  const accountId = normalizeOptionalTrimmedString(input.accountId, 'accountId');
+  const {
+    affairKey: _rawAffairKey,
+    providerId: _rawProviderId,
+    routeId: _rawRouteId,
+    accountId: _rawAccountId,
+    ...rest
+  } = input;
   return {
-    ...input,
+    ...rest,
     prompt,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(notifyOnComplete !== undefined ? { notifyOnComplete } : {}),
+    ...(affairKey !== undefined ? { affairKey } : {}),
+    ...(providerId !== undefined ? { providerId } : {}),
+    ...(routeId !== undefined ? { routeId } : {}),
+    ...(accountId !== undefined ? { accountId } : {}),
   };
 }
 

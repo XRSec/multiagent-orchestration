@@ -179,6 +179,7 @@ export async function fetchClaudeCliSubagentSession(
   const url = `${normalizeBaseUrl(baseUrl)}/api/subagents/claude-session`;
   const init: RequestInit = {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
     ...(signal ? { signal } : {}),

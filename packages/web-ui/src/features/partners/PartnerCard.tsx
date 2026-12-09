@@ -4,7 +4,7 @@
  * Exports/Usage: Export PartnerCard and PartnerCardProps from './PartnerCard.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../types/index.ts.
  */
-import { BookOpen, MessageSquare, Plug, Settings2, Sparkles, Trash2, Wrench } from 'lucide-react';
+import { BookOpen, CopyPlus, MessageSquare, Plug, Settings2, Sparkles, Trash2, Wrench } from 'lucide-react';
 import { Badge, Button, Tooltip } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import {
@@ -25,6 +25,7 @@ export interface PartnerCardProps {
   onOpenSoul?: (partner: RegisteredPartnerRecord) => void;
   onEditPartner?: (partner: RegisteredPartnerRecord) => void;
   onDeletePartner?: (partner: RegisteredPartnerRecord) => void;
+  onClone?: () => void;
 }
 
 interface PartnerModelDisplay {
@@ -110,6 +111,8 @@ function PartnerCardHeader({
             <h3 className="mbot-partner-card__name">{displayName}</h3>
             {isDefaultAgent ? (
               <Badge tone="accent" size="xs">默认</Badge>
+            ) : partner.guideOnly ? (
+              <Badge tone="outline" size="xs">参考模板 · 不可选用</Badge>
             ) : partner.readOnly ? (
               <Badge tone="outline" size="xs">内置</Badge>
             ) : null}
@@ -121,10 +124,41 @@ function PartnerCardHeader({
   );
 }
 
+function PartnerCardActions({ partner, isReadOnly, startingChat, onStartDm, onEditPartner, onClone }: {
+  partner: RegisteredPartnerRecord;
+  isReadOnly: boolean;
+  startingChat: boolean;
+  onStartDm: (partner: RegisteredPartnerRecord) => void;
+  onEditPartner?: (partner: RegisteredPartnerRecord) => void;
+  onClone?: () => void;
+}) {
+  return (
+    <div className="mbot-partner-card__actions">
+      {onEditPartner ? (
+        <Button variant="secondary" size="sm" onClick={() => onEditPartner(partner)}>
+          <Settings2 size={13} />
+          <span>{isReadOnly ? '查看' : '配置'}</span>
+        </Button>
+      ) : null}
+      {!partner.guideOnly ? (
+        <Button variant="cta" size="sm" loading={startingChat} onClick={() => onStartDm(partner)}>
+          <MessageSquare size={13} />
+          <span>对话</span>
+        </Button>
+      ) : onClone ? (
+        <Button variant="primary" size="sm" onClick={onClone}>
+          <CopyPlus size={13} />
+          <span>克隆为可用伙伴</span>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function PartnerCardFooter(props: Omit<PartnerCardProps, 'actionError'> & { displayName: string }) {
-  const { partner, displayName, startingChat, onStartDm, onOpenSoul, onEditPartner, onDeletePartner } = props;
-  const canDelete = isCustomDeletablePartner(partner);
-  const isReadOnly = Boolean(partner.readOnly);
+  const { partner, displayName, startingChat, onStartDm, onOpenSoul, onEditPartner, onDeletePartner, onClone } = props;
+  const isReadOnly = Boolean(partner.readOnly || partner.guideOnly);
+  const canDelete = !partner.guideOnly && isCustomDeletablePartner(partner);
 
   return (
     <footer className="mbot-partner-card__footer">
@@ -139,31 +173,13 @@ function PartnerCardFooter(props: Omit<PartnerCardProps, 'actionError'> & { disp
         ) : null}
         {canDelete && onDeletePartner ? (
           <Tooltip content={`删除伙伴 ${displayName}`}>
-            <Button
-              variant="ghost"
-              size="xs"
-              iconOnly
-              className="mbot-partner-card__delete-btn"
-              aria-label={`删除伙伴 ${displayName}`}
-              onClick={() => onDeletePartner(partner)}
-            >
+            <Button variant="ghost" size="xs" iconOnly className="mbot-partner-card__delete-btn" aria-label={`删除伙伴 ${displayName}`} onClick={() => onDeletePartner(partner)}>
               <Trash2 size={13} />
             </Button>
           </Tooltip>
         ) : null}
       </div>
-      <div className="mbot-partner-card__actions">
-        {onEditPartner ? (
-          <Button variant="secondary" size="sm" onClick={() => onEditPartner(partner)}>
-            <Settings2 size={13} />
-            <span>{isReadOnly ? '查看' : '配置'}</span>
-          </Button>
-        ) : null}
-        <Button variant="cta" size="sm" loading={startingChat} onClick={() => onStartDm(partner)}>
-          <MessageSquare size={13} />
-          <span>对话</span>
-        </Button>
-      </div>
+      <PartnerCardActions partner={partner} isReadOnly={isReadOnly} startingChat={startingChat} onStartDm={onStartDm} onEditPartner={onEditPartner} onClone={onClone} />
     </footer>
   );
 }

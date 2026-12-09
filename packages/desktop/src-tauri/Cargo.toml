@@ -1,0 +1,36 @@
+# Purpose: Cargo manifest for MBot macOS Tauri 2 desktop shell.
+# Context: Configures dependencies, crate metadata, and library entrypoint for packages/desktop/src-tauri.
+# Usage: Built automatically by `tauri dev`, `tauri build`, or `cargo test` in src-tauri/.
+# Prerequisites: Rust >= 1.88, edition 2021, and matching @tauri-apps/cli ^2.11.4.
+
+[package]
+name = "mbot-desktop"
+version = "0.1.0"
+description = "MBot Desktop App"
+authors = ["XRSec"]
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+name = "mbot_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6.3", features = [] }
+
+[dependencies]
+tauri = { version = "2.11.3", features = ["tray-icon", "image-png"] }
+rfd = "0.17.2"
+dirs = "6"
+tokio = { version = "1", features = ["net", "time", "rt", "macros", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSProcessInfo", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow", "NSView", "NSColor", "NSResponder"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView"] }
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly compatible; no TypeScript enums or parameter properties) and zod.
  */
 import { z } from 'zod';
+import type { ExternalSkillSource } from './compiler/skill-projection-helper.ts';
 import type {
   HarnessLaunchCommand,
   McpServerSpec,
@@ -46,16 +47,8 @@ export const DISTILL_MODES = ['auto', 'off'] as const;
 export const DistillModeSchema = z.enum(DISTILL_MODES);
 export type DistillMode = (typeof DISTILL_MODES)[number];
 
-export {
-  PeerActivityItemSchema,
-  SessionRuntimeConfigPatchSchema,
-  TurnUsageMetricsSchema,
-} from './contracts-lease.ts';
-export type {
-  PeerActivityItem,
-  SessionRuntimeConfigPatch,
-  TurnUsageMetrics,
-} from './contracts-lease.ts';
+export { PeerActivityItemSchema, SessionRuntimeConfigPatchSchema, TurnUsageMetricsSchema } from './contracts-lease.ts';
+export type { PeerActivityItem, SessionRuntimeConfigPatch, TurnUsageMetrics } from './contracts-lease.ts';
 
 // ---------------------------------------------------------------------------
 // Folder-per-Partner Source Schemas
@@ -101,10 +94,11 @@ export const PartnerManifestSchema = z.object({
   delegatesTo: z.array(z.string().min(1)).optional(),
   mcpMode: z.literal('allowlist').default('allowlist'),
   mcpServers: z.array(z.string().min(1)),
+  mbotControlEnabled: z.boolean().optional(),
+  guideOnly: z.boolean().optional(),
   tags: z.array(z.string().min(1)).optional(),
 });
 export type PartnerManifest = z.infer<typeof PartnerManifestSchema>;
-
 export {
   HttpMcpServerSpecSchema,
   McpServerSpecSchema,
@@ -176,6 +170,7 @@ export interface AgyAgentFrontmatter {
   model?: ModelTier;
   inheritCustomizations: false;
   tools: string[];
+  agents?: string[];
   skills: string[];
   mcpServers: Array<{ name: string; command?: string; args?: string[]; url?: string }>;
 }
@@ -198,6 +193,7 @@ export interface CompilePartnerOptions {
   workspaceRoot: string;
   compiledRootDir?: string;
   sharedSkillsRootDir?: string;
+  externalSkills?: readonly ExternalSkillSource[];
   sharedMcpPool?: Record<string, McpServerSpec>;
   registerAgentsJson?: 'workspace' | 'custom' | 'none';
   customAgentsJsonPath?: string;
@@ -402,7 +398,9 @@ export interface OpenPartnerSessionRequest {
   readonly binaryPathOverride?: string;
   readonly extraEnv?: Readonly<Record<string, string>>;
   readonly appDataDir?: string;
+  readonly geminiDir?: string;
   readonly replayBufferCapacity?: number;
+  readonly sessionName?: string;
 }
 
 export const ImageAttachmentSchema = z.object({

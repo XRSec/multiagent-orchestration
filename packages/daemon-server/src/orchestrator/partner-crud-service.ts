@@ -6,7 +6,11 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createDefaultBuiltInArtifact, loadPartnerSourceBundle } from '@multiagent/agent-bridge';
+import {
+  createDefaultBuiltInArtifact,
+  isMbotControlAuthorized,
+  loadPartnerSourceBundle,
+} from '@multiagent/agent-bridge';
 import {
   PartnerIdSchema,
   PartnerManifestSchema,
@@ -28,15 +32,18 @@ import {
   type RestoreBundledPartnersResult,
   type UpsertPartnerWithGrantsInput,
 } from '../contracts.ts';
+import { ConversationMemberStore } from '../db/conversation-member-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
+import type { StreamEmitter } from './scope-turn-handler.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 
 export interface PartnerCrudServiceOptions {
   store: DaemonSqliteStore;
   sessionPool: PartnerSessionPool;
   settingsStore?: WorkbenchSettingsStore;
+  emitStreamEvent?: StreamEmitter;
 }
 
 class PartnerCrudError extends Error {
@@ -170,6 +177,7 @@ function buildBuiltInPartnerDetail(partnerId: string, store: DaemonSqliteStore):
       ...(existing?.defaultPermissionMode ? { defaultPermissionMode: existing.defaultPermissionMode } : {}),
       mainAgent: true,
       subagent: false,
+      mbotControlEnabled: isMbotControlAuthorized({ partnerId: id, mbotControlEnabled: existing?.mbotControlEnabled }),
       nativeTools: existing?.allowedTools ?? [],
       skills: existing?.skills ?? [],
       mcpServers: existing?.mcpServers ?? [],
@@ -208,6 +216,8 @@ function buildManifestObject(
     ...(input.defaultPermissionMode ? { defaultPermissionMode: input.defaultPermissionMode } : {}),
     mainAgent: input.mainAgent ?? true,
     subagent: input.subagent ?? true,
+    ...(input.mbotControlEnabled !== undefined ? { mbotControlEnabled: input.mbotControlEnabled } : {}),
+    ...(input.guideOnly !== undefined ? { guideOnly: input.guideOnly } : {}),
     inheritCustomizations: false,
     nativeTools: [...input.nativeTools],
     skillMode: 'allowlist',
@@ -268,6 +278,11 @@ function buildPartnerManifestRecord(
     ...(manifest.defaultPermissionMode ? { defaultPermissionMode: manifest.defaultPermissionMode } : {}),
     mainAgent: manifest.mainAgent,
     subagent: manifest.subagent,
+    mbotControlEnabled: isMbotControlAuthorized({
+      partnerId: manifest.id,
+      mbotControlEnabled: manifest.mbotControlEnabled,
+    }),
+    ...(manifest.guideOnly !== undefined ? { guideOnly: manifest.guideOnly } : {}),
     nativeTools: [...manifest.nativeTools],
     skills: [...manifest.skills],
     ...(manifest.skillGrants ? { skillGrants: { ...manifest.skillGrants } } : {}),
@@ -293,13 +308,17 @@ function cleanupCompiledArtifacts(
 
 export class PartnerCrudService {
   readonly #store: DaemonSqliteStore;
+  readonly #memberStore: ConversationMemberStore;
   readonly #sessionPool: PartnerSessionPool;
   readonly #settingsStore?: WorkbenchSettingsStore;
+  readonly #emitStreamEvent?: StreamEmitter;
 
   constructor(options: PartnerCrudServiceOptions) {
     this.#store = options.store;
+    this.#memberStore = new ConversationMemberStore(options.store);
     this.#sessionPool = options.sessionPool;
     this.#settingsStore = options.settingsStore;
+    this.#emitStreamEvent = options.emitStreamEvent;
   }
 
   async getPartnerDetail(partnerId: string): Promise<PartnerDetailWithGrantsRecord> {
@@ -345,10 +364,11 @@ export class PartnerCrudService {
     }
 
     const mcpConfig = PartnerMcpConfigSchema.parse({ servers: parsed.mcpConfig?.servers ?? {} });
-    const effectiveInput =
+    const baseInput =
       parsed.defaultPermissionMode === undefined && this.#settingsStore
         ? { ...parsed, defaultPermissionMode: this.#settingsStore.getSettings().defaultPartnerPermissionMode }
         : parsed;
+    const effectiveInput = { ...baseInput, mbotControlEnabled: parsed.mbotControlEnabled ?? false };
     const manifest = buildManifestObject(id, effectiveInput, mcpConfig.servers, parsed.skills ?? [], parsed.tags, parsed.skillGrants, parsed.delegatesTo);
     writePartnerFiles(workspaceDir, manifest, parsed.soulMarkdown, mcpConfig);
     try {
@@ -387,7 +407,11 @@ export class PartnerCrudService {
     const nextTags = parsed.tags !== undefined ? parsed.tags : existing.manifest.tags;
     const nextSkillGrants = parsed.skillGrants !== undefined ? parsed.skillGrants : existing.manifest.skillGrants;
     const nextDelegatesTo = parsed.delegatesTo !== undefined ? parsed.delegatesTo : existing.manifest.delegatesTo;
-    const manifest = buildManifestObject(id, parsed, nextMcp.servers, nextSkills, nextTags, nextSkillGrants, nextDelegatesTo);
+    const nextControlEnabled =
+      parsed.mbotControlEnabled ?? existing.manifest.mbotControlEnabled ?? (isBuiltInPartner(id) ? true : undefined);
+    const effectiveInput =
+      nextControlEnabled !== undefined ? { ...parsed, mbotControlEnabled: nextControlEnabled } : parsed;
+    const manifest = buildManifestObject(id, effectiveInput, nextMcp.servers, nextSkills, nextTags, nextSkillGrants, nextDelegatesTo);
     const backup = snapshotPartnerFiles(loc.partnerDir);
     writePartnerFiles(loc.partnerDir, manifest, parsed.soulMarkdown, nextMcp);
     try {
@@ -421,8 +445,16 @@ export class PartnerCrudService {
     fs.rmSync(loc.partnerDir, { recursive: true, force: true });
     const compiledRoot = registry.compiledRootDir ?? path.join(registry.workspaceRoot, '.bridge', 'compiled-partners');
     cleanupCompiledArtifacts(compiledRoot, registry.runtimeAgyDir, registry.runtimeClaudeDir, id);
+    const affected = this.#memberStore.removePartnerFromAllConversations(id);
     this.#store.deletePartner(id);
     await registry.reloadPartners();
+    for (const conv of affected) {
+      this.#sessionPool.blackboardStore.deleteCursor(conv.id, id);
+      this.#emitStreamEvent?.({
+        conversationId: conv.id,
+        payload: { type: 'conversation_upserted', conversation: conv },
+      });
+    }
     return { deleted: true, partnerId: id, deletedId: id };
   }
 

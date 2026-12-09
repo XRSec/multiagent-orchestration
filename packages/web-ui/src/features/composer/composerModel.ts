@@ -64,18 +64,78 @@ function addUniqueMention(target: string[], seen: Set<string>, id: string): void
   target.push(id);
 }
 
+function isFenceStart(text: string, idx: number): boolean {
+  let i = idx - 1;
+  while (i >= 0 && (text[i] === ' ' || text[i] === '\t') && idx - i <= 4) i -= 1;
+  return idx - 1 - i <= 3 && (i < 0 || text[i] === '\n');
+}
+
+function findFenceCloseEnd(text: string, bodyStart: number, ch: string, len: number, strictLine: boolean): number {
+  const closeRe = strictLine ? new RegExp(`^[ \\t]{0,3}${ch}{${len},}[ \\t]*$`) : new RegExp(`^([ \\t]{0,3}${ch}{${len},})`);
+  for (let pos = bodyStart; pos < text.length;) {
+    const nl = text.indexOf('\n', pos);
+    const end = nl === -1 ? text.length : nl;
+    const match = closeRe.exec(text.slice(pos, end).replace(/\r$/, ''));
+    if (match) return strictLine ? end : pos + match[1].length;
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return -1;
+}
+
+function findInlineBacktickEnd(text: string, fromIdx: number, len: number): number {
+  const nl = text.indexOf('\n', fromIdx);
+  const limit = nl === -1 ? text.length : nl;
+  for (let i = fromIdx; i < limit;) {
+    if (text[i] !== '`') { i += 1; continue; }
+    let run = 0;
+    while (i + run < limit && text[i + run] === '`') run += 1;
+    if (run === len) return i + run;
+    i += run;
+  }
+  return -1;
+}
+
+function tryConsumeFencedCode(text: string, start: number, ch: string, len: number): number {
+  const atStart = isFenceStart(text, start);
+  if (len < 3 || (!atStart && ch !== '`')) return -1;
+  const nl = text.indexOf('\n', start + len);
+  const lineEnd = nl === -1 ? text.length : nl;
+  if (text.slice(start + len, lineEnd).includes(ch)) return -1;
+  const closeEnd = nl === -1 ? -1 : findFenceCloseEnd(text, nl + 1, ch, len, atStart);
+  return closeEnd !== -1 ? closeEnd : atStart ? text.length : -1;
+}
+
+function stripCodeFromMarkdown(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    if (ch !== '`' && ch !== '~') { out += ch; i += 1; continue; }
+    let len = 0;
+    while (i + len < text.length && text[i + len] === ch) len += 1;
+    const fenceEnd = tryConsumeFencedCode(text, i, ch, len);
+    if (fenceEnd !== -1) { out += ' '; i = fenceEnd; continue; }
+    const inlineEnd = ch === '`' ? findInlineBacktickEnd(text, i + len, len) : -1;
+    if (inlineEnd !== -1) { out += ' '; i = inlineEnd; continue; }
+    out += text.slice(i, i + len);
+    i += len;
+  }
+  return out;
+}
+
 /** Extracts valid, deduplicated partner mentions from composer text in order of appearance. */
 export function extractMentionsFromText(
   text: string,
   memberPartnerIds: readonly string[],
 ): string[] {
   if (!text || memberPartnerIds.length === 0) return [];
+  const cleaned = stripCodeFromMarkdown(text);
   const memberSet = new Set(memberPartnerIds);
   const seen = new Set<string>();
   const mentions: string[] = [];
   MENTION_MATCH_RE.lastIndex = 0;
 
-  for (const match of text.matchAll(MENTION_MATCH_RE)) {
+  for (const match of cleaned.matchAll(MENTION_MATCH_RE)) {
     const token = match[1];
     if (!token) continue;
     if (token === 'all' && !memberSet.has('all')) {

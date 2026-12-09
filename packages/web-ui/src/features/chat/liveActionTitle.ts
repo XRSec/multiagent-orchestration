@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true) and ../../types/index.ts.
  */
 import type { HistoricalToolCall, NormalizedToolCall, SubagentChildToolCall } from '../../types/index.ts';
+import { extractBasename } from './trajectoryModel.ts';
 
 const COMMAND_NAMES = new Set([
   'run_command', 'command', 'bash', 'sh', 'shell', 'exec', 'execute_command', 'terminal',
@@ -38,13 +39,6 @@ function pickArg(args: Record<string, unknown>, keys: readonly string[]): string
   return '';
 }
 
-function extractBasename(filePath: string): string {
-  if (!filePath) return '';
-  const cleaned = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
-  const idx = cleaned.lastIndexOf('/');
-  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
-}
-
 function clampSingleLine(text: string, maxLen: number): string {
   const single = text.replace(/\s+/g, ' ').trim();
   if (!single) return '';
@@ -64,7 +58,7 @@ function extractCliRoleLabel(call: NormalizedToolCall | SubagentChildToolCall): 
   const match = cmd ? CLI_SUBAGENT_CMD_RE.exec(cmd) : null;
   if (!match) return null;
   const fileLabel = match[2]
-    ? extractBasename(match[2].replace(/^['"]|['"]$/g, '')).replace(/\.(md|txt)$/i, '')
+    ? extractBasename(match[2]).replace(/\.(md|txt)$/i, '')
     : '';
   return match[1] || fileLabel || (match[3] ? 'claude-resume' : 'claude-cli');
 }
@@ -107,7 +101,7 @@ function formatSearchTarget(args: Record<string, unknown>): string {
   if (query) return clampSingleLine(query, 34);
   const rawPath = pickArg(args, ['SearchPath', 'path', 'Directory', 'SearchDirectory', 'dir']);
   if (!rawPath) return '';
-  const base = rawPath.includes('/') || rawPath.includes('\\') ? extractBasename(rawPath) : rawPath;
+  const base = extractBasename(rawPath);
   return clampSingleLine(base || rawPath, 34);
 }
 

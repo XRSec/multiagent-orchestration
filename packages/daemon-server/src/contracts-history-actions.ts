@@ -5,7 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), zod, and ./contracts.ts.
  */
 import { z } from 'zod';
-import type { ConversationRecord } from './contracts.ts';
+import type { ConversationRecord, MessageDispatchResult } from './contracts.ts';
 
 export interface ConversationQueueItem {
   readonly messageId: string;
@@ -88,6 +88,26 @@ export interface MoveConversationQueueItemInput {
 
 export type QueuePromoteOutcome = 'injected' | 'fallback_queued' | 'promoted';
 
+export interface GroupWakeRecord {
+  readonly conversationId: string;
+  readonly threadId: string | null;
+  readonly partnerId: string;
+  readonly latestUserMessageId: string;
+  readonly count: number;
+  readonly latestContentPreview: string;
+  readonly updatedAt: string;
+}
+
+export interface GroupWakeSteerResult {
+  readonly promoted: boolean;
+  readonly result: MessageDispatchResult | null;
+  readonly wakes: GroupWakeRecord[];
+}
+
+export const GroupWakeSteerBodySchema = z.object({
+  threadId: z.string().min(1).nullable().optional(),
+});
+
 export const UpdateQueueMessageBodySchema = z.object({
   recipientId: z.string().trim().min(1),
   text: z.string().trim().min(1).max(100_000),
@@ -150,4 +170,15 @@ export interface DaemonHistoryActionsFacade {
   previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult>;
   commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult>;
   forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord }>;
+  listGroupWakes(conversationId: string, threadId?: string | null): GroupWakeRecord[];
+  cancelGroupWake(
+    conversationId: string,
+    partnerId: string,
+    threadId?: string | null,
+  ): { cancelled: boolean; wakes: GroupWakeRecord[] };
+  steerGroupWake(
+    conversationId: string,
+    partnerId: string,
+    threadId?: string | null,
+  ): Promise<GroupWakeSteerResult>;
 }

@@ -19,7 +19,12 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Input, Textarea } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import type { ClaudeProviderProfile } from '../../types/index.ts';
+import type { AgyApiProviderProfile, ClaudeProviderProfile } from '../../types/index.ts';
+import {
+  AgyApiProviderEditor,
+  ProviderHarnessSelectorBar,
+  type ProviderCreateHarness,
+} from './AgyApiProviderEditor.tsx';
 import {
   applyDirectSnippetConfig,
   applyLocalProviderToDraft,
@@ -41,12 +46,14 @@ import './claudeProvider.css';
 
 export interface ClaudeProviderEditorProps {
   readonly mode?: 'create' | 'edit' | 'import';
+  readonly initialHarness?: ProviderCreateHarness;
   readonly editingProfile: ClaudeProviderProfile | null;
   readonly isActiveProfile: boolean;
   readonly initialSnippet?: string | null;
   readonly onBack?: () => void;
   readonly onCancel?: () => void;
   readonly onSaved?: (profile: ClaudeProviderProfile, activated: boolean) => void;
+  readonly onAgySaved?: (profile: AgyApiProviderProfile) => void;
   readonly onDeleted?: (profile: ClaudeProviderProfile) => void;
   readonly onImported?: (profile: ClaudeProviderProfile) => void;
   readonly onFillCreateFromImport?: (rawSnippet: string) => void;
@@ -55,12 +62,14 @@ export interface ClaudeProviderEditorProps {
 
 function EditorTopBar({
   mode,
+  harness,
   profileName,
   isActiveProfile,
   busy,
   onBack,
 }: {
   readonly mode: 'create' | 'edit' | 'import';
+  readonly harness?: ProviderCreateHarness;
   readonly profileName?: string;
   readonly isActiveProfile: boolean;
   readonly busy: boolean;
@@ -72,7 +81,14 @@ function EditorTopBar({
       : mode === 'edit'
         ? `编辑供应商 · ${profileName ?? ''}`
         : '添加供应商';
-  const badgeText = mode === 'import' ? 'Claude Code · 本地扫描' : 'Claude Code · 自定义';
+  const badgeText =
+    mode === 'import'
+      ? 'Claude Code · 本地扫描'
+      : harness === 'agy'
+        ? 'Antigravity · Gemini 协议'
+        : mode === 'create'
+          ? 'Claude Code · Anthropic 协议'
+          : 'Claude Code · 自定义';
   return (
     <div className="mbot-cp-editor__head">
       <div className="mbot-cp-editor__title-row">
@@ -383,29 +399,36 @@ function ImportModeEditorView({
   );
 }
 
-export function ClaudeProviderEditor(props: ClaudeProviderEditorProps) {
-  const [showSecrets, setShowSecrets] = useState(false);
-  const editor = useClaudeProviderEditorState(props);
-  const resolvedMode: 'create' | 'edit' | 'import' = props.mode ?? (props.editingProfile ? 'edit' : 'create');
-  const closeEditor = props.onCancel ?? props.onBack;
-
-  useEffect(() => {
-    setShowSecrets(false);
-  }, [props.editingProfile, props.initialSnippet, props.mode]);
-
-  if (resolvedMode === 'import') {
-    return <ImportModeEditorView props={props} editor={editor} closeEditor={closeEditor} />;
-  }
-
+function ClaudeFormEditorBody({
+  props,
+  resolvedMode,
+  createHarness,
+  setCreateHarness,
+  showSecrets,
+  setShowSecrets,
+  editor,
+  closeEditor,
+}: {
+  readonly props: ClaudeProviderEditorProps;
+  readonly resolvedMode: 'create' | 'edit';
+  readonly createHarness: ProviderCreateHarness;
+  readonly setCreateHarness: (h: ProviderCreateHarness) => void;
+  readonly showSecrets: boolean;
+  readonly setShowSecrets: (fn: (v: boolean) => boolean) => void;
+  readonly editor: ReturnType<typeof useClaudeProviderEditorState>;
+  readonly closeEditor?: () => void;
+}) {
+  const locked = editor.saving || editor.fetching;
   return (
     <div className="mbot-cp-editor" aria-label="Claude 自定义供应商编辑器">
-      <EditorTopBar mode={resolvedMode} profileName={props.editingProfile?.name} isActiveProfile={props.isActiveProfile} busy={editor.saving || editor.fetching} onBack={props.onBack} />
+      <EditorTopBar mode={resolvedMode} harness={resolvedMode === 'create' ? createHarness : undefined} profileName={props.editingProfile?.name} isActiveProfile={props.isActiveProfile} busy={locked} onBack={props.onBack} />
+      {resolvedMode === 'create' ? <ProviderHarnessSelectorBar harness={createHarness} disabled={locked} onChange={setCreateHarness} /> : null}
       <PrimaryCredentialsFields draft={editor.draft} showSecrets={showSecrets} onToggleSecrets={() => setShowSecrets((v) => !v)} onPatch={editor.patchDraft} />
       <ClaudeModelsToggleList models={editor.draft.models} fetching={editor.fetching} busy={editor.saving} onFetchModels={() => void editor.handleFetchModels()} onChangeModels={(models) => editor.patchDraft({ models })} />
       <AdvancedOptionsAccordion draft={editor.draft} showSecrets={showSecrets} onPatch={editor.patchDraft} />
       {resolvedMode === 'edit' ? (
         <ImportConfigAccordion
-          busy={editor.saving || editor.fetching}
+          busy={locked}
           onApplyLocalProvider={(id, name) => void editor.handleApplyLocal(id, name)}
           onRescanLocal={() => void daemonStore.fetchClaudeLocalProviders().catch(() => null)}
           onFillDraft={(raw) => { editor.setDraft((prev) => applySnippetToClaudeDraft(prev, raw)); editor.setFeedback({ tone: 'ok', text: '已填充环境变量配置，可继续拉取模型或保存并激活。' }); }}
@@ -423,4 +446,29 @@ export function ClaudeProviderEditor(props: ClaudeProviderEditorProps) {
       />
     </div>
   );
+}
+
+export function ClaudeProviderEditor(props: ClaudeProviderEditorProps) {
+  const [showSecrets, setShowSecrets] = useState(false);
+  const [createHarness, setCreateHarness] = useState<ProviderCreateHarness>(props.initialHarness ?? 'claude-code');
+  const editor = useClaudeProviderEditorState(props);
+  const resolvedMode: 'create' | 'edit' | 'import' = props.mode ?? (props.editingProfile ? 'edit' : 'create');
+  const closeEditor = props.onCancel ?? props.onBack;
+
+  useEffect(() => {
+    setShowSecrets(false);
+    setCreateHarness(props.initialHarness ?? 'claude-code');
+  }, [props.editingProfile, props.initialSnippet, props.mode, props.initialHarness]);
+
+  if (resolvedMode === 'import') return <ImportModeEditorView props={props} editor={editor} closeEditor={closeEditor} />;
+  if (resolvedMode === 'create' && createHarness === 'agy') {
+    return (
+      <div className="mbot-cp-editor" aria-label="Antigravity Gemini API 供应商编辑器">
+        <EditorTopBar mode="create" harness="agy" isActiveProfile={false} busy={false} onBack={props.onBack} />
+        <ProviderHarnessSelectorBar harness="agy" onChange={setCreateHarness} />
+        <AgyApiProviderEditor embedded editingProfile={null} onCancel={closeEditor} onSaved={(saved) => props.onAgySaved?.(saved)} />
+      </div>
+    );
+  }
+  return <ClaudeFormEditorBody props={props} resolvedMode={resolvedMode} createHarness={createHarness} setCreateHarness={setCreateHarness} showSecrets={showSecrets} setShowSecrets={setShowSecrets} editor={editor} closeEditor={closeEditor} />;
 }
