@@ -32,16 +32,12 @@ function AntigravityDetailHeader({
   status,
   configured,
   accountsCount,
-  loading,
-  onRefreshQuota,
   onToggleCliPath,
   onResetAuth,
 }: {
   readonly status: EngineRuntimeStatus;
   readonly configured: boolean;
   readonly accountsCount: number;
-  readonly loading: boolean;
-  readonly onRefreshQuota: () => void;
   readonly onToggleCliPath: () => void;
   readonly onResetAuth: () => void;
 }) {
@@ -57,7 +53,6 @@ function AntigravityDetailHeader({
       extraBadges={status.subscriptionTier ? [{ label: status.subscriptionTier, tone: 'neutral' }] : undefined}
       subtitle={resolveAgyHeaderSubtitle(status, configured, accountsCount)}
       statusBadge={configured ? { label: '已连接', tone: 'connected' } : { label: '未连接', tone: 'disconnected' }}
-      primaryAction={{ label: '刷新状态', variant: 'secondary', loading, onClick: onRefreshQuota }}
       overflowItems={overflowItems}
       testId="antigravity-detail-header"
     />
@@ -148,8 +143,8 @@ export function AntigravityDetailPane({
   return (
     <div className="mbot-pd-pane" aria-label="Antigravity 详情">
       <AntigravityDetailHeader
-        status={agyStatus} configured={configured} accountsCount={agyAccounts.length} loading={loading}
-        onRefreshQuota={onRefreshQuota} onToggleCliPath={() => ctrl.setCliOpen((v) => !v)} onResetAuth={() => void ctrl.resetAuth()}
+        status={agyStatus} configured={configured} accountsCount={agyAccounts.length}
+        onToggleCliPath={() => ctrl.setCliOpen((v) => !v)} onResetAuth={() => void ctrl.resetAuth()}
       />
       {agyStatus.error ? <div className="mbot-eng-feedback mbot-eng-feedback--danger">{agyStatus.error}</div> : null}
       {ctrl.feedback ? <div className={`mbot-eng-feedback mbot-eng-feedback--${ctrl.feedback.tone}`}>{ctrl.feedback.text}</div> : null}

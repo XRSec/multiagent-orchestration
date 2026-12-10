@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./tokenAutocomplete.ts, ./AgyAccountCard.tsx.
  */
 import { useMemo, useState } from 'react';
-import { Download, Globe, KeyRound, Layers, RefreshCw, Upload, X } from 'lucide-react';
+import { Download, Globe, KeyRound, Layers, Upload, X } from 'lucide-react';
 import { Badge, Button, Input, SegmentedControl, Textarea } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
@@ -134,14 +134,11 @@ function BatchPasteImportBox(props: {
 interface PoolActionToolbarProps {
   readonly browserLoginRunning: boolean;
   readonly importingLocal: boolean;
-  readonly refreshingAll: boolean;
-  readonly hasAccounts: boolean;
   readonly pasteOpen: boolean;
   readonly anyBusy: boolean;
   readonly onBrowserLogin: () => void;
   readonly onCancelBrowserLogin: () => void;
   readonly onImportLocal: () => void;
-  readonly onRefreshAllUsage: () => void;
   readonly onTogglePaste: () => void;
 }
 
@@ -161,11 +158,6 @@ function PoolActionToolbar(p: PoolActionToolbarProps) {
       <Button type="button" variant={p.pasteOpen ? 'primary' : 'secondary'} size="sm" disabled={p.anyBusy} onClick={p.onTogglePaste}>
         <KeyRound size={13} /><span>粘贴 Token / JSON 导入</span>
       </Button>
-      {p.hasAccounts ? (
-        <Button type="button" variant="secondary" size="sm" loading={p.refreshingAll} disabled={p.anyBusy} onClick={p.onRefreshAllUsage}>
-          {!p.refreshingAll ? <RefreshCw size={13} /> : null}<span>刷新全部额度</span>
-        </Button>
-      ) : null}
     </div>
   );
 }
@@ -230,7 +222,6 @@ function useAgyPoolAccountActions(setFeedback: (fb: PoolFeedback) => void) {
 function useAgyPoolSectionController() {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [importingLocal, setImportingLocal] = useState(false);
-  const [refreshingAll, setRefreshingAll] = useState(false);
   const [feedback, setFeedback] = useState<PoolFeedback>(null);
   const accountActions = useAgyPoolAccountActions(setFeedback);
 
@@ -253,16 +244,6 @@ function useAgyPoolSectionController() {
     setImportingLocal(false);
   };
 
-  const handleRefreshAllUsage = async (accounts: readonly AntigravityAccountSummary[]) => {
-    if (!daemonStore.refreshAntigravityAccountUsage || accounts.length === 0) return;
-    setRefreshingAll(true);
-    await runPoolUiAction(setFeedback, async () => {
-      const settled = await Promise.allSettled(accounts.map((a) => daemonStore.refreshAntigravityAccountUsage!(a.id)));
-      const okCount = settled.filter((r) => r.status === 'fulfilled').length;
-      return `已完成配额刷新（成功 ${okCount}/${accounts.length} 个账号）。`;
-    }, '批量刷新账号额度失败。');
-    setRefreshingAll(false);
-  };
 
   const handleStrategyChange = (strategy: AgyPoolStrategy) => void runPoolUiAction(setFeedback, async () => {
     await daemonStore.updateAntigravityPoolStrategy?.(strategy);
@@ -270,8 +251,8 @@ function useAgyPoolSectionController() {
   }, '更新调度策略失败。');
 
   return {
-    pasteOpen, setPasteOpen, importingLocal, refreshingAll, feedback, setFeedback,
-    ...accountActions, handleBrowserLogin, handleCancelLogin, handleImportLocal, handleRefreshAllUsage, handleStrategyChange,
+    pasteOpen, setPasteOpen, importingLocal, feedback, setFeedback,
+    ...accountActions, handleBrowserLogin, handleCancelLogin, handleImportLocal, handleStrategyChange,
   };
 }
 
@@ -368,7 +349,7 @@ export function AgyAccountsSection() {
   const browserLoginRunning = useDaemonStore((s) => s.agyBrowserLoginRunning);
   const browserLoginError = useDaemonStore((s) => s.agyBrowserLoginError);
   const ctrl = useAgyPoolSectionController();
-  const anyBusy = ctrl.importingLocal || ctrl.refreshingAll || browserLoginRunning;
+  const anyBusy = ctrl.importingLocal || browserLoginRunning;
 
   return (
     <section className="mbot-agy-pool" aria-label="Antigravity 多账号池">
@@ -379,10 +360,10 @@ export function AgyAccountsSection() {
         </div>
       ) : null}
       <PoolActionToolbar
-        browserLoginRunning={browserLoginRunning} importingLocal={ctrl.importingLocal} refreshingAll={ctrl.refreshingAll}
-        hasAccounts={accounts.length > 0} pasteOpen={ctrl.pasteOpen} anyBusy={anyBusy}
+        browserLoginRunning={browserLoginRunning} importingLocal={ctrl.importingLocal}
+        pasteOpen={ctrl.pasteOpen} anyBusy={anyBusy}
         onBrowserLogin={ctrl.handleBrowserLogin} onCancelBrowserLogin={ctrl.handleCancelLogin}
-        onImportLocal={() => void ctrl.handleImportLocal()} onRefreshAllUsage={() => void ctrl.handleRefreshAllUsage(accounts)}
+        onImportLocal={() => void ctrl.handleImportLocal()}
         onTogglePaste={() => ctrl.setPasteOpen((v) => !v)}
       />
       <BatchPasteImportBox

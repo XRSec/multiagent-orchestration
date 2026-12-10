@@ -150,6 +150,22 @@ function useProvidersSplitController() {
   return { selection, prefillSnippet, setPrefillSnippet, quickImporting, bannerError, selectExplicit, runGuarded, quickImportLocal };
 }
 
+async function refreshAllProvidersAndQuotas(): Promise<void> {
+  await Promise.all([
+    daemonStore.refreshEnginesStatus(true),
+    daemonStore.refreshModelsCatalog(true),
+    daemonStore.loadClaudeProviders(),
+    daemonStore.fetchClaudeLocalProviders(),
+    daemonStore.refreshSmartRoutes(),
+    daemonStore.loadAntigravityAccounts?.() ?? Promise.resolve(null),
+    daemonStore.loadAgyApiProviders?.() ?? Promise.resolve(null),
+  ]);
+  const latestAccounts = daemonStore.getState().agyAccounts;
+  if (daemonStore.refreshAntigravityAccountUsage && latestAccounts.length > 0) {
+    await Promise.allSettled(latestAccounts.map((a) => daemonStore.refreshAntigravityAccountUsage!(a.id)));
+  }
+}
+
 export function EnginesSettingsSection() {
   const enginesStatus = useDaemonStore((s) => s.enginesStatus);
   const loading = useDaemonStore((s) => s.enginesLoading);
@@ -160,18 +176,20 @@ export function EnginesSettingsSection() {
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog);
   const agyAccounts = useDaemonStore((s) => s.agyAccounts);
   const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
+  const [refreshingAll, setRefreshingAll] = useState(false);
   const agyModelCounts = useMemo(
     () => countAgyCatalogModels(resolveEffectiveCatalog(modelsCatalog, { includeDisabled: true })),
     [modelsCatalog],
   );
   const ctrl = useProvidersSplitController();
+  const handleRefreshAll = (): void => {
+    setRefreshingAll(true);
+    void ctrl.runGuarded(refreshAllProvidersAndQuotas, '刷新供应商检测失败。').finally(() => setRefreshingAll(false));
+  };
 
   return (
     <div className="mbot-settings-stack">
-      <ProvidersPageHeader
-        loading={loading}
-        onRefreshAll={() => void ctrl.runGuarded(() => Promise.all([daemonStore.refreshEnginesStatus(true), daemonStore.refreshModelsCatalog(true), daemonStore.loadClaudeProviders(), daemonStore.fetchClaudeLocalProviders(), daemonStore.refreshSmartRoutes(), daemonStore.loadAntigravityAccounts?.() ?? Promise.resolve(null), daemonStore.loadAgyApiProviders?.() ?? Promise.resolve(null)]), '刷新供应商检测失败。')}
-      />
+      <ProvidersPageHeader loading={loading || refreshingAll} onRefreshAll={handleRefreshAll} />
       {ctrl.bannerError ? <div className="mbot-sidebar-error" role="alert">{ctrl.bannerError}</div> : null}
       <div className="mbot-providers-split">
         <ProviderRailSidebar

@@ -170,9 +170,18 @@ function AccountCardActions({
         {account.paused ? <Play size={12} /> : <Pause size={12} />}
         <span>{account.paused ? '恢复' : '暂停'}</span>
       </Button>
-      <Button type="button" variant="secondary" size="xs" loading={refreshing} disabled={busy} onClick={() => onRefreshUsage(account)}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        iconOnly
+        loading={refreshing}
+        disabled={busy}
+        title="刷新该账号额度"
+        aria-label="刷新该账号额度"
+        onClick={() => onRefreshUsage(account)}
+      >
         {!refreshing ? <RefreshCw size={12} /> : null}
-        <span>刷新额度</span>
       </Button>
       <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}>
         <Trash2 size={12} />
@@ -257,7 +266,7 @@ export function AgyAccountCard(props: AgyAccountCardProps) {
           {buckets.map((entry) => <AccountQuotaRow key={`${entry.groupName}:${entry.bucket.id}`} {...entry} />)}
         </div>
       ) : (
-        <div className="mbot-agy-card__quota-empty">暂无配额数据，点击「刷新额度」拉取 5h / 周度配额。</div>
+        <div className="mbot-agy-card__quota-empty">暂无配额数据，点击顶部「刷新额度 / 检测」或卡片刷新图标拉取 5h / 周度配额。</div>
       )}
     </article>
   );
