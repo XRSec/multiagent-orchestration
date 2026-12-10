@@ -36,20 +36,14 @@ import {
   buildScopeSessionRequest, evaluatePartnerSessionLease, injectRuntimeMcpGrant, resolveScopeCwd, toLeaseCheckSessionInfo, type PartnerLeaseDecision,
 } from './session-lease-helper.ts';
 import { mergePrimaryCliTakeoverEnv } from './cli-takeover-shim.ts';
+import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
 
 export interface ScopeIdleMeta { lastActivityAt: number; turnGeneration: number; }
 
 export interface PrimaryIdleCandidate {
-  readonly scopeKey: string;
-  readonly conversationId: string;
-  readonly threadId: string | null;
-  readonly partnerId: string;
-  readonly harness: HarnessId;
-  readonly daemonSessionId: string;
-  readonly externalSessionId: string | null;
-  readonly lastActivityAt: number;
-  readonly idleMs: number;
-  readonly turnGeneration: number;
+  readonly scopeKey: string; readonly conversationId: string; readonly threadId: string | null;
+  readonly partnerId: string; readonly harness: HarnessId; readonly daemonSessionId: string;
+  readonly externalSessionId: string | null; readonly lastActivityAt: number; readonly idleMs: number; readonly turnGeneration: number;
 }
 
 export function isPooledSessionIdle(pooled: PooledScopeSession): boolean {
@@ -366,7 +360,8 @@ export async function openAndPersistScopeSession(
       ? deps.engineService.agyAccountPool.acquireLease(deps.agyAccountId)
       : undefined;
   try {
-    const forceFresh = Boolean(deps.forceFreshInput || (deps.lease.action === 'rotate_lease' && deps.lease.forceFresh));
+    const hasExplicitResume = Boolean(deps.input.launchOverride?.resumeExternalSessionId);
+    const forceFresh = hasExplicitResume ? false : Boolean(deps.forceFreshInput || (deps.lease.action === 'rotate_lease' && deps.lease.forceFresh));
     const { handle, runtimeMcpToken, runtimeEpochSha256 } = await bindMcpAndOpenScopeHandle(deps, forceFresh);
     if (deps.lease.action === 'rotate_lease') {
       deps.blackboardStore.upsertCursor({
@@ -396,12 +391,9 @@ export function runDrainedQueuedTurn(deps: {
   emitStreamEvent: StreamEmitter;
   appendChatMessage: ChatMessageAppender;
   startBackgroundTurn: (
-    pooled: PooledScopeSession,
-    text: string,
-    handoffIds: string[],
-    waiters: TurnWaiter[],
+    pooled: PooledScopeSession, text: string, handoffIds: string[], waiters: TurnWaiter[],
     attachments?: readonly import('@multiagent/agent-bridge/contracts').ImageAttachment[],
-    routeState?: TurnRouteAttemptState,
+    routeState?: TurnRouteAttemptState, attemptedAgyAccounts?: ReadonlySet<string>,
   ) => void;
 }): void {
   const { pooled, meta } = deps;
@@ -471,10 +463,13 @@ export async function ensureOrOpenScopeSession(deps: EnsureOrOpenScopeDeps): Pro
   const forceFreshInput = Boolean(input.forceFresh || input.launchOverride?.forceFresh);
   const persisted = deps.store.getPartnerScopeSession(input.conversationId, input.threadId, input.partnerId);
   const { partnerRecord, resolved, syncedArtifact } = await resolveScopeOpenArtifacts(deps, effectiveCwd, cached, forceFreshInput, persisted);
+  const isExplicitResume = Boolean(input.launchOverride?.resumeExternalSessionId);
+  const isMultiMemberGroup = !isExplicitResume && isTrueMultiMemberGroupChat(deps.store.getConversation(input.conversationId));
   const lease = evaluatePartnerSessionLease({
     blackboardStore: deps.blackboardStore, conversationId: input.conversationId, partnerId: input.partnerId,
     cached: toLeaseCheckSessionInfo(cached), persisted, currentRuntimeEpochSha256: syncedArtifact.snapshot.runtimeEpochSha256,
-    harness: input.harness, effectiveCwd, permissionPolicy: deps.permissionPolicy, modelOverride: resolved.effectiveModel, leasePolicy: deps.sessionLeasePolicy,
+    harness: input.harness, effectiveCwd, permissionPolicy: deps.permissionPolicy, modelOverride: resolved.effectiveModel,
+    leasePolicy: deps.sessionLeasePolicy, isMultiMemberGroup,
   });
   if (canReuseCachedScopeSession(cached, forceFreshInput, resolved.providerId, resolved.agyAccountId, lease)) return cached;
   if (cached) await deps.closeScopeSession(scopeKey);

@@ -53,7 +53,6 @@ export {
   type SettledExecutionSummaryProps,
   type SettledSegmentPartition,
 } from './SettledExecutionSummary.tsx';
-export { ProcessSessionRouteView, type ProcessSessionRouteViewProps } from './ProcessSessionRouteView.tsx';
 export { SessionProcessDrawer, type SessionProcessDrawerProps } from './SessionProcessDrawer.tsx';
 export {
   SubagentAnchorCard,

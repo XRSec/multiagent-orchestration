@@ -235,7 +235,8 @@ export async function executeScopeRouteFailover(deps: ExecuteScopeRouteFailoverD
     const msg = err instanceof Error ? err.message : String(err);
     emitTurnErrorAndPersist({
       emitStreamEvent: deps.emitStreamEvent, appendChatMessage: deps.appendChatMessage,
-      target: pooled, turnId: settled.turnId, code: 'ROUTE_FAILOVER_FAILED', message: msg, handledErrorTurnIds: deps.handledErrorTurnIds,
+      target: pooled, turnId: settled.turnId, code: 'ROUTE_FAILOVER_FAILED', message: msg,
+      handledErrorTurnIds: deps.handledErrorTurnIds,
     });
     deps.failSettledTurn(settled, `[ROUTE_FAILOVER_FAILED] ${msg}`);
     deps.scheduleNextQueuedDrain(pooled);
@@ -272,49 +273,24 @@ export function syncExternalSessionId(store: DaemonSqliteStore, target: ScopeTur
 }
 
 function handlePermissionRequested(
-  deps: ScopeTurnHandlerDeps,
-  target: ScopeTurnTarget,
-  event: Extract<NormalizedTurnEvent, { kind: 'permission_requested' }>,
+  deps: ScopeTurnHandlerDeps, target: ScopeTurnTarget, event: Extract<NormalizedTurnEvent, { kind: 'permission_requested' }>,
 ): void {
   const ticket: PermissionTicketRecord = {
-    requestId: event.requestId,
-    daemonSessionId: target.handle.sessionId,
-    conversationId: target.conversationId,
-    threadId: target.threadId,
-    partnerId: target.partnerId,
-    toolName: event.toolName,
-    summary: event.summary,
-    options: event.options,
-    status: 'pending',
-    createdAt: event.timestamp,
+    requestId: event.requestId, daemonSessionId: target.handle.sessionId, conversationId: target.conversationId,
+    threadId: target.threadId, partnerId: target.partnerId, toolName: event.toolName, summary: event.summary,
+    options: event.options, status: 'pending', createdAt: event.timestamp,
   };
   deps.store.upsertPermissionTicket(ticket);
-  deps.emitStreamEvent({
-    conversationId: target.conversationId,
-    threadId: target.threadId,
-    timestamp: event.timestamp,
-    payload: { type: 'permission_ticket', ticket },
-  });
+  deps.emitStreamEvent({ conversationId: target.conversationId, threadId: target.threadId, timestamp: event.timestamp, payload: { type: 'permission_ticket', ticket } });
 }
 
 function handlePermissionResolved(
-  deps: ScopeTurnHandlerDeps,
-  target: ScopeTurnTarget,
-  event: Extract<NormalizedTurnEvent, { kind: 'permission_resolved' }>,
+  deps: ScopeTurnHandlerDeps, target: ScopeTurnTarget, event: Extract<NormalizedTurnEvent, { kind: 'permission_resolved' }>,
 ): void {
   const existing = deps.store.getPermissionTicket(event.requestId);
   if (!existing || existing.status !== 'pending') return;
-  const ticket = deps.store.resolvePermissionTicket(event.requestId, {
-    status: event.outcome,
-    selectedOptionId: event.optionId,
-    resolvedAt: event.timestamp,
-  });
-  deps.emitStreamEvent({
-    conversationId: target.conversationId,
-    threadId: target.threadId,
-    timestamp: event.timestamp,
-    payload: { type: 'permission_ticket', ticket },
-  });
+  const ticket = deps.store.resolvePermissionTicket(event.requestId, { status: event.outcome, selectedOptionId: event.optionId, resolvedAt: event.timestamp });
+  deps.emitStreamEvent({ conversationId: target.conversationId, threadId: target.threadId, timestamp: event.timestamp, payload: { type: 'permission_ticket', ticket } });
 }
 
 function resolveTurnTrajectoryRoots(deps: ScopeTurnHandlerDeps): ImportSourceRoots | undefined {
@@ -322,44 +298,25 @@ function resolveTurnTrajectoryRoots(deps: ScopeTurnHandlerDeps): ImportSourceRoo
 }
 
 function handleTurnCompleted(
-  deps: ScopeTurnHandlerDeps,
-  target: ScopeTurnTarget,
-  turnId: string,
-  completedAt: string,
-  usage?: TurnUsageMetrics,
+  deps: ScopeTurnHandlerDeps, target: ScopeTurnTarget, turnId: string, completedAt: string, usage?: TurnUsageMetrics,
 ): void {
   const settled = target.activeTurn;
   target.activeTurn = null;
   syncExternalSessionId(deps.store, target);
   if (settled && usage) turnUsageByTracker.set(settled, usage);
-  if (settled && target.handle.externalSessionId) {
-    turnExternalSessionIdByTracker.set(settled, target.handle.externalSessionId);
-  }
+  if (settled && target.handle.externalSessionId) turnExternalSessionIdByTracker.set(settled, target.handle.externalSessionId);
   const replyText = settled?.textBuffer ?? '';
   const suppressedNoReply = replyText.trim() === 'NO_REPLY' || replyText.trim().length === 0;
   if (suppressedNoReply) {
-    deps.emitStreamEvent({
-      conversationId: target.conversationId,
-      threadId: target.threadId,
-      payload: { type: 'partner_skipped', partnerId: target.partnerId, reason: 'no_reply_suppressed' },
-    });
+    deps.emitStreamEvent({ conversationId: target.conversationId, threadId: target.threadId, payload: { type: 'partner_skipped', partnerId: target.partnerId, reason: 'no_reply_suppressed' } });
   } else {
     const built = settled?.trajectory.buildMeta(completedAt);
     const meta = buildCompletedTurnMeta({
       store: deps.store, conversationId: target.conversationId, partnerId: target.partnerId,
       harness: target.harness, externalSessionId: target.handle.externalSessionId,
-      turnId, trajectory: built?.trajectory, agyAccountId: target.agyAccountId,
-      roots: resolveTurnTrajectoryRoots(deps),
+      turnId, trajectory: built?.trajectory, agyAccountId: target.agyAccountId, roots: resolveTurnTrajectoryRoots(deps),
     });
-    deps.appendChatMessage({
-      conversationId: target.conversationId,
-      threadId: target.threadId,
-      senderKind: 'partner',
-      senderId: target.partnerId,
-      content: replyText,
-      turnId,
-      meta,
-    });
+    deps.appendChatMessage({ conversationId: target.conversationId, threadId: target.threadId, senderKind: 'partner', senderId: target.partnerId, content: replyText, turnId, meta });
   }
   deps.onTurnSettled(target, settled, { kind: 'completed', replyText, suppressedNoReply, ...(usage ? { usage } : {}) });
 }
@@ -367,34 +324,20 @@ function handleTurnCompleted(
 export function persistTurnErrorMessage(input: {
   appendChatMessage: ScopeTurnHandlerDeps['appendChatMessage'];
   target: Pick<ScopeTurnTarget, 'conversationId' | 'threadId' | 'partnerId'>;
-  turnId?: string;
-  code?: string;
-  message: string;
+  turnId?: string; code?: string; message: string;
 }): void {
   const content = input.message.trim() || '执行失败';
   input.appendChatMessage({
-    conversationId: input.target.conversationId,
-    threadId: input.target.threadId,
-    senderKind: 'partner',
-    senderId: input.target.partnerId,
-    content,
-    ...(input.turnId ? { turnId: input.turnId } : {}),
-    meta: {
-      kind: 'turn_error',
-      ...(input.turnId ? { turnId: input.turnId } : {}),
-      ...(input.code ? { errorCode: input.code } : {}),
-    },
+    conversationId: input.target.conversationId, threadId: input.target.threadId, senderKind: 'partner', senderId: input.target.partnerId, content,
+    ...(input.turnId ? { turnId: input.turnId } : {}), meta: { kind: 'turn_error', ...(input.turnId ? { turnId: input.turnId } : {}), ...(input.code ? { errorCode: input.code } : {}) },
   });
 }
 
 export function emitTurnErrorAndPersist(input: {
-  emitStreamEvent: ScopeTurnHandlerDeps['emitStreamEvent'];
-  appendChatMessage: ScopeTurnHandlerDeps['appendChatMessage'];
+  emitStreamEvent: ScopeTurnHandlerDeps['emitStreamEvent']; appendChatMessage: ScopeTurnHandlerDeps['appendChatMessage'];
   target: Pick<ScopeTurnTarget, 'conversationId' | 'threadId' | 'partnerId' | 'handle'>;
-  turnId?: string;
-  code: string;
-  message: string;
-  handledErrorTurnIds?: Set<string>; stateDir?: string; trajectoryRoots?: ImportSourceRoots;
+  turnId?: string; code: string; message: string; handledErrorTurnIds?: Set<string>;
+  stateDir?: string; trajectoryRoots?: ImportSourceRoots;
 }): void {
   if (input.turnId && input.handledErrorTurnIds?.has(input.turnId)) return;
   const turnId = input.turnId ?? `err_${randomUUID()}`;
@@ -403,61 +346,26 @@ export function emitTurnErrorAndPersist(input: {
     input.handledErrorTurnIds.add(turnId);
   }
   const timestamp = new Date().toISOString();
-  const event: NormalizedTurnEvent = {
-    seq: input.target.handle.getState().latestSeq,
-    sessionId: input.target.handle.sessionId,
-    turnId,
-    partnerId: input.target.partnerId,
-    timestamp,
-    kind: 'turn_error',
-    code: input.code,
-    message: input.message,
-  };
-  input.emitStreamEvent({
-    conversationId: input.target.conversationId,
-    threadId: input.target.threadId,
-    timestamp,
-    payload: { type: 'turn_event', daemonSessionId: input.target.handle.sessionId, event },
-  });
-  persistTurnErrorMessage({
-    appendChatMessage: input.appendChatMessage,
-    target: input.target,
-    turnId,
-    code: input.code,
-    message: input.message,
-  });
+  const event: NormalizedTurnEvent = { seq: input.target.handle.getState().latestSeq, sessionId: input.target.handle.sessionId, turnId, partnerId: input.target.partnerId, timestamp, kind: 'turn_error', code: input.code, message: input.message };
+  input.emitStreamEvent({ conversationId: input.target.conversationId, threadId: input.target.threadId, timestamp, payload: { type: 'turn_event', daemonSessionId: input.target.handle.sessionId, event } });
+  persistTurnErrorMessage({ appendChatMessage: input.appendChatMessage, target: input.target, turnId, code: input.code, message: input.message });
 }
 
 function handleTurnErrorEvent(
-  deps: ScopeTurnHandlerDeps,
-  target: ScopeTurnTarget,
-  event: Extract<NormalizedTurnEvent, { kind: 'turn_error' }>,
+  deps: ScopeTurnHandlerDeps, target: ScopeTurnTarget, event: Extract<NormalizedTurnEvent, { kind: 'turn_error' }>,
 ): void {
   const settled = target.activeTurn;
   target.activeTurn = null;
   syncExternalSessionId(deps.store, target);
-  const failoverHandled =
-    deps.canFailoverTurnError?.(target, settled, { turnId: event.turnId, code: event.code, message: event.message }) ?? false;
+  const failoverHandled = deps.canFailoverTurnError?.(target, settled, { turnId: event.turnId, code: event.code, message: event.message }) ?? false;
   if (!failoverHandled && (!event.turnId || !deps.handledErrorTurnIds?.has(event.turnId))) {
     if (event.turnId && deps.handledErrorTurnIds) {
       if (deps.handledErrorTurnIds.size >= 500) deps.handledErrorTurnIds.clear();
       deps.handledErrorTurnIds.add(event.turnId);
     }
-    persistTurnErrorMessage({
-      appendChatMessage: deps.appendChatMessage,
-      target,
-      turnId: event.turnId,
-      code: event.code,
-      message: event.message,
-    });
+    persistTurnErrorMessage({ appendChatMessage: deps.appendChatMessage, target, turnId: event.turnId, code: event.code, message: event.message });
   }
-  deps.onTurnSettled(target, settled, {
-    kind: 'error',
-    summary: `[${event.code}] ${event.message}`,
-    code: event.code,
-    message: event.message,
-    failoverHandled,
-  });
+  deps.onTurnSettled(target, settled, { kind: 'error', summary: `[${event.code}] ${event.message}`, code: event.code, message: event.message, failoverHandled });
 }
 
 export function createScopeTurnEventHandler(deps: ScopeTurnHandlerDeps) {

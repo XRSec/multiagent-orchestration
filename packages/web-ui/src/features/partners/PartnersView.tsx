@@ -16,6 +16,7 @@ import type {
   RestoreBundledPartnersResult,
 } from '../../types/index.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
+import { isHiddenSourceSessionConversation } from '../sidebar/sidebarShortcutsModel.ts';
 import { isDefaultPartnerId } from './partnerEditorModel.ts';
 import { consumePartnerNavSelection, subscribePartnerNavTarget } from './partnerNavTarget.ts';
 import { reconcileSelectedPartnerId } from './partnerSettingsModel.ts';
@@ -40,6 +41,7 @@ type DedicatedConversation = ConversationRecord & { dedicatedPartnerId?: string 
 type DedicatedCreateInput = CreateConversationInput & { dedicatedPartnerId?: string | null };
 
 function matchesDedicatedPartner(conv: DedicatedConversation, partnerId: string): boolean {
+  if (isHiddenSourceSessionConversation(conv)) return false;
   const dedicated = conv.dedicatedPartnerId;
   if (!dedicated) return false;
   if (dedicated === partnerId) return true;
@@ -50,7 +52,9 @@ function findExistingDedicatedChat(
   conversations: readonly ConversationRecord[],
   partnerId: string,
 ): ConversationRecord | undefined {
-  return conversations.filter((c) => !c.trashedAt).find((c) => matchesDedicatedPartner(c, partnerId));
+  return conversations
+    .filter((c) => !c.trashedAt && !isHiddenSourceSessionConversation(c))
+    .find((c) => matchesDedicatedPartner(c, partnerId));
 }
 
 export async function openPartnerDedicatedChat(

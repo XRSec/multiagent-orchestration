@@ -171,6 +171,15 @@ export class PartnerSessionPool {
   async closeConversationSessions(conversationId: string, reason: TurnInterruptReason = 'session_closed'): Promise<void> {
     for (const [scopeKey, pooled] of [...this.#sessions.entries()]) if (pooled.conversationId === conversationId) await this.closeScopeSession(scopeKey, reason);
   }
+  async closeIdleSessionsByExternalId(externalSessionId: string, excludeScopeKey?: string): Promise<void> {
+    const trimmed = externalSessionId.trim();
+    if (!trimmed) return;
+    for (const [key, pooled] of [...this.#sessions.entries()]) {
+      if (key !== excludeScopeKey && pooled.handle.externalSessionId === trimmed && isPooledSessionIdle(pooled)) {
+        await this.closeScopeSession(key);
+      }
+    }
+  }
 
   hasMismatchedSessionHarness(conversationId: string, targetHarness: HarnessId): boolean {
     for (const p of this.#sessions.values()) if (p.conversationId === conversationId && p.handle.getState().state !== 'closed' && p.harness !== targetHarness) return true;
@@ -218,7 +227,7 @@ export class PartnerSessionPool {
       brokerClient: client, store: this.#store, importStore: this.#importStore,
       hasActiveScope: (scopeKey) => this.#sessions.has(scopeKey),
       registerSession: (reg, lastSeq) => this.attachReconciledSession(reg, lastSeq),
-      emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage,
+      emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage, stateDir: this.#stateDir,
     });
   }
 
@@ -373,13 +382,8 @@ export class PartnerSessionPool {
       isBusy: () => pooled.activeTurn !== null || pooled.draining || pooled.handle.getState().state === 'running',
       resumeWithPrompt: async (text: string, attachments?: readonly ImageAttachment[]) =>
         this.startBackgroundTurn(pooled, text, handoffId ? [handoffId] : [], waiter ? [waiter] : [], attachments, routeState),
-      steerActiveTurn: (text: string, attachments?: readonly ImageAttachment[]) =>
-        pooled.handle.steer(attachments && attachments.length > 0 ? { text, attachments } : { text }),
-      requestSafeStop: async () => {
-        if (pooled.activeTurn === null && pooled.handle.getState().state !== 'running') return 'no-active-turn';
-        await pooled.handle.abort();
-        return 'requested';
-      },
+      steerActiveTurn: (text: string, attachments?: readonly ImageAttachment[]) => pooled.handle.steer(attachments && attachments.length > 0 ? { text, attachments } : { text }),
+      requestSafeStop: async () => { if (pooled.activeTurn === null && pooled.handle.getState().state !== 'running') return 'no-active-turn'; await pooled.handle.abort(); return 'requested'; },
     };
   }
 
@@ -421,13 +425,11 @@ export class PartnerSessionPool {
       failSettledTurn: (s, m) => this.failSettledTurn(s, m), scheduleNextQueuedDrain: (p) => this.scheduleNextQueuedDrain(p),
     }, pooled, errMsg, onNotHandled);
   }
-
   private findFailoverForTracker(_target: Pick<ScopeTurnTarget, 'scopeKey'>, settled: ActiveTurnTracker | null, code: string, message: string): { state: TurnRouteAttemptState; nextVisited: Set<string>; nextTarget: ResolvedSmartRouteTarget } | null {
     const state = getTurnRouteAttemptState(settled);
     const match = findNextRouteFailoverTarget(state, this.#smartRouteStore.listRoutes(), { code, message }, this.routeSourceAvailabilityCheck);
     return state && match ? { state, ...match } : null;
   }
-
   private async executeRouteFailover(pooled: PooledScopeSession, settled: ActiveTurnTracker, failover: { state: TurnRouteAttemptState; nextVisited: Set<string>; nextTarget: ResolvedSmartRouteTarget }): Promise<void> {
     await executeScopeRouteFailover({
       store: this.#store, pooled, settled, failover, activeRouteTargets: this.#activeRouteTargets,
@@ -438,11 +440,9 @@ export class PartnerSessionPool {
       failSettledTurn: (s, msg) => this.failSettledTurn(s, msg), scheduleNextQueuedDrain: (p) => this.scheduleNextQueuedDrain(p),
     });
   }
-
   private failSettledTurn(settled: ActiveTurnTracker, summary: string): void {
     settleScopeHandoffs(this.#store, this.#emitStreamEvent, settled.handoffIds, 'failed', summary);
-    const err = new Error(summary);
-    for (const w of settled.waiters) w.reject(err);
+    const err = new Error(summary); for (const w of settled.waiters) w.reject(err);
   }
 
   private handleSettledTurnError(
@@ -492,7 +492,7 @@ export class PartnerSessionPool {
       runDrainedQueuedTurn({
         pooled, formattedText: drained.formattedText, attachments: drained.message.attachments, meta,
         store: this.#store, emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage,
-        startBackgroundTurn: (p, txt, hIds, w, att, rs) => this.startBackgroundTurn(p, txt, hIds, w, att, rs),
+        startBackgroundTurn: (p, txt, hIds, w, att, rs, attAcc) => this.startBackgroundTurn(p, txt, hIds, w, att, rs, attAcc),
       });
     });
   }

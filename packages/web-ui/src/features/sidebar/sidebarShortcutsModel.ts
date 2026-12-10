@@ -75,6 +75,10 @@ export interface ConversationLifecyclePartitions {
   readonly trashed: ConversationRecord[];
 }
 
+export function isHiddenSourceSessionConversation(conv: ConversationRecord): boolean {
+  return conv.meta?.hiddenInSidebar === true;
+}
+
 export function partitionConversationsByLifecycle(
   conversations: readonly ConversationRecord[],
 ): ConversationLifecyclePartitions {
@@ -82,6 +86,7 @@ export function partitionConversationsByLifecycle(
   const archived: ConversationRecord[] = [];
   const trashed: ConversationRecord[] = [];
   for (const conv of conversations) {
+    if (isHiddenSourceSessionConversation(conv)) continue;
     if (conv.trashedAt) trashed.push(conv);
     else if (conv.archivedAt) archived.push(conv);
     else active.push(conv);
@@ -142,7 +147,7 @@ function buildConversationEntries(
 ): CommandPaletteEntry[] {
   const partnerNames = new Map(partners.map((p) => [p.partnerId, p.name]));
   const visible = conversations
-    .filter((c) => !c.trashedAt)
+    .filter((c) => !c.trashedAt && !isHiddenSourceSessionConversation(c))
     .slice()
     .sort((a, b) => {
       if (Boolean(a.archivedAt) !== Boolean(b.archivedAt)) return a.archivedAt ? 1 : -1;

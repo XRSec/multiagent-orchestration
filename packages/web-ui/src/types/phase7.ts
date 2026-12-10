@@ -348,6 +348,12 @@ export interface SetDistillModeResult {
 
 export interface ConversationMeta {
   readonly extraDirs?: readonly string[];
+  readonly hiddenInSidebar?: boolean;
+  readonly sourceGroupId?: string;
+  readonly sourceGroupTitle?: string;
+  readonly sourcePartnerId?: string;
+  readonly sourceSessionExternalId?: string;
+  readonly sourceSessionHarness?: HarnessId;
   readonly [key: string]: unknown;
 }
 

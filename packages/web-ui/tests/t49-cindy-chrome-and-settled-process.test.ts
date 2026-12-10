@@ -212,35 +212,74 @@ function makeSampleSettledSegments(): TurnTrajectorySegment[] {
   ];
 }
 
-test('Suite 2.2: SettledExecutionSummary and MessageBubble SSR default collapsed and expose 看过程 for both group and DM', async () => {
+test('Suite 2.2: SettledExecutionSummary and MessageBubble SSR expose 看过程 ↗ only for group chats and hide it for 1:1 DMs', async () => {
   ensureTsxHooks();
-  const [{ createElement }, { renderToStaticMarkup }, { SettledExecutionSummary }, { MessageBubble }] = await Promise.all([
+  const [{ createElement }, { renderToStaticMarkup }, { SettledExecutionSummary }, { MessageBubble }, { shouldExposeInspectProcess }] = await Promise.all([
     import('react'), import('react-dom/server'),
-    import('../src/features/chat/SettledExecutionSummary.tsx'), import('../src/features/chat/MessageBubble.tsx'),
+    import('../src/features/chat/SettledExecutionSummary.tsx'),
+    import('../src/features/chat/MessageBubble.tsx'),
+    import('../src/features/chat/scopeStreamModel.ts'),
   ]);
+  const groupConv = makeConv({ id: 'conv-group' });
+  const dmConv = makeConv({
+    id: 'conv-dm',
+    kind: 'dm',
+    members: [{ conversationId: 'conv-dm', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+  });
+  const dedicatedConv = makeConv({
+    id: 'conv-dedicated',
+    kind: 'group',
+    dedicatedPartnerId: 'alpha',
+    members: [{ conversationId: 'conv-dedicated', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+  });
+  const sourceSessionDm = makeConv({
+    id: 'conv-source-dm',
+    kind: 'dm',
+    members: [{ conversationId: 'conv-source-dm', partnerId: 'alpha', harness: 'claude-code', role: 'lead', position: 0, lastSeenSeq: 0 }],
+    meta: { hiddenInSidebar: true, sourceGroupId: 'conv-group', sourceGroupTitle: '架构讨论群', sourceSessionExternalId: 'ext-sess-1' },
+  });
+  assert.equal(shouldExposeInspectProcess(groupConv), true);
+  assert.equal(shouldExposeInspectProcess(dmConv), false);
+  assert.equal(shouldExposeInspectProcess(dedicatedConv), false);
+  assert.equal(shouldExposeInspectProcess(sourceSessionDm), false);
+
   const segments = makeSampleSettledSegments();
   const msg = makePartnerMessage(segments, 'IntermediateStepProse\n\nFinalAnswerOnly');
-  const summaryHtml = renderToStaticMarkup(createElement(SettledExecutionSummary, {
+  const summaryWithInspect = renderToStaticMarkup(createElement(SettledExecutionSummary, {
     message: msg, conversationId: 'conv-1', threadId: null, senderLabel: 'Alpha',
     trajectory: { thinking: 'Plan', toolCalls: [makeToolCall('c1')], durationMs: 1200 },
     trajectoryRef: { harness: 'claude-code', externalSessionId: 'ext-sess-1' },
     processSegments: segments.slice(0, 2), toolCallsById: { c1: makeToolCall('c1') }, onInspect: () => undefined,
   }));
-  assert.ok(summaryHtml.includes('data-testid="settled-execution-summary"') && summaryHtml.includes('aria-expanded="false"'));
-  assert.equal(summaryHtml.includes('data-testid="settled-summary-expanded-body"'), false);
-  assert.ok(summaryHtml.includes('data-testid="msg-inspect-process-btn"') && summaryHtml.includes('看过程'));
+  assert.ok(summaryWithInspect.includes('data-testid="settled-execution-summary"') && summaryWithInspect.includes('aria-expanded="false"'));
+  assert.equal(summaryWithInspect.includes('data-testid="settled-summary-expanded-body"'), false);
+  assert.ok(summaryWithInspect.includes('data-testid="msg-inspect-process-btn"') && summaryWithInspect.includes('看过程'));
 
-  for (const isDedicated of [false, true]) {
-    const html = renderToStaticMarkup(createElement(MessageBubble, {
-      message: msg, conversationId: 'conv-1', threadId: null, senderLabel: 'Alpha',
-      isDedicatedPartnerChat: isDedicated, onInspectProcess: () => undefined,
-    }));
-    assert.ok(html.includes('data-testid="settled-execution-summary"') && html.includes('data-testid="msg-inspect-process-btn"'));
-    assert.equal(html.includes('data-testid="settled-summary-expanded-body"'), false);
-    const bubbleSlice = html.slice(html.indexOf('mbot-msg-bubble--partner'));
-    assert.ok(bubbleSlice.includes('FinalAnswerOnly'));
-    assert.equal(bubbleSlice.includes('IntermediateStepProse'), false);
-  }
+  const summaryWithoutInspect = renderToStaticMarkup(createElement(SettledExecutionSummary, {
+    message: msg, conversationId: 'conv-1', threadId: null, senderLabel: 'Alpha',
+    trajectory: { thinking: 'Plan', toolCalls: [makeToolCall('c1')], durationMs: 1200 },
+    trajectoryRef: { harness: 'claude-code', externalSessionId: 'ext-sess-1' },
+    processSegments: segments.slice(0, 2), toolCallsById: { c1: makeToolCall('c1') },
+  }));
+  assert.ok(summaryWithoutInspect.includes('data-testid="settled-execution-summary"'));
+  assert.equal(summaryWithoutInspect.includes('data-testid="msg-inspect-process-btn"'), false);
+
+  const groupHtml = renderToStaticMarkup(createElement(MessageBubble, {
+    message: msg, conversationId: 'conv-group', threadId: null, senderLabel: 'Alpha',
+    isDedicatedPartnerChat: false, onInspectProcess: () => undefined,
+  }));
+  assert.ok(groupHtml.includes('data-testid="settled-execution-summary"') && groupHtml.includes('data-testid="msg-inspect-process-btn"'));
+  assert.equal(groupHtml.includes('data-testid="settled-summary-expanded-body"'), false);
+  const groupBubbleSlice = groupHtml.slice(groupHtml.indexOf('mbot-msg-bubble--partner'));
+  assert.ok(groupBubbleSlice.includes('FinalAnswerOnly'));
+  assert.equal(groupBubbleSlice.includes('IntermediateStepProse'), false);
+
+  const dmHtml = renderToStaticMarkup(createElement(MessageBubble, {
+    message: msg, conversationId: 'conv-dm', threadId: null, senderLabel: 'Alpha',
+    isDedicatedPartnerChat: true, onInspectProcess: undefined,
+  }));
+  assert.ok(dmHtml.includes('data-testid="settled-execution-summary"'));
+  assert.equal(dmHtml.includes('data-testid="msg-inspect-process-btn"'), false);
 });
 
 test('Suite 2.3a: SessionProcessDrawer renders 当前轮过程 / 原始会话完整记录 tabs', async () => {

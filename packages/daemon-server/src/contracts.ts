@@ -41,6 +41,7 @@ import type { DaemonBundledGroupsFacade } from './contracts-group-bundled.ts';
 import { ConversationOriginSchema, DistillModeSchema, type DaemonMcpCallerFacade } from './contracts-mcp.ts';
 import type { DaemonNotificationsFacade, NotificationStreamPayload } from './contracts-notifications.ts';
 import type { DaemonDispatchJobsFacade, DispatchJobsUpdatedStreamPayload } from './contracts-dispatch.ts';
+import type { DaemonSourceSessionFacade } from './contracts-source-session.ts';
 
 export * from './contracts-settings.ts';
 export * from './contracts-engines.ts';
@@ -58,6 +59,7 @@ export * from './contracts-group-settings.ts';
 export * from './contracts-group-bundled.ts';
 export * from './contracts-notifications.ts';
 export * from './contracts-dispatch.ts';
+export * from './contracts-source-session.ts';
 export { UpdateConversationMetaInputSchema as UpdateConversationInputSchema, type UpdateConversationMetaInput as UpdateConversationInput } from './contracts-btw.ts';
 export type { MessageProcessSummary, MessageTrajectoryReadResult, MessageTrajectoryRef, SessionTrajectoryReadResult, SessionTrajectoryTurn } from './imports/trajectory-cache-reader.ts';
 
@@ -423,7 +425,7 @@ export interface RestartDaemonResult {
   brokerPreserved: true;
 }
 
-export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade, DaemonNotificationsFacade, DaemonDispatchJobsFacade {
+export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade, DaemonNotificationsFacade, DaemonDispatchJobsFacade, DaemonSourceSessionFacade {
   readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   readonly groupSettings?: DaemonGroupSettingsFacade;
   readonly bundledGroups?: DaemonBundledGroupsFacade;

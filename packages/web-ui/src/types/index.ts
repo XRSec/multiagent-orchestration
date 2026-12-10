@@ -458,10 +458,9 @@ export interface MessageTrajectoryRef {
   cwd?: string;
 }
 
-export type SubagentPaneKind = 'subagent' | 'managed' | 'companion' | 'process';
+export type SubagentPaneKind = 'subagent' | 'managed' | 'companion';
 export interface SubagentPaneEntry extends BaseSubagentPaneEntry {
   readonly kind?: SubagentPaneKind;
-  readonly processMessageId?: string;
   readonly toolCallId?: string;
 }
 export interface ConversationCompanionSessionInfo {

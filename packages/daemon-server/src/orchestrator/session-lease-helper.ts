@@ -83,8 +83,11 @@ export interface EvaluatePartnerSessionLeaseInput {
   readonly permissionPolicy?: PermissionPolicy;
   readonly modelOverride?: string;
   readonly leasePolicy?: Partial<SessionLeasePolicy>;
+  readonly isMultiMemberGroup?: boolean;
   readonly nowMs?: number;
 }
+
+export const GEMINI_CACHE_HOT_LEASE_IDLE_MS = 3_600_000;
 
 export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseInput): PartnerLeaseDecision {
   const groupEpoch = input.blackboardStore.getGroupLeaseEpoch(input.conversationId);
@@ -96,12 +99,15 @@ export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseIn
 
   const activeEpoch = new EpochStore(input.blackboardStore.db).getActiveEpoch(input.conversationId, input.partnerId);
   const effectiveTokens = Math.max(cursor?.estimatedTokens ?? 0, activeEpoch?.contextTokens ?? 0);
+  const defaultIdleMs = input.isMultiMemberGroup ? GEMINI_CACHE_HOT_LEASE_IDLE_MS : Number.MAX_SAFE_INTEGER;
   const effectivePolicy: Partial<SessionLeasePolicy> = {
     tokenWatermark: input.leasePolicy?.tokenWatermark ?? EPOCH_HARD_ROLLOVER_TOKENS,
-    hotLeaseIdleMs: input.leasePolicy?.hotLeaseIdleMs ?? Number.MAX_SAFE_INTEGER,
+    hotLeaseIdleMs: input.leasePolicy?.hotLeaseIdleMs ?? defaultIdleMs,
   };
   const knownRuntimeSha =
-    input.cached?.runtimeEpochSha256 ?? input.persisted?.runtimeEpochSha256 ?? input.currentRuntimeEpochSha256;
+    (input.cached?.runtimeEpochSha256 || undefined) ??
+    (input.persisted?.runtimeEpochSha256 || undefined) ??
+    input.currentRuntimeEpochSha256;
   const leaseDecision = evaluateSessionLease({
     state: {
       leaseEpoch: cursor?.leaseEpoch ?? groupEpoch,

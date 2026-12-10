@@ -1,6 +1,6 @@
 /**
  * Purpose: Unit tests for Track T84 Part B friendly trajectory unavailable reason copy and UI wiring.
- * Context: Verifies formatTrajectoryUnavailableReason in trajectoryHelpers.ts / trajectoryModel.ts and call sites in MessageTrajectory.tsx and ProcessSessionRouteView.tsx.
+ * Context: Verifies formatTrajectoryUnavailableReason in trajectoryHelpers.ts / trajectoryModel.ts and call site in MessageTrajectory.tsx (while T86 ProcessSessionRouteView.tsx stays removed under T87).
  * Exports/Usage: Executed via `node --test packages/web-ui/tests/t84-trajectory-reason-copy-ui.test.ts`.
  * Prerequisites: node:test, node:assert/strict, node:fs, node:path, node:url.
  */
@@ -62,14 +62,10 @@ test('formatTrajectoryUnavailableReason returns default notice for empty or null
   assert.equal(formatTrajectoryUnavailableReason('   '), fallback);
 });
 
-test('MessageTrajectory.tsx and ProcessSessionRouteView.tsx wire formatTrajectoryUnavailableReason', () => {
+test('MessageTrajectory.tsx wires formatTrajectoryUnavailableReason and ProcessSessionRouteView.tsx stays removed', () => {
   const messageTrajSrc = fs.readFileSync(path.join(CHAT_DIR, 'MessageTrajectory.tsx'), 'utf8');
   assert.match(messageTrajSrc, /formatTrajectoryUnavailableReason[\s\S]*from\s*['"]\.\/trajectoryModel\.ts['"]/);
   assert.ok(messageTrajSrc.includes('setLazyNotice(formatTrajectoryUnavailableReason(res.reason))'));
   assert.ok(!messageTrajSrc.includes("res.reason || '原始 CLI 会话轨迹已不可用'"));
-
-  const processRouteSrc = fs.readFileSync(path.join(CHAT_DIR, 'ProcessSessionRouteView.tsx'), 'utf8');
-  assert.match(processRouteSrc, /formatTrajectoryUnavailableReason[\s\S]*from\s*['"]\.\/trajectoryModel\.ts['"]/);
-  assert.ok(processRouteSrc.includes('{formatTrajectoryUnavailableReason(reason)}'));
-  assert.ok(!processRouteSrc.includes("reason || '原始 CLI 会话轨迹文件已删除或不可用。'"));
+  assert.equal(fs.existsSync(path.join(CHAT_DIR, 'ProcessSessionRouteView.tsx')), false);
 });

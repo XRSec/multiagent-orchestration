@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ../types/index.ts.
  */
 import type {
+  ManagedHarnessContinueResponse,
   ManagedHarnessRunResponse,
   ManagedHarnessSteerResponse,
   ManagedHarnessesListResponse,
@@ -95,4 +96,19 @@ export function abortManagedHarnessRun(
 ): Promise<ManagedHarnessRunResponse> {
   const path = `/api/managed-harnesses/${encodeURIComponent(runId)}/abort`;
   return requestManagedHarnessJson<ManagedHarnessRunResponse>(baseUrl, path, { method: 'POST' }, fetchFn);
+}
+
+export function continueManagedHarnessRun(
+  baseUrl: string,
+  runId: string,
+  text: string,
+  fetchFn?: typeof globalThis.fetch,
+): Promise<ManagedHarnessContinueResponse> {
+  const path = `/api/managed-harnesses/${encodeURIComponent(runId)}/continue`;
+  return requestManagedHarnessJson<ManagedHarnessContinueResponse>(
+    baseUrl,
+    path,
+    { method: 'POST', body: JSON.stringify({ text }) },
+    fetchFn,
+  );
 }

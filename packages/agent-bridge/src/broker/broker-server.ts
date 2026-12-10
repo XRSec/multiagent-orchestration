@@ -168,6 +168,7 @@ export class SessionRunnerBrokerServer {
     this.#clients.add(client);
     const rl = createInterface({ input: socket, crlfDelay: Infinity });
     rl.on('line', (line) => { void this.#onClientLine(client, line); });
+    rl.on('error', () => { /* Socket close handler performs subscriber cleanup. */ });
     const detach = () => {
       rl.close();
       this.#clients.delete(client);

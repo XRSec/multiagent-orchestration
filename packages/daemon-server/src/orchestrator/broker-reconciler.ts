@@ -43,6 +43,7 @@ export interface ReconcileBrokerOptions {
   hasActiveScope: (scopeKey: string) => boolean;
   registerSession: (session: ReconciledSessionRegistration, lastPersistedSeq: number) => void;
   appendChatMessage?: ChatMessageAppender;
+  stateDir?: string;
   emitStreamEvent: (input: {
     conversationId?: string;
     threadId?: string | null;
@@ -127,6 +128,8 @@ function resolveReattachedAfterSeq(
     importStore: options.importStore,
     appendChatMessage: options.appendChatMessage,
     emitStreamEvent: options.emitStreamEvent,
+    agyAccountId: scopeRecord.agyAccountId ?? undefined,
+    stateDir: options.stateDir,
   }).nextAfterSeq;
 }
 
@@ -187,6 +190,9 @@ export async function reconcileBrokerSessions(options: ReconcileBrokerOptions): 
     store: options.store,
     emitStreamEvent: options.emitStreamEvent,
     liveDaemonSessionIds,
+    appendChatMessage: options.appendChatMessage,
+    importStore: options.importStore,
+    stateDir: options.stateDir,
   });
   return reattachedCount;
 }

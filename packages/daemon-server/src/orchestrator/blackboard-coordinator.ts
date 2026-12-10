@@ -30,9 +30,11 @@ import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import {
   HARNESS_SWITCH_DRAIN_TIMEOUT_MS, awaitWithFailOpenTimeout, buildConversationBlackboardSnapshot, buildCoordinatorHandoffPacket,
   buildCreateDigestPatch, buildMutateDigestPatch, collectActiveAffairHints, collectActiveGroupDigestHints, extractTouchedFiles,
-  isEpochHydrationNeeded, recordDeterministicTurnEntry, resolveCoordinatorRosterBlock, runBeat1WithAsyncBackfill,
+  isEpochHydrationNeeded, mirrorSourceSessionTurnToParentGroup, recordDeterministicTurnEntry, resolveCoordinatorRosterBlock, runBeat1WithAsyncBackfill,
 } from './blackboard-coordinator-helpers.ts';
 import { resolveTurnEpochUsageAndSync } from './epoch-usage-helper.ts';
+import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
+import { GEMINI_CACHE_HOT_LEASE_IDLE_MS } from './session-lease-helper.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
 
 export interface BlackboardCoordinatorOptions {
@@ -234,11 +236,14 @@ export class BlackboardCoordinator {
     const activeEpoch = this.#epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.harness);
     const persisted = this.#store.getPartnerScopeSession(input.conversationId, input.threadId ?? null, input.partnerId);
     const pendingHandoff = this.#pendingHandoffPrompts.get(activeEpoch.id);
-    const forceFresh = Boolean(pendingHandoff) || Boolean(input.forceFresh);
-    const hasActiveEngineSession = pendingHandoff ? false : (input.hasActiveEngineSession ?? Boolean(persisted?.externalSessionId));
+    const cursor = this.#blackboard.getCursor(input.conversationId, input.partnerId);
+    const isGroup = isTrueMultiMemberGroupChat(this.#store.getConversation(input.conversationId));
+    const idleTtlMs = input.hotLeaseTtlMs ?? GEMINI_CACHE_HOT_LEASE_IDLE_MS;
+    const idleExpired = Boolean(isGroup && cursor && cursor.lastTurnAtMs > 0 && (input.nowMs ?? Date.now()) - cursor.lastTurnAtMs >= idleTtlMs);
+    const forceFresh = Boolean(pendingHandoff) || Boolean(input.forceFresh) || idleExpired;
+    const hasActiveEngineSession = pendingHandoff || idleExpired ? false : (input.hasActiveEngineSession ?? Boolean(persisted?.externalSessionId));
     const handoffPrompt =
       pendingHandoff ?? this.resolveHandoffPromptIfTurnZero(input.conversationId, input.partnerId, activeEpoch, forceFresh);
-    const cursor = this.#blackboard.getCursor(input.conversationId, input.partnerId);
     const assembled = assembleBlackboardOutboundPrompt({
       conversationId: input.conversationId, partnerId: input.partnerId, userText: input.userText,
       store: this.#blackboard, perceivedIntent: input.perceivedIntent, companionBrief: input.companionBrief,
@@ -286,6 +291,9 @@ export class BlackboardCoordinator {
     } else {
       this.enqueueDistilledBeat2({ ...input, cwd: conv?.cwd, contextTokens, deltaEstimate, distiller: this.#companionDistiller });
     }
+    mirrorSourceSessionTurnToParentGroup({
+      store: this.#store, blackboard: this.#blackboard, conv, ...input, contextTokens, deltaEstimate,
+    });
     this.scheduleThresholdLifecycle(input.conversationId, input.partnerId, updatedEpoch, contextTokens, allowDistill);
   }
 

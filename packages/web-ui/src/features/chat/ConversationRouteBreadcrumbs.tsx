@@ -31,6 +31,7 @@ import {
   type SubagentChildToolCall,
   type SubagentPaneEntry,
 } from '../../types/index.ts';
+import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
 import { usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import { extractGroupExtraDirs } from './GroupWorkspaceDirsSection.tsx';
 import { SubagentBreadcrumbSwitcher } from './SubagentBreadcrumbSwitcher.tsx';
@@ -110,7 +111,7 @@ function ActiveSubagentBreadcrumbItems({
     <>
       {panes.map((pane, idx) => {
         const isLast = idx === panes.length - 1;
-        const label = pane.kind === 'process' ? (pane.roleLabel || '执行过程') : pane.roleLabel;
+        const label = pane.roleLabel;
         const running = isSubagentPaneRunning(pane, activeTurns, managedRuns, resolvedStatuses);
         return (
           <span key={pane.paneId} className="mbot-crumb-segment">
@@ -153,7 +154,7 @@ function RememberedSubagentBreadcrumbItems({
   return (
     <>
       {panes.map((pane, idx) => {
-        const label = pane.kind === 'process' ? (pane.roleLabel || '执行过程') : pane.roleLabel;
+        const label = pane.roleLabel;
         const running = isSubagentPaneRunning(pane, activeTurns, managedRuns, resolvedStatuses);
         return (
           <span key={pane.paneId} className="mbot-crumb-segment">
@@ -162,7 +163,7 @@ function RememberedSubagentBreadcrumbItems({
               type="button"
               className="mbot-crumb mbot-crumb--remembered"
               data-testid="remembered-subagent-crumb"
-              title={pane.kind === 'process' ? `回到执行过程：${label}` : `回到子代理视图：${label}`}
+              title={`回到子代理视图：${label}`}
               onClick={() => onEnterSlice(panes.slice(0, idx + 1))}
             >
               {running ? <span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" /> : null}
@@ -267,6 +268,7 @@ export interface ResolvedProjectCrumb {
 }
 
 export function resolveProjectLabel(conversation: ConversationRecord): ResolvedProjectCrumb {
+  if (isSidebarGroupChat(conversation)) return { label: '', title: '' };
   const isDedicatedPartner = Boolean(conversation.dedicatedPartnerId?.trim());
   if (isDedicatedPartner || !conversation.cwd) return { label: '', title: '' };
   if (!isDedicatedGroupWorkspacePath(conversation.cwd)) {
@@ -338,7 +340,68 @@ function SubagentRouteTrail({
   );
 }
 
+interface SourceGroupBackTarget {
+  readonly groupId: string;
+  readonly groupTitle: string;
+  readonly sessionIdHint: string | null;
+}
+
+function resolveSourceGroupBackTarget(
+  conversation: ConversationRecord,
+  conversations: readonly ConversationRecord[],
+): SourceGroupBackTarget | null {
+  const rawId = conversation.meta?.sourceGroupId;
+  if (typeof rawId !== 'string') return null;
+  const groupId = rawId.trim();
+  if (!groupId) return null;
+  const liveTitle = conversations.find((c) => c.id === groupId)?.title?.trim();
+  const metaTitle = typeof conversation.meta?.sourceGroupTitle === 'string' ? conversation.meta.sourceGroupTitle.trim() : '';
+  const groupTitle = liveTitle || metaTitle || '原群聊';
+  const rawExt = conversation.meta?.sourceSessionExternalId;
+  const sessionIdHint = typeof rawExt === 'string' && rawExt.trim() ? rawExt.trim() : null;
+  return { groupId, groupTitle, sessionIdHint };
+}
+
+function SourceGroupBackButton({ target }: { target: SourceGroupBackTarget }) {
+  const title = target.sessionIdHint
+    ? `返回原群：${target.groupTitle}（会话 ${target.sessionIdHint}）`
+    : `返回原群：${target.groupTitle}`;
+  return (
+    <button
+      type="button"
+      className="mbot-crumb-back-btn"
+      data-testid="source-group-back-btn"
+      aria-label="返回原群"
+      title={title}
+      onClick={() => { void daemonStore.selectConversation(target.groupId); }}
+    >
+      <ArrowLeft size={14} aria-hidden="true" />
+    </button>
+  );
+}
+
+function SourceGroupCrumbSegment({ target }: { target: SourceGroupBackTarget }) {
+  const title = target.sessionIdHint
+    ? `返回原群：${target.groupTitle}（会话 ${target.sessionIdHint}）`
+    : `返回原群：${target.groupTitle}`;
+  return (
+    <span className="mbot-crumb-segment">
+      <button
+        type="button"
+        className="mbot-crumb mbot-crumb--link"
+        data-testid="source-group-crumb"
+        title={title}
+        onClick={() => { void daemonStore.selectConversation(target.groupId); }}
+      >
+        <span className="mbot-crumb__text">{target.groupTitle}</span>
+      </button>
+      <ChevronRight size={13} className="mbot-crumb-sep" aria-hidden="true" />
+    </span>
+  );
+}
+
 export function ConversationRouteBreadcrumbs({ conversation }: ConversationRouteBreadcrumbsProps) {
+  const conversations = useDaemonStore((s) => s.conversations);
   const { activeTurns, managedRuns, resolvedStatuses, rankedOptions, route } = useBreadcrumbRouteData(conversation);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const convWrapRef = useRef<HTMLDivElement | null>(null);
@@ -346,6 +409,7 @@ export function ConversationRouteBreadcrumbs({ conversation }: ConversationRoute
   usePopoverDismiss(switcherOpen, convWrapRef, closeSwitcher);
   useEffect(() => { setSwitcherOpen(false); }, [conversation.id]);
 
+  const sourceGroup = resolveSourceGroupBackTarget(conversation, conversations);
   const projectCrumb = resolveProjectLabel(conversation);
   const activeLast = route.activePanes[route.activePanes.length - 1] ?? null;
   const rememberedLast = route.rememberedPanes[route.rememberedPanes.length - 1] ?? null;
@@ -362,8 +426,8 @@ export function ConversationRouteBreadcrumbs({ conversation }: ConversationRoute
 
   return (
     <nav className="mbot-breadcrumbs" aria-label="会话路由面包屑" data-testid="conversation-breadcrumbs">
-      {activeLast ? <BreadcrumbBackButton targetDepth={activeLast.depth} /> : null}
-      <ProjectCrumbSegment cwd={projectCrumb.title} label={projectCrumb.label} />
+      {activeLast ? <BreadcrumbBackButton targetDepth={activeLast.depth} /> : sourceGroup ? <SourceGroupBackButton target={sourceGroup} /> : null}
+      {sourceGroup ? <SourceGroupCrumbSegment target={sourceGroup} /> : <ProjectCrumbSegment cwd={projectCrumb.title} label={projectCrumb.label} />}
       <Level2ConvBreadcrumb
         conversation={conversation} isL3Active={route.isL3Active} rankedOptions={rankedOptions}
         selectedPane={selectedPane} switcherOpen={switcherOpen} convWrapRef={convWrapRef}

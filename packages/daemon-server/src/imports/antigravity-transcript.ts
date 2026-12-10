@@ -129,6 +129,15 @@ function applyPlannerStep(
   }
 }
 
+const SUBAGENT_SPAWNER_TOOL_RE = /^(?:invoke_subagent|task|agent|subagent|spawn_agent|spawn_subagent|run_agent|run_subagent|call_agent|call_subagent|start_subagent|launch_subagent|browser_subagent)$/i;
+
+function isSubagentSpawnerTool(call: NormalizedToolCall): boolean {
+  const name = call.toolName.trim().toLowerCase();
+  const canonical = call.canonicalName.trim().toLowerCase();
+  if (SUBAGENT_SPAWNER_TOOL_RE.test(name) || SUBAGENT_SPAWNER_TOOL_RE.test(canonical)) return true;
+  return canonical.includes('__spawn_subagent') || canonical.includes('__invoke_subagent');
+}
+
 function applyGenericStep(
   step: RawTranscriptStep,
   turn: MutableTurn,
@@ -142,6 +151,7 @@ function applyGenericStep(
   const outputText = truncateToolOutput(parsed.body);
   nextCall.output = outputText;
   nextCall.status = 'completed';
+  if (!isSubagentSpawnerTool(nextCall)) return;
   const convMatch = /"conversationId"\s*:\s*"([a-z0-9_-]{4,})"/i.exec(outputText);
   if (convMatch) {
     const agentId = convMatch[1];

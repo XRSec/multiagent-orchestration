@@ -265,6 +265,63 @@ describe('broker-reconciler missed terminal-turn backfill', () => {
     assert.equal(emitted.some((e) => e.payload.type === 'turn_event' && e.payload.event.kind === 'turn_error'), true);
   });
 
+  it('backfills missed turn_error preserving reconstructed tool trajectory, processSummary, and trajectoryRef', () => {
+    const { store, importStore, emitted, appendChatMessage, emitStreamEvent } = setupStoreFixture('p4-error-traj-');
+    const descriptor = makeDescriptor({ lastSeq: 5, externalSessionId: 'ext_err_session_88' });
+    const events: NormalizedTurnEvent[] = [
+      { seq: 1, sessionId: 'ds_p4_1', turnId: 'turn_err_traj', partnerId: 'worker-alpha', timestamp: '2026-12-07T00:00:01.000Z', kind: 'turn_started', promptText: 'audit' },
+      { seq: 2, sessionId: 'ds_p4_1', turnId: 'turn_err_traj', partnerId: 'worker-alpha', timestamp: '2026-12-07T00:00:02.000Z', kind: 'thinking_delta', delta: 'Checking files...' },
+      {
+        seq: 3, sessionId: 'ds_p4_1', turnId: 'turn_err_traj', partnerId: 'worker-alpha', timestamp: '2026-12-07T00:00:03.000Z',
+        kind: 'tool_call', call: { toolCallId: 'tc_done', canonicalName: 'read_file', kind: 'native', toolName: 'read_file', arguments: { Path: 'a.ts' }, status: 'completed', output: 'ok' },
+      },
+      {
+        seq: 4, sessionId: 'ds_p4_1', turnId: 'turn_err_traj', partnerId: 'worker-alpha', timestamp: '2026-12-07T00:00:04.000Z',
+        kind: 'tool_call', call: { toolCallId: 'tc_mid', canonicalName: 'run_command', kind: 'native', toolName: 'run_command', arguments: { CommandLine: 'npm test' }, status: 'running' },
+      },
+      { seq: 5, sessionId: 'ds_p4_1', turnId: 'turn_err_traj', partnerId: 'worker-alpha', timestamp: '2026-12-07T00:00:06.000Z', kind: 'turn_error', code: 'UPSTREAM_ABORT', message: 'Upstream dropped' },
+    ];
+    const res = backfillMissedTerminalTurn({
+      descriptor,
+      currentTurnEvents: events,
+      lastPersistedSeq: 2,
+      conversationId: 'conv_p4',
+      threadId: null,
+      partnerId: 'worker-alpha',
+      agyAccountId: 'agy-acc-88',
+      store,
+      importStore,
+      appendChatMessage,
+      emitStreamEvent,
+    });
+    assert.deepEqual(res, { backfilled: true, nextAfterSeq: 5 });
+    const messages = store.listMessages({ conversationId: 'conv_p4', threadId: null });
+    assert.equal(messages.length, 1);
+    const meta = messages[0]?.meta as Record<string, unknown> | undefined;
+    assert.equal(meta?.kind, 'turn_error');
+    assert.equal(meta?.turnId, 'turn_err_traj');
+    assert.equal(meta?.errorCode, 'UPSTREAM_ABORT');
+    const traj = meta?.trajectory as { thinking?: string; toolCalls?: Array<{ toolCallId: string; status: string }>; durationMs?: number } | undefined;
+    assert.equal(traj?.thinking, 'Checking files...');
+    assert.equal(traj?.durationMs, 5000);
+    assert.equal(traj?.toolCalls?.length, 2);
+    assert.equal(traj?.toolCalls?.[0]?.toolCallId, 'tc_done');
+    assert.equal(traj?.toolCalls?.[0]?.status, 'completed');
+    assert.equal(traj?.toolCalls?.[1]?.toolCallId, 'tc_mid');
+    assert.equal(traj?.toolCalls?.[1]?.status, 'failed');
+    const summary = meta?.processSummary as { toolCount?: number; filesRead?: number; commandsRun?: number; failedTools?: number } | undefined;
+    assert.equal(summary?.toolCount, 2);
+    assert.equal(summary?.filesRead, 1);
+    assert.equal(summary?.commandsRun, 1);
+    assert.equal(summary?.failedTools, 1);
+    const ref = meta?.trajectoryRef as { harness?: string; externalSessionId?: string; turnId?: string; agyAccountId?: string } | undefined;
+    assert.equal(ref?.harness, 'agy');
+    assert.equal(ref?.externalSessionId, 'ext_err_session_88');
+    assert.equal(ref?.turnId, 'turn_err_traj');
+    assert.equal(ref?.agyAccountId, 'agy-acc-88');
+    assert.equal(emitted.some((e) => e.payload.type === 'turn_event' && e.payload.event.kind === 'turn_error'), true);
+  });
+
   it('does not duplicate partner message when turnId is already persisted in SQLite', async () => {
     const { store, importStore, emitted, appendChatMessage, emitStreamEvent } = setupStoreFixture('p4-dedup-');
     const userMsg = appendChatMessage({

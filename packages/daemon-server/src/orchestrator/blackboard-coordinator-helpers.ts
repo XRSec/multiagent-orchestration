@@ -343,7 +343,38 @@ export function recordDeterministicTurnEntry(input: {
   const summary = input.suppressedNoReply ? 'NO_REPLY (silent turn)' : input.replyText.replace(/\s+/g, ' ').trim().slice(0, 200);
   recordPostTurnEntry(input.blackboard, {
     conversationId: input.conversationId, actorId: input.partnerId, summary, cwd: input.cwd ?? null,
-    rawMessageId: input.settled?.turnId, rawBytes, touchedFiles, updateCursorPartnerId: input.partnerId,
-    contextTokens: input.contextTokens, deltaTokensEstimate: input.deltaEstimate,
+    rawMessageId: input.settled?.turnId, rawBytes, touchedFiles,
+    updateCursorPartnerId: input.partnerId, contextTokens: input.contextTokens, deltaTokensEstimate: input.deltaEstimate,
+  });
+}
+
+export function mirrorSourceSessionTurnToParentGroup(input: {
+  readonly store: DaemonSqliteStore;
+  readonly blackboard: GroupBlackboardStore;
+  readonly conv: ConversationRecord | undefined;
+  readonly conversationId: string;
+  readonly partnerId: string;
+  readonly settled: ActiveTurnTracker | null;
+  readonly replyText: string;
+  readonly suppressedNoReply: boolean;
+  readonly contextTokens: number;
+  readonly deltaEstimate: number;
+}): void {
+  const rawSourceGroupId = input.conv?.meta?.sourceGroupId;
+  const sourceGroupId = typeof rawSourceGroupId === 'string' ? rawSourceGroupId.trim() : '';
+  if (!sourceGroupId || sourceGroupId === input.conversationId) return;
+  const sourceGroup = input.store.getConversation(sourceGroupId);
+  if (!sourceGroup) return;
+  recordDeterministicTurnEntry({
+    blackboard: input.blackboard,
+    conversationId: sourceGroupId,
+    partnerId: input.partnerId,
+    settled: input.settled,
+    managedFiles: [],
+    replyText: input.replyText,
+    suppressedNoReply: input.suppressedNoReply,
+    cwd: sourceGroup.cwd,
+    contextTokens: input.contextTokens,
+    deltaEstimate: input.deltaEstimate,
   });
 }

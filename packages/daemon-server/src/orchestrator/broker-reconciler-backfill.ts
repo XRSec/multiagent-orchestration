@@ -5,10 +5,11 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../db/*.ts, and ./turn-trajectory.ts.
  */
 import type { BrokerSessionDescriptor } from '@multiagent/agent-bridge';
-import type { NormalizedTurnEvent } from '@multiagent/agent-bridge/contracts';
+import type { NormalizedToolCall, NormalizedTurnEvent } from '@multiagent/agent-bridge/contracts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
+import type { MessageTrajectoryMeta } from '../imports/types.ts';
 import type { ChatMessageAppender, StreamEmitter } from './scope-turn-handler.ts';
 import { TurnTrajectoryAccumulator } from './turn-trajectory.ts';
 
@@ -23,6 +24,8 @@ export interface BackfillMissedTerminalTurnInput {
   importStore: DaemonImportStore;
   appendChatMessage: ChatMessageAppender;
   emitStreamEvent: StreamEmitter;
+  agyAccountId?: string;
+  stateDir?: string;
 }
 
 export interface BackfillMissedTerminalTurnResult {
@@ -100,6 +103,8 @@ function backfillCompletedTurn(
     externalSessionId: input.descriptor.externalSessionId,
     turnId: terminalEvent.turnId,
     trajectory: built.trajectory,
+    agyAccountId: input.agyAccountId,
+    roots: input.stateDir ? { stateDir: input.stateDir } : undefined,
   });
   emitTerminalTurnEvent(input, terminalEvent);
   input.appendChatMessage({
@@ -114,12 +119,64 @@ function backfillCompletedTurn(
   return { backfilled: true, nextAfterSeq };
 }
 
+function finalizeErrorToolCall(call: NormalizedToolCall, nowIso: string): NormalizedToolCall {
+  const sub = call.subagent;
+  const subRunning = sub?.status === 'running' || sub?.status === 'pending';
+  const nextSub = subRunning ? { ...sub, status: 'failed' as const, completedAt: sub.completedAt ?? nowIso } : sub;
+  const callRunning = call.status === 'running' || call.status === 'pending';
+  if (!callRunning && !subRunning) return call;
+  return {
+    ...call,
+    ...(callRunning ? { status: 'failed' as const } : {}),
+    ...(nextSub ? { subagent: nextSub } : {}),
+  };
+}
+
+function buildErrorTurnMeta(
+  input: BackfillMissedTerminalTurnInput,
+  terminalEvent: Extract<TerminalTurnEvent, { kind: 'turn_error' }>,
+): Record<string, unknown> {
+  const baseErrorMeta: Record<string, unknown> = {
+    kind: 'turn_error',
+    turnId: terminalEvent.turnId,
+    errorCode: terminalEvent.code,
+  };
+  const settled = reconstructSettledTurn(input.currentTurnEvents, terminalEvent.turnId);
+  const snap = settled.trajectory.snapshot();
+  const hasObservable =
+    snap.toolCalls.length > 0 || snap.thinking.trim().length > 0 || Boolean(input.descriptor.externalSessionId);
+  if (!hasObservable) return baseErrorMeta;
+  const built = settled.trajectory.buildMeta(terminalEvent.timestamp);
+  const finalizedTrajectory: MessageTrajectoryMeta = {
+    ...built.trajectory,
+    toolCalls: built.trajectory.toolCalls.map((call) => finalizeErrorToolCall(call, terminalEvent.timestamp)),
+  };
+  const baseMeta = buildCompletedTurnMeta({
+    store: input.store,
+    conversationId: input.conversationId,
+    partnerId: input.partnerId,
+    harness: input.descriptor.harness,
+    externalSessionId: input.descriptor.externalSessionId,
+    turnId: terminalEvent.turnId,
+    trajectory: finalizedTrajectory,
+    agyAccountId: input.agyAccountId,
+    roots: input.stateDir ? { stateDir: input.stateDir } : undefined,
+  });
+  return {
+    ...baseErrorMeta,
+    trajectory: (baseMeta.trajectory as MessageTrajectoryMeta | undefined) ?? finalizedTrajectory,
+    ...(baseMeta.processSummary ? { processSummary: baseMeta.processSummary } : {}),
+    ...(baseMeta.trajectoryRef ? { trajectoryRef: baseMeta.trajectoryRef } : {}),
+  };
+}
+
 function backfillErrorTurn(
   input: BackfillMissedTerminalTurnInput,
   terminalEvent: Extract<TerminalTurnEvent, { kind: 'turn_error' }>,
   nextAfterSeq: number,
 ): BackfillMissedTerminalTurnResult {
   const content = terminalEvent.message?.trim() || '执行失败';
+  const meta = buildErrorTurnMeta(input, terminalEvent);
   emitTerminalTurnEvent(input, terminalEvent);
   input.appendChatMessage({
     conversationId: input.conversationId,
@@ -128,11 +185,7 @@ function backfillErrorTurn(
     senderId: input.partnerId,
     content,
     turnId: terminalEvent.turnId,
-    meta: {
-      kind: 'turn_error',
-      turnId: terminalEvent.turnId,
-      errorCode: terminalEvent.code,
-    },
+    meta,
   });
   return { backfilled: true, nextAfterSeq };
 }

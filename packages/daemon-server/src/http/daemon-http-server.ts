@@ -35,6 +35,7 @@ import { buildBlackboardRoutes } from './blackboard-routes.ts';
 import { buildWorkspaceFileRoutes } from './workspace-files-routes.ts';
 import { buildSubagentSessionRoutes } from './subagent-session-routes.ts';
 import { buildManagedHarnessRoutes } from './managed-harness-routes.ts';
+import { buildSourceSessionRoutes } from './source-session-routes.ts';
 import { buildHistoryAndQueueRoutes } from './history-and-queue-routes.ts';
 import { applyCallerIdentityToCreateConversation, applyCallerIdentityToPostMessage } from './caller-identity.ts';
 import { buildMbotMcpRoutes } from './mbot-mcp-routes.ts';
@@ -469,7 +470,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
     ...buildBlackboardRoutes(facade, routeHelpers), ...buildWorkspaceFileRoutes(facade, routeHelpers),
     ...buildSubagentSessionRoutes(facade, routeHelpers, { claudeProjectsDir: options?.importSourceRoots?.claudeProjectsDir }),
     ...buildManagedHarnessRoutes(facade, routeHelpers), ...buildHistoryAndQueueRoutes(facade, routeHelpers),
-    ...buildConversationRoutes(facade), ...buildTrajectoryRoutes(facade, trajectoryReader),
+    ...buildConversationRoutes(facade), ...buildSourceSessionRoutes(facade, routeHelpers, trajectoryReader), ...buildTrajectoryRoutes(facade, trajectoryReader),
     ...buildSessionAndHandoffRoutes(facade), ...buildRoutineAndEventRoutes(facade, sseHub),
     ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }),
   ];

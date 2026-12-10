@@ -166,6 +166,18 @@ export interface SpawnManagedHarnessInput {
   readonly timeoutMs?: number;
   readonly notifyOnComplete?: boolean;
   readonly affairKey?: string | null;
+  readonly resumeExternalSessionId?: string | null;
+}
+
+export const ContinueManagedHarnessBodySchema = z.object({
+  text: z.string().trim().min(1),
+});
+
+export interface ContinueManagedHarnessResult {
+  readonly outcome: 'steered' | 'continued';
+  readonly runId: string;
+  readonly run?: ManagedHarnessRunRecord;
+  readonly steerResult?: SteerManagedHarnessResult;
 }
 
 export const SteerManagedHarnessBodySchema = z.object({
@@ -184,6 +196,7 @@ export interface DaemonManagedHarnessFacade {
   listManagedHarnesses(conversationId?: string): ManagedHarnessRunRecord[];
   getManagedHarness(runId: string): ManagedHarnessRunRecord | undefined;
   steerManagedHarness(runId: string, text: string): Promise<SteerManagedHarnessResult>;
+  continueManagedHarness?(runId: string, text: string): Promise<ContinueManagedHarnessResult>;
   abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord>;
   waitManagedHarnesses(runIds: readonly string[], timeoutMs?: number): Promise<ManagedHarnessRunRecord[]>;
 }

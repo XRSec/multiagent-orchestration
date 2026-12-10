@@ -345,6 +345,8 @@ export const createStdioClaudeTransport: ClaudeStreamTransportFactory = async (
     state.stderrTail = next.length > STDERR_TAIL_LIMIT ? next.slice(-STDERR_TAIL_LIMIT) : next;
   });
   rl.on('line', (line) => handleIncomingLine(state, line));
+  rl.on('error', () => { /* Child exit handler notifies close listeners. */ });
+  child.stdin.on('error', () => { /* Ignore EPIPE if child closes stdin mid-write. */ });
   child.on('exit', (code, signal) => {
     state.exited = true;
     notifyClose(state, { code, signal, stderrTail: state.stderrTail });

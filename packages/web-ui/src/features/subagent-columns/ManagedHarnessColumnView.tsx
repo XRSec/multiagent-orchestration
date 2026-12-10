@@ -214,59 +214,97 @@ function resolveSteerFeedback(outcome: 'injected' | 'fallback_queued' | 'not_run
   return reason || '当前运行已结束';
 }
 
-function useManagedSteerActions(runId: string) {
+function useManagedSteerActions(run: ManagedHarnessRunRecord) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [aborting, setAborting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const isRunning = run.status === 'running';
 
-  const handleSteer = (event: FormEvent<HTMLFormElement>): void => {
+  useEffect(() => {
+    setFeedback(null);
+  }, [run.runId]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || sending) return;
     setSending(true);
     setFeedback(null);
-    void daemonStore
-      .steerManagedHarness(runId, trimmed)
-      .then((res) => { setText(''); setFeedback(resolveSteerFeedback(res.outcome, res.reason)); })
+    const req = isRunning
+      ? daemonStore.steerManagedHarness(run.runId, trimmed).then((res) => {
+          setText('');
+          setFeedback(resolveSteerFeedback(res.outcome, res.reason));
+        })
+      : daemonStore.continueManagedHarness(run.runId, trimmed).then((res) => {
+          setText('');
+          setFeedback(res.outcome === 'steered' ? '已实时注入当前运行' : '已继续该子会话');
+        });
+    void req
       .catch((err) => setFeedback(err instanceof Error ? err.message : '追问发送失败'))
       .finally(() => setSending(false));
   };
 
   const handleAbort = (): void => {
-    if (aborting) return;
+    if (aborting || !isRunning) return;
     setAborting(true);
-    void daemonStore.abortManagedHarness(runId).finally(() => setAborting(false));
+    void daemonStore.abortManagedHarness(run.runId).finally(() => setAborting(false));
   };
 
-  return { text, setText, sending, aborting, feedback, handleSteer, handleAbort };
+  return { text, setText, sending, aborting, feedback, handleSubmit, handleAbort };
+}
+
+function resolveManagedControlsCopy(isRunning: boolean, sending: boolean): {
+  placeholder: string;
+  ariaLabel: string;
+  submitLabel: string;
+  submitTestId: string;
+} {
+  if (isRunning) {
+    return {
+      placeholder: '追问 / Steer 运行中的子 Harness…',
+      ariaLabel: '追问运行中的子 Harness',
+      submitLabel: sending ? '发送中' : '追问',
+      submitTestId: 'managed-harness-steer-submit',
+    };
+  }
+  return {
+    placeholder: '继续在该子会话中追问…',
+    ariaLabel: '继续在该子会话中追问',
+    submitLabel: sending ? '发送中' : '继续对话',
+    submitTestId: 'managed-harness-continue-btn',
+  };
 }
 
 function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
-  const ctl = useManagedSteerActions(run.runId);
-  if (run.status !== 'running') return null;
+  const ctl = useManagedSteerActions(run);
+  const isRunning = run.status === 'running';
+  if (!isRunning && !run.externalSessionId) return null;
+  const copy = resolveManagedControlsCopy(isRunning, ctl.sending);
 
   return (
     <div className="mbot-managed-pane__controls" data-testid="managed-harness-controls">
-      <form className="mbot-managed-pane__steer-form" onSubmit={ctl.handleSteer}>
+      <form className="mbot-managed-pane__steer-form" onSubmit={ctl.handleSubmit}>
         <input
           type="text"
           className="mbot-managed-pane__steer-input"
           value={ctl.text}
           onChange={(e) => ctl.setText(e.target.value)}
-          placeholder="追问 / Steer 运行中的子 Harness…"
-          aria-label="追问运行中的子 Harness"
+          placeholder={copy.placeholder}
+          aria-label={copy.ariaLabel}
           disabled={ctl.sending}
           data-testid="managed-harness-steer-input"
         />
-        <Button type="submit" variant="primary" size="sm" disabled={!ctl.text.trim() || ctl.sending} data-testid="managed-harness-steer-submit">
+        <Button type="submit" variant="primary" size="sm" disabled={!ctl.text.trim() || ctl.sending} data-testid={copy.submitTestId}>
           <Send size={12} aria-hidden="true" />
-          <span>{ctl.sending ? '发送中' : '追问'}</span>
+          <span>{copy.submitLabel}</span>
         </Button>
-        <Button type="button" variant="danger" size="sm" disabled={ctl.aborting} onClick={ctl.handleAbort} data-testid="managed-harness-abort-btn">
-          <Square size={11} aria-hidden="true" />
-          <span>{ctl.aborting ? '停止中' : '停止'}</span>
-        </Button>
+        {isRunning ? (
+          <Button type="button" variant="danger" size="sm" disabled={ctl.aborting} onClick={ctl.handleAbort} data-testid="managed-harness-abort-btn">
+            <Square size={11} aria-hidden="true" />
+            <span>{ctl.aborting ? '停止中' : '停止'}</span>
+          </Button>
+        ) : null}
       </form>
       {ctl.feedback ? <div className="mbot-managed-pane__feedback">{ctl.feedback}</div> : null}
     </div>

@@ -16,6 +16,7 @@ import {
   type RegisteredPartnerRecord,
   type ScopeKey,
 } from '../../types/index.ts';
+import { isHiddenSourceSessionConversation } from './sidebarShortcutsModel.ts';
 
 export interface ConversationAttention {
   isThinking: boolean;
@@ -295,6 +296,7 @@ export function getBoundPartnerConversationIds(
 }
 
 export function matchesDedicatedPartner(conv: ConversationRecord, partnerId: string): boolean {
+  if (isHiddenSourceSessionConversation(conv)) return false;
   const dedicated = conv.dedicatedPartnerId?.trim();
   if (!dedicated) return false;
   if (dedicated === partnerId) return true;

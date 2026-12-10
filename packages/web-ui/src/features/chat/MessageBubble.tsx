@@ -327,7 +327,9 @@ function resolveProseAndCopy(
   const { processSegments, finalProse } = isUser
     ? { processSegments: [] as TurnTrajectorySegment[], finalProse: message.content }
     : partitionSettledSegments(segments, message.content);
-  const proseContent = isUser ? message.content : finalProse;
+  const rawProse = isUser ? message.content : finalProse;
+  const isSyntheticToolPlaceholder = !isUser && /^\[Executed \d+ tool steps?\]$/i.test(rawProse.trim()) && Boolean(trajectory && trajectory.toolCalls.length > 0);
+  const proseContent = isSyntheticToolPlaceholder ? '' : rawProse;
   const trimmedProse = proseContent.trim();
   const showProse = trimmedProse.length > 0 && (isUser || trimmedProse !== 'NO_REPLY');
   const copySource = isTurnError

@@ -22,7 +22,6 @@ import { toScopeKey, type SubagentChildToolCall, type SubagentPaneEntry, type Su
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
-import { ProcessSessionRouteView } from '../chat/ProcessSessionRouteView.tsx';
 import { resolveSubagentStatusLabel, statusToBadgeTone } from '../chat/SubagentNestedTrace.tsx';
 import { ThinkingFold } from '../chat/ThinkingFold.tsx';
 import { StepCallRow, getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
@@ -434,12 +433,11 @@ function LegacySubagentColumnContent({
 }
 
 function resolvePaneMeta(entry: SubagentPaneEntry) {
-  const isProcess = entry.kind === 'process';
   const isCompanion = entry.kind === 'companion';
-  const isManaged = !isCompanion && !isProcess && Boolean(entry.managedRunId);
-  const ariaLabel = isProcess ? `${entry.roleLabel || '执行过程'} 过程视图` : isCompanion ? '伴生理解（推测伙伴）视图' : isManaged ? `${entry.roleLabel} 托管子 Harness 视图` : `${entry.roleLabel} 子代理视图`;
-  const testId = isProcess ? 'subagent-pane-process' : isCompanion ? 'subagent-pane-companion' : entry.managedRunId ? `subagent-pane-managed-${entry.managedRunId}` : `subagent-pane-depth-${entry.depth}`;
-  return { isProcess, isCompanion, isManaged, ariaLabel, testId };
+  const isManaged = !isCompanion && Boolean(entry.managedRunId);
+  const ariaLabel = isCompanion ? '伴生理解（推测伙伴）视图' : isManaged ? `${entry.roleLabel} 托管子 Harness 视图` : `${entry.roleLabel} 子代理视图`;
+  const testId = isCompanion ? 'subagent-pane-companion' : entry.managedRunId ? `subagent-pane-managed-${entry.managedRunId}` : `subagent-pane-depth-${entry.depth}`;
+  return { isCompanion, isManaged, ariaLabel, testId };
 }
 
 export function SubagentColumnPane({ entry, allPanes, paneWidth, paneRef, routeMode = false }: SubagentColumnPaneProps) {
@@ -455,9 +453,7 @@ export function SubagentColumnPane({ entry, allPanes, paneWidth, paneRef, routeM
       data-testid={meta.testId}
     >
       {!routeMode ? <PaneResizeHandle currentWidth={paneWidth} /> : null}
-      {meta.isProcess ? (
-        <ProcessSessionRouteView entry={entry} onClose={closeSelf} />
-      ) : meta.isCompanion ? (
+      {meta.isCompanion ? (
         <CompanionSubagentView conversationId={entry.conversationId} routeMode={routeMode} onClose={closeSelf} />
       ) : meta.isManaged ? (
         <ManagedHarnessColumnView entry={entry} routeMode={routeMode} onClose={closeSelf} />

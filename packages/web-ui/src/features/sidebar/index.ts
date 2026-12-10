@@ -52,6 +52,7 @@ export {
   TrashConversationsDrawer,
 } from './ConversationDialogs.tsx';
 export {
+  isHiddenSourceSessionConversation,
   partitionActiveAndArchivedConversations,
   partitionConversationsByLifecycle,
   type ConversationLifecyclePartitions,

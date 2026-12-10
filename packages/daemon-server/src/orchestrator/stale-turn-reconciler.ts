@@ -6,7 +6,12 @@
  */
 import type { NormalizedToolCall, NormalizedTurnEvent } from '@multiagent/agent-bridge/contracts';
 import type { DaemonStreamEnvelope, DaemonStreamPayload } from '../contracts.ts';
+import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
+import type { MessageTrajectoryMeta } from '../imports/types.ts';
+import type { ChatMessageAppender } from './scope-turn-handler.ts';
+import { TurnTrajectoryAccumulator } from './turn-trajectory.ts';
 
 export const DEFAULT_STALE_TURN_AGE_MS = 5 * 60 * 1000;
 export const DEFAULT_STALE_SCAN_LIMIT = 4_000;
@@ -21,6 +26,9 @@ export interface ReconcileStaleStreamTurnsInput {
     payload: DaemonStreamPayload;
   }) => DaemonStreamEnvelope;
   readonly liveDaemonSessionIds: ReadonlySet<string>;
+  readonly appendChatMessage?: ChatMessageAppender;
+  readonly importStore?: DaemonImportStore;
+  readonly stateDir?: string;
   readonly nowMs?: number;
   readonly staleAgeMs?: number;
   readonly scanLimit?: number;
@@ -39,6 +47,8 @@ interface OpenTurnState {
   readonly partnerId: string;
   lastActivityMs: number;
   lastSeq: number;
+  textBuffer: string;
+  readonly trajectory: TurnTrajectoryAccumulator;
   readonly runningCalls: Map<string, NormalizedToolCall>;
 }
 
@@ -85,6 +95,8 @@ function parseTurnEventRow(row: RawStreamRow): { daemonSessionId: string; event:
 }
 
 function createOpenTurnState(row: RawStreamRow, daemonSessionId: string, event: NormalizedTurnEvent, tsMs: number): OpenTurnState {
+  const trajectory = new TurnTrajectoryAccumulator();
+  trajectory.applyEvent(event);
   return {
     turnId: event.turnId,
     conversationId: row.conversation_id ?? undefined,
@@ -93,8 +105,41 @@ function createOpenTurnState(row: RawStreamRow, daemonSessionId: string, event: 
     partnerId: event.partnerId,
     lastActivityMs: tsMs,
     lastSeq: Math.max(0, event.seq ?? 0),
+    textBuffer: '',
+    trajectory,
     runningCalls: new Map(),
   };
+}
+
+function clearSupersededOpenTurns(
+  openTurns: Map<string, OpenTurnState>,
+  conversationId: string,
+  threadId: string | null,
+  partnerId: string,
+): void {
+  for (const [id, open] of openTurns) {
+    if (open.conversationId === conversationId && open.threadId === threadId && open.partnerId === partnerId) {
+      openTurns.delete(id);
+    }
+  }
+}
+
+function applyActiveTurnEvent(existing: OpenTurnState, event: NormalizedTurnEvent, tsMs: number): void {
+  existing.lastActivityMs = Math.max(existing.lastActivityMs, tsMs);
+  existing.lastSeq = Math.max(existing.lastSeq, event.seq ?? 0);
+  if (event.kind === 'text_delta') {
+    existing.textBuffer += event.delta;
+    existing.trajectory.applyEvent(event);
+    return;
+  }
+  if (event.kind === 'thinking_delta') {
+    existing.trajectory.applyEvent(event);
+    return;
+  }
+  if (event.kind === 'tool_call' || event.kind === 'tool_call_update') {
+    updateTurnToolCall(existing, event.call);
+    existing.trajectory.applyEvent(event);
+  }
 }
 
 function applyRowToOpenTurns(row: RawStreamRow, openTurns: Map<string, OpenTurnState>, fallbackMs: number): void {
@@ -103,6 +148,9 @@ function applyRowToOpenTurns(row: RawStreamRow, openTurns: Map<string, OpenTurnS
   const { daemonSessionId, event } = parsed;
   if (event.kind === 'turn_completed' || event.kind === 'turn_error') {
     openTurns.delete(event.turnId);
+    if (event.kind === 'turn_completed' && row.conversation_id) {
+      clearSupersededOpenTurns(openTurns, row.conversation_id, row.thread_id ?? null, event.partnerId);
+    }
     return;
   }
   const tsMs = parseTimestampMs(event.timestamp || row.timestamp, fallbackMs);
@@ -112,9 +160,7 @@ function applyRowToOpenTurns(row: RawStreamRow, openTurns: Map<string, OpenTurnS
   }
   const existing = openTurns.get(event.turnId);
   if (!existing) return;
-  existing.lastActivityMs = Math.max(existing.lastActivityMs, tsMs);
-  existing.lastSeq = Math.max(existing.lastSeq, event.seq ?? 0);
-  if (event.kind === 'tool_call' || event.kind === 'tool_call_update') updateTurnToolCall(existing, event.call);
+  applyActiveTurnEvent(existing, event, tsMs);
 }
 
 function settleCallRecord(call: NormalizedToolCall, nowIso: string): NormalizedToolCall {
@@ -130,11 +176,95 @@ function settleCallRecord(call: NormalizedToolCall, nowIso: string): NormalizedT
   };
 }
 
-function emitSettledTurnEvents(
+function hasPersistedPartnerTurn(
+  input: ReconcileStaleStreamTurnsInput,
+  conversationId: string,
+  turnId: string,
+  threadId: string | null,
+): boolean {
+  if (input.importStore?.hasPartnerMessageForTurn(conversationId, turnId, threadId)) return true;
+  const row = input.store.db
+    .prepare(
+      `SELECT 1 FROM messages
+       WHERE conversation_id = ? AND turn_id = ? AND sender_kind = 'partner' AND thread_id IS ?
+       LIMIT 1`,
+    )
+    .get(conversationId, turnId, threadId);
+  return Boolean(row);
+}
+
+function formatStaleTurnContent(textBuffer: string, toolCallCount: number): string {
+  const trimmed = textBuffer.trim();
+  if (trimmed.length > 0) return `${trimmed}\n\n> [任务已中断：服务端重启前未完成]`;
+  return `> [任务已中断：服务端重启前未完成，已保留 ${toolCallCount} 条工具调用轨迹]`;
+}
+
+function buildStaleTurnMeta(
+  input: ReconcileStaleStreamTurnsInput,
+  turn: OpenTurnState,
+  conversationId: string,
+  nowIso: string,
+): { meta: Record<string, unknown>; toolCount: number } {
+  const scope =
+    input.store.getPartnerScopeSessionByDaemonId(turn.daemonSessionId) ??
+    input.store.getPartnerScopeSession(conversationId, turn.threadId, turn.partnerId);
+  const built = turn.trajectory.buildMeta(nowIso);
+  const finalizedTrajectory: MessageTrajectoryMeta = {
+    ...built.trajectory,
+    interrupted: true,
+    interruptReason: 'daemon_restart',
+  };
+  const baseMeta = buildCompletedTurnMeta({
+    store: input.store,
+    conversationId,
+    partnerId: turn.partnerId,
+    harness: scope?.harness ?? 'agy',
+    externalSessionId: scope?.externalSessionId,
+    turnId: turn.turnId,
+    trajectory: finalizedTrajectory,
+    agyAccountId: scope?.agyAccountId ?? undefined,
+    roots: input.stateDir ? { stateDir: input.stateDir } : undefined,
+  });
+  const trajectory = (baseMeta.trajectory as MessageTrajectoryMeta | undefined) ?? finalizedTrajectory;
+  return {
+    toolCount: finalizedTrajectory.toolCalls.length,
+    meta: {
+      ...baseMeta,
+      trajectory,
+      interrupted: true,
+      interruptReason: 'daemon_restart',
+      errorCode: STALE_TURN_ERROR_CODE,
+    },
+  };
+}
+
+function persistStaleTurnMessage(
+  input: ReconcileStaleStreamTurnsInput,
+  turn: OpenTurnState,
+  nowIso: string,
+): void {
+  if (!input.appendChatMessage || !turn.conversationId) return;
+  if (hasPersistedPartnerTurn(input, turn.conversationId, turn.turnId, turn.threadId)) return;
+  const snap = turn.trajectory.snapshot();
+  const hasWork = snap.toolCalls.length > 0 || snap.thinking.trim().length > 0 || turn.textBuffer.trim().length > 0;
+  if (!hasWork) return;
+  const { meta, toolCount } = buildStaleTurnMeta(input, turn, turn.conversationId, nowIso);
+  input.appendChatMessage({
+    conversationId: turn.conversationId,
+    threadId: turn.threadId,
+    senderKind: 'partner',
+    senderId: turn.partnerId,
+    content: formatStaleTurnContent(turn.textBuffer, toolCount),
+    turnId: turn.turnId,
+    meta,
+  });
+}
+
+function emitRunningCallSettlements(
   turn: OpenTurnState,
   nowIso: string,
   emitStreamEvent: ReconcileStaleStreamTurnsInput['emitStreamEvent'],
-): string[] {
+): { settledCalls: string[]; nextSeq: number } {
   const settledCalls: string[] = [];
   let seq = turn.lastSeq;
   for (const call of turn.runningCalls.values()) {
@@ -149,6 +279,7 @@ function emitSettledTurnEvents(
       kind: 'tool_call_update',
       call: settledCall,
     };
+    turn.trajectory.applyEvent(ev);
     emitStreamEvent({
       conversationId: turn.conversationId,
       threadId: turn.threadId,
@@ -157,9 +288,17 @@ function emitSettledTurnEvents(
     });
     settledCalls.push(call.toolCallId);
   }
-  seq += 1;
+  return { settledCalls, nextSeq: seq };
+}
+
+function emitTerminalStaleTurnError(
+  turn: OpenTurnState,
+  nowIso: string,
+  lastSeq: number,
+  emitStreamEvent: ReconcileStaleStreamTurnsInput['emitStreamEvent'],
+): void {
   const errEvent: NormalizedTurnEvent = {
-    seq,
+    seq: lastSeq + 1,
     sessionId: turn.daemonSessionId,
     turnId: turn.turnId,
     partnerId: turn.partnerId,
@@ -174,7 +313,6 @@ function emitSettledTurnEvents(
     timestamp: nowIso,
     payload: { type: 'turn_event', daemonSessionId: turn.daemonSessionId, event: errEvent },
   });
-  return settledCalls;
 }
 
 export function reconcileStaleStreamTurns(input: ReconcileStaleStreamTurnsInput): ReconcileStaleStreamTurnsResult {
@@ -190,9 +328,11 @@ export function reconcileStaleStreamTurns(input: ReconcileStaleStreamTurnsInput)
   for (const turn of openTurns.values()) {
     if (input.liveDaemonSessionIds.has(turn.daemonSessionId)) continue;
     if (nowMs - turn.lastActivityMs < staleAgeMs) continue;
-    const calls = emitSettledTurnEvents(turn, nowIso, input.emitStreamEvent);
+    const { settledCalls, nextSeq } = emitRunningCallSettlements(turn, nowIso, input.emitStreamEvent);
+    persistStaleTurnMessage(input, turn, nowIso);
+    emitTerminalStaleTurnError(turn, nowIso, nextSeq, input.emitStreamEvent);
     settledTurnIds.push(turn.turnId);
-    settledToolCallIds.push(...calls);
+    settledToolCallIds.push(...settledCalls);
   }
   return { settledTurnIds, settledToolCallIds };
 }

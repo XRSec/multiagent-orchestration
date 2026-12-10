@@ -15,6 +15,7 @@ import type {
   SpawnHarnessInput,
 } from '@multiagent/agent-bridge';
 import type {
+  ContinueManagedHarnessResult,
   DaemonManagedHarnessFacade,
   DaemonStopOptions,
   ManagedHarnessRunRecord,
@@ -27,6 +28,7 @@ import type {
 import type { ManagedHarnessStore } from '../db/managed-harness-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { EngineService } from '../engines/engine-service.ts';
+import { continueManagedHarnessRun } from './managed-harness-continue.ts';
 import { findRecentDuplicateRunningHarness } from './managed-harness-dedupe.ts';
 import {
   acquireManagedAgyLease,
@@ -76,22 +78,9 @@ export interface ManagedHarnessManagerOptions {
   readonly onRunSettled?: (run: ManagedHarnessRunRecord, touchedFiles: readonly string[]) => void;
 }
 
-export interface ManagedHarnessToolBridgeContext {
-  readonly conversationId: string;
-  readonly threadId: string | null;
-  readonly partnerId: string;
-  readonly cwd?: string;
-}
-
-interface ActiveRunEntry {
-  handle: HarnessSessionHandle;
-  unsubscribe: () => void;
-  releaseAgyLease?: () => void;
-}
-
-function isTerminalStatus(status: ManagedHarnessRunRecord['status']): boolean {
-  return status !== 'running';
-}
+export interface ManagedHarnessToolBridgeContext { readonly conversationId: string; readonly threadId: string | null; readonly partnerId: string; readonly cwd?: string; }
+interface ActiveRunEntry { handle: HarnessSessionHandle; unsubscribe: () => void; releaseAgyLease?: () => void; }
+const isTerminalStatus = (status: ManagedHarnessRunRecord['status']): boolean => status !== 'running';
 
 export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   readonly #opts: ManagedHarnessManagerOptions;
@@ -145,10 +134,12 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       cachedCatalog: this.#opts.getCachedCatalog?.(), enforceClaudeAvailability: this.#opts.enforceClaudeAvailability,
     };
     const baseModelInfo = resolveManagedHarnessModelAndEnv({ ...resolveInput, resolveAgyIsolation: false });
-    const dup = findRecentDuplicateRunningHarness(this.listManagedHarnesses(input.parentConversationId), {
-      parentConversationId: input.parentConversationId, parentThreadId: input.parentThreadId ?? null,
-      harness: baseModelInfo.harness, role, title: input.title,
-    });
+    const dup = input.resumeExternalSessionId?.trim()
+      ? undefined
+      : findRecentDuplicateRunningHarness(this.listManagedHarnesses(input.parentConversationId), {
+          parentConversationId: input.parentConversationId, parentThreadId: input.parentThreadId ?? null,
+          harness: baseModelInfo.harness, role, title: input.title,
+        });
     const modelInfo = !dup && baseModelInfo.harness === 'agy'
       ? resolveManagedHarnessModelAndEnv(resolveInput)
       : baseModelInfo;
@@ -200,6 +191,10 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       this.#pendingSteers.set(runId, queue);
     }
     return { runId, ok: true, outcome: res.outcome, ...(res.reason ? { reason: res.reason } : {}) };
+  }
+
+  continueManagedHarness(runId: string, text: string): Promise<ContinueManagedHarnessResult> {
+    return continueManagedHarnessRun({ getRun: (id) => this.getManagedHarness(id), steerRun: (id, t) => this.steerManagedHarness(id, t), spawnRun: (inp) => this.spawnManagedHarness(inp) }, runId, text);
   }
 
   async abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord> {

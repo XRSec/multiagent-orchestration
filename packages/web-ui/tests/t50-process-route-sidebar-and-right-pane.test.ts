@@ -22,7 +22,6 @@ import {
   type ConversationRecord,
   type NormalizedToolCall,
   type RegisteredPartnerRecord,
-  type SubagentPaneEntry,
   type SubagentPaneKind,
   type TurnTrajectorySegment,
 } from '../src/types/index.ts';
@@ -201,20 +200,21 @@ function makeAgyAccount(id: string, subscriptionTier: string, plan?: Antigravity
 // Suite 1: Lane 1 — Full-Page 'process' Conversation Route & Deep Links
 // ---------------------------------------------------------------------------
 
-test('Suite 1.1: SubagentPaneKind supports process and ScopeMessageStream opens process route instead of SessionProcessDrawer', () => {
-  const kind: SubagentPaneKind = 'process';
-  assert.equal(kind, 'process');
+test('Suite 1.1: T87 removes process SubagentPaneKind and routes ScopeMessageStream 看过程 ↗ to openSourceSession', () => {
+  const kinds: SubagentPaneKind[] = ['subagent', 'managed', 'companion'];
+  assert.equal(kinds.length, 3);
 
   const typesSrc = readSrc('types/index.ts');
-  assert.match(typesSrc, /export type SubagentPaneKind =[^;]*'process'/);
+  assert.equal(/export type SubagentPaneKind =[^;]*'process'/.test(typesSrc), false);
 
   const streamSrc = readSrc('features/chat/ScopeMessageStream.tsx');
-  assert.match(streamSrc, /daemonStore\.openSubagentPane\(\s*\{[\s\S]*?kind:\s*'process'/);
+  assert.match(streamSrc, /daemonStore\.openSourceSession\(/);
   assert.equal(streamSrc.includes('SessionProcessDrawer'), false);
+  assert.equal(streamSrc.includes('ProcessSessionRouteView'), false);
 
   const columnPaneSrc = readSrc('features/subagent-columns/SubagentColumnPane.tsx');
-  assert.match(columnPaneSrc, /entry\.kind === 'process'/);
-  assert.match(columnPaneSrc, /<ProcessSessionRouteView\b/);
+  assert.equal(columnPaneSrc.includes('ProcessSessionRouteView'), false);
+  assert.equal(columnPaneSrc.includes("entry.kind === 'process'"), false);
 });
 
 test('Suite 1.2: buildProcessDeepLink & parseWorkbenchDeepLink round-trip ?conv=<id>&process=<msgId> and pending target store', () => {
@@ -245,45 +245,56 @@ test('Suite 1.2: buildProcessDeepLink & parseWorkbenchDeepLink round-trip ?conv=
   setPendingDeepLinkTarget(null);
 });
 
-test('Suite 1.3: ProcessSessionRouteView SSR renders route container, turn tab, and session tab gated by trajectoryRef', async (t) => {
+test('Suite 1.3: Native source-session DM SSR hides 看过程 ↗ and renders clickable ← <sourceGroupTitle> breadcrumb', async (t) => {
   ensureTsxHooks();
-  const conv = makeConversation('conv-t50');
-  const partner = makePartner('alpha', 'Alpha');
-  const sse = await mountMockDaemonStore([conv], [partner], (fn) => t.after(fn));
-
-  const userMsg: ChatMessageRecord = {
-    rowId: 1, id: 'msg-u1', streamSeq: 1, conversationId: 'conv-t50', threadId: null,
-    senderKind: 'user', senderId: 'user', content: '请检查路由', mentions: [], createdAt: '2026-12-08T01:59:00Z',
+  const groupConv = makeConversation('conv-t50');
+  const sourceDmConv: ConversationRecord = {
+    id: 'conv-t50-source-dm',
+    kind: 'dm',
+    title: 'Alpha',
+    replyMode: 'all',
+    cwd: '/repo/mbot',
+    keepAlive: true,
+    members: [{ conversationId: 'conv-t50-source-dm', partnerId: 'alpha', harness: 'claude-code', role: 'lead', position: 0, lastSeenSeq: 0 }],
+    meta: {
+      hiddenInSidebar: true,
+      sourceGroupId: 'conv-t50',
+      sourceGroupTitle: 'T50 协作群',
+      sourcePartnerId: 'alpha',
+      sourceSessionExternalId: 'ext-t50-1',
+      sourceSessionHarness: 'claude-code',
+    },
+    createdAt: '2026-12-08T01:00:00Z',
+    updatedAt: '2026-12-08T01:00:00Z',
   };
-  const withRefMsg = makePartnerMessage('msg-p-ref', true);
-  const noRefMsg = makePartnerMessage('msg-p-noref', false);
-  for (const [idx, message] of [userMsg, withRefMsg, noRefMsg].entries()) {
-    sse.emit('message_created', {
-      seq: idx + 1, conversationId: 'conv-t50', threadId: null, timestamp: message.createdAt,
-      payload: { type: 'message_created', message },
-    });
-  }
+  const partner = makePartner('alpha', 'Alpha');
+  const sse = await mountMockDaemonStore([groupConv, sourceDmConv], [partner], (fn) => t.after(fn));
 
-  const [{ createElement }, { renderToStaticMarkup }, { ProcessSessionRouteView }] = await Promise.all([
-    import('react'), import('react-dom/server'), import('../src/features/chat/ProcessSessionRouteView.tsx'),
+  const dmMsg: ChatMessageRecord = {
+    ...makePartnerMessage('msg-dm-ref', true),
+    conversationId: 'conv-t50-source-dm',
+  };
+  sse.emit('message_created', {
+    seq: 2, conversationId: 'conv-t50-source-dm', threadId: null, timestamp: dmMsg.createdAt,
+    payload: { type: 'message_created', message: dmMsg },
+  });
+
+  const [{ createElement }, { renderToStaticMarkup }, { ScopeMessageStream }, { ConversationRouteBreadcrumbs }] = await Promise.all([
+    import('react'), import('react-dom/server'),
+    import('../src/features/chat/ScopeMessageStream.tsx'),
+    import('../src/features/chat/ConversationRouteBreadcrumbs.tsx'),
   ]);
 
-  const entryWithRef: SubagentPaneEntry = {
-    paneId: 'process:msg-p-ref', kind: 'process', conversationId: 'conv-t50', threadId: null,
-    messageId: 'msg-p-ref', processMessageId: 'msg-p-ref',
-    rootToolCallId: 'process:msg-p-ref', pathToolCallIds: ['process:msg-p-ref'], depth: 1, roleLabel: 'Alpha · 执行过程',
-  };
-  const htmlWithRef = renderToStaticMarkup(createElement(ProcessSessionRouteView, { entry: entryWithRef, onClose: () => undefined }));
-  assert.match(htmlWithRef, /data-testid="process-session-route-view"/);
-  assert.match(htmlWithRef, /data-testid="process-route-tab-turn"[^>]*>当前轮执行过程</);
-  assert.match(htmlWithRef, /data-testid="process-route-tab-session"[^>]*>原始会话完整对话</);
-  assert.match(htmlWithRef, /data-testid="process-user-bubble"/);
-  assert.match(htmlWithRef, /data-testid="process-partner-row"/);
+  const streamHtml = renderToStaticMarkup(createElement(ScopeMessageStream, { conversationId: 'conv-t50-source-dm' }));
+  assert.ok(streamHtml.includes('data-testid="settled-execution-summary"'));
+  assert.equal(streamHtml.includes('data-testid="msg-inspect-process-btn"'), false);
 
-  const entryNoRef: SubagentPaneEntry = { ...entryWithRef, paneId: 'process:msg-p-noref', messageId: 'msg-p-noref', processMessageId: 'msg-p-noref' };
-  const htmlNoRef = renderToStaticMarkup(createElement(ProcessSessionRouteView, { entry: entryNoRef, onClose: () => undefined }));
-  assert.match(htmlNoRef, /data-testid="process-route-tab-turn"/);
-  assert.equal(htmlNoRef.includes('data-testid="process-route-tab-session"'), false);
+  const crumbHtml = renderToStaticMarkup(createElement(ConversationRouteBreadcrumbs, { conversation: sourceDmConv }));
+  assert.ok(crumbHtml.includes('data-testid="source-group-back-btn"'));
+  assert.ok(crumbHtml.includes('data-testid="source-group-crumb"'));
+  assert.ok(crumbHtml.includes('T50 协作群'));
+  assert.ok(crumbHtml.includes('Alpha'));
+  assert.equal(crumbHtml.includes('mbot-crumb--project'), false);
 });
 
 // ---------------------------------------------------------------------------

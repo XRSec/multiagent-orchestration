@@ -39,6 +39,10 @@ import {
   replaceConversationInState,
   type GroupSettingsStoreActions,
 } from './daemonStoreGroupSettings.ts';
+import {
+  buildSourceSessionActions,
+  type SourceSessionStoreActions,
+} from './daemonStoreSourceSession.ts';
 
 export interface SkillUpdatesSliceState {
   readonly skillUpdates: SkillUpdatesSnapshot | null;
@@ -46,7 +50,7 @@ export interface SkillUpdatesSliceState {
   readonly syncingSkillId: string | null;
 }
 
-export interface Phase7StoreActions extends GroupSettingsStoreActions {
+export interface Phase7StoreActions extends GroupSettingsStoreActions, SourceSessionStoreActions {
   loadCapabilities(): Promise<CapabilitiesSnapshot>;
   saveCapabilitySkill(mode: 'create' | 'edit', input: UpsertCapabilitySkillInput): Promise<CapabilitySkillRecord>;
   removeCapabilitySkill(id: string): Promise<void>;
@@ -437,6 +441,7 @@ export function buildPhase7Actions(rt: StoreRuntime): Phase7StoreActions {
     ...buildCapabilityActions(rt),
     ...buildBlackboardActions(rt),
     ...buildGroupSettingsActions(rt),
+    ...buildSourceSessionActions(rt),
     addConversationMember: (conversationId, partnerId) => addConversationMemberAction(rt, conversationId, partnerId),
     openPartnersAndCapabilitiesHub(tab = 'partners') {
       rt.setState((prev) => ({

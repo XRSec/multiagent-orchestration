@@ -235,7 +235,7 @@ export function buildInitialManagedHarnessRecord(
   return {
     runId: randomUUID(), parentConversationId: input.parentConversationId,
     parentThreadId: defaults.parentThreadId, parentPartnerId: defaults.parentPartnerId,
-    daemonSessionId: randomUUID(), externalSessionId: null,
+    daemonSessionId: randomUUID(), externalSessionId: input.resumeExternalSessionId?.trim() || null,
     harness: resolved.modelInfo.harness, role: resolved.role,
     title: defaults.title, cwd: resolved.cwd,
     requestedModel: resolved.modelInfo.requestedModel, resolvedModel: resolved.modelInfo.resolvedModel,
@@ -293,6 +293,7 @@ export function buildManagedOpenSessionRequest(opts: {
     permissionMode: opts.initial.permissionMode,
     modelOverride: opts.initial.resolvedModel,
     effortLevel: opts.initial.effortLevel,
+    ...(opts.input.resumeExternalSessionId?.trim() ? { resumeExternalSessionId: opts.input.resumeExternalSessionId.trim() } : {}),
     ...buildOptionalSessionEnv(opts.modelInfo, sessionName, opts.stateDir),
   };
 }

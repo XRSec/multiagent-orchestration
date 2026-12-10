@@ -29,7 +29,7 @@ import { useSidebarConversationShortcuts } from './conversationRowActions.ts';
 import { useMobileNav } from './mobileNavContext.ts';
 import { deriveSidebarGroupChats, readGroupChatsCollapsed, writeGroupChatsCollapsed } from './sidebarGroupChats.ts';
 import { discoverSidebarProjects, filterSortAndGroupConversations, useSidebarViewOptions } from './sidebarViewOptions.ts';
-import { partitionConversationsByLifecycle } from './sidebarShortcutsModel.ts';
+import { isHiddenSourceSessionConversation, partitionConversationsByLifecycle } from './sidebarShortcutsModel.ts';
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import {
   countUnimportedCandidates, excludeDedicatedPartnerChats, filterConversationsByQuery, filterPartnersByQuery,
@@ -235,7 +235,7 @@ async function activatePartnerConversation(
   connectionStatus: ConnectionStatus,
   selectConv: (id: string) => void,
 ): Promise<void> {
-  const active = sortedAll.filter((c) => !c.archivedAt && !c.trashedAt);
+  const active = sortedAll.filter((c) => !c.archivedAt && !c.trashedAt && !isHiddenSourceSessionConversation(c));
   const existingDm = active.find((c) => matchesDedicatedPartner(c, partner.partnerId));
   if (existingDm) { selectConv(existingDm.id); return; }
   if (connectionStatus === 'offline') { daemonStore.openNewCollaborationHome(); return; }

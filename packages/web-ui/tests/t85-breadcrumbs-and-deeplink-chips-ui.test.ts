@@ -159,6 +159,19 @@ test('Part B: isDedicatedGroupWorkspacePath and ConversationRouteBreadcrumbs hid
   const dmHtml = renderToStaticMarkup(createElement(ConversationRouteBreadcrumbs, { conversation: dmConv }));
   assert.equal(dmHtml.includes('mbot-crumb--project'), false);
   assert.equal(dmHtml.includes('should-be-hidden'), false);
+
+  const multiMemberGroup = makeConversation({
+    kind: 'group',
+    cwd: '/repo/multiagent-orchestration',
+    meta: { extraDirs: ['/repo/multiagent-orchestration', '/repo/Aura'] },
+    members: [
+      { conversationId: 'conv_15dbd8ac-4997-4435-8ea1-2c6f2185545f', partnerId: 'arch', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 },
+      { conversationId: 'conv_15dbd8ac-4997-4435-8ea1-2c6f2185545f', partnerId: 'aura', harness: 'agy', role: 'specialist', position: 1, lastSeenSeq: 0 },
+    ],
+  });
+  assert.deepEqual(resolveProjectLabel(multiMemberGroup), { label: '', title: '' });
+  const groupHtml = renderToStaticMarkup(createElement(ConversationRouteBreadcrumbs, { conversation: multiMemberGroup }));
+  assert.equal(groupHtml.includes('mbot-crumb--project'), false);
 });
 
 test('Part B: GroupWorkspaceDirsSection omits dedicated cwd and keeps extraDirs editor', async () => {

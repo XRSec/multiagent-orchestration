@@ -118,7 +118,7 @@ export function isSubagentOptionSelected(
   option: SubagentRouteOption,
   targetPane: SubagentPaneEntry | null | undefined,
 ): boolean {
-  if (!targetPane || targetPane.conversationId !== option.conversationId || targetPane.kind === 'process') return false;
+  if (!targetPane || targetPane.conversationId !== option.conversationId) return false;
   if (option.managedRunId && targetPane.managedRunId === option.managedRunId) return true;
   if (option.paneEntry.paneId === targetPane.paneId) return true;
   return (

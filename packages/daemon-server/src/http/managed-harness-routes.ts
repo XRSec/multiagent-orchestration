@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import {
+  ContinueManagedHarnessBodySchema,
   SpawnManagedHarnessBodySchema,
   SteerManagedHarnessBodySchema,
   type DaemonServiceFacade,
@@ -37,6 +38,11 @@ function buildManagedHarnessActionRoutes(
       const body = parseSchema(SteerManagedHarnessBodySchema, await readJsonBody(req));
       const result = await facade.steerManagedHarness(params.runId, body.text);
       sendJson(res, 200, { ok: true, data: result });
+    }),
+    route('POST', '/api/managed-harnesses/:runId/continue', async ({ req, res }, params) => {
+      if (!facade.continueManagedHarness) throw new Error('Managed harness continuation is unavailable.');
+      const body = parseSchema(ContinueManagedHarnessBodySchema, await readJsonBody(req));
+      sendJson(res, 200, { ok: true, data: await facade.continueManagedHarness(params.runId, body.text) });
     }),
     route('POST', '/api/managed-harnesses/:runId/abort', async ({ res }, params) => {
       const run = await facade.abortManagedHarness(params.runId);

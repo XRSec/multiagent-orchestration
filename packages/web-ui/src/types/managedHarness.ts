@@ -63,3 +63,10 @@ export interface ManagedHarnessSteerResponse {
   outcome: 'injected' | 'fallback_queued' | 'not_running';
   reason?: string;
 }
+
+export interface ManagedHarnessContinueResponse {
+  outcome: 'steered' | 'continued';
+  runId: string;
+  run?: ManagedHarnessRunRecord;
+  steerResult?: ManagedHarnessSteerResponse;
+}

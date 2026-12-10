@@ -327,6 +327,8 @@ export const createStdioAcpTransport: AcpTransportFactory = async (
     state.stderrTail = next.length > STDERR_TAIL_LIMIT ? next.slice(-STDERR_TAIL_LIMIT) : next;
   });
   rl.on('line', (line) => handleIncomingLine(state, line));
+  rl.on('error', () => { /* Child exit handler rejects pending RPCs. */ });
+  child.stdin.on('error', () => { /* Ignore EPIPE if child closes stdin mid-write. */ });
   child.on('exit', (code, signal) => {
     state.exited = true;
     const suffix = state.stderrTail ? ` | stderr: ${state.stderrTail.trim()}` : '';

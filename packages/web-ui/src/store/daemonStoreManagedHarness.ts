@@ -6,10 +6,12 @@
  */
 import {
   abortManagedHarnessRun,
+  continueManagedHarnessRun,
   listConversationManagedHarnesses,
   steerManagedHarnessRun,
 } from '../api/managedHarnessesClient.ts';
 import type {
+  ManagedHarnessContinueResponse,
   ManagedHarnessRunRecord,
   ManagedHarnessSteerResponse,
   SubagentPaneEntry,
@@ -22,6 +24,7 @@ export interface ManagedHarnessStoreActions {
   loadManagedHarnesses(conversationId: string): Promise<ManagedHarnessRunRecord[]>;
   steerManagedHarness(runId: string, text: string): Promise<ManagedHarnessSteerResponse>;
   abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord>;
+  continueManagedHarness(runId: string, text: string): Promise<ManagedHarnessContinueResponse>;
   openManagedHarnessPane(run: ManagedHarnessRunRecord): void;
 }
 
@@ -75,6 +78,29 @@ export function buildManagedHarnessActions(rt: StoreRuntime): ManagedHarnessStor
         rt.setState((prev) => upsertManagedHarnessRun(prev, res.run));
       }
       return res.run;
+    },
+    async continueManagedHarness(runId, text) {
+      const res = await continueManagedHarnessRun(resolveBaseUrl(rt), runId, text);
+      rt.setState((prev) => {
+        let nextState = res.run ? upsertManagedHarnessRun(prev, res.run) : prev;
+        if (res.outcome === 'continued' && res.runId && res.runId !== runId) {
+          const updatedPanes = nextState.openSubagentPanes.map((pane) => {
+            if (pane.managedRunId !== runId) return pane;
+            return res.run
+              ? { ...buildManagedHarnessPaneEntry(res.run), depth: pane.depth }
+              : {
+                  ...pane,
+                  paneId: `managed:${res.runId}`,
+                  managedRunId: res.runId,
+                  rootToolCallId: res.runId,
+                  pathToolCallIds: [res.runId],
+                };
+          });
+          nextState = { ...nextState, openSubagentPanes: updatedPanes };
+        }
+        return nextState;
+      });
+      return res;
     },
     openManagedHarnessPane(run) {
       const entry = buildManagedHarnessPaneEntry(run);

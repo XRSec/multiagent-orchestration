@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ./MessageBubble.tsx, ./TrajectoryTree.tsx, ./InlinePermissionBar.tsx.
  */
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { usePendingClientMsgIds } from '../../store/pendingOutboundStore.ts';
 import {
@@ -15,10 +16,11 @@ import {
   type ParsedWorkbenchDeepLink,
 } from '../../utils/deepLinks.ts';
 import {
-  isTrueMultiMemberGroupChat,
+  HARNESS_IDS,
   toScopeKey,
   type ActivePartnerTurn,
   type ChatMessageRecord,
+  type HarnessId,
   type PermissionTicketRecord,
   type RegisteredPartnerRecord,
   type TaskHandoffRecord,
@@ -28,7 +30,16 @@ import { getPartnerDisplayName, isDedicatedPartnerChat } from '../sidebar/sideba
 import { InlinePermissionBar } from './InlinePermissionBar.tsx';
 import { MessageBubble } from './MessageBubble.tsx';
 import { SelectionQuoteToolbar } from './SelectionQuoteToolbar.tsx';
+import { extractTrajectoryRef } from './SettledExecutionSummary.tsx';
 import { HandoffSubagentCluster, PartnerTurnTrajectory } from './TrajectoryTree.tsx';
+import {
+  areReplyCountsEqual,
+  computeThreadReplyCounts,
+  filterScopeActiveTurns,
+  findFallbackPermissions,
+  resolveSenderLabelFromMap,
+  shouldExposeInspectProcess,
+} from './scopeStreamModel.ts';
 import { buildMergedTimeline, filterQueuedDmMessages, type MergedTimelineEntry } from './timelineMerge.ts';
 import { computeUnreadDividerMessageId, isSuppressedPartnerMessage } from './trajectoryModel.ts';
 import './chat.css';
@@ -44,51 +55,6 @@ export interface ScopeMessageStreamProps {
 const EMPTY_MESSAGES: ChatMessageRecord[] = [];
 const EMPTY_TURNS: Record<string, ActivePartnerTurn> = {};
 const EMPTY_REPLY_COUNTS: Readonly<Record<string, number>> = {};
-
-function findFallbackPermissions(
-  tickets: readonly PermissionTicketRecord[],
-  activeTurns: readonly ActivePartnerTurn[],
-): PermissionTicketRecord[] {
-  const partnerIds = new Set(activeTurns.map((t) => t.partnerId));
-  const sessionIds = new Set(activeTurns.map((t) => t.daemonSessionId));
-  return tickets.filter(
-    (t) => t.status === 'pending' && !partnerIds.has(t.partnerId) && !sessionIds.has(t.daemonSessionId),
-  );
-}
-
-function resolveSenderLabelFromMap(msg: ChatMessageRecord, partnerNames: Readonly<Record<string, string>>): string {
-  if (msg.senderKind === 'user') return msg.senderId && msg.senderId !== 'user' ? msg.senderId : '你';
-  if (msg.senderKind === 'system') return '系统';
-  return partnerNames[msg.senderId] ?? msg.senderId;
-}
-
-function computeThreadReplyCounts(
-  conversationId: string,
-  threads: readonly TopicThreadRecord[] | undefined,
-  messagesByScope: Record<string, ChatMessageRecord[]>,
-): Record<string, number> {
-  if (!threads || threads.length === 0) return {};
-  const next: Record<string, number> = {};
-  for (const thread of threads) {
-    const msgs = messagesByScope[toScopeKey(conversationId, thread.id)];
-    if (!msgs || msgs.length === 0) continue;
-    let count = 0;
-    for (const m of msgs) {
-      if (!isSuppressedPartnerMessage(m)) count += 1;
-    }
-    if (count > 0) next[thread.id] = count;
-  }
-  return next;
-}
-
-function areReplyCountsEqual(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
-  const keysA = Object.keys(a);
-  if (keysA.length !== Object.keys(b).length) return false;
-  for (const key of keysA) {
-    if (a[key] !== b[key]) return false;
-  }
-  return true;
-}
 
 function useConversationThreadReplyCounts(
   conversationId: string,
@@ -175,6 +141,7 @@ function useStreamPaginationScroll(input: {
 interface ScopeStreamViewModel {
   scopeKey: string;
   isDedicatedPartner: boolean;
+  isGroupChat: boolean;
   isArchived: boolean;
   hasMoreOlder: boolean;
   loadingOlder: boolean;
@@ -209,7 +176,7 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const threadReplyCounts = useConversationThreadReplyCounts(conversationId, normalizedThreadId);
   const isDedicatedPartner = Boolean(conversation && isDedicatedPartnerChat(conversation));
   const isArchived = Boolean(conversation?.archivedAt);
-  const isGroupChat = isTrueMultiMemberGroupChat(conversation);
+  const isGroupChat = shouldExposeInspectProcess(conversation);
 
   const partnerNames = useMemo(() => Object.fromEntries(partners.map((p) => [p.partnerId, getPartnerDisplayName(p.partnerId, partners)])), [partners]);
   const threadByRootId = useMemo(() => new Map((threads ?? []).map((t) => [t.threadRootId, t])), [threads]);
@@ -217,7 +184,7 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
     () => filterQueuedDmMessages(messages.filter((m) => !isSuppressedPartnerMessage(m)), queuedItems, isGroupChat, groupWakes, pendingClientMsgIds),
     [messages, queuedItems, isGroupChat, groupWakes, pendingClientMsgIds],
   );
-  const activeTurns = useMemo(() => Object.values(activeTurnsMap).sort((a, b) => a.startedAt.localeCompare(b.startedAt)), [activeTurnsMap]);
+  const activeTurns = useMemo(() => filterScopeActiveTurns(activeTurnsMap), [activeTurnsMap]);
   const timelineEntries = useMemo(() => buildMergedTimeline(visibleMessages, activeTurns), [visibleMessages, activeTurns]);
   const scopePermissions = useMemo(() => (permissions ?? []).filter((t) => t.status === 'pending' && (t.threadId ?? null) === normalizedThreadId), [permissions, normalizedThreadId]);
   const scopeHandoffs = useMemo(() => (handoffs ?? []).filter((h) => (h.threadId ?? null) === normalizedThreadId), [handoffs, normalizedThreadId]);
@@ -225,7 +192,7 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const unreadDividerMsgId = computeUnreadDividerMessageId(visibleMessages, lastReadSeq, normalizedThreadId);
 
   return {
-    scopeKey, isDedicatedPartner, isArchived, hasMoreOlder, loadingOlder, partners, partnerNames, threadByRootId, threadReplyCounts,
+    scopeKey, isDedicatedPartner, isGroupChat, isArchived, hasMoreOlder, loadingOlder, partners, partnerNames, threadByRootId, threadReplyCounts,
     visibleMessages, activeTurns, timelineEntries, scopePermissions, scopeHandoffs, fallbackPermissions, unreadDividerMsgId,
   };
 }
@@ -278,7 +245,7 @@ const StreamMessageItem = memo(function StreamMessageItem({
   isDedicatedPartner: boolean;
   highlighted: boolean;
   isMidTurnSteer: boolean;
-  onInspectProcess: (message: ChatMessageRecord) => void;
+  onInspectProcess?: (message: ChatMessageRecord) => void;
   showUnreadDivider: boolean;
   senderLabel: string;
   linkedThread?: TopicThreadRecord;
@@ -308,7 +275,7 @@ function ScopeStreamEntries({
   highlightedMsgId: string | null;
   hasContent: boolean;
   emptyText: string;
-  onInspectProcess: (message: ChatMessageRecord) => void;
+  onInspectProcess?: (message: ChatMessageRecord) => void;
   renderExtraFooter?: (conversationId: string) => ReactNode;
 }) {
   return (
@@ -426,24 +393,29 @@ function computeStreamHasContent(vm: ScopeStreamViewModel): boolean {
   );
 }
 
+function normalizeTrajectoryHarness(raw: unknown): HarnessId | undefined {
+  if (typeof raw !== 'string') return undefined;
+  return (HARNESS_IDS as readonly string[]).includes(raw) ? (raw as HarnessId) : undefined;
+}
+
 function useProcessInspectionHandler(
   conversationId: string,
   normalizedThreadId: string | null,
   pendingProcessMsg: ChatMessageRecord | null,
 ) {
   const handleInspectProcess = useCallback((message: ChatMessageRecord): void => {
-    const partners = daemonStore.getState().partners;
-    const senderLabel = message.senderKind === 'user'
-      ? (message.senderId && message.senderId !== 'user' ? message.senderId : '你')
-      : message.senderKind === 'system'
-        ? '系统'
-        : getPartnerDisplayName(message.senderId, partners);
-    daemonStore.openSubagentPane({
-      paneId: `process:${message.id}`, kind: 'process', depth: 1,
-      conversationId, threadId: normalizedThreadId,
-      messageId: message.id, processMessageId: message.id,
-      rootToolCallId: `process:${message.id}`, pathToolCallIds: [`process:${message.id}`],
-      roleLabel: `${senderLabel} · 执行过程`,
+    if (message.senderKind !== 'partner' || !message.senderId) return;
+    const ref = extractTrajectoryRef(message.meta);
+    const harness = normalizeTrajectoryHarness(ref?.harness);
+    void daemonStore.openSourceSession(conversationId, {
+      partnerId: message.senderId,
+      ...(ref?.externalSessionId ? { externalSessionId: ref.externalSessionId } : {}),
+      ...(harness ? { harness } : {}),
+      messageId: message.id,
+      threadId: normalizedThreadId,
+    }).catch((err: unknown) => {
+      const detail = err instanceof Error ? err.message : String(err);
+      showToast({ kind: 'error', title: '无法打开原始会话', detail });
     });
   }, [conversationId, normalizedThreadId]);
 
@@ -483,7 +455,7 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
         <ScopeStreamEntries
           vm={vm} conversationId={conversationId} normalizedThreadId={normalizedThreadId}
           compact={compact} highlightedMsgId={highlightedMsgId} hasContent={hasContent} emptyText={emptyText}
-          onInspectProcess={handleInspectProcess} renderExtraFooter={renderExtraFooter}
+          onInspectProcess={vm.isGroupChat ? handleInspectProcess : undefined} renderExtraFooter={renderExtraFooter}
         />
       </div>
       <SelectionQuoteToolbar conversationId={conversationId} threadId={normalizedThreadId} containerRef={scrollRef} disabled={vm.isArchived} />
