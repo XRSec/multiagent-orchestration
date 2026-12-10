@@ -1,0 +1,83 @@
+/**
+ * Purpose: Unit and regression tests for ScopeMessageStream scroll restoration and content-visibility bottom-pinning.
+ * Context: Guards against mid-stream scroll stranding after returning from subagent routes when long messages expand.
+ * Exports/Usage: Executed via `node --test packages/web-ui/tests/stream-scroll-restoration.test.ts`.
+ * Prerequisites: Node >= 22.18.0, ../src/features/chat/useStreamPaginationScroll.ts, and ../src/features/chat/chat.css.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  clearStreamScrollCache,
+  isNearStreamBottom,
+  readStreamScrollState,
+  saveStreamScrollState,
+  syncPaginationScrollPosition,
+} from '../src/features/chat/useStreamPaginationScroll.ts';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CHAT_DIR = path.resolve(HERE, '../src/features/chat');
+
+test('scroll state cache stores, updates, clamps negative scrollTop, and evicts oldest beyond 64 scopes', () => {
+  clearStreamScrollCache();
+  saveStreamScrollState('conv-1::root', { scrollTop: -25, stickToBottom: false });
+  assert.deepEqual(readStreamScrollState('conv-1::root'), { scrollTop: 0, stickToBottom: false });
+
+  saveStreamScrollState('conv-1::root', { scrollTop: 1420, stickToBottom: false });
+  assert.deepEqual(readStreamScrollState('conv-1::root'), { scrollTop: 1420, stickToBottom: false });
+
+  for (let i = 0; i < 70; i += 1) {
+    saveStreamScrollState(`scope-${i}`, { scrollTop: i * 10, stickToBottom: i % 2 === 0 });
+  }
+  assert.equal(readStreamScrollState('conv-1::root'), undefined);
+  assert.equal(readStreamScrollState('scope-0'), undefined);
+  assert.deepEqual(readStreamScrollState('scope-69'), { scrollTop: 690, stickToBottom: false });
+  clearStreamScrollCache();
+});
+
+test('syncPaginationScrollPosition prioritizes pagination anchor, saved scrollTop restoration, and bottom pinning with guard window', () => {
+  const makeEl = (scrollHeight: number, clientHeight: number, scrollTop = 0) =>
+    ({ scrollHeight, clientHeight, scrollTop }) as unknown as HTMLDivElement;
+
+  // 1. Pagination anchor preserves reading offset when older messages prepend
+  const el1 = makeEl(3200, 700, 0);
+  const anchorRef = { current: { prevScrollHeight: 2000, prevScrollTop: 60 } };
+  const lastTopRef = { current: 0 };
+  const ignoreUntilRef = { current: 0 };
+  syncPaginationScrollPosition(el1, anchorRef, true, false, undefined, lastTopRef, ignoreUntilRef);
+  assert.equal(el1.scrollTop, 1260);
+  assert.equal(anchorRef.current, null);
+  assert.equal(lastTopRef.current, 1260);
+  assert.ok(ignoreUntilRef.current > 0);
+
+  // 2. Pending restore scrollTop restores non-bottom position after returning from subagent pane
+  const el2 = makeEl(4800, 700, 0);
+  const pendingRestore = { current: 1850 as number | null };
+  syncPaginationScrollPosition(el2, { current: null }, false, false, pendingRestore, lastTopRef, ignoreUntilRef);
+  assert.equal(el2.scrollTop, 1850);
+  assert.equal(pendingRestore.current, null);
+
+  // 3. Stick-to-bottom pins to full scrollHeight and detects near-bottom threshold accurately
+  const el3 = makeEl(5400, 700, 1200);
+  syncPaginationScrollPosition(el3, { current: null }, true, false, { current: null }, lastTopRef, ignoreUntilRef);
+  assert.equal(el3.scrollTop, 5400);
+  assert.equal(isNearStreamBottom(5400, 4650, 700), true);
+  assert.equal(isNearStreamBottom(5400, 4000, 700), false);
+});
+
+test('chat.css keeps recent tail message rows content-visibility: visible and ScopeMessageStream wires ResizeObserver + user intent guards', () => {
+  const chatCss = fs.readFileSync(path.join(CHAT_DIR, 'chat.css'), 'utf8');
+  assert.match(chatCss, /\.mbot-chat-stream__col\s*>\s*\.mbot-msg-row:nth-last-child\(-n\s*\+\s*8\)\s*\{[\s\S]*?content-visibility:\s*visible;/);
+
+  const streamSrc = fs.readFileSync(path.join(CHAT_DIR, 'ScopeMessageStream.tsx'), 'utf8');
+  assert.match(streamSrc, /from '\.\/useStreamPaginationScroll\.ts'/);
+  assert.match(streamSrc, /ref=\{contentRef\}/);
+  assert.match(streamSrc, /onWheel=\{handleUserScrollIntent\}/);
+  assert.match(streamSrc, /onPointerDown=\{handleUserScrollIntent\}/);
+
+  const hookSrc = fs.readFileSync(path.join(CHAT_DIR, 'useStreamPaginationScroll.ts'), 'utf8');
+  assert.match(hookSrc, /new ResizeObserver\(/);
+  assert.match(hookSrc, /requestAnimationFrame\(/);
+});

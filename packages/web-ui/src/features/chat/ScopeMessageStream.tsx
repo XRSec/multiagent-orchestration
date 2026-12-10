@@ -4,7 +4,7 @@
  * Exports/Usage: Import ScopeMessageStream and ScopeMessageStreamProps from './ScopeMessageStream.tsx'.
  * Prerequisites: React 19, ../../store/daemonStore.ts, ./MessageBubble.tsx, ./TrajectoryTree.tsx, ./InlinePermissionBar.tsx.
  */
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { usePendingClientMsgIds } from '../../store/pendingOutboundStore.ts';
@@ -42,6 +42,7 @@ import {
 } from './scopeStreamModel.ts';
 import { buildMergedTimeline, filterQueuedDmMessages, type MergedTimelineEntry } from './timelineMerge.ts';
 import { computeUnreadDividerMessageId, isSuppressedPartnerMessage } from './trajectoryModel.ts';
+import { useStreamPaginationScroll } from './useStreamPaginationScroll.ts';
 import './chat.css';
 import './interleavedSegments.css';
 
@@ -74,68 +75,6 @@ function useConversationThreadReplyCounts(
     return next;
   };
   return useSyncExternalStore(daemonStore.subscribe, getSnapshot, getSnapshot);
-}
-
-function syncPaginationScrollPosition(
-  el: HTMLDivElement | null,
-  anchorRef: { current: { prevScrollHeight: number; prevScrollTop: number } | null },
-  stickToBottom: boolean,
-  loadingOlder: boolean,
-): void {
-  if (!el) return;
-  const anchor = anchorRef.current;
-  if (anchor) {
-    el.scrollTop = Math.max(0, el.scrollHeight - anchor.prevScrollHeight + anchor.prevScrollTop);
-    if (!loadingOlder) anchorRef.current = null;
-    return;
-  }
-  if (stickToBottom) el.scrollTop = el.scrollHeight;
-}
-
-function useStreamPaginationScroll(input: {
-  scopeKey: string;
-  conversationId: string;
-  normalizedThreadId: string | null;
-  hasMoreOlder: boolean;
-  loadingOlder: boolean;
-  firstMessageId: string | null;
-  suppressAutoScroll: boolean;
-  deps: readonly unknown[];
-}) {
-  const { scopeKey, conversationId, normalizedThreadId, hasMoreOlder, loadingOlder, firstMessageId, suppressAutoScroll, deps } = input;
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const stickToBottomRef = useRef(true);
-  const scrollAnchorRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
-
-  useEffect(() => {
-    stickToBottomRef.current = true;
-    scrollAnchorRef.current = null;
-  }, [scopeKey]);
-
-  const pauseStickToBottom = useCallback(() => {
-    stickToBottomRef.current = false;
-  }, []);
-
-  const triggerLoadOlder = () => {
-    const el = scrollRef.current;
-    if (!el || !hasMoreOlder || loadingOlder) return;
-    scrollAnchorRef.current = { prevScrollHeight: el.scrollHeight, prevScrollTop: el.scrollTop };
-    void daemonStore.loadOlderMessages(conversationId, normalizedThreadId);
-  };
-
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    syncPaginationScrollPosition(el, scrollAnchorRef, stickToBottomRef.current && !suppressAutoScroll, loadingOlder);
-  }, [...deps, firstMessageId, loadingOlder, suppressAutoScroll]);
-
-  const handleScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
-    if (el.scrollTop <= 80 && hasMoreOlder && !loadingOlder) triggerLoadOlder();
-  };
-
-  return { scrollRef, handleScroll, triggerLoadOlder, pauseStickToBottom };
 }
 
 interface ScopeStreamViewModel {
@@ -435,7 +374,7 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
   const firstMessageId = vm.visibleMessages[0]?.id ?? null;
   const { pendingMatchId, pendingProcessMsg } = usePendingDeepLinkTargets(conversationId, normalizedThreadId, vm.visibleMessages);
   const handleInspectProcess = useProcessInspectionHandler(conversationId, normalizedThreadId, pendingProcessMsg);
-  const { scrollRef, handleScroll, triggerLoadOlder, pauseStickToBottom } = useStreamPaginationScroll({
+  const { scrollRef, contentRef, handleScroll, handleUserScrollIntent, triggerLoadOlder, pauseStickToBottom } = useStreamPaginationScroll({
     scopeKey: vm.scopeKey, conversationId, normalizedThreadId,
     hasMoreOlder: vm.hasMoreOlder, loadingOlder: vm.loadingOlder, firstMessageId,
     suppressAutoScroll: pendingMatchId !== null,
@@ -446,8 +385,15 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
   const emptyText = normalizedThreadId === null ? '暂无消息，在下方输入内容开始协作。' : '暂无话题回复，发送第一条回复开启讨论。';
 
   return (
-    <div ref={scrollRef} onScroll={handleScroll} className={`mbot-chat-stream ${compact ? 'mbot-chat-stream--compact' : ''}`}>
-      <div className="mbot-chat-stream__col">
+    <div
+      ref={scrollRef}
+      onScroll={handleScroll}
+      onWheel={handleUserScrollIntent}
+      onTouchStart={handleUserScrollIntent}
+      onPointerDown={handleUserScrollIntent}
+      className={`mbot-chat-stream ${compact ? 'mbot-chat-stream--compact' : ''}`}
+    >
+      <div ref={contentRef} className="mbot-chat-stream__col">
         <StreamHistoryBanner
           loadingOlder={vm.loadingOlder} hasMoreOlder={vm.hasMoreOlder}
           hasMessages={vm.visibleMessages.length > 0} onLoadOlder={triggerLoadOlder}

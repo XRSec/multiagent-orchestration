@@ -145,6 +145,10 @@
   contain-intrinsic-size: auto 120px;
 }
 
+.mbot-chat-stream__col > .mbot-msg-row:nth-last-child(-n + 8) {
+  content-visibility: visible;
+}
+
 .mbot-msg-row:focus-within,
 .mbot-msg-row:has(.mbot-msg-actions--menu-open) {
   content-visibility: visible;
