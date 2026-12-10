@@ -18,13 +18,13 @@ import type {
   ChatMessageRecord, CompactAndLearnResult, ConversationBlackboardSnapshot, ConversationCompanionSnapshot,
   ConversationExpertRuntimeSnapshot, ConversationQueueItem, ConversationRecord, CreateBlackboardDigestInput,
   CreateConversationInput, CreateRoutineInput, CreateTaskHandoffInput, CreateThreadInput, DaemonHealthSnapshot,
-  DaemonServiceFacade, DaemonStopOptions, DaemonStreamEnvelope, DaemonWorkflowBlackboardFacade, DaemonGroupSettingsFacade, DeleteConversationResult, DeletePartnerResult, DiscoveredPluginsSnapshot, DiscoveredSkillSummary,
+  DaemonServiceFacade, DaemonStopOptions, DaemonStreamEnvelope, DaemonWorkflowBlackboardFacade, DaemonGroupSettingsFacade, DeleteConversationResult, DeletePartnerResult, DiscoveredPluginsSnapshot, DiscoveredSkillSummary, DispatchJobsSnapshot,
   EmptyTrashResult, EngineRuntimeStatus, EnginesStatusSnapshot, ExecuteImportInput, ExecuteImportResult,
   ForkConversationInput, GroupWakeRecord, GroupWakeSteerResult, ImportAntigravityTokenInput, ImportAntigravityTokenResult, ImportCapabilitiesInput,
   ImportCapabilitiesResult, ImportClaudeConfigInput, ImportClaudeConfigResult, ImportPluginInput, ImportPluginResult, ListBundledGroupsResult, ListBundledPartnersResult,
   LocalCapabilityCandidate, LocalClaudeProviderSummary, ManagedHarnessRunRecord, MessageDispatchResult,
   ModelsCatalogResponse, MoveConversationQueueItemInput, PartnerDetailWithGrantsRecord, PatchBlackboardDigestInput,
-  PermissionTicketRecord, PluginDiscoveryRoots, PostConversationMessageInput, QueueItemTargetInput, QueuePromoteOutcome,
+  PermissionTicketRecord, PluginDiscoveryRoots, PostConversationMessageInput, PublishNotificationInput, PublishNotificationResult, QueueItemTargetInput, QueuePromoteOutcome,
   RegisteredPartnerRecord, RestartBrokerResult, RestoreBundledGroupsInput, RestoreBundledGroupsResult, RestoreBundledPartnersInput, RestoreBundledPartnersResult, RewindCommitInput,
   RewindCommitResult, RewindPreviewInput, RewindPreviewResult, RoutineRecord, SelfOwnedMcpServerEntry,
   SelfOwnedSkillDetail, SelfOwnedSkillSummary, SetDistillModeInput, SetDistillModeResult, SideQuestionInput,
@@ -48,12 +48,15 @@ import { GroupSettingsService } from './group-settings-service.ts';
 import { HarnessCompletionWake, type HarnessCompletionWakeOptions } from './harness-completion-wake.ts';
 import { IdleReleaseWatcher, type IdleReleaseSweepSummary } from './idle-release-watcher.ts';
 import { ManagedHarnessManager, type ManagedHarnessManagerOptions } from './managed-harness-manager.ts';
+import { NotificationService } from './notification-service.ts';
 import { createDaemonControlBridgeFactory } from './mbot-control-bridge.ts';
 import { BundledGroupSeeder } from './bundled-group-seeder.ts';
 import { PartnerCrudService, type PartnerCrudServiceOptions } from './partner-crud-service.ts';
 import { PendingQueueRecovery, type PendingQueueRecoveryOptions } from './pending-queue-recovery.ts';
 import { PartnerSessionPool, type PartnerSessionPoolOptions, type PooledScopeSession, type TurnCompletionResult } from './session-pool.ts';
 import { buildDaemonHealthWithRuntime, restartRuntimeBroker } from './runtime-control-service.ts';
+import { createDispatchSubsystem } from './dispatch-bridge-factory.ts';
+import { type DispatchQueueService } from './dispatch-queue-service.ts';
 import { recordWorkerReceiptFromRun } from './worker-receipt-bridge.ts';
 import { wireWorkflowBlackboardService, type WorkflowBlackboardService } from './workflow-blackboard-service.ts';
 
@@ -73,12 +76,20 @@ export { HarnessCompletionWake, type HarnessCompletionWakeOptions } from './harn
 export { ManagedHarnessManager, type ManagedHarnessManagerOptions } from './managed-harness-manager.ts';
 export { BundledPartnerSeeder, type BundledPartnerSeederOptions } from './bundled-partner-seeder.ts';
 export { BundledGroupSeeder, buildBundledConversationId, resolveBundledGroupCwd, type BundledGroupSeederOptions } from './bundled-group-seeder.ts';
+export * from './group-workspace-dir.ts';
 export { PartnerCrudService, type PartnerCrudServiceOptions } from './partner-crud-service.ts';
 export { PendingQueueRecovery, type PendingQueueRecoveryOptions } from './pending-queue-recovery.ts';
 export { IdleReleaseWatcher, type IdleReleaseSweepSummary } from './idle-release-watcher.ts';
+export { NotificationService, type NotificationServiceOptions } from './notification-service.ts';
 export { ActiveSessionsExistError, buildBrokerHealthSnapshot, buildDaemonHealthWithRuntime, countActiveRuntimeSessions, enrichDaemonHealth, resolveDaemonLogPath, resolveDaemonVersion, restartRuntimeBroker, scheduleDaemonReload, type RuntimeControlDeps } from './runtime-control-service.ts';
 export { PartnerSessionPool, type DispatchScopeInput, type PartnerSessionPoolOptions, type PooledScopeSession, type TurnCompletionResult } from './session-pool.ts';
 export { persistInterruptedTurnIfNeeded, type PersistInterruptedTurnInput, type TurnInterruptReason } from './interrupted-turn-helper.ts';
+export { DispatchJobStore, findConflictingJobs, normalizeLeasePath, pathsOverlap } from '../blackboard/dispatch-job-store.ts';
+export { DispatchQueueService, type DispatchQueueServiceOptions } from './dispatch-queue-service.ts';
+export { VerifyLockManager, type VerifyLockManagerOptions } from './verify-lock.ts';
+export { createDispatchSubsystem, type CreateDispatchSubsystemDeps, type DispatchSubsystem } from './dispatch-bridge-factory.ts';
+export { isProtectedPath, parseRmArgs, parseRmdirArgs, runSafeRm, runSafeRmdir, stripTrailingSlashes, type ParsedRmArgs, type ParsedRmdirArgs, type SafeRmDeps } from './safe-rm-cli.ts';
+export { materializeSafeRmShim, mergeSafeRmShimEnv, prependPathDir, type MaterializedSafeRmShims } from './safe-rm-shim.ts';
 
 export interface MbotDaemonServiceOptions {
   dbPath?: string;
@@ -112,6 +123,7 @@ export interface MbotDaemonServiceOptions {
   tickIntervalMs?: number;
   idleReleaseScanIntervalMs?: number;
   idleReleaseNow?: () => number;
+  enforceClaudeAvailability?: boolean;
   sideQuestionExecutor?: SideQuestionPromptExecutor;
 }
 
@@ -146,6 +158,8 @@ export class MbotDaemonService implements DaemonServiceFacade {
   readonly pendingQueueRecovery: PendingQueueRecovery;
   readonly harnessCompletionWake: HarnessCompletionWake;
   readonly idleReleaseWatcher: IdleReleaseWatcher;
+  readonly notificationService: NotificationService;
+  readonly dispatchQueueService: DispatchQueueService;
   readonly #expertRuntime: ExpertRuntimeService;
   readonly #settingsStore: WorkbenchSettingsStore;
   readonly #partnerCrud: PartnerCrudService;
@@ -155,6 +169,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
   readonly #ownsStore: boolean;
   readonly #seedOptionalBundled: boolean;
   readonly #brokerWatchdog?: BrokerReconnectWatchdog;
+  readonly #unsubscribeNotifications: () => void;
   #companionRunner?: BrokerCompanionSessionRunner;
 
   constructor(options: MbotDaemonServiceOptions) {
@@ -166,11 +181,12 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.#settingsStore = new WorkbenchSettingsStore({ stateDir, workspaceRoot: options.workspaceRoot, defaultPermissionPolicy: options.permissionPolicy });
     this.engineService = new EngineService({ ...options.engineServiceOptions, brokerEnv: options.brokerEnv, stateDir, workspaceRoot: options.workspaceRoot });
     const companionDistiller = this.#initCompanionDistiller(options, stateDir);
+    const enforceClaude = options.enforceClaudeAvailability ?? (!options.adapters && !options.daemon && !options.brokerClient);
     this.coordinator = new ConversationCoordinator({
       store: this.store, keepDaemonAlive: options.keepDaemonAlive ?? true, workspaceRoot: options.workspaceRoot,
-      settingsStore: this.#settingsStore, defaultHarnessProvider: () => this.#settingsStore.getSettings().defaultHarness,
+      settingsStore: this.#settingsStore, defaultHarnessProvider: () => this.#settingsStore.getSettings().defaultHarness, defaultStartupModelProvider: () => this.#settingsStore.getSettings().defaultStartupModel,
       catalogModelsProvider: () => this.engineService.getCachedModelsCatalog().models, importSourceRoots: options.importSourceRoots,
-      ...(companionDistiller ? { companionDistiller } : {}), poolConfig: { ...buildPoolConfig(options), engineService: this.engineService },
+      ...(companionDistiller ? { companionDistiller } : {}), poolConfig: { ...buildPoolConfig(options), engineService: this.engineService, enforceClaudeAvailability: enforceClaude, defaultStartupModelProvider: () => this.#settingsStore.getSettings().defaultStartupModel },
     });
     this.sessionPool = this.coordinator.sessionPool;
     this.workflowBlackboard = wireWorkflowBlackboardService({
@@ -189,11 +205,10 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.bundledGroups = new BundledGroupSeeder({ store: this.store, stateDir, workspaceRoot: options.workspaceRoot, bundledGroupsDir: options.bundledGroupsDir, workflowStore: this.workflowBlackboard.workflowStore, reloadPartners: () => this.reloadPartners(), listBundledPartners: () => this.listBundledPartners(), restoreBundledPartners: (i) => this.restoreBundledPartners(i), emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }), closeConversationSessions: (id) => this.sessionPool.closeConversationSessions(id) });
     this.sessionPool.setPermissionPolicy(this.#settingsStore.getSettings().permissionPolicy);
     const durable = this.#initDurableQueueAndWake();
-    this.pendingQueueStore = durable.pendingQueueStore;
-    this.pendingQueueRecovery = durable.pendingQueueRecovery;
-    this.managedHarnessStore = durable.managedHarnessStore;
-    this.harnessCompletionWake = durable.harnessCompletionWake;
-    this.managedHarnessManager = this.#initManagedHarnessManager(options);
+    this.pendingQueueStore = durable.pendingQueueStore; this.pendingQueueRecovery = durable.pendingQueueRecovery;
+    this.managedHarnessStore = durable.managedHarnessStore; this.harnessCompletionWake = durable.harnessCompletionWake;
+    this.managedHarnessManager = this.#initManagedHarnessManager(options, enforceClaude);
+    this.dispatchQueueService = createDispatchSubsystem({ store: this.store, sessionPool: this.sessionPool, managedHarnessManager: this.managedHarnessManager, coordinator: this.coordinator }).dispatchQueueService;
     const { expertRuntime, partnerCrud, scheduler, sideQuestion } = this.#createAuxiliaryServices(options);
     this.#expertRuntime = expertRuntime;
     this.#partnerCrud = partnerCrud;
@@ -204,6 +219,8 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.#brokerWatchdog = this.#initBrokerWatchdog(options);
     this.idleReleaseWatcher = this.#initIdleReleaseWatcher(options);
     this.idleReleaseWatcher.start();
+    this.notificationService = new NotificationService({ store: this.store, emitStreamEvent: (e) => this.coordinator.emitStreamEvent(e) });
+    this.#unsubscribeNotifications = this.coordinator.subscribeStream((env) => { this.notificationService.handleStreamEnvelope(env); });
   }
 
   #initDurableQueueAndWake(): { pendingQueueStore: PendingQueueStore; pendingQueueRecovery: PendingQueueRecovery; managedHarnessStore: ManagedHarnessStore; harnessCompletionWake: HarnessCompletionWake } {
@@ -275,37 +292,24 @@ export class MbotDaemonService implements DaemonServiceFacade {
     return new CompanionDistillerService({ runner: this.#companionRunner, sessionStore });
   }
 
-  #initManagedHarnessManager(options: MbotDaemonServiceOptions): ManagedHarnessManager {
-    const managerOptions: ManagedHarnessManagerOptions & {
-      onRunSettled?: (run: ManagedHarnessRunRecord, touchedFiles: readonly string[]) => void;
-    } = {
-      managedStore: this.managedHarnessStore,
-      sqliteStore: this.store,
-      workspaceRoot: options.workspaceRoot,
-      getBrokerClient: () => this.sessionPool.ensureBrokerClient(),
-      emitStreamEvent: (input) => this.coordinator.emitStreamEvent(input),
-      engineService: this.engineService,
-      getSettings: () => this.#settingsStore.getSettings(),
-      getSmartRoutes: () => this.sessionPool.smartRouteStore.listRoutes(),
-      getCachedCatalog: () => this.engineService.getCachedModelsCatalog(),
+  #initManagedHarnessManager(options: MbotDaemonServiceOptions, enforceClaudeAvailability: boolean): ManagedHarnessManager {
+    const managerOptions: ManagedHarnessManagerOptions = {
+      managedStore: this.managedHarnessStore, sqliteStore: this.store, workspaceRoot: options.workspaceRoot, stateDir: this.sessionPool.stateDir,
+      getBrokerClient: () => this.sessionPool.ensureBrokerClient(), emitStreamEvent: (i) => this.coordinator.emitStreamEvent(i),
+      engineService: this.engineService, enforceClaudeAvailability, getSettings: () => this.#settingsStore.getSettings(),
+      getSmartRoutes: () => this.sessionPool.smartRouteStore.listRoutes(), getCachedCatalog: () => this.engineService.getCachedModelsCatalog(),
       getPartnerPassiveModels: (partnerId) => this.sessionPool.registry.getPartnerManifest(partnerId)?.passiveModels,
       runtimeMcpHost: this.sessionPool.runtimeMcpHost,
       onRunSettled: (run, touchedFiles) => {
-        if (run.parentConversationId && touchedFiles.length > 0) {
-          this.coordinator.blackboard.recordManagedHarnessFootprint(run.parentConversationId, touchedFiles);
-        }
+        if (run.parentConversationId && touchedFiles.length > 0) this.coordinator.blackboard.recordManagedHarnessFootprint(run.parentConversationId, touchedFiles);
         recordWorkerReceiptFromRun({ run, touchedFiles, affairsStore: this.workflowBlackboard.affairsStore });
+        this.dispatchQueueService.handleManagedRunSettled(run, touchedFiles);
         void this.harnessCompletionWake.handleRunSettled(run, touchedFiles);
       },
     };
     const manager = new ManagedHarnessManager(managerOptions);
     this.sessionPool.runtimeMcpHost.setHarnessBridgeFactory((ctx) =>
-      manager.createToolBridge({
-        conversationId: ctx.conversationId,
-        threadId: null,
-        partnerId: ctx.partnerId,
-        cwd: ctx.workspaceRoot,
-      }),
+      manager.createToolBridge({ conversationId: ctx.conversationId, threadId: null, partnerId: ctx.partnerId, cwd: ctx.workspaceRoot }),
     );
     return manager;
   }
@@ -407,6 +411,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
   getConversationBlackboard(conversationId: string): ConversationBlackboardSnapshot { return this.coordinator.blackboard.getConversationBlackboard(conversationId); }
   getConversationCompanionSnapshot(conversationId: string): ConversationCompanionSnapshot { return this.coordinator.blackboard.getConversationCompanionSnapshot(conversationId); }
   getConversationExpertRuntime(conversationId: string): ConversationExpertRuntimeSnapshot { return this.#expertRuntime.getConversationExpertRuntime(conversationId); }
+  getConversationDispatchJobs(conversationId: string): DispatchJobsSnapshot { return this.dispatchQueueService.getSnapshot(conversationId); }
   pageBlackboardEntries(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): BlackboardPageResult { return this.coordinator.blackboard.pageBlackboardEntries(input); }
   createBlackboardDigest(input: CreateBlackboardDigestInput): BlackboardDigestRecord[] { return this.coordinator.blackboard.createBlackboardDigest(input); }
   patchBlackboardDigest(input: PatchBlackboardDigestInput): BlackboardDigestRecord[] { return this.coordinator.blackboard.patchBlackboardDigest(input); }
@@ -478,8 +483,10 @@ export class MbotDaemonService implements DaemonServiceFacade {
   scanImports(): ImportCandidateSummary[] { return this.coordinator.scanImports(); }
   executeImport(input: ExecuteImportInput): Promise<ExecuteImportResult> { return this.coordinator.executeImport(input); }
   subscribeStream(listener: (envelope: DaemonStreamEnvelope) => void, options?: { afterSeq?: number; conversationId?: string }): () => void { return this.coordinator.subscribeStream(listener, options); }
+  publishNotification(input: PublishNotificationInput): PublishNotificationResult { return this.notificationService.publish(input); }
 
   async close(options?: DaemonStopOptions): Promise<void> {
+    this.#unsubscribeNotifications();
     this.idleReleaseWatcher.stop();
     this.#brokerWatchdog?.stop();
     this.scheduler.stop();

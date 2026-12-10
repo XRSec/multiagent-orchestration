@@ -4,6 +4,9 @@
   "description": "TunnelFlow 跨平台 SSH 隧道与端口转发管理器（Tauri v2 / Rust / React 19 / TypeScript）研发协同群。",
   "replyMode": "lead",
   "cwdTemplate": "~/IDEA.localized/TunnelFlow",
+  "extraDirTemplates": [
+    "~/IDEA.localized/TunnelFlow"
+  ],
   "members": [
     {
       "partnerId": "lead-orchestrator",

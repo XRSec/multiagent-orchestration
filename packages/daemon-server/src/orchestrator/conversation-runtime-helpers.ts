@@ -39,14 +39,21 @@ import type {
 } from '../contracts.ts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import {
+  resolveAvailableHarnessOrThrow,
+  type ClaudeAvailabilityCheckable,
+} from '../engines/claude-availability-guard.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import {
   inferHarnessFromPartnerAlias,
   resolveHarnessForModel,
   resolveModelOrRouteSelection,
 } from '../engines/model-harness-router.ts';
-import type { SmartRouteSourceAvailabilityCheck } from '../engines/smart-route-resolver.ts';
+import type { SmartRouteSourceAvailabilityCheck, SmartRouteSourceMetricsResolver } from '../engines/smart-route-resolver.ts';
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
+import {
+  assertSmartRouteHasAvailableSource, resolveEffectiveRoutingModel, resolveStartupSmartRouteHarness,
+} from './default-startup-route-helper.ts';
 import {
   extractPartnerMentions,
   resolveEffectivePostMessageMentions,
@@ -59,6 +66,7 @@ import type { ActiveTurnTracker } from './turn-trajectory.ts';
 export {
   extractPartnerMentions,
   inferHarnessFromPartnerAlias,
+  resolveAvailableHarnessOrThrow,
   resolveEffectivePostMessageMentions,
   resolveHarnessForModel,
   resolveModelOrRouteSelection,
@@ -117,7 +125,6 @@ export function ensureBuiltInPartnerRecord(
     description: '全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权',
     defaultHarness: harness,
     modelTier: 'inherit',
-    defaultModel: 'claude-sonnet-4-6',
     mainAgent: true,
     subagent: false,
     allowedTools: [],
@@ -179,6 +186,8 @@ export function resolveRuntimeUpdatePlan(opts: {
   fallbackHarness: HarnessId;
   smartRoutes?: readonly SmartRouteRecord[];
   isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
+  defaultStartupModel?: string | null;
+  getSourceMetrics?: SmartRouteSourceMetricsResolver;
 }): {
   merged: ConversationRuntimeConfig;
   targetHarness?: HarnessId;
@@ -187,19 +196,18 @@ export function resolveRuntimeUpdatePlan(opts: {
 } {
   const mergedBase = mergeConversationRuntimeConfig(opts.prev, opts.patch);
   const currentHarness = opts.prev.harness ?? opts.existing.members[0]?.harness ?? opts.fallbackHarness;
-  const routingModel =
-    mergedBase.modelOverride ??
-    (opts.patch.modelOverride === null && opts.leadPartner && opts.leadPartner.partnerId !== 'default'
-      ? opts.leadPartner.defaultModel
-      : undefined);
+  const fallbackDefault =
+    opts.patch.modelOverride !== undefined && !mergedBase.modelOverride
+      ? resolveEffectiveRoutingModel({ partnerDefaultModel: opts.leadPartner?.defaultModel, defaultStartupModel: opts.defaultStartupModel })
+      : undefined;
+  const routingModel = mergedBase.modelOverride ?? (opts.patch.modelOverride === null ? fallbackDefault : undefined);
   const targetHarness = routingModel
-    ? resolveHarnessForModel(routingModel, opts.patch.harness, opts.catalogModels, currentHarness, opts.smartRoutes, opts.isSourceAvailable)
+    ? resolveHarnessForModel(routingModel, opts.patch.harness, opts.catalogModels, currentHarness, opts.smartRoutes, opts.isSourceAvailable, opts.getSourceMetrics)
     : opts.patch.harness;
   const merged: ConversationRuntimeConfig = targetHarness ? { ...mergedBase, harness: targetHarness } : mergedBase;
-  const effectiveModel =
-    merged.modelOverride ?? (opts.patch.modelOverride !== undefined ? opts.leadPartner?.defaultModel : undefined);
+  const effectiveModel = merged.modelOverride ?? fallbackDefault;
   const routeSelection = effectiveModel
-    ? resolveModelOrRouteSelection(effectiveModel, opts.smartRoutes ?? [], undefined, { isSourceAvailable: opts.isSourceAvailable })
+    ? resolveModelOrRouteSelection(effectiveModel, opts.smartRoutes ?? [], undefined, { isSourceAvailable: opts.isSourceAvailable, getSourceMetrics: opts.getSourceMetrics })
     : null;
   const sessionModel = routeSelection?.routeId ? routeSelection.modelId : effectiveModel;
   const effectiveEffort =
@@ -230,12 +238,15 @@ export function resolveCreateConversationHarness(
   fallbackHarness: HarnessId,
   smartRoutes?: readonly SmartRouteRecord[],
   isSourceAvailable?: SmartRouteSourceAvailabilityCheck,
+  defaultStartupModel?: string | null,
+  getSourceMetrics?: SmartRouteSourceMetricsResolver,
 ): HarnessId | undefined {
   const explicitHarness = parsed.harness ?? parsed.defaultHarness;
-  const requestedModel = parsed.modelOverride?.trim() || undefined;
-  return requestedModel
-    ? resolveHarnessForModel(requestedModel, explicitHarness, catalogModels, fallbackHarness, smartRoutes, isSourceAvailable)
-    : explicitHarness;
+  if (!(parsed.modelOverride?.trim() || defaultStartupModel?.trim())) return explicitHarness;
+  return resolveStartupSmartRouteHarness({
+    requestedModel: parsed.modelOverride, explicitHarness, catalogModels, fallbackHarness,
+    smartRoutes: smartRoutes ?? [], isSourceAvailable, getSourceMetrics, defaultStartupModel,
+  });
 }
 
 export function buildPostMessageRuntimePatch(parsed: {
@@ -262,16 +273,38 @@ export function resolveEffectiveMemberHarness(opts: {
   catalogModels?: readonly CatalogModelEntry[];
   smartRoutes?: readonly SmartRouteRecord[];
   isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
+  getSourceMetrics?: SmartRouteSourceMetricsResolver;
+  engineService?: ClaudeAvailabilityCheckable;
+  fallbackHarness?: HarnessId;
+  enforceClaudeAvailability?: boolean;
+  defaultStartupModel?: string | null;
 }): HarnessId {
   const baseHarness =
     opts.convConfig?.harness ??
     (opts.hasExplicitMemberHarness ? opts.member.harness : undefined) ??
     opts.partner?.defaultHarness ??
     opts.member.harness;
-  const routingModel = opts.convConfig?.modelOverride ?? (opts.member.partnerId !== 'default' ? opts.partner?.defaultModel : undefined);
-  return routingModel
-    ? resolveHarnessForModel(routingModel, baseHarness, opts.catalogModels, baseHarness, opts.smartRoutes, opts.isSourceAvailable)
+  const routingModel = resolveEffectiveRoutingModel({
+    convModelOverride: opts.convConfig?.modelOverride,
+    partnerDefaultModel: opts.partner?.defaultModel,
+    defaultStartupModel: opts.defaultStartupModel,
+  });
+  assertSmartRouteHasAvailableSource({
+    modelId: routingModel, smartRoutes: opts.smartRoutes, isSourceAvailable: opts.isSourceAvailable, getSourceMetrics: opts.getSourceMetrics,
+  });
+  const resolvedHarness = routingModel
+    ? resolveHarnessForModel(routingModel, baseHarness, opts.catalogModels, baseHarness, opts.smartRoutes, opts.isSourceAvailable, opts.getSourceMetrics)
     : baseHarness;
+  if (opts.enforceClaudeAvailability !== false && opts.engineService) {
+    return resolveAvailableHarnessOrThrow({
+      requestedHarness: resolvedHarness,
+      routingModel,
+      catalogModels: opts.catalogModels,
+      engineService: opts.engineService,
+      fallbackHarness: opts.fallbackHarness,
+    });
+  }
+  return resolvedHarness;
 }
 
 export function computeConversationHarnessChange(
@@ -363,7 +396,11 @@ export function selectConversationTargets(
   conversation: ConversationRecord,
   mentions: readonly string[],
 ): { targets: ConversationMemberRecord[]; skipped: ConversationMemberRecord[] } {
-  if (conversation.kind === 'dm') return { targets: conversation.members.slice(0, 1), skipped: [] };
+  const dedicatedId = conversation.dedicatedPartnerId?.trim();
+  if (conversation.kind === 'dm' || dedicatedId) {
+    const solo = (dedicatedId ? conversation.members.find((m) => m.partnerId === dedicatedId) : undefined) ?? conversation.members[0];
+    return solo ? { targets: [solo], skipped: [] } : { targets: [], skipped: [] };
+  }
   const mentionSet = new Set(mentions);
   const validMentioned = conversation.members.filter((m) => mentionSet.has(m.partnerId));
   if (validMentioned.length > 0) {
@@ -405,6 +442,7 @@ export interface PartnerSessionPoolOptions {
   brokerMode?: 'auto' | 'in-process'; brokerClient?: SessionRunnerBrokerClient;
   brokerCliPath?: string; brokerEnv?: Record<string, string>; permissionPolicy?: PermissionPolicy;
   engineService?: EngineService; capabilityRegistry?: CapabilityRegistryService;
+  enforceClaudeAvailability?: boolean; defaultStartupModelProvider?: () => string | null | undefined;
   blackboardStore?: GroupBlackboardStore; sessionLeasePolicy?: Partial<SessionLeasePolicy>;
   onTurnCompleted?: (input: { conversationId: string; partnerId: string; harness: HarnessId; settled: ActiveTurnTracker | null; replyText: string; suppressedNoReply: boolean }) => void;
   emitStreamEvent: StreamEmitter; appendChatMessage: ChatMessageAppender;

@@ -1,0 +1,24 @@
+{
+  "id": "quant-research",
+  "title": "投研与量化群",
+  "description": "量化策略投研、快速情报核验与深度研报协同群。",
+  "replyMode": "lead",
+  "cwdTemplate": "~/IDEA.localized/gate",
+  "extraDirTemplates": [
+    "~/IDEA.localized/gate"
+  ],
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "gemini-quick-intel",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "gemini-deep-research",
+      "role": "specialist"
+    }
+  ]
+}

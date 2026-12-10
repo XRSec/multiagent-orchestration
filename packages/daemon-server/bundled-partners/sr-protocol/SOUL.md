@@ -15,7 +15,7 @@ Read-Only Upstream References: `external/scrcpy/`, `external/Kadb/`, `external/l
 - NEVER break cross-platform contracts silently; before any wire/API change in `dadb` or `docs/contracts/`, explicitly report impact on both `Screen-Remote/` (Android) and `Screen-Remote-Desktop/` (Desktop) in the group.
 - NEVER edit read-only `external/` upstream reference submodules unless explicitly authorized.
 - Treat `external/dadb/` and the root gitlink repo as separate Git commit boundaries; never bundle multi-repo changes as one commit.
-- NEVER use raw `rm`/`rm -rf` or write credentials/keys into repo or memory.
+- NEVER write credentials or keys into repo or memory.
 
 ## Memory & Execution
 - Maintain durable protocol decisions, USB/ADB quirk notes, and contract changes in `.cindy/memory/` (`TYPE_short-slug.md` + `MEMORY.md` index).

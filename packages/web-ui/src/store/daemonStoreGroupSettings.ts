@@ -6,6 +6,7 @@
  */
 import type {
   ConversationDistillMode,
+  ConversationMeta,
   ConversationRecord,
   MemberRole,
   SetDistillModeResult,
@@ -42,6 +43,38 @@ function findConversation(rt: StoreRuntime, conversationId: string): Conversatio
   return rt.getState().conversations.find((c) => c.id === conversationId) ?? null;
 }
 
+function normalizeGroupExtraDirs(rawDirs: readonly unknown[], primaryCwd: string): string[] {
+  const seen = new Set<string>();
+  const cleanPrimary = primaryCwd.trim();
+  const result: string[] = [];
+  for (const dir of rawDirs) {
+    if (typeof dir !== 'string') continue;
+    const trimmed = dir.trim();
+    if (!trimmed || trimmed === cleanPrimary || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= 16) break;
+  }
+  return result;
+}
+
+function buildUpdatedGroupMeta(
+  conv: ConversationRecord,
+  patch: UpdateGroupSettingsPatch,
+  nextCwd: string,
+): ConversationMeta | undefined {
+  const hasExisting = Array.isArray(conv.meta?.extraDirs);
+  if (patch.extraDirs === undefined && (patch.cwd === undefined || !hasExisting)) {
+    return conv.meta;
+  }
+  const rawExtra = patch.extraDirs ?? (conv.meta?.extraDirs ?? []);
+  const normalized = normalizeGroupExtraDirs(rawExtra, nextCwd);
+  const nextMeta: Record<string, unknown> = { ...(conv.meta ?? {}) };
+  if (normalized.length > 0) nextMeta.extraDirs = normalized;
+  else delete nextMeta.extraDirs;
+  return nextMeta as ConversationMeta;
+}
+
 async function updateGroupSettingsAction(
   rt: StoreRuntime,
   conversationId: string,
@@ -55,10 +88,15 @@ async function updateGroupSettingsAction(
     replaceConversationInState(rt, conversationId, updated);
     return updated;
   }
+  const trimmedCwd = patch.cwd !== undefined ? patch.cwd.trim() : '';
+  const nextCwd = trimmedCwd || conv.cwd;
+  const nextMeta = buildUpdatedGroupMeta(conv, patch, nextCwd);
   const nextConv: ConversationRecord = {
     ...conv,
     ...(patch.title !== undefined ? { title: patch.title } : {}),
     ...(patch.replyMode !== undefined ? { replyMode: patch.replyMode } : {}),
+    cwd: nextCwd,
+    ...(nextMeta !== undefined ? { meta: nextMeta } : {}),
   };
   replaceConversationInState(rt, conversationId, nextConv);
   return nextConv;

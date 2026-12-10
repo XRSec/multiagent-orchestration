@@ -27,6 +27,7 @@ import type {
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { isSmartRouteModelId, type ResolvedSmartRouteTarget } from '../engines/smart-route-resolver.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
+import type { ImportSourceRoots } from '../imports/types.ts';
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
 import { createActiveTurnTracker, type ActiveTurnTracker, type TurnWaiter } from './turn-trajectory.ts';
 
@@ -76,7 +77,7 @@ export interface ScopeTurnTarget {
   conversationId: string;
   threadId: string | null;
   partnerId: string;
-  harness: HarnessId;
+  harness: HarnessId; agyAccountId?: string;
   handle: HarnessSessionHandle;
   activeTurn: ActiveTurnTracker | null;
 }
@@ -111,7 +112,7 @@ export interface ScopeTurnHandlerDeps {
       | { kind: 'completed'; replyText: string; suppressedNoReply: boolean; usage?: TurnUsageMetrics }
       | { kind: 'error'; summary: string; code?: string; message?: string; failoverHandled?: boolean },
   ) => void;
-  handledErrorTurnIds?: Set<string>;
+  handledErrorTurnIds?: Set<string>; stateDir?: string; trajectoryRoots?: ImportSourceRoots;
 }
 
 const turnUsageByTracker = new WeakMap<ActiveTurnTracker, TurnUsageMetrics>();
@@ -316,6 +317,10 @@ function handlePermissionResolved(
   });
 }
 
+function resolveTurnTrajectoryRoots(deps: ScopeTurnHandlerDeps): ImportSourceRoots | undefined {
+  return deps.trajectoryRoots ?? (deps.stateDir ? { stateDir: deps.stateDir } : undefined);
+}
+
 function handleTurnCompleted(
   deps: ScopeTurnHandlerDeps,
   target: ScopeTurnTarget,
@@ -341,13 +346,10 @@ function handleTurnCompleted(
   } else {
     const built = settled?.trajectory.buildMeta(completedAt);
     const meta = buildCompletedTurnMeta({
-      store: deps.store,
-      conversationId: target.conversationId,
-      partnerId: target.partnerId,
-      harness: target.harness,
-      externalSessionId: target.handle.externalSessionId,
-      turnId,
-      trajectory: built?.trajectory,
+      store: deps.store, conversationId: target.conversationId, partnerId: target.partnerId,
+      harness: target.harness, externalSessionId: target.handle.externalSessionId,
+      turnId, trajectory: built?.trajectory, agyAccountId: target.agyAccountId,
+      roots: resolveTurnTrajectoryRoots(deps),
     });
     deps.appendChatMessage({
       conversationId: target.conversationId,
@@ -392,7 +394,7 @@ export function emitTurnErrorAndPersist(input: {
   turnId?: string;
   code: string;
   message: string;
-  handledErrorTurnIds?: Set<string>;
+  handledErrorTurnIds?: Set<string>; stateDir?: string; trajectoryRoots?: ImportSourceRoots;
 }): void {
   if (input.turnId && input.handledErrorTurnIds?.has(input.turnId)) return;
   const turnId = input.turnId ?? `err_${randomUUID()}`;

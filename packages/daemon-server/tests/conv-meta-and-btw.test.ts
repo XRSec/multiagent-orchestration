@@ -158,6 +158,7 @@ describe('Track T16: Conversation meta/cwd persistence & zero-tool /btw', () => 
       brokerMode: 'in-process',
       registerAgentsJson: 'none',
     });
+    await service.engineService.upsertClaudeProvider({ id: 'test-claude', name: 'Test Claude', providerKind: 'anthropic-official', activate: true });
     const server = createDaemonHttpServer(service, { port: 0, webUiDistDir: false });
     const addr = await server.start();
     const events: DaemonStreamEnvelope[] = [];
@@ -278,6 +279,7 @@ describe('Track T16: Conversation meta/cwd persistence & zero-tool /btw', () => 
       },
     });
     service.updateSettings({ defaultAuxModel: 'claude-haiku-4-5' });
+    await service.engineService.upsertClaudeProvider({ id: 'test-claude', name: 'Test Claude', providerKind: 'anthropic-official', activate: true });
 
     const server = createDaemonHttpServer(service, { port: 0, webUiDistDir: false });
     const addr = await server.start();
@@ -429,6 +431,7 @@ describe('Track T16: Conversation meta/cwd persistence & zero-tool /btw', () => 
       adapters: { 'claude-code': rig.adapter },
       registerAgentsJson: 'none',
     });
+    await service.engineService.upsertClaudeProvider({ id: 'test-claude', name: 'Test Claude', providerKind: 'anthropic-official', activate: true });
     const server = createDaemonHttpServer(service, { port: 0, webUiDistDir: false });
     const addr = await server.start();
 

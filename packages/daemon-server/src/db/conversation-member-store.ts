@@ -7,11 +7,13 @@
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import {
   GroupSettingsError,
+  normalizeExtraDirs,
   type ConversationMemberRecord,
   type ConversationRecord,
   type GroupReplyMode,
   type MemberRole,
 } from '../contracts.ts';
+import { serializeConversationMeta } from './conversation-meta-migration.ts';
 import type { DaemonSqliteStore } from './sqlite-store.ts';
 
 export interface AddMemberStoreInput {
@@ -38,6 +40,25 @@ function computeNextPosition(members: readonly ConversationMemberRecord[]): numb
   return maxPos + 1;
 }
 
+function readExistingExtraDirs(meta: Record<string, unknown> | undefined): readonly string[] | undefined {
+  if (!meta || !Array.isArray(meta.extraDirs)) return undefined;
+  return meta.extraDirs.filter((item): item is string => typeof item === 'string');
+}
+
+function buildNextGroupMeta(
+  existingMeta: Record<string, unknown> | undefined,
+  rawExtraDirs: readonly string[] | undefined,
+  nextCwd: string,
+  shouldUpdateMeta: boolean,
+): Record<string, unknown> | undefined {
+  if (!shouldUpdateMeta) return existingMeta;
+  const nextMeta: Record<string, unknown> = { ...(existingMeta ?? {}) };
+  const normalized = normalizeExtraDirs(rawExtraDirs, nextCwd);
+  if (normalized.length > 0) nextMeta.extraDirs = normalized;
+  else delete nextMeta.extraDirs;
+  return Object.keys(nextMeta).length > 0 ? nextMeta : undefined;
+}
+
 export class ConversationMemberStore {
   readonly #store: DaemonSqliteStore;
 
@@ -58,7 +79,12 @@ export class ConversationMemberStore {
 
   updateGroupSettings(
     conversationId: string,
-    patch: { readonly title?: string; readonly replyMode?: GroupReplyMode },
+    patch: {
+      readonly title?: string;
+      readonly replyMode?: GroupReplyMode;
+      readonly cwd?: string;
+      readonly extraDirs?: readonly string[];
+    },
   ): ConversationRecord {
     return this.#store.withTransaction(() => {
       const existing = this.assertGroupConversation(conversationId);
@@ -66,11 +92,21 @@ export class ConversationMemberStore {
       if (nextTitle.length === 0) {
         throw new GroupSettingsError(400, 'VALIDATION_ERROR', 'Group title cannot be empty.');
       }
+      const nextCwd = patch.cwd !== undefined ? patch.cwd.trim() : existing.cwd;
+      if (nextCwd.length === 0) {
+        throw new GroupSettingsError(400, 'VALIDATION_ERROR', 'Group working directory cannot be empty.');
+      }
       const nextReplyMode = patch.replyMode ?? existing.replyMode;
+      const shouldUpdateMeta =
+        patch.extraDirs !== undefined || (nextCwd !== existing.cwd && existing.meta?.extraDirs !== undefined);
+      const rawExtraDirs =
+        patch.extraDirs !== undefined ? patch.extraDirs : readExistingExtraDirs(existing.meta);
+      const nextMeta = buildNextGroupMeta(existing.meta, rawExtraDirs, nextCwd, shouldUpdateMeta);
+      const metaJson = serializeConversationMeta(nextMeta);
       const now = new Date().toISOString();
       this.#store.db
-        .prepare('UPDATE conversations SET title = ?, reply_mode = ?, updated_at = ? WHERE id = ?')
-        .run(nextTitle, nextReplyMode, now, conversationId);
+        .prepare('UPDATE conversations SET title = ?, reply_mode = ?, cwd = ?, meta_json = ?, updated_at = ? WHERE id = ?')
+        .run(nextTitle, nextReplyMode, nextCwd, metaJson, now, conversationId);
       return this.#store.getConversation(conversationId)!;
     });
   }

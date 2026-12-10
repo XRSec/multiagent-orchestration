@@ -102,6 +102,7 @@ function buildClaudeLaunch(
     useDefaultAgent,
     sessionMode: request.sessionMode,
     mcpBindings: preparedMcp.activeBindings,
+    addDirs: artifact.addDirs,
     model,
     resumeSessionId: request.resumeExternalSessionId,
     forkSession: Boolean(request.resumeExternalSessionId && request.forkSession),

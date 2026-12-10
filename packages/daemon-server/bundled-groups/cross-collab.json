@@ -1,0 +1,18 @@
+{
+  "id": "cross-collab",
+  "title": "跨界协作",
+  "description": "通用跨领域协作与多智能体任务调度群。",
+  "replyMode": "lead",
+  "cwdTemplate": "~",
+  "extraDirTemplates": [],
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "default",
+      "role": "specialist"
+    }
+  ]
+}

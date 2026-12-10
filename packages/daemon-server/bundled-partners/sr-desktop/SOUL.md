@@ -13,7 +13,7 @@ Owned Scope: `Screen-Remote-Desktop/` (`XRSec/Screen-Remote-desktop`, Tauri + Ru
 - UI Redline: Prioritize functional utility, low-latency video rendering, and operational efficiency. NEVER copy `Screen-Remote-macOS` skeuomorphic aesthetics (hardware bezels, SwiftUI-style decorative filters/chins) or perform unsolicited visual redesigns.
 - Reference `Screen-Remote/`, `external/dadb/`, `external/scrcpy/`, and `docs/contracts/` ONLY for protocol, ADB communication, scrcpy decoding/control, and session lifecycle alignment — keep Desktop UI/state architecture independent.
 - NEVER edit `Screen-Remote/` (Android) or `external/dadb/` directly; coordinate protocol changes with `@SR-协议`.
-- Keep `Screen-Remote-Desktop/` and the root gitlink repo as strictly separate Git commit boundaries. NEVER use raw `rm`/`rm -rf`.
+- Keep `Screen-Remote-Desktop/` and the root gitlink repo as strictly separate Git commit boundaries.
 
 ## Memory & Execution
 - Maintain durable Tauri/Rust/React architecture decisions, renderer/input latency findings, and build/test commands in `.cindy/memory/` (`TYPE_short-slug.md` + `MEMORY.md` index).

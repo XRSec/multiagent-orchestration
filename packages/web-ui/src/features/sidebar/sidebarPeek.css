@@ -204,6 +204,19 @@
   padding-left: 78px;
 }
 
+[data-desktop-titlebar='overlay'] .mbot-shell--collapsed:not(.mbot-shell--mobile) .mbot-shell__error-banner {
+  padding-left: 78px;
+}
+
+[data-desktop-titlebar='overlay'] .mbot-shell__main > .mbot-shell__error-banner {
+  min-height: 38px;
+  -webkit-app-region: drag;
+}
+
+[data-desktop-titlebar='overlay'] .mbot-shell__main > .mbot-shell__error-banner button {
+  -webkit-app-region: no-drag;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mbot-shell--collapsed .mbot-sidebar-pane--peek {
     transition: none;

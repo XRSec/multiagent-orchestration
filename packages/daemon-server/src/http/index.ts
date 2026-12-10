@@ -40,6 +40,11 @@ export { buildCapabilityRoutes } from './capability-routes.ts';
 export { buildBlackboardRoutes } from './blackboard-routes.ts';
 export { buildWorkflowRoutes } from './workflow-routes.ts';
 export { buildGroupSettingsRoutes } from './group-settings-routes.ts';
+export {
+  buildWorkspaceDirectoryRoutes,
+  type WorkspaceDirectoriesResponseData,
+  type WorkspaceDirectoryEntry,
+} from './workspace-dir-routes.ts';
 export { createStaticUiHandler, type StaticUiHandler } from './static-ui-handler.ts';
 export {
   createSseHub,

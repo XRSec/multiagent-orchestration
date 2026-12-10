@@ -113,8 +113,11 @@ export function ModelsCatalogTable() {
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
   const [engineFilter, setEngineFilter] = useState<HarnessId | 'all'>('all');
   const [refreshErr, setRefreshErr] = useState<string | null>(null);
-  const allModels = useMemo(() => resolveEffectiveCatalog(catalog), [catalog]);
   const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
+  const allModels = useMemo(() => {
+    const resolved = resolveEffectiveCatalog(catalog);
+    return claudeAvailable ? resolved : resolved.filter((m) => m.engine !== 'claude-code');
+  }, [catalog, claudeAvailable]);
   const showClaudeTab = useMemo(
     () => shouldShowClaudeCatalogTab(claudeAvailable, allModels),
     [claudeAvailable, allModels],

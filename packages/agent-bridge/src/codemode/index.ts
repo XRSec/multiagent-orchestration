@@ -60,6 +60,28 @@ export {
   type WorkflowStageStatusInput,
 } from './workflow-tools.ts';
 export {
+  DISPATCH_INVALID_INPUT_CODE,
+  DISPATCH_UNAVAILABLE_CODE,
+  createCodemodeDispatchTools,
+  type AcquireVerifyLockInput,
+  type AnswerWorkerInput,
+  type AskLeadInput,
+  type CodemodeDispatchTools,
+  type DispatchDeliveryMode,
+  type DispatchHarnessOption,
+  type DispatchJobInput,
+  type DispatchJobMode,
+  type GroupDispatchToolBridge,
+  type ManageJobAction,
+  type ManageJobInput,
+  type ReleaseVerifyLockInput,
+  type ReleaseVerifyLockResult,
+  type ReplyLeadInput,
+  type ReplyLeadStatus,
+  type VerifyLockHolderInfo,
+  type VerifyLockResult,
+} from './dispatch-tools.ts';
+export {
   createCodemodeToolsApi,
   type CodemodeToolsApi,
   type CreateCodemodeToolsApiOptions,

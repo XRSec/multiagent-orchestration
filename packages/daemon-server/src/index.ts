@@ -11,6 +11,7 @@ export * from './imports/index.ts';
 export * from './orchestrator/index.ts';
 export * from './scheduler/index.ts';
 export * from './settings/settings-store.ts';
+export * from './state-dir.ts';
 export * from './usage/index.ts';
 export * from './http/index.ts';
 
@@ -41,12 +42,61 @@ export interface MbotDaemon {
   stop(options?: DaemonStopOptions): Promise<void>;
 }
 
-export function createMbotDaemon(options: MbotDaemonOptions): MbotDaemon {
-  const service = new MbotDaemonService({
-    ...options,
-    autoStartScheduler: false,
-  });
+interface DaemonRuntimeEnvState {
+  managedDaemonPortEnv: boolean;
+}
 
+async function startMbotDaemonLifecycle(
+  service: MbotDaemonService,
+  httpServer: DaemonHttpServer,
+  options: MbotDaemonOptions,
+  envState: DaemonRuntimeEnvState,
+): Promise<DaemonHttpServerAddress> {
+  await service.reloadPartners();
+  await service.seedBundledGroups();
+  const addr = await httpServer.start();
+  if (!process.env.MBOT_DAEMON_PORT && addr.port > 0) {
+    process.env.MBOT_DAEMON_PORT = String(addr.port);
+    envState.managedDaemonPortEnv = true;
+  }
+  service.sessionPool.runtimeMcpHost.attachExternalBaseUrl(`${addr.baseUrl}/mcp/runtime`);
+  try {
+    await service.reconcileBrokerSessions();
+    if (options.autoStartScheduler !== false) service.startScheduler(options.tickIntervalMs);
+    return addr;
+  } catch (error) {
+    service.stopScheduler();
+    if (envState.managedDaemonPortEnv) {
+      delete process.env.MBOT_DAEMON_PORT;
+      envState.managedDaemonPortEnv = false;
+    }
+    await httpServer.stop().catch(() => {});
+    throw error;
+  }
+}
+
+async function stopMbotDaemonLifecycle(
+  service: MbotDaemonService,
+  httpServer: DaemonHttpServer,
+  envState: DaemonRuntimeEnvState,
+  stopOptions?: DaemonStopOptions,
+): Promise<void> {
+  await httpServer.stop();
+  if (envState.managedDaemonPortEnv) {
+    delete process.env.MBOT_DAEMON_PORT;
+    envState.managedDaemonPortEnv = false;
+  }
+  if (service.isBrokerBacked) {
+    await service.close({ killSessions: stopOptions?.killSessions === true });
+    return;
+  }
+  if (stopOptions?.killSessions === true || stopOptions?.shutdownSessions !== false) {
+    await service.close({ killSessions: true });
+  }
+}
+
+export function createMbotDaemon(options: MbotDaemonOptions): MbotDaemon {
+  const service = new MbotDaemonService({ ...options, autoStartScheduler: false });
   const httpServer = createDaemonHttpServer(service, {
     host: options.host,
     port: options.port,
@@ -59,50 +109,11 @@ export function createMbotDaemon(options: MbotDaemonOptions): MbotDaemon {
         ? options.webUiDistDir
         : path.resolve(options.workspaceRoot, 'packages/web-ui/dist'),
   });
-
-  let managedDaemonPortEnv = false;
-
+  const envState: DaemonRuntimeEnvState = { managedDaemonPortEnv: false };
   return {
     service,
     httpServer,
-    async start() {
-      await service.reloadPartners();
-      await service.seedBundledGroups();
-      const addr = await httpServer.start();
-      if (!process.env.MBOT_DAEMON_PORT && addr.port > 0) {
-        process.env.MBOT_DAEMON_PORT = String(addr.port);
-        managedDaemonPortEnv = true;
-      }
-      service.sessionPool.runtimeMcpHost.attachExternalBaseUrl(`${addr.baseUrl}/mcp/runtime`);
-      try {
-        await service.reconcileBrokerSessions();
-        if (options.autoStartScheduler !== false) {
-          service.startScheduler(options.tickIntervalMs);
-        }
-        return addr;
-      } catch (error) {
-        service.stopScheduler();
-        if (managedDaemonPortEnv) {
-          delete process.env.MBOT_DAEMON_PORT;
-          managedDaemonPortEnv = false;
-        }
-        await httpServer.stop().catch(() => {});
-        throw error;
-      }
-    },
-    async stop(stopOptions) {
-      await httpServer.stop();
-      if (managedDaemonPortEnv) {
-        delete process.env.MBOT_DAEMON_PORT;
-        managedDaemonPortEnv = false;
-      }
-      if (service.isBrokerBacked) {
-        await service.close({ killSessions: stopOptions?.killSessions === true });
-        return;
-      }
-      if (stopOptions?.killSessions === true || stopOptions?.shutdownSessions !== false) {
-        await service.close({ killSessions: true });
-      }
-    },
+    start: () => startMbotDaemonLifecycle(service, httpServer, options, envState),
+    stop: (stopOptions) => stopMbotDaemonLifecycle(service, httpServer, envState, stopOptions),
   };
 }

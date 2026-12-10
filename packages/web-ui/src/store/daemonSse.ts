@@ -22,25 +22,16 @@ import {
   computeReconnectDelayMs, createReconnectCoordinator, toReconnectErrorMessage, withTimeoutRace,
 } from './daemonReconnect.ts';
 import { createSseDeltaBatcher, type SseDeltaBatcher } from './sseDeltaBatcher.ts';
-import { notifyDesktopForStreamEnvelope } from '../utils/desktopBridge.ts';
+import { dispatchNotificationForStreamEnvelope } from '../utils/notificationDispatcher.ts';
 import { readStoredSeq, writeStoredSeq, writeStoredSettings } from './storage.ts';
 
 export { BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS, computeReconnectDelayMs };
 
 const STREAM_EVENT_NAMES = [
-  'turn_event',
-  'message_created',
-  'partner_skipped',
-  'permission_ticket',
-  'handoff_updated',
-  'routine_triggered',
-  'managed_harness_updated',
-  'conversation_upserted',
-  'conversation_deleted',
-  'queue_updated',
-  'messages_rewound',
-  'workflow_updated',
-  'group_wake_updated',
+  'turn_event', 'message_created', 'partner_skipped', 'permission_ticket',
+  'handoff_updated', 'routine_triggered', 'managed_harness_updated',
+  'conversation_upserted', 'conversation_deleted', 'queue_updated',
+  'messages_rewound', 'workflow_updated', 'group_wake_updated', 'notification',
 ] as const satisfies readonly DaemonStreamPayload['type'][];
 
 const MISSING_CONVERSATION_REFRESH_DEBOUNCE_MS = 300;
@@ -343,6 +334,22 @@ function startManagedStream(
   });
 }
 
+function dispatchSseNotification(
+  env: DaemonStreamEnvelope, getState: () => DaemonState,
+  setState: (updater: (prev: DaemonState) => DaemonState) => void, connectSse: (afterSeq?: number) => void,
+): void {
+  const snap = getState();
+  void dispatchNotificationForStreamEnvelope(env, {
+    activeConversationId: snap.activeConversationId,
+    isSettingsOpen: snap.activeNav === 'settings',
+    onNavigateConversation: (conversationId, threadId) => {
+      const rt = runtimeByConnectFn.get(connectSse);
+      setState((prev) => ({ ...prev, activeConversationId: conversationId, activeThreadId: threadId ?? null, activeNav: 'chat' }));
+      if (rt) void rt.loadConversationScope(conversationId);
+    },
+  });
+}
+
 export function createSseController(
   getClient: () => DaemonApiClient,
   getState: () => DaemonState,
@@ -356,7 +363,7 @@ export function createSseController(
   const focusSync = createFocusTurnsSync({ getClient, getState, setState });
   const deltaBatcher = createControllerDeltaBatcher(setState, (env) => {
     missingConvRefresher.onEnvelope(env);
-    void notifyDesktopForStreamEnvelope(env, { partners: getState().partners });
+    dispatchSseNotification(env, getState, setState, connectSse);
     options?.onEnvelope?.(env);
   }, options);
   const closeCurrentStream = (): void => { cancelPending?.(); cancelPending = null; deltaBatcher.flush(); watchdog.stop(); eventSource = closeEventSourceSafely(eventSource); };

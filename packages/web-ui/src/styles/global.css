@@ -290,6 +290,7 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 38px;
   padding: 8px 20px;
   border-bottom: 1px solid var(--status-danger);
   background-color: var(--status-danger-soft);

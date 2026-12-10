@@ -93,4 +93,14 @@ export {
   resolveModelOrRouteSelection,
   resolveScopeRuntimeModelAndEnv,
 } from './model-harness-router.ts';
+export {
+  assertClaudeHarnessAvailableForOpen,
+  CLAUDE_PROVIDER_DISABLED_CODE,
+  CLAUDE_PROVIDER_DISABLED_MESSAGE,
+  ClaudeProviderDisabledError,
+  isClaudeHarnessEnabledInConfig,
+  isExplicitClaudeModelId,
+  resolveAvailableHarnessOrThrow,
+  type ClaudeAvailabilityCheckable,
+} from './claude-availability-guard.ts';
 export { EngineService, type EngineServiceOptions } from './engine-service.ts';

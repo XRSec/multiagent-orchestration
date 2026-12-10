@@ -20,6 +20,7 @@ import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { canAttemptAgyAccountFailover, recordAgyTurnDispatchMeta, recordPassiveAgyAccountFailure, recordPassiveAgySettledOutcome, tryScheduleAgyAccountFailover } from './agy-account-failover.ts';
 import { connectBrokerClient, reconcileBrokerSessions, type ReconciledSessionRegistration } from './broker-reconciler.ts';
 import { resolvePoolRuntimeTransport, respondScopePermissionTicket, type PartnerSessionPoolOptions } from './conversation-runtime-helpers.ts';
+import { resolveEffectiveRoutingModel } from './default-startup-route-helper.ts';
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
 import { persistInterruptedTurnIfNeeded, type TurnInterruptReason } from './interrupted-turn-helper.ts';
 import { PartnerRegistryManager } from './partner-registry.ts';
@@ -74,15 +75,19 @@ export class PartnerSessionPool {
     failoverPromptAssembler?: FailoverPromptAssembler;
     onSyncAgyModelTier?: AgyModelTierSyncHook;
     onScopeIdleAfterSettle?: (pooled: PooledScopeSession) => void | Promise<void>;
+    onDispatchTurnSettled?: (input: { conversationId: string; threadId: string | null; partnerId: string; outcome: 'completed' | 'error'; summary: string }) => void;
   };
   #permissionPolicy?: PermissionPolicy;
   #brokerClient?: SessionRunnerBrokerClient;
   #brokerConnectPromise?: Promise<SessionRunnerBrokerClient>;
   #engineService?: EngineService;
+  readonly #enforceClaudeAvailability: boolean; readonly #defaultStartupModelProvider?: () => string | null | undefined;
+  #closed = false;
 
   constructor(options: PartnerSessionPoolOptions) {
     this.#store = options.store;
     this.#engineService = options.engineService;
+    this.#enforceClaudeAvailability = options.enforceClaudeAvailability ?? true; this.#defaultStartupModelProvider = options.defaultStartupModelProvider;
     this.#importStore = options.importStore ?? new DaemonImportStore(options.store);
     this.#stateDir = path.resolve(options.stateDir ?? path.join(options.workspaceRoot, '.mbot'));
     this.#smartRouteStore = new SmartRouteStore(this.#stateDir);
@@ -107,7 +112,7 @@ export class PartnerSessionPool {
     this.#appendChatMessage = options.appendChatMessage;
     this.#handleEvent = createScopeTurnEventHandler({
       store: options.store, emitStreamEvent: options.emitStreamEvent, appendChatMessage: options.appendChatMessage,
-      handledErrorTurnIds: this.#handledErrorTurnIds,
+      stateDir: this.#stateDir, handledErrorTurnIds: this.#handledErrorTurnIds,
       canFailoverTurnError: (target, settled, err) =>
         Boolean(this.findFailoverForTracker(target, settled, err.code, err.message)) ||
         canAttemptAgyAccountFailover(target as PooledScopeSession, settled, `${err.code} ${err.message}`, this.#engineService),
@@ -134,6 +139,8 @@ export class PartnerSessionPool {
   get smartRouteStore(): SmartRouteStore { return this.#smartRouteStore; }
   get runtimeMcpHost(): RuntimeMcpHost { return this.#runtimeMcpHost; }
   get permissionPolicy(): PermissionPolicy | undefined { return this.#permissionPolicy; }
+  get engineService(): EngineService | undefined { return this.#engineService; }
+  get enforceClaudeAvailability(): boolean { return this.#enforceClaudeAvailability; }
   get routeSourceAvailabilityCheck() { return createEngineRouteSourceAvailabilityChecker(this.#engineService); }
 
   setOnTurnCompleted(cb: PartnerSessionPoolOptions['onTurnCompleted']): void { this.#hooks.onTurnCompleted = cb; }
@@ -143,6 +150,7 @@ export class PartnerSessionPool {
   setFailoverPromptAssembler(cb: FailoverPromptAssembler): void { this.#hooks.failoverPromptAssembler = cb; }
   setOnSyncAgyModelTier(cb: AgyModelTierSyncHook): void { this.#hooks.onSyncAgyModelTier = cb; }
   setOnScopeIdleAfterSettle(cb: (pooled: PooledScopeSession) => void | Promise<void>): void { this.#hooks.onScopeIdleAfterSettle = cb; }
+  setOnDispatchTurnSettled(cb: (input: { conversationId: string; threadId: string | null; partnerId: string; outcome: 'completed' | 'error'; summary: string }) => void): void { this.#hooks.onDispatchTurnSettled = cb; }
   setLaunchSpecResolver(resolver: (input: { conversationId: string; partnerId: string; harness: HarnessId }) => SessionLaunchSpec | undefined): void { this.#hooks.launchSpecResolver = resolver; }
   reloadPartners(): Promise<RegisteredPartnerRecord[]> { return this.#registry.reloadPartners(); }
   setPartnerDefaultHarness(partnerId: string, harness: HarnessId): Promise<RegisteredPartnerRecord> { return this.#registry.setPartnerDefaultHarness(partnerId, harness); }
@@ -150,7 +158,8 @@ export class PartnerSessionPool {
 
   getActiveRouteHarness(conversationId: string, threadId: string | null, partnerId: string, modelOverride?: string): HarnessId | undefined {
     const active = this.#activeRouteTargets.get(buildScopeKey(conversationId, threadId, partnerId));
-    return active && active.routeModelId === modelOverride ? active.target.engine : undefined;
+    if (!active || active.routeModelId !== modelOverride) return undefined;
+    return !this.routeSourceAvailabilityCheck || this.routeSourceAvailabilityCheck(active.target) ? active.target.engine : undefined;
   }
 
   clearScopeExternalSessionBinding(conversationId: string, partnerId: string, nextHarness: HarnessId, threadId?: string | null): void {
@@ -192,6 +201,7 @@ export class PartnerSessionPool {
   }
 
   async ensureBrokerClient(): Promise<SessionRunnerBrokerClient> {
+    if (this.#closed) throw new Error('PartnerSessionPool is closed.');
     if (this.#brokerClient) return this.#brokerClient;
     if (!this.#brokerConnectPromise) {
       this.#brokerConnectPromise = connectBrokerClient({ stateDir: this.#stateDir, brokerCliPath: this.#brokerCliPath, brokerEnv: this.#brokerEnv })
@@ -237,7 +247,7 @@ export class PartnerSessionPool {
       input, scopeKey: buildScopeKey(input.conversationId, input.threadId, input.partnerId),
       sessions: this.#sessions, activeRouteTargets: this.#activeRouteTargets, smartRouteStore: this.#smartRouteStore,
       registry: this.#registry, runtimeMcpHost: this.#runtimeMcpHost, blackboardStore: this.#blackboardStore, store: this.#store,
-      engineService: this.#engineService, permissionPolicy: this.#permissionPolicy, sessionLeasePolicy: this.#sessionLeasePolicy,
+      engineService: this.#engineService, enforceClaudeAvailability: this.#enforceClaudeAvailability, permissionPolicy: this.#permissionPolicy, sessionLeasePolicy: this.#sessionLeasePolicy, defaultStartupModel: this.#defaultStartupModelProvider?.(),
       launchSpec: input.launchOverride ?? this.#hooks.launchSpecResolver?.(input), onSyncAgyModelTier: this.#hooks.onSyncAgyModelTier,
       compilePartner: (p, h, cwd) => this.compilePartner(p, h, cwd), openHandle: (h, req) => this.openHandle(h, req),
       closeScopeSession: (k) => this.closeScopeSession(k), registerPooledSession: (s, seq, rel) => this.registerPooledSession(s, seq, rel),
@@ -327,6 +337,7 @@ export class PartnerSessionPool {
   }
 
   async closeAll(options?: DaemonStopOptions): Promise<void> {
+    this.#closed = true;
     const res = await disposeAllPooledSessions({
       sessions: this.#sessions, idleMeta: this.#idleMeta, daemonIdToScopeKey: this.#daemonIdToScopeKey,
       runtimeMcpHost: this.#runtimeMcpHost, brokerClient: this.#brokerClient, daemon: this.#daemon, engineService: this.#engineService, options,
@@ -348,7 +359,7 @@ export class PartnerSessionPool {
   }
 
   private createTurnRouteState(pooled: PooledScopeSession, input: DispatchScopeInput): TurnRouteAttemptState | undefined {
-    const routeModelId = input.routeModelId ?? this.#store.getConversationRuntimeConfig(input.conversationId)?.modelOverride;
+    const routeModelId = input.routeModelId ?? resolveEffectiveRoutingModel({ convModelOverride: this.#store.getConversationRuntimeConfig(input.conversationId)?.modelOverride, partnerDefaultModel: this.#store.getPartner(input.partnerId)?.defaultModel, defaultStartupModel: this.#defaultStartupModelProvider?.() });
     const active = this.#activeRouteTargets.get(pooled.scopeKey);
     return buildTurnRouteAttemptState({
       routeModelId, promptText: input.promptText, rawPromptText: input.rawPromptText,
@@ -466,6 +477,8 @@ export class PartnerSessionPool {
         return;
       }
     }
+    const dispatchSummary = outcome.kind === 'completed' ? (outcome.suppressedNoReply ? 'NO_REPLY' : outcome.replyText.trim()) : outcome.summary;
+    this.#hooks.onDispatchTurnSettled?.({ conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId, outcome: outcome.kind, summary: dispatchSummary });
     this.scheduleNextQueuedDrain(pooled);
   }
 

@@ -4,6 +4,9 @@
   "description": "XRSec/cloudflare-email-manager（Cloudflare Workers + D1/R2 + Vue 3）研发与邮件运维协同群，推进专属 CLI 与前端体验增强。",
   "replyMode": "lead",
   "cwdTemplate": "~/IDEA.localized/cloudflare-email-manager",
+  "extraDirTemplates": [
+    "~/IDEA.localized/cloudflare-email-manager"
+  ],
   "members": [
     {
       "partnerId": "lead-orchestrator",

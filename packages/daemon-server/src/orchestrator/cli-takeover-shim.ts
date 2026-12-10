@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EngineService } from '../engines/engine-service.ts';
+import { materializeSafeRmShim, mergeSafeRmShimEnv, prependPathDir } from './safe-rm-shim.ts';
 
 export interface MaterializedCliShims {
   readonly shimDir: string;
@@ -348,6 +349,7 @@ export function materializeCliTakeoverShims(stateDir: string): MaterializedCliSh
   writeFileIfChanged(path.join(shimDir, 'mbot_agy.cmd'), '@echo off\r\nnode "%~dp0mbot_agy" %*\r\n', false);
   writeFileIfChanged(path.join(shimDir, 'mbot-claude.cmd'), '@echo off\r\nnode "%~dp0mbot-claude" %*\r\n', false);
   writeFileIfChanged(path.join(shimDir, 'mbot_claude.cmd'), '@echo off\r\nnode "%~dp0mbot_claude" %*\r\n', false);
+  materializeSafeRmShim(stateDir);
   return {
     shimDir,
     mbotAgyPath,
@@ -357,17 +359,12 @@ export function materializeCliTakeoverShims(stateDir: string): MaterializedCliSh
   };
 }
 
-function stripShimDirFromPath(rawPath: string, shimDir: string): string {
-  const resolvedShimDir = path.resolve(shimDir);
-  return rawPath.split(path.delimiter).map((e) => e.trim()).filter((e) => e && path.resolve(e) !== resolvedShimDir).join(path.delimiter);
-}
-
 export function buildCliTakeoverEnv(options: BuildCliTakeoverEnvOptions): Record<string, string> {
   const { shimDir } = materializeCliTakeoverShims(options.stateDir);
-  const cleanBasePath = stripShimDirFromPath(options.basePath ?? process.env.PATH ?? '', shimDir);
-  const nextPath = cleanBasePath ? `${shimDir}${path.delimiter}${cleanBasePath}` : shimDir;
+  const baseEnv = options.basePath !== undefined ? { PATH: options.basePath } : process.env;
+  const pathEnv = prependPathDir(undefined, shimDir, baseEnv);
   return {
-    PATH: nextPath,
+    ...pathEnv,
     MBOT_DAEMON_PORT: String(options.daemonPort),
     MBOT_PARENT_CONVERSATION_ID: options.conversationId,
     MBOT_PARENT_THREAD_ID: options.threadId ?? '',
@@ -382,14 +379,16 @@ function parsePositivePort(raw: number | string | undefined): number | undefined
 
 export function mergePrimaryCliTakeoverEnv(options: MergePrimaryTakeoverEnvOptions): Record<string, string> | undefined {
   const daemonPort = parsePositivePort(options.daemonPort) ?? parsePositivePort(process.env.MBOT_DAEMON_PORT);
-  if (!daemonPort) return options.extraEnv;
-  const takeoverEnv = buildCliTakeoverEnv({
-    stateDir: options.stateDir,
-    daemonPort,
-    conversationId: options.conversationId,
-    threadId: options.threadId,
-    partnerId: options.partnerId,
-    basePath: options.extraEnv?.PATH ?? process.env.PATH,
-  });
-  return { ...(options.extraEnv ?? {}), ...takeoverEnv };
+  if (!daemonPort) {
+    return mergeSafeRmShimEnv({ stateDir: options.stateDir, extraEnv: options.extraEnv });
+  }
+  const { shimDir } = materializeCliTakeoverShims(options.stateDir);
+  const mergedWithPath = prependPathDir(options.extraEnv, shimDir);
+  return {
+    ...mergedWithPath,
+    MBOT_DAEMON_PORT: String(daemonPort),
+    MBOT_PARENT_CONVERSATION_ID: options.conversationId,
+    MBOT_PARENT_THREAD_ID: options.threadId ?? '',
+    MBOT_PARENT_PARTNER_ID: options.partnerId ?? '',
+  };
 }

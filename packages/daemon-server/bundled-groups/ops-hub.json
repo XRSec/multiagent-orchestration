@@ -4,6 +4,10 @@
   "description": "远程服务器（VPS1 等）与本机 macOS 软件、CLI 工具链、代理网络配置及定时任务的长期运维台账与协同频道。",
   "replyMode": "lead",
   "cwdTemplate": "~",
+  "extraDirTemplates": [
+    "~/IDEA.localized/cliproxyapi",
+    "~/IDEA.localized/Clash-Rule-Custom"
+  ],
   "members": [
     {
       "partnerId": "lead-orchestrator",

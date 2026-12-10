@@ -24,19 +24,13 @@ import { formatEpochHandoffPrompt, type EpochHandoffPacket } from '../blackboard
 import type { BlackboardDigestRecord, BlackboardPageResult } from '../blackboard/types.ts';
 import type {
   ChatMessageRecord, ConversationBlackboardSnapshot, ConversationCompanionSnapshot,
-  ConversationRecord, CreateBlackboardDigestInput, PatchBlackboardDigestInput, SenderKind,
+  ConversationRecord, CreateBlackboardDigestInput, DispatchJobRecord, PatchBlackboardDigestInput, SenderKind,
 } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import {
-  buildConversationBlackboardSnapshot,
-  buildCoordinatorHandoffPacket,
-  buildCreateDigestPatch,
-  buildMutateDigestPatch,
-  collectActiveAffairHints,
-  collectActiveGroupDigestHints,
-  extractTouchedFiles,
-  isEpochHydrationNeeded,
-  runBeat1WithAsyncBackfill,
+  HARNESS_SWITCH_DRAIN_TIMEOUT_MS, awaitWithFailOpenTimeout, buildConversationBlackboardSnapshot, buildCoordinatorHandoffPacket,
+  buildCreateDigestPatch, buildMutateDigestPatch, collectActiveAffairHints, collectActiveGroupDigestHints, extractTouchedFiles,
+  isEpochHydrationNeeded, recordDeterministicTurnEntry, resolveCoordinatorRosterBlock, runBeat1WithAsyncBackfill,
 } from './blackboard-coordinator-helpers.ts';
 import { resolveTurnEpochUsageAndSync } from './epoch-usage-helper.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
@@ -52,8 +46,10 @@ export interface BlackboardCoordinatorOptions {
   readonly getSessionRole?: (conversationId: string, partnerId?: string) => SessionRole | undefined;
   readonly prewarmTokens?: number;
   readonly rolloverTokens?: number;
+  readonly harnessSwitchDrainTimeoutMs?: number;
   readonly stateDir?: string;
   readonly getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
+  readonly getDispatchJobs?: (conversationId: string) => readonly DispatchJobRecord[];
   readonly appendChatMessage: (input: {
     conversationId: string; threadId?: string | null; senderKind: SenderKind; senderId: string;
     content: string; mentions?: string[]; turnId?: string; meta?: Record<string, unknown>;
@@ -78,8 +74,11 @@ export class BlackboardCoordinator {
   readonly #getSessionRole?: (conversationId: string, partnerId?: string) => SessionRole | undefined;
   readonly #prewarmTokens: number;
   readonly #rolloverTokens: number;
+  readonly #harnessSwitchDrainTimeoutMs: number;
   readonly #stateDir?: string;
   readonly #getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
+  #getDispatchJobs?: BlackboardCoordinatorOptions['getDispatchJobs'];
+  readonly #rosterFingerprints = new Map<string, string>();
   readonly #appendChatMessage: BlackboardCoordinatorOptions['appendChatMessage'];
   readonly #pendingWork = new Map<string, Promise<void>>();
   readonly #hydratedEpochIds = new Set<string>();
@@ -99,8 +98,10 @@ export class BlackboardCoordinator {
     this.#getSessionRole = options.getSessionRole;
     this.#prewarmTokens = options.prewarmTokens ?? EPOCH_SOFT_PREWARM_TOKENS;
     this.#rolloverTokens = options.rolloverTokens ?? EPOCH_HARD_ROLLOVER_TOKENS;
+    this.#harnessSwitchDrainTimeoutMs = options.harnessSwitchDrainTimeoutMs ?? HARNESS_SWITCH_DRAIN_TIMEOUT_MS;
     this.#stateDir = options.stateDir;
     this.#getPartnerDelegates = options.getPartnerDelegates;
+    this.#getDispatchJobs = options.getDispatchJobs;
     this.#appendChatMessage = options.appendChatMessage;
   }
 
@@ -108,6 +109,7 @@ export class BlackboardCoordinator {
   get companionDistiller(): CompanionDistillerService | undefined { return this.#companionDistiller; }
   setAffairsStore(affairsStore?: GroupAffairsStore): void { this.#affairsStore = affairsStore; }
   setWorkflowStore(workflowStore?: GroupWorkflowStore): void { this.#workflowStore = workflowStore; }
+  setDispatchJobsProvider(provider?: BlackboardCoordinatorOptions['getDispatchJobs']): void { this.#getDispatchJobs = provider; }
   isCompactOrLearnCommand(content: string): boolean { return SLASH_COMPACT_LEARN_RE.test(content.trim()); }
 
   recordManagedHarnessFootprint(conversationId: string, touchedFiles: readonly string[]): void {
@@ -203,7 +205,7 @@ export class BlackboardCoordinator {
     nextHarness: HarnessId;
     reason?: string;
   }): Promise<{ previousEpoch: SessionEpochRecord; nextEpoch: SessionEpochRecord; packet: EpochHandoffPacket }> {
-    await this.awaitPendingRollovers(input.conversationId);
+    await awaitWithFailOpenTimeout(this.awaitPendingRollovers(input.conversationId), this.#harnessSwitchDrainTimeoutMs);
     const previousEpoch = this.#epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.previousHarness);
     const packet = this.buildHandoffPacket(input.conversationId, previousEpoch.epochNo + 1);
     const endEntrySeq = this.getLatestEntrySeq(input.conversationId);
@@ -244,6 +246,7 @@ export class BlackboardCoordinator {
       affairs: this.#affairsStore?.listAffairs(input.conversationId),
       workflow: this.#workflowStore?.getWorkflowSnapshot(input.conversationId),
       sinceMs: cursor?.lastTurnAtMs,
+      resolveRosterBlock: (mode) => resolveCoordinatorRosterBlock({ store: this.#store, conversationId: input.conversationId, partnerId: input.partnerId, mode, fingerprints: this.#rosterFingerprints, getPartnerDelegates: this.#getPartnerDelegates, getDispatchJobs: this.#getDispatchJobs }),
     });
     if (assembled.mode === 'snapshot' && handoffPrompt) {
       this.#hydratedEpochIds.add(activeEpoch.id);
@@ -274,40 +277,32 @@ export class BlackboardCoordinator {
     const distillMode = this.#blackboard.getConversationDistillMode(input.conversationId);
     const sessionRole = this.#getSessionRole?.(input.conversationId, input.partnerId) ?? 'primary';
     const allowDistill = shouldDistillConversation(sessionRole, distillMode);
-    if (!allowDistill) {
-      this.#blackboard.upsertCursor({ conversationId: input.conversationId, partnerId: input.partnerId, estimatedTokens: contextTokens, lastTurnAtMs: Date.now() });
+    if (!allowDistill || !this.#companionDistiller || input.suppressedNoReply) {
+      recordDeterministicTurnEntry({
+        blackboard: this.#blackboard, conversationId: input.conversationId, partnerId: input.partnerId,
+        settled: input.settled, managedFiles: this.drainManagedHarnessFootprint(input.conversationId),
+        replyText: input.replyText, suppressedNoReply: input.suppressedNoReply, cwd: conv?.cwd, contextTokens, deltaEstimate,
+      });
     } else {
-      this.persistOrEnqueueBeat2({ ...input, cwd: conv?.cwd, contextTokens, deltaEstimate });
+      this.enqueueDistilledBeat2({ ...input, cwd: conv?.cwd, contextTokens, deltaEstimate, distiller: this.#companionDistiller });
     }
     this.scheduleThresholdLifecycle(input.conversationId, input.partnerId, updatedEpoch, contextTokens, allowDistill);
   }
 
-  private persistOrEnqueueBeat2(input: {
+  private enqueueDistilledBeat2(input: {
     conversationId: string; partnerId: string; settled: ActiveTurnTracker | null;
-    replyText: string; suppressedNoReply: boolean; cwd?: string; contextTokens: number; deltaEstimate: number;
+    replyText: string; suppressedNoReply: boolean; cwd?: string; contextTokens: number; deltaEstimate: number; distiller: CompanionDistillerService;
   }): void {
-    const rawBytes = Buffer.byteLength(input.replyText, 'utf8');
     const managedFiles = this.drainManagedHarnessFootprint(input.conversationId);
+    const rawBytes = Buffer.byteLength(input.replyText, 'utf8');
     const touchedFiles = Array.from(new Set([...extractTouchedFiles(input.settled), ...managedFiles])).slice(0, 32);
-    const summary = input.suppressedNoReply ? 'NO_REPLY (silent turn)' : input.replyText.replace(/\s+/g, ' ').trim().slice(0, 200);
-    if (!this.#companionDistiller || input.suppressedNoReply) {
-      recordPostTurnEntry(this.#blackboard, {
-        conversationId: input.conversationId, actorId: input.partnerId, summary, cwd: input.cwd ?? null,
-        rawMessageId: input.settled?.turnId, rawBytes, touchedFiles, updateCursorPartnerId: input.partnerId,
-        contextTokens: input.contextTokens, deltaTokensEstimate: input.deltaEstimate,
-      });
-      return;
-    }
-    this.#blackboard.upsertCursor({
-      conversationId: input.conversationId, partnerId: input.partnerId,
-      estimatedTokens: input.contextTokens, lastTurnAtMs: Date.now(),
-    });
+    this.#blackboard.upsertCursor({ conversationId: input.conversationId, partnerId: input.partnerId, estimatedTokens: input.contextTokens, lastTurnAtMs: Date.now() });
     const pendingUserText = this.#pendingTurnUserTexts.get(input.conversationId);
     this.#pendingTurnUserTexts.delete(input.conversationId);
     const activeDigests = collectActiveGroupDigestHints(this.#blackboard, input.conversationId);
     const activeAffairs = collectActiveAffairHints(this.#affairsStore, input.conversationId);
     const footprint = buildToolFootprintDigest({ summary: `${input.partnerId} turn`, rawBytes, touchedFiles });
-    void this.#companionDistiller.enqueueBeat2PostTurn({
+    void input.distiller.enqueueBeat2PostTurn({
       conversationId: input.conversationId, actorId: input.partnerId, content: input.replyText,
       userText: pendingUserText, assistantReply: input.replyText,
       rawMessageId: input.settled?.turnId, cwd: input.cwd, toolFootprint: footprint, touchedFiles, activeDigests,

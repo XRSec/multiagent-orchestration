@@ -12,6 +12,7 @@ import type { HarnessId, PermissionMode, SidebarShortcutsConfig } from '../../ty
 import { harvestWorkspaceOptions } from '../home/homeModel.ts';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, PERMISSION_MODE_ORDER } from '../model-selector/index.ts';
 import { isClaudeHarnessAvailable } from './providerAvailability.ts';
+import { NotificationSettingsCard } from './NotificationSettingsCard.tsx';
 
 interface RadioPillOption<T extends string> {
   readonly value: T;
@@ -312,6 +313,7 @@ export function GeneralSettingsSection() {
       />
       <DefaultHarnessChoiceCard defaultHarness={settings.defaultHarness} claudeAvailable={claudeAvailable} disabled={settingsSaving} onSelectHarness={(defaultHarness) => void persistPatch({ defaultHarness })} />
       <SidebarShortcutsCard shortcuts={settings.sidebarShortcuts} onToggle={(key, next) => void persistPatch({ sidebarShortcuts: { [key]: next } })} />
+      <NotificationSettingsCard />
     </div>
   );
 }

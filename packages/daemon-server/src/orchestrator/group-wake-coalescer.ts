@@ -5,7 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../contracts.ts.
  */
 import type { DatabaseSync } from 'node:sqlite';
-import type { ConversationRecord, GroupWakeRecord, MessageDispatchResult } from '../contracts.ts';
+import type { ConversationRecord, MessageDispatchResult } from '../contracts.ts';
 import { asNumber, asOptString, asString, type SqlRow } from '../db/schema.ts';
 import { buildScopeKey } from '../db/sqlite-store.ts';
 import type { StreamEmitter } from './scope-turn-handler.ts';
@@ -19,6 +19,7 @@ export interface GroupWakeEntry {
   readonly threadId: string | null;
   readonly partnerId: string;
   readonly latestUserMessageId: string;
+  readonly pendingMessageIds: readonly string[];
   readonly count: number;
   readonly latestContentPreview: string;
   readonly updatedAt: string;
@@ -74,6 +75,7 @@ CREATE TABLE IF NOT EXISTS group_pending_wakes (
   thread_id TEXT,
   partner_id TEXT NOT NULL,
   latest_user_message_id TEXT NOT NULL,
+  pending_message_ids_json TEXT,
   count INTEGER NOT NULL,
   latest_content_preview TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -84,14 +86,41 @@ CREATE INDEX IF NOT EXISTS idx_group_pending_wakes_conv_thread
 
 function initGroupWakeSchema(db: DatabaseSync): void {
   db.exec(GROUP_PENDING_WAKES_SCHEMA_SQL);
+  const cols = db.prepare('PRAGMA table_info(group_pending_wakes)').all() as Array<{ name?: string }>;
+  if (!cols.some((c) => c.name === 'pending_message_ids_json')) {
+    db.exec('ALTER TABLE group_pending_wakes ADD COLUMN pending_message_ids_json TEXT;');
+  }
+}
+
+function dedupeNonEmptyStrings(items: readonly unknown[]): string[] {
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (typeof item === 'string' && item.length > 0) seen.add(item);
+  }
+  return [...seen];
+}
+
+function parsePendingMessageIds(raw: unknown, latestUserMessageId: string): string[] {
+  const fallback = latestUserMessageId ? [latestUserMessageId] : [];
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback;
+    const out = dedupeNonEmptyStrings(parsed);
+    return out.length > 0 ? out : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function mapGroupWakeRow(row: SqlRow): GroupWakeEntry {
+  const latestUserMessageId = asString(row.latest_user_message_id);
   return {
     conversationId: asString(row.conversation_id),
     threadId: asOptString(row.thread_id) ?? null,
     partnerId: asString(row.partner_id),
-    latestUserMessageId: asString(row.latest_user_message_id),
+    latestUserMessageId,
+    pendingMessageIds: parsePendingMessageIds(row.pending_message_ids_json, latestUserMessageId),
     count: asNumber(row.count),
     latestContentPreview: asString(row.latest_content_preview),
     updatedAt: asString(row.updated_at),
@@ -101,7 +130,7 @@ function mapGroupWakeRow(row: SqlRow): GroupWakeEntry {
 function hydratePendingWakes(db: DatabaseSync, entries: Map<string, GroupWakeEntry>): void {
   const rows = db
     .prepare(
-      'SELECT wake_key, conversation_id, thread_id, partner_id, latest_user_message_id, count, latest_content_preview, updated_at FROM group_pending_wakes ORDER BY updated_at ASC',
+      'SELECT wake_key, conversation_id, thread_id, partner_id, latest_user_message_id, pending_message_ids_json, count, latest_content_preview, updated_at FROM group_pending_wakes ORDER BY updated_at ASC',
     )
     .all() as SqlRow[];
   for (const row of rows) {
@@ -113,10 +142,11 @@ function upsertPendingWakeRow(db: DatabaseSync, wakeKey: string, entry: GroupWak
   db.prepare(
     `INSERT INTO group_pending_wakes (
       wake_key, conversation_id, thread_id, partner_id,
-      latest_user_message_id, count, latest_content_preview, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      latest_user_message_id, pending_message_ids_json, count, latest_content_preview, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(wake_key) DO UPDATE SET
       latest_user_message_id = excluded.latest_user_message_id,
+      pending_message_ids_json = excluded.pending_message_ids_json,
       count = excluded.count,
       latest_content_preview = excluded.latest_content_preview,
       updated_at = excluded.updated_at`,
@@ -126,6 +156,7 @@ function upsertPendingWakeRow(db: DatabaseSync, wakeKey: string, entry: GroupWak
     entry.threadId,
     entry.partnerId,
     entry.latestUserMessageId,
+    JSON.stringify(entry.pendingMessageIds),
     entry.count,
     entry.latestContentPreview,
     entry.updatedAt,
@@ -147,11 +178,17 @@ export class GroupWakeCoalescer {
   recordPendingWake(input: RecordGroupWakeInput): GroupWakeEntry {
     const key = makeWakeKey(input.conversationId, input.threadId, input.partnerId);
     const prev = this.#entries.get(key);
+    const prevIds = prev?.pendingMessageIds ?? [];
+    const pendingMessageIds =
+      input.userMessageId && !prevIds.includes(input.userMessageId)
+        ? [...prevIds, input.userMessageId]
+        : [...prevIds];
     const entry: GroupWakeEntry = {
       conversationId: input.conversationId,
       threadId: input.threadId,
       partnerId: input.partnerId,
       latestUserMessageId: input.userMessageId,
+      pendingMessageIds,
       count: (prev?.count ?? 0) + 1,
       latestContentPreview: summarizePreview(input.content),
       updatedAt: input.nowIso ?? new Date().toISOString(),
@@ -165,7 +202,7 @@ export class GroupWakeCoalescer {
     return this.#entries.get(makeWakeKey(conversationId, threadId, partnerId)) ?? null;
   }
 
-  listAllPendingWakes(): GroupWakeRecord[] {
+  listAllPendingWakes(): GroupWakeEntry[] {
     return this.listPendingWakes();
   }
 

@@ -11,11 +11,12 @@ import type {
 } from './trajectory.ts';
 import type { ConversationAgentMode, ConversationRuntimeConfig, EffortLevel, PermissionMode } from './engines.ts';
 import type { PartnerSourceOrigin, PassiveModelsConfig } from './settings.ts';
-import type { BlackboardDigestRecord, PartnerSkillGrant } from './phase7.ts';
+import type { BlackboardDigestRecord, ConversationMeta, PartnerSkillGrant } from './phase7.ts';
 import type { ManagedHarnessRunRecord } from './managedHarness.ts';
 import type { MessagesRewoundStreamPayload, QueueUpdatedStreamPayload } from './historyActions.ts';
 import type { WorkflowUpdatedStreamPayload } from './workflow.ts';
 import type { GroupWakeUpdatedPayload, TurnTrajectorySegment } from './t46.ts';
+import type { NotificationStreamPayload } from './notifications.ts';
 
 export * from './imports.ts';
 export type {
@@ -42,6 +43,7 @@ export * from './routines.ts';
 export * from './workflow.ts';
 export * from './t46.ts';
 export * from './plugins.ts';
+export * from './notifications.ts';
 
 export const HARNESS_IDS = ['agy', 'claude-code'] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
@@ -134,7 +136,7 @@ export interface ConversationRecord {
   updatedAt: string;
   archivedAt?: string | null;
   trashedAt?: string | null;
-  meta?: Record<string, unknown>;
+  meta?: ConversationMeta;
   runtimeConfig?: ConversationRuntimeConfig | null;
   agentMode?: ConversationAgentMode;
   modelOverride?: string | null;
@@ -195,7 +197,7 @@ export interface ChatMessageRecord {
   mentions: string[];
   clientMsgId?: string;
   turnId?: string;
-  meta?: Record<string, unknown>;
+  meta?: ConversationMeta;
   createdAt: string;
 }
 
@@ -279,7 +281,8 @@ export type DaemonStreamPayload =
   | QueueUpdatedStreamPayload
   | MessagesRewoundStreamPayload
   | WorkflowUpdatedStreamPayload
-  | GroupWakeUpdatedPayload;
+  | GroupWakeUpdatedPayload
+  | NotificationStreamPayload;
 
 export interface DaemonStreamEnvelope {
   seq: number;

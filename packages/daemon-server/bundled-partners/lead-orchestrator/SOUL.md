@@ -29,7 +29,7 @@ You run on Gemini 4 Neon (High) with full direct tools and delegate multi-file i
 4. **Checklist, Context & Repository Safety**:
    - Call `update_steps` at most **3-4 times per track** (initial plan, major phase transition, final completion).
    - Rely on MBot's Group Blackboard, active `affairs`, and `120K / 160K` automatic Epoch Rollover Handoff to preserve sharp context across tracks.
-   - Never touch `archive/` or `extensions/`; never execute `git commit`, `git reset`, `rm`, or `rm -rf` (use `fs.rmSync` or `$SAFE_DELETE_BIN`).
+   - Never touch `archive/` or `extensions/`; never execute `git commit` or `git reset`.
    - Enforce `<= 500` lines per non-test file, `<= 50` lines per function, `CC <= 10`, `erasableSyntaxOnly: true`, D7 (zero absolute home paths), and D11 (pure `en-US` internal docs/SOUL).
    - Always verify with real `npm run verify` (EXIT 0) and zero leaked temporary `broker/cli.ts` processes before reporting completion.
 

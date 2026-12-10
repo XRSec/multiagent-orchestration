@@ -24,7 +24,7 @@ import { resolveSubagentStatusLabel, statusToBadgeTone } from './SubagentNestedT
 import { ThinkingFold } from './ThinkingFold.tsx';
 import { CollapsedStepGroup, getPartnerAvatarStyle, getPartnerInitials } from './TrajectoryTree.tsx';
 import {
-  buildTrajectoryGroups, describeSubagentCall, formatDurationMs,
+  buildTrajectoryGroups, describeSubagentCall, formatDurationMs, formatTrajectoryUnavailableReason,
   hasTrajectoryContent, parseMessageTrajectoryMeta, resolveTrajectoryDurationMs,
 } from './trajectoryModel.ts';
 import './chat.css';
@@ -240,7 +240,7 @@ function ProcessConversationPair({ userText, partnerId, partnerName, metaTag, mo
 
 function ProcessNotice({ error, unavailable, reason }: { error: string | null; unavailable: boolean; reason?: string }) {
   if (error) return <div className="mbot-process-route__notice mbot-process-route__notice--error" role="alert"><AlertCircle size={14} aria-hidden="true" /><span>{error}</span></div>;
-  if (unavailable) return <div className="mbot-process-route__notice" role="status"><Terminal size={14} aria-hidden="true" /><span>{reason || '原始 CLI 会话轨迹文件已删除或不可用。'}</span></div>;
+  if (unavailable) return <div className="mbot-process-route__notice" role="status"><Terminal size={14} aria-hidden="true" /><span>{formatTrajectoryUnavailableReason(reason)}</span></div>;
   return null;
 }
 function ProcessRouteTabs({ activeTab, hasSessionRef, onSelect }: { activeTab: RouteTabId; hasSessionRef: boolean; onSelect: (tab: RouteTabId) => void }) {

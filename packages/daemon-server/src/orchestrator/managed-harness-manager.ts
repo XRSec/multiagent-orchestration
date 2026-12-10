@@ -63,9 +63,11 @@ export interface ManagedHarnessManagerOptions {
   readonly managedStore: ManagedHarnessStore;
   readonly sqliteStore: DaemonSqliteStore;
   readonly workspaceRoot: string;
+  readonly stateDir?: string;
   readonly getBrokerClient: () => Promise<SessionRunnerBrokerClient>;
   readonly emitStreamEvent: StreamEmitter;
   readonly engineService?: EngineService;
+  readonly enforceClaudeAvailability?: boolean;
   readonly getSettings?: () => WorkbenchSettings;
   readonly getSmartRoutes?: () => SmartRouteRecord[];
   readonly getCachedCatalog?: () => ModelsCatalogResponse | undefined;
@@ -97,6 +99,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   readonly #waiters = new Map<string, Set<(run: ManagedHarnessRunRecord) => void>>();
   readonly #notifiedSettledRunIds = new Set<string>();
   readonly #scoutUnbinds = new Map<string, () => void>();
+  readonly #pendingSteers = new Map<string, string[]>();
   #closing = false;
 
   constructor(options: ManagedHarnessManagerOptions) {
@@ -139,7 +142,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       harness: input.harness, model: input.model, providerId: input.providerId, routeId: input.routeId,
       accountId: input.accountId, parentPartner, settings: this.#opts.getSettings?.(),
       smartRoutes: this.#opts.getSmartRoutes?.() ?? [], engineService: this.#opts.engineService,
-      cachedCatalog: this.#opts.getCachedCatalog?.(),
+      cachedCatalog: this.#opts.getCachedCatalog?.(), enforceClaudeAvailability: this.#opts.enforceClaudeAvailability,
     };
     const baseModelInfo = resolveManagedHarnessModelAndEnv({ ...resolveInput, resolveAgyIsolation: false });
     const dup = findRecentDuplicateRunningHarness(this.listManagedHarnesses(input.parentConversationId), {
@@ -179,7 +182,11 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     throw err;
   }
 
-  async steerManagedHarness(runId: string, text: string): Promise<SteerManagedHarnessResult> {
+  async steerManagedHarness(
+    runId: string,
+    text: string,
+    options?: { queueOnFallback?: boolean },
+  ): Promise<SteerManagedHarnessResult> {
     const existing = this.#opts.managedStore.getRun(runId);
     if (!existing) throw new Error(`Managed harness run "${runId}" not found.`);
     const active = this.#activeRuns.get(runId);
@@ -187,6 +194,11 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       return { runId, ok: false, outcome: 'not_running', reason: `Run status is ${existing.status}` };
     }
     const res = await active.handle.steer({ text });
+    if (res.outcome === 'fallback_queued' && options?.queueOnFallback !== false) {
+      const queue = this.#pendingSteers.get(runId) ?? [];
+      queue.push(text);
+      this.#pendingSteers.set(runId, queue);
+    }
     return { runId, ok: true, outcome: res.outcome, ...(res.reason ? { reason: res.reason } : {}) };
   }
 
@@ -294,6 +306,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     for (const runId of [...this.#activeRuns.keys()]) {
       this.#cleanupActiveRun(runId, closeSessions);
     }
+    this.#pendingSteers.clear();
     this.#waiters.clear();
   }
 
@@ -321,6 +334,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       const brokerClient = await this.#opts.getBrokerClient();
       const request = buildManagedOpenSessionRequest({
         initial, input, artifact, sessionMode, useDefaultAgent, modelInfo,
+        stateDir: this.#opts.stateDir ?? path.join(this.#opts.workspaceRoot, '.mbot'),
       });
       const handle = await brokerClient.openSession(request);
       const unsubscribe = handle.subscribe((event) => this.#onTurnEvent(initial.runId, event), { afterSeq: 0 });
@@ -342,6 +356,13 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     const active = this.#activeRuns.get(runId);
     const extId = active?.handle.externalSessionId ?? current.externalSessionId;
     const withExt = extId && extId !== current.externalSessionId ? { ...current, externalSessionId: extId } : current;
+    if (event.kind === 'turn_completed') {
+      const nextSteer = this.#popPendingSteer(runId);
+      if (nextSteer !== undefined) {
+        this.#dispatchQueuedSteer(runId, withExt, nextSteer, event.timestamp || new Date().toISOString());
+        return;
+      }
+    }
     const updated = applyTurnEventToRun(withExt, event, event.timestamp || new Date().toISOString());
     if (updated === current) return;
     this.#reportAgyTurnErrorIfNeeded(updated, event);
@@ -413,7 +434,30 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     }
   }
 
+  #popPendingSteer(runId: string): string | undefined {
+    const queue = this.#pendingSteers.get(runId);
+    if (!queue || queue.length === 0) return undefined;
+    const next = queue.shift();
+    if (queue.length === 0) this.#pendingSteers.delete(runId);
+    return next;
+  }
+
+  #dispatchQueuedSteer(runId: string, run: ManagedHarnessRunRecord, text: string, nowIso: string): void {
+    const active = this.#activeRuns.get(runId);
+    if (!active) return;
+    this.#persistAndEmit({ ...run, updatedAt: nowIso });
+    void active.handle.sendPrompt({ text }).catch((err: unknown) => {
+      if (this.#closing) return;
+      const latest = this.getManagedHarness(runId) ?? run;
+      if (isTerminalStatus(latest.status)) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.#persistAndEmit(buildFailedRunRecord(latest, `Queued steer dispatch failed: ${msg}`));
+      this.#cleanupActiveRun(runId, true);
+    });
+  }
+
   #cleanupActiveRun(runId: string, closeSession: boolean): void {
+    this.#pendingSteers.delete(runId);
     releaseScoutReadonlyBinding(this.#scoutUnbinds, runId);
     const active = this.#activeRuns.get(runId);
     if (!active) return;

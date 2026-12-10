@@ -1,15 +1,14 @@
 {
   "id": "default",
   "name": "MBot",
-  "description": "全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权",
+  "description": "MBot 工作台核心管家：专职管理本机运行态数据迁移、伙伴与能力配置、群工作区规范及日常通用调度",
   "modelTier": "inherit",
-  "defaultHarness": "claude-code",
+  "defaultHarness": "agy",
   "defaultEffort": "medium",
   "ultracode": false,
   "defaultPermissionMode": "bypass",
   "mainAgent": true,
   "subagent": true,
-  "mbotControlEnabled": true,
   "inheritCustomizations": false,
   "nativeTools": [
     "read_file",

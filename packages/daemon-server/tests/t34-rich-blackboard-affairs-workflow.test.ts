@@ -348,7 +348,7 @@ describe('T34 daemon-server rich blackboard, affairs, and workflow e2e', () => {
     assert.ok(projectedEntries[0]?.summary);
 
     const filteredByCwd = await dmDefaultBound.tools.board_read!({
-      cwd: groupWorkspace,
+      cwd: groupConv.cwd,
       preset: 'affairs_only',
     });
     assert.equal(filteredByCwd.conversationId, groupConv.id);

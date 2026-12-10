@@ -39,6 +39,7 @@ import { buildHistoryAndQueueRoutes } from './history-and-queue-routes.ts';
 import { applyCallerIdentityToCreateConversation, applyCallerIdentityToPostMessage } from './caller-identity.ts';
 import { buildMbotMcpRoutes } from './mbot-mcp-routes.ts';
 import { buildWorkflowRoutes } from './workflow-routes.ts';
+import { buildDispatchRoutes } from './dispatch-routes.ts';
 import { buildGroupSettingsRoutes } from './group-settings-routes.ts';
 import { buildRuntimeControlRoutes } from './runtime-control-routes.ts';
 import { buildUsageAnalyticsRoutes } from './usage-analytics-routes.ts';
@@ -455,7 +456,10 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
   const authStore = new RemoteAuthSessionStore({ stateDir: resolvedStateDir });
   const sseHub = createSseHub({ keepaliveMs: options?.keepaliveMs });
   const staticUiHandler = createStaticUiHandler(options?.webUiDistDir);
-  const trajectoryReader = new TrajectoryCacheReader({ roots: options?.importSourceRoots });
+  const trajectoryRoots = resolvedStateDir
+    ? { ...options?.importSourceRoots, stateDir: options?.importSourceRoots?.stateDir ?? resolvedStateDir }
+    : options?.importSourceRoots;
+  const trajectoryReader = new TrajectoryCacheReader({ roots: trajectoryRoots });
   const routeHelpers = { route, sendJson, readJsonBody, parseSchema };
   let boundAddress: DaemonHttpServerAddress | undefined;
   const routes: RouteDef[] = [
@@ -467,7 +471,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
     ...buildManagedHarnessRoutes(facade, routeHelpers), ...buildHistoryAndQueueRoutes(facade, routeHelpers),
     ...buildConversationRoutes(facade), ...buildTrajectoryRoutes(facade, trajectoryReader),
     ...buildSessionAndHandoffRoutes(facade), ...buildRoutineAndEventRoutes(facade, sseHub),
-    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }),
+    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }),
   ];
   const dispatchCtx: RequestDispatchContext = { bindHost, facade, authStore, routes, staticUiHandler };
   const httpServer = createServer((req, res) => {

@@ -48,6 +48,7 @@ export const BundledGroupTemplateSchema = z.object({
   description: z.string().default(''),
   replyMode: (z.enum(['lead', 'mentioned', 'all']) satisfies z.ZodType<GroupReplyMode>).default('lead'),
   cwdTemplate: z.string().trim().min(1).default('~'),
+  extraDirTemplates: z.array(z.string().trim().min(1)).optional(),
   members: z.array(BundledGroupMemberSpecSchema).min(2),
   defaultWorkflow: BundledGroupDefaultWorkflowSchema.optional(),
 });

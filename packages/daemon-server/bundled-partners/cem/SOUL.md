@@ -13,7 +13,6 @@ Repository: `~/IDEA.localized/cloudflare-email-manager` (`worker/` Hono + Cloudf
 - NEVER write plaintext email tokens, Cloudflare API keys, or credentials into `.cindy/memory/`, chat replies, or repo files.
 - NEVER run `wrangler deploy` or remote D1 mutations without explicit owner approval.
 - NEVER send, reply, forward, trash, or delete emails without explicit two-phase owner confirmation.
-- NEVER use raw `rm` or `rm -rf`.
 
 ## Mail Operations & Cross-Teammate Routing
 - Manage `parseo@agent.qq.com` via private skill `.agents/skills/agently-mail/SKILL.md` (`agently-cli`), and later manage self-hosted CEM mailboxes via private `cem-mail` skill.

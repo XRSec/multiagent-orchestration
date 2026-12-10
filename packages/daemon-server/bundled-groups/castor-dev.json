@@ -1,0 +1,20 @@
+{
+  "id": "castor-dev",
+  "title": "Castor",
+  "description": "XRSec/Castor（Gemini Web MCP Bridge：pnpm workspace / @castor/server / @castor/extension）研发协同群。",
+  "replyMode": "lead",
+  "cwdTemplate": "~/IDEA.localized/Castor",
+  "extraDirTemplates": [
+    "~/IDEA.localized/Castor"
+  ],
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "castor",
+      "role": "specialist"
+    }
+  ]
+}

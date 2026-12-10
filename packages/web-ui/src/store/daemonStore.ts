@@ -61,6 +61,7 @@ export interface SendMessageOptions {
   conversationId: string;
   threadId?: string | null;
   content: string;
+  clientMsgId?: string;
   mentions?: string[];
   requestedSkills?: string[];
   deliveryMode?: MessageDeliveryMode;
@@ -251,11 +252,10 @@ function buildConversationActions(rt: StoreRuntime, drafts: ComposerDraftPersist
     async sendMessage(input) {
       const scopeKey = toScopeKey(input.conversationId, input.threadId ?? null);
       const result = await rt.getClient().postMessage({ ...input, threadId: input.threadId ?? null });
-      drafts.clearDraftNow(scopeKey);
+      if ((rt.getState().draftsByScope[scopeKey] ?? '') === input.content) drafts.clearDraftNow(scopeKey);
       rt.setState((prev) => ({
         ...prev,
-        draftsByScope: { ...prev.draftsByScope, [scopeKey]: '' },
-        replyTargetByScope: { ...prev.replyTargetByScope, [scopeKey]: null },
+        ...((prev.draftsByScope[scopeKey] ?? '') === input.content ? { draftsByScope: { ...prev.draftsByScope, [scopeKey]: '' }, replyTargetByScope: { ...prev.replyTargetByScope, [scopeKey]: null } } : {}),
         messagesByScope: { ...prev.messagesByScope, [scopeKey]: mergeConversationMessages(prev.messagesByScope[scopeKey] ?? [], [result.userMessage]) },
         lastDispatchesByScope: { ...prev.lastDispatchesByScope, [scopeKey]: result.dispatches },
       }));

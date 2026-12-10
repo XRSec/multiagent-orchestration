@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import {
-  BundledGroupTemplateSchema, GroupSettingsError, RestoreBundledGroupsInputSchema,
+  BundledGroupTemplateSchema, GroupSettingsError, MAX_GROUP_EXTRA_DIRS, RestoreBundledGroupsInputSchema,
   type BundledGroupTemplate, type BundledGroupTemplateSummary, type ConversationMemberRecord,
   type ConversationRecord, type DaemonBundledGroupsFacade, type ListBundledGroupsResult,
   type ListBundledPartnersResult, type MemberRole, type RegisteredPartnerRecord,
@@ -20,6 +20,7 @@ import {
 import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { ensureWorkflowSeeded, seedCoreDevWorkflowIfMissing } from './bundled-group-workflow-helper.ts';
+import { ensureGroupDedicatedWorkspaceDir, expandTildeDir, isHomeDirPath } from './group-workspace-dir.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 
 const DEFAULT_BUNDLED_GROUPS_DIR = fileURLToPath(new URL('../../bundled-groups', import.meta.url));
@@ -59,6 +60,39 @@ export function resolveBundledGroupCwd(cwdTemplate: string, workspaceRoot: strin
     if (fs.statSync(candidate).isDirectory()) return candidate;
   } catch { /* Fall back to workspaceRoot when target directory does not exist. */ }
   return path.resolve(workspaceRoot);
+}
+
+function resolveExistingDirCandidate(raw: string, workspaceRoot: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || isHomeDirPath(trimmed)) return null;
+  const expanded = expandTildeDir(trimmed);
+  const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(workspaceRoot, expanded);
+  try {
+    return fs.statSync(resolved).isDirectory() ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveBundledGroupExtraDirs(
+  tpl: BundledGroupTemplate,
+  workspaceRoot: string,
+  dedicatedCwd: string,
+): string[] {
+  const rawCandidates = [
+    ...(tpl.extraDirTemplates ?? []),
+    ...(tpl.cwdTemplate && !isHomeDirPath(tpl.cwdTemplate) ? [tpl.cwdTemplate] : []),
+  ];
+  const seen = new Set<string>([dedicatedCwd]);
+  const out: string[] = [];
+  for (const raw of rawCandidates) {
+    const resolved = resolveExistingDirCandidate(raw, workspaceRoot);
+    if (!resolved || seen.has(resolved)) continue;
+    seen.add(resolved);
+    out.push(resolved);
+    if (out.length >= MAX_GROUP_EXTRA_DIRS) break;
+  }
+  return out;
 }
 
 function sortGroupTemplates(entries: BundledGroupTemplate[]): BundledGroupTemplate[] {
@@ -327,7 +361,8 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
   #createGroupFromTemplate(tpl: BundledGroupTemplate, resolvedMembers: readonly ResolvedMember[]): ConversationRecord {
     const id = buildBundledConversationId(tpl.id);
     const now = new Date().toISOString();
-    const cwd = resolveBundledGroupCwd(tpl.cwdTemplate, this.#workspaceRoot);
+    const cwd = ensureGroupDedicatedWorkspaceDir(this.#stateDir, id);
+    const extraDirs = resolveBundledGroupExtraDirs(tpl, this.#workspaceRoot, cwd);
     const members: ConversationMemberRecord[] = resolvedMembers.map((m, position) => ({
       conversationId: id, partnerId: m.partnerId, harness: m.harness, role: m.role, position, lastSeenSeq: 0,
     }));
@@ -339,7 +374,7 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
       cwd,
       keepAlive: true,
       members,
-      meta: { bundledGroupId: tpl.id },
+      meta: { bundledGroupId: tpl.id, ...(extraDirs.length > 0 ? { extraDirs } : {}) },
       archivedAt: null,
       trashedAt: null,
       createdAt: now,
@@ -352,7 +387,8 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
     tpl: BundledGroupTemplate,
     resolvedMembers: readonly ResolvedMember[],
   ): Promise<ConversationRecord> {
-    const resolvedCwd = resolveBundledGroupCwd(tpl.cwdTemplate, this.#workspaceRoot);
+    const resolvedCwd = ensureGroupDedicatedWorkspaceDir(this.#stateDir, existing.id);
+    const extraDirs = resolveBundledGroupExtraDirs(tpl, this.#workspaceRoot, resolvedCwd);
     const targetIds = new Set(resolvedMembers.map((m) => m.partnerId));
     const removedAny = existing.members.some((m) => !targetIds.has(m.partnerId));
     if (this.#closeConversationSessions && (existing.cwd !== resolvedCwd || removedAny)) {
@@ -363,7 +399,7 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
         title: tpl.title,
         replyMode: tpl.replyMode,
         cwd: resolvedCwd,
-        meta: { bundledGroupId: tpl.id },
+        meta: { bundledGroupId: tpl.id, extraDirs: extraDirs.length > 0 ? extraDirs : null },
         trashed: false,
       });
       this.#replaceGroupMembersInTx(existing.id, existing.members, resolvedMembers);

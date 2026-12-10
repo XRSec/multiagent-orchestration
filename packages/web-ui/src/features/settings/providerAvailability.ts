@@ -4,15 +4,18 @@
  * Exports/Usage: Export isClaudeHarnessAvailable, isAgyHarnessAvailable, getSmartRouteSourceAvailability, and summary/visibility helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
-import type {
-  AgyApiProviderProfile,
-  AntigravityAccountSummary,
-  CatalogModelEntry,
-  ClaudeProviderProfile,
-  EngineRuntimeStatus,
-  PassiveModelsConfig,
-  SmartRouteSource,
-  SmartRouteSourceTier,
+import {
+  extractSmartRouteId,
+  type AgyApiProviderProfile,
+  type AntigravityAccountSummary,
+  type CatalogModelEntry,
+  type ClaudeProviderProfile,
+  type EngineRuntimeStatus,
+  type HarnessId,
+  type PassiveModelsConfig,
+  type SmartRouteRecord,
+  type SmartRouteSource,
+  type SmartRouteSourceTier,
 } from '../../types/index.ts';
 
 export interface ProviderAvailabilityContext {
@@ -41,6 +44,8 @@ export interface SmartRouteSourceAvailability {
 export interface RouteAvailabilitySummary {
   readonly availableCount: number;
   readonly offlineCount: number;
+  readonly deletedCount: number;
+  readonly disconnectedCount: number;
   readonly totalCount: number;
   readonly summaryLabel: string | null;
 }
@@ -120,22 +125,202 @@ export function findFirstAvailableSourceIndex(
   return sources.findIndex((source) => getSmartRouteSourceAvailability(source, ctx).available);
 }
 
+export function isSourceDeleted(availability: SmartRouteSourceAvailability): boolean {
+  return (
+    availability.status === 'deleted' ||
+    availability.reason === 'missing' ||
+    availability.reason === '已删除'
+  );
+}
+
+function formatRouteAvailabilitySummaryLabel(
+  availableCount: number,
+  totalCount: number,
+  deletedCount: number,
+  disconnectedCount: number,
+): string | null {
+  if (deletedCount === 0 && disconnectedCount === 0) return null;
+  if (deletedCount > 0 && disconnectedCount > 0) {
+    return `${availableCount}/${totalCount} 可用 · ${deletedCount} 已删除 / ${disconnectedCount} 已断开`;
+  }
+  if (deletedCount > 0) {
+    return `${availableCount}/${totalCount} 可用 · ${deletedCount} 供应商已删除`;
+  }
+  return `${availableCount}/${totalCount} 可用 · ${disconnectedCount} 已断开`;
+}
+
 export function summarizeRouteAvailability(
   sources: readonly SmartRouteSource[],
   ctx: ProviderAvailabilityContext,
 ): RouteAvailabilitySummary {
   const totalCount = sources.length;
   let availableCount = 0;
+  let deletedCount = 0;
+  let disconnectedCount = 0;
   for (const source of sources) {
-    if (getSmartRouteSourceAvailability(source, ctx).available) availableCount += 1;
+    const availability = getSmartRouteSourceAvailability(source, ctx);
+    if (availability.available) {
+      availableCount += 1;
+    } else if (isSourceDeleted(availability)) {
+      deletedCount += 1;
+    } else {
+      disconnectedCount += 1;
+    }
   }
   const offlineCount = totalCount - availableCount;
   return {
     availableCount,
     offlineCount,
+    deletedCount,
+    disconnectedCount,
     totalCount,
-    summaryLabel: offlineCount > 0 ? `${availableCount}/${totalCount} 可用 · ${offlineCount} 已断开` : null,
+    summaryLabel: formatRouteAvailabilitySummaryLabel(availableCount, totalCount, deletedCount, disconnectedCount),
   };
+}
+
+const EXPLICIT_CLAUDE_MODEL_RE = /^(?:claude[-/]|sonnet|opus|haiku|fable|anthropic\/claude|(?:claude|imported|cc-switch):)/i;
+
+function hasAvailableAgyCatalogModel(
+  modelId: string,
+  catalog?: readonly CatalogModelEntry[],
+): boolean {
+  if (!catalog || catalog.length === 0) return false;
+  return catalog.some((entry) => entry.id === modelId && entry.engine === 'agy' && entry.available !== false);
+}
+
+function isConfiguredClaudeProviderModel(
+  modelId: string,
+  claudeProviders: readonly ClaudeProviderProfile[],
+): boolean {
+  for (const provider of claudeProviders) {
+    if (provider.models?.some((m) => m.id.trim() === modelId)) return true;
+    const slots = provider.modelSlots;
+    if (!slots) continue;
+    const slotIds = [
+      slots.defaultModel,
+      slots.fableModel,
+      slots.opusModel,
+      slots.sonnetModel,
+      slots.haikuModel,
+      slots.subagentModel,
+    ];
+    if (slotIds.some((id) => id?.trim() === modelId)) return true;
+  }
+  return false;
+}
+
+export function isDirectModelOwnedByClaudeProvider(
+  modelId: string | null | undefined,
+  catalog: readonly CatalogModelEntry[] | undefined,
+  claudeProviders: readonly ClaudeProviderProfile[],
+): boolean {
+  const clean = modelId?.trim();
+  if (!clean || extractSmartRouteId(clean)) return false;
+  if (hasAvailableAgyCatalogModel(clean, catalog)) return false;
+  const matches = catalog?.filter((entry) => entry.id === clean) ?? [];
+  if (matches.length > 0 && matches.every((entry) => entry.engine === 'claude-code')) return true;
+  if (isConfiguredClaudeProviderModel(clean, claudeProviders)) return true;
+  return EXPLICIT_CLAUDE_MODEL_RE.test(clean);
+}
+
+export interface DefaultModeAvailabilityResult {
+  readonly available: boolean;
+  readonly engine: HarnessId;
+  readonly reasonLabel: string | null;
+}
+
+function resolveSmartRouteDefaultAvailability(
+  routeId: string,
+  defaultHarness: HarnessId,
+  smartRoutes: readonly SmartRouteRecord[],
+  availabilityCtx: ProviderAvailabilityContext,
+): DefaultModeAvailabilityResult {
+  const route = smartRoutes.find((r) => r.id === routeId);
+  const firstAvailable = route?.sources.find(
+    (source) => getSmartRouteSourceAvailability(source, availabilityCtx).available,
+  );
+  if (firstAvailable) {
+    return { available: true, engine: firstAvailable.engine, reasonLabel: null };
+  }
+  return {
+    available: false,
+    engine: route?.sources[0]?.engine ?? defaultHarness,
+    reasonLabel: '模型不可用',
+  };
+}
+
+export function resolveDefaultModeAvailability(params: {
+  readonly defaultStartupModel?: string | null;
+  readonly defaultHarness: HarnessId;
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly catalog?: readonly CatalogModelEntry[];
+  readonly availabilityCtx: ProviderAvailabilityContext;
+}): DefaultModeAvailabilityResult {
+  const claudeOk = isClaudeHarnessAvailable(
+    params.availabilityCtx.claudeProviders,
+    params.availabilityCtx.activeClaudeProviderId,
+  );
+  const clean = params.defaultStartupModel?.trim() || '';
+  const routeId = extractSmartRouteId(clean);
+  if (routeId) {
+    return resolveSmartRouteDefaultAvailability(routeId, params.defaultHarness, params.smartRoutes, params.availabilityCtx);
+  }
+  if (clean && isDirectModelOwnedByClaudeProvider(clean, params.catalog, params.availabilityCtx.claudeProviders)) {
+    return claudeOk
+      ? { available: true, engine: 'claude-code', reasonLabel: null }
+      : { available: false, engine: 'claude-code', reasonLabel: '模型不可用' };
+  }
+  if (clean && hasAvailableAgyCatalogModel(clean, params.catalog)) {
+    return { available: true, engine: 'agy', reasonLabel: null };
+  }
+  if (params.defaultHarness === 'claude-code' && !claudeOk) {
+    return { available: false, engine: 'claude-code', reasonLabel: '模型不可用' };
+  }
+  return { available: true, engine: params.defaultHarness, reasonLabel: null };
+}
+
+export function resolveEffectiveDefaultEngine(params: {
+  readonly defaultStartupModel?: string | null;
+  readonly defaultHarness?: HarnessId;
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly catalog?: readonly CatalogModelEntry[];
+  readonly availabilityCtx: ProviderAvailabilityContext;
+  readonly fallbackHarness: HarnessId;
+}): HarnessId {
+  const resolved = resolveDefaultModeAvailability({
+    defaultStartupModel: params.defaultStartupModel,
+    defaultHarness: params.defaultHarness ?? params.fallbackHarness,
+    smartRoutes: params.smartRoutes,
+    catalog: params.catalog,
+    availabilityCtx: params.availabilityCtx,
+  });
+  return resolved.engine;
+}
+
+export function isFallbackModelAvailable(
+  modelId: string,
+  catalog: readonly CatalogModelEntry[],
+  smartRoutes: readonly SmartRouteRecord[],
+  availabilityCtx: ProviderAvailabilityContext,
+): boolean {
+  const clean = modelId.trim();
+  if (!clean) return false;
+  const routeId = extractSmartRouteId(clean);
+  if (routeId) {
+    const route = smartRoutes.find((r) => r.id === routeId);
+    return Boolean(route && summarizeRouteAvailability(route.sources, availabilityCtx).availableCount > 0);
+  }
+  const claudeOk = isClaudeHarnessAvailable(
+    availabilityCtx.claudeProviders,
+    availabilityCtx.activeClaudeProviderId,
+  );
+  return catalog.some(
+    (m) =>
+      m.id === clean &&
+      m.enabled !== false &&
+      m.available !== false &&
+      (m.engine !== 'claude-code' || claudeOk),
+  );
 }
 
 export function formatPassiveSummary(

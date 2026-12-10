@@ -10,7 +10,7 @@
    - `agentName`: Select a built-in role profile (`lo-scout`, `lo-worker`, `lo-gate`, `lead-orchestrator`); MBot materializes isolated harness profiles and read-only scouting guards automatically.
    - `systemPrompt`: Supply an ad-hoc custom role prompt directly; Broker materializes an isolated profile for that child run.
 4. **Spawn-and-Wake & Affair Binding**: Launch ready waves with `wait: false, notifyOnComplete: true` and `affairKey` (binding the child run to Group Blackboard affairs), then end the turn immediately so `<managed_harness_completed>` wakes the parent. Active runs sharing `(parentConversationId, parentThreadId, harness, role, normalizedTitle)` are deduplicated within `15_000ms`.
-5. **Bounded Zero-Trust Verification**: Verify non-trivial changes with a fresh `lo-gate` child run (`0` edits). Cap warm repairs via `steer_harness` at `MAX_REPAIR_ROUNDS = 3`; escalate after 3 failed rounds. Clean temp files via Node `fs.rmSync` (never `rm` / `rm -rf`).
+5. **Bounded Zero-Trust Verification**: Verify non-trivial changes with a fresh `lo-gate` child run (`0` edits). Cap warm repairs via `steer_harness` at `MAX_REPAIR_ROUNDS = 3`; escalate after 3 failed rounds.
 
 ---
 

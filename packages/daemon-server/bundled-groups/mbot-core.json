@@ -1,0 +1,32 @@
+{
+  "id": "mbot-core",
+  "title": "MBot 核心开发群",
+  "description": "MBot 多智能体编排与工作台核心架构研发、审查与门禁协同群。",
+  "replyMode": "lead",
+  "cwdTemplate": "~/IDEA.localized/multiagent-orchestration",
+  "extraDirTemplates": [
+    "~/IDEA.localized/multiagent-orchestration"
+  ],
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "research-auditor",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "track-dispatcher",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "default",
+      "role": "specialist"
+    },
+    {
+      "partnerId": "lead-code",
+      "role": "specialist"
+    }
+  ]
+}

@@ -1,0 +1,184 @@
+/**
+ * Purpose: Feature-scoped stylesheet for DirectoryPickerModal directory browser dialog.
+ * Context: Uses Cindy design tokens from src/styles/tokens.css with clean list rows, path chips, and responsive nav bar.
+ * Exports/Usage: Imported by DirectoryPickerModal.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-dir-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mbot-dir-picker__nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-dir-picker__nav > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mbot-dir-picker__current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  min-width: 0;
+}
+
+.mbot-dir-picker__current-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.mbot-dir-picker__current-value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.mbot-dir-picker__recent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-dir-picker__section-label {
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-dir-picker__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mbot-dir-picker__chip {
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-dir-picker__chip:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.mbot-dir-picker__chip:focus-visible,
+.mbot-dir-picker__entry:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.mbot-dir-picker__chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mbot-dir-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-dir-picker__entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+
+.mbot-dir-picker__entry:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-subtle);
+}
+
+.mbot-dir-picker__entry-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mbot-dir-picker__entry-icon,
+.mbot-dir-picker__entry-caret {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-dir-picker__entry-name {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-dir-picker__state {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-dir-picker__error {
+  padding: 10px 12px;
+  border-radius: var(--radius-composer);
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12.5px;
+}
+
+.mbot-dir-picker__hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 640px) {
+  .mbot-dir-picker__nav {
+    flex-wrap: wrap;
+  }
+}

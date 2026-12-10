@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
+  EngineConfigStore,
   EngineService,
   buildClaudeCatalogModels,
   ensureIsolatedAgyDirs,
@@ -100,6 +101,13 @@ describe('EngineService caching (Issue 1: no auto-refresh on visit)', () => {
         },
       });
 
+    new EngineConfigStore(sb.stateDir).upsertClaudeProvider({
+      id: 'official',
+      name: 'Official',
+      providerKind: 'anthropic-official',
+      source: 'manual',
+      updatedAt: new Date().toISOString(),
+    }, { activate: true });
     const svc1 = createService();
 
     // Concurrent cold-start calls share a single fast local probe without invoking agy -p /usage.
@@ -287,6 +295,13 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
       probeClaudeModelsFn: async () => probed,
     });
 
+    await svc.upsertClaudeProvider({
+      id: 'official',
+      name: 'Official',
+      providerKind: 'anthropic-official',
+      activate: true,
+    });
+
     const catalog = await svc.getModelsCatalog({ refresh: true });
     const claudeIds = catalog.models.filter((m) => m.engine === 'claude-code').map((m) => m.id);
     for (const expected of [
@@ -305,7 +320,7 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
     assert.equal(new Set(claudeIds).size, claudeIds.length);
   });
 
-  it('falls back to ~/.claude/settings.json env in getExtraEnv("claude-code") when no claudeOverride is set', async () => {
+  it('never leaks ~/.claude/settings.json env in getExtraEnv("claude-code") when disabled, and merges matching-baseUrl imported:* providers', async () => {
     const sb = createSandbox();
     const claudeDir = path.join(sb.root, '.claude');
     fs.mkdirSync(claudeDir, { recursive: true });
@@ -336,14 +351,7 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
       AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
       HOME: expectedIsolatedAgy.homeDir,
     });
-    assert.deepEqual(svc.getExtraEnv('claude-code'), {
-      ANTHROPIC_AUTH_TOKEN: 'sk-ant-fallback-token',
-      ANTHROPIC_BASE_URL: 'https://relay.example.com/anthropic',
-      ANTHROPIC_MODEL: 'claude-opus-4-6',
-      ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6',
-      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1000000',
-      CLAUDE_CODE_SUBAGENT_MODEL: 'claude-haiku-4-5',
-    });
+    assert.equal(svc.getExtraEnv('claude-code'), undefined);
 
     // Matching baseUrl imported:* snippet merges settings fallback slots when modelSlots is empty
     await svc.importClaudeConfig({

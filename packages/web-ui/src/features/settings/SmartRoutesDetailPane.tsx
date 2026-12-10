@@ -7,11 +7,14 @@
 import { useMemo, useState } from 'react';
 import { ChevronRight, Play, Plus, Sparkles } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
-import { useDaemonStore } from '../../store/daemonStore.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   AgyApiProviderProfile,
   AntigravityAccountSummary,
+  CatalogModelEntry,
+  ClaudeProviderProfile,
   SmartRouteRecord,
+  SmartRouteSource,
 } from '../../types/index.ts';
 import { SmartRouteDryRunCard, useSmartRouteDryRun } from './SmartRouteDryRunPanel.tsx';
 import { SmartRouteEditor } from './SmartRouteEditor.tsx';
@@ -24,14 +27,19 @@ import {
   type SmartRoutePreset,
 } from './smartRoutesModel.ts';
 import {
+  getSmartRouteSourceAvailability,
   inferDefaultSmartRouteSourceTier,
+  isSourceDeleted,
   summarizeRouteAvailability,
   type ProviderAvailabilityContext,
 } from './providerAvailability.ts';
 import {
   buildSmartRouteTopologyLayout,
+  buildSmartRouteUpsertPayload,
   formatSmartRouteStrategyLabel,
   formatSmartRouteTierLabel,
+  formatSourceOfflineLabel,
+  resolveTopologySourceProviderLabel,
 } from './smartRouteTopologyModel.ts';
 
 export interface SmartRoutesDetailPaneProps {
@@ -92,18 +100,97 @@ function RouteTierPills({ route }: { readonly route: SmartRouteRecord }) {
   );
 }
 
-function RouteRowItem({ route, availabilityCtx, onEdit }: {
+interface UnavailableRouteSourceItem {
+  readonly source: SmartRouteSource;
+  readonly index: number;
+  readonly providerLabel: string;
+  readonly statusLabel: string;
+  readonly deleted: boolean;
+}
+
+function collectUnavailableRouteSources(
+  route: SmartRouteRecord,
+  availabilityCtx: ProviderAvailabilityContext,
+  catalog: readonly CatalogModelEntry[],
+  claudeProviders: readonly ClaudeProviderProfile[],
+  agyApiProviders: readonly AgyApiProviderProfile[],
+): UnavailableRouteSourceItem[] {
+  const items: UnavailableRouteSourceItem[] = [];
+  route.sources.forEach((source, index) => {
+    const availability = getSmartRouteSourceAvailability(source, availabilityCtx);
+    if (availability.available) return;
+    const deleted = isSourceDeleted(availability);
+    items.push({
+      source,
+      index,
+      providerLabel: resolveTopologySourceProviderLabel(source, catalog, claudeProviders, agyApiProviders),
+      statusLabel: deleted ? '供应商已删除' : formatSourceOfflineLabel(availability),
+      deleted,
+    });
+  });
+  return items;
+}
+
+function RouteOfflineSourcesStrip({
+  route,
+  items,
+  removingSourceKey,
+  onRemoveSource,
+}: {
+  readonly route: SmartRouteRecord;
+  readonly items: readonly UnavailableRouteSourceItem[];
+  readonly removingSourceKey: string | null;
+  readonly onRemoveSource: (sourceIndex: number) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="mbot-sr-route-offline-strip" data-testid="route-offline-sources">
+      {items.map((item) => {
+        const busyThis = removingSourceKey === `${route.id}::${item.index}`;
+        return (
+          <div key={`${buildSourceKey(item.source)}::${item.index}`} className={`mbot-sr-route-offline-chip${item.deleted ? ' mbot-sr-route-offline-chip--deleted' : ''}`}>
+            <span className="mbot-sr-route-offline-chip__provider">{item.providerLabel}</span>
+            <code className="mbot-sr-route-offline-chip__model">{item.source.modelId}</code>
+            <Badge tone={item.deleted ? 'danger' : 'warn'} size="xs">{item.statusLabel}</Badge>
+            <button
+              type="button"
+              className="mbot-sr-route-offline-chip__remove"
+              data-testid="route-remove-offline-source-btn"
+              aria-label={`从路由「${route.name}」移除失效来源 ${item.source.modelId}`}
+              disabled={removingSourceKey !== null}
+              onClick={() => onRemoveSource(item.index)}
+            >
+              {busyThis ? '移除中...' : '移除'}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function RouteRowItem({
+  route, availabilityCtx, catalog = [], claudeProviders = [], agyApiProviders = [], removingSourceKey = null, onEdit, onRemoveSource,
+}: {
   readonly route: SmartRouteRecord;
   readonly availabilityCtx: ProviderAvailabilityContext;
+  readonly catalog?: readonly CatalogModelEntry[];
+  readonly claudeProviders?: readonly ClaudeProviderProfile[];
+  readonly agyApiProviders?: readonly AgyApiProviderProfile[];
+  readonly removingSourceKey?: string | null;
   readonly onEdit: () => void;
+  readonly onRemoveSource?: (sourceIndex: number) => void;
 }) {
   const strategy = route.strategy === 'auto' ? 'auto' : 'ordered';
   const primaryEffort = route.sources[0]?.effortLevel;
   const customEffortCount = route.sources.filter((s) => Boolean(s.effortLevel)).length;
   const availSummary = summarizeRouteAvailability(route.sources, availabilityCtx);
-  const resetKey = `${route.updatedAt}::${strategy}::${route.sources.map((s) => `${buildSourceKey(s)}:${s.tier ?? ''}`).join(',')}`;
-  const dryRun = useSmartRouteDryRun(route.id, resetKey);
-
+  const unavailableItems = collectUnavailableRouteSources(route, availabilityCtx, catalog, claudeProviders, agyApiProviders);
+  const dryRun = useSmartRouteDryRun(route.id, `${route.updatedAt}::${strategy}::${route.sources.map((s) => `${buildSourceKey(s)}:${s.tier ?? ''}`).join(',')}`);
+  const handleRemove = (idx: number) => {
+    if (onRemoveSource) { onRemoveSource(idx); return; }
+    void daemonStore.upsertSmartRoute(buildSmartRouteUpsertPayload(route.id, route.name, route.description ?? '', strategy, route.sources.filter((_, i) => i !== idx)));
+  };
   return (
     <div className="mbot-sr-route-item" role="listitem">
       <div className="mbot-sr-route-row-shell">
@@ -124,31 +211,30 @@ function RouteRowItem({ route, availabilityCtx, onEdit }: {
           </span>
         </button>
         <button type="button" className="mbot-sr-try-btn" disabled={dryRun.loading} aria-label={`试一下 ${route.name}`} onClick={() => void dryRun.run()}>
-          <Play size={11} />
-          <span>{dryRun.loading ? '试算中...' : '试一下'}</span>
+          <Play size={11} /><span>{dryRun.loading ? '试算中...' : '试一下'}</span>
         </button>
       </div>
+      <RouteOfflineSourcesStrip route={route} items={unavailableItems} removingSourceKey={removingSourceKey} onRemoveSource={handleRemove} />
       <SmartRouteDryRunCard result={dryRun.result} error={dryRun.error} inline onClear={dryRun.clear} />
     </div>
   );
 }
 
-function RoutesListCard({
-  routes,
-  availabilityCtx,
-  onCreateNew,
-  onCreatePreset,
-  onEditRoute,
-}: {
+function RoutesListCard(props: {
   readonly routes: readonly SmartRouteRecord[];
   readonly availabilityCtx: ProviderAvailabilityContext;
+  readonly catalog: readonly CatalogModelEntry[];
+  readonly claudeProviders: readonly ClaudeProviderProfile[];
+  readonly agyApiProviders: readonly AgyApiProviderProfile[];
+  readonly removingSourceKey: string | null;
   readonly onCreateNew: () => void;
   readonly onCreatePreset: (preset: SmartRoutePreset) => void;
   readonly onEditRoute: (route: SmartRouteRecord) => void;
+  readonly onRemoveSource: (route: SmartRouteRecord, sourceIndex: number) => void;
 }) {
+  const { routes, onCreateNew, onCreatePreset, onEditRoute, onRemoveSource } = props;
   const existingNames = new Set(routes.map((r) => r.name.trim()));
   const missingPresets = SMART_ROUTE_PRESETS.filter((p) => !existingNames.has(p.name));
-
   return (
     <section className="mbot-sr-card" aria-label="智能路由列表">
       <div className="mbot-sr-card__head">
@@ -162,26 +248,53 @@ function RoutesListCard({
         <div className="mbot-sr-list-empty">
           <span>暂无自定义路由，可快速创建推荐路由或新建自定义路由：</span>
           <div className="mbot-sr-quick-presets">
-            {SMART_ROUTE_PRESETS.map((p) => (
-              <Button key={p.id} type="button" variant="secondary" size="xs" onClick={() => onCreatePreset(p)}><Sparkles size={11} /><span>{`创建「${p.name}」`}</span></Button>
-            ))}
+            {SMART_ROUTE_PRESETS.map((p) => <Button key={p.id} type="button" variant="secondary" size="xs" onClick={() => onCreatePreset(p)}><Sparkles size={11} /><span>{`创建「${p.name}」`}</span></Button>)}
           </div>
         </div>
       ) : (
         <div className="mbot-sr-routes-list" role="list">
-          {routes.map((route) => <RouteRowItem key={route.id} route={route} availabilityCtx={availabilityCtx} onEdit={() => onEditRoute(route)} />)}
+          {routes.map((route) => (
+            <RouteRowItem key={route.id} route={route} availabilityCtx={props.availabilityCtx} catalog={props.catalog} claudeProviders={props.claudeProviders} agyApiProviders={props.agyApiProviders} removingSourceKey={props.removingSourceKey} onEdit={() => onEditRoute(route)} onRemoveSource={(idx) => onRemoveSource(route, idx)} />
+          ))}
         </div>
       )}
       {routes.length > 0 && missingPresets.length > 0 ? (
         <div className="mbot-sr-quick-presets mbot-sr-quick-presets--inline">
           <span className="mbot-sr-presets__label">快速添加推荐路由：</span>
-          {missingPresets.map((p) => (
-            <button key={p.id} type="button" className="mbot-sr-preset-chip" onClick={() => onCreatePreset(p)}><Plus size={11} /><span>{p.name}</span></button>
-          ))}
+          {missingPresets.map((p) => <button key={p.id} type="button" className="mbot-sr-preset-chip" onClick={() => onCreatePreset(p)}><Plus size={11} /><span>{p.name}</span></button>)}
         </div>
       ) : null}
     </section>
   );
+}
+
+function useSmartRoutesPaneState() {
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingRoute, setEditingRoute] = useState<SmartRouteRecord | null>(null);
+  const [initialPreset, setInitialPreset] = useState<SmartRoutePreset | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
+  const [removingSourceKey, setRemovingSourceKey] = useState<string | null>(null);
+
+  const openCreate = (preset: SmartRoutePreset | null = null): void => { setEditingRoute(null); setInitialPreset(preset); setEditorOpen(true); };
+  const openEdit = (route: SmartRouteRecord): void => { setEditingRoute(route); setInitialPreset(null); setEditorOpen(true); };
+  const showOk = (msg: string): void => { setErrorFeedback(null); setFeedback(msg); };
+  const showErr = (err: string | null): void => { if (err) setFeedback(null); setErrorFeedback(err); };
+  const removeOfflineSource = async (route: SmartRouteRecord, sourceIndex: number): Promise<void> => {
+    setRemovingSourceKey(`${route.id}::${sourceIndex}`);
+    setErrorFeedback(null);
+    try {
+      const strategy = route.strategy === 'auto' ? 'auto' : 'ordered';
+      const nextSources = route.sources.filter((_, idx) => idx !== sourceIndex);
+      await daemonStore.upsertSmartRoute(buildSmartRouteUpsertPayload(route.id, route.name, route.description ?? '', strategy, nextSources));
+      setFeedback(`已从路由「${route.name}」移除失效来源。`);
+    } catch (err) {
+      showErr(err instanceof Error ? err.message : '移除失效来源失败。');
+    } finally {
+      setRemovingSourceKey(null);
+    }
+  };
+  return { editorOpen, setEditorOpen, editingRoute, initialPreset, feedback, errorFeedback, removingSourceKey, openCreate, openEdit, showOk, showErr, removeOfflineSource };
 }
 
 export function SmartRoutesDetailPane(props: SmartRoutesDetailPaneProps = {}) {
@@ -194,37 +307,34 @@ export function SmartRoutesDetailPane(props: SmartRoutesDetailPaneProps = {}) {
   const agyStatus = useDaemonStore((s) => s.enginesStatus.agy);
   const agyAccounts = props.agyAccounts ?? storeAgyAccounts;
   const agyApiProviders = props.agyApiProviders ?? storeAgyApiProviders;
-
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingRoute, setEditingRoute] = useState<SmartRouteRecord | null>(null);
-  const [initialPreset, setInitialPreset] = useState<SmartRoutePreset | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
+  const s = useSmartRoutesPaneState();
 
   const availabilityCtx = useMemo<ProviderAvailabilityContext>(() => ({ claudeProviders, activeClaudeProviderId, agyAccounts, agyStatus, agyApiProviders }), [claudeProviders, activeClaudeProviderId, agyAccounts, agyStatus, agyApiProviders]);
   const layout = useMemo(() => buildSmartRouteTopologyLayout(smartRoutes, modelsCatalog.models, claudeProviders, agyApiProviders, agyAccounts, availabilityCtx), [smartRoutes, modelsCatalog.models, claudeProviders, agyApiProviders, agyAccounts, availabilityCtx]);
   const routesById = useMemo(() => new Map(smartRoutes.map((r) => [r.id, r])), [smartRoutes]);
-  const openCreate = (preset: SmartRoutePreset | null = null): void => { setEditingRoute(null); setInitialPreset(preset); setEditorOpen(true); };
-  const openEdit = (route: SmartRouteRecord): void => { setEditingRoute(route); setInitialPreset(null); setEditorOpen(true); };
 
   return (
     <div className="mbot-pd-pane mbot-sr-pane" aria-label="智能路由配置">
       <SmartRoutesHeader />
-      {errorFeedback ? <div className="mbot-sidebar-error" role="alert">{errorFeedback}</div> : null}
-      {feedback ? <div className="mbot-eng-feedback mbot-eng-feedback--ok">{feedback}</div> : null}
+      {s.errorFeedback ? <div className="mbot-sidebar-error" role="alert">{s.errorFeedback}</div> : null}
+      {s.feedback ? <div className="mbot-eng-feedback mbot-eng-feedback--ok">{s.feedback}</div> : null}
       <section className="mbot-sr-card" aria-label="现在怎么走">
         <FlowGraphHeader hasAccountsColumn={layout.hasAccountsColumn} />
         {smartRoutes.length === 0 ? <div className="mbot-sr-graph-empty">暂无路由连线。点击「新建路由」或下方推荐预设（如「伙伴模型」「辅助模型」）后，这里会实时展示路由到来源的连接拓扑图。</div>
-          : <SmartRouteTopologyGraph layout={layout} routesById={routesById} onClickRoute={openEdit} />}
+          : <SmartRouteTopologyGraph layout={layout} routesById={routesById} onClickRoute={s.openEdit} />}
       </section>
-      <RoutesListCard routes={smartRoutes} availabilityCtx={availabilityCtx} onCreateNew={() => openCreate(null)} onCreatePreset={(preset) => openCreate(preset)} onEditRoute={openEdit} />
-      <SmartRoutesDefaultsSection onFeedback={(msg) => { setErrorFeedback(null); setFeedback(msg); }} onError={(err) => { if (err) setFeedback(null); setErrorFeedback(err); }} />
+      <RoutesListCard
+        routes={smartRoutes} availabilityCtx={availabilityCtx} catalog={modelsCatalog.models} claudeProviders={claudeProviders}
+        agyApiProviders={agyApiProviders} removingSourceKey={s.removingSourceKey}
+        onCreateNew={() => s.openCreate(null)} onCreatePreset={(preset) => s.openCreate(preset)} onEditRoute={s.openEdit} onRemoveSource={(route, idx) => void s.removeOfflineSource(route, idx)}
+      />
+      <SmartRoutesDefaultsSection onFeedback={s.showOk} onError={s.showErr} />
       <SmartRouteEditor
-        open={editorOpen} editingRoute={editingRoute} initialPreset={initialPreset} catalog={modelsCatalog.models}
+        open={s.editorOpen} editingRoute={s.editingRoute} initialPreset={s.initialPreset} catalog={modelsCatalog.models}
         providers={claudeProviders} activeProviderId={activeClaudeProviderId} agyAccounts={agyAccounts} agyApiProviders={agyApiProviders} agyStatus={agyStatus}
-        onClose={() => setEditorOpen(false)}
-        onSaved={(saved) => { setEditorOpen(false); setErrorFeedback(null); setFeedback(`已保存智能路由「${saved.name}」（${saved.sources.length} 个来源）。`); }}
-        onDeleted={() => { setEditorOpen(false); setErrorFeedback(null); setFeedback('已删除智能路由。'); }}
+        onClose={() => s.setEditorOpen(false)}
+        onSaved={(saved) => { s.setEditorOpen(false); s.showOk(`已保存智能路由「${saved.name}」（${saved.sources.length} 个来源）。`); }}
+        onDeleted={() => { s.setEditorOpen(false); s.showOk('已删除智能路由。'); }}
       />
     </div>
   );

@@ -265,9 +265,9 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
 
       const entries = bb.listEntries(conv.id, { archived: false, order: 'asc' });
       assert.ok(entries.some((e) => e.actorId === 'user' && e.fact?.includes('User requested')));
-      assert.ok(entries.some((e) => e.actorId === 'lead-dev' && e.fact?.includes('Partner completed') && e.cwd === workspaceRoot));
+      assert.ok(entries.some((e) => e.actorId === 'lead-dev' && e.fact?.includes('Partner completed') && e.cwd === conv.cwd));
 
-      // Three-Gate Isolation: distill_mode='off' skips companion + blackboard entries
+      // Three-Gate Isolation (T82): distill_mode='off' skips Companion LLM while still persisting deterministic E-seq entries
       bb.setConversationDistillMode(conv.id, 'off');
       const callsBeforeOff = fakeCompanion.calls.length;
       const entriesBeforeOff = bb.listEntries(conv.id, { archived: false }).length;
@@ -275,7 +275,7 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
       await waitUntil(() => rig.sessions[0]!.completedCount === 2, 'turn 2 completed');
       await coordinator.blackboard.awaitPendingRollovers(conv.id);
       assert.equal(fakeCompanion.calls.length, callsBeforeOff);
-      assert.equal(bb.listEntries(conv.id, { archived: false }).length, entriesBeforeOff);
+      assert.equal(bb.listEntries(conv.id, { archived: false }).length, entriesBeforeOff + 1);
       assert.ok(!rig.sessions[0]!.prompts[1]!.includes('<companion_brief>'));
 
       // Three-Gate Isolation: sessionRole='subagent' skips companion distiller

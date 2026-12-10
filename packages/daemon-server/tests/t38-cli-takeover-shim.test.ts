@@ -185,6 +185,10 @@ describe('T38 shim materialization, bare cleanup, and env merging', () => {
       'mbot_agy.cmd',
       'mbot-claude.cmd',
       'mbot_claude.cmd',
+      'rm',
+      'rm.cmd',
+      'rmdir',
+      'rmdir.cmd',
     ].sort();
     assert.deepEqual(fs.readdirSync(shimDir).sort(), expectedEntries);
     assert.equal(fs.existsSync(path.join(shimDir, 'agy')), false);

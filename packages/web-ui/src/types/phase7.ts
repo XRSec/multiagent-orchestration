@@ -346,9 +346,16 @@ export interface SetDistillModeResult {
   readonly distillModeManualOff: boolean;
 }
 
+export interface ConversationMeta {
+  readonly extraDirs?: readonly string[];
+  readonly [key: string]: unknown;
+}
+
 export interface UpdateGroupSettingsPatch {
   readonly title?: string;
   readonly replyMode?: GroupReplyMode;
+  readonly cwd?: string;
+  readonly extraDirs?: readonly string[];
 }
 
 export interface UpdateGroupMemberPatch {

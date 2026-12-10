@@ -255,6 +255,18 @@ export function pickWorkspaceDirectory(win?: DesktopWindowLike | null): Promise<
   return invokeDesktopCommand<string>('pick_workspace_directory', undefined, win);
 }
 
+export function pickDirectory(
+  defaultPath?: string,
+  win?: DesktopWindowLike | null,
+): Promise<string | null> {
+  const trimmed = defaultPath?.trim();
+  return invokeDesktopCommand<string>(
+    'pick_directory',
+    trimmed ? { defaultPath: trimmed } : {},
+    win,
+  );
+}
+
 export async function setWindowThemeSurface(dark: boolean, win?: DesktopWindowLike | null): Promise<void> {
   await invokeDesktopCommand<void>('set_window_theme_surface', { dark }, win);
 }

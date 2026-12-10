@@ -1,0 +1,180 @@
+/**
+ * Purpose: Hairline Paseo/Cindy-aligned styles for PendingOutboundTray above ComposerBar.
+ * Context: Uses tokens.css variables exclusively for elevated surfaces, status badges, and reduced-motion guards.
+ * Exports/Usage: Imported by PendingOutboundTray.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-pending-tray {
+  display: flex;
+  flex-direction: column;
+  margin: 0 14px -1px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-bottom: none;
+  border-radius: var(--radius-composer) var(--radius-composer) 0 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+}
+
+.mbot-pending-tray--compact {
+  margin: 0 8px -1px;
+}
+
+.mbot-pending-tray__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 144px;
+  overflow-y: auto;
+}
+
+.mbot-pending-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-pending-row + .mbot-pending-row {
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+
+.mbot-pending-row:hover {
+  background-color: var(--surface-hover);
+}
+
+.mbot-pending-row--failed {
+  background-color: color-mix(in srgb, var(--status-danger-soft) 45%, transparent);
+}
+
+.mbot-pending-row__main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-pending-row__spinner {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid color-mix(in srgb, var(--status-info) 30%, transparent);
+  border-top-color: var(--status-info);
+  flex-shrink: 0;
+  animation: mbot-spin 0.9s linear infinite;
+}
+
+.mbot-pending-row__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mbot-pending-row__badge--dispatching {
+  color: var(--status-info);
+  background-color: var(--status-info-soft);
+}
+
+.mbot-pending-row__badge--failed {
+  color: var(--status-danger);
+  background-color: var(--status-danger-soft);
+}
+
+.mbot-pending-row__preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.mbot-pending-row__attach {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mbot-pending-row__error {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--status-danger);
+  font-size: 11.5px;
+}
+
+.mbot-pending-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mbot-pending-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-pending-btn:hover {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mbot-pending-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.mbot-pending-btn--retry {
+  color: var(--status-info);
+  border-color: color-mix(in srgb, var(--status-info) 35%, transparent);
+  background-color: var(--status-info-soft);
+}
+
+.mbot-pending-btn--dismiss {
+  color: var(--text-tertiary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-pending-row,
+  .mbot-pending-btn {
+    transition: none;
+  }
+
+  .mbot-pending-row__spinner {
+    animation: none;
+  }
+}

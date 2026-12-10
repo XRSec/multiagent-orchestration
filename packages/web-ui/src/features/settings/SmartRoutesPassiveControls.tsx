@@ -19,6 +19,7 @@ import {
 import type { UnifiedModelSelectionPatch } from '../model-selector/UnifiedModelSelector.tsx';
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
+import { OrphanPassiveModelNotice, hasOrphanClaudePassiveModel } from './OrphanPassiveModelNotice.tsx';
 import { buildPartnerModelUpdateInput } from './smartRoutesModel.ts';
 
 const AGY_PASSIVE_TIERS: readonly { readonly value: ModelTier; readonly label: string }[] = [
@@ -77,7 +78,7 @@ export interface DefaultPassiveModelsRowProps {
   readonly saving: boolean;
   readonly showClaude?: boolean;
   readonly onChangeAgy: (tier: ModelTier) => void;
-  readonly onChangeClaude: (modelId: string) => void;
+  readonly onChangeClaude: (modelId: string | null) => void;
 }
 
 export interface PartnerPassiveModelsBarProps {
@@ -303,6 +304,8 @@ export function DefaultPassiveModelsRow({
               onChange={(next) => onChangeClaude(next ?? 'inherit')}
             />
           </label>
+        ) : hasOrphanClaudePassiveModel(passiveModels?.['claude-code']) ? (
+          <OrphanPassiveModelNotice value={passiveModels!['claude-code']!} disabled={saving} onClear={() => onChangeClaude(null)} />
         ) : null}
       </div>
     </div>
@@ -343,6 +346,8 @@ export function PartnerPassiveModelsBar({
               onChange={onChangeClaude}
             />
           </label>
+        ) : hasOrphanClaudePassiveModel(passiveModels?.['claude-code']) ? (
+          <OrphanPassiveModelNotice value={passiveModels!['claude-code']!} disabled={disabled} onClear={() => onChangeClaude(null)} />
         ) : null}
       </div>
     </div>

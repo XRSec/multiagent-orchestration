@@ -15,9 +15,14 @@ import { selectConversationTargets } from '../src/orchestrator/conversation-runt
 
 const BUNDLED_GROUPS_DIR = path.resolve(import.meta.dirname, '../bundled-groups');
 const BUNDLED_GROUP_FILES = [
+  'aura-dev.json',
+  'castor-dev.json',
   'cem-dev.json',
+  'cross-collab.json',
   'intel-center.json',
+  'mbot-core.json',
   'ops-hub.json',
+  'quant-research.json',
   'screen-remote.json',
   'tunnelflow-dev.json',
 ] as const;
@@ -183,6 +188,18 @@ describe('Track T71 Part A: Group replyMode "lead" routing & defaults', () => {
       ['spec-a'],
     );
     assert.deepEqual(dmResult.skipped, []);
+
+    // 7. Dedicated partner solo chat (even legacy kind="group" + replyMode="mentioned") never requires @mention
+    const legacyDedicated: ConversationRecord = {
+      ...makeGroupConversation('mentioned', [makeMember('default', 'lead', 0)], 'group'),
+      dedicatedPartnerId: 'default',
+    };
+    const dedicatedResult = selectConversationTargets(legacyDedicated, []);
+    assert.deepEqual(
+      dedicatedResult.targets.map((m) => m.partnerId),
+      ['default'],
+    );
+    assert.deepEqual(dedicatedResult.skipped, []);
   });
 
   it('declares replyMode="lead" in all 5 bundled-groups/*.json templates', () => {

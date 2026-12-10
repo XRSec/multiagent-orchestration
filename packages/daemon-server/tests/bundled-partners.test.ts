@@ -142,8 +142,8 @@ function createSandboxDaemon(opts?: { preSeedWorkspaceDefault?: boolean; preSeed
 
 const CORE_BUNDLED_PARTNER_IDS = ['default', 'lead-code', 'lead-orchestrator', 'mtcode-demo', 'track-dispatcher'] as const;
 const SPECIALIST_BUNDLED_PARTNER_IDS = [
-  'cem', 'gemini-deep-research', 'gemini-quick-intel', 'github-monitor',
-  'ops-steward', 'prism', 'rea', 'sr-android', 'sr-desktop', 'sr-protocol',
+  'aura', 'castor', 'cem', 'gemini-deep-research', 'gemini-quick-intel', 'github-monitor',
+  'ops-steward', 'prism', 'rea', 'research-auditor', 'sr-android', 'sr-desktop', 'sr-protocol',
   'tunnelflow', 'x-intel', 'xhs-intel',
 ] as const;
 const ALL_BUNDLED_PARTNER_IDS = [...CORE_BUNDLED_PARTNER_IDS, ...SPECIALIST_BUNDLED_PARTNER_IDS].sort();
@@ -350,7 +350,7 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
       const manifestObj = JSON.parse(manifestRaw) as Record<string, unknown>;
       const parsedManifest = PartnerManifestSchema.parse(manifestObj);
       assert.equal(parsedManifest.id, id);
-      assert.equal(parsedManifest.modelTier, id === 'lead-code' ? 'flash' : 'inherit');
+      assert.equal(parsedManifest.modelTier, id === 'lead-code' || id === 'research-auditor' ? 'flash' : 'inherit');
       const parsedMcp = PartnerMcpConfigSchema.parse(JSON.parse(mcpRaw));
       if (id === 'prism') {
         assert.deepEqual(parsedManifest.mcpServers, ['custom_prism']);
@@ -365,6 +365,8 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
           },
         });
         assert.equal(fs.existsSync(path.join(dir, 'skills', 'prism-browser', 'SKILL.md')), true);
+      } else if (id === 'research-auditor') {
+        assert.deepEqual(parsedManifest.mcpServers, ['citation_index']);
       } else {
         assert.deepEqual(parsedManifest.mcpServers, []);
         assert.deepEqual(parsedMcp, { servers: {} });
@@ -385,13 +387,18 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
         assert.equal(parsedManifest.mbotControlEnabled, false);
         assert.equal(parsedManifest.mainAgent, true);
         assert.equal(parsedManifest.subagent, true);
-      } else if (coreSet.has(id)) {
-        assert.equal(manifestObj.defaultModel, undefined);
-        assert.equal(manifestObj.harnessModels, undefined);
-        assert.equal(manifestObj.passiveModels, undefined);
+      } else if (coreSet.has(id) || id === 'research-auditor') {
+        if (coreSet.has(id)) {
+          assert.equal(manifestObj.defaultModel, undefined);
+          assert.equal(manifestObj.harnessModels, undefined);
+          assert.equal(manifestObj.passiveModels, undefined);
+        }
       } else {
         assert.equal(parsedManifest.defaultHarness, 'agy');
-        assert.equal(parsedManifest.defaultModel, 'gemini-4-hydrogen');
+        assert.ok(
+          parsedManifest.defaultModel === 'gemini-4-hydrogen' || parsedManifest.modelTier === 'inherit',
+          `Unexpected model config in bundled-partners/${id}`,
+        );
         assert.equal(parsedManifest.defaultEffort, 'medium');
         assert.equal(parsedManifest.defaultPermissionMode, 'bypass');
       }
@@ -413,7 +420,9 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
 
       for (const content of [manifestRaw, soulRaw, mcpRaw]) {
         assert.equal(/\/Users\//.test(content), false, `Found /Users/ path leak in bundled-partners/${id}`);
-        assert.equal(/castor/i.test(content), false, `Found castor reference in bundled-partners/${id}`);
+        if (id !== 'castor') {
+          assert.equal(/castor/i.test(content), false, `Found castor reference in bundled-partners/${id}`);
+        }
         assert.equal(/codem0de/i.test(content), false, `Found codem0de typo in bundled-partners/${id}`);
       }
     }

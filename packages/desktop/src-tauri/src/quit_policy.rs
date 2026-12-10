@@ -1,9 +1,9 @@
 // Purpose: Pure quit-policy target resolution and graceful Broker/Daemon shutdown execution on app exit.
 // Context: Implements independent keep_daemon_alive and keep_broker_alive quit-persistence semantics.
-// Exports: QuitKillTargets, resolve_quit_kill_targets, is_pid_alive, read_broker_pid_from_file, read_live_broker_pid, send_sigkill, collect_quit_kill_pids, terminate_pids_gracefully, execute_quit_policy.
+// Exports: QuitKillTargets, resolve_quit_kill_targets, is_pid_alive, read_broker_pid_from_file, read_live_broker_pid_in_dir, read_live_broker_pid, send_sigkill, collect_quit_kill_pids, terminate_pids_gracefully, execute_quit_policy.
 // Prerequisites: serde_json, tokio, crate::config, crate::daemon_http, crate::daemon_supervisor.
 
-use crate::config::{resolve_workspace_root, DesktopConfig};
+use crate::config::{default_state_dir, resolve_workspace_root, DesktopConfig};
 use crate::daemon_http::probe_health_pids;
 use crate::daemon_supervisor::{send_sigterm, SharedSupervisor};
 use std::path::Path;
@@ -63,8 +63,13 @@ pub fn read_broker_pid_from_file(path: &Path) -> Option<u32> {
     u32::try_from(pid).ok().filter(|&p| p > 0)
 }
 
+pub fn read_live_broker_pid_in_dir(state_dir: &Path) -> Option<u32> {
+    read_broker_pid_from_file(&state_dir.join("broker.json")).filter(|&pid| is_pid_alive(pid))
+}
+
 pub fn read_live_broker_pid(ws: &Path) -> Option<u32> {
-    read_broker_pid_from_file(&ws.join(".mbot").join("broker.json")).filter(|&pid| is_pid_alive(pid))
+    read_live_broker_pid_in_dir(&default_state_dir())
+        .or_else(|| read_live_broker_pid_in_dir(&ws.join(".mbot")))
 }
 
 pub fn send_sigkill(pid: u32) {
@@ -159,8 +164,11 @@ pub async fn execute_quit_policy(supervisor: &SharedSupervisor, config: &Desktop
     let (live_daemon_pid, live_broker_pid) =
         probe_health_pids(&daemon_url, QUIT_PROBE_TIMEOUT_MS).await;
     let file_broker_pid = if !config.keep_broker_alive {
-        let preferred_root = workspace_root.as_deref().or(config.workspace_root.as_deref());
-        resolve_workspace_root(preferred_root).and_then(|ws| read_live_broker_pid(&ws))
+        read_live_broker_pid_in_dir(&default_state_dir()).or_else(|| {
+            let preferred_root = workspace_root.as_deref().or(config.workspace_root.as_deref());
+            resolve_workspace_root(preferred_root)
+                .and_then(|ws| read_live_broker_pid_in_dir(&ws.join(".mbot")))
+        })
     } else {
         None
     };
@@ -311,5 +319,26 @@ mod tests {
         }
         execute_quit_policy(&sup, &cfg_remote).await;
         assert!(is_pid_alive(std::process::id()));
+    }
+
+    #[test]
+    fn read_live_broker_pid_in_dir_handles_spaces_live_missing_and_stale() {
+        let root = std::env::temp_dir().join(format!("mbot-qp-space-{}", std::process::id()));
+        let state_dir = root.join("Application Support").join("MBot");
+        std::fs::create_dir_all(&state_dir).expect("mkdir space state dir");
+
+        assert_eq!(read_live_broker_pid_in_dir(&state_dir), None);
+
+        let broker_json = state_dir.join("broker.json");
+        let self_pid = std::process::id();
+        std::fs::write(&broker_json, format!(r#"{{"pid":{self_pid},"port":9900}}"#))
+            .expect("write live broker json");
+        assert_eq!(read_live_broker_pid_in_dir(&state_dir), Some(self_pid));
+
+        std::fs::write(&broker_json, r#"{"pid":99999999,"port":9900}"#)
+            .expect("write stale broker json");
+        assert_eq!(read_live_broker_pid_in_dir(&state_dir), None);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

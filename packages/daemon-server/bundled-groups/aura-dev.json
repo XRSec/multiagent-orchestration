@@ -1,0 +1,20 @@
+{
+  "id": "aura-dev",
+  "title": "Aura",
+  "description": "XRSec/Aura（Tauri 2 + Rust rmcp + 原生前端 + pi-worker.cjs）研发协同群。",
+  "replyMode": "lead",
+  "cwdTemplate": "~/IDEA.localized/Aura",
+  "extraDirTemplates": [
+    "~/IDEA.localized/Aura"
+  ],
+  "members": [
+    {
+      "partnerId": "lead-orchestrator",
+      "role": "lead"
+    },
+    {
+      "partnerId": "aura",
+      "role": "specialist"
+    }
+  ]
+}

@@ -20,6 +20,7 @@ import {
   type BlackboardReader,
   type CodemodeToolsApi,
   type ExternalSkillSource,
+  type GroupDispatchToolBridge,
   type ManagedHarnessToolBridge,
   type MissingSessionResolver,
 } from '@multiagent/agent-bridge';
@@ -52,6 +53,7 @@ export interface HarnessBridgeContext {
 }
 
 export type HarnessBridgeFactory = (ctx: HarnessBridgeContext) => ManagedHarnessToolBridge;
+export type DispatchBridgeFactory = (ctx: HarnessBridgeContext & { readonly isManagedChild?: boolean }) => GroupDispatchToolBridge;
 
 export interface RuntimeMcpHostOptions {
   readonly capabilityRegistry: CapabilityRegistryService;
@@ -61,6 +63,7 @@ export interface RuntimeMcpHostOptions {
   readonly stdioPool?: StdioMcpPool;
   readonly createHarnessBridge?: HarnessBridgeFactory;
   readonly createControlBridge?: MbotControlBridgeFactory;
+  readonly createDispatchBridge?: DispatchBridgeFactory;
   readonly resolveControlEnabled?: (partnerId: string) => boolean | undefined;
   readonly resolveConversationCwd?: (conversationId: string) => string | null;
   readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
@@ -233,6 +236,7 @@ export class RuntimeMcpHost {
   readonly #server: MbotRuntimeMcpServer;
   #createHarnessBridge?: HarnessBridgeFactory;
   #createControlBridge?: MbotControlBridgeFactory;
+  #createDispatchBridge?: DispatchBridgeFactory;
   #resolveControlEnabled?: (partnerId: string) => boolean | undefined;
   #resolveConversationCwd?: (conversationId: string) => string | null;
   #facadeCwdResolver?: (conversationId: string) => string | null;
@@ -249,6 +253,7 @@ export class RuntimeMcpHost {
     this.#stdioPool = options.stdioPool ?? new StdioMcpPool();
     this.#createHarnessBridge = options.createHarnessBridge;
     this.#createControlBridge = options.createControlBridge;
+    this.#createDispatchBridge = options.createDispatchBridge;
     this.#resolveControlEnabled = options.resolveControlEnabled;
     this.#mcpLifecycle =
       options.mcpLifecycle ??
@@ -276,6 +281,10 @@ export class RuntimeMcpHost {
   ): void {
     this.#createControlBridge = factory;
     this.#resolveControlEnabled = resolveControlEnabled;
+  }
+
+  setDispatchBridgeFactory(factory?: DispatchBridgeFactory): void {
+    this.#createDispatchBridge = factory;
   }
 
   setWorkflowBlackboard(facade?: DaemonWorkflowBlackboardFacade): void {
@@ -377,10 +386,11 @@ export class RuntimeMcpHost {
       partnerId: input.partnerId, mbotControlEnabled: effectiveControlEnabled, isManagedChild: input.isManagedChild,
     });
     const controlBridge = allowControl ? this.#createControlBridge?.(bridgeCtx) : undefined;
+    const dispatchBridge = this.#createDispatchBridge?.({ ...bridgeCtx, isManagedChild: input.isManagedChild });
     const workflow = this.#workflowBlackboard
       ? createWorkflowRuntimeBridge(this.#workflowBlackboard, input.conversationId, input.partnerId)
       : undefined;
-    return { privateSkillsDir, managedHarnesses, effectiveControlEnabled, allowControl, controlBridge, workflow };
+    return { privateSkillsDir, managedHarnesses, effectiveControlEnabled, allowControl, controlBridge, dispatchBridge, workflow };
   }
 
   #buildSessionToolsApi(
@@ -402,6 +412,7 @@ export class RuntimeMcpHost {
       ...(b.effectiveControlEnabled !== undefined ? { mbotControlEnabled: b.effectiveControlEnabled } : {}),
       ...(input.isManagedChild !== undefined ? { isManagedChild: input.isManagedChild } : {}),
       ...(b.controlBridge ? { controlBridge: b.controlBridge } : {}),
+      ...(b.dispatchBridge ? { dispatchBridge: b.dispatchBridge } : {}),
       ...(b.workflow ? { workflow: b.workflow } : {}),
       isCrossConvAuthorized: b.allowControl, currentConversationId: input.conversationId,
       currentCwd: this.#resolveConvCwd(input.conversationId) ?? input.workspaceRoot,

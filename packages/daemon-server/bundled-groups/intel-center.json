@@ -4,6 +4,7 @@
   "description": "聚合 GitHub、X、小红书与 Gemini 情报通道动态，提炼跨平台关联趋势与待办行动项，按定时巡检与结论优先格式汇报。",
   "replyMode": "lead",
   "cwdTemplate": "~",
+  "extraDirTemplates": [],
   "members": [
     {
       "partnerId": "lead-orchestrator",

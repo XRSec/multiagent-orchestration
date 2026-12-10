@@ -1,0 +1,205 @@
+/**
+ * Purpose: Centralized NotificationService for filtering, deduplicating, and emitting live-only notifications.
+ * Context: Single backend authority deciding when and what to notify across Desktop APP and Web browser clients.
+ * Exports/Usage: Export NotificationService and NotificationServiceOptions; wired into MbotDaemonService.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/sqlite-store.ts, and ./scope-turn-handler.ts.
+ */
+import { randomUUID } from 'node:crypto';
+import type {
+  ChatMessageRecord,
+  DaemonStreamEnvelope,
+  NotificationRecord,
+  PermissionTicketRecord,
+  PublishNotificationInput,
+  PublishNotificationResult,
+} from '../contracts.ts';
+import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import type { StreamEmitter } from './scope-turn-handler.ts';
+
+const DEFAULT_DEDUPE_TTL_MS = 3_000;
+const MAX_TITLE_LEN = 120;
+const MAX_BODY_LEN = 140;
+
+export interface NotificationServiceOptions {
+  readonly store: DaemonSqliteStore;
+  readonly emitStreamEvent: StreamEmitter;
+  readonly dedupeTtlMs?: number;
+  readonly now?: () => number;
+}
+
+function clipText(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function normalizeOptionalString(value: string | undefined | null): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function buildDeepLink(conversationId?: string, threadId?: string | null): string | undefined {
+  if (!conversationId) return undefined;
+  const base = `?conv=${encodeURIComponent(conversationId)}`;
+  return threadId ? `${base}&thread=${encodeURIComponent(threadId)}` : base;
+}
+
+function formatPermissionDetail(ticket: PermissionTicketRecord): string {
+  const toolName = ticket.toolName?.trim() ?? '';
+  const summary = ticket.summary?.trim() ?? '';
+  if (summary && toolName && summary !== toolName) return `${toolName}: ${summary}`;
+  return summary || toolName || '操作';
+}
+
+export class NotificationService {
+  readonly #store: DaemonSqliteStore;
+  readonly #emitStreamEvent: StreamEmitter;
+  readonly #dedupeTtlMs: number;
+  readonly #now: () => number;
+  readonly #recentKeys = new Map<string, number>();
+
+  constructor(options: NotificationServiceOptions) {
+    this.#store = options.store;
+    this.#emitStreamEvent = options.emitStreamEvent;
+    this.#dedupeTtlMs = options.dedupeTtlMs ?? DEFAULT_DEDUPE_TTL_MS;
+    this.#now = options.now ?? (() => Date.now());
+  }
+
+  publish(input: PublishNotificationInput): PublishNotificationResult {
+    const title = clipText(input.title.trim(), MAX_TITLE_LEN);
+    const rawBody = input.body.trim();
+    if (!title || !rawBody || rawBody === 'NO_REPLY') {
+      return { published: false, notification: null };
+    }
+    const conversationId = normalizeOptionalString(input.conversationId);
+    if (this.#isSuppressedConversation(conversationId)) {
+      return { published: false, notification: null };
+    }
+    const nowMs = this.#now();
+    if (this.#isDuplicateKey(normalizeOptionalString(input.dedupeKey), nowMs)) {
+      return { published: false, notification: null };
+    }
+    const body = clipText(rawBody.replace(/\s+/g, ' ').trim(), MAX_BODY_LEN);
+    const notification = this.#buildNotificationRecord(input, title, body, conversationId, nowMs);
+    this.#emitStreamEvent({
+      ...(notification.conversationId ? { conversationId: notification.conversationId } : {}),
+      ...(notification.threadId !== undefined ? { threadId: notification.threadId } : {}),
+      timestamp: notification.createdAt,
+      payload: { type: 'notification', notification },
+    });
+    return { published: true, notification };
+  }
+
+  handleStreamEnvelope(envelope: DaemonStreamEnvelope): PublishNotificationResult | null {
+    if (envelope.isReplay === true || envelope.payload.type === 'notification') {
+      return null;
+    }
+    const { payload } = envelope;
+    if (payload.type === 'permission_ticket') return this.#handlePermissionTicket(payload.ticket);
+    if (payload.type === 'message_created') return this.#handleMessageCreated(payload.message);
+    if (payload.type === 'routine_triggered') return this.#handleRoutineTriggered(envelope, payload);
+    return null;
+  }
+
+  #buildNotificationRecord(
+    input: PublishNotificationInput,
+    title: string,
+    body: string,
+    conversationId: string | undefined,
+    nowMs: number,
+  ): NotificationRecord {
+    const threadId = input.threadId === undefined ? undefined : (normalizeOptionalString(input.threadId) ?? null);
+    const partnerId = normalizeOptionalString(input.partnerId);
+    const deepLink = buildDeepLink(conversationId, threadId);
+    return {
+      id: `notif_${randomUUID()}`,
+      kind: input.kind ?? 'system',
+      title,
+      body,
+      ...(conversationId ? { conversationId, deepLink } : {}),
+      ...(threadId !== undefined ? { threadId } : {}),
+      ...(partnerId ? { partnerId } : {}),
+      createdAt: new Date(nowMs).toISOString(),
+    };
+  }
+
+  #isSuppressedConversation(conversationId?: string): boolean {
+    if (!conversationId) return false;
+    const conv = this.#store.getConversation(conversationId);
+    return conv?.trashedAt != null || conv?.meta?.muted === true;
+  }
+
+  #isDuplicateKey(dedupeKey: string | undefined, nowMs: number): boolean {
+    for (const [key, expiresAt] of this.#recentKeys) {
+      if (nowMs >= expiresAt) this.#recentKeys.delete(key);
+    }
+    if (!dedupeKey) return false;
+    const existing = this.#recentKeys.get(dedupeKey);
+    if (existing !== undefined && nowMs < existing) return true;
+    if (this.#dedupeTtlMs > 0) {
+      this.#recentKeys.set(dedupeKey, nowMs + this.#dedupeTtlMs);
+    }
+    return false;
+  }
+
+  #resolvePartnerName(partnerId: string): string {
+    return this.#store.getPartner(partnerId)?.name?.trim() || partnerId;
+  }
+
+  #handlePermissionTicket(ticket: PermissionTicketRecord): PublishNotificationResult | null {
+    if (ticket.status !== 'pending') return null;
+    const partnerName = this.#resolvePartnerName(ticket.partnerId);
+    return this.publish({
+      kind: 'permission_request',
+      title: 'MBot 权限确认',
+      body: `${partnerName} 请求 ${formatPermissionDetail(ticket)}`,
+      conversationId: ticket.conversationId,
+      threadId: ticket.threadId,
+      partnerId: ticket.partnerId,
+      dedupeKey: `perm:${ticket.requestId}`,
+    });
+  }
+
+  #handleMessageCreated(message: ChatMessageRecord): PublishNotificationResult | null {
+    if (message.senderKind !== 'partner') return null;
+    const partnerName = this.#resolvePartnerName(message.senderId);
+    if (message.meta?.kind === 'turn_error') {
+      return this.publish({
+        kind: 'turn_error',
+        title: `${partnerName} 执行异常`,
+        body: message.content.trim() || '执行失败',
+        conversationId: message.conversationId,
+        threadId: message.threadId,
+        partnerId: message.senderId,
+        dedupeKey: `turn_error:${message.id}`,
+      });
+    }
+    const trimmed = message.content.trim();
+    if (!trimmed || trimmed === 'NO_REPLY') return null;
+    return this.publish({
+      kind: 'partner_reply',
+      title: partnerName,
+      body: trimmed,
+      conversationId: message.conversationId,
+      threadId: message.threadId,
+      partnerId: message.senderId,
+      dedupeKey: `msg:${message.id}`,
+    });
+  }
+
+  #handleRoutineTriggered(
+    envelope: DaemonStreamEnvelope,
+    payload: { routineId: string; conversationId: string; suppressedIdle?: boolean },
+  ): PublishNotificationResult | null {
+    if (payload.suppressedIdle) return null;
+    const routineName = this.#store.getRoutine(payload.routineId)?.name?.trim();
+    const convTitle = this.#store.getConversation(payload.conversationId)?.title?.trim();
+    return this.publish({
+      kind: 'routine',
+      title: '定时任务已触发',
+      body: convTitle || routineName || '定时任务已开始执行',
+      conversationId: payload.conversationId,
+      ...(envelope.threadId !== undefined ? { threadId: envelope.threadId } : {}),
+      dedupeKey: `routine:${payload.routineId}:${envelope.seq}`,
+    });
+  }
+}

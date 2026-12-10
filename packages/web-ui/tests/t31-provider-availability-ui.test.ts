@@ -10,6 +10,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  filterCatalogForRoutePicker,
+} from '../src/features/settings/smartRoutesModel.ts';
+import {
   findFirstAvailableSourceIndex,
   formatPassiveSummary,
   getSmartRouteSourceAvailability,
@@ -130,6 +133,8 @@ test('findFirstAvailableSourceIndex and summarizeRouteAvailability compute fallb
   assert.deepEqual(summarizeRouteAvailability(sources, disconnectedCtx), {
     availableCount: 1,
     offlineCount: 3,
+    deletedCount: 0,
+    disconnectedCount: 3,
     totalCount: 4,
     summaryLabel: '1/4 可用 · 3 已断开',
   });
@@ -143,6 +148,8 @@ test('findFirstAvailableSourceIndex and summarizeRouteAvailability compute fallb
   assert.deepEqual(summarizeRouteAvailability(sources, allReadyCtx), {
     availableCount: 4,
     offlineCount: 0,
+    deletedCount: 0,
+    disconnectedCount: 0,
     totalCount: 4,
     summaryLabel: null,
   });
@@ -177,6 +184,16 @@ test('formatPassiveSummary and shouldShowClaudeCatalogTab reflect claude availab
   assert.equal(shouldShowClaudeCatalogTab(false, unavailableClaudeCatalog), false);
   assert.equal(shouldShowClaudeCatalogTab(false, readyClaudeCatalog), true);
   assert.equal(shouldShowClaudeCatalogTab(true, agyOnlyCatalog), true);
+
+  // Route picker hides all claude-code entries under 'all' when claudeAvailable is false
+  assert.deepEqual(
+    filterCatalogForRoutePicker(readyClaudeCatalog, '', 'all', { claudeAvailable: false }).map((m) => m.id),
+    ['gemini-2.5-flash'],
+  );
+  assert.deepEqual(
+    filterCatalogForRoutePicker(readyClaudeCatalog, '', 'all', { claudeAvailable: true }).map((m) => m.id),
+    ['gemini-2.5-flash', 'claude-sonnet-4-5'],
+  );
 });
 
 test('deleteClaudeProvider immediately syncs smartRoutes from response or falls back to listSmartRoutes', async () => {
@@ -247,6 +264,7 @@ test('T31 UI modules wire offline indicators and Claude visibility guards while 
   assert.match(readSrc('src/features/settings/SmartRoutesDefaultsSection.tsx'), /showClaude=\{claudeAvailable\}/);
   assert.match(readSrc('src/features/settings/SmartRouteEditor.tsx'), /getSmartRouteSourceAvailability/);
   assert.match(readSrc('src/features/settings/SmartRouteEditor.tsx'), /findFirstAvailableSourceIndex/);
+  assert.match(readSrc('src/features/settings/SmartRouteEditor.tsx'), /filterCatalogForRoutePicker\(catalog,\s*query,\s*effectiveFilter,\s*\{\s*claudeAvailable\s*\}\)/);
   assert.match(readSrc('src/features/settings/SmartRoutesDetailPane.tsx'), /summarizeRouteAvailability/);
   assert.match(readSrc('src/features/settings/ModelsCatalogTable.tsx'), /shouldShowClaudeCatalogTab/);
   assert.match(readSrc('src/features/settings/GeneralSettingsSection.tsx'), /isClaudeHarnessAvailable/);

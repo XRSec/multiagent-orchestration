@@ -28,14 +28,48 @@ export class GroupSettingsError extends Error {
   }
 }
 
+export const MAX_GROUP_EXTRA_DIRS = 16;
+
+export const GroupExtraDirsSchema = z
+  .array(z.string().trim().min(1).max(500))
+  .max(MAX_GROUP_EXTRA_DIRS);
+
+export interface ConversationMeta extends Record<string, unknown> {
+  readonly extraDirs?: readonly string[];
+}
+
+export function normalizeExtraDirs(raw: readonly string[] | undefined, primaryCwd?: string): string[] {
+  if (!raw) return [];
+  const trimmedPrimary = primaryCwd?.trim();
+  const seen = new Set<string>(trimmedPrimary ? [trimmedPrimary] : []);
+  const out: string[] = [];
+  for (const entry of raw) {
+    const trimmed = typeof entry === 'string' ? entry.trim() : '';
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_GROUP_EXTRA_DIRS) break;
+  }
+  return out;
+}
+
 export const UpdateGroupSettingsInputSchema = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
     replyMode: z.enum(['lead', 'mentioned', 'all']).optional(),
+    cwd: z.string().trim().min(1).max(500).optional(),
+    extraDirs: GroupExtraDirsSchema.optional(),
   })
-  .refine((d) => d.title !== undefined || d.replyMode !== undefined, {
-    message: 'At least one of title or replyMode must be provided.',
-  });
+  .refine(
+    (d) =>
+      d.title !== undefined ||
+      d.replyMode !== undefined ||
+      d.cwd !== undefined ||
+      d.extraDirs !== undefined,
+    {
+      message: 'At least one of title, replyMode, cwd, or extraDirs must be provided.',
+    },
+  );
 
 export type UpdateGroupSettingsInput = z.input<typeof UpdateGroupSettingsInputSchema>;
 

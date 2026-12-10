@@ -4,6 +4,7 @@
  * Exports/Usage: Export SettingsView from './SettingsView.tsx' or './index.ts'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../partners/*, ../routines/*.
  */
+import type { ReactNode } from 'react';
 import {
   ArrowLeft,
   BarChart3,
@@ -131,7 +132,7 @@ function SettingsActiveTabPane({ activeTab }: { readonly activeTab: SettingsTabI
   return <RoutinesView />;
 }
 
-export function SettingsView() {
+export function SettingsView({ errorBanner }: { readonly errorBanner?: ReactNode } = {}) {
   const activeTab = useDaemonStore((s) => s.activeSettingsTab);
   const connectionStatus = useDaemonStore((s) => s.connectionStatus);
   const health = useDaemonStore((s) => s.health);
@@ -167,6 +168,7 @@ export function SettingsView() {
   return (
     <div className="mbot-settings-shell" data-testid="settings-view">
       <SettingsTopBar activeLabel={activeLabel} onBackToChat={() => daemonStore.closeSettings()} />
+      {errorBanner}
       <div className="mbot-settings-body">
         <SettingsSidebarNav activeTab={activeTab} items={navItems} onSelectTab={(tab) => daemonStore.setActiveSettingsTab(tab)} />
         <div className={mainClass}>

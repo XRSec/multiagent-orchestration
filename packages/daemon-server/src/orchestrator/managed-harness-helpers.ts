@@ -32,6 +32,7 @@ import type {
 } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import type { ResolvedManagedHarnessModel } from './managed-harness-routing.ts';
+import { mergeSafeRmShimEnv } from './safe-rm-shim.ts';
 
 export {
   createManagedRouteSourceAvailabilityChecker,
@@ -258,11 +259,13 @@ function resolveSessionName(initial: ManagedHarnessRunRecord, input: SpawnManage
 function buildOptionalSessionEnv(
   modelInfo: ResolvedManagedHarnessModel,
   sessionName: string | undefined,
+  stateDir?: string,
 ): Partial<OpenPartnerSessionRequest> {
+  const extraEnv = stateDir ? mergeSafeRmShimEnv({ stateDir, extraEnv: modelInfo.extraEnv }) : modelInfo.extraEnv;
   return {
     ...(sessionName ? { sessionName } : {}),
     ...(modelInfo.binaryPathOverride ? { binaryPathOverride: modelInfo.binaryPathOverride } : {}),
-    ...(modelInfo.extraEnv ? { extraEnv: modelInfo.extraEnv } : {}),
+    ...(extraEnv ? { extraEnv } : {}),
     ...(modelInfo.geminiDir ? { geminiDir: modelInfo.geminiDir } : {}),
     ...(modelInfo.appDataDir ? { appDataDir: modelInfo.appDataDir } : {}),
   };
@@ -275,6 +278,7 @@ export function buildManagedOpenSessionRequest(opts: {
   readonly sessionMode: SessionAgentMode;
   readonly useDefaultAgent: boolean;
   readonly modelInfo: ResolvedManagedHarnessModel;
+  readonly stateDir?: string;
 }): OpenPartnerSessionRequest {
   const sessionName = resolveSessionName(opts.initial, opts.input);
   return {
@@ -289,7 +293,7 @@ export function buildManagedOpenSessionRequest(opts: {
     permissionMode: opts.initial.permissionMode,
     modelOverride: opts.initial.resolvedModel,
     effortLevel: opts.initial.effortLevel,
-    ...buildOptionalSessionEnv(opts.modelInfo, sessionName),
+    ...buildOptionalSessionEnv(opts.modelInfo, sessionName, opts.stateDir),
   };
 }
 

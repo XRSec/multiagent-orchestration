@@ -1,6 +1,6 @@
 // Purpose: Desktop configuration persistence and workspace root discovery for MBot.
 // Context: Manages `<config_dir>/MBot/desktop-config.json` and upward workspace traversal.
-// Exports: DesktopConfig, config_file_path, log_dir_path, load_config, save_config, resolve_workspace_root, is_valid_workspace_root.
+// Exports: DesktopConfig, config_file_path, log_dir_path, resolve_default_state_dir, default_state_dir, load_config, save_config, resolve_workspace_root, is_valid_workspace_root.
 // Prerequisites: serde, serde_json, and dirs crates.
 
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,29 @@ pub fn log_dir_path() -> PathBuf {
         .join("logs")
 }
 
+pub fn resolve_default_state_dir(
+    env_override: Option<&str>,
+    data_dir: Option<PathBuf>,
+    config_dir: Option<PathBuf>,
+) -> PathBuf {
+    if let Some(trimmed) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(trimmed);
+    }
+    data_dir
+        .or(config_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_DIR_NAME)
+}
+
+pub fn default_state_dir() -> PathBuf {
+    let env_override = std::env::var("MBOT_STATE_DIR").ok();
+    resolve_default_state_dir(
+        env_override.as_deref(),
+        dirs::data_dir(),
+        dirs::config_dir(),
+    )
+}
+
 pub fn load_config_from(path: &Path) -> DesktopConfig {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return DesktopConfig::default();
@@ -145,8 +168,36 @@ pub fn save_config_to(path: &Path, config: &DesktopConfig) -> Result<(), String>
         .map_err(|err| format!("Failed to write desktop config: {err}"))
 }
 
+pub fn read_settings_listen_port(state_dir: &Path) -> Option<u16> {
+    let raw = std::fs::read_to_string(state_dir.join("settings.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let port = json.get("remoteAccess")?.get("listenPort")?.as_u64()?;
+    let port_u16 = u16::try_from(port).ok()?;
+    validate_daemon_port(port_u16).ok()
+}
+
+pub fn resolve_startup_config(
+    config_path: &Path,
+    state_dir: &Path,
+    env_port_override: Option<&str>,
+) -> DesktopConfig {
+    let mut cfg = load_config_from(config_path);
+    if let Some(port) = env_port_override
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .and_then(|p| validate_daemon_port(p).ok())
+    {
+        cfg.daemon_port = port;
+        return cfg;
+    }
+    if let Some(port) = read_settings_listen_port(state_dir) {
+        cfg.daemon_port = port;
+    }
+    cfg
+}
+
 pub fn load_config() -> DesktopConfig {
-    load_config_from(&config_file_path())
+    let env_port = std::env::var("MBOT_DAEMON_PORT").ok();
+    resolve_startup_config(&config_file_path(), &default_state_dir(), env_port.as_deref())
 }
 
 pub fn save_config(config: &DesktopConfig) -> Result<(), String> {
@@ -327,5 +378,88 @@ mod tests {
         assert_eq!(found, Some(ws_b.clone()));
         let _ = std::fs::remove_dir_all(&ws_a);
         let _ = std::fs::remove_dir_all(&ws_b);
+    }
+
+    #[test]
+    fn resolve_default_state_dir_handles_override_precedence_fallback_and_spaces() {
+        let override_dir = resolve_default_state_dir(
+            Some("  /custom/mbot state  "),
+            Some(PathBuf::from("/home/demo/Application Support")),
+            Some(PathBuf::from("/home/demo/Config")),
+        );
+        assert_eq!(override_dir, PathBuf::from("/custom/mbot state"));
+
+        let from_data = resolve_default_state_dir(
+            Some("   "),
+            Some(PathBuf::from("/home/demo/Library/Application Support")),
+            Some(PathBuf::from("/home/demo/.config")),
+        );
+        assert_eq!(
+            from_data,
+            PathBuf::from("/home/demo/Library/Application Support/MBot")
+        );
+
+        let from_config = resolve_default_state_dir(
+            None,
+            None,
+            Some(PathBuf::from("/home/demo/.config")),
+        );
+        assert_eq!(from_config, PathBuf::from("/home/demo/.config/MBot"));
+
+        let fallback_dot = resolve_default_state_dir(None, None, None);
+        assert_eq!(fallback_dot, PathBuf::from("./MBot"));
+    }
+
+    #[test]
+    fn default_state_dir_ends_with_mbot_when_unoverridden() {
+        let resolved = default_state_dir();
+        if std::env::var_os("MBOT_STATE_DIR")
+            .and_then(|v| v.into_string().ok())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+        {
+            assert!(!resolved.as_os_str().is_empty());
+        } else {
+            assert!(
+                resolved.ends_with(APP_DIR_NAME),
+                "expected default_state_dir {:?} to end with {}",
+                resolved,
+                APP_DIR_NAME
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_startup_config_reads_settings_listen_port_and_env_override() {
+        let dir = make_temp_dir("startup_port");
+        let cfg_path = dir.join("desktop-config.json");
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"remoteAccess":{"listenPort":7026,"bindHost":"0.0.0.0"}}"#,
+        )
+        .expect("write settings");
+
+        // Missing desktop-config.json -> inherits listenPort from App settings.json
+        let from_settings = resolve_startup_config(&cfg_path, &dir, None);
+        assert_eq!(from_settings.daemon_port, 7026);
+
+        // Explicit MBOT_DAEMON_PORT env override takes precedence over settings.json
+        let from_env = resolve_startup_config(&cfg_path, &dir, Some("8899"));
+        assert_eq!(from_env.daemon_port, 8899);
+
+        // Falls back to desktop-config.json when settings.json is absent
+        let _ = std::fs::remove_file(dir.join("settings.json"));
+        save_config_to(
+            &cfg_path,
+            &DesktopConfig {
+                daemon_port: 6123,
+                ..DesktopConfig::default()
+            },
+        )
+        .expect("save desktop config");
+        let from_desktop = resolve_startup_config(&cfg_path, &dir, None);
+        assert_eq!(from_desktop.daemon_port, 6123);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

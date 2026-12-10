@@ -93,6 +93,8 @@ export interface AssembleOutboundPromptInput {
   readonly affairs?: GroupAffairsSnapshot | null;
   readonly workflow?: GroupWorkflowSnapshot | null;
   readonly sinceMs?: number;
+  readonly rosterBlock?: string;
+  readonly resolveRosterBlock?: (mode: 'delta' | 'snapshot') => string | undefined;
 }
 
 export interface AssembleOutboundPromptResult {
@@ -386,6 +388,8 @@ export function assembleBlackboardOutboundPrompt(
     afterMs: input.sinceMs ?? cursor?.lastTurnAtMs ?? null,
   });
   if (affairsBlock) sections.push(affairsBlock);
+  const roster = input.rosterBlock?.trim() || input.resolveRosterBlock?.(mode)?.trim();
+  if (roster) sections.push(roster);
   if (mode === 'snapshot' && input.handoffPrompt && input.handoffPrompt.trim()) {
     sections.push(input.handoffPrompt.trim());
   }

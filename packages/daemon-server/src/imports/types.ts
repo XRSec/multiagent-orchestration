@@ -75,6 +75,7 @@ export interface ParsedSessionBundle {
 }
 
 export interface ImportSourceRoots {
+  readonly stateDir?: string;
   readonly geminiRootDir?: string;
   readonly antigravityDesktopDir?: string;
   readonly antigravityCliDir?: string;
@@ -83,6 +84,7 @@ export interface ImportSourceRoots {
 }
 
 export interface ResolvedImportSourceRoots {
+  readonly stateDir?: string;
   readonly geminiRootDir: string;
   readonly antigravityDesktopDir: string;
   readonly antigravityCliDir: string;
@@ -134,6 +136,7 @@ export function resolveImportSourceRoots(roots?: ImportSourceRoots): ResolvedImp
   const explicitAntigravityOnly =
     !roots?.geminiRootDir && Boolean(roots?.antigravityDesktopDir || roots?.antigravityCliDir);
   return {
+    stateDir: roots?.stateDir ? path.resolve(roots.stateDir) : undefined,
     geminiRootDir,
     antigravityDesktopDir: roots?.antigravityDesktopDir ?? path.join(geminiRootDir, 'antigravity'),
     antigravityCliDir: roots?.antigravityCliDir ?? path.join(geminiRootDir, 'antigravity-cli'),

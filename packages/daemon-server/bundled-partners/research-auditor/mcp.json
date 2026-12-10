@@ -1,0 +1,17 @@
+{
+  "servers": {
+    "citation_index": {
+      "type": "http",
+      "url": "http://127.0.0.1:43110/mcp",
+      "warmup": true
+    },
+    "unused_internal_admin": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "-e",
+        "process.exit(1)"
+      ]
+    }
+  }
+}

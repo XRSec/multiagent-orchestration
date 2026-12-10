@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Pencil,
   RefreshCw,
+  RotateCcw,
   Settings2,
   Sparkles,
   Trash2,
@@ -58,9 +59,11 @@ import { PartnerAdvancedSubpage } from './PartnerAdvancedSubpage.tsx';
 export interface PartnerSettingsPanelProps {
   readonly partner: RegisteredPartnerRecord | null;
   readonly detail: PartnerDetailRecord | null;
+  readonly isBundled?: boolean;
   readonly loading: boolean;
   readonly reloading: boolean;
   readonly onReload: () => void;
+  readonly onResetBundled?: (partner: RegisteredPartnerRecord) => Promise<void>;
   readonly onOpenDedicatedChat: (partner: RegisteredPartnerRecord) => void;
   readonly onClonePartner: (detail: PartnerDetailRecord) => void;
   readonly onSaved: (partnerId: string) => Promise<void>;
@@ -119,6 +122,7 @@ function PartnerHeaderBadges({
 
 function PartnerHeaderActions({
   isGuideOnly,
+  isBundled,
   canClone,
   canDelete,
   reloading,
@@ -126,9 +130,11 @@ function PartnerHeaderActions({
   onOpenChat,
   onClone,
   onReload,
+  onRequestReset,
   onRequestDelete,
 }: {
   readonly isGuideOnly: boolean;
+  readonly isBundled: boolean;
   readonly canClone: boolean;
   readonly canDelete: boolean;
   readonly reloading: boolean;
@@ -136,6 +142,7 @@ function PartnerHeaderActions({
   readonly onOpenChat: () => void;
   readonly onClone: () => void;
   readonly onReload: () => void;
+  readonly onRequestReset?: () => void;
   readonly onRequestDelete: () => void;
 }) {
   return (
@@ -146,19 +153,27 @@ function PartnerHeaderActions({
         <Button type="button" variant="primary" size="sm" onClick={onClone}><CopyPlus size={13} /><span>克隆为可用伙伴</span></Button>
       ) : null}
       <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onReload}><RefreshCw size={13} className={reloading ? 'mbot-spin' : ''} /><span>热重载</span></Button>
+      {isBundled && !isGuideOnly && onRequestReset ? (
+        <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onRequestReset} aria-label={`重置内置伙伴 ${partnerName}`}>
+          <RotateCcw size={13} />
+          <span>重置</span>
+        </Button>
+      ) : null}
       {canDelete ? <Button type="button" variant="ghost" size="sm" onClick={onRequestDelete} aria-label={`删除伙伴 ${partnerName}`}><Trash2 size={13} /><span>删除</span></Button> : null}
     </div>
   );
 }
 
-function PartnerHomeHeader({ partner, detail, reloading, onEditProfile, onOpenChat, onClone, onReload, onRequestDelete }: {
+function PartnerHomeHeader({ partner, detail, isBundled, reloading, onEditProfile, onOpenChat, onClone, onReload, onRequestReset, onRequestDelete }: {
   readonly partner: RegisteredPartnerRecord;
   readonly detail: PartnerDetailRecord | null;
+  readonly isBundled: boolean;
   readonly reloading: boolean;
   readonly onEditProfile: () => void;
   readonly onOpenChat: () => void;
   readonly onClone: () => void;
   readonly onReload: () => void;
+  readonly onRequestReset?: () => void;
   readonly onRequestDelete: () => void;
 }) {
   const initial = (partner.name || partner.partnerId).trim().slice(0, 1).toUpperCase() || '?';
@@ -179,6 +194,7 @@ function PartnerHomeHeader({ partner, detail, reloading, onEditProfile, onOpenCh
       </div>
       <PartnerHeaderActions
         isGuideOnly={isGuideOnly}
+        isBundled={isBundled}
         canClone={Boolean(detail)}
         canDelete={canDelete}
         reloading={reloading}
@@ -186,6 +202,7 @@ function PartnerHomeHeader({ partner, detail, reloading, onEditProfile, onOpenCh
         onOpenChat={onOpenChat}
         onClone={onClone}
         onReload={onReload}
+        onRequestReset={onRequestReset}
         onRequestDelete={onRequestDelete}
       />
     </div>
@@ -256,6 +273,32 @@ function SubPageBody({ page, partnerId, detail, draft, readOnly, onPatch, onClon
   }
 }
 
+function ResetPartnerConfirmDialog({ partner, open, saving, onClose, onConfirm }: {
+  readonly partner: RegisteredPartnerRecord;
+  readonly open: boolean;
+  readonly saving: boolean;
+  readonly onClose: () => void;
+  readonly onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onClose={() => !saving && onClose()}
+      title={`重置内置伙伴「${partner.name}」`}
+      description="将把该伙伴的 manifest.json、SOUL.md 与能力配置恢复为系统内置默认状态，覆盖当前本地自定义修改。"
+      maxWidth="sm"
+      footer={
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onClose}>取消</Button>
+          <Button type="button" variant="primary" size="sm" loading={saving} onClick={onConfirm}>确认重置</Button>
+        </div>
+      }
+    >
+      <div className="mbot-pedit-hint">目标标识：@{partner.partnerId}</div>
+    </Dialog>
+  );
+}
+
 function DeletePartnerConfirmDialog({ partner, open, saving, onClose, onConfirm }: {
   readonly partner: RegisteredPartnerRecord;
   readonly open: boolean;
@@ -294,8 +337,9 @@ function usePartnerPanelState(
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
-  useEffect(() => { setPage('home'); setError(null); setDirty(false); setConfirmDeleteOpen(false); }, [partner?.partnerId]);
+  useEffect(() => { setPage('home'); setError(null); setDirty(false); setConfirmDeleteOpen(false); setConfirmResetOpen(false); }, [partner?.partnerId]);
   useEffect(() => { setDraft(detail ? detailToPartnerDraft(detail) : null); setDirty(false); }, [detail]);
   useEffect(() => {
     if (page === 'home') return;
@@ -327,7 +371,7 @@ function usePartnerPanelState(
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setSaving(false); }
   };
-  return { page, setPage, draft, dirty, saving, error, confirmDeleteOpen, setConfirmDeleteOpen, patchDraft, saveDraft, confirmDelete };
+  return { page, setPage, draft, dirty, saving, error, confirmDeleteOpen, setConfirmDeleteOpen, confirmResetOpen, setConfirmResetOpen, patchDraft, saveDraft, confirmDelete };
 }
 
 function usePartnerMenuSummaries(partner: RegisteredPartnerRecord | null, draft: PartnerEditorDraft | null) {
@@ -405,9 +449,11 @@ function PartnerSubViewShell({
 export function PartnerSettingsPanel({
   partner,
   detail,
+  isBundled = false,
   loading,
   reloading,
   onReload,
+  onResetBundled,
   onOpenDedicatedChat,
   onClonePartner,
   onSaved,
@@ -424,12 +470,17 @@ export function PartnerSettingsPanel({
   const handlePatch = (patch: Partial<PartnerEditorDraft>): void => { if (!isReadOnly) st.patchDraft(patch); };
   const handleSave = (): void => { if (!isReadOnly) void st.saveDraft(); };
   const handleClone = (): void => { if (detail) onClonePartner(detail); };
+  const handleConfirmReset = async (): Promise<void> => {
+    if (!onResetBundled) return;
+    await onResetBundled(partner);
+    st.setConfirmResetOpen(false);
+  };
 
   return (
     <div className="mbot-cindy-detail">
       {st.page === 'home' && summaries ? (
         <div className="mbot-cindy-home">
-          <PartnerHomeHeader partner={partner} detail={detail} reloading={reloading} onEditProfile={() => st.setPage('profile')} onOpenChat={() => onOpenDedicatedChat(partner)} onClone={handleClone} onReload={onReload} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
+          <PartnerHomeHeader partner={partner} detail={detail} isBundled={isBundled} reloading={reloading} onEditProfile={() => st.setPage('profile')} onOpenChat={() => onOpenDedicatedChat(partner)} onClone={handleClone} onReload={onReload} onRequestReset={onResetBundled ? () => st.setConfirmResetOpen(true) : undefined} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
           {detail ? <PartnerEnvironmentBar partner={partner} detail={detail} readOnly={isReadOnly} onSaved={onSaved} /> : null}
           {st.error ? <div className="mbot-pedit-error" role="alert">{st.error}</div> : null}
           <PartnerHomeMenuCard summaries={summaries} onSelectPage={st.setPage} />
@@ -437,6 +488,7 @@ export function PartnerSettingsPanel({
       ) : (
         <PartnerSubViewShell page={st.page} partnerId={partner.partnerId} detail={detail} draft={st.draft} dirty={st.dirty} readOnly={isReadOnly} loading={loading} saving={st.saving} error={st.error} onBack={() => st.setPage('home')} onSave={handleSave} onPatch={handlePatch} onClone={handleClone} onRequestDelete={() => st.setConfirmDeleteOpen(true)} />
       )}
+      <ResetPartnerConfirmDialog partner={partner} open={st.confirmResetOpen} saving={reloading} onClose={() => st.setConfirmResetOpen(false)} onConfirm={() => void handleConfirmReset()} />
       <DeletePartnerConfirmDialog partner={partner} open={st.confirmDeleteOpen} saving={st.saving} onClose={() => st.setConfirmDeleteOpen(false)} onConfirm={() => void st.confirmDelete()} />
     </div>
   );

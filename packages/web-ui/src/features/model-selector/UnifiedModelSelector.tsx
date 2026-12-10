@@ -14,7 +14,7 @@ import {
   readStoredModelRecents,
   toggleStoredModelFavorite,
 } from '../../store/storage.ts';
-import { extractSmartRouteId, isSmartRouteModelId, type CatalogModelEntry, type EffortLevel, type HarnessId } from '../../types/index.ts';
+import { extractSmartRouteId, isSmartRouteModelId, type AgyApiProviderProfile, type CatalogModelEntry, type ClaudeProviderProfile, type EffortLevel, type HarnessId } from '../../types/index.ts';
 import { ModelSelectorFooter } from './ModelSelectorFooter.tsx';
 import {
   DefaultInheritOptionRow,
@@ -44,7 +44,7 @@ import {
   sortCatalogModels,
   type ModelRailFilter,
 } from './modelSelectorModel.ts';
-import { isClaudeHarnessAvailable } from '../settings/providerAvailability.ts';
+import { isClaudeHarnessAvailable, resolveDefaultModeAvailability, type ProviderAvailabilityContext } from '../settings/providerAvailability.ts';
 import { MOBILE_POPOVER_BREAKPOINT_PX } from './mobilePopoverPosition.ts';
 import './modelSelector.css';
 import './modelSelectorMobile.css';
@@ -67,6 +67,7 @@ export interface UnifiedModelSelectorProps {
   allowNull?: boolean;
   inheritTriggerLabel?: string;
   inheritOptionLabel?: string;
+  defaultUnavailable?: boolean;
   placement?: 'top' | 'bottom';
   align?: 'left' | 'right';
   compact?: boolean;
@@ -166,15 +167,47 @@ function useSelectorPopoverPane(engineFilter: HarnessId | 'all', hasPartners: bo
   };
 }
 
+function isCatalogModelSelectable(
+  m: CatalogModelEntry,
+  engineFilter: HarnessId | 'all',
+  claudeAvailable: boolean,
+  activeClaudeProviderId: string | null,
+  agyApiProviders: readonly AgyApiProviderProfile[],
+): boolean {
+  if (m.available === false) return false;
+  if (m.engine === 'claude-code') {
+    if (!claudeAvailable && engineFilter !== 'claude-code') return false;
+    return !m.providerId || activeClaudeProviderId === m.providerId;
+  }
+  if (m.engine === 'agy' && m.providerId) {
+    const p = agyApiProviders.find((item) => item.id === m.providerId);
+    return Boolean(p && p.enabled && p.hasApiKey);
+  }
+  return true;
+}
+
+function filterSelectableCatalogModels(
+  models: readonly CatalogModelEntry[],
+  engineFilter: HarnessId | 'all',
+  claudeAvailable: boolean,
+  _claudeProviders: readonly ClaudeProviderProfile[],
+  activeClaudeProviderId: string | null,
+  agyApiProviders: readonly AgyApiProviderProfile[],
+): CatalogModelEntry[] {
+  return models.filter((m) =>
+    isCatalogModelSelectable(m, engineFilter, claudeAvailable, activeClaudeProviderId, agyApiProviders),
+  );
+}
+
 function useModelSelectorState(props: UnifiedModelSelectorProps) {
-  const {
-    engine, modelId, effortLevel, ultracode = false, engineFilter = 'all',
-    inheritTriggerLabel = '自动默认',
-  } = props;
+  const { engine, modelId, effortLevel, ultracode = false, engineFilter = 'all', inheritTriggerLabel = '自动默认' } = props;
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog);
   const enginesStatus = useDaemonStore((s) => s.enginesStatus);
+  const settings = useDaemonStore((s) => s.settings);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
+  const agyAccounts = useDaemonStore((s) => s.agyAccounts);
+  const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const hasPartners = Boolean(props.partnerPicker && props.partnerPicker.partners.length > 0);
   const pane = useSelectorPopoverPane(engineFilter, hasPartners);
@@ -182,30 +215,30 @@ function useModelSelectorState(props: UnifiedModelSelectorProps) {
   const [recentIds, setRecentIds] = useState<string[]>(() => readStoredModelRecents());
 
   const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
+  const availabilityCtx = useMemo<ProviderAvailabilityContext>(
+    () => ({ claudeProviders, activeClaudeProviderId, agyAccounts, agyStatus: enginesStatus.agy, agyApiProviders }),
+    [claudeProviders, activeClaudeProviderId, agyAccounts, enginesStatus.agy, agyApiProviders],
+  );
+  const defaultAvailability = useMemo(
+    () => resolveDefaultModeAvailability({ defaultStartupModel: settings.defaultStartupModel, defaultHarness: settings.defaultHarness, smartRoutes, catalog: modelsCatalog.models, availabilityCtx }),
+    [settings.defaultStartupModel, settings.defaultHarness, smartRoutes, modelsCatalog.models, availabilityCtx],
+  );
+  const isDefaultUnavailable = props.defaultUnavailable ?? !defaultAvailability.available;
   const sortedModels = useMemo(() => {
-    const effective = resolveEffectiveCatalog(modelsCatalog);
-    const scoped = !claudeAvailable && engineFilter !== 'claude-code' ? effective.filter((m) => m.engine !== 'claude-code') : effective;
+    const scoped = filterSelectableCatalogModels(resolveEffectiveCatalog(modelsCatalog), engineFilter, claudeAvailable, claudeProviders, activeClaudeProviderId, agyApiProviders);
     return sortCatalogModels(scoped, engineFilter);
-  }, [modelsCatalog, engineFilter, claudeAvailable]);
-  const customProviderName = useMemo(
-    () => resolveActiveCustomProviderName(claudeProviders, activeClaudeProviderId, sortedModels),
-    [claudeProviders, activeClaudeProviderId, sortedModels],
-  );
-  const railResult = useMemo(
-    () => resolveRailModelList({ models: sortedModels, rail: pane.modelRailInput, query: pane.isPartnersPane ? '' : pane.searchQuery, favoriteIds, recentIds, smartRoutes }),
-    [sortedModels, pane.modelRailInput, pane.isPartnersPane, pane.searchQuery, favoriteIds, recentIds, smartRoutes],
-  );
+  }, [modelsCatalog, engineFilter, claudeAvailable, claudeProviders, activeClaudeProviderId, agyApiProviders]);
+  const customProviderName = useMemo(() => resolveActiveCustomProviderName(claudeProviders, activeClaudeProviderId, sortedModels), [claudeProviders, activeClaudeProviderId, sortedModels]);
+  const railResult = useMemo(() => resolveRailModelList({ models: sortedModels, rail: pane.modelRailInput, query: pane.isPartnersPane ? '' : pane.searchQuery, favoriteIds, recentIds, smartRoutes }), [sortedModels, pane.modelRailInput, pane.isPartnersPane, pane.searchQuery, favoriteIds, recentIds, smartRoutes]);
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
-  const summary = useMemo(
-    () => resolveSelectorTriggerSummary(engine, modelId, sortedModels, inheritTriggerLabel, smartRoutes),
-    [engine, modelId, sortedModels, inheritTriggerLabel, smartRoutes],
-  );
+  const summaryInputEngine = !modelId?.trim() && props.defaultUnavailable === undefined ? defaultAvailability.engine : engine;
+  const summary = useMemo(() => resolveSelectorTriggerSummary(summaryInputEngine, modelId, sortedModels, inheritTriggerLabel, smartRoutes), [summaryInputEngine, modelId, sortedModels, inheritTriggerLabel, smartRoutes]);
   const effectiveEffort = resolveEffectiveEffort(effortLevel, summary.activeModel);
   const ultra = resolveUltracodeControlState(summary.effectiveEngine, ultracode);
   const quotaSummary = useMemo(() => formatEngineQuotaSummary(enginesStatus, railResult.effectiveRail), [enginesStatus, railResult.effectiveRail]);
 
   return {
-    ...pane, hasPartners, smartRoutes,
+    ...pane, hasPartners, smartRoutes, claudeAvailable, defaultAvailability, isDefaultUnavailable,
     effectivePaneRail: (pane.isPartnersPane ? 'partners' : railResult.effectiveRail) as SelectorPaneRail,
     railResult, favoriteSet, summary, effectiveEffort, rawEffortLevel: effortLevel ?? null, ultra, quotaSummary, customProviderName,
     currentSelectedId: summary.isInherit ? null : (modelId?.trim() ?? null),
@@ -232,7 +265,17 @@ function ModelSelectorListSection({
   engine, ultracode, allowNull, inheritOptionLabel, onChange, s,
 }: Pick<ModelSelectorPopoverProps, 'engine' | 'ultracode' | 'allowNull' | 'inheritOptionLabel' | 'onChange' | 's'>) {
   const headerTitle = resolveRailHeaderTitle(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName);
-  const inheritEngineLabel = s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity';
+  const inheritEngineLabel = s.isDefaultUnavailable
+    ? '模型不可用'
+    : (s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity');
+  const inheritEngine = s.isDefaultUnavailable ? engine : s.defaultAvailability.engine;
+  const selectDefault = () => onChange({ engine: inheritEngine, modelId: null, effortLevel: s.effectiveEffort, ultracode: inheritEngine === 'claude-code' ? ultracode : false });
+  const selectEntry = (picked: CatalogModelEntry) => {
+    s.recordRecent(picked);
+    const routeId = extractSmartRouteId(picked.id);
+    const routeEffort = routeId ? s.smartRoutes.find((r) => r.id === routeId)?.sources[0]?.effortLevel : undefined;
+    onChange(buildModelSelectionPatch(picked, routeEffort ?? s.rawEffortLevel, ultracode));
+  };
   return (
     <div className="mbot-msel-main">
       <div className="mbot-msel-rail-header">
@@ -241,39 +284,18 @@ function ModelSelectorListSection({
       </div>
       <div className="mbot-msel-list" role="listbox" aria-label="可用模型目录">
         {allowNull && !s.railResult.isSearching ? (
-          <DefaultInheritOptionRow
-            selected={s.summary.isInherit}
-            label={inheritOptionLabel}
-            engineLabel={inheritEngineLabel}
-            onSelect={() => {
-              onChange({ engine, modelId: null, effortLevel: s.effectiveEffort, ultracode: engine === 'claude-code' ? ultracode : false });
-            }}
-          />
+          <DefaultInheritOptionRow selected={s.summary.isInherit} label={inheritOptionLabel} engineLabel={inheritEngineLabel} onSelect={selectDefault} />
         ) : null}
         {s.railResult.items.map((entry) => (
           <ModelOptionRow
             key={isSmartRouteModelId(entry.id) ? entry.id : `${entry.engine}:${entry.id}`}
             entry={entry}
-            selected={
-              !s.summary.isInherit &&
-              entry.id === s.currentSelectedId &&
-              (isSmartRouteModelId(entry.id) || entry.engine === s.summary.effectiveEngine)
-            }
-            isFavorite={s.favoriteSet.has(entry.id)}
-            activeEffort={s.effectiveEffort}
-            customProviderName={s.customProviderName}
-            onSelect={(picked) => {
-              s.recordRecent(picked);
-              const routeId = extractSmartRouteId(picked.id);
-              const routeEffort = routeId ? s.smartRoutes.find((r) => r.id === routeId)?.sources[0]?.effortLevel : undefined;
-              onChange(buildModelSelectionPatch(picked, routeEffort ?? s.rawEffortLevel, ultracode));
-            }}
-            onToggleFavorite={s.toggleFavorite}
+            selected={!s.summary.isInherit && entry.id === s.currentSelectedId && (isSmartRouteModelId(entry.id) || entry.engine === s.summary.effectiveEngine)}
+            isFavorite={s.favoriteSet.has(entry.id)} activeEffort={s.effectiveEffort} customProviderName={s.customProviderName}
+            onSelect={selectEntry} onToggleFavorite={s.toggleFavorite}
           />
         ))}
-        {s.railResult.items.length === 0 ? (
-          <div className="mbot-msel-empty">{emptyMessageForRail(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName)}</div>
-        ) : null}
+        {s.railResult.items.length === 0 ? <div className="mbot-msel-empty">{emptyMessageForRail(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName)}</div> : null}
       </div>
     </div>
   );
@@ -346,8 +368,10 @@ export function UnifiedModelSelector(props: UnifiedModelSelectorProps) {
   } = props;
   const s = useModelSelectorState(props);
   const triggerEngineLabel =
-    s.summary.activeModel?.providerName ||
-    (s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity');
+    s.summary.isInherit && s.isDefaultUnavailable
+      ? '模型不可用'
+      : s.summary.activeModel?.providerName ||
+        (s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity');
   const partnerLabel = partnerPicker ? resolveActivePartnerName(partnerPicker) : null;
 
   return (

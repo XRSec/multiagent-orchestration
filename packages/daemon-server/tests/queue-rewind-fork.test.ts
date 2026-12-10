@@ -490,7 +490,7 @@ describe('Track T12 backend: Queue controls, Rewind & Fork', () => {
     assert.equal(forkRes.status, 201);
     const forked = forkRes.json.data!.conversation;
     assert.equal(forked.title, '分支 · Main Plan');
-    assert.equal(forked.cwd, sandbox.workspaceDir);
+    assert.equal(forked.cwd, conv.cwd);
     assert.equal(forked.members.length, 2);
 
     const forkedMsgs = service.listMessages({ conversationId: forked.id });
@@ -550,7 +550,7 @@ describe('Track T12 backend: Queue controls, Rewind & Fork', () => {
     assert.ok(!groupTurn0Prompt.includes('drop-beta'), 'Post-fork user message must not leak into forked handoff');
     assert.ok(!groupTurn0Prompt.includes('reply-beta'), 'Post-fork partner reply must not leak into forked handoff');
 
-    // 2) Direct 1:1 conversation with distill_mode='off' (zero blackboard entries): verify real Turn 0 + Turn 1 delta
+    // 2) Direct 1:1 conversation with distill_mode='off' (T82: always-on deterministic E-seq entries): verify real Turn 0 + Turn 1 delta
     const dmConv = await service.createConversation({
       kind: 'dm',
       title: 'Fork Handoff DM',
@@ -566,7 +566,7 @@ describe('Track T12 backend: Queue controls, Rewind & Fork', () => {
     await new Promise((r) => setTimeout(r, 20));
 
     const dmMsgs = service.listMessages({ conversationId: dmConv.id });
-    assert.equal(service.getConversationBlackboard(dmConv.id).entries.length, 0);
+    assert.equal(service.getConversationBlackboard(dmConv.id).entries.length, 2);
     const dmForkRes = await api<{ conversation: { id: string } }>('POST', `/api/conversations/${dmConv.id}/fork`, {
       targetMessageId: dmMsgs[1].id,
     });

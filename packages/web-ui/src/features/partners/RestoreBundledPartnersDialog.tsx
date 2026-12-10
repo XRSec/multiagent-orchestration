@@ -27,6 +27,7 @@ export {
 
 export interface RestoreBundledPartnersDialogProps {
   readonly open: boolean;
+  readonly mode?: 'all' | 'deleted';
   readonly onClose: () => void;
   readonly onRestored: (result: RestoreBundledPartnersResult) => void;
 }
@@ -35,12 +36,16 @@ function BundledPartnerRow({
   item,
   checked,
   disabled,
+  deletedMode,
   onToggle,
+  onQuickRestore,
 }: {
   readonly item: BundledPartnerTemplateSummary;
   readonly checked: boolean;
   readonly disabled: boolean;
+  readonly deletedMode: boolean;
   readonly onToggle: (id: string, next: boolean) => void;
+  readonly onQuickRestore?: (id: string) => void;
 }) {
   return (
     <label className="mbot-bundled-row">
@@ -56,13 +61,21 @@ function BundledPartnerRow({
         <div className="mbot-bundled-row__title">
           <span>{item.name}</span>
           <span className="mbot-cindy-cap-row__id">@{item.id}</span>
-          <Badge tone={item.installed ? 'neutral' : 'ok'} size="xs">
-            {item.installed ? '已安装' : '未安装（可恢复）'}
-          </Badge>
+          {!deletedMode ? (
+            <Badge tone={item.installed ? 'neutral' : 'ok'} size="xs">
+              {item.installed ? '已安装' : '未安装（可恢复）'}
+            </Badge>
+          ) : null}
           {item.protected ? <Badge tone="accent" size="xs">默认不可删</Badge> : null}
         </div>
         <div className="mbot-bundled-row__desc">{item.description || '内置伙伴模板'}</div>
       </div>
+      {deletedMode && onQuickRestore ? (
+        <Button type="button" variant="secondary" size="xs" disabled={disabled} onClick={(e) => { e.preventDefault(); onQuickRestore(item.id); }}>
+          <RotateCcw size={12} aria-hidden="true" />
+          <span>恢复</span>
+        </Button>
+      ) : null}
     </label>
   );
 }
@@ -71,6 +84,7 @@ interface RestoreBundledFormProps {
   readonly items: readonly BundledPartnerTemplateSummary[];
   readonly selectedIds: readonly string[];
   readonly overwriteExisting: boolean;
+  readonly deletedMode: boolean;
   readonly loading: boolean;
   readonly submitting: boolean;
   readonly error: string | null;
@@ -78,14 +92,16 @@ interface RestoreBundledFormProps {
   readonly onReloadList: () => void;
   readonly onToggleItem: (id: string, next: boolean) => void;
   readonly onToggleOverwrite: (next: boolean) => void;
+  readonly onQuickRestore: (id: string) => void;
   readonly onSubmit: (e: FormEvent) => void;
 }
 
 function RestoreBundledFormBody({
-  items, selectedIds, overwriteExisting, loading, submitting, error, hint,
-  onReloadList, onToggleItem, onToggleOverwrite, onSubmit,
+  items, selectedIds, overwriteExisting, deletedMode, loading, submitting, error, hint,
+  onReloadList, onToggleItem, onToggleOverwrite, onQuickRestore, onSubmit,
 }: RestoreBundledFormProps) {
   const selectedSet = new Set(selectedIds);
+  const emptyText = deletedMode ? '暂无已删除的内置伙伴。' : '暂无可恢复的内置伙伴模板。';
   return (
     <form id="mbot-restore-bundled-form" className="mbot-bundled-form" onSubmit={onSubmit}>
       {error ? (
@@ -94,16 +110,28 @@ function RestoreBundledFormBody({
           {!loading && items.length === 0 ? <Button type="button" variant="ghost" size="xs" onClick={onReloadList} style={{ marginLeft: 8 }}>重试</Button> : null}
         </div>
       ) : null}
-      {loading ? <div className="mbot-pedit-hint">正在读取内置伙伴模板状态…</div> : items.length === 0 ? <div className="mbot-pedit-hint">暂无可恢复的内置伙伴模板。</div> : (
+      {loading ? <div className="mbot-pedit-hint">正在读取内置伙伴模板状态…</div> : items.length === 0 ? <div className="mbot-pedit-hint">{emptyText}</div> : (
         <>
           <div className="mbot-bundled-list" role="list">
-            {items.map((item) => <BundledPartnerRow key={item.id} item={item} checked={selectedSet.has(item.id)} disabled={submitting} onToggle={onToggleItem} />)}
+            {items.map((item) => (
+              <BundledPartnerRow
+                key={item.id}
+                item={item}
+                checked={selectedSet.has(item.id)}
+                disabled={submitting}
+                deletedMode={deletedMode}
+                onToggle={onToggleItem}
+                onQuickRestore={onQuickRestore}
+              />
+            ))}
           </div>
-          <label className="mbot-bundled-overwrite">
-            <input type="checkbox" checked={overwriteExisting} disabled={submitting} onChange={(e) => onToggleOverwrite(e.target.checked)} />
-            <span>覆盖并重置已存在的内置伙伴为出厂配置</span>
-          </label>
-          {hint ? <div className="mbot-pedit-hint" data-testid="restore-bundled-hint">{hint}</div> : null}
+          {!deletedMode ? (
+            <label className="mbot-bundled-overwrite">
+              <input type="checkbox" checked={overwriteExisting} disabled={submitting} onChange={(e) => onToggleOverwrite(e.target.checked)} />
+              <span>覆盖并重置已存在的内置伙伴为出厂配置</span>
+            </label>
+          ) : null}
+          {!deletedMode && hint ? <div className="mbot-pedit-hint" data-testid="restore-bundled-hint">{hint}</div> : null}
         </>
       )}
     </form>
@@ -176,17 +204,23 @@ function useRestoreBundledDialogState(
   return { items, selectedIds, overwriteExisting, loading, submitting, error, eligibleIds, canSubmit, hint, loadBundled, toggleItem, toggleOverwrite, handleSubmit };
 }
 
-export function RestoreBundledPartnersDialog({ open, onClose, onRestored }: RestoreBundledPartnersDialogProps) {
+export function RestoreBundledPartnersDialog({ open, mode = 'all', onClose, onRestored }: RestoreBundledPartnersDialogProps) {
   const vm = useRestoreBundledDialogState(open, onClose, onRestored);
-  const submitLabel = vm.eligibleIds.length > 0 ? `恢复所选 (${vm.eligibleIds.length})` : '恢复内置伙伴';
+  const deletedMode = mode === 'deleted';
+  const visibleItems = useMemo(() => (deletedMode ? vm.items.filter((i) => !i.installed) : vm.items), [deletedMode, vm.items]);
+  const handleQuickRestore = async (id: string): Promise<void> => {
+    try { await executeBundledRestoreSubmit([id], false, onRestored, onClose); }
+    catch { /* handled in submit banner if needed */ }
+  };
+  const submitLabel = vm.eligibleIds.length > 0 ? `恢复所选 (${vm.eligibleIds.length})` : deletedMode ? '全部恢复' : '恢复内置伙伴';
 
   return (
     <Dialog
       open={open}
       onClose={() => !vm.submitting && onClose()}
       maxWidth="md"
-      title="恢复内置伙伴"
-      description="一键恢复已删除的出厂内置伙伴，或按需重置为默认配置；未勾选覆盖时不会改动您当前的自定义修改。"
+      title={deletedMode ? '删除的内置伙伴' : '恢复内置伙伴'}
+      description={deletedMode ? '以下内置伙伴已被删除，点击右侧“恢复”即可直接恢复到伙伴列表。' : '一键恢复已删除的出厂内置伙伴，或按需重置为默认配置；未勾选覆盖时不会改动您当前的自定义修改。'}
       footer={
         <>
           <Button type="button" variant="secondary" size="sm" disabled={vm.submitting} onClick={onClose}>取消</Button>
@@ -198,9 +232,10 @@ export function RestoreBundledPartnersDialog({ open, onClose, onRestored }: Rest
       }
     >
       <RestoreBundledFormBody
-        items={vm.items}
+        items={visibleItems}
         selectedIds={vm.selectedIds}
         overwriteExisting={vm.overwriteExisting}
+        deletedMode={deletedMode}
         loading={vm.loading}
         submitting={vm.submitting}
         error={vm.error}
@@ -208,6 +243,7 @@ export function RestoreBundledPartnersDialog({ open, onClose, onRestored }: Rest
         onReloadList={() => void vm.loadBundled()}
         onToggleItem={vm.toggleItem}
         onToggleOverwrite={vm.toggleOverwrite}
+        onQuickRestore={(id) => void handleQuickRestore(id)}
         onSubmit={(e) => void vm.handleSubmit(e)}
       />
     </Dialog>

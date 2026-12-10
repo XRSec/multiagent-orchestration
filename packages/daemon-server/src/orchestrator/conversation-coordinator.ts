@@ -5,7 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/sqlite-store.ts, and ./session-pool.ts.
  */
 import { randomUUID } from 'node:crypto';
-import type { HarnessId, ImageAttachment } from '@multiagent/agent-bridge/contracts';
+import type { HarnessId, ImageAttachment, SessionPermissionMode } from '@multiagent/agent-bridge/contracts';
 import {
   CreateConversationInputSchema, CreateTaskHandoffInputSchema, CreateThreadInputSchema,
   PostConversationMessageInputSchema, UpdateConversationInputSchema, UpdateConversationRuntimeConfigInputSchema,
@@ -23,25 +23,27 @@ import type { ImportCandidateSummary, ImportSourceRoots } from '../imports/types
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
 import {
   assertPartnerSelectableForConversation, buildInitialRuntimeConfig, buildPostMessageRuntimePatch,
-  computeConversationHarnessChange, ensureBuiltInPartnerRecord, excludeGuideOnlyTargets,
+  computeConversationHarnessChange, ensureBuiltInPartnerRecord,
   formatThreadSnippet, hasMessageRuntimeOverrides, inferHarnessFromPartnerAlias,
   mapWakeKindToAction, mapWakeKindToHandoffStatus,
   resolveConversationTaskPermissionFallback, resolveCreateConversationHarness, resolveEffectiveMemberHarness,
-  resolveEffectivePostMessageMentions, resolveHarnessForModel, resolveInitialMemberInputs,
-  resolveRuntimeUpdatePlan, selectConversationTargets,
+  resolveInitialMemberInputs, resolveRuntimeUpdatePlan,
 } from './conversation-runtime-helpers.ts';
+import { resolveEffectiveRoutingModel, resolvePostMessageTargetHarness } from './default-startup-route-helper.ts';
 import type { CompanionBriefResult, CompanionDistillerService } from '../blackboard/companion-distiller.ts';
 import type { EpochStore } from '../blackboard/epoch-store.ts';
 import { ImportHandoffCoordinator } from './import-handoff-coordinator.ts';
 import { BlackboardCoordinator } from './blackboard-coordinator.ts';
 import { ConversationHistoryService } from './conversation-history-service.ts';
 import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
-import { GroupWakeService, mergePerceptionMentionsIfImplicit } from './group-wake-service.ts';
+import { GroupWakeService } from './group-wake-service.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
+import { executePostMessagePipeline, assertConversationWritable } from './post-message-pipeline.ts';
+import { applyGroupCreationDirectories } from './group-workspace-dir.ts';
 import { appendRequestedSkillsBlock, prepareCoordinatorMemberRequestedSkills } from './requested-skills-helper.ts';
 import { PartnerSessionPool, type PartnerSessionPoolOptions } from './session-pool.ts';
 import { enrichDaemonHealth } from './runtime-control-service.ts';
-import { applyHumanTakeoverDistillActivation, buildPostMessageCallerMeta, executeSetConversationDistillMode, resolveInitialOriginAndDistill } from './conversation-origin-helper.ts';
+import { executeSetConversationDistillMode, resolveInitialOriginAndDistill } from './conversation-origin-helper.ts';
 import { WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
 
 export { extractPartnerMentions } from './conversation-runtime-helpers.ts';
@@ -49,7 +51,7 @@ const REPLAY_BATCH_SIZE = 500;
 
 export interface ConversationCoordinatorOptions {
   store: DaemonSqliteStore; keepDaemonAlive?: boolean; workspaceRoot?: string;
-  settingsStore?: WorkbenchSettingsStore; defaultHarnessProvider?: () => HarnessId;
+  settingsStore?: WorkbenchSettingsStore; defaultHarnessProvider?: () => HarnessId; defaultStartupModelProvider?: () => string | null | undefined;
   catalogModelsProvider?: () => readonly CatalogModelEntry[]; importSourceRoots?: ImportSourceRoots;
   sessionPool?: PartnerSessionPool; companionDistiller?: CompanionDistillerService; epochStore?: EpochStore;
   poolConfig?: Omit<PartnerSessionPoolOptions, 'store' | 'emitStreamEvent' | 'appendChatMessage'>;
@@ -68,6 +70,7 @@ export class ConversationCoordinator {
   readonly #groupWakeService: GroupWakeService;
   readonly #settingsStore?: WorkbenchSettingsStore;
   readonly #defaultHarnessProvider?: () => HarnessId;
+  readonly #defaultStartupModelProvider?: () => string | null | undefined;
   readonly #catalogModelsProvider?: () => readonly CatalogModelEntry[];
   readonly #subscribers = new Set<StreamSubscriber>();
   readonly #explicitMemberHarnesses = new Set<string>();
@@ -77,6 +80,7 @@ export class ConversationCoordinator {
     this.#keepDaemonAlive = options.keepDaemonAlive ?? true;
     this.#settingsStore = options.settingsStore;
     this.#defaultHarnessProvider = options.defaultHarnessProvider ?? (options.settingsStore ? () => options.settingsStore!.getSettings().defaultHarness : undefined);
+    this.#defaultStartupModelProvider = options.defaultStartupModelProvider ?? (options.settingsStore ? () => options.settingsStore!.getSettings().defaultStartupModel : undefined);
     this.#catalogModelsProvider = options.catalogModelsProvider;
     if (options.sessionPool) this.#sessionPool = options.sessionPool;
     else if (options.poolConfig) this.#sessionPool = new PartnerSessionPool({
@@ -148,7 +152,7 @@ export class ConversationCoordinator {
     const parsed = CreateConversationInputSchema.parse(input);
     const fallbackHarness = this.#defaultHarnessProvider?.() ?? 'agy';
     const smartRoutes = this.#sessionPool.smartRouteStore.listRoutes();
-    const routedHarness = resolveCreateConversationHarness(parsed, this.#catalogModelsProvider?.(), fallbackHarness, smartRoutes, this.#sessionPool.routeSourceAvailabilityCheck);
+    const routedHarness = resolveCreateConversationHarness(parsed, this.#catalogModelsProvider?.(), fallbackHarness, smartRoutes, this.#sessionPool.routeSourceAvailabilityCheck, this.#defaultStartupModelProvider?.());
     const resolvedMembers = resolveInitialMemberInputs(parsed, fallbackHarness, routedHarness);
     if (parsed.kind === 'dm' && resolvedMembers.length !== 1) throw new Error('DM conversation must have exactly 1 member.');
     const id = parsed.id ?? `conv_${randomUUID()}`;
@@ -156,12 +160,15 @@ export class ConversationCoordinator {
     const members = await this.buildMemberRecords(id, resolvedMembers);
     const now = new Date().toISOString();
     const inheritedPermissionMode = resolveConversationTaskPermissionFallback(parsed.permissionMode, members, this.#store, this.#settingsStore);
-    const runtimeHarness = routedHarness ?? (members.length === 1 && resolvedMembers[0]?.harness ? resolvedMembers[0].harness : undefined);
-    const runtimeConfig = buildInitialRuntimeConfig(parsed, now, { ...(runtimeHarness ? { harness: runtimeHarness } : {}), ...(inheritedPermissionMode ? { permissionMode: inheritedPermissionMode } : {}) });
+    const runtimeConfig = buildInitialRuntimeConfig(parsed, now, buildCreateRuntimeOptions(routedHarness, members, resolvedMembers, inheritedPermissionMode));
     const originState = resolveInitialOriginAndDistill(parsed);
+    const dirLayout = applyGroupCreationDirectories({
+      kind: parsed.kind, dedicatedPartnerId: parsed.dedicatedPartnerId, stateDir: this.#sessionPool.stateDir,
+      conversationId: id, requestedCwd: parsed.cwd, requestedExtraDirs: parsed.extraDirs, baseMeta: originState.meta,
+    });
     const created = this.#store.createConversation({
-      id, kind: parsed.kind, title: parsed.title, replyMode: parsed.replyMode ?? (parsed.kind === 'dm' ? 'all' : 'lead'),
-      cwd: parsed.cwd, keepAlive: parsed.keepAlive, members, distillMode: originState.distillMode, meta: originState.meta,
+      id, kind: parsed.kind, title: parsed.title, replyMode: parsed.replyMode ?? (parsed.kind === 'dm' || parsed.dedicatedPartnerId?.trim() ? 'all' : 'lead'),
+      cwd: dirLayout.cwd, keepAlive: parsed.keepAlive, members, distillMode: originState.distillMode, meta: dirLayout.meta,
       ...(runtimeConfig ? { runtimeConfig } : {}), archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
     });
     this.emitConversationUpserted(created);
@@ -172,8 +179,9 @@ export class ConversationCoordinator {
     const patch = UpdateConversationInputSchema.parse(input);
     const existing = this.#store.getConversation(conversationId);
     if (!existing) throw new Error(`Conversation not found: ${conversationId}`);
-    if (patch.trashed === true || (patch.cwd !== undefined && patch.cwd !== existing.cwd)) {
-      await this.#sessionPool.closeConversationSessions(conversationId, patch.trashed === true ? 'conversation_trashed' : 'cwd_changed');
+    if (patch.trashed === true || patch.archived === true || (patch.cwd !== undefined && patch.cwd !== existing.cwd)) {
+      const reason = patch.trashed === true ? 'conversation_trashed' : patch.archived === true ? 'session_closed' : 'cwd_changed';
+      await this.#sessionPool.closeConversationSessions(conversationId, reason);
     }
     const updated = this.#store.updateConversation(conversationId, patch);
     this.emitConversationUpserted(updated);
@@ -217,6 +225,7 @@ export class ConversationCoordinator {
     const { merged, targetHarness, sessionPatch, agentModeChanged } = resolveRuntimeUpdatePlan({
       existing, prev, patch, leadPartner, catalogModels: this.#catalogModelsProvider?.() ?? [],
       fallbackHarness: this.#defaultHarnessProvider?.() ?? 'agy', smartRoutes: this.#sessionPool.smartRouteStore.listRoutes(), isSourceAvailable: this.#sessionPool.routeSourceAvailabilityCheck,
+      defaultStartupModel: this.#defaultStartupModelProvider?.(),
     });
     this.#store.upsertConversationRuntimeConfig(conversationId, merged);
     const hasMismatch = targetHarness ? this.#sessionPool.hasMismatchedSessionHarness(conversationId, targetHarness) : false;
@@ -249,48 +258,22 @@ export class ConversationCoordinator {
     const baseConversation = await this.resolvePostMessageConversation(parsed);
     const threadId = parsed.threadId ?? null;
     this.assertValidThread(parsed.conversationId, threadId);
-    const mentions = resolveEffectivePostMessageMentions(parsed.content, parsed.mentions);
-    const meta = buildPostMessageCallerMeta(parsed);
-    const { message: userMessage, deduplicated } = this.appendChatMessage({
-      conversationId: parsed.conversationId, threadId, senderKind: 'user',
-      senderId: parsed.senderId ?? 'user', content: parsed.content, mentions, clientMsgId: parsed.clientMsgId, ...(meta ? { meta } : {}),
-    });
-    if (deduplicated) return { userMessage, dispatches: [] };
-    if (this.#blackboard.isCompactOrLearnCommand(parsed.content)) {
-      await this.#blackboard.handleCompactOrLearnCommand(parsed.conversationId, threadId);
-      return { userMessage, dispatches: [] };
-    }
-    const dispatches = await this.runPerceptionAndDispatchTargets(baseConversation, threadId, userMessage, parsed, mentions);
-    return { userMessage, dispatches };
-  }
-
-  private async runPerceptionAndDispatchTargets(
-    baseConversation: ConversationRecord, threadId: string | null, userMessage: ChatMessageRecord,
-    parsed: ReturnType<typeof PostConversationMessageInputSchema.parse>, mentions: string[],
-  ): Promise<MessageDispatchResult[]> {
-    const conversation = applyHumanTakeoverDistillActivation({
-      store: this.#store, blackboardStore: this.#sessionPool.blackboardStore, conversation: baseConversation,
-      callerKind: parsed.callerKind, emitConversationUpserted: (c) => this.emitConversationUpserted(c),
-    });
-    await this.#blackboard.awaitPendingRollovers(parsed.conversationId);
-    const perception = await this.#blackboard.runPreTurnPerception({
-      conversation, threadId, userText: parsed.content, explicitMentions: mentions, rawMessageId: userMessage.id,
-    });
-    const effectiveMentions = mergePerceptionMentionsIfImplicit(mentions, parsed.mentions, perception.targetPartnerIds);
-    const { targets: rawTargets, skipped } = selectConversationTargets(conversation, effectiveMentions);
-    const { targets } = excludeGuideOnlyTargets(rawTargets, new Map(this.#store.listPartners().map((p) => [p.partnerId, p])));
-    const dispatches = this.recordSkippedTargets(parsed.conversationId, threadId, skipped);
-    if (targets.length > 0) await this.#snapshotService.capturePreTurnSnapshot({ conversationId: parsed.conversationId, threadId, userMessageId: userMessage.id, messageRowId: userMessage.rowId, cwd: conversation.cwd });
-    for (const member of targets) dispatches.push(await this.dispatchMemberPrompt(conversation, threadId, member, userMessage.id, parsed, perception.perceivedIntent, perception.companionBrief));
-    if (!isTrueMultiMemberGroupChat(conversation) && dispatches.some((d) => d.action === 'queued')) this.#historyService.emitQueueUpdated(parsed.conversationId, threadId);
-    return dispatches;
-  }
-
-  private recordSkippedTargets(conversationId: string, threadId: string | null, skipped: readonly ConversationMemberRecord[]): MessageDispatchResult[] {
-    return skipped.map((member) => {
-      this.emitStreamEvent({ conversationId, threadId, payload: { type: 'partner_skipped', partnerId: member.partnerId, reason: 'not_mentioned' } });
-      return { partnerId: member.partnerId, action: 'skipped', reason: 'not_mentioned' };
-    });
+    return executePostMessagePipeline(
+      { baseConversation, threadId, parsed },
+      {
+        store: this.#store,
+        blackboardStore: this.#sessionPool.blackboardStore,
+        blackboard: this.#blackboard,
+        snapshotService: this.#snapshotService,
+        historyService: this.#historyService,
+        appendChatMessage: (msgInput) => this.appendChatMessage(msgInput),
+        broadcastMessageCreated: (msg) => this.broadcastMessageCreated(msg),
+        emitConversationUpserted: (c) => this.emitConversationUpserted(c),
+        emitStreamEvent: (ev) => this.emitStreamEvent(ev),
+        dispatchMemberPrompt: (conv, tId, member, userMessageId, p, intent, brief) =>
+          this.dispatchMemberPrompt(conv, tId, member, userMessageId, p, intent, brief),
+      },
+    );
   }
 
   private async resolvePostMessageConversation(
@@ -298,23 +281,18 @@ export class ConversationCoordinator {
   ): Promise<ConversationRecord> {
     const conversation = this.#store.getConversation(parsed.conversationId);
     if (!conversation) throw new Error(`Conversation not found: ${parsed.conversationId}`);
-    if (hasMessageRuntimeOverrides(parsed)) {
-      return this.updateConversationRuntimeConfig(parsed.conversationId, buildPostMessageRuntimePatch(parsed));
-    }
-    const convModel = conversation.runtimeConfig?.modelOverride;
-    if (!convModel) return conversation;
-    const leadId = conversation.members[0]?.partnerId;
-    if (leadId && this.#sessionPool.getActiveRouteHarness(conversation.id, parsed.threadId ?? null, leadId, convModel)) {
-      return conversation;
-    }
-    const fallback = conversation.runtimeConfig?.harness ?? conversation.members[0]?.harness ?? this.#defaultHarnessProvider?.() ?? 'agy';
-    const smartRoutes = this.#sessionPool.smartRouteStore.listRoutes();
-    const target = resolveHarnessForModel(convModel, conversation.runtimeConfig?.harness, this.#catalogModelsProvider?.(), fallback, smartRoutes, this.#sessionPool.routeSourceAvailabilityCheck);
-    const mismatch =
-      conversation.runtimeConfig?.harness !== target ||
-      conversation.members.some((m) => m.harness !== target) ||
-      this.#sessionPool.hasMismatchedSessionHarness(conversation.id, target);
-    return mismatch ? this.updateConversationRuntimeConfig(parsed.conversationId, { harness: target }) : conversation;
+    assertConversationWritable(conversation);
+    if (hasMessageRuntimeOverrides(parsed)) return this.updateConversationRuntimeConfig(parsed.conversationId, buildPostMessageRuntimePatch(parsed));
+    const leadPartner = conversation.members[0] ? this.#store.getPartner(conversation.members[0].partnerId) : undefined;
+    const routed = resolvePostMessageTargetHarness({
+      conversation, threadId: parsed.threadId ?? null, leadPartner, defaultStartupModel: this.#defaultStartupModelProvider?.(),
+      fallbackHarness: this.#defaultHarnessProvider?.() ?? 'agy', catalogModels: this.#catalogModelsProvider?.(),
+      smartRoutes: this.#sessionPool.smartRouteStore.listRoutes(), isSourceAvailable: this.#sessionPool.routeSourceAvailabilityCheck,
+      engineService: this.#sessionPool.engineService, enforceClaudeAvailability: this.#sessionPool.enforceClaudeAvailability,
+      getActiveRouteHarness: (c, t, p, m) => this.#sessionPool.getActiveRouteHarness(c, t, p, m),
+      hasMismatchedSessionHarness: (c, h) => this.#sessionPool.hasMismatchedSessionHarness(c, h),
+    });
+    return routed?.mismatch ? this.updateConversationRuntimeConfig(parsed.conversationId, { harness: routed.targetHarness }) : conversation;
   }
 
   private async dispatchMemberPrompt(
@@ -335,9 +313,14 @@ export class ConversationCoordinator {
     const assembledPrompt = this.#blackboard.assembleOutboundPrompt({ conversationId: parsed.conversationId, threadId, partnerId: member.partnerId, harness, userText: handoffPrompt, perceivedIntent, companionBrief });
     const promptText = appendRequestedSkillsBlock(assembledPrompt, promptBlock);
     const rawPromptText = appendRequestedSkillsBlock(handoffPrompt, promptBlock);
+    const routeModelId = resolveEffectiveRoutingModel({
+      convModelOverride: conversation.runtimeConfig?.modelOverride,
+      partnerDefaultModel: this.#store.getPartner(member.partnerId)?.defaultModel,
+      defaultStartupModel: this.#defaultStartupModelProvider?.(),
+    });
     const receipt = await this.#sessionPool.dispatchToScope({
       conversationId: parsed.conversationId, threadId, partnerId: member.partnerId, harness, cwd: conversation.cwd,
-      promptText, routeModelId: conversation.runtimeConfig?.modelOverride, rawPromptText, perceivedIntent, companionBrief,
+      promptText, routeModelId, rawPromptText, perceivedIntent, companionBrief,
       ...(!isTrueMultiMemberGroupChat(conversation) ? { messageId: userMessageId } : {}),
       ...(parsed.attachments && parsed.attachments.length > 0 ? { attachments: parsed.attachments } : {}),
       deliveryMode: parsed.deliveryMode ?? 'queue', provenance: { callerId: parsed.senderId ?? 'user', callerKind: 'lead', attested: true }, targetIsLead: member.role === 'lead',
@@ -360,6 +343,7 @@ export class ConversationCoordinator {
     const parsed = CreateTaskHandoffInputSchema.parse(input);
     const conversation = this.#store.getConversation(parsed.conversationId);
     if (!conversation) throw new Error(`Conversation not found: ${parsed.conversationId}`);
+    assertConversationWritable(conversation);
     const threadId = parsed.threadId ?? null;
     this.assertValidThread(parsed.conversationId, threadId);
 
@@ -393,7 +377,7 @@ export class ConversationCoordinator {
   }
 
   emitStreamEvent(input: { conversationId?: string; threadId?: string | null; timestamp?: string; payload: DaemonStreamPayload }): DaemonStreamEnvelope {
-    if (input.payload.type === 'managed_harness_updated') {
+    if (input.payload.type === 'managed_harness_updated' || input.payload.type === 'notification' || input.payload.type === 'dispatch_jobs_updated') {
       const env: DaemonStreamEnvelope = { seq: this.#store.getLatestStreamSeq(), conversationId: input.conversationId, threadId: input.threadId, timestamp: input.timestamp ?? new Date().toISOString(), payload: input.payload };
       this.broadcastEnvelope(env); return env;
     }
@@ -403,10 +387,11 @@ export class ConversationCoordinator {
   appendChatMessage(input: {
     conversationId: string; threadId?: string | null; senderKind: SenderKind; senderId: string;
     content: string; mentions?: string[]; clientMsgId?: string; turnId?: string; meta?: Record<string, unknown>;
+    deferBroadcast?: boolean;
   }): { message: ChatMessageRecord; deduplicated: boolean } {
     const result = this.#store.withTransaction(() => {
       const appended = this.#store.appendMessage({ ...input, streamSeq: this.#store.getLatestStreamSeq() + 1 });
-      if (appended.deduplicated) return { appended, envelope: undefined };
+      if (appended.deduplicated || input.deferBroadcast) return { appended, envelope: undefined };
       const envelope = this.#store.appendStreamEvent({
         conversationId: appended.message.conversationId, threadId: appended.message.threadId,
         timestamp: appended.message.createdAt, payload: { type: 'message_created', message: appended.message },
@@ -415,6 +400,15 @@ export class ConversationCoordinator {
     });
     if (result.envelope) this.broadcastEnvelope(result.envelope);
     return result.appended;
+  }
+
+  broadcastMessageCreated(message: ChatMessageRecord): DaemonStreamEnvelope {
+    const envelope = this.#store.appendStreamEvent({
+      conversationId: message.conversationId, threadId: message.threadId,
+      timestamp: message.createdAt, payload: { type: 'message_created', message },
+    });
+    this.broadcastEnvelope(envelope);
+    return envelope;
   }
 
   scanImports(): ImportCandidateSummary[] { return this.#importCoordinator.scanImports(); }
@@ -479,9 +473,12 @@ export class ConversationCoordinator {
 
   private resolveEffectiveHarness(conversationId: string, member: ConversationMemberRecord, threadId?: string | null): HarnessId {
     const convConfig = this.#store.getConversationRuntimeConfig(conversationId);
-    const activeRoute = this.#sessionPool.getActiveRouteHarness(conversationId, threadId ?? null, member.partnerId, convConfig?.modelOverride);
+    const partner = this.#store.getPartner(member.partnerId);
+    const defaultStartupModel = this.#defaultStartupModelProvider?.();
+    const effectiveModel = resolveEffectiveRoutingModel({ convModelOverride: convConfig?.modelOverride, partnerDefaultModel: partner?.defaultModel, defaultStartupModel });
+    const activeRoute = this.#sessionPool.getActiveRouteHarness(conversationId, threadId ?? null, member.partnerId, effectiveModel);
     if (activeRoute) return activeRoute;
-    return resolveEffectiveMemberHarness({ convConfig, partner: this.#store.getPartner(member.partnerId), member, hasExplicitMemberHarness: this.#explicitMemberHarnesses.has(`${conversationId}::${member.partnerId}`), catalogModels: this.#catalogModelsProvider?.(), smartRoutes: this.#sessionPool.smartRouteStore.listRoutes(), isSourceAvailable: this.#sessionPool.routeSourceAvailabilityCheck });
+    return resolveEffectiveMemberHarness({ convConfig, partner, member, defaultStartupModel, hasExplicitMemberHarness: this.#explicitMemberHarnesses.has(`${conversationId}::${member.partnerId}`), catalogModels: this.#catalogModelsProvider?.(), smartRoutes: this.#sessionPool.smartRouteStore.listRoutes(), isSourceAvailable: this.#sessionPool.routeSourceAvailabilityCheck, engineService: this.#sessionPool.engineService, fallbackHarness: this.#defaultHarnessProvider?.() ?? 'agy', enforceClaudeAvailability: this.#sessionPool.enforceClaudeAvailability });
   }
 
   private assertValidThread(conversationId: string, threadId: string | null): void { if (threadId === null) return; const t = this.#store.getThread(threadId); if (!t || t.conversationId !== conversationId) throw new Error(`Thread ${threadId} not found in conversation ${conversationId}`); }
@@ -495,3 +492,8 @@ export class ConversationCoordinator {
 }
 
 function safeInvoke(listener: (envelope: DaemonStreamEnvelope) => void, envelope: DaemonStreamEnvelope): void { try { listener(envelope); } catch { /* Isolate client stream subscriber failures. */ } }
+
+function buildCreateRuntimeOptions(routedHarness: HarnessId | undefined, members: readonly ConversationMemberRecord[], resolvedMembers: ReadonlyArray<{ harness?: HarnessId }>, permissionMode: SessionPermissionMode | undefined) {
+  const harness = routedHarness ?? (members.length === 1 ? resolvedMembers[0]?.harness : undefined);
+  return { ...(harness ? { harness } : {}), ...(permissionMode ? { permissionMode } : {}) };
+}

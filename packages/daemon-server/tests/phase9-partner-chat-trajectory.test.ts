@@ -192,70 +192,81 @@ test('reverse cursor pagination returns latest page, beforeRowId pages, and pres
 });
 
 test('turn_completed stores verbatim content, processSummary, and trajectoryRef while omitting giant trajectory for dedicated chat', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-phase9-turn-'));
+  const claudeProjectsDir = path.join(tmpDir, 'claude-projects');
   const store = new DaemonSqliteStore(':memory:');
-  const now = new Date().toISOString();
-  store.createConversation({
-    id: 'conv_ded_turn', kind: 'dm', title: 'Dedicated', replyMode: 'all', cwd: '/repo/demo',
-    keepAlive: true, dedicatedPartnerId: 'cindy',
-    members: [{ conversationId: 'conv_ded_turn', partnerId: 'cindy', harness: 'claude-code', role: 'lead', position: 0, lastSeenSeq: 0 }],
-    createdAt: now, updatedAt: now,
-  });
-  new EpochStore(store.db).ensureActiveEpoch('conv_ded_turn', 'cindy', 0, 'claude-code');
+  try {
+    writeClaudeSessionJsonl(
+      path.join(claudeProjectsDir, 'proj-demo', 'ext-claude-turn.jsonl'),
+      makeSampleClaudeLines('ext-claude-turn', 'Final verbatim answer'),
+    );
+    const now = new Date().toISOString();
+    store.createConversation({
+      id: 'conv_ded_turn', kind: 'dm', title: 'Dedicated', replyMode: 'all', cwd: '/repo/demo',
+      keepAlive: true, dedicatedPartnerId: 'cindy',
+      members: [{ conversationId: 'conv_ded_turn', partnerId: 'cindy', harness: 'claude-code', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      createdAt: now, updatedAt: now,
+    });
+    new EpochStore(store.db).ensureActiveEpoch('conv_ded_turn', 'cindy', 0, 'claude-code');
 
-  const emitted: DaemonStreamEnvelope[] = [];
-  let seq = 1;
-  const handler = createScopeTurnEventHandler({
-    store,
-    emitStreamEvent: (input) => {
-      const env: DaemonStreamEnvelope = { seq: seq++, timestamp: input.timestamp ?? now, conversationId: input.conversationId, threadId: input.threadId, payload: input.payload };
-      emitted.push(env);
-      return env;
-    },
-    appendChatMessage: (input) => store.appendMessage({ ...input, streamSeq: seq++ }),
-    onTurnSettled: () => {},
-  });
+    const emitted: DaemonStreamEnvelope[] = [];
+    let seq = 1;
+    const handler = createScopeTurnEventHandler({
+      store,
+      trajectoryRoots: { claudeProjectsDir },
+      emitStreamEvent: (input) => {
+        const env: DaemonStreamEnvelope = { seq: seq++, timestamp: input.timestamp ?? now, conversationId: input.conversationId, threadId: input.threadId, payload: input.payload };
+        emitted.push(env);
+        return env;
+      },
+      appendChatMessage: (input) => store.appendMessage({ ...input, streamSeq: seq++ }),
+      onTurnSettled: () => {},
+    });
 
-  const target = {
-    scopeKey: 'conv_ded_turn::main::cindy', conversationId: 'conv_ded_turn', threadId: null,
-    partnerId: 'cindy', harness: 'claude-code' as const, activeTurn: null,
-    handle: {
-      sessionId: 'ds_1', externalSessionId: 'ext-claude-turn',
-      snapshot: { runtimeEpochSha256: 'sha_1' }, getState: () => ({ latestSeq: 1 }),
-    } as unknown as HarnessSessionHandle,
-  };
+    const target = {
+      scopeKey: 'conv_ded_turn::main::cindy', conversationId: 'conv_ded_turn', threadId: null,
+      partnerId: 'cindy', harness: 'claude-code' as const, activeTurn: null,
+      handle: {
+        sessionId: 'ds_1', externalSessionId: 'ext-claude-turn',
+        snapshot: { runtimeEpochSha256: 'sha_1' }, getState: () => ({ latestSeq: 1 }),
+      } as unknown as HarnessSessionHandle,
+    };
 
-  const events: NormalizedTurnEvent[] = [
-    { seq: 1, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.000Z', kind: 'turn_started', promptText: 'check' },
-    {
-      seq: 2, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.200Z', kind: 'tool_call',
-      call: { toolCallId: 'c1', canonicalName: 'read_file', kind: 'native', toolName: 'Read', status: 'running', arguments: { file_path: 'a.ts' } },
-    },
-    {
-      seq: 3, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.400Z', kind: 'tool_call_update',
-      call: { toolCallId: 'c1', canonicalName: 'read_file', kind: 'native', toolName: 'Read', status: 'completed', arguments: {}, output: 'ok' },
-    },
-    {
-      seq: 4, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.600Z', kind: 'tool_call',
-      call: { toolCallId: 'c2', canonicalName: 'bash', kind: 'native', toolName: 'Bash', status: 'failed', arguments: { command: 'npm test' } },
-    },
-    { seq: 5, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.800Z', kind: 'text_delta', delta: 'Final verbatim answer' },
-    { seq: 6, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:01.000Z', kind: 'turn_completed', stopReason: 'end_turn' },
-  ];
-  for (const ev of events) handler(target, ev);
+    const events: NormalizedTurnEvent[] = [
+      { seq: 1, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.000Z', kind: 'turn_started', promptText: 'check' },
+      {
+        seq: 2, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.200Z', kind: 'tool_call',
+        call: { toolCallId: 'c1', canonicalName: 'read_file', kind: 'native', toolName: 'Read', status: 'running', arguments: { file_path: 'a.ts' } },
+      },
+      {
+        seq: 3, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.400Z', kind: 'tool_call_update',
+        call: { toolCallId: 'c1', canonicalName: 'read_file', kind: 'native', toolName: 'Read', status: 'completed', arguments: {}, output: 'ok' },
+      },
+      {
+        seq: 4, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.600Z', kind: 'tool_call',
+        call: { toolCallId: 'c2', canonicalName: 'bash', kind: 'native', toolName: 'Bash', status: 'failed', arguments: { command: 'npm test' } },
+      },
+      { seq: 5, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:00.800Z', kind: 'text_delta', delta: 'Final verbatim answer' },
+      { seq: 6, sessionId: 'ds_1', turnId: 't_1', partnerId: 'cindy', timestamp: '2026-12-04T10:00:01.000Z', kind: 'turn_completed', stopReason: 'end_turn' },
+    ];
+    for (const ev of events) handler(target, ev);
 
-  assert.equal(emitted.filter((e) => e.payload.type === 'turn_event').length, 6);
-  const msgs = store.listMessages({ conversationId: 'conv_ded_turn' });
-  assert.equal(msgs.length, 1);
-  assert.equal(msgs[0].content, 'Final verbatim answer');
-  assert.equal(msgs[0].meta?.trajectory, undefined);
-  assert.deepEqual(msgs[0].meta?.trajectoryRef, {
-    harness: 'claude-code', externalSessionId: 'ext-claude-turn', turnId: 't_1', epochNo: 0, cwd: '/repo/demo',
-  });
-  assert.deepEqual(msgs[0].meta?.processSummary, {
-    filesRead: 1, commandsRun: 1, failedTools: 1, toolCount: 2, durationMs: 1000,
-    label: '读了 1 个文件 · 运行 1 条命令 · 1 条失败',
-  });
-  store.close();
+    assert.equal(emitted.filter((e) => e.payload.type === 'turn_event').length, 6);
+    const msgs = store.listMessages({ conversationId: 'conv_ded_turn' });
+    assert.equal(msgs.length, 1);
+    assert.equal(msgs[0].content, 'Final verbatim answer');
+    assert.equal(msgs[0].meta?.trajectory, undefined);
+    assert.deepEqual(msgs[0].meta?.trajectoryRef, {
+      harness: 'claude-code', externalSessionId: 'ext-claude-turn', turnId: 't_1', epochNo: 0, cwd: '/repo/demo',
+    });
+    assert.deepEqual(msgs[0].meta?.processSummary, {
+      filesRead: 1, commandsRun: 1, failedTools: 1, toolCount: 2, durationMs: 1000,
+      label: '读了 1 个文件 · 运行 1 条命令 · 1 条失败',
+    });
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('TrajectoryCacheReader caches hits, invalidates on mtime/size changes, evicts LRU, and serves HTTP trajectory routes', async () => {

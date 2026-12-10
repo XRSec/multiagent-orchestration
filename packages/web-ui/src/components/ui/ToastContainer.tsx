@@ -5,7 +5,8 @@
  * Prerequisites: React 19, ./Toast.tsx, and ./toast.css.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Toast, getToastSnapshot, subscribeToastStore, type ToastItem } from './Toast.tsx';
+import { registerNotificationToastSink } from '../../utils/notificationDispatcher.ts';
+import { Toast, getToastSnapshot, showToast, subscribeToastStore, type ToastItem } from './Toast.tsx';
 import './toast.css';
 
 function ToastFadeWrapper({ item, children }: { item: ToastItem; children: ReactNode }) {
@@ -58,6 +59,8 @@ export function ToastContainer() {
   const items = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
   const containerRef = useRef<HTMLDivElement>(null);
   const prevTopsRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => registerNotificationToastSink(showToast), []);
 
   useLayoutEffect(() => {
     if (!containerRef.current) return;

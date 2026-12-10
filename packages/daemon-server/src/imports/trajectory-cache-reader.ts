@@ -34,6 +34,7 @@ export interface MessageTrajectoryRef {
   readonly turnId: string;
   readonly epochNo?: number;
   readonly cwd?: string;
+  readonly agyAccountId?: string;
 }
 
 export interface SessionTrajectoryTurn {
@@ -252,6 +253,7 @@ export function buildCompletedTurnMeta(input: {
   externalSessionId?: string;
   turnId: string;
   trajectory: MessageTrajectoryMeta | undefined;
+  agyAccountId?: string;
   roots?: ImportSourceRoots;
 }): Record<string, unknown> {
   const processSummary = buildProcessSummary(input.trajectory);
@@ -269,17 +271,13 @@ export function buildCompletedTurnMeta(input: {
     turnId: input.turnId,
     ...(epochNo !== undefined ? { epochNo } : {}),
     ...(conversation?.cwd ? { cwd: conversation.cwd } : {}),
+    ...(input.agyAccountId ? { agyAccountId: input.agyAccountId } : {}),
   };
   const hasSubagent = Boolean(input.trajectory?.toolCalls?.some((c) => isSubagentToolCallLike(c)));
-  const omitEmbeddedTrajectory =
-    !hasSubagent &&
-    Boolean(conversation?.dedicatedPartnerId || hasRawSessionOnDisk(input.harness, input.externalSessionId, input.roots));
+  const rawOnDisk = hasRawSessionOnDisk(input.harness, input.externalSessionId, input.roots);
+  const omitEmbeddedTrajectory = !hasSubagent && rawOnDisk;
   const embeddedTrajectory =
-    !omitEmbeddedTrajectory && input.trajectory
-      ? hasSubagent
-        ? compactTrajectoryForTurnMeta(input.trajectory)
-        : input.trajectory
-      : undefined;
+    !omitEmbeddedTrajectory && input.trajectory ? compactTrajectoryForTurnMeta(input.trajectory) : undefined;
   return {
     processSummary,
     trajectoryRef,

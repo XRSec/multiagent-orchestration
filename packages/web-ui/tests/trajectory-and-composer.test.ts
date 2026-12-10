@@ -21,7 +21,7 @@ import {
   resolveTrajectoryDurationMs,
   summarizeStepGroup,
 } from '../src/features/chat/trajectoryModel.ts';
-import { isSafeMarkdownHref, parseMarkdownBlocks } from '../src/features/chat/markdownParser.ts';
+import { isSafeMarkdownHref, parseInlineSpans, parseMarkdownBlocks } from '../src/features/chat/markdownParser.ts';
 import {
   getConversationPreview,
   sortConversationsByMainActivity,
@@ -119,6 +119,31 @@ test('markdownParser parses structured blocks and rejects unsafe href schemes', 
   assert.equal(isSafeMarkdownHref('/relative/path'), true);
   assert.equal(isSafeMarkdownHref('javascript:alert(1)'), false);
   assert.equal(isSafeMarkdownHref('data:text/html,<script>'), false);
+});
+
+test('parseInlineSpans auto-links bare URLs with underscores and preserves intra-word underscores', () => {
+  const url = 'http://example.local:7026/?conv=conv_de6a82cb&msg=msg_cbaa4bec';
+  const spansWithCjk = parseInlineSpans(`${url}帮我看一下`);
+  assert.deepEqual(spansWithCjk, [
+    { type: 'link', label: url, href: url },
+    { type: 'text', text: '帮我看一下' },
+  ]);
+
+  const spansWithPunct = parseInlineSpans(`看(${url})。`);
+  assert.deepEqual(spansWithPunct, [
+    { type: 'text', text: '看(' },
+    { type: 'link', label: url, href: url },
+    { type: 'text', text: ')。' },
+  ]);
+
+  const intraWord = parseInlineSpans('保留 conv_de6a82cb_msg_cbaa4bec 与 my__var__name 下划线，但 _斜体_ 和 __加粗__ 仍生效');
+  assert.deepEqual(intraWord, [
+    { type: 'text', text: '保留 conv_de6a82cb_msg_cbaa4bec 与 my__var__name 下划线，但 ' },
+    { type: 'italic', text: '斜体' },
+    { type: 'text', text: ' 和 ' },
+    { type: 'bold', text: '加粗' },
+    { type: 'text', text: ' 仍生效' },
+  ]);
 });
 
 test('sidebarSelectors sort by main activity ignoring thread updates and format group speaker previews', () => {

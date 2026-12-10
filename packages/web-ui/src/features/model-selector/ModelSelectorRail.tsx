@@ -160,7 +160,6 @@ export function ModelSelectorRail({
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
   const showClaudeEngine =
     isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId) ||
-    activeRail === 'claude-code' ||
     engineFilter === 'claude-code';
   return (
     <nav className="mbot-msel-rail" aria-label="模型分类筛选栏">

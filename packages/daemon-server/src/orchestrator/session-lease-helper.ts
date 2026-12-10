@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, and ../blackboard.
  */
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { evaluateSessionLease } from '@multiagent/agent-bridge';
 import type {
@@ -54,7 +55,7 @@ function resolveCachedFallbackDecision(
       input.cached.state !== 'closed' &&
       input.cached.harness === input.harness &&
       input.cached.permissionPolicy === input.permissionPolicy &&
-      path.resolve(input.cached.cwd) === input.effectiveCwd &&
+      resolveScopeCwd(input.cached.cwd) === input.effectiveCwd &&
       input.cached.modelOverride === input.modelOverride,
   );
   if (cachedValid) return { action: 'reuse_hot_lease' };
@@ -231,6 +232,66 @@ function buildOptionalScopeSessionFields(opts: {
   };
 }
 
+export function expandTildePath(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '~') return os.homedir();
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.join(os.homedir(), trimmed.slice(2));
+  }
+  return trimmed;
+}
+
+export function resolveScopeCwd(rawCwd: string): string {
+  return path.resolve(expandTildePath(rawCwd.trim()));
+}
+
+function collectDirKeys(dirs: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  for (const dir of dirs) {
+    const trimmed = dir.trim();
+    if (!trimmed) continue;
+    seen.add(trimmed);
+    seen.add(path.resolve(expandTildePath(trimmed)));
+  }
+  return seen;
+}
+
+function normalizeExtraDirCandidate(
+  raw: unknown,
+  trimmedPrimary: string,
+  resolvedPrimary: string,
+  seen: Set<string>,
+): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const expanded = expandTildePath(raw);
+  if (!expanded) return undefined;
+  const resolved = path.resolve(expanded);
+  if (expanded === trimmedPrimary || resolved === resolvedPrimary) return undefined;
+  if (seen.has(expanded) || seen.has(resolved)) return undefined;
+  seen.add(expanded);
+  seen.add(resolved);
+  return expanded;
+}
+
+export function mergeConversationExtraDirs(
+  artifact: CompiledPartnerArtifact,
+  primaryCwd: string,
+  conversationMeta?: Record<string, unknown>,
+): CompiledPartnerArtifact {
+  const rawDirs = conversationMeta?.extraDirs;
+  if (!Array.isArray(rawDirs) || rawDirs.length === 0) return artifact;
+  const trimmedPrimary = primaryCwd.trim();
+  const resolvedPrimary = resolveScopeCwd(primaryCwd);
+  const existingDirs = artifact.addDirs ?? [];
+  const seen = collectDirKeys(existingDirs);
+  const toAdd: string[] = [];
+  for (const raw of rawDirs) {
+    const candidate = normalizeExtraDirCandidate(raw, trimmedPrimary, resolvedPrimary, seen);
+    if (candidate) toAdd.push(candidate);
+  }
+  return toAdd.length > 0 ? { ...artifact, addDirs: [...existingDirs, ...toAdd] } : artifact;
+}
+
 export function buildScopeSessionRequest(opts: {
   input: {
     partnerId: string;
@@ -239,6 +300,7 @@ export function buildScopeSessionRequest(opts: {
     launchOverride?: { appDataDir?: string; forkSession?: boolean };
   };
   readonly sessionName?: string;
+  readonly conversationMeta?: Record<string, unknown>;
   artifact: CompiledPartnerArtifact;
   launchSpec: SessionLaunchSpec | undefined;
   resumeExternalSessionId: string | undefined;
@@ -251,13 +313,15 @@ export function buildScopeSessionRequest(opts: {
   appDataDir?: string;
 }): OpenPartnerSessionRequest {
   const daemonSessionId = randomUUID();
+  const expandedCwd = expandTildePath(opts.input.cwd);
+  const artifact = mergeConversationExtraDirs(opts.artifact, expandedCwd, opts.conversationMeta);
   const modes = resolveScopeSessionModes(opts);
   const optional = buildOptionalScopeSessionFields(opts);
   return {
     daemonSessionId,
     sessionId: daemonSessionId,
-    artifact: opts.artifact,
-    cwd: opts.input.cwd,
+    artifact,
+    cwd: expandedCwd,
     resumeExternalSessionId: opts.resumeExternalSessionId,
     sessionMode: modes.sessionMode,
     ...(modes.useDefaultAgent !== undefined ? { useDefaultAgent: modes.useDefaultAgent } : {}),

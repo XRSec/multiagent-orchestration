@@ -103,6 +103,38 @@
   min-width: 0;
 }
 
+.mbot-gs-dirs-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mbot-gs-cwd-edit-row,
+.mbot-gs-add-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-gs-cwd-edit-row > :first-child,
+.mbot-gs-add-dir-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mbot-gs-extra-dir-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  min-width: 0;
+}
+
 .mbot-gs-cwd-path {
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -386,6 +418,8 @@
 
   .mbot-gs-title-row,
   .mbot-gs-cwd-row,
+  .mbot-gs-cwd-edit-row,
+  .mbot-gs-add-dir-row,
   .mbot-gs-member-row,
   .mbot-gs-companion-row,
   .mbot-gs-danger-row {

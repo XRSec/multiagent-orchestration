@@ -22,6 +22,21 @@ export function formatDurationMs(durationMs: number): string {
   return `${Math.floor(elapsedSec / 60)}m ${Math.floor(elapsedSec % 60)}s`;
 }
 
+const TRAJECTORY_UNAVAILABLE_COPY: Record<string, string> = {
+  raw_session_not_found: '未找到该轮对应的原始 CLI 会话轨迹文件（可能已被清理或目录变更）。',
+  no_trajectory_ref: '该消息未记录原始会话索引，无法加载历史过程。',
+  parse_error: '解析原始 CLI 会话轨迹失败。',
+  read_failed: '解析原始 CLI 会话轨迹失败。',
+};
+
+export function formatTrajectoryUnavailableReason(reason?: string | null): string {
+  const trimmed = typeof reason === 'string' ? reason.trim() : '';
+  if (!trimmed) return '原始 CLI 会话轨迹已删除或不可用。';
+  const mapped = TRAJECTORY_UNAVAILABLE_COPY[trimmed];
+  if (mapped) return mapped;
+  return /^[a-z0-9_]+$/.test(trimmed) ? '原始 CLI 会话轨迹不可用。' : trimmed;
+}
+
 export function formatThoughtDuration(startedAt: string, updatedAt: string, nowMs?: number): string {
   const startMs = Date.parse(startedAt);
   const endMs = nowMs !== undefined ? nowMs : Date.parse(updatedAt);

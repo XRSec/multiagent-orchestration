@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMbotDaemon, type MbotDaemon } from './index.ts';
+import { resolveDefaultMbotStateDir } from './state-dir.ts';
 
 interface CliConfig {
   help: boolean;
@@ -110,10 +111,13 @@ export function applyLatestRemoteSettingsToArgv(rawArgv: readonly string[], stat
   return next;
 }
 
-export function parseCliArgs(
-  argv: readonly string[],
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): CliConfig {
+interface ScannedCliTokens {
+  readonly values: Map<string, string>;
+  readonly help: boolean;
+  readonly killSessions: boolean;
+}
+
+function scanCliTokens(argv: readonly string[]): ScannedCliTokens {
   const values = new Map<string, string>();
   let help = false;
   let killSessions = false;
@@ -128,15 +132,32 @@ export function parseCliArgs(
     values.set(flag, read.value);
     i = read.nextIndex;
   }
+  return { values, help, killSessions };
+}
+
+function resolveCliHostAndPort(
+  values: ReadonlyMap<string, string>,
+  env: Readonly<Record<string, string | undefined>>,
+  stateDir: string,
+): { host: string; port: number } {
+  const diskRemote = readRemoteAccessDiskConfig(stateDir);
+  const host = values.get('--host') ?? env.MBOT_DAEMON_HOST ?? diskRemote.bindHost ?? '127.0.0.1';
+  const fallbackPort = diskRemote.listenPort !== undefined ? String(diskRemote.listenPort) : '4310';
+  const port = parsePort(values.get('--port') ?? env.MBOT_DAEMON_PORT ?? fallbackPort);
+  return { host, port };
+}
+
+export function parseCliArgs(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): CliConfig {
+  const { values, help, killSessions } = scanCliTokens(argv);
   const workspaceRoot = path.resolve(values.get('--workspace') ?? process.cwd());
-  const stateDir = path.resolve(values.get('--state-dir') ?? path.join(workspaceRoot, '.mbot'));
+  const stateDir = path.resolve(values.get('--state-dir') ?? resolveDefaultMbotStateDir({ env }));
   const partnersRootDir = path.resolve(values.get('--partners-dir') ?? path.join(workspaceRoot, 'partners'));
   const rawDb = values.get('--db');
   const dbPath = rawDb === ':memory:' ? ':memory:' : path.resolve(rawDb ?? path.join(stateDir, 'daemon.sqlite'));
-  const diskRemote = readRemoteAccessDiskConfig(stateDir);
-  const host = values.get('--host') ?? env.MBOT_DAEMON_HOST ?? diskRemote.bindHost ?? '127.0.0.1';
-  const rawPort = values.get('--port') ?? env.MBOT_DAEMON_PORT ?? (diskRemote.listenPort !== undefined ? String(diskRemote.listenPort) : '4310');
-  const port = parsePort(rawPort);
+  const { host, port } = resolveCliHostAndPort(values, env, stateDir);
   return { help, host, port, workspaceRoot, stateDir, partnersRootDir, dbPath, killSessions };
 }
 

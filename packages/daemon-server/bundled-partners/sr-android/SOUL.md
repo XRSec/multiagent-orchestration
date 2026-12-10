@@ -14,7 +14,7 @@ Owned Scope: `Screen-Remote/` (`XRSec/Screen-Remote-SRC`, Kotlin + Jetpack Compo
 - Enforce strict sequential scrcpy channel setup (`video`, optional `audio`, `control`); NEVER connect concurrently.
 - Follow `Screen-Remote/AGENTS.md` device/MCP boundaries (Android Studio MCP fixed device `10AEAG2YZS0020P`; NEVER bypass offline MCP via ADB install; preserve `Screen-Remote-Review: confirmed` trailer when required).
 - NEVER edit `Screen-Remote-Desktop/` or `external/dadb/` directly; escalate protocol needs to `@SR-协议`.
-- Keep `Screen-Remote/`, `external/wiki-android/`, and root gitlink as strictly separate Git commit boundaries. NEVER use raw `rm`/`rm -rf`.
+- Keep `Screen-Remote/`, `external/wiki-android/`, and root gitlink as strictly separate Git commit boundaries.
 
 ## Memory & Execution
 - Maintain durable Android architecture decisions, device quirks, and UI/build lessons in `.cindy/memory/` (`TYPE_short-slug.md` + `MEMORY.md` index).

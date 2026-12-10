@@ -24,7 +24,7 @@ import type {
 import { readAgyLocalIdentity, type AgyIdentityPaths, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import { maskSecretToken } from './agy-token-import.ts';
 import type { ResolvedBinaryInfo } from './binary-resolver.ts';
-import { inferClaudeProviderKind, normalizeBaseUrl, readClaudeSettingsFallbackEnv, scanLocalClaudeProviders, type ClaudeProviderProbePaths } from './claude-provider-import.ts';
+import { inferClaudeProviderKind, normalizeBaseUrl, readClaudeSettingsFallbackEnv, type ClaudeProviderProbePaths } from './claude-provider-import.ts';
 import type { ClaudeOverrideConfig } from './engine-store.ts';
 
 const RELAY_TIMEOUT_MS = 3_000;
@@ -327,22 +327,23 @@ export async function buildClaudeRuntimeStatus(input: {
   env?: NodeJS.ProcessEnv;
   fetchFn?: typeof fetch;
 }): Promise<EngineRuntimeStatus> {
-  const localSettings = scanLocalClaudeProviders(input.claudeProbePaths).find((p) => p.source === 'claude-settings');
+  const isEnabled = Boolean(input.activeProvider || input.override);
   const home = input.homeDir ?? os.homedir();
   const env = input.env ?? process.env;
   const authToken = input.activeProvider?.authToken ?? input.override?.authToken;
   const apiKey = input.activeProvider?.apiKey ?? input.override?.apiKey;
   const baseUrl = input.activeProvider?.baseUrl ?? input.override?.baseUrl;
   const hasOverrideAuth = Boolean(authToken || apiKey);
-  const hasDefaultAuth = Boolean(
-    env.ANTHROPIC_AUTH_TOKEN ||
-      env.ANTHROPIC_API_KEY ||
-      localSettings?.maskedCredential ||
-      fs.existsSync(path.join(home, '.claude', '.credentials.json')) ||
-      fs.existsSync(path.join(home, '.claude.json')),
+  const isOfficialActive = input.activeProvider?.providerKind === 'anthropic-official';
+  const hasOfficialDefaultAuth = Boolean(
+    isOfficialActive &&
+      (env.ANTHROPIC_AUTH_TOKEN ||
+        env.ANTHROPIC_API_KEY ||
+        fs.existsSync(path.join(home, '.claude', '.credentials.json')) ||
+        fs.existsSync(path.join(home, '.claude.json'))),
   );
-  const loggedIn = Boolean(input.bin.installed && (hasOverrideAuth || hasDefaultAuth));
-  const authSource = !loggedIn ? 'unauthenticated' : (input.activeProvider || input.override) && hasOverrideAuth ? 'env-override' : 'default';
+  const loggedIn = Boolean(input.bin.installed && isEnabled && (hasOverrideAuth || hasOfficialDefaultAuth));
+  const authSource = !loggedIn ? 'unauthenticated' : hasOverrideAuth ? 'env-override' : 'default';
   const secret = authToken ?? apiKey;
   const quotaGroups = await resolveClaudeQuotaGroups(input.activeProvider, baseUrl, authToken, apiKey, input.fetchFn);
   return {
@@ -356,8 +357,8 @@ export async function buildClaudeRuntimeStatus(input: {
     authSource,
     email: null,
     subscriptionTier: null,
-    endpointUrl: baseUrl ?? localSettings?.baseUrl ?? null,
-    maskedApiKey: secret ? maskSecretToken(secret) : (localSettings?.maskedCredential ?? null),
+    endpointUrl: isEnabled ? (baseUrl ?? null) : null,
+    maskedApiKey: isEnabled && secret ? maskSecretToken(secret) : null,
     quotaGroups,
     checkedAt: new Date().toISOString(),
     ...(!input.bin.installed && input.bin.isCustomPath ? { error: `Custom path not executable: ${input.bin.customPath}` } : {}),
@@ -391,8 +392,10 @@ export function resolveClaudeExtraEnv(input: {
   activeProvider: ClaudeProviderProfile | null;
   claudeSettingsPath?: string;
   homeDir?: string;
+  allowHostSettingsFallback?: boolean;
 }): Record<string, string> | undefined {
   const { explicit, activeProvider } = input;
+  if (!activeProvider && !explicit && input.allowHostSettingsFallback !== true) return undefined;
   if (activeProvider?.providerKind === 'anthropic-official') return explicit;
   if (activeProvider) {
     const s = activeProvider.modelSlots;

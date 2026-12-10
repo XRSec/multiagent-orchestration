@@ -93,6 +93,7 @@ export interface GroupWakeRecord {
   readonly threadId: string | null;
   readonly partnerId: string;
   readonly latestUserMessageId: string;
+  readonly pendingMessageIds?: readonly string[];
   readonly count: number;
   readonly latestContentPreview: string;
   readonly updatedAt: string;

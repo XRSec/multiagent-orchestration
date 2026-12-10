@@ -22,6 +22,7 @@ import { resolveScopeRuntimeModelAndEnv } from '../engines/model-harness-router.
 import type { ResolvedSmartRouteTarget } from '../engines/smart-route-resolver.ts';
 import type { SmartRouteStore } from '../engines/smart-route-store.ts';
 import { resolveEffectiveRouteConvConfig } from './conversation-runtime-helpers.ts';
+import { resolveEffectiveRoutingModel } from './default-startup-route-helper.ts';
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
 import type { PartnerRegistryManager } from './partner-registry.ts';
 import type { RuntimeMcpHost } from './runtime-mcp-host.ts';
@@ -32,14 +33,11 @@ import {
 import type { TurnWaiter } from './turn-trajectory.ts';
 import { resolveStickyPreferredAgyAccountId, shouldReusePersistedExternalSession } from './agy-sticky-binding.ts';
 import {
-  buildScopeSessionRequest, evaluatePartnerSessionLease, injectRuntimeMcpGrant, toLeaseCheckSessionInfo, type PartnerLeaseDecision,
+  buildScopeSessionRequest, evaluatePartnerSessionLease, injectRuntimeMcpGrant, resolveScopeCwd, toLeaseCheckSessionInfo, type PartnerLeaseDecision,
 } from './session-lease-helper.ts';
 import { mergePrimaryCliTakeoverEnv } from './cli-takeover-shim.ts';
 
-export interface ScopeIdleMeta {
-  lastActivityAt: number;
-  turnGeneration: number;
-}
+export interface ScopeIdleMeta { lastActivityAt: number; turnGeneration: number; }
 
 export interface PrimaryIdleCandidate {
   readonly scopeKey: string;
@@ -269,7 +267,7 @@ async function bindMcpAndOpenScopeHandle(
   const persistedResumeId = forceFresh || explicitResumeId || !canReusePersisted ? undefined : deps.persisted?.externalSessionId;
   const resumeExternalSessionId = explicitResumeId ?? persistedResumeId;
   const effConv = resolveEffectiveRouteConvConfig(deps.effectiveConvConfig, deps.routeEffortLevel);
-  const sessionName = deps.store.getConversation?.(deps.input.conversationId)?.title?.trim() || undefined;
+  const conv = deps.store.getConversation?.(deps.input.conversationId);
   const handle = await openScopeSessionWithResumeFallback({
     harness: deps.input.harness,
     resumeExternalSessionId,
@@ -282,7 +280,7 @@ async function bindMcpAndOpenScopeHandle(
         input: deps.input, artifact, launchSpec: deps.launchSpec, resumeExternalSessionId: resId,
         permissionPolicy: deps.permissionPolicy, convConfig: effConv, partnerRecord: deps.partnerRecord,
         binaryPathOverride: deps.binaryPathOverride, extraEnv: deps.extraEnv,
-        geminiDir: deps.geminiDir, appDataDir: deps.appDataDir, sessionName,
+        geminiDir: deps.geminiDir, appDataDir: deps.appDataDir, sessionName: conv?.title?.trim() || undefined, conversationMeta: conv?.meta,
       }),
   });
   return { handle, runtimeMcpToken, runtimeEpochSha256: artifact.snapshot.runtimeEpochSha256 };
@@ -428,8 +426,8 @@ export interface EnsureOrOpenScopeDeps {
   input: EnsureScopeSessionInput; scopeKey: string; sessions: ReadonlyMap<string, PooledScopeSession>;
   activeRouteTargets: Map<string, { routeModelId: string; target: ResolvedSmartRouteTarget }>;
   smartRouteStore: SmartRouteStore; registry: PartnerRegistryManager; runtimeMcpHost: RuntimeMcpHost;
-  blackboardStore: GroupBlackboardStore; store: DaemonSqliteStore; engineService?: EngineService;
-  permissionPolicy?: PermissionPolicy; sessionLeasePolicy?: Partial<SessionLeasePolicy>; launchSpec?: SessionLaunchSpec;
+  blackboardStore: GroupBlackboardStore; store: DaemonSqliteStore; engineService?: EngineService; enforceClaudeAvailability?: boolean;
+  permissionPolicy?: PermissionPolicy; sessionLeasePolicy?: Partial<SessionLeasePolicy>; launchSpec?: SessionLaunchSpec; defaultStartupModel?: string | null;
   onSyncAgyModelTier?: (info: { conversationId: string; partnerId: string; modelId: string; previousTier: ModelTier; desiredTier: ModelTier }) => void | Promise<void>;
   compilePartner: (partnerId: string, harness: HarnessId, cwd: string) => Promise<CompiledPartnerArtifact>;
   openHandle: (harness: HarnessId, request: OpenPartnerSessionRequest) => Promise<HarnessSessionHandle>;
@@ -451,10 +449,10 @@ async function resolveScopeOpenArtifacts(
   const rawArtifact = deps.launchSpec?.artifact ?? (await deps.compilePartner(input.partnerId, input.harness, effectiveCwd));
   const convConfig = deps.store.getConversationRuntimeConfig(input.conversationId);
   const partnerRecord = deps.store.getPartner(input.partnerId);
-  const rawModel = convConfig?.modelOverride ?? deps.launchSpec?.modelOverride ?? partnerRecord?.defaultModel ?? rawArtifact.harnessModel;
+  const rawModel = resolveEffectiveRoutingModel({ convModelOverride: convConfig?.modelOverride, launchModelOverride: deps.launchSpec?.modelOverride, partnerDefaultModel: partnerRecord?.defaultModel, defaultStartupModel: deps.defaultStartupModel }) ?? rawArtifact.harnessModel;
   const resolved = resolveScopeRuntimeModelAndEnv({
     rawModelOverride: rawModel, harness: input.harness, smartRoutes: deps.smartRouteStore.listRoutes(),
-    activeRoute: deps.activeRouteTargets.get(scopeKey), convConfig, engineService: deps.engineService,
+    activeRoute: deps.activeRouteTargets.get(scopeKey), convConfig, engineService: deps.engineService, enforceClaudeAvailability: deps.enforceClaudeAvailability,
     preferredAgyAccountId: resolveStickyPreferredAgyAccountId({
       explicitPreferred: input.preferredAgyAccountId, forceFresh: forceFreshInput, harness: input.harness, cachedAccountId: cached?.agyAccountId, persisted,
     }),
@@ -468,7 +466,7 @@ async function resolveScopeOpenArtifacts(
 
 export async function ensureOrOpenScopeSession(deps: EnsureOrOpenScopeDeps): Promise<PooledScopeSession> {
   const { input, scopeKey } = deps;
-  const effectiveCwd = path.resolve(input.cwd);
+  const effectiveCwd = resolveScopeCwd(input.cwd);
   const cached = deps.sessions.get(scopeKey);
   const forceFreshInput = Boolean(input.forceFresh || input.launchOverride?.forceFresh);
   const persisted = deps.store.getPartnerScopeSession(input.conversationId, input.threadId, input.partnerId);

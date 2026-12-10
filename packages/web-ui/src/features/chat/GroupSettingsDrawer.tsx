@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../workspace-hub/workspaceHubStore.ts.
  */
 import { useEffect, useState } from 'react';
-import { Check, Copy, FolderOpen, GitBranch, Layers, Sparkles, UserMinus, Users, X } from 'lucide-react';
+import { GitBranch, Layers, Sparkles, UserMinus, Users, X } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -30,6 +30,7 @@ import { getPartnerDisplayName, getPartnerInitial } from '../sidebar/sidebarSele
 import { openRightSidebarTab } from '../workspace-hub/workspaceHubStore.ts';
 import { GroupMemberPicker } from './GroupMemberPicker.tsx';
 import { GroupSettingsDangerZone } from './GroupSettingsDangerZone.tsx';
+import { extractGroupExtraDirs, GroupWorkspaceDirsSection } from './GroupWorkspaceDirsSection.tsx';
 import './groupSettings.css';
 
 export interface GroupSettingsDrawerProps {
@@ -71,16 +72,20 @@ async function runGroupMutation(
 }
 
 function GroupBasicSection(props: {
+  conversationId: string;
   titleDraft: string;
   originalTitle: string;
   cwd: string;
+  extraDirs: readonly string[];
   copiedCwd: boolean;
-  busy: boolean;
+  busyTitle: boolean;
+  busyExtraDirs: boolean;
   onTitleChange: (next: string) => void;
   onSaveTitle: () => void;
   onCopyCwd: () => void;
+  onSaveExtraDirs: (nextExtraDirs: string[]) => void;
 }) {
-  const saveDisabled = props.busy || !props.titleDraft.trim() || props.titleDraft.trim() === props.originalTitle.trim();
+  const saveDisabled = props.busyTitle || !props.titleDraft.trim() || props.titleDraft.trim() === props.originalTitle.trim();
   return (
     <section className="mbot-gs-section" aria-label="基本信息">
       <div className="mbot-gs-section__head"><span className="mbot-gs-section__title">基本信息</span></div>
@@ -96,20 +101,18 @@ function GroupBasicSection(props: {
             onChange={(e) => props.onTitleChange(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !saveDisabled) props.onSaveTitle(); }}
           />
-          <Button variant="cta" size="sm" disabled={saveDisabled} loading={props.busy} data-testid="group-settings-save-title" onClick={props.onSaveTitle}>保存</Button>
+          <Button variant="cta" size="sm" disabled={saveDisabled} loading={props.busyTitle} data-testid="group-settings-save-title" onClick={props.onSaveTitle}>保存</Button>
         </div>
       </div>
-      <div className="mbot-gs-field">
-        <span className="mbot-gs-field-label">工作目录 (cwd)</span>
-        <div className="mbot-gs-cwd-row">
-          <FolderOpen size={13} aria-hidden="true" />
-          <span className="mbot-gs-cwd-path" title={props.cwd || undefined} data-testid="group-settings-cwd">{props.cwd || '未设置工作目录'}</span>
-          <Button variant="secondary" size="xs" disabled={!props.cwd} aria-label="复制工作目录" data-testid="group-settings-copy-cwd" onClick={props.onCopyCwd}>
-            {props.copiedCwd ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-            <span>{props.copiedCwd ? '已复制' : '复制'}</span>
-          </Button>
-        </div>
-      </div>
+      <GroupWorkspaceDirsSection
+        conversationId={props.conversationId}
+        cwd={props.cwd}
+        extraDirs={props.extraDirs}
+        copiedCwd={props.copiedCwd}
+        busyExtraDirs={props.busyExtraDirs}
+        onCopyCwd={props.onCopyCwd}
+        onSaveExtraDirs={props.onSaveExtraDirs}
+      />
     </section>
   );
 }
@@ -284,7 +287,7 @@ function useGroupDrawerActions(conversation: ConversationRecord, open: boolean) 
   const [titleDraft, setTitleDraft] = useState(conversation.title);
   const [copiedCwd, setCopiedCwd] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  useEffect(() => { setTitleDraft(conversation.title); setCopiedCwd(false); }, [open, conversation.id, conversation.title]);
+  useEffect(() => { setTitleDraft(conversation.title); setCopiedCwd(false); }, [open, conversation.id, conversation.title, conversation.cwd]);
   const copyCwd = () => {
     if (!conversation.cwd) return;
     void copyTextToClipboard(conversation.cwd).then((ok) => {
@@ -294,6 +297,7 @@ function useGroupDrawerActions(conversation: ConversationRecord, open: boolean) 
   return {
     titleDraft, setTitleDraft, copiedCwd, busyKey, copyCwd,
     saveTitle: () => void runGroupMutation(setBusyKey, 'title', () => daemonStore.updateGroupSettings(conversation.id, { title: titleDraft.trim() }), '群聊名称已更新', '更新群聊名称失败'),
+    saveExtraDirs: (nextExtraDirs: string[]) => void runGroupMutation(setBusyKey, 'extraDirs', () => daemonStore.updateGroupSettings(conversation.id, { extraDirs: nextExtraDirs }), '关联项目目录已更新', '更新关联项目目录失败'),
     setReplyMode: (replyMode: GroupReplyMode) => void runGroupMutation(setBusyKey, 'replyMode', () => daemonStore.updateGroupSettings(conversation.id, { replyMode }), '唤醒策略已更新', '切换唤醒策略失败'),
     promoteMember: (partnerId: string) => void runGroupMutation(setBusyKey, `promote:${partnerId}`, () => daemonStore.setConversationMemberRole(conversation.id, partnerId, 'lead'), '已设为群聊负责人', '设置负责人失败'),
     removeMember: (partnerId: string) => void runGroupMutation(setBusyKey, `remove:${partnerId}`, () => daemonStore.removeConversationMember(conversation.id, partnerId), '已移除群成员', '移除成员失败'),
@@ -313,7 +317,7 @@ export function GroupSettingsDrawer({ open, conversation, onClose, partners: par
   const subtitle = `${conversation.members.length} 位成员 · ${conversation.replyMode === 'mentioned' ? '仅 @ 点名回复' : '未指定时负责人接话'}`;
   const content = (
     <>
-      <GroupBasicSection titleDraft={ctrl.titleDraft} originalTitle={conversation.title} cwd={conversation.cwd} copiedCwd={ctrl.copiedCwd} busy={ctrl.busyKey === 'title'} onTitleChange={ctrl.setTitleDraft} onSaveTitle={ctrl.saveTitle} onCopyCwd={ctrl.copyCwd} />
+      <GroupBasicSection conversationId={conversation.id} titleDraft={ctrl.titleDraft} originalTitle={conversation.title} cwd={conversation.cwd} extraDirs={extractGroupExtraDirs(conversation.meta)} copiedCwd={ctrl.copiedCwd} busyTitle={ctrl.busyKey === 'title'} busyExtraDirs={ctrl.busyKey === 'extraDirs'} onTitleChange={ctrl.setTitleDraft} onSaveTitle={ctrl.saveTitle} onCopyCwd={ctrl.copyCwd} onSaveExtraDirs={ctrl.saveExtraDirs} />
       <GroupReplyModeSection replyMode={conversation.replyMode} busy={ctrl.busyKey === 'replyMode'} onChange={ctrl.setReplyMode} />
       <GroupMembersSection members={conversation.members} partners={partners} busy={ctrl.busyKey !== null} onPromote={ctrl.promoteMember} onRemove={ctrl.removeMember} onAdd={ctrl.addMember} />
       {workflowDefinition ? <GroupWorkflowOverviewSection definition={workflowDefinition} /> : null}

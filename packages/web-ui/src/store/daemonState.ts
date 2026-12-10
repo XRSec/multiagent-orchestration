@@ -461,6 +461,7 @@ const STREAM_ENVELOPE_HANDLERS: StreamEnvelopeHandlerMap = {
   messages_rewound: (s, _env, p) => applyMessagesRewoundEnvelope(s, p),
   workflow_updated: (s, _env, p) => applyWorkflowUpdatedToState(s, p.conversationId, p.workflow),
   group_wake_updated: (s, _env, p) => ({ ...s, groupWakesByScope: applyGroupWakeUpdated(s.groupWakesByScope, p) }),
+  notification: (s) => s,
 };
 
 export function applyStreamEnvelope(state: DaemonState, envelope: DaemonStreamEnvelope): DaemonState {

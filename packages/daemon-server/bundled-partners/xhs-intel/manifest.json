@@ -10,7 +10,16 @@
   "mainAgent": true,
   "subagent": true,
   "inheritCustomizations": false,
-  "nativeTools": [],
+  "nativeTools": [
+    "read_file",
+    "write_file",
+    "edit_file",
+    "run_command",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
+    "search_web"
+  ],
   "skillMode": "allowlist",
   "skills": [
     "ego-browser"

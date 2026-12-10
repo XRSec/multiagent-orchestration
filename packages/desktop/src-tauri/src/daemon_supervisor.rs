@@ -3,7 +3,7 @@
 // Exports: DEFAULT_DAEMON_URL, DesktopStatus, BrokerRestartOutcome, ensure_running, ensure_running_on_launch, restart_daemon, restart_broker, send_sigterm.
 // Prerequisites: tokio, serde, serde_json, crate::config, crate::daemon_http, crate::node_resolver, crate::quit_policy.
 
-use crate::config::{log_dir_path, resolve_workspace_root, DesktopConfig};
+use crate::config::{default_state_dir, log_dir_path, resolve_workspace_root, DesktopConfig};
 use crate::daemon_http::{
     extract_daemon_pid, http_get, http_post_json, probe_health, probe_health_pid, HttpResponse,
 };
@@ -152,7 +152,10 @@ fn spawn_detached_node(node_bin: &Path, args: &[String], workspace: &Path, log_p
 fn spawn_node_entry(ws: &Path, rel_entry: &str, extra_args: &[&str]) -> Result<u32, String> {
     let node_bin = resolve_node_binary()?;
     let log_path = log_dir_path().join("daemon.log");
-    let state_dir = ws.join(".mbot").to_string_lossy().into_owned();
+    let state_dir_path = default_state_dir();
+    std::fs::create_dir_all(&state_dir_path)
+        .map_err(|err| format!("Failed to create state dir: {err}"))?;
+    let state_dir = state_dir_path.to_string_lossy().into_owned();
     let entry = ws.join(rel_entry).to_string_lossy().into_owned();
     let mut args = vec![entry, "--state-dir".to_string(), state_dir];
     args.extend(extra_args.iter().map(|s| (*s).to_string()));

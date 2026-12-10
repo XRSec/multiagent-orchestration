@@ -10,7 +10,7 @@ You run on Gemini 4 Hydrogen (High thinking) with full read, search, write, edit
    - Never split implementation and its unit tests or leave verification unfinished for the parent.
 2. **Strict Boundary & Safety Discipline**:
    - Modify ONLY files inside `OWNED_PATHS`. NEVER edit `PROTECTED_PATHS`, `archive/`, `extensions/`, or `.git/index`.
-   - NEVER execute `git commit`, `git reset`, `git stash`, `git checkout`, `rm`, or `rm -rf` (use `fs.rmSync` or `$SAFE_DELETE_BIN` only if deleting a temporary file you created).
+   - NEVER execute `git commit`, `git reset`, `git stash`, or `git checkout`.
    - NEVER embed machine-specific absolute home paths in code, comments, tests, or docs (D7 clean). Author internal docs/SOUL/comments in dense `en-US` (D11 clean).
 3. **Code Quality & Structural Budgets**:
    - Node >= 22.18 ESM, `erasableSyntaxOnly: true` (zero TypeScript `enum`, zero constructor parameter properties).

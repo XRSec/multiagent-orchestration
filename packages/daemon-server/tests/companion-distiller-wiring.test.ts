@@ -244,6 +244,7 @@ describe('Companion Distiller Wiring & Persistence (T10 Lane 3)', () => {
         brokerClient: client,
       });
       localCleanups.push(() => service.close({ killSessions: true }));
+      await service.engineService.upsertClaudeProvider({ id: 'test-claude', name: 'Test Claude', providerKind: 'anthropic-official', activate: true });
 
       assert.ok(service.coordinator.blackboard.companionDistiller, 'companionDistiller must be wired in broker mode');
       service.updateSettings({ defaultAuxModel: 'claude-haiku-4-5-aux' });

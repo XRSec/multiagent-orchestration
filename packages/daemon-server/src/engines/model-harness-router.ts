@@ -13,6 +13,8 @@ import type {
   ConversationRuntimeConfig,
   SmartRouteRecord,
 } from '../contracts.ts';
+import { assertClaudeHarnessAvailableForOpen } from './claude-availability-guard.ts';
+import { assertSmartRouteHasAvailableSource } from '../orchestrator/default-startup-route-helper.ts';
 import type { EngineService } from './engine-service.ts';
 import { createAgyPoolMetricsResolver } from './smart-route-dry-run.ts';
 import {
@@ -341,6 +343,7 @@ export function resolveScopeRuntimeModelAndEnv(opts: {
   convConfig?: ConversationRuntimeConfig;
   engineService?: EngineService;
   preferredAgyAccountId?: string;
+  enforceClaudeAvailability?: boolean;
   isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
   getSourceMetrics?: SmartRouteSourceMetricsResolver;
 }): {
@@ -356,8 +359,25 @@ export function resolveScopeRuntimeModelAndEnv(opts: {
   const isSourceAvailable = opts.isSourceAvailable ?? createEngineRouteSourceAvailabilityChecker(opts.engineService);
   const getSourceMetrics = opts.getSourceMetrics ?? createEngineRouteSourceMetricsResolver(opts.engineService);
   const modelInfo = resolveScopeModelAndConfig({ ...opts, isSourceAvailable, getSourceMetrics });
+  if (isSmartRouteModelId(opts.rawModelOverride) && !modelInfo.routeTarget) {
+    assertSmartRouteHasAvailableSource({
+      modelId: opts.rawModelOverride,
+      smartRoutes: opts.smartRoutes,
+      isSourceAvailable,
+      getSourceMetrics,
+    });
+  }
+  const effectiveHarness = modelInfo.routeTarget?.engine ?? opts.harness;
+  assertClaudeHarnessAvailableForOpen({
+    harness: effectiveHarness,
+    providerId: modelInfo.providerId,
+    routingModel: opts.rawModelOverride,
+    catalogModels: opts.engineService?.getCachedModelsCatalog?.().models,
+    engineService: opts.engineService,
+    enforceClaudeAvailability: opts.enforceClaudeAvailability,
+  });
   const runtimeEnv = resolveAgyRuntimeIsolation({
-    harness: modelInfo.routeTarget?.engine ?? opts.harness,
+    harness: effectiveHarness,
     providerId: modelInfo.providerId,
     effectiveModel: modelInfo.effectiveModel,
     engineService: opts.engineService,

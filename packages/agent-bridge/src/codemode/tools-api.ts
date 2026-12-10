@@ -71,6 +71,7 @@ import {
   type WorkflowStageDefInput,
   type WorkflowStageStatusInput,
 } from './workflow-tools.ts';
+import { createCodemodeDispatchTools, type CodemodeDispatchTools, type GroupDispatchToolBridge } from './dispatch-tools.ts';
 
 export {
   createCodemodeBoardTools, InMemoryBlackboardReader,
@@ -91,6 +92,7 @@ export {
   type ControlWorkflowToolInput, type CreateCodemodeWorkflowToolsOptions,
   type WorkflowControlActionInput, type WorkflowRuntimeBridge,
   type WorkflowStageDefInput, type WorkflowStageStatusInput,
+  createCodemodeDispatchTools, type CodemodeDispatchTools, type GroupDispatchToolBridge,
 };
 
 export interface McpToolDescriptor {
@@ -101,7 +103,7 @@ export interface McpToolDescriptor {
 }
 
 export interface CodemodeToolsApi
-  extends CodemodeBoardTools, CodemodeHarnessTools, CodemodeControlTools, CodemodeWorkflowTools {
+  extends CodemodeBoardTools, CodemodeHarnessTools, CodemodeControlTools, CodemodeWorkflowTools, CodemodeDispatchTools {
   list_skills(input?: Record<string, never>): Promise<{
     skills: Array<{
       id: string;
@@ -167,6 +169,7 @@ export interface CreateCodemodeToolsApiOptions {
   readonly boardAccessContext?: BoardReadAccessContext;
   controlBridge?: MbotControlBridge;
   readonly workflow?: WorkflowRuntimeBridge;
+  readonly dispatchBridge?: GroupDispatchToolBridge;
   mcpCallTimeoutMs?: number;
   customMcpInvoker?: (input: {
     binding: RuntimeMcpBinding;
@@ -472,6 +475,7 @@ export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): 
       isManagedChild: options.isManagedChild,
       isReadonlyScout: options.isReadonlyScout,
     }),
+    ...createCodemodeDispatchTools(options.dispatchBridge),
     async run_readonly_cmd(input) {
       return executeReadonlyCli({
         command: input.command,

@@ -48,6 +48,18 @@ function forbidScoutMethod(method: string): () => Promise<never> {
   };
 }
 
+function buildForbiddenScoutDispatchTools() {
+  return {
+    dispatch_job: forbidScoutMethod('dispatch_job'),
+    manage_job: forbidScoutMethod('manage_job'),
+    ask_lead: forbidScoutMethod('ask_lead'),
+    reply_lead: forbidScoutMethod('reply_lead'),
+    answer_worker: forbidScoutMethod('answer_worker'),
+    acquire_verify_lock: forbidScoutMethod('acquire_verify_lock'),
+    release_verify_lock: forbidScoutMethod('release_verify_lock'),
+  };
+}
+
 export function isReadonlyScoutRun(role?: string | null, agentName?: string | null): boolean {
   return role?.trim() === 'lo-scout' || agentName?.trim() === 'lo-scout';
 }
@@ -92,6 +104,7 @@ export function buildScoutReadonlyToolsApi(options: BuildScoutReadonlyToolsApiOp
     search_tools: forbidScoutMethod('search_tools'),
     describe_namespace: forbidScoutMethod('describe_namespace'),
     call_mcp: forbidScoutMethod('call_mcp'),
+    ...buildForbiddenScoutDispatchTools(),
     ...createCodemodeControlTools({
       partnerId: options.partnerId ?? 'lo-scout',
       isManagedChild: true,

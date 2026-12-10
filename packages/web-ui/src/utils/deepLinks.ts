@@ -5,6 +5,15 @@
  * Prerequisites: Node >= 22.18 ESM (erasableSyntaxOnly: true, verbatimModuleSyntax: true), zero React/DOM dependencies.
  */
 
+export interface ShareableBaseUrlContext {
+  readonly connectionMode?: 'local' | 'remote';
+  readonly publicBaseUrl?: string | null;
+  readonly daemonBaseUrl?: string | null;
+  readonly windowOrigin?: string | null;
+  readonly windowPathname?: string | null;
+  readonly isDesktopRuntime?: boolean;
+}
+
 export interface BuildMessageDeepLinkInput {
   readonly conversationId: string;
   readonly messageId: string;
@@ -51,9 +60,57 @@ function trimNonEmpty(raw: string | null | undefined): string | null {
   return clean.length > 0 ? clean : null;
 }
 
+function normalizeHttpBaseUrl(raw: string | null | undefined): string | null {
+  const clean = trimNonEmpty(raw);
+  if (!clean) return null;
+  try {
+    const parsed = new URL(clean);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null;
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
+function isDesktopOrDevOrigin(origin: string | null | undefined): boolean {
+  const clean = trimNonEmpty(origin);
+  if (!clean) return false;
+  try {
+    const parsed = new URL(clean);
+    return parsed.protocol === 'tauri:' || parsed.hostname === 'tauri.localhost' || parsed.port === '15173';
+  } catch {
+    return false;
+  }
+}
+
+export function resolveShareableBaseUrl(ctx: ShareableBaseUrlContext): string {
+  const daemonBase = normalizeHttpBaseUrl(ctx.daemonBaseUrl);
+  if (ctx.connectionMode === 'remote' && daemonBase) return `${daemonBase}/`;
+  const publicBase = normalizeHttpBaseUrl(ctx.publicBaseUrl);
+  if (publicBase) return `${publicBase}/`;
+  if (daemonBase && (ctx.isDesktopRuntime === true || isDesktopOrDevOrigin(ctx.windowOrigin))) {
+    return `${daemonBase}/`;
+  }
+  return `${ctx.windowOrigin?.trim() ?? ''}${ctx.windowPathname ?? ''}`;
+}
+
+let deepLinkBaseUrlResolver: (() => string) | null = null;
+
+export function registerDeepLinkBaseUrlResolver(getter: (() => string) | null): void {
+  deepLinkBaseUrlResolver = getter;
+}
+
 function resolveBaseUrl(origin?: string, pathname?: string): string {
-  const resolvedOrigin = origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
-  const resolvedPath = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
+  if (origin !== undefined || pathname !== undefined) {
+    const resolvedOrigin = origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+    const resolvedPath = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
+    return `${resolvedOrigin}${resolvedPath}`;
+  }
+  const resolved = trimNonEmpty(deepLinkBaseUrlResolver?.());
+  if (resolved) return resolved;
+  const resolvedOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const resolvedPath = typeof window !== 'undefined' ? window.location.pathname : '';
   return `${resolvedOrigin}${resolvedPath}`;
 }
 

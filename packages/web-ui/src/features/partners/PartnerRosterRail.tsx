@@ -31,12 +31,14 @@ export interface PartnerRosterRailProps {
   readonly category?: PartnerRosterCategory;
   readonly categoryCounts?: Readonly<Record<PartnerRosterCategory, number>>;
   readonly bundledPartnerIds?: ReadonlySet<string>;
+  readonly deletedBundledCount?: number;
   readonly onCategoryChange?: (next: PartnerRosterCategory) => void;
   readonly onSearchChange: (next: string) => void;
   readonly onSelectPartner: (partnerId: string) => void;
   readonly onCreatePartner: () => void;
   readonly onReload: () => void;
   readonly onRestoreBundled?: () => void;
+  readonly onOpenDeletedBundled?: () => void;
   readonly onOpenDedicatedChat: (partner: RegisteredPartnerRecord) => void;
 }
 
@@ -303,9 +305,33 @@ function RosterRailList({
   );
 }
 
-function RosterRailFooter({ onCreatePartner }: { readonly onCreatePartner: () => void }) {
+function RosterRailFooter({
+  deletedBundledCount = 0,
+  onCreatePartner,
+  onOpenDeletedBundled,
+}: {
+  readonly deletedBundledCount?: number;
+  readonly onCreatePartner: () => void;
+  readonly onOpenDeletedBundled?: () => void;
+}) {
   return (
     <div className="mbot-partners-rail__footer">
+      {onOpenDeletedBundled ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="deleted-bundled-partners-btn"
+          style={{ width: '100%', justifyContent: 'space-between' }}
+          onClick={onOpenDeletedBundled}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>删除的内置伙伴</span>
+          </span>
+          {deletedBundledCount > 0 ? <Badge tone="warn" size="xs" mono>{deletedBundledCount}</Badge> : null}
+        </Button>
+      ) : null}
       <Button type="button" variant="secondary" size="sm" style={{ width: '100%' }} onClick={onCreatePartner}>
         <Plus size={14} aria-hidden="true" />
         <span>新建伙伴</span>
@@ -359,7 +385,11 @@ export function PartnerRosterRail(props: PartnerRosterRailProps) {
         onSelectPartner={props.onSelectPartner}
         onOpenDedicatedChat={props.onOpenDedicatedChat}
       />
-      <RosterRailFooter onCreatePartner={props.onCreatePartner} />
+      <RosterRailFooter
+        deletedBundledCount={props.deletedBundledCount}
+        onCreatePartner={props.onCreatePartner}
+        onOpenDeletedBundled={props.onOpenDeletedBundled}
+      />
     </aside>
   );
 }

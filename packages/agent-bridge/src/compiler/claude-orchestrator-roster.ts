@@ -58,7 +58,7 @@ const BUILTIN_ORCHESTRATOR_ROLES: Readonly<Record<string, ClaudeRosterEntry>> = 
     prompt: [
       '# Role: `lo-implementer` (Scoped DAG Author)',
       '1. Modify ONLY files inside assigned `OWNED_PATHS`; never touch `PROTECTED_PATHS` or `archive/`.',
-      '2. Never execute `rm` or `rm -rf` (use `fs.rmSync` when cleaning temporary artifacts); enforce `erasableSyntaxOnly: true`, function <= 50 lines, file <= 500 lines.',
+      '2. Enforce `erasableSyntaxOnly: true`, function <= 50 lines, file <= 500 lines.',
       '3. Run the assigned verification command and return `<worker_handoff>` with STATUS, TOUCHED_FILES, VERIFICATION_PROOF, and DOD_CHECKLIST.',
     ].join('\n'),
     tools: [...WORKER_TOOLS],
@@ -71,7 +71,7 @@ const BUILTIN_ORCHESTRATOR_ROLES: Readonly<Record<string, ClaudeRosterEntry>> = 
     prompt: [
       '# Role: `lo-worker` (Scoped DAG Author)',
       '1. Modify ONLY files inside assigned `OWNED_PATHS`; never touch `PROTECTED_PATHS` or `archive/`.',
-      '2. Never execute `rm` or `rm -rf` (use `fs.rmSync`); enforce `erasableSyntaxOnly: true`, function <= 50 lines, file <= 500 lines.',
+      '2. Enforce `erasableSyntaxOnly: true`, function <= 50 lines, file <= 500 lines.',
       '3. Run the assigned verification command and return `<worker_handoff>` with STATUS, TOUCHED_FILES, and VERIFY_PROOF.',
     ].join('\n'),
     tools: [...WORKER_TOOLS],

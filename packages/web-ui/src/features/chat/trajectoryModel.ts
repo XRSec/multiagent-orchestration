@@ -14,6 +14,7 @@ export {
   formatDurationMs,
   formatThoughtDuration,
   formatToolOutputPreview,
+  formatTrajectoryUnavailableReason,
   formatWorkedSummaryLabel,
   hasTrajectoryContent,
   isSuppressedPartnerMessage,

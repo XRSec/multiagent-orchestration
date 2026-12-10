@@ -10,6 +10,7 @@ packages/*/.agents/
 .mbot/
 .cindy-worktrees/
 .dev/
+tmp/
 
 # External Reference Clones & Dependencies
 extensions/*

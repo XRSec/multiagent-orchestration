@@ -98,6 +98,7 @@ pub fn run() {
             commands::restart_daemon,
             commands::restart_broker,
             commands::show_native_notification,
+            commands::pick_directory,
             commands::pick_workspace_directory,
             commands::set_window_theme_surface,
         ])

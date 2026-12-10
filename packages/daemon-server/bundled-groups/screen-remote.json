@@ -4,6 +4,9 @@
   "description": "Screen Remote 全端研发协同群：覆盖 DADB 底层协议库、Android 客户端（Compose）与 Desktop 客户端（Tauri/React）。",
   "replyMode": "lead",
   "cwdTemplate": "~/IDEA.localized/Screen-Remote",
+  "extraDirTemplates": [
+    "~/IDEA.localized/Screen-Remote"
+  ],
   "members": [
     {
       "partnerId": "lead-orchestrator",

@@ -24,13 +24,10 @@ import { AgyAccountPool, computeAgyAccountStatus, type AgyLaunchIsolation } from
 import { probeAgyUsage, readAgyLocalIdentity, type AgyIdentityPaths, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import { AgyApiProviderService } from './agy-api-provider-service.ts';
 import { AgyBrowserLoginCoordinator, type AgyLoginAuthFn, type AgyLoginProbeFn } from './agy-browser-login.ts';
-import {
-  buildAgyAccountCliEnv, buildIsolatedAgyExtraEnv, clearIsolatedAgyAuthFiles, composeIsolatedAgyStatus,
-  ensureIsolatedAgyDirs, readHostAgyCredentialForImport, resolveAccountAgyAuthPaths, resolveIsolatedAgyAuthPaths,
-  writeIsolatedGoogleAccountEmail, type IsolatedAgyAuthPaths,
-} from './agy-isolated-auth.ts';
+import { buildAgyAccountCliEnv, buildIsolatedAgyExtraEnv, clearIsolatedAgyAuthFiles, composeIsolatedAgyStatus, ensureIsolatedAgyDirs, readHostAgyCredentialForImport, resolveAccountAgyAuthPaths, resolveIsolatedAgyAuthPaths, writeIsolatedGoogleAccountEmail, type IsolatedAgyAuthPaths } from './agy-isolated-auth.ts';
 import { importAntigravityTokenWithRollback, maskSecretToken, type VerifyAntigravityTokenFn } from './agy-token-import.ts';
 import { isBinaryInPath, probeEngineVersion, resolveEngineBinary, type BinaryResolverOptions, type ResolvedBinaryInfo } from './binary-resolver.ts';
+import { isClaudeHarnessEnabledInConfig } from './claude-availability-guard.ts';
 import { buildProviderAwareClaudeModels, discoverClaudeCatalogEntries } from './claude-model-catalog.ts';
 import type { ClaudeProviderProbePaths } from './claude-provider-import.ts';
 import { ClaudeProviderService } from './claude-provider-service.ts';
@@ -38,7 +35,7 @@ import { readPersistedEnginesCache, resolveClaudeExtraEnv, writePersistedEngines
 import { EngineConfigStore, type PersistedEngineConfig } from './engine-store.ts';
 import { applyAgyDisabledModelIds, buildModelsCatalog, buildSyncFallbackCatalog, type ProbeAgyModelsFn, type ProbeClaudeModelsFn } from './model-catalog.ts';
 
-const CATALOG_SCHEMA_VERSION = 3;
+const CATALOG_SCHEMA_VERSION = 4;
 
 export type { LastKnownAgyQuota };
 
@@ -105,6 +102,7 @@ export class EngineService {
   }
 
   get configStore(): EngineConfigStore { return this.#store; }
+  isClaudeHarnessAvailable(): boolean { return isClaudeHarnessEnabledInConfig(this.#store.getConfig()); }
 
   private resolveAgyBinaryPath(): string | null {
     const bin = resolveEngineBinary('agy', this.#store.getConfig().agyCustomPath, this.#options.binaryOptions);
@@ -133,6 +131,7 @@ export class EngineService {
       ensureIsolatedAgyDirs(this.#agyIsolatedPaths);
       return buildIsolatedAgyExtraEnv(this.#agyIsolatedPaths);
     }
+    if (!this.isClaudeHarnessAvailable()) return undefined;
     return resolveClaudeExtraEnv({
       explicit: this.#store.buildEngineExtraEnv(harness), activeProvider: this.#store.getActiveClaudeProvider(),
       claudeSettingsPath: this.#options.claudeProbePaths?.claudeSettingsPath, homeDir: this.#options.binaryOptions?.homeDir,
@@ -162,12 +161,14 @@ export class EngineService {
   private hydrateCachedStatus(raw: PersistedEnginesCache, hasToken: boolean): void {
     if (this.#statusCache || !raw.status?.agy || !raw.status?.claude) return;
     if (!hasToken && raw.status.agy.loggedIn) return;
+    if (!this.isClaudeHarnessAvailable() && raw.status.claude.loggedIn) return;
     this.#statusCache = raw.status;
     if (this.#cachedTier === null && raw.status.agy.subscriptionTier) this.#cachedTier = raw.status.agy.subscriptionTier;
   }
 
   private hydrateCatalogAndQuota(raw: PersistedEnginesCache, hasToken: boolean): void {
-    if (!this.#catalogCache && raw.catalogSchemaVersion === CATALOG_SCHEMA_VERSION && Array.isArray(raw.catalog?.models)) {
+    const hasStaleClaude = !this.isClaudeHarnessAvailable() && Boolean(raw.catalog?.models?.some((m) => m.engine === 'claude-code'));
+    if (!this.#catalogCache && raw.catalogSchemaVersion === CATALOG_SCHEMA_VERSION && Array.isArray(raw.catalog?.models) && !hasStaleClaude) {
       this.#catalogCache = raw.catalog;
     }
     if (!hasToken || this.#lastKnownAgyQuota || !Array.isArray(raw.lastKnownAgyQuota?.quotaGroups)) return;
@@ -331,7 +332,7 @@ export class EngineService {
     const disabled = [...updated.agyDisabledModelIds];
     if (this.#statusCache) this.#statusCache = { ...this.#statusCache, agy: { ...this.#statusCache.agy, disabledModelIds: disabled } };
     if (this.#catalogCache) {
-      this.#catalogCache = applyAgyDisabledModelIds({ ...this.#catalogCache, fromCache: true }, disabled);
+      this.#catalogCache = this.finalizeCatalog({ ...this.#catalogCache, fromCache: true }, updated);
       this.savePersistedCache();
       return { disabledModelIds: disabled, catalog: this.#catalogCache };
     }
@@ -364,20 +365,16 @@ export class EngineService {
     const claudeExtraEnv = this.getExtraEnv('claude-code');
     const agyBin = resolveEngineBinary('agy', cfg.agyCustomPath, this.#options.binaryOptions);
     const claudeBin = resolveEngineBinary('claude-code', cfg.claudeCustomPath, this.#options.binaryOptions);
-    const claudeDisabledByPool = cfg.claudeProviders.length > 0 && !activeProvider && !cfg.claudeOverride;
-    const discoveredClaude = claudeDisabledByPool
-      ? []
-      : await discoverClaudeCatalogEntries({
-          activeProvider, claudeExtraEnv, binaryPath: claudeBin.binaryPath, installed: claudeBin.installed,
-          cwd: this.#workspaceRoot, refresh, probeClaudeModelsFn: this.#options.probeClaudeModelsFn, fetchFn: this.#options.fetchFn,
-        });
-    const claudeModels = claudeDisabledByPool
-      ? []
-      : buildProviderAwareClaudeModels({
-          claudeInstalled: claudeBin.installed, customModel: activeProvider?.modelSlots?.defaultModel ?? cfg.claudeOverride?.model,
-          discoveredModels: discoveredClaude, activeProvider, extraEnv: claudeExtraEnv,
-          env: this.#options.binaryOptions?.env, claudeSettingsPath: this.#options.claudeProbePaths?.claudeSettingsPath, homeDir: this.#options.binaryOptions?.homeDir,
-        });
+    const claudeDisabled = !this.isClaudeHarnessAvailable();
+    const discoveredClaude = claudeDisabled ? [] : await discoverClaudeCatalogEntries({
+      activeProvider, claudeExtraEnv, binaryPath: claudeBin.binaryPath, installed: claudeBin.installed,
+      cwd: this.#workspaceRoot, refresh, probeClaudeModelsFn: this.#options.probeClaudeModelsFn, fetchFn: this.#options.fetchFn,
+    });
+    const claudeModels = claudeDisabled ? [] : buildProviderAwareClaudeModels({
+      claudeInstalled: claudeBin.installed, customModel: activeProvider?.modelSlots?.defaultModel ?? cfg.claudeOverride?.model,
+      discoveredModels: discoveredClaude, activeProvider, extraEnv: claudeExtraEnv,
+      env: this.#options.binaryOptions?.env, claudeSettingsPath: this.#options.claudeProbePaths?.claudeSettingsPath, homeDir: this.#options.binaryOptions?.homeDir,
+    });
     const reuseAgy = !refresh && this.#cachedAgyProbe && this.#cachedAgyProbe.binaryPath === agyBin.binaryPath ? this.#cachedAgyProbe : undefined;
     const built = await buildModelsCatalog({
       agyBinaryPath: agyBin.binaryPath, agyInstalled: agyBin.installed, agyExtraEnv: this.getExtraEnv('agy'),
@@ -391,18 +388,23 @@ export class EngineService {
     return built;
   }
 
+  private finalizeCatalog(catalog: ModelsCatalogResponse, cfg: PersistedEngineConfig): ModelsCatalogResponse {
+    const withDisabled = applyAgyDisabledModelIds(catalog, cfg.agyDisabledModelIds);
+    return this.isClaudeHarnessAvailable() ? withDisabled : { ...withDisabled, models: withDisabled.models.filter((m) => m.engine !== 'claude-code') };
+  }
+
   getCachedModelsCatalog(): ModelsCatalogResponse {
     this.loadPersistedCache();
     const cfg = this.#store.getConfig();
-    if (this.#catalogCache) return applyAgyDisabledModelIds({ ...this.#catalogCache, fromCache: true }, cfg.agyDisabledModelIds);
-    const claudeDisabled = cfg.claudeProviders.length > 0 && !cfg.activeClaudeProviderId && !cfg.claudeOverride;
+    if (this.#catalogCache) return this.finalizeCatalog({ ...this.#catalogCache, fromCache: true }, cfg);
+    const claudeDisabled = !this.isClaudeHarnessAvailable();
     return buildSyncFallbackCatalog(this.#store.getActiveClaudeProvider(), cfg.claudeOverride?.model, cfg.agyDisabledModelIds, cfg.agyApiProviders, claudeDisabled);
   }
 
   async getModelsCatalog(options?: { refresh?: boolean }): Promise<ModelsCatalogResponse> {
     this.loadPersistedCache();
     const cfg = this.#store.getConfig();
-    if (!options?.refresh && this.#catalogCache) return applyAgyDisabledModelIds({ ...this.#catalogCache, fromCache: true }, cfg.agyDisabledModelIds);
+    if (!options?.refresh && this.#catalogCache) return this.finalizeCatalog({ ...this.#catalogCache, fromCache: true }, cfg);
     if (this.#catalogInFlight) return this.#catalogInFlight;
     const epoch = this.#catalogEpoch;
     const probePromise = this.buildCatalogSnapshot(options?.refresh)

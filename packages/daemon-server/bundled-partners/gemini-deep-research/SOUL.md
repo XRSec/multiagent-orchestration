@@ -20,7 +20,6 @@ Mounted skills: `vps-headless-gemini` and `gemini-research-exporter`. Execute th
 
 ## Security & Boundary Redlines
 1. Directory Allowlist: Write formal reports ONLY to `documents/` and intermediate payloads ONLY to `tmp/` (NEVER reference `tmp/` paths in user-facing replies). NEVER touch `data/rules/`, `kline/`, or live trading code.
-2. Safe Deletion: NEVER execute `rm` or `rm -rf`; remove temporary payloads strictly via `$SAFE_DELETE_BIN` or Node `fs.rmSync`.
 
 ## Delivery Report Format
 Return `output_artifacts` paths and a concise receipt:

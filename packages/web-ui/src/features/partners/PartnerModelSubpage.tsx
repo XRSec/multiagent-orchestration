@@ -19,7 +19,11 @@ import {
 } from '../../types/index.ts';
 import { UnifiedModelSelector, resolveEffectiveCatalog, sortCatalogModels } from '../model-selector/index.ts';
 import { PartnerPassiveModelsBar } from '../settings/SmartRoutesPassiveControls.tsx';
-import { isClaudeHarnessAvailable } from '../settings/providerAvailability.ts';
+import {
+  isClaudeHarnessAvailable,
+  isFallbackModelAvailable,
+  type ProviderAvailabilityContext,
+} from '../settings/providerAvailability.ts';
 import { requestSmartRoutesNavigation } from '../settings/providerNavTarget.ts';
 import type { PartnerEditorDraft } from './partnerEditorModel.ts';
 import {
@@ -259,32 +263,29 @@ function CustomModelTierAndPassiveCard({
   );
 }
 
-function FallbackSelectedList({
-  fallbackModels,
-  locked,
-  catalog,
-  onRemove,
+export function FallbackSelectedList({
+  fallbackModels, locked, catalog, smartRoutes, availabilityCtx, onRemove,
 }: {
   readonly fallbackModels: readonly string[];
   readonly locked: boolean;
   readonly catalog: readonly CatalogModelEntry[];
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly availabilityCtx: ProviderAvailabilityContext;
   readonly onRemove: (id: string) => void;
 }) {
   if (fallbackModels.length === 0) {
-    return (
-      <span className="mbot-pedit-hint">
-        {locked ? '使用默认配置时跟随智能路由回退策略。' : '尚未配置备选模型；可输入 Model ID 或点击下方候选一键加入。'}
-      </span>
-    );
+    return <span className="mbot-pedit-hint">{locked ? '使用默认配置时跟随智能路由回退策略。' : '尚未配置备选模型；可输入 Model ID 或点击下方候选一键加入。'}</span>;
   }
   return (
     <div className="mbot-pmodel-fallback-chips">
       {fallbackModels.map((id, idx) => {
-        const label = formatCatalogOrRouteLabel(id, { modelsCatalog: catalog }) ?? id;
+        const label = formatCatalogOrRouteLabel(id, { smartRoutes, modelsCatalog: catalog }) ?? id;
+        const available = isFallbackModelAvailable(id, catalog, smartRoutes, availabilityCtx);
         return (
-          <span key={id} className="mbot-pmodel-fallback-item" title={id}>
+          <span key={id} className={`mbot-pmodel-fallback-item${available ? '' : ' mbot-pmodel-fallback-item--invalid'}`} title={id}>
             <span className="mbot-pmodel-fallback-item__idx">{idx + 1}</span>
             <span>{label}</span>
+            {!available ? <Badge tone="warn" size="xs" data-testid="fallback-invalid-badge">已失效</Badge> : null}
             {!locked ? (
               <button type="button" className="mbot-custom-tool-chip__rm" aria-label={`移除备选模型 ${label}`} onClick={() => onRemove(id)}>
                 <X size={11} />
@@ -322,34 +323,66 @@ function FallbackSuggestChips({
   );
 }
 
-function FallbackChainCard({
-  fallbackModels, primaryModel, locked, catalog, onChange,
+function isCatalogSuggestEntryAvailable(
+  entry: CatalogModelEntry,
+  claudeOk: boolean,
+  ctx: ProviderAvailabilityContext,
+): boolean {
+  if (entry.available === false) return false;
+  if (entry.engine === 'claude-code') {
+    if (!claudeOk) return false;
+    return !entry.providerId || ctx.activeClaudeProviderId === entry.providerId;
+  }
+  if (entry.engine === 'agy' && entry.providerId && ctx.agyApiProviders !== undefined) {
+    const p = ctx.agyApiProviders.find((item) => item.id === entry.providerId);
+    return Boolean(p && p.enabled && p.hasApiKey);
+  }
+  return true;
+}
+
+function filterAvailableSuggestCatalog(
+  catalog: readonly CatalogModelEntry[],
+  ctx: ProviderAvailabilityContext,
+): CatalogModelEntry[] {
+  const claudeOk = isClaudeHarnessAvailable(ctx.claudeProviders, ctx.activeClaudeProviderId);
+  return resolveEffectiveCatalog(catalog).filter((m) => isCatalogSuggestEntryAvailable(m, claudeOk, ctx));
+}
+
+function computeSuggestFallbackIds(
+  catalog: readonly CatalogModelEntry[],
+  ctx: ProviderAvailabilityContext,
+  primaryModel: string,
+  fallbackModels: readonly string[],
+): string[] {
+  return Array.from(
+    new Set(
+      sortCatalogModels(filterAvailableSuggestCatalog(catalog, ctx), 'all')
+        .map((m) => m.id)
+        .filter((id) => !isSmartRouteModelId(id) && id !== primaryModel && !fallbackModels.includes(id)),
+    ),
+  );
+}
+
+export function FallbackChainCard({
+  fallbackModels, primaryModel, locked, catalog, smartRoutes, availabilityCtx, onChange,
 }: {
   readonly fallbackModels: readonly string[];
   readonly primaryModel: string;
   readonly locked: boolean;
   readonly catalog: readonly CatalogModelEntry[];
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly availabilityCtx: ProviderAvailabilityContext;
   readonly onChange: (next: string[]) => void;
 }) {
   const [customId, setCustomId] = useState('');
-  const catalogIds = sortCatalogModels(resolveEffectiveCatalog(catalog), 'all')
-    .map((m) => m.id)
-    .filter((id) => !isSmartRouteModelId(id) && id !== primaryModel && !fallbackModels.includes(id));
-
+  const catalogIds = computeSuggestFallbackIds(catalog, availabilityCtx, primaryModel, fallbackModels);
   const append = (id: string): void => {
     const clean = id.trim();
-    if (locked || !clean || fallbackModels.includes(clean)) return;
-    onChange([...fallbackModels, clean]);
-    setCustomId('');
+    if (!locked && clean && !fallbackModels.includes(clean)) { onChange([...fallbackModels, clean]); setCustomId(''); }
   };
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
-    if (e.key === 'Enter' && customId.trim()) {
-      e.preventDefault();
-      append(customId);
-    }
+  const onEnter = (e: KeyboardEvent<HTMLInputElement>): void => {
+    if (e.key === 'Enter') { e.preventDefault(); append(customId); }
   };
-
   return (
     <section className={`mbot-pmodel-card${locked ? ' mbot-pmodel-card--locked' : ''}`} aria-disabled={locked} aria-label="备选降级模型链">
       <div className="mbot-pmodel-card__head">
@@ -360,11 +393,11 @@ function FallbackChainCard({
         <span className="mbot-pmodel-row__desc">{locked ? '跟随智能路由回退策略' : '主模型配额耗尽时按顺序自动降级'}</span>
       </div>
       <div className="mbot-pmodel-fallback-body">
-        <FallbackSelectedList fallbackModels={fallbackModels} locked={locked} catalog={catalog} onRemove={(id) => onChange(fallbackModels.filter((x) => x !== id))} />
+        <FallbackSelectedList fallbackModels={fallbackModels} locked={locked} catalog={catalog} smartRoutes={smartRoutes} availabilityCtx={availabilityCtx} onRemove={(id) => onChange(fallbackModels.filter((x) => x !== id))} />
         {!locked ? (
           <>
             <div className="mbot-pmodel-fallback-bar">
-              <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} onKeyDown={handleKeyDown} placeholder="输入备选 Model ID 并按回车…" aria-label="备选模型 ID" />
+              <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} onKeyDown={onEnter} placeholder="输入备选 Model ID 并按回车…" aria-label="备选模型 ID" />
               <Button type="button" variant="secondary" size="sm" disabled={!customId.trim()} onClick={() => append(customId)}><Plus size={12} /><span>添加</span></Button>
             </div>
             <FallbackSuggestChips catalogIds={catalogIds} catalog={catalog} onAppend={append} />
@@ -388,10 +421,13 @@ export function PartnerModelSubpage({
   const settings = useDaemonStore((s) => s.settings);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
+  const agyAccounts = useDaemonStore((s) => s.agyAccounts);
+  const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
+  const agyStatus = useDaemonStore((s) => s.enginesStatus.agy);
   const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
+  const availabilityCtx: ProviderAvailabilityContext = { claudeProviders, activeClaudeProviderId, agyAccounts, agyStatus, agyApiProviders };
   const hasCustom = hasPartnerCustomModelConfig(draft);
   const [explicitCustom, setExplicitCustom] = useState(hasCustom);
-
   useEffect(() => { setExplicitCustom(hasPartnerCustomModelConfig(draft)); }, [partnerId]);
   const isCustom = explicitCustom || hasCustom;
   const locked = readOnly || !isCustom;
@@ -399,22 +435,11 @@ export function PartnerModelSubpage({
     if (mode === 'default') { setExplicitCustom(false); onPatch(buildPartnerDefaultModelResetPatch()); }
     else setExplicitCustom(true);
   };
-
   return (
     <div className="mbot-cindy-subpage mbot-pmodel-page" data-testid="partner-subpage-model">
-      <PrimaryModelCard
-        partnerId={partnerId} draft={draft} readOnly={readOnly} isCustom={isCustom}
-        startupModel={settings.defaultStartupModel} globalPassive={settings.defaultPassiveModels}
-        smartRoutes={smartRoutes} catalog={catalog} claudeAvailable={claudeAvailable} onSwitchMode={handleSwitchMode} onPatch={onPatch}
-      />
-      <CustomModelTierAndPassiveCard
-        partnerName={draft.name || partnerId} draft={draft} globalPassive={settings.defaultPassiveModels}
-        catalog={catalog} claudeAvailable={claudeAvailable} locked={locked} onPatch={onPatch}
-      />
-      <FallbackChainCard
-        fallbackModels={draft.fallbackModels} primaryModel={draft.defaultModel}
-        locked={locked} catalog={catalog} onChange={(fallbackModels) => onPatch({ fallbackModels })}
-      />
+      <PrimaryModelCard partnerId={partnerId} draft={draft} readOnly={readOnly} isCustom={isCustom} startupModel={settings.defaultStartupModel} globalPassive={settings.defaultPassiveModels} smartRoutes={smartRoutes} catalog={catalog} claudeAvailable={claudeAvailable} onSwitchMode={handleSwitchMode} onPatch={onPatch} />
+      <CustomModelTierAndPassiveCard partnerName={draft.name || partnerId} draft={draft} globalPassive={settings.defaultPassiveModels} catalog={catalog} claudeAvailable={claudeAvailable} locked={locked} onPatch={onPatch} />
+      <FallbackChainCard fallbackModels={draft.fallbackModels} primaryModel={draft.defaultModel} locked={locked} catalog={catalog} smartRoutes={smartRoutes} availabilityCtx={availabilityCtx} onChange={(fallbackModels) => onPatch({ fallbackModels })} />
     </div>
   );
 }

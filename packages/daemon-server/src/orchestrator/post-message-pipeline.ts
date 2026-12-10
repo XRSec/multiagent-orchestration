@@ -1,0 +1,236 @@
+/**
+ * Purpose: Deferred-broadcast postMessage orchestration pipeline with pre-dispatch failure rollback.
+ * Context: Executes rollover wait, pre-turn perception, target selection, and snapshots before publishing message_created SSE.
+ * Exports/Usage: Export assertConversationWritable, executePostMessagePipeline, PostMessagePipelineInput, and PostMessagePipelineDeps.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/sqlite-store.ts, and ./conversation-runtime-helpers.ts.
+ */
+import type { CompanionBriefResult } from '../blackboard/companion-distiller.ts';
+import type { GroupBlackboardStore } from '../blackboard/group-blackboard-store.ts';
+import type {
+  ChatMessageRecord,
+  ConversationMemberRecord,
+  ConversationRecord,
+  DaemonStreamEnvelope,
+  DaemonStreamPayload,
+  MessageDispatchResult,
+  PostConversationMessageInputSchema,
+  SenderKind,
+} from '../contracts.ts';
+import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import type { BlackboardCoordinator, PreTurnPerceptionWithBrief } from './blackboard-coordinator.ts';
+import type { ConversationHistoryService } from './conversation-history-service.ts';
+import { applyHumanTakeoverDistillActivation, buildPostMessageCallerMeta } from './conversation-origin-helper.ts';
+import {
+  excludeGuideOnlyTargets,
+  resolveEffectivePostMessageMentions,
+  selectConversationTargets,
+} from './conversation-runtime-helpers.ts';
+import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
+import { mergePerceptionMentionsIfImplicit } from './group-wake-service.ts';
+import type { WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
+
+type ParsedPostMessageInput = ReturnType<typeof PostConversationMessageInputSchema.parse>;
+
+export interface PostMessagePipelineInput {
+  readonly baseConversation: ConversationRecord;
+  readonly threadId: string | null;
+  readonly parsed: ParsedPostMessageInput;
+}
+
+export interface PostMessagePipelineDeps {
+  readonly store: DaemonSqliteStore;
+  readonly blackboardStore: GroupBlackboardStore;
+  readonly blackboard: BlackboardCoordinator;
+  readonly snapshotService: WorkspaceSnapshotService;
+  readonly historyService: ConversationHistoryService;
+  readonly appendChatMessage: (input: {
+    conversationId: string;
+    threadId?: string | null;
+    senderKind: SenderKind;
+    senderId: string;
+    content: string;
+    mentions?: string[];
+    clientMsgId?: string;
+    turnId?: string;
+    meta?: Record<string, unknown>;
+    deferBroadcast?: boolean;
+  }) => { message: ChatMessageRecord; deduplicated: boolean };
+  readonly broadcastMessageCreated: (message: ChatMessageRecord) => DaemonStreamEnvelope;
+  readonly emitConversationUpserted: (conversation: ConversationRecord) => void;
+  readonly emitStreamEvent: (input: {
+    conversationId?: string;
+    threadId?: string | null;
+    timestamp?: string;
+    payload: DaemonStreamPayload;
+  }) => DaemonStreamEnvelope;
+  readonly dispatchMemberPrompt: (
+    conversation: ConversationRecord,
+    threadId: string | null,
+    member: ConversationMemberRecord,
+    userMessageId: string,
+    parsed: ParsedPostMessageInput,
+    perceivedIntent?: string,
+    companionBrief?: CompanionBriefResult | null,
+  ) => Promise<MessageDispatchResult>;
+}
+
+interface PreFlightResult {
+  readonly conversation: ConversationRecord;
+  readonly perception: PreTurnPerceptionWithBrief;
+  readonly targets: readonly ConversationMemberRecord[];
+  readonly skipped: readonly ConversationMemberRecord[];
+}
+
+function rollbackUnbroadcastMessage(store: DaemonSqliteStore, messageId: string): void {
+  try {
+    store.db.prepare('DELETE FROM turn_file_snapshots WHERE user_message_id = ?').run(messageId);
+  } catch {
+    // Best-effort cleanup; snapshot row or table may not exist.
+  }
+  try {
+    store.db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
+  } catch {
+    // Best-effort cleanup; never mask the original pre-dispatch error.
+  }
+}
+
+function recordSkippedTargets(
+  emitStreamEvent: PostMessagePipelineDeps['emitStreamEvent'],
+  conversationId: string,
+  threadId: string | null,
+  skipped: readonly ConversationMemberRecord[],
+): MessageDispatchResult[] {
+  return skipped.map((member) => {
+    emitStreamEvent({
+      conversationId,
+      threadId,
+      payload: { type: 'partner_skipped', partnerId: member.partnerId, reason: 'not_mentioned' },
+    });
+    return { partnerId: member.partnerId, action: 'skipped', reason: 'not_mentioned' };
+  });
+}
+
+async function runPreFlightAndResolveTargets(
+  input: PostMessagePipelineInput,
+  deps: PostMessagePipelineDeps,
+  userMessage: ChatMessageRecord,
+  mentions: string[],
+): Promise<PreFlightResult> {
+  const { parsed, threadId, baseConversation } = input;
+  const conversation = applyHumanTakeoverDistillActivation({
+    store: deps.store,
+    blackboardStore: deps.blackboardStore,
+    conversation: baseConversation,
+    callerKind: parsed.callerKind,
+    emitConversationUpserted: deps.emitConversationUpserted,
+  });
+  await deps.blackboard.awaitPendingRollovers(parsed.conversationId);
+  const perception = await deps.blackboard.runPreTurnPerception({
+    conversation,
+    threadId,
+    userText: parsed.content,
+    explicitMentions: mentions,
+    rawMessageId: userMessage.id,
+  });
+  const effectiveMentions = mergePerceptionMentionsIfImplicit(mentions, parsed.mentions, perception.targetPartnerIds);
+  const { targets: rawTargets, skipped } = selectConversationTargets(conversation, effectiveMentions);
+  const partnerMap = new Map(deps.store.listPartners().map((p) => [p.partnerId, p]));
+  const { targets } = excludeGuideOnlyTargets(rawTargets, partnerMap);
+  if (targets.length > 0) {
+    await deps.snapshotService.capturePreTurnSnapshot({
+      conversationId: parsed.conversationId,
+      threadId,
+      userMessageId: userMessage.id,
+      messageRowId: userMessage.rowId,
+      cwd: conversation.cwd,
+    });
+  }
+  return { conversation, perception, targets, skipped };
+}
+
+async function dispatchTargets(
+  input: PostMessagePipelineInput,
+  deps: PostMessagePipelineDeps,
+  userMessage: ChatMessageRecord,
+  preFlight: PreFlightResult,
+): Promise<MessageDispatchResult[]> {
+  const { parsed, threadId } = input;
+  const { conversation, perception, targets, skipped } = preFlight;
+  const dispatches = recordSkippedTargets(deps.emitStreamEvent, parsed.conversationId, threadId, skipped);
+  for (const member of targets) {
+    dispatches.push(
+      await deps.dispatchMemberPrompt(
+        conversation,
+        threadId,
+        member,
+        userMessage.id,
+        parsed,
+        perception.perceivedIntent,
+        perception.companionBrief,
+      ),
+    );
+  }
+  if (!isTrueMultiMemberGroupChat(conversation) && dispatches.some((d) => d.action === 'queued')) {
+    deps.historyService.emitQueueUpdated(parsed.conversationId, threadId);
+  }
+  return dispatches;
+}
+
+export function assertConversationWritable(conversation: ConversationRecord): void {
+  if (conversation.archivedAt !== null) {
+    throw Object.assign(
+      new Error('该会话已归档（只读），请先取消归档再继续发送消息。'),
+      { status: 409, code: 'CONVERSATION_ARCHIVED' },
+    );
+  }
+  if (conversation.trashedAt !== null) {
+    throw Object.assign(
+      new Error('该会话已移入回收站，请先恢复后再发送消息。'),
+      { status: 409, code: 'CONVERSATION_TRASHED' },
+    );
+  }
+}
+
+export async function executePostMessagePipeline(
+  input: PostMessagePipelineInput,
+  deps: PostMessagePipelineDeps,
+): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }> {
+  assertConversationWritable(input.baseConversation);
+  const { parsed, threadId } = input;
+  const mentions = resolveEffectivePostMessageMentions(parsed.content, parsed.mentions);
+  const meta = buildPostMessageCallerMeta(parsed);
+  const { message: userMessage, deduplicated } = deps.appendChatMessage({
+    conversationId: parsed.conversationId,
+    threadId,
+    senderKind: 'user',
+    senderId: parsed.senderId ?? 'user',
+    content: parsed.content,
+    mentions,
+    clientMsgId: parsed.clientMsgId,
+    ...(meta ? { meta } : {}),
+    deferBroadcast: true,
+  });
+  if (deduplicated) return { userMessage, dispatches: [] };
+
+  let broadcastDone = false;
+  const commitBroadcast = (): void => {
+    if (broadcastDone) return;
+    broadcastDone = true;
+    deps.broadcastMessageCreated(userMessage);
+  };
+
+  try {
+    if (deps.blackboard.isCompactOrLearnCommand(parsed.content)) {
+      await deps.blackboard.handleCompactOrLearnCommand(parsed.conversationId, threadId);
+      commitBroadcast();
+      return { userMessage, dispatches: [] };
+    }
+    const preFlight = await runPreFlightAndResolveTargets(input, deps, userMessage, mentions);
+    commitBroadcast();
+    const dispatches = await dispatchTargets(input, deps, userMessage, preFlight);
+    return { userMessage, dispatches };
+  } catch (err) {
+    if (!broadcastDone) rollbackUnbroadcastMessage(deps.store, userMessage.id);
+    throw err;
+  }
+}

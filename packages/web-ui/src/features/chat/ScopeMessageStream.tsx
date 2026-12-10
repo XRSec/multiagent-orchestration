@@ -6,6 +6,7 @@
  */
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { usePendingClientMsgIds } from '../../store/pendingOutboundStore.ts';
 import {
   clearPendingMessageTarget,
   clearPendingProcessTarget,
@@ -26,6 +27,7 @@ import {
 import { getPartnerDisplayName, isDedicatedPartnerChat } from '../sidebar/sidebarSelectors.ts';
 import { InlinePermissionBar } from './InlinePermissionBar.tsx';
 import { MessageBubble } from './MessageBubble.tsx';
+import { SelectionQuoteToolbar } from './SelectionQuoteToolbar.tsx';
 import { HandoffSubagentCluster, PartnerTurnTrajectory } from './TrajectoryTree.tsx';
 import { buildMergedTimeline, filterQueuedDmMessages, type MergedTimelineEntry } from './timelineMerge.ts';
 import { computeUnreadDividerMessageId, isSuppressedPartnerMessage } from './trajectoryModel.ts';
@@ -173,6 +175,7 @@ function useStreamPaginationScroll(input: {
 interface ScopeStreamViewModel {
   scopeKey: string;
   isDedicatedPartner: boolean;
+  isArchived: boolean;
   hasMoreOlder: boolean;
   loadingOlder: boolean;
   partners: readonly RegisteredPartnerRecord[];
@@ -193,6 +196,8 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
   const messages = useDaemonStore((s) => s.messagesByScope[scopeKey] ?? EMPTY_MESSAGES);
   const queuedItems = useDaemonStore((s) => s.queuedItemsByScope[scopeKey]);
+  const groupWakes = useDaemonStore((s) => s.groupWakesByScope[scopeKey]);
+  const pendingClientMsgIds = usePendingClientMsgIds(scopeKey);
   const activeTurnsMap = useDaemonStore((s) => s.activeTurnsByScope[scopeKey] ?? EMPTY_TURNS);
   const hasMoreOlder = useDaemonStore((s) => s.hasMoreOlderByScope[scopeKey] ?? false);
   const loadingOlder = useDaemonStore((s) => s.loadingOlderByScope[scopeKey] ?? false);
@@ -203,13 +208,14 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const lastReadSeq = useDaemonStore((s) => s.lastReadSeqByConv[conversationId] ?? 0);
   const threadReplyCounts = useConversationThreadReplyCounts(conversationId, normalizedThreadId);
   const isDedicatedPartner = Boolean(conversation && isDedicatedPartnerChat(conversation));
+  const isArchived = Boolean(conversation?.archivedAt);
   const isGroupChat = isTrueMultiMemberGroupChat(conversation);
 
   const partnerNames = useMemo(() => Object.fromEntries(partners.map((p) => [p.partnerId, getPartnerDisplayName(p.partnerId, partners)])), [partners]);
   const threadByRootId = useMemo(() => new Map((threads ?? []).map((t) => [t.threadRootId, t])), [threads]);
   const visibleMessages = useMemo(
-    () => filterQueuedDmMessages(messages.filter((m) => !isSuppressedPartnerMessage(m)), queuedItems, isGroupChat),
-    [messages, queuedItems, isGroupChat],
+    () => filterQueuedDmMessages(messages.filter((m) => !isSuppressedPartnerMessage(m)), queuedItems, isGroupChat, groupWakes, pendingClientMsgIds),
+    [messages, queuedItems, isGroupChat, groupWakes, pendingClientMsgIds],
   );
   const activeTurns = useMemo(() => Object.values(activeTurnsMap).sort((a, b) => a.startedAt.localeCompare(b.startedAt)), [activeTurnsMap]);
   const timelineEntries = useMemo(() => buildMergedTimeline(visibleMessages, activeTurns), [visibleMessages, activeTurns]);
@@ -219,7 +225,7 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const unreadDividerMsgId = computeUnreadDividerMessageId(visibleMessages, lastReadSeq, normalizedThreadId);
 
   return {
-    scopeKey, isDedicatedPartner, hasMoreOlder, loadingOlder, partners, partnerNames, threadByRootId, threadReplyCounts,
+    scopeKey, isDedicatedPartner, isArchived, hasMoreOlder, loadingOlder, partners, partnerNames, threadByRootId, threadReplyCounts,
     visibleMessages, activeTurns, timelineEntries, scopePermissions, scopeHandoffs, fallbackPermissions, unreadDividerMsgId,
   };
 }
@@ -480,6 +486,7 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
           onInspectProcess={handleInspectProcess} renderExtraFooter={renderExtraFooter}
         />
       </div>
+      <SelectionQuoteToolbar conversationId={conversationId} threadId={normalizedThreadId} containerRef={scrollRef} disabled={vm.isArchived} />
     </div>
   );
 }

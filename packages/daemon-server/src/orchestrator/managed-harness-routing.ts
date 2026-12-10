@@ -15,6 +15,7 @@ import type {
   SmartRouteSource,
   WorkbenchSettings,
 } from '../contracts.ts';
+import { assertClaudeHarnessAvailableForOpen } from '../engines/claude-availability-guard.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import {
   createEngineRouteSourceMetricsResolver,
@@ -61,6 +62,7 @@ export interface ResolveManagedHarnessModelInput {
   readonly engineService?: EngineService;
   readonly cachedCatalog?: ModelsCatalogResponse;
   readonly resolveAgyIsolation?: boolean;
+  readonly enforceClaudeAvailability?: boolean;
 }
 
 interface ParsedModelInput {
@@ -455,6 +457,12 @@ export function resolveManagedHarnessModelAndEnv(input: ResolveManagedHarnessMod
     input,
     isSourceAvailable,
     getSourceMetrics,
+  });
+  assertClaudeHarnessAvailableForOpen({
+    harness,
+    providerId: chosen.providerId,
+    engineService: input.engineService,
+    enforceClaudeAvailability: input.enforceClaudeAvailability,
   });
   const envResult = resolveHarnessEnvAndIsolation({
     harness,

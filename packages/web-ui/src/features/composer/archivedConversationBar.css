@@ -1,0 +1,43 @@
+/**
+ * Purpose: Feature-scoped stylesheet for ArchivedConversationBar read-only footer banner.
+ * Context: Uses Cindy design tokens from src/styles/tokens.css to match ComposerBar geometry.
+ * Exports/Usage: Imported by ArchivedConversationBar.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-archived-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.mbot-archived-bar__info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mbot-archived-bar__icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-archived-bar__text {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .mbot-archived-bar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+}

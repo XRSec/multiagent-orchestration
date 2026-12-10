@@ -25,6 +25,7 @@ import {
   findFirstAvailableSourceIndex,
   getSmartRouteSourceAvailability,
   isClaudeHarnessAvailable,
+  isSourceDeleted,
   type ProviderAvailabilityContext,
   type SmartRouteSourceAvailability,
 } from './providerAvailability.ts';
@@ -132,9 +133,10 @@ function renderSourceStatusBadge(
   firstAvailableIdx: number,
 ) {
   if (!availability.available) {
+    const deleted = isSourceDeleted(availability);
     return (
-      <Badge tone={availability.reason === 'missing' || availability.reason === '已删除' ? 'neutral' : 'warn'} size="xs" className="mbot-sr-badge--offline">
-        {formatSourceOfflineLabel(availability)}
+      <Badge tone={deleted ? 'danger' : 'warn'} size="xs" className="mbot-sr-badge--offline">
+        {deleted ? '供应商已删除' : formatSourceOfflineLabel(availability)}
       </Badge>
     );
   }
@@ -228,28 +230,27 @@ function buildPickerFilters(
 }
 
 function CatalogSourcePicker({
-  catalog,
-  selectedKeys,
-  query,
-  engineFilter,
-  claudeAvailable,
-  busy,
-  onQueryChange,
-  onEngineFilterChange,
-  onAddEntry,
+  catalog, selectedKeys, query, engineFilter, claudeAvailable, availabilityCtx, busy, onQueryChange, onEngineFilterChange, onAddEntry,
 }: {
   readonly catalog: readonly CatalogModelEntry[];
   readonly selectedKeys: ReadonlySet<string>;
   readonly query: string;
   readonly engineFilter: 'all' | HarnessId;
   readonly claudeAvailable: boolean;
+  readonly availabilityCtx: ProviderAvailabilityContext;
   readonly busy: boolean;
   readonly onQueryChange: (q: string) => void;
   readonly onEngineFilterChange: (next: 'all' | HarnessId) => void;
   readonly onAddEntry: (entry: CatalogModelEntry) => void;
 }) {
   const effectiveFilter: 'all' | HarnessId = !claudeAvailable && engineFilter === 'claude-code' ? 'all' : engineFilter;
-  const filtered = useMemo(() => filterCatalogForRoutePicker(catalog, query, effectiveFilter), [catalog, query, effectiveFilter]);
+  const filtered = useMemo(
+    () =>
+      filterCatalogForRoutePicker(catalog, query, effectiveFilter, { claudeAvailable }).filter(
+        (entry) => entry.available !== false && getSmartRouteSourceAvailability(catalogEntryToRouteSource(entry), availabilityCtx).available,
+      ),
+    [catalog, query, effectiveFilter, claudeAvailable, availabilityCtx],
+  );
   const filters = buildPickerFilters(claudeAvailable);
   return (
     <div className="mbot-sr-picker">
@@ -276,10 +277,10 @@ function CatalogSourcePicker({
 }
 
 function useSmartRouteEditorState(props: SmartRouteEditorProps) {
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [strategy, setStrategy] = useState<SmartRouteStrategy>('auto');
-  const [sources, setSources] = useState<SmartRouteSource[]>([]);
+  const [name, setName] = useState(() => props.editingRoute?.name ?? props.initialPreset?.name ?? '');
+  const [description, setDescription] = useState(() => props.editingRoute?.description ?? props.initialPreset?.description ?? '');
+  const [strategy, setStrategy] = useState<SmartRouteStrategy>(() => props.editingRoute ? (props.editingRoute.strategy === 'auto' ? 'auto' : 'ordered') : 'auto');
+  const [sources, setSources] = useState<SmartRouteSource[]>(() => (props.editingRoute ? props.editingRoute.sources.map((s) => ({ ...s })) : []));
   const [query, setQuery] = useState('');
   const [engineFilter, setEngineFilter] = useState<'all' | HarnessId>('all');
   const [saving, setSaving] = useState(false);
@@ -430,7 +431,7 @@ export function SmartRouteEditor(props: SmartRouteEditorProps) {
         <SmartRouteStrategySelector strategy={s.strategy} disabled={s.saving} onChange={s.setStrategy} />
         <SmartRouteSourcesField sources={s.sources} strategy={s.strategy} firstAvailableIdx={firstAvailableIdx} availabilityCtx={availabilityCtx} catalog={props.catalog} providers={props.providers} agyApiProviders={agyApiProviders} busy={s.saving} onSetSources={s.setSources} />
         {props.editingRoute?.id ? <SmartRouteDryRunPanel routeId={props.editingRoute.id} resetKey={dryRunResetKey} notice={isDraftChanged ? '当前有未保存修改，试算基于已保存路由；点击「保存路由」后可再次试算。' : null} disabled={s.saving} /> : null}
-        <CatalogSourcePicker catalog={props.catalog} selectedKeys={selectedKeys} query={s.query} engineFilter={s.engineFilter} claudeAvailable={isClaudeHarnessAvailable(props.providers, activeClaudeProviderId)} busy={s.saving} onQueryChange={s.setQuery} onEngineFilterChange={s.setEngineFilter} onAddEntry={(entry) => s.setSources((prev) => addRouteSource(prev, catalogEntryToRouteSource(entry)))} />
+        <CatalogSourcePicker catalog={props.catalog} selectedKeys={selectedKeys} query={s.query} engineFilter={s.engineFilter} claudeAvailable={isClaudeHarnessAvailable(props.providers, activeClaudeProviderId)} availabilityCtx={availabilityCtx} busy={s.saving} onQueryChange={s.setQuery} onEngineFilterChange={s.setEngineFilter} onAddEntry={(entry) => s.setSources((prev) => addRouteSource(prev, catalogEntryToRouteSource(entry)))} />
       </div>
     </Dialog>
   );

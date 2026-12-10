@@ -38,6 +38,20 @@ function parseInput<T>(schema: z.ZodType<T>, raw: unknown): T {
   throw new GroupSettingsError(400, 'VALIDATION_ERROR', msg);
 }
 
+function readExtraDirs(conv: ConversationRecord): readonly string[] {
+  const raw = conv.meta?.extraDirs;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string');
+}
+
+function didDirectoriesChange(before: ConversationRecord, updated: ConversationRecord): boolean {
+  if (before.cwd !== updated.cwd) return true;
+  const prevDirs = readExtraDirs(before);
+  const nextDirs = readExtraDirs(updated);
+  if (prevDirs.length !== nextDirs.length) return true;
+  return prevDirs.some((dir, idx) => dir !== nextDirs[idx]);
+}
+
 export class GroupSettingsService implements DaemonGroupSettingsFacade {
   readonly #store: DaemonSqliteStore;
   readonly #memberStore: ConversationMemberStore;
@@ -55,7 +69,11 @@ export class GroupSettingsService implements DaemonGroupSettingsFacade {
 
   async updateGroupSettings(conversationId: string, input: UpdateGroupSettingsInput): Promise<ConversationRecord> {
     const parsed = parseInput(UpdateGroupSettingsInputSchema, input);
+    const before = this.#memberStore.assertGroupConversation(conversationId);
     const updated = this.#memberStore.updateGroupSettings(conversationId, parsed);
+    if (didDirectoriesChange(before, updated)) {
+      await this.#sessionPool.closeConversationSessions(conversationId);
+    }
     this.#emitConversationUpserted(updated);
     return updated;
   }

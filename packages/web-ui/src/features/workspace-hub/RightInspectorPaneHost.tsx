@@ -11,6 +11,7 @@ import { GroupSettingsDrawer } from '../chat/GroupSettingsDrawer.tsx';
 import { PartnerSettingsDrawer } from '../partners/PartnerSettingsDrawer.tsx';
 import {
   closeRightInspector,
+  observeActiveConversationForRightInspector,
   useRightInspectorTarget,
   type RightInspectorTarget,
 } from './rightInspectorStore.ts';
@@ -55,7 +56,12 @@ function RightInspectorBody({
 
 export function RightInspectorPaneHost() {
   const target = useRightInspectorTarget();
+  const activeConversationId = useDaemonStore((s) => s.activeConversationId);
   const conversations = useDaemonStore((s) => s.conversations);
+  useEffect(() => {
+    observeActiveConversationForRightInspector(activeConversationId, conversations);
+  }, [activeConversationId, conversations]);
+
   const groupConv = resolveDockedGroupConv(target, conversations);
   const visible = target !== null && (target.kind === 'partner-settings' || groupConv !== null);
   useRightInspectorEscape(visible);

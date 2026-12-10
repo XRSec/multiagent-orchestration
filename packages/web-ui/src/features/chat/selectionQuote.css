@@ -1,0 +1,61 @@
+/**
+ * Purpose: Cindy-style rounded-full floating assist pill styles for selected message text actions.
+ * Context: Imported by SelectionQuoteToolbar.tsx; consumes Wave 1 light/dark design tokens from tokens.css.
+ * Exports/Usage: Styles .mbot-selection-toolbar, .mbot-selection-toolbar__btn, and .mbot-selection-toolbar__divider.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-selection-toolbar {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-menu);
+  font-family: var(--font-sans);
+  user-select: none;
+}
+
+.mbot-selection-toolbar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-selection-toolbar__btn:hover {
+  background-color: var(--bg-hover);
+}
+
+.mbot-selection-toolbar__btn:active {
+  background-color: var(--bg-active);
+}
+
+.mbot-selection-toolbar__btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.mbot-selection-toolbar__divider {
+  width: 1px;
+  height: 14px;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
+}

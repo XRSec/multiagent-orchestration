@@ -27,12 +27,15 @@ const BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../bundled-partners', import
 const BUNDLED_GROUPS_DIR = fileURLToPath(new URL('../bundled-groups', import.meta.url));
 
 const EXPECTED_18_PARTNER_IDS = [
-  'cem', 'default', 'gemini-deep-research', 'gemini-quick-intel', 'github-monitor',
-  'lead-code', 'lead-orchestrator', 'mtcode-demo', 'ops-steward', 'prism', 'rea',
+  'aura', 'castor', 'cem', 'default', 'gemini-deep-research', 'gemini-quick-intel', 'github-monitor',
+  'lead-code', 'lead-orchestrator', 'mtcode-demo', 'ops-steward', 'prism', 'rea', 'research-auditor',
   'sr-android', 'sr-desktop', 'sr-protocol', 'track-dispatcher', 'tunnelflow', 'x-intel', 'xhs-intel',
 ] as const;
 
-const EXPECTED_5_GROUP_IDS = ['cem-dev', 'intel-center', 'ops-hub', 'screen-remote', 'tunnelflow-dev'] as const;
+const EXPECTED_5_GROUP_IDS = [
+  'aura-dev', 'castor-dev', 'cem-dev', 'cross-collab', 'intel-center',
+  'mbot-core', 'ops-hub', 'quant-research', 'screen-remote', 'tunnelflow-dev',
+] as const;
 
 const CURATED_CINDY_PARTNERS: Readonly<Record<string, string>> = {
   rea: 'REA',
@@ -48,6 +51,8 @@ const CURATED_CINDY_PARTNERS: Readonly<Record<string, string>> = {
   'sr-desktop': 'SR-Desktop',
   tunnelflow: 'TunnelFlow',
   cem: 'CEM',
+  aura: 'Aura',
+  castor: 'Castor',
 };
 
 const VERBATIM_CJK_ALLOWLIST = [

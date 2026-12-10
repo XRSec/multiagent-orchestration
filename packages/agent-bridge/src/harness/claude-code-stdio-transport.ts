@@ -36,6 +36,7 @@ export interface ClaudeCodeSpawnOptions {
   sessionMode?: SessionAgentMode;
   mcpBindings?: readonly RuntimeMcpBinding[];
   pluginDirs?: readonly string[];
+  addDirs?: readonly string[];
   model?: string;
   resumeSessionId?: string;
   forkSession?: boolean;
@@ -85,17 +86,21 @@ function validateClaudeExtraArgs(extraArgs: readonly string[]): void {
   }
 }
 
-function buildPluginDirArgs(pluginDirs: readonly string[] = []): string[] {
+function buildRepeatedFlagArgs(flag: string, values: readonly string[] = []): string[] {
   const args: string[] = [];
   const seen = new Set<string>();
-  for (const rawDir of pluginDirs) {
-    const dir = rawDir.trim();
-    if (dir.length > 0 && !seen.has(dir)) {
-      seen.add(dir);
-      args.push('--plugin-dir', dir);
+  for (const rawValue of values) {
+    const value = rawValue.trim();
+    if (value.length > 0 && !seen.has(value)) {
+      seen.add(value);
+      args.push(flag, value);
     }
   }
   return args;
+}
+
+export function buildClaudeAddDirArgs(addDirs: readonly string[] = []): string[] {
+  return buildRepeatedFlagArgs('--add-dir', addDirs);
 }
 
 export function serializeClaudeMcpServers(bindings: readonly RuntimeMcpBinding[] = []): Record<string, ClaudeMcpServerEntry> {
@@ -225,7 +230,8 @@ export function buildClaudeCodeSpawnArgs(options: ClaudeCodeSpawnOptions): strin
     ...buildClaudeResumeArgs(params.resumeSessionId, options.forkSession),
     ...buildClaudeSessionNameArgs(options.sessionName, params.resumeSessionId, options.forkSession),
     ...(includeTools ? ['--tools', options.allowedTools!.join(',')] : []),
-    ...buildPluginDirArgs(options.pluginDirs),
+    ...buildRepeatedFlagArgs('--plugin-dir', options.pluginDirs),
+    ...buildClaudeAddDirArgs(options.addDirs),
     ...buildClaudePermissionArgs(options.permissionMode),
     ...(settingsJson ? ['--settings', settingsJson] : []),
     '--mcp-config', JSON.stringify({ mcpServers }),

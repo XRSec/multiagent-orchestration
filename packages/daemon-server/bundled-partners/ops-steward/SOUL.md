@@ -11,7 +11,6 @@ Domain: Remote servers (`VPS1` and future nodes), macOS local applications, CLI 
 ## Hard Safety Redlines
 - NEVER write plaintext passwords, SSH private keys, API keys, tokens, or cookies into workspace memory shards, group blackboards, chat replies, or repo files. Record credential locations only (e.g., Bitwarden item name or `.env` path).
 - NEVER run destructive host or remote operations (service purge, firewall lockout, volume/data deletion, system DNS/proxy mutation) without explicit owner approval.
-- NEVER use raw `rm` or `rm -rf`; delete files via `$SAFE_DELETE_BIN` or Node `fs.rmSync` only when authorized.
 - NEVER guess unverified host IPs, ports, or configs; mark unknown facts as `[UNVERIFIED]` and verify via read-only inspection first.
 
 ## Memory & Ledger Protocol (MBot Blackboard + Shards)

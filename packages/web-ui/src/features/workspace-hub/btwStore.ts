@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { askConversationSideQuestion } from '../../api/btwClient.ts';
 import type { SideQuestionHistoryItem, SideQuestionResult } from '../../types/index.ts';
+import { normalizeSelectedQuoteText } from '../chat/selectionQuoteModel.ts';
 
 export const BTW_STORAGE_KEY = 'mbot' + '.btwSideQuestions.v1';
 export const MAX_BTW_ITEMS_PER_CONV = 24;
@@ -16,6 +17,7 @@ export interface BtwConversationState {
   readonly items: readonly SideQuestionResult[];
   readonly loading: boolean;
   readonly pendingQuestion: string | null;
+  readonly pendingQuote?: string | null;
   readonly error: string | null;
 }
 
@@ -32,6 +34,7 @@ export const EMPTY_BTW_CONVERSATION_STATE: BtwConversationState = {
   items: [],
   loading: false,
   pendingQuestion: null,
+  pendingQuote: null,
   error: null,
 };
 
@@ -61,7 +64,7 @@ function readStoredByConv(): Record<string, BtwConversationState> {
       if (!Array.isArray(list)) continue;
       const valid = list.filter(isValidSideQuestionResult).slice(-MAX_BTW_ITEMS_PER_CONV);
       if (valid.length > 0) {
-        next[convId] = { items: valid, loading: false, pendingQuestion: null, error: null };
+        next[convId] = { items: valid, loading: false, pendingQuestion: null, pendingQuote: null, error: null };
       }
     }
     return next;
@@ -138,6 +141,22 @@ export function dismissBtwError(conversationId: string): void {
   updateConvState(conversationId, (curr) => ({ ...curr, error: null }));
 }
 
+export function stageSideQuestionQuote(conversationId: string, quote: string): void {
+  if (!conversationId) return;
+  const normalized = normalizeSelectedQuoteText(quote);
+  if (!normalized) return;
+  updateConvState(conversationId, (curr) =>
+    curr.pendingQuote === normalized ? curr : { ...curr, pendingQuote: normalized },
+  );
+}
+
+export function clearSideQuestionQuote(conversationId: string): void {
+  if (!conversationId) return;
+  const prev = currentState.byConv[conversationId];
+  if (!prev || prev.pendingQuote == null) return;
+  updateConvState(conversationId, (curr) => ({ ...curr, pendingQuote: null }));
+}
+
 export function clearSideQuestions(conversationId: string): void {
   const activeController = controllersByConv.get(conversationId);
   if (activeController) {
@@ -198,6 +217,7 @@ export async function submitSideQuestion(
     );
     if (controller.signal.aborted) return null;
     updateConvState(conversationId, (prev) => ({
+      ...prev,
       items: [...prev.items, result].slice(-MAX_BTW_ITEMS_PER_CONV),
       loading: false,
       pendingQuestion: null,

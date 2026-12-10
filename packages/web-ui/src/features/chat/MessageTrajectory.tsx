@@ -14,6 +14,7 @@ import { ThinkingFold } from './ThinkingFold.tsx';
 import { ExecutionChainFold, FlatTrajectoryGroups } from './trajectoryFold.tsx';
 import {
   buildTrajectoryGroups,
+  formatTrajectoryUnavailableReason,
   formatWorkedSummaryLabel,
   hasTrajectoryContent,
   parseMessageTrajectoryMeta,
@@ -106,7 +107,7 @@ function loadLazyTrajectory(
     .then((res) => {
       const parsed = res.trajectory ? parseMessageTrajectoryMeta({ trajectory: res.trajectory }) ?? res.trajectory : null;
       if (parsed && hasTrajectoryContent(parsed)) setLazyTraj(parsed);
-      else if (!res.available) setLazyNotice(res.reason || '原始 CLI 会话轨迹已不可用');
+      else if (!res.available) setLazyNotice(formatTrajectoryUnavailableReason(res.reason));
     })
     .catch(() => setLazyNotice('加载工具轨迹失败'))
     .finally(() => setLazyLoading(false));

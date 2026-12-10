@@ -39,6 +39,8 @@ import type { DaemonWorkflowBlackboardFacade, WorkflowUpdatedStreamPayload } fro
 import type { DaemonGroupSettingsFacade } from './contracts-group-settings.ts';
 import type { DaemonBundledGroupsFacade } from './contracts-group-bundled.ts';
 import { ConversationOriginSchema, DistillModeSchema, type DaemonMcpCallerFacade } from './contracts-mcp.ts';
+import type { DaemonNotificationsFacade, NotificationStreamPayload } from './contracts-notifications.ts';
+import type { DaemonDispatchJobsFacade, DispatchJobsUpdatedStreamPayload } from './contracts-dispatch.ts';
 
 export * from './contracts-settings.ts';
 export * from './contracts-engines.ts';
@@ -54,6 +56,8 @@ export * from './contracts-mcp.ts';
 export * from './contracts-workflow.ts';
 export * from './contracts-group-settings.ts';
 export * from './contracts-group-bundled.ts';
+export * from './contracts-notifications.ts';
+export * from './contracts-dispatch.ts';
 export { UpdateConversationMetaInputSchema as UpdateConversationInputSchema, type UpdateConversationMetaInput as UpdateConversationInput } from './contracts-btw.ts';
 export type { MessageProcessSummary, MessageTrajectoryReadResult, MessageTrajectoryRef, SessionTrajectoryReadResult, SessionTrajectoryTurn } from './imports/trajectory-cache-reader.ts';
 
@@ -242,7 +246,9 @@ export type DaemonStreamPayload =
   | { type: 'queue_updated'; conversationId: string; threadId: string | null; items: ConversationQueueItem[] }
   | { type: 'group_wake_updated'; conversationId: string; threadId: string | null; wakes: GroupWakeRecord[] }
   | { type: 'messages_rewound'; conversationId: string; threadId: string | null; targetMessageId: string; includeTarget: boolean; removedMessageIds: string[]; restoredFiles: string[] }
-  | WorkflowUpdatedStreamPayload;
+  | NotificationStreamPayload
+  | WorkflowUpdatedStreamPayload
+  | DispatchJobsUpdatedStreamPayload;
 
 export interface DaemonStreamEnvelope {
   seq: number;
@@ -267,6 +273,7 @@ export const CreateConversationInputSchema = z
     title: z.string().trim().min(1).max(200),
     replyMode: GroupReplyModeSchema.optional(),
     cwd: z.string().trim().min(1),
+    extraDirs: z.array(z.string().trim().min(1)).max(16).optional(),
     keepAlive: z.boolean().default(true),
     dedicatedPartnerId: z.string().trim().min(1).nullable().optional(),
     members: z.array(CreateConversationMemberInputSchema).default([]),
@@ -416,7 +423,7 @@ export interface RestartDaemonResult {
   brokerPreserved: true;
 }
 
-export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade {
+export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade, DaemonNotificationsFacade, DaemonDispatchJobsFacade {
   readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   readonly groupSettings?: DaemonGroupSettingsFacade;
   readonly bundledGroups?: DaemonBundledGroupsFacade;

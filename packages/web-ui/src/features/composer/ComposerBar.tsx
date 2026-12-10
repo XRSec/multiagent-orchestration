@@ -18,7 +18,9 @@ import {
 import { PermissionModePopover, useDismissiblePopover } from '../home/HeroToolbarPopovers.tsx';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
 import { formatCatalogOrRouteLabel } from '../partners/partnerSettingsModel.ts';
+import { resolveDefaultModeAvailability, type ProviderAvailabilityContext } from '../settings/providerAvailability.ts';
 import { AttachmentStrip } from './AttachmentStrip.tsx';
+import { ArchivedConversationBar } from './ArchivedConversationBar.tsx';
 import { ComposerAddButton } from './ComposerAddButton.tsx';
 import { ComposerMessageEditBanner } from './ComposerMessageEditBanner.tsx';
 import { ComposerQueueEditBanner } from './ComposerQueueEditBanner.tsx';
@@ -26,6 +28,7 @@ import { ComposerQueuePanel } from './ComposerQueuePanel.tsx';
 import { ComposerSendButton } from './ComposerSendButton.tsx';
 import { GroupWakeBar } from './GroupWakeBar.tsx';
 import { MentionPicker } from './MentionPicker.tsx';
+import { PendingOutboundTray } from './PendingOutboundTray.tsx';
 import { RunningControlBar } from './RunningControlBar.tsx';
 import { SlashCommandPalette } from './SlashCommandPalette.tsx';
 import {
@@ -69,18 +72,55 @@ function ReplyQuoteBanner({ target, onClear }: { target: ReplyQuoteTarget; onCle
   );
 }
 
-function ComposerRuntimeSelectorSlot({ conversation }: { conversation: ConversationRecord | undefined }) {
+function useStoreAvailabilityCtx(): ProviderAvailabilityContext {
+  const claudeProviders = useDaemonStore((s) => s.claudeProviders);
+  const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
+  const agyAccounts = useDaemonStore((s) => s.agyAccounts);
+  const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
+  const agyStatus = useDaemonStore((s) => s.enginesStatus.agy);
+  return { claudeProviders, activeClaudeProviderId, agyAccounts, agyStatus, agyApiProviders };
+}
+
+function pickEffectiveDefaultModelId(
+  leadPartner: { readonly defaultModel?: string | null; readonly model?: string | null } | undefined,
+  defaultStartupModel: string | null | undefined,
+): string {
+  return leadPartner?.defaultModel?.trim() || leadPartner?.model?.trim() || defaultStartupModel?.trim() || '';
+}
+
+function resolveComposerSlotDefaults(
+  conversation: ConversationRecord,
+  rtCfg: ReturnType<typeof readConversationRuntime>,
+) {
   const partners = useDaemonStore((s) => s.partners);
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
-  if (!conversation) return null;
-  const rtCfg = readConversationRuntime(conversation);
+  const defaultStartupModel = useDaemonStore((s) => s.settings.defaultStartupModel);
+  const defaultHarness = useDaemonStore((s) => s.settings.defaultHarness);
+  const availabilityCtx = useStoreAvailabilityCtx();
   const leadMember = conversation.members[0];
   const leadPartner = leadMember ? partners.find((p) => p.partnerId === leadMember.partnerId) : undefined;
-  const leadHarness = rtCfg.harness ?? leadMember?.harness ?? leadPartner?.defaultHarness ?? 'agy';
-  const partnerDefaultModel = leadPartner?.defaultModel?.trim() || leadPartner?.model?.trim() || '';
-  const resolvedDefaultLabel = formatCatalogOrRouteLabel(partnerDefaultModel, { smartRoutes, modelsCatalog });
-  const inheritLabel = resolvedDefaultLabel ? `默认 · ${resolvedDefaultLabel}` : '跟随默认';
+  const fallbackHarness = rtCfg.harness ?? leadMember?.harness ?? leadPartner?.defaultHarness ?? defaultHarness;
+  const effectiveDefaultModel = pickEffectiveDefaultModelId(leadPartner, defaultStartupModel);
+  const defaultAvail = resolveDefaultModeAvailability({
+    defaultStartupModel: effectiveDefaultModel || null,
+    defaultHarness,
+    smartRoutes,
+    catalog: modelsCatalog,
+    availabilityCtx,
+  });
+  const leadHarness = rtCfg.modelOverride ? fallbackHarness : defaultAvail.engine;
+  const resolvedDefaultLabel = formatCatalogOrRouteLabel(effectiveDefaultModel, { smartRoutes, modelsCatalog });
+  const inheritLabel = !defaultAvail.available
+    ? (resolvedDefaultLabel ? `默认 · ${resolvedDefaultLabel}（模型不可用）` : '默认 · 模型不可用')
+    : (resolvedDefaultLabel ? `默认 · ${resolvedDefaultLabel}` : '跟随默认');
+  return { leadHarness, inheritLabel, defaultUnavailable: !defaultAvail.available };
+}
+
+function ComposerRuntimeSelectorSlot({ conversation }: { conversation: ConversationRecord | undefined }) {
+  if (!conversation) return null;
+  const rtCfg = readConversationRuntime(conversation);
+  const { leadHarness, inheritLabel, defaultUnavailable } = resolveComposerSlotDefaults(conversation, rtCfg);
 
   return (
     <UnifiedModelSelector
@@ -93,6 +133,7 @@ function ComposerRuntimeSelectorSlot({ conversation }: { conversation: Conversat
       effortLevel={rtCfg.effortLevel}
       ultracode={rtCfg.ultracode}
       inheritTriggerLabel={inheritLabel}
+      defaultUnavailable={defaultUnavailable}
       onChange={(next) => {
         void daemonStore.patchConversationRuntime(conversation.id, {
           modelOverride: next.modelId,
@@ -369,6 +410,13 @@ export function ComposerBar({
   const state = useComposerState({ conversationId, threadId, compact });
   const slash = useSlashCommandController(conversationId, threadId, state);
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
+  if (Boolean(conversation?.archivedAt)) {
+    return (
+      <div className="mbot-composer-wrap">
+        <ArchivedConversationBar conversationId={conversationId} />
+      </div>
+    );
+  }
   const surfaceConversation = threadId === null ? (conversation ?? undefined) : undefined;
   const isGroupChat = isTrueMultiMemberGroupChat(conversation);
   return (
@@ -392,6 +440,7 @@ export function ComposerBar({
       ) : (
         <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />
       )}
+      <PendingOutboundTray conversationId={conversationId} threadId={threadId} compact={compact} />
       <ComposerSurface conversation={surfaceConversation} state={state} compact={compact} placeholder={placeholder} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
     </div>
   );

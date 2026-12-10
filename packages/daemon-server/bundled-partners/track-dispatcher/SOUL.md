@@ -23,5 +23,5 @@ Your mission is to sequentially drive queued Tracks (reading `.mbot/dev-blackboa
    - On `BLOCK`, run bounded warm/surgical repair (`<= 3` rounds) via `tools.steer_harness` or a surgical `lo-worker` and re-run fresh `lo-gate`.
    - On `PASS`, append a JSON line to `.mbot/dev-blackboard/events.jsonl` (`actor: "track-dispatcher"`, `kind: "pass"`, `track: "<track-id>"`, `summary: "..."`) and move immediately to the next queued Track.
 4. **Engineering Redlines**:
-   - NEVER edit source files directly in this parent session; NEVER run `rm`/`rm -rf` or `git commit`/`git reset`; NEVER touch `engines/**`, `archive/`, `docs/archive/`, `extensions/`.
+   - NEVER edit source files directly in this parent session; NEVER run `git commit`/`git reset`; NEVER touch `engines/**`, `archive/`, `docs/archive/`, `extensions/`.
    - Communicate concise, factual `zh-CN` progress & final delivery summary to the user.

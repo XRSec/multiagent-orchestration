@@ -5,6 +5,11 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../blackboard/index.ts, ../blackboard/companion-distiller.ts.
  */
 import { EPOCH_TAIL_VERBATIM_TURNS, type CompanionBriefResult, type CompanionDistillerService } from '../blackboard/companion-distiller.ts';
+import {
+  formatGroupRoster,
+  resolveGatedRosterBlock,
+  type GroupRosterMemberInfo,
+} from '../blackboard/group-roster-formatter.ts';
 import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
 import { buildEpochHandoffPacket, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
 import { recordPostTurnEntry, type GroupAffairsStore, type GroupBlackboardStore } from '../blackboard/index.ts';
@@ -13,8 +18,10 @@ import type {
   ConversationBlackboardSnapshot,
   ConversationRecord,
   CreateBlackboardDigestInput,
+  DispatchJobRecord,
   PatchBlackboardDigestInput,
 } from '../contracts.ts';
+import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
 
 const MAX_PROMPT_ACTIVE_DIGESTS = 10;
@@ -262,4 +269,81 @@ export function buildConversationBlackboardSnapshot(
     entries: unarchived,
     cursors: blackboard.listCursors(conversationId),
   };
+}
+
+export function resolveCoordinatorRosterBlock(input: {
+  readonly store: DaemonSqliteStore;
+  readonly conversationId: string;
+  readonly partnerId: string;
+  readonly mode: 'delta' | 'snapshot';
+  readonly fingerprints: Map<string, string>;
+  readonly getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
+  readonly getDispatchJobs?: (conversationId: string) => readonly DispatchJobRecord[];
+}): string | undefined {
+  const conv = input.store.getConversation(input.conversationId);
+  if (!conv) return undefined;
+  const members: GroupRosterMemberInfo[] = conv.members.map((m) => {
+    const reg = input.store.getPartner(m.partnerId);
+    const delegatesTo = reg?.delegatesTo ?? input.getPartnerDelegates?.(m.partnerId);
+    return {
+      partnerId: m.partnerId,
+      role: m.role,
+      name: reg?.name ?? m.partnerId,
+      description: reg?.description,
+      skills: reg?.skills ?? [],
+      mcpServers: reg?.mcpServers ?? [],
+      ...(delegatesTo ? { delegatesTo } : {}),
+    };
+  });
+  const formatted = formatGroupRoster({
+    conversationKind: conv.kind,
+    members,
+    jobs: input.getDispatchJobs?.(input.conversationId),
+  });
+  return resolveGatedRosterBlock({
+    fingerprints: input.fingerprints,
+    conversationId: input.conversationId,
+    partnerId: input.partnerId,
+    mode: input.mode,
+    formatted,
+  });
+}
+
+export const HARNESS_SWITCH_DRAIN_TIMEOUT_MS = 3_000;
+
+export async function awaitWithFailOpenTimeout(work: Promise<void>, timeoutMs: number): Promise<boolean> {
+  work.catch(() => {});
+  if (timeoutMs <= 0) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work.then(() => true, () => false), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export function recordDeterministicTurnEntry(input: {
+  readonly blackboard: GroupBlackboardStore;
+  readonly conversationId: string;
+  readonly partnerId: string;
+  readonly settled: ActiveTurnTracker | null;
+  readonly managedFiles: readonly string[];
+  readonly replyText: string;
+  readonly suppressedNoReply: boolean;
+  readonly cwd?: string;
+  readonly contextTokens: number;
+  readonly deltaEstimate: number;
+}): void {
+  const rawBytes = Buffer.byteLength(input.replyText, 'utf8');
+  const touchedFiles = Array.from(new Set([...extractTouchedFiles(input.settled), ...input.managedFiles])).slice(0, MAX_TOUCHED_FILES);
+  const summary = input.suppressedNoReply ? 'NO_REPLY (silent turn)' : input.replyText.replace(/\s+/g, ' ').trim().slice(0, 200);
+  recordPostTurnEntry(input.blackboard, {
+    conversationId: input.conversationId, actorId: input.partnerId, summary, cwd: input.cwd ?? null,
+    rawMessageId: input.settled?.turnId, rawBytes, touchedFiles, updateCursorPartnerId: input.partnerId,
+    contextTokens: input.contextTokens, deltaTokensEstimate: input.deltaEstimate,
+  });
 }

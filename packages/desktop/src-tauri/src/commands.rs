@@ -1,6 +1,6 @@
 // Purpose: Tauri IPC commands and shared AppState for the MBot desktop frontend bridge.
 // Context: Exposes daemon/broker control, Paseo runtime toggles, notifications, and workspace picker.
-// Exports: AppState, get_desktop_status, set_keep_daemon_alive, set_keep_broker_alive, ensure_daemon_running, restart_daemon, restart_broker, show_native_notification, pick_workspace_directory, set_window_theme_surface.
+// Exports: AppState, get_desktop_status, set_keep_daemon_alive, set_keep_broker_alive, ensure_daemon_running, restart_daemon, restart_broker, show_native_notification, pick_directory, pick_workspace_directory, set_window_theme_surface.
 // Prerequisites: tauri, rfd, tokio, crate::config, crate::daemon_supervisor, crate::macos_accel, crate::tray.
 
 use crate::config::{
@@ -13,7 +13,7 @@ use crate::daemon_supervisor::{
 };
 use crate::macos_accel::{self, AppNapGuard};
 use crate::tray::{self, TrayState};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -274,6 +274,35 @@ pub async fn show_native_notification(title: String, body: String) -> Result<(),
     Ok(())
 }
 
+pub fn resolve_valid_default_dir(default_path: Option<&str>) -> Option<PathBuf> {
+    let trimmed = default_path?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = if trimmed == "~" {
+        dirs::home_dir()?
+    } else if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        dirs::home_dir()?.join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    };
+    if expanded.is_dir() {
+        Some(expanded)
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+pub async fn pick_directory(default_path: Option<String>) -> Result<Option<String>, String> {
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(dir) = resolve_valid_default_dir(default_path.as_deref()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let selected = dialog.pick_folder();
+    Ok(selected.map(|p| p.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 pub async fn pick_workspace_directory(
     state: State<'_, AppState>,
@@ -345,5 +374,43 @@ mod tests {
 
     fn load_config_from_path(path: &Path) -> DesktopConfig {
         crate::config::load_config_from(path)
+    }
+
+    #[test]
+    fn resolve_valid_default_dir_handles_tilde_valid_and_invalid_paths() {
+        assert_eq!(resolve_valid_default_dir(None), None);
+        assert_eq!(resolve_valid_default_dir(Some("")), None);
+        assert_eq!(resolve_valid_default_dir(Some("   ")), None);
+
+        let dir = make_temp_dir("default_dir");
+        let dir_str = dir.to_string_lossy().into_owned();
+        assert_eq!(resolve_valid_default_dir(Some(&dir_str)), Some(dir.clone()));
+
+        let padded = format!("  {dir_str}  ");
+        assert_eq!(resolve_valid_default_dir(Some(&padded)), Some(dir.clone()));
+
+        let file_path = dir.join("not_a_dir.txt");
+        std::fs::write(&file_path, "hello").expect("write");
+        assert_eq!(
+            resolve_valid_default_dir(Some(&file_path.to_string_lossy())),
+            None
+        );
+
+        let missing = dir.join("does_not_exist");
+        assert_eq!(
+            resolve_valid_default_dir(Some(&missing.to_string_lossy())),
+            None
+        );
+
+        if let Some(home) = dirs::home_dir() {
+            if home.is_dir() {
+                assert_eq!(resolve_valid_default_dir(Some("~")), Some(home.clone()));
+                assert_eq!(
+                    resolve_valid_default_dir(Some("~/__nonexistent_mbot_test_dir_99999")),
+                    None
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

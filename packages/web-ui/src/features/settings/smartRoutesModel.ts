@@ -243,10 +243,13 @@ export function filterCatalogForRoutePicker(
   catalog: readonly CatalogModelEntry[],
   query: string,
   engineFilter: 'all' | HarnessId,
+  options?: { readonly claudeAvailable?: boolean },
 ): CatalogModelEntry[] {
   const q = query.trim().toLowerCase();
+  const allowClaude = options?.claudeAvailable !== false;
   return catalog.filter((item) => {
     if (item.enabled === false) return false;
+    if (!allowClaude && item.engine === 'claude-code') return false;
     if (engineFilter !== 'all' && item.engine !== engineFilter) return false;
     if (!q) return true;
     const provider = (item.providerName ?? (item.engine === 'agy' ? 'Antigravity' : 'Claude Code')).toLowerCase();

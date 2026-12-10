@@ -426,6 +426,7 @@ describe('Track T13: Expert Runtime Route & LaunchCommand Persistence', () => {
         registerAgentsJson: 'none',
       });
       localCleanups.push(() => service.close({ killSessions: true }));
+      await service.engineService.upsertClaudeProvider({ id: 'test-claude', name: 'Test Claude', providerKind: 'anthropic-official', activate: true });
       const server = createDaemonHttpServer(service, { port: 0, webUiDistDir: false });
       const addr = await server.start();
       localCleanups.push(() => server.stop());

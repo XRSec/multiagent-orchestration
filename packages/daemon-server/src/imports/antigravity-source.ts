@@ -72,6 +72,28 @@ function isAntigravityVariantDir(dirPath: string): boolean {
   return hasBrainTranscript(dirPath);
 }
 
+export function discoverStateDirAntigravityVariantDirs(
+  stateDir: string | undefined,
+  addDir: (dir: string) => void,
+): void {
+  if (!stateDir) return;
+  const agyRoot = path.join(stateDir, 'engines', 'antigravity');
+  const homeGemini = path.join(agyRoot, 'home', '.gemini');
+  addDir(path.join(homeGemini, 'antigravity-cli'));
+  addDir(path.join(homeGemini, 'antigravity'));
+  const accountsDir = path.join(agyRoot, 'accounts');
+  try {
+    for (const entry of fs.readdirSync(accountsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const accGemini = path.join(accountsDir, entry.name, '.gemini');
+      addDir(path.join(accGemini, 'antigravity-cli'));
+      addDir(path.join(accGemini, 'antigravity'));
+    }
+  } catch {
+    // Ignore missing or unreadable isolated accounts directory.
+  }
+}
+
 export function discoverAntigravityVariantDirs(roots: ResolvedImportSourceRoots): string[] {
   const seen = new Set<string>();
   const dirs: string[] = [];
@@ -81,6 +103,7 @@ export function discoverAntigravityVariantDirs(roots: ResolvedImportSourceRoots)
     seen.add(resolved);
     dirs.push(resolved);
   };
+  discoverStateDirAntigravityVariantDirs(roots.stateDir, addDir);
   addDir(roots.antigravityDesktopDir);
   addDir(roots.antigravityCliDir);
   if (roots.explicitAntigravityOnly) return dirs;

@@ -4,7 +4,7 @@
  * Exports/Usage: Export buildRuntimeControlRoutes and RuntimeControlRoutesOptions from './runtime-control-routes.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, and ../orchestrator/runtime-control-service.ts.
  */
-import { RestartBrokerInputSchema, type DaemonServiceFacade } from '../contracts.ts';
+import { PublishNotificationInputSchema, RestartBrokerInputSchema, type DaemonServiceFacade } from '../contracts.ts';
 import { ActiveSessionsExistError, scheduleDaemonReload } from '../orchestrator/runtime-control-service.ts';
 import {
   RuntimeUpdateService,
@@ -83,6 +83,21 @@ function buildUpdateTriggerHandler(
   });
 }
 
+function buildNotificationPublishHandler(facade: DaemonServiceFacade, helpers: HttpRouteHelpers): RouteDef {
+  const { route, sendJson, readJsonBody, parseSchema } = helpers;
+  return route('POST', '/api/notifications', async ({ req, res }) => {
+    const body = parseSchema(PublishNotificationInputSchema, await readJsonBody(req));
+    if (!facade.publishNotification) {
+      sendJson(res, 501, {
+        ok: false,
+        error: { code: 'NOT_IMPLEMENTED', message: 'Notifications are unavailable on this facade.' },
+      });
+      return;
+    }
+    sendJson(res, 200, { ok: true, data: facade.publishNotification(body) });
+  });
+}
+
 export function buildRuntimeControlRoutes(
   facade: DaemonServiceFacade,
   helpers: HttpRouteHelpers,
@@ -104,5 +119,6 @@ export function buildRuntimeControlRoutes(
       sendJson(res, 200, { ok: true, data: await updateService.getStatus() });
     }),
     buildUpdateTriggerHandler(updateService, helpers, options?.onRestartDaemon),
+    buildNotificationPublishHandler(facade, helpers),
   ];
 }

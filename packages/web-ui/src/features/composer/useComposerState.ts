@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from 'react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { submitPendingOutbound } from '../../store/pendingOutboundStore.ts';
 import { isSelectablePartner } from '../partners/partnerVisibility.ts';
 import { submitSideQuestion } from '../workspace-hub/btwStore.ts';
 import { openRightSidebarTab } from '../workspace-hub/workspaceHubStore.ts';
@@ -191,19 +192,29 @@ function tryDispatchBtwSlash(
   return true;
 }
 
+function createClientMsgId(): string {
+  const uuid = typeof globalThis.crypto?.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `cmsg_${uuid}`;
+}
+
 function buildSendMessagePayload(
   conversationId: string,
   threadId: string | null,
   data: ReturnType<typeof useComposerData>,
   deliveryMode: MessageDeliveryMode,
   attachments: readonly ImageAttachment[],
+  clientMsgId: string,
 ) {
+  const requestedSkills = extractRequestedSkillsFromText(data.draft, data.availableSkillIds);
   return {
     conversationId,
     threadId,
+    clientMsgId,
     content: buildQuotedContent(data.draft, data.replyTarget),
     mentions: extractMentionsFromText(data.draft, data.memberPartnerIds),
-    requestedSkills: extractRequestedSkillsFromText(data.draft, data.availableSkillIds),
+    ...(requestedSkills.length > 0 ? { requestedSkills } : {}),
     deliveryMode,
     ...(attachments.length > 0 ? { attachments } : {}),
   };
@@ -215,27 +226,33 @@ function useComposerSend(params: {
   deliveryMode: MessageDeliveryMode; setDeliveryMode: (mode: MessageDeliveryMode) => void; setCursorPos: (pos: number) => void;
 }) {
   const { conversationId, threadId, data, attachments, clearAttachments, deliveryMode, setDeliveryMode, setCursorPos } = params;
-  const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [showReceipts, setShowReceipts] = useState(false);
   const abort = useComposerAbort(data.runningTurns, setSendError);
 
   const executeSend = useCallback(async (modeOverride?: MessageDeliveryMode, forceQueue = false) => {
     if (tryDispatchBtwSlash(data.draft, conversationId, threadId, setCursorPos, setSendError)) return;
-    if ((!buildQuotedContent(data.draft, data.replyTarget) && attachments.length === 0) || sending) return;
+    const quotedContent = buildQuotedContent(data.draft, data.replyTarget);
+    if (!quotedContent && attachments.length === 0) return;
     const effectiveMode: MessageDeliveryMode = forceQueue || data.runningTurns.length === 0 ? 'queue' : (modeOverride ?? deliveryMode);
-    setSending(true);
+    const rawDraft = data.draft;
+    const clientMsgId = createClientMsgId();
+    const payload = buildSendMessagePayload(conversationId, threadId, data, effectiveMode, attachments, clientMsgId);
+    daemonStore.setDraft(conversationId, threadId, '');
+    daemonStore.setReplyTarget(conversationId, threadId, null);
+    clearAttachments();
+    setCursorPos(0);
     setSendError(null);
-    try {
-      const payload = buildSendMessagePayload(conversationId, threadId, data, effectiveMode, attachments);
-      await daemonStore.sendMessage(payload.requestedSkills.length > 0 ? payload : { ...payload, requestedSkills: undefined });
-      clearAttachments();
-      setCursorPos(0);
-      setShowReceipts(true);
-    } catch (err) {
-      setSendError(err instanceof Error && err.message.trim() ? err.message : '发送消息失败');
-    } finally { setSending(false); }
-  }, [data, attachments, clearAttachments, sending, deliveryMode, conversationId, threadId, setCursorPos]);
+    const settled = await submitPendingOutbound(
+      {
+        clientMsgId, conversationId, threadId,
+        displayText: rawDraft.trim() || quotedContent.trim(),
+        rawDraft, payload, attachmentCount: attachments.length,
+      },
+      (p) => daemonStore.sendMessage(p),
+    );
+    if (settled) setShowReceipts(true);
+  }, [data, attachments, clearAttachments, deliveryMode, conversationId, threadId, setCursorPos]);
 
   const handleSend = useCallback(() => executeSend(), [executeSend]);
   const handleSendWithMode = useCallback(async (mode: MessageDeliveryMode) => {
@@ -245,12 +262,12 @@ function useComposerSend(params: {
   }, [setDeliveryMode, data.draft, attachments.length, executeSend, conversationId, threadId, setCursorPos]);
   const handleInterruptAndSend = useCallback(async () => {
     if (tryDispatchBtwSlash(data.draft, conversationId, threadId, setCursorPos, setSendError)) return;
-    if ((!buildQuotedContent(data.draft, data.replyTarget) && attachments.length === 0) || sending) return;
+    if (!buildQuotedContent(data.draft, data.replyTarget) && attachments.length === 0) return;
     await abort.handleAbortAllRunning();
     await executeSend('queue', true);
-  }, [data.draft, data.replyTarget, attachments.length, sending, abort.handleAbortAllRunning, executeSend, conversationId, threadId, setCursorPos]);
+  }, [data.draft, data.replyTarget, attachments.length, abort.handleAbortAllRunning, executeSend, conversationId, threadId, setCursorPos]);
 
-  return { sending, sendError, setSendError, showReceipts, setShowReceipts, ...abort, handleSend, handleSendWithMode, handleInterruptAndSend };
+  return { sendError, setSendError, showReceipts, setShowReceipts, ...abort, handleSend, handleSendWithMode, handleInterruptAndSend };
 }
 
 export function useImeEnterKeyDown(
@@ -336,7 +353,7 @@ export function useComposerState(options: { conversationId: string; threadId: st
     textareaRef, draft: data.draft, cursorPos, replyTarget: data.replyTarget, runningTurns: data.runningTurns,
     lastDispatches: actions.showReceipts ? data.lastDispatches : EMPTY_DISPATCHES,
     detectedMentions, checklist, mentionPicker, deliveryMode, setDeliveryMode, imageAttachments,
-    sending: actions.sending || queueEdit.queueEditBusy || Boolean(messageEdit.messageEditTarget?.submitting),
+    sending: queueEdit.queueEditBusy || Boolean(messageEdit.messageEditTarget?.submitting),
     sendError: actions.sendError, dismissError: useCallback(() => actions.setSendError(null), [actions.setSendError]), abortingIds: actions.abortingIds,
     queueEditTarget: queueEdit.queueEditTarget, saveQueueEdit: queueEdit.saveQueueEdit,
     cancelQueueEdit: queueEdit.cancelQueueEdit, pullBackQueueEditToDraft: queueEdit.pullBackQueueEditToDraft,

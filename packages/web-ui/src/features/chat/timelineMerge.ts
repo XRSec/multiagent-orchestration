@@ -8,6 +8,7 @@ import type {
   ActivePartnerTurn,
   ChatMessageRecord,
   ConversationQueueItem,
+  GroupWakeRecord,
   TurnTrajectorySegment,
 } from '../../types/index.ts';
 
@@ -67,17 +68,46 @@ export function isMidTurnSteerMessage(
   );
 }
 
+function collectQueuedMessageIds(queuedItems: readonly ConversationQueueItem[] | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const item of queuedItems ?? []) {
+    if (item.messageId) ids.add(item.messageId);
+  }
+  return ids;
+}
+
+function collectWakePendingMessageIds(groupWakes: readonly GroupWakeRecord[] | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const wake of groupWakes ?? []) {
+    const pendingList = wake.pendingMessageIds;
+    if (pendingList && pendingList.length > 0) {
+      for (const msgId of pendingList) {
+        if (msgId) ids.add(msgId);
+      }
+    } else if (wake.latestUserMessageId) {
+      ids.add(wake.latestUserMessageId);
+    }
+  }
+  return ids;
+}
+
 export function filterQueuedDmMessages(
   messages: readonly ChatMessageRecord[],
   queuedItems: readonly ConversationQueueItem[] | undefined,
   isGroupChat: boolean,
+  groupWakes?: readonly GroupWakeRecord[],
+  pendingClientMsgIds?: ReadonlySet<string>,
 ): ChatMessageRecord[] {
-  if (isGroupChat) return messages.slice();
-  const queuedIds = new Set<string>();
-  for (const item of queuedItems ?? []) {
-    if (item.messageId) queuedIds.add(item.messageId);
-  }
-  return messages.filter((msg) => !queuedIds.has(msg.id) && msg.meta?.queuedPending !== true);
+  const queuedIds = isGroupChat ? null : collectQueuedMessageIds(queuedItems);
+  const wakePendingIds = isGroupChat && groupWakes && groupWakes.length > 0
+    ? collectWakePendingMessageIds(groupWakes)
+    : null;
+  return messages.filter((msg) => {
+    if (msg.clientMsgId && pendingClientMsgIds?.has(msg.clientMsgId)) return false;
+    if (wakePendingIds?.has(msg.id)) return false;
+    if (queuedIds && (queuedIds.has(msg.id) || msg.meta?.queuedPending === true)) return false;
+    return true;
+  });
 }
 
 function collectTurnBoundaries(messages: readonly ChatMessageRecord[], turnStartedAt: string): string[] {

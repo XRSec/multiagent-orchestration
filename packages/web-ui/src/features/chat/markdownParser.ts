@@ -56,7 +56,32 @@ export function isSafeMarkdownHref(href: string): boolean {
   }
 }
 
-const INLINE_TOKEN_RE = /(`[^`]+`|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|_[^_\n]+_)/g;
+const INLINE_TOKEN_RE =
+  /(`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s<>"'`\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+|\*\*[^*]+\*\*|(?<![A-Za-z0-9_])__[^_\n]+__(?![A-Za-z0-9_])|~~[^~]+~~|\*[^*\n]+\*|(?<![A-Za-z0-9_])_[^_\n]+_(?![A-Za-z0-9_]))/g;
+
+const URL_TRAILING_PUNCT_RE = /[.,;:!?\]}]+$/;
+
+function trimTrailingBareUrl(raw: string): { readonly url: string; readonly trailing: string } {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (URL_TRAILING_PUNCT_RE.test(ch)) {
+      end -= 1;
+      continue;
+    }
+    if (ch === ')') {
+      const slice = raw.slice(0, end);
+      const opens = (slice.match(/\(/g) ?? []).length;
+      const closes = (slice.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        end -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return { url: raw.slice(0, end), trailing: raw.slice(end) };
+}
 
 function parseMatchedToken(token: string): MarkdownInlineSpan {
   if (token.startsWith('`') && token.endsWith('`')) return { type: 'code', text: token.slice(1, -1) };
@@ -83,8 +108,16 @@ export function parseInlineSpans(text: string): MarkdownInlineSpan[] {
   let match = INLINE_TOKEN_RE.exec(text);
   while (match !== null) {
     if (match.index > lastIndex) spans.push({ type: 'text', text: text.slice(lastIndex, match.index) });
-    spans.push(parseMatchedToken(match[0]));
-    lastIndex = match.index + match[0].length;
+    const token = match[0];
+    if (/^https?:\/\//i.test(token)) {
+      const { url } = trimTrailingBareUrl(token);
+      spans.push(isSafeMarkdownHref(url) ? { type: 'link', label: url, href: url } : { type: 'text', text: url });
+      lastIndex = match.index + url.length;
+      INLINE_TOKEN_RE.lastIndex = lastIndex;
+    } else {
+      spans.push(parseMatchedToken(token));
+      lastIndex = match.index + token.length;
+    }
     match = INLINE_TOKEN_RE.exec(text);
   }
   if (lastIndex < text.length) spans.push({ type: 'text', text: text.slice(lastIndex) });

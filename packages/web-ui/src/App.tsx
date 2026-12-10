@@ -115,9 +115,9 @@ function useGlobalWorkbenchShortcuts(
   }, [onToggleCommandPalette, onOpenCommandPalette]);
 }
 
-function DaemonErrorBanner({ message }: { message: string }) {
+function DaemonErrorBanner({ message, dragRegion = false }: { message: string; dragRegion?: boolean }) {
   return (
-    <div className="mbot-shell__error-banner" role="alert">
+    <div className="mbot-shell__error-banner" role="alert" data-tauri-drag-region={dragRegion ? '' : undefined}>
       <div className="mbot-shell__error-text">
         <AlertTriangle size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
         <span>{message}</span>
@@ -195,8 +195,7 @@ function ChatWorkspace({
 function FullscreenSettingsLayer({ lastError }: { lastError: string | null }) {
   return (
     <div className="mbot-settings-overlay" role="region" aria-label="工作台全屏设置">
-      {lastError ? <DaemonErrorBanner message={lastError} /> : null}
-      <SettingsView />
+      <SettingsView errorBanner={lastError ? <DaemonErrorBanner message={lastError} /> : null} />
     </div>
   );
 }
@@ -485,7 +484,7 @@ export function App() {
           </aside>
           <main className="mbot-shell__main" aria-hidden={s.isSettingsOpen ? true : undefined}>
             {s.showMobileHomeTopbar ? <MobileHomeTopbar onOpenSidebar={() => s.mobile.setMobileSidebarOpen(true)} /> : null}
-            {s.mainError ? <DaemonErrorBanner message={s.mainError} /> : null}
+            {s.mainError ? <DaemonErrorBanner message={s.mainError} dragRegion /> : null}
             <ChatWorkspace activeConversationId={s.activeConversationId} />
           </main>
           {s.isSettingsOpen ? <FullscreenSettingsLayer lastError={s.lastError} /> : null}

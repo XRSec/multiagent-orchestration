@@ -5,6 +5,7 @@
  * Prerequisites: React 19, react-dom/client, ./App.tsx, and ./styles/global.css.
  */
 import { installInsecureContextPolyfills } from './utils/insecureContextPolyfill.ts';
+import { installDeepLinkBaseUrlResolver } from './utils/deepLinkBootstrap.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.css';
@@ -12,6 +13,7 @@ import { App } from './App.tsx';
 import { RemoteLoginGate } from './features/auth/RemoteLoginGate.tsx';
 
 installInsecureContextPolyfills();
+installDeepLinkBaseUrlResolver();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

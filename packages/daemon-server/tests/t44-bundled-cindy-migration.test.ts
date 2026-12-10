@@ -23,6 +23,7 @@ import {
   BundledGroupTemplateSchema,
   createMbotDaemon,
   resolveBundledGroupCwd,
+  resolveGroupDedicatedWorkspaceDir,
   type BundledGroupTemplateSummary,
   type ConversationRecord,
   type DaemonStreamEnvelope,
@@ -61,6 +62,7 @@ const EXPECTED_BUNDLED_GROUPS: ReadonlyArray<{
   id: string;
   title: string;
   cwdTemplate: string;
+  extraDirTemplates: readonly string[];
   replyMode: 'lead';
   members: readonly string[];
 }> = [
@@ -68,6 +70,7 @@ const EXPECTED_BUNDLED_GROUPS: ReadonlyArray<{
     id: 'screen-remote',
     title: 'Screen Remote',
     cwdTemplate: '~/IDEA.localized/Screen-Remote',
+    extraDirTemplates: ['~/IDEA.localized/Screen-Remote'],
     replyMode: 'lead',
     members: ['lead-orchestrator', 'sr-protocol', 'sr-desktop', 'sr-android'],
   },
@@ -75,6 +78,7 @@ const EXPECTED_BUNDLED_GROUPS: ReadonlyArray<{
     id: 'tunnelflow-dev',
     title: 'TunnelFlow',
     cwdTemplate: '~/IDEA.localized/TunnelFlow',
+    extraDirTemplates: ['~/IDEA.localized/TunnelFlow'],
     replyMode: 'lead',
     members: ['lead-orchestrator', 'tunnelflow'],
   },
@@ -82,6 +86,7 @@ const EXPECTED_BUNDLED_GROUPS: ReadonlyArray<{
     id: 'cem-dev',
     title: 'cloudflare-email-manager',
     cwdTemplate: '~/IDEA.localized/cloudflare-email-manager',
+    extraDirTemplates: ['~/IDEA.localized/cloudflare-email-manager'],
     replyMode: 'lead',
     members: ['lead-orchestrator', 'cem'],
   },
@@ -89,6 +94,7 @@ const EXPECTED_BUNDLED_GROUPS: ReadonlyArray<{
     id: 'ops-hub',
     title: '服务器与软件运维',
     cwdTemplate: '~',
+    extraDirTemplates: ['~/IDEA.localized/cliproxyapi', '~/IDEA.localized/Clash-Rule-Custom'],
     replyMode: 'lead',
     members: ['lead-orchestrator', 'ops-steward'],
   },
@@ -96,8 +102,49 @@ const EXPECTED_BUNDLED_GROUPS: ReadonlyArray<{
     id: 'intel-center',
     title: '情报中心',
     cwdTemplate: '~',
+    extraDirTemplates: [],
     replyMode: 'lead',
     members: ['lead-orchestrator', 'github-monitor', 'x-intel', 'xhs-intel', 'gemini-quick-intel', 'gemini-deep-research'],
+  },
+  {
+    id: 'mbot-core',
+    title: 'MBot 核心开发群',
+    cwdTemplate: '~/IDEA.localized/multiagent-orchestration',
+    extraDirTemplates: ['~/IDEA.localized/multiagent-orchestration'],
+    replyMode: 'lead',
+    members: ['lead-orchestrator', 'research-auditor', 'track-dispatcher', 'default', 'lead-code'],
+  },
+  {
+    id: 'quant-research',
+    title: '投研与量化群',
+    cwdTemplate: '~/IDEA.localized/gate',
+    extraDirTemplates: ['~/IDEA.localized/gate'],
+    replyMode: 'lead',
+    members: ['lead-orchestrator', 'gemini-quick-intel', 'gemini-deep-research'],
+  },
+  {
+    id: 'cross-collab',
+    title: '跨界协作',
+    cwdTemplate: '~',
+    extraDirTemplates: [],
+    replyMode: 'lead',
+    members: ['lead-orchestrator', 'default'],
+  },
+  {
+    id: 'aura-dev',
+    title: 'Aura',
+    cwdTemplate: '~/IDEA.localized/Aura',
+    extraDirTemplates: ['~/IDEA.localized/Aura'],
+    replyMode: 'lead',
+    members: ['lead-orchestrator', 'aura'],
+  },
+  {
+    id: 'castor-dev',
+    title: 'Castor',
+    cwdTemplate: '~/IDEA.localized/Castor',
+    extraDirTemplates: ['~/IDEA.localized/Castor'],
+    replyMode: 'lead',
+    members: ['lead-orchestrator', 'castor'],
   },
 ];
 
@@ -281,6 +328,7 @@ describe('Track T44: Curated bundled partners & groups migration', () => {
       assert.equal(tpl.id, expected.id);
       assert.equal(tpl.title, expected.title);
       assert.equal(tpl.cwdTemplate, expected.cwdTemplate);
+      assert.deepEqual(tpl.extraDirTemplates, expected.extraDirTemplates);
       assert.equal(tpl.replyMode, expected.replyMode);
       assert.equal(tpl.members[0]?.role, 'lead');
       assert.deepEqual(tpl.members.map((m) => m.partnerId), expected.members);
@@ -320,14 +368,16 @@ describe('Track T44: Curated bundled partners & groups migration', () => {
     assert.equal(resolveBundledGroupCwd('~', workspaceRoot), os.homedir());
     assert.equal(resolveBundledGroupCwd('~/nonexistent-t44-dir-99999', workspaceRoot), path.resolve(workspaceRoot));
 
+    const existingProjectDir = makeTempDir('mbot-t44-proj-');
     fs.writeFileSync(
       path.join(customGroupsDir, 'fallback-check.json'),
       JSON.stringify({
         id: 'fallback-check',
         title: 'Fallback Check',
-        description: 'Tests cwd fallback',
+        description: 'Tests dedicated workspace cwd and extraDirTemplates',
         replyMode: 'mentioned',
         cwdTemplate: '~/nonexistent-t44-dir-99999',
+        extraDirTemplates: ['~', existingProjectDir, '~/nonexistent-t44-dir-99999'],
         members: [
           { partnerId: 'default', role: 'lead' },
           { partnerId: 'ops-steward', role: 'specialist' },
@@ -342,7 +392,9 @@ describe('Track T44: Curated bundled partners & groups migration', () => {
       assert.equal(convRes.status, 200);
       const fallbackConv = (convRes.json.data ?? []).find((c) => c.id === 'conv_bundled_fallback-check');
       assert.ok(fallbackConv);
-      assert.equal(fallbackConv.cwd, path.resolve(workspaceRoot));
+      assert.equal(fallbackConv.cwd, resolveGroupDedicatedWorkspaceDir(customSandbox.stateDir, 'conv_bundled_fallback-check'));
+      assert.equal(fs.existsSync(fallbackConv.cwd), true);
+      assert.deepEqual(fallbackConv.meta?.extraDirs, [existingProjectDir]);
     } finally {
       await customSandbox.daemon.stop({ shutdownSessions: true });
     }
@@ -360,6 +412,19 @@ describe('Track T44: Curated bundled partners & groups migration', () => {
         assert.ok(conv, `Missing seeded group conv_bundled_${expected.id}`);
         assert.equal(conv.title, expected.title);
         assert.equal(conv.replyMode, expected.replyMode);
+        assert.equal(conv.cwd, resolveGroupDedicatedWorkspaceDir(stateDir, conv.id));
+        assert.equal(fs.existsSync(conv.cwd), true);
+        assert.notEqual(conv.cwd, os.homedir());
+        const expectedExistingExtraDirs = expected.extraDirTemplates
+          .map((t) => (t.startsWith('~/') ? path.join(os.homedir(), t.slice(2)) : t))
+          .filter((dir) => {
+            try { return fs.statSync(dir).isDirectory(); } catch { return false; }
+          });
+        if (expectedExistingExtraDirs.length > 0) {
+          assert.deepEqual(conv.meta?.extraDirs, expectedExistingExtraDirs);
+        } else {
+          assert.equal(conv.meta?.extraDirs, undefined);
+        }
         assert.equal(conv.meta?.bundledGroupId, expected.id);
         assert.equal(conv.meta?.origin, undefined);
         assert.equal(conv.members[0]?.partnerId, expected.members[0]);
