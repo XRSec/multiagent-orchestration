@@ -336,4 +336,100 @@ describe('T43 AGY native subagent resolver', () => {
       store.close();
     }
   });
+
+  it('resolves historical AGY subagent sessions via messageId trajectoryRef and session_epochs fallback after epoch rollover', async () => {
+    const root = makeTempDir();
+    const stateDir = path.join(root, '.mbot');
+    const accountId = 'agy-acc-hist';
+    const agyRoot = path.join(stateDir, 'engines', 'antigravity', 'accounts', accountId, '.gemini', 'antigravity-cli');
+    const oldParentExtId = 'parent-ext-old-epoch';
+    const newParentExtId = 'parent-ext-new-epoch';
+    const childId = 'child-ext-old-epoch';
+
+    writeDescriptor(agyRoot, oldParentExtId, childId, { typeName: 'lead-code', role: 'Backend Historical Worker' });
+    writeJsonl(path.join(agyRoot, 'brain', childId, '.system_generated', 'logs', 'transcript.jsonl'), [
+      { type: 'USER_INPUT', created_at: '2026-12-09T04:04:00Z', content: 'Run historical worker' },
+      { type: 'PLANNER_RESPONSE', created_at: '2026-12-09T04:05:00Z', model: 'gemini-3-flash', content: 'HISTORICAL_AGY_OK' },
+    ]);
+
+    const store = new DaemonSqliteStore(':memory:');
+    store.createConversation({
+      id: 'conv-t43-hist',
+      kind: 'group',
+      title: 'T43 Historical Group',
+      replyMode: 'lead',
+      cwd: root,
+      keepAlive: true,
+      members: [],
+      createdAt: '2026-12-09T04:00:00Z',
+      updatedAt: '2026-12-09T04:00:00Z',
+    });
+    // Current active session has rolled over to a newer epoch
+    store.upsertPartnerScopeSession({
+      conversationId: 'conv-t43-hist',
+      threadId: null,
+      partnerId: 'lead-orchestrator',
+      harness: 'agy',
+      daemonSessionId: 'ds-new',
+      externalSessionId: newParentExtId,
+      agyAccountId: accountId,
+      runtimeEpochSha256: 'epoch-new',
+      updatedAt: '2026-12-10T10:00:00Z',
+    });
+    const histMsg = store.appendMessage({
+      streamSeq: 1,
+      conversationId: 'conv-t43-hist',
+      threadId: null,
+      senderKind: 'partner',
+      senderId: 'lead-orchestrator',
+      content: 'Historical subagent dispatch',
+      meta: {
+        trajectoryRef: {
+          harness: 'agy',
+          externalSessionId: oldParentExtId,
+          agyAccountId: accountId,
+        },
+      },
+      createdAt: '2026-12-09T04:05:00Z',
+    });
+    store.database
+      .prepare('INSERT INTO session_epochs (id, conversation_id, partner_id, epoch_no, external_session_id, harness, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('ep-old', 'conv-t43-hist', 'lead-orchestrator', 1, oldParentExtId, 'agy', 'closed', '2026-12-09T04:00:00Z');
+
+    const mockFacade = {
+      getSettings: () => ({ defaultCwd: root }),
+      store,
+      engineService: { agyAccountPool: { stateDir } },
+    } as unknown as DaemonServiceFacade;
+    const server = createDaemonHttpServer(mockFacade, { port: 0, webUiDistDir: false });
+    const addr = await server.start();
+    try {
+      // 1. Direct lookup via messageId resolves oldParentExtId immediately
+      const byMsgRes = await fetch(`${addr.baseUrl}/api/subagents/agy-session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: 'conv-t43-hist', messageId: histMsg.message.id, roleLabel: 'Backend Historical Worker' }),
+      });
+      assert.equal(byMsgRes.status, 200);
+      const byMsgBody = (await byMsgRes.json()) as { ok: boolean; data: { available: boolean; childConversationId?: string; finalOutput?: string } };
+      assert.equal(byMsgBody.data.available, true);
+      assert.equal(byMsgBody.data.childConversationId, childId);
+      assert.equal(byMsgBody.data.finalOutput, 'HISTORICAL_AGY_OK');
+
+      // 2. Even without messageId, session_epochs fallback finds oldParentExtId
+      const byEpochRes = await fetch(`${addr.baseUrl}/api/subagents/agy-session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: 'conv-t43-hist', roleLabel: 'Backend Historical Worker' }),
+      });
+      assert.equal(byEpochRes.status, 200);
+      const byEpochBody = (await byEpochRes.json()) as { ok: boolean; data: { available: boolean; childConversationId?: string; finalOutput?: string } };
+      assert.equal(byEpochBody.data.available, true);
+      assert.equal(byEpochBody.data.childConversationId, childId);
+      assert.equal(byEpochBody.data.finalOutput, 'HISTORICAL_AGY_OK');
+    } finally {
+      await server.stop();
+      store.close();
+    }
+  });
 });

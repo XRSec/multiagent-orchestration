@@ -456,6 +456,7 @@ export interface MessageTrajectoryRef {
   turnId?: string;
   epochNo?: number;
   cwd?: string;
+  agyAccountId?: string;
 }
 
 export type SubagentPaneKind = 'subagent' | 'managed' | 'companion';

@@ -23,6 +23,9 @@ const STATUS_ONLY_OUTPUT_PATTERN = /^(?:completed|running|pending|done|ok|succes
 
 export interface UseAgySubagentLiveSyncParams {
   conversationId?: string;
+  messageId?: string;
+  parentExternalSessionId?: string;
+  agyAccountId?: string;
   baseUrl?: string;
   call?: NormalizedToolCall | null;
   subagent: SubagentTrajectory | null;
@@ -130,14 +133,20 @@ export function mergeAgyLiveSnapshot(
 
 function buildAgySessionRequest(params: {
   conversationId?: string;
+  messageId?: string;
+  parentExternalSessionId?: string;
+  agyAccountId?: string;
   roleLabel?: string;
   toolCallId?: string;
   call?: NormalizedToolCall | null;
   subagent: SubagentTrajectory | null;
 }): AgySubagentSessionRequest {
-  const { conversationId, roleLabel, toolCallId, call, subagent } = params;
+  const { conversationId, messageId, parentExternalSessionId, agyAccountId, roleLabel, toolCallId, call, subagent } = params;
   return stripUndefined({
     conversationId: conversationId || undefined,
+    messageId: messageId || undefined,
+    parentExternalSessionId: parentExternalSessionId || undefined,
+    agyAccountId: agyAccountId || undefined,
     roleLabel: roleLabel || subagent?.subagentType || undefined,
     promptSnippet: subagent?.prompt ?? subagent?.description ?? undefined,
     startedAt: subagent?.startedAt || undefined,
@@ -256,14 +265,14 @@ function useSyncResolvedAgyStatus(snapshot: AgySubagentSessionSnapshot | null, r
 }
 
 export function useAgySubagentLiveSync(params: UseAgySubagentLiveSyncParams): UseAgySubagentLiveSyncResult {
-  const { conversationId, baseUrl, call = null, subagent, roleLabel, toolCallId, enabled } = params;
+  const { conversationId, messageId, parentExternalSessionId, agyAccountId, baseUrl, call = null, subagent, roleLabel, toolCallId, enabled } = params;
   const storeBaseUrl = useDaemonStore((state) => state.daemonBaseUrl);
   const resolvedBaseUrl = baseUrl ?? storeBaseUrl;
   const isAgyCandidate = useMemo(() => isAgySubagentCandidate(subagent, call), [subagent, call]);
   const isActive = enabled ?? isAgyCandidate;
   const request = useMemo(
-    () => buildAgySessionRequest({ conversationId, roleLabel, toolCallId, call, subagent }),
-    [conversationId, roleLabel, toolCallId, call, subagent],
+    () => buildAgySessionRequest({ conversationId, messageId, parentExternalSessionId, agyAccountId, roleLabel, toolCallId, call, subagent }),
+    [conversationId, messageId, parentExternalSessionId, agyAccountId, roleLabel, toolCallId, call, subagent],
   );
   const requestKey = useMemo(() => JSON.stringify([resolvedBaseUrl, request]), [resolvedBaseUrl, request]);
   const [snapshot, setSnapshot] = useState<AgySubagentSessionSnapshot | null>(null);

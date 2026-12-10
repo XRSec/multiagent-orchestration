@@ -333,3 +333,22 @@ test('Test 4: useAgySubagentLiveSync.ts isAgySubagentCandidate and mergeAgyLiveS
   assert.equal(merged.thinking, 'Deep reasoning step');
   assert.equal(merged.toolCalls?.length, 1);
 });
+
+
+test('Test 5: SubagentColumnPane forwards historical messageId, parentExternalSessionId, and agyAccountId', async () => {
+  ensureTsxHooks();
+  const { extractTrajectoryRef } = await import('../src/features/chat/SettledExecutionSummary.tsx');
+  const ref = extractTrajectoryRef({
+    trajectoryRef: { harness: 'agy', externalSessionId: 'ext-old-16', agyAccountId: 'agy-acc-73' },
+  });
+  assert.deepEqual(ref, {
+    harness: 'agy',
+    externalSessionId: 'ext-old-16',
+    agyAccountId: 'agy-acc-73',
+  });
+
+  const paneSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'features/subagent-columns/SubagentColumnPane.tsx'), 'utf8');
+  assert.match(paneSrc, /messageId:\s*parentMessage\?\.id\s*\?\?\s*entry\.messageId/);
+  assert.match(paneSrc, /parentExternalSessionId:\s*parentRef\?\.harness === 'agy'\s*\?\s*parentRef\.externalSessionId/);
+  assert.match(paneSrc, /agyAccountId:\s*parentRef\?\.agyAccountId/);
+});

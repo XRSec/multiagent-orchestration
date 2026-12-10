@@ -22,6 +22,7 @@ import { toScopeKey, type SubagentChildToolCall, type SubagentPaneEntry, type Su
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
+import { extractTrajectoryRef } from '../chat/SettledExecutionSummary.tsx';
 import { resolveSubagentStatusLabel, statusToBadgeTone } from '../chat/SubagentNestedTrace.tsx';
 import { ThinkingFold } from '../chat/ThinkingFold.tsx';
 import { StepCallRow, getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
@@ -382,12 +383,30 @@ function useResolvedSubagentEntry(entry: SubagentPaneEntry) {
 
 function useSubagentPaneModel(entry: SubagentPaneEntry) {
   const daemonBaseUrl = useDaemonStore((state) => state.daemonBaseUrl);
+  const scopeKey = toScopeKey(entry.conversationId, entry.threadId ?? null);
+  const scopeMessages = useDaemonStore((state) => state.messagesByScope[scopeKey]);
   const conversationCwd = useDaemonStore((state) => state.conversations.find((c) => c.id === entry.conversationId)?.cwd);
   const resolved = useResolvedSubagentEntry(entry);
+  const parentMessage = useMemo(
+    () => (entry.messageId ? scopeMessages?.find((m) => m.id === entry.messageId) : undefined),
+    [scopeMessages, entry.messageId],
+  );
+  const parentRef = useMemo(() => extractTrajectoryRef(parentMessage?.meta), [parentMessage?.meta]);
   const claudeSync = useClaudeCliSubagentLiveSync({ baseUrl: daemonBaseUrl, cwd: conversationCwd, call: resolved.call, subagent: resolved.subagent });
   const agyEligible = !claudeSync.isClaudeCandidate && isAgySubagentCandidate(resolved.subagent, resolved.call);
   const toolCallId = entry.pathToolCallIds[entry.pathToolCallIds.length - 1] ?? entry.rootToolCallId;
-  const agySync = useAgySubagentLiveSync({ baseUrl: daemonBaseUrl, conversationId: entry.conversationId, call: resolved.call, subagent: resolved.subagent, roleLabel: entry.roleLabel, toolCallId, enabled: agyEligible });
+  const agySync = useAgySubagentLiveSync({
+    baseUrl: daemonBaseUrl,
+    conversationId: entry.conversationId,
+    messageId: parentMessage?.id ?? entry.messageId,
+    parentExternalSessionId: parentRef?.harness === 'agy' ? parentRef.externalSessionId : undefined,
+    agyAccountId: parentRef?.agyAccountId,
+    call: resolved.call,
+    subagent: resolved.subagent,
+    roleLabel: entry.roleLabel,
+    toolCallId,
+    enabled: agyEligible,
+  });
   const effectiveSubagent = resolveEffectivePaneSubagent(claudeSync, agySync, agyEligible, resolved.subagent);
   useEffect(() => { cacheHydratedSubagentLineage(entry, effectiveSubagent); }, [entry, effectiveSubagent]);
   const liveSync = useMemo(() => buildUnifiedSubagentLiveSync(claudeSync, agySync, agyEligible), [claudeSync, agySync, agyEligible]);

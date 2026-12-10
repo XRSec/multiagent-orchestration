@@ -23,6 +23,7 @@ export const ClaudeSubagentSessionRequestSchema = z.object({
 
 export const AgySubagentSessionRequestSchema = z.object({
   conversationId: z.string().optional(),
+  messageId: z.string().optional(),
   parentExternalSessionId: z.string().optional(),
   agyAccountId: z.string().optional(),
   roleLabel: z.string().optional(),
@@ -98,18 +99,23 @@ function readAgyStateDir(facade: DaemonServiceFacade, options?: SubagentSessionR
   return options?.stateDir;
 }
 
-function parseAgySessionIdFromMeta(metaJson?: string | null): string | undefined {
-  if (!metaJson) return undefined;
-  const meta = JSON.parse(metaJson) as { trajectoryRef?: { harness?: string; externalSessionId?: string } };
+function parseAgyRefFromMeta(metaJson?: string | null): { externalSessionId?: string; agyAccountId?: string } {
+  if (!metaJson) return {};
+  const meta = JSON.parse(metaJson) as { trajectoryRef?: { harness?: string; externalSessionId?: string; agyAccountId?: string } };
   const ref = meta?.trajectoryRef;
-  if (ref?.harness !== 'agy' || typeof ref.externalSessionId !== 'string') return undefined;
-  return ref.externalSessionId.trim() || undefined;
+  if (ref?.harness !== 'agy') return {};
+  const externalSessionId = typeof ref.externalSessionId === 'string' ? ref.externalSessionId.trim() : '';
+  const agyAccountId = typeof ref.agyAccountId === 'string' ? ref.agyAccountId.trim() : '';
+  return {
+    ...(externalSessionId ? { externalSessionId } : {}),
+    ...(agyAccountId ? { agyAccountId } : {}),
+  };
 }
 
 function lookupMessageConversationAndSession(
   facade: DaemonServiceFacade,
   messageId?: string,
-): { conversationId?: string; externalSessionId?: string } {
+): { conversationId?: string; externalSessionId?: string; agyAccountId?: string } {
   const trimmedId = messageId?.trim();
   const db = trimmedId ? (facade as FacadeInternals).store?.database : undefined;
   if (!db || !trimmedId) return {};
@@ -118,14 +124,30 @@ function lookupMessageConversationAndSession(
       | { conversation_id?: string | null; meta_json?: string | null }
       | undefined;
     if (!row) return {};
-    const externalSessionId = parseAgySessionIdFromMeta(row.meta_json);
+    const refHints = parseAgyRefFromMeta(row.meta_json);
     const convId = typeof row.conversation_id === 'string' ? row.conversation_id.trim() : '';
     return {
       ...(convId ? { conversationId: convId } : {}),
-      ...(externalSessionId ? { externalSessionId } : {}),
+      ...refHints,
     };
   } catch {
     return {};
+  }
+}
+
+function listConversationAgyEpochSessionIds(facade: DaemonServiceFacade, conversationId?: string): string[] {
+  const convId = conversationId?.trim();
+  const db = convId ? (facade as FacadeInternals).store?.database : undefined;
+  if (!db || !convId) return [];
+  try {
+    const rows = db.prepare(
+      `SELECT DISTINCT external_session_id FROM session_epochs
+       WHERE conversation_id = ? AND harness = 'agy' AND external_session_id IS NOT NULL AND external_session_id != ''
+       ORDER BY epoch_no DESC LIMIT 24`,
+    ).all(convId) as Array<{ external_session_id?: string | null }>;
+    return rows.map((r) => (typeof r.external_session_id === 'string' ? r.external_session_id.trim() : '')).filter(Boolean);
+  } catch {
+    return [];
   }
 }
 
@@ -194,6 +216,38 @@ function lookupMessageHintsSafe(facade: DaemonServiceFacade, key: string) {
   return lookupAgySessionHints(facade, key);
 }
 
+function resolveAgySessionWithFallbacks(
+  facade: DaemonServiceFacade,
+  input: z.infer<typeof AgySubagentSessionRequestSchema>,
+  options?: SubagentSessionRoutesOptions,
+) {
+  const msgHints = input.messageId ? lookupMessageConversationAndSession(facade, input.messageId) : {};
+  const convId = input.conversationId?.trim() || msgHints.conversationId;
+  const convHints = lookupAgySessionHints(facade, convId);
+  const stateDir = readAgyStateDir(facade, options);
+  const explicitParent = input.parentExternalSessionId?.trim() || undefined;
+  const primaryParent = explicitParent || msgHints.externalSessionId || convHints.externalSessionId;
+  const agyAccountId = input.agyAccountId?.trim() || msgHints.agyAccountId || convHints.agyAccountId;
+  const baseReq = {
+    ...input,
+    conversationId: convId,
+    agyAccountId,
+    stateDir,
+    ...(options?.agyRoots ? { agyRoots: options.agyRoots } : {}),
+  };
+  const first = resolveAgySubagentSession({ ...baseReq, parentExternalSessionId: primaryParent });
+  if (first.available || explicitParent) return first;
+
+  const tried = new Set<string>(primaryParent ? [primaryParent] : []);
+  for (const epochExtId of listConversationAgyEpochSessionIds(facade, convId)) {
+    if (tried.has(epochExtId)) continue;
+    tried.add(epochExtId);
+    const hit = resolveAgySubagentSession({ ...baseReq, parentExternalSessionId: epochExtId });
+    if (hit.available) return hit;
+  }
+  return primaryParent ? resolveAgySubagentSession({ ...baseReq, parentExternalSessionId: undefined }) : first;
+}
+
 export function buildSubagentSessionRoutes(
   facade: DaemonServiceFacade,
   helpers: HttpRouteHelpers,
@@ -211,14 +265,7 @@ export function buildSubagentSessionRoutes(
     }),
     route('POST', '/api/subagents/agy-session', async ({ req, res }) => {
       const input = parseSchema(AgySubagentSessionRequestSchema, await readJsonBody(req));
-      const hints = lookupAgySessionHints(facade, input.conversationId);
-      const snapshot = resolveAgySubagentSession({
-        ...input,
-        parentExternalSessionId: input.parentExternalSessionId?.trim() || hints.externalSessionId,
-        agyAccountId: input.agyAccountId?.trim() || hints.agyAccountId,
-        stateDir: readAgyStateDir(facade, options),
-        ...(options?.agyRoots ? { agyRoots: options.agyRoots } : {}),
-      });
+      const snapshot = resolveAgySessionWithFallbacks(facade, input, options);
       sendJson(res, 200, { ok: true, data: snapshot });
     }),
     route('POST', '/api/subagents/agy-status-batch', async ({ req, res }) => {

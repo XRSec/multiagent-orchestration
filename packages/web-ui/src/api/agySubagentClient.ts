@@ -9,6 +9,7 @@ import { DaemonApiError, normalizeBaseUrl } from './daemonClient.ts';
 
 export interface AgySubagentSessionRequest {
   conversationId?: string;
+  messageId?: string;
   parentExternalSessionId?: string;
   agyAccountId?: string;
   roleLabel?: string;

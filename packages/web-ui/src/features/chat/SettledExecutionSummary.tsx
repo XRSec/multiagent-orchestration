@@ -42,12 +42,14 @@ export function extractTrajectoryRef(meta?: Record<string, unknown>): MessageTra
   if (!harness || !externalSessionId) return null;
   const turnId = pickRefStr(rec, 'turnId');
   const cwd = pickRefStr(rec, 'cwd');
+  const agyAccountId = pickRefStr(rec, 'agyAccountId');
   return {
     harness,
     externalSessionId,
     ...(turnId ? { turnId } : {}),
     ...(typeof rec.epochNo === 'number' ? { epochNo: rec.epochNo } : {}),
     ...(cwd ? { cwd } : {}),
+    ...(agyAccountId ? { agyAccountId } : {}),
   };
 }
 
