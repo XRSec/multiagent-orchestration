@@ -1,0 +1,118 @@
+/**
+ * Purpose: Cindy-aligned styles for WorkbenchLinkChip inline deep-link pills and ComposerLinkRefStrip preview strip.
+ * Context: Consumed by WorkbenchLinkChip.tsx and ComposerLinkRefStrip.tsx using only tokens.css custom properties.
+ * Exports/Usage: Stylesheet imported by WorkbenchLinkChip.tsx and ComposerLinkRefStrip.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-workbench-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(320px, 64vw);
+  padding: 1px 8px 1px 6px;
+  margin: 0 2px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  vertical-align: middle;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-instant),
+    border-color var(--motion-instant),
+    color var(--motion-instant);
+}
+
+.mbot-workbench-link-chip:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.mbot-workbench-link-chip:focus-visible {
+  outline: none;
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring-soft);
+}
+
+.mbot-workbench-link-chip--composer {
+  margin: 0;
+  padding: 2px 8px;
+  max-width: min(280px, 60vw);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-workbench-link-chip__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.mbot-workbench-link-chip__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-workbench-link-chip__kind {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+}
+
+.mbot-composer-link-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-composer-link-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.mbot-composer-link-item__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-instant),
+    border-color var(--motion-instant),
+    color var(--motion-instant);
+}
+
+.mbot-composer-link-item__remove:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.mbot-composer-link-item__remove:focus-visible {
+  outline: none;
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring-soft);
+}

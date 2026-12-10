@@ -14,7 +14,6 @@ use crate::daemon_supervisor::{
 use crate::macos_accel::{self, AppNapGuard};
 use crate::tray::{self, TrayState};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex as StdMutex};
 use tauri::{AppHandle, Manager, State};
@@ -75,19 +74,6 @@ pub async fn apply_keep_broker_alive(
     Ok(build_desktop_status(&sup, &cfg))
 }
 
-pub fn build_osascript_args(title: &str, body: &str) -> Vec<String> {
-    vec![
-        "-e".to_string(),
-        "on run argv".to_string(),
-        "-e".to_string(),
-        "display notification (item 2 of argv) with title (item 1 of argv)".to_string(),
-        "-e".to_string(),
-        "end run".to_string(),
-        "--".to_string(),
-        title.to_string(),
-        body.to_string(),
-    ]
-}
 
 fn validate_and_save_workspace(
     selected: &Path,
@@ -252,26 +238,16 @@ pub async fn restart_broker(
 }
 
 #[tauri::command]
-pub async fn show_native_notification(title: String, body: String) -> Result<(), String> {
+pub async fn show_native_notification(title: String, body: String) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
-        let args = build_osascript_args(&title, &body);
-        let status = Command::new("/usr/bin/osascript")
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|err| format!("Failed to invoke osascript: {err}"))?;
-        if !status.success() {
-            return Err(format!("osascript notification exited with {status}"));
-        }
+        crate::macos_notif::send_macos_app_notification(&title, &body)
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (title, body);
+        Ok(false)
     }
-    Ok(())
 }
 
 pub fn resolve_valid_default_dir(default_path: Option<&str>) -> Option<PathBuf> {
@@ -343,16 +319,12 @@ mod tests {
         dir
     }
 
-    #[test]
-    fn osascript_args_never_interpolate_user_text() {
-        let title = "Hello \"World\"; do shell script \"evil\"";
-        let body = "Line1\nLine2 'quoted'";
-        let args = build_osascript_args(title, body);
-        let script_joined = args[..7].join(" ");
-        assert!(!script_joined.contains("evil"));
-        assert!(!script_joined.contains("Line2"));
-        assert_eq!(args[7], title);
-        assert_eq!(args[8], body);
+    #[tokio::test]
+    async fn show_native_notification_returns_false_when_unbundled() {
+        let delivered = show_native_notification("MBot".to_string(), "in-app fallback".to_string())
+            .await
+            .expect("ok");
+        assert!(!delivered);
     }
 
     #[test]

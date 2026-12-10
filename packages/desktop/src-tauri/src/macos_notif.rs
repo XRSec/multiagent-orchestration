@@ -1,0 +1,108 @@
+// Purpose: Native macOS UNUserNotificationCenter delivery with safe unbundled binary detection.
+// Context: Sends notifications branded as MBot.app when bundled, and safely skips UNUserNotificationCenter in `cargo test` / `tauri dev`.
+// Exports: has_app_bundle, send_macos_app_notification.
+// Prerequisites: macOS objc2-foundation (NSBundle, NSString), objc2-user-notifications 0.3, and block2 0.6.
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
+        UNNotificationSound, UNUserNotificationCenter,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Once;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NOTIF_AUTH_ONCE: Once = Once::new();
+    static NOTIF_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    pub(super) fn next_notification_id() -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = NOTIF_SEQ.fetch_add(1, Ordering::Relaxed);
+        format!("mbot-{nanos}-{seq}")
+    }
+
+    /// Returns true only when running inside a macOS .app bundle with a valid CFBundleIdentifier.
+    pub fn has_app_bundle() -> bool {
+        NSBundle::mainBundle().bundleIdentifier().is_some()
+    }
+
+    fn ensure_authorization_requested(center: &UNUserNotificationCenter) {
+        NOTIF_AUTH_ONCE.call_once(|| {
+            let auth_handler = RcBlock::new(|_granted: Bool, _err: *mut NSError| {});
+            center.requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert
+                    | UNAuthorizationOptions::Sound
+                    | UNAuthorizationOptions::Badge,
+                &auth_handler,
+            );
+        });
+    }
+
+    /// Delivers a native macOS UserNotification when bundled; returns Ok(false) safely when unbundled.
+    pub fn send_macos_app_notification(title: &str, body: &str) -> Result<bool, String> {
+        if !has_app_bundle() {
+            return Ok(false);
+        }
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        ensure_authorization_requested(&center);
+
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setBody(&NSString::from_str(body));
+        let sound = UNNotificationSound::defaultSound();
+        content.setSound(Some(&sound));
+
+        let request_id = NSString::from_str(&next_notification_id());
+        let request =
+            UNNotificationRequest::requestWithIdentifier_content_trigger(&request_id, &content, None);
+        center.addNotificationRequest_withCompletionHandler(&request, None);
+        Ok(true)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod imp {
+    pub fn has_app_bundle() -> bool {
+        false
+    }
+
+    pub fn send_macos_app_notification(_title: &str, _body: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
+#[allow(unused_imports)]
+pub use imp::has_app_bundle;
+pub use imp::send_macos_app_notification;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_app_bundle_returns_false_under_cargo_test() {
+        assert!(!has_app_bundle());
+    }
+
+    #[test]
+    fn send_macos_app_notification_returns_ok_false_safely_when_unbundled() {
+        let res = send_macos_app_notification("MBot", "hello");
+        assert_eq!(res, Ok(false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn next_notification_id_is_unique_and_prefixed() {
+        let a = imp::next_notification_id();
+        let b = imp::next_notification_id();
+        assert!(a.starts_with("mbot-"));
+        assert_ne!(a, b);
+    }
+}

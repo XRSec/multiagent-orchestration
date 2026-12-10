@@ -9,6 +9,7 @@ mod config;
 mod daemon_http;
 mod daemon_supervisor;
 mod macos_accel;
+mod macos_notif;
 mod node_resolver;
 mod quit_policy;
 mod tray;

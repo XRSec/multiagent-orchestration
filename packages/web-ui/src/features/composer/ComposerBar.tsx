@@ -22,6 +22,7 @@ import { resolveDefaultModeAvailability, type ProviderAvailabilityContext } from
 import { AttachmentStrip } from './AttachmentStrip.tsx';
 import { ArchivedConversationBar } from './ArchivedConversationBar.tsx';
 import { ComposerAddButton } from './ComposerAddButton.tsx';
+import { ComposerLinkRefStrip } from './ComposerLinkRefStrip.tsx';
 import { ComposerMessageEditBanner } from './ComposerMessageEditBanner.tsx';
 import { ComposerQueueEditBanner } from './ComposerQueueEditBanner.tsx';
 import { ComposerQueuePanel } from './ComposerQueuePanel.tsx';
@@ -37,6 +38,7 @@ import {
   resolveConversationLeadHarness,
   resolveConversationPermissionMode,
 } from './composerModel.ts';
+import { removeInternalWorkbenchLinkFromDraft } from '../../utils/workbenchLinkChip.ts';
 import { useComposerState } from './useComposerState.ts';
 import { useSlashCommandController } from './useSlashCommandController.ts';
 import './composer.css';
@@ -393,6 +395,13 @@ function ComposerSurface(p: ComposerSurfaceProps) {
         error={state.imageAttachments.error}
         onRemove={state.imageAttachments.removeAttachment}
         onDismissError={state.imageAttachments.clearError}
+      />
+      <ComposerLinkRefStrip
+        draft={state.draft}
+        onRemoveLink={(href) => {
+          const nextDraft = removeInternalWorkbenchLinkFromDraft(state.draft, href);
+          state.updateDraft(nextDraft, Math.min(state.cursorPos, nextDraft.length));
+        }}
       />
       <ComposerInputField state={state} compact={compact} placeholder={p.placeholder} onKeyDown={p.onKeyDown} />
       <ComposerNoticeBanner slashNotice={p.slashNotice} sendError={state.sendError} onDismissSlashNotice={p.onDismissSlashNotice} onDismissSendError={state.dismissError} />

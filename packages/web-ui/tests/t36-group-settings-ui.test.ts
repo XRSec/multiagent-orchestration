@@ -306,7 +306,9 @@ test('GroupSettingsDrawer renders all 4 sections, disables last-member remove, a
   ]);
 
   const partners = makePartners();
-  const twoMemberGroup = makeGroupConversation({ meta: { distillModeManualOff: true } });
+  const twoMemberGroup = makeGroupConversation({
+    meta: { distillModeManualOff: true, extraDirs: ['/repo/linked-project'] },
+  });
   const html = renderToStaticMarkup(
     createElement(GroupSettingsDrawer, {
       open: true,
@@ -317,7 +319,8 @@ test('GroupSettingsDrawer renders all 4 sections, disables last-member remove, a
   );
 
   assert.equal(html.includes('架构讨论群'), true);
-  assert.equal(html.includes('/repo/group-app'), true);
+  assert.equal(html.includes('/repo/linked-project'), true);
+  assert.equal(html.includes('data-testid="group-settings-dedicated-cwd"'), false);
   assert.equal(html.includes('未指定时负责人接话'), true);
   assert.equal(html.includes('仅 @ 点名回复'), true);
   assert.equal(html.includes('全员回复'), false);

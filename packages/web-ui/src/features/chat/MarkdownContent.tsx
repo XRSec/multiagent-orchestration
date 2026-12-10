@@ -14,6 +14,8 @@ import {
 } from './markdownParser.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
+import { parseInternalWorkbenchLink } from '../../utils/workbenchLinkChip.ts';
+import { WorkbenchLinkChip } from './WorkbenchLinkChip.tsx';
 import {
   formatFileChipLabel,
   isInlineFileChipCandidate,
@@ -57,6 +59,13 @@ function renderCodeSpan(text: string, key: string): ReactNode {
 }
 
 function renderLinkSpan(href: string, label: string, key: string): ReactNode {
+  const internalLink = parseInternalWorkbenchLink(href);
+  if (internalLink) {
+    const trimmedLabel = label.trim();
+    const trimmedHref = href.trim();
+    const explicitLabel = trimmedLabel && trimmedLabel !== trimmedHref ? trimmedLabel : undefined;
+    return <WorkbenchLinkChip key={key} link={internalLink} explicitLabel={explicitLabel} />;
+  }
   const ref = parseFileReference(href);
   if (ref) {
     const trimmedHref = href.trim();

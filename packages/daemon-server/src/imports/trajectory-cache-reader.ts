@@ -12,6 +12,7 @@ import type { ChatMessageRecord } from '../contracts.ts';
 import { discoverAntigravityVariantDirs } from './antigravity-source.ts';
 import { parseAntigravityTranscript, resolveAntigravityTranscriptPath } from './antigravity-transcript.ts';
 import { parseClaudeSession } from './claude-source.ts';
+import { selectMatchedTurn } from './trajectory-turn-matcher.ts';
 import {
   resolveImportSourceRoots,
   type ImportSourceRoots,
@@ -336,25 +337,6 @@ function parseRawSessionTurns(
     agentName: null,
   });
   return pairMessagesIntoTurns(parsed.messages);
-}
-
-function selectMatchedTurn(
-  turns: readonly SessionTrajectoryTurn[],
-  turnId?: string,
-  messageContent?: string,
-): SessionTrajectoryTurn | undefined {
-  if (turns.length === 0) return undefined;
-  if (turnId) {
-    const byId = turns.find((t) => t.turnId === turnId);
-    if (byId) return byId;
-  }
-  const normalizedContent = messageContent?.trim();
-  if (normalizedContent) {
-    for (let i = turns.length - 1; i >= 0; i -= 1) {
-      if (turns[i].content.trim() === normalizedContent) return turns[i];
-    }
-  }
-  return turns[turns.length - 1];
 }
 
 export class TrajectoryCacheReader {

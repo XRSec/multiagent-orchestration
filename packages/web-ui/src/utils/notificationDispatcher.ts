@@ -158,8 +158,8 @@ async function invokeDesktopNativeNotification(
   const invoke = win?.__TAURI__?.core?.invoke ?? win?.__TAURI_INTERNALS__?.invoke;
   if (typeof invoke !== 'function') return false;
   try {
-    await invoke('show_native_notification', { title: notification.title, body: notification.body });
-    return true;
+    const delivered = await invoke('show_native_notification', { title: notification.title, body: notification.body });
+    return delivered !== false;
   } catch {
     return false;
   }
@@ -236,7 +236,10 @@ export async function dispatchNotificationForStreamEnvelope(
   if (shouldSuppressNotificationForActiveView(notification, isWindowFocused, context)) return false;
 
   if (isTauriDesktopRuntime(win)) {
-    return invokeDesktopNativeNotification(win, notification);
+    if (await invokeDesktopNativeNotification(win, notification)) {
+      return true;
+    }
+    return dispatchHttpFallback(win, doc, notification, true, runtime);
   }
   if (tryBrowserNativeNotification(win, notification, context)) {
     return true;

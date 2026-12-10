@@ -32,6 +32,7 @@ import {
   type SubagentPaneEntry,
 } from '../../types/index.ts';
 import { usePopoverDismiss } from './ConversationHeaderBadges.tsx';
+import { extractGroupExtraDirs } from './GroupWorkspaceDirsSection.tsx';
 import { SubagentBreadcrumbSwitcher } from './SubagentBreadcrumbSwitcher.tsx';
 
 export interface ConversationRouteBreadcrumbsProps {
@@ -43,6 +44,12 @@ function getCwdBasename(cwd: string): string {
   if (!cleaned) return '';
   const parts = cleaned.split('/').filter(Boolean);
   return parts[parts.length - 1] ?? cleaned;
+}
+
+const DEDICATED_GROUP_WORKSPACE_RE = /(?:^|[\\/])workspaces[\\/]groups[\\/]conv_[^\\/]+[\\/]?$/i;
+
+export function isDedicatedGroupWorkspacePath(cwd: string): boolean {
+  return DEDICATED_GROUP_WORKSPACE_RE.test(cwd.trim());
 }
 
 function isToolCallNodeRunning(
@@ -254,10 +261,23 @@ function Level2ConvBreadcrumb({
   );
 }
 
-function resolveProjectLabel(conversation: ConversationRecord): string {
+export interface ResolvedProjectCrumb {
+  readonly label: string;
+  readonly title: string;
+}
+
+export function resolveProjectLabel(conversation: ConversationRecord): ResolvedProjectCrumb {
   const isDedicatedPartner = Boolean(conversation.dedicatedPartnerId?.trim());
-  if (isDedicatedPartner || !conversation.cwd) return '';
-  return getCwdBasename(conversation.cwd);
+  if (isDedicatedPartner || !conversation.cwd) return { label: '', title: '' };
+  if (!isDedicatedGroupWorkspacePath(conversation.cwd)) {
+    return { label: getCwdBasename(conversation.cwd), title: conversation.cwd };
+  }
+  const extraDirs = extractGroupExtraDirs(conversation.meta);
+  if (extraDirs.length === 0) return { label: '', title: '' };
+  const primaryLabel = getCwdBasename(extraDirs[0]);
+  if (!primaryLabel) return { label: '', title: '' };
+  const label = extraDirs.length > 1 ? `${primaryLabel} +${extraDirs.length - 1}` : primaryLabel;
+  return { label, title: extraDirs.join('\n') };
 }
 
 function ProjectCrumbSegment({ cwd, label }: { cwd: string; label: string }) {
@@ -326,7 +346,7 @@ export function ConversationRouteBreadcrumbs({ conversation }: ConversationRoute
   usePopoverDismiss(switcherOpen, convWrapRef, closeSwitcher);
   useEffect(() => { setSwitcherOpen(false); }, [conversation.id]);
 
-  const projectLabel = resolveProjectLabel(conversation);
+  const projectCrumb = resolveProjectLabel(conversation);
   const activeLast = route.activePanes[route.activePanes.length - 1] ?? null;
   const rememberedLast = route.rememberedPanes[route.rememberedPanes.length - 1] ?? null;
   const selectedPane = route.isL3Active ? activeLast : rememberedLast;
@@ -343,7 +363,7 @@ export function ConversationRouteBreadcrumbs({ conversation }: ConversationRoute
   return (
     <nav className="mbot-breadcrumbs" aria-label="会话路由面包屑" data-testid="conversation-breadcrumbs">
       {activeLast ? <BreadcrumbBackButton targetDepth={activeLast.depth} /> : null}
-      <ProjectCrumbSegment cwd={conversation.cwd} label={projectLabel} />
+      <ProjectCrumbSegment cwd={projectCrumb.title} label={projectCrumb.label} />
       <Level2ConvBreadcrumb
         conversation={conversation} isL3Active={route.isL3Active} rankedOptions={rankedOptions}
         selectedPane={selectedPane} switcherOpen={switcherOpen} convWrapRef={convWrapRef}

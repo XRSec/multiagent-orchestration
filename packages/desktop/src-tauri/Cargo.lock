@@ -1854,10 +1854,12 @@ dependencies = [
 name = "mbot-desktop"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "dirs 6.0.0",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-user-notifications",
  "objc2-web-kit",
  "rfd",
  "serde",
@@ -2203,6 +2205,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]

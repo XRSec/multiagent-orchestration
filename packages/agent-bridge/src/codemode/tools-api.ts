@@ -72,6 +72,7 @@ import {
   type WorkflowStageStatusInput,
 } from './workflow-tools.ts';
 import { createCodemodeDispatchTools, type CodemodeDispatchTools, type GroupDispatchToolBridge } from './dispatch-tools.ts';
+import { describeCodemodeTools, type DescribeCodemodeToolsResult } from './tool-schemas.ts';
 
 export {
   createCodemodeBoardTools, InMemoryBlackboardReader,
@@ -142,6 +143,7 @@ export interface CodemodeToolsApi
     cwd?: string;
     timeoutMs?: number;
   }): Promise<ReadonlyCliResult>;
+  describe_tools?(input?: { names?: readonly string[] }): Promise<DescribeCodemodeToolsResult>;
 }
 
 export interface CreateCodemodeToolsApiOptions {
@@ -484,6 +486,9 @@ export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): 
         workspaceRoot: options.workspaceRoot,
         timeoutMs: input.timeoutMs,
       });
+    },
+    async describe_tools(input) {
+      return describeCodemodeTools(input);
     },
   };
 }

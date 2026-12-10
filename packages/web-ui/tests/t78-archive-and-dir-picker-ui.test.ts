@@ -145,7 +145,7 @@ test('Part A: ComposerBar renders ArchivedConversationBar on archived conversati
   }
 });
 
-test('Part B: GroupWorkspaceDirsSection renders read-only dedicated cwd + copy and bound project picker in both Desktop and Web modes', async () => {
+test('Part B: GroupWorkspaceDirsSection hides dedicated cwd and renders bound project picker in both Desktop and Web modes', async () => {
   ensureTsxHooks();
   const [{ createElement }, { renderToStaticMarkup }, { GroupWorkspaceDirsSection }] = await Promise.all([
     import('react'),
@@ -164,11 +164,11 @@ test('Part B: GroupWorkspaceDirsSection renders read-only dedicated cwd + copy a
 
   for (const isDesktop of [false, true]) {
     const html = renderToStaticMarkup(createElement(GroupWorkspaceDirsSection, { ...commonProps, isDesktop }));
-    assert.equal(html.includes('群专属目录（主目录）'), true);
-    assert.equal(html.includes('data-testid="group-settings-dedicated-cwd"'), true);
-    assert.equal(html.includes('/data/mbot/groups/conv-grp-1'), true);
-    assert.equal(html.includes('data-testid="group-settings-copy-cwd"'), true);
-    assert.equal(html.includes('存放群记忆、临时文件与附件，不污染项目仓库'), true);
+    assert.equal(html.includes('群专属目录（主目录）'), false);
+    assert.equal(html.includes('data-testid="group-settings-dedicated-cwd"'), false);
+    assert.equal(html.includes('/data/mbot/groups/conv-grp-1'), false);
+    assert.equal(html.includes('data-testid="group-settings-copy-cwd"'), false);
+    assert.equal(html.includes('存放群记忆、临时文件与附件，不污染项目仓库'), false);
     assert.equal(html.includes('data-testid="group-settings-cwd-input"'), false);
     assert.equal(html.includes('data-testid="group-settings-save-cwd"'), false);
     assert.equal(html.includes('data-testid="group-settings-pick-cwd"'), false);

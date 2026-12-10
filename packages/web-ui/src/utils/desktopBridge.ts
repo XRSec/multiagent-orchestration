@@ -138,8 +138,8 @@ export async function notifyDesktopIfUnfocused(
   const invoke = resolveTauriInvoke(win);
   if (!invoke) return false;
   try {
-    await invoke('show_native_notification', { title: payload.title, body: payload.body });
-    return true;
+    const delivered = await invoke('show_native_notification', { title: payload.title, body: payload.body });
+    return delivered !== false;
   } catch {
     return false;
   }

@@ -107,3 +107,10 @@ export {
   type StdioMcpPoolOptions,
   type StdioMcpToolDescriptor,
 } from './stdio-mcp-pool.ts';
+export {
+  CODEMODE_TOOL_SCHEMAS,
+  describeCodemodeTools,
+  type CodemodeToolSchemaEntry,
+  type DescribeCodemodeToolsInput,
+  type DescribeCodemodeToolsResult,
+} from './tool-schemas.ts';

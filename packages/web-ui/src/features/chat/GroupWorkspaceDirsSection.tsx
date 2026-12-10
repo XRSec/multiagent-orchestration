@@ -1,11 +1,11 @@
 /**
- * Purpose: Read-only dedicated group directory display and bound project directories (--add-dir) editor for GroupSettingsDrawer.
- * Context: Shows read-only primary group cwd with copy CTA and manages extraDirs via manual input, native Desktop picker, or DirectoryPickerModal.
- * Exports/Usage: Export extractGroupExtraDirs, GroupWorkspaceDirsSectionProps, and GroupWorkspaceDirsSection.
+ * Purpose: Bound project directories (--add-dir) editor for GroupSettingsDrawer.
+ * Context: Manages extraDirs via manual input, native Desktop picker, or DirectoryPickerModal while hiding internal group workspace paths.
+ * Exports/Usage: Export extractGroupExtraDirs, mergeGroupExtraDir, GroupWorkspaceDirsSectionProps, and GroupWorkspaceDirsSection.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/serverProfilesStore.ts, ../../utils/desktopBridge.ts, ./DirectoryPickerModal.tsx.
  */
 import { useEffect, useState } from 'react';
-import { Check, Copy, FolderOpen, X } from 'lucide-react';
+import { FolderOpen, X } from 'lucide-react';
 import { Button, Input, showToast } from '../../components/ui/index.ts';
 import { isRemoteServerActive } from '../../store/serverProfilesStore.ts';
 import { isTauriDesktopRuntime, pickDirectory } from '../../utils/desktopBridge.ts';
@@ -62,40 +62,6 @@ export function mergeGroupExtraDir(
   if (seen.has(trimmed) || next.length >= MAX_GROUP_EXTRA_DIRS) return null;
   next.push(trimmed);
   return next;
-}
-
-function DedicatedGroupCwdField(props: {
-  readonly cwd: string;
-  readonly copiedCwd: boolean;
-  readonly onCopy: () => void;
-}) {
-  return (
-    <div className="mbot-gs-field">
-      <span className="mbot-gs-field-label">群专属目录（主目录）</span>
-      <div className="mbot-gs-cwd-row">
-        <span
-          className="mbot-gs-cwd-path"
-          data-testid="group-settings-dedicated-cwd"
-          title={props.cwd}
-        >
-          {props.cwd || '未设置'}
-        </span>
-        <Button
-          variant="secondary"
-          size="xs"
-          disabled={!props.cwd}
-          aria-label="复制群专属目录"
-          title={props.copiedCwd ? '已复制' : '复制群专属目录'}
-          data-testid="group-settings-copy-cwd"
-          onClick={props.onCopy}
-        >
-          {props.copiedCwd ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-          <span>{props.copiedCwd ? '已复制' : '复制'}</span>
-        </Button>
-      </div>
-      <p className="mbot-gs-section__hint">存放群记忆、临时文件与附件，不污染项目仓库</p>
-    </div>
-  );
 }
 
 function ExtraDirsList(props: {
@@ -239,7 +205,6 @@ export function GroupWorkspaceDirsSection(props: GroupWorkspaceDirsSectionProps)
 
   return (
     <div className="mbot-gs-dirs-group">
-      <DedicatedGroupCwdField cwd={props.cwd} copiedCwd={props.copiedCwd} onCopy={props.onCopyCwd} />
       <ExtraDirsSection
         extraDirs={props.extraDirs}
         draft={extraDirDraft}

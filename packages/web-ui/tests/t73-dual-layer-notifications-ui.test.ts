@@ -239,6 +239,30 @@ test('Layer 1 routes to Tauri show_native_notification in Desktop runtime', asyn
   assert.equal(doc.title, 'MBot');
 });
 
+test('Layer 1 falls back to in-app toast when unbundled Desktop returns false from show_native_notification', async () => {
+  const toasts: Array<{ kind: string; title: string; detail?: string }> = [];
+  const win: NotificationWindowLike = {
+    __TAURI__: {
+      core: {
+        invoke: async <T = unknown>() => false as T,
+      },
+    },
+  };
+  const doc = createEventTargetDoc('MBot', false).doc;
+  const env = makeNotificationEnvelope(makeNotification({ title: 'Dev Title', body: 'Dev Body' }));
+
+  const delivered = await dispatchNotificationForStreamEnvelope(
+    env,
+    {},
+    { win, doc, enabled: true, onToast: (t) => toasts.push(t) },
+  );
+  assert.equal(delivered, true);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0]?.title, 'Dev Title');
+  assert.equal(toasts[0]?.detail, 'Dev Body');
+  assert.equal(doc.title, '(1) MBot');
+});
+
 test('Layer 2a routes to Web Notification API with tag dedupe and click focus/navigation', async () => {
   const created: Array<{ title: string; options?: { body?: string; tag?: string }; instance: BrowserNotificationLike }> = [];
   let closed = false;

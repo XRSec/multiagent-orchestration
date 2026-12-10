@@ -213,7 +213,7 @@ test('extractGroupExtraDirs normalizes, deduplicates, and caps extraDirs at 16',
   assert.equal(extractGroupExtraDirs({ extraDirs: overLimit }).length, 16);
 });
 
-test('GroupSettingsDrawer SSR renders read-only dedicated cwd, extraDirs rows, add bar, unified picker button, and --add-dir hint', async () => {
+test('GroupSettingsDrawer SSR hides dedicated cwd while rendering extraDirs rows, add bar, unified picker button, and --add-dir hint', async () => {
   ensureTsxHooks();
   const [{ createElement }, { renderToStaticMarkup }, { GroupSettingsDrawer }] = await Promise.all([
     import('react'),
@@ -233,9 +233,9 @@ test('GroupSettingsDrawer SSR renders read-only dedicated cwd, extraDirs rows, a
     ),
   );
 
-  assert.equal(webHtml.includes('data-testid="group-settings-dedicated-cwd"'), true);
-  assert.equal(webHtml.includes('/repo/group-app'), true);
-  assert.equal(webHtml.includes('data-testid="group-settings-copy-cwd"'), true);
+  assert.equal(webHtml.includes('data-testid="group-settings-dedicated-cwd"'), false);
+  assert.equal(webHtml.includes('/repo/group-app'), false);
+  assert.equal(webHtml.includes('data-testid="group-settings-copy-cwd"'), false);
   assert.equal(webHtml.includes('data-testid="group-settings-cwd-input"'), false);
   assert.equal(webHtml.includes('data-testid="group-settings-save-cwd"'), false);
   assert.equal(webHtml.includes('data-testid="group-settings-pick-cwd"'), false);
@@ -255,7 +255,8 @@ test('GroupSettingsDrawer SSR renders read-only dedicated cwd, extraDirs rows, a
       createElement(GroupSettingsDrawer, { open: true, docked: true, conversation: conv, partners, onClose: () => undefined }),
     ),
   );
-  assert.equal(desktopHtml.includes('data-testid="group-settings-dedicated-cwd"'), true);
+  assert.equal(desktopHtml.includes('data-testid="group-settings-dedicated-cwd"'), false);
+  assert.equal(desktopHtml.includes('data-testid="group-settings-copy-cwd"'), false);
   assert.equal(desktopHtml.includes('data-testid="group-settings-cwd-input"'), false);
   assert.equal(desktopHtml.includes('data-testid="group-settings-pick-cwd"'), false);
   assert.equal(desktopHtml.includes('data-testid="group-settings-pick-extra-dir"'), true);
