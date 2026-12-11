@@ -13,6 +13,7 @@ import type {
   DispatchJobRecord,
   DispatchJobStatus,
   DispatchJobTargetKind,
+  DispatchWakePolicy,
   WorkerQuestionRecord,
   WorkerQuestionStatus,
 } from '../contracts-dispatch.ts';
@@ -36,6 +37,8 @@ CREATE TABLE IF NOT EXISTS group_dispatch_jobs (
   title TEXT NOT NULL,
   brief TEXT NOT NULL,
   affair_key TEXT,
+  wave_id TEXT DEFAULT NULL,
+  wake_policy TEXT NOT NULL DEFAULT 'each',
   blocked_by_json TEXT NOT NULL DEFAULT '[]',
   priority INTEGER NOT NULL DEFAULT 100,
   result_summary TEXT,
@@ -127,6 +130,11 @@ function asOptString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+function parseWakePolicy(value: unknown): DispatchWakePolicy {
+  if (value === 'on_error_or_wave_idle' || value === 'never') return value;
+  return 'each';
+}
+
 function parseStringArray(raw: unknown): string[] {
   if (typeof raw !== 'string' || raw.length === 0) return [];
   try {
@@ -155,6 +163,8 @@ function mapJobRow(row: SqlRow): DispatchJobRecord {
     title: String(row.title),
     brief: String(row.brief),
     affairKey: asOptString(row.affair_key),
+    waveId: asOptString(row.wave_id),
+    wakePolicy: parseWakePolicy(row.wake_policy),
     blockedByJobIds: parseStringArray(row.blocked_by_json),
     priority,
     resultSummary: asOptString(row.result_summary),
@@ -200,6 +210,8 @@ export interface CreateDispatchJobInput {
   readonly title: string;
   readonly brief: string;
   readonly affairKey?: string | null;
+  readonly waveId?: string | null;
+  readonly wakePolicy?: DispatchWakePolicy;
   readonly blockedByJobIds?: readonly string[];
   readonly priority?: number;
   readonly resultSummary?: string | null;
@@ -242,21 +254,44 @@ function buildJobPatchColumns(patch: UpdateDispatchJobPatch, nowIso: string): {
 } {
   const clauses: string[] = ['updated_at = ?'];
   const values: SQLInputValue[] = [patch.updatedAt ?? nowIso];
-  const assign = (col: string, val: SQLInputValue) => {
-    clauses.push(`${col} = ?`);
-    values.push(val);
-  };
-  if (patch.runId !== undefined) assign('run_id', patch.runId);
-  if (patch.mode !== undefined) assign('mode', patch.mode);
-  if (patch.writePaths !== undefined) assign('write_paths_json', JSON.stringify(normalizeLeasePaths(patch.writePaths)));
-  if (patch.status !== undefined) assign('status', patch.status);
-  if (patch.brief !== undefined) assign('brief', patch.brief);
-  if (patch.blockedByJobIds !== undefined) assign('blocked_by_json', JSON.stringify([...patch.blockedByJobIds]));
-  if (patch.priority !== undefined) assign('priority', patch.priority);
-  if (patch.resultSummary !== undefined) assign('result_summary', patch.resultSummary);
-  if (patch.errorMessage !== undefined) assign('error_message', patch.errorMessage);
-  if (patch.completedAt !== undefined) assign('completed_at', patch.completedAt);
+  const entries: Array<[string, SQLInputValue | undefined]> = [
+    ['run_id', patch.runId],
+    ['mode', patch.mode],
+    ['write_paths_json', patch.writePaths !== undefined ? JSON.stringify(normalizeLeasePaths(patch.writePaths)) : undefined],
+    ['status', patch.status],
+    ['brief', patch.brief],
+    ['blocked_by_json', patch.blockedByJobIds !== undefined ? JSON.stringify([...patch.blockedByJobIds]) : undefined],
+    ['priority', patch.priority],
+    ['result_summary', patch.resultSummary],
+    ['error_message', patch.errorMessage],
+    ['completed_at', patch.completedAt],
+  ];
+  for (const [col, val] of entries) {
+    if (val !== undefined) {
+      clauses.push(`${col} = ?`);
+      values.push(val);
+    }
+  }
   return { clauses, values };
+}
+
+function optVal<T>(value: T | undefined | null, fallback: T | null = null): T | null {
+  return value === undefined ? fallback : value;
+}
+
+function buildCreateJobRowParams(id: string, input: CreateDispatchJobInput, now: string, updatedAt: string): SQLInputValue[] {
+  const writePaths = normalizeLeasePaths(input.writePaths ?? []);
+  const blockedBy = [...(input.blockedByJobIds ?? [])];
+  return [
+    id, input.conversationId, optVal(input.threadId), path.resolve(input.cwd),
+    input.parentPartnerId, input.targetPartnerId, input.targetKind,
+    optVal(input.runId), input.mode, JSON.stringify(writePaths), input.delivery,
+    input.status, input.title, input.brief, optVal(input.affairKey),
+    optVal(input.waveId), input.wakePolicy ?? 'each',
+    JSON.stringify(blockedBy), input.priority ?? 100,
+    optVal(input.resultSummary), optVal(input.errorMessage),
+    now, updatedAt, optVal(input.completedAt),
+  ];
 }
 
 export class DispatchJobStore {
@@ -265,30 +300,32 @@ export class DispatchJobStore {
   constructor(db: DatabaseSync) {
     this.#db = db;
     this.#db.exec(DISPATCH_JOB_SCHEMA_SQL);
+    this.#migrateLegacyColumns();
+  }
+
+  #migrateLegacyColumns(): void {
+    const rows = this.#db.prepare('PRAGMA table_info(group_dispatch_jobs)').all() as Array<{ name?: unknown }>;
+    const cols = new Set(rows.map((r) => String(r.name)));
+    if (!cols.has('wave_id')) {
+      this.#db.exec('ALTER TABLE group_dispatch_jobs ADD COLUMN wave_id TEXT DEFAULT NULL;');
+    }
+    if (!cols.has('wake_policy')) {
+      this.#db.exec("ALTER TABLE group_dispatch_jobs ADD COLUMN wake_policy TEXT NOT NULL DEFAULT 'each';");
+    }
+    this.#db.exec('CREATE INDEX IF NOT EXISTS idx_group_dispatch_jobs_conv_wave ON group_dispatch_jobs(conversation_id, wave_id);');
   }
 
   createJob(input: CreateDispatchJobInput): DispatchJobRecord {
     const id = input.id ?? `djob_${randomUUID()}`;
     const now = input.createdAt ?? new Date().toISOString();
     const updatedAt = input.updatedAt ?? now;
-    const resolvedCwd = path.resolve(input.cwd);
-    const writePaths = normalizeLeasePaths(input.writePaths ?? []);
-    const blockedBy = [...(input.blockedByJobIds ?? [])];
     this.#db.prepare(
       `INSERT INTO group_dispatch_jobs (
         id, conversation_id, thread_id, cwd, parent_partner_id, target_partner_id, target_kind,
-        run_id, mode, write_paths_json, delivery, status, title, brief, affair_key,
+        run_id, mode, write_paths_json, delivery, status, title, brief, affair_key, wave_id, wake_policy,
         blocked_by_json, priority, result_summary, error_message, created_at, updated_at, completed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id, input.conversationId, input.threadId ?? null, resolvedCwd,
-      input.parentPartnerId, input.targetPartnerId, input.targetKind,
-      input.runId ?? null, input.mode, JSON.stringify(writePaths), input.delivery,
-      input.status, input.title, input.brief, input.affairKey ?? null,
-      JSON.stringify(blockedBy), input.priority ?? 100,
-      input.resultSummary ?? null, input.errorMessage ?? null,
-      now, updatedAt, input.completedAt ?? null,
-    );
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(...buildCreateJobRowParams(id, input, now, updatedAt));
     return this.getJob(id)!;
   }
 
@@ -308,6 +345,13 @@ export class DispatchJobStore {
     const rows = this.#db
       .prepare('SELECT * FROM group_dispatch_jobs WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC')
       .all(conversationId) as SqlRow[];
+    return rows.map(mapJobRow);
+  }
+
+  listJobsByWave(conversationId: string, waveId: string): DispatchJobRecord[] {
+    const rows = this.#db
+      .prepare('SELECT * FROM group_dispatch_jobs WHERE conversation_id = ? AND wave_id = ? ORDER BY created_at ASC, rowid ASC')
+      .all(conversationId, waveId) as SqlRow[];
     return rows.map(mapJobRow);
   }
 

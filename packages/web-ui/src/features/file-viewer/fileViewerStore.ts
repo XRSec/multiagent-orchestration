@@ -91,10 +91,33 @@ export function refreshFileViewer(): void {
   });
 }
 
-export function markFileChangedIfOpen(editedPaths: readonly string[], cwd?: string): void {
+export interface FileChangedMatchOptions {
+  resolvedPath?: string | null;
+  extraDirs?: readonly string[];
+}
+
+function collectCandidateCwds(cwd?: string, extraDirs?: readonly string[]): Array<string | undefined> {
+  const candidateCwds: Array<string | undefined> = [cwd];
+  if (!extraDirs) return candidateCwds;
+  for (const dir of extraDirs) {
+    if (dir && !candidateCwds.includes(dir)) candidateCwds.push(dir);
+  }
+  return candidateCwds;
+}
+
+export function markFileChangedIfOpen(
+  editedPaths: readonly string[],
+  cwd?: string,
+  options?: FileChangedMatchOptions,
+): void {
   if (!state.open || !state.filePath || editedPaths.length === 0 || state.fileChangedNotice) return;
-  const openPath = state.filePath;
-  const matched = editedPaths.some((edited) => isSameWorkspaceFilePath(openPath, edited, state.cwd, cwd));
+  const openPaths = options?.resolvedPath ? [options.resolvedPath, state.filePath] : [state.filePath];
+  const candidateCwds = collectCandidateCwds(cwd, options?.extraDirs);
+  const matched = editedPaths.some((edited) =>
+    openPaths.some((openPath) =>
+      candidateCwds.some((candCwd) => isSameWorkspaceFilePath(openPath, edited, state.cwd, candCwd)),
+    ),
+  );
   if (!matched) return;
   emitState({
     ...state,

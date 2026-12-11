@@ -383,12 +383,13 @@ describe('Track T45 Gemini-native skills discovery, projection & per-turn inject
     await withTempHome(hostHomeDir, async () => {
       const artifact = await registry.compilePartner('coder', 'agy', workspaceRoot);
       assert.ok(artifact.snapshot.resolvedSkills.some((s) => s.name === 'native-oracle'));
-      assert.ok(artifact.addDirs?.includes(registry.runtimeAgyDir));
+      const partnerRuntimeDir = path.join(registry.runtimeAgyDir, 'partners', 'coder');
+      assert.ok(artifact.addDirs?.includes(partnerRuntimeDir));
 
-      const projectedSkillMd = path.join(registry.runtimeAgyDir, '.agents', 'skills', 'native-oracle', 'SKILL.md');
+      const projectedSkillMd = path.join(partnerRuntimeDir, '.agents', 'skills', 'native-oracle', 'SKILL.md');
       assert.equal(fs.existsSync(projectedSkillMd), true);
 
-      const runtimeAgentMd = fs.readFileSync(path.join(registry.runtimeAgyDir, '.agents', 'agents', 'coder.md'), 'utf8');
+      const runtimeAgentMd = fs.readFileSync(path.join(partnerRuntimeDir, '.agents', 'agents', 'coder.md'), 'utf8');
       assert.match(runtimeAgentMd, /inheritCustomizations:\s*false/);
       assert.match(runtimeAgentMd, /skills:\s*\r?\n\s*-\s*"?native-oracle"?/);
     });
@@ -575,7 +576,7 @@ describe('Track T45 Gemini-native skills discovery, projection & per-turn inject
       assert.ok(sentPrompts[0].includes(path.join(fs.realpathSync(nativeSkillDir), 'SKILL.md')));
       assert.ok(sentPrompts[0].includes(path.join(fs.realpathSync(inlineSkillDir), 'SKILL.md')));
 
-      const agySkillsDir = path.join(coordinator.sessionPool.registry.runtimeAgyDir, '.agents', 'skills');
+      const agySkillsDir = path.join(coordinator.sessionPool.registry.runtimeAgyDir, 'partners', 'lead', '.agents', 'skills');
       assert.equal(fs.existsSync(path.join(agySkillsDir, 'native-explicit', 'SKILL.md')), true);
       assert.equal(fs.existsSync(path.join(agySkillsDir, 'inline-skill', 'SKILL.md')), true);
       assert.equal(fs.readFileSync(manifestPath, 'utf8'), manifestBefore);

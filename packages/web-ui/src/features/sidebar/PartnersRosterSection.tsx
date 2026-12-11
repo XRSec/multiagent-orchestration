@@ -22,6 +22,15 @@ import {
   getPartnerRosterStatus,
   type PartnerRosterStatus,
 } from './sidebarSelectors.ts';
+import {
+  DEFAULT_PARTNER_SORT_BY,
+  PARTNER_SORT_OPTIONS,
+  setPartnerSortBy,
+  sortPartnerRosterItems,
+  useSidebarSectionSort,
+  type PartnerSortBy,
+} from './sidebarSectionSort.ts';
+import { SectionSortMenu } from './SectionSortMenu.tsx';
 
 export interface PartnersRosterSectionProps {
   partners: readonly RegisteredPartnerRecord[];
@@ -35,6 +44,8 @@ export interface PartnersRosterSectionProps {
   permissionsByConv: Record<string, PermissionTicketRecord[]>;
   messagesByScope: Record<ScopeKey, ChatMessageRecord[]>;
   effectiveReadSeqByConv: Record<string, number>;
+  partnerSortBy?: PartnerSortBy;
+  onChangePartnerSortBy?: (sortBy: PartnerSortBy) => void;
   onToggleCollapsed: (collapsed: boolean) => void;
   onActivatePartner: (partner: RegisteredPartnerRecord) => void;
 }
@@ -173,8 +184,8 @@ function ExpandedPartnerRow({ item, selected, onActivate }: { item: PartnerWithS
   );
 }
 
-export function PartnersRosterSection(props: PartnersRosterSectionProps) {
-  const items: PartnerWithStatus[] = props.partners.map((p) => ({
+function buildSortedPartnerItems(props: PartnersRosterSectionProps, sortBy: PartnerSortBy): PartnerWithStatus[] {
+  const rawItems: PartnerWithStatus[] = props.partners.map((p) => ({
     partner: p,
     status: getPartnerRosterStatus({
       partnerId: p.partnerId,
@@ -186,32 +197,75 @@ export function PartnersRosterSection(props: PartnersRosterSectionProps) {
       lastReadSeqByConv: props.effectiveReadSeqByConv,
     }),
   }));
+  return sortPartnerRosterItems({
+    items: rawItems,
+    sortBy,
+    allPartners: props.partners,
+    sortedConversations: props.sortedConversations,
+    messagesByScope: props.messagesByScope,
+  });
+}
+
+function PartnersRosterHeader(props: {
+  readonly count: number;
+  readonly collapsed: boolean;
+  readonly sortBy: PartnerSortBy;
+  readonly onChangeSortBy: (sortBy: PartnerSortBy) => void;
+  readonly onToggleCollapsed: (collapsed: boolean) => void;
+}) {
   const ChevronIcon = props.collapsed ? ChevronRight : ChevronDown;
+  return (
+    <div className="mbot-partners-header">
+      <button
+        type="button"
+        className="mbot-section-header mbot-partners-header__toggle"
+        aria-expanded={!props.collapsed}
+        onClick={() => props.onToggleCollapsed(!props.collapsed)}
+      >
+        <span className="mbot-section-header__title">伙伴</span>
+        <span className="mbot-section-header__count">{props.count}</span>
+        <ChevronIcon size={13} strokeWidth={1.8} className="mbot-section-header__chevron" aria-hidden="true" />
+      </button>
+      <SectionSortMenu
+        sectionLabel="伙伴"
+        options={PARTNER_SORT_OPTIONS}
+        value={props.sortBy}
+        defaultValue={DEFAULT_PARTNER_SORT_BY}
+        onChange={props.onChangeSortBy}
+        testId="partners-sort-btn"
+      />
+    </div>
+  );
+}
+
+export function PartnersRosterSection(props: PartnersRosterSectionProps) {
+  const sectionSort = useSidebarSectionSort();
+  const activeSortBy = props.partnerSortBy ?? sectionSort.partnerSortBy;
+  const handleSortChange = props.onChangePartnerSortBy ?? setPartnerSortBy;
+  const items = buildSortedPartnerItems(props, activeSortBy);
 
   return (
     <section className="mbot-roster-section" aria-label="伙伴列表">
-      <button type="button" className="mbot-section-header" aria-expanded={!props.collapsed} onClick={() => props.onToggleCollapsed(!props.collapsed)}>
-        <span className="mbot-section-header__title">伙伴</span>
-        <span className="mbot-section-header__count">{items.length}</span>
-        <ChevronIcon size={13} strokeWidth={1.8} className="mbot-section-header__chevron" aria-hidden="true" />
-      </button>
+      <PartnersRosterHeader
+        count={items.length}
+        collapsed={props.collapsed}
+        sortBy={activeSortBy}
+        onChangeSortBy={handleSortChange}
+        onToggleCollapsed={props.onToggleCollapsed}
+      />
       {items.length === 0 ? (
         <p className="mbot-quiet-empty">{props.searchQuery.trim() ? '无匹配伙伴' : '暂无已注册伙伴'}</p>
       ) : props.collapsed ? (
         <CollapsedPartnerStrip
-          items={items}
-          sidebarWidth={props.sidebarWidth}
-          activeNav={props.activeNav}
-          activeConversationId={props.activeConversationId}
-          onActivatePartner={props.onActivatePartner}
+          items={items} sidebarWidth={props.sidebarWidth} activeNav={props.activeNav}
+          activeConversationId={props.activeConversationId} onActivatePartner={props.onActivatePartner}
           onExpand={() => props.onToggleCollapsed(false)}
         />
       ) : (
         <div className="mbot-partner-rows" role="list">
           {items.map((e) => (
             <ExpandedPartnerRow
-              key={e.partner.partnerId}
-              item={e}
+              key={e.partner.partnerId} item={e}
               selected={props.activeNav === 'chat' && e.status.latestDmId !== null && e.status.latestDmId === props.activeConversationId}
               onActivate={() => props.onActivatePartner(e.partner)}
             />

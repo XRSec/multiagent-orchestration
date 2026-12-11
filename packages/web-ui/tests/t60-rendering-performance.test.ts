@@ -361,7 +361,8 @@ describe('T60.3 Memoized MarkdownContent and MessageBubble', () => {
     assert.equal((MessageBubble as unknown as { $$typeof?: symbol }).$$typeof, REACT_MEMO_SYMBOL);
 
     const mdSrc = readSrc('features/chat/MarkdownContent.tsx');
-    assert.match(mdSrc, /useMemo\(\(\) => parseMarkdownBlocks\(content\), \[content\]\)/);
+    assert.match(mdSrc, /useMemo\(\s*\(\) => splitMarkdownForStreaming\(content, streaming\)/);
+    assert.match(mdSrc, /computeIncrementalSettledBlocks\(settledSource/);
     assert.match(mdSrc, /useMemo\(\s*\(\) => lines\.map\(\(line\) => tokenizeCodeLine\(line, lang\)\),/);
 
     const mdHtml = renderToStaticMarkup(createElement(MarkdownContent, { content: '# Heading\n\n```ts\nconst x = 1;\n```' }));
@@ -401,13 +402,12 @@ describe('T60.4 Cross-platform CSS off-screen skipping and zero scroll-layer bac
     assert.equal(/backdrop-filter\s*:/i.test(queueCss), false, 'composerQueue.css must not use backdrop-filter');
   });
 
-  it('applies content-visibility: auto with popover-safe guards to settled chat rows and sidebar rows', () => {
+  it('uses virtualized layout containment for chat rows and content-visibility: auto with popover guards for sidebar rows', () => {
     const chatCss = readSrc('features/chat/chat.css');
     const sidebarRowsCss = readSrc('features/sidebar/sidebarRowsAndRail.css');
 
-    assert.match(chatCss, /\.mbot-msg-row:not\(\.mbot-msg-row--editing\)[\s\S]*?content-visibility:\s*auto;/);
-    assert.match(chatCss, /contain-intrinsic-size:\s*auto\s+120px;/);
-    assert.match(chatCss, /\.mbot-msg-row:has\(\.mbot-msg-actions--menu-open\)[\s\S]*?content-visibility:\s*visible;/);
+    assert.match(chatCss, /\.mbot-chat-stream\s*\{[\s\S]*?overflow-anchor:\s*none;/);
+    assert.match(chatCss, /\.mbot-virtual-row\s*\{[\s\S]*?contain:\s*layout style;/);
 
     assert.match(sidebarRowsCss, /\.mbot-conv-row-wrap[\s\S]*?content-visibility:\s*auto;/);
     assert.match(sidebarRowsCss, /contain-intrinsic-size:\s*auto\s+40px;/);

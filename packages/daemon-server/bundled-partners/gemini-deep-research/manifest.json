@@ -21,7 +21,11 @@
     "search_web"
   ],
   "skillMode": "allowlist",
-  "skills": [],
+  "skills": [
+    "gemini-research-exporter",
+    "ego-browser",
+    "vps-headless-gemini"
+  ],
   "mcpMode": "allowlist",
   "mcpServers": [],
   "tags": [

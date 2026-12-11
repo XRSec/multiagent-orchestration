@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0, ../contracts.ts, and ./protocol.ts.
  */
 import type {
+  ForkExternalSessionRequest,
+  ForkExternalSessionResult,
   HarnessSessionHandle,
   ImageAttachment,
   NormalizedTurnEvent,
@@ -67,6 +69,8 @@ export class ManagedBrokerSession {
   getDescriptor(): BrokerSessionDescriptor {
     const extId = this.#handle.externalSessionId;
     const launchCommand = this.#handle.launchCommand;
+    const forkCapabilities = this.#handle.forkCapabilities;
+    const modelFallbackNotice = this.#handle.modelFallbackNotice;
     return {
       daemonSessionId: this.#handle.sessionId,
       ...(extId !== undefined ? { externalSessionId: extId } : {}),
@@ -76,6 +80,8 @@ export class ManagedBrokerSession {
       state: this.#state,
       snapshot: this.#handle.snapshot,
       ...(launchCommand !== undefined ? { launchCommand } : {}),
+      ...(forkCapabilities !== undefined ? { forkCapabilities } : {}),
+      ...(modelFallbackNotice !== undefined ? { modelFallbackNotice } : {}),
       lastSeq: this.#lastSeq,
       activeTurnId: this.#activeTurnId,
       pendingPermissions: [...this.#pendingPermissions.values()],
@@ -131,6 +137,15 @@ export class ManagedBrokerSession {
 
   abort(): Promise<void> {
     return this.#handle.abort();
+  }
+
+  forkExternalSession(request: ForkExternalSessionRequest): Promise<ForkExternalSessionResult> {
+    if (!this.#handle.forkExternalSession) {
+      throw Object.assign(new Error(`Harness "${this.#handle.harness}" does not support external session fork`), {
+        code: 'AGY_NATIVE_FORK_UNSUPPORTED',
+      });
+    }
+    return this.#handle.forkExternalSession(request);
   }
 
   async close(): Promise<void> {

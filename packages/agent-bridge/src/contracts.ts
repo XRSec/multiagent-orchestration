@@ -7,13 +7,13 @@
 import { z } from 'zod';
 import type { ExternalSkillSource } from './compiler/skill-projection-helper.ts';
 import type {
-  HarnessLaunchCommand,
-  McpServerSpec,
-  PartnerMcpConfig,
-  PeerActivityItem,
-  SessionRuntimeConfigPatch,
-  TurnUsageMetrics,
+  HarnessLaunchCommand, McpServerSpec, PartnerMcpConfig,
+  PeerActivityItem, SessionRuntimeConfigPatch, TurnUsageMetrics,
 } from './contracts-lease.ts';
+import type {
+  AgyAuthErrorDiagnostics, AgyForkCapabilities, AgyModelFallbackNotice,
+  AgyReauthKind, ForkExternalSessionRequest, ForkExternalSessionResult,
+} from './contracts-agy-1528.ts';
 
 // ---------------------------------------------------------------------------
 // Harness & Model Identifiers
@@ -99,18 +99,8 @@ export const PartnerManifestSchema = z.object({
   tags: z.array(z.string().min(1)).optional(),
 });
 export type PartnerManifest = z.infer<typeof PartnerManifestSchema>;
-export {
-  HttpMcpServerSpecSchema,
-  McpServerSpecSchema,
-  PartnerMcpConfigSchema,
-  StdioMcpServerSpecSchema,
-} from './contracts-lease.ts';
-export type {
-  HttpMcpServerSpec,
-  McpServerSpec,
-  PartnerMcpConfig,
-  StdioMcpServerSpec,
-} from './contracts-lease.ts';
+export { HttpMcpServerSpecSchema, McpServerSpecSchema, PartnerMcpConfigSchema, StdioMcpServerSpecSchema } from './contracts-lease.ts';
+export type { HttpMcpServerSpec, McpServerSpec, PartnerMcpConfig, StdioMcpServerSpec } from './contracts-lease.ts';
 
 export interface PartnerSourceBundle {
   partnerDir: string;
@@ -359,8 +349,8 @@ export type NormalizedTurnEvent = NormalizedTurnEventBase &
     | { kind: 'steer_applied'; text: string; outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }
     | { kind: 'permission_requested'; requestId: string; toolName: string; summary: string; options: PermissionOption[] }
     | { kind: 'permission_resolved'; requestId: string; outcome: 'selected' | 'cancelled'; optionId?: string }
-    | { kind: 'turn_completed'; stopReason: string; usage?: TurnUsageMetrics }
-    | { kind: 'turn_error'; code: string; message: string }
+    | { kind: 'turn_completed'; stopReason: string; usage?: TurnUsageMetrics; acpMessageId?: string; modelFallbackNotice?: AgyModelFallbackNotice }
+    | { kind: 'turn_error'; code: string; message: string; reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics }
   );
 
 export type SessionRunState = 'idle' | 'running' | 'closed' | 'errored';
@@ -383,6 +373,7 @@ export interface OpenPartnerSessionRequest {
   readonly daemonSessionId?: string;
   resumeExternalSessionId?: string;
   readonly forkSession?: boolean;
+  readonly forkAtMessageId?: string;
   artifact: CompiledPartnerArtifact;
   cwd: string;
   env?: Record<string, string>;
@@ -419,7 +410,10 @@ export interface HarnessSessionHandle {
   readonly harness: HarnessId;
   readonly snapshot: PartnerRuntimeSnapshot;
   readonly launchCommand?: HarnessLaunchCommand;
+  readonly forkCapabilities?: AgyForkCapabilities;
+  readonly modelFallbackNotice?: AgyModelFallbackNotice;
   getState(): DaemonSessionStateSnapshot;
+  forkExternalSession?(request: ForkExternalSessionRequest): Promise<ForkExternalSessionResult>;
   sendPrompt(input: { turnId?: string; text: string; attachments?: readonly ImageAttachment[] }): Promise<{ turnId: string }>;
   steer(input: { text: string; attachments?: readonly ImageAttachment[] }): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }>;
   respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean }): Promise<void>;
@@ -476,19 +470,15 @@ export interface InterruptReceipt {
 }
 
 export {
-  DEFAULT_HOT_LEASE_IDLE_MS,
-  DEFAULT_HOT_LEASE_TOKEN_WATERMARK,
-  SessionLeasePolicySchema,
-  buildHarnessLaunchCommand,
-  evaluateSessionLease,
-  formatShellCommand,
-  redactEnvForLaunch,
+  DEFAULT_HOT_LEASE_IDLE_MS, DEFAULT_HOT_LEASE_TOKEN_WATERMARK, SessionLeasePolicySchema,
+  buildHarnessLaunchCommand, evaluateSessionLease, formatShellCommand, redactEnvForLaunch,
 } from './contracts-lease.ts';
 export type {
-  BuildHarnessLaunchCommandInput,
-  HarnessLaunchCommand,
-  SessionLeaseDecision,
-  SessionLeaseEvaluationInput,
-  SessionLeasePolicy,
-  SessionLeaseState,
+  BuildHarnessLaunchCommandInput, HarnessLaunchCommand, SessionLeaseDecision,
+  SessionLeaseEvaluationInput, SessionLeasePolicy, SessionLeaseState,
 } from './contracts-lease.ts';
+export { AGY_REAUTH_KINDS } from './contracts-agy-1528.ts';
+export type {
+  AgyAuthErrorDiagnostics, AgyForkCapabilities, AgyModelFallbackNotice,
+  AgyReauthKind, ForkExternalSessionRequest, ForkExternalSessionResult,
+} from './contracts-agy-1528.ts';

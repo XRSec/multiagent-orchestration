@@ -4,12 +4,18 @@
  * Exports/Usage: Export PartnerGrantsSection from './PartnerGrantsSection.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts.
  */
-import { useEffect, useMemo } from 'react';
-import { Pin, ShieldCheck } from 'lucide-react';
-import { Badge } from '../../components/ui/index.ts';
+import { useEffect, useMemo, useState } from 'react';
+import { Pin, Plus, ShieldCheck } from 'lucide-react';
+import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import type { PartnerSkillGrant } from '../../types/index.ts';
 import type { PartnerEditorDraft } from './partnerEditorModel.ts';
+import { PartnerBotSkillImportDialog } from './PartnerBotSkillImportDialog.tsx';
+import {
+  buildSkillGrantTogglePatch,
+  buildSkillPinTogglePatch,
+  mergePartnerSkillPoolItems,
+  type CapabilityToggleItem,
+} from './partnerSettingsModel.ts';
 import { filterSelectablePartners } from './partnerVisibility.ts';
 import './partnerGrants.css';
 
@@ -19,77 +25,80 @@ interface PartnerGrantsSectionProps {
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }
 
-function toggleSkillEnabled(
-  current: Record<string, PartnerSkillGrant>,
-  skillId: string,
-  enabled: boolean,
-): Record<string, PartnerSkillGrant> {
-  const prev = current[skillId];
-  return {
-    ...current,
-    [skillId]: { enabled, pinned: enabled ? Boolean(prev?.pinned) : false },
-  };
-}
-
-function toggleSkillPinned(
-  current: Record<string, PartnerSkillGrant>,
-  skillId: string,
-  pinned: boolean,
-): Record<string, PartnerSkillGrant> {
-  return {
-    ...current,
-    [skillId]: { enabled: true, pinned },
-  };
-}
-
 function toggleDelegatePartner(current: readonly string[], partnerId: string): string[] {
   return current.includes(partnerId)
     ? current.filter((id) => id !== partnerId)
     : [...current, partnerId];
 }
 
-function SkillGrantsField({
-  skillRows,
-  skillGrants,
+function SkillGrantRow({
+  skill,
+  draft,
   readOnly,
   onPatch,
 }: {
-  skillRows: ReadonlyArray<{ id: string; name: string; description: string }>;
-  skillGrants: Record<string, PartnerSkillGrant>;
+  skill: CapabilityToggleItem;
+  draft: PartnerEditorDraft;
   readOnly: boolean;
+  onPatch: (patch: Partial<PartnerEditorDraft>) => void;
+}) {
+  const pinned = Boolean(skill.pinned);
+  return (
+    <div className="mbot-pedit-grant-row">
+      <label className="mbot-pedit-grant-check">
+        <input type="checkbox" checked={skill.enabled} disabled={readOnly} onChange={(e) => onPatch(buildSkillGrantTogglePatch(draft, skill.id, e.target.checked))} />
+        <span className="mbot-pedit-grant-name">{skill.name}</span>
+        <span className="mbot-pedit-grant-id">{skill.id}</span>
+        {skill.pool ? (
+          <Badge tone={skill.pool === 'bot' ? 'info' : 'outline'} size="xs">
+            {skill.pool === 'bot' ? 'Bot 专用库' : '全局'}
+          </Badge>
+        ) : null}
+      </label>
+      <button
+        type="button"
+        disabled={readOnly || !skill.enabled}
+        aria-pressed={pinned}
+        aria-label={`置顶技能 ${skill.name}`}
+        className={`mbot-pedit-pin-btn${pinned ? ' mbot-pedit-pin-btn--active' : ''}`}
+        onClick={() => onPatch(buildSkillPinTogglePatch(draft, skill.id, !pinned))}
+      >
+        <Pin size={11} aria-hidden="true" /><span>{pinned ? '已置顶' : '置顶'}</span>
+      </button>
+    </div>
+  );
+}
+
+function SkillGrantsField({
+  skillRows,
+  draft,
+  readOnly,
+  onOpenBotImport,
+  onPatch,
+}: {
+  skillRows: readonly CapabilityToggleItem[];
+  draft: PartnerEditorDraft;
+  readOnly: boolean;
+  onOpenBotImport: () => void;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
   return (
     <div className="mbot-pedit-field">
-      <label className="mbot-pedit-label">Workspace Skill Grants（勾选启用，可置顶注入）</label>
+      <div className="mbot-pedit-label-row">
+        <label className="mbot-pedit-label">Workspace &amp; Bot Skill Grants（勾选启用，可置顶注入）</label>
+        {!readOnly ? (
+          <Button type="button" variant="secondary" size="xs" data-testid="grants-add-bot-skill-btn" onClick={onOpenBotImport}>
+            <Plus size={12} /><span>导入 / 新增 Bot 技能</span>
+          </Button>
+        ) : null}
+      </div>
       {skillRows.length === 0 ? (
-        <div className="mbot-pedit-hint">能力库暂无已注册 Skill，可在「伙伴与能力中心 → 能力库」中创建或导入。</div>
+        <div className="mbot-pedit-hint">能力库暂无已注册 Skill，可点击右上角「导入 / 新增 Bot 技能」或在「伙伴与能力中心 → 能力库」中创建或导入。</div>
       ) : (
         <div className="mbot-pedit-grants-grid">
-          {skillRows.map((skill) => {
-            const grant = skillGrants[skill.id];
-            const enabled = Boolean(grant?.enabled);
-            const pinned = Boolean(grant?.pinned);
-            return (
-              <div key={skill.id} className="mbot-pedit-grant-row">
-                <label className="mbot-pedit-grant-check">
-                  <input type="checkbox" checked={enabled} disabled={readOnly} onChange={(e) => onPatch({ skillGrants: toggleSkillEnabled(skillGrants, skill.id, e.target.checked) })} />
-                  <span className="mbot-pedit-grant-name">{skill.name}</span>
-                  <span className="mbot-pedit-grant-id">{skill.id}</span>
-                </label>
-                <button
-                  type="button"
-                  disabled={readOnly || !enabled}
-                  aria-pressed={pinned}
-                  aria-label={`置顶技能 ${skill.name}`}
-                  className={`mbot-pedit-pin-btn${pinned ? ' mbot-pedit-pin-btn--active' : ''}`}
-                  onClick={() => onPatch({ skillGrants: toggleSkillPinned(skillGrants, skill.id, !pinned) })}
-                >
-                  <Pin size={11} aria-hidden="true" /><span>{pinned ? '已置顶' : '置顶'}</span>
-                </button>
-              </div>
-            );
-          })}
+          {skillRows.map((skill) => (
+            <SkillGrantRow key={skill.id} skill={skill} draft={draft} readOnly={readOnly} onPatch={onPatch} />
+          ))}
         </div>
       )}
     </div>
@@ -128,21 +137,20 @@ function DelegatePartnersField({
 }
 
 export function PartnerGrantsSection({ draft, readOnly, onPatch }: PartnerGrantsSectionProps) {
-  const skills = useDaemonStore((s) => s.capabilities.skills);
+  const globalSkills = useDaemonStore((s) => s.capabilities.skills);
+  const botSkills = useDaemonStore((s) => s.capabilities.botSkills);
   const partners = useDaemonStore((s) => s.partners);
+  const [importOpen, setImportOpen] = useState(false);
 
+  const totalSkillsCount = globalSkills.length + (botSkills?.length ?? 0);
   useEffect(() => {
-    if (skills.length === 0) void daemonStore.loadCapabilities().catch(() => undefined);
-  }, [skills.length]);
+    if (totalSkillsCount === 0) void daemonStore.loadCapabilities().catch(() => undefined);
+  }, [totalSkillsCount]);
 
-  const skillRows = useMemo(() => {
-    const map = new Map<string, { id: string; name: string; description: string }>();
-    for (const s of skills) map.set(s.id, { id: s.id, name: s.name, description: s.description });
-    for (const key of Object.keys(draft.skillGrants)) {
-      if (!map.has(key)) map.set(key, { id: key, name: key, description: '已挂载技能' });
-    }
-    return Array.from(map.values());
-  }, [skills, draft.skillGrants]);
+  const skillRows = useMemo(
+    () => mergePartnerSkillPoolItems(globalSkills, botSkills, draft.skillGrants),
+    [globalSkills, botSkills, draft.skillGrants],
+  );
 
   const peerPartners = useMemo(
     () => filterSelectablePartners(partners).filter((p) => p.partnerId !== draft.id),
@@ -160,8 +168,14 @@ export function PartnerGrantsSection({ draft, readOnly, onPatch }: PartnerGrants
           {Object.values(draft.skillGrants).filter((g) => g.enabled).length} 技能 · {draft.delegatesTo.length} 委派
         </Badge>
       </div>
-      <SkillGrantsField skillRows={skillRows} skillGrants={draft.skillGrants} readOnly={readOnly} onPatch={onPatch} />
+      <SkillGrantsField skillRows={skillRows} draft={draft} readOnly={readOnly} onOpenBotImport={() => setImportOpen(true)} onPatch={onPatch} />
       <DelegatePartnersField peerPartners={peerPartners} delegatesTo={draft.delegatesTo} readOnly={readOnly} onPatch={onPatch} />
+      <PartnerBotSkillImportDialog
+        open={importOpen}
+        partnerId={draft.id}
+        onClose={() => setImportOpen(false)}
+        onBoundSkill={(skillId) => onPatch(buildSkillGrantTogglePatch(draft, skillId, true))}
+      />
     </section>
   );
 }

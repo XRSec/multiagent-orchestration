@@ -6,9 +6,16 @@
  */
 import type { CSSProperties } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import type { EngineQuotaGroup, QuotaPoolKind } from '../../types/index.ts';
 
-export type QuotaSeverity = 'normal' | 'warn' | 'crit';
+export type QuotaSeverity = 'normal' | 'warn' | 'crit' | 'unknown';
 export type QuotaWindowKind = '5h' | 'weekly' | 'other';
+
+export interface QuotaPoolPartition {
+  readonly pool: QuotaPoolKind;
+  readonly title: string;
+  readonly groups: readonly EngineQuotaGroup[];
+}
 
 export interface QuotaNoticeInput {
   readonly quotaGroups: readonly unknown[];
@@ -24,7 +31,7 @@ export interface QuotaNotice {
 }
 
 export interface QuotaBarProps {
-  readonly usedPercent: number;
+  readonly usedPercent: number | null;
   readonly showRemaining?: boolean;
   readonly size?: 'regular' | 'mini';
   readonly severity?: QuotaSeverity;
@@ -38,7 +45,61 @@ const SEVERITY_FILL_COLOR: Record<QuotaSeverity, string> = {
   normal: 'var(--status-ok)',
   warn: 'var(--status-warn)',
   crit: 'var(--status-danger)',
+  unknown: 'var(--border-strong)',
 };
+
+/** Normalizes nullable quota percentage to rounded integer [0, 100], preserving null as null. */
+export function normalizeQuotaPercent(percent: number | null | undefined): number | null {
+  if (typeof percent !== 'number' || !Number.isFinite(percent)) return null;
+  return Math.min(100, Math.max(0, Math.round(percent)));
+}
+
+/** Formats remaining percentage text without coercing null to 0%. */
+export function formatQuotaRemainingLabel(remainingPercent: number | null | undefined): string {
+  const normalized = normalizeQuotaPercent(remainingPercent);
+  return normalized === null ? '剩余 未知' : `剩余 ${normalized}%`;
+}
+
+/** Formats reset timestamp, treating null or zero/epoch-zero timestamps as unknown. */
+export function formatQuotaResetTimeLabel(resetTime: string | null | undefined): string {
+  const trimmed = resetTime?.trim();
+  if (!trimmed || trimmed === '0') return '重置时间未知';
+  const ts = Date.parse(trimmed);
+  if (Number.isFinite(ts)) {
+    if (ts <= 0) return '重置时间未知';
+    const formatted = new Date(ts).toLocaleString('zh-CN', {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+    return `重置 ${formatted}`;
+  }
+  return `重置 ${trimmed}`;
+}
+
+/** Classifies a quota group into Gemini primary pool, Claude/GPT (3P) secondary pool, or other. */
+export function resolveQuotaGroupPool(group: Pick<EngineQuotaGroup, 'groupName' | 'pool'>): QuotaPoolKind {
+  if (group.pool === 'gemini' || group.pool === '3p' || group.pool === 'other') return group.pool;
+  if (/gemini/i.test(group.groupName)) return 'gemini';
+  if (/claude|gpt|3p|anthropic|openai/i.test(group.groupName)) return '3p';
+  return 'other';
+}
+
+const POOL_TITLES: Record<QuotaPoolKind, string> = {
+  gemini: 'Gemini 配额池（主池）',
+  '3p': 'Claude / GPT 配额池（3P）',
+  other: '其他配额池',
+};
+
+/** Partitions quota groups into Gemini primary pool first, then Claude/GPT (3P), then other. */
+export function partitionQuotaGroupsByPool(groups: readonly EngineQuotaGroup[]): QuotaPoolPartition[] {
+  const buckets: Record<QuotaPoolKind, EngineQuotaGroup[]> = { gemini: [], '3p': [], other: [] };
+  for (const group of groups) {
+    buckets[resolveQuotaGroupPool(group)].push(group);
+  }
+  const order: readonly QuotaPoolKind[] = ['gemini', '3p', 'other'];
+  return order
+    .filter((pool) => buckets[pool].length > 0)
+    .map((pool) => ({ pool, title: POOL_TITLES[pool], groups: buckets[pool] }));
+}
 
 /** Clamps a quota percentage into [0, 100], returning 0 for non-finite inputs. */
 export function clampQuotaPercent(percent: number): number {
@@ -47,7 +108,8 @@ export function clampQuotaPercent(percent: number): number {
 }
 
 /** Resolves quota severity from usedPercent (remaining <=10% -> crit, <=30% -> warn, else normal). */
-export function quotaSeverity(usedPercent: number): QuotaSeverity {
+export function quotaSeverity(usedPercent: number | null): QuotaSeverity {
+  if (usedPercent === null || !Number.isFinite(usedPercent)) return 'unknown';
   const remaining = 100 - clampQuotaPercent(usedPercent);
   if (remaining <= 10) return 'crit';
   if (remaining <= 30) return 'warn';
@@ -74,6 +136,18 @@ export function formatQuotaWindowTag(windowLabel: string): string {
   return windowLabel;
 }
 
+function resolveQuotaBarMetrics(
+  usedPercent: number | null,
+  showRemaining: boolean,
+  severityOverride?: QuotaSeverity,
+): { readonly isUnknown: boolean; readonly displayedPercent: number; readonly severity: QuotaSeverity } {
+  const isUnknown = usedPercent === null || !Number.isFinite(usedPercent);
+  const clampedUsed = isUnknown ? 0 : clampQuotaPercent(usedPercent);
+  const displayedPercent = isUnknown ? 0 : (showRemaining ? 100 - clampedUsed : clampedUsed);
+  const severity = severityOverride ?? (isUnknown ? 'unknown' : quotaSeverity(clampedUsed));
+  return { isUnknown, displayedPercent, severity };
+}
+
 export function QuotaBar({
   usedPercent,
   showRemaining = false,
@@ -84,9 +158,7 @@ export function QuotaBar({
   ariaValueText,
   className,
 }: QuotaBarProps) {
-  const clampedUsed = clampQuotaPercent(usedPercent);
-  const displayedPercent = showRemaining ? 100 - clampedUsed : clampedUsed;
-  const severity = severityOverride ?? quotaSeverity(clampedUsed);
+  const { isUnknown, displayedPercent, severity } = resolveQuotaBarMetrics(usedPercent, showRemaining, severityOverride);
   const isMini = size === 'mini';
   const trackStyle: CSSProperties = {
     display: isMini ? 'inline-flex' : 'flex',
@@ -109,8 +181,8 @@ export function QuotaBar({
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(displayedPercent)}
-      aria-valuetext={ariaValueText}
+      aria-valuenow={isUnknown ? undefined : Math.round(displayedPercent)}
+      aria-valuetext={ariaValueText ?? (isUnknown ? '剩余 未知' : undefined)}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       data-severity={severity}

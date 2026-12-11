@@ -24,6 +24,7 @@ import {
   type ImportLocalCapabilitiesResult,
   type MemberRole,
   type PatchBlackboardDigestInput,
+  type SkillPoolKind,
   type SkillSyncUpdateResult,
   type SkillUpdatesSnapshot,
   type UpsertCapabilityMcpInput,
@@ -43,7 +44,7 @@ export interface Phase7OptionalClientMethods extends GroupSettingsOptionalClient
   getCapabilities?(): Promise<CapabilitiesSnapshot>;
   createCapabilitySkill?(input: UpsertCapabilitySkillInput): Promise<CapabilitySkillRecord>;
   updateCapabilitySkill?(id: string, input: Partial<UpsertCapabilitySkillInput>): Promise<CapabilitySkillRecord>;
-  deleteCapabilitySkill?(id: string): Promise<{ deleted: boolean }>;
+  deleteCapabilitySkill?(id: string, pool?: SkillPoolKind): Promise<{ deleted: boolean }>;
   createCapabilityMcp?(input: UpsertCapabilityMcpInput): Promise<CapabilityMcpServerRecord>;
   updateCapabilityMcp?(name: string, input: Partial<UpsertCapabilityMcpInput>): Promise<CapabilityMcpServerRecord>;
   deleteCapabilityMcp?(name: string): Promise<{ deleted: boolean }>;
@@ -74,7 +75,7 @@ export interface Phase7DaemonClientMethods extends GroupSettingsDaemonClientMeth
   getCapabilities(): Promise<CapabilitiesSnapshot>;
   createCapabilitySkill(input: UpsertCapabilitySkillInput): Promise<CapabilitySkillRecord>;
   updateCapabilitySkill(id: string, input: Partial<UpsertCapabilitySkillInput>): Promise<CapabilitySkillRecord>;
-  deleteCapabilitySkill(id: string): Promise<{ deleted: boolean }>;
+  deleteCapabilitySkill(id: string, pool?: SkillPoolKind): Promise<{ deleted: boolean }>;
   createCapabilityMcp(input: UpsertCapabilityMcpInput): Promise<CapabilityMcpServerRecord>;
   updateCapabilityMcp(name: string, input: Partial<UpsertCapabilityMcpInput>): Promise<CapabilityMcpServerRecord>;
   deleteCapabilityMcp(name: string): Promise<{ deleted: boolean }>;
@@ -189,12 +190,44 @@ function buildDiscoveredSkillsQuery(params?: { cwd?: string; partnerId?: string 
   return qs ? `?${qs}` : '';
 }
 
-function unwrapDiscoveredSkills(raw: unknown): DiscoveredSkillSummary[] {
-  if (Array.isArray(raw)) return raw as DiscoveredSkillSummary[];
-  if (raw && typeof raw === 'object' && 'items' in raw && Array.isArray((raw as { items?: unknown }).items)) {
-    return (raw as { items: DiscoveredSkillSummary[] }).items;
+function normalizeSkillRecord(raw: CapabilitySkillRecord, fallbackPool: SkillPoolKind): CapabilitySkillRecord {
+  const pool: SkillPoolKind = raw.pool === 'bot' || raw.pool === 'global' ? raw.pool : fallbackPool;
+  return { ...raw, pool };
+}
+
+export function normalizeCapabilitiesSnapshot(raw: unknown): CapabilitiesSnapshot {
+  if (!raw || typeof raw !== 'object') return { skills: [], botSkills: [], mcpServers: [] };
+  const obj = raw as Record<string, unknown>;
+  const rawSkills = Array.isArray(obj.skills) ? (obj.skills as CapabilitySkillRecord[]) : [];
+  const rawBotSkills = Array.isArray(obj.botSkills) ? (obj.botSkills as CapabilitySkillRecord[]) : [];
+  const globalSkills: CapabilitySkillRecord[] = [];
+  const botMap = new Map<string, CapabilitySkillRecord>();
+  for (const item of rawSkills) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.pool === 'bot') botMap.set(item.id, normalizeSkillRecord(item, 'bot'));
+    else globalSkills.push(normalizeSkillRecord(item, 'global'));
   }
-  return [];
+  for (const item of rawBotSkills) {
+    if (item && typeof item === 'object') botMap.set(item.id, normalizeSkillRecord(item, 'bot'));
+  }
+  const mcpServers = Array.isArray(obj.mcpServers) ? (obj.mcpServers as CapabilityMcpServerRecord[]) : [];
+  return { skills: globalSkills, botSkills: Array.from(botMap.values()), mcpServers };
+}
+
+function normalizeDiscoveredSkillItem(item: DiscoveredSkillSummary): DiscoveredSkillSummary {
+  if (item.pool === 'bot' || item.pool === 'global') return item;
+  if (item.source === 'bot-pool') return { ...item, pool: 'bot' };
+  if (item.source === 'mbot') return { ...item, pool: 'global' };
+  return item;
+}
+
+function unwrapDiscoveredSkills(raw: unknown): DiscoveredSkillSummary[] {
+  const list = Array.isArray(raw)
+    ? (raw as DiscoveredSkillSummary[])
+    : raw && typeof raw === 'object' && 'items' in raw && Array.isArray((raw as { items?: unknown }).items)
+      ? (raw as { items: DiscoveredSkillSummary[] }).items
+      : [];
+  return list.map(normalizeDiscoveredSkillItem);
 }
 
 function unwrapImportedSkill(raw: unknown): CapabilitySkillRecord {
@@ -206,13 +239,16 @@ function unwrapImportedSkill(raw: unknown): CapabilitySkillRecord {
 
 function buildCapabilityMethods(get: GetFn, send: SendFn) {
   return {
-    getCapabilities: () => get<CapabilitiesSnapshot>('/api/capabilities'),
+    getCapabilities: async () => normalizeCapabilitiesSnapshot(await get<unknown>('/api/capabilities')),
     createCapabilitySkill: (input: UpsertCapabilitySkillInput) =>
       send<CapabilitySkillRecord>('POST', '/api/capabilities/skills', input),
     updateCapabilitySkill: (id: string, input: Partial<UpsertCapabilitySkillInput>) =>
       send<CapabilitySkillRecord>('PUT', `/api/capabilities/skills/${encodeURIComponent(id)}`, input),
-    deleteCapabilitySkill: (id: string) =>
-      send<{ deleted: boolean }>('DELETE', `/api/capabilities/skills/${encodeURIComponent(id)}`),
+    deleteCapabilitySkill: (id: string, pool?: SkillPoolKind) =>
+      send<{ deleted: boolean }>(
+        'DELETE',
+        `/api/capabilities/skills/${encodeURIComponent(id)}${pool ? `?pool=${encodeURIComponent(pool)}` : ''}`,
+      ),
     createCapabilityMcp: (input: UpsertCapabilityMcpInput) =>
       send<CapabilityMcpServerRecord>('POST', '/api/capabilities/mcp', input),
     updateCapabilityMcp: (name: string, input: Partial<UpsertCapabilityMcpInput>) =>

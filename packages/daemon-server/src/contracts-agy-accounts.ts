@@ -49,7 +49,7 @@ export function getRecommendedModelWeightsForPlan(plan: AgyAccountPlan): Readonl
   return { ...(RECOMMENDED_MODEL_WEIGHTS[plan] ?? RECOMMENDED_MODEL_WEIGHTS.free) };
 }
 
-export const AGY_ACCOUNT_STATUSES = ['ready', 'cooldown', 'verification-required', 'paused'] as const;
+export const AGY_ACCOUNT_STATUSES = ['ready', 'cooldown', 'verification-required', 'paused', 'logged-out'] as const;
 export type AgyAccountStatus = (typeof AGY_ACCOUNT_STATUSES)[number];
 
 export interface AgyAccountMetadataRecord {
@@ -61,6 +61,7 @@ export interface AgyAccountMetadataRecord {
   readonly plan?: AgyAccountPlan;
   readonly modelWeights?: AgyModelWeights;
   readonly paused: boolean;
+  readonly loggedOut?: boolean;
   readonly weight: number;
   readonly concurrencyLimit: number | null;
   readonly verificationRequired: boolean;
@@ -86,11 +87,41 @@ export interface AntigravityBrowserLoginStatus {
   readonly lastError: string | null;
 }
 
+export interface AntigravityHeadlessLoginStatus {
+  readonly running: boolean;
+  readonly sessionId: string | null;
+  readonly authUrl: string | null;
+  readonly startedAt: string | null;
+  readonly stage: 'starting' | 'awaiting-code' | 'exchanging' | 'verifying' | null;
+  readonly lastError: string | null;
+}
+
 export interface AntigravityAccountsSnapshot {
   readonly strategy: AgyPoolStrategy;
   readonly defaultAccountId: string | null;
   readonly accounts: readonly AntigravityAccountSummary[];
   readonly browserLogin: AntigravityBrowserLoginStatus;
+  readonly headlessLogin?: AntigravityHeadlessLoginStatus;
+}
+
+export interface AgyHeadlessLoginStartResult {
+  readonly sessionId: string;
+  readonly authUrl: string;
+  readonly status: AntigravityHeadlessLoginStatus;
+  readonly snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyHeadlessLoginCompleteResult {
+  readonly account: AntigravityAccountSummary;
+  readonly action: 'created' | 'updated';
+  readonly snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyAccountLogoutResult {
+  readonly accountId: string;
+  readonly loggedOut: true;
+  readonly retiredSessions: number;
+  readonly snapshot: AntigravityAccountsSnapshot;
 }
 
 export interface ImportAgyAccountItemResult {
@@ -183,6 +214,16 @@ export const ImportLocalAgyAccountsBodySchema = z.object({
 export const StartAgyBrowserLoginBodySchema = z.object({
   label: z.string().trim().max(120).optional(),
   timeoutMs: z.number().int().min(5_000).max(600_000).optional(),
+});
+
+export const StartAgyHeadlessLoginBodySchema = z.object({
+  label: z.string().trim().max(120).optional(),
+  timeoutMs: z.number().int().min(10_000).max(600_000).optional(),
+});
+
+export const SubmitAgyHeadlessLoginCodeBodySchema = z.object({
+  sessionId: z.string().trim().min(1).optional(),
+  code: z.string().trim().min(1).max(4096),
 });
 
 export const UpdateAgyAccountBodySchema = z.object({
@@ -279,6 +320,7 @@ function buildSanitizedAgyRecord(
     plan: sanitizeAgyAccountPlan(r.plan, subscriptionTier),
     ...(modelWeights ? { modelWeights } : {}),
     paused: r.paused === true,
+    ...(r.loggedOut === true ? { loggedOut: true } : {}),
     weight: sanitizeNumber(r.weight, 1, 1, 100),
     concurrencyLimit: sanitizeNullablePositiveInt(r.concurrencyLimit),
     verificationRequired: r.verificationRequired === true,

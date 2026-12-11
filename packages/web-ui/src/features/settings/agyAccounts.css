@@ -93,6 +93,59 @@
   gap: 10px;
 }
 
+/* Headless (--no-browser) Login Box */
+.mbot-agy-headless-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-agy-headless-box__hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.mbot-agy-headless-url {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-agy-headless-url__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-agy-headless-url__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mbot-agy-headless-url__code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  word-break: break-all;
+  user-select: all;
+}
+
 /* Batch Token Paste Box */
 .mbot-agy-batch-box {
   display: flex;
@@ -232,6 +285,7 @@
 
 .mbot-agy-card__alert--danger { background-color: var(--status-danger-soft); color: var(--status-danger); }
 .mbot-agy-card__alert--warn { background-color: var(--status-warn-soft); color: var(--text-secondary); }
+.mbot-agy-card__alert--neutral { background-color: var(--bg-chip); color: var(--text-secondary); border: 1px solid var(--border-subtle); }
 .mbot-agy-card__verify-link {
   display: inline-flex;
   align-items: center;
@@ -242,12 +296,33 @@
 }
 .mbot-agy-card__error-text { color: var(--status-danger); word-break: break-word; }
 
+.mbot-agy-card__pools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+
+.mbot-agy-card__pool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-agy-card__pool-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
 .mbot-agy-card__quotas {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px 14px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
 }
 
 .mbot-agy-card__quota-item { display: flex; flex-direction: column; gap: 4px; }

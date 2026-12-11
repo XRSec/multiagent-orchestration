@@ -85,39 +85,55 @@ async function requestFileEnvelope<T>(
   throw new DaemonApiError(response.status, 'INVALID_ENVELOPE', `Missing { ok, data } envelope on ${routePath}`);
 }
 
+export interface ReadWorkspaceFileOptions {
+  signal?: AbortSignal;
+  conversationId?: string;
+}
+
 export function buildWorkspaceFileRawUrl(
   baseUrl: string,
   filePath: string,
   cwd?: string,
   cacheBust?: number | string,
+  conversationId?: string,
 ): string {
   const normalizedBase = normalizeBaseUrl(baseUrl);
   const params = new URLSearchParams();
   params.set('path', filePath);
   if (cwd && cwd.trim().length > 0) params.set('cwd', cwd.trim());
+  if (conversationId && conversationId.trim().length > 0) params.set('conversationId', conversationId.trim());
   if (cacheBust !== undefined && String(cacheBust).length > 0) params.set('v', String(cacheBust));
   return `${normalizedBase}/api/files/raw?${params.toString()}`;
+}
+
+function isAbortSignalLike(value: unknown): value is AbortSignal {
+  return typeof value === 'object' && value !== null && 'aborted' in value && !('conversationId' in value) && !('signal' in value);
 }
 
 export async function readWorkspaceFile(
   baseUrl: string,
   filePath: string,
   cwd?: string,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | ReadWorkspaceFileOptions,
+  conversationId?: string,
 ): Promise<WorkspaceFileReadResponseData> {
+  const signal = isAbortSignalLike(signalOrOptions) ? signalOrOptions : signalOrOptions?.signal;
+  const resolvedConvId = conversationId ?? (isAbortSignalLike(signalOrOptions) ? undefined : signalOrOptions?.conversationId);
   const params = new URLSearchParams();
   params.set('path', filePath);
   if (cwd && cwd.trim().length > 0) params.set('cwd', cwd.trim());
+  if (resolvedConvId && resolvedConvId.trim().length > 0) params.set('conversationId', resolvedConvId.trim());
   return requestFileEnvelope<WorkspaceFileReadResponseData>(baseUrl, `/api/files/read?${params.toString()}`, signal);
 }
 
 export async function searchWorkspaceFiles(
   baseUrl: string,
-  params: { cwd?: string; q?: string; limit?: number },
+  params: { cwd?: string; conversationId?: string; q?: string; limit?: number },
   signal?: AbortSignal,
 ): Promise<WorkspaceFileSearchResult> {
   const qs = new URLSearchParams();
   if (params.cwd && params.cwd.trim().length > 0) qs.set('cwd', params.cwd.trim());
+  if (params.conversationId && params.conversationId.trim().length > 0) qs.set('conversationId', params.conversationId.trim());
   if (params.q !== undefined && params.q.length > 0) qs.set('q', params.q);
   if (params.limit !== undefined && Number.isFinite(params.limit)) qs.set('limit', String(params.limit));
   const query = qs.toString();

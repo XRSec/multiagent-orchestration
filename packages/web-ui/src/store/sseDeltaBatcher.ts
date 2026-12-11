@@ -1,10 +1,16 @@
 /**
- * Purpose: Animation-frame batching for high-frequency SSE text_delta and thinking_delta turn events.
- * Context: Coalesces bursty streaming deltas to at most one React store commit per frame while preserving strict ordering before any non-delta event.
- * Exports/Usage: Export isBatchableDeltaEnvelope, createSseDeltaBatcher, DeltaBatcherOptions, and SseDeltaBatcher.
+ * Purpose: Animation-frame and visibility-aware batching for high-frequency SSE text_delta and thinking_delta turn events.
+ * Context: Coalesces bursty streaming deltas to at most one React store commit per frame, pauses delta commits when hidden, and flushes once on return to visible.
+ * Exports/Usage: Export isBatchableDeltaEnvelope, createSseDeltaBatcher, DeltaBatcherOptions, VisibilityAdapter, and SseDeltaBatcher.
  * Prerequisites: ../types/index.ts.
  */
 import type { DaemonStreamEnvelope } from '../types/index.ts';
+
+export interface VisibilityAdapter {
+  getVisibilityState(): string;
+  subscribe(listener: () => void): () => void;
+  setHiddenAttribute?(hidden: boolean): void;
+}
 
 export interface DeltaBatcherOptions {
   /** Force immediate synchronous passthrough (used when tests provide deterministic schedulers or opt out). */
@@ -13,6 +19,8 @@ export interface DeltaBatcherOptions {
   scheduleFrame?: (callback: () => void) => number;
   /** Frame cancellation override (defaults to globalThis.cancelAnimationFrame when present). */
   cancelFrame?: (handle: number) => void;
+  /** Visibility source override (defaults to globalThis.document when available). */
+  visibility?: VisibilityAdapter;
 }
 
 export interface SseDeltaBatcher {
@@ -20,6 +28,17 @@ export interface SseDeltaBatcher {
   flush(): void;
   dispose(): void;
   pendingCount(): number;
+  isVisibilityPaused(): boolean;
+}
+
+interface BatcherRuntime {
+  readonly schedule: ((cb: () => void) => number) | null;
+  readonly cancel: ((id: number) => void) | null;
+  readonly visibility: VisibilityAdapter;
+  readonly onFlush: (envelopes: readonly DaemonStreamEnvelope[]) => void;
+  pending: DaemonStreamEnvelope[];
+  frameHandle: number | null;
+  hidden: boolean;
 }
 
 export function isBatchableDeltaEnvelope(envelope: DaemonStreamEnvelope): boolean {
@@ -46,52 +65,87 @@ function resolveFrameScheduler(options?: DeltaBatcherOptions): {
   return { schedule, cancel };
 }
 
+function resolveVisibilityAdapter(options?: DeltaBatcherOptions): VisibilityAdapter {
+  if (options?.visibility) return options.visibility;
+  const doc = (globalThis as { document?: Document }).document;
+  if (!doc || typeof doc.addEventListener !== 'function') {
+    return { getVisibilityState: () => 'visible', subscribe: () => () => undefined };
+  }
+  return {
+    getVisibilityState: () => doc.visibilityState,
+    subscribe: (listener) => {
+      doc.addEventListener('visibilitychange', listener);
+      return () => doc.removeEventListener('visibilitychange', listener);
+    },
+    setHiddenAttribute: (hidden) => {
+      const root = doc.documentElement;
+      if (!root) return;
+      if (hidden) root.dataset.windowHidden = 'true';
+      else delete root.dataset.windowHidden;
+    },
+  };
+}
+
+function cancelScheduledFrame(rt: BatcherRuntime): void {
+  if (rt.frameHandle === null) return;
+  const handle = rt.frameHandle;
+  rt.frameHandle = null;
+  rt.cancel?.(handle);
+}
+
+function flushBatcher(rt: BatcherRuntime): void {
+  cancelScheduledFrame(rt);
+  if (rt.pending.length === 0) return;
+  const batch = rt.pending;
+  rt.pending = [];
+  rt.onFlush(batch);
+}
+
+function enqueueBatcherEnvelope(rt: BatcherRuntime, envelope: DaemonStreamEnvelope): void {
+  if (!rt.schedule || !isBatchableDeltaEnvelope(envelope)) {
+    flushBatcher(rt);
+    rt.onFlush([envelope]);
+    return;
+  }
+  rt.pending.push(envelope);
+  if (!rt.hidden && rt.frameHandle === null) {
+    rt.frameHandle = rt.schedule(() => {
+      rt.frameHandle = null;
+      if (!rt.hidden) flushBatcher(rt);
+    });
+  }
+}
+
+function subscribeVisibilityPause(rt: BatcherRuntime): () => void {
+  if (!rt.schedule) return () => undefined;
+  return rt.visibility.subscribe(() => {
+    const nextHidden = rt.visibility.getVisibilityState() === 'hidden';
+    if (nextHidden === rt.hidden) return;
+    rt.hidden = nextHidden;
+    rt.visibility.setHiddenAttribute?.(nextHidden);
+    if (nextHidden) cancelScheduledFrame(rt);
+    else flushBatcher(rt);
+  });
+}
+
 export function createSseDeltaBatcher(
   onFlush: (envelopes: readonly DaemonStreamEnvelope[]) => void,
   options?: DeltaBatcherOptions,
 ): SseDeltaBatcher {
   const { schedule, cancel } = resolveFrameScheduler(options);
-  let pending: DaemonStreamEnvelope[] = [];
-  let frameHandle: number | null = null;
-
-  const cancelPendingFrame = (): void => {
-    if (frameHandle === null) return;
-    const handle = frameHandle;
-    frameHandle = null;
-    cancel?.(handle);
+  const visibility = resolveVisibilityAdapter(options);
+  const rt: BatcherRuntime = {
+    schedule, cancel, visibility, onFlush, pending: [], frameHandle: null,
+    hidden: Boolean(schedule) && visibility.getVisibilityState() === 'hidden',
   };
-
-  const flush = (): void => {
-    cancelPendingFrame();
-    if (pending.length === 0) return;
-    const batch = pending;
-    pending = [];
-    onFlush(batch);
-  };
-
-  const enqueue = (envelope: DaemonStreamEnvelope): void => {
-    if (!schedule || !isBatchableDeltaEnvelope(envelope)) {
-      flush();
-      onFlush([envelope]);
-      return;
-    }
-    pending.push(envelope);
-    if (frameHandle === null) {
-      frameHandle = schedule(() => {
-        frameHandle = null;
-        flush();
-      });
-    }
-  };
-
-  const dispose = (): void => {
-    flush();
-  };
+  visibility.setHiddenAttribute?.(rt.hidden);
+  const unsubVisibility = subscribeVisibilityPause(rt);
 
   return {
-    enqueue,
-    flush,
-    dispose,
-    pendingCount: () => pending.length,
+    enqueue: (env) => enqueueBatcherEnvelope(rt, env),
+    flush: () => flushBatcher(rt),
+    dispose: () => { unsubVisibility(); visibility.setHiddenAttribute?.(false); flushBatcher(rt); },
+    pendingCount: () => rt.pending.length,
+    isVisibilityPaused: () => rt.hidden,
   };
 }

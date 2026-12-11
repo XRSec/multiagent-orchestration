@@ -6,6 +6,7 @@
  */
 
 import type { GroupReplyMode, HarnessId, MemberRole } from './index.ts';
+import type { AgyAuthErrorDiagnostics, AgyModelFallbackNotice, AgyReauthKind } from './engines.ts';
 import {
   normalizeBlackboardEntryPayload,
   normalizeGroupAffairsSnapshot,
@@ -20,6 +21,8 @@ export interface PartnerSkillGrant {
   readonly pinned?: boolean;
 }
 
+export type SkillPoolKind = 'global' | 'bot';
+
 export interface CapabilitySkillRecord {
   readonly id: string;
   readonly name: string;
@@ -27,6 +30,7 @@ export interface CapabilitySkillRecord {
   readonly contentSha256: string;
   readonly resourceFiles: readonly string[];
   readonly content?: string;
+  readonly pool?: SkillPoolKind;
 }
 
 export interface CapabilityMcpServerRecord {
@@ -43,6 +47,7 @@ export interface CapabilityMcpServerRecord {
 
 export interface CapabilitiesSnapshot {
   readonly skills: readonly CapabilitySkillRecord[];
+  readonly botSkills?: readonly CapabilitySkillRecord[];
   readonly mcpServers: readonly CapabilityMcpServerRecord[];
 }
 
@@ -52,6 +57,8 @@ export interface UpsertCapabilitySkillInput {
   readonly description: string;
   readonly content?: string;
   readonly resourceFiles?: readonly string[];
+  readonly pool?: SkillPoolKind;
+  readonly partnerId?: string;
 }
 
 export interface UpsertCapabilityMcpInput {
@@ -68,9 +75,11 @@ export interface ImportLocalCapabilitiesInput {
   readonly dryRun?: boolean;
   readonly skillIds?: readonly string[];
   readonly mcpNames?: readonly string[];
+  readonly pool?: SkillPoolKind;
+  readonly partnerId?: string;
 }
 
-export type DiscoveredSkillSource = 'partner' | 'workspace' | 'mbot' | 'gemini-native';
+export type DiscoveredSkillSource = 'partner' | 'workspace' | 'mbot' | 'bot-pool' | 'gemini-native';
 
 export interface DiscoveredSkillSummary {
   readonly id: string;
@@ -81,6 +90,7 @@ export interface DiscoveredSkillSummary {
   readonly skillMdPath: string;
   readonly disableModelInvocation: boolean;
   readonly imported: boolean;
+  readonly pool?: SkillPoolKind;
 }
 
 export interface DiscoveredSkillsResponse {
@@ -92,6 +102,7 @@ export interface ImportDiscoveredSkillInput {
   readonly sourceDir: string;
   readonly cwd?: string;
   readonly partnerId?: string;
+  readonly pool?: SkillPoolKind;
 }
 
 export type SkillUpdateStatus =
@@ -354,6 +365,14 @@ export interface ConversationMeta {
   readonly sourcePartnerId?: string;
   readonly sourceSessionExternalId?: string;
   readonly sourceSessionHarness?: HarnessId;
+  readonly kind?: string;
+  readonly code?: string;
+  readonly errorCode?: string;
+  readonly reauthRequired?: boolean;
+  readonly reauthKind?: AgyReauthKind;
+  readonly authDiagnostics?: AgyAuthErrorDiagnostics;
+  readonly acpMessageId?: string;
+  readonly modelFallbackNotice?: AgyModelFallbackNotice;
   readonly [key: string]: unknown;
 }
 

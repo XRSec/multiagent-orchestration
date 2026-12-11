@@ -6,7 +6,7 @@
  */
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { materializeSkillsToDir, type ExternalSkillSource } from '@multiagent/agent-bridge';
+import { materializeSkillsToDir, resolvePartnerRuntimeAgyDir, type ExternalSkillSource } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import { resolveRequestedSkillEntries, type DiscoveredSkillSummary } from '../capabilities/index.ts';
 
@@ -161,7 +161,7 @@ export async function prepareCoordinatorMemberRequestedSkills(input: {
     cwd: input.cwd,
     stateDir: input.sessionPool.stateDir,
     partnerDir,
-    runtimeAgyDir: input.sessionPool.registry.runtimeAgyDir,
+    runtimeAgyDir: resolvePartnerRuntimeAgyDir(input.sessionPool.registry.runtimeAgyDir, input.partnerId),
     compiledClaudePluginDir,
   });
   input.sessionPool.runtimeMcpHost.setTurnRequestedSkills(

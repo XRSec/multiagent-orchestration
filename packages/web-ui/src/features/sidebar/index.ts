@@ -133,6 +133,34 @@ export {
   type SidebarViewOptionsPatch,
 } from './sidebarViewOptions.ts';
 export { SidebarViewOptionsMenu, type SidebarViewOptionsMenuProps } from './SidebarViewOptionsMenu.tsx';
+export { SectionSortMenu, type SectionSortMenuProps, type SectionSortOption } from './SectionSortMenu.tsx';
+export {
+  DEFAULT_GROUP_CHAT_SORT_BY,
+  DEFAULT_PARTNER_SORT_BY,
+  GROUP_CHAT_SORT_OPTIONS,
+  PARTNER_SORT_OPTIONS,
+  SIDEBAR_SECTION_SORT_STORAGE_KEY,
+  createDefaultSidebarSectionSort,
+  getSidebarSectionSort,
+  normalizeSidebarSectionSort,
+  readStoredSidebarSectionSort,
+  resetSidebarSectionSort,
+  setGroupSortBy,
+  setPartnerSortBy,
+  sortGroupChats,
+  sortPartnerRosterItems,
+  sortPartners,
+  subscribeSidebarSectionSort,
+  updateSidebarSectionSort,
+  useSidebarSectionSort,
+  writeStoredSidebarSectionSort,
+  type GroupChatSortBy,
+  type GroupChatSortContext,
+  type PartnerSortBy,
+  type SidebarSectionSortState,
+  type SortPartnerRosterItemsInput,
+  type SortPartnersInput,
+} from './sidebarSectionSort.ts';
 export {
   extractCwdBasename,
   filterImportCandidates,

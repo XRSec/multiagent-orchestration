@@ -28,6 +28,7 @@ import type { SidebarPeekState } from './useSidebarPeek.ts';
 import { useSidebarConversationShortcuts } from './conversationRowActions.ts';
 import { useMobileNav } from './mobileNavContext.ts';
 import { deriveSidebarGroupChats, readGroupChatsCollapsed, writeGroupChatsCollapsed } from './sidebarGroupChats.ts';
+import { useSidebarSectionSort } from './sidebarSectionSort.ts';
 import { discoverSidebarProjects, filterSortAndGroupConversations, useSidebarViewOptions } from './sidebarViewOptions.ts';
 import { isHiddenSourceSessionConversation, partitionConversationsByLifecycle } from './sidebarShortcutsModel.ts';
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
@@ -137,6 +138,7 @@ function useSidebarGroupState(
   effectiveReadSeqByConv: Record<string, number>,
   resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>,
 ) {
+  const { groupSortBy } = useSidebarSectionSort();
   const [groupChatsCollapsed, setGroupChatsCollapsed] = useState<boolean>(() => readGroupChatsCollapsed());
   const toggleGroupChatsCollapsed = useCallback((next: boolean): void => {
     setGroupChatsCollapsed(next);
@@ -144,12 +146,12 @@ function useSidebarGroupState(
   }, []);
   const derived = useMemo(
     () => deriveSidebarGroupChats({
-      activeConvs, options: viewOptions, pinnedIds, activeConversationId: s.activeConversationId,
+      activeConvs, options: viewOptions, pinnedIds, groupSortBy, activeConversationId: s.activeConversationId,
       activeTurnsByScope: s.activeTurnsByScope, managedHarnessesByConv: s.managedHarnessesByConv,
       permissionsByConv: s.permissionsByConv, messagesByScope: s.messagesByScope, lastReadSeqByConv: effectiveReadSeqByConv,
       resolvedStatuses,
     }),
-    [activeConvs, viewOptions, pinnedIds, s.activeConversationId, s.activeTurnsByScope, s.managedHarnessesByConv, s.permissionsByConv, s.messagesByScope, effectiveReadSeqByConv, resolvedStatuses],
+    [activeConvs, viewOptions, pinnedIds, groupSortBy, s.activeConversationId, s.activeTurnsByScope, s.managedHarnessesByConv, s.permissionsByConv, s.messagesByScope, effectiveReadSeqByConv, resolvedStatuses],
   );
   return { ...derived, groupChatsCollapsed, toggleGroupChatsCollapsed };
 }

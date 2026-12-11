@@ -89,6 +89,22 @@ export interface EvaluatePartnerSessionLeaseInput {
 
 export const GEMINI_CACHE_HOT_LEASE_IDLE_MS = 3_600_000;
 
+function resolveKnownRuntimeSha(input: EvaluatePartnerSessionLeaseInput): string {
+  return (
+    (input.cached?.runtimeEpochSha256 || undefined) ??
+    (input.persisted?.runtimeEpochSha256 || undefined) ??
+    input.currentRuntimeEpochSha256
+  );
+}
+
+function resolveLeaseEvaluationPolicy(input: EvaluatePartnerSessionLeaseInput): Partial<SessionLeasePolicy> {
+  const defaultIdleMs = input.isMultiMemberGroup ? GEMINI_CACHE_HOT_LEASE_IDLE_MS : Number.MAX_SAFE_INTEGER;
+  return {
+    tokenWatermark: input.leasePolicy?.tokenWatermark ?? EPOCH_HARD_ROLLOVER_TOKENS,
+    hotLeaseIdleMs: input.leasePolicy?.hotLeaseIdleMs ?? defaultIdleMs,
+  };
+}
+
 export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseInput): PartnerLeaseDecision {
   const groupEpoch = input.blackboardStore.getGroupLeaseEpoch(input.conversationId);
   const cursor = input.blackboardStore.getCursor(input.conversationId, input.partnerId);
@@ -99,25 +115,16 @@ export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseIn
 
   const activeEpoch = new EpochStore(input.blackboardStore.db).getActiveEpoch(input.conversationId, input.partnerId);
   const effectiveTokens = Math.max(cursor?.estimatedTokens ?? 0, activeEpoch?.contextTokens ?? 0);
-  const defaultIdleMs = input.isMultiMemberGroup ? GEMINI_CACHE_HOT_LEASE_IDLE_MS : Number.MAX_SAFE_INTEGER;
-  const effectivePolicy: Partial<SessionLeasePolicy> = {
-    tokenWatermark: input.leasePolicy?.tokenWatermark ?? EPOCH_HARD_ROLLOVER_TOKENS,
-    hotLeaseIdleMs: input.leasePolicy?.hotLeaseIdleMs ?? defaultIdleMs,
-  };
-  const knownRuntimeSha =
-    (input.cached?.runtimeEpochSha256 || undefined) ??
-    (input.persisted?.runtimeEpochSha256 || undefined) ??
-    input.currentRuntimeEpochSha256;
   const leaseDecision = evaluateSessionLease({
     state: {
       leaseEpoch: cursor?.leaseEpoch ?? groupEpoch,
       lastActivityAtMs: cursor?.lastTurnAtMs ?? Date.now(),
       estimatedTokens: effectiveTokens,
-      runtimeEpochSha256: knownRuntimeSha,
+      runtimeEpochSha256: resolveKnownRuntimeSha(input),
     },
     nowMs: input.nowMs ?? Date.now(),
     currentRuntimeEpochSha256: input.currentRuntimeEpochSha256,
-    policy: effectivePolicy,
+    policy: resolveLeaseEvaluationPolicy(input),
   });
 
   if (leaseDecision.action === 'SUPERSEDE') {
@@ -163,7 +170,7 @@ export function injectRuntimeMcpGrant(
 
 function resolveAgentModeFlags(
   artifact: CompiledPartnerArtifact,
-  launchSpec: SessionLaunchSpec | undefined,
+  launchSpec: Partial<SessionLaunchSpec> | undefined,
   convConfig?: ConversationRuntimeConfig,
 ) {
   const hasCompiledPrompt = artifact.subagentSpec.systemPrompt.trim().length > 0;
@@ -177,7 +184,7 @@ function resolveAgentModeFlags(
 
 function resolveSessionParamOverrides(opts: {
   artifact: CompiledPartnerArtifact;
-  launchSpec: SessionLaunchSpec | undefined;
+  launchSpec: Partial<SessionLaunchSpec> | undefined;
   permissionPolicy: PermissionPolicy | undefined;
   convConfig?: ConversationRuntimeConfig;
   partnerRecord?: RegisteredPartnerRecord;
@@ -193,7 +200,7 @@ function resolveSessionParamOverrides(opts: {
 
 function resolveScopeSessionModes(opts: {
   artifact: CompiledPartnerArtifact;
-  launchSpec: SessionLaunchSpec | undefined;
+  launchSpec: Partial<SessionLaunchSpec> | undefined;
   permissionPolicy: PermissionPolicy | undefined;
   convConfig?: ConversationRuntimeConfig;
   partnerRecord?: RegisteredPartnerRecord;
@@ -212,8 +219,21 @@ function pickTruthyFields(entries: ReadonlyArray<readonly [string, unknown]>): R
   return out;
 }
 
+function resolveForkSessionFields(
+  resumeExternalSessionId: string | undefined,
+  launchOverride?: { forkSession?: boolean; forkAtMessageId?: string },
+): Pick<Partial<OpenPartnerSessionRequest>, 'forkSession' | 'forkAtMessageId'> {
+  if (!resumeExternalSessionId) return {};
+  const forkSession = launchOverride?.forkSession;
+  const forkAtMessageId = forkSession ? launchOverride?.forkAtMessageId?.trim() || undefined : undefined;
+  return {
+    ...(forkSession !== undefined ? { forkSession } : {}),
+    ...(forkAtMessageId ? { forkAtMessageId } : {}),
+  };
+}
+
 function buildOptionalScopeSessionFields(opts: {
-  input: { sessionName?: string; launchOverride?: { appDataDir?: string; forkSession?: boolean } };
+  input: { sessionName?: string; launchOverride?: { appDataDir?: string; forkSession?: boolean; forkAtMessageId?: string } };
   sessionName?: string;
   resumeExternalSessionId: string | undefined;
   permissionPolicy: PermissionPolicy | undefined;
@@ -223,10 +243,9 @@ function buildOptionalScopeSessionFields(opts: {
   appDataDir?: string;
 }): Partial<OpenPartnerSessionRequest> {
   const appDataDir = opts.input.launchOverride?.appDataDir ?? opts.appDataDir;
-  const forkSession = opts.resumeExternalSessionId ? opts.input.launchOverride?.forkSession : undefined;
   const trimmedSessionName = (opts.sessionName ?? opts.input.sessionName)?.trim() || undefined;
   return {
-    ...(forkSession !== undefined ? { forkSession } : {}),
+    ...resolveForkSessionFields(opts.resumeExternalSessionId, opts.input.launchOverride),
     ...(opts.permissionPolicy !== undefined ? { permissionPolicy: opts.permissionPolicy } : {}),
     ...pickTruthyFields([
       ['binaryPathOverride', opts.binaryPathOverride],
@@ -303,12 +322,12 @@ export function buildScopeSessionRequest(opts: {
     partnerId: string;
     cwd: string;
     readonly sessionName?: string;
-    launchOverride?: { appDataDir?: string; forkSession?: boolean };
+    launchOverride?: { appDataDir?: string; forkSession?: boolean; forkAtMessageId?: string };
   };
   readonly sessionName?: string;
   readonly conversationMeta?: Record<string, unknown>;
   artifact: CompiledPartnerArtifact;
-  launchSpec: SessionLaunchSpec | undefined;
+  launchSpec: Partial<SessionLaunchSpec> | undefined;
   resumeExternalSessionId: string | undefined;
   permissionPolicy: PermissionPolicy | undefined;
   convConfig?: ConversationRuntimeConfig;

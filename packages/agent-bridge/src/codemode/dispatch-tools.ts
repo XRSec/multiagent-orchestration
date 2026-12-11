@@ -13,12 +13,14 @@ export type DispatchJobMode = 'read_only' | 'write';
 export type DispatchHarnessOption = 'agy' | 'claude-code';
 export type ManageJobAction = 'list' | 'status' | 'update_queued' | 'steer' | 'preempt' | 'cancel';
 export type ReplyLeadStatus = 'completed' | 'blocked' | 'progress';
+export type DispatchWakePolicy = 'each' | 'on_error_or_wave_idle' | 'never';
 
 const VALID_DELIVERIES = new Set<DispatchDeliveryMode>(['new', 'queue', 'steer', 'preempt']);
 const VALID_MODES = new Set<DispatchJobMode>(['read_only', 'write']);
 const VALID_HARNESSES = new Set<DispatchHarnessOption>(['agy', 'claude-code']);
 const VALID_MANAGE_ACTIONS = new Set<ManageJobAction>(['list', 'status', 'update_queued', 'steer', 'preempt', 'cancel']);
 const VALID_REPLY_STATUSES = new Set<ReplyLeadStatus>(['completed', 'blocked', 'progress']);
+const VALID_WAKE_POLICIES = new Set<DispatchWakePolicy>(['each', 'on_error_or_wave_idle', 'never']);
 
 export interface DispatchJobInput {
   readonly target: string;
@@ -30,6 +32,9 @@ export interface DispatchJobInput {
   readonly affairKey?: string;
   readonly harness?: DispatchHarnessOption;
   readonly model?: string;
+  readonly waveId?: string;
+  readonly wakePolicy?: DispatchWakePolicy;
+  readonly repoRoot?: string;
 }
 
 export interface ManageJobInput {
@@ -63,10 +68,12 @@ export interface AnswerWorkerInput {
 export interface AcquireVerifyLockInput {
   readonly label?: string;
   readonly ttlMs?: number;
+  readonly repoRoot?: string;
 }
 
 export interface ReleaseVerifyLockInput {
   readonly token: string;
+  readonly repoRoot?: string;
 }
 
 export interface VerifyLockHolderInfo {
@@ -144,30 +151,50 @@ function validateEnum<T extends string>(value: unknown, allowed: ReadonlySet<T>,
   return value as T;
 }
 
+function buildOptionalDispatchFields(input: DispatchJobInput): Partial<DispatchJobInput> {
+  const out: Record<string, unknown> = {};
+  const entries: Array<[string, unknown]> = [
+    ['delivery', validateEnum(input.delivery, VALID_DELIVERIES, 'delivery')],
+    ['mode', validateEnum(input.mode, VALID_MODES, 'mode')],
+    ['writePaths', optionalStringArray(input.writePaths, 'writePaths')],
+    ['affairKey', optionalNonEmptyString(input.affairKey, 'affairKey')],
+    ['harness', validateEnum(input.harness, VALID_HARNESSES, 'harness')],
+    ['model', optionalNonEmptyString(input.model, 'model')],
+    ['waveId', optionalNonEmptyString(input.waveId, 'waveId')],
+    ['wakePolicy', validateEnum(input.wakePolicy, VALID_WAKE_POLICIES, 'wakePolicy')],
+    ['repoRoot', optionalNonEmptyString(input.repoRoot, 'repoRoot')],
+  ];
+  for (const [key, value] of entries) {
+    if (value !== undefined) out[key] = value;
+  }
+  return out as Partial<DispatchJobInput>;
+}
+
 function validateDispatchJobInput(input: DispatchJobInput): DispatchJobInput {
   if (!input || typeof input !== 'object') {
     throw new Error(`${DISPATCH_INVALID_INPUT_CODE} dispatch_job input must be an object.`);
   }
-  const target = requireNonEmptyString(input.target, 'target');
-  const title = requireNonEmptyString(input.title, 'title');
-  const brief = requireNonEmptyString(input.brief, 'brief');
-  const delivery = validateEnum(input.delivery, VALID_DELIVERIES, 'delivery');
-  const mode = validateEnum(input.mode, VALID_MODES, 'mode');
-  const harness = validateEnum(input.harness, VALID_HARNESSES, 'harness');
-  const writePaths = optionalStringArray(input.writePaths, 'writePaths');
-  const affairKey = optionalNonEmptyString(input.affairKey, 'affairKey');
-  const model = optionalNonEmptyString(input.model, 'model');
   return {
-    target,
-    title,
-    brief,
-    ...(delivery !== undefined ? { delivery } : {}),
-    ...(mode !== undefined ? { mode } : {}),
-    ...(writePaths !== undefined ? { writePaths } : {}),
-    ...(affairKey !== undefined ? { affairKey } : {}),
-    ...(harness !== undefined ? { harness } : {}),
-    ...(model !== undefined ? { model } : {}),
+    target: requireNonEmptyString(input.target, 'target'),
+    title: requireNonEmptyString(input.title, 'title'),
+    brief: requireNonEmptyString(input.brief, 'brief'),
+    ...buildOptionalDispatchFields(input),
   };
+}
+
+function assertManageActionRequirements(
+  action: ManageJobAction,
+  fields: { jobId?: string; brief?: string; text?: string; writePaths?: readonly string[] },
+): void {
+  if (action !== 'list' && !fields.jobId) {
+    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "jobId" is required for manage_job action "${action}".`);
+  }
+  if (action === 'update_queued' && !fields.brief && !fields.writePaths) {
+    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "brief" or "writePaths" is required for update_queued.`);
+  }
+  if (action === 'steer' && !fields.text) {
+    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "text" is required for steer.`);
+  }
 }
 
 function validateManageJobInput(input: ManageJobInput): ManageJobInput {
@@ -178,26 +205,18 @@ function validateManageJobInput(input: ManageJobInput): ManageJobInput {
   if (!action) {
     throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "action" is required for manage_job.`);
   }
-  const jobId = optionalNonEmptyString(input.jobId, 'jobId');
-  const brief = optionalNonEmptyString(input.brief, 'brief');
-  const text = optionalNonEmptyString(input.text, 'text');
-  const writePaths = optionalStringArray(input.writePaths, 'writePaths');
-  if (action !== 'list' && !jobId) {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "jobId" is required for manage_job action "${action}".`);
-  }
-  if (action === 'update_queued' && !brief && !writePaths) {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "brief" or "writePaths" is required for update_queued.`);
-  }
-  if (action === 'steer' && !text) {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "text" is required for steer.`);
-  }
-  return {
-    action,
-    ...(jobId !== undefined ? { jobId } : {}),
-    ...(brief !== undefined ? { brief } : {}),
-    ...(text !== undefined ? { text } : {}),
-    ...(writePaths !== undefined ? { writePaths } : {}),
+  const fields = {
+    jobId: optionalNonEmptyString(input.jobId, 'jobId'),
+    brief: optionalNonEmptyString(input.brief, 'brief'),
+    text: optionalNonEmptyString(input.text, 'text'),
+    writePaths: optionalStringArray(input.writePaths, 'writePaths'),
   };
+  assertManageActionRequirements(action, fields);
+  const out: Record<string, unknown> = { action };
+  for (const [k, v] of Object.entries(fields)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out as unknown as ManageJobInput;
 }
 
 function validateAskLeadInput(input: AskLeadInput): AskLeadInput {
@@ -246,26 +265,38 @@ function validateAnswerWorkerInput(input: AnswerWorkerInput): AnswerWorkerInput 
   };
 }
 
+function parseOptionalPositiveInt(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "${field}" must be a positive finite number.`);
+  }
+  return Math.floor(value);
+}
+
 function validateAcquireVerifyLockInput(input?: AcquireVerifyLockInput): AcquireVerifyLockInput {
   if (input === undefined) return {};
   if (!input || typeof input !== 'object') {
     throw new Error(`${DISPATCH_INVALID_INPUT_CODE} acquire_verify_lock input must be an object.`);
   }
   const label = optionalNonEmptyString(input.label, 'label');
-  if (input.ttlMs !== undefined && (typeof input.ttlMs !== 'number' || !Number.isFinite(input.ttlMs) || input.ttlMs <= 0)) {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "ttlMs" must be a positive finite number.`);
-  }
-  return {
-    ...(label !== undefined ? { label } : {}),
-    ...(input.ttlMs !== undefined ? { ttlMs: Math.floor(input.ttlMs) } : {}),
-  };
+  const ttlMs = parseOptionalPositiveInt(input.ttlMs, 'ttlMs');
+  const repoRoot = optionalNonEmptyString(input.repoRoot, 'repoRoot');
+  const out: Record<string, unknown> = {};
+  if (label !== undefined) out.label = label;
+  if (ttlMs !== undefined) out.ttlMs = ttlMs;
+  if (repoRoot !== undefined) out.repoRoot = repoRoot;
+  return out as AcquireVerifyLockInput;
 }
 
 function validateReleaseVerifyLockInput(input: ReleaseVerifyLockInput): ReleaseVerifyLockInput {
   if (!input || typeof input !== 'object') {
     throw new Error(`${DISPATCH_INVALID_INPUT_CODE} release_verify_lock input must be an object.`);
   }
-  return { token: requireNonEmptyString(input.token, 'token') };
+  const repoRoot = optionalNonEmptyString(input.repoRoot, 'repoRoot');
+  return {
+    token: requireNonEmptyString(input.token, 'token'),
+    ...(repoRoot !== undefined ? { repoRoot } : {}),
+  };
 }
 
 export function createCodemodeDispatchTools(bridge?: GroupDispatchToolBridge): CodemodeDispatchTools {

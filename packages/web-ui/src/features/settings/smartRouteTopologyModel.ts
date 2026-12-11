@@ -144,7 +144,7 @@ export function computeTightestAccountQuotaPercent(account: AntigravityAccountSu
   let min: number | null = null;
   for (const group of account.quotaGroups ?? []) {
     for (const bucket of group.buckets ?? []) {
-      if (!Number.isFinite(bucket.remainingPercent)) continue;
+      if (typeof bucket.remainingPercent !== 'number' || !Number.isFinite(bucket.remainingPercent)) continue;
       const clamped = Math.min(100, Math.max(0, bucket.remainingPercent));
       if (min === null || clamped < min) min = clamped;
     }
@@ -165,6 +165,7 @@ export function formatAgyAccountPoolStatus(
   if (status === 'ready') return { label: '就绪', tone: 'ready' };
   if (status === 'cooldown') return { label: '冷却中', tone: 'cooldown' };
   if (status === 'paused') return { label: '已暂停', tone: 'paused' };
+  if (status === 'logged-out') return { label: '已登出', tone: 'paused' };
   return { label: '需重登', tone: 'warning' };
 }
 
@@ -273,7 +274,7 @@ function buildAccountNodes(agyAccounts: readonly AntigravityAccountSummary[], of
     return {
       id: `account:${account.id}`, accountId: account.id, label: primaryLabel, subLabel, status: account.status,
       statusLabel: statusInfo.label, statusTone: statusInfo.tone, remainingPercent,
-      quotaTone: classifyQuotaTone(remainingPercent), enabled: !account.paused, activeLeases: account.activeLeases,
+      quotaTone: classifyQuotaTone(remainingPercent), enabled: !account.paused && account.status !== 'logged-out' && !account.loggedOut, activeLeases: account.activeLeases,
       isDefault: account.isDefault, x: GRAPH_SVG_WIDTH * 2, y, centerY: y + NODE_HEIGHT / 2, height: NODE_HEIGHT,
     };
   });

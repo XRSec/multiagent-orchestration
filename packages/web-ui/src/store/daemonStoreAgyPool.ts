@@ -6,9 +6,13 @@
  */
 import type {
   AgyAccountDeleteResult,
+  AgyAccountLogoutResult,
   AgyAccountMutationResult,
   AgyBrowserLoginResult,
   AgyCancelBrowserLoginResult,
+  AgyCancelHeadlessLoginResult,
+  AgyHeadlessLoginCompleteResult,
+  AgyHeadlessLoginStartResult,
   AgyPoolStrategy,
   AntigravityAccountsSnapshot,
   ImportAgyBatchResult,
@@ -23,6 +27,10 @@ export interface AgyPoolStoreActions {
   importLocalAntigravityAccounts(): Promise<ImportAgyBatchResult>;
   loginAntigravityAccountBrowser(label?: string): Promise<AgyBrowserLoginResult>;
   cancelAntigravityBrowserLogin(): Promise<AgyCancelBrowserLoginResult>;
+  startAntigravityHeadlessLogin(input?: { label?: string; timeoutMs?: number }): Promise<AgyHeadlessLoginStartResult>;
+  completeAntigravityHeadlessLogin(input: { sessionId?: string; code: string }): Promise<AgyHeadlessLoginCompleteResult>;
+  cancelAntigravityHeadlessLogin(): Promise<AgyCancelHeadlessLoginResult>;
+  logoutAntigravityAccount(id: string): Promise<AgyAccountLogoutResult>;
   updateAntigravityAccount(id: string, patch: UpdateAgyAccountInput): Promise<AgyAccountMutationResult>;
   deleteAntigravityAccount(id: string): Promise<AgyAccountDeleteResult>;
   updateAntigravityPoolStrategy(strategy: AgyPoolStrategy): Promise<AntigravityAccountsSnapshot>;
@@ -53,6 +61,7 @@ function applyPoolSnapshot(rt: StoreRuntime, snapshot: AntigravityAccountsSnapsh
     agyAccountsLoading: false,
     agyBrowserLoginRunning: snapshot.browserLogin.running,
     agyBrowserLoginError: snapshot.browserLogin.lastError,
+    agyHeadlessLogin: snapshot.headlessLogin ?? null,
   }));
 }
 
@@ -159,6 +168,42 @@ function buildAccountCrudActions(
   };
 }
 
+type HeadlessAndLogoutActionKeys =
+  | 'startAntigravityHeadlessLogin'
+  | 'completeAntigravityHeadlessLogin'
+  | 'cancelAntigravityHeadlessLogin'
+  | 'logoutAntigravityAccount';
+
+function buildHeadlessAndLogoutActions(
+  rt: StoreRuntime,
+  refreshCatalogSilently: () => void,
+): Pick<AgyPoolStoreActions, HeadlessAndLogoutActionKeys> {
+  return {
+    async startAntigravityHeadlessLogin(input) {
+      const client = rt.getClient();
+      if (!client.startAntigravityHeadlessLogin) throw new Error('Daemon client does not support startAntigravityHeadlessLogin.');
+      const res = await runPoolMutation(rt, refreshCatalogSilently, () => client.startAntigravityHeadlessLogin!(input));
+      if (!res.snapshot.headlessLogin) rt.setState((prev) => ({ ...prev, agyHeadlessLogin: res.status }));
+      return res;
+    },
+    completeAntigravityHeadlessLogin(input) {
+      const client = rt.getClient();
+      if (!client.completeAntigravityHeadlessLogin) throw new Error('Daemon client does not support completeAntigravityHeadlessLogin.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.completeAntigravityHeadlessLogin!(input));
+    },
+    cancelAntigravityHeadlessLogin() {
+      const client = rt.getClient();
+      if (!client.cancelAntigravityHeadlessLogin) throw new Error('Daemon client does not support cancelAntigravityHeadlessLogin.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.cancelAntigravityHeadlessLogin!());
+    },
+    logoutAntigravityAccount(id) {
+      const client = rt.getClient();
+      if (!client.logoutAntigravityAccount) throw new Error('Daemon client does not support logoutAntigravityAccount.');
+      return runPoolMutation(rt, refreshCatalogSilently, () => client.logoutAntigravityAccount!(id));
+    },
+  };
+}
+
 export function buildAgyPoolStoreActions(
   rt: StoreRuntime,
   refreshCatalogSilently: () => void,
@@ -178,6 +223,7 @@ export function buildAgyPoolStoreActions(
       }
     },
     ...buildLoginAndImportActions(rt, refreshCatalogSilently),
+    ...buildHeadlessAndLogoutActions(rt, refreshCatalogSilently),
     ...buildAccountCrudActions(rt, refreshCatalogSilently),
   };
 }

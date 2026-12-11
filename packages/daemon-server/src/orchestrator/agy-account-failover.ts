@@ -7,6 +7,7 @@
 import type { ImageAttachment } from '@multiagent/agent-bridge/contracts';
 import type { CompanionBriefResult } from '../blackboard/companion-distiller.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { resolvePreservedAgyModel } from '../engines/agy-model-preservation.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import {
   clearPersistedScopeExternalSession, emitTurnErrorAndPersist, type ChatMessageAppender,
@@ -197,9 +198,17 @@ async function runAgyAccountFailoverTransition(
       pooled, fromAccountId: pooled.agyAccountId!, toAccountId: nextAccountId,
       meta, explicitPrompt: ctx.promptText, failoverPromptAssembler: ctx.failoverPromptAssembler,
     });
+    const convConfig = ctx.store.getConversationRuntimeConfig(pooled.conversationId);
+    const preserved = resolvePreservedAgyModel({
+      requestedModelId: convConfig?.modelOverride ?? pooled.modelOverride,
+      previousModelId: pooled.modelOverride,
+      catalogModels: ctx.engineService?.getCachedModelsCatalog?.().models,
+      disabledModelIds: ctx.engineService?.configStore?.getConfig?.().agyDisabledModelIds,
+    });
     const nextPooled = await ctx.ensureScopeSession({
       conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId,
       harness: 'agy', cwd: pooled.cwd, forceFresh: true, preferredAgyAccountId: nextAccountId,
+      ...(preserved.effectiveModelId ? { previousModelId: preserved.effectiveModelId, launchOverride: { modelOverride: preserved.effectiveModelId } } : {}),
     });
     ctx.startBackgroundTurn(
       nextPooled, nextPrompt, [...(settled?.handoffIds ?? [])], [...(settled?.waiters ?? [])],

@@ -10,8 +10,16 @@ import path from 'node:path';
 import { McpServerSpecSchema, type McpServerSpec } from '@multiagent/agent-bridge/contracts';
 import type {
   CapabilitySourceId, SelfOwnedMcpConfig, SelfOwnedMcpServerEntry,
-  SelfOwnedSkillDetail, SelfOwnedSkillSummary,
+  SelfOwnedSkillDetail, SelfOwnedSkillSummary, SkillPoolKind,
 } from './types.ts';
+import {
+  deleteBotPoolSkill,
+  getBotPoolSkill,
+  importDirToBotPool,
+  listBotPoolSkills,
+  resolveBotSkillsDir,
+  upsertBotPoolSkill,
+} from './bot-skill-pool.ts';
 import { SKILL_ORIGIN_FILENAME, writeSkillOriginMetadata } from './skill-update-checker.ts';
 
 const SAFE_CAPABILITY_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -64,10 +72,12 @@ function copySkillDirRecursive(srcDir: string, dstDir: string): void {
     }
     const srcPath = path.join(srcDir, entry.name);
     const dstPath = path.join(dstDir, entry.name);
-    if (entry.isDirectory()) {
+    const stat = fs.statSync(srcPath);
+    if (stat.isDirectory()) {
       copySkillDirRecursive(srcPath, dstPath);
-    } else if (entry.isFile()) {
+    } else if (stat.isFile()) {
       fs.copyFileSync(srcPath, dstPath);
+      fs.chmodSync(dstPath, stat.mode & 0o777);
     }
   }
 }
@@ -75,11 +85,13 @@ function copySkillDirRecursive(srcDir: string, dstDir: string): void {
 export class CapabilityRegistryService {
   readonly mbotDir: string;
   readonly skillsDir: string;
+  readonly botSkillsDir: string;
   readonly mcpJsonPath: string;
 
   constructor(mbotDir: string) {
     this.mbotDir = path.resolve(mbotDir);
     this.skillsDir = path.join(this.mbotDir, 'skills');
+    this.botSkillsDir = resolveBotSkillsDir(this.mbotDir);
     this.mcpJsonPath = path.join(this.mbotDir, 'mcp.json');
   }
 
@@ -94,10 +106,12 @@ export class CapabilityRegistryService {
       filePath: skillMdPath,
       contentSha256: computeContentSha256(raw),
       updatedAt: stat.mtime.toISOString(),
+      pool: 'global',
     };
   }
 
-  listSkills(): SelfOwnedSkillSummary[] {
+  listSkills(pool: SkillPoolKind = 'global'): SelfOwnedSkillSummary[] {
+    if (pool === 'bot') return listBotPoolSkills(this.mbotDir);
     if (!fs.existsSync(this.skillsDir)) return [];
     const summaries: SelfOwnedSkillSummary[] = [];
     for (const entry of fs.readdirSync(this.skillsDir, { withFileTypes: true })) {
@@ -111,16 +125,21 @@ export class CapabilityRegistryService {
     return summaries.sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  getSkill(id: string): SelfOwnedSkillDetail | undefined {
+  getSkill(id: string, options?: { pool?: SkillPoolKind }): SelfOwnedSkillDetail | undefined {
     const safeId = assertSafeCapabilityId(id);
+    if (options?.pool === 'bot') return getBotPoolSkill(this.mbotDir, safeId);
     const skillMdPath = path.join(this.skillsDir, safeId, 'SKILL.md');
-    if (!fs.existsSync(skillMdPath)) return undefined;
-    const raw = fs.readFileSync(skillMdPath);
-    return { ...this.buildSkillSummary(safeId, skillMdPath, raw), content: raw.toString('utf8') };
+    if (fs.existsSync(skillMdPath)) {
+      const raw = fs.readFileSync(skillMdPath);
+      return { ...this.buildSkillSummary(safeId, skillMdPath, raw), content: raw.toString('utf8') };
+    }
+    if (options?.pool === 'global') return undefined;
+    return getBotPoolSkill(this.mbotDir, safeId);
   }
 
-  upsertSkill(id: string, content: string): SelfOwnedSkillSummary {
+  upsertSkill(id: string, content: string, options?: { pool?: SkillPoolKind }): SelfOwnedSkillSummary {
     const safeId = assertSafeCapabilityId(id);
+    if (options?.pool === 'bot') return upsertBotPoolSkill(this.mbotDir, safeId, content);
     const skillMdPath = path.join(this.skillsDir, safeId, 'SKILL.md');
     writeFileAtomic(skillMdPath, content);
     return this.buildSkillSummary(safeId, skillMdPath, Buffer.from(content, 'utf8'));
@@ -129,9 +148,10 @@ export class CapabilityRegistryService {
   importSkillDir(
     id: string,
     sourceDir: string,
-    options?: { source?: string; importedAt?: string },
+    options?: { source?: string; importedAt?: string; pool?: SkillPoolKind },
   ): SelfOwnedSkillSummary {
     const safeId = assertSafeCapabilityId(id);
+    if (options?.pool === 'bot') return importDirToBotPool(this.mbotDir, safeId, sourceDir, options);
     const srcSkillMd = path.join(sourceDir, 'SKILL.md');
     if (!fs.existsSync(srcSkillMd)) {
       throw new Error(`Source skill directory "${sourceDir}" is missing SKILL.md.`);
@@ -150,8 +170,9 @@ export class CapabilityRegistryService {
     return this.buildSkillSummary(safeId, dstSkillMd, fs.readFileSync(dstSkillMd));
   }
 
-  deleteSkill(id: string): boolean {
+  deleteSkill(id: string, options?: { pool?: SkillPoolKind }): boolean {
     const safeId = assertSafeCapabilityId(id);
+    if (options?.pool === 'bot') return deleteBotPoolSkill(this.mbotDir, safeId);
     const targetDir = path.join(this.skillsDir, safeId);
     if (!fs.existsSync(targetDir)) return false;
     fs.rmSync(targetDir, { recursive: true, force: true });

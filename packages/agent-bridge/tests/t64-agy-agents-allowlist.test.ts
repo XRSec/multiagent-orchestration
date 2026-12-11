@@ -106,7 +106,7 @@ describe('Track T64: AGY static subagent agents: allowlist compilation', () => {
     });
     const parentMd = fs.readFileSync(parentArt.compiledFilePath, 'utf8');
     const projectedMd = fs.readFileSync(
-      path.join(sandbox, '.mbot', 'runtime', 'agy', '.agents', 'agents', 'lead-alpha.md'),
+      path.join(sandbox, '.mbot', 'runtime', 'agy', 'partners', 'lead-alpha', '.agents', 'agents', 'lead-alpha.md'),
       'utf8',
     );
     assert.equal(projectedMd, parentMd);
@@ -208,7 +208,7 @@ describe('Track T64: AGY static subagent agents: allowlist compilation', () => {
     assert.doesNotMatch(compiledMd, /exclusively via native `define_subagent` \+ `invoke_subagent`/);
 
     const projectedMd = fs.readFileSync(
-      path.join(runtimeAgyDir, '.agents', 'agents', 'lead-orchestrator.md'),
+      path.join(runtimeAgyDir, 'partners', 'lead-orchestrator', '.agents', 'agents', 'lead-orchestrator.md'),
       'utf8',
     );
     assert.equal(projectedMd, compiledMd);

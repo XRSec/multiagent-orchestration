@@ -111,14 +111,14 @@ function renderTurnSliceContent(props: {
       />
       {trimmedText.length > 0 && !isNoReply ? (
         <div className="mbot-msg-bubble mbot-msg-bubble--partner">
-          <MarkdownContent content={turn.textBuffer} />
+          <MarkdownContent content={turn.textBuffer} streaming={turn.status === 'running'} />
         </div>
       ) : null}
     </>
   );
 }
 
-function PartnerTurnAvatar({ partnerId, partnerName, compact, isContinuation }: {
+export function PartnerTurnAvatar({ partnerId, partnerName, compact, isContinuation }: {
   partnerId: string; partnerName: string; compact: boolean; isContinuation: boolean;
 }) {
   if (isContinuation) {
@@ -131,7 +131,7 @@ function PartnerTurnAvatar({ partnerId, partnerName, compact, isContinuation }: 
   );
 }
 
-function PartnerTurnHeader({ partnerId, partnerName, isRunning }: {
+export function PartnerTurnHeader({ partnerId, partnerName, isRunning }: {
   partnerId: string; partnerName: string; isRunning: boolean;
 }) {
   return (
@@ -145,7 +145,7 @@ function PartnerTurnHeader({ partnerId, partnerName, isRunning }: {
   );
 }
 
-function PartnerTurnFooter({ isFinalSlice, turn, unmatched, partnerName }: {
+export function PartnerTurnFooter({ isFinalSlice, turn, unmatched, partnerName }: {
   isFinalSlice: boolean; turn: ActivePartnerTurn; unmatched: readonly PermissionTicketRecord[]; partnerName: string;
 }) {
   if (!isFinalSlice) return null;

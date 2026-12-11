@@ -10,7 +10,7 @@ import type { DaemonSessionSupervisor, PartnerOrchestrationHub, SessionRunnerBro
 import type {
   HarnessAdapter, HarnessId, ImageAttachment, McpServerSpec, PermissionPolicy, SessionLeasePolicy, SteerFallbackReason,
 } from '@multiagent/agent-bridge/contracts';
-import { checkImportedSkillUpdates, importDiscoveredPlugin as importDiscoveredPluginFn, importDiscoveredSkillEntry, importLocalCapabilities as importLocalCapabilitiesFn, listDiscoveredPlugins as listDiscoveredPluginsFn, listDiscoveredSkillEntries, scanLocalCapabilities as scanLocalCapabilitiesFn, syncImportedSkillUpdate, type CapabilityRegistryService } from '../capabilities/index.ts';
+import { checkImportedSkillUpdates, importDiscoveredPlugin as importDiscoveredPluginFn, importDiscoveredSkillEntry, importLocalCapabilitiesEntry, listDiscoveredPlugins as listDiscoveredPluginsFn, listDiscoveredSkillEntries, scanLocalCapabilities as scanLocalCapabilitiesFn, syncImportedSkillUpdate, upsertCapabilitySkillEntry, type CapabilityRegistryService } from '../capabilities/index.ts';
 import { BrokerCompanionSessionRunner, CompanionDistillerService, CompanionSessionStore, type GroupBlackboardStore } from '../blackboard/index.ts';
 import { SideQuestionService, type SideQuestionPromptExecutor } from '../blackboard/side-question-service.ts';
 import type {
@@ -28,7 +28,7 @@ import type {
   RegisteredPartnerRecord, RestartBrokerResult, RestoreBundledGroupsInput, RestoreBundledGroupsResult, RestoreBundledPartnersInput, RestoreBundledPartnersResult, RewindCommitInput,
   RewindCommitResult, RewindPreviewInput, RewindPreviewResult, RoutineRecord, SelfOwnedMcpServerEntry,
   SelfOwnedSkillDetail, SelfOwnedSkillSummary, SetDistillModeInput, SetDistillModeResult, SideQuestionInput,
-  SideQuestionResult, SkillSyncUpdateResult, SkillUpdatesSnapshot, SourceSessionTrajectoryReader, SpawnManagedHarnessInput,
+  SideQuestionResult, SkillPoolKind, SkillSyncUpdateResult, SkillUpdatesSnapshot, SourceSessionTrajectoryReader, SpawnManagedHarnessInput,
   SteerManagedHarnessResult, TaskHandoffRecord, TopicThreadRecord, UpdateConversationInput,
   UpdateConversationQueueItemInput, UpdateConversationRuntimeConfigInput, UpdateEnginePathsInput,
   UpdateRoutineInput, UpdateWorkbenchSettingsInput, UpsertCapabilityMcpInput, UpsertCapabilitySkillInput,
@@ -192,6 +192,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
       ...(companionDistiller ? { companionDistiller } : {}), poolConfig: { ...buildPoolConfig(options), engineService: this.engineService, enforceClaudeAvailability: enforceClaude, defaultStartupModelProvider: () => this.#settingsStore.getSettings().defaultStartupModel },
     });
     this.sessionPool = this.coordinator.sessionPool;
+    this.engineService.setOnAgyAccountLoggedOut((id) => this.sessionPool.retireAgyAccountSessions(id));
     this.workflowBlackboard = wireWorkflowBlackboardService({
       store: this.store, blackboardStore: this.sessionPool.blackboardStore,
       blackboardCoordinator: this.coordinator.blackboard, runtimeMcpHost: this.sessionPool.runtimeMcpHost,
@@ -395,16 +396,16 @@ export class MbotDaemonService implements DaemonServiceFacade {
   listBundledGroups(): Promise<ListBundledGroupsResult> { return this.bundledGroups.listBundledGroups(); }
   restoreBundledGroups(input?: RestoreBundledGroupsInput): Promise<RestoreBundledGroupsResult> { return this.bundledGroups.restoreBundledGroups(input); }
 
-  listCapabilities(): CapabilitiesSnapshot { return { skills: this.sessionPool.capabilityRegistry.listSkills(), mcpServers: this.sessionPool.capabilityRegistry.listMcpServers() }; }
-  getCapabilitySkill(id: string): SelfOwnedSkillDetail | undefined { return this.sessionPool.capabilityRegistry.getSkill(id); }
-  upsertCapabilitySkill(input: UpsertCapabilitySkillInput): SelfOwnedSkillSummary { return this.sessionPool.capabilityRegistry.upsertSkill(input.id, input.content); }
-  deleteCapabilitySkill(id: string): boolean { return this.sessionPool.capabilityRegistry.deleteSkill(id); }
+  listCapabilities(): CapabilitiesSnapshot { return { skills: this.sessionPool.capabilityRegistry.listSkills('global'), botSkills: this.sessionPool.capabilityRegistry.listSkills('bot'), mcpServers: this.sessionPool.capabilityRegistry.listMcpServers() }; }
+  getCapabilitySkill(id: string, options?: { pool?: SkillPoolKind }): SelfOwnedSkillDetail | undefined { return this.sessionPool.capabilityRegistry.getSkill(id, options); }
+  upsertCapabilitySkill(input: UpsertCapabilitySkillInput): SelfOwnedSkillSummary { return upsertCapabilitySkillEntry(this.sessionPool, input); }
+  deleteCapabilitySkill(id: string, options?: { pool?: SkillPoolKind }): boolean { return this.sessionPool.capabilityRegistry.deleteSkill(id, options); }
   upsertCapabilityMcp(input: UpsertCapabilityMcpInput): SelfOwnedMcpServerEntry { return this.sessionPool.capabilityRegistry.upsertMcpServer(input.id, input.spec, { enabled: input.enabled, description: input.description, source: input.source }); }
   deleteCapabilityMcp(id: string): boolean { return this.sessionPool.capabilityRegistry.deleteMcpServer(id); }
   scanLocalCapabilities(): LocalCapabilityCandidate[] { return scanLocalCapabilitiesFn(this.sessionPool.capabilityRegistry, this.#capabilityProbePaths); }
-  importLocalCapabilities(input?: ImportCapabilitiesInput): ImportCapabilitiesResult { return importLocalCapabilitiesFn(this.sessionPool.capabilityRegistry, input, this.#capabilityProbePaths); }
+  importLocalCapabilities(input?: ImportCapabilitiesInput): ImportCapabilitiesResult { return importLocalCapabilitiesEntry(this.sessionPool, input, this.#capabilityProbePaths); }
   listDiscoveredSkills(query?: { cwd?: string; partnerId?: string }): Promise<DiscoveredSkillSummary[]> { return listDiscoveredSkillEntries(this.sessionPool, query); }
-  importDiscoveredSkill(input: { id: string; sourceDir: string; cwd?: string; partnerId?: string }): Promise<SelfOwnedSkillSummary> { return importDiscoveredSkillEntry(this.sessionPool, input); }
+  importDiscoveredSkill(input: { id: string; sourceDir: string; cwd?: string; partnerId?: string; pool?: SkillPoolKind }): Promise<SelfOwnedSkillSummary> { return importDiscoveredSkillEntry(this.sessionPool, input); }
   listDiscoveredPlugins(): DiscoveredPluginsSnapshot { return listDiscoveredPluginsFn(this.sessionPool.capabilityRegistry, this.#pluginDiscoveryRoots); }
   importDiscoveredPlugin(input: ImportPluginInput): Promise<ImportPluginResult> { return importDiscoveredPluginFn(this.sessionPool, input, this.#pluginDiscoveryRoots); }
   checkSkillUpdates(options?: { force?: boolean }): SkillUpdatesSnapshot { return checkImportedSkillUpdates(this.sessionPool.capabilityRegistry, options); }
@@ -439,7 +440,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
   moveConversationQueueItem(conversationId: string, messageId: string, input: MoveConversationQueueItemInput): { items: ConversationQueueItem[] } { return this.coordinator.historyService.moveConversationQueueItem(conversationId, messageId, input); }
   previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult> { return this.coordinator.historyService.previewConversationRewind(conversationId, input); }
   commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult> { return this.coordinator.historyService.commitConversationRewind(conversationId, input); }
-  forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord }> { return this.coordinator.historyService.forkConversation(conversationId, input); }
+  forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord; forkStrategy?: 'native-turn' | 'native-latest' | 'epoch-handoff' }> { return this.coordinator.historyService.forkConversation(conversationId, input); }
   listGroupWakes(conversationId: string, threadId?: string | null): GroupWakeRecord[] { return this.coordinator.groupWakeService.listGroupWakes(conversationId, threadId); }
   cancelGroupWake(conversationId: string, partnerId: string, threadId?: string | null): { cancelled: boolean; wakes: GroupWakeRecord[] } { return this.coordinator.groupWakeService.cancelGroupWake(conversationId, partnerId, threadId); }
   steerGroupWake(conversationId: string, partnerId: string, threadId?: string | null): Promise<GroupWakeSteerResult> { return this.coordinator.groupWakeService.steerGroupWake(conversationId, partnerId, threadId); }

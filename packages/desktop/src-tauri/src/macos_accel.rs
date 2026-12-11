@@ -1,7 +1,17 @@
-// Purpose: Apple-native Core Animation/Metal layer backing, App Nap guard, and opaque theme surface sync for MBot.
+// Purpose: Apple-native Core Animation/Metal layer backing, App Nap lifecycle policy, traffic light alignment, ProMotion helper, and WebContent recovery.
 // Context: Isolated behind #[cfg(target_os = "macos")] with zero-cost stubs on non-macOS targets.
-// Exports: AppNapGuard, theme_surface_rgb, configure_native_window_acceleration, apply_window_theme_surface.
+// Exports: AppNapGuard, sync_app_nap_guard, theme_surface_rgb, compute_traffic_light_position, should_apply_promotion_unlock, configure_promotion_120hz, should_attempt_webcontent_reload, configure_native_window_acceleration, apply_window_theme_surface.
 // Prerequisites: tauri 2.11.x and (on macOS) objc2 0.6 + objc2-{app-kit,foundation,web-kit} 0.3.
+
+use std::sync::Mutex as StdMutex;
+
+#[cfg(test)]
+pub const HEADER_BAR_HEIGHT_PX: f64 = 46.0;
+#[cfg(test)]
+pub const TRAFFIC_LIGHT_LEFT_INSET_PX: f64 = 16.0;
+#[cfg(test)]
+pub const TRAFFIC_LIGHT_BUTTON_HEIGHT_PX: f64 = 14.0;
+pub const WEBCONTENT_RELOAD_COOLDOWN_MS: u64 = 2_000;
 
 #[cfg(test)]
 pub const LIGHT_SURFACE_HEX: &str = "#FAF9F6";
@@ -17,13 +27,33 @@ pub fn theme_surface_rgb(dark: bool) -> (f64, f64, f64) {
     }
 }
 
+/// Computes wry/Tauri Overlay trafficLightPosition (x, y) aligned vertically to header_height_px.
+#[cfg(test)]
+pub fn compute_traffic_light_position(header_height_px: f64) -> (f64, f64) {
+    let inset_y = (header_height_px - TRAFFIC_LIGHT_BUTTON_HEIGHT_PX).max(TRAFFIC_LIGHT_BUTTON_HEIGHT_PX);
+    (TRAFFIC_LIGHT_LEFT_INSET_PX, inset_y)
+}
+
+/// WebKit's 60fps cap override applies only on macOS 13..=15; macOS 26+ (and <13) is a clean no-op.
+pub fn should_apply_promotion_unlock(major_version: isize) -> bool {
+    (13..=15).contains(&major_version)
+}
+
+/// Rate-limits WebContent crash reloads to prevent tight crash/reload loops.
+pub fn should_attempt_webcontent_reload(last_reload_ms: Option<u64>, now_ms: u64) -> bool {
+    match last_reload_ms {
+        None => true,
+        Some(prev) => now_ms.saturating_sub(prev) >= WEBCONTENT_RELOAD_COOLDOWN_MS,
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::theme_surface_rgb;
+    use super::{should_apply_promotion_unlock, theme_surface_rgb};
     use objc2::rc::Retained;
     use objc2::runtime::{NSObjectProtocol, ProtocolObject};
     use objc2_app_kit::{NSColor, NSView, NSWindow};
-    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString, NSUserDefaults};
     use objc2_web_kit::WKWebView;
 
     struct SendableActivityToken(Retained<ProtocolObject<dyn NSObjectProtocol>>);
@@ -62,6 +92,20 @@ mod imp {
         }
     }
 
+    pub fn configure_promotion_120hz(enabled: bool) {
+        if !enabled {
+            return;
+        }
+        let process_info = NSProcessInfo::processInfo();
+        let ver = process_info.operatingSystemVersion();
+        if !should_apply_promotion_unlock(ver.majorVersion) {
+            return;
+        }
+        let key = NSString::from_str("WebKitPreferences.PreferPageRenderingUpdatesNear60FPSEnabled");
+        let defaults = NSUserDefaults::standardUserDefaults();
+        defaults.setBool_forKey(false, &key);
+    }
+
     fn build_surface_color(dark: bool) -> Retained<NSColor> {
         let (r, g, b) = theme_surface_rgb(dark);
         NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0)
@@ -81,6 +125,11 @@ mod imp {
     }
 
     pub fn configure_native_window_acceleration(window: &tauri::WebviewWindow) {
+        let promotion_opt_in = std::env::var("MBOT_ENABLE_PROMOTION_120HZ")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        configure_promotion_120hz(promotion_opt_in);
+
         let _ = window.with_webview(|platform_webview| {
             let wk_ptr = platform_webview.inner();
             let ns_win_ptr = platform_webview.ns_window();
@@ -126,6 +175,8 @@ mod imp {
         }
     }
 
+    pub fn configure_promotion_120hz(_enabled: bool) {}
+
     pub fn configure_native_window_acceleration(_window: &tauri::WebviewWindow) {}
 
     pub fn apply_window_theme_surface(
@@ -139,6 +190,20 @@ mod imp {
 pub use imp::{
     apply_window_theme_surface, configure_native_window_acceleration, AppNapGuard,
 };
+
+#[cfg(test)]
+pub use imp::configure_promotion_120hz;
+
+/// Holds AppNapGuard only while the main window is visible; drops when hidden to tray to save idle battery.
+pub fn sync_app_nap_guard(slot: &StdMutex<Option<AppNapGuard>>, window_visible: bool) {
+    if let Ok(mut guard) = slot.lock() {
+        if window_visible && guard.is_none() {
+            *guard = Some(AppNapGuard::acquire());
+        } else if !window_visible && guard.is_some() {
+            *guard = None;
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -164,13 +229,37 @@ mod tests {
     }
 
     #[test]
-    fn app_nap_guard_acquires_and_drops_cleanly() {
+    fn app_nap_guard_acquires_and_drops_cleanly_via_visibility_sync() {
         let guard = AppNapGuard::acquire();
         drop(guard);
+
+        let slot = StdMutex::new(None);
+        sync_app_nap_guard(&slot, true);
+        assert!(slot.lock().unwrap().is_some());
+        sync_app_nap_guard(&slot, false);
+        assert!(slot.lock().unwrap().is_none());
     }
 
     #[test]
-    fn tauri_conf_rebrand_and_surface_metadata_are_valid() {
+    fn promotion_unlock_applies_only_to_macos_13_through_15() {
+        assert!(!should_apply_promotion_unlock(12));
+        assert!(should_apply_promotion_unlock(13));
+        assert!(should_apply_promotion_unlock(14));
+        assert!(should_apply_promotion_unlock(15));
+        assert!(!should_apply_promotion_unlock(16));
+        assert!(!should_apply_promotion_unlock(26));
+        configure_promotion_120hz(false);
+    }
+
+    #[test]
+    fn webcontent_reload_guard_enforces_cooldown() {
+        assert!(should_attempt_webcontent_reload(None, 100));
+        assert!(!should_attempt_webcontent_reload(Some(1000), 2500));
+        assert!(should_attempt_webcontent_reload(Some(1000), 3000));
+    }
+
+    #[test]
+    fn tauri_conf_rebrand_surface_and_traffic_light_metadata_are_valid() {
         let raw = include_str!("../tauri.conf.json");
         let parsed: serde_json::Value =
             serde_json::from_str(raw).expect("valid tauri.conf.json");
@@ -179,5 +268,9 @@ mod tests {
         let win0 = &parsed["app"]["windows"][0];
         assert_eq!(win0["title"].as_str(), Some("MBot"));
         assert_eq!(win0["backgroundColor"].as_str(), Some(LIGHT_SURFACE_HEX));
+        assert_eq!(win0["dragDropEnabled"].as_bool(), Some(false));
+        let (expected_x, expected_y) = compute_traffic_light_position(HEADER_BAR_HEIGHT_PX);
+        assert_eq!(win0["trafficLightPosition"]["x"].as_f64(), Some(expected_x));
+        assert_eq!(win0["trafficLightPosition"]["y"].as_f64(), Some(expected_y));
     }
 }

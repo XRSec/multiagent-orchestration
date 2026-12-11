@@ -17,9 +17,14 @@ export interface WorkspaceFileSearchItem {
 }
 
 export type LazyFileResolveResult =
-  | { kind: 'unique'; match: WorkspaceFileSearchItem; matchedBy: 'suffix' | 'basename' }
+  | { kind: 'unique'; match: WorkspaceFileSearchItem; matchedBy: 'suffix' | 'basename'; matchedRoot?: string }
   | { kind: 'ambiguous'; candidates: WorkspaceFileSearchItem[] }
   | { kind: 'none' };
+
+interface TaggedMatch {
+  item: WorkspaceFileSearchItem;
+  root: string;
+}
 
 interface CachedWorkspaceIndex {
   builtAtMs: number;
@@ -80,6 +85,7 @@ async function scanDirectoryStep(
   baseCwd: string,
   queue: WalkQueueItem[],
   files: WorkspaceFileSearchItem[],
+  maxFiles: number,
 ): Promise<void> {
   let entries: fs.Dirent[];
   try {
@@ -88,7 +94,7 @@ async function scanDirectoryStep(
     return;
   }
   for (const entry of entries) {
-    if (files.length >= MAX_SEARCH_SCAN_FILES) break;
+    if (files.length >= maxFiles) break;
     if (entry.isSymbolicLink()) continue;
     const fullPath = path.join(item.dirPath, entry.name);
     if (entry.isDirectory()) {
@@ -123,15 +129,46 @@ async function seedMbotSubdirs(baseCwd: string, queue: WalkQueueItem[]): Promise
   }
 }
 
-export async function walkWorkspaceFiles(baseCwd: string): Promise<WorkspaceFileSearchItem[]> {
+export async function walkWorkspaceFiles(
+  baseCwd: string,
+  maxFiles = MAX_SEARCH_SCAN_FILES,
+): Promise<WorkspaceFileSearchItem[]> {
+  if (maxFiles <= 0) return [];
   const files: WorkspaceFileSearchItem[] = [];
   const queue: WalkQueueItem[] = [{ dirPath: baseCwd, depth: 0 }];
   await seedMbotSubdirs(baseCwd, queue);
-  while (queue.length > 0 && files.length < MAX_SEARCH_SCAN_FILES) {
+  while (queue.length > 0 && files.length < maxFiles) {
     const current = queue.shift()!;
-    await scanDirectoryStep(current, baseCwd, queue, files);
+    await scanDirectoryStep(current, baseCwd, queue, files, maxFiles);
   }
   return files;
+}
+
+export async function walkWorkspaceFilesAcrossRoots(
+  roots: readonly string[],
+  maxFiles = MAX_SEARCH_SCAN_FILES,
+): Promise<WorkspaceFileSearchItem[]> {
+  if (roots.length === 0 || maxFiles <= 0) return [];
+  if (roots.length === 1) return walkWorkspaceFiles(roots[0], maxFiles);
+
+  const seenPaths = new Set<string>();
+  const collected: WorkspaceFileSearchItem[] = [];
+  const minReserve = Math.min(500, Math.floor(maxFiles / roots.length));
+
+  for (let i = 0; i < roots.length && collected.length < maxFiles; i += 1) {
+    const remainingRoots = roots.length - 1 - i;
+    const stepBudget = Math.max(0, maxFiles - remainingRoots * minReserve - collected.length);
+    if (stepBudget <= 0) continue;
+    const scanned = await walkWorkspaceFiles(roots[i], stepBudget);
+    for (const item of scanned) {
+      const resolved = path.resolve(item.path);
+      if (seenPaths.has(resolved)) continue;
+      seenPaths.add(resolved);
+      collected.push(item);
+      if (collected.length >= maxFiles) break;
+    }
+  }
+  return collected;
 }
 
 async function getOrBuildWorkspaceIndex(baseCwd: string): Promise<WorkspaceFileSearchItem[]> {
@@ -190,31 +227,80 @@ function findBasenameMatches(
   return entries.filter((entry) => entry.name.toLowerCase() === targetBaseLower);
 }
 
-export async function resolveLazyWorkspaceFile(
-  baseCwd: string,
+function collectDeduplicatedMatches(
+  roots: readonly string[],
+  rootEntries: readonly (readonly WorkspaceFileSearchItem[])[],
+  matcher: (entries: readonly WorkspaceFileSearchItem[]) => WorkspaceFileSearchItem[],
+): TaggedMatch[] {
+  const seen = new Set<string>();
+  const matches: TaggedMatch[] = [];
+  for (let i = 0; i < roots.length; i += 1) {
+    for (const item of matcher(rootEntries[i])) {
+      const resolved = path.resolve(item.path);
+      if (seen.has(resolved)) continue;
+      seen.add(resolved);
+      matches.push({ item, root: roots[i] });
+    }
+  }
+  return matches;
+}
+
+function disambiguateCandidateLabels(
+  matches: readonly TaggedMatch[],
+  roots: readonly string[],
+): WorkspaceFileSearchItem[] {
+  if (roots.length <= 1) return matches.map((m) => m.item);
+  const relCounts = new Map<string, number>();
+  for (const m of matches) {
+    relCounts.set(m.item.relativePath, (relCounts.get(m.item.relativePath) ?? 0) + 1);
+  }
+  const baseNames = roots.map((r) => path.basename(r) || r);
+  const baseCounts = new Map<string, number>();
+  for (const b of baseNames) baseCounts.set(b, (baseCounts.get(b) ?? 0) + 1);
+
+  return matches.map(({ item, root }) => {
+    if ((relCounts.get(item.relativePath) ?? 0) <= 1) return item;
+    const base = path.basename(root) || root;
+    const label = (baseCounts.get(base) ?? 0) <= 1 ? base : root;
+    return { ...item, relativePath: `${label}/${item.relativePath}` };
+  });
+}
+
+export async function resolveLazyWorkspaceFileAcrossRoots(
+  roots: readonly string[],
   rawPath: string,
 ): Promise<LazyFileResolveResult> {
   const normalized = normalizeLazyQueryPath(rawPath);
-  if (!normalized || normalized.endsWith('/')) return { kind: 'none' };
+  if (!normalized || normalized.endsWith('/') || roots.length === 0) return { kind: 'none' };
 
-  const entries = await getOrBuildWorkspaceIndex(baseCwd);
+  const rootEntries = await Promise.all(roots.map((root) => getOrBuildWorkspaceIndex(root)));
   const normalizedLower = normalized.toLowerCase();
   let matchedBy: 'suffix' | 'basename' = 'basename';
-  let matches: WorkspaceFileSearchItem[] = [];
+  let matches: TaggedMatch[] = [];
 
   if (normalizedLower.includes('/')) {
-    matches = findSuffixMatches(entries, normalizedLower);
+    matches = collectDeduplicatedMatches(roots, rootEntries, (e) => findSuffixMatches(e, normalizedLower));
     if (matches.length > 0) matchedBy = 'suffix';
   }
   if (matches.length === 0) {
     const targetBase = path.posix.basename(normalizedLower);
     if (!targetBase) return { kind: 'none' };
-    matches = findBasenameMatches(entries, targetBase);
+    matches = collectDeduplicatedMatches(roots, rootEntries, (e) => findBasenameMatches(e, targetBase));
     matchedBy = 'basename';
   }
 
   if (matches.length === 0) return { kind: 'none' };
-  const sorted = [...matches].sort(compareSearchItems);
-  if (sorted.length === 1) return { kind: 'unique', match: sorted[0], matchedBy };
-  return { kind: 'ambiguous', candidates: sorted.slice(0, MAX_AMBIGUOUS_CANDIDATES) };
+  const sorted = [...matches].sort((a, b) => compareSearchItems(a.item, b.item));
+  if (sorted.length === 1) {
+    return { kind: 'unique', match: sorted[0].item, matchedBy, matchedRoot: sorted[0].root };
+  }
+  const top = sorted.slice(0, MAX_AMBIGUOUS_CANDIDATES);
+  return { kind: 'ambiguous', candidates: disambiguateCandidateLabels(top, roots) };
+}
+
+export async function resolveLazyWorkspaceFile(
+  baseCwd: string,
+  rawPath: string,
+): Promise<LazyFileResolveResult> {
+  return resolveLazyWorkspaceFileAcrossRoots([baseCwd], rawPath);
 }

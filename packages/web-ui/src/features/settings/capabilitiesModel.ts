@@ -11,6 +11,7 @@ import type {
   DiscoveredSkillSource,
   DiscoveredSkillSummary,
   RegisteredPartnerRecord,
+  SkillPoolKind,
   SkillUpdateStatus,
   SkillUpdatesSnapshot,
 } from '../../types/index.ts';
@@ -33,6 +34,7 @@ export interface AbstractCapabilityItem {
   readonly usedByPartnerIds: readonly string[];
   readonly usedByPartnerNames: readonly string[];
   readonly readOnly: boolean;
+  readonly pool?: SkillPoolKind;
   readonly skillSource?: DiscoveredSkillSource;
   readonly sourceBadge?: string;
   readonly canImport?: boolean;
@@ -131,26 +133,31 @@ function mapSkillCapability(
   skill: CapabilitySkillRecord,
   partners: readonly RegisteredPartnerRecord[],
   updateStatus?: SkillUpdateStatus,
+  defaultPool: SkillPoolKind = 'global',
 ): AbstractCapabilityItem {
+  const pool: SkillPoolKind = skill.pool === 'bot' ? 'bot' : defaultPool;
+  const isBot = pool === 'bot';
+  const skillSource: DiscoveredSkillSource = isBot ? 'bot-pool' : 'mbot';
   const usage = collectPartnerUsage(partners, (p) => partnerUsesSkill(p, skill.id));
   return {
-    key: `skill:${skill.id}`,
+    key: isBot ? `skill:bot:${skill.id}` : `skill:${skill.id}`,
     id: skill.id,
     kind: 'skill',
     name: skill.name,
-    summary: skill.description || '共享工作区技能包 (SKILL.md)',
+    summary: skill.description || (isBot ? 'Bot 专用库技能包 (SKILL.md)' : '共享工作区技能包 (SKILL.md)'),
     source: 'shared',
-    skillSource: 'mbot',
-    sourceBadge: formatSkillSourceBadge('mbot'),
-    metaTag: 'SKILL.md',
-    endpointOrPath: `.mbot/skills/${skill.id}/SKILL.md`,
+    pool,
+    skillSource,
+    sourceBadge: formatSkillSourceBadge(skillSource),
+    metaTag: isBot ? 'Bot 专用库 · SKILL.md' : 'SKILL.md',
+    endpointOrPath: isBot ? `bot-skills/${skill.id}/SKILL.md` : `.mbot/skills/${skill.id}/SKILL.md`,
     usedByPartnerIds: usage.ids,
     usedByPartnerNames: usage.names,
     readOnly: false,
     canImport: false,
     imported: true,
     ...(updateStatus ? { updateStatus } : {}),
-    rawSkill: skill,
+    rawSkill: { ...skill, pool },
   };
 }
 
@@ -159,23 +166,26 @@ function mapDiscoveredSkillCapability(
   partners: readonly RegisteredPartnerRecord[],
 ): AbstractCapabilityItem {
   const isMbot = skill.source === 'mbot';
+  const isBotPool = skill.source === 'bot-pool';
+  const pool: SkillPoolKind | undefined = skill.pool ?? (isBotPool ? 'bot' : isMbot ? 'global' : undefined);
   const badge = formatSkillSourceBadge(skill.source);
   const usage = collectPartnerUsage(partners, (p) => partnerUsesSkill(p, skill.id));
   return {
-    key: isMbot ? `skill:${skill.id}` : `skill:${skill.source}:${skill.id}:${skill.sourceDir}`,
+    key: isMbot ? `skill:${skill.id}` : isBotPool ? `skill:bot:${skill.id}` : `skill:${skill.source}:${skill.id}:${skill.sourceDir}`,
     id: skill.id,
     kind: 'skill',
     name: skill.name || skill.id,
     summary: skill.description || '外部发现技能 (SKILL.md)',
     source: 'shared',
+    ...(pool ? { pool } : {}),
     skillSource: skill.source,
     sourceBadge: badge,
     metaTag: `${badge} · SKILL.md`,
     endpointOrPath: skill.skillMdPath || skill.sourceDir,
     usedByPartnerIds: usage.ids,
     usedByPartnerNames: usage.names,
-    readOnly: !isMbot,
-    canImport: !isMbot && !skill.imported,
+    readOnly: !isMbot && !isBotPool,
+    canImport: !isMbot && !isBotPool && !skill.imported,
     imported: skill.imported,
     rawDiscoveredSkill: skill,
   };
@@ -228,12 +238,19 @@ export function buildAbstractCapabilities(
   discoveredSkills: readonly DiscoveredSkillSummary[] = [],
   skillUpdates: SkillUpdatesSnapshot | null = null,
 ): AbstractCapabilityItem[] {
-  const mbotIds = new Set(snapshot.skills.map((s) => s.id));
+  const globalSkills = snapshot.skills.filter((s) => s.pool !== 'bot');
+  const botMap = new Map<string, CapabilitySkillRecord>();
+  for (const s of snapshot.skills) if (s.pool === 'bot') botMap.set(s.id, s);
+  for (const s of snapshot.botSkills ?? []) botMap.set(s.id, s);
+  const botSkills = Array.from(botMap.values());
+  const mbotIds = new Set(globalSkills.map((s) => s.id));
+  const botPoolIds = new Set(botSkills.map((s) => s.id));
   const extraDiscovered = discoveredSkills
-    .filter((d) => !(d.source === 'mbot' && mbotIds.has(d.id)))
+    .filter((d) => !(d.source === 'mbot' && mbotIds.has(d.id)) && !(d.source === 'bot-pool' && botPoolIds.has(d.id)))
     .map((d) => mapDiscoveredSkillCapability(d, partners));
   return [
-    ...snapshot.skills.map((s) => mapSkillCapability(s, partners, skillUpdates?.items[s.id]?.status)),
+    ...globalSkills.map((s) => mapSkillCapability(s, partners, skillUpdates?.items[s.id]?.status, 'global')),
+    ...botSkills.map((s) => mapSkillCapability(s, partners, skillUpdates?.items[s.id]?.status, 'bot')),
     ...extraDiscovered,
     ...snapshot.mcpServers.map((m) => mapMcpCapability(m, partners)),
     ...BUILTIN_RUNTIME_CAPABILITIES.map((rt) => mapRuntimeCapability(rt, partners)),
@@ -248,12 +265,14 @@ export function filterAbstractCapabilities(
   return items.filter((item) => {
     if (filter.kind !== 'all' && item.kind !== filter.kind) return false;
     if (!cleanQuery) return true;
+    const poolTokens = item.pool === 'bot' ? 'bot 专用库 bot-skills' : item.pool === 'global' ? '全局 global' : '';
     const haystack = [
       item.id,
       item.name,
       item.summary,
       item.metaTag,
       item.sourceBadge ?? '',
+      poolTokens,
       item.endpointOrPath ?? '',
       ...item.usedByPartnerNames,
     ]

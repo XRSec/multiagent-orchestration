@@ -21,16 +21,20 @@ export type ConversationAgentMode = (typeof CONVERSATION_AGENT_MODES)[number];
 
 export type EngineAuthSource = 'default' | 'imported-token' | 'env-override' | 'unauthenticated';
 
+export type QuotaPoolKind = 'gemini' | '3p' | 'other';
+
 export interface EngineQuotaBucket {
   readonly id: string;
   readonly label: string;
   readonly window: string;
-  readonly remainingPercent: number;
+  readonly remainingPercent: number | null;
   readonly resetTime: string | null;
+  readonly pool?: QuotaPoolKind;
 }
 
 export interface EngineQuotaGroup {
   readonly groupName: string;
+  readonly pool?: QuotaPoolKind;
   readonly buckets: readonly EngineQuotaBucket[];
 }
 
@@ -158,6 +162,12 @@ export interface ResetAntigravityAuthResult {
   readonly status?: EngineRuntimeStatus;
 }
 
+function pickRuntimeValue<T>(primary: T | undefined, fallback: T | undefined, defaultValue: T): T {
+  if (primary !== undefined) return primary;
+  if (fallback !== undefined) return fallback;
+  return defaultValue;
+}
+
 export function readConversationRuntime(conv: {
   readonly runtimeConfig?: ConversationRuntimeConfig | null;
   readonly modelOverride?: string | null;
@@ -174,12 +184,13 @@ export function readConversationRuntime(conv: {
   readonly harness?: 'agy' | 'claude-code';
 } {
   const rc = conv.runtimeConfig;
+  const agentMode = pickRuntimeValue(rc?.agentMode, conv.agentMode, undefined);
   return {
-    modelOverride: rc?.modelOverride !== undefined ? rc.modelOverride : (conv.modelOverride ?? null),
-    effortLevel: rc?.effortLevel !== undefined ? rc.effortLevel : (conv.effortLevel ?? null),
-    ultracode: rc?.ultracode !== undefined ? Boolean(rc.ultracode) : Boolean(conv.ultracode),
-    permissionMode: rc?.permissionMode !== undefined ? rc.permissionMode : (conv.permissionMode ?? null),
-    ...(rc?.agentMode !== undefined ? { agentMode: rc.agentMode } : conv.agentMode !== undefined ? { agentMode: conv.agentMode } : {}),
+    modelOverride: pickRuntimeValue(rc?.modelOverride, conv.modelOverride, null),
+    effortLevel: pickRuntimeValue(rc?.effortLevel, conv.effortLevel, null),
+    ultracode: Boolean(pickRuntimeValue(rc?.ultracode, conv.ultracode, false)),
+    permissionMode: pickRuntimeValue(rc?.permissionMode, conv.permissionMode, null),
+    ...(agentMode !== undefined ? { agentMode } : {}),
     ...(rc?.harness !== undefined ? { harness: rc.harness } : {}),
   };
 }
@@ -297,7 +308,33 @@ export function isSmartRouteModelId(modelId: string | null | undefined): boolean
   return extractSmartRouteId(modelId) !== null;
 }
 
-export type AgyAccountStatus = 'ready' | 'cooldown' | 'verification-required' | 'paused';
+export const AGY_REAUTH_KINDS = [
+  'invalid_rapt',
+  'invalid_grant',
+  'adc_missing',
+  'token_expired',
+  'auth_rejected',
+] as const;
+
+export type AgyReauthKind = (typeof AGY_REAUTH_KINDS)[number];
+
+export interface AgyAuthErrorDiagnostics {
+  readonly code: string;
+  readonly rpcCode?: number;
+  readonly reason: string;
+  readonly requiresReauth: boolean;
+  readonly reauthKind: AgyReauthKind;
+  readonly message: string;
+  readonly verificationUrl?: string;
+}
+
+export interface AgyModelFallbackNotice {
+  readonly requestedModelId: string;
+  readonly resolvedModelId: string;
+  readonly reason?: string;
+}
+
+export type AgyAccountStatus = 'ready' | 'cooldown' | 'verification-required' | 'paused' | 'logged-out';
 
 export interface AntigravityAccountSummary {
   id: string;
@@ -308,6 +345,7 @@ export interface AntigravityAccountSummary {
   readonly plan?: AgyAccountPlan;
   readonly modelWeights?: AgyModelWeights;
   paused: boolean;
+  loggedOut?: boolean;
   weight: number;
   concurrencyLimit: number | null;
   activeLeases: number;
@@ -330,11 +368,46 @@ export interface AntigravityBrowserLoginStatus {
   lastError: string | null;
 }
 
+export interface AntigravityHeadlessLoginStatus {
+  running: boolean;
+  sessionId: string | null;
+  authUrl: string | null;
+  startedAt: string | null;
+  stage: 'starting' | 'awaiting-code' | 'exchanging' | 'verifying' | null;
+  lastError: string | null;
+}
+
 export interface AntigravityAccountsSnapshot {
   strategy: AgyPoolStrategy;
   defaultAccountId: string | null;
   accounts: AntigravityAccountSummary[];
   browserLogin: AntigravityBrowserLoginStatus;
+  headlessLogin?: AntigravityHeadlessLoginStatus;
+}
+
+export interface AgyHeadlessLoginStartResult {
+  sessionId: string;
+  authUrl: string;
+  status: AntigravityHeadlessLoginStatus;
+  snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyHeadlessLoginCompleteResult {
+  account: AntigravityAccountSummary;
+  action: 'created' | 'updated';
+  snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyCancelHeadlessLoginResult {
+  cancelled: boolean;
+  snapshot: AntigravityAccountsSnapshot;
+}
+
+export interface AgyAccountLogoutResult {
+  accountId: string;
+  loggedOut: true;
+  retiredSessions: number;
+  snapshot: AntigravityAccountsSnapshot;
 }
 
 export interface ImportAgyAccountItemResult {

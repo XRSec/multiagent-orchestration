@@ -21,11 +21,27 @@ export {
 } from './gemini-skill-discovery.ts';
 export {
   importDiscoveredSkillEntry,
+  importLocalCapabilitiesEntry,
   listDiscoveredSkillEntries,
+  upsertCapabilitySkillEntry,
   type CapabilityDiscoveryContext,
   type ImportDiscoveredSkillParams,
   type ListDiscoveredSkillsQuery,
+  type UpsertCapabilitySkillParams,
 } from './capability-facade-helper.ts';
+export {
+  DEFAULT_BUNDLED_BOT_SKILLS_DIR,
+  deleteBotPoolSkill,
+  getBotPoolSkill,
+  importDirToBotPool,
+  listBotPoolSkills,
+  migrateLegacyPartnerPrivateSkillsToBotPool,
+  resolveBotSkillsDir,
+  resolveEnabledPartnerSkillIds,
+  seedBundledBotSkills,
+  syncPartnerBotSkillSymlinks,
+  upsertBotPoolSkill,
+} from './bot-skill-pool.ts';
 export {
   SKILL_ORIGIN_FILENAME,
   SKILL_UPDATE_COOLDOWN_MS,

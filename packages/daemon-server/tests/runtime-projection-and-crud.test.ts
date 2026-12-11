@@ -174,7 +174,7 @@ describe('Dual-engine .mbot/runtime projection, roster invalidation, and CRUD cl
     try {
       await daemon.service.sessionPool.compilePartner('other-bot', 'agy');
       await daemon.service.sessionPool.compilePartner('lead-claude', 'claude-code');
-      const agyFile = path.join(stateDir, 'runtime', 'agy', '.agents', 'agents', 'other-bot.md');
+      const agyFile = path.join(stateDir, 'runtime', 'agy', 'partners', 'other-bot', '.agents', 'agents', 'other-bot.md');
       const claudePrompt = path.join(stateDir, 'runtime', 'claude', 'prompts', 'lead-claude.md');
       const claudeRoster = path.join(stateDir, 'runtime', 'claude', 'rosters', 'lead-claude.json');
       assert.equal(fs.existsSync(agyFile), true);
@@ -238,7 +238,7 @@ describe('Dual-engine .mbot/runtime projection, roster invalidation, and CRUD cl
     try {
       await daemon.service.sessionPool.compilePartner('lead-claude', 'agy');
       await daemon.service.sessionPool.compilePartner('lead-claude', 'claude-code');
-      const agyFile = path.join(stateDir, 'runtime', 'agy', '.agents', 'agents', 'lead-claude.md');
+      const agyFile = path.join(stateDir, 'runtime', 'agy', 'partners', 'lead-claude', '.agents', 'agents', 'lead-claude.md');
       const claudePrompt = path.join(stateDir, 'runtime', 'claude', 'prompts', 'lead-claude.md');
       const claudeRoster = path.join(stateDir, 'runtime', 'claude', 'rosters', 'lead-claude.json');
       assert.equal(fs.existsSync(agyFile), true);

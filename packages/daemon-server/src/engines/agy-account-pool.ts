@@ -16,16 +16,17 @@ import type {
   AntigravityAccountSummary,
   AntigravityAccountsSnapshot,
   AntigravityBrowserLoginStatus,
+  AntigravityHeadlessLoginStatus,
   StoredAntigravityToken,
   UpdateAgyAccountInput,
   UpdateAgyAllocationsInput,
 } from '../contracts.ts';
 import {
-  inferAgyAccountPlan,
   inferAgyModelBucket,
   isPreferredAccountAllowedForModel,
   selectModelWeightedAccount,
 } from './agy-account-allocation.ts';
+import { buildUpsertedAccountRecord, isPlaceholderAgyLabel } from './agy-account-import.ts';
 import { probeAgyUsage, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import {
   buildAgyAccountAcpIsolation,
@@ -70,6 +71,7 @@ const DEFAULT_BROWSER_LOGIN_STATUS: AntigravityBrowserLoginStatus = {
 };
 
 export function computeAgyAccountStatus(record: AgyAccountMetadataRecord, nowMs = Date.now()): AgyAccountStatus {
+  if (record.loggedOut === true) return 'logged-out';
   if (record.paused) return 'paused';
   if (record.verificationRequired) return 'verification-required';
   if (record.cooldownUntil) {
@@ -77,64 +79,6 @@ export function computeAgyAccountStatus(record: AgyAccountMetadataRecord, nowMs 
     if (Number.isFinite(ts) && ts > nowMs) return 'cooldown';
   }
   return 'ready';
-}
-
-const PLACEHOLDER_LABEL_RE = /^Account [0-9a-f]{4}$/i;
-
-function resolveUpsertedLabel(
-  inputLabel: string | null | undefined,
-  existingLabelRaw: string | undefined,
-  id: string,
-  email: string | null,
-): string {
-  const trimmedInput = inputLabel?.trim();
-  if (trimmedInput) return trimmedInput;
-  const existingLabel = existingLabelRaw?.trim() ?? '';
-  const isStalePlaceholder = Boolean(email && PLACEHOLDER_LABEL_RE.test(existingLabel));
-  if (existingLabel && !isStalePlaceholder) return existingLabel;
-  return email || `Account ${id.slice(-4)}`;
-}
-
-function resolveUpsertedFields(
-  input: { label?: string | null; subscriptionTier?: string | null },
-  existing: AgyAccountMetadataRecord | null,
-  id: string,
-  email: string | null,
-) {
-  return {
-    label: resolveUpsertedLabel(input.label, existing?.label, id, email),
-    email: email ?? existing?.email ?? null,
-    subscriptionTier: input.subscriptionTier ?? existing?.subscriptionTier ?? null,
-  };
-}
-
-function buildUpsertedAccountRecord(
-  input: { label?: string | null; subscriptionTier?: string | null },
-  existing: AgyAccountMetadataRecord | null,
-  id: string,
-  email: string | null,
-  fingerprint: string,
-): AgyAccountMetadataRecord {
-  const now = new Date().toISOString();
-  const base = resolveUpsertedFields(input, existing, id, email);
-  return {
-    id,
-    ...base,
-    fingerprint,
-    plan: existing?.plan ?? inferAgyAccountPlan(base.subscriptionTier),
-    ...(existing?.modelWeights ? { modelWeights: existing.modelWeights } : {}),
-    paused: existing?.paused ?? false,
-    weight: existing?.weight ?? 1,
-    concurrencyLimit: existing?.concurrencyLimit ?? null,
-    verificationRequired: false,
-    verificationUrl: null,
-    quotaGroups: existing?.quotaGroups ?? [],
-    quotaUpdatedAt: existing?.quotaUpdatedAt ?? null,
-    cooldownUntil: null,
-    lastError: null,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-  };
 }
 
 export class AgyAccountPool {
@@ -198,7 +142,7 @@ export class AgyAccountPool {
         const raw = JSON.parse(fs.readFileSync(paths.tokenPath, 'utf8')) as { id_token_email?: unknown; email?: unknown };
         const email = typeof (raw.id_token_email ?? raw.email) === 'string' ? String(raw.id_token_email ?? raw.email).trim() : '';
         if (!email) continue;
-        const nextLabel = PLACEHOLDER_LABEL_RE.test(acc.label) ? email : acc.label;
+        const nextLabel = isPlaceholderAgyLabel(acc.label) ? email : acc.label;
         this.#store.upsertAgyAccount({ ...acc, email, label: nextLabel, updatedAt: new Date().toISOString() });
       } catch { /* ignore unreadable token file */ }
     }
@@ -242,7 +186,11 @@ export class AgyAccountPool {
     return this.#store.listAgyAccounts().map((a) => this.toSummary(a, defaultId, nowMs));
   }
 
-  getSnapshot(browserLogin?: AntigravityBrowserLoginStatus, nowMs = Date.now()): AntigravityAccountsSnapshot {
+  getSnapshot(
+    browserLogin?: AntigravityBrowserLoginStatus,
+    nowMs = Date.now(),
+    headlessLogin?: AntigravityHeadlessLoginStatus,
+  ): AntigravityAccountsSnapshot {
     this.ensureMigrated();
     const cfg = this.#store.getConfig();
     const defaultId = cfg.activeAgyAccountId;
@@ -251,6 +199,7 @@ export class AgyAccountPool {
       defaultAccountId: defaultId,
       accounts: cfg.agyAccounts.map((a) => this.toSummary(a, defaultId, nowMs)),
       browserLogin: browserLogin ?? DEFAULT_BROWSER_LOGIN_STATUS,
+      ...(headlessLogin ? { headlessLogin } : {}),
     };
   }
 
@@ -399,6 +348,18 @@ export class AgyAccountPool {
     return this.#store.updateAgyAccount(id, { cooldownUntil: null, verificationRequired: false, verificationUrl: null, lastError: null });
   }
 
+  markAccountLoggedOut(id: string): AgyAccountMetadataRecord | null {
+    this.ensureMigrated();
+    try { clearAgyUsageFailureBackoff(resolveAccountAgyAuthPaths(this.#stateDir, id).accountDir); } catch { /* best-effort throttle backoff reset */ }
+    return this.#store.updateAgyAccount(id, {
+      loggedOut: true,
+      cooldownUntil: null,
+      verificationRequired: false,
+      verificationUrl: null,
+      lastError: null,
+    });
+  }
+
   upsertImportedAccount(
     input: { token: StoredAntigravityToken; label?: string | null; emailOverride?: string | null; subscriptionTier?: string | null; accountId?: string },
     options?: { setDefault?: boolean; skipWrite?: boolean },
@@ -467,6 +428,21 @@ export class AgyAccountPool {
     return this.getSnapshot(browserLogin);
   }
 
+  private persistUsageProbeResult(
+    accountId: string,
+    accountDir: string,
+    probe: Awaited<ReturnType<AgyAccountUsageProbeFn>>,
+    nowMs?: number,
+  ): AgyAccountMetadataRecord | null {
+    try {
+      recordAgyUsageProbeResult(accountDir, { ok: probe.ok, quotaGroups: probe.quotaGroups, nowMs });
+    } catch { /* best-effort throttle persistence */ }
+    const patch = probe.ok
+      ? { quotaGroups: probe.quotaGroups, quotaUpdatedAt: new Date().toISOString(), lastError: null }
+      : { lastError: probe.error ?? 'Antigravity usage probe failed.' };
+    return this.#store.updateAgyAccount(accountId, patch);
+  }
+
   async refreshAccountUsage(
     accountId: string,
     binaryPath: string | null,
@@ -477,6 +453,7 @@ export class AgyAccountPool {
     this.ensureMigrated();
     const existing = this.#store.getAgyAccount(accountId);
     if (!existing) throw new AntigravityTokenError(404, 'AGY_ACCOUNT_NOT_FOUND', `Antigravity account not found: ${accountId}`);
+    if (existing.loggedOut === true) throw new AntigravityTokenError(409, 'AGY_ACCOUNT_LOGGED_OUT', `Antigravity account is logged out: ${accountId}`);
     const paths = resolveAccountAgyAuthPaths(this.#stateDir, accountId);
     const decision = shouldRefreshAgyUsage({ state: readAgyUsageThrottleState(paths.accountDir), nowMs: options?.nowMs, force: options?.force });
     if (!decision.shouldRefresh && (existing.quotaGroups.length > 0 || decision.reason === 'failure-backoff')) {
@@ -484,13 +461,7 @@ export class AgyAccountPool {
       return { account: this.toSummary(existing, snapshot.defaultAccountId), snapshot };
     }
     const probe = await (probeUsageFn ?? probeAgyUsage)(binaryPath, buildAgyAccountCliEnv(paths.accountDir));
-    try {
-      recordAgyUsageProbeResult(paths.accountDir, { ok: probe.ok, quotaGroups: probe.quotaGroups, nowMs: options?.nowMs });
-    } catch { /* best-effort throttle persistence */ }
-    const updated = this.#store.updateAgyAccount(
-      accountId,
-      probe.ok ? { quotaGroups: probe.quotaGroups, quotaUpdatedAt: new Date().toISOString(), lastError: null } : { lastError: probe.error ?? 'Antigravity usage probe failed.' },
-    );
+    const updated = this.persistUsageProbeResult(accountId, paths.accountDir, probe, options?.nowMs);
     const snapshot = this.getSnapshot(browserLogin);
     return { account: this.toSummary(updated ?? existing, snapshot.defaultAccountId), snapshot };
   }

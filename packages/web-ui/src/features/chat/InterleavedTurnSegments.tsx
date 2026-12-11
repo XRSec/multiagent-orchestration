@@ -114,6 +114,7 @@ function renderTextSegment(
   segment: Extract<TurnTrajectorySegment, { kind: 'text' }>,
   idx: number,
   isProgress: boolean,
+  isStreaming: boolean,
 ): ReactNode {
   const trimmed = segment.text.trim();
   if (!trimmed || trimmed === 'NO_REPLY') return null;
@@ -124,7 +125,7 @@ function renderTextSegment(
         className="mbot-msg-bubble mbot-msg-bubble--partner mbot-msg-bubble--progress"
         data-segment-role="progress"
       >
-        <MarkdownContent content={segment.text} />
+        <MarkdownContent content={segment.text} streaming={isStreaming} />
       </div>
     );
   }
@@ -134,7 +135,7 @@ function renderTextSegment(
       className="mbot-msg-bubble mbot-msg-bubble--partner"
       data-segment-role="final"
     >
-      <MarkdownContent content={segment.text} />
+      <MarkdownContent content={segment.text} streaming={isStreaming} />
     </div>
   );
 }
@@ -157,24 +158,26 @@ function renderThinkingSegment(
   );
 }
 
+function renderInterleavedSegment(
+  seg: TurnTrajectorySegment,
+  idx: number,
+  props: InterleavedTurnSegmentsProps,
+): ReactNode {
+  const { segments, toolCallsById, isRunning = false, hasLaterToolsAfterSlice } = props;
+  if (seg.kind === 'tools') return renderToolsSegment(seg, idx, props);
+  const isTrailing = Boolean(isRunning && idx === segments.length - 1);
+  if (seg.kind === 'thinking') return renderThinkingSegment(seg, idx, isTrailing);
+  const isProgress = hasSubsequentToolsSegment(segments, idx, toolCallsById, hasLaterToolsAfterSlice);
+  return renderTextSegment(seg, idx, isProgress, isTrailing);
+}
+
 export function InterleavedTurnSegments(props: InterleavedTurnSegmentsProps) {
-  const { segments, toolCallsById, isRunning = false, hasLaterToolsAfterSlice, compact = false } = props;
+  const { segments, compact = false } = props;
   const nodes: ReactNode[] = [];
 
   for (let idx = 0; idx < segments.length; idx += 1) {
-    const seg = segments[idx];
-    if (seg.kind === 'tools') {
-      const node = renderToolsSegment(seg, idx, props);
-      if (node) nodes.push(node);
-    } else if (seg.kind === 'thinking') {
-      const streaming = Boolean(isRunning && idx === segments.length - 1);
-      const node = renderThinkingSegment(seg, idx, streaming);
-      if (node) nodes.push(node);
-    } else {
-      const isProgress = hasSubsequentToolsSegment(segments, idx, toolCallsById, hasLaterToolsAfterSlice);
-      const node = renderTextSegment(seg, idx, isProgress);
-      if (node) nodes.push(node);
-    }
+    const node = renderInterleavedSegment(segments[idx], idx, props);
+    if (node) nodes.push(node);
   }
 
   if (nodes.length === 0) return null;

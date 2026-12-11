@@ -12,7 +12,7 @@ export const GROUP_BLACKBOARD_CONTRACT_LINES = [
   '[Group Blackboard Contract]',
   '1. Use `codemode` `tools.board_page` / `tools.board_search` to inspect shared context before acting.',
   '2. Use `tools.board_raw({ entrySeq })` only when full verbatim entry content is required.',
-  '3. Use `tools.list_skills` / `tools.load_skill` for unpinned skills and `tools.call_mcp` for allowlisted MCP tools.',
+  '3. Use `tools.list_skills()` / `tools.load_skill({ id })` for unpinned skills and `tools.call_mcp({ server, tool, arguments })` for allowlisted MCP tools.',
   '4. Cite entrySeq or sha256 when referencing board or skill artifacts, and never bypass allowlists.',
 ] as const;
 
@@ -82,7 +82,7 @@ export async function compileByteZeroSystemPrompt(input: {
   }
 
   if (unpinnedSkills.length > 0) {
-    const indexLines = ['## Available Skills (load via codemode `tools.load_skill`)'];
+    const indexLines = ['## Available Skills (load via codemode `tools.load_skill({ id })`)'];
     for (const skill of unpinnedSkills) {
       const desc = (skill.description ?? 'No description').replace(/\s+/g, ' ').trim();
       indexLines.push(`${skill.name}: ${desc} [sha256:${skill.contentSha256}]`);

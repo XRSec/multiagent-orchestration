@@ -14,9 +14,10 @@ import {
   type PermissionTicketRecord,
   type ScopeKey,
 } from '../../types/index.ts';
-import { getConversationAttention, getMainActivityTimestamp, isDedicatedPartnerChat } from './sidebarSelectors.ts';
+import { getConversationAttention, isDedicatedPartnerChat } from './sidebarSelectors.ts';
 import { collectConversationSubagentTree, hasRunningSubagentNode } from './sidebarSubagentTree.ts';
 import { isBackgroundConversation } from './sidebarViewGrouping.ts';
+import { sortGroupChats, type GroupChatSortBy } from './sidebarSectionSort.ts';
 import type { SidebarFilterStatus, SidebarSortBy, SidebarViewOptions } from './sidebarViewOptions.ts';
 
 export const GROUP_CHATS_COLLAPSED_STORAGE_KEY = 'mbot.sidebarGroupChatsCollapsed.v1';
@@ -40,6 +41,7 @@ export interface FilterAndSortGroupChatsInput extends GroupAttentionInput {
   conversations: readonly ConversationRecord[];
   options: SidebarViewOptions;
   pinnedIds: ReadonlySet<string>;
+  groupSortBy?: GroupChatSortBy;
 }
 
 export interface CollapsedGroupAttentionSummary {
@@ -52,6 +54,7 @@ export interface DeriveSidebarGroupChatsInput extends GroupAttentionInput {
   activeConvs: readonly ConversationRecord[];
   options: SidebarViewOptions;
   pinnedIds: ReadonlySet<string>;
+  groupSortBy?: GroupChatSortBy;
 }
 
 export interface DeriveSidebarGroupChatsResult {
@@ -111,23 +114,10 @@ function matchesGroupFilterStatus(
   return true;
 }
 
-function compareGroupChats(
-  a: ConversationRecord,
-  b: ConversationRecord,
-  sortBy: SidebarSortBy,
-  pinnedIds: ReadonlySet<string>,
-  messagesByScope: Record<ScopeKey, ChatMessageRecord[]>,
-): number {
-  const aPinned = pinnedIds.has(a.id);
-  const bPinned = pinnedIds.has(b.id);
-  if (aPinned !== bPinned) return aPinned ? -1 : 1;
-  if (sortBy === 'title') {
-    const titleCmp = a.title.localeCompare(b.title, 'zh-CN');
-    if (titleCmp !== 0) return titleCmp;
-  }
-  const tsA = sortBy === 'created' ? a.createdAt : getMainActivityTimestamp(a, messagesByScope);
-  const tsB = sortBy === 'created' ? b.createdAt : getMainActivityTimestamp(b, messagesByScope);
-  return tsB.localeCompare(tsA);
+function resolveEffectiveGroupSortBy(groupSortBy?: GroupChatSortBy, fallback?: SidebarSortBy): GroupChatSortBy {
+  if (groupSortBy) return groupSortBy;
+  if (fallback === 'created' || fallback === 'title') return fallback;
+  return 'updated';
 }
 
 export function filterAndSortGroupChats(input: FilterAndSortGroupChatsInput): ConversationRecord[] {
@@ -139,8 +129,7 @@ export function filterAndSortGroupChats(input: FilterAndSortGroupChatsInput): Co
     if (!matchesGroupFilterStatus(input.options.filterStatus, attention, hasRunningSubagents)) continue;
     filtered.push(conv);
   }
-  const messages = input.messagesByScope as Record<ScopeKey, ChatMessageRecord[]>;
-  return filtered.sort((a, b) => compareGroupChats(a, b, input.options.sortBy, input.pinnedIds, messages));
+  return sortGroupChats(filtered, resolveEffectiveGroupSortBy(input.groupSortBy, input.options.sortBy), input);
 }
 
 export function summarizeCollapsedGroupAttention(

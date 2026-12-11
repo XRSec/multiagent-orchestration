@@ -4,14 +4,14 @@
  * Exports/Usage: Export pure dispatch helpers and prompt builders for ./dispatch-queue-service.ts.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../blackboard/dispatch-job-store.ts.
  */
-import { isMbotControlAuthorized, type DispatchJobInput, type ReplyLeadStatus } from '@multiagent/agent-bridge';
+import { isMbotControlAuthorized, type DispatchHarnessOption, type DispatchJobInput, type ManageJobInput, type ReplyLeadStatus } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import {
   findConflictingJobs,
   normalizeLeasePaths,
   type DispatchJobStore,
 } from '../blackboard/dispatch-job-store.ts';
-import type { ConversationRecord } from '../contracts.ts';
+import type { ConversationRecord, ManagedHarnessRunRecord, SpawnManagedHarnessInput } from '../contracts.ts';
 import type {
   DispatchJobMode,
   DispatchJobRecord,
@@ -19,6 +19,7 @@ import type {
   WorkerQuestionRecord,
 } from '../contracts-dispatch.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import type { ManagedHarnessManager } from './managed-harness-manager.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 
@@ -160,6 +161,7 @@ export function evaluateNewJobStatus(input: {
   activeJobsInCwd: readonly DispatchJobRecord[];
   partnerBusy: boolean;
   excludeJobId?: string;
+  maxConcurrentLanes?: number;
 }): { status: 'running' | 'queued' | 'blocked_by_conflict'; blockedByJobIds: string[] } {
   const conflicts = input.mode === 'write'
     ? findConflictingJobs(input.writePaths, input.activeJobsInCwd, input.excludeJobId)
@@ -170,7 +172,34 @@ export function evaluateNewJobStatus(input: {
   if (input.delivery === 'queue' || (input.targetKind === 'partner' && input.partnerBusy)) {
     return { status: 'queued', blockedByJobIds: [] };
   }
+  if (input.maxConcurrentLanes !== undefined && input.activeJobsInCwd.length >= input.maxConcurrentLanes) {
+    return { status: 'queued', blockedByJobIds: [] };
+  }
   return { status: 'running', blockedByJobIds: [] };
+}
+
+export type DrainJobDecision =
+  | { readonly action: 'block'; readonly conflictIds: string[] }
+  | { readonly action: 'unblock_to_queued' }
+  | { readonly action: 'launch' }
+  | { readonly action: 'keep' };
+
+export function evaluateQueuedDrainCandidate(input: {
+  readonly job: DispatchJobRecord;
+  readonly activeJobsInCwd: readonly DispatchJobRecord[];
+  readonly maxConcurrentLanes: number;
+  readonly partnerBusy: boolean;
+}): DrainJobDecision {
+  const conflicts = input.job.mode === 'write'
+    ? findConflictingJobs(input.job.writePaths, input.activeJobsInCwd, input.job.id)
+    : [];
+  if (conflicts.length > 0) {
+    return { action: 'block', conflictIds: conflicts.map((c) => c.id) };
+  }
+  if (input.partnerBusy || input.activeJobsInCwd.length >= input.maxConcurrentLanes) {
+    return input.job.status === 'blocked_by_conflict' ? { action: 'unblock_to_queued' } : { action: 'keep' };
+  }
+  return { action: 'launch' };
 }
 
 export function buildSubagentDispatchPrompt(job: DispatchJobRecord): string {
@@ -254,4 +283,182 @@ export function buildPartnerReplyWakePrompt(input: {
   }
   lines.push('</partner_reply_to_lead>');
   return lines.join('\n');
+}
+
+export function resolveManagedRunSummary(job: DispatchJobRecord, run: ManagedHarnessRunRecord): string | null {
+  if (job.resultSummary) return job.resultSummary;
+  if (run.finalOutput !== null) return run.finalOutput;
+  const trimmed = run.textBuffer.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function buildDispatchJobResponse(job: DispatchJobRecord): Record<string, unknown> {
+  return {
+    ok: true,
+    jobId: job.id,
+    status: job.status,
+    targetKind: job.targetKind,
+    targetPartnerId: job.targetPartnerId,
+    ...(job.runId ? { runId: job.runId } : {}),
+    ...(job.blockedByJobIds.length > 0 ? { blockedByJobIds: job.blockedByJobIds } : {}),
+    job,
+  };
+}
+
+export function buildSubagentSpawnInput(
+  job: DispatchJobRecord,
+  opts?: { harness?: DispatchHarnessOption; model?: string },
+): SpawnManagedHarnessInput {
+  return {
+    parentConversationId: job.conversationId,
+    parentThreadId: job.threadId,
+    parentPartnerId: job.parentPartnerId,
+    role: job.targetPartnerId,
+    agentName: job.targetPartnerId,
+    title: job.title,
+    prompt: buildSubagentDispatchPrompt(job),
+    cwd: job.cwd,
+    ...(opts?.harness ? { harness: opts.harness } : {}),
+    ...(opts?.model ? { model: opts.model } : {}),
+    ...(job.affairKey ? { affairKey: job.affairKey } : {}),
+    wait: false,
+    notifyOnComplete: false,
+  };
+}
+
+export function findActivePartnerSession(
+  sessionPool: PartnerSessionPool,
+  conversationId: string,
+  threadId: string | null,
+  partnerId: string,
+) {
+  return sessionPool.listConversationSessions(conversationId).find(
+    (s) => s.partnerId === partnerId && (threadId === null || s.threadId === threadId),
+  );
+}
+
+export async function steerActiveDispatchHandle(
+  deps: { managedHarnessManager: ManagedHarnessManager; sessionPool: PartnerSessionPool },
+  job: DispatchJobRecord,
+  text: string,
+): Promise<'injected' | 'fallback_queued'> {
+  if (job.targetKind === 'subagent' && job.runId) {
+    const res = await deps.managedHarnessManager.steerManagedHarness(job.runId, text, { queueOnFallback: false });
+    return res.ok && res.outcome === 'injected' ? 'injected' : 'fallback_queued';
+  }
+  const pooled = findActivePartnerSession(deps.sessionPool, job.conversationId, job.threadId, job.targetPartnerId);
+  if (!pooled || pooled.handle.getState().state === 'closed') return 'fallback_queued';
+  const res = await pooled.handle.steer({ text });
+  return res.outcome === 'injected' ? 'injected' : 'fallback_queued';
+}
+
+export async function abortDispatchJobExecution(
+  deps: { jobStore: DispatchJobStore; managedHarnessManager: ManagedHarnessManager; sessionPool: PartnerSessionPool },
+  job: DispatchJobRecord,
+  reason: string,
+): Promise<DispatchJobRecord> {
+  const cancelled = deps.jobStore.updateJob(job.id, {
+    status: 'cancelled', errorMessage: reason, completedAt: new Date().toISOString(), blockedByJobIds: [],
+  });
+  if (job.status === 'running' || job.status === 'waiting_lead_answer') {
+    if (job.targetKind === 'subagent' && job.runId) {
+      await deps.managedHarnessManager.abortManagedHarness(job.runId).catch(() => undefined);
+    } else if (job.targetKind === 'partner') {
+      const pooled = findActivePartnerSession(deps.sessionPool, job.conversationId, job.threadId, job.targetPartnerId);
+      if (pooled && (pooled.activeTurn !== null || pooled.handle.getState().state === 'running')) {
+        await deps.sessionPool.abortSession(pooled.handle.sessionId).catch(() => undefined);
+      }
+    }
+  }
+  return cancelled;
+}
+
+export function updateQueuedDispatchJob(
+  jobStore: DispatchJobStore,
+  job: DispatchJobRecord,
+  input: ManageJobInput,
+): { updated: DispatchJobRecord; becameQueued: boolean } {
+  if (job.status !== 'queued' && job.status !== 'blocked_by_conflict') {
+    throw new Error(`[JOB_NOT_QUEUED] Job "${job.id}" has status "${job.status}" and cannot be updated.`);
+  }
+  const nextPaths = input.writePaths ? normalizeLeasePaths(input.writePaths) : [...job.writePaths];
+  const nextMode = input.writePaths && nextPaths.length > 0 ? 'write' : job.mode;
+  const conflicts = nextMode === 'write' ? findConflictingJobs(nextPaths, jobStore.listActiveJobsByCwd(job.cwd), job.id) : [];
+  const nextStatus = conflicts.length > 0 ? 'blocked_by_conflict' : 'queued';
+  const updated = jobStore.updateJob(job.id, {
+    ...(input.brief ? { brief: input.brief } : {}),
+    ...(input.writePaths ? { mode: nextMode, writePaths: nextPaths } : {}),
+    status: nextStatus,
+    blockedByJobIds: conflicts.map((c) => c.id),
+  });
+  return { updated, becameQueued: nextStatus === 'queued' };
+}
+
+export function applyGrantAndResumeDispatchJob(
+  jobStore: DispatchJobStore,
+  job: DispatchJobRecord | undefined,
+  grants: readonly string[],
+): DispatchJobRecord | undefined {
+  if (!job) return undefined;
+  const mergedPaths = grants.length > 0 ? normalizeLeasePaths([...job.writePaths, ...grants]) : [...job.writePaths];
+  const nextMode = grants.length > 0 ? 'write' : job.mode;
+  const nextStatus = job.status === 'waiting_lead_answer' ? 'running' : job.status;
+  return jobStore.updateJob(job.id, { mode: nextMode, writePaths: mergedPaths, status: nextStatus });
+}
+
+async function deliverAnswerToSubagent(
+  managedHarnessManager: ManagedHarnessManager,
+  job: DispatchJobRecord,
+  answerPrompt: string,
+  onFallbackQueued: (job: DispatchJobRecord, answerPrompt: string) => Promise<void>,
+): Promise<string> {
+  const steerRes = await managedHarnessManager.steerManagedHarness(job.runId!, answerPrompt, { queueOnFallback: false }).catch(() => null);
+  if (steerRes?.ok && steerRes.outcome === 'injected') return 'injected';
+  if (steerRes?.ok && steerRes.outcome === 'fallback_queued') {
+    await onFallbackQueued(job, answerPrompt);
+    return 'fallback_queued';
+  }
+  return 'not_running';
+}
+
+async function deliverAnswerToPartner(
+  deps: { store: DaemonSqliteStore; sessionPool: PartnerSessionPool },
+  conv: ConversationRecord,
+  question: WorkerQuestionRecord,
+  job: DispatchJobRecord | undefined,
+  fallbackCwd: string,
+  answerPrompt: string,
+  onFallbackQueued: (job: DispatchJobRecord, answerPrompt: string) => Promise<void>,
+): Promise<string> {
+  const targetPartner = job?.targetPartnerId ?? question.fromPartnerId;
+  if (!conv.members.some((m) => m.partnerId === targetPartner)) return 'not_running';
+  const pooled = findActivePartnerSession(deps.sessionPool, conv.id, question.threadId, targetPartner);
+  if (pooled && (pooled.activeTurn !== null || pooled.handle.getState().state === 'running')) {
+    const res = await pooled.handle.steer({ text: answerPrompt });
+    if (res.outcome === 'injected') return 'injected';
+    if (job) { await onFallbackQueued(job, answerPrompt); return 'fallback_queued'; }
+  }
+  await deps.sessionPool.dispatchToScope({
+    conversationId: conv.id, threadId: question.threadId, partnerId: targetPartner,
+    harness: resolveTargetPartnerHarness(deps.store, conv, targetPartner), cwd: job?.cwd ?? fallbackCwd,
+    promptText: answerPrompt, deliveryMode: 'queue',
+    provenance: { callerId: question.toLeadId, callerKind: 'lead', attested: true },
+    targetIsLead: conv.members.find((m) => m.partnerId === targetPartner)?.role === 'lead',
+  }).catch(() => undefined);
+  return 'resumed';
+}
+
+export async function deliverLeadAnswerToWorker(
+  deps: { store: DaemonSqliteStore; managedHarnessManager: ManagedHarnessManager; sessionPool: PartnerSessionPool },
+  conv: ConversationRecord,
+  question: WorkerQuestionRecord,
+  job: DispatchJobRecord | undefined,
+  fallbackCwd: string,
+  onFallbackQueued: (job: DispatchJobRecord, answerPrompt: string) => Promise<void>,
+): Promise<string> {
+  const answerPrompt = buildLeadAnswerPrompt(question);
+  if (job?.targetKind === 'subagent' && job.runId) {
+    return deliverAnswerToSubagent(deps.managedHarnessManager, job, answerPrompt, onFallbackQueued);
+  }
+  return deliverAnswerToPartner(deps, conv, question, job, fallbackCwd, answerPrompt, onFallbackQueued);
 }

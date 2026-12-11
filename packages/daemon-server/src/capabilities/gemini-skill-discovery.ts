@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export type DiscoveredSkillSource = 'partner' | 'workspace' | 'mbot' | 'gemini-native';
+import type { SkillPoolKind } from './types.ts';
+
+export type DiscoveredSkillSource = 'partner' | 'workspace' | 'mbot' | 'bot-pool' | 'gemini-native';
 
 export interface DiscoveredSkillSummary {
   id: string;
@@ -19,6 +21,7 @@ export interface DiscoveredSkillSummary {
   skillMdPath: string;
   disableModelInvocation: boolean;
   imported: boolean;
+  pool?: SkillPoolKind;
 }
 
 export interface DiscoverMergedSkillsOptions {
@@ -162,6 +165,7 @@ function buildSourceRoots(
     roots.push({ source: 'workspace', dir: path.join(cwd, '.agents', 'skills') });
   }
   roots.push({ source: 'mbot', dir: path.join(opts.stateDir, 'skills') });
+  roots.push({ source: 'bot-pool', dir: path.join(opts.stateDir, 'bot-skills') });
   const home = opts.hostHomeDir === undefined ? os.homedir() : opts.hostHomeDir.trim();
   if (home) {
     roots.push({ source: 'gemini-native', dir: path.join(home, '.gemini', 'config', 'skills') });
@@ -171,21 +175,25 @@ function buildSourceRoots(
   return roots;
 }
 
-function collectMbotSkillIds(stateDir: string): Set<string> {
-  const entries = scanSkillRoot(path.join(stateDir, 'skills'), 'mbot', new Set<string>());
+function collectPoolSkillIds(dirPath: string, source: DiscoveredSkillSource): Set<string> {
+  const entries = scanSkillRoot(dirPath, source, new Set<string>());
   return new Set(entries.map((entry) => entry.id));
 }
 
 export function discoverMergedSkills(opts: DiscoverMergedSkillsOptions): DiscoveredSkillSummary[] {
-  const mbotIds = collectMbotSkillIds(opts.stateDir);
+  const mbotIds = collectPoolSkillIds(path.join(opts.stateDir, 'skills'), 'mbot');
+  const botPoolIds = collectPoolSkillIds(path.join(opts.stateDir, 'bot-skills'), 'bot-pool');
   const visitedDirs = new Set<string>();
   const merged = new Map<string, DiscoveredSkillSummary>();
   for (const { source, dir } of buildSourceRoots(opts)) {
     for (const entry of scanSkillRoot(dir, source, visitedDirs)) {
       if (merged.has(entry.id)) continue;
+      const pool: SkillPoolKind | undefined =
+        source === 'bot-pool' ? 'bot' : source === 'mbot' ? 'global' : undefined;
       merged.set(entry.id, {
         ...entry,
-        imported: source === 'mbot' || mbotIds.has(entry.id),
+        imported: source === 'mbot' || source === 'bot-pool' || mbotIds.has(entry.id) || botPoolIds.has(entry.id),
+        ...(pool ? { pool } : {}),
       });
     }
   }

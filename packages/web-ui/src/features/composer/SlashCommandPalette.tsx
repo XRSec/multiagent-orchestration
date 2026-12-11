@@ -26,6 +26,7 @@ const SKILL_SOURCE_TONE: Record<DiscoveredSkillSource, BadgeTone> = {
   'gemini-native': 'thinking',
   workspace: 'info',
   mbot: 'ok',
+  'bot-pool': 'info',
   partner: 'neutral',
 };
 

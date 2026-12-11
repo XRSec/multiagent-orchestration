@@ -1,19 +1,30 @@
 /**
- * Purpose: Facade delegation helpers for multi-source discovered skills listing and read-only import.
+ * Purpose: Facade delegation helpers for dual-pool skills listing, read-only import, and partner symlink binding.
  * Context: Keeps MbotDaemonService (orchestrator/index.ts) within the 500-line limit while resolving partnerDir and cwd.
- * Exports/Usage: Export listDiscoveredSkillEntries and importDiscoveredSkillEntry from './capability-facade-helper.ts'.
- * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./gemini-skill-discovery.ts, and ./registry-service.ts.
+ * Exports/Usage: Export listDiscoveredSkillEntries, importDiscoveredSkillEntry, upsertCapabilitySkillEntry, importLocalCapabilitiesEntry.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./gemini-skill-discovery.ts, ./bot-skill-pool.ts, and ./registry-service.ts.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  resolveEnabledPartnerSkillIds,
+  syncPartnerBotSkillSymlinks,
+} from './bot-skill-pool.ts';
+import {
   discoverMergedSkills,
   safeRealpath,
   type DiscoveredSkillSummary,
 } from './gemini-skill-discovery.ts';
+import { importLocalCapabilities } from './local-importer.ts';
 import { assertSafeCapabilityId, type CapabilityRegistryService } from './registry-service.ts';
-import type { SelfOwnedSkillSummary } from './types.ts';
+import type {
+  CapabilityProbePaths,
+  ImportCapabilitiesInput,
+  ImportCapabilitiesResult,
+  SelfOwnedSkillSummary,
+  SkillPoolKind,
+} from './types.ts';
 
 export interface CapabilityDiscoveryContext {
   readonly stateDir: string;
@@ -22,6 +33,9 @@ export interface CapabilityDiscoveryContext {
     readonly partnersRootDir: string;
     readonly statePartnersDir: string;
     readonly workspaceRoot: string;
+    invalidatePartner?: (partnerId: string) => void;
+    syncPartner?: (partnerId: string) => Promise<unknown>;
+    reloadPartners?: () => Promise<unknown>;
   };
 }
 
@@ -35,9 +49,22 @@ export interface ImportDiscoveredSkillParams {
   readonly sourceDir: string;
   readonly cwd?: string;
   readonly partnerId?: string;
+  readonly pool?: SkillPoolKind;
+}
+
+export interface UpsertCapabilitySkillParams {
+  readonly id: string;
+  readonly content: string;
+  readonly pool?: SkillPoolKind;
+  readonly partnerId?: string;
 }
 
 const SAFE_PARTNER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
+
+function canonicalizeId(raw: string): string {
+  const trimmed = raw.trim();
+  return trimmed === 'default-agy' || trimmed === 'default-claude' ? 'default' : trimmed;
+}
 
 function expandHomePrefix(raw: string): string {
   if (raw === '~') return os.homedir();
@@ -80,6 +107,36 @@ function resolvePartnerDir(ctx: CapabilityDiscoveryContext, rawPartnerId?: strin
   return undefined;
 }
 
+function bindSkillToPartnerManifestSync(
+  ctx: CapabilityDiscoveryContext,
+  rawPartnerId: string,
+  skillId: string,
+  targetPool: SkillPoolKind,
+): string {
+  const partnerId = canonicalizeId(rawPartnerId);
+  const partnerDir = resolvePartnerDir(ctx, partnerId);
+  if (!partnerDir) throw new Error(`Partner not found: ${partnerId}`);
+  const manifestPath = path.join(partnerDir, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    skills?: string[];
+    skillGrants?: Record<string, { enabled: boolean; pinned?: boolean }>;
+  };
+  const skills = Array.isArray(manifest.skills) ? [...manifest.skills] : [];
+  if (!skills.includes(skillId)) skills.push(skillId);
+  const nextGrants = {
+    ...(manifest.skillGrants ?? {}),
+    [skillId]: { ...(manifest.skillGrants?.[skillId] ?? {}), enabled: true },
+  };
+  manifest.skills = skills;
+  manifest.skillGrants = nextGrants;
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  if (targetPool === 'bot') {
+    syncPartnerBotSkillSymlinks(ctx.stateDir, partnerDir, resolveEnabledPartnerSkillIds(manifest));
+  }
+  ctx.registry.invalidatePartner?.(partnerId);
+  return partnerId;
+}
+
 export async function listDiscoveredSkillEntries(
   ctx: CapabilityDiscoveryContext,
   query?: ListDiscoveredSkillsQuery,
@@ -119,10 +176,57 @@ export async function importDiscoveredSkillEntry(
     }
     throw new Error(`Discovered skill not found: ${safeId}`);
   }
-  const targetRealDir = safeRealpath(path.join(ctx.capabilityRegistry.skillsDir, safeId));
-  if (matched.source === 'mbot' || (targetRealDir && targetRealDir === requestedRealDir)) {
-    const existing = ctx.capabilityRegistry.listSkills().find((s) => s.id === safeId);
-    if (existing) return existing;
+  const targetPool: SkillPoolKind = input.pool ?? 'global';
+  const poolRoot = targetPool === 'bot' ? ctx.capabilityRegistry.botSkillsDir : ctx.capabilityRegistry.skillsDir;
+  const targetRealDir = safeRealpath(path.join(poolRoot, safeId));
+  let summary: SelfOwnedSkillSummary | undefined;
+  if (targetRealDir && targetRealDir === requestedRealDir) {
+    summary = ctx.capabilityRegistry.listSkills(targetPool).find((s) => s.id === safeId);
   }
-  return ctx.capabilityRegistry.importSkillDir(safeId, matched.sourceDir, { source: matched.source });
+  if (!summary) {
+    summary = ctx.capabilityRegistry.importSkillDir(safeId, matched.sourceDir, {
+      source: matched.source,
+      pool: targetPool,
+    });
+  }
+  if (input.partnerId?.trim() && input.pool !== undefined) {
+    const partnerId = bindSkillToPartnerManifestSync(ctx, input.partnerId, safeId, targetPool);
+    await ctx.registry.syncPartner?.(partnerId);
+    await ctx.registry.reloadPartners?.();
+  }
+  return summary;
+}
+
+export function upsertCapabilitySkillEntry(
+  ctx: CapabilityDiscoveryContext,
+  input: UpsertCapabilitySkillParams,
+): SelfOwnedSkillSummary {
+  const targetPool: SkillPoolKind = input.pool ?? 'global';
+  const summary = ctx.capabilityRegistry.upsertSkill(input.id, input.content, { pool: targetPool });
+  if (input.partnerId?.trim()) {
+    const partnerId = bindSkillToPartnerManifestSync(ctx, input.partnerId, summary.id, targetPool);
+    void ctx.registry.syncPartner?.(partnerId).then(() => ctx.registry.reloadPartners?.()).catch(() => {});
+  }
+  return summary;
+}
+
+export function importLocalCapabilitiesEntry(
+  ctx: CapabilityDiscoveryContext,
+  input?: ImportCapabilitiesInput,
+  probePaths?: CapabilityProbePaths,
+): ImportCapabilitiesResult {
+  const targetPool: SkillPoolKind = input?.pool ?? 'global';
+  const result = importLocalCapabilities(
+    ctx.capabilityRegistry,
+    input ? { ...input, pool: targetPool } : { pool: targetPool },
+    probePaths,
+  );
+  if (input?.partnerId?.trim() && result.importedSkills.length > 0) {
+    let partnerId = canonicalizeId(input.partnerId);
+    for (const skill of result.importedSkills) {
+      partnerId = bindSkillToPartnerManifestSync(ctx, partnerId, skill.id, targetPool);
+    }
+    void ctx.registry.syncPartner?.(partnerId).then(() => ctx.registry.reloadPartners?.()).catch(() => {});
+  }
+  return result;
 }

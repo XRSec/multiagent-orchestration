@@ -187,7 +187,7 @@ describe('createPartnerBridgeRuntime end-to-end daemon & AGY harness', () => {
     const handle = await runtime.daemon.openManagedSession(runtime.agyAdapter, { sessionId: 'daemon-sess-1', artifact, cwd: workspaceRoot });
     assert.deepEqual(mock.spawnSpecs[0]?.args, [
       '--settings', '{"useG1Credits":false}', '--model', 'gemini-4-carbon-high', 'acp', '--disable-telemetry',
-      '--add-dir', path.resolve(runtimeAgyDir), '--agent', 'research-auditor',
+      '--add-dir', path.resolve(runtimeAgyDir, 'partners', 'research-auditor'), '--agent', 'research-auditor',
     ]);
     assert.deepEqual(mock.requests.find((r) => r.method === 'session/set_model')?.params, { sessionId: 'ext-new-1', modelId: 'gemini-4-carbon-high' });
 
@@ -278,6 +278,7 @@ describe('createPartnerBridgeRuntime end-to-end daemon & AGY harness', () => {
     assert.equal(outerDone, false);
     assert.equal(handle.getState().state, 'running');
 
+    emitUpdate(mock, 'ext-new-1', { sessionUpdate: 'agent_message_chunk', content: { text: 'Pivoted to contracts.ts.' } });
     resolvers[1]!({ stopReason: 'end_turn' });
     await outerPromise;
     unsub();
@@ -402,6 +403,13 @@ describe('createPartnerBridgeRuntime end-to-end daemon & AGY harness', () => {
     cleanupQueue.push(() => runtime.daemon.shutdownAll());
     const artifact = await runtime.compilerRegistry.agy.compile({ partnerDir, workspaceRoot });
 
+    mock.setRequestOverride((method) => {
+      if (method === 'session/prompt') {
+        emitUpdate(mock, 'ext-new-1', { sessionUpdate: 'agent_message_chunk', content: { text: 'Diagram analyzed.' } });
+        return Promise.resolve({ stopReason: 'end_turn' });
+      }
+      return undefined;
+    });
     const handle = await runtime.daemon.openManagedSession(runtime.agyAdapter, {
       sessionId: 'agy-mm-1', artifact, cwd: workspaceRoot,
     });

@@ -42,6 +42,60 @@ const NUM = { type: 'number' } as const;
 const BOOL = { type: 'boolean' } as const;
 
 export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEntry>> = {
+  list_skills: {
+    name: 'list_skills',
+    signature: 'list_skills()',
+    description: 'List all granted and per-turn skills for this partner session.',
+    inputSchema: obj({}),
+  },
+  load_skill: {
+    name: 'load_skill',
+    signature: 'load_skill({ id?, name?, resourcePath? })',
+    description: 'Load a granted skill SKILL.md (or relative resourcePath inside it) and return { id, resourcePath, skillRoot, filePath, content }.',
+    inputSchema: obj({
+      id: STR,
+      name: STR,
+      resourcePath: STR,
+    }),
+  },
+  read_skill: {
+    name: 'read_skill',
+    signature: 'read_skill({ id?, name?, resourcePath? })',
+    description: 'Alias for load_skill({ id?, name?, resourcePath? }) returning { id, resourcePath, skillRoot, filePath, content }.',
+    inputSchema: obj({
+      id: STR,
+      name: STR,
+      resourcePath: STR,
+    }),
+  },
+  search_tools: {
+    name: 'search_tools',
+    signature: 'search_tools({ query?, namespace? })',
+    description: 'Search allowlisted MCP tool descriptors by keyword or server namespace.',
+    inputSchema: obj({
+      query: STR,
+      namespace: STR,
+    }),
+  },
+  describe_namespace: {
+    name: 'describe_namespace',
+    signature: 'describe_namespace({ namespace })',
+    description: 'Inspect transport and tool descriptors for a single allowlisted MCP server namespace.',
+    inputSchema: obj({
+      namespace: STR,
+    }, ['namespace']),
+  },
+  call_mcp: {
+    name: 'call_mcp',
+    signature: 'call_mcp({ server, tool, args?, arguments? })',
+    description: 'Invoke a tool on an allowlisted MCP server with arguments/args.',
+    inputSchema: obj({
+      server: STR,
+      tool: STR,
+      args: { type: 'object' },
+      arguments: { type: 'object' },
+    }, ['server', 'tool']),
+  },
   board_read: {
     name: 'board_read',
     signature: 'board_read({ preset?, conversationId?, cwd?, fields?, excludeFields?, entryLimit? })',
@@ -189,8 +243,8 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
   },
   dispatch_job: {
     name: 'dispatch_job',
-    signature: 'dispatch_job({ target, delivery?: "new"|"queue"|"steer"|"preempt", mode?: "read_only"|"write", writePaths?, title, brief, affairKey?, harness?, model? })',
-    description: 'Dispatch a non-blocking job to a group partner or worker with optional path leases.',
+    signature: 'dispatch_job({ target, delivery?: "new"|"queue"|"steer"|"preempt", mode?: "read_only"|"write", writePaths?, title, brief, affairKey?, harness?, model?, waveId?, wakePolicy?: "each"|"on_error_or_wave_idle"|"never", repoRoot? })',
+    description: 'Dispatch a non-blocking job to a group partner or worker with optional path leases, wave grouping, and canonical repo root selection.',
     inputSchema: obj({
       target: STR,
       delivery: { type: 'string', enum: ['new', 'queue', 'steer', 'preempt'] },
@@ -201,6 +255,9 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
       affairKey: STR,
       harness: { type: 'string', enum: ['agy', 'claude-code'] },
       model: STR,
+      waveId: STR,
+      wakePolicy: { type: 'string', enum: ['each', 'on_error_or_wave_idle', 'never'] },
+      repoRoot: STR,
     }, ['target', 'title', 'brief']),
   },
   manage_job: {
@@ -240,15 +297,15 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
   },
   acquire_verify_lock: {
     name: 'acquire_verify_lock',
-    signature: 'acquire_verify_lock({ label?, ttlMs? })',
+    signature: 'acquire_verify_lock({ label?, ttlMs?, repoRoot? })',
     description: 'Acquire the single-repo verification mutex before running full-repo checks.',
-    inputSchema: obj({ label: STR, ttlMs: NUM }),
+    inputSchema: obj({ label: STR, ttlMs: NUM, repoRoot: STR }),
   },
   release_verify_lock: {
     name: 'release_verify_lock',
-    signature: 'release_verify_lock({ token })',
+    signature: 'release_verify_lock({ token, repoRoot? })',
     description: 'Release a previously acquired verification mutex.',
-    inputSchema: obj({ token: STR }, ['token']),
+    inputSchema: obj({ token: STR, repoRoot: STR }, ['token']),
   },
   spawn_harness: {
     name: 'spawn_harness',

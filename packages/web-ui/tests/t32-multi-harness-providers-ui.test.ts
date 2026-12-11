@@ -56,9 +56,9 @@ registerHooks({
       return {
         format: 'module',
         source: 'const Icon = () => null;\nexport default Icon;\n' +
-          ['AlertTriangle', 'ArrowLeft', 'Bot', 'CheckCircle2', 'CheckSquare', 'ChevronDown', 'ChevronRight', 'Download', 'DownloadCloud',
-           'Eye', 'EyeOff', 'FileCode2', 'FolderCode', 'History', 'Info', 'LayoutGrid', 'MoreHorizontal', 'Plus', 'RefreshCw', 'RotateCcw',
-           'Search', 'Shield', 'ShieldAlert', 'ShieldCheck', 'ShieldOff', 'SlidersHorizontal', 'Sparkles', 'Square', 'Trash2', 'Upload', 'Globe', 'KeyRound',
+          ['AlertTriangle', 'ArrowLeft', 'Bot', 'CheckCircle2', 'CheckSquare', 'ChevronDown', 'ChevronRight', 'Copy', 'Download', 'DownloadCloud',
+           'Eye', 'EyeOff', 'FileCode2', 'FolderCode', 'History', 'Info', 'LayoutGrid', 'LogOut', 'MoreHorizontal', 'Plus', 'RefreshCw', 'RotateCcw',
+           'Search', 'Shield', 'ShieldAlert', 'ShieldCheck', 'ShieldOff', 'SlidersHorizontal', 'Sparkles', 'Square', 'Terminal', 'Trash2', 'Upload', 'Globe', 'KeyRound',
            'Layers', 'X', 'Zap', 'CircleCheck', 'CircleX', 'TriangleAlert', 'AlertCircle', 'ChevronUp', 'Check', 'Pause',
            'Play', 'Pencil', 'Star', 'ExternalLink'].map((n) => `export const ${n} = Icon;`).join('\n'),
         shortCircuit: true,

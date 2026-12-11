@@ -71,6 +71,7 @@ export {
   type DispatchHarnessOption,
   type DispatchJobInput,
   type DispatchJobMode,
+  type DispatchWakePolicy,
   type GroupDispatchToolBridge,
   type ManageJobAction,
   type ManageJobInput,

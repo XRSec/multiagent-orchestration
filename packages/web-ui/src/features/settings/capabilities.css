@@ -331,6 +331,55 @@
   gap: 8px;
 }
 
+.mbot-cap-pool-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-cap-pool-field,
+.mbot-cap-pool-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mbot-cap-pool-label {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-cap-pool-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.mbot-cap-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: var(--font-sans);
+  min-width: 210px;
+}
+
+.mbot-cap-select:focus {
+  outline: 2px solid var(--focus-ring-soft);
+  border-color: var(--focus-ring);
+}
+
 .mbot-cap-detail-path {
   display: flex;
   align-items: center;

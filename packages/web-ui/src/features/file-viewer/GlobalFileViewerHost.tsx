@@ -66,8 +66,15 @@ function iterActiveTurns(byScope: Record<string, Record<string, ActivePartnerTur
   return result;
 }
 
-function useAgentFileEditWatcher(open: boolean): void {
+function readConvExtraDirs(extraDirs: readonly string[] | undefined): string[] {
+  if (!Array.isArray(extraDirs)) return [];
+  return extraDirs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+}
+
+function useAgentFileEditWatcher(open: boolean, resolvedFilePath: string | null): void {
   const seenCompletedRef = useRef(new Set<string>());
+  const resolvedPathRef = useRef<string | null>(resolvedFilePath);
+  resolvedPathRef.current = resolvedFilePath;
   useEffect(() => {
     if (!open) {
       seenCompletedRef.current.clear();
@@ -83,8 +90,11 @@ function useAgentFileEditWatcher(open: boolean): void {
       for (const turn of iterActiveTurns(st.activeTurnsByScope)) {
         const edited = collectTurnDeltaCalls(turn, seenCompletedRef.current);
         if (edited.length === 0) continue;
-        const turnCwd = st.conversations.find((c) => c.id === turn.conversationId)?.cwd;
-        markFileChangedIfOpen(edited, turnCwd);
+        const conv = st.conversations.find((c) => c.id === turn.conversationId);
+        markFileChangedIfOpen(edited, conv?.cwd, {
+          resolvedPath: resolvedPathRef.current,
+          extraDirs: readConvExtraDirs(conv?.meta?.extraDirs),
+        });
       }
     });
   }, [open]);
@@ -95,6 +105,7 @@ function useFileViewerRead(
   open: boolean,
   filePath: string | null,
   cwd: string | null,
+  conversationId: string | null,
   refreshNonce: number,
   retryCount: number,
 ) {
@@ -113,7 +124,7 @@ function useFileViewerRead(
     setLoading(true);
     setErrorMessage(null);
     setResponse(null);
-    void readWorkspaceFile(daemonBaseUrl, filePath, cwd ?? undefined, controller.signal)
+    void readWorkspaceFile(daemonBaseUrl, filePath, cwd ?? undefined, controller.signal, conversationId ?? undefined)
       .then((data) => {
         if (!controller.signal.aborted) { setResponse(data); setLoading(false); }
       })
@@ -124,7 +135,7 @@ function useFileViewerRead(
         }
       });
     return () => controller.abort();
-  }, [daemonBaseUrl, open, filePath, cwd, refreshNonce, retryCount]);
+  }, [daemonBaseUrl, open, filePath, cwd, conversationId, refreshNonce, retryCount]);
 
   const ambiguousResult = response && isAmbiguousWorkspaceFileRead(response) ? response : null;
   const fileResult = response && !isAmbiguousWorkspaceFileRead(response) ? response : null;
@@ -320,6 +331,7 @@ function FileViewerDialogPanel(props: FileViewerDialogPanelProps) {
             daemonBaseUrl={daemonBaseUrl}
             filePath={filePath}
             cwd={effectiveCwd}
+            conversationId={conversationId}
             initialLine={initialLine}
             refreshNonce={refreshNonce}
             loading={loading}
@@ -336,14 +348,22 @@ function FileViewerDialogPanel(props: FileViewerDialogPanelProps) {
 export function GlobalFileViewerHost() {
   const viewerState = useFileViewerStore();
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
+  const activeConversationId = useDaemonStore((s) => s.activeConversationId);
   const [retryCount, setRetryCount] = useState(0);
-  const effectiveCwd = useEffectiveFileViewerCwd(viewerState.cwd, viewerState.conversationId);
+  const effectiveConversationId = viewerState.conversationId ?? activeConversationId ?? null;
+  const effectiveCwd = useEffectiveFileViewerCwd(viewerState.cwd, effectiveConversationId);
 
   useEscapeClose(viewerState.open);
-  useAgentFileEditWatcher(viewerState.open);
   const { loading, errorMessage, fileResult, ambiguousResult } = useFileViewerRead(
-    daemonBaseUrl, viewerState.open, viewerState.filePath, effectiveCwd, viewerState.refreshNonce, retryCount,
+    daemonBaseUrl,
+    viewerState.open,
+    viewerState.filePath,
+    effectiveCwd,
+    effectiveConversationId,
+    viewerState.refreshNonce,
+    retryCount,
   );
+  useAgentFileEditWatcher(viewerState.open, fileResult?.path ?? null);
 
   if (!viewerState.open || !viewerState.filePath || typeof document === 'undefined') return null;
 
@@ -353,7 +373,7 @@ export function GlobalFileViewerHost() {
       filePath={viewerState.filePath}
       effectiveCwd={effectiveCwd}
       initialLine={viewerState.initialLine}
-      conversationId={viewerState.conversationId}
+      conversationId={effectiveConversationId}
       refreshNonce={viewerState.refreshNonce}
       fileChangedNotice={viewerState.fileChangedNotice}
       loading={loading}

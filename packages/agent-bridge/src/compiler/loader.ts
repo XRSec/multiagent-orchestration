@@ -269,7 +269,7 @@ async function resolveSingleSkill(
   sharedSkillsRootDir?: string,
   pinned = false,
   externalSkillMap?: ReadonlyMap<string, ExternalSkillSource>,
-): Promise<ResolvedSkillGrant> {
+): Promise<ResolvedSkillGrant | null> {
   const { skillName, forceShared } = parseSkillEntry(entry);
   const location = await resolveSkillLocation(
     skillName,
@@ -279,9 +279,7 @@ async function resolveSingleSkill(
     externalSkillMap,
   );
   if (!location) {
-    throw new Error(
-      `Allowlisted skill "${entry}" for partner "${bundle.manifest.id}" not found or missing SKILL.md.`,
-    );
+    return null;
   }
 
   const rawSkillMd = await fs.readFile(location.skillMdPath, 'utf8');
@@ -351,6 +349,7 @@ async function resolveSkillGrants(
       policy.pinned,
       externalMap,
     );
+    if (!grant) continue;
     if (seenResolved.has(grant.name)) {
       throw new Error(
         `Duplicate allowlisted skill "${grant.name}" in partner "${bundle.manifest.id}".`,

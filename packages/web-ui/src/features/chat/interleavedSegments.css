@@ -10,6 +10,7 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  contain: layout style;
 }
 
 .mbot-interleaved-segments .mbot-msg-bubble.mbot-msg-bubble--progress {

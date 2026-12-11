@@ -6,17 +6,22 @@
  */
 import fs from 'node:fs';
 import type { ServerResponse } from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import type { DaemonServiceFacade } from '../contracts.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
 import { buildWorkspaceDirectoryRoutes } from './workspace-dir-routes.ts';
 import {
-  resolveLazyWorkspaceFile,
+  resolveLazyWorkspaceFileAcrossRoots,
   toRelativePath,
-  walkWorkspaceFiles,
+  walkWorkspaceFilesAcrossRoots,
   type WorkspaceFileSearchItem,
 } from './workspace-files-index.ts';
+import {
+  expandHomePath,
+  findOwningRoot,
+  httpErr,
+  resolveWorkspaceRoots,
+} from './workspace-files-roots.ts';
 
 export type { WorkspaceFileSearchItem };
 
@@ -108,36 +113,49 @@ const DEFAULT_MIME_BY_KIND: Record<WorkspaceFileKind, string> = {
 
 const NON_TEXT_KINDS = new Set<WorkspaceFileKind>(['image', 'pdf', 'binary']);
 
-function httpErr(status: number, code: string, message: string): Error {
-  return Object.assign(new Error(message), { status, code });
-}
-
-function expandHomePath(raw: string): string {
-  if (raw === '~') return os.homedir();
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(os.homedir(), raw.slice(2));
-  return raw;
-}
-
-function resolveCwd(facade: DaemonServiceFacade, rawCwd: string | null): string {
-  const defaultRaw = facade.getSettings().defaultCwd || process.cwd();
-  const baseDefault = path.resolve(expandHomePath(defaultRaw));
-  if (rawCwd === null || rawCwd.trim() === '') return baseDefault;
-  if (rawCwd.includes('\0')) throw httpErr(400, 'INVALID_PATH', 'Query parameter "cwd" contains invalid null byte.');
-  return path.resolve(baseDefault, expandHomePath(rawCwd));
-}
-
-function resolveTargetPath(
-  facade: DaemonServiceFacade,
-  rawPath: string | null,
-  rawCwd: string | null,
-): { resolvedPath: string; baseCwd: string } {
+function validateRequestedFilePath(rawPath: string | null): string {
   if (!rawPath || rawPath.trim() === '' || rawPath.includes('\0')) {
     throw httpErr(400, 'INVALID_PATH', 'Query parameter "path" is required and must not contain null bytes.');
   }
-  const baseCwd = resolveCwd(facade, rawCwd);
-  const expanded = expandHomePath(rawPath);
-  const resolvedPath = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(baseCwd, expanded);
-  return { resolvedPath, baseCwd };
+  return rawPath;
+}
+
+interface ExactFileMatch {
+  readonly resolvedPath: string;
+  readonly matchedRoot: string;
+  readonly stat: fs.Stats;
+}
+
+async function resolveExactFileAcrossRoots(
+  expandedPath: string,
+  baseCwd: string,
+  validRoots: readonly string[],
+): Promise<{ exact: ExactFileMatch | null; notFoundTarget: string }> {
+  if (path.isAbsolute(expandedPath)) {
+    const resolvedPath = path.resolve(expandedPath);
+    const stat = await tryStatRegularFile(resolvedPath);
+    if (!stat) return { exact: null, notFoundTarget: resolvedPath };
+    return {
+      exact: { resolvedPath, matchedRoot: findOwningRoot(resolvedPath, validRoots, baseCwd), stat },
+      notFoundTarget: resolvedPath,
+    };
+  }
+  const searchRoots = validRoots.length > 0 ? validRoots : [baseCwd];
+  for (const root of searchRoots) {
+    const candidate = path.resolve(root, expandedPath);
+    const stat = await tryStatRegularFile(candidate);
+    if (stat) return { exact: { resolvedPath: candidate, matchedRoot: root, stat }, notFoundTarget: candidate };
+  }
+  return { exact: null, notFoundTarget: path.resolve(baseCwd, expandedPath) };
+}
+
+async function assertExplicitCwdNotFile(baseCwd: string): Promise<void> {
+  try {
+    const stat = await fs.promises.stat(baseCwd);
+    if (!stat.isDirectory()) throw httpErr(400, 'NOT_A_DIRECTORY', `Path is not a directory: ${baseCwd}`);
+  } catch (err) {
+    if (!isNotFoundFsError(err)) throw err;
+  }
 }
 
 function isNotFoundFsError(err: unknown): boolean {
@@ -308,32 +326,37 @@ async function handleReadFileRoute(
   res: ServerResponse,
   url: URL,
 ): Promise<void> {
-  const rawPath = url.searchParams.get('path');
-  const { resolvedPath, baseCwd } = resolveTargetPath(facade, rawPath, url.searchParams.get('cwd'));
-  const exactStat = await tryStatRegularFile(resolvedPath);
-  if (exactStat) {
-    const data = await buildReadResponse(resolvedPath, baseCwd, exactStat);
+  const rawPath = validateRequestedFilePath(url.searchParams.get('path'));
+  const { baseCwd, validRoots } = await resolveWorkspaceRoots(
+    facade,
+    url.searchParams.get('cwd'),
+    url.searchParams.get('conversationId'),
+  );
+  const { exact, notFoundTarget } = await resolveExactFileAcrossRoots(expandHomePath(rawPath), baseCwd, validRoots);
+  if (exact) {
+    const data = await buildReadResponse(exact.resolvedPath, exact.matchedRoot, exact.stat);
     sendJson(res, 200, { ok: true, data });
     return;
   }
-  const resolution = await resolveLazyWorkspaceFile(baseCwd, rawPath!);
+  const resolution = await resolveLazyWorkspaceFileAcrossRoots(validRoots, rawPath);
   if (resolution.kind === 'none') {
-    throw httpErr(404, 'NOT_FOUND', `File not found: ${resolvedPath}`);
+    throw httpErr(404, 'NOT_FOUND', `File not found: ${notFoundTarget}`);
   }
   if (resolution.kind === 'ambiguous') {
     const data: WorkspaceFileAmbiguousData = {
       ambiguous: true,
-      requestedPath: rawPath!,
+      requestedPath: rawPath,
       candidates: resolution.candidates,
     };
     sendJson(res, 200, { ok: true, data });
     return;
   }
   const stat = await statRegularFile(resolution.match.path);
-  const data = await buildReadResponse(resolution.match.path, baseCwd, stat);
+  const matchedRoot = resolution.matchedRoot ?? findOwningRoot(resolution.match.path, validRoots, baseCwd);
+  const data = await buildReadResponse(resolution.match.path, matchedRoot, stat);
   const enriched: WorkspaceFileReadData = {
     ...data,
-    resolvedFrom: rawPath!,
+    resolvedFrom: rawPath,
     matchedBy: resolution.matchedBy,
   };
   sendJson(res, 200, { ok: true, data: enriched });
@@ -344,14 +367,22 @@ async function handleRawFileRoute(
   res: ServerResponse,
   url: URL,
 ): Promise<void> {
-  const rawPath = url.searchParams.get('path');
-  const { resolvedPath, baseCwd } = resolveTargetPath(facade, rawPath, url.searchParams.get('cwd'));
-  let targetPath = resolvedPath;
-  let stat = await tryStatRegularFile(targetPath);
-  if (!stat) {
-    const resolution = await resolveLazyWorkspaceFile(baseCwd, rawPath!);
+  const rawPath = validateRequestedFilePath(url.searchParams.get('path'));
+  const { baseCwd, validRoots } = await resolveWorkspaceRoots(
+    facade,
+    url.searchParams.get('cwd'),
+    url.searchParams.get('conversationId'),
+  );
+  const { exact, notFoundTarget } = await resolveExactFileAcrossRoots(expandHomePath(rawPath), baseCwd, validRoots);
+  let targetPath: string;
+  let stat: fs.Stats;
+  if (exact) {
+    targetPath = exact.resolvedPath;
+    stat = exact.stat;
+  } else {
+    const resolution = await resolveLazyWorkspaceFileAcrossRoots(validRoots, rawPath);
     if (resolution.kind !== 'unique') {
-      throw httpErr(404, 'NOT_FOUND', `File not found: ${resolvedPath}`);
+      throw httpErr(404, 'NOT_FOUND', `File not found: ${notFoundTarget}`);
     }
     targetPath = resolution.match.path;
     stat = await statRegularFile(targetPath);
@@ -377,10 +408,18 @@ async function handleSearchFilesRoute(
   res: ServerResponse,
   url: URL,
 ): Promise<void> {
-  const baseCwd = resolveCwd(facade, url.searchParams.get('cwd'));
-  await statDirectory(baseCwd);
+  const { baseCwd, validRoots, hasExplicitCwd } = await resolveWorkspaceRoots(
+    facade,
+    url.searchParams.get('cwd'),
+    url.searchParams.get('conversationId'),
+  );
+  if (validRoots.length === 0) {
+    await statDirectory(baseCwd);
+  } else if (hasExplicitCwd && !validRoots.includes(baseCwd)) {
+    await assertExplicitCwdNotFile(baseCwd);
+  }
   const limit = clampSearchLimit(url.searchParams.get('limit'));
-  const scanned = await walkWorkspaceFiles(baseCwd);
+  const scanned = await walkWorkspaceFilesAcrossRoots(validRoots);
   const files = filterAndRankFiles(scanned, url.searchParams.get('q'), limit);
   sendJson(res, 200, { ok: true, data: { cwd: baseCwd, files } });
 }

@@ -13,10 +13,19 @@ export {
   redactAgyApiProvider,
 } from './agy-api-provider-service.ts';
 export { probeEngineVersion, resolveEngineBinary, type BinaryResolverOptions, type ResolvedBinaryInfo } from './binary-resolver.ts';
-export { parseAgyUsageJson, probeAgyUsage, readAgyLocalIdentity, type AgyIdentityPaths, type AgyUsageProbeResult } from './agy-account-usage.ts';
+export {
+  classifyAgyQuotaPool,
+  normalizeAgyResetTime,
+  parseAgyUsageJson,
+  probeAgyUsage,
+  readAgyLocalIdentity,
+  type AgyIdentityPaths,
+  type AgyUsageProbeResult,
+} from './agy-account-usage.ts';
 export {
   buildAgyAccountAcpIsolation,
   buildAgyAccountCliEnv,
+  buildAgyRuntimeStatus,
   buildIsolatedAgyExtraEnv,
   clearIsolatedAgyAuthFiles,
   computeAgyAccountFingerprint,
@@ -26,6 +35,7 @@ export {
   readHostAgyCredentialForImport,
   removeAccountAgyDir,
   resolveAccountAgyAuthPaths,
+  resolveAgyStatusFromProbe,
   resolveIsolatedAgyAuthPaths,
   writeAccountAgyTokenAtomic,
   writeIsolatedGoogleAccountEmail,
@@ -54,6 +64,21 @@ export {
   type AgyLoginAuthFn,
   type AgyLoginProbeFn,
 } from './agy-browser-login.ts';
+export {
+  AgyHeadlessLoginCoordinator,
+  checkAgyCliLoginStatus,
+  runAgyCliLogout,
+  type AgyCliLoginStatusFn,
+  type AgyCliLogoutFn,
+  type AgyHeadlessLoginCoordinatorOptions,
+  type AgyHeadlessSpawnFn,
+} from './agy-cli-login.ts';
+export {
+  detectAgyRuntimeModelFallback,
+  resolvePreservedAgyModel,
+  type ResolvePreservedAgyModelInput,
+  type ResolvePreservedAgyModelResult,
+} from './agy-model-preservation.ts';
 export {
   AntigravityTokenError,
   importAntigravityTokenWithRollback,

@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { ChatMessageRecord } from '../contracts.ts';
 import { asNumber, asOptString, asString, mapMessageRow, parseJson, type SqlRow } from './schema.ts';
+import { withImmediateTransaction } from './sqlite-maintenance.ts';
 
 export type SnapshotDirtyFileStatus = 'modified' | 'added' | 'deleted' | 'untracked';
 export type SnapshotSkipReason = 'too_large' | 'binary' | 'unreadable';
@@ -192,19 +193,21 @@ export class TurnSnapshotStore {
     targetRowId: number;
     includeTarget: boolean;
   }): TruncateConversationResult {
-    const allMsgs = this.listMessagesInScope(input.conversationId, input.threadId);
-    const keptMsgs = allMsgs.filter((m) => (input.includeTarget ? m.rowId < input.targetRowId : m.rowId <= input.targetRowId));
-    const removedMsgs = allMsgs.filter((m) => (input.includeTarget ? m.rowId >= input.targetRowId : m.rowId > input.targetRowId));
-    if (removedMsgs.length === 0) return { removedMessages: [], removedMessageIds: [] };
+    return withImmediateTransaction(this.db, () => {
+      const allMsgs = this.listMessagesInScope(input.conversationId, input.threadId);
+      const keptMsgs = allMsgs.filter((m) => (input.includeTarget ? m.rowId < input.targetRowId : m.rowId <= input.targetRowId));
+      const removedMsgs = allMsgs.filter((m) => (input.includeTarget ? m.rowId >= input.targetRowId : m.rowId > input.targetRowId));
+      if (removedMsgs.length === 0) return { removedMessages: [], removedMessageIds: [] };
 
-    const tw = threadWhereSql(input.threadId);
-    const op = input.includeTarget ? '>=' : '>';
-    this.db.prepare(`DELETE FROM messages WHERE conversation_id = ? AND ${tw.clause} AND row_id ${op} ?`)
-      .run(input.conversationId, ...tw.args, input.targetRowId);
-    this.db.prepare(`DELETE FROM turn_file_snapshots WHERE conversation_id = ? AND ${tw.clause} AND message_row_id ${op} ?`)
-      .run(input.conversationId, ...tw.args, input.targetRowId);
-    this.pruneBlackboardEntriesAfterRewind(input.conversationId, input.threadId, keptMsgs, removedMsgs);
-    return { removedMessages: removedMsgs, removedMessageIds: removedMsgs.map((m) => m.id) };
+      const tw = threadWhereSql(input.threadId);
+      const op = input.includeTarget ? '>=' : '>';
+      this.db.prepare(`DELETE FROM messages WHERE conversation_id = ? AND ${tw.clause} AND row_id ${op} ?`)
+        .run(input.conversationId, ...tw.args, input.targetRowId);
+      this.db.prepare(`DELETE FROM turn_file_snapshots WHERE conversation_id = ? AND ${tw.clause} AND message_row_id ${op} ?`)
+        .run(input.conversationId, ...tw.args, input.targetRowId);
+      this.pruneBlackboardEntriesAfterRewind(input.conversationId, input.threadId, keptMsgs, removedMsgs);
+      return { removedMessages: removedMsgs, removedMessageIds: removedMsgs.map((m) => m.id) };
+    });
   }
 
   private pruneBlackboardEntriesAfterRewind(
@@ -240,16 +243,18 @@ export class TurnSnapshotStore {
     targetCreatedAt: string;
     newConversationId: string;
   }): { copiedMessageCount: number; copiedEntryCount: number; latestEntrySeq: number } {
-    const allMsgs = this.listMessagesInScope(input.sourceConversationId, input.sourceThreadId);
-    const keptMsgs = allMsgs.filter((m) => m.rowId <= input.targetRowId);
-    const keptTurnIds = new Set(keptMsgs.map((m) => m.turnId).filter((v): v is string => Boolean(v)));
-    const removedIds = collectMessageAndTurnIds(allMsgs.filter((m) => m.rowId > input.targetRowId));
-    const msgIdMap = this.copyForkedMessages(keptMsgs, input.newConversationId);
-    const { copiedEntryCount, latestEntrySeq } = this.copyForkedBlackboardEntries(
-      input.sourceConversationId, input.newConversationId, input.targetCreatedAt, msgIdMap, keptTurnIds, removedIds,
-    );
-    this.copyForkedBlackboardDigests(input.sourceConversationId, input.newConversationId);
-    return { copiedMessageCount: keptMsgs.length, copiedEntryCount, latestEntrySeq };
+    return withImmediateTransaction(this.db, () => {
+      const allMsgs = this.listMessagesInScope(input.sourceConversationId, input.sourceThreadId);
+      const keptMsgs = allMsgs.filter((m) => m.rowId <= input.targetRowId);
+      const keptTurnIds = new Set(keptMsgs.map((m) => m.turnId).filter((v): v is string => Boolean(v)));
+      const removedIds = collectMessageAndTurnIds(allMsgs.filter((m) => m.rowId > input.targetRowId));
+      const msgIdMap = this.copyForkedMessages(keptMsgs, input.newConversationId);
+      const { copiedEntryCount, latestEntrySeq } = this.copyForkedBlackboardEntries(
+        input.sourceConversationId, input.newConversationId, input.targetCreatedAt, msgIdMap, keptTurnIds, removedIds,
+      );
+      this.copyForkedBlackboardDigests(input.sourceConversationId, input.newConversationId);
+      return { copiedMessageCount: keptMsgs.length, copiedEntryCount, latestEntrySeq };
+    });
   }
 
   private copyForkedMessages(keptMsgs: readonly ChatMessageRecord[], newConversationId: string): Map<string, string> {

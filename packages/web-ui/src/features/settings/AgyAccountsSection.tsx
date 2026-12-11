@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./tokenAutocomplete.ts, ./AgyAccountCard.tsx.
  */
 import { useMemo, useState } from 'react';
-import { Download, Globe, KeyRound, Layers, Upload, X } from 'lucide-react';
+import { Download, Globe, KeyRound, Layers, Terminal, Upload, X } from 'lucide-react';
 import { Badge, Button, Input, SegmentedControl, Textarea } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
@@ -15,6 +15,7 @@ import type {
   UpdateAgyAllocationsInput,
 } from '../../types/index.ts';
 import { AgyAccountCard } from './AgyAccountCard.tsx';
+import { AgyHeadlessLoginBox } from './AgyHeadlessLoginBox.tsx';
 import { AgyModelAllocationMatrix } from './AgyModelAllocationMatrix.tsx';
 import {
   parseAntigravityBatchImportTokens,
@@ -133,11 +134,13 @@ function BatchPasteImportBox(props: {
 
 interface PoolActionToolbarProps {
   readonly browserLoginRunning: boolean;
+  readonly headlessOpen: boolean;
   readonly importingLocal: boolean;
   readonly pasteOpen: boolean;
   readonly anyBusy: boolean;
   readonly onBrowserLogin: () => void;
   readonly onCancelBrowserLogin: () => void;
+  readonly onToggleHeadless: () => void;
   readonly onImportLocal: () => void;
   readonly onTogglePaste: () => void;
 }
@@ -152,6 +155,9 @@ function PoolActionToolbar(p: PoolActionToolbarProps) {
       {p.browserLoginRunning ? (
         <Button type="button" variant="secondary" size="sm" onClick={p.onCancelBrowserLogin}><X size={13} /><span>取消登录</span></Button>
       ) : null}
+      <Button type="button" variant={p.headlessOpen ? 'primary' : 'secondary'} size="sm" disabled={p.anyBusy} onClick={p.onToggleHeadless}>
+        <Terminal size={13} /><span>无头授权码登录</span>
+      </Button>
       <Button type="button" variant="secondary" size="sm" loading={p.importingLocal} disabled={p.anyBusy} onClick={p.onImportLocal}>
         {!p.importingLocal ? <Download size={13} /> : null}<span>从本机导入</span>
       </Button>
@@ -175,52 +181,63 @@ async function runPoolUiAction(
   }
 }
 
+function runAccountBusyAction(
+  setFeedback: (fb: PoolFeedback) => void,
+  setBusyAccountId: (id: string | null) => void,
+  accountId: string,
+  work: () => Promise<string | null>,
+  fallbackErr: string,
+): void {
+  void runPoolUiAction(setFeedback, async () => {
+    setBusyAccountId(accountId);
+    try { return await work(); }
+    finally { setBusyAccountId(null); }
+  }, fallbackErr);
+}
+
 function useAgyPoolAccountActions(setFeedback: (fb: PoolFeedback) => void) {
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
 
-  const handleTogglePause = (account: AntigravityAccountSummary) => void runPoolUiAction(setFeedback, async () => {
+  const handleTogglePause = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
     if (!daemonStore.updateAntigravityAccount) return null;
-    setBusyAccountId(account.id);
-    try {
-      await daemonStore.updateAntigravityAccount(account.id, { paused: !account.paused });
-      return `${account.paused ? '已恢复' : '已暂停'}账号「${account.email ?? account.label}」。`;
-    } finally { setBusyAccountId(null); }
+    await daemonStore.updateAntigravityAccount(account.id, { paused: !account.paused });
+    return `${account.paused ? '已恢复' : '已暂停'}账号「${account.email ?? account.label}」。`;
   }, '更新账号状态失败。');
 
-  const handleRefreshUsage = (account: AntigravityAccountSummary) => void runPoolUiAction(setFeedback, async () => {
+  const handleRefreshUsage = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
     if (!daemonStore.refreshAntigravityAccountUsage) return null;
-    setBusyAccountId(account.id);
     setRefreshingId(account.id);
     try {
       await daemonStore.refreshAntigravityAccountUsage(account.id);
       return `已刷新「${account.email ?? account.label}」额度。`;
-    } finally { setBusyAccountId(null); setRefreshingId(null); }
+    } finally { setRefreshingId(null); }
   }, '刷新账号额度失败。');
 
-  const handleDelete = (account: AntigravityAccountSummary) => void runPoolUiAction(setFeedback, async () => {
+  const handleLogout = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
+    if (!daemonStore.logoutAntigravityAccount) return null;
+    await daemonStore.logoutAntigravityAccount(account.id);
+    return `已登出账号「${account.email ?? account.label}」。`;
+  }, '登出账号失败。');
+
+  const handleDelete = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
     if (!daemonStore.deleteAntigravityAccount) return null;
-    setBusyAccountId(account.id);
-    try {
-      await daemonStore.deleteAntigravityAccount(account.id);
-      return `已移除账号「${account.email ?? account.label}」。`;
-    } finally { setBusyAccountId(null); }
+    await daemonStore.deleteAntigravityAccount(account.id);
+    return `已移除账号「${account.email ?? account.label}」。`;
   }, '移除账号失败。');
 
-  const handleRenameLabel = (account: AntigravityAccountSummary, label: string) => void runPoolUiAction(setFeedback, async () => {
+  const handleRenameLabel = (account: AntigravityAccountSummary, label: string) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
     if (!daemonStore.updateAntigravityAccount) return null;
-    setBusyAccountId(account.id);
-    try {
-      await daemonStore.updateAntigravityAccount(account.id, { label });
-      return `已更新账号备注为「${label}」。`;
-    } finally { setBusyAccountId(null); }
+    await daemonStore.updateAntigravityAccount(account.id, { label });
+    return `已更新账号备注为「${label}」。`;
   }, '更新账号备注失败。');
 
-  return { busyAccountId, refreshingId, handleTogglePause, handleRefreshUsage, handleRenameLabel, handleDelete };
+  return { busyAccountId, refreshingId, handleTogglePause, handleRefreshUsage, handleLogout, handleRenameLabel, handleDelete };
 }
 
 function useAgyPoolSectionController() {
   const [pasteOpen, setPasteOpen] = useState(false);
+  const [headlessOpen, setHeadlessOpen] = useState(false);
   const [importingLocal, setImportingLocal] = useState(false);
   const [feedback, setFeedback] = useState<PoolFeedback>(null);
   const accountActions = useAgyPoolAccountActions(setFeedback);
@@ -244,14 +261,13 @@ function useAgyPoolSectionController() {
     setImportingLocal(false);
   };
 
-
   const handleStrategyChange = (strategy: AgyPoolStrategy) => void runPoolUiAction(setFeedback, async () => {
     await daemonStore.updateAntigravityPoolStrategy?.(strategy);
     return null;
   }, '更新调度策略失败。');
 
   return {
-    pasteOpen, setPasteOpen, importingLocal, feedback, setFeedback,
+    pasteOpen, setPasteOpen, headlessOpen, setHeadlessOpen, importingLocal, feedback, setFeedback,
     ...accountActions, handleBrowserLogin, handleCancelLogin, handleImportLocal, handleStrategyChange,
   };
 }
@@ -283,14 +299,7 @@ function AgyPoolHeader({
 }
 
 function AgyPoolAccountsBody({
-  accounts,
-  loading,
-  busyAccountId,
-  refreshingId,
-  onRenameLabel,
-  onTogglePause,
-  onRefreshUsage,
-  onDelete,
+  accounts, loading, busyAccountId, refreshingId, onRenameLabel, onTogglePause, onRefreshUsage, onLogout, onDelete,
 }: {
   readonly accounts: readonly AntigravityAccountSummary[];
   readonly loading: boolean;
@@ -299,6 +308,7 @@ function AgyPoolAccountsBody({
   readonly onRenameLabel: (account: AntigravityAccountSummary, label: string) => void;
   readonly onTogglePause: (account: AntigravityAccountSummary) => void;
   readonly onRefreshUsage: (account: AntigravityAccountSummary) => void;
+  readonly onLogout: (account: AntigravityAccountSummary) => void;
   readonly onDelete: (account: AntigravityAccountSummary) => void;
 }) {
   if (accounts.length === 0) {
@@ -306,7 +316,7 @@ function AgyPoolAccountsBody({
       <div className="mbot-agy-pool__empty">
         {loading
           ? '正在读取 Antigravity 账号池…'
-          : '尚未添加 Antigravity 账号：点击上方「浏览器登录添加」、「从本机导入」，或「粘贴 Token / JSON 导入」开始使用。'}
+          : '尚未添加 Antigravity 账号：点击上方「浏览器登录添加」、「无头授权码登录」、「从本机导入」，或「粘贴 Token / JSON 导入」开始使用。'}
       </div>
     );
   }
@@ -321,6 +331,7 @@ function AgyPoolAccountsBody({
           onRenameLabel={onRenameLabel}
           onTogglePause={onTogglePause}
           onRefreshUsage={onRefreshUsage}
+          onLogout={onLogout}
           onDelete={onDelete}
         />
       ))}
@@ -342,13 +353,27 @@ async function saveAgyAllocationsAction(
   }
 }
 
+function AgyPoolFeedbackBanner({
+  browserLoginError,
+  feedback,
+}: {
+  readonly browserLoginError: string | null;
+  readonly feedback: PoolFeedback;
+}) {
+  if (feedback) return <div className={`mbot-eng-feedback mbot-eng-feedback--${feedback.tone}`}>{feedback.text}</div>;
+  if (browserLoginError) return <div className="mbot-eng-feedback mbot-eng-feedback--danger">{browserLoginError}</div>;
+  return null;
+}
+
 export function AgyAccountsSection() {
   const accounts = useDaemonStore((s) => s.agyAccounts);
   const strategy = useDaemonStore((s) => s.agyPoolStrategy);
   const loading = useDaemonStore((s) => s.agyAccountsLoading);
   const browserLoginRunning = useDaemonStore((s) => s.agyBrowserLoginRunning);
   const browserLoginError = useDaemonStore((s) => s.agyBrowserLoginError);
+  const headlessLogin = useDaemonStore((s) => s.agyHeadlessLogin);
   const ctrl = useAgyPoolSectionController();
+  const headlessVisible = ctrl.headlessOpen || Boolean(headlessLogin?.running);
   const anyBusy = ctrl.importingLocal || browserLoginRunning;
 
   return (
@@ -360,29 +385,27 @@ export function AgyAccountsSection() {
         </div>
       ) : null}
       <PoolActionToolbar
-        browserLoginRunning={browserLoginRunning} importingLocal={ctrl.importingLocal}
-        pasteOpen={ctrl.pasteOpen} anyBusy={anyBusy}
-        onBrowserLogin={ctrl.handleBrowserLogin} onCancelBrowserLogin={ctrl.handleCancelLogin}
-        onImportLocal={() => void ctrl.handleImportLocal()}
-        onTogglePaste={() => ctrl.setPasteOpen((v) => !v)}
+        browserLoginRunning={browserLoginRunning} headlessOpen={headlessVisible} importingLocal={ctrl.importingLocal}
+        pasteOpen={ctrl.pasteOpen} anyBusy={anyBusy} onBrowserLogin={ctrl.handleBrowserLogin}
+        onCancelBrowserLogin={ctrl.handleCancelLogin} onToggleHeadless={() => ctrl.setHeadlessOpen((v) => !v)}
+        onImportLocal={() => void ctrl.handleImportLocal()} onTogglePaste={() => ctrl.setPasteOpen((v) => !v)}
+      />
+      <AgyHeadlessLoginBox
+        open={headlessVisible} status={headlessLogin} busy={anyBusy} onClose={() => ctrl.setHeadlessOpen(false)}
+        onSuccess={(text) => ctrl.setFeedback({ tone: 'ok', text })} onError={(text) => ctrl.setFeedback({ tone: 'danger', text })}
       />
       <BatchPasteImportBox
         open={ctrl.pasteOpen} busy={anyBusy} onClose={() => ctrl.setPasteOpen(false)}
         onImported={(text) => ctrl.setFeedback({ tone: 'ok', text })} onError={(text) => ctrl.setFeedback({ tone: 'danger', text })}
       />
-      {browserLoginError && !ctrl.feedback ? <div className="mbot-eng-feedback mbot-eng-feedback--danger">{browserLoginError}</div> : null}
-      {ctrl.feedback ? <div className={`mbot-eng-feedback mbot-eng-feedback--${ctrl.feedback.tone}`}>{ctrl.feedback.text}</div> : null}
+      <AgyPoolFeedbackBanner browserLoginError={browserLoginError} feedback={ctrl.feedback} />
       {accounts.length > 0 ? (
-        <AgyModelAllocationMatrix
-          accounts={accounts}
-          strategy={strategy}
-          busy={anyBusy}
-          onSave={(payload) => saveAgyAllocationsAction(payload, ctrl.setFeedback)}
-        />
+        <AgyModelAllocationMatrix accounts={accounts} strategy={strategy} busy={anyBusy} onSave={(payload) => saveAgyAllocationsAction(payload, ctrl.setFeedback)} />
       ) : null}
       <AgyPoolAccountsBody
         accounts={accounts} loading={loading} busyAccountId={ctrl.busyAccountId} refreshingId={ctrl.refreshingId}
-        onRenameLabel={ctrl.handleRenameLabel} onTogglePause={ctrl.handleTogglePause} onRefreshUsage={ctrl.handleRefreshUsage} onDelete={ctrl.handleDelete}
+        onRenameLabel={ctrl.handleRenameLabel} onTogglePause={ctrl.handleTogglePause} onRefreshUsage={ctrl.handleRefreshUsage}
+        onLogout={ctrl.handleLogout} onDelete={ctrl.handleDelete}
       />
     </section>
   );

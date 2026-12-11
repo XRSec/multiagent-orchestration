@@ -71,10 +71,10 @@ describe('Track T61: Rebrand to MBot (com.xrsec.mbot)', () => {
 });
 
 describe('Track T61: Cross-platform GPU scroll containment & compositor hygiene', () => {
-  it('enables overscroll-behavior: contain and -webkit-overflow-scrolling: touch on primary scroll containers', () => {
-    const targets: Array<{ file: string; selector: RegExp }> = [
-      { file: 'packages/web-ui/src/features/chat/chat.css', selector: /\.mbot-chat-stream\s*\{[^}]*\}/s },
-      { file: 'packages/web-ui/src/features/settings/settings.css', selector: /\.mbot-settings-main\s*\{[^}]*\}/s },
+  it('enables overscroll-behavior: contain on primary scroll containers without deprecated WebKit momentum hacks in chat/settings', () => {
+    const targets: Array<{ file: string; selector: RegExp; forbidDeprecatedWebkit?: boolean }> = [
+      { file: 'packages/web-ui/src/features/chat/chat.css', selector: /\.mbot-chat-stream\s*\{[^}]*\}/s, forbidDeprecatedWebkit: true },
+      { file: 'packages/web-ui/src/features/settings/settings.css', selector: /\.mbot-settings-main\s*\{[^}]*\}/s, forbidDeprecatedWebkit: true },
       { file: 'packages/web-ui/src/features/sidebar/sidebar.css', selector: /\.mbot-sidebar-scroll\s*\{[^}]*\}/s },
       { file: 'packages/web-ui/src/features/home/home.css', selector: /\.mbot-home\s*\{[^}]*\}/s },
     ];
@@ -84,7 +84,9 @@ describe('Track T61: Cross-platform GPU scroll containment & compositor hygiene'
       const block = css.match(target.selector)?.[0] ?? '';
       assert.ok(block.length > 0, `Expected rule block in ${target.file}`);
       assert.match(block, /overscroll-behavior:\s*contain;/, `${target.file} missing overscroll-behavior: contain`);
-      assert.match(block, /-webkit-overflow-scrolling:\s*touch;/, `${target.file} missing -webkit-overflow-scrolling: touch`);
+      if (target.forbidDeprecatedWebkit) {
+        assert.equal(/-webkit-overflow-scrolling:\s*touch;/i.test(block), false, `${target.file} must not use deprecated -webkit-overflow-scrolling: touch`);
+      }
     }
   });
 

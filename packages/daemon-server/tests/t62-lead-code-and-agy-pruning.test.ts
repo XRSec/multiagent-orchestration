@@ -110,7 +110,7 @@ describe('Track T62 Part B: Static AGY execution partner lead-code & compilation
       registerAgentsJson: 'none',
     });
 
-    const projectedPath = path.join(runtimeAgyDir, '.agents', 'agents', 'lead-code.md');
+    const projectedPath = path.join(runtimeAgyDir, 'partners', 'lead-code', '.agents', 'agents', 'lead-code.md');
     assert.equal(fs.existsSync(projectedPath), true);
     const compiledMd = fs.readFileSync(projectedPath, 'utf8');
     assert.match(compiledMd, /^name:\s*"lead-code"$/m);
@@ -195,8 +195,9 @@ describe('Track T62 Part B: Automatic stale runtime AGY agent pruning', () => {
       assert.ok(ids.includes('lead-code'));
       assert.ok(ids.includes('lead-orchestrator'));
 
-      assert.equal(fs.existsSync(path.join(agentsDir, 'lead-code.md')), true);
-      assert.equal(fs.existsSync(path.join(agentsDir, 'lead-orchestrator.md')), true);
+      const partnersRuntimeDir = path.join(stateDir, 'runtime', 'agy', 'partners');
+      assert.equal(fs.existsSync(path.join(partnersRuntimeDir, 'lead-code', '.agents', 'agents', 'lead-code.md')), true);
+      assert.equal(fs.existsSync(path.join(partnersRuntimeDir, 'lead-orchestrator', '.agents', 'agents', 'lead-orchestrator.md')), true);
       assert.equal(fs.existsSync(path.join(agentsDir, 'obsolete-ghost.md')), false);
       assert.equal(fs.existsSync(path.join(agentsDir, 'mocode.md')), false);
     } finally {

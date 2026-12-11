@@ -23,6 +23,7 @@ import {
   mapMessageRow, mapPartnerRow, mapPermissionTicketRow, mapRoutineRow, mapScopeSessionRow,
   mapStreamEventRow, mapThreadRow, parseJson, serializeLaunchCommand, type SqlRow,
 } from './schema.ts';
+import { runWalCheckpoint, shrinkSqliteMemory, withImmediateTransaction, type WalCheckpointMode } from './sqlite-maintenance.ts';
 
 export function buildScopeKey(conversationId: string, threadId: string | null | undefined, partnerId: string): string {
   return `${conversationId}::${threadId ? `thread:${threadId}` : 'main'}::${partnerId}`;
@@ -30,6 +31,7 @@ export function buildScopeKey(conversationId: string, threadId: string | null | 
 
 export class DaemonSqliteStore {
   readonly db: DatabaseSync;
+  #writesSinceMaintenance = 0;
 
   constructor(dbPath: string) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
@@ -42,21 +44,16 @@ export class DaemonSqliteStore {
   }
 
   close(): void {
-    if (this.db.isOpen) this.db.close();
+    if (!this.db.isOpen) return;
+    runWalCheckpoint(this.db, 'TRUNCATE');
+    this.db.close();
   }
-
-  withTransaction<T>(fn: () => T): T {
-    if (this.db.isTransaction) return fn();
-    this.db.exec('BEGIN IMMEDIATE;');
-    try {
-      const result = fn();
-      this.db.exec('COMMIT;');
-      return result;
-    } catch (error) {
-      if (this.db.isTransaction) this.db.exec('ROLLBACK;');
-      throw error;
-    }
+  checkpointAndShrink(mode: WalCheckpointMode = 'PASSIVE') {
+    const res = runWalCheckpoint(this.db, mode);
+    shrinkSqliteMemory(this.db);
+    return res;
   }
+  withTransaction<T>(fn: () => T): T { return withImmediateTransaction(this.db, fn); }
 
   private queryOne<T>(sql: string, map: (row: SqlRow) => T, ...args: SQLInputValue[]): T | undefined {
     const row = this.db.prepare(sql).get(...args);
@@ -148,12 +145,14 @@ export class DaemonSqliteStore {
   }
 
   updateConversation(conversationId: string, patch: UpdateConversationInput): ConversationRecord {
-    const existing = this.getConversation(conversationId);
-    if (!existing) throw new Error(`Conversation not found: ${conversationId}`);
-    const next = buildConversationUpdateParams(existing, patch, new Date().toISOString());
-    this.db.prepare('UPDATE conversations SET title = ?, reply_mode = ?, cwd = ?, meta_json = ?, archived_at = ?, trashed_at = ?, updated_at = ? WHERE id = ?')
-      .run(next.title, patch.replyMode ?? existing.replyMode, next.cwd, next.metaJson, next.archivedAt, next.trashedAt, next.updatedAt, conversationId);
-    return this.getConversation(conversationId)!;
+    return this.withTransaction(() => {
+      const existing = this.getConversation(conversationId);
+      if (!existing) throw new Error(`Conversation not found: ${conversationId}`);
+      const next = buildConversationUpdateParams(existing, patch, new Date().toISOString());
+      this.db.prepare('UPDATE conversations SET title = ?, reply_mode = ?, cwd = ?, meta_json = ?, archived_at = ?, trashed_at = ?, updated_at = ? WHERE id = ?')
+        .run(next.title, patch.replyMode ?? existing.replyMode, next.cwd, next.metaJson, next.archivedAt, next.trashedAt, next.updatedAt, conversationId);
+      return this.getConversation(conversationId)!;
+    });
   }
 
   listTrashedConversationIds(): string[] {
@@ -182,15 +181,17 @@ export class DaemonSqliteStore {
   }
 
   upsertConversationRuntimeConfig(conversationId: string, config: ConversationRuntimeConfig): ConversationRuntimeConfig {
-    const updatedAt = config.updatedAt ?? new Date().toISOString();
-    const next: ConversationRuntimeConfig = { ...config, updatedAt };
-    this.db.prepare(
-      `INSERT INTO conversation_runtime_configs (conversation_id, config_json, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(conversation_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at`,
-    ).run(conversationId, JSON.stringify(next), updatedAt);
-    this.touchConversation(conversationId, updatedAt);
-    return next;
+    return this.withTransaction(() => {
+      const updatedAt = config.updatedAt ?? new Date().toISOString();
+      const next: ConversationRuntimeConfig = { ...config, updatedAt };
+      this.db.prepare(
+        `INSERT INTO conversation_runtime_configs (conversation_id, config_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at`,
+      ).run(conversationId, JSON.stringify(next), updatedAt);
+      this.touchConversation(conversationId, updatedAt);
+      return next;
+    });
   }
 
   getConversationRuntimeConfig(conversationId: string): ConversationRuntimeConfig | undefined {
@@ -470,13 +471,10 @@ export class DaemonSqliteStore {
     conversationId?: string; threadId?: string | null; timestamp?: string; payload: DaemonStreamPayload;
   }): DaemonStreamEnvelope {
     const timestamp = input.timestamp ?? new Date().toISOString();
-    const res = this.db
-      .prepare('INSERT INTO stream_events (conversation_id, thread_id, timestamp, payload_json) VALUES (?, ?, ?, ?)')
+    const res = this.db.prepare('INSERT INTO stream_events (conversation_id, thread_id, timestamp, payload_json) VALUES (?, ?, ?, ?)')
       .run(input.conversationId ?? null, input.threadId ?? null, timestamp, JSON.stringify(input.payload));
-    return {
-      seq: Number(res.lastInsertRowid), conversationId: input.conversationId,
-      threadId: input.threadId, timestamp, payload: input.payload,
-    };
+    if (++this.#writesSinceMaintenance >= 500) { this.#writesSinceMaintenance = 0; this.checkpointAndShrink('PASSIVE'); }
+    return { seq: Number(res.lastInsertRowid), conversationId: input.conversationId, threadId: input.threadId, timestamp, payload: input.payload };
   }
 
   listStreamEventsAfter(afterSeq: number, conversationId?: string, limit = 500): DaemonStreamEnvelope[] {

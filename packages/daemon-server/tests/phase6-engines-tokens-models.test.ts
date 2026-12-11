@@ -240,26 +240,29 @@ describe('Phase 6A: Pure parsers (Antigravity token, Claude env/JSON, agy usage 
     assert.equal(groups[0].groupName, 'Gemini Models');
     assert.equal(groups[0].buckets.length, 2);
     assert.deepEqual(groups[0].buckets[0], {
-      id: 'gemini-models:weekly',
+      id: 'gemini-weekly',
       label: '每周限额',
       window: 'weekly',
       remainingPercent: 70,
       resetTime: '2026-12-08T07:05:49Z',
+      pool: 'gemini',
     });
     assert.deepEqual(groups[0].buckets[1], {
-      id: 'gemini-models:5h',
+      id: 'gemini-5h',
       label: '5 小时限额',
       window: '5h',
       remainingPercent: 95,
       resetTime: '2026-12-03T08:23:26Z',
+      pool: 'gemini',
     });
     assert.equal(groups[1].groupName, 'Claude and GPT models');
     assert.deepEqual(groups[1].buckets[0], {
-      id: 'claude-and-gpt-models:weekly',
+      id: '3p-weekly',
       label: 'Custom Quota',
       window: 'weekly',
       remainingPercent: 100,
       resetTime: '2026-12-10T00:00:00Z',
+      pool: '3p',
     });
 
     assert.throws(
@@ -287,7 +290,7 @@ describe('Phase 6A: Pure parsers (Antigravity token, Claude env/JSON, agy usage 
     const okRes = await probeAgyUsage(fakeStreamAgy);
     assert.equal(okRes.ok, true);
     assert.equal(okRes.quotaGroups.length, 1);
-    assert.equal(okRes.quotaGroups[0].buckets[0]?.id, 'gemini-models:5h');
+    assert.equal(okRes.quotaGroups[0].buckets[0]?.id, 'gemini-5h');
     assert.equal(okRes.quotaGroups[0].buckets[0]?.label, '5 小时限额');
     assert.equal(okRes.quotaGroups[0].buckets[0]?.remainingPercent, 62);
     assert.deepEqual(fs.readFileSync(argsLog, 'utf8').trim().split('\n'), ['usage', '--json']);

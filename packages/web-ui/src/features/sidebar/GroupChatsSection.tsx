@@ -10,6 +10,15 @@ import { openGroupSettingsPane } from '../workspace-hub/index.ts';
 import { shouldRenderGroupChatsSection } from './bundledGroupsModel.ts';
 import { renderConversationRows, type ConversationListProps } from './ProjectGroupSection.tsx';
 import type { CollapsedGroupAttentionSummary } from './sidebarGroupChats.ts';
+import {
+  DEFAULT_GROUP_CHAT_SORT_BY,
+  GROUP_CHAT_SORT_OPTIONS,
+  setGroupSortBy,
+  sortGroupChats,
+  useSidebarSectionSort,
+  type GroupChatSortBy,
+} from './sidebarSectionSort.ts';
+import { SectionSortMenu } from './SectionSortMenu.tsx';
 import type { SidebarFilterStatus } from './sidebarViewOptions.ts';
 import './sidebarGroupChats.css';
 
@@ -18,6 +27,8 @@ export interface GroupChatsSectionProps extends ConversationListProps {
   collapsed: boolean;
   attention: CollapsedGroupAttentionSummary;
   filterStatus?: SidebarFilterStatus;
+  groupSortBy?: GroupChatSortBy;
+  onChangeGroupSortBy?: (sortBy: GroupChatSortBy) => void;
   onToggleCollapsed: (collapsed: boolean) => void;
   onCreateGroup: () => void;
   onRestoreBundledGroups?: () => void;
@@ -54,14 +65,18 @@ function CollapsedGroupStatusBadge({ attention }: { attention: CollapsedGroupAtt
   );
 }
 
-function GroupChatsHeader(props: {
-  count: number;
-  effectiveCollapsed: boolean;
-  attention: CollapsedGroupAttentionSummary;
-  onToggle: () => void;
-  onCreateGroup: () => void;
-  onRestoreBundledGroups?: () => void;
-}) {
+interface GroupChatsHeaderProps {
+  readonly count: number;
+  readonly effectiveCollapsed: boolean;
+  readonly attention: CollapsedGroupAttentionSummary;
+  readonly groupSortBy: GroupChatSortBy;
+  readonly onChangeGroupSortBy: (sortBy: GroupChatSortBy) => void;
+  readonly onToggle: () => void;
+  readonly onCreateGroup: () => void;
+  readonly onRestoreBundledGroups?: () => void;
+}
+
+function GroupChatsHeader(props: GroupChatsHeaderProps) {
   const ChevronIcon = props.effectiveCollapsed ? ChevronRight : ChevronDown;
   const headerClass = `mbot-group-chats-header${props.count === 0 ? ' mbot-group-chats-header--empty' : ''}`;
   return (
@@ -78,6 +93,15 @@ function GroupChatsHeader(props: {
         <span className="mbot-section-header__count">{props.count}</span>
         {props.effectiveCollapsed ? <CollapsedGroupStatusBadge attention={props.attention} /> : null}
       </button>
+      <SectionSortMenu
+        sectionLabel="群聊"
+        options={GROUP_CHAT_SORT_OPTIONS}
+        value={props.groupSortBy}
+        defaultValue={DEFAULT_GROUP_CHAT_SORT_BY}
+        onChange={props.onChangeGroupSortBy}
+        buttonClassName="mbot-group-chats-header__action"
+        testId="group-chats-sort-btn"
+      />
       <button
         type="button"
         className="mbot-group-chats-header__action mbot-group-chats-header__restore"
@@ -119,28 +143,43 @@ function GroupChatsEmptyHint({ onRestore }: { readonly onRestore?: () => void })
 }
 
 export function GroupChatsSection(props: GroupChatsSectionProps) {
-  const { groupChats, collapsed, attention, filterStatus = 'all', onToggleCollapsed, onCreateGroup, onRestoreBundledGroups, ...listProps } = props;
+  const sectionSort = useSidebarSectionSort();
+  const { groupChats, collapsed, attention, filterStatus = 'all', groupSortBy, onChangeGroupSortBy, onToggleCollapsed, onCreateGroup, onRestoreBundledGroups, ...listProps } = props;
   if (!shouldRenderGroupChatsSection({ groupCount: groupChats.length, filterStatus, searchQuery: listProps.searchQuery })) {
     return null;
   }
 
+  const activeSortBy = groupSortBy ?? sectionSort.groupSortBy;
+  const handleSortChange = onChangeGroupSortBy ?? setGroupSortBy;
+  const sortedChats = sortGroupChats(groupChats, activeSortBy, {
+    pinnedIds: listProps.pinnedSet,
+    activeConversationId: listProps.activeConversationId,
+    activeTurnsByScope: listProps.activeTurnsByScope,
+    managedHarnessesByConv: listProps.managedHarnessesByConv,
+    permissionsByConv: listProps.permissionsByConv,
+    messagesByScope: listProps.messagesByScope,
+    lastReadSeqByConv: listProps.effectiveReadSeqByConv,
+    resolvedStatuses: listProps.resolvedStatuses,
+  });
   const effectiveCollapsed = collapsed && listProps.searchQuery.trim().length === 0;
 
   return (
     <section className="mbot-roster-section mbot-group-chats-section" aria-label="群聊">
       <GroupChatsHeader
-        count={groupChats.length}
+        count={sortedChats.length}
         effectiveCollapsed={effectiveCollapsed}
         attention={attention}
+        groupSortBy={activeSortBy}
+        onChangeGroupSortBy={handleSortChange}
         onToggle={() => onToggleCollapsed(!collapsed)}
         onCreateGroup={onCreateGroup}
         onRestoreBundledGroups={onRestoreBundledGroups}
       />
       {!effectiveCollapsed ? (
-        groupChats.length === 0 ? (
+        sortedChats.length === 0 ? (
           <GroupChatsEmptyHint onRestore={onRestoreBundledGroups} />
         ) : (
-          renderConversationRows(groupChats, {
+          renderConversationRows(sortedChats, {
             ...listProps,
             minimalGroupRow: true,
             onOpenGroupSettings: (conv) => openGroupSettingsPane(conv.id),

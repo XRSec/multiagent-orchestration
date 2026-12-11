@@ -28,7 +28,6 @@ import type {
 import type {
   DispatchJobRecord,
   DispatchJobsSnapshot,
-  WorkerQuestionRecord,
 } from '../contracts-dispatch.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { extractTouchedFilesFromRun } from './managed-harness-helpers.ts';
@@ -38,24 +37,35 @@ import type { StreamEmitter } from './scope-turn-handler.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 import type { VerifyLockManager } from './verify-lock.ts';
 import {
+  abortDispatchJobExecution,
+  applyGrantAndResumeDispatchJob,
   assertLeadAuthorized,
   assertWorkerOrLeadAuthorized,
-  buildJobSettledWakePrompt,
-  buildLeadAnswerPrompt,
+  buildDispatchJobResponse,
   buildPartnerDispatchPrompt,
   buildPartnerReplyWakePrompt,
-  buildSubagentDispatchPrompt,
+  buildSubagentSpawnInput,
   buildWorkerQuestionWakePrompt,
   computeEffectiveModeAndPaths,
+  deliverLeadAnswerToWorker,
   evaluateNewJobStatus,
+  evaluateQueuedDrainCandidate,
   isPartnerScopeBusy,
   requireConversation,
   resolveDispatchTarget,
   resolveLeadPartnerId,
+  resolveManagedRunSummary,
   resolveTargetPartnerHarness,
+  steerActiveDispatchHandle,
   truncateSummary,
+  updateQueuedDispatchJob,
   type DispatchCallerContext,
 } from './dispatch-queue-helpers.ts';
+import {
+  resolveEffectiveDispatchCwd,
+  resolveMaxConcurrentDispatchJobs,
+  resolveSettlementWakeAction,
+} from './dispatch-wave-helper.ts';
 
 export interface DispatchQueueServiceOptions {
   readonly store: DaemonSqliteStore;
@@ -73,6 +83,7 @@ export class DispatchQueueService {
   readonly #opts: DispatchQueueServiceOptions;
   readonly #replyNotifiedJobIds = new Set<string>();
   readonly #launchOptionsByJobId = new Map<string, { harness?: DispatchHarnessOption; model?: string }>();
+  readonly #touchedFilesByJobId = new Map<string, readonly string[]>();
 
   constructor(options: DispatchQueueServiceOptions) {
     this.#opts = options;
@@ -80,11 +91,12 @@ export class DispatchQueueService {
 
   getSnapshot(conversationId: string): DispatchJobsSnapshot {
     const conv = this.#opts.store.getConversation(conversationId);
+    const lockCwd = conv ? resolveEffectiveDispatchCwd(conv) : null;
     return {
       conversationId,
       jobs: this.#opts.jobStore.listJobs(conversationId),
       pendingQuestions: this.#opts.jobStore.listQuestions(conversationId, 'pending'),
-      verifyLock: conv ? this.#opts.verifyLock.getSnapshot(conv.cwd) : null,
+      verifyLock: lockCwd ? this.#opts.verifyLock.getSnapshot(lockCwd) : null,
     };
   }
 
@@ -102,43 +114,46 @@ export class DispatchQueueService {
 
   async dispatchJob(ctx: DispatchCallerContext, input: DispatchJobInput): Promise<Record<string, unknown>> {
     const conv = assertLeadAuthorized(this.#opts, ctx);
-    const cwd = path.resolve(conv.cwd);
+    const cwd = resolveEffectiveDispatchCwd(conv, input.repoRoot);
     const callerId = canonicalizePartnerId(ctx.partnerId);
     const { targetPartnerId, targetKind } = resolveDispatchTarget(this.#opts, conv, callerId, input.target);
     const { mode, writePaths } = computeEffectiveModeAndPaths(input);
     const delivery = input.delivery ?? 'new';
-
     if (delivery === 'steer') {
       const steered = await this.#trySteerTarget(conv, cwd, callerId, targetPartnerId, input);
       if (steered) return steered;
     }
-    if (delivery === 'preempt') {
-      await this.#preemptTargetJobs(conv.id, targetPartnerId);
-    }
+    if (delivery === 'preempt') await this.#preemptTargetJobs(conv.id, targetPartnerId);
 
-    const activeInCwd = this.#opts.jobStore.listActiveJobsByCwd(cwd);
-    const activeInConv = activeInCwd.filter((j) => j.conversationId === conv.id);
-    const partnerBusy = targetKind === 'partner' && isPartnerScopeBusy(this.#opts.sessionPool, activeInConv, conv.id, targetPartnerId);
-    const { status, blockedByJobIds } = evaluateNewJobStatus({
-      mode, writePaths, targetKind, targetPartnerId, delivery: delivery === 'steer' ? 'new' : delivery, activeJobsInCwd: activeInCwd, partnerBusy,
-    });
-
-    const job = this.#opts.jobStore.createJob({
-      conversationId: conv.id, threadId: ctx.threadId ?? null, cwd, parentPartnerId: callerId,
-      targetPartnerId, targetKind, mode, writePaths, delivery, status,
-      title: input.title, brief: input.brief, affairKey: input.affairKey ?? null, blockedByJobIds, priority: 100,
-    });
+    const job = this.#createDispatchedJobRecord({ conv, ctx, cwd, callerId, targetPartnerId, targetKind, mode, writePaths, delivery, input });
     if (input.harness || input.model) {
       this.#launchOptionsByJobId.set(job.id, { ...(input.harness ? { harness: input.harness } : {}), ...(input.model ? { model: input.model } : {}) });
     }
-    const finalJob = status === 'running' ? await this.#launchJob(job) : job;
+    const finalJob = job.status === 'running' ? await this.#launchJob(job) : job;
     this.#emitSnapshot(conv.id);
-    return {
-      ok: true, jobId: finalJob.id, status: finalJob.status, targetKind: finalJob.targetKind, targetPartnerId: finalJob.targetPartnerId,
-      ...(finalJob.runId ? { runId: finalJob.runId } : {}),
-      ...(finalJob.blockedByJobIds.length > 0 ? { blockedByJobIds: finalJob.blockedByJobIds } : {}),
-      job: finalJob,
-    };
+    return buildDispatchJobResponse(finalJob);
+  }
+
+  #createDispatchedJobRecord(params: {
+    conv: ConversationRecord; ctx: DispatchCallerContext; cwd: string; callerId: string;
+    targetPartnerId: string; targetKind: 'subagent' | 'partner'; mode: 'read_only' | 'write';
+    writePaths: readonly string[]; delivery: 'new' | 'queue' | 'steer' | 'preempt'; input: DispatchJobInput;
+  }): DispatchJobRecord {
+    const activeInCwd = this.#opts.jobStore.listActiveJobsByCwd(params.cwd);
+    const activeInConv = activeInCwd.filter((j) => j.conversationId === params.conv.id);
+    const partnerBusy = params.targetKind === 'partner'
+      && isPartnerScopeBusy(this.#opts.sessionPool, activeInConv, params.conv.id, params.targetPartnerId);
+    const { status, blockedByJobIds } = evaluateNewJobStatus({
+      mode: params.mode, writePaths: params.writePaths, targetKind: params.targetKind, targetPartnerId: params.targetPartnerId,
+      delivery: params.delivery === 'steer' ? 'new' : params.delivery, activeJobsInCwd: activeInCwd, partnerBusy,
+      maxConcurrentLanes: resolveMaxConcurrentDispatchJobs(),
+    });
+    return this.#opts.jobStore.createJob({
+      conversationId: params.conv.id, threadId: params.ctx.threadId ?? null, cwd: params.cwd, parentPartnerId: params.callerId,
+      targetPartnerId: params.targetPartnerId, targetKind: params.targetKind, mode: params.mode, writePaths: params.writePaths,
+      delivery: params.delivery, status, title: params.input.title, brief: params.input.brief, affairKey: params.input.affairKey ?? null,
+      waveId: params.input.waveId ?? null, wakePolicy: params.input.wakePolicy ?? 'each', blockedByJobIds, priority: 100,
+    });
   }
 
   async manageJob(ctx: DispatchCallerContext, input: ManageJobInput): Promise<Record<string, unknown>> {
@@ -161,15 +176,16 @@ export class DispatchQueueService {
     const fromPartnerId = canonicalizePartnerId(ctx.partnerId);
     const job = this.#resolveWorkerJob(conv.id, fromPartnerId, input.jobId);
     const toLeadId = resolveLeadPartnerId(conv, job);
+    const threadId = job?.threadId ?? ctx.threadId ?? null;
     const question = this.#opts.jobStore.createQuestion({
-      jobId: job?.id ?? null, conversationId: conv.id, threadId: job?.threadId ?? ctx.threadId ?? null,
+      jobId: job?.id ?? null, conversationId: conv.id, threadId,
       fromPartnerId, toLeadId, question: input.question, context: input.context ?? null, options: input.options ?? [],
     });
     if (job && (job.status === 'running' || job.status === 'waiting_lead_answer')) {
       this.#opts.jobStore.updateJob(job.id, { status: 'waiting_lead_answer' });
     }
     this.#emitSnapshot(conv.id);
-    await this.#wakeLead(conv, toLeadId, job?.threadId ?? ctx.threadId ?? null, fromPartnerId, buildWorkerQuestionWakePrompt(question));
+    await this.#wakeLead(conv, toLeadId, threadId, fromPartnerId, buildWorkerQuestionWakePrompt(question));
     return { questionId: question.id, jobId: question.jobId, toLeadId, status: question.status };
   }
 
@@ -181,16 +197,20 @@ export class DispatchQueueService {
     }
     const job = existingQ.jobId ? this.#opts.jobStore.getJob(existingQ.jobId) : undefined;
     const grants = normalizeLeasePaths(input.grantPaths ?? []);
+    const lockCwd = job?.cwd ?? resolveEffectiveDispatchCwd(conv);
     if (grants.length > 0) {
-      const conflicts = findConflictingJobs(grants, this.#opts.jobStore.listActiveJobsByCwd(conv.cwd), job?.id);
+      const conflicts = findConflictingJobs(grants, this.#opts.jobStore.listActiveJobsByCwd(lockCwd), job?.id);
       if (conflicts.length > 0) {
         throw new Error(`[GRANT_PATHS_CONFLICT] Requested grantPaths conflict with active jobs: ${conflicts.map((c) => c.id).join(', ')}`);
       }
     }
     const question = this.#opts.jobStore.answerQuestion(existingQ.id, { answer: input.answer, grantedPaths: grants });
-    const updatedJob = this.#applyGrantAndResumeJob(job, grants);
+    const updatedJob = applyGrantAndResumeDispatchJob(this.#opts.jobStore, job, grants);
     this.#emitSnapshot(conv.id);
-    const deliveryOutcome = await this.#deliverLeadAnswer(conv, question, updatedJob);
+    const deliveryOutcome = await deliverLeadAnswerToWorker(
+      this.#opts, conv, question, updatedJob, lockCwd,
+      async (targetJob, prompt) => { await this.#steerJobAndFallback(conv, targetJob, prompt); },
+    );
     return { question, job: updatedJob ?? null, deliveryOutcome };
   }
 
@@ -202,6 +222,9 @@ export class DispatchQueueService {
     const status = input.status ?? 'completed';
     if (job) {
       this.#opts.jobStore.updateJob(job.id, { resultSummary: input.summary });
+      if (input.touchedFiles && input.touchedFiles.length > 0) {
+        this.#touchedFilesByJobId.set(job.id, [...input.touchedFiles]);
+      }
       if (status === 'completed') this.#replyNotifiedJobIds.add(job.id);
     }
     this.#emitSnapshot(conv.id);
@@ -214,7 +237,8 @@ export class DispatchQueueService {
 
   acquireVerifyLock(ctx: DispatchCallerContext, input?: AcquireVerifyLockInput) {
     const conv = requireConversation(this.#opts.store, ctx.conversationId);
-    const res = this.#opts.verifyLock.acquire(conv.cwd, {
+    const cwd = resolveEffectiveDispatchCwd(conv, input?.repoRoot);
+    const res = this.#opts.verifyLock.acquire(cwd, {
       partnerId: canonicalizePartnerId(ctx.partnerId), label: input?.label, ttlMs: input?.ttlMs,
     });
     if (res.acquired) this.#emitSnapshot(conv.id);
@@ -223,18 +247,21 @@ export class DispatchQueueService {
 
   releaseVerifyLock(ctx: DispatchCallerContext, input: ReleaseVerifyLockInput) {
     const conv = requireConversation(this.#opts.store, ctx.conversationId);
-    const res = this.#opts.verifyLock.release(conv.cwd, input.token);
+    const cwd = resolveEffectiveDispatchCwd(conv, input.repoRoot);
+    const res = this.#opts.verifyLock.release(cwd, input.token);
     if (res.released) this.#emitSnapshot(conv.id);
     return res;
   }
 
-  handleManagedRunSettled(run: ManagedHarnessRunRecord, _touchedFiles: readonly string[]): void {
+  handleManagedRunSettled(run: ManagedHarnessRunRecord, touchedFiles: readonly string[]): void {
     const job = this.#opts.jobStore.getJobByRunId(run.runId);
     if (!job || TERMINAL_JOB_STATUSES.has(job.status)) return;
     if (job.status === 'waiting_lead_answer' && run.status === 'completed') return;
+    if (touchedFiles.length > 0 && !this.#touchedFilesByJobId.has(job.id)) {
+      this.#touchedFilesByJobId.set(job.id, [...touchedFiles]);
+    }
     const nextStatus = run.status === 'completed' ? 'completed' : run.status === 'aborted' ? 'cancelled' : 'failed';
-    const summary = job.resultSummary ?? (run.finalOutput ?? (run.textBuffer.trim() || null));
-    this.#settleJob(job, nextStatus, summary, run.errorMessage);
+    this.#settleJob(job, nextStatus, resolveManagedRunSummary(job, run), run.errorMessage);
   }
 
   handlePartnerTurnSettled(input: {
@@ -258,20 +285,18 @@ export class DispatchQueueService {
     const queued = this.#opts.jobStore.listQueuedOrBlockedJobsByCwd(resolvedCwd);
     if (queued.length === 0) return;
     const activeJobs = this.#opts.jobStore.listActiveJobsByCwd(resolvedCwd);
+    const maxConcurrentLanes = resolveMaxConcurrentDispatchJobs();
     const affectedConvs = new Set<string>();
     const toLaunch: DispatchJobRecord[] = [];
     for (const job of queued) {
-      const conflicts = job.mode === 'write' ? findConflictingJobs(job.writePaths, activeJobs, job.id) : [];
       const activeInConv = activeJobs.filter((a) => a.conversationId === job.conversationId);
       const partnerBusy = job.targetKind === 'partner' && isPartnerScopeBusy(this.#opts.sessionPool, activeInConv, job.conversationId, job.targetPartnerId);
-      if (conflicts.length > 0) {
-        this.#syncBlockedState(job, conflicts.map((c) => c.id), affectedConvs);
-      } else if (partnerBusy) {
-        if (job.status === 'blocked_by_conflict') {
-          this.#opts.jobStore.updateJob(job.id, { status: 'queued', blockedByJobIds: [] });
-          affectedConvs.add(job.conversationId);
-        }
-      } else {
+      const decision = evaluateQueuedDrainCandidate({ job, activeJobsInCwd: activeJobs, maxConcurrentLanes, partnerBusy });
+      if (decision.action === 'block') this.#syncBlockedState(job, decision.conflictIds, affectedConvs);
+      else if (decision.action === 'unblock_to_queued') {
+        this.#opts.jobStore.updateJob(job.id, { status: 'queued', blockedByJobIds: [] });
+        affectedConvs.add(job.conversationId);
+      } else if (decision.action === 'launch') {
         const started = this.#opts.jobStore.updateJob(job.id, { status: 'running', blockedByJobIds: [] });
         activeJobs.push(started);
         affectedConvs.add(started.conversationId);
@@ -296,14 +321,30 @@ export class DispatchQueueService {
     });
     this.#launchOptionsByJobId.delete(job.id);
     this.#emitSnapshot(settled.conversationId);
+    this.drainEligibleJobs(settled.cwd);
     const alreadyReplied = this.#replyNotifiedJobIds.delete(settled.id);
-    if (!alreadyReplied && settled.parentPartnerId !== settled.targetPartnerId && status !== 'cancelled') {
+    const convJobs = this.#opts.jobStore.listJobs(settled.conversationId);
+    const scopeJobs = settled.waveId ? this.#opts.jobStore.listJobsByWave(settled.conversationId, settled.waveId) : convJobs;
+    const action = resolveSettlementWakeAction({
+      settled, alreadyReplied, scopeJobs, convJobs, touchedFilesByJobId: this.#touchedFilesByJobId,
+    });
+    if (action.shouldWake && action.promptText) {
       const conv = this.#opts.store.getConversation(settled.conversationId);
       if (conv && conv.trashedAt === null) {
-        void this.#wakeLead(conv, settled.parentPartnerId, settled.threadId, settled.targetPartnerId, buildJobSettledWakePrompt(settled));
+        void this.#wakeLead(conv, settled.parentPartnerId, settled.threadId, settled.targetPartnerId, action.promptText);
       }
     }
-    this.drainEligibleJobs(settled.cwd);
+    this.#cleanupSettledTouchedFiles(settled, action.clearWaveJobIds);
+  }
+
+  #cleanupSettledTouchedFiles(settled: DispatchJobRecord, clearWaveJobIds?: readonly string[]): void {
+    if (clearWaveJobIds) {
+      for (const id of clearWaveJobIds) this.#touchedFilesByJobId.delete(id);
+      return;
+    }
+    if (!settled.waveId || settled.status === 'cancelled' || settled.wakePolicy !== 'on_error_or_wave_idle') {
+      this.#touchedFilesByJobId.delete(settled.id);
+    }
   }
 
   async #launchJob(job: DispatchJobRecord): Promise<DispatchJobRecord> {
@@ -314,12 +355,7 @@ export class DispatchQueueService {
   async #launchSubagentJob(job: DispatchJobRecord): Promise<DispatchJobRecord> {
     const opts = this.#launchOptionsByJobId.get(job.id);
     try {
-      const run = await this.#opts.managedHarnessManager.spawnManagedHarness({
-        parentConversationId: job.conversationId, parentThreadId: job.threadId, parentPartnerId: job.parentPartnerId,
-        role: job.targetPartnerId, agentName: job.targetPartnerId, title: job.title, prompt: buildSubagentDispatchPrompt(job),
-        cwd: job.cwd, ...(opts?.harness ? { harness: opts.harness } : {}), ...(opts?.model ? { model: opts.model } : {}),
-        ...(job.affairKey ? { affairKey: job.affairKey } : {}), wait: false, notifyOnComplete: false,
-      });
+      const run = await this.#opts.managedHarnessManager.spawnManagedHarness(buildSubagentSpawnInput(job, opts));
       const updated = this.#opts.jobStore.updateJob(job.id, { runId: run.runId });
       if (run.status !== 'running') this.handleManagedRunSettled(run, extractTouchedFilesFromRun(run));
       return this.#opts.jobStore.getJob(updated.id) ?? updated;
@@ -367,7 +403,7 @@ export class DispatchQueueService {
     conv: ConversationRecord, job: DispatchJobRecord, text: string,
     followUp?: { title: string; callerId: string; input: DispatchJobInput },
   ): Promise<Record<string, unknown>> {
-    const outcome = await this.#steerActiveHandle(job, text);
+    const outcome = await steerActiveDispatchHandle(this.#opts, job, text);
     if (outcome === 'injected') {
       return { ok: true, outcome: 'injected', jobId: job.id, targetKind: job.targetKind, targetPartnerId: job.targetPartnerId, job };
     }
@@ -379,6 +415,7 @@ export class DispatchQueueService {
       parentPartnerId: followUp?.callerId ?? job.parentPartnerId, targetPartnerId: job.targetPartnerId, targetKind: job.targetKind,
       mode: modeInfo.mode, writePaths: modeInfo.writePaths, delivery: 'queue', status,
       title: followUp?.title ?? `Steer follow-up: ${job.title}`, brief: text, affairKey: followUp?.input.affairKey ?? job.affairKey,
+      waveId: followUp?.input.waveId ?? job.waveId, wakePolicy: followUp?.input.wakePolicy ?? job.wakePolicy,
       blockedByJobIds: conflicts.map((c) => c.id), priority: 0,
     });
     this.#emitSnapshot(conv.id);
@@ -386,17 +423,6 @@ export class DispatchQueueService {
       ok: true, outcome: 'fallback_queued', jobId: job.id, queuedJobId: queuedJob.id,
       targetKind: queuedJob.targetKind, targetPartnerId: queuedJob.targetPartnerId, job: queuedJob,
     };
-  }
-
-  async #steerActiveHandle(job: DispatchJobRecord, text: string): Promise<'injected' | 'fallback_queued'> {
-    if (job.targetKind === 'subagent' && job.runId) {
-      const res = await this.#opts.managedHarnessManager.steerManagedHarness(job.runId, text, { queueOnFallback: false });
-      return res.ok && res.outcome === 'injected' ? 'injected' : 'fallback_queued';
-    }
-    const pooled = this.#findActivePartnerSession(job.conversationId, job.threadId, job.targetPartnerId);
-    if (!pooled || pooled.handle.getState().state === 'closed') return 'fallback_queued';
-    const res = await pooled.handle.steer({ text });
-    return res.outcome === 'injected' ? 'injected' : 'fallback_queued';
   }
 
   async #preemptTargetJobs(conversationId: string, targetPartnerId: string): Promise<void> {
@@ -415,80 +441,16 @@ export class DispatchQueueService {
   }
 
   async #abortJobExecution(job: DispatchJobRecord, reason: string): Promise<DispatchJobRecord> {
-    const nowIso = new Date().toISOString();
-    const cancelled = this.#opts.jobStore.updateJob(job.id, {
-      status: 'cancelled', errorMessage: reason, completedAt: nowIso, blockedByJobIds: [],
-    });
     this.#launchOptionsByJobId.delete(job.id);
-    if (job.status === 'running' || job.status === 'waiting_lead_answer') {
-      if (job.targetKind === 'subagent' && job.runId) {
-        await this.#opts.managedHarnessManager.abortManagedHarness(job.runId).catch(() => undefined);
-      } else if (job.targetKind === 'partner') {
-        const pooled = this.#findActivePartnerSession(job.conversationId, job.threadId, job.targetPartnerId);
-        if (pooled && (pooled.activeTurn !== null || pooled.handle.getState().state === 'running')) {
-          await this.#opts.sessionPool.abortSession(pooled.handle.sessionId).catch(() => undefined);
-        }
-      }
-    }
-    return cancelled;
+    this.#touchedFilesByJobId.delete(job.id);
+    return abortDispatchJobExecution(this.#opts, job, reason);
   }
 
   #updateQueuedJob(job: DispatchJobRecord, input: ManageJobInput): Record<string, unknown> {
-    if (job.status !== 'queued' && job.status !== 'blocked_by_conflict') {
-      throw new Error(`[JOB_NOT_QUEUED] Job "${job.id}" has status "${job.status}" and cannot be updated.`);
-    }
-    const nextPaths = input.writePaths ? normalizeLeasePaths(input.writePaths) : [...job.writePaths];
-    const nextMode = input.writePaths && nextPaths.length > 0 ? 'write' : job.mode;
-    const conflicts = nextMode === 'write' ? findConflictingJobs(nextPaths, this.#opts.jobStore.listActiveJobsByCwd(job.cwd), job.id) : [];
-    const nextStatus = conflicts.length > 0 ? 'blocked_by_conflict' : 'queued';
-    const updated = this.#opts.jobStore.updateJob(job.id, {
-      ...(input.brief ? { brief: input.brief } : {}),
-      ...(input.writePaths ? { mode: nextMode, writePaths: nextPaths } : {}),
-      status: nextStatus,
-      blockedByJobIds: conflicts.map((c) => c.id),
-    });
+    const { updated, becameQueued } = updateQueuedDispatchJob(this.#opts.jobStore, job, input);
     this.#emitSnapshot(updated.conversationId);
-    if (nextStatus === 'queued') this.drainEligibleJobs(updated.cwd);
+    if (becameQueued) this.drainEligibleJobs(updated.cwd);
     return { job: this.#opts.jobStore.getJob(updated.id) ?? updated };
-  }
-
-  #applyGrantAndResumeJob(job: DispatchJobRecord | undefined, grants: readonly string[]): DispatchJobRecord | undefined {
-    if (!job) return undefined;
-    const mergedPaths = grants.length > 0 ? normalizeLeasePaths([...job.writePaths, ...grants]) : [...job.writePaths];
-    const nextMode = grants.length > 0 ? 'write' : job.mode;
-    const nextStatus = job.status === 'waiting_lead_answer' ? 'running' : job.status;
-    return this.#opts.jobStore.updateJob(job.id, { mode: nextMode, writePaths: mergedPaths, status: nextStatus });
-  }
-
-  async #deliverLeadAnswer(
-    conv: ConversationRecord, question: WorkerQuestionRecord, job: DispatchJobRecord | undefined,
-  ): Promise<string> {
-    const answerPrompt = buildLeadAnswerPrompt(question);
-    if (job?.targetKind === 'subagent' && job.runId) {
-      const steerRes = await this.#opts.managedHarnessManager.steerManagedHarness(job.runId, answerPrompt, { queueOnFallback: false }).catch(() => null);
-      if (steerRes?.ok && steerRes.outcome === 'injected') return 'injected';
-      if (steerRes?.ok && steerRes.outcome === 'fallback_queued') {
-        await this.#steerJobAndFallback(conv, job, answerPrompt);
-        return 'fallback_queued';
-      }
-      return 'not_running';
-    }
-    const targetPartner = job?.targetPartnerId ?? question.fromPartnerId;
-    if (!conv.members.some((m) => m.partnerId === targetPartner)) return 'not_running';
-    const pooled = this.#findActivePartnerSession(conv.id, question.threadId, targetPartner);
-    if (pooled && (pooled.activeTurn !== null || pooled.handle.getState().state === 'running')) {
-      const res = await pooled.handle.steer({ text: answerPrompt });
-      if (res.outcome === 'injected') return 'injected';
-      if (job) { await this.#steerJobAndFallback(conv, job, answerPrompt); return 'fallback_queued'; }
-    }
-    await this.#opts.sessionPool.dispatchToScope({
-      conversationId: conv.id, threadId: question.threadId, partnerId: targetPartner,
-      harness: resolveTargetPartnerHarness(this.#opts.store, conv, targetPartner), cwd: conv.cwd,
-      promptText: answerPrompt, deliveryMode: 'queue',
-      provenance: { callerId: question.toLeadId, callerKind: 'lead', attested: true },
-      targetIsLead: conv.members.find((m) => m.partnerId === targetPartner)?.role === 'lead',
-    }).catch(() => undefined);
-    return 'resumed';
   }
 
   async #wakeLead(conv: ConversationRecord, toLeadId: string, threadId: string | null, fromId: string, promptText: string): Promise<void> {
@@ -504,12 +466,6 @@ export class DispatchQueueService {
     } catch {
       // Isolate wake dispatch failures so persisted job/question state stays consistent.
     }
-  }
-
-  #findActivePartnerSession(conversationId: string, threadId: string | null, partnerId: string) {
-    return this.#opts.sessionPool.listConversationSessions(conversationId).find(
-      (s) => s.partnerId === partnerId && (threadId === null || s.threadId === threadId),
-    );
   }
 
   #resolveWorkerJob(conversationId: string, partnerId: string, jobId?: string): DispatchJobRecord | undefined {

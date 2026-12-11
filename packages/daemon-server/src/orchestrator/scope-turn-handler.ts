@@ -5,7 +5,11 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge/contracts, ../contracts.ts, and ../db/*.
  */
 import { randomUUID } from 'node:crypto';
+import { extractAgyAuthDiagnostics } from '@multiagent/agent-bridge';
 import type {
+  AgyAuthErrorDiagnostics,
+  AgyModelFallbackNotice,
+  AgyReauthKind,
   CallerProvenance,
   HarnessId,
   HarnessSessionHandle,
@@ -37,12 +41,14 @@ export type ChatMessageAppender = ScopeTurnHandlerDeps['appendChatMessage'];
 export interface PooledScopeSession {
   scopeKey: string; conversationId: string; threadId: string | null; partnerId: string;
   harness: HarnessId; cwd: string; permissionPolicy?: PermissionPolicy; modelOverride?: string; providerId?: string; agyAccountId?: string;
+  modelFallbackNotice?: AgyModelFallbackNotice;
   handle: HarnessSessionHandle; unsubscribe: () => void; activeTurn: ActiveTurnTracker | null; draining: boolean; runtimeMcpToken?: string;
 }
 
 export interface EnsureScopeSessionInput {
   conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string; forceFresh?: boolean; preferredAgyAccountId?: string;
-  launchOverride?: SessionLaunchSpec & { resumeExternalSessionId?: string; forkSession?: boolean; appDataDir?: string; forceFresh?: boolean };
+  previousModelId?: string;
+  launchOverride?: Partial<SessionLaunchSpec> & { resumeExternalSessionId?: string; forkSession?: boolean; forkAtMessageId?: string; appDataDir?: string; forceFresh?: boolean };
 }
 
 export interface DispatchScopeInput {
@@ -78,6 +84,7 @@ export interface ScopeTurnTarget {
   threadId: string | null;
   partnerId: string;
   harness: HarnessId; agyAccountId?: string;
+  modelFallbackNotice?: AgyModelFallbackNotice;
   handle: HarnessSessionHandle;
   activeTurn: ActiveTurnTracker | null;
 }
@@ -110,7 +117,10 @@ export interface ScopeTurnHandlerDeps {
     settled: ActiveTurnTracker | null,
     outcome:
       | { kind: 'completed'; replyText: string; suppressedNoReply: boolean; usage?: TurnUsageMetrics }
-      | { kind: 'error'; summary: string; code?: string; message?: string; failoverHandled?: boolean },
+      | {
+          kind: 'error'; summary: string; code?: string; message?: string; failoverHandled?: boolean;
+          reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics;
+        },
   ) => void;
   handledErrorTurnIds?: Set<string>; stateDir?: string; trajectoryRoots?: ImportSourceRoots;
 }
@@ -297,9 +307,38 @@ function resolveTurnTrajectoryRoots(deps: ScopeTurnHandlerDeps): ImportSourceRoo
   return deps.trajectoryRoots ?? (deps.stateDir ? { stateDir: deps.stateDir } : undefined);
 }
 
-function handleTurnCompleted(
-  deps: ScopeTurnHandlerDeps, target: ScopeTurnTarget, turnId: string, completedAt: string, usage?: TurnUsageMetrics,
+function appendCompletedPartnerMessage(
+  deps: ScopeTurnHandlerDeps,
+  target: ScopeTurnTarget,
+  settled: ActiveTurnTracker | null,
+  event: Extract<NormalizedTurnEvent, { kind: 'turn_completed' }>,
+  replyText: string,
 ): void {
+  const built = settled?.trajectory.buildMeta(event.timestamp);
+  const baseMeta = buildCompletedTurnMeta({
+    store: deps.store, conversationId: target.conversationId, partnerId: target.partnerId,
+    harness: target.harness, externalSessionId: target.handle.externalSessionId,
+    turnId: event.turnId, trajectory: built?.trajectory, agyAccountId: target.agyAccountId, roots: resolveTurnTrajectoryRoots(deps),
+  });
+  const acpMessageId = typeof event.acpMessageId === 'string' && event.acpMessageId.trim() ? event.acpMessageId.trim() : undefined;
+  const modelFallbackNotice = event.modelFallbackNotice ?? target.handle.modelFallbackNotice ?? target.modelFallbackNotice;
+  const meta: Record<string, unknown> = {
+    ...baseMeta,
+    ...(acpMessageId ? { acpMessageId } : {}),
+    ...(modelFallbackNotice ? { modelFallbackNotice } : {}),
+  };
+  deps.appendChatMessage({
+    conversationId: target.conversationId, threadId: target.threadId,
+    senderKind: 'partner', senderId: target.partnerId, content: replyText, turnId: event.turnId, meta,
+  });
+}
+
+function handleTurnCompleted(
+  deps: ScopeTurnHandlerDeps,
+  target: ScopeTurnTarget,
+  event: Extract<NormalizedTurnEvent, { kind: 'turn_completed' }>,
+): void {
+  const { usage } = event;
   const settled = target.activeTurn;
   target.activeTurn = null;
   syncExternalSessionId(deps.store, target);
@@ -310,26 +349,53 @@ function handleTurnCompleted(
   if (suppressedNoReply) {
     deps.emitStreamEvent({ conversationId: target.conversationId, threadId: target.threadId, payload: { type: 'partner_skipped', partnerId: target.partnerId, reason: 'no_reply_suppressed' } });
   } else {
-    const built = settled?.trajectory.buildMeta(completedAt);
-    const meta = buildCompletedTurnMeta({
-      store: deps.store, conversationId: target.conversationId, partnerId: target.partnerId,
-      harness: target.harness, externalSessionId: target.handle.externalSessionId,
-      turnId, trajectory: built?.trajectory, agyAccountId: target.agyAccountId, roots: resolveTurnTrajectoryRoots(deps),
-    });
-    deps.appendChatMessage({ conversationId: target.conversationId, threadId: target.threadId, senderKind: 'partner', senderId: target.partnerId, content: replyText, turnId, meta });
+    appendCompletedPartnerMessage(deps, target, settled, event, replyText);
   }
   deps.onTurnSettled(target, settled, { kind: 'completed', replyText, suppressedNoReply, ...(usage ? { usage } : {}) });
+}
+
+function extractTurnAuthDiagnostics(
+  harness: HarnessId,
+  event: { code?: string; message: string; authDiagnostics?: AgyAuthErrorDiagnostics },
+): AgyAuthErrorDiagnostics | undefined {
+  if (event.authDiagnostics) return event.authDiagnostics;
+  if (harness !== 'agy') return undefined;
+  const numericCode = event.code && /^-?\d+$/.test(event.code.trim()) ? Number(event.code.trim()) : undefined;
+  return extractAgyAuthDiagnostics({ ...(numericCode !== undefined ? { code: numericCode } : {}), message: event.message });
+}
+
+function resolveTurnAuthDiagnostics(
+  harness: HarnessId,
+  event: { code?: string; message: string; reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics },
+): { reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics } {
+  const extracted = extractTurnAuthDiagnostics(harness, event);
+  const reauthRequired = event.reauthRequired ?? extracted?.requiresReauth;
+  const reauthKind = event.reauthKind ?? extracted?.reauthKind;
+  return {
+    ...(reauthRequired !== undefined ? { reauthRequired } : {}),
+    ...(reauthKind ? { reauthKind } : {}),
+    ...(extracted ? { authDiagnostics: extracted } : {}),
+  };
 }
 
 export function persistTurnErrorMessage(input: {
   appendChatMessage: ScopeTurnHandlerDeps['appendChatMessage'];
   target: Pick<ScopeTurnTarget, 'conversationId' | 'threadId' | 'partnerId'>;
   turnId?: string; code?: string; message: string;
+  reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics;
 }): void {
   const content = input.message.trim() || '执行失败';
   input.appendChatMessage({
     conversationId: input.target.conversationId, threadId: input.target.threadId, senderKind: 'partner', senderId: input.target.partnerId, content,
-    ...(input.turnId ? { turnId: input.turnId } : {}), meta: { kind: 'turn_error', ...(input.turnId ? { turnId: input.turnId } : {}), ...(input.code ? { errorCode: input.code } : {}) },
+    ...(input.turnId ? { turnId: input.turnId } : {}),
+    meta: {
+      kind: 'turn_error',
+      ...(input.turnId ? { turnId: input.turnId } : {}),
+      ...(input.code ? { code: input.code, errorCode: input.code } : {}),
+      ...(input.reauthRequired !== undefined ? { reauthRequired: input.reauthRequired } : {}),
+      ...(input.reauthKind ? { reauthKind: input.reauthKind } : {}),
+      ...(input.authDiagnostics ? { authDiagnostics: input.authDiagnostics } : {}),
+    },
   });
 }
 
@@ -337,6 +403,7 @@ export function emitTurnErrorAndPersist(input: {
   emitStreamEvent: ScopeTurnHandlerDeps['emitStreamEvent']; appendChatMessage: ScopeTurnHandlerDeps['appendChatMessage'];
   target: Pick<ScopeTurnTarget, 'conversationId' | 'threadId' | 'partnerId' | 'handle'>;
   turnId?: string; code: string; message: string; handledErrorTurnIds?: Set<string>;
+  reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics;
   stateDir?: string; trajectoryRoots?: ImportSourceRoots;
 }): void {
   if (input.turnId && input.handledErrorTurnIds?.has(input.turnId)) return;
@@ -346,9 +413,18 @@ export function emitTurnErrorAndPersist(input: {
     input.handledErrorTurnIds.add(turnId);
   }
   const timestamp = new Date().toISOString();
-  const event: NormalizedTurnEvent = { seq: input.target.handle.getState().latestSeq, sessionId: input.target.handle.sessionId, turnId, partnerId: input.target.partnerId, timestamp, kind: 'turn_error', code: input.code, message: input.message };
+  const event: NormalizedTurnEvent = {
+    seq: input.target.handle.getState().latestSeq, sessionId: input.target.handle.sessionId, turnId,
+    partnerId: input.target.partnerId, timestamp, kind: 'turn_error', code: input.code, message: input.message,
+    ...(input.reauthRequired !== undefined ? { reauthRequired: input.reauthRequired } : {}),
+    ...(input.reauthKind ? { reauthKind: input.reauthKind } : {}),
+    ...(input.authDiagnostics ? { authDiagnostics: input.authDiagnostics } : {}),
+  };
   input.emitStreamEvent({ conversationId: input.target.conversationId, threadId: input.target.threadId, timestamp, payload: { type: 'turn_event', daemonSessionId: input.target.handle.sessionId, event } });
-  persistTurnErrorMessage({ appendChatMessage: input.appendChatMessage, target: input.target, turnId, code: input.code, message: input.message });
+  persistTurnErrorMessage({
+    appendChatMessage: input.appendChatMessage, target: input.target, turnId, code: input.code, message: input.message,
+    reauthRequired: input.reauthRequired, reauthKind: input.reauthKind, authDiagnostics: input.authDiagnostics,
+  });
 }
 
 function handleTurnErrorEvent(
@@ -357,51 +433,63 @@ function handleTurnErrorEvent(
   const settled = target.activeTurn;
   target.activeTurn = null;
   syncExternalSessionId(deps.store, target);
+  const authFields = resolveTurnAuthDiagnostics(target.harness, event);
   const failoverHandled = deps.canFailoverTurnError?.(target, settled, { turnId: event.turnId, code: event.code, message: event.message }) ?? false;
   if (!failoverHandled && (!event.turnId || !deps.handledErrorTurnIds?.has(event.turnId))) {
     if (event.turnId && deps.handledErrorTurnIds) {
       if (deps.handledErrorTurnIds.size >= 500) deps.handledErrorTurnIds.clear();
       deps.handledErrorTurnIds.add(event.turnId);
     }
-    persistTurnErrorMessage({ appendChatMessage: deps.appendChatMessage, target, turnId: event.turnId, code: event.code, message: event.message });
+    persistTurnErrorMessage({ appendChatMessage: deps.appendChatMessage, target, turnId: event.turnId, code: event.code, message: event.message, ...authFields });
   }
-  deps.onTurnSettled(target, settled, { kind: 'error', summary: `[${event.code}] ${event.message}`, code: event.code, message: event.message, failoverHandled });
+  deps.onTurnSettled(target, settled, { kind: 'error', summary: `[${event.code}] ${event.message}`, code: event.code, message: event.message, failoverHandled, ...authFields });
+}
+
+function ensureActiveTurnTracker(target: ScopeTurnTarget, turnId: string): ActiveTurnTracker {
+  if (!target.activeTurn) target.activeTurn = createActiveTurnTracker({ turnId });
+  return target.activeTurn;
+}
+
+function dispatchStreamingTurnEvent(
+  deps: ScopeTurnHandlerDeps,
+  target: ScopeTurnTarget,
+  canonical: NormalizedTurnEvent,
+): boolean {
+  if (canonical.kind === 'turn_started') {
+    if (!target.activeTurn) target.activeTurn = createActiveTurnTracker({ turnId: canonical.turnId });
+    else target.activeTurn.turnId = canonical.turnId;
+    turnPromptTokensByTracker.set(target.activeTurn, estimateTokenCount(canonical.promptText));
+    target.activeTurn.trajectory.applyEvent(canonical);
+    syncExternalSessionId(deps.store, target);
+    return true;
+  }
+  if (canonical.kind === 'text_delta') {
+    const active = ensureActiveTurnTracker(target, canonical.turnId);
+    active.textBuffer += canonical.delta;
+    active.trajectory.applyEvent(canonical);
+    return true;
+  }
+  if (canonical.kind === 'thinking_delta' || canonical.kind === 'tool_call' || canonical.kind === 'tool_call_update') {
+    ensureActiveTurnTracker(target, canonical.turnId).trajectory.applyEvent(canonical);
+    return true;
+  }
+  return false;
 }
 
 export function createScopeTurnEventHandler(deps: ScopeTurnHandlerDeps) {
   return (target: ScopeTurnTarget, event: NormalizedTurnEvent): void => {
-    const canonical =
-      'isReplay' in event && event.isReplay !== undefined
-        ? ({ ...event, isReplay: undefined } as NormalizedTurnEvent)
-        : event;
-    deps.emitStreamEvent({
-      conversationId: target.conversationId,
-      threadId: target.threadId,
-      timestamp: canonical.timestamp,
-      payload: { type: 'turn_event', daemonSessionId: target.handle.sessionId, event: canonical },
-    });
-
-    if (canonical.kind === 'turn_started') {
-      if (!target.activeTurn) target.activeTurn = createActiveTurnTracker({ turnId: canonical.turnId });
-      else target.activeTurn.turnId = canonical.turnId;
-      turnPromptTokensByTracker.set(target.activeTurn, estimateTokenCount(canonical.promptText));
-      target.activeTurn.trajectory.applyEvent(canonical);
-      syncExternalSessionId(deps.store, target);
-    } else if (canonical.kind === 'text_delta') {
-      if (!target.activeTurn) target.activeTurn = createActiveTurnTracker({ turnId: canonical.turnId });
-      target.activeTurn.textBuffer += canonical.delta;
-      target.activeTurn.trajectory.applyEvent(canonical);
-    } else if (canonical.kind === 'thinking_delta' || canonical.kind === 'tool_call' || canonical.kind === 'tool_call_update') {
-      if (!target.activeTurn) target.activeTurn = createActiveTurnTracker({ turnId: canonical.turnId });
-      target.activeTurn.trajectory.applyEvent(canonical);
-    } else if (canonical.kind === 'permission_requested') {
-      handlePermissionRequested(deps, target, canonical);
-    } else if (canonical.kind === 'permission_resolved') {
-      handlePermissionResolved(deps, target, canonical);
-    } else if (canonical.kind === 'turn_completed') {
-      handleTurnCompleted(deps, target, canonical.turnId, canonical.timestamp, canonical.usage);
-    } else if (canonical.kind === 'turn_error') {
-      handleTurnErrorEvent(deps, target, canonical);
+  const canonical =
+    'isReplay' in event && event.isReplay !== undefined ? ({ ...event, isReplay: undefined } as NormalizedTurnEvent) : event;
+  deps.emitStreamEvent({
+    conversationId: target.conversationId, threadId: target.threadId, timestamp: canonical.timestamp,
+    payload: { type: 'turn_event', daemonSessionId: target.handle.sessionId, event: canonical },
+  });
+    if (dispatchStreamingTurnEvent(deps, target, canonical)) return;
+    switch (canonical.kind) {
+      case 'permission_requested': handlePermissionRequested(deps, target, canonical); return;
+      case 'permission_resolved': handlePermissionResolved(deps, target, canonical); return;
+      case 'turn_completed': handleTurnCompleted(deps, target, canonical); return;
+      case 'turn_error': handleTurnErrorEvent(deps, target, canonical); return;
     }
   };
 }

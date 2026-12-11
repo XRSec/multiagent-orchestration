@@ -21,6 +21,7 @@ export interface FileViewerBodyProps {
   daemonBaseUrl: string;
   filePath: string;
   cwd: string | null;
+  conversationId?: string | null;
   initialLine: number | null;
   refreshNonce: number;
   loading: boolean;
@@ -288,27 +289,35 @@ interface ViewerContentAreaProps {
   matchLines: readonly number[];
 }
 
-function ViewerContentArea(p: ViewerContentAreaProps) {
+function renderSpecialPreview(p: ViewerContentAreaProps) {
   const { result, viewMode } = p;
-  if (result.kind === 'markdown' && viewMode === 'preview') {
-    return (
-      <div className="mbot-fv-scroll">
-        <div className="mbot-fv-markdown-wrap"><MarkdownContent content={p.rawContent} /></div>
-      </div>
-    );
+  if (viewMode === 'preview') {
+    if (result.kind === 'markdown') {
+      return (
+        <div className="mbot-fv-scroll">
+          <div className="mbot-fv-markdown-wrap"><MarkdownContent content={p.rawContent} /></div>
+        </div>
+      );
+    }
+    if (result.kind === 'html') {
+      return <iframe className="mbot-fv-iframe" sandbox="allow-scripts" srcDoc={p.rawContent} title={result.name} />;
+    }
+    if (result.kind === 'csv') return <CsvTablePreview content={p.rawContent} />;
   }
-  if (result.kind === 'html' && viewMode === 'preview') {
-    return <iframe className="mbot-fv-iframe" sandbox="allow-scripts" srcDoc={p.rawContent} title={result.name} />;
-  }
-  if (result.kind === 'csv' && viewMode === 'preview') return <CsvTablePreview content={p.rawContent} />;
   if (result.kind === 'image') return <ImagePreview rawUrl={p.rawUrl} name={result.name} zoom={p.imageZoom} />;
   if (result.kind === 'pdf') return <iframe className="mbot-fv-iframe" src={p.rawUrl} title={result.name} />;
   if (result.kind === 'binary') return <BinaryPreview result={result} rawUrl={p.rawUrl} />;
+  return null;
+}
+
+function ViewerContentArea(p: ViewerContentAreaProps) {
+  const special = renderSpecialPreview(p);
+  if (special) return special;
   if (!p.showCodeView) return null;
   return (
     <FileViewerCodeView
       content={p.displayedCodeText}
-      language={result.kind === 'json' ? 'json' : result.language}
+      language={p.result.kind === 'json' ? 'json' : p.result.language}
       initialLine={p.initialLine}
       lineNumbers={p.lineNumbers}
       wordWrap={p.wordWrap}
@@ -356,52 +365,39 @@ function useViewerBodyState(result: WorkspaceFileReadResult | null, initialLine:
   };
 }
 
+function resolveActiveMatchLine(matchLines: readonly number[], activeMatchIdx: number): number | null {
+  return matchLines.length > 0 ? matchLines[activeMatchIdx % matchLines.length] : null;
+}
+
 export function FileViewerBody({
-  daemonBaseUrl, filePath, cwd, initialLine, refreshNonce, loading, errorMessage, result, onRetry,
+  daemonBaseUrl, filePath, cwd, conversationId, initialLine, refreshNonce, loading, errorMessage, result, onRetry,
 }: FileViewerBodyProps) {
   const s = useViewerBodyState(result, initialLine);
-  if (!result && (loading || errorMessage)) return <ViewerStatusFallback loading={loading} errorMessage={errorMessage} onRetry={onRetry} />;
-  if (!result) return null;
+  if (!result) {
+    return loading || errorMessage ? <ViewerStatusFallback loading={loading} errorMessage={errorMessage} onRetry={onRetry} /> : null;
+  }
 
-  const activeMatchLine = s.matchLines.length > 0 ? s.matchLines[s.activeMatchIdx % s.matchLines.length] : null;
-  const rawUrl = buildWorkspaceFileRawUrl(daemonBaseUrl, result.path || filePath, cwd ?? undefined, refreshNonce);
+  const activeMatchLine = resolveActiveMatchLine(s.matchLines, s.activeMatchIdx);
+  const rawUrl = buildWorkspaceFileRawUrl(daemonBaseUrl, result.path || filePath, cwd ?? undefined, refreshNonce, conversationId ?? undefined);
+  const stepSearch = (delta: number) => {
+    if (s.matchLines.length > 0) s.setActiveMatchIdx((i) => (i + delta + s.matchLines.length) % s.matchLines.length);
+  };
   return (
     <div className="mbot-fv-body">
       <FileViewerSubbar
-        result={result}
-        viewMode={s.viewMode}
-        imageZoom={s.imageZoom}
-        lineNumbers={s.lineNumbers}
-        wordWrap={s.wordWrap}
-        searchQuery={s.searchQuery}
-        matchCount={s.matchLines.length}
-        activeMatchIdx={s.activeMatchIdx}
-        showCodeControls={s.showCodeView}
-        onViewModeChange={s.setViewMode}
-        onImageZoomChange={s.setImageZoom}
-        onToggleLineNumbers={() => s.setLineNumbers((v) => !v)}
-        onToggleWordWrap={() => s.setWordWrap((v) => !v)}
-        onSearchChange={(q) => { s.setSearchQuery(q); s.setActiveMatchIdx(0); }}
-        onSearchStep={(delta) => {
-          if (s.matchLines.length > 0) s.setActiveMatchIdx((i) => (i + delta + s.matchLines.length) % s.matchLines.length);
-        }}
+        result={result} viewMode={s.viewMode} imageZoom={s.imageZoom} lineNumbers={s.lineNumbers} wordWrap={s.wordWrap}
+        searchQuery={s.searchQuery} matchCount={s.matchLines.length} activeMatchIdx={s.activeMatchIdx} showCodeControls={s.showCodeView}
+        onViewModeChange={s.setViewMode} onImageZoomChange={s.setImageZoom}
+        onToggleLineNumbers={() => s.setLineNumbers((v) => !v)} onToggleWordWrap={() => s.setWordWrap((v) => !v)}
+        onSearchChange={(q) => { s.setSearchQuery(q); s.setActiveMatchIdx(0); }} onSearchStep={stepSearch}
       />
       {result.truncated && <div className="mbot-fv-banner">文件内容较大，已按后端上限截断显示前段内容。</div>}
       {s.jsonState?.parseError && <div className="mbot-fv-banner">{s.jsonState.parseError}</div>}
       <ViewerContentArea
-        result={result}
-        viewMode={s.viewMode}
-        imageZoom={s.imageZoom}
-        rawUrl={rawUrl}
-        rawContent={s.rawContent}
-        showCodeView={s.showCodeView}
-        displayedCodeText={s.displayedCodeText}
-        initialLine={initialLine}
-        lineNumbers={s.lineNumbers}
-        wordWrap={s.wordWrap}
-        searchQuery={s.searchQuery}
-        activeMatchLine={activeMatchLine}
-        matchLines={s.matchLines}
+        result={result} viewMode={s.viewMode} imageZoom={s.imageZoom} rawUrl={rawUrl} rawContent={s.rawContent}
+        showCodeView={s.showCodeView} displayedCodeText={s.displayedCodeText} initialLine={initialLine}
+        lineNumbers={s.lineNumbers} wordWrap={s.wordWrap} searchQuery={s.searchQuery}
+        activeMatchLine={activeMatchLine} matchLines={s.matchLines}
       />
     </div>
   );

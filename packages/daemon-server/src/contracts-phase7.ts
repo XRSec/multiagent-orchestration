@@ -42,6 +42,7 @@ import type {
   SelfOwnedSkillDetail,
   SelfOwnedSkillSummary,
   SkillOriginMetadata,
+  SkillPoolKind,
   SkillSyncUpdateResult,
   SkillUpdateEntry,
   SkillUpdateStatus,
@@ -83,19 +84,26 @@ export interface PartnerDetailWithGrantsRecord extends PartnerDetailRecord {
 // Capability Pool Wire Contracts (/api/capabilities/*)
 // ---------------------------------------------------------------------------
 
+export const SKILL_POOL_KINDS = ['global', 'bot'] as const;
+
 export interface CapabilitiesSnapshot {
   readonly skills: readonly SelfOwnedSkillSummary[];
+  readonly botSkills?: readonly SelfOwnedSkillSummary[];
   readonly mcpServers: readonly SelfOwnedMcpServerEntry[];
 }
 
 export const UpsertCapabilitySkillBodySchema = z.object({
   id: z.string().trim().min(1).optional(),
   content: z.string(),
+  pool: z.enum(SKILL_POOL_KINDS).optional(),
+  partnerId: z.string().trim().min(1).optional(),
 });
 
 export interface UpsertCapabilitySkillInput {
   readonly id: string;
   readonly content: string;
+  readonly pool?: SkillPoolKind;
+  readonly partnerId?: string;
 }
 
 export const CAPABILITY_SOURCE_IDS = ['self', 'antigravity', 'claude', 'agents', 'alma', 'cc-switch'] as const;
@@ -121,6 +129,8 @@ export const ImportLocalCapabilitiesBodySchema = z.object({
   skillIds: z.array(z.string().trim().min(1)).optional(),
   mcpIds: z.array(z.string().trim().min(1)).optional(),
   overwrite: z.boolean().optional(),
+  pool: z.enum(SKILL_POOL_KINDS).optional(),
+  partnerId: z.string().trim().min(1).optional(),
   candidates: z
     .array(
       z.object({
@@ -139,6 +149,7 @@ export const ImportDiscoveredSkillBodySchema = z.object({
   sourceDir: z.string().trim().min(1),
   cwd: z.string().trim().min(1).optional(),
   partnerId: z.string().trim().min(1).optional(),
+  pool: z.enum(SKILL_POOL_KINDS).optional(),
 });
 
 export type ImportDiscoveredSkillInput = z.infer<typeof ImportDiscoveredSkillBodySchema>;
@@ -178,6 +189,7 @@ export type {
   SelfOwnedSkillDetail,
   SelfOwnedSkillSummary,
   SkillOriginMetadata,
+  SkillPoolKind,
   SkillSyncUpdateResult,
   SkillUpdateEntry,
   SkillUpdateStatus,
@@ -257,12 +269,18 @@ export type {
 export interface DaemonPhase7Facade {
   listCapabilities(): CapabilitiesSnapshot;
   listDiscoveredSkills(query?: { cwd?: string; partnerId?: string }): Promise<DiscoveredSkillSummary[]>;
-  importDiscoveredSkill(input: { id: string; sourceDir: string; cwd?: string; partnerId?: string }): Promise<SelfOwnedSkillSummary>;
+  importDiscoveredSkill(input: {
+    id: string;
+    sourceDir: string;
+    cwd?: string;
+    partnerId?: string;
+    pool?: SkillPoolKind;
+  }): Promise<SelfOwnedSkillSummary>;
   checkSkillUpdates(options?: { force?: boolean }): SkillUpdatesSnapshot;
   syncSkillUpdate(skillId: string): SkillSyncUpdateResult;
-  getCapabilitySkill(id: string): SelfOwnedSkillDetail | undefined;
+  getCapabilitySkill(id: string, options?: { pool?: SkillPoolKind }): SelfOwnedSkillDetail | undefined;
   upsertCapabilitySkill(input: UpsertCapabilitySkillInput): SelfOwnedSkillSummary;
-  deleteCapabilitySkill(id: string): boolean;
+  deleteCapabilitySkill(id: string, options?: { pool?: SkillPoolKind }): boolean;
   upsertCapabilityMcp(input: UpsertCapabilityMcpInput): SelfOwnedMcpServerEntry;
   deleteCapabilityMcp(id: string): boolean;
   scanLocalCapabilities(): LocalCapabilityCandidate[];

@@ -7,6 +7,8 @@
 import type net from 'node:net';
 import path from 'node:path';
 import type {
+  AgyForkCapabilities,
+  AgyModelFallbackNotice,
   HarnessId,
   HarnessLaunchCommand,
   NormalizedTurnEvent,
@@ -43,6 +45,8 @@ export interface BrokerSessionDescriptor {
   state: BrokerSessionState;
   snapshot: PartnerRuntimeSnapshot;
   launchCommand?: HarnessLaunchCommand;
+  forkCapabilities?: AgyForkCapabilities;
+  modelFallbackNotice?: AgyModelFallbackNotice;
   lastSeq: number;
   activeTurnId: string | null;
   pendingPermissions: readonly BrokerPermissionEvent[];

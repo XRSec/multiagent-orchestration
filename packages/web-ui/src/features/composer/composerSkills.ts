@@ -13,6 +13,7 @@ const SKILL_SOURCE_BADGES: Record<DiscoveredSkillSource, string> = {
   'gemini-native': 'Gemini',
   workspace: '项目',
   mbot: 'MBot',
+  'bot-pool': 'Bot 专用库',
   partner: '伙伴',
 };
 

@@ -8,10 +8,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { EngineRuntimeStatus, QuotaGroupStatus, StoredAntigravityToken } from '../contracts.ts';
-import type { AgyIdentityPaths } from './agy-account-usage.ts';
+import type { AgyAccountMetadataRecord, EngineRuntimeStatus, QuotaGroupStatus, StoredAntigravityToken } from '../contracts.ts';
+import { probeAgyUsage, readAgyLocalIdentity, type AgyIdentityPaths, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import { AntigravityTokenError, parseAntigravityImportToken } from './agy-token-import.ts';
 import type { ResolvedBinaryInfo } from './binary-resolver.ts';
+import type { LastKnownAgyQuota } from './claude-relay-usage.ts';
 
 export interface IsolatedAgyAuthPaths {
   readonly baseDir: string;
@@ -287,4 +288,119 @@ export function composeIsolatedAgyStatus(input: {
     ...buildOptionalQuotaFields(input),
     checkedAt: new Date().toISOString(),
   };
+}
+
+type AgyStatusProbeInput = {
+  bin: ResolvedBinaryInfo;
+  version: string | null;
+  identity: { email: string | null; subscriptionTier: string | null };
+  disabledModelIds: readonly string[];
+  lastKnownQuota?: LastKnownAgyQuota;
+  usageProbe: AgyUsageProbeResult;
+};
+
+function buildSuccessfulProbeResult(input: AgyStatusProbeInput, now: string): { status: EngineRuntimeStatus; nextLastKnownQuota?: LastKnownAgyQuota } {
+  const base = { bin: input.bin, version: input.version, identity: input.identity, disabledModelIds: input.disabledModelIds };
+  const nextQuota: LastKnownAgyQuota | undefined =
+    input.usageProbe.quotaGroups.length > 0
+      ? {
+          quotaGroups: input.usageProbe.quotaGroups,
+          email: input.identity.email,
+          subscriptionTier: input.identity.subscriptionTier,
+          binaryPath: input.bin.binaryPath,
+          updatedAt: now,
+        }
+      : input.lastKnownQuota;
+  return {
+    nextLastKnownQuota: nextQuota,
+    status: composeIsolatedAgyStatus({
+      ...base, fallbackQuota: nextQuota, loggedIn: true, quotaGroups: input.usageProbe.quotaGroups, quotaStale: false, quotaUpdatedAt: now,
+    }),
+  };
+}
+
+export function resolveAgyStatusFromProbe(
+  input: AgyStatusProbeInput,
+): { status: EngineRuntimeStatus; nextLastKnownQuota?: LastKnownAgyQuota } {
+  if (input.usageProbe.ok) {
+    return buildSuccessfulProbeResult(input, new Date().toISOString());
+  }
+  const base = { bin: input.bin, version: input.version, identity: input.identity, disabledModelIds: input.disabledModelIds };
+  const fallback = input.lastKnownQuota;
+  if (fallback && fallback.quotaGroups.length > 0) {
+    const loggedIn = Boolean(input.bin.installed && (input.identity.email || fallback.email || fallback.quotaGroups.length > 0));
+    return {
+      nextLastKnownQuota: fallback,
+      status: composeIsolatedAgyStatus({
+        ...base, fallbackQuota: fallback, loggedIn, quotaGroups: fallback.quotaGroups,
+        quotaStale: true, quotaUpdatedAt: fallback.updatedAt, quotaError: input.usageProbe.error,
+      }),
+    };
+  }
+  return {
+    nextLastKnownQuota: input.lastKnownQuota,
+    status: composeIsolatedAgyStatus({ ...base, loggedIn: false, quotaGroups: [], error: input.usageProbe.error }),
+  };
+}
+
+function sanitizeLastKnownQuota(bin: ResolvedBinaryInfo, lastKnownQuota?: LastKnownAgyQuota): LastKnownAgyQuota | undefined {
+  if (!bin.installed || !bin.binaryPath) return undefined;
+  if (lastKnownQuota?.binaryPath !== undefined && lastKnownQuota.binaryPath !== bin.binaryPath) return undefined;
+  return lastKnownQuota;
+}
+
+function resolveAgyRuntimeSource(input: {
+  stateDir: string;
+  isolatedPaths: IsolatedAgyAuthPaths;
+  useImportedTokenFile: boolean;
+  selectedPoolAccount: AgyAccountMetadataRecord | null;
+  cachedTier: string | null;
+}, quota?: LastKnownAgyQuota) {
+  if (input.useImportedTokenFile && fs.existsSync(input.isolatedPaths.tokenFilePath)) {
+    return {
+      identity: readAgyLocalIdentity({ useImportedTokenFile: true, cachedTier: input.cachedTier, paths: input.isolatedPaths }),
+      extraEnv: buildIsolatedAgyExtraEnv(input.isolatedPaths),
+      cachedGroups: quota?.quotaGroups ?? [],
+      cachedAt: quota?.updatedAt,
+    };
+  }
+  const account = input.selectedPoolAccount;
+  if (!account) return null;
+  return {
+    identity: { email: account.email, subscriptionTier: account.subscriptionTier ?? input.cachedTier },
+    extraEnv: buildAgyAccountCliEnv(resolveAccountAgyAuthPaths(input.stateDir, account.id).accountDir),
+    cachedGroups: quota?.quotaGroups ?? account.quotaGroups,
+    cachedAt: quota?.updatedAt ?? account.quotaUpdatedAt ?? undefined,
+  };
+}
+
+export async function buildAgyRuntimeStatus(input: {
+  bin: ResolvedBinaryInfo;
+  version: string | null;
+  stateDir: string;
+  isolatedPaths: IsolatedAgyAuthPaths;
+  useImportedTokenFile: boolean;
+  disabledModelIds: readonly string[];
+  selectedPoolAccount: AgyAccountMetadataRecord | null;
+  cachedTier: string | null;
+  lastKnownQuota?: LastKnownAgyQuota;
+  probeUsage: boolean;
+  probeAgyUsageFn?: (binaryPath: string | null, extraEnv?: Record<string, string>) => Promise<AgyUsageProbeResult>;
+}): Promise<{ status: EngineRuntimeStatus; nextLastKnownQuota?: LastKnownAgyQuota }> {
+  let quota = sanitizeLastKnownQuota(input.bin, input.lastKnownQuota);
+  const base = { bin: input.bin, version: input.version, disabledModelIds: input.disabledModelIds, fallbackQuota: quota };
+  if (!input.bin.installed) {
+    const error = input.bin.isCustomPath ? `Custom path not executable: ${input.bin.customPath}` : undefined;
+    return { nextLastKnownQuota: quota, status: composeIsolatedAgyStatus({ ...base, identity: { email: null, subscriptionTier: null }, loggedIn: false, quotaGroups: [], error }) };
+  }
+  const source = resolveAgyRuntimeSource(input, quota);
+  if (!source) {
+    if (!input.useImportedTokenFile) quota = undefined;
+    return { nextLastKnownQuota: quota, status: composeIsolatedAgyStatus({ ...base, identity: { email: null, subscriptionTier: null }, loggedIn: false, quotaGroups: [] }) };
+  }
+  if (!input.probeUsage) {
+    return { nextLastKnownQuota: quota, status: composeIsolatedAgyStatus({ ...base, identity: source.identity, loggedIn: true, quotaGroups: source.cachedGroups, quotaUpdatedAt: source.cachedAt }) };
+  }
+  const usageProbe = await (input.probeAgyUsageFn ? input.probeAgyUsageFn(input.bin.binaryPath, source.extraEnv) : probeAgyUsage(input.bin.binaryPath, source.extraEnv));
+  return resolveAgyStatusFromProbe({ bin: input.bin, version: input.version, identity: source.identity, disabledModelIds: input.disabledModelIds, lastKnownQuota: quota, usageProbe });
 }

@@ -6,7 +6,7 @@
  */
 import {
   createEmptyCapabilitiesSnapshot, createDefaultEnginesStatus, createDefaultModelsCatalog, createDefaultWorkbenchSettings, toScopeKey,
-  type ActivePartnerTurn, type AgyPoolStrategy, type AntigravityAccountSummary, type BlackboardSnapshot, type CapabilitiesSnapshot, type ChatMessageRecord,
+  type ActivePartnerTurn, type AgyPoolStrategy, type AntigravityAccountSummary, type AntigravityHeadlessLoginStatus, type BlackboardSnapshot, type CapabilitiesSnapshot, type ChatMessageRecord,
   type ClaudeLocalProviderSummary, type ClaudeProviderProfile, type ConnectionStatus, type ConversationQueueItem, type ConversationRecord,
   type DaemonAgyApiProvidersState, type DaemonHealthSnapshot, type DaemonStreamEnvelope, type DaemonStreamPayload, type DiscoveredSkillSummary, type EnginesStatusSnapshot, type GroupWakeRecord, type ImportScanResult,
   type ManagedHarnessRunRecord, type MessageDispatchResult, type ModelsCatalogSnapshot, type NormalizedTurnEvent,
@@ -17,6 +17,7 @@ import {
 import { upsertManagedHarnessRun } from './managedHarnessState.ts';
 import { applyMessagesRewoundEnvelope, applyQueueUpdatedEnvelope } from './daemonStateHistory.ts';
 import { applyGroupWakeUpdated, clearConversationGroupWakes } from './groupWakeState.ts';
+import { evictInactiveScopeMemory, removeConvScopesFromLru } from './scopeMemoryLru.ts';
 import { createTurnRecord, reconcileActiveTurnSegments, reduceTurnEvent } from './turnSegments.ts';
 import { applyWorkflowUpdatedToState, createInitialWorkflowSlice, type WorkflowStoreSlice } from './workflowState.ts';
 import {
@@ -31,6 +32,7 @@ export interface DaemonState extends DaemonAgyApiProvidersState, WorkflowStoreSl
   partners: RegisteredPartnerRecord[]; conversations: ConversationRecord[];
   threadsByConv: Record<string, TopicThreadRecord[]>;
   messagesByScope: Record<ScopeKey, ChatMessageRecord[]>;
+  scopeLruOrder: ScopeKey[];
   hasMoreOlderByScope: Record<ScopeKey, boolean>;
   loadingOlderByScope: Record<ScopeKey, boolean>;
   oldestRowIdByScope: Record<ScopeKey, number | null>;
@@ -53,7 +55,7 @@ export interface DaemonState extends DaemonAgyApiProvidersState, WorkflowStoreSl
   partnerSoulCache: Record<string, string>; settings: WorkbenchSettings; settingsSaving: boolean;
   activeSettingsTab: SettingsTabId; partnerDetailsById: Record<string, PartnerDetailRecord>;
   enginesStatus: EnginesStatusSnapshot; enginesLoading: boolean;
-  agyAccounts: AntigravityAccountSummary[]; agyPoolStrategy: AgyPoolStrategy; agyAccountsLoading: boolean; agyBrowserLoginRunning: boolean; agyBrowserLoginError: string | null;
+  agyAccounts: AntigravityAccountSummary[]; agyPoolStrategy: AgyPoolStrategy; agyAccountsLoading: boolean; agyBrowserLoginRunning: boolean; agyBrowserLoginError: string | null; agyHeadlessLogin: AntigravityHeadlessLoginStatus | null;
   modelsCatalog: ModelsCatalogSnapshot; modelsLoading: boolean; smartRoutes: SmartRouteRecord[];
   claudeLocalProviders: ClaudeLocalProviderSummary[]; claudeProviders: ClaudeProviderProfile[];
   activeClaudeProviderId: string | null; claudeProvidersLoading: boolean;
@@ -87,7 +89,7 @@ function buildInitialConfigSlice(options?: InitialDaemonStateOptions) {
     partnerSoulCache: {}, settings: options?.settings ?? createDefaultWorkbenchSettings(), settingsSaving: false,
     activeSettingsTab: 'general' as SettingsTabId, partnerDetailsById: {},
     enginesStatus: createDefaultEnginesStatus(), enginesLoading: false,
-    agyAccounts: [], agyPoolStrategy: 'least-busy' as AgyPoolStrategy, agyAccountsLoading: false, agyBrowserLoginRunning: false, agyBrowserLoginError: null,
+    agyAccounts: [], agyPoolStrategy: 'least-busy' as AgyPoolStrategy, agyAccountsLoading: false, agyBrowserLoginRunning: false, agyBrowserLoginError: null, agyHeadlessLogin: null,
     agyApiProviders: [], agyApiProvidersLoading: false,
     modelsCatalog: createDefaultModelsCatalog(), modelsLoading: false,
     smartRoutes: [], claudeLocalProviders: [], claudeProviders: [], activeClaudeProviderId: null, claudeProvidersLoading: false,
@@ -101,7 +103,7 @@ export function createInitialDaemonState(options?: InitialDaemonStateOptions): D
   return {
     daemonBaseUrl: options?.daemonBaseUrl ?? '', connectionStatus: 'offline', lastError: null, health: null, latestSeq: 0,
     theme: options?.theme ?? 'light', activeNav: 'chat', activeConversationId: null, activeThreadId: null,
-    partners: [], conversations: [], threadsByConv: {}, messagesByScope: {},
+    partners: [], conversations: [], threadsByConv: {}, messagesByScope: {}, scopeLruOrder: [],
     hasMoreOlderByScope: {}, loadingOlderByScope: {}, oldestRowIdByScope: {}, activeTurnsByScope: {},
     permissionsByConv: {}, handoffsByConv: {}, managedHarnessesByConv: {}, routines: [],
     draftsByScope: {}, replyTargetByScope: {}, lastReadSeqByConv: options?.lastReadSeqByConv ?? {}, lastDispatchesByScope: {}, queuedItemsByScope: {}, groupWakesByScope: {},
@@ -324,12 +326,12 @@ function applyMessageCreatedPayload(state: DaemonState, message: ChatMessageReco
   const nextMessages = mergeConversationMessages(state.messagesByScope[scopeKey] ?? [], [message]);
   const nextMessagesByScope = { ...state.messagesByScope, [scopeKey]: nextMessages };
   if (message.threadId !== null) {
-    return {
+    return evictInactiveScopeMemory({
       ...state,
       messagesByScope: nextMessagesByScope,
       activeTurnsByScope: nextTurns,
       threadsByConv: updateThreadsTimestamp(state.threadsByConv, message.conversationId, message.threadId, message.createdAt),
-    };
+    }, scopeKey);
   }
 
   const nextConversations = sortConversationsDescending(
@@ -337,7 +339,10 @@ function applyMessageCreatedPayload(state: DaemonState, message: ChatMessageReco
       conv.id === message.conversationId && message.createdAt > conv.updatedAt ? { ...conv, updatedAt: message.createdAt } : conv,
     ),
   );
-  return { ...state, conversations: nextConversations, messagesByScope: nextMessagesByScope, activeTurnsByScope: nextTurns };
+  return evictInactiveScopeMemory(
+    { ...state, conversations: nextConversations, messagesByScope: nextMessagesByScope, activeTurnsByScope: nextTurns },
+    scopeKey,
+  );
 }
 
 function applyPermissionTicketPayload(state: DaemonState, ticket: PermissionTicketRecord): DaemonState {
@@ -411,6 +416,7 @@ function clearDeletedConvTransientMaps(state: DaemonState, conversationId: strin
     lastDispatchesByScope: omitByScopePrefix(state.lastDispatchesByScope, conversationId),
     queuedItemsByScope: omitByScopePrefix(state.queuedItemsByScope, conversationId),
     groupWakesByScope: clearConversationGroupWakes(state.groupWakesByScope, conversationId),
+    scopeLruOrder: removeConvScopesFromLru(state.scopeLruOrder, conversationId),
   };
 }
 

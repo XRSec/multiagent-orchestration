@@ -1,10 +1,10 @@
 /**
- * Purpose: Safe React JSX Markdown renderer with CJK/Latin typography, rounded tables, and 32px header code blocks.
+ * Purpose: Safe React JSX Markdown renderer with incremental streaming block memoization and deferred code highlighting.
  * Context: Renders user/partner message bodies and streaming assistant text without dangerouslySetInnerHTML.
  * Exports/Usage: Import MarkdownContent and MarkdownContentProps from './MarkdownContent.tsx'.
- * Prerequisites: React 19, lucide-react, ./markdownParser.ts, and ./trajectory.css.
+ * Prerequisites: React 19, lucide-react, ./markdownParser.ts, ./markdownStreaming.ts, and ./trajectory.css.
  */
-import { Fragment, memo, useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Copy, FileText } from 'lucide-react';
 import {
   parseMarkdownBlocks,
@@ -12,6 +12,12 @@ import {
   type MarkdownBlock,
   type MarkdownInlineSpan,
 } from './markdownParser.ts';
+import {
+  CODE_HIGHLIGHT_IDLE_MS,
+  computeIncrementalSettledBlocks,
+  splitMarkdownForStreaming,
+  type SettledMarkdownCache,
+} from './markdownStreaming.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { parseInternalWorkbenchLink } from '../../utils/workbenchLinkChip.ts';
@@ -29,7 +35,10 @@ import './trajectory.css';
 export interface MarkdownContentProps {
   content: string;
   className?: string;
+  streaming?: boolean;
 }
+
+const EMPTY_BLOCKS: readonly MarkdownBlock[] = [];
 
 function openWorkspaceFileRef(ref: ParsedFileReference): void {
   const st = daemonStore.getState();
@@ -96,38 +105,35 @@ function renderInlineSpans(spans: readonly MarkdownInlineSpan[], keyPrefix: stri
   return spans.map((span, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (span.type) {
-      case 'bold':
-        return <strong key={key}>{span.text}</strong>;
-      case 'italic':
-        return <em key={key}>{span.text}</em>;
-      case 'strike':
-        return <del key={key}>{span.text}</del>;
-      case 'code':
-        return renderCodeSpan(span.text, key);
-      case 'link':
-        return renderLinkSpan(span.href, span.label, key);
-      case 'text':
-        return <Fragment key={key}>{span.text}</Fragment>;
+      case 'bold': return <strong key={key}>{span.text}</strong>;
+      case 'italic': return <em key={key}>{span.text}</em>;
+      case 'strike': return <del key={key}>{span.text}</del>;
+      case 'code': return renderCodeSpan(span.text, key);
+      case 'link': return renderLinkSpan(span.href, span.label, key);
+      case 'text': return <Fragment key={key}>{span.text}</Fragment>;
     }
   });
 }
 
-const CodeTokenizedBody = memo(function CodeTokenizedBody({ lines, lang }: { lines: readonly string[]; lang: string }) {
-  const tokenizedLines = useMemo(
-    () => lines.map((line) => tokenizeCodeLine(line, lang)),
-    [lines, lang],
+const CodePlainBody = memo(function CodePlainBody({ code }: { code: string }) {
+  return (
+    <pre className="mbot-md__code-pre" dir="ltr" data-code-deferred="true">
+      <code>{code}</code>
+    </pre>
   );
+});
+
+const CodeTokenizedBody = memo(function CodeTokenizedBody({ lines, lang }: { lines: readonly string[]; lang: string }) {
+  const tokenizedLines = useMemo(() => lines.map((line) => tokenizeCodeLine(line, lang)), [lines, lang]);
   return (
     <pre className="mbot-md__code-pre" dir="ltr">
       <code>
         {tokenizedLines.map((tokens, lineIdx) => (
           <Fragment key={lineIdx}>
             {tokens.map((tok, tokIdx) =>
-              tok.kind === 'plain' ? (
-                <Fragment key={tokIdx}>{tok.value}</Fragment>
-              ) : (
-                <span key={tokIdx} className={`mbot-tok-${tok.kind}`}>{tok.value}</span>
-              ),
+              tok.kind === 'plain'
+                ? <Fragment key={tokIdx}>{tok.value}</Fragment>
+                : <span key={tokIdx} className={`mbot-tok-${tok.kind}`}>{tok.value}</span>,
             )}
             {lineIdx < tokenizedLines.length - 1 ? '\n' : null}
           </Fragment>
@@ -137,11 +143,23 @@ const CodeTokenizedBody = memo(function CodeTokenizedBody({ lines, lang }: { lin
   );
 });
 
-const CodeBlockCard = memo(function CodeBlockCard({ lang, code }: { lang: string; code: string }) {
+function useDeferredStreamingCode(code: string, streaming: boolean): boolean {
+  const [debouncedCode, setDebouncedCode] = useState<string | null>(streaming ? null : code);
+  useEffect(() => {
+    if (!streaming) return undefined;
+    const timer = window.setTimeout(() => {
+      startTransition(() => setDebouncedCode(code));
+    }, CODE_HIGHLIGHT_IDLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [code, streaming]);
+  return !streaming || debouncedCode === code;
+}
+
+const CodeBlockCard = memo(function CodeBlockCard({ lang, code, streaming = false }: { lang: string; code: string; streaming?: boolean }) {
   const [copied, setCopied] = useState(false);
+  const showTokenized = useDeferredStreamingCode(code, streaming);
   const lines = useMemo(() => (code.length === 0 ? [''] : code.split('\n')), [code]);
-  const lineCount = code.length === 0 ? 0 : lines.length;
-  const lineCountLabel = lineCount === 1 ? '1 line' : `${lineCount} lines`;
+  const lineCountLabel = code.length === 0 ? '0 lines' : lines.length === 1 ? '1 line' : `${lines.length} lines`;
   const normalizedLang = lang.trim() ? lang.trim().toLowerCase() : 'text';
 
   const handleCopy = useCallback(() => {
@@ -169,7 +187,7 @@ const CodeBlockCard = memo(function CodeBlockCard({ lang, code }: { lang: string
           {copied ? <span>✓ 已复制</span> : <><Copy size={11} aria-hidden="true" /><span>复制</span></>}
         </button>
       </div>
-      <CodeTokenizedBody lines={lines} lang={normalizedLang} />
+      {showTokenized ? <CodeTokenizedBody lines={lines} lang={normalizedLang} /> : <CodePlainBody code={code} />}
     </div>
   );
 });
@@ -219,44 +237,76 @@ function renderTableBlock(
   );
 }
 
-function renderBlock(block: MarkdownBlock, idx: number): ReactNode {
-  const key = `md-${idx}`;
+const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
+  block, blockKey, streaming,
+}: {
+  block: MarkdownBlock; blockKey: string; streaming: boolean;
+}) {
   switch (block.type) {
-    case 'heading':
-      return renderHeading(block.depth, block.spans, key);
-    case 'paragraph':
-      return <p key={key} className="mbot-md__p chat-content-text">{renderInlineSpans(block.spans, key)}</p>;
+    case 'heading': return renderHeading(block.depth, block.spans, blockKey);
+    case 'paragraph': return <p className="mbot-md__p chat-content-text">{renderInlineSpans(block.spans, blockKey)}</p>;
     case 'list': {
       const ListTag = block.ordered ? 'ol' : 'ul';
       return (
-        <ListTag key={key} className="mbot-md__list">
+        <ListTag className="mbot-md__list">
           {block.items.map((item, itemIdx) => (
-            <li key={`${key}-li-${itemIdx}`} className="chat-content-text">
-              {renderInlineSpans(item, `${key}-li-${itemIdx}`)}
-            </li>
+            <li key={`${blockKey}-li-${itemIdx}`} className="chat-content-text">{renderInlineSpans(item, `${blockKey}-li-${itemIdx}`)}</li>
           ))}
         </ListTag>
       );
     }
     case 'blockquote':
       return (
-        <blockquote key={key} className="mbot-md__quote chat-content-text">
-          {block.lines.map((line, lineIdx) => (
-            <div key={`${key}-q-${lineIdx}`}>{renderInlineSpans(line, `${key}-q-${lineIdx}`)}</div>
-          ))}
+        <blockquote className="mbot-md__quote chat-content-text">
+          {block.lines.map((line, lineIdx) => <div key={`${blockKey}-q-${lineIdx}`}>{renderInlineSpans(line, `${blockKey}-q-${lineIdx}`)}</div>)}
         </blockquote>
       );
-    case 'code':
-      return <CodeBlockCard key={key} lang={block.lang} code={block.code} />;
-    case 'table':
-      return renderTableBlock(block.headers, block.aligns, block.rows, key);
-    case 'hr':
-      return <hr key={key} className="mbot-md__hr" />;
+    case 'code': return <CodeBlockCard lang={block.lang} code={block.code} streaming={streaming} />;
+    case 'table': return renderTableBlock(block.headers, block.aligns, block.rows, blockKey);
+    case 'hr': return <hr className="mbot-md__hr" />;
   }
-}
+});
 
-export const MarkdownContent = memo(function MarkdownContent({ content, className = '' }: MarkdownContentProps) {
-  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+const MemoSettledBlockList = memo(function MemoSettledBlockList({ blocks }: { blocks: readonly MarkdownBlock[] }) {
+  return (
+    <>
+      {blocks.map((block, idx) => (
+        <MemoMarkdownBlock key={`md-s-${idx}`} block={block} blockKey={`md-s-${idx}`} streaming={false} />
+      ))}
+    </>
+  );
+});
+
+export const MarkdownContent = memo(function MarkdownContent({
+  content, className = '', streaming = false,
+}: MarkdownContentProps) {
+  const settledCacheRef = useRef<SettledMarkdownCache | null>(null);
+  const { settledSource, trailingSource } = useMemo(
+    () => splitMarkdownForStreaming(content, streaming),
+    [content, streaming],
+  );
+  const settledBlocks = useMemo(() => {
+    const next = computeIncrementalSettledBlocks(settledSource, settledCacheRef.current);
+    settledCacheRef.current = next;
+    return next.blocks;
+  }, [settledSource]);
+  const trailingBlocks = useMemo(
+    () => (trailingSource ? parseMarkdownBlocks(trailingSource) : EMPTY_BLOCKS),
+    [trailingSource],
+  );
   const classes = ['mbot-md', className].filter(Boolean).join(' ');
-  return <div className={classes}>{blocks.map((block, idx) => renderBlock(block, idx))}</div>;
+
+  return (
+    <div className={classes}>
+      <MemoSettledBlockList blocks={settledBlocks} />
+      {trailingBlocks.map((block, idx) => (
+        <MemoMarkdownBlock
+          key={`md-t-${settledBlocks.length + idx}`}
+          block={block}
+          blockKey={`md-t-${settledBlocks.length + idx}`}
+          streaming={streaming}
+        />
+      ))}
+    </div>
+  );
 });

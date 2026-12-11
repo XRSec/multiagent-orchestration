@@ -51,6 +51,7 @@ const EXPECTED_CINDY_PARTNERS: Readonly<Record<string, string>> = {
 };
 
 const EXPECTED_PARTNER_SKILLS: Readonly<Record<string, readonly string[]>> = {
+  'gemini-deep-research': ['gemini-research-exporter', 'ego-browser', 'vps-headless-gemini'],
   prism: ['prism-browser'],
   'x-intel': ['read-twitter', 'ego-browser'],
   'xhs-intel': ['ego-browser'],

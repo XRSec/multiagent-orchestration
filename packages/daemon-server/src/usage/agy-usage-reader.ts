@@ -337,7 +337,7 @@ export function readAgyDatabaseUsage(source: UsageSourceFile, fallbackTimestampM
   let db: DatabaseSync | null = null;
   try {
     db = new DatabaseSync(source.filePath, { readOnly: true, allowExtension: false });
-    db.exec('PRAGMA busy_timeout = 100');
+    db.exec('PRAGMA busy_timeout = 5000');
     const tables = new Set(
       (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<Record<string, unknown>>).map(
         (r) => String(r['name'] ?? ''),

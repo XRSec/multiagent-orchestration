@@ -18,6 +18,7 @@
   letter-spacing: 0.005em;
   color: var(--text-primary);
   max-width: var(--mbot-reading-max-w);
+  contain: layout style;
 }
 
 .mbot-md > :first-child {
@@ -232,6 +233,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 1px 0 2px;
+  contain: layout style;
 }
 
 .mbot-trajectory__meta-pills {

@@ -6,9 +6,13 @@
  */
 import type {
   AgyAccountDeleteResult,
+  AgyAccountLogoutResult,
   AgyAccountMutationResult,
   AgyBrowserLoginResult,
   AgyCancelBrowserLoginResult,
+  AgyCancelHeadlessLoginResult,
+  AgyHeadlessLoginCompleteResult,
+  AgyHeadlessLoginStartResult,
   AgyPoolStrategy,
   AntigravityAccountsSnapshot,
   ImportAgyBatchResult,
@@ -22,6 +26,10 @@ export interface AgyAccountsClientMethods {
   importLocalAntigravityAccounts(): Promise<ImportAgyBatchResult>;
   loginAntigravityAccountBrowser(label?: string): Promise<AgyBrowserLoginResult>;
   cancelAntigravityBrowserLogin(): Promise<AgyCancelBrowserLoginResult>;
+  startAntigravityHeadlessLogin(input?: { label?: string; timeoutMs?: number }): Promise<AgyHeadlessLoginStartResult>;
+  completeAntigravityHeadlessLogin(input: { sessionId?: string; code: string }): Promise<AgyHeadlessLoginCompleteResult>;
+  cancelAntigravityHeadlessLogin(): Promise<AgyCancelHeadlessLoginResult>;
+  logoutAntigravityAccount(id: string): Promise<AgyAccountLogoutResult>;
   updateAntigravityAccount(id: string, patch: UpdateAgyAccountInput): Promise<AgyAccountMutationResult>;
   deleteAntigravityAccount(id: string): Promise<AgyAccountDeleteResult>;
   updateAntigravityPoolStrategy(strategy: AgyPoolStrategy): Promise<AntigravityAccountsSnapshot>;
@@ -31,6 +39,27 @@ export interface AgyAccountsClientMethods {
 
 type GetFn = <T>(path: string) => Promise<T>;
 type SendFn = <T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown) => Promise<T>;
+
+function buildHeadlessAndLogoutMethods(
+  send: SendFn,
+): Pick<
+  AgyAccountsClientMethods,
+  | 'startAntigravityHeadlessLogin'
+  | 'completeAntigravityHeadlessLogin'
+  | 'cancelAntigravityHeadlessLogin'
+  | 'logoutAntigravityAccount'
+> {
+  return {
+    startAntigravityHeadlessLogin: (input) =>
+      send<AgyHeadlessLoginStartResult>('POST', '/api/engines/antigravity/accounts/login/headless/start', input ?? {}),
+    completeAntigravityHeadlessLogin: (input) =>
+      send<AgyHeadlessLoginCompleteResult>('POST', '/api/engines/antigravity/accounts/login/headless/complete', input),
+    cancelAntigravityHeadlessLogin: () =>
+      send<AgyCancelHeadlessLoginResult>('POST', '/api/engines/antigravity/accounts/login/headless/cancel', {}),
+    logoutAntigravityAccount: (id) =>
+      send<AgyAccountLogoutResult>('POST', `/api/engines/antigravity/accounts/${encodeURIComponent(id)}/logout`, {}),
+  };
+}
 
 export function buildAgyAccountsClientMethods(get: GetFn, send: SendFn): AgyAccountsClientMethods {
   return {
@@ -52,6 +81,7 @@ export function buildAgyAccountsClientMethods(get: GetFn, send: SendFn): AgyAcco
       ),
     cancelAntigravityBrowserLogin: () =>
       send<AgyCancelBrowserLoginResult>('POST', '/api/engines/antigravity/accounts/login/cancel', {}),
+    ...buildHeadlessAndLogoutMethods(send),
     updateAntigravityAccount: (id, patch) =>
       send<AgyAccountMutationResult>('PATCH', `/api/engines/antigravity/accounts/${encodeURIComponent(id)}`, patch),
     deleteAntigravityAccount: (id) =>

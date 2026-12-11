@@ -31,6 +31,10 @@ import type {
   SpawnManagedHarnessInput,
 } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
+import {
+  mergeConversationExtraDirsIntoArtifact,
+  type ResolvedManagedPartnerDefinition,
+} from './managed-harness-partner-resolver.ts';
 import type { ResolvedManagedHarnessModel } from './managed-harness-routing.ts';
 import { mergeSafeRmShimEnv } from './safe-rm-shim.ts';
 
@@ -98,20 +102,44 @@ interface ManagedChildArtifactOpts {
   workspaceRoot: string;
   systemPrompt?: string;
   agentName?: string;
+  partnerDef?: ResolvedManagedPartnerDefinition | null;
+  extraDirs?: readonly string[];
 }
 
 function buildDefaultChildArtifact(
   role: string,
   harness: HarnessId,
   resolvedModel: string,
+  extraDirs?: readonly string[],
 ): { artifact: CompiledPartnerArtifact; sessionMode: SessionAgentMode; useDefaultAgent: boolean } {
-  const artifact = createDefaultBuiltInArtifact({
-    partnerId: role || 'default',
-    harness,
-    harnessModel: resolvedModel,
-    useDefaultAgent: true,
-  });
+  const artifact = mergeConversationExtraDirsIntoArtifact(
+    createDefaultBuiltInArtifact({
+      partnerId: role || 'default',
+      harness,
+      harnessModel: resolvedModel,
+      useDefaultAgent: true,
+    }),
+    extraDirs,
+  );
   return { artifact, sessionMode: 'main-agent', useDefaultAgent: true };
+}
+
+function selectCustomRawTools(
+  partnerDef: ResolvedManagedPartnerDefinition | null,
+  agentDef: ParsedAgentFile | null,
+): string[] {
+  if (partnerDef?.nativeTools.length) return [...partnerDef.nativeTools];
+  if (agentDef?.tools.length) return agentDef.tools;
+  return [...DEFAULT_SUBAGENT_NATIVE_TOOLS];
+}
+
+function resolveCustomChildSpec(opts: ManagedChildArtifactOpts, trimmedPrompt: string, agentName: string) {
+  const partnerDef = opts.partnerDef ?? null;
+  const agentDef = !partnerDef && agentName ? readAgentDefinition(agentName, opts.cwd, opts.workspaceRoot) : null;
+  const partnerLabel = partnerDef?.partnerId || agentName || opts.role;
+  const effectivePrompt =
+    trimmedPrompt || partnerDef?.systemPrompt || agentDef?.systemPrompt || `You are child specialist "${partnerLabel}". Complete the assigned task concisely.`;
+  return { partnerLabel, effectivePrompt, rawTools: selectCustomRawTools(partnerDef, agentDef), description: partnerDef?.description };
 }
 
 function buildCustomChildArtifact(
@@ -119,23 +147,23 @@ function buildCustomChildArtifact(
   trimmedPrompt: string,
   agentName: string,
 ): { artifact: CompiledPartnerArtifact; sessionMode: SessionAgentMode; useDefaultAgent: boolean } {
-  const agentDef = agentName ? readAgentDefinition(agentName, opts.cwd, opts.workspaceRoot) : null;
-  const partnerLabel = agentName || opts.role;
-  const effectivePrompt =
-    trimmedPrompt || agentDef?.systemPrompt || `You are child specialist "${partnerLabel}". Complete the assigned task concisely.`;
-  const rawTools = agentDef?.tools.length ? agentDef.tools : [...DEFAULT_SUBAGENT_NATIVE_TOOLS];
-  const allowedNativeTools = mapNativeToolsForHarness(rawTools, opts.harness);
+  const spec = resolveCustomChildSpec(opts, trimmedPrompt, agentName);
+  const allowedNativeTools = mapNativeToolsForHarness(spec.rawTools, opts.harness);
   const base = createDefaultBuiltInArtifact({
-    partnerId: partnerLabel || 'worker',
+    partnerId: spec.partnerLabel || 'worker',
     harness: opts.harness,
     harnessModel: opts.resolvedModel,
     useDefaultAgent: false,
   });
-  const artifact: CompiledPartnerArtifact = {
+  const artifact = mergeConversationExtraDirsIntoArtifact({
     ...base,
-    subagentSpec: { ...base.subagentSpec, systemPrompt: effectivePrompt },
+    subagentSpec: {
+      ...base.subagentSpec,
+      systemPrompt: spec.effectivePrompt,
+      ...(spec.description ? { description: spec.description } : {}),
+    },
     snapshot: { ...base.snapshot, allowedNativeTools },
-  };
+  }, opts.extraDirs);
   return { artifact, sessionMode: 'custom-partner', useDefaultAgent: false };
 }
 
@@ -144,8 +172,8 @@ export function buildManagedChildArtifact(
 ): { artifact: CompiledPartnerArtifact; sessionMode: SessionAgentMode; useDefaultAgent: boolean } {
   const trimmedPrompt = opts.systemPrompt?.trim() ?? '';
   const agentName = opts.agentName?.trim() ?? '';
-  if (!trimmedPrompt && !agentName) {
-    return buildDefaultChildArtifact(opts.role, opts.harness, opts.resolvedModel);
+  if (!trimmedPrompt && !agentName && !opts.partnerDef) {
+    return buildDefaultChildArtifact(opts.role, opts.harness, opts.resolvedModel, opts.extraDirs);
   }
   return buildCustomChildArtifact(opts, trimmedPrompt, agentName);
 }

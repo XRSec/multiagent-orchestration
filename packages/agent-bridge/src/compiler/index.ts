@@ -21,6 +21,7 @@ export {
   buildSubagentDispatchSpec,
   pruneStaleRuntimeAgyAgents,
   resolveAgyDelegatedAgents,
+  resolvePartnerRuntimeAgyDir,
 } from './agy-compiler.ts';
 export { ClaudeCodePartnerCompiler } from './claude-code-compiler.ts';
 export {

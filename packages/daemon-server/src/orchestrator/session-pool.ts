@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { type DaemonSessionSupervisor, type PartnerDeliveryTarget, type PartnerOrchestrationHub, type SessionRunnerBrokerClient } from '@multiagent/agent-bridge';
-import type { CompiledPartnerArtifact, DelegationReceipt, HarnessAdapter, HarnessId, HarnessSessionHandle, ImageAttachment, MessageDeliveryMode, ModelTier, NormalizedTurnEvent, OpenPartnerSessionRequest, PermissionPolicy, SessionLeasePolicy, SessionRuntimeConfigPatch, SteerFallbackReason } from '@multiagent/agent-bridge/contracts';
+import type { AgyAuthErrorDiagnostics, AgyReauthKind, CompiledPartnerArtifact, DelegationReceipt, HarnessAdapter, HarnessId, HarnessSessionHandle, ImageAttachment, MessageDeliveryMode, ModelTier, NormalizedTurnEvent, OpenPartnerSessionRequest, PermissionPolicy, SessionLeasePolicy, SessionRuntimeConfigPatch, SteerFallbackReason } from '@multiagent/agent-bridge/contracts';
 import { GroupBlackboardStore } from '../blackboard/index.ts';
 import { CapabilityRegistryService } from '../capabilities/index.ts';
 import type { DaemonStopOptions, PermissionTicketRecord, RegisteredPartnerRecord } from '../contracts.ts';
@@ -18,6 +18,7 @@ import { SmartRouteStore } from '../engines/smart-route-store.ts';
 import { DaemonImportStore } from '../db/import-store.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { canAttemptAgyAccountFailover, recordAgyTurnDispatchMeta, recordPassiveAgyAccountFailure, recordPassiveAgySettledOutcome, tryScheduleAgyAccountFailover } from './agy-account-failover.ts';
+import { resolveSendPromptErrorDetails, retirePooledAgyAccountSessions } from './agy-session-retirement.ts';
 import { connectBrokerClient, reconcileBrokerSessions, type ReconciledSessionRegistration } from './broker-reconciler.ts';
 import { resolvePoolRuntimeTransport, respondScopePermissionTicket, type PartnerSessionPoolOptions } from './conversation-runtime-helpers.ts';
 import { resolveEffectiveRoutingModel } from './default-startup-route-helper.ts';
@@ -172,15 +173,13 @@ export class PartnerSessionPool {
     for (const [scopeKey, pooled] of [...this.#sessions.entries()]) if (pooled.conversationId === conversationId) await this.closeScopeSession(scopeKey, reason);
   }
   async closeIdleSessionsByExternalId(externalSessionId: string, excludeScopeKey?: string): Promise<void> {
-    const trimmed = externalSessionId.trim();
-    if (!trimmed) return;
+    const trimmed = externalSessionId.trim(); if (!trimmed) return;
     for (const [key, pooled] of [...this.#sessions.entries()]) {
-      if (key !== excludeScopeKey && pooled.handle.externalSessionId === trimmed && isPooledSessionIdle(pooled)) {
-        await this.closeScopeSession(key);
-      }
+      if (key !== excludeScopeKey && pooled.handle.externalSessionId === trimmed && isPooledSessionIdle(pooled)) await this.closeScopeSession(key);
     }
   }
 
+  retireAgyAccountSessions(accountId: string): Promise<number> { return retirePooledAgyAccountSessions({ sessions: this.#sessions, closeScopeSession: (k) => this.closeScopeSession(k) }, accountId); }
   hasMismatchedSessionHarness(conversationId: string, targetHarness: HarnessId): boolean {
     for (const p of this.#sessions.values()) if (p.conversationId === conversationId && p.handle.getState().state !== 'closed' && p.harness !== targetHarness) return true;
     return false;
@@ -257,7 +256,7 @@ export class PartnerSessionPool {
       sessions: this.#sessions, activeRouteTargets: this.#activeRouteTargets, smartRouteStore: this.#smartRouteStore,
       registry: this.#registry, runtimeMcpHost: this.#runtimeMcpHost, blackboardStore: this.#blackboardStore, store: this.#store,
       engineService: this.#engineService, enforceClaudeAvailability: this.#enforceClaudeAvailability, permissionPolicy: this.#permissionPolicy, sessionLeasePolicy: this.#sessionLeasePolicy, defaultStartupModel: this.#defaultStartupModelProvider?.(),
-      launchSpec: input.launchOverride ?? this.#hooks.launchSpecResolver?.(input), onSyncAgyModelTier: this.#hooks.onSyncAgyModelTier,
+      launchSpec: input.launchOverride ? { ...this.#hooks.launchSpecResolver?.(input), ...input.launchOverride } : this.#hooks.launchSpecResolver?.(input), onSyncAgyModelTier: this.#hooks.onSyncAgyModelTier,
       compilePartner: (p, h, cwd) => this.compilePartner(p, h, cwd), openHandle: (h, req) => this.openHandle(h, req),
       closeScopeSession: (k) => this.closeScopeSession(k), registerPooledSession: (s, seq, rel) => this.registerPooledSession(s, seq, rel),
     });
@@ -405,15 +404,15 @@ export class PartnerSessionPool {
   private handleSendPromptError(pooled: PooledScopeSession, tracker: ActiveTurnTracker, err: unknown): void {
     if (pooled.activeTurn !== tracker || this.#sessions.get(pooled.scopeKey) !== pooled) return;
     pooled.activeTurn = null;
-    const msg = err instanceof Error ? err.message : String(err);
-    if (pooled.harness === 'agy') recordPassiveAgyAccountFailure(this.#engineService?.agyAccountPool, pooled.agyAccountId, msg);
-    const failover = this.findFailoverForTracker(pooled, tracker, 'PROMPT_DISPATCH_FAILED', msg);
+    const details = resolveSendPromptErrorDetails(pooled.harness, err);
+    if (pooled.harness === 'agy') recordPassiveAgyAccountFailure(this.#engineService?.agyAccountPool, pooled.agyAccountId, details.message);
+    const failover = this.findFailoverForTracker(pooled, tracker, details.code, details.message);
     if (failover) { void this.executeRouteFailover(pooled, tracker, failover); return; }
     const emitFail = () => {
-      emitTurnErrorAndPersist({ emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage, target: pooled, turnId: tracker.turnId, code: 'PROMPT_DISPATCH_FAILED', message: msg, handledErrorTurnIds: this.#handledErrorTurnIds });
-      this.onTurnSettled(pooled, tracker, { kind: 'error', summary: `[PROMPT_DISPATCH_FAILED] ${msg}` });
+      emitTurnErrorAndPersist({ emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage, target: pooled, turnId: tracker.turnId, ...details, handledErrorTurnIds: this.#handledErrorTurnIds });
+      this.onTurnSettled(pooled, tracker, { kind: 'error', summary: `[${details.code}] ${details.message}` });
     };
-    if (!this.tryAgyFailover(pooled, tracker, msg, emitFail)) emitFail();
+    if (!this.tryAgyFailover(pooled, tracker, details.message, emitFail)) emitFail();
   }
 
   private tryAgyFailover(pooled: PooledScopeSession, settled: ActiveTurnTracker | null, errMsg: string, onNotHandled: () => void): boolean {
@@ -447,24 +446,24 @@ export class PartnerSessionPool {
 
   private handleSettledTurnError(
     pooled: PooledScopeSession, settled: ActiveTurnTracker,
-    outcome: { summary: string; code?: string; message?: string; failoverHandled?: boolean },
+    outcome: { summary: string; code?: string; message?: string; failoverHandled?: boolean; reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics },
   ): boolean {
     if (!outcome.failoverHandled) { this.failSettledTurn(settled, outcome.summary); return false; }
     const failover = this.findFailoverForTracker(pooled, settled, outcome.code ?? '', outcome.message ?? outcome.summary);
     if (failover) { void this.executeRouteFailover(pooled, settled, failover); return true; }
     const agyErrMsg = outcome.message ?? outcome.summary;
-    if (this.tryAgyFailover(pooled, settled, agyErrMsg, () => {
-      emitTurnErrorAndPersist({ emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage, target: pooled, turnId: settled.turnId, code: outcome.code ?? 'TURN_ERROR', message: agyErrMsg, handledErrorTurnIds: this.#handledErrorTurnIds });
-      this.failSettledTurn(settled, outcome.summary);
-      this.scheduleNextQueuedDrain(pooled);
-    })) return true;
+    const onFail = () => {
+      emitTurnErrorAndPersist({ emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage, target: pooled, turnId: settled.turnId, code: outcome.code ?? 'TURN_ERROR', message: agyErrMsg, reauthRequired: outcome.reauthRequired, reauthKind: outcome.reauthKind, authDiagnostics: outcome.authDiagnostics, handledErrorTurnIds: this.#handledErrorTurnIds });
+      this.failSettledTurn(settled, outcome.summary); this.scheduleNextQueuedDrain(pooled);
+    };
+    if (this.tryAgyFailover(pooled, settled, agyErrMsg, onFail)) return true;
     this.failSettledTurn(settled, outcome.summary);
     return false;
   }
 
   private onTurnSettled(
     pooled: PooledScopeSession, settled: ActiveTurnTracker | null,
-    outcome: { kind: 'completed'; replyText: string; suppressedNoReply: boolean } | { kind: 'error'; summary: string; code?: string; message?: string; failoverHandled?: boolean },
+    outcome: { kind: 'completed'; replyText: string; suppressedNoReply: boolean } | { kind: 'error'; summary: string; code?: string; message?: string; failoverHandled?: boolean; reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics },
   ): void {
     touchScopeIdleMeta(this.#idleMeta, pooled.scopeKey, this.#idleClock());
     recordPassiveAgySettledOutcome(this.#engineService?.agyAccountPool, pooled, outcome);

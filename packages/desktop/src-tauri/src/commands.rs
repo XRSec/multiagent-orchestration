@@ -24,7 +24,7 @@ pub struct AppState {
     pub config: Arc<Mutex<DesktopConfig>>,
     pub is_quitting: Arc<AtomicBool>,
     pub tray: StdMutex<Option<TrayState>>,
-    pub _app_nap_guard: AppNapGuard,
+    pub app_nap: StdMutex<Option<AppNapGuard>>,
 }
 
 impl AppState {
@@ -36,7 +36,7 @@ impl AppState {
             config: Arc::new(Mutex::new(cfg)),
             is_quitting: Arc::new(AtomicBool::new(false)),
             tray: StdMutex::new(None),
-            _app_nap_guard: AppNapGuard::acquire(),
+            app_nap: StdMutex::new(Some(AppNapGuard::acquire())),
         }
     }
 }

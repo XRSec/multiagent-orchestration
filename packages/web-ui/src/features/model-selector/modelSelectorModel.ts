@@ -431,6 +431,20 @@ export function resolveRailHeaderTitle(
   return MODEL_RAIL_META[rail].title;
 }
 
+function formatBucketPercentText(remainingPercent: number | null | undefined): string {
+  if (typeof remainingPercent !== 'number' || !Number.isFinite(remainingPercent)) return '未知';
+  return `${Math.round(remainingPercent)}%`;
+}
+
+function findMinFinitePercent(buckets: EngineQuotaGroup['buckets']): number | null {
+  let min: number | null = null;
+  for (const b of buckets) {
+    if (typeof b.remainingPercent !== 'number' || !Number.isFinite(b.remainingPercent)) continue;
+    if (min === null || b.remainingPercent < min) min = b.remainingPercent;
+  }
+  return min;
+}
+
 function formatQuotaGroupsSummary(groups: readonly EngineQuotaGroup[]): string | null {
   if (groups.length === 0) return null;
   if (groups.length === 1) {
@@ -438,14 +452,14 @@ function formatQuotaGroupsSummary(groups: readonly EngineQuotaGroup[]): string |
     if (!single || single.buckets.length === 0) return null;
     return single.buckets
       .slice(0, 3)
-      .map((b) => `${b.label || single.groupName} ${Math.round(b.remainingPercent)}%`)
+      .map((b) => `${b.label || single.groupName} ${formatBucketPercentText(b.remainingPercent)}`)
       .join(' · ');
   }
   const parts = groups
     .map((g) => {
       if (g.buckets.length === 0) return null;
-      const minPct = Math.min(...g.buckets.map((b) => b.remainingPercent));
-      return `${g.groupName} ${Math.round(minPct)}%`;
+      const minPct = findMinFinitePercent(g.buckets);
+      return `${g.groupName} ${formatBucketPercentText(minPct)}`;
     })
     .filter((v): v is string => v !== null);
   return parts.length > 0 ? parts.join(' · ') : null;

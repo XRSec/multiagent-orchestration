@@ -35,6 +35,16 @@ export function requestSmartRoutesNavigation(partnerId?: string | null): void {
   notify();
 }
 
+export function requestAntigravityProviderNavigation(): void {
+  pending = {
+    selection: 'agy',
+    focusPartnerId: null,
+    seq: pending.seq + 1,
+  };
+  daemonStore.openSettings('engines');
+  notify();
+}
+
 export function consumeProviderNavSelection(): ProviderSelection | null {
   const next = pending.selection;
   if (!next) return null;

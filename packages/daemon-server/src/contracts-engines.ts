@@ -20,16 +20,20 @@ import {
 // Engine Status & Quota Contracts
 // ---------------------------------------------------------------------------
 
+export type QuotaPoolKind = 'gemini' | '3p' | 'other';
+
 export interface QuotaBucketStatus {
   readonly id: string;
   readonly label: string;
   readonly window: '5h' | 'weekly' | string;
-  readonly remainingPercent: number;
+  readonly remainingPercent: number | null;
   readonly resetTime: string | null;
+  readonly pool?: QuotaPoolKind;
 }
 
 export interface QuotaGroupStatus {
   readonly groupName: string;
+  readonly pool?: QuotaPoolKind;
   readonly buckets: readonly QuotaBucketStatus[];
 }
 

@@ -9,6 +9,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPartnerSourceBundle } from '@multiagent/agent-bridge';
 import type { PartnerSourceBundle } from '@multiagent/agent-bridge/contracts';
+import {
+  DEFAULT_BUNDLED_BOT_SKILLS_DIR,
+  resolveEnabledPartnerSkillIds,
+  seedBundledBotSkills,
+  syncPartnerBotSkillSymlinks,
+} from '../capabilities/index.ts';
 import type { BundledPartnerTemplateSummary } from '../contracts.ts';
 
 const DEFAULT_BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../../bundled-partners', import.meta.url));
@@ -68,6 +74,7 @@ export interface BundledPartnerSeederOptions {
   partnersRootDir: string;
   stateDir: string;
   bundledPartnersDir?: string;
+  bundledBotSkillsDir?: string;
 }
 
 export interface BundledRestoreExecutionResult {
@@ -139,16 +146,19 @@ export class BundledPartnerSeeder {
   readonly #partnersRootDir: string;
   readonly #stateDir: string;
   #bundledPartnersDir: string;
+  #bundledBotSkillsDir: string;
 
   constructor(options: BundledPartnerSeederOptions) {
     this.#partnersRootDir = path.resolve(options.partnersRootDir);
     this.#stateDir = path.resolve(options.stateDir);
     this.#bundledPartnersDir = path.resolve(options.bundledPartnersDir ?? DEFAULT_BUNDLED_PARTNERS_DIR);
+    this.#bundledBotSkillsDir = path.resolve(options.bundledBotSkillsDir ?? DEFAULT_BUNDLED_BOT_SKILLS_DIR);
   }
 
   get statePartnersDir(): string { return path.join(this.#stateDir, 'partners'); }
   get ledgerPath(): string { return path.join(this.#stateDir, SEEDED_LEDGER_FILE); }
   get bundledPartnersDir(): string { return this.#bundledPartnersDir; }
+  get bundledBotSkillsDir(): string { return this.#bundledBotSkillsDir; }
 
   setBundledPartnersDir(dir: string): void {
     this.#bundledPartnersDir = path.resolve(dir);
@@ -241,6 +251,9 @@ export class BundledPartnerSeeder {
       }
       const destDir = existingDir ?? path.join(this.statePartnersDir, id);
       copyTemplateFiles(tpl.templateDir, destDir);
+      const enabledSkillIds = resolveEnabledPartnerSkillIds(tpl.bundle.manifest);
+      seedBundledBotSkills(this.#stateDir, this.#bundledBotSkillsDir, enabledSkillIds);
+      syncPartnerBotSkillSymlinks(this.#stateDir, destDir, enabledSkillIds);
       ledger.seeded[id] = { seededAt: new Date().toISOString() };
       ledgerChanged = true;
       restoredIds.push(id);

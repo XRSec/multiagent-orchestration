@@ -21,6 +21,16 @@ export function filterScopeActiveTurns(
   return Object.values(activeTurnsMap).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
+export function findConversationById(
+  conversations: readonly ConversationRecord[],
+  conversationId: string,
+): ConversationRecord | undefined {
+  for (let i = 0; i < conversations.length; i += 1) {
+    if (conversations[i].id === conversationId) return conversations[i];
+  }
+  return undefined;
+}
+
 export function shouldExposeInspectProcess(
   conversation: ConversationRecord | null | undefined,
 ): boolean {

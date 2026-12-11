@@ -27,6 +27,9 @@ pub struct TrayState {
 }
 
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<AppState>() {
+        crate::macos_accel::sync_app_nap_guard(&state.app_nap, true);
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();

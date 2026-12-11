@@ -69,6 +69,14 @@ function parseOptionalAttachments(raw: unknown): ImageAttachment[] | undefined {
   return parsed.length > 0 ? parsed : undefined;
 }
 
+function optString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function optBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 export class SessionRunnerBrokerServer {
   readonly #paths: BrokerResolvedPaths;
   readonly #adapters: Partial<Record<HarnessId, HarnessAdapter>>;
@@ -211,55 +219,76 @@ export class SessionRunnerBrokerServer {
     return this.#dispatchAuthenticated(client, method, payload);
   }
 
+  readonly #rpcHandlers = new Map<string, (client: ClientConnection, payload: Record<string, unknown>) => unknown>([
+    ['broker.ping', () => ({
+      ok: true, pid: process.pid, startedAt: this.#startedAt, sessionCount: this.#sessions.size, version: BROKER_PROTOCOL_VERSION,
+    } satisfies BrokerPingResult)],
+    ['broker.shutdown', (_c, p) => this.#handleBrokerShutdown(p)],
+    ['session.list', () => ({ sessions: [...this.#sessions.values()].map((slot) => slot.getDescriptor()) })],
+    ['session.open', async (_c, p) => ({ descriptor: await this.#handleSessionOpen(p.request as OpenPartnerSessionRequest) })],
+    ['session.attach', (c, p) => this.#handleSessionAttach(c, p)],
+    ['session.sendPrompt', (_c, p) => this.#handleSessionSendPrompt(p)],
+    ['session.steer', (_c, p) => this.#handleSessionSteer(p)],
+    ['session.respondPermission', (_c, p) => this.#handleSessionRespondPermission(p)],
+    ['session.configure', (_c, p) => this.#requireSlot(p.daemonSessionId).updateSessionConfig(
+      SessionRuntimeConfigPatchSchema.parse(asRecord(p.patch) ?? {}),
+    )],
+    ['session.abort', (_c, p) => this.#requireSlot(p.daemonSessionId).abort()],
+    ['session.fork', (_c, p) => this.#handleSessionFork(p)],
+    ['session.close', (_c, p) => this.#handleSessionClose(String(p.daemonSessionId ?? ''))],
+  ]);
+
   async #dispatchAuthenticated(client: ClientConnection, method: string, payload: Record<string, unknown>): Promise<unknown> {
-    switch (method) {
-      case 'broker.ping':
-        return { ok: true, pid: process.pid, startedAt: this.#startedAt, sessionCount: this.#sessions.size, version: BROKER_PROTOCOL_VERSION } satisfies BrokerPingResult;
-      case 'broker.shutdown': {
-        const killSessions = payload.killSessions === true;
-        fs.rmSync(this.#paths.discoveryFilePath, { force: true });
-        if (this.#paths.socketPath) fs.rmSync(this.#paths.socketPath, { force: true });
-        if (killSessions) await this.#closeAllSessions();
-        return { shuttingDown: true, killSessions };
-      }
-      case 'session.list':
-        return { sessions: [...this.#sessions.values()].map((slot) => slot.getDescriptor()) };
-      case 'session.open':
-        return { descriptor: await this.#handleSessionOpen(payload.request as OpenPartnerSessionRequest) };
-      case 'session.attach':
-        return this.#handleSessionAttach(client, payload);
-      case 'session.sendPrompt': {
-        const attachments = parseOptionalAttachments(payload.attachments);
-        return this.#requireSlot(payload.daemonSessionId).sendPrompt({
-          ...(typeof payload.turnId === 'string' ? { turnId: payload.turnId } : {}),
-          text: String(payload.text ?? ''),
-          ...(attachments ? { attachments } : {}),
-        });
-      }
-      case 'session.steer': {
-        const attachments = parseOptionalAttachments(payload.attachments);
-        return this.#requireSlot(payload.daemonSessionId).steer({
-          text: String(payload.text ?? ''),
-          ...(attachments ? { attachments } : {}),
-        });
-      }
-      case 'session.respondPermission':
-        return this.#requireSlot(payload.daemonSessionId).respondPermission({
-          requestId: String(payload.requestId ?? ''),
-          ...(typeof payload.optionId === 'string' ? { optionId: payload.optionId } : {}),
-          ...(typeof payload.cancelled === 'boolean' ? { cancelled: payload.cancelled } : {}),
-        });
-      case 'session.configure':
-        return this.#requireSlot(payload.daemonSessionId).updateSessionConfig(
-          SessionRuntimeConfigPatchSchema.parse(asRecord(payload.patch) ?? {}),
-        );
-      case 'session.abort':
-        return this.#requireSlot(payload.daemonSessionId).abort();
-      case 'session.close':
-        return this.#handleSessionClose(String(payload.daemonSessionId ?? ''));
-      default:
-        throw new Error(`Unknown broker RPC method "${method}"`);
-    }
+    const handler = this.#rpcHandlers.get(method);
+    if (!handler) throw new Error(`Unknown broker RPC method "${method}"`);
+    return handler(client, payload);
+  }
+
+  async #handleBrokerShutdown(payload: Record<string, unknown>): Promise<{ shuttingDown: boolean; killSessions: boolean }> {
+    const killSessions = payload.killSessions === true;
+    fs.rmSync(this.#paths.discoveryFilePath, { force: true });
+    if (this.#paths.socketPath) fs.rmSync(this.#paths.socketPath, { force: true });
+    if (killSessions) await this.#closeAllSessions();
+    return { shuttingDown: true, killSessions };
+  }
+
+  #handleSessionSendPrompt(payload: Record<string, unknown>): unknown {
+    const attachments = parseOptionalAttachments(payload.attachments);
+    const turnId = optString(payload.turnId);
+    return this.#requireSlot(payload.daemonSessionId).sendPrompt({
+      ...(turnId !== undefined ? { turnId } : {}),
+      text: String(payload.text ?? ''),
+      ...(attachments ? { attachments } : {}),
+    });
+  }
+
+  #handleSessionSteer(payload: Record<string, unknown>): unknown {
+    const attachments = parseOptionalAttachments(payload.attachments);
+    return this.#requireSlot(payload.daemonSessionId).steer({
+      text: String(payload.text ?? ''),
+      ...(attachments ? { attachments } : {}),
+    });
+  }
+
+  #handleSessionRespondPermission(payload: Record<string, unknown>): unknown {
+    const optionId = optString(payload.optionId);
+    const cancelled = optBoolean(payload.cancelled);
+    return this.#requireSlot(payload.daemonSessionId).respondPermission({
+      requestId: String(payload.requestId ?? ''),
+      ...(optionId !== undefined ? { optionId } : {}),
+      ...(cancelled !== undefined ? { cancelled } : {}),
+    });
+  }
+
+  #handleSessionFork(payload: Record<string, unknown>): unknown {
+    const slot = this.#requireSlot(payload.daemonSessionId);
+    const cwd = optString(payload.cwd);
+    const forkAtMessageId = optString(payload.forkAtMessageId);
+    return slot.forkExternalSession({
+      sourceExternalSessionId: optString(payload.sourceExternalSessionId) ?? slot.getDescriptor().externalSessionId ?? '',
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(forkAtMessageId !== undefined ? { forkAtMessageId } : {}),
+    });
   }
 
   async #handleSessionOpen(request: OpenPartnerSessionRequest | undefined): Promise<BrokerSessionDescriptor> {

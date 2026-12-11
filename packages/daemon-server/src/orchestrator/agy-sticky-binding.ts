@@ -4,8 +4,12 @@
  * Exports/Usage: Export resolveStickyPreferredAgyAccountId and shouldReusePersistedExternalSession from './agy-sticky-binding.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge/contracts, and ../contracts.ts.
  */
-import type { HarnessId } from '@multiagent/agent-bridge/contracts';
+import { isModelValidForHarness } from '@multiagent/agent-bridge';
+import type { AgyModelFallbackNotice, HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { PartnerScopeSessionRecord } from '../contracts.ts';
+import { resolvePreservedAgyModel } from '../engines/agy-model-preservation.ts';
+import type { EngineService } from '../engines/engine-service.ts';
+import { isSmartRouteModelId } from '../engines/smart-route-resolver.ts';
 
 export interface StickyAgyAccountInput {
   readonly explicitPreferred?: string;
@@ -40,4 +44,29 @@ export function shouldReusePersistedExternalSession(
     return false;
   }
   return true;
+}
+
+export function resolvePreservedScopeAgyModel(input: {
+  readonly harness: HarnessId;
+  readonly rawModel: string | undefined;
+  readonly previousModelId?: string;
+  readonly engineService?: EngineService;
+}): { readonly effectiveModel?: string; readonly fallbackNotice?: AgyModelFallbackNotice } {
+  if (input.harness !== 'agy') return { effectiveModel: input.rawModel };
+  if (input.rawModel && isSmartRouteModelId(input.rawModel)) {
+    return { effectiveModel: input.rawModel };
+  }
+  if (input.rawModel && !isModelValidForHarness(input.rawModel, 'agy')) {
+    return { effectiveModel: input.rawModel };
+  }
+  const preserved = resolvePreservedAgyModel({
+    requestedModelId: input.rawModel,
+    previousModelId: input.previousModelId,
+    catalogModels: input.engineService?.getCachedModelsCatalog?.().models,
+    disabledModelIds: input.engineService?.configStore?.getConfig?.().agyDisabledModelIds,
+  });
+  return {
+    effectiveModel: preserved.effectiveModelId ?? input.rawModel,
+    ...(preserved.fallbackNotice ? { fallbackNotice: preserved.fallbackNotice } : {}),
+  };
 }

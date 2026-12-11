@@ -35,7 +35,7 @@
 .mbot-settings-nav__item:hover { background-color: var(--surface-hover); color: var(--text-primary); }
 .mbot-settings-nav__item--active, .mbot-settings-nav__item--active:hover { background-color: var(--sidebar-item-active-bg); color: var(--sidebar-item-active-fg); border-color: var(--sidebar-item-active-border); font-weight: var(--weight-medium); }
 .mbot-settings-nav__label { flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
-.mbot-settings-main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; isolation: isolate; contain: layout style; padding: 28px 40px 56px; }
+.mbot-settings-main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; isolation: isolate; contain: layout style; padding: 28px 40px 56px; }
 .mbot-settings-content { width: 100%; max-width: 1060px; margin: 0 auto; }
 .mbot-settings-content--wide { max-width: 1420px; }
 .mbot-settings-main--split { overflow: hidden; display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 16px 24px 20px; }
@@ -342,7 +342,7 @@
   .mbot-settings-topbar__root, .mbot-settings-topbar__sep, .mbot-settings-nav__group-label, .mbot-settings-back-btn__kbd { display: none; }
   .mbot-settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .mbot-settings-nav { border-right: none; border-bottom: 1px solid var(--border-subtle); padding: 8px 12px; overflow: hidden; }
-  .mbot-settings-nav__list { flex-direction: row; flex-wrap: nowrap; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .mbot-settings-nav__list { flex-direction: row; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; }
   .mbot-settings-nav__list::-webkit-scrollbar { display: none; }
   .mbot-settings-nav__item { width: auto; flex-shrink: 0; height: 32px; padding: 0 11px; font-size: 12.5px; }
   .mbot-settings-env { padding: 6px 8px; }

@@ -8,6 +8,8 @@ import type { McpServerSpec } from '@multiagent/agent-bridge/contracts';
 
 export type CapabilitySourceId = 'self' | 'antigravity' | 'claude' | 'agents' | 'alma' | 'cc-switch';
 
+export type SkillPoolKind = 'global' | 'bot';
+
 export interface SelfOwnedSkillSummary {
   readonly id: string;
   readonly name: string;
@@ -16,6 +18,7 @@ export interface SelfOwnedSkillSummary {
   readonly filePath: string;
   readonly contentSha256: string;
   readonly updatedAt: string;
+  readonly pool?: SkillPoolKind;
 }
 
 export interface SelfOwnedSkillDetail extends SelfOwnedSkillSummary {
@@ -63,6 +66,8 @@ export interface ImportCapabilitiesInput {
   readonly skillIds?: readonly string[];
   readonly mcpIds?: readonly string[];
   readonly overwrite?: boolean;
+  readonly pool?: SkillPoolKind;
+  readonly partnerId?: string;
   readonly candidates?: ReadonlyArray<{
     readonly kind: 'skill' | 'mcp';
     readonly id: string;

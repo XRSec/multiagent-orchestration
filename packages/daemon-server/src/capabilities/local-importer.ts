@@ -20,6 +20,7 @@ import type {
   ImportCapabilitiesInput,
   ImportCapabilitiesResult,
   LocalCapabilityCandidate,
+  SkillPoolKind,
   SkippedCapabilityItem,
 } from './types.ts';
 
@@ -199,9 +200,10 @@ function scanCcSwitchDbMcp(
 export function scanLocalCapabilities(
   registry: CapabilityRegistryService,
   paths?: CapabilityProbePaths,
+  pool: SkillPoolKind = 'global',
 ): LocalCapabilityCandidate[] {
   const resolved = resolveProbePaths(paths);
-  const ownedHashes = new Map(registry.listSkills().map((s) => [s.id, s.contentSha256]));
+  const ownedHashes = new Map(registry.listSkills(pool).map((s) => [s.id, s.contentSha256]));
   const ownedSpecs = new Map(registry.listMcpServers().map((m) => [m.id, m.spec]));
   return [
     ...scanSkillsDirectory(resolved.claudeSkillsDir, 'claude', ownedHashes),
@@ -236,7 +238,8 @@ export function importLocalCapabilities(
   input: ImportCapabilitiesInput = {},
   paths?: CapabilityProbePaths,
 ): ImportCapabilitiesResult {
-  const candidates = scanLocalCapabilities(registry, paths);
+  const targetPool: SkillPoolKind = input.pool ?? 'global';
+  const candidates = scanLocalCapabilities(registry, paths, targetPool);
   const importedSkills = [];
   const importedMcpServers: string[] = [];
   const skipped: SkippedCapabilityItem[] = [];
@@ -255,7 +258,7 @@ export function importLocalCapabilities(
     }
     seenKeys.add(dedupKey);
     if (candidate.kind === 'skill' && candidate.skillDir) {
-      importedSkills.push(registry.importSkillDir(candidate.id, candidate.skillDir));
+      importedSkills.push(registry.importSkillDir(candidate.id, candidate.skillDir, { source: candidate.source, pool: targetPool }));
     } else if (candidate.kind === 'mcp' && candidate.mcpSpec) {
       registry.upsertMcpServer(candidate.id, candidate.mcpSpec, { source: candidate.source });
       importedMcpServers.push(candidate.id);

@@ -24,7 +24,14 @@ import {
   type PassiveModelsConfig,
 } from '@multiagent/agent-bridge/contracts';
 import type { RegisteredPartnerRecord } from '../contracts.ts';
-import { CapabilityRegistryService, discoverMergedSkills } from '../capabilities/index.ts';
+import {
+  CapabilityRegistryService,
+  discoverMergedSkills,
+  migrateLegacyPartnerPrivateSkillsToBotPool,
+  resolveEnabledPartnerSkillIds,
+  seedBundledBotSkills,
+  syncPartnerBotSkillSymlinks,
+} from '../capabilities/index.ts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { WorkbenchSettingsStore } from '../settings/settings-store.ts';
@@ -175,6 +182,7 @@ export class PartnerRegistryManager {
   }
 
   get partnersRootDir(): string { return this.#partnersRootDir; }
+  get stateDir(): string { return this.#stateDir; }
   get statePartnersDir(): string { return path.join(this.#stateDir, 'partners'); }
   get runtimeAgyDir(): string { return path.join(this.#stateDir, 'runtime', 'agy'); }
   get runtimeClaudeDir(): string { return path.join(this.#stateDir, 'runtime', 'claude'); }
@@ -262,8 +270,13 @@ export class PartnerRegistryManager {
   async reloadPartners(): Promise<RegisteredPartnerRecord[]> {
     this.#compiledCache.clear();
     this.#bundles.clear();
-    if (this.#seedOptionalBundled) await this.#seeder.seedMissingBundledPartners();
-    else await this.#seeder.ensureDefaultPartnerSeeded();
+    if (this.#seedOptionalBundled) {
+      await this.#seeder.seedMissingBundledPartners();
+      seedBundledBotSkills(this.#stateDir, this.#seeder.bundledBotSkillsDir);
+    } else {
+      await this.#seeder.ensureDefaultPartnerSeeded();
+    }
+    migrateLegacyPartnerPrivateSkillsToBotPool(this.#stateDir);
     const activeIds: string[] = [];
     const globalImportIds = new Set(
       this.#importStore.listSessionImports().filter((r) => r.hasGlobalAgentFile).map((r) => r.partnerId),
@@ -351,8 +364,18 @@ export class PartnerRegistryManager {
       if (!entry.isDirectory()) continue;
       const partnerDir = path.join(rootDir, entry.name);
       if (!(await hasManifestFile(partnerDir))) continue;
-      const bundle = await loadPartnerSourceBundle(partnerDir);
+      let bundle = await loadPartnerSourceBundle(partnerDir);
       if (activeIds.includes(bundle.manifest.id)) continue;
+      if (path.resolve(rootDir) === path.resolve(this.statePartnersDir)) {
+        const syncedLinks = syncPartnerBotSkillSymlinks(
+          this.#stateDir,
+          partnerDir,
+          resolveEnabledPartnerSkillIds(bundle.manifest),
+        );
+        if (syncedLinks.linked.length > 0 || syncedLinks.unlinked.length > 0) {
+          bundle = await loadPartnerSourceBundle(partnerDir);
+        }
+      }
       this.#bundles.set(bundle.manifest.id, bundle);
       activeIds.push(bundle.manifest.id);
       if (globalImportIds.has(bundle.manifest.id) && this.#store.getPartner(bundle.manifest.id)) continue;

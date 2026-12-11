@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { QuotaBucketStatus, QuotaGroupStatus } from '../contracts.ts';
+import type { QuotaBucketStatus, QuotaGroupStatus, QuotaPoolKind } from '../contracts.ts';
 
 const AGY_USAGE_TIMEOUT_MS = 15_000;
 
@@ -66,7 +66,34 @@ function toFiniteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-function resolveRemainingPercent(raw: RawUsageBucket): number | undefined {
+const POOL_SORT_ORDER: Readonly<Record<QuotaPoolKind, number>> = {
+  gemini: 0,
+  '3p': 1,
+  other: 2,
+};
+
+export function classifyAgyQuotaPool(groupName: string): QuotaPoolKind {
+  if (/gemini/i.test(groupName)) return 'gemini';
+  if (/claude|gpt|3p|anthropic|openai/i.test(groupName)) return '3p';
+  return 'other';
+}
+
+export function normalizeAgyResetTime(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num <= 0) return null;
+  }
+  if (/^0{1,4}-0?1-0?1(?:[T\s]|$)/.test(trimmed)) return null;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  if (new Date(ms).getUTCFullYear() <= 1970) return null;
+  return trimmed;
+}
+
+function resolveRemainingPercent(raw: RawUsageBucket): number | null {
   const fraction = toFiniteNumber(raw.remaining_fraction ?? raw.remainingFraction);
   if (fraction !== undefined) {
     return Math.round(Math.max(0, Math.min(1, fraction)) * 100);
@@ -75,32 +102,42 @@ function resolveRemainingPercent(raw: RawUsageBucket): number | undefined {
   if (percent !== undefined) {
     return Math.round(Math.max(0, Math.min(100, percent)));
   }
-  return undefined;
+  return null;
 }
 
-function toQuotaBucket(raw: RawUsageBucket, groupSlug: string): QuotaBucketStatus | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const windowVal = typeof raw.window === 'string' && raw.window.trim() ? raw.window.trim() : 'unknown';
-  const parsedPercent = resolveRemainingPercent(raw);
-  if (raw.disabled === true && parsedPercent === undefined) return undefined;
+function resolveCanonicalBucketId(
+  rawId: unknown,
+  groupSlug: string,
+  pool: QuotaPoolKind,
+  windowVal: string,
+): string {
+  if (typeof rawId === 'string' && rawId.trim()) return rawId.trim();
+  if ((pool === 'gemini' || pool === '3p') && (windowVal === 'weekly' || windowVal === '5h')) {
+    return `${pool}-${windowVal}`;
+  }
+  return `${groupSlug}:${windowVal}`;
+}
 
-  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `${groupSlug}:${windowVal}`;
+function resolveQuotaBucketLabel(raw: RawUsageBucket, windowVal: string): string {
   const defaultLabel = windowVal === '5h' ? '5 小时限额' : windowVal === 'weekly' ? '每周限额' : windowVal;
   const rawLabel = typeof raw.label === 'string' ? raw.label.trim() : '';
   const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
-  const label = rawLabel || rawName || defaultLabel;
-  const resetRaw =
-    typeof raw.reset_time === 'string'
-      ? raw.reset_time.trim()
-      : typeof raw.resetTime === 'string'
-        ? raw.resetTime.trim()
-        : '';
+  return rawLabel || rawName || defaultLabel;
+}
+
+function toQuotaBucket(raw: RawUsageBucket, groupSlug: string, pool: QuotaPoolKind): QuotaBucketStatus | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const windowVal = typeof raw.window === 'string' && raw.window.trim() ? raw.window.trim() : 'unknown';
+  const parsedPercent = resolveRemainingPercent(raw);
+  if (raw.disabled === true && parsedPercent === null) return undefined;
+
   return {
-    id,
-    label,
+    id: resolveCanonicalBucketId(raw.id, groupSlug, pool, windowVal),
+    label: resolveQuotaBucketLabel(raw, windowVal),
     window: windowVal,
-    remainingPercent: parsedPercent ?? 0,
-    resetTime: resetRaw || null,
+    remainingPercent: parsedPercent,
+    resetTime: normalizeAgyResetTime(raw.reset_time ?? raw.resetTime),
+    pool,
   };
 }
 
@@ -120,7 +157,7 @@ function unwrapEventObject(obj: Record<string, unknown>): {
   return undefined;
 }
 
-function extractUsageEnvelope(trimmed: string): RawUsageEnvelope {
+function parseSingleUsageEnvelope(trimmed: string): RawUsageEnvelope | undefined {
   try {
     const single: unknown = JSON.parse(trimmed);
     if (single && typeof single === 'object' && !Array.isArray(single)) {
@@ -129,33 +166,41 @@ function extractUsageEnvelope(trimmed: string): RawUsageEnvelope {
   } catch {
     // Fall through to line-delimited NDJSON parsing.
   }
+  return undefined;
+}
 
+function parseNdjsonEventLine(line: string) {
+  try {
+    const obj: unknown = JSON.parse(line);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { parsed: false as const };
+    return { parsed: true as const, unwrapped: unwrapEventObject(obj as Record<string, unknown>) };
+  } catch {
+    // Ignore non-JSON lines when other NDJSON events parse cleanly.
+    return { parsed: false as const };
+  }
+}
+
+function extractNdjsonUsageEnvelope(trimmed: string): RawUsageEnvelope {
   let parsedLines = 0;
-  let resultEnv: RawUsageEnvelope | undefined;
-  let commandResultEnv: RawUsageEnvelope | undefined;
-  let legacyEnv: RawUsageEnvelope | undefined;
+  const byKind: Partial<Record<'result' | 'command_result' | 'legacy', RawUsageEnvelope>> = {};
 
   for (const line of trimmed.split(/\r?\n/)) {
     const clean = line.trim();
     if (!clean) continue;
-    try {
-      const obj: unknown = JSON.parse(clean);
-      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue;
-      parsedLines += 1;
-      const unwrapped = unwrapEventObject(obj as Record<string, unknown>);
-      if (!unwrapped) continue;
-      if (unwrapped.kind === 'result') resultEnv = unwrapped.envelope;
-      else if (unwrapped.kind === 'command_result') commandResultEnv = unwrapped.envelope;
-      else legacyEnv = unwrapped.envelope;
-    } catch {
-      // Ignore non-JSON lines when other NDJSON events parse cleanly.
-    }
+    const res = parseNdjsonEventLine(clean);
+    if (!res.parsed) continue;
+    parsedLines += 1;
+    if (res.unwrapped) byKind[res.unwrapped.kind] = res.unwrapped.envelope;
   }
 
   if (parsedLines === 0) {
     throw new Error('Invalid agy usage JSON output');
   }
-  return resultEnv ?? commandResultEnv ?? legacyEnv ?? {};
+  return byKind.result ?? byKind.command_result ?? byKind.legacy ?? {};
+}
+
+function extractUsageEnvelope(trimmed: string): RawUsageEnvelope {
+  return parseSingleUsageEnvelope(trimmed) ?? extractNdjsonUsageEnvelope(trimmed);
 }
 
 export function parseAgyUsageJson(rawStdout: string): QuotaGroupStatus[] {
@@ -178,12 +223,14 @@ export function parseAgyUsageJson(rawStdout: string): QuotaGroupStatus[] {
     const groupName = rawName.trim();
     if (!groupName) continue;
     const groupSlug = slugifyGroupName(groupName);
+    const pool = classifyAgyQuotaPool(groupName);
     const rawBuckets = Array.isArray(rawGroup.buckets) ? (rawGroup.buckets as RawUsageBucket[]) : [];
     const buckets = rawBuckets
-      .map((bucket) => toQuotaBucket(bucket, groupSlug))
+      .map((bucket) => toQuotaBucket(bucket, groupSlug, pool))
       .filter((b): b is QuotaBucketStatus => Boolean(b));
-    result.push({ groupName, buckets });
+    result.push({ groupName, pool, buckets });
   }
+  result.sort((a, b) => POOL_SORT_ORDER[a.pool ?? 'other'] - POOL_SORT_ORDER[b.pool ?? 'other']);
   return result;
 }
 

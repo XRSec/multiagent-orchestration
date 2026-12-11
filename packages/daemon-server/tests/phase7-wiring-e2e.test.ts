@@ -245,7 +245,7 @@ describe('Phase 7 Wiring E2E: Capabilities, Blackboard, /compact, NO_REPLY curso
       // 1. Capabilities CRUD + import-local
       const initial = await apiJson(addr.baseUrl, 'GET', '/api/capabilities');
       assert.equal(initial.status, 200);
-      assert.deepEqual(initial.json.data, { skills: [], mcpServers: [] });
+      assert.deepEqual(initial.json.data, { skills: [], botSkills: [], mcpServers: [] });
 
       const addSkill = await apiJson(addr.baseUrl, 'POST', '/api/capabilities/skills', {
         id: 'my-skill',

@@ -17,6 +17,13 @@ import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { TurnFileSnapshotRecord, TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
 import type { BlackboardCoordinator } from './blackboard-coordinator.ts';
 import {
+  hydrateNativeForkEpochAndCursor,
+  hydrateNativeRewindEpochAndCursor,
+  tryNativeAgyForkForConversation,
+  tryNativeAgyRewindFork,
+  type ConversationForkStrategy,
+} from './agy-native-fork.ts';
+import {
   hydrateForkedConversationEpochs,
   rotateRewoundConversationEpochs,
 } from './conversation-history-handoff.ts';
@@ -278,6 +285,31 @@ export class ConversationHistoryService {
     };
   }
 
+  private applyRewindTruncationTransaction(params: {
+    conv: ConversationRecord; threadId: string | null; targetRowId: number; includeTarget: boolean;
+    rewindFork: Awaited<ReturnType<typeof tryNativeAgyRewindFork>>;
+  }): { removedMessageIds: string[] } {
+    const { conv, threadId, targetRowId, includeTarget, rewindFork } = params;
+    return this.#store.withTransaction(() => {
+      const res = this.#snapshotStore.truncateConversationAtMessage({
+        conversationId: conv.id, threadId, targetRowId, includeTarget,
+      });
+      if (rewindFork.usedNativeFork) {
+        hydrateNativeRewindEpochAndCursor({
+          blackboard: this.#sessionPool.blackboardStore, epochStore: this.#blackboard.epochStore,
+          conversationId: conv.id, partnerId: conv.members[0].partnerId, externalSessionId: rewindFork.externalSessionId,
+        });
+      } else if (threadId === null) {
+        rotateRewoundConversationEpochs({
+          blackboard: this.#sessionPool.blackboardStore, epochStore: this.#blackboard.epochStore,
+          conversationId: conv.id, members: conv.members,
+        });
+      }
+      this.#sessionPool.blackboardStore.projectBlackboardJson(conv.id);
+      return res;
+    });
+  }
+
   async commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult> {
     const conv = this.requireConversation(conversationId);
     const target = this.requireTargetMessage(conversationId, input.targetMessageId, input.threadId);
@@ -290,22 +322,14 @@ export class ConversationHistoryService {
     const scopeMessages = this.#snapshotStore.listMessagesInScope(conversationId, threadId);
     const draftText = resolveDraftText(scopeMessages, target);
     const snapshot = this.#snapshotStore.findCutoffSnapshot(conversationId, threadId, target, includeTarget);
-    await this.closeScopeSessionsAndClearBindings(conv, threadId);
+    const rewindFork = await tryNativeAgyRewindFork({
+      conversation: conv, targetMessage: target, includeTarget, scopeMessages, threadId,
+      store: this.#store, sessionPool: this.#sessionPool,
+    });
+    if (!rewindFork.usedNativeFork) await this.closeScopeSessionsAndClearBindings(conv, threadId);
 
-    const { removedMessageIds } = this.#store.withTransaction(() => {
-      const res = this.#snapshotStore.truncateConversationAtMessage({
-        conversationId, threadId, targetRowId: target.rowId, includeTarget,
-      });
-      if (threadId === null) {
-        rotateRewoundConversationEpochs({
-          blackboard: this.#sessionPool.blackboardStore,
-          epochStore: this.#blackboard.epochStore,
-          conversationId,
-          members: conv.members,
-        });
-      }
-      this.#sessionPool.blackboardStore.projectBlackboardJson(conversationId);
-      return res;
+    const { removedMessageIds } = this.applyRewindTruncationTransaction({
+      conv, threadId, targetRowId: target.rowId, includeTarget, rewindFork,
     });
     const restoredFiles = input.restoreFiles && snapshot?.isGit
       ? await this.#snapshotService.restoreFromSnapshot(conv.cwd, snapshot)
@@ -322,15 +346,19 @@ export class ConversationHistoryService {
     };
   }
 
-  async forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord }> {
+  async forkConversation(
+    conversationId: string,
+    input: ForkConversationInput,
+  ): Promise<{ conversation: ConversationRecord; forkStrategy: ConversationForkStrategy }> {
     const source = this.requireConversation(conversationId);
     const target = this.requireTargetMessage(conversationId, input.targetMessageId, input.threadId);
     const threadId = input.threadId !== undefined ? input.threadId : target.threadId;
+    const scopeMessages = this.#snapshotStore.listMessagesInScope(conversationId, threadId);
     const newConvId = `conv_${randomUUID()}`;
     const now = new Date().toISOString();
     const title = input.title?.trim() || `分支 · ${source.title}`;
 
-    const conversation = this.#store.withTransaction(() => {
+    const { conversation, latestEntrySeq } = this.#store.withTransaction(() => {
       const created = this.#store.createConversation({
         id: newConvId, kind: source.kind, title, replyMode: source.replyMode, cwd: source.cwd,
         keepAlive: source.keepAlive, dedicatedPartnerId: source.dedicatedPartnerId ?? null,
@@ -338,22 +366,34 @@ export class ConversationHistoryService {
         ...(source.runtimeConfig ? { runtimeConfig: { ...source.runtimeConfig, updatedAt: now } } : {}),
         archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
       });
-      const { latestEntrySeq } = this.#snapshotStore.copyForkedConversationData({
+      const copied = this.#snapshotStore.copyForkedConversationData({
         sourceConversationId: conversationId, sourceThreadId: threadId,
         targetRowId: target.rowId, targetCreatedAt: target.createdAt, newConversationId: newConvId,
       });
-      hydrateForkedConversationEpochs({
-        blackboard: this.#sessionPool.blackboardStore,
-        epochStore: this.#blackboard.epochStore,
-        conversationId: newConvId,
-        members: created.members,
-        latestEntrySeq,
-      });
+      return { conversation: created, latestEntrySeq: copied.latestEntrySeq };
+    });
+
+    const nativeFork = await tryNativeAgyForkForConversation({
+      source, targetMessage: target, scopeMessages, newConversationId: newConvId, threadId,
+      store: this.#store, sessionPool: this.#sessionPool,
+    });
+    this.#store.withTransaction(() => {
+      if (nativeFork.usedNativeFork) {
+        hydrateNativeForkEpochAndCursor({
+          blackboard: this.#sessionPool.blackboardStore, epochStore: this.#blackboard.epochStore,
+          conversationId: newConvId, partnerId: conversation.members[0].partnerId,
+          externalSessionId: nativeFork.externalSessionId, latestEntrySeq,
+        });
+      } else {
+        hydrateForkedConversationEpochs({
+          blackboard: this.#sessionPool.blackboardStore, epochStore: this.#blackboard.epochStore,
+          conversationId: newConvId, members: conversation.members, latestEntrySeq,
+        });
+      }
       this.#sessionPool.blackboardStore.projectBlackboardJson(newConvId);
-      return created;
     });
     this.#emitStreamEvent({ conversationId: conversation.id, payload: { type: 'conversation_upserted', conversation } });
-    return { conversation };
+    return { conversation, forkStrategy: nativeFork.forkStrategy };
   }
 
   private buildPromoteDeliveryTarget(daemonSessionId?: string): PartnerDeliveryTarget {

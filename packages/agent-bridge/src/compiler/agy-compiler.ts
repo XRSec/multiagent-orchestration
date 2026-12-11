@@ -22,14 +22,20 @@ import {
   type PassiveModelsConfig,
   type SubagentDispatchSpec,
 } from '../contracts.ts';
+import {
+  pruneStaleRuntimeAgyAgents,
+  resolvePartnerRuntimeAgyDir,
+  writeRuntimeAgyProjection,
+} from './agy-runtime-projection.ts';
 import { compileByteZeroSystemPrompt } from './compute-lease.ts';
 import { loadPartnerSourceBundle, resolvePartnerRuntimeSnapshot } from './loader.ts';
 import { resolvePartnerHarnessModel } from './model-resolver.ts';
 import {
   collectResolvedSkillEntries,
-  materializeSkillsToDir,
   type MaterializeSkillEntry,
 } from './skill-projection-helper.ts';
+
+export { pruneStaleRuntimeAgyAgents, resolvePartnerRuntimeAgyDir };
 
 const WRITE_OR_EXEC_TOOLS = new Set([
   'write_file',
@@ -357,50 +363,6 @@ async function registerCompiledMount(
     : toPosixPath(relativePath) || '.';
   await upsertAgentsRegistry(registryPath, entryPath);
   return registryPath;
-}
-
-async function writeRuntimeAgyProjection(
-  runtimeAgyDir: string | undefined,
-  partnerId: string,
-  compiledMarkdown: string,
-  resolvedEntries: readonly MaterializeSkillEntry[],
-): Promise<string[] | undefined> {
-  const trimmed = runtimeAgyDir?.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  const resolvedDir = path.resolve(trimmed);
-  const agentPath = path.join(resolvedDir, '.agents', 'agents', `${partnerId}.md`);
-  await fs.mkdir(path.dirname(agentPath), { recursive: true });
-  await fs.writeFile(agentPath, compiledMarkdown, 'utf8');
-  await materializeSkillsToDir(path.join(resolvedDir, '.agents', 'skills'), resolvedEntries);
-  return [resolvedDir];
-}
-
-export async function pruneStaleRuntimeAgyAgents(
-  runtimeAgyDir: string | undefined,
-  activePartnerIds: Iterable<string>,
-): Promise<string[]> {
-  const trimmed = runtimeAgyDir?.trim();
-  if (!trimmed) return [];
-  const agentsDir = path.join(path.resolve(trimmed), '.agents', 'agents');
-  let entries: fsSync.Dirent[];
-  try {
-    entries = await fs.readdir(agentsDir, { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  const activeSet = new Set(Array.from(activePartnerIds, (id) => id.trim()).filter(Boolean));
-  const pruned: string[] = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    const stem = entry.name.slice(0, -3);
-    if (activeSet.has(stem)) continue;
-    fsSync.rmSync(path.join(agentsDir, entry.name), { force: true });
-    pruned.push(stem);
-  }
-  return pruned.sort();
 }
 
 async function compileAgyPartnerFiles(

@@ -10,7 +10,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import type { AntigravityBrowserLoginStatus, ImportAgyAccountItemResult, ImportAgyBatchResult, StoredAntigravityToken } from '../contracts.ts';
+import type {
+  AgyAccountMetadataRecord, AntigravityBrowserLoginStatus, ImportAgyAccountItemResult,
+  ImportAgyBatchResult, StoredAntigravityToken,
+} from '../contracts.ts';
+import { inferAgyAccountPlan } from './agy-account-allocation.ts';
 import type { AgyAccountPool } from './agy-account-pool.ts';
 import {
   buildAgyAccountAcpIsolation, computeAgyAccountFingerprint, readAllHostAgyCredentialsForImport,
@@ -196,4 +200,68 @@ export async function importLocalAntigravityAccounts(
     results.push(await importSingleCandidate(pool, { token: c.token, email: c.email, label: c.label, source: c.source }, options));
   }
   return summarizeBatchResults(pool, results, options.browserLogin);
+}
+
+const PLACEHOLDER_LABEL_RE = /^Account [0-9a-f]{4}$/i;
+
+export function isPlaceholderAgyLabel(label: string): boolean {
+  return PLACEHOLDER_LABEL_RE.test(label);
+}
+
+function resolveUpsertedLabel(
+  inputLabel: string | null | undefined,
+  existingLabelRaw: string | undefined,
+  id: string,
+  email: string | null,
+): string {
+  const trimmedInput = inputLabel?.trim();
+  if (trimmedInput) return trimmedInput;
+  const existingLabel = existingLabelRaw?.trim() ?? '';
+  const isStalePlaceholder = Boolean(email && isPlaceholderAgyLabel(existingLabel));
+  if (existingLabel && !isStalePlaceholder) return existingLabel;
+  return email || `Account ${id.slice(-4)}`;
+}
+
+function resolveUpsertedStateFields(
+  existing: AgyAccountMetadataRecord | null,
+  now: string,
+): Pick<
+  AgyAccountMetadataRecord,
+  'paused' | 'weight' | 'concurrencyLimit' | 'quotaGroups' | 'quotaUpdatedAt' | 'createdAt'
+> {
+  return {
+    paused: existing?.paused ?? false,
+    weight: existing?.weight ?? 1,
+    concurrencyLimit: existing?.concurrencyLimit ?? null,
+    quotaGroups: existing?.quotaGroups ?? [],
+    quotaUpdatedAt: existing?.quotaUpdatedAt ?? null,
+    createdAt: existing?.createdAt ?? now,
+  };
+}
+
+export function buildUpsertedAccountRecord(
+  input: { label?: string | null; subscriptionTier?: string | null },
+  existing: AgyAccountMetadataRecord | null,
+  id: string,
+  email: string | null,
+  fingerprint: string,
+): AgyAccountMetadataRecord {
+  const now = new Date().toISOString();
+  const subscriptionTier = input.subscriptionTier ?? existing?.subscriptionTier ?? null;
+  const modelWeightsPatch = existing?.modelWeights ? { modelWeights: existing.modelWeights } : {};
+  return {
+    id,
+    label: resolveUpsertedLabel(input.label, existing?.label, id, email),
+    email: email ?? existing?.email ?? null,
+    fingerprint,
+    subscriptionTier,
+    plan: existing?.plan ?? inferAgyAccountPlan(subscriptionTier),
+    ...modelWeightsPatch,
+    ...resolveUpsertedStateFields(existing, now),
+    verificationRequired: false,
+    verificationUrl: null,
+    cooldownUntil: null,
+    lastError: null,
+    updatedAt: now,
+  };
 }

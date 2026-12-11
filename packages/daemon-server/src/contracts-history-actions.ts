@@ -170,7 +170,10 @@ export interface DaemonHistoryActionsFacade {
   ): { items: ConversationQueueItem[] };
   previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult>;
   commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult>;
-  forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord }>;
+  forkConversation(
+    conversationId: string,
+    input: ForkConversationInput,
+  ): Promise<{ conversation: ConversationRecord; forkStrategy?: 'native-turn' | 'native-latest' | 'epoch-handoff' }>;
   listGroupWakes(conversationId: string, threadId?: string | null): GroupWakeRecord[];
   cancelGroupWake(
     conversationId: string,

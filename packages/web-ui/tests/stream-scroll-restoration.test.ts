@@ -67,15 +67,17 @@ test('syncPaginationScrollPosition prioritizes pagination anchor, saved scrollTo
   assert.equal(isNearStreamBottom(5400, 4000, 700), false);
 });
 
-test('chat.css keeps recent tail message rows content-visibility: visible and ScopeMessageStream wires ResizeObserver + user intent guards', () => {
+test('chat.css uses virtualized layout containment and ScopeMessageStream wires useChatVirtualizer + ResizeObserver + user intent guards', () => {
   const chatCss = fs.readFileSync(path.join(CHAT_DIR, 'chat.css'), 'utf8');
-  assert.match(chatCss, /\.mbot-chat-stream__col\s*>\s*\.mbot-msg-row:nth-last-child\(-n\s*\+\s*8\)\s*\{[\s\S]*?content-visibility:\s*visible;/);
+  assert.match(chatCss, /\.mbot-chat-stream\s*\{[\s\S]*?overflow-anchor:\s*none;/);
+  assert.match(chatCss, /\.mbot-virtual-row\s*\{[\s\S]*?contain:\s*layout style;/);
 
   const streamSrc = fs.readFileSync(path.join(CHAT_DIR, 'ScopeMessageStream.tsx'), 'utf8');
   assert.match(streamSrc, /from '\.\/useStreamPaginationScroll\.ts'/);
-  assert.match(streamSrc, /ref=\{contentRef\}/);
-  assert.match(streamSrc, /onWheel=\{handleUserScrollIntent\}/);
-  assert.match(streamSrc, /onPointerDown=\{handleUserScrollIntent\}/);
+  assert.match(streamSrc, /from '\.\/useChatVirtualizer\.ts'/);
+  assert.match(streamSrc, /ref=\{(?:pagination\.)?contentRef\}/);
+  assert.match(streamSrc, /onWheel=\{(?:pagination\.)?handleUserScrollIntent\}/);
+  assert.match(streamSrc, /onPointerDown=\{(?:pagination\.)?handleUserScrollIntent\}/);
 
   const hookSrc = fs.readFileSync(path.join(CHAT_DIR, 'useStreamPaginationScroll.ts'), 'utf8');
   assert.match(hookSrc, /new ResizeObserver\(/);

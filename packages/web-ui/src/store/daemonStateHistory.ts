@@ -13,6 +13,7 @@ import {
   type RewindCommitResult,
 } from '../types/index.ts';
 import type { DaemonState } from './daemonState.ts';
+import { touchScopeLruOrder } from './scopeMemoryLru.ts';
 
 export function sortQueueItems(items: readonly ConversationQueueItem[]): ConversationQueueItem[] {
   return [...items].sort((a, b) => {
@@ -80,6 +81,7 @@ function applyRewindScopeRemoval(
   return {
     ...state,
     messagesByScope: nextMessagesByScope,
+    scopeLruOrder: nextMessages ? touchScopeLruOrder(state.scopeLruOrder, scopeKey) : state.scopeLruOrder,
     oldestRowIdByScope: nextOldestRowIdByScope,
     activeTurnsByScope: nextTurns,
     lastDispatchesByScope: nextDispatches,

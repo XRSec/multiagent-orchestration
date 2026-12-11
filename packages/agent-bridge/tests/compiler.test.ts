@@ -330,11 +330,12 @@ describe('Folder-per-Partner compilers', () => {
       runtimeAgyDir,
     });
 
-    assert.deepEqual(artifact.addDirs, [path.resolve(runtimeAgyDir)]);
-    const projectedPath = path.join(runtimeAgyDir, '.agents', 'agents', 'research-auditor.md');
+    const partnerRuntimeDir = path.join(path.resolve(runtimeAgyDir), 'partners', 'research-auditor');
+    assert.deepEqual(artifact.addDirs, [partnerRuntimeDir]);
+    const projectedPath = path.join(partnerRuntimeDir, '.agents', 'agents', 'research-auditor.md');
     assert.equal(fs.existsSync(projectedPath), true);
     assert.equal(fs.readFileSync(projectedPath, 'utf8'), fs.readFileSync(artifact.compiledFilePath, 'utf8'));
-    const projectedSkillMd = path.join(runtimeAgyDir, '.agents', 'skills', 'evidence-verification', 'SKILL.md');
+    const projectedSkillMd = path.join(partnerRuntimeDir, '.agents', 'skills', 'evidence-verification', 'SKILL.md');
     assert.equal(fs.existsSync(projectedSkillMd), true);
   });
 
@@ -399,7 +400,7 @@ describe('Folder-per-Partner compilers', () => {
     assert.match(frontmatter, /^inheritCustomizations:\s*false$/m);
     assert.match(frontmatter, /^skills:\n\s+- "mbot-audit"$/m);
     assert.equal(
-      fs.existsSync(path.join(runtimeAgyDir, '.agents', 'skills', 'mbot-audit', 'SKILL.md')),
+      fs.existsSync(path.join(runtimeAgyDir, 'partners', 'ext-partner', '.agents', 'skills', 'mbot-audit', 'SKILL.md')),
       true,
     );
 

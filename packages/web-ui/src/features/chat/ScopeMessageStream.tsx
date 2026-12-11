@@ -1,47 +1,33 @@
 /**
- * Purpose: Reusable scoped message stream for both root conversations and isolated ThreadDrawer topics.
- * Context: Merges persisted messages, unread NEW divider, active partner micro-trajectories, handoff clusters, and inline permissions.
+ * Purpose: Virtualized scoped message stream for both root conversations and isolated ThreadDrawer topics.
+ * Context: Merges persisted messages, unread NEW divider, flattened active partner trajectories, handoff clusters, and inline permissions.
  * Exports/Usage: Import ScopeMessageStream and ScopeMessageStreamProps from './ScopeMessageStream.tsx'.
- * Prerequisites: React 19, ../../store/daemonStore.ts, ./MessageBubble.tsx, ./TrajectoryTree.tsx, ./InlinePermissionBar.tsx.
+ * Prerequisites: React 19, ../../store/daemonStore.ts, ./useChatVirtualizer.ts, ./ChatVirtualRowView.tsx, ./useStreamPaginationScroll.ts.
  */
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { usePendingClientMsgIds } from '../../store/pendingOutboundStore.ts';
 import {
-  clearPendingMessageTarget,
-  clearPendingProcessTarget,
-  getPendingDeepLinkTarget,
-  subscribeDeepLinkTarget,
-  type ParsedWorkbenchDeepLink,
+  clearPendingMessageTarget, clearPendingProcessTarget, getPendingDeepLinkTarget,
+  subscribeDeepLinkTarget, type ParsedWorkbenchDeepLink,
 } from '../../utils/deepLinks.ts';
 import {
-  HARNESS_IDS,
-  toScopeKey,
-  type ActivePartnerTurn,
-  type ChatMessageRecord,
-  type HarnessId,
-  type PermissionTicketRecord,
-  type RegisteredPartnerRecord,
-  type TaskHandoffRecord,
-  type TopicThreadRecord,
+  HARNESS_IDS, toScopeKey, type ActivePartnerTurn, type ChatMessageRecord, type HarnessId,
+  type PermissionTicketRecord, type RegisteredPartnerRecord, type TaskHandoffRecord,
 } from '../../types/index.ts';
 import { getPartnerDisplayName, isDedicatedPartnerChat } from '../sidebar/sidebarSelectors.ts';
-import { InlinePermissionBar } from './InlinePermissionBar.tsx';
-import { MessageBubble } from './MessageBubble.tsx';
+import { ChatVirtualRowView } from './ChatVirtualRowView.tsx';
+import { buildChatVirtualRows, findVirtualRowIndexByMessageId, type ChatVirtualRow } from './chatVirtualRows.ts';
 import { SelectionQuoteToolbar } from './SelectionQuoteToolbar.tsx';
 import { extractTrajectoryRef } from './SettledExecutionSummary.tsx';
-import { HandoffSubagentCluster, PartnerTurnTrajectory } from './TrajectoryTree.tsx';
 import {
-  areReplyCountsEqual,
-  computeThreadReplyCounts,
-  filterScopeActiveTurns,
-  findFallbackPermissions,
-  resolveSenderLabelFromMap,
-  shouldExposeInspectProcess,
+  areReplyCountsEqual, computeThreadReplyCounts, filterScopeActiveTurns, findConversationById,
+  findFallbackPermissions, shouldExposeInspectProcess,
 } from './scopeStreamModel.ts';
-import { buildMergedTimeline, filterQueuedDmMessages, type MergedTimelineEntry } from './timelineMerge.ts';
+import { buildMergedTimeline, filterQueuedDmMessages } from './timelineMerge.ts';
 import { computeUnreadDividerMessageId, isSuppressedPartnerMessage } from './trajectoryModel.ts';
+import { useChatVirtualizer } from './useChatVirtualizer.ts';
 import { useStreamPaginationScroll } from './useStreamPaginationScroll.ts';
 import './chat.css';
 import './interleavedSegments.css';
@@ -57,19 +43,13 @@ const EMPTY_MESSAGES: ChatMessageRecord[] = [];
 const EMPTY_TURNS: Record<string, ActivePartnerTurn> = {};
 const EMPTY_REPLY_COUNTS: Readonly<Record<string, number>> = {};
 
-function useConversationThreadReplyCounts(
-  conversationId: string,
-  normalizedThreadId: string | null,
-): Readonly<Record<string, number>> {
+function useConversationThreadReplyCounts(conversationId: string, normalizedThreadId: string | null): Readonly<Record<string, number>> {
   const cacheRef = useRef<Readonly<Record<string, number>>>(EMPTY_REPLY_COUNTS);
   const getSnapshot = (): Readonly<Record<string, number>> => {
     if (normalizedThreadId !== null) return EMPTY_REPLY_COUNTS;
     const st = daemonStore.getState();
     const next = computeThreadReplyCounts(conversationId, st.threadsByConv[conversationId], st.messagesByScope);
-    if (Object.keys(next).length === 0) {
-      cacheRef.current = EMPTY_REPLY_COUNTS;
-      return EMPTY_REPLY_COUNTS;
-    }
+    if (Object.keys(next).length === 0) { cacheRef.current = EMPTY_REPLY_COUNTS; return EMPTY_REPLY_COUNTS; }
     if (areReplyCountsEqual(cacheRef.current, next)) return cacheRef.current;
     cacheRef.current = next;
     return next;
@@ -86,24 +66,24 @@ interface ScopeStreamViewModel {
   loadingOlder: boolean;
   partners: readonly RegisteredPartnerRecord[];
   partnerNames: Record<string, string>;
-  threadByRootId: Map<string, TopicThreadRecord>;
-  threadReplyCounts: Readonly<Record<string, number>>;
   visibleMessages: ChatMessageRecord[];
   activeTurns: ActivePartnerTurn[];
-  timelineEntries: MergedTimelineEntry[];
   scopePermissions: PermissionTicketRecord[];
   scopeHandoffs: TaskHandoffRecord[];
-  fallbackPermissions: PermissionTicketRecord[];
-  unreadDividerMsgId: string | null;
+  virtualRows: ChatVirtualRow[];
 }
 
-function useScopeStreamModel(conversationId: string, normalizedThreadId: string | null): ScopeStreamViewModel {
-  const scopeKey = toScopeKey(conversationId, normalizedThreadId);
-  const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
+function useScopeConversationFlags(conversationId: string) {
+  const isDedicatedPartner = useDaemonStore((s) => Boolean(findConversationById(s.conversations, conversationId) && isDedicatedPartnerChat(findConversationById(s.conversations, conversationId)!)));
+  const isArchived = useDaemonStore((s) => Boolean(findConversationById(s.conversations, conversationId)?.archivedAt));
+  const isGroupChat = useDaemonStore((s) => shouldExposeInspectProcess(findConversationById(s.conversations, conversationId)));
+  return { isDedicatedPartner, isArchived, isGroupChat };
+}
+
+function useScopeStoreSlices(conversationId: string, scopeKey: string) {
   const messages = useDaemonStore((s) => s.messagesByScope[scopeKey] ?? EMPTY_MESSAGES);
   const queuedItems = useDaemonStore((s) => s.queuedItemsByScope[scopeKey]);
   const groupWakes = useDaemonStore((s) => s.groupWakesByScope[scopeKey]);
-  const pendingClientMsgIds = usePendingClientMsgIds(scopeKey);
   const activeTurnsMap = useDaemonStore((s) => s.activeTurnsByScope[scopeKey] ?? EMPTY_TURNS);
   const hasMoreOlder = useDaemonStore((s) => s.hasMoreOlderByScope[scopeKey] ?? false);
   const loadingOlder = useDaemonStore((s) => s.loadingOlderByScope[scopeKey] ?? false);
@@ -112,176 +92,68 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const permissions = useDaemonStore((s) => s.permissionsByConv[conversationId]);
   const handoffs = useDaemonStore((s) => s.handoffsByConv[conversationId]);
   const lastReadSeq = useDaemonStore((s) => s.lastReadSeqByConv[conversationId] ?? 0);
+  return { messages, queuedItems, groupWakes, activeTurnsMap, hasMoreOlder, loadingOlder, threads, partners, permissions, handoffs, lastReadSeq };
+}
+
+function useScopeStreamModel(conversationId: string, normalizedThreadId: string | null, hasExtraFooter: boolean): ScopeStreamViewModel {
+  const scopeKey = toScopeKey(conversationId, normalizedThreadId);
+  const flags = useScopeConversationFlags(conversationId);
+  const slices = useScopeStoreSlices(conversationId, scopeKey);
+  const pendingClientMsgIds = usePendingClientMsgIds(scopeKey);
   const threadReplyCounts = useConversationThreadReplyCounts(conversationId, normalizedThreadId);
-  const isDedicatedPartner = Boolean(conversation && isDedicatedPartnerChat(conversation));
-  const isArchived = Boolean(conversation?.archivedAt);
-  const isGroupChat = shouldExposeInspectProcess(conversation);
 
-  const partnerNames = useMemo(() => Object.fromEntries(partners.map((p) => [p.partnerId, getPartnerDisplayName(p.partnerId, partners)])), [partners]);
-  const threadByRootId = useMemo(() => new Map((threads ?? []).map((t) => [t.threadRootId, t])), [threads]);
+  const partnerNames = useMemo(() => Object.fromEntries(slices.partners.map((p) => [p.partnerId, getPartnerDisplayName(p.partnerId, slices.partners)])), [slices.partners]);
+  const threadByRootId = useMemo(() => new Map((slices.threads ?? []).map((t) => [t.threadRootId, t])), [slices.threads]);
   const visibleMessages = useMemo(
-    () => filterQueuedDmMessages(messages.filter((m) => !isSuppressedPartnerMessage(m)), queuedItems, isGroupChat, groupWakes, pendingClientMsgIds),
-    [messages, queuedItems, isGroupChat, groupWakes, pendingClientMsgIds],
+    () => filterQueuedDmMessages(slices.messages.filter((m) => !isSuppressedPartnerMessage(m)), slices.queuedItems, flags.isGroupChat, slices.groupWakes, pendingClientMsgIds),
+    [slices.messages, slices.queuedItems, flags.isGroupChat, slices.groupWakes, pendingClientMsgIds],
   );
-  const activeTurns = useMemo(() => filterScopeActiveTurns(activeTurnsMap), [activeTurnsMap]);
+  const activeTurns = useMemo(() => filterScopeActiveTurns(slices.activeTurnsMap), [slices.activeTurnsMap]);
   const timelineEntries = useMemo(() => buildMergedTimeline(visibleMessages, activeTurns), [visibleMessages, activeTurns]);
-  const scopePermissions = useMemo(() => (permissions ?? []).filter((t) => t.status === 'pending' && (t.threadId ?? null) === normalizedThreadId), [permissions, normalizedThreadId]);
-  const scopeHandoffs = useMemo(() => (handoffs ?? []).filter((h) => (h.threadId ?? null) === normalizedThreadId), [handoffs, normalizedThreadId]);
+  const scopePermissions = useMemo(() => (slices.permissions ?? []).filter((t) => t.status === 'pending' && (t.threadId ?? null) === normalizedThreadId), [slices.permissions, normalizedThreadId]);
+  const scopeHandoffs = useMemo(() => (slices.handoffs ?? []).filter((h) => (h.threadId ?? null) === normalizedThreadId), [slices.handoffs, normalizedThreadId]);
   const fallbackPermissions = useMemo(() => findFallbackPermissions(scopePermissions, activeTurns), [scopePermissions, activeTurns]);
-  const unreadDividerMsgId = computeUnreadDividerMessageId(visibleMessages, lastReadSeq, normalizedThreadId);
-
+  const unreadDividerMsgId = computeUnreadDividerMessageId(visibleMessages, slices.lastReadSeq, normalizedThreadId);
+  const hasContent = [visibleMessages.length, activeTurns.length, scopeHandoffs.length, fallbackPermissions.length].some((n) => n > 0);
+  const virtualRows = useMemo(
+    () => buildChatVirtualRows({
+      conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts,
+      unreadDividerMsgId, hasHandoffs: scopeHandoffs.length > 0, fallbackPermissions, hasExtraFooter,
+    }),
+    [conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts, unreadDividerMsgId, scopeHandoffs.length, fallbackPermissions, hasExtraFooter],
+  );
   return {
-    scopeKey, isDedicatedPartner, isGroupChat, isArchived, hasMoreOlder, loadingOlder, partners, partnerNames, threadByRootId, threadReplyCounts,
-    visibleMessages, activeTurns, timelineEntries, scopePermissions, scopeHandoffs, fallbackPermissions, unreadDividerMsgId,
+    scopeKey, ...flags, hasMoreOlder: slices.hasMoreOlder, loadingOlder: slices.loadingOlder, partners: slices.partners,
+    partnerNames, visibleMessages, activeTurns, scopePermissions, scopeHandoffs, virtualRows,
   };
 }
 
-function StreamHistoryBanner({
-  loadingOlder,
-  hasMoreOlder,
-  hasMessages,
-  onLoadOlder,
-}: {
-  loadingOlder: boolean;
-  hasMoreOlder: boolean;
-  hasMessages: boolean;
-  onLoadOlder: () => void;
+function StreamHistoryBanner({ loadingOlder, hasMoreOlder, hasMessages, onLoadOlder }: {
+  loadingOlder: boolean; hasMoreOlder: boolean; hasMessages: boolean; onLoadOlder: () => void;
 }) {
   if (!hasMessages && !loadingOlder) return null;
-  if (loadingOlder) {
-    return <div className="mbot-chat-stream__history-banner">加载更早消息...</div>;
-  }
+  if (loadingOlder) return <div className="mbot-chat-stream__history-banner">加载更早消息...</div>;
   if (hasMoreOlder) {
     return (
       <div className="mbot-chat-stream__history-banner">
-        <button type="button" className="mbot-chat-stream__history-btn" onClick={onLoadOlder}>
-          加载更早消息
-        </button>
+        <button type="button" className="mbot-chat-stream__history-btn" onClick={onLoadOlder}>加载更早消息</button>
       </div>
     );
   }
   return <div className="mbot-chat-stream__history-banner">已加载全部历史</div>;
 }
 
-function UnreadMessageDivider() {
-  return (
-    <div className="mbot-unread-divider" role="separator" aria-label="未读消息分割线">
-      <span className="mbot-unread-divider__line" />
-      <span className="mbot-unread-divider__pill">NEW</span>
-      <span className="mbot-unread-divider__line" />
-    </div>
-  );
-}
-
-const StreamMessageItem = memo(function StreamMessageItem({
-  msg, conversationId, normalizedThreadId, compact, isDedicatedPartner,
-  highlighted, isMidTurnSteer, onInspectProcess, showUnreadDivider, senderLabel, linkedThread, replyCount,
-}: {
-  msg: ChatMessageRecord;
-  conversationId: string;
-  normalizedThreadId: string | null;
-  compact: boolean;
-  isDedicatedPartner: boolean;
-  highlighted: boolean;
-  isMidTurnSteer: boolean;
-  onInspectProcess?: (message: ChatMessageRecord) => void;
-  showUnreadDivider: boolean;
-  senderLabel: string;
-  linkedThread?: TopicThreadRecord;
-  replyCount: number;
-}) {
-  return (
-    <Fragment>
-      {showUnreadDivider ? <UnreadMessageDivider /> : null}
-      <MessageBubble
-        message={msg} conversationId={conversationId} threadId={normalizedThreadId}
-        senderLabel={senderLabel} linkedThread={linkedThread}
-        linkedThreadReplyCount={replyCount} compact={compact}
-        isDedicatedPartnerChat={isDedicatedPartner} highlighted={highlighted}
-        isMidTurnSteer={isMidTurnSteer} onInspectProcess={onInspectProcess}
-      />
-    </Fragment>
-  );
-});
-
-function ScopeStreamEntries({
-  vm, conversationId, normalizedThreadId, compact, highlightedMsgId, hasContent, emptyText, onInspectProcess, renderExtraFooter,
-}: {
-  vm: ScopeStreamViewModel;
-  conversationId: string;
-  normalizedThreadId: string | null;
-  compact: boolean;
-  highlightedMsgId: string | null;
-  hasContent: boolean;
-  emptyText: string;
-  onInspectProcess?: (message: ChatMessageRecord) => void;
-  renderExtraFooter?: (conversationId: string) => ReactNode;
-}) {
-  return (
-    <>
-      {!hasContent ? <div className="mbot-chat-stream__empty">{emptyText}</div> : null}
-      {vm.timelineEntries.map((entry) => {
-        if (entry.kind === 'message') {
-          const linkedThread = normalizedThreadId === null ? vm.threadByRootId.get(entry.message.id) : undefined;
-          const replyCount = linkedThread ? (vm.threadReplyCounts[linkedThread.id] ?? 0) : 0;
-          return (
-            <StreamMessageItem
-              key={entry.key} msg={entry.message} conversationId={conversationId} normalizedThreadId={normalizedThreadId}
-              compact={compact} isDedicatedPartner={vm.isDedicatedPartner} highlighted={highlightedMsgId === entry.message.id}
-              isMidTurnSteer={entry.isMidTurnSteer} onInspectProcess={onInspectProcess}
-              showUnreadDivider={vm.unreadDividerMsgId === entry.message.id}
-              senderLabel={resolveSenderLabelFromMap(entry.message, vm.partnerNames)}
-              linkedThread={linkedThread} replyCount={replyCount}
-            />
-          );
-        }
-        return (
-          <PartnerTurnTrajectory
-            key={entry.key} turn={entry.turn} conversationId={conversationId}
-            threadId={normalizedThreadId} partnerName={vm.partnerNames[entry.turn.partnerId] ?? entry.turn.partnerId}
-            tickets={vm.scopePermissions} compact={compact}
-            segmentsOverride={entry.fallbackUnsegmented ? undefined : entry.segments}
-            isContinuation={!entry.isFirstSlice} isFinalSlice={entry.isLastSlice}
-            hasLaterToolsAfterSlice={entry.hasLaterToolsInTurn}
-          />
-        );
-      })}
-      {vm.scopeHandoffs.length > 0 ? <HandoffSubagentCluster handoffs={vm.scopeHandoffs} partnerNames={vm.partnerNames} /> : null}
-      {vm.fallbackPermissions.map((ticket) => (
-        <InlinePermissionBar key={ticket.requestId} ticket={ticket} partnerName={vm.partnerNames[ticket.partnerId] ?? ticket.partnerId} />
-      ))}
-      {renderExtraFooter ? renderExtraFooter(conversationId) : null}
-    </>
-  );
-}
-
-function resolveMatchingDeepLinkMsgId(
-  target: ParsedWorkbenchDeepLink | null,
-  conversationId: string,
-  normalizedThreadId: string | null,
-  visibleMessages: readonly ChatMessageRecord[],
-): string | null {
-  if (!target || !target.msgId) return null;
-  if (target.convId !== conversationId || (target.threadId ?? null) !== normalizedThreadId) return null;
+function resolveMatchingDeepLinkMsgId(target: ParsedWorkbenchDeepLink | null, conversationId: string, normalizedThreadId: string | null, visibleMessages: readonly ChatMessageRecord[]): string | null {
+  if (!target || !target.msgId || target.convId !== conversationId || (target.threadId ?? null) !== normalizedThreadId) return null;
   return visibleMessages.some((m) => m.id === target.msgId) ? target.msgId : null;
 }
 
-function resolveMatchingDeepLinkProcessMsg(
-  target: ParsedWorkbenchDeepLink | null,
-  conversationId: string,
-  normalizedThreadId: string | null,
-  visibleMessages: readonly ChatMessageRecord[],
-): ChatMessageRecord | null {
-  if (!target || !target.process) return null;
-  if (target.convId !== conversationId || (target.threadId ?? null) !== normalizedThreadId) return null;
+function resolveMatchingDeepLinkProcessMsg(target: ParsedWorkbenchDeepLink | null, conversationId: string, normalizedThreadId: string | null, visibleMessages: readonly ChatMessageRecord[]): ChatMessageRecord | null {
+  if (!target || !target.process || target.convId !== conversationId || (target.threadId ?? null) !== normalizedThreadId) return null;
   return visibleMessages.find((m) => m.id === target.process) ?? null;
 }
 
-function usePendingDeepLinkTargets(
-  conversationId: string,
-  normalizedThreadId: string | null,
-  visibleMessages: readonly ChatMessageRecord[],
-): { pendingMatchId: string | null; pendingProcessMsg: ChatMessageRecord | null } {
+function usePendingDeepLinkTargets(conversationId: string, normalizedThreadId: string | null, visibleMessages: readonly ChatMessageRecord[]) {
   const pendingTarget = useSyncExternalStore(subscribeDeepLinkTarget, getPendingDeepLinkTarget, getPendingDeepLinkTarget);
   return {
     pendingMatchId: resolveMatchingDeepLinkMsgId(pendingTarget, conversationId, normalizedThreadId, visibleMessages),
@@ -293,26 +165,31 @@ function scrollToDeepLinkMessage(container: HTMLDivElement | null, msgId: string
   if (!container) return;
   const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(msgId) : msgId;
   const targetEl = container.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`);
-  if (targetEl && typeof targetEl.scrollIntoView === 'function') {
-    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
+  if (targetEl && typeof targetEl.scrollIntoView === 'function') targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function useDeepLinkMessageHighlight(params: {
   pendingMatchId: string | null;
+  virtualRows: readonly ChatVirtualRow[];
   scrollRef: RefObject<HTMLDivElement | null>;
+  scrollToIndex: (index: number, align?: 'start' | 'center' | 'end') => void;
   pauseStickToBottom: () => void;
 }): string | null {
-  const { pendingMatchId, scrollRef, pauseStickToBottom } = params;
+  const { pendingMatchId, virtualRows, scrollRef, scrollToIndex, pauseStickToBottom } = params;
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!pendingMatchId) return;
     pauseStickToBottom();
-    scrollToDeepLinkMessage(scrollRef.current, pendingMatchId);
+    const rowIdx = findVirtualRowIndexByMessageId(virtualRows, pendingMatchId);
+    if (rowIdx >= 0) scrollToIndex(rowIdx, 'center');
+    const raf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(() => scrollToDeepLinkMessage(scrollRef.current, pendingMatchId))
+      : null;
     setHighlightedMsgId(pendingMatchId);
     clearPendingMessageTarget(pendingMatchId);
-  }, [pendingMatchId, pauseStickToBottom, scrollRef]);
+    return () => { if (raf !== null) window.cancelAnimationFrame(raf); };
+  }, [pendingMatchId, pauseStickToBottom, scrollRef, scrollToIndex, virtualRows]);
 
   useEffect(() => {
     if (!highlightedMsgId) return;
@@ -323,25 +200,12 @@ function useDeepLinkMessageHighlight(params: {
   return highlightedMsgId;
 }
 
-function computeStreamHasContent(vm: ScopeStreamViewModel): boolean {
-  return (
-    vm.visibleMessages.length > 0 ||
-    vm.activeTurns.length > 0 ||
-    vm.scopeHandoffs.length > 0 ||
-    vm.fallbackPermissions.length > 0
-  );
-}
-
 function normalizeTrajectoryHarness(raw: unknown): HarnessId | undefined {
   if (typeof raw !== 'string') return undefined;
   return (HARNESS_IDS as readonly string[]).includes(raw) ? (raw as HarnessId) : undefined;
 }
 
-function useProcessInspectionHandler(
-  conversationId: string,
-  normalizedThreadId: string | null,
-  pendingProcessMsg: ChatMessageRecord | null,
-) {
+function useProcessInspectionHandler(conversationId: string, normalizedThreadId: string | null, pendingProcessMsg: ChatMessageRecord | null) {
   const handleInspectProcess = useCallback((message: ChatMessageRecord): void => {
     if (message.senderKind !== 'partner' || !message.senderId) return;
     const ref = extractTrajectoryRef(message.meta);
@@ -367,44 +231,78 @@ function useProcessInspectionHandler(
   return handleInspectProcess;
 }
 
+function VirtualRowsViewport(props: {
+  vm: ScopeStreamViewModel;
+  conversationId: string;
+  normalizedThreadId: string | null;
+  compact: boolean;
+  emptyText: string;
+  highlightedMsgId: string | null;
+  range: { startIndex: number; endIndex: number; paddingTop: number; paddingBottom: number };
+  measureRowRef: (node: HTMLDivElement | null) => void;
+  onInspectProcess?: (message: ChatMessageRecord) => void;
+  renderExtraFooter?: (conversationId: string) => ReactNode;
+}) {
+  const { vm, conversationId, normalizedThreadId, compact, emptyText, highlightedMsgId, range, measureRowRef, onInspectProcess, renderExtraFooter } = props;
+  const visibleSlice = range.endIndex >= range.startIndex ? vm.virtualRows.slice(range.startIndex, range.endIndex + 1) : [];
+  return (
+    <div
+      className="mbot-chat-stream__virtual-list"
+      style={{ paddingTop: range.paddingTop, paddingBottom: range.paddingBottom }}
+      data-virtual-total-rows={vm.virtualRows.length}
+    >
+      {visibleSlice.map((row, offset) => (
+        <div key={row.key} ref={measureRowRef} data-virtual-index={range.startIndex + offset} className="mbot-virtual-row">
+          <ChatVirtualRowView
+            row={row} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact}
+            emptyText={emptyText} isDedicatedPartner={vm.isDedicatedPartner} highlightedMsgId={highlightedMsgId}
+            partnerNames={vm.partnerNames} scopePermissions={vm.scopePermissions} scopeHandoffs={vm.scopeHandoffs}
+            onInspectProcess={onInspectProcess} renderExtraFooter={renderExtraFooter}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ScopeMessageStream(props: ScopeMessageStreamProps) {
   const { conversationId, threadId = null, compact = false, renderExtraFooter } = props;
   const normalizedThreadId = threadId ?? null;
-  const vm = useScopeStreamModel(conversationId, normalizedThreadId);
+  const vm = useScopeStreamModel(conversationId, normalizedThreadId, Boolean(renderExtraFooter));
   const firstMessageId = vm.visibleMessages[0]?.id ?? null;
   const { pendingMatchId, pendingProcessMsg } = usePendingDeepLinkTargets(conversationId, normalizedThreadId, vm.visibleMessages);
   const handleInspectProcess = useProcessInspectionHandler(conversationId, normalizedThreadId, pendingProcessMsg);
-  const { scrollRef, contentRef, handleScroll, handleUserScrollIntent, triggerLoadOlder, pauseStickToBottom } = useStreamPaginationScroll({
-    scopeKey: vm.scopeKey, conversationId, normalizedThreadId,
-    hasMoreOlder: vm.hasMoreOlder, loadingOlder: vm.loadingOlder, firstMessageId,
-    suppressAutoScroll: pendingMatchId !== null,
-    deps: [vm.visibleMessages.length, vm.activeTurns, vm.fallbackPermissions.length, vm.scopeKey],
+  const pagination = useStreamPaginationScroll({
+    scopeKey: vm.scopeKey, conversationId, normalizedThreadId, hasMoreOlder: vm.hasMoreOlder, loadingOlder: vm.loadingOlder,
+    firstMessageId, suppressAutoScroll: pendingMatchId !== null, deps: [vm.virtualRows.length, vm.activeTurns, vm.scopeKey],
   });
-  const highlightedMsgId = useDeepLinkMessageHighlight({ pendingMatchId, scrollRef, pauseStickToBottom });
-  const hasContent = computeStreamHasContent(vm);
+  const virtualizer = useChatVirtualizer({
+    scopeKey: vm.scopeKey, rows: vm.virtualRows, scrollRef: pagination.scrollRef, gapPx: compact ? 12 : 22,
+    isStickToBottom: pagination.isStickToBottom, compensateScrollTop: pagination.compensateScrollTop, scrollToOffset: pagination.scrollToOffset,
+  });
+  const highlightedMsgId = useDeepLinkMessageHighlight({
+    pendingMatchId, virtualRows: vm.virtualRows, scrollRef: pagination.scrollRef,
+    scrollToIndex: virtualizer.scrollToIndex, pauseStickToBottom: pagination.pauseStickToBottom,
+  });
   const emptyText = normalizedThreadId === null ? '暂无消息，在下方输入内容开始协作。' : '暂无话题回复，发送第一条回复开启讨论。';
 
   return (
     <div
-      ref={scrollRef}
-      onScroll={handleScroll}
-      onWheel={handleUserScrollIntent}
-      onTouchStart={handleUserScrollIntent}
-      onPointerDown={handleUserScrollIntent}
+      ref={pagination.scrollRef} tabIndex={-1}
+      onScroll={() => { pagination.handleScroll(); virtualizer.handleVirtualScroll(); }}
+      onWheel={pagination.handleUserScrollIntent} onTouchStart={pagination.handleUserScrollIntent}
+      onPointerDown={pagination.handleUserScrollIntent} onKeyDown={pagination.handleUserKeyDown}
       className={`mbot-chat-stream ${compact ? 'mbot-chat-stream--compact' : ''}`}
     >
-      <div ref={contentRef} className="mbot-chat-stream__col">
-        <StreamHistoryBanner
-          loadingOlder={vm.loadingOlder} hasMoreOlder={vm.hasMoreOlder}
-          hasMessages={vm.visibleMessages.length > 0} onLoadOlder={triggerLoadOlder}
-        />
-        <ScopeStreamEntries
-          vm={vm} conversationId={conversationId} normalizedThreadId={normalizedThreadId}
-          compact={compact} highlightedMsgId={highlightedMsgId} hasContent={hasContent} emptyText={emptyText}
+      <div ref={pagination.contentRef} className="mbot-chat-stream__col">
+        <StreamHistoryBanner loadingOlder={vm.loadingOlder} hasMoreOlder={vm.hasMoreOlder} hasMessages={vm.visibleMessages.length > 0} onLoadOlder={pagination.triggerLoadOlder} />
+        <VirtualRowsViewport
+          vm={vm} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact} emptyText={emptyText}
+          highlightedMsgId={highlightedMsgId} range={virtualizer.range} measureRowRef={virtualizer.measureRowRef}
           onInspectProcess={vm.isGroupChat ? handleInspectProcess : undefined} renderExtraFooter={renderExtraFooter}
         />
       </div>
-      <SelectionQuoteToolbar conversationId={conversationId} threadId={normalizedThreadId} containerRef={scrollRef} disabled={vm.isArchived} />
+      <SelectionQuoteToolbar conversationId={conversationId} threadId={normalizedThreadId} containerRef={pagination.scrollRef} disabled={vm.isArchived} />
     </div>
   );
 }

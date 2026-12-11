@@ -17,6 +17,7 @@ import {
   applyPendingPermissionsSnapshot, applyStreamEnvelope, createInitialDaemonState,
   deriveCollaborationTitle, mergeConversationMessages, sortConversationsDescending, type DaemonState,
 } from './daemonState.ts';
+import { applyLatestPageWithScopeLru, evictInactiveScopeMemory } from './scopeMemoryLru.ts';
 import { createSseController, defaultEventSourceFactory, runBootstrap, type EventSourceLike, type StoreRuntime } from './daemonSse.ts';
 import { hydrateConversationDetailNonFatal } from './activeTurnsReconcile.ts';
 import { buildPhase4Actions, executeNonFatalImportScan, type CreateAndSendInput, type Phase4StoreActions } from './daemonStorePhase4.ts';
@@ -124,49 +125,23 @@ async function fetchMessagesPageCompat(
   };
 }
 
-function applyLatestPageToScope(
-  prev: DaemonState,
-  scopeKey: string,
-  page: MessagePageResult,
-): Pick<DaemonState, 'messagesByScope' | 'hasMoreOlderByScope' | 'oldestRowIdByScope'> {
-  const merged = mergeConversationMessages(prev.messagesByScope[scopeKey] ?? [], page.messages);
-  const prevOldest = prev.oldestRowIdByScope[scopeKey] ?? null;
-  const keepPrevPagination =
-    prevOldest !== null && page.oldestRowId !== null && prevOldest < page.oldestRowId && scopeKey in prev.hasMoreOlderByScope;
-  return {
-    messagesByScope: { ...prev.messagesByScope, [scopeKey]: merged },
-    hasMoreOlderByScope: {
-      ...prev.hasMoreOlderByScope,
-      [scopeKey]: keepPrevPagination ? Boolean(prev.hasMoreOlderByScope[scopeKey]) : page.hasMore,
-    },
-    oldestRowIdByScope: {
-      ...prev.oldestRowIdByScope,
-      [scopeKey]: merged[0]?.rowId ?? page.oldestRowId ?? prevOldest,
-    },
-  };
-}
-
 function buildThreadSelectionActions(rt: StoreRuntime): Pick<
   DaemonStore,
   'selectConversation' | 'openThread' | 'closeThread' | 'startOrOpenThread' | 'loadOlderMessages' | 'fetchMessageTrajectory' | 'fetchSessionTrajectory'
 > {
   return {
     async selectConversation(conversationId) {
-      rt.setState((prev) => ({
-        ...prev,
-        activeConversationId: conversationId,
-        activeThreadId: null,
+      rt.setState((prev) => evictInactiveScopeMemory({
+        ...prev, activeConversationId: conversationId, activeThreadId: null,
         openSubagentPanes: prev.activeConversationId === conversationId ? prev.openSubagentPanes : [],
-      }));
+      }, conversationId ? toScopeKey(conversationId, null) : undefined));
       if (conversationId) await rt.loadConversationScope(conversationId);
     },
     async openThread(conversationId, threadId) {
       rt.setState((prev) => ({ ...prev, activeConversationId: conversationId, activeThreadId: threadId }));
-      const page = await fetchMessagesPageCompat(rt.getClient(), {
-        conversationId, threadId, latest: true, limit: LATEST_MESSAGES_LIMIT,
-      });
+      const page = await fetchMessagesPageCompat(rt.getClient(), { conversationId, threadId, latest: true, limit: LATEST_MESSAGES_LIMIT });
       const scopeKey = toScopeKey(conversationId, threadId);
-      rt.setState((prev) => ({ ...prev, ...applyLatestPageToScope(prev, scopeKey, page) }));
+      rt.setState((prev) => applyLatestPageWithScopeLru(prev, scopeKey, page, mergeConversationMessages));
       const isGroup = isTrueMultiMemberGroupChat(rt.getState().conversations.find((c) => c.id === conversationId));
       void loadConversationQueueNonFatal(rt.getState().daemonBaseUrl || rt.getClient().baseUrl, rt.setState, conversationId, threadId, undefined, isGroup);
     },
@@ -349,13 +324,12 @@ async function hydrateConversationScope(
   const readSeq = Math.max(current.latestSeq, maxRootSeq, current.lastReadSeqByConv[conversationId] ?? 0);
   const nextReadMap = { ...current.lastReadSeqByConv, [conversationId]: readSeq };
   writeStoredLastReadSeq(nextReadMap);
-  setState((prev) => ({
+  setState((prev) => applyLatestPageWithScopeLru({
     ...prev,
     threadsByConv: { ...prev.threadsByConv, [conversationId]: threads },
-    ...applyLatestPageToScope(prev, rootScope, rootPage),
     handoffsByConv: { ...prev.handoffsByConv, [conversationId]: handoffs },
     lastReadSeqByConv: nextReadMap,
-  }));
+  }, rootScope, rootPage, mergeConversationMessages));
   void loadConversationManagedHarnessesNonFatal(current.daemonBaseUrl || client.baseUrl, setState, conversationId);
   const isGroup = isTrueMultiMemberGroupChat(current.conversations.find((c) => c.id === conversationId));
   void loadConversationQueueNonFatal(current.daemonBaseUrl || client.baseUrl, setState, conversationId, null, fetchFn, isGroup);

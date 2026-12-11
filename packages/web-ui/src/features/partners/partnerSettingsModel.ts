@@ -7,12 +7,15 @@
 import {
   extractSmartRouteId,
   toScopeKey,
+  type CapabilitySkillRecord,
   type CatalogModelEntry,
   type ChatMessageRecord,
   type ConversationRecord,
+  type PartnerSkillGrant,
   type RegisteredPartnerRecord,
   type RoutineRecord,
   type ScopeKey,
+  type SkillPoolKind,
   type SmartRouteRecord,
 } from '../../types/index.ts';
 import { isDefaultPartnerId, type PartnerEditorDraft } from './partnerEditorModel.ts';
@@ -57,6 +60,89 @@ export interface CapabilityToggleItem {
   readonly enabled: boolean;
   readonly pinned?: boolean;
   readonly meta?: string;
+  readonly pool?: SkillPoolKind;
+}
+
+export function mergePartnerSkillPoolItems(
+  globalSkills: readonly CapabilitySkillRecord[],
+  botSkills: readonly CapabilitySkillRecord[] | undefined,
+  skillGrants: Readonly<Record<string, PartnerSkillGrant>>,
+): CapabilityToggleItem[] {
+  const map = new Map<string, CapabilityToggleItem>();
+  for (const s of globalSkills) {
+    const pool: SkillPoolKind = s.pool === 'bot' ? 'bot' : 'global';
+    const grant = skillGrants[s.id];
+    map.set(s.id, {
+      id: s.id,
+      name: s.name || s.id,
+      description: s.description || (pool === 'bot' ? 'Bot 专用库技能包' : '全局共享技能包'),
+      enabled: Boolean(grant?.enabled),
+      pinned: Boolean(grant?.pinned),
+      pool,
+      meta: pool === 'bot' ? 'Bot 专用库' : '全局',
+    });
+  }
+  for (const s of botSkills ?? []) {
+    const grant = skillGrants[s.id];
+    map.set(s.id, {
+      id: s.id,
+      name: s.name || s.id,
+      description: s.description || 'Bot 专用库技能包',
+      enabled: Boolean(grant?.enabled),
+      pinned: Boolean(grant?.pinned),
+      pool: 'bot',
+      meta: 'Bot 专用库',
+    });
+  }
+  for (const [id, grant] of Object.entries(skillGrants)) {
+    if (!map.has(id)) {
+      map.set(id, {
+        id,
+        name: id,
+        description: '已配置技能授权',
+        enabled: Boolean(grant.enabled),
+        pinned: Boolean(grant.pinned),
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
+function syncSkillsTextToken(skillsText: string, skillId: string, enabled: boolean): string {
+  const tokens = skillsText.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+  const next = enabled
+    ? (tokens.includes(skillId) ? tokens : [...tokens, skillId])
+    : tokens.filter((t) => t !== skillId);
+  return next.join(', ');
+}
+
+export function buildSkillGrantTogglePatch(
+  draft: Pick<PartnerEditorDraft, 'skillGrants' | 'skillsText'>,
+  skillId: string,
+  enabled: boolean,
+): Pick<PartnerEditorDraft, 'skillGrants' | 'skillsText'> {
+  const prev = draft.skillGrants[skillId];
+  return {
+    skillGrants: {
+      ...draft.skillGrants,
+      [skillId]: { enabled, pinned: enabled ? Boolean(prev?.pinned) : false },
+    },
+    skillsText: syncSkillsTextToken(draft.skillsText, skillId, enabled),
+  };
+}
+
+export function buildSkillPinTogglePatch(
+  draft: Pick<PartnerEditorDraft, 'skillGrants' | 'skillsText'>,
+  skillId: string,
+  pinned: boolean,
+): Pick<PartnerEditorDraft, 'skillGrants' | 'skillsText'> {
+  return {
+    skillGrants: {
+      ...draft.skillGrants,
+      [skillId]: { enabled: true, pinned },
+    },
+    skillsText: syncSkillsTextToken(draft.skillsText, skillId, true),
+  };
 }
 
 export interface FoldedCapabilityGroup<T extends CapabilityToggleItem> {

@@ -19,6 +19,7 @@ export type DispatchJobStatus = (typeof DISPATCH_JOB_STATUSES)[number];
 export type DispatchJobTargetKind = 'subagent' | 'partner';
 export type DispatchJobMode = 'read_only' | 'write';
 export type DispatchJobDelivery = 'new' | 'queue' | 'steer' | 'preempt';
+export type DispatchWakePolicy = 'each' | 'on_error_or_wave_idle' | 'never';
 export type WorkerQuestionStatus = 'pending' | 'answered' | 'dismissed';
 
 export interface DispatchJobRecord {
@@ -37,6 +38,8 @@ export interface DispatchJobRecord {
   readonly title: string;
   readonly brief: string;
   readonly affairKey: string | null;
+  readonly waveId: string | null;
+  readonly wakePolicy: DispatchWakePolicy;
   readonly blockedByJobIds: readonly string[];
   readonly priority: number;
   readonly resultSummary: string | null;

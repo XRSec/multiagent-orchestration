@@ -11,10 +11,13 @@ import type { EngineQuotaBucket, EngineRuntimeStatus } from '../../types/index.t
 import {
   QuotaBar,
   QuotaStaleBanner,
-  clampQuotaPercent,
   classifyQuotaWindow,
+  formatQuotaRemainingLabel,
+  formatQuotaResetTimeLabel,
   formatQuotaUpdatedAt,
   formatQuotaWindowTag,
+  normalizeQuotaPercent,
+  partitionQuotaGroupsByPool,
   resolveQuotaNotice,
 } from './QuotaBar.tsx';
 
@@ -25,18 +28,12 @@ export const AUTH_SOURCE_LABELS: Record<EngineRuntimeStatus['authSource'], strin
   unauthenticated: '未登录',
 };
 
-function formatResetTimeLabel(isoOrRaw: string | null): string {
-  if (!isoOrRaw) return '重置时间未知';
-  const ts = Date.parse(isoOrRaw);
-  if (!Number.isFinite(ts)) return `重置: ${isoOrRaw}`;
-  return `重置: ${new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
-}
-
 function QuotaBucketRow({ bucket }: { readonly bucket: EngineQuotaBucket }) {
-  const remainingPct = Math.round(clampQuotaPercent(bucket.remainingPercent));
-  const usedPct = 100 - remainingPct;
+  const remainingPct = normalizeQuotaPercent(bucket.remainingPercent);
+  const remainingLabel = formatQuotaRemainingLabel(remainingPct);
+  const usedPct = remainingPct === null ? null : 100 - remainingPct;
   const windowKind = classifyQuotaWindow(bucket.window);
-  const resetLabel = formatResetTimeLabel(bucket.resetTime);
+  const resetLabel = formatQuotaResetTimeLabel(bucket.resetTime);
   return (
     <div className="mbot-eng-quota-row">
       <div className="mbot-eng-quota-row__top">
@@ -44,13 +41,13 @@ function QuotaBucketRow({ bucket }: { readonly bucket: EngineQuotaBucket }) {
           <span>{bucket.label}</span>
           <Badge tone={windowKind === '5h' ? 'info' : 'neutral'} size="xs">{formatQuotaWindowTag(bucket.window)}</Badge>
         </span>
-        <span className="mbot-eng-quota-row__meta">{`剩余 ${remainingPct}% · ${resetLabel}`}</span>
+        <span className="mbot-eng-quota-row__meta">{`${remainingLabel} · ${resetLabel}`}</span>
       </div>
       <QuotaBar
         usedPercent={usedPct}
         showRemaining
         ariaLabel={`${bucket.label} ${bucket.window} 配额`}
-        ariaValueText={`剩余 ${remainingPct}%`}
+        ariaValueText={remainingLabel}
       />
     </div>
   );
@@ -58,12 +55,21 @@ function QuotaBucketRow({ bucket }: { readonly bucket: EngineQuotaBucket }) {
 
 function QuotaGroupsBody({ groups, emptyCopy }: { readonly groups: EngineRuntimeStatus['quotaGroups']; readonly emptyCopy: string }) {
   if (groups.length === 0) return <div className="mbot-eng-quota-empty">{emptyCopy}</div>;
+  const poolSections = partitionQuotaGroupsByPool(groups);
+  const showPoolHeaders = poolSections.length > 1 || poolSections.some((s) => s.pool === 'gemini' || s.pool === '3p');
   return (
-    <div className="mbot-eng-quota-groups">
-      {groups.map((grp) => (
-        <div key={grp.groupName} className="mbot-eng-quota-group">
-          <div className="mbot-eng-quota-group__title">{grp.groupName}</div>
-          {grp.buckets.map((b) => <QuotaBucketRow key={b.id} bucket={b} />)}
+    <div className="mbot-eng-quota-pools">
+      {poolSections.map((sec) => (
+        <div key={sec.pool} className="mbot-eng-quota-pool" data-pool={sec.pool}>
+          {showPoolHeaders ? <div className="mbot-eng-quota-pool__title">{sec.title}</div> : null}
+          <div className="mbot-eng-quota-groups">
+            {sec.groups.map((grp) => (
+              <div key={grp.groupName} className="mbot-eng-quota-group">
+                <div className="mbot-eng-quota-group__title">{grp.groupName}</div>
+                {grp.buckets.map((b) => <QuotaBucketRow key={b.id} bucket={b} />)}
+              </div>
+            ))}
+          </div>
         </div>
       ))}
     </div>

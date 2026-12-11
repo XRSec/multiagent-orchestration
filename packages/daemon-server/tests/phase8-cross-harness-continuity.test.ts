@@ -405,7 +405,7 @@ describe('Phase 8 cross-harness continuity & Smart Route failover', () => {
 
     try {
       await daemon.service.coordinator.reloadPartners();
-      const runtimeAgyPath = path.join(stateDir, 'runtime', 'agy', '.agents', 'agents', 'router-bot.md');
+      const runtimeAgyPath = path.join(stateDir, 'runtime', 'agy', 'partners', 'router-bot', '.agents', 'agents', 'router-bot.md');
       assert.match(fs.readFileSync(runtimeAgyPath, 'utf8'), /^model:\s*"flash"$/m);
 
       const conv = await daemon.service.coordinator.createConversation({

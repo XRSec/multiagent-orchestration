@@ -35,6 +35,7 @@ import {
 import { ConversationMemberStore } from '../db/conversation-member-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
+import { resolveEnabledPartnerSkillIds, syncPartnerBotSkillSymlinks } from '../capabilities/index.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 import type { StreamEmitter } from './scope-turn-handler.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
@@ -302,6 +303,7 @@ function cleanupCompiledArtifacts(
   fs.rmSync(path.join(compiledRootDir, 'skills', partnerId), { recursive: true, force: true });
   fs.rmSync(path.join(compiledRootDir, 'claude-agents', `${partnerId}.md`), { force: true });
   fs.rmSync(path.join(runtimeAgyDir, '.agents', 'agents', `${partnerId}.md`), { force: true });
+  fs.rmSync(path.join(runtimeAgyDir, 'partners', partnerId), { recursive: true, force: true });
   fs.rmSync(path.join(runtimeClaudeDir, 'prompts', `${partnerId}.md`), { force: true });
   fs.rmSync(path.join(runtimeClaudeDir, 'rosters', `${partnerId}.json`), { force: true });
 }
@@ -373,6 +375,7 @@ export class PartnerCrudService {
     writePartnerFiles(workspaceDir, manifest, parsed.soulMarkdown, mcpConfig);
     try {
       await loadPartnerSourceBundle(workspaceDir);
+      syncPartnerBotSkillSymlinks(registry.stateDir, workspaceDir, resolveEnabledPartnerSkillIds(manifest));
       await this.#sessionPool.invalidatePartnerCache(id, false);
       const targetHarness: HarnessId = parsed.defaultHarness ?? 'agy';
       await registry.syncPartner(id, targetHarness);
@@ -421,6 +424,7 @@ export class PartnerCrudService {
       throw new PartnerCrudError(400, 'VALIDATION_ERROR', error instanceof Error ? error.message : String(error));
     }
 
+    syncPartnerBotSkillSymlinks(registry.stateDir, loc.partnerDir, resolveEnabledPartnerSkillIds(manifest));
     await this.#sessionPool.invalidatePartnerCache(id, false);
     await this.#sessionPool.invalidateIdleDependents(id);
     const targetHarness: HarnessId =

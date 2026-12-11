@@ -34,6 +34,7 @@ import {
   SettledExecutionSummary,
 } from './SettledExecutionSummary.tsx';
 import { getPartnerAvatarStyle, getPartnerInitials } from './TrajectoryTree.tsx';
+import { ModelFallbackNoticeBadge, TurnReauthBanner } from './TurnDiagnosticBanners.tsx';
 import { isSuppressedPartnerMessage, summarizeStepGroup } from './trajectoryModel.ts';
 import './chat.css';
 import './interleavedSegments.css';
@@ -180,8 +181,13 @@ function resolveTurnErrorText(message: ChatMessageRecord): string {
   return '执行失败，请稍后重试。';
 }
 
+function readTurnErrorCode(message: ChatMessageRecord): string | null {
+  const raw = message.meta?.code ?? message.meta?.errorCode ?? message.meta?.authDiagnostics?.code;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
 function TurnErrorCard({ message }: { message: ChatMessageRecord }) {
-  const code = typeof message.meta?.code === 'string' && message.meta.code.trim() ? message.meta.code.trim() : null;
+  const code = readTurnErrorCode(message);
   const text = resolveTurnErrorText(message);
   return (
     <div className="mbot-msg-error-card" role="alert" data-testid="turn-error-card">
@@ -191,6 +197,7 @@ function TurnErrorCard({ message }: { message: ChatMessageRecord }) {
         {code ? <Badge tone="outline" size="xs" mono>{code}</Badge> : null}
       </div>
       <div className="mbot-msg-error-card__body chat-content-text">{text}</div>
+      <TurnReauthBanner message={message} />
     </div>
   );
 }
@@ -317,19 +324,30 @@ function hasPartnerProcessContent(
   return trajectory.toolCalls.length > 0 || trajectory.thinking.trim().length > 0;
 }
 
+function resolvePartnerProseSegments(message: ChatMessageRecord, isUser: boolean) {
+  if (isUser) return { processSegments: [] as TurnTrajectorySegment[], rawProse: message.content };
+  const segments = extractTrajectorySegments(message.meta?.trajectory);
+  const { processSegments, finalProse } = partitionSettledSegments(segments, message.content);
+  return { processSegments, rawProse: finalProse };
+}
+
+function isSyntheticToolPlaceholderProse(
+  isUser: boolean,
+  rawProse: string,
+  trajectory: HistoricalTrajectoryData | null,
+): boolean {
+  if (isUser || !trajectory || trajectory.toolCalls.length === 0) return false;
+  return /^\[Executed \d+ tool steps?\]$/i.test(rawProse.trim());
+}
+
 function resolveProseAndCopy(
   message: ChatMessageRecord,
   isUser: boolean,
   isTurnError: boolean,
   trajectory: HistoricalTrajectoryData | null,
 ) {
-  const segments = isUser ? [] : extractTrajectorySegments(message.meta?.trajectory);
-  const { processSegments, finalProse } = isUser
-    ? { processSegments: [] as TurnTrajectorySegment[], finalProse: message.content }
-    : partitionSettledSegments(segments, message.content);
-  const rawProse = isUser ? message.content : finalProse;
-  const isSyntheticToolPlaceholder = !isUser && /^\[Executed \d+ tool steps?\]$/i.test(rawProse.trim()) && Boolean(trajectory && trajectory.toolCalls.length > 0);
-  const proseContent = isSyntheticToolPlaceholder ? '' : rawProse;
+  const { processSegments, rawProse } = resolvePartnerProseSegments(message, isUser);
+  const proseContent = isSyntheticToolPlaceholderProse(isUser, rawProse, trajectory) ? '' : rawProse;
   const trimmedProse = proseContent.trim();
   const showProse = trimmedProse.length > 0 && (isUser || trimmedProse !== 'NO_REPLY');
   const copySource = isTurnError
@@ -403,6 +421,7 @@ function MessageBubbleContent(props: {
         isUser={isUser} isTurnError={isTurnError} message={message} proseContent={proseContent}
         attachments={attachments} showProse={showProse} onPreview={onPreview}
       />
+      {!isUser && !isTurnError ? <ModelFallbackNoticeBadge message={message} /> : null}
     </>
   );
 }

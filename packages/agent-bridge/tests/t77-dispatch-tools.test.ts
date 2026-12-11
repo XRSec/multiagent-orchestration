@@ -15,7 +15,9 @@ import {
   DISPATCH_UNAVAILABLE_CODE,
   createCodemodeDispatchTools,
   createCodemodeToolsApi,
+  describeCodemodeTools,
   executeCodemode,
+  type DispatchWakePolicy,
   type GroupDispatchToolBridge,
 } from '../src/codemode/index.ts';
 import { createDefaultBuiltInArtifact } from '../src/index.ts';
@@ -344,5 +346,137 @@ describe('Track T77 Part A: Codemode Group Dispatch & Verify Lock Tools', () => 
         `CODEMODE_TOOL_DESCRIPTOR missing ${toolName}`,
       );
     }
+  });
+});
+
+describe('Track T93 Part A: Wave, WakePolicy, and RepoRoot Dispatch Extensions', () => {
+  it('forwards trimmed waveId, wakePolicy, and repoRoot in dispatch_job and omits blank optional strings', async () => {
+    const { calls, bridge } = makeMockBridge();
+    const tools = createCodemodeDispatchTools(bridge);
+
+    const policies: readonly DispatchWakePolicy[] = ['each', 'on_error_or_wave_idle', 'never'];
+    for (const [idx, wakePolicy] of policies.entries()) {
+      await tools.dispatch_job({
+        target: 'lead-code',
+        mode: 'write',
+        writePaths: [`packages/agent-bridge/src/file-${idx}.ts`],
+        title: `Wave lane ${idx}`,
+        brief: `Implement lane ${idx}`,
+        waveId: `  wave-t93-${idx}  `,
+        wakePolicy,
+        repoRoot: '  repos/multiagent-orchestration  ',
+      });
+      assert.deepEqual(calls.dispatchJob[idx], {
+        target: 'lead-code',
+        mode: 'write',
+        writePaths: [`packages/agent-bridge/src/file-${idx}.ts`],
+        title: `Wave lane ${idx}`,
+        brief: `Implement lane ${idx}`,
+        waveId: `wave-t93-${idx}`,
+        wakePolicy,
+        repoRoot: 'repos/multiagent-orchestration',
+      });
+    }
+
+    await tools.dispatch_job({
+      target: 'lead-code',
+      title: 'Blank optionals',
+      brief: 'Verify blank waveId and repoRoot are omitted',
+      waveId: '   ',
+      repoRoot: '',
+    });
+    assert.deepEqual(calls.dispatchJob[3], {
+      target: 'lead-code',
+      title: 'Blank optionals',
+      brief: 'Verify blank waveId and repoRoot are omitted',
+    });
+  });
+
+  it('rejects invalid wakePolicy and non-string waveId or repoRoot with [DISPATCH_INVALID_INPUT]', async () => {
+    const { bridge } = makeMockBridge();
+    const tools = createCodemodeDispatchTools(bridge);
+
+    await assert.rejects(
+      () => tools.dispatch_job({ target: 'lead-code', title: 'T', brief: 'B', wakePolicy: 'always' as never }),
+      INVALID_RE,
+    );
+    await assert.rejects(
+      () => tools.dispatch_job({ target: 'lead-code', title: 'T', brief: 'B', wakePolicy: 42 as never }),
+      INVALID_RE,
+    );
+    await assert.rejects(
+      () => tools.dispatch_job({ target: 'lead-code', title: 'T', brief: 'B', waveId: 123 as never }),
+      INVALID_RE,
+    );
+    await assert.rejects(
+      () => tools.dispatch_job({ target: 'lead-code', title: 'T', brief: 'B', repoRoot: ['repos/a'] as never }),
+      INVALID_RE,
+    );
+  });
+
+  it('forwards and validates repoRoot in acquire_verify_lock and release_verify_lock', async () => {
+    const { calls, bridge } = makeMockBridge();
+    const tools = createCodemodeDispatchTools(bridge);
+
+    const lock = await tools.acquire_verify_lock({
+      label: '  wave-verify  ',
+      ttlMs: 45000.8,
+      repoRoot: '  repos/main  ',
+    });
+    assert.deepEqual(lock, { acquired: true, token: 'vlock-1' });
+    assert.deepEqual(calls.acquireVerifyLock[0], {
+      label: 'wave-verify',
+      ttlMs: 45000,
+      repoRoot: 'repos/main',
+    });
+
+    await tools.acquire_verify_lock({ label: 'no-root', repoRoot: '   ' });
+    assert.deepEqual(calls.acquireVerifyLock[1], { label: 'no-root' });
+
+    const released = await tools.release_verify_lock({
+      token: '  vlock-1  ',
+      repoRoot: '  repos/main  ',
+    });
+    assert.deepEqual(released, { released: true });
+    assert.deepEqual(calls.releaseVerifyLock[0], {
+      token: 'vlock-1',
+      repoRoot: 'repos/main',
+    });
+
+    await tools.release_verify_lock({ token: 'vlock-1', repoRoot: '  ' });
+    assert.deepEqual(calls.releaseVerifyLock[1], { token: 'vlock-1' });
+
+    await assert.rejects(() => tools.acquire_verify_lock({ repoRoot: 99 as never }), INVALID_RE);
+    await assert.rejects(() => tools.release_verify_lock({ token: 'vlock-1', repoRoot: {} as never }), INVALID_RE);
+  });
+
+  it('includes waveId, wakePolicy, and repoRoot in describeCodemodeTools schemas', () => {
+    const res = describeCodemodeTools({
+      names: ['dispatch_job', 'acquire_verify_lock', 'release_verify_lock'],
+    });
+    assert.equal(res.unknownNames, undefined);
+    assert.deepEqual(
+      res.tools.map((entry) => entry.name),
+      ['dispatch_job', 'acquire_verify_lock', 'release_verify_lock'],
+    );
+
+    const [dispatchSchema, acquireSchema, releaseSchema] = res.tools;
+    assert.ok(dispatchSchema && acquireSchema && releaseSchema);
+
+    assert.match(dispatchSchema.signature, /\bwaveId\?/);
+    assert.match(dispatchSchema.signature, /\bwakePolicy\?/);
+    assert.match(dispatchSchema.signature, /\brepoRoot\?/);
+    const dispatchProps = (dispatchSchema.inputSchema as { properties: Record<string, Record<string, unknown>> }).properties;
+    assert.deepEqual(dispatchProps.waveId, { type: 'string' });
+    assert.deepEqual(dispatchProps.wakePolicy, { type: 'string', enum: ['each', 'on_error_or_wave_idle', 'never'] });
+    assert.deepEqual(dispatchProps.repoRoot, { type: 'string' });
+
+    assert.match(acquireSchema.signature, /\brepoRoot\?/);
+    const acquireProps = (acquireSchema.inputSchema as { properties: Record<string, Record<string, unknown>> }).properties;
+    assert.deepEqual(acquireProps.repoRoot, { type: 'string' });
+
+    assert.match(releaseSchema.signature, /\brepoRoot\?/);
+    const releaseProps = (releaseSchema.inputSchema as { properties: Record<string, Record<string, unknown>> }).properties;
+    assert.deepEqual(releaseProps.repoRoot, { type: 'string' });
   });
 });

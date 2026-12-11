@@ -22,9 +22,10 @@ import {
   Users,
 } from 'lucide-react';
 import { Badge, Button, Dialog, Input, SegmentedControl, Textarea, Tooltip, type BadgeTone } from '../../components/ui/index.ts';
-import type { DiscoveredSkillSource, SkillUpdateStatus } from '../../types/index.ts';
+import type { DiscoveredSkillSource, RegisteredPartnerRecord, SkillPoolKind, SkillUpdateStatus } from '../../types/index.ts';
 import { openFileViewer } from '../file-viewer/index.ts';
 import { copyTextToClipboard } from '../sidebar/conversationRowActions.ts';
+import { SkillPoolTargetFields } from './CapabilitiesImportDialogs.tsx';
 import type { AbstractCapabilityItem, CapabilityKind } from './capabilitiesModel.ts';
 
 export interface SkillFormState {
@@ -33,6 +34,8 @@ export interface SkillFormState {
   name: string;
   description: string;
   content: string;
+  pool?: SkillPoolKind;
+  partnerId?: string;
 }
 
 export interface McpFormState {
@@ -50,6 +53,7 @@ const SKILL_SOURCE_TONE: Record<DiscoveredSkillSource, BadgeTone> = {
   'gemini-native': 'thinking',
   workspace: 'info',
   mbot: 'ok',
+  'bot-pool': 'info',
   partner: 'neutral',
 };
 
@@ -116,7 +120,18 @@ export function CapabilitiesHeader({
 }
 
 function SkillSourceBadge({ item }: { readonly item: AbstractCapabilityItem }) {
-  const isExternal = Boolean(item.skillSource && item.skillSource !== 'mbot');
+  if (item.skillSource === 'mbot') {
+    return (
+      <>
+        <Badge tone="ok" size="xs">{item.sourceBadge ?? 'MBot'}</Badge>
+        <Badge tone="outline" size="xs">全局</Badge>
+      </>
+    );
+  }
+  if (item.skillSource === 'bot-pool') {
+    return <Badge tone="info" size="xs">{item.sourceBadge ?? 'Bot 专用库'}</Badge>;
+  }
+  const isExternal = Boolean(item.skillSource);
   const sourceEl = item.sourceBadge && item.skillSource ? (
     <Badge tone={SKILL_SOURCE_TONE[item.skillSource]} size="xs">{item.sourceBadge}</Badge>
   ) : null;
@@ -229,14 +244,58 @@ export function AbstractCapabilityCard({
   );
 }
 
+function SkillEditorFormBody({
+  form,
+  partners,
+  saving,
+  onChange,
+  onSubmit,
+}: {
+  readonly form: SkillFormState;
+  readonly partners: readonly RegisteredPartnerRecord[];
+  readonly saving: boolean;
+  readonly onChange: (next: SkillFormState) => void;
+  readonly onSubmit: (e: FormEvent) => void;
+}) {
+  return (
+    <form id="mbot-cap-skill-form" className="mbot-cap-modal-form" onSubmit={onSubmit}>
+      <div className="mbot-cap-form__row">
+        <Input size="sm" placeholder="Skill ID (如 code-audit)" aria-label="Skill ID" value={form.id} disabled={form.mode === 'edit'} onChange={(e) => onChange({ ...form, id: e.target.value })} />
+        <Input size="sm" placeholder="显示名称" aria-label="Skill 名称" value={form.name} onChange={(e) => onChange({ ...form, name: e.target.value })} />
+      </div>
+      {form.mode === 'create' ? (
+        <SkillPoolTargetFields
+          pool={form.pool ?? 'global'}
+          partnerId={form.partnerId ?? ''}
+          partners={partners}
+          disabled={saving}
+          onPoolChange={(pool) => onChange({ ...form, pool })}
+          onPartnerChange={(partnerId) => onChange({ ...form, partnerId })}
+        />
+      ) : (
+        <div className="mbot-cap-pool-edit-row">
+          <span className="mbot-cap-pool-label">所属技能池</span>
+          <Badge tone={form.pool === 'bot' ? 'info' : 'outline'} size="xs">
+            {form.pool === 'bot' ? 'Bot 专用库 (bot-skills)' : '全局 (Global)'}
+          </Badge>
+        </div>
+      )}
+      <Input size="sm" placeholder="一句话职责描述" aria-label="Skill 描述" value={form.description} onChange={(e) => onChange({ ...form, description: e.target.value })} />
+      <Textarea rows={6} placeholder="SKILL.md 指令与流程正文（可选）" aria-label="Skill 正文" value={form.content} onChange={(e) => onChange({ ...form, content: e.target.value })} />
+    </form>
+  );
+}
+
 export function SkillEditorDialog({
   form,
+  partners = [],
   saving,
   onChange,
   onClose,
   onSubmit,
 }: {
   readonly form: SkillFormState | null;
+  readonly partners?: readonly RegisteredPartnerRecord[];
   readonly saving: boolean;
   readonly onChange: (next: SkillFormState) => void;
   readonly onClose: () => void;
@@ -247,7 +306,7 @@ export function SkillEditorDialog({
       open={form !== null}
       onClose={() => !saving && onClose()}
       title={form?.mode === 'edit' ? `配置技能包「${form.name || form.id}」` : '新建技能包 (Skill)'}
-      description="技能包可在伙伴设置「能力」页按需授权，或在对话输入框输入 / 直接调用。"
+      description="全局池可在对话输入框用 / 直接调用；Bot 专用库技能仅保存在 bot-skills/ 并按伙伴授权软链接挂载。"
       maxWidth="md"
       footer={
         form ? (
@@ -260,16 +319,7 @@ export function SkillEditorDialog({
         ) : null
       }
     >
-      {form ? (
-        <form id="mbot-cap-skill-form" className="mbot-cap-modal-form" onSubmit={onSubmit}>
-          <div className="mbot-cap-form__row">
-            <Input size="sm" placeholder="Skill ID (如 code-audit)" aria-label="Skill ID" value={form.id} disabled={form.mode === 'edit'} onChange={(e) => onChange({ ...form, id: e.target.value })} />
-            <Input size="sm" placeholder="显示名称" aria-label="Skill 名称" value={form.name} onChange={(e) => onChange({ ...form, name: e.target.value })} />
-          </div>
-          <Input size="sm" placeholder="一句话职责描述" aria-label="Skill 描述" value={form.description} onChange={(e) => onChange({ ...form, description: e.target.value })} />
-          <Textarea rows={6} placeholder="SKILL.md 指令与流程正文（可选）" aria-label="Skill 正文" value={form.content} onChange={(e) => onChange({ ...form, content: e.target.value })} />
-        </form>
-      ) : null}
+      {form ? <SkillEditorFormBody form={form} partners={partners} saving={saving} onChange={onChange} onSubmit={onSubmit} /> : null}
     </Dialog>
   );
 }

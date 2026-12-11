@@ -52,8 +52,9 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  contain: layout style;
   padding: 24px clamp(20px, 4vw, 48px) 44px;
 }
 
@@ -70,8 +71,26 @@
   gap: 22px;
 }
 
-.mbot-chat-stream--compact .mbot-chat-stream__col {
+.mbot-chat-stream__virtual-list {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mbot-chat-stream--compact .mbot-chat-stream__col,
+.mbot-chat-stream--compact .mbot-chat-stream__virtual-list {
   gap: 12px;
+}
+
+.mbot-virtual-row {
+  min-width: 0;
+  contain: layout style;
+}
+
+.mbot-virtual-row:has(.mbot-lightbox-backdrop) {
+  contain: none;
 }
 
 .mbot-chat-stream__empty {
@@ -140,23 +159,12 @@
   gap: 12px;
 }
 
-.mbot-msg-row:not(.mbot-msg-row--editing) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 120px;
-}
-
-.mbot-chat-stream__col > .mbot-msg-row:nth-last-child(-n + 8) {
-  content-visibility: visible;
-}
-
 .mbot-msg-row:focus-within,
 .mbot-msg-row:has(.mbot-msg-actions--menu-open) {
-  content-visibility: visible;
   contain: layout style;
 }
 
 .mbot-msg-row:has(.mbot-lightbox-backdrop) {
-  content-visibility: visible;
   contain: none;
 }
 

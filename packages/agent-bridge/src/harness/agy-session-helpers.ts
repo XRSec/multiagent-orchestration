@@ -13,6 +13,7 @@ import type {
   RuntimeMcpBinding,
   SessionPermissionMode,
   SessionRuntimeConfigPatch,
+  SteerFallbackReason,
   TurnUsageMetrics,
 } from '../contracts.ts';
 import {
@@ -332,4 +333,52 @@ export async function syncAgySessionConfig(input: {
       await transport.request('session/set_model', { sessionId, modelId }).catch(() => {});
     }
   }
+}
+
+export async function dispatchConcurrentAcpSteer(input: {
+  transport: AcpTransport;
+  externalSessionId: string;
+  turnId: string;
+  text: string;
+  attachments?: readonly ImageAttachment[];
+  onStart: () => void;
+  onSuccess: (res: Record<string, unknown> | undefined) => void;
+  onImmediateFailure: () => void;
+  onAsyncFailure: (err: unknown) => void;
+  emitSteer: (outcome: 'injected' | 'fallback_queued', reason?: SteerFallbackReason) => void;
+}): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
+  input.onStart();
+  let immediateSettled = false;
+  let immediateError: unknown;
+  let steerPromise: Promise<Record<string, unknown>>;
+  try {
+    const prompt = buildAcpPromptBlocks(input.text, input.attachments);
+    steerPromise = input.transport.request<Record<string, unknown>>('session/prompt', {
+      sessionId: input.externalSessionId,
+      prompt,
+    });
+  } catch {
+    input.onImmediateFailure();
+    input.emitSteer('fallback_queued', 'STEER_UNSUPPORTED');
+    return { outcome: 'fallback_queued', reason: 'STEER_UNSUPPORTED' };
+  }
+  void steerPromise.then(
+    (res) => { immediateSettled = true; input.onSuccess(res); },
+    (err) => {
+      if (!immediateSettled) {
+        immediateError = err;
+        input.onImmediateFailure();
+        return;
+      }
+      input.onAsyncFailure(err);
+    },
+  );
+  await Promise.resolve();
+  immediateSettled = true;
+  if (immediateError !== undefined) {
+    input.emitSteer('fallback_queued', 'STEER_UNSUPPORTED');
+    return { outcome: 'fallback_queued', reason: 'STEER_UNSUPPORTED' };
+  }
+  input.emitSteer('injected');
+  return { outcome: 'injected' };
 }

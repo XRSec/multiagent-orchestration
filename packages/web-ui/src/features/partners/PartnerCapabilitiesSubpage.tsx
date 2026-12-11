@@ -5,22 +5,19 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts, ./partnerSettingsModel.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Pin, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pin, Plus, Search, X } from 'lucide-react';
 import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import type { PartnerSkillGrant } from '../../types/index.ts';
 import { COMMON_NATIVE_TOOLS, READONLY_TOOL_PRESET, type PartnerEditorDraft } from './partnerEditorModel.ts';
+import { PartnerBotSkillImportDialog } from './PartnerBotSkillImportDialog.tsx';
 import { PartnerMcpEditor } from './PartnerMcpEditor.tsx';
-import { sortAndFoldCapabilities, type CapabilityToggleItem } from './partnerSettingsModel.ts';
-
-function toggleSkillGrant(grants: Record<string, PartnerSkillGrant>, id: string, enabled: boolean): Record<string, PartnerSkillGrant> {
-  const prev = grants[id];
-  return { ...grants, [id]: { enabled, pinned: enabled ? Boolean(prev?.pinned) : false } };
-}
-
-function toggleSkillPin(grants: Record<string, PartnerSkillGrant>, id: string, pinned: boolean): Record<string, PartnerSkillGrant> {
-  return { ...grants, [id]: { enabled: true, pinned } };
-}
+import {
+  buildSkillGrantTogglePatch,
+  buildSkillPinTogglePatch,
+  mergePartnerSkillPoolItems,
+  sortAndFoldCapabilities,
+  type CapabilityToggleItem,
+} from './partnerSettingsModel.ts';
 
 function CapabilityFoldButton({ expanded, hiddenCount, onToggle }: { readonly expanded: boolean; readonly hiddenCount: number; readonly onToggle: () => void }) {
   return (
@@ -43,6 +40,11 @@ function SkillToggleRow({ item, readOnly, onToggle, onPin }: {
         <div className="mbot-cindy-cap-row__title">
           <span>{item.name}</span>
           <span className="mbot-cindy-cap-row__id">@{item.id}</span>
+          {item.pool ? (
+            <Badge tone={item.pool === 'bot' ? 'info' : 'outline'} size="xs">
+              {item.pool === 'bot' ? 'Bot 专用库' : '全局'}
+            </Badge>
+          ) : null}
         </div>
         <div className="mbot-cindy-cap-row__desc">{item.description}</div>
       </div>
@@ -64,37 +66,49 @@ function SkillToggleRow({ item, readOnly, onToggle, onPin }: {
   );
 }
 
+function SkillsCapabilityHeader({ enabledCount, totalCount, readOnly, onOpenImport }: {
+  readonly enabledCount: number;
+  readonly totalCount: number;
+  readonly readOnly: boolean;
+  readonly onOpenImport: () => void;
+}) {
+  return (
+    <div className="mbot-pedit-section__head">
+      <div className="mbot-pedit-section__title-wrap">
+        <span className="mbot-pedit-section__title">技能包 (Skills)</span>
+        <Badge tone="outline" size="xs" mono>{`${enabledCount} / ${totalCount}`}</Badge>
+      </div>
+      {!readOnly ? (
+        <Button type="button" variant="secondary" size="xs" data-testid="partner-add-bot-skill-btn" onClick={onOpenImport}>
+          <Plus size={12} /><span>导入 / 新增 Bot 技能</span>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function SkillsCapabilityGroup({ draft, query, readOnly, onPatch }: {
   readonly draft: PartnerEditorDraft;
   readonly query: string;
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
-  const workspaceSkills = useDaemonStore((s) => s.capabilities.skills);
+  const globalSkills = useDaemonStore((s) => s.capabilities.skills);
+  const botSkills = useDaemonStore((s) => s.capabilities.botSkills);
   const [expanded, setExpanded] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
-  const items = useMemo<CapabilityToggleItem[]>(() => {
-    const map = new Map<string, CapabilityToggleItem>();
-    for (const s of workspaceSkills) {
-      const grant = draft.skillGrants[s.id];
-      map.set(s.id, { id: s.id, name: s.name, description: s.description || '共享工作区技能包', enabled: Boolean(grant?.enabled), pinned: Boolean(grant?.pinned) });
-    }
-    for (const [id, grant] of Object.entries(draft.skillGrants)) {
-      if (!map.has(id)) map.set(id, { id, name: id, description: '已配置技能授权', enabled: grant.enabled, pinned: Boolean(grant.pinned) });
-    }
-    return Array.from(map.values());
-  }, [workspaceSkills, draft.skillGrants]);
-
+  const items = useMemo(
+    () => mergePartnerSkillPoolItems(globalSkills, botSkills, draft.skillGrants),
+    [globalSkills, botSkills, draft.skillGrants],
+  );
   const folded = useMemo(() => sortAndFoldCapabilities(items, query, expanded), [items, query, expanded]);
 
   return (
     <div className="mbot-pedit-section">
-      <div className="mbot-pedit-section__head">
-        <span className="mbot-pedit-section__title">技能包 (Skills)</span>
-        <Badge tone="outline" size="xs" mono>{`${folded.enabledCount} / ${items.length}`}</Badge>
-      </div>
+      <SkillsCapabilityHeader enabledCount={folded.enabledCount} totalCount={items.length} readOnly={readOnly} onOpenImport={() => setImportOpen(true)} />
       {folded.visible.length === 0 ? (
-        <div className="mbot-pedit-hint">没有匹配的技能包；可在「能力库」中新增或导入。</div>
+        <div className="mbot-pedit-hint">没有匹配的技能包；可点击「导入 / 新增 Bot 技能」或在「能力库」中新增/导入。</div>
       ) : (
         <div className="mbot-cindy-cap-list">
           {folded.visible.map((item) => (
@@ -102,13 +116,14 @@ function SkillsCapabilityGroup({ draft, query, readOnly, onPatch }: {
               key={item.id}
               item={item}
               readOnly={readOnly}
-              onToggle={(v) => onPatch({ skillGrants: toggleSkillGrant(draft.skillGrants, item.id, v) })}
-              onPin={(p) => onPatch({ skillGrants: toggleSkillPin(draft.skillGrants, item.id, p) })}
+              onToggle={(v) => onPatch(buildSkillGrantTogglePatch(draft, item.id, v))}
+              onPin={(p) => onPatch(buildSkillPinTogglePatch(draft, item.id, p))}
             />
           ))}
         </div>
       )}
       {folded.canToggleFold ? <CapabilityFoldButton expanded={expanded} hiddenCount={folded.hiddenCount} onToggle={() => setExpanded((v) => !v)} /> : null}
+      <PartnerBotSkillImportDialog open={importOpen} partnerId={draft.id} onClose={() => setImportOpen(false)} onBoundSkill={(skillId) => onPatch(buildSkillGrantTogglePatch(draft, skillId, true))} />
     </div>
   );
 }
@@ -231,7 +246,7 @@ export function PartnerCapabilitiesSubpage({ draft, readOnly, onPatch }: {
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
-  const skillsLen = useDaemonStore((s) => s.capabilities.skills.length);
+  const skillsLen = useDaemonStore((s) => s.capabilities.skills.length + (s.capabilities.botSkills?.length ?? 0));
   const [query, setQuery] = useState('');
 
   useEffect(() => {

@@ -66,8 +66,9 @@ function selectQuotaTargetGroups(
   bucket: AgyModelBucket | null,
 ): AgyAccountMetadataRecord['quotaGroups'] {
   if (bucket === null) return groups;
-  const pattern = bucket === 'claude' ? /claude|gpt/i : /gemini/i;
-  const matched = groups.filter((g) => pattern.test(g.groupName));
+  const targetPool = bucket === 'claude' ? '3p' : 'gemini';
+  const pattern = bucket === 'claude' ? /claude|gpt|3p|anthropic|openai/i : /gemini/i;
+  const matched = groups.filter((g) => g.pool === targetPool || pattern.test(g.groupName));
   return matched.length > 0 ? matched : groups;
 }
 

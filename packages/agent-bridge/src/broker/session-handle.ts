@@ -5,7 +5,11 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly TS), ../contracts.ts, and ./protocol.ts.
  */
 import type {
+  AgyForkCapabilities,
+  AgyModelFallbackNotice,
   DaemonSessionStateSnapshot,
+  ForkExternalSessionRequest,
+  ForkExternalSessionResult,
   HarnessId,
   HarnessLaunchCommand,
   HarnessSessionHandle,
@@ -65,6 +69,23 @@ export class BrokerSessionHandle implements HarnessSessionHandle {
 
   get launchCommand(): HarnessLaunchCommand | undefined {
     return this.#descriptor.launchCommand;
+  }
+
+  get forkCapabilities(): AgyForkCapabilities | undefined {
+    return this.#descriptor.forkCapabilities;
+  }
+
+  get modelFallbackNotice(): AgyModelFallbackNotice | undefined {
+    return this.#descriptor.modelFallbackNotice;
+  }
+
+  forkExternalSession(request: ForkExternalSessionRequest): Promise<ForkExternalSessionResult> {
+    return this.#rpc.request<ForkExternalSessionResult>('session.fork', {
+      daemonSessionId: this.sessionId,
+      sourceExternalSessionId: request.sourceExternalSessionId,
+      ...(request.cwd !== undefined ? { cwd: request.cwd } : {}),
+      ...(request.forkAtMessageId !== undefined ? { forkAtMessageId: request.forkAtMessageId } : {}),
+    });
   }
 
   getState(): DaemonSessionStateSnapshot {
@@ -179,14 +200,24 @@ export class BrokerSessionHandle implements HarnessSessionHandle {
     const lastSeq = Math.max(this.#descriptor.lastSeq, event.seq);
     let state = this.#descriptor.state;
     let activeTurnId = this.#descriptor.activeTurnId;
+    let modelFallbackNotice = this.#descriptor.modelFallbackNotice;
     if (event.kind === 'turn_started') {
       state = 'running';
       activeTurnId = event.turnId;
     } else if (event.kind === 'turn_completed' || event.kind === 'turn_error') {
       state = 'idle';
       activeTurnId = null;
+      if (event.kind === 'turn_completed' && event.modelFallbackNotice) {
+        modelFallbackNotice = event.modelFallbackNotice;
+      }
     }
-    this.#descriptor = { ...this.#descriptor, lastSeq, state, activeTurnId };
+    this.#descriptor = {
+      ...this.#descriptor,
+      lastSeq,
+      state,
+      activeTurnId,
+      ...(modelFallbackNotice !== undefined ? { modelFallbackNotice } : {}),
+    };
     this.#updatedAt = event.timestamp;
   }
 }

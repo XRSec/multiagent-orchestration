@@ -16,6 +16,7 @@ import { ensureAgyAccountColumn } from './agy-account-column.ts';
 import { initializeBlackboardSchema } from './blackboard-schema.ts';
 import { ensureConversationMetaColumn, parseConversationMetaJson } from './conversation-meta-migration.ts';
 import { ensureLaunchCommandColumn, parseLaunchCommandJson, serializeLaunchCommand } from './launch-command-column.ts';
+import { applySqlitePerformancePragmas } from './sqlite-maintenance.ts';
 export { serializeLaunchCommand };
 import type {
   EffortLevel,
@@ -222,10 +223,7 @@ CREATE TABLE IF NOT EXISTS conversation_runtime_configs (
 `;
 
 export function initializeDatabase(db: DatabaseSync): void {
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA synchronous = NORMAL;');
-  db.exec('PRAGMA busy_timeout = 5000;');
-  db.exec('PRAGMA foreign_keys = ON;');
+  applySqlitePerformancePragmas(db);
   db.exec(DAEMON_SCHEMA_SQL);
   const partnerCols = db.prepare('PRAGMA table_info(partners)').all() as Array<{ name?: string }>;
   if (!partnerCols.some((c) => c.name === 'config_json')) {

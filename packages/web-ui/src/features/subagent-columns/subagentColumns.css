@@ -64,6 +64,8 @@
   width: 100%;
   max-width: var(--mbot-reading-max-w);
   margin: 0 auto;
+  padding: 6px clamp(20px, 4vw, 48px) 12px;
+  border-top: none;
 }
 
 .mbot-subagent-pane__resizer {
@@ -403,7 +405,7 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 8px 12px 8px 14px;
+  padding: 8px 12px 10px 14px;
   border-top: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   flex-shrink: 0;
@@ -413,26 +415,40 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 4px 5px 4px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+
+.mbot-managed-pane__steer-form:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--border-strong) 28%, transparent);
 }
 
 .mbot-managed-pane__steer-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-elevated);
+  height: 28px;
+  padding: 0;
+  border: none;
+  background-color: transparent;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 12.5px;
+}
+
+.mbot-managed-pane__steer-input::placeholder {
+  color: var(--text-placeholder);
 }
 
 .mbot-managed-pane__steer-input:focus {
   outline: none;
-  border-color: var(--focus-ring);
 }
 
 .mbot-managed-pane__feedback {
+  padding-left: 4px;
   font-size: 11px;
   color: var(--text-secondary);
 }

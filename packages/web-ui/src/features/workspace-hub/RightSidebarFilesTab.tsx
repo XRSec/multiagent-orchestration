@@ -30,9 +30,10 @@ function useWorkspaceFileSearch(params: {
   enabled: boolean;
   baseUrl: string;
   cwd: string;
+  conversationId: string | null;
   query: string;
 }): FileSearchState {
-  const { enabled, baseUrl, cwd, query } = params;
+  const { enabled, baseUrl, cwd, conversationId, query } = params;
   const [state, setState] = useState<FileSearchState>({ loading: false, error: null, files: [], resolvedCwd: cwd });
 
   useEffect(() => {
@@ -41,7 +42,16 @@ function useWorkspaceFileSearch(params: {
     setState((prev) => ({ ...prev, loading: true, error: null }));
     const timer = window.setTimeout(() => {
       const trimmed = query.trim();
-      void searchWorkspaceFiles(baseUrl, { ...(cwd ? { cwd } : {}), ...(trimmed ? { q: trimmed } : {}), limit: 20 }, controller.signal)
+      void searchWorkspaceFiles(
+        baseUrl,
+        {
+          ...(cwd ? { cwd } : {}),
+          ...(conversationId ? { conversationId } : {}),
+          ...(trimmed ? { q: trimmed } : {}),
+          limit: 20,
+        },
+        controller.signal,
+      )
         .then((res) => {
           if (!controller.signal.aborted) setState({ loading: false, error: null, files: res.files, resolvedCwd: res.cwd || cwd });
         })
@@ -56,7 +66,7 @@ function useWorkspaceFileSearch(params: {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, baseUrl, cwd, query]);
+  }, [enabled, baseUrl, cwd, conversationId, query]);
 
   return state;
 }
@@ -203,7 +213,7 @@ export function RightSidebarFilesTab({
   query,
 }: RightSidebarFilesTabProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const fileSearch = useWorkspaceFileSearch({ enabled: active, baseUrl, cwd, query });
+  const fileSearch = useWorkspaceFileSearch({ enabled: active, baseUrl, cwd, conversationId, query });
   const effectiveCwd = fileSearch.resolvedCwd || cwd;
 
   useEffect(() => {

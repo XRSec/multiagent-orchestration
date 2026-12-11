@@ -8,7 +8,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import type { PartnerManifest, PartnerRuntimeSnapshot, ResolvedSkillGrant } from '../contracts.ts';
 
-export type ExternalSkillOrigin = 'partner' | 'workspace' | 'mbot' | 'gemini-native';
+export type ExternalSkillOrigin = 'partner' | 'workspace' | 'mbot' | 'bot-pool' | 'gemini-native';
 
 export interface ExternalSkillSource {
   id: string;

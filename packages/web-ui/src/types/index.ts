@@ -9,7 +9,10 @@ import type {
   SubagentPaneEntry as BaseSubagentPaneEntry,
   SubagentTrajectory,
 } from './trajectory.ts';
-import type { ConversationAgentMode, ConversationRuntimeConfig, EffortLevel, PermissionMode } from './engines.ts';
+import type {
+  AgyAuthErrorDiagnostics, AgyModelFallbackNotice, AgyReauthKind, ConversationAgentMode,
+  ConversationRuntimeConfig, EffortLevel, PermissionMode,
+} from './engines.ts';
 import type { PartnerSourceOrigin, PassiveModelsConfig } from './settings.ts';
 import type { BlackboardDigestRecord, ConversationMeta, PartnerSkillGrant } from './phase7.ts';
 import type { ManagedHarnessRunRecord } from './managedHarness.ts';
@@ -264,8 +267,20 @@ export type NormalizedTurnEvent = NormalizedTurnEventBase &
         outcome: 'selected' | 'cancelled';
         optionId?: string;
       }
-    | { kind: 'turn_completed'; stopReason: string }
-    | { kind: 'turn_error'; code: string; message: string }
+    | {
+        kind: 'turn_completed';
+        stopReason: string;
+        acpMessageId?: string;
+        modelFallbackNotice?: AgyModelFallbackNotice;
+      }
+    | {
+        kind: 'turn_error';
+        code: string;
+        message: string;
+        reauthRequired?: boolean;
+        reauthKind?: AgyReauthKind;
+        authDiagnostics?: AgyAuthErrorDiagnostics;
+      }
   );
 
 export type DaemonStreamPayload =

@@ -8,9 +8,14 @@ import {
   ImportAgyTokensBodySchema,
   ImportLocalAgyAccountsBodySchema,
   StartAgyBrowserLoginBodySchema,
+  StartAgyHeadlessLoginBodySchema,
+  SubmitAgyHeadlessLoginCodeBodySchema,
   UpdateAgyAccountBodySchema,
   UpdateAgyAllocationsBodySchema,
   UpdateAgyPoolBodySchema,
+  type AgyAccountLogoutResult,
+  type AgyHeadlessLoginCompleteResult,
+  type AgyHeadlessLoginStartResult,
   type AntigravityAccountsSnapshot,
   type DaemonServiceFacade,
   type UpdateAgyAllocationsInput,
@@ -33,6 +38,10 @@ type AgyAccountBaseOps = Pick<
 
 type AgyAccountOps = AgyAccountBaseOps & {
   updateAllocations: (input: UpdateAgyAllocationsInput) => AntigravityAccountsSnapshot;
+  startAgyHeadlessLogin: (input?: { label?: string; timeoutMs?: number }) => Promise<AgyHeadlessLoginStartResult>;
+  completeAgyHeadlessLogin: (input: { sessionId?: string; code: string }) => Promise<AgyHeadlessLoginCompleteResult>;
+  cancelAgyHeadlessLogin: () => { cancelled: boolean; snapshot: AntigravityAccountsSnapshot };
+  logoutAgyAccount: (id: string) => Promise<AgyAccountLogoutResult>;
 };
 
 type AgyAccountOpsCandidate = Partial<AgyAccountOps> & {
@@ -62,10 +71,28 @@ function resolveAllocationUpdater(
   };
 }
 
+function resolveOptionalOp<T extends (...args: never[]) => unknown>(
+  target: Record<string, unknown>,
+  engineService: EngineService | undefined,
+  key: string,
+): T {
+  if (typeof target[key] === 'function') {
+    return ((...args: unknown[]) => (target[key] as (...a: unknown[]) => unknown)(...args)) as unknown as T;
+  }
+  const esRec = engineService as unknown as Record<string, unknown> | undefined;
+  if (esRec && typeof esRec[key] === 'function') {
+    return ((...args: unknown[]) => (esRec[key] as (...a: unknown[]) => unknown).apply(engineService, args)) as unknown as T;
+  }
+  return (() => {
+    throw createUnavailablePoolError();
+  }) as unknown as T;
+}
+
 function bindAgyOps(
-  target: AgyAccountBaseOps & { updateAllocations?: AgyAccountOps['updateAllocations'] },
+  target: AgyAccountBaseOps & Partial<AgyAccountOps>,
   engineService?: EngineService,
 ): AgyAccountOps {
+  const rec = target as unknown as Record<string, unknown>;
   return {
     getAgyAccountsSnapshot: () => target.getAgyAccountsSnapshot(),
     importAgyTokens: (input) => target.importAgyTokens(input),
@@ -77,6 +104,10 @@ function bindAgyOps(
     updateAgyPoolStrategy: (strategy) => target.updateAgyPoolStrategy(strategy),
     refreshAgyAccountUsage: (id, options) => target.refreshAgyAccountUsage(id, options),
     updateAllocations: resolveAllocationUpdater(target, engineService),
+    startAgyHeadlessLogin: resolveOptionalOp(rec, engineService, 'startAgyHeadlessLogin'),
+    completeAgyHeadlessLogin: resolveOptionalOp(rec, engineService, 'completeAgyHeadlessLogin'),
+    cancelAgyHeadlessLogin: resolveOptionalOp(rec, engineService, 'cancelAgyHeadlessLogin'),
+    logoutAgyAccount: resolveOptionalOp(rec, engineService, 'logoutAgyAccount'),
   };
 }
 
@@ -124,12 +155,26 @@ function buildAgyPoolAndLoginRoutes(
 ): RouteDef[] {
   const { route, sendJson, readJsonBody, parseSchema } = helpers;
   return [
+    route('POST', '/api/engines/antigravity/accounts/login/headless/start', async ({ req, res }) => {
+      const input = parseSchema(StartAgyHeadlessLoginBodySchema, await readJsonBody(req));
+      sendJson(res, 200, { ok: true, data: await resolveAgyAccountOps(facade).startAgyHeadlessLogin(input) });
+    }),
+    route('POST', '/api/engines/antigravity/accounts/login/headless/complete', async ({ req, res }) => {
+      const input = parseSchema(SubmitAgyHeadlessLoginCodeBodySchema, await readJsonBody(req));
+      sendJson(res, 200, { ok: true, data: await resolveAgyAccountOps(facade).completeAgyHeadlessLogin(input) });
+    }),
+    route('POST', '/api/engines/antigravity/accounts/login/headless/cancel', ({ res }) => {
+      sendJson(res, 200, { ok: true, data: resolveAgyAccountOps(facade).cancelAgyHeadlessLogin() });
+    }),
     route('POST', '/api/engines/antigravity/accounts/login/cancel', ({ res }) => {
       sendJson(res, 200, { ok: true, data: resolveAgyAccountOps(facade).cancelAgyBrowserLogin() });
     }),
     route('POST', '/api/engines/antigravity/accounts/login', async ({ req, res }) => {
       const input = parseSchema(StartAgyBrowserLoginBodySchema, await readJsonBody(req));
       sendJson(res, 200, { ok: true, data: await resolveAgyAccountOps(facade).startAgyBrowserLogin(input) });
+    }),
+    route('POST', '/api/engines/antigravity/accounts/:id/logout', async ({ res }, params) => {
+      sendJson(res, 200, { ok: true, data: await resolveAgyAccountOps(facade).logoutAgyAccount(params.id) });
     }),
     route('PATCH', '/api/engines/antigravity/pool', async ({ req, res }) => {
       const body = parseSchema(UpdateAgyPoolBodySchema, await readJsonBody(req));

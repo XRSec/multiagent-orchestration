@@ -28,6 +28,46 @@ export {
   type ToolNotificationNormalizer,
 } from './agy-adapter.ts';
 export {
+  AGY_NATIVE_FORK_UNSUPPORTED_CODE,
+  createNativeForkUnsupportedError,
+  detectAgyModelFallback,
+  extractAcpMessageId,
+  extractResolvedModelId,
+  forkAgyAcpSession,
+  forkAgyAcpSessionWithMeta,
+  parseAgyForkCapabilities,
+  type ForkAgyAcpSessionInput,
+  type ForkAgyAcpSessionOutcome,
+} from './agy-acp-fork.ts';
+export {
+  AgyAuthError,
+  buildAgyTurnErrorPayload,
+  extractAgyAuthDiagnostics,
+  isTransientAgyAuthRaceError,
+  sanitizeAgyAuthText,
+  toAgyAuthError,
+} from './agy-auth-errors.ts';
+export {
+  MAX_MCP_CONFIG_BYTES,
+  dedupeAgyHttpMcpServers,
+  loadNativeAgyHttpMcpServers,
+  normalizeMcpServerUrl,
+  type DedupeAgyMcpOptions,
+  type LoadNativeAgyMcpOptions,
+  type NativeAgyHttpMcpServer,
+} from './agy-mcp-dedupe.ts';
+export {
+  AGY_SILENT_EMPTY_STOP_CODE,
+  AGY_SILENT_STOP_CONTINUATION_PROMPT,
+  createSilentEmptyStopError,
+  createSilentStopState,
+  isNormalStopReason,
+  recordSilentStopPayload,
+  shouldAttemptSilentStopRetry,
+  shouldFailSilentEmptyStop,
+  type AgySilentStopState,
+} from './agy-silent-stop-guard.ts';
+export {
   ClaudeCodeHarnessAdapter,
   type ClaudeCodeHarnessAdapterOptions,
 } from './claude-code-adapter.ts';

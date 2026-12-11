@@ -57,7 +57,7 @@ function openReadOnlyDb(dbPath: string): DatabaseSync | null {
   try {
     if (!fs.existsSync(dbPath)) return null;
     const db = new DatabaseSync(dbPath, { readOnly: true, allowExtension: false });
-    db.exec('PRAGMA busy_timeout = 100');
+    db.exec('PRAGMA busy_timeout = 5000');
     return db;
   } catch {
     return null;
