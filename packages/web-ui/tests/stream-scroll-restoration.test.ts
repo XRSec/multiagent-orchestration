@@ -14,6 +14,8 @@ import {
   isNearStreamBottom,
   readStreamScrollState,
   saveStreamScrollState,
+  scrollElementToBottomFast,
+  shouldShowScrollToBottomButton,
   syncPaginationScrollPosition,
 } from '../src/features/chat/useStreamPaginationScroll.ts';
 
@@ -82,4 +84,60 @@ test('chat.css uses virtualized layout containment and ScopeMessageStream wires 
   const hookSrc = fs.readFileSync(path.join(CHAT_DIR, 'useStreamPaginationScroll.ts'), 'utf8');
   assert.match(hookSrc, /new ResizeObserver\(/);
   assert.match(hookSrc, /requestAnimationFrame\(/);
+});
+
+
+test('shouldShowScrollToBottomButton hides near bottom or non-scrollable lists and shows when scrolled up', () => {
+  assert.equal(shouldShowScrollToBottomButton(600, 0, 700), false);
+  assert.equal(shouldShowScrollToBottomButton(780, 0, 700), false);
+  assert.equal(shouldShowScrollToBottomButton(2400, 1650, 700), false);
+  assert.equal(shouldShowScrollToBottomButton(2400, 1500, 700), true);
+  assert.equal(shouldShowScrollToBottomButton(2400, 0, 700), true);
+});
+
+test('scrollElementToBottomFast smoothly scrolls short distances, pre-jumps huge distances, and falls back when scrollTo unavailable', () => {
+  const calls: Array<{ top?: number; behavior?: ScrollBehavior }> = [];
+  const nearEl = {
+    scrollHeight: 2400,
+    clientHeight: 700,
+    scrollTop: 900,
+    scrollTo(opts: ScrollToOptions) {
+      calls.push({ top: opts.top, behavior: opts.behavior });
+    },
+  } as unknown as HTMLDivElement;
+  const lastTop = { current: 900 };
+  const ignoreUntil = { current: 0 };
+  scrollElementToBottomFast(nearEl, lastTop, ignoreUntil);
+  assert.equal(nearEl.scrollTop, 900);
+  assert.deepEqual(calls, [{ top: 2400, behavior: 'smooth' }]);
+  assert.equal(lastTop.current, 1700);
+  assert.ok(ignoreUntil.current > 0);
+
+  const farCalls: Array<{ top?: number; behavior?: ScrollBehavior }> = [];
+  const farEl = {
+    scrollHeight: 12000,
+    clientHeight: 700,
+    scrollTop: 100,
+    scrollTo(opts: ScrollToOptions) {
+      farCalls.push({ top: opts.top, behavior: opts.behavior });
+    },
+  } as unknown as HTMLDivElement;
+  scrollElementToBottomFast(farEl, lastTop, ignoreUntil);
+  assert.ok(farEl.scrollTop > 9000 && farEl.scrollTop < 11300);
+  assert.deepEqual(farCalls, [{ top: 12000, behavior: 'smooth' }]);
+
+  const fallbackEl = { scrollHeight: 3000, clientHeight: 700, scrollTop: 200 } as unknown as HTMLDivElement;
+  scrollElementToBottomFast(fallbackEl, lastTop, ignoreUntil);
+  assert.equal(fallbackEl.scrollTop, 3000);
+});
+
+test('ScopeMessageStream and chat.css wire the floating scroll-to-bottom button cleanly without blur', () => {
+  const streamSrc = fs.readFileSync(path.join(CHAT_DIR, 'ScopeMessageStream.tsx'), 'utf8');
+  assert.match(streamSrc, /mbot-chat-stream-wrap/);
+  assert.match(streamSrc, /data-testid="chat-scroll-to-bottom-btn"/);
+  assert.match(streamSrc, /pagination\.scrollToBottom\(\)/);
+
+  const chatCss = fs.readFileSync(path.join(CHAT_DIR, 'chat.css'), 'utf8');
+  assert.match(chatCss, /\.mbot-chat-scroll-bottom-btn\s*\{[\s\S]*?position:\s*absolute;/);
+  assert.doesNotMatch(chatCss, /\.mbot-chat-scroll-bottom-btn[\s\S]*?backdrop-filter:/);
 });

@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ./useChatVirtualizer.ts, ./ChatVirtualRowView.tsx, ./useStreamPaginationScroll.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { ArrowDown } from 'lucide-react';
 import { showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { usePendingClientMsgIds } from '../../store/pendingOutboundStore.ts';
@@ -265,6 +266,22 @@ function VirtualRowsViewport(props: {
   );
 }
 
+function ScrollToBottomButton({ visible, compact, onClick }: { visible: boolean; compact: boolean; onClick: () => void }) {
+  if (!visible) return null;
+  return (
+    <button
+      type="button"
+      className={`mbot-chat-scroll-bottom-btn ${compact ? 'mbot-chat-scroll-bottom-btn--compact' : ''}`}
+      aria-label="回到底部"
+      title="回到底部"
+      data-testid="chat-scroll-to-bottom-btn"
+      onClick={onClick}
+    >
+      <ArrowDown size={compact ? 14 : 16} aria-hidden="true" />
+    </button>
+  );
+}
+
 export function ScopeMessageStream(props: ScopeMessageStreamProps) {
   const { conversationId, threadId = null, compact = false, renderExtraFooter } = props;
   const normalizedThreadId = threadId ?? null;
@@ -285,24 +302,31 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
     scrollToIndex: virtualizer.scrollToIndex, pauseStickToBottom: pagination.pauseStickToBottom,
   });
   const emptyText = normalizedThreadId === null ? '暂无消息，在下方输入内容开始协作。' : '暂无话题回复，发送第一条回复开启讨论。';
+  const handleScrollToBottom = useCallback(() => {
+    pagination.scrollToBottom();
+    virtualizer.handleVirtualScroll();
+  }, [pagination.scrollToBottom, virtualizer.handleVirtualScroll]);
 
   return (
-    <div
-      ref={pagination.scrollRef} tabIndex={-1}
-      onScroll={() => { pagination.handleScroll(); virtualizer.handleVirtualScroll(); }}
-      onWheel={pagination.handleUserScrollIntent} onTouchStart={pagination.handleUserScrollIntent}
-      onPointerDown={pagination.handleUserScrollIntent} onKeyDown={pagination.handleUserKeyDown}
-      className={`mbot-chat-stream ${compact ? 'mbot-chat-stream--compact' : ''}`}
-    >
-      <div ref={pagination.contentRef} className="mbot-chat-stream__col">
-        <StreamHistoryBanner loadingOlder={vm.loadingOlder} hasMoreOlder={vm.hasMoreOlder} hasMessages={vm.visibleMessages.length > 0} onLoadOlder={pagination.triggerLoadOlder} />
-        <VirtualRowsViewport
-          vm={vm} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact} emptyText={emptyText}
-          highlightedMsgId={highlightedMsgId} range={virtualizer.range} measureRowRef={virtualizer.measureRowRef}
-          onInspectProcess={vm.isGroupChat ? handleInspectProcess : undefined} renderExtraFooter={renderExtraFooter}
-        />
+    <div className="mbot-chat-stream-wrap">
+      <div
+        ref={pagination.scrollRef} tabIndex={-1}
+        onScroll={() => { pagination.handleScroll(); virtualizer.handleVirtualScroll(); }}
+        onWheel={pagination.handleUserScrollIntent} onTouchStart={pagination.handleUserScrollIntent}
+        onPointerDown={pagination.handleUserScrollIntent} onKeyDown={pagination.handleUserKeyDown}
+        className={`mbot-chat-stream ${compact ? 'mbot-chat-stream--compact' : ''}`}
+      >
+        <div ref={pagination.contentRef} className="mbot-chat-stream__col">
+          <StreamHistoryBanner loadingOlder={vm.loadingOlder} hasMoreOlder={vm.hasMoreOlder} hasMessages={vm.visibleMessages.length > 0} onLoadOlder={pagination.triggerLoadOlder} />
+          <VirtualRowsViewport
+            vm={vm} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact} emptyText={emptyText}
+            highlightedMsgId={highlightedMsgId} range={virtualizer.range} measureRowRef={virtualizer.measureRowRef}
+            onInspectProcess={vm.isGroupChat ? handleInspectProcess : undefined} renderExtraFooter={renderExtraFooter}
+          />
+        </div>
+        <SelectionQuoteToolbar conversationId={conversationId} threadId={normalizedThreadId} containerRef={pagination.scrollRef} disabled={vm.isArchived} />
       </div>
-      <SelectionQuoteToolbar conversationId={conversationId} threadId={normalizedThreadId} containerRef={pagination.scrollRef} disabled={vm.isArchived} />
+      <ScrollToBottomButton visible={pagination.showScrollToBottom} compact={compact} onClick={handleScrollToBottom} />
     </div>
   );
 }
