@@ -50,7 +50,7 @@ function ActiveTurnSegmentRow({
   partnerNames: Readonly<Record<string, string>>;
   scopePermissions: readonly PermissionTicketRecord[];
 }) {
-  const { turn, segment, isFirstInTurn, isLastInTurn, hasLaterToolsInTurn } = row;
+  const { turn, segment, isFirstInTurn, isContinuationSlice, isLastInTurn, hasLaterToolsInTurn } = row;
   const partnerName = partnerNames[turn.partnerId] ?? turn.partnerId;
   const { byCallId } = matchPermissionsToTurn(turn, scopePermissions);
   const segNode = (
@@ -65,7 +65,7 @@ function ActiveTurnSegmentRow({
       <PartnerTurnAvatar partnerId={turn.partnerId} partnerName={partnerName} compact={compact} isContinuation={!isFirstInTurn} />
       <div className="mbot-msg-body">
         {isFirstInTurn ? <PartnerTurnHeader partnerId={turn.partnerId} partnerName={partnerName} isRunning={turn.status === 'running'} /> : null}
-        {!isFirstInTurn ? <div className="mbot-turn-continuation">{segNode}</div> : segNode}
+        {isContinuationSlice ? <div className="mbot-turn-continuation">{segNode}</div> : segNode}
       </div>
     </div>
   );

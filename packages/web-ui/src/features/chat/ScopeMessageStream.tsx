@@ -253,7 +253,7 @@ function VirtualRowsViewport(props: {
       data-virtual-total-rows={vm.virtualRows.length}
     >
       {visibleSlice.map((row, offset) => (
-        <div key={row.key} ref={measureRowRef} data-virtual-index={range.startIndex + offset} className="mbot-virtual-row">
+        <div key={row.key} ref={measureRowRef} data-virtual-index={range.startIndex + offset} className={getVirtualRowClassName(row)}>
           <ChatVirtualRowView
             row={row} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact}
             emptyText={emptyText} isDedicatedPartner={vm.isDedicatedPartner} highlightedMsgId={highlightedMsgId}
@@ -264,6 +264,12 @@ function VirtualRowsViewport(props: {
       ))}
     </div>
   );
+}
+
+function getVirtualRowClassName(row: ChatVirtualRow): string {
+  if (row.kind === 'active_turn_segment' && !row.isFirstInTurn) return 'mbot-virtual-row mbot-virtual-row--intra-turn';
+  if (row.kind === 'active_turn_footer') return 'mbot-virtual-row mbot-virtual-row--turn-footer';
+  return 'mbot-virtual-row';
 }
 
 function ScrollToBottomButton({ visible, compact, onClick }: { visible: boolean; compact: boolean; onClick: () => void }) {
@@ -291,10 +297,10 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
   const handleInspectProcess = useProcessInspectionHandler(conversationId, normalizedThreadId, pendingProcessMsg);
   const pagination = useStreamPaginationScroll({
     scopeKey: vm.scopeKey, conversationId, normalizedThreadId, hasMoreOlder: vm.hasMoreOlder, loadingOlder: vm.loadingOlder,
-    firstMessageId, suppressAutoScroll: pendingMatchId !== null, deps: [vm.virtualRows.length, vm.activeTurns, vm.scopeKey],
+    firstMessageId, suppressAutoScroll: pendingMatchId !== null, deps: [vm.virtualRows.length, vm.scopeKey],
   });
   const virtualizer = useChatVirtualizer({
-    scopeKey: vm.scopeKey, rows: vm.virtualRows, scrollRef: pagination.scrollRef, gapPx: compact ? 12 : 22,
+    scopeKey: vm.scopeKey, rows: vm.virtualRows, scrollRef: pagination.scrollRef, gapPx: 0, overscan: 8,
     isStickToBottom: pagination.isStickToBottom, compensateScrollTop: pagination.compensateScrollTop, scrollToOffset: pagination.scrollToOffset,
   });
   const highlightedMsgId = useDeepLinkMessageHighlight({

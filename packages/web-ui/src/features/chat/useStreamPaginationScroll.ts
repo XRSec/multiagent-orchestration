@@ -77,8 +77,15 @@ function applyProgrammaticScrollTop(
   lastScrollTopRef: { current: number },
   ignoreScrollUntilRef: { current: number },
 ): void {
+  const clampedTarget = Math.max(0, nextTop);
+  const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+  const alreadyAtBottom = el.clientHeight > 0 && clampedTarget >= maxTop && Math.abs(maxTop - el.scrollTop) <= 1;
+  if (alreadyAtBottom) {
+    lastScrollTopRef.current = el.scrollTop;
+    return;
+  }
   ignoreScrollUntilRef.current = nowMs() + PROGRAMMATIC_SCROLL_GUARD_MS;
-  el.scrollTop = Math.max(0, nextTop);
+  el.scrollTop = clampedTarget;
   lastScrollTopRef.current = el.scrollTop;
 }
 

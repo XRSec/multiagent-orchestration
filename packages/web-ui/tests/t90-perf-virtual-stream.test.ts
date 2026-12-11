@@ -277,3 +277,84 @@ describe('T90.3 Bounded scope memory LRU eviction and trajectory trimming', () =
     assert.ok(inactiveWarmOut.length < 1200 && inactiveWarmOut.includes('[trimmed for inactive memory]'));
   });
 });
+
+
+describe('T90.4 Intra-turn spacing continuity and virtualizer blank-top/flicker prevention', () => {
+  it('clamps stale scrollTop above maxScrollTop, anchors stickToBottom to viewport bottom, and mounts small lists directly', () => {
+    const engine = createChatVirtualizerEngine(0);
+    const large = Array.from({ length: 120 }, (_, i) => ({ key: `row-${i}`, estimateHeight: 60 }));
+    engine.sync(large);
+    // Total height = 7200, viewport = 700, maxScrollTop = 6500.
+    // Even if DOM scrollTop temporarily overshoots to 9500 after row shrinking, visible window must still cover the bottom viewport.
+    const overshot = engine.getVisibleRange(9500, 700, 4, false);
+    assert.equal(overshot.endIndex, 119);
+    assert.ok(overshot.startIndex <= 105, `Expected full viewport mounted without blank top gap, got startIndex=${overshot.startIndex}`);
+
+    // When stickToBottom is true, stale scrollTop=0 must still mount the bottom viewport immediately.
+    const sticky = engine.getVisibleRange(0, 700, 4, true);
+    assert.equal(sticky.endIndex, 119);
+    assert.ok(sticky.startIndex <= 105);
+
+    // Small/medium conversations (<=36 rows) mount all rows directly with paddingTop=0 to avoid scroll flicker.
+    const small = Array.from({ length: 28 }, (_, i) => ({ key: `s-${i}`, estimateHeight: 80 }));
+    engine.sync(small);
+    const smallRange = engine.getVisibleRange(1200, 700, 4, true);
+    assert.equal(smallRange.startIndex, 0);
+    assert.equal(smallRange.endIndex, 27);
+    assert.equal(smallRange.paddingTop, 0);
+    assert.equal(smallRange.paddingBottom, 0);
+  });
+
+  it('keeps normal first-slice turn segments free of continuation rail and applies compact intra-turn padding rules', () => {
+    const turn: ActivePartnerTurn = {
+      daemonSessionId: 'ds-2',
+      turnId: 'turn-2',
+      partnerId: 'ops-steward',
+      conversationId: 'conv-ops',
+      threadId: null,
+      status: 'running',
+      startedAt: '2026-12-10T10:05:00Z',
+      updatedAt: '2026-12-10T10:05:10Z',
+      thinkingBuffer: 'Checking Yellow...',
+      textBuffer: 'Done.',
+      toolCalls: {},
+      toolCallOrder: [],
+      segments: [
+        { kind: 'text', text: 'Starting upgrade', startedAt: '2026-12-10T10:05:00Z', updatedAt: '2026-12-10T10:05:01Z' },
+        { kind: 'thinking', text: 'Checking Yellow...', startedAt: '2026-12-10T10:05:02Z', updatedAt: '2026-12-10T10:05:03Z' },
+        { kind: 'tools', callIds: ['tc-1'], startedAt: '2026-12-10T10:05:04Z', updatedAt: '2026-12-10T10:05:05Z' },
+      ],
+    };
+    const rows = buildChatVirtualRows({
+      conversationId: 'conv-ops',
+      normalizedThreadId: null,
+      hasContent: true,
+      timelineEntries: [
+        {
+          kind: 'active_turn_slice',
+          key: 'turn-2-slice-0',
+          timestamp: '2026-12-10T10:05:00Z',
+          turn,
+          segments: turn.segments!,
+          sliceIndex: 0,
+          isFirstSlice: true,
+          isLastSlice: true,
+          fallbackUnsegmented: false,
+        },
+      ],
+      threadByRootId: new Map(),
+      threadReplyCounts: {},
+      unreadDividerMsgId: null,
+      hasHandoffs: false,
+      fallbackPermissions: [],
+      hasExtraFooter: false,
+    });
+    const segRows = rows.filter((r): r is Extract<typeof r, { kind: 'active_turn_segment' }> => r.kind === 'active_turn_segment');
+    assert.equal(segRows.length, 3);
+    assert.deepEqual(segRows.map((r) => r.isContinuationSlice), [false, false, false]);
+
+    const interleavedCss = fs.readFileSync(path.join(WEB_UI_SRC, 'features/chat/interleavedSegments.css'), 'utf8');
+    assert.match(interleavedCss, /\.mbot-virtual-row\.mbot-virtual-row--intra-turn\s*\{\s*padding-top:\s*8px;/);
+    assert.match(interleavedCss, /\.mbot-virtual-row\.mbot-virtual-row--turn-footer:empty\s*\{\s*padding-top:\s*0;/);
+  });
+});

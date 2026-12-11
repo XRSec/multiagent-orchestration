@@ -89,33 +89,12 @@
   color: var(--text-secondary);
   box-shadow: var(--shadow-menu);
   cursor: pointer;
-  transition:
-    background-color var(--motion-fast) var(--motion-ease-out),
-    color var(--motion-fast) var(--motion-ease-out),
-    border-color var(--motion-fast) var(--motion-ease-out),
-    transform var(--motion-fast) var(--motion-ease-out);
+  transition: background-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out), border-color var(--motion-fast) var(--motion-ease-out), transform var(--motion-fast) var(--motion-ease-out);
 }
-
-.mbot-chat-scroll-bottom-btn:hover {
-  background-color: var(--bg-hover);
-  color: var(--text-primary);
-  transform: translateX(-50%) translateY(-1px);
-}
-
-.mbot-chat-scroll-bottom-btn:active {
-  transform: translateX(-50%) translateY(0);
-}
-
-.mbot-chat-scroll-bottom-btn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.mbot-chat-scroll-bottom-btn--compact {
-  bottom: 10px;
-  width: 30px;
-  height: 30px;
-}
+.mbot-chat-scroll-bottom-btn:hover { background-color: var(--bg-hover); color: var(--text-primary); transform: translateX(-50%) translateY(-1px); }
+.mbot-chat-scroll-bottom-btn:active { transform: translateX(-50%) translateY(0); }
+.mbot-chat-scroll-bottom-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.mbot-chat-scroll-bottom-btn--compact { bottom: 10px; width: 30px; height: 30px; }
 
 .mbot-chat-stream__col {
   width: 100%;
@@ -129,20 +108,22 @@
 .mbot-chat-stream__virtual-list {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 0;
   width: 100%;
   box-sizing: border-box;
 }
 
-.mbot-chat-stream--compact .mbot-chat-stream__col,
-.mbot-chat-stream--compact .mbot-chat-stream__virtual-list {
+.mbot-chat-stream--compact .mbot-chat-stream__col {
   gap: 12px;
 }
 
 .mbot-virtual-row {
   min-width: 0;
+  padding-top: 22px;
   contain: layout style;
 }
+.mbot-chat-stream--compact .mbot-virtual-row { padding-top: 12px; }
+.mbot-virtual-row[data-virtual-index='0'] { padding-top: 0; }
 
 .mbot-virtual-row:has(.mbot-lightbox-backdrop) {
   contain: none;

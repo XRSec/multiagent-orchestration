@@ -63,3 +63,20 @@
   height: 1px;
   margin-top: 0;
 }
+
+
+.mbot-virtual-row.mbot-virtual-row--intra-turn {
+  padding-top: 8px;
+}
+
+.mbot-chat-stream--compact .mbot-virtual-row.mbot-virtual-row--intra-turn {
+  padding-top: 6px;
+}
+
+.mbot-virtual-row.mbot-virtual-row--turn-footer {
+  padding-top: 8px;
+}
+
+.mbot-virtual-row.mbot-virtual-row--turn-footer:empty {
+  padding-top: 0;
+}

@@ -38,6 +38,7 @@ export type ChatVirtualRow =
       readonly segment: TurnTrajectorySegment;
       readonly segmentIndex: number;
       readonly isFirstInTurn: boolean;
+      readonly isContinuationSlice: boolean;
       readonly isLastInTurn: boolean;
       readonly hasLaterToolsInTurn: boolean;
       readonly estimateHeight: number;
@@ -104,6 +105,7 @@ function buildTurnSegmentRow(
     segment: seg,
     segmentIndex: segIdx,
     isFirstInTurn,
+    isContinuationSlice: !entry.isFirstSlice,
     isLastInTurn,
     hasLaterToolsInTurn,
     estimateHeight: estimateSegmentHeight(seg) + (isFirstInTurn ? 32 : 8),
@@ -126,7 +128,7 @@ function appendActiveTurnRows(
       kind: 'active_turn_footer',
       key: `${entry.key}::footer`,
       turn: entry.turn,
-      estimateHeight: entry.turn.status === 'error' ? 68 : 24,
+      estimateHeight: entry.turn.status === 'error' ? 68 : 1,
     });
   }
 }

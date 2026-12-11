@@ -129,11 +129,15 @@ function measureEngineItem(st: EngineState, index: number, height: number): Virt
   return { delta, offsetTop };
 }
 
+const SMALL_LIST_DIRECT_MOUNT_MAX = 36;
+
 function computeEngineWindow(st: EngineState, scrollTop: number, viewportHeight: number, overscan: number): VirtualRangeResult {
   const count = st.keys.length;
-  const clampedTop = Math.max(0, scrollTop);
+  const vh = Math.max(1, viewportHeight);
+  const maxScrollTop = Math.max(0, st.totalHeight - vh);
+  const clampedTop = Math.max(0, Math.min(maxScrollTop, scrollTop));
   const first = findFirstVisibleIndex(st.offsets, st.sizes, count, clampedTop);
-  const last = findLastVisibleIndex(st.offsets, count, first, clampedTop + Math.max(1, viewportHeight));
+  const last = findLastVisibleIndex(st.offsets, count, first, clampedTop + vh);
   const startIndex = Math.max(0, first - overscan);
   const endIndex = Math.min(count - 1, last + overscan);
   const endBottom = st.offsets[endIndex] + st.sizes[endIndex];
@@ -164,7 +168,11 @@ function resolveVisibleEngineRange(
     }
     return computeEngineWindow(st, scrollTop, DEFAULT_FALLBACK_VIEWPORT_PX, overscan);
   }
-  return computeEngineWindow(st, scrollTop, viewportHeight, overscan);
+  if (count <= SMALL_LIST_DIRECT_MOUNT_MAX) {
+    return { startIndex: 0, endIndex: count - 1, paddingTop: 0, paddingBottom: 0, totalHeight: st.totalHeight };
+  }
+  const effectiveTop = stickToBottom ? Math.max(0, st.totalHeight - viewportHeight) : scrollTop;
+  return computeEngineWindow(st, effectiveTop, viewportHeight, overscan);
 }
 
 function resolveScrollTopForIndex(st: EngineState, index: number, viewportHeight: number, align: VirtualScrollAlign): number {
