@@ -434,7 +434,7 @@ export class CallbackService {
 
   #formatDeps(): FormatCallbackDeps {
     return {
-      listMessages: (conversationId, threadId) => this.#opts.store.listMessages({ conversationId, threadId, limit: 200 }),
+      listMessages: (conversationId, threadId) => this.#opts.store.listMessages({ conversationId, threadId, limit: 200, latest: true }),
       listManagedHarnesses: (conversationId) => this.#opts.listManagedHarnesses(conversationId),
       getConversationCwd: (conversationId) => this.#opts.store.getConversation(conversationId)?.cwd,
       getConversationTitle: (conversationId) => this.#opts.store.getConversation(conversationId)?.title,

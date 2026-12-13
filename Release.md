@@ -11,6 +11,7 @@
 ## [Unreleased]
 
 ### ✨ 核心亮点 (Highlights)
+- **项目自动图标四级有界扫描管线、持久化缓存与来源/候选 UI (`T162`)**：新增 `project-icon-discovery.ts` 四级有界瀑布流（Stage 1 本地 `package.json` / `app.json` / `tauri.conf.json` / Web Manifest / 18+ 约定与 Monorepo 路径及 `.ico` 最大 PNG 解包入库 `mbot-media://`；Stage 2 `homepage` SSRF 安全官网图标抓取；Stage 3 `README.md` 唯一匹配子包反推；Stage 4 GitHub 元数据官网图标与显式 `candidate: true` 候选头像防误覆盖）；升级 `project-auto-icon.ts` 原子持久化至 `<stateDir>/project-auto-icons.json`（正向 24h + `mtimeMs` 实时失效、负缓存 1h、离线保底、请求去重与全局 3 并发限流）并新增 `GET /api/projects/auto-icon`；前端在侧栏、顶栏与新建会话页统一回退 `project.icon ?? project.autoIcon`，并在项目设置弹窗新增 `ProjectAutoIconBanner` 展示图标来源、重新扫描、`[恢复默认]` 与 GitHub 候选头像一键 `[采用候选]`。
 - **交互式可点选 `ask_question` 提问卡片与 `bypass` 拦截护栏 (`T155`)**：在 `AcpPermissionGate` 与 `ClaudeSessionHandle` 中阻断 `ask_question` / `AskUserQuestion` 在自动放行模式下的静默跳过，并结构化透传 `answers` / `customText`；前端落地可点选/键盘快捷键驱动的多题步进 `InteractiveAskQuestionCard` 与 `ComposerAskQuestionDock`，同时支持实时工具提问与已结算 Markdown 选项卡片一键回复。
 - **浏览器/WebView 空白屏三合一根治 (`T159`)**：新增零依赖原子构建脚本 `scripts/build-web-ui-atomic.mjs`（构建至 `dist.staging`、保留上一代 `N-1` 哈希资源并以 `renameSync` 原子替换 `index.html`），`npm run verify` 改用隔离目录 `.vite-verify-dist` 避免破坏在线服务；`static-ui-handler` 增加 `ENOENT` 竞态防御与 `nosniff`；前端接入双层 `WorkbenchErrorBoundary` 与 15s 冷却单次自愈 `modulePreloadSelfHeal`。
 - **REA 完整内置伙伴与 `reverse-engineer-anything` 全套资产 (`T154`)**：将 `REA` 升级为开箱即用内置逆向工程专家，完整内置 `SKILL.md`、8 份 `references/*.md` 与跨平台辅助脚本及可移植 `rea-mcp-launcher.mjs`，启动自动补齐脚本可执行权限且不覆盖用户已有自定义。

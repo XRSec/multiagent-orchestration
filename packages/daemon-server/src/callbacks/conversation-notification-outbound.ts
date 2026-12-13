@@ -117,7 +117,7 @@ export class ConversationNotificationOutbound {
   onConversationSettled(conversationId: string, threadId: string | null, info?: ConversationSettledInfo): void {
     const policy = this.#resolveActivePolicy(conversationId);
     if (!policy) return;
-    const messages = this.#opts.store.listMessages({ conversationId, threadId, limit: 200 });
+    const messages = this.#opts.store.listMessages({ conversationId, threadId, limit: 200, latest: true });
     const lastPartnerIdx = findLastBySender(messages, 'partner');
     const lastUserIdx = findLastBySender(messages, 'user');
     if (lastPartnerIdx < 0 || lastPartnerIdx < lastUserIdx) return;

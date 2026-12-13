@@ -257,7 +257,7 @@ export function projectConversationStatus(
   const conversation = facade.getConversation(conversationId) ?? null;
   const msgLimit = opts.messageLimit ?? 10;
   const maxChars = opts.maxChars ?? DEFAULT_MCP_MAX_CHARS;
-  const rawMessages = conversation ? facade.listMessages({ conversationId }).slice(-msgLimit) : [];
+  const rawMessages = conversation ? facade.listMessages({ conversationId, limit: msgLimit, latest: true }).slice(-msgLimit) : [];
   const rawRuns = filterRunsByStatus(facade.listManagedHarnesses(conversationId), opts.status);
   const includeRaw = opts.includeRaw === true;
   return {

@@ -15,7 +15,7 @@ import { BrokerCompanionSessionRunner, CompanionDistillerService, CompanionSessi
 import { SideQuestionService, type SideQuestionPromptExecutor } from '../blackboard/side-question-service.ts';
 import type {
   BlackboardDigestRecord, BlackboardPageResult, CallbackDeliveryRecord, CallbackRegistrationResult, CapabilitiesSnapshot, CapabilityProbePaths, CastorProbeResult,
-  ChatMessageRecord, CompactAndLearnResult, ContinueManagedHarnessResult, ConversationBlackboardSnapshot, ConversationCompanionSnapshot,
+  ChatMessageRecord, CompactAndLearnResult, ContinueManagedHarnessResult, ConversationBlackboardSnapshot, ConversationCompanionSnapshot, ListMessagesInput,
   ConversationExpertRuntimeSnapshot, ConversationQueueItem, ConversationRecord, CreateBlackboardDigestInput, CreateConversationInput, CreateRoutineInput,
   CreateTaskHandoffInput, CreateThreadInput, DaemonHealthSnapshot, DaemonServiceFacade, DaemonStopOptions, DaemonStreamEnvelope,
   DaemonWorkflowBlackboardFacade, DaemonGroupSettingsFacade, DeleteConversationResult, DeletePartnerResult, DiscoveredPluginsSnapshot, DiscoveredSkillSummary,
@@ -416,7 +416,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
   updateConversationRuntimeConfig(conversationId: string, patch: UpdateConversationRuntimeConfigInput): Promise<ConversationRecord> { return this.coordinator.updateConversationRuntimeConfig(conversationId, patch); }
   listThreads(conversationId: string): TopicThreadRecord[] { return this.coordinator.listThreads(conversationId); }
   createThread(input: CreateThreadInput): TopicThreadRecord { return this.coordinator.createThread(input); }
-  listMessages(input: { conversationId: string; threadId?: string | null; afterRowId?: number; limit?: number }): ChatMessageRecord[] { return this.coordinator.listMessages(input); }
+  listMessages(input: ListMessagesInput): ChatMessageRecord[] { return this.coordinator.listMessages(input); }
   async postMessage(input: PostConversationMessageInput): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[]; callbackRegistration?: CallbackRegistrationResult }> {
     const res = await this.coordinator.postMessage(input);
     const reg = this.callbackService.registerConversationCallbackOnPost({ conversationId: input.conversationId, threadId: input.threadId ?? null, userMessageId: res.userMessage.id, content: res.userMessage.content, origin: input.callerKind ?? 'human', callback: input.callback, dispatches: res.dispatches });

@@ -37,6 +37,17 @@ export interface ProjectTreeEntry {
   readonly activeTurnCount: number;
 }
 
+export type ProjectAutoIconKind = 'local' | 'website' | 'github' | 'none';
+
+export interface ProjectAutoIconMeta {
+  readonly icon: string | null;
+  readonly candidateIcon: string | null;
+  readonly source: string;
+  readonly kind: ProjectAutoIconKind;
+  readonly candidate: boolean;
+  readonly checkedAt: number;
+}
+
 export interface ProjectSummary extends ProjectRecord {
   readonly registered: boolean;
   readonly trees: readonly ProjectTreeEntry[];
@@ -44,6 +55,7 @@ export interface ProjectSummary extends ProjectRecord {
   readonly runningConversationCount: number;
   readonly reused?: boolean;
   readonly autoIcon?: string | null;
+  readonly autoIconMeta?: ProjectAutoIconMeta | null;
 }
 
 export interface ListProjectsResult {
@@ -304,6 +316,21 @@ export function getProjectGitStatus(
 ): Promise<ProjectGitStatusResult> {
   return requestProjectJson<ProjectGitStatusResult>(
     `/api/projects/git-status?cwd=${encodeURIComponent(cwd)}`,
+    'GET',
+    undefined,
+    options,
+  );
+}
+
+export function getProjectAutoIcon(
+  rootPath: string,
+  options?: ProjectsClientOptions & { readonly refresh?: boolean; readonly preview?: boolean },
+): Promise<ProjectAutoIconMeta> {
+  const params = new URLSearchParams({ rootPath });
+  if (options?.refresh) params.set('refresh', '1');
+  if (options?.preview) params.set('preview', '1');
+  return requestProjectJson<ProjectAutoIconMeta>(
+    `/api/projects/auto-icon?${params.toString()}`,
     'GET',
     undefined,
     options,

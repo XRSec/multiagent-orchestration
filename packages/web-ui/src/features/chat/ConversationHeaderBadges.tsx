@@ -29,6 +29,7 @@ import {
   ProjectAvatar,
   projectStore,
   resolveConversationOwningProject,
+  resolveEffectiveProjectIcon,
   useProjectStore,
 } from '../projects/index.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
@@ -121,7 +122,7 @@ export function ConversationHeaderProjectBadge({ conversation }: { readonly conv
       aria-label={titleText}
       onClick={() => projectStore.openEditModal(project)}
     >
-      <ProjectAvatar icon={project.icon ?? project.autoIcon} name={project.name} seed={project.rootPath} size="xs" />
+      <ProjectAvatar icon={resolveEffectiveProjectIcon(project)} name={project.name} seed={project.rootPath} size="xs" />
       <span className="mbot-header-project-badge__name">{project.name}</span>
       {branchText ? (
         <span className="mbot-header-project-badge__branch" data-testid="header-worktree-branch-pill">

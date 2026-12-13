@@ -7,8 +7,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ConversationRecord, DaemonServiceFacade } from '../contracts.ts';
-import type { AutoIconMediaUploader } from './project-auto-icon.ts';
-import { ProjectAutoIconCache, resolveProjectAutoIcon } from './project-auto-icon.ts';
+import type { RemoteMediaFetcherDeps } from '../media/remote-media-fetcher.ts';
+import {
+  ProjectAutoIconCache, resolveProjectAutoIconForSummary, resolveProjectAutoIconMeta,
+  type AutoIconMediaUploader, type ProjectAutoIconMeta,
+} from './project-auto-icon.ts';
 import {
   getConversationWorktreeStatus, getProjectGitStatus, restoreConversationWorktree,
   type ConversationWorktreeStatusResult, type ProjectGitStatusResult, type RestoreConversationWorktreeResult,
@@ -16,7 +19,7 @@ import {
 import {
   createIsolatedWorktree, listManagedWorktrees, removeManagedWorktree, type ManagedWorktreeInfo,
 } from '../orchestrator/git-worktree-manager.ts';
-import { expandTildeDir, isGroupDedicatedWorkspacePath, isHomeDirPath } from '../orchestrator/group-workspace-dir.ts';
+import { expandTildeDir, isGroupDedicatedWorkspacePath, isHomeDirPath, isPrivateMbotManagedPath } from '../orchestrator/group-workspace-dir.ts';
 import {
   allocateExclusiveDirectory, cloneGitRepository, parseAndValidateGitRepositoryUrl,
   sanitizeProjectFolderName, type GitCloneRunner,
@@ -34,7 +37,7 @@ export interface ProjectTreeEntry {
 export interface ProjectSummary extends ProjectRecord {
   readonly registered: boolean; readonly trees: readonly ProjectTreeEntry[];
   readonly conversationCount: number; readonly runningConversationCount: number; readonly reused?: boolean;
-  readonly autoIcon?: string | null;
+  readonly autoIcon?: string | null; readonly autoIconMeta?: ProjectAutoIconMeta | null;
 }
 export interface ListProjectsResult { readonly projects: readonly ProjectSummary[]; readonly defaultCreationRoot: string; }
 export interface CreateProjectInput {
@@ -64,6 +67,8 @@ export interface ProjectServiceOptions {
   readonly stateDir?: string; readonly cloneRunner?: GitCloneRunner;
   readonly media?: AutoIconMediaUploader | null;
   readonly autoIconCache?: ProjectAutoIconCache;
+  readonly autoIconDeps?: RemoteMediaFetcherDeps;
+  readonly allowAutoIconNetwork?: boolean;
   readonly now?: () => number;
 }
 
@@ -159,6 +164,8 @@ export class ProjectService {
   readonly #cloneRunner: GitCloneRunner | undefined;
   readonly #media: AutoIconMediaUploader | null | undefined;
   readonly #autoIconCache: ProjectAutoIconCache;
+  readonly #autoIconDeps: RemoteMediaFetcherDeps | undefined;
+  readonly #allowAutoIconNetwork: boolean;
   readonly #now: (() => number) | undefined;
 
   constructor(options: ProjectServiceOptions) {
@@ -167,7 +174,9 @@ export class ProjectService {
     this.#stateDir = options.stateDir;
     this.#cloneRunner = options.cloneRunner;
     this.#media = options.media ?? options.facade.media;
-    this.#autoIconCache = options.autoIconCache ?? new ProjectAutoIconCache();
+    this.#autoIconCache = options.autoIconCache ?? new ProjectAutoIconCache({ stateDir: options.stateDir });
+    this.#autoIconDeps = options.autoIconDeps;
+    this.#allowAutoIconNetwork = options.allowAutoIconNetwork ?? true;
     this.#now = options.now;
   }
 
@@ -205,20 +214,17 @@ export class ProjectService {
     record: ProjectRecord, registered: boolean, buckets: readonly ResolvedConvBucket[],
     turnsByConv: ReadonlyMap<string, number>, reused?: boolean,
   ): Promise<ProjectSummary> {
-    const [managed, autoIcon] = await Promise.all([
+    const [managed, iconState] = await Promise.all([
       safeListManagedWorktrees(record.rootPath),
-      resolveProjectAutoIcon({
-        rootPath: record.rootPath,
-        manualIcon: record.icon,
-        media: this.#media,
-        cache: this.#autoIconCache,
-        now: this.#now,
+      resolveProjectAutoIconForSummary({
+        rootPath: record.rootPath, manualIcon: record.icon, media: this.#media, cache: this.#autoIconCache,
+        allowNetwork: this.#allowAutoIconNetwork, now: this.#now, ...this.#autoIconDeps,
       }),
     ]);
     const { trees, runningConversationCount } = aggregateTrees(record.rootPath, managed, buckets, turnsByConv);
     return {
       ...record, registered, trees, conversationCount: buckets.length, runningConversationCount,
-      autoIcon, ...(reused !== undefined ? { reused } : {}),
+      autoIcon: iconState.autoIcon, autoIconMeta: iconState.autoIconMeta, ...(reused !== undefined ? { reused } : {}),
     };
   }
 
@@ -413,6 +419,37 @@ export class ProjectService {
       head: created.head, isMain: created.isMain, isDirty: created.isDirty,
       isOrphanPreparing: created.isOrphanPreparing, conversationCount: 0, activeTurnCount: 0,
     };
+  }
+
+  async #isKnownProjectRoot(canonicalRoot: string): Promise<boolean> {
+    const registered = this.#store.listProjects();
+    if (registered.some((p) => toCanonicalLocalPath(p.rootPath) === canonicalRoot)) return true;
+    const customWtToRepo = await this.#resolveCustomWorktreeMap(registered);
+    return this.#bucketConversations(this.#listActiveConversations(), customWtToRepo)
+      .some((b) => toCanonicalLocalPath(b.projectRootPath) === canonicalRoot);
+  }
+
+  async getProjectAutoIcon(
+    rawRootPath: string,
+    options?: { readonly refresh?: boolean; readonly preview?: boolean },
+  ): Promise<ProjectAutoIconMeta> {
+    const trimmed = rawRootPath?.trim() ?? '';
+    if (!trimmed || trimmed.includes('\0')) throw svcErr(400, 'INVALID_PATH', 'Query parameter "rootPath" is required.');
+    if (isHomeDirPath(trimmed)) throw svcErr(403, 'HOME_DIR_FORBIDDEN', 'Home directory is not allowed.');
+    if (isPrivateMbotManagedPath(trimmed, this.#stateDir)) throw svcErr(403, 'PRIVATE_PATH_FORBIDDEN', 'Private MBot directory is not allowed.');
+    const resolved = path.resolve(expandTildeDir(trimmed));
+    const canonical = await assertExistingTargetDirectory(resolved);
+    if (isHomeDirPath(canonical)) throw svcErr(403, 'HOME_DIR_FORBIDDEN', 'Home directory is not allowed.');
+    if (isPrivateMbotManagedPath(canonical, this.#stateDir)) throw svcErr(403, 'PRIVATE_PATH_FORBIDDEN', 'Private MBot directory is not allowed.');
+    const preview = Boolean(options?.preview);
+    if (!preview && !(await this.#isKnownProjectRoot(canonical))) {
+      throw svcErr(403, 'UNKNOWN_PROJECT_PATH', `Path does not match any known project: ${canonical}`);
+    }
+    return resolveProjectAutoIconMeta({
+      rootPath: canonical, media: this.#media, cache: this.#autoIconCache,
+      allowNetwork: preview ? false : this.#allowAutoIconNetwork,
+      refresh: Boolean(options?.refresh), skipCacheWrite: preview, now: this.#now, ...this.#autoIconDeps,
+    });
   }
 
   async getGitStatus(cwd: string | null | undefined): Promise<ProjectGitStatusResult> {

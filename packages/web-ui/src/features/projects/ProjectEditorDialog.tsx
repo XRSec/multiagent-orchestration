@@ -12,6 +12,11 @@ import { useDaemonStore } from '../../store/daemonStore.ts';
 import { DirectoryPickerModal } from '../chat/DirectoryPickerModal.tsx';
 import { useMobileNav } from '../sidebar/mobileNavContext.ts';
 import { ProjectAvatar, ProjectIconPickerPanel } from './ProjectAvatar.tsx';
+import {
+  ProjectAutoIconBanner,
+  useProjectAutoIconPreview,
+  type ProjectAutoIconPreviewState,
+} from './ProjectAutoIconBanner.tsx';
 import { ProjectFeatureIntroSheet, useProjectFeatureIntroState } from './ProjectFeatureIntroSheet.tsx';
 import { projectStore, useProjectStore } from './projectStore.ts';
 import { extractPathBasename, normalizeProjectPath } from './worktreePathFolding.ts';
@@ -229,19 +234,18 @@ async function saveProjectDraft(
   });
 }
 
-function ProjectIdentitySection({
-  mode, draft, fallbackAutoIcon, setDraft, pickerOpen, setPickerOpen, daemonBaseUrl, onNameChange,
-}: {
-  readonly mode: 'create' | 'edit';
-  readonly draft: ProjectEditorDraft;
-  readonly fallbackAutoIcon?: string | null;
+interface ProjectIdentitySectionProps {
+  readonly mode: 'create' | 'edit'; readonly draft: ProjectEditorDraft;
+  readonly autoIcon: ProjectAutoIconPreviewState; readonly showAutoIconBanner: boolean;
   readonly setDraft: Dispatch<SetStateAction<ProjectEditorDraft>>;
-  readonly pickerOpen: boolean;
-  readonly setPickerOpen: Dispatch<SetStateAction<boolean>>;
-  readonly daemonBaseUrl: string;
-  readonly onNameChange: (value: string) => void;
-}) {
-  const previewIcon = draft.icon ?? fallbackAutoIcon ?? null;
+  readonly pickerOpen: boolean; readonly setPickerOpen: Dispatch<SetStateAction<boolean>>;
+  readonly daemonBaseUrl: string; readonly onNameChange: (value: string) => void;
+}
+
+function ProjectIdentitySection({
+  mode, draft, autoIcon, showAutoIconBanner, setDraft, pickerOpen, setPickerOpen, daemonBaseUrl, onNameChange,
+}: ProjectIdentitySectionProps) {
+  const previewIcon = draft.icon ?? autoIcon.meta?.icon ?? null;
   return (
     <>
       <div className="mbot-project-identity-row">
@@ -263,6 +267,15 @@ function ProjectIdentitySection({
         <ProjectIconPickerPanel
           icon={previewIcon} projectName={draft.name || '项目'} seed={draft.rootPath || draft.name}
           baseUrl={daemonBaseUrl} onChangeIcon={(next) => setDraft((d) => ({ ...d, icon: next }))}
+        />
+      ) : null}
+      {showAutoIconBanner ? (
+        <ProjectAutoIconBanner
+          manualIcon={draft.icon} meta={autoIcon.meta} loading={autoIcon.loading}
+          refreshing={autoIcon.refreshing} canRefresh={autoIcon.canRefresh}
+          onRestoreDefault={() => setDraft((d) => ({ ...d, icon: null }))}
+          onAdoptCandidate={(candidateIcon) => setDraft((d) => ({ ...d, icon: candidateIcon }))}
+          onRefresh={autoIcon.refresh}
         />
       ) : null}
     </>
@@ -304,31 +317,17 @@ function ProjectPolicyFields({
   );
 }
 
-function ProjectEditorFormBody({
-  mode, draft, fallbackAutoIcon, setDraft, pickerOpen, setPickerOpen, defaultCreationRoot, daemonBaseUrl, error,
-  onPickFolder, onPickExtraDir, onNameChange, onRepoUrlChange, onSetError,
-}: {
-  readonly mode: 'create' | 'edit';
-  readonly draft: ProjectEditorDraft;
-  readonly fallbackAutoIcon?: string | null;
-  readonly setDraft: Dispatch<SetStateAction<ProjectEditorDraft>>;
-  readonly pickerOpen: boolean;
-  readonly setPickerOpen: Dispatch<SetStateAction<boolean>>;
-  readonly defaultCreationRoot: string;
-  readonly daemonBaseUrl: string;
-  readonly error: string | null;
-  readonly onPickFolder: () => void;
-  readonly onPickExtraDir: () => void;
-  readonly onNameChange: (value: string) => void;
-  readonly onRepoUrlChange: (value: string) => void;
-  readonly onSetError: (msg: string | null) => void;
-}) {
+interface ProjectEditorFormBodyProps extends ProjectIdentitySectionProps {
+  readonly defaultCreationRoot: string; readonly error: string | null;
+  readonly onPickFolder: () => void; readonly onPickExtraDir: () => void;
+  readonly onRepoUrlChange: (value: string) => void; readonly onSetError: (msg: string | null) => void;
+}
+
+function ProjectEditorFormBody(props: ProjectEditorFormBodyProps) {
+  const { mode, draft, setDraft, defaultCreationRoot, error, onPickFolder, onPickExtraDir, onRepoUrlChange, onSetError } = props;
   return (
     <div className="mbot-project-editor" data-testid="project-editor-dialog">
-      <ProjectIdentitySection
-        mode={mode} draft={draft} fallbackAutoIcon={fallbackAutoIcon} setDraft={setDraft} pickerOpen={pickerOpen}
-        setPickerOpen={setPickerOpen} daemonBaseUrl={daemonBaseUrl} onNameChange={onNameChange}
-      />
+      <ProjectIdentitySection {...props} />
       <SourceTargetSection
         mode={mode} source={draft.source} rootPath={draft.rootPath} repositoryUrl={draft.repositoryUrl}
         name={draft.name} defaultCreationRoot={defaultCreationRoot}
@@ -355,13 +354,9 @@ function ProjectEditorFormBody({
 }
 
 function useProjectEditorHandlers(
-  props: ProjectEditorDialogProps,
-  draft: ProjectEditorDraft,
-  setDraft: Dispatch<SetStateAction<ProjectEditorDraft>>,
-  dirPickerTarget: 'root' | 'extra' | null,
-  setDirPickerTarget: Dispatch<SetStateAction<'root' | 'extra' | null>>,
-  setSaving: Dispatch<SetStateAction<boolean>>,
-  setError: Dispatch<SetStateAction<string | null>>,
+  props: ProjectEditorDialogProps, draft: ProjectEditorDraft, setDraft: Dispatch<SetStateAction<ProjectEditorDraft>>,
+  dirPickerTarget: 'root' | 'extra' | null, setDirPickerTarget: Dispatch<SetStateAction<'root' | 'extra' | null>>,
+  setSaving: Dispatch<SetStateAction<boolean>>, setError: Dispatch<SetStateAction<string | null>>,
 ) {
   const handleNameChange = (value: string) => {
     if (props.mode === 'create') {
@@ -403,7 +398,7 @@ function useProjectEditorHandlers(
   return { handleNameChange, handleRepoUrlChange, handleRootPicked, handleSubmit };
 }
 
-function useProjectEditorState(props: ProjectEditorDialogProps) {
+function useProjectEditorState(props: ProjectEditorDialogProps, daemonBaseUrl: string) {
   const [draft, setDraft] = useState(() => buildInitialDraft(props.mode, props.project, props.initialRootPath));
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dirPickerTarget, setDirPickerTarget] = useState<'root' | 'extra' | null>(null);
@@ -418,8 +413,15 @@ function useProjectEditorState(props: ProjectEditorDialogProps) {
     setError(null);
   }, [props.open, props.mode, props.project, props.initialRootPath]);
 
+  const activeRootPath = props.mode === 'edit' || draft.source === 'local' ? draft.rootPath.trim() : '';
+  const autoIcon = useProjectAutoIconPreview({
+    open: props.open, mode: props.mode, rootPath: activeRootPath, project: props.project, baseUrl: daemonBaseUrl,
+  });
   const handlers = useProjectEditorHandlers(props, draft, setDraft, dirPickerTarget, setDirPickerTarget, setSaving, setError);
-  return { draft, setDraft, pickerOpen, setPickerOpen, dirPickerTarget, setDirPickerTarget, saving, error, setError, ...handlers };
+  return {
+    draft, setDraft, pickerOpen, setPickerOpen, dirPickerTarget, setDirPickerTarget,
+    saving, error, setError, autoIcon, showAutoIconBanner: Boolean(activeRootPath), ...handlers,
+  };
 }
 
 export function ProjectEditorDialog(props: ProjectEditorDialogProps) {
@@ -431,7 +433,7 @@ export function ProjectEditorDialog(props: ProjectEditorDialogProps) {
     open: props.open, mode: props.mode, isMobile, loaded: projectState.loaded,
     error: projectState.error, projectCount: projectState.projects.length, onClose: props.onClose,
   });
-  const st = useProjectEditorState(props);
+  const st = useProjectEditorState(props, daemonBaseUrl);
   if (intro.showingIntro) {
     return (
       <Dialog open={props.open} onClose={intro.dismissIntro} title="认识「项目」工作区" maxWidth="md">
@@ -456,7 +458,7 @@ export function ProjectEditorDialog(props: ProjectEditorDialogProps) {
     <>
       <Dialog open={props.open} onClose={props.onClose} title={props.mode === 'edit' ? '项目设置' : '新建项目'} maxWidth="md" footer={footer}>
         <ProjectEditorFormBody
-          mode={props.mode} draft={st.draft} fallbackAutoIcon={props.mode === 'edit' ? props.project?.autoIcon : null}
+          mode={props.mode} draft={st.draft} autoIcon={st.autoIcon} showAutoIconBanner={st.showAutoIconBanner}
           setDraft={st.setDraft} pickerOpen={st.pickerOpen} setPickerOpen={st.setPickerOpen}
           defaultCreationRoot={projectState.defaultCreationRoot} daemonBaseUrl={daemonBaseUrl} error={st.error}
           onPickFolder={() => st.setDirPickerTarget('root')} onPickExtraDir={() => st.setDirPickerTarget('extra')}

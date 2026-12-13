@@ -8,7 +8,13 @@ import { useMemo, useRef, useState } from 'react';
 import { ChevronDown, Folder, PanelLeftOpen, Sparkles, Users } from 'lucide-react';
 import { Tooltip } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
-import { ProjectAvatar, ProjectEditorDialog, projectStore, useProjectStore } from '../projects/index.ts';
+import {
+  ProjectAvatar,
+  ProjectEditorDialog,
+  projectStore,
+  resolveEffectiveProjectIcon,
+  useProjectStore,
+} from '../projects/index.ts';
 import { useMobileNav } from '../sidebar/mobileNavContext.ts';
 import { useSidebarPeekContext } from '../sidebar/useSidebarPeek.ts';
 import { HeroBranchWorktreeCapsule } from './HeroBranchWorktreeCapsule.tsx';
@@ -78,7 +84,7 @@ function WorkspacePickerButton({
       >
         {matchedProject ? (
           <ProjectAvatar
-            icon={matchedProject.icon ?? matchedProject.autoIcon}
+            icon={resolveEffectiveProjectIcon(matchedProject)}
             name={matchedProject.name}
             seed={matchedProject.rootPath}
             size="xs"

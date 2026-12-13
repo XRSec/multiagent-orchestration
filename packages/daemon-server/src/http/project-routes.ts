@@ -114,6 +114,13 @@ export function buildProjectRoutes(
     route('GET', '/api/projects/git-status', async ({ res, url }) => {
       sendJson(res, 200, { ok: true, data: await service.getGitStatus(url.searchParams.get('cwd')) });
     }),
+    route('GET', '/api/projects/auto-icon', async ({ res, url }) => {
+      const data = await service.getProjectAutoIcon(url.searchParams.get('rootPath') ?? '', {
+        refresh: parseBoolParam(url.searchParams.get('refresh')) ?? false,
+        preview: parseBoolParam(url.searchParams.get('preview')) ?? false,
+      });
+      sendJson(res, 200, { ok: true, data });
+    }),
     route('POST', '/api/projects', async ({ req, res }) => {
       const input = parseSchema(CreateProjectBodySchema, await readJsonBody(req));
       const data = await service.createProject(input);

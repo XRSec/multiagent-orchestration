@@ -9,6 +9,15 @@ export * from './projectIconModel.ts';
 export * from './projectStore.ts';
 export * from './projectOwnershipHelpers.ts';
 export { ProjectAvatar, ProjectIconPickerPanel, resolveInitialProjectIconTab, type ProjectAvatarProps, type ProjectAvatarSize, type ProjectIconTab } from './ProjectAvatar.tsx';
+export {
+  ProjectAutoIconBanner,
+  formatAutoIconKindLabel,
+  resolveEffectiveProjectIcon,
+  useProjectAutoIconPreview,
+  type ProjectAutoIconBannerProps,
+  type ProjectAutoIconPreviewState,
+  type UseProjectAutoIconPreviewParams,
+} from './ProjectAutoIconBanner.tsx';
 export { ProjectEditorDialog, detectGitRepositoryUrlInput, mergeProjectExtraDir, sanitizeProjectFolderPreview, type GitUrlDetectionResult, type ProjectEditorDialogProps, type ProjectSourceMode } from './ProjectEditorDialog.tsx';
 export { ProjectFeatureIntroSheet, useProjectFeatureIntroState, PROJECT_INTRO_BENEFITS, type ProjectFeatureIntroSheetProps, type ProjectIntroBenefitItem } from './ProjectFeatureIntroSheet.tsx';
 export { MissingWorktreeRestoreBanner, buildMissingWorktreeBannerViewModel, type MissingWorktreeRestoreBannerProps, type MissingWorktreeBannerViewModel } from './MissingWorktreeRestoreBanner.tsx';

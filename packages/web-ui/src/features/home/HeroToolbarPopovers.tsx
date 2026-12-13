@@ -10,7 +10,7 @@ import type { ProjectSummary } from '../../api/projectsClient.ts';
 import { Badge, Button, Input } from '../../components/ui/index.ts';
 import type { PermissionMode } from '../../types/index.ts';
 import { PERMISSION_MODE_META, PermissionModeOptionList, resolvePermissionModeSelection } from '../model-selector/index.ts';
-import { ProjectAvatar } from '../projects/index.ts';
+import { ProjectAvatar, resolveEffectiveProjectIcon } from '../projects/index.ts';
 import type { WorkspaceOption } from './homeModel.ts';
 import { matchProjectForWorkspaceCwd } from './heroWorktreeModel.ts';
 import './homePopovers.css';
@@ -118,7 +118,7 @@ function WorkspaceOptionItem({
       >
         {matchedProject ? (
           <ProjectAvatar
-            icon={matchedProject.icon ?? matchedProject.autoIcon}
+            icon={resolveEffectiveProjectIcon(matchedProject)}
             name={matchedProject.name}
             seed={matchedProject.rootPath}
             size="xs"

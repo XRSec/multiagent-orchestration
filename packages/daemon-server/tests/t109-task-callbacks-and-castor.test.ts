@@ -621,4 +621,63 @@ describe('Track T109: Dedicated Castor & Extensible Task Callbacks', () => {
     assert.equal(callArgs.chat_id, 'chat_auto');
     assert.ok(String(callArgs.prompt).includes('API task finished'));
   });
+
+  it('picks the newest >200th partner reply in callbacks and mbot_get_status without stale 200-row truncation', async () => {
+    const controls: ScriptedSessionControl[] = [];
+    const castorMock = await startMockMcpServer();
+    const { workspaceRoot, service, addr } = await startRig(controls);
+    await mcpInit(addr.baseUrl);
+    service.updateSettings({
+      callbacks: { enabled: true, castor: { enabled: true, mcpUrl: castorMock.url } },
+    });
+
+    const conv = await service.createConversation({
+      kind: 'dm', title: 'Long History Chat', cwd: workspaceRoot, members: [{ partnerId: 'mtcode', role: 'lead' }],
+    });
+    for (let i = 1; i <= 215; i += 1) {
+      service.store.appendMessage({
+        streamSeq: service.store.getLatestStreamSeq() + 1,
+        conversationId: conv.id,
+        senderKind: i % 2 === 1 ? 'user' : 'partner',
+        senderId: i % 2 === 1 ? 'user' : 'mtcode',
+        content: `Historical message #${i}`,
+      });
+    }
+
+    const mcpDispatch = await httpJson<{ result: { content: Array<{ text: string }> } }>(addr.baseUrl, 'POST', '/mcp', {
+      body: {
+        jsonrpc: '2.0', id: 20, method: 'tools/call',
+        params: {
+          name: 'mbot_dispatch_conversation',
+          arguments: {
+            conversationId: conv.id,
+            content: 'Execute task after 215 messages',
+            callback: { channel: 'castor', chatId: 'chat_long', label: 'Long Chat Task' },
+          },
+        },
+      },
+    });
+    assert.equal(mcpDispatch.status, 200);
+    await waitFor(() => controls.length >= 1, 4000, 'long-history session opened');
+    controls[0].finishTurn('FRESH_REPLY_AFTER_215_MESSAGES');
+
+    await waitFor(
+      () => castorMock.calls.filter((c) => c.method === 'tools/call' && c.params?.name === 'castor_chat').length === 1,
+      4000,
+      'Castor callback after >200 messages',
+    );
+    const callArgs = castorMock.calls.find((c) => c.method === 'tools/call' && c.params?.name === 'castor_chat')!.params?.arguments as Record<string, unknown>;
+    assert.ok(String(callArgs.prompt).includes('FRESH_REPLY_AFTER_215_MESSAGES'));
+    assert.ok(!String(callArgs.prompt).includes('Historical message #200'));
+
+    const statusRes = await httpJson<{ result: { content: Array<{ text: string }> } }>(addr.baseUrl, 'POST', '/mcp', {
+      body: {
+        jsonrpc: '2.0', id: 21, method: 'tools/call',
+        params: { name: 'mbot_get_status', arguments: { conversationId: conv.id, messageLimit: 3 } },
+      },
+    });
+    const statusJson = JSON.parse(statusRes.json.result.content[0].text) as { messages: Array<{ content: string }> };
+    assert.equal(statusJson.messages.length, 3);
+    assert.equal(statusJson.messages[statusJson.messages.length - 1].content, 'FRESH_REPLY_AFTER_215_MESSAGES');
+  });
 });

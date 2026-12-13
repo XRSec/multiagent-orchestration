@@ -7,6 +7,7 @@
 export * from './worktree-path-folding.ts';
 export * from './project-repository-url.ts';
 export * from './project-store.ts';
+export * from './project-icon-discovery.ts';
 export * from './project-auto-icon.ts';
 export * from './project-runtime-context.ts';
 export * from './worktree-include-and-restore.ts';

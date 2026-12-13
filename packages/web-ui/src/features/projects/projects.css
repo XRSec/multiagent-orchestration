@@ -120,6 +120,39 @@
 .mbot-project-picker__hint { margin: 0; font-size: 11.5px; color: var(--text-tertiary); }
 .mbot-project-picker__error { font-size: 11.5px; color: var(--status-danger); }
 
+/* Auto-icon provenance, restore-default & GitHub candidate banner */
+.mbot-project-auto-icon {
+  display: flex; flex-direction: column; gap: 6px; padding: 7px 10px;
+  border-radius: var(--radius-composer); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface); font-size: 11.5px; color: var(--text-secondary);
+}
+.mbot-project-auto-icon__row,
+.mbot-project-auto-icon__candidate {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+}
+.mbot-project-auto-icon__candidate { padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.mbot-project-auto-icon__lead { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.mbot-project-auto-icon__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mbot-project-auto-icon__actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.mbot-project-auto-icon__btn {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border-radius: 5px; border: 1px solid var(--border-subtle);
+  background-color: var(--btn-secondary-bg); color: var(--text-primary);
+  font-size: 11px; font-weight: var(--weight-medium); cursor: pointer; flex-shrink: 0;
+}
+.mbot-project-auto-icon__btn:hover:not(:disabled) {
+  background-color: var(--btn-secondary-hover); border-color: var(--border-strong);
+}
+.mbot-project-auto-icon__btn:disabled { opacity: 0.6; cursor: default; }
+.mbot-project-auto-icon__btn--accent {
+  border-color: var(--status-info); background-color: var(--status-info-soft); color: var(--status-info);
+}
+.mbot-project-auto-icon__spin { animation: mbot-auto-icon-spin 1s linear infinite; flex-shrink: 0; }
+@keyframes mbot-auto-icon-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .mbot-project-error {
   padding: 8px 10px; border-radius: var(--radius-composer);
   border: 1px solid var(--status-danger); background-color: var(--status-danger-soft);

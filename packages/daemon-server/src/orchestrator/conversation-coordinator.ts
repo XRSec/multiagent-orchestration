@@ -13,7 +13,7 @@ import {
   type CatalogModelEntry, type ChatMessageRecord, type ConversationMemberRecord, type ConversationRecord,
   type CreateConversationInput, type CreateTaskHandoffInput, type CreateThreadInput, type DaemonHealthSnapshot,
   type DaemonStopOptions, type DaemonStreamEnvelope, type DaemonStreamPayload, type DeleteConversationResult,
-  type EmptyTrashResult, type ExecuteImportInput, type ExecuteImportResult, type MessageDispatchResult,
+  type EmptyTrashResult, type ExecuteImportInput, type ExecuteImportResult, type ListMessagesInput, type MessageDispatchResult,
   type PermissionTicketRecord, type PostConversationMessageInput, type RegisteredPartnerRecord, type SenderKind,
   type SetDistillModeInput, type SetDistillModeResult, type TaskHandoffRecord, type TopicThreadRecord,
   type UpdateConversationInput, type UpdateConversationRuntimeConfigInput,
@@ -145,7 +145,7 @@ export class ConversationCoordinator {
     if (!this.#store.getConversation(parsed.conversationId)) throw new Error(`Conversation not found: ${parsed.conversationId}`);
     return this.#store.createThread(parsed);
   }
-  listMessages(input: { conversationId: string; threadId?: string | null; afterRowId?: number; limit?: number }): ChatMessageRecord[] { return this.#store.listMessages(input); }
+  listMessages(input: ListMessagesInput): ChatMessageRecord[] { return this.#store.listMessages(input); }
 
   async createConversation(input: CreateConversationInput): Promise<ConversationRecord> {
     const parsed = CreateConversationInputSchema.parse(input);
