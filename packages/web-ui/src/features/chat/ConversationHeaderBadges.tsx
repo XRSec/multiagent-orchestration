@@ -101,21 +101,44 @@ export function ConversationHeaderAvatar({ conversation }: { readonly conversati
   return <EntityAvatar id={dmPartnerId} name={displayName} avatar={partner?.avatar} avatarColor={partner?.avatarColor} size="xs" />;
 }
 
-export function ConversationHeaderProjectBadge({ conversation }: { readonly conversation: ConversationRecord }) {
+export interface ConversationHeaderProjectBadgeProps {
+  readonly conversation: ConversationRecord;
+  readonly labelOverride?: string;
+  readonly titleOverride?: string;
+  readonly className?: string;
+}
+
+function shouldHideHeaderProjectBadge(conversation: ConversationRecord): boolean {
+  if (isSidebarGroupChat(conversation)) return true;
+  if (Boolean(conversation.dedicatedPartnerId?.trim())) return true;
+  const rawSourceGroup = conversation.meta?.sourceGroupId;
+  return typeof rawSourceGroup === 'string' && rawSourceGroup.trim().length > 0;
+}
+
+export function ConversationHeaderProjectBadge({
+  conversation,
+  labelOverride,
+  titleOverride,
+  className,
+}: ConversationHeaderProjectBadgeProps) {
   const projects = useProjectStore((s) => s.projects);
+  if (shouldHideHeaderProjectBadge(conversation)) return null;
   const ownership = resolveConversationOwningProject(conversation, projects);
   if (!ownership) return null;
 
   const { project, isChildWorktree, worktreeBranch, worktreeName } = ownership;
+  const displayLabel = labelOverride?.trim() || project.name;
   const branchText = isChildWorktree ? (worktreeBranch || worktreeName || 'worktree') : null;
-  const titleText = branchText
+  const defaultTitle = branchText
     ? `${project.name} · Worktree ${branchText}（点击打开项目设置）`
     : `${project.name}（点击打开项目设置）`;
+  const titleText = titleOverride ?? defaultTitle;
+  const badgeClass = className ? `mbot-header-project-badge ${className}` : 'mbot-header-project-badge';
 
   return (
     <button
       type="button"
-      className="mbot-header-project-badge"
+      className={badgeClass}
       data-tauri-drag-region="false"
       data-testid="header-project-badge"
       title={titleText}
@@ -123,7 +146,7 @@ export function ConversationHeaderProjectBadge({ conversation }: { readonly conv
       onClick={() => projectStore.openEditModal(project)}
     >
       <ProjectAvatar icon={resolveEffectiveProjectIcon(project)} name={project.name} seed={project.rootPath} size="xs" />
-      <span className="mbot-header-project-badge__name">{project.name}</span>
+      <span className="mbot-header-project-badge__name">{displayLabel}</span>
       {branchText ? (
         <span className="mbot-header-project-badge__branch" data-testid="header-worktree-branch-pill">
           <GitBranch size={11} aria-hidden="true" />

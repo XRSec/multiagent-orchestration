@@ -37,7 +37,7 @@ import {
   type RightInspectorTarget,
 } from '../workspace-hub/index.ts';
 import '../workspace-hub/workspaceHub.css';
-import { BrokerHealthPill, ConversationHeaderAvatar, ConversationHeaderProjectBadge, usePopoverDismiss } from './ConversationHeaderBadges.tsx';
+import { BrokerHealthPill, ConversationHeaderAvatar, usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import { ConfirmTrashRunningDialog, useGuardedTrashConversation, type ConfirmTrashRunningDialogProps } from './ConfirmTrashRunningDialog.tsx';
 import { ConversationRouteBreadcrumbs } from './ConversationRouteBreadcrumbs.tsx';
 import { DmNotificationButton } from './DmNotificationButton.tsx';
@@ -451,7 +451,6 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
             <SidebarExpandHeaderButton />
           )}
           <ConversationHeaderAvatar conversation={conversation} />
-          <ConversationHeaderProjectBadge conversation={conversation} />
           <ConversationRouteBreadcrumbs conversation={conversation} />
         </div>
         <div className="mbot-header-drag-spacer" data-tauri-drag-region="" />

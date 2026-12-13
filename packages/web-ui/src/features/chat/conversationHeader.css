@@ -49,17 +49,18 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  flex-shrink: 1;
+  flex: 0 2 auto;
   overflow: hidden;
 }
+.mbot-crumb-segment--project { flex: 0 4 auto; min-width: 36px; }
 
 .mbot-crumb-conv-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  min-width: 0;
-  flex-shrink: 1;
+  min-width: 84px;
+  flex: 0 1 auto;
 }
 
 .mbot-crumb {
@@ -80,7 +81,7 @@
 }
 
 .mbot-crumb--conv {
-  max-width: min(460px, 42vw);
+  max-width: min(540px, 50vw);
   font-size: 13.5px;
 }
 
@@ -404,13 +405,13 @@
 .mbot-header-project-badge {
   -webkit-app-region: no-drag;
   display: inline-flex; align-items: center; gap: 6px;
-  height: 26px; max-width: 240px; padding: 0 7px; min-width: 0; flex-shrink: 1;
+  height: 26px; max-width: 190px; padding: 0 6px; min-width: 0; flex-shrink: 1;
   border: 1px solid transparent; border-radius: 6px;
-  background-color: transparent; color: var(--text-primary);
+  background-color: transparent; color: var(--text-secondary);
   font-size: 12.5px; font-weight: var(--weight-medium); cursor: pointer;
-  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+  transition: background-color var(--motion-instant), border-color var(--motion-instant), color var(--motion-instant);
 }
-.mbot-header-project-badge:hover { background-color: var(--bg-hover); border-color: var(--border-subtle); }
+.mbot-header-project-badge:hover { background-color: var(--bg-hover); border-color: var(--border-subtle); color: var(--text-primary); }
 
 @media (max-width: 768px) {
   .mbot-conv-header {

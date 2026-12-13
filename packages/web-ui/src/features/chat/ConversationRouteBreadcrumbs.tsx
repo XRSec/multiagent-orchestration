@@ -31,8 +31,9 @@ import {
   type SubagentChildToolCall,
   type SubagentPaneEntry,
 } from '../../types/index.ts';
+import { resolveConversationOwningProject, useProjectStore } from '../projects/index.ts';
 import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
-import { usePopoverDismiss } from './ConversationHeaderBadges.tsx';
+import { ConversationHeaderProjectBadge, usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import { extractGroupExtraDirs } from './GroupWorkspaceDirsSection.tsx';
 import { SubagentBreadcrumbSwitcher } from './SubagentBreadcrumbSwitcher.tsx';
 
@@ -268,6 +269,7 @@ export interface ResolvedProjectCrumb {
 }
 
 export function resolveProjectLabel(conversation: ConversationRecord): ResolvedProjectCrumb {
+  if (conversation.meta?.workspaceKind === 'dialogue') return { label: '', title: '' };
   if (isSidebarGroupChat(conversation)) return { label: '', title: '' };
   const isDedicatedPartner = Boolean(conversation.dedicatedPartnerId?.trim());
   if (isDedicatedPartner || !conversation.cwd) return { label: '', title: '' };
@@ -282,14 +284,39 @@ export function resolveProjectLabel(conversation: ConversationRecord): ResolvedP
   return { label, title: extraDirs.join('\n') };
 }
 
-function ProjectCrumbSegment({ cwd, label }: { cwd: string; label: string }) {
+function ProjectCrumbSegment({
+  conversation,
+  cwd,
+  label,
+}: {
+  conversation: ConversationRecord;
+  cwd: string;
+  label: string;
+}) {
+  const projects = useProjectStore((s) => s.projects);
   if (!label) return null;
+  const ownership = resolveConversationOwningProject(conversation, projects);
+  const extraDirs = isDedicatedGroupWorkspacePath(conversation.cwd) ? extractGroupExtraDirs(conversation.meta) : [];
+  const multiDirOverride = extraDirs.length > 1 && ownership
+    ? `${ownership.project.name} +${extraDirs.length - 1}`
+    : undefined;
+  const titleOverride = extraDirs.length > 1 ? cwd : undefined;
+
   return (
-    <span className="mbot-crumb-segment">
-      <span className="mbot-crumb mbot-crumb--project" title={cwd}>
-        <Folder size={13} className="mbot-crumb__icon" aria-hidden="true" />
-        <span className="mbot-crumb__text">{label}</span>
-      </span>
+    <span className="mbot-crumb-segment mbot-crumb-segment--project">
+      {ownership ? (
+        <ConversationHeaderProjectBadge
+          conversation={conversation}
+          className="mbot-crumb--project"
+          labelOverride={multiDirOverride}
+          titleOverride={titleOverride}
+        />
+      ) : (
+        <span className="mbot-crumb mbot-crumb--project" title={cwd}>
+          <Folder size={13} className="mbot-crumb__icon" aria-hidden="true" />
+          <span className="mbot-crumb__text">{label}</span>
+        </span>
+      )}
       <ChevronRight size={13} className="mbot-crumb-sep" aria-hidden="true" />
     </span>
   );
@@ -427,7 +454,7 @@ export function ConversationRouteBreadcrumbs({ conversation }: ConversationRoute
   return (
     <nav className="mbot-breadcrumbs" aria-label="会话路由面包屑" data-testid="conversation-breadcrumbs">
       {activeLast ? <BreadcrumbBackButton targetDepth={activeLast.depth} /> : sourceGroup ? <SourceGroupBackButton target={sourceGroup} /> : null}
-      {sourceGroup ? <SourceGroupCrumbSegment target={sourceGroup} /> : <ProjectCrumbSegment cwd={projectCrumb.title} label={projectCrumb.label} />}
+      {sourceGroup ? <SourceGroupCrumbSegment target={sourceGroup} /> : <ProjectCrumbSegment conversation={conversation} cwd={projectCrumb.title} label={projectCrumb.label} />}
       <Level2ConvBreadcrumb
         conversation={conversation} isL3Active={route.isL3Active} rankedOptions={rankedOptions}
         selectedPane={selectedPane} switcherOpen={switcherOpen} convWrapRef={convWrapRef}

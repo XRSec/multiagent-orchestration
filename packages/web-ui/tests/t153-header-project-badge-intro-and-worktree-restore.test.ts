@@ -247,6 +247,28 @@ describe('T153 Header Project Badge & Sidebar Inline Rename', () => {
 
     const dlgConv = makeConv('c_dlg', '/workspace/alpha', { workspaceKind: 'dialogue' });
     assert.equal(renderToStaticMarkup(createElement(ConversationHeaderProjectBadge, { conversation: dlgConv })), '');
+
+    const dedicatedConv: ConversationRecord = { ...makeConv('c_ded', '/workspace/alpha'), dedicatedPartnerId: 'rea' };
+    assert.equal(renderToStaticMarkup(createElement(ConversationHeaderProjectBadge, { conversation: dedicatedConv })), '');
+
+    const groupConv: ConversationRecord = {
+      ...makeConv('c_grp', '/data/mbot/workspaces/groups/c_grp', { extraDirs: ['/workspace/alpha'] }),
+      kind: 'group',
+      members: [
+        { conversationId: 'c_grp', partnerId: 'lead-orchestrator', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 },
+        { conversationId: 'c_grp', partnerId: 'lead-code', harness: 'agy', role: 'specialist', position: 1, lastSeenSeq: 0 },
+      ],
+    };
+    assert.equal(renderToStaticMarkup(createElement(ConversationHeaderProjectBadge, { conversation: groupConv })), '');
+
+    const { ConversationRouteBreadcrumbs } = await import('../src/features/chat/ConversationRouteBreadcrumbs.tsx');
+    const wtCrumbsHtml = renderToStaticMarkup(createElement(ConversationRouteBreadcrumbs, { conversation: wtConv }));
+    assert.equal((wtCrumbsHtml.match(/>Alpha App</g) ?? []).length, 1, 'project name text node must render once in breadcrumbs');
+    assert.equal((wtCrumbsHtml.match(/mbot-crumb--project/g) ?? []).length, 1, 'only one project crumb element');
+    assert.match(wtCrumbsHtml, /data-testid="header-project-badge"/);
+    const grpCrumbsHtml = renderToStaticMarkup(createElement(ConversationRouteBreadcrumbs, { conversation: groupConv }));
+    assert.doesNotMatch(grpCrumbsHtml, /header-project-badge/);
+    assert.doesNotMatch(grpCrumbsHtml, /Alpha App/);
     projectStore.resetForTests();
   });
 
