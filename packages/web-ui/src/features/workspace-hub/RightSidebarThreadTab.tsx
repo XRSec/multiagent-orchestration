@@ -119,7 +119,7 @@ export function RightSidebarThreadTab({ conversationId }: RightSidebarThreadTabP
         conversationId={conversationId}
         threadId={activeThreadId}
         renderTimeline={({ conversationId: cid, threadId: tid }) => (
-          <ScopeMessageStream conversationId={cid} threadId={tid} compact />
+          <ScopeMessageStream key={`${cid}::${tid}`} conversationId={cid} threadId={tid} compact />
         )}
         renderComposer={({ conversationId: cid, threadId: tid }) => (
           <ComposerBar conversationId={cid} threadId={tid} compact />

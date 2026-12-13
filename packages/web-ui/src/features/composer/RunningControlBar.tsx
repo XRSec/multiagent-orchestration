@@ -5,22 +5,38 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./composer.css.
  */
 import { Square } from 'lucide-react';
-import { Button } from '../../components/ui/index.ts';
-import type { ActivePartnerTurn } from '../../types/index.ts';
+import { Badge, Button } from '../../components/ui/index.ts';
+import type { ActivePartnerTurn, MessageDeliveryMode } from '../../types/index.ts';
+import {
+  canOptimisticallySteer,
+  resolveRunningTurnId,
+  resolveSteerBlockedReason,
+} from './steerCapabilityGate.ts';
 import './composer.css';
 
 export interface RunningControlBarProps {
   runningTurns: readonly ActivePartnerTurn[];
   abortingSessionIds: readonly string[];
   onAbortSession: (daemonSessionId: string) => void;
+  draftText?: string;
+  supportsSteer?: boolean;
+  deliveryMode?: MessageDeliveryMode;
 }
 
 export function RunningControlBar({
   runningTurns,
   abortingSessionIds,
   onAbortSession,
+  draftText = '',
+  supportsSteer,
+  deliveryMode = 'queue',
 }: RunningControlBarProps) {
   if (runningTurns.length === 0) return null;
+  const activeTurnId = resolveRunningTurnId(runningTurns);
+  const gateInput = { draftText, isRunning: true, supportsSteer, activeTurnId };
+  const steerAllowed = canOptimisticallySteer(gateInput);
+  const blockedReason = resolveSteerBlockedReason(gateInput);
+  const showGateBadge = Boolean(blockedReason && (draftText.trim().length > 0 || deliveryMode === 'steer' || supportsSteer === false));
 
   return (
     <div className="mbot-composer-running-bar" data-testid="running-control-bar">
@@ -45,6 +61,11 @@ export function RunningControlBar({
           );
         })}
       </div>
+      {showGateBadge ? (
+        <Badge tone="neutral" size="xs" data-testid="steer-gate-badge" data-steer-allowed={steerAllowed ? 'true' : 'false'}>
+          {blockedReason}
+        </Badge>
+      ) : null}
     </div>
   );
 }

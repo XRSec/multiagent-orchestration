@@ -4,8 +4,18 @@
  * Exports/Usage: Export FileViewerCodeView.
  * Prerequisites: React 19, ../chat/markdownParser.ts, and ../chat/trajectory.css token classes.
  */
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { Quote, X } from 'lucide-react';
+import { showToast } from '../../components/ui/index.ts';
+import { daemonStore } from '../../store/daemonStore.ts';
 import { tokenizeCodeLine, type CodeToken } from '../chat/markdownParser.ts';
+import { addQuote } from '../composer/composerQuoteStore.ts';
+import {
+  buildFileLineQuote,
+  formatQuoteLocationLabel,
+  type FileLineQuote,
+} from './fileViewerLineQuote.ts';
+import { getFileViewerState } from './fileViewerStore.ts';
 
 export interface FileViewerCodeViewProps {
   content: string;
@@ -16,6 +26,8 @@ export interface FileViewerCodeViewProps {
   searchQuery: string;
   activeMatchLine: number | null;
   matchLines: readonly number[];
+  filePath?: string;
+  onQuoteLines?: (quote: FileLineQuote) => void;
 }
 
 const TOKEN_CLASS_MAP: Record<CodeToken['kind'], string> = {
@@ -68,30 +80,167 @@ function renderCodeLineContent(
   });
 }
 
-function buildLineRowClass(lineNo: number, initialLine: number | null, activeMatchLine: number | null, matchSet: Set<number>): string {
+function buildLineRowClass(
+  lineNo: number,
+  initialLine: number | null,
+  activeMatchLine: number | null,
+  matchSet: Set<number>,
+  selectedRange: { start: number; end: number } | null,
+): string {
   const classes = ['mbot-fv-code-line'];
-  if (activeMatchLine === lineNo) classes.push('mbot-fv-code-line--active-match');
+  if (selectedRange && lineNo >= selectedRange.start && lineNo <= selectedRange.end) {
+    classes.push('mbot-fv-code-line--selected');
+  } else if (activeMatchLine === lineNo) classes.push('mbot-fv-code-line--active-match');
   else if (matchSet.has(lineNo)) classes.push('mbot-fv-code-line--match');
   else if (initialLine === lineNo) classes.push('mbot-fv-code-line--target');
   return classes.join(' ');
 }
 
-export function FileViewerCodeView({
-  content,
-  language,
-  initialLine,
-  lineNumbers,
-  wordWrap,
-  searchQuery,
-  activeMatchLine,
-  matchLines,
-}: FileViewerCodeViewProps) {
+function readLineNoFromNode(node: Node | null, root: HTMLElement | null): number | null {
+  if (!node || !root) return null;
+  const el = node instanceof HTMLElement ? node : node.parentElement;
+  const lineEl = el?.closest<HTMLElement>('[data-fv-line]');
+  if (!lineEl || !root.contains(lineEl)) return null;
+  const parsed = Number.parseInt(lineEl.dataset.fvLine ?? '', 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
+}
+
+const QUOTE_BAR_STYLE = {
+  position: 'sticky' as const,
+  top: 0,
+  zIndex: 2,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: '8px',
+  padding: '6px 12px',
+  borderBottom: '1px solid var(--border-subtle)',
+  backgroundColor: 'var(--bg-surface)',
+};
+
+function LineQuoteActionBar({
+  filePath, range, onQuote, onClear,
+}: {
+  filePath: string; range: { start: number; end: number }; onQuote: () => void; onClear: () => void;
+}) {
+  return (
+    <div className="mbot-fv-quote-bar" data-testid="fv-line-quote-bar" style={QUOTE_BAR_STYLE}>
+      <span data-testid="fv-line-quote-range" style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-secondary)' }}>
+        已选中 {formatQuoteLocationLabel(filePath, range.start, range.end)}
+      </span>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+        <button type="button" className="mbot-fv-icon-btn mbot-fv-icon-btn--active" data-testid="fv-quote-to-composer-btn" onClick={onQuote}>
+          <Quote size={12} aria-hidden="true" />
+          <span>引用到输入框</span>
+        </button>
+        <button type="button" className="mbot-fv-icon-btn" aria-label="取消行选择" title="取消行选择" data-testid="fv-quote-clear-btn" onClick={onClear}>
+          <X size={12} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function useCodeLineSelection(params: {
+  containerRef: RefObject<HTMLDivElement | null>;
+  content: string;
+  resolvedPath: string;
+  language: string;
+  lines: readonly string[];
+  onQuoteLines?: (quote: FileLineQuote) => void;
+}) {
+  const { containerRef, content, resolvedPath, language, lines, onQuoteLines } = params;
+  const anchorLineRef = useRef<number | null>(null);
+  const [selectedRange, setSelectedRange] = useState<{ start: number; end: number } | null>(null);
+
+  useEffect(() => {
+    setSelectedRange(null);
+    anchorLineRef.current = null;
+  }, [content, resolvedPath]);
+
+  const handleGutterClick = (lineNo: number, event: MouseEvent<HTMLSpanElement>): void => {
+    event.stopPropagation();
+    if (event.shiftKey && anchorLineRef.current !== null) {
+      setSelectedRange({ start: Math.min(anchorLineRef.current, lineNo), end: Math.max(anchorLineRef.current, lineNo) });
+      return;
+    }
+    anchorLineRef.current = lineNo;
+    setSelectedRange({ start: lineNo, end: lineNo });
+  };
+
+  const handleTextMouseUp = (): void => {
+    const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    const startLine = readLineNoFromNode(sel.anchorNode, containerRef.current);
+    const endLine = readLineNoFromNode(sel.focusNode, containerRef.current);
+    if (startLine && endLine) setSelectedRange({ start: Math.min(startLine, endLine), end: Math.max(startLine, endLine) });
+  };
+
+  const handleQuoteSelection = (): void => {
+    if (!selectedRange) return;
+    const quote = buildFileLineQuote({ path: resolvedPath, startLine: selectedRange.start, endLine: selectedRange.end, language, lines });
+    if (!quote) return;
+    if (onQuoteLines) onQuoteLines(quote);
+    else {
+      addQuote(quote);
+      const convId = getFileViewerState().conversationId ?? daemonStore.getState().activeConversationId;
+      if (convId) showToast({ kind: 'success', title: '已引用代码到输入框', detail: formatQuoteLocationLabel(quote.path, quote.startLine, quote.endLine) });
+    }
+    setSelectedRange(null);
+  };
+
+  return { selectedRange, setSelectedRange, handleGutterClick, handleTextMouseUp, handleQuoteSelection };
+}
+
+function CodeLineRow(props: {
+  lineNo: number;
+  line: string;
+  language: string;
+  shouldTokenize: boolean;
+  queryLower: string;
+  lineNumbers: boolean;
+  textClass: string;
+  initialLine: number | null;
+  activeMatchLine: number | null;
+  matchSet: Set<number>;
+  selectedRange: { start: number; end: number } | null;
+  onGutterClick: (lineNo: number, event: MouseEvent<HTMLSpanElement>) => void;
+}) {
+  const { lineNo, line, language, shouldTokenize, queryLower, lineNumbers, textClass, initialLine, activeMatchLine, matchSet, selectedRange, onGutterClick } = props;
+  const isSelected = Boolean(selectedRange && lineNo >= selectedRange.start && lineNo <= selectedRange.end);
+  return (
+    <div
+      data-fv-line={lineNo}
+      className={buildLineRowClass(lineNo, initialLine, activeMatchLine, matchSet, selectedRange)}
+      style={isSelected ? { backgroundColor: 'var(--status-info-soft)', boxShadow: 'inset 2px 0 0 var(--focus-ring)' } : undefined}
+    >
+      {lineNumbers && (
+        <span
+          className="mbot-fv-code-gutter"
+          role="button"
+          tabIndex={-1}
+          title={`点击选择第 ${lineNo} 行 (Shift+点击多选)`}
+          style={{ cursor: 'pointer' }}
+          onClick={(e) => onGutterClick(lineNo, e)}
+        >
+          {lineNo}
+        </span>
+      )}
+      <span className={textClass}>{renderCodeLineContent(line, language, shouldTokenize, queryLower, lineNo)}</span>
+    </div>
+  );
+}
+
+export function FileViewerCodeView(props: FileViewerCodeViewProps) {
+  const { content, language, initialLine, lineNumbers, wordWrap, searchQuery, activeMatchLine, matchLines, filePath, onQuoteLines } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lines = useMemo(() => content.split(/\r\n|\r|\n/), [content]);
   const matchSet = useMemo(() => new Set(matchLines), [matchLines]);
   const queryLower = searchQuery.trim().toLowerCase();
   const shouldTokenize = lines.length <= MAX_HIGHLIGHTED_LINES;
   const scrollTargetLine = activeMatchLine ?? initialLine;
+  const resolvedPath = (filePath ?? getFileViewerState().filePath ?? 'snippet').trim() || 'snippet';
+  const sel = useCodeLineSelection({ containerRef, content, resolvedPath, language, lines, onQuoteLines });
 
   useEffect(() => {
     if (!scrollTargetLine || !containerRef.current) return;
@@ -104,22 +253,17 @@ export function FileViewerCodeView({
 
   const textClass = wordWrap ? 'mbot-fv-code-text mbot-fv-code-text--wrap' : 'mbot-fv-code-text';
   return (
-    <div ref={containerRef} className="mbot-fv-code-scroll">
-      {lines.map((line, index) => {
-        const lineNo = index + 1;
-        return (
-          <div
-            key={lineNo}
-            data-fv-line={lineNo}
-            className={buildLineRowClass(lineNo, initialLine, activeMatchLine, matchSet)}
-          >
-            {lineNumbers && <span className="mbot-fv-code-gutter">{lineNo}</span>}
-            <span className={textClass}>
-              {renderCodeLineContent(line, language, shouldTokenize, queryLower, lineNo)}
-            </span>
-          </div>
-        );
-      })}
+    <div ref={containerRef} className="mbot-fv-code-scroll" onMouseUp={sel.handleTextMouseUp}>
+      {sel.selectedRange ? (
+        <LineQuoteActionBar filePath={resolvedPath} range={sel.selectedRange} onQuote={sel.handleQuoteSelection} onClear={() => sel.setSelectedRange(null)} />
+      ) : null}
+      {lines.map((line, index) => (
+        <CodeLineRow
+          key={index + 1} lineNo={index + 1} line={line} language={language} shouldTokenize={shouldTokenize}
+          queryLower={queryLower} lineNumbers={lineNumbers} textClass={textClass} initialLine={initialLine}
+          activeMatchLine={activeMatchLine} matchSet={matchSet} selectedRange={sel.selectedRange} onGutterClick={sel.handleGutterClick}
+        />
+      ))}
     </div>
   );
 }

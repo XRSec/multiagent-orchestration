@@ -127,7 +127,7 @@ export class ManagedBrokerSession {
     return this.#handle.steer(input);
   }
 
-  respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean }): Promise<void> {
+  respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }): Promise<void> {
     return this.#handle.respondPermission(input);
   }
 
@@ -188,7 +188,7 @@ export class ManagedBrokerSession {
       this.#currentTurnEvents.push(event);
     }
     if (event.kind === 'permission_requested') {
-      this.#pendingPermissions.set(event.requestId, event);
+      if (event.autoResolved !== true) this.#pendingPermissions.set(event.requestId, event);
     } else if (event.kind === 'permission_resolved') {
       this.#pendingPermissions.delete(event.requestId);
     } else if (event.kind === 'turn_completed' || event.kind === 'turn_error') {

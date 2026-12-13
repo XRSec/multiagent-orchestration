@@ -46,7 +46,7 @@ export interface PooledScopeSession {
 }
 
 export interface EnsureScopeSessionInput {
-  conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string; forceFresh?: boolean; preferredAgyAccountId?: string;
+  conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string; forceFresh?: boolean; preserveActiveRoute?: boolean; preferredAgyAccountId?: string;
   previousModelId?: string;
   launchOverride?: Partial<SessionLaunchSpec> & { resumeExternalSessionId?: string; forkSession?: boolean; forkAtMessageId?: string; appDataDir?: string; forceFresh?: boolean };
 }
@@ -54,7 +54,7 @@ export interface EnsureScopeSessionInput {
 export interface DispatchScopeInput {
   conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string;
   promptText: string; attachments?: readonly ImageAttachment[]; deliveryMode: MessageDeliveryMode;
-  provenance: CallerProvenance; handoffId?: string; messageId?: string; targetIsLead?: boolean;
+  provenance: CallerProvenance; handoffId?: string; messageId?: string; targetIsLead?: boolean; forceFresh?: boolean;
   routeModelId?: string; rawPromptText?: string; perceivedIntent?: string; companionBrief?: CompanionBriefResult | null;
 }
 
@@ -236,7 +236,7 @@ export async function executeScopeRouteFailover(deps: ExecuteScopeRouteFailoverD
       : state.outboundText;
     const nextPooled = await deps.ensureScopeSession({
       conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId,
-      harness: nextHarness, cwd: pooled.cwd, forceFresh: true,
+      harness: nextHarness, cwd: pooled.cwd, forceFresh: true, preserveActiveRoute: true,
     });
     deps.startBackgroundTurn(nextPooled, nextPromptText, [...settled.handoffIds], [...settled.waiters], state.attachments, {
       ...state, visitedKeys: nextVisited, outboundText: nextPromptText, currentSourceKey: nextTarget.sourceKey,
@@ -285,10 +285,11 @@ export function syncExternalSessionId(store: DaemonSqliteStore, target: ScopeTur
 function handlePermissionRequested(
   deps: ScopeTurnHandlerDeps, target: ScopeTurnTarget, event: Extract<NormalizedTurnEvent, { kind: 'permission_requested' }>,
 ): void {
+  if (event.autoResolved) return;
   const ticket: PermissionTicketRecord = {
     requestId: event.requestId, daemonSessionId: target.handle.sessionId, conversationId: target.conversationId,
     threadId: target.threadId, partnerId: target.partnerId, toolName: event.toolName, summary: event.summary,
-    options: event.options, status: 'pending', createdAt: event.timestamp,
+    options: event.options, ...(event.questions?.length ? { questions: event.questions } : {}), status: 'pending', createdAt: event.timestamp,
   };
   deps.store.upsertPermissionTicket(ticket);
   deps.emitStreamEvent({ conversationId: target.conversationId, threadId: target.threadId, timestamp: event.timestamp, payload: { type: 'permission_ticket', ticket } });

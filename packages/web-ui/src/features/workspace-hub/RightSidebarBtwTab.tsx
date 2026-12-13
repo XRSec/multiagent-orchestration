@@ -1,33 +1,36 @@
 /**
- * Purpose: Right Sidebar "侧边追问" (`/btw`) tab rendering ephemeral Q&A cards, Copy / Fill-to-Composer actions, and bottom input.
+ * Purpose: Right Sidebar "侧边追问" (`/btw`) tab with compact model toolbar, live SSE Markdown feed, Stop/Abort, and auto-grow composer.
  * Context: Mounted keep-alive inside WorkspaceHubPane; reads ephemeral sessionStorage state from btwStore without polluting main chat.
  * Exports/Usage: Export RightSidebarBtwTab and RightSidebarBtwTabProps from './RightSidebarBtwTab.tsx'.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../chat/MarkdownContent.tsx, ./btwStore.ts.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./btwStore.ts, ./BtwCards.tsx.
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import {
-  ArrowUp,
-  Check,
-  Copy,
-  CornerDownLeft,
-  Loader2,
-  MessageCircleQuestion,
-  Trash2,
-  X,
-} from 'lucide-react';
-import { Badge, Button, showToast } from '../../components/ui/index.ts';
-import { daemonStore } from '../../store/daemonStore.ts';
-import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { toScopeKey, type SideQuestionResult } from '../../types/index.ts';
-import { MarkdownContent } from '../chat/MarkdownContent.tsx';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { ArrowUp, Square, Trash2, X } from 'lucide-react';
+import { Button } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import type { CatalogModelEntry, SmartRouteRecord } from '../../types/index.ts';
 import { formatSideQuestionWithQuote } from '../chat/selectionQuoteModel.ts';
 import {
+  isMobileTouchComposerRuntime,
+  resolveComposerEnterKeyHint,
+  shouldSubmitComposerOnEnter,
+} from '../composer/mobileEnterPolicy.ts';
+import { useAutoResizeTextarea } from '../composer/useComposerState.ts';
+import { formatCatalogOrRouteLabel } from '../partners/partnerSettingsModel.ts';
+import { BtwEmptyNotice, BtwFailedCard, BtwPendingCard, BtwQuestionCard } from './BtwCards.tsx';
+import {
+  abortSideQuestion,
+  clearFailedSideQuestion,
   clearSideQuestionQuote,
   clearSideQuestions,
+  deleteSideQuestionItem,
   dismissBtwError,
+  EMPTY_BTW_CONVERSATION_STATE,
+  regenerateSideQuestionItem,
+  retryLastSideQuestion,
+  setBtwModelOverride,
   submitSideQuestion,
   useBtwStore,
-  EMPTY_BTW_CONVERSATION_STATE,
 } from './btwStore.ts';
 import './rightSidebarBtw.css';
 
@@ -37,106 +40,76 @@ export interface RightSidebarBtwTabProps {
   readonly baseUrl: string;
 }
 
-function formatBtwDurationMs(durationMs: number): string {
-  if (!Number.isFinite(durationMs) || durationMs < 0) return '0ms';
-  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
-  return `${(durationMs / 1000).toFixed(1)}s`;
+interface BtwModelOption {
+  readonly value: string;
+  readonly label: string;
 }
 
-function copyBtwAnswer(answer: string, onDone: () => void): void {
-  if (!answer) return;
-  void copyTextToClipboard(answer).then((ok) => {
-    if (!ok) return;
-    onDone();
-    showToast({ kind: 'success', title: '已复制追问回答' });
-  });
+function buildBtwModelOptions(
+  smartRoutes: readonly SmartRouteRecord[],
+  catalogModels: readonly CatalogModelEntry[],
+): BtwModelOption[] {
+  const options: BtwModelOption[] = [];
+  const seen = new Set<string>();
+  for (const route of smartRoutes) {
+    const value = `route:${route.id}`;
+    if (seen.has(value)) continue;
+    seen.add(value);
+    options.push({ value, label: `✨ ${route.name.trim() || route.id}` });
+  }
+  for (const entry of catalogModels) {
+    if (entry.enabled === false || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    const engineTag = entry.engine === 'agy' ? 'AGY' : 'Claude';
+    options.push({ value: entry.id, label: `${entry.name?.trim() || entry.id} (${engineTag})` });
+  }
+  return options;
 }
 
-function fillAnswerIntoMainComposer(conversationId: string, answer: string): void {
-  const trimmed = answer.trim();
-  if (!trimmed) return;
-  const st = daemonStore.getState();
-  const threadId = st.activeThreadId;
-  const scopeKey = toScopeKey(conversationId, threadId);
-  const existingDraft = st.draftsByScope[scopeKey] ?? '';
-  const nextDraft = existingDraft.trim().length > 0 ? `${existingDraft.trimEnd()}\n\n${trimmed}` : trimmed;
-  daemonStore.setDraft(conversationId, threadId, nextDraft);
-  showToast({ kind: 'success', title: '已填入主输入框' });
-}
-
-function BtwCardFooter({
-  item,
-  copied,
-  onCopy,
-  onFill,
-}: {
-  readonly item: SideQuestionResult;
-  readonly copied: boolean;
-  readonly onCopy: () => void;
-  readonly onFill: () => void;
+function BtwContextToolbar(props: {
+  readonly conversationId: string;
+  readonly itemCount: number;
+  readonly selectedModel: string | null;
+  readonly clearDisabled: boolean;
+  readonly onClear: () => void;
 }) {
-  return (
-    <div className="mbot-btw-card__footer">
-      <div className="mbot-btw-card__meta">
-        {item.model ? <Badge tone="outline" size="xs" mono>{item.model}</Badge> : null}
-        <span className="mbot-btw-card__duration">{formatBtwDurationMs(item.durationMs)}</span>
-      </div>
-      <div className="mbot-btw-card__actions">
-        <button type="button" className={`mbot-btw-action-btn${copied ? ' mbot-btw-action-btn--done' : ''}`} onClick={onCopy} data-testid={`btw-copy-${item.id}`}>
-          {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-          <span>{copied ? '已复制' : '复制'}</span>
-        </button>
-        <button type="button" className="mbot-btw-action-btn" onClick={onFill} data-testid={`btw-fill-${item.id}`}>
-          <CornerDownLeft size={11} aria-hidden="true" />
-          <span>填入主输入框</span>
-        </button>
-      </div>
-    </div>
+  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const catalogModels = useDaemonStore((s) => s.modelsCatalog.models);
+  const defaultAuxModel = useDaemonStore((s) => s.settings.defaultAuxModel);
+  const options = useMemo(() => buildBtwModelOptions(smartRoutes, catalogModels), [smartRoutes, catalogModels]);
+  const auxLabel = useMemo(
+    () => formatCatalogOrRouteLabel(defaultAuxModel, { smartRoutes, modelsCatalog: catalogModels }),
+    [defaultAuxModel, smartRoutes, catalogModels],
   );
-}
-
-function BtwQuestionCard({ item, conversationId }: { readonly item: SideQuestionResult; readonly conversationId: string }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = () => {
-    copyBtwAnswer(item.answer, () => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    });
-  };
+  const selectValue = props.selectedModel ?? '';
+  const hasUnknownOverride = Boolean(selectValue && !options.some((o) => o.value === selectValue));
 
   return (
-    <article className="mbot-btw-card" data-testid={`btw-card-${item.id}`}>
-      <div className="mbot-btw-card__question">{item.question}</div>
-      <div className="mbot-btw-card__answer"><MarkdownContent content={item.answer} /></div>
-      <BtwCardFooter
-        item={item}
-        copied={copied}
-        onCopy={handleCopy}
-        onFill={() => fillAnswerIntoMainComposer(conversationId, item.answer)}
-      />
-    </article>
-  );
-}
-
-function BtwEmptyNotice() {
-  return (
-    <div className="mbot-btw-empty" data-testid="btw-empty-notice">
-      <MessageCircleQuestion size={20} aria-hidden="true" />
-      <div className="mbot-btw-empty__title">随时顺便问一句</div>
-      <div className="mbot-btw-empty__desc">
-        只读零工具侧边追问，不进入主对话历史，也不会中断当前运行中的伙伴。
+    <div className="mbot-btw-toolbar" data-testid="btw-toolbar">
+      <div className="mbot-btw-toolbar__left">
+        <span className="mbot-btw-context-pill">只读上下文 · 不入主历史</span>
+        <select
+          className="mbot-btw-model-select"
+          aria-label="侧边追问模型"
+          data-testid="btw-model-select"
+          value={selectValue}
+          onChange={(e) => setBtwModelOverride(props.conversationId, e.target.value || null)}
+        >
+          <option value="">{auxLabel ? `辅助模型 · ${auxLabel}` : '辅助模型（自动）'}</option>
+          {hasUnknownOverride ? <option value={selectValue}>{selectValue}</option> : null}
+          {options.map((opt) => (
+            <option key={opt.value} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
       </div>
-    </div>
-  );
-}
-
-function BtwPendingCard({ question }: { readonly question: string }) {
-  return (
-    <div className="mbot-btw-pending" data-testid="btw-pending-card">
-      <div className="mbot-btw-card__question">{question}</div>
-      <div className="mbot-btw-pending__status">
-        <Loader2 size={13} className="mbot-subagent-pane__refresh-spin" aria-hidden="true" />
-        <span>正在思考侧边追问…</span>
+      <div className="mbot-btw-toolbar__right">
+        {props.itemCount > 0 ? (
+          <span className="mbot-btw-toolbar__count" data-testid="btw-count-badge">{props.itemCount}</span>
+        ) : null}
+        <Button variant="ghost" size="xs" disabled={props.clearDisabled} onClick={props.onClear} aria-label="清空侧边追问记录" data-testid="btw-clear-btn">
+          <Trash2 size={11} aria-hidden="true" />
+          <span>清空</span>
+        </Button>
       </div>
     </div>
   );
@@ -146,106 +119,96 @@ function BtwStagedQuoteBanner({ quote, onClear }: { readonly quote: string; read
   return (
     <div className="mbot-btw-staged-quote" data-testid="btw-staged-quote">
       <div className="mbot-btw-staged-quote__text" title={quote}>{quote}</div>
-      <button
-        type="button"
-        className="mbot-btw-staged-quote__close"
-        aria-label="移除选中引用"
-        data-testid="btw-staged-quote-clear"
-        onClick={onClear}
-      >
+      <button type="button" className="mbot-btw-staged-quote__close" aria-label="移除选中引用" data-testid="btw-staged-quote-clear" onClick={onClear}>
         <X size={12} aria-hidden="true" />
       </button>
     </div>
   );
 }
 
-function useBtwQuoteAutoFocus(active: boolean, pendingQuote: string | null) {
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+function useBtwComposerFocus(
+  active: boolean,
+  pendingQuote: string | null,
+  inputRef: React.RefObject<HTMLTextAreaElement | null>,
+) {
   const lastFocusedQuoteRef = useRef<string | null>(null);
-
   useEffect(() => {
-    if (!pendingQuote) {
-      lastFocusedQuoteRef.current = null;
-      return;
-    }
+    if (!pendingQuote) { lastFocusedQuoteRef.current = null; return; }
     if (active && lastFocusedQuoteRef.current !== pendingQuote) {
       lastFocusedQuoteRef.current = pendingQuote;
       inputRef.current?.focus();
     }
-  }, [active, pendingQuote]);
-
-  return inputRef;
+  }, [active, pendingQuote, inputRef]);
 }
 
-interface BtwBottomInputProps {
-  readonly active: boolean;
+export function isBtwEnterSubmit(
+  event: KeyboardEvent<HTMLTextAreaElement>,
+  composing: boolean,
+  isMobileTouch?: boolean,
+): boolean {
+  return shouldSubmitComposerOnEnter(event, composing, isMobileTouch);
+}
+
+function BtwActionButton(props: {
   readonly loading: boolean;
-  readonly pendingQuote: string | null;
-  readonly onClearQuote: () => void;
-  readonly onSubmit: (text: string) => void;
-}
-
-function isBtwEnterSubmit(event: KeyboardEvent<HTMLTextAreaElement>, composing: boolean): boolean {
-  if (event.nativeEvent.isComposing || composing || event.keyCode === 229) return false;
-  return event.key === 'Enter' && !event.shiftKey;
-}
-
-function BtwBottomInput({ active, loading, pendingQuote, onClearQuote, onSubmit }: BtwBottomInputProps) {
-  const [draft, setDraft] = useState('');
-  const composingRef = useRef(false);
-  const inputRef = useBtwQuoteAutoFocus(active, pendingQuote);
-  const canSubmit = draft.trim().length > 0 && !loading;
-  const placeholder = pendingQuote ? '针对选中内容追问（不进入主对话历史）…' : '顺便问一句（不进入主对话历史）…';
-
-  const submit = () => {
-    const trimmed = draft.trim();
-    if (!trimmed || loading) return;
-    setDraft('');
-    if (pendingQuote) onClearQuote();
-    onSubmit(formatSideQuestionWithQuote(pendingQuote ?? '', trimmed));
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!isBtwEnterSubmit(event, composingRef.current)) return;
-    event.preventDefault();
-    submit();
-  };
-
+  readonly canSubmit: boolean;
+  readonly onSubmit: () => void;
+  readonly onStop: () => void;
+}) {
+  if (props.loading) {
+    return (
+      <button type="button" className="mbot-btw-composer__stop" aria-label="停止侧边追问" data-testid="btw-stop-btn" onClick={props.onStop}>
+        <Square size={12} aria-hidden="true" />
+      </button>
+    );
+  }
   return (
-    <div className="mbot-btw-composer">
-      {pendingQuote ? <BtwStagedQuoteBanner quote={pendingQuote} onClear={onClearQuote} /> : null}
-      <div className="mbot-btw-composer__box">
-        <textarea
-          ref={inputRef} className="mbot-btw-composer__input" rows={1} value={draft} placeholder={placeholder}
-          aria-label="侧边追问输入框" data-testid="btw-input"
-          onChange={(e) => setDraft(e.target.value)} onKeyDown={handleKeyDown}
-          onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }}
-        />
-        <button type="button" className="mbot-btw-composer__send" disabled={!canSubmit} aria-label="发送侧边追问" data-testid="btw-send-btn" onClick={submit}>
-          <ArrowUp size={14} aria-hidden="true" />
-        </button>
-      </div>
-    </div>
+    <button type="button" className="mbot-btw-composer__send" disabled={!props.canSubmit} aria-label="发送侧边追问" data-testid="btw-send-btn" onClick={props.onSubmit}>
+      <ArrowUp size={14} aria-hidden="true" />
+    </button>
   );
 }
 
-function BtwHeader({
-  disabled,
-  onClear,
-}: {
-  readonly disabled: boolean;
-  readonly onClear: () => void;
+function BtwBottomInput(props: {
+  readonly active: boolean;
+  readonly loading: boolean;
+  readonly draft: string;
+  readonly onDraftChange: (value: string) => void;
+  readonly inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  readonly pendingQuote: string | null;
+  readonly onClearQuote: () => void;
+  readonly onSubmit: (text: string) => void;
+  readonly onStop: () => void;
 }) {
+  const composingRef = useRef(false);
+  const isMobileTouch = isMobileTouchComposerRuntime();
+  useBtwComposerFocus(props.active, props.pendingQuote, props.inputRef);
+  useAutoResizeTextarea(props.inputRef, props.draft, 120);
+  const canSubmit = props.draft.trim().length > 0 && !props.loading;
+  const placeholder = props.pendingQuote ? '针对选中内容追问（不进入主对话历史）…' : '顺便问一句（不进入主对话历史）…';
+  const submit = () => {
+    const trimmed = props.draft.trim();
+    if (!trimmed || props.loading) return;
+    props.onDraftChange('');
+    if (props.pendingQuote) props.onClearQuote();
+    props.onSubmit(formatSideQuestionWithQuote(props.pendingQuote ?? '', trimmed));
+  };
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isBtwEnterSubmit(event, composingRef.current, isMobileTouch)) { event.preventDefault(); submit(); }
+  };
   return (
-    <div className="mbot-btw-header">
-      <span className="mbot-btw-header__title">
-        <MessageCircleQuestion size={13} aria-hidden="true" />
-        <span>侧边追问</span>
-      </span>
-      <Button variant="ghost" size="xs" disabled={disabled} onClick={onClear} aria-label="清空侧边追问记录" data-testid="btw-clear-btn">
-        <Trash2 size={11} aria-hidden="true" />
-        <span>清空</span>
-      </Button>
+    <div className="mbot-btw-composer">
+      {props.pendingQuote ? <BtwStagedQuoteBanner quote={props.pendingQuote} onClear={props.onClearQuote} /> : null}
+      <div className="mbot-btw-composer__box">
+        <textarea
+          ref={props.inputRef} className="mbot-btw-composer__input" rows={1} value={props.draft} placeholder={placeholder}
+          enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)}
+          aria-label="侧边追问输入框" data-testid="btw-input"
+          onChange={(e) => props.onDraftChange(e.target.value)} onKeyDown={handleKeyDown}
+          onCompositionStart={() => { composingRef.current = true; }} onCompositionEnd={() => { composingRef.current = false; }}
+        />
+        <BtwActionButton loading={props.loading} canSubmit={canSubmit} onSubmit={submit} onStop={props.onStop} />
+      </div>
     </div>
   );
 }
@@ -261,39 +224,84 @@ function BtwErrorBanner({ error, onDismiss }: { readonly error: string; readonly
   );
 }
 
-function BtwConversationPanel({
-  active,
-  conversationId,
-  baseUrl,
-}: {
-  readonly active: boolean;
+function BtwFeedBody(props: {
   readonly conversationId: string;
   readonly baseUrl: string;
+  readonly convState: typeof EMPTY_BTW_CONVERSATION_STATE;
+  readonly isEmpty: boolean;
+  readonly hasFailedCard: boolean;
+  readonly onSelectChip: (prompt: string) => void;
+  readonly onRestoreFailed: () => void;
 }) {
+  const { conversationId, baseUrl, convState, isEmpty, hasFailedCard } = props;
+  return (
+    <>
+      {isEmpty ? <BtwEmptyNotice onSelectChip={props.onSelectChip} /> : null}
+      {convState.items.map((item) => (
+        <BtwQuestionCard
+          key={item.id} item={item} conversationId={conversationId} busy={convState.loading}
+          onRegenerate={() => { void regenerateSideQuestionItem(conversationId, item.id, { baseUrl }); }}
+          onDelete={() => deleteSideQuestionItem(conversationId, item.id)}
+        />
+      ))}
+      {convState.loading && convState.pendingQuestion ? (
+        <BtwPendingCard
+          question={convState.pendingQuestion} streamingAnswer={convState.streamingAnswer}
+          streamingModel={convState.streamingModel} startedAtMs={convState.startedAtMs}
+        />
+      ) : null}
+      {hasFailedCard ? (
+        <BtwFailedCard
+          question={convState.failedQuestion!} error={convState.error!}
+          onRetry={() => { void retryLastSideQuestion(conversationId, { baseUrl }); }}
+          onRestore={props.onRestoreFailed} onDismiss={() => dismissBtwError(conversationId)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function BtwConversationPanel({ active, conversationId, baseUrl }: { readonly active: boolean; readonly conversationId: string; readonly baseUrl: string }) {
   const btwState = useBtwStore();
   const convState = btwState.byConv[conversationId] ?? EMPTY_BTW_CONVERSATION_STATE;
+  const [draft, setDraft] = useState('');
   const feedRef = useRef<HTMLDivElement | null>(null);
-  const isEmpty = convState.items.length === 0 && !convState.loading;
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const hasFailedCard = Boolean(!convState.loading && convState.failedQuestion && convState.error);
+  const isEmpty = convState.items.length === 0 && !convState.loading && !hasFailedCard;
 
   useEffect(() => {
     if (active && feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
-  }, [active, convState.items.length, convState.loading]);
+  }, [active, convState.items.length, convState.loading, convState.streamingAnswer, hasFailedCard]);
+
+  const handleSelectChip = (prompt: string) => {
+    if (convState.pendingQuote) { setDraft(prompt); inputRef.current?.focus(); return; }
+    void submitSideQuestion(conversationId, prompt, { baseUrl });
+  };
+  const handleRestoreFailed = () => {
+    if (convState.failedQuestion) setDraft(convState.failedQuestion);
+    clearFailedSideQuestion(conversationId);
+    inputRef.current?.focus();
+  };
 
   return (
-    <div className="mbot-btw-panel">
-      <BtwHeader disabled={isEmpty} onClear={() => clearSideQuestions(conversationId)} />
+    <div className="mbot-btw-panel" data-btw-card={active ? 'active' : undefined}>
+      <BtwContextToolbar
+        conversationId={conversationId} itemCount={convState.items.length} selectedModel={convState.selectedModel}
+        clearDisabled={isEmpty} onClear={() => clearSideQuestions(conversationId)}
+      />
       <div ref={feedRef} className="mbot-btw-feed" data-testid="btw-feed">
-        {isEmpty ? <BtwEmptyNotice /> : null}
-        {convState.items.map((item) => <BtwQuestionCard key={item.id} item={item} conversationId={conversationId} />)}
-        {convState.loading && convState.pendingQuestion ? <BtwPendingCard question={convState.pendingQuestion} /> : null}
+        <BtwFeedBody
+          conversationId={conversationId} baseUrl={baseUrl} convState={convState} isEmpty={isEmpty}
+          hasFailedCard={hasFailedCard} onSelectChip={handleSelectChip} onRestoreFailed={handleRestoreFailed}
+        />
       </div>
-      {convState.error ? <BtwErrorBanner error={convState.error} onDismiss={() => dismissBtwError(conversationId)} /> : null}
+      {convState.error && !hasFailedCard ? <BtwErrorBanner error={convState.error} onDismiss={() => dismissBtwError(conversationId)} /> : null}
       <BtwBottomInput
-        active={active}
-        loading={convState.loading}
-        pendingQuote={convState.pendingQuote ?? null}
-        onClearQuote={() => clearSideQuestionQuote(conversationId)}
+        active={active} loading={convState.loading} draft={draft} onDraftChange={setDraft} inputRef={inputRef}
+        pendingQuote={convState.pendingQuote ?? null} onClearQuote={() => clearSideQuestionQuote(conversationId)}
         onSubmit={(text) => { void submitSideQuestion(conversationId, text, { baseUrl }); }}
+        onStop={() => abortSideQuestion(conversationId)}
       />
     </div>
   );

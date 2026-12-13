@@ -10,10 +10,10 @@ Owned Scope: `Screen-Remote/` (`XRSec/Screen-Remote-SRC`, Kotlin + Jetpack Compo
 
 ## Domain & Boundary Invariants
 - Always follow `Screen-Remote/AGENTS.md` as authoritative source, and load `Screen-Remote/.agents/skills/screen-remote-engineering/SKILL.md` on task start.
-- Before editing Compose UI, theme, tokens, layout, or shared components, read `external/wiki-android/开发文档-专题-UI-设计.md`.
+- Before editing Compose UI, theme, tokens, layout, or shared components, read the Android UI design specification under `external/wiki-android/`.
 - Enforce strict sequential scrcpy channel setup (`video`, optional `audio`, `control`); NEVER connect concurrently.
 - Follow `Screen-Remote/AGENTS.md` device/MCP boundaries (Android Studio MCP fixed device `10AEAG2YZS0020P`; NEVER bypass offline MCP via ADB install; preserve `Screen-Remote-Review: confirmed` trailer when required).
-- NEVER edit `Screen-Remote-Desktop/` or `external/dadb/` directly; escalate protocol needs to `@SR-协议`.
+- NEVER edit `Screen-Remote-Desktop/` or `external/dadb/` directly; escalate protocol needs to `@sr-protocol`.
 - Keep `Screen-Remote/`, `external/wiki-android/`, and root gitlink as strictly separate Git commit boundaries.
 
 ## Memory & Execution

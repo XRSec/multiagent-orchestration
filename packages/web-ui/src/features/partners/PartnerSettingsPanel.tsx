@@ -25,6 +25,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { Badge, Button, Dialog } from '../../components/ui/index.ts';
+import { EntityAvatar } from '../avatar/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { PartnerDetailRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import {
@@ -148,9 +149,9 @@ function PartnerHeaderActions({
   return (
     <div className="mbot-cindy-home__actions">
       {!isGuideOnly ? (
-        <Button type="button" variant="primary" size="sm" onClick={onOpenChat}><MessageSquare size={13} /><span>进入专属对话</span></Button>
+        <Button type="button" variant="cta" size="sm" onClick={onOpenChat}><MessageSquare size={13} /><span>进入专属对话</span></Button>
       ) : canClone ? (
-        <Button type="button" variant="primary" size="sm" onClick={onClone}><CopyPlus size={13} /><span>克隆为可用伙伴</span></Button>
+        <Button type="button" variant="cta" size="sm" onClick={onClone}><CopyPlus size={13} /><span>克隆为可用伙伴</span></Button>
       ) : null}
       <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onReload}><RefreshCw size={13} className={reloading ? 'mbot-spin' : ''} /><span>热重载</span></Button>
       {isBundled && !isGuideOnly && onRequestReset ? (
@@ -159,7 +160,7 @@ function PartnerHeaderActions({
           <span>重置</span>
         </Button>
       ) : null}
-      {canDelete ? <Button type="button" variant="ghost" size="sm" onClick={onRequestDelete} aria-label={`删除伙伴 ${partnerName}`}><Trash2 size={13} /><span>删除</span></Button> : null}
+      {canDelete ? <Button type="button" variant="ghost" size="sm" className="mbot-cindy-home__delete-btn" onClick={onRequestDelete} aria-label={`删除伙伴 ${partnerName}`}><Trash2 size={13} /><span>删除</span></Button> : null}
     </div>
   );
 }
@@ -176,21 +177,22 @@ function PartnerHomeHeader({ partner, detail, isBundled, reloading, onEditProfil
   readonly onRequestReset?: () => void;
   readonly onRequestDelete: () => void;
 }) {
-  const initial = (partner.name || partner.partnerId).trim().slice(0, 1).toUpperCase() || '?';
   const isGuideOnly = resolvePartnerGuideOnly(partner, detail);
   const isReadOnly = resolvePartnerReadOnly(partner, detail);
   const canDelete = !isGuideOnly && isCustomDeletablePartner(detail);
+  const avatar = detail?.manifest.avatar ?? detail?.avatar ?? partner.avatar;
+  const avatarColor = detail?.manifest.avatarColor ?? detail?.avatarColor ?? partner.avatarColor;
 
   return (
     <div className="mbot-cindy-home__hero">
       <div className="mbot-cindy-avatar-wrap">
-        <div className="mbot-cindy-avatar" aria-hidden="true">{initial}</div>
+        <EntityAvatar id={partner.partnerId} name={partner.name} avatar={avatar} avatarColor={avatarColor} size="xl" className="mbot-cindy-avatar" />
         <button type="button" className="mbot-cindy-avatar-edit" aria-label="编辑伙伴资料" onClick={onEditProfile}><Pencil size={12} aria-hidden="true" /></button>
       </div>
       <PartnerHeaderBadges name={partner.name} isDefault={isDefaultPartnerId(partner.partnerId)} isGuideOnly={isGuideOnly} isReadOnly={isReadOnly} />
       <div className="mbot-cindy-home__meta">
-        <span>@{partner.partnerId}</span>
-        {partner.description ? <span>· {partner.description}</span> : null}
+        <span className="mbot-cindy-home__handle">@{partner.partnerId}</span>
+        {partner.description ? <p className="mbot-cindy-home__desc">{partner.description}</p> : null}
       </div>
       <PartnerHeaderActions
         isGuideOnly={isGuideOnly}
@@ -209,19 +211,25 @@ function PartnerHomeHeader({ partner, detail, isBundled, reloading, onEditProfil
   );
 }
 
+const MENU_GROUP_SLICES: readonly (readonly [number, number | undefined])[] = [[0, 3], [3, 7], [7, undefined]];
+
 function PartnerHomeMenuCard({ summaries, onSelectPage }: {
   readonly summaries: Record<PartnerSubPageId, string>;
   readonly onSelectPage: (page: PartnerSubPageId) => void;
 }) {
   return (
-    <div className="mbot-cindy-menu-card" role="list">
-      {PARTNER_SETTINGS_MENU_ITEMS.map((item) => (
-        <button key={item.id} type="button" role="listitem" className="mbot-cindy-menu-row" data-testid={`partner-menu-${item.id}`} onClick={() => onSelectPage(item.id)}>
-          <span className="mbot-cindy-menu-row__icon">{MENU_ICONS[item.id]}</span>
-          <span className="mbot-cindy-menu-row__label">{item.label}</span>
-          <span className="mbot-cindy-menu-row__summary">{summaries[item.id]}</span>
-          <ChevronRight size={15} className="mbot-cindy-menu-row__chev" aria-hidden="true" />
-        </button>
+    <div className="mbot-cindy-menu-groups">
+      {MENU_GROUP_SLICES.map(([start, end], idx) => (
+        <div key={idx} className="mbot-cindy-menu-card" role="list">
+          {PARTNER_SETTINGS_MENU_ITEMS.slice(start, end).map((item) => (
+            <button key={item.id} type="button" role="listitem" className="mbot-cindy-menu-row" data-testid={`partner-menu-${item.id}`} onClick={() => onSelectPage(item.id)}>
+              <span className="mbot-cindy-menu-row__icon">{MENU_ICONS[item.id]}</span>
+              <span className="mbot-cindy-menu-row__label">{item.label}</span>
+              <span className="mbot-cindy-menu-row__summary">{summaries[item.id]}</span>
+              <ChevronRight size={15} className="mbot-cindy-menu-row__chev" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
       ))}
     </div>
   );
@@ -403,22 +411,7 @@ function usePartnerMenuSummaries(partner: RegisteredPartnerRecord | null, draft:
   }, [partner, draft, conversations, routines, blackboardByConv, smartRoutes, modelsCatalog, defaultStartupModel]);
 }
 
-function PartnerSubViewShell({
-  page,
-  partnerId,
-  detail,
-  draft,
-  dirty,
-  readOnly,
-  loading,
-  saving,
-  error,
-  onBack,
-  onSave,
-  onPatch,
-  onClone,
-  onRequestDelete,
-}: {
+function PartnerSubViewShell(props: {
   readonly page: PartnerSettingsPageId;
   readonly partnerId: string;
   readonly detail: PartnerDetailRecord | null;
@@ -434,6 +427,7 @@ function PartnerSubViewShell({
   readonly onClone: () => void;
   readonly onRequestDelete: () => void;
 }) {
+  const { page, partnerId, detail, draft, dirty, readOnly, loading, saving, error, onBack, onSave, onPatch, onClone, onRequestDelete } = props;
   const subPageId: PartnerSubPageId = page === 'home' ? 'profile' : page;
   return (
     <div className="mbot-cindy-subshell">

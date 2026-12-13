@@ -6,12 +6,17 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
+  CreateGroupInviteInputSchema,
+  RedeemGroupInviteInputSchema,
   RemoteAuthLoginInputSchema,
   RemoteAuthRedeemInputSchema,
   type DaemonServiceFacade,
+  type GroupInviteIssueResponse,
   type RemoteAuthStatusResponse,
   type RemotePairCodeResponse,
+  type RemoteSessionScope,
 } from '../contracts.ts';
+import type { GroupInviteRedeemFailureReason } from './group-invite-store.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
 import {
   extractClientIp,
@@ -78,8 +83,8 @@ function buildAuthStatusResponse(
     (remoteAccess.allowedDomains.length > 0 ||
       remoteAccess.bindHost === '0.0.0.0' ||
       remoteAccess.publicBaseUrl.length > 0);
-  const authenticated =
-    isLocal || (passwordConfigured && validateRemoteRequestCredentials(req, remoteAccess, authStore).valid);
+  const cred = isLocal ? null : validateRemoteRequestCredentials(req, remoteAccess, authStore);
+  const authenticated = isLocal || Boolean(cred?.valid && (passwordConfigured || cred.sessionScope));
   return {
     authenticated,
     isLocal,
@@ -102,10 +107,12 @@ function issueSessionAndCookie(
   publicBaseUrl: string,
   authStore: RemoteAuthSessionStore,
   sendJson: HttpRouteHelpers['sendJson'],
+  scope?: RemoteSessionScope,
 ): void {
   const session = authStore.createSession({
     userAgent: extractUserAgent(req),
     remoteIp: extractClientIp(req),
+    ...(scope ? { scope } : {}),
   });
   res.setHeader('Set-Cookie', buildSessionCookieHeader(session.token, shouldUseSecureCookie(req, publicBaseUrl)));
   sendJson(res, 200, {
@@ -166,6 +173,76 @@ async function handlePairCodeRedeem(
   issueSessionAndCookie(req, res, remoteAccess.publicBaseUrl, authStore, helpers.sendJson);
 }
 
+const INVITE_REDEEM_MESSAGES: Record<GroupInviteRedeemFailureReason, string> = {
+  INVITE_NOT_FOUND: 'Group invite token is invalid.',
+  INVITE_REVOKED: 'Group invite has been revoked.',
+  INVITE_EXPIRED: 'Group invite has expired.',
+  INVITE_EXHAUSTED: 'Group invite has reached its maximum usage limit.',
+};
+
+async function handleGroupInviteRedeem(
+  req: IncomingMessage,
+  res: ServerResponse,
+  facade: DaemonServiceFacade,
+  helpers: HttpRouteHelpers,
+  authStore: RemoteAuthSessionStore,
+): Promise<void> {
+  const remoteAccess = resolveRemoteAccessSettings(facade);
+  const clientIp = extractClientIp(req);
+  const limit = authStore.checkRateLimit(clientIp);
+  if (!limit.allowed) { sendRateLimited(res, helpers.sendJson, limit.retryAfterSec); return; }
+  const body = helpers.parseSchema(RedeemGroupInviteInputSchema, await helpers.readJsonBody(req));
+  const result = authStore.invites.redeemInvite(body.token);
+  if (!result.ok) {
+    authStore.recordLoginFailure(clientIp);
+    helpers.sendJson(res, 401, {
+      ok: false,
+      error: { code: result.reason, message: INVITE_REDEEM_MESSAGES[result.reason] },
+    });
+    return;
+  }
+  authStore.clearLoginFailures(clientIp);
+  const scope: RemoteSessionScope = {
+    conversationId: result.invite.conversationId,
+    role: result.invite.role,
+    inviteId: result.invite.id,
+  };
+  issueSessionAndCookie(req, res, remoteAccess.publicBaseUrl, authStore, helpers.sendJson, scope);
+}
+
+function buildGroupInviteRoutes(
+  facade: DaemonServiceFacade,
+  helpers: HttpRouteHelpers,
+  authStore: RemoteAuthSessionStore,
+): RouteDef[] {
+  const { route, sendJson, readJsonBody, parseSchema } = helpers;
+  return [
+    route('GET', '/api/auth/invites', ({ res, url }) => {
+      const conversationId = url.searchParams.get('conversationId')?.trim() || undefined;
+      sendJson(res, 200, { ok: true, data: authStore.invites.listInvites(conversationId) });
+    }),
+    route('POST', '/api/auth/invites', async ({ req, res }) => {
+      const remoteAccess = resolveRemoteAccessSettings(facade);
+      const input = parseSchema(CreateGroupInviteInputSchema, await readJsonBody(req));
+      const issued = authStore.invites.createInvite(input);
+      const invitePath = `/?invite=${encodeURIComponent(issued.token)}`;
+      const payload: GroupInviteIssueResponse = {
+        invite: issued.invite,
+        token: issued.token,
+        invitePath,
+        inviteUrl: remoteAccess.publicBaseUrl ? `${remoteAccess.publicBaseUrl}${invitePath}` : null,
+      };
+      sendJson(res, 201, { ok: true, data: payload });
+    }),
+    route('POST', '/api/auth/invites/redeem', ({ req, res }) =>
+      handleGroupInviteRedeem(req, res, facade, helpers, authStore),
+    ),
+    route('DELETE', '/api/auth/invites/:id', ({ res }, params) => {
+      sendJson(res, 200, { ok: true, data: { revoked: authStore.invites.revokeInvite(params.id), id: params.id } });
+    }),
+  ];
+}
+
 export function buildRemoteAuthRoutes(
   facade: DaemonServiceFacade,
   helpers: HttpRouteHelpers,
@@ -188,9 +265,7 @@ export function buildRemoteAuthRoutes(
       const pair = authStore.createPairCode();
       const pairPath = `/?pair=${encodeURIComponent(pair.code)}`;
       const payload: RemotePairCodeResponse = {
-        code: pair.code,
-        expiresAt: pair.expiresAt,
-        pairPath,
+        code: pair.code, expiresAt: pair.expiresAt, pairPath,
         pairUrl: remoteAccess.publicBaseUrl ? `${remoteAccess.publicBaseUrl}${pairPath}` : null,
       };
       sendJson(res, 200, { ok: true, data: payload });
@@ -204,8 +279,14 @@ export function buildRemoteAuthRoutes(
       const current = authStore.validateSessionToken(extractSessionTokenFromRequest(req));
       sendJson(res, 200, { ok: true, data: authStore.listSessions(current?.id ?? null) });
     }),
+    route('DELETE', '/api/auth/sessions', ({ req, res }) => {
+      const current = authStore.validateSessionToken(extractSessionTokenFromRequest(req));
+      const keptSessionId = current?.id ?? null;
+      sendJson(res, 200, { ok: true, data: { revokedCount: authStore.revokeOtherSessions(keptSessionId), keptSessionId } });
+    }),
     route('DELETE', '/api/auth/sessions/:id', ({ res }, params) => {
       sendJson(res, 200, { ok: true, data: { revoked: authStore.revokeSessionById(params.id), id: params.id } });
     }),
+    ...buildGroupInviteRoutes(facade, helpers, authStore),
   ];
 }

@@ -15,6 +15,7 @@ import type {
   NormalizedTurnEvent,
   PartnerRuntimeSnapshot,
   PermissionPolicy,
+  PermissionResponseInput,
   PreparedMcpGatewaySession,
   SessionRunState,
   SessionRuntimeConfigPatch,
@@ -38,8 +39,11 @@ import {
   buildClaudeToolCall,
   buildClaudeToolResultUpdate,
   extractClaudeTurnUsage,
+  extractStructuredPermissionQuestions,
   extractTurnError,
+  isInteractiveUserQuestionToolName,
   loadWorkspaceCharter,
+  mergePermissionAnswersIntoInput,
   readString,
   type DistributiveEventPayload,
   type PendingClaudePermission,
@@ -186,7 +190,7 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     return { outcome: 'injected' };
   }
 
-  async respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean }): Promise<void> {
+  async respondPermission(input: PermissionResponseInput): Promise<void> {
     if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot respond to permission on closed session "${this.sessionId}"`);
     const pending = this.#pendingPermissions.get(input.requestId);
     if (!pending) throw new Error(`Unknown or already resolved permission request "${input.requestId}"`);
@@ -196,15 +200,10 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     this.#pendingPermissions.delete(input.requestId);
     const turnId = this.#activeTurnId ?? 'session';
     const isCancelled = Boolean(input.cancelled) || !input.optionId;
-    this.#emit({
-      turnId,
-      kind: 'permission_resolved',
-      requestId: input.requestId,
-      outcome: isCancelled ? 'cancelled' : 'selected',
-      ...(isCancelled ? {} : { optionId: input.optionId }),
-    });
+    this.#emit({ turnId, kind: 'permission_resolved', requestId: input.requestId, outcome: isCancelled ? 'cancelled' : 'selected', ...(isCancelled ? {} : { optionId: input.optionId }) });
     const allow = !isCancelled && input.optionId === 'allow';
-    await this.#transport.send(buildControlDecisionEnvelope(pending.cliRequestId, allow, pending.originalInput, pending.toolUseID));
+    const updatedInput = allow ? mergePermissionAnswersIntoInput(pending.originalInput, input.answers, input.customText) : pending.originalInput;
+    await this.#transport.send(buildControlDecisionEnvelope(pending.cliRequestId, allow, updatedInput, pending.toolUseID));
   }
 
   async updateSessionConfig(patch: SessionRuntimeConfigPatch): Promise<void> {
@@ -402,9 +401,13 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     const turnId = this.#activeTurnId ?? 'session';
     const summary = Object.keys(originalInput).length === 0 ? toolName : `${toolName} ${JSON.stringify(originalInput).slice(0, 120)}`;
 
-    this.#emit({ turnId, kind: 'permission_requested', requestId, toolName, summary, options: CLAUDE_PERMISSION_OPTIONS });
-    if (this.#permissionPolicy === 'auto-allow' || this.#state === 'closed' || this.#closePromise) {
-      const allow = this.#permissionPolicy === 'auto-allow' && this.#state !== 'closed' && !this.#closePromise;
+    const isClosed = this.#state === 'closed' || Boolean(this.#closePromise);
+    const isUserQuestion = isInteractiveUserQuestionToolName(toolName);
+    const questions = isUserQuestion ? extractStructuredPermissionQuestions(originalInput) : undefined;
+    const autoResolved = isClosed || (this.#permissionPolicy === 'auto-allow' && !isUserQuestion);
+    this.#emit({ turnId, kind: 'permission_requested', requestId, toolName, summary, options: CLAUDE_PERMISSION_OPTIONS, ...(questions?.length ? { questions } : {}), ...(autoResolved ? { autoResolved: true } : {}) });
+    if (autoResolved) {
+      const allow = this.#permissionPolicy === 'auto-allow' && !isClosed && !isUserQuestion;
       this.#emit({ turnId, kind: 'permission_resolved', requestId, outcome: allow ? 'selected' : 'cancelled', ...(allow ? { optionId: 'allow' } : {}) });
       void this.#transport.send(buildControlDecisionEnvelope(cliRequestId, allow, originalInput, toolUseID)).catch(() => {});
       return;

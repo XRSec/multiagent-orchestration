@@ -218,8 +218,9 @@ test('dispatchNotificationForStreamEnvelope suppresses non-system only when focu
   assert.equal(toasts.length, 3);
 });
 
-test('Layer 1 routes to Tauri show_native_notification in Desktop runtime', async () => {
+test('Layer 1 routes to Tauri show_notch_notification + show_native_notification without in-app sound when native succeeds', async () => {
   const invoked: Array<{ command: string; args?: Record<string, unknown> }> = [];
+  const soundTones: string[] = [];
   const win: NotificationWindowLike = {
     __TAURI__: {
       core: {
@@ -231,36 +232,77 @@ test('Layer 1 routes to Tauri show_native_notification in Desktop runtime', asyn
     },
   };
   const doc = createEventTargetDoc('MBot', false).doc;
-  const env = makeNotificationEnvelope(makeNotification({ title: 'Desktop Title', body: 'Desktop Body' }));
-
-  const delivered = await dispatchNotificationForStreamEnvelope(env, {}, { win, doc, enabled: true });
-  assert.equal(delivered, true);
-  assert.deepEqual(invoked, [{ command: 'show_native_notification', args: { title: 'Desktop Title', body: 'Desktop Body' } }]);
-  assert.equal(doc.title, 'MBot');
-});
-
-test('Layer 1 falls back to in-app toast when unbundled Desktop returns false from show_native_notification', async () => {
-  const toasts: Array<{ kind: string; title: string; detail?: string }> = [];
-  const win: NotificationWindowLike = {
-    __TAURI__: {
-      core: {
-        invoke: async <T = unknown>() => false as T,
-      },
-    },
-  };
-  const doc = createEventTargetDoc('MBot', false).doc;
-  const env = makeNotificationEnvelope(makeNotification({ title: 'Dev Title', body: 'Dev Body' }));
+  const env = makeNotificationEnvelope(
+    makeNotification({ title: 'Desktop Title', body: 'Desktop Body', conversationId: 'conv-1', threadId: 'th-2' }),
+  );
 
   const delivered = await dispatchNotificationForStreamEnvelope(
     env,
     {},
-    { win, doc, enabled: true, onToast: (t) => toasts.push(t) },
+    { win, doc, enabled: true, onPlaySound: (tone) => { soundTones.push(tone); } },
   );
   assert.equal(delivered, true);
-  assert.equal(toasts.length, 1);
-  assert.equal(toasts[0]?.title, 'Dev Title');
+  assert.deepEqual(invoked, [
+    {
+      command: 'show_notch_notification',
+      args: {
+        kind: 'partner_reply',
+        title: 'Desktop Title',
+        body: 'Desktop Body',
+        conversationId: 'conv-1',
+        threadId: 'th-2',
+      },
+    },
+    { command: 'show_native_notification', args: { title: 'Desktop Title', body: 'Desktop Body' } },
+  ]);
+  assert.equal(invoked.some((entry) => entry.command === 'play_notification_sound'), false);
+  assert.equal(soundTones.length, 0);
+  assert.equal(doc.title, 'MBot');
+});
+
+test('Layer 1 falls back to in-app toast and differentiated sound when Desktop show_native_notification returns false', async () => {
+  const toasts: Array<{ kind: string; title: string; detail?: string }> = [];
+  const invoked: Array<{ command: string; args?: Record<string, unknown> }> = [];
+  const win: NotificationWindowLike = {
+    __TAURI__: {
+      core: {
+        invoke: async <T = unknown>(command: string, args?: Record<string, unknown>) => {
+          invoked.push({ command, args });
+          if (command === 'show_native_notification') return false as T;
+          return true as T;
+        },
+      },
+    },
+  };
+  const doc = createEventTargetDoc('MBot', false).doc;
+  const cases: Array<{ kind: NotificationKind; expectedTone: 'done' | 'confirm' | 'error' }> = [
+    { kind: 'partner_reply', expectedTone: 'done' },
+    { kind: 'permission_request', expectedTone: 'confirm' },
+    { kind: 'turn_error', expectedTone: 'error' },
+  ];
+
+  for (const [index, testCase] of cases.entries()) {
+    invoked.length = 0;
+    const env = makeNotificationEnvelope(
+      makeNotification({ id: `n_${index}`, kind: testCase.kind, title: `Dev Title ${index}`, body: 'Dev Body' }),
+    );
+    const delivered = await dispatchNotificationForStreamEnvelope(
+      env,
+      {},
+      { win, doc, enabled: true, onToast: (t) => toasts.push(t) },
+    );
+    assert.equal(delivered, true);
+    assert.ok(invoked.some((c) => c.command === 'show_notch_notification'));
+    assert.ok(invoked.some((c) => c.command === 'show_native_notification'));
+    assert.deepEqual(
+      invoked.filter((c) => c.command === 'play_notification_sound'),
+      [{ command: 'play_notification_sound', args: { tone: testCase.expectedTone } }],
+    );
+  }
+  assert.equal(toasts.length, 3);
+  assert.equal(toasts[0]?.title, 'Dev Title 0');
   assert.equal(toasts[0]?.detail, 'Dev Body');
-  assert.equal(doc.title, '(1) MBot');
+  assert.equal(doc.title, '(3) MBot');
 });
 
 test('Layer 2a routes to Web Notification API with tag dedupe and click focus/navigation', async () => {
@@ -280,6 +322,7 @@ test('Layer 2a routes to Web Notification API with tag dedupe and click focus/na
     }
   }
 
+  const soundTones: string[] = [];
   const win: NotificationWindowLike = {
     Notification: FakeBrowserNotification,
     focus: () => { focused = true; },
@@ -292,10 +335,11 @@ test('Layer 2a routes to Web Notification API with tag dedupe and click focus/na
   const delivered = await dispatchNotificationForStreamEnvelope(
     env,
     { onNavigateConversation: (cid, tid) => navigated.push({ cid, tid }) },
-    { win, doc, enabled: true },
+    { win, doc, enabled: true, onPlaySound: (tone) => { soundTones.push(tone); } },
   );
 
   assert.equal(delivered, true);
+  assert.equal(soundTones.length, 0);
   assert.equal(created.length, 1);
   assert.equal(created[0]?.title, 'Alpha');
   assert.deepEqual(created[0]?.options, { body: 'Ready for review', tag: 'notif_abc' });
@@ -310,17 +354,32 @@ test('Layer 2b falls back to tab title badge and toast sink when Notification AP
   const toasts: NotificationToastInput[] = [];
   const unregister = registerNotificationToastSink((input) => toasts.push(input));
   try {
-    const winHarness = createEventTargetWin({ isSecureContext: false });
+    const soundTones: string[] = [];
+    let audioCtxCreated = 0;
+    class UnusedWebAudio {
+      currentTime = 0;
+      destination = {};
+      constructor() { audioCtxCreated += 1; }
+      createOscillator() {
+        return { frequency: { setValueAtTime() {} }, connect() {}, start() {}, stop() {} };
+      }
+      createGain() {
+        return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+      }
+    }
+    const winHarness = createEventTargetWin({ isSecureContext: false, AudioContext: UnusedWebAudio });
     const docHarness = createEventTargetDoc('MBot', true);
 
     const errEnv = makeNotificationEnvelope(makeNotification({ id: 'n1', kind: 'turn_error', conversationId: 'conv-other', title: 'Alpha 异常', body: 'Timeout' }));
     const permEnv = makeNotificationEnvelope(makeNotification({ id: 'n2', kind: 'permission_request', conversationId: 'conv-other', title: 'MBot 权限确认', body: 'run_command' }));
 
-    assert.equal(await dispatchNotificationForStreamEnvelope(errEnv, { activeConversationId: 'conv-1' }, { win: winHarness.win, doc: docHarness.doc, enabled: true }), true);
+    assert.equal(await dispatchNotificationForStreamEnvelope(errEnv, { activeConversationId: 'conv-1' }, { win: winHarness.win, doc: docHarness.doc, enabled: true, onPlaySound: (t) => { soundTones.push(t); } }), true);
     assert.equal(docHarness.doc.title, '(1) MBot');
 
     assert.equal(await dispatchNotificationForStreamEnvelope(permEnv, { activeConversationId: 'conv-1' }, { win: winHarness.win, doc: docHarness.doc, enabled: true }), true);
     assert.equal(docHarness.doc.title, '(2) MBot');
+    assert.equal(soundTones.length, 0);
+    assert.equal(audioCtxCreated, 0);
 
     assert.deepEqual(toasts, [
       { kind: 'error', title: 'Alpha 异常', detail: 'Timeout' },
@@ -411,16 +470,25 @@ test('NotificationSettingsCard and GeneralSettingsSection SSR render toggle, tes
   assert.match(grantedHtml, /data-testid="notification-enabled-switch"/);
   assert.match(grantedHtml, /data-testid="notification-test-btn"/);
   assert.match(grantedHtml, /已授权/);
+  assert.doesNotMatch(grantedHtml, /notification-notch-switch/);
 
   const httpHtml = renderToStaticMarkup(React.createElement(NotificationSettingsCard, { browserStateOverride: 'http_fallback' }));
   assert.match(httpHtml, /纯 HTTP 降级模式/);
+  assert.doesNotMatch(httpHtml, /notification-notch-switch/);
 
   const defaultHtml = renderToStaticMarkup(React.createElement(NotificationSettingsCard, { browserStateOverride: 'default' }));
   assert.match(defaultHtml, /未授权/);
   assert.match(defaultHtml, /授权浏览器通知/);
+  assert.doesNotMatch(defaultHtml, /notification-notch-switch/);
+
+  const deniedHtml = renderToStaticMarkup(React.createElement(NotificationSettingsCard, { browserStateOverride: 'denied' }));
+  assert.match(deniedHtml, /已拦截/);
+  assert.doesNotMatch(deniedHtml, /notification-notch-switch/);
 
   const desktopHtml = renderToStaticMarkup(React.createElement(NotificationSettingsCard, { browserStateOverride: 'desktop' }));
   assert.doesNotMatch(desktopHtml, /notification-permission-badge/);
+  assert.match(desktopHtml, /data-testid="notification-notch-switch"/);
+  assert.match(desktopHtml, /macOS 刘海灵动岛/);
 
   const generalHtml = renderToStaticMarkup(React.createElement(GeneralSettingsSection));
   assert.match(generalHtml, /data-testid="notification-settings-card"/);
@@ -429,6 +497,7 @@ test('NotificationSettingsCard and GeneralSettingsSection SSR render toggle, tes
 test('D7 compliance and budget audit on Track T73 web-ui files', () => {
   const nonTestFiles = [
     'src/utils/notificationPreferences.ts',
+    'src/utils/notificationSound.ts',
     'src/utils/notificationDispatcher.ts',
     'src/components/ui/ToastContainer.tsx',
     'src/store/daemonState.ts',
@@ -444,7 +513,11 @@ test('D7 compliance and budget audit on Track T73 web-ui files', () => {
     assert.ok(lines <= 500, `${rel} must stay <= 500 lines (got ${lines})`);
   }
 
-  for (const zeroTsxRel of ['src/utils/notificationPreferences.ts', 'src/utils/notificationDispatcher.ts']) {
+  for (const zeroTsxRel of [
+    'src/utils/notificationPreferences.ts',
+    'src/utils/notificationSound.ts',
+    'src/utils/notificationDispatcher.ts',
+  ]) {
     const content = fs.readFileSync(path.join(WEB_UI_ROOT, zeroTsxRel), 'utf8');
     assert.equal(/\.tsx['"]/.test(content), false, `${zeroTsxRel} must have zero .tsx imports`);
   }

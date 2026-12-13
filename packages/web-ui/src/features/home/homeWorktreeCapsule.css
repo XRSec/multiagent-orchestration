@@ -1,0 +1,281 @@
+/**
+ * Purpose: Scoped Cindy styles for HeroBranchWorktreeCapsule, WorkspacePopover project gear action, and provisioning status.
+ * Context: Keeps home.css and homePopovers.css <= 500L with solid var(--bg-elevated) surfaces and zero blur overlays.
+ * Exports/Usage: Imported by HeroBranchWorktreeCapsule.tsx and HeroToolbarPopovers.tsx.
+ * Prerequisites: src/styles/tokens.css loaded globally.
+ */
+
+.mbot-home-wt-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mbot-home-wt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  max-width: min(240px, calc(100vw - 36px));
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-home-wt-btn:hover,
+.mbot-home-wt-btn--open {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-home-wt-btn--isolated {
+  border-color: color-mix(in srgb, var(--focus-ring) 42%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--focus-ring) 8%, var(--bg-elevated));
+  color: var(--text-primary);
+}
+
+.mbot-home-wt-btn__branch {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-home-wt-btn__badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--status-info-soft);
+  color: var(--focus-ring);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.mbot-home-wt-btn__dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--status-warn);
+  flex-shrink: 0;
+}
+
+.mbot-home-wt-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-float);
+  width: min(356px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-menu);
+}
+
+.mbot-home-wt-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-home-wt-popover__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-home-wt-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-home-wt-toggle-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mbot-home-wt-toggle-row__label {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.mbot-home-wt-toggle-row__hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.mbot-home-wt-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-home-wt-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-home-wt-section__label {
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-home-wt-clear-btn {
+  padding: 2px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mbot-home-wt-clear-btn:hover {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mbot-home-wt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 156px;
+  overflow-y: auto;
+}
+
+.mbot-home-wt-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-composer);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mbot-home-wt-item:hover,
+.mbot-home-wt-item--active {
+  background-color: var(--surface-hover);
+}
+
+.mbot-home-wt-item__main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-home-wt-item__name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-home-wt-item__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.mbot-home-wt-item__check {
+  color: var(--status-ok);
+  flex-shrink: 0;
+}
+
+.mbot-hero-cwd-row__gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.mbot-hero-cwd-row:hover .mbot-hero-cwd-row__gear,
+.mbot-hero-cwd-row:focus-within .mbot-hero-cwd-row__gear {
+  opacity: 1;
+}
+
+.mbot-hero-cwd-row__gear:hover {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+  opacity: 1;
+}
+
+.mbot-hero-provisioning {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: var(--radius-composer);
+  background-color: var(--status-info-soft);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  align-self: flex-start;
+}
+
+@media (max-width: 640px) {
+  .mbot-home-composer-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .mbot-home-wt-popover {
+    width: min(340px, calc(100vw - 24px));
+  }
+}

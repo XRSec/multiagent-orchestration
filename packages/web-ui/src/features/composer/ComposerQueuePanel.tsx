@@ -16,7 +16,6 @@ import {
 } from '../../store/daemonStateHistory.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
-  isTrueMultiMemberGroupChat,
   toScopeKey,
   type ConversationQueueItem,
   type ConversationRecord,
@@ -95,19 +94,83 @@ interface QueueItemRowProps {
   onDelete: (item: ConversationQueueItem) => void;
 }
 
+export function isQueueItemPreviewExpandable(text: string): boolean {
+  const normalized = text.trim();
+  if (!normalized) return false;
+  return normalized.includes('\n') || normalized.length > 80 || formatQueuePreviewText(text) !== normalized;
+}
+
+function QueueItemExpandToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  const label = expanded ? '收起' : '展开';
+  const ariaLabel = expanded ? '收起排队消息全文' : '展开排队消息全文';
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      className="mbot-queue-item__expand-btn"
+      data-testid="queue-item-expand-btn"
+      aria-expanded={expanded}
+      aria-label={ariaLabel}
+      title={expanded ? '收起' : '展开全文'}
+      onClick={onToggle}
+    >
+      {label}
+    </Button>
+  );
+}
+
+function resolveQueueItemBodyView(text: string, expanded: boolean) {
+  const expandable = isQueueItemPreviewExpandable(text);
+  const showFull = expanded && expandable;
+  return {
+    expandable,
+    showFull,
+    bodyClass: showFull ? 'mbot-queue-item__body mbot-queue-item__body--expanded' : 'mbot-queue-item__body',
+    previewClass: showFull ? 'mbot-queue-item__preview mbot-queue-item__preview--expanded' : 'mbot-queue-item__preview',
+    previewText: showFull ? (text.trim() || '(空消息)') : formatQueuePreviewText(text),
+  };
+}
+
+function QueueItemBody(p: {
+  index: number;
+  item: ConversationQueueItem;
+  isGroupChat: boolean;
+  partnerLabel: string;
+  expanded: boolean;
+  onToggleExpand: () => void;
+}) {
+  const view = resolveQueueItemBodyView(p.item.text, p.expanded);
+  return (
+    <div className={view.bodyClass}>
+      <span className="mbot-queue-item__index" aria-hidden="true">{p.index + 1}</span>
+      {p.isGroupChat ? (
+        <Badge tone="info" size="xs" mono className="mbot-queue-item__partner" data-testid="queue-item-partner-badge">
+          @{p.partnerLabel}
+        </Badge>
+      ) : null}
+      {p.item.deliveryMode === 'steer' ? <Badge tone="thinking" size="xs" mono>Steer</Badge> : null}
+      <span className={view.previewClass} title={p.item.text} data-testid="queue-item-preview">{view.previewText}</span>
+      {view.expandable ? <QueueItemExpandToggle expanded={view.showFull} onToggle={p.onToggleExpand} /> : null}
+    </div>
+  );
+}
+
 function QueueItemRow(p: QueueItemRowProps) {
+  const [expanded, setExpanded] = useState(false);
   const bounds = getQueueMoveBounds(p.allItems, p.item.messageId, p.item.recipientId);
   const partnerLabel = resolveQueuePartnerLabel(p.item.recipientId, p.partners);
   const rowClass = p.isEditing ? 'mbot-queue-item mbot-queue-item--editing' : 'mbot-queue-item';
   return (
     <div className={rowClass} role="listitem" data-message-id={p.item.messageId}>
       <div className="mbot-queue-item__main">
-        <div className="mbot-queue-item__body">
-          <span className="mbot-queue-item__index" aria-hidden="true">{p.index + 1}</span>
-          {p.isGroupChat ? <Badge tone="info" size="xs" mono>@{partnerLabel}</Badge> : null}
-          {p.item.deliveryMode === 'steer' ? <Badge tone="thinking" size="xs" mono>Steer</Badge> : null}
-          <span className="mbot-queue-item__preview" title={p.item.text}>{formatQueuePreviewText(p.item.text)}</span>
-        </div>
+        <QueueItemBody
+          index={p.index}
+          item={p.item}
+          isGroupChat={p.isGroupChat}
+          partnerLabel={partnerLabel}
+          expanded={expanded}
+          onToggleExpand={() => setExpanded((prev) => !prev)}
+        />
         {p.isEditing ? (
           <div className="mbot-queue-item__editing-controls">
             <span className="mbot-queue-item__editing-pill">编辑中</span>
@@ -257,10 +320,10 @@ function QueueDockHeader({
 }
 
 export function shouldShowComposerQueuePanel(
-  conversation: ConversationRecord | null | undefined,
+  _conversation: ConversationRecord | null | undefined,
   itemCount: number,
 ): boolean {
-  return itemCount > 0 && !isTrueMultiMemberGroupChat(conversation);
+  return itemCount > 0;
 }
 
 export function ComposerQueuePanel({ conversationId, threadId = null, compact = false }: ComposerQueuePanelProps) {

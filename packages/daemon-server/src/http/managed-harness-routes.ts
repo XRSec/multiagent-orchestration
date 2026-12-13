@@ -63,7 +63,8 @@ export function buildManagedHarnessRoutes(
     route('POST', '/api/conversations/:id/managed-harnesses', async ({ req, res }, params) => {
       const body = parseSchema(SpawnManagedHarnessBodySchema, await readJsonBody(req));
       const run = await facade.spawnManagedHarness({ ...body, parentConversationId: params.id });
-      sendJson(res, 201, { ok: true, data: { run } });
+      const reg = body.callback ? facade.getCallbackRegistrationByRunId?.(run.runId) : undefined;
+      sendJson(res, 201, { ok: true, data: { run, ...(reg ?? {}) } });
     }),
     route('GET', '/api/managed-harnesses', ({ res, url }) => {
       const convId = url.searchParams.get('conversationId')?.trim() || undefined;
@@ -75,7 +76,8 @@ export function buildManagedHarnessRoutes(
         ...body,
         parentConversationId: body.parentConversationId ?? 'standalone',
       });
-      sendJson(res, 201, { ok: true, data: { run } });
+      const reg = body.callback ? facade.getCallbackRegistrationByRunId?.(run.runId) : undefined;
+      sendJson(res, 201, { ok: true, data: { run, ...(reg ?? {}) } });
     }),
     ...buildManagedHarnessActionRoutes(facade, helpers),
   ];

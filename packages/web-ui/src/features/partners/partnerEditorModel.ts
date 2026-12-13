@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
 import type {
+  AvatarHue,
   BundledPartnerTemplateSummary,
   EffortLevel,
   HarnessId,
@@ -67,6 +68,8 @@ export interface PartnerEditorDraft {
   readonly mbotControlEnabled: boolean;
   readonly passiveModels?: PassiveModelsConfig | null;
   readonly guideOnly?: boolean;
+  readonly avatar?: string | null;
+  readonly avatarColor?: AvatarHue | null;
 }
 
 const DEFAULT_SOUL_TEMPLATE = [
@@ -234,6 +237,8 @@ function resolveDraftFlags(detail: PartnerDetailRecord) {
     mbotControlEnabled: Boolean(m.mbotControlEnabled ?? isDefaultPartnerId(detail.id)),
     ...(m.passiveModels ? { passiveModels: { ...m.passiveModels } } : {}),
     ...(m.guideOnly !== undefined ? { guideOnly: Boolean(m.guideOnly) } : {}),
+    avatar: m.avatar ?? detail.avatar ?? null,
+    avatarColor: m.avatarColor ?? detail.avatarColor ?? null,
   };
 }
 
@@ -365,7 +370,7 @@ function buildUpsertMetadata(
   draft: PartnerEditorDraft,
   mode: 'create' | 'edit',
   cleanDefaultModel: string,
-): Pick<UpsertPartnerInput, 'id' | 'defaultModel' | 'passiveModels' | 'guideOnly'> {
+): Pick<UpsertPartnerInput, 'id' | 'defaultModel' | 'passiveModels' | 'guideOnly' | 'avatar' | 'avatarColor'> {
   const resolvedId = resolveTargetPartnerId(draft, mode);
   const defaultModelPatch = cleanDefaultModel
     ? { defaultModel: cleanDefaultModel }
@@ -377,6 +382,8 @@ function buildUpsertMetadata(
     ...defaultModelPatch,
     ...(draft.passiveModels !== undefined ? { passiveModels: draft.passiveModels } : {}),
     ...(draft.guideOnly !== undefined ? { guideOnly: draft.guideOnly } : {}),
+    ...(draft.avatar !== undefined ? { avatar: draft.avatar } : {}),
+    ...(draft.avatarColor !== undefined ? { avatarColor: draft.avatarColor } : {}),
   };
 }
 

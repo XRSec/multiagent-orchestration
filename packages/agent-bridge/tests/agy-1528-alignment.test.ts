@@ -251,6 +251,9 @@ describe('Pillar 2 & Pillar 4: native ACP session/fork, acpMessageId, and model 
           models: { currentModelId: 'gemini-4-carbon-medium' },
         };
       }
+      if (method === 'session/set_model') {
+        return { models: { currentModelId: 'gemini-4-carbon-medium' } };
+      }
       if (method === 'session/prompt') {
         const p = params as { sessionId: string };
         emit('session/update', {
@@ -313,6 +316,9 @@ describe('Pillar 2 & Pillar 4: native ACP session/fork, acpMessageId, and model 
       if (method === 'session/fork') {
         const p = params as { _meta?: { air?: { fork?: { messageId?: string } } } };
         return { sessionId: `forked-${p._meta?.air?.fork?.messageId ?? 'latest'}`, models: { currentModelId: 'gemini-4-carbon-medium' } };
+      }
+      if (method === 'session/set_model') {
+        return { models: { currentModelId: 'gemini-4-carbon-medium' } };
       }
       if (method === 'session/prompt') {
         emit('session/update', { sessionId: 'forked-msg-7', update: { sessionUpdate: 'agent_message_chunk', content: { text: 'OK' } } });
@@ -489,5 +495,81 @@ describe('Pillar 3: silent-stop continuation guard and native MCP deduplication'
     await handle.close();
     const newReq = mock.requests.find((r) => r.method === 'session/new')?.params as { mcpServers: Array<{ name: string }> };
     assert.deepEqual(newReq.mcpServers.map((s) => s.name), ['mbot-runtime', 'unique_api']);
+  });
+});
+
+describe('Track T114 Pillar 3: post-attach session/set_model clears false-positive modelFallbackNotice', () => {
+  it('clears speculative fallback notice when session/new returns default neon and session/set_model succeeds with empty {} ack', async () => {
+    const mock = createScriptedAgyFactory((method, _params, emit) => {
+      if (method === 'initialize') return { protocolVersion: 1 };
+      if (method === 'session/new') {
+        return { sessionId: 'ext-hydrogen-ok', models: { currentModelId: 'gemini-4-neon-high' } };
+      }
+      if (method === 'session/set_model') return {};
+      if (method === 'session/prompt') {
+        emit('session/update', {
+          sessionId: 'ext-hydrogen-ok',
+          update: { sessionUpdate: 'agent_message_chunk', content: { text: 'Ran on hydrogen.' } },
+        });
+        return { stopReason: 'end_turn' };
+      }
+      return {};
+    });
+
+    const adapter = new AgyHarnessAdapter({ transportFactory: mock.factory });
+    const artifact = createDefaultBuiltInArtifact({ partnerId: 'lead-code', harness: 'agy', harnessModel: 'gemini-4-hydrogen' });
+    const handle = await adapter.openSession({ artifact, cwd: process.cwd(), modelOverride: 'gemini-4-hydrogen' });
+    cleanupQueue.push(() => handle.close());
+
+    assert.equal(handle.modelFallbackNotice, undefined);
+    const events: NormalizedTurnEvent[] = [];
+    handle.subscribe((ev) => events.push(ev));
+    await handle.sendPrompt({ turnId: 't-t114-ok', text: 'Verify no false fallback' });
+    const completed = events.find((e): e is Extract<NormalizedTurnEvent, { kind: 'turn_completed' }> => e.kind === 'turn_completed');
+    assert.ok(completed);
+    assert.equal(completed.modelFallbackNotice, undefined);
+    assert.equal('modelFallbackNotice' in completed, false);
+  });
+
+  it('preserves genuine modelFallbackNotice when session/set_model fails', async () => {
+    const mock = createScriptedAgyFactory((method) => {
+      if (method === 'initialize') return { protocolVersion: 1 };
+      if (method === 'session/new') {
+        return { sessionId: 'ext-hydrogen-fail', models: { currentModelId: 'gemini-4-neon-high' } };
+      }
+      if (method === 'session/set_model') {
+        throw new AcpRpcError(-32602, 'Model gemini-4-hydrogen unavailable');
+      }
+      return {};
+    });
+
+    const adapter = new AgyHarnessAdapter({ transportFactory: mock.factory });
+    const artifact = createDefaultBuiltInArtifact({ partnerId: 'lead-code', harness: 'agy', harnessModel: 'gemini-4-hydrogen' });
+    const handle = await adapter.openSession({ artifact, cwd: process.cwd(), modelOverride: 'gemini-4-hydrogen' });
+    cleanupQueue.push(() => handle.close());
+
+    assert.equal(handle.modelFallbackNotice?.requestedModelId, 'gemini-4-hydrogen');
+    assert.equal(handle.modelFallbackNotice?.resolvedModelId, 'gemini-4-neon-high');
+  });
+
+  it('keeps modelFallbackNotice when session/set_model explicitly resolves a different base model', async () => {
+    const mock = createScriptedAgyFactory((method) => {
+      if (method === 'initialize') return { protocolVersion: 1 };
+      if (method === 'session/new') {
+        return { sessionId: 'ext-hydrogen-diff', models: { currentModelId: 'gemini-4-neon-high' } };
+      }
+      if (method === 'session/set_model') {
+        return { models: { currentModelId: 'gemini-4-carbon-medium' } };
+      }
+      return {};
+    });
+
+    const adapter = new AgyHarnessAdapter({ transportFactory: mock.factory });
+    const artifact = createDefaultBuiltInArtifact({ partnerId: 'lead-code', harness: 'agy', harnessModel: 'gemini-4-hydrogen' });
+    const handle = await adapter.openSession({ artifact, cwd: process.cwd(), modelOverride: 'gemini-4-hydrogen' });
+    cleanupQueue.push(() => handle.close());
+
+    assert.equal(handle.modelFallbackNotice?.requestedModelId, 'gemini-4-hydrogen');
+    assert.equal(handle.modelFallbackNotice?.resolvedModelId, 'gemini-4-carbon-medium');
   });
 });

@@ -417,13 +417,13 @@ test('Suite 3.1: rightSidebarFlat.css flattens nested boxes, centers maximized r
   assert.ok(tabHtml.includes('aria-label="关闭文件"'));
   assert.ok(tabHtml.includes('aria-label="关闭任务"'));
   assert.ok(tabHtml.includes('data-testid="right-sidebar-add-tab-btn"'));
-  for (const hiddenId of ['blackboard', 'thread', 'expert', 'btw']) {
+  for (const hiddenId of ['diff', 'blackboard', 'thread', 'expert', 'btw']) {
     assert.equal(tabHtml.includes(`data-testid="right-sidebar-tab-${hiddenId}"`), false, `Unexpected unopened tab ${hiddenId}`);
   }
 
   const allOpenHtml = renderToStaticMarkup(
     createElement(RightSidebarTabBar, {
-      openTabs: ['files', 'tasks', 'blackboard', 'thread', 'expert', 'btw'],
+      openTabs: ['files', 'diff', 'tasks', 'blackboard', 'thread', 'expert', 'btw', 'terminal'],
       activeTab: 'files', maximized: true, isGroupChat: true,
       runningTaskCount: 0, blackboardActiveCount: 0,
       onSelectTab: () => undefined, onCloseTab: () => undefined, onAddTab: () => undefined,

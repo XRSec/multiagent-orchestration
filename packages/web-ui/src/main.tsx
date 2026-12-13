@@ -6,14 +6,18 @@
  */
 import { installInsecureContextPolyfills } from './utils/insecureContextPolyfill.ts';
 import { installDeepLinkBaseUrlResolver } from './utils/deepLinkBootstrap.ts';
+import { installModulePreloadSelfHeal } from './utils/modulePreloadSelfHeal.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.css';
+import './styles/mobileShell.css';
 import { App } from './App.tsx';
+import { WorkbenchErrorBoundary } from './components/ui/WorkbenchErrorBoundary.tsx';
 import { RemoteLoginGate } from './features/auth/RemoteLoginGate.tsx';
 
 installInsecureContextPolyfills();
 installDeepLinkBaseUrlResolver();
+installModulePreloadSelfHeal();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
@@ -22,8 +26,11 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <RemoteLoginGate>
-      <App />
-    </RemoteLoginGate>
+    <WorkbenchErrorBoundary scope="root">
+      <RemoteLoginGate>
+        <App />
+      </RemoteLoginGate>
+    </WorkbenchErrorBoundary>
   </StrictMode>,
 );
+rootEl.dataset.mbotMounted = 'true';

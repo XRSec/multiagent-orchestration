@@ -7,10 +7,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
+  ConversationRecord,
   EffortLevel,
   GroupReplyMode,
   HarnessId,
   ImageAttachment,
+  ImportScanResult,
   PermissionMode,
   RegisteredPartnerRecord,
 } from '../../types/index.ts';
@@ -30,46 +32,115 @@ import {
 import { useInlineSkillPalette, useSyncedDiscoveredSkills } from '../composer/useSlashCommandController.ts';
 import type { PartnerPickerMode, UnifiedModelSelectionPatch } from '../model-selector/index.ts';
 import { composerDraftPersistence, HOME_DRAFT_SCOPE } from '../../utils/composerDraftPersistence.ts';
+import { useHeroWorktreeController, type HeroWorktreeController } from './HeroBranchWorktreeCapsule.tsx';
 import type { ActiveHeroPopover } from './HeroToolbarPopovers.tsx';
+import { resolveHeroWorktreeLaunchTarget } from './heroWorktreeModel.ts';
+import { useProjectStore } from '../projects/index.ts';
 import {
+  addHomeWorkspaceFolder,
   buildSelectableHeroPartners,
   extractFolderBasename,
   harvestWorkspaceOptions,
+  isPrivateMbotInternalPath,
+  loadHomeWorkspaceFolderPrefs,
   normalizePartnerId,
   reconcileSelectedPartnerIds,
+  removeHomeWorkspaceFolder,
+  resolveFallbackWorkspaceCwd,
   resolveHeroLaunchSummary,
   resolveHeroSubmissionSpec,
   resolveInitialWorkspaceCwd,
+  restoreHiddenWorkspaceFolders,
+  saveHomeWorkspaceFolderPrefs,
+  type HomeWorkspaceFolderPrefs,
   type StarterSuggestion,
+  type WorkspaceProjectRef,
 } from './homeModel.ts';
+
+function useWorkspaceFolderActions(params: {
+  folderPrefs: HomeWorkspaceFolderPrefs;
+  setFolderPrefs: Dispatch<SetStateAction<HomeWorkspaceFolderPrefs>>;
+  cwd: string;
+  setCwd: Dispatch<SetStateAction<string>>;
+  setCustomized: Dispatch<SetStateAction<boolean>>;
+  conversations: ReturnType<typeof useDaemonStore<ConversationRecord[]>>;
+  importScan: ReturnType<typeof useDaemonStore<ImportScanResult | null>>;
+  defaultCwd: string;
+  stateDir: string | undefined;
+  projects: readonly WorkspaceProjectRef[];
+}) {
+  const { folderPrefs, setFolderPrefs, cwd, setCwd, setCustomized, conversations, importScan, defaultCwd, stateDir, projects } = params;
+  const selectCwd = useCallback((nextCwd: string) => {
+    const clean = nextCwd.trim();
+    if (clean && isPrivateMbotInternalPath(clean, stateDir)) return;
+    setCwd(clean || '.');
+    setCustomized(true);
+  }, [setCwd, setCustomized, stateDir]);
+
+  const addCustomCwd = useCallback((nextCwd: string) => {
+    const clean = nextCwd.trim();
+    if (!clean || isPrivateMbotInternalPath(clean, stateDir)) return;
+    setFolderPrefs((prev) => { const next = addHomeWorkspaceFolder(prev, clean, stateDir); saveHomeWorkspaceFolderPrefs(next); return next; });
+    setCwd(clean);
+    setCustomized(true);
+  }, [setFolderPrefs, setCwd, setCustomized, stateDir]);
+
+  const removeCwd = useCallback((targetCwd: string) => {
+    const cleanTarget = targetCwd.trim();
+    if (!cleanTarget || cleanTarget === '.') return;
+    const nextPrefs = removeHomeWorkspaceFolder(folderPrefs, cleanTarget);
+    saveHomeWorkspaceFolderPrefs(nextPrefs);
+    setFolderPrefs(nextPrefs);
+    if (cleanTarget !== cwd.trim()) return;
+    const remaining = harvestWorkspaceOptions(conversations, importScan, '', defaultCwd, nextPrefs, stateDir, projects);
+    setCwd(resolveFallbackWorkspaceCwd(remaining));
+    setCustomized(true);
+  }, [folderPrefs, setFolderPrefs, cwd, setCwd, setCustomized, conversations, importScan, defaultCwd, stateDir, projects]);
+
+  const restoreHiddenCwds = useCallback(() => {
+    setFolderPrefs((prev) => { const next = restoreHiddenWorkspaceFolders(prev); saveHomeWorkspaceFolderPrefs(next); return next; });
+  }, [setFolderPrefs]);
+
+  return { selectCwd, addCustomCwd, removeCwd, restoreHiddenCwds };
+}
 
 function useHeroWorkspaceState() {
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const conversations = useDaemonStore((s) => s.conversations);
   const importScan = useDaemonStore((s) => s.importScan);
   const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
-  const [cwd, setCwd] = useState(() => resolveInitialWorkspaceCwd(conversations, importScan, defaultCwd));
+  const stateDir = useDaemonStore((s) => s.health?.stateDir);
+  const projects = useProjectStore((s) => s.projects);
+  const [folderPrefs, setFolderPrefs] = useState<HomeWorkspaceFolderPrefs>(() => loadHomeWorkspaceFolderPrefs());
+  const [cwd, setCwd] = useState(() =>
+    resolveInitialWorkspaceCwd(conversations, importScan, defaultCwd, folderPrefs, stateDir, projects),
+  );
   const [customized, setCustomized] = useState(false);
 
+  useEffect(() => { setCustomized(false); }, [daemonBaseUrl]);
   useEffect(() => {
-    setCustomized(false);
-  }, [daemonBaseUrl]);
+    const cwdIsPrivate = isPrivateMbotInternalPath(cwd, stateDir);
+    if (customized && !cwdIsPrivate) return;
+    const next = resolveInitialWorkspaceCwd(conversations, importScan, defaultCwd, folderPrefs, stateDir, projects);
+    if (next !== cwd) setCwd(next);
+    if (cwdIsPrivate) setCustomized(false);
+  }, [conversations, importScan, defaultCwd, folderPrefs, customized, stateDir, projects, cwd]);
 
-  useEffect(() => {
-    if (customized) return;
-    const next = resolveInitialWorkspaceCwd(conversations, importScan, defaultCwd);
-    if (next) setCwd(next);
-  }, [conversations, importScan, defaultCwd, customized]);
-
-  const selectCwd = useCallback((nextCwd: string) => {
-    setCwd(nextCwd.trim() || '.');
-    setCustomized(true);
-  }, []);
+  const actions = useWorkspaceFolderActions({
+    folderPrefs, setFolderPrefs, cwd, setCwd, setCustomized, conversations, importScan, defaultCwd, stateDir, projects,
+  });
   const options = useMemo(
-    () => harvestWorkspaceOptions(conversations, importScan, cwd, defaultCwd),
-    [conversations, importScan, cwd, defaultCwd],
+    () => harvestWorkspaceOptions(conversations, importScan, cwd, defaultCwd, folderPrefs, stateDir, projects),
+    [conversations, importScan, cwd, defaultCwd, folderPrefs, stateDir, projects],
   );
-  return { cwd, cwdBasename: extractFolderBasename(cwd), options, selectCwd };
+  return {
+    daemonBaseUrl,
+    cwd,
+    cwdBasename: extractFolderBasename(cwd),
+    options,
+    hiddenCount: folderPrefs.hiddenCwds.length,
+    ...actions,
+  };
 }
 
 function useHeroModelOverrides(defaultTaskPermissionMode: PermissionMode) {
@@ -208,6 +279,7 @@ export function buildHeroCreateAndSendPayload(
   selection: HeroCreatePayloadSelection,
   cwd: string,
   attachments: readonly ImageAttachment[],
+  meta?: Record<string, unknown>,
 ) {
   const spec = resolveHeroSubmissionSpec({
     engineOverride: selection.engineOverride,
@@ -231,6 +303,7 @@ export function buildHeroCreateAndSendPayload(
     mentions: extractMentionsFromText(content, selection.selectedIds),
     ...(requestedSkills.length > 0 ? { requestedSkills } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...(meta && Object.keys(meta).length > 0 ? { meta } : {}),
     defaultHarness: spec.activeEngine,
     harness: spec.activeEngine,
     modelOverride: spec.modelOverride,
@@ -240,19 +313,19 @@ export function buildHeroCreateAndSendPayload(
   };
 }
 
+function shouldProvisionNewWorktree(worktree: HeroWorktreeController): boolean {
+  return Boolean(worktree.gitStatus?.isGitRepo && worktree.isolateWithWorktree && !worktree.selectedWorktree);
+}
+
 function useHeroSubmitAction(params: {
-  draft: string;
-  attachments: readonly ImageAttachment[];
-  clearAttachments: () => void;
-  selection: ReturnType<typeof useHeroRuntimeAndModeState>;
-  availableSkillIds: readonly string[];
-  cwd: string;
-  setDraft: (v: string) => void;
-  setCursorPos: (v: number) => void;
-  closePopover: () => void;
+  draft: string; attachments: readonly ImageAttachment[]; clearAttachments: () => void;
+  selection: ReturnType<typeof useHeroRuntimeAndModeState>; availableSkillIds: readonly string[];
+  cwd: string; daemonBaseUrl: string; worktree: HeroWorktreeController;
+  setDraft: (v: string) => void; setCursorPos: (v: number) => void; closePopover: () => void;
 }) {
-  const { draft, attachments, clearAttachments, selection, availableSkillIds, cwd, setDraft, setCursorPos, closePopover } = params;
+  const { draft, attachments, clearAttachments, selection, availableSkillIds, cwd, daemonBaseUrl, worktree, setDraft, setCursorPos, closePopover } = params;
   const [submitting, setSubmitting] = useState(false);
+  const [provisioningWorktree, setProvisioningWorktree] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const handleSubmit = useCallback(async () => {
@@ -261,21 +334,28 @@ function useHeroSubmitAction(params: {
     setSubmitting(true);
     setSubmitError(null);
     closePopover();
+    if (shouldProvisionNewWorktree(worktree)) setProvisioningWorktree(true);
     try {
-      await daemonStore.createAndSend(buildHeroCreateAndSendPayload(content, { ...selection, availableSkillIds }, cwd, attachments));
+      const target = await resolveHeroWorktreeLaunchTarget({
+        baseCwd: cwd, content, project: worktree.matchedProject, gitStatus: worktree.gitStatus,
+        isolateWithWorktree: worktree.isolateWithWorktree, sourceBranch: worktree.sourceBranch,
+        selectedWorktreePath: worktree.selectedWorktree ? worktree.selectedWorktree.path : null, baseUrl: daemonBaseUrl,
+      });
+      setProvisioningWorktree(false);
+      await daemonStore.createAndSend(
+        buildHeroCreateAndSendPayload(content, { ...selection, availableSkillIds }, target.cwd, attachments, target.meta),
+      );
       composerDraftPersistence.clearDraftNow(HOME_DRAFT_SCOPE);
-      clearAttachments();
-      setDraft('');
-      setCursorPos(0);
-      selection.resetPermissionMode();
+      clearAttachments(); setDraft(''); setCursorPos(0); selection.resetPermissionMode();
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : '创建协作会话失败');
     } finally {
+      setProvisioningWorktree(false);
       setSubmitting(false);
     }
-  }, [draft, attachments, clearAttachments, submitting, selection, availableSkillIds, cwd, setDraft, setCursorPos, closePopover]);
+  }, [draft, attachments, clearAttachments, submitting, selection, availableSkillIds, cwd, daemonBaseUrl, worktree, setDraft, setCursorPos, closePopover]);
 
-  return { submitting, submitError, setSubmitError, handleSubmit };
+  return { submitting, provisioningWorktree, submitError, setSubmitError, handleSubmit };
 }
 
 function buildHeroMentionCandidates(
@@ -335,9 +415,14 @@ export function useHeroComposerState() {
   const imageAttachments = useImageAttachments();
 
   useAutoResizeTextarea(textareaRef, draft, 200);
+  const worktree = useHeroWorktreeController({ cwd: workspace.cwd, daemonBaseUrl: workspace.daemonBaseUrl });
   const availableSkills = useSyncedDiscoveredSkills(workspace.cwd, selection.selectedIds[0]);
   const availableSkillIds = useMemo(() => availableSkills.map((s) => s.id), [availableSkills]);
-  const submit = useHeroSubmitAction({ draft, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments, selection, availableSkillIds, cwd: workspace.cwd, setDraft, setCursorPos, closePopover });
+  const submit = useHeroSubmitAction({
+    draft, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments,
+    selection, availableSkillIds, cwd: workspace.cwd, daemonBaseUrl: workspace.daemonBaseUrl, worktree,
+    setDraft, setCursorPos, closePopover,
+  });
   const updateDraft = useCallback((nextText: string, nextCursor?: number) => {
     submit.setSubmitError(null);
     setDraft(nextText);
@@ -355,9 +440,11 @@ export function useHeroComposerState() {
   }, [selection, updateDraft]);
 
   return {
-    textareaRef, draft, updateDraft, setCursorPos, workspace, selection,
+    textareaRef, draft, updateDraft, setCursorPos, workspace, worktree, selection,
     mentionPicker: pickers.mentionPicker, skillPalette: pickers.skillPalette, imageAttachments,
-    activePopover, togglePopover, closePopover, submitting: submit.submitting, insertMentionTrigger: pickers.insertMentionTrigger,
+    activePopover, togglePopover, closePopover,
+    submitting: submit.submitting, provisioningWorktree: submit.provisioningWorktree,
+    insertMentionTrigger: pickers.insertMentionTrigger,
     submitError: submit.submitError, dismissError: () => submit.setSubmitError(null),
     canSend: canSubmitHeroComposer(draft, imageAttachments.attachments.length, selection.selectedIds.length, submit.submitting),
     handleSubmit: submit.handleSubmit, handleKeyDown, applySuggestion,

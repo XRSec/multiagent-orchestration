@@ -10,6 +10,7 @@ import { Badge } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { SmartRouteDryRunResult, SmartRouteSourceTier } from '../../types/index.ts';
 import { inferDefaultSmartRouteSourceTier } from './providerAvailability.ts';
+import { formatSmartRoutePriorityLabel } from './smartRoutePriorityModel.ts';
 import {
   classifyQuotaTone,
   formatSmartRouteStrategyLabel,
@@ -90,11 +91,18 @@ function SkippedSourcesList({
 
 function SelectedSourceRow({ result }: { readonly result: SmartRouteDryRunResult }) {
   const source = result.selectedSource;
+  const presetBadge =
+    result.priorityPreset || result.strategy === 'auto' ? (
+      <Badge tone="neutral" size="xs" data-testid="dryrun-priority-preset">
+        {formatSmartRoutePriorityLabel(result.priorityPreset)}
+      </Badge>
+    ) : null;
   if (!source) {
     return (
       <div className="mbot-sr-dryrun-card__row">
         <Badge tone="warn" size="xs">暂无可用来源</Badge>
         <span className={`mbot-srt-tag mbot-srt-tag--${result.strategy}`}>{formatSmartRouteStrategyLabel(result.strategy)}</span>
+        {presetBadge}
       </div>
     );
   }
@@ -107,6 +115,7 @@ function SelectedSourceRow({ result }: { readonly result: SmartRouteDryRunResult
       <Badge tone="info" size="xs">{providerDisplay}</Badge>
       <code className="mbot-sr-dryrun-card__model">{source.modelId}</code>
       <span className={`mbot-srt-tag mbot-srt-tag--${result.strategy}`}>{formatSmartRouteStrategyLabel(result.strategy)}</span>
+      {presetBadge}
     </div>
   );
 }
@@ -155,6 +164,11 @@ export function SmartRouteDryRunCard({
             ) : null}
           </div>
           <SelectedAccountRow account={result.selectedAccount} />
+          {result.selectionReason ? (
+            <p className="mbot-sr-dryrun-card__explain" data-testid="dryrun-selection-reason">
+              {`调度依据：${result.selectionReason}`}
+            </p>
+          ) : null}
           <p className="mbot-sr-dryrun-card__explain">{result.explanation}</p>
           {notice ? <p className="mbot-sr-strategy-hint">{notice}</p> : null}
           <SkippedSourcesList skippedSources={result.skippedSources} />

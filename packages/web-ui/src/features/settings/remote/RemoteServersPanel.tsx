@@ -1,195 +1,129 @@
 /**
- * Purpose: Paseo-style「服务器连接与切换」panel replacing the Phase 2 placeholder in Settings「远程访问」.
- * Context: Manages client-side saved HTTP server profiles, tests connectivity/auth, and performs one-click switching between local and remote servers.
+ * Purpose: Client-side「已连接/已保存主机」and server connection switcher panel for Settings.
+ * Context: Manages saved remote HTTP profiles, pair-link quick connect, same-origin URL quick save, and capability-gated local/remote switching.
  * Exports/Usage: Export RemoteServersPanel from './RemoteServersPanel.tsx'.
- * Prerequisites: React 19, lucide-react, ../../../store/serverProfilesStore.ts, ../../../store/daemonStore.ts, ./RemoteServerForm.tsx, ./remoteServersModel.ts.
+ * Prerequisites: React 19, ./RemoteServersRows.tsx, ./RemoteServerForm.tsx, ./remoteServersModel.ts.
  */
-import { useState } from 'react';
-import { ArrowRightLeft, Laptop, Pencil, PlugZap, RotateCcw, Server, Trash2 } from 'lucide-react';
-import { Badge, Button, showToast } from '../../../components/ui/index.ts';
-import { useDaemonStore } from '../../../store/daemonStore.ts';
+import { useState, type ReactNode } from 'react';
+import { showToast } from '../../../components/ui/index.ts';
+import { daemonStore, useDaemonStore } from '../../../store/daemonStore.ts';
 import {
-  LOCAL_SERVER_ID, addServerProfile, removeServerProfile, updateServerProfile,
+  LOCAL_SERVER_ID, addServerProfile, removeServerProfile, setActiveServerId, updateServerProfile,
   useServerProfilesStore, validateServerUrl, type SavedRemoteServerProfile,
 } from '../../../store/serverProfilesStore.ts';
 import type { ConnectionStatus } from '../../../types/index.ts';
+import { getAndroidShellMode, isAndroidShell, readAndroidSwitcherOfflineUrl } from '../../../utils/androidShellBridge.ts';
+import {
+  hasConnectedRemoteHost, isPureRemoteClient, isSameOriginRemoteConnection,
+  parsePairLinkInput, resolveEffectiveRemoteUrl,
+} from '../../../utils/clientCapabilities.ts';
 import { RemoteServerForm } from './RemoteServerForm.tsx';
 import {
-  switchToLocalServer, switchToRemoteServer, testRemoteServerConnection, type RemoteServerProbeResult,
+  ActiveServerBanner, AndroidLiveUiControls, CollapsibleAddHostBar, LocalServerRow, SavedServerRow,
+} from './RemoteServersRows.tsx';
+import {
+  connectWithPairLink, describeActiveHostRole, handoffAndroidLiveUiIfSupported, switchToLocalServer, switchToRemoteServer,
+  testRemoteServerConnection, type RemoteServerProbeResult,
 } from './remoteServersModel.ts';
 
-function resolveBannerPill(status: ConnectionStatus): { label: string; tone: 'ok' | 'warn' | 'danger' } {
-  if (status === 'connected') return { label: '在线', tone: 'ok' };
-  if (status === 'offline') return { label: '离线', tone: 'danger' };
-  return { label: '连接中', tone: 'warn' };
+function extractOriginHostLabel(url: string): string {
+  try { return new URL(url).host || url; } catch { return url; }
 }
 
-function ActiveServerBanner(props: {
-  readonly activeProfile: SavedRemoteServerProfile | null;
-  readonly connectionStatus: ConnectionStatus;
-  readonly switchingId: string | null;
-  readonly onSwitchLocal: () => void;
-}) {
-  const pill = resolveBannerPill(props.connectionStatus);
-  const isRemote = props.activeProfile !== null;
-  return (
-    <div className="mbot-remote-row mbot-remote-banner" data-testid="remote-active-connection-banner">
-      <div className="mbot-remote-row__main">
-        <div className="mbot-remote-row__title-line">
-          {isRemote ? <Server size={14} aria-hidden="true" /> : <Laptop size={14} aria-hidden="true" />}
-          <span className="mbot-remote-row__title">
-            {isRemote && props.activeProfile ? `远程服务器 · ${props.activeProfile.name}` : '本机内置 Server'}
-          </span>
-          <Badge tone={pill.tone} size="xs">{pill.label}</Badge>
-        </div>
-        <span className="mbot-remote-row__sub">
-          {isRemote && props.activeProfile
-            ? `当前连接地址：${props.activeProfile.url}（服务端独立常驻，可随时一键切回本机）`
-            : '当前连接本机内置 Daemon，可添加并切换至局域网 / Tailscale / 公网 HTTP 服务器'}
-        </span>
-      </div>
-      {isRemote ? (
-        <div className="mbot-remote-row__right">
-          <Button type="button" variant="secondary" size="sm" loading={props.switchingId === LOCAL_SERVER_ID} disabled={props.switchingId !== null} data-testid="switch-to-local-banner-btn" onClick={props.onSwitchLocal}>
-            <RotateCcw size={13} aria-hidden="true" /><span>切换回本机内置 Server</span>
-          </Button>
-        </div>
-      ) : null}
-    </div>
-  );
+function saveCurrentOriginProfile(effectiveBaseUrl: string): void {
+  if (!effectiveBaseUrl) return;
+  const added = addServerProfile({ name: extractOriginHostLabel(effectiveBaseUrl), url: effectiveBaseUrl, password: '' });
+  setActiveServerId(added.id);
+  showToast({ kind: 'success', title: `已保存当前主机「${added.name}」` });
 }
 
-function LocalServerRow(props: { readonly isLocalActive: boolean; readonly switchingId: string | null; readonly onSwitchLocal: () => void }) {
-  return (
-    <div className="mbot-remote-row" data-testid="server-row-local">
-      <div className="mbot-remote-row__main">
-        <div className="mbot-remote-row__title-line">
-          <span className="mbot-remote-row__title">本机内置 Server</span>
-          {props.isLocalActive ? <Badge tone="ok" size="xs">当前连接</Badge> : null}
-        </div>
-        <span className="mbot-remote-row__sub">本机回环直连，桌面端启动时自动管理本地进程</span>
-      </div>
-      <div className="mbot-remote-row__right">
-        {!props.isLocalActive ? (
-          <Button type="button" variant="secondary" size="xs" loading={props.switchingId === LOCAL_SERVER_ID} disabled={props.switchingId !== null} data-testid="switch-to-local-btn" onClick={props.onSwitchLocal}>
-            <span>切换至此</span>
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
+async function saveServerFormEntry(params: {
+  readonly editingId: string | null;
+  readonly name: string;
+  readonly cleanUrl: string;
+  readonly password: string;
+  readonly unconnectedPureClient: boolean;
+}): Promise<void> {
+  if (params.editingId) {
+    updateServerProfile(params.editingId, { name: params.name, url: params.cleanUrl, password: params.password });
+    showToast({ kind: 'success', title: '远程服务器配置已更新' });
+    return;
+  }
+  const added = addServerProfile({ name: params.name, url: params.cleanUrl, password: params.password });
+  if (params.unconnectedPureClient) {
+    await switchToRemoteServer(added);
+    showToast({ kind: 'success', title: `已连接主机「${added.name}」` });
+    return;
+  }
+  showToast({ kind: 'success', title: `已添加远程服务器「${added.name}」` });
 }
 
-function SavedServerRowActions(props: {
-  readonly profileId: string;
-  readonly isActive: boolean;
-  readonly testing: boolean;
-  readonly switching: boolean;
-  readonly anySwitching: boolean;
-  readonly onTest: () => void;
-  readonly onSwitch: () => void;
-  readonly onEdit: () => void;
-  readonly onDelete: () => void;
-}) {
-  return (
-    <div className="mbot-remote-server-actions">
-      <Button type="button" variant="secondary" size="xs" loading={props.testing} disabled={props.anySwitching} data-testid={`test-server-${props.profileId}`} onClick={props.onTest}>
-        <PlugZap size={12} aria-hidden="true" /><span>测试连接</span>
-      </Button>
-      {!props.isActive ? (
-        <Button type="button" variant="cta" size="xs" loading={props.switching} disabled={props.anySwitching} data-testid={`switch-server-${props.profileId}`} onClick={props.onSwitch}>
-          <ArrowRightLeft size={12} aria-hidden="true" /><span>切换连接</span>
-        </Button>
-      ) : null}
-      <Button type="button" variant="ghost" size="xs" disabled={props.anySwitching} data-testid={`edit-server-${props.profileId}`} onClick={props.onEdit}>
-        <Pencil size={12} aria-hidden="true" /><span>编辑</span>
-      </Button>
-      <Button type="button" variant="ghost" size="xs" disabled={props.anySwitching} data-testid={`delete-server-${props.profileId}`} onClick={props.onDelete}>
-        <Trash2 size={12} aria-hidden="true" /><span>删除</span>
-      </Button>
-    </div>
-  );
-}
-
-function SavedServerRow(props: {
-  readonly profile: SavedRemoteServerProfile;
-  readonly isActive: boolean;
-  readonly testingId: string | null;
-  readonly switchingId: string | null;
-  readonly probeResult: RemoteServerProbeResult | null;
-  readonly onTest: () => void;
-  readonly onSwitch: () => void;
-  readonly onEdit: () => void;
-  readonly onDelete: () => void;
-}) {
-  const { profile } = props;
-  return (
-    <div className="mbot-remote-row mbot-remote-row--column" data-testid={`server-row-${profile.id}`}>
-      <div className="mbot-remote-server-top">
-        <div className="mbot-remote-row__main">
-          <div className="mbot-remote-row__title-line">
-            <span className="mbot-remote-row__title">{profile.name}</span>
-            {props.isActive ? <Badge tone="ok" size="xs">当前连接</Badge> : null}
-            <Badge tone="neutral" size="xs">{profile.password ? '已设密码' : '无密码'}</Badge>
-          </div>
-          <span className="mbot-remote-row__sub mbot-remote-mono">{profile.url}</span>
-        </div>
-        <SavedServerRowActions
-          profileId={profile.id} isActive={props.isActive}
-          testing={props.testingId === profile.id} switching={props.switchingId === profile.id}
-          anySwitching={props.switchingId !== null}
-          onTest={props.onTest} onSwitch={props.onSwitch} onEdit={props.onEdit} onDelete={props.onDelete}
-        />
-      </div>
-      {props.probeResult ? (
-        <div className={props.probeResult.ok ? 'mbot-remote-feedback' : 'mbot-remote-error'} role="status" data-testid={`probe-result-${profile.id}`}>
-          {props.probeResult.message}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function useRemoteServerFormState() {
+function useRemoteFormFields() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [password, setPassword] = useState('');
+  const [pairLinkInput, setPairLinkInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<RemoteServerProbeResult | null>(null);
-  const [testingForm, setTestingForm] = useState(false);
-  const [savingForm, setSavingForm] = useState(false);
 
   const resetForm = (): void => {
-    setEditingId(null); setName(''); setUrl(''); setPassword(''); setShowPassword(false); setFormError(null); setProbeResult(null);
+    setEditingId(null); setName(''); setUrl(''); setPassword(''); setPairLinkInput('');
+    setShowPassword(false); setFormError(null); setProbeResult(null);
   };
-  const startEdit = (profile: SavedRemoteServerProfile): void => {
-    setEditingId(profile.id); setName(profile.name); setUrl(profile.url); setPassword(profile.password); setFormError(null); setProbeResult(null);
+  const startEdit = (p: SavedRemoteServerProfile): void => {
+    setEditingId(p.id); setName(p.name); setUrl(p.url); setPassword(p.password);
+    setPairLinkInput(''); setFormError(null); setProbeResult(null);
   };
-  const handleTestForm = async (): Promise<void> => {
-    setFormError(null); setTestingForm(true);
-    try { setProbeResult(await testRemoteServerConnection({ url, password })); } finally { setTestingForm(false); }
-  };
-  const handleSaveForm = (): void => {
-    const check = validateServerUrl(url);
-    if (!check.valid) { setFormError(check.error); return; }
-    setFormError(null); setSavingForm(true);
-    try {
-      if (editingId) { updateServerProfile(editingId, { name, url: check.url, password }); showToast({ kind: 'success', title: '远程服务器配置已更新' }); }
-      else { const added = addServerProfile({ name, url: check.url, password }); showToast({ kind: 'success', title: `已添加远程服务器「${added.name}」` }); }
-      resetForm();
-    } catch (err) { setFormError(err instanceof Error ? err.message : String(err)); }
-    finally { setSavingForm(false); }
+  const handleUrlChange = (next: string): void => {
+    const parsedPair = parsePairLinkInput(next);
+    if (parsedPair) { setUrl(parsedPair.baseUrl); setPairLinkInput(next.trim()); } else { setUrl(next); }
   };
   return {
-    editingId, name, setName, url, setUrl, password, setPassword, showPassword,
-    toggleShowPassword: () => setShowPassword((v) => !v), formError, probeResult,
-    testingForm, savingForm, resetForm, startEdit, handleTestForm, handleSaveForm,
+    editingId, name, setName, url, handleUrlChange, password, setPassword, pairLinkInput, setPairLinkInput,
+    showPassword, toggleShowPassword: () => setShowPassword((v) => !v),
+    formError, setFormError, probeResult, setProbeResult, resetForm, startEdit,
   };
 }
 
-function useRemoteServerSwitchActions(activeServerId: string, editingId: string | null, resetForm: () => void) {
+function useRemoteServerFormState(unconnectedPureClient: boolean) {
+  const fields = useRemoteFormFields();
+  const [testingForm, setTestingForm] = useState(false);
+  const [savingForm, setSavingForm] = useState(false);
+  const [pairConnecting, setPairConnecting] = useState(false);
+
+  const handleTestForm = async (): Promise<void> => {
+    fields.setFormError(null); setTestingForm(true);
+    try {
+      fields.setProbeResult(await testRemoteServerConnection({ url: fields.url, password: fields.password }));
+    } finally { setTestingForm(false); }
+  };
+  const handleConnectPairLink = async (): Promise<void> => {
+    fields.setFormError(null); setPairConnecting(true);
+    try {
+      const profile = await connectWithPairLink(fields.pairLinkInput);
+      showToast({ kind: 'success', title: `已连接主机「${profile.name}」` });
+      fields.resetForm();
+    } catch (err) { fields.setFormError(err instanceof Error ? err.message : String(err)); }
+    finally { setPairConnecting(false); }
+  };
+  const handleSaveForm = async (): Promise<void> => {
+    const check = validateServerUrl(fields.url);
+    if (!check.valid) { fields.setFormError(check.error); return; }
+    fields.setFormError(null); setSavingForm(true);
+    try {
+      await saveServerFormEntry({
+        editingId: fields.editingId, name: fields.name, cleanUrl: check.url, password: fields.password, unconnectedPureClient,
+      });
+      fields.resetForm();
+    } catch (err) { fields.setFormError(err instanceof Error ? err.message : String(err)); }
+    finally { setSavingForm(false); }
+  };
+  return { ...fields, testingForm, savingForm, pairConnecting, handleTestForm, handleConnectPairLink, handleSaveForm };
+}
+
+function useRemoteServerSwitchActions(activeServerId: string, editingId: string | null, resetForm: () => void, pureClient: boolean) {
   const [testingRowId, setTestingRowId] = useState<string | null>(null);
   const [rowProbes, setRowProbes] = useState<Record<string, RemoteServerProbeResult>>({});
   const [switchingId, setSwitchingId] = useState<string | null>(null);
@@ -208,6 +142,7 @@ function useRemoteServerSwitchActions(activeServerId: string, editingId: string 
     finally { setSwitchingId(null); }
   };
   const handleSwitchLocal = async (): Promise<void> => {
+    if (pureClient) return;
     setSwitchingId(LOCAL_SERVER_ID);
     try { await switchToLocalServer(); showToast({ kind: 'success', title: '已切换回本机内置 Server' }); }
     catch (err) { showToast({ kind: 'error', title: '切换回本机失败', detail: err instanceof Error ? err.message : String(err) }); }
@@ -218,39 +153,142 @@ function useRemoteServerSwitchActions(activeServerId: string, editingId: string 
     removeServerProfile(profile.id);
     if (editingId === profile.id) resetForm();
     showToast({ kind: 'info', title: `已删除「${profile.name}」` });
-    if (wasActive) void handleSwitchLocal();
+    if (wasActive && !pureClient) void handleSwitchLocal();
+    else if (wasActive) { setActiveServerId(LOCAL_SERVER_ID); void daemonStore.setDaemonBaseUrl(''); }
   };
   return { testingRowId, rowProbes, switchingId, handleTestRow, handleSwitchRemote, handleSwitchLocal, handleDelete };
 }
 
-export function RemoteServersPanel() {
+function hasSavedProfileUrl(profiles: readonly SavedRemoteServerProfile[], url: string): boolean {
+  return url.length > 0 && profiles.some((p) => p.url === url);
+}
+
+function resolveRemotePanelMeta(params: {
+  readonly pureClient: boolean;
+  readonly activeServerId: string;
+  readonly profiles: readonly SavedRemoteServerProfile[];
+  readonly daemonBaseUrl: string;
+  readonly connectionStatus: ConnectionStatus;
+  readonly health: unknown;
+}) {
+  const effectiveBaseUrl = resolveEffectiveRemoteUrl(params.daemonBaseUrl);
+  const connectedRemote = hasConnectedRemoteHost({ daemonBaseUrl: params.daemonBaseUrl, connectionStatus: params.connectionStatus, health: params.health });
+  const activeProfile = params.activeServerId === LOCAL_SERVER_ID ? null : (params.profiles.find((p) => p.id === params.activeServerId) ?? null);
+  const sameOriginConnected = params.pureClient && connectedRemote && activeProfile === null && isSameOriginRemoteConnection(params.daemonBaseUrl);
+  const canQuickSaveCurrent = sameOriginConnected && !hasSavedProfileUrl(params.profiles, effectiveBaseUrl);
+  const unconnectedPureClient = params.pureClient && !connectedRemote && activeProfile === null;
+  const heading = params.pureClient ? '已连接/已保存主机（客户端）' : '服务器连接与切换';
+  return { effectiveBaseUrl, connectedRemote, activeProfile, sameOriginConnected, canQuickSaveCurrent, unconnectedPureClient, heading };
+}
+
+function renderBottomFormSlot(params: {
+  readonly formAtTop: boolean;
+  readonly collapseForm: boolean;
+  readonly formElement: ReactNode;
+  readonly onExpand: () => void;
+}): ReactNode {
+  if (params.formAtTop) return null;
+  return params.collapseForm ? <CollapsibleAddHostBar onExpand={params.onExpand} /> : params.formElement;
+}
+
+function useAndroidLiveUiHandoff(targetLiveUrl: string | null) {
+  const [handingOff, setHandingOff] = useState(false);
+  const handleOpenLiveUi = async (): Promise<void> => {
+    if (!targetLiveUrl) return;
+    setHandingOff(true);
+    try {
+      const outcome = await handoffAndroidLiveUiIfSupported(targetLiveUrl);
+      if (outcome === 'fallback_bundled') showToast({ kind: 'info', title: '主机未开启静态 Web UI，将继续使用本地壳模式' });
+    } finally { setHandingOff(false); }
+  };
+  return { handingOff, handleOpenLiveUi };
+}
+
+function resolveTargetLiveUrl(activeProfile: SavedRemoteServerProfile | null, connectedRemote: boolean, effectiveBaseUrl: string): string | null {
+  if (activeProfile) return activeProfile.url;
+  return connectedRemote && effectiveBaseUrl ? effectiveBaseUrl : null;
+}
+
+function renderAndroidControlsIfEnabled(enabled: boolean, targetLiveUrl: string | null, handingOff: boolean, onOpenLiveUi: () => void) {
+  if (!enabled) return null;
+  return (
+    <AndroidLiveUiControls
+      shellMode={getAndroidShellMode() ?? 'bundled'}
+      targetLiveUrl={targetLiveUrl}
+      offlineUrl={readAndroidSwitcherOfflineUrl()}
+      handingOff={handingOff}
+      onOpenLiveUi={onOpenLiveUi}
+    />
+  );
+}
+
+function renderRemoteServerForm(form: ReturnType<typeof useRemoteServerFormState>, pureClient: boolean, unconnectedPureClient: boolean) {
+  return (
+    <RemoteServerForm
+      editingId={form.editingId} pureClient={pureClient} unconnectedPureClient={unconnectedPureClient}
+      name={form.name} url={form.url} password={form.password} pairLinkInput={form.pairLinkInput}
+      showPassword={form.showPassword} testing={form.testingForm} saving={form.savingForm} pairConnecting={form.pairConnecting}
+      formError={form.formError} probeResult={form.probeResult}
+      onNameChange={form.setName} onUrlChange={form.handleUrlChange} onPasswordChange={form.setPassword}
+      onPairLinkChange={form.setPairLinkInput} onToggleShowPassword={form.toggleShowPassword}
+      onTestConnection={() => void form.handleTestForm()} onConnectPairLink={() => void form.handleConnectPairLink()}
+      onSave={() => void form.handleSaveForm()} onCancelEdit={form.resetForm}
+    />
+  );
+}
+
+function renderSavedServerRows(
+  profiles: readonly SavedRemoteServerProfile[],
+  activeProfileId: string | null,
+  actions: ReturnType<typeof useRemoteServerSwitchActions>,
+  onEdit: (profile: SavedRemoteServerProfile) => void,
+) {
+  return profiles.map((profile) => (
+    <SavedServerRow
+      key={profile.id} profile={profile} isActive={activeProfileId === profile.id}
+      testingId={actions.testingRowId} switchingId={actions.switchingId} probeResult={actions.rowProbes[profile.id] ?? null}
+      onTest={() => void actions.handleTestRow(profile)} onSwitch={() => void actions.handleSwitchRemote(profile)}
+      onEdit={() => onEdit(profile)} onDelete={() => actions.handleDelete(profile)}
+    />
+  ));
+}
+
+export function RemoteServersPanel(props: { readonly pureClient?: boolean; readonly androidShell?: boolean }) {
+  const pureClient = props.pureClient ?? isPureRemoteClient();
+  const androidShell = props.androidShell ?? isAndroidShell();
   const { activeServerId, profiles } = useServerProfilesStore();
   const connectionStatus = useDaemonStore((s) => s.connectionStatus);
-  const form = useRemoteServerFormState();
-  const actions = useRemoteServerSwitchActions(activeServerId, form.editingId, form.resetForm);
-  const activeProfile = activeServerId === LOCAL_SERVER_ID ? null : (profiles.find((p) => p.id === activeServerId) ?? null);
+  const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
+  const health = useDaemonStore((s) => s.health);
+  const meta = resolveRemotePanelMeta({ pureClient, activeServerId, profiles, daemonBaseUrl, connectionStatus, health });
+  const form = useRemoteServerFormState(meta.unconnectedPureClient);
+  const actions = useRemoteServerSwitchActions(activeServerId, form.editingId, form.resetForm, pureClient);
+  const [formExpanded, setFormExpanded] = useState(false);
+  const targetLiveUrl = resolveTargetLiveUrl(meta.activeProfile, meta.connectedRemote, meta.effectiveBaseUrl);
+  const liveHandoff = useAndroidLiveUiHandoff(targetLiveUrl);
+  const roleSummary = describeActiveHostRole({
+    pureClient, activeServerId, activeProfileName: meta.activeProfile?.name,
+    effectiveBaseUrl: meta.effectiveBaseUrl, connectedRemote: meta.connectedRemote,
+  });
+  const formAtTop = meta.unconnectedPureClient && !form.editingId;
+  const collapseForm = meta.sameOriginConnected && !form.editingId && !formExpanded;
+  const formElement = renderRemoteServerForm(form, pureClient, meta.unconnectedPureClient);
 
   return (
-    <section className="mbot-remote-group" aria-label="服务器连接与切换" data-testid="remote-servers-panel">
-      <h3 className="mbot-remote-group__title">服务器连接与切换</h3>
+    <section className="mbot-remote-group" aria-label={meta.heading} data-testid="remote-servers-panel">
+      <h3 className="mbot-remote-group__title">{meta.heading}</h3>
+      <span className="mbot-remote-row__sub" style={{ padding: '0 2px' }} data-testid="remote-client-panel-hint">
+        {pureClient
+          ? `纯客户端视角（${roleSummary.roleBadge}）：管理已保存远端主机与 5 分钟免密授权连接`
+          : `客户端视角（${roleSummary.roleBadge}）：选择或添加要连接的远端主机（不会改动本机服务端端口配置）`}
+      </span>
       <div className="mbot-remote-list" data-testid="remote-server-list">
-        <ActiveServerBanner activeProfile={activeProfile} connectionStatus={connectionStatus} switchingId={actions.switchingId} onSwitchLocal={() => void actions.handleSwitchLocal()} />
-        <LocalServerRow isLocalActive={activeProfile === null} switchingId={actions.switchingId} onSwitchLocal={() => void actions.handleSwitchLocal()} />
-        {profiles.map((profile) => (
-          <SavedServerRow
-            key={profile.id} profile={profile} isActive={activeProfile?.id === profile.id}
-            testingId={actions.testingRowId} switchingId={actions.switchingId} probeResult={actions.rowProbes[profile.id] ?? null}
-            onTest={() => void actions.handleTestRow(profile)} onSwitch={() => void actions.handleSwitchRemote(profile)}
-            onEdit={() => form.startEdit(profile)} onDelete={() => actions.handleDelete(profile)}
-          />
-        ))}
-        <RemoteServerForm
-          editingId={form.editingId} name={form.name} url={form.url} password={form.password} showPassword={form.showPassword}
-          testing={form.testingForm} saving={form.savingForm} formError={form.formError} probeResult={form.probeResult}
-          onNameChange={form.setName} onUrlChange={form.setUrl} onPasswordChange={form.setPassword}
-          onToggleShowPassword={form.toggleShowPassword} onTestConnection={() => void form.handleTestForm()}
-          onSave={form.handleSaveForm} onCancelEdit={form.resetForm}
-        />
+        {renderAndroidControlsIfEnabled(androidShell, targetLiveUrl, liveHandoff.handingOff, () => void liveHandoff.handleOpenLiveUi())}
+        {formAtTop ? formElement : null}
+        <ActiveServerBanner activeProfile={meta.activeProfile} pureClient={pureClient} connectedRemote={meta.connectedRemote} sameOriginConnected={meta.sameOriginConnected} canQuickSaveCurrent={meta.canQuickSaveCurrent} effectiveBaseUrl={meta.effectiveBaseUrl} connectionStatus={connectionStatus} switchingId={actions.switchingId} onSwitchLocal={() => void actions.handleSwitchLocal()} onSaveCurrentOrigin={() => saveCurrentOriginProfile(meta.effectiveBaseUrl)} />
+        {!pureClient ? <LocalServerRow isLocalActive={meta.activeProfile === null} switchingId={actions.switchingId} onSwitchLocal={() => void actions.handleSwitchLocal()} /> : null}
+        {renderSavedServerRows(profiles, meta.activeProfile?.id ?? null, actions, form.startEdit)}
+        {renderBottomFormSlot({ formAtTop, collapseForm, formElement, onExpand: () => setFormExpanded(true) })}
       </div>
     </section>
   );

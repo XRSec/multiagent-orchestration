@@ -5,10 +5,14 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./daemonClient.ts, ../types/index.ts.
  */
 import type {
+  CreateGroupInviteInput,
+  GroupInviteIssueResponse,
+  GroupInviteSummary,
   RemoteAuthLoginResponse,
   RemoteAuthSessionSummary,
   RemoteAuthStatusResponse,
   RemotePairCodeResponse,
+  RevokeOtherSessionsResponse,
 } from '../types/index.ts';
 import { DaemonApiError, HUMAN_CALLER_HEADERS, normalizeBaseUrl } from './daemonClient.ts';
 import { applyActiveServerAuthHeader } from './remoteServerTransport.ts';
@@ -138,4 +142,62 @@ export function revokeRemoteAuthSession(
     `/api/auth/sessions/${encodeURIComponent(sessionId)}`,
     { method: 'DELETE', fetchImpl },
   );
+}
+
+export function revokeOtherRemoteSessions(
+  baseUrl: string,
+  fetchImpl?: typeof globalThis.fetch,
+): Promise<RevokeOtherSessionsResponse> {
+  return requestAuthJson<RevokeOtherSessionsResponse>(baseUrl, '/api/auth/sessions', {
+    method: 'DELETE',
+    fetchImpl,
+  });
+}
+
+export function listGroupInvites(
+  baseUrl: string,
+  conversationId?: string,
+  fetchImpl?: typeof globalThis.fetch,
+): Promise<GroupInviteSummary[]> {
+  const query = conversationId?.trim() ? `?conversationId=${encodeURIComponent(conversationId.trim())}` : '';
+  return requestAuthJson<GroupInviteSummary[]>(baseUrl, `/api/auth/invites${query}`, {
+    method: 'GET',
+    fetchImpl,
+  });
+}
+
+export function createGroupInvite(
+  baseUrl: string,
+  input: CreateGroupInviteInput,
+  fetchImpl?: typeof globalThis.fetch,
+): Promise<GroupInviteIssueResponse> {
+  return requestAuthJson<GroupInviteIssueResponse>(baseUrl, '/api/auth/invites', {
+    method: 'POST',
+    body: input,
+    fetchImpl,
+  });
+}
+
+export function revokeGroupInvite(
+  baseUrl: string,
+  inviteId: string,
+  fetchImpl?: typeof globalThis.fetch,
+): Promise<{ readonly revoked: boolean; readonly id: string }> {
+  return requestAuthJson<{ readonly revoked: boolean; readonly id: string }>(
+    baseUrl,
+    `/api/auth/invites/${encodeURIComponent(inviteId)}`,
+    { method: 'DELETE', fetchImpl },
+  );
+}
+
+export function redeemGroupInvite(
+  baseUrl: string,
+  token: string,
+  fetchImpl?: typeof globalThis.fetch,
+): Promise<RemoteAuthLoginResponse> {
+  return requestAuthJson<RemoteAuthLoginResponse>(baseUrl, '/api/auth/invites/redeem', {
+    method: 'POST',
+    body: { token },
+    fetchImpl,
+  });
 }

@@ -18,11 +18,9 @@ import type { GroupBlackboardStore } from '../blackboard/index.ts';
 import type { ConversationRuntimeConfig, DaemonStopOptions, PartnerScopeSessionRecord, RegisteredPartnerRecord } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { EngineService } from '../engines/engine-service.ts';
-import { resolveScopeRuntimeModelAndEnv } from '../engines/model-harness-router.ts';
 import type { ResolvedSmartRouteTarget } from '../engines/smart-route-resolver.ts';
 import type { SmartRouteStore } from '../engines/smart-route-store.ts';
 import { resolveEffectiveRouteConvConfig } from './conversation-runtime-helpers.ts';
-import { resolveEffectiveRoutingModel } from './default-startup-route-helper.ts';
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
 import type { PartnerRegistryManager } from './partner-registry.ts';
 import type { RuntimeMcpHost } from './runtime-mcp-host.ts';
@@ -31,12 +29,18 @@ import {
   type ChatMessageAppender, type EnsureScopeSessionInput, type PooledScopeSession, type StreamEmitter, type TurnRouteAttemptState,
 } from './scope-turn-handler.ts';
 import type { TurnWaiter } from './turn-trajectory.ts';
-import { resolvePreservedScopeAgyModel, resolveStickyPreferredAgyAccountId, shouldReusePersistedExternalSession } from './agy-sticky-binding.ts';
 import {
-  buildScopeSessionRequest, evaluatePartnerSessionLease, injectRuntimeMcpGrant, resolveScopeCwd, toLeaseCheckSessionInfo, type PartnerLeaseDecision,
+  clearPersistedStickyAgyBinding,
+  isPooledAgyAccountCompatibleWithModel,
+  shouldReusePersistedExternalSession,
+} from './agy-sticky-binding.ts';
+import {
+  buildScopeSessionRequest, injectRuntimeMcpGrant, resolveScopeCwd, type PartnerLeaseDecision,
 } from './session-lease-helper.ts';
+import { canReuseCachedScopeSession, prepareScopeSessionReselection } from './scope-session-reselection.ts';
 import { mergePrimaryCliTakeoverEnv } from './cli-takeover-shim.ts';
-import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
+import { reanchorQueuedMessagesOnDelivery, refreshReanchoredSnapshots } from './queued-delivery-reanchor.ts';
+import { applyProjectRuntimeToSessionBuild } from '../projects/project-runtime-context.ts';
 
 export interface ScopeIdleMeta { lastActivityAt: number; turnGeneration: number; }
 
@@ -138,13 +142,16 @@ function clearConversationRouteTargets(activeRouteTargets: Map<string, unknown>,
 
 function shouldResetPooledSessionOnPatch(
   pooled: PooledScopeSession,
-  deps: { resetSessions: boolean; targetHarness?: HarnessId; patch: SessionRuntimeConfigPatch },
-): { reset: boolean; mismatch: boolean } {
+  deps: { resetSessions: boolean; targetHarness?: HarnessId; patch: SessionRuntimeConfigPatch; engineService?: EngineService },
+): { reset: boolean; mismatch: boolean; agyIncompatible: boolean } {
   const mismatch = deps.targetHarness !== undefined && pooled.harness !== deps.targetHarness;
   const planModeChanged =
     pooled.harness === 'agy' && deps.patch.model !== undefined &&
     isAgyPlanExecuteModel(pooled.modelOverride) !== isAgyPlanExecuteModel(deps.patch.model);
-  return { reset: deps.resetSessions || mismatch || planModeChanged, mismatch };
+  const agyIncompatible =
+    pooled.harness === 'agy' && deps.patch.model !== undefined && Boolean(deps.engineService) &&
+    !isPooledAgyAccountCompatibleWithModel(pooled, deps.patch.model, deps.engineService);
+  return { reset: deps.resetSessions || mismatch || planModeChanged || agyIncompatible, mismatch, agyIncompatible };
 }
 
 async function applyConfigPatchToPooledSession(
@@ -152,12 +159,16 @@ async function applyConfigPatchToPooledSession(
   pooled: PooledScopeSession,
   deps: {
     patch: SessionRuntimeConfigPatch; resetSessions: boolean; targetHarness?: HarnessId;
+    engineService?: EngineService; store?: DaemonSqliteStore;
     closeScopeSession: (scopeKey: string) => Promise<void>;
   },
 ): Promise<void> {
-  const { reset, mismatch } = shouldResetPooledSessionOnPatch(pooled, deps);
+  const { reset, mismatch, agyIncompatible } = shouldResetPooledSessionOnPatch(pooled, deps);
   if (reset) {
     if (mismatch || isPooledSessionIdle(pooled)) await deps.closeScopeSession(scopeKey);
+    if (agyIncompatible && deps.store) {
+      clearPersistedStickyAgyBinding(deps.store, pooled.conversationId, pooled.partnerId, pooled.harness, pooled.threadId);
+    }
     return;
   }
   if (Object.keys(deps.patch).length > 0) {
@@ -169,7 +180,8 @@ async function applyConfigPatchToPooledSession(
 export async function updateConversationSessionsConfig(deps: {
   sessions: ReadonlyMap<string, PooledScopeSession>; activeRouteTargets: Map<string, unknown>;
   conversationId: string; patch: SessionRuntimeConfigPatch; resetSessions: boolean;
-  targetHarness?: HarnessId; closeScopeSession: (scopeKey: string) => Promise<void>;
+  targetHarness?: HarnessId; engineService?: EngineService; store?: DaemonSqliteStore;
+  closeScopeSession: (scopeKey: string) => Promise<void>;
 }): Promise<void> {
   if (deps.resetSessions || deps.patch.model !== undefined) {
     clearConversationRouteTargets(deps.activeRouteTargets, deps.conversationId);
@@ -221,7 +233,7 @@ export async function syncAgyTierForScope(deps: {
 export interface OpenAndPersistScopeSessionDeps {
   input: EnsureScopeSessionInput; scopeKey: string; effectiveCwd: string; syncedArtifact: CompiledPartnerArtifact;
   launchSpec: Partial<SessionLaunchSpec> | undefined; persisted: PartnerScopeSessionRecord | undefined;
-  lease: PartnerLeaseDecision; forceFreshInput: boolean; permissionPolicy: PermissionPolicy | undefined;
+  lease: PartnerLeaseDecision; forceFreshInput: boolean; stickyAccountInvalidated?: boolean; permissionPolicy: PermissionPolicy | undefined;
   effectiveConvConfig: ConversationRuntimeConfig | undefined; routeEffortLevel: ConversationRuntimeConfig['effortLevel'];
   partnerRecord: RegisteredPartnerRecord | undefined; binaryPathOverride: string | undefined;
   extraEnv: Record<string, string> | undefined; geminiDir?: string; appDataDir?: string;
@@ -246,11 +258,15 @@ async function bindMcpAndOpenScopeHandle(
   });
   const artifact = injectRuntimeMcpGrant(deps.syncedArtifact, grant);
   const explicitResumeId = forceFresh ? undefined : deps.input.launchOverride?.resumeExternalSessionId;
-  const canReusePersisted = shouldReusePersistedExternalSession(deps.persisted, deps.input.harness, deps.agyAccountId);
+  const canReusePersisted = !deps.stickyAccountInvalidated && shouldReusePersistedExternalSession(deps.persisted, deps.input.harness, deps.agyAccountId);
   const persistedResumeId = forceFresh || explicitResumeId || !canReusePersisted ? undefined : deps.persisted?.externalSessionId;
   const resumeExternalSessionId = explicitResumeId ?? persistedResumeId;
   const effConv = resolveEffectiveRouteConvConfig(deps.effectiveConvConfig, deps.routeEffortLevel);
   const conv = deps.store.getConversation?.(deps.input.conversationId);
+  const runtimeProject = applyProjectRuntimeToSessionBuild({
+    store: deps.store, conv, artifact,
+    stateDir: deps.registry.statePartnersDir ? path.dirname(deps.registry.statePartnersDir) : undefined,
+  });
   const handle = await openScopeSessionWithResumeFallback({
     harness: deps.input.harness,
     resumeExternalSessionId,
@@ -260,10 +276,10 @@ async function bindMcpAndOpenScopeHandle(
       clearPersistedScopeExternalSession(deps.store, deps.input.conversationId, deps.input.partnerId, deps.input.harness, deps.input.threadId),
     buildRequest: (resId) =>
       buildScopeSessionRequest({
-        input: deps.input, artifact, launchSpec: deps.launchSpec, resumeExternalSessionId: resId,
+        input: deps.input, artifact: runtimeProject.artifact, launchSpec: deps.launchSpec, resumeExternalSessionId: resId,
         permissionPolicy: deps.permissionPolicy, convConfig: effConv, partnerRecord: deps.partnerRecord,
         binaryPathOverride: deps.binaryPathOverride, extraEnv: deps.extraEnv,
-        geminiDir: deps.geminiDir, appDataDir: deps.appDataDir, sessionName: conv?.title?.trim() || undefined, conversationMeta: conv?.meta,
+        geminiDir: deps.geminiDir, appDataDir: deps.appDataDir, sessionName: conv?.title?.trim() || undefined, conversationMeta: runtimeProject.conversationMeta,
       }),
   });
   return { handle, runtimeMcpToken, runtimeEpochSha256: artifact.snapshot.runtimeEpochSha256 };
@@ -367,6 +383,7 @@ export function runDrainedQueuedTurn(deps: {
   formattedText: string;
   attachments: readonly import('@multiagent/agent-bridge/contracts').ImageAttachment[] | undefined;
   meta: { handoffId?: string; waiters: TurnWaiter[]; routeState?: TurnRouteAttemptState } | undefined;
+  queuedMessageId?: string;
   store: DaemonSqliteStore;
   emitStreamEvent: StreamEmitter;
   appendChatMessage: ChatMessageAppender;
@@ -386,6 +403,10 @@ export function runDrainedQueuedTurn(deps: {
     if (handoffId) settleScopeHandoffs(deps.store, deps.emitStreamEvent, [handoffId], 'failed', msg);
     for (const w of waiters) w.reject(new Error(msg));
     return;
+  }
+  if (deps.queuedMessageId) {
+    const reanchored = reanchorQueuedMessagesOnDelivery({ store: deps.store, emitStreamEvent: deps.emitStreamEvent, messageIds: [deps.queuedMessageId] });
+    if (reanchored.length > 0) void refreshReanchoredSnapshots(deps.store, reanchored);
   }
   if (handoffId) {
     const updated = deps.store.updateTaskHandoff(handoffId, { status: 'running' });
@@ -407,71 +428,33 @@ export interface EnsureOrOpenScopeDeps {
   registerPooledSession: (session: Omit<PooledScopeSession, 'unsubscribe'>, afterSeq?: number, releaseAgyLease?: () => void) => PooledScopeSession;
 }
 
-function canReuseCachedScopeSession(
-  cached: PooledScopeSession | undefined, forceFreshInput: boolean, providerId: string | undefined, agyAccountId: string | undefined, lease: PartnerLeaseDecision,
-): cached is PooledScopeSession {
-  return Boolean(!forceFreshInput && cached && cached.providerId === providerId && cached.agyAccountId === agyAccountId && lease.action === 'reuse_hot_lease');
-}
-
-function applyResolvedScopeOverrides(
-  effectiveModel: string | undefined,
-  effectiveConvConfig: ConversationRuntimeConfig | undefined,
-  launchSpec: Partial<SessionLaunchSpec> | undefined,
-) {
-  const nextConvConfig = effectiveModel && effectiveConvConfig && effectiveConvConfig.modelOverride !== effectiveModel
-    ? { ...effectiveConvConfig, modelOverride: effectiveModel } : effectiveConvConfig;
-  const nextLaunchSpec = effectiveModel && effectiveModel !== launchSpec?.modelOverride
-    ? { ...launchSpec, modelOverride: effectiveModel } : launchSpec;
-  return { effectiveConvConfig: nextConvConfig, effectiveLaunchSpec: nextLaunchSpec };
-}
-
-async function resolveScopeOpenArtifacts(
-  deps: EnsureOrOpenScopeDeps, effectiveCwd: string, cached: PooledScopeSession | undefined,
-  forceFreshInput: boolean, persisted: PartnerScopeSessionRecord | undefined,
-) {
-  const { input, scopeKey } = deps;
-  const rawArtifact = deps.launchSpec?.artifact ?? (await deps.compilePartner(input.partnerId, input.harness, effectiveCwd));
-  const convConfig = deps.store.getConversationRuntimeConfig(input.conversationId);
-  const partnerRecord = deps.store.getPartner(input.partnerId);
-  const rawModel = resolveEffectiveRoutingModel({ convModelOverride: convConfig?.modelOverride, launchModelOverride: deps.launchSpec?.modelOverride, partnerDefaultModel: partnerRecord?.defaultModel, defaultStartupModel: deps.defaultStartupModel }) ?? rawArtifact.harnessModel;
-  const preserved = resolvePreservedScopeAgyModel({ harness: input.harness, rawModel, previousModelId: input.previousModelId ?? (cached?.harness === 'agy' ? cached.modelOverride : undefined), engineService: deps.engineService });
-  const resolved = resolveScopeRuntimeModelAndEnv({
-    rawModelOverride: preserved.effectiveModel ?? rawModel, harness: input.harness, smartRoutes: deps.smartRouteStore.listRoutes(),
-    activeRoute: deps.activeRouteTargets.get(scopeKey), convConfig, engineService: deps.engineService, enforceClaudeAvailability: deps.enforceClaudeAvailability,
-    preferredAgyAccountId: resolveStickyPreferredAgyAccountId({ explicitPreferred: input.preferredAgyAccountId, forceFresh: forceFreshInput, harness: input.harness, cachedAccountId: cached?.agyAccountId, persisted }),
-  });
-  const { effectiveConvConfig, effectiveLaunchSpec } = applyResolvedScopeOverrides(resolved.effectiveModel, resolved.effectiveConvConfig, deps.launchSpec);
-  if (resolved.routeTarget && rawModel) deps.activeRouteTargets.set(scopeKey, { routeModelId: rawModel, target: resolved.routeTarget });
-  const syncedArtifact = input.harness === 'agy'
-    ? await syncAgyTierForScope({ input, artifact: rawArtifact, modelId: resolved.effectiveModel, runtimeAgyDir: deps.registry.runtimeAgyDir, onSyncAgyModelTier: deps.onSyncAgyModelTier })
-    : rawArtifact;
-  return { partnerRecord, resolved: { ...resolved, effectiveConvConfig }, effectiveLaunchSpec, modelFallbackNotice: preserved.fallbackNotice, syncedArtifact };
-}
-
 export async function ensureOrOpenScopeSession(deps: EnsureOrOpenScopeDeps): Promise<PooledScopeSession> {
   const { input, scopeKey } = deps;
   const effectiveCwd = resolveScopeCwd(input.cwd);
   const cached = deps.sessions.get(scopeKey);
   const forceFreshInput = Boolean(input.forceFresh || input.launchOverride?.forceFresh);
   const persisted = deps.store.getPartnerScopeSession(input.conversationId, input.threadId, input.partnerId);
-  const { partnerRecord, resolved, effectiveLaunchSpec, modelFallbackNotice, syncedArtifact } = await resolveScopeOpenArtifacts(deps, effectiveCwd, cached, forceFreshInput, persisted);
-  const isExplicitResume = Boolean(input.launchOverride?.resumeExternalSessionId);
-  const isMultiMemberGroup = !isExplicitResume && isTrueMultiMemberGroupChat(deps.store.getConversation(input.conversationId));
-  const lease = evaluatePartnerSessionLease({
-    blackboardStore: deps.blackboardStore, conversationId: input.conversationId, partnerId: input.partnerId,
-    cached: toLeaseCheckSessionInfo(cached), persisted, currentRuntimeEpochSha256: syncedArtifact.snapshot.runtimeEpochSha256,
-    harness: input.harness, effectiveCwd, permissionPolicy: deps.permissionPolicy, modelOverride: resolved.effectiveModel,
-    leasePolicy: deps.sessionLeasePolicy, isMultiMemberGroup,
-  });
-  if (canReuseCachedScopeSession(cached, forceFreshInput, resolved.providerId, resolved.agyAccountId, lease)) return cached;
+  const { rawArtifact, partnerRecord, lease, effectiveForceFresh, stickyAccountInvalidated, resolved, effectiveLaunchSpec, modelFallbackNotice } =
+    await prepareScopeSessionReselection({ deps, effectiveCwd, cached, persisted, forceFreshInput });
+  if (canReuseCachedScopeSession(cached, effectiveForceFresh, resolved.providerId, resolved.agyAccountId, resolved.effectiveModel, lease, stickyAccountInvalidated)) {
+    return cached;
+  }
   if (cached) await deps.closeScopeSession(scopeKey);
+  if (stickyAccountInvalidated) {
+    clearPersistedStickyAgyBinding(deps.store, input.conversationId, input.partnerId, input.harness, input.threadId);
+  }
+  const syncedArtifact = input.harness === 'agy'
+    ? await syncAgyTierForScope({ input, artifact: rawArtifact, modelId: resolved.effectiveModel, runtimeAgyDir: deps.registry.runtimeAgyDir, onSyncAgyModelTier: deps.onSyncAgyModelTier })
+    : rawArtifact;
   const extraEnv = mergePrimaryCliTakeoverEnv({
     stateDir: deps.engineService?.agyAccountPool.stateDir ?? path.dirname(deps.registry.statePartnersDir),
     conversationId: input.conversationId, threadId: input.threadId, partnerId: input.partnerId,
     extraEnv: resolved.extraEnv, engineService: deps.engineService,
   });
   const { handle, runtimeMcpToken, releaseAgyLease } = await openAndPersistScopeSession({
-    input, scopeKey, effectiveCwd, syncedArtifact, launchSpec: effectiveLaunchSpec, persisted, lease, forceFreshInput,
+    input, scopeKey, effectiveCwd, syncedArtifact, launchSpec: effectiveLaunchSpec,
+    persisted: stickyAccountInvalidated ? undefined : persisted, lease,
+    forceFreshInput: effectiveForceFresh || stickyAccountInvalidated, stickyAccountInvalidated,
     permissionPolicy: deps.permissionPolicy, effectiveConvConfig: resolved.effectiveConvConfig, routeEffortLevel: resolved.routeTarget?.effortLevel,
     partnerRecord, binaryPathOverride: deps.engineService?.getBinaryPathOverride(input.harness), extraEnv,
     geminiDir: resolved.geminiDir, appDataDir: resolved.appDataDir, agyAccountId: resolved.agyAccountId, engineService: deps.engineService,

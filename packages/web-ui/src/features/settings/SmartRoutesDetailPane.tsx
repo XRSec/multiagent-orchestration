@@ -4,7 +4,7 @@
  * Exports/Usage: Export SmartRoutesDetailPane from './SmartRoutesDetailPane.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SmartRouteTopologyGraph.tsx, ./SmartRouteDryRunPanel.tsx, ./SmartRouteEditor.tsx.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Play, Plus, Sparkles } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -13,13 +13,26 @@ import type {
   AntigravityAccountSummary,
   CatalogModelEntry,
   ClaudeProviderProfile,
+  SmartRoutePriorityPreset,
   SmartRouteRecord,
   SmartRouteSource,
 } from '../../types/index.ts';
 import { SmartRouteDryRunCard, useSmartRouteDryRun } from './SmartRouteDryRunPanel.tsx';
 import { SmartRouteEditor } from './SmartRouteEditor.tsx';
+import {
+  SmartRoutePriorityPresetSelector,
+  SmartRouteWeightInput,
+} from './SmartRouteStrategyControls.tsx';
 import { SmartRoutesDefaultsSection } from './SmartRoutesDefaultsSection.tsx';
 import { SmartRouteTopologyGraph } from './SmartRouteTopologyGraph.tsx';
+import {
+  buildSmartRoutePriorityUpsertPayload,
+  clampSmartRouteWeight,
+  formatSmartRoutePriorityLabel,
+  formatSmartRouteWeightBadge,
+  normalizeSmartRoutePriorityPreset,
+  updateRouteSourceWeight,
+} from './smartRoutePriorityModel.ts';
 import {
   SMART_ROUTE_PRESETS,
   buildSourceKey,
@@ -35,7 +48,6 @@ import {
 } from './providerAvailability.ts';
 import {
   buildSmartRouteTopologyLayout,
-  buildSmartRouteUpsertPayload,
   formatSmartRouteStrategyLabel,
   formatSmartRouteTierLabel,
   formatSourceOfflineLabel,
@@ -169,9 +181,112 @@ function RouteOfflineSourcesStrip({
   );
 }
 
-export function RouteRowItem({
-  route, availabilityCtx, catalog = [], claudeProviders = [], agyApiProviders = [], removingSourceKey = null, onEdit, onRemoveSource,
+function SourceWeightChip({
+  source,
+  provider,
+  weight,
+  disabled,
+  onChange,
 }: {
+  readonly source: SmartRouteSource;
+  readonly provider: string;
+  readonly weight: number;
+  readonly disabled: boolean;
+  readonly onChange: (nextW: number) => void;
+}) {
+  return (
+    <div className="mbot-sr-route-offline-chip">
+      <span className="mbot-sr-route-offline-chip__provider">{provider}</span>
+      <code className="mbot-sr-route-offline-chip__model">{source.modelId}</code>
+      <SmartRouteWeightInput weight={weight} modelLabel={`${provider} ${source.modelId}`} disabled={disabled} onChange={onChange} />
+    </div>
+  );
+}
+
+function RouteSourceWeightsBar(props: {
+  readonly route: SmartRouteRecord;
+  readonly catalog: readonly CatalogModelEntry[];
+  readonly claudeProviders: readonly ClaudeProviderProfile[];
+  readonly agyApiProviders: readonly AgyApiProviderProfile[];
+  readonly saving: boolean;
+  readonly onSaveSources: (nextSources: SmartRouteSource[]) => void;
+}) {
+  const { route, catalog, claudeProviders, agyApiProviders, saving, onSaveSources } = props;
+  const [draftWeights, setDraftWeights] = useState<number[]>(() => route.sources.map((s) => clampSmartRouteWeight(s.weight)));
+  const sourceSig = route.sources.map((s) => `${buildSourceKey(s)}:${clampSmartRouteWeight(s.weight)}`).join(',');
+  useEffect(() => { setDraftWeights(route.sources.map((s) => clampSmartRouteWeight(s.weight))); }, [sourceSig, route.sources]);
+  if (route.sources.length === 0) return null;
+  const dirty = route.sources.some((s, idx) => clampSmartRouteWeight(s.weight) !== (draftWeights[idx] ?? 50));
+  const handleSave = () => {
+    let next = [...route.sources];
+    draftWeights.forEach((w, idx) => { next = updateRouteSourceWeight(next, idx, w); });
+    onSaveSources(next);
+  };
+  return (
+    <div className="mbot-sr-route-offline-strip" style={{ gap: 8, paddingTop: 7, paddingBottom: 7 }} data-testid={`route-weights-bar-${route.id}`}>
+      {route.sources.map((src, idx) => (
+        <SourceWeightChip
+          key={`${buildSourceKey(src)}::w::${idx}`}
+          source={src}
+          provider={resolveTopologySourceProviderLabel(src, catalog, claudeProviders, agyApiProviders)}
+          weight={draftWeights[idx] ?? clampSmartRouteWeight(src.weight)}
+          disabled={saving}
+          onChange={(nextW) => setDraftWeights((prev) => prev.map((v, i) => (i === idx ? nextW : v)))}
+        />
+      ))}
+      {dirty ? <Button type="button" variant="secondary" size="xs" disabled={saving} onClick={handleSave}>{saving ? '保存中...' : '保存权重'}</Button> : null}
+    </div>
+  );
+}
+
+function RouteAutoPriorityStrip({ route, saving, onChangePreset }: {
+  readonly route: SmartRouteRecord;
+  readonly saving: boolean;
+  readonly onChangePreset: (next: SmartRoutePriorityPreset) => void;
+}) {
+  if (route.strategy !== 'auto') return null;
+  return (
+    <div className="mbot-sr-route-offline-strip" style={{ gap: 8, paddingTop: 7, paddingBottom: 7 }} data-testid={`route-priority-strip-${route.id}`}>
+      <span className="mbot-sr-dryrun-card__label">调度预设</span>
+      <SmartRoutePriorityPresetSelector value={normalizeSmartRoutePriorityPreset(route.priorityPreset)} disabled={saving} showHint={false} onChange={onChangePreset} />
+    </div>
+  );
+}
+
+function RouteRowTriggerButton(props: {
+  readonly route: SmartRouteRecord;
+  readonly strategy: 'auto' | 'ordered';
+  readonly availabilityCtx: ProviderAvailabilityContext;
+  readonly onEdit: () => void;
+}) {
+  const { route, strategy, availabilityCtx, onEdit } = props;
+  const primaryEffort = route.sources[0]?.effortLevel;
+  const customEffortCount = route.sources.filter((s) => Boolean(s.effortLevel)).length;
+  const customWeightCount = route.sources.filter((s) => typeof s.weight === 'number' && s.weight !== 50).length;
+  const availSummary = summarizeRouteAvailability(route.sources, availabilityCtx);
+  return (
+    <button type="button" className="mbot-sr-route-row-trigger" onClick={onEdit}>
+      <span className="mbot-sr-route-row__left">
+        <span className="mbot-sr-route-row__icon" aria-hidden="true"><Sparkles size={13} /></span>
+        <span className="mbot-sr-route-row__name">{route.name}</span>
+        <span className={`mbot-srt-tag mbot-srt-tag--${strategy}`}>{formatSmartRouteStrategyLabel(strategy)}</span>
+        {strategy === 'auto' ? <Badge tone="neutral" size="xs">{formatSmartRoutePriorityLabel(route.priorityPreset)}</Badge> : null}
+        {route.description ? <span className="mbot-sr-route-row__desc">{route.description}</span> : null}
+      </span>
+      <span className="mbot-sr-route-row__right">
+        <RouteTierPills route={route} />
+        {customWeightCount > 0 ? <Badge tone="neutral" size="xs">{formatSmartRouteWeightBadge(route.sources[0]?.weight)}</Badge> : null}
+        {availSummary.summaryLabel ? <span className="mbot-sr-route-offline-meta">{availSummary.summaryLabel}</span> : null}
+        {primaryEffort ? <Badge tone="info" size="xs">{`思考 ${formatRouteEffortLabel(primaryEffort)}`}</Badge>
+          : customEffortCount > 0 ? <Badge tone="neutral" size="xs">{`${customEffortCount} 源设思考`}</Badge> : null}
+        <span className="mbot-sr-route-row__count">{`${route.sources.length} 个来源`}</span>
+        <ChevronRight size={14} className="mbot-sr-route-row__chevron" />
+      </span>
+    </button>
+  );
+}
+
+export function RouteRowItem(props: {
   readonly route: SmartRouteRecord;
   readonly availabilityCtx: ProviderAvailabilityContext;
   readonly catalog?: readonly CatalogModelEntry[];
@@ -180,40 +295,34 @@ export function RouteRowItem({
   readonly removingSourceKey?: string | null;
   readonly onEdit: () => void;
   readonly onRemoveSource?: (sourceIndex: number) => void;
+  readonly onSaveRoute?: (route: SmartRouteRecord, patch: { readonly priorityPreset?: SmartRoutePriorityPreset; readonly sources?: readonly SmartRouteSource[] }) => void;
 }) {
+  const { route, availabilityCtx, catalog = [], claudeProviders = [], agyApiProviders = [], removingSourceKey = null, onEdit, onRemoveSource, onSaveRoute } = props;
+  const [savingInline, setSavingInline] = useState(false);
   const strategy = route.strategy === 'auto' ? 'auto' : 'ordered';
-  const primaryEffort = route.sources[0]?.effortLevel;
-  const customEffortCount = route.sources.filter((s) => Boolean(s.effortLevel)).length;
-  const availSummary = summarizeRouteAvailability(route.sources, availabilityCtx);
   const unavailableItems = collectUnavailableRouteSources(route, availabilityCtx, catalog, claudeProviders, agyApiProviders);
-  const dryRun = useSmartRouteDryRun(route.id, `${route.updatedAt}::${strategy}::${route.sources.map((s) => `${buildSourceKey(s)}:${s.tier ?? ''}`).join(',')}`);
+  const dryRunKey = `${route.updatedAt}::${strategy}::${route.priorityPreset ?? ''}::${route.sources.map((s) => `${buildSourceKey(s)}:${s.tier ?? ''}:${s.weight ?? ''}`).join(',')}`;
+  const dryRun = useSmartRouteDryRun(route.id, dryRunKey);
+  const commitPatch = async (patch: { readonly priorityPreset?: SmartRoutePriorityPreset; readonly sources?: readonly SmartRouteSource[] }) => {
+    if (onSaveRoute) { onSaveRoute(route, patch); return; }
+    setSavingInline(true);
+    try { await daemonStore.upsertSmartRoute(buildSmartRoutePriorityUpsertPayload(route, patch)); }
+    finally { setSavingInline(false); }
+  };
   const handleRemove = (idx: number) => {
     if (onRemoveSource) { onRemoveSource(idx); return; }
-    void daemonStore.upsertSmartRoute(buildSmartRouteUpsertPayload(route.id, route.name, route.description ?? '', strategy, route.sources.filter((_, i) => i !== idx)));
+    void commitPatch({ sources: route.sources.filter((_, i) => i !== idx) });
   };
   return (
     <div className="mbot-sr-route-item" role="listitem">
       <div className="mbot-sr-route-row-shell">
-        <button type="button" className="mbot-sr-route-row-trigger" onClick={onEdit}>
-          <span className="mbot-sr-route-row__left">
-            <span className="mbot-sr-route-row__icon" aria-hidden="true"><Sparkles size={13} /></span>
-            <span className="mbot-sr-route-row__name">{route.name}</span>
-            <span className={`mbot-srt-tag mbot-srt-tag--${strategy}`}>{formatSmartRouteStrategyLabel(strategy)}</span>
-            {route.description ? <span className="mbot-sr-route-row__desc">{route.description}</span> : null}
-          </span>
-          <span className="mbot-sr-route-row__right">
-            <RouteTierPills route={route} />
-            {availSummary.summaryLabel ? <span className="mbot-sr-route-offline-meta">{availSummary.summaryLabel}</span> : null}
-            {primaryEffort ? <Badge tone="info" size="xs">{`思考 ${formatRouteEffortLabel(primaryEffort)}`}</Badge>
-              : customEffortCount > 0 ? <Badge tone="neutral" size="xs">{`${customEffortCount} 源设思考`}</Badge> : null}
-            <span className="mbot-sr-route-row__count">{`${route.sources.length} 个来源`}</span>
-            <ChevronRight size={14} className="mbot-sr-route-row__chevron" />
-          </span>
-        </button>
+        <RouteRowTriggerButton route={route} strategy={strategy} availabilityCtx={availabilityCtx} onEdit={onEdit} />
         <button type="button" className="mbot-sr-try-btn" disabled={dryRun.loading} aria-label={`试一下 ${route.name}`} onClick={() => void dryRun.run()}>
           <Play size={11} /><span>{dryRun.loading ? '试算中...' : '试一下'}</span>
         </button>
       </div>
+      <RouteAutoPriorityStrip route={route} saving={savingInline} onChangePreset={(next) => void commitPatch({ priorityPreset: next })} />
+      <RouteSourceWeightsBar route={route} catalog={catalog} claudeProviders={claudeProviders} agyApiProviders={agyApiProviders} saving={savingInline} onSaveSources={(nextSources) => void commitPatch({ sources: nextSources })} />
       <RouteOfflineSourcesStrip route={route} items={unavailableItems} removingSourceKey={removingSourceKey} onRemoveSource={handleRemove} />
       <SmartRouteDryRunCard result={dryRun.result} error={dryRun.error} inline onClear={dryRun.clear} />
     </div>
@@ -231,8 +340,9 @@ function RoutesListCard(props: {
   readonly onCreatePreset: (preset: SmartRoutePreset) => void;
   readonly onEditRoute: (route: SmartRouteRecord) => void;
   readonly onRemoveSource: (route: SmartRouteRecord, sourceIndex: number) => void;
+  readonly onSaveRoute: (route: SmartRouteRecord, patch: { readonly priorityPreset?: SmartRoutePriorityPreset; readonly sources?: readonly SmartRouteSource[] }) => void;
 }) {
-  const { routes, onCreateNew, onCreatePreset, onEditRoute, onRemoveSource } = props;
+  const { routes, onCreateNew, onCreatePreset, onEditRoute, onRemoveSource, onSaveRoute } = props;
   const existingNames = new Set(routes.map((r) => r.name.trim()));
   const missingPresets = SMART_ROUTE_PRESETS.filter((p) => !existingNames.has(p.name));
   return (
@@ -254,7 +364,7 @@ function RoutesListCard(props: {
       ) : (
         <div className="mbot-sr-routes-list" role="list">
           {routes.map((route) => (
-            <RouteRowItem key={route.id} route={route} availabilityCtx={props.availabilityCtx} catalog={props.catalog} claudeProviders={props.claudeProviders} agyApiProviders={props.agyApiProviders} removingSourceKey={props.removingSourceKey} onEdit={() => onEditRoute(route)} onRemoveSource={(idx) => onRemoveSource(route, idx)} />
+            <RouteRowItem key={route.id} route={route} availabilityCtx={props.availabilityCtx} catalog={props.catalog} claudeProviders={props.claudeProviders} agyApiProviders={props.agyApiProviders} removingSourceKey={props.removingSourceKey} onEdit={() => onEditRoute(route)} onRemoveSource={(idx) => onRemoveSource(route, idx)} onSaveRoute={onSaveRoute} />
           ))}
         </div>
       )}
@@ -284,9 +394,8 @@ function useSmartRoutesPaneState() {
     setRemovingSourceKey(`${route.id}::${sourceIndex}`);
     setErrorFeedback(null);
     try {
-      const strategy = route.strategy === 'auto' ? 'auto' : 'ordered';
       const nextSources = route.sources.filter((_, idx) => idx !== sourceIndex);
-      await daemonStore.upsertSmartRoute(buildSmartRouteUpsertPayload(route.id, route.name, route.description ?? '', strategy, nextSources));
+      await daemonStore.upsertSmartRoute(buildSmartRoutePriorityUpsertPayload(route, { sources: nextSources }));
       setFeedback(`已从路由「${route.name}」移除失效来源。`);
     } catch (err) {
       showErr(err instanceof Error ? err.message : '移除失效来源失败。');
@@ -294,7 +403,19 @@ function useSmartRoutesPaneState() {
       setRemovingSourceKey(null);
     }
   };
-  return { editorOpen, setEditorOpen, editingRoute, initialPreset, feedback, errorFeedback, removingSourceKey, openCreate, openEdit, showOk, showErr, removeOfflineSource };
+  const saveRouteInlinePatch = async (
+    route: SmartRouteRecord,
+    patch: { readonly priorityPreset?: SmartRoutePriorityPreset; readonly sources?: readonly SmartRouteSource[] },
+  ): Promise<void> => {
+    setErrorFeedback(null);
+    try {
+      await daemonStore.upsertSmartRoute(buildSmartRoutePriorityUpsertPayload(route, patch));
+      setFeedback(`已更新路由「${route.name}」配置。`);
+    } catch (err) {
+      showErr(err instanceof Error ? err.message : '更新路由配置失败。');
+    }
+  };
+  return { editorOpen, setEditorOpen, editingRoute, initialPreset, feedback, errorFeedback, removingSourceKey, openCreate, openEdit, showOk, showErr, removeOfflineSource, saveRouteInlinePatch };
 }
 
 export function SmartRoutesDetailPane(props: SmartRoutesDetailPaneProps = {}) {
@@ -326,7 +447,7 @@ export function SmartRoutesDetailPane(props: SmartRoutesDetailPaneProps = {}) {
       <RoutesListCard
         routes={smartRoutes} availabilityCtx={availabilityCtx} catalog={modelsCatalog.models} claudeProviders={claudeProviders}
         agyApiProviders={agyApiProviders} removingSourceKey={s.removingSourceKey}
-        onCreateNew={() => s.openCreate(null)} onCreatePreset={(preset) => s.openCreate(preset)} onEditRoute={s.openEdit} onRemoveSource={(route, idx) => void s.removeOfflineSource(route, idx)}
+        onCreateNew={() => s.openCreate(null)} onCreatePreset={(preset) => s.openCreate(preset)} onEditRoute={s.openEdit} onRemoveSource={(route, idx) => void s.removeOfflineSource(route, idx)} onSaveRoute={(route, patch) => void s.saveRouteInlinePatch(route, patch)}
       />
       <SmartRoutesDefaultsSection onFeedback={s.showOk} onError={s.showErr} />
       <SmartRouteEditor

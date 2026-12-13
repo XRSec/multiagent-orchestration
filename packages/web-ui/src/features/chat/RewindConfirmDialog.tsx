@@ -1,7 +1,7 @@
 /**
- * Purpose: Cindy-style dual-option rewind confirmation dialog (chat-only vs chat+restore files) and fork action helper.
- * Context: Previews inclusive rewind impact on open, handles 409 SESSION_RUNNING conflict recovery, and refills composer draft on commit.
- * Exports/Usage: Export RewindConfirmDialog, resolveRewindRestoreAvailability, executeRewindCommitAction, executeForkConversationAction.
+ * Purpose: Cindy-style dual-option rewind confirmation dialog with T117 untracked conflict guard and pre-restore undo ref notice.
+ * Context: Previews inclusive rewind impact on open, handles 409 SESSION_RUNNING & untracked collision opt-in, and refills composer draft.
+ * Exports/Usage: Export RewindConfirmDialog, RewindRestoreConflictsAlert, RewindPreRestoreNotice, and rewind/fork helpers.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./historyActionErrors.ts.
  */
 import { useEffect, useState } from 'react';
@@ -9,14 +9,8 @@ import { AlertTriangle, FileText, RotateCcw, Undo2 } from 'lucide-react';
 import { Badge, Button, Dialog, showToast, type BadgeTone, type ShowToastInput } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import {
-  toScopeKey,
-  type ConversationRecord,
-  type ForkConversationInput,
-  type RewindAffectedFile,
-  type RewindAffectedFileStatus,
-  type RewindCommitInput,
-  type RewindCommitResult,
-  type RewindPreviewResult,
+  toScopeKey, type ConversationRecord, type ForkConversationInput, type RewindAffectedFile,
+  type RewindAffectedFileStatus, type RewindCommitInput, type RewindCommitResult, type RewindPreviewResult,
 } from '../../types/index.ts';
 import { requestComposerFocus } from '../composer/composerFocusBus.ts';
 import { clearMessageEdit } from '../composer/messageEditStore.ts';
@@ -30,62 +24,70 @@ export interface RewindConfirmDialogProps {
   targetMessageId: string;
   onClose: () => void;
 }
-
+export interface RestoreConflictItem {
+  readonly path: string;
+  readonly reason: string;
+  readonly detail: string;
+}
+export interface GuardedRewindPreviewResult extends RewindPreviewResult {
+  readonly conflicts?: readonly RestoreConflictItem[];
+  readonly wouldRestore?: readonly string[];
+  readonly missingInRef?: readonly string[];
+}
+export interface GuardedRewindCommitInput extends RewindCommitInput {
+  readonly forceOverwriteUntracked?: boolean;
+  readonly capturePreRestoreRef?: boolean;
+}
+export interface GuardedRewindCommitResult extends RewindCommitResult {
+  readonly preRestoreRef?: string;
+  readonly conflicts?: readonly RestoreConflictItem[];
+  readonly failedFiles?: readonly string[];
+  readonly restoreOk?: boolean;
+}
 export interface RewindRestoreAvailability {
   canRestore: boolean;
   fileCount: number;
   restoreButtonLabel: string;
   disabledHint: string | null;
 }
-
 export interface RewindChatOnlyAvailability {
   canRewindChatOnly: boolean;
   disabledHint: string | null;
 }
-
 export interface RewindCommitDeps {
-  commitRewind: (conversationId: string, input: RewindCommitInput) => Promise<RewindCommitResult>;
+  commitRewind: (conversationId: string, input: GuardedRewindCommitInput) => Promise<GuardedRewindCommitResult>;
   setDraft: (conversationId: string, threadId: string | null, content: string) => void;
   notifyToast: (input: ShowToastInput) => unknown;
   focusComposer?: (scopeKey: string) => void;
   clearMessageEdit?: (scopeKey: string) => void;
   onClose?: () => void;
 }
-
 export type RewindCommitOutcome =
-  | { status: 'committed'; result: RewindCommitResult }
+  | { status: 'committed'; result: GuardedRewindCommitResult }
   | { status: 'session_running'; restoreFiles: boolean; message: string }
   | { status: 'error'; message: string };
-
 export interface ForkActionDeps {
   forkConversation: (conversationId: string, input: ForkConversationInput) => Promise<ConversationRecord>;
   notifyToast: (input: ShowToastInput) => unknown;
 }
-
-export type ForkActionOutcome =
-  | { ok: true; conversation: ConversationRecord }
-  | { ok: false; message: string };
+export type ForkActionOutcome = { ok: true; conversation: ConversationRecord } | { ok: false; message: string };
 
 export function resolveRewindRestoreAvailability(preview: RewindPreviewResult): RewindRestoreAvailability {
   const fileCount = preview.affectedFiles.length;
   const canRestore = preview.canRestoreFiles && fileCount > 0;
-  const restoreButtonLabel = canRestore ? `回退对话并还原这 ${fileCount} 个文件` : '回退对话并还原文件';
-  const disabledHint = canRestore
-    ? null
-    : preview.unavailableReason?.trim() || '本轮未检测到工作区文件变更';
-  return { canRestore, fileCount, restoreButtonLabel, disabledHint };
+  return {
+    canRestore, fileCount,
+    restoreButtonLabel: canRestore ? `回退对话并还原这 ${fileCount} 个文件` : '回退对话并还原文件',
+    disabledHint: canRestore ? null : preview.unavailableReason?.trim() || '本轮未检测到工作区文件变更',
+  };
 }
 
 export function resolveRewindChatOnlyAvailability(preview: RewindPreviewResult): RewindChatOnlyAvailability {
-  if (preview.messagesToRemove > 0) {
-    return { canRewindChatOnly: true, disabledHint: null };
-  }
-  const hasRestorableFiles = preview.canRestoreFiles && preview.affectedFiles.length > 0;
+  if (preview.messagesToRemove > 0) return { canRewindChatOnly: true, disabledHint: null };
+  const hasFiles = preview.canRestoreFiles && preview.affectedFiles.length > 0;
   return {
     canRewindChatOnly: false,
-    disabledHint: hasRestorableFiles
-      ? '从该消息起暂无可回退的对话记录，可选择右侧还原工作区文件'
-      : '从当前消息起暂无可回退的对话记录或工作区文件变更',
+    disabledHint: hasFiles ? '从该消息起暂无可回退的对话记录，可选择右侧还原工作区文件' : '从当前消息起暂无可回退的对话记录或工作区文件变更',
   };
 }
 
@@ -98,51 +100,51 @@ export function getAffectedFileStatusMeta(status: RewindAffectedFileStatus): { l
   }
 }
 
-function buildRewindSuccessToast(result: RewindCommitResult): ShowToastInput {
+function buildRewindSuccessToast(result: GuardedRewindCommitResult): ShowToastInput {
   const restoredCount = result.restoredFiles.length;
+  const base = restoredCount > 0 ? `已移除 ${result.removedCount} 条消息，还原 ${restoredCount} 个文件` : `已移除 ${result.removedCount} 条消息`;
   return {
     kind: 'success',
     title: restoredCount > 0 ? '已回退对话并还原文件' : '已回退对话',
-    detail: restoredCount > 0
-      ? `已移除 ${result.removedCount} 条消息，还原 ${restoredCount} 个文件`
-      : `已移除 ${result.removedCount} 条消息`,
+    detail: result.preRestoreRef ? `${base} · 已创建可撤销安全快照 ${result.preRestoreRef}` : base,
+  };
+}
+
+function buildRewindCommitPayload(input: {
+  targetMessageId: string; threadId: string | null; restoreFiles: boolean;
+  abortActive?: boolean; forceOverwriteUntracked?: boolean; capturePreRestoreRef?: boolean;
+}): GuardedRewindCommitInput {
+  const captureRef = input.capturePreRestoreRef ?? input.restoreFiles;
+  return {
+    targetMessageId: input.targetMessageId,
+    includeTarget: true,
+    restoreFiles: input.restoreFiles,
+    threadId: input.threadId,
+    ...(input.abortActive ? { abortActive: true } : {}),
+    ...(input.forceOverwriteUntracked ? { forceOverwriteUntracked: true } : {}),
+    ...(captureRef ? { capturePreRestoreRef: true } : {}),
   };
 }
 
 export async function executeRewindCommitAction(
   deps: RewindCommitDeps,
   input: {
-    conversationId: string;
-    threadId: string | null;
-    targetMessageId: string;
-    restoreFiles: boolean;
-    abortActive?: boolean;
+    conversationId: string; threadId: string | null; targetMessageId: string;
+    restoreFiles: boolean; abortActive?: boolean; forceOverwriteUntracked?: boolean; capturePreRestoreRef?: boolean;
   },
 ): Promise<RewindCommitOutcome> {
   try {
-    const result = await deps.commitRewind(input.conversationId, {
-      targetMessageId: input.targetMessageId,
-      includeTarget: true,
-      restoreFiles: input.restoreFiles,
-      ...(input.abortActive ? { abortActive: true } : {}),
-      threadId: input.threadId,
-    });
+    const result = await deps.commitRewind(input.conversationId, buildRewindCommitPayload(input));
     const scopeKey = toScopeKey(input.conversationId, input.threadId);
     (deps.clearMessageEdit ?? clearMessageEdit)(scopeKey);
-    if (result.draftText.trim().length > 0) {
-      deps.setDraft(input.conversationId, input.threadId, result.draftText);
-    }
+    if (result.draftText.trim().length > 0) deps.setDraft(input.conversationId, input.threadId, result.draftText);
     (deps.focusComposer ?? requestComposerFocus)(scopeKey);
     deps.notifyToast(buildRewindSuccessToast(result));
-    deps.onClose?.();
+    if (result.restoreOk !== false) deps.onClose?.();
     return { status: 'committed', result };
   } catch (err) {
     if (!input.abortActive && isSessionRunningError(err)) {
-      return {
-        status: 'session_running',
-        restoreFiles: input.restoreFiles,
-        message: '当前仍有进行中的回复，无法直接回退。',
-      };
+      return { status: 'session_running', restoreFiles: input.restoreFiles, message: '当前仍有进行中的回复，无法直接回退。' };
     }
     return { status: 'error', message: extractHistoryActionErrorMessage(err, '回退对话失败，请稍后重试。') };
   }
@@ -153,10 +155,7 @@ export async function executeForkConversationAction(
   input: { conversationId: string; targetMessageId: string; threadId: string | null },
 ): Promise<ForkActionOutcome> {
   try {
-    const conversation = await deps.forkConversation(input.conversationId, {
-      targetMessageId: input.targetMessageId,
-      threadId: input.threadId,
-    });
+    const conversation = await deps.forkConversation(input.conversationId, { targetMessageId: input.targetMessageId, threadId: input.threadId });
     deps.notifyToast({ kind: 'success', title: '已从此处分叉新对话', detail: conversation.title });
     return { ok: true, conversation };
   } catch (err) {
@@ -166,14 +165,28 @@ export async function executeForkConversationAction(
   }
 }
 
-function useRewindPreviewEffect(
-  open: boolean,
+async function fetchDryRunConflictsBestEffort(
   conversationId: string,
   targetMessageId: string,
   threadId: string | null,
-) {
+): Promise<Partial<GuardedRewindPreviewResult> | null> {
+  const baseUrl = daemonStore.getState().daemonBaseUrl;
+  if (!baseUrl || typeof globalThis.fetch !== 'function') return null;
+  try {
+    const url = `${baseUrl.replace(/\/+$/, '')}/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(targetMessageId)}/rewind-preview`;
+    const res = await globalThis.fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ includeTarget: true, threadId }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean; data?: Partial<GuardedRewindPreviewResult> };
+    return json.ok && json.data ? json.data : null;
+  } catch { return null; }
+}
+
+function useRewindPreviewEffect(open: boolean, conversationId: string, targetMessageId: string, threadId: string | null) {
   const [loading, setLoading] = useState(false);
-  const [preview, setPreview] = useState<RewindPreviewResult | null>(null);
+  const [preview, setPreview] = useState<GuardedRewindPreviewResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -184,18 +197,17 @@ function useRewindPreviewEffect(
     setPreviewError(null);
     daemonStore
       .previewRewind(conversationId, { targetMessageId, includeTarget: true, threadId })
-      .then((res) => {
+      .then(async (res: GuardedRewindPreviewResult) => {
+        if (cancelled) return;
+        if (res.conflicts === undefined && res.canRestoreFiles) {
+          const extra = await fetchDryRunConflictsBestEffort(conversationId, targetMessageId, threadId);
+          if (!cancelled) { setPreview(extra ? { ...res, ...extra } : res); return; }
+        }
         if (!cancelled) setPreview(res);
       })
-      .catch((err) => {
-        if (!cancelled) setPreviewError(extractHistoryActionErrorMessage(err, '无法加载回退预览。'));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch((err) => { if (!cancelled) setPreviewError(extractHistoryActionErrorMessage(err, '无法加载回退预览。')); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [open, conversationId, targetMessageId, threadId]);
 
   return { loading, preview, previewError };
@@ -225,78 +237,116 @@ function RewindAffectedFileList({ files }: { files: readonly RewindAffectedFile[
   );
 }
 
-function RewindConflictAlert({
-  commitError,
-  conflictRestoreFiles,
-  committing,
-  onAbortAndRewind,
+function formatConflictReasonLabel(reason: string): string {
+  if (reason === 'untracked_collision') return '未跟踪冲突';
+  if (reason === 'directory_collision') return '目录冲突';
+  return '路径异常';
+}
+
+export function RewindRestoreConflictsAlert({
+  conflicts,
+  forceOverwriteUntracked,
+  onToggleForceOverwrite,
 }: {
-  commitError: string | null;
-  conflictRestoreFiles: boolean | null;
-  committing: boolean;
-  onAbortAndRewind: (restoreFiles: boolean) => void;
+  conflicts?: readonly RestoreConflictItem[];
+  forceOverwriteUntracked: boolean;
+  onToggleForceOverwrite: (checked: boolean) => void;
 }) {
-  if (!commitError) return null;
+  if (!conflicts || conflicts.length === 0) return null;
+  const hasUntracked = conflicts.some((c) => c.reason === 'untracked_collision');
   return (
-    <div className="mbot-rewind-conflict" role="alert" data-testid="rewind-commit-error">
-      <span className="mbot-rewind-conflict__text">
+    <div className="mbot-rewind-conflict" role="alert" data-testid="rewind-restore-conflicts">
+      <div className="mbot-rewind-conflict__text" style={{ width: '100%' }}>
         <AlertTriangle size={14} aria-hidden="true" />
-        <span>{commitError}</span>
-      </span>
-      {conflictRestoreFiles !== null ? (
-        <Button variant="danger" size="sm" loading={committing} onClick={() => onAbortAndRewind(conflictRestoreFiles)}>
-          中止当前回复并回退
-        </Button>
+        <span>检测到 {conflicts.length} 项文件还原冲突（默认安全拒绝覆盖）</span>
+      </div>
+      <div className="mbot-rewind-files" style={{ width: '100%', maxHeight: 110 }}>
+        {conflicts.map((c) => (
+          <div key={`${c.reason}:${c.path}`} className="mbot-rewind-file-row">
+            <span className="mbot-rewind-file-row__path" title={c.detail}>{c.path}</span>
+            <Badge tone="warn" size="xs">{formatConflictReasonLabel(c.reason)}</Badge>
+          </div>
+        ))}
+      </div>
+      {hasUntracked ? (
+        <label data-testid="rewind-force-overwrite-toggle" style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', cursor: 'pointer', color: 'var(--text-primary)' }}>
+          <input type="checkbox" checked={forceOverwriteUntracked} onChange={(e) => onToggleForceOverwrite(e.target.checked)} />
+          <span>强制覆盖未跟踪文件</span>
+        </label>
       ) : null}
     </div>
   );
 }
 
-interface RewindDialogBodyProps {
-  loading: boolean;
-  previewError: string | null;
-  preview: RewindPreviewResult | null;
-  commitError: string | null;
-  conflictRestoreFiles: boolean | null;
-  committing: boolean;
-  onAbortAndRewind: (restoreFiles: boolean) => void;
+export function RewindPreRestoreNotice({
+  preRestoreRef,
+  willCaptureSafetyRef = false,
+}: {
+  preRestoreRef?: string | null;
+  willCaptureSafetyRef?: boolean;
+}) {
+  if (preRestoreRef) {
+    return (
+      <div className="mbot-rewind-hint" data-testid="rewind-prerestore-notice">
+        <Badge tone="ok" size="xs">已生成可撤销快照</Badge>
+        <span title={preRestoreRef}>安全快照引用：{preRestoreRef}</span>
+      </div>
+    );
+  }
+  if (!willCaptureSafetyRef) return null;
+  return (
+    <div className="mbot-rewind-hint" data-testid="rewind-prerestore-hint">
+      <Badge tone="info" size="xs">可撤销保护</Badge>
+      <span>还原工作区前将自动生成安全快照，支持随时撤销本次回退。</span>
+    </div>
+  );
+}
+
+function RewindConflictAlert({
+  commitError, conflictRestoreFiles, committing, onAbortAndRewind,
+}: {
+  commitError: string | null; conflictRestoreFiles: boolean | null; committing: boolean; onAbortAndRewind: (restoreFiles: boolean) => void;
+}) {
+  if (!commitError) return null;
+  return (
+    <div className="mbot-rewind-conflict" role="alert" data-testid="rewind-commit-error">
+      <span className="mbot-rewind-conflict__text"><AlertTriangle size={14} aria-hidden="true" /><span>{commitError}</span></span>
+      {conflictRestoreFiles !== null ? (
+        <Button variant="danger" size="sm" loading={committing} onClick={() => onAbortAndRewind(conflictRestoreFiles)}>中止当前回复并回退</Button>
+      ) : null}
+    </div>
+  );
 }
 
 function resolveRewindBodyHint(
-  preview: RewindPreviewResult,
+  preview: GuardedRewindPreviewResult,
   availability: RewindRestoreAvailability,
   chatOnly: RewindChatOnlyAvailability,
 ): { testId: string; text: string } | null {
   if (!chatOnly.canRewindChatOnly && !availability.canRestore) {
     const reason = preview.unavailableReason?.trim();
-    return {
-      testId: 'rewind-nothing-to-rollback-hint',
-      text: reason ? `${chatOnly.disabledHint}（${reason}）` : (chatOnly.disabledHint ?? ''),
-    };
+    return { testId: 'rewind-nothing-to-rollback-hint', text: reason ? `${chatOnly.disabledHint}（${reason}）` : (chatOnly.disabledHint ?? '') };
   }
   if (availability.disabledHint) return { testId: 'rewind-restore-disabled-hint', text: availability.disabledHint };
   if (chatOnly.disabledHint) return { testId: 'rewind-chat-disabled-hint', text: chatOnly.disabledHint };
   return null;
 }
 
-function RewindDialogBody({
-  loading, previewError, preview, commitError, conflictRestoreFiles, committing, onAbortAndRewind,
-}: RewindDialogBodyProps) {
+export function RewindDialogBody({
+  loading, previewError, preview, commitError, conflictRestoreFiles, committing,
+  forceOverwriteUntracked = false, onToggleForceOverwrite = () => undefined, preRestoreRef = null, onAbortAndRewind,
+}: {
+  loading: boolean; previewError: string | null; preview: GuardedRewindPreviewResult | null; commitError: string | null;
+  conflictRestoreFiles: boolean | null; committing: boolean; forceOverwriteUntracked?: boolean;
+  onToggleForceOverwrite?: (checked: boolean) => void; preRestoreRef?: string | null; onAbortAndRewind: (restoreFiles: boolean) => void;
+}) {
   if (loading) {
-    return (
-      <div className="mbot-rewind-state-box">
-        <span className="mbot-spinner" aria-hidden="true" />
-        <span>正在计算回退影响范围与文件快照...</span>
-      </div>
-    );
+    return <div className="mbot-rewind-state-box"><span className="mbot-spinner" aria-hidden="true" /><span>正在计算回退影响范围与文件快照...</span></div>;
   }
   if (previewError || !preview) {
     return (
       <div className="mbot-rewind-conflict" role="alert">
-        <span className="mbot-rewind-conflict__text">
-          <AlertTriangle size={14} aria-hidden="true" />
-          <span>{previewError ?? '回退预览不可用。'}</span>
-        </span>
+        <span className="mbot-rewind-conflict__text"><AlertTriangle size={14} aria-hidden="true" /><span>{previewError ?? '回退预览不可用。'}</span></span>
       </div>
     );
   }
@@ -307,11 +357,11 @@ function RewindDialogBody({
     <div className="mbot-rewind-body">
       <div className="mbot-rewind-summary">
         <span>即将从此消息节点回退</span>
-        <span className="mbot-rewind-summary__count">
-          移除本条及后续共 {preview.messagesToRemove} 条消息，并将把该条消息内容回填至底部输入框
-        </span>
+        <span className="mbot-rewind-summary__count">移除本条及后续共 {preview.messagesToRemove} 条消息，并将把该条消息内容回填至底部输入框</span>
       </div>
       <RewindAffectedFileList files={preview.affectedFiles} />
+      <RewindRestoreConflictsAlert conflicts={preview.conflicts} forceOverwriteUntracked={forceOverwriteUntracked} onToggleForceOverwrite={onToggleForceOverwrite} />
+      <RewindPreRestoreNotice preRestoreRef={preRestoreRef} willCaptureSafetyRef={availability.canRestore} />
       {bodyHint ? <div className="mbot-rewind-hint" data-testid={bodyHint.testId}><span>{bodyHint.text}</span></div> : null}
       <RewindConflictAlert commitError={commitError} conflictRestoreFiles={conflictRestoreFiles} committing={committing} onAbortAndRewind={onAbortAndRewind} />
     </div>
@@ -319,119 +369,78 @@ function RewindDialogBody({
 }
 
 export function RewindDialogFooter({
-  preview,
-  loading,
-  committing,
-  onClose,
-  onCommit,
+  preview, loading, committing, onClose, onCommit,
 }: {
-  preview: RewindPreviewResult | null;
-  loading: boolean;
-  committing: boolean;
-  onClose: () => void;
-  onCommit: (restoreFiles: boolean) => void;
+  preview: RewindPreviewResult | null; loading: boolean; committing: boolean; onClose: () => void; onCommit: (restoreFiles: boolean) => void;
 }) {
-  if (loading || !preview) {
-    return <Button variant="secondary" size="md" onClick={onClose}>关闭</Button>;
-  }
+  if (loading || !preview) return <Button variant="secondary" size="md" onClick={onClose}>关闭</Button>;
   const availability = resolveRewindRestoreAvailability(preview);
   const chatOnly = resolveRewindChatOnlyAvailability(preview);
   return (
     <div className="mbot-rewind-footer">
       <Button variant="ghost" size="md" disabled={committing} onClick={onClose}>取消</Button>
-      <Button
-        variant="secondary"
-        size="md"
-        loading={committing}
-        disabled={committing || !chatOnly.canRewindChatOnly}
-        title={chatOnly.disabledHint ?? undefined}
-        onClick={() => onCommit(false)}
-      >
-        <Undo2 size={14} aria-hidden="true" />
-        <span>仅回退对话（保留磁盘文件）</span>
+      <Button variant="secondary" size="md" loading={committing} disabled={committing || !chatOnly.canRewindChatOnly} title={chatOnly.disabledHint ?? undefined} onClick={() => onCommit(false)}>
+        <Undo2 size={14} aria-hidden="true" /><span>仅回退对话（保留磁盘文件）</span>
       </Button>
-      <Button
-        variant="cta"
-        size="md"
-        loading={committing}
-        disabled={committing || !availability.canRestore}
-        title={availability.disabledHint ?? undefined}
-        onClick={() => onCommit(true)}
-      >
-        <RotateCcw size={14} aria-hidden="true" />
-        <span>{availability.restoreButtonLabel}</span>
+      <Button variant="cta" size="md" loading={committing} disabled={committing || !availability.canRestore} title={availability.disabledHint ?? undefined} onClick={() => onCommit(true)}>
+        <RotateCcw size={14} aria-hidden="true" /><span>{availability.restoreButtonLabel}</span>
       </Button>
     </div>
   );
 }
 
-function useRewindCommitController(
-  open: boolean,
-  conversationId: string,
-  threadId: string | null,
-  targetMessageId: string,
-  onClose: () => void,
-) {
+function useRewindCommitController(open: boolean, conversationId: string, threadId: string | null, targetMessageId: string, onClose: () => void) {
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
   const [conflictRestoreFiles, setConflictRestoreFiles] = useState<boolean | null>(null);
+  const [forceOverwriteUntracked, setForceOverwriteUntracked] = useState(false);
+  const [preRestoreRef, setPreRestoreRef] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setCommitError(null);
-      setConflictRestoreFiles(null);
-    }
+    if (!open) return;
+    setCommitError(null); setConflictRestoreFiles(null); setForceOverwriteUntracked(false); setPreRestoreRef(null);
   }, [open, targetMessageId]);
 
   const handleCommit = async (restoreFiles: boolean, abortActive = false): Promise<void> => {
     if (committing) return;
-    setCommitting(true);
-    setCommitError(null);
+    setCommitting(true); setCommitError(null);
     const outcome = await executeRewindCommitAction(
-      {
-        commitRewind: daemonStore.commitRewind,
-        setDraft: daemonStore.setDraft,
-        notifyToast: showToast,
-        focusComposer: requestComposerFocus,
-        clearMessageEdit,
-        onClose,
-      },
-      { conversationId, threadId, targetMessageId, restoreFiles, abortActive },
+      { commitRewind: daemonStore.commitRewind, setDraft: daemonStore.setDraft, notifyToast: showToast, focusComposer: requestComposerFocus, clearMessageEdit, onClose },
+      { conversationId, threadId, targetMessageId, restoreFiles, abortActive, forceOverwriteUntracked, capturePreRestoreRef: restoreFiles },
     );
     setCommitting(false);
-    if (outcome.status === 'committed') return;
+    if (outcome.status === 'committed') {
+      if (outcome.result.preRestoreRef) setPreRestoreRef(outcome.result.preRestoreRef);
+      if (outcome.result.restoreOk === false) {
+        setCommitError(`已安全跳过 ${outcome.result.failedFiles?.length ?? 0} 个冲突文件，未跟踪内容未被覆盖。`);
+      }
+      return;
+    }
     setConflictRestoreFiles(outcome.status === 'session_running' ? outcome.restoreFiles : null);
     setCommitError(outcome.message);
   };
 
-  return { committing, commitError, conflictRestoreFiles, handleCommit };
+  return { committing, commitError, conflictRestoreFiles, forceOverwriteUntracked, setForceOverwriteUntracked, preRestoreRef, handleCommit };
 }
 
 export function RewindConfirmDialog({ open, conversationId, threadId, targetMessageId, onClose }: RewindConfirmDialogProps) {
   const { loading, preview, previewError } = useRewindPreviewEffect(open, conversationId, targetMessageId, threadId);
-  const { committing, commitError, conflictRestoreFiles, handleCommit } = useRewindCommitController(
-    open, conversationId, threadId, targetMessageId, onClose,
-  );
-
+  const ctrl = useRewindCommitController(open, conversationId, threadId, targetMessageId, onClose);
   return (
     <Dialog
       open={open}
-      onClose={committing ? () => undefined : onClose}
-      closeOnEsc={!committing}
+      onClose={ctrl.committing ? () => undefined : onClose}
+      closeOnEsc={!ctrl.committing}
       maxWidth="lg"
       title="回退对话"
       description="选择仅回退对话记录，或同时将工作区文件还原到本轮执行前的状态。"
-      footer={
-        <RewindDialogFooter
-          preview={preview} loading={loading} committing={committing} onClose={onClose}
-          onCommit={(restoreFiles) => void handleCommit(restoreFiles, false)}
-        />
-      }
+      footer={<RewindDialogFooter preview={preview} loading={loading} committing={ctrl.committing} onClose={onClose} onCommit={(restoreFiles) => void ctrl.handleCommit(restoreFiles, false)} />}
     >
       <RewindDialogBody
-        loading={loading} previewError={previewError} preview={preview} commitError={commitError}
-        conflictRestoreFiles={conflictRestoreFiles} committing={committing}
-        onAbortAndRewind={(restoreFiles) => void handleCommit(restoreFiles, true)}
+        loading={loading} previewError={previewError} preview={preview} commitError={ctrl.commitError}
+        conflictRestoreFiles={ctrl.conflictRestoreFiles} committing={ctrl.committing}
+        forceOverwriteUntracked={ctrl.forceOverwriteUntracked} onToggleForceOverwrite={ctrl.setForceOverwriteUntracked}
+        preRestoreRef={ctrl.preRestoreRef} onAbortAndRewind={(restoreFiles) => void ctrl.handleCommit(restoreFiles, true)}
       />
     </Dialog>
   );

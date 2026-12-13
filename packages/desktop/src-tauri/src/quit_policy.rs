@@ -7,7 +7,9 @@ use crate::config::{default_state_dir, resolve_workspace_root, DesktopConfig};
 use crate::daemon_http::probe_health_pids;
 use crate::daemon_supervisor::{send_sigterm, SharedSupervisor};
 use std::path::Path;
-#[cfg(unix)]
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+#[cfg(any(unix, target_os = "windows"))]
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -35,6 +37,9 @@ pub fn resolve_quit_kill_targets(
     }
 }
 
+#[cfg(target_os = "windows")]
+const WIN_NO_WINDOW: u32 = 0x0800_0000;
+
 pub fn is_pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
@@ -50,7 +55,22 @@ pub fn is_pid_alive(pid: u32) -> bool {
             .map(|status| status.success())
             .unwrap_or(false)
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
+    {
+        let filter = format!("PID eq {pid}");
+        Command::new("tasklist")
+            .args(["/FI", &filter, "/FO", "CSV", "/NH"])
+            .creation_flags(WIN_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .is_some_and(|out| {
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout).contains(&format!(",\"{pid}\","))
+            })
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
     {
         false
     }
@@ -88,6 +108,16 @@ pub fn send_sigkill(pid: u32) {
         let pid_arg = pid.to_string();
         let _ = Command::new("/bin/kill")
             .args(["-KILL", &pid_arg])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(WIN_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

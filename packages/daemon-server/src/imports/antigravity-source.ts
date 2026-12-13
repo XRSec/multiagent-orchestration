@@ -12,6 +12,7 @@ import {
   resolveAntigravityTranscriptPath,
   scanTranscriptModel,
 } from './antigravity-transcript.ts';
+import { sanitizeImportedSessionTitle } from './antigravity-title-sanitizer.ts';
 import { withReadOnlySqliteSnapshot } from './sqlite-snapshot.ts';
 import type {
   ImportCandidateSummary,
@@ -218,7 +219,7 @@ function buildCandidateFromRow(input: {
     summary: {
       source: 'antigravity',
       externalId,
-      title: row.title?.trim() || externalId,
+      title: sanitizeImportedSessionTitle(row.title, externalId),
       cwd,
       detectedAgent,
       model,

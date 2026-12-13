@@ -21,11 +21,13 @@ const DEFAULT_BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../../bundled-partne
 const BUNDLED_PRIORITY_ORDER = ['default', 'mtcode-demo', 'lead-orchestrator', 'lead-code', 'track-dispatcher'] as const;
 const SEEDED_LEDGER_FILE = 'seeded-bundled-partners.json';
 const SKIPPED_SKILL_ENTRY_NAMES = new Set(['.git', '.DS_Store']);
+const EXECUTABLE_SCRIPT_EXTS = new Set(['.sh', '.mjs', '.py']);
 
 const SYNTHETIC_DEFAULT_MANIFEST = {
   id: 'default',
   name: 'MBot',
   description: '全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权',
+  avatar: 'mbot://avatar/icon/mbot',
   modelTier: 'inherit',
   defaultHarness: 'claude-code',
   mainAgent: true,
@@ -110,14 +112,51 @@ function sortBundledTemplates(entries: BundledTemplateEntry[]): BundledTemplateE
   });
 }
 
-function copyDirRecursive(srcDir: string, destDir: string): void {
+function hasShebangPrefix(filePath: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.allocUnsafe(2);
+    const bytesRead = fs.readSync(fd, buf, 0, 2, 0);
+    return bytesRead === 2 && buf[0] === 0x23 && buf[1] === 0x21;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function resolvePreservedFileMode(srcPath: string, sourceMode: number): number {
+  const ext = path.extname(srcPath).toLowerCase();
+  const baseMode = sourceMode & 0o777;
+  if ((sourceMode & 0o111) !== 0) return baseMode | 0o755;
+  if (EXECUTABLE_SCRIPT_EXTS.has(ext) && hasShebangPrefix(srcPath)) return baseMode | 0o755;
+  return baseMode;
+}
+
+function copyFilePreservingMode(srcPath: string, destPath: string): void {
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  const stat = fs.statSync(srcPath);
+  fs.copyFileSync(srcPath, destPath);
+  if (process.platform !== 'win32') {
+    fs.chmodSync(destPath, resolvePreservedFileMode(srcPath, stat.mode));
+  }
+}
+
+function copyDirRecursive(srcDir: string, destDir: string, missingOnly = false): void {
   fs.mkdirSync(destDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     if (SKIPPED_SKILL_ENTRY_NAMES.has(entry.name) || entry.name.endsWith('.lock')) continue;
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
-    if (entry.isDirectory()) copyDirRecursive(srcPath, destPath);
-    else if (entry.isFile()) fs.copyFileSync(srcPath, destPath);
+    if (entry.isDirectory()) {
+      copyDirRecursive(srcPath, destPath, missingOnly);
+    } else if (entry.isFile()) {
+      if (missingOnly && fs.existsSync(destPath)) continue;
+      copyFilePreservingMode(srcPath, destPath);
+    }
   }
 }
 
@@ -220,8 +259,27 @@ export class BundledPartnerSeeder {
     for (const tpl of templates) {
       if (tpl.id === 'default') continue;
       if (this.seedOptionalBundledPartner(tpl, ledger)) changed = true;
+      this.backfillExistingPartnerSkills(tpl);
     }
+    this.backfillBundledBotSkills();
     if (changed) this.writeLedger(ledger);
+  }
+
+  backfillBundledBotSkills(skillIds?: readonly string[]): string[] {
+    if (!fs.existsSync(this.#bundledBotSkillsDir)) return [];
+    const botSkillsDir = path.join(this.#stateDir, 'bot-skills');
+    const filter = skillIds ? new Set(skillIds.map((id) => id.trim()).filter(Boolean)) : undefined;
+    const synced: string[] = [];
+    for (const entry of fs.readdirSync(this.#bundledBotSkillsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || (filter && !filter.has(entry.name))) continue;
+      const srcDir = path.join(this.#bundledBotSkillsDir, entry.name);
+      if (!fs.existsSync(path.join(srcDir, 'SKILL.md'))) continue;
+      const destDir = path.join(botSkillsDir, entry.name);
+      const alreadyExists = fs.existsSync(path.join(destDir, 'SKILL.md'));
+      copyDirRecursive(srcDir, destDir, alreadyExists);
+      synced.push(entry.name);
+    }
+    return synced.sort();
   }
 
   async restoreBundledPartners(input?: {
@@ -252,6 +310,7 @@ export class BundledPartnerSeeder {
       const destDir = existingDir ?? path.join(this.statePartnersDir, id);
       copyTemplateFiles(tpl.templateDir, destDir);
       const enabledSkillIds = resolveEnabledPartnerSkillIds(tpl.bundle.manifest);
+      this.backfillBundledBotSkills(enabledSkillIds);
       seedBundledBotSkills(this.#stateDir, this.#bundledBotSkillsDir, enabledSkillIds);
       syncPartnerBotSkillSymlinks(this.#stateDir, destDir, enabledSkillIds);
       ledger.seeded[id] = { seededAt: new Date().toISOString() };
@@ -319,6 +378,25 @@ export class BundledPartnerSeeder {
     copyTemplateFiles(tpl.templateDir, path.join(this.statePartnersDir, tpl.id));
     ledger.seeded[tpl.id] = { seededAt: new Date().toISOString() };
     return true;
+  }
+
+  private backfillExistingPartnerSkills(tpl: BundledTemplateEntry): void {
+    const existingDir = this.resolveExistingPartnerDir(tpl.id);
+    if (!existingDir) return;
+    const srcSkillsDir = path.join(tpl.templateDir, 'skills');
+    const destSkillsDir = path.join(existingDir, 'skills');
+    if (!fs.existsSync(srcSkillsDir) || !fs.existsSync(destSkillsDir)) return;
+    for (const entry of fs.readdirSync(srcSkillsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const destSkillDir = path.join(destSkillsDir, entry.name);
+      try {
+        const stat = fs.lstatSync(destSkillDir);
+        if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      copyDirRecursive(path.join(srcSkillsDir, entry.name), destSkillDir, true);
+    }
   }
 
   private readLedger(): SeededBundledPartnersLedger {

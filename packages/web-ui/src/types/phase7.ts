@@ -6,6 +6,8 @@
  */
 
 import type { GroupReplyMode, HarnessId, MemberRole } from './index.ts';
+import type { ConversationNotificationConfig } from './callbacks.ts';
+import type { AvatarHue } from './media.ts';
 import type { AgyAuthErrorDiagnostics, AgyModelFallbackNotice, AgyReauthKind } from './engines.ts';
 import {
   normalizeBlackboardEntryPayload,
@@ -373,6 +375,9 @@ export interface ConversationMeta {
   readonly authDiagnostics?: AgyAuthErrorDiagnostics;
   readonly acpMessageId?: string;
   readonly modelFallbackNotice?: AgyModelFallbackNotice;
+  readonly avatar?: string | null;
+  readonly avatarColor?: AvatarHue | null;
+  readonly notifications?: ConversationNotificationConfig;
   readonly [key: string]: unknown;
 }
 
@@ -381,7 +386,11 @@ export interface UpdateGroupSettingsPatch {
   readonly replyMode?: GroupReplyMode;
   readonly cwd?: string;
   readonly extraDirs?: readonly string[];
+  readonly avatar?: string | null;
+  readonly avatarColor?: AvatarHue | null;
 }
+
+export type UpdateGroupSettingsInput = UpdateGroupSettingsPatch;
 
 export interface UpdateGroupMemberPatch {
   readonly role?: MemberRole;

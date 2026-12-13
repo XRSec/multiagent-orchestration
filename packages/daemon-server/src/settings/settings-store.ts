@@ -12,12 +12,18 @@ import type {
   SessionPermissionMode,
 } from '@multiagent/agent-bridge/contracts';
 import {
+  DEFAULT_CALLBACK_SETTINGS,
+  DEFAULT_CASTOR_MCP_URL,
   DEFAULT_IDLE_RELEASE_SETTINGS,
   DEFAULT_REMOTE_ACCESS_SETTINGS,
   UpdateWorkbenchSettingsInputSchema,
   normalizeAllowedDomains,
   normalizePublicBaseUrl,
+  type CallbackChannelConfig,
+  type CallbackSettings,
+  type CastorCallbackConfig,
   type RemoteAccessSettings,
+  type UpdateCallbackSettingsInput,
   type UpdateRemoteAccessSettingsInput,
   type UpdateWorkbenchSettingsInput,
   type WorkbenchSettings,
@@ -59,6 +65,7 @@ export class WorkbenchSettingsStore {
       sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
       idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
       remoteAccess: cloneRemoteAccessSettings(DEFAULT_REMOTE_ACCESS_SETTINGS),
+      callbacks: cloneCallbackSettings(DEFAULT_CALLBACK_SETTINGS),
       updatedAt: new Date().toISOString(),
     };
   }
@@ -152,6 +159,7 @@ function mergeSettings(
       maxIdleResident: patch.idleRelease?.maxIdleResident ?? base.idleRelease.maxIdleResident,
     },
     remoteAccess: mergeRemoteAccessSettings(base.remoteAccess, patch.remoteAccess),
+    callbacks: mergeCallbackSettings(base.callbacks, patch.callbacks),
     updatedAt,
   };
 }
@@ -199,5 +207,77 @@ function cloneSettings(settings: WorkbenchSettings): WorkbenchSettings {
     sidebarShortcuts: { ...settings.sidebarShortcuts },
     idleRelease: { ...settings.idleRelease },
     remoteAccess: cloneRemoteAccessSettings(settings.remoteAccess),
+    callbacks: cloneCallbackSettings(settings.callbacks),
+  };
+}
+
+function normalizeOptionalNonNegativeInt(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : null;
+}
+
+function normalizeCastorConfig(
+  base: CastorCallbackConfig,
+  patch: Partial<CastorCallbackConfig> | undefined,
+): CastorCallbackConfig {
+  const rawUrl = (patch?.mcpUrl ?? base.mcpUrl).trim();
+  const rawChatId = patch?.defaultChatId === undefined ? base.defaultChatId : patch.defaultChatId;
+  const trimmedChatId = typeof rawChatId === 'string' ? rawChatId.trim() || null : null;
+  const rawAccount = patch?.defaultAccountIndex === undefined ? base.defaultAccountIndex : patch.defaultAccountIndex;
+  return {
+    enabled: patch?.enabled ?? base.enabled,
+    mcpUrl: rawUrl || DEFAULT_CASTOR_MCP_URL,
+    defaultChatId: trimmedChatId,
+    defaultAccountIndex: normalizeOptionalNonNegativeInt(rawAccount),
+    autoFallbackOnApiMcp: patch?.autoFallbackOnApiMcp ?? base.autoFallbackOnApiMcp,
+  };
+}
+
+function cloneCallbackChannel(channel: CallbackChannelConfig): CallbackChannelConfig {
+  if (channel.kind === 'webhook') {
+    return {
+      ...channel,
+      ...(channel.headers ? { headers: { ...channel.headers } } : {}),
+    };
+  }
+  if (channel.kind === 'feishu_webhook') {
+    const secret = channel.secret?.trim();
+    return {
+      id: channel.id,
+      name: channel.name,
+      kind: 'feishu_webhook',
+      enabled: channel.enabled,
+      webhookUrl: channel.webhookUrl,
+      ...(secret ? { secret } : {}),
+    };
+  }
+  return {
+    ...channel,
+    ...(channel.headers ? { headers: { ...channel.headers } } : {}),
+    ...(channel.args ? { args: [...channel.args] } : {}),
+    ...(channel.argsTemplate ? { argsTemplate: structuredClone(channel.argsTemplate) } : {}),
+  };
+}
+
+function mergeCallbackSettings(
+  base: CallbackSettings | undefined,
+  patch: UpdateCallbackSettingsInput | undefined,
+): CallbackSettings {
+  const current = base ?? DEFAULT_CALLBACK_SETTINGS;
+  const channels = patch?.channels ?? current.channels;
+  return {
+    enabled: patch?.enabled ?? current.enabled,
+    defaultScope: patch?.defaultScope ?? current.defaultScope,
+    castor: normalizeCastorConfig(current.castor, patch?.castor),
+    channels: channels.map(cloneCallbackChannel),
+  };
+}
+
+function cloneCallbackSettings(settings: CallbackSettings | undefined): CallbackSettings {
+  const current = settings ?? DEFAULT_CALLBACK_SETTINGS;
+  return {
+    enabled: current.enabled,
+    defaultScope: current.defaultScope,
+    castor: normalizeCastorConfig(current.castor, undefined),
+    channels: current.channels.map(cloneCallbackChannel),
   };
 }

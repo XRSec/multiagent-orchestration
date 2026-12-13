@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax TS).
  */
 
+import type { PeerCommsToolBridge } from './peer-comms-tools.ts';
+
 export const DISPATCH_UNAVAILABLE_CODE = '[MBOT_DISPATCH_UNAVAILABLE]';
 export const DISPATCH_INVALID_INPUT_CODE = '[DISPATCH_INVALID_INPUT]';
 
@@ -100,6 +102,7 @@ export interface GroupDispatchToolBridge {
   answerWorker(input: AnswerWorkerInput): Promise<Record<string, unknown>> | Record<string, unknown>;
   acquireVerifyLock(input?: AcquireVerifyLockInput): Promise<VerifyLockResult> | VerifyLockResult;
   releaseVerifyLock(input: ReleaseVerifyLockInput): Promise<ReleaseVerifyLockResult> | ReleaseVerifyLockResult;
+  readonly peerComms?: PeerCommsToolBridge;
 }
 
 export interface CodemodeDispatchTools {

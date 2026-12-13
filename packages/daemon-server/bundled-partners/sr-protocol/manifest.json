@@ -2,6 +2,7 @@
   "id": "sr-protocol",
   "name": "SR-协议",
   "description": "专职维护 Screen Remote 底层 DADB（ADB transport/auth/USB/stream）与跨端协议契约",
+  "avatar": "mbot://avatar/icon/protocol",
   "modelTier": "inherit",
   "defaultHarness": "agy",
   "defaultModel": "gemini-4-hydrogen",

@@ -1,8 +1,8 @@
 ---
 doc_id: SKILL-MBOT-PARTNERS-AGENTS-DISCOVERY
 status: CURRENT
-version: 1.1.0
-last_verified: 2026-12-04
+version: 1.2.0
+last_verified: 2026-12-13
 language: en-US
 ---
 
@@ -22,6 +22,8 @@ Parent router: [../SKILL.md](../SKILL.md). Defines exact discovery endpoints and
 | `GET /api/partners` | List all registered MBot partners | Array of `{ partnerId, name, description, defaultHarness, modelTier, defaultModel, defaultEffort, allowedTools, skills, mcpServers, delegatesTo, runtimeEpochSha256 }` |
 | `GET /api/partners/:id/detail` | Fetch full partner manifest, `soulMarkdown`, `mcpConfig`, `sourceOrigin`, `sourceDir`, `readOnly` | Single `PartnerDetailRecord` |
 | `POST /api/partners/reload` | Hot-reload partner directories from disk without restarting daemon | Updated partner array |
+| `GET /api/partners/bundled` | List all bundled built-in partners and installation status | Bundled partner descriptors |
+| `POST /api/partners/restore-bundled` | Restore deleted built-in partners or reset a built-in partner to defaults | `{ partnerIds?: string[], overwrite?: boolean }` |
 | `POST /api/partners` | Create a new workspace partner | Created `PartnerDetailRecord` |
 | `PUT /api/partners/:id` | Update partner manifest, `soulMarkdown`, or capabilities | Updated `PartnerDetailRecord` |
 | `DELETE /api/partners/:id` | Delete a custom partner (built-in partners are protected) | Deletion status |

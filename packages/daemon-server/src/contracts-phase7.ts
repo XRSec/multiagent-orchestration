@@ -6,7 +6,11 @@
  */
 import { z } from 'zod';
 import {
+  AvatarHueSchema,
   McpServerSpecSchema,
+  NullableAvatarHueSchema,
+  NullableAvatarValueSchema,
+  type AvatarHue,
   type McpServerSpec,
   type SkillGrantPolicy,
 } from '@multiagent/agent-bridge/contracts';
@@ -66,17 +70,23 @@ export const LocalSkillGrantPolicySchema = z.object({
 export const UpsertPartnerWithGrantsInputSchema = UpsertPartnerInputSchema.extend({
   skillGrants: z.record(z.string().min(1), LocalSkillGrantPolicySchema).optional(),
   delegatesTo: z.array(z.string().trim().min(1)).optional(),
+  avatar: NullableAvatarValueSchema.optional(),
+  avatarColor: NullableAvatarHueSchema.optional(),
 });
 
 export type UpsertPartnerWithGrantsInput = UpsertPartnerInput & {
   readonly skillGrants?: Readonly<Record<string, SkillGrantPolicy>>;
   readonly delegatesTo?: readonly string[];
+  readonly avatar?: string | null;
+  readonly avatarColor?: AvatarHue | null;
 };
 
 export interface PartnerDetailWithGrantsRecord extends PartnerDetailRecord {
   readonly manifest: PartnerDetailRecord['manifest'] & {
     readonly skillGrants?: Readonly<Record<string, SkillGrantPolicy>>;
     readonly delegatesTo?: readonly string[];
+    readonly avatar?: string | null;
+    readonly avatarColor?: AvatarHue | null;
   };
 }
 

@@ -10,6 +10,10 @@ import { daemonStore } from '../../store/daemonStore.ts';
 import { getActiveServerProfile, type SavedRemoteServerProfile } from '../../store/serverProfilesStore.ts';
 import { resolveBrokerHealth, type ConnectionStatus, type DaemonHealthSnapshot, type ThemeMode } from '../../types/index.ts';
 import {
+  MobileSidebarUsageStrip,
+  type MobileSidebarUsageSummary,
+} from './MobileSidebarUsageStrip.tsx';
+import {
   resolveSidebarSettingsAlert,
   resolveVisibleSidebarShortcuts,
   type SidebarSettingsAlert,
@@ -19,6 +23,7 @@ import {
 export {
   resolveSidebarSettingsAlert,
   resolveVisibleSidebarShortcuts,
+  type MobileSidebarUsageSummary,
   type SidebarSettingsAlert,
   type VisibleSidebarShortcutId,
 };
@@ -29,6 +34,7 @@ export interface SidebarFooterBarProps {
   health: DaemonHealthSnapshot | null;
   theme: ThemeMode;
   activeRemoteProfile?: SavedRemoteServerProfile | null;
+  usageSummary?: MobileSidebarUsageSummary | null;
   onToggleSettings: () => void;
   onOpenRuntimeSettings?: () => void;
   onToggleTheme: () => void;
@@ -84,6 +90,28 @@ function resolveFooterConnMeta(
   return { label, dotTone, tip, pulse };
 }
 
+function SidebarFooterActions({ theme, themeTip, onToggleTheme, onCollapseSidebar }: {
+  theme: ThemeMode;
+  themeTip: string;
+  onToggleTheme: () => void;
+  onCollapseSidebar: () => void;
+}) {
+  return (
+    <div className="mbot-sidebar-footer__actions">
+      <Tooltip content={themeTip} side="top">
+        <button type="button" className="mbot-header-icon-btn" aria-label={themeTip} onClick={onToggleTheme}>
+          {theme === 'light' ? <Moon size={15} strokeWidth={1.8} /> : <Sun size={15} strokeWidth={1.8} />}
+        </button>
+      </Tooltip>
+      <Tooltip content="收起侧边栏" side="top" align="end">
+        <button type="button" className="mbot-header-icon-btn" aria-label="收起侧边栏" onClick={onCollapseSidebar}>
+          <PanelLeftClose size={15} strokeWidth={1.8} />
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
+
 export function SidebarFooterBar(props: SidebarFooterBarProps) {
   const remoteProfile = props.activeRemoteProfile !== undefined ? props.activeRemoteProfile : getActiveServerProfile();
   const alert = resolveSidebarSettingsAlert(props.connectionStatus, props.health);
@@ -96,7 +124,7 @@ export function SidebarFooterBar(props: SidebarFooterBarProps) {
     openRuntime();
   };
 
-  return (
+  const footerRow = (
     <footer className="mbot-sidebar-footer" aria-label="侧栏底部工具条">
       <div className="mbot-sidebar-footer__left">
         <Tooltip content={alert.label} side="top" align="start">
@@ -115,18 +143,16 @@ export function SidebarFooterBar(props: SidebarFooterBarProps) {
           </button>
         </Tooltip>
       </div>
-      <div className="mbot-sidebar-footer__actions">
-        <Tooltip content={themeTip} side="top">
-          <button type="button" className="mbot-header-icon-btn" aria-label={themeTip} onClick={props.onToggleTheme}>
-            {props.theme === 'light' ? <Moon size={15} strokeWidth={1.8} /> : <Sun size={15} strokeWidth={1.8} />}
-          </button>
-        </Tooltip>
-        <Tooltip content="收起侧边栏" side="top" align="end">
-          <button type="button" className="mbot-header-icon-btn" aria-label="收起侧边栏" onClick={props.onCollapseSidebar}>
-            <PanelLeftClose size={15} strokeWidth={1.8} />
-          </button>
-        </Tooltip>
-      </div>
+      <SidebarFooterActions theme={props.theme} themeTip={themeTip} onToggleTheme={props.onToggleTheme} onCollapseSidebar={props.onCollapseSidebar} />
     </footer>
+  );
+
+  if (!props.usageSummary) return footerRow;
+
+  return (
+    <div className="mbot-sidebar-footer-stack" style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+      <MobileSidebarUsageStrip summary={props.usageSummary} />
+      {footerRow}
+    </div>
   );
 }

@@ -59,12 +59,14 @@ function createTempPartnerSandbox(mcpUrl: string, harnessModel?: string): { part
   const mcpConfig = JSON.parse(fs.readFileSync(mcpPath, 'utf8')) as { servers: Record<string, { type: string; url?: string; warmup?: boolean }> };
   mcpConfig.servers.citation_index = { type: 'http', url: mcpUrl, warmup: true };
   fs.writeFileSync(mcpPath, JSON.stringify(mcpConfig, null, 2), 'utf8');
+  const manifestPath = path.join(partnerDir, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+  manifest.mcpMode = 'allowlist';
+  manifest.mcpServers = ['citation_index'];
   if (harnessModel) {
-    const manifestPath = path.join(partnerDir, 'manifest.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
     manifest.harnessModels = { agy: harnessModel };
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
   }
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
   return { partnerDir, workspaceRoot };
 }
 

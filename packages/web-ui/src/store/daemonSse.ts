@@ -19,7 +19,7 @@ import { applyManagedHarnessesSnapshot } from './managedHarnessState.ts';
 import { createFocusTurnsSync } from './activeTurnsReconcile.ts';
 import {
   BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS,
-  computeReconnectDelayMs, createReconnectCoordinator, toReconnectErrorMessage, withTimeoutRace,
+  computeReconnectDelayMs, createReconnectCoordinator, toReconnectErrorMessage, unrefTimer, withTimeoutRace,
 } from './daemonReconnect.ts';
 import { createSseDeltaBatcher, type SseDeltaBatcher } from './sseDeltaBatcher.ts';
 import { dispatchNotificationForStreamEnvelope } from '../utils/notificationDispatcher.ts';
@@ -184,13 +184,13 @@ function createStreamWatchdog(
   const start = (): void => {
     stop();
     if (disabled) return;
-    timer = globalThis.setInterval(() => {
+    timer = unrefTimer(globalThis.setInterval(() => {
       if (isDisposed()) return;
       const now = Date.now();
       const st = getState().connectionStatus;
       if (st === 'connecting' && connectStartedAt > 0 && now - connectStartedAt > CONNECT_TIMEOUT_MS) onDrop();
       else if (st === 'connected' && lastActivityAt > 0 && now - lastActivityAt > STALE_STREAM_MS) onDrop();
-    }, 5_000);
+    }, 5_000));
   };
   return {
     start,
@@ -231,7 +231,7 @@ function createMissingConversationRefresher(
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
   options?: SseControllerOptions,
 ) {
-  const scheduleTimeout = options?.scheduleTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+  const scheduleTimeout = options?.scheduleTimeout ?? ((fn, ms) => unrefTimer(globalThis.setTimeout(fn, ms)));
   const clearTimeoutFn = options?.clearTimeoutFn ?? ((id) => globalThis.clearTimeout(id));
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inFlight = false;

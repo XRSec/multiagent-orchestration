@@ -9,13 +9,17 @@ import type {
   SmartRouteDryRunAccountSummary,
   SmartRouteDryRunResult,
   SmartRouteDryRunSkippedSource,
+  SmartRoutePriorityPreset,
   SmartRouteRecord,
   SmartRouteSource,
   SmartRouteSourceTier,
 } from '../contracts.ts';
 import {
   buildSmartRouteSourceKey,
+  describeSmartRouteSelectionReason,
   inferDefaultSmartRouteSourceTier,
+  normalizeSmartRoutePriorityPreset,
+  normalizeSmartRouteSourceWeight,
   resolveSmartRouteTarget,
   type SmartRouteSourceAvailabilityCheck,
   type SmartRouteSourceMetricsResolver,
@@ -31,6 +35,12 @@ const TIER_LABEL_ZH: Readonly<Record<SmartRouteSourceTier, string>> = {
   primary: '主线',
   secondary: '次选',
   fallback: '兜底',
+};
+
+const PRIORITY_PRESET_LABEL_ZH: Readonly<Record<SmartRoutePriorityPreset, string>> = {
+  speed: '极速优先',
+  balanced: '均衡默认',
+  quality: '质量优先',
 };
 
 interface RankedAgyAccount {
@@ -140,7 +150,7 @@ function describeSkippedReason(
   if (selectedTier && TIER_RANK[tier] > TIER_RANK[selectedTier]) {
     return `层级优先级低于已选${TIER_LABEL_ZH[selectedTier]}来源（当前为${TIER_LABEL_ZH[tier]}），保留作降级备用`;
   }
-  return '同层级综合剩余配额或并发租约评分低于已选来源，保留作降级备用';
+  return '同层级综合优先级预设、权重、剩余配额或并发租约评分低于已选来源，保留作降级备用';
 }
 
 function buildSkippedSources(
@@ -169,6 +179,7 @@ function buildSkippedSources(
 
 function buildDryRunExplanation(
   route: SmartRouteRecord,
+  priorityPreset: SmartRoutePriorityPreset,
   selectedSource: SmartRouteSource | null,
   selectedTier: SmartRouteSourceTier | undefined,
   selectedAccount: SmartRouteDryRunAccountSummary | undefined,
@@ -179,15 +190,19 @@ function buildDryRunExplanation(
       ? '该路由未配置任何模型来源，无法选中目标。'
       : `全部 ${route.sources.length} 个配置来源当前均不可用，未能选中目标。`;
   }
-  const strategyLabel = route.strategy === 'auto' ? '智能自动路由' : '按顺序路由';
+  const strategyLabel =
+    route.strategy === 'auto'
+      ? `智能自动路由（${PRIORITY_PRESET_LABEL_ZH[priorityPreset]}）`
+      : '按顺序路由';
   const tierLabel = selectedTier ? `${TIER_LABEL_ZH[selectedTier]}（${selectedTier}）` : '';
   const sourceLabel = selectedSource.label ?? selectedSource.modelId;
+  const weightText = `，权重 ${normalizeSmartRouteSourceWeight(selectedSource.weight)}`;
   const quotaText =
     selectedAccount?.remainingPercent !== null && selectedAccount?.remainingPercent !== undefined
       ? `（剩余配额 ${selectedAccount.remainingPercent}%）`
       : '';
   const accountSuffix = selectedAccount ? `，池内优选账号「${selectedAccount.label}」${quotaText}` : '';
-  return `${strategyLabel}选中${tierLabel}来源「${sourceLabel}」（${selectedSource.engine}/${selectedSource.modelId}）${accountSuffix}；已跳过 ${skippedCount} 个备选来源。`;
+  return `${strategyLabel}选中${tierLabel}来源「${sourceLabel}」（${selectedSource.engine}/${selectedSource.modelId}${weightText}）${accountSuffix}；已跳过 ${skippedCount} 个备选来源。`;
 }
 
 function resolveSelectedAccount(
@@ -220,24 +235,41 @@ export function evaluateSmartRouteDryRun(
   deps: EvaluateSmartRouteDryRunDeps = {},
 ): SmartRouteDryRunResult {
   const agyAccounts = deps.agyAccounts ?? [];
+  const metricsResolver = createAgyPoolMetricsResolver(agyAccounts);
+  const priorityPreset = normalizeSmartRoutePriorityPreset(route.priorityPreset);
   const target = resolveSmartRouteTarget(
     `route:${route.id}`,
     [route],
     undefined,
     deps.isSourceAvailable,
-    createAgyPoolMetricsResolver(agyAccounts),
+    metricsResolver,
   );
   const selectedIndex = target ? target.sourceIndex : null;
   const { selectedSource, selectedTier, selectedAccount } = resolveDryRunSelection(route, selectedIndex, agyAccounts);
   const skippedSources = buildSkippedSources(route, selectedIndex, selectedTier, deps);
-  const explanation = buildDryRunExplanation(route, selectedSource, selectedTier, selectedAccount, skippedSources.length);
+  const selectionReason =
+    selectedSource && target
+      ? (target.selectionReason ?? describeSmartRouteSelectionReason(route, target, metricsResolver(selectedSource)))
+      : route.sources.length === 0
+        ? '路由未配置可用来源'
+        : '全部来源当前不可用，无可选目标';
+  const explanation = buildDryRunExplanation(
+    route,
+    priorityPreset,
+    selectedSource,
+    selectedTier,
+    selectedAccount,
+    skippedSources.length,
+  );
   return {
     routeId: route.id,
     strategy: route.strategy,
+    ...(route.strategy === 'auto' || route.priorityPreset !== undefined ? { priorityPreset } : {}),
     selectedSource,
     ...(selectedTier ? { selectedTier } : {}),
     ...(selectedAccount ? { selectedAccount } : {}),
     skippedSources,
+    selectionReason,
     explanation,
   };
 }

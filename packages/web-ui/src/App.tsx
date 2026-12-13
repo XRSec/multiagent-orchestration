@@ -4,10 +4,10 @@
  * Exports/Usage: Export App for src/main.tsx.
  * Prerequisites: React 19, lucide-react, ./components/ui/index.ts, ./features/*, ./store/daemonStore.ts.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Menu, RefreshCw, SquarePen } from 'lucide-react';
-import { Button, ToastContainer } from './components/ui/index.ts';
-import { ChatTimelinePane, LiveRunningTasksBottomOrb } from './features/chat/index.ts';
+import { Button, ToastContainer, WorkbenchErrorBoundary } from './components/ui/index.ts';
+import { ChatTimelinePane, LiveRunningTasksBottomOrb, LiveRunningTasksHeaderTrigger } from './features/chat/index.ts';
 import { ComposerBar } from './features/composer/index.ts';
 import { GlobalFileViewerHost } from './features/file-viewer/index.ts';
 import { NewCollaborationHome } from './features/home/index.ts';
@@ -22,26 +22,18 @@ import {
   useSidebarPeek,
 } from './features/sidebar/useSidebarPeek.ts';
 import './features/sidebar/sidebarPeek.css';
-import { buildCompanionSubagentNode } from './features/sidebar/sidebarSubagentTree.ts';
 import { MobileNavContext } from './features/sidebar/mobileNavContext.ts';
+import { useMobileTouchShell } from './features/sidebar/useMobileTouchShell.ts';
 import { CommandPaletteDialog } from './features/sidebar/CommandPaletteDialog.tsx';
 import { SubagentColumnsHost } from './features/subagent-columns/index.ts';
 import { ConversationInlineCards } from './features/threads-cards/index.ts';
 import { RightInspectorPaneHost, WorkspaceHubPane, useWorkspaceHubStore } from './features/workspace-hub/index.ts';
+import { useWorkbenchUrlSync } from './hooks/useWorkbenchUrlSync.ts';
 import { daemonStore, useDaemonStore } from './store/daemonStore.ts';
-import { collectConversationSubagentOptions, isSubagentRouteVisible } from './store/subagentRouteModel.ts';
+import { isSubagentRouteVisible } from './store/subagentRouteModel.ts';
 import { useSubagentRouteStore } from './store/subagentRouteStore.ts';
 import { useGlobalRunningTasksSync } from './store/useGlobalRunningTasksSync.ts';
-import { toScopeKey, type SubagentPaneEntry, type WorkbenchNavTab } from './types/index.ts';
-import {
-  clearPendingSubagentTarget,
-  getPendingDeepLinkTarget,
-  hasDeepLinkSubagentAnchor,
-  parseWorkbenchDeepLink,
-  setPendingDeepLinkTarget,
-  subscribeDeepLinkTarget,
-  type ParsedWorkbenchDeepLink,
-} from './utils/deepLinks.ts';
+import type { WorkbenchNavTab } from './types/index.ts';
 import { setWindowThemeSurface } from './utils/desktopBridge.ts';
 import { syncDesktopTitlebarAttr } from './utils/desktopTitlebar.ts';
 import { bootstrapWithDesktopPortSync } from './utils/desktopPortSync.ts';
@@ -132,13 +124,18 @@ function DaemonErrorBanner({ message, dragRegion = false }: { message: string; d
 
 function ActiveChatCenter({
   conversationId,
+  activeThreadId,
   hasOpenSubagentPanes,
 }: {
   conversationId: string;
+  activeThreadId: string | null;
   hasOpenSubagentPanes: boolean;
 }) {
   return (
     <section className="mbot-shell__center" aria-label="主对话工作区">
+      <div className="mbot-live-tasks-header-dock" data-has-conv="true" data-hub-maximized="false">
+        <LiveRunningTasksHeaderTrigger conversationId={conversationId} activeThreadId={activeThreadId} />
+      </div>
       <ChatTimelinePane
         conversationId={conversationId}
         overrideBody={hasOpenSubagentPanes ? <SubagentColumnsHost conversationId={conversationId} /> : undefined}
@@ -164,15 +161,20 @@ function ChatWorkspace({
   activeConversationId: string | null;
 }) {
   const hub = useWorkspaceHubStore();
+  const activeThreadId = useDaemonStore((s) => s.activeThreadId);
   const openSubagentPanes = useDaemonStore((s) => s.openSubagentPanes);
   const routeState = useSubagentRouteStore();
   const hasOpenSubagentPanes =
     activeConversationId !== null && isSubagentRouteVisible(openSubagentPanes, routeState, activeConversationId);
   const isHubMaximized = hub.open && hub.maximized;
+  const isSplitCardsActive = activeConversationId !== null && hub.open && !hub.maximized;
 
   if (activeConversationId === null) {
     return (
       <div className="mbot-shell__workspace">
+        <div className="mbot-live-tasks-header-dock" data-has-conv="false" data-hub-maximized="false">
+          <LiveRunningTasksHeaderTrigger conversationId={null} activeThreadId={null} />
+        </div>
         <section className="mbot-shell__center" aria-label="新建多智能体协作">
           <NewCollaborationHome />
         </section>
@@ -182,10 +184,18 @@ function ChatWorkspace({
   }
 
   return (
-    <div className="mbot-shell__workspace">
+    <div
+      className="mbot-shell__workspace"
+      data-split-cards={isSplitCardsActive ? 'active' : undefined}
+      data-btw-split={isSplitCardsActive && hub.activeTab === 'btw' ? 'active' : undefined}
+    >
       {!isHubMaximized ? (
-        <ActiveChatCenter conversationId={activeConversationId} hasOpenSubagentPanes={hasOpenSubagentPanes} />
-      ) : null}
+        <ActiveChatCenter conversationId={activeConversationId} activeThreadId={activeThreadId} hasOpenSubagentPanes={hasOpenSubagentPanes} />
+      ) : (
+        <div className="mbot-live-tasks-header-dock" data-has-conv="true" data-hub-maximized="true">
+          <LiveRunningTasksHeaderTrigger conversationId={activeConversationId} activeThreadId={activeThreadId} />
+        </div>
+      )}
       <WorkspaceHubPane conversationId={activeConversationId} />
       <RightInspectorPaneHost />
     </div>
@@ -256,110 +266,13 @@ function MobileHomeTopbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   );
 }
 
-function readCurrentSearchDeepLink(): ParsedWorkbenchDeepLink {
-  return parseWorkbenchDeepLink(typeof window !== 'undefined' ? window.location.search : '');
-}
-
-function resolveDeepLinkSubagentLineage(
-  target: ParsedWorkbenchDeepLink,
-  conversationId: string,
-): readonly SubagentPaneEntry[] | null {
-  if (target.isCompanion) return [buildCompanionSubagentNode(conversationId).paneEntry];
-  const state = daemonStore.getState();
-  const scopeKey = toScopeKey(conversationId, target.threadId);
-  const options = collectConversationSubagentOptions({
-    conversationId,
-    threadId: target.threadId,
-    activeTurns: state.activeTurnsByScope[scopeKey],
-    messages: state.messagesByScope[scopeKey],
-    managedRuns: state.managedHarnessesByConv[conversationId],
-  });
-  if (target.managedRunId) {
-    return options.find((o) => o.managedRunId === target.managedRunId)?.lineage ?? null;
-  }
-  if (target.subagentToolCallId) {
-    const match = options.find((o) => {
-      const ids = o.paneEntry.pathToolCallIds;
-      return ids[ids.length - 1] === target.subagentToolCallId || o.paneEntry.rootToolCallId === target.subagentToolCallId;
-    });
-    return match?.lineage ?? null;
-  }
-  return null;
-}
-
-async function applyConversationDeepLinkSelection(parsed: ParsedWorkbenchDeepLink): Promise<void> {
-  if (!parsed.convId) return;
-  if (daemonStore.getState().activeNav !== 'chat') daemonStore.setActiveNav('chat');
-  if (daemonStore.getState().activeConversationId !== parsed.convId) {
-    await daemonStore.selectConversation(parsed.convId);
-  }
-  if (parsed.threadId && daemonStore.getState().activeThreadId !== parsed.threadId) {
-    await daemonStore.openThread(parsed.convId, parsed.threadId);
-  } else if (!parsed.threadId && daemonStore.getState().activeThreadId !== null) {
-    daemonStore.closeThread();
-  }
-}
-
-function usePendingSubagentDeepLink(): void {
-  const pendingTarget = useSyncExternalStore(subscribeDeepLinkTarget, getPendingDeepLinkTarget, getPendingDeepLinkTarget);
-  const activeConversationId = useDaemonStore((s) => s.activeConversationId);
-  const convId = pendingTarget?.convId ?? '';
-  const scopeKey = convId ? toScopeKey(convId, pendingTarget?.threadId ?? null) : '';
-  const scopeMessages = useDaemonStore((s) => (scopeKey ? s.messagesByScope[scopeKey] : undefined));
-  const scopeTurns = useDaemonStore((s) => (scopeKey ? s.activeTurnsByScope[scopeKey] : undefined));
-  const managedRuns = useDaemonStore((s) => (convId ? s.managedHarnessesByConv[convId] : undefined));
-
-  useEffect(() => {
-    if (!activeConversationId || !pendingTarget || !hasDeepLinkSubagentAnchor(pendingTarget) || activeConversationId !== pendingTarget.convId) return;
-    const lineage = resolveDeepLinkSubagentLineage(pendingTarget, activeConversationId);
-    if (!lineage || lineage.length === 0) return;
-    for (const pane of lineage) daemonStore.openSubagentPane(pane);
-    clearPendingSubagentTarget();
-  }, [pendingTarget, activeConversationId, scopeMessages, scopeTurns, managedRuns]);
-}
-
-function useInitialConversationDeepLink(): void {
-  const conversations = useDaemonStore((s) => s.conversations);
-  const [navState, setNavState] = useState<{ seq: number; parsed: ParsedWorkbenchDeepLink }>(() => ({
-    seq: 0,
-    parsed: readCurrentSearchDeepLink(),
-  }));
-  const appliedSeqRef = useRef(-1);
-  usePendingSubagentDeepLink();
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onPopState = () => {
-      const next = readCurrentSearchDeepLink();
-      if (!hasDeepLinkSubagentAnchor(next)) daemonStore.clearSubagentPanes();
-      setNavState((prev) => ({ seq: prev.seq + 1, parsed: next }));
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  useEffect(() => {
-    if (appliedSeqRef.current === navState.seq || typeof window === 'undefined') return;
-    const { parsed } = navState;
-    if (!parsed.convId) {
-      appliedSeqRef.current = navState.seq;
-      setPendingDeepLinkTarget(null);
-      return;
-    }
-    if (!conversations.some((c) => c.id === parsed.convId)) return;
-    appliedSeqRef.current = navState.seq;
-    setPendingDeepLinkTarget(parsed);
-    void applyConversationDeepLinkSelection(parsed);
-  }, [conversations, navState]);
-}
-
 function useDaemonShellLifecycle(
   theme: string,
   onToggleCommandPalette: () => void,
   onOpenCommandPalette: () => void,
 ): void {
   useGlobalWorkbenchShortcuts(onToggleCommandPalette, onOpenCommandPalette);
-  useInitialConversationDeepLink();
+  useWorkbenchUrlSync();
 
   useEffect(() => {
     syncDesktopTitlebarAttr();
@@ -445,10 +358,9 @@ function useAppShellState() {
   useDaemonShellLifecycle(theme, toggleCommandPalette, openCommandPalette);
   useGlobalRunningTasksSync();
   const mobile = useMobileNavState();
-  const { effectiveCollapsed, handleExpandFromRail } = useSidebarAutoRail({
-    isMobile: mobile.isMobile, activeNav, activeConversationId, sidebarCollapsed,
-  });
+  const { effectiveCollapsed, handleExpandFromRail } = useSidebarAutoRail({ isMobile: mobile.isMobile, activeNav, activeConversationId, sidebarCollapsed });
   const isSettingsOpen = activeNav === 'settings' || activeNav === 'partners' || activeNav === 'routines';
+  useMobileTouchShell(mobile, isSettingsOpen);
   const setCollapsed = useCallback((collapsed: boolean) => {
     if (collapsed) daemonStore.setSidebarCollapsed(true);
     else handleExpandFromRail();
@@ -460,7 +372,7 @@ function useAppShellState() {
     effectiveCollapsed, isMobile: mobile.isMobile, mobileSidebarOpen: mobile.mobileSidebarOpen, isSettingsOpen, sidebarWidth,
   });
   return {
-    activeConversationId, lastError, commandPaletteOpen, setCommandPaletteOpen, mobile, effectiveCollapsed,
+    activeNav, activeConversationId, lastError, commandPaletteOpen, setCommandPaletteOpen, mobile, effectiveCollapsed,
     handleExpandFromRail, isSettingsOpen, peek, peekCtx, peekPaneProps, layout,
     showMobileHomeTopbar: mobile.isMobile && !isSettingsOpen && activeConversationId === null,
     mainError: !isSettingsOpen ? lastError : null,
@@ -469,6 +381,7 @@ function useAppShellState() {
 
 export function App() {
   const s = useAppShellState();
+  const workspaceResetKey = `${s.activeNav}:${s.activeConversationId ?? 'home'}`;
   return (
     <MobileNavContext.Provider value={s.mobile.mobileNavValue}>
       <SidebarPeekContext.Provider value={s.peekCtx}>
@@ -485,9 +398,15 @@ export function App() {
           <main className="mbot-shell__main" aria-hidden={s.isSettingsOpen ? true : undefined}>
             {s.showMobileHomeTopbar ? <MobileHomeTopbar onOpenSidebar={() => s.mobile.setMobileSidebarOpen(true)} /> : null}
             {s.mainError ? <DaemonErrorBanner message={s.mainError} dragRegion /> : null}
-            <ChatWorkspace activeConversationId={s.activeConversationId} />
+            <WorkbenchErrorBoundary scope="workspace" resetKey={workspaceResetKey}>
+              <ChatWorkspace activeConversationId={s.activeConversationId} />
+            </WorkbenchErrorBoundary>
           </main>
-          {s.isSettingsOpen ? <FullscreenSettingsLayer lastError={s.lastError} /> : null}
+          {s.isSettingsOpen ? (
+            <WorkbenchErrorBoundary scope="workspace" resetKey={workspaceResetKey}>
+              <FullscreenSettingsLayer lastError={s.lastError} />
+            </WorkbenchErrorBoundary>
+          ) : null}
           <SessionImportModal />
           <CommandPaletteDialog open={s.commandPaletteOpen} onClose={() => s.setCommandPaletteOpen(false)} />
           <GlobalFileViewerHost /><ToastContainer />

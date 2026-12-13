@@ -373,6 +373,8 @@ export function insertTriggerTokenAtCursor(
   };
 }
 
+export { filterVisibleComposerDispatches } from './composerDispatchFilter.ts';
+
 /** Formats a concise receipt badge label for a sendMessage dispatch result. */
 export function formatDispatchBadgeLabel(dispatch: MessageDispatchResult): string {
   if (dispatch.action === 'queued') {

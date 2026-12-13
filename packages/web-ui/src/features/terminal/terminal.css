@@ -1,0 +1,194 @@
+/**
+ * Purpose: Scoped styles for integrated Right-Sidebar Terminal (sub-tabs, repo picker, overlays, selection actions, touch key bar).
+ * Context: Consumes tokens.css variables with opaque solid overlay surfaces and zero GPU-stalling filter rules.
+ * Exports/Usage: Imported once by RightSidebarTerminalTab.tsx alongside @xterm/xterm/css/xterm.css.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-term-panel {
+  position: relative; display: flex; flex-direction: column; flex: 1 1 auto;
+  min-height: 0; min-width: 0; background-color: var(--bg-surface); overflow: hidden;
+}
+
+.mbot-term-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-height: 36px; padding: 4px 8px; flex-shrink: 0;
+  background-color: var(--terminal-bar-bg); border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-term-tabs {
+  display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto;
+  overflow-x: auto; scrollbar-width: none;
+}
+.mbot-term-tabs::-webkit-scrollbar { display: none; }
+
+.mbot-term-subtab {
+  position: relative; overflow: hidden; max-width: 168px; min-width: 0;
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px 0 8px;
+  border-radius: 6px; border: 1px solid transparent; background-color: transparent;
+  color: var(--text-secondary); font-size: 12px; font-weight: var(--weight-medium);
+  white-space: nowrap; flex-shrink: 0;
+}
+.mbot-term-subtab:hover { background-color: var(--bg-hover); color: var(--text-primary); }
+.mbot-term-subtab--active {
+  background-color: var(--terminal-tab-active-bg); border-color: var(--border-subtle);
+  color: var(--text-primary); font-weight: var(--weight-semibold);
+}
+.mbot-term-subtab__btn {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden;
+  border: none; background: transparent; padding: 0; color: inherit; font: inherit; cursor: pointer;
+}
+.mbot-term-subtab__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mbot-term-subtab__dot {
+  width: 6px; height: 6px; border-radius: var(--radius-full);
+  background-color: var(--status-ok); flex-shrink: 0;
+}
+.mbot-term-subtab__dot--exited { background-color: var(--text-tertiary); }
+.mbot-term-subtab__dot--warn { background-color: var(--status-warn); }
+.mbot-term-subtab__dot--error { background-color: var(--status-danger); }
+.mbot-term-subtab__unread {
+  width: 6px; height: 6px; border-radius: var(--radius-full);
+  background-color: var(--accent-thinking); flex-shrink: 0;
+}
+
+.mbot-term-subtab__close,
+.mbot-term-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  padding: 0; border: none; border-radius: 5px; background: transparent; color: var(--text-secondary);
+  cursor: pointer; flex-shrink: 0;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+.mbot-term-subtab__close { width: 16px; height: 16px; color: var(--text-tertiary); }
+.mbot-term-subtab__close:hover,
+.mbot-term-icon-btn:hover { background-color: var(--bg-hover); color: var(--text-primary); }
+.mbot-term-icon-btn--active { background-color: var(--bg-active); color: var(--text-primary); }
+
+.mbot-term-actions { display: flex; align-items: center; gap: 3px; flex-shrink: 0; margin-left: auto; }
+
+.mbot-term-safe-rm {
+  display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px;
+  border-radius: var(--radius-full); background-color: var(--status-info-soft);
+  color: var(--status-info); font-size: 10px; font-weight: var(--weight-semibold); white-space: nowrap;
+}
+
+.mbot-term-cwd-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 8px; flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle); background-color: var(--bg-surface);
+  font-size: 11px; color: var(--text-secondary);
+}
+
+.mbot-term-select {
+  min-width: 0; max-width: 240px; height: 24px; padding: 0 6px;
+  border: 1px solid var(--border-subtle); border-radius: 5px;
+  background-color: var(--bg-elevated); color: var(--text-primary);
+  font-family: var(--font-mono); font-size: 11px;
+}
+.mbot-term-cwd-row .mbot-term-select { flex: 1 1 0; max-width: none; }
+.mbot-term-cwd-row .mbot-term-select--shell { flex: 0 1 130px; }
+
+.mbot-term-searchbar,
+.mbot-term-selection-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 5px 8px; flex-shrink: 0; flex-wrap: wrap;
+  background-color: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-term-searchbar__input {
+  flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 8px;
+  border: 1px solid var(--border-subtle); border-radius: 5px;
+  background-color: var(--bg-surface); color: var(--text-primary); font-size: 12px;
+}
+.mbot-term-searchbar__input:focus { border-color: var(--focus-ring); }
+
+.mbot-term-selection-bar__text {
+  font-size: 11px; color: var(--text-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mbot-term-selection-bar__btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.mbot-term-pill-btn {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px;
+  border-radius: 5px; border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface); color: var(--text-primary);
+  font-size: 11px; font-weight: var(--weight-medium); cursor: pointer;
+}
+.mbot-term-pill-btn:hover { background-color: var(--bg-hover); border-color: var(--border-strong); }
+.mbot-term-pill-btn--primary {
+  background-color: var(--accent-cta-bg); color: var(--accent-cta-fg); border-color: transparent;
+}
+
+.mbot-term-stage {
+  position: relative; display: flex; flex: 1 1 auto; min-height: 0; min-width: 0;
+  background-color: var(--terminal-bg); color: var(--terminal-fg);
+  padding: 6px 4px 4px 8px; overflow: hidden;
+}
+.mbot-term-stage--split-horizontal { flex-direction: row; gap: 4px; }
+.mbot-term-stage--split-vertical { flex-direction: column; gap: 4px; }
+.mbot-term-pane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; border-radius: var(--radius-keycap); border: 1px solid transparent; }
+.mbot-term-stage--split-horizontal .mbot-term-pane--focused,
+.mbot-term-stage--split-vertical .mbot-term-pane--focused { border-color: var(--border-strong); }
+.mbot-term-slot { position: absolute; inset: 0; }
+.mbot-term-slot .xterm { width: 100%; height: 100%; }
+.mbot-term-slot .xterm-viewport { background-color: var(--terminal-bg) !important; }
+.mbot-term-split-hint { flex: 1 1 0; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border-subtle); border-radius: var(--radius-keycap); }
+
+.mbot-term-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  flex: 1 1 auto; width: 100%; height: 100%; padding: 20px; color: var(--text-secondary); text-align: center;
+}
+
+.mbot-term-overlay {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: var(--z-raised);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; flex-wrap: wrap;
+  border-radius: var(--radius-composer); border: 1px solid var(--border-subtle);
+  background-color: var(--terminal-overlay-bg); color: var(--terminal-fg);
+  box-shadow: var(--shadow-menu); font-size: 12px;
+}
+.mbot-term-overlay--error { border-color: var(--status-danger); }
+
+.mbot-term-touchbar {
+  display: none; align-items: center; gap: 4px; padding: 6px 8px;
+  background-color: var(--terminal-bar-bg); border-top: 1px solid var(--border-subtle);
+  overflow-x: auto; flex-shrink: 0;
+}
+.mbot-term-touchbar--forced { display: flex; }
+@media (pointer: coarse), (max-width: 768px) {
+  .mbot-term-touchbar { display: flex; }
+}
+
+.mbot-term-key {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 32px; height: 28px; padding: 0 8px;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-keycap);
+  background-color: var(--bg-elevated); color: var(--text-primary);
+  font-family: var(--font-mono); font-size: 11px; font-weight: var(--weight-medium);
+  cursor: pointer; flex-shrink: 0;
+}
+.mbot-term-key--icon { padding: 0 6px; }
+.mbot-term-key--active {
+  background-color: var(--accent-cta-bg); color: var(--accent-cta-fg); border-color: transparent;
+}
+.mbot-term-key--danger { color: var(--status-danger); background-color: var(--status-danger-soft); }
+.mbot-term-subtab__progress { position: absolute; left: 3px; right: 3px; bottom: 1px; height: 2px; border-radius: var(--radius-full); background-color: var(--border-subtle); overflow: hidden; }
+.mbot-term-subtab__progress-fill { display: block; height: 100%; background-color: var(--status-info); transition: width var(--motion-instant); }
+.mbot-term-subtab__progress-fill--error { background-color: var(--status-danger); }
+.mbot-term-subtab__progress-fill--paused { background-color: var(--status-warn); }
+.mbot-term-subtab__progress-fill--indeterminate { background-color: var(--accent-thinking); animation: mbot-term-indet 1.2s ease-in-out infinite alternate; }
+@keyframes mbot-term-indet { from { margin-left: 0%; } to { margin-left: 55%; } }
+.mbot-term-ime-preview {
+  position: absolute; z-index: var(--z-raised); pointer-events: none; max-width: 240px; padding: 2px 6px;
+  border-radius: var(--radius-keycap); border: 1px solid var(--border-strong);
+  background-color: var(--terminal-overlay-bg); color: var(--terminal-fg); box-shadow: var(--shadow-menu);
+  font-family: var(--font-mono); font-size: 13px; white-space: pre; overflow: hidden; text-overflow: ellipsis;
+}
+.mbot-term-prefs-popover {
+  position: absolute; top: 38px; right: 8px; z-index: var(--z-float); width: 260px; max-width: calc(100% - 16px); padding: 10px;
+  display: flex; flex-direction: column; gap: 8px; border-radius: var(--radius-composer);
+  border: 1px solid var(--border-strong); background-color: var(--bg-elevated);
+  color: var(--text-primary); box-shadow: var(--shadow-menu); font-size: 11px;
+}
+.mbot-term-prefs-popover__head { display: flex; align-items: center; justify-content: space-between; font-weight: var(--weight-semibold); }
+.mbot-term-prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-secondary); }
+.mbot-term-prefs-seg { display: flex; align-items: center; gap: 4px; }
+.mbot-term-prefs-val { min-width: 34px; text-align: center; font-family: var(--font-mono); color: var(--text-primary); }
+@media (max-width: 640px) { .mbot-term-safe-rm__text { display: none; } }

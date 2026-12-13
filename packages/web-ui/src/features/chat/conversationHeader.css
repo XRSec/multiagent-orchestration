@@ -291,6 +291,7 @@
 }
 
 .mbot-header-bare-btn:focus-visible,
+.mbot-header-project-badge:focus-visible,
 .mbot-crumb:focus-visible,
 .mbot-crumb-switcher-btn:focus-visible,
 .mbot-crumb-switcher__row:focus-visible {
@@ -400,9 +401,22 @@
   display: none;
 }
 
+.mbot-header-project-badge {
+  -webkit-app-region: no-drag;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; max-width: 240px; padding: 0 7px; min-width: 0; flex-shrink: 1;
+  border: 1px solid transparent; border-radius: 6px;
+  background-color: transparent; color: var(--text-primary);
+  font-size: 12.5px; font-weight: var(--weight-medium); cursor: pointer;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant);
+}
+.mbot-header-project-badge:hover { background-color: var(--bg-hover); border-color: var(--border-subtle); }
+
 @media (max-width: 768px) {
   .mbot-conv-header {
-    padding: 0 12px;
+    height: auto;
+    min-height: calc(var(--content-header-h) + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 12px 0;
     gap: 8px;
   }
 
@@ -410,8 +424,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: 40px;
+    height: 40px;
     border-radius: 8px;
     border: none;
     background: transparent;
@@ -435,9 +449,14 @@
 }
 
 @media (max-width: 640px) {
-  .mbot-conv-header { height: 44px; min-height: 44px; padding: 0 8px 0 10px; gap: 6px; }
+  .mbot-conv-header {
+    height: auto;
+    min-height: calc(var(--content-header-h) + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 10px 0 12px;
+    gap: 6px;
+  }
   .mbot-conv-header__left { gap: 4px; }
-  .mbot-header-mobile-menu-btn { width: 36px; height: 36px; }
+  .mbot-header-mobile-menu-btn { width: 40px; height: 40px; }
   .mbot-crumb-back-btn,
   .mbot-header-bare-btn { width: 34px; height: 34px; }
 
@@ -457,7 +476,7 @@
     position: fixed;
     left: 10px;
     right: 10px;
-    top: 50px;
+    top: calc(var(--content-header-h) + env(safe-area-inset-top, 0px) + 4px);
     width: auto;
     max-height: 60dvh;
   }
@@ -465,6 +484,8 @@
   .mbot-header-pill--broker { padding: 0 6px; font-size: 10.5px; gap: 4px; }
   .mbot-header-more-menu { max-width: calc(100vw - 20px); }
   .mbot-header-more-menu__item { min-height: 36px; padding: 8px 10px; }
+  .mbot-header-project-badge { min-height: 36px; min-width: 36px; max-width: 170px; padding: 0 8px; }
+  .mbot-header-project-badge__branch { max-width: 72px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

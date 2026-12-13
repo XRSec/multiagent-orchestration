@@ -83,6 +83,20 @@ export {
   type VerifyLockResult,
 } from './dispatch-tools.ts';
 export {
+  DEFAULT_PEER_COMMS_TIMEOUT_MS,
+  MAX_PEER_COMMS_TIMEOUT_MS,
+  PEER_COMMS_INVALID_INPUT_CODE,
+  PEER_COMMS_UNAVAILABLE_CODE,
+  createCodemodePeerCommsTools,
+  type CodemodePeerCommsTools,
+  type DispatchCrossConversationInput,
+  type ListPeersInput,
+  type ListPeersScope,
+  type PeerCommsToolBridge,
+  type PeerDeliveryMode,
+  type SendToPeerInput,
+} from './peer-comms-tools.ts';
+export {
   createCodemodeToolsApi,
   type CodemodeToolsApi,
   type CreateCodemodeToolsApiOptions,
@@ -108,6 +122,13 @@ export {
   type StdioMcpPoolOptions,
   type StdioMcpToolDescriptor,
 } from './stdio-mcp-pool.ts';
+export {
+  SELF_EXEC_BLOCKED_CODE,
+  SelfExecBlockedError,
+  assertNotSelfExecMcpCommand,
+  isSelfExecMcpCommand,
+  type McpSelfExecHostContext,
+} from './mcp-self-exec-guard.ts';
 export {
   CODEMODE_TOOL_SCHEMAS,
   describeCodemodeTools,

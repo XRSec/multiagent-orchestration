@@ -8,10 +8,15 @@ import { EPOCH_TAIL_VERBATIM_TURNS, type CompanionBriefResult, type CompanionDis
 import {
   formatGroupRoster,
   resolveGatedRosterBlock,
+  type GroupRosterActiveTurn,
   type GroupRosterMemberInfo,
 } from '../blackboard/group-roster-formatter.ts';
 import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
-import { buildEpochHandoffPacket, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
+import {
+  EPOCH_HANDOFF_MAX_L2_MILESTONES,
+  buildEpochHandoffPacket,
+  type EpochHandoffPacket,
+} from '../blackboard/handoff-packet.ts';
 import { recordPostTurnEntry, type GroupAffairsStore, type GroupBlackboardStore } from '../blackboard/index.ts';
 import type { DigestPatch, PartnerGroupCursorRecord } from '../blackboard/types.ts';
 import type {
@@ -237,7 +242,11 @@ export function buildCoordinatorHandoffPacket(input: {
     ...input.blackboard.listDigests({ scopeType: 'workspace', conversationId: input.conversationId, status: 'active' }),
     ...input.blackboard.listDigests({ scopeType: 'group', conversationId: input.conversationId, status: 'active' }),
   ];
-  const entries = input.blackboard.listEntries(input.conversationId, { archived: false, limit: 30, order: 'desc' }).reverse();
+  const entries = input.blackboard.listEntries(input.conversationId, {
+    archived: false,
+    limit: EPOCH_HANDOFF_MAX_L2_MILESTONES,
+    order: 'desc',
+  }).reverse();
   const recentTurns = input.blackboard.listRecentRawMessages(input.conversationId, EPOCH_TAIL_VERBATIM_TURNS).map((m) => ({
     role: m.senderKind, actor: m.senderId, content: m.content, rawMessageId: m.id,
   }));
@@ -279,6 +288,7 @@ export function resolveCoordinatorRosterBlock(input: {
   readonly fingerprints: Map<string, string>;
   readonly getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
   readonly getDispatchJobs?: (conversationId: string) => readonly DispatchJobRecord[];
+  readonly getActiveTurns?: (conversationId: string) => readonly GroupRosterActiveTurn[];
 }): string | undefined {
   const conv = input.store.getConversation(input.conversationId);
   if (!conv) return undefined;
@@ -299,6 +309,7 @@ export function resolveCoordinatorRosterBlock(input: {
     conversationKind: conv.kind,
     members,
     jobs: input.getDispatchJobs?.(input.conversationId),
+    activeTurns: input.getActiveTurns?.(input.conversationId),
   });
   return resolveGatedRosterBlock({
     fingerprints: input.fingerprints,

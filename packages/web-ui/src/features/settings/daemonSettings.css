@@ -335,6 +335,43 @@
   line-height: 1.5;
 }
 
+.mbot-daemon-host-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-daemon-host-banner__info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mbot-daemon-host-banner__title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.mbot-daemon-host-banner__title {
+  font-size: 13.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-daemon-host-banner__url {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
 .mbot-daemon-dialog-note {
   margin: 0;
   font-size: 12.5px;

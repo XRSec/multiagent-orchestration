@@ -12,10 +12,10 @@ const COMMAND_NAMES = new Set([
 ]);
 const READ_NAMES = new Set(['read_file', 'view_file', 'read', 'cat', 'open_file', 'read_resource']);
 const EDIT_NAMES = new Set([
-  'edit_file', 'write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit', 'write', 'patch', 'apply_patch',
+  'edit_file', 'write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'replace', 'replace_match', 'insert', 'edit', 'write', 'patch', 'apply_patch',
 ]);
 const SEARCH_NAMES = new Set([
-  'grep_search', 'find_by_name', 'list_dir', 'search', 'glob', 'rg', 'search_web', 'read_url_content',
+  'grep_search', 'ffgrep', 'find_by_name', 'fffind', 'list_dir', 'search', 'glob', 'rg', 'search_web', 'read_url_content',
 ]);
 const PLAN_NAMES = new Set(['update_steps', 'update_focus', 'todowrite', 'todo_write']);
 const SUBAGENT_NAMES = new Set([
@@ -50,50 +50,101 @@ function isCallActive(call: NormalizedToolCall | SubagentChildToolCall): boolean
   return status === 'running' || status === 'pending';
 }
 
-function extractCliRoleLabel(call: NormalizedToolCall | SubagentChildToolCall): string | null {
-  const key = (call.toolName || call.canonicalName || '').trim().toLowerCase();
+function isCommandCall(call: NormalizedToolCall | SubagentChildToolCall): boolean {
+  const key = (call.toolName || call.canonicalName).trim().toLowerCase();
   const canon = call.canonicalName.trim().toLowerCase();
-  if (!COMMAND_NAMES.has(key) && !COMMAND_NAMES.has(canon)) return null;
+  return COMMAND_NAMES.has(key) || COMMAND_NAMES.has(canon);
+}
+
+function extractCliRoleLabel(call: NormalizedToolCall | SubagentChildToolCall): string | null {
+  if (!isCommandCall(call)) return null;
   const cmd = pickArg(call.arguments, ['CommandLine', 'command', 'cmd', 'script']);
   const match = cmd ? CLI_SUBAGENT_CMD_RE.exec(cmd) : null;
   if (!match) return null;
-  const fileLabel = match[2]
-    ? extractBasename(match[2]).replace(/\.(md|txt)$/i, '')
-    : '';
-  return match[1] || fileLabel || (match[3] ? 'claude-resume' : 'claude-cli');
+  if (match[1]) return match[1];
+  if (match[2]) return extractBasename(match[2]).replace(/\.(md|txt)$/i, '');
+  return match[3] ? 'claude-resume' : 'claude-cli';
+}
+
+function splitMcpCanonical(canonicalName: string, prefix: string, sep: string): string | null {
+  if (!canonicalName.startsWith(prefix)) return null;
+  const parts = canonicalName.slice(prefix.length).split(sep);
+  if (parts.length < 2 || !parts[0]) return null;
+  return `${parts[0]} · ${parts.slice(1).join(sep)}`;
 }
 
 function resolveMcpDisplayLabel(call: NormalizedToolCall | SubagentChildToolCall): string | null {
-  if (call.kind !== 'mcp' && !call.canonicalName.startsWith('mcp__') && !call.canonicalName.startsWith('mcp:')) {
-    return null;
-  }
+  const isMcp = call.kind === 'mcp' || call.canonicalName.startsWith('mcp__') || call.canonicalName.startsWith('mcp:');
+  if (!isMcp) return null;
   if (call.serverName) return `${call.serverName} · ${call.toolName || call.canonicalName}`;
-  if (call.canonicalName.startsWith('mcp__')) {
-    const parts = call.canonicalName.slice(5).split('__');
-    if (parts.length >= 2) return `${parts[0]} · ${parts.slice(1).join('__')}`;
-  }
-  if (call.canonicalName.startsWith('mcp:')) {
-    const parts = call.canonicalName.slice(4).split(':');
-    if (parts.length >= 2 && parts[0]) return `${parts[0]} · ${parts.slice(1).join(':')}`;
-  }
-  return call.toolName || call.canonicalName;
+  return splitMcpCanonical(call.canonicalName, 'mcp__', '__')
+    ?? splitMcpCanonical(call.canonicalName, 'mcp:', ':')
+    ?? (call.toolName || call.canonicalName);
 }
 
-function resolveSubagentLiveTitle(call: NormalizedToolCall | SubagentChildToolCall, depth: number): string | null {
+type ActionLocale = 'en' | 'zh';
+
+const LOCALE_LABELS: Record<ActionLocale, {
+  mcp: (target: string) => string;
+  read: (base: string) => string;
+  edit: (base: string) => string;
+  command: (cmd: string) => string;
+  search: (target: string) => string;
+  plan: string;
+  other: (label: string) => string;
+  subagent: (role: string) => string;
+}> = {
+  en: {
+    mcp: (target) => `Calling ${target}…`,
+    read: (base) => (base ? `Reading ${base}…` : 'Reading file…'),
+    edit: (base) => (base ? `Editing ${base}…` : 'Editing file…'),
+    command: (cmd) => (cmd ? `Running ${cmd}…` : 'Running command…'),
+    search: (target) => (target ? `Searching ${target}…` : 'Searching workspace…'),
+    plan: 'Updating steps…',
+    other: (label) => `Running ${label}…`,
+    subagent: (role) => `Working with ${role}…`,
+  },
+  zh: {
+    mcp: (target) => `正在调用 ${target}…`,
+    read: (base) => (base ? `正在读取 ${base}…` : '正在读取文件…'),
+    edit: (base) => (base ? `正在修改 ${base}…` : '正在修改文件…'),
+    command: (cmd) => (cmd ? `正在运行 ${cmd}…` : '正在运行命令…'),
+    search: (target) => (target ? `正在搜索 ${target}…` : '正在搜索工作区…'),
+    plan: '正在更新步骤…',
+    other: (label) => `正在运行 ${label}…`,
+    subagent: (role) => `正在协同 ${role}…`,
+  },
+};
+
+function normalizeCallKey(call: NormalizedToolCall | SubagentChildToolCall): string {
+  return (call.toolName || call.canonicalName || '').trim().toLowerCase();
+}
+
+function resolveSubagentRole(call: NormalizedToolCall | SubagentChildToolCall, cliRole: string | null): string {
+  const candidates = [
+    (call as HistoricalToolCall).subagent?.subagentType,
+    cliRole,
+    pickArg(call.arguments, SUBAGENT_ROLE_KEYS),
+    call.toolName,
+    call.canonicalName,
+  ];
+  return candidates.find((v): v is string => typeof v === 'string' && v.trim().length > 0) ?? 'subagent';
+}
+
+function resolveSubagentLiveTitle(call: NormalizedToolCall | SubagentChildToolCall, depth: number, locale: ActionLocale): string | null {
   const sub = (call as HistoricalToolCall).subagent;
-  const key = (call.toolName || call.canonicalName || '').trim().toLowerCase();
+  const key = normalizeCallKey(call);
   const canon = call.canonicalName.trim().toLowerCase();
   const cliRole = extractCliRoleLabel(call);
   const isSubagent = sub !== undefined || SUBAGENT_NAMES.has(key) || SUBAGENT_NAMES.has(canon) || cliRole !== null;
   if (!isSubagent) return null;
 
-  const roleLabel =
-    sub?.subagentType || cliRole || pickArg(call.arguments, SUBAGENT_ROLE_KEYS) || call.toolName || call.canonicalName || 'subagent';
-  if (sub?.toolCalls && sub.toolCalls.length > 0 && depth < MAX_SUBAGENT_TITLE_DEPTH) {
-    const childLive = resolveLiveActionAtDepth(sub.toolCalls, depth + 1);
+  const roleLabel = resolveSubagentRole(call, cliRole);
+  if (sub?.toolCalls?.length && depth < MAX_SUBAGENT_TITLE_DEPTH) {
+    const childLive = resolveLiveActionAtDepth(sub.toolCalls, depth + 1, locale);
     if (childLive) return `${roleLabel} · ${childLive}`;
   }
-  return `Working with ${roleLabel}…`;
+  return LOCALE_LABELS[locale].subagent(roleLabel);
 }
 
 function formatSearchTarget(args: Record<string, unknown>): string {
@@ -105,47 +156,57 @@ function formatSearchTarget(args: Record<string, unknown>): string {
   return clampSingleLine(base || rawPath, 34);
 }
 
-function formatStepLiveTitle(call: NormalizedToolCall | SubagentChildToolCall): string {
+function formatStepLiveTitle(call: NormalizedToolCall | SubagentChildToolCall, locale: ActionLocale): string {
+  const fmt = LOCALE_LABELS[locale];
   const mcpLabel = resolveMcpDisplayLabel(call);
-  if (mcpLabel) return `Calling ${clampSingleLine(mcpLabel, 40)}…`;
+  if (mcpLabel) return fmt.mcp(clampSingleLine(mcpLabel, 40));
 
-  const key = (call.toolName || call.canonicalName || '').trim().toLowerCase();
+  const key = normalizeCallKey(call);
   const args = call.arguments;
-  if (READ_NAMES.has(key)) {
-    const base = extractBasename(pickArg(args, PATH_ARG_KEYS));
-    return base ? `Reading ${base}…` : 'Reading file…';
-  }
-  if (EDIT_NAMES.has(key)) {
-    const base = extractBasename(pickArg(args, PATH_ARG_KEYS));
-    return base ? `Editing ${base}…` : 'Editing file…';
-  }
-  if (COMMAND_NAMES.has(key)) {
-    const cmd = clampSingleLine(pickArg(args, ['CommandLine', 'command', 'cmd', 'script']), 36);
-    return cmd ? `Running ${cmd}…` : 'Running command…';
-  }
-  if (SEARCH_NAMES.has(key)) {
-    const target = formatSearchTarget(args);
-    return target ? `Searching ${target}…` : 'Searching workspace…';
-  }
-  if (PLAN_NAMES.has(key)) return 'Updating steps…';
+  if (READ_NAMES.has(key)) return fmt.read(extractBasename(pickArg(args, PATH_ARG_KEYS)));
+  if (EDIT_NAMES.has(key)) return fmt.edit(extractBasename(pickArg(args, PATH_ARG_KEYS)));
+  if (COMMAND_NAMES.has(key)) return fmt.command(clampSingleLine(pickArg(args, ['CommandLine', 'command', 'cmd', 'script']), 36));
+  if (SEARCH_NAMES.has(key)) return fmt.search(formatSearchTarget(args));
+  if (PLAN_NAMES.has(key)) return fmt.plan;
 
-  const label = clampSingleLine(call.toolName || call.canonicalName || 'tool', 36);
-  return `Running ${label}…`;
+  const fallback = call.toolName || call.canonicalName || 'tool';
+  return fmt.other(clampSingleLine(fallback, 36));
 }
 
 function resolveLiveActionAtDepth(
   calls: readonly (NormalizedToolCall | SubagentChildToolCall)[],
   depth: number,
+  locale: ActionLocale,
 ): string | null {
   for (let i = calls.length - 1; i >= 0; i -= 1) {
     const call = calls[i];
     if (!call || !isCallActive(call)) continue;
-    return resolveSubagentLiveTitle(call, depth) ?? formatStepLiveTitle(call);
+    return resolveSubagentLiveTitle(call, depth, locale) ?? formatStepLiveTitle(call, locale);
   }
   return null;
 }
 
 export function resolveLiveActionTitle(calls: readonly NormalizedToolCall[]): string | null {
   if (calls.length === 0) return null;
-  return resolveLiveActionAtDepth(calls, 0);
+  return resolveLiveActionAtDepth(calls, 0, 'en');
+}
+
+export function resolvePrimaryLiveActionZh(calls: readonly NormalizedToolCall[]): string | null {
+  if (calls.length === 0) return null;
+  return resolveLiveActionAtDepth(calls, 0, 'zh');
+}
+
+export function resolveLiveActionTitlesZh(calls: readonly NormalizedToolCall[]): string[] {
+  if (calls.length === 0) return [];
+  const seen = new Set<string>();
+  const titles: string[] = [];
+  for (let i = calls.length - 1; i >= 0; i -= 1) {
+    const call = calls[i];
+    if (!call || !isCallActive(call)) continue;
+    const title = resolveSubagentLiveTitle(call, 0, 'zh') ?? formatStepLiveTitle(call, 'zh');
+    if (seen.has(title)) continue;
+    seen.add(title);
+    titles.push(title);
+  }
+  return titles;
 }

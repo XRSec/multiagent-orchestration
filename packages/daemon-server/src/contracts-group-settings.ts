@@ -5,8 +5,18 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), zod, and @multiagent/agent-bridge/contracts.
  */
 import { z } from 'zod';
-import { HarnessIdSchema, PartnerIdSchema } from '@multiagent/agent-bridge/contracts';
+import {
+  HarnessIdSchema,
+  NullableAvatarHueSchema,
+  NullableAvatarValueSchema,
+  PartnerIdSchema,
+  type AvatarHue,
+} from '@multiagent/agent-bridge/contracts';
 import type { ConversationRecord } from './contracts.ts';
+import {
+  ConversationNotificationConfigSchema,
+  type ConversationNotificationConfig,
+} from './contracts-callbacks.ts';
 
 export type GroupSettingsErrorCode =
   | 'NOT_FOUND'
@@ -36,6 +46,9 @@ export const GroupExtraDirsSchema = z
 
 export interface ConversationMeta extends Record<string, unknown> {
   readonly extraDirs?: readonly string[];
+  readonly avatar?: string;
+  readonly avatarColor?: AvatarHue;
+  readonly notifications?: ConversationNotificationConfig;
 }
 
 export function normalizeExtraDirs(raw: readonly string[] | undefined, primaryCwd?: string): string[] {
@@ -59,15 +72,22 @@ export const UpdateGroupSettingsInputSchema = z
     replyMode: z.enum(['lead', 'mentioned', 'all']).optional(),
     cwd: z.string().trim().min(1).max(500).optional(),
     extraDirs: GroupExtraDirsSchema.optional(),
+    avatar: NullableAvatarValueSchema.optional(),
+    avatarColor: NullableAvatarHueSchema.optional(),
+    notifications: ConversationNotificationConfigSchema.optional(),
   })
   .refine(
     (d) =>
       d.title !== undefined ||
       d.replyMode !== undefined ||
       d.cwd !== undefined ||
-      d.extraDirs !== undefined,
+      d.extraDirs !== undefined ||
+      d.avatar !== undefined ||
+      d.avatarColor !== undefined ||
+      d.notifications !== undefined,
     {
-      message: 'At least one of title, replyMode, cwd, or extraDirs must be provided.',
+      message:
+        'At least one of title, replyMode, cwd, extraDirs, avatar, avatarColor, or notifications must be provided.',
     },
   );
 

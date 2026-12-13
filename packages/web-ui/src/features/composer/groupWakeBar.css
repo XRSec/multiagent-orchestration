@@ -1,6 +1,6 @@
 /**
- * Purpose: Subtle inline status pill bar styles for coalesced multi-member group wakes above ComposerBar.
- * Context: Replaces heavy ComposerQueuePanel drawer in multi-member group chats using tokens.css variables.
+ * Purpose: Subtle inline status pill bar styles for deduplicated multi-member group wakes above ComposerBar.
+ * Context: Complements ComposerQueuePanel in multi-member group chats using tokens.css variables with expandable previews.
  * Exports/Usage: Imported by GroupWakeBar.tsx.
  * Prerequisites: src/styles/tokens.css.
  */
@@ -8,15 +8,15 @@
 .mbot-group-wake-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   margin: 0 4px 6px;
 }
 
 .mbot-group-wake-pill {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
   max-width: 100%;
   min-height: 26px;
   padding: 3px 6px 3px 10px;
@@ -26,6 +26,21 @@
   font-family: var(--font-sans);
   font-size: 12px;
   line-height: 1.3;
+}
+
+.mbot-group-wake-pill--expanded {
+  width: 100%;
+  border-radius: 12px;
+  padding: 5px 10px 7px;
+  gap: 5px;
+}
+
+.mbot-group-wake-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 
 .mbot-group-wake-label {
@@ -49,6 +64,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   padding: 2px 8px;
   border: none;
   border-radius: var(--radius-full);
@@ -74,6 +90,16 @@
   cursor: not-allowed;
 }
 
+.mbot-group-wake-btn--toggle {
+  color: var(--text-secondary);
+  background-color: transparent;
+}
+
+.mbot-group-wake-btn--toggle:hover:not(:disabled) {
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
+}
+
 .mbot-group-wake-btn--steer {
   color: var(--status-info);
   background-color: var(--status-info-soft);
@@ -91,6 +117,27 @@
 .mbot-group-wake-btn--cancel:hover:not(:disabled) {
   color: var(--text-primary);
   background-color: var(--surface-hover);
+}
+
+.mbot-group-wake-preview {
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .mbot-group-wake-row {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .mbot-group-wake-btn {
+    min-height: 28px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -160,6 +160,7 @@ export interface RemoteAuthSessionSummary {
   readonly lastSeenAt: string;
   readonly expiresAt: string;
   readonly current?: boolean;
+  readonly scope?: RemoteSessionScope;
 }
 
 export interface RemotePairCodeResponse {
@@ -176,3 +177,51 @@ export const RemoteAuthLoginInputSchema = z.object({
 export const RemoteAuthRedeemInputSchema = z.object({
   code: z.string().trim().min(1),
 });
+
+export const GROUP_INVITE_ROLES = ['read_only', 'collaborator'] as const;
+export type GroupInviteRole = (typeof GROUP_INVITE_ROLES)[number];
+export const GroupInviteRoleSchema = z.enum(GROUP_INVITE_ROLES);
+
+export const RemoteSessionScopeSchema = z.object({
+  conversationId: z.string().trim().min(1),
+  role: GroupInviteRoleSchema,
+  inviteId: z.string().trim().min(1).optional(),
+});
+
+export type RemoteSessionScope = z.infer<typeof RemoteSessionScopeSchema>;
+
+export const CreateGroupInviteInputSchema = z.object({
+  conversationId: z.string().trim().min(1),
+  role: GroupInviteRoleSchema.default('read_only'),
+  ttlMinutes: z.number().int().min(5).max(43_200).default(1440),
+  maxUses: z.number().int().min(1).max(100).default(1),
+  label: z.string().trim().max(80).optional(),
+});
+
+export type CreateGroupInviteInput = z.input<typeof CreateGroupInviteInputSchema>;
+
+export const RedeemGroupInviteInputSchema = z.object({
+  token: z.string().trim().min(8),
+});
+
+export type RedeemGroupInviteInput = z.infer<typeof RedeemGroupInviteInputSchema>;
+
+export interface GroupInviteSummary {
+  readonly id: string;
+  readonly conversationId: string;
+  readonly role: GroupInviteRole;
+  readonly label?: string;
+  readonly maxUses: number;
+  readonly usedCount: number;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly revokedAt?: string | null;
+  readonly lastUsedAt?: string | null;
+}
+
+export interface GroupInviteIssueResponse {
+  readonly invite: GroupInviteSummary;
+  readonly token: string;
+  readonly invitePath: string;
+  readonly inviteUrl: string | null;
+}

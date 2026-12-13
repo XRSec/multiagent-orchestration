@@ -197,13 +197,22 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   async abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord> {
     const existing = this.#opts.managedStore.getRun(runId);
     if (!existing) throw new Error(`Managed harness run "${runId}" not found.`);
-    if (isTerminalStatus(existing.status)) return existing;
-    const aborted = buildAbortedRunRecord(existing);
-    this.#persistAndEmit(aborted);
     const active = this.#activeRuns.get(runId);
+    if (isTerminalStatus(existing.status) && !active) return existing;
+    const aborted = isTerminalStatus(existing.status) ? existing : buildAbortedRunRecord(existing);
+    if (!isTerminalStatus(existing.status)) this.#persistAndEmit(aborted);
     if (active) await active.handle.abort().catch(() => undefined);
+    else if (existing.daemonSessionId) await this.#abortDetachedBrokerSession(existing.daemonSessionId);
     this.#cleanupActiveRun(runId, true);
     return aborted;
+  }
+
+  async #abortDetachedBrokerSession(daemonSessionId: string): Promise<void> {
+    try {
+      const attached = await (await this.#opts.getBrokerClient()).attachSession(daemonSessionId, { afterSeq: 0 });
+      await attached.handle.abort().catch(() => undefined);
+      await attached.handle.close().catch(() => undefined);
+    } catch { /* ignore if session already closed */ }
   }
 
   async waitManagedHarnesses(runIds: readonly string[], timeoutMs?: number): Promise<ManagedHarnessRunRecord[]> {

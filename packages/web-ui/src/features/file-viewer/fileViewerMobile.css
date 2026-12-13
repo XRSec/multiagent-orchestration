@@ -116,7 +116,6 @@
   :root .mbot-file-viewer-scrim .mbot-fv-code-scroll {
     overflow-x: auto;
     overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
     font-size: 12px;
     padding: 8px 0 max(16px, env(safe-area-inset-bottom, 0px));
   }
@@ -129,7 +128,6 @@
 
   :root .mbot-file-viewer-scrim .mbot-fv-scroll {
     overflow: auto;
-    -webkit-overflow-scrolling: touch;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 

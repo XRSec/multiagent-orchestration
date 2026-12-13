@@ -276,7 +276,7 @@ test('buildMergedTimeline places pre-steer slice before steer user message and p
   }
 });
 
-test('filterQueuedDmMessages deduplicates queued DM messages until dequeued and keeps group messages visible', () => {
+test('filterQueuedDmMessages deduplicates queued DM messages and hides meta.queuedPending in both DM and group chats', () => {
   const mNormal = makeMessage({ id: 'm-1', createdAt: '2026-12-08T10:00:00.000Z', content: 'Normal' });
   const mQueuedById = makeMessage({ id: 'm-q1', createdAt: '2026-12-08T10:00:01.000Z', content: 'Queued by id' });
   const mQueuedByMeta = makeMessage({
@@ -293,8 +293,8 @@ test('filterQueuedDmMessages deduplicates queued DM messages until dequeued and 
   const dmAfterPromote = filterQueuedDmMessages([mNormal, mQueuedById], [], false);
   assert.deepEqual(dmAfterPromote.map((m) => m.id), ['m-1', 'm-q1']);
 
-  const groupUnfiltered = filterQueuedDmMessages(all, [makeQueueItem('m-q1')], true);
-  assert.deepEqual(groupUnfiltered.map((m) => m.id), ['m-1', 'm-q1', 'm-q2']);
+  const groupFiltered = filterQueuedDmMessages(all, [makeQueueItem('m-q1')], true);
+  assert.deepEqual(groupFiltered.map((m) => m.id), ['m-1', 'm-q1']);
 });
 
 test('InterleavedTurnSegments and MessageBubble SSR preserve segment ordering, steer badge, and legacy fallback', async () => {
@@ -402,7 +402,15 @@ function emitQueueAndWakeSeeds(sse: MockSseSource, cids: readonly string[]): voi
   }
   sse.emit('group_wake_updated', {
     seq: 11, conversationId: 'conv-group', threadId: null, timestamp: '2026-12-08T10:01:01.000Z',
-    payload: { type: 'group_wake_updated', conversationId: 'conv-group', threadId: null, wakes: [makeWake({ conversationId: 'conv-group', partnerId: 'alpha', count: 2 })] },
+    payload: {
+      type: 'group_wake_updated',
+      conversationId: 'conv-group',
+      threadId: null,
+      wakes: [
+        makeWake({ conversationId: 'conv-group', partnerId: 'alpha', count: 1 }),
+        makeWake({ conversationId: 'conv-group', partnerId: 'beta', count: 2 }),
+      ],
+    },
   });
   sse.emit('group_wake_updated', {
     seq: 12, conversationId: 'conv-dm', threadId: null, timestamp: '2026-12-08T10:01:02.000Z',
@@ -425,20 +433,25 @@ test('ComposerQueuePanel and GroupWakeBar enforce DM vs multi-member group UI ru
     import('../src/features/composer/GroupWakeBar.tsx'),
   ]);
 
-  assert.equal(shouldShowComposerQueuePanel(convGroup, 1), false);
+  assert.equal(shouldShowComposerQueuePanel(convGroup, 1), true);
+  assert.equal(shouldShowComposerQueuePanel(convGroup, 0), false);
   assert.equal(shouldShowComposerQueuePanel(convDm, 1), true);
   assert.equal(shouldShowComposerQueuePanel(convDedicated, 1), true);
   assert.equal(shouldShowComposerQueuePanel(convDm, 0), false);
 
-  assert.equal(renderToStaticMarkup(createElement(ComposerQueuePanel, { conversationId: 'conv-group', threadId: null })), '');
+  const groupQueueHtml = renderToStaticMarkup(createElement(ComposerQueuePanel, { conversationId: 'conv-group', threadId: null }));
   const dmQueueHtml = renderToStaticMarkup(createElement(ComposerQueuePanel, { conversationId: 'conv-dm', threadId: null }));
   const dedicatedQueueHtml = renderToStaticMarkup(createElement(ComposerQueuePanel, { conversationId: 'conv-dedicated', threadId: null }));
+  assert.match(groupQueueHtml, /data-testid="composer-queue-panel"/);
+  assert.match(groupQueueHtml, /Queued in conv-group/);
   assert.match(dmQueueHtml, /data-testid="composer-queue-panel"/);
   assert.match(dmQueueHtml, /Queued in conv-dm/);
   assert.match(dedicatedQueueHtml, /data-testid="composer-queue-panel"/);
 
   const wakeGroupHtml = renderToStaticMarkup(createElement(GroupWakeBar, { conversationId: 'conv-group', threadId: null }));
   assert.match(wakeGroupHtml, /data-testid="group-wake-bar"/);
+  assert.match(wakeGroupHtml, /Beta/);
+  assert.doesNotMatch(wakeGroupHtml, /data-partner-id="alpha"/);
   assert.match(wakeGroupHtml, /有新消息待同步/);
   assert.match(wakeGroupHtml, /\(2条\)/);
   assert.match(wakeGroupHtml, /立即引导/);

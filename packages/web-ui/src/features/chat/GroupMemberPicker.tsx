@@ -8,8 +8,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Search } from 'lucide-react';
 import { Badge, Button, Input } from '../../components/ui/index.ts';
 import type { RegisteredPartnerRecord } from '../../types/index.ts';
-import { getPartnerDisplayName, getPartnerInitial } from '../sidebar/sidebarSelectors.ts';
-import { getPartnerAvatarStyle } from './TrajectoryTree.tsx';
+import { EntityAvatar } from '../avatar/index.ts';
+import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
 
 export interface GroupMemberPickerProps {
   addable: readonly RegisteredPartnerRecord[];
@@ -69,9 +69,7 @@ function PickerPartnerRow({ partner, displayName, busy, onAdd }: {
   return (
     <div className="mbot-gmp__row" data-testid={`group-add-partner-row-${partner.partnerId}`}>
       <div className="mbot-gmp__row-main">
-        <span className="mbot-gmp__avatar" style={getPartnerAvatarStyle(partner.partnerId)} aria-hidden="true">
-          {getPartnerInitial(displayName)}
-        </span>
+        <EntityAvatar id={partner.partnerId} name={displayName} avatar={partner.avatar} avatarColor={partner.avatarColor} size="sm" />
         <div className="mbot-gmp__info">
           <div className="mbot-gmp__name-row">
             <span className="mbot-gmp__name">{displayName}</span>

@@ -14,8 +14,11 @@ tmp/
 
 # External Reference Clones & Dependencies
 extensions/*
+/documents/
 node_modules/
 dist/
+dist.staging
+.vite-verify-dist
 build/
 .DS_Store
 *.log
@@ -28,3 +31,7 @@ archive/paseo/paseo-bots-plugin-data/shared/Teams/*/agents/
 
 # Tauri Desktop Rust Build Artifacts
 packages/desktop/src-tauri/target/
+
+# TypeScript Incremental Build Info
+*.tsbuildinfo
+.tsbuildinfo

@@ -1,13 +1,18 @@
 /**
  * Purpose: 3-Layer Sandwich Handoff Packet builder and prompt formatter for 250K / manual session epoch rollovers.
  * Context: Hydrates Epoch N+1 Turn 0 with L1 verbatim G/S/U pins, L1.5 active affairs/workflow, L2 milestones, and L3 tail turns.
- * Exports/Usage: Export EpochHandoffTurn, EpochHandoffPacket, BuildEpochHandoffInput, buildEpochHandoffPacket, formatEpochHandoffPrompt.
+ * Exports/Usage: Export EPOCH_HANDOFF_MAX_L2_MILESTONES, EPOCH_HANDOFF_MAX_L3_TURN_CHARS, EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS, EpochHandoffTurn, EpochHandoffPacket, BuildEpochHandoffInput, buildEpochHandoffPacket, formatEpochHandoffPrompt.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./affair-handoff-helper.ts, ./companion-distiller.ts, and ./types.ts.
  */
 import { buildL15HandoffLines, formatL15HandoffSection } from './affair-handoff-helper.ts';
 import { EPOCH_TAIL_VERBATIM_TURNS } from './companion-distiller.ts';
 import type { BlackboardDigestRecord, BlackboardEntryRecord } from './types.ts';
 import type { GroupAffairsSnapshot, GroupWorkflowSnapshot } from './workflow-types.ts';
+
+export const EPOCH_HANDOFF_MAX_L2_MILESTONES = 20;
+export const EPOCH_HANDOFF_MAX_L3_TURN_CHARS = 1_200;
+export const EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS = 5_000;
+const L3_TRUNCATION_MARKER = '\n[...truncated; use tools.board_raw({ entrySeq }) or raw_message_id for full text...]\n';
 
 export interface EpochHandoffTurn {
   readonly role: string;
@@ -75,18 +80,52 @@ function formatMilestoneEntry(entry: BlackboardEntryRecord): string {
 
 function buildL2Milestones(input: BuildEpochHandoffInput): readonly string[] {
   if (input.l2Milestones) {
-    return input.l2Milestones.map((line) => line.trim()).filter(Boolean);
+    return input.l2Milestones.map((line) => line.trim()).filter(Boolean).slice(-EPOCH_HANDOFF_MAX_L2_MILESTONES);
   }
   if (!input.entries) return [];
   return [...input.entries]
     .sort((a, b) => a.entrySeq - b.entrySeq)
+    .slice(-EPOCH_HANDOFF_MAX_L2_MILESTONES)
     .map(formatMilestoneEntry);
+}
+
+function truncateL3TurnContent(content: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  if (content.length <= maxChars) return content;
+  if (maxChars <= L3_TRUNCATION_MARKER.length + 2) {
+    return content.slice(0, maxChars);
+  }
+  const budget = maxChars - L3_TRUNCATION_MARKER.length;
+  const headChars = Math.floor(budget / 2);
+  const tailChars = budget - headChars;
+  return `${content.slice(0, headChars)}${L3_TRUNCATION_MARKER}${tailChars > 0 ? content.slice(content.length - tailChars) : ''}`;
+}
+
+function resolveTotalTurnCharCap(lengths: readonly number[], maxTotalChars: number): number {
+  let lo = 0;
+  let hi = EPOCH_HANDOFF_MAX_L3_TURN_CHARS;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const sum = lengths.reduce((acc, len) => acc + Math.min(len, mid), 0);
+    if (sum <= maxTotalChars) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 }
 
 function buildL3TailTurns(input: BuildEpochHandoffInput): readonly EpochHandoffTurn[] {
   const turns = input.recentTurns ?? [];
   const limit = Math.max(1, input.tailTurnsLimit ?? EPOCH_TAIL_VERBATIM_TURNS);
-  return turns.length <= limit ? [...turns] : turns.slice(turns.length - limit);
+  const tail = turns.length <= limit ? turns : turns.slice(turns.length - limit);
+  const cappedLengths = tail.map((turn) => Math.min(turn.content.length, EPOCH_HANDOFF_MAX_L3_TURN_CHARS));
+  const totalChars = cappedLengths.reduce((acc, len) => acc + len, 0);
+  const perTurnCap = totalChars <= EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS
+    ? EPOCH_HANDOFF_MAX_L3_TURN_CHARS
+    : resolveTotalTurnCharCap(cappedLengths, EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS);
+  return tail.map((turn) => ({
+    ...turn,
+    content: truncateL3TurnContent(turn.content, perTurnCap),
+  }));
 }
 
 export function buildEpochHandoffPacket(input: BuildEpochHandoffInput): EpochHandoffPacket {

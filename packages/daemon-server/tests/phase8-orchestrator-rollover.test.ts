@@ -338,7 +338,7 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
       const prewarmPacket = JSON.parse(epoch0Prewarm!.handoffPacketJson!) as EpochHandoffPacket;
       assert.ok(prewarmPacket.l1VerbatimPins.some((p) => p.includes('Preserve KV prefix invariants')));
 
-      // Turn 2 -> 165K: hard rollover -> closes Epoch 0, opens Epoch 1, bumps group lease epoch
+      // Turn 2 -> 165K: hard rollover -> closes Epoch 0, opens Epoch 1 without bumping group-wide lease epoch (T113 Pillar 1)
       nextUsage = { inputTokens: 165_000, cacheReadInputTokens: 0, outputTokens: 300 };
       await coordinator.postMessage({ conversationId: conv.id, content: 'Turn hitting 165K' });
       await waitUntil(() => rig.sessions[0]!.completedCount === 2, '165K turn');
@@ -350,9 +350,9 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
       assert.equal(epochsAfter255[1]!.epochNo, 1);
       assert.equal(epochsAfter255[1]!.status, 'active');
       assert.equal(epochsAfter255[1]!.contextTokens, 0);
-      assert.ok(bb.getGroupLeaseEpoch(conv.id) >= 1);
+      assert.equal(bb.getGroupLeaseEpoch(conv.id), 0);
 
-      // Epoch 1 Turn 0 -> fresh session (no resumeExternalSessionId), snapshot + <epoch_handoff>
+      // Epoch 1 Turn 0 -> fresh session (no resumeExternalSessionId), handoff_carried + <epoch_handoff> (zero double-injection)
       nextUsage = { inputTokens: 4_000, cacheReadInputTokens: 0, outputTokens: 100 };
       await coordinator.postMessage({ conversationId: conv.id, content: 'Epoch 1 Turn 0 start' });
       await waitUntil(() => rig.sessions.length === 2 && rig.sessions[1]!.completedCount === 1, 'epoch 1 turn 0');
@@ -360,7 +360,8 @@ describe('Phase 8 Orchestrator Wiring, Telemetry & Rolling Epochs', () => {
 
       assert.equal(rig.sessions[1]!.resumeExternalSessionId, undefined);
       const epoch1Turn0 = rig.sessions[1]!.prompts[0]!;
-      assert.ok(epoch1Turn0.includes('<group_blackboard mode="snapshot"'));
+      assert.ok(epoch1Turn0.includes('<group_blackboard mode="handoff_carried"'));
+      assert.equal(epoch1Turn0.includes('<group_blackboard mode="snapshot"'), false);
       assert.ok(epoch1Turn0.includes('<epoch_handoff version="1" epoch_no="1"'));
       assert.ok(epoch1Turn0.includes('Preserve KV prefix invariants'));
       assert.ok(epoch1Turn0.includes('Turn hitting 165K'));

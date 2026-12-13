@@ -226,7 +226,7 @@ test('Suite 1.2: RightSidebarTabBar handles empty openTabs, full 6-tab bar, and 
 
   const allSixHtml = renderToStaticMarkup(
     createElement(RightSidebarTabBar, {
-      openTabs: ['files', 'tasks', 'blackboard', 'thread', 'expert', 'btw'],
+      openTabs: ['files', 'diff', 'tasks', 'blackboard', 'thread', 'expert', 'btw', 'terminal'],
       activeTab: 'files',
       maximized: true,
       isGroupChat: true,
@@ -239,7 +239,7 @@ test('Suite 1.2: RightSidebarTabBar handles empty openTabs, full 6-tab bar, and 
       onClosePanel: () => undefined,
     }),
   );
-  for (const tabId of ['files', 'tasks', 'blackboard', 'thread', 'expert', 'btw']) {
+  for (const tabId of ['files', 'diff', 'tasks', 'blackboard', 'thread', 'expert', 'btw', 'terminal']) {
     assert.ok(allSixHtml.includes(`data-testid="right-sidebar-tab-${tabId}"`), `Missing open tab ${tabId}`);
   }
   assert.equal(allSixHtml.includes('data-testid="right-sidebar-add-tab-btn"'), false);

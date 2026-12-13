@@ -6,7 +6,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
-import type { SessionAgentMode } from '../contracts.ts';
+import type { SessionAgentMode, SessionPermissionMode } from '../contracts.ts';
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -52,7 +52,7 @@ export class AcpRpcError extends Error {
 }
 
 const FORBIDDEN_FLAG_PATTERN =
-  /^--(?:gemini-dir|append-system-prompt|system-prompt-append|prompt-append|system-prompt|add-dir|agent|settings)(?:=|$)/i;
+  /^--(?:gemini-dir|append-system-prompt|system-prompt-append|prompt-append|system-prompt|add-dir|agent|settings|dangerously-skip-permissions)(?:=|$)/i;
 const EXTRA_MODEL_FLAG_PATTERN = /^(?:--model|-m)(?:=|$)/i;
 const ANTI_BILLING_SETTINGS = '{"useG1Credits":false}';
 const CLOSE_GRACE_MS = 1_500;
@@ -64,6 +64,7 @@ export interface AgyAcpSpawnOptions {
   appDataDir?: string;
   useDefaultAgent?: boolean;
   sessionMode?: SessionAgentMode;
+  permissionMode?: SessionPermissionMode;
   addDirs?: readonly string[];
   extraArgs?: string[];
 }
@@ -129,7 +130,9 @@ export function buildAgyAcpSpawnArgs(
   validateAgyExtraArgs(extraArgs);
   const args: string[] = ['--settings', ANTI_BILLING_SETTINGS];
   pushFlagPair(args, '--model', model);
-  args.push('acp', '--disable-telemetry');
+  args.push('acp');
+  if (options.permissionMode === 'bypass') args.push('--dangerously-skip-permissions');
+  args.push('--disable-telemetry');
   pushFlagPair(args, '--gemini-dir', geminiDir);
   pushFlagPair(args, '--app-data-dir', effectiveAppDataDir);
   args.push(...buildAgyAddDirArgs(options.addDirs));

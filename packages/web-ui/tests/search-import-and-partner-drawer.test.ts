@@ -53,7 +53,7 @@ test('buildCommandPaletteEntries includes unimported external sessions, excludes
       source: 'antigravity',
       externalId: 'ext-1',
       title: '排查 SSE 断线重连',
-      cwd: '/Users/dev/project-alpha',
+      cwd: '/workspace/project-alpha',
       detectedAgent: 'mtcode',
       model: 'gemini-2.5-flash',
       variantLabel: '预览版',
@@ -66,7 +66,7 @@ test('buildCommandPaletteEntries includes unimported external sessions, excludes
       source: 'claude',
       externalId: 'ext-2',
       title: '修复 Provider 密钥清空',
-      cwd: '/Users/dev/project-beta',
+      cwd: '/workspace/project-beta',
       detectedAgent: 'security-auditor',
       model: 'claude-sonnet-4-5',
       variantLabel: undefined,
@@ -200,6 +200,33 @@ test('Track T11 Pillar B & C wiring invariants and <= 500 line budget hold', () 
     'src/App.tsx',
   ];
   for (const rel of ownedFiles) {
+    const lineCount = fs.readFileSync(path.join(WEB_UI_ROOT, rel), 'utf8').split('\n').length;
+    assert.ok(lineCount <= 500, `${rel} exceeded 500 lines (${lineCount})`);
+  }
+});
+
+test('PartnerSettingsPanel mobile/desktop UI layout invariants prevent ragged chevron alignment and orphan bullet', () => {
+  const panelSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/partners/PartnerSettingsPanel.tsx'), 'utf8');
+  const partnersCss = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/partners/partners.css'), 'utf8');
+  const drawerCss = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/partners/partnerDrawer.css'), 'utf8');
+
+  assert.doesNotMatch(partnersCss, /\.mbot-cindy-menu-row__summary\s*\{\s*max-width:\s*110px/);
+  assert.match(partnersCss, /\.mbot-cindy-menu-row__label\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/);
+  assert.match(partnersCss, /\.mbot-cindy-menu-row__summary\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*margin-left:\s*auto;[^}]*text-align:\s*right;/);
+  assert.match(partnersCss, /\.mbot-cindy-detail\s*\{[^}]*background-color:\s*var\(--bg-surface\);/);
+  assert.match(partnersCss, /\.mbot-cindy-menu-card\s*\{[^}]*background-color:\s*var\(--bg-elevated\);/);
+  assert.match(drawerCss, /\.mbot-partner-drawer__hub-link\s*\{[^}]*border-radius:\s*var\(--radius-full\);/);
+
+  assert.doesNotMatch(panelSrc, /<span>·\s*\{partner\.description\}<\/span>/);
+  assert.match(panelSrc, /className="mbot-cindy-home__desc"/);
+  assert.match(panelSrc, /variant="cta"[^>]*onClick=\{onOpenChat\}/);
+  assert.match(panelSrc, /className="mbot-cindy-menu-groups"/);
+
+  for (const rel of [
+    'src/features/partners/PartnerSettingsPanel.tsx',
+    'src/features/partners/partners.css',
+    'src/features/partners/partnerDrawer.css',
+  ]) {
     const lineCount = fs.readFileSync(path.join(WEB_UI_ROOT, rel), 'utf8').split('\n').length;
     assert.ok(lineCount <= 500, `${rel} exceeded 500 lines (${lineCount})`);
   }

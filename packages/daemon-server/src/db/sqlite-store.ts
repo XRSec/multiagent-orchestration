@@ -18,6 +18,7 @@ import type {
 } from '../contracts.ts';
 import { resolveScopeAgyAccountId, UPSERT_PARTNER_SCOPE_SESSION_SQL } from './agy-account-column.ts';
 import { buildConversationUpdateParams, serializeConversationMeta } from './conversation-meta-migration.ts';
+import { buildPartnerConfigJson, UPSERT_PARTNER_SQL } from './partner-avatar-column.ts';
 import {
   asNumber, asOptString, initializeDatabase, mapConversationBase, mapHandoffRow, mapMemberRow,
   mapMessageRow, mapPartnerRow, mapPermissionTicketRow, mapRoutineRow, mapScopeSessionRow,
@@ -66,30 +67,11 @@ export class DaemonSqliteStore {
 
   // Partner Registry
   upsertPartner(record: RegisteredPartnerRecord): RegisteredPartnerRecord {
-    const configBlob = {
-      ...(record.defaultModel ? { defaultModel: record.defaultModel } : {}),
-      ...(record.defaultEffort ? { defaultEffort: record.defaultEffort } : {}),
-      ...(record.ultracode !== undefined ? { ultracode: record.ultracode } : {}),
-      ...(record.fallbackModels ? { fallbackModels: record.fallbackModels } : {}),
-      ...(record.defaultPermissionMode ? { defaultPermissionMode: record.defaultPermissionMode } : {}),
-      ...(record.mainAgent !== undefined ? { mainAgent: record.mainAgent } : {}),
-      ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
-      ...(record.guideOnly !== undefined ? { guideOnly: record.guideOnly } : {}),
-    };
-    this.db.prepare(
-      `INSERT INTO partners (partner_id, name, description, default_harness, model_tier,
-         allowed_tools_json, skills_json, mcp_servers_json, runtime_epoch_sha256, updated_at, config_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(partner_id) DO UPDATE SET
-         name = excluded.name, description = excluded.description, default_harness = excluded.default_harness,
-         model_tier = excluded.model_tier, allowed_tools_json = excluded.allowed_tools_json,
-         skills_json = excluded.skills_json, mcp_servers_json = excluded.mcp_servers_json,
-         runtime_epoch_sha256 = excluded.runtime_epoch_sha256, updated_at = excluded.updated_at,
-         config_json = excluded.config_json`,
-    ).run(
+    this.db.prepare(UPSERT_PARTNER_SQL).run(
       record.partnerId, record.name, record.description, record.defaultHarness, record.modelTier,
       JSON.stringify(record.allowedTools), JSON.stringify(record.skills), JSON.stringify(record.mcpServers),
-      record.runtimeEpochSha256, record.updatedAt, JSON.stringify(configBlob),
+      record.runtimeEpochSha256, record.updatedAt, buildPartnerConfigJson(record),
+      record.avatar ?? null, record.avatarColor ?? null,
     );
     return record;
   }

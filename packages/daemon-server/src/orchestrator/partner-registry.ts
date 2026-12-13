@@ -34,6 +34,8 @@ import {
 } from '../capabilities/index.ts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { resolvePartnerEffectiveAvatar } from '../media/avatar-value.ts';
+import type { MediaService } from '../media/media-service.ts';
 import { WorkbenchSettingsStore } from '../settings/settings-store.ts';
 import { BundledPartnerSeeder } from './bundled-partner-seeder.ts';
 
@@ -56,6 +58,7 @@ export interface PartnerRegistryManagerOptions {
   settingsStore?: WorkbenchSettingsStore;
   registerAgentsJson?: 'workspace' | 'custom' | 'none';
   customAgentsJsonPath?: string;
+  mediaService?: MediaService;
 }
 
 async function hasManifestFile(partnerDir: string): Promise<boolean> {
@@ -89,12 +92,15 @@ function toRegisteredPartnerRecord(
   snapshot: PartnerRuntimeSnapshot,
 ): RegisteredPartnerRecord {
   const m = bundle.manifest;
+  const avatar = resolvePartnerEffectiveAvatar(m.id, m.avatar);
   return {
     partnerId: m.id,
     name: m.name,
     description: m.description,
     defaultHarness,
     modelTier: m.modelTier,
+    avatar,
+    avatarColor: m.avatarColor ?? null,
     ...(m.passiveModels ? { passiveModels: { ...m.passiveModels } } : {}),
     ...(m.defaultModel ? { defaultModel: m.defaultModel } : {}),
     ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
@@ -155,6 +161,7 @@ export class PartnerRegistryManager {
   readonly #seeder: BundledPartnerSeeder;
   readonly #bundles = new Map<string, PartnerSourceBundle>();
   readonly #compiledCache = new Map<string, CompiledPartnerArtifact>();
+  #mediaService?: MediaService;
   #seedOptionalBundled = true;
 
   constructor(options: PartnerRegistryManagerOptions) {
@@ -179,6 +186,11 @@ export class PartnerRegistryManager {
       bundledPartnersDir: options.bundledPartnersDir,
     });
     this.#seedOptionalBundled = options.seedOptionalBundled ?? true;
+    this.#mediaService = options.mediaService;
+  }
+
+  setMediaService(mediaService: MediaService): void {
+    this.#mediaService = mediaService;
   }
 
   get partnersRootDir(): string { return this.#partnersRootDir; }
@@ -260,6 +272,7 @@ export class PartnerRegistryManager {
     const record = toRegisteredPartnerRecord(bundle, targetHarness, artifact.snapshot);
     const saved = this.#store.upsertPartner(record);
     syncPassiveModelsConfigBlob(this.#store, id, record.passiveModels, record.guideOnly);
+    this.#mediaService?.syncPartnerAvatarRef(id, record.avatar);
     return {
       ...saved,
       ...(record.passiveModels ? { passiveModels: record.passiveModels } : {}),
@@ -291,6 +304,7 @@ export class PartnerRegistryManager {
       }
     }
     this.#store.deleteMissingPartners(activeIds);
+    this.#mediaService?.pruneMissingPartnerRefs(activeIds);
     await pruneStaleRuntimeAgyAgents(this.runtimeAgyDir, activeIds);
     return this.#store.listPartners().map((p) => this.#withControlEnabled(p));
   }
@@ -385,6 +399,7 @@ export class PartnerRegistryManager {
       const record = toRegisteredPartnerRecord(bundle, defaultHarness, artifact.snapshot);
       this.#store.upsertPartner(record);
       syncPassiveModelsConfigBlob(this.#store, bundle.manifest.id, record.passiveModels, record.guideOnly);
+      this.#mediaService?.syncPartnerAvatarRef(bundle.manifest.id, record.avatar);
     }
   }
 

@@ -4,12 +4,14 @@
  * Exports/Usage: Export NewCollaborationHome and NewCollaborationHomeProps from './NewCollaborationHome.tsx' or './index.ts'.
  * Prerequisites: React 19, lucide-react, ./HeroComposer.tsx, ./RecentLocalSessionsStrip.tsx, ./useHeroComposerState.ts.
  */
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ChevronDown, Folder, PanelLeftOpen, Sparkles, Users } from 'lucide-react';
 import { Tooltip } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
+import { ProjectAvatar, ProjectEditorDialog, projectStore, useProjectStore } from '../projects/index.ts';
 import { useMobileNav } from '../sidebar/mobileNavContext.ts';
 import { useSidebarPeekContext } from '../sidebar/useSidebarPeek.ts';
+import { HeroBranchWorktreeCapsule } from './HeroBranchWorktreeCapsule.tsx';
 import { HeroComposer } from './HeroComposer.tsx';
 import { WorkspacePopover, useDismissiblePopover } from './HeroToolbarPopovers.tsx';
 import { RecentLocalSessionsStrip } from './RecentLocalSessionsStrip.tsx';
@@ -50,8 +52,56 @@ function StarterSuggestionRow({
   );
 }
 
-function ComposerTopWorkspaceBar({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
-  const { workspace, activePopover, togglePopover, closePopover } = controller;
+function WorkspacePickerButton({
+  cwd,
+  cwdBasename,
+  matchedProject,
+  isOpen,
+  onToggle,
+}: {
+  cwd: string;
+  cwdBasename: string;
+  matchedProject: ReturnType<typeof useHeroComposerState>['worktree']['matchedProject'];
+  isOpen: boolean;
+  onToggle: () => void;
+}) {
+  const displayName = matchedProject ? matchedProject.name : cwdBasename;
+  return (
+    <Tooltip content={cwd} side="top">
+      <button
+        type="button"
+        className={isOpen ? 'mbot-home-cwd-btn mbot-home-cwd-btn--open' : 'mbot-home-cwd-btn'}
+        aria-expanded={isOpen}
+        aria-label={`工作目录 ${displayName}`}
+        data-testid="hero-workspace-picker-btn"
+        onClick={onToggle}
+      >
+        {matchedProject ? (
+          <ProjectAvatar
+            icon={matchedProject.icon ?? matchedProject.autoIcon}
+            name={matchedProject.name}
+            seed={matchedProject.rootPath}
+            size="xs"
+          />
+        ) : (
+          <Folder size={13} aria-hidden="true" />
+        )}
+        <span className="mbot-home-cwd-btn__name">{displayName}</span>
+        <ChevronDown size={12} className="mbot-home-cwd-btn__caret" aria-hidden="true" />
+      </button>
+    </Tooltip>
+  );
+}
+
+function ComposerTopWorkspaceBar({
+  controller,
+  onOpenCreateProject,
+}: {
+  controller: ReturnType<typeof useHeroComposerState>;
+  onOpenCreateProject: () => void;
+}) {
+  const { workspace, worktree, activePopover, togglePopover, closePopover } = controller;
+  const projects = useProjectStore((s) => s.projects);
   const slotRef = useRef<HTMLDivElement | null>(null);
   useDismissiblePopover(activePopover === 'workspace' ? 'workspace' : null, slotRef, closePopover);
   const isOpen = activePopover === 'workspace';
@@ -59,28 +109,35 @@ function ComposerTopWorkspaceBar({ controller }: { controller: ReturnType<typeof
   return (
     <div className="mbot-home-composer-bar">
       <div ref={slotRef} className="mbot-home-cwd-slot">
-        <Tooltip content={workspace.cwd} side="top">
-          <button
-            type="button"
-            className={isOpen ? 'mbot-home-cwd-btn mbot-home-cwd-btn--open' : 'mbot-home-cwd-btn'}
-            aria-expanded={isOpen}
-            aria-label={`工作目录 ${workspace.cwdBasename}`}
-            onClick={() => togglePopover('workspace')}
-          >
-            <Folder size={13} aria-hidden="true" />
-            <span className="mbot-home-cwd-btn__name">{workspace.cwdBasename}</span>
-            <ChevronDown size={12} className="mbot-home-cwd-btn__caret" aria-hidden="true" />
-          </button>
-        </Tooltip>
+        <WorkspacePickerButton
+          cwd={workspace.cwd}
+          cwdBasename={workspace.cwdBasename}
+          matchedProject={worktree.matchedProject}
+          isOpen={isOpen}
+          onToggle={() => togglePopover('workspace')}
+        />
         {isOpen ? (
           <WorkspacePopover
             placement="bottom-right"
             options={workspace.options}
+            projects={projects}
             activeCwd={workspace.cwd}
+            hiddenCount={workspace.hiddenCount}
             onSelectCwd={(nextCwd) => { workspace.selectCwd(nextCwd); closePopover(); }}
+            onAddCustomCwd={(nextCwd) => { workspace.addCustomCwd(nextCwd); closePopover(); }}
+            onRemoveCwd={workspace.removeCwd}
+            onRestoreHidden={workspace.restoreHiddenCwds}
+            onCreateProject={() => { closePopover(); onOpenCreateProject(); }}
+            onEditProject={(proj) => { closePopover(); projectStore.openEditModal(proj); }}
           />
         ) : null}
       </div>
+      <HeroBranchWorktreeCapsule
+        worktree={worktree}
+        isOpen={activePopover === 'worktree'}
+        onToggle={() => togglePopover('worktree')}
+        onClose={closePopover}
+      />
     </div>
   );
 }
@@ -113,6 +170,7 @@ function HomeDesktopTopbar() {
 
 export function NewCollaborationHome({ className }: NewCollaborationHomeProps) {
   const controller = useHeroComposerState();
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const suggestions = useMemo(
     () => buildStarterSuggestions(controller.selection.selectablePartners),
     [controller.selection.selectablePartners],
@@ -132,7 +190,7 @@ export function NewCollaborationHome({ className }: NewCollaborationHomeProps) {
           </header>
 
           <div className="mbot-home__composer-stack">
-            <ComposerTopWorkspaceBar controller={controller} />
+            <ComposerTopWorkspaceBar controller={controller} onOpenCreateProject={() => setCreateProjectOpen(true)} />
             <HeroComposer controller={controller} />
           </div>
 
@@ -144,6 +202,15 @@ export function NewCollaborationHome({ className }: NewCollaborationHomeProps) {
           <RecentLocalSessionsStrip />
         </div>
       </div>
+      <ProjectEditorDialog
+        open={createProjectOpen}
+        mode="create"
+        onClose={() => setCreateProjectOpen(false)}
+        onSaved={(proj) => {
+          controller.workspace.addCustomCwd(proj.rootPath);
+          setCreateProjectOpen(false);
+        }}
+      />
     </div>
   );
 }

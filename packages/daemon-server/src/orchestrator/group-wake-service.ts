@@ -24,6 +24,7 @@ import {
   type GroupWakeEntry,
 } from './group-wake-coalescer.ts';
 import type { PooledScopeSession, StreamEmitter } from './scope-turn-handler.ts';
+import { reanchorAndRefreshQueuedMessages, syncCancelledQueuedMessages } from './queued-delivery-reanchor.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 
 export interface GroupWakeServiceOptions {
@@ -105,9 +106,17 @@ export class GroupWakeService {
   ): { cancelled: boolean; wakes: GroupWakeRecord[] } {
     this.requireConversation(conversationId);
     const normalizedThreadId = threadId ?? null;
+    const entry = this.#coalescer.getPendingWake(conversationId, normalizedThreadId, partnerId);
     const cancelled = this.#coalescer.cancelPendingWake(conversationId, normalizedThreadId, partnerId);
     if (cancelled) {
       emitGroupWakesSnapshot(this.#coalescer, this.#emitStreamEvent, conversationId, normalizedThreadId);
+      if (entry) {
+        const stillPendingIds = new Set(
+          this.#coalescer.listPendingWakes(conversationId, normalizedThreadId).flatMap((w) => w.pendingMessageIds),
+        );
+        const removableIds = entry.pendingMessageIds.filter((id) => !stillPendingIds.has(id));
+        syncCancelledQueuedMessages(this.#store, this.#emitStreamEvent, removableIds);
+      }
     }
     return {
       cancelled,
@@ -202,6 +211,7 @@ export class GroupWakeService {
     emitGroupWakesSnapshot(this.#coalescer, this.#emitStreamEvent, pooled.conversationId, pooled.threadId);
     this.#drainingScopes.add(pooled.scopeKey);
     try {
+      await this.#blackboard.awaitPendingRollovers(pooled.conversationId);
       await this.dispatchWakeEntry(target.conv, target.member, entry, 'queue');
     } catch {
       // Isolated catch-up wake failure must not crash background turn settle loop.
@@ -246,12 +256,17 @@ export class GroupWakeService {
   ): Promise<MessageDispatchResult> {
     const harness = this.#resolveEffectiveHarness(conv.id, member, entry.threadId);
     const userText = buildCoalescedCatchupPrompt(entry);
-    const promptText = this.#blackboard.assembleOutboundPrompt({
+    const assembled = this.#blackboard.assembleOutboundPromptWithMeta({
       conversationId: conv.id,
       threadId: entry.threadId,
       partnerId: member.partnerId,
       harness,
       userText,
+    });
+    await reanchorAndRefreshQueuedMessages({
+      store: this.#store,
+      emitStreamEvent: this.#emitStreamEvent,
+      messageIds: entry.pendingMessageIds,
     });
     const receipt = await this.#sessionPool.dispatchToScope({
       conversationId: conv.id,
@@ -259,9 +274,10 @@ export class GroupWakeService {
       partnerId: member.partnerId,
       harness,
       cwd: conv.cwd,
-      promptText,
+      promptText: assembled.prompt,
       routeModelId: conv.runtimeConfig?.modelOverride,
       rawPromptText: userText,
+      ...(assembled.forceFresh ? { forceFresh: true } : {}),
       deliveryMode,
       provenance: { callerId: 'operator', callerKind: 'lead', attested: true },
       targetIsLead: member.role === 'lead',

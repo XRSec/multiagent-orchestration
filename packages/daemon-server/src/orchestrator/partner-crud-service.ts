@@ -34,6 +34,8 @@ import {
 } from '../contracts.ts';
 import { ConversationMemberStore } from '../db/conversation-member-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { resolvePartnerEffectiveAvatar } from '../media/avatar-value.ts';
+import type { MediaService } from '../media/media-service.ts';
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
 import { resolveEnabledPartnerSkillIds, syncPartnerBotSkillSymlinks } from '../capabilities/index.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
@@ -44,6 +46,7 @@ export interface PartnerCrudServiceOptions {
   store: DaemonSqliteStore;
   sessionPool: PartnerSessionPool;
   settingsStore?: WorkbenchSettingsStore;
+  mediaService?: MediaService;
   emitStreamEvent?: StreamEmitter;
 }
 
@@ -179,6 +182,8 @@ function buildBuiltInPartnerDetail(partnerId: string, store: DaemonSqliteStore):
       mainAgent: true,
       subagent: false,
       mbotControlEnabled: isMbotControlAuthorized({ partnerId: id, mbotControlEnabled: existing?.mbotControlEnabled }),
+      avatar: resolvePartnerEffectiveAvatar(id, existing?.avatar),
+      ...(existing?.avatarColor ? { avatarColor: existing.avatarColor } : {}),
       nativeTools: existing?.allowedTools ?? [],
       skills: existing?.skills ?? [],
       mcpServers: existing?.mcpServers ?? [],
@@ -219,6 +224,8 @@ function buildManifestObject(
     subagent: input.subagent ?? true,
     ...(input.mbotControlEnabled !== undefined ? { mbotControlEnabled: input.mbotControlEnabled } : {}),
     ...(input.guideOnly !== undefined ? { guideOnly: input.guideOnly } : {}),
+    ...(input.avatar ? { avatar: input.avatar } : {}),
+    ...(input.avatarColor ? { avatarColor: input.avatarColor } : {}),
     inheritCustomizations: false,
     nativeTools: [...input.nativeTools],
     skillMode: 'allowlist',
@@ -264,11 +271,14 @@ function restorePartnerFiles(partnerDir: string, backup: PartnerFileBackup): voi
 function buildPartnerManifestRecord(
   manifest: PartnerSourceBundle['manifest'],
 ): PartnerDetailWithGrantsRecord['manifest'] {
+  const effectiveAvatar = resolvePartnerEffectiveAvatar(manifest.id, manifest.avatar);
   return {
     id: manifest.id,
     name: manifest.name,
     description: manifest.description,
     modelTier: manifest.modelTier,
+    ...(effectiveAvatar ? { avatar: effectiveAvatar } : {}),
+    ...(manifest.avatarColor ? { avatarColor: manifest.avatarColor } : {}),
     ...(manifest.harnessModels ? { harnessModels: manifest.harnessModels } : {}),
     ...(manifest.passiveModels ? { passiveModels: { ...manifest.passiveModels } } : {}),
     ...(manifest.defaultHarness ? { defaultHarness: manifest.defaultHarness } : {}),
@@ -313,6 +323,7 @@ export class PartnerCrudService {
   readonly #memberStore: ConversationMemberStore;
   readonly #sessionPool: PartnerSessionPool;
   readonly #settingsStore?: WorkbenchSettingsStore;
+  readonly #mediaService?: MediaService;
   readonly #emitStreamEvent?: StreamEmitter;
 
   constructor(options: PartnerCrudServiceOptions) {
@@ -320,6 +331,7 @@ export class PartnerCrudService {
     this.#memberStore = new ConversationMemberStore(options.store);
     this.#sessionPool = options.sessionPool;
     this.#settingsStore = options.settingsStore;
+    this.#mediaService = options.mediaService;
     this.#emitStreamEvent = options.emitStreamEvent;
   }
 
@@ -360,8 +372,7 @@ export class PartnerCrudService {
     const id = canonicalizePartnerId(assertValidPartnerId(parsed.id));
     const registry = this.#sessionPool.registry;
     const workspaceDir = path.join(registry.partnersRootDir, id);
-    const importedDir = path.join(registry.statePartnersDir, id);
-    if (isBuiltInPartner(id) || fs.existsSync(workspaceDir) || fs.existsSync(importedDir) || this.#store.getPartner(id)) {
+    if (isBuiltInPartner(id) || fs.existsSync(workspaceDir) || fs.existsSync(path.join(registry.statePartnersDir, id)) || this.#store.getPartner(id)) {
       throw new PartnerCrudError(409, 'CONFLICT', `Partner already exists: ${id}`);
     }
 
@@ -381,6 +392,7 @@ export class PartnerCrudService {
       await registry.syncPartner(id, targetHarness);
       await registry.reloadPartners();
       await registry.syncPartner(id, targetHarness);
+      this.#mediaService?.syncPartnerAvatarRef(id, manifest.avatar ?? null);
     } catch (error) {
       fs.rmSync(workspaceDir, { recursive: true, force: true });
       if (error instanceof PartnerCrudError) throw error;
@@ -410,10 +422,12 @@ export class PartnerCrudService {
     const nextTags = parsed.tags !== undefined ? parsed.tags : existing.manifest.tags;
     const nextSkillGrants = parsed.skillGrants !== undefined ? parsed.skillGrants : existing.manifest.skillGrants;
     const nextDelegatesTo = parsed.delegatesTo !== undefined ? parsed.delegatesTo : existing.manifest.delegatesTo;
-    const nextControlEnabled =
-      parsed.mbotControlEnabled ?? existing.manifest.mbotControlEnabled ?? (isBuiltInPartner(id) ? true : undefined);
-    const effectiveInput =
-      nextControlEnabled !== undefined ? { ...parsed, mbotControlEnabled: nextControlEnabled } : parsed;
+    const nextControlEnabled = parsed.mbotControlEnabled ?? existing.manifest.mbotControlEnabled ?? (isBuiltInPartner(id) ? true : undefined);
+    const effectiveInput = {
+      ...parsed, ...(nextControlEnabled !== undefined ? { mbotControlEnabled: nextControlEnabled } : {}),
+      avatar: (parsed.avatar !== undefined ? parsed.avatar : existing.manifest.avatar) ?? null,
+      avatarColor: (parsed.avatarColor !== undefined ? parsed.avatarColor : existing.manifest.avatarColor) ?? null,
+    };
     const manifest = buildManifestObject(id, effectiveInput, nextMcp.servers, nextSkills, nextTags, nextSkillGrants, nextDelegatesTo);
     const backup = snapshotPartnerFiles(loc.partnerDir);
     writePartnerFiles(loc.partnerDir, manifest, parsed.soulMarkdown, nextMcp);
@@ -432,6 +446,7 @@ export class PartnerCrudService {
     await registry.syncPartner(id, targetHarness);
     await registry.reloadPartners();
     await registry.syncPartner(id, targetHarness);
+    this.#mediaService?.syncPartnerAvatarRef(id, manifest.avatar ?? null);
     return this.getPartnerDetail(id);
   }
 
@@ -451,6 +466,7 @@ export class PartnerCrudService {
     cleanupCompiledArtifacts(compiledRoot, registry.runtimeAgyDir, registry.runtimeClaudeDir, id);
     const affected = this.#memberStore.removePartnerFromAllConversations(id);
     this.#store.deletePartner(id);
+    this.#mediaService?.clearPartnerAvatarRef(id);
     await registry.reloadPartners();
     for (const conv of affected) {
       this.#sessionPool.blackboardStore.deleteCursor(conv.id, id);

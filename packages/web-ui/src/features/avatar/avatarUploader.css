@@ -1,0 +1,102 @@
+/**
+ * Purpose: Scoped stylesheet for non-cropping avatar local upload, drag-drop/paste zone, quality presets, and URL icon scanner.
+ * Context: Uses 100% CSS custom properties from src/styles/tokens.css with light/dark parity and zero backdrop-filter blur.
+ * Exports/Usage: Imported directly inside AvatarCropCanvas.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-avup { display: flex; flex-direction: column; gap: 12px; }
+
+.mbot-avup__modes {
+  display: flex; align-items: center; gap: 4px; padding: 3px;
+  border-radius: var(--radius-composer); background-color: var(--bg-chip); border: 1px solid var(--border-subtle);
+}
+
+.mbot-avup__mode-btn {
+  flex: 1 1 0; height: 28px; padding: 0 10px; border: none; border-radius: 6px;
+  background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: var(--weight-medium);
+  cursor: pointer; transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+.mbot-avup__mode-btn:hover { color: var(--text-primary); }
+.mbot-avup__mode-btn--active {
+  background-color: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 1px 2px var(--border-subtle);
+}
+
+.mbot-avup__hint { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--text-secondary); }
+
+.mbot-avup__dropzone {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 24px 16px; border-radius: var(--radius-card); border: 1.5px dashed var(--border-strong);
+  background-color: var(--bg-elevated); text-align: center; cursor: pointer;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+.mbot-avup__dropzone:hover,
+.mbot-avup__dropzone--dragging { border-color: var(--focus-ring); background-color: var(--status-info-soft); }
+.mbot-avup__dropzone-icon { color: var(--text-secondary); }
+
+.mbot-avup__preview-card {
+  display: flex; align-items: flex-start; gap: 14px; padding: 12px;
+  border-radius: var(--radius-card); border: 1px solid var(--border-subtle); background-color: var(--bg-elevated);
+}
+
+.mbot-avup__preview-stage {
+  width: 128px; height: 128px; flex-shrink: 0; border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle); background-color: var(--bg-chip);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.mbot-avup__preview-img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+
+.mbot-avup__preview-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1 1 0; }
+.mbot-avup__badge-row { display: flex; align-items: center; gap: 10px; }
+
+.mbot-avup__circle-badge {
+  width: 44px; height: 44px; border-radius: var(--radius-full); overflow: hidden;
+  border: 1px solid var(--border-subtle); background-color: var(--bg-chip); flex-shrink: 0;
+}
+.mbot-avup__circle-badge img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.mbot-avup__meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mbot-avup__filename {
+  font-size: 12.5px; font-weight: var(--weight-medium); color: var(--text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mbot-avup__dims { font-size: 11px; color: var(--text-tertiary); }
+
+.mbot-avup__presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.mbot-avup__preset-btn {
+  padding: 4px 10px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface); color: var(--text-secondary); font-size: 11.5px; cursor: pointer;
+  transition: border-color var(--motion-instant), background-color var(--motion-instant), color var(--motion-instant);
+}
+.mbot-avup__preset-btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-primary); }
+.mbot-avup__preset-btn--active {
+  border-color: var(--focus-ring); background-color: var(--status-info-soft);
+  color: var(--text-primary); font-weight: var(--weight-medium);
+}
+.mbot-avup__preset-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.mbot-avup__actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mbot-avup__url-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mbot-avup__url-input-wrap { flex: 1 1 200px; min-width: 0; }
+
+.mbot-avup__candidates {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 8px; max-height: 210px; overflow-y: auto;
+}
+
+.mbot-avup__cand-card {
+  display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 6px;
+  border-radius: var(--radius-composer); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated); cursor: pointer; text-align: center;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+.mbot-avup__cand-card:hover:not(:disabled) { border-color: var(--focus-ring); background-color: var(--bg-hover); }
+.mbot-avup__cand-card:disabled { opacity: 0.55; cursor: wait; }
+
+.mbot-avup__cand-thumb {
+  width: 44px; height: 44px; border-radius: var(--radius-composer); background-color: var(--bg-chip);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.mbot-avup__cand-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mbot-avup__cand-source { font-size: 11px; font-weight: var(--weight-medium); color: var(--text-primary); line-height: 1.25; }
+.mbot-avup__cand-meta { font-size: 10.5px; color: var(--text-tertiary); }

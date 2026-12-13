@@ -22,6 +22,7 @@ export { RightSidebarEmptyState, type RightSidebarEmptyStateProps } from './Righ
 export { RightSidebarExpertTab, type RightSidebarExpertTabProps } from './RightSidebarExpertTab.tsx';
 export { RightSidebarThreadTab, type RightSidebarThreadTabProps } from './RightSidebarThreadTab.tsx';
 export { BackgroundTasksSection, type BackgroundTasksSectionProps } from './BackgroundTasksSection.tsx';
+export { BgTaskStallBadge, type BgTaskStallBadgeProps } from './BgTaskStallBadge.tsx';
 export {
   RIGHT_SIDEBAR_WIDTH_STORAGE_KEY,
   WORKSPACE_HUB_WIDTH_DEFAULT,

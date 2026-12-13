@@ -1,0 +1,141 @@
+/**
+ * Purpose: Stylesheet for shared ConversationNotificationSection and DmNotificationButton popover.
+ * Context: Flat hairline Cindy aesthetic using 100% tokens.css variables with zero backdrop-filter or hardcoded colors.
+ * Exports/Usage: Imported by ConversationNotificationSection.tsx and DmNotificationButton.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-conv-notif {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-conv-notif--compact {
+  padding: 0;
+  border: none;
+  background-color: transparent;
+}
+
+.mbot-conv-notif__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mbot-conv-notif__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-conv-notif__hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mbot-conv-notif__subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.mbot-conv-notif__label {
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-conv-notif__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-conv-notif__channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-conv-notif__channel-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-conv-notif__channel-name {
+  font-size: 12.5px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-conv-notif__empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px dashed var(--border-subtle);
+  background-color: var(--bg-elevated);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.mbot-dm-notif-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--status-info);
+  box-shadow: 0 0 0 1.5px var(--bg-surface);
+}
+
+.mbot-dm-notif-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(340px, calc(100vw - 24px));
+  padding: 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+  z-index: var(--z-float);
+}
+
+@media (max-width: 640px) {
+  .mbot-dm-notif-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: 50px;
+    width: auto;
+  }
+}

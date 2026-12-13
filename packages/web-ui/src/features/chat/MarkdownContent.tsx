@@ -29,6 +29,10 @@ import {
   parseFileReference,
   type ParsedFileReference,
 } from '../file-viewer/index.ts';
+import {
+  formatQuoteLocationLabel,
+  parseFileLineQuoteMeta,
+} from '../file-viewer/fileViewerLineQuote.ts';
 import '../file-viewer/fileViewer.css';
 import './trajectory.css';
 
@@ -67,6 +71,35 @@ function renderCodeSpan(text: string, key: string): ReactNode {
   );
 }
 
+const NON_HTTP_DANGEROUS_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:']);
+const RELATIVE_LINK_PREFIX_RE = /^(?:\/|#|\.\.?\/)/;
+
+function formatHttpLinkTooltip(trimmed: string): string {
+  try {
+    const parsed = new URL(trimmed);
+    const hostname = parsed.hostname || parsed.host || 'unknown';
+    const hasPunycode = hostname.toLowerCase().split('.').some((label) => label.startsWith('xn--'));
+    if (hasPunycode) {
+      return `⚠️ 检测到 Punycode 国际域名 (${hostname}) · 请核对真实域名 · ${parsed.href}`;
+    }
+    return `${hostname} · ${parsed.href}`;
+  } catch {
+    return `⚠️ 链接格式异常 · ${trimmed}`;
+  }
+}
+
+export function formatMarkdownLinkTooltip(href: string): string {
+  const trimmed = href.trim();
+  if (!trimmed) return '';
+  if (RELATIVE_LINK_PREFIX_RE.test(trimmed)) return `相对链接: ${trimmed}`;
+  const scheme = /^([a-z][a-z0-9+.-]*:)/i.exec(trimmed)?.[1]?.toLowerCase();
+  if (scheme && scheme !== 'http:' && scheme !== 'https:') {
+    const dangerHint = NON_HTTP_DANGEROUS_SCHEMES.has(scheme) ? ' · 高风险脚本/数据协议，请勿随意打开' : '';
+    return `⚠️ 非 HTTP(S) 链接 (${scheme})${dangerHint} · ${trimmed}`;
+  }
+  return formatHttpLinkTooltip(trimmed);
+}
+
 function renderLinkSpan(href: string, label: string, key: string): ReactNode {
   const internalLink = parseInternalWorkbenchLink(href);
   if (internalLink) {
@@ -94,8 +127,16 @@ function renderLinkSpan(href: string, label: string, key: string): ReactNode {
       </a>
     );
   }
+  const tooltip = formatMarkdownLinkTooltip(href);
   return (
-    <a key={key} className="mbot-md__link" href={href} target="_blank" rel="noopener noreferrer">
+    <a
+      key={key}
+      className="mbot-md__link"
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={tooltip || undefined}
+    >
       {label}
     </a>
   );
@@ -155,39 +196,84 @@ function useDeferredStreamingCode(code: string, streaming: boolean): boolean {
   return !streaming || debouncedCode === code;
 }
 
-const CodeBlockCard = memo(function CodeBlockCard({ lang, code, streaming = false }: { lang: string; code: string; streaming?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const showTokenized = useDeferredStreamingCode(code, streaming);
-  const lines = useMemo(() => (code.length === 0 ? [''] : code.split('\n')), [code]);
-  const lineCountLabel = code.length === 0 ? '0 lines' : lines.length === 1 ? '1 line' : `${lines.length} lines`;
-  const normalizedLang = lang.trim() ? lang.trim().toLowerCase() : 'text';
+function extractFenceInfosForCodeBlocks(markdown: string): string[] {
+  const infos: string[] = [];
+  const lines = markdown.split(/\r?\n/);
+  let inFence = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      if (!inFence) {
+        infos.push(trimmed.slice(3).trim());
+        inFence = true;
+      } else {
+        inFence = false;
+      }
+    }
+  }
+  return infos;
+}
 
+function CodeBlockHeader({
+  normalizedLang, lineCountLabel, quoteMeta, copied, onCopy,
+}: {
+  normalizedLang: string;
+  lineCountLabel: string;
+  quoteMeta: ReturnType<typeof parseFileLineQuoteMeta>;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  const quoteLocation = quoteMeta ? formatQuoteLocationLabel(quoteMeta.path, quoteMeta.startLine, quoteMeta.endLine) : null;
+  return (
+    <div className="mbot-md__code-head">
+      <div className="mbot-md__code-meta">
+        <span className="mbot-md__code-lang">{normalizedLang}</span>
+        <span className="mbot-md__code-sep" aria-hidden="true">·</span>
+        <span className="mbot-md__code-lines">{lineCountLabel}</span>
+        {quoteMeta && quoteLocation ? (
+          <button
+            type="button" className="mbot-file-ref-chip" data-testid="md-code-quote-badge"
+            title={`打开引用文件: ${quoteLocation}`}
+            onClick={() => openWorkspaceFileRef({ filePath: quoteMeta.path, line: quoteMeta.startLine })}
+          >
+            <FileText className="mbot-file-ref-chip-icon" size={12} aria-hidden="true" />
+            <span className="mbot-file-ref-chip-label">{quoteLocation}</span>
+          </button>
+        ) : null}
+      </div>
+      <button type="button" className={`mbot-md__copy-btn ${copied ? 'mbot-md__copy-btn--copied' : ''}`} onClick={onCopy} aria-label="复制代码块">
+        {copied ? <span>✓ 已复制</span> : <><Copy size={11} aria-hidden="true" /><span>复制</span></>}
+      </button>
+    </div>
+  );
+}
+
+const CodeBlockCard = memo(function CodeBlockCard({ lang, code, fenceInfo = '', streaming = false }: {
+  lang: string; code: string; fenceInfo?: string; streaming?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const quoteMeta = useMemo(() => parseFileLineQuoteMeta(fenceInfo || lang, code), [fenceInfo, lang, code]);
+  const displayCode = quoteMeta ? quoteMeta.body : code;
+  const showTokenized = useDeferredStreamingCode(displayCode, streaming);
+  const lines = useMemo(() => (displayCode.length === 0 ? [''] : displayCode.split('\n')), [displayCode]);
+  const lineCountLabel = displayCode.length === 0 ? '0 lines' : lines.length === 1 ? '1 line' : `${lines.length} lines`;
+  const normalizedLang = (quoteMeta?.language || lang).trim().toLowerCase() || 'text';
   const handleCopy = useCallback(() => {
-    void copyTextToClipboard(code).then((ok) => {
+    void copyTextToClipboard(displayCode).then((ok) => {
       if (!ok) return;
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });
-  }, [code]);
+  }, [displayCode]);
 
   return (
-    <div className="mbot-md__code-wrap">
-      <div className="mbot-md__code-head">
-        <div className="mbot-md__code-meta">
-          <span className="mbot-md__code-lang">{normalizedLang}</span>
-          <span className="mbot-md__code-sep" aria-hidden="true">·</span>
-          <span className="mbot-md__code-lines">{lineCountLabel}</span>
-        </div>
-        <button
-          type="button"
-          className={`mbot-md__copy-btn ${copied ? 'mbot-md__copy-btn--copied' : ''}`}
-          onClick={handleCopy}
-          aria-label="复制代码块"
-        >
-          {copied ? <span>✓ 已复制</span> : <><Copy size={11} aria-hidden="true" /><span>复制</span></>}
-        </button>
-      </div>
-      {showTokenized ? <CodeTokenizedBody lines={lines} lang={normalizedLang} /> : <CodePlainBody code={code} />}
+    <div
+      className={`mbot-md__code-wrap${quoteMeta ? ' mbot-md__code-wrap--quote' : ''}`}
+      data-testid={quoteMeta ? 'md-quote-code-card' : undefined}
+      style={quoteMeta ? { borderColor: 'var(--focus-ring)' } : undefined}
+    >
+      <CodeBlockHeader normalizedLang={normalizedLang} lineCountLabel={lineCountLabel} quoteMeta={quoteMeta} copied={copied} onCopy={handleCopy} />
+      {showTokenized ? <CodeTokenizedBody lines={lines} lang={normalizedLang} /> : <CodePlainBody code={displayCode} />}
     </div>
   );
 });
@@ -238,9 +324,9 @@ function renderTableBlock(
 }
 
 const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
-  block, blockKey, streaming,
+  block, blockKey, fenceInfo = '', streaming,
 }: {
-  block: MarkdownBlock; blockKey: string; streaming: boolean;
+  block: MarkdownBlock; blockKey: string; fenceInfo?: string; streaming: boolean;
 }) {
   switch (block.type) {
     case 'heading': return renderHeading(block.depth, block.spans, blockKey);
@@ -261,51 +347,58 @@ const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
           {block.lines.map((line, lineIdx) => <div key={`${blockKey}-q-${lineIdx}`}>{renderInlineSpans(line, `${blockKey}-q-${lineIdx}`)}</div>)}
         </blockquote>
       );
-    case 'code': return <CodeBlockCard lang={block.lang} code={block.code} streaming={streaming} />;
+    case 'code': return <CodeBlockCard lang={block.lang} code={block.code} fenceInfo={fenceInfo} streaming={streaming} />;
     case 'table': return renderTableBlock(block.headers, block.aligns, block.rows, blockKey);
     case 'hr': return <hr className="mbot-md__hr" />;
   }
 });
 
-const MemoSettledBlockList = memo(function MemoSettledBlockList({ blocks }: { blocks: readonly MarkdownBlock[] }) {
+function mapBlockFenceInfos(blocks: readonly MarkdownBlock[], fenceInfos: readonly string[]): string[] {
+  let codeIdx = 0;
+  return blocks.map((block) => {
+    if (block.type !== 'code') return '';
+    const info = fenceInfos[codeIdx] ?? '';
+    codeIdx += 1;
+    return info;
+  });
+}
+
+const MemoSettledBlockList = memo(function MemoSettledBlockList({
+  blocks, fenceInfos,
+}: {
+  blocks: readonly MarkdownBlock[]; fenceInfos: readonly string[];
+}) {
+  const blockFenceInfos = useMemo(() => mapBlockFenceInfos(blocks, fenceInfos), [blocks, fenceInfos]);
   return (
     <>
       {blocks.map((block, idx) => (
-        <MemoMarkdownBlock key={`md-s-${idx}`} block={block} blockKey={`md-s-${idx}`} streaming={false} />
+        <MemoMarkdownBlock key={`md-s-${idx}`} block={block} blockKey={`md-s-${idx}`} fenceInfo={blockFenceInfos[idx]} streaming={false} />
       ))}
     </>
   );
 });
 
-export const MarkdownContent = memo(function MarkdownContent({
-  content, className = '', streaming = false,
-}: MarkdownContentProps) {
+export const MarkdownContent = memo(function MarkdownContent({ content, className = '', streaming = false }: MarkdownContentProps) {
   const settledCacheRef = useRef<SettledMarkdownCache | null>(null);
-  const { settledSource, trailingSource } = useMemo(
-    () => splitMarkdownForStreaming(content, streaming),
-    [content, streaming],
-  );
+  const { settledSource, trailingSource } = useMemo(() => splitMarkdownForStreaming(content, streaming), [content, streaming]);
   const settledBlocks = useMemo(() => {
     const next = computeIncrementalSettledBlocks(settledSource, settledCacheRef.current);
     settledCacheRef.current = next;
     return next.blocks;
   }, [settledSource]);
-  const trailingBlocks = useMemo(
-    () => (trailingSource ? parseMarkdownBlocks(trailingSource) : EMPTY_BLOCKS),
-    [trailingSource],
+  const trailingBlocks = useMemo(() => (trailingSource ? parseMarkdownBlocks(trailingSource) : EMPTY_BLOCKS), [trailingSource]);
+  const settledFenceInfos = useMemo(() => extractFenceInfosForCodeBlocks(settledSource), [settledSource]);
+  const trailingFenceInfos = useMemo(
+    () => mapBlockFenceInfos(trailingBlocks, extractFenceInfosForCodeBlocks(trailingSource)),
+    [trailingBlocks, trailingSource],
   );
   const classes = ['mbot-md', className].filter(Boolean).join(' ');
 
   return (
     <div className={classes}>
-      <MemoSettledBlockList blocks={settledBlocks} />
+      <MemoSettledBlockList blocks={settledBlocks} fenceInfos={settledFenceInfos} />
       {trailingBlocks.map((block, idx) => (
-        <MemoMarkdownBlock
-          key={`md-t-${settledBlocks.length + idx}`}
-          block={block}
-          blockKey={`md-t-${settledBlocks.length + idx}`}
-          streaming={streaming}
-        />
+        <MemoMarkdownBlock key={`md-t-${settledBlocks.length + idx}`} block={block} blockKey={`md-t-${settledBlocks.length + idx}`} fenceInfo={trailingFenceInfos[idx]} streaming={streaming} />
       ))}
     </div>
   );

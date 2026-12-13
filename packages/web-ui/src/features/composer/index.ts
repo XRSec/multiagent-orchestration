@@ -39,6 +39,7 @@ export {
   detectActiveMentionQuery,
   extractMentionsFromText,
   filterMentionCandidates,
+  filterVisibleComposerDispatches,
   formatDispatchBadgeLabel,
   insertMentionAtCursor,
   insertMentionToken,

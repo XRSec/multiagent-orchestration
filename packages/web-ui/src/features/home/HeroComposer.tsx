@@ -8,6 +8,7 @@ import { useMemo, useRef } from 'react';
 import { ChevronDown, FolderOpen, X } from 'lucide-react';
 import { Button } from '../../components/ui/index.ts';
 import { AttachmentStrip, ComposerAddButton, ComposerSendButton, MentionPicker, SlashCommandPalette } from '../composer/index.ts';
+import { isMobileTouchComposerRuntime, resolveComposerEnterKeyHint } from '../composer/mobileEnterPolicy.ts';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
 import {
   PermissionModePopover,
@@ -160,8 +161,17 @@ function HeroToolbar({ controller }: { controller: ReturnType<typeof useHeroComp
   );
 }
 
-function resolveHeroPlaceholder(selection: ReturnType<typeof useHeroComposerState>['selection']): string {
-  return selection.mode === 'group' || selection.selectedIds.length >= 2
+function resolveHeroPlaceholder(
+  selection: ReturnType<typeof useHeroComposerState>['selection'],
+  isMobileTouch: boolean,
+): string {
+  const isGroup = selection.mode === 'group' || selection.selectedIds.length >= 2;
+  if (isMobileTouch) {
+    return isGroup
+      ? '描述多智能体协作目标，输入 @ 点名特定伙伴或 @all 广播'
+      : '输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同';
+  }
+  return isGroup
     ? '描述多智能体协作目标，输入 @ 点名特定伙伴或 @all 广播 · Enter 立即发车'
     : '输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同 · Enter 立即发送';
 }
@@ -193,7 +203,8 @@ function HeroComposerPickers({ controller }: { controller: ReturnType<typeof use
 }
 
 export function HeroComposer({ controller }: HeroComposerProps) {
-  const placeholder = resolveHeroPlaceholder(controller.selection);
+  const isMobileTouch = isMobileTouchComposerRuntime();
+  const placeholder = resolveHeroPlaceholder(controller.selection, isMobileTouch);
   const syncCursor = (el: HTMLTextAreaElement) => controller.setCursorPos(el.selectionStart ?? controller.draft.length);
 
   return (
@@ -212,6 +223,8 @@ export function HeroComposer({ controller }: HeroComposerProps) {
           rows={3}
           value={controller.draft}
           placeholder={placeholder}
+          disabled={controller.provisioningWorktree}
+          enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)}
           aria-label="新建协作消息输入框"
           onChange={(e) => controller.updateDraft(e.target.value, e.target.selectionStart ?? e.target.value.length)}
           onClick={(e) => syncCursor(e.currentTarget)}
@@ -222,6 +235,12 @@ export function HeroComposer({ controller }: HeroComposerProps) {
           onCompositionStart={controller.handleCompositionStart}
           onCompositionEnd={controller.handleCompositionEnd}
         />
+        {controller.provisioningWorktree ? (
+          <div className="mbot-hero-provisioning" role="status" aria-live="polite" data-testid="hero-worktree-provisioning">
+            <span className="mbot-spinner" aria-hidden="true" />
+            <span>正在创建独立 Worktree…</span>
+          </div>
+        ) : null}
         {controller.submitError ? (
           <div className="mbot-composer-error" role="alert">
             <span>{controller.submitError}</span>

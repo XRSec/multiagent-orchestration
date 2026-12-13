@@ -7,9 +7,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { ConversationRecord } from '../contracts.ts';
 import type { DispatchJobRecord } from '../contracts-dispatch.ts';
 import { escapeXmlAttr, truncateSummary } from './dispatch-queue-helpers.ts';
+import type { DispatchScopeInput } from './scope-turn-handler.ts';
 
 export const DEFAULT_MAX_CONCURRENT_DISPATCH_JOBS = 4;
 
@@ -156,4 +158,48 @@ export function resolveSettlementWakeAction(input: ResolveSettlementWakeInput): 
   }
   if (alreadyReplied) return { shouldWake: false };
   return { shouldWake: true, promptText: buildEnrichedJobSettledWakePrompt(settled, remainingActiveJobs) };
+}
+
+export type PartnerPromptAssembler = (input: {
+  conversationId: string;
+  threadId: string | null;
+  partnerId: string;
+  harness: HarnessId;
+  basePrompt: string;
+}) => { promptText: string; forceFresh?: boolean };
+
+export function buildPartnerScopeDispatchInput(params: {
+  assembler: PartnerPromptAssembler | undefined;
+  conversationId: string;
+  threadId: string | null;
+  partnerId: string;
+  harness: HarnessId;
+  cwd: string;
+  basePrompt: string;
+  callerId: string;
+  callerKind: 'lead' | 'root_worker';
+  targetIsLead: boolean;
+}): DispatchScopeInput {
+  const assembled = params.assembler
+    ? params.assembler({
+        conversationId: params.conversationId,
+        threadId: params.threadId,
+        partnerId: params.partnerId,
+        harness: params.harness,
+        basePrompt: params.basePrompt,
+      })
+    : { promptText: params.basePrompt };
+  return {
+    conversationId: params.conversationId,
+    threadId: params.threadId,
+    partnerId: params.partnerId,
+    harness: params.harness,
+    cwd: params.cwd,
+    promptText: assembled.promptText,
+    rawPromptText: params.basePrompt,
+    ...(assembled.forceFresh ? { forceFresh: true } : {}),
+    deliveryMode: 'queue',
+    provenance: { callerId: params.callerId, callerKind: params.callerKind, attested: true },
+    targetIsLead: params.targetIsLead,
+  };
 }

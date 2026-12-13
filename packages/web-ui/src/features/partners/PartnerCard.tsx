@@ -13,7 +13,8 @@ import {
   type RegisteredPartnerRecord,
   type SmartRouteRecord,
 } from '../../types/index.ts';
-import { getPartnerDisplayName, getPartnerInitial } from '../sidebar/sidebarSelectors.ts';
+import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
+import { EntityAvatar } from '../avatar/index.ts';
 import { isCustomDeletablePartner, isDefaultPartnerId } from './partnerEditorModel.ts';
 import { resolvePartnerLaunchSpec } from './partnerSoulMarkdown.ts';
 
@@ -100,12 +101,17 @@ function PartnerCardHeader({
   displayId: string;
   isDefaultAgent: boolean;
 }) {
-  const initial = getPartnerInitial(displayName);
-  const avatarClass = `mbot-partner-card__avatar${isDefaultAgent ? ' mbot-partner-card__avatar--default' : ''}`;
   return (
     <header className="mbot-partner-card__head">
       <div className="mbot-partner-card__identity-row">
-        <span className={avatarClass} aria-hidden="true">{initial}</span>
+        <EntityAvatar
+          id={partner.partnerId}
+          name={displayName}
+          avatar={partner.avatar}
+          avatarColor={partner.avatarColor}
+          size="lg"
+          className={isDefaultAgent ? 'mbot-partner-card__avatar--default' : undefined}
+        />
         <div className="mbot-partner-card__identity">
           <div className="mbot-partner-card__title-line">
             <h3 className="mbot-partner-card__name">{displayName}</h3>

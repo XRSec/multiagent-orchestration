@@ -1,0 +1,61 @@
+/**
+ * Purpose: Mobile safe-area inset polish, >=40px touch targets, and smooth swipe-drawer transform rules.
+ * Context: Sibling stylesheet to global.css (499L ceiling) imported in main.tsx; uses exclusively tokens.css variables and zero backdrop-filter.
+ * Exports/Usage: Imported once in src/main.tsx after ./styles/global.css.
+ * Prerequisites: src/styles/tokens.css, src/styles/global.css.
+ */
+
+@media (max-width: 768px) {
+  .mbot-mobile-topbar,
+  .mbot-conv-header {
+    padding-top: env(safe-area-inset-top, 0px);
+    height: auto;
+    min-height: calc(46px + env(safe-area-inset-top, 0px));
+  }
+
+  .mbot-settings-topbar {
+    padding-top: env(safe-area-inset-top, 0px);
+    height: auto;
+    min-height: calc(var(--content-header-h) + env(safe-area-inset-top, 0px));
+  }
+
+  .mbot-mobile-topbar__menu-btn,
+  .mbot-mobile-topbar__action-btn,
+  .mbot-header-mobile-menu-btn {
+    min-width: 40px;
+    min-height: 40px;
+    touch-action: manipulation;
+  }
+
+  :root .mbot-shell--mobile .mbot-sidebar-pane {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  :root .mbot-shell--mobile .mbot-sidebar-header {
+    height: 40px;
+    min-height: 40px;
+    padding: 2px 10px 0 max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-shell--mobile .mbot-sidebar-header .mbot-drag-spacer {
+    display: none;
+  }
+
+  :root .mbot-shell--mobile .mbot-top-nav {
+    padding-top: 2px;
+  }
+
+  .mbot-shell--mobile .mbot-shell__sidebar {
+    transform: translateX(calc(-100% + var(--mbot-mobile-drawer-drag-x, 0px)));
+    transition: transform var(--motion-base) var(--motion-ease-out);
+  }
+
+  .mbot-shell--mobile.mbot-shell--mobile-nav-open .mbot-shell__sidebar {
+    transform: translateX(var(--mbot-mobile-drawer-drag-x, 0px));
+  }
+
+  :root[data-mobile-drawer-dragging='true'] .mbot-shell--mobile .mbot-shell__sidebar {
+    transition: none;
+  }
+}

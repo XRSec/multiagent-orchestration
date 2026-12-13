@@ -16,6 +16,7 @@ import {
   type NormalizedToolCall,
   type SessionPermissionMode,
 } from '@multiagent/agent-bridge/contracts';
+import { TaskCallbackRequestSchema, type TaskCallbackRequest } from './contracts-callbacks.ts';
 
 export const HarnessLaunchCommandSchema = z.object({
   command: z.string(),
@@ -143,6 +144,7 @@ export const SpawnManagedHarnessBodySchema = z.object({
   timeoutMs: z.number().finite().positive().optional(),
   notifyOnComplete: z.boolean().optional(),
   affairKey: z.string().trim().min(1).nullable().optional(),
+  callback: TaskCallbackRequestSchema.optional(),
 });
 
 export interface SpawnManagedHarnessInput {
@@ -167,6 +169,7 @@ export interface SpawnManagedHarnessInput {
   readonly notifyOnComplete?: boolean;
   readonly affairKey?: string | null;
   readonly resumeExternalSessionId?: string | null;
+  readonly callback?: TaskCallbackRequest;
 }
 
 export const ContinueManagedHarnessBodySchema = z.object({

@@ -10,19 +10,51 @@ import path from 'node:path';
 import { McpServerSpecSchema, type McpServerSpec } from '@multiagent/agent-bridge/contracts';
 import { withReadOnlySqliteSnapshot } from '../imports/sqlite-snapshot.ts';
 import {
+  assertSafeCapabilityId,
   CapabilityRegistryService,
   computeContentSha256,
   parseSkillFrontmatter,
 } from './registry-service.ts';
+import {
+  decodeSkillArchiveZip,
+  discoverSkillProgressiveShards,
+  exportSkillDirectoryToArchive,
+  SkillArchiveError,
+  writeDecodedSkillArchive,
+  type DecodedSkillArchive,
+  type SkillProgressiveShards,
+} from './skill-archive-codec.ts';
 import type {
   CapabilityProbePaths,
   CapabilitySourceId,
   ImportCapabilitiesInput,
   ImportCapabilitiesResult,
   LocalCapabilityCandidate,
+  SelfOwnedSkillSummary,
   SkillPoolKind,
   SkippedCapabilityItem,
 } from './types.ts';
+
+export type SkillSummaryWithShards = SelfOwnedSkillSummary & SkillProgressiveShards;
+export type LocalCapabilityCandidateWithShards = LocalCapabilityCandidate & Partial<SkillProgressiveShards>;
+
+export interface ImportSkillArchiveOptions {
+  readonly skillId?: string;
+  readonly filename?: string;
+  readonly overwrite?: boolean;
+  readonly pool?: SkillPoolKind;
+  readonly source?: string;
+  readonly maxFiles?: number;
+  readonly maxUncompressedBytes?: number;
+}
+
+export interface ExportSkillArchiveResult {
+  readonly skillId: string;
+  readonly filename: string;
+  readonly archive: Buffer;
+  readonly shards: SkillProgressiveShards;
+  readonly summary: SkillSummaryWithShards;
+}
 
 type ExternalSource = Exclude<CapabilitySourceId, 'self'>;
 
@@ -64,9 +96,9 @@ function scanSkillsDirectory(
   dirPath: string,
   source: ExternalSource,
   ownedHashes: Map<string, string>,
-): LocalCapabilityCandidate[] {
+): LocalCapabilityCandidateWithShards[] {
   if (!fs.existsSync(dirPath)) return [];
-  const results: LocalCapabilityCandidate[] = [];
+  const results: LocalCapabilityCandidateWithShards[] = [];
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.endsWith('.lock') || !SAFE_ID_RE.test(entry.name)) continue;
     const skillDir = path.join(dirPath, entry.name);
@@ -76,6 +108,7 @@ function scanSkillsDirectory(
     const contentSha256 = computeContentSha256(raw);
     const { name, description } = parseSkillFrontmatter(raw.toString('utf8'), entry.name);
     const ownedHash = ownedHashes.get(entry.name);
+    const shards = discoverSkillProgressiveShards(skillDir);
     results.push({
       kind: 'skill',
       id: entry.name,
@@ -87,6 +120,7 @@ function scanSkillsDirectory(
       skillDir,
       alreadyOwned: ownedHash !== undefined,
       conflict: ownedHash !== undefined && ownedHash !== contentSha256,
+      ...shards,
     });
   }
   return results;
@@ -201,7 +235,7 @@ export function scanLocalCapabilities(
   registry: CapabilityRegistryService,
   paths?: CapabilityProbePaths,
   pool: SkillPoolKind = 'global',
-): LocalCapabilityCandidate[] {
+): LocalCapabilityCandidateWithShards[] {
   const resolved = resolveProbePaths(paths);
   const ownedHashes = new Map(registry.listSkills(pool).map((s) => [s.id, s.contentSha256]));
   const ownedSpecs = new Map(registry.listMcpServers().map((m) => [m.id, m.spec]));
@@ -258,11 +292,104 @@ export function importLocalCapabilities(
     }
     seenKeys.add(dedupKey);
     if (candidate.kind === 'skill' && candidate.skillDir) {
-      importedSkills.push(registry.importSkillDir(candidate.id, candidate.skillDir, { source: candidate.source, pool: targetPool }));
+      const imported = registry.importSkillDir(candidate.id, candidate.skillDir, { source: candidate.source, pool: targetPool });
+      const shards = discoverSkillProgressiveShards(path.dirname(imported.filePath));
+      importedSkills.push({ ...imported, ...shards });
     } else if (candidate.kind === 'mcp' && candidate.mcpSpec) {
       registry.upsertMcpServer(candidate.id, candidate.mcpSpec, { source: candidate.source });
       importedMcpServers.push(candidate.id);
     }
   }
   return { importedSkills, importedMcpServers, skipped };
+}
+
+function slugifySkillIdCandidate(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .replace(/\.{2,}/g, '.');
+  return cleaned.slice(0, 120);
+}
+
+function resolveArchiveSkillId(
+  decoded: DecodedSkillArchive,
+  options?: ImportSkillArchiveOptions,
+): string {
+  if (options?.skillId?.trim()) {
+    return assertSafeCapabilityId(options.skillId);
+  }
+  if (decoded.detectedRootName) {
+    if (SAFE_ID_RE.test(decoded.detectedRootName)) return assertSafeCapabilityId(decoded.detectedRootName);
+    const slug = slugifySkillIdCandidate(decoded.detectedRootName);
+    if (slug && SAFE_ID_RE.test(slug)) return assertSafeCapabilityId(slug);
+  }
+  if (options?.filename?.trim()) {
+    const base = path.posix.basename(options.filename.trim().replace(/\\/g, '/'));
+    const stem = base.replace(/\.(?:skill|zip)$/i, '');
+    if (SAFE_ID_RE.test(stem)) return assertSafeCapabilityId(stem);
+    const slug = slugifySkillIdCandidate(stem);
+    if (slug && SAFE_ID_RE.test(slug)) return assertSafeCapabilityId(slug);
+  }
+  const { name } = parseSkillFrontmatter(decoded.skillMdContent, '');
+  if (name && SAFE_ID_RE.test(name)) return assertSafeCapabilityId(name);
+  const slug = slugifySkillIdCandidate(name);
+  if (slug && SAFE_ID_RE.test(slug)) return assertSafeCapabilityId(slug);
+  throw new SkillArchiveError('INVALID_SKILL_ID', 'Unable to resolve a safe skill id from archive or filename.');
+}
+
+export function importSkillArchiveToRegistry(
+  registry: CapabilityRegistryService,
+  archiveBuffer: Buffer,
+  options?: ImportSkillArchiveOptions,
+): SkillSummaryWithShards {
+  const decoded = decodeSkillArchiveZip(archiveBuffer, {
+    maxFiles: options?.maxFiles,
+    maxUncompressedBytes: options?.maxUncompressedBytes,
+  });
+  const safeId = resolveArchiveSkillId(decoded, options);
+  const targetPool: SkillPoolKind = options?.pool ?? 'global';
+  const poolRoot = targetPool === 'bot' ? registry.botSkillsDir : registry.skillsDir;
+  const targetDir = path.join(poolRoot, safeId);
+  if (fs.existsSync(path.join(targetDir, 'SKILL.md')) && !options?.overwrite) {
+    throw new SkillArchiveError('SKILL_ALREADY_EXISTS', `Skill "${safeId}" already exists in ${targetPool} pool.`, 409);
+  }
+  const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-skill-archive-'));
+  try {
+    writeDecodedSkillArchive(decoded, stagingDir);
+    const imported = registry.importSkillDir(safeId, stagingDir, {
+      source: options?.source ?? 'self',
+      pool: targetPool,
+    });
+    const shards = discoverSkillProgressiveShards(path.dirname(imported.filePath));
+    return { ...imported, ...shards };
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+  }
+}
+
+export function exportSkillArchiveFromRegistry(
+  registry: CapabilityRegistryService,
+  skillId: string,
+  options?: { pool?: SkillPoolKind; wrapInRootDir?: boolean },
+): ExportSkillArchiveResult {
+  const safeId = assertSafeCapabilityId(skillId);
+  const skill = registry.getSkill(safeId, options?.pool ? { pool: options.pool } : undefined);
+  if (!skill) {
+    throw new SkillArchiveError('SKILL_NOT_FOUND', `Skill not found: ${safeId}`, 404);
+  }
+  const skillDir = path.dirname(skill.filePath);
+  const shards = discoverSkillProgressiveShards(skillDir);
+  const archive = exportSkillDirectoryToArchive(skillDir, {
+    rootDirName: options?.wrapInRootDir === false ? undefined : safeId,
+    wrapInRootDir: options?.wrapInRootDir,
+  });
+  return {
+    skillId: safeId,
+    filename: `${safeId}.skill`,
+    archive,
+    shards,
+    summary: { ...skill, ...shards },
+  };
 }

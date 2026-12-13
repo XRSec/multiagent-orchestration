@@ -227,7 +227,10 @@ test('PUT /api/engines/antigravity/allocations updates store snapshot via update
               : {}),
           };
         });
-        res.end(JSON.stringify({ ok: true, data: { ok: true, snapshot: makeSnap() } }));
+        const snap = makeSnap();
+        // Match real daemon-server PUT /api/engines/antigravity/allocations response ({ ok: true, data: snapshot, snapshot })
+        const legacyWrapped = body?.strategy === "round-robin";
+        res.end(JSON.stringify(legacyWrapped ? { ok: true, data: { ok: true, snapshot: snap } } : { ok: true, data: snap, snapshot: snap }));
         return;
       }
       res.statusCode = 404;
@@ -258,6 +261,9 @@ test('PUT /api/engines/antigravity/allocations updates store snapshot via update
     const updatedPixel = store.getState().agyAccounts.find((a) => a.id === 'p1');
     assert.equal(updatedPixel?.plan, 'pixel-pro');
     assert.deepEqual(updatedPixel?.modelWeights, { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
+    const okLegacy = await store.updateAntigravityAllocations!(toUpdateAllocationsPayload(edited, 'round-robin'));
+    assert.equal(okLegacy, true);
+    assert.equal(store.getState().agyPoolStrategy, 'round-robin');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

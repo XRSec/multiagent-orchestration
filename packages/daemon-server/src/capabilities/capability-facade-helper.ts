@@ -16,8 +16,15 @@ import {
   safeRealpath,
   type DiscoveredSkillSummary,
 } from './gemini-skill-discovery.ts';
-import { importLocalCapabilities } from './local-importer.ts';
+import {
+  exportSkillArchiveFromRegistry,
+  importLocalCapabilities,
+  importSkillArchiveToRegistry,
+  type ExportSkillArchiveResult,
+  type SkillSummaryWithShards,
+} from './local-importer.ts';
 import { assertSafeCapabilityId, type CapabilityRegistryService } from './registry-service.ts';
+import { discoverSkillProgressiveShards, type SkillProgressiveShards } from './skill-archive-codec.ts';
 import type {
   CapabilityProbePaths,
   ImportCapabilitiesInput,
@@ -25,6 +32,30 @@ import type {
   SelfOwnedSkillSummary,
   SkillPoolKind,
 } from './types.ts';
+
+export type DiscoveredSkillSummaryWithShards = DiscoveredSkillSummary & SkillProgressiveShards;
+
+export interface CompactSkillManifestEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly skillMdPath: string;
+}
+
+export interface ImportSkillArchiveParams {
+  readonly archiveBuffer: Buffer;
+  readonly filename?: string;
+  readonly skillId?: string;
+  readonly overwrite?: boolean;
+  readonly pool?: SkillPoolKind;
+  readonly partnerId?: string;
+}
+
+export interface ExportSkillArchiveParams {
+  readonly id: string;
+  readonly pool?: SkillPoolKind;
+  readonly wrapInRootDir?: boolean;
+}
 
 export interface CapabilityDiscoveryContext {
   readonly stateDir: string;
@@ -137,23 +168,45 @@ function bindSkillToPartnerManifestSync(
   return partnerId;
 }
 
+export function projectCompactSkillManifestEntries(
+  entries: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly description: string;
+    readonly skillMdPath: string;
+  }>,
+): CompactSkillManifestEntry[] {
+  return [...entries]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      description: entry.description,
+      skillMdPath: entry.skillMdPath,
+    }));
+}
+
 export async function listDiscoveredSkillEntries(
   ctx: CapabilityDiscoveryContext,
   query?: ListDiscoveredSkillsQuery,
-): Promise<DiscoveredSkillSummary[]> {
+): Promise<DiscoveredSkillSummaryWithShards[]> {
   const cwd = resolveEffectiveCwd(ctx.registry.workspaceRoot, query?.cwd);
   const partnerDir = resolvePartnerDir(ctx, query?.partnerId);
-  return discoverMergedSkills({
+  const entries = discoverMergedSkills({
     cwd,
     stateDir: ctx.stateDir,
     ...(partnerDir ? { partnerDir } : {}),
   });
+  return entries.map((entry) => ({
+    ...entry,
+    ...discoverSkillProgressiveShards(entry.sourceDir),
+  }));
 }
 
 export async function importDiscoveredSkillEntry(
   ctx: CapabilityDiscoveryContext,
   input: ImportDiscoveredSkillParams,
-): Promise<SelfOwnedSkillSummary> {
+): Promise<SkillSummaryWithShards> {
   const safeId = assertSafeCapabilityId(input.id);
   if (input.sourceDir.includes('\0')) throw new Error('Invalid sourceDir parameter.');
   const cwd = resolveEffectiveCwd(ctx.registry.workspaceRoot, input.cwd);
@@ -194,20 +247,55 @@ export async function importDiscoveredSkillEntry(
     await ctx.registry.syncPartner?.(partnerId);
     await ctx.registry.reloadPartners?.();
   }
-  return summary;
+  return {
+    ...summary,
+    ...discoverSkillProgressiveShards(path.dirname(summary.filePath)),
+  };
 }
 
 export function upsertCapabilitySkillEntry(
   ctx: CapabilityDiscoveryContext,
   input: UpsertCapabilitySkillParams,
-): SelfOwnedSkillSummary {
+): SkillSummaryWithShards {
   const targetPool: SkillPoolKind = input.pool ?? 'global';
   const summary = ctx.capabilityRegistry.upsertSkill(input.id, input.content, { pool: targetPool });
   if (input.partnerId?.trim()) {
     const partnerId = bindSkillToPartnerManifestSync(ctx, input.partnerId, summary.id, targetPool);
     void ctx.registry.syncPartner?.(partnerId).then(() => ctx.registry.reloadPartners?.()).catch(() => {});
   }
+  return {
+    ...summary,
+    ...discoverSkillProgressiveShards(path.dirname(summary.filePath)),
+  };
+}
+
+export async function importSkillArchiveEntry(
+  ctx: CapabilityDiscoveryContext,
+  input: ImportSkillArchiveParams,
+): Promise<SkillSummaryWithShards> {
+  const targetPool: SkillPoolKind = input.pool ?? 'global';
+  const summary = importSkillArchiveToRegistry(ctx.capabilityRegistry, input.archiveBuffer, {
+    filename: input.filename,
+    skillId: input.skillId,
+    overwrite: input.overwrite,
+    pool: targetPool,
+  });
+  if (input.partnerId?.trim()) {
+    const partnerId = bindSkillToPartnerManifestSync(ctx, input.partnerId, summary.id, targetPool);
+    await ctx.registry.syncPartner?.(partnerId);
+    await ctx.registry.reloadPartners?.();
+  }
   return summary;
+}
+
+export function exportSkillArchiveEntry(
+  ctx: Pick<CapabilityDiscoveryContext, 'capabilityRegistry'>,
+  input: ExportSkillArchiveParams,
+): ExportSkillArchiveResult {
+  return exportSkillArchiveFromRegistry(ctx.capabilityRegistry, input.id, {
+    pool: input.pool,
+    wrapInRootDir: input.wrapInRootDir,
+  });
 }
 
 export function importLocalCapabilitiesEntry(

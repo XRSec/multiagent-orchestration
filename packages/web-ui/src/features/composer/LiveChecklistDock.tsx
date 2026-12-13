@@ -14,6 +14,68 @@ export interface LiveChecklistDockProps {
   hasRunningTurn: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
+  activeTurnId?: string | null;
+}
+
+export interface ChecklistStepLike {
+  readonly id?: string;
+  readonly status: string;
+}
+
+export interface ChecklistDockInput {
+  readonly visible?: boolean;
+  readonly turnId?: string | null;
+  readonly completedSteps?: number;
+  readonly totalSteps?: number;
+  readonly queueDepth?: number;
+  readonly rows?: readonly ChecklistStepLike[];
+  readonly steps?: readonly ChecklistStepLike[];
+}
+
+function isFinishedChecklistStatus(status: string): boolean {
+  const clean = status.trim().toLowerCase();
+  return clean === 'done' || clean === 'skipped' || clean === 'completed';
+}
+
+function inferChecklistTurnId(checklist: LiveChecklistState | ChecklistDockInput, items: readonly ChecklistStepLike[]): string | null {
+  const rawTurnId = 'turnId' in checklist ? checklist.turnId : undefined;
+  const explicit = typeof rawTurnId === 'string' ? rawTurnId.trim() : '';
+  if (explicit) return explicit;
+  const turnIds = new Set<string>();
+  for (const item of items) {
+    if (typeof item.id !== 'string') continue;
+    const match = /^(?:tool|turn):([^:]+):/.exec(item.id);
+    if (match?.[1]) turnIds.add(match[1]);
+  }
+  return turnIds.size === 1 ? [...turnIds][0] : null;
+}
+
+/**
+ * Orca #65468: Auto-dismisses a finished prior-turn checklist when the next turn starts or activeTurnId advances.
+ */
+export function shouldShowChecklistDock(
+  checklist: LiveChecklistState | ChecklistDockInput | null | undefined,
+  activeTurnId?: string | null,
+  isRunning?: boolean,
+): boolean {
+  if (!checklist || checklist.visible === false) return false;
+  const rawSteps = 'steps' in checklist ? checklist.steps : undefined;
+  const items: readonly ChecklistStepLike[] = rawSteps ?? checklist.rows ?? [];
+  const queueDepth = checklist.queueDepth ?? 0;
+  const totalSteps = checklist.totalSteps ?? items.length;
+  if (items.length === 0 && totalSteps === 0 && queueDepth === 0) return false;
+  if (queueDepth > 0) return true;
+
+  const allFinished = items.length > 0
+    ? items.every((item) => isFinishedChecklistStatus(item.status))
+    : totalSteps > 0 && (checklist.completedSteps ?? 0) >= totalSteps;
+  if (!allFinished) return true;
+
+  const cleanActiveTurnId = typeof activeTurnId === 'string' ? activeTurnId.trim() : '';
+  const checklistTurnId = inferChecklistTurnId(checklist, items);
+  if (checklistTurnId && cleanActiveTurnId && checklistTurnId !== cleanActiveTurnId) return false;
+  if (isRunning === true && (!checklistTurnId || !cleanActiveTurnId || checklistTurnId !== cleanActiveTurnId)) return false;
+  return true;
 }
 
 function RowStatusIcon({ status }: { status: ChecklistRowStatus }) {
@@ -52,14 +114,16 @@ export function LiveChecklistDock({
   hasRunningTurn,
   expanded,
   onToggleExpand,
+  activeTurnId,
 }: LiveChecklistDockProps) {
-  const dockClasses = state.visible ? 'mbot-checklist-dock' : 'mbot-checklist-dock mbot-checklist-dock--hidden';
+  const isVisible = shouldShowChecklistDock(state, activeTurnId, hasRunningTurn);
+  const dockClasses = isVisible ? 'mbot-checklist-dock' : 'mbot-checklist-dock mbot-checklist-dock--hidden';
   const dotClasses = hasRunningTurn ? 'mbot-checklist-dot mbot-checklist-dot--running' : 'mbot-checklist-dot';
   const summaryLabel = buildSummaryLabel(state);
   const ratio = state.totalSteps > 0 ? Math.min(100, Math.round((state.completedSteps / state.totalSteps) * 100)) : 0;
 
   return (
-    <div className={dockClasses} aria-hidden={!state.visible} data-testid="live-checklist-dock">
+    <div className={dockClasses} aria-hidden={!isVisible} data-testid="live-checklist-dock">
       <div className="mbot-checklist-dock__inner">
         <div className="mbot-checklist-header">
           <div className="mbot-checklist-summary">
@@ -74,8 +138,8 @@ export function LiveChecklistDock({
           <Button
             variant="ghost"
             size="xs"
-            disabled={!state.visible}
-            aria-expanded={state.visible ? expanded : false}
+            disabled={!isVisible}
+            aria-expanded={isVisible ? expanded : false}
             aria-label={expanded ? '收起实时步骤清单' : '展开实时步骤清单'}
             onClick={onToggleExpand}
           >
@@ -83,7 +147,7 @@ export function LiveChecklistDock({
             {expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
           </Button>
         </div>
-        {state.visible && expanded && state.rows.length > 0 ? (
+        {isVisible && expanded && state.rows.length > 0 ? (
           <div className="mbot-checklist-rows" role="list" aria-label="实时执行步骤清单">
             {state.rows.map((row) => (
               <ChecklistRowItem key={row.id} row={row} />

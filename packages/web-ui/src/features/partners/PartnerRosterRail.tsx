@@ -10,7 +10,8 @@ import { Badge, Button, Input, Tooltip } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { CatalogModelEntry, RegisteredPartnerRecord, SmartRouteRecord } from '../../types/index.ts';
 import { getPartnerAvatarStyle } from '../chat/TrajectoryTree.tsx';
-import { getPartnerDisplayName, getPartnerInitial } from '../sidebar/sidebarSelectors.ts';
+import { EntityAvatar } from '../avatar/index.ts';
+import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
 import { isDefaultPartnerId } from './partnerEditorModel.ts';
 import { formatCatalogOrRouteLabel } from './partnerSettingsModel.ts';
 import {
@@ -66,12 +67,18 @@ function PartnerRailRowMeta({
   readonly displayName: string;
   readonly subText: string;
 }) {
-  const initial = getPartnerInitial(displayName);
   const isDefault = isDefaultPartnerId(partner.partnerId);
   return (
     <>
       <span className="mbot-partner-row__avatar" style={getPartnerAvatarStyle(partner.partnerId)} aria-hidden="true">
-        {initial}
+        <EntityAvatar
+          id={partner.partnerId}
+          name={displayName}
+          avatar={partner.avatar}
+          avatarColor={partner.avatarColor}
+          size="sm"
+          className="mbot-partner-row__entity-avatar"
+        />
       </span>
       <span className="mbot-partner-row__body">
         <span className="mbot-partner-row__top">

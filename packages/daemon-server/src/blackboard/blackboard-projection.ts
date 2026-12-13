@@ -14,7 +14,16 @@ import type {
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const PRESET_FIELDS: Readonly<Record<Exclude<BlackboardProjectionPreset, 'full'>, readonly string[]>> = {
-  affairs_only: ['conversationId', 'leaseEpoch', 'boardRevision', 'updatedAt', 'affairs', 'workflow.activeRun'],
+  affairs_only: [
+    'conversationId',
+    'leaseEpoch',
+    'boardRevision',
+    'updatedAt',
+    'affairs.inProgress',
+    'affairs.awaitingVerify',
+    'affairs.todo',
+    'workflow.activeRun',
+  ],
   worker_brief: [
     'conversationId',
     'digests.workspace',

@@ -13,6 +13,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { GitBranch } from 'lucide-react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { selectReconciledConversationTasks } from '../../store/runningTasksSelector.ts';
 import { useResolvedSubagentStatuses } from '../../store/subagentResolvedStatusStore.ts';
@@ -21,11 +22,14 @@ import { GroupBlackboardBody } from '../chat/GroupBlackboardDrawer.tsx';
 import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
 import { BackgroundTasksSection } from './BackgroundTasksSection.tsx';
 import { RightSidebarBtwTab } from './RightSidebarBtwTab.tsx';
+import { RightSidebarDiffTab } from './RightSidebarDiffTab.tsx';
 import { RightSidebarEmptyState } from './RightSidebarEmptyState.tsx';
 import { RightSidebarExpertTab } from './RightSidebarExpertTab.tsx';
 import { HubSearchInput, RightSidebarFilesTab } from './RightSidebarFilesTab.tsx';
 import { RightSidebarTabBar } from './RightSidebarTabBar.tsx';
+import { RightSidebarTerminalTab } from '../terminal/RightSidebarTerminalTab.tsx';
 import { RightSidebarThreadTab } from './RightSidebarThreadTab.tsx';
+import { WorktreeCleanupDrawer } from './WorktreeCleanupDrawer.tsx';
 import {
   filterBackgroundTasks,
   type BackgroundTasksSummary,
@@ -53,8 +57,15 @@ export interface WorkspaceHubPaneProps {
 
 const EMPTY_SUMMARY: BackgroundTasksSummary = { running: [], finished: [], totalCount: 0, runningCount: 0 };
 
-function useHubResize(currentWidth: number) {
+function useHubResize(currentWidth: number, asideRef: React.RefObject<HTMLElement | null>) {
   const [resizing, setResizing] = useState(false);
+
+  const setTilesMovingAttr = useCallback((active: boolean): void => {
+    const workspace = asideRef.current?.closest('.mbot-shell__workspace');
+    if (!workspace) return;
+    if (active) workspace.setAttribute('data-tiles-moving', 'true');
+    else workspace.removeAttribute('data-tiles-moving');
+  }, [asideRef]);
 
   const handlePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
@@ -62,12 +73,14 @@ function useHubResize(currentWidth: number) {
     const startX = event.clientX;
     const startWidth = currentWidth;
     setResizing(true);
+    setTilesMovingAttr(true);
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
     const onMove = (ev: PointerEvent): void => setWorkspaceHubWidth(startWidth + (startX - ev.clientX));
     const onStop = (): void => {
       setResizing(false);
+      setTilesMovingAttr(false);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('pointermove', onMove);
@@ -77,7 +90,7 @@ function useHubResize(currentWidth: number) {
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onStop);
     window.addEventListener('pointercancel', onStop);
-  }, [currentWidth]);
+  }, [currentWidth, setTilesMovingAttr]);
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'ArrowLeft') { event.preventDefault(); setWorkspaceHubWidth(currentWidth + 16); }
@@ -175,7 +188,32 @@ function useConversationHubData(conversationId: string | null) {
 
   const blackboardActiveCount = countActiveBlackboardDigests(blackboard).activeSuCount;
   const isGroupChat = conv ? isSidebarGroupChat(conv) : false;
-  return { activeThreadId, summary, cwd: conv?.cwd ?? '', blackboardActiveCount, isGroupChat };
+  const extraDirs = Array.isArray(conv?.meta?.extraDirs)
+    ? conv.meta.extraDirs.filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+    : [];
+  return { activeThreadId, summary, cwd: conv?.cwd ?? '', extraDirs, blackboardActiveCount, isGroupChat };
+}
+
+export function isTerminalToggleKeyEvent(event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'key' | 'code' | 'isComposing'>): boolean {
+  if (event.isComposing || !event.ctrlKey || event.metaKey || event.altKey) return false;
+  return event.key === '`' || event.code === 'Backquote';
+}
+
+export function toggleTerminalPanelShortcut(open: boolean, activeTab: RightSidebarTabId | null): void {
+  if (open && activeTab === 'terminal') closeWorkspaceHub();
+  else openRightSidebarTab('terminal');
+}
+
+function useTerminalToggleShortcut(open: boolean, activeTab: RightSidebarTabId | null): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!isTerminalToggleKeyEvent(event)) return;
+      event.preventDefault();
+      toggleTerminalPanelShortcut(open, activeTab);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, activeTab]);
 }
 
 function useAutoOpenThreadTab(activeThreadId: string | null): void {
@@ -196,12 +234,43 @@ function RightSidebarBlackboardPanel({ active, conversationId }: { active: boole
   );
 }
 
+function RightSidebarAuxTabs({
+  openTabs,
+  activeTab,
+  conversationId,
+  baseUrl,
+  cwd,
+  extraDirs,
+}: {
+  openTabs: readonly RightSidebarTabId[];
+  activeTab: RightSidebarTabId | null;
+  conversationId: string | null;
+  baseUrl: string;
+  cwd: string;
+  extraDirs: readonly string[];
+}) {
+  return (
+    <>
+      {openTabs.includes('blackboard') ? <RightSidebarBlackboardPanel active={activeTab === 'blackboard'} conversationId={conversationId} /> : null}
+      {openTabs.includes('thread') ? (
+        <div className="mbot-rs-tabpanel" style={{ display: activeTab === 'thread' ? 'flex' : 'none' }} data-testid="right-sidebar-panel-thread">
+          <RightSidebarThreadTab conversationId={conversationId} />
+        </div>
+      ) : null}
+      {openTabs.includes('expert') ? <RightSidebarExpertTab active={activeTab === 'expert'} conversationId={conversationId} baseUrl={baseUrl} /> : null}
+      {openTabs.includes('btw') ? <RightSidebarBtwTab active={activeTab === 'btw'} conversationId={conversationId} baseUrl={baseUrl} /> : null}
+      {openTabs.includes('terminal') ? <RightSidebarTerminalTab active={activeTab === 'terminal'} baseUrl={baseUrl} cwd={cwd} extraDirs={extraDirs} conversationId={conversationId} /> : null}
+    </>
+  );
+}
+
 function RightSidebarTabContent({
   openTabs,
   activeTab,
   conversationId,
   baseUrl,
   cwd,
+  extraDirs,
   searchQuery,
   summary,
 }: {
@@ -210,6 +279,7 @@ function RightSidebarTabContent({
   conversationId: string | null;
   baseUrl: string;
   cwd: string;
+  extraDirs: readonly string[];
   searchQuery: string;
   summary: BackgroundTasksSummary;
 }) {
@@ -220,15 +290,9 @@ function RightSidebarTabContent({
   return (
     <>
       {openTabs.includes('files') ? <RightSidebarFilesTab active={activeTab === 'files'} baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} query={searchQuery} /> : null}
+      {openTabs.includes('diff') ? <RightSidebarDiffTab active={activeTab === 'diff'} baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} /> : null}
       {openTabs.includes('tasks') ? <TasksTabPanel active={activeTab === 'tasks'} summary={summary} conversationId={conversationId} baseUrl={baseUrl} /> : null}
-      {openTabs.includes('blackboard') ? <RightSidebarBlackboardPanel active={activeTab === 'blackboard'} conversationId={conversationId} /> : null}
-      {openTabs.includes('thread') ? (
-        <div className="mbot-rs-tabpanel" style={{ display: activeTab === 'thread' ? 'flex' : 'none' }} data-testid="right-sidebar-panel-thread">
-          <RightSidebarThreadTab conversationId={conversationId} />
-        </div>
-      ) : null}
-      {openTabs.includes('expert') ? <RightSidebarExpertTab active={activeTab === 'expert'} conversationId={conversationId} baseUrl={baseUrl} /> : null}
-      {openTabs.includes('btw') ? <RightSidebarBtwTab active={activeTab === 'btw'} conversationId={conversationId} baseUrl={baseUrl} /> : null}
+      <RightSidebarAuxTabs openTabs={openTabs} activeTab={activeTab} conversationId={conversationId} baseUrl={baseUrl} cwd={cwd} extraDirs={extraDirs} />
     </>
   );
 }
@@ -238,50 +302,73 @@ function handleCloseSidebarTab(tab: RightSidebarTabId): void {
   if (tab === 'thread') daemonStore.closeThread();
 }
 
+function WorkspaceHubWorktreeBar({ cwd, onOpen }: { cwd: string; onOpen: () => void }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '4px 12px', borderBottom: '1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent)', backgroundColor: 'var(--bg-surface)', flexShrink: 0 }}>
+      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} title={cwd || '未绑定工作目录'}>
+        {cwd || '未绑定工作目录'}
+      </span>
+      <button type="button" className="mbot-rs-icon-btn" style={{ width: 'auto', height: 24, padding: '0 8px', gap: 5, fontSize: 11.5 }} aria-label="Worktree 隔离与清理" title="Worktree 隔离与清理" data-testid="workspace-hub-worktree-btn" onClick={onOpen}>
+        <GitBranch size={13} aria-hidden="true" />
+        <span>Worktree 隔离与清理</span>
+      </button>
+    </div>
+  );
+}
+
+function buildHubAsideAttrs(
+  maximized: boolean,
+  width: number,
+  resizing: boolean,
+  activeTab: string | null,
+) {
+  const isResizingSplit = !maximized && resizing;
+  return {
+    className: maximized ? 'mbot-hub-pane mbot-hub-pane--maximized' : 'mbot-hub-pane',
+    style: maximized ? undefined : { width: `${width}px` },
+    'data-resizing': isResizingSplit ? true : undefined,
+    'data-tiles-moving': isResizingSplit ? 'true' : undefined,
+    'data-split-card': maximized ? undefined : 'active',
+    'data-active-tab': activeTab ?? undefined,
+  } as const;
+}
+
 export function WorkspaceHubPane({ conversationId }: WorkspaceHubPaneProps) {
   const hub = useWorkspaceHubStore();
   const baseUrl = useDaemonStore((s) => s.daemonBaseUrl);
-  const resize = useHubResize(hub.width);
-  const { activeThreadId, summary, cwd, blackboardActiveCount, isGroupChat } = useConversationHubData(conversationId);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const resize = useHubResize(hub.width, asideRef);
+  const { activeThreadId, summary, cwd, extraDirs, blackboardActiveCount, isGroupChat } = useConversationHubData(conversationId);
+  const [worktreeDrawerOpen, setWorktreeDrawerOpen] = useState(false);
   useAutoOpenThreadTab(activeThreadId);
+  useTerminalToggleShortcut(hub.open, hub.activeTab);
 
   if (!hub.open) return null;
 
+  const asideAttrs = buildHubAsideAttrs(hub.maximized, hub.width, resize.resizing, hub.activeTab);
+
   return (
     <aside
-      className={`mbot-hub-pane${hub.maximized ? ' mbot-hub-pane--maximized' : ''}`}
-      style={hub.maximized ? undefined : { width: `${hub.width}px` }}
-      data-resizing={!hub.maximized && resize.resizing ? true : undefined}
+      ref={asideRef}
+      {...asideAttrs}
       data-testid="workspace-hub-pane"
       aria-label="右侧工作栏"
     >
-      {!hub.maximized ? (
-        <HubResizerHandle width={hub.width} onPointerDown={resize.handlePointerDown} onKeyDown={resize.handleKeyDown} />
-      ) : null}
+      {!hub.maximized ? <HubResizerHandle width={hub.width} onPointerDown={resize.handlePointerDown} onKeyDown={resize.handleKeyDown} /> : null}
       <RightSidebarTabBar
-        openTabs={hub.openTabs}
-        activeTab={hub.activeTab}
-        maximized={hub.maximized}
-        isGroupChat={isGroupChat}
-        runningTaskCount={summary.runningCount}
-        blackboardActiveCount={blackboardActiveCount}
-        onSelectTab={setActiveRightSidebarTab}
-        onCloseTab={handleCloseSidebarTab}
-        onAddTab={openRightSidebarTab}
-        onToggleMaximize={toggleRightSidebarMaximized}
-        onClosePanel={closeWorkspaceHub}
+        openTabs={hub.openTabs} activeTab={hub.activeTab} maximized={hub.maximized} isGroupChat={isGroupChat}
+        runningTaskCount={summary.runningCount} blackboardActiveCount={blackboardActiveCount}
+        onSelectTab={setActiveRightSidebarTab} onCloseTab={handleCloseSidebarTab} onAddTab={openRightSidebarTab}
+        onToggleMaximize={toggleRightSidebarMaximized} onClosePanel={closeWorkspaceHub}
       />
+      <WorkspaceHubWorktreeBar cwd={cwd} onOpen={() => setWorktreeDrawerOpen(true)} />
       <div className="mbot-rs-body">
         <RightSidebarTabContent
-          openTabs={hub.openTabs}
-          activeTab={hub.activeTab}
-          conversationId={conversationId}
-          baseUrl={baseUrl}
-          cwd={cwd}
-          searchQuery={hub.searchQuery}
-          summary={summary}
+          openTabs={hub.openTabs} activeTab={hub.activeTab} conversationId={conversationId} baseUrl={baseUrl}
+          cwd={cwd} extraDirs={extraDirs} searchQuery={hub.searchQuery} summary={summary}
         />
       </div>
+      <WorktreeCleanupDrawer open={worktreeDrawerOpen} cwd={cwd} baseUrl={baseUrl} onClose={() => setWorktreeDrawerOpen(false)} />
     </aside>
   );
 }

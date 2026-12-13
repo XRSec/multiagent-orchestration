@@ -361,6 +361,24 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
     description: 'Abort a running managed child harness.',
     inputSchema: obj({ runId: STR }, ['runId']),
   },
+  list_peers: {
+    name: 'list_peers',
+    signature: 'list_peers({ scope?, includeArchived? })',
+    description: 'Discover current group members, all registered workspace partners, and accessible DM/group conversations for peer-to-peer or cross-domain collaboration.',
+    inputSchema: obj({ scope: STR, includeArchived: BOOL }),
+  },
+  send_to_peer: {
+    name: 'send_to_peer',
+    signature: 'send_to_peer({ target, message, conversationId?, threadId?, deliveryMode?, replyExpected? })',
+    description: 'Send a direct peer-to-peer message to another partner in the current group or in a target conversation (with anti-loop hop guard and busy coalescing).',
+    inputSchema: obj({ target: STR, message: STR, conversationId: STR, threadId: STR, deliveryMode: STR, replyExpected: BOOL }, ['target', 'message']),
+  },
+  dispatch_cross_conversation: {
+    name: 'dispatch_cross_conversation',
+    signature: 'dispatch_cross_conversation({ targetConversationId?, targetPartnerId?, message, title?, cwd?, threadId?, deliveryMode?, waitForReply?, timeoutMs? })',
+    description: 'Dispatch a depth-guarded cross-domain message or task across DM <-> Group or Group <-> Group conversations (optionally waiting for reply).',
+    inputSchema: obj({ targetConversationId: STR, targetPartnerId: STR, message: STR, title: STR, cwd: STR, threadId: STR, deliveryMode: STR, waitForReply: BOOL, timeoutMs: NUM }, ['message']),
+  },
   run_readonly_cmd: {
     name: 'run_readonly_cmd',
     signature: 'run_readonly_cmd({ command, args?, cwd?, timeoutMs? })',

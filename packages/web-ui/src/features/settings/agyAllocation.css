@@ -96,7 +96,6 @@
 .mbot-agy-alloc-table-wrap {
   width: 100%;
   overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
   border-radius: var(--radius-composer);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);

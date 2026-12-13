@@ -4,13 +4,17 @@
  * Exports/Usage: Export ConversationRow and ConversationRowProps.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./conversationRowActions.ts, ./ConversationRowMenu.tsx.
  */
-import { useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import {
+  useCallback, useEffect, useRef, useState,
+  type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent,
+} from 'react';
 import {
   Archive, ArchiveRestore, BellOff, Bot, ChevronDown, ChevronRight,
-  MessageSquare, MoreVertical, Pin, SlidersHorizontal, Sparkles, Users,
+  MessageSquare, MoreVertical, Pin, SlidersHorizontal, Sparkles,
 } from 'lucide-react';
 import { CountBadge, showToast } from '../../components/ui/index.ts';
 import type { ChatMessageRecord, ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
+import { EntityAvatar, GroupAvatar } from '../avatar/index.ts';
 import {
   exportConversationFromSidebar,
   getConversationLabelColor,
@@ -21,7 +25,7 @@ import {
   type ConversationLabelColor,
 } from './conversationRowActions.ts';
 import { ConversationRowMenu, type MenuPositionTarget } from './ConversationRowMenu.tsx';
-import { formatSidebarTime, type ConversationAttention, type ConversationPreview } from './sidebarSelectors.ts';
+import { formatSidebarTime, getPartnerDisplayName, type ConversationAttention, type ConversationPreview } from './sidebarSelectors.ts';
 import { resolveConversationMcpBadge } from './sidebarViewGrouping.ts';
 import type { DiscoveredSidebarProject, SidebarTitleDisplay } from './sidebarViewOptions.ts';
 
@@ -56,11 +60,28 @@ export interface ConversationRowProps {
   minimalGroupRow?: boolean;
 }
 
-function ConversationLeadGlyph({ conversation }: { conversation: ConversationRecord }) {
+function ConversationLeadGlyph({ conversation, partners }: { conversation: ConversationRecord; partners: readonly RegisteredPartnerRecord[] }) {
   const isGroup = conversation.kind === 'group' && conversation.members.length > 1;
+  if (isGroup) {
+    return (
+      <span className="mbot-conv-lead-slot" aria-hidden="true">
+        <GroupAvatar conversation={conversation} partners={partners} size="xs" />
+      </span>
+    );
+  }
+  const dmPartnerId = conversation.dedicatedPartnerId?.trim() || conversation.members[0]?.partnerId;
+  if (dmPartnerId) {
+    const partner = partners.find((p) => p.partnerId === dmPartnerId);
+    const displayName = getPartnerDisplayName(dmPartnerId, partners);
+    return (
+      <span className="mbot-conv-lead-slot" aria-hidden="true">
+        <EntityAvatar id={dmPartnerId} name={displayName} avatar={partner?.avatar} avatarColor={partner?.avatarColor} size="xs" />
+      </span>
+    );
+  }
   return (
     <span className="mbot-conv-lead-slot" aria-hidden="true">
-      {isGroup ? <Users size={13} strokeWidth={1.8} /> : <MessageSquare size={13} strokeWidth={1.8} />}
+      <MessageSquare size={13} strokeWidth={1.8} />
     </span>
   );
 }
@@ -283,13 +304,69 @@ function ConversationTitleGroup({ conversation, pinned }: { conversation: Conver
   );
 }
 
+const LONG_PRESS_DELAY_MS = 420;
+const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
+
+interface TouchLongPressBindings {
+  onTouchStart: (event: ReactTouchEvent<HTMLButtonElement>) => void;
+  onTouchMove: (event: ReactTouchEvent<HTMLButtonElement>) => void;
+  onTouchEnd: () => void;
+  onTouchCancel: () => void;
+  consumeLongPress: () => boolean;
+}
+
+function clearTimerHandle(ref: RefObject<ReturnType<typeof setTimeout> | null>): void {
+  if (ref.current !== null) { clearTimeout(ref.current); ref.current = null; }
+}
+
+function useRowTouchLongPress(onLongPress: (x: number, y: number) => void): TouchLongPressBindings {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+  const triggeredRef = useRef(false);
+  const clearPressTimer = useCallback(() => clearTimerHandle(timerRef), []);
+
+  useEffect(() => () => { clearPressTimer(); clearTimerHandle(resetRef); }, [clearPressTimer]);
+
+  const onTouchStart = useCallback((event: ReactTouchEvent<HTMLButtonElement>) => {
+    clearPressTimer();
+    triggeredRef.current = false;
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    startRef.current = { x: touch.clientX, y: touch.clientY };
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      triggeredRef.current = true;
+      if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
+      onLongPress(touch.clientX, touch.clientY);
+      clearTimerHandle(resetRef);
+      resetRef.current = setTimeout(() => { triggeredRef.current = false; resetRef.current = null; }, 600);
+    }, LONG_PRESS_DELAY_MS);
+  }, [clearPressTimer, onLongPress]);
+
+  const onTouchMove = useCallback((event: ReactTouchEvent<HTMLButtonElement>) => {
+    if (timerRef.current === null || !startRef.current || event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    if (Math.abs(touch.clientX - startRef.current.x) > LONG_PRESS_MOVE_THRESHOLD_PX || Math.abs(touch.clientY - startRef.current.y) > LONG_PRESS_MOVE_THRESHOLD_PX) clearPressTimer();
+  }, [clearPressTimer]);
+
+  const consumeLongPress = useCallback(() => {
+    if (!triggeredRef.current) return false;
+    triggeredRef.current = false;
+    return true;
+  }, []);
+
+  return { onTouchStart, onTouchMove, onTouchEnd: clearPressTimer, onTouchCancel: clearPressTimer, consumeLongPress };
+}
+
 function ConversationRowButton(props: {
   rowProps: ConversationRowProps;
   subagentCount: number;
   hasSubagents: boolean;
   onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  touchBindings?: Pick<TouchLongPressBindings, 'onTouchStart' | 'onTouchMove' | 'onTouchEnd' | 'onTouchCancel'>;
 }) {
-  const { rowProps, subagentCount, hasSubagents, onClick } = props;
+  const { rowProps, subagentCount, hasSubagents, onClick, touchBindings } = props;
   const showTime = rowProps.showTime ?? true;
   const showProgress = rowProps.showProgress ?? true;
   const titleDisplay = rowProps.titleDisplay ?? 'title';
@@ -297,8 +374,8 @@ function ConversationRowButton(props: {
   const rowCls = buildRowButtonClassName(rowProps.selected, hasSubagents, titleDisplay);
 
   return (
-    <button type="button" className={rowCls} aria-current={rowProps.selected ? 'true' : undefined} onClick={onClick}>
-      {hasSubagents ? <span className="mbot-conv-lead-spacer" aria-hidden="true" /> : <ConversationLeadGlyph conversation={rowProps.conversation} />}
+    <button type="button" className={rowCls} aria-current={rowProps.selected ? 'true' : undefined} onClick={onClick} {...touchBindings}>
+      {hasSubagents ? <span className="mbot-conv-lead-spacer" aria-hidden="true" /> : <ConversationLeadGlyph conversation={rowProps.conversation} partners={rowProps.partners} />}
       <span className="mbot-conv-body">
         <span className="mbot-conv-top">
           <ConversationTitleGroup conversation={rowProps.conversation} pinned={rowProps.pinned} />
@@ -372,29 +449,31 @@ export function ConversationRow(props: ConversationRowProps) {
   const wrapClass = `mbot-conv-row-wrap${props.selected ? ' mbot-conv-row-wrap--selected' : ''}${menuOpen ? ' mbot-conv-row-wrap--menu-open' : ''}`;
   const toggleMenu = () => setMenuTarget(menuOpen ? null : { anchorRect: moreBtnRef.current?.getBoundingClientRect() ?? null, pointer: null });
   const archiveHandler = !minimalGroupRow && props.onToggleArchive ? () => props.onToggleArchive?.(props.conversation) : undefined;
+  const handleLongPress = useCallback((x: number, y: number) => {
+    if (minimalGroupRow) { props.onOpenGroupSettings?.(props.conversation); return; }
+    setMenuTarget({ anchorRect: null, pointer: { x, y } });
+  }, [minimalGroupRow, props.onOpenGroupSettings, props.conversation]);
+  const { consumeLongPress, ...touchBindings } = useRowTouchLongPress(handleLongPress);
+  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault(); event.stopPropagation();
+    if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
+    if (!minimalGroupRow) setMenuTarget({ anchorRect: null, pointer: { x: event.clientX, y: event.clientY } });
+  };
+  const handleRowClick = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (consumeLongPress()) { e.preventDefault(); e.stopPropagation(); return; }
+    dispatchRowClick(e, props, hasSubagents);
+  };
 
   return (
-    <div
-      className={wrapClass}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
-        if (!minimalGroupRow) {
-          setMenuTarget({ anchorRect: null, pointer: { x: event.clientX, y: event.clientY } });
-        }
-      }}
-    >
+    <div className={wrapClass} onContextMenu={handleContextMenu}>
       {hasSubagents && props.onToggleSubagents ? (
         <ConversationExpandChevron conversationId={props.conversation.id} subagentCount={subagentCount} expanded={Boolean(props.subagentsExpanded)} onToggle={props.onToggleSubagents} />
       ) : null}
-      <ConversationRowButton rowProps={props} subagentCount={subagentCount} hasSubagents={hasSubagents} onClick={(e) => dispatchRowClick(e, props, hasSubagents)} />
+      <ConversationRowButton rowProps={props} subagentCount={subagentCount} hasSubagents={hasSubagents} touchBindings={touchBindings} onClick={handleRowClick} />
       <RowHoverActionButtons
-        conversation={props.conversation}
-        archived={Boolean(props.conversation.archivedAt)} menuOpen={menuOpen} minimalGroupRow={minimalGroupRow} actionsRef={actionsRef} moreBtnRef={moreBtnRef}
-        onToggleMenu={toggleMenu}
-        onToggleArchive={archiveHandler}
-        onOpenGroupSettings={props.onOpenGroupSettings}
+        conversation={props.conversation} archived={Boolean(props.conversation.archivedAt)} menuOpen={menuOpen}
+        minimalGroupRow={minimalGroupRow} actionsRef={actionsRef} moreBtnRef={moreBtnRef}
+        onToggleMenu={toggleMenu} onToggleArchive={archiveHandler} onOpenGroupSettings={props.onOpenGroupSettings}
       />
       {!minimalGroupRow ? <ConversationRowMenu {...buildConversationRowMenuProps(props, menuTarget, actionsRef, setMenuTarget)} /> : null}
     </div>

@@ -5,8 +5,9 @@
  * Prerequisites: Node >= 22.18.0 (node:crypto) and ../contracts.ts, ./acp-stdio-transport.ts.
  */
 import { randomUUID } from 'node:crypto';
-import type { PermissionOption, PermissionPolicy } from '../contracts.ts';
+import type { PermissionOption, PermissionPolicy, PermissionQuestionItem, PermissionResponseInput } from '../contracts.ts';
 import { AcpRpcError } from './acp-stdio-transport.ts';
+import { extractStructuredPermissionQuestions, isInteractiveUserQuestionToolName } from './claude-session-helpers.ts';
 
 export type PermissionTurnEventPayload =
   | {
@@ -15,6 +16,8 @@ export type PermissionTurnEventPayload =
       toolName: string;
       summary: string;
       options: PermissionOption[];
+      questions?: PermissionQuestionItem[];
+      autoResolved?: boolean;
     }
   | {
       kind: 'permission_resolved';
@@ -80,6 +83,10 @@ export class AcpPermissionGate {
     this.#emitEvent = options.emitEvent;
   }
 
+  get hasPending(): boolean {
+    return this.#pending.size > 0;
+  }
+
   setPolicy(policy: PermissionPolicy): void {
     this.#policy = policy;
   }
@@ -97,11 +104,30 @@ export class AcpPermissionGate {
       'unknown_tool';
     const summary =
       readNonEmptyString(rawToolCall?.title) ?? readNonEmptyString(raw?.message) ?? toolName;
+    const rawInput =
+      asRecord(rawToolCall?.rawInput) ??
+      asRecord(rawToolCall?.input) ??
+      asRecord(raw?.input);
+    const isUserQuestion =
+      isInteractiveUserQuestionToolName(toolName) ||
+      isInteractiveUserQuestionToolName(readNonEmptyString(rawToolCall?.name) ?? '') ||
+      isInteractiveUserQuestionToolName(readNonEmptyString(raw?.toolName) ?? '');
+    const questions = isUserQuestion ? extractStructuredPermissionQuestions(rawInput) : undefined;
     const options = parsePermissionOptions(raw?.options);
     const requestId = randomUUID();
 
-    this.#emitEvent({ kind: 'permission_requested', requestId, toolName, summary, options });
-    if (this.#policy === 'auto-allow') {
+    const shouldAutoAllow = this.#policy === 'auto-allow' && !isUserQuestion;
+    const autoResolved = shouldAutoAllow || this.#closed;
+    this.#emitEvent({
+      kind: 'permission_requested',
+      requestId,
+      toolName,
+      summary,
+      options,
+      ...(questions?.length ? { questions } : {}),
+      ...(autoResolved ? { autoResolved: true } : {}),
+    });
+    if (shouldAutoAllow) {
       return this.#resolveAutoAllow(requestId, options);
     }
     if (this.#closed) {
@@ -113,7 +139,7 @@ export class AcpPermissionGate {
     });
   }
 
-  respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean }): void {
+  respondPermission(input: PermissionResponseInput): void {
     const entry = this.#pending.get(input.requestId);
     if (!entry) {
       throw new Error(`Unknown or already resolved permission request "${input.requestId}"`);
@@ -124,7 +150,11 @@ export class AcpPermissionGate {
       entry.resolve({ outcome: { outcome: 'cancelled' } });
       return;
     }
-    if (entry.options.length > 0 && !entry.options.some((opt) => opt.optionId === input.optionId)) {
+    const resolvedOptionId =
+      input.optionId === 'allow' && entry.options.length > 0 && !entry.options.some((opt) => opt.optionId === 'allow')
+        ? (pickAutoAllowOption(entry.options)?.optionId ?? input.optionId)
+        : input.optionId;
+    if (entry.options.length > 0 && !entry.options.some((opt) => opt.optionId === resolvedOptionId)) {
       throw new Error(`Invalid permission optionId "${input.optionId}" for request "${input.requestId}"`);
     }
     this.#pending.delete(input.requestId);
@@ -132,9 +162,9 @@ export class AcpPermissionGate {
       kind: 'permission_resolved',
       requestId: input.requestId,
       outcome: 'selected',
-      optionId: input.optionId,
+      optionId: resolvedOptionId,
     });
-    entry.resolve({ outcome: { outcome: 'selected', optionId: input.optionId } });
+    entry.resolve({ outcome: { outcome: 'selected', optionId: resolvedOptionId } });
   }
 
   cancelAllPending(): void {

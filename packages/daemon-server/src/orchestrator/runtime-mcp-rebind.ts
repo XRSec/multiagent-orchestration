@@ -6,7 +6,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MissingSessionResolver } from '@multiagent/agent-bridge';
+import process from 'node:process';
+import type { McpSelfExecHostContext, MissingSessionResolver } from '@multiagent/agent-bridge';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { canonicalizePartnerId, type PartnerRegistryManager } from './partner-registry.ts';
 import { deriveRuntimeSessionToken, type RuntimeMcpHost } from './runtime-mcp-host.ts';
@@ -16,6 +17,28 @@ export interface RuntimeMcpLazyResolverDeps {
   readonly registry: PartnerRegistryManager;
   readonly runtimeMcpHost: RuntimeMcpHost;
   readonly workspaceRoot: string;
+  readonly mcpHostContext?: McpSelfExecHostContext;
+}
+
+export function resolveRuntimeMcpHostContext(deps: {
+  readonly workspaceRoot: string;
+  readonly mcpHostContext?: McpSelfExecHostContext;
+}): McpSelfExecHostContext {
+  const hostBinaryPath = deps.mcpHostContext?.hostBinaryPath ?? process.env.MBOT_HOST_BINARY_PATH?.trim();
+  const daemonEntryPath =
+    deps.mcpHostContext?.daemonEntryPath ?? path.resolve(import.meta.dirname, '..', 'cli.ts');
+  const brokerCliPath =
+    deps.mcpHostContext?.brokerCliPath ??
+    path.resolve(deps.workspaceRoot, 'packages/agent-bridge/src/broker/cli.ts');
+  return {
+    execPath: deps.mcpHostContext?.execPath ?? process.execPath,
+    ...(hostBinaryPath ? { hostBinaryPath } : {}),
+    daemonEntryPath,
+    brokerCliPath,
+    ...(deps.mcpHostContext?.extraBlockedBinaries
+      ? { extraBlockedBinaries: deps.mcpHostContext.extraBlockedBinaries }
+      : {}),
+  };
 }
 
 function resolvePartnerDir(registry: PartnerRegistryManager, partnerId: string): string | undefined {
@@ -26,9 +49,11 @@ function resolvePartnerDir(registry: PartnerRegistryManager, partnerId: string):
 }
 
 export function createRuntimeMcpLazyResolver(deps: RuntimeMcpLazyResolverDeps): MissingSessionResolver {
+  deps.runtimeMcpHost.stdioPool?.setHostContext?.(resolveRuntimeMcpHostContext(deps));
   return async (token: string) => {
     const trimmed = token.trim();
     if (!trimmed.startsWith('rt_')) return undefined;
+    deps.runtimeMcpHost.stdioPool?.setHostContext?.(resolveRuntimeMcpHostContext(deps));
     const match = deps.store
       .listPartnerScopeSessions()
       .find((row) => deriveRuntimeSessionToken(row.conversationId, row.partnerId) === trimmed);

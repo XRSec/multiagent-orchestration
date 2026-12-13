@@ -2,33 +2,33 @@
  * Purpose: Service handling Conversation Queue mutations, Dual-Option Rewind (preview + commit), and Conversation Fork.
  * Context: Coordinates PartnerOrchestrationHub queues, PartnerSessionPool, TurnSnapshotStore, WorkspaceSnapshotService, and BlackboardCoordinator.
  * Exports/Usage: Export ConversationHistoryService and ConversationHistoryServiceOptions from './conversation-history-service.ts'.
- * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/*, and ./workspace-snapshot-service.ts.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/*, ./conversation-history-projection.ts, and ./workspace-snapshot-service.ts.
  */
 import { randomUUID } from 'node:crypto';
-import type { PartnerDeliveryTarget } from '@multiagent/agent-bridge';
-import type { ImageAttachment, SteerFallbackReason } from '@multiagent/agent-bridge/contracts';
 import type {
   ChatMessageRecord, ConversationQueueItem, ConversationRecord, DaemonStreamEnvelope,
   DaemonStreamPayload, ForkConversationInput, MoveConversationQueueItemInput,
-  QueueItemTargetInput, QueuePromoteOutcome, RewindAffectedFile, RewindCommitInput,
+  QueueItemTargetInput, QueuePromoteOutcome, RewindCommitInput,
   RewindCommitResult, RewindPreviewInput, RewindPreviewResult, UpdateConversationQueueItemInput,
 } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
-import type { TurnFileSnapshotRecord, TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
+import { updatePendingQueuedMessageContent } from '../db/queued-message-reanchor.ts';
+import { reanchorQueuedMessagesOnDelivery, syncCancelledQueuedMessages } from './queued-delivery-reanchor.ts';
+import type { TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
 import type { BlackboardCoordinator } from './blackboard-coordinator.ts';
 import {
-  hydrateNativeForkEpochAndCursor,
-  hydrateNativeRewindEpochAndCursor,
-  tryNativeAgyForkForConversation,
-  tryNativeAgyRewindFork,
-  type ConversationForkStrategy,
+  hydrateNativeForkEpochAndCursor, hydrateNativeRewindEpochAndCursor,
+  tryNativeAgyForkForConversation, tryNativeAgyRewindFork, type ConversationForkStrategy,
 } from './agy-native-fork.ts';
+import { hydrateForkedConversationEpochs, rotateRewoundConversationEpochs } from './conversation-history-handoff.ts';
 import {
-  hydrateForkedConversationEpochs,
-  rotateRewoundConversationEpochs,
-} from './conversation-history-handoff.ts';
+  SettledMessageCountCache, buildPromoteDeliveryTarget, buildTargetScopeKey, createCodedError,
+  evaluateRewindFilesPlan, installHistoryStoreInvalidationHooks, mapQueueError, parseScopeKey,
+  projectConversationQueueItems, projectRewindMessageSplit, querySettledMessageCount,
+  resolveDraftText, splitPromptTextAndSuffix,
+} from './conversation-history-projection.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
-import { extractTouchedFilesFromMessages, type WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
+import type { WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
 
 export interface ConversationHistoryServiceOptions {
   readonly store: DaemonSqliteStore;
@@ -44,60 +44,6 @@ export interface ConversationHistoryServiceOptions {
   }) => DaemonStreamEnvelope;
 }
 
-const INTERNAL_PROMPT_SUFFIX_RE = /\n\n<(?:companion_brief|group_blackboard|epoch_handoff|perceived_intent)\b[\s\S]*$/;
-
-function splitPromptTextAndSuffix(text: string): { displayText: string; internalSuffix: string } {
-  const match = INTERNAL_PROMPT_SUFFIX_RE.exec(text);
-  if (!match) return { displayText: text, internalSuffix: '' };
-  return { displayText: text.slice(0, match.index), internalSuffix: match[0] };
-}
-
-function createCodedError(status: number, code: string, message: string): Error & { status: number; code: string } {
-  return Object.assign(new Error(message), { status, code });
-}
-
-function mapQueueError(err: unknown): never {
-  if (err && typeof err === 'object' && 'code' in err) {
-    const code = String((err as { code?: unknown }).code ?? '');
-    const msg = err instanceof Error ? err.message : 'Queue operation failed.';
-    if (code === 'QUEUE_MESSAGE_NOT_FOUND') throw createCodedError(404, code, msg);
-    if (code === 'QUEUE_CHANGED') throw createCodedError(409, code, msg);
-    if (code === 'EMPTY_MESSAGE' || code === 'INVALID_RECIPIENT') throw createCodedError(400, code, msg);
-  }
-  throw err;
-}
-
-function parseScopeKey(scopeKey: string): { conversationId: string; threadId: string | null; partnerId: string } | undefined {
-  const firstIdx = scopeKey.indexOf('::');
-  const lastIdx = scopeKey.lastIndexOf('::');
-  if (firstIdx <= 0 || lastIdx <= firstIdx) return undefined;
-  const conversationId = scopeKey.slice(0, firstIdx);
-  const seg = scopeKey.slice(firstIdx + 2, lastIdx);
-  const partnerId = scopeKey.slice(lastIdx + 2);
-  if (!conversationId || !partnerId) return undefined;
-  const threadId = seg === 'main' ? null : seg.startsWith('thread:') ? seg.slice('thread:'.length) : null;
-  return { conversationId, threadId, partnerId };
-}
-
-function resolveDraftText(messages: readonly ChatMessageRecord[], target: ChatMessageRecord): string {
-  if (target.senderKind === 'user') return target.content;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].rowId <= target.rowId && messages[i].senderKind === 'user') return messages[i].content;
-  }
-  return '';
-}
-
-function buildTargetScopeKey(conversationId: string, recipientId: string, threadId: string | null): { scopeKey: string; partnerId: string } {
-  if (!recipientId.includes('::')) {
-    return { scopeKey: buildScopeKey(conversationId, threadId, recipientId), partnerId: recipientId };
-  }
-  const parsed = parseScopeKey(recipientId);
-  if (!parsed || parsed.conversationId !== conversationId) {
-    throw createCodedError(400, 'INVALID_RECIPIENT', `Recipient "${recipientId}" does not belong to conversation ${conversationId}.`);
-  }
-  return { scopeKey: recipientId, partnerId: parsed.partnerId };
-}
-
 export class ConversationHistoryService {
   readonly #store: DaemonSqliteStore;
   readonly #sessionPool: PartnerSessionPool;
@@ -105,6 +51,7 @@ export class ConversationHistoryService {
   readonly #snapshotStore: TurnSnapshotStore;
   readonly #snapshotService: WorkspaceSnapshotService;
   readonly #emitStreamEvent: ConversationHistoryServiceOptions['emitStreamEvent'];
+  readonly #settledCountCache = new SettledMessageCountCache();
 
   constructor(options: ConversationHistoryServiceOptions) {
     this.#store = options.store;
@@ -114,6 +61,7 @@ export class ConversationHistoryService {
     this.#snapshotService = options.snapshotService;
     this.#emitStreamEvent = options.emitStreamEvent;
     this.installQueueDrainHook();
+    installHistoryStoreInvalidationHooks(this.#store, this.#settledCountCache);
   }
 
   private installQueueDrainHook(): void {
@@ -123,10 +71,24 @@ export class ConversationHistoryService {
       const drained = originalDrain(recipientId);
       if (drained) {
         const parsed = parseScopeKey(recipientId);
-        if (parsed) this.emitQueueUpdated(parsed.conversationId, parsed.threadId);
+        if (parsed) {
+          this.#settledCountCache.invalidate(parsed.conversationId, parsed.threadId);
+          this.emitQueueUpdated(parsed.conversationId, parsed.threadId);
+        }
       }
       return drained;
     };
+  }
+
+  invalidateHistoryCache(conversationId?: string, threadId?: string | null): void {
+    if (conversationId) this.#settledCountCache.invalidate(conversationId, threadId);
+    else this.#settledCountCache.clear();
+  }
+
+  getSettledMessageCount(conversationId: string, threadId: string | null = null): number {
+    return this.#settledCountCache.getOrCompute(conversationId, threadId, () =>
+      querySettledMessageCount(this.#store.db, conversationId, threadId),
+    );
   }
 
   private requireConversation(conversationId: string): ConversationRecord {
@@ -146,10 +108,27 @@ export class ConversationHistoryService {
     return msg;
   }
 
+  private projectQueueForConversation(conv: ConversationRecord, threadId: string | null): ConversationQueueItem[] {
+    return projectConversationQueueItems(
+      conv,
+      threadId,
+      (scopeKey) => this.#sessionPool.orchestration.getQueueStatus(scopeKey).items,
+    );
+  }
+
+  private emitQueueUpdatedForConv(conv: ConversationRecord, threadId: string | null): ConversationQueueItem[] {
+    const items = this.projectQueueForConversation(conv, threadId);
+    this.#emitStreamEvent({
+      conversationId: conv.id,
+      threadId,
+      payload: { type: 'queue_updated', conversationId: conv.id, threadId, items },
+    });
+    return items;
+  }
+
   emitQueueUpdated(conversationId: string, threadId: string | null): void {
-    if (!this.#store.getConversation(conversationId)) return;
-    const items = this.listConversationQueue(conversationId, threadId);
-    this.#emitStreamEvent({ conversationId, threadId, payload: { type: 'queue_updated', conversationId, threadId, items } });
+    const conv = this.#store.getConversation(conversationId);
+    if (conv) this.emitQueueUpdatedForConv(conv, threadId);
   }
 
   emitQueueUpdatedForDaemonSession(daemonSessionId: string): void {
@@ -158,27 +137,7 @@ export class ConversationHistoryService {
   }
 
   listConversationQueue(conversationId: string, threadId: string | null = null): ConversationQueueItem[] {
-    const conv = this.requireConversation(conversationId);
-    const items: ConversationQueueItem[] = [];
-    for (const member of conv.members) {
-      const scopeKey = buildScopeKey(conversationId, threadId, member.partnerId);
-      const status = this.#sessionPool.orchestration.getQueueStatus(scopeKey);
-      status.items.forEach((m, position) => {
-        items.push({
-          messageId: m.messageId,
-          conversationId,
-          threadId,
-          recipientId: member.partnerId,
-          senderId: m.senderId,
-          text: splitPromptTextAndSuffix(m.text).displayText,
-          deliveryMode: m.deliveryMode,
-          position,
-          createdAt: m.createdAt,
-          updatedAt: m.updatedAt,
-        });
-      });
-    }
-    return items;
+    return this.projectQueueForConversation(this.requireConversation(conversationId), threadId);
   }
 
   updateConversationQueueItem(
@@ -186,18 +145,19 @@ export class ConversationHistoryService {
     messageId: string,
     input: UpdateConversationQueueItemInput,
   ): { item: ConversationQueueItem; items: ConversationQueueItem[] } {
-    this.requireConversation(conversationId);
+    const conv = this.requireConversation(conversationId);
     const threadId = input.threadId ?? null;
     const { scopeKey } = buildTargetScopeKey(conversationId, input.recipientId, threadId);
     const existing = this.#sessionPool.orchestration.getQueueStatus(scopeKey).items.find((i) => i.messageId === messageId);
     const suffix = existing ? splitPromptTextAndSuffix(existing.text).internalSuffix : '';
     try {
       this.#sessionPool.orchestration.updateQueuedMessage(scopeKey, messageId, `${input.text}${suffix}`);
+      updatePendingQueuedMessageContent(this.#store.db, messageId, input.text);
     } catch (err) {
       mapQueueError(err);
     }
-    this.emitQueueUpdated(conversationId, threadId);
-    const items = this.listConversationQueue(conversationId, threadId);
+    this.#settledCountCache.invalidate(conversationId, threadId);
+    const items = this.emitQueueUpdatedForConv(conv, threadId);
     const item = items.find((i) => i.messageId === messageId);
     if (!item) throw createCodedError(404, 'QUEUE_MESSAGE_NOT_FOUND', `Queued message not found: ${messageId}`);
     return { item, items };
@@ -208,12 +168,14 @@ export class ConversationHistoryService {
     messageId: string,
     input: QueueItemTargetInput,
   ): { cancelled: boolean; items: ConversationQueueItem[] } {
-    this.requireConversation(conversationId);
+    const conv = this.requireConversation(conversationId);
     const threadId = input.threadId ?? null;
     const { scopeKey } = buildTargetScopeKey(conversationId, input.recipientId, threadId);
     const cancelled = this.#sessionPool.orchestration.cancelQueuedMessage(scopeKey, messageId);
-    if (cancelled) this.emitQueueUpdated(conversationId, threadId);
-    return { cancelled, items: this.listConversationQueue(conversationId, threadId) };
+    if (!cancelled) return { cancelled, items: this.projectQueueForConversation(conv, threadId) };
+    syncCancelledQueuedMessages(this.#store, this.#emitStreamEvent, [messageId]);
+    this.#settledCountCache.invalidate(conversationId, threadId);
+    return { cancelled, items: this.emitQueueUpdatedForConv(conv, threadId) };
   }
 
   async promoteConversationQueueItem(
@@ -221,13 +183,13 @@ export class ConversationHistoryService {
     messageId: string,
     input: QueueItemTargetInput,
   ): Promise<{ outcome: QueuePromoteOutcome; items: ConversationQueueItem[] }> {
-    this.requireConversation(conversationId);
+    const conv = this.requireConversation(conversationId);
     const threadId = input.threadId ?? null;
     const { scopeKey, partnerId } = buildTargetScopeKey(conversationId, input.recipientId, threadId);
     const activeTurn = this.#sessionPool
       .listActiveTurnSnapshots(conversationId)
       .find((t) => t.partnerId === partnerId && t.threadId === threadId);
-    const target = this.buildPromoteDeliveryTarget(activeTurn?.daemonSessionId);
+    const target = buildPromoteDeliveryTarget(this.#sessionPool, activeTurn?.daemonSessionId);
     let outcome: QueuePromoteOutcome = 'promoted';
     try {
       const steerRes = await this.#sessionPool.orchestration.promoteQueuedToSteer(scopeKey, messageId, target);
@@ -236,13 +198,15 @@ export class ConversationHistoryService {
         if (steerRes.outcome === 'fallback_queued') this.#sessionPool.orchestration.moveQueuedMessage(scopeKey, messageId, 0);
       } else {
         this.#sessionPool.orchestration.moveQueuedMessage(scopeKey, messageId, 0);
-        outcome = 'promoted';
       }
     } catch (err) {
       mapQueueError(err);
     }
-    this.emitQueueUpdated(conversationId, threadId);
-    return { outcome, items: this.listConversationQueue(conversationId, threadId) };
+    if (outcome === 'injected') {
+      reanchorQueuedMessagesOnDelivery({ store: this.#store, emitStreamEvent: this.#emitStreamEvent, messageIds: [messageId] });
+      this.#settledCountCache.invalidate(conversationId, threadId);
+    }
+    return { outcome, items: this.emitQueueUpdatedForConv(conv, threadId) };
   }
 
   moveConversationQueueItem(
@@ -250,7 +214,7 @@ export class ConversationHistoryService {
     messageId: string,
     input: MoveConversationQueueItemInput,
   ): { items: ConversationQueueItem[] } {
-    this.requireConversation(conversationId);
+    const conv = this.requireConversation(conversationId);
     const threadId = input.threadId ?? null;
     const { scopeKey } = buildTargetScopeKey(conversationId, input.recipientId, threadId);
     try {
@@ -258,8 +222,7 @@ export class ConversationHistoryService {
     } catch (err) {
       mapQueueError(err);
     }
-    this.emitQueueUpdated(conversationId, threadId);
-    return { items: this.listConversationQueue(conversationId, threadId) };
+    return { items: this.emitQueueUpdatedForConv(conv, threadId) };
   }
 
   async previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult> {
@@ -268,20 +231,17 @@ export class ConversationHistoryService {
     const includeTarget = input.includeTarget ?? false;
     const threadId = input.threadId !== undefined ? input.threadId : target.threadId;
     const scopeMessages = this.#snapshotStore.listMessagesInScope(conversationId, threadId);
-    const removedMessages = scopeMessages.filter((m) => (includeTarget ? m.rowId >= target.rowId : m.rowId > target.rowId));
+    const { removedMessages, settledCount } = projectRewindMessageSplit(scopeMessages, target.rowId, includeTarget);
+    this.#settledCountCache.set(conversationId, threadId, settledCount);
     const draftText = resolveDraftText(scopeMessages, target);
-    const { affectedFiles, canRestoreFiles, unavailableReason } = await this.evaluateRewindFiles(
+    const { affectedFiles, canRestoreFiles, unavailableReason } = await evaluateRewindFilesPlan({
       conv, threadId, target, includeTarget, removedMessages,
-    );
+      snapshotStore: this.#snapshotStore, snapshotService: this.#snapshotService,
+    });
     return {
-      conversationId,
-      targetMessageId: target.id,
-      includeTarget,
-      messagesToRemove: removedMessages.length,
-      affectedFiles,
-      canRestoreFiles,
-      ...(unavailableReason ? { unavailableReason } : {}),
-      draftText,
+      conversationId, targetMessageId: target.id, includeTarget,
+      messagesToRemove: removedMessages.length, affectedFiles, canRestoreFiles,
+      ...(unavailableReason ? { unavailableReason } : {}), draftText,
     };
   }
 
@@ -315,7 +275,7 @@ export class ConversationHistoryService {
     const target = this.requireTargetMessage(conversationId, input.targetMessageId, input.threadId);
     const includeTarget = input.includeTarget ?? false;
     const threadId = input.threadId !== undefined ? input.threadId : target.threadId;
-    await this.abortActiveTurnsIfAllowed(conversationId, threadId, input.abortActive === true);
+    await this.abortActiveTurnsIfAllowed(conv, threadId, input.abortActive === true);
     this.clearScopeQueues(conv, threadId);
     await this.#blackboard.awaitPendingRollovers(conversationId);
 
@@ -331,6 +291,7 @@ export class ConversationHistoryService {
     const { removedMessageIds } = this.applyRewindTruncationTransaction({
       conv, threadId, targetRowId: target.rowId, includeTarget, rewindFork,
     });
+    this.#settledCountCache.invalidate(conversationId, threadId);
     const restoredFiles = input.restoreFiles && snapshot?.isGit
       ? await this.#snapshotService.restoreFromSnapshot(conv.cwd, snapshot)
       : [];
@@ -346,6 +307,27 @@ export class ConversationHistoryService {
     };
   }
 
+  private createForkedConversationTx(params: {
+    source: ConversationRecord; sourceThreadId: string | null; target: ChatMessageRecord; title: string;
+  }): { conversation: ConversationRecord; latestEntrySeq: number } {
+    const newConvId = `conv_${randomUUID()}`;
+    const now = new Date().toISOString();
+    return this.#store.withTransaction(() => {
+      const conversation = this.#store.createConversation({
+        id: newConvId, kind: params.source.kind, title: params.title, replyMode: params.source.replyMode,
+        cwd: params.source.cwd, keepAlive: params.source.keepAlive, dedicatedPartnerId: params.source.dedicatedPartnerId ?? null,
+        members: params.source.members.map((m) => ({ ...m, conversationId: newConvId, lastSeenSeq: 0 })),
+        ...(params.source.runtimeConfig ? { runtimeConfig: { ...params.source.runtimeConfig, updatedAt: now } } : {}),
+        archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
+      });
+      const copied = this.#snapshotStore.copyForkedConversationData({
+        sourceConversationId: params.source.id, sourceThreadId: params.sourceThreadId,
+        targetRowId: params.target.rowId, targetCreatedAt: params.target.createdAt, newConversationId: newConvId,
+      });
+      return { conversation, latestEntrySeq: copied.latestEntrySeq };
+    });
+  }
+
   async forkConversation(
     conversationId: string,
     input: ForkConversationInput,
@@ -354,110 +336,36 @@ export class ConversationHistoryService {
     const target = this.requireTargetMessage(conversationId, input.targetMessageId, input.threadId);
     const threadId = input.threadId !== undefined ? input.threadId : target.threadId;
     const scopeMessages = this.#snapshotStore.listMessagesInScope(conversationId, threadId);
-    const newConvId = `conv_${randomUUID()}`;
-    const now = new Date().toISOString();
     const title = input.title?.trim() || `分支 · ${source.title}`;
-
-    const { conversation, latestEntrySeq } = this.#store.withTransaction(() => {
-      const created = this.#store.createConversation({
-        id: newConvId, kind: source.kind, title, replyMode: source.replyMode, cwd: source.cwd,
-        keepAlive: source.keepAlive, dedicatedPartnerId: source.dedicatedPartnerId ?? null,
-        members: source.members.map((m) => ({ ...m, conversationId: newConvId, lastSeenSeq: 0 })),
-        ...(source.runtimeConfig ? { runtimeConfig: { ...source.runtimeConfig, updatedAt: now } } : {}),
-        archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
-      });
-      const copied = this.#snapshotStore.copyForkedConversationData({
-        sourceConversationId: conversationId, sourceThreadId: threadId,
-        targetRowId: target.rowId, targetCreatedAt: target.createdAt, newConversationId: newConvId,
-      });
-      return { conversation: created, latestEntrySeq: copied.latestEntrySeq };
-    });
-
+    const { conversation, latestEntrySeq } = this.createForkedConversationTx({ source, sourceThreadId: threadId, target, title });
     const nativeFork = await tryNativeAgyForkForConversation({
-      source, targetMessage: target, scopeMessages, newConversationId: newConvId, threadId,
+      source, targetMessage: target, scopeMessages, newConversationId: conversation.id, threadId,
       store: this.#store, sessionPool: this.#sessionPool,
     });
     this.#store.withTransaction(() => {
       if (nativeFork.usedNativeFork) {
         hydrateNativeForkEpochAndCursor({
           blackboard: this.#sessionPool.blackboardStore, epochStore: this.#blackboard.epochStore,
-          conversationId: newConvId, partnerId: conversation.members[0].partnerId,
+          conversationId: conversation.id, partnerId: conversation.members[0].partnerId,
           externalSessionId: nativeFork.externalSessionId, latestEntrySeq,
         });
       } else {
         hydrateForkedConversationEpochs({
           blackboard: this.#sessionPool.blackboardStore, epochStore: this.#blackboard.epochStore,
-          conversationId: newConvId, members: conversation.members, latestEntrySeq,
+          conversationId: conversation.id, members: conversation.members, latestEntrySeq,
         });
       }
-      this.#sessionPool.blackboardStore.projectBlackboardJson(newConvId);
+      this.#sessionPool.blackboardStore.projectBlackboardJson(conversation.id);
     });
     this.#emitStreamEvent({ conversationId: conversation.id, payload: { type: 'conversation_upserted', conversation } });
     return { conversation, forkStrategy: nativeFork.forkStrategy };
   }
 
-  private buildPromoteDeliveryTarget(daemonSessionId?: string): PartnerDeliveryTarget {
-    return {
-      isBusy: () => Boolean(daemonSessionId),
-      resumeWithPrompt: async () => {},
-      steerActiveTurn: async (text: string, attachments?: readonly ImageAttachment[]) => {
-        if (!daemonSessionId) return { outcome: 'fallback_queued', reason: 'STEER_UNSUPPORTED' satisfies SteerFallbackReason };
-        if (this.#sessionPool.isBrokerBacked && this.#sessionPool.brokerClient) {
-          return this.#sessionPool.brokerClient.request<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }>('session.steer', {
-            daemonSessionId, text, ...(attachments?.length ? { attachments } : {}),
-          });
-        }
-        const handle = this.#sessionPool.daemon.getSession(daemonSessionId);
-        if (!handle) return { outcome: 'fallback_queued', reason: 'STEER_UNSUPPORTED' satisfies SteerFallbackReason };
-        return handle.steer(attachments?.length ? { text, attachments } : { text });
-      },
-      requestSafeStop: async () => 'no-active-turn',
-    };
-  }
-
-  private async evaluateRewindFiles(
-    conv: ConversationRecord,
-    threadId: string | null,
-    target: ChatMessageRecord,
-    includeTarget: boolean,
-    removedMessages: readonly ChatMessageRecord[],
-  ): Promise<{ affectedFiles: RewindAffectedFile[]; canRestoreFiles: boolean; unavailableReason?: string }> {
-    if (removedMessages.length === 0) {
-      return { affectedFiles: [], canRestoreFiles: false, unavailableReason: '目标消息之后没有可回退的消息。' };
-    }
-    const snapshot = this.#snapshotStore.findCutoffSnapshot(conv.id, threadId, target, includeTarget);
-    const isGit = await this.#snapshotService.isGitWorkspace(conv.cwd);
-    if (!isGit) {
-      const files = this.collectFallbackTouchedFiles(conv.id, conv.cwd, removedMessages);
-      return { affectedFiles: files, canRestoreFiles: false, unavailableReason: '当前工作区不是 Git 仓库，无法还原文件。' };
-    }
-    if (!snapshot || !snapshot.isGit) {
-      const files = this.collectFallbackTouchedFiles(conv.id, conv.cwd, removedMessages);
-      return { affectedFiles: files, canRestoreFiles: false, unavailableReason: '未找到该回合的磁盘快照，仅支持回退对话记录。' };
-    }
-    const { affectedFiles } = await this.#snapshotService.computeRestorePlan(conv.cwd, snapshot);
-    if (affectedFiles.length === 0) {
-      return { affectedFiles: [], canRestoreFiles: false, unavailableReason: '回退范围内没有检测到文件变更。' };
-    }
-    return { affectedFiles, canRestoreFiles: true };
-  }
-
-  private collectFallbackTouchedFiles(conversationId: string, cwd: string, removedMessages: readonly ChatMessageRecord[]): RewindAffectedFile[] {
-    const removedIds = new Set<string>();
-    for (const m of removedMessages) { removedIds.add(m.id); if (m.turnId) removedIds.add(m.turnId); }
-    const bbFiles = this.#snapshotStore.listBlackboardTouchedFiles(conversationId, removedIds, removedMessages[0]?.createdAt);
-    const msgFiles = extractTouchedFilesFromMessages(removedMessages, cwd);
-    return [...new Set([...msgFiles, ...bbFiles])].sort().map((p) => ({ path: p, status: 'unknown' }));
-  }
-
-  private async abortActiveTurnsIfAllowed(conversationId: string, threadId: string | null, abortActive: boolean): Promise<void> {
-    const active = this.#sessionPool.listActiveTurnSnapshots(conversationId).filter((t) => t.threadId === threadId);
+  private async abortActiveTurnsIfAllowed(conv: ConversationRecord, threadId: string | null, abortActive: boolean): Promise<void> {
+    const active = this.#sessionPool.listActiveTurnSnapshots(conv.id).filter((t) => t.threadId === threadId);
     if (active.length === 0) return;
-    if (!abortActive) {
-      throw createCodedError(409, 'SESSION_RUNNING', '当前会话仍有正在执行的回合，请先中止或确认强制回退。');
-    }
-    const conv = this.#store.getConversation(conversationId);
-    if (conv) this.clearScopeQueues(conv, threadId);
+    if (!abortActive) throw createCodedError(409, 'SESSION_RUNNING', '当前会话仍有正在执行的回合，请先中止或确认强制回退。');
+    this.clearScopeQueues(conv, threadId);
     await Promise.allSettled(active.map((t) => this.#sessionPool.abortSession(t.daemonSessionId)));
   }
 
@@ -465,12 +373,14 @@ export class ConversationHistoryService {
     let changed = false;
     for (const member of conv.members) {
       const scopeKey = buildScopeKey(conv.id, threadId, member.partnerId);
-      const status = this.#sessionPool.orchestration.getQueueStatus(scopeKey);
-      for (const item of status.items) {
+      for (const item of this.#sessionPool.orchestration.getQueueStatus(scopeKey).items) {
         if (this.#sessionPool.orchestration.cancelQueuedMessage(scopeKey, item.messageId)) changed = true;
       }
     }
-    if (changed) this.emitQueueUpdated(conv.id, threadId);
+    if (changed) {
+      this.#settledCountCache.invalidate(conv.id, threadId);
+      this.emitQueueUpdatedForConv(conv, threadId);
+    }
   }
 
   private async closeScopeSessionsAndClearBindings(conv: ConversationRecord, threadId: string | null): Promise<void> {

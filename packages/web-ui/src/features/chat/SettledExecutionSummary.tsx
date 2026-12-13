@@ -63,6 +63,7 @@ export interface SettledExecutionSummaryProps {
   processSegments: readonly TurnTrajectorySegment[];
   toolCallsById: Record<string, NormalizedToolCall>;
   compact?: boolean;
+  defaultExpanded?: boolean;
   onInspect?: () => void;
 }
 
@@ -161,20 +162,29 @@ function formatSegmentsOrThinkingLabel(
   return parts.join(' · ');
 }
 
+function isRichSummaryLine(line: string | null): line is string {
+  return Boolean(line && line !== '查看执行过程' && line !== 'Worked');
+}
+
+function resolveDurationLabelFromTrajectory(trajectory: HistoricalTrajectoryData | null): string {
+  const ms = trajectory ? resolveTrajectoryDurationMs(trajectory) : undefined;
+  return ms !== undefined && ms > 0 ? formatDurationMs(ms) : '';
+}
+
 function buildSettledSummaryLabel(
   message: ChatMessageRecord,
   trajectory: HistoricalTrajectoryData | null,
   processSegments: readonly TurnTrajectorySegment[],
 ): string {
+  const summaryLine = formatProcessSummaryLine(message);
+  if (isRichSummaryLine(summaryLine)) return `执行过程 · ${summaryLine}`;
   const calls = trajectory?.toolCalls ?? [];
-  const durationMs = trajectory ? resolveTrajectoryDurationMs(trajectory) : undefined;
-  const durLabel = durationMs !== undefined && durationMs > 0 ? formatDurationMs(durationMs) : '';
+  const durLabel = resolveDurationLabelFromTrajectory(trajectory);
   if (calls.length > 0) return formatCallsLabel(calls, durLabel);
-  if (processSegments.length > 0 || (trajectory?.thinking ?? '').trim().length > 0) {
+  if (processSegments.length > 0 || Boolean(trajectory?.thinking?.trim())) {
     return formatSegmentsOrThinkingLabel(trajectory, processSegments, durLabel);
   }
-  const fallback = formatProcessSummaryLine(message);
-  return fallback ? `执行过程 · ${fallback}` : '执行过程';
+  return summaryLine ? `执行过程 · ${summaryLine}` : '执行过程';
 }
 
 function SettledSummaryToggle({
@@ -221,6 +231,7 @@ function SettledSummaryExpandedBody(props: SettledExecutionSummaryProps) {
           threadId={threadId}
           messageId={message.id}
           compact={compact}
+          flatTools
         />
       ) : (
         <HistoricalTrajectoryBlock
@@ -230,6 +241,7 @@ function SettledSummaryExpandedBody(props: SettledExecutionSummaryProps) {
           threadId={threadId}
           messageId={message.id}
           trajectoryRef={trajectoryRef}
+          embedded
         />
       )}
     </div>
@@ -237,7 +249,7 @@ function SettledSummaryExpandedBody(props: SettledExecutionSummaryProps) {
 }
 
 export function SettledExecutionSummary(props: SettledExecutionSummaryProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(props.defaultExpanded));
   const calls = props.trajectory?.toolCalls ?? [];
   const hasFailure = calls.some((c) => c.status === 'failed');
   const summaryLabel = buildSettledSummaryLabel(props.message, props.trajectory, props.processSegments);

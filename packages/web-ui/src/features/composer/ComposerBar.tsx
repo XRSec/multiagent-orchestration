@@ -22,6 +22,8 @@ import { resolveDefaultModeAvailability, type ProviderAvailabilityContext } from
 import { AttachmentStrip } from './AttachmentStrip.tsx';
 import { ArchivedConversationBar } from './ArchivedConversationBar.tsx';
 import { ComposerAddButton } from './ComposerAddButton.tsx';
+import { ComposerAskQuestionDock } from './ComposerAskQuestionDock.tsx';
+import { ComposerDiffCommentStrip } from './ComposerDiffCommentStrip.tsx';
 import { ComposerLinkRefStrip } from './ComposerLinkRefStrip.tsx';
 import { ComposerMessageEditBanner } from './ComposerMessageEditBanner.tsx';
 import { ComposerQueueEditBanner } from './ComposerQueueEditBanner.tsx';
@@ -30,15 +32,25 @@ import { ComposerSendButton } from './ComposerSendButton.tsx';
 import { GroupWakeBar } from './GroupWakeBar.tsx';
 import { MentionPicker } from './MentionPicker.tsx';
 import { PendingOutboundTray } from './PendingOutboundTray.tsx';
+import { PermissionFeedbackBanner } from './PermissionFeedbackBanner.tsx';
 import { RunningControlBar } from './RunningControlBar.tsx';
 import { SlashCommandPalette } from './SlashCommandPalette.tsx';
 import {
+  doesHarnessSupportSteer,
+  resolveFooterSendControls,
+} from './steerCapabilityGate.ts';
+import {
+  filterVisibleComposerDispatches,
   formatDispatchBadgeLabel,
-  resolveComposerSendCopy,
   resolveConversationLeadHarness,
   resolveConversationPermissionMode,
 } from './composerModel.ts';
 import { removeInternalWorkbenchLinkFromDraft } from '../../utils/workbenchLinkChip.ts';
+import {
+  isMobileTouchComposerRuntime,
+  resolveComposerEnterKeyHint,
+  resolveComposerPlaceholder,
+} from './mobileEnterPolicy.ts';
 import { useComposerState } from './useComposerState.ts';
 import { useSlashCommandController } from './useSlashCommandController.ts';
 import './composer.css';
@@ -199,6 +211,7 @@ function ComposerMetaRow({
   state: ReturnType<typeof useComposerState>;
 }) {
   const hasDraftText = state.draft.trim().length > 0;
+  const visibleDispatches = filterVisibleComposerDispatches(state.lastDispatches, state.runningTurns);
   return (
     <div className="mbot-composer-meta">
       <ComposerAddButton
@@ -220,7 +233,7 @@ function ComposerMetaRow({
       {state.detectedMentions.map((partnerId) => (
         <Badge key={`mention:${partnerId}`} tone="info" size="xs" mono>@{partnerId}</Badge>
       ))}
-      {state.lastDispatches.map((dispatch) => (
+      {visibleDispatches.map((dispatch) => (
         <Badge key={`dispatch:${dispatch.partnerId}`} tone={DISPATCH_TONE[dispatch.action]} size="xs" mono>
           {formatDispatchBadgeLabel(dispatch)}
         </Badge>
@@ -229,28 +242,25 @@ function ComposerMetaRow({
   );
 }
 
-function ComposerFooter({
-  conversation,
-  compact,
-  canSend,
-  state,
-}: {
+interface ComposerFooterProps {
   conversation: ConversationRecord | undefined;
   compact: boolean;
   canSend: boolean;
+  supportsSteer: boolean;
   state: ReturnType<typeof useComposerState>;
-}) {
+}
+
+function ComposerFooter({ conversation, compact, canSend, supportsSteer, state }: ComposerFooterProps) {
   const partners = useDaemonStore((s) => s.partners);
   const leadHarness = resolveConversationLeadHarness(conversation, partners);
   const isRunning = state.runningTurns.length > 0;
-  const isEditingQueue = Boolean(state.queueEditTarget);
-  const isEditingMessage = Boolean(state.messageEditTarget);
-  const isEditMode = isEditingQueue || isEditingMessage;
-  const { sendLabel } = isEditingQueue
-    ? { sendLabel: '保存排队消息' }
-    : isEditingMessage
-      ? { sendLabel: state.messageEditTarget?.submitting ? '正在重发…' : '回退并重发' }
-      : resolveComposerSendCopy(isRunning, canSend, state.deliveryMode);
+  const isQueueEdit = Boolean(state.queueEditTarget);
+  const isMessageEdit = Boolean(state.messageEditTarget);
+  const isEditMode = isQueueEdit || isMessageEdit;
+  const { effectiveMode, steerAllowed, sendLabel, gateMode } = resolveFooterSendControls({
+    draftText: state.draft, runningTurns: state.runningTurns, supportsSteer, requestedMode: state.deliveryMode,
+    canSend, isQueueEdit, isMessageEdit, messageEditSubmitting: Boolean(state.messageEditTarget?.submitting),
+  });
 
   return (
     <div className="mbot-composer-footer">
@@ -258,18 +268,12 @@ function ComposerFooter({
       <div className="mbot-composer-actions">
         {!compact ? <ComposerRuntimeSelectorSlot conversation={conversation} /> : null}
         <ComposerSendButton
-          canSend={canSend}
-          sending={state.sending}
-          isRunning={isRunning}
-          aborting={state.abortingIds.length > 0}
-          sendLabel={sendLabel}
-          stopLabel="停止当前运行中的伙伴"
-          engine={leadHarness}
-          deliveryMode={state.deliveryMode}
-          onSelectDeliveryMode={isEditMode ? undefined : state.setDeliveryMode}
-          onSendWithMode={isEditMode ? undefined : (mode) => void state.handleSendWithMode(mode)}
+          canSend={canSend} sending={state.sending} isRunning={isRunning} aborting={state.abortingIds.length > 0}
+          sendLabel={sendLabel} stopLabel="停止当前运行中的伙伴" engine={leadHarness} deliveryMode={effectiveMode}
+          onSelectDeliveryMode={isEditMode ? undefined : (m) => state.setDeliveryMode(gateMode(m))}
+          onSendWithMode={isEditMode ? undefined : (m) => void state.handleSendWithMode(gateMode(m))}
           onInterruptAndSend={isEditMode ? undefined : () => void state.handleInterruptAndSend()}
-          onSend={() => void state.handleSend()}
+          onSend={() => void (state.deliveryMode === 'steer' && !steerAllowed ? state.handleSendWithMode('queue') : state.handleSend())}
           onStop={() => void state.handleAbortAllRunning()}
         />
       </div>
@@ -281,11 +285,13 @@ function ComposerInputField({
   state,
   compact,
   placeholder,
+  enterKeyHint,
   onKeyDown,
 }: {
   state: ReturnType<typeof useComposerState>;
   compact: boolean;
   placeholder: string;
+  enterKeyHint?: 'enter';
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
   return (
@@ -295,6 +301,7 @@ function ComposerInputField({
       rows={compact ? 1 : 2}
       value={state.draft}
       placeholder={placeholder}
+      enterKeyHint={enterKeyHint}
       aria-label="消息输入框"
       onChange={(e) => state.updateDraft(e.target.value, e.target.selectionStart ?? e.target.value.length)}
       onClick={(e) => state.setCursorPos(e.currentTarget.selectionStart ?? state.draft.length)}
@@ -309,10 +316,13 @@ function ComposerInputField({
 }
 
 interface ComposerSurfaceProps {
+  conversationId: string;
+  threadId: string | null;
   conversation: ConversationRecord | undefined;
   state: ReturnType<typeof useComposerState>;
   compact: boolean;
   placeholder: string;
+  enterKeyHint?: 'enter';
   slashNotice: string | null;
   onDismissSlashNotice: () => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -350,7 +360,7 @@ function ComposerNoticeBanner({
 function resolveComposerCanSend(state: ReturnType<typeof useComposerState>, hasText: boolean): boolean {
   if (state.sending || state.messageEditTarget?.submitting) return false;
   if (state.queueEditTarget || state.messageEditTarget) return hasText;
-  return hasText || state.imageAttachments.attachments.length > 0;
+  return hasText || state.diffCommentCount > 0 || state.imageAttachments.attachments.length > 0;
 }
 
 function ComposerEditBannerSlot({ state, hasText }: { state: ReturnType<typeof useComposerState>; hasText: boolean }) {
@@ -382,14 +392,23 @@ function ComposerEditBannerSlot({ state, hasText }: { state: ReturnType<typeof u
 
 function ComposerSurface(p: ComposerSurfaceProps) {
   const { state, compact } = p;
+  const partners = useDaemonStore((s) => s.partners);
+  const supportsSteer = doesHarnessSupportSteer(resolveConversationLeadHarness(p.conversation, partners));
   const hasText = state.draft.trim().length > 0;
   const canSend = resolveComposerCanSend(state, hasText);
   const boxClass = compact ? 'mbot-composer-box mbot-composer-box--compact' : 'mbot-composer-box';
   return (
     <div className={boxClass} onDragOver={state.imageAttachments.handleDragOver} onDrop={state.imageAttachments.handleDrop}>
       <ComposerEditBannerSlot state={state} hasText={hasText} />
+      <PermissionFeedbackBanner
+        ticket={state.activePendingPermission}
+        partnerName={state.activePendingPermissionPartnerName}
+        declineOnSend={state.declinePermissionOnSend}
+        onToggleDeclineOnSend={state.setDeclinePermissionOnSend}
+      />
       {state.replyTarget ? <ReplyQuoteBanner target={state.replyTarget} onClear={state.clearReplyTarget} /> : null}
-      <RunningControlBar runningTurns={state.runningTurns} abortingSessionIds={state.abortingIds} onAbortSession={(id) => void state.handleAbortSession(id)} />
+      <RunningControlBar runningTurns={state.runningTurns} abortingSessionIds={state.abortingIds} draftText={state.draft} supportsSteer={supportsSteer} deliveryMode={state.deliveryMode} onAbortSession={(id) => void state.handleAbortSession(id)} />
+      {p.threadId === null ? <ComposerDiffCommentStrip conversationId={p.conversationId} /> : null}
       <AttachmentStrip
         attachments={state.imageAttachments.attachments}
         error={state.imageAttachments.error}
@@ -403,9 +422,9 @@ function ComposerSurface(p: ComposerSurfaceProps) {
           state.updateDraft(nextDraft, Math.min(state.cursorPos, nextDraft.length));
         }}
       />
-      <ComposerInputField state={state} compact={compact} placeholder={p.placeholder} onKeyDown={p.onKeyDown} />
+      <ComposerInputField state={state} compact={compact} placeholder={p.placeholder} enterKeyHint={p.enterKeyHint} onKeyDown={p.onKeyDown} />
       <ComposerNoticeBanner slashNotice={p.slashNotice} sendError={state.sendError} onDismissSlashNotice={p.onDismissSlashNotice} onDismissSendError={state.dismissError} />
-      <ComposerFooter conversation={p.conversation} compact={compact} canSend={canSend} state={state} />
+      <ComposerFooter conversation={p.conversation} compact={compact} canSend={canSend} supportsSteer={supportsSteer} state={state} />
     </div>
   );
 }
@@ -414,8 +433,10 @@ export function ComposerBar({
   conversationId,
   threadId = null,
   compact = false,
-  placeholder = '输入消息，@ 点名伙伴 · / 快捷指令 · Enter 发送 · Shift+Enter 换行',
+  placeholder,
 }: ComposerBarProps) {
+  const isMobileTouch = isMobileTouchComposerRuntime();
+  const resolvedPlaceholder = resolveComposerPlaceholder(placeholder, isMobileTouch);
   const state = useComposerState({ conversationId, threadId, compact });
   const slash = useSlashCommandController(conversationId, threadId, state);
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
@@ -444,13 +465,11 @@ export function ComposerBar({
           onDismiss={slash.dismissPalette}
         />
       ) : null}
-      {isGroupChat ? (
-        <GroupWakeBar conversationId={conversationId} threadId={threadId} />
-      ) : (
-        <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />
-      )}
+      {isGroupChat ? <GroupWakeBar conversationId={conversationId} threadId={threadId} /> : null}
+      <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />
       <PendingOutboundTray conversationId={conversationId} threadId={threadId} compact={compact} />
-      <ComposerSurface conversation={surfaceConversation} state={state} compact={compact} placeholder={placeholder} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
+      <ComposerAskQuestionDock conversationId={conversationId} threadId={threadId} compact={compact} />
+      <ComposerSurface conversationId={conversationId} threadId={threadId} conversation={surfaceConversation} state={state} compact={compact} placeholder={resolvedPlaceholder} enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
     </div>
   );
 }

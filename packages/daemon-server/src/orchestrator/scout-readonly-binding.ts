@@ -57,6 +57,9 @@ function buildForbiddenScoutDispatchTools() {
     answer_worker: forbidScoutMethod('answer_worker'),
     acquire_verify_lock: forbidScoutMethod('acquire_verify_lock'),
     release_verify_lock: forbidScoutMethod('release_verify_lock'),
+    list_peers: forbidScoutMethod('list_peers'),
+    send_to_peer: forbidScoutMethod('send_to_peer'),
+    dispatch_cross_conversation: forbidScoutMethod('dispatch_cross_conversation'),
   };
 }
 

@@ -10,6 +10,15 @@ import {
   extractCleanUserText,
   parseGenericOutput,
 } from './antigravity-transcript-helpers.ts';
+import {
+  applyBgTaskSystemMessage,
+  createBgTaskTracker,
+  hasActiveBlockingBgTasks,
+  isRunningBgGenericStep,
+  recordRunningBgTask,
+  type BgTaskTracker,
+} from './agy-bg-task-tracker.ts';
+import { inspectActiveBgTasks, type ActiveBgTaskDiagnostic } from './agy-bg-task-inspector.ts';
 import { normalizeToolCall } from './tool-normalize.ts';
 
 export interface RawAgyToolCall {
@@ -45,6 +54,7 @@ export interface ParsedAgyTranscript {
   toolCalls: SubagentChildToolCall[];
   finalOutput?: string;
   isLikelyRunning: boolean;
+  activeBgTasks?: ActiveBgTaskDiagnostic[];
 }
 
 interface ParseAcc {
@@ -56,6 +66,7 @@ interface ParseAcc {
   thinkingParts: string[];
   toolCalls: SubagentChildToolCall[];
   pendingFifo: SubagentChildToolCall[];
+  bgTasks: BgTaskTracker;
   finalOutput?: string;
   lastOutcomeError: boolean;
   stepCount: number;
@@ -121,6 +132,10 @@ function applyGenericStep(step: RawAgyStep, acc: ParseAcc): void {
   const body = rawContent ? parseGenericOutput(rawContent).body : '';
   const combined = body && errStr ? `${body}\n${errStr}` : body || errStr;
   const target = acc.pendingFifo.shift();
+  if (!isError && isRunningBgGenericStep(step)) {
+    recordRunningBgTask(acc.bgTasks, step, target, combined, MAX_TOOL_OUTPUT_CHARS);
+    return;
+  }
   if (target) {
     target.status = isError ? 'failed' : 'completed';
     if (combined) target.output = capText(combined, MAX_TOOL_OUTPUT_CHARS);
@@ -141,6 +156,13 @@ function applyErrorStep(step: RawAgyStep, acc: ParseAcc): void {
 function applyPromptStep(step: RawAgyStep, acc: ParseAcc): void {
   const raw = readTrimmedString(step.content);
   if (!raw) return;
+  if (step.type === 'SYSTEM_MESSAGE') {
+    const bg = applyBgTaskSystemMessage(acc.bgTasks, raw, MAX_TOOL_OUTPUT_CHARS);
+    if (bg.matched) {
+      if (bg.failed) acc.lastOutcomeError = true;
+      return;
+    }
+  }
   const cleaned = capText(extractCleanUserText(raw), MAX_PROMPT_CHARS);
   if (step.type === 'USER_INPUT' && !acc.prompt) {
     acc.prompt = cleaned;
@@ -177,6 +199,7 @@ function computeIsLikelyRunning(
   acc: ParseAcc,
   options?: { mtimeMs?: number; nowMs?: number; descriptorState?: string },
 ): boolean {
+  if (hasActiveBlockingBgTasks(acc.bgTasks)) return true;
   if (options?.descriptorState === 'SUBAGENT_STATE_ALIVE') return true;
   if (options?.mtimeMs === undefined) return false;
   const nowMs = options.nowMs ?? Date.now();
@@ -184,32 +207,31 @@ function computeIsLikelyRunning(
   return ageMs <= RUNNING_MTIME_WINDOW_MS && (acc.pendingFifo.length > 0 || !acc.finalOutput);
 }
 
+function omitUndefined<T extends Record<string, unknown>>(obj: T): T {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T;
+}
+
 function finalizeParsedTranscript(
   acc: ParseAcc,
   options?: { mtimeMs?: number; nowMs?: number; descriptorState?: string },
 ): ParsedAgyTranscript {
   const isLikelyRunning = computeIsLikelyRunning(acc, options);
-  const status: ParsedAgyTranscript['status'] = isLikelyRunning
-    ? 'running'
-    : acc.lastOutcomeError
-      ? 'failed'
-      : 'completed';
-  const prompt = acc.prompt ?? acc.systemPrompt;
+  const status: ParsedAgyTranscript['status'] = isLikelyRunning ? 'running' : acc.lastOutcomeError ? 'failed' : 'completed';
   const rawThinking = acc.thinkingParts.join('\n\n').trim();
   const thinking = rawThinking ? capText(rawThinking, MAX_THINKING_CHARS) : undefined;
-  const durationMs = computeDurationMs(acc.startedAt, acc.completedAt);
-  return {
+  return omitUndefined({
     status,
-    ...(acc.model ? { model: acc.model } : {}),
-    ...(acc.startedAt ? { startedAt: acc.startedAt } : {}),
-    ...(acc.completedAt ? { completedAt: acc.completedAt } : {}),
-    ...(durationMs !== undefined ? { durationMs } : {}),
-    ...(prompt ? { prompt } : {}),
-    ...(thinking ? { thinking } : {}),
+    model: acc.model,
+    startedAt: acc.startedAt,
+    completedAt: acc.completedAt,
+    durationMs: computeDurationMs(acc.startedAt, acc.completedAt),
+    prompt: acc.prompt ?? acc.systemPrompt,
+    thinking,
     toolCalls: acc.toolCalls.slice(-MAX_TOOL_CALLS),
-    ...(acc.finalOutput ? { finalOutput: acc.finalOutput } : {}),
+    finalOutput: acc.finalOutput,
     isLikelyRunning,
-  };
+    activeBgTasks: inspectActiveBgTasks(acc.bgTasks.activeBgTasks, options),
+  }) as ParsedAgyTranscript;
 }
 
 export function parseAgySubagentTranscriptJsonl(
@@ -220,6 +242,7 @@ export function parseAgySubagentTranscriptJsonl(
     thinkingParts: [],
     toolCalls: [],
     pendingFifo: [],
+    bgTasks: createBgTaskTracker(),
     lastOutcomeError: false,
     stepCount: 0,
   };

@@ -146,7 +146,7 @@ export class DaemonSessionSupervisor {
 
   async respondPermission(
     sessionId: string,
-    input: { requestId: string; optionId?: string; cancelled?: boolean },
+    input: { requestId: string; optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string },
   ): Promise<void> {
     const record = this.#sessions.get(sessionId);
     if (!record) {

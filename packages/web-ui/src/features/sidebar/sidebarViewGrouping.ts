@@ -1,9 +1,10 @@
 /**
  * Purpose: Pure, DOM-free filtering, sorting, status-bucket resolution, and 5-mode grouping for SidebarPane conversations.
- * Context: Powers Track T15 view options (project | status | partner | time | none) and deterministic Node >= 22.18 unit tests.
- * Exports/Usage: Export SidebarConversationGroup, DiscoveredSidebarProject, resolveConversationStatusBucket, filterSortAndGroupConversations, and discoverSidebarProjects.
+ * Context: Powers Track T15 view options and T150 1-project-to-N-worktrees aggregation with 0-conversation registered project visibility.
+ * Exports/Usage: Export SidebarConversationGroup, DiscoveredSidebarProject, resolveConversationStatusBucket, filterSortAndGroupConversations, discoverSidebarProjects, mergeSidebarGroupsWithProjects.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./sidebarProjectGroups.ts, ./sidebarSelectors.ts, ./sidebarSubagentTree.ts.
  */
+import type { ProjectSummary } from '../../api/projectsClient.ts';
 import type { ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
   toScopeKey,
@@ -15,7 +16,13 @@ import {
   type RegisteredPartnerRecord,
   type ScopeKey,
 } from '../../types/index.ts';
-import { extractProjectBasename, groupConversationsByProject, normalizeProjectKey } from './sidebarProjectGroups.ts';
+import {
+  buildTreeToRepoMap,
+  extractProjectBasename,
+  groupConversationsByProject,
+  normalizeProjectKey,
+  resolveConversationProjectKey,
+} from './sidebarProjectGroups.ts';
 import {
   getConversationAttention,
   getMainActivityTimestamp,
@@ -32,6 +39,7 @@ export interface SidebarConversationGroup {
   readonly groupLabel: string;
   readonly kind: SidebarGroupBy;
   readonly cwd?: string;
+  readonly project?: ProjectSummary;
   readonly statusBucket?: ConversationStatusBucket;
   readonly latestUpdatedAt: string;
   readonly conversations: ConversationRecord[];
@@ -54,6 +62,7 @@ export interface FilterSortGroupInput {
   permissionsByConv: Record<string, PermissionTicketRecord[]>;
   effectiveReadSeqByConv: Record<string, number>;
   activeConversationId: string | null;
+  projects?: readonly ProjectSummary[];
   nowMs?: number;
   resolvedStatuses?: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
 }
@@ -70,6 +79,7 @@ interface GroupMeta {
   groupKey: string;
   groupLabel: string;
   cwd?: string;
+  project?: ProjectSummary;
   statusBucket?: ConversationStatusBucket;
   fixedOrder?: number;
 }
@@ -102,17 +112,9 @@ export function resolveConversationStatusBucket(input: {
 
 export function isBackgroundConversation(conv: ConversationRecord): boolean {
   if (conv.meta) {
-    if (Boolean(conv.meta.routineId) || conv.meta.background === true) {
-      return true;
-    }
-    if (
-      conv.meta.origin === 'api' ||
-      conv.meta.origin === 'mcp' ||
-      conv.meta.origin === 'routine' ||
-      conv.meta.origin === 'system'
-    ) {
-      return true;
-    }
+    if (Boolean(conv.meta.routineId) || conv.meta.background === true) return true;
+    const o = conv.meta.origin;
+    if (o === 'api' || o === 'mcp' || o === 'routine' || o === 'system') return true;
   }
   return conv.title.trim().startsWith('[Routine]');
 }
@@ -125,10 +127,7 @@ export function resolveConversationMcpBadge(
   const label = origin === 'mcp' ? 'MCP' : 'API';
   const rawId = conv.meta?.initiatorId;
   const initiatorId = typeof rawId === 'string' && rawId.trim().length > 0 ? rawId.trim() : null;
-  return {
-    label,
-    title: initiatorId ? `${label} · ${initiatorId}` : label,
-  };
+  return { label, title: initiatorId ? `${label} · ${initiatorId}` : label };
 }
 
 function hasConvRunningSubagents(convId: string, input: FilterSortGroupInput): boolean {
@@ -150,16 +149,11 @@ function matchesFilterStatus(
   hasRunningSubagents: boolean,
 ): boolean {
   switch (filterStatus) {
-    case 'all':
-      return true;
-    case 'active':
-      return attention.pendingPermissionCount > 0 || attention.isThinking || hasRunningSubagents;
-    case 'unread':
-      return attention.unreadCount > 0;
-    case 'group':
-      return conv.kind === 'group';
-    case 'dm':
-      return conv.kind === 'dm';
+    case 'all': return true;
+    case 'active': return attention.pendingPermissionCount > 0 || attention.isThinking || hasRunningSubagents;
+    case 'unread': return attention.unreadCount > 0;
+    case 'group': return conv.kind === 'group';
+    case 'dm': return conv.kind === 'dm';
   }
 }
 
@@ -168,8 +162,7 @@ function getConversationSortTimestamp(
   sortBy: SidebarSortBy,
   messagesByScope: Record<ScopeKey, ChatMessageRecord[]>,
 ): string {
-  if (sortBy === 'created') return conv.createdAt;
-  return getMainActivityTimestamp(conv, messagesByScope);
+  return sortBy === 'created' ? conv.createdAt : getMainActivityTimestamp(conv, messagesByScope);
 }
 
 function compareRuntimeInfo(a: ConvRuntimeInfo, b: ConvRuntimeInfo, sortBy: SidebarSortBy): number {
@@ -180,13 +173,8 @@ function compareRuntimeInfo(a: ConvRuntimeInfo, b: ConvRuntimeInfo, sortBy: Side
   return b.sortTimestamp.localeCompare(a.sortTimestamp);
 }
 
-function resolvePartnerGroupMeta(
-  conv: ConversationRecord,
-  partners: readonly RegisteredPartnerRecord[],
-): GroupMeta {
-  if (conv.members.length === 0) {
-    return { groupKey: 'partner:__none__', groupLabel: '未指定伙伴' };
-  }
+function resolvePartnerGroupMeta(conv: ConversationRecord, partners: readonly RegisteredPartnerRecord[]): GroupMeta {
+  if (conv.members.length === 0) return { groupKey: 'partner:__none__', groupLabel: '未指定伙伴' };
   if (conv.members.length === 1) {
     const pid = conv.members[0].partnerId;
     return { groupKey: `partner:${pid}`, groupLabel: getPartnerDisplayName(pid, partners) };
@@ -201,17 +189,11 @@ function resolvePartnerGroupMeta(
 
 function resolveTimeGroupMeta(isoTimestamp: string, nowMs: number): GroupMeta {
   const tsMs = Date.parse(isoTimestamp);
-  if (Number.isNaN(tsMs)) {
-    return { groupKey: 'time:earlier', groupLabel: '更早', fixedOrder: 2 };
-  }
+  if (Number.isNaN(tsMs)) return { groupKey: 'time:earlier', groupLabel: '更早', fixedOrder: 2 };
   const now = new Date(nowMs);
   const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (tsMs >= startOfTodayMs) {
-    return { groupKey: 'time:today', groupLabel: '今天', fixedOrder: 0 };
-  }
-  if (tsMs >= startOfTodayMs - 6 * DAY_MS) {
-    return { groupKey: 'time:week', groupLabel: '近 7 天', fixedOrder: 1 };
-  }
+  if (tsMs >= startOfTodayMs) return { groupKey: 'time:today', groupLabel: '今天', fixedOrder: 0 };
+  if (tsMs >= startOfTodayMs - 6 * DAY_MS) return { groupKey: 'time:week', groupLabel: '近 7 天', fixedOrder: 1 };
   return { groupKey: 'time:earlier', groupLabel: '更早', fixedOrder: 2 };
 }
 
@@ -220,11 +202,19 @@ function resolveGroupMeta(
   groupBy: SidebarGroupBy,
   partners: readonly RegisteredPartnerRecord[],
   nowMs: number,
+  knownTreeToRepo: ReadonlyMap<string, string>,
+  projectByRoot: ReadonlyMap<string, ProjectSummary>,
 ): GroupMeta {
   switch (groupBy) {
     case 'project': {
-      const { projectKey, normalizedCwd } = normalizeProjectKey(item.conv.cwd);
-      return { groupKey: projectKey, groupLabel: extractProjectBasename(normalizedCwd), cwd: normalizedCwd };
+      const { projectKey, normalizedCwd } = resolveConversationProjectKey(item.conv, knownTreeToRepo);
+      const matched = projectByRoot.get(projectKey);
+      return {
+        groupKey: projectKey,
+        groupLabel: matched?.name || extractProjectBasename(normalizedCwd),
+        cwd: matched?.rootPath || normalizedCwd,
+        ...(matched ? { project: matched } : {}),
+      };
     }
     case 'status':
       return {
@@ -233,36 +223,58 @@ function resolveGroupMeta(
         statusBucket: item.statusBucket,
         fixedOrder: STATUS_ORDER[item.statusBucket],
       };
-    case 'partner':
-      return resolvePartnerGroupMeta(item.conv, partners);
-    case 'time':
-      return resolveTimeGroupMeta(item.sortTimestamp, nowMs);
-    case 'none':
-      return { groupKey: 'all', groupLabel: '' };
+    case 'partner': return resolvePartnerGroupMeta(item.conv, partners);
+    case 'time': return resolveTimeGroupMeta(item.sortTimestamp, nowMs);
+    case 'none': return { groupKey: 'all', groupLabel: '' };
   }
 }
 
 export function discoverSidebarProjects(
   conversations: readonly ConversationRecord[],
   messagesByScope?: Record<ScopeKey, ChatMessageRecord[]>,
+  projects?: readonly ProjectSummary[],
 ): DiscoveredSidebarProject[] {
-  return groupConversationsByProject(conversations, messagesByScope).map((group) => ({
-    projectKey: group.projectKey,
-    projectLabel: group.projectLabel,
-    cwd: group.cwd,
-    count: group.conversations.length,
-  }));
+  const knownTreeToRepo = buildTreeToRepoMap(projects);
+  const projectByRoot = new Map<string, ProjectSummary>(
+    (projects ?? []).map((p) => [normalizeProjectKey(p.rootPath).projectKey, p]),
+  );
+  const groups = groupConversationsByProject(conversations, messagesByScope, { knownTreeToRepo });
+  const seen = new Set<string>();
+  const out: DiscoveredSidebarProject[] = groups.map((group) => {
+    seen.add(group.projectKey);
+    const matched = projectByRoot.get(group.projectKey);
+    return {
+      projectKey: group.projectKey,
+      projectLabel: matched?.name || group.projectLabel,
+      cwd: matched?.rootPath || group.cwd,
+      count: group.conversations.length,
+    };
+  });
+  for (const proj of projects ?? []) {
+    if (!proj.registered) continue;
+    const key = normalizeProjectKey(proj.rootPath).projectKey;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ projectKey: key, projectLabel: proj.name, cwd: proj.rootPath, count: 0 });
+  }
+  return out;
 }
 
-function buildFilteredRuntimeItems(input: FilterSortGroupInput): ConvRuntimeInfo[] {
+function buildFilteredRuntimeItems(
+  input: FilterSortGroupInput,
+  knownTreeToRepo: ReadonlyMap<string, string>,
+): ConvRuntimeInfo[] {
   const { options } = input;
   const hiddenSet = new Set(options.hiddenProjectKeys);
   const items: ConvRuntimeInfo[] = [];
 
   for (const conv of input.conversations) {
     if (!options.showBackgroundWorkspaces && isBackgroundConversation(conv)) continue;
-    if (hiddenSet.size > 0 && hiddenSet.has(normalizeProjectKey(conv.cwd).projectKey)) continue;
-
+    if (hiddenSet.size > 0) {
+      const rawKey = normalizeProjectKey(conv.cwd).projectKey;
+      const foldedKey = resolveConversationProjectKey(conv, knownTreeToRepo).projectKey;
+      if (hiddenSet.has(rawKey) || hiddenSet.has(foldedKey)) continue;
+    }
     const attention = getConversationAttention({
       conversationId: conv.id,
       activeConversationId: input.activeConversationId,
@@ -282,7 +294,6 @@ function buildFilteredRuntimeItems(input: FilterSortGroupInput): ConvRuntimeInfo
       sortTimestamp: getConversationSortTimestamp(conv, options.sortBy, input.messagesByScope),
     });
   }
-
   items.sort((a, b) => compareRuntimeInfo(a, b, options.sortBy));
   return items;
 }
@@ -292,49 +303,119 @@ interface MutableGroupBucket {
   readonly groupLabel: string;
   readonly kind: SidebarGroupBy;
   readonly cwd?: string;
+  readonly project?: ProjectSummary;
   readonly statusBucket?: ConversationStatusBucket;
   readonly fixedOrder?: number;
   latestUpdatedAt: string;
   readonly conversations: ConversationRecord[];
 }
 
-export function filterSortAndGroupConversations(input: FilterSortGroupInput): SidebarConversationGroup[] {
-  const items = buildFilteredRuntimeItems(input);
-  if (items.length === 0) return [];
+function appendEmptyRegisteredProjects(
+  buckets: Map<string, MutableGroupBucket>,
+  projects: readonly ProjectSummary[] | undefined,
+  options: SidebarViewOptions,
+): void {
+  if (!projects || options.groupBy !== 'project' || options.filterStatus !== 'all') return;
+  const hiddenSet = new Set(options.hiddenProjectKeys);
+  for (const proj of projects) {
+    if (!proj.registered) continue;
+    const key = normalizeProjectKey(proj.rootPath).projectKey;
+    if (hiddenSet.has(key) || buckets.has(key)) continue;
+    buckets.set(key, {
+      groupKey: key,
+      groupLabel: proj.name,
+      kind: 'project',
+      cwd: proj.rootPath,
+      project: proj,
+      latestUpdatedAt: proj.updatedAt,
+      conversations: [],
+    });
+  }
+}
 
+export function filterSortAndGroupConversations(input: FilterSortGroupInput): SidebarConversationGroup[] {
+  const knownTreeToRepo = buildTreeToRepoMap(input.projects);
+  const projectByRoot = new Map<string, ProjectSummary>(
+    (input.projects ?? []).map((p) => [normalizeProjectKey(p.rootPath).projectKey, p]),
+  );
+  const items = buildFilteredRuntimeItems(input, knownTreeToRepo);
   const { groupBy } = input.options;
   const nowMs = input.nowMs ?? Date.now();
   const buckets = new Map<string, MutableGroupBucket>();
 
   for (const item of items) {
-    const meta = resolveGroupMeta(item, groupBy, input.partners, nowMs);
+    const meta = resolveGroupMeta(item, groupBy, input.partners, nowMs, knownTreeToRepo, projectByRoot);
     const existing = buckets.get(meta.groupKey);
     if (!existing) {
       buckets.set(meta.groupKey, {
-        groupKey: meta.groupKey,
-        groupLabel: meta.groupLabel,
-        kind: groupBy,
+        groupKey: meta.groupKey, groupLabel: meta.groupLabel, kind: groupBy,
         ...(meta.cwd !== undefined ? { cwd: meta.cwd } : {}),
+        ...(meta.project !== undefined ? { project: meta.project } : {}),
         ...(meta.statusBucket !== undefined ? { statusBucket: meta.statusBucket } : {}),
         ...(meta.fixedOrder !== undefined ? { fixedOrder: meta.fixedOrder } : {}),
-        latestUpdatedAt: item.sortTimestamp,
-        conversations: [item.conv],
+        latestUpdatedAt: item.sortTimestamp, conversations: [item.conv],
       });
     } else {
       existing.conversations.push(item.conv);
-      if (item.sortTimestamp > existing.latestUpdatedAt) {
-        existing.latestUpdatedAt = item.sortTimestamp;
-      }
+      if (item.sortTimestamp > existing.latestUpdatedAt) existing.latestUpdatedAt = item.sortTimestamp;
     }
   }
+  appendEmptyRegisteredProjects(buckets, input.projects, input.options);
+  if (buckets.size === 0) return [];
 
   const groups = Array.from(buckets.values());
   groups.sort((a, b) => {
-    if (a.fixedOrder !== undefined && b.fixedOrder !== undefined) {
-      return a.fixedOrder - b.fixedOrder;
-    }
+    if (a.fixedOrder !== undefined && b.fixedOrder !== undefined) return a.fixedOrder - b.fixedOrder;
+    const pinDiff = Number(b.project?.pinned ?? false) - Number(a.project?.pinned ?? false);
+    if (pinDiff !== 0) return pinDiff;
     return b.latestUpdatedAt.localeCompare(a.latestUpdatedAt);
   });
-
   return groups.map(({ fixedOrder: _ignored, ...group }) => group);
+}
+
+export function mergeSidebarGroupsWithProjects(
+  groups: readonly SidebarConversationGroup[],
+  projects: readonly ProjectSummary[],
+  options: SidebarViewOptions,
+  searchQuery = '',
+): SidebarConversationGroup[] {
+  if (options.groupBy !== 'project' || projects.length === 0) return [...groups];
+  const knownTreeToRepo = buildTreeToRepoMap(projects);
+  const projectByRoot = new Map<string, ProjectSummary>(
+    projects.map((p) => [normalizeProjectKey(p.rootPath).projectKey, p]),
+  );
+  const hiddenSet = new Set(options.hiddenProjectKeys);
+  const buckets = new Map<string, MutableGroupBucket>();
+
+  for (const group of groups) {
+    const resolvedKey = group.cwd ? (knownTreeToRepo.get(normalizeProjectKey(group.cwd).projectKey) ?? group.groupKey) : group.groupKey;
+    if (hiddenSet.has(resolvedKey)) continue;
+    const matched = projectByRoot.get(resolvedKey);
+    const existing = buckets.get(resolvedKey);
+    if (!existing) {
+      buckets.set(resolvedKey, {
+        groupKey: resolvedKey,
+        groupLabel: matched?.name || group.groupLabel,
+        kind: 'project',
+        cwd: matched?.rootPath || group.cwd,
+        ...(matched ? { project: matched } : {}),
+        latestUpdatedAt: group.latestUpdatedAt,
+        conversations: [...group.conversations],
+      });
+    } else {
+      existing.conversations.push(...group.conversations);
+      if (group.latestUpdatedAt > existing.latestUpdatedAt) existing.latestUpdatedAt = group.latestUpdatedAt;
+    }
+  }
+
+  if (!searchQuery.trim()) {
+    appendEmptyRegisteredProjects(buckets, projects, options);
+  }
+  const merged = Array.from(buckets.values());
+  merged.sort((a, b) => {
+    const pinDiff = Number(b.project?.pinned ?? false) - Number(a.project?.pinned ?? false);
+    if (pinDiff !== 0) return pinDiff;
+    return b.latestUpdatedAt.localeCompare(a.latestUpdatedAt);
+  });
+  return merged;
 }

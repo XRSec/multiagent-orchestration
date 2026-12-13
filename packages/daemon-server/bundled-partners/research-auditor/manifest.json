@@ -2,6 +2,7 @@
   "id": "research-auditor",
   "name": "Research Auditor",
   "description": "Evidence-driven code and architecture verifier with isolated skill and MCP grants.",
+  "avatar": "mbot://avatar/icon/audit",
   "modelTier": "flash",
   "mainAgent": true,
   "subagent": true,

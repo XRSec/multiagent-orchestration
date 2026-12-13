@@ -4,9 +4,13 @@
  * Exports/Usage: Export PartnersRosterSection and PartnersRosterSectionProps.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./sidebarSelectors.ts.
  */
-import { ChevronDown, ChevronRight, SlidersHorizontal, Sparkles } from 'lucide-react';
-import { requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
-import { Tooltip } from '../../components/ui/index.ts';
+import { useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { EntityAvatar } from '../avatar/index.ts';
+import { CreatePartnerDialog } from '../partners/CreatePartnerDialog.tsx';
+import { openPartnerSettingsDrawer, requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
+import { showToast, Tooltip } from '../../components/ui/index.ts';
+import { useMobileNav } from './mobileNavContext.ts';
 import type {
   ActivePartnerTurn,
   ChatMessageRecord,
@@ -18,7 +22,6 @@ import type {
 } from '../../types/index.ts';
 import {
   getPartnerDisplayName,
-  getPartnerInitial,
   getPartnerRosterStatus,
   type PartnerRosterStatus,
 } from './sidebarSelectors.ts';
@@ -46,6 +49,7 @@ export interface PartnersRosterSectionProps {
   effectiveReadSeqByConv: Record<string, number>;
   partnerSortBy?: PartnerSortBy;
   onChangePartnerSortBy?: (sortBy: PartnerSortBy) => void;
+  onCreatePartner?: () => void;
   onToggleCollapsed: (collapsed: boolean) => void;
   onActivatePartner: (partner: RegisteredPartnerRecord) => void;
 }
@@ -59,7 +63,8 @@ interface PartnerWithStatus {
 
 interface StripAvatarHitProps {
   label: string;
-  avatarText: string;
+  avatarText?: string;
+  avatarNode?: ReactNode;
   moreStyle?: boolean;
   selected?: boolean;
   dot: StripDotKind;
@@ -104,7 +109,7 @@ function StripAvatarHit(props: StripAvatarHitProps) {
         onClick={props.onClick}
       >
         <span className={`mbot-partner-strip__avatar${props.moreStyle ? ' mbot-partner-strip__avatar--more' : ''}`}>
-          {props.avatarText}
+          {props.avatarNode ?? props.avatarText}
         </span>
         {props.dot ? <span className={dotClass} aria-hidden="true" /> : null}
       </button>
@@ -127,7 +132,7 @@ function CollapsedPartnerStrip(props: CollapsedPartnerStripProps) {
           <StripAvatarHit
             key={partner.partnerId}
             label={displayName}
-            avatarText={getPartnerInitial(displayName)}
+            avatarNode={<EntityAvatar id={partner.partnerId} name={displayName} avatar={partner.avatar} avatarColor={partner.avatarColor} size="strip" />}
             selected={props.activeNav === 'chat' && status.latestDmId !== null && status.latestDmId === props.activeConversationId}
             dot={resolveStatusDot(status)}
             onClick={() => props.onActivatePartner(partner)}
@@ -159,7 +164,14 @@ function ExpandedPartnerRow({ item, selected, onActivate }: { item: PartnerWithS
         className={`mbot-partner-row${selected ? ' mbot-partner-row--selected' : ''}`}
         onClick={onActivate}
       >
-        <span className="mbot-partner-row__avatar" aria-hidden="true">{getPartnerInitial(displayName)}</span>
+        <EntityAvatar
+          id={partner.partnerId}
+          name={displayName}
+          avatar={partner.avatar}
+          avatarColor={partner.avatarColor}
+          size="sm"
+          className="mbot-partner-row__avatar"
+        />
         <span className="mbot-partner-row__name">{displayName}</span>
         {status.isThinkingInDm ? (
           <span className="mbot-partner-row__thinking mbot-thinking-pulse">
@@ -211,6 +223,7 @@ function PartnersRosterHeader(props: {
   readonly collapsed: boolean;
   readonly sortBy: PartnerSortBy;
   readonly onChangeSortBy: (sortBy: PartnerSortBy) => void;
+  readonly onCreatePartner: () => void;
   readonly onToggleCollapsed: (collapsed: boolean) => void;
 }) {
   const ChevronIcon = props.collapsed ? ChevronRight : ChevronDown;
@@ -234,15 +247,64 @@ function PartnersRosterHeader(props: {
         onChange={props.onChangeSortBy}
         testId="partners-sort-btn"
       />
+      <button
+        type="button"
+        className="mbot-partners-header__action"
+        aria-label="新建伙伴"
+        title="新建伙伴"
+        data-testid="partners-add-btn"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); props.onCreatePartner(); }}
+      >
+        <Plus size={13} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function PartnersRosterBody({ props, items }: { readonly props: PartnersRosterSectionProps; readonly items: readonly PartnerWithStatus[] }) {
+  if (items.length === 0) {
+    return <p className="mbot-quiet-empty">{props.searchQuery.trim() ? '无匹配伙伴' : '暂无已注册伙伴'}</p>;
+  }
+  if (props.collapsed) {
+    return (
+      <CollapsedPartnerStrip
+        items={items} sidebarWidth={props.sidebarWidth} activeNav={props.activeNav}
+        activeConversationId={props.activeConversationId} onActivatePartner={props.onActivatePartner}
+        onExpand={() => props.onToggleCollapsed(false)}
+      />
+    );
+  }
+  return (
+    <div className="mbot-partner-rows" role="list">
+      {items.map((e) => (
+        <ExpandedPartnerRow
+          key={e.partner.partnerId} item={e}
+          selected={props.activeNav === 'chat' && e.status.latestDmId !== null && e.status.latestDmId === props.activeConversationId}
+          onActivate={() => props.onActivatePartner(e.partner)}
+        />
+      ))}
     </div>
   );
 }
 
 export function PartnersRosterSection(props: PartnersRosterSectionProps) {
+  const [createOpen, setCreateOpen] = useState(false);
+  const { isMobile, closeMobileSidebar } = useMobileNav();
   const sectionSort = useSidebarSectionSort();
   const activeSortBy = props.partnerSortBy ?? sectionSort.partnerSortBy;
   const handleSortChange = props.onChangePartnerSortBy ?? setPartnerSortBy;
   const items = buildSortedPartnerItems(props, activeSortBy);
+  const handleCreatePartner = (): void => {
+    if (isMobile) closeMobileSidebar();
+    if (props.onCreatePartner) props.onCreatePartner();
+    else setCreateOpen(true);
+  };
+  const handlePartnerCreated = (partnerId: string): void => {
+    setCreateOpen(false);
+    openPartnerSettingsDrawer(partnerId);
+    showToast({ kind: 'success', title: `已创建伙伴 @${partnerId}` });
+  };
 
   return (
     <section className="mbot-roster-section" aria-label="伙伴列表">
@@ -251,27 +313,18 @@ export function PartnersRosterSection(props: PartnersRosterSectionProps) {
         collapsed={props.collapsed}
         sortBy={activeSortBy}
         onChangeSortBy={handleSortChange}
+        onCreatePartner={handleCreatePartner}
         onToggleCollapsed={props.onToggleCollapsed}
       />
-      {items.length === 0 ? (
-        <p className="mbot-quiet-empty">{props.searchQuery.trim() ? '无匹配伙伴' : '暂无已注册伙伴'}</p>
-      ) : props.collapsed ? (
-        <CollapsedPartnerStrip
-          items={items} sidebarWidth={props.sidebarWidth} activeNav={props.activeNav}
-          activeConversationId={props.activeConversationId} onActivatePartner={props.onActivatePartner}
-          onExpand={() => props.onToggleCollapsed(false)}
+      <PartnersRosterBody props={props} items={items} />
+      {createOpen ? (
+        <CreatePartnerDialog
+          open
+          cloneSource={null}
+          onClose={() => setCreateOpen(false)}
+          onCreated={handlePartnerCreated}
         />
-      ) : (
-        <div className="mbot-partner-rows" role="list">
-          {items.map((e) => (
-            <ExpandedPartnerRow
-              key={e.partner.partnerId} item={e}
-              selected={props.activeNav === 'chat' && e.status.latestDmId !== null && e.status.latestDmId === props.activeConversationId}
-              onActivate={() => props.onActivatePartner(e.partner)}
-            />
-          ))}
-        </div>
-      )}
+      ) : null}
     </section>
   );
 }

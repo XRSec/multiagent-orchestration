@@ -16,6 +16,7 @@ import {
   EPOCH_HARD_ROLLOVER_TOKENS, EPOCH_SOFT_PREWARM_TOKENS,
   shouldDistillConversation, type Beat2DistilledPayload, type CompanionBriefResult, type CompanionDistillerService,
 } from '../blackboard/companion-distiller.ts';
+import type { GroupRosterActiveTurn } from '../blackboard/group-roster-formatter.ts';
 import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
 import { CompanionSessionStore } from '../blackboard/companion-session-store.ts';
 import { buildConversationCompanionSnapshot } from '../blackboard/companion-snapshot.ts';
@@ -30,12 +31,17 @@ import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import {
   HARNESS_SWITCH_DRAIN_TIMEOUT_MS, awaitWithFailOpenTimeout, buildConversationBlackboardSnapshot, buildCoordinatorHandoffPacket,
   buildCreateDigestPatch, buildMutateDigestPatch, collectActiveAffairHints, collectActiveGroupDigestHints, extractTouchedFiles,
-  isEpochHydrationNeeded, mirrorSourceSessionTurnToParentGroup, recordDeterministicTurnEntry, resolveCoordinatorRosterBlock, runBeat1WithAsyncBackfill,
+  mirrorSourceSessionTurnToParentGroup, recordDeterministicTurnEntry, resolveCoordinatorRosterBlock, runBeat1WithAsyncBackfill,
 } from './blackboard-coordinator-helpers.ts';
+import { detectExternalTaintFromTurn, filterTaintedDigestPatches } from './blackboard-taint-guard.ts';
+import {
+  emitEpochRolloverNotice, preparePreTurnEpochAndHandoff,
+  type AssembleCoordinatorOutboundInput, type AssembleCoordinatorOutboundResult,
+} from './epoch-rollover-helper.ts';
 import { resolveTurnEpochUsageAndSync } from './epoch-usage-helper.ts';
-import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
-import { GEMINI_CACHE_HOT_LEASE_IDLE_MS } from './session-lease-helper.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
+
+export type { AssembleCoordinatorOutboundInput, AssembleCoordinatorOutboundResult };
 
 export interface BlackboardCoordinatorOptions {
   readonly store: DaemonSqliteStore;
@@ -52,9 +58,10 @@ export interface BlackboardCoordinatorOptions {
   readonly stateDir?: string;
   readonly getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
   readonly getDispatchJobs?: (conversationId: string) => readonly DispatchJobRecord[];
+  readonly getActiveTurns?: (conversationId: string) => readonly GroupRosterActiveTurn[];
   readonly appendChatMessage: (input: {
     conversationId: string; threadId?: string | null; senderKind: SenderKind; senderId: string;
-    content: string; mentions?: string[]; turnId?: string; meta?: Record<string, unknown>;
+    content: string; mentions?: string[]; clientMsgId?: string; turnId?: string; meta?: Record<string, unknown>;
   }) => { message: ChatMessageRecord; deduplicated: boolean };
 }
 
@@ -74,17 +81,17 @@ export class BlackboardCoordinator {
   #affairsStore?: GroupAffairsStore;
   #workflowStore?: GroupWorkflowStore;
   readonly #getSessionRole?: (conversationId: string, partnerId?: string) => SessionRole | undefined;
-  readonly #prewarmTokens: number;
-  readonly #rolloverTokens: number;
-  readonly #harnessSwitchDrainTimeoutMs: number;
+  readonly #prewarmTokens: number; readonly #rolloverTokens: number; readonly #harnessSwitchDrainTimeoutMs: number;
   readonly #stateDir?: string;
   readonly #getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
   #getDispatchJobs?: BlackboardCoordinatorOptions['getDispatchJobs'];
+  readonly #getActiveTurns?: BlackboardCoordinatorOptions['getActiveTurns'];
   readonly #rosterFingerprints = new Map<string, string>();
   readonly #appendChatMessage: BlackboardCoordinatorOptions['appendChatMessage'];
   readonly #pendingWork = new Map<string, Promise<void>>();
   readonly #hydratedEpochIds = new Set<string>();
   readonly #pendingHandoffPrompts = new Map<string, string>();
+  readonly #notifiedRolloverKeys = new Set<string>();
   readonly #managedFootprints = new Map<string, Set<string>>();
   readonly #pendingTurnUserTexts = new Map<string, string>();
 
@@ -103,7 +110,7 @@ export class BlackboardCoordinator {
     this.#harnessSwitchDrainTimeoutMs = options.harnessSwitchDrainTimeoutMs ?? HARNESS_SWITCH_DRAIN_TIMEOUT_MS;
     this.#stateDir = options.stateDir;
     this.#getPartnerDelegates = options.getPartnerDelegates;
-    this.#getDispatchJobs = options.getDispatchJobs;
+    this.#getDispatchJobs = options.getDispatchJobs; this.#getActiveTurns = options.getActiveTurns;
     this.#appendChatMessage = options.appendChatMessage;
   }
 
@@ -220,44 +227,36 @@ export class BlackboardCoordinator {
     return { previousEpoch, nextEpoch, packet };
   }
 
-  assembleOutboundPrompt(input: {
-    conversationId: string;
-    threadId?: string | null;
-    partnerId: string;
-    harness?: HarnessId;
-    userText: string;
-    perceivedIntent?: string;
-    companionBrief?: CompanionBriefResult | null;
-    hasActiveEngineSession?: boolean;
-    forceFresh?: boolean;
-    nowMs?: number;
-    hotLeaseTtlMs?: number;
-  }): string {
-    const activeEpoch = this.#epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.harness);
-    const persisted = this.#store.getPartnerScopeSession(input.conversationId, input.threadId ?? null, input.partnerId);
-    const pendingHandoff = this.#pendingHandoffPrompts.get(activeEpoch.id);
-    const cursor = this.#blackboard.getCursor(input.conversationId, input.partnerId);
-    const isGroup = isTrueMultiMemberGroupChat(this.#store.getConversation(input.conversationId));
-    const idleTtlMs = input.hotLeaseTtlMs ?? GEMINI_CACHE_HOT_LEASE_IDLE_MS;
-    const idleExpired = Boolean(isGroup && cursor && cursor.lastTurnAtMs > 0 && (input.nowMs ?? Date.now()) - cursor.lastTurnAtMs >= idleTtlMs);
-    const forceFresh = Boolean(pendingHandoff) || Boolean(input.forceFresh) || idleExpired;
-    const hasActiveEngineSession = pendingHandoff || idleExpired ? false : (input.hasActiveEngineSession ?? Boolean(persisted?.externalSessionId));
-    const handoffPrompt =
-      pendingHandoff ?? this.resolveHandoffPromptIfTurnZero(input.conversationId, input.partnerId, activeEpoch, forceFresh);
+  assembleOutboundPrompt(input: AssembleCoordinatorOutboundInput): string {
+    return this.assembleOutboundPromptWithMeta(input).prompt;
+  }
+
+  assembleOutboundPromptWithMeta(input: AssembleCoordinatorOutboundInput): AssembleCoordinatorOutboundResult {
+    const prep = preparePreTurnEpochAndHandoff({
+      store: this.#store, blackboard: this.#blackboard, epochStore: this.#epochStore,
+      hydratedEpochIds: this.#hydratedEpochIds, pendingHandoffPrompts: this.#pendingHandoffPrompts,
+      notifiedRolloverKeys: this.#notifiedRolloverKeys, rolloverTokens: this.#rolloverTokens,
+      appendChatMessage: this.#appendChatMessage,
+      buildHandoffPacket: (epochNo) => this.buildHandoffPacket(input.conversationId, epochNo),
+      getLatestEntrySeq: () => this.getLatestEntrySeq(input.conversationId),
+    }, input);
     const assembled = assembleBlackboardOutboundPrompt({
       conversationId: input.conversationId, partnerId: input.partnerId, userText: input.userText,
       store: this.#blackboard, perceivedIntent: input.perceivedIntent, companionBrief: input.companionBrief,
-      handoffPrompt, hasActiveEngineSession, forceFresh, nowMs: input.nowMs, hotLeaseTtlMs: input.hotLeaseTtlMs,
+      handoffPrompt: prep.handoffPrompt, hasActiveEngineSession: prep.hasActiveEngineSession, forceFresh: prep.forceFresh,
+      nowMs: input.nowMs, hotLeaseTtlMs: input.hotLeaseTtlMs,
       affairs: this.#affairsStore?.listAffairs(input.conversationId),
       workflow: this.#workflowStore?.getWorkflowSnapshot(input.conversationId),
-      sinceMs: cursor?.lastTurnAtMs,
-      resolveRosterBlock: (mode) => resolveCoordinatorRosterBlock({ store: this.#store, conversationId: input.conversationId, partnerId: input.partnerId, mode, fingerprints: this.#rosterFingerprints, getPartnerDelegates: this.#getPartnerDelegates, getDispatchJobs: this.#getDispatchJobs }),
+      sinceMs: prep.sinceMs,
+      resolveRosterBlock: (mode) => resolveCoordinatorRosterBlock({ store: this.#store, conversationId: input.conversationId, partnerId: input.partnerId, mode, fingerprints: this.#rosterFingerprints, getPartnerDelegates: this.#getPartnerDelegates, getDispatchJobs: this.#getDispatchJobs, getActiveTurns: this.#getActiveTurns }),
     });
-    if (assembled.mode === 'snapshot' && handoffPrompt) {
-      this.#hydratedEpochIds.add(activeEpoch.id);
-      this.#pendingHandoffPrompts.delete(activeEpoch.id);
-    }
-    return assembled.prompt;
+    return {
+      prompt: assembled.prompt,
+      forceFresh: prep.forceFresh,
+      mode: assembled.mode,
+      handoffInjected: Boolean(prep.handoffPrompt && assembled.mode === 'snapshot'),
+      epochId: prep.activeEpoch.id,
+    };
   }
 
   recordTurnCompletion(input: {
@@ -340,7 +339,8 @@ export class BlackboardCoordinator {
       });
     }
     if (payload.digestPatches?.length) {
-      try { this.#blackboard.applyDigestPatches(input.conversationId, payload.digestPatches); } catch { /* Non-fatal. */ }
+      const { allowed } = filterTaintedDigestPatches(payload.digestPatches, detectExternalTaintFromTurn(input.settled));
+      if (allowed.length) try { this.#blackboard.applyDigestPatches(input.conversationId, allowed); } catch { /* Non-fatal. */ }
     }
   }
 
@@ -396,25 +396,18 @@ export class BlackboardCoordinator {
     if (this.#companionDistiller) await this.#companionDistiller.drainConversation(conversationId);
     const activeNow = this.#epochStore.getActiveEpoch(conversationId, partnerId);
     if (!activeNow || activeNow.id !== epoch.id) return;
+    const previousTokens = Math.max(activeNow.contextTokens, epoch.contextTokens);
     const packetJson = JSON.stringify(this.buildHandoffPacket(conversationId, activeNow.epochNo + 1));
     const endEntrySeq = this.getLatestEntrySeq(conversationId);
-    this.#epochStore.rotateEpoch({ conversationId, partnerId, endEntrySeq, handoffPacketJson: packetJson });
-    this.#blackboard.incrementGroupLeaseEpoch(conversationId);
-  }
-
-  private resolveHandoffPromptIfTurnZero(
-    conversationId: string, partnerId: string, activeEpoch: SessionEpochRecord, forceFresh?: boolean,
-  ): string | undefined {
-    if (activeEpoch.epochNo <= 0 || this.#hydratedEpochIds.has(activeEpoch.id) || activeEpoch.contextTokens > 0) return undefined;
-    const groupEpoch = this.#blackboard.getGroupLeaseEpoch(conversationId);
-    const cursor = this.#blackboard.getCursor(conversationId, partnerId);
-    if (!isEpochHydrationNeeded(cursor, groupEpoch, forceFresh)) return undefined;
-    const prevClosed = this.#epochStore.listEpochs(conversationId, partnerId).filter((e) => e.status === 'closed').pop();
-    let packet: EpochHandoffPacket | undefined;
-    if (prevClosed?.handoffPacketJson) {
-      try { packet = JSON.parse(prevClosed.handoffPacketJson) as EpochHandoffPacket; } catch { packet = undefined; }
+    const nextEpoch = this.#epochStore.rotateEpoch({ conversationId, partnerId, endEntrySeq, handoffPacketJson: packetJson });
+    const currentGroupEpoch = this.#blackboard.getGroupLeaseEpoch(conversationId);
+    this.#blackboard.upsertCursor({ conversationId, partnerId, leaseEpoch: currentGroupEpoch, estimatedTokens: 0 });
+    if (previousTokens > 0) {
+      emitEpochRolloverNotice({
+        appendChatMessage: this.#appendChatMessage, notifiedKeys: this.#notifiedRolloverKeys,
+        conversationId, partnerId, epochNo: nextEpoch.epochNo, reason: 'token_watermark', previousTokens,
+      });
     }
-    return formatEpochHandoffPrompt(packet ?? this.buildHandoffPacket(conversationId, activeEpoch.epochNo));
   }
 
   private buildHandoffPacket(conversationId: string, epochNo: number): EpochHandoffPacket {

@@ -10,9 +10,11 @@ import { attachRecoveryListeners } from './activeTurnsReconcile.ts';
 import type { DaemonState } from './daemonState.ts';
 
 export const RECONNECT_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
+export const RESTART_GRACE_BACKOFF_MS = [300, 600, 1200, 2000] as const;
 export const PROBE_TIMEOUT_MS = 5_000;
 export const BOOTSTRAP_TIMEOUT_MS = 12_000;
 export const STUCK_CONNECTING_MS = 6_000;
+export const DEFAULT_RESTART_GRACE_WINDOW_MS = 12_000;
 
 export interface ReconnectCoordinatorOptions {
   scheduleTimeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -30,18 +32,27 @@ export interface ReconnectCoordinator {
   activate(): void;
   reset(): void;
   markConnecting(): void;
+  enterRestartGraceWindow(durationMs?: number): void;
+  isInRestartGraceWindow(): boolean;
   schedule(): void;
   triggerNow(): Promise<void>;
   dispose(): void;
 }
 
-export function computeReconnectDelayMs(attempt: number): number {
-  const idx = Math.min(Math.max(0, Math.floor(attempt)), RECONNECT_BACKOFF_MS.length - 1);
-  return RECONNECT_BACKOFF_MS[idx];
+export function computeReconnectDelayMs(attempt: number, inRestartGrace?: boolean): number {
+  const table = inRestartGrace ? RESTART_GRACE_BACKOFF_MS : RECONNECT_BACKOFF_MS;
+  const idx = Math.min(Math.max(0, Math.floor(attempt)), table.length - 1);
+  return table[idx];
 }
 
 export function toReconnectErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+export function unrefTimer<T>(timer: T): T {
+  const handle = timer as unknown as { unref?: () => void } | null | undefined;
+  if (handle && typeof handle.unref === 'function') handle.unref();
+  return timer;
 }
 
 export async function withTimeoutRace<T>(
@@ -52,10 +63,10 @@ export async function withTimeoutRace<T>(
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timer = globalThis.setTimeout(() => {
+    timer = unrefTimer(globalThis.setTimeout(() => {
       timer = null;
       reject(new Error(timeoutMessage));
-    }, timeoutMs);
+    }, timeoutMs));
   });
   try {
     return await Promise.race([promise, timeoutPromise]);
@@ -71,6 +82,7 @@ interface CoordinatorMutableState {
   probing: boolean;
   probeGen: number;
   connectingSinceAt: number;
+  restartGraceUntil: number;
   disposed: boolean;
 }
 
@@ -94,6 +106,13 @@ function clearCoordinatorTimer(st: CoordinatorMutableState, deps: CoordinatorDep
     deps.clearTimeoutFn(st.timer);
     st.timer = null;
   }
+}
+
+function isInGrace(st: CoordinatorMutableState, deps: CoordinatorDeps): boolean {
+  if (st.restartGraceUntil <= 0) return false;
+  if (deps.nowFn() < st.restartGraceUntil) return true;
+  st.restartGraceUntil = 0;
+  return false;
 }
 
 function shouldRescueOnSignal(
@@ -123,13 +142,18 @@ async function runHealthProbeCycle(
     );
     if (isAborted()) return;
     st.attempt = 0;
+    st.restartGraceUntil = 0;
     await deps.onRecover();
     if (isAborted()) return;
     const statusAfter = deps.getState().connectionStatus;
     if (statusAfter === 'offline' || statusAfter === 'reconnecting') onFailure();
   } catch (err) {
     if (isAborted()) return;
-    deps.setState((prev) => ({ ...prev, connectionStatus: 'offline', lastError: toReconnectErrorMessage(err) }));
+    if (isInGrace(st, deps)) {
+      deps.setState((prev) => (prev.connectionStatus === 'reconnecting' ? prev : { ...prev, connectionStatus: 'reconnecting' }));
+    } else {
+      deps.setState((prev) => ({ ...prev, connectionStatus: 'offline', lastError: toReconnectErrorMessage(err) }));
+    }
     onFailure();
   }
 }
@@ -137,10 +161,11 @@ async function runHealthProbeCycle(
 function createCoordinatorActions(st: CoordinatorMutableState, deps: CoordinatorDeps) {
   const schedule = (): void => {
     if (st.disposed || st.timer !== null) return;
+    const delayMs = computeReconnectDelayMs(st.attempt, isInGrace(st, deps));
     st.timer = deps.scheduleTimeout(() => {
       st.timer = null;
       void probeAndRecover(false);
-    }, computeReconnectDelayMs(st.attempt));
+    }, delayMs);
   };
   const probeAndRecover = async (force: boolean): Promise<void> => {
     if (st.disposed || (st.probing && !force)) return;
@@ -176,20 +201,20 @@ function createCoordinatorActions(st: CoordinatorMutableState, deps: Coordinator
   return { schedule, triggerNow, ensureListeners };
 }
 
-export function createReconnectCoordinator(
+function buildCoordinatorDeps(
   getClient: () => DaemonApiClient,
   getState: () => DaemonState,
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
   onRecover: () => Promise<void>,
   options?: ReconnectCoordinatorOptions,
-): ReconnectCoordinator {
+): CoordinatorDeps {
   const probeTimeoutMs = options?.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
-  const deps: CoordinatorDeps = {
+  return {
     getClient,
     getState,
     setState,
     onRecover,
-    scheduleTimeout: options?.scheduleTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms)),
+    scheduleTimeout: options?.scheduleTimeout ?? ((fn, ms) => unrefTimer(globalThis.setTimeout(fn, ms))),
     clearTimeoutFn: options?.clearTimeoutFn ?? ((id) => globalThis.clearTimeout(id)),
     probeTimeoutMs,
     healthTimeoutMs: options?.healthTimeoutMs ?? Math.min(DEFAULT_HEALTH_TIMEOUT_MS, probeTimeoutMs),
@@ -198,16 +223,44 @@ export function createReconnectCoordinator(
     onConnectedRecovery: options?.onConnectedRecovery,
     onBeforeForceProbe: options?.onBeforeForceProbe,
   };
+}
+
+function enterGraceWindow(
+  st: CoordinatorMutableState,
+  deps: CoordinatorDeps,
+  reschedule: () => void,
+  durationMs = DEFAULT_RESTART_GRACE_WINDOW_MS,
+): void {
+  if (st.disposed) return;
+  const ms = Number.isFinite(durationMs) ? Math.max(0, durationMs) : DEFAULT_RESTART_GRACE_WINDOW_MS;
+  st.restartGraceUntil = ms > 0 ? deps.nowFn() + ms : 0;
+  if (ms > 0) st.attempt = 0;
+  if (st.timer !== null) {
+    clearCoordinatorTimer(st, deps);
+    reschedule();
+  }
+}
+
+export function createReconnectCoordinator(
+  getClient: () => DaemonApiClient,
+  getState: () => DaemonState,
+  setState: (updater: (prev: DaemonState) => DaemonState) => void,
+  onRecover: () => Promise<void>,
+  options?: ReconnectCoordinatorOptions,
+): ReconnectCoordinator {
+  const deps = buildCoordinatorDeps(getClient, getState, setState, onRecover, options);
   const st: CoordinatorMutableState = {
-    timer: null, detachListeners: null, attempt: 0, probing: false, probeGen: 0, connectingSinceAt: 0, disposed: false,
+    timer: null, detachListeners: null, attempt: 0, probing: false, probeGen: 0, connectingSinceAt: 0, restartGraceUntil: 0, disposed: false,
   };
   const actions = createCoordinatorActions(st, deps);
 
   return {
     isDisposed: () => st.disposed,
     activate: () => { st.disposed = false; actions.ensureListeners(); },
-    reset: () => { st.attempt = 0; st.connectingSinceAt = 0; clearCoordinatorTimer(st, deps); },
+    reset: () => { st.attempt = 0; st.connectingSinceAt = 0; st.restartGraceUntil = 0; clearCoordinatorTimer(st, deps); },
     markConnecting: () => { st.connectingSinceAt = deps.nowFn(); },
+    enterRestartGraceWindow: (durationMs?: number) => enterGraceWindow(st, deps, actions.schedule, durationMs),
+    isInRestartGraceWindow: () => isInGrace(st, deps),
     schedule: actions.schedule,
     triggerNow: actions.triggerNow,
     dispose: () => {
@@ -215,6 +268,7 @@ export function createReconnectCoordinator(
       st.probeGen += 1;
       st.probing = false;
       st.connectingSinceAt = 0;
+      st.restartGraceUntil = 0;
       clearCoordinatorTimer(st, deps);
       st.detachListeners?.();
       st.detachListeners = null;

@@ -58,6 +58,7 @@ export interface CreateAndSendInput {
   effortLevel?: EffortLevel | null;
   ultracode?: boolean;
   permissionMode?: PermissionMode | null;
+  meta?: Record<string, unknown>;
 }
 
 export interface Phase4StoreActions {
@@ -297,6 +298,7 @@ function toOptionalCreateFields(input: CreateAndSendInput): Partial<CreateConver
     ...(input.effortLevel !== undefined ? { effortLevel: input.effortLevel } : {}),
     ...(input.ultracode !== undefined ? { ultracode: input.ultracode } : {}),
     ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
+    ...(input.meta ? { meta: input.meta } : {}),
   };
 }
 

@@ -1,0 +1,153 @@
+/**
+ * Purpose: Paseo-style flat hairline stylesheet for the Track T109 Task Callbacks settings tab.
+ * Context: Uses exclusively tokens.css variables with mobile-friendly wrapping and zero backdrop-filter or hardcoded colors.
+ * Exports/Usage: Imported by CallbackSettingsSection.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-callbacks-page { display: flex; flex-direction: column; gap: 20px; max-width: 820px; isolation: isolate; contain: layout style; }
+.mbot-callbacks-header { display: flex; flex-direction: column; gap: 6px; }
+.mbot-callbacks-header__title { margin: 0; font-size: 22px; font-weight: var(--weight-bold); letter-spacing: -0.02em; color: var(--text-primary); }
+.mbot-callbacks-header__sub { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+
+.mbot-callbacks-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.mbot-callbacks-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-callbacks-card__title-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mbot-callbacks-card__title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mbot-callbacks-card__title { margin: 0; font-size: 14.5px; font-weight: var(--weight-semibold); color: var(--text-primary); }
+.mbot-callbacks-card__desc { margin: 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+
+.mbot-callbacks-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-callbacks-row--column { flex-direction: column; align-items: stretch; gap: 10px; }
+.mbot-callbacks-row:last-child,
+.mbot-callbacks-channel-item:last-child,
+.mbot-callbacks-delivery-row:last-child { border-bottom: none; }
+
+.mbot-callbacks-row__main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.mbot-callbacks-row__title { font-size: 13.5px; font-weight: var(--weight-medium); color: var(--text-primary); }
+.mbot-callbacks-row__sub { font-size: 12px; color: var(--text-tertiary); line-height: 1.45; overflow-wrap: anywhere; }
+.mbot-callbacks-row__right { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
+
+.mbot-callbacks-grid { display: grid; grid-template-columns: minmax(180px, 1.4fr) minmax(140px, 0.8fr); gap: 10px; }
+.mbot-callbacks-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.mbot-callbacks-field__label { font-size: 12px; font-weight: var(--weight-medium); color: var(--text-secondary); }
+
+.mbot-callbacks-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.mbot-callbacks-actions__btns { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.mbot-callbacks-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mbot-callbacks-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-callbacks-channel-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-callbacks-channel-item__meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.mbot-callbacks-channel-item__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mbot-callbacks-channel-item__actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+
+.mbot-callbacks-mono { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.mbot-callbacks-delivery-list { display: flex; flex-direction: column; }
+
+.mbot-callbacks-delivery-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mbot-callbacks-delivery-row__main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.mbot-callbacks-delivery-row__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mbot-callbacks-delivery-row__time { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-tertiary); }
+.mbot-callbacks-delivery-row__err { font-size: 12px; color: var(--status-danger); overflow-wrap: anywhere; }
+
+.mbot-callbacks-status-slot { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.mbot-callbacks-feedback { font-size: 12.5px; font-weight: var(--weight-medium); color: var(--status-ok); }
+.mbot-callbacks-error { font-size: 12.5px; font-weight: var(--weight-medium); color: var(--status-danger); }
+.mbot-callbacks-warn { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 12px; font-weight: var(--weight-medium); color: var(--status-warn); }
+
+.mbot-callbacks-chats { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mbot-callbacks-chats__label { font-size: 11.5px; color: var(--text-tertiary); }
+.mbot-callbacks-chat-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+  border-radius: var(--radius-full); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface); color: var(--text-secondary);
+  font-size: 11.5px; cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out), border-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+.mbot-callbacks-chat-chip:hover { background-color: var(--bg-hover); border-color: var(--border-strong); color: var(--text-primary); }
+.mbot-callbacks-chat-chip--active { background-color: var(--bg-active); border-color: var(--focus-ring); color: var(--text-primary); font-weight: var(--weight-medium); }
+.mbot-callbacks-chat-chip--clear { color: var(--text-tertiary); }
+.mbot-callbacks-chat-chip__dot { width: 6px; height: 6px; border-radius: var(--radius-full); background-color: var(--status-ok); flex-shrink: 0; }
+.mbot-callbacks-empty { padding: 18px; font-size: 12.5px; color: var(--text-tertiary); }
+
+.mbot-callbacks-secret-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-keycap);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.mbot-callbacks-secret-btn:hover { color: var(--text-primary); background-color: var(--bg-hover); }
+
+@media (max-width: 640px) {
+  .mbot-callbacks-grid { grid-template-columns: 1fr; }
+  .mbot-callbacks-row,
+  .mbot-callbacks-channel-item,
+  .mbot-callbacks-delivery-row { flex-wrap: wrap; }
+  .mbot-callbacks-row__right,
+  .mbot-callbacks-channel-item__actions { width: 100%; justify-content: flex-end; }
+}

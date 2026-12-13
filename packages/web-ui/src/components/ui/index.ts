@@ -40,3 +40,7 @@ export {
   type ShowToastInput,
 } from './Toast.tsx';
 export { ToastContainer } from './ToastContainer.tsx';
+export {
+  WorkbenchErrorBoundary,
+  type WorkbenchErrorBoundaryProps,
+} from './WorkbenchErrorBoundary.tsx';

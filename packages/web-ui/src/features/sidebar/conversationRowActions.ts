@@ -8,10 +8,11 @@ import { useEffect } from 'react';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { buildConversationDeepLink, readConvIdFromSearch } from '../../utils/deepLinks.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
-import type {
-  ChatMessageRecord,
-  ConversationRecord,
-  RegisteredPartnerRecord,
+import {
+  resolveConversationNotificationConfig,
+  type ChatMessageRecord,
+  type ConversationRecord,
+  type RegisteredPartnerRecord,
 } from '../../types/index.ts';
 import {
   buildConversationExportFilename,
@@ -45,7 +46,7 @@ const LABEL_COLOR_MAP = new Map<string, (typeof CONVERSATION_LABEL_COLORS)[numbe
 );
 
 export function getConversationMuted(conv: Pick<ConversationRecord, 'meta'>): boolean {
-  return conv.meta?.muted === true;
+  return resolveConversationNotificationConfig(conv.meta).level === 'muted';
 }
 
 export function getConversationLabelColor(conv: Pick<ConversationRecord, 'meta'>): ConversationLabelColor | null {
@@ -111,18 +112,17 @@ interface EditableTargetLike {
   closest?: (selector: string) => unknown;
 }
 
+const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const EDITABLE_ATTRS = new Set(['', 'true', 'plaintext-only']);
+
 export function isSidebarShortcutEditableTarget(target: unknown): boolean {
   if (!target || typeof target !== 'object') return false;
   const el = target as EditableTargetLike;
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (el.isContentEditable === true) return true;
+  if (EDITABLE_TAGS.has(tag) || el.isContentEditable === true) return true;
   const attr = typeof el.getAttribute === 'function' ? el.getAttribute('contenteditable') : null;
-  if (attr === '' || attr === 'true' || attr === 'plaintext-only') return true;
-  if (typeof el.closest === 'function' && el.closest('[contenteditable="true"], [contenteditable=""]')) {
-    return true;
-  }
-  return false;
+  if (attr !== null && EDITABLE_ATTRS.has(attr)) return true;
+  return Boolean(typeof el.closest === 'function' && el.closest('[contenteditable="true"], [contenteditable=""]'));
 }
 
 export interface ShortcutKeyEventLike {
@@ -136,17 +136,24 @@ export interface ShortcutKeyEventLike {
   readonly target?: unknown;
 }
 
+const UNSHIFTED_SHORTCUT_KEYS: Readonly<Record<string, SidebarConversationShortcutAction>> = {
+  e: 'archive',
+  t: 'tag',
+};
+
+function isShortcutBlocked(event: ShortcutKeyEventLike): boolean {
+  return Boolean(event.defaultPrevented || event.isComposing || event.altKey)
+    || !(event.metaKey || event.ctrlKey)
+    || isSidebarShortcutEditableTarget(event.target);
+}
+
 export function resolveSidebarConversationShortcutAction(
   event: ShortcutKeyEventLike,
 ): SidebarConversationShortcutAction | null {
-  if (event.defaultPrevented || event.isComposing || event.altKey) return null;
-  if (!(event.metaKey || event.ctrlKey)) return null;
-  if (isSidebarShortcutEditableTarget(event.target)) return null;
+  if (isShortcutBlocked(event)) return null;
   const key = event.key.toLowerCase();
-  if (!event.shiftKey && key === 'e') return 'archive';
-  if (event.shiftKey && (key === 'backspace' || key === 'delete')) return 'trash';
-  if (!event.shiftKey && key === 't') return 'tag';
-  return null;
+  if (event.shiftKey) return key === 'backspace' || key === 'delete' ? 'trash' : null;
+  return UNSHIFTED_SHORTCUT_KEYS[key] ?? null;
 }
 
 function hasBlockingModalOverlay(): boolean {

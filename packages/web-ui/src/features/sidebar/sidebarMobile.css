@@ -12,7 +12,13 @@
   }
 
   :root .mbot-sidebar-pane .mbot-sidebar-header {
-    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    height: 40px;
+    min-height: 40px;
+    padding: 2px 10px 0 max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-sidebar-pane .mbot-sidebar-header .mbot-drag-spacer {
+    display: none;
   }
 
   :root .mbot-sidebar-pane .mbot-sidebar-scroll {
@@ -27,11 +33,37 @@
 
   /* Touch targets >= 36px across sidebar header, nav, roster, and footer */
   :root .mbot-sidebar-pane .mbot-header-icon-btn,
-  :root .mbot-sidebar-pane .mbot-view-opts-btn,
-  :root .mbot-sidebar-pane .mbot-conv-action-btn,
-  :root .mbot-sidebar-pane .mbot-conv-more-btn {
+  :root .mbot-sidebar-pane .mbot-view-opts-btn {
     width: 36px;
     height: 36px;
+    background: transparent;
+  }
+
+  :root .mbot-sidebar-pane .mbot-view-opts-btn:hover,
+  :root .mbot-sidebar-pane .mbot-view-opts-btn:active,
+  :root .mbot-sidebar-pane .mbot-view-opts-btn[aria-expanded="true"] {
+    background-color: var(--sidebar-item-hover);
+    color: var(--text-primary);
+  }
+
+  :root .mbot-sidebar-pane .mbot-conv-action-btn:not(.mbot-conv-action-btn--group-settings) {
+    display: none;
+  }
+
+  :root .mbot-sidebar-pane .mbot-conv-action-btn,
+  :root .mbot-sidebar-pane .mbot-conv-more-btn {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+  }
+
+  :root .mbot-sidebar-pane .mbot-conv-action-btn:hover,
+  :root .mbot-sidebar-pane .mbot-conv-action-btn:active,
+  :root .mbot-sidebar-pane .mbot-conv-more-btn:hover,
+  :root .mbot-sidebar-pane .mbot-conv-more-btn:active,
+  :root .mbot-sidebar-pane .mbot-conv-actions--open .mbot-conv-more-btn {
+    background-color: var(--sidebar-item-hover);
+    color: var(--text-primary);
   }
 
   :root .mbot-sidebar-pane .mbot-sidebar-conn-btn {
@@ -62,14 +94,6 @@
   :root .mbot-sidebar-pane .mbot-trash-act-btn {
     min-height: 36px;
     height: auto;
-  }
-
-  :root .mbot-sidebar-pane .mbot-partner-row__config-btn {
-    flex: 0 0 36px;
-    width: 36px;
-    height: 36px;
-    opacity: 0.9;
-    pointer-events: auto;
   }
 
   :root .mbot-sidebar-pane .mbot-project-header__add {
@@ -167,12 +191,49 @@
   }
 }
 
-@media (hover: none) and (max-width: 640px) {
-  :root .mbot-sidebar-pane .mbot-conv-row {
-    padding-right: 84px;
+@media (hover: none), (max-width: 640px) {
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap:not(:has(.mbot-conv-row--selected)):not(.mbot-conv-row-wrap--menu-open) .mbot-conv-row {
+    padding-right: 10px;
   }
 
-  :root .mbot-sidebar-pane .mbot-conv-actions {
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap:not(:has(.mbot-conv-row--selected)):not(.mbot-conv-row-wrap--menu-open) .mbot-conv-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap:not(:has(.mbot-conv-row--selected)):not(.mbot-conv-row-wrap--menu-open) .mbot-conv-time,
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap:not(:has(.mbot-conv-row--selected)):not(.mbot-conv-row-wrap--menu-open) .mbot-conv-mcp-badge {
+    opacity: 1;
+  }
+
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap:has(.mbot-conv-row--selected) .mbot-conv-row,
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap--menu-open .mbot-conv-row {
+    padding-right: 38px;
+  }
+
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap:has(.mbot-conv-row--selected) .mbot-conv-actions,
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap--menu-open .mbot-conv-actions,
+  :root body .mbot-sidebar-pane .mbot-conv-actions--open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  :root .mbot-sidebar-pane .mbot-partner-row__config-btn {
+    flex: 0 0 0;
+    width: 0;
+    height: 30px;
+    margin-right: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    background: transparent;
+  }
+
+  :root .mbot-sidebar-pane .mbot-partner-row-wrap--selected .mbot-partner-row__config-btn,
+  :root .mbot-sidebar-pane .mbot-partner-row__config-btn:focus-visible {
+    flex: 0 0 30px;
+    width: 30px;
+    margin-right: 4px;
     opacity: 1;
     pointer-events: auto;
   }

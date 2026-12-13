@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
-    "build:mac": "tauri build --bundles app",
+    "build:mac": "tauri build --bundles dmg,app",
+    "build:win": "tauri build --bundles nsis,msi",
+    "build:android": "tauri android build --apk",
     "icons": "node scripts/generate-icons.mjs"
   },
   "devDependencies": {

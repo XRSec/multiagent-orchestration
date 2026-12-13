@@ -9,6 +9,15 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SubagentChildToolCall } from '@multiagent/agent-bridge/contracts';
 import { computeDurationMs, extractCleanUserText, parseGenericOutput } from './antigravity-transcript-helpers.ts';
+import {
+  applyBgTaskSystemMessage,
+  createBgTaskTracker,
+  hasActiveBlockingBgTasks,
+  isRunningBgGenericStep,
+  recordRunningBgTask,
+  type BgTaskTracker,
+} from './agy-bg-task-tracker.ts';
+import { inspectActiveBgTasks, type ActiveBgTaskDiagnostic } from './agy-bg-task-inspector.ts';
 import { normalizeToolCall } from './tool-normalize.ts';
 
 export interface AgySubagentLookupInput {
@@ -38,6 +47,7 @@ export interface AgySubagentSessionSnapshot {
   toolCalls: SubagentChildToolCall[];
   finalOutput?: string;
   isLikelyRunning?: boolean;
+  activeBgTasks?: ActiveBgTaskDiagnostic[];
 }
 
 export type ParsedAgyTranscript = Omit<AgySubagentSessionSnapshot, 'available' | 'reason' | 'childConversationId' | 'accountId'>;
@@ -59,7 +69,7 @@ interface RootEntry { rootDir: string; accountId?: string; }
 interface ParseAcc {
   model?: string; startedAt?: string; completedAt?: string; prompt?: string;
   thinkingParts: string[]; toolCalls: SubagentChildToolCall[]; pendingFifo: SubagentChildToolCall[];
-  finalOutput?: string; lastOutcomeError: boolean; stepCount: number;
+  bgTasks: BgTaskTracker; finalOutput?: string; lastOutcomeError: boolean; stepCount: number;
 }
 
 const MAX_TAIL_BYTES = 2 * 1024 * 1024;
@@ -224,6 +234,10 @@ function resolveGenericOutput(step: RawAgyStep): { isError: boolean; text: strin
 function applyGenericStep(step: RawAgyStep, acc: ParseAcc): void {
   const { isError, text } = resolveGenericOutput(step);
   const target = acc.pendingFifo.shift();
+  if (!isError && isRunningBgGenericStep(step)) {
+    recordRunningBgTask(acc.bgTasks, step, target, text, MAX_TOOL_OUTPUT_CHARS);
+    return;
+  }
   if (target) {
     target.status = isError ? 'failed' : 'completed';
     if (text) target.output = capText(text, MAX_TOOL_OUTPUT_CHARS);
@@ -246,6 +260,9 @@ function applyTranscriptStep(step: RawAgyStep, stepIdx: number, acc: ParseAcc): 
   if (ts) { acc.startedAt ??= ts; acc.completedAt = ts; }
   if (step.type === 'USER_INPUT' && !acc.prompt && typeof step.content === 'string' && step.content.trim()) {
     acc.prompt = extractCleanUserText(step.content);
+  } else if (step.type === 'SYSTEM_MESSAGE') {
+    const res = applyBgTaskSystemMessage(acc.bgTasks, step.content, MAX_TOOL_OUTPUT_CHARS);
+    if (res.matched && res.failed) acc.lastOutcomeError = true;
   } else if (step.type === 'PLANNER_RESPONSE') applyPlannerStep(step, stepIdx, acc);
   else if (step.type === 'GENERIC') applyGenericStep(step, acc);
   else if (step.type === 'ERROR_MESSAGE') applyErrorStep(step, acc);
@@ -261,11 +278,12 @@ function hasCompletedSendMessageHandoff(toolCalls: readonly SubagentChildToolCal
   return seenCompletedSend;
 }
 
-function finalizeParsedTranscript(acc: ParseAcc, options?: { mtimeMs?: number; nowMs?: number }): ParsedAgyTranscript {
+function finalizeParsedTranscript(acc: ParseAcc, options?: { mtimeMs?: number; nowMs?: number; extraAllowedRoots?: readonly string[]; stateDir?: string }): ParsedAgyTranscript {
   const nowMs = options?.nowMs ?? Date.now();
   const ageMs = options?.mtimeMs !== undefined ? Math.max(0, nowMs - options.mtimeMs) : Number.POSITIVE_INFINITY;
-  const isDone = acc.pendingFifo.length === 0 && (Boolean(acc.finalOutput) || hasCompletedSendMessageHandoff(acc.toolCalls));
-  const isLikelyRunning = !isDone && ageMs <= RUNNING_MTIME_WINDOW_MS;
+  const hasActiveBgTasks = hasActiveBlockingBgTasks(acc.bgTasks);
+  const isDone = !hasActiveBgTasks && acc.pendingFifo.length === 0 && (Boolean(acc.finalOutput) || hasCompletedSendMessageHandoff(acc.toolCalls));
+  const isLikelyRunning = hasActiveBgTasks || (!isDone && ageMs <= RUNNING_MTIME_WINDOW_MS);
   const status: ParsedAgyTranscript['status'] = isLikelyRunning ? 'running' : acc.lastOutcomeError ? 'failed' : acc.stepCount > 0 ? 'completed' : 'pending';
   return omitUndefined({
     status,
@@ -278,11 +296,12 @@ function finalizeParsedTranscript(acc: ParseAcc, options?: { mtimeMs?: number; n
     toolCalls: acc.toolCalls.slice(-MAX_TOOL_CALLS),
     finalOutput: acc.finalOutput,
     isLikelyRunning,
+    activeBgTasks: inspectActiveBgTasks(acc.bgTasks.activeBgTasks, options),
   }) as ParsedAgyTranscript;
 }
 
-export function parseAgySubagentTranscriptJsonl(rawJsonl: string, options?: { mtimeMs?: number; nowMs?: number }): ParsedAgyTranscript {
-  const acc: ParseAcc = { thinkingParts: [], toolCalls: [], pendingFifo: [], lastOutcomeError: false, stepCount: 0 };
+export function parseAgySubagentTranscriptJsonl(rawJsonl: string, options?: { mtimeMs?: number; nowMs?: number; extraAllowedRoots?: readonly string[]; stateDir?: string }): ParsedAgyTranscript {
+  const acc: ParseAcc = { thinkingParts: [], toolCalls: [], pendingFifo: [], bgTasks: createBgTaskTracker(), lastOutcomeError: false, stepCount: 0 };
   const lines = rawJsonl.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = lines[i]?.trim();
@@ -447,7 +466,7 @@ function buildSnapshotFromTail(
 ): AgySubagentSessionSnapshot | undefined {
   const tail = readBoundedTail(transcriptPath, realRoot);
   if (!tail) return undefined;
-  const parsed = parseAgySubagentTranscriptJsonl(tail.text, { mtimeMs: tail.mtimeMs });
+  const parsed = parseAgySubagentTranscriptJsonl(tail.text, { mtimeMs: tail.mtimeMs, extraAllowedRoots: [realRoot] });
   return { available: true, childConversationId, ...(accountId ? { accountId } : {}), ...parsed };
 }
 

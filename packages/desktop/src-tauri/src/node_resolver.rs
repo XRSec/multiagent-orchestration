@@ -4,11 +4,14 @@
 // Prerequisites: dirs crate; zero hardcoded user home paths.
 
 use std::collections::HashSet;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MIN_NODE_MAJOR: u64 = 22;
 const MIN_NODE_MINOR: u64 = 18;
+const NODE_BIN_NAME: &str = if cfg!(target_os = "windows") { "node.exe" } else { "node" };
 
 pub fn parse_node_semver(raw: &str) -> Option<(u64, u64, u64)> {
     let trimmed = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
@@ -24,6 +27,7 @@ pub fn is_supported_node_version(ver: (u64, u64, u64)) -> bool {
     ver.0 > MIN_NODE_MAJOR || (ver.0 == MIN_NODE_MAJOR && ver.1 >= MIN_NODE_MINOR)
 }
 
+#[cfg(unix)]
 fn collect_versioned_bins(root: &Path, suffix: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
@@ -55,23 +59,35 @@ pub fn collect_node_candidates(
     }
     if let Some(raw_path) = path_var {
         for dir in std::env::split_paths(&raw_path) {
-            push_unique(&mut out, &mut seen, dir.join("node"));
+            push_unique(&mut out, &mut seen, dir.join(NODE_BIN_NAME));
         }
     }
+    #[cfg(unix)]
     for sys in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] {
         push_unique(&mut out, &mut seen, PathBuf::from(sys));
     }
+    #[cfg(target_os = "windows")]
+    for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(base) = std::env::var(env_key) {
+            push_unique(&mut out, &mut seen, PathBuf::from(base).join("nodejs").join(NODE_BIN_NAME));
+        }
+    }
     if let Some(home) = home_dir {
-        push_unique(&mut out, &mut seen, home.join(".volta/bin/node"));
-        for bin in collect_versioned_bins(&home.join(".nvm/versions/node"), "bin/node") {
-            push_unique(&mut out, &mut seen, bin);
+        #[cfg(unix)]
+        {
+            push_unique(&mut out, &mut seen, home.join(".volta/bin/node"));
+            for bin in collect_versioned_bins(&home.join(".nvm/versions/node"), "bin/node") {
+                push_unique(&mut out, &mut seen, bin);
+            }
+            for bin in collect_versioned_bins(&home.join(".fnm/node-versions"), "installation/bin/node") {
+                push_unique(&mut out, &mut seen, bin);
+            }
+            for bin in collect_versioned_bins(&home.join(".local/share/mise/installs/node"), "bin/node") {
+                push_unique(&mut out, &mut seen, bin);
+            }
         }
-        for bin in collect_versioned_bins(&home.join(".fnm/node-versions"), "installation/bin/node") {
-            push_unique(&mut out, &mut seen, bin);
-        }
-        for bin in collect_versioned_bins(&home.join(".local/share/mise/installs/node"), "bin/node") {
-            push_unique(&mut out, &mut seen, bin);
-        }
+        #[cfg(target_os = "windows")]
+        push_unique(&mut out, &mut seen, home.join(".volta").join("bin").join(NODE_BIN_NAME));
     }
     out
 }
@@ -80,7 +96,11 @@ fn probe_node_version(bin: &Path) -> Option<(u64, u64, u64)> {
     if !bin.is_file() {
         return None;
     }
-    let output = Command::new(bin).arg("-v").output().ok()?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("-v");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+    let output = cmd.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -129,15 +149,22 @@ mod tests {
 
     #[test]
     fn collects_candidates_without_duplicates() {
+        let dir = PathBuf::from(if cfg!(target_os = "windows") {
+            r"C:\Program Files\nodejs"
+        } else {
+            "/opt/homebrew/bin"
+        });
+        let bin = dir.join(NODE_BIN_NAME);
+        let path_env = std::env::join_paths([dir.as_path()])
+            .expect("join paths")
+            .to_string_lossy()
+            .into_owned();
         let candidates = collect_node_candidates(
-            Some("/opt/homebrew/bin/node".to_string()),
-            Some("/opt/homebrew/bin:/usr/bin".to_string()),
+            Some(bin.to_string_lossy().into_owned()),
+            Some(path_env),
             None,
         );
-        let count = candidates
-            .iter()
-            .filter(|p| *p == &PathBuf::from("/opt/homebrew/bin/node"))
-            .count();
+        let count = candidates.iter().filter(|p| *p == &bin).count();
         assert_eq!(count, 1);
     }
 }

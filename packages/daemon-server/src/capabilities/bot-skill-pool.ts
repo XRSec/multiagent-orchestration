@@ -8,8 +8,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  discoverSkillProgressiveShards,
+  exportSkillDirectoryToArchive,
+  type SkillProgressiveShards,
+} from './skill-archive-codec.ts';
 import { SKILL_ORIGIN_FILENAME, writeSkillOriginMetadata } from './skill-update-checker.ts';
 import type { SelfOwnedSkillDetail, SelfOwnedSkillSummary } from './types.ts';
+
+export type BotPoolSkillSummary = SelfOwnedSkillSummary & SkillProgressiveShards;
+export type BotPoolSkillDetail = SelfOwnedSkillDetail & SkillProgressiveShards;
 
 export const DEFAULT_BUNDLED_BOT_SKILLS_DIR = fileURLToPath(new URL('../../bundled-bot-skills', import.meta.url));
 const SAFE_SKILL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -66,9 +74,10 @@ function copyDirPreservingMode(srcDir: string, dstDir: string): void {
   }
 }
 
-function buildBotSkillSummary(id: string, skillMdPath: string, raw: Buffer): SelfOwnedSkillSummary {
+function buildBotSkillSummary(id: string, skillMdPath: string, raw: Buffer): BotPoolSkillSummary {
   const stat = fs.statSync(skillMdPath);
   const { name, description } = parseFrontmatter(raw.toString('utf8'), id);
+  const shards = discoverSkillProgressiveShards(path.dirname(skillMdPath));
   return {
     id, name, description,
     relativePath: path.join('bot-skills', id, 'SKILL.md'),
@@ -76,6 +85,7 @@ function buildBotSkillSummary(id: string, skillMdPath: string, raw: Buffer): Sel
     contentSha256: createHash('sha256').update(raw).digest('hex'),
     updatedAt: stat.mtime.toISOString(),
     pool: 'bot',
+    ...shards,
   };
 }
 
@@ -99,10 +109,10 @@ export function resolveEnabledPartnerSkillIds(manifest: {
   return [...enabled].sort();
 }
 
-export function listBotPoolSkills(stateDir: string): SelfOwnedSkillSummary[] {
+export function listBotPoolSkills(stateDir: string): BotPoolSkillSummary[] {
   const botSkillsDir = resolveBotSkillsDir(stateDir);
   if (!fs.existsSync(botSkillsDir)) return [];
-  const summaries: SelfOwnedSkillSummary[] = [];
+  const summaries: BotPoolSkillSummary[] = [];
   for (const entry of fs.readdirSync(botSkillsDir, { withFileTypes: true })) {
     if ((!entry.isDirectory() && !entry.isSymbolicLink()) || !SAFE_SKILL_ID_RE.test(entry.name)) continue;
     const skillMdPath = path.join(botSkillsDir, entry.name, 'SKILL.md');
@@ -111,7 +121,7 @@ export function listBotPoolSkills(stateDir: string): SelfOwnedSkillSummary[] {
   return summaries.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export function getBotPoolSkill(stateDir: string, skillId: string): SelfOwnedSkillDetail | undefined {
+export function getBotPoolSkill(stateDir: string, skillId: string): BotPoolSkillDetail | undefined {
   const safeId = assertSafeBotSkillId(skillId);
   const skillMdPath = path.join(resolveBotSkillsDir(stateDir), safeId, 'SKILL.md');
   if (!fs.existsSync(skillMdPath)) return undefined;
@@ -119,7 +129,7 @@ export function getBotPoolSkill(stateDir: string, skillId: string): SelfOwnedSki
   return { ...buildBotSkillSummary(safeId, skillMdPath, raw), content: raw.toString('utf8') };
 }
 
-export function upsertBotPoolSkill(stateDir: string, skillId: string, content: string): SelfOwnedSkillSummary {
+export function upsertBotPoolSkill(stateDir: string, skillId: string, content: string): BotPoolSkillSummary {
   const safeId = assertSafeBotSkillId(skillId);
   const skillMdPath = path.join(resolveBotSkillsDir(stateDir), safeId, 'SKILL.md');
   writeFileAtomic(skillMdPath, content);
@@ -128,7 +138,7 @@ export function upsertBotPoolSkill(stateDir: string, skillId: string, content: s
 
 export function importDirToBotPool(
   stateDir: string, skillId: string, sourceDir: string, options?: { source?: string; importedAt?: string },
-): SelfOwnedSkillSummary {
+): BotPoolSkillSummary {
   const safeId = assertSafeBotSkillId(skillId);
   if (!fs.existsSync(path.join(sourceDir, 'SKILL.md'))) throw new Error(`Source skill directory "${sourceDir}" is missing SKILL.md.`);
   const dstDir = path.join(resolveBotSkillsDir(stateDir), safeId);
@@ -137,6 +147,19 @@ export function importDirToBotPool(
   writeSkillOriginMetadata(dstDir, { sourceDir, source: options?.source ?? 'local', importedAt: options?.importedAt });
   const dstSkillMd = path.join(dstDir, 'SKILL.md');
   return buildBotSkillSummary(safeId, dstSkillMd, fs.readFileSync(dstSkillMd));
+}
+
+export function exportBotPoolSkillArchive(
+  stateDir: string,
+  skillId: string,
+  options?: { wrapInRootDir?: boolean },
+): Buffer {
+  const safeId = assertSafeBotSkillId(skillId);
+  const skillDir = path.join(resolveBotSkillsDir(stateDir), safeId);
+  return exportSkillDirectoryToArchive(skillDir, {
+    rootDirName: options?.wrapInRootDir === false ? undefined : safeId,
+    wrapInRootDir: options?.wrapInRootDir,
+  });
 }
 
 function pointsIntoBotPool(linkPath: string, partnerSkillsDir: string, botSkillsDir: string): boolean {

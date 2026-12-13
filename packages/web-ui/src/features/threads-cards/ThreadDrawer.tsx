@@ -23,6 +23,11 @@ import {
 } from '../../store/daemonStore.ts';
 import { toScopeKey, type ChatMessageRecord, type TopicThreadRecord } from '../../types/index.ts';
 import {
+  isMobileTouchComposerRuntime,
+  resolveComposerEnterKeyHint,
+  shouldSubmitComposerOnEnter,
+} from '../composer/mobileEnterPolicy.ts';
+import {
   formatClockTime,
   resolvePartnerLabel,
   resolveSenderLabel,
@@ -131,6 +136,8 @@ function FallbackThreadComposer({ conversationId, threadId }: { conversationId: 
   const draft = useDaemonStore((s) => s.draftsByScope[scopeKey]) ?? '';
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const composingRef = useRef(false);
+  const isMobileTouch = isMobileTouchComposerRuntime();
 
   const handleSend = async (): Promise<void> => {
     const content = draft.trim();
@@ -151,16 +158,19 @@ function FallbackThreadComposer({ conversationId, threadId }: { conversationId: 
       <Textarea
         rows={2}
         placeholder="在当前话题内回复…"
+        enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)}
         aria-label="话题回复输入框"
         value={draft}
         disabled={sending}
         onChange={(e) => daemonStore.setDraft(conversationId, threadId, e.target.value)}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={() => { composingRef.current = false; }}
         onKeyDown={(e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void handleSend(); }
+          if (shouldSubmitComposerOnEnter(e, composingRef.current)) { e.preventDefault(); void handleSend(); }
         }}
       />
       <div className="mbot-thread-drawer__composer-actions">
-        <span className="mbot-thread-drawer__hint">仅投递至当前话题 · Enter 发送</span>
+        <span className="mbot-thread-drawer__hint">{isMobileTouch ? '仅投递至当前话题' : '仅投递至当前话题 · Enter 发送'}</span>
         <Button size="xs" variant="cta" loading={sending} disabled={draft.trim().length === 0} onClick={() => void handleSend()}>
           <Send size={12} aria-hidden="true" /><span>发送</span>
         </Button>

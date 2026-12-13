@@ -428,7 +428,7 @@ describe('Phase 7 Wiring E2E: Capabilities, Blackboard, /compact, NO_REPLY curso
       const epochAfterCompact = daemon.service.blackboardStore.getGroupLeaseEpoch(conv.id);
       assert.ok(epochAfterCompact >= 1);
 
-      // Turn 4: post-compact turn must rotate lease (new sessionId, no resumeExternalSessionId, snapshot mode)
+      // Turn 4: post-compact turn must rotate lease (new sessionId, no resumeExternalSessionId, handoff_carried mode)
       await apiJson(addr.baseUrl, 'POST', `/api/conversations/${conv.id}/messages`, {
         content: '@lead-dev continue after compact',
       });
@@ -443,7 +443,9 @@ describe('Phase 7 Wiring E2E: Capabilities, Blackboard, /compact, NO_REPLY curso
       const leadSessions = rig.sessions.filter((s) => s.partnerId === 'lead-dev');
       assert.equal(leadSessions.length, 2);
       assert.equal(leadSessions[1]!.resumeExternalSessionId, undefined);
-      assert.ok(leadSessions[1]!.prompts[0]!.includes(`<group_blackboard mode="snapshot" lease_epoch="${epochAfterCompact}"`));
+      assert.ok(leadSessions[1]!.prompts[0]!.includes(`<group_blackboard mode="handoff_carried" lease_epoch="${epochAfterCompact}"`));
+      assert.ok(leadSessions[1]!.prompts[0]!.includes('<epoch_handoff '));
+      assert.equal(leadSessions[1]!.prompts[0]!.includes('<group_blackboard mode="snapshot"'), false);
     } finally {
       unsub();
       await daemon.stop({ killSessions: true });

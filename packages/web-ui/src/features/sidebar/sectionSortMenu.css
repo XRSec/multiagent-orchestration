@@ -29,7 +29,8 @@
   background-color: transparent;
 }
 
-.mbot-section-sort-btn {
+.mbot-section-sort-btn,
+.mbot-partners-header__action {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -50,7 +51,8 @@
 }
 
 .mbot-section-sort-btn:hover,
-.mbot-section-sort-btn--open {
+.mbot-section-sort-btn--open,
+.mbot-partners-header__action:hover {
   background-color: var(--bg-elevated);
   color: var(--text-primary);
 }
@@ -65,6 +67,7 @@
 }
 
 .mbot-section-sort-btn:focus-visible,
+.mbot-partners-header__action:focus-visible,
 .mbot-section-sort-item:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--focus-ring);
@@ -145,7 +148,8 @@
 }
 
 @media (max-width: 640px) {
-  .mbot-section-sort-btn {
+  .mbot-section-sort-btn,
+  .mbot-partners-header__action {
     width: 32px;
     height: 32px;
   }

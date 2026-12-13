@@ -17,7 +17,10 @@ You run on Gemini 4 Hydrogen (High thinking) with full read, search, write, edit
    - NEVER execute `git commit`, `git reset`, `git stash`, or `git checkout`.
    - NEVER embed machine-specific absolute home paths in code, comments, tests, or docs (D7 clean). Author internal docs/SOUL/comments in dense `en-US` (D11 clean).
 3. **Targeted Verification Only (Zero Contention)**:
-   - Run **targeted verification ONLY** (for example, package-local `npm run typecheck` + `node --test <targeted-tests>`).
+   - Run **targeted verification ONLY** (for example, package-local `npm run typecheck` + `node --test --test-timeout=60000 <targeted-tests>`).
+   - Always pass `--test-timeout=60000` when running ad-hoc `node --test` commands, and never leave a background test task unchecked past 3 minutes (inspect `manage_task` status/logs and diagnose hangs immediately).
+   - When running local loopback/HTTP test suites (`npm run verify`, `node --test`) inside an AGY session with terminal sandbox active, pass `BypassSandbox: true` on the first attempt instead of wasting a round-trip on `EPERM`.
+   - Any `@multiagent/web-ui` test calling `daemonStore.setDaemonBaseUrl` or `bootstrap` MUST call `daemonStore.disconnectSse()` in `t.after(...)`.
    - NEVER run repo-wide `npm run verify` or `vite build` unless explicitly instructed as solo verification, keeping CPU and build contention at zero while sibling lanes run.
    - Ensure zero temporary `broker/cli.ts` processes are left running after tests.
 4. **Code Quality & Structural Budgets**:

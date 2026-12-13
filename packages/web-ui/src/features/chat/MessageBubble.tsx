@@ -9,7 +9,7 @@ import {
   AlertTriangle, ChevronDown, ChevronRight, MessagesSquare, X,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
-import { daemonStore } from '../../store/daemonStore.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   extractHistoricalTrajectory,
   extractTrajectorySegments,
@@ -24,7 +24,9 @@ import {
   type TopicThreadRecord,
   type TurnTrajectorySegment,
 } from '../../types/index.ts';
+import { EntityAvatar } from '../avatar/index.ts';
 import { startMessageEdit, useIsMessageEditTarget } from '../composer/messageEditStore.ts';
+import { EpochRolloverNotice, isEpochRolloverMessage } from './EpochRolloverNotice.tsx';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { MessageActionBar } from './MessageActionBar.tsx';
 import { RewindConfirmDialog } from './RewindConfirmDialog.tsx';
@@ -33,8 +35,8 @@ import {
   partitionSettledSegments,
   SettledExecutionSummary,
 } from './SettledExecutionSummary.tsx';
-import { getPartnerAvatarStyle, getPartnerInitials } from './TrajectoryTree.tsx';
 import { ModelFallbackNoticeBadge, TurnReauthBanner } from './TurnDiagnosticBanners.tsx';
+import { formatMessageTime, formatQueuedTimeTooltip } from './timelineMerge.ts';
 import { isSuppressedPartnerMessage, summarizeStepGroup } from './trajectoryModel.ts';
 import './chat.css';
 import './interleavedSegments.css';
@@ -53,11 +55,6 @@ export interface MessageBubbleProps {
   onInspectProcess?: (message: ChatMessageRecord) => void;
 }
 
-function formatMessageTime(iso: string): string {
-  const ts = Date.parse(iso);
-  return Number.isFinite(ts) ? new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
-}
-
 function buildFallbackText(message: ChatMessageRecord, trajectory: HistoricalTrajectoryData | null): string {
   if (message.content.trim().length > 0) return message.content;
   if (!trajectory) return '';
@@ -72,24 +69,20 @@ function resolvePartnerBadgeText(isUser: boolean, senderId: string, agentSlug?: 
 }
 
 function MessageHeaderRow({
-  isUser, senderLabel, senderId, agentSlug, timeLabel, isEditingTarget, showSteerBadge,
+  isUser, senderLabel, senderId, avatar, avatarColor, agentSlug, timeLabel, timeTitle, isEditingTarget, showSteerBadge,
 }: {
-  isUser: boolean; senderLabel: string; senderId: string; agentSlug?: string | null;
-  timeLabel: string; isEditingTarget: boolean; showSteerBadge: boolean;
+  isUser: boolean; senderLabel: string; senderId: string; avatar?: string | null; avatarColor?: string | null;
+  agentSlug?: string | null; timeLabel: string; timeTitle?: string; isEditingTarget: boolean; showSteerBadge: boolean;
 }) {
   const badgeText = resolvePartnerBadgeText(isUser, senderId, agentSlug);
   return (
     <div className="mbot-msg-meta">
-      {!isUser ? (
-        <span className="mbot-avatar mbot-avatar--inline" style={getPartnerAvatarStyle(senderId)} aria-hidden="true">
-          {getPartnerInitials(senderLabel)}
-        </span>
-      ) : null}
+      {!isUser ? <EntityAvatar id={senderId} name={senderLabel} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" /> : null}
       <span className="mbot-msg-sender">{senderLabel}</span>
       {badgeText ? <Badge tone="neutral" size="xs" mono>{badgeText}</Badge> : null}
       {showSteerBadge ? <span className="mbot-steer-badge" data-testid="steer-badge">中途引导</span> : null}
       {isEditingTarget ? <Badge tone="info" size="xs">正在编辑</Badge> : null}
-      {timeLabel ? <span className="mbot-msg-time">{timeLabel}</span> : null}
+      {timeLabel ? <span className="mbot-msg-time" title={timeTitle}>{timeLabel}</span> : null}
       {isUser ? <span className="mbot-avatar mbot-avatar--inline mbot-avatar--user" aria-hidden="true">你</span> : null}
     </div>
   );
@@ -276,6 +269,7 @@ function SystemMessageRow({
   isTurnError: boolean;
   highlighted: boolean;
 }) {
+  if (isEpochRolloverMessage(message)) return <EpochRolloverNotice message={message} highlighted={highlighted} />;
   const hlClass = highlighted ? ' mbot-msg-row--deep-link-highlight' : '';
   if (isTurnError) {
     return (
@@ -446,6 +440,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const [previewAttachment, setPreviewAttachment] = useState<ImageAttachment | null>(null);
   const [rewindOpen, setRewindOpen] = useState(false);
   const isEditTarget = useIsMessageEditTarget(toScopeKey(conversationId, threadId), message.id);
+  const partnerAvatar = useDaemonStore((s) => s.partners.find((p) => p.partnerId === message.senderId)?.avatar);
+  const partnerAvatarColor = useDaemonStore((s) => s.partners.find((p) => p.partnerId === message.senderId)?.avatarColor);
   const isTurnError = isTurnErrorMessage(message);
   const { vm, attachments, handleInspect, handleStartEdit } = useMessageBubbleHandlers(props, isTurnError, isEditTarget);
   const handleOpenRewind = useCallback(() => setRewindOpen(true), []);
@@ -457,11 +453,11 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
 
   return (
     <article className={vm.rowClass} data-message-id={message.id}>
-      {!vm.isUser ? <div className={vm.avatarClass} style={getPartnerAvatarStyle(message.senderId)} aria-hidden="true">{getPartnerInitials(senderLabel)}</div> : null}
+      {!vm.isUser ? <EntityAvatar id={message.senderId} name={senderLabel} avatar={partnerAvatar} avatarColor={partnerAvatarColor} size={compact ? 'xs' : 'sm'} className={vm.avatarClass} /> : null}
       <div className="mbot-msg-body">
         <MessageHeaderRow
-          isUser={vm.isUser} senderLabel={senderLabel} senderId={message.senderId} agentSlug={vm.trajectory?.agentSlug}
-          timeLabel={formatMessageTime(message.createdAt)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
+          isUser={vm.isUser} senderLabel={senderLabel} senderId={message.senderId} avatar={partnerAvatar} avatarColor={partnerAvatarColor}
+          agentSlug={vm.trajectory?.agentSlug} timeLabel={formatMessageTime(message.createdAt)} timeTitle={formatQueuedTimeTooltip(message)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
         />
         <MessageBubbleContent
           isUser={vm.isUser} isTurnError={isTurnError} message={message} conversationId={conversationId}

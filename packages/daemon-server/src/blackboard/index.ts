@@ -27,6 +27,8 @@ export {
   type ApplyAffairPatchesResult,
 } from './group-affairs-store.ts';
 export {
+  MAX_PAYLOAD_BOT_SUMMARY_CHARS,
+  MAX_PAYLOAD_USER_RAW_CHARS,
   parseBeat1Understanding,
   parseAffairPatches,
   parseBeat2MultiItems,
@@ -127,6 +129,9 @@ export {
   type RotateEpochInput,
 } from './epoch-store.ts';
 export {
+  EPOCH_HANDOFF_MAX_L2_MILESTONES,
+  EPOCH_HANDOFF_MAX_L3_TURN_CHARS,
+  EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS,
   buildEpochHandoffPacket,
   formatEpochHandoffPrompt,
   type EpochHandoffTurn,
@@ -144,3 +149,45 @@ export {
   type BlackboardTransactionResult,
   type BlackboardTransactionDispatcherOptions,
 } from './transaction-dispatcher.ts';
+export {
+  PartnerMemoryStore,
+  formatPartnerMemoryTailBlock,
+  appendPartnerMemoryToUserPrompt,
+  type PartnerMemoryCategory,
+  type PartnerMemoryStatus,
+  type PartnerMemoryRecord,
+  type UpsertPartnerMemoryInput,
+  type ListPartnerMemoriesInput,
+} from './partner-memory-store.ts';
+export {
+  MemoryScribeService,
+  buildMemoryScribePrompt,
+  extractFallbackMemoryCandidates,
+  parseMemoryScribeOutput,
+  type MemoryScribeTurnInput,
+  type MemoryScribeCandidate,
+  type MemoryScribeRunnerFn,
+  type MemoryScribeResult,
+  type MemoryScribeOptions,
+} from './memory-scribe.ts';
+export {
+  RELAY_MAX_USER_NOTE_CHARS,
+  RELAY_MAX_AFFAIRS,
+  RELAY_MAX_AFFAIR_LINE_CHARS,
+  RELAY_MAX_MEMORIES,
+  RELAY_MAX_MEMORY_LINE_CHARS,
+  RELAY_MAX_RECENT_TURNS,
+  RELAY_MAX_TURN_CHARS,
+  RELAY_MAX_TOTAL_TURNS_CHARS,
+  RelayHandoffService,
+  parseRelaySlashCommand,
+  buildRelayTransferPacket,
+  formatRelayInboundPrompt,
+  type ParsedRelayCommand,
+  type RelayTurnRecord,
+  type RelayTransferPacket,
+  type BuildRelayTransferPacketInput,
+  type RelayDeliverySinkFn,
+  type RelayExecuteInput,
+  type RelayExecutionResult,
+} from './relay-handoff-service.ts';

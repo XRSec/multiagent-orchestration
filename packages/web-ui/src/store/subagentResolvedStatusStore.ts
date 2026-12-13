@@ -6,6 +6,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type {
+  ActiveBgTaskDiagnostic,
   AgySubagentBatchStatusItem,
   AgySubagentBatchStatusRequestItem,
 } from '../api/agySubagentClient.ts';
@@ -21,6 +22,7 @@ export interface ResolvedSubagentStatusEntry {
   durationMs?: number;
   childConversationId?: string;
   toolCallCount?: number;
+  activeBgTasks?: readonly ActiveBgTaskDiagnostic[];
 }
 
 const listeners = new Set<() => void>();
@@ -31,6 +33,15 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+function bgTasksEqual(
+  a?: readonly ActiveBgTaskDiagnostic[],
+  b?: readonly ActiveBgTaskDiagnostic[],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function entriesEqual(a: ResolvedSubagentStatusEntry | undefined, b: ResolvedSubagentStatusEntry): boolean {
   if (!a) return false;
   return (
@@ -39,7 +50,8 @@ function entriesEqual(a: ResolvedSubagentStatusEntry | undefined, b: ResolvedSub
     a.completedAt === b.completedAt &&
     a.durationMs === b.durationMs &&
     a.childConversationId === b.childConversationId &&
-    a.toolCallCount === b.toolCallCount
+    a.toolCallCount === b.toolCallCount &&
+    bgTasksEqual(a.activeBgTasks, b.activeBgTasks)
   );
 }
 
@@ -128,9 +140,16 @@ function isTerminalResolvedStatus(resolved: ResolvedSubagentStatusEntry | undefi
   return Boolean(resolved && (resolved.status === 'completed' || resolved.status === 'failed'));
 }
 
-function applyRunningToolCount(item: BackgroundTaskItem, resolved: ResolvedSubagentStatusEntry | undefined): BackgroundTaskItem {
-  if (!resolved || resolved.toolCallCount === undefined || resolved.toolCallCount === item.toolCallCount) return item;
-  return { ...item, toolCallCount: resolved.toolCallCount };
+function applyRunningDiagnostics(item: BackgroundTaskItem, resolved: ResolvedSubagentStatusEntry | undefined): BackgroundTaskItem {
+  if (!resolved) return item;
+  const countChanged = resolved.toolCallCount !== undefined && resolved.toolCallCount !== item.toolCallCount;
+  const bgChanged = Boolean(resolved.activeBgTasks?.length) && !bgTasksEqual(item.activeBgTasks, resolved.activeBgTasks);
+  if (!countChanged && !bgChanged) return item;
+  return {
+    ...item,
+    ...(countChanged ? { toolCallCount: resolved.toolCallCount } : {}),
+    ...(bgChanged ? { activeBgTasks: resolved.activeBgTasks } : {}),
+  };
 }
 
 function sortFinishedTasks(items: readonly BackgroundTaskItem[]): BackgroundTaskItem[] {
@@ -153,7 +172,7 @@ export function reconcileResolvedBackgroundTasks(
       movedToFinished.push(toFinishedTaskItem(item, resolved));
       continue;
     }
-    const updated = applyRunningToolCount(item, resolved);
+    const updated = applyRunningDiagnostics(item, resolved);
     if (updated !== item) changed = true;
     nextRunning.push(updated);
   }
@@ -219,5 +238,6 @@ export function toResolvedSubagentEntries(
       ...(s.durationMs !== undefined ? { durationMs: s.durationMs } : {}),
       ...(s.childConversationId ? { childConversationId: s.childConversationId } : {}),
       ...(s.toolCallCount !== undefined ? { toolCallCount: s.toolCallCount } : {}),
+      ...(s.activeBgTasks && s.activeBgTasks.length > 0 ? { activeBgTasks: s.activeBgTasks } : {}),
     }));
 }

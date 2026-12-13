@@ -470,7 +470,7 @@
   .mbot-providers-split { border-radius: 12px; min-height: 0; }
   .mbot-providers-rail__list {
     flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 6px;
-    padding: 8px 10px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    padding: 8px 10px; overflow-x: auto; scrollbar-width: none;
   }
   .mbot-providers-rail__list::-webkit-scrollbar { display: none; }
   .mbot-providers-rail__divider { width: 1px; height: 22px; margin: 0 2px; flex-shrink: 0; }

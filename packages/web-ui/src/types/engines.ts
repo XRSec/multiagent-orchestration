@@ -242,6 +242,8 @@ export function createDefaultModelsCatalog(): ModelsCatalogSnapshot {
 export const SMART_ROUTE_PREFIX = 'route:';
 
 export type SmartRouteStrategy = 'auto' | 'ordered';
+export const SMART_ROUTE_PRIORITY_PRESETS = ['speed', 'balanced', 'quality'] as const;
+export type SmartRoutePriorityPreset = (typeof SMART_ROUTE_PRIORITY_PRESETS)[number];
 export type SmartRouteSourceTier = 'primary' | 'secondary' | 'fallback';
 
 export interface SmartRouteSource {
@@ -252,6 +254,7 @@ export interface SmartRouteSource {
   label?: string;
   effortLevel?: EffortLevel;
   tier?: SmartRouteSourceTier;
+  weight?: number;
 }
 
 export interface SmartRouteRecord {
@@ -259,6 +262,7 @@ export interface SmartRouteRecord {
   name: string;
   description?: string;
   strategy: SmartRouteStrategy;
+  priorityPreset?: SmartRoutePriorityPreset;
   sources: SmartRouteSource[];
   updatedAt: string;
 }
@@ -268,6 +272,7 @@ export interface UpsertSmartRouteInput {
   name: string;
   description?: string;
   strategy?: SmartRouteStrategy;
+  priorityPreset?: SmartRoutePriorityPreset;
   sources: SmartRouteSource[];
 }
 
@@ -291,10 +296,12 @@ export interface SmartRouteDryRunSkippedSource {
 export interface SmartRouteDryRunResult {
   readonly routeId: string;
   readonly strategy: SmartRouteStrategy;
+  readonly priorityPreset?: SmartRoutePriorityPreset;
   readonly selectedSource: SmartRouteSource | null;
   readonly selectedTier?: SmartRouteSourceTier;
   readonly selectedAccount?: SmartRouteDryRunAccountSummary;
   readonly skippedSources: readonly SmartRouteDryRunSkippedSource[];
+  readonly selectionReason?: string;
   readonly explanation: string;
 }
 

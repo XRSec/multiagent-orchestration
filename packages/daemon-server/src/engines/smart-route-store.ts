@@ -14,6 +14,10 @@ import {
   type SmartRouteSource,
   type UpsertSmartRouteInput,
 } from '../contracts-settings.ts';
+import {
+  normalizeSmartRoutePriorityPreset,
+  normalizeSmartRouteSourceWeight,
+} from './smart-route-resolver.ts';
 
 interface PersistedSmartRoutesPayload {
   readonly version: 1;
@@ -22,6 +26,7 @@ interface PersistedSmartRoutesPayload {
 }
 
 function normalizeSource(source: SmartRouteSource): SmartRouteSource {
+  const hasWeight = typeof source.weight === 'number' && Number.isFinite(source.weight);
   return {
     engine: source.engine,
     ...(source.providerId ? { providerId: source.providerId } : {}),
@@ -30,6 +35,7 @@ function normalizeSource(source: SmartRouteSource): SmartRouteSource {
     ...(source.label ? { label: source.label } : {}),
     ...(source.effortLevel ? { effortLevel: source.effortLevel } : {}),
     ...(source.tier ? { tier: source.tier } : {}),
+    ...(hasWeight ? { weight: normalizeSmartRouteSourceWeight(source.weight) } : {}),
   };
 }
 
@@ -94,11 +100,14 @@ export class SmartRouteStore {
     const existingIds = new Set(routes.map((r) => r.id));
     const data = parsed.data;
     const id = data.id ?? generateStableSlug(data.name, existingIds);
+    const priorityPreset =
+      data.priorityPreset !== undefined ? normalizeSmartRoutePriorityPreset(data.priorityPreset) : undefined;
     const record: SmartRouteRecord = {
       id,
       name: data.name,
       ...(data.description && data.description.length > 0 ? { description: data.description } : {}),
       strategy: data.strategy ?? 'ordered',
+      ...(priorityPreset ? { priorityPreset } : {}),
       sources: data.sources.map(normalizeSource),
       updatedAt: new Date().toISOString(),
     };

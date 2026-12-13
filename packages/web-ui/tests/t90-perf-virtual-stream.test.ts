@@ -354,7 +354,7 @@ describe('T90.4 Intra-turn spacing continuity and virtualizer blank-top/flicker 
     assert.deepEqual(segRows.map((r) => r.isContinuationSlice), [false, false, false]);
 
     const interleavedCss = fs.readFileSync(path.join(WEB_UI_SRC, 'features/chat/interleavedSegments.css'), 'utf8');
-    assert.match(interleavedCss, /\.mbot-virtual-row\.mbot-virtual-row--intra-turn\s*\{\s*padding-top:\s*8px;/);
+    assert.match(interleavedCss, /\.mbot-virtual-row\.mbot-virtual-row--intra-turn\s*\{\s*padding-top:\s*2px;/);
     assert.match(interleavedCss, /\.mbot-virtual-row\.mbot-virtual-row--turn-footer:empty\s*\{\s*padding-top:\s*0;/);
   });
 });

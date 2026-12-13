@@ -14,6 +14,14 @@ import type {
   TurnFileSnapshotRecord,
   TurnSnapshotStore,
 } from '../db/turn-snapshot-store.ts';
+import {
+  captureHiddenGitCheckpoint, listHiddenGitCheckpointChanges, previewRestoreFromHiddenGitCheckpoint,
+  pruneHiddenGitCheckpoints, restoreFilesFromHiddenGitCheckpoint, type GuardedRestoreResult,
+  type PreviewRestoreResult, type RestoreCheckpointOptions, type RestoreConflict, type RestoreConflictReason,
+} from './git-ref-checkpoint.ts';
+import { expandTildeDir, isGroupDedicatedWorkspacePath } from './group-workspace-dir.ts';
+
+export type { GuardedRestoreResult, PreviewRestoreResult, RestoreCheckpointOptions, RestoreConflict, RestoreConflictReason };
 
 const MAX_SNAPSHOT_FILE_BYTES = 512 * 1024;
 const MAX_SNAPSHOT_TOTAL_BYTES = 4 * 1024 * 1024;
@@ -209,21 +217,54 @@ export class WorkspaceSnapshotService {
     userMessageId: string;
     messageRowId: number;
     cwd: string;
+    extraDirs?: readonly string[];
   }): Promise<TurnFileSnapshotRecord> {
-    const resolvedCwd = resolveRealCwd(input.cwd);
-    const repoRoot = await resolveGitRepoRoot(resolvedCwd);
+    const { resolvedCwd, effectiveCwd, repoRoot } = await this.resolveCaptureTarget(input.cwd, input.extraDirs);
     if (!repoRoot) {
-      return this.#snapshotStore.saveSnapshot({ ...input, cwd: resolvedCwd, repoRoot: null, isGit: false, gitHeadSha: null, dirtyFiles: [] });
+      return this.#snapshotStore.saveSnapshot({
+        ...input, cwd: resolvedCwd, repoRoot: null, isGit: false, gitHeadSha: null, gitRef: null, gitRepoRoot: null, dirtyFiles: [],
+      });
     }
     const gitHeadSha = await resolveGitHeadSha(repoRoot);
-    const statusEntries = await readGitStatusEntries(repoRoot, resolvedCwd);
+    const dirtyFiles = await this.collectDirtySnapshotEntries(repoRoot, effectiveCwd);
+    const cp = await captureHiddenGitCheckpoint({
+      repoRoot, conversationId: input.conversationId, userMessageId: input.userMessageId, phase: 'pre',
+    });
+    if (cp.ok) void pruneHiddenGitCheckpoints(repoRoot, input.conversationId).catch(() => {});
+    return this.#snapshotStore.saveSnapshot({
+      ...input, cwd: effectiveCwd, repoRoot, isGit: true, gitHeadSha,
+      gitRef: cp.ok ? cp.refName : null, gitRepoRoot: cp.ok ? repoRoot : null, dirtyFiles,
+    });
+  }
+
+  private async resolveCaptureTarget(
+    cwd: string,
+    extraDirs?: readonly string[],
+  ): Promise<{ resolvedCwd: string; effectiveCwd: string; repoRoot: string | null }> {
+    const resolvedCwd = resolveRealCwd(cwd);
+    const directRepo = await resolveGitRepoRoot(resolvedCwd);
+    if (directRepo) return { resolvedCwd, effectiveCwd: resolvedCwd, repoRoot: directRepo };
+    if (!isGroupDedicatedWorkspacePath(resolvedCwd) || !extraDirs?.length) {
+      return { resolvedCwd, effectiveCwd: resolvedCwd, repoRoot: null };
+    }
+    const firstExtra = extraDirs[0]?.trim();
+    if (!firstExtra) return { resolvedCwd, effectiveCwd: resolvedCwd, repoRoot: null };
+    const extraPath = resolveRealCwd(expandTildeDir(firstExtra));
+    const extraRepo = await resolveGitRepoRoot(extraPath);
+    return extraRepo
+      ? { resolvedCwd, effectiveCwd: extraPath, repoRoot: extraRepo }
+      : { resolvedCwd, effectiveCwd: resolvedCwd, repoRoot: null };
+  }
+
+  private async collectDirtySnapshotEntries(repoRoot: string, scopeCwd: string): Promise<SnapshotDirtyFileEntry[]> {
+    const statusEntries = await readGitStatusEntries(repoRoot, scopeCwd);
     const dirtyFiles: SnapshotDirtyFileEntry[] = [];
     const seen = new Set<string>();
     let capturedBytes = 0;
     for (const entry of statusEntries) {
       if (seen.has(entry.path) || shouldIgnoreRelPath(entry.path)) continue;
       const absPath = path.resolve(repoRoot, entry.path);
-      if (!isPathInside(resolvedCwd, absPath)) continue;
+      if (!isPathInside(scopeCwd, absPath)) continue;
       seen.add(entry.path);
       if (dirtyFiles.length >= MAX_SNAPSHOT_FILES || capturedBytes >= MAX_SNAPSHOT_TOTAL_BYTES) {
         dirtyFiles.push({ path: entry.path, status: entry.status, contentBase64: null, skippedReason: 'too_large' });
@@ -233,19 +274,52 @@ export class WorkspaceSnapshotService {
       if (item.contentBase64) capturedBytes += item.contentBase64.length;
       dirtyFiles.push(item);
     }
-    return this.#snapshotStore.saveSnapshot({ ...input, cwd: resolvedCwd, repoRoot, isGit: true, gitHeadSha, dirtyFiles });
+    return dirtyFiles;
+  }
+
+  private resolveSnapshotScopeCwd(cwd: string, snapshot: TurnFileSnapshotRecord, repoRoot: string): string {
+    const resolvedCwd = resolveRealCwd(cwd);
+    if (isGroupDedicatedWorkspacePath(resolvedCwd)) {
+      return resolveRealCwd(snapshot.gitRepoRoot ?? snapshot.repoRoot ?? snapshot.cwd ?? repoRoot);
+    }
+    return resolvedCwd;
+  }
+
+  private async computeGitRefRestorePlan(
+    repoRoot: string,
+    scopeCwd: string,
+    gitRef: string,
+  ): Promise<{ affectedFiles: RewindAffectedFile[]; operations: RestoreFileOp[] } | null> {
+    const changes = await listHiddenGitCheckpointChanges(repoRoot, gitRef);
+    if (changes === null) return null;
+    const affectedFiles: RewindAffectedFile[] = [];
+    const operations: RestoreFileOp[] = [];
+    for (const change of changes) {
+      if (shouldIgnoreRelPath(change.path)) continue;
+      const absPath = path.resolve(repoRoot, change.path);
+      if (!isPathInside(scopeCwd, absPath)) continue;
+      const displayPath = toPosixRelPath(scopeCwd, absPath);
+      affectedFiles.push({ path: displayPath, status: change.status });
+      operations.push({ displayPath, absPath, action: change.status === 'added' ? 'delete' : 'write' });
+    }
+    affectedFiles.sort((a, b) => a.path.localeCompare(b.path));
+    operations.sort((a, b) => a.displayPath.localeCompare(b.displayPath));
+    return { affectedFiles, operations };
   }
 
   async computeRestorePlan(cwd: string, snapshot: TurnFileSnapshotRecord): Promise<{ affectedFiles: RewindAffectedFile[]; operations: RestoreFileOp[] }> {
-    const resolvedCwd = resolveRealCwd(cwd);
-    const repoRoot = snapshot.repoRoot ? resolveRealCwd(snapshot.repoRoot) : await resolveGitRepoRoot(resolvedCwd);
-    if (!snapshot.isGit || !repoRoot) return { affectedFiles: [], operations: [] };
-    const candidates = await this.collectCandidateRepoPaths(repoRoot, resolvedCwd, snapshot);
+    const ctx = await this.resolveSnapshotContext(cwd, snapshot);
+    if (!ctx) return { affectedFiles: [], operations: [] };
+    if (snapshot.gitRef) {
+      const gitPlan = await this.computeGitRefRestorePlan(ctx.repoRoot, ctx.scopeCwd, snapshot.gitRef);
+      if (gitPlan) return gitPlan;
+    }
+    const candidates = await this.collectCandidateRepoPaths(ctx.repoRoot, ctx.scopeCwd, snapshot);
     const preDirtyMap = new Map(snapshot.dirtyFiles.map((d) => [d.path, d]));
     const affectedFiles: RewindAffectedFile[] = [];
     const operations: RestoreFileOp[] = [];
     for (const repoRelPath of candidates) {
-      const diff = await this.diffSingleCandidate(repoRoot, resolvedCwd, snapshot.gitHeadSha, preDirtyMap.get(repoRelPath), repoRelPath);
+      const diff = await this.diffSingleCandidate(ctx.repoRoot, ctx.scopeCwd, snapshot.gitHeadSha, preDirtyMap.get(repoRelPath), repoRelPath);
       if (!diff) continue;
       affectedFiles.push(diff.affected);
       operations.push(diff.operation);
@@ -255,12 +329,52 @@ export class WorkspaceSnapshotService {
     return { affectedFiles, operations };
   }
 
-  async restoreFromSnapshot(cwd: string, snapshot: TurnFileSnapshotRecord): Promise<string[]> {
+  private async resolveSnapshotContext(cwd: string, snapshot: TurnFileSnapshotRecord): Promise<{ repoRoot: string; scopeCwd: string } | null> {
     const resolvedCwd = resolveRealCwd(cwd);
-    const { operations } = await this.computeRestorePlan(resolvedCwd, snapshot);
+    const rawRoot = snapshot.gitRepoRoot ?? snapshot.repoRoot;
+    const repoRoot = rawRoot ? resolveRealCwd(rawRoot) : await resolveGitRepoRoot(resolvedCwd);
+    if (!snapshot.isGit || !repoRoot) return null;
+    return { repoRoot, scopeCwd: this.resolveSnapshotScopeCwd(cwd, snapshot, repoRoot) };
+  }
+
+  async previewRestore(cwd: string, snapshot: TurnFileSnapshotRecord): Promise<PreviewRestoreResult> {
+    const ctx = await this.resolveSnapshotContext(cwd, snapshot);
+    if (!ctx) return { ok: true, wouldRestore: [], conflicts: [], missingInRef: [] };
+    const { operations } = await this.computeRestorePlan(cwd, snapshot);
+    const scopedOps = operations.filter((op) => isPathInside(ctx.scopeCwd, op.absPath) && isPathInside(ctx.repoRoot, op.absPath));
+    if (snapshot.gitRef && scopedOps.every((op) => op.content === undefined)) {
+      const relPaths = scopedOps.map((op) => toPosixRelPath(ctx.repoRoot, op.absPath));
+      return previewRestoreFromHiddenGitCheckpoint(ctx.repoRoot, snapshot.gitRef, relPaths);
+    }
+    return { ok: true, wouldRestore: scopedOps.map((op) => op.displayPath), conflicts: [], missingInRef: [] };
+  }
+
+  async restoreFromSnapshotGuarded(
+    cwd: string,
+    snapshot: TurnFileSnapshotRecord,
+    options?: RestoreCheckpointOptions,
+  ): Promise<GuardedRestoreResult> {
+    const ctx = await this.resolveSnapshotContext(cwd, snapshot);
+    if (!ctx) return { ok: true, restored: [], failed: [] };
+    const { operations } = await this.computeRestorePlan(cwd, snapshot);
+    if (snapshot.gitRef && operations.every((op) => op.content === undefined)) {
+      const scoped = operations.filter((op) => isPathInside(ctx.scopeCwd, op.absPath) && isPathInside(ctx.repoRoot, op.absPath));
+      const relPaths = scoped.map((op) => toPosixRelPath(ctx.repoRoot, op.absPath));
+      const gitRes = await restoreFilesFromHiddenGitCheckpoint(ctx.repoRoot, snapshot.gitRef, relPaths, {
+        conversationId: snapshot.conversationId,
+        ...options,
+      });
+      const restoredSet = new Set(gitRes.restored);
+      const failedSet = new Set(gitRes.failed);
+      return {
+        ...gitRes,
+        restored: scoped.filter((op) => restoredSet.has(toPosixRelPath(ctx.repoRoot, op.absPath))).map((op) => op.displayPath),
+        failed: scoped.filter((op) => failedSet.has(toPosixRelPath(ctx.repoRoot, op.absPath))).map((op) => op.displayPath),
+      };
+    }
     const restored: string[] = [];
     for (const op of operations) {
-      if (!isPathInside(resolvedCwd, op.absPath)) continue;
+      if (!isPathInside(ctx.scopeCwd, op.absPath)) continue;
       if (op.action === 'delete') {
         fs.rmSync(op.absPath, { force: true });
       } else if (op.content !== undefined) {
@@ -269,7 +383,11 @@ export class WorkspaceSnapshotService {
       }
       restored.push(op.displayPath);
     }
-    return restored;
+    return { ok: true, restored, failed: [] };
+  }
+
+  async restoreFromSnapshot(cwd: string, snapshot: TurnFileSnapshotRecord, options?: RestoreCheckpointOptions): Promise<string[]> {
+    return (await this.restoreFromSnapshotGuarded(cwd, snapshot, options)).restored;
   }
 
   private async collectCandidateRepoPaths(repoRoot: string, resolvedCwd: string, snapshot: TurnFileSnapshotRecord): Promise<Set<string>> {

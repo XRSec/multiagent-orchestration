@@ -12,7 +12,10 @@ use crate::quit_policy::read_live_broker_pid;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::OpenOptions;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -40,11 +43,7 @@ pub enum DaemonStatusKind {
 
 impl DaemonStatusKind {
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Starting => "starting",
-            Self::Offline => "offline",
-        }
+        match self { Self::Running => "running", Self::Starting => "starting", Self::Offline => "offline" }
     }
 }
 
@@ -62,6 +61,7 @@ pub struct DesktopStatus {
     pub connection_mode: String,
     pub remote_server_url: Option<String>,
     pub remote_server_name: Option<String>,
+    pub notch_island_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,13 +90,9 @@ pub struct SupervisorState {
 impl Default for SupervisorState {
     fn default() -> Self {
         Self {
-            daemon_url: DEFAULT_DAEMON_URL.to_string(),
-            status: DaemonStatusKind::Starting,
-            managed_by_desktop: false,
-            adopted_existing: false,
-            managed_daemon_pid: None,
-            managed_broker_pid: None,
-            workspace_root: None,
+            daemon_url: DEFAULT_DAEMON_URL.to_string(), status: DaemonStatusKind::Starting,
+            managed_by_desktop: false, adopted_existing: false,
+            managed_daemon_pid: None, managed_broker_pid: None, workspace_root: None,
         }
     }
 }
@@ -120,19 +116,27 @@ pub fn new_shared_supervisor(config: &DesktopConfig) -> SharedSupervisor {
     }))
 }
 
+#[cfg(target_os = "windows")]
+const WIN_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(target_os = "windows")]
+const WIN_DETACHED_FLAGS: u32 = WIN_NO_WINDOW | 0x0000_0008;
+
 pub fn send_sigterm(pid: u32) -> Result<(), String> {
-    let status = Command::new("/bin/kill")
-        .args(["-TERM", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|err| format!("Failed to invoke kill for pid {pid}: {err}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("kill -TERM {pid} exited with {status}"))
+    #[cfg(unix)]
+    let status = Command::new("/bin/kill").args(["-TERM", &pid.to_string()])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map_err(|err| format!("Failed to invoke kill for pid {pid}: {err}"))?;
+    #[cfg(target_os = "windows")]
+    let status = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(WIN_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map_err(|err| format!("Failed to invoke taskkill for pid {pid}: {err}"))?;
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        let _ = pid;
+        return Err("Process signaling is not supported on this platform".to_string());
     }
+    #[cfg(any(unix, target_os = "windows"))]
+    if status.success() { Ok(()) } else { Err(format!("Terminate pid {pid} exited with {status}")) }
 }
 
 fn spawn_detached_node(node_bin: &Path, args: &[String], workspace: &Path, log_path: &Path) -> Result<u32, String> {
@@ -142,10 +146,14 @@ fn spawn_detached_node(node_bin: &Path, args: &[String], workspace: &Path, log_p
     let stdout_file = OpenOptions::new().create(true).append(true).open(log_path)
         .map_err(|err| format!("Failed to open daemon log: {err}"))?;
     let stderr_file = stdout_file.try_clone().map_err(|err| format!("Failed to clone daemon log handle: {err}"))?;
-    let child = Command::new(node_bin)
-        .args(args).current_dir(workspace)
-        .stdin(Stdio::null()).stdout(Stdio::from(stdout_file)).stderr(Stdio::from(stderr_file))
-        .process_group(0).spawn().map_err(|err| format!("Failed to spawn detached process: {err}"))?;
+    let mut cmd = Command::new(node_bin);
+    cmd.args(args).current_dir(workspace)
+        .stdin(Stdio::null()).stdout(Stdio::from(stdout_file)).stderr(Stdio::from(stderr_file));
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(WIN_DETACHED_FLAGS);
+    let child = cmd.spawn().map_err(|err| format!("Failed to spawn detached process: {err}"))?;
     Ok(child.id())
 }
 
@@ -190,6 +198,7 @@ pub fn build_desktop_status(state: &SupervisorState, config: &DesktopConfig) -> 
         connection_mode: config.connection_mode.clone(),
         remote_server_url: config.remote_server_url.clone(),
         remote_server_name: config.remote_server_name.clone(),
+        notch_island_enabled: config.notch_island_enabled,
     }
 }
 

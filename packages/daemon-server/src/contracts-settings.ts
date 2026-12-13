@@ -30,8 +30,16 @@ import {
   type RemoteAccessSettings,
   type UpdateRemoteAccessSettingsInput,
 } from './contracts-remote-access.ts';
+import {
+  CallbackSettingsSchema,
+  DEFAULT_CALLBACK_SETTINGS,
+  UpdateCallbackSettingsInputSchema,
+  type CallbackSettings,
+  type UpdateCallbackSettingsInput,
+} from './contracts-callbacks.ts';
 
 export * from './contracts-remote-access.ts';
+export * from './contracts-callbacks.ts';
 
 // ---------------------------------------------------------------------------
 // Session Import Wire Contracts
@@ -125,6 +133,7 @@ export interface WorkbenchSettings {
   readonly sidebarShortcuts: SidebarShortcutsConfig;
   readonly idleRelease: IdleReleaseSettings;
   readonly remoteAccess?: RemoteAccessSettings;
+  readonly callbacks?: CallbackSettings;
   readonly updatedAt: string;
 }
 
@@ -140,6 +149,7 @@ export const WorkbenchSettingsSchema = z.object({
   sidebarShortcuts: SidebarShortcutsConfigSchema,
   idleRelease: IdleReleaseSettingsSchema,
   remoteAccess: RemoteAccessSettingsSchema.optional(),
+  callbacks: CallbackSettingsSchema.optional(),
   updatedAt: z.string().min(1),
 });
 
@@ -155,6 +165,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
   readonly idleRelease?: Partial<IdleReleaseSettings>;
   readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
+  readonly callbacks?: UpdateCallbackSettingsInput;
 }
 
 export const UpdateWorkbenchSettingsInputSchema = z.object({
@@ -169,9 +180,10 @@ export const UpdateWorkbenchSettingsInputSchema = z.object({
   sidebarShortcuts: SidebarShortcutsConfigSchema.partial().optional(),
   idleRelease: IdleReleaseSettingsSchema.partial().optional(),
   remoteAccess: UpdateRemoteAccessSettingsInputSchema.optional(),
+  callbacks: UpdateCallbackSettingsInputSchema.optional(),
 });
 
-export { DEFAULT_REMOTE_ACCESS_SETTINGS };
+export { DEFAULT_CALLBACK_SETTINGS, DEFAULT_REMOTE_ACCESS_SETTINGS };
 
 // ---------------------------------------------------------------------------
 // Partner Detail & CRUD Contracts
@@ -313,6 +325,10 @@ export const SMART_ROUTE_STRATEGIES = ['auto', 'ordered'] as const;
 export const SmartRouteStrategySchema = z.enum(SMART_ROUTE_STRATEGIES);
 export type SmartRouteStrategy = z.infer<typeof SmartRouteStrategySchema>;
 
+export const SMART_ROUTE_PRIORITY_PRESETS = ['speed', 'balanced', 'quality'] as const;
+export const SmartRoutePriorityPresetSchema = z.enum(SMART_ROUTE_PRIORITY_PRESETS);
+export type SmartRoutePriorityPreset = z.infer<typeof SmartRoutePriorityPresetSchema>;
+
 export const SMART_ROUTE_SOURCE_TIERS = ['primary', 'secondary', 'fallback'] as const;
 export const SmartRouteSourceTierSchema = z.enum(SMART_ROUTE_SOURCE_TIERS);
 export type SmartRouteSourceTier = z.infer<typeof SmartRouteSourceTierSchema>;
@@ -325,6 +341,7 @@ export const SmartRouteSourceSchema = z.object({
   label: z.string().trim().min(1).optional(),
   effortLevel: EffortLevelSchema.optional(),
   tier: SmartRouteSourceTierSchema.optional(),
+  weight: z.number().int().min(1).max(100).optional(),
 });
 
 export type SmartRouteSource = z.infer<typeof SmartRouteSourceSchema>;
@@ -349,10 +366,12 @@ export interface SmartRouteDryRunSkippedSource {
 export interface SmartRouteDryRunResult {
   readonly routeId: string;
   readonly strategy: SmartRouteStrategy;
+  readonly priorityPreset?: SmartRoutePriorityPreset;
   readonly selectedSource: SmartRouteSource | null;
   readonly selectedTier?: SmartRouteSourceTier;
   readonly selectedAccount?: SmartRouteDryRunAccountSummary;
   readonly skippedSources: readonly SmartRouteDryRunSkippedSource[];
+  readonly selectionReason?: string;
   readonly explanation: string;
 }
 
@@ -361,6 +380,7 @@ export const SmartRouteRecordSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().trim().optional(),
   strategy: SmartRouteStrategySchema,
+  priorityPreset: SmartRoutePriorityPresetSchema.optional(),
   sources: z.array(SmartRouteSourceSchema).min(0),
   updatedAt: z.string().min(1),
 });
@@ -372,6 +392,7 @@ export const UpsertSmartRouteInputSchema = z.object({
   name: z.string().trim().min(1),
   description: z.string().trim().optional(),
   strategy: SmartRouteStrategySchema.optional(),
+  priorityPreset: SmartRoutePriorityPresetSchema.optional(),
   sources: z.array(SmartRouteSourceSchema).min(1),
 });
 

@@ -1,11 +1,11 @@
 /**
  * Purpose: Header badges, chips, and popover helpers for ConversationHeaderBar.
  * Context: Keeps ConversationHeaderBar.tsx <= 500 lines and every function <= 50 lines.
- * Exports/Usage: Export usePopoverDismiss, CwdCopyChip, MemberAvatarChips, BrokerHealthPill, GroupPartnerAddMentionButton, ConversationBlackboardTrigger.
+ * Exports/Usage: Export usePopoverDismiss, CwdCopyChip, ConversationHeaderAvatar, ConversationHeaderProjectBadge, MemberAvatarChips, BrokerHealthPill, GroupPartnerAddMentionButton, ConversationBlackboardTrigger.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../types/index.ts.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { AtSign, Check, Download, FolderOpen, Layers, UserPlus } from 'lucide-react';
+import { AtSign, Check, Download, FolderOpen, GitBranch, Layers, UserPlus } from 'lucide-react';
 import { Tooltip } from '../../components/ui/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -24,8 +24,15 @@ import {
   downloadMarkdownFile,
   formatConversationMarkdown,
 } from './conversationExport.ts';
+import { EntityAvatar, GroupAvatar } from '../avatar/index.ts';
+import {
+  ProjectAvatar,
+  projectStore,
+  resolveConversationOwningProject,
+  useProjectStore,
+} from '../projects/index.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
-import { getPartnerAvatarStyle, getPartnerInitials } from './TrajectoryTree.tsx';
+import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
 
 const EMPTY_MESSAGES: readonly ChatMessageRecord[] = [];
 
@@ -81,6 +88,51 @@ export function CwdCopyChip({ cwd }: { cwd: string }) {
   );
 }
 
+export function ConversationHeaderAvatar({ conversation }: { readonly conversation: ConversationRecord }) {
+  const partners = useDaemonStore((s) => s.partners);
+  if (isSidebarGroupChat(conversation)) {
+    return <GroupAvatar conversation={conversation} partners={partners} size="xs" />;
+  }
+  const dmPartnerId = conversation.dedicatedPartnerId?.trim() || conversation.members[0]?.partnerId;
+  if (!dmPartnerId) return null;
+  const partner = partners.find((p) => p.partnerId === dmPartnerId);
+  const displayName = getPartnerDisplayName(dmPartnerId, partners);
+  return <EntityAvatar id={dmPartnerId} name={displayName} avatar={partner?.avatar} avatarColor={partner?.avatarColor} size="xs" />;
+}
+
+export function ConversationHeaderProjectBadge({ conversation }: { readonly conversation: ConversationRecord }) {
+  const projects = useProjectStore((s) => s.projects);
+  const ownership = resolveConversationOwningProject(conversation, projects);
+  if (!ownership) return null;
+
+  const { project, isChildWorktree, worktreeBranch, worktreeName } = ownership;
+  const branchText = isChildWorktree ? (worktreeBranch || worktreeName || 'worktree') : null;
+  const titleText = branchText
+    ? `${project.name} · Worktree ${branchText}（点击打开项目设置）`
+    : `${project.name}（点击打开项目设置）`;
+
+  return (
+    <button
+      type="button"
+      className="mbot-header-project-badge"
+      data-tauri-drag-region="false"
+      data-testid="header-project-badge"
+      title={titleText}
+      aria-label={titleText}
+      onClick={() => projectStore.openEditModal(project)}
+    >
+      <ProjectAvatar icon={project.icon ?? project.autoIcon} name={project.name} seed={project.rootPath} size="xs" />
+      <span className="mbot-header-project-badge__name">{project.name}</span>
+      {branchText ? (
+        <span className="mbot-header-project-badge__branch" data-testid="header-worktree-branch-pill">
+          <GitBranch size={11} aria-hidden="true" />
+          <span className="mbot-header-project-badge__branch-text">{branchText}</span>
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 export function MemberAvatarChips({
   conversation,
   partners,
@@ -101,11 +153,10 @@ export function MemberAvatarChips({
       <div className="mbot-header-members" aria-label="参与伙伴">
         {visible.map((m) => {
           const name = getPartnerDisplayName(m.partnerId, partners);
+          const partner = partners.find((p) => p.partnerId === m.partnerId);
           return (
             <span key={m.partnerId} className="mbot-header-member-chip">
-              <span className="mbot-header-member-avatar" style={getPartnerAvatarStyle(m.partnerId)} aria-hidden="true">
-                {getPartnerInitials(name)}
-              </span>
+              <EntityAvatar id={m.partnerId} name={name} avatar={partner?.avatar} avatarColor={partner?.avatarColor} size="xs" className="mbot-header-member-avatar" />
               <span className="mbot-header-member-name">{name}</span>
             </span>
           );

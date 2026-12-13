@@ -161,7 +161,7 @@ export class BrokerSessionHandle implements HarnessSessionHandle {
     });
   }
 
-  respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean }): Promise<void> {
+  respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }): Promise<void> {
     return this.#rpc.request('session.respondPermission', {
       daemonSessionId: this.sessionId,
       ...input,

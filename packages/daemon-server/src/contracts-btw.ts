@@ -38,6 +38,7 @@ export type SideQuestionHistoryItem = z.input<typeof SideQuestionHistoryItemSche
 export const SideQuestionInputSchema = z.object({
   question: z.string().trim().min(1).max(8_000),
   history: z.array(SideQuestionHistoryItemSchema).max(12).optional(),
+  model: z.string().trim().min(1).max(200).optional(),
 });
 
 export type SideQuestionInput = z.input<typeof SideQuestionInputSchema>;
@@ -52,6 +53,27 @@ export interface SideQuestionResult {
   readonly createdAt: string;
 }
 
+export interface SideQuestionStreamMeta {
+  readonly model: string | null;
+  readonly harness: string;
+  readonly contextSummary: {
+    readonly digestCount: number;
+    readonly messageCount: number;
+    readonly affairCount: number;
+  };
+}
+
+export interface SideQuestionStreamCallbacks {
+  readonly onMeta?: (meta: SideQuestionStreamMeta) => void;
+  readonly onDelta?: (delta: string) => void;
+  readonly signal?: AbortSignal;
+}
+
 export interface DaemonSideQuestionFacade {
   askSideQuestion(conversationId: string, input: SideQuestionInput): Promise<SideQuestionResult>;
+  askSideQuestionStream?(
+    conversationId: string,
+    input: SideQuestionInput,
+    callbacks?: SideQuestionStreamCallbacks,
+  ): Promise<SideQuestionResult>;
 }

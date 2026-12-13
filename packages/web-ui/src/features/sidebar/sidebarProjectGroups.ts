@@ -1,10 +1,15 @@
 /**
- * Purpose: Pure, DOM-free helper grouping conversations by workspace project cwd with basename labels and latest activity sort.
+ * Purpose: Pure, DOM-free helper grouping conversations by parent workspace project with worktree folding and meta.projectDir precedence.
  * Context: Powers Column 1 project-grouped sidebar sections and deterministic Node >= 22.18 unit tests.
- * Exports/Usage: Export ProjectConversationGroup, extractProjectBasename, and groupConversationsByProject.
- * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./sidebarSelectors.ts.
+ * Exports/Usage: Export ProjectConversationGroup, extractProjectBasename, normalizeProjectKey, resolveConversationProjectKey, and groupConversationsByProject.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../projects/worktreePathFolding.ts, ./sidebarSelectors.ts.
  */
+import type { ProjectSummary } from '../../api/projectsClient.ts';
 import type { ChatMessageRecord, ConversationRecord, ScopeKey } from '../../types/index.ts';
+import {
+  normalizeProjectPath,
+  resolveProjectRootForConversation,
+} from '../projects/worktreePathFolding.ts';
 import { getMainActivityTimestamp } from './sidebarSelectors.ts';
 
 export interface ProjectConversationGroup {
@@ -13,6 +18,10 @@ export interface ProjectConversationGroup {
   readonly cwd: string;
   readonly latestUpdatedAt: string;
   readonly conversations: ConversationRecord[];
+}
+
+export interface GroupConversationsOptions {
+  readonly knownTreeToRepo?: ReadonlyMap<string, string>;
 }
 
 export function extractProjectBasename(cwd: string): string {
@@ -28,15 +37,43 @@ export function extractProjectBasename(cwd: string): string {
 
 export function normalizeProjectKey(cwd: string): { projectKey: string; normalizedCwd: string } {
   const trimmed = cwd.trim();
-  if (!trimmed) return { projectKey: 'default', normalizedCwd: '' };
-  const stripped = trimmed.replace(/[\\/]+$/, '');
+  if (!trimmed || trimmed === '.' || trimmed === 'default') {
+    return { projectKey: 'default', normalizedCwd: trimmed === '.' || trimmed === 'default' ? trimmed : '' };
+  }
+  const stripped = normalizeProjectPath(trimmed);
   if (!stripped) return { projectKey: trimmed, normalizedCwd: trimmed };
   return { projectKey: stripped, normalizedCwd: stripped };
+}
+
+export function buildTreeToRepoMap(projects?: readonly ProjectSummary[]): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!projects) return map;
+  for (const proj of projects) {
+    const repoKey = normalizeProjectKey(proj.rootPath).projectKey;
+    map.set(repoKey, repoKey);
+    for (const tree of proj.trees) {
+      const treeKey = normalizeProjectKey(tree.path).projectKey;
+      if (treeKey) map.set(treeKey, repoKey);
+    }
+  }
+  return map;
+}
+
+export function resolveConversationProjectKey(
+  conv: Pick<ConversationRecord, 'cwd' | 'meta'>,
+  knownTreeToRepo?: ReadonlyMap<string, string>,
+): { readonly projectKey: string; readonly normalizedCwd: string } {
+  const resolved = resolveProjectRootForConversation(conv, knownTreeToRepo);
+  if (resolved.projectRootPath) {
+    return normalizeProjectKey(resolved.projectRootPath);
+  }
+  return normalizeProjectKey(conv.cwd);
 }
 
 export function groupConversationsByProject(
   conversations: readonly ConversationRecord[],
   messagesByScope?: Record<ScopeKey, ChatMessageRecord[]>,
+  options?: GroupConversationsOptions,
 ): ProjectConversationGroup[] {
   const buckets = new Map<
     string,
@@ -44,7 +81,7 @@ export function groupConversationsByProject(
   >();
 
   for (const conv of conversations) {
-    const { projectKey, normalizedCwd } = normalizeProjectKey(conv.cwd);
+    const { projectKey, normalizedCwd } = resolveConversationProjectKey(conv, options?.knownTreeToRepo);
     const activityTs = messagesByScope ? getMainActivityTimestamp(conv, messagesByScope) : conv.updatedAt;
     const existing = buckets.get(projectKey);
     if (!existing) {

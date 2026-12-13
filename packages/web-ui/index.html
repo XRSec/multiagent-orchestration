@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#181818" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
@@ -13,6 +13,42 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (function () {
+        var KEY = 'mbot.bootSelfHeal.v1';
+        var COOLDOWN = 15000;
+        function tryHeal() {
+          var root = document.getElementById('root');
+          if (root && root.dataset && root.dataset.mbotMounted === 'true') return;
+          var now = Date.now();
+          var last = NaN;
+          try { last = Number(sessionStorage.getItem(KEY) || ''); } catch (_) {}
+          if (!isFinite(last)) {
+            try { last = Number(new URLSearchParams(location.search).get('_mbot_heal') || ''); } catch (_) {}
+          }
+          if (isFinite(last) && now >= last && now - last < COOLDOWN) return;
+          try { sessionStorage.setItem(KEY, String(now)); } catch (_) {}
+          try {
+            var u = new URL(location.href);
+            u.searchParams.set('_mbot_heal', String(now));
+            location.replace(u.toString());
+          } catch (_) {
+            location.reload();
+          }
+        }
+        window.addEventListener('error', function (e) {
+          var t = e && e.target;
+          if (!t || !t.tagName) return;
+          var tag = String(t.tagName).toUpperCase();
+          if (tag === 'SCRIPT' && t.src) tryHeal();
+          else if (tag === 'LINK' && (t.rel === 'stylesheet' || t.rel === 'modulepreload') && t.href) tryHeal();
+        }, true);
+        window.addEventListener('pageshow', function (e) {
+          var root = document.getElementById('root');
+          if (e && e.persisted && (!root || root.children.length === 0)) tryHeal();
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

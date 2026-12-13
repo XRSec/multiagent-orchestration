@@ -29,6 +29,7 @@ import { StepCallRow, getPartnerAvatarStyle, getPartnerInitials } from '../chat/
 import { describeStepCall, describeSubagentCall, formatToolOutputPreview } from '../chat/trajectoryModel.ts';
 import { CompanionSubagentView } from './CompanionSubagentView.tsx';
 import { ManagedHarnessColumnView } from './ManagedHarnessColumnView.tsx';
+import { BgTaskStallBadge } from '../workspace-hub/BgTaskStallBadge.tsx';
 import {
   SubagentPartnerMetaRow,
   SubagentPromptMessage,
@@ -387,35 +388,36 @@ function useSubagentPaneModel(entry: SubagentPaneEntry) {
   const scopeMessages = useDaemonStore((state) => state.messagesByScope[scopeKey]);
   const conversationCwd = useDaemonStore((state) => state.conversations.find((c) => c.id === entry.conversationId)?.cwd);
   const resolved = useResolvedSubagentEntry(entry);
-  const parentMessage = useMemo(
-    () => (entry.messageId ? scopeMessages?.find((m) => m.id === entry.messageId) : undefined),
-    [scopeMessages, entry.messageId],
-  );
+  const parentMessage = useMemo(() => (entry.messageId ? scopeMessages?.find((m) => m.id === entry.messageId) : undefined), [scopeMessages, entry.messageId]);
   const parentRef = useMemo(() => extractTrajectoryRef(parentMessage?.meta), [parentMessage?.meta]);
   const claudeSync = useClaudeCliSubagentLiveSync({ baseUrl: daemonBaseUrl, cwd: conversationCwd, call: resolved.call, subagent: resolved.subagent });
   const agyEligible = !claudeSync.isClaudeCandidate && isAgySubagentCandidate(resolved.subagent, resolved.call);
   const toolCallId = entry.pathToolCallIds[entry.pathToolCallIds.length - 1] ?? entry.rootToolCallId;
   const agySync = useAgySubagentLiveSync({
-    baseUrl: daemonBaseUrl,
-    conversationId: entry.conversationId,
-    messageId: parentMessage?.id ?? entry.messageId,
+    baseUrl: daemonBaseUrl, conversationId: entry.conversationId, messageId: parentMessage?.id ?? entry.messageId,
     parentExternalSessionId: parentRef?.harness === 'agy' ? parentRef.externalSessionId : undefined,
-    agyAccountId: parentRef?.agyAccountId,
-    call: resolved.call,
-    subagent: resolved.subagent,
-    roleLabel: entry.roleLabel,
-    toolCallId,
-    enabled: agyEligible,
+    agyAccountId: parentRef?.agyAccountId, call: resolved.call, subagent: resolved.subagent,
+    roleLabel: entry.roleLabel, toolCallId, enabled: agyEligible,
   });
   const effectiveSubagent = resolveEffectivePaneSubagent(claudeSync, agySync, agyEligible, resolved.subagent);
   useEffect(() => { cacheHydratedSubagentLineage(entry, effectiveSubagent); }, [entry, effectiveSubagent]);
   const liveSync = useMemo(() => buildUnifiedSubagentLiveSync(claudeSync, agySync, agyEligible), [claudeSync, agySync, agyEligible]);
+  const livePrompt = pickFirstString(claudeSync.snapshot?.prompt, agySync.snapshot?.prompt) || undefined;
   const isTerminalStatus = effectiveSubagent?.status === 'completed' || effectiveSubagent?.status === 'failed';
-  return buildPaneOutputFields({
-    entry, resolvedCall: resolved.call, effectiveSubagent, liveSync,
-    livePrompt: claudeSync.snapshot?.prompt || agySync.snapshot?.prompt,
-    isLive: isTerminalStatus ? false : (resolved.isLive || liveSync.isLikelyRunning),
-  });
+  return {
+    ...buildPaneOutputFields({
+      entry, resolvedCall: resolved.call, effectiveSubagent, liveSync, livePrompt,
+      isLive: isTerminalStatus ? false : (resolved.isLive || liveSync.isLikelyRunning),
+    }),
+    activeBgTasks: agySync.snapshot?.activeBgTasks,
+  };
+}
+
+async function forceStopEntryScope(entry: SubagentPaneEntry): Promise<void> {
+  if (entry.managedRunId) { await daemonStore.abortManagedHarness(entry.managedRunId); return; }
+  const turns = daemonStore.getState().activeTurnsByScope[toScopeKey(entry.conversationId, entry.threadId ?? null)] ?? {};
+  const ids = [...new Set(Object.values(turns).map((t) => t.daemonSessionId).filter(Boolean))];
+  await Promise.all(ids.map((id) => daemonStore.abortSession(id)));
 }
 
 function LegacySubagentColumnContent({
@@ -435,6 +437,7 @@ function LegacySubagentColumnContent({
   return (
     <>
       {!routeMode ? <LegacyColumnHeader entry={entry} modelLabel={vm.modelLabel} status={vm.status} liveSync={vm.liveSync} onClose={onClose} /> : null}
+      <BgTaskStallBadge tasks={vm.activeBgTasks} onForceStop={() => forceStopEntryScope(entry)} />
       <div className="mbot-subagent-pane__scroll">
         <PaneBodyContent
           entry={entry} nextPane={nextPane} hasTarget={vm.hasTarget} effectiveSubagent={vm.effectiveSubagent}

@@ -1,0 +1,318 @@
+name: Release Multi-Platform Apps
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (defaults to v<package.json version>)'
+        required: false
+        type: string
+        default: ''
+      platforms:
+        description: 'Platforms to build'
+        required: true
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - macos
+          - windows
+      include_macos_x64:
+        description: 'Also build Intel macOS (x86_64-apple-darwin)'
+        required: false
+        type: boolean
+        default: false
+      skip_verify:
+        description: 'Skip npm run verify gate in preflight (emergency rebuild only)'
+        required: false
+        type: boolean
+        default: false
+      publish_release:
+        description: 'Publish GitHub Release (always true for v* tags)'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: 'Create GitHub Release as draft'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Preflight & Verify
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      run_macos: ${{ steps.meta.outputs.run_macos }}
+      run_windows: ${{ steps.meta.outputs.run_windows }}
+      macos_targets: ${{ steps.meta.outputs.macos_targets }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'packages/*/package-lock.json'
+
+      - name: Resolve release metadata and platform matrix
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_MACOS_X64: ${{ inputs.include_macos_x64 }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("packages/desktop/package.json", "utf8"));
+            const version = String(pkg.version || "0.1.0").trim();
+            const isTagPush = process.env.EVENT_NAME === "push";
+            const rawTag = isTagPush
+              ? process.env.REF_NAME
+              : (process.env.INPUT_TAG || "").trim() || `v${version}`;
+            const tag = rawTag.startsWith("v") ? rawTag : `v${rawTag}`;
+            const plat = (process.env.INPUT_PLATFORMS || "all").trim();
+            const runMacos = isTagPush || plat === "all" || plat === "macos";
+            const runWindows = isTagPush || plat === "all" || plat === "windows";
+            const includeX64 = isTagPush || process.env.INPUT_MACOS_X64 === "true";
+            const macosTargets = includeX64
+              ? ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+              : ["aarch64-apple-darwin"];
+            const shouldPublish = isTagPush || process.env.INPUT_PUBLISH === "true";
+            const draft = isTagPush ? (process.env.INPUT_DRAFT || "true") : (process.env.INPUT_DRAFT || "true");
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `tag=${tag}\n`);
+            fs.appendFileSync(out, `version=${version}\n`);
+            fs.appendFileSync(out, `run_macos=${runMacos}\n`);
+            fs.appendFileSync(out, `run_windows=${runWindows}\n`);
+            fs.appendFileSync(out, `macos_targets=${JSON.stringify(macosTargets)}\n`);
+            fs.appendFileSync(out, `should_publish=${shouldPublish}\n`);
+            fs.appendFileSync(out, `draft=${draft}\n`);
+          '
+
+      - name: Validate and extract release notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          node scripts/extract-release-notes.mjs --check --file Release.md && node scripts/extract-release-notes.mjs --tag "${TAG}" --file Release.md --out release-body.md --fallback-unreleased
+
+      - name: Upload release body artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-body
+          path: release-body.md
+
+      - name: Install workspace dependencies
+        if: ${{ inputs.skip_verify != true }}
+        run: |
+          npm --prefix packages/agent-bridge ci
+          npm --prefix packages/daemon-server ci
+          npm --prefix packages/web-ui ci
+
+      - name: Run repository verification suite
+        if: ${{ inputs.skip_verify != true }}
+        run: npm run verify
+
+  build-macos:
+    name: Build macOS (${{ matrix.target }})
+    needs: preflight
+    if: needs.preflight.outputs.run_macos == 'true'
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.preflight.outputs.macos_targets) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'packages/*/package-lock.json'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+          key: macos-${{ matrix.target }}
+
+      - name: Install web-ui and desktop dependencies
+        run: |
+          npm --prefix packages/web-ui ci
+          npm --prefix packages/desktop ci
+
+      - name: Build web-ui and macOS Tauri bundles
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "${APPLE_SIGNING_IDENTITY}" ]; then
+            echo "APPLE_SIGNING_IDENTITY not configured; building ad-hoc / unsigned macOS bundles."
+          fi
+          npm --prefix packages/web-ui run build
+          npm --prefix packages/desktop exec -- tauri build --target "${{ matrix.target }}" --bundles dmg,app
+
+      - name: Package macOS release artifacts
+        env:
+          VER: ${{ needs.preflight.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist-artifacts
+          ARCH_LABEL="arm64"
+          if [ "${TARGET}" = "x86_64-apple-darwin" ]; then
+            ARCH_LABEL="x64"
+          fi
+          BUNDLE_DIR="packages/desktop/src-tauri/target/${TARGET}/release/bundle"
+          DMG_PATH=$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' | head -n 1 || true)
+          if [ -n "${DMG_PATH}" ]; then
+            cp "${DMG_PATH}" "dist-artifacts/MBot_${VER}_macos_${ARCH_LABEL}.dmg"
+          fi
+          APP_DIR=$(find "${BUNDLE_DIR}/macos" -maxdepth 1 -name '*.app' | head -n 1 || true)
+          if [ -n "${APP_DIR}" ]; then
+            APP_NAME=$(basename "${APP_DIR}")
+            tar -czf "dist-artifacts/MBot_${VER}_macos_${ARCH_LABEL}.app.tar.gz" -C "${BUNDLE_DIR}/macos" "${APP_NAME}"
+          fi
+          ls -la dist-artifacts
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.target }}
+          path: dist-artifacts/*
+
+  build-windows:
+    name: Build Windows (x64)
+    needs: preflight
+    if: needs.preflight.outputs.run_windows == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'packages/*/package-lock.json'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+          key: windows-x64
+
+      - name: Install web-ui and desktop dependencies
+        run: |
+          npm --prefix packages/web-ui ci
+          npm --prefix packages/desktop ci
+
+      - name: Build web-ui and Windows Tauri bundles
+        run: |
+          npm --prefix packages/web-ui run build
+          npm --prefix packages/desktop exec -- tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
+
+      - name: Package Windows release artifacts
+        shell: pwsh
+        env:
+          VER: ${{ needs.preflight.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-artifacts | Out-Null
+          $bundleDir = "packages/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
+          $nsis = Get-ChildItem -Path "$bundleDir/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($nsis) { Copy-Item $nsis.FullName "dist-artifacts/MBot_${env:VER}_windows_x64-setup.exe" }
+          $msi = Get-ChildItem -Path "$bundleDir/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) { Copy-Item $msi.FullName "dist-artifacts/MBot_${env:VER}_windows_x64.msi" }
+          Get-ChildItem dist-artifacts
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist-artifacts/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - preflight
+      - build-macos
+      - build-windows
+    if: >-
+      always() &&
+      needs.preflight.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') || needs.preflight.outputs.should_publish == 'true') &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded-artifacts
+
+      - name: Collect release assets and generate SHA256SUMS.txt
+        run: |
+          mkdir -p release-assets
+          find downloaded-artifacts -type f \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.exe' -o -name '*.msi' \) -exec cp {} release-assets/ \;
+          (cd release-assets && sha256sum * | sort -k2) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Extract release notes with SHA-256 checksums
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          node scripts/extract-release-notes.mjs --tag "${TAG}" --file Release.md --out release-body.md --fallback-unreleased --append-checksums SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.preflight.outputs.tag }}
+          name: MBot ${{ needs.preflight.outputs.tag }}
+          body_path: release-body.md
+          draft: ${{ needs.preflight.outputs.draft == 'true' }}
+          files: |
+            release-assets/*
+            SHA256SUMS.txt

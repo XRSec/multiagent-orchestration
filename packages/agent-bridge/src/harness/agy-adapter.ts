@@ -190,11 +190,16 @@ export class AgyHarnessAdapter implements HarnessAdapter {
     requestedModelId?: string,
   ): Promise<void> {
     if (requestedModelId) {
-      const setModelRes = await this.#requestWithAuthRetry(transport, 'session/set_model', {
-        sessionId: handle.externalSessionId, modelId: requestedModelId,
-      }).catch(() => undefined);
-      if (setModelRes !== undefined && extractResolvedModelId(setModelRes)) {
-        handle.setModelFallbackNotice(detectAgyModelFallback(requestedModelId, setModelRes));
+      try {
+        const setModelRes = await this.#requestWithAuthRetry(transport, 'session/set_model', {
+          sessionId: handle.externalSessionId, modelId: requestedModelId,
+        });
+        const nextNotice = extractResolvedModelId(setModelRes)
+          ? detectAgyModelFallback(requestedModelId, setModelRes)
+          : undefined;
+        handle.setModelFallbackNotice(nextNotice);
+      } catch {
+        // Preserve any genuine fallback notice detected during session/new, session/resume, or session/fork.
       }
     }
     const permissionMode = resolveAgyPermissionMode(request);

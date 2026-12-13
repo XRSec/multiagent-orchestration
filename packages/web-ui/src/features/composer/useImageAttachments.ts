@@ -2,7 +2,7 @@
  * Purpose: Shared image attachment hook and pure clipboard/file helpers for ComposerBar and HeroComposer.
  * Context: Supports paste, drag-drop, and file picker for png/jpeg/webp/gif up to 6 images.
  * Exports/Usage: Export MAX_IMAGE_ATTACHMENTS, isSupportedImageMimeType, stripDataUrlPrefix, parseClipboardImageFiles, readImageAttachment, and useImageAttachments.
- * Prerequisites: React 19, ../../types/index.ts.
+ * Prerequisites: React 19, ../../types/index.ts, ./imageAttachmentOptimize.ts.
  */
 import {
   useCallback,
@@ -17,6 +17,12 @@ import {
   type ImageAttachment,
   type ImageAttachmentMimeType,
 } from '../../types/index.ts';
+import {
+  optimizeImageFileIfNeeded,
+  readPreserveOriginalImagePref,
+  writePreserveOriginalImagePref,
+  type OptimizeImageOptions,
+} from './imageAttachmentOptimize.ts';
 
 export const MAX_IMAGE_ATTACHMENTS = 6;
 
@@ -73,11 +79,19 @@ function generateAttachmentId(): string {
   return `img-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-export function readImageAttachment(file: Blob & { readonly name?: string }): Promise<ImageAttachment> {
+export async function readImageAttachment(
+  file: Blob & { readonly name?: string },
+  options?: OptimizeImageOptions,
+): Promise<ImageAttachment> {
   const mimeType = file.type.toLowerCase();
   if (!isSupportedImageMimeType(mimeType)) {
-    return Promise.reject(new Error(`不支持的图片格式：${file.type || '未知'}（仅支持 PNG/JPEG/WebP/GIF）`));
+    throw new Error(`不支持的图片格式：${file.type || '未知'}（仅支持 PNG/JPEG/WebP/GIF）`);
   }
+  const effectiveFile = await optimizeImageFileIfNeeded(file, options);
+  const candidateMime = effectiveFile.type.toLowerCase();
+  const effectiveMime: ImageAttachmentMimeType = isSupportedImageMimeType(candidateMime)
+    ? candidateMime
+    : mimeType;
   return new Promise<ImageAttachment>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -88,13 +102,13 @@ export function readImageAttachment(file: Blob & { readonly name?: string }): Pr
       const dataBase64 = stripDataUrlPrefix(reader.result);
       resolve({
         id: generateAttachmentId(),
-        ...(file.name ? { name: file.name } : {}),
-        mimeType,
+        ...(effectiveFile.name ? { name: effectiveFile.name } : {}),
+        mimeType: effectiveMime,
         dataBase64,
       });
     };
     reader.onerror = () => reject(reader.error ?? new Error('读取图片文件失败'));
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(effectiveFile);
   });
 }
 
@@ -111,10 +125,11 @@ function filterValidImageFiles(files: readonly File[]): { valid: File[]; rejecte
 async function appendImageFiles(params: {
   rawFiles: readonly File[];
   currentCount: number;
+  preserveOriginal: boolean;
   onAppend: (items: ImageAttachment[]) => void;
   onError: (msg: string | null) => void;
 }): Promise<void> {
-  const { rawFiles, currentCount, onAppend, onError } = params;
+  const { rawFiles, currentCount, preserveOriginal, onAppend, onError } = params;
   if (rawFiles.length === 0) return;
   const { valid, rejectedCount } = filterValidImageFiles(rawFiles);
   if (valid.length === 0) {
@@ -129,7 +144,7 @@ async function appendImageFiles(params: {
   const batch = valid.slice(0, slotsLeft);
   const truncated = valid.length > slotsLeft;
   try {
-    const readItems = await Promise.all(batch.map((file) => readImageAttachment(file)));
+    const readItems = await Promise.all(batch.map((file) => readImageAttachment(file, { preserveOriginal })));
     onAppend(readItems);
     if (truncated) onError(`最多只能添加 ${MAX_IMAGE_ATTACHMENTS} 张图片，已忽略超出部分`);
     else if (rejectedCount > 0) onError('已跳过不支持的文件格式（仅支持 PNG/JPEG/WebP/GIF）');
@@ -178,8 +193,16 @@ export function useImageAttachments() {
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const attachmentsRef = useRef<ImageAttachment[]>(attachments);
   attachmentsRef.current = attachments;
+  const [preserveOriginalImage, setPreserveOriginalState] = useState<boolean>(() => readPreserveOriginalImagePref());
+  const preserveOriginalRef = useRef<boolean>(preserveOriginalImage);
+  preserveOriginalRef.current = preserveOriginalImage;
   const [error, setError] = useState<string | null>(null);
 
+  const setPreserveOriginalImage = useCallback((next: boolean) => {
+    preserveOriginalRef.current = next;
+    setPreserveOriginalState(next);
+    writePreserveOriginalImagePref(next);
+  }, []);
   const clearError = useCallback(() => setError(null), []);
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
@@ -198,6 +221,7 @@ export function useImageAttachments() {
     return appendImageFiles({
       rawFiles,
       currentCount: attachmentsRef.current.length,
+      preserveOriginal: preserveOriginalRef.current,
       onAppend: (items) => setAttachments((prev) => {
         const next = [...prev, ...items].slice(0, MAX_IMAGE_ATTACHMENTS);
         attachmentsRef.current = next;
@@ -207,6 +231,5 @@ export function useImageAttachments() {
     });
   }, []);
   const handlers = useImageAttachmentHandlers(addFiles);
-
-  return { attachments, error, clearError, ...handlers, removeAttachment, clearAttachments };
+  return { attachments, error, clearError, ...handlers, removeAttachment, clearAttachments, preserveOriginalImage, setPreserveOriginalImage };
 }

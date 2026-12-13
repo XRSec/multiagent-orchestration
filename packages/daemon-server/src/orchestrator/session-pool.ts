@@ -324,7 +324,7 @@ export class PartnerSessionPool {
     this.persistInterrupt(pooled, 'aborted');
     await pooled.handle.abort();
   }
-  respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean }): Promise<PermissionTicketRecord> {
+  respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }): Promise<PermissionTicketRecord> {
     return respondScopePermissionTicket({
       store: this.#store, daemon: this.#daemon, emitStreamEvent: this.#emitStreamEvent, requestId, input,
       getPooledByDaemonId: (id) => { const k = this.#daemonIdToScopeKey.get(id); return k ? this.#sessions.get(k) : undefined; },
@@ -469,7 +469,7 @@ export class PartnerSessionPool {
     recordPassiveAgySettledOutcome(this.#engineService?.agyAccountPool, pooled, outcome);
     if (settled) {
       if (outcome.kind === 'completed') {
-        this.#hooks.onTurnCompleted?.({ conversationId: pooled.conversationId, partnerId: pooled.partnerId, harness: pooled.harness, settled, replyText: outcome.replyText, suppressedNoReply: outcome.suppressedNoReply });
+        this.#hooks.onTurnCompleted?.({ conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId, harness: pooled.harness, settled, replyText: outcome.replyText, suppressedNoReply: outcome.suppressedNoReply });
         settleScopeHandoffs(this.#store, this.#emitStreamEvent, settled.handoffIds, 'completed', outcome.suppressedNoReply ? 'NO_REPLY' : outcome.replyText.trim());
         for (const w of settled.waiters) w.resolve({ replyText: outcome.replyText, suppressedNoReply: outcome.suppressedNoReply });
       } else if (this.handleSettledTurnError(pooled, settled, outcome)) {
@@ -490,7 +490,7 @@ export class PartnerSessionPool {
     queueMicrotask(() => {
       runDrainedQueuedTurn({
         pooled, formattedText: drained.formattedText, attachments: drained.message.attachments, meta,
-        store: this.#store, emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage,
+        queuedMessageId: drained.message.messageId, store: this.#store, emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage,
         startBackgroundTurn: (p, txt, hIds, w, att, rs, attAcc) => this.startBackgroundTurn(p, txt, hIds, w, att, rs, attAcc),
       });
     });

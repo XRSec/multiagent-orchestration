@@ -6,9 +6,9 @@
  */
 import { z } from 'zod';
 import {
-  EffortLevelSchema, HarnessIdSchema, ImageAttachmentSchema, ModelTierSchema, PartnerIdSchema,
+  EffortLevelSchema, HarnessIdSchema, ImageAttachmentSchema, ModelTierSchema, NullableAvatarHueSchema, NullableAvatarValueSchema, PartnerIdSchema,
   PassiveModelsConfigSchema, SessionAgentModeSchema, SessionPermissionModeSchema, SkillGrantPolicySchema,
-  type DelegationReceipt, type EffortLevel, type HarnessId, type HarnessLaunchCommand, type ImageAttachment, type MessageDeliveryMode,
+  type AvatarHue, type DelegationReceipt, type EffortLevel, type HarnessId, type HarnessLaunchCommand, type ImageAttachment, type MessageDeliveryMode,
   type ModelTier, type NormalizedTurnEvent, type PassiveModelsConfig, type PermissionOption,
   type SessionAgentMode, type SessionPermissionMode, type SkillGrantPolicy, type SteerFallbackReason, type WakeKind,
 } from '@multiagent/agent-bridge/contracts';
@@ -19,15 +19,9 @@ import type {
   ImportClaudeConfigResult, LocalClaudeProviderSummary, ModelsCatalogResponse,
   UpdateConversationRuntimeConfigInput, UpdateEnginePathsInput,
 } from './contracts-engines.ts';
-import type {
-  DaemonPhase7Facade, PartnerDetailWithGrantsRecord, UpsertPartnerWithGrantsInput,
-} from './contracts-phase7.ts';
-import type {
-  DaemonManagedHarnessFacade, ManagedHarnessRunRecord,
-} from './contracts-managed-harness.ts';
-import type {
-  DeletePartnerResult, ExecuteImportInput, UpdateWorkbenchSettingsInput, WorkbenchSettings,
-} from './contracts-settings.ts';
+import type { DaemonPhase7Facade, PartnerDetailWithGrantsRecord, UpsertPartnerWithGrantsInput } from './contracts-phase7.ts';
+import type { DaemonManagedHarnessFacade, ManagedHarnessRunRecord } from './contracts-managed-harness.ts';
+import { TaskCallbackRequestSchema, type CallbackRegistrationResult, type DaemonCallbacksFacade, type DeletePartnerResult, type ExecuteImportInput, type UpdateWorkbenchSettingsInput, type WorkbenchSettings } from './contracts-settings.ts';
 import type { DaemonCompanionFacade } from './contracts-companion.ts';
 import type { DaemonExpertRuntimeFacade } from './contracts-expert-runtime.ts';
 import type { ConversationQueueItem, DaemonHistoryActionsFacade, GroupWakeRecord } from './contracts-history-actions.ts';
@@ -38,6 +32,7 @@ import type { DaemonSideQuestionFacade, UpdateConversationMetaInput as UpdateCon
 import type { DaemonWorkflowBlackboardFacade, WorkflowUpdatedStreamPayload } from './contracts-workflow.ts';
 import type { DaemonGroupSettingsFacade } from './contracts-group-settings.ts';
 import type { DaemonBundledGroupsFacade } from './contracts-group-bundled.ts';
+import type { DaemonMediaFacade } from './contracts-media.ts';
 import { ConversationOriginSchema, DistillModeSchema, type DaemonMcpCallerFacade } from './contracts-mcp.ts';
 import type { DaemonNotificationsFacade, NotificationStreamPayload } from './contracts-notifications.ts';
 import type { DaemonDispatchJobsFacade, DispatchJobsUpdatedStreamPayload } from './contracts-dispatch.ts';
@@ -57,6 +52,7 @@ export * from './contracts-mcp.ts';
 export * from './contracts-workflow.ts';
 export * from './contracts-group-settings.ts';
 export * from './contracts-group-bundled.ts';
+export * from './contracts-media.ts';
 export * from './contracts-notifications.ts';
 export * from './contracts-dispatch.ts';
 export * from './contracts-source-session.ts';
@@ -97,6 +93,8 @@ export const RegisteredPartnerRecordSchema = z.object({
   mcpServers: z.array(z.string()),
   mbotControlEnabled: z.boolean().optional(),
   guideOnly: z.boolean().optional(),
+  avatar: NullableAvatarValueSchema.optional(),
+  avatarColor: NullableAvatarHueSchema.optional(),
   runtimeEpochSha256: z.string().min(1),
   updatedAt: z.string().min(1),
 });
@@ -122,6 +120,8 @@ export interface RegisteredPartnerRecord {
   mcpServers: string[];
   readonly mbotControlEnabled?: boolean;
   readonly guideOnly?: boolean;
+  avatar?: string | null;
+  avatarColor?: AvatarHue | null;
   runtimeEpochSha256: string;
   updatedAt: string;
 }
@@ -212,6 +212,7 @@ export interface PermissionTicketRecord {
   toolName: string;
   summary: string;
   options: PermissionOption[];
+  questions?: import('@multiagent/agent-bridge/contracts').PermissionQuestionItem[];
   status: 'pending' | 'selected' | 'cancelled';
   selectedOptionId?: string;
   createdAt: string;
@@ -289,6 +290,7 @@ export const CreateConversationInputSchema = z
     permissionMode: SessionPermissionModeSchema.nullable().optional(),
     origin: ConversationOriginSchema.optional(),
     initiatorId: z.string().trim().min(1).max(160).optional(), distillMode: DistillModeSchema.optional(),
+    meta: z.record(z.string(), z.unknown()).optional(),
   })
   .refine(
     (d) =>
@@ -325,7 +327,7 @@ export const PostConversationMessageInputSchema = z
     effortLevel: EffortLevelSchema.nullable().optional(),
     ultracode: z.boolean().optional(),
     permissionMode: SessionPermissionModeSchema.nullable().optional(),
-    callerKind: ConversationOriginSchema.optional(), callerId: z.string().trim().min(1).max(160).optional(),
+    callerKind: ConversationOriginSchema.optional(), callerId: z.string().trim().min(1).max(160).optional(), callback: TaskCallbackRequestSchema.optional(),
   })
   .refine((d) => d.content.trim().length > 0 || (d.attachments?.length ?? 0) > 0, {
     message: 'Message must include non-empty content or at least one image attachment.',
@@ -425,10 +427,11 @@ export interface RestartDaemonResult {
   brokerPreserved: true;
 }
 
-export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade, DaemonNotificationsFacade, DaemonDispatchJobsFacade, DaemonSourceSessionFacade {
+export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade, DaemonNotificationsFacade, DaemonDispatchJobsFacade, DaemonSourceSessionFacade, DaemonCallbacksFacade {
   readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   readonly groupSettings?: DaemonGroupSettingsFacade;
   readonly bundledGroups?: DaemonBundledGroupsFacade;
+  readonly media?: DaemonMediaFacade;
   getHealth(): DaemonHealthSnapshot;
   restartBroker?(options?: { force?: boolean }): Promise<RestartBrokerResult>;
   getSettings(): WorkbenchSettings;
@@ -460,26 +463,17 @@ export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHa
   listThreads(conversationId: string): TopicThreadRecord[];
   createThread(input: CreateThreadInput): TopicThreadRecord;
   listMessages(input: ListMessagesInput): ChatMessageRecord[];
-  postMessage(input: PostConversationMessageInput): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }>;
+  postMessage(input: PostConversationMessageInput): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[]; callbackRegistration?: CallbackRegistrationResult }>;
   steerSession(daemonSessionId: string, text: string, attachments?: readonly ImageAttachment[]): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }>;
   abortSession(daemonSessionId: string): Promise<void>;
   listPendingPermissions(conversationId?: string): PermissionTicketRecord[];
   listActiveTurns?(conversationId?: string): Array<{
-    daemonSessionId: string;
-    turnId: string;
-    partnerId: string;
-    conversationId: string;
-    threadId: string | null;
-    status: 'running';
-    textBuffer: string;
-    thinkingBuffer: string;
+    daemonSessionId: string; turnId: string; partnerId: string; conversationId: string; threadId: string | null;
+    status: 'running'; textBuffer: string; thinkingBuffer: string;
     toolCalls: Record<string, import('@multiagent/agent-bridge/contracts').NormalizedToolCall>;
-    toolCallOrder: string[];
-    segments?: TurnTrajectorySegment[];
-    startedAt: string;
-    updatedAt: string;
+    toolCallOrder: string[]; segments?: TurnTrajectorySegment[]; startedAt: string; updatedAt: string;
   }>;
-  respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean }): Promise<PermissionTicketRecord>;
+  respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }): Promise<PermissionTicketRecord>;
   createTaskHandoff(input: CreateTaskHandoffInput): Promise<TaskHandoffRecord>;
   listTaskHandoffs(conversationId: string): TaskHandoffRecord[];
   listRoutines(): RoutineRecord[];
@@ -489,9 +483,6 @@ export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHa
   triggerRoutineNow(routineId: string): Promise<{ routine: RoutineRecord; suppressedIdle: boolean }>;
   scanImports(): ImportCandidateSummary[];
   executeImport(input: ExecuteImportInput): Promise<ExecuteImportResult>;
-  subscribeStream(
-    listener: (envelope: DaemonStreamEnvelope) => void,
-    options?: { afterSeq?: number; conversationId?: string },
-  ): () => void;
+  subscribeStream(listener: (envelope: DaemonStreamEnvelope) => void, options?: { afterSeq?: number; conversationId?: string }): () => void;
   close(options?: DaemonStopOptions): Promise<void>;
 }

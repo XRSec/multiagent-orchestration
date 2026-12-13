@@ -21,11 +21,17 @@ import {
   Square,
   Terminal,
 } from 'lucide-react';
+import type { ActiveBgTaskDiagnostic } from '../../api/agySubagentClient.ts';
 import { Badge, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
+import {
+  useResolvedSubagentStatuses,
+  type ResolvedSubagentStatusEntry,
+} from '../../store/subagentResolvedStatusStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import type { SubagentPaneEntry } from '../../types/index.ts';
 import { formatDurationMs } from '../chat/trajectoryModel.ts';
+import { BgTaskStallBadge, pickAttentionBgTask } from './BgTaskStallBadge.tsx';
 import type { BackgroundTaskItem, BackgroundTasksSummary } from './backgroundTasksModel.ts';
 import './workspaceHubTasks.css';
 
@@ -167,44 +173,63 @@ function SubagentLiveActionSubtitle({
   );
 }
 
+function getTaskToolCallId(item: BackgroundTaskItem): string {
+  const pathIds = item.subagentPaneEntry?.pathToolCallIds;
+  return (pathIds && pathIds.length > 0 ? pathIds[pathIds.length - 1] : undefined) ?? item.subagentPaneEntry?.rootToolCallId ?? item.id;
+}
+
+async function forceStopTaskScope(item: BackgroundTaskItem, conversationId?: string | null): Promise<void> {
+  if (item.managedRunId) {
+    await daemonStore.abortManagedHarness(item.managedRunId);
+    return;
+  }
+  const activeByScope = daemonStore.getState().activeTurnsByScope;
+  const sessionIds = new Set<string>();
+  for (const [scopeKey, byPartner] of Object.entries(activeByScope)) {
+    if (conversationId && !scopeKey.startsWith(`${conversationId}::`)) continue;
+    for (const turn of Object.values(byPartner)) {
+      if (turn.daemonSessionId) sessionIds.add(turn.daemonSessionId);
+    }
+  }
+  await Promise.all([...sessionIds].map((id) => daemonStore.abortSession(id)));
+}
+
 function SubagentTaskRow({
-  item,
-  elapsed,
-  isOpenInColumns,
+  item, elapsed, isOpenInColumns, bgTasks, conversationId,
 }: {
-  item: BackgroundTaskItem;
-  elapsed: string;
-  isOpenInColumns: boolean;
+  item: BackgroundTaskItem; elapsed: string; isOpenInColumns: boolean;
+  bgTasks?: readonly ActiveBgTaskDiagnostic[]; conversationId?: string | null;
 }) {
   const entry = item.subagentPaneEntry;
-  const canAbort = Boolean(item.brokerManaged && item.managedRunId && item.status === 'running');
+  const stopRunId = item.brokerManaged && item.status === 'running' ? item.managedRunId : undefined;
+  const attentionTask = pickAttentionBgTask(bgTasks);
   return (
-    <div
-      className={`mbot-hub-task__row-shell${isOpenInColumns ? ' mbot-hub-task__row-shell--active' : ''}`}
-      data-testid={item.managedRunId ? `hub-managed-task-${item.managedRunId}` : undefined}
-    >
-      <button
-        type="button"
-        className="mbot-hub-task__row"
-        data-testid="hub-subagent-task-row"
-        disabled={!entry}
-        onClick={() => { if (entry) daemonStore.openSubagentPane(entry); }}
+    <div className={attentionTask ? 'mbot-hub-task__card' : undefined}>
+      <div
+        className={`mbot-hub-task__row-shell${isOpenInColumns ? ' mbot-hub-task__row-shell--active' : ''}`}
+        data-testid={item.managedRunId ? `hub-managed-task-${item.managedRunId}` : undefined}
       >
-        <span className="mbot-hub-task__lead"><TaskKindIcon kind="subagent" /></span>
-        <span className="mbot-hub-task__body">
-          <span className="mbot-hub-task__title-line">
-            <TaskStatusIndicator status={item.status} />
-            <span className="mbot-hub-task__title" title={item.title}>{item.title}</span>
+        <button
+          type="button" className="mbot-hub-task__row" data-testid="hub-subagent-task-row"
+          disabled={!entry} onClick={() => { if (entry) daemonStore.openSubagentPane(entry); }}
+        >
+          <span className="mbot-hub-task__lead"><TaskKindIcon kind="subagent" /></span>
+          <span className="mbot-hub-task__body">
+            <span className="mbot-hub-task__title-line">
+              <TaskStatusIndicator status={item.status} />
+              <span className="mbot-hub-task__title" title={item.title}>{item.title}</span>
+            </span>
+            <SubagentLiveActionSubtitle status={item.status} liveAction={item.liveAction} />
+            <TaskMetaLine item={item} elapsed={elapsed} />
           </span>
-          <SubagentLiveActionSubtitle status={item.status} liveAction={item.liveAction} />
-          <TaskMetaLine item={item} elapsed={elapsed} />
-        </span>
-        <span className="mbot-hub-task__cta">
-          <span>{isOpenInColumns ? '已展开' : '分栏'}</span>
-          <ArrowRight size={11} aria-hidden="true" />
-        </span>
-      </button>
-      {canAbort && item.managedRunId ? <ManagedTaskStopButton runId={item.managedRunId} title={item.title} /> : null}
+          <span className="mbot-hub-task__cta">
+            <span>{isOpenInColumns ? '已展开' : '分栏'}</span>
+            <ArrowRight size={11} aria-hidden="true" />
+          </span>
+        </button>
+        {stopRunId ? <ManagedTaskStopButton runId={stopRunId} title={item.title} /> : null}
+      </div>
+      {attentionTask ? <BgTaskStallBadge tasks={bgTasks} onForceStop={() => forceStopTaskScope(item, conversationId)} /> : null}
     </div>
   );
 }
@@ -237,7 +262,7 @@ function CommandAccordionDetails({ item }: { item: BackgroundTaskItem }) {
   );
 }
 
-function CommandTaskRow({ item, elapsed }: { item: BackgroundTaskItem; elapsed: string }) {
+function CommandTaskRow({ item, elapsed, conversationId }: { item: BackgroundTaskItem; elapsed: string; conversationId?: string | null }) {
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="mbot-hub-task__card">
@@ -262,6 +287,7 @@ function CommandTaskRow({ item, elapsed }: { item: BackgroundTaskItem; elapsed: 
           {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
         </span>
       </button>
+      <BgTaskStallBadge tasks={item.activeBgTasks} onForceStop={() => forceStopTaskScope(item, conversationId)} />
       {expanded ? <CommandAccordionDetails item={item} /> : null}
     </div>
   );
@@ -310,10 +336,14 @@ function TaskItemRow({
   item,
   nowMs,
   openSubagentPanes,
+  resolvedStatuses,
+  conversationId,
 }: {
   item: BackgroundTaskItem;
   nowMs: number;
   openSubagentPanes: readonly SubagentPaneEntry[];
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
+  conversationId?: string | null;
 }) {
   const elapsed = formatTaskElapsed(item, nowMs);
   if (item.kind === 'subagent') {
@@ -326,10 +356,11 @@ function TaskItemRow({
             (Boolean(entry.managedRunId) && p.managedRunId === entry.managedRunId),
         ),
     );
-    return <SubagentTaskRow item={item} elapsed={elapsed} isOpenInColumns={isOpen} />;
+    const bgTasks = item.activeBgTasks ?? resolvedStatuses.get(getTaskToolCallId(item))?.activeBgTasks;
+    return <SubagentTaskRow item={item} elapsed={elapsed} isOpenInColumns={isOpen} bgTasks={bgTasks} conversationId={conversationId} />;
   }
   if (item.kind === 'command') {
-    return <CommandTaskRow item={item} elapsed={elapsed} />;
+    return <CommandTaskRow item={item} elapsed={elapsed} conversationId={conversationId} />;
   }
   return <HandoffTaskRow item={item} elapsed={elapsed} />;
 }
@@ -339,12 +370,16 @@ function FinishedTasksGroup({
   expanded,
   nowMs,
   openSubagentPanes,
+  resolvedStatuses,
+  conversationId,
   onToggle,
 }: {
   items: readonly BackgroundTaskItem[];
   expanded: boolean;
   nowMs: number;
   openSubagentPanes: readonly SubagentPaneEntry[];
+  resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
+  conversationId?: string | null;
   onToggle: () => void;
 }) {
   if (items.length === 0) return null;
@@ -359,7 +394,10 @@ function FinishedTasksGroup({
       {expanded ? (
         <div className="mbot-hub-tasks__list">
           {items.map((item) => (
-            <TaskItemRow key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes} />
+            <TaskItemRow
+              key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes}
+              resolvedStatuses={resolvedStatuses} conversationId={conversationId}
+            />
           ))}
         </div>
       ) : null}
@@ -368,43 +406,40 @@ function FinishedTasksGroup({
 }
 
 export function BackgroundTasksSection({
-  summary,
-  searchQuery,
-  openSubagentPanes,
+  summary, searchQuery, openSubagentPanes, conversationId,
 }: BackgroundTasksSectionProps) {
   const [userExpandedFinished, setUserExpandedFinished] = useState<boolean | null>(null);
   const nowMs = useLiveTicker(summary.running.length > 0);
+  const resolvedStatuses = useResolvedSubagentStatuses();
   const hasSearch = searchQuery.trim().length > 0;
   const finishedExpanded = hasSearch ? true : (userExpandedFinished ?? summary.running.length === 0);
 
   return (
     <section className="mbot-hub-section" aria-label="后台任务">
       <header className="mbot-hub-section__header">
-        <span className="mbot-hub-section__title">
-          <Layers size={13} aria-hidden="true" />
-          <span>Background Tasks · {summary.totalCount}</span>
-        </span>
+        <span className="mbot-hub-section__title"><Layers size={13} aria-hidden="true" /><span>Background Tasks · {summary.totalCount}</span></span>
         {summary.runningCount > 0 ? (
-          <Badge tone="thinking" size="xs">
-            <span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" />
-            <span>{summary.runningCount} 运行中</span>
-          </Badge>
+          <Badge tone="thinking" size="xs"><span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" /><span>{summary.runningCount} 运行中</span></Badge>
         ) : null}
       </header>
       {summary.totalCount === 0 ? <div className="mbot-hub-empty">{hasSearch ? '没有匹配的后台任务' : '当前会话暂无后台任务'}</div> : null}
       {summary.running.length > 0 ? (
         <div className="mbot-hub-tasks__group">
-          <div className="mbot-hub-tasks__group-head">
-            <span className="mbot-hub-tasks__group-label">运行中 ({summary.running.length})</span>
-          </div>
+          <div className="mbot-hub-tasks__group-head"><span className="mbot-hub-tasks__group-label">运行中 ({summary.running.length})</span></div>
           <div className="mbot-hub-tasks__list">
-            {summary.running.map((item) => <TaskItemRow key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes} />)}
+            {summary.running.map((item) => (
+              <TaskItemRow
+                key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes}
+                resolvedStatuses={resolvedStatuses} conversationId={conversationId}
+              />
+            ))}
           </div>
         </div>
       ) : null}
       <FinishedTasksGroup
         items={summary.finished} expanded={finishedExpanded} nowMs={nowMs}
-        openSubagentPanes={openSubagentPanes} onToggle={() => setUserExpandedFinished(!finishedExpanded)}
+        openSubagentPanes={openSubagentPanes} resolvedStatuses={resolvedStatuses}
+        conversationId={conversationId} onToggle={() => setUserExpandedFinished(!finishedExpanded)}
       />
     </section>
   );

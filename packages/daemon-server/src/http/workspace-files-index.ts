@@ -1,20 +1,19 @@
 /**
- * Purpose: Bounded workspace directory walker and short-TTL (15s) lazy in-memory filename index for ENOENT fallback.
+ * Purpose: Off-thread workspace file index facade with short-TTL (15s) cache, staged-git hooks, and ENOENT lazy resolution.
  * Context: Shared by GET /api/files/search, GET /api/files/read, and GET /api/files/raw in workspace-files-routes.ts.
- * Exports/Usage: Export walkWorkspaceFiles, resolveLazyWorkspaceFile, clearWorkspaceFileIndexCache, toRelativePath, and types.
- * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) with node:fs and node:path.
+ * Exports/Usage: Export walkWorkspaceFiles*, resolveLazyWorkspaceFile*, clearWorkspaceFileIndexCache, searchWorkspaceFileIndex, and worker controls.
+ * Prerequisites: Node >= 22.18.0 ESM (erasableSyntaxOnly), node:path, and ../workers/index.ts.
  */
-import fs from 'node:fs';
 import path from 'node:path';
+import {
+  FileIndexClient,
+  toRelativePathPosix,
+  type FileIndexEntry,
+  type FileIndexSearchHit,
+  type FileIndexStageInput,
+} from '../workers/index.ts';
 
-export interface WorkspaceFileSearchItem {
-  path: string;
-  relativePath: string;
-  name: string;
-  ext: string;
-  sizeBytes: number;
-  mtimeMs: number;
-}
+export type WorkspaceFileSearchItem = FileIndexEntry;
 
 export type LazyFileResolveResult =
   | { kind: 'unique'; match: WorkspaceFileSearchItem; matchedBy: 'suffix' | 'basename'; matchedRoot?: string }
@@ -31,102 +30,38 @@ interface CachedWorkspaceIndex {
   entries: WorkspaceFileSearchItem[];
 }
 
-interface WalkQueueItem {
-  dirPath: string;
-  depth: number;
-}
-
 const INDEX_TTL_MS = 15_000;
 const MAX_AMBIGUOUS_CANDIDATES = 20;
-const MAX_SEARCH_DEPTH = 8;
 const MAX_SEARCH_SCAN_FILES = 4000;
-const ALLOWED_MBOT_SUBDIRS = ['dev-blackboard', 'partners'] as const;
-const IGNORED_SEARCH_DIRS = new Set([
-  '.git', 'node_modules', 'dist', 'build', '.next', 'archive', 'extensions', '.mbot', '.turbo', 'coverage', '.cache',
-]);
 
 const workspaceIndexCache = new Map<string, CachedWorkspaceIndex>();
+let sharedFileIndexClient: FileIndexClient | null = null;
+
+export function getSharedFileIndexClient(): FileIndexClient {
+  if (!sharedFileIndexClient) {
+    sharedFileIndexClient = new FileIndexClient({ unref: true });
+  }
+  return sharedFileIndexClient;
+}
+
+export async function shutdownWorkspaceFileIndexWorker(): Promise<void> {
+  workspaceIndexCache.clear();
+  const client = sharedFileIndexClient;
+  sharedFileIndexClient = null;
+  if (client) {
+    await client.close();
+  }
+}
 
 export function clearWorkspaceFileIndexCache(): void {
   workspaceIndexCache.clear();
+  if (sharedFileIndexClient) {
+    void sharedFileIndexClient.clearRoot().catch(() => {});
+  }
 }
 
 export function toRelativePath(baseCwd: string, targetPath: string): string {
-  const rel = path.relative(baseCwd, targetPath);
-  const escapesBase = rel === '..' || rel.startsWith(`..${path.sep}`) || rel.startsWith('../');
-  if (rel.length === 0 || escapesBase || path.isAbsolute(rel)) return targetPath;
-  return rel.split(path.sep).join('/');
-}
-
-async function appendSearchFile(
-  fullPath: string,
-  baseCwd: string,
-  name: string,
-  files: WorkspaceFileSearchItem[],
-): Promise<void> {
-  try {
-    const stat = await fs.promises.stat(fullPath);
-    if (!stat.isFile()) return;
-    files.push({
-      path: fullPath,
-      relativePath: toRelativePath(baseCwd, fullPath),
-      name,
-      ext: path.extname(name).toLowerCase(),
-      sizeBytes: stat.size,
-      mtimeMs: stat.mtimeMs,
-    });
-  } catch {
-    // Ignore files that disappear or cannot be stat'd mid-walk.
-  }
-}
-
-async function scanDirectoryStep(
-  item: WalkQueueItem,
-  baseCwd: string,
-  queue: WalkQueueItem[],
-  files: WorkspaceFileSearchItem[],
-  maxFiles: number,
-): Promise<void> {
-  let entries: fs.Dirent[];
-  try {
-    entries = await fs.promises.readdir(item.dirPath, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (files.length >= maxFiles) break;
-    if (entry.isSymbolicLink()) continue;
-    const fullPath = path.join(item.dirPath, entry.name);
-    if (entry.isDirectory()) {
-      if (item.depth < MAX_SEARCH_DEPTH && !IGNORED_SEARCH_DIRS.has(entry.name)) {
-        queue.push({ dirPath: fullPath, depth: item.depth + 1 });
-      }
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    await appendSearchFile(fullPath, baseCwd, entry.name, files);
-  }
-}
-
-async function seedMbotSubdirs(baseCwd: string, queue: WalkQueueItem[]): Promise<void> {
-  const mbotDir = path.join(baseCwd, '.mbot');
-  try {
-    const mbotStat = await fs.promises.lstat(mbotDir);
-    if (mbotStat.isSymbolicLink() || !mbotStat.isDirectory()) return;
-  } catch {
-    return;
-  }
-  for (const sub of ALLOWED_MBOT_SUBDIRS) {
-    const dirPath = path.join(mbotDir, sub);
-    try {
-      const stat = await fs.promises.lstat(dirPath);
-      if (!stat.isSymbolicLink() && stat.isDirectory()) {
-        queue.push({ dirPath, depth: 2 });
-      }
-    } catch {
-      // Ignore missing or unreadable .mbot subdirectories.
-    }
-  }
+  return toRelativePathPosix(baseCwd, targetPath);
 }
 
 export async function walkWorkspaceFiles(
@@ -134,14 +69,7 @@ export async function walkWorkspaceFiles(
   maxFiles = MAX_SEARCH_SCAN_FILES,
 ): Promise<WorkspaceFileSearchItem[]> {
   if (maxFiles <= 0) return [];
-  const files: WorkspaceFileSearchItem[] = [];
-  const queue: WalkQueueItem[] = [{ dirPath: baseCwd, depth: 0 }];
-  await seedMbotSubdirs(baseCwd, queue);
-  while (queue.length > 0 && files.length < maxFiles) {
-    const current = queue.shift()!;
-    await scanDirectoryStep(current, baseCwd, queue, files, maxFiles);
-  }
-  return files;
+  return getSharedFileIndexClient().indexRoot(path.resolve(baseCwd), { maxFiles });
 }
 
 export async function walkWorkspaceFilesAcrossRoots(
@@ -178,9 +106,44 @@ async function getOrBuildWorkspaceIndex(baseCwd: string): Promise<WorkspaceFileS
   if (cached && now - cached.builtAtMs < INDEX_TTL_MS) {
     return cached.entries;
   }
-  const entries = await walkWorkspaceFiles(cacheKey);
+  const entries = await getSharedFileIndexClient().indexRoot(cacheKey, {
+    maxFiles: MAX_SEARCH_SCAN_FILES,
+  });
   workspaceIndexCache.set(cacheKey, { builtAtMs: Date.now(), entries });
   return entries;
+}
+
+export async function searchWorkspaceFileIndex(
+  roots: readonly string[],
+  query: string,
+  limit = 50,
+): Promise<FileIndexSearchHit[]> {
+  if (roots.length === 0) return [];
+  await Promise.all(roots.map((root) => getOrBuildWorkspaceIndex(root)));
+  return getSharedFileIndexClient().search(query, {
+    roots: roots.map((r) => path.resolve(r)),
+    limit,
+  });
+}
+
+export async function stageWorkspaceGitIndex(input: FileIndexStageInput): Promise<{ root: string; stagedCount: number }> {
+  return getSharedFileIndexClient().stageGitListing(input);
+}
+
+export async function commitStagedWorkspaceGitIndex(
+  root: string,
+): Promise<{ root: string; committed: boolean; count: number }> {
+  const cacheKey = path.resolve(root);
+  const result = await getSharedFileIndexClient().commitStagedGit(cacheKey);
+  if (result.committed) {
+    const entries = await getSharedFileIndexClient().getRootEntries(cacheKey);
+    workspaceIndexCache.set(cacheKey, { builtAtMs: Date.now(), entries });
+  }
+  return result;
+}
+
+export async function discardStagedWorkspaceGitIndex(root: string): Promise<{ root: string; discarded: boolean }> {
+  return getSharedFileIndexClient().discardStagedGit(path.resolve(root));
 }
 
 function normalizeLazyQueryPath(rawPath: string): string {

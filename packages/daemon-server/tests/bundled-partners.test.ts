@@ -367,6 +367,10 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
         assert.equal(fs.existsSync(path.join(dir, 'skills', 'prism-browser', 'SKILL.md')), true);
       } else if (id === 'research-auditor') {
         assert.deepEqual(parsedManifest.mcpServers, ['citation_index']);
+      } else if (id === 'rea') {
+        assert.deepEqual(parsedManifest.mcpServers, ['rea']);
+        assert.equal(Boolean(parsedMcp.servers.rea), true);
+        assert.equal(fs.existsSync(path.join(dir, 'skills', 'reverse-engineer-anything', 'SKILL.md')), true);
       } else {
         assert.deepEqual(parsedManifest.mcpServers, []);
         assert.deepEqual(parsedMcp, { servers: {} });
@@ -399,7 +403,7 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
           parsedManifest.defaultModel === 'gemini-4-hydrogen' || parsedManifest.modelTier === 'inherit',
           `Unexpected model config in bundled-partners/${id}`,
         );
-        assert.equal(parsedManifest.defaultEffort, 'medium');
+        assert.equal(parsedManifest.defaultEffort, id === 'rea' ? 'high' : 'medium');
         assert.equal(parsedManifest.defaultPermissionMode, 'bypass');
       }
 

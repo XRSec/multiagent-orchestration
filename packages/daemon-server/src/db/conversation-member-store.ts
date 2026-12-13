@@ -4,7 +4,7 @@
  * Exports/Usage: Export ConversationMemberStore from './db/conversation-member-store.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, and ./sqlite-store.ts.
  */
-import type { HarnessId } from '@multiagent/agent-bridge/contracts';
+import type { AvatarHue, HarnessId } from '@multiagent/agent-bridge/contracts';
 import {
   GroupSettingsError,
   normalizeExtraDirs,
@@ -47,15 +47,33 @@ function readExistingExtraDirs(meta: Record<string, unknown> | undefined): reado
 
 function buildNextGroupMeta(
   existingMeta: Record<string, unknown> | undefined,
-  rawExtraDirs: readonly string[] | undefined,
+  patch: {
+    readonly extraDirs?: readonly string[];
+    readonly avatar?: string | null;
+    readonly avatarColor?: AvatarHue | null;
+  },
   nextCwd: string,
-  shouldUpdateMeta: boolean,
+  cwdChangedWithExtraDirs: boolean,
 ): Record<string, unknown> | undefined {
-  if (!shouldUpdateMeta) return existingMeta;
+  const shouldUpdate =
+    patch.extraDirs !== undefined || cwdChangedWithExtraDirs ||
+    patch.avatar !== undefined || patch.avatarColor !== undefined;
+  if (!shouldUpdate) return existingMeta;
   const nextMeta: Record<string, unknown> = { ...(existingMeta ?? {}) };
-  const normalized = normalizeExtraDirs(rawExtraDirs, nextCwd);
-  if (normalized.length > 0) nextMeta.extraDirs = normalized;
-  else delete nextMeta.extraDirs;
+  if (patch.extraDirs !== undefined || cwdChangedWithExtraDirs) {
+    const rawExtraDirs = patch.extraDirs !== undefined ? patch.extraDirs : readExistingExtraDirs(existingMeta);
+    const normalized = normalizeExtraDirs(rawExtraDirs, nextCwd);
+    if (normalized.length > 0) nextMeta.extraDirs = normalized;
+    else delete nextMeta.extraDirs;
+  }
+  if (patch.avatar !== undefined) {
+    if (patch.avatar === null) delete nextMeta.avatar;
+    else nextMeta.avatar = patch.avatar;
+  }
+  if (patch.avatarColor !== undefined) {
+    if (patch.avatarColor === null) delete nextMeta.avatarColor;
+    else nextMeta.avatarColor = patch.avatarColor;
+  }
   return Object.keys(nextMeta).length > 0 ? nextMeta : undefined;
 }
 
@@ -84,6 +102,8 @@ export class ConversationMemberStore {
       readonly replyMode?: GroupReplyMode;
       readonly cwd?: string;
       readonly extraDirs?: readonly string[];
+      readonly avatar?: string | null;
+      readonly avatarColor?: AvatarHue | null;
     },
   ): ConversationRecord {
     return this.#store.withTransaction(() => {
@@ -97,11 +117,8 @@ export class ConversationMemberStore {
         throw new GroupSettingsError(400, 'VALIDATION_ERROR', 'Group working directory cannot be empty.');
       }
       const nextReplyMode = patch.replyMode ?? existing.replyMode;
-      const shouldUpdateMeta =
-        patch.extraDirs !== undefined || (nextCwd !== existing.cwd && existing.meta?.extraDirs !== undefined);
-      const rawExtraDirs =
-        patch.extraDirs !== undefined ? patch.extraDirs : readExistingExtraDirs(existing.meta);
-      const nextMeta = buildNextGroupMeta(existing.meta, rawExtraDirs, nextCwd, shouldUpdateMeta);
+      const cwdChangedWithExtraDirs = nextCwd !== existing.cwd && existing.meta?.extraDirs !== undefined;
+      const nextMeta = buildNextGroupMeta(existing.meta, patch, nextCwd, cwdChangedWithExtraDirs);
       const metaJson = serializeConversationMeta(nextMeta);
       const now = new Date().toISOString();
       this.#store.db

@@ -55,15 +55,18 @@ import {
   assertSmartRouteHasAvailableSource, resolveEffectiveRoutingModel, resolveStartupSmartRouteHarness,
 } from './default-startup-route-helper.ts';
 import {
+  extractMemberPartnerMentions,
   extractPartnerMentions,
   resolveEffectivePostMessageMentions,
   stripCodeFromMarkdown,
+  type MentionablePartner,
 } from './mention-parser.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 import type { ChatMessageAppender, PooledScopeSession, StreamEmitter } from './scope-turn-handler.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
 
 export {
+  extractMemberPartnerMentions,
   extractPartnerMentions,
   inferHarnessFromPartnerAlias,
   resolveAvailableHarnessOrThrow,
@@ -71,6 +74,7 @@ export {
   resolveHarnessForModel,
   resolveModelOrRouteSelection,
   stripCodeFromMarkdown,
+  type MentionablePartner,
 };
 
 type ParsedCreateConversation = ReturnType<typeof CreateConversationInputSchema.parse>;
@@ -444,7 +448,7 @@ export interface PartnerSessionPoolOptions {
   engineService?: EngineService; capabilityRegistry?: CapabilityRegistryService;
   enforceClaudeAvailability?: boolean; defaultStartupModelProvider?: () => string | null | undefined;
   blackboardStore?: GroupBlackboardStore; sessionLeasePolicy?: Partial<SessionLeasePolicy>;
-  onTurnCompleted?: (input: { conversationId: string; partnerId: string; harness: HarnessId; settled: ActiveTurnTracker | null; replyText: string; suppressedNoReply: boolean }) => void;
+  onTurnCompleted?: (input: { conversationId: string; threadId?: string | null; partnerId: string; harness: HarnessId; settled: ActiveTurnTracker | null; replyText: string; suppressedNoReply: boolean }) => void;
   emitStreamEvent: StreamEmitter; appendChatMessage: ChatMessageAppender;
 }
 
@@ -473,12 +477,12 @@ export async function respondScopePermissionTicket(deps: {
   getPooledByDaemonId: (daemonSessionId: string) => PooledScopeSession | undefined;
   emitStreamEvent: StreamEmitter;
   requestId: string;
-  input: { optionId?: string; cancelled?: boolean };
+  input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string };
 }): Promise<PermissionTicketRecord> {
   const ticket = deps.store.getPermissionTicket(deps.requestId);
   if (!ticket) throw new Error(`Permission ticket not found: ${deps.requestId}`);
   const pooled = deps.getPooledByDaemonId(ticket.daemonSessionId);
-  const payload = { requestId: deps.requestId, optionId: deps.input.optionId, cancelled: deps.input.cancelled };
+  const payload = { requestId: deps.requestId, optionId: deps.input.optionId, cancelled: deps.input.cancelled, ...(deps.input.answers ? { answers: deps.input.answers } : {}), ...(deps.input.customText ? { customText: deps.input.customText } : {}) };
   if (pooled) await pooled.handle.respondPermission(payload);
   else await deps.daemon.respondPermission(ticket.daemonSessionId, payload);
   const latest = deps.store.getPermissionTicket(deps.requestId);

@@ -173,6 +173,12 @@ function useRangeSyncScheduler(
   }, [computeCurrentRange, engine, isStickToBottom, setRange]);
 }
 
+function isVirtualRangeStale(range: VirtualRangeResult, rowCount: number, scopeChanged: boolean, stickToBottom: boolean): boolean {
+  if (scopeChanged || range.endIndex >= rowCount) return true;
+  if (rowCount > 0 && range.endIndex < range.startIndex) return true;
+  return stickToBottom && rowCount > 0 && range.endIndex !== rowCount - 1;
+}
+
 export function useChatVirtualizer(input: UseChatVirtualizerInput): UseChatVirtualizerResult {
   const { scopeKey, rows, scrollRef, gapPx, overscan = 8, isStickToBottom, compensateScrollTop, scrollToOffset } = input;
   const engine = useVirtualEngineInstance(gapPx);
@@ -186,14 +192,18 @@ export function useChatVirtualizer(input: UseChatVirtualizerInput): UseChatVirtu
   }, [engine, isStickToBottom, overscan, scopeKey, scrollRef]);
 
   const [range, setRange] = useState<VirtualRangeResult>(computeCurrentRange);
+  const lastScopeRef = useRef(scopeKey);
+  const effectiveRange = isVirtualRangeStale(range, rowSpecs.length, lastScopeRef.current !== scopeKey, isStickToBottom()) ? computeCurrentRange() : range;
   const scheduleRangeSync = useRangeSyncScheduler(engine, isStickToBottom, computeCurrentRange, setRange);
   useLayoutEffect(() => {
+    const scopeChanged = lastScopeRef.current !== scopeKey;
+    lastScopeRef.current = scopeKey;
     const rawNext = computeCurrentRange();
     setRange((prev) => {
-      const next = stabilizeStickyRange(prev, rawNext, engine, isStickToBottom());
+      const next = scopeChanged ? rawNext : stabilizeStickyRange(prev, rawNext, engine, isStickToBottom());
       return areRangesEqual(prev, next) ? prev : next;
     });
-  }, [computeCurrentRange, engine, isStickToBottom, rowSpecs]);
+  }, [computeCurrentRange, engine, isStickToBottom, rowSpecs, scopeKey]);
 
   const measureRowRef = useVirtualObservers({ engine, scrollRef, scopeKey, compensateScrollTop, scheduleRangeSync });
   const handleVirtualScroll = useCallback(() => {
@@ -213,5 +223,5 @@ export function useChatVirtualizer(input: UseChatVirtualizerInput): UseChatVirtu
     setRange((prev) => (areRangesEqual(prev, next) ? prev : next));
   }, [engine, overscan, scrollRef, scrollToOffset]);
 
-  return { range, handleVirtualScroll, scrollToIndex, measureRowRef };
+  return { range: effectiveRange, handleVirtualScroll, scrollToIndex, measureRowRef };
 }

@@ -200,7 +200,13 @@ function rotateIfExternalSessionDrifted(
     nextExternalSessionId: externalSessionId,
     nextHarness: input.harness ?? current.harness,
   });
-  input.blackboard.incrementGroupLeaseEpoch(input.conversationId);
+  const currentGroupEpoch = input.blackboard.getGroupLeaseEpoch(input.conversationId);
+  input.blackboard.upsertCursor({
+    conversationId: input.conversationId,
+    partnerId: input.partnerId,
+    leaseEpoch: currentGroupEpoch,
+    estimatedTokens: 0,
+  });
   return { epoch: next, rotated: true };
 }
 

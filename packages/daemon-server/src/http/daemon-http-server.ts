@@ -42,22 +42,18 @@ import { buildMbotMcpRoutes } from './mbot-mcp-routes.ts';
 import { buildWorkflowRoutes } from './workflow-routes.ts';
 import { buildDispatchRoutes } from './dispatch-routes.ts';
 import { buildGroupSettingsRoutes } from './group-settings-routes.ts';
+import { buildMediaRoutes } from './media-routes.ts';
 import { buildRuntimeControlRoutes } from './runtime-control-routes.ts';
 import { buildUsageAnalyticsRoutes } from './usage-analytics-routes.ts';
 import type { RuntimeUpdateService } from '../orchestrator/runtime-update-service.ts';
 import type { UsageSourceRoots } from '../usage/types.ts';
 import { createStaticUiHandler, type StaticUiHandler } from './static-ui-handler.ts';
-import {
-  applyCorsHeaders,
-  collectEffectiveAllowedDomains,
-  enforceRemoteAccessAuth,
-  isAllowedBindHost,
-  isAllowedRequestHost,
-  isLoopbackHostHeader,
-  resolveRemoteAccessSettings,
-} from './remote-access-guard.ts';
+import { applyCorsHeaders, collectEffectiveAllowedDomains, enforceRemoteAccessAuth, isAllowedBindHost, isAllowedRequestHost, isLoopbackHostHeader, resolveRemoteAccessSettings } from './remote-access-guard.ts';
 import { RemoteAuthSessionStore } from './remote-auth-store.ts';
 import { buildRemoteAuthRoutes } from './remote-auth-routes.ts';
+import { buildCallbackRoutes } from './callback-routes.ts';
+import { buildSearchRoutes } from './search-routes.ts';
+import { createTerminalHttpAttachment, type PtyManager, type PtySpawnFn } from './terminal-ws-gateway.ts';
 
 export { isLoopbackHostHeader };
 
@@ -72,7 +68,7 @@ const SteerSessionBodySchema = z
   .refine((d) => d.text.trim().length > 0 || (d.attachments?.length ?? 0) > 0, {
     message: 'Steer must include non-empty text or at least one image attachment.',
   });
-const RespondPermissionBodySchema = z.object({ optionId: z.string().min(1).optional(), cancelled: z.boolean().optional() });
+const RespondPermissionBodySchema = z.object({ optionId: z.string().min(1).optional(), cancelled: z.boolean().optional(), answers: z.record(z.string(), z.string()).optional(), customText: z.string().max(8000).optional() });
 
 export interface DaemonHttpServerOptions {
   host?: string;
@@ -85,6 +81,7 @@ export interface DaemonHttpServerOptions {
   usageSourceRoots?: UsageSourceRoots;
   onRestartDaemon?: () => Promise<void> | void;
   runtimeUpdateService?: RuntimeUpdateService;
+  terminalPtySpawn?: PtySpawnFn; terminalManager?: PtyManager; wsBackpressureBytes?: number;
 }
 
 type FacadeWithStore = DaemonServiceFacade & { readonly store?: DaemonSqliteStore };
@@ -462,6 +459,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
     : options?.importSourceRoots;
   const trajectoryReader = new TrajectoryCacheReader({ roots: trajectoryRoots });
   const routeHelpers = { route, sendJson, readJsonBody, parseSchema };
+  const terminalAttachment = createTerminalHttpAttachment({ facade, routeHelpers, authStore, bindHost, stateDir: resolvedStateDir, terminalPtySpawn: options?.terminalPtySpawn, terminalManager: options?.terminalManager, wsBackpressureBytes: options?.wsBackpressureBytes });
   let boundAddress: DaemonHttpServerAddress | undefined;
   const routes: RouteDef[] = [
     ...buildPartnerRoutes(facade, () => boundAddress), ...buildRemoteAuthRoutes(facade, routeHelpers, authStore),
@@ -472,7 +470,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
     ...buildManagedHarnessRoutes(facade, routeHelpers), ...buildHistoryAndQueueRoutes(facade, routeHelpers),
     ...buildConversationRoutes(facade), ...buildSourceSessionRoutes(facade, routeHelpers, trajectoryReader), ...buildTrajectoryRoutes(facade, trajectoryReader),
     ...buildSessionAndHandoffRoutes(facade), ...buildRoutineAndEventRoutes(facade, sseHub),
-    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }),
+    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildMediaRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }), ...buildCallbackRoutes(facade, routeHelpers), ...buildSearchRoutes(facade, routeHelpers), ...terminalAttachment.routes,
   ];
   const dispatchCtx: RequestDispatchContext = { bindHost, facade, authStore, routes, staticUiHandler };
   const httpServer = createServer((req, res) => {
@@ -481,6 +479,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
       sendJson(res, httpErr.status, { ok: false, error: { code: httpErr.code, message: httpErr.message } });
     });
   });
+  terminalAttachment.attachUpgrade(httpServer);
 
   return {
     async start() {
@@ -488,6 +487,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
       return boundAddress;
     },
     async stop() {
+      terminalAttachment.dispose();
       sseHub.closeAllClients();
       await closeHttpServer(httpServer);
       boundAddress = undefined;

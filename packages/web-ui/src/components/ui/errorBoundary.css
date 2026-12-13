@@ -1,0 +1,95 @@
+/**
+ * Purpose: Solid-surface recovery card styling for root and workspace WorkbenchErrorBoundary fallbacks.
+ * Context: Uses Cindy design tokens with CSS fallbacks and opaque solid-surface elevation so recovery cards stay readable on any device.
+ * Exports/Usage: Imported by src/components/ui/WorkbenchErrorBoundary.tsx.
+ * Prerequisites: src/styles/tokens.css custom properties (with safe inline fallback values).
+ */
+.mbot-error-boundary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100%;
+  padding: 24px 16px;
+  background-color: var(--bg-app, #f2f2ed);
+  color: var(--text-primary, rgba(0, 0, 0, 0.88));
+}
+
+.mbot-error-boundary[data-scope='root'] {
+  min-height: 100vh;
+}
+
+.mbot-error-boundary__card {
+  width: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+  background-color: var(--bg-elevated, #fdfdf8);
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
+  border-radius: var(--radius-card, 12px);
+  box-shadow: var(--shadow-menu, 0 4px 16px rgba(0, 0, 0, 0.15));
+}
+
+.mbot-error-boundary__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.mbot-error-boundary__badge {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-composer, 8px);
+  background-color: var(--status-danger-soft, rgba(217, 31, 55, 0.12));
+  color: var(--status-danger, #d91f37);
+}
+
+.mbot-error-boundary__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mbot-error-boundary__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--weight-semibold, 600);
+  line-height: 1.35;
+  color: var(--text-primary, rgba(0, 0, 0, 0.88));
+}
+
+.mbot-error-boundary__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary, rgba(0, 0, 0, 0.56));
+}
+
+.mbot-error-boundary__summary {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 140px;
+  overflow: auto;
+  border-radius: var(--radius-composer, 8px);
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
+  background-color: var(--code-bg, #f7f7f2);
+  color: var(--text-primary, rgba(0, 0, 0, 0.88));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-error-boundary__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

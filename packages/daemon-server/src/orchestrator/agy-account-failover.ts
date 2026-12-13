@@ -207,7 +207,7 @@ async function runAgyAccountFailoverTransition(
     });
     const nextPooled = await ctx.ensureScopeSession({
       conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId,
-      harness: 'agy', cwd: pooled.cwd, forceFresh: true, preferredAgyAccountId: nextAccountId,
+      harness: 'agy', cwd: pooled.cwd, forceFresh: true, preserveActiveRoute: true, preferredAgyAccountId: nextAccountId,
       ...(preserved.effectiveModelId ? { previousModelId: preserved.effectiveModelId, launchOverride: { modelOverride: preserved.effectiveModelId } } : {}),
     });
     ctx.startBackgroundTurn(

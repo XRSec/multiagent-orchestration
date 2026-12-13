@@ -7,7 +7,15 @@
 
 import { PERMISSION_MODES, type EffortLevel, type PermissionMode } from './engines.ts';
 import type { ModelTier } from './index.ts';
+import type { AvatarHue } from './media.ts';
 import type { PartnerSkillGrant } from './phase7.ts';
+import {
+  createDefaultCallbackSettings,
+  mergeCallbackSettings,
+  normalizeCallbackSettings,
+  type CallbackSettings,
+  type UpdateCallbackSettingsInput,
+} from './callbacks.ts';
 import {
   DEFAULT_REMOTE_ACCESS_SETTINGS,
   mergeRemoteAccessSettings,
@@ -16,6 +24,7 @@ import {
   type UpdateRemoteAccessSettingsInput,
 } from './remoteAccess.ts';
 
+export * from './callbacks.ts';
 export * from './remoteAccess.ts';
 
 export type PermissionPolicyMode = 'auto-allow' | 'ask';
@@ -27,6 +36,7 @@ export type SettingsTabId =
   | 'imports'
   | 'routines'
   | 'usage'
+  | 'callbacks'
   | 'remote'
   | 'daemon';
 export type PartnerSourceOrigin = 'workspace' | 'imported' | 'builtin';
@@ -61,6 +71,7 @@ export interface WorkbenchSettings {
   readonly sidebarShortcuts: SidebarShortcutsConfig;
   readonly idleRelease: IdleReleaseSettings;
   readonly remoteAccess: RemoteAccessSettings;
+  readonly callbacks: CallbackSettings;
   readonly updatedAt: string;
 }
 
@@ -76,6 +87,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
   readonly idleRelease?: Partial<IdleReleaseSettings>;
   readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
+  readonly callbacks?: UpdateCallbackSettingsInput;
 }
 
 export interface PartnerSkillSummary {
@@ -133,7 +145,11 @@ export interface PartnerDetailRecord {
     readonly delegatesTo?: readonly string[];
     readonly mbotControlEnabled?: boolean;
     readonly guideOnly?: boolean;
+    readonly avatar?: string | null;
+    readonly avatarColor?: AvatarHue | null;
   };
+  readonly avatar?: string | null;
+  readonly avatarColor?: AvatarHue | null;
   readonly soulMarkdown: string;
   readonly mcpConfig: {
     readonly servers: Readonly<Record<string, PartnerMcpServerDefinition>>;
@@ -170,7 +186,11 @@ export interface UpsertPartnerInput {
   readonly delegatesTo?: readonly string[];
   readonly mbotControlEnabled?: boolean;
   readonly guideOnly?: boolean;
+  readonly avatar?: string | null;
+  readonly avatarColor?: AvatarHue | null;
 }
+
+export type UpsertPartnerWithGrantsInput = UpsertPartnerInput;
 
 export const DEFAULT_SIDEBAR_SHORTCUTS: SidebarShortcutsConfig = {
   partners: false,
@@ -290,6 +310,7 @@ export function createDefaultWorkbenchSettings(): WorkbenchSettings {
     sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
     idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
     remoteAccess: { ...DEFAULT_REMOTE_ACCESS_SETTINGS, allowedDomains: [], remoteServers: [] },
+    callbacks: createDefaultCallbackSettings(),
     updatedAt: '',
   };
 }
@@ -328,6 +349,7 @@ export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
     },
     idleRelease: normalizeIdleReleaseSettings(obj.idleRelease),
     remoteAccess: normalizeRemoteAccessSettings(obj.remoteAccess),
+    callbacks: normalizeCallbackSettings(obj.callbacks),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
   };
 }
@@ -375,6 +397,7 @@ export function mergeWorkbenchSettings(
       : current.sidebarShortcuts,
     idleRelease: mergeIdleReleaseSettings(current.idleRelease, patch.idleRelease),
     remoteAccess: mergeRemoteAccessSettings(current.remoteAccess, patch.remoteAccess),
+    callbacks: mergeCallbackSettings(current.callbacks, patch.callbacks),
     updatedAt: new Date().toISOString(),
   };
 }

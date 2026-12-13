@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../blackboard/*, and ../contracts.ts.
  */
 import {
+  EPOCH_HANDOFF_MAX_L2_MILESTONES,
   EPOCH_TAIL_VERBATIM_TURNS,
   EpochStore,
   GroupBlackboardStore,
@@ -23,7 +24,11 @@ export function buildConversationHandoffPacket(
     ...blackboard.listDigests({ scopeType: 'workspace', conversationId, status: 'active' }),
     ...blackboard.listDigests({ scopeType: 'group', conversationId, status: 'active' }),
   ];
-  const entries = blackboard.listEntries(conversationId, { archived: false, limit: 30, order: 'desc' }).reverse();
+  const entries = blackboard.listEntries(conversationId, {
+    archived: false,
+    limit: EPOCH_HANDOFF_MAX_L2_MILESTONES,
+    order: 'desc',
+  }).reverse();
   const recentTurns = blackboard.listRecentRawMessages(conversationId, EPOCH_TAIL_VERBATIM_TURNS).map((m) => ({
     role: m.senderKind,
     actor: m.senderId,

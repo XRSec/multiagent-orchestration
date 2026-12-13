@@ -10,6 +10,7 @@ import { PartnerTurnAvatar, PartnerTurnFooter, PartnerTurnHeader, PartnerTurnTra
 import type { ChatVirtualRow } from './chatVirtualRows.ts';
 import { InlinePermissionBar } from './InlinePermissionBar.tsx';
 import { InterleavedTurnSegments } from './InterleavedTurnSegments.tsx';
+import { LiveTurnProcessBar } from './LiveTurnProcessBar.tsx';
 import { MessageBubble } from './MessageBubble.tsx';
 import { resolveSenderLabelFromMap } from './scopeStreamModel.ts';
 import { HandoffSubagentCluster } from './TrajectoryTree.tsx';
@@ -40,6 +41,27 @@ function UnreadMessageDivider() {
   );
 }
 
+function ActiveTurnProcessBarRow({
+  row, compact, partnerNames,
+}: {
+  row: Extract<ChatVirtualRow, { kind: 'active_turn_process_bar' }>;
+  compact: boolean;
+  partnerNames: Readonly<Record<string, string>>;
+}) {
+  const { turn, isFirstInTurn, isContinuationSlice, expanded } = row;
+  const partnerName = partnerNames[turn.partnerId] ?? turn.partnerId;
+  const barNode = <LiveTurnProcessBar turn={turn} expanded={expanded} />;
+  return (
+    <div className={`mbot-msg-row mbot-msg-row--partner${!isFirstInTurn ? ' mbot-msg-row--continuation' : ''}`}>
+      <PartnerTurnAvatar partnerId={turn.partnerId} partnerName={partnerName} compact={compact} isContinuation={!isFirstInTurn} />
+      <div className="mbot-msg-body">
+        {isFirstInTurn ? <PartnerTurnHeader partnerId={turn.partnerId} partnerName={partnerName} isRunning={turn.status === 'running'} /> : null}
+        {isContinuationSlice ? <div className="mbot-turn-continuation">{barNode}</div> : barNode}
+      </div>
+    </div>
+  );
+}
+
 function ActiveTurnSegmentRow({
   row, conversationId, normalizedThreadId, compact, partnerNames, scopePermissions,
 }: {
@@ -50,7 +72,7 @@ function ActiveTurnSegmentRow({
   partnerNames: Readonly<Record<string, string>>;
   scopePermissions: readonly PermissionTicketRecord[];
 }) {
-  const { turn, segment, isFirstInTurn, isContinuationSlice, isLastInTurn, hasLaterToolsInTurn } = row;
+  const { turn, segment, isFirstInTurn, isContinuationSlice, isLastInTurn, hasLaterToolsInTurn, flatTools } = row;
   const partnerName = partnerNames[turn.partnerId] ?? turn.partnerId;
   const { byCallId } = matchPermissionsToTurn(turn, scopePermissions);
   const segNode = (
@@ -58,6 +80,7 @@ function ActiveTurnSegmentRow({
       segments={[segment]} toolCallsById={turn.toolCalls} isRunning={turn.status === 'running' && isLastInTurn}
       partnerName={partnerName} permissionsByCallId={byCallId} conversationId={conversationId}
       threadId={normalizedThreadId} turnId={turn.turnId} hasLaterToolsAfterSlice={hasLaterToolsInTurn} compact={compact}
+      flatTools={flatTools}
     />
   );
   return (
@@ -78,15 +101,18 @@ function ActiveTurnFooterRow({
   partnerNames: Readonly<Record<string, string>>;
   scopePermissions: readonly PermissionTicketRecord[];
 }) {
-  const { turn } = row;
+  const { turn, processExpanded } = row;
   const partnerName = partnerNames[turn.partnerId] ?? turn.partnerId;
-  const { unmatched } = matchPermissionsToTurn(turn, scopePermissions);
-  if (turn.status !== 'error' && unmatched.length === 0) return null;
+  const { byCallId, unmatched } = matchPermissionsToTurn(turn, scopePermissions);
+  const visibleTickets = processExpanded === false
+    ? [...Object.values(byCallId).flat(), ...unmatched]
+    : unmatched;
+  if (turn.status !== 'error' && visibleTickets.length === 0) return null;
   return (
     <div className="mbot-msg-row mbot-msg-row--partner mbot-msg-row--continuation">
       <div className="mbot-avatar mbot-avatar--spacer" aria-hidden="true" />
       <div className="mbot-msg-body">
-        <PartnerTurnFooter isFinalSlice turn={turn} unmatched={unmatched} partnerName={partnerName} />
+        <PartnerTurnFooter isFinalSlice turn={turn} unmatched={visibleTickets} partnerName={partnerName} />
       </div>
     </div>
   );
@@ -115,8 +141,13 @@ function renderPrimaryChatRow(props: ChatVirtualRowViewProps): ReactNode {
         segmentsOverride={row.entry.fallbackUnsegmented ? undefined : row.entry.segments}
         isContinuation={!row.entry.isFirstSlice} isFinalSlice={row.entry.isLastSlice}
         hasLaterToolsAfterSlice={row.entry.hasLaterToolsInTurn}
+        collapsibleProcess={row.processExpanded !== undefined}
+        processExpanded={row.processExpanded}
       />
     );
+  }
+  if (row.kind === 'active_turn_process_bar') {
+    return <ActiveTurnProcessBarRow row={row} compact={compact} partnerNames={partnerNames} />;
   }
   return <ActiveTurnSegmentRow row={row as Extract<ChatVirtualRow, { kind: 'active_turn_segment' }>} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact} partnerNames={partnerNames} scopePermissions={scopePermissions} />;
 }
@@ -133,7 +164,7 @@ function renderSecondaryChatRow(props: ChatVirtualRowViewProps): ReactNode {
 
 export const ChatVirtualRowView = memo(function ChatVirtualRowView(props: ChatVirtualRowViewProps) {
   const { kind } = props.row;
-  if (kind === 'message' || kind === 'active_turn_slice' || kind === 'active_turn_segment') {
+  if (kind === 'message' || kind === 'active_turn_slice' || kind === 'active_turn_segment' || kind === 'active_turn_process_bar') {
     return renderPrimaryChatRow(props);
   }
   return renderSecondaryChatRow(props);

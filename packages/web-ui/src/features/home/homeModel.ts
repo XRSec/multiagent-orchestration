@@ -14,13 +14,109 @@ import type {
   RegisteredPartnerRecord,
 } from '../../types/index.ts';
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
+import {
+  extractConversationWorkspacePaths,
+  extractFolderBasename,
+  harvestWorkspaceOptions,
+  isPrivateMbotInternalPath,
+  resolveInitialWorkspaceCwd,
+  type HomeWorkspaceFolderPrefs,
+  type WorkspaceOption,
+  type WorkspaceProjectRef,
+} from './homeWorkspacePathFilter.ts';
+
+export {
+  extractConversationWorkspacePaths, extractFolderBasename, harvestWorkspaceOptions,
+  isPrivateMbotInternalPath, resolveInitialWorkspaceCwd,
+  type HomeWorkspaceFolderPrefs, type WorkspaceOption, type WorkspaceProjectRef,
+} from './homeWorkspacePathFilter.ts';
 
 const KEY_SESSION_PREFIXES = ['b72a43f6', '7514d656'] as const;
 
-export interface WorkspaceOption {
-  cwd: string;
-  basename: string;
-  sourceHint: string;
+export const HOME_WORKSPACE_FOLDERS_STORAGE_KEY = 'mbot.homeWorkspaceFolders.v1';
+
+const EMPTY_WORKSPACE_PREFS: HomeWorkspaceFolderPrefs = { savedCwds: [], hiddenCwds: [] };
+
+function normalizeFolderList(values: unknown): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of values) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || clean === '.' || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function getBrowserLocalStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadHomeWorkspaceFolderPrefs(
+  storage: Pick<Storage, 'getItem'> | null = getBrowserLocalStorage(),
+): HomeWorkspaceFolderPrefs {
+  if (!storage) return EMPTY_WORKSPACE_PREFS;
+  try {
+    const raw = storage.getItem(HOME_WORKSPACE_FOLDERS_STORAGE_KEY);
+    if (!raw) return EMPTY_WORKSPACE_PREFS;
+    const parsed = JSON.parse(raw) as { savedCwds?: unknown; hiddenCwds?: unknown } | null;
+    if (!parsed || typeof parsed !== 'object') return EMPTY_WORKSPACE_PREFS;
+    return {
+      savedCwds: normalizeFolderList(parsed.savedCwds),
+      hiddenCwds: normalizeFolderList(parsed.hiddenCwds),
+    };
+  } catch {
+    return EMPTY_WORKSPACE_PREFS;
+  }
+}
+
+export function saveHomeWorkspaceFolderPrefs(
+  prefs: HomeWorkspaceFolderPrefs,
+  storage: Pick<Storage, 'setItem'> | null = getBrowserLocalStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const payload: HomeWorkspaceFolderPrefs = {
+      savedCwds: normalizeFolderList(prefs.savedCwds),
+      hiddenCwds: normalizeFolderList(prefs.hiddenCwds),
+    };
+    storage.setItem(HOME_WORKSPACE_FOLDERS_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota or storage security restrictions in private browsing modes.
+  }
+}
+
+export function addHomeWorkspaceFolder(prefs: HomeWorkspaceFolderPrefs, rawCwd: string, stateDir?: string | null): HomeWorkspaceFolderPrefs {
+  const clean = rawCwd.trim();
+  if (!clean || clean === '.' || isPrivateMbotInternalPath(clean, stateDir)) return prefs;
+  return {
+    savedCwds: normalizeFolderList([clean, ...prefs.savedCwds]),
+    hiddenCwds: prefs.hiddenCwds.filter((item) => item.trim() !== clean),
+  };
+}
+
+export function removeHomeWorkspaceFolder(prefs: HomeWorkspaceFolderPrefs, rawCwd: string): HomeWorkspaceFolderPrefs {
+  const clean = rawCwd.trim();
+  if (!clean || clean === '.') return prefs;
+  return {
+    savedCwds: prefs.savedCwds.filter((item) => item.trim() !== clean),
+    hiddenCwds: normalizeFolderList([...prefs.hiddenCwds, clean]),
+  };
+}
+
+export function restoreHiddenWorkspaceFolders(prefs: HomeWorkspaceFolderPrefs): HomeWorkspaceFolderPrefs {
+  return { savedCwds: [...prefs.savedCwds], hiddenCwds: [] };
+}
+
+export function resolveFallbackWorkspaceCwd(remainingOptions: readonly WorkspaceOption[]): string {
+  return remainingOptions[0]?.cwd ?? '.';
 }
 
 export interface HeroLaunchSummary {
@@ -44,16 +140,6 @@ export interface StarterSuggestion {
   prompt: string;
   presetMode: 'dm' | 'group';
   partnerIds: string[];
-}
-
-/** Extracts a crisp folder basename from POSIX or Windows workspace paths. */
-export function extractFolderBasename(cwd: string): string {
-  const trimmed = cwd.trim();
-  if (!trimmed || trimmed === '.') return '当前工作目录';
-  const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/, '');
-  if (!normalized) return '/';
-  const parts = normalized.split('/').filter(Boolean);
-  return parts[parts.length - 1] ?? trimmed;
 }
 
 const DEFAULT_PARTNER_ALIASES = new Set(['default', 'default-agy', 'default-claude']);
@@ -212,47 +298,6 @@ export function resolveHeroLaunchSummary(
   const agentBadge = isDefault ? 'MBot' : `--agent ${slug}`;
   const engineLabel = harness === 'claude-code' ? 'Claude Code' : 'Antigravity';
   return { harness, pillLabel: `${engineLabel} · ${agentBadge}`, agentBadge, modelBadge };
-}
-
-/** Picks initial default workspace cwd prioritizing settings.defaultCwd, then recent conversations or scanned local sessions. */
-export function resolveInitialWorkspaceCwd(
-  conversations: readonly ConversationRecord[],
-  importScan: ImportScanResult | null,
-  preferredDefaultCwd?: string,
-): string {
-  const configured = preferredDefaultCwd?.trim();
-  if (configured && configured !== '.') return configured;
-  for (const conv of conversations) {
-    if (conv.cwd && conv.cwd.trim() && conv.cwd.trim() !== '.') return conv.cwd.trim();
-  }
-  for (const cand of importScan?.candidates ?? []) {
-    if (cand.cwd && cand.cwd.trim() && cand.cwd.trim() !== '.') return cand.cwd.trim();
-  }
-  return configured || conversations[0]?.cwd?.trim() || importScan?.candidates[0]?.cwd?.trim() || '.';
-}
-
-/** Harvests deduplicated workspace cwd options from settings.defaultCwd, active conversations, and import scan candidates. */
-export function harvestWorkspaceOptions(
-  conversations: readonly ConversationRecord[],
-  importScan: ImportScanResult | null,
-  activeCwd: string,
-  defaultCwd?: string,
-): WorkspaceOption[] {
-  const seen = new Set<string>();
-  const options: WorkspaceOption[] = [];
-  const pushOption = (rawCwd: string, sourceHint: string) => {
-    const clean = rawCwd.trim();
-    if (!clean || seen.has(clean)) return;
-    seen.add(clean);
-    options.push({ cwd: clean, basename: extractFolderBasename(clean), sourceHint });
-  };
-
-  if (defaultCwd?.trim()) pushOption(defaultCwd, '默认工作目录');
-  for (const conv of conversations) pushOption(conv.cwd, '最近会话');
-  for (const cand of importScan?.candidates ?? []) pushOption(cand.cwd, cand.sourceLabel || '本机扫描');
-  if (activeCwd.trim()) pushOption(activeCwd, '自定义路径');
-  if (options.length === 0) pushOption('.', '默认目录');
-  return options;
 }
 
 function scoreRelayCandidate(c: ImportSessionCandidate): number {

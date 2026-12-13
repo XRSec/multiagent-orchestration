@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { DaemonServiceFacade } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { EngineService } from '../engines/engine-service.ts';
+import { inspectBgTaskLog, resolveDefaultAllowedBgLogRoots } from '../imports/agy-bg-task-inspector.ts';
 import { resolveAgySubagentSession } from '../imports/agy-subagent-resolver.ts';
 import { resolveClaudeCliSubagentSession } from '../imports/claude-cli-subagent-resolver.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
@@ -166,6 +167,7 @@ function formatBatchStatusEntry(
     ...(snap.completedAt ? { completedAt: snap.completedAt } : {}),
     ...(snap.durationMs !== undefined ? { durationMs: snap.durationMs } : {}),
     toolCallCount: snap.toolCalls.length,
+    ...(snap.activeBgTasks?.length ? { activeBgTasks: snap.activeBgTasks } : {}),
   };
 }
 
@@ -272,6 +274,25 @@ export function buildSubagentSessionRoutes(
       const input = parseSchema(AgySubagentBatchStatusRequestSchema, await readJsonBody(req));
       const statuses = resolveBatchAgyStatuses(facade, input.items, options);
       sendJson(res, 200, { ok: true, data: { statuses } });
+    }),
+    route('GET', '/api/subagents/bg-task-log', ({ res, url }) => {
+      const logPath = url.searchParams.get('path')?.trim() ?? '';
+      if (!logPath) {
+        sendJson(res, 400, { ok: false, error: { code: 'INVALID_REQUEST', message: 'Missing path query parameter' } });
+        return;
+      }
+      const rawThreshold = Number(url.searchParams.get('stallThresholdMs'));
+      const stallThresholdMs = Number.isFinite(rawThreshold) && rawThreshold > 0 ? rawThreshold : undefined;
+      const allowedRoots = [
+        ...resolveDefaultAllowedBgLogRoots(readAgyStateDir(facade, options)),
+        ...(options?.agyRoots ?? []),
+      ];
+      const inspection = inspectBgTaskLog(logPath, { allowedRoots, ...(stallThresholdMs ? { stallThresholdMs } : {}) });
+      if (!inspection.available && inspection.reason === 'Path outside allowed log roots') {
+        sendJson(res, 403, { ok: false, error: { code: 'FORBIDDEN_PATH', message: inspection.reason } });
+        return;
+      }
+      sendJson(res, 200, { ok: true, data: inspection });
     }),
   ];
 }

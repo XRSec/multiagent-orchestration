@@ -1,15 +1,17 @@
 /**
- * Purpose: Minimal inline GroupWakeBar status pill strip for coalesced group-chat blackboard wakes.
- * Context: Rendered above ComposerBar only in true multi-member group chats instead of ComposerQueuePanel.
- * Exports/Usage: Export GroupWakeBar, GroupWakeBarProps, and formatGroupWakeLabel for ComposerBar.tsx.
- * Prerequisites: React 19, ../../store/daemonStore.ts, ../../types/index.ts, ./groupWakeBar.css.
+ * Purpose: Deduplicated inline GroupWakeBar status pill strip for pure group-chat blackboard/peer wakes.
+ * Context: Rendered above ComposerQueuePanel in multi-member group chats, hiding wakes already covered by queuedItemsByScope.
+ * Exports/Usage: Export GroupWakeBar, GroupWakeBarProps, formatGroupWakeLabel, and filterDeduplicatedGroupWakes for ComposerBar.tsx.
+ * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../types/index.ts, ./groupWakeBar.css.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { resolveQueuePartnerLabel } from '../../store/daemonStateHistory.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   isTrueMultiMemberGroupChat,
   toScopeKey,
+  type ConversationQueueItem,
   type GroupWakeRecord,
   type RegisteredPartnerRecord,
 } from '../../types/index.ts';
@@ -21,6 +23,7 @@ export interface GroupWakeBarProps {
 }
 
 const EMPTY_WAKES: readonly GroupWakeRecord[] = [];
+const EMPTY_QUEUE: readonly ConversationQueueItem[] = [];
 
 export function formatGroupWakeLabel(
   wake: Pick<GroupWakeRecord, 'partnerId' | 'count'>,
@@ -29,6 +32,66 @@ export function formatGroupWakeLabel(
   const partnerName = resolveQueuePartnerLabel(wake.partnerId, partners);
   const countSuffix = wake.count > 1 ? ` (${wake.count}条)` : '';
   return `⏳ ${partnerName} 有新消息待同步${countSuffix}`;
+}
+
+export function filterDeduplicatedGroupWakes(
+  wakes: readonly GroupWakeRecord[],
+  queuedItems: readonly Pick<ConversationQueueItem, 'recipientId'>[] = [],
+): GroupWakeRecord[] {
+  if (wakes.length === 0) return [];
+  if (queuedItems.length === 0) return [...wakes];
+  const queuedPartnerIds = new Set(queuedItems.map((item) => item.recipientId).filter(Boolean));
+  return wakes.filter((wake) => !queuedPartnerIds.has(wake.partnerId));
+}
+
+interface GroupWakePillActionsProps {
+  hasPreview: boolean;
+  expanded: boolean;
+  busy: boolean;
+  partnerId: string;
+  onToggleExpand: () => void;
+  onSteer: (partnerId: string) => void;
+  onCancel: (partnerId: string) => void;
+}
+
+function GroupWakePillActions({
+  hasPreview, expanded, busy, partnerId, onToggleExpand, onSteer, onCancel,
+}: GroupWakePillActionsProps) {
+  return (
+    <div className="mbot-group-wake-actions">
+      {hasPreview ? (
+        <button
+          type="button"
+          className="mbot-group-wake-btn mbot-group-wake-btn--toggle"
+          data-testid="group-wake-preview-toggle"
+          aria-expanded={expanded}
+          aria-label={expanded ? '收起唤醒预览' : '展开唤醒预览'}
+          onClick={onToggleExpand}
+        >
+          {expanded ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+          <span>{expanded ? '收起' : '展开预览'}</span>
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="mbot-group-wake-btn mbot-group-wake-btn--steer"
+        data-testid="group-wake-steer-btn"
+        disabled={busy}
+        onClick={() => onSteer(partnerId)}
+      >
+        立即引导
+      </button>
+      <button
+        type="button"
+        className="mbot-group-wake-btn mbot-group-wake-btn--cancel"
+        data-testid="group-wake-cancel-btn"
+        disabled={busy}
+        onClick={() => onCancel(partnerId)}
+      >
+        取消
+      </button>
+    </div>
+  );
 }
 
 interface GroupWakePillProps {
@@ -40,48 +103,37 @@ interface GroupWakePillProps {
 }
 
 function GroupWakePill({ wake, partners, busy, onSteer, onCancel }: GroupWakePillProps) {
+  const [expanded, setExpanded] = useState(false);
   const label = formatGroupWakeLabel(wake, partners);
   const preview = wake.latestContentPreview.trim();
+  const showPreview = expanded && preview.length > 0;
+  const pillClass = showPreview ? 'mbot-group-wake-pill mbot-group-wake-pill--expanded' : 'mbot-group-wake-pill';
+
   return (
-    <div
-      className="mbot-group-wake-pill"
-      data-testid="group-wake-pill"
-      data-partner-id={wake.partnerId}
-    >
-      <span className="mbot-group-wake-label" title={preview || label}>
-        {label}
-      </span>
-      <div className="mbot-group-wake-actions">
-        <button
-          type="button"
-          className="mbot-group-wake-btn mbot-group-wake-btn--steer"
-          data-testid="group-wake-steer-btn"
-          disabled={busy}
-          onClick={() => onSteer(wake.partnerId)}
-        >
-          立即引导
-        </button>
-        <button
-          type="button"
-          className="mbot-group-wake-btn mbot-group-wake-btn--cancel"
-          data-testid="group-wake-cancel-btn"
-          disabled={busy}
-          onClick={() => onCancel(wake.partnerId)}
-        >
-          取消
-        </button>
+    <div className={pillClass} data-testid="group-wake-pill" data-partner-id={wake.partnerId}>
+      <div className="mbot-group-wake-row">
+        <span className="mbot-group-wake-label" title={preview || label}>{label}</span>
+        <GroupWakePillActions
+          hasPreview={preview.length > 0}
+          expanded={showPreview}
+          busy={busy}
+          partnerId={wake.partnerId}
+          onToggleExpand={() => setExpanded((prev) => !prev)}
+          onSteer={onSteer}
+          onCancel={onCancel}
+        />
       </div>
+      {showPreview ? (
+        <div className="mbot-group-wake-preview" data-testid="group-wake-preview-body">
+          {preview}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export function GroupWakeBar({ conversationId, threadId }: GroupWakeBarProps) {
-  const scopeKey = toScopeKey(conversationId, threadId);
-  const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
-  const wakes = useDaemonStore((s) => s.groupWakesByScope[scopeKey] ?? EMPTY_WAKES);
-  const partners = useDaemonStore((s) => s.partners);
+function useGroupWakeActions(conversationId: string, threadId: string | null) {
   const [busyByPartner, setBusyByPartner] = useState<Record<string, boolean>>({});
-
   const runAction = useCallback(async (partnerId: string, task: () => Promise<unknown>) => {
     setBusyByPartner((prev) => ({ ...prev, [partnerId]: true }));
     try {
@@ -106,11 +158,23 @@ export function GroupWakeBar({ conversationId, threadId }: GroupWakeBarProps) {
     void runAction(partnerId, () => daemonStore.cancelGroupWake(conversationId, partnerId, threadId));
   }, [conversationId, threadId, runAction]);
 
-  if (!isTrueMultiMemberGroupChat(conversation) || wakes.length === 0) return null;
+  return { busyByPartner, handleSteer, handleCancel };
+}
+
+export function GroupWakeBar({ conversationId, threadId }: GroupWakeBarProps) {
+  const scopeKey = toScopeKey(conversationId, threadId);
+  const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
+  const wakes = useDaemonStore((s) => s.groupWakesByScope[scopeKey] ?? EMPTY_WAKES);
+  const queuedItems = useDaemonStore((s) => s.queuedItemsByScope[scopeKey] ?? EMPTY_QUEUE);
+  const partners = useDaemonStore((s) => s.partners);
+  const { busyByPartner, handleSteer, handleCancel } = useGroupWakeActions(conversationId, threadId);
+  const visibleWakes = useMemo(() => filterDeduplicatedGroupWakes(wakes, queuedItems), [wakes, queuedItems]);
+
+  if (!isTrueMultiMemberGroupChat(conversation) || visibleWakes.length === 0) return null;
 
   return (
     <div className="mbot-group-wake-bar" role="status" aria-live="polite" data-testid="group-wake-bar">
-      {wakes.map((wake) => (
+      {visibleWakes.map((wake) => (
         <GroupWakePill
           key={wake.partnerId}
           wake={wake}

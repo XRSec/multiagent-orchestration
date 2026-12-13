@@ -4,6 +4,7 @@
  * Exports/Usage: Export collectConversationBackgroundTasks, filterBackgroundTasks, countRunningBackgroundTasks, and task DTOs.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../chat/trajectoryModel.ts.
  */
+import type { ActiveBgTaskDiagnostic } from '../../api/agySubagentClient.ts';
 import { buildManagedHarnessPaneEntry } from '../../store/daemonStoreManagedHarness.ts';
 import {
   extractHistoricalTrajectory,
@@ -50,6 +51,7 @@ export interface BackgroundTaskItem {
   toolCallCount?: number;
   rawStatus?: ManagedHarnessRunStatus;
   liveAction?: string;
+  activeBgTasks?: readonly ActiveBgTaskDiagnostic[];
 }
 
 export interface BackgroundTasksSummary {

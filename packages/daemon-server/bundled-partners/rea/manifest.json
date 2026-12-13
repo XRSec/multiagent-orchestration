@@ -2,10 +2,10 @@
   "id": "rea",
   "name": "REA",
   "description": "Reverse engineering specialist focusing on binary analysis, security auditing, and vulnerability research",
+  "avatar": "mbot://avatar/icon/shield",
   "modelTier": "inherit",
   "defaultHarness": "agy",
-  "defaultModel": "gemini-4-hydrogen",
-  "defaultEffort": "medium",
+  "defaultEffort": "high",
   "defaultPermissionMode": "bypass",
   "mainAgent": true,
   "subagent": true,
@@ -25,7 +25,9 @@
     "reverse-engineer-anything"
   ],
   "mcpMode": "allowlist",
-  "mcpServers": [],
+  "mcpServers": [
+    "rea"
+  ],
   "tags": [
     "cindy-migrated",
     "security"

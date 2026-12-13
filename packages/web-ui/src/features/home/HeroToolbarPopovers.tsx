@@ -5,14 +5,18 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../model-selector/index.ts, ./homeModel.ts, ./homePopovers.css.
  */
 import { useEffect, useState, type RefObject } from 'react';
-import { Check, FolderOpen, Globe, ShieldAlert, Terminal, type LucideIcon } from 'lucide-react';
+import { Check, FolderOpen, FolderPlus, Globe, RotateCcw, Settings2, ShieldAlert, Terminal, Trash2, type LucideIcon } from 'lucide-react';
+import type { ProjectSummary } from '../../api/projectsClient.ts';
 import { Badge, Button, Input } from '../../components/ui/index.ts';
 import type { PermissionMode } from '../../types/index.ts';
 import { PERMISSION_MODE_META, PermissionModeOptionList, resolvePermissionModeSelection } from '../model-selector/index.ts';
+import { ProjectAvatar } from '../projects/index.ts';
 import type { WorkspaceOption } from './homeModel.ts';
+import { matchProjectForWorkspaceCwd } from './heroWorktreeModel.ts';
 import './homePopovers.css';
+import './homeWorktreeCapsule.css';
 
-export type ActiveHeroPopover = 'add' | 'workspace' | 'permission' | null;
+export type ActiveHeroPopover = 'add' | 'workspace' | 'permission' | 'worktree' | null;
 
 export function useDismissiblePopover(
   activePopover: ActiveHeroPopover,
@@ -40,47 +44,181 @@ export function useDismissiblePopover(
   }, [activePopover, containerRef, onClose]);
 }
 
-function WorkspaceOptionItem({
+function WorkspaceRowActions({
   opt,
-  isCurrent,
-  onSelect,
+  matchedProject,
+  onEditProject,
+  onRemove,
 }: {
   opt: WorkspaceOption;
-  isCurrent: boolean;
-  onSelect: (cwd: string) => void;
+  matchedProject: ProjectSummary | null;
+  onEditProject?: (project: ProjectSummary) => void;
+  onRemove?: (cwd: string) => void;
 }) {
+  const canRemove = Boolean(onRemove && opt.cwd.trim() !== '.');
   return (
-    <button
-      type="button"
-      className={isCurrent ? 'mbot-hero-cwd-option mbot-hero-cwd-option--active' : 'mbot-hero-cwd-option'}
-      onClick={() => onSelect(opt.cwd)}
-    >
-      <FolderOpen size={14} className="mbot-hero-cwd-option__icon" aria-hidden="true" />
-      <span className="mbot-hero-cwd-option__body">
-        <span className="mbot-hero-cwd-option__name">{opt.basename}</span>
-        <span className="mbot-hero-cwd-option__path">{opt.cwd}</span>
-      </span>
-      {isCurrent ? <Check size={14} className="mbot-hero-cwd-option__check" /> : null}
-    </button>
+    <>
+      {matchedProject && onEditProject ? (
+        <button
+          type="button"
+          className="mbot-hero-cwd-row__gear"
+          aria-label={`项目设置 ${matchedProject.name}`}
+          title={`编辑项目设置：${matchedProject.name}`}
+          data-testid="hero-workspace-edit-project-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onEditProject(matchedProject);
+          }}
+        >
+          <Settings2 size={13} aria-hidden="true" />
+        </button>
+      ) : null}
+      {canRemove ? (
+        <button
+          type="button"
+          className="mbot-hero-cwd-row__remove"
+          aria-label={`移除项目文件夹 ${opt.basename}`}
+          title={`从候选列表移除 ${opt.cwd}`}
+          data-testid="hero-workspace-remove-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove?.(opt.cwd);
+          }}
+        >
+          <Trash2 size={13} aria-hidden="true" />
+        </button>
+      ) : null}
+    </>
   );
 }
 
-export function WorkspacePopover({
-  options,
-  activeCwd,
-  placement = 'top-left',
-  onSelectCwd,
+function WorkspaceOptionItem({
+  opt,
+  matchedProject,
+  isCurrent,
+  onSelect,
+  onRemove,
+  onEditProject,
 }: {
+  opt: WorkspaceOption;
+  matchedProject: ProjectSummary | null;
+  isCurrent: boolean;
+  onSelect: (cwd: string) => void;
+  onRemove?: (cwd: string) => void;
+  onEditProject?: (project: ProjectSummary) => void;
+}) {
+  const rowClass = isCurrent ? 'mbot-hero-cwd-row mbot-hero-cwd-row--active' : 'mbot-hero-cwd-row';
+  const displayName = matchedProject ? matchedProject.name : opt.basename;
+  return (
+    <div className={rowClass} data-testid="hero-workspace-option">
+      <button
+        type="button"
+        className="mbot-hero-cwd-row__main"
+        onClick={() => onSelect(opt.cwd)}
+      >
+        {matchedProject ? (
+          <ProjectAvatar
+            icon={matchedProject.icon ?? matchedProject.autoIcon}
+            name={matchedProject.name}
+            seed={matchedProject.rootPath}
+            size="xs"
+          />
+        ) : (
+          <FolderOpen size={14} className="mbot-hero-cwd-option__icon" aria-hidden="true" />
+        )}
+        <span className="mbot-hero-cwd-option__body">
+          <span className="mbot-hero-cwd-option__name">{displayName}</span>
+          <span className="mbot-hero-cwd-option__path">{opt.cwd}</span>
+        </span>
+        {isCurrent ? <Check size={14} className="mbot-hero-cwd-option__check" aria-hidden="true" /> : null}
+      </button>
+      <WorkspaceRowActions
+        opt={opt}
+        matchedProject={matchedProject}
+        onEditProject={onEditProject}
+        onRemove={onRemove}
+      />
+    </div>
+  );
+}
+
+interface WorkspacePopoverProps {
   options: readonly WorkspaceOption[];
+  projects?: readonly ProjectSummary[];
   activeCwd: string;
   placement?: 'top-left' | 'bottom-right';
+  hiddenCount?: number;
   onSelectCwd: (cwd: string) => void;
+  onAddCustomCwd?: (cwd: string) => void;
+  onRemoveCwd?: (cwd: string) => void;
+  onRestoreHidden?: () => void;
+  onCreateProject?: () => void;
+  onEditProject?: (project: ProjectSummary) => void;
+}
+
+function WorkspacePopoverHeader({
+  optionCount,
+  hiddenCount,
+  onRestoreHidden,
+}: {
+  optionCount: number;
+  hiddenCount: number;
+  onRestoreHidden?: () => void;
 }) {
+  return (
+    <div className="mbot-hero-popover__head">
+      <span className="mbot-hero-popover__title">📁 工作目录</span>
+      <div className="mbot-hero-popover__head-meta">
+        {hiddenCount > 0 && onRestoreHidden ? (
+          <button
+            type="button"
+            className="mbot-hero-popover__restore"
+            data-testid="hero-workspace-restore-btn"
+            onClick={onRestoreHidden}
+          >
+            <RotateCcw size={11} aria-hidden="true" />
+            <span>恢复 ({hiddenCount})</span>
+          </button>
+        ) : null}
+        <Badge tone="neutral" size="xs" mono>{optionCount} 个候选</Badge>
+      </div>
+    </div>
+  );
+}
+
+function WorkspacePopoverFooter({
+  customPath, onChangeCustomPath, onApplyCustom, onCreateProject,
+}: {
+  customPath: string; onChangeCustomPath: (val: string) => void;
+  onApplyCustom: () => void; onCreateProject?: () => void;
+}) {
+  return (
+    <>
+      <div className="mbot-hero-popover__custom">
+        <Input
+          size="sm" value={customPath} placeholder="输入自定义本地工作目录路径…" aria-label="自定义工作目录路径"
+          onChange={(e) => onChangeCustomPath(e.target.value)}
+          onKeyDown={(e) => (e.key === 'Enter' ? (e.preventDefault(), onApplyCustom()) : undefined)}
+        />
+        <Button variant="secondary" size="sm" disabled={!customPath.trim()} onClick={onApplyCustom}>应用</Button>
+      </div>
+      {onCreateProject ? (
+        <Button variant="secondary" size="sm" data-testid="hero-workspace-new-project-btn" onClick={onCreateProject}>
+          <FolderPlus size={13} aria-hidden="true" />
+          <span>+ 新建项目…</span>
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+export function WorkspacePopover(props: WorkspacePopoverProps) {
+  const { options, activeCwd, placement = 'top-left', hiddenCount = 0 } = props;
   const [customPath, setCustomPath] = useState('');
   const applyCustom = () => {
     const trimmed = customPath.trim();
     if (!trimmed) return;
-    onSelectCwd(trimmed);
+    (props.onAddCustomCwd ?? props.onSelectCwd)(trimmed);
     setCustomPath('');
   };
   const popoverClass = placement === 'bottom-right'
@@ -89,26 +227,24 @@ export function WorkspacePopover({
 
   return (
     <div className={popoverClass} role="dialog" aria-label="切换工作目录">
-      <div className="mbot-hero-popover__head">
-        <span className="mbot-hero-popover__title">📁 工作目录</span>
-        <Badge tone="neutral" size="xs" mono>{options.length} 个候选</Badge>
-      </div>
+      <WorkspacePopoverHeader optionCount={options.length} hiddenCount={hiddenCount} onRestoreHidden={props.onRestoreHidden} />
       <div className="mbot-hero-popover__list">
         {options.map((opt) => (
-          <WorkspaceOptionItem key={opt.cwd} opt={opt} isCurrent={opt.cwd === activeCwd} onSelect={onSelectCwd} />
+          <WorkspaceOptionItem
+            key={opt.cwd}
+            opt={opt}
+            matchedProject={props.projects ? matchProjectForWorkspaceCwd(opt.cwd, props.projects) : null}
+            isCurrent={opt.cwd === activeCwd}
+            onSelect={props.onSelectCwd}
+            onRemove={props.onRemoveCwd}
+            onEditProject={props.onEditProject}
+          />
         ))}
       </div>
-      <div className="mbot-hero-popover__custom">
-        <Input
-          size="sm"
-          value={customPath}
-          placeholder="输入自定义本地工作目录路径…"
-          aria-label="自定义工作目录路径"
-          onChange={(e) => setCustomPath(e.target.value)}
-          onKeyDown={(e) => (e.key === 'Enter' ? (e.preventDefault(), applyCustom()) : undefined)}
-        />
-        <Button variant="secondary" size="sm" disabled={!customPath.trim()} onClick={applyCustom}>应用</Button>
-      </div>
+      <WorkspacePopoverFooter
+        customPath={customPath} onChangeCustomPath={setCustomPath}
+        onApplyCustom={applyCustom} onCreateProject={props.onCreateProject}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@
   "id": "aura",
   "name": "Aura",
   "description": "专职开发与维护 XRSec/Aura（Tauri 2 + Rust rmcp Streamable HTTP MCP Runtime + 原生 HTML/CSS/JS 前端 + pi-worker.cjs）",
+  "avatar": "mbot://avatar/icon/aura",
   "modelTier": "inherit",
   "defaultHarness": "agy",
   "defaultEffort": "medium",

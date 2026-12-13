@@ -5,12 +5,15 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ./TrajectoryTree.tsx, ./trajectoryFold.tsx, ./ThinkingFold.tsx, ./InlinePermissionBar.tsx.
  */
 import { Badge } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ActivePartnerTurn, NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
+import { EntityAvatar } from '../avatar/index.ts';
 import { InlinePermissionBar } from './InlinePermissionBar.tsx';
 import { InterleavedTurnSegments } from './InterleavedTurnSegments.tsx';
+import { LiveTurnProcessBar } from './LiveTurnProcessBar.tsx';
+import { hasLiveTurnProcessContent } from './liveTurnProcessStore.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { ThinkingFold } from './ThinkingFold.tsx';
-import { getPartnerAvatarStyle, getPartnerInitials } from './TrajectoryTree.tsx';
 import { ExecutionChainFold, FlatTrajectoryGroups } from './trajectoryFold.tsx';
 import {
   buildPendingTicketsSignature,
@@ -31,6 +34,9 @@ export interface PartnerTurnTrajectoryProps {
   isContinuation?: boolean;
   isFinalSlice?: boolean;
   hasLaterToolsAfterSlice?: boolean;
+  collapsibleProcess?: boolean;
+  processExpanded?: boolean;
+  onToggleProcess?: () => void;
 }
 
 function ActiveTurnTrajectoryBody(props: {
@@ -68,7 +74,32 @@ function ActiveTurnTrajectoryBody(props: {
   );
 }
 
-function renderTurnSliceContent(props: {
+function FlatUnsegmentedTurnBody(props: {
+  turn: ActivePartnerTurn;
+  orderedCalls: readonly NormalizedToolCall[];
+  byCallId: Record<string, PermissionTicketRecord[]>;
+  partnerName: string;
+  conversationId?: string;
+  threadId: string | null;
+  isStreamingThinking: boolean;
+}) {
+  const { turn, orderedCalls, byCallId, partnerName, conversationId, threadId, isStreamingThinking } = props;
+  const groups = buildTrajectoryGroups(orderedCalls);
+  return (
+    <div className="mbot-trajectory mbot-trajectory--flat">
+      <ThinkingFold thinkingBuffer={turn.thinkingBuffer} isStreamingThinking={isStreamingThinking} startedAt={turn.startedAt} updatedAt={turn.updatedAt} />
+      {orderedCalls.length > 0 ? (
+        <FlatTrajectoryGroups
+          groups={groups} permissionsByCallId={byCallId} partnerName={partnerName}
+          conversationId={conversationId ?? turn.conversationId} threadId={threadId ?? turn.threadId ?? null}
+          turnId={turn.turnId} startedAt={turn.startedAt} updatedAt={turn.updatedAt}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+interface TurnSliceContentProps {
   turn: ActivePartnerTurn;
   effectiveSegments: readonly TurnTrajectorySegment[] | undefined;
   orderedCalls: readonly NormalizedToolCall[];
@@ -82,36 +113,52 @@ function renderTurnSliceContent(props: {
   isFinalSlice: boolean;
   hasLaterToolsAfterSlice?: boolean;
   compact: boolean;
-}) {
-  const {
-    turn, effectiveSegments, orderedCalls, byCallId, partnerName, conversationId,
-    threadId, isStreamingThinking, trimmedText, isNoReply, isFinalSlice, hasLaterToolsAfterSlice, compact,
-  } = props;
-  if (effectiveSegments && effectiveSegments.length > 0) {
-    return (
-      <InterleavedTurnSegments
-        segments={effectiveSegments}
-        toolCallsById={turn.toolCalls}
-        isRunning={turn.status === 'running' && isFinalSlice}
-        partnerName={partnerName}
-        permissionsByCallId={byCallId}
-        conversationId={conversationId ?? turn.conversationId}
-        threadId={threadId ?? turn.threadId ?? null}
-        turnId={turn.turnId}
-        hasLaterToolsAfterSlice={hasLaterToolsAfterSlice}
-        compact={compact}
-      />
-    );
+  collapsibleProcess: boolean;
+  processExpanded: boolean;
+}
+
+function renderSegmentedTurnSlice(props: TurnSliceContentProps, segments: readonly TurnTrajectorySegment[]) {
+  const visibleSegments = props.collapsibleProcess && !props.processExpanded
+    ? segments.filter((seg) => seg.kind === 'text')
+    : segments;
+  if (visibleSegments.length === 0) return null;
+  return (
+    <InterleavedTurnSegments
+      segments={visibleSegments}
+      toolCallsById={props.turn.toolCalls}
+      isRunning={props.turn.status === 'running' && props.isFinalSlice}
+      partnerName={props.partnerName}
+      permissionsByCallId={props.byCallId}
+      conversationId={props.conversationId ?? props.turn.conversationId}
+      threadId={props.threadId ?? props.turn.threadId ?? null}
+      turnId={props.turn.turnId}
+      hasLaterToolsAfterSlice={props.hasLaterToolsAfterSlice}
+      compact={props.compact}
+      flatTools={props.collapsibleProcess}
+    />
+  );
+}
+
+function renderUnsegmentedProcessBody(props: TurnSliceContentProps) {
+  if (props.collapsibleProcess && !props.processExpanded) return null;
+  const bodyProps = {
+    turn: props.turn, orderedCalls: props.orderedCalls, byCallId: props.byCallId,
+    partnerName: props.partnerName, conversationId: props.conversationId,
+    threadId: props.threadId, isStreamingThinking: props.isStreamingThinking,
+  };
+  return props.collapsibleProcess ? <FlatUnsegmentedTurnBody {...bodyProps} /> : <ActiveTurnTrajectoryBody {...bodyProps} />;
+}
+
+function renderTurnSliceContent(props: TurnSliceContentProps) {
+  if (props.effectiveSegments && props.effectiveSegments.length > 0) {
+    return renderSegmentedTurnSlice(props, props.effectiveSegments);
   }
   return (
     <>
-      <ActiveTurnTrajectoryBody
-        turn={turn} orderedCalls={orderedCalls} byCallId={byCallId} partnerName={partnerName}
-        conversationId={conversationId} threadId={threadId} isStreamingThinking={isStreamingThinking}
-      />
-      {trimmedText.length > 0 && !isNoReply ? (
+      {renderUnsegmentedProcessBody(props)}
+      {props.trimmedText.length > 0 && !props.isNoReply ? (
         <div className="mbot-msg-bubble mbot-msg-bubble--partner">
-          <MarkdownContent content={turn.textBuffer} streaming={turn.status === 'running'} />
+          <MarkdownContent content={props.turn.textBuffer} streaming={props.turn.status === 'running'} />
         </div>
       ) : null}
     </>
@@ -121,24 +168,31 @@ function renderTurnSliceContent(props: {
 export function PartnerTurnAvatar({ partnerId, partnerName, compact, isContinuation }: {
   partnerId: string; partnerName: string; compact: boolean; isContinuation: boolean;
 }) {
+  const avatar = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatar);
+  const avatarColor = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatarColor);
   if (isContinuation) {
     return <div className={`mbot-avatar mbot-avatar--spacer ${compact ? 'mbot-avatar--compact' : ''}`} aria-hidden="true" />;
   }
   return (
-    <div className={`mbot-avatar ${compact ? 'mbot-avatar--compact' : ''}`} style={getPartnerAvatarStyle(partnerId)} aria-hidden="true">
-      {getPartnerInitials(partnerName)}
-    </div>
+    <EntityAvatar
+      id={partnerId}
+      name={partnerName}
+      avatar={avatar}
+      avatarColor={avatarColor}
+      size={compact ? 'xs' : 'sm'}
+      className={`mbot-avatar ${compact ? 'mbot-avatar--compact' : ''}`}
+    />
   );
 }
 
 export function PartnerTurnHeader({ partnerId, partnerName, isRunning }: {
   partnerId: string; partnerName: string; isRunning: boolean;
 }) {
+  const avatar = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatar);
+  const avatarColor = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatarColor);
   return (
     <div className="mbot-msg-meta">
-      <span className="mbot-avatar mbot-avatar--inline" style={getPartnerAvatarStyle(partnerId)} aria-hidden="true">
-        {getPartnerInitials(partnerName)}
-      </span>
+      <EntityAvatar id={partnerId} name={partnerName} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" />
       <span className="mbot-msg-sender">{partnerName}</span>
       {isRunning ? <Badge tone="thinking" size="xs">进行中</Badge> : null}
     </div>
@@ -161,9 +215,30 @@ function shouldSkipPartnerTurn(turn: ActivePartnerTurn, isNoReply: boolean, orde
   return turn.status !== 'running' && isNoReply && orderedCallCount === 0 && !turn.errorMessage;
 }
 
+function resolveFooterTickets(
+  byCallId: Record<string, PermissionTicketRecord[]>,
+  unmatched: readonly PermissionTicketRecord[],
+  includeAll: boolean,
+): readonly PermissionTicketRecord[] {
+  return includeAll ? [...Object.values(byCallId).flat(), ...unmatched] : unmatched;
+}
+
+function isTurnStreamingThinking(turn: ActivePartnerTurn, orderedCallCount: number, trimmedText: string): boolean {
+  return turn.status === 'running' && turn.thinkingBuffer.length > 0 && orderedCallCount === 0 && trimmedText.length === 0;
+}
+
+function shouldShowLiveProcessBar(collapsibleProcess: boolean, isContinuation: boolean, turn: ActivePartnerTurn): boolean {
+  return collapsibleProcess && !isContinuation && hasLiveTurnProcessContent(turn);
+}
+
+function wrapContinuationContent(isContinuation: boolean, content: import('react').ReactNode) {
+  return isContinuation && content ? <div className="mbot-turn-continuation">{content}</div> : content;
+}
+
 export function PartnerTurnTrajectory({
   turn, partnerName, tickets, conversationId, threadId = null, compact = false,
   segmentsOverride, isContinuation = false, isFinalSlice = true, hasLaterToolsAfterSlice,
+  collapsibleProcess = false, processExpanded = false, onToggleProcess,
 }: PartnerTurnTrajectoryProps) {
   const orderedCalls = turn.toolCallOrder.map((id) => turn.toolCalls[id]).filter((c): c is NormalizedToolCall => Boolean(c));
   const { byCallId, unmatched } = matchPermissionsToTurn(turn, tickets);
@@ -171,20 +246,24 @@ export function PartnerTurnTrajectory({
   const isNoReply = trimmedText === 'NO_REPLY';
   if (shouldSkipPartnerTurn(turn, isNoReply, orderedCalls.length)) return null;
 
-  const isStreamingThinking =
-    turn.status === 'running' && turn.thinkingBuffer.length > 0 && orderedCalls.length === 0 && trimmedText.length === 0;
+  const isStreamingThinking = isTurnStreamingThinking(turn, orderedCalls.length, trimmedText);
+  const showProcessBar = shouldShowLiveProcessBar(collapsibleProcess, isContinuation, turn);
+  const footerTickets = resolveFooterTickets(byCallId, unmatched, collapsibleProcess && !processExpanded);
   const content = renderTurnSliceContent({
     turn, effectiveSegments: segmentsOverride ?? turn.segments, orderedCalls, byCallId, partnerName, conversationId,
     threadId, isStreamingThinking, trimmedText, isNoReply, isFinalSlice, hasLaterToolsAfterSlice, compact,
+    collapsibleProcess, processExpanded,
   });
+  const rowClass = isContinuation ? 'mbot-msg-row mbot-msg-row--partner mbot-msg-row--continuation' : 'mbot-msg-row mbot-msg-row--partner';
 
   return (
-    <div className={`mbot-msg-row mbot-msg-row--partner${isContinuation ? ' mbot-msg-row--continuation' : ''}`}>
+    <div className={rowClass}>
       <PartnerTurnAvatar partnerId={turn.partnerId} partnerName={partnerName} compact={compact} isContinuation={isContinuation} />
       <div className="mbot-msg-body">
         {!isContinuation ? <PartnerTurnHeader partnerId={turn.partnerId} partnerName={partnerName} isRunning={turn.status === 'running'} /> : null}
-        {isContinuation ? <div className="mbot-turn-continuation">{content}</div> : content}
-        <PartnerTurnFooter isFinalSlice={isFinalSlice} turn={turn} unmatched={unmatched} partnerName={partnerName} />
+        {showProcessBar ? <LiveTurnProcessBar turn={turn} expanded={processExpanded} onToggle={onToggleProcess} /> : null}
+        {wrapContinuationContent(isContinuation, content)}
+        <PartnerTurnFooter isFinalSlice={isFinalSlice} turn={turn} unmatched={footerTickets} partnerName={partnerName} />
       </div>
     </div>
   );

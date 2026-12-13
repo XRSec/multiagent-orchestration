@@ -230,9 +230,11 @@ test('btwStore isolates conversations, passes up to 12 prior history items, hand
     });
     assert.equal(failed, null);
     assert.equal(getBtwConversationState('conv-a').items.length, 14);
-    assert.equal(getBtwConversationState('conv-a').error, 'side timeout');
+    assert.match(getBtwConversationState('conv-a').error ?? '', /侧边追问超时/);
+    assert.equal(getBtwConversationState('conv-a').failedQuestion, 'will fail');
     dismissBtwError('conv-a');
     assert.equal(getBtwConversationState('conv-a').error, null);
+    assert.equal(getBtwConversationState('conv-a').failedQuestion, null);
 
     // Submit on conv-b, then verify clearSideQuestions only clears conv-a
     await submitSideQuestion('conv-b', 'QB1', {
@@ -307,9 +309,9 @@ test('RightSidebar btw wiring, composer /btw interception, and <= 500L file limi
   assert.match(tabBarSrc, /id:\s*'btw',\s*label:\s*'侧边追问',\s*menuLabel:\s*'侧边追问',\s*Icon:\s*MessageCircleQuestion/);
   assert.match(emptyStateSrc, /id:\s*'btw',\s*label:\s*'侧边追问',\s*subtitle:\s*'',\s*Icon:\s*MessageCircleQuestion/);
   assert.match(hubPaneSrc, /<RightSidebarBtwTab/);
-  assert.match(btwTabSrc, /<span>侧边追问<\/span>/);
-  assert.match(btwTabSrc, /MarkdownContent/);
-  assert.match(btwTabSrc, /填入主输入框/);
+  assert.match(btwTabSrc, /只读上下文 · 不入主历史/);
+  assert.match(btwTabSrc, /data-testid="btw-model-select"/);
+  assert.match(btwTabSrc, /BtwQuestionCard/);
   assert.match(btwTabSrc, /顺便问一句（不进入主对话历史）…/);
   assert.match(composerModelSrc, /export function parseBtwSlashSubmission/);
   assert.match(useComposerSrc, /tryDispatchBtwSlash/);
@@ -327,8 +329,10 @@ test('RightSidebar btw wiring, composer /btw interception, and <= 500L file limi
     'src/types/index.ts',
     'src/api/btwClient.ts',
     'src/features/workspace-hub/btwStore.ts',
+    'src/features/workspace-hub/BtwCards.tsx',
     'src/features/workspace-hub/RightSidebarBtwTab.tsx',
     'src/features/workspace-hub/rightSidebarBtw.css',
+    'src/features/workspace-hub/rightSidebarFlat.css',
     'src/features/workspace-hub/workspaceHubStore.ts',
     'src/features/workspace-hub/RightSidebarTabBar.tsx',
     'src/features/workspace-hub/RightSidebarEmptyState.tsx',

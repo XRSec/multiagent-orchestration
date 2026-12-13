@@ -33,9 +33,11 @@ export interface MessageActionBarProps {
   threadId: string | null;
   hasThread: boolean;
   canInspectProcess?: boolean;
+  initialMoreOpen?: boolean;
   onInspectProcess?: () => void;
   onStartEdit: () => void;
   onOpenRewind: () => void;
+  onForkFromMessage?: (message: ChatMessageRecord) => void | Promise<void>;
 }
 
 function buildExcerpt(raw: string, maxLen = 96): string {
@@ -155,6 +157,7 @@ interface OverflowMenuProps {
   onCopyLink: () => void;
   onOpenRewind: () => void;
   onFork: () => void;
+  onForkFromMessage?: () => void;
 }
 
 function OverflowPrimaryGroup(props: {
@@ -196,8 +199,9 @@ function OverflowHistoryGroup(props: {
   forking: boolean;
   onOpenRewind: () => void;
   onFork: () => void;
+  onForkFromMessage?: () => void;
 }) {
-  if (!props.isUser && !props.canForkOrLink) return null;
+  if (!props.isUser && !props.canForkOrLink && !props.onForkFromMessage) return null;
   return (
     <>
       <div className="mbot-msg-more-menu__divider" role="separator" />
@@ -205,6 +209,19 @@ function OverflowHistoryGroup(props: {
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" data-testid="msg-action-rewind" onClick={props.onOpenRewind}>
           <RotateCcw size={13} aria-hidden="true" />
           <span>回退</span>
+        </button>
+      ) : null}
+      {props.onForkFromMessage ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="mbot-msg-more-menu__item"
+          disabled={props.forking}
+          data-testid="msg-action-fork-from-message"
+          onClick={props.onForkFromMessage}
+        >
+          <GitBranch size={13} aria-hidden="true" />
+          <span>从此处分叉新会话</span>
         </button>
       ) : null}
       {props.canForkOrLink ? (
@@ -217,7 +234,7 @@ function OverflowHistoryGroup(props: {
   );
 }
 
-function MessageMorePopover(props: OverflowMenuProps) {
+export function MessageMorePopover(props: OverflowMenuProps) {
   const timestamp = formatMessageTimestamp(props.createdAt);
   return (
     <div className="mbot-msg-more-menu" role="menu" aria-label="更多消息操作">
@@ -236,6 +253,7 @@ function MessageMorePopover(props: OverflowMenuProps) {
         forking={props.forking}
         onOpenRewind={props.onOpenRewind}
         onFork={props.onFork}
+        onForkFromMessage={props.onForkFromMessage}
       />
       {timestamp ? (
         <>
@@ -318,9 +336,10 @@ function PrimaryInlineActions(props: {
 }
 
 export function MessageActionBar({
-  message, copySource, conversationId, threadId, hasThread, canInspectProcess = false, onInspectProcess, onStartEdit, onOpenRewind,
+  message, copySource, conversationId, threadId, hasThread, canInspectProcess = false, initialMoreOpen = false,
+  onInspectProcess, onStartEdit, onOpenRewind, onForkFromMessage,
 }: MessageActionBarProps) {
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(initialMoreOpen);
   const closeMore = useCallback(() => setMoreOpen(false), []);
   const { copied, handleCopyText, handleCopyLink } = useMessageCopyActions({
     conversationId, messageId: message.id, threadId, copySource, closeMore,
@@ -357,6 +376,7 @@ export function MessageActionBar({
         onCopyLink={handleCopyLink}
         onOpenRewind={() => { closeMore(); onOpenRewind(); }}
         onFork={() => void handleFork()}
+        onForkFromMessage={onForkFromMessage ? () => { closeMore(); void onForkFromMessage(message); } : undefined}
       />
     </div>
   );

@@ -93,6 +93,8 @@ function seedPartnerAndConversation(
   store: DaemonSqliteStore,
   options?: {
     conversationId?: string;
+    kind?: 'dm' | 'group';
+    dedicatedPartnerId?: string | null;
     title?: string;
     muted?: boolean;
     trashedAt?: string | null;
@@ -117,11 +119,12 @@ function seedPartnerAndConversation(
   });
   store.createConversation({
     id: conversationId,
-    kind: 'dm',
+    kind: options?.kind ?? 'dm',
     title: options?.title ?? 'Release Checklist',
     replyMode: 'all',
     cwd: os.tmpdir(),
     keepAlive: true,
+    ...(options?.dedicatedPartnerId !== undefined ? { dedicatedPartnerId: options.dedicatedPartnerId } : {}),
     members: [{ conversationId, partnerId, harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
     meta: options?.muted ? { muted: true } : {},
     trashedAt: options?.trashedAt ?? null,
@@ -506,6 +509,210 @@ describe('T73 unified backend notifications', () => {
     assert.equal(routineRes?.notification?.title, '定时任务已触发');
     assert.equal(routineRes?.notification?.body, 'Nightly Sync');
     assert.equal(emitted.length, 4);
+  });
+
+  it('NotificationService displays group title with partner-attributed body for group chats while keeping partner titles for DMs and dedicated chats', () => {
+    const { store, service } = createMemoryServiceHarness();
+    const { partnerId, conversationId: groupId } = seedPartnerAndConversation(store, {
+      conversationId: 'conv-group-core',
+      kind: 'group',
+      title: 'MBot 研发群',
+      partnerId: 'lead-orchestrator',
+      partnerName: 'Lead Orchestrator',
+    });
+    seedPartnerAndConversation(store, {
+      conversationId: 'conv-dedicated-1',
+      kind: 'group',
+      dedicatedPartnerId: partnerId,
+      title: 'Lead Dedicated Room',
+      partnerId,
+      partnerName: 'Lead Orchestrator',
+    });
+    seedPartnerAndConversation(store, {
+      conversationId: 'conv-group-same-name',
+      kind: 'group',
+      title: 'Lead Orchestrator',
+      partnerId,
+      partnerName: 'Lead Orchestrator',
+    });
+    seedPartnerAndConversation(store, {
+      conversationId: 'conv-group-blank',
+      kind: 'group',
+      title: '   ',
+      partnerId,
+      partnerName: 'Lead Orchestrator',
+    });
+    store.createRoutine({
+      id: 'routine-group-1',
+      name: '每日构建巡检',
+      partnerId,
+      harness: 'agy',
+      conversationId: groupId,
+      threadId: null,
+      prompt: 'Check CI',
+      scheduleKind: 'interval',
+      intervalMs: 60_000,
+      enabled: true,
+      persistentSession: false,
+      silentWhenIdle: false,
+      createdAt: '2026-12-09T04:00:00.000Z',
+      updatedAt: '2026-12-09T04:00:00.000Z',
+    });
+
+    const replyRes = service.handleStreamEnvelope({
+      seq: 1,
+      conversationId: groupId,
+      timestamp: '2026-12-09T04:01:00.000Z',
+      payload: {
+        type: 'message_created',
+        message: {
+          rowId: 1,
+          id: 'm-grp-reply',
+          streamSeq: 1,
+          conversationId: groupId,
+          threadId: null,
+          senderKind: 'partner',
+          senderId: partnerId,
+          content: '全量验收通过。',
+          mentions: [],
+          createdAt: '2026-12-09T04:01:00.000Z',
+        },
+      },
+    });
+    assert.equal(replyRes?.published, true);
+    assert.equal(replyRes?.notification?.title, 'MBot 研发群');
+    assert.equal(replyRes?.notification?.body, 'Lead Orchestrator: 全量验收通过。');
+
+    const errRes = service.handleStreamEnvelope({
+      seq: 2,
+      conversationId: groupId,
+      timestamp: '2026-12-09T04:01:01.000Z',
+      payload: {
+        type: 'message_created',
+        message: {
+          rowId: 2,
+          id: 'm-grp-err',
+          streamSeq: 2,
+          conversationId: groupId,
+          threadId: null,
+          senderKind: 'partner',
+          senderId: partnerId,
+          content: 'Command timed out',
+          mentions: [],
+          meta: { kind: 'turn_error' },
+          createdAt: '2026-12-09T04:01:01.000Z',
+        },
+      },
+    });
+    assert.equal(errRes?.published, true);
+    assert.equal(errRes?.notification?.title, 'MBot 研发群 执行异常');
+    assert.equal(errRes?.notification?.body, 'Lead Orchestrator: Command timed out');
+
+    const permRes = service.handleStreamEnvelope({
+      seq: 3,
+      conversationId: groupId,
+      timestamp: '2026-12-09T04:01:02.000Z',
+      payload: {
+        type: 'permission_ticket',
+        ticket: {
+          requestId: 'req-grp-1',
+          daemonSessionId: 'ds-grp',
+          conversationId: groupId,
+          threadId: null,
+          partnerId,
+          toolName: 'bash',
+          summary: 'npm run verify',
+          options: [{ optionId: 'allow', name: 'Allow' }],
+          status: 'pending',
+          createdAt: '2026-12-09T04:01:02.000Z',
+        },
+      },
+    });
+    assert.equal(permRes?.published, true);
+    assert.equal(permRes?.notification?.title, 'MBot 研发群 · 权限确认');
+    assert.equal(permRes?.notification?.body, 'Lead Orchestrator 请求 bash: npm run verify');
+
+    const routineRes = service.handleStreamEnvelope({
+      seq: 4,
+      conversationId: groupId,
+      timestamp: '2026-12-09T04:01:03.000Z',
+      payload: { type: 'routine_triggered', routineId: 'routine-group-1', conversationId: groupId, suppressedIdle: false },
+    });
+    assert.equal(routineRes?.published, true);
+    assert.equal(routineRes?.notification?.title, 'MBot 研发群 · 定时任务已触发');
+    assert.equal(routineRes?.notification?.body, '每日构建巡检');
+
+    // Dedicated 1:1 partner chat (even with kind='group') keeps partner name as title
+    const dedicatedRes = service.handleStreamEnvelope({
+      seq: 5,
+      conversationId: 'conv-dedicated-1',
+      timestamp: '2026-12-09T04:01:04.000Z',
+      payload: {
+        type: 'message_created',
+        message: {
+          rowId: 3,
+          id: 'm-ded-reply',
+          streamSeq: 5,
+          conversationId: 'conv-dedicated-1',
+          threadId: null,
+          senderKind: 'partner',
+          senderId: partnerId,
+          content: 'Direct reply',
+          mentions: [],
+          createdAt: '2026-12-09T04:01:04.000Z',
+        },
+      },
+    });
+    assert.equal(dedicatedRes?.notification?.title, 'Lead Orchestrator');
+    assert.equal(dedicatedRes?.notification?.body, 'Direct reply');
+
+    // Group whose title matches the speaker avoids redundant "Partner: ..." prefix
+    const sameNameRes = service.handleStreamEnvelope({
+      seq: 6,
+      conversationId: 'conv-group-same-name',
+      timestamp: '2026-12-09T04:01:05.000Z',
+      payload: {
+        type: 'message_created',
+        message: {
+          rowId: 4,
+          id: 'm-same-name',
+          streamSeq: 6,
+          conversationId: 'conv-group-same-name',
+          threadId: null,
+          senderKind: 'partner',
+          senderId: partnerId,
+          content: 'No duplicate prefix',
+          mentions: [],
+          createdAt: '2026-12-09T04:01:05.000Z',
+        },
+      },
+    });
+    assert.equal(sameNameRes?.notification?.title, 'Lead Orchestrator');
+    assert.equal(sameNameRes?.notification?.body, 'No duplicate prefix');
+
+    // Group with blank title gracefully falls back to partner name
+    const blankTitleRes = service.handleStreamEnvelope({
+      seq: 7,
+      conversationId: 'conv-group-blank',
+      timestamp: '2026-12-09T04:01:06.000Z',
+      payload: {
+        type: 'message_created',
+        message: {
+          rowId: 5,
+          id: 'm-blank-title',
+          streamSeq: 7,
+          conversationId: 'conv-group-blank',
+          threadId: null,
+          senderKind: 'partner',
+          senderId: partnerId,
+          content: 'Fallback body',
+          mentions: [],
+          createdAt: '2026-12-09T04:01:06.000Z',
+        },
+      },
+    });
+    assert.equal(blankTitleRes?.notification?.title, 'Lead Orchestrator');
+    assert.equal(blankTitleRes?.notification?.body, 'Fallback body');
   });
 
   it('POST /api/notifications validates input, delivers live-only SSE notifications without persisting to replay table, and returns 501 when unsupported', async () => {

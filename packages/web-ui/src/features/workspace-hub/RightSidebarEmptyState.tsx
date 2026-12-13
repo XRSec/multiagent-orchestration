@@ -38,6 +38,7 @@ const ENABLED_OPTIONS: readonly EmptyPanelOption[] = [
   { id: 'thread', label: '话题讨论', subtitle: '隔离支线回复与上下文', Icon: MessagesSquare },
   { id: 'expert', label: '专家模式', subtitle: '', Icon: Cpu },
   { id: 'btw', label: '侧边追问', subtitle: '', Icon: MessageCircleQuestion },
+  { id: 'terminal', label: '终端', subtitle: '集成终端会话（^`）', Icon: Terminal },
 ];
 
 function EnabledPanelRow({ item, onAdd }: { item: EmptyPanelOption; onAdd: (tab: RightSidebarTabId) => void }) {
@@ -87,7 +88,6 @@ export function RightSidebarEmptyState({ onAddTab }: RightSidebarEmptyStateProps
         <div className="mbot-rs-empty__list" role="list">
           {ENABLED_OPTIONS.map((item) => <EnabledPanelRow key={item.id} item={item} onAdd={onAddTab} />)}
           <DisabledPanelRow label="审查" subtitle="变更 Diff 审阅（⌘D）" Icon={GitPullRequest} />
-          <DisabledPanelRow label="终端" subtitle="集成终端会话（^`）" Icon={Terminal} />
         </div>
       </div>
     </div>

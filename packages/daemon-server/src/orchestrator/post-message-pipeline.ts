@@ -17,6 +17,7 @@ import type {
   SenderKind,
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { markMessageQueuedPending } from '../db/queued-message-reanchor.ts';
 import type { BlackboardCoordinator, PreTurnPerceptionWithBrief } from './blackboard-coordinator.ts';
 import type { ConversationHistoryService } from './conversation-history-service.ts';
 import { applyHumanTakeoverDistillActivation, buildPostMessageCallerMeta } from './conversation-origin-helper.ts';
@@ -27,6 +28,7 @@ import {
 } from './conversation-runtime-helpers.ts';
 import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
 import { mergePerceptionMentionsIfImplicit } from './group-wake-service.ts';
+import { resolveRuntimeExtraDirsForConversation } from '../projects/project-runtime-context.ts';
 import type { WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
 
 type ParsedPostMessageInput = ReturnType<typeof PostConversationMessageInputSchema.parse>;
@@ -137,12 +139,14 @@ async function runPreFlightAndResolveTargets(
   const partnerMap = new Map(deps.store.listPartners().map((p) => [p.partnerId, p]));
   const { targets } = excludeGuideOnlyTargets(rawTargets, partnerMap);
   if (targets.length > 0) {
+    const extraDirs = resolveRuntimeExtraDirsForConversation(deps.store.db, conversation);
     await deps.snapshotService.capturePreTurnSnapshot({
       conversationId: parsed.conversationId,
       threadId,
       userMessageId: userMessage.id,
       messageRowId: userMessage.rowId,
       cwd: conversation.cwd,
+      ...(extraDirs.length > 0 ? { extraDirs } : {}),
     });
   }
   return { conversation, perception, targets, skipped };
@@ -176,6 +180,15 @@ async function dispatchTargets(
   return dispatches;
 }
 
+function isPureQueuedDispatch(
+  targets: readonly ConversationMemberRecord[],
+  dispatches: readonly MessageDispatchResult[],
+): boolean {
+  if (targets.length === 0) return false;
+  const nonSkipped = dispatches.filter((d) => d.action !== 'skipped');
+  return nonSkipped.length > 0 && nonSkipped.every((d) => d.action === 'queued');
+}
+
 export function assertConversationWritable(conversation: ConversationRecord): void {
   if (conversation.archivedAt !== null) {
     throw Object.assign(
@@ -191,13 +204,24 @@ export function assertConversationWritable(conversation: ConversationRecord): vo
   }
 }
 
+function resolveMemberMentionsForPipeline(
+  store: DaemonSqliteStore,
+  conversation: ConversationRecord,
+  content: string,
+  explicitMentions?: readonly string[],
+): string[] {
+  const partnerNameById = new Map(store.listPartners().map((p) => [p.partnerId, p.name]));
+  const candidates = conversation.members.map((m) => ({ partnerId: m.partnerId, name: partnerNameById.get(m.partnerId) ?? null }));
+  return resolveEffectivePostMessageMentions(content, explicitMentions, candidates);
+}
+
 export async function executePostMessagePipeline(
   input: PostMessagePipelineInput,
   deps: PostMessagePipelineDeps,
 ): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }> {
   assertConversationWritable(input.baseConversation);
   const { parsed, threadId } = input;
-  const mentions = resolveEffectivePostMessageMentions(parsed.content, parsed.mentions);
+  const mentions = resolveMemberMentionsForPipeline(deps.store, input.baseConversation, parsed.content, parsed.mentions);
   const meta = buildPostMessageCallerMeta(parsed);
   const { message: userMessage, deduplicated } = deps.appendChatMessage({
     conversationId: parsed.conversationId,
@@ -228,6 +252,13 @@ export async function executePostMessagePipeline(
     const preFlight = await runPreFlightAndResolveTargets(input, deps, userMessage, mentions);
     commitBroadcast();
     const dispatches = await dispatchTargets(input, deps, userMessage, preFlight);
+    if (isPureQueuedDispatch(preFlight.targets, dispatches)) {
+      const marked = markMessageQueuedPending(deps.store, userMessage.id, userMessage.createdAt);
+      if (marked) {
+        deps.broadcastMessageCreated(marked);
+        return { userMessage: marked, dispatches };
+      }
+    }
     return { userMessage, dispatches };
   } catch (err) {
     if (!broadcastDone) rollbackUnbroadcastMessage(deps.store, userMessage.id);

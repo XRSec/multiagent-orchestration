@@ -30,6 +30,7 @@ export function resolveInitialOriginAndDistill(parsed: {
   origin?: ConversationOrigin;
   initiatorId?: string;
   distillMode?: DistillMode;
+  meta?: Record<string, unknown>;
 }): {
   readonly origin: ConversationOrigin;
   readonly initiatorId: string;
@@ -39,7 +40,7 @@ export function resolveInitialOriginAndDistill(parsed: {
   const origin: ConversationOrigin = parsed.origin ?? 'human';
   const initiatorId = parsed.initiatorId?.trim() || defaultInitiatorId(origin);
   const distillMode: DistillMode = parsed.distillMode ?? (origin === 'human' ? 'auto' : 'off');
-  const meta: Record<string, unknown> = { origin, initiatorId };
+  const meta: Record<string, unknown> = { ...(parsed.meta ?? {}), origin, initiatorId };
   if (origin === 'human' && parsed.distillMode === 'off') {
     meta.distillModeManualOff = true;
   }

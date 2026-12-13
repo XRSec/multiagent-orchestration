@@ -369,33 +369,42 @@ function buildBlackboardSection(
   return { block: lines.join('\n'), includedEntryCount: recentEntries.length };
 }
 
+function appendOptionalOutboundSections(
+  sections: string[],
+  input: AssembleOutboundPromptInput,
+  mode: 'delta' | 'snapshot',
+  cursor: ReturnType<GroupBlackboardStore['getCursor']>,
+  trimmedHandoff: string | undefined,
+): void {
+  if (!trimmedHandoff?.includes('## L1.5')) {
+    const affairsBlock = buildAffairsPromptBlock({
+      mode, affairs: input.affairs, workflow: input.workflow, afterMs: input.sinceMs ?? cursor?.lastTurnAtMs ?? null,
+    });
+    if (affairsBlock) sections.push(affairsBlock);
+  }
+  const roster = input.rosterBlock?.trim() || input.resolveRosterBlock?.(mode)?.trim();
+  if (roster) sections.push(roster);
+  if (trimmedHandoff) sections.push(trimmedHandoff);
+  const intent = input.perceivedIntent?.trim();
+  if (intent) sections.push(`<perceived_intent>\n${capToTokenBudget(intent)}\n</perceived_intent>`);
+}
+
 export function assembleBlackboardOutboundPrompt(
   input: AssembleOutboundPromptInput,
 ): AssembleOutboundPromptResult {
   const cursor = input.store.getCursor(input.conversationId, input.partnerId);
   const currentEpoch = input.store.getGroupLeaseEpoch(input.conversationId);
   const mode = resolveOutboundMode(input, cursor, currentEpoch);
-  const { block, includedEntryCount } = buildBlackboardSection(input, cursor, currentEpoch, mode);
+  const trimmedHandoff = mode === 'snapshot' ? input.handoffPrompt?.trim() : undefined;
+  const { block, includedEntryCount } = trimmedHandoff
+    ? { block: `<group_blackboard mode="handoff_carried" lease_epoch="${currentEpoch}" />`, includedEntryCount: 0 }
+    : buildBlackboardSection(input, cursor, currentEpoch, mode);
   const briefText = input.companionBrief?.briefText?.trim();
   const userSection = briefText
     ? `${input.userText}\n\n<companion_brief>\n${briefText}\n</companion_brief>`
     : input.userText;
   const sections = [userSection, block];
-  const affairsBlock = buildAffairsPromptBlock({
-    mode,
-    affairs: input.affairs,
-    workflow: input.workflow,
-    afterMs: input.sinceMs ?? cursor?.lastTurnAtMs ?? null,
-  });
-  if (affairsBlock) sections.push(affairsBlock);
-  const roster = input.rosterBlock?.trim() || input.resolveRosterBlock?.(mode)?.trim();
-  if (roster) sections.push(roster);
-  if (mode === 'snapshot' && input.handoffPrompt && input.handoffPrompt.trim()) {
-    sections.push(input.handoffPrompt.trim());
-  }
-  if (input.perceivedIntent && input.perceivedIntent.trim()) {
-    sections.push(`<perceived_intent>\n${capToTokenBudget(input.perceivedIntent)}\n</perceived_intent>`);
-  }
+  appendOptionalOutboundSections(sections, input, mode, cursor, trimmedHandoff);
   return {
     prompt: sections.join('\n\n'),
     mode,

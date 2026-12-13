@@ -13,8 +13,10 @@ import {
   clearStreamScrollCache,
   isNearStreamBottom,
   readStreamScrollState,
+  resolveInitialScopeScrollState,
   saveStreamScrollState,
   scrollElementToBottomFast,
+  shouldMaintainStickToBottomOnScroll,
   shouldShowScrollToBottomButton,
   syncPaginationScrollPosition,
 } from '../src/features/chat/useStreamPaginationScroll.ts';
@@ -140,4 +142,29 @@ test('ScopeMessageStream and chat.css wire the floating scroll-to-bottom button 
   const chatCss = fs.readFileSync(path.join(CHAT_DIR, 'chat.css'), 'utf8');
   assert.match(chatCss, /\.mbot-chat-scroll-bottom-btn\s*\{[\s\S]*?position:\s*absolute;/);
   assert.doesNotMatch(chatCss, /\.mbot-chat-scroll-bottom-btn[\s\S]*?backdrop-filter:/);
+});
+
+test('conversation switch resets to bottom-first while same-scope remount restores reading offset and content growth never unsticks', () => {
+  clearStreamScrollCache();
+  saveStreamScrollState('conv-a::root', { scrollTop: 920, stickToBottom: false });
+  saveStreamScrollState('conv-b::root', { scrollTop: 410, stickToBottom: false });
+
+  // Same-conversation remount (e.g. closing subagent pane) restores saved mid-stream scrollTop
+  assert.deepEqual(resolveInitialScopeScrollState('conv-a::root', 'conv-a::root'), { scrollTop: 920, stickToBottom: false });
+  // Switching to a different conversation always opens bottom-first (stickToBottom: true)
+  assert.deepEqual(resolveInitialScopeScrollState('conv-b::root', 'conv-a::root'), { scrollTop: 0, stickToBottom: true });
+  assert.deepEqual(resolveInitialScopeScrollState('conv-a::root', 'conv-b::root'), { scrollTop: 0, stickToBottom: true });
+
+  // Content height expansion without user scroll intent keeps stickToBottom pinned instead of stranding at top
+  assert.equal(shouldMaintainStickToBottomOnScroll({ prevStickToBottom: true, scrollHeight: 12000, prevScrollHeight: 700, scrollTop: 0, prevScrollTop: 0, hasUserIntent: false }), true);
+  // Explicit user upward scroll intent releases stickToBottom immediately
+  assert.equal(shouldMaintainStickToBottomOnScroll({ prevStickToBottom: true, scrollHeight: 12000, prevScrollHeight: 700, scrollTop: 10000, prevScrollTop: 11200, hasUserIntent: true }), false);
+  assert.equal(shouldMaintainStickToBottomOnScroll({ prevStickToBottom: true, scrollHeight: 12000, prevScrollHeight: 12000, scrollTop: 10000, prevScrollTop: 11200, hasUserIntent: false }), false);
+
+  // ChatTimelinePane keys ScopeMessageStream by conversation.id & ScopeMessageStream syncs scroll after virtualizer layout
+  const timelineSrc = fs.readFileSync(path.join(CHAT_DIR, 'ChatTimelinePane.tsx'), 'utf8');
+  assert.match(timelineSrc, /<ScopeMessageStream\s+key=\{conversation\.id\}/);
+  const streamSrc = fs.readFileSync(path.join(CHAT_DIR, 'ScopeMessageStream.tsx'), 'utf8');
+  assert.match(streamSrc, /pagination\.syncAfterVirtualRange/);
+  clearStreamScrollCache();
 });

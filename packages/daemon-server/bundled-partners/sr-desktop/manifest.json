@@ -2,6 +2,7 @@
   "id": "sr-desktop",
   "name": "SR-Desktop",
   "description": "专职开发 Screen Remote Desktop 客户端（Tauri / Rust / React / TypeScript）",
+  "avatar": "mbot://avatar/icon/desktop",
   "modelTier": "inherit",
   "defaultHarness": "agy",
   "defaultModel": "gemini-4-hydrogen",

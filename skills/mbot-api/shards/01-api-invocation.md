@@ -1,8 +1,8 @@
 ---
 doc_id: SKILL-MBOT-API-INVOCATION
 status: CURRENT
-version: 1.4.1
-last_verified: 2026-12-07
+version: 1.5.0
+last_verified: 2026-12-13
 language: en-US
 ---
 
@@ -30,7 +30,11 @@ Use Mode A when the task should appear as a live conversation handled by a regis
 | Method & Route | Purpose | Key Request Fields |
 | :--- | :--- | :--- |
 | `GET /api/conversations` | List conversations (`?excludeDedicated=1` or `?dedicatedPartnerId=<id>`) | Query params only |
-| `POST /api/conversations` | Create a new DM or Group conversation | `kind` (`"dm"` or `"group"`), `title`, `cwd`, `members: [{ partnerId, harness?, role? }]`, optional `keepAlive`, `harness`, `modelOverride`, `effortLevel`, `permissionMode` |
+| `POST /api/conversations` | Create a new DM or Group conversation | `kind` (`"dm"` or `"group"`), `title`, `cwd` (`<stateDir>/workspaces/groups/<convId>/` for isolated groups), optional `extraDirs: string[]`, `members: [{ partnerId, harness?, role? }]`, `keepAlive`, `harness`, `modelOverride`, `effortLevel`, `permissionMode` |
+| `PATCH /api/conversations/:id/group-settings` | Update group title, `cwd`, `extraDirs`, or reply policy | `title?`, `cwd?`, `extraDirs?`, `replyMode?` |
+| `POST /api/conversations/:id/members` | Add a partner to a group conversation (`PATCH`/`DELETE` `/:partnerId` also supported) | `partnerId`, optional `role` (`"lead"` or `"specialist"`), `harness` |
+| `POST /api/conversations/:id/btw` | Ephemeral side-question (`btw`) without polluting main turn history (`/btw/stream` for SSE) | `content`, optional `threadId` |
+| `GET /api/conversations/:id/blackboard/affairs` | Read active L1.5 affairs & workflow items (`POST .../affairs/patch` to mutate) | Path param `:id` |
 | `GET /api/conversations/:id` | Fetch conversation metadata and `pendingPermissions` | Path param `:id` |
 | `GET /api/conversations/:id/messages` | Read conversation messages (`?latest=1&limit=10`, optional `threadId`, `afterRowId`, `beforeRowId`) | Query params |
 | `POST /api/conversations/:id/messages` | Dispatch a user prompt to conversation members | `content`, optional `mentions: string[]`, `threadId`, `harness`, `modelOverride`, `effortLevel`, `permissionMode`, `deliveryMode` (`"queue"` or `"steer"`) |

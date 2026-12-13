@@ -1,7 +1,7 @@
 /**
  * Purpose: Dedicated per-group workspace directory isolation and creation-time project directory resolution.
  * Context: Ensures group conversations use <stateDir>/workspaces/groups/<id>/ as primary cwd while mapping bound projects to extraDirs.
- * Exports/Usage: Export sanitizeGroupDirId, resolveGroupDedicatedWorkspaceDir, ensureGroupDedicatedWorkspaceDir, expandTildeDir, isHomeDirPath, isGroupDedicatedWorkspacePath, and resolveGroupCreationDirectories.
+ * Exports/Usage: Export sanitizeGroupDirId, resolveGroupDedicatedWorkspaceDir, ensureGroupDedicatedWorkspaceDir, expandTildeDir, isHomeDirPath, isGroupDedicatedWorkspacePath, isPrivateMbotManagedPath, and resolveGroupCreationDirectories.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), node:fs, node:os, node:path, and ../contracts.ts.
  */
 import fs from 'node:fs';
@@ -63,6 +63,67 @@ export function isGroupDedicatedWorkspacePath(raw: string, stateDir?: string): b
   }
   const normalized = resolved.split(path.sep).join('/');
   return /\/\.mbot\/workspaces\/groups(?:\/|$)/.test(normalized);
+}
+
+const PRIVATE_STATE_SUBDIRS = new Set([
+  'workspaces', 'groups', 'partners', 'runtime', 'bot-skills', 'skills', 'engines', 'media', 'logs',
+]);
+
+const PRIVATE_MBOT_PATH_PATTERNS: readonly RegExp[] = [
+  /(?:^|\/)(?:Application Support\/MBot|AppData\/Roaming\/MBot|\.local\/share\/MBot)(?:\/|$)/i,
+  /(?:^|\/)\.mbot\/(?:workspaces|groups|partners|runtime|bot-skills|engines|dev-blackboard)(?:\/|$)/i,
+  /(?:^|\/)workspaces\/groups(?:\/|$)/i,
+  /(?:^|\/)runtime\/agy\/partners(?:\/|$)/i,
+  /(?:^|\/)runtime\/agy-distiller(?:\/|$)/i,
+];
+
+function toSlashPath(rawPath: string): string {
+  const normalized = rawPath.trim().replace(/\\/g, '/');
+  if (normalized.length <= 1 || /^[A-Za-z]:\/$/.test(normalized)) return normalized;
+  return normalized.replace(/\/+$/, '');
+}
+
+function isWindowsStylePath(rawPath: string): boolean {
+  return rawPath.includes('\\') || /^[A-Za-z]:/.test(rawPath) || rawPath.startsWith('\\\\');
+}
+
+function safeRealpathOrResolve(rawPath: string): string {
+  const resolved = path.resolve(rawPath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function matchesStateDirPair(candidateSlash: string, stateSlash: string): boolean {
+  if (!candidateSlash || !stateSlash) return false;
+  const ci = isWindowsStylePath(candidateSlash) || isWindowsStylePath(stateSlash);
+  const target = ci ? candidateSlash.toLowerCase() : candidateSlash;
+  const base = ci ? stateSlash.toLowerCase() : stateSlash;
+  if (target === base) return true;
+  const prefix = base.endsWith('/') ? base : `${base}/`;
+  if (!target.startsWith(prefix)) return false;
+  const firstSeg = target.slice(prefix.length).split('/')[0] ?? '';
+  return PRIVATE_STATE_SUBDIRS.has(firstSeg.toLowerCase());
+}
+
+/** Returns true if raw points to MBot stateDir or any internal group/partner/runtime/skill directory. */
+export function isPrivateMbotManagedPath(raw: string, stateDir?: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const expanded = expandTildeDir(trimmed);
+  const slashPath = toSlashPath(expanded);
+  const cleanState = stateDir?.trim() ? expandTildeDir(stateDir.trim()) : '';
+  if (cleanState) {
+    if (matchesStateDirPair(slashPath, toSlashPath(cleanState))) return true;
+    if (!isWindowsStylePath(expanded) && !isWindowsStylePath(cleanState)) {
+      if (matchesStateDirPair(toSlashPath(safeRealpathOrResolve(expanded)), toSlashPath(safeRealpathOrResolve(cleanState)))) {
+        return true;
+      }
+    }
+  }
+  return PRIVATE_MBOT_PATH_PATTERNS.some((re) => re.test(slashPath));
 }
 
 export function resolveGroupCreationDirectories(

@@ -68,6 +68,20 @@ export function isMidTurnSteerMessage(
   );
 }
 
+export function formatMessageTime(iso: string): string {
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) ? new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
+}
+
+export function formatQueuedTimeTooltip(message: ChatMessageRecord): string | undefined {
+  const queuedAt = typeof message.meta?.queuedAt === 'string' ? message.meta.queuedAt : undefined;
+  if (!queuedAt || queuedAt === message.createdAt) return undefined;
+  const queuedLabel = formatMessageTime(queuedAt);
+  const deliveredLabel = formatMessageTime(message.createdAt);
+  if (!queuedLabel || !deliveredLabel || queuedLabel === deliveredLabel) return undefined;
+  return `进入会话 ${deliveredLabel} · 排队提交于 ${queuedLabel}`;
+}
+
 function collectQueuedMessageIds(queuedItems: readonly ConversationQueueItem[] | undefined): Set<string> {
   const ids = new Set<string>();
   for (const item of queuedItems ?? []) {
@@ -104,8 +118,9 @@ export function filterQueuedDmMessages(
     : null;
   return messages.filter((msg) => {
     if (msg.clientMsgId && pendingClientMsgIds?.has(msg.clientMsgId)) return false;
+    if (msg.meta?.queuedPending === true) return false;
     if (wakePendingIds?.has(msg.id)) return false;
-    if (queuedIds && (queuedIds.has(msg.id) || msg.meta?.queuedPending === true)) return false;
+    if (queuedIds?.has(msg.id)) return false;
     return true;
   });
 }

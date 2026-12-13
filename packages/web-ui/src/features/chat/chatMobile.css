@@ -38,10 +38,51 @@
     min-width: 0;
   }
 
+  :root .mbot-virtual-row,
+  :root .mbot-msg-row,
   :root .mbot-msg-body,
   :root .mbot-msg-bubble {
     min-width: 0;
     max-width: 100%;
+  }
+
+  :root .mbot-settled-summary,
+  :root .mbot-settled-summary__bar,
+  :root .mbot-process-summary-bar {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  :root .mbot-settled-summary__bar {
+    display: flex;
+    width: 100%;
+  }
+
+  :root .mbot-settled-summary__toggle {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  :root .mbot-settled-summary__label {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :root .mbot-msg-row--continuation .mbot-avatar--spacer {
+    display: none;
+    width: 0;
+    height: 0;
+    margin: 0;
+  }
+
+  :root .mbot-msg-row--continuation .mbot-msg-body {
+    gap: 3px;
   }
 
   :root .mbot-msg-bubble.mbot-msg-bubble--partner {
@@ -125,14 +166,12 @@
     max-height: 320px;
     font-size: 12px;
     overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 
   :root .mbot-md__table-wrap {
     max-width: 100%;
     min-width: 0;
     overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 
   :root .mbot-md__table {
@@ -199,7 +238,6 @@
   :root .mbot-step-json {
     max-width: 100%;
     overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 
   :root .mbot-t3-kv-row {
@@ -226,7 +264,6 @@
   :root .mbot-bb-entry__pre {
     max-width: 100%;
     overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 
   /* Subagent Anchor compact cards */

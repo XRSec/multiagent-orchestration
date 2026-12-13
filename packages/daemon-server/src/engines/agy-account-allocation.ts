@@ -95,11 +95,23 @@ export function resolveQuotaRemainingForBucket(
   return percents.length > 0 ? Math.min(...percents) : 100;
 }
 
+export function filterCompatibleAccountsForModel(
+  eligible: readonly AgyAccountMetadataRecord[],
+  modelId?: string | null,
+): readonly AgyAccountMetadataRecord[] {
+  if (eligible.length === 0) return [];
+  const bucket = inferAgyModelBucket(modelId);
+  if (bucket === null) return eligible;
+  const positive = eligible.filter((a) => resolveEffectiveAccountModelWeight(a, bucket) > 0);
+  return positive.length > 0 ? positive : eligible;
+}
+
 export function isPreferredAccountAllowedForModel(
   preferred: AgyAccountMetadataRecord,
   eligible: readonly AgyAccountMetadataRecord[],
   modelId?: string | null,
 ): boolean {
+  if (!eligible.some((a) => a.id === preferred.id)) return false;
   const bucket = inferAgyModelBucket(modelId);
   if (bucket === null) return true;
   if (resolveEffectiveAccountModelWeight(preferred, bucket) > 0) return true;
@@ -134,8 +146,7 @@ function compareCandidates(a: ScoredCandidate, b: ScoredCandidate): number {
 export function selectModelWeightedAccount(input: SelectModelWeightedInput): AgyAccountMetadataRecord | null {
   if (input.eligible.length === 0) return null;
   const bucket = inferAgyModelBucket(input.modelId);
-  const positive = input.eligible.filter((a) => resolveEffectiveAccountModelWeight(a, bucket) > 0);
-  const candidates = positive.length > 0 ? positive : input.eligible;
+  const candidates = filterCompatibleAccountsForModel(input.eligible, input.modelId);
   const rawWeights = candidates.map((a) => resolveEffectiveAccountModelWeight(a, bucket));
   const totalWeight = rawWeights.reduce((sum, w) => sum + w, 0);
   const loads = candidates.map(

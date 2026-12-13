@@ -4,6 +4,7 @@
  * Exports/Usage: Export deep-link types, builder/parser helpers, and pending target subscription helpers from './deepLinks.ts'.
  * Prerequisites: Node >= 22.18 ESM (erasableSyntaxOnly: true, verbatimModuleSyntax: true), zero React/DOM dependencies.
  */
+import { stripWorkbenchRoutePath } from './workbenchRouter.ts';
 
 export interface ShareableBaseUrlContext {
   readonly connectionMode?: 'local' | 'remote';
@@ -92,7 +93,7 @@ export function resolveShareableBaseUrl(ctx: ShareableBaseUrlContext): string {
   if (daemonBase && (ctx.isDesktopRuntime === true || isDesktopOrDevOrigin(ctx.windowOrigin))) {
     return `${daemonBase}/`;
   }
-  return `${ctx.windowOrigin?.trim() ?? ''}${ctx.windowPathname ?? ''}`;
+  return `${ctx.windowOrigin?.trim() ?? ''}${stripWorkbenchRoutePath(ctx.windowPathname)}`;
 }
 
 let deepLinkBaseUrlResolver: (() => string) | null = null;
@@ -101,17 +102,21 @@ export function registerDeepLinkBaseUrlResolver(getter: (() => string) | null): 
   deepLinkBaseUrlResolver = getter;
 }
 
+function readWindowOriginAndPath(): { origin: string; pathname: string } {
+  if (typeof window === 'undefined') return { origin: '', pathname: '' };
+  return { origin: window.location.origin, pathname: window.location.pathname };
+}
+
 function resolveBaseUrl(origin?: string, pathname?: string): string {
+  const winLoc = readWindowOriginAndPath();
   if (origin !== undefined || pathname !== undefined) {
-    const resolvedOrigin = origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
-    const resolvedPath = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
+    const resolvedOrigin = origin ?? winLoc.origin;
+    const resolvedPath = stripWorkbenchRoutePath(pathname ?? winLoc.pathname);
     return `${resolvedOrigin}${resolvedPath}`;
   }
   const resolved = trimNonEmpty(deepLinkBaseUrlResolver?.());
   if (resolved) return resolved;
-  const resolvedOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const resolvedPath = typeof window !== 'undefined' ? window.location.pathname : '';
-  return `${resolvedOrigin}${resolvedPath}`;
+  return `${winLoc.origin}${stripWorkbenchRoutePath(winLoc.pathname)}`;
 }
 
 function formatQueryLink(base: string, pairs: readonly (readonly [string, string])[]): string {

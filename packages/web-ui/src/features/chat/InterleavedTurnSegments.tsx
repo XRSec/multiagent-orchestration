@@ -4,17 +4,25 @@
  * Exports/Usage: Export InterleavedTurnSegments and InterleavedTurnSegmentsProps from './InterleavedTurnSegments.tsx'.
  * Prerequisites: React 19, ../../types/index.ts, ./trajectoryFold.tsx, ./ThinkingFold.tsx, ./MarkdownContent.tsx, ./interleavedSegments.css.
  */
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
+import { CornerDownRight, HelpCircle } from 'lucide-react';
+import { createDaemonClient, DaemonApiError } from '../../api/daemonClient.ts';
+import { Badge, showToast } from '../../components/ui/index.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
+import { extractAskQuestionAnswer, extractAskQuestionPreview, isAskQuestionTool } from './askQuestionTimeline.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
+import { extractSessionDeepLinks, type SessionDeepLinkChip } from './sessionDeepLinkChips.ts';
 import { ThinkingFold } from './ThinkingFold.tsx';
 import { ExecutionChainFold, FlatTrajectoryGroups } from './trajectoryFold.tsx';
 import {
   buildPendingTicketsSignature,
   buildTrajectoryGroups,
   summarizeExecutionChain,
+  type ExecutionChainSummary,
 } from './trajectoryModel.ts';
 import './interleavedSegments.css';
+import './workbenchLinkChip.css';
 
 export type SegmentPermissionsMap = Record<string, PermissionTicketRecord[] | PermissionTicketRecord>;
 
@@ -30,6 +38,7 @@ export interface InterleavedTurnSegmentsProps {
   turnId?: string;
   hasLaterToolsAfterSlice?: boolean;
   compact?: boolean;
+  flatTools?: boolean;
 }
 
 function resolveSegmentCalls(
@@ -74,6 +83,164 @@ function hasSubsequentToolsSegment(
   return false;
 }
 
+function buildSegmentFoldSummary(calls: readonly NormalizedToolCall[]): ExecutionChainSummary {
+  const summary = summarizeExecutionChain(calls);
+  const askPreviews = calls
+    .map((c) => extractAskQuestionPreview(c))
+    .filter((p): p is string => Boolean(p));
+  if (askPreviews.length === 0) return summary;
+  const allAsk = calls.every((c) => isAskQuestionTool(c));
+  const label = allAsk ? `询问：${askPreviews[0]}` : `${summary.label} · 询问：${askPreviews[0]}`;
+  return { ...summary, label };
+}
+
+function collectSegmentSessionLinks(
+  calls: readonly NormalizedToolCall[],
+  currentConversationId?: string,
+): SessionDeepLinkChip[] {
+  const seen = new Set<string>();
+  const chips: SessionDeepLinkChip[] = [];
+  for (const call of calls) {
+    for (const chip of extractSessionDeepLinks(call, { excludeConversationId: currentConversationId })) {
+      if (seen.has(chip.conversationId)) continue;
+      seen.add(chip.conversationId);
+      chips.push(chip);
+    }
+  }
+  return chips;
+}
+
+export function filterChipsByKnownConversations(
+  chips: readonly SessionDeepLinkChip[],
+  conversations: readonly { readonly id: string }[],
+): SessionDeepLinkChip[] {
+  if (conversations.length === 0) return [...chips];
+  const known = new Set(conversations.map((c) => c.id));
+  return chips.filter((chip) => known.has(chip.conversationId));
+}
+
+async function checkRemoteConversationExists(baseUrl: string, conversationId: string): Promise<boolean> {
+  try {
+    await createDaemonClient(baseUrl).getConversation(conversationId);
+    return true;
+  } catch (err) {
+    if (err instanceof DaemonApiError && err.status === 404) return false;
+    return true;
+  }
+}
+
+export async function openSessionDeepLinkChip(
+  conversationId: string,
+  deps?: { verifyConversationExists?: (id: string) => Promise<boolean> },
+): Promise<boolean> {
+  const state = daemonStore.getState();
+  if (state.conversations.length > 0 && !state.conversations.some((c) => c.id === conversationId)) {
+    showToast({ kind: 'warning', title: '会话不存在或尚未同步', detail: conversationId });
+    return false;
+  }
+  const verifier = deps?.verifyConversationExists
+    ?? (state.daemonBaseUrl ? (id: string) => checkRemoteConversationExists(state.daemonBaseUrl, id) : null);
+  if (verifier && !(await verifier(conversationId))) {
+    showToast({ kind: 'warning', title: '会话不存在或尚未同步', detail: conversationId });
+    return false;
+  }
+  if (daemonStore.getState().activeNav !== 'chat') daemonStore.setActiveNav('chat');
+  await daemonStore.selectConversation(conversationId);
+  return true;
+}
+
+export function handleSessionChipClick(event: MouseEvent<HTMLAnchorElement>, conversationId: string): void {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void openSessionDeepLinkChip(conversationId);
+}
+
+function AskQuestionInlineSummary({
+  calls,
+  showPreviewWhenNoAnswer,
+}: {
+  calls: readonly NormalizedToolCall[];
+  showPreviewWhenNoAnswer: boolean;
+}) {
+  const items = calls
+    .filter((c) => isAskQuestionTool(c))
+    .map((c) => ({
+      callId: c.toolCallId,
+      preview: extractAskQuestionPreview(c),
+      answer: extractAskQuestionAnswer(c),
+    }))
+    .filter((item) => Boolean(item.answer) || (showPreviewWhenNoAnswer && Boolean(item.preview)));
+
+  if (items.length === 0) return null;
+  return (
+    <div className="mbot-trajectory__meta-pills" data-testid="ask-question-inline-list" style={{ flexWrap: 'wrap' }}>
+      {items.map((item) => (
+        <div key={`ask-${item.callId}`} className="mbot-step-row__label" data-testid="ask-question-inline-row">
+          <HelpCircle size={12} aria-hidden="true" />
+          {item.preview ? <span className="mbot-step-row__name" data-testid="ask-question-preview">{item.preview}</span> : null}
+          {item.answer ? <Badge tone="ok" size="xs" data-testid="ask-question-answer">{item.answer}</Badge> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SessionDeepLinksStrip({
+  calls,
+  currentConversationId,
+}: {
+  calls: readonly NormalizedToolCall[];
+  currentConversationId?: string;
+}) {
+  const conversations = useDaemonStore((s) => s.conversations);
+  const chips = filterChipsByKnownConversations(
+    collectSegmentSessionLinks(calls, currentConversationId),
+    conversations,
+  );
+  if (chips.length === 0) return null;
+  return (
+    <div className="mbot-trajectory__meta-pills" data-testid="session-deeplink-strip" style={{ flexWrap: 'wrap' }}>
+      {chips.map((chip) => (
+        <a
+          key={`sess-chip-${chip.conversationId}`}
+          href={chip.href}
+          className="mbot-workbench-link-chip"
+          data-testid="session-deeplink-chip"
+          data-conversation-id={chip.conversationId}
+          title={chip.href}
+          onClick={(e) => handleSessionChipClick(e, chip.conversationId)}
+        >
+          <span className="mbot-workbench-link-chip__icon"><CornerDownRight size={12} aria-hidden="true" /></span>
+          <span className="mbot-workbench-link-chip__label">{chip.label}</span>
+          <span className="mbot-workbench-link-chip__kind">会话</span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function buildFlatGroupsNode(
+  calls: readonly NormalizedToolCall[],
+  slicePerms: Record<string, PermissionTicketRecord[]>,
+  segment: Extract<TurnTrajectorySegment, { kind: 'tools' }>,
+  props: InterleavedTurnSegmentsProps,
+): ReactNode {
+  return (
+    <FlatTrajectoryGroups
+      groups={buildTrajectoryGroups(calls)}
+      permissionsByCallId={slicePerms}
+      partnerName={props.partnerName}
+      conversationId={props.conversationId}
+      threadId={props.threadId ?? null}
+      messageId={props.messageId}
+      turnId={props.turnId}
+      startedAt={segment.startedAt}
+      updatedAt={segment.updatedAt}
+    />
+  );
+}
+
 function renderToolsSegment(
   segment: Extract<TurnTrajectorySegment, { kind: 'tools' }>,
   idx: number,
@@ -81,11 +248,19 @@ function renderToolsSegment(
 ): ReactNode {
   const calls = resolveSegmentCalls(segment.callIds, props.toolCallsById);
   if (calls.length === 0) return null;
-  const groups = buildTrajectoryGroups(calls);
-  const summary = summarizeExecutionChain(calls);
   const slicePerms = normalizePermissionsForCalls(calls, props.permissionsByCallId);
+  const flatGroupsNode = buildFlatGroupsNode(calls, slicePerms, segment, props);
+  if (props.flatTools) {
+    return (
+      <div key={`seg-tools-${idx}-${segment.startedAt}`} className="mbot-trajectory mbot-trajectory--flat" data-testid={`segment-execution-chain-${idx}`}>
+        {flatGroupsNode}
+        <AskQuestionInlineSummary calls={calls} showPreviewWhenNoAnswer />
+        <SessionDeepLinksStrip calls={calls} currentConversationId={props.conversationId} />
+      </div>
+    );
+  }
+  const summary = buildSegmentFoldSummary(calls);
   const pendingSignature = buildPendingTicketsSignature(slicePerms);
-
   return (
     <div key={`seg-tools-${idx}-${segment.startedAt}`} className="mbot-trajectory">
       <ExecutionChainFold
@@ -94,18 +269,10 @@ function renderToolsSegment(
         testId={`segment-execution-chain-${idx}`}
         triggerTestId={`segment-execution-chain-trigger-${idx}`}
       >
-        <FlatTrajectoryGroups
-          groups={groups}
-          permissionsByCallId={slicePerms}
-          partnerName={props.partnerName}
-          conversationId={props.conversationId}
-          threadId={props.threadId ?? null}
-          messageId={props.messageId}
-          turnId={props.turnId}
-          startedAt={segment.startedAt}
-          updatedAt={segment.updatedAt}
-        />
+        {flatGroupsNode}
       </ExecutionChainFold>
+      <AskQuestionInlineSummary calls={calls} showPreviewWhenNoAnswer={false} />
+      <SessionDeepLinksStrip calls={calls} currentConversationId={props.conversationId} />
     </div>
   );
 }

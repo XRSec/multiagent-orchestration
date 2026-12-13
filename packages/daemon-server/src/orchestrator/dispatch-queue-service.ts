@@ -6,29 +6,12 @@
  */
 import path from 'node:path';
 import type {
-  AcquireVerifyLockInput,
-  AnswerWorkerInput,
-  AskLeadInput,
-  DispatchHarnessOption,
-  DispatchJobInput,
-  GroupDispatchToolBridge,
-  ManageJobInput,
-  ReleaseVerifyLockInput,
-  ReplyLeadInput,
+  AcquireVerifyLockInput, AnswerWorkerInput, AskLeadInput, DispatchHarnessOption, DispatchJobInput,
+  GroupDispatchToolBridge, ManageJobInput, ReleaseVerifyLockInput, ReplyLeadInput,
 } from '@multiagent/agent-bridge';
-import {
-  findConflictingJobs,
-  normalizeLeasePaths,
-  type DispatchJobStore,
-} from '../blackboard/dispatch-job-store.ts';
-import type {
-  ConversationRecord,
-  ManagedHarnessRunRecord,
-} from '../contracts.ts';
-import type {
-  DispatchJobRecord,
-  DispatchJobsSnapshot,
-} from '../contracts-dispatch.ts';
+import { findConflictingJobs, normalizeLeasePaths, type DispatchJobStore } from '../blackboard/dispatch-job-store.ts';
+import type { ConversationRecord, ManagedHarnessRunRecord } from '../contracts.ts';
+import type { DispatchJobRecord, DispatchJobsSnapshot } from '../contracts-dispatch.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { extractTouchedFilesFromRun } from './managed-harness-helpers.ts';
 import type { ManagedHarnessManager } from './managed-harness-manager.ts';
@@ -62,9 +45,11 @@ import {
   type DispatchCallerContext,
 } from './dispatch-queue-helpers.ts';
 import {
+  buildPartnerScopeDispatchInput,
   resolveEffectiveDispatchCwd,
   resolveMaxConcurrentDispatchJobs,
   resolveSettlementWakeAction,
+  type PartnerPromptAssembler,
 } from './dispatch-wave-helper.ts';
 
 export interface DispatchQueueServiceOptions {
@@ -75,6 +60,7 @@ export interface DispatchQueueServiceOptions {
   readonly managedHarnessManager: ManagedHarnessManager;
   readonly emitStreamEvent: StreamEmitter;
   readonly emitQueueUpdated?: (conversationId: string, threadId: string | null) => void;
+  readonly assemblePartnerPrompt?: PartnerPromptAssembler;
 }
 
 const TERMINAL_JOB_STATUSES = new Set(['completed', 'failed', 'cancelled']);
@@ -84,10 +70,15 @@ export class DispatchQueueService {
   readonly #replyNotifiedJobIds = new Set<string>();
   readonly #launchOptionsByJobId = new Map<string, { harness?: DispatchHarnessOption; model?: string }>();
   readonly #touchedFilesByJobId = new Map<string, readonly string[]>();
+  readonly #pendingWakes = new Map<string, number>();
+  #onWakeSettled?: (conversationId: string) => void;
 
   constructor(options: DispatchQueueServiceOptions) {
     this.#opts = options;
   }
+
+  setOnWakeSettled(cb: (conversationId: string) => void): void { this.#onWakeSettled = cb; }
+  hasPendingWake(conversationId: string): boolean { return (this.#pendingWakes.get(conversationId) ?? 0) > 0; }
 
   getSnapshot(conversationId: string): DispatchJobsSnapshot {
     const conv = this.#opts.store.getConversation(conversationId);
@@ -375,11 +366,11 @@ export class DispatchQueueService {
     try {
       const harness = resolveTargetPartnerHarness(this.#opts.store, conv, job.targetPartnerId);
       const targetIsLead = conv.members.find((m) => m.partnerId === job.targetPartnerId)?.role === 'lead';
-      await this.#opts.sessionPool.dispatchToScope({
-        conversationId: conv.id, threadId: job.threadId, partnerId: job.targetPartnerId, harness, cwd: job.cwd,
-        promptText: buildPartnerDispatchPrompt(job), deliveryMode: 'queue',
-        provenance: { callerId: job.parentPartnerId, callerKind: 'lead', attested: true }, targetIsLead,
-      });
+      await this.#opts.sessionPool.dispatchToScope(buildPartnerScopeDispatchInput({
+        assembler: this.#opts.assemblePartnerPrompt, conversationId: conv.id, threadId: job.threadId,
+        partnerId: job.targetPartnerId, harness, cwd: job.cwd, basePrompt: buildPartnerDispatchPrompt(job),
+        callerId: job.parentPartnerId, callerKind: 'lead', targetIsLead,
+      }));
       return this.#opts.jobStore.getJob(job.id) ?? job;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -454,17 +445,22 @@ export class DispatchQueueService {
   }
 
   async #wakeLead(conv: ConversationRecord, toLeadId: string, threadId: string | null, fromId: string, promptText: string): Promise<void> {
+    this.#pendingWakes.set(conv.id, (this.#pendingWakes.get(conv.id) ?? 0) + 1);
     try {
       const harness = resolveTargetPartnerHarness(this.#opts.store, conv, toLeadId);
       const targetIsLead = conv.members.find((m) => m.partnerId === toLeadId)?.role === 'lead';
-      const receipt = await this.#opts.sessionPool.dispatchToScope({
-        conversationId: conv.id, threadId, partnerId: toLeadId, harness, cwd: conv.cwd,
-        promptText: truncateSummary(promptText, 4_000), deliveryMode: 'queue',
-        provenance: { callerId: fromId, callerKind: 'root_worker', attested: true }, targetIsLead,
-      });
+      const receipt = await this.#opts.sessionPool.dispatchToScope(buildPartnerScopeDispatchInput({
+        assembler: this.#opts.assemblePartnerPrompt, conversationId: conv.id, threadId,
+        partnerId: toLeadId, harness, cwd: conv.cwd, basePrompt: truncateSummary(promptText, 4_000),
+        callerId: fromId, callerKind: 'root_worker', targetIsLead,
+      }));
       if (receipt.wakeKind === 'queued') this.#opts.emitQueueUpdated?.(conv.id, threadId);
     } catch {
       // Isolate wake dispatch failures so persisted job/question state stays consistent.
+    } finally {
+      const n = (this.#pendingWakes.get(conv.id) ?? 1) - 1;
+      if (n <= 0) this.#pendingWakes.delete(conv.id); else this.#pendingWakes.set(conv.id, n);
+      this.#onWakeSettled?.(conv.id);
     }
   }
 

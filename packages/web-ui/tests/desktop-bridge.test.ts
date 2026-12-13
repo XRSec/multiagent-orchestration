@@ -42,13 +42,15 @@ function makePartner(partnerId: string, name: string): Pick<RegisteredPartnerRec
 
 function makeMessageEnvelope(overrides: {
   isReplay?: boolean;
+  conversationId?: string;
   senderKind?: 'user' | 'partner' | 'system';
   senderId?: string;
   content?: string;
 } = {}): DaemonStreamEnvelope {
+  const conversationId = overrides.conversationId ?? 'conv-1';
   return {
     seq: 10,
-    conversationId: 'conv-1',
+    conversationId,
     threadId: null,
     timestamp: '2026-12-07T16:00:00Z',
     isReplay: overrides.isReplay,
@@ -58,7 +60,7 @@ function makeMessageEnvelope(overrides: {
         rowId: 10,
         id: 'msg-10',
         streamSeq: 10,
-        conversationId: 'conv-1',
+        conversationId,
         threadId: null,
         senderKind: overrides.senderKind ?? 'partner',
         senderId: overrides.senderId ?? 'alpha',
@@ -72,14 +74,16 @@ function makeMessageEnvelope(overrides: {
 
 function makePermissionEnvelope(overrides: {
   isReplay?: boolean;
+  conversationId?: string;
   status?: 'pending' | 'selected' | 'cancelled';
   toolName?: string;
   summary?: string;
   partnerId?: string;
 } = {}): DaemonStreamEnvelope {
+  const conversationId = overrides.conversationId ?? 'conv-1';
   return {
     seq: 11,
-    conversationId: 'conv-1',
+    conversationId,
     threadId: null,
     timestamp: '2026-12-07T16:00:01Z',
     isReplay: overrides.isReplay,
@@ -88,7 +92,7 @@ function makePermissionEnvelope(overrides: {
       ticket: {
         requestId: 'req-1',
         daemonSessionId: 'ds-1',
-        conversationId: 'conv-1',
+        conversationId,
         threadId: null,
         partnerId: overrides.partnerId ?? 'alpha',
         toolName: overrides.toolName ?? 'run_command',
@@ -303,5 +307,56 @@ describe('desktopBridge IPC & notifications', () => {
     assert.match(sent[1]?.args?.body as string, /全局助理/);
     assert.match(sent[1]?.args?.body as string, /run_command/);
     assert.match(sent[1]?.args?.body as string, /Execute npm run verify/);
+  });
+
+  it('uses group title with partner-attributed body for group conversations while preserving partner title for dedicated chats', async () => {
+    const sent: Array<{ command: string; args?: Record<string, unknown> }> = [];
+    const tauriWin: DesktopWindowLike = {
+      __TAURI_INTERNALS__: {
+        invoke: async <T>(command: string, args?: Record<string, unknown>) => {
+          sent.push({ command, args });
+          return undefined as T;
+        },
+      },
+    };
+    const runtime = { win: tauriWin, doc: { hidden: true } };
+    const partners = [makePartner('alpha', '全局助理')];
+    const conversations = [
+      { id: 'conv-group', kind: 'group' as const, title: '核心研发群', dedicatedPartnerId: null },
+      { id: 'conv-dedicated', kind: 'group' as const, title: '专属窗口', dedicatedPartnerId: 'alpha' },
+    ];
+
+    assert.equal(
+      await notifyDesktopForStreamEnvelope(
+        makeMessageEnvelope({ conversationId: 'conv-group', content: '发布已完成' }),
+        { partners, conversations },
+        runtime,
+      ),
+      true,
+    );
+    assert.equal(
+      await notifyDesktopForStreamEnvelope(
+        makePermissionEnvelope({ conversationId: 'conv-group' }),
+        { partners, conversations },
+        runtime,
+      ),
+      true,
+    );
+    assert.equal(
+      await notifyDesktopForStreamEnvelope(
+        makeMessageEnvelope({ conversationId: 'conv-dedicated', content: '一对一回复' }),
+        { partners, conversations },
+        runtime,
+      ),
+      true,
+    );
+
+    assert.equal(sent.length, 3);
+    assert.equal(sent[0]?.args?.title, '核心研发群');
+    assert.equal(sent[0]?.args?.body, '全局助理: 发布已完成');
+    assert.equal(sent[1]?.args?.title, '核心研发群 · 权限确认');
+    assert.match(sent[1]?.args?.body as string, /全局助理 请求 run_command/);
+    assert.equal(sent[2]?.args?.title, '全局助理');
+    assert.equal(sent[2]?.args?.body, '一对一回复');
   });
 });

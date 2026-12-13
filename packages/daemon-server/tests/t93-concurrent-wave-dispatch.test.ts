@@ -485,7 +485,7 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
 
     await waitForCondition(() => {
       const snap = fx.service.getConversationDispatchJobs(fx.groupConv.id);
-      return snap.jobs.find((j) => j.id === j4.jobId)?.status === 'running';
+      return snap.jobs.find((j) => j.id === j4.jobId)?.status === 'running' && Boolean(findCtrl('Work A2'));
     }, 'j4 auto-drained on j1 completion');
     assert.equal(
       fx.controls.some((c) => c.request.artifact.partnerId === 'lead-orch'),
@@ -568,7 +568,8 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
 
     await waitForCondition(() => {
       const snap = fx.service.getConversationDispatchJobs(fx.groupConv.id);
-      return snap.jobs.find((j) => j.id === j3.jobId)?.status === 'running';
+      return snap.jobs.find((j) => j.id === j3.jobId)?.status === 'running'
+        && fx.controls.some((c) => c.sentTexts.some((t) => t.includes('Lane 3')));
     }, 'queued Lane 3 auto-drained when slot freed');
     assert.equal(fx.controls.some((c) => c.sentTexts.some((t) => t.includes('Lane 3'))), true);
   });

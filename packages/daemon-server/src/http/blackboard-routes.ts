@@ -34,6 +34,7 @@ import {
   type DaemonServiceFacade,
 } from '../contracts.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
+import { buildBtwStreamRoute } from './btw-stream-route.ts';
 
 interface FacadeWithBlackboardInternals extends DaemonServiceFacade {
   readonly blackboardStore?: GroupBlackboardStore;
@@ -389,6 +390,7 @@ function buildConversationBlackboardRoutes(
       const body = parseSchema(SideQuestionInputSchema, await readJsonBody(req));
       sendJson(res, 200, { ok: true, data: await facade.askSideQuestion(params.id, body) });
     }),
+    buildBtwStreamRoute(facade, helpers),
     route('PATCH', '/api/conversations/:id/distill-mode', async ({ req, res }, params) => {
       const body = parseSchema(SetDistillModeInputSchema, await readJsonBody(req));
       const result = await facade.setConversationDistillMode(params.id, { distillMode: body.distillMode, manual: body.manual ?? true });

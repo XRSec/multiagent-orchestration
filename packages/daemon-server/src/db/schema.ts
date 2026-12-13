@@ -16,6 +16,8 @@ import { ensureAgyAccountColumn } from './agy-account-column.ts';
 import { initializeBlackboardSchema } from './blackboard-schema.ts';
 import { ensureConversationMetaColumn, parseConversationMetaJson } from './conversation-meta-migration.ts';
 import { ensureLaunchCommandColumn, parseLaunchCommandJson, serializeLaunchCommand } from './launch-command-column.ts';
+import { ensureMediaTables } from './media-store.ts';
+import { ensurePartnerAvatarColumns, readPartnerAvatarFields } from './partner-avatar-column.ts';
 import { applySqlitePerformancePragmas } from './sqlite-maintenance.ts';
 export { serializeLaunchCommand };
 import type {
@@ -245,6 +247,8 @@ export function initializeDatabase(db: DatabaseSync): void {
   ensureConversationMetaColumn(db);
   ensureLaunchCommandColumn(db, 'partner_thread_sessions');
   ensureAgyAccountColumn(db, 'partner_thread_sessions');
+  ensurePartnerAvatarColumns(db);
+  ensureMediaTables(db);
   initializeBlackboardSchema(db);
 }
 
@@ -282,12 +286,15 @@ interface PartnerConfigBlob {
 
 export function mapPartnerRow(row: SqlRow): RegisteredPartnerRecord {
   const cfg = parseJson<PartnerConfigBlob>(row.config_json, {});
+  const partnerId = asString(row.partner_id);
+  const avatarFields = readPartnerAvatarFields(row, partnerId);
   return {
-    partnerId: asString(row.partner_id),
+    partnerId,
     name: asString(row.name),
     description: asString(row.description),
     defaultHarness: asString(row.default_harness) as HarnessId,
     modelTier: asString(row.model_tier) as ModelTier,
+    ...avatarFields,
     ...(cfg.defaultModel ? { defaultModel: cfg.defaultModel } : {}),
     ...(cfg.defaultEffort ? { defaultEffort: cfg.defaultEffort } : {}),
     ...(cfg.ultracode !== undefined ? { ultracode: cfg.ultracode } : {}),

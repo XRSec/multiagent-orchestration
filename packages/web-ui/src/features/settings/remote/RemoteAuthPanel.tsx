@@ -4,9 +4,13 @@
  * Exports/Usage: Export RemoteAuthPanel and RemoteAuthPanelProps from './RemoteAuthPanel.tsx'.
  * Prerequisites: React 19, lucide-react, ../../../components/ui/index.ts, ../../../types/index.ts, ./remoteAccessModel.ts.
  */
+import { useState } from 'react';
 import { Check, Copy, Eye, EyeOff, KeyRound, Link2, RefreshCw, Trash2, Users } from 'lucide-react';
-import { Badge, Button, Input } from '../../../components/ui/index.ts';
+import { revokeOtherRemoteSessions } from '../../../api/remoteAuthClient.ts';
+import { Badge, Button, Input, showToast } from '../../../components/ui/index.ts';
+import { daemonStore } from '../../../store/daemonStore.ts';
 import type { RemoteAuthSessionSummary, RemotePairCodeResponse } from '../../../types/index.ts';
+import { GroupGuestInviteSection } from './GroupGuestInviteSection.tsx';
 import { formatSessionMetaLine, formatSessionTimestamp, summarizeDeviceAgent } from './remoteAccessModel.ts';
 
 export interface RemoteAuthPanelProps {
@@ -23,6 +27,7 @@ export interface RemoteAuthPanelProps {
   readonly sessions: readonly RemoteAuthSessionSummary[];
   readonly sessionsLoading: boolean;
   readonly revokingId: string | null;
+  readonly revokingOthers?: boolean;
   readonly onPasswordDraftChange: (next: string) => void;
   readonly onToggleShowPassword: () => void;
   readonly onGeneratePassword: () => void;
@@ -32,6 +37,7 @@ export interface RemoteAuthPanelProps {
   readonly onCopyPairLink: (link: string) => void;
   readonly onRefreshSessions: () => void;
   readonly onRevokeSession: (sessionId: string) => void;
+  readonly onRevokeOtherSessions?: () => void;
 }
 
 function RemotePasswordActionButtons(props: RemoteAuthPanelProps) {
@@ -123,47 +129,87 @@ function RemotePairLinkSection(props: RemoteAuthPanelProps) {
   );
 }
 
+function SessionScopeBadges({ session }: { readonly session: RemoteAuthSessionSummary }) {
+  if (!session.scope) return null;
+  const isCollab = session.scope.role === 'collaborator';
+  return (
+    <>
+      <Badge tone={isCollab ? 'accent' : 'info'} size="xs" data-testid={`session-scope-role-${session.id}`}>
+        {isCollab ? '协作访客' : '只读访客'}
+      </Badge>
+      <Badge tone="neutral" size="xs" mono data-testid={`session-scope-conv-${session.id}`}>
+        {session.scope.conversationId}
+      </Badge>
+    </>
+  );
+}
+
+function RemoteSessionItem(props: {
+  readonly session: RemoteAuthSessionSummary;
+  readonly revokingId: string | null;
+  readonly onRevokeSession: (sessionId: string) => void;
+}) {
+  const { session } = props;
+  return (
+    <div className="mbot-remote-session-item" data-testid={`remote-session-${session.id}`}>
+      <div className="mbot-remote-session-item__info">
+        <div className="mbot-remote-row__title-line">
+          <span className="mbot-remote-row__title">{summarizeDeviceAgent(session.userAgent)}</span>
+          {session.current ? <Badge tone="ok" size="xs">当前设备</Badge> : null}
+          <SessionScopeBadges session={session} />
+        </div>
+        <span className="mbot-remote-row__sub">{formatSessionMetaLine(session)}</span>
+      </div>
+      <Button
+        type="button" variant="secondary" size="xs"
+        loading={props.revokingId === session.id}
+        data-testid={`revoke-session-${session.id}`}
+        onClick={() => props.onRevokeSession(session.id)}
+      >
+        <Trash2 size={12} aria-hidden="true" />
+        <span>吊销</span>
+      </Button>
+    </div>
+  );
+}
+
 function RemoteSessionsSection(props: RemoteAuthPanelProps) {
+  const [localRevokingOthers, setLocalRevokingOthers] = useState(false);
+  const revokingOthers = props.revokingOthers ?? localRevokingOthers;
+  const hasOtherSessions = props.sessions.some((session) => !session.current);
+  const handleRevokeOthers = async (): Promise<void> => {
+    if (props.onRevokeOtherSessions) { props.onRevokeOtherSessions(); return; }
+    setLocalRevokingOthers(true);
+    try {
+      const res = await revokeOtherRemoteSessions(daemonStore.getState().daemonBaseUrl);
+      props.onRefreshSessions();
+      showToast({ kind: 'success', title: `已吊销 ${res.revokedCount} 个其他设备会话` });
+    } catch (err) {
+      showToast({ kind: 'error', title: '批量吊销失败', detail: err instanceof Error ? err.message : String(err) });
+    } finally { setLocalRevokingOthers(false); }
+  };
+
   return (
     <div className="mbot-remote-row mbot-remote-row--column">
       <div className="mbot-remote-row__title-line" style={{ justifyContent: 'space-between' }}>
         <span className="mbot-remote-row__title">已登录远程设备 ({props.sessions.length})</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          loading={props.sessionsLoading}
-          onClick={props.onRefreshSessions}
-        >
-          <RefreshCw size={12} aria-hidden="true" />
-          <span>刷新</span>
-        </Button>
+        <div className="mbot-remote-row__right">
+          {hasOtherSessions ? (
+            <Button type="button" variant="ghost" size="xs" loading={revokingOthers} data-testid="revoke-other-sessions-btn" onClick={() => void handleRevokeOthers()}>
+              <Trash2 size={12} aria-hidden="true" /><span>吊销其他设备</span>
+            </Button>
+          ) : null}
+          <Button type="button" variant="ghost" size="xs" loading={props.sessionsLoading} onClick={props.onRefreshSessions}>
+            <RefreshCw size={12} aria-hidden="true" /><span>刷新</span>
+          </Button>
+        </div>
       </div>
       {props.sessions.length === 0 ? (
         <span className="mbot-remote-empty">当前暂无已登录的远程设备会话。</span>
       ) : (
         <div className="mbot-remote-session-list" data-testid="remote-sessions-list">
           {props.sessions.map((session) => (
-            <div key={session.id} className="mbot-remote-session-item" data-testid={`remote-session-${session.id}`}>
-              <div className="mbot-remote-session-item__info">
-                <div className="mbot-remote-row__title-line">
-                  <span className="mbot-remote-row__title">{summarizeDeviceAgent(session.userAgent)}</span>
-                  {session.current ? <Badge tone="ok" size="xs">当前设备</Badge> : null}
-                </div>
-                <span className="mbot-remote-row__sub">{formatSessionMetaLine(session)}</span>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                loading={props.revokingId === session.id}
-                data-testid={`revoke-session-${session.id}`}
-                onClick={() => props.onRevokeSession(session.id)}
-              >
-                <Trash2 size={12} aria-hidden="true" />
-                <span>吊销</span>
-              </Button>
-            </div>
+            <RemoteSessionItem key={session.id} session={session} revokingId={props.revokingId} onRevokeSession={props.onRevokeSession} />
           ))}
         </div>
       )}
@@ -204,6 +250,7 @@ export function RemoteAuthPanel(props: RemoteAuthPanelProps) {
           <RemoteSessionsSection {...props} />
         </div>
       </section>
+      <GroupGuestInviteSection />
       <FutureShellsSection />
     </>
   );

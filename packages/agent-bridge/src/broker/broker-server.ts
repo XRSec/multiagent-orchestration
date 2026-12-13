@@ -273,10 +273,17 @@ export class SessionRunnerBrokerServer {
   #handleSessionRespondPermission(payload: Record<string, unknown>): unknown {
     const optionId = optString(payload.optionId);
     const cancelled = optBoolean(payload.cancelled);
+    const customText = optString(payload.customText);
+    const rawAnswers = asRecord(payload.answers);
+    const answers = rawAnswers
+      ? Object.fromEntries(Object.entries(rawAnswers).filter(([, v]) => typeof v === 'string')) as Record<string, string>
+      : undefined;
     return this.#requireSlot(payload.daemonSessionId).respondPermission({
       requestId: String(payload.requestId ?? ''),
       ...(optionId !== undefined ? { optionId } : {}),
       ...(cancelled !== undefined ? { cancelled } : {}),
+      ...(answers && Object.keys(answers).length > 0 ? { answers } : {}),
+      ...(customText !== undefined ? { customText } : {}),
     });
   }
 

@@ -1,5 +1,5 @@
 /**
- * Purpose: Global top-center ToastContainer with opacity fade and FLIP vertical stack animation.
+ * Purpose: Global top-right ToastContainer with opacity/slide transition and FLIP vertical stack animation.
  * Context: Subscribes to toastStore via useSyncExternalStore and renders active Toast notifications above modals.
  * Exports/Usage: Export ToastContainer from './ToastContainer.tsx' or './index.ts' and mount once in App.tsx.
  * Prerequisites: React 19, ./Toast.tsx, and ./toast.css.

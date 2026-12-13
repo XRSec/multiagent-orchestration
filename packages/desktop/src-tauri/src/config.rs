@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 const APP_DIR_NAME: &str = "MBot";
 const CONFIG_FILE_NAME: &str = "desktop-config.json";
+#[cfg(any(desktop, test))]
 const DAEMON_CLI_REL: &str = "packages/daemon-server/src/cli.ts";
 pub const DEFAULT_DAEMON_PORT: u16 = 4310;
 pub const MIN_DAEMON_PORT: u16 = 1024;
@@ -82,9 +83,12 @@ pub struct DesktopConfig {
     pub remote_server_url: Option<String>,
     #[serde(default)]
     pub remote_server_name: Option<String>,
+    #[serde(default = "default_true")]
+    pub notch_island_enabled: bool,
 }
 
 impl DesktopConfig {
+    #[cfg(any(desktop, test))]
     pub fn is_remote_mode(&self) -> bool {
         self.connection_mode == "remote"
     }
@@ -108,6 +112,7 @@ impl Default for DesktopConfig {
             connection_mode: default_connection_mode(),
             remote_server_url: None,
             remote_server_name: None,
+            notch_island_enabled: true,
         }
     }
 }
@@ -119,6 +124,7 @@ pub fn config_file_path() -> PathBuf {
         .join(CONFIG_FILE_NAME)
 }
 
+#[cfg(any(desktop, test))]
 pub fn log_dir_path() -> PathBuf {
     dirs::data_local_dir()
         .or_else(dirs::cache_dir)
@@ -204,10 +210,12 @@ pub fn save_config(config: &DesktopConfig) -> Result<(), String> {
     save_config_to(&config_file_path(), config)
 }
 
+#[cfg(any(desktop, test))]
 pub fn is_valid_workspace_root(path: &Path) -> bool {
     path.join(DAEMON_CLI_REL).is_file()
 }
 
+#[cfg(any(desktop, test))]
 fn walk_up_for_workspace(start: &Path) -> Option<PathBuf> {
     let mut current = Some(start);
     while let Some(dir) = current {
@@ -219,6 +227,7 @@ fn walk_up_for_workspace(start: &Path) -> Option<PathBuf> {
     None
 }
 
+#[cfg(any(desktop, test))]
 pub fn discover_workspace_root(
     env_override: Option<&str>,
     saved_root: Option<&str>,
@@ -239,6 +248,7 @@ pub fn discover_workspace_root(
     start_dirs.iter().find_map(|dir| walk_up_for_workspace(dir))
 }
 
+#[cfg(any(desktop, test))]
 pub fn resolve_workspace_root(saved_root: Option<&str>) -> Option<PathBuf> {
     let env_override = std::env::var("MBOT_WORKSPACE_ROOT").ok();
     let mut starts = Vec::new();
@@ -273,6 +283,7 @@ mod tests {
         let cfg = DesktopConfig::default();
         assert!(cfg.keep_daemon_alive);
         assert!(cfg.keep_broker_alive);
+        assert!(cfg.notch_island_enabled);
         assert!(!cfg.restart_daemon_on_launch);
         assert_eq!(cfg.workspace_root, None);
         assert_eq!(cfg.daemon_port, DEFAULT_DAEMON_PORT);
@@ -291,6 +302,7 @@ mod tests {
             connection_mode: "remote".to_string(),
             remote_server_url: Some("http://100.64.0.10:4310".to_string()),
             remote_server_name: Some("Linux VPS".to_string()),
+            notch_island_enabled: false,
         };
         save_config_to(&file, &cfg).expect("save config");
         let loaded = load_config_from(&file);
@@ -315,6 +327,7 @@ mod tests {
         let parsed: DesktopConfig = serde_json::from_str(legacy).expect("parse legacy");
         assert!(!parsed.keep_daemon_alive);
         assert!(parsed.keep_broker_alive);
+        assert!(parsed.notch_island_enabled);
         assert!(parsed.restart_daemon_on_launch);
         assert_eq!(parsed.workspace_root.as_deref(), Some("/tmp/ws"));
         assert_eq!(parsed.daemon_port, DEFAULT_DAEMON_PORT);
@@ -322,6 +335,7 @@ mod tests {
         let empty: DesktopConfig = serde_json::from_str("{}").expect("parse empty");
         assert!(empty.keep_daemon_alive);
         assert!(empty.keep_broker_alive);
+        assert!(empty.notch_island_enabled);
         assert!(!empty.restart_daemon_on_launch);
         assert_eq!(empty.daemon_port, DEFAULT_DAEMON_PORT);
         assert!(validate_daemon_port(4310).is_ok());
@@ -329,6 +343,8 @@ mod tests {
         assert_eq!(empty.connection_mode, "local");
         assert_eq!(empty.remote_server_url, None);
         assert_eq!(empty.remote_server_name, None);
+        let serialized = serde_json::to_string(&empty).expect("serialize");
+        assert!(serialized.contains("\"notchIslandEnabled\":true"));
     }
 
     #[test]

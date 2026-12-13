@@ -93,6 +93,36 @@ export function stripCodeFromMarkdown(content: string): string {
   return out;
 }
 
+export interface MentionablePartner {
+  readonly partnerId: string;
+  readonly name?: string | null;
+}
+
+const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
+const NAME_TRAILING_BOUNDARY = String.raw`(?=$|[\s,.;:!?，。；：！？)）\]】"'` + '`' + String.raw`<>])`;
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(REGEX_META_RE, '\\$&');
+}
+
+function collectDisplayNameMatches(
+  cleaned: string,
+  candidates: readonly MentionablePartner[],
+): Array<{ index: number; partnerId: string }> {
+  const ordered = [...candidates]
+    .filter((c) => typeof c.name === 'string' && c.name.trim().length > 0)
+    .sort((a, b) => (b.name?.trim().length ?? 0) - (a.name?.trim().length ?? 0));
+  const hits: Array<{ index: number; partnerId: string }> = [];
+  for (const candidate of ordered) {
+    const label = candidate.name!.trim();
+    const re = new RegExp(`(?<![a-zA-Z0-9._-])@${escapeRegexLiteral(label)}${NAME_TRAILING_BOUNDARY}`, 'gi');
+    for (const match of cleaned.matchAll(re)) {
+      if (typeof match.index === 'number') hits.push({ index: match.index, partnerId: candidate.partnerId });
+    }
+  }
+  return hits;
+}
+
 export function extractPartnerMentions(content: string): string[] {
   const cleaned = stripCodeFromMarkdown(content);
   const found = new Set<string>();
@@ -103,9 +133,34 @@ export function extractPartnerMentions(content: string): string[] {
   return [...found];
 }
 
+export function extractMemberPartnerMentions(
+  content: string,
+  candidates: readonly MentionablePartner[],
+): string[] {
+  if (!content || candidates.length === 0) return [];
+  const cleaned = stripCodeFromMarkdown(content);
+  const byLowerId = new Map<string, string>();
+  for (const c of candidates) {
+    const id = c.partnerId.trim();
+    if (id) byLowerId.set(id.toLowerCase(), id);
+  }
+  const hits: Array<{ index: number; partnerId: string }> = [];
+  for (const match of cleaned.matchAll(PARTNER_MENTION_RE)) {
+    const token = match[1]?.trim().toLowerCase();
+    const canonical = token ? byLowerId.get(token) : undefined;
+    if (canonical && typeof match.index === 'number') hits.push({ index: match.index, partnerId: canonical });
+  }
+  hits.push(...collectDisplayNameMatches(cleaned, candidates));
+  hits.sort((a, b) => a.index - b.index);
+  const ordered = new Set<string>();
+  for (const hit of hits) ordered.add(hit.partnerId);
+  return [...ordered];
+}
+
 export function resolveEffectivePostMessageMentions(
   content: string,
   explicitMentions?: readonly string[],
+  candidates?: readonly MentionablePartner[],
 ): string[] {
   if (explicitMentions && explicitMentions.length > 0) {
     const normalized = new Set<string>();
@@ -115,5 +170,10 @@ export function resolveEffectivePostMessageMentions(
     }
     if (normalized.size > 0) return [...normalized];
   }
-  return extractPartnerMentions(content);
+  const asciiMentions = extractPartnerMentions(content);
+  if (!candidates || candidates.length === 0) return asciiMentions;
+  const memberMentions = extractMemberPartnerMentions(content, candidates);
+  const merged = new Set<string>(memberMentions.map((id) => id.toLowerCase()));
+  for (const id of asciiMentions) merged.add(id);
+  return [...merged];
 }

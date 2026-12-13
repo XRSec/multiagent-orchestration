@@ -1,0 +1,74 @@
+name: CI Verify (Cross-Platform)
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-node:
+    name: Verify TypeScript & Node Suites
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'packages/*/package-lock.json'
+
+      - name: Install package dependencies
+        run: |
+          npm --prefix packages/agent-bridge ci
+          npm --prefix packages/daemon-server ci
+          npm --prefix packages/web-ui ci
+
+      - name: Run repository verification
+        run: npm run verify
+
+  verify-rust-desktop:
+    name: Verify Rust Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+          key: ci-${{ matrix.os }}
+
+      - name: Create placeholder web-ui dist for Tauri embed check
+        run: |
+          node -e 'const fs=require("node:fs"); fs.mkdirSync("packages/web-ui/dist",{recursive:true}); fs.writeFileSync("packages/web-ui/dist/index.html","<!doctype html><html><body></body></html>\n");'
+
+      - name: Check and test mbot-desktop crate
+        working-directory: packages/desktop/src-tauri
+        run: |
+          cargo check --all-targets
+          cargo test

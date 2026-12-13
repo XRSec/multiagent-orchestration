@@ -10,6 +10,7 @@ import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { ConversationCoordinator } from './conversation-coordinator.ts';
 import { DispatchQueueService } from './dispatch-queue-service.ts';
 import type { ManagedHarnessManager } from './managed-harness-manager.ts';
+import { PeerCommsService } from './peer-comms-service.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 import { VerifyLockManager } from './verify-lock.ts';
 
@@ -24,6 +25,7 @@ export interface DispatchSubsystem {
   readonly jobStore: DispatchJobStore;
   readonly verifyLock: VerifyLockManager;
   readonly dispatchQueueService: DispatchQueueService;
+  readonly peerCommsService: PeerCommsService;
 }
 
 export function createDispatchSubsystem(deps: CreateDispatchSubsystemDeps): DispatchSubsystem {
@@ -37,25 +39,56 @@ export function createDispatchSubsystem(deps: CreateDispatchSubsystemDeps): Disp
     managedHarnessManager: deps.managedHarnessManager,
     emitStreamEvent: (event) => deps.coordinator.emitStreamEvent(event),
     emitQueueUpdated: (conversationId, threadId) => deps.coordinator.historyService.emitQueueUpdated(conversationId, threadId),
+    assemblePartnerPrompt: (input) => {
+      const assembled = deps.coordinator.blackboard.assembleOutboundPromptWithMeta({
+        conversationId: input.conversationId,
+        threadId: input.threadId,
+        partnerId: input.partnerId,
+        harness: input.harness,
+        userText: input.basePrompt,
+      });
+      return {
+        promptText: assembled.prompt,
+        ...(assembled.forceFresh ? { forceFresh: true } : {}),
+      };
+    },
+  });
+
+  const peerCommsService = new PeerCommsService({
+    store: deps.store,
+    sessionPool: deps.sessionPool,
+    coordinator: deps.coordinator,
   });
 
   deps.sessionPool.setOnDispatchTurnSettled((settled) => {
     dispatchQueueService.handlePartnerTurnSettled(settled);
   });
 
-  deps.sessionPool.runtimeMcpHost.setDispatchBridgeFactory((ctx) =>
-    dispatchQueueService.createToolBridge({
+  deps.coordinator.subscribeStream((envelope) => {
+    if (envelope.payload.type === 'message_created' && envelope.payload.message.senderKind === 'user') {
+      peerCommsService.resetDepth(envelope.payload.message.conversationId, envelope.payload.message.threadId);
+    } else if (envelope.payload.type === 'conversation_deleted') {
+      peerCommsService.clearConversation(envelope.payload.conversationId);
+    }
+  });
+
+  deps.sessionPool.runtimeMcpHost.setDispatchBridgeFactory((ctx) => {
+    const callerCtx = {
       conversationId: ctx.conversationId,
       threadId: null,
       partnerId: ctx.partnerId,
       isManagedChild: ctx.isManagedChild,
-    }),
-  );
+    };
+    return {
+      ...dispatchQueueService.createToolBridge(callerCtx),
+      peerComms: peerCommsService.createToolBridge(callerCtx),
+    };
+  });
 
   const blackboard = deps.coordinator.blackboard as {
     setDispatchJobsProvider?: (provider?: (conversationId: string) => readonly DispatchJobRecord[]) => void;
   };
   blackboard.setDispatchJobsProvider?.((conversationId) => jobStore.listJobs(conversationId));
 
-  return { jobStore, verifyLock, dispatchQueueService };
+  return { jobStore, verifyLock, dispatchQueueService, peerCommsService };
 }

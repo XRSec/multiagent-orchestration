@@ -6,21 +6,9 @@
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  Archive,
-  ArchiveRestore,
-  Check,
-  Copy,
-  Download,
-  Link2,
-  Menu,
-  MoreHorizontal,
-  PanelLeftOpen,
-  PanelRight,
-  Pencil,
-  RotateCcw,
-  SlidersHorizontal,
-  Trash2,
-  Users,
+  Archive, ArchiveRestore, Check, Copy, Download, Link2, Menu,
+  MoreHorizontal, PanelLeftOpen, PanelRight, Pencil, RotateCcw,
+  SlidersHorizontal, Trash2, Users,
 } from 'lucide-react';
 import { requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
 import { showToast } from '../../components/ui/index.ts';
@@ -49,9 +37,10 @@ import {
   type RightInspectorTarget,
 } from '../workspace-hub/index.ts';
 import '../workspace-hub/workspaceHub.css';
-import { BrokerHealthPill, usePopoverDismiss } from './ConversationHeaderBadges.tsx';
+import { BrokerHealthPill, ConversationHeaderAvatar, ConversationHeaderProjectBadge, usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import { ConfirmTrashRunningDialog, useGuardedTrashConversation, type ConfirmTrashRunningDialogProps } from './ConfirmTrashRunningDialog.tsx';
 import { ConversationRouteBreadcrumbs } from './ConversationRouteBreadcrumbs.tsx';
+import { DmNotificationButton } from './DmNotificationButton.tsx';
 import {
   buildConversationExportFilename,
   copyMarkdownToClipboard,
@@ -450,7 +439,6 @@ function useHeaderBarState(conversation: ConversationRecord) {
 
 export function ConversationHeaderBar({ conversation }: ConversationHeaderBarProps) {
   const h = useHeaderBarState(conversation);
-
   return (
     <>
       <header className="mbot-conv-header" data-testid="conversation-header-bar" data-tauri-drag-region="">
@@ -462,6 +450,8 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
           ) : (
             <SidebarExpandHeaderButton />
           )}
+          <ConversationHeaderAvatar conversation={conversation} />
+          <ConversationHeaderProjectBadge conversation={conversation} />
           <ConversationRouteBreadcrumbs conversation={conversation} />
         </div>
         <div className="mbot-header-drag-spacer" data-tauri-drag-region="" />
@@ -474,24 +464,20 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
             </button>
           ) : null}
           {h.isGroup ? <GroupSettingsHeaderButton memberCount={conversation.members.length} active={h.groupSettingsActive} onOpen={() => openGroupSettingsPane(conversation.id)} /> : null}
+          {!h.isGroup ? <DmNotificationButton conversation={conversation} /> : null}
           <ConversationHeaderMoreMenu
-            conversation={conversation}
-            activeSubagentEntry={h.activeSubagentEntry}
+            conversation={conversation} activeSubagentEntry={h.activeSubagentEntry}
             onOpenGroupSettings={h.isGroup ? () => openGroupSettingsPane(conversation.id) : undefined}
-            onRename={() => h.setRenaming(true)}
-            onTrash={() => h.trashGuard.requestTrash(conversation)}
+            onRename={() => h.setRenaming(true)} onTrash={() => h.trashGuard.requestTrash(conversation)}
             onPermanentDelete={() => h.setDeleting(true)}
           />
           <RightSidebarHeaderToggle conversationId={conversation.id} activeThreadId={h.activeThreadId} />
         </div>
       </header>
       <HeaderBarDialogs
-        conversation={conversation}
-        renaming={h.renaming}
-        deleting={h.deleting}
+        conversation={conversation} renaming={h.renaming} deleting={h.deleting}
         trashDialogProps={h.trashGuard.dialogProps}
-        onCloseRename={() => h.setRenaming(false)}
-        onCloseDelete={() => h.setDeleting(false)}
+        onCloseRename={() => h.setRenaming(false)} onCloseDelete={() => h.setDeleting(false)}
       />
     </>
   );

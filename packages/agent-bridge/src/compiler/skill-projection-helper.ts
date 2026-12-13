@@ -170,3 +170,54 @@ export async function syncClaudePluginSkillsDir(
   await materializeSkillsToDir(pluginSkillsDir, entries);
   return resolvedPluginDir;
 }
+
+export interface CompactSkillIndexEntry {
+  readonly name: string;
+  readonly trigger: string;
+  readonly path: string;
+}
+
+export function partitionSkillsByPinning(
+  resolvedSkills: readonly ResolvedSkillGrant[],
+): { readonly pinned: ResolvedSkillGrant[]; readonly unpinned: ResolvedSkillGrant[] } {
+  const sorted = [...resolvedSkills].sort((a, b) => a.name.localeCompare(b.name));
+  const pinned: ResolvedSkillGrant[] = [];
+  const unpinned: ResolvedSkillGrant[] = [];
+  for (const skill of sorted) {
+    if (skill.pinned === true) {
+      pinned.push(skill);
+    } else {
+      unpinned.push(skill);
+    }
+  }
+  return { pinned, unpinned };
+}
+
+export function formatAvailableSkillsIndex(unpinnedSkills: readonly ResolvedSkillGrant[]): string {
+  if (unpinnedSkills.length === 0) {
+    return '';
+  }
+  const sorted = [...unpinnedSkills].sort((a, b) => a.name.localeCompare(b.name));
+  const indexLines = ['## Available Skills (load via codemode `tools.load_skill({ id })`)'];
+  for (const skill of sorted) {
+    const desc = (skill.description ?? 'No description').replace(/\s+/g, ' ').trim();
+    indexLines.push(`${skill.name}: ${desc} [sha256:${skill.contentSha256}]`);
+  }
+  return indexLines.join('\n');
+}
+
+export function formatCompactAvailableSkillsXml(
+  entries: readonly CompactSkillIndexEntry[],
+): string {
+  if (entries.length === 0) {
+    return '';
+  }
+  const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
+  const lines = ['<available_skills>'];
+  for (const entry of sorted) {
+    const trigger = entry.trigger.replace(/\s+/g, ' ').trim() || 'No description';
+    lines.push(`- name: ${entry.name} | trigger: ${trigger} | path: ${entry.path}`);
+  }
+  lines.push('</available_skills>');
+  return lines.join('\n');
+}

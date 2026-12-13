@@ -2,12 +2,8 @@
   "id": "lead-code",
   "name": "lead-code",
   "description": "Dedicated thick Hydrogen (High) static AGY subagent invoked via invoke_subagent for scoped implementation, unit tests, and targeted verification.",
-  "modelTier": "flash",
-  "harnessModels": {
-    "agy": "gemini-4-hydrogen"
-  },
+  "modelTier": "inherit",
   "defaultHarness": "agy",
-  "defaultModel": "gemini-4-hydrogen",
   "defaultEffort": "high",
   "ultracode": false,
   "defaultPermissionMode": "bypass",

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ComponentType, type RefObject } from 
 import {
   Activity,
   Cpu,
+  FileDiff,
   FolderSearch,
   Layers,
   Maximize2,
@@ -16,12 +17,27 @@ import {
   Minimize2,
   PanelLeftOpen,
   Plus,
+  Terminal,
   X,
 } from 'lucide-react';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { useMobileNav } from '../sidebar/mobileNavContext.ts';
 import { useSidebarPeekContext } from '../sidebar/useSidebarPeek.ts';
 import type { RightSidebarTabId } from './workspaceHubStore.ts';
+
+export interface CollapsedSidebarAlertInput {
+  readonly unreadTerminal?: boolean | number;
+  readonly pendingApprovals?: boolean | number;
+  readonly hasTurnDiff?: boolean;
+  readonly activeBgTasks?: boolean | number;
+}
+
+export function hasCollapsedSidebarAlert(input: CollapsedSidebarAlertInput): boolean {
+  const hasUnreadTerminal = typeof input.unreadTerminal === 'number' ? input.unreadTerminal > 0 : Boolean(input.unreadTerminal);
+  const hasPendingApprovals = typeof input.pendingApprovals === 'number' ? input.pendingApprovals > 0 : Boolean(input.pendingApprovals);
+  const hasActiveBgTasks = typeof input.activeBgTasks === 'number' ? input.activeBgTasks > 0 : Boolean(input.activeBgTasks);
+  return Boolean(hasUnreadTerminal || hasPendingApprovals || input.hasTurnDiff || hasActiveBgTasks);
+}
 
 export interface RightSidebarTabBarProps {
   openTabs: readonly RightSidebarTabId[];
@@ -30,6 +46,9 @@ export interface RightSidebarTabBarProps {
   isGroupChat?: boolean;
   runningTaskCount: number;
   blackboardActiveCount: number;
+  unreadTerminal?: boolean | number;
+  pendingApprovals?: boolean | number;
+  hasTurnDiff?: boolean;
   onSelectTab: (tab: RightSidebarTabId) => void;
   onCloseTab?: (tab: RightSidebarTabId) => void;
   onAddTab?: (tab: RightSidebarTabId) => void;
@@ -46,11 +65,13 @@ interface TabMeta {
 
 const TAB_METAS: readonly TabMeta[] = [
   { id: 'files', label: '文件', menuLabel: '文件浏览器', Icon: FolderSearch },
+  { id: 'diff', label: '变更', menuLabel: '代码变更 (Diff)', Icon: FileDiff },
   { id: 'tasks', label: '任务', menuLabel: '后台任务', Icon: Activity },
   { id: 'blackboard', label: '黑板', menuLabel: '群组黑板', Icon: Layers },
   { id: 'thread', label: '话题', menuLabel: '话题讨论', Icon: MessagesSquare },
   { id: 'expert', label: '专家模式', menuLabel: '专家模式', Icon: Cpu },
   { id: 'btw', label: '侧边追问', menuLabel: '侧边追问', Icon: MessageCircleQuestion },
+  { id: 'terminal', label: '终端', menuLabel: '集成终端', Icon: Terminal },
 ];
 
 const TAB_META_MAP = new Map<RightSidebarTabId, TabMeta>(TAB_METAS.map((item) => [item.id, item]));
@@ -256,24 +277,54 @@ function TopBarActions({
   );
 }
 
-function MaximizedHubExpandButton({ maximized }: { maximized: boolean }) {
+function CollapsedAlertDot() {
+  return (
+    <span
+      className="mbot-rs-alert-dot"
+      data-testid="collapsed-sidebar-alert-dot"
+      role="status"
+      aria-label="侧栏有待处理提醒"
+      style={{ position: 'absolute', top: '4px', right: '4px', width: '7px', height: '7px', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--status-warn)', pointerEvents: 'none' }}
+    />
+  );
+}
+
+function MaximizedHubExpandButton({
+  maximized,
+  alertInput,
+}: {
+  maximized: boolean;
+  alertInput: CollapsedSidebarAlertInput;
+}) {
   const { isMobile } = useMobileNav();
   const peek = useSidebarPeekContext();
   const storeCollapsed = useDaemonStore((s) => s.sidebarCollapsed);
+  const storePendingApprovals = useDaemonStore((s) => {
+    const convId = s.activeConversationId;
+    if (!convId) return false;
+    return (s.permissionsByConv[convId] ?? []).some((t) => t.status === 'pending');
+  });
   const sidebarCollapsed = peek.hasProvider ? peek.effectiveCollapsed : storeCollapsed;
   if (!maximized || isMobile || !sidebarCollapsed) return null;
+  const hasAlert = hasCollapsedSidebarAlert({
+    ...alertInput,
+    pendingApprovals: alertInput.pendingApprovals ?? storePendingApprovals,
+  });
+  const label = hasAlert ? '展开侧栏 (⌘\\) · 有待处理提醒' : '展开侧栏 (⌘\\)';
   return (
     <button
       type="button"
       className="mbot-rs-icon-btn mbot-header-expand-btn"
-      aria-label="展开侧栏 (⌘\)"
-      title="展开侧栏 (⌘\)"
+      aria-label={label}
+      title={label}
       data-testid="sidebar-expand-btn"
+      style={{ position: 'relative' }}
       onMouseEnter={peek.openPeek}
       onMouseLeave={peek.scheduleClosePeek}
       onClick={peek.expandSidebar}
     >
       <PanelLeftOpen size={15} aria-hidden="true" />
+      {hasAlert ? <CollapsedAlertDot /> : null}
     </button>
   );
 }
@@ -285,6 +336,9 @@ export function RightSidebarTabBar({
   isGroupChat = false,
   runningTaskCount,
   blackboardActiveCount,
+  unreadTerminal,
+  pendingApprovals,
+  hasTurnDiff,
   onSelectTab,
   onCloseTab,
   onAddTab,
@@ -297,7 +351,10 @@ export function RightSidebarTabBar({
   return (
     <header className="mbot-rs-topbar" data-testid="right-sidebar-topbar" data-tauri-drag-region="">
       <div className="mbot-rs-topbar__left">
-        <MaximizedHubExpandButton maximized={maximized} />
+        <MaximizedHubExpandButton
+          maximized={maximized}
+          alertInput={{ unreadTerminal, pendingApprovals, hasTurnDiff, activeBgTasks: runningTaskCount }}
+        />
         <div className="mbot-rs-tabs" role="tablist" aria-label="右侧栏面板">
           {visibleTabIds.map((tabId) => (
             <FlatTabItem

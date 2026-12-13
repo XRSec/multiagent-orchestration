@@ -105,15 +105,56 @@
 
   /* Motion */
   --motion-instant: 80ms;
+  --motion-snap: 120ms;
   --motion-fast: 150ms;
   --motion-base: 200ms;
+  --motion-sheet: 300ms;
   --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-ease-overshoot: cubic-bezier(0.34, 1.3, 0.64, 1);
 
   /* Z-index scale */
   --z-raised: 10;
   --z-float: 50;
   --z-modal: 1000;
   --z-tooltip: 1100;
+
+  /* Terminal canvas & chrome tokens */
+  --terminal-bg: #16171a;
+  --terminal-fg: #ecece6;
+  --terminal-cursor: #f3f3ee;
+  --terminal-cursor-accent: #16171a;
+  --terminal-selection: rgba(96, 165, 250, 0.34);
+  --terminal-bar-bg: #eeeee9;
+  --terminal-tab-active-bg: #fdfdf8;
+  --terminal-overlay-bg: #1e2024;
+  --terminal-ansi-red: #f87171;
+  --terminal-ansi-green: #4ade80;
+  --terminal-ansi-yellow: #facc15;
+  --terminal-ansi-blue: #60a5fa;
+  --terminal-ansi-magenta: #c084fc;
+  --terminal-ansi-cyan: #2dd4bf;
+  --terminal-ansi-bright-black: #71717a;
+
+  /* 9-hue Cindy avatar palette */
+  --mbot-avatar-red-bg: #fde2e4;
+  --mbot-avatar-red-fg: #b42334;
+  --mbot-avatar-orange-bg: #ffe7d6;
+  --mbot-avatar-orange-fg: #b84a0b;
+  --mbot-avatar-amber-bg: #fef0cd;
+  --mbot-avatar-amber-fg: #8c6106;
+  --mbot-avatar-green-bg: #dcf5e6;
+  --mbot-avatar-green-fg: #146c36;
+  --mbot-avatar-teal-bg: #d8f4f1;
+  --mbot-avatar-teal-fg: #0b6962;
+  --mbot-avatar-blue-bg: #deeafd;
+  --mbot-avatar-blue-fg: #1d4ed8;
+  --mbot-avatar-violet-bg: #ebe4fe;
+  --mbot-avatar-violet-fg: #6428d4;
+  --mbot-avatar-pink-bg: #fce2f0;
+  --mbot-avatar-pink-fg: #b0216e;
+  --mbot-avatar-graphite-bg: #e4e4de;
+  --mbot-avatar-graphite-fg: #3b3d42;
 }
 
 [data-theme='dark'] {
@@ -192,6 +233,43 @@
   --status-info: #60a5fa;
   --status-info-soft: rgba(96, 165, 250, 0.16);
   --status-awaiting: #19d2c1;
+
+  /* Terminal canvas & chrome tokens */
+  --terminal-bg: #121316;
+  --terminal-fg: #e5e5df;
+  --terminal-cursor: #fcfcfc;
+  --terminal-cursor-accent: #121316;
+  --terminal-selection: rgba(96, 165, 250, 0.36);
+  --terminal-bar-bg: #141414;
+  --terminal-tab-active-bg: #242424;
+  --terminal-overlay-bg: #1f1f1f;
+  --terminal-ansi-red: #f87171;
+  --terminal-ansi-green: #4ade80;
+  --terminal-ansi-yellow: #facc15;
+  --terminal-ansi-blue: #60a5fa;
+  --terminal-ansi-magenta: #c084fc;
+  --terminal-ansi-cyan: #2dd4bf;
+  --terminal-ansi-bright-black: #71717a;
+
+  /* 9-hue Cindy avatar palette */
+  --mbot-avatar-red-bg: #4a2026;
+  --mbot-avatar-red-fg: #fda4af;
+  --mbot-avatar-orange-bg: #4b2b18;
+  --mbot-avatar-orange-fg: #fdba74;
+  --mbot-avatar-amber-bg: #453516;
+  --mbot-avatar-amber-fg: #fcd34d;
+  --mbot-avatar-green-bg: #1b3d2a;
+  --mbot-avatar-green-fg: #6ee7b7;
+  --mbot-avatar-teal-bg: #173d3b;
+  --mbot-avatar-teal-fg: #5eead4;
+  --mbot-avatar-blue-bg: #1e3256;
+  --mbot-avatar-blue-fg: #93c5fd;
+  --mbot-avatar-violet-bg: #322452;
+  --mbot-avatar-violet-fg: #c4b5fd;
+  --mbot-avatar-pink-bg: #482039;
+  --mbot-avatar-pink-fg: #f9a8d4;
+  --mbot-avatar-graphite-bg: #2e3033;
+  --mbot-avatar-graphite-fg: #d4d4d8;
 }
 
 @keyframes mbot-thinking-pulse {

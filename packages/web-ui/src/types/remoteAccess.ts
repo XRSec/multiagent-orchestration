@@ -61,6 +61,15 @@ export interface RemoteAuthStatusResponse {
   readonly futureShells: RemoteAuthFutureShells;
 }
 
+export const GROUP_INVITE_ROLES = ['read_only', 'collaborator'] as const;
+export type GroupInviteRole = (typeof GROUP_INVITE_ROLES)[number];
+
+export interface RemoteSessionScope {
+  readonly conversationId: string;
+  readonly role: GroupInviteRole;
+  readonly inviteId?: string;
+}
+
 export interface RemoteAuthSessionSummary {
   readonly id: string;
   readonly userAgent: string;
@@ -69,6 +78,7 @@ export interface RemoteAuthSessionSummary {
   readonly lastSeenAt: string;
   readonly expiresAt: string;
   readonly current?: boolean;
+  readonly scope?: RemoteSessionScope;
 }
 
 export interface RemotePairCodeResponse {
@@ -81,6 +91,39 @@ export interface RemotePairCodeResponse {
 export interface RemoteAuthLoginResponse {
   readonly authenticated: boolean;
   readonly session?: RemoteAuthSessionSummary;
+}
+
+export interface GroupInviteSummary {
+  readonly id: string;
+  readonly conversationId: string;
+  readonly role: GroupInviteRole;
+  readonly label?: string;
+  readonly maxUses: number;
+  readonly usedCount: number;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly revokedAt?: string | null;
+  readonly lastUsedAt?: string | null;
+}
+
+export interface GroupInviteIssueResponse {
+  readonly invite: GroupInviteSummary;
+  readonly token: string;
+  readonly invitePath: string;
+  readonly inviteUrl: string | null;
+}
+
+export interface CreateGroupInviteInput {
+  readonly conversationId: string;
+  readonly role?: GroupInviteRole;
+  readonly ttlMinutes?: number;
+  readonly maxUses?: number;
+  readonly label?: string;
+}
+
+export interface RevokeOtherSessionsResponse {
+  readonly revokedCount: number;
+  readonly keptSessionId: string | null;
 }
 
 const DOMAIN_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

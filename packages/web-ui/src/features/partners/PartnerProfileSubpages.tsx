@@ -15,6 +15,7 @@ import {
   type SegmentedOption,
 } from '../../components/ui/index.ts';
 import type { PermissionMode } from '../../types/index.ts';
+import { AvatarPickerDialog, EntityAvatar } from '../avatar/index.ts';
 import { PERMISSION_MODE_META } from '../model-selector/index.ts';
 import { countSoulMetrics, isDefaultPartnerId, type PartnerEditorDraft } from './partnerEditorModel.ts';
 import { parseSoulMarkdown, tokenizeSoulInline, type SoulBlock } from './partnerSoulMarkdown.ts';
@@ -70,14 +71,42 @@ function ProfileBanner({ readOnly, isDefault, onClone }: { readonly readOnly: bo
   );
 }
 
+function PartnerAvatarFieldRow({
+  avatarId, avatarName, avatar, avatarColor, readOnly, onOpenPicker,
+}: {
+  readonly avatarId: string;
+  readonly avatarName: string;
+  readonly avatar?: string | null;
+  readonly avatarColor?: string | null;
+  readonly readOnly: boolean;
+  readonly onOpenPicker: () => void;
+}) {
+  return (
+    <div className="mbot-avatar-field-row">
+      <EntityAvatar id={avatarId} name={avatarName} avatar={avatar} avatarColor={avatarColor} size="lg" onClick={readOnly ? undefined : onOpenPicker} />
+      <div className="mbot-avatar-field-row__meta">
+        <span className="mbot-avatar-field-row__title">伙伴头像</span>
+        <span className="mbot-avatar-field-row__hint">支持内置矢量图标、共享图片库裁剪复用或 Emoji</span>
+      </div>
+      {!readOnly ? (
+        <Button type="button" variant="secondary" size="xs" data-testid="partner-change-avatar-btn" onClick={onOpenPicker}>更换头像</Button>
+      ) : null}
+    </div>
+  );
+}
+
 function ProfileBasicCard({ draft, displayId, readOnly, onPatch }: {
   readonly draft: PartnerEditorDraft;
   readonly displayId: string;
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const avatarId = draft.id || 'partner-preview';
+  const avatarName = draft.name || displayId || 'P';
   return (
     <div className="mbot-pedit-section">
+      <PartnerAvatarFieldRow avatarId={avatarId} avatarName={avatarName} avatar={draft.avatar} avatarColor={draft.avatarColor} readOnly={readOnly} onOpenPicker={() => setPickerOpen(true)} />
       <div className="mbot-pedit-grid-2">
         <div className="mbot-pedit-field">
           <label className="mbot-pedit-label">伙伴显示名称 *</label>
@@ -96,6 +125,11 @@ function ProfileBasicCard({ draft, displayId, readOnly, onPatch }: {
         <label className="mbot-pedit-label">分类标签 (tags，逗号分隔)</label>
         <Input size="sm" value={draft.tagsText} disabled={readOnly} placeholder="例如 review, frontend, research" aria-label="分类标签" onChange={(e) => onPatch({ tagsText: e.target.value })} />
       </div>
+      <AvatarPickerDialog
+        open={pickerOpen} mode="partner" entityId={avatarId} entityName={avatarName}
+        currentAvatar={draft.avatar} currentAvatarColor={draft.avatarColor}
+        onClose={() => setPickerOpen(false)} onApply={(next) => onPatch({ avatar: next.avatar, avatarColor: next.avatarColor })}
+      />
     </div>
   );
 }

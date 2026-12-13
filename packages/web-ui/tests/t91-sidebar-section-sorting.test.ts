@@ -424,13 +424,17 @@ test('PartnersRosterSection (expanded + collapsed 36px strip) and GroupChatsSect
     onActivatePartner: () => undefined,
   };
 
-  // Expanded + collapsed strip under 'updated': Zed (12:00) before Amy (10:00)
+  // Expanded + collapsed strip under 'updated': Zed (12:00) before Amy (10:00), with sort + add actions in header
   const expandedUpdated = renderToStaticMarkup(createElement(PartnersRosterSection, { ...partnersProps, collapsed: false, partnerSortBy: 'updated' }));
   assert.ok(expandedUpdated.includes('data-testid="partners-sort-btn"'));
+  assert.ok(expandedUpdated.includes('data-testid="partners-add-btn"'));
+  assert.ok(expandedUpdated.includes('aria-label="新建伙伴"'));
+  assert.ok(expandedUpdated.indexOf('data-testid="partners-sort-btn"') < expandedUpdated.indexOf('data-testid="partners-add-btn"'));
   assert.ok(expandedUpdated.includes('aria-haspopup="menu"'));
   assert.ok(expandedUpdated.indexOf('Zed 伙伴') < expandedUpdated.indexOf('Amy 伙伴'));
 
   const stripUpdated = renderToStaticMarkup(createElement(PartnersRosterSection, { ...partnersProps, collapsed: true, partnerSortBy: 'updated' }));
+  assert.ok(stripUpdated.includes('data-testid="partners-add-btn"'));
   assert.ok(stripUpdated.indexOf('aria-label="Zed 伙伴"') < stripUpdated.indexOf('aria-label="Amy 伙伴"'));
 
   // Expanded + collapsed strip under 'name': Amy before Zed
@@ -516,6 +520,11 @@ test('T91 CSS tokens, SectionSortMenu wiring, AST budgets (<=500L, <=300L new mo
   assert.match(menuSrc, /Escape/);
   assert.match(menuSrc, /stopPropagation/);
   assert.equal(menuSrc.includes('backdrop-filter'), false);
+
+  const rosterSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'features/sidebar/PartnersRosterSection.tsx'), 'utf8');
+  assert.match(rosterSrc, /data-testid="partners-add-btn"/);
+  assert.match(rosterSrc, /<CreatePartnerDialog/);
+  assert.match(rosterSrc, /openPartnerSettingsDrawer/);
 
   const paneSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'features/sidebar/SidebarPane.tsx'), 'utf8');
   assert.match(paneSrc, /useSidebarSectionSort/);

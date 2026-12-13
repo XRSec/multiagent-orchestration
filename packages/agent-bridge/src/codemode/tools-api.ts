@@ -76,6 +76,7 @@ import {
   type WorkflowStageStatusInput,
 } from './workflow-tools.ts';
 import { createCodemodeDispatchTools, type CodemodeDispatchTools, type GroupDispatchToolBridge } from './dispatch-tools.ts';
+import { createCodemodePeerCommsTools, type CodemodePeerCommsTools, type PeerCommsToolBridge } from './peer-comms-tools.ts';
 import { describeCodemodeTools, type DescribeCodemodeToolsResult } from './tool-schemas.ts';
 
 export {
@@ -98,11 +99,12 @@ export {
   type WorkflowControlActionInput, type WorkflowRuntimeBridge,
   type WorkflowStageDefInput, type WorkflowStageStatusInput,
   createCodemodeDispatchTools, type CodemodeDispatchTools, type GroupDispatchToolBridge,
+  createCodemodePeerCommsTools, type CodemodePeerCommsTools, type PeerCommsToolBridge,
   type McpToolDescriptor, type CodemodeSkillToolInput, type CodemodeSkillReadResult,
 };
 
 export interface CodemodeToolsApi
-  extends CodemodeSkillAndMcpTools, CodemodeBoardTools, CodemodeHarnessTools, CodemodeControlTools, CodemodeWorkflowTools, CodemodeDispatchTools {
+  extends CodemodeSkillAndMcpTools, CodemodeBoardTools, CodemodeHarnessTools, CodemodeControlTools, CodemodeWorkflowTools, CodemodeDispatchTools, CodemodePeerCommsTools {
   run_readonly_cmd?(input: {
     command: string;
     args?: readonly string[];
@@ -138,6 +140,7 @@ export interface CreateCodemodeToolsApiOptions {
   controlBridge?: MbotControlBridge;
   readonly workflow?: WorkflowRuntimeBridge;
   readonly dispatchBridge?: GroupDispatchToolBridge;
+  readonly peerCommsBridge?: PeerCommsToolBridge;
   mcpCallTimeoutMs?: number;
   customMcpInvoker?: (input: {
     binding: RuntimeMcpBinding;
@@ -185,6 +188,7 @@ export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): 
       isReadonlyScout: options.isReadonlyScout,
     }),
     ...createCodemodeDispatchTools(options.dispatchBridge),
+    ...createCodemodePeerCommsTools(options.peerCommsBridge ?? options.dispatchBridge?.peerComms),
     async run_readonly_cmd(input) {
       return executeReadonlyCli({
         command: input.command,

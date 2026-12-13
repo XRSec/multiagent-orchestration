@@ -8,6 +8,9 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RemoteAuthSessionSummary } from '../contracts.ts';
+import { RemoteSessionScopeSchema, type RemoteSessionScope } from '../contracts-remote-access.ts';
+import { TERMINAL_WS_TICKET_TTL_MS } from '../contracts-terminal.ts';
+import { GroupInviteStore } from './group-invite-store.ts';
 
 export const SESSION_COOKIE_NAME = 'mbot_session';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -25,6 +28,7 @@ export interface RemoteAuthSessionRecord {
   readonly createdAt: string;
   lastSeenAt: string;
   readonly expiresAt: string;
+  readonly scope?: RemoteSessionScope;
 }
 
 export interface RemotePairCodeRecord {
@@ -34,6 +38,12 @@ export interface RemotePairCodeRecord {
 }
 
 export interface RemoteSseTicketRecord {
+  readonly ticket: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+export interface RemoteWsTicketRecord {
   readonly ticket: string;
   readonly createdAt: string;
   readonly expiresAt: string;
@@ -57,7 +67,8 @@ function isValidSessionRecord(raw: unknown): raw is RemoteAuthSessionRecord {
   const r = raw as Record<string, unknown>;
   const hasIds = SESSION_REQUIRED_NONEMPTY_KEYS.every((k) => typeof r[k] === 'string' && r[k].length > 0);
   const hasMeta = SESSION_REQUIRED_STRING_KEYS.every((k) => typeof r[k] === 'string');
-  return hasIds && hasMeta;
+  const hasScope = r.scope === undefined || RemoteSessionScopeSchema.safeParse(r.scope).success;
+  return hasIds && hasMeta && hasScope;
 }
 
 export function toSessionSummary(record: RemoteAuthSessionRecord, currentSessionId?: string | null): RemoteAuthSessionSummary {
@@ -69,19 +80,24 @@ export function toSessionSummary(record: RemoteAuthSessionRecord, currentSession
     lastSeenAt: record.lastSeenAt,
     expiresAt: record.expiresAt,
     ...(currentSessionId ? { current: record.id === currentSessionId } : {}),
+    ...(record.scope ? { scope: record.scope } : {}),
   };
 }
 
 export class RemoteAuthSessionStore {
+  readonly #stateDir: string | undefined;
   readonly #filePath: string | null;
   readonly #now: () => number;
   readonly #sessionsById = new Map<string, RemoteAuthSessionRecord>();
   readonly #sessionIdByToken = new Map<string, string>();
   readonly #pairCodes = new Map<string, RemotePairCodeRecord>();
   readonly #sseTickets = new Map<string, RemoteSseTicketRecord>();
+  readonly #wsTickets = new Map<string, RemoteWsTicketRecord>();
   readonly #failuresByIp = new Map<string, number[]>();
+  #invites: GroupInviteStore | null = null;
 
   constructor(options?: RemoteAuthSessionStoreOptions) {
+    this.#stateDir = options?.stateDir;
     this.#filePath = options?.stateDir ? path.join(path.resolve(options.stateDir), 'remote-sessions.json') : null;
     this.#now = options?.now ?? (() => Date.now());
     this.loadFromDisk();
@@ -91,7 +107,14 @@ export class RemoteAuthSessionStore {
     return this.#filePath;
   }
 
-  createSession(meta: { userAgent: string; remoteIp: string }): RemoteAuthSessionRecord {
+  get invites(): GroupInviteStore {
+    if (!this.#invites) {
+      this.#invites = new GroupInviteStore({ stateDir: this.#stateDir, now: this.#now });
+    }
+    return this.#invites;
+  }
+
+  createSession(meta: { userAgent: string; remoteIp: string; scope?: RemoteSessionScope }): RemoteAuthSessionRecord {
     this.pruneExpiredSessions(false);
     const nowMs = this.#now();
     const nowIso = new Date(nowMs).toISOString();
@@ -104,6 +127,7 @@ export class RemoteAuthSessionStore {
       createdAt: nowIso,
       lastSeenAt: nowIso,
       expiresAt,
+      ...(meta.scope ? { scope: meta.scope } : {}),
     };
     this.#sessionsById.set(record.id, record);
     this.#sessionIdByToken.set(record.token, record.id);
@@ -139,6 +163,17 @@ export class RemoteAuthSessionStore {
     if (!token) return false;
     const sessionId = this.#sessionIdByToken.get(token);
     return sessionId ? this.revokeSessionById(sessionId) : false;
+  }
+
+  revokeOtherSessions(keepSessionId?: string | null): number {
+    let revokedCount = 0;
+    for (const record of [...this.#sessionsById.values()]) {
+      if (keepSessionId && record.id === keepSessionId) continue;
+      this.deleteSessionRecord(record);
+      revokedCount += 1;
+    }
+    if (revokedCount > 0) this.persistToDisk();
+    return revokedCount;
   }
 
   listSessions(currentSessionId?: string | null): RemoteAuthSessionSummary[] {
@@ -189,6 +224,28 @@ export class RemoteAuthSessionStore {
     const record = this.#sseTickets.get(trimmed);
     if (!record) return false;
     this.#sseTickets.delete(trimmed);
+    return Date.parse(record.expiresAt) > this.#now();
+  }
+
+  createWsTicket(): RemoteWsTicketRecord {
+    this.pruneExpiredTickets(this.#wsTickets);
+    const nowMs = this.#now();
+    const record: RemoteWsTicketRecord = {
+      ticket: randomBytes(24).toString('base64url'),
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + TERMINAL_WS_TICKET_TTL_MS).toISOString(),
+    };
+    this.#wsTickets.set(record.ticket, record);
+    return record;
+  }
+
+  consumeWsTicket(ticket: string | undefined): boolean {
+    this.pruneExpiredTickets(this.#wsTickets);
+    const trimmed = ticket?.trim() ?? '';
+    if (!trimmed) return false;
+    const record = this.#wsTickets.get(trimmed);
+    if (!record) return false;
+    this.#wsTickets.delete(trimmed);
     return Date.parse(record.expiresAt) > this.#now();
   }
 
@@ -244,9 +301,13 @@ export class RemoteAuthSessionStore {
   }
 
   private pruneExpiredSseTickets(): void {
+    this.pruneExpiredTickets(this.#sseTickets);
+  }
+
+  private pruneExpiredTickets(map: Map<string, { readonly expiresAt: string }>): void {
     const nowMs = this.#now();
-    for (const [ticket, record] of this.#sseTickets.entries()) {
-      if (Date.parse(record.expiresAt) <= nowMs) this.#sseTickets.delete(ticket);
+    for (const [ticket, record] of map.entries()) {
+      if (Date.parse(record.expiresAt) <= nowMs) map.delete(ticket);
     }
   }
 

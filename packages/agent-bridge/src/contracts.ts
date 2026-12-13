@@ -14,6 +14,7 @@ import type {
   AgyAuthErrorDiagnostics, AgyForkCapabilities, AgyModelFallbackNotice,
   AgyReauthKind, ForkExternalSessionRequest, ForkExternalSessionResult,
 } from './contracts-agy-1528.ts';
+import { AvatarHueSchema, AvatarValueSchema } from './contracts-avatar.ts';
 
 // ---------------------------------------------------------------------------
 // Harness & Model Identifiers
@@ -96,6 +97,8 @@ export const PartnerManifestSchema = z.object({
   mcpServers: z.array(z.string().min(1)),
   mbotControlEnabled: z.boolean().optional(),
   guideOnly: z.boolean().optional(),
+  avatar: AvatarValueSchema.optional(),
+  avatarColor: AvatarHueSchema.optional(),
   tags: z.array(z.string().min(1)).optional(),
 });
 export type PartnerManifest = z.infer<typeof PartnerManifestSchema>;
@@ -324,11 +327,10 @@ export type SteerFallbackReason =
 
 export type PermissionPolicy = 'ask' | 'auto-allow';
 
-export interface PermissionOption {
-  optionId: string;
-  name: string;
-  kind?: string;
-}
+export interface PermissionOption { optionId: string; name: string; kind?: string; }
+export interface PermissionQuestionOption { label: string; description?: string; }
+export interface PermissionQuestionItem { question: string; header?: string; options: PermissionQuestionOption[]; multiSelect?: boolean; }
+export interface PermissionResponseInput { requestId: string; optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string; }
 
 export interface NormalizedTurnEventBase {
   seq: number;
@@ -347,7 +349,7 @@ export type NormalizedTurnEvent = NormalizedTurnEventBase &
     | { kind: 'tool_call'; call: NormalizedToolCall }
     | { kind: 'tool_call_update'; call: NormalizedToolCall }
     | { kind: 'steer_applied'; text: string; outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }
-    | { kind: 'permission_requested'; requestId: string; toolName: string; summary: string; options: PermissionOption[] }
+    | { kind: 'permission_requested'; requestId: string; toolName: string; summary: string; options: PermissionOption[]; questions?: PermissionQuestionItem[]; autoResolved?: boolean }
     | { kind: 'permission_resolved'; requestId: string; outcome: 'selected' | 'cancelled'; optionId?: string }
     | { kind: 'turn_completed'; stopReason: string; usage?: TurnUsageMetrics; acpMessageId?: string; modelFallbackNotice?: AgyModelFallbackNotice }
     | { kind: 'turn_error'; code: string; message: string; reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics }
@@ -416,7 +418,7 @@ export interface HarnessSessionHandle {
   forkExternalSession?(request: ForkExternalSessionRequest): Promise<ForkExternalSessionResult>;
   sendPrompt(input: { turnId?: string; text: string; attachments?: readonly ImageAttachment[] }): Promise<{ turnId: string }>;
   steer(input: { text: string; attachments?: readonly ImageAttachment[] }): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }>;
-  respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean }): Promise<void>;
+  respondPermission(input: PermissionResponseInput): Promise<void>;
   updateSessionConfig(patch: SessionRuntimeConfigPatch): Promise<void>;
   abort(): Promise<void>;
   close(): Promise<void>;
@@ -482,3 +484,4 @@ export type {
   AgyAuthErrorDiagnostics, AgyForkCapabilities, AgyModelFallbackNotice,
   AgyReauthKind, ForkExternalSessionRequest, ForkExternalSessionResult,
 } from './contracts-agy-1528.ts';
+export * from './contracts-avatar.ts';

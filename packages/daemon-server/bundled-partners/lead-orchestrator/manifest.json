@@ -2,6 +2,7 @@
   "id": "lead-orchestrator",
   "name": "lead-orchestrator",
   "description": "Two-Tier Neon Principal Architect & Execution Lead. Handles <=3 file or tightly-coupled work inline on Neon, delegates >=4 file slices to 1-2 thick Hydrogen (High) lead-code workers via native invoke_subagent, and maintains Blackboard + 120K/160K Epoch Rollover hygiene.",
+  "avatar": "mbot://avatar/icon/orchestrator",
   "modelTier": "inherit",
   "defaultHarness": "agy",
   "defaultModel": "gemini-4-neon",

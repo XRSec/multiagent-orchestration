@@ -27,10 +27,35 @@ export { ClaudeCodePartnerCompiler } from './claude-code-compiler.ts';
 export {
   buildHarnessSubagentBindingBlock,
   compileByteZeroSystemPrompt,
+  compilePartitionedSystemPrompt,
   GROUP_BLACKBOARD_CONTRACT,
   GROUP_BLACKBOARD_CONTRACT_LINES,
   hasSubagentOrchestrationTools,
+  type CompileByteZeroSystemPromptInput,
+  type CompiledSystemPromptResult,
 } from './compute-lease.ts';
+export {
+  applyReplaceTemplate,
+  assemblePartitionedPrompt,
+  assemblePartitionedPromptWithMetadata,
+  assertValidReplaceTemplate,
+  computePromptBuiltGen,
+  finalizePromptForWire,
+  PROMPT_CACHE_BOUNDARY,
+  PromptBuildGenerationCache,
+  splitAtPromptCacheBoundary,
+  type AssemblePartitionedPromptInput,
+  type PartitionedPromptMetadata,
+  type PromptBuildGenCacheStats,
+  type PromptBuildGenEntry,
+  type PromptCacheBoundarySplit,
+} from './prompt-cache-boundary.ts';
+export {
+  formatAvailableSkillsIndex,
+  formatCompactAvailableSkillsXml,
+  partitionSkillsByPinning,
+  type CompactSkillIndexEntry,
+} from './skill-projection-helper.ts';
 export {
   isModelValidForHarness,
   resolvePartnerHarnessModel,

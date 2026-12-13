@@ -20,6 +20,7 @@ import type { MessagesRewoundStreamPayload, QueueUpdatedStreamPayload } from './
 import type { WorkflowUpdatedStreamPayload } from './workflow.ts';
 import type { GroupWakeUpdatedPayload, TurnTrajectorySegment } from './t46.ts';
 import type { NotificationStreamPayload } from './notifications.ts';
+import type { AvatarHue } from './media.ts';
 
 export * from './imports.ts';
 export type {
@@ -47,6 +48,7 @@ export * from './workflow.ts';
 export * from './t46.ts';
 export * from './plugins.ts';
 export * from './notifications.ts';
+export * from './media.ts';
 
 export const HARNESS_IDS = ['agy', 'claude-code'] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
@@ -115,6 +117,8 @@ export interface RegisteredPartnerRecord {
   delegatesTo?: readonly string[];
   readonly mbotControlEnabled?: boolean;
   readonly guideOnly?: boolean;
+  readonly avatar?: string | null;
+  readonly avatarColor?: AvatarHue | null;
 }
 
 export interface ConversationMemberRecord {
@@ -163,6 +167,7 @@ export interface PermissionTicketRecord {
   toolName: string;
   summary: string;
   options: PermissionOption[];
+  questions?: Array<{ question: string; header?: string; options: Array<{ label: string; description?: string }>; multiSelect?: boolean }>;
   status: 'pending' | 'selected' | 'cancelled';
   selectedOptionId?: string;
   createdAt: string;
@@ -367,6 +372,7 @@ export interface CreateConversationInput {
   effortLevel?: EffortLevel | null;
   ultracode?: boolean;
   permissionMode?: PermissionMode | null;
+  meta?: Record<string, unknown>;
 }
 
 export interface CreateThreadInput {
@@ -411,10 +417,7 @@ export interface CreateTaskHandoffInput {
   deliveryMode?: MessageDeliveryMode;
 }
 
-export interface PermissionRespondInput {
-  optionId?: string;
-  cancelled?: boolean;
-}
+export interface PermissionRespondInput { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string; }
 
 export interface SteerSessionResult {
   outcome: 'injected' | 'fallback_queued';

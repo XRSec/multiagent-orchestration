@@ -11,6 +11,7 @@ import type {
   TopicThreadRecord,
   TurnTrajectorySegment,
 } from '../../types/index.ts';
+import { hasLiveTurnProcessContent } from './liveTurnProcessStore.ts';
 import type { MergedTimelineEntry } from './timelineMerge.ts';
 
 export type ChatVirtualRow =
@@ -29,6 +30,16 @@ export type ChatVirtualRow =
       readonly kind: 'active_turn_slice';
       readonly key: string;
       readonly entry: Extract<MergedTimelineEntry, { kind: 'active_turn_slice' }>;
+      readonly processExpanded?: boolean;
+      readonly estimateHeight: number;
+    }
+  | {
+      readonly kind: 'active_turn_process_bar';
+      readonly key: string;
+      readonly turn: ActivePartnerTurn;
+      readonly isFirstInTurn: boolean;
+      readonly isContinuationSlice: boolean;
+      readonly expanded: boolean;
       readonly estimateHeight: number;
     }
   | {
@@ -41,12 +52,14 @@ export type ChatVirtualRow =
       readonly isContinuationSlice: boolean;
       readonly isLastInTurn: boolean;
       readonly hasLaterToolsInTurn: boolean;
+      readonly flatTools?: boolean;
       readonly estimateHeight: number;
     }
   | {
       readonly kind: 'active_turn_footer';
       readonly key: string;
       readonly turn: ActivePartnerTurn;
+      readonly processExpanded?: boolean;
       readonly estimateHeight: number;
     }
   | { readonly kind: 'handoff_cluster'; readonly key: string; readonly estimateHeight: number }
@@ -64,6 +77,7 @@ export interface BuildChatVirtualRowsInput {
   readonly hasHandoffs: boolean;
   readonly fallbackPermissions: readonly PermissionTicketRecord[];
   readonly hasExtraFooter: boolean;
+  readonly expandedLiveTurnIds?: ReadonlySet<string>;
 }
 
 export function estimateMessageRowHeight(message: ChatMessageRecord): number {
@@ -89,12 +103,19 @@ function estimateActiveSliceHeight(entry: Extract<MergedTimelineEntry, { kind: '
   return entry.segments.reduce((sum, seg) => sum + estimateSegmentHeight(seg), 52);
 }
 
+function isVisibleTextSegment(seg: TurnTrajectorySegment): boolean {
+  if (seg.kind !== 'text') return false;
+  const trimmed = seg.text.trim();
+  return trimmed.length > 0 && trimmed !== 'NO_REPLY';
+}
+
 function buildTurnSegmentRow(
   entry: Extract<MergedTimelineEntry, { kind: 'active_turn_slice' }>,
   segIdx: number,
+  options?: { isFirstInTurn?: boolean; flatTools?: boolean },
 ): ChatVirtualRow {
   const seg = entry.segments[segIdx];
-  const isFirstInTurn = entry.isFirstSlice && segIdx === 0;
+  const isFirstInTurn = options?.isFirstInTurn ?? (entry.isFirstSlice && segIdx === 0);
   const isLastInTurn = entry.isLastSlice && segIdx === entry.segments.length - 1;
   const hasLaterToolsInTurn =
     Boolean(entry.hasLaterToolsInTurn) || entry.segments.slice(segIdx + 1).some((s) => s.kind === 'tools');
@@ -108,29 +129,71 @@ function buildTurnSegmentRow(
     isContinuationSlice: !entry.isFirstSlice,
     isLastInTurn,
     hasLaterToolsInTurn,
+    ...(options?.flatTools ? { flatTools: true } : {}),
     estimateHeight: estimateSegmentHeight(seg) + (isFirstInTurn ? 32 : 8),
   };
+}
+
+function shouldSkipSegmentWhenCollapsed(seg: TurnTrajectorySegment, collapseControlled: boolean, isExpanded: boolean): boolean {
+  return collapseControlled && !isExpanded && !isVisibleTextSegment(seg);
+}
+
+function buildTurnProcessBarRow(entry: Extract<MergedTimelineEntry, { kind: 'active_turn_slice' }>, expanded: boolean): ChatVirtualRow {
+  return {
+    kind: 'active_turn_process_bar',
+    key: `${entry.key}::process-bar`,
+    turn: entry.turn,
+    isFirstInTurn: true,
+    isContinuationSlice: false,
+    expanded,
+    estimateHeight: 62,
+  };
+}
+
+function appendMultiSegmentTurnRows(
+  rows: ChatVirtualRow[],
+  entry: Extract<MergedTimelineEntry, { kind: 'active_turn_slice' }>,
+  expandedLiveTurnIds?: ReadonlySet<string>,
+): void {
+  const collapseControlled = expandedLiveTurnIds !== undefined;
+  const isExpanded = !collapseControlled || expandedLiveTurnIds.has(entry.turn.turnId);
+  let headerEmitted = !entry.isFirstSlice;
+  if (collapseControlled && entry.isFirstSlice && hasLiveTurnProcessContent(entry.turn)) {
+    rows.push(buildTurnProcessBarRow(entry, isExpanded));
+    headerEmitted = true;
+  }
+  for (let i = 0; i < entry.segments.length; i += 1) {
+    if (shouldSkipSegmentWhenCollapsed(entry.segments[i], collapseControlled, isExpanded)) continue;
+    rows.push(buildTurnSegmentRow(entry, i, { isFirstInTurn: !headerEmitted, flatTools: collapseControlled }));
+    headerEmitted = true;
+  }
+  if (!entry.isLastSlice) return;
+  rows.push({
+    kind: 'active_turn_footer',
+    key: `${entry.key}::footer`,
+    turn: entry.turn,
+    ...(collapseControlled ? { processExpanded: isExpanded } : {}),
+    estimateHeight: entry.turn.status === 'error' ? 68 : 1,
+  });
 }
 
 function appendActiveTurnRows(
   rows: ChatVirtualRow[],
   entry: Extract<MergedTimelineEntry, { kind: 'active_turn_slice' }>,
+  expandedLiveTurnIds?: ReadonlySet<string>,
 ): void {
   if (entry.fallbackUnsegmented || entry.segments.length <= 1) {
-    rows.push({ kind: 'active_turn_slice', key: entry.key, entry, estimateHeight: estimateActiveSliceHeight(entry) });
+    const processExpanded = expandedLiveTurnIds !== undefined ? expandedLiveTurnIds.has(entry.turn.turnId) : undefined;
+    rows.push({
+      kind: 'active_turn_slice',
+      key: entry.key,
+      entry,
+      ...(processExpanded !== undefined ? { processExpanded } : {}),
+      estimateHeight: estimateActiveSliceHeight(entry),
+    });
     return;
   }
-  for (let i = 0; i < entry.segments.length; i += 1) {
-    rows.push(buildTurnSegmentRow(entry, i));
-  }
-  if (entry.isLastSlice) {
-    rows.push({
-      kind: 'active_turn_footer',
-      key: `${entry.key}::footer`,
-      turn: entry.turn,
-      estimateHeight: entry.turn.status === 'error' ? 68 : 1,
-    });
-  }
+  appendMultiSegmentTurnRows(rows, entry, expandedLiveTurnIds);
 }
 
 function appendMessageEntryRows(
@@ -164,7 +227,7 @@ export function buildChatVirtualRows(input: BuildChatVirtualRowsInput): ChatVirt
   if (!input.hasContent) rows.push({ kind: 'empty', key: 'empty', estimateHeight: 96 });
   for (const entry of input.timelineEntries) {
     if (entry.kind === 'message') appendMessageEntryRows(rows, entry, input);
-    else appendActiveTurnRows(rows, entry);
+    else appendActiveTurnRows(rows, entry, input.expandedLiveTurnIds);
   }
   if (input.hasHandoffs) rows.push({ kind: 'handoff_cluster', key: `handoffs-${input.conversationId}`, estimateHeight: 110 });
   for (const ticket of input.fallbackPermissions) {

@@ -153,6 +153,12 @@ test('Toast and CommandPaletteDialog are exported, mounted in App.tsx, and adher
   assert.match(appSource, /<CommandPaletteDialog\b/);
   assert.match(appSource, /<ToastContainer\s*\/>/);
 
+  const toastCss = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/components/ui/toast.css'), 'utf8');
+  const containerBlock = toastCss.match(/\.mbot-toast-container\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  assert.match(containerBlock, /top:\s*calc\(var\(--content-header-h,\s*46px\)\s*\+\s*10px\)/);
+  assert.match(containerBlock, /right:\s*16px/);
+  assert.match(containerBlock, /align-items:\s*flex-end/);
+
   const ownedFiles = [
     'src/components/ui/Toast.tsx',
     'src/components/ui/ToastContainer.tsx',

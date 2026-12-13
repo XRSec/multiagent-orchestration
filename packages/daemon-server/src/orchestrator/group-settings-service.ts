@@ -11,6 +11,7 @@ import {
   GroupSettingsError,
   UpdateGroupMemberInputSchema,
   UpdateGroupSettingsInputSchema,
+  syncConversationNotificationMeta,
   type AddGroupMemberInput,
   type ConversationRecord,
   type DaemonGroupSettingsFacade,
@@ -20,6 +21,7 @@ import {
 } from '../contracts.ts';
 import { ConversationMemberStore } from '../db/conversation-member-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import type { MediaService } from '../media/media-service.ts';
 import { ensureBuiltInPartnerRecord, inferHarnessFromPartnerAlias } from './conversation-runtime-helpers.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
@@ -27,6 +29,7 @@ import type { PartnerSessionPool } from './session-pool.ts';
 export interface GroupSettingsServiceOptions {
   readonly store: DaemonSqliteStore;
   readonly sessionPool: PartnerSessionPool;
+  readonly mediaService?: MediaService;
   readonly reloadPartners: () => Promise<RegisteredPartnerRecord[]>;
   readonly emitConversationUpserted: (conversation: ConversationRecord) => void;
 }
@@ -56,6 +59,7 @@ export class GroupSettingsService implements DaemonGroupSettingsFacade {
   readonly #store: DaemonSqliteStore;
   readonly #memberStore: ConversationMemberStore;
   readonly #sessionPool: PartnerSessionPool;
+  readonly #mediaService?: MediaService;
   readonly #reloadPartners: () => Promise<RegisteredPartnerRecord[]>;
   readonly #emitConversationUpserted: (conversation: ConversationRecord) => void;
 
@@ -63,6 +67,7 @@ export class GroupSettingsService implements DaemonGroupSettingsFacade {
     this.#store = options.store;
     this.#memberStore = new ConversationMemberStore(options.store);
     this.#sessionPool = options.sessionPool;
+    this.#mediaService = options.mediaService;
     this.#reloadPartners = options.reloadPartners;
     this.#emitConversationUpserted = options.emitConversationUpserted;
   }
@@ -70,7 +75,15 @@ export class GroupSettingsService implements DaemonGroupSettingsFacade {
   async updateGroupSettings(conversationId: string, input: UpdateGroupSettingsInput): Promise<ConversationRecord> {
     const parsed = parseInput(UpdateGroupSettingsInputSchema, input);
     const before = this.#memberStore.assertGroupConversation(conversationId);
-    const updated = this.#memberStore.updateGroupSettings(conversationId, parsed);
+    const { notifications, ...memberPatch } = parsed;
+    const hasMemberPatch = Object.values(memberPatch).some((v) => v !== undefined);
+    let updated = hasMemberPatch ? this.#memberStore.updateGroupSettings(conversationId, memberPatch) : before;
+    if (notifications !== undefined) {
+      const syncedMeta = syncConversationNotificationMeta(updated.meta, { notifications });
+      updated = this.#store.updateConversation(conversationId, { meta: syncedMeta });
+    }
+    const avatarVal = typeof updated.meta?.avatar === 'string' ? updated.meta.avatar : null;
+    this.#mediaService?.syncGroupAvatarRef(conversationId, avatarVal);
     if (didDirectoriesChange(before, updated)) {
       await this.#sessionPool.closeConversationSessions(conversationId);
     }

@@ -2,6 +2,7 @@
   "id": "tunnelflow",
   "name": "TunnelFlow",
   "description": "专职开发与维护 TunnelFlow（Tauri v2 / Rust / React 19 / TypeScript 跨平台 SSH 隧道与端口转发管理器）",
+  "avatar": "mbot://avatar/icon/tunnel",
   "modelTier": "inherit",
   "defaultHarness": "agy",
   "defaultModel": "gemini-4-hydrogen",

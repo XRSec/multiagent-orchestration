@@ -5,8 +5,18 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./desktopBridge.ts, ./notificationPreferences.ts.
  */
 import type { DaemonStreamEnvelope, NotificationKind, NotificationRecord } from '../types/index.ts';
-import { isTauriDesktopRuntime, type DesktopDocumentLike, type DesktopWindowLike } from './desktopBridge.ts';
+import {
+  isTauriDesktopRuntime,
+  showNotchNotification,
+  type DesktopDocumentLike,
+} from './desktopBridge.ts';
 import { readNotificationEnabled } from './notificationPreferences.ts';
+import {
+  playInAppNotificationSound,
+  resolveNotificationSoundTone,
+  type NotificationSoundTone,
+  type NotificationSoundWindowLike,
+} from './notificationSound.ts';
 
 export type NotificationToastKind = 'info' | 'warning' | 'error';
 
@@ -29,7 +39,7 @@ export interface BrowserNotificationConstructorLike {
   requestPermission?: () => Promise<string>;
 }
 
-export interface NotificationWindowLike extends DesktopWindowLike {
+export interface NotificationWindowLike extends NotificationSoundWindowLike {
   Notification?: BrowserNotificationConstructorLike | null;
   focus?: () => void;
   isSecureContext?: boolean;
@@ -47,6 +57,7 @@ export interface NotificationDispatchRuntime {
   doc?: NotificationDocumentLike | null;
   enabled?: boolean;
   onToast?: NotificationToastSink | null;
+  onPlaySound?: ((tone: NotificationSoundTone, notification: NotificationRecord) => void | Promise<void>) | null;
 }
 
 export interface NotificationDispatchContext {
@@ -236,8 +247,24 @@ export async function dispatchNotificationForStreamEnvelope(
   if (shouldSuppressNotificationForActiveView(notification, isWindowFocused, context)) return false;
 
   if (isTauriDesktopRuntime(win)) {
-    if (await invokeDesktopNativeNotification(win, notification)) {
+    void showNotchNotification(
+      {
+        kind: notification.kind,
+        title: notification.title,
+        body: notification.body,
+        conversationId: notification.conversationId ?? null,
+        threadId: notification.threadId ?? null,
+      },
+      win,
+    );
+    const nativeDelivered = await invokeDesktopNativeNotification(win, notification);
+    if (nativeDelivered) {
       return true;
+    }
+    if (runtime && 'onPlaySound' in runtime) {
+      void runtime.onPlaySound?.(resolveNotificationSoundTone(notification.kind), notification);
+    } else {
+      void playInAppNotificationSound(notification.kind, { win });
     }
     return dispatchHttpFallback(win, doc, notification, true, runtime);
   }

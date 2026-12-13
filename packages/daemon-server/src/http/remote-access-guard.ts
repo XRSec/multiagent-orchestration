@@ -11,6 +11,7 @@ import {
   normalizeAllowedDomainEntry,
   type DaemonServiceFacade,
   type RemoteAccessSettings,
+  type RemoteSessionScope,
 } from '../contracts.ts';
 import { SESSION_COOKIE_NAME, type RemoteAuthSessionStore } from './remote-auth-store.ts';
 import { isPrivateLanOrTailscaleHost } from './remote-network-allowlist.ts';
@@ -25,11 +26,38 @@ const ALLOWED_BIND_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0', 
 const LOOPBACK_CORS_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const LOOPBACK_HOST_PATTERN = /^(localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
 const HOSTNAME_WITH_PORT_PATTERN = /^([a-z0-9.-]+|\[[a-f0-9:]+\])(?::(\d{1,5}))?$/i;
-const AUTH_EXEMPT_API_PATHS = new Set(['/api/auth/status', '/api/auth/login', '/api/auth/redeem', '/api/health']);
+const AUTH_EXEMPT_API_PATHS = new Set([
+  '/api/auth/status',
+  '/api/auth/login',
+  '/api/auth/redeem',
+  '/api/auth/invites/redeem',
+  '/api/health',
+]);
+const SCOPED_ALWAYS_ALLOWED_PATHS = new Set([
+  '/api/auth/status',
+  '/api/auth/logout',
+  '/api/auth/sse-ticket',
+  '/api/health',
+]);
+const SCOPED_READ_SUBPATHS = new Set(['', 'messages', 'blackboard']);
+const SCOPED_COLLAB_WRITE_SUBPATHS = new Set(['messages', 'btw']);
 
 export type RemoteAuthCheckResult =
-  | { readonly ok: true; readonly isLocal: boolean; readonly sessionId?: string }
+  | {
+      readonly ok: true;
+      readonly isLocal: boolean;
+      readonly sessionId?: string;
+      readonly sessionScope?: RemoteSessionScope;
+    }
   | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string };
+
+export type ScopedSessionRouteResult =
+  | { readonly allowed: true }
+  | {
+      readonly allowed: false;
+      readonly code: 'SCOPED_INVITE_READ_ONLY' | 'SCOPED_INVITE_FORBIDDEN';
+      readonly message: string;
+    };
 
 export function isAllowedBindHost(host: string): boolean {
   return ALLOWED_BIND_HOSTS.has(host);
@@ -253,15 +281,73 @@ export function validateRemoteRequestCredentials(
   req: IncomingMessage,
   remoteAccess: RemoteAccessSettings,
   authStore: RemoteAuthSessionStore,
-): { valid: boolean; sessionId?: string } {
+): { valid: boolean; sessionId?: string; sessionScope?: RemoteSessionScope } {
   const sessionToken = extractSessionTokenFromRequest(req);
   const session = authStore.validateSessionToken(sessionToken);
-  if (session) return { valid: true, sessionId: session.id };
+  if (session) {
+    return {
+      valid: true,
+      sessionId: session.id,
+      ...(session.scope ? { sessionScope: session.scope } : {}),
+    };
+  }
   const bearer = extractBearerToken(req.headers.authorization);
   if (bearer && remoteAccess.password.length > 0 && timingSafeStringEqual(bearer, remoteAccess.password)) {
     return { valid: true };
   }
   return { valid: false };
+}
+
+function parseScopedConversationRoute(pathname: string): { conversationId: string; subPath: string } | null {
+  const prefix = '/api/conversations/';
+  if (!pathname.startsWith(prefix)) return null;
+  const parts = pathname.slice(prefix.length).split('/');
+  if (parts.length === 0 || !parts[0]) return null;
+  let conversationId = parts[0];
+  try {
+    conversationId = decodeURIComponent(parts[0]);
+  } catch {
+    // Keep raw segment if percent-encoding is malformed.
+  }
+  return { conversationId, subPath: parts.slice(1).join('/') };
+}
+
+export function enforceScopedSessionRoute(
+  method: string,
+  pathname: string,
+  scope: RemoteSessionScope,
+): ScopedSessionRouteResult {
+  const upperMethod = method.toUpperCase();
+  if (SCOPED_ALWAYS_ALLOWED_PATHS.has(pathname) || (upperMethod === 'GET' && pathname === '/api/events')) {
+    return { allowed: true };
+  }
+  const parsed = parseScopedConversationRoute(pathname);
+  if (!parsed || parsed.conversationId !== scope.conversationId) {
+    return {
+      allowed: false,
+      code: 'SCOPED_INVITE_FORBIDDEN',
+      message: 'Scoped guest invite cannot access this route.',
+    };
+  }
+  const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
+  if (isRead && SCOPED_READ_SUBPATHS.has(parsed.subPath)) {
+    return { allowed: true };
+  }
+  if (scope.role === 'collaborator' && upperMethod === 'POST' && SCOPED_COLLAB_WRITE_SUBPATHS.has(parsed.subPath)) {
+    return { allowed: true };
+  }
+  if (scope.role === 'read_only' && !isRead) {
+    return {
+      allowed: false,
+      code: 'SCOPED_INVITE_READ_ONLY',
+      message: 'Read-only guest invite cannot perform mutations.',
+    };
+  }
+  return {
+    allowed: false,
+    code: 'SCOPED_INVITE_FORBIDDEN',
+    message: 'Scoped guest invite is not permitted to access this route.',
+  };
 }
 
 function extractSseTicketFromRequest(req: IncomingMessage, searchParams?: URLSearchParams): string | undefined {
@@ -282,6 +368,12 @@ export function enforceRemoteAccessAuth(
 ): RemoteAuthCheckResult {
   if (isDirectLoopbackRequest(req)) return { ok: true, isLocal: true };
   if (isAuthExemptPath(pathname)) return { ok: true, isLocal: false };
+  const cred = validateRemoteRequestCredentials(req, remoteAccess, authStore);
+  if (cred.valid && cred.sessionScope) {
+    const scoped = enforceScopedSessionRoute(req.method ?? 'GET', pathname, cred.sessionScope);
+    if (!scoped.allowed) return { ok: false, status: 403, code: scoped.code, message: scoped.message };
+    return { ok: true, isLocal: false, sessionId: cred.sessionId, sessionScope: cred.sessionScope };
+  }
   if (remoteAccess.password.length === 0) {
     return {
       ok: false,
@@ -290,7 +382,6 @@ export function enforceRemoteAccessAuth(
       message: 'Remote access requires configuring a password in Settings first.',
     };
   }
-  const cred = validateRemoteRequestCredentials(req, remoteAccess, authStore);
   if (cred.valid) return { ok: true, isLocal: false, sessionId: cred.sessionId };
   if ((req.method ?? 'GET') === 'GET' && pathname === '/api/events') {
     const sseTicket = extractSseTicketFromRequest(req, searchParams);

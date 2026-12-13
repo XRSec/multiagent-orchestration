@@ -270,8 +270,13 @@ describe('Track T44: Curated bundled partners & groups migration', () => {
       assert.equal(manifest.id, id);
       assert.equal(manifest.name, expectedName);
       assert.equal(manifest.defaultHarness, 'agy');
-      assert.equal(manifest.defaultModel, 'gemini-4-hydrogen');
-      assert.equal(manifest.defaultEffort, 'medium');
+      if (id === 'rea') {
+        assert.equal(manifest.defaultModel, undefined);
+        assert.equal(manifest.defaultEffort, 'high');
+      } else {
+        assert.equal(manifest.defaultModel, 'gemini-4-hydrogen');
+        assert.equal(manifest.defaultEffort, 'medium');
+      }
       assert.equal(manifest.defaultPermissionMode, 'bypass');
       assert.equal(manifest.mainAgent, true);
       assert.equal(manifest.subagent, true);
@@ -286,6 +291,11 @@ describe('Track T44: Curated bundled partners & groups migration', () => {
         assert.equal(Boolean(PartnerMcpConfigSchema.parse(JSON.parse(mcpRaw)).servers.custom_prism), true);
         assert.equal(Boolean(mcpConfig.servers.custom_prism), true);
         assert.equal(Boolean(bundle.privateSkillDirs['prism-browser']), true);
+      } else if (id === 'rea') {
+        assert.deepEqual(manifest.mcpServers, ['rea']);
+        assert.equal(Boolean(PartnerMcpConfigSchema.parse(JSON.parse(mcpRaw)).servers.rea), true);
+        assert.equal(Boolean(mcpConfig.servers.rea), true);
+        assert.equal(Boolean(bundle.privateSkillDirs['reverse-engineer-anything']), true);
       } else {
         assert.deepEqual(manifest.mcpServers, []);
         assert.deepEqual(PartnerMcpConfigSchema.parse(JSON.parse(mcpRaw)), { servers: {} });

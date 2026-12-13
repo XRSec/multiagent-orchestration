@@ -1,3 +1,12 @@
 {
-  "servers": {}
+  "servers": {
+    "rea": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "-e",
+        "(()=>{const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),{pathToFileURL}=require('node:url');const ok=(p)=>{try{const s=fs.statSync(p);if(!s.isFile())return false;if(process.platform!=='win32')fs.accessSync(p,fs.constants.X_OK);return true;}catch{return false;}};const state=process.env.MBOT_STATE_DIR||path.join(os.homedir(),'.mbot');const launcher=process.env.REA_LAUNCHER||path.join(state,'bot-skills','reverse-engineer-anything','scripts','rea-launcher.mjs');if(fs.existsSync(launcher)){import(pathToFileURL(launcher).href).then((m)=>m.launchRea(['mcp'])).catch((e)=>{process.stderr.write(String(e)+'\\n');process.exit(1);});return;}const h=os.homedir(),w=process.platform==='win32',names=w?['rea.cmd','rea.exe','rea.bat','rea']:['rea'];let cmd=(process.env.REA_BIN||'').trim();if(!ok(cmd))cmd='';if(!cmd){for(const d of (process.env.PATH||'').split(path.delimiter)){for(const n of names){const c=path.join(d.trim(),n);if(d.trim()&&ok(c)){cmd=c;break;}}if(cmd)break;}}if(!cmd){for(const c of [path.join(h,'Library','pnpm','bin','rea'),path.join(h,'.local','share','pnpm','rea'),path.join(h,'.npm-global','bin','rea'),path.join(h,'AppData','Local','pnpm','rea.cmd')]){if(ok(c)){cmd=c;break;}}}const args=cmd?['mcp']:['-y','rea-agents@latest','mcp'];const bin=cmd||(w?'npx.cmd':'npx');const ch=cp.spawn(bin,args,{stdio:'inherit',shell:w&&/\\.(cmd|bat)$/i.test(bin)});ch.on('exit',(code,sig)=>sig?process.kill(process.pid,sig):process.exit(code??0));})();"
+      ]
+    }
+  }
 }

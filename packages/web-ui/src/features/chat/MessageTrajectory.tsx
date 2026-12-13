@@ -4,7 +4,7 @@
  * Exports/Usage: Export HistoricalTrajectoryBlock, MessageTrajectory, ProcessSummaryBar, formatProcessSummaryLine, and prop interfaces.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./ThinkingFold.tsx, ./trajectoryFold.tsx, ./trajectoryModel.ts.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
@@ -33,6 +33,7 @@ export interface HistoricalTrajectoryBlockProps {
   threadId?: string | null;
   messageId?: string;
   trajectoryRef?: MessageTrajectoryRef | null;
+  embedded?: boolean;
 }
 
 export interface MessageTrajectoryProps {
@@ -131,21 +132,35 @@ function StandaloneThinkingBlock({
   );
 }
 
-export function HistoricalTrajectoryBlock({
-  trajectory,
-  partnerName,
-  conversationId,
-  threadId = null,
-  messageId,
-  trajectoryRef,
-}: HistoricalTrajectoryBlockProps) {
+function useLazyHistoricalTrajectory(
+  trajectory: HistoricalTrajectoryData | MessageTrajectoryMeta | null,
+  messageId: string | undefined,
+  trajectoryRef: MessageTrajectoryRef | null | undefined,
+  autoLoad: boolean,
+) {
   const [lazyTraj, setLazyTraj] = useState<HistoricalTrajectoryData | MessageTrajectoryMeta | null>(null);
   const [lazyLoading, setLazyLoading] = useState(false);
   const [lazyNotice, setLazyNotice] = useState<string | null>(null);
   const effective = lazyTraj ?? trajectory;
+  const hasInline = hasTrajectoryContent(effective);
+  const canFetch = !hasInline && !lazyTraj && !lazyLoading && Boolean(messageId) && Boolean(trajectoryRef);
+  const triggerLoad = () => {
+    if (canFetch && messageId) loadLazyTrajectory(messageId, setLazyLoading, setLazyTraj, setLazyNotice);
+  };
+  useEffect(() => {
+    if (autoLoad) triggerLoad();
+  }, [autoLoad, canFetch, messageId]);
+  return { effective, hasInline, lazyLoading, lazyNotice, triggerLoad };
+}
+
+export function HistoricalTrajectoryBlock({
+  trajectory, partnerName, conversationId, threadId = null, messageId, trajectoryRef, embedded = false,
+}: HistoricalTrajectoryBlockProps) {
+  const { effective, hasInline, lazyLoading, lazyNotice, triggerLoad } = useLazyHistoricalTrajectory(
+    trajectory, messageId, trajectoryRef, embedded,
+  );
   const allCalls = effective?.toolCalls ?? [];
   const groups = useMemo(() => buildTrajectoryGroups(allCalls), [allCalls]);
-  const hasInline = hasTrajectoryContent(effective);
   if (!hasInline && !trajectoryRef) return null;
 
   const durationMs = effective ? resolveTrajectoryDurationMs(effective) : undefined;
@@ -153,22 +168,20 @@ export function HistoricalTrajectoryBlock({
   if (allCalls.length === 0 && hasThinking && !lazyLoading && !lazyNotice) {
     return <StandaloneThinkingBlock effective={effective} durationMs={durationMs} />;
   }
-
-  const handleFirstExpand = () => {
-    if (!hasInline && !lazyTraj && !lazyLoading && messageId && trajectoryRef) {
-      loadLazyTrajectory(messageId, setLazyLoading, setLazyTraj, setLazyNotice);
-    }
-  };
+  const foldProps = { effective, groups, lazyLoading, lazyNotice, durationMs, partnerName, conversationId, threadId, messageId };
+  if (embedded) {
+    return (
+      <div className="mbot-trajectory mbot-trajectory--embedded" data-testid="message-trajectory">
+        <HistoricalFoldBody {...foldProps} />
+      </div>
+    );
+  }
   const fallbackLabel = formatWorkedSummaryLabel(durationMs, effective?.startedAt, effective?.completedAt);
   const summary = summarizeExecutionChain(allCalls, { fallbackLabel });
-
   return (
     <div className="mbot-trajectory" data-testid="message-trajectory">
-      <ExecutionChainFold summary={summary} testId="historical-execution-chain" triggerTestId="worked-for-collapsible" onFirstExpand={handleFirstExpand}>
-        <HistoricalFoldBody
-          effective={effective} groups={groups} lazyLoading={lazyLoading} lazyNotice={lazyNotice} durationMs={durationMs}
-          partnerName={partnerName} conversationId={conversationId} threadId={threadId} messageId={messageId}
-        />
+      <ExecutionChainFold summary={summary} testId="historical-execution-chain" triggerTestId="worked-for-collapsible" onFirstExpand={triggerLoad}>
+        <HistoricalFoldBody {...foldProps} />
       </ExecutionChainFold>
     </div>
   );

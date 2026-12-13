@@ -2,6 +2,7 @@
   "id": "prism",
   "name": "Prism",
   "description": "Prism antidetect browser & fingerprint profile automation specialist",
+  "avatar": "mbot://avatar/icon/browser",
   "modelTier": "inherit",
   "defaultHarness": "agy",
   "defaultModel": "gemini-4-hydrogen",

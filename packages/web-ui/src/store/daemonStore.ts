@@ -1,10 +1,11 @@
 /**
  * Purpose: Reactive store, action facade, and React useSyncExternalStore hook for @multiagent/web-ui.
  * Context: Coordinates REST mutations, SSE replay/live state, and Phase 4B sidebar/import/composer workflows.
- * Exports/Usage: Export daemonStore, createDaemonStore, useDaemonStore, EventSourceLike, and pure reducer re-exports.
- * Prerequisites: React 19, ../api/daemonClient.ts, ./daemonState.ts, ./daemonSse.ts, ./daemonStorePhase4.ts, ./storage.ts.
+ * Exports/Usage: Export daemonStore, daemonStoreActions, getStaticDaemonStoreActions, createDaemonStore, useDaemonStore, useDaemonStoreShallow, EventSourceLike, and pure reducer re-exports.
+ * Prerequisites: React 19, ../api/daemonClient.ts, ./daemonState.ts, ./daemonSse.ts, ./daemonStorePhase4.ts, ./shallowEqual.ts, ./storage.ts.
  */
 import { useSyncExternalStore } from 'react';
+import { getStaticStoreActions, shallowEqual, useShallowSelector } from './shallowEqual.ts';
 import { createDaemonClient, normalizeBaseUrl, type DaemonApiClient } from '../api/daemonClient.ts';
 import {
   isTrueMultiMemberGroupChat, toScopeKey, type ConversationRecord, type CreateConversationInput, type CreateRoutineInput,
@@ -129,6 +130,14 @@ function buildThreadSelectionActions(rt: StoreRuntime): Pick<
   DaemonStore,
   'selectConversation' | 'openThread' | 'closeThread' | 'startOrOpenThread' | 'loadOlderMessages' | 'fetchMessageTrajectory' | 'fetchSessionTrajectory'
 > {
+  const openThread: DaemonStore['openThread'] = async (conversationId, threadId) => {
+    rt.setState((prev) => ({ ...prev, activeConversationId: conversationId, activeThreadId: threadId }));
+    const page = await fetchMessagesPageCompat(rt.getClient(), { conversationId, threadId, latest: true, limit: LATEST_MESSAGES_LIMIT });
+    const scopeKey = toScopeKey(conversationId, threadId);
+    rt.setState((prev) => applyLatestPageWithScopeLru(prev, scopeKey, page, mergeConversationMessages));
+    const isGroup = isTrueMultiMemberGroupChat(rt.getState().conversations.find((c) => c.id === conversationId));
+    void loadConversationQueueNonFatal(rt.getState().daemonBaseUrl || rt.getClient().baseUrl, rt.setState, conversationId, threadId, undefined, isGroup);
+  };
   return {
     async selectConversation(conversationId) {
       rt.setState((prev) => evictInactiveScopeMemory({
@@ -137,23 +146,16 @@ function buildThreadSelectionActions(rt: StoreRuntime): Pick<
       }, conversationId ? toScopeKey(conversationId, null) : undefined));
       if (conversationId) await rt.loadConversationScope(conversationId);
     },
-    async openThread(conversationId, threadId) {
-      rt.setState((prev) => ({ ...prev, activeConversationId: conversationId, activeThreadId: threadId }));
-      const page = await fetchMessagesPageCompat(rt.getClient(), { conversationId, threadId, latest: true, limit: LATEST_MESSAGES_LIMIT });
-      const scopeKey = toScopeKey(conversationId, threadId);
-      rt.setState((prev) => applyLatestPageWithScopeLru(prev, scopeKey, page, mergeConversationMessages));
-      const isGroup = isTrueMultiMemberGroupChat(rt.getState().conversations.find((c) => c.id === conversationId));
-      void loadConversationQueueNonFatal(rt.getState().daemonBaseUrl || rt.getClient().baseUrl, rt.setState, conversationId, threadId, undefined, isGroup);
-    },
+    openThread,
     closeThread() {
       rt.setState((prev) => (prev.activeThreadId === null ? prev : { ...prev, activeThreadId: null }));
     },
     async startOrOpenThread(input) {
       const existing = (rt.getState().threadsByConv[input.conversationId] ?? []).find((t) => t.threadRootId === input.threadRootId);
-      if (existing) { await this.openThread(input.conversationId, existing.id); return existing; }
+      if (existing) { await openThread(input.conversationId, existing.id); return existing; }
       const created = await rt.getClient().createThread(input);
       rt.setState((prev) => ({ ...prev, threadsByConv: { ...prev.threadsByConv, [input.conversationId]: [...(prev.threadsByConv[input.conversationId] ?? []), created] } }));
-      await this.openThread(input.conversationId, created.id);
+      await openThread(input.conversationId, created.id);
       return created;
     },
     loadOlderMessages: (conversationId, threadId = null) => loadOlderScopeMessages(rt, conversationId, threadId),
@@ -360,7 +362,7 @@ function createStoreRuntime(options?: DaemonStoreOptions): {
   const listeners = new Set<() => void>();
   const setState = (updater: (prev: DaemonState) => DaemonState): void => {
     const next = updater(state);
-    if (next === state) return;
+    if (Object.is(state, next) || shallowEqual(state, next)) return;
     state = next;
     for (const listener of listeners) listener();
   };
@@ -430,11 +432,13 @@ function buildCoreStoreControls(
     setDraft(conversationId, threadId, content) {
       const scopeKey = toScopeKey(conversationId, threadId);
       drafts.scheduleDraft(scopeKey, content);
-      rt.setState((prev) => ({ ...prev, draftsByScope: { ...prev.draftsByScope, [scopeKey]: content } }));
+      rt.setState((prev) => (prev.draftsByScope[scopeKey] === content ? prev : { ...prev, draftsByScope: { ...prev.draftsByScope, [scopeKey]: content } }));
     },
     setReplyTarget(conversationId, threadId, target) {
       const scopeKey = toScopeKey(conversationId, threadId);
-      rt.setState((prev) => ({ ...prev, replyTargetByScope: { ...prev.replyTargetByScope, [scopeKey]: target } }));
+      rt.setState((prev) => (prev.replyTargetByScope[scopeKey] === target && scopeKey in prev.replyTargetByScope
+        ? prev
+        : { ...prev, replyTargetByScope: { ...prev.replyTargetByScope, [scopeKey]: target } }));
     },
   };
 }
@@ -464,8 +468,20 @@ export function createDaemonStore(options?: DaemonStoreOptions): DaemonStore {
 
 export const daemonStore = createDaemonStore();
 
+export type DaemonStoreActions = Omit<DaemonStore, 'getState' | 'subscribe'>;
+
+export function getStaticDaemonStoreActions(store: DaemonStore = daemonStore): DaemonStoreActions {
+  return getStaticStoreActions(store, ['getState', 'subscribe']);
+}
+
+export const daemonStoreActions: DaemonStoreActions = getStaticDaemonStoreActions(daemonStore);
+
 export function useDaemonStore<T>(selector: (state: DaemonState) => T): T {
   return useSyncExternalStore(daemonStore.subscribe, () => selector(daemonStore.getState()), () => selector(daemonStore.getState()));
+}
+
+export function useDaemonStoreShallow<T>(selector: (state: DaemonState) => T): T {
+  return useShallowSelector(daemonStore.subscribe, daemonStore.getState, selector);
 }
 
 const hmr = (import.meta as ImportMeta & { hot?: { dispose(cb: () => void): void } }).hot;

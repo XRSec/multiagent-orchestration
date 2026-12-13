@@ -246,7 +246,7 @@ function useManagedSteerActions(run: ManagedHarnessRunRecord) {
   };
 
   const handleAbort = (): void => {
-    if (aborting || !isRunning) return;
+    if (aborting) return;
     setAborting(true);
     void daemonStore.abortManagedHarness(run.runId).finally(() => setAborting(false));
   };
@@ -279,7 +279,8 @@ function resolveManagedControlsCopy(isRunning: boolean, sending: boolean): {
 function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
   const ctl = useManagedSteerActions(run);
   const isRunning = run.status === 'running';
-  if (!isRunning && !run.externalSessionId) return null;
+  const hasActiveTools = run.toolCalls.some((c) => c.status === 'running' || c.status === 'pending');
+  if (!isRunning && !hasActiveTools && !run.externalSessionId) return null;
   const copy = resolveManagedControlsCopy(isRunning, ctl.sending);
 
   return (
@@ -299,7 +300,7 @@ function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
           <Send size={12} aria-hidden="true" />
           <span>{copy.submitLabel}</span>
         </Button>
-        {isRunning ? (
+        {isRunning || hasActiveTools ? (
           <Button type="button" variant="danger" size="sm" disabled={ctl.aborting} onClick={ctl.handleAbort} data-testid="managed-harness-abort-btn">
             <Square size={11} aria-hidden="true" />
             <span>{ctl.aborting ? '停止中' : '停止'}</span>

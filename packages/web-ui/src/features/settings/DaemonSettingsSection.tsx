@@ -43,6 +43,8 @@ import {
   resolveDaemonLogPath,
   resolveDaemonRuntimeState,
 } from './daemonSettingsModel.ts';
+import { isPureRemoteClient } from '../../utils/clientCapabilities.ts';
+import { DaemonHostBanner } from './DaemonHostBanner.tsx';
 import { useDaemonDesktopToggles } from './useDaemonDesktopToggles.ts';
 import { ServerUpdateSection } from './ServerUpdateSection.tsx';
 import './daemonSettings.css';
@@ -444,9 +446,10 @@ function useDaemonSettingsSlices() {
 
 export function DaemonSettingsSection() {
   const s = useDaemonSettingsSlices();
-  const isRemote = useServerProfilesStore(
+  const isRemoteProfile = useServerProfilesStore(
     (st) => st.activeServerId !== LOCAL_SERVER_ID && st.profiles.some((p) => p.id === st.activeServerId),
   );
+  const isRemote = isRemoteProfile || isPureRemoteClient();
   const isDesktop = isTauriDesktopRuntime();
   const [statusDialogOpen, setStatusDialogOpen] = useState(false);
   const [idleDialogOpen, setIdleDialogOpen] = useState(false);
@@ -479,6 +482,7 @@ export function DaemonSettingsSection() {
 
   return (
     <div className="mbot-daemon-page" data-testid="daemon-settings-section">
+      <DaemonHostBanner isRemote={isRemote} daemonBaseUrl={s.daemonBaseUrl} />
       <DaemonHeader connectionStatus={s.connectionStatus} daemonBaseUrl={s.daemonBaseUrl} health={s.health} />
       {feedback ? <div className="mbot-daemon-inline-ok" role="status">{feedback}</div> : null}
       {inlineError ? <div className="mbot-daemon-inline-error" role="alert">{inlineError}</div> : null}

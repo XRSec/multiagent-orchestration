@@ -1,7 +1,7 @@
 ---
 name: mbot-api
-description: Pair with @Aura (direct tools.mcp__mbot__* in codemode primary, node:http via tools.bash fallback) on Gemini/Pi to invoke the local MBot multi-agent daemon (127.0.0.1:4310): list partners, discover local Claude/AGY agents, dispatch conversations, manage Broker-hosted child harnesses, read blackboards, and approve permissions. Use whenever delegating coding, repo recon, multi-step engineering, or local harness tasks to MBot instead of doing all work in-chat.
-last_verified: 2026-12-07
+description: "Pair with @Aura (direct tools.mcp__mbot__* in codemode primary, node:http via tools.bash fallback) on Gemini/Pi to invoke the local MBot multi-agent daemon (127.0.0.1:4310): list partners, discover local Claude/AGY agents, dispatch conversations, manage Broker-hosted child harnesses, read blackboards, and approve permissions. Use whenever delegating coding, repo recon, multi-step engineering, or local harness tasks to MBot instead of doing all work in-chat."
+last_verified: 2026-12-13
 ---
 
 # MBot API Skill (`mbot-api`)
@@ -42,6 +42,7 @@ skills/mbot-api/
 - **Spawn-and-Wake & Re-Entrant Waits**: Prefer `notifyOnComplete: true` (`wait: false`) on managed harness spawns so `<managed_harness_completed>` wakes the parent partner without polling. Synchronous `wait_harness` chunks default to `45_000ms` (under `65_000ms` default `mbot-runtime` `codemode` timeout) and are re-entrant across daemon restarts; active `(parentConversationId, role, normalizedTitle)` spawns are deduplicated within `15_000ms`.
 - **Body-Only Task Review CLI**: Use `node tools/mbot-task-reader/cli.mjs` for read-only DB/event inspection (strips raw `tool_calls_json` and `meta_json` bloat).
 - **Preserve Native Model Routing**: Omit `model` when spawning managed harnesses unless an explicit override is requested, so MBot resolves the active provider slot, Smart Route, or partner policy.
+- **Group Workspace Isolation**: Real group conversations isolate `cwd` under `<stateDir>/workspaces/groups/<convId>/` and mount project repositories via `meta.extraDirs` (`--add-dir`); never set `~` or a shared project repo as a group's primary `cwd`.
 - **Never Hardcode Machine Paths**: Use `~` and `<workspaceRoot>` in scripts and documentation.
 
 ## Shard Router (`LOAD_IF`)

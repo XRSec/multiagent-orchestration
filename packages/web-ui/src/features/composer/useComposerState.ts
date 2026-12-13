@@ -18,6 +18,12 @@ import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { submitPendingOutbound } from '../../store/pendingOutboundStore.ts';
 import { isSelectablePartner } from '../partners/partnerVisibility.ts';
 import { submitSideQuestion } from '../workspace-hub/btwStore.ts';
+import {
+  clearDiffReviewComments,
+  formatDiffReviewCommentsForPrompt,
+  useDiffReviewComments,
+  type DiffReviewComment,
+} from '../workspace-hub/diffReviewStore.ts';
 import { openRightSidebarTab } from '../workspace-hub/workspaceHubStore.ts';
 import type {
   ActivePartnerTurn,
@@ -36,12 +42,18 @@ import {
   type MentionCandidate,
 } from './composerModel.ts';
 import { extractRequestedSkillsFromText, mergeAvailableComposerSkills } from './composerSkills.ts';
+import { shouldSubmitComposerOnEnter } from './mobileEnterPolicy.ts';
 import {
   useComposerEditModeHandlers,
   useComposerFocusSubscription,
   useComposerMessageEditActions,
   useComposerQueueEditActions,
 } from './useComposerEditActions.ts';
+import {
+  buildPermissionDeclineFeedbackText,
+  resolvePermissionTargetPartnerName,
+  resolveScopePendingPermissions,
+} from './permissionFeedbackModel.ts';
 import { useImageAttachments } from './useImageAttachments.ts';
 import { useMentionPicker } from './useMentionPicker.ts';
 
@@ -50,6 +62,7 @@ export { useMentionPicker };
 const EMPTY_MESSAGES: readonly ChatMessageRecord[] = [];
 const EMPTY_TURNS: readonly ActivePartnerTurn[] = [];
 const EMPTY_DISPATCHES: readonly MessageDispatchResult[] = [];
+const DEFAULT_DIFF_REVIEW_LEAD_IN = '请根据以下行内代码审阅批注修改对应文件：';
 
 export function useAutoResizeTextarea(
   textareaRef: RefObject<HTMLTextAreaElement | null>,
@@ -119,8 +132,10 @@ function useComposerData(conversationId: string, threadId: string | null) {
   const lastDispatches = useDaemonStore((s) => s.lastDispatchesByScope[scopeKey]) ?? EMPTY_DISPATCHES;
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId));
   const partners = useDaemonStore((s) => s.partners);
+  const permissionsByConv = useDaemonStore((s) => s.permissionsByConv);
   const discoveredSkills = useDaemonStore((s) => s.discoveredSkills);
   const capabilitySkills = useDaemonStore((s) => s.capabilities.skills);
+  const diffComments = useDiffReviewComments(threadId === null ? conversationId : null);
 
   const turns = useMemo(() => (turnsMap ? Object.values(turnsMap) : EMPTY_TURNS), [turnsMap]);
   const runningTurns = useMemo(() => turns.filter((t) => t.status === 'running'), [turns]);
@@ -144,8 +159,19 @@ function useComposerData(conversationId: string, threadId: string | null) {
       subtitle: m.role === 'lead' ? `Lead · ${m.harness}` : m.harness,
     }));
   }, [selectableMembers, byId]);
+  const activePendingPermission = useMemo(
+    () => resolveScopePendingPermissions(permissionsByConv, conversationId, threadId)[0] ?? null,
+    [permissionsByConv, conversationId, threadId],
+  );
+  const activePendingPermissionPartnerName = useMemo(
+    () => resolvePermissionTargetPartnerName(activePendingPermission, partners),
+    [activePendingPermission, partners],
+  );
 
-  return { draft, messages, replyTarget, turns, runningTurns, lastDispatches, isGroupChat: conversation?.kind === 'group', memberPartnerIds, availableSkillIds, candidates };
+  return {
+    draft, messages, replyTarget, turns, runningTurns, lastDispatches, isGroupChat: conversation?.kind === 'group',
+    memberPartnerIds, availableSkillIds, candidates, diffComments, activePendingPermission, activePendingPermissionPartnerName,
+  };
 }
 
 function useComposerAbort(
@@ -199,25 +225,50 @@ function createClientMsgId(): string {
   return `cmsg_${uuid}`;
 }
 
+function composeOutgoingDraft(draft: string, diffComments: readonly DiffReviewComment[]): string {
+  if (diffComments.length === 0) return draft;
+  const trimmed = draft.trim();
+  const reviewBlock = formatDiffReviewCommentsForPrompt(diffComments);
+  return trimmed ? `${trimmed}\n\n${reviewBlock}` : `${DEFAULT_DIFF_REVIEW_LEAD_IN}\n\n${reviewBlock}`;
+}
+
 function buildSendMessagePayload(
   conversationId: string,
   threadId: string | null,
+  effectiveDraft: string,
   data: ReturnType<typeof useComposerData>,
   deliveryMode: MessageDeliveryMode,
   attachments: readonly ImageAttachment[],
   clientMsgId: string,
 ) {
-  const requestedSkills = extractRequestedSkillsFromText(data.draft, data.availableSkillIds);
+  const requestedSkills = extractRequestedSkillsFromText(effectiveDraft, data.availableSkillIds);
   return {
     conversationId,
     threadId,
     clientMsgId,
-    content: buildQuotedContent(data.draft, data.replyTarget),
-    mentions: extractMentionsFromText(data.draft, data.memberPartnerIds),
+    content: buildQuotedContent(effectiveDraft, data.replyTarget),
+    mentions: extractMentionsFromText(effectiveDraft, data.memberPartnerIds),
     ...(requestedSkills.length > 0 ? { requestedSkills } : {}),
     deliveryMode,
     ...(attachments.length > 0 ? { attachments } : {}),
   };
+}
+
+function resolveOutgoingDraftAndPermission(
+  data: ReturnType<typeof useComposerData>,
+  declinePermissionOnSend: boolean,
+) {
+  const baseDraft = composeOutgoingDraft(data.draft, data.diffComments);
+  const ticket = data.activePendingPermission;
+  const shouldDecline = Boolean(ticket && declinePermissionOnSend && baseDraft.trim().length > 0);
+  const effectiveDraft = shouldDecline && ticket
+    ? buildPermissionDeclineFeedbackText({
+        draftText: baseDraft,
+        isGroupChat: data.isGroupChat,
+        targetPartnerId: ticket.partnerId,
+      })
+    : baseDraft;
+  return { effectiveDraft, ticketToDecline: shouldDecline ? ticket : null };
 }
 
 function useComposerSend(params: {
@@ -228,46 +279,76 @@ function useComposerSend(params: {
   const { conversationId, threadId, data, attachments, clearAttachments, deliveryMode, setDeliveryMode, setCursorPos } = params;
   const [sendError, setSendError] = useState<string | null>(null);
   const [showReceipts, setShowReceipts] = useState(false);
+  const [declinePermissionOnSend, setDeclinePermissionOnSend] = useState(true);
+  const activePermissionId = data.activePendingPermission?.requestId ?? null;
+  useEffect(() => { setDeclinePermissionOnSend(true); }, [activePermissionId]);
   const abort = useComposerAbort(data.runningTurns, setSendError);
 
-  const executeSend = useCallback(async (modeOverride?: MessageDeliveryMode, forceQueue = false) => {
-    if (tryDispatchBtwSlash(data.draft, conversationId, threadId, setCursorPos, setSendError)) return;
-    const quotedContent = buildQuotedContent(data.draft, data.replyTarget);
-    if (!quotedContent && attachments.length === 0) return;
-    const effectiveMode: MessageDeliveryMode = forceQueue || data.runningTurns.length === 0 ? 'queue' : (modeOverride ?? deliveryMode);
-    const rawDraft = data.draft;
-    const clientMsgId = createClientMsgId();
-    const payload = buildSendMessagePayload(conversationId, threadId, data, effectiveMode, attachments, clientMsgId);
-    daemonStore.setDraft(conversationId, threadId, '');
-    daemonStore.setReplyTarget(conversationId, threadId, null);
-    clearAttachments();
-    setCursorPos(0);
-    setSendError(null);
-    const settled = await submitPendingOutbound(
-      {
-        clientMsgId, conversationId, threadId,
-        displayText: rawDraft.trim() || quotedContent.trim(),
-        rawDraft, payload, attachmentCount: attachments.length,
-      },
-      (p) => daemonStore.sendMessage(p),
-    );
-    if (settled) setShowReceipts(true);
-  }, [data, attachments, clearAttachments, deliveryMode, conversationId, threadId, setCursorPos]);
+  const executeSend = useCallback((modeOverride?: MessageDeliveryMode, forceQueue = false) => dispatchComposedSend({
+    conversationId, threadId, data, declinePermissionOnSend, attachments, clearAttachments, deliveryMode,
+    modeOverride, forceQueue, setCursorPos, setSendError, setShowReceipts,
+  }), [conversationId, threadId, data, declinePermissionOnSend, attachments, clearAttachments, deliveryMode, setCursorPos]);
 
   const handleSend = useCallback(() => executeSend(), [executeSend]);
   const handleSendWithMode = useCallback(async (mode: MessageDeliveryMode) => {
     if (tryDispatchBtwSlash(data.draft, conversationId, threadId, setCursorPos, setSendError)) return;
     setDeliveryMode(mode);
-    if (data.draft.trim().length > 0 || attachments.length > 0) await executeSend(mode);
-  }, [setDeliveryMode, data.draft, attachments.length, executeSend, conversationId, threadId, setCursorPos]);
+    if (data.draft.trim().length > 0 || data.diffComments.length > 0 || attachments.length > 0) await executeSend(mode);
+  }, [setDeliveryMode, data.draft, data.diffComments.length, attachments.length, executeSend, conversationId, threadId, setCursorPos]);
   const handleInterruptAndSend = useCallback(async () => {
     if (tryDispatchBtwSlash(data.draft, conversationId, threadId, setCursorPos, setSendError)) return;
-    if (!buildQuotedContent(data.draft, data.replyTarget) && attachments.length === 0) return;
+    if (!buildQuotedContent(composeOutgoingDraft(data.draft, data.diffComments), data.replyTarget) && attachments.length === 0) return;
     await abort.handleAbortAllRunning();
     await executeSend('queue', true);
-  }, [data.draft, data.replyTarget, attachments.length, abort.handleAbortAllRunning, executeSend, conversationId, threadId, setCursorPos]);
+  }, [data.draft, data.diffComments, data.replyTarget, attachments.length, abort.handleAbortAllRunning, executeSend, conversationId, threadId, setCursorPos]);
 
-  return { sendError, setSendError, showReceipts, setShowReceipts, ...abort, handleSend, handleSendWithMode, handleInterruptAndSend };
+  return {
+    sendError, setSendError, showReceipts, setShowReceipts, declinePermissionOnSend, setDeclinePermissionOnSend,
+    ...abort, handleSend, handleSendWithMode, handleInterruptAndSend,
+  };
+}
+
+async function dispatchComposedSend(params: {
+  conversationId: string;
+  threadId: string | null;
+  data: ReturnType<typeof useComposerData>;
+  declinePermissionOnSend: boolean;
+  attachments: readonly ImageAttachment[];
+  clearAttachments: () => void;
+  deliveryMode: MessageDeliveryMode;
+  modeOverride?: MessageDeliveryMode;
+  forceQueue?: boolean;
+  setCursorPos: (pos: number) => void;
+  setSendError: (err: string | null) => void;
+  setShowReceipts: (show: boolean) => void;
+}): Promise<void> {
+  const { conversationId, threadId, data, declinePermissionOnSend, attachments, clearAttachments, deliveryMode, modeOverride, forceQueue, setCursorPos, setSendError, setShowReceipts } = params;
+  if (tryDispatchBtwSlash(data.draft, conversationId, threadId, setCursorPos, setSendError)) return;
+  const diffCommentsSnapshot = data.diffComments;
+  const { effectiveDraft, ticketToDecline } = resolveOutgoingDraftAndPermission(data, declinePermissionOnSend);
+  const quotedContent = buildQuotedContent(effectiveDraft, data.replyTarget);
+  if (!quotedContent && attachments.length === 0) return;
+  if (ticketToDecline) {
+    try { await daemonStore.respondPermission(ticketToDecline.requestId, { cancelled: true }); }
+    catch (err) { setSendError(err instanceof Error ? err.message : '拒绝待审批权限失败'); return; }
+  }
+  const effectiveMode: MessageDeliveryMode = forceQueue || data.runningTurns.length === 0 ? 'queue' : (modeOverride ?? deliveryMode);
+  const rawDraft = data.draft;
+  const clientMsgId = createClientMsgId();
+  const payload = buildSendMessagePayload(conversationId, threadId, effectiveDraft, data, effectiveMode, attachments, clientMsgId);
+  daemonStore.setDraft(conversationId, threadId, '');
+  daemonStore.setReplyTarget(conversationId, threadId, null);
+  clearAttachments();
+  setCursorPos(0);
+  setSendError(null);
+  const settled = await submitPendingOutbound(
+    { clientMsgId, conversationId, threadId, displayText: rawDraft.trim() || quotedContent.trim(), rawDraft, payload, attachmentCount: attachments.length },
+    (p) => daemonStore.sendMessage(p),
+  );
+  if (settled) {
+    if (diffCommentsSnapshot.length > 0) clearDiffReviewComments(conversationId);
+    setShowReceipts(true);
+  }
 }
 
 export function useImeEnterKeyDown(
@@ -284,7 +365,7 @@ export function useImeEnterKeyDown(
         event.preventDefault();
         return;
       }
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (shouldSubmitComposerOnEnter(event, composingRef.current)) {
         event.preventDefault();
         void onSubmit();
       }
@@ -351,18 +432,17 @@ export function useComposerState(options: { conversationId: string; threadId: st
 
   return {
     textareaRef, draft: data.draft, cursorPos, replyTarget: data.replyTarget, runningTurns: data.runningTurns,
+    diffCommentCount: data.diffComments.length, activePendingPermission: data.activePendingPermission, activePendingPermissionPartnerName: data.activePendingPermissionPartnerName,
+    declinePermissionOnSend: actions.declinePermissionOnSend, setDeclinePermissionOnSend: actions.setDeclinePermissionOnSend,
     lastDispatches: actions.showReceipts ? data.lastDispatches : EMPTY_DISPATCHES,
     detectedMentions, checklist, mentionPicker, deliveryMode, setDeliveryMode, imageAttachments,
     sending: queueEdit.queueEditBusy || Boolean(messageEdit.messageEditTarget?.submitting),
     sendError: actions.sendError, dismissError: useCallback(() => actions.setSendError(null), [actions.setSendError]), abortingIds: actions.abortingIds,
-    queueEditTarget: queueEdit.queueEditTarget, saveQueueEdit: queueEdit.saveQueueEdit,
-    cancelQueueEdit: queueEdit.cancelQueueEdit, pullBackQueueEditToDraft: queueEdit.pullBackQueueEditToDraft,
-    messageEditTarget: messageEdit.messageEditTarget, cancelMessageEdit: messageEdit.cancelMessageEdit,
-    submitMessageEdit: messageEdit.submitMessageEdit, abortAndResendMessageEdit: messageEdit.abortAndResendMessageEdit,
+    queueEditTarget: queueEdit.queueEditTarget, saveQueueEdit: queueEdit.saveQueueEdit, cancelQueueEdit: queueEdit.cancelQueueEdit, pullBackQueueEditToDraft: queueEdit.pullBackQueueEditToDraft,
+    messageEditTarget: messageEdit.messageEditTarget, cancelMessageEdit: messageEdit.cancelMessageEdit, submitMessageEdit: messageEdit.submitMessageEdit, abortAndResendMessageEdit: messageEdit.abortAndResendMessageEdit,
     updateDraft, setCursorPos, clearReplyTarget: useCallback(() => daemonStore.setReplyTarget(conversationId, threadId, null), [conversationId, threadId]),
-    insertMentionTrigger, insertSlashTrigger, handleSend, handleSendWithMode: actions.handleSendWithMode,
-    handleInterruptAndSend: actions.handleInterruptAndSend, handleAbortSession: actions.handleAbortSession,
-    handleAbortAllRunning: actions.handleAbortAllRunning, handleKeyDown,
+    insertMentionTrigger, insertSlashTrigger, handleSend, handleSendWithMode: actions.handleSendWithMode, handleInterruptAndSend: actions.handleInterruptAndSend,
+    handleAbortSession: actions.handleAbortSession, handleAbortAllRunning: actions.handleAbortAllRunning, handleKeyDown,
     handleCompositionStart: ime.handleCompositionStart, handleCompositionEnd: ime.handleCompositionEnd,
   };
 }

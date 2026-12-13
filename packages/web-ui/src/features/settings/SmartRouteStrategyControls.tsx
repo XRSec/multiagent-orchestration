@@ -5,11 +5,18 @@
  * Prerequisites: React 19, ../../types/index.ts, ./providerAvailability.ts, ./smartRouteTopologyModel.ts, ./smartRouteTopology.css.
  */
 import type {
+  SmartRoutePriorityPreset,
   SmartRouteSource,
   SmartRouteSourceTier,
   SmartRouteStrategy,
 } from '../../types/index.ts';
 import { inferDefaultSmartRouteSourceTier } from './providerAvailability.ts';
+import {
+  SMART_ROUTE_PRIORITY_PRESET_OPTIONS,
+  clampSmartRouteWeight,
+  describeSmartRoutePriorityPreset,
+  normalizeSmartRoutePriorityPreset,
+} from './smartRoutePriorityModel.ts';
 import { formatSmartRouteTierLabel } from './smartRouteTopologyModel.ts';
 import './smartRouteTopology.css';
 
@@ -83,5 +90,78 @@ export function SmartRouteTierSelect({
         <option key={tier} value={tier}>{formatSmartRouteTierLabel(tier)}</option>
       ))}
     </select>
+  );
+}
+
+export function SmartRoutePriorityPresetSelector({
+  value,
+  disabled,
+  showHint = true,
+  onChange,
+}: {
+  readonly value?: SmartRoutePriorityPreset;
+  readonly disabled?: boolean;
+  readonly showHint?: boolean;
+  readonly onChange: (next: SmartRoutePriorityPreset) => void;
+}) {
+  const active = normalizeSmartRoutePriorityPreset(value);
+  return (
+    <div className="mbot-sr-field" data-testid="smart-route-priority-preset">
+      <div className="mbot-sr-strategy-seg" role="radiogroup" aria-label="调度优先级预设">
+        {SMART_ROUTE_PRIORITY_PRESET_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active === opt.value}
+            disabled={disabled}
+            className={`mbot-sr-strategy-btn${active === opt.value ? ' mbot-sr-strategy-btn--active' : ''}`}
+            onClick={() => onChange(opt.value)}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+      {showHint ? (
+        <p className="mbot-sr-strategy-hint">{describeSmartRoutePriorityPreset(active)}</p>
+      ) : null}
+    </div>
+  );
+}
+
+export function SmartRouteWeightInput({
+  weight,
+  modelLabel,
+  disabled,
+  onChange,
+}: {
+  readonly weight?: number;
+  readonly modelLabel: string;
+  readonly disabled?: boolean;
+  readonly onChange: (nextWeight: number) => void;
+}) {
+  const effectiveWeight = clampSmartRouteWeight(weight);
+  return (
+    <label
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--text-tertiary)' }}
+    >
+      <span>权重</span>
+      <input
+        type="number"
+        className="mbot-sr-tier-select"
+        style={{ width: 56, textAlign: 'center' }}
+        min={1}
+        max={100}
+        step={1}
+        aria-label={`来源权重 ${modelLabel}`}
+        title="来源权重 (1-100)"
+        value={effectiveWeight}
+        disabled={disabled}
+        onChange={(e) => {
+          const parsed = Number(e.target.value);
+          if (Number.isFinite(parsed)) onChange(clampSmartRouteWeight(parsed));
+        }}
+      />
+    </label>
   );
 }

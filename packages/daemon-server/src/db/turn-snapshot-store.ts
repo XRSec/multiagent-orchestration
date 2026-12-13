@@ -30,6 +30,8 @@ export interface TurnFileSnapshotRecord {
   readonly repoRoot: string | null;
   readonly isGit: boolean;
   readonly gitHeadSha: string | null;
+  readonly gitRef?: string | null;
+  readonly gitRepoRoot?: string | null;
   readonly dirtyFiles: readonly SnapshotDirtyFileEntry[];
   readonly createdAt: string;
 }
@@ -43,6 +45,8 @@ export interface SaveTurnSnapshotInput {
   readonly repoRoot: string | null;
   readonly isGit: boolean;
   readonly gitHeadSha: string | null;
+  readonly gitRef?: string | null;
+  readonly gitRepoRoot?: string | null;
   readonly dirtyFiles: readonly SnapshotDirtyFileEntry[];
 }
 
@@ -62,6 +66,8 @@ CREATE TABLE IF NOT EXISTS turn_file_snapshots (
   repo_root TEXT,
   is_git INTEGER NOT NULL DEFAULT 0,
   git_head_sha TEXT,
+  git_ref TEXT,
+  git_repo_root TEXT,
   dirty_files_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   UNIQUE(conversation_id, user_message_id)
@@ -82,6 +88,8 @@ function mapSnapshotRow(row: SqlRow): TurnFileSnapshotRecord {
     repoRoot: asOptString(row.repo_root) ?? null,
     isGit: asNumber(row.is_git) === 1,
     gitHeadSha: asOptString(row.git_head_sha) ?? null,
+    gitRef: asOptString(row.git_ref) ?? null,
+    gitRepoRoot: asOptString(row.git_repo_root) ?? null,
     dirtyFiles: parseJson<SnapshotDirtyFileEntry[]>(row.dirty_files_json, []),
     createdAt: asString(row.created_at),
   };
@@ -108,6 +116,15 @@ export class TurnSnapshotStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.db.exec(TURN_SNAPSHOT_SCHEMA_SQL);
+    this.ensureSnapshotColumns();
+  }
+
+  private ensureSnapshotColumns(): void {
+    const cols = new Set(
+      (this.db.prepare('PRAGMA table_info(turn_file_snapshots)').all() as SqlRow[]).map((r) => asString(r.name)),
+    );
+    if (!cols.has('git_ref')) this.db.exec('ALTER TABLE turn_file_snapshots ADD COLUMN git_ref TEXT;');
+    if (!cols.has('git_repo_root')) this.db.exec('ALTER TABLE turn_file_snapshots ADD COLUMN git_repo_root TEXT;');
   }
 
   saveSnapshot(input: SaveTurnSnapshotInput): TurnFileSnapshotRecord {
@@ -117,19 +134,22 @@ export class TurnSnapshotStore {
       .prepare(
         `INSERT INTO turn_file_snapshots (
            id, conversation_id, thread_id, user_message_id, message_row_id,
-           cwd, repo_root, is_git, git_head_sha, dirty_files_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           cwd, repo_root, is_git, git_head_sha, git_ref, git_repo_root, dirty_files_json, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id, user_message_id) DO UPDATE SET
            message_row_id = excluded.message_row_id,
            cwd = excluded.cwd,
            repo_root = excluded.repo_root,
            is_git = excluded.is_git,
            git_head_sha = excluded.git_head_sha,
+           git_ref = excluded.git_ref,
+           git_repo_root = excluded.git_repo_root,
            dirty_files_json = excluded.dirty_files_json`,
       )
       .run(
         id, input.conversationId, input.threadId, input.userMessageId, input.messageRowId,
         input.cwd, input.repoRoot, input.isGit ? 1 : 0, input.gitHeadSha,
+        input.gitRef ?? null, input.gitRepoRoot ?? null,
         JSON.stringify(input.dirtyFiles), createdAt,
       );
     return this.getSnapshot(input.conversationId, input.userMessageId)!;

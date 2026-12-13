@@ -9,7 +9,7 @@ import {
   type ActivePartnerTurn, type AgyPoolStrategy, type AntigravityAccountSummary, type AntigravityHeadlessLoginStatus, type BlackboardSnapshot, type CapabilitiesSnapshot, type ChatMessageRecord,
   type ClaudeLocalProviderSummary, type ClaudeProviderProfile, type ConnectionStatus, type ConversationQueueItem, type ConversationRecord,
   type DaemonAgyApiProvidersState, type DaemonHealthSnapshot, type DaemonStreamEnvelope, type DaemonStreamPayload, type DiscoveredSkillSummary, type EnginesStatusSnapshot, type GroupWakeRecord, type ImportScanResult,
-  type ManagedHarnessRunRecord, type MessageDispatchResult, type ModelsCatalogSnapshot, type NormalizedTurnEvent,
+  type ManagedHarnessRunRecord, type MessageDispatchResult, type MessagesRewoundStreamPayload, type ModelsCatalogSnapshot, type NormalizedTurnEvent,
   type PartnerDetailRecord, type PermissionTicketRecord, type RegisteredPartnerRecord, type ReplyQuoteTarget,
   type RoutineRecord, type ScopeKey, type SettingsTabId, type SmartRouteRecord, type SubagentPaneEntry,
   type TaskHandoffRecord, type ThemeMode, type TopicThreadRecord, type WorkbenchNavTab, type WorkbenchSettings,
@@ -443,6 +443,20 @@ function applyPartnerSkippedPayload(
   return nextTurns === state.activeTurnsByScope ? state : { ...state, activeTurnsByScope: nextTurns };
 }
 
+function applyMessagesRewoundPayload(state: DaemonState, payload: MessagesRewoundStreamPayload): DaemonState {
+  const scopeKey = toScopeKey(payload.conversationId, payload.threadId ?? null);
+  const existing = state.messagesByScope[scopeKey];
+  const isQueuedCancelOnly = Boolean(
+    existing &&
+    payload.removedMessageIds.length > 0 &&
+    payload.removedMessageIds.every((id) => existing.find((m) => m.id === id)?.meta?.queuedPending === true),
+  );
+  const next = applyMessagesRewoundEnvelope(state, payload);
+  return isQueuedCancelOnly && state.activeTurnsByScope[scopeKey]
+    ? { ...next, activeTurnsByScope: { ...next.activeTurnsByScope, [scopeKey]: state.activeTurnsByScope[scopeKey] } }
+    : next;
+}
+
 type StreamPayloadType = DaemonStreamPayload['type'];
 type StreamEnvelopeHandler<K extends StreamPayloadType> = (
   state: DaemonState,
@@ -464,7 +478,7 @@ const STREAM_ENVELOPE_HANDLERS: StreamEnvelopeHandlerMap = {
   conversation_upserted: (s, _env, p) => applyConversationUpsertedPayload(s, p.conversation),
   conversation_deleted: (s, _env, p) => applyConversationDeletedPayload(s, p.conversationId),
   queue_updated: (s, _env, p) => applyQueueUpdatedEnvelope(s, p),
-  messages_rewound: (s, _env, p) => applyMessagesRewoundEnvelope(s, p),
+  messages_rewound: (s, _env, p) => applyMessagesRewoundPayload(s, p),
   workflow_updated: (s, _env, p) => applyWorkflowUpdatedToState(s, p.conversationId, p.workflow),
   group_wake_updated: (s, _env, p) => ({ ...s, groupWakesByScope: applyGroupWakeUpdated(s.groupWakesByScope, p) }),
   notification: (s) => s,

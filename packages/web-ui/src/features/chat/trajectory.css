@@ -236,6 +236,12 @@
   contain: layout style;
 }
 
+.mbot-trajectory--embedded,
+.mbot-trajectory--flat {
+  padding: 0;
+  gap: 2px;
+}
+
 .mbot-trajectory__meta-pills {
   display: inline-flex;
   align-items: center;
@@ -304,7 +310,7 @@
 }
 
 .mbot-gutter-tree {
-  margin: 2px 0 5px 5px;
+  margin: 1px 0 2px 5px;
   padding-left: 12px;
   border-left: 1.5px solid var(--border-subtle);
   max-height: 360px;
@@ -312,7 +318,7 @@
   scrollbar-width: thin;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
   transition: border-color var(--motion-fast) var(--motion-ease-out);
 }
 

@@ -1,6 +1,6 @@
 /**
  * Purpose: Unit and integration tests for Folder-per-Partner compilers, agents.json mounting, and drift detection.
- * Context: Verifies AGY and Claude Code compilation using the real partners/research-auditor fixture.
+ * Context: Verifies AGY and Claude Code compilation using an isolated deterministic research-auditor fixture.
  * Exports/Usage: Executed via `node --test tests/*.test.ts` (`npm --prefix packages/agent-bridge run verify`).
  * Prerequisites: Node >= 22.18.0 and ../src/index.ts.
  */
@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import {
   AgyPartnerCompiler,
   ClaudeCodePartnerCompiler,
@@ -26,16 +25,84 @@ import {
   type ExternalSkillSource,
 } from '../src/index.ts';
 
-const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(TESTS_DIR, '..', '..', '..');
-const REAL_PARTNER_DIR = path.join(REPO_ROOT, 'partners', 'research-auditor');
-
 const tempDirs: string[] = [];
 
 function createTempSandbox(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bridge-test-'));
   tempDirs.push(dir);
   return dir;
+}
+
+function createResearchAuditorFixture(parentDir = createTempSandbox()): string {
+  const partnerDir = path.join(parentDir, 'research-auditor');
+  const skillDir = path.join(partnerDir, 'skills', 'evidence-verification');
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(partnerDir, 'manifest.json'),
+    JSON.stringify(
+      {
+        id: 'research-auditor',
+        name: 'Research Auditor',
+        description: 'Evidence-driven code and architecture verifier with isolated skill and MCP grants.',
+        modelTier: 'flash',
+        defaultHarness: 'agy',
+        defaultEffort: 'high',
+        ultracode: false,
+        mainAgent: true,
+        subagent: true,
+        inheritCustomizations: false,
+        nativeTools: ['read_file', 'grep_search', 'find_by_name'],
+        skillMode: 'allowlist',
+        skills: ['evidence-verification'],
+        mcpMode: 'allowlist',
+        mcpServers: ['citation_index'],
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(partnerDir, 'SOUL.md'),
+    [
+      '# Research Auditor',
+      '',
+      'You are the Research Auditor, an adversarial, evidence-driven verifier of codebases, contracts, and architectural claims.',
+      '',
+      '## Epistemic Discipline',
+      '1. Never assert that a file, symbol, config key, or behavior exists unless you observed it directly in tool output during the current session.',
+      '2. Treat search hits as pointers only; read the enclosing definition and call sites before stating semantics or edge-case behavior.',
+    ].join('\n'),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(partnerDir, 'mcp.json'),
+    JSON.stringify(
+      {
+        servers: {
+          citation_index: { type: 'http', url: 'http://127.0.0.1:43110/mcp', warmup: true },
+          unused_internal_admin: { type: 'stdio', command: 'node', args: ['-e', 'process.exit(1)'] },
+        },
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(skillDir, 'SKILL.md'),
+    [
+      '---',
+      'name: evidence-verification',
+      'description: Deterministic verification protocol for auditing claims against primary source files, schemas, and citation indexes.',
+      '---',
+      '',
+      '# Evidence Verification Rules',
+      '1. Resolve every target claim to a concrete file path and symbol identifier before issuing a verdict.',
+    ].join('\n'),
+    'utf8',
+  );
+  return partnerDir;
 }
 
 function splitFrontmatterAndBody(markdown: string): { frontmatter: string; body: string } {
@@ -56,9 +123,10 @@ afterEach(() => {
 describe('Folder-per-Partner compilers', () => {
   it('compiles partners/research-auditor for AGY with strict isolation and verbatim SOUL.md', async () => {
     const workspaceRoot = createTempSandbox();
+    const partnerDir = createResearchAuditorFixture();
     const compiler = new AgyPartnerCompiler();
     const artifact = await compiler.compile({
-      partnerDir: REAL_PARTNER_DIR,
+      partnerDir,
       workspaceRoot,
     });
 
@@ -77,7 +145,7 @@ describe('Folder-per-Partner compilers', () => {
     assert.match(frontmatter, /^mcpServers:\n\s+- name:\s*"?mbot-runtime"?$/m);
     assert.doesNotMatch(compiledMd, /unused_internal_admin/);
 
-    const rawSoul = fs.readFileSync(path.join(REAL_PARTNER_DIR, 'SOUL.md'), 'utf8');
+    const rawSoul = fs.readFileSync(path.join(partnerDir, 'SOUL.md'), 'utf8');
     assert.ok(body.startsWith(extractCleanSoulBody(rawSoul).trimEnd()));
     assert.ok(body.includes(GROUP_BLACKBOARD_CONTRACT));
     assert.match(body, /^evidence-verification: .+ \[sha256:[a-f0-9]{64}\]$/m);
@@ -111,9 +179,10 @@ describe('Folder-per-Partner compilers', () => {
       'utf8',
     );
 
+    const partnerDir = createResearchAuditorFixture();
     const compiler = createPartnerCompiler('agy');
-    await compiler.compile({ partnerDir: REAL_PARTNER_DIR, workspaceRoot });
-    await compiler.compile({ partnerDir: REAL_PARTNER_DIR, workspaceRoot });
+    await compiler.compile({ partnerDir, workspaceRoot });
+    await compiler.compile({ partnerDir, workspaceRoot });
 
     const registry = JSON.parse(fs.readFileSync(agentsJsonPath, 'utf8')) as {
       entries: Array<{ path: string; exclude?: string[] }>;
@@ -127,9 +196,8 @@ describe('Folder-per-Partner compilers', () => {
 
   it('produces deterministic SHA-256 snapshots and detects SKILL.md or SOUL.md drift', async () => {
     const sandbox = createTempSandbox();
-    const partnerCopy = path.join(sandbox, 'research-auditor');
+    const partnerCopy = createResearchAuditorFixture(sandbox);
     const workspaceRoot = path.join(sandbox, 'workspace');
-    fs.cpSync(REAL_PARTNER_DIR, partnerCopy, { recursive: true });
 
     const compiler = new AgyPartnerCompiler();
     const first = await compiler.compile({ partnerDir: partnerCopy, workspaceRoot });
@@ -157,9 +225,10 @@ describe('Folder-per-Partner compilers', () => {
 
   it('compiles the exact same source bundle via ClaudeCodePartnerCompiler without source edits', async () => {
     const workspaceRoot = createTempSandbox();
+    const partnerDir = createResearchAuditorFixture();
     const claudeCompiler = new ClaudeCodePartnerCompiler();
     const artifact = await claudeCompiler.compile({
-      partnerDir: REAL_PARTNER_DIR,
+      partnerDir,
       workspaceRoot,
     });
 
@@ -179,7 +248,7 @@ describe('Folder-per-Partner compilers', () => {
     assert.match(frontmatter, /"Skill"/);
     assert.doesNotMatch(frontmatter, /"read_file"|"grep_search"|"find_by_name"/);
 
-    const rawSoul = fs.readFileSync(path.join(REAL_PARTNER_DIR, 'SOUL.md'), 'utf8');
+    const rawSoul = fs.readFileSync(path.join(partnerDir, 'SOUL.md'), 'utf8');
     assert.ok(body.startsWith(extractCleanSoulBody(rawSoul).trimEnd()));
     assert.ok(body.includes(GROUP_BLACKBOARD_CONTRACT));
     assert.match(body, /^evidence-verification: .+ \[sha256:[a-f0-9]{64}\]$/m);
@@ -248,9 +317,10 @@ describe('Folder-per-Partner compilers', () => {
     const externalCompiledRoot = path.join(sandbox, 'daemon-compiled');
     const customAgentsJsonPath = path.join(sandbox, 'custom', 'agents.json');
 
+    const partnerDir = createResearchAuditorFixture(sandbox);
     const agyCompiler = new AgyPartnerCompiler();
     const wsArtifact = await agyCompiler.compile({
-      partnerDir: REAL_PARTNER_DIR,
+      partnerDir,
       workspaceRoot,
       compiledRootDir: externalCompiledRoot,
       registerAgentsJson: 'workspace',
@@ -262,7 +332,7 @@ describe('Folder-per-Partner compilers', () => {
     assert.deepEqual(wsRegistry.entries, [{ path: externalCompiledRoot.split(path.sep).join('/') }]);
 
     const customArtifact = await agyCompiler.compile({
-      partnerDir: REAL_PARTNER_DIR,
+      partnerDir,
       workspaceRoot,
       compiledRootDir: externalCompiledRoot,
       registerAgentsJson: 'custom',
@@ -274,15 +344,15 @@ describe('Folder-per-Partner compilers', () => {
     };
     assert.deepEqual(customRegistry.entries, [{ path: externalCompiledRoot.split(path.sep).join('/') }]);
 
-    const partnerNoSkills = path.join(sandbox, 'research-auditor');
-    fs.cpSync(REAL_PARTNER_DIR, partnerNoSkills, { recursive: true });
+    const noSkillParent = createTempSandbox();
+    const partnerNoSkills = createResearchAuditorFixture(noSkillParent);
     const manifestPath = path.join(partnerNoSkills, 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
     manifest.skills = [];
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
 
     const claudeCompiler = new ClaudeCodePartnerCompiler();
-    await claudeCompiler.compile({ partnerDir: REAL_PARTNER_DIR, workspaceRoot });
+    await claudeCompiler.compile({ partnerDir, workspaceRoot });
     const noSkillArtifact = await claudeCompiler.compile({ partnerDir: partnerNoSkills, workspaceRoot });
     assert.equal(noSkillArtifact.compiledPluginDir, undefined);
     assert.deepEqual(noSkillArtifact.snapshot.allowedNativeTools, ['Read', 'Grep', 'Glob']);
@@ -298,9 +368,8 @@ describe('Folder-per-Partner compilers', () => {
 
   it('keeps AGY frontmatter model strictly at ModelTier while storing harnessModels.agy in artifact.harnessModel', async () => {
     const sandbox = createTempSandbox();
-    const partnerCopy = path.join(sandbox, 'research-auditor');
+    const partnerCopy = createResearchAuditorFixture(sandbox);
     const workspaceRoot = path.join(sandbox, 'workspace');
-    fs.cpSync(REAL_PARTNER_DIR, partnerCopy, { recursive: true });
 
     const manifestPath = path.join(partnerCopy, 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
@@ -320,12 +389,13 @@ describe('Folder-per-Partner compilers', () => {
 
   it('projects AGY runtimeAgyDir to .agents/agents/<id>.md and returns addDirs', async () => {
     const sandbox = createTempSandbox();
+    const partnerDir = createResearchAuditorFixture(sandbox);
     const workspaceRoot = path.join(sandbox, 'workspace');
     const runtimeAgyDir = path.join(workspaceRoot, '.mbot', 'runtime', 'agy');
 
     const compiler = new AgyPartnerCompiler();
     const artifact = await compiler.compile({
-      partnerDir: REAL_PARTNER_DIR,
+      partnerDir,
       workspaceRoot,
       runtimeAgyDir,
     });

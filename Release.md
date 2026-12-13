@@ -1,0 +1,92 @@
+<!--
+  MBot Release Notes (CI Auto-Extraction Enabled)
+  Convention for scripts/extract-release-notes.mjs:
+  - Keep `## [Unreleased]` at the top for upcoming changes.
+  - Use `## [vX.Y.Z] - YYYY-MM-DD` (matching with or without leading `v`, optional date suffix) for each tagged release.
+  - HTML comment blocks are automatically stripped when CI publishes GitHub Release notes.
+-->
+
+# MBot Release Notes
+
+## [Unreleased]
+
+### ✨ 核心亮点 (Highlights)
+- **交互式可点选 `ask_question` 提问卡片与 `bypass` 拦截护栏 (`T155`)**：在 `AcpPermissionGate` 与 `ClaudeSessionHandle` 中阻断 `ask_question` / `AskUserQuestion` 在自动放行模式下的静默跳过，并结构化透传 `answers` / `customText`；前端落地可点选/键盘快捷键驱动的多题步进 `InteractiveAskQuestionCard` 与 `ComposerAskQuestionDock`，同时支持实时工具提问与已结算 Markdown 选项卡片一键回复。
+- **浏览器/WebView 空白屏三合一根治 (`T159`)**：新增零依赖原子构建脚本 `scripts/build-web-ui-atomic.mjs`（构建至 `dist.staging`、保留上一代 `N-1` 哈希资源并以 `renameSync` 原子替换 `index.html`），`npm run verify` 改用隔离目录 `.vite-verify-dist` 避免破坏在线服务；`static-ui-handler` 增加 `ENOENT` 竞态防御与 `nosniff`；前端接入双层 `WorkbenchErrorBoundary` 与 15s 冷却单次自愈 `modulePreloadSelfHeal`。
+- **REA 完整内置伙伴与 `reverse-engineer-anything` 全套资产 (`T154`)**：将 `REA` 升级为开箱即用内置逆向工程专家，完整内置 `SKILL.md`、8 份 `references/*.md` 与跨平台辅助脚本及可移植 `rea-mcp-launcher.mjs`，启动自动补齐脚本可执行权限且不覆盖用户已有自定义。
+- **项目运行期继承、`.worktreeinclude` / `.worktree-keep`、首页 `Branch | Worktree` 胶囊与缺失树一键恢复 (`T151`–`T153`)**：回合启动时动态继承所属项目的 `extraDirs`（不反写污染会话 DB）并在 `{{promptCacheBoundary}}` 动态尾部注入 `project.instructions` 保住 Byte-0 KV Cache；新建 Worktree 自动按 `.worktreeinclude` 复制未追踪本地配置，清理遇 `.worktree-keep` 自动保护跳过；新增本地项目图标自动识别（`mbot-media://` + 24h 缓存）、`GET /api/projects/git-status` 与缺失 Worktree 目录一键恢复 API；首页新建对话新增 `ProjectAvatar` 选择器、Cindy 同款 `Branch | Worktree` 分支/独立副本胶囊与首条发送自动建树；会话顶栏支持点击所属项目徽标直达设置、侧栏项目标题支持双击行内重命名、首次 0 项目引导 3 卡片页及聊天区顶部缺失 Worktree 一键恢复横幅。
+- **一等公民项目实体、双源创建/安全删前预检与侧栏单项目多 Worktree 树 (`T149` / `T150`)**：新增自引导 SQLite `workspace_projects` 注册表、本地文件夹与安全 Git 克隆双源创建、跨平台 Worktree 归属折叠（覆盖 `.mbot-worktrees` / `.cindy-worktrees` / `.claude/worktrees` 等约定）及永不删除主目录的影响面预检删除 API；前端配套创建/编辑/删除预检弹窗、4 合 1 项目图标与侧栏单项目挂载多棵可折叠并行 Worktree 分支树 UI。
+- **Claude Desktop 精华融合：收起态实时动作轮换、右上角任务胶囊与 `/btw` 双圆角浮动卡片 (`T142` / `T145`)**：收起态运行条支持 3s 线性微光与中文实时动作/累计进度平滑轮换及抢占；右上角动态任务胶囊聚合子代理、后台命令与待审批提醒（支持 `Alt+B`/`Cmd+Shift+B` 安全快捷键与实色速览面板）；桌面端打开 `/btw` 分屏时主/侧会话无缝切换为独立 12px 圆角浮动双卡片布局，全仓保持 0 `backdrop-filter`。
+- **KV-Cache 静态前缀硬分区、`.skill` ZIP 导入导出与离主线程 Worker 引擎 (`T144` / `T146` / `T147`)**：在 AGY 与 Claude Code 编译器中落地显式 `{{promptCacheBoundary}}` 静态前缀硬分区与 `builtGen` SHA-256 缓存（线缆层自动剥离标记）；新增零依赖 `.skill` ZIP 安全编解码与两阶段 `reference/*.md` 零 Token 渐进分片发现；落地离主线程 `fileIndexWorker`（支持 `stage -> commit / discard` 原子切换）与 `stallSamplerWorker` 主线程卡顿看门狗。
+- **免裁剪画质压缩头像上传、剪贴板粘贴与本地化 URL/站点图标扫描 (`T141`)**：取消强制圆形裁剪，支持免裁剪画质压缩上传、全弹窗 `Cmd/Ctrl+V` 粘贴与拖拽，以及带 SSRF 防护的站点图标扫描并最终全部本地持久化入库 `mbot-media`；同时补齐新建会话工作目录候选列表删除与一键恢复能力。
+- **独立常驻 `terminal-worker` 守护进程与重启无损 PTY 接管 (`T125`)**：借鉴 `SessionRunnerBroker` 守护模式构建独立 `terminal-worker`（`0600` UDS/回环描述符、SHA-256 + `timingSafeEqual` Token 鉴权、防脑裂锁与死进程清理），Daemon 热重启期间所有集成终端会话与回放流无缝保活接管。
+- **Git Worktree 任务隔离、孤儿回收与跨 Worktree 测试互斥锁 (`T127` / `T133`)**：新增 `.mbot-preparing` 原子标记、死进程孤儿回收、主工作区/脏目录删除保护及 REST 接口，配套前端 WorkspaceHub Worktree 隔离默认开关与孤儿清理抽屉；同时落地基于 `MBOT_TEST_GATE_LOCK` 的跨 Worktree 并发验证排队锁。
+- **Phase 3 单群限权访客邀请与伙伴 1:1 伴生记忆 + `/relay` 移仓 (`T131` / `T132`)**：正式上线单群限权邀请链接（`read_only` / `collaborator` 角色、TTL、最大使用次数、路由级隔离守卫）与远程设备会话审计/一键吊销其余设备；解冻并落地伙伴 1:1 伴生记忆库（Byte-0 缓存安全尾部注入）、`memory-scribe` 蒸馏与 `/relay` 结构化跨会话/跨伙伴移仓引擎。
+- **集成终端 Phase 2 与 Terminal v2 全面落地 (`T101-Impl` / `T119`)**：全端上线基于 Daemon PTY 引擎的集成终端（支持多 Shell 子标签、工作区多根目录切换、T90-Perf LRU WebGL 池、`file:line` 点击跳转、移动端触控键栏），并在 v2 中补齐 CJK IME 光标内嵌组合预览、`OSC 7` 实时 CWD 追踪、`OSC 9;4` 进度徽章、Split-Pane 分屏布局、WebGL 字形缓存保活及 Windows `pwsh` 优先探测。
+- **全工作台 URL 路由与跨对话 SQLite FTS5 全局检索 (`T111` / `T123` / `T130`)**：支持完整工作台视图 URL 同步与浏览器历史/刷新恢复；新增支持重音折叠、CJK 子串、标题/名称优先加权与黑板条目的 `GET /api/search` 全文检索引擎（含空查询零 SQL 短路），深度接入 `Cmd+K` 命令面板与已归档对话（Archived）标签页。
+- **安全回撤护栏与长对话大纲导航 (`T117` / `T121`)**：检查点回撤前执行 `previewRestoreFromHiddenGitCheckpoint` 干跑冲突检测，默认拒绝覆盖未跟踪文件并支持自动生成 `pre-restore` 安全引用实现一键撤销回撤；聊天侧边新增 24 刻度长对话大纲滑轨与 `F6` / `Shift+F6` 区域焦点循环。
+
+### 🚀 新增功能 (New Features)
+- **群聊排队消息折叠/展开/行内编辑与 `GroupWakeBar` 去重 (`T156`)**：多成员群聊全面启用完整 `ComposerQueuePanel`（与私聊一致支持折叠/展开、行内编辑、拖拽排序、立即引导与撤回），`GroupWakeBar` 自动过滤已被队列面板覆盖的伙伴唤醒并新增展开预览操作。
+- **远程访问本机角色顶栏与「客户端 / 服务端」双视图分离 (`T157`)**：重构远程访问设置页，顶部清晰展示本机角色与当前连接目标，并拆分为「连接其他主机（客户端）」与「对外提供服务（服务端）」双标签视图，消除本地与远端配置混淆。
+- **正式停更并清理独立 Android APK 客户端 (`T160`)**：移除 `packages/desktop/src-tauri/gen/android`、`icons/android`、`scripts/android-deploy.mjs`、根 `deploy:android` 脚本及 Android CI/Release 流水线，全面聚焦 macOS/Windows 桌面端与纯 Web 移动端响应式体验。
+- **高频日常交互套件 (`T126`)**：文件查看器选中行一键「引用到输入框」并渲染为聊天可点击高亮代码卡；群聊进群自动定位「以下为 N 条未读消息」分割线与「回到底部 (+N)」胶囊；右侧栏收起态提醒红点、思考强度滚轮/拖拽快调、Markdown 外链 Punycode/非 HTTP(S) 安全悬浮预览，以及消息与侧栏一键「分叉新会话」菜单。
+- **远端重启静默等待、节点延迟卡片与按键组合反查快捷键 (`T128`)**：Daemon 计划重启期间进入静默宽限等待窗（快速重连探测、不误闪离线报错）；远程主机卡片展示连接路径类型（本机/局域网/Tailscale/远端）与实时 RTT 延迟分级；新增交互式按键组合反查快捷键弹窗。
+- **智能路由三档策略与来源权重 (`T129`)**：支持 `speed`（极速优先）/ `balanced`（均衡默认）/ `quality`（质量优先）三档策略预设、单来源 `1–100` 权重调节，以及干跑与调度时的 `selectionReason` 命中理由透出。
+- **移动端额度条、原图发送开关与拍照附带 (`T130`)**：侧栏底部支持紧凑移动端配额/活跃会话条；输入框附件支持「原图发送（不压缩）」持久化开关与移动端相机直接拍照上传。
+- **统一内容寻址媒体库与头像体系 (`T104`)**：新增 `mbot-media://` 去重媒体存储与伙伴/群聊共享头像渲染能力。
+- **独立 Castor 回调与可扩展任务完成回调引擎 (`T109`)**：支持配置专用 Castor 回调接收器及可扩展的最终完成事件回调管道。
+- **飞书 Webhook 与按会话粒度通知策略 (`T110` / `T120`)**：支持飞书自定义机器人 Webhook 推送与群聊/私聊独立通知配置；新增 `needs_attention` 仅需介入时提醒模式（跳过常规 `turn_completed`，仅在权限审批、`ask_question`、错误或显式需要关注时触发）。
+- **时间线行内交互、乐观昵称状态与 Steer 门禁 (`T122`)**：支持 `ask_question` 问题预览与选中项行内展示、Turn 启动乐观昵称状态、下一轮自动清理已完成 Checklist、乐观 `steer` 能力/斜杠命令门禁及可点击 `/chat/:convId` 会话深链。
+
+### ⚡ 性能与体验优化 (Performance & UX)
+- **并行 `npm run verify` 流水线与 `audit:arch` 架构守卫 (`T102` / `T116`)**：启用增量 `tsc`、移除重复全量类型检查并引入并行测试编排；新增零依赖 `scripts/audit-arch.mjs` 守卫（校验 `<=500L` 文件、D7 零绝对路径、D11 纯英文 `SOUL.md` 及 CSS 规范），并完成全仓库遗留 `-webkit-overflow-scrolling: touch` 规则清理与 `T124` 多波次端到端回归压测。
+- **前端 Store 零分配对比与音频/动画按需调度 (`T118`)**：引入零分配 `shallowEqual`、无变更 `setState` 短路守卫与静态 Store Actions；`AudioContext` 改为懒初始化并在空闲后自动挂起，运行指示动画改为按需挂载。
+- **多端触控体验、Android 精简包与统一媒体/远端热刷新 (`T103` / `T106`)**：完善 macOS 刘海屏外部点击自动收起、纯 Web 客户端 Host 管理、移动端滑动手势与 Android 安全区适配，并支持 ~10 MB 精简版 Release APK 与远端 Web UI 热刷新。
+- **精简黑板投影、稳定 Epoch 轮转与 Pro Pool 路由 (`T112` / `T113` / `T114`)**：`affairs_only` 剔除冗余历史已完成卡片并压缩 `l3TailVerbatimTurns` 交接包；修复 Epoch 轮转乒乓自触发与 Turn-0 交接注入稳定性；将 1 小时闲置缓存轮转统一覆盖至自动蒸馏 DM，并在新会话轮转时重置粘性账号与 Smart Route 绑定以支持 Pro Pool `dispatch_job` 路由。
+- **历史投影缓存与 AGY 标题清洗 (`T117`)**：拆分 `conversation-history-projection.ts` 并加入写失效已结算计数缓存；导入 Antigravity 会话标题时自动剥离前导 XML 上下文块并使用 `Intl.Segmenter` 进行 Emoji/CJK 字素安全截断。
+
+### 🐛 问题修复 (Bug Fixes)
+- **新建会话页工作目录与最近目录彻底过滤群目录及伙伴私有路径 (`T161`)**：拆出 `homeWorkspacePathFilter.ts` 并与后端 `group-workspace-dir.ts` / `workspace-dir-routes.ts` / `worktree-path-folding.ts` 同步拦截 `<stateDir>` 及跨平台 `MBot` / `.mbot/{workspaces,groups,partners,runtime,...}` 内部私有目录，自动从群会话的 `projectDir` / `extraDirs` 恢复并折叠真实用户项目主仓路径。
+- **修复连接远端主机修改端口误改/重启本机桌面 Daemon 缺陷 (`T157`)**：在桌面壳端口同步与重启逻辑中增加严格本机主机守卫，编辑或重启远端主机时绝不触发本机端口改写或桌面守护进程重启。
+- **会话中途切高阶模型自动重选粘性账号与本地 stdio MCP 防递归保护 (`T143`)**：会话中途切换 `modelOverride` 或 Smart Route 至原粘性 Pro 账号不支持的高阶模型（如 `gemini-4-neon`）时自动解绑旧句柄并重选兼容账号；新增 `SELF_EXEC_BLOCKED` 守卫防止本地 stdio MCP 误递归自拉起宿主二进制。
+- **跨会话跳转假胶囊彻底拦截与空会话保护 (`T142` / `T122-Fix` / `A-84`)**：屏蔽 `read_file` / `edit_file` / `grep_search` / `run_command` 等文件与命令行工具输出中的会话 ID 误提取，并在目标会话不存在/404 时以轻提示拦截，避免跳转至空白会话页。
+- **集成终端 UTF-8/WebGL 乱码修复、移动端输入体验与群通知归属修复 (`T135` / `T138` / `T139` / `T140` / `A-90`)**：修复终端 POSIX UTF-8 Locale、CSI/OSC 回放边界与 WebGL 字体加载；统一 4 处输入框移动端软键盘回车换行；修复非专属群聊系统通知标题按群归属展示并标明发言伙伴；补齐伙伴直连通信与 DM↔群聊跨域调度。
+- **排队消息投递时间重锚定 (`T105`)**：将排队消息的 `row_id` 与时间戳重锚定至实际进入会话处理时刻，避免时间线错序。
+- **后台任务状态、防挂起 Watchdog 与异常退出清理 (`T107` / `T108` / `T120`)**：修复 AGY 后台运行中子代理误判为已完成的缺陷；引入休眠感知（Suspend-Safe）Turn Watchdog、自动放行通知抑制、`unref` SSE 定时器与全局测试超时护栏；加固 ACP 250ms 排空保活、404 重试边界及异常退出/断连后的陈旧后台任务确定性结算。
+
+---
+
+## [v0.1.0] - 2026-12-11
+
+### ✨ 核心亮点 (Highlights)
+- **MBot 多智能体桌面工作台与本地编排守护进程首次发布**：整合 Claude CLI、Antigravity CLI 与 Codex 多运行时调度，提供桌面端（macOS / Windows）、移动端（Android）与本地 Daemon/Broker 协同工作流。
+- **端到端工程审阅与协同体验升级**：内置 Turn/Uncommitted/Branch 三模式 Diff 行内批注、全局 Attention Inbox 审批闭环、多屏灵动岛通知与群聊多根目录工作区支持。
+
+### 🚀 新增功能 (New Features)
+- **Workspace Diff 审阅与行内批注闭环 (`T94`)**：右侧栏支持 Turn / Uncommitted / Branch 三模式代码变更对比，支持选中代码行暂存行内批注并一键带上下文发送审阅意见。
+- **全局 Attention Inbox 与审批态输入即拒单 (`T95`)**：聚合全工作区待审批与阻塞任务；在审批等待态直接于输入框键入内容即可触发拒单并附带拒绝理由，同步联动 macOS Dock 未读角标。
+- **macOS 多屏物理刘海灵动岛与降级分事件提示音 (`A-43`)**：自动探测多显示器物理刘海（Notch）区域展示灵动岛状态胶囊，无刘海屏幕平滑降级为轻量化浮窗，并按事件类型播放差异化提示音。
+- **侧边栏伙伴/群聊独立排序与快速新建 (`T91`)**：支持伙伴列表与群聊列表各自独立的排序策略与置顶管理，并提供顶部快捷新建入口。
+- **Antigravity CLI `1.5.28` 四大原生适配 (`T89`)**：支持无头登录与登出、原生 `session/fork` 会话分叉、静默停机（silent stall）主动检测与恢复、以及多账号池配额感知调度。
+- **双 Skill 实体池与软链生命周期 (`T90`)**：拆分内置精选 Skill 池与用户/工作区托管池，建立确定性符号链接同步、冲突校验与卸载清理机制。
+- **跨 Track 并发波次派单引擎 (`T93`)**：基于任务依赖拓扑与文件写锁（Write Lease）自动编排多 Worker 并发波次执行，保障并行修改无冲突。
+
+### ⚡ 性能与体验优化 (Performance & UX)
+- **全链路渲染与传输性能加固 (`T90-Perf`)**：桌面端引入零依赖消息流虚拟滚动（Virtualized List）、增量流式 Markdown 解析与窗口隐藏态节流；服务端实现 SSE Delta 合并（Coalescing）、工具输出预览裁剪及 SQLite WAL 模式事务加固。
+- **侧边追问 `/btw` UI 美化与流式隔离修复 (`T97`)**：全面焕新 `/btw` 边栏追问交互卡片，支持真 SSE 流式输出、随时停止（Stop）与重试（Retry），并修复 Antigravity 隔离会话上下文串扰问题。
+- **群聊多根目录 `extraDirs` 文件预览与搜索 (`T92`)**：工作区文件树预览、内容读取与路径/全文搜索原生覆盖群聊挂载的多个额外目录（`extraDirs`）。
+- **`<group_roster>` 实时直连态、Beat 2 污点门禁与隐藏 Git Ref 检查点 (`T96`)**：提供群聊成员实时直连态投影，在 Beat 2 派单前执行工作区污点门禁校验，并通过隐藏 Git Ref 保存无侵入式检查点。
+
+### 📦 安装包说明 (Platform Artifacts)
+
+| 平台 (Platform) | 架构 (Arch) | 产物格式 (Artifacts) | 首次运行说明 (First-Run Notes) |
+| --- | --- | --- | --- |
+| **macOS** | Apple Silicon (`arm64`) / Intel (`x64`) | `.dmg` / `.app` | 若构建为未公证签名包，首次打开请右键应用选择「打开」，或在终端执行 `xattr -cr /Applications/MBot.app` 解除隔离属性。 |
+| **Windows** | `x64` | `.exe` (NSIS) / `.msi` | 若 Windows SmartScreen 弹出未知发布者提示，点击「更多信息」→「仍要运行」即可完成安装。 |
+| **Android** | `arm64-v8a` | `.apk` | 允许系统安装未知来源应用；首次启动后请在设置页配置远端 MBot Daemon 地址与访问令牌（Token）以连接桌面/服务器主机。 |
+
+### ⚠️ 升级与注意事项 (Upgrade Notes)
+- 本地 Daemon 与 Broker 运行时要求 **Node.js `>= 22.18.0`**；首次启动将自动启用 SQLite WAL 模式并完成表结构迁移。
+- 使用 Antigravity 引擎的用户建议升级 CLI 至 **`1.5.28+`**，以启用原生 `session/fork` 与多池配额遥测。
+- 正式发布包校验文件 `SHA256SUMS.txt` 将由 CI 自动附加在 Release 说明底部，部署或分发前请核对文件哈希。

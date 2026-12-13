@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { DaemonServiceFacade } from '../contracts.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
 import { buildWorkspaceDirectoryRoutes } from './workspace-dir-routes.ts';
+import { buildWorkspaceDiffRoutes } from './workspace-diff-routes.ts';
 import {
   resolveLazyWorkspaceFileAcrossRoots,
   toRelativePath,
@@ -434,5 +435,6 @@ export function buildWorkspaceFileRoutes(
     route('GET', '/api/files/raw', ({ res, url }) => handleRawFileRoute(facade, res, url)),
     route('GET', '/api/files/search', ({ res, url }) => handleSearchFilesRoute(facade, sendJson, res, url)),
     ...buildWorkspaceDirectoryRoutes(facade, helpers),
+    ...buildWorkspaceDiffRoutes(facade, helpers),
   ];
 }

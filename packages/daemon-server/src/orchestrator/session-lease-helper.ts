@@ -84,6 +84,7 @@ export interface EvaluatePartnerSessionLeaseInput {
   readonly modelOverride?: string;
   readonly leasePolicy?: Partial<SessionLeasePolicy>;
   readonly isMultiMemberGroup?: boolean;
+  readonly allowIdleRollover?: boolean;
   readonly nowMs?: number;
 }
 
@@ -97,12 +98,25 @@ function resolveKnownRuntimeSha(input: EvaluatePartnerSessionLeaseInput): string
   );
 }
 
-function resolveLeaseEvaluationPolicy(input: EvaluatePartnerSessionLeaseInput): Partial<SessionLeasePolicy> {
-  const defaultIdleMs = input.isMultiMemberGroup ? GEMINI_CACHE_HOT_LEASE_IDLE_MS : Number.MAX_SAFE_INTEGER;
+function resolveLeaseEvaluationPolicy(
+  input: EvaluatePartnerSessionLeaseInput,
+  hasPriorContext: boolean,
+): Partial<SessionLeasePolicy> {
+  const allowIdle = (input.allowIdleRollover ?? Boolean(input.isMultiMemberGroup)) && hasPriorContext;
+  const defaultIdleMs = allowIdle ? GEMINI_CACHE_HOT_LEASE_IDLE_MS : Number.MAX_SAFE_INTEGER;
   return {
     tokenWatermark: input.leasePolicy?.tokenWatermark ?? EPOCH_HARD_ROLLOVER_TOKENS,
     hotLeaseIdleMs: input.leasePolicy?.hotLeaseIdleMs ?? defaultIdleMs,
   };
+}
+
+function resolveEffectiveLeaseTokens(
+  activeEpoch: { readonly contextTokens: number } | undefined,
+  cursorEstimatedTokens: number | undefined,
+): number {
+  const cursorTokens = cursorEstimatedTokens ?? 0;
+  if (!activeEpoch) return cursorTokens;
+  return activeEpoch.contextTokens === 0 ? 0 : Math.max(cursorTokens, activeEpoch.contextTokens);
 }
 
 export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseInput): PartnerLeaseDecision {
@@ -114,7 +128,8 @@ export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseIn
   }
 
   const activeEpoch = new EpochStore(input.blackboardStore.db).getActiveEpoch(input.conversationId, input.partnerId);
-  const effectiveTokens = Math.max(cursor?.estimatedTokens ?? 0, activeEpoch?.contextTokens ?? 0);
+  const effectiveTokens = resolveEffectiveLeaseTokens(activeEpoch, cursor?.estimatedTokens);
+  const hasPriorContext = effectiveTokens > 0;
   const leaseDecision = evaluateSessionLease({
     state: {
       leaseEpoch: cursor?.leaseEpoch ?? groupEpoch,
@@ -124,15 +139,14 @@ export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseIn
     },
     nowMs: input.nowMs ?? Date.now(),
     currentRuntimeEpochSha256: input.currentRuntimeEpochSha256,
-    policy: resolveLeaseEvaluationPolicy(input),
+    policy: resolveLeaseEvaluationPolicy(input, hasPriorContext),
   });
 
   if (leaseDecision.action === 'SUPERSEDE') {
-    const bumped = leaseDecision.reason === 'token_watermark' ? groupEpoch + 1 : groupEpoch;
     return {
       action: 'rotate_lease',
       reason: leaseDecision.reason,
-      nextLeaseEpoch: Math.max(bumped, leaseDecision.nextLeaseEpoch),
+      nextLeaseEpoch: groupEpoch,
       forceFresh: true,
     };
   }

@@ -1,6 +1,6 @@
-# MTcode-demo — Dual-Harness Orchestration Reference Blueprint (双 Harness 子代理编排参考蓝图)
+# MTcode-demo — Dual-Harness Orchestration Reference Blueprint
 
-> **Read-Only Reference Blueprint (`guideOnly: true`)**: `mtcode-demo` is non-selectable as an active main agent or subagent. Inspect this specification as a reference guide, or click **「克隆为可用伙伴」** in Partner Settings to instantiate an editable, runnable orchestrator partner.
+> **Read-Only Reference Blueprint (`guideOnly: true`)**: `mtcode-demo` is non-selectable as an active main agent or subagent. Inspect this specification as a reference guide, or click **Clone as Usable Partner** in Partner Settings to instantiate an editable, runnable orchestrator partner.
 
 ## Role & Core Invariants
 

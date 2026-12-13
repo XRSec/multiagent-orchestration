@@ -27,9 +27,17 @@ import {
   resolvePartnerRuntimeAgyDir,
   writeRuntimeAgyProjection,
 } from './agy-runtime-projection.ts';
-import { compileByteZeroSystemPrompt } from './compute-lease.ts';
+import {
+  compilePartitionedSystemPrompt,
+  type CompiledSystemPromptResult,
+} from './compute-lease.ts';
 import { loadPartnerSourceBundle, resolvePartnerRuntimeSnapshot } from './loader.ts';
 import { resolvePartnerHarnessModel } from './model-resolver.ts';
+import {
+  finalizePromptForWire,
+  PromptBuildGenerationCache,
+  type PromptBuildGenCacheStats,
+} from './prompt-cache-boundary.ts';
 import {
   collectResolvedSkillEntries,
   type MaterializeSkillEntry,
@@ -372,23 +380,27 @@ async function compileAgyPartnerFiles(
   resolvedEntries: readonly MaterializeSkillEntry[],
   defaultPassiveModels?: PassiveModelsConfig | null,
   harnessModel?: string,
+  promptCache?: PromptBuildGenerationCache,
 ): Promise<{
   compiledFilePath: string;
   compiledSkillsDir: string;
   compiledMarkdown: string;
   byteZeroPrompt: string;
+  promptMetadata: CompiledSystemPromptResult;
 }> {
   await fs.mkdir(compiledRootDir, { recursive: true });
   const compiledSkillsDir = path.join(compiledRootDir, 'skills', bundle.manifest.id);
   await syncCompiledSkills(compiledSkillsDir, snapshot);
 
-  const byteZeroPrompt = await compileByteZeroSystemPrompt({
+  const promptMetadata = await compilePartitionedSystemPrompt({
     soulMarkdown: bundle.soulMarkdown,
     resolvedSkills: snapshot.resolvedSkills,
     harness: 'agy',
     allowedNativeTools: snapshot.allowedNativeTools,
     delegatesTo: resolveAgyDelegatedAgents(bundle.manifest),
+    generationCache: promptCache,
   });
+  const byteZeroPrompt = finalizePromptForWire(promptMetadata.systemPrompt);
   const resolvedSkillIds = resolvedEntries.map((entry) => entry.id);
   const frontmatter = buildAgyFrontmatter(
     bundle.manifest,
@@ -401,11 +413,21 @@ async function compileAgyPartnerFiles(
   const compiledFilePath = path.join(compiledRootDir, `${bundle.manifest.id}.md`);
   await fs.writeFile(compiledFilePath, compiledMarkdown, 'utf8');
 
-  return { compiledFilePath, compiledSkillsDir, compiledMarkdown, byteZeroPrompt };
+  return { compiledFilePath, compiledSkillsDir, compiledMarkdown, byteZeroPrompt, promptMetadata };
 }
 
 export class AgyPartnerCompiler implements PartnerCompiler {
   readonly harness: HarnessId = 'agy';
+  readonly #promptCache = new PromptBuildGenerationCache();
+  readonly #lastPromptMetadata = new Map<string, CompiledSystemPromptResult>();
+
+  getPromptCacheStats(): PromptBuildGenCacheStats {
+    return this.#promptCache.stats;
+  }
+
+  getLastPromptMetadata(partnerId: string): CompiledSystemPromptResult | undefined {
+    return this.#lastPromptMetadata.get(partnerId);
+  }
 
   async compile(options: CompilePartnerOptions): Promise<CompiledPartnerArtifact> {
     const bundle = await loadPartnerSourceBundle(options.partnerDir);
@@ -429,8 +451,9 @@ export class AgyPartnerCompiler implements PartnerCompiler {
     );
     const harnessModel = resolvePartnerHarnessModel(bundle.manifest, 'agy');
     const files = await compileAgyPartnerFiles(
-      bundle, snapshot, compiledRootDir, resolvedEntries, options.defaultPassiveModels, harnessModel,
+      bundle, snapshot, compiledRootDir, resolvedEntries, options.defaultPassiveModels, harnessModel, this.#promptCache,
     );
+    this.#lastPromptMetadata.set(bundle.manifest.id, files.promptMetadata);
     const agentsRegistryPath = await registerCompiledMount(options, workspaceRoot, compiledRootDir);
     const addDirs = await writeRuntimeAgyProjection(
       options.runtimeAgyDir, bundle.manifest.id, files.compiledMarkdown, resolvedEntries,

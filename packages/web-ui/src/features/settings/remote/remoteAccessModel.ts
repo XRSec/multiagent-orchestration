@@ -1,7 +1,7 @@
 /**
- * Purpose: Pure view-model helpers for the Remote Access settings tab (port validation, URL preview, strong password generator, session labels).
- * Context: Keeps UI components concise and testable without DOM dependencies.
- * Exports/Usage: Export validateListenPortInput, resolveEffectiveRemoteUrl, generateStrongRemotePassword, summarizeDeviceAgent, and formatExpiryCountdown.
+ * Purpose: Pure view-model helpers for Remote Access settings (port validation, URL preview, device role resolution, and local-daemon mutation guards).
+ * Context: Keeps UI components concise and testable without DOM dependencies while preventing remote port edits from mutating local desktop daemon config.
+ * Exports/Usage: Export RemoteDeviceRole, RemoteSettingsTab, isConnectedToRemoteHost, shouldMutateLocalDesktopDaemon, resolveCurrentDeviceRole, resolveDefaultRemoteTab, and form/session helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../../types/index.ts.
  */
 import {
@@ -10,9 +10,176 @@ import {
   normalizePublicBaseUrlInput,
   type RemoteAccessSettings,
   type RemoteAuthSessionSummary,
+  type RemoteBindHost,
 } from '../../../types/index.ts';
 
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*_-';
+const LOCAL_SERVER_PROFILE_ID = 'local';
+
+export type RemoteDeviceRole =
+  | 'local_host'
+  | 'remote_client'
+  | 'pure_client_disconnected'
+  | 'pure_client_connected';
+
+export type RemoteSettingsTab = 'client' | 'server';
+
+export interface DeviceRoleResolutionInput {
+  readonly canHostLocal: boolean;
+  readonly activeServerId?: string | null;
+  readonly daemonBaseUrl: string;
+  readonly activeServerName?: string | null;
+  readonly isConnectedRemote?: boolean;
+}
+
+export interface ResolvedDeviceRoleInfo {
+  readonly role: RemoteDeviceRole;
+  readonly badgeLabel: 'Host' | 'Client' | 'Pure Client';
+  readonly title: string;
+  readonly subtitle: string;
+  readonly targetLabel: string;
+  readonly isRemoteTarget: boolean;
+}
+
+export interface LocalDesktopMutationGuardInput {
+  readonly isDesktopRuntime: boolean;
+  readonly daemonBaseUrl: string;
+  readonly activeServerId?: string | null;
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!normalized) return false;
+  if (normalized === 'localhost' || normalized.endsWith('.localhost')) return true;
+  if (normalized === '::1' || normalized === '0.0.0.0') return true;
+  if (normalized === 'tauri.localhost' || normalized.endsWith('.tauri.localhost')) return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized);
+}
+
+function parseRemoteTargetUrl(rawUrl: string): { isHttp: boolean; host: string; isLoopback: boolean } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === 'null') return null;
+  try {
+    const candidate = trimmed.includes('://') ? trimmed : `http://${trimmed}`;
+    const parsed = new URL(candidate);
+    const isHttp = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    if (!isHttp || !parsed.hostname) return null;
+    return {
+      isHttp,
+      host: parsed.host || parsed.hostname,
+      isLoopback: isLoopbackHostname(parsed.hostname),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function isConnectedToRemoteHost(daemonBaseUrl: string, activeServerId?: string | null): boolean {
+  const normalizedServerId = activeServerId?.trim() ?? '';
+  if (normalizedServerId.length > 0 && normalizedServerId !== LOCAL_SERVER_PROFILE_ID) {
+    return true;
+  }
+  const parsed = parseRemoteTargetUrl(daemonBaseUrl);
+  return parsed !== null && !parsed.isLoopback;
+}
+
+export function shouldMutateLocalDesktopDaemon(input: LocalDesktopMutationGuardInput): boolean {
+  if (!input.isDesktopRuntime) return false;
+  return !isConnectedToRemoteHost(input.daemonBaseUrl, input.activeServerId);
+}
+
+export function extractRemoteHostDisplay(daemonBaseUrl: string, activeServerName?: string | null): string {
+  const named = activeServerName?.trim();
+  if (named) return named;
+  const parsed = parseRemoteTargetUrl(daemonBaseUrl);
+  if (parsed?.host) return parsed.host;
+  const trimmed = daemonBaseUrl.trim();
+  return trimmed || '远端主机';
+}
+
+export function resolveCurrentDeviceRole(input: DeviceRoleResolutionInput): ResolvedDeviceRoleInfo {
+  const remoteFlag = input.isConnectedRemote ?? isConnectedToRemoteHost(input.daemonBaseUrl, input.activeServerId);
+  const targetHost = extractRemoteHostDisplay(input.daemonBaseUrl, input.activeServerName);
+
+  if (!input.canHostLocal) {
+    if (remoteFlag) {
+      return {
+        role: 'pure_client_connected',
+        badgeLabel: 'Pure Client',
+        title: `纯移动/Web 客户端 · 已连接 ${targetHost} [Pure Client]`,
+        subtitle: '当前设备仅作为远程客户端运行，不托管本地守护进程；所有设置均作用于已连接的远端主机。',
+        targetLabel: targetHost,
+        isRemoteTarget: true,
+      };
+    }
+    return {
+      role: 'pure_client_disconnected',
+      badgeLabel: 'Pure Client',
+      title: '纯移动/Web 客户端 [Pure Client]',
+      subtitle: '当前设备不托管本地守护进程，请先连接一台远端 MBot 主机以开启会话与远程管理。',
+      targetLabel: '未连接远端主机',
+      isRemoteTarget: false,
+    };
+  }
+
+  if (remoteFlag) {
+    return {
+      role: 'remote_client',
+      badgeLabel: 'Client',
+      title: `已连接远端主机 ${targetHost} [Client]`,
+      subtitle: '当前桌面端正以客户端身份控制远端 MBot 主机；修改远端端口或授权不会改动本机守护进程。',
+      targetLabel: targetHost,
+      isRemoteTarget: true,
+    };
+  }
+
+  return {
+    role: 'local_host',
+    badgeLabel: 'Host',
+    title: '本机内置守护进程 [Host]',
+    subtitle: '当前设备正在运行并管理本机 MBot 守护进程，可对外提供远程访问或切换连接其他主机。',
+    targetLabel: '本机守护进程',
+    isRemoteTarget: false,
+  };
+}
+
+export function resolveDefaultRemoteTab(role: RemoteDeviceRole): RemoteSettingsTab {
+  return role === 'local_host' ? 'server' : 'client';
+}
+
+export interface ValidatedNetworkPatch {
+  readonly listenPort: number;
+  readonly bindHost: RemoteBindHost;
+  readonly allowedDomains: readonly string[];
+  readonly publicBaseUrl: string;
+}
+
+export interface NetworkPersistDeps {
+  readonly isDesktopRuntime?: boolean;
+  readonly setLocalDaemonPort?: (port: number) => Promise<{ daemonUrl?: string | null } | null>;
+  readonly restartLocalDaemon?: () => Promise<unknown>;
+  readonly requestRestartRemoteDaemon?: (baseUrl: string) => Promise<unknown>;
+  readonly waitForRecovery?: (baseUrl: string, opts: { previousPid: number | null }) => Promise<{ daemonPid?: number | null } | null>;
+  readonly saveSettings?: (patch: { remoteAccess: ValidatedNetworkPatch }) => Promise<unknown>;
+  readonly setDaemonBaseUrl?: (baseUrl: string) => Promise<void>;
+  readonly bootstrap?: () => Promise<void>;
+}
+
+export function validateNetworkForm(
+  portInput: string,
+  bindHost: RemoteBindHost,
+  allowedDomains: readonly string[],
+  publicBaseUrl: string,
+): { ok: true; patch: ValidatedNetworkPatch } | { ok: false; error: string } {
+  const portCheck = validateListenPortInput(portInput);
+  if (!portCheck.valid) return { ok: false, error: portCheck.error };
+  const trimmedPublic = publicBaseUrl.trim();
+  const normalizedPublic = normalizePublicBaseUrlInput(trimmedPublic);
+  if (trimmedPublic && !normalizedPublic) {
+    return { ok: false, error: '外部访问域名必须为有效的 http:// 或 https:// 地址。' };
+  }
+  return { ok: true, patch: { listenPort: portCheck.port, bindHost, allowedDomains, publicBaseUrl: normalizedPublic } };
+}
 
 export function validateListenPortInput(raw: string): { valid: true; port: number } | { valid: false; error: string } {
   const trimmed = raw.trim();

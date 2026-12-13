@@ -13,6 +13,8 @@ import type {
   OpenPartnerSessionRequest,
   PermissionOption,
   PermissionPolicy,
+  PermissionQuestionItem,
+  PermissionQuestionOption,
   SessionPermissionMode,
   SessionRuntimeConfigPatch,
   TurnUsageMetrics,
@@ -209,4 +211,105 @@ export function loadWorkspaceCharter(cwd: string): string | undefined {
   }
   if (sections.length === 0) return undefined;
   return `<workspace_charter>\n${sections.join('\n\n')}\n</workspace_charter>`;
+}
+
+const INTERACTIVE_QUESTION_TOOLS = new Set([
+  'ask_question',
+  'askuserquestion',
+  'ask_user_question',
+  'request_user_input',
+]);
+
+export function isInteractiveUserQuestionToolName(toolName: string): boolean {
+  const lower = toolName.trim().toLowerCase();
+  if (!lower) return false;
+  const base = lower.startsWith('mcp__') ? lower.replace(/^mcp__.*?__/, '') : lower;
+  return INTERACTIVE_QUESTION_TOOLS.has(base);
+}
+
+function parseQuestionOption(raw: unknown): PermissionQuestionOption | undefined {
+  if (typeof raw === 'string') {
+    const label = raw.trim();
+    return label ? { label } : undefined;
+  }
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  const label = readString(obj.label) ?? readString(obj.title) ?? readString(obj.name) ?? readString(obj.value);
+  if (!label) return undefined;
+  const description = readString(obj.description) ?? readString(obj.desc);
+  return description ? { label, description } : { label };
+}
+
+function parseQuestionOptionsList(rawOptions: unknown): PermissionQuestionOption[] {
+  if (!Array.isArray(rawOptions)) return [];
+  const options: PermissionQuestionOption[] = [];
+  for (const item of rawOptions) {
+    const parsed = parseQuestionOption(item);
+    if (parsed) options.push(parsed);
+  }
+  return options;
+}
+
+function parseSingleQuestionItem(raw: unknown): PermissionQuestionItem | undefined {
+  if (typeof raw === 'string') {
+    const question = raw.trim();
+    return question ? { question, options: [] } : undefined;
+  }
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  const question = readString(obj.question) ?? readString(obj.prompt) ?? readString(obj.text) ?? readString(obj.title) ?? readString(obj.message);
+  if (!question) return undefined;
+  const header = readString(obj.header);
+  const multi = obj.multiSelect ?? obj.multi_select ?? obj.allowMultiple;
+  return {
+    question,
+    ...(header ? { header } : {}),
+    options: parseQuestionOptionsList(obj.options),
+    ...(typeof multi === 'boolean' ? { multiSelect: multi } : {}),
+  };
+}
+
+export function extractStructuredPermissionQuestions(
+  input: Record<string, unknown> | undefined,
+): PermissionQuestionItem[] | undefined {
+  if (!input) return undefined;
+  const items: PermissionQuestionItem[] = [];
+  if (Array.isArray(input.questions)) {
+    for (const raw of input.questions) {
+      const parsed = parseSingleQuestionItem(raw);
+      if (parsed) items.push(parsed);
+    }
+  }
+  if (items.length === 0) {
+    const single = parseSingleQuestionItem(input);
+    if (single) items.push(single);
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+export function mergePermissionAnswersIntoInput(
+  originalInput: Record<string, unknown>,
+  answers?: Record<string, string>,
+  customText?: string,
+): Record<string, unknown> {
+  const cleanAnswers: Record<string, string> = {};
+  if (answers) {
+    for (const [key, val] of Object.entries(answers)) {
+      if (typeof val === 'string' && val.trim().length > 0) cleanAnswers[key] = val.trim();
+    }
+  }
+  const trimmedCustom = readString(customText);
+  const hasAnswers = Object.keys(cleanAnswers).length > 0;
+  if (!hasAnswers && !trimmedCustom) return originalInput;
+  const existingAnswers = asRecord(originalInput.answers);
+  const questions = !hasAnswers ? extractStructuredPermissionQuestions(originalInput) : undefined;
+  const fallbackKey = questions?.[0]?.question ?? readString(originalInput.question) ?? 'answer';
+  const nextAnswers = hasAnswers
+    ? (existingAnswers ? { ...existingAnswers, ...cleanAnswers } : cleanAnswers)
+    : { ...(existingAnswers ?? {}), [fallbackKey]: trimmedCustom! };
+  return {
+    ...originalInput,
+    answers: nextAnswers,
+    ...(trimmedCustom && hasAnswers ? { customText: trimmedCustom } : {}),
+  };
 }

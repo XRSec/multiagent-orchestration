@@ -7,6 +7,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { HarnessId, ResolvedSkillGrant } from '../contracts.ts';
+import {
+  assemblePartitionedPrompt,
+  computePromptBuiltGen,
+  finalizePromptForWire,
+  PromptBuildGenerationCache,
+  splitAtPromptCacheBoundary,
+} from './prompt-cache-boundary.ts';
+import { formatAvailableSkillsIndex, partitionSkillsByPinning } from './skill-projection-helper.ts';
 
 export const GROUP_BLACKBOARD_CONTRACT_LINES = [
   '[Group Blackboard Contract]',
@@ -56,43 +64,133 @@ export function buildHarnessSubagentBindingBlock(
   ].join('\n');
 }
 
-export async function compileByteZeroSystemPrompt(input: {
-  soulMarkdown: string;
-  resolvedSkills: readonly ResolvedSkillGrant[];
-  harness?: HarnessId;
-  allowedNativeTools?: readonly string[];
-  delegatesTo?: readonly string[];
-}): Promise<string> {
-  const sections: string[] = [
+export interface CompileByteZeroSystemPromptInput {
+  readonly soulMarkdown: string;
+  readonly resolvedSkills: readonly ResolvedSkillGrant[];
+  readonly harness?: HarnessId;
+  readonly allowedNativeTools?: readonly string[];
+  readonly delegatesTo?: readonly string[];
+  readonly extraStaticSections?: readonly string[];
+  readonly volatileSections?: readonly string[];
+  readonly generationCache?: PromptBuildGenerationCache;
+  readonly includeBoundaryMarker?: boolean;
+}
+
+export interface CompiledSystemPromptResult {
+  readonly systemPrompt: string;
+  readonly partitionedPrompt: string;
+  readonly staticPrefix: string;
+  readonly volatileTail: string;
+  readonly staticPrefixSha256: string;
+  readonly builtGen: string;
+  readonly cacheHit: boolean;
+}
+
+const defaultPromptBuildGenerationCache = new PromptBuildGenerationCache();
+
+function normalizeDelegatesForKey(
+  harness: HarnessId | undefined,
+  delegatesTo: readonly string[] | undefined,
+  hasOrchestration: boolean,
+): string[] {
+  if (!hasOrchestration || harness !== 'agy') return [];
+  return (delegatesTo ?? []).map((id) => id.trim()).filter(Boolean);
+}
+
+async function buildPinnedSkillsSection(
+  pinnedSkills: readonly ResolvedSkillGrant[],
+): Promise<string | undefined> {
+  if (pinnedSkills.length === 0) return undefined;
+  const pinnedBlocks: string[] = ['## Pinned Skills'];
+  for (const skill of pinnedSkills) {
+    const skillBody = await fs.readFile(path.join(skill.sourceDir, 'SKILL.md'), 'utf8');
+    pinnedBlocks.push(`### ${skill.name} [sha256:${skill.contentSha256}]\n${skillBody.trim()}`);
+  }
+  return pinnedBlocks.join('\n\n');
+}
+
+async function buildStaticPromptPrefix(
+  input: CompileByteZeroSystemPromptInput,
+  pinnedSkills: readonly ResolvedSkillGrant[],
+  hasOrchestration: boolean,
+): Promise<string> {
+  const staticSections: string[] = [
     input.soulMarkdown.trimEnd(),
     GROUP_BLACKBOARD_CONTRACT,
   ];
-
-  const sortedSkills = [...input.resolvedSkills].sort((a, b) => a.name.localeCompare(b.name));
-  const pinnedSkills = sortedSkills.filter((skill) => skill.pinned === true);
-  const unpinnedSkills = sortedSkills.filter((skill) => skill.pinned !== true);
-
-  if (pinnedSkills.length > 0) {
-    const pinnedBlocks: string[] = ['## Pinned Skills'];
-    for (const skill of pinnedSkills) {
-      const skillBody = await fs.readFile(path.join(skill.sourceDir, 'SKILL.md'), 'utf8');
-      pinnedBlocks.push(`### ${skill.name} [sha256:${skill.contentSha256}]\n${skillBody.trim()}`);
-    }
-    sections.push(pinnedBlocks.join('\n\n'));
+  const pinnedBlock = await buildPinnedSkillsSection(pinnedSkills);
+  if (pinnedBlock) staticSections.push(pinnedBlock);
+  if (hasOrchestration && input.harness) {
+    staticSections.push(buildHarnessSubagentBindingBlock(input.harness, input.delegatesTo));
   }
-
-  if (unpinnedSkills.length > 0) {
-    const indexLines = ['## Available Skills (load via codemode `tools.load_skill({ id })`)'];
-    for (const skill of unpinnedSkills) {
-      const desc = (skill.description ?? 'No description').replace(/\s+/g, ' ').trim();
-      indexLines.push(`${skill.name}: ${desc} [sha256:${skill.contentSha256}]`);
-    }
-    sections.push(indexLines.join('\n'));
+  for (const extra of input.extraStaticSections ?? []) {
+    if (extra.trim().length > 0) staticSections.push(extra.trimEnd());
   }
+  return staticSections.filter((s) => s.trim().length > 0).join('\n\n');
+}
 
-  if (input.harness && input.allowedNativeTools && hasSubagentOrchestrationTools(input.allowedNativeTools)) {
-    sections.push(buildHarnessSubagentBindingBlock(input.harness, input.delegatesTo));
+function collectVolatilePromptSections(
+  unpinnedSkills: readonly ResolvedSkillGrant[],
+  extraVolatileSections?: readonly string[],
+): string[] {
+  const volatileSections: string[] = [];
+  const availableSkillsBlock = formatAvailableSkillsIndex(unpinnedSkills);
+  if (availableSkillsBlock) volatileSections.push(availableSkillsBlock);
+  for (const extra of extraVolatileSections ?? []) {
+    if (extra.trim().length > 0) volatileSections.push(extra.trimEnd());
   }
+  return volatileSections;
+}
 
-  return `${sections.join('\n\n')}\n`;
+function buildStaticFingerprintInput(
+  input: CompileByteZeroSystemPromptInput,
+  pinnedSkills: readonly ResolvedSkillGrant[],
+  hasOrchestration: boolean,
+): Record<string, unknown> {
+  return {
+    soulMarkdown: input.soulMarkdown.trimEnd(),
+    groupBlackboardContract: GROUP_BLACKBOARD_CONTRACT,
+    pinnedSkills: pinnedSkills.map((s) => ({ name: s.name, contentSha256: s.contentSha256 })),
+    harnessBinding: hasOrchestration
+      ? { harness: input.harness, delegatesTo: normalizeDelegatesForKey(input.harness, input.delegatesTo, true) }
+      : null,
+    extraStaticSections: (input.extraStaticSections ?? []).map((s) => s.trimEnd()).filter((s) => s.trim().length > 0),
+  };
+}
+
+export async function compilePartitionedSystemPrompt(
+  input: CompileByteZeroSystemPromptInput,
+): Promise<CompiledSystemPromptResult> {
+  const { pinned: pinnedSkills, unpinned: unpinnedSkills } = partitionSkillsByPinning(input.resolvedSkills);
+  const hasOrchestration = Boolean(
+    input.harness && input.allowedNativeTools && hasSubagentOrchestrationTools(input.allowedNativeTools),
+  );
+  const builtGen = computePromptBuiltGen(buildStaticFingerprintInput(input, pinnedSkills, hasOrchestration));
+  const cache = input.generationCache ?? defaultPromptBuildGenerationCache;
+  const { entry, hit } = await cache.getOrComputeAsync(builtGen, () =>
+    buildStaticPromptPrefix(input, pinnedSkills, hasOrchestration),
+  );
+
+  const partitionedPrompt = assemblePartitionedPrompt({
+    staticSections: entry.staticPrefix ? [entry.staticPrefix] : [],
+    volatileSections: collectVolatilePromptSections(unpinnedSkills, input.volatileSections),
+  });
+  const systemPrompt = finalizePromptForWire(partitionedPrompt);
+  const split = splitAtPromptCacheBoundary(partitionedPrompt);
+  return {
+    systemPrompt,
+    partitionedPrompt,
+    staticPrefix: entry.staticPrefix,
+    volatileTail: split.volatileTail,
+    staticPrefixSha256: entry.staticPrefixSha256,
+    builtGen: entry.builtGen,
+    cacheHit: hit,
+  };
+}
+
+export async function compileByteZeroSystemPrompt(
+  input: CompileByteZeroSystemPromptInput,
+): Promise<string> {
+  const compiled = await compilePartitionedSystemPrompt(input);
+  return input.includeBoundaryMarker ? compiled.partitionedPrompt : compiled.systemPrompt;
 }

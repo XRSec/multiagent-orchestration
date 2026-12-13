@@ -7,6 +7,7 @@
 import { useEffect } from 'react';
 import { Blocks, CirclePlus, Clock, Download, type LucideIcon } from 'lucide-react';
 import { CountBadge } from '../../components/ui/index.ts';
+import { AttentionInboxButton } from '../attention/index.ts';
 import type { SidebarShortcutsConfig, WorkbenchNavTab } from '../../types/index.ts';
 import { resolveVisibleSidebarShortcuts } from './SidebarFooterBar.tsx';
 
@@ -111,6 +112,7 @@ export function SidebarTopNav(props: SidebarTopNavProps) {
     <nav className="mbot-top-nav" aria-label="工作台主导航">
       <NavActionRow row={newChatRow} />
       <NavActionRow row={hubRow} />
+      <AttentionInboxButton />
       {shortcutRows.map((row) => (
         <NavActionRow key={row.id} row={row} />
       ))}

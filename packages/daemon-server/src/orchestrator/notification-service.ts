@@ -5,13 +5,15 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/sqlite-store.ts, and ./scope-turn-handler.ts.
  */
 import { randomUUID } from 'node:crypto';
-import type {
-  ChatMessageRecord,
-  DaemonStreamEnvelope,
-  NotificationRecord,
-  PermissionTicketRecord,
-  PublishNotificationInput,
-  PublishNotificationResult,
+import {
+  resolveConversationNotificationConfig,
+  type ChatMessageRecord,
+  type DaemonStreamEnvelope,
+  type NotificationKind,
+  type NotificationRecord,
+  type PermissionTicketRecord,
+  type PublishNotificationInput,
+  type PublishNotificationResult,
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { StreamEmitter } from './scope-turn-handler.ts';
@@ -50,6 +52,11 @@ function formatPermissionDetail(ticket: PermissionTicketRecord): string {
   return summary || toolName || '操作';
 }
 
+function formatGroupScopedBody(groupTitle: string | undefined, partnerName: string, body: string): string {
+  if (!groupTitle || groupTitle === partnerName) return body;
+  return `${partnerName}: ${body}`;
+}
+
 export class NotificationService {
   readonly #store: DaemonSqliteStore;
   readonly #emitStreamEvent: StreamEmitter;
@@ -70,8 +77,9 @@ export class NotificationService {
     if (!title || !rawBody || rawBody === 'NO_REPLY') {
       return { published: false, notification: null };
     }
+    const kind = input.kind ?? 'system';
     const conversationId = normalizeOptionalString(input.conversationId);
-    if (this.#isSuppressedConversation(conversationId)) {
+    if (this.#isSuppressedForKind(conversationId, kind)) {
       return { published: false, notification: null };
     }
     const nowMs = this.#now();
@@ -122,10 +130,17 @@ export class NotificationService {
     };
   }
 
-  #isSuppressedConversation(conversationId?: string): boolean {
+  #isSuppressedForKind(conversationId: string | undefined, kind: NotificationKind): boolean {
     if (!conversationId) return false;
     const conv = this.#store.getConversation(conversationId);
-    return conv?.trashedAt != null || conv?.meta?.muted === true;
+    if (!conv) return false;
+    if (conv.trashedAt != null) return true;
+    const { level } = resolveConversationNotificationConfig(conv.meta);
+    if (level === 'muted') return true;
+    if (level === 'alerts_only') {
+      return kind === 'partner_reply' || kind === 'routine';
+    }
+    return false;
   }
 
   #isDuplicateKey(dedupeKey: string | undefined, nowMs: number): boolean {
@@ -145,12 +160,19 @@ export class NotificationService {
     return this.#store.getPartner(partnerId)?.name?.trim() || partnerId;
   }
 
+  #resolveGroupTitle(conversationId: string): string | undefined {
+    const conv = this.#store.getConversation(conversationId);
+    if (!conv || conv.kind !== 'group' || conv.dedicatedPartnerId?.trim()) return undefined;
+    return normalizeOptionalString(conv.title);
+  }
+
   #handlePermissionTicket(ticket: PermissionTicketRecord): PublishNotificationResult | null {
     if (ticket.status !== 'pending') return null;
     const partnerName = this.#resolvePartnerName(ticket.partnerId);
+    const groupTitle = this.#resolveGroupTitle(ticket.conversationId);
     return this.publish({
       kind: 'permission_request',
-      title: 'MBot 权限确认',
+      title: groupTitle ? `${groupTitle} · 权限确认` : 'MBot 权限确认',
       body: `${partnerName} 请求 ${formatPermissionDetail(ticket)}`,
       conversationId: ticket.conversationId,
       threadId: ticket.threadId,
@@ -162,11 +184,13 @@ export class NotificationService {
   #handleMessageCreated(message: ChatMessageRecord): PublishNotificationResult | null {
     if (message.senderKind !== 'partner') return null;
     const partnerName = this.#resolvePartnerName(message.senderId);
+    const groupTitle = this.#resolveGroupTitle(message.conversationId);
     if (message.meta?.kind === 'turn_error') {
+      const detail = message.content.trim() || '执行失败';
       return this.publish({
         kind: 'turn_error',
-        title: `${partnerName} 执行异常`,
-        body: message.content.trim() || '执行失败',
+        title: `${groupTitle ?? partnerName} 执行异常`,
+        body: formatGroupScopedBody(groupTitle, partnerName, detail),
         conversationId: message.conversationId,
         threadId: message.threadId,
         partnerId: message.senderId,
@@ -177,8 +201,8 @@ export class NotificationService {
     if (!trimmed || trimmed === 'NO_REPLY') return null;
     return this.publish({
       kind: 'partner_reply',
-      title: partnerName,
-      body: trimmed,
+      title: groupTitle ?? partnerName,
+      body: formatGroupScopedBody(groupTitle, partnerName, trimmed),
       conversationId: message.conversationId,
       threadId: message.threadId,
       partnerId: message.senderId,
@@ -192,11 +216,12 @@ export class NotificationService {
   ): PublishNotificationResult | null {
     if (payload.suppressedIdle) return null;
     const routineName = this.#store.getRoutine(payload.routineId)?.name?.trim();
-    const convTitle = this.#store.getConversation(payload.conversationId)?.title?.trim();
+    const groupTitle = this.#resolveGroupTitle(payload.conversationId);
+    const convTitle = groupTitle ?? normalizeOptionalString(this.#store.getConversation(payload.conversationId)?.title);
     return this.publish({
       kind: 'routine',
-      title: '定时任务已触发',
-      body: convTitle || routineName || '定时任务已开始执行',
+      title: groupTitle ? `${groupTitle} · 定时任务已触发` : '定时任务已触发',
+      body: groupTitle ? (routineName || '定时任务已开始执行') : (convTitle || routineName || '定时任务已开始执行'),
       conversationId: payload.conversationId,
       ...(envelope.threadId !== undefined ? { threadId: envelope.threadId } : {}),
       dedupeKey: `routine:${payload.routineId}:${envelope.seq}`,

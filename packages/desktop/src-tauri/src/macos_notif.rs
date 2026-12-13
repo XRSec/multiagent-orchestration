@@ -12,11 +12,12 @@ mod imp {
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
         UNNotificationSound, UNUserNotificationCenter,
     };
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Once;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     static NOTIF_AUTH_ONCE: Once = Once::new();
+    static NOTIF_AUTH_DENIED: AtomicBool = AtomicBool::new(false);
     static NOTIF_SEQ: AtomicU64 = AtomicU64::new(1);
 
     pub(super) fn next_notification_id() -> String {
@@ -35,7 +36,13 @@ mod imp {
 
     fn ensure_authorization_requested(center: &UNUserNotificationCenter) {
         NOTIF_AUTH_ONCE.call_once(|| {
-            let auth_handler = RcBlock::new(|_granted: Bool, _err: *mut NSError| {});
+            let auth_handler = RcBlock::new(|granted: Bool, _err: *mut NSError| {
+                if !granted.as_bool() {
+                    NOTIF_AUTH_DENIED.store(true, Ordering::Relaxed);
+                } else {
+                    NOTIF_AUTH_DENIED.store(false, Ordering::Relaxed);
+                }
+            });
             center.requestAuthorizationWithOptions_completionHandler(
                 UNAuthorizationOptions::Alert
                     | UNAuthorizationOptions::Sound
@@ -45,9 +52,19 @@ mod imp {
         });
     }
 
-    /// Delivers a native macOS UserNotification when bundled; returns Ok(false) safely when unbundled.
+    #[cfg(test)]
+    pub(super) fn is_auth_denied() -> bool {
+        NOTIF_AUTH_DENIED.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_auth_denied_for_test(denied: bool) {
+        NOTIF_AUTH_DENIED.store(denied, Ordering::Relaxed);
+    }
+
+    /// Delivers a native macOS UserNotification when bundled; returns Ok(false) safely when unbundled or denied.
     pub fn send_macos_app_notification(title: &str, body: &str) -> Result<bool, String> {
-        if !has_app_bundle() {
+        if !has_app_bundle() || NOTIF_AUTH_DENIED.load(Ordering::Relaxed) {
             return Ok(false);
         }
         let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -104,5 +121,15 @@ mod tests {
         let b = imp::next_notification_id();
         assert!(a.starts_with("mbot-"));
         assert_ne!(a, b);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn auth_denied_flag_toggles_cleanly_and_blocks_delivery() {
+        imp::set_auth_denied_for_test(true);
+        assert!(imp::is_auth_denied());
+        assert_eq!(send_macos_app_notification("MBot", "denied"), Ok(false));
+        imp::set_auth_denied_for_test(false);
+        assert!(!imp::is_auth_denied());
     }
 }

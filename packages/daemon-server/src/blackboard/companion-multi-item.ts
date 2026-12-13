@@ -39,8 +39,22 @@ export interface PersistBeat2RichEntriesResult {
 
 export const MAX_SPLIT_ITEMS = 5;
 export const MAX_BEAT2_ITEMS = MAX_SPLIT_ITEMS;
+export const MAX_PAYLOAD_BOT_SUMMARY_CHARS = 400;
+export const MAX_PAYLOAD_USER_RAW_CHARS = 400;
 const MAX_AFFAIR_PATCHES = 12;
 const MAX_LIST_ITEMS = 12;
+
+function truncateCleanSnippet(raw: string, maxLen: number): string {
+  const trimmed = raw.trim();
+  if (!trimmed || maxLen <= 0) return '';
+  if (trimmed.length <= maxLen) return trimmed;
+  if (maxLen <= 3) return trimmed.slice(0, maxLen);
+  const budget = maxLen - 3;
+  const candidate = trimmed.slice(0, budget);
+  const lastWs = Math.max(candidate.lastIndexOf(' '), candidate.lastIndexOf('\n'), candidate.lastIndexOf('\t'));
+  const head = lastWs >= Math.floor(budget * 0.5) ? candidate.slice(0, lastWs) : candidate;
+  return `${head.trimEnd()}...`;
+}
 const VALID_ACTIONS = new Set<AffairPatchAction>(['ADD', 'UPDATE', 'DONE', 'DROP']);
 const VALID_ACTOR_ROLES = new Set<AffairActorRole>(['companion', 'lead', 'worker', 'verifier', 'admin']);
 
@@ -271,7 +285,8 @@ function buildBotReplySection(
   item: Beat2DistilledItem,
   messageId: string | null,
 ): BlackboardEntryPayload['botReply'] | undefined {
-  const summary = item.botSummary ?? item.fact;
+  const rawSummary = item.botSummary ?? item.fact;
+  const summary = rawSummary ? truncateCleanSnippet(rawSummary, MAX_PAYLOAD_BOT_SUMMARY_CHARS) : '';
   if (!summary) return undefined;
   return {
     summary,
@@ -282,7 +297,8 @@ function buildBotReplySection(
 
 function buildEntryPayload(item: Beat2DistilledItem, args: PersistBeat2RichEntriesInput): BlackboardEntryPayload {
   const topic = item.topic ?? args.topic;
-  const userRaw = item.userRequest ?? args.userText;
+  const rawUserText = item.userRequest ?? args.userText;
+  const userRaw = rawUserText ? truncateCleanSnippet(rawUserText, MAX_PAYLOAD_USER_RAW_CHARS) : '';
   const messageId = args.rawMessageId ?? null;
   const cu = buildCompanionUnderstanding(item.inferredIntent ?? args.inferredIntent, args);
   const botReply = buildBotReplySection(item, messageId);
@@ -348,8 +364,8 @@ function resolveItemsToPersist(args: PersistBeat2RichEntriesInput): readonly Bea
     topic: args.topic,
     fact: args.fact,
     inferredIntent: args.inferredIntent,
-    userRequest: args.userText,
-    botSummary: args.assistantReply ?? args.fact,
+    userRequest: args.userText ? truncateCleanSnippet(args.userText, MAX_PAYLOAD_USER_RAW_CHARS) : undefined,
+    botSummary: truncateCleanSnippet(args.fact, MAX_PAYLOAD_BOT_SUMMARY_CHARS),
   }];
 }
 

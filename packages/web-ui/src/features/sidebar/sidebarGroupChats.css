@@ -210,16 +210,6 @@
   .mbot-group-chats-header__action {
     opacity: 0.85;
   }
-
-  .mbot-group-chats-section .mbot-conv-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .mbot-group-chats-section .mbot-conv-time,
-  .mbot-group-chats-section .mbot-conv-mcp-badge {
-    opacity: 0;
-  }
 }
 
 @media (max-width: 640px) {
@@ -243,15 +233,18 @@
     padding-right: 44px;
   }
 
+  :root body .mbot-sidebar-pane .mbot-group-chats-section .mbot-conv-row-wrap:not(:has(.mbot-conv-row--selected)):not(.mbot-conv-row-wrap--menu-open) .mbot-conv-row {
+    padding-right: 10px;
+  }
+
   .mbot-group-chats-section .mbot-conv-actions {
     top: 50%;
     transform: translateY(-50%);
-    opacity: 1;
-    pointer-events: auto;
   }
 
   .mbot-group-chats-section .mbot-conv-action-btn--group-settings {
-    width: 36px;
-    height: 36px;
+    width: 30px;
+    height: 30px;
+    background: transparent;
   }
 }

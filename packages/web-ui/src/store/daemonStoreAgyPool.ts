@@ -53,6 +53,13 @@ function readFallbackPoolSnapshot(rt: StoreRuntime): AntigravityAccountsSnapshot
   };
 }
 
+function unwrapPoolSnapshot(
+  res: AntigravityAccountsSnapshot | { readonly snapshot?: AntigravityAccountsSnapshot },
+): AntigravityAccountsSnapshot {
+  if (res && 'accounts' in res && Array.isArray(res.accounts)) return res;
+  if (res && 'snapshot' in res && res.snapshot && Array.isArray(res.snapshot.accounts)) return res.snapshot;
+  throw new Error('服务端返回的账号池快照无效。');
+}
 function applyPoolSnapshot(rt: StoreRuntime, snapshot: AntigravityAccountsSnapshot): void {
   rt.setState((prev) => ({
     ...prev,
@@ -157,8 +164,10 @@ function buildAccountCrudActions(
     async updateAntigravityAllocations(input) {
       const client = rt.getClient();
       if (!client.updateAntigravityAllocations) throw new Error('Daemon client does not support updateAntigravityAllocations.');
-      const res = await runPoolMutation(rt, refreshCatalogSilently, () => client.updateAntigravityAllocations!(input));
-      return res.ok ?? true;
+      const res = await client.updateAntigravityAllocations(input);
+      applyPoolSnapshot(rt, unwrapPoolSnapshot(res));
+      refreshStatusAndCatalog(rt, refreshCatalogSilently);
+      return 'ok' in res && typeof res.ok === 'boolean' ? res.ok : true;
     },
     refreshAntigravityAccountUsage(id) {
       const client = rt.getClient();

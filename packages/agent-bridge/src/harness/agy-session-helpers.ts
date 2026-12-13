@@ -275,6 +275,7 @@ export function buildAgySpawnSpec(
 ): AcpSpawnSpec {
   const { artifact } = request;
   const useDefaultAgent = Boolean(request.useDefaultAgent || request.sessionMode === 'main-agent' || artifact.useDefaultAgent);
+  const permissionMode = resolveAgyPermissionMode(request);
   return {
     command: request.binaryPathOverride?.trim() || options.agyCommand || 'agy',
     args: buildAgyAcpSpawnArgs(artifact.partnerId, {
@@ -283,6 +284,7 @@ export function buildAgySpawnSpec(
       appDataDir: request.appDataDir?.trim() || undefined,
       useDefaultAgent,
       sessionMode: request.sessionMode,
+      ...(permissionMode !== undefined ? { permissionMode } : {}),
       addDirs: artifact.addDirs,
       extraArgs: options.extraArgs,
     }),

@@ -24,7 +24,10 @@ const PROGRAMMATIC_SCROLL_GUARD_MS = 180;
 const SMOOTH_SCROLL_GUARD_MS = 600;
 const SMOOTH_PREJUMP_MIN_DISTANCE_PX = 2400;
 const SCROLL_INTENT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+const USER_INTENT_WINDOW_MS = 650;
 const savedScrollByScope = new Map<string, SavedStreamScrollState>();
+let lastActiveRootScopeKey: string | null = null;
+let lastActiveThreadScopeKey: string | null = null;
 
 function nowMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
@@ -69,6 +72,31 @@ export function readStreamScrollState(scopeKey: string): SavedStreamScrollState 
 
 export function clearStreamScrollCache(): void {
   savedScrollByScope.clear();
+  lastActiveRootScopeKey = null;
+  lastActiveThreadScopeKey = null;
+}
+
+export function resolveInitialScopeScrollState(
+  scopeKey: string,
+  lastActiveScopeKey: string | null,
+): SavedStreamScrollState {
+  if (lastActiveScopeKey === scopeKey) {
+    const saved = readStreamScrollState(scopeKey);
+    if (saved) return saved;
+  }
+  return { scrollTop: 0, stickToBottom: true };
+}
+
+export function shouldMaintainStickToBottomOnScroll(input: {
+  readonly prevStickToBottom: boolean;
+  readonly scrollHeight: number;
+  readonly prevScrollHeight: number;
+  readonly scrollTop: number;
+  readonly prevScrollTop: number;
+  readonly hasUserIntent: boolean;
+}): boolean {
+  if (!input.prevStickToBottom || input.hasUserIntent) return false;
+  return input.scrollHeight > input.prevScrollHeight + 1 && input.scrollTop >= input.prevScrollTop - 2;
 }
 
 function applyProgrammaticScrollTop(
@@ -76,15 +104,17 @@ function applyProgrammaticScrollTop(
   nextTop: number,
   lastScrollTopRef: { current: number },
   ignoreScrollUntilRef: { current: number },
+  lastScrollHeightRef?: { current: number },
 ): void {
   const clampedTarget = Math.max(0, nextTop);
   const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+  ignoreScrollUntilRef.current = nowMs() + PROGRAMMATIC_SCROLL_GUARD_MS;
+  if (lastScrollHeightRef) lastScrollHeightRef.current = el.scrollHeight;
   const alreadyAtBottom = el.clientHeight > 0 && clampedTarget >= maxTop && Math.abs(maxTop - el.scrollTop) <= 1;
   if (alreadyAtBottom) {
     lastScrollTopRef.current = el.scrollTop;
     return;
   }
-  ignoreScrollUntilRef.current = nowMs() + PROGRAMMATIC_SCROLL_GUARD_MS;
   el.scrollTop = clampedTarget;
   lastScrollTopRef.current = el.scrollTop;
 }
@@ -97,22 +127,23 @@ export function syncPaginationScrollPosition(
   pendingRestoreTopRef?: { current: number | null },
   lastScrollTopRef: { current: number } = { current: 0 },
   ignoreScrollUntilRef: { current: number } = { current: 0 },
+  lastScrollHeightRef?: { current: number },
 ): void {
   if (!el) return;
   const anchor = anchorRef.current;
   if (anchor) {
     const nextTop = Math.max(0, el.scrollHeight - anchor.prevScrollHeight + anchor.prevScrollTop);
-    applyProgrammaticScrollTop(el, nextTop, lastScrollTopRef, ignoreScrollUntilRef);
+    applyProgrammaticScrollTop(el, nextTop, lastScrollTopRef, ignoreScrollUntilRef, lastScrollHeightRef);
     if (!loadingOlder) anchorRef.current = null;
     return;
   }
   const restoreTop = pendingRestoreTopRef?.current ?? null;
   if (restoreTop !== null) {
-    applyProgrammaticScrollTop(el, restoreTop, lastScrollTopRef, ignoreScrollUntilRef);
+    applyProgrammaticScrollTop(el, restoreTop, lastScrollTopRef, ignoreScrollUntilRef, lastScrollHeightRef);
     if (pendingRestoreTopRef && el.scrollHeight > el.clientHeight) pendingRestoreTopRef.current = null;
     return;
   }
-  if (stickToBottom) applyProgrammaticScrollTop(el, el.scrollHeight, lastScrollTopRef, ignoreScrollUntilRef);
+  if (stickToBottom) applyProgrammaticScrollTop(el, el.scrollHeight, lastScrollTopRef, ignoreScrollUntilRef, lastScrollHeightRef);
 }
 
 export interface UseStreamPaginationScrollInput {
@@ -159,7 +190,9 @@ interface ScrollRuntimeRefs {
   readonly stickToBottomRef: { current: boolean };
   readonly pendingRestoreTopRef: { current: number | null };
   readonly lastScrollTopRef: { current: number };
+  readonly lastScrollHeightRef: { current: number };
   readonly ignoreScrollUntilRef: { current: number };
+  readonly userIntentUntilRef: { current: number };
   readonly scrollAnchorRef: { current: PaginationAnchor | null };
   readonly suppressRef: { current: boolean };
   readonly loadingOlderRef: { current: boolean };
@@ -174,19 +207,31 @@ function syncAwayFromBottom(el: HTMLDivElement | null, refs: ScrollRuntimeRefs):
   refs.setAway(shouldShowScrollToBottomButton(el.scrollHeight, el.scrollTop, el.clientHeight));
 }
 
-function useScopeScrollLifecycle(scopeKey: string, refs: ScrollRuntimeRefs): void {
+function readLastActiveScopeKey(isThread: boolean): string | null {
+  return isThread ? lastActiveThreadScopeKey : lastActiveRootScopeKey;
+}
+
+function writeLastActiveScopeKey(isThread: boolean, scopeKey: string): void {
+  if (isThread) lastActiveThreadScopeKey = scopeKey;
+  else lastActiveRootScopeKey = scopeKey;
+}
+
+function useScopeScrollLifecycle(scopeKey: string, isThread: boolean, refs: ScrollRuntimeRefs): void {
   useLayoutEffect(() => {
-    const saved = readStreamScrollState(scopeKey);
-    refs.stickToBottomRef.current = saved ? saved.stickToBottom : true;
-    refs.pendingRestoreTopRef.current = saved && !saved.stickToBottom ? saved.scrollTop : null;
-    refs.lastScrollTopRef.current = saved?.scrollTop ?? 0;
+    const initial = resolveInitialScopeScrollState(scopeKey, readLastActiveScopeKey(isThread));
+    writeLastActiveScopeKey(isThread, scopeKey);
+    refs.stickToBottomRef.current = initial.stickToBottom;
+    refs.pendingRestoreTopRef.current = initial.stickToBottom ? null : initial.scrollTop;
+    refs.lastScrollTopRef.current = initial.scrollTop;
+    refs.lastScrollHeightRef.current = refs.scrollRef.current?.scrollHeight ?? 0;
+    refs.userIntentUntilRef.current = 0;
     refs.scrollAnchorRef.current = null;
     refs.setAway(false);
     return () => {
       const top = refs.scrollRef.current?.scrollTop ?? refs.lastScrollTopRef.current;
       saveStreamScrollState(scopeKey, { scrollTop: top, stickToBottom: refs.stickToBottomRef.current });
     };
-  }, [scopeKey, refs]);
+  }, [scopeKey, isThread, refs]);
 }
 
 function useScrollContentResizeSync(scopeKey: string, refs: ScrollRuntimeRefs): void {
@@ -198,10 +243,10 @@ function useScrollContentResizeSync(scopeKey: string, refs: ScrollRuntimeRefs): 
       if (!el || refs.suppressRef.current || refs.loadingOlderRef.current || refs.scrollAnchorRef.current) return;
       if (refs.pendingRestoreTopRef.current !== null) {
         syncPaginationScrollPosition(
-          el, refs.scrollAnchorRef, false, false, refs.pendingRestoreTopRef, refs.lastScrollTopRef, refs.ignoreScrollUntilRef,
+          el, refs.scrollAnchorRef, false, false, refs.pendingRestoreTopRef, refs.lastScrollTopRef, refs.ignoreScrollUntilRef, refs.lastScrollHeightRef,
         );
       } else if (refs.stickToBottomRef.current) {
-        applyProgrammaticScrollTop(el, el.scrollHeight, refs.lastScrollTopRef, refs.ignoreScrollUntilRef);
+        applyProgrammaticScrollTop(el, el.scrollHeight, refs.lastScrollTopRef, refs.ignoreScrollUntilRef, refs.lastScrollHeightRef);
       }
       syncAwayFromBottom(el, refs);
     });
@@ -215,24 +260,27 @@ function scheduleBottomRePin(refs: ScrollRuntimeRefs): (() => void) | undefined 
   const rafId = window.requestAnimationFrame(() => {
     const el = refs.scrollRef.current;
     const canPin = el && refs.stickToBottomRef.current && !refs.suppressRef.current && !refs.loadingOlderRef.current && !refs.scrollAnchorRef.current;
-    if (canPin) applyProgrammaticScrollTop(el, el.scrollHeight, refs.lastScrollTopRef, refs.ignoreScrollUntilRef);
+    if (canPin) applyProgrammaticScrollTop(el, el.scrollHeight, refs.lastScrollTopRef, refs.ignoreScrollUntilRef, refs.lastScrollHeightRef);
   });
   return () => window.cancelAnimationFrame(rafId);
 }
 
 function useScrollRuntimeRefs(
   scopeKey: string,
+  isThread: boolean,
   suppressAutoScroll: boolean,
   loadingOlder: boolean,
   setAway: (away: boolean) => void,
 ): ScrollRuntimeRefs {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const savedOnInit = readStreamScrollState(scopeKey);
-  const stickToBottomRef = useRef(savedOnInit ? savedOnInit.stickToBottom : true);
-  const pendingRestoreTopRef = useRef<number | null>(savedOnInit && !savedOnInit.stickToBottom ? savedOnInit.scrollTop : null);
-  const lastScrollTopRef = useRef(savedOnInit?.scrollTop ?? 0);
+  const initial = resolveInitialScopeScrollState(scopeKey, readLastActiveScopeKey(isThread));
+  const stickToBottomRef = useRef(initial.stickToBottom);
+  const pendingRestoreTopRef = useRef<number | null>(initial.stickToBottom ? null : initial.scrollTop);
+  const lastScrollTopRef = useRef(initial.scrollTop);
+  const lastScrollHeightRef = useRef(0);
   const ignoreScrollUntilRef = useRef(0);
+  const userIntentUntilRef = useRef(0);
   const scrollAnchorRef = useRef<PaginationAnchor | null>(null);
   const suppressRef = useRef(suppressAutoScroll);
   const loadingOlderRef = useRef(loadingOlder);
@@ -242,7 +290,7 @@ function useScrollRuntimeRefs(
   if (!refsRef.current) {
     refsRef.current = {
       scrollRef, contentRef, stickToBottomRef, pendingRestoreTopRef,
-      lastScrollTopRef, ignoreScrollUntilRef, scrollAnchorRef, suppressRef, loadingOlderRef, setAway,
+      lastScrollTopRef, lastScrollHeightRef, ignoreScrollUntilRef, userIntentUntilRef, scrollAnchorRef, suppressRef, loadingOlderRef, setAway,
     };
   }
   return refsRef.current;
@@ -259,9 +307,14 @@ function useScrollMutationCallbacks(refs: ScrollRuntimeRefs, scopeKey: string) {
     refs.pendingRestoreTopRef.current = null;
     syncAwayFromBottom(refs.scrollRef.current, refs);
   }, [refs]);
-  const handleUserScrollIntent = useCallback(() => { refs.ignoreScrollUntilRef.current = 0; }, [refs]);
+  const handleUserScrollIntent = useCallback(() => {
+    refs.ignoreScrollUntilRef.current = 0;
+    refs.userIntentUntilRef.current = nowMs() + USER_INTENT_WINDOW_MS;
+  }, [refs]);
   const handleUserKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    if (isScrollIntentKey(event.key)) refs.ignoreScrollUntilRef.current = 0;
+    if (!isScrollIntentKey(event.key)) return;
+    refs.ignoreScrollUntilRef.current = 0;
+    refs.userIntentUntilRef.current = nowMs() + USER_INTENT_WINDOW_MS;
   }, [refs]);
   const compensateScrollTop = useCallback((delta: number) => {
     const el = refs.scrollRef.current;
@@ -286,7 +339,17 @@ function useScrollMutationCallbacks(refs: ScrollRuntimeRefs, scopeKey: string) {
     saveStreamScrollState(scopeKey, { scrollTop: el.scrollHeight, stickToBottom: true });
   }, [refs, scopeKey]);
   const isStickToBottom = useCallback(() => refs.stickToBottomRef.current, [refs]);
-  return { pauseStickToBottom, handleUserScrollIntent, handleUserKeyDown, compensateScrollTop, scrollToOffset, scrollToBottom, isStickToBottom };
+  const syncAfterVirtualRange = useCallback(() => {
+    const el = refs.scrollRef.current;
+    if (!el || refs.suppressRef.current || refs.loadingOlderRef.current || refs.scrollAnchorRef.current) return;
+    if (refs.pendingRestoreTopRef.current !== null) {
+      syncPaginationScrollPosition(el, refs.scrollAnchorRef, false, false, refs.pendingRestoreTopRef, refs.lastScrollTopRef, refs.ignoreScrollUntilRef, refs.lastScrollHeightRef);
+    } else if (refs.stickToBottomRef.current) {
+      applyProgrammaticScrollTop(el, el.scrollHeight, refs.lastScrollTopRef, refs.ignoreScrollUntilRef, refs.lastScrollHeightRef);
+    }
+    syncAwayFromBottom(el, refs);
+  }, [refs]);
+  return { pauseStickToBottom, handleUserScrollIntent, handleUserKeyDown, compensateScrollTop, scrollToOffset, scrollToBottom, isStickToBottom, syncAfterVirtualRange };
 }
 
 function runOnScrollCheck(
@@ -297,8 +360,24 @@ function runOnScrollCheck(
   loadingOlder: boolean,
   triggerLoadOlder: () => void,
 ): void {
+  const prevTop = refs.lastScrollTopRef.current;
+  const prevHeight = refs.lastScrollHeightRef.current;
+  const now = nowMs();
   refs.lastScrollTopRef.current = el.scrollTop;
-  if (nowMs() < refs.ignoreScrollUntilRef.current) return;
+  refs.lastScrollHeightRef.current = el.scrollHeight;
+  if (now < refs.ignoreScrollUntilRef.current) return;
+  const keepSticky = shouldMaintainStickToBottomOnScroll({
+    prevStickToBottom: refs.stickToBottomRef.current,
+    scrollHeight: el.scrollHeight,
+    prevScrollHeight: prevHeight,
+    scrollTop: el.scrollTop,
+    prevScrollTop: prevTop,
+    hasUserIntent: now < refs.userIntentUntilRef.current,
+  });
+  if (keepSticky) {
+    applyProgrammaticScrollTop(el, el.scrollHeight, refs.lastScrollTopRef, refs.ignoreScrollUntilRef, refs.lastScrollHeightRef);
+    return;
+  }
   const nearBottom = isNearStreamBottom(el.scrollHeight, el.scrollTop, el.clientHeight);
   refs.stickToBottomRef.current = nearBottom;
   refs.pendingRestoreTopRef.current = null;
@@ -313,8 +392,9 @@ export function useStreamPaginationScroll(input: UseStreamPaginationScrollInput)
   const setAway = useCallback((away: boolean) => {
     setShowScrollToBottom((prev) => (prev === away ? prev : away));
   }, []);
-  const refs = useScrollRuntimeRefs(scopeKey, suppressAutoScroll, loadingOlder, setAway);
-  useScopeScrollLifecycle(scopeKey, refs);
+  const isThread = normalizedThreadId !== null;
+  const refs = useScrollRuntimeRefs(scopeKey, isThread, suppressAutoScroll, loadingOlder, setAway);
+  useScopeScrollLifecycle(scopeKey, isThread, refs);
   useScrollContentResizeSync(scopeKey, refs);
   const callbacks = useScrollMutationCallbacks(refs, scopeKey);
 
@@ -330,7 +410,7 @@ export function useStreamPaginationScroll(input: UseStreamPaginationScrollInput)
     const allowStick = refs.stickToBottomRef.current && !suppressAutoScroll;
     if (suppressAutoScroll) refs.pendingRestoreTopRef.current = null;
     syncPaginationScrollPosition(
-      el, refs.scrollAnchorRef, allowStick, loadingOlder, refs.pendingRestoreTopRef, refs.lastScrollTopRef, refs.ignoreScrollUntilRef,
+      el, refs.scrollAnchorRef, allowStick, loadingOlder, refs.pendingRestoreTopRef, refs.lastScrollTopRef, refs.ignoreScrollUntilRef, refs.lastScrollHeightRef,
     );
     syncAwayFromBottom(el, refs);
     return allowStick && el ? scheduleBottomRePin(refs) : undefined;

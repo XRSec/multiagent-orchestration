@@ -6,6 +6,10 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { RuntimeMcpBinding, StdioMcpServerSpec } from '../contracts.ts';
+import {
+  assertNotSelfExecMcpCommand,
+  type McpSelfExecHostContext,
+} from './mcp-self-exec-guard.ts';
 
 const PROTOCOL_VERSION = '2025-11-25';
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
@@ -19,6 +23,7 @@ export interface StdioMcpToolDescriptor {
 
 export interface StdioMcpPoolOptions {
   idleTimeoutMs?: number;
+  hostContext?: McpSelfExecHostContext;
 }
 
 interface PendingRpc {
@@ -100,10 +105,16 @@ function handleStdoutChunk(client: PooledClient, chunk: Buffer): void {
 export class StdioMcpPool {
   readonly #idleTimeoutMs: number;
   readonly #clients = new Map<string, PooledClient>();
+  #hostContext?: McpSelfExecHostContext;
   #disposed = false;
 
   constructor(options: StdioMcpPoolOptions = {}) {
     this.#idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.#hostContext = options.hostContext;
+  }
+
+  setHostContext(hostContext?: McpSelfExecHostContext): void {
+    this.#hostContext = hostContext;
   }
 
   async listTools(binding: RuntimeMcpBinding, timeoutMs: number): Promise<StdioMcpToolDescriptor[]> {
@@ -161,6 +172,7 @@ export class StdioMcpPool {
   }
 
   #spawnClient(key: string, spec: StdioMcpServerSpec, timeoutMs: number): PooledClient {
+    assertNotSelfExecMcpCommand(spec.command, spec.args ?? [], this.#hostContext);
     const child = spawn(spec.command, spec.args ?? [], {
       cwd: spec.cwd,
       env: spec.env ? { ...process.env, ...spec.env } : process.env,

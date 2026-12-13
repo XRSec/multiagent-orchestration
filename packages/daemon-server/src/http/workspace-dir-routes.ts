@@ -10,10 +10,12 @@ import path from 'node:path';
 import type { DaemonServiceFacade } from '../contracts.ts';
 import {
   expandTildeDir,
-  isGroupDedicatedWorkspacePath,
   isHomeDirPath,
+  isPrivateMbotManagedPath,
 } from '../orchestrator/group-workspace-dir.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
+import { buildProjectRoutes } from './project-routes.ts';
+import { buildWorktreeRoutes } from './worktree-routes.ts';
 
 export interface WorkspaceDirectoryEntry {
   readonly name: string;
@@ -104,9 +106,10 @@ function readStateDirSafely(facade: DaemonServiceFacade): string | undefined {
 }
 
 function extractConversationDirCandidates(conv: { cwd: string; meta?: Record<string, unknown> }): string[] {
+  const projectDir = typeof conv.meta?.projectDir === 'string' ? [conv.meta.projectDir] : [];
   const rawExtras = conv.meta?.extraDirs;
   const extras = Array.isArray(rawExtras) ? rawExtras.filter((v): v is string => typeof v === 'string') : [];
-  return [...extras, conv.cwd];
+  return [...projectDir, ...extras, conv.cwd];
 }
 
 async function collectRecentDirs(facade: DaemonServiceFacade): Promise<string[]> {
@@ -122,7 +125,7 @@ async function collectRecentDirs(facade: DaemonServiceFacade): Promise<string[]>
       const trimmed = raw.trim();
       if (!trimmed || isHomeDirPath(trimmed)) continue;
       const resolved = path.resolve(expandTildeDir(trimmed));
-      if (seen.has(resolved) || isGroupDedicatedWorkspacePath(resolved, stateDir)) continue;
+      if (seen.has(resolved) || isPrivateMbotManagedPath(resolved, stateDir)) continue;
       if (!(await isExistingDirectoryPath(resolved))) continue;
       seen.add(resolved);
       recentDirs.push(resolved);
@@ -158,5 +161,7 @@ export function buildWorkspaceDirectoryRoutes(
       };
       sendJson(res, 200, { ok: true, data });
     }),
+    ...buildProjectRoutes(facade, helpers),
+    ...buildWorktreeRoutes(facade, helpers),
   ];
 }

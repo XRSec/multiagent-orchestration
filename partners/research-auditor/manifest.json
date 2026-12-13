@@ -2,7 +2,10 @@
   "id": "research-auditor",
   "name": "Research Auditor",
   "description": "Evidence-driven code and architecture verifier with isolated skill and MCP grants.",
-  "modelTier": "flash",
+  "modelTier": "inherit",
+  "defaultHarness": "agy",
+  "defaultEffort": "high",
+  "ultracode": false,
   "mainAgent": true,
   "subagent": true,
   "inheritCustomizations": false,
@@ -17,6 +20,7 @@
   ],
   "mcpMode": "allowlist",
   "mcpServers": [
-    "citation_index"
+    "citation_index",
+    "unused_internal_admin"
   ]
 }

@@ -250,6 +250,67 @@ pub async fn show_native_notification(title: String, body: String) -> Result<boo
     }
 }
 
+#[tauri::command]
+pub async fn set_notch_island_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<DesktopStatus, String> {
+    let cfg = {
+        let mut guard = state.config.lock().await;
+        guard.notch_island_enabled = enabled;
+        save_config(&guard)?;
+        guard.clone()
+    };
+    crate::macos_notch::set_notch_enabled(&app, enabled);
+    let sup = state.supervisor.lock().await;
+    Ok(build_desktop_status(&sup, &cfg))
+}
+
+#[tauri::command]
+pub async fn show_notch_notification(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: String,
+    title: String,
+    body: String,
+    conversation_id: Option<String>,
+    thread_id: Option<String>,
+) -> Result<bool, String> {
+    let enabled = state.config.lock().await.notch_island_enabled;
+    if !enabled {
+        return Ok(false);
+    }
+    Ok(crate::macos_notch::show_notch_alert(
+        &app,
+        &kind,
+        &title,
+        &body,
+        conversation_id,
+        thread_id,
+    ))
+}
+
+#[tauri::command]
+pub async fn sync_notch_recent_conversations(
+    app: AppHandle,
+    items: Vec<crate::macos_notch_geometry::NotchRecentItem>,
+) -> Result<(), String> {
+    let sanitized = crate::macos_notch_geometry::sanitize_recent_items(items);
+    crate::macos_notch::update_recent_conversations(&app, sanitized);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn play_notification_sound(tone: String) -> Result<bool, String> {
+    Ok(crate::macos_sound::play_tone_by_name(&tone))
+}
+
+#[tauri::command]
+pub async fn set_dock_badge(app: AppHandle, count: u32) -> Result<(), String> {
+    crate::macos_dock::set_dock_badge(&app, count)
+}
+
 pub fn resolve_valid_default_dir(default_path: Option<&str>) -> Option<PathBuf> {
     let trimmed = default_path?.trim();
     if trimmed.is_empty() {
@@ -325,6 +386,14 @@ mod tests {
             .await
             .expect("ok");
         assert!(!delivered);
+    }
+
+    #[tokio::test]
+    async fn play_notification_sound_returns_false_for_invalid_tone() {
+        let played = play_notification_sound("nonexistent_tone".to_string())
+            .await
+            .expect("ok");
+        assert!(!played);
     }
 
     #[test]

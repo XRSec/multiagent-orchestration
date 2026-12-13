@@ -2,6 +2,7 @@
   "id": "lead-code",
   "name": "lead-code",
   "description": "Dedicated thick Hydrogen (High) static AGY subagent invoked via invoke_subagent for scoped implementation, unit tests, and targeted verification.",
+  "avatar": "mbot://avatar/icon/code",
   "modelTier": "flash",
   "harnessModels": {
     "agy": "gemini-4-hydrogen"

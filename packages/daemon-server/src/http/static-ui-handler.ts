@@ -10,6 +10,11 @@ import path from 'node:path';
 
 export type StaticUiHandler = (req: IncomingMessage, res: ServerResponse, pathname: string) => boolean;
 
+const HTML_CACHE_CONTROL = 'no-cache, no-store, must-revalidate';
+const IMMUTABLE_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const DEFAULT_STATIC_CACHE_CONTROL = 'public, max-age=3600';
+const HASHED_VITE_ASSET_RE = /^\/assets\/.*-[a-zA-Z0-9_-]{8,}\.(?:js|css|woff2|png|svg|webp)$/i;
+
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -21,28 +26,54 @@ const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 };
+
+function resolveStaticCacheControl(
+  filePath: string,
+  decodedPathname: string,
+): { readonly cacheControl: string; readonly isHtml: boolean } {
+  if (path.extname(filePath).toLowerCase() === '.html') {
+    return { cacheControl: HTML_CACHE_CONTROL, isHtml: true };
+  }
+  const normalizedPath = decodedPathname.startsWith('/') ? decodedPathname : `/${decodedPathname}`;
+  if (HASHED_VITE_ASSET_RE.test(normalizedPath)) {
+    return { cacheControl: IMMUTABLE_ASSET_CACHE_CONTROL, isHtml: false };
+  }
+  return { cacheControl: DEFAULT_STATIC_CACHE_CONTROL, isHtml: false };
+}
 
 function sendFileResponse(
   res: ServerResponse,
   filePath: string,
   method: string,
   cacheControl: string,
-): void {
+  isHtml: boolean,
+): boolean {
+  let body: Buffer;
+  try {
+    body = fs.readFileSync(filePath);
+  } catch {
+    return false;
+  }
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
-  const body = fs.readFileSync(filePath);
   res.statusCode = 200;
   res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Length', String(body.byteLength));
   res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (isHtml) {
+    res.setHeader('Pragma', 'no-cache');
+  }
   if (method === 'HEAD') {
     res.end();
-    return;
+    return true;
   }
   res.end(body);
+  return true;
 }
 
 function isRegularFile(filePath: string): boolean {
@@ -53,6 +84,24 @@ function isRegularFile(filePath: string): boolean {
   }
 }
 
+function resolveSafeStaticTarget(
+  pathname: string,
+  distRoot: string,
+): { readonly rel: string; readonly decoded: string; readonly candidate: string } | null {
+  if (/^\/(?:api|mcp)(?:\/|$)/.test(pathname)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0')) return null;
+  const rel = decoded.replace(/^\/+/, '');
+  const candidate = path.resolve(distRoot, rel);
+  if (candidate !== distRoot && !candidate.startsWith(`${distRoot}${path.sep}`)) return null;
+  return { rel, decoded, candidate };
+}
+
 export function createStaticUiHandler(webUiDistDir: string | false | undefined): StaticUiHandler {
   if (!webUiDistDir) return () => false;
   const distRoot = path.resolve(webUiDistDir);
@@ -61,33 +110,18 @@ export function createStaticUiHandler(webUiDistDir: string | false | undefined):
   return (req, res, pathname) => {
     const method = req.method ?? 'GET';
     if (method !== 'GET' && method !== 'HEAD') return false;
-    if (pathname === '/api' || pathname.startsWith('/api/')) return false;
     if (!isRegularFile(indexHtmlPath)) return false;
 
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(pathname);
-    } catch {
-      return false;
-    }
-    if (decoded.includes('\0')) return false;
+    const target = resolveSafeStaticTarget(pathname, distRoot);
+    if (!target) return false;
 
-    const rel = decoded.replace(/^\/+/, '');
-    const candidate = path.resolve(distRoot, rel);
-    if (candidate !== distRoot && !candidate.startsWith(`${distRoot}${path.sep}`)) {
-      return false;
+    if (target.rel.length > 0 && isRegularFile(target.candidate)) {
+      const { cacheControl, isHtml } = resolveStaticCacheControl(target.candidate, target.decoded);
+      return sendFileResponse(res, target.candidate, method, cacheControl, isHtml);
     }
 
-    if (rel.length > 0 && isRegularFile(candidate)) {
-      const cacheControl = path.extname(candidate).toLowerCase() === '.html' ? 'no-cache' : 'public, max-age=3600';
-      sendFileResponse(res, candidate, method, cacheControl);
-      return true;
-    }
-
-    if (path.posix.extname(decoded) === '') {
-      sendFileResponse(res, indexHtmlPath, method, 'no-cache');
-      return true;
-    }
-    return false;
+    if (/^\/assets(?:\/|$)/.test(target.decoded)) return false;
+    if (path.posix.extname(target.decoded) !== '') return false;
+    return sendFileResponse(res, indexHtmlPath, method, HTML_CACHE_CONTROL, true);
   };
 }

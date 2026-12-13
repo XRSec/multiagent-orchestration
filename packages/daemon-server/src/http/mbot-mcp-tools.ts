@@ -11,7 +11,7 @@ import { EffortLevelSchema, HarnessIdSchema, SessionPermissionModeSchema } from 
 import { projectBlackboardPayload } from '../blackboard/blackboard-projection.ts';
 import {
   ConversationKindSchema, ConversationOriginSchema, DistillModeSchema, ManagedHarnessRunStatusSchema,
-  MessageDeliveryModeSchema, type CallerIdentity, type DaemonServiceFacade,
+  MessageDeliveryModeSchema, TaskCallbackRequestSchema, type CallerIdentity, type DaemonServiceFacade,
 } from '../contracts.ts';
 import {
   projectCompactStatusOverview, projectConversationStatus, projectManagedRun,
@@ -37,6 +37,15 @@ export const MBOT_MCP_TOOLS = [
         modelOverride: { type: 'string' }, effortLevel: { type: 'string', enum: ['low', 'medium', 'high', 'max'] },
         permissionMode: { type: 'string', enum: ['default', 'acceptEdits', 'bypass', 'plan'] },
         distillMode: { type: 'string', enum: ['auto', 'off'] }, deliveryMode: { type: 'string', enum: ['queue', 'steer'] },
+        callback: {
+          type: 'object',
+          properties: {
+            channel: { type: 'string' }, chatId: { type: 'string' }, accountIndex: { type: 'number' },
+            label: { type: 'string' }, maxChars: { type: 'number' },
+          },
+          required: ['channel'],
+          additionalProperties: false,
+        },
       },
       required: ['content'],
       additionalProperties: false,
@@ -55,6 +64,15 @@ export const MBOT_MCP_TOOLS = [
         permissionMode: { type: 'string', enum: ['default', 'acceptEdits', 'bypass', 'plan'] },
         affairKey: { type: 'string' },
         wait: { type: 'boolean' }, timeoutMs: { type: 'number' }, notifyOnComplete: { type: 'boolean' },
+        callback: {
+          type: 'object',
+          properties: {
+            channel: { type: 'string' }, chatId: { type: 'string' }, accountIndex: { type: 'number' },
+            label: { type: 'string' }, maxChars: { type: 'number' },
+          },
+          required: ['channel'],
+          additionalProperties: false,
+        },
       },
       required: ['prompt'],
       additionalProperties: false,
@@ -131,6 +149,7 @@ const DispatchConversationArgsSchema = z.object({
   permissionMode: SessionPermissionModeSchema.optional(),
   distillMode: DistillModeSchema.optional(),
   deliveryMode: MessageDeliveryModeSchema.optional(),
+  callback: TaskCallbackRequestSchema.optional(),
 });
 
 const SpawnHarnessArgsSchema = z.object({
@@ -149,6 +168,7 @@ const SpawnHarnessArgsSchema = z.object({
   wait: z.boolean().optional(),
   timeoutMs: z.number().finite().positive().optional(),
   notifyOnComplete: z.boolean().optional(),
+  callback: TaskCallbackRequestSchema.optional(),
 });
 
 const GetStatusArgsSchema = z.object({
@@ -276,7 +296,7 @@ async function runDispatchConversation(
     conversationId: conversation.id,
     content: args.content,
     ...(mentions && mentions.length > 0 ? { mentions } : {}),
-    ...pickDefined({ deliveryMode: args.deliveryMode }),
+    ...pickDefined({ deliveryMode: args.deliveryMode, callback: args.callback }),
     ...(existing ? runtimeOverrides : {}),
     callerKind: caller.kind,
     callerId: caller.callerId,
@@ -287,6 +307,7 @@ async function runDispatchConversation(
     caller,
     userMessageId: posted.userMessage.id,
     dispatches: posted.dispatches,
+    ...(posted.callbackRegistration ?? {}),
   };
 }
 
@@ -296,7 +317,8 @@ async function runSpawnHarness(facade: DaemonServiceFacade, rawArgs: unknown): P
     ...args,
     parentConversationId: args.parentConversationId ?? 'standalone',
   });
-  return { run };
+  const reg = args.callback ? facade.getCallbackRegistrationByRunId?.(run.runId) : undefined;
+  return { run, ...(reg ?? {}) };
 }
 
 function runGetStatus(facade: DaemonServiceFacade, rawArgs: unknown): unknown {

@@ -18,6 +18,25 @@ export interface AgySubagentSessionRequest {
   toolCallId?: string;
 }
 
+export interface ActiveBgTaskDiagnostic {
+  taskId: string;
+  kind: 'task' | 'service';
+  startedAt?: string;
+  logFilePath?: string;
+  sizeBytes?: number;
+  mtimeMs?: number;
+  silentMs?: number;
+  likelyStalled: boolean;
+  likelyInteractivePrompt: boolean;
+  tailLines: string[];
+}
+
+export interface BgTaskLogInspection extends Omit<ActiveBgTaskDiagnostic, 'taskId' | 'kind'> {
+  available: boolean;
+  reason?: string;
+  logFilePath: string;
+}
+
 export interface AgySubagentSessionSnapshot {
   available: boolean;
   reason?: string;
@@ -33,6 +52,7 @@ export interface AgySubagentSessionSnapshot {
   toolCalls: SubagentChildToolCall[];
   finalOutput?: string;
   isLikelyRunning?: boolean;
+  activeBgTasks?: ActiveBgTaskDiagnostic[];
 }
 
 export interface AgySubagentBatchStatusRequestItem {
@@ -53,6 +73,7 @@ export interface AgySubagentBatchStatusItem {
   completedAt?: string;
   durationMs?: number;
   toolCallCount?: number;
+  activeBgTasks?: ActiveBgTaskDiagnostic[];
 }
 
 function parseEnvelope<T>(status: number, text: string, endpoint: string): T {
@@ -125,4 +146,15 @@ export async function fetchAgySubagentStatusBatch(
     '/api/subagents/agy-status-batch',
   );
   return Array.isArray(data.statuses) ? data.statuses : [];
+}
+
+export async function fetchBgTaskLog(
+  baseUrl: string,
+  logFilePath: string,
+  signal?: AbortSignal,
+): Promise<BgTaskLogInspection> {
+  const endpoint = `/api/subagents/bg-task-log?path=${encodeURIComponent(logFilePath)}`;
+  const url = `${normalizeBaseUrl(baseUrl)}${endpoint}`;
+  const response = await fetch(url, { method: 'GET', credentials: 'include', ...(signal ? { signal } : {}) });
+  return parseEnvelope<BgTaskLogInspection>(response.status, await response.text(), '/api/subagents/bg-task-log');
 }

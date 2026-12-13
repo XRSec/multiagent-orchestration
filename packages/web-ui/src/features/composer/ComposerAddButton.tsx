@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ./useImageAttachments.ts, ./composerAddButton.css.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { AtSign, ImagePlus, Plus, type LucideIcon } from 'lucide-react';
+import { AtSign, Camera, ImagePlus, Maximize2, Plus, type LucideIcon } from 'lucide-react';
 import { MAX_IMAGE_ATTACHMENTS } from './useImageAttachments.ts';
 import './composerAddButton.css';
 
@@ -25,6 +25,9 @@ export interface ComposerAddButtonProps {
   onOpenChange?: (open: boolean) => void;
   attachmentCount: number;
   maxAttachments?: number;
+  showCameraCapture?: boolean;
+  preserveOriginalImage?: boolean;
+  onTogglePreserveOriginalImage?: (next: boolean) => void;
   onFileInput: (event: ChangeEvent<HTMLInputElement>) => void;
   onInsertMention?: () => void;
   extraActions?: readonly ComposerAddMenuAction[];
@@ -98,29 +101,31 @@ function useAddPopoverState(open: boolean | undefined, onOpenChange: ((open: boo
 function buildComposerAddActions(params: {
   attachmentCount: number;
   maxAttachments: number;
+  showCameraCapture: boolean;
+  preserveOriginalImage: boolean;
   onTriggerFilePicker: () => void;
+  onTriggerCameraCapture: () => void;
+  onTogglePreserveOriginalImage?: (next: boolean) => void;
   onInsertMention?: () => void;
   extraActions?: readonly ComposerAddMenuAction[];
 }): ComposerAddMenuAction[] {
-  const { attachmentCount, maxAttachments, onTriggerFilePicker, onInsertMention, extraActions } = params;
-  const items: ComposerAddMenuAction[] = [
-    {
-      id: 'attach-image',
-      label: '添加图片',
-      subtitle: '支持粘贴或拖拽 · PNG/JPG/WebP/GIF',
-      badge: attachmentCount > 0 ? `${attachmentCount}/${maxAttachments}` : undefined,
-      icon: ImagePlus,
-      disabled: attachmentCount >= maxAttachments,
-      onSelect: onTriggerFilePicker,
-    },
-  ];
+  const { attachmentCount, maxAttachments, showCameraCapture, preserveOriginalImage, onTriggerFilePicker, onTriggerCameraCapture, onTogglePreserveOriginalImage, onInsertMention, extraActions } = params;
+  const full = attachmentCount >= maxAttachments;
+  const items: ComposerAddMenuAction[] = [{
+    id: 'attach-image', label: '添加图片', subtitle: '支持粘贴或拖拽 · PNG/JPG/WebP/GIF',
+    badge: attachmentCount > 0 ? `${attachmentCount}/${maxAttachments}` : undefined, icon: ImagePlus, disabled: full, onSelect: onTriggerFilePicker,
+  }];
+  if (showCameraCapture) {
+    items.push({ id: 'camera-capture', label: '拍照上传', subtitle: '调用相机拍摄照片上传', icon: Camera, disabled: full, onSelect: onTriggerCameraCapture });
+  }
   if (onInsertMention) {
+    items.push({ id: 'insert-mention', label: '@ 点名伙伴', subtitle: '在输入框插入 @ 选择成员', icon: AtSign, onSelect: onInsertMention });
+  }
+  if (onTogglePreserveOriginalImage) {
     items.push({
-      id: 'insert-mention',
-      label: '@ 点名伙伴',
-      subtitle: '在输入框插入 @ 选择成员',
-      icon: AtSign,
-      onSelect: onInsertMention,
+      id: 'preserve-original-image', label: '原图发送',
+      subtitle: preserveOriginalImage ? '已开启 · 保留原始分辨率' : '自动缩放长边至 2048px',
+      badge: preserveOriginalImage ? '已开启' : '未开启', icon: Maximize2, onSelect: () => onTogglePreserveOriginalImage(!preserveOriginalImage),
     });
   }
   if (extraActions) items.push(...extraActions);
@@ -128,37 +133,30 @@ function buildComposerAddActions(params: {
 }
 
 export function ComposerAddButton({
-  size = 'sm',
-  open,
-  onOpenChange,
-  attachmentCount,
-  maxAttachments = MAX_IMAGE_ATTACHMENTS,
-  onFileInput,
-  onInsertMention,
-  extraActions,
-  disabled = false,
+  size = 'sm', open, onOpenChange, attachmentCount, maxAttachments = MAX_IMAGE_ATTACHMENTS,
+  showCameraCapture = true, preserveOriginalImage = false, onTogglePreserveOriginalImage,
+  onFileInput, onInsertMention, extraActions, disabled = false,
 }: ComposerAddButtonProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const { slotRef, isOpen, setOpen } = useAddPopoverState(open, onOpenChange);
   const actions = useMemo(
     () => buildComposerAddActions({
-      attachmentCount,
-      maxAttachments,
+      attachmentCount, maxAttachments, showCameraCapture, preserveOriginalImage,
       onTriggerFilePicker: () => fileInputRef.current?.click(),
-      onInsertMention,
-      extraActions,
+      onTriggerCameraCapture: () => cameraInputRef.current?.click(),
+      onTogglePreserveOriginalImage, onInsertMention, extraActions,
     }),
-    [attachmentCount, maxAttachments, onInsertMention, extraActions],
+    [attachmentCount, maxAttachments, showCameraCapture, preserveOriginalImage, onTogglePreserveOriginalImage, onInsertMention, extraActions],
   );
-  const btnClass = [
-    'mbot-composer-add-btn',
-    size === 'md' ? 'mbot-composer-add-btn--md' : 'mbot-composer-add-btn--sm',
-    isOpen ? 'mbot-composer-add-btn--open' : '',
-  ].filter(Boolean).join(' ');
+  const btnClass = ['mbot-composer-add-btn', size === 'md' ? 'mbot-composer-add-btn--md' : 'mbot-composer-add-btn--sm', isOpen ? 'mbot-composer-add-btn--open' : ''].filter(Boolean).join(' ');
 
   return (
     <div ref={slotRef} className="mbot-composer-add-slot">
       <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="mbot-composer-file-input" onChange={onFileInput} />
+      {showCameraCapture ? (
+        <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="mbot-composer-file-input" data-testid="composer-camera-input" onChange={onFileInput} />
+      ) : null}
       <button type="button" disabled={disabled} className={btnClass} aria-expanded={isOpen} aria-haspopup="menu" aria-label="添加内容或快捷操作" title="添加图片、@点名或快捷操作" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!isOpen)}>
         <Plus size={size === 'md' ? 15 : 14} strokeWidth={2} aria-hidden="true" />
       </button>

@@ -5,7 +5,11 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and @multiagent/agent-bridge.
  */
 export * from './contracts.ts';
+export * from './contracts-terminal.ts';
 export * from './db/index.ts';
+export * from './terminal/pty-manager.ts';
+export * from './terminal/shell-resolver.ts';
+export * from './terminal/output-coalescer.ts';
 export * from './engines/index.ts';
 export * from './imports/index.ts';
 export * from './orchestrator/index.ts';

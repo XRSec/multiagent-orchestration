@@ -4,7 +4,7 @@
  * Exports/Usage: Import ScopeMessageStream and ScopeMessageStreamProps from './ScopeMessageStream.tsx'.
  * Prerequisites: React 19, ../../store/daemonStore.ts, ./useChatVirtualizer.ts, ./ChatVirtualRowView.tsx, ./useStreamPaginationScroll.ts.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -20,6 +20,7 @@ import {
 import { getPartnerDisplayName, isDedicatedPartnerChat } from '../sidebar/sidebarSelectors.ts';
 import { ChatVirtualRowView } from './ChatVirtualRowView.tsx';
 import { buildChatVirtualRows, findVirtualRowIndexByMessageId, type ChatVirtualRow } from './chatVirtualRows.ts';
+import { getExpandedLiveTurnIdsSnapshot, subscribeLiveTurnProcess } from './liveTurnProcessStore.ts';
 import { SelectionQuoteToolbar } from './SelectionQuoteToolbar.tsx';
 import { extractTrajectoryRef } from './SettledExecutionSummary.tsx';
 import {
@@ -27,7 +28,8 @@ import {
   findFallbackPermissions, shouldExposeInspectProcess,
 } from './scopeStreamModel.ts';
 import { buildMergedTimeline, filterQueuedDmMessages } from './timelineMerge.ts';
-import { computeUnreadDividerMessageId, isSuppressedPartnerMessage } from './trajectoryModel.ts';
+import { computeUnreadDividerState } from './chatUnreadDivider.ts';
+import { isSuppressedPartnerMessage } from './trajectoryModel.ts';
 import { useChatVirtualizer } from './useChatVirtualizer.ts';
 import { useStreamPaginationScroll } from './useStreamPaginationScroll.ts';
 import './chat.css';
@@ -72,6 +74,9 @@ interface ScopeStreamViewModel {
   scopePermissions: PermissionTicketRecord[];
   scopeHandoffs: TaskHandoffRecord[];
   virtualRows: ChatVirtualRow[];
+  unreadDividerLabel: string;
+  unreadJumpLabel: string;
+  showUnreadJumpPill: boolean;
 }
 
 function useScopeConversationFlags(conversationId: string) {
@@ -101,6 +106,7 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const flags = useScopeConversationFlags(conversationId);
   const slices = useScopeStoreSlices(conversationId, scopeKey);
   const pendingClientMsgIds = usePendingClientMsgIds(scopeKey);
+  const expandedLiveTurnIds = useSyncExternalStore(subscribeLiveTurnProcess, getExpandedLiveTurnIdsSnapshot, getExpandedLiveTurnIdsSnapshot);
   const threadReplyCounts = useConversationThreadReplyCounts(conversationId, normalizedThreadId);
 
   const partnerNames = useMemo(() => Object.fromEntries(slices.partners.map((p) => [p.partnerId, getPartnerDisplayName(p.partnerId, slices.partners)])), [slices.partners]);
@@ -114,18 +120,25 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const scopePermissions = useMemo(() => (slices.permissions ?? []).filter((t) => t.status === 'pending' && (t.threadId ?? null) === normalizedThreadId), [slices.permissions, normalizedThreadId]);
   const scopeHandoffs = useMemo(() => (slices.handoffs ?? []).filter((h) => (h.threadId ?? null) === normalizedThreadId), [slices.handoffs, normalizedThreadId]);
   const fallbackPermissions = useMemo(() => findFallbackPermissions(scopePermissions, activeTurns), [scopePermissions, activeTurns]);
-  const unreadDividerMsgId = computeUnreadDividerMessageId(visibleMessages, slices.lastReadSeq, normalizedThreadId);
+  const hasReadAnchor = normalizedThreadId === null && slices.lastReadSeq > 0 && visibleMessages.some((m) => m.streamSeq <= slices.lastReadSeq);
+  const unreadInfo = useMemo(
+    () => computeUnreadDividerState(visibleMessages, hasReadAnchor ? slices.lastReadSeq : 0, false),
+    [visibleMessages, hasReadAnchor, slices.lastReadSeq],
+  );
   const hasContent = [visibleMessages.length, activeTurns.length, scopeHandoffs.length, fallbackPermissions.length].some((n) => n > 0);
   const virtualRows = useMemo(
     () => buildChatVirtualRows({
       conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts,
-      unreadDividerMsgId, hasHandoffs: scopeHandoffs.length > 0, fallbackPermissions, hasExtraFooter,
+      unreadDividerMsgId: unreadInfo.firstUnreadId, hasHandoffs: scopeHandoffs.length > 0, fallbackPermissions, hasExtraFooter, expandedLiveTurnIds,
     }),
-    [conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts, unreadDividerMsgId, scopeHandoffs.length, fallbackPermissions, hasExtraFooter],
+    [conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts, unreadInfo.firstUnreadId, scopeHandoffs.length, fallbackPermissions, hasExtraFooter, expandedLiveTurnIds],
   );
   return {
     scopeKey, ...flags, hasMoreOlder: slices.hasMoreOlder, loadingOlder: slices.loadingOlder, partners: slices.partners,
     partnerNames, visibleMessages, activeTurns, scopePermissions, scopeHandoffs, virtualRows,
+    unreadDividerLabel: unreadInfo.dividerLabel,
+    unreadJumpLabel: unreadInfo.jumpLabel,
+    showUnreadJumpPill: unreadInfo.showJumpToBottom,
   };
 }
 
@@ -254,12 +267,20 @@ function VirtualRowsViewport(props: {
     >
       {visibleSlice.map((row, offset) => (
         <div key={row.key} ref={measureRowRef} data-virtual-index={range.startIndex + offset} className={getVirtualRowClassName(row)}>
-          <ChatVirtualRowView
-            row={row} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact}
-            emptyText={emptyText} isDedicatedPartner={vm.isDedicatedPartner} highlightedMsgId={highlightedMsgId}
-            partnerNames={vm.partnerNames} scopePermissions={vm.scopePermissions} scopeHandoffs={vm.scopeHandoffs}
-            onInspectProcess={onInspectProcess} renderExtraFooter={renderExtraFooter}
-          />
+          {row.kind === 'unread_divider' ? (
+            <div className="mbot-unread-divider" role="separator" aria-label={vm.unreadDividerLabel || '未读消息分割线'} data-testid="chat-unread-divider">
+              <span className="mbot-unread-divider__line" />
+              <span className="mbot-unread-divider__pill">{vm.unreadDividerLabel || 'NEW'}</span>
+              <span className="mbot-unread-divider__line" />
+            </div>
+          ) : (
+            <ChatVirtualRowView
+              row={row} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact}
+              emptyText={emptyText} isDedicatedPartner={vm.isDedicatedPartner} highlightedMsgId={highlightedMsgId}
+              partnerNames={vm.partnerNames} scopePermissions={vm.scopePermissions} scopeHandoffs={vm.scopeHandoffs}
+              onInspectProcess={onInspectProcess} renderExtraFooter={renderExtraFooter}
+            />
+          )}
         </div>
       ))}
     </div>
@@ -267,23 +288,30 @@ function VirtualRowsViewport(props: {
 }
 
 function getVirtualRowClassName(row: ChatVirtualRow): string {
-  if (row.kind === 'active_turn_segment' && !row.isFirstInTurn) return 'mbot-virtual-row mbot-virtual-row--intra-turn';
+  if ((row.kind === 'active_turn_segment' || row.kind === 'active_turn_process_bar') && !row.isFirstInTurn) return 'mbot-virtual-row mbot-virtual-row--intra-turn';
   if (row.kind === 'active_turn_footer') return 'mbot-virtual-row mbot-virtual-row--turn-footer';
   return 'mbot-virtual-row';
 }
 
-function ScrollToBottomButton({ visible, compact, onClick }: { visible: boolean; compact: boolean; onClick: () => void }) {
+function ScrollToBottomButton({ visible, compact, jumpLabel, onClick }: {
+  visible: boolean; compact: boolean; jumpLabel?: string; onClick: () => void;
+}) {
   if (!visible) return null;
+  const activeJumpLabel = jumpLabel?.trim() || '';
+  const ariaLabel = activeJumpLabel || '回到底部';
   return (
     <button
       type="button"
       className={`mbot-chat-scroll-bottom-btn ${compact ? 'mbot-chat-scroll-bottom-btn--compact' : ''}`}
-      aria-label="回到底部"
-      title="回到底部"
+      aria-label={ariaLabel}
+      title={ariaLabel}
       data-testid="chat-scroll-to-bottom-btn"
+      data-unread-jump={activeJumpLabel ? 'true' : undefined}
+      style={activeJumpLabel ? { width: 'auto', padding: '0 12px', gap: '6px', fontSize: '12px', fontWeight: 500, whiteSpace: 'nowrap' } : undefined}
       onClick={onClick}
     >
       <ArrowDown size={compact ? 14 : 16} aria-hidden="true" />
+      {activeJumpLabel ? <span data-testid="chat-unread-jump-label">{activeJumpLabel}</span> : null}
     </button>
   );
 }
@@ -303,15 +331,15 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
     scopeKey: vm.scopeKey, rows: vm.virtualRows, scrollRef: pagination.scrollRef, gapPx: 0, overscan: 8,
     isStickToBottom: pagination.isStickToBottom, compensateScrollTop: pagination.compensateScrollTop, scrollToOffset: pagination.scrollToOffset,
   });
+  useLayoutEffect(pagination.syncAfterVirtualRange, [
+    pagination.syncAfterVirtualRange, virtualizer.range.startIndex, virtualizer.range.endIndex, virtualizer.range.paddingTop, virtualizer.range.totalHeight,
+  ]);
   const highlightedMsgId = useDeepLinkMessageHighlight({
     pendingMatchId, virtualRows: vm.virtualRows, scrollRef: pagination.scrollRef,
     scrollToIndex: virtualizer.scrollToIndex, pauseStickToBottom: pagination.pauseStickToBottom,
   });
   const emptyText = normalizedThreadId === null ? '暂无消息，在下方输入内容开始协作。' : '暂无话题回复，发送第一条回复开启讨论。';
-  const handleScrollToBottom = useCallback(() => {
-    pagination.scrollToBottom();
-    virtualizer.handleVirtualScroll();
-  }, [pagination.scrollToBottom, virtualizer.handleVirtualScroll]);
+  const handleScrollToBottom = useCallback(() => { pagination.scrollToBottom(); virtualizer.handleVirtualScroll(); }, [pagination.scrollToBottom, virtualizer.handleVirtualScroll]);
 
   return (
     <div className="mbot-chat-stream-wrap">
@@ -332,7 +360,7 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
         </div>
         <SelectionQuoteToolbar conversationId={conversationId} threadId={normalizedThreadId} containerRef={pagination.scrollRef} disabled={vm.isArchived} />
       </div>
-      <ScrollToBottomButton visible={pagination.showScrollToBottom} compact={compact} onClick={handleScrollToBottom} />
+      <ScrollToBottomButton visible={pagination.showScrollToBottom} compact={compact} jumpLabel={vm.showUnreadJumpPill ? vm.unreadJumpLabel : ''} onClick={handleScrollToBottom} />
     </div>
   );
 }
