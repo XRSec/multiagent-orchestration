@@ -17,6 +17,8 @@ import {
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { submitPendingOutbound } from '../../store/pendingOutboundStore.ts';
 import { isSelectablePartner } from '../partners/partnerVisibility.ts';
+import { extractFederatedMentionsFromText, mergeFederatedMentionCandidates } from '../federation/federatedMentionHelpers.ts';
+import { useFederationIdentity, useFederationRoom } from '../federation/federationStore.ts';
 import { submitSideQuestion } from '../workspace-hub/btwStore.ts';
 import {
   clearDiffReviewComments,
@@ -36,7 +38,6 @@ import {
   buildDraftScopeKey,
   buildLiveChecklistState,
   buildQuotedContent,
-  extractMentionsFromText,
   insertTriggerTokenAtCursor,
   parseBtwSlashSubmission,
   type MentionCandidate,
@@ -123,6 +124,29 @@ function useChecklistController(
   return { checklistState, hasRunningTurn, expanded, toggleExpanded: useCallback(() => setExpanded((p) => !p), []) };
 }
 
+function useFederatedMentionData(
+  conversationId: string,
+  selectableMembers: readonly { partnerId: string; role: string; harness: string }[],
+  byId: Map<string, { name?: string }>,
+  memberPartnerIds: readonly string[],
+) {
+  const { roomState } = useFederationRoom(conversationId);
+  const { identity } = useFederationIdentity();
+  const candidates = useMemo<MentionCandidate[]>(() => {
+    const local = selectableMembers.map((m) => ({
+      id: m.partnerId,
+      label: byId.get(m.partnerId)?.name ?? m.partnerId,
+      subtitle: m.role === 'lead' ? `Lead · ${m.harness}` : m.harness,
+    }));
+    return mergeFederatedMentionCandidates(local, roomState, identity?.nodeId, identity?.nodeAlias);
+  }, [selectableMembers, byId, roomState, identity?.nodeId, identity?.nodeAlias]);
+  const mentionTargetIds = useMemo(
+    () => Array.from(new Set([...memberPartnerIds, ...candidates.map((c) => c.id)])),
+    [memberPartnerIds, candidates],
+  );
+  return { candidates, mentionTargetIds };
+}
+
 function useComposerData(conversationId: string, threadId: string | null) {
   const scopeKey = buildDraftScopeKey(conversationId, threadId);
   const draft = useDaemonStore((s) => s.draftsByScope[scopeKey] ?? '');
@@ -136,41 +160,21 @@ function useComposerData(conversationId: string, threadId: string | null) {
   const discoveredSkills = useDaemonStore((s) => s.discoveredSkills);
   const capabilitySkills = useDaemonStore((s) => s.capabilities.skills);
   const diffComments = useDiffReviewComments(threadId === null ? conversationId : null);
-
   const turns = useMemo(() => (turnsMap ? Object.values(turnsMap) : EMPTY_TURNS), [turnsMap]);
   const runningTurns = useMemo(() => turns.filter((t) => t.status === 'running'), [turns]);
   const byId = useMemo(() => new Map(partners.map((p) => [p.partnerId, p])), [partners]);
-  const selectableMembers = useMemo(() => {
-    if (!conversation) return [];
-    return conversation.members.filter((m) => {
-      const reg = byId.get(m.partnerId);
-      return reg ? isSelectablePartner(reg) : true;
-    });
-  }, [conversation, byId]);
+  const selectableMembers = useMemo(
+    () => (conversation ? conversation.members.filter((m) => { const reg = byId.get(m.partnerId); return reg ? isSelectablePartner(reg) : true; }) : []),
+    [conversation, byId],
+  );
   const memberPartnerIds = useMemo(() => selectableMembers.map((m) => m.partnerId), [selectableMembers]);
-  const availableSkillIds = useMemo(
-    () => mergeAvailableComposerSkills(discoveredSkills, capabilitySkills).map((s) => s.id),
-    [discoveredSkills, capabilitySkills],
-  );
-  const candidates = useMemo<MentionCandidate[]>(() => {
-    return selectableMembers.map((m) => ({
-      id: m.partnerId,
-      label: byId.get(m.partnerId)?.name ?? m.partnerId,
-      subtitle: m.role === 'lead' ? `Lead · ${m.harness}` : m.harness,
-    }));
-  }, [selectableMembers, byId]);
-  const activePendingPermission = useMemo(
-    () => resolveScopePendingPermissions(permissionsByConv, conversationId, threadId)[0] ?? null,
-    [permissionsByConv, conversationId, threadId],
-  );
-  const activePendingPermissionPartnerName = useMemo(
-    () => resolvePermissionTargetPartnerName(activePendingPermission, partners),
-    [activePendingPermission, partners],
-  );
-
+  const availableSkillIds = useMemo(() => mergeAvailableComposerSkills(discoveredSkills, capabilitySkills).map((s) => s.id), [discoveredSkills, capabilitySkills]);
+  const { candidates, mentionTargetIds } = useFederatedMentionData(conversationId, selectableMembers, byId, memberPartnerIds);
+  const activePendingPermission = useMemo(() => resolveScopePendingPermissions(permissionsByConv, conversationId, threadId)[0] ?? null, [permissionsByConv, conversationId, threadId]);
+  const activePendingPermissionPartnerName = useMemo(() => resolvePermissionTargetPartnerName(activePendingPermission, partners), [activePendingPermission, partners]);
   return {
     draft, messages, replyTarget, turns, runningTurns, lastDispatches, isGroupChat: conversation?.kind === 'group',
-    memberPartnerIds, availableSkillIds, candidates, diffComments, activePendingPermission, activePendingPermissionPartnerName,
+    memberPartnerIds: mentionTargetIds, availableSkillIds, candidates, diffComments, activePendingPermission, activePendingPermissionPartnerName,
   };
 }
 
@@ -247,7 +251,7 @@ function buildSendMessagePayload(
     threadId,
     clientMsgId,
     content: buildQuotedContent(effectiveDraft, data.replyTarget),
-    mentions: extractMentionsFromText(effectiveDraft, data.memberPartnerIds),
+    mentions: extractFederatedMentionsFromText(effectiveDraft, data.memberPartnerIds),
     ...(requestedSkills.length > 0 ? { requestedSkills } : {}),
     deliveryMode,
     ...(attachments.length > 0 ? { attachments } : {}),
@@ -411,7 +415,7 @@ export function useComposerState(options: { conversationId: string; threadId: st
   useAutoResizeTextarea(textareaRef, data.draft, compact ? 120 : 168);
   useComposerFocusSubscription(scopeKey, textareaRef, setCursorPos);
   const checklist = useChecklistController(data.turns, data.lastDispatches);
-  const detectedMentions = useMemo(() => extractMentionsFromText(data.draft, data.memberPartnerIds), [data.draft, data.memberPartnerIds]);
+  const detectedMentions = useMemo(() => extractFederatedMentionsFromText(data.draft, data.memberPartnerIds), [data.draft, data.memberPartnerIds]);
   const actions = useComposerSend({ conversationId, threadId, data, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments, deliveryMode, setDeliveryMode, setCursorPos });
   const queueEdit = useComposerQueueEditActions({ scopeKey, draft: data.draft, setCursorPos, setSendError: actions.setSendError });
   const messageEdit = useComposerMessageEditActions({

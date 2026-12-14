@@ -5,12 +5,14 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, and ./trajectory.css.
  */
 import { useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { Globe, ShieldAlert } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { PermissionOption, PermissionRespondInput, PermissionTicketRecord } from '../../types/index.ts';
+import { extractCrossNodePermissionTrigger } from '../federation/federatedMentionHelpers.ts';
 import { extractStructuredAskQuestionsFromTool, isAskQuestionTool, type StructuredAskQuestion } from './askQuestionTimeline.ts';
 import { InteractiveAskQuestionCard } from './InteractiveAskQuestionCard.tsx';
+import '../federation/federation.css';
 import './trajectory.css';
 
 export interface InlinePermissionBarProps {
@@ -69,12 +71,25 @@ function buildQuestionFallback(ticket: PermissionTicketRecord): StructuredAskQue
   return parsed ?? [{ question: ticket.summary || ticket.toolName, options: [] }];
 }
 
+function CrossNodeTriggerBadge({ ticket }: { ticket: PermissionTicketRecord }) {
+  const trigger = extractCrossNodePermissionTrigger(ticket);
+  if (!trigger) return null;
+  return (
+    <Badge tone="danger" size="xs" data-testid="cross-node-permission-badge">
+      <Globe size={11} aria-hidden="true" />
+      <span>跨机触发 · 来自 {trigger.callerDisplayName}</span>
+    </Badge>
+  );
+}
+
 function StandardPermissionView({
   ticket, displayName, submittingId, errorMsg, onChoose,
 }: {
   ticket: PermissionTicketRecord; displayName: string; submittingId: string | null;
   errorMsg: string | null; onChoose: (optionId?: string, cancelled?: boolean) => void;
 }) {
+  const crossNode = extractCrossNodePermissionTrigger(ticket);
+  const summaryText = crossNode ? crossNode.cleanedSummary : ticket.summary;
   return (
     <div className="mbot-inline-perm" role="region" aria-label={`权限请求: ${ticket.toolName}`}>
       <div className="mbot-inline-perm__head">
@@ -82,12 +97,32 @@ function StandardPermissionView({
           <ShieldAlert size={14} aria-hidden="true" style={{ color: 'var(--status-warn)' }} />
           <span>{displayName}</span>
           <Badge tone="warn" size="xs" mono>{ticket.toolName}</Badge>
+          <CrossNodeTriggerBadge ticket={ticket} />
         </div>
         <Badge tone="outline" size="xs">等待审批</Badge>
       </div>
-      {ticket.summary ? <div className="mbot-inline-perm__summary">{ticket.summary}</div> : null}
+      {summaryText ? <div className="mbot-inline-perm__summary">{summaryText}</div> : null}
       <PermissionActionButtons options={ticket.options} submittingId={submittingId} onChoose={onChoose} />
       {errorMsg ? <div className="mbot-inline-perm__err">{errorMsg}</div> : null}
+    </div>
+  );
+}
+
+function QuestionPermissionView({
+  ticket, displayName, submitting, errorMsg, onSubmitPermission,
+}: {
+  ticket: PermissionTicketRecord; displayName: string; submitting: boolean;
+  errorMsg: string | null; onSubmitPermission: (key: string, payload: PermissionRespondInput) => Promise<void>;
+}) {
+  return (
+    <div className="mbot-fed-stack">
+      <CrossNodeTriggerBadge ticket={ticket} />
+      <InteractiveAskQuestionCard
+        questions={buildQuestionFallback(ticket)} mode="permission" variant="inline" partnerName={displayName}
+        submitting={submitting} errorMsg={errorMsg}
+        onSubmit={(res) => onSubmitPermission('__allow__', { optionId: 'allow', answers: res.answers, ...(res.customText ? { customText: res.customText } : {}) })}
+        onSkip={() => onSubmitPermission('__deny__', { cancelled: true })}
+      />
     </div>
   );
 }
@@ -95,45 +130,21 @@ function StandardPermissionView({
 export function InlinePermissionBar({ ticket, partnerName }: InlinePermissionBarProps) {
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
   if (ticket.status !== 'pending') return null;
 
   const displayName = partnerName ?? ticket.partnerId;
   const isQuestionTicket = isAskQuestionTool({ toolName: ticket.toolName }) || Boolean(ticket.questions?.length);
-
   const submitPermission = async (key: string, payload: PermissionRespondInput) => {
     setSubmittingId(key);
     setErrorMsg(null);
-    try {
-      await daemonStore.respondPermission(ticket.requestId, payload);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '权限响应失败');
-      setSubmittingId(null);
-    }
+    try { await daemonStore.respondPermission(ticket.requestId, payload); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : '权限响应失败'); setSubmittingId(null); }
   };
 
   if (isQuestionTicket) {
-    return (
-      <InteractiveAskQuestionCard
-        questions={buildQuestionFallback(ticket)}
-        mode="permission"
-        variant="inline"
-        partnerName={displayName}
-        submitting={submittingId !== null}
-        errorMsg={errorMsg}
-        onSubmit={(res) => submitPermission('__allow__', { optionId: 'allow', answers: res.answers, ...(res.customText ? { customText: res.customText } : {}) })}
-        onSkip={() => submitPermission('__deny__', { cancelled: true })}
-      />
-    );
+    return <QuestionPermissionView ticket={ticket} displayName={displayName} submitting={submittingId !== null} errorMsg={errorMsg} onSubmitPermission={submitPermission} />;
   }
-
-  return (
-    <StandardPermissionView
-      ticket={ticket}
-      displayName={displayName}
-      submittingId={submittingId}
-      errorMsg={errorMsg}
-      onChoose={(optionId, cancelled) => void submitPermission(cancelled ? '__deny__' : (optionId ?? '__allow__'), cancelled ? { cancelled: true } : { optionId })}
-    />
-  );
+  const handleChoose = (optionId?: string, cancelled?: boolean) =>
+    void submitPermission(cancelled ? '__deny__' : (optionId ?? '__allow__'), cancelled ? { cancelled: true } : { optionId });
+  return <StandardPermissionView ticket={ticket} displayName={displayName} submittingId={submittingId} errorMsg={errorMsg} onChoose={handleChoose} />;
 }

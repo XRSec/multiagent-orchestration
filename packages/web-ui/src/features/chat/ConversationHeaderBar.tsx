@@ -13,7 +13,7 @@ import {
 import { requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
 import { showToast } from '../../components/ui/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { buildConversationDeepLink, buildSubagentDeepLink } from '../../utils/deepLinks.ts';
+import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { selectConversationRunningCount } from '../../store/runningTasksSelector.ts';
 import { useResolvedSubagentStatuses } from '../../store/subagentResolvedStatusStore.ts';
@@ -74,27 +74,27 @@ function copyConversationCwdAction(cwd: string): void {
 
 function buildEntrySubagentDeepLink(entry: SubagentPaneEntry): string {
   const leafToolCallId = entry.pathToolCallIds[entry.pathToolCallIds.length - 1] ?? entry.rootToolCallId;
-  return buildSubagentDeepLink({
+  return buildMbotChatProtocolUrl({
     conversationId: entry.conversationId,
     threadId: entry.threadId,
-    toolCallId: leafToolCallId,
+    subagentToolCallId: leafToolCallId,
     managedRunId: entry.managedRunId,
+    isCompanion: entry.kind === 'companion',
     kind: entry.kind,
-    roleLabel: entry.roleLabel,
   });
 }
 
 function copySubagentLinkAction(entry: SubagentPaneEntry, onSuccess?: () => void): void {
   void copyTextToClipboard(buildEntrySubagentDeepLink(entry)).then((ok) => {
     if (!ok) return;
-    showToast({ kind: 'success', title: '已复制子会话链接' });
+    showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
     onSuccess?.();
   });
 }
 
 function copyConversationLinkAction(conversationId: string): void {
-  void copyTextToClipboard(buildConversationDeepLink(conversationId)).then((ok) => {
-    if (ok) showToast({ kind: 'success', title: '已复制对话链接' });
+  void copyTextToClipboard(buildMbotChatProtocolUrl({ conversationId })).then((ok) => {
+    if (ok) showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
   });
 }
 

@@ -11,6 +11,7 @@ import {
   resolveEffectivePostMessageMentions,
   stripCodeFromMarkdown,
 } from '../orchestrator/mention-parser.ts';
+import { filterDigestPatchesForActorIsolation, formatPerceivedIntentForActor, type MessageActorAttribution } from './actor-isolation-guard.ts';
 import type { CompanionBriefResult } from './companion-distiller.ts';
 import type { GroupBlackboardStore } from './group-blackboard-store.ts';
 import type {
@@ -49,6 +50,7 @@ export interface L0PerceptionContext {
   readonly workspaceTouchpoints: readonly string[];
   readonly partners: readonly PerceptionPartnerInfo[];
   readonly explicitMentions?: readonly string[];
+  readonly actor?: MessageActorAttribution;
 }
 
 export interface L0DistillerOutput {
@@ -68,6 +70,7 @@ export interface DistillPreTurnInput {
   readonly explicitMentions?: readonly string[];
   readonly applyPatches?: boolean;
   readonly distiller?: L0DistillerFn;
+  readonly actor?: MessageActorAttribution;
 }
 
 export interface PreTurnPerceptionResult {
@@ -294,16 +297,18 @@ export async function distillPreTurnIntent(input: DistillPreTurnInput): Promise<
     workspaceTouchpoints: input.workspaceTouchpoints ?? [],
     partners: input.partners,
     explicitMentions: input.explicitMentions,
+    actor: input.actor,
   };
   const output = input.distiller ? await input.distiller(ctx) : heuristicDistill(ctx);
-  if (input.applyPatches !== false && output.immediatePatches.length > 0) {
-    input.store.applyDigestPatches(input.conversationId, output.immediatePatches);
+  const immediatePatches = filterDigestPatchesForActorIsolation(output.immediatePatches, input.actor?.isLocalHost ?? true).allowed;
+  if (input.applyPatches !== false && immediatePatches.length > 0) {
+    input.store.applyDigestPatches(input.conversationId, immediatePatches);
   }
   return {
     bypassed: false,
     targetPartnerIds: resolveDelegates(output.targetPartnerIds, input.partners),
-    immediatePatches: output.immediatePatches,
-    perceivedIntent: capToTokenBudget(output.perceivedIntent, MAX_PERCEIVED_INTENT_TOKENS),
+    immediatePatches,
+    perceivedIntent: capToTokenBudget(formatPerceivedIntentForActor(output.perceivedIntent, input.actor), MAX_PERCEIVED_INTENT_TOKENS),
   };
 }
 

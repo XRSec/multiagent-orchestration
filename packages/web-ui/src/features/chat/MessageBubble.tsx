@@ -27,6 +27,7 @@ import {
 import { EntityAvatar } from '../avatar/index.ts';
 import { startMessageEdit, useIsMessageEditTarget } from '../composer/messageEditStore.ts';
 import { EpochRolloverNotice, isEpochRolloverMessage } from './EpochRolloverNotice.tsx';
+import { extractFederatedMessageBadge } from '../federation/federatedMentionHelpers.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { MessageActionBar } from './MessageActionBar.tsx';
 import { RewindConfirmDialog } from './RewindConfirmDialog.tsx';
@@ -69,17 +70,19 @@ function resolvePartnerBadgeText(isUser: boolean, senderId: string, agentSlug?: 
 }
 
 function MessageHeaderRow({
-  isUser, senderLabel, senderId, avatar, avatarColor, agentSlug, timeLabel, timeTitle, isEditingTarget, showSteerBadge,
+  message, isUser, senderLabel, senderId, avatar, avatarColor, agentSlug, timeLabel, timeTitle, isEditingTarget, showSteerBadge,
 }: {
-  isUser: boolean; senderLabel: string; senderId: string; avatar?: string | null; avatarColor?: string | null;
+  message: ChatMessageRecord; isUser: boolean; senderLabel: string; senderId: string; avatar?: string | null; avatarColor?: string | null;
   agentSlug?: string | null; timeLabel: string; timeTitle?: string; isEditingTarget: boolean; showSteerBadge: boolean;
 }) {
   const badgeText = resolvePartnerBadgeText(isUser, senderId, agentSlug);
+  const fedBadge = extractFederatedMessageBadge(message);
   return (
     <div className="mbot-msg-meta">
       {!isUser ? <EntityAvatar id={senderId} name={senderLabel} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" /> : null}
       <span className="mbot-msg-sender">{senderLabel}</span>
       {badgeText ? <Badge tone="neutral" size="xs" mono>{badgeText}</Badge> : null}
+      {fedBadge ? <Badge tone={fedBadge.kind === 'remote_human' ? 'info' : 'accent'} size="xs" className="mbot-msg-fed-pill" data-testid="federated-actor-badge">{fedBadge.label}</Badge> : null}
       {showSteerBadge ? <span className="mbot-steer-badge" data-testid="steer-badge">中途引导</span> : null}
       {isEditingTarget ? <Badge tone="info" size="xs">正在编辑</Badge> : null}
       {timeLabel ? <span className="mbot-msg-time" title={timeTitle}>{timeLabel}</span> : null}
@@ -456,7 +459,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       {!vm.isUser ? <EntityAvatar id={message.senderId} name={senderLabel} avatar={partnerAvatar} avatarColor={partnerAvatarColor} size={compact ? 'xs' : 'sm'} className={vm.avatarClass} /> : null}
       <div className="mbot-msg-body">
         <MessageHeaderRow
-          isUser={vm.isUser} senderLabel={senderLabel} senderId={message.senderId} avatar={partnerAvatar} avatarColor={partnerAvatarColor}
+          message={message} isUser={vm.isUser} senderLabel={senderLabel} senderId={message.senderId} avatar={partnerAvatar} avatarColor={partnerAvatarColor}
           agentSlug={vm.trajectory?.agentSlug} timeLabel={formatMessageTime(message.createdAt)} timeTitle={formatQueuedTimeTooltip(message)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
         />
         <MessageBubbleContent

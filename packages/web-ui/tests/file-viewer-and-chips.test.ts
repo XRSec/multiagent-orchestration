@@ -79,6 +79,11 @@ test('isInlineFileChipCandidate blocks framework names, domain TLDs, version str
     'https://example.com/a.ts',
     'http://localhost:3000/index.ts',
     'mailto:user@example.com',
+    '/tmp',
+    '/etc',
+    '/var',
+    '/btw',
+    '/health',
   ];
   for (const raw of negatives) {
     const ref = parseFileReference(raw);

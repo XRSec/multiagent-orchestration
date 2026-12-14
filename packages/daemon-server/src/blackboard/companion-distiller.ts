@@ -11,6 +11,7 @@ import {
   parseCompanionOutput,
   type ParsedCompanionOutput,
 } from './companion-distiller-prompts.ts';
+import { sanitizeBeat1ForActorIsolation, sanitizeBeat2PayloadForActorIsolation, type MessageActorAttribution } from './actor-isolation-guard.ts';
 import type { Beat2DistilledItem } from './companion-multi-item.ts';
 import type { CompanionSessionStore } from './companion-session-store.ts';
 import { trimMessageForDistiller } from './message-trimmer.ts';
@@ -58,6 +59,7 @@ export interface CompanionSessionRunner {
 
 export interface Beat1PreTurnInput {
   readonly conversationId: string;
+  readonly actor?: MessageActorAttribution;
   readonly userText: string;
   readonly rawMessageId?: string | null;
   readonly sessionRole?: string;
@@ -95,6 +97,7 @@ export interface Beat2DistilledPayload {
 export interface Beat2PostTurnInput {
   readonly conversationId: string;
   readonly actorId: string;
+  readonly actor?: MessageActorAttribution;
   readonly content: string;
   readonly userText?: string;
   readonly assistantReply?: string;
@@ -389,10 +392,10 @@ export class CompanionDistillerService {
     const job = this.queue.enqueue(input.conversationId, async () => {
       const res = await this.runCompanionTurn(
         input.conversationId,
-        (seeds) => buildBeat1Prompt(trimmed.text, input.peerIndexHint, seeds, input.activeDigests),
+        (seeds) => buildBeat1Prompt(trimmed.text, input.peerIndexHint, seeds, input.activeDigests, input.actor),
         runnerTimeoutMs,
       );
-      const parsed = parseCompanionOutput(res.output.outputText, trimmed.text.slice(0, 120));
+      const parsed = sanitizeBeat1ForActorIsolation(parseCompanionOutput(res.output.outputText, trimmed.text.slice(0, 120)), input.actor);
       const result = buildBriefResult(parsed, timedOut);
       if (timedOut && input.onLateResult) {
         try { await input.onLateResult(result); } catch { /* Non-fatal late-result callback error. */ }
@@ -446,7 +449,7 @@ export class CompanionDistillerService {
         undefined,
         input.digestSeedHints,
       );
-      parsed = parseCompanionOutput(res.output.outputText, fallbackFact);
+      parsed = sanitizeBeat2PayloadForActorIsolation(parseCompanionOutput(res.output.outputText, fallbackFact), input.actor);
       rotated = res.rotated;
       totalTokens = res.totalTokens;
     } catch {

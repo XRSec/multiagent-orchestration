@@ -91,6 +91,7 @@ export { DispatchQueueService, type DispatchQueueServiceOptions } from './dispat
 export { VerifyLockManager, type VerifyLockManagerOptions } from './verify-lock.ts';
 export { createDispatchSubsystem, type CreateDispatchSubsystemDeps, type DispatchSubsystem } from './dispatch-bridge-factory.ts';
 export { isProtectedPath, parseRmArgs, parseRmdirArgs, runSafeRm, runSafeRmdir, stripTrailingSlashes, type ParsedRmArgs, type ParsedRmdirArgs, type SafeRmDeps } from './safe-rm-cli.ts';
+export { getFederationAttachmentForFacade, getFederationServiceForFacade, getFederationServiceForStore } from '../federation/index.ts';
 export { materializeSafeRmShim, mergeSafeRmShimEnv, prependPathDir, type MaterializedSafeRmShims } from './safe-rm-shim.ts';
 
 export interface MbotDaemonServiceOptions {

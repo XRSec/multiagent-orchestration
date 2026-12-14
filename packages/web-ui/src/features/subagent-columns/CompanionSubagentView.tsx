@@ -17,7 +17,7 @@ import {
 import { Badge, Button, showToast, type BadgeTone } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
+import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
 import type {
   BlackboardDigestRecord,
   ConversationCompanionEntry,
@@ -103,9 +103,9 @@ function useCompanionSnapshotState(conversationId: string, baseUrl: string) {
 }
 
 function copyCompanionSubagentLink(conversationId: string): void {
-  const link = buildSubagentDeepLink({ conversationId, kind: 'companion', roleLabel: '伴生理解' });
+  const link = buildMbotChatProtocolUrl({ conversationId, isCompanion: true, kind: 'companion' });
   void copyTextToClipboard(link).then((ok) => {
-    if (ok) showToast({ kind: 'success', title: '已复制子会话链接' });
+    if (ok) showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
   });
 }
 

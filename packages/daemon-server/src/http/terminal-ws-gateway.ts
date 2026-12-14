@@ -228,6 +228,7 @@ export function createTerminalHttpAttachment(options: TerminalHttpAttachmentOpti
 
   const handleUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/api/federation/ws') return;
     const match = WS_TERMINAL_PATH.exec(url.pathname);
     if (!match) { rejectUpgrade(socket, 404, 'NOT_FOUND', `WebSocket route not found: ${url.pathname}`); return; }
     let terminalId: string;

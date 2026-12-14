@@ -7,7 +7,10 @@
  */
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { ConversationMemberRecord, ConversationRecord, RegisteredPartnerRecord } from '../contracts.ts';
-import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { crossNodeTurnRegistry } from '../federation/cross-node-permission-guard.ts';
+import type { CrossNodePolicy } from '../federation/federation-protocol.ts';
+import { getFederationServiceForStore, registerPartnerMentionRelayForStore } from '../federation/federation-service.ts';
 import type { BlackboardCoordinator } from './blackboard-coordinator.ts';
 import { excludeGuideOnlyTargets } from './conversation-runtime-helpers.ts';
 import { resolveEffectiveRoutingModel } from './default-startup-route-helper.ts';
@@ -98,6 +101,7 @@ export class PartnerMentionRelay {
   constructor(options: PartnerMentionRelayOptions) {
     this.#options = options;
     this.#maxHops = Math.max(0, Math.floor(options.maxHops ?? DEFAULT_PARTNER_MENTION_MAX_HOPS));
+    registerPartnerMentionRelayForStore(options.store, this);
   }
 
   get maxHops(): number {
@@ -133,13 +137,40 @@ export class PartnerMentionRelay {
       return { dispatched: [], blocked: [], hopDepth: currentHop };
     }
     const conv = this.#options.store.getConversation(input.conversationId);
-    if (!conv || conv.archivedAt !== null || conv.trashedAt !== null || !isTrueMultiMemberGroupChat(conv)) {
+    const fedService = getFederationServiceForStore(this.#options.store);
+    const isFederated = fedService?.hasActiveFederationRoom(input.conversationId) ?? false;
+    if (!conv || conv.archivedAt !== null || conv.trashedAt !== null || (!isTrueMultiMemberGroupChat(conv) && !isFederated)) {
       return { dispatched: [], blocked: [], hopDepth: currentHop };
     }
     const senderMember = conv.members.find((m) => m.partnerId === input.partnerId);
     if (!senderMember) return { dispatched: [], blocked: [], hopDepth: currentHop };
 
     return this.relayMentionsForTurn({ conv, threadId, scopePrefix, senderMember, replyText: input.replyText, currentHop });
+  }
+
+  async relayFromRemoteAgent(input: {
+    readonly conversationId: string; readonly threadId: string | null; readonly fromPartnerId: string; readonly fromLabel: string;
+    readonly replyText: string; readonly currentHop: number; readonly targetPartnerIds: readonly string[];
+    readonly callerNodeId: string; readonly callerDisplayName: string; readonly callerNodeAlias?: string; readonly peerTrustPolicy: CrossNodePolicy;
+  }): Promise<string[]> {
+    const nextHop = input.currentHop + 1;
+    if (nextHop > this.#maxHops) return [];
+    const conv = this.#options.store.getConversation(input.conversationId);
+    if (!conv || conv.archivedAt !== null || conv.trashedAt !== null) return [];
+    const partnerMap = new Map(this.#options.store.listPartners().map((p) => [p.partnerId, p]));
+    const candidates = input.targetPartnerIds.map((id) => conv.members.find((m) => m.partnerId === id)).filter((m): m is ConversationMemberRecord => Boolean(m));
+    const { targets } = excludeGuideOnlyTargets(candidates, partnerMap);
+    const relayPrompt = `[Group @mention from @${input.fromLabel} · hop ${nextHop}/${this.#maxHops}]\n\n${input.replyText.trim()}`;
+    const scopePrefix = toScopePrefix(conv.id, input.threadId);
+    const dispatched: string[] = [];
+    for (const target of targets) {
+      const scopeKey = buildScopeKey(conv.id, input.threadId, target.partnerId);
+      crossNodeTurnRegistry.register(scopeKey, { callerNodeId: input.callerNodeId, callerDisplayName: input.callerDisplayName, callerNodeAlias: input.callerNodeAlias, peerTrustPolicy: input.peerTrustPolicy });
+      const ok = await this.dispatchMentionTarget({ conv, threadId: input.threadId, scopePrefix, senderMember: { conversationId: conv.id, partnerId: input.fromPartnerId, harness: target.harness, role: 'specialist', position: 0, lastSeenSeq: 0 }, target, targetPartner: partnerMap.get(target.partnerId), relayPrompt, nextHop });
+      if (ok) dispatched.push(target.partnerId);
+      else crossNodeTurnRegistry.clear(scopeKey);
+    }
+    return dispatched;
   }
 
   private async relayMentionsForTurn(params: {
@@ -152,27 +183,27 @@ export class PartnerMentionRelay {
   }): Promise<PartnerMentionRelayOutcome> {
     const { conv, threadId, scopePrefix, senderMember, replyText, currentHop } = params;
     const partnerMap = new Map(this.#options.store.listPartners().map((p) => [p.partnerId, p]));
-    const mentionedIds = extractMemberPartnerMentions(replyText, collectMentionCandidates(conv.members, partnerMap));
-    if (mentionedIds.length === 0) return { dispatched: [], blocked: [], hopDepth: currentHop };
+    const fedService = getFederationServiceForStore(this.#options.store);
+    const federated = fedService?.resolveTurnMentionRelayTargets({ conversationId: conv.id, senderPartnerId: senderMember.partnerId, replyText }) ?? null;
+    const mentionedIds = federated ? federated.localTargets : extractMemberPartnerMentions(replyText, collectMentionCandidates(conv.members, partnerMap));
+    const remoteTargets = federated?.remoteTargets ?? [];
+    if (mentionedIds.length === 0 && remoteTargets.length === 0) return { dispatched: [], blocked: [], hopDepth: currentHop };
 
     const blocked: PartnerMentionBlockedEntry[] = [];
     const candidateMembers: ConversationMemberRecord[] = [];
     for (const targetId of mentionedIds) {
-      if (targetId === senderMember.partnerId) {
-        blocked.push({ partnerId: targetId, reason: 'self_mention' });
-        continue;
-      }
+      if (targetId === senderMember.partnerId) { blocked.push({ partnerId: targetId, reason: 'self_mention' }); continue; }
       const member = conv.members.find((m) => m.partnerId === targetId);
       if (member) candidateMembers.push(member);
     }
-
     const { targets, skippedGuideOnly } = excludeGuideOnlyTargets(candidateMembers, partnerMap);
     for (const skipped of skippedGuideOnly) blocked.push({ partnerId: skipped.partnerId, reason: 'guide_only' });
-    if (targets.length === 0) return { dispatched: [], blocked, hopDepth: currentHop };
+    if (targets.length === 0 && remoteTargets.length === 0) return { dispatched: [], blocked, hopDepth: currentHop };
 
     const nextHop = currentHop + 1;
     if (nextHop > this.#maxHops) {
       for (const target of targets) blocked.push({ partnerId: target.partnerId, reason: 'max_hops_exceeded' });
+      for (const remote of remoteTargets) blocked.push({ partnerId: `${remote.partnerId}@${remote.ownerNodeAlias}`, reason: 'max_hops_exceeded' });
       return { dispatched: [], blocked, hopDepth: currentHop };
     }
 
@@ -182,6 +213,10 @@ export class PartnerMentionRelay {
     for (const target of targets) {
       const ok = await this.dispatchMentionTarget({ conv, threadId, scopePrefix, senderMember, target, targetPartner: partnerMap.get(target.partnerId), relayPrompt, nextHop });
       if (ok) dispatched.push(target.partnerId);
+    }
+    if (remoteTargets.length > 0 && fedService) {
+      const sent = fedService.dispatchRemoteRelayWakes({ conversationId: conv.id, threadId, senderPartnerId: senderMember.partnerId, senderPartnerName: senderPartner?.name, replyText, hopCount: nextHop, targets: remoteTargets });
+      if (sent > 0) for (const r of remoteTargets) dispatched.push(`${r.partnerId}@${r.ownerNodeAlias}`);
     }
     return { dispatched, blocked, hopDepth: nextHop };
   }

@@ -20,7 +20,7 @@ import {
 } from '../../store/subagentPaneSelectors.ts';
 import { toScopeKey, type SubagentChildToolCall, type SubagentPaneEntry, type SubagentTrajectory } from '../../types/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
+import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
 import { extractTrajectoryRef } from '../chat/SettledExecutionSummary.tsx';
 import { resolveSubagentStatusLabel, statusToBadgeTone } from '../chat/SubagentNestedTrace.tsx';
@@ -95,15 +95,16 @@ function PaneResizeHandle({ currentWidth }: { currentWidth: number }) {
 
 function handleCopySubagentLink(entry: SubagentPaneEntry): void {
   const toolCallId = entry.pathToolCallIds[entry.pathToolCallIds.length - 1] ?? entry.rootToolCallId;
-  const url = buildSubagentDeepLink({
+  const url = buildMbotChatProtocolUrl({
     conversationId: entry.conversationId,
     threadId: entry.threadId,
-    toolCallId,
+    subagentToolCallId: toolCallId,
+    managedRunId: entry.managedRunId,
+    isCompanion: entry.kind === 'companion',
     kind: entry.kind,
-    roleLabel: entry.roleLabel,
   });
   void copyTextToClipboard(url).then((ok) => {
-    if (ok) showToast({ kind: 'success', title: '已复制子会话链接' });
+    if (ok) showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
   });
 }
 

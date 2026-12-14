@@ -5,10 +5,13 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/index.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Blocks, Check, Clock, Download, Folder, Terminal, Zap, type LucideIcon } from 'lucide-react';
+import { Blocks, Check, Clock, Download, ExternalLink, Folder, Terminal, Zap, type LucideIcon } from 'lucide-react';
 import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { isRemoteServerActive } from '../../store/serverProfilesStore.ts';
 import type { HarnessId, PermissionMode, SidebarShortcutsConfig } from '../../types/index.ts';
+import { resolveShareableBaseUrl } from '../../utils/deepLinks.ts';
+import { DEFAULT_DESKTOP_DAEMON_URL, isTauriDesktopRuntime, openExternalUrl } from '../../utils/desktopBridge.ts';
 import { harvestWorkspaceOptions } from '../home/homeModel.ts';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, PERMISSION_MODE_ORDER } from '../model-selector/index.ts';
 import { isClaudeHarnessAvailable } from './providerAvailability.ts';
@@ -278,12 +281,47 @@ function SidebarShortcutsCard({
   );
 }
 
-export function GeneralSettingsSection() {
+export interface GeneralSettingsSectionProps {
+  readonly showDesktopWebLaunch?: boolean;
+  readonly onOpenWebUrl?: (url: string) => void;
+}
+
+function DesktopWebUiLaunchCard({ onOpenWebUrl }: { readonly onOpenWebUrl?: (url: string) => void }) {
+  const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
+  const remoteAccess = useDaemonStore((s) => s.settings.remoteAccess);
+  const connectionMode = isRemoteServerActive() || remoteAccess.connectionMode === 'remote' ? 'remote' : 'local';
+  const resolved = resolveShareableBaseUrl({
+    connectionMode,
+    publicBaseUrl: remoteAccess.publicBaseUrl,
+    daemonBaseUrl,
+    isDesktopRuntime: true,
+  });
+  const webUrl = resolved && resolved !== '/' ? resolved : `${DEFAULT_DESKTOP_DAEMON_URL}/`;
+  const handleOpen = () => (onOpenWebUrl ? onOpenWebUrl(webUrl) : void openExternalUrl(webUrl));
+
+  return (
+    <section className="mbot-settings-card mbot-settings-card--compact" aria-label="网页版入口" data-testid="general-web-ui-launch-card">
+      <div className="mbot-settings-card__head">
+        <div>
+          <h3 className="mbot-settings-card__title">在浏览器中打开网页版</h3>
+          <p className="mbot-settings-card__desc">使用系统默认浏览器打开当前 MBot 控制台（{webUrl}）。</p>
+        </div>
+        <Button type="button" variant="secondary" size="sm" data-testid="general-open-web-ui-btn" onClick={handleOpen}>
+          <ExternalLink size={13} aria-hidden="true" />
+          <span>打开网页版</span>
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+export function GeneralSettingsSection({ showDesktopWebLaunch, onOpenWebUrl }: GeneralSettingsSectionProps) {
   const settings = useDaemonStore((s) => s.settings);
   const settingsSaving = useDaemonStore((s) => s.settingsSaving);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
   const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
+  const showLaunch = showDesktopWebLaunch ?? isTauriDesktopRuntime();
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const persistPatch = async (patch: Parameters<typeof daemonStore.saveSettings>[0]): Promise<void> => {
@@ -314,6 +352,7 @@ export function GeneralSettingsSection() {
       <DefaultHarnessChoiceCard defaultHarness={settings.defaultHarness} claudeAvailable={claudeAvailable} disabled={settingsSaving} onSelectHarness={(defaultHarness) => void persistPatch({ defaultHarness })} />
       <SidebarShortcutsCard shortcuts={settings.sidebarShortcuts} onToggle={(key, next) => void persistPatch({ sidebarShortcuts: { [key]: next } })} />
       <NotificationSettingsCard />
+      {showLaunch ? <DesktopWebUiLaunchCard onOpenWebUrl={onOpenWebUrl} /> : null}
     </div>
   );
 }

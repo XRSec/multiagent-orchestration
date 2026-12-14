@@ -6,6 +6,19 @@
  */
 export * from './types.ts';
 export {
+  extractMessageActorAttribution,
+  formatActorAttributionLabel,
+  isPersonalDigestPatch,
+  filterDigestPatchesForActorIsolation,
+  stripHostPredictionFromInferredIntent,
+  sanitizeBeat2PayloadForActorIsolation,
+  sanitizeBeat1ForActorIsolation,
+  buildActorIsolationPromptAddendum,
+  formatPerceivedIntentForActor,
+  type ActorAttributionFallback,
+  type MessageActorAttribution,
+} from './actor-isolation-guard.ts';
+export {
   normalizeWorkspaceRoot,
   resolveConversationCwd,
   defaultDigestPrefixForScope,

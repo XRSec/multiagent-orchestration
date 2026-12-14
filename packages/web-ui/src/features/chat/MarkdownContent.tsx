@@ -127,6 +127,7 @@ function renderLinkSpan(href: string, label: string, key: string): ReactNode {
       </a>
     );
   }
+  if (/^file:/i.test(href.trim())) return <span key={key}>{label}</span>;
   const tooltip = formatMarkdownLinkTooltip(href);
   return (
     <a
@@ -146,9 +147,9 @@ function renderInlineSpans(spans: readonly MarkdownInlineSpan[], keyPrefix: stri
   return spans.map((span, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (span.type) {
-      case 'bold': return <strong key={key}>{span.text}</strong>;
-      case 'italic': return <em key={key}>{span.text}</em>;
-      case 'strike': return <del key={key}>{span.text}</del>;
+      case 'bold': return <strong key={key}>{span.children ? renderInlineSpans(span.children, key) : span.text}</strong>;
+      case 'italic': return <em key={key}>{span.children ? renderInlineSpans(span.children, key) : span.text}</em>;
+      case 'strike': return <del key={key}>{span.children ? renderInlineSpans(span.children, key) : span.text}</del>;
       case 'code': return renderCodeSpan(span.text, key);
       case 'link': return renderLinkSpan(span.href, span.label, key);
       case 'text': return <Fragment key={key}>{span.text}</Fragment>;
@@ -335,9 +336,11 @@ const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
       const ListTag = block.ordered ? 'ol' : 'ul';
       return (
         <ListTag className="mbot-md__list">
-          {block.items.map((item, itemIdx) => (
-            <li key={`${blockKey}-li-${itemIdx}`} className="chat-content-text">{renderInlineSpans(item, `${blockKey}-li-${itemIdx}`)}</li>
-          ))}
+          {block.items.map((item, itemIdx) => {
+            const level = block.itemLevels?.[itemIdx] ?? 0;
+            const cls = level > 0 ? `chat-content-text mbot-md__li--l${level}` : 'chat-content-text';
+            return <li key={`${blockKey}-li-${itemIdx}`} className={cls}>{renderInlineSpans(item, `${blockKey}-li-${itemIdx}`)}</li>;
+          })}
         </ListTag>
       );
     }

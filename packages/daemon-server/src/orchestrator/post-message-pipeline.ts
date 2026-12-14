@@ -28,6 +28,7 @@ import {
 } from './conversation-runtime-helpers.ts';
 import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
 import { mergePerceptionMentionsIfImplicit } from './group-wake-service.ts';
+import { getFederationServiceForStore, type HostPostRoutingPlan } from '../federation/federation-service.ts';
 import { resolveRuntimeExtraDirsForConversation } from '../projects/project-runtime-context.ts';
 import type { WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
 
@@ -117,6 +118,7 @@ async function runPreFlightAndResolveTargets(
   deps: PostMessagePipelineDeps,
   userMessage: ChatMessageRecord,
   mentions: string[],
+  hostRouting?: HostPostRoutingPlan,
 ): Promise<PreFlightResult> {
   const { parsed, threadId, baseConversation } = input;
   const conversation = applyHumanTakeoverDistillActivation({
@@ -134,8 +136,12 @@ async function runPreFlightAndResolveTargets(
     explicitMentions: mentions,
     rawMessageId: userMessage.id,
   });
-  const effectiveMentions = mergePerceptionMentionsIfImplicit(mentions, parsed.mentions, perception.targetPartnerIds);
-  const { targets: rawTargets, skipped } = selectConversationTargets(conversation, effectiveMentions);
+  const effectiveMentions = hostRouting && hostRouting.federated.localTargets.length > 0
+    ? hostRouting.federated.localTargets
+    : mergePerceptionMentionsIfImplicit(mentions, parsed.mentions, perception.targetPartnerIds);
+  const { targets: rawTargets, skipped } = hostRouting?.suppressFallbackLocalWake
+    ? { targets: [] as ConversationMemberRecord[], skipped: [...conversation.members] }
+    : selectConversationTargets(conversation, effectiveMentions);
   const partnerMap = new Map(deps.store.listPartners().map((p) => [p.partnerId, p]));
   const { targets } = excludeGuideOnlyTargets(rawTargets, partnerMap);
   if (targets.length > 0) {
@@ -215,6 +221,41 @@ function resolveMemberMentionsForPipeline(
   return resolveEffectivePostMessageMentions(content, explicitMentions, candidates);
 }
 
+async function finalizeAndDispatchPostMessage(
+  input: PostMessagePipelineInput,
+  deps: PostMessagePipelineDeps,
+  userMessage: ChatMessageRecord,
+  mentions: string[],
+  fedService: ReturnType<typeof getFederationServiceForStore>,
+  hostRouting: HostPostRoutingPlan | undefined,
+  commitBroadcast: () => void,
+): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }> {
+  const { parsed, threadId } = input;
+  if (deps.blackboard.isCompactOrLearnCommand(parsed.content)) {
+    await deps.blackboard.handleCompactOrLearnCommand(parsed.conversationId, threadId);
+    commitBroadcast();
+    return { userMessage, dispatches: [] };
+  }
+  const preFlight = await runPreFlightAndResolveTargets(input, deps, userMessage, mentions, hostRouting);
+  commitBroadcast();
+  await fedService?.afterHostPostMessageBroadcast({
+    conversation: preFlight.conversation, userMessage, content: parsed.content, routing: hostRouting,
+  });
+  const rosterBlock = hostRouting ? fedService?.buildFederatedRosterForConversation(parsed.conversationId) : '';
+  const dispatchInput = rosterBlock
+    ? { ...input, parsed: { ...parsed, content: `${parsed.content}\n\n${rosterBlock}` } }
+    : input;
+  const dispatches = await dispatchTargets(dispatchInput, deps, userMessage, preFlight);
+  if (isPureQueuedDispatch(preFlight.targets, dispatches)) {
+    const marked = markMessageQueuedPending(deps.store, userMessage.id, userMessage.createdAt);
+    if (marked) {
+      deps.broadcastMessageCreated(marked);
+      return { userMessage: marked, dispatches };
+    }
+  }
+  return { userMessage, dispatches };
+}
+
 export async function executePostMessagePipeline(
   input: PostMessagePipelineInput,
   deps: PostMessagePipelineDeps,
@@ -222,17 +263,20 @@ export async function executePostMessagePipeline(
   assertConversationWritable(input.baseConversation);
   const { parsed, threadId } = input;
   const mentions = resolveMemberMentionsForPipeline(deps.store, input.baseConversation, parsed.content, parsed.mentions);
-  const meta = buildPostMessageCallerMeta(parsed);
+  const fedService = getFederationServiceForStore(deps.store);
+  const peerRedirect = fedService?.tryHandlePeerPostMessage({
+    conversation: input.baseConversation, threadId, content: parsed.content, mentions, clientMsgId: parsed.clientMsgId,
+  });
+  if (peerRedirect) return peerRedirect;
+
+  const baseMeta = buildPostMessageCallerMeta(parsed);
+  const hostPlan = fedService?.prepareHostPostMessage({
+    conversation: input.baseConversation, content: parsed.content, explicitMentions: parsed.mentions, baseMeta,
+  });
+  const meta = hostPlan?.meta ?? baseMeta;
   const { message: userMessage, deduplicated } = deps.appendChatMessage({
-    conversationId: parsed.conversationId,
-    threadId,
-    senderKind: 'user',
-    senderId: parsed.senderId ?? 'user',
-    content: parsed.content,
-    mentions,
-    clientMsgId: parsed.clientMsgId,
-    ...(meta ? { meta } : {}),
-    deferBroadcast: true,
+    conversationId: parsed.conversationId, threadId, senderKind: 'user', senderId: parsed.senderId ?? 'user',
+    content: parsed.content, mentions, clientMsgId: parsed.clientMsgId, ...(meta ? { meta } : {}), deferBroadcast: true,
   });
   if (deduplicated) return { userMessage, dispatches: [] };
 
@@ -242,24 +286,8 @@ export async function executePostMessagePipeline(
     broadcastDone = true;
     deps.broadcastMessageCreated(userMessage);
   };
-
   try {
-    if (deps.blackboard.isCompactOrLearnCommand(parsed.content)) {
-      await deps.blackboard.handleCompactOrLearnCommand(parsed.conversationId, threadId);
-      commitBroadcast();
-      return { userMessage, dispatches: [] };
-    }
-    const preFlight = await runPreFlightAndResolveTargets(input, deps, userMessage, mentions);
-    commitBroadcast();
-    const dispatches = await dispatchTargets(input, deps, userMessage, preFlight);
-    if (isPureQueuedDispatch(preFlight.targets, dispatches)) {
-      const marked = markMessageQueuedPending(deps.store, userMessage.id, userMessage.createdAt);
-      if (marked) {
-        deps.broadcastMessageCreated(marked);
-        return { userMessage: marked, dispatches };
-      }
-    }
-    return { userMessage, dispatches };
+    return await finalizeAndDispatchPostMessage(input, deps, userMessage, mentions, fedService, hostPlan?.routing, commitBroadcast);
   } catch (err) {
     if (!broadcastDone) rollbackUnbroadcastMessage(deps.store, userMessage.id);
     throw err;

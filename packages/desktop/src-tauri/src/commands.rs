@@ -11,6 +11,7 @@ use crate::daemon_supervisor::{
     self, apply_remote_supervisor_state, build_daemon_url, build_desktop_status,
     new_shared_supervisor, BrokerRestartOutcome, DaemonStatusKind, DesktopStatus, SharedSupervisor,
 };
+use crate::deep_link::{self, PendingDeepLinkSlot};
 use crate::macos_accel::{self, AppNapGuard};
 use crate::tray::{self, TrayState};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ pub struct AppState {
     pub is_quitting: Arc<AtomicBool>,
     pub tray: StdMutex<Option<TrayState>>,
     pub app_nap: StdMutex<Option<AppNapGuard>>,
+    pub pending_deep_link: PendingDeepLinkSlot,
 }
 
 impl AppState {
@@ -37,6 +39,7 @@ impl AppState {
             is_quitting: Arc::new(AtomicBool::new(false)),
             tray: StdMutex::new(None),
             app_nap: StdMutex::new(Some(AppNapGuard::acquire())),
+            pending_deep_link: PendingDeepLinkSlot::new(),
         }
     }
 }
@@ -362,6 +365,16 @@ pub async fn set_window_theme_surface(app: AppHandle, dark: bool) -> Result<(), 
         macos_accel::apply_window_theme_surface(&window, dark)?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn consume_pending_deep_link(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    Ok(state.pending_deep_link.take())
+}
+
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<bool, String> {
+    deep_link::open_external_http_url(&url)
 }
 
 #[cfg(test)]

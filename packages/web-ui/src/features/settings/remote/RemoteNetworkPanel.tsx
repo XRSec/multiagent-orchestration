@@ -4,9 +4,10 @@
  * Exports/Usage: Export RemoteNetworkPanel and RemoteNetworkPanelProps from './RemoteNetworkPanel.tsx'.
  * Prerequisites: React 19, lucide-react, ../../../components/ui/index.ts, ../../../types/index.ts, ./remoteAccessModel.ts.
  */
-import { Check, Copy, Plus, RefreshCw, Save, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Plus, RefreshCw, Save, X } from 'lucide-react';
 import { Button, Input, SegmentedControl, type SegmentedOption } from '../../../components/ui/index.ts';
 import { DEFAULT_REMOTE_LISTEN_PORT, type RemoteBindHost } from '../../../types/index.ts';
+import { isTauriDesktopRuntime, openExternalUrl } from '../../../utils/desktopBridge.ts';
 import { resolveEffectiveRemoteUrl } from './remoteAccessModel.ts';
 
 const VITE_DEV_SERVER_PORT = 15173;
@@ -35,6 +36,7 @@ export interface RemoteNetworkPanelProps {
   readonly onRemoveDomain: (domain: string) => void;
   readonly onPublicBaseUrlChange: (next: string) => void;
   readonly onCopyRemoteUrl: (url: string) => void;
+  readonly onOpenWebUrl?: (url: string) => void;
   readonly onSaveNetwork: () => void;
   readonly onSaveAndRestart: () => void;
 }
@@ -123,6 +125,45 @@ function AllowedDomainsRow(props: RemoteNetworkPanelProps & { readonly busy: boo
   );
 }
 
+function RemoteUrlPreviewBox({
+  preview,
+  copiedUrl,
+  onCopyRemoteUrl,
+  onOpenWebUrl,
+}: {
+  readonly preview: { readonly isPublic: boolean; readonly url: string };
+  readonly copiedUrl: boolean;
+  readonly onCopyRemoteUrl: (url: string) => void;
+  readonly onOpenWebUrl?: (url: string) => void;
+}) {
+  const canOpenWeb = Boolean(onOpenWebUrl) || isTauriDesktopRuntime();
+  return (
+    <div className="mbot-remote-url-box">
+      <div className="mbot-remote-row__main">
+        <span className="mbot-remote-row__sub">
+          {preview.isPublic ? '外部 Web 访问地址' : '当前本机 Web 访问地址（配置外部域名后自动更新）'}
+        </span>
+        <span className="mbot-remote-mono" data-testid="remote-effective-url">{preview.url}</span>
+      </div>
+      <div className="mbot-remote-server-actions">
+        <Button type="button" variant="secondary" size="xs" data-testid="copy-remote-url-btn" onClick={() => onCopyRemoteUrl(preview.url)}>
+          {copiedUrl ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          <span>{copiedUrl ? '已复制' : '复制 URL'}</span>
+        </Button>
+        {canOpenWeb ? (
+          <Button
+            type="button" variant="secondary" size="xs" data-testid="open-remote-web-ui-btn"
+            onClick={() => (onOpenWebUrl ? onOpenWebUrl(preview.url) : void openExternalUrl(preview.url))}
+          >
+            <ExternalLink size={12} aria-hidden="true" />
+            <span>打开网页版</span>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function PublicUrlAndActionsRows(props: RemoteNetworkPanelProps & { readonly busy: boolean; readonly effectivePort: number }) {
   const preview = resolveEffectiveRemoteUrl({ publicBaseUrl: props.publicBaseUrl, listenPort: props.effectivePort });
   return (
@@ -137,18 +178,10 @@ function PublicUrlAndActionsRows(props: RemoteNetworkPanelProps & { readonly bus
           value={props.publicBaseUrl} disabled={props.busy} data-testid="remote-public-url-input"
           onChange={(e) => props.onPublicBaseUrlChange(e.target.value)}
         />
-        <div className="mbot-remote-url-box">
-          <div className="mbot-remote-row__main">
-            <span className="mbot-remote-row__sub">
-              {preview.isPublic ? '外部 Web 访问地址' : '当前本机 Web 访问地址（配置外部域名后自动更新）'}
-            </span>
-            <span className="mbot-remote-mono" data-testid="remote-effective-url">{preview.url}</span>
-          </div>
-          <Button type="button" variant="secondary" size="xs" data-testid="copy-remote-url-btn" onClick={() => props.onCopyRemoteUrl(preview.url)}>
-            {props.copiedUrl ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-            <span>{props.copiedUrl ? '已复制' : '复制 URL'}</span>
-          </Button>
-        </div>
+        <RemoteUrlPreviewBox
+          preview={preview} copiedUrl={props.copiedUrl}
+          onCopyRemoteUrl={props.onCopyRemoteUrl} onOpenWebUrl={props.onOpenWebUrl}
+        />
       </div>
       <div className="mbot-remote-row mbot-remote-row--column">
         {props.networkError ? <div className="mbot-remote-error" role="alert">{props.networkError}</div> : null}

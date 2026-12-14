@@ -1,11 +1,18 @@
 /**
- * Purpose: Code-block and inline-backtick safe @partner mention parser for MBot conversations.
+ * Purpose: Code-block and inline-backtick safe @partner and @partner@node mention parser for MBot conversations.
  * Context: Prevents false partner wakeups from @partnerId tokens inside fenced code blocks or inline backticks.
- * Exports/Usage: Export stripCodeFromMarkdown, extractPartnerMentions, and resolveEffectivePostMessageMentions.
+ * Exports/Usage: Export stripCodeFromMarkdown, parseQualifiedMentions, extractPartnerMentions, and resolveEffectivePostMessageMentions.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly).
  */
 
-const PARTNER_MENTION_RE = /(?<![a-zA-Z0-9._-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,62})(?![a-zA-Z0-9_-])/g;
+const QUALIFIED_MENTION_RE = /(?<![a-zA-Z0-9._-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,62})(?:@([a-zA-Z0-9][a-zA-Z0-9_-]{0,62}(?:\.[a-zA-Z0-9_-]+)*))?(?![a-zA-Z0-9_-]|@)/g;
+
+export interface QualifiedMentionToken {
+  readonly raw: string;
+  readonly partnerId: string;
+  readonly nodeQualifier?: string;
+  readonly index: number;
+}
 
 function isAtLineStart(content: string, idx: number): boolean {
   let i = idx - 1;
@@ -76,7 +83,7 @@ function consumeCodeSpan(content: string, start: number, ch: string, len: number
   return ch === '`' ? findInlineBacktickEnd(content, start + len, len) : -1;
 }
 
-export function stripCodeFromMarkdown(content: string): string {
+function processCodeSpans(content: string, preserveLength: boolean): string {
   if (!content) return '';
   let out = '';
   let i = 0;
@@ -86,11 +93,15 @@ export function stripCodeFromMarkdown(content: string): string {
     let len = 0;
     while (i + len < content.length && content[i + len] === ch) len += 1;
     const spanEnd = consumeCodeSpan(content, i, ch, len);
-    if (spanEnd !== -1) { out += ' '; i = spanEnd; continue; }
+    if (spanEnd !== -1) { out += preserveLength ? ' '.repeat(spanEnd - i) : ' '; i = spanEnd; continue; }
     out += content.slice(i, i + len);
     i += len;
   }
   return out;
+}
+
+export function stripCodeFromMarkdown(content: string): string {
+  return processCodeSpans(content, false);
 }
 
 export interface MentionablePartner {
@@ -123,12 +134,31 @@ function collectDisplayNameMatches(
   return hits;
 }
 
+export function parseQualifiedMentions(content: string): QualifiedMentionToken[] {
+  if (!content) return [];
+  const masked = processCodeSpans(content, true);
+  const tokens: QualifiedMentionToken[] = [];
+  for (const match of masked.matchAll(QUALIFIED_MENTION_RE)) {
+    const partnerId = match[1]?.trim().toLowerCase();
+    const rawQualifier = match[2]?.trim();
+    if (!partnerId || typeof match.index !== 'number') continue;
+    // Domain-style qualifiers containing a dot (e.g. @user@example.com) are emails, not node aliases/IDs.
+    if (rawQualifier && rawQualifier.includes('.')) continue;
+    const nodeQualifier = rawQualifier ? rawQualifier.toLowerCase() : undefined;
+    tokens.push({
+      raw: match[0],
+      partnerId,
+      ...(nodeQualifier ? { nodeQualifier } : {}),
+      index: match.index,
+    });
+  }
+  return tokens;
+}
+
 export function extractPartnerMentions(content: string): string[] {
-  const cleaned = stripCodeFromMarkdown(content);
   const found = new Set<string>();
-  for (const match of cleaned.matchAll(PARTNER_MENTION_RE)) {
-    const id = match[1]?.trim().toLowerCase();
-    if (id) found.add(id);
+  for (const token of parseQualifiedMentions(content)) {
+    found.add(token.partnerId);
   }
   return [...found];
 }
@@ -145,10 +175,9 @@ export function extractMemberPartnerMentions(
     if (id) byLowerId.set(id.toLowerCase(), id);
   }
   const hits: Array<{ index: number; partnerId: string }> = [];
-  for (const match of cleaned.matchAll(PARTNER_MENTION_RE)) {
-    const token = match[1]?.trim().toLowerCase();
-    const canonical = token ? byLowerId.get(token) : undefined;
-    if (canonical && typeof match.index === 'number') hits.push({ index: match.index, partnerId: canonical });
+  for (const token of parseQualifiedMentions(content)) {
+    const canonical = byLowerId.get(token.partnerId);
+    if (canonical) hits.push({ index: token.index, partnerId: canonical });
   }
   hits.push(...collectDisplayNameMatches(cleaned, candidates));
   hits.sort((a, b) => a.index - b.index);

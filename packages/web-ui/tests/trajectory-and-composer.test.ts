@@ -146,6 +146,40 @@ test('parseInlineSpans auto-links bare URLs with underscores and preserves intra
   ]);
 });
 
+test('parseInlineSpans preserves nested code inside italic/bold, safe file:/// & mbot:// links, and nested list levels', () => {
+  const note = '*(注：发现 `SHA256SUMS.txt` 中因匹配 `cslite-agent-*` 与 `*.ipk` 重叠所致。)*';
+  const noteSpans = parseInlineSpans(note);
+  assert.equal(noteSpans.length, 1);
+  assert.equal(noteSpans[0]?.type, 'italic');
+  if (noteSpans[0]?.type === 'italic') {
+    const codeTexts = (noteSpans[0].children ?? []).filter((c) => c.type === 'code').map((c) => c.text);
+    assert.deepEqual(codeTexts, ['SHA256SUMS.txt', 'cslite-agent-*', '*.ipk']);
+  }
+
+  const boldCode = parseInlineSpans('完成 **`v1.3.3`** 发布');
+  assert.equal(boldCode[1]?.type, 'bold');
+  if (boldCode[1]?.type === 'bold') {
+    assert.deepEqual(boldCode[1].children, [{ type: 'code', text: 'v1.3.3' }]);
+  }
+
+  const fileLink = parseInlineSpans('执行 [0003_device_tombstones.sql](file:///workspace/Cslite/0003_device_tombstones.sql)');
+  assert.deepEqual(fileLink[1], {
+    type: 'link',
+    label: '0003_device_tombstones.sql',
+    href: 'file:///workspace/Cslite/0003_device_tombstones.sql',
+  });
+  assert.equal(isSafeMarkdownHref('file:///workspace/app.ts'), true);
+  assert.equal(isSafeMarkdownHref('mbot://chat/conv_1?msg=msg_1'), true);
+  assert.equal(isSafeMarkdownHref('mbot://avatar/icon/code'), false);
+
+  const nestedList = parseMarkdownBlocks(['- Top', '  - Level 1', '    - Level 2', '- Back to Top'].join('\n'));
+  assert.equal(nestedList.length, 1);
+  assert.equal(nestedList[0]?.type, 'list');
+  if (nestedList[0]?.type === 'list') {
+    assert.deepEqual(nestedList[0].itemLevels, [0, 1, 2, 0]);
+  }
+});
+
 test('sidebarSelectors sort by main activity ignoring thread updates and format group speaker previews', () => {
   const partners: RegisteredPartnerRecord[] = [
     {

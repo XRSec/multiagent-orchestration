@@ -33,6 +33,7 @@ import { isSmartRouteModelId, type ResolvedSmartRouteTarget } from '../engines/s
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
 import type { ImportSourceRoots } from '../imports/types.ts';
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
+import { decorateCrossNodePermissionTicket } from '../federation/cross-node-permission-guard.ts';
 import { createActiveTurnTracker, type ActiveTurnTracker, type TurnWaiter } from './turn-trajectory.ts';
 
 export type StreamEmitter = ScopeTurnHandlerDeps['emitStreamEvent'];
@@ -286,11 +287,11 @@ function handlePermissionRequested(
   deps: ScopeTurnHandlerDeps, target: ScopeTurnTarget, event: Extract<NormalizedTurnEvent, { kind: 'permission_requested' }>,
 ): void {
   if (event.autoResolved) return;
-  const ticket: PermissionTicketRecord = {
+  const ticket = decorateCrossNodePermissionTicket(target.scopeKey, {
     requestId: event.requestId, daemonSessionId: target.handle.sessionId, conversationId: target.conversationId,
     threadId: target.threadId, partnerId: target.partnerId, toolName: event.toolName, summary: event.summary,
     options: event.options, ...(event.questions?.length ? { questions: event.questions } : {}), status: 'pending', createdAt: event.timestamp,
-  };
+  });
   deps.store.upsertPermissionTicket(ticket);
   deps.emitStreamEvent({ conversationId: target.conversationId, threadId: target.threadId, timestamp: event.timestamp, payload: { type: 'permission_ticket', ticket } });
 }

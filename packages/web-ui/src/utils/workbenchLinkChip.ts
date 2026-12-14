@@ -9,6 +9,7 @@ import {
   setPendingDeepLinkTarget,
   type ParsedWorkbenchDeepLink,
 } from './deepLinks.ts';
+import { parseMbotProtocolUrl } from './mbotProtocol.ts';
 
 export type WorkbenchLinkKindLabel = '会话' | '消息' | '过程' | '子代理' | '伴生理解';
 
@@ -25,10 +26,11 @@ export interface ParsedInternalWorkbenchLink {
 }
 
 const HTTP_URL_RE = /^https?:\/\//i;
+const MBOT_URL_RE = /^mbot:\/\//i;
 const RELATIVE_QUERY_RE = /^(?:\?|\/(?!\/)[^?#]*\?)/;
 const URL_TRAILING_PUNCT_RE = /[.,;:!?\]}]+$/;
 const LINK_TOKEN_RE =
-  /(?:```[\s\S]*?```|`[^`]+`|\[[^\]]*\]\(([^)\s]+)\)|https?:\/\/[^\s<>"'`\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+|(?:^|(?<=[\s(\[{（【\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]))\/?\?[^\s<>"'`\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
+  /(?:```[\s\S]*?```|`[^`]+`|\[[^\]]*\]\(([^)\s]+)\)|(?:https?|mbot):\/\/[^\s<>"'`\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+|(?:^|(?<=[\s(\[{（【\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]))\/?\?[^\s<>"'`\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g;
 
 function extractSearchFromHref(rawHref: string): string | null {
   const trimmed = rawHref.trim();
@@ -57,8 +59,34 @@ function resolveLinkKindLabel(deep: ParsedWorkbenchDeepLink): WorkbenchLinkKindL
   return '会话';
 }
 
+function parseMbotChatWorkbenchLink(trimmed: string): ParsedInternalWorkbenchLink | null {
+  const route = parseMbotProtocolUrl(trimmed);
+  if (!route || route.kind !== 'chat') return null;
+  const deep: ParsedWorkbenchDeepLink = {
+    convId: route.convId,
+    msgId: route.msgId,
+    threadId: route.threadId,
+    subagentToolCallId: route.subagentToolCallId,
+    managedRunId: route.managedRunId,
+    isCompanion: route.isCompanion,
+    ...(route.process ? { process: route.process } : {}),
+  };
+  return {
+    href: trimmed,
+    convId: route.convId,
+    msgId: route.msgId,
+    threadId: route.threadId,
+    processMsgId: route.process ?? null,
+    subagentToolCallId: route.subagentToolCallId,
+    managedRunId: route.managedRunId,
+    isCompanion: route.isCompanion,
+    kindLabel: resolveLinkKindLabel(deep),
+  };
+}
+
 export function parseInternalWorkbenchLink(rawHref: string): ParsedInternalWorkbenchLink | null {
   const trimmed = rawHref.trim();
+  if (MBOT_URL_RE.test(trimmed)) return parseMbotChatWorkbenchLink(trimmed);
   const search = extractSearchFromHref(trimmed);
   if (!search) return null;
   const deep = parseWorkbenchDeepLink(search);

@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly, node:crypto), ./companion-distiller-prompts.ts, ./partner-memory-store.ts.
  */
 import { createHash } from 'node:crypto';
+import type { MessageActorAttribution } from './actor-isolation-guard.ts';
 import { stripCodeFences } from './companion-distiller-prompts.ts';
 import type {
   PartnerMemoryCategory,
@@ -19,6 +20,8 @@ export interface MemoryScribeTurnInput {
   readonly userMessage: string;
   readonly assistantReply: string;
   readonly existingMemories?: readonly PartnerMemoryRecord[];
+  readonly isLocalHostUser?: boolean;
+  readonly actor?: MessageActorAttribution;
 }
 
 export interface MemoryScribeCandidate {
@@ -40,6 +43,7 @@ export interface MemoryScribeResult {
   readonly written: readonly PartnerMemoryRecord[];
   readonly skippedCount: number;
   readonly prunedCount: number;
+  readonly skippedReason?: 'remote_peer_actor';
 }
 
 export interface MemoryScribeOptions {
@@ -218,6 +222,17 @@ export class MemoryScribeService {
   }
 
   async distillAndPersistTurn(input: MemoryScribeTurnInput): Promise<MemoryScribeResult> {
+    const isLocalHost = input.isLocalHostUser ?? input.actor?.isLocalHost ?? true;
+    if (!isLocalHost) {
+      return {
+        source: 'fallback',
+        candidates: [],
+        written: [],
+        skippedCount: 0,
+        prunedCount: 0,
+        skippedReason: 'remote_peer_actor',
+      };
+    }
     const existing = input.existingMemories
       ?? this.store.listActiveMemories({ partnerId: input.partnerId, workspaceRoot: input.workspaceRoot, limit: 20 });
     const { source, candidates } = await this.extractCandidates({ ...input, existingMemories: existing });

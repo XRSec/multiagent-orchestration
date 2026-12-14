@@ -10,6 +10,11 @@ import {
   parseBeat2MultiItems,
   type Beat2DistilledItem,
 } from './companion-multi-item.ts';
+import {
+  buildActorIsolationPromptAddendum,
+  formatActorAttributionLabel,
+  type MessageActorAttribution,
+} from './actor-isolation-guard.ts';
 import type { AffairPatch, DigestPatch, DigestPrefix, DigestScopeType } from './types.ts';
 
 export const COMPANION_SYSTEM_PROMPT = [
@@ -33,6 +38,11 @@ export const COMPANION_SYSTEM_PROMPT = [
   '- G-* (scopeType: "global"): STRICTLY for cross-project universal user preferences/invariants; NEVER store repo-specific laws under "global".',
   '- ALL S-* and U-* patches MUST use scopeType: "group" (never "global" or "workspace"); ALL W-* patches MUST use scopeType: "workspace".',
   '- When active group digests are provided, prefer SUPERSEDE (with targetKeyId) or REVOKE over duplicate ADD.',
+  '',
+  '## Federated Multi-Human Attribution & Isolation',
+  '- Preserve explicit speaker attribution in S-*/W-*/A-* entries using `[Host · <name>]`, `[Peer · <name>]`, and `[Agent · <name>@<node>]`.',
+  '- Strict Local-Host-Only Personal Memory: ONLY `[Host · <name>]` (local host) turns may emit `U-*` or `G-*` digest patches; NEVER emit `U-*` or `G-*` from remote `[Peer · <name>]` or `[Agent · ...]` turns.',
+  '- Prediction Target vs. Stimulus Split: `预测下步` and `隐含偏好` target ONLY the local host human (`Y`). Remote peers (`[Peer · ...]`) and remote agents are external environmental stimulus (`X_env`)—OMIT `预测下步` and `隐含偏好` on remote-peer turns.',
   '',
   '## User-Centric Structured inferred_intent',
   '- Format as compact pipe-separated tags, omitting empty sections:',
@@ -68,6 +78,7 @@ export interface ParsedCompanionOutput {
 
 export interface Beat2PromptContext {
   readonly actorId: string;
+  readonly actor?: MessageActorAttribution;
   readonly cwd?: string;
   readonly toolFootprint?: string;
   readonly touchedFiles?: readonly string[];
@@ -287,16 +298,20 @@ export function buildBeat1Prompt(
   peerIndexHint: string | undefined,
   rolloverSeeds: readonly string[],
   activeDigests?: readonly string[],
+  actor?: MessageActorAttribution,
 ): string {
   const lines = [
     '[BEAT-1 PRE-TURN DISTILL] Return JSON { "_think": string, "fact": string, "inferred_intent": string, "anchors": string[], "brief": string, "normalized"?: string, "corrections"?: string[] }.',
     'Guidance: Put concise <companion_brief> disambiguation/constraint/conflict notes in "brief" ONLY when needed; set "brief" to "" if user intent is already unambiguous. Never rewrite or mutate user text.',
   ];
+  const isolationAddendum = buildActorIsolationPromptAddendum(actor);
+  if (isolationAddendum) lines.push(isolationAddendum);
   const cappedDigests = capActiveDigestsForPrompt(activeDigests);
   if (cappedDigests.length > 0) lines.push(`Active group digests:\n${cappedDigests.map((d) => `- ${d}`).join('\n')}`);
   if (rolloverSeeds.length > 0) lines.push(`Rollover seeds: ${rolloverSeeds.join(' ; ')}`);
   if (peerIndexHint) lines.push(`Peer activity index: ${peerIndexHint}`);
-  lines.push(`User message:\n${trimmedText}`);
+  const speakerPrefix = actor ? ` (${formatActorAttributionLabel(actor)})` : '';
+  lines.push(`User message${speakerPrefix}:\n${trimmedText}`);
   return lines.join('\n');
 }
 
@@ -312,7 +327,10 @@ export function buildBeat2Prompt(
     '[BEAT-2 POST-TURN DISTILL] Return JSON { "_think": string, "fact": string, "inferred_intent": string, "anchors": string[], "digest_patches"?: Array<{ "op": "ADD"|"SUPERSEDE"|"REVOKE", "scopeType"?: "group"|"workspace"|"global", "prefix"?: "G"|"W"|"S"|"U", "keyId"?: string, "targetKeyId"?: string, "newKeyId"?: string, "content"?: string }>, "items"?: Array<{ "topic"?: string, "fact": string, "inferred_intent"?: string, "user_request"?: string, "bot_summary"?: string, "deliverables"?: string[], "affair_patch"?: object }>, "affair_patches"?: Array<{ "action": "ADD"|"UPDATE"|"DONE"|"DROP", "affairKey"?: string, "status"?: "todo"|"in_progress"|"done"|"dropped", "title"?: string, "outcome"?: string, "files"?: string[] }> }.',
     'Scope rule: repo laws/architecture/tooling -> scopeType "workspace" (W-*); cross-project user prefs -> scopeType "global" (G-*); conversation milestones/prefs -> scopeType "group" (S-*/U-*).',
   ];
-  lines.push(`Actor: ${input.actorId}${input.cwd ? ` | cwd: ${input.cwd}` : ''}`);
+  const actorLabel = input.actor ? ` ${formatActorAttributionLabel(input.actor)}` : '';
+  lines.push(`Actor: ${input.actorId}${actorLabel}${input.cwd ? ` | cwd: ${input.cwd}` : ''}`);
+  const isolationAddendum = buildActorIsolationPromptAddendum(input.actor);
+  if (isolationAddendum) lines.push(isolationAddendum);
   const cappedDigests = capActiveDigestsForPrompt(activeDigests ?? input.activeDigests);
   if (cappedDigests.length > 0) lines.push(`Active group digests:\n${cappedDigests.map((d) => `- ${d}`).join('\n')}`);
   const cappedAffairs = capActiveDigestsForPrompt(activeAffairs ?? input.activeAffairs);

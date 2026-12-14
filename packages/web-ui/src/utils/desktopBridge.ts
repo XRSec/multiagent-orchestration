@@ -440,3 +440,35 @@ export async function listenDesktopEvent<T = unknown>(
     return null;
   }
 }
+
+function isSafeExternalHttpUrl(raw: string): boolean {
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export async function openExternalUrl(url: string, win?: DesktopWindowLike | null): Promise<boolean> {
+  if (!isTauriDesktopRuntime(win) || !isSafeExternalHttpUrl(url)) return false;
+  const result = await invokeDesktopCommand<boolean>('open_external_url', { url: url.trim() }, win);
+  return result === true;
+}
+
+export async function consumePendingDesktopDeepLink(win?: DesktopWindowLike | null): Promise<string | null> {
+  if (!isTauriDesktopRuntime(win)) return null;
+  const raw = await invokeDesktopCommand<string | null>('consume_pending_deep_link', undefined, win);
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+export function listenDesktopDeepLink(
+  handler: (url: string) => void,
+  win?: DesktopWindowLike | null,
+): Promise<DesktopEventUnlistenFn | null> {
+  if (!isTauriDesktopRuntime(win)) return Promise.resolve(null);
+  return listenDesktopEvent<string>('mbot:deep-link', handler, win);
+}

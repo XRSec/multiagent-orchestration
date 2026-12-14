@@ -18,7 +18,7 @@ import {
 } from '../../../types/index.ts';
 import { canHostLocalDaemon, hasConnectedRemoteHost, resolveEffectiveRemoteUrl } from '../../../utils/clientCapabilities.ts';
 import { copyTextToClipboard } from '../../../utils/clipboard.ts';
-import { isTauriDesktopRuntime, restartDaemon, setDaemonPort } from '../../../utils/desktopBridge.ts';
+import { isTauriDesktopRuntime, openExternalUrl, restartDaemon, setDaemonPort } from '../../../utils/desktopBridge.ts';
 import { RemoteAuthPanel } from './RemoteAuthPanel.tsx';
 import { RemoteNetworkPanel } from './RemoteNetworkPanel.tsx';
 import {
@@ -344,6 +344,7 @@ function RemoteServerExposureHost(props: {
         onPortChange={net.setPortInput} onBindHostChange={net.setBindHost} onDomainDraftChange={net.setDomainDraft}
         onAddDomain={net.handleAddDomain} onRemoveDomain={net.removeDomain} onPublicBaseUrlChange={net.setPublicBaseUrl}
         onCopyRemoteUrl={net.handleCopyRemoteUrl}
+        onOpenWebUrl={isTauriDesktopRuntime() ? (url) => { void openExternalUrl(url); } : undefined}
         onSaveNetwork={() => void net.handleSaveNetwork(false)} onSaveAndRestart={() => void net.handleSaveNetwork(true)}
       />
       <RemoteAuthPanel

@@ -21,7 +21,7 @@ import { showToast } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ChatMessageRecord } from '../../types/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { buildMessageDeepLink } from '../../utils/deepLinks.ts';
+import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
 import { usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import { executeForkConversationAction } from './RewindConfirmDialog.tsx';
 import './messageActionBar.css';
@@ -108,10 +108,10 @@ function useMessageCopyActions(params: {
 
   const handleCopyLink = () => {
     closeMore();
-    const link = buildMessageDeepLink({ conversationId, messageId, threadId });
+    const link = buildMbotChatProtocolUrl({ conversationId, messageId, threadId });
     void copyTextToClipboard(link).then((ok) => {
       if (!ok) return;
-      showToast({ kind: 'success', title: '已复制消息链接' });
+      showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
     });
   };
 

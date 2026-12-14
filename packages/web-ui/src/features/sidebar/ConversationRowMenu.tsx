@@ -14,9 +14,9 @@ import { showToast } from '../../components/ui/index.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 import { isProjectCurrentlyOwningConversation, useProjectStore } from '../projects/index.ts';
 import '../projects/projects.css';
+import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
 import {
   CONVERSATION_LABEL_COLORS,
-  buildConversationDeepLink,
   copyTextToClipboard,
   getConversationLabelColor,
   getConversationMuted,
@@ -269,8 +269,8 @@ function MenuGroupUtilities({
   const [moveOpen, setMoveOpen] = useState(false);
 
   const handleCopyLink = async (): Promise<void> => {
-    const ok = await copyTextToClipboard(buildConversationDeepLink(conversation.id));
-    showToast(ok ? { kind: 'success', title: '已复制对话链接' } : { kind: 'error', title: '复制链接失败' });
+    const ok = await copyTextToClipboard(buildMbotChatProtocolUrl({ conversationId: conversation.id }));
+    showToast(ok ? { kind: 'success', title: '已复制 mbot:// 链接' } : { kind: 'error', title: '复制链接失败' });
     onClose();
   };
 

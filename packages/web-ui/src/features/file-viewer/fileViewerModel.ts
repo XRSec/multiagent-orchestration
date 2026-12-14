@@ -134,6 +134,12 @@ function isBareFilenameChipCandidate(baseName: string): boolean {
   return !DISALLOWED_DOMAIN_TLDS.has(ext) && KNOWN_FILE_EXTENSIONS.has(ext);
 }
 
+function isSingleSegmentRootDirOrRoute(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalized.startsWith('/') || normalized.indexOf('/', 1) !== -1) return false;
+  return !hasValidFileExtensionOrName(normalized.slice(1));
+}
+
 export function isInlineFileChipCandidate(
   rawText: string,
   ref: ParsedFileReference | null,
@@ -142,6 +148,7 @@ export function isInlineFileChipCandidate(
   const trimmed = rawText.trim();
   if (!trimmed || PROTOCOL_OR_URL_RE.test(trimmed) || PROTOCOL_OR_URL_RE.test(ref.filePath)) return false;
   if (VERSION_STRING_RE.test(trimmed) || VERSION_STRING_RE.test(ref.filePath)) return false;
+  if (ref.line === undefined && isSingleSegmentRootDirOrRoute(ref.filePath)) return false;
   const hasPathPrefix =
     ref.filePath.includes('/') ||
     ref.filePath.includes('\\') ||

@@ -4,8 +4,10 @@
  * Exports/Usage: Export GroupChatsSection and GroupChatsSectionProps.
  * Prerequisites: React 19, lucide-react, ./ProjectGroupSection.tsx, ./sidebarGroupChats.ts, ./sidebarGroupChats.css.
  */
-import { ChevronDown, ChevronRight, Plus, RotateCcw, Users } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronRight, Globe, Plus, RotateCcw, Users } from 'lucide-react';
 import type { ConversationRecord } from '../../types/index.ts';
+import { JoinFederatedGroupDialog } from '../federation/JoinFederatedGroupDialog.tsx';
 import { openGroupSettingsPane } from '../workspace-hub/index.ts';
 import { shouldRenderGroupChatsSection } from './bundledGroupsModel.ts';
 import { renderConversationRows, type ConversationListProps } from './ProjectGroupSection.tsx';
@@ -73,26 +75,19 @@ interface GroupChatsHeaderProps {
   readonly onChangeGroupSortBy: (sortBy: GroupChatSortBy) => void;
   readonly onToggle: () => void;
   readonly onCreateGroup: () => void;
+  readonly onJoinFederatedGroup: () => void;
   readonly onRestoreBundledGroups?: () => void;
 }
 
-function GroupChatsHeader(props: GroupChatsHeaderProps) {
-  const ChevronIcon = props.effectiveCollapsed ? ChevronRight : ChevronDown;
-  const headerClass = `mbot-group-chats-header${props.count === 0 ? ' mbot-group-chats-header--empty' : ''}`;
+function GroupChatsHeaderActions(props: {
+  readonly groupSortBy: GroupChatSortBy;
+  readonly onChangeGroupSortBy: (sortBy: GroupChatSortBy) => void;
+  readonly onCreateGroup: () => void;
+  readonly onJoinFederatedGroup: () => void;
+  readonly onRestoreBundledGroups?: () => void;
+}) {
   return (
-    <div className={headerClass}>
-      <button
-        type="button"
-        className="mbot-section-header mbot-group-chats-header__toggle"
-        aria-expanded={!props.effectiveCollapsed}
-        onClick={props.onToggle}
-      >
-        <ChevronIcon size={13} strokeWidth={1.8} className="mbot-section-header__chevron" aria-hidden="true" />
-        <Users size={13} strokeWidth={1.8} className="mbot-group-chats-header__icon" aria-hidden="true" />
-        <span className="mbot-section-header__title">群聊</span>
-        <span className="mbot-section-header__count">{props.count}</span>
-        {props.effectiveCollapsed ? <CollapsedGroupStatusBadge attention={props.attention} /> : null}
-      </button>
+    <>
       <SectionSortMenu
         sectionLabel="群聊"
         options={GROUP_CHAT_SORT_OPTIONS}
@@ -102,25 +97,38 @@ function GroupChatsHeader(props: GroupChatsHeaderProps) {
         buttonClassName="mbot-group-chats-header__action"
         testId="group-chats-sort-btn"
       />
-      <button
-        type="button"
-        className="mbot-group-chats-header__action mbot-group-chats-header__restore"
-        aria-label="恢复内置群聊"
-        title="恢复内置群聊"
-        data-testid="restore-bundled-groups-btn"
-        onClick={props.onRestoreBundledGroups}
-      >
+      <button type="button" className="mbot-group-chats-header__action mbot-group-chats-header__restore" aria-label="恢复内置群聊" title="恢复内置群聊" data-testid="restore-bundled-groups-btn" onClick={props.onRestoreBundledGroups}>
         <RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        className="mbot-group-chats-header__action mbot-group-chats-header__add"
-        aria-label="新建群聊"
-        title="新建群聊"
-        onClick={props.onCreateGroup}
-      >
+      <button type="button" className="mbot-group-chats-header__action mbot-group-chats-header__join-fed" aria-label="加入跨机群聊" title="加入跨机群聊" data-testid="join-federated-group-btn" onClick={props.onJoinFederatedGroup}>
+        <Globe size={13} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+      <button type="button" className="mbot-group-chats-header__action mbot-group-chats-header__add" aria-label="新建群聊" title="新建群聊" onClick={props.onCreateGroup}>
         <Plus size={13} strokeWidth={1.8} aria-hidden="true" />
       </button>
+    </>
+  );
+}
+
+function GroupChatsHeader(props: GroupChatsHeaderProps) {
+  const ChevronIcon = props.effectiveCollapsed ? ChevronRight : ChevronDown;
+  const headerClass = `mbot-group-chats-header${props.count === 0 ? ' mbot-group-chats-header--empty' : ''}`;
+  return (
+    <div className={headerClass}>
+      <button type="button" className="mbot-section-header mbot-group-chats-header__toggle" aria-expanded={!props.effectiveCollapsed} onClick={props.onToggle}>
+        <ChevronIcon size={13} strokeWidth={1.8} className="mbot-section-header__chevron" aria-hidden="true" />
+        <Users size={13} strokeWidth={1.8} className="mbot-group-chats-header__icon" aria-hidden="true" />
+        <span className="mbot-section-header__title">群聊</span>
+        <span className="mbot-section-header__count">{props.count}</span>
+        {props.effectiveCollapsed ? <CollapsedGroupStatusBadge attention={props.attention} /> : null}
+      </button>
+      <GroupChatsHeaderActions
+        groupSortBy={props.groupSortBy}
+        onChangeGroupSortBy={props.onChangeGroupSortBy}
+        onCreateGroup={props.onCreateGroup}
+        onJoinFederatedGroup={props.onJoinFederatedGroup}
+        onRestoreBundledGroups={props.onRestoreBundledGroups}
+      />
     </div>
   );
 }
@@ -144,6 +152,7 @@ function GroupChatsEmptyHint({ onRestore }: { readonly onRestore?: () => void })
 
 export function GroupChatsSection(props: GroupChatsSectionProps) {
   const sectionSort = useSidebarSectionSort();
+  const [joinDialogOpen, setJoinDialogOpen] = useState(false);
   const { groupChats, collapsed, attention, filterStatus = 'all', groupSortBy, onChangeGroupSortBy, onToggleCollapsed, onCreateGroup, onRestoreBundledGroups, ...listProps } = props;
   if (!shouldRenderGroupChatsSection({ groupCount: groupChats.length, filterStatus, searchQuery: listProps.searchQuery })) {
     return null;
@@ -173,6 +182,7 @@ export function GroupChatsSection(props: GroupChatsSectionProps) {
         onChangeGroupSortBy={handleSortChange}
         onToggle={() => onToggleCollapsed(!collapsed)}
         onCreateGroup={onCreateGroup}
+        onJoinFederatedGroup={() => setJoinDialogOpen(true)}
         onRestoreBundledGroups={onRestoreBundledGroups}
       />
       {!effectiveCollapsed ? (
@@ -186,6 +196,7 @@ export function GroupChatsSection(props: GroupChatsSectionProps) {
           })
         )
       ) : null}
+      <JoinFederatedGroupDialog open={joinDialogOpen} onClose={() => setJoinDialogOpen(false)} />
     </section>
   );
 }

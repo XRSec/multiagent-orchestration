@@ -13,6 +13,7 @@ use tauri::{App, AppHandle, Manager, Runtime, Wry};
 
 const TRAY_ID: &str = "mbot-tray";
 const MENU_OPEN: &str = "tray_open";
+const MENU_OPEN_WEB: &str = "tray_open_web";
 const MENU_STATUS: &str = "tray_status";
 const MENU_KEEP_DAEMON: &str = "tray_keep_daemon_alive";
 const MENU_KEEP_BROKER: &str = "tray_keep_broker_alive";
@@ -138,9 +139,22 @@ fn spawn_tray_toggle(app: &AppHandle, menu_id: &'static str) {
     });
 }
 
+fn spawn_tray_open_web(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = handle.state::<AppState>();
+        let cfg = state.config.lock().await.clone();
+        let url = crate::deep_link::resolve_web_ui_url(&cfg).await;
+        if let Err(err) = crate::deep_link::open_external_http_url(&url) {
+            eprintln!("[mbot-tray] open_web_ui failed for {url}: {err}");
+        }
+    });
+}
+
 fn handle_tray_menu_event(app: &AppHandle, id: &str) {
     match id {
         MENU_OPEN => show_main_window(app),
+        MENU_OPEN_WEB => spawn_tray_open_web(app),
         MENU_KEEP_DAEMON => spawn_tray_toggle(app, MENU_KEEP_DAEMON),
         MENU_KEEP_BROKER => spawn_tray_toggle(app, MENU_KEEP_BROKER),
         MENU_RESTART => spawn_tray_restart_daemon(app),
@@ -156,6 +170,7 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
 
 fn build_tray_menu(app: &App, cfg: &DesktopConfig) -> tauri::Result<(Menu<Wry>, TrayState)> {
     let open_item = MenuItem::with_id(app, MENU_OPEN, "打开 MBot", true, None::<&str>)?;
+    let open_web_item = MenuItem::with_id(app, MENU_OPEN_WEB, "打开网页版", true, None::<&str>)?;
     let initial_status = format_status_label_for_config("starting", cfg);
     let status_item = MenuItem::with_id(app, MENU_STATUS, initial_status, false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
@@ -173,7 +188,7 @@ fn build_tray_menu(app: &App, cfg: &DesktopConfig) -> tauri::Result<(Menu<Wry>, 
     let menu = Menu::with_items(
         app,
         &[
-            &open_item, &status_item, &sep1,
+            &open_item, &open_web_item, &status_item, &sep1,
             &keep_daemon_item, &keep_broker_item, &sep2,
             &restart_item, &restart_broker_item, &sep3, &quit_item,
         ],

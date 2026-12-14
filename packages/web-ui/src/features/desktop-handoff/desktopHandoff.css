@@ -1,0 +1,84 @@
+/**
+ * Purpose: Solid-surface top wake banner styling for browser-to-desktop handoff.
+ * Context: Rendered inside App.tsx main column only on desktop browsers (!isTauriDesktopRuntime, width > 768px).
+ * Exports/Usage: Imported by OpenInDesktopBanner.tsx.
+ * Prerequisites: src/styles/tokens.css (solid-surface only).
+ */
+
+.mbot-desktop-wake-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 7px 18px;
+  background-color: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.mbot-desktop-wake-banner__lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mbot-desktop-wake-banner__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-composer);
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+  flex-shrink: 0;
+}
+
+.mbot-desktop-wake-banner__copy {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mbot-desktop-wake-banner__title {
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.mbot-desktop-wake-banner__sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mbot-desktop-wake-banner__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mbot-desktop-wake-banner__autowake {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.mbot-desktop-wake-banner__autowake input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent-cta-bg);
+  cursor: pointer;
+}

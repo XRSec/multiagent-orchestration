@@ -22,6 +22,7 @@ import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
 import { openRightSidebarTab } from '../workspace-hub/workspaceHubStore.ts';
 import { ConversationNotificationSection } from './ConversationNotificationSection.tsx';
+import { FederationGroupSection } from '../federation/FederationGroupSection.tsx';
 import { GroupMemberPicker } from './GroupMemberPicker.tsx';
 import { GroupSettingsDangerZone } from './GroupSettingsDangerZone.tsx';
 import { extractGroupExtraDirs, GroupWorkspaceDirsSection } from './GroupWorkspaceDirsSection.tsx';
@@ -291,20 +292,6 @@ function GroupNeedsAttentionRow({ conversation, busy, onToggle }: {
   );
 }
 
-function GroupGuestInviteFutureRow() {
-  return (
-    <section className="mbot-gs-section" aria-label="外部访客邀请" data-testid="group-settings-guest-invite-shell">
-      <div className="mbot-gs-companion-row">
-        <div className="mbot-gs-companion-info">
-          <span className="mbot-gs-companion-title">外部访客邀请</span>
-          <span className="mbot-gs-companion-desc">Phase 3 · 生成单群限权邀请链接，邀请外部协作者加入当前群聊</span>
-        </div>
-        <Badge tone="neutral" size="xs">即将支持</Badge>
-      </div>
-    </section>
-  );
-}
-
 function useGroupDrawerActions(conversation: ConversationRecord, open: boolean) {
   const [titleDraft, setTitleDraft] = useState(conversation.title);
   const [copiedCwd, setCopiedCwd] = useState(false);
@@ -353,7 +340,7 @@ function GroupSettingsContent({ conversation, partners, workflowDefinition, dist
       <GroupMembersSection members={conversation.members} partners={partners} busy={ctrl.busyKey !== null} onPromote={ctrl.promoteMember} onRemove={ctrl.removeMember} onAdd={ctrl.addMember} />
       {workflowDefinition ? <GroupWorkflowOverviewSection definition={workflowDefinition} /> : null}
       <GroupBlackboardSection distillMode={distillMode} busy={ctrl.busyKey === 'distill'} onChangeDistillMode={ctrl.setDistillMode} onOpenBlackboard={() => { onClose(); openRightSidebarTab('blackboard'); }} />
-      <GroupGuestInviteFutureRow />
+      <FederationGroupSection conversationId={conversation.id} partners={partners} />
       <ConversationNotificationSection conversation={conversation} onNavigateToCallbacks={() => { onClose(); daemonStore.openSettings('callbacks'); }} />
       <GroupNeedsAttentionRow conversation={conversation} busy={ctrl.busyKey === 'needsAttention'} onToggle={ctrl.setNeedsAttention} />
       <GroupSettingsDangerZone conversation={conversation} busy={ctrl.busyKey !== null} onClose={onClose} />

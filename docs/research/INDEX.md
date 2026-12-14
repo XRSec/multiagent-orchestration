@@ -1,8 +1,8 @@
 ---
 doc_id: DOCS-RESEARCH-INDEX
 status: CURRENT
-version: 3.0.1
-last_verified: 2026-12-13
+version: 3.0.2
+last_verified: 2026-12-14
 language: en-US
 ---
 
@@ -31,3 +31,4 @@ Parent router: [../INDEX.md](../INDEX.md). Cross-harness benchmarks, ACP ecosyst
 - [claude-desktop-prompt-composition-and-skills.md](claude-desktop-prompt-composition-and-skills.md) — System prompt layered assembly (`coworkSyspromptMap`, `spSectionPrompts`, `systemPromptRendererAppends`), `{{promptCacheBoundary}}` KV-cache prefix preservation, and `.skill` / `reference/*.md` progressive sharding.
 - [claude-desktop-architecture-workers-mcp-and-windows.md](claude-desktop-architecture-workers-mcp-and-windows.md) — 6-worker `utilityProcess` isolation matrix, Frame/Cowork artifact micro-kernel, auxiliary windows (`quickWindow`, `buddy`, `computerUse*`, `localExecConsent`), dual-mode MCP hosts, and MBot P0/P1/P2 reuse roadmap.
 - [claude-cindy-project-and-multi-worktree-blueprint.md](claude-cindy-project-and-multi-worktree-blueprint.md) — First-class Project entity, dual-source folder/clone creation, impact-precheck deletion, 1-project-to-multi-worktree sidebar folding, runtime `extraDirs`/`instructions` inheritance, `.worktreeinclude` / `.worktree-keep`, auto repo icon discovery, Home `Branch | Worktree` capsule, clickable header badge, inline rename, 1-time intro, and missing-worktree restore (`Claude Desktop v18.19841.1` + `Cindy` benchmark for `T149`–`T153`).
+- [federated-daemon-to-daemon-group-mesh-blueprint.md](federated-daemon-to-daemon-group-mesh-blueprint.md) — Peer-to-peer MBot Daemon federated group mesh (Ed25519 node identity, outbound WS tunnel, `@partner@node` routing, symmetric `Downgrade-to-Ask` execution guard, and actor-isolated memory/behavior prediction).

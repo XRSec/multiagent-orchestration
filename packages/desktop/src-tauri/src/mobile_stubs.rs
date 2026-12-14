@@ -191,3 +191,13 @@ pub async fn pick_workspace_directory() -> Result<Option<String>, String> {
 pub async fn set_window_theme_surface(_dark: bool) -> Result<(), String> {
     Ok(())
 }
+
+#[tauri::command]
+pub async fn consume_pending_deep_link() -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+#[tauri::command]
+pub async fn open_external_url(_url: String) -> Result<bool, String> {
+    Ok(false)
+}

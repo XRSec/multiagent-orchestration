@@ -384,6 +384,14 @@ test('Suite 2.3: reduceSidebarPeekAction executes 4-state idle -> peeking -> pin
     peekState: 'peeking',
     hoverLock: false,
   });
+
+  // 5. Referential idempotency guards against React #185 render loops when already idle/unlocked
+  assert.strictEqual(reduceSidebarPeekAction(s0, { type: 'reset_idle' }), s0);
+  assert.strictEqual(reduceSidebarPeekAction(s0, { type: 'hover_leave' }), s0);
+  assert.strictEqual(reduceSidebarPeekAction(sPinning, { type: 'reset_idle' }), sPinning);
+  const peekSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'features/sidebar/useSidebarPeek.ts'), 'utf8');
+  assert.match(peekSrc, /return useMemo\(\(\) => \(\{ openTimerRef, closeTimerRef, pinTimerRef, clearOpen, clearClose, clearPin \}\)/);
+  assert.match(peekSrc, /if \(Object\.is\(next, prev\)\) return prev;/);
 });
 
 // ---------------------------------------------------------------------------

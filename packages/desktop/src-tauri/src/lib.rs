@@ -13,6 +13,8 @@ mod daemon_http;
 #[cfg(desktop)]
 mod daemon_supervisor;
 #[cfg(desktop)]
+mod deep_link;
+#[cfg(desktop)]
 mod macos_accel;
 #[cfg(desktop)]
 mod macos_dock;
@@ -42,7 +44,10 @@ mod window_geometry;
 #[cfg(desktop)]
 mod desktop_runtime {
     use crate::commands::{self, AppState};
-    use crate::{app_menu, daemon_supervisor, macos_accel, macos_notch, quit_policy, tray, window_geometry};
+    use crate::{
+        app_menu, daemon_supervisor, deep_link, macos_accel, macos_notch, quit_policy, tray,
+        window_geometry,
+    };
     use std::sync::atomic::Ordering;
     #[cfg(target_os = "macos")]
     use std::sync::atomic::AtomicU64;
@@ -71,6 +76,12 @@ mod desktop_runtime {
 
     fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                for url in urls {
+                    deep_link::handle_incoming_deep_link(app_handle, url.as_str());
+                }
+            }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen {
                 has_visible_windows,
@@ -139,6 +150,7 @@ mod desktop_runtime {
                     macos_accel::configure_native_window_acceleration(&window);
                 }
                 macos_notch::init_notch_island(app.handle(), cfg.notch_island_enabled);
+                deep_link::handle_startup_args(app.handle(), std::env::args());
                 spawn_startup_probe(app.handle().clone());
                 Ok(())
             })
@@ -178,6 +190,8 @@ mod desktop_runtime {
                 commands::pick_directory,
                 commands::pick_workspace_directory,
                 commands::set_window_theme_surface,
+                commands::consume_pending_deep_link,
+                commands::open_external_url,
             ])
             .build(tauri::generate_context!())
             .expect("error while building MBot desktop application");
@@ -211,6 +225,8 @@ mod mobile_runtime {
                 mobile_stubs::pick_directory,
                 mobile_stubs::pick_workspace_directory,
                 mobile_stubs::set_window_theme_surface,
+                mobile_stubs::consume_pending_deep_link,
+                mobile_stubs::open_external_url,
             ])
             .run(tauri::generate_context!())
             .expect("error while running MBot mobile application");

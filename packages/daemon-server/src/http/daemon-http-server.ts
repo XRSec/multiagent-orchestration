@@ -54,6 +54,7 @@ import { buildRemoteAuthRoutes } from './remote-auth-routes.ts';
 import { buildCallbackRoutes } from './callback-routes.ts';
 import { buildSearchRoutes } from './search-routes.ts';
 import { createTerminalHttpAttachment, type PtyManager, type PtySpawnFn } from './terminal-ws-gateway.ts';
+import { createFederationHttpAttachment } from '../federation/index.ts';
 
 export { isLoopbackHostHeader };
 
@@ -458,7 +459,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
     ? { ...options?.importSourceRoots, stateDir: options?.importSourceRoots?.stateDir ?? resolvedStateDir }
     : options?.importSourceRoots;
   const trajectoryReader = new TrajectoryCacheReader({ roots: trajectoryRoots });
-  const routeHelpers = { route, sendJson, readJsonBody, parseSchema };
+  const routeHelpers = { route, sendJson, readJsonBody, parseSchema }; const federationAttachment = createFederationHttpAttachment({ facade, routeHelpers, bindHost, stateDir: resolvedStateDir, getBaseUrl: () => boundAddress?.baseUrl });
   const terminalAttachment = createTerminalHttpAttachment({ facade, routeHelpers, authStore, bindHost, stateDir: resolvedStateDir, terminalPtySpawn: options?.terminalPtySpawn, terminalManager: options?.terminalManager, wsBackpressureBytes: options?.wsBackpressureBytes });
   let boundAddress: DaemonHttpServerAddress | undefined;
   const routes: RouteDef[] = [
@@ -470,7 +471,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
     ...buildManagedHarnessRoutes(facade, routeHelpers), ...buildHistoryAndQueueRoutes(facade, routeHelpers),
     ...buildConversationRoutes(facade), ...buildSourceSessionRoutes(facade, routeHelpers, trajectoryReader), ...buildTrajectoryRoutes(facade, trajectoryReader),
     ...buildSessionAndHandoffRoutes(facade), ...buildRoutineAndEventRoutes(facade, sseHub),
-    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildMediaRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }), ...buildCallbackRoutes(facade, routeHelpers), ...buildSearchRoutes(facade, routeHelpers), ...terminalAttachment.routes,
+    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildMediaRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }), ...buildCallbackRoutes(facade, routeHelpers), ...buildSearchRoutes(facade, routeHelpers), ...terminalAttachment.routes, ...federationAttachment.routes,
   ];
   const dispatchCtx: RequestDispatchContext = { bindHost, facade, authStore, routes, staticUiHandler };
   const httpServer = createServer((req, res) => {
@@ -479,7 +480,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
       sendJson(res, httpErr.status, { ok: false, error: { code: httpErr.code, message: httpErr.message } });
     });
   });
-  terminalAttachment.attachUpgrade(httpServer);
+  terminalAttachment.attachUpgrade(httpServer); federationAttachment.attachUpgrade(httpServer);
 
   return {
     async start() {
@@ -487,7 +488,7 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: Da
       return boundAddress;
     },
     async stop() {
-      terminalAttachment.dispose();
+      terminalAttachment.dispose(); federationAttachment.dispose();
       sseHub.closeAllClients();
       await closeHttpServer(httpServer);
       boundAddress = undefined;

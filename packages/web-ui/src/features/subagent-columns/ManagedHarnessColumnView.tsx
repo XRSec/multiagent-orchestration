@@ -9,7 +9,7 @@ import { AlertCircle, Link2, Send, ShieldCheck, Square, X } from 'lucide-react';
 import { Badge, Button, showToast, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { buildSubagentDeepLink } from '../../utils/deepLinks.ts';
+import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
 import type {
   HarnessId,
   ManagedHarnessModelSource,
@@ -86,16 +86,15 @@ function useManagedLiveElapsedMs(run: ManagedHarnessRunRecord | undefined): numb
 }
 
 function copyManagedSubagentLink(entry: SubagentPaneEntry): void {
-  const link = buildSubagentDeepLink({
+  const link = buildMbotChatProtocolUrl({
     conversationId: entry.conversationId,
     threadId: entry.threadId,
     managedRunId: entry.managedRunId,
-    toolCallId: entry.rootToolCallId,
+    subagentToolCallId: entry.rootToolCallId,
     kind: entry.kind ?? 'managed',
-    roleLabel: entry.roleLabel,
   });
   void copyTextToClipboard(link).then((ok) => {
-    if (ok) showToast({ kind: 'success', title: '已复制子会话链接' });
+    if (ok) showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
   });
 }
 
@@ -161,6 +160,15 @@ function ManagedToolCallsFold({
   );
 }
 
+function ManagedRunErrorAlert({ errorMessage }: { errorMessage?: string | null }) {
+  if (!errorMessage) return null;
+  return (
+    <div className="mbot-managed-pane__error" role="alert" data-testid="managed-harness-error">
+      <AlertCircle size={14} aria-hidden="true" /><span>{errorMessage}</span>
+    </div>
+  );
+}
+
 function ManagedRunBody({
   run,
   conversationId,
@@ -196,11 +204,7 @@ function ManagedRunBody({
               <ManagedToolCallsFold toolCalls={run.toolCalls} conversationId={conversationId} />
             </div>
             {output ? <div className="mbot-msg-bubble mbot-msg-bubble--partner"><MarkdownContent content={output} /></div> : null}
-            {run.errorMessage ? (
-              <div className="mbot-managed-pane__error" role="alert" data-testid="managed-harness-error">
-                <AlertCircle size={14} aria-hidden="true" /><span>{run.errorMessage}</span>
-              </div>
-            ) : null}
+            <ManagedRunErrorAlert errorMessage={run.errorMessage} />
           </div>
         </article>
       </div>

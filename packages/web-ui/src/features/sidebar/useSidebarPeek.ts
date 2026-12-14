@@ -4,7 +4,7 @@
  * Exports/Usage: Export PEEK_* constants, reduceSidebarPeekAction, useSidebarPeek, SidebarPeekContext, and layout helpers.
  * Prerequisites: React 19 (erasableSyntaxOnly: true), ../../store/daemonStore.ts.
  */
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { useRightInspectorTarget } from '../workspace-hub/rightInspectorStore.ts';
 
@@ -53,12 +53,12 @@ const PEEK_REDUCERS: {
 } = {
   hover_enter: (s, a) => reduceHoverEnter(s, a.effectiveCollapsed, a.immediate),
   open_ready: (s, a) => reduceOpenReady(s, a.effectiveCollapsed),
-  hover_leave: (s) => ({ peekState: s.peekState === 'peeking' ? 'peekClosing' : s.peekState, hoverLock: false }),
+  hover_leave: (s) => (s.peekState === 'peeking' ? { peekState: 'peekClosing', hoverLock: false } : s.hoverLock ? { ...s, hoverLock: false } : s),
   close_ready: (s, a) => (s.peekState !== 'peekClosing' ? s : { ...s, peekState: a.hasOverlay ? 'peeking' : 'idle' }),
   toggle_click: (s, a) => reduceToggleClick(s, a.effectiveCollapsed),
   pin_done: (s) => (s.peekState === 'pinning' ? { ...s, peekState: 'idle' } : s),
   clear_hover_lock: (s) => (s.hoverLock ? { ...s, hoverLock: false } : s),
-  reset_idle: (s) => (s.peekState === 'pinning' ? s : { ...s, peekState: 'idle' }),
+  reset_idle: (s) => (s.peekState === 'pinning' || s.peekState === 'idle' ? s : { ...s, peekState: 'idle' }),
 };
 
 export function reduceSidebarPeekAction(s: SidebarPeekMachineState, a: SidebarPeekAction): SidebarPeekMachineState {
@@ -138,7 +138,7 @@ function usePeekTimers() {
   const clearPin = useCallback(() => clearTimerRef(pinTimerRef), []);
   const clearAll = useCallback(() => { clearOpen(); clearClose(); clearPin(); }, [clearOpen, clearClose, clearPin]);
   useEffect(() => clearAll, [clearAll]);
-  return { openTimerRef, closeTimerRef, pinTimerRef, clearOpen, clearClose, clearPin };
+  return useMemo(() => ({ openTimerRef, closeTimerRef, pinTimerRef, clearOpen, clearClose, clearPin }), [clearOpen, clearClose, clearPin]);
 }
 
 type PeekDispatch = (action: SidebarPeekAction) => SidebarPeekMachineState;
@@ -188,7 +188,9 @@ export function useSidebarPeek({
   const machineRef = useRef(machine);
   const timers = usePeekTimers();
   const dispatch = useCallback((action: SidebarPeekAction): SidebarPeekMachineState => {
-    const next = reduceSidebarPeekAction(machineRef.current, action);
+    const prev = machineRef.current;
+    const next = reduceSidebarPeekAction(prev, action);
+    if (Object.is(next, prev)) return prev;
     machineRef.current = next;
     setMachine(next);
     return next;

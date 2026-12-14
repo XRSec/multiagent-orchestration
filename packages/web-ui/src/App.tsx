@@ -25,6 +25,7 @@ import './features/sidebar/sidebarPeek.css';
 import { MobileNavContext } from './features/sidebar/mobileNavContext.ts';
 import { useMobileTouchShell } from './features/sidebar/useMobileTouchShell.ts';
 import { CommandPaletteDialog } from './features/sidebar/CommandPaletteDialog.tsx';
+import { DesktopDeepLinkHost, OpenInDesktopBanner } from './features/desktop-handoff/index.ts';
 import { SubagentColumnsHost } from './features/subagent-columns/index.ts';
 import { ConversationInlineCards } from './features/threads-cards/index.ts';
 import { RightInspectorPaneHost, WorkspaceHubPane, useWorkspaceHubStore } from './features/workspace-hub/index.ts';
@@ -396,6 +397,7 @@ export function App() {
             <SidebarPane effectiveCollapsed={s.effectiveCollapsed} onExpandFromRail={s.handleExpandFromRail} {...s.peekPaneProps} />
           </aside>
           <main className="mbot-shell__main" aria-hidden={s.isSettingsOpen ? true : undefined}>
+            <OpenInDesktopBanner />
             {s.showMobileHomeTopbar ? <MobileHomeTopbar onOpenSidebar={() => s.mobile.setMobileSidebarOpen(true)} /> : null}
             {s.mainError ? <DaemonErrorBanner message={s.mainError} dragRegion /> : null}
             <WorkbenchErrorBoundary scope="workspace" resetKey={workspaceResetKey}>
@@ -409,7 +411,7 @@ export function App() {
           ) : null}
           <SessionImportModal />
           <CommandPaletteDialog open={s.commandPaletteOpen} onClose={() => s.setCommandPaletteOpen(false)} />
-          <GlobalFileViewerHost /><ToastContainer />
+          <GlobalFileViewerHost /><DesktopDeepLinkHost /><ToastContainer />
         </div>
       </SidebarPeekContext.Provider>
     </MobileNavContext.Provider>

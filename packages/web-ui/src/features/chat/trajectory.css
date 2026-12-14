@@ -53,6 +53,12 @@
   gap: 5px;
   line-height: 1.65;
 }
+.mbot-md__li--l1 { margin-inline-start: 18px; }
+.mbot-md__li--l2 { margin-inline-start: 36px; }
+.mbot-md__li--l3 { margin-inline-start: 54px; }
+.mbot-md__li--l4 { margin-inline-start: 72px; }
+ul.mbot-md__list > .mbot-md__li--l1, ul.mbot-md__list > .mbot-md__li--l4 { list-style-type: circle; }
+ul.mbot-md__list > .mbot-md__li--l2 { list-style-type: square; }
 
 .mbot-md__quote {
   margin: 2px 0;
