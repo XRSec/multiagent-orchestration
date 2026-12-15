@@ -837,4 +837,74 @@ describe('t87-open-source-session', () => {
     assert.equal(calls[0]?.toolName, 'read_file');
     assert.equal(calls[0]?.subagent, undefined);
   });
+
+  it('skips disk transcript sync while source conversation has an active running turn and matches live user prompts across multi-partner-turn offsets', async () => {
+    const root = mkTempDir('t87-active-guard-');
+    const partnersRootDir = path.join(root, 'partners');
+    const stateDir = path.join(root, '.mbot');
+    const claudeProjectsDir = path.join(root, 'claude-projects');
+    writePartners(partnersRootDir);
+
+    const controls: FakeSessionCtrl[] = [];
+    const adapter = createFakeClaudeAdapter(controls, { holdTurn: true, fixedExternalId: 'ext-active-guard-1' });
+    const daemon = new MbotDaemonService({
+      partnersRootDir, workspaceRoot: root, stateDir, brokerMode: 'in-process',
+      adapters: { 'claude-code': adapter }, importSourceRoots: { claudeProjectsDir, stateDir },
+      enforceClaudeAvailability: false, keepDaemonAlive: false,
+    });
+    cleanups.push(() => daemon.close());
+
+    const group = await daemon.createConversation({
+      kind: 'group', title: 'Guard Group', cwd: root, harness: 'claude-code',
+      members: [{ partnerId: 'partner-a', harness: 'claude-code', role: 'lead' }],
+    });
+    daemon.store.upsertPartnerScopeSession({
+      scopeKey: `${group.id}::main::partner-a`, conversationId: group.id, threadId: null,
+      partnerId: 'partner-a', harness: 'claude-code', daemonSessionId: 'ds_group_1',
+      externalSessionId: 'ext-active-guard-1', runtimeEpochSha256: '', updatedAt: new Date().toISOString(),
+    });
+
+    // Initial sync: 1 user prompt shared across 2 partner turns (idx 0 and idx 1)
+    const initialTurns = [
+      { userText: 'Inspect KV quota', content: 'Checking KV metrics...', turnId: 'agy_turn_0', createdAt: '2026-12-15T01:33:41Z' },
+      { userText: '', content: 'Option A: migrate to D1', turnId: 'agy_turn_1', createdAt: '2026-12-15T01:37:41Z' },
+    ];
+    const open1 = await daemon.openSourceSession(
+      { groupId: group.id, partnerId: 'partner-a' },
+      { readSessionTrajectory: () => ({ available: true, harness: 'claude-code', externalSessionId: 'ext-active-guard-1', turns: initialTurns }) },
+    );
+    const sessionConvId = open1.conversation.id;
+    assert.equal(open1.syncedCount, 3);
+
+    // Live user sends 'Option A' in sessionConv (user message #1 while transcript idx will be 2); turn stays running via holdTurn
+    await daemon.postMessage({ conversationId: sessionConvId, content: 'Option A' });
+    assert.equal(controls.length, 1);
+
+    const extendedTurns = [
+      ...initialTurns,
+      { userText: 'Option A', content: 'Executing Option A migration', turnId: 'agy_turn_2', createdAt: '2026-12-15T01:39:38Z' },
+    ];
+
+    // While turn is running in sessionConv, openSourceSession MUST skip disk sync completely
+    let readerCalls = 0;
+    const openWhileActive = await daemon.openSourceSession(
+      { groupId: group.id, partnerId: 'partner-a' },
+      { readSessionTrajectory: () => { readerCalls += 1; return { available: true, harness: 'claude-code', externalSessionId: 'ext-active-guard-1', turns: extendedTurns }; } },
+    );
+    assert.equal(openWhileActive.syncedCount, 0, 'Must skip disk transcript sync while source conversation has an active turn');
+    assert.equal(readerCalls, 0);
+    assert.equal(daemon.listMessages({ conversationId: sessionConvId }).length, 4);
+
+    // Settle the live turn and re-open: MUST NOT duplicate 'Option A' user message or partner reply despite idx=2 > userIdx=1
+    controls[0].finishTurn('Executing Option A migration');
+    await new Promise((r) => setTimeout(r, 40));
+    const openAfterSettled = await daemon.openSourceSession(
+      { groupId: group.id, partnerId: 'partner-a' },
+      { readSessionTrajectory: () => ({ available: true, harness: 'claude-code', externalSessionId: 'ext-active-guard-1', turns: extendedTurns }) },
+    );
+    assert.equal(openAfterSettled.syncedCount, 0, 'Settled live turn must deduplicate cleanly without re-inserting Option A');
+    const msgsAfter = daemon.listMessages({ conversationId: sessionConvId });
+    assert.equal(msgsAfter.filter((m) => m.senderKind === 'user' && m.content === 'Option A').length, 1);
+    assert.equal(msgsAfter.filter((m) => m.senderKind === 'partner' && m.content === 'Executing Option A migration').length, 1);
+  });
 });

@@ -483,3 +483,44 @@ test('extractMentionsFromText ignores mentions inside fenced code blocks and inl
   assert.deepEqual(extractMentionsFromText(prompt, members), ['alpha', 'gamma']);
   assert.deepEqual(extractMentionsFromText('`@alpha`\n```\n@all\n```\n请 @all 确认', members), ['alpha', 'beta', 'gamma']);
 });
+
+test('buildMergedTimeline suppresses duplicate live progress text already persisted in partner messages and never tags sourceSynced user messages as mid-turn steer', () => {
+  const turnStart = '2026-12-15T01:38:51.986Z';
+  const dupText = '收到，按方案 A（迁 Cloudflare D1）执行。';
+  const freshText = '正在执行 D1 建表与数据迁移…';
+  const activeTurn: ActivePartnerTurn = {
+    daemonSessionId: 'sess-dup',
+    turnId: 'turn-dup',
+    partnerId: 'lead-orchestrator',
+    conversationId: 'conv-src',
+    threadId: null,
+    status: 'running',
+    textBuffer: `${dupText}${freshText}`,
+    thinkingBuffer: '',
+    toolCalls: { c1: makeToolCall('c1'), c2: makeToolCall('c2') },
+    toolCallOrder: ['c1', 'c2'],
+    segments: [
+      { kind: 'tools', callIds: ['c1'], startedAt: '2026-12-15T01:39:00.000Z', updatedAt: '2026-12-15T01:39:20.000Z' },
+      { kind: 'text', text: dupText, startedAt: '2026-12-15T01:39:38.500Z', updatedAt: '2026-12-15T01:39:39.000Z' },
+      { kind: 'tools', callIds: ['c2'], startedAt: '2026-12-15T01:40:00.000Z', updatedAt: '2026-12-15T01:40:20.000Z' },
+      { kind: 'text', text: freshText, startedAt: '2026-12-15T01:41:00.000Z', updatedAt: '2026-12-15T01:41:05.000Z' },
+    ],
+    startedAt: turnStart,
+    updatedAt: '2026-12-15T01:41:05.000Z',
+  };
+  const userMsg = makeMessage({ id: 'u1', rowId: 1, createdAt: '2026-12-15T01:38:46.000Z', content: '方案 A' });
+  const syncedDupUser = makeMessage({ id: 'u2', rowId: 2, createdAt: '2026-12-15T01:39:38.000Z', content: '方案 A', meta: { sourceSynced: true } });
+  const persistedPartner = makeMessage({ id: 'p1', rowId: 3, senderKind: 'partner', senderId: 'lead-orchestrator', createdAt: '2026-12-15T01:39:38.000Z', content: dupText });
+
+  const timeline = buildMergedTimeline([userMsg, syncedDupUser, persistedPartner], [activeTurn]);
+  const syncedEntry = timeline.find((e) => e.kind === 'message' && e.message.id === 'u2');
+  assert.ok(syncedEntry && syncedEntry.kind === 'message');
+  assert.equal(syncedEntry.isMidTurnSteer, false, 'sourceSynced user message must not be marked mid-turn steer');
+
+  const liveTexts = timeline
+    .filter((e): e is Extract<typeof e, { kind: 'active_turn_slice' }> => e.kind === 'active_turn_slice')
+    .flatMap((s) => s.segments)
+    .filter((seg): seg is Extract<typeof seg, { kind: 'text' }> => seg.kind === 'text')
+    .map((seg) => seg.text);
+  assert.deepEqual(liveTexts, [freshText], 'duplicate progress text already persisted in partner message must be suppressed');
+});

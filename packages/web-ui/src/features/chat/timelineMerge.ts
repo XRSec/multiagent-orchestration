@@ -59,6 +59,7 @@ export function isMidTurnSteerMessage(
 ): boolean {
   if (message.senderKind !== 'user') return false;
   if (hasSteerMetaFlag(message)) return true;
+  if (message.meta?.sourceSynced === true) return false;
   if (!activeTurns || activeTurns.length === 0) return false;
   return activeTurns.some(
     (turn) =>
@@ -175,11 +176,44 @@ function resolveFallbackTimestamp(
   return compareTimestamps(lastMessageTs, turn.startedAt) > 0 ? lastMessageTs : turn.startedAt;
 }
 
+const TURN_DEDUP_SKEW_MS = 2_000;
+
+function isWithinTurnWindow(msgTs: string, turnStartedAt: string): boolean {
+  const m = Date.parse(msgTs);
+  const t = Date.parse(turnStartedAt);
+  if (Number.isFinite(m) && Number.isFinite(t)) return m >= t - TURN_DEDUP_SKEW_MS;
+  return compareTimestamps(msgTs, turnStartedAt) >= 0;
+}
+
+function collectPersistedPartnerTextsInTurnWindow(
+  messages: readonly ChatMessageRecord[],
+  turn: ActivePartnerTurn,
+): Set<string> {
+  const texts = new Set<string>();
+  for (const msg of messages) {
+    if (msg.senderKind !== 'partner' || msg.senderId !== turn.partnerId) continue;
+    if (!isWithinTurnWindow(msg.createdAt, turn.startedAt)) continue;
+    const trimmed = msg.content.trim();
+    if (trimmed) texts.add(trimmed);
+  }
+  return texts;
+}
+
+function filterDuplicateLiveTextSegments(
+  segments: readonly TurnTrajectorySegment[],
+  persistedTexts: ReadonlySet<string>,
+): TurnTrajectorySegment[] {
+  if (persistedTexts.size === 0) return [...segments];
+  return segments.filter((seg) => seg.kind !== 'text' || !persistedTexts.has(seg.text.trim()));
+}
+
 function buildSegmentedSliceEntries(
   turn: ActivePartnerTurn,
   messages: readonly ChatMessageRecord[],
+  persistedTexts: ReadonlySet<string>,
 ): MergedTimelineEntry[] {
-  const segments = turn.segments ?? [];
+  const segments = filterDuplicateLiveTextSegments(turn.segments ?? [], persistedTexts);
+  if (segments.length === 0) return [];
   const boundaries = collectTurnBoundaries(messages, turn.startedAt);
   const slices = partitionSegmentsByBoundaries(segments, boundaries, turn.startedAt);
   return slices.map((sliceSegments, sliceIndex) => {
@@ -207,7 +241,11 @@ function buildTurnSliceEntries(
   messages: readonly ChatMessageRecord[],
   lastMessageTs: string | null,
 ): MergedTimelineEntry[] {
+  const persistedTexts = collectPersistedPartnerTextsInTurnWindow(messages, turn);
   if (!turn.segments || turn.segments.length === 0) {
+    const trimmedBuf = turn.textBuffer.trim();
+    const duplicateOnly = Boolean(trimmedBuf && persistedTexts.has(trimmedBuf)) && turn.toolCallOrder.length === 0 && !turn.thinkingBuffer.trim();
+    if (duplicateOnly) return [];
     return [
       {
         kind: 'active_turn_slice',
@@ -222,7 +260,7 @@ function buildTurnSliceEntries(
       },
     ];
   }
-  return buildSegmentedSliceEntries(turn, messages);
+  return buildSegmentedSliceEntries(turn, messages, persistedTexts);
 }
 
 function compareTimelineItems(a: SortableTimelineItem, b: SortableTimelineItem): number {

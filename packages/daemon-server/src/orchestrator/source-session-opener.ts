@@ -112,37 +112,117 @@ function buildPartnerTurnMeta(
   };
 }
 
+interface ExistingSyncState {
+  readonly existingKeys: Set<string>;
+  readonly existingTurnIds: Set<string>;
+  readonly keyIndexMap: Map<string, number>;
+  readonly turnIdIndexMap: Map<string, number>;
+  readonly consumedIds: Set<string>;
+}
+
 function findUnconsumedMatchingMessage(
   existingMessages: readonly ChatMessageRecord[],
   consumedIds: Set<string>,
   senderKind: 'user' | 'partner',
   trimmedText: string,
-  minTurnIndex: number,
-): boolean {
-  if (!trimmedText) return false;
-  let kindIdx = 0;
-  for (const msg of existingMessages) {
-    if (msg.senderKind !== senderKind) continue;
-    const currentIdx = kindIdx;
-    kindIdx += 1;
-    if (currentIdx < minTurnIndex || consumedIds.has(msg.id)) continue;
+  startMsgIndex: number,
+): number {
+  if (!trimmedText) return -1;
+  for (let i = Math.max(0, startMsgIndex); i < existingMessages.length; i += 1) {
+    const msg = existingMessages[i];
+    if (msg.senderKind !== senderKind || consumedIds.has(msg.id)) continue;
     if (msg.content.trim() === trimmedText) {
       consumedIds.add(msg.id);
-      return true;
+      return i;
     }
   }
-  return false;
+  return -1;
 }
 
-function collectExistingSyncState(messages: readonly ChatMessageRecord[]) {
+function collectExistingSyncState(messages: readonly ChatMessageRecord[]): ExistingSyncState {
   const existingKeys = new Set<string>();
   const existingTurnIds = new Set<string>();
-  for (const msg of messages) {
+  const keyIndexMap = new Map<string, number>();
+  const turnIdIndexMap = new Map<string, number>();
+  const consumedIds = new Set<string>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i];
     const k = msg.meta?.sourceTurnKey;
-    if (typeof k === 'string' && k) existingKeys.add(k);
-    if (msg.turnId) existingTurnIds.add(msg.turnId);
+    if (typeof k === 'string' && k) {
+      existingKeys.add(k);
+      keyIndexMap.set(k, i);
+      consumedIds.add(msg.id);
+    }
+    if (msg.turnId) {
+      existingTurnIds.add(msg.turnId);
+      turnIdIndexMap.set(msg.turnId, i);
+    }
   }
-  return { existingKeys, existingTurnIds, consumedIds: new Set<string>() };
+  return { existingKeys, existingTurnIds, keyIndexMap, turnIdIndexMap, consumedIds };
+}
+
+interface SyncTurnsCursor {
+  nextSeq: number;
+  syncedCount: number;
+  userMsgIdx: number;
+  partnerMsgIdx: number;
+}
+
+function syncSingleUserTurn(
+  store: DaemonSqliteStore,
+  conversationId: string,
+  uKey: string,
+  turn: SessionTrajectoryTurn,
+  existingMessages: readonly ChatMessageRecord[],
+  state: ExistingSyncState,
+  cursor: SyncTurnsCursor,
+): void {
+  const existingIdx = state.keyIndexMap.get(uKey);
+  if (existingIdx !== undefined) {
+    cursor.userMsgIdx = Math.max(cursor.userMsgIdx, existingIdx + 1);
+    return;
+  }
+  const rawUser = turn.userText?.trim() ?? '';
+  const cleanUser = rawUser ? stripInjectedPromptBlocks(rawUser) : '';
+  if (!cleanUser) return;
+  const matchedIdx = findUnconsumedMatchingMessage(existingMessages, state.consumedIds, 'user', cleanUser, cursor.userMsgIdx);
+  if (matchedIdx >= 0) {
+    cursor.userMsgIdx = matchedIdx + 1;
+    return;
+  }
+  cursor.nextSeq += 1;
+  const userMeta: Record<string, unknown> = { sourceTurnKey: uKey, sourceSynced: true, ...(cleanUser !== rawUser ? { rawPrompt: rawUser } : {}) };
+  store.appendMessage({ streamSeq: cursor.nextSeq, conversationId, threadId: null, senderKind: 'user', senderId: 'user', content: cleanUser, meta: userMeta, createdAt: turn.createdAt || new Date().toISOString() });
+  state.existingKeys.add(uKey);
+  cursor.syncedCount += 1;
+}
+
+function syncSinglePartnerTurn(
+  input: { store: DaemonSqliteStore; conversationId: string; partnerId: string; harness: HarnessId; externalSessionId: string; agyAccountId?: string },
+  aKey: string,
+  turn: SessionTrajectoryTurn,
+  existingMessages: readonly ChatMessageRecord[],
+  state: ExistingSyncState,
+  cursor: SyncTurnsCursor,
+): void {
+  const existingIdx = state.keyIndexMap.get(aKey) ?? (turn.turnId ? state.turnIdIndexMap.get(turn.turnId) : undefined);
+  if (existingIdx !== undefined) {
+    state.consumedIds.add(existingMessages[existingIdx].id);
+    cursor.partnerMsgIdx = Math.max(cursor.partnerMsgIdx, existingIdx + 1);
+    return;
+  }
+  if (!hasPartnerTurnPayload(turn) || state.existingKeys.has(aKey) || Boolean(turn.turnId && state.existingTurnIds.has(turn.turnId))) return;
+  const partnerContent = sanitizeSyncedPartnerContent(turn.content || '', turn);
+  const matchedIdx = findUnconsumedMatchingMessage(existingMessages, state.consumedIds, 'partner', partnerContent.trim(), cursor.partnerMsgIdx);
+  if (matchedIdx >= 0) {
+    cursor.partnerMsgIdx = matchedIdx + 1;
+    return;
+  }
+  cursor.nextSeq += 1;
+  input.store.appendMessage({ streamSeq: cursor.nextSeq, conversationId: input.conversationId, threadId: null, senderKind: 'partner', senderId: input.partnerId, content: partnerContent, ...(turn.turnId ? { turnId: turn.turnId } : {}), meta: buildPartnerTurnMeta(aKey, turn, input.harness, input.externalSessionId, input.agyAccountId), createdAt: turn.createdAt || new Date().toISOString() });
+  state.existingKeys.add(aKey);
+  if (turn.turnId) state.existingTurnIds.add(turn.turnId);
+  cursor.syncedCount += 1;
 }
 
 function syncTranscriptTurns(input: {
@@ -156,35 +236,16 @@ function syncTranscriptTurns(input: {
 }): number {
   if (input.turns.length === 0) return 0;
   const existingMessages = input.store.listMessages({ conversationId: input.conversationId, threadId: null, limit: 1_000 });
-  const { existingKeys, existingTurnIds, consumedIds } = collectExistingSyncState(existingMessages);
-  let syncedCount = 0;
+  const state = collectExistingSyncState(existingMessages);
+  const cursor: SyncTurnsCursor = { nextSeq: input.store.getLatestStreamSeq(), syncedCount: 0, userMsgIdx: 0, partnerMsgIdx: 0 };
   input.store.withTransaction(() => {
-    let nextSeq = input.store.getLatestStreamSeq();
     for (let idx = 0; idx < input.turns.length; idx += 1) {
       const turn = input.turns[idx];
-      const uKey = `${input.externalSessionId}:${idx}:user`;
-      const rawUser = turn.userText?.trim() ?? '';
-      const cleanUser = rawUser ? stripInjectedPromptBlocks(rawUser) : '';
-      if (cleanUser && !existingKeys.has(uKey) && !findUnconsumedMatchingMessage(existingMessages, consumedIds, 'user', cleanUser, idx)) {
-        nextSeq += 1;
-        const userMeta: Record<string, unknown> = { sourceTurnKey: uKey, sourceSynced: true, ...(cleanUser !== rawUser ? { rawPrompt: rawUser } : {}) };
-        input.store.appendMessage({ streamSeq: nextSeq, conversationId: input.conversationId, threadId: null, senderKind: 'user', senderId: 'user', content: cleanUser, meta: userMeta, createdAt: turn.createdAt || new Date().toISOString() });
-        existingKeys.add(uKey);
-        syncedCount += 1;
-      }
-      const aKey = `${input.externalSessionId}:${idx}:partner`;
-      const partnerContent = sanitizeSyncedPartnerContent(turn.content || '', turn);
-      const dupPartner = Boolean(turn.turnId && existingTurnIds.has(turn.turnId)) || findUnconsumedMatchingMessage(existingMessages, consumedIds, 'partner', partnerContent.trim(), idx);
-      if (hasPartnerTurnPayload(turn) && !existingKeys.has(aKey) && !dupPartner) {
-        nextSeq += 1;
-        input.store.appendMessage({ streamSeq: nextSeq, conversationId: input.conversationId, threadId: null, senderKind: 'partner', senderId: input.partnerId, content: partnerContent, ...(turn.turnId ? { turnId: turn.turnId } : {}), meta: buildPartnerTurnMeta(aKey, turn, input.harness, input.externalSessionId, input.agyAccountId), createdAt: turn.createdAt || new Date().toISOString() });
-        existingKeys.add(aKey);
-        if (turn.turnId) existingTurnIds.add(turn.turnId);
-        syncedCount += 1;
-      }
+      syncSingleUserTurn(input.store, input.conversationId, `${input.externalSessionId}:${idx}:user`, turn, existingMessages, state, cursor);
+      syncSinglePartnerTurn(input, `${input.externalSessionId}:${idx}:partner`, turn, existingMessages, state, cursor);
     }
   });
-  return syncedCount;
+  return cursor.syncedCount;
 }
 
 function resolveTargetMessageId(
@@ -230,17 +291,20 @@ export class SourceSessionOpenerService implements DaemonSourceSessionFacade {
     const resolved = this.#resolveSourceTarget(target, input);
     const sessionConv = this.#ensureSourceConversation(target, resolved);
     await this.#bindScopeAndEvictIdle(target, resolved, sessionConv.id);
-    const reader = trajectoryReader ?? this.#defaultReader;
-    const transcript = reader.readSessionTrajectory({ harness: resolved.harness, externalSessionId: resolved.externalSessionId });
-    const syncedCount = syncTranscriptTurns({
-      store: this.#opts.store,
-      conversationId: sessionConv.id,
-      partnerId: target.partnerId,
-      harness: resolved.harness,
-      externalSessionId: resolved.externalSessionId,
-      agyAccountId: resolved.agyAccountId,
-      turns: transcript.turns,
-    });
+    let syncedCount = 0;
+    if (!this.#hasActiveTurnInConversation(sessionConv.id)) {
+      const reader = trajectoryReader ?? this.#defaultReader;
+      const transcript = reader.readSessionTrajectory({ harness: resolved.harness, externalSessionId: resolved.externalSessionId });
+      syncedCount = syncTranscriptTurns({
+        store: this.#opts.store,
+        conversationId: sessionConv.id,
+        partnerId: target.partnerId,
+        harness: resolved.harness,
+        externalSessionId: resolved.externalSessionId,
+        agyAccountId: resolved.agyAccountId,
+        turns: transcript.turns,
+      });
+    }
     const allMessages = this.#opts.store.listMessages({ conversationId: sessionConv.id, threadId: null, limit: 1_000 });
     const targetMessageId = resolveTargetMessageId(allMessages, resolved.clickedMessage, resolved.ref);
     const latestConv = this.#opts.store.getConversation(sessionConv.id) ?? sessionConv;
@@ -276,6 +340,13 @@ export class SourceSessionOpenerService implements DaemonSourceSessionFacade {
     return this.#opts.sessionPool
       .listConversationSessions(groupId)
       .find((s) => s.scopeKey === expectedKey || (s.threadId === threadId && s.partnerId === partnerId));
+  }
+
+  #hasActiveTurnInConversation(conversationId: string): boolean {
+    const live = this.#opts.sessionPool.listConversationSessions(conversationId);
+    if (live.some((s) => s.activeTurn !== null || s.handle.getState().state === 'running')) return true;
+    return typeof this.#opts.sessionPool.listActiveTurnSnapshots === 'function'
+      && this.#opts.sessionPool.listActiveTurnSnapshots(conversationId).length > 0;
   }
 
   #resolveSourceTarget(target: ResolvedGroupPartner, input: OpenSourceSessionInput): ResolvedSourceSessionTarget {
