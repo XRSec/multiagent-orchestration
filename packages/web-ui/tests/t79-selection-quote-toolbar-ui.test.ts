@@ -308,6 +308,7 @@ test('CSS var(--...) tokens in selectionQuote.css and rightSidebarBtw.css all ex
     definedTokens.add(match[1]);
   }
 
+
   for (const rel of ['src/features/chat/selectionQuote.css', 'src/features/workspace-hub/rightSidebarBtw.css']) {
     const css = fs.readFileSync(path.join(WEB_UI_ROOT, rel), 'utf8');
     const usedVars = [...css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*\)/g)].map((m) => m[1]);
@@ -371,6 +372,7 @@ test('Owned T79 files satisfy <= 500L file limit, <= 50L function limit, CC <= 1
   const machineHomePattern = new RegExp(`/${'Users'}/`);
 
   for (const rel of allOwnedFiles) {
+
     const content = fs.readFileSync(path.join(WEB_UI_ROOT, rel), 'utf8');
     assert.equal(machineHomePattern.test(content), false, `${rel} contains machine-specific home path`);
   }
@@ -395,4 +397,17 @@ test('Owned T79 files satisfy <= 500L file limit, <= 50L function limit, CC <= 1
     };
     visit(sf);
   }
+});
+
+test('SelectionQuoteToolbar wires mobile touch selectionchange/touchend/pointerup listeners and mobile dock CSS', () => {
+  const src = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/chat/SelectionQuoteToolbar.tsx'), 'utf8');
+  assert.match(src, /addEventListener\('touchend'/);
+  assert.match(src, /addEventListener\('pointerup'/);
+  assert.match(src, /addEventListener\('selectionchange'/);
+  assert.match(src, /getBoundingClientRect\(\)/);
+  assert.match(src, /onTouchStart=/);
+  assert.match(src, /mbot-selection-toolbar--mobile-dock/);
+  const css = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/chat/selectionQuote.css'), 'utf8');
+  assert.match(css, /\.mbot-selection-toolbar--mobile-dock/);
+  assert.doesNotMatch(css, /backdrop-filter/i);
 });

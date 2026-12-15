@@ -59,3 +59,17 @@
   background-color: var(--border-subtle);
   flex-shrink: 0;
 }
+
+.mbot-selection-toolbar--mobile-dock {
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+  transform: translateX(-50%);
+  padding: 5px 6px;
+  border-color: var(--border-strong);
+}
+
+.mbot-selection-toolbar--mobile-dock .mbot-selection-toolbar__btn {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}

@@ -74,16 +74,25 @@ function getValidContainerRange(container: HTMLElement | null): { sel: Selection
   return { sel, range };
 }
 
+const SELECTION_CHANGE_DEBOUNCE_MS = 140;
+const TOOLBAR_TAP_GUARD_MS = 400;
+const MOBILE_SELECTION_MAX_WIDTH_PX = 768;
+
+export function isMobileTouchSelectionViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.innerWidth <= MOBILE_SELECTION_MAX_WIDTH_PX) return true;
+  return Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+}
+
 function readSelectionAnchor(container: HTMLElement | null): SelectionFloatingAnchor | null {
   const active = getValidContainerRange(container);
   if (!active) return null;
   const text = normalizeSelectedQuoteText(active.sel.toString());
   if (!text) return null;
-  const floating = computeFloatingAnchorFromRects(
-    Array.from(active.range.getClientRects()),
-    getSelectionDirection(active.sel),
-    window.innerHeight,
-  );
+  const clientRects = Array.from(active.range.getClientRects());
+  const hasPositiveRect = clientRects.some((r) => r.width > 0 && r.height > 0);
+  const rects = hasPositiveRect ? clientRects : [active.range.getBoundingClientRect()];
+  const floating = computeFloatingAnchorFromRects(rects, getSelectionDirection(active.sel), window.innerHeight);
   return floating ? { text, ...floating } : null;
 }
 
@@ -91,7 +100,8 @@ function clearBrowserSelection(): void {
   if (typeof window !== 'undefined') window.getSelection()?.removeAllRanges();
 }
 
-function computeToolbarStyle(anchor: SelectionFloatingAnchor, pillWidth: number): CSSProperties {
+function computeToolbarStyle(anchor: SelectionFloatingAnchor, pillWidth: number, mobileDock: boolean): CSSProperties | undefined {
+  if (mobileDock) return undefined;
   const vw = typeof window !== 'undefined' ? window.innerWidth : SSR_VIEWPORT_WIDTH_PX;
   const vh = typeof window !== 'undefined' ? window.innerHeight : SSR_VIEWPORT_HEIGHT_PX;
   const halfPill = pillWidth / 2 + TOOLBAR_EDGE_MARGIN_PX;
@@ -106,47 +116,68 @@ function computeToolbarStyle(anchor: SelectionFloatingAnchor, pillWidth: number)
   };
 }
 
+function attachSelectionListeners(
+  containerRef: RefObject<HTMLElement | null>,
+  anchorRef: RefObject<SelectionFloatingAnchor | null>,
+  interactingUntilRef: RefObject<number>,
+  setAnchor: (next: SelectionFloatingAnchor | null) => void,
+): () => void {
+  let rafId = 0;
+  let debounceTimer = 0;
+  const clearTimers = () => { window.cancelAnimationFrame(rafId); window.clearTimeout(debounceTimer); };
+  const syncImmediate = () => {
+    if (Date.now() < interactingUntilRef.current) return;
+    clearTimers();
+    rafId = window.requestAnimationFrame(() => setAnchor(readSelectionAnchor(containerRef.current)));
+  };
+  const syncDebounced = () => {
+    window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(() => setAnchor(readSelectionAnchor(containerRef.current)), SELECTION_CHANGE_DEBOUNCE_MS);
+  };
+  const onSelectionChange = () => {
+    if (Date.now() < interactingUntilRef.current) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) { clearTimers(); if (anchorRef.current) setAnchor(null); return; }
+    syncDebounced();
+  };
+  const clearOnDesktopLayout = () => { if (!isMobileTouchSelectionViewport() && anchorRef.current) setAnchor(null); };
+  const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && anchorRef.current) setAnchor(null); };
+  document.addEventListener('mouseup', syncImmediate);
+  document.addEventListener('touchend', syncImmediate, { passive: true });
+  document.addEventListener('pointerup', syncImmediate, { passive: true });
+  document.addEventListener('selectionchange', onSelectionChange);
+  document.addEventListener('scroll', clearOnDesktopLayout, true);
+  document.addEventListener('keydown', onKeyDown);
+  window.addEventListener('resize', clearOnDesktopLayout);
+  return () => {
+    clearTimers();
+    document.removeEventListener('mouseup', syncImmediate);
+    document.removeEventListener('touchend', syncImmediate);
+    document.removeEventListener('pointerup', syncImmediate);
+    document.removeEventListener('selectionchange', onSelectionChange);
+    document.removeEventListener('scroll', clearOnDesktopLayout, true);
+    document.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('resize', clearOnDesktopLayout);
+  };
+}
+
 function useSelectionAnchorLifecycle(
   containerRef: RefObject<HTMLElement | null>,
   disabled: boolean,
-): [SelectionFloatingAnchor | null, (next: SelectionFloatingAnchor | null) => void] {
+) {
   const [anchor, setAnchor] = useState<SelectionFloatingAnchor | null>(null);
   const anchorRef = useRef<SelectionFloatingAnchor | null>(null);
+  const interactingUntilRef = useRef(0);
   anchorRef.current = anchor;
+  const markToolbarInteracting = () => { interactingUntilRef.current = Date.now() + TOOLBAR_TAP_GUARD_MS; };
 
   useEffect(() => {
-    if (disabled) {
-      setAnchor(null);
-      return;
-    }
+    if (disabled) { setAnchor(null); return; }
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
-    let rafId = 0;
-    const onMouseUp = () => {
-      window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(() => setAnchor(readSelectionAnchor(containerRef.current)));
-    };
-    const onSelectionChange = () => {
-      const sel = window.getSelection();
-      if ((!sel || sel.isCollapsed) && anchorRef.current) setAnchor(null);
-    };
-    const clearAnchor = () => { if (anchorRef.current) setAnchor(null); };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') clearAnchor(); };
-    document.addEventListener('mouseup', onMouseUp);
-    document.addEventListener('selectionchange', onSelectionChange);
-    document.addEventListener('scroll', clearAnchor, true);
-    document.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', clearAnchor);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      document.removeEventListener('mouseup', onMouseUp);
-      document.removeEventListener('selectionchange', onSelectionChange);
-      document.removeEventListener('scroll', clearAnchor, true);
-      document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', clearAnchor);
-    };
+    return attachSelectionListeners(containerRef, anchorRef, interactingUntilRef, setAnchor);
   }, [containerRef, disabled]);
 
-  return [anchor, setAnchor];
+  return { anchor, setAnchor, markToolbarInteracting };
 }
 
 function commitAddToChatQuote(conversationId: string, threadId: string | null, quoteText: string): void {
@@ -167,23 +198,28 @@ interface SelectionToolbarPillProps {
   readonly pillRef: RefObject<HTMLDivElement | null>;
   readonly anchor: SelectionFloatingAnchor;
   readonly pillWidth: number;
+  readonly mobileDock: boolean;
   readonly showSideAsk: boolean;
+  readonly onInteractStart: () => void;
   readonly onAddToChat: () => void;
   readonly onSideAsk: () => void;
 }
 
 function SelectionToolbarPill({
-  pillRef, anchor, pillWidth, showSideAsk, onAddToChat, onSideAsk,
+  pillRef, anchor, pillWidth, mobileDock, showSideAsk, onInteractStart, onAddToChat, onSideAsk,
 }: SelectionToolbarPillProps) {
+  const cls = mobileDock ? 'mbot-selection-toolbar mbot-selection-toolbar--mobile-dock' : 'mbot-selection-toolbar';
   return (
     <div
       ref={pillRef}
-      className="mbot-selection-toolbar"
+      className={cls}
       role="toolbar"
       aria-label="文字选中快捷操作"
       data-testid="selection-quote-toolbar"
-      onMouseDown={(e) => e.preventDefault()}
-      style={computeToolbarStyle(anchor, pillWidth)}
+      onMouseDown={(e) => { onInteractStart(); e.preventDefault(); }}
+      onTouchStart={onInteractStart}
+      onPointerDown={(e) => { onInteractStart(); if (e.pointerType !== 'touch') e.preventDefault(); }}
+      style={computeToolbarStyle(anchor, pillWidth, mobileDock)}
     >
       <button type="button" className="mbot-selection-toolbar__btn" data-testid="selection-add-to-chat-btn" onClick={onAddToChat}>
         <MessageSquarePlus size={14} aria-hidden="true" />
@@ -203,16 +239,17 @@ function SelectionToolbarPill({
 
 export function SelectionQuoteToolbar(props: SelectionQuoteToolbarProps) {
   const { conversationId, threadId, containerRef, disabled = false, previewAnchor } = props;
-  const [anchor, setAnchor] = useSelectionAnchorLifecycle(containerRef, disabled);
+  const { anchor, setAnchor, markToolbarInteracting } = useSelectionAnchorLifecycle(containerRef, disabled);
   const pillRef = useRef<HTMLDivElement | null>(null);
   const [pillWidth, setPillWidth] = useState(DEFAULT_PILL_WIDTH_PX);
   const activeAnchor = disabled ? null : (previewAnchor !== undefined ? previewAnchor : anchor);
+  const mobileDock = isMobileTouchSelectionViewport();
 
   useIsomorphicLayoutEffect(() => {
-    if (activeAnchor && pillRef.current) {
+    if (activeAnchor && pillRef.current && !mobileDock) {
       setPillWidth(pillRef.current.getBoundingClientRect().width);
     }
-  }, [activeAnchor, threadId]);
+  }, [activeAnchor, threadId, mobileDock]);
 
   if (!activeAnchor) return null;
 
@@ -221,7 +258,9 @@ export function SelectionQuoteToolbar(props: SelectionQuoteToolbarProps) {
       pillRef={pillRef}
       anchor={activeAnchor}
       pillWidth={pillWidth}
+      mobileDock={mobileDock}
       showSideAsk={threadId === null}
+      onInteractStart={markToolbarInteracting}
       onAddToChat={() => { commitAddToChatQuote(conversationId, threadId, activeAnchor.text); setAnchor(null); }}
       onSideAsk={() => { commitSideAskQuote(conversationId, activeAnchor.text); setAnchor(null); }}
     />
