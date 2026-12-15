@@ -472,6 +472,10 @@ test('Suite 5: TerminalTouchKeyBar modifiers, RightSidebarEmptyState/TabBar/Term
   assert.ok(selHtml.includes('发送至输入框'));
   assert.ok(selHtml.includes('data-testid="terminal-send-to-btw-btn"'));
   assert.ok(selHtml.includes('侧边追问 (/btw)'));
+  const termCssSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'features/terminal/terminal.css'), 'utf8');
+  assert.match(termCssSrc, /\.mbot-term-selection-bar\s*\{[^}]*position:\s*absolute/s, 'selection bar must float to prevent xterm ResizeObserver flash');
+  const termTabSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'features/terminal/RightSidebarTerminalTab.tsx'), 'utf8');
+  assert.match(termTabSrc, /<div className=\{stageCls\}[\s\S]*?<TerminalSelectionBar[\s\S]*?<TerminalStatusOverlay/);
   resetTerminalStore();
 });
 

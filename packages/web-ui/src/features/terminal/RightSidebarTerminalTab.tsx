@@ -6,7 +6,7 @@
  */
 import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Terminal as TerminalIcon } from 'lucide-react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey } from '../../types/index.ts';
@@ -113,17 +113,37 @@ function useTerminalTabUiControls(
   };
 }
 
-function TerminalViewportStage({
-  conversationId, loading, errorMessage, tabs, activeId, visibleIds, splitMode, activeRecord,
-  activeTerminal, activeContainer, activePanel, registerSlot, onSelectPane, onCreate, onRestart, onClose,
+function TerminalPaneItem({
+  tab, shown, focused, activeTerminal, activeContainer, activePanel, registerSlot, onSelectPane,
 }: {
-  conversationId: string | null; loading: boolean; errorMessage: string | null;
+  tab: TerminalTabRecord; shown: boolean; focused: boolean;
+  activeTerminal: XtermTerminalLike | null; activeContainer: HTMLDivElement | null; activePanel: boolean;
+  registerSlot: (id: string, el: HTMLDivElement | null) => void; onSelectPane: (id: string) => void;
+}) {
+  const slotRef = useCallback((el: HTMLDivElement | null) => registerSlot(tab.session.id, el), [registerSlot, tab.session.id]);
+  return (
+    <div
+      className={`mbot-term-pane${focused ? ' mbot-term-pane--focused' : ''}`}
+      style={{ display: shown ? 'block' : 'none' }}
+      data-testid={`terminal-viewport-${tab.session.id}`}
+      onMouseDown={() => { if (!focused) onSelectPane(tab.session.id); }}
+    >
+      <div ref={slotRef} className="mbot-term-slot" />
+      {focused && shown ? <TerminalImePreview terminal={activeTerminal} container={activeContainer} active={activePanel} /> : null}
+    </div>
+  );
+}
+
+function TerminalViewportStage({
+  conversationId, activeThreadId, loading, errorMessage, tabs, activeId, visibleIds, splitMode, activeRecord,
+  activeTerminal, activeContainer, activePanel, selectionText, registerSlot, onSelectPane, onCreate, onRestart, onClose, onClearSelection,
+}: {
+  conversationId: string | null; activeThreadId: string | null; loading: boolean; errorMessage: string | null;
   tabs: readonly TerminalTabRecord[]; activeId: string | null; visibleIds: readonly string[];
   splitMode: TerminalSplitMode; activeRecord: TerminalTabRecord | null;
-  activeTerminal: XtermTerminalLike | null;
-  activeContainer: HTMLDivElement | null; activePanel: boolean;
+  activeTerminal: XtermTerminalLike | null; activeContainer: HTMLDivElement | null; activePanel: boolean; selectionText: string;
   registerSlot: (id: string, el: HTMLDivElement | null) => void;
-  onSelectPane: (id: string) => void; onCreate: () => void; onRestart: () => void; onClose: () => void;
+  onSelectPane: (id: string) => void; onCreate: () => void; onRestart: () => void; onClose: () => void; onClearSelection: () => void;
 }) {
   const stageCls = splitMode === 'single' ? 'mbot-term-stage' : `mbot-term-stage mbot-term-stage--split-${splitMode}`;
   return (
@@ -131,57 +151,20 @@ function TerminalViewportStage({
       {tabs.length === 0 ? (
         <TerminalEmptyStage conversationId={conversationId} loading={loading} errorMessage={errorMessage} onCreate={onCreate} />
       ) : (
-        tabs.map((tab) => {
-          const shown = visibleIds.includes(tab.session.id);
-          const focused = tab.session.id === activeId;
-          return (
-            <div
-              key={tab.session.id}
-              className={`mbot-term-pane${focused ? ' mbot-term-pane--focused' : ''}`}
-              style={{ display: shown ? 'block' : 'none' }}
-              data-testid={`terminal-viewport-${tab.session.id}`}
-              onMouseDown={() => { if (!focused) onSelectPane(tab.session.id); }}
-            >
-              <div ref={(el) => registerSlot(tab.session.id, el)} className="mbot-term-slot" />
-              {focused && shown ? (
-                <TerminalImePreview terminal={activeTerminal} container={activeContainer} active={activePanel} />
-              ) : null}
-            </div>
-          );
-        })
+        tabs.map((tab) => (
+          <TerminalPaneItem
+            key={tab.session.id} tab={tab} shown={visibleIds.includes(tab.session.id)} focused={tab.session.id === activeId}
+            activeTerminal={activeTerminal} activeContainer={activeContainer} activePanel={activePanel}
+            registerSlot={registerSlot} onSelectPane={onSelectPane}
+          />
+        ))
       )}
       {splitMode !== 'single' && tabs.length === 1 ? (
         <div className="mbot-term-split-hint" data-testid="terminal-split-empty-pane">
           <button type="button" className="mbot-term-pill-btn" data-testid="terminal-split-create-btn" onClick={onCreate}>
-            <Plus size={12} aria-hidden="true" />
-            <span>新建分屏终端</span>
+            <Plus size={12} aria-hidden="true" /><span>新建分屏终端</span>
           </button>
         </div>
-      ) : null}
-      <TerminalStatusOverlay record={activeRecord} onRestart={onRestart} onClose={onClose} />
-    </div>
-  );
-}
-
-function TerminalSearchAndSelection({
-  conversationId, activeThreadId, activeId, pool, searchOpen, searchQuery, selectionText,
-  onQueryChange, onCloseSearch, onClearSelection,
-}: {
-  conversationId: string | null; activeThreadId: string | null; activeId: string | null;
-  pool: ReturnType<typeof useTerminalLifecycle>['poolRef']['current'];
-  searchOpen: boolean; searchQuery: string; selectionText: string;
-  onQueryChange: (q: string) => void; onCloseSearch: () => void; onClearSelection: () => void;
-}) {
-  return (
-    <>
-      {searchOpen && activeId ? (
-        <TerminalSearchBar
-          query={searchQuery}
-          onQueryChange={(q) => { onQueryChange(q); if (q) pool?.findNext(activeId, q); else pool?.clearSearch(activeId); }}
-          onFindPrev={() => { if (searchQuery) pool?.findPrevious(activeId, searchQuery); }}
-          onFindNext={() => { if (searchQuery) pool?.findNext(activeId, searchQuery); }}
-          onClose={() => { onCloseSearch(); pool?.clearSearch(activeId); }}
-        />
       ) : null}
       {conversationId ? (
         <TerminalSelectionBar
@@ -191,7 +174,26 @@ function TerminalSearchAndSelection({
           onClearSelection={onClearSelection}
         />
       ) : null}
-    </>
+      <TerminalStatusOverlay record={activeRecord} onRestart={onRestart} onClose={onClose} />
+    </div>
+  );
+}
+
+function TerminalSearchSlot({
+  activeId, pool, searchOpen, searchQuery, onQueryChange, onCloseSearch,
+}: {
+  activeId: string | null; pool: ReturnType<typeof useTerminalLifecycle>['poolRef']['current'];
+  searchOpen: boolean; searchQuery: string; onQueryChange: (q: string) => void; onCloseSearch: () => void;
+}) {
+  if (!searchOpen || !activeId) return null;
+  return (
+    <TerminalSearchBar
+      query={searchQuery}
+      onQueryChange={(q) => { onQueryChange(q); if (q) pool?.findNext(activeId, q); else pool?.clearSearch(activeId); }}
+      onFindPrev={() => { if (searchQuery) pool?.findPrevious(activeId, searchQuery); }}
+      onFindNext={() => { if (searchQuery) pool?.findNext(activeId, searchQuery); }}
+      onClose={() => { onCloseSearch(); pool?.clearSearch(activeId); }}
+    />
   );
 }
 
@@ -237,17 +239,17 @@ export function RightSidebarTerminalTab(props: RightSidebarTerminalTabProps) {
         open={m.ctrl.prefsOpen} prefs={m.prefs} shells={m.storeRoot.shells} onClose={() => m.ctrl.setPrefsOpen(false)}
         onChange={(patch) => { updateTerminalPreferences(patch); if (patch.preferredShellId !== undefined) m.ctrl.setSelectedShellId(patch.preferredShellId || m.storeRoot.defaultShellId); }}
       />
-      <TerminalSearchAndSelection
-        conversationId={conversationId} activeThreadId={m.activeThreadId} activeId={m.activeId} pool={m.life.poolRef.current}
-        searchOpen={m.ctrl.searchOpen} searchQuery={m.ctrl.searchQuery} selectionText={m.life.selectionText}
-        onQueryChange={m.ctrl.setSearchQuery} onCloseSearch={() => m.ctrl.setSearchOpen(false)} onClearSelection={m.clearSelection}
+      <TerminalSearchSlot
+        activeId={m.activeId} pool={m.life.poolRef.current} searchOpen={m.ctrl.searchOpen} searchQuery={m.ctrl.searchQuery}
+        onQueryChange={m.ctrl.setSearchQuery} onCloseSearch={() => m.ctrl.setSearchOpen(false)}
       />
       <TerminalViewportStage
-        conversationId={conversationId} loading={m.termState.loading} errorMessage={m.termState.errorMessage}
+        conversationId={conversationId} activeThreadId={m.activeThreadId} loading={m.termState.loading} errorMessage={m.termState.errorMessage}
         tabs={m.termState.tabs} activeId={m.activeId} visibleIds={m.visibleIds} splitMode={m.prefs.splitMode} activeRecord={m.activeRecord}
         activeTerminal={m.activeId ? m.life.poolRef.current?.getTerminal(m.activeId) ?? null : null}
         activeContainer={m.activeId ? m.life.slotsRef.current.get(m.activeId) ?? null : null} activePanel={active}
-        registerSlot={m.life.registerSlot} onSelectPane={m.life.handleSelectTab} onCreate={() => void m.life.handleCreate()}
+        selectionText={m.life.selectionText} registerSlot={m.life.registerSlot} onSelectPane={m.life.handleSelectTab}
+        onCreate={() => void m.life.handleCreate()} onClearSelection={m.clearSelection}
         onRestart={() => { if (m.activeId) void m.life.handleRestartTab(m.activeId); }} onClose={() => { if (m.activeId) void m.life.handleCloseTab(m.activeId); }}
       />
       <TerminalTouchKeyBar

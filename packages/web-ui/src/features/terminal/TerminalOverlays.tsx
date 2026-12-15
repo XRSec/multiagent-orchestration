@@ -56,7 +56,7 @@ export function TerminalSelectionBar({
   if (!selectionText.trim()) return null;
   const lineCount = selectionText.split(/\r?\n/).length;
   return (
-    <div className="mbot-term-selection-bar" role="toolbar" aria-label="终端选中内容操作" data-testid="terminal-selection-bar">
+    <div className="mbot-term-selection-bar" role="toolbar" aria-label="终端选中内容操作" data-testid="terminal-selection-bar" onMouseDown={(e) => e.preventDefault()}>
       <span className="mbot-term-selection-bar__text">已选中 {lineCount} 行 ({selectionText.length} 字符)</span>
       <div className="mbot-term-selection-bar__btns">
         <button type="button" className="mbot-term-pill-btn mbot-term-pill-btn--primary" data-testid="terminal-send-to-composer-btn" onClick={onSendToComposer}>
