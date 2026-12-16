@@ -133,7 +133,6 @@ export function buildAgyAcpSpawnArgs(
   const args: string[] = ['--settings', ANTI_BILLING_SETTINGS];
   pushFlagPair(args, '--model', model);
   args.push('acp');
-  if (options.permissionMode === 'bypass') args.push('--dangerously-skip-permissions');
   args.push('--disable-telemetry');
   pushFlagPair(args, '--gemini-dir', geminiDir);
   pushFlagPair(args, '--app-data-dir', effectiveAppDataDir);

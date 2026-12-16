@@ -309,7 +309,7 @@ describe('Phase 6B manifest defaults, compilers, and Ultracode co-preservation',
       default: 'default',
       'accept-edits': 'acceptEdits',
       auto: 'auto',
-      bypass: 'bypassPermissions',
+      bypass: 'default',
     };
     const ccMock = createMockClaudeFactory();
     const ccAdapter = new ClaudeCodeHarnessAdapter({ transportFactory: ccMock.factory });
@@ -317,7 +317,7 @@ describe('Phase 6B manifest defaults, compilers, and Ultracode co-preservation',
       const h = await ccAdapter.openSession({ artifact: ccArtifact, cwd: workspaceRoot, permissionMode: mode });
       const args = ccMock.spawnSpecs.at(-1)?.args ?? [];
       assert.equal(readArgValue(args, '--permission-mode'), expectedWire[mode]);
-      assert.equal(args.includes('--dangerously-skip-permissions'), mode === 'bypass');
+      assert.equal(args.includes('--dangerously-skip-permissions'), false);
       ccMock.emitFrame({
         type: 'control_request',
         request_id: `req-${mode}`,

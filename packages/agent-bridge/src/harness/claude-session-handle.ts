@@ -199,9 +199,11 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     }
     this.#pendingPermissions.delete(input.requestId);
     const turnId = this.#activeTurnId ?? 'session';
-    const isCancelled = Boolean(input.cancelled) || !input.optionId;
-    this.#emit({ turnId, kind: 'permission_resolved', requestId: input.requestId, outcome: isCancelled ? 'cancelled' : 'selected', ...(isCancelled ? {} : { optionId: input.optionId }) });
-    const allow = !isCancelled && input.optionId === 'allow';
+    const hasAnswers = Boolean(input.answers && Object.keys(input.answers).length > 0) || Boolean(readString(input.customText));
+    const effectiveOptionId = input.optionId ?? (!input.cancelled && hasAnswers ? 'allow' : undefined);
+    const isCancelled = Boolean(input.cancelled) || !effectiveOptionId;
+    this.#emit({ turnId, kind: 'permission_resolved', requestId: input.requestId, outcome: isCancelled ? 'cancelled' : 'selected', ...(isCancelled ? {} : { optionId: effectiveOptionId }) });
+    const allow = !isCancelled && effectiveOptionId === 'allow';
     const updatedInput = allow ? mergePermissionAnswersIntoInput(pending.originalInput, input.answers, input.customText) : pending.originalInput;
     await this.#transport.send(buildControlDecisionEnvelope(pending.cliRequestId, allow, updatedInput, pending.toolUseID));
   }

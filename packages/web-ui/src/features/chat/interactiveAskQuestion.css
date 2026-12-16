@@ -34,12 +34,25 @@
   border-color: var(--status-warn);
 }
 
+.mbot-ask-card--collapsed {
+  gap: 0;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
 .mbot-ask-card__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.mbot-ask-card__head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .mbot-ask-card__meta {

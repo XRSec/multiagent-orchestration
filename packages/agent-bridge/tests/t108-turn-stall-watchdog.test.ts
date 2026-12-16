@@ -28,6 +28,7 @@ import { AgySessionHandle } from '../src/harness/agy-session-handle.ts';
 import {
   buildAgySpawnSpec,
   defaultNormalizeToolFrame,
+  resolveAgyPermissionPolicy,
 } from '../src/harness/agy-session-helpers.ts';
 import type { ClaudeStreamTransport } from '../src/harness/claude-code-stdio-transport.ts';
 import { ClaudeSessionHandle } from '../src/harness/claude-session-handle.ts';
@@ -500,19 +501,9 @@ describe('T108 Pillar 4: autoResolved permission tagging & SessionSlot suppressi
   });
 });
 
-describe('T108 Pillar 5: AGY bypass --dangerously-skip-permissions alignment', () => {
-  it('appends --dangerously-skip-permissions right after acp ONLY when permissionMode is bypass, and rejects raw extraArgs', () => {
-    assert.deepEqual(buildAgyAcpSpawnArgs('lead-code', { permissionMode: 'bypass' }), [
-      '--settings',
-      '{"useG1Credits":false}',
-      'acp',
-      '--dangerously-skip-permissions',
-      '--disable-telemetry',
-      '--agent',
-      'lead-code',
-    ]);
-
-    for (const permissionMode of [undefined, 'default', 'accept-edits', 'auto'] as const) {
+describe('T108 Pillar 5: AGY host-layer bypass & forbidden raw flag guard', () => {
+  it('omits --dangerously-skip-permissions for all permissionModes (host-layer bypass) and still rejects raw extraArgs', () => {
+    for (const permissionMode of [undefined, 'default', 'accept-edits', 'auto', 'bypass'] as const) {
       const args = buildAgyAcpSpawnArgs('lead-code', permissionMode ? { permissionMode } : undefined);
       assert.equal(args.includes('--dangerously-skip-permissions'), false);
       assert.deepEqual(args, [
@@ -535,23 +526,30 @@ describe('T108 Pillar 5: AGY bypass --dangerously-skip-permissions alignment', (
     );
   });
 
-  it('forwards resolveAgyPermissionMode(request) from buildAgySpawnSpec', () => {
-    const specFromRequest = buildAgySpawnSpec(
-      { artifact: makeCompiledArtifact('lead-code', 'default'), cwd: '/tmp/ws', permissionMode: 'bypass' },
-      {},
-    );
-    assert.equal(specFromRequest.args[3], '--dangerously-skip-permissions');
+  it('omits --dangerously-skip-permissions in buildAgySpawnSpec while resolveAgyPermissionPolicy maps bypass to auto-allow', () => {
+    const reqFromRequest: OpenPartnerSessionRequest = {
+      artifact: makeCompiledArtifact('lead-code', 'default'),
+      cwd: '/tmp/ws',
+      permissionMode: 'bypass',
+    };
+    const specFromRequest = buildAgySpawnSpec(reqFromRequest, {});
+    assert.equal(specFromRequest.args.includes('--dangerously-skip-permissions'), false);
+    assert.equal(resolveAgyPermissionPolicy(reqFromRequest), 'auto-allow');
 
-    const specFromManifest = buildAgySpawnSpec(
-      { artifact: makeCompiledArtifact('lead-code', 'bypass'), cwd: '/tmp/ws' },
-      {},
-    );
-    assert.equal(specFromManifest.args[3], '--dangerously-skip-permissions');
+    const reqFromManifest: OpenPartnerSessionRequest = {
+      artifact: makeCompiledArtifact('lead-code', 'bypass'),
+      cwd: '/tmp/ws',
+    };
+    const specFromManifest = buildAgySpawnSpec(reqFromManifest, {});
+    assert.equal(specFromManifest.args.includes('--dangerously-skip-permissions'), false);
+    assert.equal(resolveAgyPermissionPolicy(reqFromManifest), 'auto-allow');
 
-    const specAuto = buildAgySpawnSpec(
-      { artifact: makeCompiledArtifact('lead-code', 'auto'), cwd: '/tmp/ws' },
-      {},
-    );
+    const reqAuto: OpenPartnerSessionRequest = {
+      artifact: makeCompiledArtifact('lead-code', 'auto'),
+      cwd: '/tmp/ws',
+    };
+    const specAuto = buildAgySpawnSpec(reqAuto, {});
     assert.equal(specAuto.args.includes('--dangerously-skip-permissions'), false);
+    assert.equal(resolveAgyPermissionPolicy(reqAuto), 'ask');
   });
 });

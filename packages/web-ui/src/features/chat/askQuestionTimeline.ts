@@ -4,6 +4,8 @@
  * Exports/Usage: Export isAskQuestionTool, extractAskQuestionPreview/Answer/Summary, extractStructuredAskQuestionsFromTool, extractInteractiveQuestionFromSettledMessage, formatUserChoiceReply.
  * Prerequisites: Node >= 22.18.0 ESM (erasableSyntaxOnly: true), zero DOM/React dependencies.
  */
+import { extractTailMarkdownQuestions, splitOptionLabelDesc } from './askQuestionMarkdownParser.ts';
+
 export interface AskQuestionToolLike { readonly toolName?: string; readonly canonicalName?: string; readonly arguments?: Record<string, unknown>; readonly input?: Record<string, unknown>; readonly status?: string; readonly output?: unknown; readonly result?: unknown; }
 export interface AskQuestionSummary { readonly questionPreview: string; readonly questionCount: number; readonly options: readonly string[]; readonly answerText: string | null; }
 export interface StructuredAskOption { readonly label: string; readonly description?: string; readonly recommended?: boolean; }
@@ -12,8 +14,6 @@ export type ChoiceSelectionValue = string | readonly string[];
 
 const ASK_NAMES = new Set(['ask_question', 'askuserquestion', 'ask_user_question', 'request_user_input']);
 const ANSWER_KEYS = ['answers', 'answer', 'selectedOptions', 'selected', 'selectedOption', 'choices', 'choice', 'response', 'value', 'output', 'result', 'content', 'text'] as const;
-const REC_RE = /\(\s*recommended\s*\)|[（(]\s*推荐\s*[）)]/gi;
-const CUE_RE = /[?？]|选择|请问|哪个|哪项|如何|怎么|偏好|方案|倾向|which|choose|select|prefer|option|pick|would you|do you/i;
 const norm = (v: string): string => v.replace(/\s+/g, ' ').trim();
 const clip = (v: string, max: number): string => { const c = norm(v); return !c ? '' : c.length <= max ? c : `${c.slice(0, Math.max(1, max - 1))}…`; };
 const optIsRec = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -22,16 +22,7 @@ const readStr = (rec: Record<string, unknown>, keys: readonly string[]): string 
   for (const k of keys) if (typeof rec[k] === 'string' && norm(rec[k] as string)) return norm(rec[k] as string);
   return '';
 };
-function splitOptionLabelDesc(raw: string, explicitRec = false): StructuredAskOption | null {
-  const recommended = explicitRec || REC_RE.test(raw);
-  REC_RE.lastIndex = 0;
-  const cleaned = norm(raw.replace(REC_RE, '').replace(/^\*\*|\*\*$/g, ''));
-  if (!cleaned) return null;
-  const sep = /\s+(?:—|–|-)\s+|[:：]\s+/.exec(cleaned);
-  const label = norm((sep ? cleaned.slice(0, sep.index) : cleaned).replace(/\*\*/g, ''));
-  const desc = sep ? norm(cleaned.slice(sep.index + sep[0].length)) : '';
-  return { label: label || cleaned, ...(desc ? { description: desc } : {}), ...(recommended ? { recommended: true } : {}) };
-}
+export { splitOptionLabelDesc, extractTailMarkdownQuestions };
 function collectStructuredOptions(rawOptions: unknown): StructuredAskOption[] {
   if (!Array.isArray(rawOptions)) return [];
   return rawOptions.flatMap((opt): StructuredAskOption[] => {
@@ -101,28 +92,6 @@ export function extractAskQuestionSummary(toolStep: AskQuestionToolLike | null |
   const questionPreview = extractAskQuestionPreview(toolStep), answerText = extractAskQuestionAnswer(toolStep);
   return (questionPreview || answerText) ? { questionPreview: questionPreview ?? '', questionCount: qs?.length ?? 0, options: (qs ?? []).flatMap((q) => q.options.map((o) => o.label)), answerText } : null;
 }
-function parseChoiceLine(line: string): { option: StructuredAskOption; explicit: boolean } | null {
-  const exp = /^\s*(?:[-*+]\s+)?(?:\[\s*[xX ]?\s*\]\s*)?\[(\d{1,2})\]\s+(.+)$/.exec(line)
-    ?? /^\s*[-*+]\s+\[\s*\]\s+(.+)$/.exec(line) ?? /^\s*(?:[-*+]\s+)?([A-H])[)）]\s+(.+)$/.exec(line);
-  if (exp) { const option = splitOptionLabelDesc(exp[exp.length - 1]); return option ? { option, explicit: true } : null; }
-  const num = /^\s*(?:[-*+]\s+)?(\d{1,2})[.)、]\s+(.+)$/.exec(line);
-  const option = num ? splitOptionLabelDesc(num[2]) : null;
-  return option ? { option, explicit: false } : null;
-}
-function extractTailMarkdownQuestion(content: string): StructuredAskQuestion[] | null {
-  let inFence = false;
-  const lines = content.split(/\r?\n/).map((l) => (/^\s*(?:```|~~~)/.test(l) ? ((inFence = !inFence), '') : inFence ? '' : l));
-  let idx = lines.length - 1;
-  while (idx >= 0 && !lines[idx].trim()) idx -= 1;
-  if (idx >= 1 && !parseChoiceLine(lines[idx]) && parseChoiceLine(lines[idx - 1]) && lines[idx].trim().length <= 60 && /[?？:：]$/.test(lines[idx].trim())) idx -= 1;
-  const parsed: Array<{ option: StructuredAskOption; explicit: boolean }> = [];
-  for (; idx >= 0; idx -= 1) { const hit = parseChoiceLine(lines[idx]); if (!hit) break; parsed.unshift(hit); }
-  if (parsed.length < 2) return null;
-  while (idx >= 0 && !lines[idx].trim()) idx -= 1;
-  const qLine = idx >= 0 ? norm(lines[idx].replace(/^[#>\s]+/, '').replace(/[*_`]+$/g, '').replace(/^[*_`]+/, '')) : '';
-  if (!/[?？:：]$/.test(qLine) || (!parsed.every((p) => p.explicit) && qLine.endsWith(':') && !CUE_RE.test(qLine))) return null;
-  return [{ question: qLine, options: parsed.map((p) => p.option) }];
-}
 function hasResolvedToolAnswer(step: AskQuestionToolLike): boolean {
   const raw = step.status === 'completed' ? (step.output !== undefined ? step.output : step.result) : undefined;
   if (raw === undefined || raw === null || raw === '') return false;
@@ -138,9 +107,9 @@ export function extractInteractiveQuestionFromSettledMessage(message: { readonly
     if (!isAskQuestionTool(step)) continue;
     if (hasResolvedToolAnswer(step)) return null;
     const qs = extractStructuredAskQuestionsFromTool(step);
-    return qs?.some((q) => q.options.length > 0) ? qs : ((typeof message.content === 'string' ? extractTailMarkdownQuestion(message.content) : null) ?? qs);
+    return qs?.some((q) => q.options.length > 0) ? qs : ((typeof message.content === 'string' ? extractTailMarkdownQuestions(message.content) : null) ?? qs);
   }
-  return typeof message.content === 'string' ? extractTailMarkdownQuestion(message.content) : null;
+  return typeof message.content === 'string' ? extractTailMarkdownQuestions(message.content) : null;
 }
 export function formatUserChoiceReply(questions: readonly StructuredAskQuestion[], selections: Readonly<Record<string | number, ChoiceSelectionValue>>, customTexts: Readonly<Record<string | number, string>> = {}): string {
   return questions.flatMap((q, i) => {

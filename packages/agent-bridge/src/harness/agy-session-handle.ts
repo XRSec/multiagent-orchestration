@@ -9,7 +9,7 @@ import type {
   AgyForkCapabilities, AgyModelFallbackNotice, DaemonSessionStateSnapshot,
   ForkExternalSessionRequest, ForkExternalSessionResult, HarnessLaunchCommand,
   HarnessSessionHandle, ImageAttachment, NormalizedToolCall, NormalizedTurnEvent, PartnerRuntimeSnapshot,
-  PermissionPolicy, PreparedMcpGatewaySession, SessionRunState, SessionRuntimeConfigPatch,
+  PermissionPolicy, PermissionResponseInput, PreparedMcpGatewaySession, SessionRunState, SessionRuntimeConfigPatch,
   SteerFallbackReason, TurnUsageMetrics,
 } from '../contracts.ts';
 import { SessionEventReplayLog, type NormalizedTurnEventInput } from '../daemon/session-supervisor.ts';
@@ -183,7 +183,7 @@ export class AgySessionHandle implements HarnessSessionHandle {
     });
   }
 
-  async respondPermission(input: { requestId: string; optionId?: string; cancelled?: boolean }): Promise<void> {
+  async respondPermission(input: PermissionResponseInput): Promise<void> {
     if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot respond to permission on closed session "${this.sessionId}"`);
     this.#permissionGate.respondPermission(input);
   }

@@ -122,7 +122,7 @@ export class AgyHarnessAdapter implements HarnessAdapter {
     });
     const initRes = await transport.request('initialize', {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
+      clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true, elicitation: { form: {} } },
     });
     const forkCapabilities = parseAgyForkCapabilities(initRes);
     const mcpCapabilities = parseAcpMcpCapabilities(initRes);

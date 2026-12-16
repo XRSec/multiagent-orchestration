@@ -136,26 +136,22 @@ export function buildClaudeSettingsJson(input: {
 
 export function mapPermissionModeToClaudeWire(
   mode: SessionPermissionMode,
-): 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' {
+): 'default' | 'acceptEdits' | 'auto' {
   switch (mode) {
     case 'default':
+    case 'bypass':
+      // Keep stdio permission-prompt callbacks active; ClaudeSessionHandle auto-allows non-question tools.
       return 'default';
     case 'accept-edits':
       return 'acceptEdits';
     case 'auto':
       return 'auto';
-    case 'bypass':
-      return 'bypassPermissions';
   }
 }
 
 function buildClaudePermissionArgs(mode?: SessionPermissionMode): string[] {
   if (!mode) return [];
-  const wireMode = mapPermissionModeToClaudeWire(mode);
-  if (mode === 'bypass') {
-    return ['--permission-mode', wireMode, '--dangerously-skip-permissions'];
-  }
-  return ['--permission-mode', wireMode];
+  return ['--permission-mode', mapPermissionModeToClaudeWire(mode)];
 }
 
 interface ValidatedClaudeSpawnParams {
