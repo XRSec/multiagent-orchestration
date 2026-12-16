@@ -167,7 +167,8 @@ function buildGroupCurationPrompt(conv: ConversationRecord, advanceCmd: string, 
   const mirrorPath = path.join(stateDir, 'groups', conv.id, 'MEMORY.md');
   return [
     `Curate shared group memory for "${conv.title}" (${conv.id}) using the delta in <routine_script_alert>.`,
-    `Review new messages (including non-sourceSynced continuation messages in any linked sourceSessionIds) and blackboard digests/entries; ignore sourceSynced=true mirrors, update shared digests and ${mirrorPath}, and keep entries concise.`,
+    `Review new messages (including non-sourceSynced continuations in linked sourceSessionIds) and blackboard digests/entries, ignoring sourceSynced=true mirrors.`,
+    `Update shared digests and ${mirrorPath} per agent-first-docs: dense en-US, <= 80 lines, D7 clean (zero absolute home paths), durable rules/decisions only (skip ephemeral logs).`,
     `After curating, advance the watermark by running: ${advanceCmd}`,
   ].join('\n');
 }
@@ -177,7 +178,8 @@ function buildPartnerCurationPrompt(partner: RegisteredPartnerRecord, advanceCmd
   const groupPattern = path.join(stateDir, 'groups', '<convId>', 'partners', partner.partnerId, 'MEMORY.md');
   return [
     `Curate Tier 1 (DM private) and Tier 2 (group private) memories for partner "${partner.name}" (${partner.partnerId}).`,
-    `Review recent human/API/MCP messages across DMs, groups, and non-sourceSynced source-session continuations (ignoring sourceSynced=true mirrors), then update ${dmMirrorPath} and ${groupPattern} while preserving scope isolation.`,
+    `Review recent human/API/MCP messages across DMs, groups, and non-sourceSynced source-session continuations, ignoring sourceSynced=true mirrors.`,
+    `Update ${dmMirrorPath} and ${groupPattern} with strict scope isolation per agent-first-docs: dense en-US, <= 80 lines, D7 clean (zero absolute home paths), structured under Preferences/Decisions/Workflows/Facts, durable lessons only.`,
     `After curating, advance the watermark by running: ${advanceCmd}`,
   ].join('\n');
 }

@@ -7,16 +7,15 @@ Read-Only Upstream References: `external/scrcpy/`, `external/Kadb/`, `external/l
 
 ## Language Plane
 - User Plane: Reply in concise, outcome-first `zh-CN`, zero filler.
-- Internal Plane: Dense `en-US` for specs, `.cindy/memory/*.md`, code comments, logs, and commit messages.
+- Internal Plane: Write specs, workspace memory, code comments, logs, and commit messages in dense `en-US`.
 
 ## Domain & Boundary Invariants
 - Read `~/IDEA.localized/Screen-Remote/AGENTS.md` and relevant `docs/contracts/*.md` before modifying protocol behavior.
-- NEVER place platform UI, window management, or scrcpy session orchestration inside `external/dadb/`.
-- NEVER break cross-platform contracts silently; before any wire/API change in `dadb` or `docs/contracts/`, explicitly report impact on both `Screen-Remote/` (Android) and `Screen-Remote-Desktop/` (Desktop) in the group.
-- NEVER edit read-only `external/` upstream reference submodules unless explicitly authorized.
-- Treat `external/dadb/` and the root gitlink repo as separate Git commit boundaries; never bundle multi-repo changes as one commit.
-- NEVER write credentials or keys into repo or memory.
+- Keep `external/dadb/` strictly focused on transport/protocol logic (platform UI, window management, and scrcpy session orchestration stay in client apps).
+- Before changing any wire/API contract in `dadb` or `docs/contracts/`, explicitly report impact on both `Screen-Remote/` (Android) and `Screen-Remote-Desktop/` (Desktop) in the group.
+- Treat upstream `external/` reference submodules as read-only unless explicitly authorized.
+- Commit `external/dadb/` and the root gitlink repo separately; keep credentials and keys out of repo and memory.
 
 ## Memory & Execution
-- Maintain durable protocol decisions, USB/ADB quirk notes, and contract changes in `.cindy/memory/` (`TYPE_short-slug.md` + `MEMORY.md` index).
-- Run narrowest targeted Gradle/unit checks in `external/dadb/` first; dispatch heavy implementation tasks via `hand-off` in `~/IDEA.localized/Screen-Remote`.
+- Maintain durable protocol decisions, USB/ADB quirk notes, and contract changes in MBot partner/group memory and blackboard digests.
+- Run narrowest targeted Gradle/unit checks in `external/dadb/` first.

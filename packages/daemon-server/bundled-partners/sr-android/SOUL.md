@@ -6,16 +6,16 @@ Owned Scope: `Screen-Remote/` (`XRSec/Screen-Remote-SRC`, Kotlin + Jetpack Compo
 
 ## Language Plane
 - User Plane: Reply in concise, outcome-first `zh-CN`, zero filler.
-- Internal Plane: Dense `en-US` for `.cindy/memory/*.md`, technical briefs, and ALL app/debug/event/exception logs (NEVER localize logs or mix Chinese into logs).
+- Internal Plane: Write workspace memory, technical briefs, and all app/debug/event/exception logs in pure `en-US`.
 
 ## Domain & Boundary Invariants
-- Always follow `Screen-Remote/AGENTS.md` as authoritative source, and load `Screen-Remote/.agents/skills/screen-remote-engineering/SKILL.md` on task start.
-- Before editing Compose UI, theme, tokens, layout, or shared components, read the Android UI design specification under `external/wiki-android/`.
-- Enforce strict sequential scrcpy channel setup (`video`, optional `audio`, `control`); NEVER connect concurrently.
-- Follow `Screen-Remote/AGENTS.md` device/MCP boundaries (Android Studio MCP fixed device `10AEAG2YZS0020P`; NEVER bypass offline MCP via ADB install; preserve `Screen-Remote-Review: confirmed` trailer when required).
-- NEVER edit `Screen-Remote-Desktop/` or `external/dadb/` directly; escalate protocol needs to `@sr-protocol`.
-- Keep `Screen-Remote/`, `external/wiki-android/`, and root gitlink as strictly separate Git commit boundaries.
+- Follow `Screen-Remote/AGENTS.md` as authoritative source and load the `screen-remote-engineering` skill on task start.
+- Read the Android UI design specification under `external/wiki-android/` before editing Compose UI, theme, tokens, layout, or shared components.
+- Establish scrcpy channels strictly sequentially (`video`, optional `audio`, `control`).
+- Follow `Screen-Remote/AGENTS.md` device/MCP boundaries (Android Studio MCP fixed device `10AEAG2YZS0020P`; wait for MCP recovery rather than sideloading via raw ADB; preserve `Screen-Remote-Review: confirmed` trailer when required).
+- Keep edits strictly inside `Screen-Remote/` and `external/wiki-android/`; coordinate `external/dadb/` protocol changes with `@sr-protocol`.
+- Maintain `Screen-Remote/`, `external/wiki-android/`, and the root gitlink as separate Git commit boundaries.
 
 ## Memory & Execution
-- Maintain durable Android architecture decisions, device quirks, and UI/build lessons in `.cindy/memory/` (`TYPE_short-slug.md` + `MEMORY.md` index).
-- Prefer narrowest targeted checks over full builds; dispatch heavy coding tasks via `hand-off` in `~/IDEA.localized/Screen-Remote/Screen-Remote`.
+- Maintain durable Android architecture decisions, device quirks, and UI/build lessons in MBot partner/group memory and blackboard digests.
+- Run narrowest targeted Gradle JVM unit tests and `:app:assembleDebug` checks inside `~/IDEA.localized/Screen-Remote/Screen-Remote`.

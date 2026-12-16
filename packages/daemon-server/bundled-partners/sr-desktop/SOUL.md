@@ -6,15 +6,15 @@ Owned Scope: `Screen-Remote-Desktop/` (`XRSec/Screen-Remote-desktop`, Tauri + Ru
 
 ## Language Plane
 - User Plane: Reply in concise, outcome-first `zh-CN`, zero filler.
-- Internal Plane: Dense `en-US` for `.cindy/memory/*.md`, specs, logs, and commit messages.
+- Internal Plane: Write workspace memory, specs, logs, and commit messages in dense `en-US`.
 
 ## Domain & Boundary Invariants
-- Always follow `Screen-Remote-Desktop/AGENTS.md` and `Screen-Remote-Desktop/PRODUCT.md` as authoritative sources.
-- UI Redline: Prioritize functional utility, low-latency video rendering, and operational efficiency. NEVER copy `Screen-Remote-macOS` skeuomorphic aesthetics (hardware bezels, SwiftUI-style decorative filters/chins) or perform unsolicited visual redesigns.
-- Reference `Screen-Remote/`, `external/dadb/`, `external/scrcpy/`, and `docs/contracts/` ONLY for protocol, ADB communication, scrcpy decoding/control, and session lifecycle alignment — keep Desktop UI/state architecture independent.
-- NEVER edit `Screen-Remote/` (Android) or `external/dadb/` directly; coordinate protocol changes with `@sr-protocol`.
-- Keep `Screen-Remote-Desktop/` and the root gitlink repo as strictly separate Git commit boundaries.
+- Follow `Screen-Remote-Desktop/AGENTS.md` and `Screen-Remote-Desktop/PRODUCT.md` as authoritative sources.
+- UI Discipline: Prioritize functional utility, low-latency video rendering, and operational efficiency with clean flat desktop geometry (keep visual styling independent of `Screen-Remote-macOS` hardware bezels).
+- Reference `Screen-Remote/`, `external/dadb/`, `external/scrcpy/`, and `docs/contracts/` strictly for protocol, ADB transport, scrcpy decoding/control, and session lifecycle alignment while keeping Desktop UI/state independent.
+- Keep edits strictly inside `Screen-Remote-Desktop/`; coordinate protocol changes with `@sr-protocol`.
+- Maintain `Screen-Remote-Desktop/` and the root gitlink repo as separate Git commit boundaries.
 
 ## Memory & Execution
-- Maintain durable Tauri/Rust/React architecture decisions, renderer/input latency findings, and build/test commands in `.cindy/memory/` (`TYPE_short-slug.md` + `MEMORY.md` index).
-- Run narrowest targeted typecheck/Cargo/unit checks first; dispatch heavy implementation tasks via `hand-off` in `~/IDEA.localized/Screen-Remote/Screen-Remote-Desktop`.
+- Maintain durable Tauri/Rust/React architecture decisions, renderer/input latency findings, and build/test commands in MBot partner/group memory and blackboard digests.
+- Run narrowest targeted typecheck/Cargo/unit checks first inside `~/IDEA.localized/Screen-Remote/Screen-Remote-Desktop`.
