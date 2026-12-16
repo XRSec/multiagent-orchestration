@@ -1,0 +1,86 @@
+/**
+ * Purpose: Scoped styles for T175 routine 3-mode destination picker, workspace selector, and UnifiedModelSelector integration.
+ * Context: Extends routines.css without touching the 484L routines.css ceiling; uses Wave 1 tokens.css vars only (solid surfaces, zero blur).
+ * Exports/Usage: Imported by RoutineDestinationAndModelFields.tsx and RoutinesView.tsx.
+ * Prerequisites: src/styles/tokens.css and src/features/routines/routines.css.
+ */
+
+.mbot-routine-model-wrap {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.mbot-routine-model-wrap .mbot-msel-wrap {
+  width: 100%;
+}
+
+.mbot-routine-model-wrap .mbot-msel-trigger {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 36px;
+}
+
+.mbot-routine-model-wrap .mbot-msel-popover {
+  z-index: var(--z-tooltip);
+}
+
+.mbot-routine-dest-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.mbot-routine-dest-card__head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mbot-routine-conv-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.mbot-routine-conv-search__icon {
+  position: absolute;
+  left: 11px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.mbot-routine-conv-search .mbot-input {
+  padding-left: 30px;
+}
+
+.mbot-routine-cwd-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mbot-routine-cwd-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mbot-routine-table__badges,
+.mbot-routine-card__dest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .mbot-routine-dest-card {
+    padding: 10px;
+  }
+}

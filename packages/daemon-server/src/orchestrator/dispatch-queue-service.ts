@@ -46,6 +46,7 @@ import {
 } from './dispatch-queue-helpers.ts';
 import {
   buildPartnerScopeDispatchInput,
+  findWaveDuplicateJob,
   resolveEffectiveDispatchCwd,
   resolveMaxConcurrentDispatchJobs,
   resolveSettlementWakeAction,
@@ -110,6 +111,10 @@ export class DispatchQueueService {
     const { targetPartnerId, targetKind } = resolveDispatchTarget(this.#opts, conv, callerId, input.target);
     const { mode, writePaths } = computeEffectiveModeAndPaths(input);
     const delivery = input.delivery ?? 'new';
+    const dup = findWaveDuplicateJob(this.#opts.jobStore, {
+      conversationId: conv.id, targetPartnerId, writePaths, delivery, input,
+    });
+    if (dup) return { ...buildDispatchJobResponse(dup), deduplicated: true };
     if (delivery === 'steer') {
       const steered = await this.#trySteerTarget(conv, cwd, callerId, targetPartnerId, input);
       if (steered) return steered;

@@ -1,16 +1,19 @@
 /**
- * Purpose: Cindy-aligned desktop table view for Scheduled Routines with semantic status badges and non-wrapping actions.
+ * Purpose: Cindy-aligned desktop table view for Scheduled Routines with destination/model badges and non-wrapping actions.
  * Context: Rendered inside RoutinesView when viewMode === 'table'; shares RoutineRunFeedback and store callbacks with RoutineCard.
  * Exports/Usage: Export RoutineTable and RoutineTableProps from './RoutineTable.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./routineFormatters.ts, ./RoutineCard.tsx.
  */
 import { ArrowUpRight, Clock, Pencil, Play, Terminal, Trash2 } from 'lucide-react';
 import { Badge, Button, Switch, type BadgeTone } from '../../components/ui/index.ts';
-import type { RoutineRecord } from '../../types/index.ts';
+import type { CatalogModelEntry, RoutineRecord, SmartRouteRecord } from '../../types/index.ts';
 import type { RoutineRunFeedback } from './RoutineCard.tsx';
 import {
+  formatRoutineDestinationBadge,
+  formatRoutineModelBadge,
   formatRoutineTime,
   formatScheduleCompact,
+  resolveRoutineTargetConversationId,
   resolveStatusBadge,
 } from './routineFormatters.ts';
 
@@ -34,6 +37,8 @@ export interface RoutineTableProps {
   partnerNameMap: ReadonlyMap<string, string>;
   conversationTitleMap: ReadonlyMap<string, string>;
   resolveThreadTitle: (routine: RoutineRecord) => string | null;
+  smartRoutes?: readonly SmartRouteRecord[];
+  modelsCatalog?: readonly CatalogModelEntry[];
   togglingId: string | null;
   runningId: string | null;
   feedbackById: Record<string, RoutineRunFeedback>;
@@ -46,24 +51,27 @@ export interface RoutineTableProps {
 
 function RoutineNameCell(props: {
   routine: RoutineRecord;
-  conversationTitle: string;
+  conversationTitleMap: ReadonlyMap<string, string>;
   threadTitle: string | null;
   feedback: RoutineRunFeedback | null;
 }) {
-  const { routine, conversationTitle, threadTitle, feedback } = props;
+  const { routine, conversationTitleMap, threadTitle, feedback } = props;
   const isScript = routine.executionMode === 'script';
   const preview = formatRoutinePreview(routine);
+  const destBadge = formatRoutineDestinationBadge(routine, conversationTitleMap, threadTitle);
+
   return (
     <td className="mbot-routine-table__cell mbot-routine-table__cell--main">
       <div className="mbot-routine-table__title-row">
         <span className="mbot-routine-table__name">{routine.name}</span>
         {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>脚本</span></Badge> : null}
         {routine.silentWhenIdle ? <Badge tone="outline" size="xs">空闲静默</Badge> : null}
-        {routine.persistentSession ? <Badge tone="thinking" size="xs">持久会话</Badge> : null}
       </div>
       <div className="mbot-routine-table__prompt" title={preview}>{preview}</div>
-      <div className="mbot-routine-table__scope">
-        会话: {conversationTitle}{threadTitle ? ` / #${threadTitle}` : ''}
+      <div className="mbot-routine-table__badges">
+        <Badge tone={destBadge.tone} size="xs" title={routine.cwd ?? undefined}>
+          {destBadge.label}
+        </Badge>
       </div>
       {feedback ? (
         <div className={`mbot-routine-table__feedback mbot-routine-table__feedback--${feedback.kind}`} role="status">
@@ -74,19 +82,17 @@ function RoutineNameCell(props: {
   );
 }
 
-function RoutineMetaCells({
-  routine,
-  partnerName,
-  running,
-}: {
+function RoutineMetaCells(props: {
   routine: RoutineRecord;
   partnerName: string;
+  smartRoutes?: readonly SmartRouteRecord[];
+  modelsCatalog?: readonly CatalogModelEntry[];
   running: boolean;
 }) {
+  const { routine, partnerName, smartRoutes, modelsCatalog, running } = props;
   const statusInfo = resolveTableStatusBadge(routine.lastStatus, running);
-  const harnessLabel = routine.harness === 'claude-code' ? 'Claude Code' : 'Antigravity';
+  const modelBadge = formatRoutineModelBadge(routine, { smartRoutes, modelsCatalog });
   const showExitCode = routine.executionMode === 'script' && typeof routine.lastExitCode === 'number';
-
   return (
     <>
       <td className="mbot-routine-table__cell">
@@ -94,16 +100,13 @@ function RoutineMetaCells({
           <span className="mbot-routine-table__partner-name">{partnerName}</span>
           <div className="mbot-routine-table__partner-sub">
             <span className="mbot-routine-table__partner-id">@{routine.partnerId}</span>
-            <Badge tone="info" size="xs">{harnessLabel}</Badge>
+            <Badge tone={modelBadge.isInherit ? 'neutral' : 'info'} size="xs" title={modelBadge.engineLabel}>{modelBadge.label}</Badge>
           </div>
         </div>
       </td>
       <td className="mbot-routine-table__cell">
         <div className="mbot-routine-table__schedule">
-          <Badge tone="neutral" size="xs" mono={routine.scheduleKind === 'cron'}>
-            <Clock size={11} />
-            <span>{formatScheduleCompact(routine)}</span>
-          </Badge>
+          <Badge tone="neutral" size="xs" mono={routine.scheduleKind === 'cron'}><Clock size={11} /><span>{formatScheduleCompact(routine)}</span></Badge>
           <span className="mbot-routine-table__subtime">下次: {formatRoutineTime(routine.nextRunAt)}</span>
         </div>
       </td>
@@ -111,9 +114,7 @@ function RoutineMetaCells({
         <div className="mbot-routine-table__status">
           <div className="mbot-routine-table__partner-sub">
             <Badge tone={statusInfo.tone} size="xs">{statusInfo.label}</Badge>
-            {showExitCode ? (
-              <Badge tone={routine.lastExitCode === 0 ? 'ok' : 'danger'} size="xs" mono>exit {routine.lastExitCode}</Badge>
-            ) : null}
+            {showExitCode ? <Badge tone={routine.lastExitCode === 0 ? 'ok' : 'danger'} size="xs" mono>exit {routine.lastExitCode}</Badge> : null}
           </div>
           <span className="mbot-routine-table__subtime">{formatRoutineTime(routine.lastRunAt)}</span>
         </div>
@@ -131,13 +132,20 @@ function RoutineRowActions(props: {
   onDelete: (routine: RoutineRecord) => void;
 }) {
   const { routine, running } = props;
+  const targetConvId = resolveRoutineTargetConversationId(routine);
   return (
     <div className="mbot-routine-table__actions">
       <Button variant="primary" size="xs" loading={running} onClick={() => props.onRunNow(routine.id)}>
         {!running ? <Play size={11} /> : null}
         <span>立即执行</span>
       </Button>
-      <Button variant="secondary" size="xs" onClick={() => props.onOpenConversation(routine)}>
+      <Button
+        variant="secondary"
+        size="xs"
+        disabled={!targetConvId}
+        title={!targetConvId ? '尚未运行生成会话' : undefined}
+        onClick={() => props.onOpenConversation(routine)}
+      >
         <ArrowUpRight size={12} />
         <span>打开会话</span>
       </Button>
@@ -156,8 +164,10 @@ function RoutineRowActions(props: {
 function RoutineTableRow(props: {
   routine: RoutineRecord;
   partnerName: string;
-  conversationTitle: string;
+  conversationTitleMap: ReadonlyMap<string, string>;
   threadTitle: string | null;
+  smartRoutes?: readonly SmartRouteRecord[];
+  modelsCatalog?: readonly CatalogModelEntry[];
   toggling: boolean;
   running: boolean;
   feedback: RoutineRunFeedback | null;
@@ -172,8 +182,8 @@ function RoutineTableRow(props: {
 
   return (
     <tr className={rowCls} data-routine-id={routine.id}>
-      <RoutineNameCell routine={routine} conversationTitle={props.conversationTitle} threadTitle={props.threadTitle} feedback={props.feedback} />
-      <RoutineMetaCells routine={routine} partnerName={props.partnerName} running={props.running} />
+      <RoutineNameCell routine={routine} conversationTitleMap={props.conversationTitleMap} threadTitle={props.threadTitle} feedback={props.feedback} />
+      <RoutineMetaCells routine={routine} partnerName={props.partnerName} smartRoutes={props.smartRoutes} modelsCatalog={props.modelsCatalog} running={props.running} />
       <td className="mbot-routine-table__cell mbot-routine-table__cell--switch">
         <Switch
           checked={routine.enabled}
@@ -202,8 +212,8 @@ export function RoutineTable(props: RoutineTableProps) {
       <table className="mbot-routine-table" aria-label="定时任务列表">
         <thead>
           <tr>
-            <th>任务名称 / 指令预览</th>
-            <th>执行伙伴</th>
+            <th>任务名称 / 运行目标</th>
+            <th>伙伴与模型</th>
             <th>调度周期</th>
             <th>最近运行</th>
             <th>启用</th>
@@ -216,8 +226,10 @@ export function RoutineTable(props: RoutineTableProps) {
               key={routine.id}
               routine={routine}
               partnerName={props.partnerNameMap.get(routine.partnerId) ?? routine.partnerId}
-              conversationTitle={props.conversationTitleMap.get(routine.conversationId) ?? routine.conversationId}
+              conversationTitleMap={props.conversationTitleMap}
               threadTitle={props.resolveThreadTitle(routine)}
+              smartRoutes={props.smartRoutes}
+              modelsCatalog={props.modelsCatalog}
               toggling={props.togglingId === routine.id}
               running={props.runningId === routine.id}
               feedback={props.feedbackById[routine.id] ?? null}

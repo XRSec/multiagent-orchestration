@@ -14,7 +14,6 @@ const selectActiveRemoteProfile = (st: ServerProfilesState) =>
   st.activeServerId === LOCAL_SERVER_ID ? null : (st.profiles.find((p) => p.id === st.activeServerId) ?? null);
 import { useResolvedSubagentStatuses, type ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import { useSidebarStoreSlices, type SidebarStoreSlices } from './useSidebarStoreSlices.ts';
-import { readStoredLastReadSeq, writeStoredLastReadSeq } from '../../store/storage.ts';
 import type { ConnectionStatus, ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import { ConversationDeleteDialog, ConversationEmptyTrashDialog, ConversationRenameDialog, TrashConversationsDrawer } from './ConversationDialogs.tsx';
 import { ConfirmTrashRunningDialog, useGuardedTrashConversation, type ConfirmTrashRunningDialogProps } from '../chat/ConfirmTrashRunningDialog.tsx';
@@ -34,7 +33,7 @@ import { isHiddenSourceSessionConversation, partitionConversationsByLifecycle } 
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import {
   countUnimportedCandidates, excludeDedicatedPartnerChats, filterConversationsByQuery, filterPartnersByQuery,
-  getMaxConversationSeq, getPartnerDisplayName, matchesDedicatedPartner, partitionPinnedConversations, sortConversationsByMainActivity,
+  getPartnerDisplayName, matchesDedicatedPartner, partitionPinnedConversations, sortConversationsByMainActivity,
 } from './sidebarSelectors.ts';
 import './sidebar.css';
 
@@ -159,19 +158,12 @@ function useSidebarGroupState(
 function useSidebarDerivedData(collapsedOverride?: boolean) {
   const s = useSidebarStoreSlices();
   const resolvedStatuses = useResolvedSubagentStatuses();
-  const [readOverrides, setReadOverrides] = useState<Record<string, number>>(() => readStoredLastReadSeq());
   const isCollapsed = collapsedOverride ?? s.sidebarCollapsed;
   useEffect(() => {
     document.documentElement.style.setProperty('--mbot-sidebar-w', isCollapsed ? '0px' : `${s.sidebarWidth}px`);
   }, [isCollapsed, s.sidebarWidth]);
 
-  const effectiveReadSeqByConv = useMemo(() => {
-    const merged: Record<string, number> = { ...s.lastReadSeqByConv };
-    for (const [id, seq] of Object.entries(readOverrides)) {
-      if (seq > (merged[id] ?? 0)) merged[id] = seq;
-    }
-    return merged;
-  }, [s.lastReadSeqByConv, readOverrides]);
+  const effectiveReadSeqByConv = s.lastReadSeqByConv;
 
   const pinnedSet = useMemo(() => new Set(s.pinnedConversationIds), [s.pinnedConversationIds]);
   const sortedAll = useMemo(() => sortConversationsByMainActivity(s.conversations, s.messagesByScope), [s.conversations, s.messagesByScope]);
@@ -192,13 +184,7 @@ function useSidebarDerivedData(collapsedOverride?: boolean) {
   }), [regular, viewOptions, s.partners, s.messagesByScope, s.activeTurnsByScope, s.managedHarnessesByConv, s.permissionsByConv, effectiveReadSeqByConv, s.activeConversationId, resolvedStatuses]);
 
   const markRead = useCallback((conversationId: string): void => {
-    const latest = daemonStore.getState();
-    const maxSeq = getMaxConversationSeq(conversationId, latest.latestSeq, latest.messagesByScope);
-    setReadOverrides((prev) => {
-      const next = { ...latest.lastReadSeqByConv, ...prev, [conversationId]: maxSeq };
-      writeStoredLastReadSeq(next);
-      return next;
-    });
+    daemonStore.markConversationRead(conversationId);
   }, []);
 
   return { s, pinnedSet, viewOptions, sortedAll, selectablePartners, filteredPartners, groupChats: groupState.groupChats, collapsedGroupAttention: groupState.attention, groupChatsCollapsed: groupState.groupChatsCollapsed, toggleGroupChatsCollapsed: groupState.toggleGroupChatsCollapsed, pinned, regular, discoveredProjects, conversationGroups, archivedConvs, trashedConvs, effectiveReadSeqByConv, resolvedStatuses, markRead };

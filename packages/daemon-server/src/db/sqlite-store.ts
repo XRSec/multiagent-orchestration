@@ -432,15 +432,19 @@ export class DaemonSqliteStore {
   updateRoutine(routineId: string, patch: UpdateRoutineInput & { updatedAt?: string }): RoutineRecord {
     const existing = this.getRoutine(routineId);
     if (!existing) throw new Error(`Routine not found: ${routineId}`);
-    const next: RoutineRecord = { ...existing, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() };
+    const next: RoutineRecord = {
+      ...existing, ...patch,
+      partnerId: patch.partnerId ?? existing.partnerId, conversationId: patch.conversationId ?? existing.conversationId,
+      threadId: patch.threadId !== undefined ? patch.threadId : existing.threadId, updatedAt: patch.updatedAt ?? new Date().toISOString(),
+    };
     this.db.prepare(
-      `UPDATE routines SET name = ?, harness = ?, prompt = ?, schedule_kind = ?, interval_ms = ?,
-         cron_expr = ?, enabled = ?, persistent_session = ?, silent_when_idle = ?,
-         last_run_at = ?, next_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE routines SET name = ?, partner_id = ?, harness = ?, conversation_id = ?, thread_id = ?, prompt = ?,
+         schedule_kind = ?, interval_ms = ?, cron_expr = ?, enabled = ?, persistent_session = ?,
+         silent_when_idle = ?, last_run_at = ?, next_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?`,
     ).run(
-      next.name, next.harness, next.prompt, next.scheduleKind, next.intervalMs ?? null, next.cronExpr ?? null,
-      next.enabled ? 1 : 0, next.persistentSession ? 1 : 0, next.silentWhenIdle ? 1 : 0,
-      next.lastRunAt ?? null, next.nextRunAt ?? null, next.lastStatus ?? null, next.updatedAt, routineId,
+      next.name, next.partnerId, next.harness, next.conversationId, next.threadId, next.prompt, next.scheduleKind,
+      next.intervalMs ?? null, next.cronExpr ?? null, next.enabled ? 1 : 0, next.persistentSession ? 1 : 0,
+      next.silentWhenIdle ? 1 : 0, next.lastRunAt ?? null, next.nextRunAt ?? null, next.lastStatus ?? null, next.updatedAt, routineId,
     );
     return next;
   }

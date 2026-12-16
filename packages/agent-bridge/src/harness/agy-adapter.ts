@@ -23,6 +23,10 @@ import {
   type AcpTransportFactory,
 } from './acp-stdio-transport.ts';
 import {
+  parseAcpMcpCapabilities,
+  prepareAgyMcpServers,
+} from './agy-acp-capabilities.ts';
+import {
   detectAgyModelFallback,
   extractResolvedModelId,
   forkAgyAcpSessionWithMeta,
@@ -121,11 +125,13 @@ export class AgyHarnessAdapter implements HarnessAdapter {
       clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
     });
     const forkCapabilities = parseAgyForkCapabilities(initRes);
+    const mcpCapabilities = parseAcpMcpCapabilities(initRes);
     const allowedServerNames = preparedMcp.activeBindings.map((binding) => binding.name);
-    const mcpServers = dedupeAgyHttpMcpServers(serializeAcpMcpServers(preparedMcp.activeBindings), {
+    const dedupedServers = dedupeAgyHttpMcpServers(serializeAcpMcpServers(preparedMcp.activeBindings), {
       geminiDir: request.geminiDir,
       homeDir: request.env?.HOME ?? request.extraEnv?.HOME,
     });
+    const mcpServers = prepareAgyMcpServers(dedupedServers, mcpCapabilities);
     const requestedModelId = resolveRequestedModelId(request);
     const handle = new AgySessionHandle({
       sessionId: request.daemonSessionId ?? request.sessionId ?? randomUUID(),

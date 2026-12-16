@@ -33,6 +33,7 @@ import {
   buildManagedChildArtifact,
   buildManagedOpenSessionRequest,
   extractTouchedFilesFromRun,
+  handleManagedRunFailure,
   isTransientBrokerDisconnectError,
   loadParentPartnerWithPassiveModels,
   mergeAttachedRunMetadata,
@@ -154,20 +155,16 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   }
 
   #handleSpawnFailure(initial: ManagedHarnessRunRecord, err: unknown): never {
-    if (this.#closing || isTransientBrokerDisconnectError(err)) {
-      this.#cleanupActiveRun(initial.runId, false);
-      throw err;
-    }
-    const current = this.getManagedHarness(initial.runId) ?? initial;
-    if (!isTerminalStatus(current.status)) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (current.harness === 'agy') {
-        recordPassiveAgyAccountFailure(this.#opts.engineService?.agyAccountPool, current.agyAccountId, msg);
-      }
-      this.#persistAndEmit(buildFailedRunRecord(current, msg));
-    }
-    this.#cleanupActiveRun(initial.runId, true);
+    this.#handleAsyncPromptFailure(initial.runId, err, initial);
     throw err;
+  }
+
+  #handleAsyncPromptFailure(runId: string, err: unknown, fallback?: ManagedHarnessRunRecord): void {
+    handleManagedRunFailure({
+      closing: this.#closing, err, current: this.getManagedHarness(runId) ?? fallback,
+      engineService: this.#opts.engineService, persistAndEmit: (r) => this.#persistAndEmit(r),
+      cleanupActiveRun: (close) => this.#cleanupActiveRun(runId, close),
+    });
   }
 
   async steerManagedHarness(
@@ -344,7 +341,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       if (handle.launchCommand) {
         this.#persistAndEmit({ ...initial, launchCommand: handle.launchCommand, updatedAt: new Date().toISOString() });
       }
-      await handle.sendPrompt({ text: input.prompt });
+      void handle.sendPrompt({ text: input.prompt }).catch((err: unknown) => this.#handleAsyncPromptFailure(initial.runId, err));
       return handle;
     } catch (err) {
       if (!this.#activeRuns.has(initial.runId)) releaseManagedAgyLease({ releaseAgyLease });

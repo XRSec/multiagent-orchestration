@@ -1,13 +1,70 @@
 /**
  * Purpose: Normalizes inconsistent agy ACP tool frames and backfills out-of-band MCP outputs.
  * Context: Unifies session/new (call_mcp_tool) and session/load (mcp_<server>_<tool>) formats with allowlist enforcement.
- * Exports/Usage: Export RawAcpToolFrame, canonicalizeJson, McpToolResultBucket, and AgyToolEventNormalizer.
+ * Exports/Usage: Export RawAcpToolFrame, canonicalizeJson, detectToolOutputFailure, McpToolResultBucket, and AgyToolEventNormalizer.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../contracts.ts.
  */
 import type { NormalizedToolCall } from '../contracts.ts';
 
 const DEFAULT_MAX_CACHED_CALLS = 2_000;
 const DEFAULT_MAX_BUCKET_ENTRIES = 1_000;
+const SOFT_TOOL_ERROR_PREFIX_RE =
+  /^(?:Encountered error in step execution:|(?:Error:\s*)?codemode execution timed out\b)/i;
+
+function isNonEmptyFieldValue(val: unknown): boolean {
+  if (val === undefined || val === null) return false;
+  if (typeof val === 'string') return val.trim().length > 0;
+  if (typeof val === 'number') return !Number.isNaN(val);
+  return true;
+}
+
+function hasNonEmptyErrorValue(err: unknown): boolean {
+  if (err === undefined || err === null) return false;
+  if (typeof err === 'string') return err.trim().length > 0;
+  if (typeof err !== 'object') return Boolean(err);
+  if (Array.isArray(err)) return err.length > 0;
+  const rec = err as Record<string, unknown>;
+  return Object.keys(rec).some((key) => isNonEmptyFieldValue(rec[key]));
+}
+
+function tryParseJsonPayload(trimmed: string): unknown | undefined {
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return parsed !== null && typeof parsed === 'object' ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isFailureString(raw: string, depth: number): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (SOFT_TOOL_ERROR_PREFIX_RE.test(trimmed)) return true;
+  const parsed = tryParseJsonPayload(trimmed);
+  return parsed !== undefined ? isFailureOutputPayload(parsed, depth + 1) : false;
+}
+
+function isFailureOutputPayload(output: unknown, depth = 0): boolean {
+  if (output === undefined || output === null || depth > 5) return false;
+  if (typeof output === 'string') return isFailureString(output, depth);
+  if (Array.isArray(output)) return output.some((item) => isFailureOutputPayload(item, depth + 1));
+  if (typeof output !== 'object') return false;
+  const rec = output as Record<string, unknown>;
+  if (rec.isError === true || rec.is_error === true) return true;
+  if (rec.content !== undefined && isFailureOutputPayload(rec.content, depth + 1)) return true;
+  return typeof rec.text === 'string' && isFailureOutputPayload(rec.text, depth + 1);
+}
+
+export function detectToolOutputFailure(
+  output: unknown,
+  rawStep?: { status?: string; error?: unknown },
+): boolean {
+  const upperStatus = typeof rawStep?.status === 'string' ? rawStep.status.trim().toUpperCase() : '';
+  if (upperStatus === 'ERROR' || upperStatus === 'FAILED') return true;
+  if (hasNonEmptyErrorValue(rawStep?.error)) return true;
+  return isFailureOutputPayload(output);
+}
 
 export interface RawAcpToolFrame {
   toolCallId: string;
@@ -15,6 +72,7 @@ export interface RawAcpToolFrame {
   title?: string;
   kind?: string;
   status?: string;
+  error?: unknown;
   rawInput?: unknown;
   input?: unknown;
   arguments?: unknown;
@@ -224,7 +282,7 @@ export class AgyToolEventNormalizer {
     const rawName = (frame.name ?? frame.title ?? '').trim();
     const rawInput = frame.rawInput ?? frame.input ?? frame.arguments;
     const identity = this.resolveIdentity(frame.toolCallId, rawName, rawInput, existing);
-    const status = normalizeStatus(frame.status, existing?.status ?? 'pending');
+    let status = normalizeStatus(frame.status, existing?.status ?? 'pending');
     let output = extractFrameOutput(frame) ?? existing?.output;
 
     if (
@@ -235,6 +293,10 @@ export class AgyToolEventNormalizer {
       this.resultBucket
     ) {
       output = this.resultBucket.consume(identity.serverName, identity.toolName, identity.arguments);
+    }
+
+    if (status === 'completed' && detectToolOutputFailure(output, frame)) {
+      status = 'failed';
     }
 
     const normalized: NormalizedToolCall = {

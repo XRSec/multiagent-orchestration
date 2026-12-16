@@ -10,11 +10,20 @@ import path from 'node:path';
 import type { QuotaBucketStatus, QuotaGroupStatus, QuotaPoolKind } from '../contracts.ts';
 
 const AGY_USAGE_TIMEOUT_MS = 15_000;
+const ACCESS_DENIED_ERR_RE =
+  /\b(?:http\s*)?403\b|access[_\s-]*denied|permission[_\s-]*denied|user_model_access_denied/i;
 
 export interface AgyUsageProbeResult {
   readonly ok: boolean;
   readonly quotaGroups: readonly QuotaGroupStatus[];
   readonly error?: string;
+  readonly accessDenied?: boolean;
+  readonly errorKind?: 'access_denied' | 'probe_failed';
+}
+
+export function isAgyUsageAccessDeniedError(errOrText: unknown): boolean {
+  const text = errOrText instanceof Error ? errOrText.message : typeof errOrText === 'string' ? errOrText : '';
+  return text.length > 0 && ACCESS_DENIED_ERR_RE.test(text);
 }
 
 export interface AgyIdentityPaths {
@@ -46,6 +55,8 @@ interface RawUsageGroup {
 
 interface RawUsageEnvelope {
   status?: unknown;
+  error?: unknown;
+  message?: unknown;
   command?: { data?: { groups?: unknown } };
 }
 
@@ -78,13 +89,20 @@ export function classifyAgyQuotaPool(groupName: string): QuotaPoolKind {
   return 'other';
 }
 
+function normalizePositiveEpochNumber(num: number): string | null {
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const ms = num < 1e12 ? num * 1_000 : num;
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) && date.getUTCFullYear() > 1970 ? date.toISOString() : null;
+}
+
 export function normalizeAgyResetTime(raw: unknown): string | null {
+  if (typeof raw === 'number') return normalizePositiveEpochNumber(raw);
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
-    const num = Number(trimmed);
-    if (!Number.isFinite(num) || num <= 0) return null;
+    return normalizePositiveEpochNumber(Number(trimmed));
   }
   if (/^0{1,4}-0?1-0?1(?:[T\s]|$)/.test(trimmed)) return null;
   const ms = Date.parse(trimmed);
@@ -208,7 +226,9 @@ export function parseAgyUsageJson(rawStdout: string): QuotaGroupStatus[] {
   if (!trimmed) return [];
   const parsed = extractUsageEnvelope(trimmed);
   if (parsed.status && parsed.status !== 'SUCCESS') {
-    throw new Error(`agy usage returned status "${String(parsed.status)}"`);
+    const extra = typeof parsed.message === 'string' ? parsed.message : typeof parsed.error === 'string' ? parsed.error : '';
+    const suffix = extra.trim() ? `: ${extra.trim()}` : '';
+    throw new Error(`agy usage returned status "${String(parsed.status)}"${suffix}`);
   }
   const groups = parsed.command?.data?.groups;
   if (!Array.isArray(groups)) return [];
@@ -295,7 +315,13 @@ export async function probeAgyUsage(
     return { ok: true, quotaGroups: parseAgyUsageJson(stdout) };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, quotaGroups: [], error: msg };
+    const accessDenied = isAgyUsageAccessDeniedError(msg);
+    return {
+      ok: false,
+      quotaGroups: [],
+      error: msg,
+      ...(accessDenied ? { accessDenied: true, errorKind: 'access_denied' as const } : {}),
+    };
   }
 }
 

@@ -159,17 +159,53 @@ export function enrichDaemonHealth(
   };
 }
 
+function countActiveDispatchJobsSafe(deps: {
+  readonly countActiveDispatchJobs?: () => number;
+  readonly db?: { prepare: (sql: string) => { get: () => unknown } };
+}): number {
+  if (deps.countActiveDispatchJobs) {
+    try {
+      const count = deps.countActiveDispatchJobs();
+      return Number.isFinite(count) && count > 0 ? count : 0;
+    } catch {
+      return 0;
+    }
+  }
+  if (!deps.db) return 0;
+  try {
+    const row = deps.db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM group_dispatch_jobs WHERE status IN ('running', 'queued', 'waiting_lead_answer', 'waiting_answer', 'blocked_by_conflict')",
+      )
+      .get() as { cnt?: unknown } | undefined;
+    return typeof row?.cnt === 'number' && Number.isFinite(row.cnt) ? row.cnt : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function buildDaemonHealthWithRuntime(
   baseHealth: BaseDaemonHealth,
   deps: {
-    readonly sessionPool: Pick<RuntimePoolHealthView, 'isBrokerBacked' | 'stateDir' | 'activeSessionCount' | 'listLiveDaemonSessionIds'>;
+    readonly sessionPool: Pick<RuntimePoolHealthView, 'isBrokerBacked' | 'stateDir' | 'activeSessionCount' | 'listLiveDaemonSessionIds'> & {
+      listActiveTurnSnapshots?: () => readonly unknown[];
+    };
     readonly managedHarnessManager?: Pick<ManagedHarnessManager, 'listManagedHarnesses'>;
     readonly companionRunner?: Pick<BrokerCompanionSessionRunner, 'listLiveDaemonSessionIds'>;
+    readonly countActiveDispatchJobs?: () => number;
+    readonly db?: { prepare: (sql: string) => { get: () => unknown } };
     readonly stateDir?: string;
   },
 ): DaemonHealthSnapshot {
   const activeSessions = Math.max(baseHealth.activeSessions, collectLocalLiveSessionIds(deps).size);
-  return enrichDaemonHealth({ ...baseHealth, activeSessions }, deps.sessionPool, deps.stateDir);
+  const runningTurns = deps.sessionPool.listActiveTurnSnapshots?.().length ?? 0;
+  const activeManagedRuns = deps.managedHarnessManager?.listManagedHarnesses?.().filter((r) => r.status === 'running').length ?? 0;
+  const activeDispatchJobs = countActiveDispatchJobsSafe(deps);
+  return enrichDaemonHealth(
+    { ...baseHealth, activeSessions, runningTurns, activeManagedRuns, activeDispatchJobs },
+    deps.sessionPool,
+    deps.stateDir,
+  );
 }
 
 export async function countActiveRuntimeSessions(deps: RuntimeControlDeps): Promise<number> {

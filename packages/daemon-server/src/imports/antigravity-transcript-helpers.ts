@@ -12,11 +12,12 @@ export interface RawTranscriptStep {
   step_index?: number;
   source?: string;
   type?: string;
+  readonly status?: string;
   created_at?: string;
   content?: string;
   model?: string;
   thinking?: string;
-  error?: string;
+  readonly error?: unknown;
   tool_calls?: Array<{ name?: string; args?: unknown }>;
 }
 

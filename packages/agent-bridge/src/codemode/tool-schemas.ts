@@ -99,7 +99,7 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
   board_read: {
     name: 'board_read',
     signature: 'board_read({ preset?, conversationId?, cwd?, fields?, excludeFields?, entryLimit? })',
-    description: 'Read filtered/projected Group Blackboard state (same-cwd cross-session allowed; cross-cwd needs mbot-control).',
+    description: 'Read filtered/projected Group Blackboard state (same-cwd cross-session allowed; cross-cwd needs mbot-control). Note: preset="affairs_only" returns a bucketed object { affairs: { inProgress, awaitingVerify, todo }, workflow?: { activeRun } } without done/dropped; pass fields: ["affairs.done"] or preset: "full" for completed/dropped history.',
     inputSchema: obj({
       preset: { type: 'string', enum: ['compact', 'affairs_only', 'worker_brief', 'verifier_audit', 'distiller', 'full'] },
       conversationId: STR,
@@ -243,8 +243,8 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
   },
   dispatch_job: {
     name: 'dispatch_job',
-    signature: 'dispatch_job({ target, delivery?: "new"|"queue"|"steer"|"preempt", mode?: "read_only"|"write", writePaths?, title, brief, affairKey?, harness?, model?, waveId?, wakePolicy?: "each"|"on_error_or_wave_idle"|"never", repoRoot? })',
-    description: 'Dispatch a non-blocking job to a group partner or worker with optional path leases, wave grouping, and canonical repo root selection.',
+    signature: 'dispatch_job({ target, delivery?: "new"|"queue"|"steer"|"preempt", mode?: "read_only"|"write", writePaths?, title, brief, affairKey?, harness?, model?, waveId?, wakePolicy?: "each"|"on_error_or_wave_idle"|"never", repoRoot?, forceRetry? })',
+    description: 'Dispatch a non-blocking job to a group partner or worker with optional path leases, wave grouping, canonical repo root selection, and forceRetry wave-deduplication override.',
     inputSchema: obj({
       target: STR,
       delivery: { type: 'string', enum: ['new', 'queue', 'steer', 'preempt'] },
@@ -258,6 +258,7 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
       waveId: STR,
       wakePolicy: { type: 'string', enum: ['each', 'on_error_or_wave_idle', 'never'] },
       repoRoot: STR,
+      forceRetry: BOOL,
     }, ['target', 'title', 'brief']),
   },
   manage_job: {

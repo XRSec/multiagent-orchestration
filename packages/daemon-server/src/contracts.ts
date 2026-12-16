@@ -398,6 +398,9 @@ export interface DaemonHealthSnapshot {
   keepDaemonAlive: boolean;
   daemonPid: number;
   activeSessions: number;
+  runningTurns?: number;
+  activeManagedRuns?: number;
+  activeDispatchJobs?: number;
   latestSeq: number;
   partnerCount: number;
   version?: string;

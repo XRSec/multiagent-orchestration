@@ -28,6 +28,11 @@ const AUTH_SIGNAL_PATTERN =
 const EXPLICIT_REJECT_PATTERN = /auth_rejected|invalid_client|access_denied|unauthorized/i;
 const TRANSIENT_AUTH_RACE_PATTERN = /authentication\s+required/i;
 const VERIFICATION_URL_PATTERN = /https:\/\/[^\s"'<>]+/i;
+const ENV_NODE_MISSING_PATTERN = /env:\s*node:\s*no\s+such\s+file\s+or\s+directory/i;
+const SPAWN_NODE_MISSING_PATTERN =
+  /(?:spawn\s+node\s+enoent|\benoent\b[^.\n]*\bnode\b|\bnode\b[^.\n]*\benoent\b|'node'\s+is\s+not\s+recognized|\bnode(?:\.exe)?\s+(?:not\s+found|missing|was\s+not\s+found))/i;
+
+export const AGY_MISSING_NODE_CODE = 'AGY_NODE_NOT_FOUND';
 
 export class AgyAuthError extends Error {
   readonly code: string;
@@ -104,7 +109,24 @@ function resolveVerificationUrlHint(rec: Record<string, unknown>): string | unde
 }
 
 function captureStructuredHints(rec: Record<string, unknown>, out: ScannedAuthData): void {
-  out.reason ??= readNonEmptyString(rec.reason) ?? readNonEmptyString(rec.error);
+  const priorityTexts = [
+    readNonEmptyString(rec.detail),
+    readNonEmptyString(rec.details),
+    readNonEmptyString(rec.error_description),
+    readNonEmptyString(rec.description),
+    readNonEmptyString(rec.message),
+    readNonEmptyString(rec.hint),
+    readNonEmptyString(rec.reason),
+    readNonEmptyString(rec.error),
+    readNonEmptyString(rec.status),
+  ];
+  for (const text of priorityTexts) {
+    if (text && !out.texts.includes(text)) out.texts.unshift(text);
+  }
+  out.reason ??=
+    readNonEmptyString(rec.reason) ??
+    readNonEmptyString(rec.error) ??
+    readNonEmptyString(rec.code);
   out.verificationUrl ??= resolveVerificationUrlHint(rec);
   if (rec.requiresReauth === true || rec.reauthRequired === true) {
     out.explicitReauth = true;
@@ -137,9 +159,30 @@ function buildDiagnosticMessage(rawMessage: string, scanned: ScannedAuthData): s
     if (!clean || base.includes(clean) || extraParts.includes(clean)) continue;
     if (clean.startsWith('http://') || clean.startsWith('https://')) continue;
     extraParts.push(clean);
-    if (extraParts.length >= 2) break;
+    if (extraParts.length >= 3) break;
   }
   return extraParts.length > 0 ? `${base} (${extraParts.join('; ')})` : base;
+}
+
+export function isMissingNodeError(err: unknown): boolean {
+  const { message, data } = extractRawErrorFields(err);
+  const scanned: ScannedAuthData = { texts: [] };
+  scanDataRecursive(data, scanned, new Set(), 0);
+  const extra = err && typeof err === 'object' ? (err as { code?: unknown; path?: unknown; syscall?: unknown }) : {};
+  const errCode = typeof extra.code === 'string' ? extra.code : undefined;
+  const errPath = typeof extra.path === 'string' ? extra.path : undefined;
+  const errSyscall = typeof extra.syscall === 'string' ? extra.syscall : undefined;
+  const combined = [message, ...scanned.texts, errPath ?? '', errSyscall ?? ''].filter(Boolean).join('\n');
+  if (ENV_NODE_MISSING_PATTERN.test(combined) || SPAWN_NODE_MISSING_PATTERN.test(combined)) return true;
+  return errCode === 'ENOENT' && (errPath === 'node' || errSyscall === 'spawn node' || /\bnode(?:\.exe)?\b/i.test(combined));
+}
+
+export function formatMissingNodeDiagnostic(err: unknown): string {
+  const { message, data } = extractRawErrorFields(err);
+  const scanned: ScannedAuthData = { texts: [] };
+  scanDataRecursive(data, scanned, new Set(), 0);
+  const detail = buildDiagnosticMessage(message, scanned);
+  return `Node.js runtime not found in PATH (${detail}). Install Node.js (>= 22.18) or add node to PATH; this is not an API key or login failure.`;
 }
 
 function extractRawErrorFields(err: unknown): { rpcCode?: number; message: string; data?: unknown } {
@@ -148,11 +191,12 @@ function extractRawErrorFields(err: unknown): { rpcCode?: number; message: strin
   }
   const rec = asObjRecord(err);
   if (err instanceof Error) {
-    const extra = err as Error & { code?: unknown; data?: unknown };
+    const extra = err as Error & { code?: unknown; data?: unknown; cause?: unknown };
+    const causeData = extra.data ?? (extra.cause ? extractRawErrorFields(extra.cause).data : undefined);
     return {
       rpcCode: typeof extra.code === 'number' ? extra.code : undefined,
       message: err.message,
-      data: extra.data,
+      data: causeData,
     };
   }
   if (rec) {
@@ -167,6 +211,7 @@ function extractRawErrorFields(err: unknown): { rpcCode?: number; message: strin
 
 export function extractAgyAuthDiagnostics(err: unknown): AgyAuthErrorDiagnostics | undefined {
   if (err instanceof AgyAuthError) return err.diagnostics;
+  if (isMissingNodeError(err)) return undefined;
   const { rpcCode, message, data } = extractRawErrorFields(err);
   const scanned: ScannedAuthData = { texts: [] };
   scanDataRecursive(data, scanned, new Set(), 0);
@@ -188,6 +233,7 @@ export function extractAgyAuthDiagnostics(err: unknown): AgyAuthErrorDiagnostics
 }
 
 export function isTransientAgyAuthRaceError(err: unknown): boolean {
+  if (isMissingNodeError(err)) return false;
   if (err instanceof AgyAuthError && err.reauthKind !== 'auth_rejected') return false;
   const diag = extractAgyAuthDiagnostics(err);
   if (!diag || diag.reauthKind !== 'auth_rejected') return false;
@@ -202,6 +248,12 @@ export function isTransientAgyAuthRaceError(err: unknown): boolean {
 
 export function toAgyAuthError(err: unknown): Error {
   if (err instanceof AgyAuthError) return err;
+  if (isMissingNodeError(err)) {
+    return Object.assign(new Error(formatMissingNodeDiagnostic(err), { cause: err }), {
+      code: AGY_MISSING_NODE_CODE,
+      missingNode: true,
+    });
+  }
   const diagnostics = extractAgyAuthDiagnostics(err);
   if (diagnostics) return new AgyAuthError(diagnostics, err);
   return err instanceof Error ? err : new Error(String(err));
@@ -211,6 +263,9 @@ export function buildAgyTurnErrorPayload(
   turnId: string,
   err: Error,
 ): Extract<DistributiveEventPayload, { kind: 'turn_error' }> {
+  if (isMissingNodeError(err)) {
+    return { turnId, kind: 'turn_error', code: AGY_MISSING_NODE_CODE, message: formatMissingNodeDiagnostic(err) };
+  }
   const authDiagnostics = extractAgyAuthDiagnostics(err);
   if (authDiagnostics) {
     return {
@@ -230,5 +285,9 @@ export function buildAgyTurnErrorPayload(
       : typeof coded === 'string' && coded.trim()
         ? coded.trim()
         : 'PROMPT_FAILED';
-  return { turnId, kind: 'turn_error', code, message: sanitizeAgyAuthText(err.message) };
+  const { data } = extractRawErrorFields(err);
+  const scanned: ScannedAuthData = { texts: [] };
+  scanDataRecursive(data, scanned, new Set(), 0);
+  const message = scanned.texts.length > 0 ? buildDiagnosticMessage(err.message, scanned) : sanitizeAgyAuthText(err.message);
+  return { turnId, kind: 'turn_error', code, message };
 }

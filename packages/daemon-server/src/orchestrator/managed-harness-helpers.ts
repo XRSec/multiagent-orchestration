@@ -31,6 +31,8 @@ import type {
   SpawnManagedHarnessInput,
 } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
+import { recordPassiveAgyAccountFailure } from './agy-account-failover.ts';
+import { buildFailedRunRecord } from './managed-harness-event-helpers.ts';
 import {
   mergeConversationExtraDirsIntoArtifact,
   type ResolvedManagedPartnerDefinition,
@@ -408,4 +410,27 @@ export function isTransientBrokerDisconnectError(err: unknown): boolean {
   }
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
   return TRANSIENT_DISCONNECT_PATTERNS.some((pat) => msg.includes(pat));
+}
+
+export function handleManagedRunFailure(params: {
+  readonly closing: boolean;
+  readonly err: unknown;
+  readonly current: ManagedHarnessRunRecord | undefined;
+  readonly engineService?: EngineService;
+  readonly persistAndEmit: (record: ManagedHarnessRunRecord) => void;
+  readonly cleanupActiveRun: (closeSession: boolean) => void;
+}): void {
+  if (params.closing || isTransientBrokerDisconnectError(params.err)) {
+    params.cleanupActiveRun(false);
+    return;
+  }
+  const current = params.current;
+  if (current && current.status === 'running') {
+    const msg = params.err instanceof Error ? params.err.message : String(params.err);
+    if (current.harness === 'agy') {
+      recordPassiveAgyAccountFailure(params.engineService?.agyAccountPool, current.agyAccountId, msg);
+    }
+    params.persistAndEmit(buildFailedRunRecord(current, msg));
+  }
+  params.cleanupActiveRun(true);
 }

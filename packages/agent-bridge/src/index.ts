@@ -18,6 +18,7 @@ export {
   type MaterializeSkillEntry,
 } from './compiler/skill-projection-helper.ts';
 export * from './gateway/index.ts';
+export { detectToolOutputFailure } from './gateway/tool-normalizer.ts';
 export * from './harness/index.ts';
 export { sanitizeClaudeSessionName } from './harness/claude-code-stdio-transport.ts';
 export * from './daemon/index.ts';

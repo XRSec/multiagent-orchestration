@@ -19,6 +19,8 @@ import type {
   OpenPartnerSessionRequest,
 } from '@multiagent/agent-bridge/contracts';
 import type { CallbackDeliveryRecord, CastorProbeResult } from '../src/contracts.ts';
+import { CallbackDispatcher } from '../src/callbacks/callback-dispatcher.ts';
+import { isTransientMcpToolError } from '../src/callbacks/callback-mcp-client.ts';
 import { createDaemonHttpServer } from '../src/http/index.ts';
 import { MbotDaemonService } from '../src/orchestrator/index.ts';
 import { runCleanups } from './helpers/broker-cleanup.ts';
@@ -155,8 +157,13 @@ async function httpJson<T = Record<string, unknown>>(
   return { status: res.status, json: (await res.json()) as T };
 }
 
-async function startMockMcpServer(options?: { sseMode?: boolean; chatsCount?: number }) {
+async function startMockMcpServer(options?: {
+  sseMode?: boolean;
+  chatsCount?: number;
+  onToolCall?: (toolName: string, callIndex: number) => Record<string, unknown> | undefined;
+}) {
   const calls: Array<{ method: string; params?: Record<string, unknown>; sessionId?: string | null; headers: http.IncomingHttpHeaders }> = [];
+  let toolCallIndex = 0;
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(typeof c === 'string' ? Buffer.from(c) : c);
@@ -176,7 +183,11 @@ async function startMockMcpServer(options?: { sseMode?: boolean; chatsCount?: nu
       result = { tools: [{ name: 'castor_chat' }, { name: 'castor_find_chats' }] };
     } else if (body.method === 'tools/call') {
       const toolName = String(body.params?.name ?? '');
-      if (toolName === 'castor_find_chats') {
+      const currentIndex = ++toolCallIndex;
+      const customResult = options?.onToolCall?.(toolName, currentIndex);
+      if (customResult !== undefined) {
+        result = customResult;
+      } else if (toolName === 'castor_find_chats') {
         const count = options?.chatsCount ?? 2;
         result = { content: [{ type: 'text', text: JSON.stringify({ chats: Array.from({ length: count }, (_, i) => ({ id: `chat_${i}` })) }) }] };
       } else {
@@ -679,5 +690,89 @@ describe('Track T109: Dedicated Castor & Extensible Task Callbacks', () => {
     const statusJson = JSON.parse(statusRes.json.result.content[0].text) as { messages: Array<{ content: string }> };
     assert.equal(statusJson.messages.length, 3);
     assert.equal(statusJson.messages[statusJson.messages.length - 1].content, 'FRESH_REPLY_AFTER_215_MESSAGES');
+  });
+
+  it('retries transient MCP isError failures (e.g. Castor extension disconnect) and does not retry deterministic tool errors', async () => {
+    for (const sample of [
+      'Chrome extension is not connected to Castor daemon',
+      'Request timed out after 15000ms',
+      'Upstream gateway timeout',
+      'connect ECONNREFUSED 127.0.0.1:18961',
+      'read ECONNRESET',
+      'TypeError: fetch failed',
+      'Castor bridge disconnected',
+      'HTTP 502 Bad Gateway',
+      '503 Service Unavailable',
+      '504 Gateway Timeout',
+      'Service temporarily unavailable',
+    ]) {
+      assert.equal(isTransientMcpToolError(sample), true, `expected transient: ${sample}`);
+    }
+    for (const sample of [
+      'invalid chat_id: chat_missing',
+      'invalid chat_id: 15023',
+      'Permission denied for castor_chat',
+      'Missing required argument: prompt',
+      'MCP tool returned isError=true.',
+    ]) {
+      assert.equal(isTransientMcpToolError(sample), false, `expected non-transient: ${sample}`);
+    }
+
+    const basePayload = {
+      source: 'mbot' as const,
+      callbackId: 'cb_t176',
+      label: 'T176 Retry Test',
+      status: 'completed' as const,
+      summary: '[MBot Callback] T176 retry verification',
+      conversationId: 'conv_t176',
+      runId: null,
+      hop: 1 as const,
+      timestamp: new Date().toISOString(),
+    };
+
+    const transientMock = await startMockMcpServer({
+      onToolCall: (_toolName, callIndex) => {
+        if (callIndex <= 2) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'Chrome extension is not connected to Castor daemon' }],
+          };
+        }
+        return undefined;
+      },
+    });
+    const deterministicMock = await startMockMcpServer({
+      onToolCall: () => ({
+        isError: true,
+        content: [{ type: 'text', text: 'invalid chat_id: chat_nonexistent' }],
+      }),
+    });
+
+    const dispatcher = new CallbackDispatcher({ retryDelaysMs: [10, 20, 30] });
+    cleanups.push(() => dispatcher.close());
+
+    const retryEvents: Array<{ attempt: number; errMsg: string }> = [];
+    const recovered = await dispatcher.deliverWithRetry(
+      { kind: 'castor', channelId: 'castor', mcpUrl: transientMock.url, chatId: 'chat_t176' },
+      basePayload,
+      (attempt, errMsg) => retryEvents.push({ attempt, errMsg }),
+    );
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.attempts, 3);
+    assert.equal(retryEvents.length, 2);
+    assert.match(retryEvents[0].errMsg, /Chrome extension is not connected to Castor daemon/);
+    assert.equal(transientMock.calls.filter((c) => c.method === 'tools/call').length, 3);
+
+    const deterministicRetries: number[] = [];
+    const failed = await dispatcher.deliverWithRetry(
+      { kind: 'castor', channelId: 'castor', mcpUrl: deterministicMock.url, chatId: 'chat_nonexistent' },
+      basePayload,
+      (attempt) => deterministicRetries.push(attempt),
+    );
+    assert.equal(failed.ok, false);
+    assert.equal(failed.attempts, 1);
+    assert.equal(deterministicRetries.length, 0);
+    assert.match(failed.errorMessage ?? '', /invalid chat_id: chat_nonexistent/);
+    assert.equal(deterministicMock.calls.filter((c) => c.method === 'tools/call').length, 1);
   });
 });

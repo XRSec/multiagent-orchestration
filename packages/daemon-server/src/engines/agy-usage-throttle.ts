@@ -13,9 +13,17 @@ export const IDLE_USAGE_TTL_MS = 12 * 60 * 60_000;
 export const RESET_BOUNDARY_MIN_INTERVAL_MS = 5 * 60_000;
 export const FAILURE_BACKOFF_INITIAL_MS = 5 * 60_000;
 export const FAILURE_BACKOFF_MAX_MS = 60 * 60_000;
+export const ACCESS_DENIED_COOLDOWN_MS = 30 * 60_000;
 export const AGY_USAGE_THROTTLE_FILENAME = 'usage-throttle.json';
 
 const MAX_RESET_TIMESTAMPS = 16;
+const ACCESS_DENIED_ERR_RE =
+  /\b(?:http\s*)?403\b|access[_\s-]*denied|permission[_\s-]*denied|user_model_access_denied/i;
+
+export function isAgyAccessDeniedError(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return text.length > 0 && ACCESS_DENIED_ERR_RE.test(text);
+}
 
 const EMPTY_THROTTLE_STATE: AgyUsageThrottleState = {
   checkedAtMs: 0,
@@ -31,12 +39,15 @@ export interface AgyUsageThrottleState {
   readonly ok: boolean;
   readonly consecutiveFailures: number;
   readonly resetTimesMs: readonly number[];
+  readonly deniedUntilMs?: number;
+  readonly denyReason?: string;
 }
 
 export interface AgyUsageRefreshDecision {
   readonly shouldRefresh: boolean;
   readonly reason: string;
   readonly retryAfterMs?: number;
+  readonly circuitBreaker?: 'access_denied';
 }
 
 export function computeAgyUsageFailureBackoffMs(consecutiveFailures: number): number {
@@ -77,6 +88,14 @@ export function shouldRefreshAgyUsage(input: {
   const nowMs = input.nowMs ?? Date.now();
   const state = input.state;
   if (!state || state.checkedAtMs <= 0) return { shouldRefresh: true, reason: 'no-state' };
+  if (typeof state.deniedUntilMs === 'number' && state.deniedUntilMs > nowMs && state.checkedAtMs <= nowMs) {
+    return {
+      shouldRefresh: false,
+      reason: 'failure-backoff',
+      retryAfterMs: state.deniedUntilMs - nowMs,
+      circuitBreaker: 'access_denied',
+    };
+  }
   if (state.checkedAtMs > nowMs) return { shouldRefresh: true, reason: 'clock-skew' };
   const age = nowMs - state.checkedAtMs;
   if (!state.ok) return evaluateFailureBackoff(state, age);
@@ -100,9 +119,9 @@ function normalizeResetTimesMs(values: readonly unknown[]): number[] {
 function parseResetTimeMs(raw: unknown): number | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || /^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return null;
   const ms = Date.parse(trimmed);
-  return Number.isFinite(ms) && ms > 0 ? ms : null;
+  return Number.isFinite(ms) && ms > 0 && new Date(ms).getUTCFullYear() > 1970 ? ms : null;
 }
 
 function extractResetTimesMs(quotaGroups?: readonly QuotaGroupStatus[]): number[] {
@@ -143,12 +162,16 @@ export function readAgyUsageThrottleState(accountDir: string): AgyUsageThrottleS
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const rec = raw as Record<string, unknown>;
+    const deniedUntilMs = parseNonNegativeMs(rec.deniedUntilMs);
+    const denyReason = typeof rec.denyReason === 'string' && rec.denyReason.trim() ? rec.denyReason.trim() : undefined;
     return {
       checkedAtMs: parseNonNegativeMs(rec.checkedAtMs),
       lastActivityAtMs: parseNonNegativeMs(rec.lastActivityAtMs),
       ok: typeof rec.ok === 'boolean' ? rec.ok : true,
       consecutiveFailures: Math.floor(parseNonNegativeMs(rec.consecutiveFailures)),
       resetTimesMs: Array.isArray(rec.resetTimesMs) ? normalizeResetTimesMs(rec.resetTimesMs) : [],
+      ...(deniedUntilMs > 0 ? { deniedUntilMs } : {}),
+      ...(denyReason ? { denyReason } : {}),
     };
   } catch {
     return null;
@@ -165,10 +188,19 @@ export function recordAgyUsageActivity(accountDir: string, nowMs = Date.now()): 
 
 export function recordAgyUsageProbeResult(
   accountDir: string,
-  input: { readonly ok: boolean; readonly quotaGroups?: readonly QuotaGroupStatus[]; readonly nowMs?: number },
+  input: {
+    readonly ok: boolean;
+    readonly quotaGroups?: readonly QuotaGroupStatus[];
+    readonly nowMs?: number;
+    readonly error?: string;
+    readonly accessDenied?: boolean;
+    readonly cooldownMs?: number;
+  },
 ): AgyUsageThrottleState {
   const nowMs = input.nowMs ?? Date.now();
   const prev = readAgyUsageThrottleState(accountDir) ?? EMPTY_THROTTLE_STATE;
+  const isAccessDenied = !input.ok && (input.accessDenied === true || isAgyAccessDeniedError(input.error));
+  const deniedCooldownMs = Math.max(60_000, input.cooldownMs ?? ACCESS_DENIED_COOLDOWN_MS);
   const next: AgyUsageThrottleState = input.ok
     ? {
         checkedAtMs: nowMs,
@@ -183,22 +215,33 @@ export function recordAgyUsageProbeResult(
         ok: false,
         consecutiveFailures: prev.consecutiveFailures + 1,
         resetTimesMs: prev.resetTimesMs,
+        ...(isAccessDenied ? { deniedUntilMs: nowMs + deniedCooldownMs, denyReason: 'access_denied' } : {}),
       };
   writeThrottleStateAtomic(accountDir, next);
   return next;
 }
 
-export function recordAgyUsageFailure(accountDir: string, nowMs = Date.now()): AgyUsageThrottleState {
-  return recordAgyUsageProbeResult(accountDir, { ok: false, nowMs });
+export function recordAgyUsageAccessDenied(
+  accountDir: string,
+  error = 'HTTP 403 Access Denied',
+  nowMs = Date.now(),
+  cooldownMs = ACCESS_DENIED_COOLDOWN_MS,
+): AgyUsageThrottleState {
+  return recordAgyUsageProbeResult(accountDir, { ok: false, error, accessDenied: true, nowMs, cooldownMs });
+}
+
+export function recordAgyUsageFailure(accountDir: string, nowMs = Date.now(), error?: string): AgyUsageThrottleState {
+  return recordAgyUsageProbeResult(accountDir, { ok: false, nowMs, ...(error !== undefined ? { error } : {}) });
 }
 
 export function clearAgyUsageFailureBackoff(accountDir: string): void {
   const prev = readAgyUsageThrottleState(accountDir);
-  if (!prev || (prev.ok && prev.consecutiveFailures <= 0)) return;
+  if (!prev || (prev.ok && prev.consecutiveFailures <= 0 && !prev.deniedUntilMs)) return;
   writeThrottleStateAtomic(accountDir, {
-    ...prev,
     checkedAtMs: 0,
+    lastActivityAtMs: prev.lastActivityAtMs,
     ok: true,
     consecutiveFailures: 0,
+    resetTimesMs: prev.resetTimesMs,
   });
 }

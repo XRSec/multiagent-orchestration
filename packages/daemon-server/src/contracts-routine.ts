@@ -5,7 +5,13 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), zod, and @multiagent/agent-bridge/contracts.
  */
 import { z } from 'zod';
-import { HarnessIdSchema, PartnerIdSchema, type HarnessId } from '@multiagent/agent-bridge/contracts';
+import {
+  EffortLevelSchema,
+  HarnessIdSchema,
+  PartnerIdSchema,
+  type EffortLevel,
+  type HarnessId,
+} from '@multiagent/agent-bridge/contracts';
 
 export const SCHEDULE_KINDS = ['interval', 'cron'] as const;
 export type ScheduleKind = (typeof SCHEDULE_KINDS)[number];
@@ -14,6 +20,21 @@ export const ScheduleKindSchema = z.enum(SCHEDULE_KINDS);
 export const ROUTINE_EXECUTION_MODES = ['llm', 'script'] as const;
 export type RoutineExecutionMode = (typeof ROUTINE_EXECUTION_MODES)[number];
 export const RoutineExecutionModeSchema = z.enum(ROUTINE_EXECUTION_MODES);
+
+export const ROUTINE_RUN_MODES = ['bound', 'persistent', 'fresh'] as const;
+export type RoutineRunMode = (typeof ROUTINE_RUN_MODES)[number];
+export const RoutineRunModeSchema = z.enum(ROUTINE_RUN_MODES);
+
+export function resolveEffectiveCreateRunMode(input: {
+  runMode?: RoutineRunMode;
+  conversationId?: string;
+  persistentSession?: boolean;
+}): RoutineRunMode {
+  if (input.runMode) return input.runMode;
+  const hasConv = (input.conversationId ?? '').trim().length > 0;
+  if (hasConv) return 'bound';
+  return input.persistentSession ? 'persistent' : 'bound';
+}
 
 export interface RoutineScriptConfig {
   readonly command: string;
@@ -43,6 +64,11 @@ export interface RoutineRecord {
   enabled: boolean;
   persistentSession: boolean;
   silentWhenIdle: boolean;
+  runMode?: RoutineRunMode;
+  cwd?: string | null;
+  modelOverride?: string | null;
+  effortLevel?: EffortLevel | null;
+  autoConversationId?: string | null;
   executionMode?: RoutineExecutionMode;
   scriptConfig?: RoutineScriptConfig;
   lastExitCode?: number | null;
@@ -60,8 +86,12 @@ export const CreateRoutineInputSchema = z
     name: z.string().trim().min(1).max(160),
     partnerId: PartnerIdSchema,
     harness: HarnessIdSchema.optional(),
-    conversationId: z.string().min(1),
+    runMode: RoutineRunModeSchema.optional(),
+    conversationId: z.string().optional().default(''),
     threadId: z.string().min(1).nullable().optional(),
+    cwd: z.string().trim().min(1).nullable().optional(),
+    modelOverride: z.string().trim().nullable().optional(),
+    effortLevel: EffortLevelSchema.nullable().optional(),
     prompt: z.string().default(''),
     executionMode: RoutineExecutionModeSchema.default('llm'),
     scriptConfig: RoutineScriptConfigSchema.optional(),
@@ -72,6 +102,10 @@ export const CreateRoutineInputSchema = z
     persistentSession: z.boolean().default(false),
     silentWhenIdle: z.boolean().default(true),
   })
+  .refine(
+    (d) => resolveEffectiveCreateRunMode(d) !== 'bound' || d.conversationId.trim().length > 0,
+    { message: 'Bound routine requires a non-empty conversationId.' },
+  )
   .refine(
     (d) =>
       d.scheduleKind === 'interval'
@@ -91,7 +125,15 @@ export type CreateRoutineInput = z.input<typeof CreateRoutineInputSchema>;
 
 export const UpdateRoutineInputSchema = z.object({
   name: z.string().trim().min(1).max(160).optional(),
+  partnerId: PartnerIdSchema.optional(),
   harness: HarnessIdSchema.optional(),
+  conversationId: z.string().optional(),
+  threadId: z.string().min(1).nullable().optional(),
+  runMode: RoutineRunModeSchema.optional(),
+  cwd: z.string().trim().min(1).nullable().optional(),
+  modelOverride: z.string().trim().nullable().optional(),
+  effortLevel: EffortLevelSchema.nullable().optional(),
+  autoConversationId: z.string().trim().min(1).nullable().optional(),
   prompt: z.string().optional(),
   executionMode: RoutineExecutionModeSchema.optional(),
   scriptConfig: RoutineScriptConfigSchema.optional(),

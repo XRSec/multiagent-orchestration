@@ -37,6 +37,7 @@ export interface DispatchJobInput {
   readonly waveId?: string;
   readonly wakePolicy?: DispatchWakePolicy;
   readonly repoRoot?: string;
+  readonly forceRetry?: boolean;
 }
 
 export interface ManageJobInput {
@@ -154,6 +155,14 @@ function validateEnum<T extends string>(value: unknown, allowed: ReadonlySet<T>,
   return value as T;
 }
 
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') {
+    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "${field}" must be a boolean.`);
+  }
+  return value;
+}
+
 function buildOptionalDispatchFields(input: DispatchJobInput): Partial<DispatchJobInput> {
   const out: Record<string, unknown> = {};
   const entries: Array<[string, unknown]> = [
@@ -166,6 +175,7 @@ function buildOptionalDispatchFields(input: DispatchJobInput): Partial<DispatchJ
     ['waveId', optionalNonEmptyString(input.waveId, 'waveId')],
     ['wakePolicy', validateEnum(input.wakePolicy, VALID_WAKE_POLICIES, 'wakePolicy')],
     ['repoRoot', optionalNonEmptyString(input.repoRoot, 'repoRoot')],
+    ['forceRetry', optionalBoolean(input.forceRetry, 'forceRetry')],
   ];
   for (const [key, value] of entries) {
     if (value !== undefined) out[key] = value;

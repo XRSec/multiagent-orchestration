@@ -544,6 +544,9 @@ describe('managed-harness-manager', () => {
         role: 'lo-worker',
         prompt: 'Survive restart',
       });
+      while ((await broker.client.listSessions()).find((s) => s.daemonSessionId === run.daemonSessionId)?.state !== 'running') {
+        await new Promise((r) => setTimeout(r, 5));
+      }
       controls[0]!.emit({ kind: 'text_delta', turnId: 'turn-1', delta: 'Part-A ' });
       await new Promise((r) => setTimeout(r, 40));
       await daemon1.close({ shutdownSessions: false });
@@ -650,21 +653,24 @@ describe('managed-harness-manager', () => {
       });
       localCleanups.push(() => manager.closeAll({ killSessions: true }));
 
-      const spawnPromise = manager.spawnManagedHarness({
+      const run = await manager.spawnManagedHarness({
         parentConversationId: 'conv-disc',
         harness: 'claude-code',
         role: 'lo-worker',
         prompt: 'Disconnect mid-sendPrompt',
       });
+      assert.equal(run.status, 'running');
       await sendPromptStarted;
       await client.closeClientOnly();
-      await assert.rejects(spawnPromise, /Broker client disconnected/);
+      await new Promise((r) => setTimeout(r, 40));
 
       const runs = managedStore.listRuns('conv-disc');
       assert.equal(runs.length, 1);
       assert.equal(runs[0]?.status, 'running');
       assert.equal(controls[0]?.closed, false);
       assert.equal(settledCalls.length, 0);
+      const steerRes = await manager.steerManagedHarness(run.runId, 'after disconnect');
+      assert.equal(steerRes.outcome, 'not_running');
 
       // Also verify closeAll({ killSessions: false }) detaches listeners without closing broker session or failing SQLite row
       const { client: client2 } = await startTestBroker(stateDir2, {

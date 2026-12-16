@@ -4,13 +4,16 @@
  * Exports/Usage: Re-exported from './index.ts' for daemonClient, daemonStore, and features/routines/* views.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true).
  */
-import type { HarnessId } from './index.ts';
+import type { EffortLevel, HarnessId } from './index.ts';
 
 export const SCHEDULE_KINDS = ['interval', 'cron'] as const;
 export type ScheduleKind = (typeof SCHEDULE_KINDS)[number];
 
 export const ROUTINE_EXECUTION_MODES = ['llm', 'script'] as const;
 export type RoutineExecutionMode = (typeof ROUTINE_EXECUTION_MODES)[number];
+
+export const ROUTINE_RUN_MODES = ['bound', 'persistent', 'fresh'] as const;
+export type RoutineRunMode = (typeof ROUTINE_RUN_MODES)[number];
 
 export interface RoutineScriptConfig {
   readonly command: string;
@@ -26,6 +29,11 @@ export interface RoutineRecord {
   harness: HarnessId;
   conversationId: string;
   threadId: string | null;
+  runMode?: RoutineRunMode;
+  cwd?: string | null;
+  modelOverride?: string | null;
+  effortLevel?: EffortLevel | null;
+  autoConversationId?: string | null;
   prompt: string;
   scheduleKind: ScheduleKind;
   intervalMs?: number;
@@ -49,8 +57,12 @@ export interface CreateRoutineInput {
   name: string;
   partnerId: string;
   harness?: HarnessId;
-  conversationId: string;
+  conversationId?: string;
   threadId?: string | null;
+  runMode?: RoutineRunMode;
+  cwd?: string | null;
+  modelOverride?: string | null;
+  effortLevel?: EffortLevel | null;
   prompt?: string;
   executionMode?: RoutineExecutionMode;
   scriptConfig?: RoutineScriptConfig;
@@ -64,7 +76,14 @@ export interface CreateRoutineInput {
 
 export interface UpdateRoutineInput {
   name?: string;
+  partnerId?: string;
   harness?: HarnessId;
+  conversationId?: string;
+  threadId?: string | null;
+  runMode?: RoutineRunMode;
+  cwd?: string | null;
+  modelOverride?: string | null;
+  effortLevel?: EffortLevel | null;
   prompt?: string;
   executionMode?: RoutineExecutionMode;
   scriptConfig?: RoutineScriptConfig;

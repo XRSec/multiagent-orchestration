@@ -202,12 +202,17 @@ export function evaluateQueuedDrainCandidate(input: {
   return { action: 'launch' };
 }
 
+const DISPATCH_PATH_DISCIPLINE =
+  'File-read discipline: always pass absolute paths anchored at cwd to read_file/edit_file (never relative paths or %20-encoded URLs), and always ensure EndLine >= StartLine.';
+
 export function buildSubagentDispatchPrompt(job: DispatchJobRecord): string {
   const pathsLine = job.mode === 'write' ? `Write lease: ${job.writePaths.join(', ')}` : 'Mode: read_only (do not mutate workspace files)';
   return [
     `<dispatch_job id="${escapeXmlAttr(job.id)}" mode="${job.mode}" title="${escapeXmlAttr(job.title)}">`,
+    `Workspace root (cwd): ${job.cwd}`,
     pathsLine,
     job.affairKey ? `Affair: ${job.affairKey}` : '',
+    DISPATCH_PATH_DISCIPLINE,
     '',
     job.brief,
     '',
@@ -220,8 +225,10 @@ export function buildPartnerDispatchPrompt(job: DispatchJobRecord): string {
   const pathsLine = job.mode === 'write' ? `Write lease: ${job.writePaths.join(', ')}` : 'Mode: read_only';
   return [
     `<dispatch_job id="${escapeXmlAttr(job.id)}" from="${escapeXmlAttr(job.parentPartnerId)}" mode="${job.mode}" title="${escapeXmlAttr(job.title)}">`,
+    `Workspace root (cwd): ${job.cwd}`,
     pathsLine,
     job.affairKey ? `Affair: ${job.affairKey}` : '',
+    DISPATCH_PATH_DISCIPLINE,
     '',
     job.brief,
     '',

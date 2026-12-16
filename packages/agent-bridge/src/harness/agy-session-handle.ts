@@ -15,9 +15,19 @@ import type {
 import { SessionEventReplayLog, type NormalizedTurnEventInput } from '../daemon/session-supervisor.ts';
 import { AcpPermissionGate } from './acp-permission-gate.ts';
 import type { AcpTransport } from './acp-stdio-transport.ts';
-import { AcpRpcError } from './acp-stdio-transport.ts';
+import {
+  ACP_PLAN_TOOL_CALL_ID,
+  AGY_SESSION_NOT_FOUND_CODE,
+  buildCancelledToolCallUpdate,
+  formatActiveToolLabel,
+  isTerminalAgyNotFoundError,
+  isTransientAgyPromptRetryError,
+  normalizeAgyPromptError,
+  parseAcpSessionInfoUpdate,
+  prioritizeAgyMcpServers,
+} from './agy-acp-capabilities.ts';
 import { detectAgyModelFallback, extractAcpMessageId, extractResolvedModelId, forkAgyAcpSession } from './agy-acp-fork.ts';
-import { buildAgyTurnErrorPayload, isTransientAgyAuthRaceError, toAgyAuthError } from './agy-auth-errors.ts';
+import { buildAgyTurnErrorPayload } from './agy-auth-errors.ts';
 import {
   asRecord, buildAcpPromptBlocks, dispatchConcurrentAcpSteer, extractAcpTurnUsage,
   syncAgySessionConfig, type AcpConfigOption, type AcpMcpServerEntry,
@@ -35,57 +45,12 @@ import {
 
 export const DEFAULT_ACP_NOTIFICATION_DRAIN_MS = 250;
 export const DEFAULT_ACP_TRANSIENT_RETRY_DELAYS_MS = [50, 150] as const;
-export const AGY_SESSION_NOT_FOUND_CODE = 'AGY_SESSION_NOT_FOUND';
-
-const TERMINAL_404_CODES = new Set<string | number>([404, -32004, '404', 'AGY_SESSION_NOT_FOUND', 'SESSION_NOT_FOUND', 'HTTP_404', 'NOT_FOUND', 'ENOENT']);
-const TERMINAL_404_RE = /\b(?:http\s*)?404\b|not\s+found|session[\s_-]*not[\s_-]*found|unknown[\s_-]*session|stale[\s_-]*(?:external[\s_-]*)?session|session[\s_-]*(?:expired|gone|closed|deleted)|no\s+such\s+session/i;
-const TRANSIENT_STATUS_CODES = new Set<number>([429, 502, 503, 504]);
-const TRANSIENT_NET_CODES = new Set<string>(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN']);
-const TRANSIENT_MSG_RE = /rate[\s_-]*limit|too\s+many\s+requests|temporarily\s+unavailable|service\s+unavailable|timed?\s*out|econnreset|etimedout/i;
-
-function readErrorMeta(err: unknown): { codes: Array<string | number>; statuses: number[]; text: string } {
-  const rec = (err && typeof err === 'object' ? err : {}) as Record<string, unknown>;
-  const data = (rec.data && typeof rec.data === 'object' ? rec.data : {}) as Record<string, unknown>;
-  const codes = [rec.code, data.code].filter((v): v is string | number => typeof v === 'string' || typeof v === 'number');
-  const statuses = [rec.status, rec.statusCode, data.status, data.statusCode].filter((v): v is number => typeof v === 'number');
-  const textParts = [err instanceof Error ? err.message : typeof err === 'string' ? err : '', data.message, data.error];
-  return { codes, statuses, text: textParts.filter((v): v is string => typeof v === 'string' && v.length > 0).join(' ') };
-}
-
-export function isTerminalAgyNotFoundError(err: unknown): boolean {
-  const { codes, statuses, text } = readErrorMeta(err);
-  if (statuses.includes(404) || codes.some((c) => TERMINAL_404_CODES.has(c))) return true;
-  return TERMINAL_404_RE.test(text);
-}
-
-export function isTransientAgyPromptRetryError(err: unknown): boolean {
-  if (isTerminalAgyNotFoundError(err)) return false;
-  if (isTransientAgyAuthRaceError(err)) return true;
-  const { codes, statuses, text } = readErrorMeta(err);
-  if (statuses.some((s) => TRANSIENT_STATUS_CODES.has(s))) return true;
-  if (codes.some((c) => typeof c === 'string' && TRANSIENT_NET_CODES.has(c))) return true;
-  return TRANSIENT_MSG_RE.test(text);
-}
-
-export function normalizeAgyPromptError(err: unknown): Error {
-  if (isTerminalAgyNotFoundError(err)) {
-    const base = err instanceof Error ? err : new Error(String(err));
-    const rpcCode = err instanceof AcpRpcError ? err.code : undefined;
-    return Object.assign(new Error(base.message, { cause: err }), {
-      code: AGY_SESSION_NOT_FOUND_CODE, status: 404, retryable: false, ...(rpcCode !== undefined ? { rpcCode } : {}),
-    });
-  }
-  return toAgyAuthError(err);
-}
-
-function formatActiveToolLabel(call: NormalizedToolCall): string {
-  if (call.subagent) {
-    const agentLabel = call.subagent.subagentType ?? call.toolName;
-    const activeChild = call.subagent.toolCalls?.find((c) => c.status === 'pending' || c.status === 'running');
-    return activeChild ? `subagent:${agentLabel} (${activeChild.toolName})` : `subagent:${agentLabel}`;
-  }
-  return call.canonicalName || call.toolName;
-}
+export {
+  AGY_SESSION_NOT_FOUND_CODE,
+  isTerminalAgyNotFoundError,
+  isTransientAgyPromptRetryError,
+  normalizeAgyPromptError,
+};
 
 export interface AgySessionInit {
   sessionId: string; externalSessionId: string; cwd: string; snapshot: PartnerRuntimeSnapshot;
@@ -106,6 +71,7 @@ export class AgySessionHandle implements HarnessSessionHandle {
   readonly forkCapabilities: AgyForkCapabilities;
   externalSessionId: string;
   #modelFallbackNotice?: AgyModelFallbackNotice;
+  #sessionTitle?: string;
   #configOptions: AcpConfigOption[] = [];
   #state: SessionRunState = 'idle';
   #activeTurnId?: string;
@@ -126,7 +92,7 @@ export class AgySessionHandle implements HarnessSessionHandle {
   readonly #init: AgySessionInit;
   readonly #permissionGate: AcpPermissionGate;
   readonly #subagentTracker = new AgySubagentTracker();
-  readonly #activeTools = new Map<string, string>();
+  readonly #activeTools = new Map<string, NormalizedToolCall>();
   readonly #timedOutTurnIds = new Set<string>();
   readonly #stallWatchdog: TurnStallWatchdog;
   readonly #unsubscribeTransport: () => void;
@@ -158,6 +124,7 @@ export class AgySessionHandle implements HarnessSessionHandle {
   }
 
   get modelFallbackNotice(): AgyModelFallbackNotice | undefined { return this.#modelFallbackNotice; }
+  get sessionTitle(): string | undefined { return this.#sessionTitle; }
   get configOptions(): readonly AcpConfigOption[] { return this.#configOptions; }
 
   setLoadingReplay(active: boolean): void { this.#isLoadingReplay = active; }
@@ -177,7 +144,7 @@ export class AgySessionHandle implements HarnessSessionHandle {
     if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot fork closed session "${this.sessionId}"`);
     return forkAgyAcpSession({
       transport: this.#init.transport, sourceExternalSessionId: request.sourceExternalSessionId || this.externalSessionId,
-      cwd: request.cwd ?? this.#init.cwd, mcpServers: this.#init.mcpServers, forkAtMessageId: request.forkAtMessageId,
+      cwd: request.cwd ?? this.#init.cwd, mcpServers: prioritizeAgyMcpServers(this.#init.mcpServers), forkAtMessageId: request.forkAtMessageId,
       requestedModelId: this.#init.requestedModelId, forkCapabilities: this.forkCapabilities,
     });
   }
@@ -232,9 +199,18 @@ export class AgySessionHandle implements HarnessSessionHandle {
 
   async abort(): Promise<void> {
     if (this.#state !== 'running') return;
+    const turnId = this.#resolveActiveTurnId();
     this.#silentStop.cancelled = true;
     this.#clearTimersAndWakeDrain();
-    await this.#init.transport.notify('session/cancel', { sessionId: this.externalSessionId });
+    try { await this.#init.transport.notify('session/cancel', { sessionId: this.externalSessionId }); }
+    finally { this.#settleCancelledTools(turnId); }
+  }
+
+  #settleCancelledTools(turnId: string): void {
+    for (const [id, call] of [...this.#activeTools.entries()]) {
+      this.#activeTools.delete(id);
+      this.#emit({ ...buildCancelledToolCallUpdate(call), turnId });
+    }
   }
 
   close(): Promise<void> {
@@ -400,7 +376,7 @@ export class AgySessionHandle implements HarnessSessionHandle {
     this.#activeTurnId = undefined;
     const now = new Date().toISOString();
     this.#updatedAt = now;
-    this.#finalizeActiveSubagents(turnId, now, Boolean(err));
+    this.#finalizeActiveSubagents(turnId, now, Boolean(err) || this.#silentStop.cancelled);
     if (err) {
       this.#state = 'errored';
       this.#emit(buildAgyTurnErrorPayload(turnId, err));
@@ -422,6 +398,11 @@ export class AgySessionHandle implements HarnessSessionHandle {
     const usage = extractAcpTurnUsage(update) ?? extractAcpTurnUsage(raw);
     if (usage) this.#latestTurnUsage = usage;
     const updateType = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : update.type;
+    if (updateType === 'session_info_update') {
+      const info = parseAcpSessionInfoUpdate(update);
+      if (info?.title) this.#sessionTitle = info.title;
+      this.#updatedAt = info?.updatedAt ?? new Date().toISOString();
+    }
     if (!this.#isLoadingReplay && updateType === 'agent_message_chunk') {
       const msgId = extractAcpMessageId(update) ?? extractAcpMessageId(raw);
       if (msgId) this.#latestAcpMessageId = msgId;
@@ -443,7 +424,7 @@ export class AgySessionHandle implements HarnessSessionHandle {
   #onStallTimeout(diagnostics: TurnStallDiagnostics): void {
     if (this.#state !== 'running' || !this.#activeTurnId || this.#closePromise) return;
     const turnId = this.#activeTurnId;
-    const err = createTurnStallTimeoutError(diagnostics, [...this.#activeTools.values()]);
+    const err = createTurnStallTimeoutError(diagnostics, [...this.#activeTools.values()].map(formatActiveToolLabel));
     this.#recordTimedOutTurn(turnId);
     this.#clearTimersAndWakeDrain();
     this.#emit(buildAgyTurnErrorPayload(turnId, err));
@@ -458,8 +439,9 @@ export class AgySessionHandle implements HarnessSessionHandle {
   }
 
   #trackActiveTool(call: NormalizedToolCall): void {
+    if (call.toolCallId === ACP_PLAN_TOOL_CALL_ID) return;
     if (call.status === 'pending' || call.status === 'running') {
-      this.#activeTools.set(call.toolCallId, formatActiveToolLabel(call));
+      this.#activeTools.set(call.toolCallId, call);
       return;
     }
     this.#activeTools.delete(call.toolCallId);

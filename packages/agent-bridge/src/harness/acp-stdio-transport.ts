@@ -56,7 +56,9 @@ const FORBIDDEN_FLAG_PATTERN =
 const EXTRA_MODEL_FLAG_PATTERN = /^(?:--model|-m)(?:=|$)/i;
 const ANTI_BILLING_SETTINGS = '{"useG1Credits":false}';
 const CLOSE_GRACE_MS = 1_500;
+const EPIPE_EXIT_GRACE_MS = 120;
 const STDERR_TAIL_LIMIT = 2_048;
+const PIPE_ERR_CODES = new Set<string>(['EPIPE', 'ERR_STREAM_DESTROYED', 'ERR_STREAM_WRITE_AFTER_END', 'ECONNRESET']);
 
 export interface AgyAcpSpawnOptions {
   model?: string;
@@ -155,8 +157,54 @@ interface TransportState {
   nextId: number;
   closed: boolean;
   exited: boolean;
+  exitCode?: number | null;
+  exitSignal?: NodeJS.Signals | null;
+  exitWaiters: Set<() => void>;
   closePromise?: Promise<void>;
   stderrTail: string;
+}
+
+function formatChildExitError(state: TransportState, cause?: unknown): Error {
+  const code = state.exitCode ?? null;
+  const signal = state.exitSignal ?? null;
+  const suffix = state.stderrTail ? ` | stderr: ${state.stderrTail.trim()}` : '';
+  return Object.assign(
+    new Error(`ACP process exited (code=${code}, signal=${signal})${suffix}`, cause !== undefined ? { cause } : undefined),
+    { exitCode: code, exitSignal: signal },
+  );
+}
+
+function isStdinWritePipeError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && PIPE_ERR_CODES.has(code)) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /\bEPIPE\b|stream.*(?:closed|destroyed|ended)/i.test(msg);
+}
+
+function waitForChildExitWithinGrace(state: TransportState, graceMs: number): Promise<boolean> {
+  if (state.exited) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    const onExit = () => {
+      clearTimeout(timer);
+      state.exitWaiters.delete(onExit);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      state.exitWaiters.delete(onExit);
+      resolve(state.exited);
+    }, graceMs);
+    timer.unref?.();
+    state.exitWaiters.add(onExit);
+  });
+}
+
+async function resolveWriteFailure(state: TransportState, err: unknown): Promise<Error> {
+  if (state.exited && !state.closed) return formatChildExitError(state, err);
+  if (!state.closed && isStdinWritePipeError(err)) {
+    const exited = await waitForChildExitWithinGrace(state, EPIPE_EXIT_GRACE_MS);
+    if (exited && !state.closed) return formatChildExitError(state, err);
+  }
+  return err instanceof Error ? err : new Error(String(err));
 }
 
 function rejectAllPending(state: TransportState, reason: Error): void {
@@ -164,13 +212,20 @@ function rejectAllPending(state: TransportState, reason: Error): void {
   state.pending.clear();
 }
 
-function writeNdjson(state: TransportState, payload: unknown): Promise<void> {
-  if (state.closed || state.exited || !state.child.stdin.writable) {
-    return Promise.reject(new Error('ACP stdio transport is closed'));
+async function writeNdjson(state: TransportState, payload: unknown): Promise<void> {
+  if (state.exited && !state.closed) throw formatChildExitError(state);
+  if (state.closed) throw new Error('ACP stdio transport is closed');
+  if (!state.child.stdin.writable) {
+    const exited = await waitForChildExitWithinGrace(state, EPIPE_EXIT_GRACE_MS);
+    if (exited && !state.closed) throw formatChildExitError(state);
+    throw new Error('ACP stdio transport is closed');
   }
   const line = `${JSON.stringify(payload)}\n`;
   return new Promise<void>((resolve, reject) => {
-    state.child.stdin.write(line, 'utf8', (err) => (err ? reject(err) : resolve()));
+    state.child.stdin.write(line, 'utf8', (err) => {
+      if (!err) { resolve(); return; }
+      void resolveWriteFailure(state, err).then(reject);
+    });
   });
 }
 
@@ -274,6 +329,7 @@ function buildTransportHandle(state: TransportState): AcpTransport {
   return {
     ...(typeof state.child.pid === 'number' ? { pid: state.child.pid } : {}),
     async request<T>(method: string, params?: unknown): Promise<T> {
+      if (state.exited && !state.closed) throw formatChildExitError(state);
       if (state.closed || state.exited) throw new Error(`Cannot send ACP request "${method}": transport is closed`);
       const id = state.nextId++;
       const req: JsonRpcRequest = { jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) };
@@ -322,6 +378,7 @@ export const createStdioAcpTransport: AcpTransportFactory = async (
     nextId: 1,
     closed: false,
     exited: false,
+    exitWaiters: new Set(),
     stderrTail: '',
   };
 
@@ -334,8 +391,11 @@ export const createStdioAcpTransport: AcpTransportFactory = async (
   child.stdin.on('error', () => { /* Ignore EPIPE if child closes stdin mid-write. */ });
   child.on('exit', (code, signal) => {
     state.exited = true;
-    const suffix = state.stderrTail ? ` | stderr: ${state.stderrTail.trim()}` : '';
-    rejectAllPending(state, new Error(`ACP process exited (code=${code}, signal=${signal})${suffix}`));
+    state.exitCode = code;
+    state.exitSignal = signal;
+    for (const wake of [...state.exitWaiters]) wake();
+    state.exitWaiters.clear();
+    rejectAllPending(state, formatChildExitError(state));
   });
 
   await new Promise<void>((resolve, reject) => {

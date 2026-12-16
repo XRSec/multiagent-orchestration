@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./types.ts, and ./tool-normalize.ts.
  */
 import fs from 'node:fs';
+import { detectToolOutputFailure } from '@multiagent/agent-bridge';
 import type { NormalizedToolCall } from '@multiagent/agent-bridge/contracts';
 import {
   computeDurationMs,
@@ -150,7 +151,7 @@ function applyGenericStep(
   if (!nextCall) return;
   const outputText = truncateToolOutput(parsed.body);
   nextCall.output = outputText;
-  nextCall.status = 'completed';
+  nextCall.status = detectToolOutputFailure(parsed.body, step) ? 'failed' : 'completed';
   if (!isSubagentSpawnerTool(nextCall)) return;
   const convMatch = /"conversationId"\s*:\s*"([a-z0-9_-]{4,})"/i.exec(outputText);
   if (convMatch) {

@@ -4,10 +4,13 @@
  * Exports/Usage: Export DEFAULT_MAX_CONCURRENT_DISPATCH_JOBS, resolveMaxConcurrentDispatchJobs, expandHomePrefix, isDedicatedGroupWorkspace, collectConversationExtraDirs, resolveEffectiveDispatchCwd, buildWaveSettledWakePrompt, buildEnrichedJobSettledWakePrompt, resolveSettlementWakeAction.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), node:fs, node:os, node:path, ../contracts*.ts, ./dispatch-queue-helpers.ts.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { DispatchDeliveryMode, DispatchJobInput } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
+import { normalizeLeasePaths, type DispatchJobStore } from '../blackboard/dispatch-job-store.ts';
 import type { ConversationRecord } from '../contracts.ts';
 import type { DispatchJobRecord } from '../contracts-dispatch.ts';
 import { escapeXmlAttr, truncateSummary } from './dispatch-queue-helpers.ts';
@@ -16,6 +19,7 @@ import type { DispatchScopeInput } from './scope-turn-handler.ts';
 export const DEFAULT_MAX_CONCURRENT_DISPATCH_JOBS = 4;
 
 const ACTIVE_WAVE_STATUSES = new Set(['running', 'waiting_lead_answer', 'queued', 'blocked_by_conflict']);
+const WAVE_DEDUP_STATUSES = new Set(['running', 'queued', 'blocked_by_conflict', 'completed']);
 const DEDICATED_GROUP_WORKSPACE_RE = /(?:^|\/)workspaces\/groups\/conv_/;
 
 export interface ResolveSettlementWakeInput {
@@ -81,12 +85,22 @@ export function collectConversationExtraDirs(conv?: ConversationRecord | null): 
   return resolvedList;
 }
 
+function isSubpathOfRoot(candidate: string, root: string): boolean {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 export function resolveEffectiveDispatchCwd(conv: ConversationRecord, requestedRepoRoot?: string): string {
   if (requestedRepoRoot?.trim()) {
     const requested = path.resolve(expandHomePrefix(requestedRepoRoot));
     const allowed = collectConversationExtraDirs(conv);
     if (allowed.includes(requested)) return requested;
-    throw new Error(`[DISPATCH_INVALID_REPO_ROOT] Requested repoRoot "${requestedRepoRoot}" is not bound to conversation "${conv.id}".`);
+    if (allowed.some((root) => isSubpathOfRoot(requested, root)) && isExistingDirectory(requested)) {
+      return requested;
+    }
+    throw new Error(
+      `[DISPATCH_INVALID_REPO_ROOT] Requested repoRoot "${requestedRepoRoot}" is not bound to conversation "${conv.id}". Allowed roots: [${allowed.join(', ')}]`,
+    );
   }
   if (isDedicatedGroupWorkspace(conv.cwd)) {
     for (const rawDir of readExtraDirsList(conv)) {
@@ -95,6 +109,42 @@ export function resolveEffectiveDispatchCwd(conv: ConversationRecord, requestedR
     }
   }
   return path.resolve(expandHomePrefix(conv.cwd));
+}
+
+export function normalizeDispatchTitle(title: string): string {
+  return title.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function computeWritePathsHash(writePaths: readonly string[]): string {
+  const canonical = [...normalizeLeasePaths(writePaths)].sort();
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
+export function findWaveDuplicateJob(
+  jobStore: DispatchJobStore,
+  params: {
+    readonly conversationId: string;
+    readonly targetPartnerId: string;
+    readonly writePaths: readonly string[];
+    readonly delivery: DispatchDeliveryMode;
+    readonly input: DispatchJobInput;
+  },
+): DispatchJobRecord | undefined {
+  const waveId = params.input.waveId?.trim();
+  if (!waveId || params.input.forceRetry === true) return undefined;
+  if (params.delivery === 'steer' || params.delivery === 'preempt') return undefined;
+  const targetTitle = normalizeDispatchTitle(params.input.title);
+  const targetHash = computeWritePathsHash(params.writePaths);
+  const waveJobs = jobStore.listJobsByWave(params.conversationId, waveId);
+  for (let i = waveJobs.length - 1; i >= 0; i -= 1) {
+    const job = waveJobs[i]!;
+    if (!WAVE_DEDUP_STATUSES.has(job.status)) continue;
+    if (job.targetPartnerId !== params.targetPartnerId) continue;
+    if (normalizeDispatchTitle(job.title) !== targetTitle) continue;
+    if (computeWritePathsHash(job.writePaths) !== targetHash) continue;
+    return job;
+  }
+  return undefined;
 }
 
 export function buildWaveSettledWakePrompt(

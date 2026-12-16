@@ -22,8 +22,9 @@ import {
   computeReconnectDelayMs, createReconnectCoordinator, toReconnectErrorMessage, unrefTimer, withTimeoutRace,
 } from './daemonReconnect.ts';
 import { createSseDeltaBatcher, type SseDeltaBatcher } from './sseDeltaBatcher.ts';
+import { applyForegroundReadForEnvelope, createForegroundReadLifecycle, isWindowForeground } from './conversationReadState.ts';
 import { dispatchNotificationForStreamEnvelope } from '../utils/notificationDispatcher.ts';
-import { readStoredSeq, writeStoredSeq, writeStoredSettings } from './storage.ts';
+import { readStoredSeq, writeStoredLastReadSeq, writeStoredSeq, writeStoredSettings } from './storage.ts';
 
 export { BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS, computeReconnectDelayMs };
 
@@ -68,6 +69,7 @@ export interface SseControllerOptions {
   bootstrapTimeoutMs?: number;
   stuckConnectingMs?: number;
   now?: () => number;
+  isForeground?: () => boolean;
 }
 
 const runtimeByConnectFn = new WeakMap<object, StoreRuntime>();
@@ -295,13 +297,17 @@ function createControllerDeltaBatcher(
   options?: SseControllerOptions,
 ): SseDeltaBatcher {
   const synchronous = Boolean(options?.disableDeltaBatching || (options?.scheduleTimeout && !options?.scheduleAnimationFrame));
+  const isForeground = options?.isForeground ?? isWindowForeground;
   return createSseDeltaBatcher((batch) => {
+    let nextReadMap: Record<string, number> | null = null;
     setState((prev) => {
       let next = prev;
-      for (const env of batch) next = applyStreamEnvelope(next, env);
+      for (const env of batch) next = applyForegroundReadForEnvelope(applyStreamEnvelope(next, env), env, isForeground);
       writeStoredSeq(next.daemonBaseUrl, next.latestSeq);
+      if (next.lastReadSeqByConv !== prev.lastReadSeqByConv) nextReadMap = next.lastReadSeqByConv;
       return next;
     });
+    if (nextReadMap) writeStoredLastReadSeq(nextReadMap);
     for (const env of batch) onEnvelope(env);
   }, {
     synchronous,
@@ -361,6 +367,7 @@ export function createSseController(
   let cancelPending: (() => void) | null = null;
   const missingConvRefresher = createMissingConversationRefresher(getClient, getState, setState, options);
   const focusSync = createFocusTurnsSync({ getClient, getState, setState });
+  const fgRead = createForegroundReadLifecycle(getState, setState);
   const deltaBatcher = createControllerDeltaBatcher(setState, (env) => {
     missingConvRefresher.onEnvelope(env);
     dispatchSseNotification(env, getState, setState, connectSse);
@@ -373,7 +380,7 @@ export function createSseController(
     else connectSse(getState().latestSeq);
   };
   const reconnect = createReconnectCoordinator(getClient, getState, setState, onRecover, {
-    ...options, onConnectedRecovery: () => { void focusSync.trigger(); }, onBeforeForceProbe: closeCurrentStream,
+    ...options, onConnectedRecovery: () => { fgRead.syncNow(); void focusSync.trigger(); }, onBeforeForceProbe: closeCurrentStream,
   });
   const triggerStreamDrop = (): void => {
     if (reconnect.isDisposed()) return;
@@ -381,7 +388,7 @@ export function createSseController(
   };
   const watchdog = createStreamWatchdog(getState, reconnect.isDisposed, triggerStreamDrop, Boolean(options?.scheduleTimeout));
   const connectSse = (afterSeq?: number): void => {
-    focusSync.activate(); reconnect.activate(); reconnect.reset(); reconnect.markConnecting(); missingConvRefresher.activate();
+    fgRead.activate(); focusSync.activate(); reconnect.activate(); reconnect.reset(); reconnect.markConnecting(); missingConvRefresher.activate();
     closeCurrentStream();
     cancelPending = startManagedStream({
       client: getClient(), afterSeq: afterSeq ?? getState().latestSeq, fallbackBaseUrl: getState().daemonBaseUrl, makeEventSource, setState,
@@ -389,9 +396,9 @@ export function createSseController(
     });
   };
   registerControllerHooks(connectSse, reconnect, options?.bootstrapTimeoutMs);
-  const reconnectNow = async (): Promise<void> => { focusSync.activate(); missingConvRefresher.activate(); await reconnect.triggerNow(); };
+  const reconnectNow = async (): Promise<void> => { fgRead.activate(); focusSync.activate(); missingConvRefresher.activate(); await reconnect.triggerNow(); };
   const disconnectSse = (): void => {
-    closeCurrentStream(); reconnect.dispose(); focusSync.dispose(); missingConvRefresher.dispose();
+    closeCurrentStream(); fgRead.dispose(); reconnect.dispose(); focusSync.dispose(); missingConvRefresher.dispose();
     const rt = runtimeByConnectFn.get(connectSse) ?? runtimeByDisconnectFn.get(disconnectSse);
     if (rt) bumpBootstrapGen(rt);
   };

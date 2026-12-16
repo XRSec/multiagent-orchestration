@@ -61,15 +61,40 @@ export function computeAllocationShares(
   return shares;
 }
 
-function selectQuotaTargetGroups(
+const THIRD_PARTY_GROUP_RE = /claude|gpt|3p|anthropic|openai/i;
+const GEMINI_GROUP_RE = /gemini/i;
+const GEMINI_MODEL_RE = /gemini|neon|carbon|argon|hydrogen|flash/i;
+
+export function inferAgyQuotaPoolForModel(modelId?: string | null): 'gemini' | '3p' | null {
+  const bucket = inferAgyModelBucket(modelId);
+  if (bucket === 'claude') return '3p';
+  if (bucket !== null) return 'gemini';
+  const trimmed = typeof modelId === 'string' ? modelId.trim() : '';
+  if (!trimmed) return null;
+  if (THIRD_PARTY_GROUP_RE.test(trimmed)) return '3p';
+  if (GEMINI_MODEL_RE.test(trimmed)) return 'gemini';
+  return null;
+}
+
+function isThirdPartyGroup(group: AgyAccountMetadataRecord['quotaGroups'][number]): boolean {
+  return group.pool === '3p' || THIRD_PARTY_GROUP_RE.test(group.groupName);
+}
+
+function isGeminiGroup(group: AgyAccountMetadataRecord['quotaGroups'][number]): boolean {
+  return group.pool === 'gemini' || GEMINI_GROUP_RE.test(group.groupName);
+}
+
+function selectQuotaTargetGroupsForPool(
   groups: AgyAccountMetadataRecord['quotaGroups'],
-  bucket: AgyModelBucket | null,
+  targetPool: 'gemini' | '3p' | null,
 ): AgyAccountMetadataRecord['quotaGroups'] {
-  if (bucket === null) return groups;
-  const targetPool = bucket === 'claude' ? '3p' : 'gemini';
-  const pattern = bucket === 'claude' ? /claude|gpt|3p|anthropic|openai/i : /gemini/i;
-  const matched = groups.filter((g) => g.pool === targetPool || pattern.test(g.groupName));
-  return matched.length > 0 ? matched : groups;
+  if (targetPool === null) return groups;
+  if (targetPool === '3p') {
+    const matched = groups.filter(isThirdPartyGroup);
+    return matched.length > 0 ? matched : groups.filter((g) => !isGeminiGroup(g));
+  }
+  const matched = groups.filter(isGeminiGroup);
+  return matched.length > 0 ? matched : groups.filter((g) => !isThirdPartyGroup(g));
 }
 
 function extractFinitePercents(groups: AgyAccountMetadataRecord['quotaGroups']): number[] {
@@ -84,15 +109,37 @@ function extractFinitePercents(groups: AgyAccountMetadataRecord['quotaGroups']):
   return percents;
 }
 
+export function resolveQuotaRemainingForPool(
+  account: Pick<AgyAccountMetadataRecord, 'quotaGroups'>,
+  targetPool: 'gemini' | '3p' | null,
+): number {
+  const groups = account.quotaGroups;
+  if (!groups || groups.length === 0) return 100;
+  const targetGroups = selectQuotaTargetGroupsForPool(groups, targetPool);
+  const percents = extractFinitePercents(targetGroups);
+  return percents.length > 0 ? Math.min(...percents) : 100;
+}
+
 export function resolveQuotaRemainingForBucket(
   account: Pick<AgyAccountMetadataRecord, 'quotaGroups'>,
   bucket: AgyModelBucket | null,
 ): number {
-  const groups = account.quotaGroups;
-  if (!groups || groups.length === 0) return 100;
-  const targetGroups = selectQuotaTargetGroups(groups, bucket);
-  const percents = extractFinitePercents(targetGroups);
-  return percents.length > 0 ? Math.min(...percents) : 100;
+  const targetPool = bucket === null ? null : bucket === 'claude' ? '3p' : 'gemini';
+  return resolveQuotaRemainingForPool(account, targetPool);
+}
+
+export function resolveQuotaRemainingForModel(
+  account: Pick<AgyAccountMetadataRecord, 'quotaGroups'>,
+  modelId?: string | null,
+): number {
+  return resolveQuotaRemainingForPool(account, inferAgyQuotaPoolForModel(modelId));
+}
+
+export function isAgyPoolExhaustedForModel(
+  account: Pick<AgyAccountMetadataRecord, 'quotaGroups'>,
+  modelId?: string | null,
+): boolean {
+  return resolveQuotaRemainingForModel(account, modelId) <= 0;
 }
 
 export function filterCompatibleAccountsForModel(
@@ -165,7 +212,7 @@ export function selectModelWeightedAccount(input: SelectModelWeightedInput): Agy
       index,
       underLimit,
       deficit: targetShare - actualShare,
-      quotaRemaining: resolveQuotaRemainingForBucket(account, bucket),
+      quotaRemaining: resolveQuotaRemainingForModel(account, input.modelId),
       isDefault: account.id === input.defaultAccountId,
     };
   });

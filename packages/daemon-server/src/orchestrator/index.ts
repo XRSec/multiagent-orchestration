@@ -77,6 +77,7 @@ export { HarnessCompletionWake, type HarnessCompletionWakeOptions } from './harn
 export { ManagedHarnessManager, type ManagedHarnessManagerOptions } from './managed-harness-manager.ts';
 export { BundledPartnerSeeder, type BundledPartnerSeederOptions } from './bundled-partner-seeder.ts';
 export { BundledGroupSeeder, buildBundledConversationId, resolveBundledGroupCwd, type BundledGroupSeederOptions } from './bundled-group-seeder.ts';
+export { SEEDED_ROUTINES_LEDGER_FILE, seedBundledGroupRoutines, type BundledRoutineSchedulerHook, type SeedBundledGroupRoutinesOptions, type SeededBundledRoutinesLedger } from './bundled-group-routine-helper.ts';
 export * from './group-workspace-dir.ts';
 export { PartnerCrudService, type PartnerCrudServiceOptions } from './partner-crud-service.ts';
 export { SourceSessionOpenerService, type SourceSessionOpenerServiceOptions } from './source-session-opener.ts';
@@ -210,7 +211,6 @@ export class MbotDaemonService implements DaemonServiceFacade {
     const seedOptional = resolveSeedOptionalBundled(options);
     this.#seedOptionalBundled = seedOptional;
     this.sessionPool.registry.configureBundledSeeding({ bundledPartnersDir: options.bundledPartnersDir, seedOptionalBundled: seedOptional });
-    this.bundledGroups = new BundledGroupSeeder({ store: this.store, stateDir, workspaceRoot: options.workspaceRoot, bundledGroupsDir: options.bundledGroupsDir, workflowStore: this.workflowBlackboard.workflowStore, reloadPartners: () => this.reloadPartners(), listBundledPartners: () => this.listBundledPartners(), restoreBundledPartners: (i) => this.restoreBundledPartners(i), emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }), closeConversationSessions: (id) => this.sessionPool.closeConversationSessions(id) });
     this.sessionPool.setPermissionPolicy(this.#settingsStore.getSettings().permissionPolicy);
     const durable = this.#initDurableQueueAndWake();
     this.pendingQueueStore = durable.pendingQueueStore; this.pendingQueueRecovery = durable.pendingQueueRecovery;
@@ -221,6 +221,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.#expertRuntime = expertRuntime; this.#partnerCrud = partnerCrud; this.#sourceSessionOpener = sourceSessionOpener;
     this.#wireControlBridge();
     this.#sideQuestion = sideQuestion; this.scheduler = scheduler;
+    this.bundledGroups = new BundledGroupSeeder({ store: this.store, stateDir, workspaceRoot: options.workspaceRoot, bundledGroupsDir: options.bundledGroupsDir, workflowStore: this.workflowBlackboard.workflowStore, scheduler: this.scheduler, reloadPartners: () => this.reloadPartners(), listBundledPartners: () => this.listBundledPartners(), restoreBundledPartners: (i) => this.restoreBundledPartners(i), emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }), closeConversationSessions: (id) => this.sessionPool.closeConversationSessions(id) });
     if (options.autoStartScheduler) this.scheduler.start(options.tickIntervalMs);
     this.#brokerWatchdog = this.#initBrokerWatchdog(options);
     this.idleReleaseWatcher = this.#initIdleReleaseWatcher(options); this.idleReleaseWatcher.start();
@@ -257,7 +258,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
       expertRuntime: new ExpertRuntimeService({ ...base, blackboard: this.coordinator.blackboard, managedHarnessStore: this.managedHarnessStore }),
       partnerCrud: new PartnerCrudService({ ...base, settingsStore: this.#settingsStore, mediaService: this.media, emitStreamEvent: (i) => this.coordinator.emitStreamEvent(i) }),
       sourceSessionOpener: new SourceSessionOpenerService({ ...base, epochStore: this.coordinator.blackboard.epochStore, emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }), defaultHarnessProvider: () => this.#settingsStore.getSettings().defaultHarness, importSourceRoots: options.importSourceRoots }),
-      scheduler: new RoutineScheduler({ ...base, emitStreamEvent: (input) => this.coordinator.emitStreamEvent(input) }),
+      scheduler: new RoutineScheduler({ ...base, workspaceRoot: options.workspaceRoot, emitStreamEvent: (input) => this.coordinator.emitStreamEvent(input) }),
       sideQuestion: new SideQuestionService({
         store: this.store, blackboardStore: this.sessionPool.blackboardStore, affairsStore: this.workflowBlackboard.affairsStore,
         stateDir: this.sessionPool.stateDir, workspaceRoot: options.workspaceRoot,
@@ -350,7 +351,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
 
   startScheduler(tickIntervalMs?: number): void { this.scheduler.start(tickIntervalMs); }
   stopScheduler(): void { this.scheduler.stop(); }
-  getHealth(): DaemonHealthSnapshot { return buildDaemonHealthWithRuntime(this.coordinator.getHealth(), { sessionPool: this.sessionPool, managedHarnessManager: this.managedHarnessManager, companionRunner: this.#companionRunner, stateDir: this.sessionPool.stateDir }); }
+  getHealth(): DaemonHealthSnapshot { return buildDaemonHealthWithRuntime(this.coordinator.getHealth(), { sessionPool: this.sessionPool, managedHarnessManager: this.managedHarnessManager, companionRunner: this.#companionRunner, db: this.store.db, stateDir: this.sessionPool.stateDir }); }
   restartBroker(options?: { force?: boolean }): Promise<RestartBrokerResult> { return restartRuntimeBroker({ sessionPool: this.sessionPool, managedHarnessManager: this.managedHarnessManager, companionRunner: this.#companionRunner }, options); }
   getSettings(): WorkbenchSettings { return this.#settingsStore.getSettings(); }
   updateSettings(input: UpdateWorkbenchSettingsInput): WorkbenchSettings {

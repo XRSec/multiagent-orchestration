@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { prioritizeAgyMcpServers } from './agy-acp-capabilities.ts';
 import { asRecord, type AcpMcpServerEntry } from './agy-session-helpers.ts';
 
 export const MAX_MCP_CONFIG_BYTES = 512 * 1024;
@@ -124,7 +125,7 @@ export function dedupeAgyHttpMcpServers(
   options?: DedupeAgyMcpOptions,
 ): AcpMcpServerEntry[] {
   const nativeServers = options?.nativeServers ?? loadNativeAgyHttpMcpServers(options);
-  if (nativeServers.length === 0) return [...entries];
+  if (nativeServers.length === 0) return prioritizeAgyMcpServers(entries);
 
   const nativeNames = new Set<string>();
   const nativeUrls = new Set<string>();
@@ -135,11 +136,13 @@ export function dedupeAgyHttpMcpServers(
     if (normUrl) nativeUrls.add(normUrl);
   }
 
-  return entries.filter((entry) => {
-    if (entry.type !== 'http') return true;
-    const normName = normalizeServerName(entry.name);
-    if (normName === MBOT_RUNTIME_SERVER_NAME) return true;
-    const normUrl = normalizeMcpServerUrl(entry.url);
-    return !nativeNames.has(normName) && !(normUrl && nativeUrls.has(normUrl));
-  });
+  return prioritizeAgyMcpServers(
+    entries.filter((entry) => {
+      if (entry.type !== 'http') return true;
+      const normName = normalizeServerName(entry.name);
+      if (normName === MBOT_RUNTIME_SERVER_NAME) return true;
+      const normUrl = normalizeMcpServerUrl(entry.url);
+      return !nativeNames.has(normName) && !(normUrl && nativeUrls.has(normUrl));
+    }),
+  );
 }

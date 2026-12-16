@@ -9,6 +9,7 @@ import vm from 'node:vm';
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 65_536;
 const NESTED_CODEMODE_PATTERN = /\bcodemode\s*\(/;
+const TIMED_OUT_ERROR = '[CODEMODE_TIMED_OUT] codemode execution timed out';
 
 export interface CodemodeSandboxOptions {
   code: string;
@@ -47,11 +48,22 @@ function formatSandboxValue(value: unknown): string {
   }
 }
 
-function createSafeToolsProxy(tools: Record<string, unknown>): Record<string, unknown> {
+function createSafeToolsProxy(
+  tools: Record<string, unknown>,
+  isTimedOut: () => boolean,
+): Record<string, unknown> {
   const safeTools: Record<string, unknown> = Object.create(null);
   for (const [key, val] of Object.entries(tools)) {
     if (key === 'codemode') continue;
-    safeTools[key] = val;
+    if (typeof val === 'function') {
+      const fn = val as (...args: unknown[]) => unknown;
+      safeTools[key] = (...args: unknown[]): unknown => {
+        if (isTimedOut()) throw new Error(TIMED_OUT_ERROR);
+        return fn(...args);
+      };
+    } else {
+      safeTools[key] = val;
+    }
   }
   Object.defineProperty(safeTools, 'codemode', {
     value: () => {
@@ -68,8 +80,10 @@ function buildSandboxContext(
   tools: Record<string, unknown>,
   logs: string[],
   logByteTracker: { bytes: number; maxBytes: number },
+  isTimedOut: () => boolean,
 ): vm.Context {
   const appendLog = (...args: unknown[]): void => {
+    if (isTimedOut()) throw new Error(TIMED_OUT_ERROR);
     const line = args.map((arg) => formatSandboxValue(arg)).join(' ');
     const nextBytes = Buffer.byteLength(line, 'utf8') + 1;
     if (logByteTracker.bytes < logByteTracker.maxBytes) {
@@ -87,7 +101,7 @@ function buildSandboxContext(
       warn: appendLog,
       error: appendLog,
     }),
-    tools: createSafeToolsProxy(tools),
+    tools: createSafeToolsProxy(tools, isTimedOut),
     codemode: () => {
       throw new Error('Nested codemode execution is forbidden');
     },
@@ -144,7 +158,8 @@ export async function executeCodemode(
   }
 
   const logs: string[] = [];
-  const context = buildSandboxContext(options.tools, logs, { bytes: 0, maxBytes: maxOutputBytes });
+  let timedOut = false;
+  const context = buildSandboxContext(options.tools, logs, { bytes: 0, maxBytes: maxOutputBytes }, () => timedOut);
   const wrappedCode = `(async () => {\n${options.code}\n})()`;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -152,13 +167,20 @@ export async function executeCodemode(
     const executionPromise = Promise.resolve(
       vm.runInContext(wrappedCode, context, { timeout: timeoutMs }),
     );
+    executionPromise.catch(() => undefined);
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`codemode execution timed out after ${timeoutMs}ms`)), timeoutMs);
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`codemode execution timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
     });
     const result = await Promise.race([executionPromise, timeoutPromise]);
     const { output, truncated } = formatExecutionOutput(logs, result, maxOutputBytes);
     return { ok: true, output, logs, result, truncated };
   } catch (error) {
+    if (error instanceof Error && /timed out/i.test(error.message)) {
+      timedOut = true;
+    }
     const message = error instanceof Error ? error.message : String(error);
     const { text: output, truncated } = truncateUtf8(
       logs.length > 0 ? `${logs.join('\n')}\nError: ${message}` : `Error: ${message}`,

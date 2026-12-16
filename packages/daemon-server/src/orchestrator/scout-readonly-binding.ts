@@ -17,7 +17,7 @@ import type { RuntimeMcpHost } from './runtime-mcp-host.ts';
 import { injectRuntimeMcpGrant } from './session-lease-helper.ts';
 
 export const SCOUT_READONLY_RUNTIME_NOTE =
-  'Runtime note: `mbot-runtime` `codemode` provides `tools.run_readonly_cmd({ command, args })` for safe read-only inspection (`git status`, `wc -l`, `node tools/mbot-task-reader/cli.mjs`).';
+  'Runtime note: `mbot-runtime` `codemode` provides `tools.run_readonly_cmd({ command, args })` for safe read-only inspection (`git status`, `find`, `rg --files`, `wc -l`, `node tools/mbot-task-reader/cli.mjs`). Always discover file paths first via `run_readonly_cmd` (e.g. `find` or `rg --files`) before reading files instead of guessing unverified paths.';
 
 export interface BuildScoutReadonlyToolsApiOptions {
   readonly partnerId?: string;

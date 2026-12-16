@@ -14,6 +14,8 @@ import type {
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const PRESET_FIELDS: Readonly<Record<Exclude<BlackboardProjectionPreset, 'full'>, readonly string[]>> = {
+  // Lean contract: projects only active affair buckets (inProgress, awaitingVerify, todo) and workflow.activeRun.
+  // Excludes affairs.done and affairs.dropped to prevent linear token bloat; pass fields: ['affairs.done'] or preset: 'full' for history.
   affairs_only: [
     'conversationId',
     'leaseEpoch',

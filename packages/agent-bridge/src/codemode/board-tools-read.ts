@@ -91,7 +91,8 @@ const UNSAFE_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 const VALID_ACTIONS = new Set<BoardAffairAction>(['ADD', 'UPDATE', 'DONE', 'DROP']);
 const MAX_PATCH_BATCH = 12;
 const PRESET_PATHS: Readonly<Record<Exclude<BoardProjectionPreset, 'full'>, readonly string[]>> = {
-  affairs_only: ['conversationId', 'leaseEpoch', 'boardRevision', 'updatedAt', 'affairs', 'workflow.activeRun'],
+  // Lean contract aligned with blackboard-projection.ts: active buckets only (pass fields: ['affairs.done'] or preset: 'full' for done/dropped history).
+  affairs_only: ['conversationId', 'leaseEpoch', 'boardRevision', 'updatedAt', 'affairs.inProgress', 'affairs.awaitingVerify', 'affairs.todo', 'workflow.activeRun'],
   worker_brief: ['conversationId', 'digests.workspace', 'affairs.inProgress', 'entries.entrySeq', 'entries.topic', 'entries.affairId', 'entries.companionUnderstanding', 'entries.touchedFiles'],
   verifier_audit: ['conversationId', 'digests.workspace', 'affairs.inProgress', 'affairs.awaitingVerify', 'entries.entrySeq', 'entries.topic', 'entries.affairId', 'entries.userRequest', 'entries.touchedFiles'],
   compact: ['conversationId', 'leaseEpoch', 'boardRevision', 'updatedAt', 'digests', 'affairs.inProgress', 'affairs.awaitingVerify', 'affairs.todo', 'workflow.activeRun', 'entries.entrySeq', 'entries.actorId', 'entries.topic', 'entries.summary', 'entries.affairId', 'entries.createdAt'],

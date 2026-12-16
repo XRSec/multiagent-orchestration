@@ -1,7 +1,7 @@
 /**
  * Purpose: Lightweight isolated MCP StreamableHTTP and Stdio JSON-RPC client for task callbacks and Castor probe.
  * Context: Used exclusively by callback-dispatcher.ts without polluting partner mcp.json or CapabilityRegistry.
- * Exports/Usage: Export CallbackTransportError, invokeHttpMcp, invokeStdioMcp, and parseMcpResponseBody.
+ * Exports/Usage: Export CallbackTransportError, isTransientMcpToolError, invokeHttpMcp, invokeStdioMcp, and parseMcpResponseBody.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax), node:child_process.
  */
 import { spawn } from 'node:child_process';
@@ -163,6 +163,13 @@ async function postJsonRpcHttp(input: {
   }
 }
 
+const TRANSIENT_MCP_TOOL_ERROR_PATTERN =
+  /extension is not connected|timed out|timeout|econnrefused|econnreset|fetch failed|disconnected|temporarily unavailable|\b(?:502|503|504)\b/i;
+
+export function isTransientMcpToolError(preview: string): boolean {
+  return TRANSIENT_MCP_TOOL_ERROR_PATTERN.test(preview);
+}
+
 function assertRpcResult(rpc: JsonRpcResponse, context: string): Record<string, unknown> {
   if (rpc.error) {
     throw new CallbackTransportError(`${context} JSON-RPC error: ${rpc.error.message ?? JSON.stringify(rpc.error)}`, false);
@@ -170,7 +177,7 @@ function assertRpcResult(rpc: JsonRpcResponse, context: string): Record<string, 
   const result = rpc.result ?? {};
   if (result.isError === true) {
     const preview = extractMcpTextPreview(result) ?? 'MCP tool returned isError=true.';
-    throw new CallbackTransportError(`${context} tool error: ${preview}`, false);
+    throw new CallbackTransportError(`${context} tool error: ${preview}`, isTransientMcpToolError(preview));
   }
   return result;
 }

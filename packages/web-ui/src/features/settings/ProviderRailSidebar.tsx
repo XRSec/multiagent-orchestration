@@ -157,7 +157,7 @@ function AntigravityRailRow({
       <span className="mbot-pr-item__body">
         <span className="mbot-pr-item__top">
           <span className="mbot-pr-item__name">Antigravity</span>
-          <Badge tone="neutral" size="xs">插件</Badge>
+          <Badge tone="neutral" size="xs">OAuth</Badge>
         </span>
         <span className="mbot-pr-item__sub">{subLabel}</span>
       </span>

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import {
-  BundledGroupTemplateSchema, GroupSettingsError, MAX_GROUP_EXTRA_DIRS, RestoreBundledGroupsInputSchema,
+  BundledGroupTemplateSchema, GroupSettingsError, RestoreBundledGroupsInputSchema,
   type BundledGroupTemplate, type BundledGroupTemplateSummary, type ConversationMemberRecord,
   type ConversationRecord, type DaemonBundledGroupsFacade, type ListBundledGroupsResult,
   type ListBundledPartnersResult, type MemberRole, type RegisteredPartnerRecord,
@@ -19,8 +19,13 @@ import {
 } from '../contracts.ts';
 import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import {
+  SEEDED_ROUTINES_LEDGER_FILE, readSeededGroupsLedger, resolveBundledGroupExtraDirs,
+  seedBundledGroupRoutines, writeSeededGroupsLedger,
+  type BundledRoutineSchedulerHook, type SeededBundledGroupsLedger,
+} from './bundled-group-routine-helper.ts';
 import { ensureWorkflowSeeded, seedCoreDevWorkflowIfMissing } from './bundled-group-workflow-helper.ts';
-import { ensureGroupDedicatedWorkspaceDir, expandTildeDir, isHomeDirPath } from './group-workspace-dir.ts';
+import { ensureGroupDedicatedWorkspaceDir } from './group-workspace-dir.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 
 const DEFAULT_BUNDLED_GROUPS_DIR = fileURLToPath(new URL('../../bundled-groups', import.meta.url));
@@ -29,8 +34,6 @@ const BUNDLED_GROUP_PRIORITY_ORDER = [
   'screen-remote', 'tunnelflow-dev', 'cem-dev', 'ops-hub', 'intel-center',
 ] as const;
 
-interface SeededGroupEntry { seededAt: string; }
-interface SeededBundledGroupsLedger { version: 1; seeded: Record<string, SeededGroupEntry>; }
 interface ResolvedMember { partnerId: string; harness: HarnessId; role: MemberRole; }
 
 export interface BundledGroupSeederOptions {
@@ -44,6 +47,7 @@ export interface BundledGroupSeederOptions {
   readonly emitConversationUpserted: (conversation: ConversationRecord) => void;
   readonly closeConversationSessions?: (conversationId: string) => Promise<void>;
   readonly workflowStore?: GroupWorkflowStore;
+  readonly scheduler?: BundledRoutineSchedulerHook;
 }
 
 export function buildBundledConversationId(templateId: string): string {
@@ -60,39 +64,6 @@ export function resolveBundledGroupCwd(cwdTemplate: string, workspaceRoot: strin
     if (fs.statSync(candidate).isDirectory()) return candidate;
   } catch { /* Fall back to workspaceRoot when target directory does not exist. */ }
   return path.resolve(workspaceRoot);
-}
-
-function resolveExistingDirCandidate(raw: string, workspaceRoot: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || isHomeDirPath(trimmed)) return null;
-  const expanded = expandTildeDir(trimmed);
-  const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(workspaceRoot, expanded);
-  try {
-    return fs.statSync(resolved).isDirectory() ? resolved : null;
-  } catch {
-    return null;
-  }
-}
-
-function resolveBundledGroupExtraDirs(
-  tpl: BundledGroupTemplate,
-  workspaceRoot: string,
-  dedicatedCwd: string,
-): string[] {
-  const rawCandidates = [
-    ...(tpl.extraDirTemplates ?? []),
-    ...(tpl.cwdTemplate && !isHomeDirPath(tpl.cwdTemplate) ? [tpl.cwdTemplate] : []),
-  ];
-  const seen = new Set<string>([dedicatedCwd]);
-  const out: string[] = [];
-  for (const raw of rawCandidates) {
-    const resolved = resolveExistingDirCandidate(raw, workspaceRoot);
-    if (!resolved || seen.has(resolved)) continue;
-    seen.add(resolved);
-    out.push(resolved);
-    if (out.length >= MAX_GROUP_EXTRA_DIRS) break;
-  }
-  return out;
 }
 
 function sortGroupTemplates(entries: BundledGroupTemplate[]): BundledGroupTemplate[] {
@@ -163,6 +134,7 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
   readonly #emitConversationUpserted: (conversation: ConversationRecord) => void;
   readonly #closeConversationSessions?: (conversationId: string) => Promise<void>;
   readonly #workflowStore?: GroupWorkflowStore;
+  readonly #scheduler?: BundledRoutineSchedulerHook;
 
   constructor(options: BundledGroupSeederOptions) {
     this.#store = options.store;
@@ -175,9 +147,11 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
     this.#emitConversationUpserted = options.emitConversationUpserted;
     this.#closeConversationSessions = options.closeConversationSessions;
     this.#workflowStore = options.workflowStore;
+    this.#scheduler = options.scheduler;
   }
 
   get ledgerPath(): string { return path.join(this.#stateDir, SEEDED_LEDGER_FILE); }
+  get routinesLedgerPath(): string { return path.join(this.#stateDir, SEEDED_ROUTINES_LEDGER_FILE); }
   get bundledGroupsDir(): string { return this.#bundledGroupsDir; }
   setBundledGroupsDir(dir: string): void { this.#bundledGroupsDir = path.resolve(dir); }
 
@@ -231,32 +205,35 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
     seedCoreDevWorkflowIfMissing(this.#store, this.#workflowStore);
     const templates = await this.listTemplates();
     if (templates.length === 0) return;
-    const ledger = this.#readLedger();
+    const ledger = readSeededGroupsLedger(this.ledgerPath);
     const conversations = this.#store.listConversations();
     let ledgerChanged = false;
 
     for (const tpl of templates) {
       const existing = findMatchingGroupConversation(conversations, tpl.id);
       if (ledger.seeded[tpl.id]) {
-        this.#seedWorkflowIfDeclared(existing, tpl, false);
+        this.#seedWorkflowAndRoutines(existing, tpl, false);
         continue;
       }
       if (existing) {
-        this.#seedWorkflowIfDeclared(existing, tpl, false);
+        this.#seedWorkflowAndRoutines(existing, tpl, false);
         ledger.seeded[tpl.id] = { seededAt: new Date().toISOString() };
         ledgerChanged = true;
         continue;
       }
       const resolvedMembers = resolveTemplateMembers(this.#store, tpl);
-      if (resolvedMembers.length < 2) continue;
+      if (resolvedMembers.length < 2) {
+        this.#seedRoutinesIfDeclared(undefined, tpl, false);
+        continue;
+      }
       const created = this.#createGroupFromTemplate(tpl, resolvedMembers);
-      this.#seedWorkflowIfDeclared(created, tpl, false);
+      this.#seedWorkflowAndRoutines(created, tpl, false);
       conversations.push(created);
       ledger.seeded[tpl.id] = { seededAt: new Date().toISOString() };
       ledgerChanged = true;
       this.#emitConversationUpserted(created);
     }
-    if (ledgerChanged) this.#writeLedger(ledger);
+    if (ledgerChanged) writeSeededGroupsLedger(this.ledgerPath, ledger);
   }
 
   async restoreBundledGroups(input?: RestoreBundledGroupsInput): Promise<RestoreBundledGroupsResult> {
@@ -271,7 +248,7 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
       : await this.#restoreMissingTemplatePartners(targetTemplates);
 
     const overwriteExisting = parsed.overwriteExisting === true;
-    const ledger = this.#readLedger();
+    const ledger = readSeededGroupsLedger(this.ledgerPath);
     const restoredIds: string[] = [];
     const skippedIds: string[] = [];
     let ledgerChanged = false;
@@ -282,7 +259,7 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
       else restoredIds.push(tpl.id);
       if (outcome.ledgerUpdated) ledgerChanged = true;
     }
-    if (ledgerChanged) this.#writeLedger(ledger);
+    if (ledgerChanged) writeSeededGroupsLedger(this.ledgerPath, ledger);
     const conversations = this.#store.listConversations().filter((c) => !c.trashedAt);
     return { restoredIds, skippedIds, bundledIds, restoredPartnerIds, conversations };
   }
@@ -332,24 +309,47 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
         `Bundled group "${tpl.id}" requires at least 2 installed non-guide partners.`,
       );
     }
+    const groupRestored = !existing || Boolean(existing.trashedAt);
     let conversation: ConversationRecord;
     if (!existing) conversation = this.#createGroupFromTemplate(tpl, resolvedMembers);
     else if (existing.trashedAt) conversation = await this.#untrashGroup(existing, tpl, resolvedMembers, overwriteExisting);
     else conversation = await this.#syncOverwriteGroup(existing, tpl, resolvedMembers);
 
-    this.#seedWorkflowIfDeclared(conversation, tpl, overwriteExisting);
+    const recreateIds = groupRestored ? new Set([conversation.id]) : undefined;
+    this.#seedWorkflowAndRoutines(conversation, tpl, overwriteExisting, recreateIds);
     this.#emitConversationUpserted(conversation);
     ledger.seeded[tpl.id] = { seededAt: new Date().toISOString() };
     return { status: 'restored', ledgerUpdated: true };
   }
 
-  #seedWorkflowIfDeclared(
+  #seedWorkflowAndRoutines(
     conversation: ConversationRecord | undefined,
     tpl: BundledGroupTemplate,
     overwriteExisting: boolean,
+    recreateMissingForConvIds?: ReadonlySet<string>,
   ): void {
-    if (!this.#workflowStore || !tpl.defaultWorkflow || !conversation || conversation.trashedAt) return;
-    ensureWorkflowSeeded(this.#workflowStore, conversation.id, tpl.defaultWorkflow, overwriteExisting);
+    if (this.#workflowStore && tpl.defaultWorkflow && conversation && !conversation.trashedAt) {
+      ensureWorkflowSeeded(this.#workflowStore, conversation.id, tpl.defaultWorkflow, overwriteExisting);
+    }
+    this.#seedRoutinesIfDeclared(conversation, tpl, overwriteExisting, recreateMissingForConvIds);
+  }
+
+  #seedRoutinesIfDeclared(
+    conversation: ConversationRecord | undefined,
+    tpl: BundledGroupTemplate,
+    overwriteExisting: boolean,
+    recreateMissingForConvIds?: ReadonlySet<string>,
+  ): void {
+    if (!tpl.defaultRoutines?.length) return;
+    seedBundledGroupRoutines({
+      store: this.#store,
+      stateDir: this.#stateDir,
+      template: tpl,
+      primaryConversation: conversation,
+      overwriteExisting,
+      recreateMissingForConvIds,
+      scheduler: this.#scheduler,
+    });
   }
 
   #markLedgerIfMissing(ledger: SeededBundledGroupsLedger, id: string): boolean {
@@ -472,25 +472,5 @@ export class BundledGroupSeeder implements DaemonBundledGroupsFacade {
         .run(conversationId, target.partnerId, target.harness, role, nextPos);
       nextPos += 1;
     }
-  }
-
-  #readLedger(): SeededBundledGroupsLedger {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.ledgerPath, 'utf8')) as Partial<SeededBundledGroupsLedger>;
-      const seeded: Record<string, SeededGroupEntry> = {};
-      if (raw && typeof raw.seeded === 'object' && raw.seeded !== null) {
-        for (const [id, entry] of Object.entries(raw.seeded)) {
-          if (entry && typeof entry.seededAt === 'string') seeded[id] = { seededAt: entry.seededAt };
-        }
-      }
-      return { version: 1, seeded };
-    } catch {
-      return { version: 1, seeded: {} };
-    }
-  }
-
-  #writeLedger(ledger: SeededBundledGroupsLedger): void {
-    fs.mkdirSync(path.dirname(this.ledgerPath), { recursive: true });
-    fs.writeFileSync(this.ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
   }
 }

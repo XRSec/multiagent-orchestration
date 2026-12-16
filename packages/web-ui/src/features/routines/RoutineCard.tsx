@@ -1,15 +1,18 @@
 /**
- * Purpose: Single Scheduled Routine card with semantic status badge, enable switch, and non-wrapping actions.
+ * Purpose: Single Scheduled Routine card with destination/model badges, enable switch, and non-wrapping actions.
  * Context: Rendered inside RoutinesView card-stream mode; pairs with RoutineTable for dual-view parity.
  * Exports/Usage: Export RoutineCard, RoutineCardProps, and RoutineRunFeedback from './RoutineCard.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./routineFormatters.ts.
  */
 import { ArrowUpRight, Clock, Pencil, Play, Terminal, Trash2 } from 'lucide-react';
 import { Badge, Button, Switch, type BadgeTone } from '../../components/ui/index.ts';
-import type { RoutineRecord } from '../../types/index.ts';
+import type { CatalogModelEntry, RoutineRecord, SmartRouteRecord } from '../../types/index.ts';
 import {
+  formatRoutineDestinationBadge,
+  formatRoutineModelBadge,
   formatRoutineTime,
   formatScheduleLabel,
+  resolveRoutineTargetConversationId,
   resolveStatusBadge,
 } from './routineFormatters.ts';
 
@@ -22,7 +25,10 @@ export interface RoutineCardProps {
   routine: RoutineRecord;
   partnerName: string;
   conversationTitle: string;
+  conversationTitleMap?: ReadonlyMap<string, string>;
   threadTitle: string | null;
+  smartRoutes?: readonly SmartRouteRecord[];
+  modelsCatalog?: readonly CatalogModelEntry[];
   toggling: boolean;
   running: boolean;
   feedback: RoutineRunFeedback | null;
@@ -40,6 +46,7 @@ function RoutineCardControls(
   >,
 ) {
   const { routine, toggling, running } = props;
+  const targetConvId = resolveRoutineTargetConversationId(routine);
   return (
     <div className="mbot-routine-card__controls">
       <Switch
@@ -53,7 +60,13 @@ function RoutineCardControls(
         {!running ? <Play size={12} /> : null}
         <span>立即执行</span>
       </Button>
-      <Button variant="secondary" size="xs" onClick={() => props.onOpenConversation(routine)}>
+      <Button
+        variant="secondary"
+        size="xs"
+        disabled={!targetConvId}
+        title={!targetConvId ? '尚未运行生成会话' : undefined}
+        onClick={() => props.onOpenConversation(routine)}
+      >
         <ArrowUpRight size={12} />
         <span>打开会话</span>
       </Button>
@@ -79,12 +92,12 @@ function resolveCardStatusBadge(status?: string, running = false): { label: stri
 function RoutineCardHeader(
   props: Pick<
     RoutineCardProps,
-    'routine' | 'toggling' | 'running' | 'onToggleEnabled' | 'onRunNow' | 'onOpenConversation' | 'onEdit' | 'onDelete'
+    'routine' | 'smartRoutes' | 'modelsCatalog' | 'toggling' | 'running' | 'onToggleEnabled' | 'onRunNow' | 'onOpenConversation' | 'onEdit' | 'onDelete'
   >,
 ) {
-  const { routine, running } = props;
+  const { routine, running, smartRoutes, modelsCatalog } = props;
   const statusInfo = resolveCardStatusBadge(routine.lastStatus, running);
-  const harnessLabel = routine.harness === 'claude-code' ? 'Claude Code' : 'Antigravity';
+  const modelBadge = formatRoutineModelBadge(routine, { smartRoutes, modelsCatalog });
   const isScript = routine.executionMode === 'script';
 
   return (
@@ -93,7 +106,9 @@ function RoutineCardHeader(
         <h3 className="mbot-routine-card__name">{routine.name}</h3>
         <Badge tone={routine.enabled ? 'ok' : 'neutral'} size="xs">{routine.enabled ? '启用中' : '已暂停'}</Badge>
         {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>脚本</span></Badge> : null}
-        <Badge tone="info" size="xs">{harnessLabel}</Badge>
+        <Badge tone={modelBadge.isInherit ? 'neutral' : 'info'} size="xs" title={modelBadge.engineLabel}>
+          {modelBadge.label}
+        </Badge>
         <Badge tone={statusInfo.tone} size="xs">{statusInfo.label}</Badge>
         {isScript && typeof routine.lastExitCode === 'number' ? (
           <Badge tone={routine.lastExitCode === 0 ? 'ok' : 'danger'} size="xs" mono>exit {routine.lastExitCode}</Badge>
@@ -105,12 +120,14 @@ function RoutineCardHeader(
 }
 
 export function RoutineCard(props: RoutineCardProps) {
-  const { routine, partnerName, conversationTitle, threadTitle, feedback } = props;
+  const { routine, partnerName, conversationTitle, conversationTitleMap, threadTitle, feedback } = props;
   const cls = ['mbot-routine-card', !routine.enabled ? 'mbot-routine-card--paused' : ''].filter(Boolean).join(' ');
   const isScript = routine.executionMode === 'script';
   const previewText = isScript && routine.scriptConfig?.command
     ? `$ ${routine.scriptConfig.command}${routine.prompt.trim() ? `\n${routine.prompt.trim()}` : ''}`
     : routine.prompt;
+  const titleMap = conversationTitleMap ?? new Map([[routine.conversationId, conversationTitle]]);
+  const destBadge = formatRoutineDestinationBadge(routine, titleMap, threadTitle);
 
   return (
     <article className={cls} data-routine-id={routine.id}>
@@ -118,9 +135,8 @@ export function RoutineCard(props: RoutineCardProps) {
       <div className="mbot-routine-card__meta">
         <Badge tone="outline" size="sm">伙伴: {partnerName} (@{routine.partnerId})</Badge>
         <Badge tone="neutral" size="sm" mono><Clock size={11} /><span>{formatScheduleLabel(routine)}</span></Badge>
-        <Badge tone="neutral" size="sm">会话: {conversationTitle}{threadTitle ? ` / #${threadTitle}` : ''}</Badge>
+        <Badge tone={destBadge.tone} size="sm" title={routine.cwd ?? undefined}>{destBadge.label}</Badge>
         {routine.silentWhenIdle ? <Badge tone="warn" size="xs">空闲静默</Badge> : null}
-        {routine.persistentSession ? <Badge tone="thinking" size="xs">持久会话</Badge> : null}
       </div>
       <p className="mbot-routine-card__prompt">{previewText}</p>
       <div className="mbot-routine-card__times">

@@ -5,8 +5,9 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), zod, and @multiagent/agent-bridge/contracts.
  */
 import { z } from 'zod';
-import { PartnerIdSchema } from '@multiagent/agent-bridge/contracts';
+import { HarnessIdSchema, PartnerIdSchema } from '@multiagent/agent-bridge/contracts';
 import type { ConversationRecord, GroupReplyMode, MemberRole } from './contracts.ts';
+import { ScheduleKindSchema } from './contracts-routine.ts';
 
 export const BundledGroupMemberSpecSchema = z.object({
   partnerId: PartnerIdSchema,
@@ -42,6 +43,31 @@ export const BundledGroupDefaultWorkflowSchema = z.object({
 
 export type BundledGroupDefaultWorkflow = z.infer<typeof BundledGroupDefaultWorkflowSchema>;
 
+export const BundledGroupDefaultRoutineSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    name: z.string().trim().min(1).max(160),
+    prompt: z.string().trim().min(1),
+    enabled: z.boolean().default(false),
+    scheduleKind: ScheduleKindSchema,
+    intervalMs: z.number().int().positive().optional(),
+    cronExpr: z.string().trim().min(1).optional(),
+    partnerId: PartnerIdSchema,
+    harness: HarnessIdSchema.optional(),
+    persistentSession: z.boolean().default(false),
+    silentWhenIdle: z.boolean().default(true),
+    legacyConversationIds: z.array(z.string().trim().min(1)).optional(),
+  })
+  .refine(
+    (d) =>
+      d.scheduleKind === 'interval'
+        ? typeof d.intervalMs === 'number' && d.intervalMs > 0
+        : typeof d.cronExpr === 'string' && d.cronExpr.length > 0,
+    { message: 'Bundled routine requires intervalMs for interval or cronExpr for cron.' },
+  );
+
+export type BundledGroupDefaultRoutine = z.infer<typeof BundledGroupDefaultRoutineSchema>;
+
 export const BundledGroupTemplateSchema = z.object({
   id: PartnerIdSchema,
   title: z.string().trim().min(1),
@@ -51,6 +77,8 @@ export const BundledGroupTemplateSchema = z.object({
   extraDirTemplates: z.array(z.string().trim().min(1)).optional(),
   members: z.array(BundledGroupMemberSpecSchema).min(2),
   defaultWorkflow: BundledGroupDefaultWorkflowSchema.optional(),
+  legacyConversationIds: z.array(z.string().trim().min(1)).optional(),
+  defaultRoutines: z.array(BundledGroupDefaultRoutineSchema).optional(),
 });
 
 export type BundledGroupTemplate = z.infer<typeof BundledGroupTemplateSchema>;

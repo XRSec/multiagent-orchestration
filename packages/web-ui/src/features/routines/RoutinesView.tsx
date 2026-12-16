@@ -14,12 +14,18 @@ import {
   type SegmentedOption,
 } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import type { RoutineRecord } from '../../types/index.ts';
+import type { CatalogModelEntry, RoutineRecord, SmartRouteRecord } from '../../types/index.ts';
 import { RoutineCard, type RoutineRunFeedback } from './RoutineCard.tsx';
 import { RoutineFormDialog } from './RoutineFormDialog.tsx';
 import { RoutineTable } from './RoutineTable.tsx';
-import type { RoutineFilter, RoutineViewMode } from './routineFormatters.ts';
+import {
+  formatRoutineDestinationBadge,
+  resolveRoutineTargetConversationId,
+  type RoutineFilter,
+  type RoutineViewMode,
+} from './routineFormatters.ts';
 import './routines.css';
+import './routineFormExtras.css';
 
 const FILTER_OPTIONS: readonly SegmentedOption<RoutineFilter>[] = [
   { value: 'all', label: '全部' },
@@ -101,6 +107,8 @@ interface RoutinesBodyProps {
   viewMode: RoutineViewMode;
   partnerNameMap: ReadonlyMap<string, string>;
   conversationTitleMap: ReadonlyMap<string, string>;
+  smartRoutes: readonly SmartRouteRecord[];
+  modelsCatalog: readonly CatalogModelEntry[];
   resolveThreadTitle: (routine: RoutineRecord) => string | null;
   togglingId: string | null;
   runningId: string | null;
@@ -134,7 +142,10 @@ function RoutinesMainBody(props: RoutinesBodyProps) {
           routine={r}
           partnerName={props.partnerNameMap.get(r.partnerId) ?? r.partnerId}
           conversationTitle={props.conversationTitleMap.get(r.conversationId) ?? r.conversationId}
+          conversationTitleMap={props.conversationTitleMap}
           threadTitle={props.resolveThreadTitle(r)}
+          smartRoutes={props.smartRoutes}
+          modelsCatalog={props.modelsCatalog}
           toggling={props.togglingId === r.id}
           running={props.runningId === r.id}
           feedback={props.feedbackById[r.id] ?? null}
@@ -152,7 +163,7 @@ function RoutinesMainBody(props: RoutinesBodyProps) {
 function DeleteRoutineDialog(props: {
   deletingRoutine: RoutineRecord | null;
   deletingBusy: boolean;
-  conversationTitle: string;
+  destinationLabel: string;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -171,7 +182,7 @@ function DeleteRoutineDialog(props: {
       }
     >
       <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-        目标伙伴：{props.deletingRoutine?.partnerId} · 目标会话：{props.conversationTitle}
+        目标伙伴：{props.deletingRoutine?.partnerId} · 运行目标：{props.destinationLabel}
       </div>
     </Dialog>
   );
@@ -196,42 +207,63 @@ function useRoutineModals() {
   return { formOpen, editingRoutine, deletingRoutine, deletingBusy, setDeletingRoutine, openCreate, openEdit, closeForm, confirmDelete };
 }
 
-export function RoutinesView() {
+function openRoutineTargetConversation(routine: RoutineRecord): void {
+  const targetId = resolveRoutineTargetConversationId(routine);
+  if (!targetId) return;
+  void daemonStore.selectConversation(targetId);
+  daemonStore.setActiveNav('chat');
+}
+
+function useRoutinesViewData(filter: RoutineFilter) {
   const routines = useDaemonStore((s) => s.routines);
   const partners = useDaemonStore((s) => s.partners);
   const conversations = useDaemonStore((s) => s.conversations);
   const threadsByConv = useDaemonStore((s) => s.threadsByConv);
-  const [viewMode, setViewMode] = useState<RoutineViewMode>('table');
-  const [filter, setFilter] = useState<RoutineFilter>('all');
-  const modals = useRoutineModals();
-  const ops = useRoutineRunAndToggle();
-
+  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
   const partnerNameMap = useMemo(() => new Map(partners.map((p) => [p.partnerId, p.name])), [partners]);
   const convTitleMap = useMemo(() => new Map(conversations.map((c) => [c.id, c.title])), [conversations]);
-  const filtered = useMemo(() => routines.filter((r) => (filter === 'enabled' ? r.enabled : filter === 'paused' ? !r.enabled : true)), [routines, filter]);
+  const filtered = useMemo(
+    () => routines.filter((r) => (filter === 'enabled' ? r.enabled : filter === 'paused' ? !r.enabled : true)),
+    [routines, filter],
+  );
+  return { routines, partners, conversations, threadsByConv, smartRoutes, modelsCatalog, partnerNameMap, convTitleMap, filtered };
+}
+
+export function RoutinesView() {
+  const [viewMode, setViewMode] = useState<RoutineViewMode>('table');
+  const [filter, setFilter] = useState<RoutineFilter>('all');
+  const data = useRoutinesViewData(filter);
+  const modals = useRoutineModals();
+  const ops = useRoutineRunAndToggle();
+  const deleteDestinationLabel = modals.deletingRoutine
+    ? formatRoutineDestinationBadge(modals.deletingRoutine, data.convTitleMap).label
+    : '';
 
   return (
     <section className="mbot-routines-view" aria-label="Scheduled Routines Workbench">
-      <RoutinesToolbar total={routines.length} enabledCount={routines.filter((r) => r.enabled).length} filter={filter} viewMode={viewMode} onFilterChange={setFilter} onViewModeChange={setViewMode} onOpenCreate={modals.openCreate} />
+      <RoutinesToolbar total={data.routines.length} enabledCount={data.routines.filter((r) => r.enabled).length} filter={filter} viewMode={viewMode} onFilterChange={setFilter} onViewModeChange={setViewMode} onOpenCreate={modals.openCreate} />
       <RoutinesMainBody
-        totalCount={routines.length}
-        filteredRoutines={filtered}
+        totalCount={data.routines.length}
+        filteredRoutines={data.filtered}
         viewMode={viewMode}
-        partnerNameMap={partnerNameMap}
-        conversationTitleMap={convTitleMap}
-        resolveThreadTitle={(r) => (r.threadId ? (threadsByConv[r.conversationId] ?? []).find((t) => t.id === r.threadId)?.title ?? r.threadId : null)}
+        partnerNameMap={data.partnerNameMap}
+        conversationTitleMap={data.convTitleMap}
+        smartRoutes={data.smartRoutes}
+        modelsCatalog={data.modelsCatalog}
+        resolveThreadTitle={(r) => (r.threadId ? (data.threadsByConv[r.conversationId] ?? []).find((t) => t.id === r.threadId)?.title ?? r.threadId : null)}
         togglingId={ops.togglingId}
         runningId={ops.runningId}
         feedbackById={ops.feedbackById}
         onOpenCreate={modals.openCreate}
         onToggleEnabled={(id, next) => void ops.handleToggleEnabled(id, next)}
         onRunNow={(id) => void ops.handleRunNow(id)}
-        onOpenConversation={(r) => { void daemonStore.selectConversation(r.conversationId); daemonStore.setActiveNav('chat'); }}
+        onOpenConversation={openRoutineTargetConversation}
         onEdit={modals.openEdit}
         onDelete={modals.setDeletingRoutine}
       />
-      <RoutineFormDialog open={modals.formOpen} editingRoutine={modals.editingRoutine} partners={partners} conversations={conversations} threadsByConv={threadsByConv} onClose={modals.closeForm} onCreate={async (input) => { await daemonStore.createRoutine(input); }} onUpdate={async (id, patch) => { await daemonStore.updateRoutine(id, patch); }} />
-      <DeleteRoutineDialog deletingRoutine={modals.deletingRoutine} deletingBusy={modals.deletingBusy} conversationTitle={modals.deletingRoutine ? convTitleMap.get(modals.deletingRoutine.conversationId) ?? modals.deletingRoutine.conversationId : ''} onClose={() => modals.setDeletingRoutine(null)} onConfirm={() => void modals.confirmDelete()} />
+      <RoutineFormDialog open={modals.formOpen} editingRoutine={modals.editingRoutine} partners={data.partners} conversations={data.conversations} threadsByConv={data.threadsByConv} onClose={modals.closeForm} onCreate={async (input) => { await daemonStore.createRoutine(input); }} onUpdate={async (id, patch) => { await daemonStore.updateRoutine(id, patch); }} />
+      <DeleteRoutineDialog deletingRoutine={modals.deletingRoutine} deletingBusy={modals.deletingBusy} destinationLabel={deleteDestinationLabel} onClose={() => modals.setDeletingRoutine(null)} onConfirm={() => void modals.confirmDelete()} />
     </section>
   );
 }

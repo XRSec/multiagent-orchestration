@@ -20,6 +20,7 @@ import {
 } from './daemonState.ts';
 import { applyLatestPageWithScopeLru, evictInactiveScopeMemory } from './scopeMemoryLru.ts';
 import { createSseController, defaultEventSourceFactory, runBootstrap, type EventSourceLike, type StoreRuntime } from './daemonSse.ts';
+import { applyConversationReadWithCrossAck, commitConversationRead } from './conversationReadState.ts';
 import { hydrateConversationDetailNonFatal } from './activeTurnsReconcile.ts';
 import { buildPhase4Actions, executeNonFatalImportScan, type CreateAndSendInput, type Phase4StoreActions } from './daemonStorePhase4.ts';
 import { buildPhase5Actions, type Phase5StoreActions } from './daemonStorePhase5.ts';
@@ -83,6 +84,7 @@ export interface DaemonStore
   toggleTheme(): void;
   setActiveNav(tab: WorkbenchNavTab): void;
   selectConversation(conversationId: string | null): Promise<void>;
+  markConversationRead(conversationId: string, minSeq?: number): void;
   openThread(conversationId: string, threadId: string): Promise<void>;
   closeThread(): void;
   startOrOpenThread(input: { conversationId: string; threadRootId: string; title: string }): Promise<TopicThreadRecord>;
@@ -323,15 +325,18 @@ async function hydrateConversationScope(
   const current = getState();
   const rootScope = toScopeKey(conversationId, null);
   const maxRootSeq = rootPage.messages.reduce((acc, m) => Math.max(acc, m.streamSeq), 0);
-  const readSeq = Math.max(current.latestSeq, maxRootSeq, current.lastReadSeqByConv[conversationId] ?? 0);
-  const nextReadMap = { ...current.lastReadSeqByConv, [conversationId]: readSeq };
-  writeStoredLastReadSeq(nextReadMap);
-  setState((prev) => applyLatestPageWithScopeLru({
-    ...prev,
-    threadsByConv: { ...prev.threadsByConv, [conversationId]: threads },
-    handoffsByConv: { ...prev.handoffsByConv, [conversationId]: handoffs },
-    lastReadSeqByConv: nextReadMap,
-  }, rootScope, rootPage, mergeConversationMessages));
+  let nextReadMap: Record<string, number> | null = null;
+  setState((prev) => {
+    const hydrated = applyLatestPageWithScopeLru({
+      ...prev,
+      threadsByConv: { ...prev.threadsByConv, [conversationId]: threads },
+      handoffsByConv: { ...prev.handoffsByConv, [conversationId]: handoffs },
+    }, rootScope, rootPage, mergeConversationMessages);
+    const next = applyConversationReadWithCrossAck(hydrated, conversationId, maxRootSeq);
+    if (next.lastReadSeqByConv !== prev.lastReadSeqByConv) nextReadMap = next.lastReadSeqByConv;
+    return next;
+  });
+  if (nextReadMap) writeStoredLastReadSeq(nextReadMap);
   void loadConversationManagedHarnessesNonFatal(current.daemonBaseUrl || client.baseUrl, setState, conversationId);
   const isGroup = isTrueMultiMemberGroupChat(current.conversations.find((c) => c.id === conversationId));
   void loadConversationQueueNonFatal(current.daemonBaseUrl || client.baseUrl, setState, conversationId, null, fetchFn, isGroup);
@@ -454,6 +459,7 @@ export function createDaemonStore(options?: DaemonStoreOptions): DaemonStore {
     reconnectNow: () => (rt.reconnectNow ? rt.reconnectNow() : runFullBootstrap(rt, phase6Actions.refreshSmartRoutes)),
     connectSse: rt.connectSse,
     disconnectSse: rt.disconnectSse,
+    markConversationRead: (conversationId, minSeq) => commitConversationRead(rt.setState, conversationId, minSeq),
     ...buildCoreStoreControls(rt, makeClient, phase6Actions.refreshSmartRoutes, drafts),
     ...convActions,
     ...buildPartnerAndRoutineActions(rt),

@@ -28,5 +28,34 @@
       "partnerId": "lead-code",
       "role": "specialist"
     }
+  ],
+  "legacyConversationIds": [
+    "conv_15dbd8ac-4997-4435-8ea1-2c6f2185545f"
+  ],
+  "defaultRoutines": [
+    {
+      "id": "rtn_bundled_mbot_upstream_agy_acp_5d",
+      "name": "上游 AGY/ACP 适配更新巡检（每 5 天）",
+      "partnerId": "lead-orchestrator",
+      "harness": "agy",
+      "scheduleKind": "interval",
+      "intervalMs": 432000000,
+      "enabled": false,
+      "persistentSession": false,
+      "silentWhenIdle": true,
+      "prompt": "你是 MBot 核心开发群的巡检负责人（严格只读模式：禁止修改任何代码、配置文件或执行 git commit/push）。请按以下步骤执行近 5 天的上游 AGY/ACP 适配更新巡检：\n1. 对 extensions/cindy、extensions/t3code、extensions/orca 尝试非阻塞 git fetch --no-tags（例如加超时保护；若远端不可达则直接基于本地镜像继续，不要阻塞或报错中断）。\n2. 检索上述 3 个仓库最近 5 天（--since=\"5 days ago\"）涉及 agy、antigravity、acp 的提交与变更。\n3. 将上游新增能力、协议事件、错误诊断、权限/配额/MCP 策略与 MBot 本地的 packages/agent-bridge/src/harness/{agy-*,acp-*} 及 packages/daemon-server/src/engines/agy-* 逐项对比。\n4. 输出按优先级（P0/P1/P2）排列的适配建议与对应文件路径引用；若未发现有价值的适配缺口，则仅回复 NO_REPLY。"
+    },
+    {
+      "id": "rtn_bundled_mbot_session_retro_5d",
+      "name": "全量会话与工具失败复盘扫描（每 5 天）",
+      "partnerId": "lead-orchestrator",
+      "harness": "agy",
+      "scheduleKind": "interval",
+      "intervalMs": 432000000,
+      "enabled": false,
+      "persistentSession": false,
+      "silentWhenIdle": true,
+      "prompt": "你是 MBot 核心开发群的复盘负责人（严格只读模式：禁止自动修改代码或执行 git commit/push）。请按以下步骤执行近 5 天全量会话与工具失败复盘：\n1. 在仓库根目录执行 npm run retro -- --days 5 与 npm run retro:tools -- --days 5。\n2. 审阅 .mbot/retrospectives/ 下生成的复盘档案以及 .mbot/dev-blackboard/ 中长期未关闭的事务（affairs）。\n3. 综合提炼：跨群组研发进展、过期未闭环的黑板事务、运行时异常信号，以及工具/codemode 失败的高频根因。\n4. 输出简洁的执行摘要与优先级行动建议（只读报告，不直接改动源码）。"
+    }
   ]
 }

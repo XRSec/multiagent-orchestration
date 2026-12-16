@@ -18,6 +18,7 @@ export interface AttentionNavigationDeps {
   setActiveNav?: (tab: WorkbenchNavTab) => void;
   selectConversation?: (conversationId: string) => Promise<void>;
   openThread?: (conversationId: string, threadId: string) => Promise<void>;
+  markConversationRead?: (conversationId: string) => void;
 }
 
 export async function navigateToAttentionItem(
@@ -28,6 +29,7 @@ export async function navigateToAttentionItem(
   const setActiveNav = deps?.setActiveNav ?? ((tab) => daemonStore.setActiveNav(tab));
   const selectConversation = deps?.selectConversation ?? ((id) => daemonStore.selectConversation(id));
   const openThread = deps?.openThread ?? ((cid, tid) => daemonStore.openThread(cid, tid));
+  const markConversationRead = deps?.markConversationRead ?? ((id) => daemonStore.markConversationRead(id));
 
   if (state.activeNav !== 'chat') {
     setActiveNav('chat');
@@ -36,6 +38,7 @@ export async function navigateToAttentionItem(
   if (item.threadId) {
     await openThread(item.conversationId, item.threadId);
   }
+  markConversationRead(item.conversationId);
 }
 
 export async function focusNextAttentionItem(

@@ -2,7 +2,7 @@
 /**
  * Purpose: Cross-platform developer lifecycle CLI to inspect, cleanly stop, and restart MBot App, Daemon, Broker, and Harness child processes.
  * Context: Provides `npm run kill`, `npm run restart:daemon`, `npm run restart:desktop`, and `npm run status` without touching Aura, Castor, or unrelated CLI sessions.
- * Usage: node scripts/mbot-ctl.mjs {status|kill|restart-daemon|restart-desktop} [--backend]
+ * Usage: node scripts/mbot-ctl.mjs {status|kill|restart-daemon|restart-desktop} [--backend] [--force]
  * Prerequisites: Node >= 22.18.0 ESM; zero external npm dependencies.
  */
 import { execFileSync, spawn } from 'node:child_process';
@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
@@ -220,6 +220,52 @@ function labelProcess(cmd) {
   return 'child';
 }
 
+function formatBusyCounts(health) {
+  const parts = [
+    health?.runningTurns !== undefined ? `runningTurns=${health.runningTurns}` : null,
+    health?.activeManagedRuns !== undefined ? `activeManagedRuns=${health.activeManagedRuns}` : null,
+    health?.activeDispatchJobs !== undefined ? `activeDispatchJobs=${health.activeDispatchJobs}` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? `, ${parts.join(', ')}` : '';
+}
+
+export function evaluateActiveWorkGuard(health, options = {}) {
+  const force = Boolean(options.force);
+  const runningTurns = Number(health?.runningTurns ?? 0) || 0;
+  const activeManagedRuns = Number(health?.activeManagedRuns ?? 0) || 0;
+  const activeDispatchJobs = Number(health?.activeDispatchJobs ?? 0) || 0;
+  const busy = runningTurns > 0 || activeManagedRuns > 0 || activeDispatchJobs > 0;
+  const counts = { runningTurns, activeManagedRuns, activeDispatchJobs };
+  if (!busy) return { allowed: true, busy: false, forced: false, counts, message: null };
+  const summary = `runningTurns=${runningTurns}, activeManagedRuns=${activeManagedRuns}, activeDispatchJobs=${activeDispatchJobs}`;
+  if (force) {
+    return {
+      allowed: true,
+      busy: true,
+      forced: true,
+      counts,
+      message: `[mbot-ctl] WARNING: --force set; proceeding despite active work (${summary}).`,
+    };
+  }
+  return {
+    allowed: false,
+    busy: true,
+    forced: false,
+    counts,
+    message: `[mbot-ctl] Refusing stop/restart while active work is in flight (${summary}). Pass --force to override.`,
+  };
+}
+
+export async function checkActiveWorkBeforeStop(port, options = {}) {
+  const probe = options.probe ?? probeHealth;
+  const health = await probe(port);
+  const decision = evaluateActiveWorkGuard(health, { force: options.force });
+  if (decision.message) {
+    (decision.allowed ? console.warn : console.error)(decision.message);
+  }
+  return decision;
+}
+
 async function cmdStatus(stateDir, port) {
   const targets = findTargetProcesses(stateDir, 'all');
   const health = await probeHealth(port);
@@ -232,14 +278,32 @@ async function cmdStatus(stateDir, port) {
     console.log(`  - [${label}] pid=${t.pid} ppid=${t.ppid} ${tail}`);
   }
   if (health) {
-    console.log(`[mbot-ctl] health: OK (daemonPid=${health.daemonPid}, brokerPid=${health.broker?.pid ?? 'none'}, bind=${health.bindHost}:${health.listenPort}, activeSessions=${health.activeSessions})`);
+    console.log(`[mbot-ctl] health: OK (daemonPid=${health.daemonPid}, brokerPid=${health.broker?.pid ?? 'none'}, bind=${health.bindHost}:${health.listenPort}, activeSessions=${health.activeSessions}${formatBusyCounts(health)})`);
   } else {
     console.log(`[mbot-ctl] health: OFFLINE on 127.0.0.1:${port}`);
   }
 }
 
-async function cmdRestartDaemon(stateDir, port) {
-  await stopTargets(stateDir, 'backend');
+async function cmdKill(stateDir, port, options = {}) {
+  const guard = await checkActiveWorkBeforeStop(port, options);
+  if (!guard.allowed) {
+    process.exitCode = 1;
+    return false;
+  }
+  const stopFn = options.stopTargets ?? stopTargets;
+  await stopFn(stateDir, options.backendOnly ? 'backend' : 'all');
+  return true;
+}
+
+async function cmdRestartDaemon(stateDir, port, options = {}) {
+  const guard = await checkActiveWorkBeforeStop(port, options);
+  if (!guard.allowed) {
+    process.exitCode = 1;
+    return false;
+  }
+  const stopFn = options.stopTargets ?? stopTargets;
+  await stopFn(stateDir, 'backend');
+  if (options.dryRunLaunch) return true;
   const logDir = path.join(stateDir, 'logs');
   fs.mkdirSync(logDir, { recursive: true });
   const logFd = fs.openSync(path.join(logDir, 'daemon.log'), 'a');
@@ -268,7 +332,7 @@ async function cmdRestartDaemon(stateDir, port) {
     const health = await probeHealth(port);
     if (health) {
       console.log(`[mbot-ctl] Daemon ready: http://${health.bindHost}:${health.listenPort} (daemonPid=${health.daemonPid}, brokerPid=${health.broker?.pid ?? 'none'}, stateDir=${health.stateDir})`);
-      return;
+      return true;
     }
     await sleep(250);
   }
@@ -276,8 +340,15 @@ async function cmdRestartDaemon(stateDir, port) {
   process.exit(1);
 }
 
-async function cmdRestartDesktop(stateDir) {
-  await stopTargets(stateDir, 'all');
+async function cmdRestartDesktop(stateDir, port, options = {}) {
+  const guard = await checkActiveWorkBeforeStop(port, options);
+  if (!guard.allowed) {
+    process.exitCode = 1;
+    return false;
+  }
+  const stopFn = options.stopTargets ?? stopTargets;
+  await stopFn(stateDir, 'all');
+  if (options.dryRunLaunch) return true;
   console.log('[mbot-ctl] Launching npm run dev:desktop ...');
   const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const child = spawn(npmBin, ['run', 'dev:desktop'], { cwd: REPO_ROOT, stdio: 'inherit' });
@@ -285,22 +356,27 @@ async function cmdRestartDesktop(stateDir) {
     if (signal) process.kill(process.pid, signal);
     process.exit(code ?? 0);
   });
+  return true;
 }
 
-async function main() {
-  const args = process.argv.slice(2);
+export async function runCtlCommand(args = process.argv.slice(2), overrides = {}) {
   const cmd = args.find((a) => !a.startsWith('-')) ?? 'status';
   const backendOnly = args.includes('--backend');
-  const stateDir = resolveStateDir();
-  const port = resolveListenPort(stateDir);
+  const force = args.includes('--force');
+  const stateDir = overrides.stateDir ?? resolveStateDir();
+  const port = overrides.port ?? resolveListenPort(stateDir);
+  const guardOpts = { force, backendOnly, ...overrides };
 
   if (cmd === 'status') return cmdStatus(stateDir, port);
-  if (cmd === 'kill') return stopTargets(stateDir, backendOnly ? 'backend' : 'all');
-  if (cmd === 'restart-daemon') return cmdRestartDaemon(stateDir, port);
-  if (cmd === 'restart-desktop') return cmdRestartDesktop(stateDir);
+  if (cmd === 'kill') return cmdKill(stateDir, port, guardOpts);
+  if (cmd === 'restart-daemon') return cmdRestartDaemon(stateDir, port, guardOpts);
+  if (cmd === 'restart-desktop') return cmdRestartDesktop(stateDir, port, guardOpts);
 
-  console.error('Usage: node scripts/mbot-ctl.mjs {status|kill|restart-daemon|restart-desktop} [--backend]');
-  process.exit(2);
+  console.error('Usage: node scripts/mbot-ctl.mjs {status|kill|restart-daemon|restart-desktop} [--backend] [--force]');
+  process.exitCode = 2;
+  return false;
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  await runCtlCommand();
+}

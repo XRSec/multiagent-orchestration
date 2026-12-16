@@ -1,8 +1,8 @@
 /**
- * Purpose: Create/Edit Dialog for Scheduled Routines supporting cron presets, interval ms/min, and target scope.
- * Context: Invoked by RoutinesView; enforces CreateRoutineInput and UpdateRoutineInput contracts from daemonStore.
+ * Purpose: Create/Edit Dialog for Scheduled Routines supporting 3-mode destination, UnifiedModelSelector, cron/interval, and script mode.
+ * Context: Invoked by RoutinesView; delegates destination & model controls to RoutineDestinationAndModelFields to stay <= 420 lines.
  * Exports/Usage: Export RoutineFormDialog and RoutineFormDialogProps from './RoutineFormDialog.tsx'.
- * Prerequisites: React 19, ../../components/ui/index.ts, ./routineFormatters.ts, ../../types/index.ts.
+ * Prerequisites: React 19, ../../components/ui/index.ts, ./routineFormatters.ts, ./RoutineDestinationAndModelFields.tsx, ../../types/index.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -14,10 +14,10 @@ import {
   Textarea,
   type SegmentedOption,
 } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   ConversationRecord,
   CreateRoutineInput,
-  HarnessId,
   RegisteredPartnerRecord,
   RoutineExecutionMode,
   RoutineRecord,
@@ -27,6 +27,10 @@ import type {
   UpdateRoutineInput,
 } from '../../types/index.ts';
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
+import {
+  RoutineDestinationSection,
+  RoutinePartnerAndModelRow,
+} from './RoutineDestinationAndModelFields.tsx';
 import {
   CRON_PRESETS,
   buildRoutineFormInitial,
@@ -45,11 +49,6 @@ export interface RoutineFormDialogProps {
   onCreate: (input: CreateRoutineInput) => Promise<void>;
   onUpdate: (routineId: string, patch: UpdateRoutineInput) => Promise<void>;
 }
-
-const HARNESS_OPTIONS: readonly SegmentedOption<HarnessId>[] = [
-  { value: 'agy', label: 'Antigravity' },
-  { value: 'claude-code', label: 'Claude Code' },
-];
 
 const SCHEDULE_KIND_OPTIONS: readonly SegmentedOption<ScheduleKind>[] = [
   { value: 'cron', label: 'Cron 表达式' },
@@ -78,8 +77,9 @@ function buildDialogFormInitial(
   routine: RoutineRecord | null,
   partners: readonly RegisteredPartnerRecord[],
   conversations: readonly ConversationRecord[],
+  defaultCwd: string,
 ): DialogRoutineFormState {
-  const base = buildRoutineFormInitial(routine, partners, conversations);
+  const base = buildRoutineFormInitial(routine, partners, conversations, defaultCwd);
   const cfg = routine?.scriptConfig;
   return {
     ...base,
@@ -110,7 +110,7 @@ function validateSchedulePart(form: DialogRoutineFormState): string | null {
 function validateDialogForm(form: DialogRoutineFormState): string | null {
   if (form.name.trim().length === 0) return '请输入任务名称。';
   if (form.partnerId.trim().length === 0) return '请选择执行伙伴。';
-  if (form.conversationId.trim().length === 0) return '请选择目标会话。';
+  if (form.runMode === 'bound' && form.conversationId.trim().length === 0) return '请选择目标会话。';
   if (form.executionMode === 'script') {
     if (form.scriptCommand.trim().length === 0) return '请输入巡检脚本命令。';
     if (Number.isNaN(parseOptionalTimeoutMs(form.scriptTimeoutMs))) {
@@ -134,67 +134,25 @@ function buildScriptConfigPayload(form: DialogRoutineFormState): RoutineScriptCo
   };
 }
 
-function PartnerAndHarnessRow(props: {
+function ScheduleSection({
+  form,
+  onPatch,
+}: {
   form: RoutineFormState;
-  isEditing: boolean;
-  partners: readonly RegisteredPartnerRecord[];
-  onPartnerChange: (partnerId: string) => void;
-  onHarnessChange: (harness: HarnessId) => void;
-}) {
-  return (
-    <div className="mbot-routine-field__row">
-      <label className="mbot-routine-field">
-        <span className="mbot-routine-field__label">执行伙伴</span>
-        <select className="mbot-routine-select" value={props.form.partnerId} disabled={props.isEditing} onChange={(e) => props.onPartnerChange(e.target.value)}>
-          {props.partners.length === 0 ? <option value="">暂无可用伙伴</option> : null}
-          {props.partners.map((p) => <option key={p.partnerId} value={p.partnerId}>{p.name} (@{p.partnerId})</option>)}
-        </select>
-      </label>
-      <div className="mbot-routine-field">
-        <span className="mbot-routine-field__label">执行引擎</span>
-        <SegmentedControl fullWidth size="sm" ariaLabel="选择执行引擎" options={HARNESS_OPTIONS} value={props.form.harness} onChange={props.onHarnessChange} />
-      </div>
-    </div>
-  );
-}
-
-function ConversationScopeRow(props: {
-  form: RoutineFormState;
-  isEditing: boolean;
-  conversations: readonly ConversationRecord[];
-  threads: readonly TopicThreadRecord[];
   onPatch: (patch: Partial<RoutineFormState>) => void;
 }) {
-  return (
-    <div className="mbot-routine-field__row">
-      <label className="mbot-routine-field">
-        <span className="mbot-routine-field__label">目标会话</span>
-        <select className="mbot-routine-select" value={props.form.conversationId} disabled={props.isEditing} onChange={(e) => props.onPatch({ conversationId: e.target.value, threadId: '' })}>
-          {props.conversations.length === 0 ? <option value="">暂无可用会话</option> : null}
-          {props.conversations.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.title} ({c.members.length <= 1 ? '单人组' : `${c.members.length}人组`})
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="mbot-routine-field">
-        <span className="mbot-routine-field__label">目标话题分支 (可选)</span>
-        <select className="mbot-routine-select" value={props.form.threadId} disabled={props.isEditing} onChange={(e) => props.onPatch({ threadId: e.target.value })}>
-          <option value="">主时间线 (无话题分支)</option>
-          {props.threads.map((t) => <option key={t.id} value={t.id}>#{t.title}</option>)}
-        </select>
-      </label>
-    </div>
-  );
-}
-
-function ScheduleSection({ form, onPatch }: { form: RoutineFormState; onPatch: (patch: Partial<RoutineFormState>) => void }) {
   const intervalMs = computeIntervalMs(form);
   return (
     <div className="mbot-routine-field">
       <span className="mbot-routine-field__label">触发周期</span>
-      <SegmentedControl fullWidth size="sm" ariaLabel="触发周期类型" options={SCHEDULE_KIND_OPTIONS} value={form.scheduleKind} onChange={(scheduleKind) => onPatch({ scheduleKind })} />
+      <SegmentedControl
+        fullWidth
+        size="sm"
+        ariaLabel="触发周期类型"
+        options={SCHEDULE_KIND_OPTIONS}
+        value={form.scheduleKind}
+        onChange={(scheduleKind) => onPatch({ scheduleKind })}
+      />
       {form.scheduleKind === 'cron' ? (
         <>
           <Input size="sm" placeholder="例如 */15 * * * *" value={form.cronExpr} onChange={(e) => onPatch({ cronExpr: e.target.value })} />
@@ -246,61 +204,70 @@ function ScriptConfigSection(props: {
   );
 }
 
-async function submitRoutineForm(
-  form: DialogRoutineFormState,
-  editingRoutine: RoutineRecord | null,
-  onCreate: (input: CreateRoutineInput) => Promise<void>,
-  onUpdate: (routineId: string, patch: UpdateRoutineInput) => Promise<void>,
-): Promise<void> {
+function buildDestinationMutationFields(form: DialogRoutineFormState) {
+  const isBound = form.runMode === 'bound';
+  const modelOverride = form.modelOverride?.trim() || null;
+  const targetScope = isBound
+    ? { conversationId: form.conversationId, threadId: form.threadId || null }
+    : { threadId: null };
+  return {
+    runMode: form.runMode,
+    ...targetScope,
+    cwd: isBound ? null : (form.cwd.trim() || null),
+    modelOverride,
+    effortLevel: modelOverride ? (form.effortLevel ?? null) : null,
+  };
+}
+
+function buildSharedRoutineMutationFields(form: DialogRoutineFormState) {
   const intervalMs = form.scheduleKind === 'interval' ? computeIntervalMs(form) : undefined;
   const cronExpr = form.scheduleKind === 'cron' ? form.cronExpr.trim() : undefined;
   const scriptConfig = buildScriptConfigPayload(form);
-  if (editingRoutine) {
-    await onUpdate(editingRoutine.id, {
-      name: form.name.trim(),
-      harness: form.harness,
-      prompt: form.prompt.trim(),
-      executionMode: form.executionMode,
-      ...(scriptConfig ? { scriptConfig } : {}),
-      scheduleKind: form.scheduleKind,
-      intervalMs,
-      cronExpr,
-      silentWhenIdle: form.silentWhenIdle,
-      persistentSession: form.persistentSession,
-    });
-    return;
-  }
-  await onCreate({
+  return {
     name: form.name.trim(),
     partnerId: form.partnerId,
     harness: form.harness,
-    conversationId: form.conversationId,
-    threadId: form.threadId ? form.threadId : null,
+    ...buildDestinationMutationFields(form),
     prompt: form.prompt.trim(),
     executionMode: form.executionMode,
     ...(scriptConfig ? { scriptConfig } : {}),
     scheduleKind: form.scheduleKind,
     intervalMs,
     cronExpr,
-    enabled: true,
     silentWhenIdle: form.silentWhenIdle,
     persistentSession: form.persistentSession,
-  });
+  };
 }
 
-function useRoutineDialogState(props: RoutineFormDialogProps) {
+async function submitRoutineForm(
+  form: DialogRoutineFormState,
+  editingRoutine: RoutineRecord | null,
+  onCreate: (input: CreateRoutineInput) => Promise<void>,
+  onUpdate: (routineId: string, patch: UpdateRoutineInput) => Promise<void>,
+): Promise<void> {
+  const shared = buildSharedRoutineMutationFields(form);
+  if (editingRoutine) {
+    await onUpdate(editingRoutine.id, shared);
+    return;
+  }
+  await onCreate({ ...shared, enabled: true });
+}
+
+function useRoutineDialogState(props: RoutineFormDialogProps, defaultCwd: string) {
   const { open, editingRoutine, partners, conversations, onClose, onCreate, onUpdate } = props;
-  const [form, setForm] = useState<DialogRoutineFormState>(() => buildDialogFormInitial(editingRoutine, partners, conversations));
-  const [harnessTouched, setHarnessTouched] = useState(false);
+  const [form, setForm] = useState<DialogRoutineFormState>(() =>
+    buildDialogFormInitial(editingRoutine, partners, conversations, defaultCwd),
+  );
+  const [modelTouched, setModelTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setForm(buildDialogFormInitial(editingRoutine, partners, conversations));
-    setHarnessTouched(false);
+    setForm(buildDialogFormInitial(editingRoutine, partners, conversations, defaultCwd));
+    setModelTouched(false);
     setFormError(null);
-  }, [open, editingRoutine, partners, conversations]);
+  }, [open, editingRoutine, partners, conversations, defaultCwd]);
 
   const patchForm = (patch: Partial<DialogRoutineFormState>): void => setForm((prev) => ({ ...prev, ...patch }));
   const handleSubmit = async (): Promise<void> => {
@@ -317,19 +284,19 @@ function useRoutineDialogState(props: RoutineFormDialogProps) {
       setSubmitting(false);
     }
   };
-  return { form, harnessTouched, setHarnessTouched, submitting, formError, patchForm, handleSubmit };
+  return { form, modelTouched, setModelTouched, submitting, formError, patchForm, handleSubmit };
 }
 
 function RoutineFormFields(props: {
   form: DialogRoutineFormState;
-  isEditing: boolean;
   partners: readonly RegisteredPartnerRecord[];
   conversations: readonly ConversationRecord[];
   threadsByConv: Record<string, TopicThreadRecord[]>;
-  harnessTouched: boolean;
+  defaultCwd: string;
+  modelTouched: boolean;
   formError: string | null;
   onPatch: (patch: Partial<DialogRoutineFormState>) => void;
-  onTouchHarness: () => void;
+  onTouchModel: () => void;
 }) {
   const isScript = props.form.executionMode === 'script';
   return (
@@ -342,17 +309,8 @@ function RoutineFormFields(props: {
         <span className="mbot-routine-field__label">执行模式</span>
         <SegmentedControl fullWidth size="sm" ariaLabel="选择任务执行模式" options={EXECUTION_MODE_OPTIONS} value={props.form.executionMode} onChange={(executionMode) => props.onPatch({ executionMode })} />
       </div>
-      <PartnerAndHarnessRow
-        form={props.form}
-        isEditing={props.isEditing}
-        partners={props.partners}
-        onPartnerChange={(partnerId) => {
-          const matched = props.partners.find((p) => p.partnerId === partnerId);
-          props.onPatch({ partnerId, harness: !props.harnessTouched && matched ? matched.defaultHarness : props.form.harness });
-        }}
-        onHarnessChange={(harness) => { props.onTouchHarness(); props.onPatch({ harness }); }}
-      />
-      <ConversationScopeRow form={props.form} isEditing={props.isEditing} conversations={props.conversations} threads={props.threadsByConv[props.form.conversationId] ?? []} onPatch={props.onPatch} />
+      <RoutinePartnerAndModelRow form={props.form} partners={props.partners} modelTouched={props.modelTouched} onPatch={props.onPatch} onTouchModel={props.onTouchModel} />
+      <RoutineDestinationSection form={props.form} conversations={props.conversations} threadsByConv={props.threadsByConv} defaultCwd={props.defaultCwd} onPatch={props.onPatch} />
       <ScheduleSection form={props.form} onPatch={props.onPatch} />
       {isScript ? <ScriptConfigSection form={props.form} onPatch={props.onPatch} /> : null}
       <label className="mbot-routine-field">
@@ -370,8 +328,9 @@ function RoutineFormFields(props: {
 
 export function RoutineFormDialog(props: RoutineFormDialogProps) {
   const isEditing = props.editingRoutine !== null;
+  const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
   const selectablePartners = useMemo(() => filterSelectablePartners(props.partners), [props.partners]);
-  const state = useRoutineDialogState({ ...props, partners: selectablePartners });
+  const state = useRoutineDialogState({ ...props, partners: selectablePartners }, defaultCwd);
 
   return (
     <Dialog
@@ -379,7 +338,7 @@ export function RoutineFormDialog(props: RoutineFormDialogProps) {
       onClose={() => { if (!state.submitting) props.onClose(); }}
       maxWidth="lg"
       title={isEditing ? '编辑定时任务' : '新建定时任务'}
-      description={isEditing ? '调整执行引擎、调度周期与提示词（伙伴与会话创建后不可变更）。' : '配置伙伴按周期向指定会话或话题派发任务。'}
+      description={isEditing ? '调整执行伙伴、运行会话位置、模型与调度周期。' : '配置伙伴按周期向指定会话或专属工作区派发任务。'}
       footer={
         <>
           <Button variant="secondary" size="md" disabled={state.submitting} onClick={props.onClose}>取消</Button>
@@ -391,14 +350,14 @@ export function RoutineFormDialog(props: RoutineFormDialogProps) {
     >
       <RoutineFormFields
         form={state.form}
-        isEditing={isEditing}
         partners={selectablePartners}
         conversations={props.conversations}
         threadsByConv={props.threadsByConv}
-        harnessTouched={state.harnessTouched}
+        defaultCwd={defaultCwd}
+        modelTouched={state.modelTouched}
         formError={state.formError}
         onPatch={state.patchForm}
-        onTouchHarness={() => state.setHarnessTouched(true)}
+        onTouchModel={() => state.setModelTouched(true)}
       />
     </Dialog>
   );

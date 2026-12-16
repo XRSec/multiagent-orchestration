@@ -27,6 +27,7 @@ import {
   type AcpSpawnSpec,
   type AcpTransport,
 } from './acp-stdio-transport.ts';
+import { toNormalizedPlanTurnEvent } from './agy-acp-capabilities.ts';
 
 export interface AgySpawnSpecOptions {
   agyCommand?: string;
@@ -203,6 +204,9 @@ export function toReplayPayload(
     const call = normalizeToolFrame(update, allowedServerNames);
     return call ? ({ kind, call } as DistributiveEventPayload) : undefined;
   }
+  if (kind === 'plan' || kind === 'plan_update' || kind === 'plan_removed') {
+    return toNormalizedPlanTurnEvent(update);
+  }
   return undefined;
 }
 
@@ -239,12 +243,65 @@ export function mapPermissionModeToAgyWire(mode: SessionPermissionMode): 'defaul
   return mode === 'bypass' ? 'auto' : mode;
 }
 
-export function buildAcpPromptBlocks(
-  text: string,
-  attachments?: readonly ImageAttachment[],
+export interface BuildAcpPromptBlocksOptions {
+  readonly contextBlocks?: readonly string[];
+  readonly escapeContextSlashes?: boolean;
+  readonly escapeLeadingSlash?: boolean;
+}
+
+const CONTEXT_COMMAND_SLASH_RE = /(^|[\s\u0085])\/(?=[^\s\u0085/]+(?![^\s\u0085]))/g;
+
+export function escapeAgyContextSlashCommands(text: string): string {
+  return text.replace(CONTEXT_COMMAND_SLASH_RE, '$1/\u200b');
+}
+
+function ensureParagraphBreak(prevText: string, nextText: string): string {
+  if (prevText.endsWith('\n\n') || nextText.startsWith('\n\n')) return prevText;
+  if (prevText.endsWith('\n') || nextText.startsWith('\n')) return `${prevText}\n`;
+  return `${prevText}\n\n`;
+}
+
+export function ensureAcpTextBlockSeparation(
+  blocks: readonly Record<string, unknown>[],
 ): Array<Record<string, unknown>> {
+  const out = blocks.map((block) => ({ ...block }));
+  let prevTextIdx = -1;
+  for (let i = 0; i < out.length; i += 1) {
+    const curr = out[i]!;
+    if (curr.type !== 'text' || typeof curr.text !== 'string') continue;
+    if (prevTextIdx >= 0) {
+      const prev = out[prevTextIdx]!;
+      if (typeof prev.text === 'string') {
+        prev.text = ensureParagraphBreak(prev.text, curr.text);
+      }
+    }
+    prevTextIdx = i;
+  }
+  return out;
+}
+
+export function buildAcpPromptBlocks(
+  textOrBlocks: string | readonly string[],
+  attachments?: readonly ImageAttachment[],
+  options?: BuildAcpPromptBlocksOptions,
+): Array<Record<string, unknown>> {
+  const escapeContext = options?.escapeContextSlashes !== false;
+  const rawContexts = options?.contextBlocks ?? [];
+  const rawMain = Array.isArray(textOrBlocks) ? [...textOrBlocks] : [textOrBlocks];
+  const blocks: Array<Record<string, unknown>> = [];
+  for (const ctx of rawContexts) {
+    if (!ctx) continue;
+    blocks.push({ type: 'text', text: escapeContext ? escapeAgyContextSlashCommands(ctx) : ctx });
+  }
+  for (let i = 0; i < rawMain.length; i += 1) {
+    const item = rawMain[i]!;
+    const isContextSlot = i < rawMain.length - 1;
+    const shouldEscape = options?.escapeLeadingSlash === true || (escapeContext && isContextSlot);
+    blocks.push({ type: 'text', text: shouldEscape ? escapeAgyContextSlashCommands(item) : item });
+  }
+  const separated = ensureAcpTextBlockSeparation(blocks);
   return [
-    { type: 'text', text },
+    ...separated,
     ...(attachments?.map((attachment) => ({
       type: 'image',
       data: attachment.dataBase64,
