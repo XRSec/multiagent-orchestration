@@ -410,10 +410,11 @@ test('Part C: MarkdownContent, MessageBubble, and ComposerBar render WorkbenchLi
       const composerHtml = renderToStaticMarkup(
         createElement(ComposerBar, { conversationId: convA.id, threadId: null }),
       );
-      assert.equal(composerHtml.includes('data-testid="composer-link-ref-strip"'), true);
-      assert.equal(composerHtml.includes('data-testid="composer-link-ref-remove"'), true);
-      assert.equal(composerHtml.includes('联调测试群'), true);
-      assert.equal(composerHtml.includes('>消息<'), true);
+      assert.equal(composerHtml.includes('data-testid="composer-link-ref-strip"'), false);
+      assert.equal(composerHtml.includes('data-testid="composer-link-ref-remove"'), false);
+      assert.equal(composerHtml.includes('role="textbox"'), true);
+      assert.equal(composerHtml.includes('mbot-composer-rich-editor'), true);
+      assert.equal(composerHtml.includes('请先看'), true);
     } finally {
       daemonStore.setDraft(convA.id, null, '');
       daemonStore.disconnectSse();

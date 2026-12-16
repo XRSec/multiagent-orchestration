@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ImageAttachment } from '../../types/index.ts';
+import type { ComposerEditorElement } from './composerEditorHandle.ts';
 import { subscribeComposerFocus } from './composerFocusBus.ts';
 import { buildQuotedContent, extractMentionsFromText } from './composerModel.ts';
 import { extractRequestedSkillsFromText } from './composerSkills.ts';
@@ -26,7 +27,7 @@ import {
 
 export function useComposerFocusSubscription(
   scopeKey: string,
-  textareaRef: RefObject<HTMLTextAreaElement | null>,
+  textareaRef: RefObject<ComposerEditorElement | null>,
   setCursorPos: (pos: number) => void,
 ): void {
   useEffect(() => subscribeComposerFocus(scopeKey, () => {

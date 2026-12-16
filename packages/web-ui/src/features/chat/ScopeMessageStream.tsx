@@ -19,6 +19,7 @@ import {
 } from '../../types/index.ts';
 import { getPartnerDisplayName, isDedicatedPartnerChat } from '../sidebar/sidebarSelectors.ts';
 import { ChatVirtualRowView } from './ChatVirtualRowView.tsx';
+import { ChatSearchBar } from './ChatSearchBar.tsx';
 import { buildChatVirtualRows, findVirtualRowIndexByMessageId, type ChatVirtualRow } from './chatVirtualRows.ts';
 import { getExpandedLiveTurnIdsSnapshot, subscribeLiveTurnProcess } from './liveTurnProcessStore.ts';
 import { SelectionQuoteToolbar } from './SelectionQuoteToolbar.tsx';
@@ -316,10 +317,8 @@ function ScrollToBottomButton({ visible, compact, jumpLabel, onClick }: {
   );
 }
 
-export function ScopeMessageStream(props: ScopeMessageStreamProps) {
-  const { conversationId, threadId = null, compact = false, renderExtraFooter } = props;
-  const normalizedThreadId = threadId ?? null;
-  const vm = useScopeStreamModel(conversationId, normalizedThreadId, Boolean(renderExtraFooter));
+function useScopeStreamWiring(conversationId: string, normalizedThreadId: string | null, hasExtraFooter: boolean) {
+  const vm = useScopeStreamModel(conversationId, normalizedThreadId, hasExtraFooter);
   const firstMessageId = vm.visibleMessages[0]?.id ?? null;
   const { pendingMatchId, pendingProcessMsg } = usePendingDeepLinkTargets(conversationId, normalizedThreadId, vm.visibleMessages);
   const handleInspectProcess = useProcessInspectionHandler(conversationId, normalizedThreadId, pendingProcessMsg);
@@ -338,11 +337,31 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
     pendingMatchId, virtualRows: vm.virtualRows, scrollRef: pagination.scrollRef,
     scrollToIndex: virtualizer.scrollToIndex, pauseStickToBottom: pagination.pauseStickToBottom,
   });
+  return { vm, pagination, virtualizer, handleInspectProcess, highlightedMsgId };
+}
+
+export function ScopeMessageStream(props: ScopeMessageStreamProps) {
+  const { conversationId, threadId = null, compact = false, renderExtraFooter } = props;
+  const normalizedThreadId = threadId ?? null;
+  const { vm, pagination, virtualizer, handleInspectProcess, highlightedMsgId } = useScopeStreamWiring(
+    conversationId, normalizedThreadId, Boolean(renderExtraFooter),
+  );
+  const [searchHighlightMsgId, setSearchHighlightMsgId] = useState<string | null>(null);
+  const activeHighlightedMsgId = searchHighlightMsgId ?? highlightedMsgId;
   const emptyText = normalizedThreadId === null ? '暂无消息，在下方输入内容开始协作。' : '暂无话题回复，发送第一条回复开启讨论。';
   const handleScrollToBottom = useCallback(() => { pagination.scrollToBottom(); virtualizer.handleVirtualScroll(); }, [pagination.scrollToBottom, virtualizer.handleVirtualScroll]);
 
   return (
     <div className="mbot-chat-stream-wrap">
+      {!compact ? (
+        <ChatSearchBar
+          scopeKey={vm.scopeKey} messages={vm.visibleMessages} virtualRows={vm.virtualRows}
+          scrollRef={pagination.scrollRef} virtualRangeKey={`${virtualizer.range.startIndex}:${virtualizer.range.endIndex}`}
+          hasMoreOlder={vm.hasMoreOlder} loadingOlder={vm.loadingOlder} onLoadOlder={pagination.triggerLoadOlder}
+          scrollToIndex={virtualizer.scrollToIndex} pauseStickToBottom={pagination.pauseStickToBottom}
+          onActiveMatchChange={setSearchHighlightMsgId}
+        />
+      ) : null}
       <div
         ref={pagination.scrollRef} tabIndex={-1}
         onScroll={() => { pagination.handleScroll(); virtualizer.handleVirtualScroll(); }}
@@ -354,7 +373,7 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
           <StreamHistoryBanner loadingOlder={vm.loadingOlder} hasMoreOlder={vm.hasMoreOlder} hasMessages={vm.visibleMessages.length > 0} onLoadOlder={pagination.triggerLoadOlder} />
           <VirtualRowsViewport
             vm={vm} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact} emptyText={emptyText}
-            highlightedMsgId={highlightedMsgId} range={virtualizer.range} measureRowRef={virtualizer.measureRowRef}
+            highlightedMsgId={activeHighlightedMsgId} range={virtualizer.range} measureRowRef={virtualizer.measureRowRef}
             onInspectProcess={vm.isGroupChat ? handleInspectProcess : undefined} renderExtraFooter={renderExtraFooter}
           />
         </div>

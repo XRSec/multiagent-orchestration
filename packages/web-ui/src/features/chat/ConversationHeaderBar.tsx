@@ -427,13 +427,13 @@ function useHeaderBarState(conversation: ConversationRecord) {
   const [deleting, setDeleting] = useState(false);
   const trashGuard = useGuardedTrashConversation();
   const inspectorTarget = useRightInspectorTarget();
-  const { isMobile, openMobileSidebar } = useMobileNav();
+  const { isMobile, openMobileSidebar, hoverOpenMobileSidebar, scheduleCloseMobileSidebar } = useMobileNav();
   const isGroup = isSidebarGroupChat(conversation);
   const groupSettingsActive = isGroupInspectorActive(inspectorTarget, conversation.id, isGroup);
   const activeSubagentEntry = useActiveSubagentEntry(conversation.id);
   return {
     health, connectionStatus, activeThreadId, renaming, setRenaming, deleting, setDeleting,
-    trashGuard, isMobile, openMobileSidebar, isGroup, groupSettingsActive, activeSubagentEntry,
+    trashGuard, isMobile, openMobileSidebar, hoverOpenMobileSidebar, scheduleCloseMobileSidebar, isGroup, groupSettingsActive, activeSubagentEntry,
   };
 }
 
@@ -444,7 +444,12 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
       <header className="mbot-conv-header" data-testid="conversation-header-bar" data-tauri-drag-region="">
         <div className="mbot-conv-header__left">
           {h.isMobile ? (
-            <button type="button" className="mbot-header-mobile-menu-btn" aria-label="打开侧边栏" onClick={h.openMobileSidebar}>
+            <button
+              type="button" className="mbot-header-mobile-menu-btn" aria-label="打开侧边栏"
+              onPointerEnter={(e) => { if (e.pointerType === 'mouse') h.hoverOpenMobileSidebar?.(false); }}
+              onPointerLeave={(e) => { if (e.pointerType === 'mouse') h.scheduleCloseMobileSidebar?.(); }}
+              onClick={h.openMobileSidebar}
+            >
               <Menu size={17} strokeWidth={1.9} aria-hidden="true" />
             </button>
           ) : (

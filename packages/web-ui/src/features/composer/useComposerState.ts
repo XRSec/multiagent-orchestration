@@ -43,6 +43,7 @@ import {
   type MentionCandidate,
 } from './composerModel.ts';
 import { extractRequestedSkillsFromText, mergeAvailableComposerSkills } from './composerSkills.ts';
+import type { ComposerEditorElement, ComposerEditorHandle } from './composerEditorHandle.ts';
 import { shouldSubmitComposerOnEnter } from './mobileEnterPolicy.ts';
 import {
   useComposerEditModeHandlers,
@@ -66,13 +67,13 @@ const EMPTY_DISPATCHES: readonly MessageDispatchResult[] = [];
 const DEFAULT_DIFF_REVIEW_LEAD_IN = '请根据以下行内代码审阅批注修改对应文件：';
 
 export function useAutoResizeTextarea(
-  textareaRef: RefObject<HTMLTextAreaElement | null>,
+  textareaRef: RefObject<ComposerEditorElement | null>,
   value: string,
   maxHeight: number,
 ): void {
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || !('style' in el)) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
   }, [textareaRef, value, maxHeight]);
@@ -80,13 +81,14 @@ export function useAutoResizeTextarea(
 
 export function useImeComposition(draftLength: number, setCursorPos: (pos: number) => void) {
   const composingRef = useRef(false);
-  const handleCompositionStart = useCallback((_e: CompositionEvent<HTMLTextAreaElement>) => {
+  const handleCompositionStart = useCallback((_e: CompositionEvent<HTMLElement>) => {
     composingRef.current = true;
   }, []);
   const handleCompositionEnd = useCallback(
-    (e: CompositionEvent<HTMLTextAreaElement>) => {
+    (e: CompositionEvent<HTMLElement>) => {
       composingRef.current = false;
-      setCursorPos(e.currentTarget.selectionStart ?? draftLength);
+      const target = e.currentTarget as { selectionStart?: number | null };
+      setCursorPos(target.selectionStart ?? draftLength);
     },
     [draftLength, setCursorPos],
   );
@@ -168,13 +170,14 @@ function useComposerData(conversationId: string, threadId: string | null) {
     [conversation, byId],
   );
   const memberPartnerIds = useMemo(() => selectableMembers.map((m) => m.partnerId), [selectableMembers]);
-  const availableSkillIds = useMemo(() => mergeAvailableComposerSkills(discoveredSkills, capabilitySkills).map((s) => s.id), [discoveredSkills, capabilitySkills]);
+  const availableSkills = useMemo(() => mergeAvailableComposerSkills(discoveredSkills, capabilitySkills), [discoveredSkills, capabilitySkills]);
+  const availableSkillIds = useMemo(() => availableSkills.map((s) => s.id), [availableSkills]);
   const { candidates, mentionTargetIds } = useFederatedMentionData(conversationId, selectableMembers, byId, memberPartnerIds);
   const activePendingPermission = useMemo(() => resolveScopePendingPermissions(permissionsByConv, conversationId, threadId)[0] ?? null, [permissionsByConv, conversationId, threadId]);
   const activePendingPermissionPartnerName = useMemo(() => resolvePermissionTargetPartnerName(activePendingPermission, partners), [activePendingPermission, partners]);
   return {
     draft, messages, replyTarget, turns, runningTurns, lastDispatches, isGroupChat: conversation?.kind === 'group',
-    memberPartnerIds: mentionTargetIds, availableSkillIds, candidates, diffComments, activePendingPermission, activePendingPermissionPartnerName,
+    memberPartnerIds: mentionTargetIds, availableSkills, availableSkillIds, candidates, diffComments, activePendingPermission, activePendingPermissionPartnerName,
   };
 }
 
@@ -356,13 +359,13 @@ async function dispatchComposedSend(params: {
 }
 
 export function useImeEnterKeyDown(
-  mentionKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean,
+  mentionKeyDown: (event: KeyboardEvent<HTMLElement>) => boolean,
   composingRef: RefObject<boolean>,
   onSubmit: () => Promise<void>,
   onEscape?: () => boolean,
 ) {
   return useCallback(
-    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    (event: KeyboardEvent<HTMLElement>) => {
       if (mentionKeyDown(event)) return;
       if (event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229) return;
       if (event.key === 'Escape' && onEscape?.()) {
@@ -381,7 +384,7 @@ export function useImeEnterKeyDown(
 export function useTriggerInserter(
   draft: string,
   cursorPos: number,
-  textareaRef: RefObject<HTMLTextAreaElement | null>,
+  textareaRef: RefObject<ComposerEditorElement | null>,
   updateDraft: (nextText: string, nextCursorPos?: number) => void,
 ) {
   const insertTrigger = useCallback(
@@ -407,7 +410,7 @@ export function useComposerState(options: { conversationId: string; threadId: st
   const { conversationId, threadId, compact } = options;
   const scopeKey = buildDraftScopeKey(conversationId, threadId);
   const data = useComposerData(conversationId, threadId);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaRef = useRef<ComposerEditorHandle | null>(null);
   const [cursorPos, setCursorPos] = useState(0);
   const [deliveryMode, setDeliveryMode] = useState<MessageDeliveryMode>('queue');
   const ime = useImeComposition(data.draft.length, setCursorPos);
@@ -439,7 +442,7 @@ export function useComposerState(options: { conversationId: string; threadId: st
     diffCommentCount: data.diffComments.length, activePendingPermission: data.activePendingPermission, activePendingPermissionPartnerName: data.activePendingPermissionPartnerName,
     declinePermissionOnSend: actions.declinePermissionOnSend, setDeclinePermissionOnSend: actions.setDeclinePermissionOnSend,
     lastDispatches: actions.showReceipts ? data.lastDispatches : EMPTY_DISPATCHES,
-    detectedMentions, checklist, mentionPicker, deliveryMode, setDeliveryMode, imageAttachments,
+    detectedMentions, checklist, mentionPicker, availableSkills: data.availableSkills, mentionCandidates: data.candidates, deliveryMode, setDeliveryMode, imageAttachments,
     sending: queueEdit.queueEditBusy || Boolean(messageEdit.messageEditTarget?.submitting),
     sendError: actions.sendError, dismissError: useCallback(() => actions.setSendError(null), [actions.setSendError]), abortingIds: actions.abortingIds,
     queueEditTarget: queueEdit.queueEditTarget, saveQueueEdit: queueEdit.saveQueueEdit, cancelQueueEdit: queueEdit.cancelQueueEdit, pullBackQueueEditToDraft: queueEdit.pullBackQueueEditToDraft,

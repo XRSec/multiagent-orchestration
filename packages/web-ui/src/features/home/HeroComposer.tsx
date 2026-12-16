@@ -7,7 +7,8 @@
 import { useMemo, useRef } from 'react';
 import { ChevronDown, FolderOpen, X } from 'lucide-react';
 import { Button } from '../../components/ui/index.ts';
-import { AttachmentStrip, ComposerAddButton, ComposerSendButton, MentionPicker, SlashCommandPalette } from '../composer/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import { AttachmentStrip, ComposerAddButton, ComposerLinkRefStrip, ComposerRichEditor, ComposerSendButton, MentionPicker, SlashCommandPalette } from '../composer/index.ts';
 import { isMobileTouchComposerRuntime, resolveComposerEnterKeyHint } from '../composer/mobileEnterPolicy.ts';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
 import {
@@ -205,31 +206,27 @@ function HeroComposerPickers({ controller }: { controller: ReturnType<typeof use
 export function HeroComposer({ controller }: HeroComposerProps) {
   const isMobileTouch = isMobileTouchComposerRuntime();
   const placeholder = resolveHeroPlaceholder(controller.selection, isMobileTouch);
-  const syncCursor = (el: HTMLTextAreaElement) => controller.setCursorPos(el.selectionStart ?? controller.draft.length);
+  const conversations = useDaemonStore((s) => s.conversations);
 
   return (
     <div className="mbot-hero-composer-wrap">
       <HeroComposerPickers controller={controller} />
       <div className="mbot-hero-box" data-testid="hero-composer" onDragOver={controller.imageAttachments.handleDragOver} onDrop={controller.imageAttachments.handleDrop}>
-        <AttachmentStrip
-          attachments={controller.imageAttachments.attachments}
-          error={controller.imageAttachments.error}
-          onRemove={controller.imageAttachments.removeAttachment}
-          onDismissError={controller.imageAttachments.clearError}
-        />
-        <textarea
+        <AttachmentStrip attachments={controller.imageAttachments.attachments} error={controller.imageAttachments.error} onRemove={controller.imageAttachments.removeAttachment} onDismissError={controller.imageAttachments.clearError} />
+        <ComposerLinkRefStrip />
+        <ComposerRichEditor
           ref={controller.textareaRef}
-          className="mbot-hero-textarea"
-          rows={3}
+          className="mbot-composer-rich-editor mbot-hero-textarea"
           value={controller.draft}
           placeholder={placeholder}
           disabled={controller.provisioningWorktree}
           enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)}
-          aria-label="新建协作消息输入框"
-          onChange={(e) => controller.updateDraft(e.target.value, e.target.selectionStart ?? e.target.value.length)}
-          onClick={(e) => syncCursor(e.currentTarget)}
-          onKeyUp={(e) => syncCursor(e.currentTarget)}
-          onSelect={(e) => syncCursor(e.currentTarget)}
+          ariaLabel="新建协作消息输入框"
+          skills={controller.availableSkills}
+          mentionCandidates={controller.mentionCandidates}
+          conversations={conversations}
+          onChange={controller.updateDraft}
+          onCursorChange={controller.setCursorPos}
           onKeyDown={controller.handleKeyDown}
           onPaste={controller.imageAttachments.handlePaste}
           onCompositionStart={controller.handleCompositionStart}

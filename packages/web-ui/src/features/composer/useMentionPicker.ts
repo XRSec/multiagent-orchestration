@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ./composerModel.ts.
  */
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from 'react';
+import type { ComposerEditorElement } from './composerEditorHandle.ts';
 import {
   detectActiveMentionQuery,
   filterMentionCandidates,
@@ -14,7 +15,7 @@ import {
 } from './composerModel.ts';
 
 function handleMentionNavigationKey(
-  event: KeyboardEvent<HTMLTextAreaElement>,
+  event: KeyboardEvent<HTMLElement>,
   candidates: readonly MentionCandidate[],
   activeIndex: number,
   setActiveIndex: (updater: (prev: number) => number) => void,
@@ -49,7 +50,7 @@ function useMentionSelectionAction(params: {
   activeQuery: MentionQueryMatch | null;
   draft: string;
   cursorPos: number;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<ComposerEditorElement | null>;
   setDismissedTrigger: (v: number | null) => void;
   onUpdateDraft: (nextText: string, nextCursorPos: number) => void;
   onPickedCandidate?: (candidate: MentionCandidate) => void;
@@ -76,7 +77,7 @@ export function useMentionPicker(params: {
   cursorPos: number;
   candidates: readonly MentionCandidate[];
   isGroupChat: boolean;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<ComposerEditorElement | null>;
   onUpdateDraft: (nextText: string, nextCursorPos: number) => void;
   onPickedCandidate?: (candidate: MentionCandidate) => void;
 }) {
@@ -102,7 +103,7 @@ export function useMentionPicker(params: {
 
   const selectCandidate = useMentionSelectionAction({ ...params, activeQuery, setDismissedTrigger });
   const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLTextAreaElement>) =>
+    (event: KeyboardEvent<HTMLElement>) =>
       pickerOpen
         ? handleMentionNavigationKey(event, filteredCandidates, activeIndex, setActiveIndex, selectCandidate, dismiss)
         : false,

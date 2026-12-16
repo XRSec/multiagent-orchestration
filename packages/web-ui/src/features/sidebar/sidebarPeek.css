@@ -217,6 +217,22 @@
   -webkit-app-region: no-drag;
 }
 
+:root[data-desktop-titlebar='overlay'] .mbot-shell--mobile .mbot-conv-header,
+:root[data-desktop-titlebar='overlay'] .mbot-shell--mobile .mbot-mobile-topbar,
+:root[data-desktop-titlebar='overlay'] .mbot-shell--mobile .mbot-sidebar-header,
+:root[data-desktop-titlebar='overlay'] .mbot-shell--mobile .mbot-hub-pane--maximized .mbot-rs-topbar,
+:root[data-desktop-titlebar='overlay'] .mbot-shell--mobile .mbot-shell__error-banner {
+  padding-left: 78px;
+}
+
+:root[data-desktop-titlebar='overlay'] .mbot-shell--mobile .mbot-mobile-topbar {
+  -webkit-app-region: drag;
+}
+
+:root[data-desktop-titlebar='overlay'] .mbot-shell--mobile .mbot-mobile-topbar button {
+  -webkit-app-region: no-drag;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mbot-shell--collapsed .mbot-sidebar-pane--peek {
     transition: none;

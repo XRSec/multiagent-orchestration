@@ -156,7 +156,7 @@ async function appendImageFiles(params: {
 
 function useImageAttachmentHandlers(addFiles: (rawFiles: readonly File[]) => Promise<void>) {
   const handlePaste = useCallback(
-    (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    (event: ClipboardEvent<HTMLElement>) => {
       const files = parseClipboardImageFiles(event.clipboardData);
       if (files.length === 0) return;
       event.preventDefault();

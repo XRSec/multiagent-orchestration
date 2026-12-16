@@ -1,0 +1,126 @@
+/**
+ * Purpose: Styles for TipTap ComposerRichEditor surface, placeholder, and inline atomic /skill, @mention, and link chips.
+ * Context: Matches .mbot-composer-textarea typography and WorkbenchLinkChip aesthetic using solid opaque tokens.css variables.
+ * Exports/Usage: Imported by ComposerRichEditor.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-composer-rich-editor {
+  width: 100%;
+  min-height: 44px;
+  max-height: 168px;
+  padding: 2px;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-y: auto;
+  cursor: text;
+}
+
+.mbot-composer-box--compact .mbot-composer-rich-editor,
+.mbot-composer-rich-editor--compact {
+  min-height: 36px;
+  max-height: 120px;
+  font-size: 13px;
+}
+
+.mbot-composer-rich-editor--disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.mbot-composer-rich-editor .ProseMirror {
+  outline: none;
+  min-height: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mbot-composer-rich-editor .ProseMirror p {
+  margin: 0;
+}
+
+.mbot-composer-rich-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-placeholder);
+  pointer-events: none;
+  height: 0;
+}
+
+.mbot-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(260px, 64vw);
+  padding: 0 7px;
+  margin: 0 2px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  vertical-align: baseline;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  transition:
+    border-color var(--motion-instant),
+    box-shadow var(--motion-instant),
+    background-color var(--motion-instant);
+}
+
+.mbot-inline-chip--skill {
+  border-color: color-mix(in srgb, var(--accent-thinking) 28%, var(--border-subtle));
+  background-color: var(--accent-thinking-soft);
+  color: var(--accent-thinking);
+}
+
+.mbot-inline-chip--mention {
+  border-color: color-mix(in srgb, var(--status-info) 28%, var(--border-subtle));
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+}
+
+.mbot-inline-chip--link {
+  border-color: var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-primary);
+}
+
+.mbot-inline-chip--selected {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring-soft);
+}
+
+.mbot-inline-chip__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mbot-inline-chip__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-inline-chip__badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-inline-chip {
+    transition: none;
+  }
+}

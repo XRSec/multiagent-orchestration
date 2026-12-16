@@ -51,3 +51,11 @@ export {
   type MentionCandidate,
   type MentionQueryMatch,
 } from './composerModel.ts';
+export { ComposerLinkRefStrip } from './ComposerLinkRefStrip.tsx';
+export { ComposerRichEditor } from './ComposerRichEditor.tsx';
+export type {
+  ComposerEditorElement,
+  ComposerEditorHandle,
+  ComposerRichEditorProps,
+} from './composerEditorHandle.ts';
+export { removeInlineSkillFromDraft } from './composerSkills.ts';

@@ -1,63 +1,22 @@
 /**
- * Purpose: Preview strip above ComposerBar textarea for pasted MBot internal workbench deep links (?conv=...).
- * Context: Shows resolved conversation title, kind pill, click-to-jump navigation, and × button to remove the URL from draft.
+ * Purpose: Quote chip strip above ComposerBar and HeroComposer editors for attached file-line code selections.
+ * Context: Displays ComposerFileQuoteChip pills with click-to-open and remove actions; /skill and mbot:// chips render inline via ComposerRichEditor.
  * Exports/Usage: Export ComposerLinkRefStrip and ComposerLinkRefStripProps from './ComposerLinkRefStrip.tsx'.
- * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../utils/workbenchLinkChip.ts, ../chat/WorkbenchLinkChip.tsx.
+ * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../file-viewer/*, ./composerQuoteStore.ts.
  */
-import { useMemo, type MouseEvent } from 'react';
 import { FileCode, X } from 'lucide-react';
-import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import {
-  extractInternalWorkbenchLinks,
-  type ParsedInternalWorkbenchLink,
-} from '../../utils/workbenchLinkChip.ts';
-import {
-  WorkbenchLinkChip,
-  resolveWorkbenchLinkDisplayTitle,
-} from '../chat/WorkbenchLinkChip.tsx';
+import { daemonStore } from '../../store/daemonStore.ts';
 import { formatQuoteLocationLabel } from '../file-viewer/fileViewerLineQuote.ts';
 import { openFileViewer } from '../file-viewer/fileViewerStore.ts';
 import { removeQuote, useComposerQuotes, type ComposerQuoteEntry } from './composerQuoteStore.ts';
+import type { DiscoveredSkillSummary } from '../../types/index.ts';
 import '../chat/workbenchLinkChip.css';
 
 export interface ComposerLinkRefStripProps {
-  readonly draft: string;
-  readonly onRemoveLink: (href: string) => void;
-}
-
-function ComposerLinkRefItem({
-  link,
-  onRemove,
-}: {
-  readonly link: ParsedInternalWorkbenchLink;
-  readonly onRemove: (href: string) => void;
-}) {
-  const conversationTitle = useDaemonStore(
-    (s) => s.conversations.find((c) => c.id === link.convId)?.title,
-  );
-  const displayTitle = resolveWorkbenchLinkDisplayTitle(link.convId, conversationTitle);
-
-  const handleRemove = (event: MouseEvent<HTMLButtonElement>): void => {
-    event.preventDefault();
-    event.stopPropagation();
-    onRemove(link.href);
-  };
-
-  return (
-    <div className="mbot-composer-link-item" role="listitem">
-      <WorkbenchLinkChip link={link} className="mbot-workbench-link-chip--composer" />
-      <button
-        type="button"
-        className="mbot-composer-link-item__remove"
-        aria-label={`移除引用 ${displayTitle}`}
-        title="从草稿中移除此链接"
-        data-testid="composer-link-ref-remove"
-        onClick={handleRemove}
-      >
-        <X size={11} aria-hidden="true" />
-      </button>
-    </div>
-  );
+  readonly draft?: string;
+  readonly onRemoveLink?: (href: string) => void;
+  readonly onRemoveSkill?: (skillId: string) => void;
+  readonly availableSkills?: readonly DiscoveredSkillSummary[];
 }
 
 function formatShortQuotePath(filePath: string): string {
@@ -109,23 +68,19 @@ function ComposerFileQuoteChip({ quote }: { readonly quote: ComposerQuoteEntry }
   );
 }
 
-export function ComposerLinkRefStrip({ draft, onRemoveLink }: ComposerLinkRefStripProps) {
-  const links = useMemo(() => extractInternalWorkbenchLinks(draft), [draft]);
+export function ComposerLinkRefStrip(_props: ComposerLinkRefStripProps) {
   const quotes = useComposerQuotes();
-  if (links.length === 0 && quotes.length === 0) return null;
+  if (quotes.length === 0) return null;
 
   return (
     <div
       className="mbot-composer-link-strip"
       role="list"
-      aria-label="引用的工作台链接与代码片段"
+      aria-label="引用的代码片段"
       data-testid="composer-link-ref-strip"
     >
       {quotes.map((quote) => (
         <ComposerFileQuoteChip key={quote.id} quote={quote} />
-      ))}
-      {links.map((link) => (
-        <ComposerLinkRefItem key={link.href} link={link} onRemove={onRemoveLink} />
       ))}
     </div>
   );

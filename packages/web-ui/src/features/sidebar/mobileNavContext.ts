@@ -12,6 +12,8 @@ export interface MobileNavContextValue {
   openMobileSidebar: () => void;
   closeMobileSidebar: () => void;
   toggleMobileSidebar: () => void;
+  hoverOpenMobileSidebar?: (immediate?: boolean) => void;
+  scheduleCloseMobileSidebar?: () => void;
 }
 
 const DEFAULT_MOBILE_NAV: MobileNavContextValue = {

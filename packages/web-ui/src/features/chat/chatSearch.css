@@ -1,0 +1,99 @@
+/**
+ * Purpose: Scoped stylesheet for the floating Cmd+F in-conversation search bar and CSS Custom Highlight text markers.
+ * Context: Mounted inside .mbot-chat-stream-wrap; uses tokens.css variables with zero backdrop-filter.
+ * Exports/Usage: Imported by ChatSearchBar.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-chat-search-bar {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-popover, 0 6px 20px rgba(0, 0, 0, 0.12));
+}
+
+.mbot-chat-search-bar__icon {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.mbot-chat-search-bar__input {
+  width: 210px;
+  max-width: 42vw;
+  min-width: 110px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.mbot-chat-search-bar__input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.mbot-chat-search-bar__count {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.mbot-chat-search-bar__count--empty {
+  color: var(--status-danger);
+}
+
+.mbot-chat-search-bar__divider {
+  width: 1px;
+  height: 16px;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.mbot-chat-search-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mbot-chat-search-bar__btn:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mbot-chat-search-bar__btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+::highlight(mbot-chat-search) {
+  background-color: rgba(250, 204, 21, 0.35);
+  color: inherit;
+}
+
+::highlight(mbot-chat-search-active) {
+  background-color: rgba(245, 158, 11, 0.65);
+  color: inherit;
+}

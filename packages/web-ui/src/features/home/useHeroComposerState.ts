@@ -20,6 +20,8 @@ import {
   extractMentionsFromText,
   extractRequestedSkillsFromText,
   useImageAttachments,
+  type ComposerEditorElement,
+  type ComposerEditorHandle,
   type MentionCandidate,
 } from '../composer/index.ts';
 import {
@@ -378,7 +380,7 @@ function useHeroDraftPickers(params: {
   cursorPos: number;
   selection: ReturnType<typeof useHeroRuntimeAndModeState>;
   availableSkills: ReturnType<typeof useSyncedDiscoveredSkills>;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<ComposerEditorElement | null>;
   updateDraft: (nextText: string, nextCursor?: number) => void;
 }) {
   const { draft, cursorPos, selection, availableSkills, textareaRef, updateDraft } = params;
@@ -396,16 +398,16 @@ function useHeroDraftPickers(params: {
   });
   const { insertMentionTrigger } = useTriggerInserter(draft, cursorPos, textareaRef, updateDraft);
   const pickerKeyDown = useCallback(
-    (e: KeyboardEvent<HTMLTextAreaElement>) => mentionPicker.handleKeyDown(e) || skillPalette.handleKeyDown(e),
+    (e: KeyboardEvent<HTMLElement>) => mentionPicker.handleKeyDown(e) || skillPalette.handleKeyDown(e),
     [mentionPicker.handleKeyDown, skillPalette.handleKeyDown],
   );
-  return { mentionPicker, skillPalette, insertMentionTrigger, pickerKeyDown };
+  return { mentionCandidates, mentionPicker, skillPalette, insertMentionTrigger, pickerKeyDown };
 }
 
 export function useHeroComposerState() {
   const workspace = useHeroWorkspaceState();
   const selection = useHeroRuntimeAndModeState();
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaRef = useRef<ComposerEditorHandle | null>(null);
   const [draft, setDraft] = useState(() => composerDraftPersistence.getDraft(HOME_DRAFT_SCOPE));
   const [cursorPos, setCursorPos] = useState(0);
   const [activePopover, setActivePopover] = useState<ActiveHeroPopover>(null);
@@ -441,6 +443,7 @@ export function useHeroComposerState() {
 
   return {
     textareaRef, draft, updateDraft, setCursorPos, workspace, worktree, selection,
+    availableSkills, mentionCandidates: pickers.mentionCandidates,
     mentionPicker: pickers.mentionPicker, skillPalette: pickers.skillPalette, imageAttachments,
     activePopover, togglePopover, closePopover,
     submitting: submit.submitting, provisioningWorktree: submit.provisioningWorktree,

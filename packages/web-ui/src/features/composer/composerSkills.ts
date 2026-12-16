@@ -168,3 +168,24 @@ export function mergeAvailableComposerSkills(
   }
   return merged;
 }
+
+export function formatSkillDisplayTitle(skill: Pick<DiscoveredSkillSummary, 'id' | 'name'>): string {
+  const name = skill.name.trim();
+  if (name && name.toLowerCase() !== skill.id.toLowerCase()) return name;
+  return skill.id
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ') || skill.id;
+}
+
+export function removeInlineSkillFromDraft(text: string, skillId: string): string {
+  if (!text || !skillId) return text;
+  const escaped = skillId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|\\s)\\/${escaped}(?=$|[\\s.,;:!?])`, 'g');
+  return text
+    .replace(re, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^ +/gm, '')
+    .trim();
+}

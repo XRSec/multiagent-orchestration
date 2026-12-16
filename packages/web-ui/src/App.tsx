@@ -23,6 +23,7 @@ import {
 } from './features/sidebar/useSidebarPeek.ts';
 import './features/sidebar/sidebarPeek.css';
 import { MobileNavContext } from './features/sidebar/mobileNavContext.ts';
+import { isMousePointerType, useMobileHoverPeek } from './features/sidebar/useMobileHoverPeek.ts';
 import { useMobileTouchShell } from './features/sidebar/useMobileTouchShell.ts';
 import { CommandPaletteDialog } from './features/sidebar/CommandPaletteDialog.tsx';
 import { DesktopDeepLinkHost, OpenInDesktopBanner } from './features/desktop-handoff/index.ts';
@@ -240,13 +241,17 @@ function useIsMobileViewport(): boolean {
   return isMobile;
 }
 
-function MobileHomeTopbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
+function MobileHomeTopbar({
+  onOpenSidebar, onHoverOpen, onHoverLeave,
+}: { onOpenSidebar: () => void; onHoverOpen?: () => void; onHoverLeave?: () => void }) {
   return (
     <header className="mbot-mobile-topbar">
       <button
         type="button"
         className="mbot-mobile-topbar__menu-btn"
         aria-label="打开侧边栏"
+        onPointerEnter={(e) => { if (isMousePointerType(e.pointerType)) onHoverOpen?.(); }}
+        onPointerLeave={(e) => { if (isMousePointerType(e.pointerType)) onHoverLeave?.(); }}
         onClick={onOpenSidebar}
       >
         <Menu size={18} strokeWidth={1.9} aria-hidden="true" />
@@ -304,18 +309,21 @@ function useMobileNavState() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isMobile, mobileSidebarOpen]);
 
+  const hover = useMobileHoverPeek({ isMobile, mobileSidebarOpen, setMobileSidebarOpen });
   const mobileNavValue = useMemo(
     () => ({
       isMobile,
       mobileSidebarOpen,
-      openMobileSidebar: () => setMobileSidebarOpen(true),
-      closeMobileSidebar: () => setMobileSidebarOpen(false),
+      openMobileSidebar: hover.openByClick,
+      closeMobileSidebar: hover.closeAll,
       toggleMobileSidebar: () => setMobileSidebarOpen((prev) => !prev),
+      hoverOpenMobileSidebar: hover.hoverOpenMobileSidebar,
+      scheduleCloseMobileSidebar: hover.scheduleCloseMobileSidebar,
     }),
-    [isMobile, mobileSidebarOpen],
+    [isMobile, mobileSidebarOpen, hover.openByClick, hover.closeAll, hover.hoverOpenMobileSidebar, hover.scheduleCloseMobileSidebar],
   );
+  return { isMobile, mobileSidebarOpen, setMobileSidebarOpen, mobileNavValue, ...hover };
 
-  return { isMobile, mobileSidebarOpen, setMobileSidebarOpen, mobileNavValue };
 }
 
 function useSidebarAutoRail(params: {
@@ -380,6 +388,16 @@ function useAppShellState() {
   };
 }
 
+function SidebarPeekEdgeStrip({ s }: { readonly s: ReturnType<typeof useAppShellState> }) {
+  if (s.isSettingsOpen) return null;
+  if (s.layout.isDesktopCollapsed) {
+    return <div className="mbot-sidebar-peek-edge" data-testid="sidebar-peek-edge" onMouseEnter={s.peek.openPeekImmediate} onMouseLeave={s.peek.clearHoverLock} />;
+  }
+  if (s.mobile.isMobile && s.mobile.isFineHover && !s.mobile.mobileSidebarOpen) {
+    return <div className="mbot-sidebar-peek-edge" data-testid="mobile-sidebar-peek-edge" onPointerEnter={(e) => { if (isMousePointerType(e.pointerType)) s.mobile.hoverOpenMobileSidebar(true); }} />;
+  }
+  return null;
+}
 export function App() {
   const s = useAppShellState();
   const workspaceResetKey = `${s.activeNav}:${s.activeConversationId ?? 'home'}`;
@@ -387,18 +405,20 @@ export function App() {
     <MobileNavContext.Provider value={s.mobile.mobileNavValue}>
       <SidebarPeekContext.Provider value={s.peekCtx}>
         <div className={s.layout.shellClass} style={s.layout.shellStyle} data-peek-state={s.peek.peekState}>
-          {s.layout.isDesktopCollapsed && !s.isSettingsOpen ? (
-            <div className="mbot-sidebar-peek-edge" data-testid="sidebar-peek-edge" onMouseEnter={s.peek.openPeekImmediate} onMouseLeave={s.peek.clearHoverLock} />
-          ) : null}
+          <SidebarPeekEdgeStrip s={s} />
           {s.layout.isMobileDrawerOpen ? (
             <div className="mbot-mobile-sidebar-scrim" aria-hidden="true" onClick={() => s.mobile.setMobileSidebarOpen(false)} />
           ) : null}
-          <aside className="mbot-shell__sidebar" aria-label="侧边导航栏" aria-hidden={s.layout.sidebarHidden ? true : undefined}>
+          <aside
+            className="mbot-shell__sidebar" aria-label="侧边导航栏" aria-hidden={s.layout.sidebarHidden ? true : undefined}
+            onPointerEnter={s.mobile.isMobile ? (e) => { if (isMousePointerType(e.pointerType)) s.mobile.cancelHoverTimers(); } : undefined}
+            onPointerLeave={s.mobile.isMobile ? (e) => { if (isMousePointerType(e.pointerType)) s.mobile.scheduleCloseMobileSidebar(); } : undefined}
+          >
             <SidebarPane effectiveCollapsed={s.effectiveCollapsed} onExpandFromRail={s.handleExpandFromRail} {...s.peekPaneProps} />
           </aside>
           <main className="mbot-shell__main" aria-hidden={s.isSettingsOpen ? true : undefined}>
             <OpenInDesktopBanner />
-            {s.showMobileHomeTopbar ? <MobileHomeTopbar onOpenSidebar={() => s.mobile.setMobileSidebarOpen(true)} /> : null}
+            {s.showMobileHomeTopbar ? <MobileHomeTopbar onOpenSidebar={s.mobile.openByClick} onHoverOpen={() => s.mobile.hoverOpenMobileSidebar(false)} onHoverLeave={s.mobile.scheduleCloseMobileSidebar} /> : null}
             {s.mainError ? <DaemonErrorBanner message={s.mainError} dragRegion /> : null}
             <WorkbenchErrorBoundary scope="workspace" resetKey={workspaceResetKey}>
               <ChatWorkspace activeConversationId={s.activeConversationId} />

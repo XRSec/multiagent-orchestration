@@ -379,6 +379,11 @@ test('daemonStore loads discoveredSkills, imports discovered skill, and forwards
 });
 
 test('T45 modified source files respect <= 500 lines and <= 50 lines per function', () => {
+  const composerBarSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/composer/ComposerBar.tsx'), 'utf8');
+  const heroSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/home/HeroComposer.tsx'), 'utf8');
+  assert.match(composerBarSrc, /<ComposerRichEditor[\s\S]*skills=\{state\.availableSkills\}/);
+  assert.match(heroSrc, /<ComposerRichEditor[\s\S]*skills=\{controller\.availableSkills\}/);
+
   const files = [
     'src/types/index.ts',
     'src/types/phase7.ts',

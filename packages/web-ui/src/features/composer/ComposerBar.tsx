@@ -28,6 +28,7 @@ import { ComposerLinkRefStrip } from './ComposerLinkRefStrip.tsx';
 import { ComposerMessageEditBanner } from './ComposerMessageEditBanner.tsx';
 import { ComposerQueueEditBanner } from './ComposerQueueEditBanner.tsx';
 import { ComposerQueuePanel } from './ComposerQueuePanel.tsx';
+import { ComposerRichEditor } from './ComposerRichEditor.tsx';
 import { ComposerSendButton } from './ComposerSendButton.tsx';
 import { GroupWakeBar } from './GroupWakeBar.tsx';
 import { MentionPicker } from './MentionPicker.tsx';
@@ -45,7 +46,6 @@ import {
   resolveConversationLeadHarness,
   resolveConversationPermissionMode,
 } from './composerModel.ts';
-import { removeInternalWorkbenchLinkFromDraft } from '../../utils/workbenchLinkChip.ts';
 import {
   isMobileTouchComposerRuntime,
   resolveComposerEnterKeyHint,
@@ -292,21 +292,23 @@ function ComposerInputField({
   compact: boolean;
   placeholder: string;
   enterKeyHint?: 'enter';
-  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }) {
+  const conversations = useDaemonStore((s) => s.conversations);
   return (
-    <textarea
+    <ComposerRichEditor
       ref={state.textareaRef}
-      className="mbot-composer-textarea"
-      rows={compact ? 1 : 2}
+      className="mbot-composer-rich-editor mbot-composer-textarea"
       value={state.draft}
       placeholder={placeholder}
+      compact={compact}
       enterKeyHint={enterKeyHint}
-      aria-label="消息输入框"
-      onChange={(e) => state.updateDraft(e.target.value, e.target.selectionStart ?? e.target.value.length)}
-      onClick={(e) => state.setCursorPos(e.currentTarget.selectionStart ?? state.draft.length)}
-      onKeyUp={(e) => state.setCursorPos(e.currentTarget.selectionStart ?? state.draft.length)}
-      onSelect={(e) => state.setCursorPos(e.currentTarget.selectionStart ?? state.draft.length)}
+      ariaLabel="消息输入框"
+      skills={state.availableSkills}
+      mentionCandidates={state.mentionCandidates}
+      conversations={conversations}
+      onChange={state.updateDraft}
+      onCursorChange={state.setCursorPos}
       onKeyDown={onKeyDown}
       onPaste={state.imageAttachments.handlePaste}
       onCompositionStart={state.handleCompositionStart}
@@ -325,7 +327,7 @@ interface ComposerSurfaceProps {
   enterKeyHint?: 'enter';
   slashNotice: string | null;
   onDismissSlashNotice: () => void;
-  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }
 
 function ComposerNoticeBanner({
@@ -415,13 +417,7 @@ function ComposerSurface(p: ComposerSurfaceProps) {
         onRemove={state.imageAttachments.removeAttachment}
         onDismissError={state.imageAttachments.clearError}
       />
-      <ComposerLinkRefStrip
-        draft={state.draft}
-        onRemoveLink={(href) => {
-          const nextDraft = removeInternalWorkbenchLinkFromDraft(state.draft, href);
-          state.updateDraft(nextDraft, Math.min(state.cursorPos, nextDraft.length));
-        }}
-      />
+      <ComposerLinkRefStrip />
       <ComposerInputField state={state} compact={compact} placeholder={p.placeholder} enterKeyHint={p.enterKeyHint} onKeyDown={p.onKeyDown} />
       <ComposerNoticeBanner slashNotice={p.slashNotice} sendError={state.sendError} onDismissSlashNotice={p.onDismissSlashNotice} onDismissSendError={state.dismissError} />
       <ComposerFooter conversation={p.conversation} compact={compact} canSend={canSend} supportsSteer={supportsSteer} state={state} />

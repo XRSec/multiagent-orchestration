@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from 'react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey, type DiscoveredSkillSummary } from '../../types/index.ts';
+import type { ComposerEditorElement } from './composerEditorHandle.ts';
 import {
   buildConversationExportFilename,
   copyMarkdownToClipboard,
@@ -78,7 +79,7 @@ async function executeSlashCommandAction(params: {
 }
 
 function moveSlashSelection(
-  event: KeyboardEvent<HTMLTextAreaElement>,
+  event: KeyboardEvent<HTMLElement>,
   count: number,
   setActiveIndex: (updater: (prev: number) => number) => void,
 ): boolean {
@@ -90,7 +91,7 @@ function moveSlashSelection(
 }
 
 function handleSlashConfirmOrDismissKey(
-  event: KeyboardEvent<HTMLTextAreaElement>,
+  event: KeyboardEvent<HTMLElement>,
   flatItems: readonly SlashPaletteFlatItem[],
   activeIndex: number,
   onSelectFlatItem: (item: SlashPaletteFlatItem) => void,
@@ -111,7 +112,7 @@ function handleSlashConfirmOrDismissKey(
 }
 
 function handleSlashPaletteKeyDown(
-  event: KeyboardEvent<HTMLTextAreaElement>,
+  event: KeyboardEvent<HTMLElement>,
   flatItems: readonly SlashPaletteFlatItem[],
   activeIndex: number,
   setActiveIndex: (updater: (prev: number) => number) => void,
@@ -140,7 +141,7 @@ export function useSyncedDiscoveredSkills(cwd?: string, partnerId?: string): Dis
 function useInlineSkillSelector(params: {
   draft: string;
   slashMatch: InlineSlashQueryMatch | null;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<ComposerEditorElement | null>;
   updateDraft: (nextText: string, nextCursorPos?: number) => void;
   setDismissed: (value: boolean) => void;
 }) {
@@ -162,7 +163,7 @@ export function useInlineSkillPalette(params: {
   cursorPos: number;
   mentionPickerOpen: boolean;
   skills: readonly DiscoveredSkillSummary[];
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<ComposerEditorElement | null>;
   updateDraft: (nextText: string, nextCursorPos?: number) => void;
 }) {
   const { draft, cursorPos, mentionPickerOpen, skills, textareaRef, updateDraft } = params;
@@ -182,7 +183,7 @@ export function useInlineSkillPalette(params: {
   useEffect(() => { setDismissed(false); setActiveIndex(0); }, [slashMatch?.triggerIndex, slashMatch?.query]);
 
   const selectSkill = useInlineSkillSelector({ draft, slashMatch, textareaRef, updateDraft, setDismissed });
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     if (!paletteOpen) return false;
     return handleSlashPaletteKeyDown(
       event,
@@ -255,7 +256,7 @@ export function useSlashCommandController(
     draft: state.draft, slashMatch: ctrl.slashMatch, textareaRef: state.textareaRef, updateDraft: state.updateDraft, setDismissed: ctrl.setDismissed,
   });
 
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     const onSelectItem = (chosen: SlashPaletteFlatItem) => {
       if (chosen.kind === 'command') void executeCommand(chosen.command);
       else selectSkill(chosen.skill);
