@@ -58,6 +58,7 @@ async function startMbotDaemonLifecycle(
 ): Promise<DaemonHttpServerAddress> {
   await service.reloadPartners();
   await service.seedBundledGroups();
+  service.seedMemoryCurationRoutines();
   const addr = await httpServer.start();
   if (!process.env.MBOT_DAEMON_PORT && addr.port > 0) {
     process.env.MBOT_DAEMON_PORT = String(addr.port);

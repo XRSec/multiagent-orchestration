@@ -12,6 +12,8 @@ import {
   formatRoutineModelBadge,
   formatRoutineTime,
   formatScheduleLabel,
+  getMemoryRoutineBadgeMeta,
+  isMemoryCurationRoutine,
   resolveRoutineTargetConversationId,
   resolveStatusBadge,
 } from './routineFormatters.ts';
@@ -99,12 +101,18 @@ function RoutineCardHeader(
   const statusInfo = resolveCardStatusBadge(routine.lastStatus, running);
   const modelBadge = formatRoutineModelBadge(routine, { smartRoutes, modelsCatalog });
   const isScript = routine.executionMode === 'script';
+  const memoryBadge = isMemoryCurationRoutine(routine) ? getMemoryRoutineBadgeMeta(routine) : null;
 
   return (
     <header className="mbot-routine-card__head">
       <div className="mbot-routine-card__title-row">
         <h3 className="mbot-routine-card__name">{routine.name}</h3>
         <Badge tone={routine.enabled ? 'ok' : 'neutral'} size="xs">{routine.enabled ? '启用中' : '已暂停'}</Badge>
+        {memoryBadge ? (
+          <Badge tone="info" size="xs" className="rtn-memory-badge" title={memoryBadge.scopeLabel}>
+            {memoryBadge.label}
+          </Badge>
+        ) : null}
         {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>脚本</span></Badge> : null}
         <Badge tone={modelBadge.isInherit ? 'neutral' : 'info'} size="xs" title={modelBadge.engineLabel}>
           {modelBadge.label}

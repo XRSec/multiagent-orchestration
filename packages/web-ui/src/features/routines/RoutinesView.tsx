@@ -19,8 +19,13 @@ import { RoutineCard, type RoutineRunFeedback } from './RoutineCard.tsx';
 import { RoutineFormDialog } from './RoutineFormDialog.tsx';
 import { RoutineTable } from './RoutineTable.tsx';
 import {
+  countRoutinesByCategory,
+  filterRoutinesByCategory,
   formatRoutineDestinationBadge,
+  resolveMemoryBatchToggleAction,
   resolveRoutineTargetConversationId,
+  type MemoryBatchToggleAction,
+  type RoutineCategoryFilter,
   type RoutineFilter,
   type RoutineViewMode,
 } from './routineFormatters.ts';
@@ -33,6 +38,16 @@ const FILTER_OPTIONS: readonly SegmentedOption<RoutineFilter>[] = [
   { value: 'paused', label: '已暂停' },
 ];
 
+function buildCategoryOptions(
+  counts: { all: number; business: number; memory: number },
+): readonly SegmentedOption<RoutineCategoryFilter>[] {
+  return [
+    { value: 'all', label: <span className="mbot-routines-cat-tab"><span>全部</span><span className="mbot-routines-cat-count">{counts.all}</span></span> },
+    { value: 'business', label: <span className="mbot-routines-cat-tab"><span>业务任务</span><span className="mbot-routines-cat-count">{counts.business}</span></span> },
+    { value: 'memory', label: <span className="mbot-routines-cat-tab"><span>记忆整理</span><span className="mbot-routines-cat-count">{counts.memory}</span></span> },
+  ];
+}
+
 const VIEW_MODE_OPTIONS: readonly SegmentedOption<RoutineViewMode>[] = [
   { value: 'table', label: <><Table2 size={13} aria-hidden="true" /><span>表格式</span></> },
   { value: 'cards', label: <><LayoutGrid size={13} aria-hidden="true" /><span>卡片流</span></> },
@@ -40,6 +55,7 @@ const VIEW_MODE_OPTIONS: readonly SegmentedOption<RoutineViewMode>[] = [
 
 function useRoutineRunAndToggle() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [batchToggling, setBatchToggling] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [feedbackById, setFeedbackById] = useState<Record<string, RoutineRunFeedback>>({});
 
@@ -58,6 +74,16 @@ function useRoutineRunAndToggle() {
     }
   };
 
+  const handleBatchToggle = async (action: MemoryBatchToggleAction): Promise<void> => {
+    if (batchToggling || action.targetIds.length === 0) return;
+    setBatchToggling(true);
+    try {
+      await Promise.all(action.targetIds.map((id) => handleToggleEnabled(id, action.nextEnabled)));
+    } finally {
+      setBatchToggling(false);
+    }
+  };
+
   const handleRunNow = async (routineId: string): Promise<void> => {
     setRunningId(routineId);
     try {
@@ -71,24 +97,37 @@ function useRoutineRunAndToggle() {
     }
   };
 
-  return { togglingId, runningId, feedbackById, handleToggleEnabled, handleRunNow };
+  return { togglingId, batchToggling, runningId, feedbackById, handleToggleEnabled, handleBatchToggle, handleRunNow };
 }
 
 function RoutinesToolbar(props: {
   total: number;
   enabledCount: number;
+  categoryCounts: { all: number; business: number; memory: number };
+  categoryFilter: RoutineCategoryFilter;
   filter: RoutineFilter;
   viewMode: RoutineViewMode;
+  batchAction: MemoryBatchToggleAction | null;
+  batchToggling: boolean;
+  onCategoryFilterChange: (next: RoutineCategoryFilter) => void;
   onFilterChange: (next: RoutineFilter) => void;
   onViewModeChange: (next: RoutineViewMode) => void;
+  onBatchToggle: (action: MemoryBatchToggleAction) => void;
   onOpenCreate: () => void;
 }) {
+  const categoryOptions = useMemo(() => buildCategoryOptions(props.categoryCounts), [props.categoryCounts]);
   return (
     <header className="mbot-routines-toolbar">
       <div className="mbot-routines-toolbar__left">
         <h2 className="mbot-routines-toolbar__title">定时任务工作台</h2>
         <Badge tone="neutral" size="md">共 {props.total} 项 · 启用中 {props.enabledCount}</Badge>
+        <SegmentedControl size="sm" ariaLabel="定时任务分类筛选" className="mbot-routines-category-tabs" options={categoryOptions} value={props.categoryFilter} onChange={props.onCategoryFilterChange} />
         <SegmentedControl size="sm" ariaLabel="定时任务状态筛选" options={FILTER_OPTIONS} value={props.filter} onChange={props.onFilterChange} />
+        {props.categoryFilter === 'memory' && props.batchAction ? (
+          <Button variant="secondary" size="sm" className="mbot-routines-batch-toggle" loading={props.batchToggling} disabled={props.batchToggling} onClick={() => props.onBatchToggle(props.batchAction!)}>
+            {props.batchAction.label}
+          </Button>
+        ) : null}
       </div>
       <div className="mbot-routines-toolbar__right">
         <SegmentedControl size="sm" ariaLabel="定时任务视图切换" options={VIEW_MODE_OPTIONS} value={props.viewMode} onChange={props.onViewModeChange} />
@@ -214,7 +253,7 @@ function openRoutineTargetConversation(routine: RoutineRecord): void {
   daemonStore.setActiveNav('chat');
 }
 
-function useRoutinesViewData(filter: RoutineFilter) {
+function useRoutinesViewData(categoryFilter: RoutineCategoryFilter, filter: RoutineFilter) {
   const routines = useDaemonStore((s) => s.routines);
   const partners = useDaemonStore((s) => s.partners);
   const conversations = useDaemonStore((s) => s.conversations);
@@ -223,26 +262,38 @@ function useRoutinesViewData(filter: RoutineFilter) {
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
   const partnerNameMap = useMemo(() => new Map(partners.map((p) => [p.partnerId, p.name])), [partners]);
   const convTitleMap = useMemo(() => new Map(conversations.map((c) => [c.id, c.title])), [conversations]);
-  const filtered = useMemo(
-    () => routines.filter((r) => (filter === 'enabled' ? r.enabled : filter === 'paused' ? !r.enabled : true)),
-    [routines, filter],
+  const categoryCounts = useMemo(() => countRoutinesByCategory(routines), [routines]);
+  const categoryRoutines = useMemo(
+    () => filterRoutinesByCategory(routines, categoryFilter),
+    [routines, categoryFilter],
   );
-  return { routines, partners, conversations, threadsByConv, smartRoutes, modelsCatalog, partnerNameMap, convTitleMap, filtered };
+  const memoryRoutines = useMemo(() => filterRoutinesByCategory(routines, 'memory'), [routines]);
+  const batchAction = useMemo(
+    () => (categoryFilter === 'memory' ? resolveMemoryBatchToggleAction(memoryRoutines) : null),
+    [categoryFilter, memoryRoutines],
+  );
+  const filtered = useMemo(
+    () => categoryRoutines.filter((r) => (filter === 'enabled' ? r.enabled : filter === 'paused' ? !r.enabled : true)),
+    [categoryRoutines, filter],
+  );
+  return { routines, partners, conversations, threadsByConv, smartRoutes, modelsCatalog, partnerNameMap, convTitleMap, categoryCounts, categoryRoutines, batchAction, filtered };
 }
 
 export function RoutinesView() {
   const [viewMode, setViewMode] = useState<RoutineViewMode>('table');
+  const [categoryFilter, setCategoryFilter] = useState<RoutineCategoryFilter>('all');
   const [filter, setFilter] = useState<RoutineFilter>('all');
-  const data = useRoutinesViewData(filter);
+  const data = useRoutinesViewData(categoryFilter, filter);
   const modals = useRoutineModals();
   const ops = useRoutineRunAndToggle();
   const deleteDestinationLabel = modals.deletingRoutine
     ? formatRoutineDestinationBadge(modals.deletingRoutine, data.convTitleMap).label
     : '';
+  const enabledCount = data.categoryRoutines.filter((r) => r.enabled).length;
 
   return (
     <section className="mbot-routines-view" aria-label="Scheduled Routines Workbench">
-      <RoutinesToolbar total={data.routines.length} enabledCount={data.routines.filter((r) => r.enabled).length} filter={filter} viewMode={viewMode} onFilterChange={setFilter} onViewModeChange={setViewMode} onOpenCreate={modals.openCreate} />
+      <RoutinesToolbar total={data.categoryRoutines.length} enabledCount={enabledCount} categoryCounts={data.categoryCounts} categoryFilter={categoryFilter} filter={filter} viewMode={viewMode} batchAction={data.batchAction} batchToggling={ops.batchToggling} onCategoryFilterChange={setCategoryFilter} onFilterChange={setFilter} onViewModeChange={setViewMode} onBatchToggle={(action) => void ops.handleBatchToggle(action)} onOpenCreate={modals.openCreate} />
       <RoutinesMainBody
         totalCount={data.routines.length}
         filteredRoutines={data.filtered}

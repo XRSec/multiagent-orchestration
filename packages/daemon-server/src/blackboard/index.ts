@@ -51,6 +51,8 @@ export {
   type PersistBeat2RichEntriesResult,
 } from './companion-multi-item.ts';
 export {
+  MAX_DISK_DONE_AFFAIRS,
+  trimDiskBlackboardAffairs,
   projectBlackboardPayload,
   buildProjectedEntry,
   parseFieldsQueryParam,
@@ -166,12 +168,28 @@ export {
   PartnerMemoryStore,
   formatPartnerMemoryTailBlock,
   appendPartnerMemoryToUserPrompt,
+  type PartnerMemoryScopeKind,
   type PartnerMemoryCategory,
   type PartnerMemoryStatus,
   type PartnerMemoryRecord,
   type UpsertPartnerMemoryInput,
   type ListPartnerMemoriesInput,
 } from './partner-memory-store.ts';
+export {
+  projectPartnerDmMemoryMarkdown,
+  projectPartnerGroupPrivateMemoryMarkdown,
+  projectGroupSharedMemoryMarkdown,
+  cleanupConversationMemoryFiles,
+  cleanupPartnerMemoryFiles,
+  type ProjectPartnerDmMemoryInput,
+  type ProjectPartnerGroupPrivateMemoryInput,
+  type ProjectGroupSharedMemoryInput,
+} from './partner-memory-projection.ts';
+export {
+  appendScopedPartnerMemoryTail,
+  type ConversationScopeLookup,
+  type AppendScopedPartnerMemoryTailInput,
+} from './partner-memory-injection.ts';
 export {
   MemoryScribeService,
   buildMemoryScribePrompt,

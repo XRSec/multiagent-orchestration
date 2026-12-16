@@ -38,7 +38,7 @@ import { PendingQueueStore } from '../db/pending-queue-store.ts';
 import { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { EngineService, type EngineServiceOptions } from '../engines/index.ts';
 import type { ImportCandidateSummary, ImportSourceRoots } from '../imports/types.ts';
-import { RoutineScheduler } from '../scheduler/routine-scheduler.ts';
+import { MemoryCurationSeeder, RoutineScheduler } from '../scheduler/index.ts';
 import { WorkbenchSettingsStore } from '../settings/settings-store.ts';
 import { connectBrokerClient, createBrokerReconnectWatchdog, type BrokerReconnectWatchdog } from './broker-reconciler.ts';
 import { ConversationCoordinator, extractPartnerMentions, type ConversationCoordinatorOptions } from './conversation-coordinator.ts';
@@ -156,7 +156,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
   readonly groupSettings: DaemonGroupSettingsFacade;
   readonly bundledGroups: BundledGroupSeeder;
   readonly media: MediaService;
-  readonly scheduler: RoutineScheduler;
+  readonly scheduler: RoutineScheduler; readonly memoryCuration: MemoryCurationSeeder;
   readonly engineService: EngineService;
   readonly managedHarnessStore: ManagedHarnessStore;
   readonly managedHarnessManager: ManagedHarnessManager;
@@ -221,6 +221,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.#expertRuntime = expertRuntime; this.#partnerCrud = partnerCrud; this.#sourceSessionOpener = sourceSessionOpener;
     this.#wireControlBridge();
     this.#sideQuestion = sideQuestion; this.scheduler = scheduler;
+    this.memoryCuration = new MemoryCurationSeeder({ store: this.store, scheduler: this.scheduler, stateDir, workspaceRoot: options.workspaceRoot, dbPath: options.dbPath, getPartnerGuideOnly: (id) => this.sessionPool.registry.getPartnerManifest(id)?.guideOnly === true }); this.scheduler.setOnRoutineDeleted((id) => this.memoryCuration.markRoutineDeletedByUser(id));
     this.bundledGroups = new BundledGroupSeeder({ store: this.store, stateDir, workspaceRoot: options.workspaceRoot, bundledGroupsDir: options.bundledGroupsDir, workflowStore: this.workflowBlackboard.workflowStore, scheduler: this.scheduler, reloadPartners: () => this.reloadPartners(), listBundledPartners: () => this.listBundledPartners(), restoreBundledPartners: (i) => this.restoreBundledPartners(i), emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }), closeConversationSessions: (id) => this.sessionPool.closeConversationSessions(id) });
     if (options.autoStartScheduler) this.scheduler.start(options.tickIntervalMs);
     this.#brokerWatchdog = this.#initBrokerWatchdog(options);
@@ -373,12 +374,13 @@ export class MbotDaemonService implements DaemonServiceFacade {
   get capabilityRegistry(): CapabilityRegistryService { return this.sessionPool.capabilityRegistry; }
   get blackboardStore(): GroupBlackboardStore { return this.sessionPool.blackboardStore; }
   getPartnerDetail(partnerId: string): Promise<PartnerDetailWithGrantsRecord> { return this.#partnerCrud.getPartnerDetail(partnerId); }
-  createPartner(input: UpsertPartnerWithGrantsInput): Promise<PartnerDetailWithGrantsRecord> { return this.#partnerCrud.createPartner(input); }
+  async createPartner(input: UpsertPartnerWithGrantsInput): Promise<PartnerDetailWithGrantsRecord> { const p = await this.#partnerCrud.createPartner(input); this.memoryCuration.ensurePartnerRoutine(p.id, p.manifest.guideOnly); return p; }
   updatePartner(partnerId: string, input: UpsertPartnerWithGrantsInput): Promise<PartnerDetailWithGrantsRecord> { return this.#partnerCrud.updatePartner(partnerId, input); }
-  deletePartner(partnerId: string): Promise<DeletePartnerResult> { return this.#partnerCrud.deletePartner(partnerId); }
+  async deletePartner(partnerId: string): Promise<DeletePartnerResult> { const res = await this.#partnerCrud.deletePartner(partnerId); if (res.deleted) this.memoryCuration.onPartnerDeleted(res.partnerId); return res; }
   listBundledPartners(): Promise<ListBundledPartnersResult> { return this.#partnerCrud.listBundledPartners(); }
   restoreBundledPartners(input?: RestoreBundledPartnersInput): Promise<RestoreBundledPartnersResult> { return this.#partnerCrud.restoreBundledPartners(input); }
   seedBundledGroups(): Promise<void> { return this.#seedOptionalBundled ? this.bundledGroups.seedMissingBundledGroups() : Promise.resolve(); }
+  seedMemoryCurationRoutines() { return this.memoryCuration.seedMissingRoutines(); }
   listBundledGroups(): Promise<ListBundledGroupsResult> { return this.bundledGroups.listBundledGroups(); }
   restoreBundledGroups(input?: RestoreBundledGroupsInput): Promise<RestoreBundledGroupsResult> { return this.bundledGroups.restoreBundledGroups(input); }
 
@@ -411,10 +413,10 @@ export class MbotDaemonService implements DaemonServiceFacade {
 
   listConversations(): ConversationRecord[] { return this.coordinator.listConversations(); }
   getConversation(conversationId: string): ConversationRecord | undefined { return this.coordinator.getConversation(conversationId); }
-  createConversation(input: CreateConversationInput): Promise<ConversationRecord> { return this.coordinator.createConversation(input); }
+  async createConversation(input: CreateConversationInput): Promise<ConversationRecord> { const c = await this.coordinator.createConversation(input); this.memoryCuration.ensureGroupRoutine(c); return c; }
   updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationRecord> { return this.coordinator.updateConversation(conversationId, input); }
-  deleteConversation(conversationId: string, options?: { permanent?: boolean }): Promise<DeleteConversationResult> { return this.coordinator.deleteConversation(conversationId, options); }
-  emptyConversationTrash(): Promise<EmptyTrashResult> { return this.coordinator.emptyConversationTrash(); }
+  async deleteConversation(conversationId: string, options?: { permanent?: boolean }): Promise<DeleteConversationResult> { const r = await this.coordinator.deleteConversation(conversationId, options); if (r.mode === 'permanent') this.memoryCuration.onConversationDeleted(r.deletedId); return r; }
+  async emptyConversationTrash(): Promise<EmptyTrashResult> { const r = await this.coordinator.emptyConversationTrash(); for (const id of r.purgedIds) this.memoryCuration.onConversationDeleted(id); return r; }
   updateConversationRuntimeConfig(conversationId: string, patch: UpdateConversationRuntimeConfigInput): Promise<ConversationRecord> { return this.coordinator.updateConversationRuntimeConfig(conversationId, patch); }
   listThreads(conversationId: string): TopicThreadRecord[] { return this.coordinator.listThreads(conversationId); }
   createThread(input: CreateThreadInput): TopicThreadRecord { return this.coordinator.createThread(input); }

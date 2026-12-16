@@ -40,6 +40,7 @@ export interface RoutineSchedulerOptions {
   runtimeStore?: RoutineRuntimeStore;
   sessionPool: PartnerSessionPool;
   workspaceRoot?: string;
+  onRoutineDeleted?: (routineId: string) => void;
   emitStreamEvent: (input: {
     conversationId?: string;
     threadId?: string | null;
@@ -138,6 +139,7 @@ export class RoutineScheduler {
   readonly #workspaceRoot?: string;
   readonly #emitStreamEvent: RoutineSchedulerOptions['emitStreamEvent'];
   readonly #inFlight = new Set<string>();
+  #onRoutineDeleted?: (routineId: string) => void;
   #timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: RoutineSchedulerOptions) {
@@ -146,7 +148,12 @@ export class RoutineScheduler {
     this.#runtimeStore = options.runtimeStore ?? new RoutineRuntimeStore(options.store.db);
     this.#sessionPool = options.sessionPool;
     this.#workspaceRoot = options.workspaceRoot;
+    this.#onRoutineDeleted = options.onRoutineDeleted;
     this.#emitStreamEvent = options.emitStreamEvent;
+  }
+
+  setOnRoutineDeleted(cb?: (routineId: string) => void): void {
+    this.#onRoutineDeleted = cb;
   }
 
   get isRunning(): boolean {
@@ -253,7 +260,9 @@ export class RoutineScheduler {
   }
 
   deleteRoutine(routineId: string): boolean {
-    return this.#store.deleteRoutine(routineId);
+    const deleted = this.#store.deleteRoutine(routineId);
+    if (deleted) this.#onRoutineDeleted?.(routineId);
+    return deleted;
   }
 
   async triggerRoutineNow(routineId: string): Promise<{ routine: RoutineRecord; suppressedIdle: boolean }> {

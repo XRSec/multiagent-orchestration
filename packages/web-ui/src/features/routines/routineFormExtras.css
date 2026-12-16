@@ -84,3 +84,35 @@
     padding: 10px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * T179 Routines Category Filter, Memory Badge & Batch Toggle
+ * --------------------------------------------------------------------------- */
+.mbot-routines-cat-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.mbot-routines-cat-count {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.mbot-segmented__item[aria-selected='true'] .mbot-routines-cat-count {
+  color: var(--text-secondary);
+}
+
+.rtn-memory-badge {
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+  border-color: var(--border-subtle);
+  font-weight: var(--weight-medium);
+}
+
+.mbot-routines-batch-toggle {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

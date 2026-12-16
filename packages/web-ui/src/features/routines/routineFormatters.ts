@@ -22,8 +22,87 @@ import { formatEffortShortLabel } from '../model-selector/modelSelectorModel.ts'
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 
 export type RoutineFilter = 'all' | 'enabled' | 'paused';
+export type RoutineCategoryFilter = 'all' | 'business' | 'memory';
 export type RoutineViewMode = 'table' | 'cards';
 export type IntervalUnit = 'minutes' | 'ms';
+
+export const MEMORY_ROUTINE_ID_PREFIXES = ['rtn_mem_group_', 'rtn_mem_partner_'] as const;
+
+export type MemoryRoutineKind = 'group' | 'partner';
+
+export interface MemoryRoutineBadgeMeta {
+  readonly label: string;
+  readonly scopeLabel: string;
+}
+
+export interface MemoryBatchToggleAction {
+  readonly nextEnabled: boolean;
+  readonly targetIds: string[];
+  readonly label: string;
+}
+
+export function getMemoryRoutineKind(routine: Pick<RoutineRecord, 'id'>): MemoryRoutineKind | null {
+  if (routine.id.startsWith(MEMORY_ROUTINE_ID_PREFIXES[0])) return 'group';
+  if (routine.id.startsWith(MEMORY_ROUTINE_ID_PREFIXES[1])) return 'partner';
+  return null;
+}
+
+export function isMemoryCurationRoutine(routine: Pick<RoutineRecord, 'id'>): boolean {
+  return getMemoryRoutineKind(routine) !== null;
+}
+
+export function filterRoutinesByCategory(
+  routines: readonly RoutineRecord[],
+  category: RoutineCategoryFilter,
+): RoutineRecord[] {
+  if (category === 'all') return [...routines];
+  const wantMemory = category === 'memory';
+  return routines.filter((routine) => isMemoryCurationRoutine(routine) === wantMemory);
+}
+
+export function countRoutinesByCategory(
+  routines: readonly RoutineRecord[],
+): { all: number; business: number; memory: number } {
+  let memory = 0;
+  for (const routine of routines) {
+    if (isMemoryCurationRoutine(routine)) memory += 1;
+  }
+  return {
+    all: routines.length,
+    business: routines.length - memory,
+    memory,
+  };
+}
+
+export function getMemoryRoutineBadgeMeta(
+  routine: Pick<RoutineRecord, 'id'>,
+): MemoryRoutineBadgeMeta | null {
+  const kind = getMemoryRoutineKind(routine);
+  if (!kind) return null;
+  return {
+    label: '记忆整理',
+    scopeLabel: kind === 'group' ? '群聊记忆' : '伙伴记忆',
+  };
+}
+
+export function resolveMemoryBatchToggleAction(
+  memoryRoutines: readonly RoutineRecord[],
+): MemoryBatchToggleAction | null {
+  if (memoryRoutines.length === 0) return null;
+  const enabledIds = memoryRoutines.filter((r) => r.enabled).map((r) => r.id);
+  if (enabledIds.length > 0) {
+    return {
+      nextEnabled: false,
+      targetIds: enabledIds,
+      label: '一键暂停全部记忆任务',
+    };
+  }
+  return {
+    nextEnabled: true,
+    targetIds: memoryRoutines.map((r) => r.id),
+    label: '一键启用全部记忆任务',
+  };
+}
 
 export interface CronPreset {
   label: string;

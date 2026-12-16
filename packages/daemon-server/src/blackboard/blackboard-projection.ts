@@ -1,7 +1,7 @@
 /**
  * Purpose: Pure field-projection, preset filtering, and entry mapping utilities for Group Blackboard payloads.
  * Context: Powers filtered cross-session reads, distiller prompts, and rich .mbot/groups/<id>/blackboard.json projection.
- * Exports/Usage: Export projectBlackboardPayload, buildProjectedEntry, and parseFieldsQueryParam.
+ * Exports/Usage: Export MAX_DISK_DONE_AFFAIRS, trimDiskBlackboardAffairs, projectBlackboardPayload, buildProjectedEntry, and parseFieldsQueryParam.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly).
  */
 import type { BlackboardEntryRecord, ProjectedBlackboardEntry } from './types.ts';
@@ -9,7 +9,10 @@ import type {
   BlackboardEntryPayload,
   BlackboardProjectionOptions,
   BlackboardProjectionPreset,
+  GroupAffairsSnapshot,
 } from './workflow-types.ts';
+
+export const MAX_DISK_DONE_AFFAIRS = 20;
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -244,6 +247,18 @@ export function buildProjectedEntry(
   if (entry.cwd !== undefined) base.cwd = entry.cwd;
   copyOptionalPayloadFields(base, entry, payload);
   return base as unknown as ProjectedBlackboardEntry;
+}
+
+export function trimDiskBlackboardAffairs(
+  affairs: GroupAffairsSnapshot,
+  maxDone = MAX_DISK_DONE_AFFAIRS,
+): GroupAffairsSnapshot {
+  const cap = Math.max(0, Math.floor(maxDone));
+  if (affairs.done.length <= cap) return affairs;
+  const sortedDone = [...affairs.done]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+    .slice(0, cap);
+  return { ...affairs, done: sortedDone };
 }
 
 export function parseFieldsQueryParam(raw: string | null | undefined): string[] | undefined {

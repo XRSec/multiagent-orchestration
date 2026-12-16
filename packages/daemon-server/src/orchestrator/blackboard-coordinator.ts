@@ -7,7 +7,7 @@
 import type { PartnerOrchestrationHub } from '@multiagent/agent-bridge';
 import type { HarnessId, SessionRole, TurnUsageMetrics } from '@multiagent/agent-bridge/contracts';
 import {
-  BLACKBOARD_HIGH_WATERMARK, assembleBlackboardOutboundPrompt, buildToolFootprintDigest,
+  BLACKBOARD_HIGH_WATERMARK, PartnerMemoryStore, appendScopedPartnerMemoryTail, assembleBlackboardOutboundPrompt, buildToolFootprintDigest,
   compactAndLearn, distillPreTurnIntent, persistBeat2RichEntries,
   recordPostTurnEntry, shouldBypassL0Perception, type CompactAndLearnResult,
   type GroupAffairsStore, type GroupBlackboardStore, type PerceptionPartnerInfo, type PreTurnPerceptionResult,
@@ -50,6 +50,7 @@ export interface BlackboardCoordinatorOptions {
   readonly epochStore?: EpochStore;
   readonly affairsStore?: GroupAffairsStore;
   readonly workflowStore?: GroupWorkflowStore;
+  readonly partnerMemoryStore?: PartnerMemoryStore;
   readonly companionDistiller?: CompanionDistillerService;
   readonly getSessionRole?: (conversationId: string, partnerId?: string) => SessionRole | undefined;
   readonly prewarmTokens?: number;
@@ -77,6 +78,7 @@ export class BlackboardCoordinator {
   readonly #orchestration: PartnerOrchestrationHub;
   readonly #epochStore: EpochStore;
   readonly #companionSessionStore: CompanionSessionStore;
+  readonly #partnerMemoryStore: PartnerMemoryStore;
   readonly #companionDistiller?: CompanionDistillerService;
   #affairsStore?: GroupAffairsStore;
   #workflowStore?: GroupWorkflowStore;
@@ -101,6 +103,7 @@ export class BlackboardCoordinator {
     this.#orchestration = options.orchestration;
     this.#epochStore = options.epochStore ?? new EpochStore(options.blackboardStore.db);
     this.#companionSessionStore = new CompanionSessionStore(options.blackboardStore.db);
+    this.#partnerMemoryStore = options.partnerMemoryStore ?? new PartnerMemoryStore(options.blackboardStore.db);
     this.#companionDistiller = options.companionDistiller;
     this.#affairsStore = options.affairsStore;
     this.#workflowStore = options.workflowStore;
@@ -115,6 +118,7 @@ export class BlackboardCoordinator {
   }
 
   get epochStore(): EpochStore { return this.#epochStore; }
+  get partnerMemoryStore(): PartnerMemoryStore { return this.#partnerMemoryStore; }
   get companionDistiller(): CompanionDistillerService | undefined { return this.#companionDistiller; }
   setAffairsStore(affairsStore?: GroupAffairsStore): void { this.#affairsStore = affairsStore; }
   setWorkflowStore(workflowStore?: GroupWorkflowStore): void { this.#workflowStore = workflowStore; }
@@ -250,13 +254,8 @@ export class BlackboardCoordinator {
       sinceMs: prep.sinceMs,
       resolveRosterBlock: (mode) => resolveCoordinatorRosterBlock({ store: this.#store, conversationId: input.conversationId, partnerId: input.partnerId, mode, fingerprints: this.#rosterFingerprints, getPartnerDelegates: this.#getPartnerDelegates, getDispatchJobs: this.#getDispatchJobs, getActiveTurns: this.#getActiveTurns }),
     });
-    return {
-      prompt: assembled.prompt,
-      forceFresh: prep.forceFresh,
-      mode: assembled.mode,
-      handoffInjected: Boolean(prep.handoffPrompt && assembled.mode === 'snapshot'),
-      epochId: prep.activeEpoch.id,
-    };
+    const prompt = appendScopedPartnerMemoryTail({ prompt: assembled.prompt, store: this.#store, memoryStore: this.#partnerMemoryStore, conversationId: input.conversationId, partnerId: input.partnerId });
+    return { prompt, forceFresh: prep.forceFresh, mode: assembled.mode, handoffInjected: Boolean(prep.handoffPrompt && assembled.mode === 'snapshot'), epochId: prep.activeEpoch.id };
   }
 
   recordTurnCompletion(input: {

@@ -1,7 +1,7 @@
 /**
- * Purpose: SQLite-backed per-partner 1:1 companion memory store with Byte-0 prompt-cache-safe tail injection.
- * Context: Implements unfrozen A-30 / Track T132 persistent partner preferences, decisions, facts, and workflows without altering db/schema.ts.
- * Exports/Usage: Export PartnerMemoryCategory, PartnerMemoryStatus, PartnerMemoryRecord, UpsertPartnerMemoryInput, ListPartnerMemoriesInput, PartnerMemoryStore, formatPartnerMemoryTailBlock, appendPartnerMemoryToUserPrompt.
+ * Purpose: SQLite-backed three-tier partner memory store (DM private & group private) with Byte-0 prompt-cache-safe tail injection.
+ * Context: Implements Track T132 & T179 persistent partner preferences, decisions, facts, and workflows without altering db/schema.ts.
+ * Exports/Usage: Export PartnerMemoryScopeKind, PartnerMemoryCategory, PartnerMemoryStatus, PartnerMemoryRecord, PartnerMemoryStore, formatPartnerMemoryTailBlock, appendPartnerMemoryToUserPrompt.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly, node:sqlite, node:crypto), ./workspace-scope-helper.ts, ../db/schema.ts.
  */
 import { randomUUID } from 'node:crypto';
@@ -9,12 +9,15 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { asNumber, asOptString, asString, type SqlRow } from '../db/schema.ts';
 import { normalizeWorkspaceRoot } from './workspace-scope-helper.ts';
 
+export type PartnerMemoryScopeKind = 'dm' | 'group_private';
 export type PartnerMemoryCategory = 'preference' | 'decision' | 'fact' | 'workflow';
 export type PartnerMemoryStatus = 'active' | 'superseded' | 'revoked';
 
 export interface PartnerMemoryRecord {
   readonly id: string;
   readonly partnerId: string;
+  readonly scopeKind?: PartnerMemoryScopeKind;
+  readonly scopeId?: string;
   readonly workspaceRoot: string;
   readonly category: PartnerMemoryCategory;
   readonly keySlug: string;
@@ -29,6 +32,8 @@ export interface PartnerMemoryRecord {
 export interface UpsertPartnerMemoryInput {
   readonly id?: string;
   readonly partnerId: string;
+  readonly scopeKind?: PartnerMemoryScopeKind;
+  readonly scopeId?: string | null;
   readonly workspaceRoot?: string | null;
   readonly category: PartnerMemoryCategory;
   readonly keySlug: string;
@@ -40,11 +45,14 @@ export interface UpsertPartnerMemoryInput {
 
 export interface ListPartnerMemoriesInput {
   readonly partnerId: string;
+  readonly scopeKind?: PartnerMemoryScopeKind;
+  readonly scopeId?: string | null;
   readonly workspaceRoot?: string | null;
   readonly category?: PartnerMemoryCategory;
   readonly limit?: number;
 }
 
+const VALID_SCOPE_KINDS = new Set<PartnerMemoryScopeKind>(['dm', 'group_private']);
 const VALID_CATEGORIES = new Set<PartnerMemoryCategory>(['preference', 'decision', 'fact', 'workflow']);
 const VALID_STATUSES = new Set<PartnerMemoryStatus>(['active', 'superseded', 'revoked']);
 const DEFAULT_MAX_TAIL_CHARS = 2_400;
@@ -67,6 +75,12 @@ function normalizeWorkspaceScope(workspaceRoot?: string | null): string {
   return normalizeWorkspaceRoot(trimmed) ?? '*';
 }
 
+function normalizeScopeKind(raw?: string): PartnerMemoryScopeKind {
+  if (raw === undefined) return 'dm';
+  if (VALID_SCOPE_KINDS.has(raw as PartnerMemoryScopeKind)) return raw as PartnerMemoryScopeKind;
+  throw new Error(`Invalid partner memory scopeKind: ${raw}`);
+}
+
 function normalizeCategory(raw: string): PartnerMemoryCategory {
   if (VALID_CATEGORIES.has(raw as PartnerMemoryCategory)) return raw as PartnerMemoryCategory;
   throw new Error(`Invalid partner memory category: ${raw}`);
@@ -87,11 +101,33 @@ function normalizeRequiredText(raw: string, fieldName: string): string {
   return trimmed;
 }
 
+function resolveUpsertScope(input: UpsertPartnerMemoryInput): {
+  readonly scopeKind: PartnerMemoryScopeKind;
+  readonly scopeId: string;
+  readonly workspaceRoot: string;
+} {
+  const scopeKind = normalizeScopeKind(input.scopeKind);
+  if (scopeKind === 'group_private') {
+    const scopeId = normalizeRequiredText(input.scopeId ?? '', 'scopeId');
+    return { scopeKind, scopeId, workspaceRoot: normalizeWorkspaceScope(input.workspaceRoot) };
+  }
+  const workspaceRoot = normalizeWorkspaceScope(input.workspaceRoot ?? input.scopeId);
+  const scopeId = typeof input.scopeId === 'string' && input.scopeId.trim()
+    ? normalizeWorkspaceScope(input.scopeId)
+    : workspaceRoot;
+  return { scopeKind: 'dm', scopeId, workspaceRoot };
+}
+
 function mapMemoryRow(row: SqlRow): PartnerMemoryRecord {
+  const scopeKind = normalizeScopeKind(asOptString(row.scope_kind) ?? 'dm');
+  const workspaceRoot = asString(row.workspace_root);
+  const rawScopeId = asOptString(row.scope_id) ?? '';
   return {
     id: asString(row.id),
     partnerId: asString(row.partner_id),
-    workspaceRoot: asString(row.workspace_root),
+    scopeKind,
+    scopeId: rawScopeId || (scopeKind === 'dm' ? workspaceRoot : ''),
+    workspaceRoot,
     category: normalizeCategory(asString(row.category)),
     keySlug: asString(row.key_slug),
     content: asString(row.content),
@@ -109,6 +145,22 @@ export class PartnerMemoryStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.db.exec(PARTNER_MEMORY_DDL);
+    this.ensureScopeMigration();
+  }
+
+  private ensureScopeMigration(): void {
+    const cols = this.db.prepare('PRAGMA table_info(partner_memories)').all() as Array<{ name?: string }>;
+    const names = new Set(cols.map((c) => c.name).filter((n): n is string => typeof n === 'string'));
+    if (!names.has('scope_kind')) {
+      this.db.exec("ALTER TABLE partner_memories ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'dm'");
+    }
+    if (!names.has('scope_id')) {
+      this.db.exec("ALTER TABLE partner_memories ADD COLUMN scope_id TEXT NOT NULL DEFAULT ''");
+    }
+    this.db.exec("UPDATE partner_memories SET scope_id = workspace_root WHERE scope_kind = 'dm' AND scope_id = ''");
+    this.db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_partner_memories_scope ON partner_memories(partner_id, scope_kind, scope_id, status, updated_at DESC);',
+    );
   }
 
   private withTx<T>(fn: () => T): T {
@@ -131,10 +183,13 @@ export class PartnerMemoryStore {
 
   upsertMemory(input: UpsertPartnerMemoryInput): PartnerMemoryRecord {
     const now = input.nowIso ?? new Date().toISOString();
-    const record: PartnerMemoryRecord = {
+    const scope = resolveUpsertScope(input);
+    const record: PartnerMemoryRecord & { readonly scopeKind: PartnerMemoryScopeKind; readonly scopeId: string } = {
       id: input.id?.trim() || `pmem_${randomUUID()}`,
       partnerId: normalizeRequiredText(input.partnerId, 'partnerId'),
-      workspaceRoot: normalizeWorkspaceScope(input.workspaceRoot),
+      scopeKind: scope.scopeKind,
+      scopeId: scope.scopeId,
+      workspaceRoot: scope.workspaceRoot,
       category: normalizeCategory(input.category),
       keySlug: normalizeRequiredText(input.keySlug, 'keySlug'),
       content: normalizeRequiredText(input.content, 'content'),
@@ -147,12 +202,14 @@ export class PartnerMemoryStore {
     return this.withTx(() => this.tryRefreshExistingActive(record) ?? this.insertActiveMemory(record));
   }
 
-  private tryRefreshExistingActive(rec: PartnerMemoryRecord): PartnerMemoryRecord | undefined {
+  private tryRefreshExistingActive(
+    rec: PartnerMemoryRecord & { readonly scopeKind: PartnerMemoryScopeKind; readonly scopeId: string },
+  ): PartnerMemoryRecord | undefined {
     const existing = this.db.prepare(
       `SELECT * FROM partner_memories
-       WHERE partner_id = ? AND workspace_root = ? AND key_slug = ? AND status = 'active'
+       WHERE partner_id = ? AND scope_kind = ? AND scope_id = ? AND key_slug = ? AND status = 'active'
        ORDER BY updated_at DESC, rowid DESC LIMIT 1`,
-    ).get(rec.partnerId, rec.workspaceRoot, rec.keySlug) as SqlRow | undefined;
+    ).get(rec.partnerId, rec.scopeKind, rec.scopeId, rec.keySlug) as SqlRow | undefined;
     if (!existing) return undefined;
 
     if (asString(existing.content) === rec.content && asString(existing.category) === rec.category) {
@@ -167,25 +224,43 @@ export class PartnerMemoryStore {
 
     this.db.prepare(
       `UPDATE partner_memories SET status = 'superseded', updated_at = ?
-       WHERE partner_id = ? AND workspace_root = ? AND key_slug = ? AND status = 'active'`,
-    ).run(rec.updatedAt, rec.partnerId, rec.workspaceRoot, rec.keySlug);
+       WHERE partner_id = ? AND scope_kind = ? AND scope_id = ? AND key_slug = ? AND status = 'active'`,
+    ).run(rec.updatedAt, rec.partnerId, rec.scopeKind, rec.scopeId, rec.keySlug);
     return undefined;
   }
 
-  private insertActiveMemory(rec: PartnerMemoryRecord): PartnerMemoryRecord {
+  private insertActiveMemory(
+    rec: PartnerMemoryRecord & { readonly scopeKind: PartnerMemoryScopeKind; readonly scopeId: string },
+  ): PartnerMemoryRecord {
     this.db.prepare(
       `INSERT INTO partner_memories
-         (id, partner_id, workspace_root, category, key_slug, content, source_conversation_id, confidence, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-    ).run(rec.id, rec.partnerId, rec.workspaceRoot, rec.category, rec.keySlug, rec.content, rec.sourceConversationId, rec.confidence, rec.createdAt, rec.updatedAt);
+         (id, partner_id, scope_kind, scope_id, workspace_root, category, key_slug, content, source_conversation_id, confidence, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+    ).run(
+      rec.id, rec.partnerId, rec.scopeKind, rec.scopeId, rec.workspaceRoot,
+      rec.category, rec.keySlug, rec.content, rec.sourceConversationId, rec.confidence, rec.createdAt, rec.updatedAt,
+    );
     return this.getById(rec.id)!;
   }
 
   listActiveMemories(input: ListPartnerMemoriesInput): PartnerMemoryRecord[] {
     const partnerId = normalizeRequiredText(input.partnerId, 'partnerId');
-    const ws = normalizeWorkspaceScope(input.workspaceRoot);
-    const clauses = ["partner_id = ?", "status = 'active'", ws === '*' ? "workspace_root = '*'" : "(workspace_root = ? OR workspace_root = '*')"];
-    const args: SQLInputValue[] = ws === '*' ? [partnerId] : [partnerId, ws];
+    const scopeKind = normalizeScopeKind(input.scopeKind);
+    const clauses = ['partner_id = ?', 'scope_kind = ?', "status = 'active'"];
+    const args: SQLInputValue[] = [partnerId, scopeKind];
+
+    if (scopeKind === 'group_private') {
+      clauses.push('scope_id = ?');
+      args.push(normalizeRequiredText(input.scopeId ?? '', 'scopeId'));
+    } else {
+      const ws = normalizeWorkspaceScope(input.workspaceRoot ?? input.scopeId);
+      if (ws === '*') {
+        clauses.push("scope_id = '*'");
+      } else {
+        clauses.push("(scope_id = ? OR scope_id = '*')");
+        args.push(ws);
+      }
+    }
 
     if (input.category !== undefined) {
       clauses.push('category = ?');
@@ -216,18 +291,26 @@ export class PartnerMemoryStore {
     });
   }
 
-  pruneExcessMemories(partnerId: string, workspaceRoot?: string | null, maxActive = 40): number {
+  pruneExcessMemories(
+    partnerId: string,
+    workspaceRoot?: string | null,
+    maxActive = 40,
+    options?: { readonly scopeKind?: PartnerMemoryScopeKind; readonly scopeId?: string | null },
+  ): number {
     const cleanPartnerId = normalizeRequiredText(partnerId, 'partnerId');
-    const ws = normalizeWorkspaceScope(workspaceRoot);
+    const scopeKind = normalizeScopeKind(options?.scopeKind);
+    const scopeId = scopeKind === 'group_private'
+      ? normalizeRequiredText(options?.scopeId ?? '', 'scopeId')
+      : normalizeWorkspaceScope(workspaceRoot ?? options?.scopeId);
     const keepCount = Math.max(0, Math.floor(maxActive));
     const now = new Date().toISOString();
 
     return this.withTx(() => {
       const activeRows = this.db.prepare(
         `SELECT id FROM partner_memories
-         WHERE partner_id = ? AND workspace_root = ? AND status = 'active'
+         WHERE partner_id = ? AND scope_kind = ? AND scope_id = ? AND status = 'active'
          ORDER BY updated_at DESC, rowid DESC`,
-      ).all(cleanPartnerId, ws) as Array<{ id: string }>;
+      ).all(cleanPartnerId, scopeKind, scopeId) as Array<{ id: string }>;
       const overflow = activeRows.slice(keepCount);
       if (overflow.length === 0) return 0;
 
@@ -236,16 +319,49 @@ export class PartnerMemoryStore {
       return overflow.length;
     });
   }
+
+  deleteMemoriesForPartner(partnerId: string): number {
+    const cleanId = partnerId.trim();
+    if (!cleanId) return 0;
+    const info = this.db.prepare('DELETE FROM partner_memories WHERE partner_id = ?').run(cleanId);
+    return Number(info.changes ?? 0);
+  }
+
+  deleteGroupPrivateMemoriesForConversation(conversationId: string): number {
+    const cleanId = conversationId.trim();
+    if (!cleanId) return 0;
+    const info = this.db
+      .prepare("DELETE FROM partner_memories WHERE scope_kind = 'group_private' AND scope_id = ?")
+      .run(cleanId);
+    return Number(info.changes ?? 0);
+  }
+
+  listGroupPrivateConversationIds(partnerId: string): string[] {
+    const cleanId = partnerId.trim();
+    if (!cleanId) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT scope_id FROM partner_memories
+         WHERE partner_id = ? AND scope_kind = 'group_private' AND status = 'active' AND scope_id != ''
+         ORDER BY scope_id ASC`,
+      )
+      .all(cleanId) as Array<{ scope_id?: string }>;
+    return rows.map((r) => r.scope_id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+  }
 }
 
 function formatMemoryBullet(memory: PartnerMemoryRecord): string {
   return `- [${memory.category}/${memory.keySlug}] ${memory.content.replace(/\s+/g, ' ').trim()}`;
 }
 
-export function formatPartnerMemoryTailBlock(memories: readonly PartnerMemoryRecord[], maxChars = DEFAULT_MAX_TAIL_CHARS): string {
+export function formatPartnerMemoryTailBlock(
+  memories: readonly PartnerMemoryRecord[],
+  maxChars = DEFAULT_MAX_TAIL_CHARS,
+  tagName = 'partner_companion_memory',
+): string {
   if (memories.length === 0) return '';
-  const openTag = '<partner_companion_memory>';
-  const closeTag = '</partner_companion_memory>';
+  const openTag = `<${tagName}>`;
+  const closeTag = `</${tagName}>`;
   const budget = Math.max(0, Math.floor(maxChars));
   const overhead = openTag.length + closeTag.length + 2;
   if (budget <= overhead) return '';
@@ -266,7 +382,12 @@ export function formatPartnerMemoryTailBlock(memories: readonly PartnerMemoryRec
   return lines.length === 0 ? '' : `${openTag}\n${lines.join('\n')}\n${closeTag}`;
 }
 
-export function appendPartnerMemoryToUserPrompt(userPrompt: string, memories: readonly PartnerMemoryRecord[], maxChars = DEFAULT_MAX_TAIL_CHARS): string {
-  const block = formatPartnerMemoryTailBlock(memories, maxChars);
+export function appendPartnerMemoryToUserPrompt(
+  userPrompt: string,
+  memories: readonly PartnerMemoryRecord[],
+  maxChars = DEFAULT_MAX_TAIL_CHARS,
+  tagName = 'partner_companion_memory',
+): string {
+  const block = formatPartnerMemoryTailBlock(memories, maxChars, tagName);
   return block ? `${userPrompt}\n\n${block}` : userPrompt;
 }

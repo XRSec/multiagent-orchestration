@@ -13,6 +13,8 @@ import {
   formatRoutineModelBadge,
   formatRoutineTime,
   formatScheduleCompact,
+  getMemoryRoutineBadgeMeta,
+  isMemoryCurationRoutine,
   resolveRoutineTargetConversationId,
   resolveStatusBadge,
 } from './routineFormatters.ts';
@@ -57,6 +59,7 @@ function RoutineNameCell(props: {
 }) {
   const { routine, conversationTitleMap, threadTitle, feedback } = props;
   const isScript = routine.executionMode === 'script';
+  const memoryBadge = isMemoryCurationRoutine(routine) ? getMemoryRoutineBadgeMeta(routine) : null;
   const preview = formatRoutinePreview(routine);
   const destBadge = formatRoutineDestinationBadge(routine, conversationTitleMap, threadTitle);
 
@@ -64,6 +67,11 @@ function RoutineNameCell(props: {
     <td className="mbot-routine-table__cell mbot-routine-table__cell--main">
       <div className="mbot-routine-table__title-row">
         <span className="mbot-routine-table__name">{routine.name}</span>
+        {memoryBadge ? (
+          <Badge tone="info" size="xs" className="rtn-memory-badge" title={memoryBadge.scopeLabel}>
+            {memoryBadge.label}
+          </Badge>
+        ) : null}
         {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>脚本</span></Badge> : null}
         {routine.silentWhenIdle ? <Badge tone="outline" size="xs">空闲静默</Badge> : null}
       </div>
