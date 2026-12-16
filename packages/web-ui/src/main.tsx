@@ -7,6 +7,7 @@
 import { installInsecureContextPolyfills } from './utils/insecureContextPolyfill.ts';
 import { installDeepLinkBaseUrlResolver } from './utils/deepLinkBootstrap.ts';
 import { installModulePreloadSelfHeal } from './utils/modulePreloadSelfHeal.ts';
+import { installDesktopExternalLinkHandler } from './utils/desktopExternalLinks.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.css';
@@ -18,6 +19,7 @@ import { RemoteLoginGate } from './features/auth/RemoteLoginGate.tsx';
 installInsecureContextPolyfills();
 installDeepLinkBaseUrlResolver();
 installModulePreloadSelfHeal();
+installDesktopExternalLinkHandler();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

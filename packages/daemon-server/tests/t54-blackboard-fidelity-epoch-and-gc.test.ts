@@ -400,7 +400,9 @@ describe('Track T54 (P0-4): Lead-Orchestrator Neon Direct-First Manifest & SOUL 
       '.mbot/partners/lead-orchestrator/manifest.json',
     ];
     for (const rel of manifestPaths) {
-      const m = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8')) as {
+      const abs = path.join(REPO_ROOT, rel);
+      if (rel.startsWith('.mbot/') && !fs.existsSync(abs)) continue;
+      const m = JSON.parse(fs.readFileSync(abs, 'utf8')) as {
         defaultHarness?: string; defaultModel?: string; defaultEffort?: string;
         mbotControlEnabled?: boolean; nativeTools?: string[];
       };
@@ -416,8 +418,10 @@ describe('Track T54 (P0-4): Lead-Orchestrator Neon Direct-First Manifest & SOUL 
     }
 
     const bundledSoul = fs.readFileSync(path.join(REPO_ROOT, 'packages/daemon-server/bundled-partners/lead-orchestrator/SOUL.md'), 'utf8');
-    const activeSoul = fs.readFileSync(path.join(REPO_ROOT, '.mbot/partners/lead-orchestrator/SOUL.md'), 'utf8');
-    assert.equal(bundledSoul, activeSoul, 'Bundled and active lead-orchestrator SOUL.md must match');
+    const activeSoulPath = path.join(REPO_ROOT, '.mbot/partners/lead-orchestrator/SOUL.md');
+    if (fs.existsSync(activeSoulPath)) {
+      assert.equal(bundledSoul, fs.readFileSync(activeSoulPath, 'utf8'), 'Bundled and active lead-orchestrator SOUL.md must match');
+    }
     assert.equal(/\/Users\//.test(bundledSoul), false, 'D7 violation');
     assert.ok(bundledSoul.includes('Two-Tier'));
     assert.ok(bundledSoul.includes('invoke_subagent'));

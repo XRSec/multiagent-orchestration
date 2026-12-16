@@ -56,7 +56,7 @@ registerHooks({
       return {
         format: 'module',
         source: 'const Icon = () => null;\nexport default Icon;\n' +
-          ['AlertTriangle', 'ArrowLeft', 'Bot', 'CheckCircle2', 'CheckSquare', 'ChevronDown', 'ChevronRight', 'Copy', 'Download', 'DownloadCloud',
+          ['AlertTriangle', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Bot', 'CheckCircle2', 'CheckSquare', 'ChevronDown', 'ChevronRight', 'Copy', 'Download', 'DownloadCloud',
            'Eye', 'EyeOff', 'FileCode2', 'FolderCode', 'History', 'Info', 'LayoutGrid', 'LogOut', 'MoreHorizontal', 'Plus', 'RefreshCw', 'RotateCcw',
            'Search', 'Shield', 'ShieldAlert', 'ShieldCheck', 'ShieldOff', 'SlidersHorizontal', 'Sparkles', 'Square', 'Terminal', 'Trash2', 'Upload', 'Globe', 'KeyRound',
            'Layers', 'X', 'Zap', 'CircleCheck', 'CircleX', 'TriangleAlert', 'AlertCircle', 'ChevronUp', 'Check', 'Pause',

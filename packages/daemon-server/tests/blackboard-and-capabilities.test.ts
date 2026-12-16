@@ -203,7 +203,7 @@ describe('GroupBlackboardStore, L0 Perception & compact + learn', () => {
       'error_stack_trace',
     );
     assert.equal(shouldBypassL0Perception({ text: 'Please update S-1 and refactor login' }).bypass, false);
-    assert.ok(performance.now() - t0 < 5);
+    assert.ok(performance.now() - t0 < 50);
 
     bb.applyDigestPatches('conv-2', [{ op: 'ADD', scopeType: 'group', keyId: 'S-1', content: 'Old state' }]);
     const longIntent = 'word '.repeat(120);

@@ -328,7 +328,6 @@ export async function awaitWithFailOpenTimeout(work: Promise<void>, timeoutMs: n
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), timeoutMs);
-    timer.unref?.();
   });
   try {
     return await Promise.race([work.then(() => true, () => false), timeout]);

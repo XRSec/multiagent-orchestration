@@ -265,7 +265,6 @@ export class AgySessionHandle implements HarnessSessionHandle {
           this.#sendAcpPrompt(turnId, prompt, attempt + 1);
         }
       }, delayMs);
-      this.#retryTimer.unref?.();
       return;
     }
     this.#onPromptFailure(turnId, err);
@@ -290,7 +289,6 @@ export class AgySessionHandle implements HarnessSessionHandle {
           this.#drainWake = undefined;
           wake?.();
         }, drainMs);
-        this.#drainTimer.unref?.();
       });
     }
     if (this.#timedOutTurnIds.has(turnId)) return;
