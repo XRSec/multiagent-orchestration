@@ -228,7 +228,8 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
 }
 
 .mbot-agy-card__identity {
@@ -236,7 +237,7 @@
   flex-direction: column;
   gap: 3px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 220px;
 }
 
 .mbot-agy-card__title-row {
@@ -250,7 +251,8 @@
   font-size: 13px;
   font-weight: var(--weight-semibold);
   color: var(--text-primary);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .mbot-agy-card__sub {
@@ -267,7 +269,9 @@
 .mbot-agy-card__actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   flex-shrink: 0;
 }
 

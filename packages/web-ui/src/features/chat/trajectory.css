@@ -203,18 +203,25 @@ ul.mbot-md__list > .mbot-md__li--l2 { list-style-type: square; }
 }
 
 .mbot-md__table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 13px;
   line-height: 1.5;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .mbot-md__table th,
 .mbot-md__table td {
-  padding: 7px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
   text-align: start;
+  vertical-align: top;
 }
+
+.mbot-md__table td { max-width: 440px; }
+.mbot-md__table td .mbot-md__inline-code { white-space: nowrap; }
 
 .mbot-md__table th {
   background-color: var(--code-header-bg, var(--bg-chip));

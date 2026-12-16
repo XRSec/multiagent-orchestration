@@ -362,6 +362,7 @@ export class EngineService {
     return res;
   }
   updateAgyPoolStrategy(strategy: AgyPoolStrategy): AntigravityAccountsSnapshot { return this.agyAccountPool.updatePoolStrategy(strategy, this.agyBrowserLogin.getStatus()); }
+  reorderAgyAccounts(orderedIds: readonly string[]): AntigravityAccountsSnapshot { return this.agyAccountPool.reorderAccounts(orderedIds, this.agyBrowserLogin.getStatus()); }
   async refreshAgyAccountUsage(id: string, options?: { force?: boolean; nowMs?: number }): Promise<AgyAccountMutationResult> { return this.agyAccountPool.refreshAccountUsage(id, this.resolveAgyBinaryPath(), this.#options.probeAgyUsageFn, this.agyBrowserLogin.getStatus(), options); }
   resolveAgyLaunchIsolation(preferredAccountId?: string, modelId?: string | null): AgyLaunchIsolation | null { return this.agyAccountPool.resolveLaunchIsolation(preferredAccountId, modelId); }
 

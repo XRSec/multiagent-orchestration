@@ -557,6 +557,7 @@ describe('Track T28.5: Error classification, sticky isolation & automatic accoun
 
     try {
       await daemon.start();
+
       await daemon.service.createConversation({ id: 'conv_sticky', kind: 'dm', title: 'Sticky', cwd: sb.root, partnerIds: ['coder'] });
       const pool = daemon.service.engineService.agyAccountPool;
       const acc1 = pool.upsertImportedAccount({ token: makeToken('1//0sticky-1', 's1@example.com') }, { setDefault: true }).account;
@@ -714,6 +715,28 @@ describe('Track T28.6: End-to-end HTTP REST CRUD & zero token leak guard', () =>
       }
     } finally {
       await daemon.stop({ shutdownSessions: true, killSessions: true });
+    }
+  });
+});
+
+describe('Track T28.7: Antigravity account priority reorder', () => {
+  it('reorderAgyAccounts persists custom priority order, preserves unlisted accounts, and drives order strategy selection', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-agy-reorder-'));
+    try {
+      const store = new EngineConfigStore(root);
+      const pool = new AgyAccountPool({ store, stateDir: root });
+      const mk = (rt: string, email: string) => ({ auth_method: 'oauth' as const, token: { access_token: 'ya29.test', refresh_token: rt, token_type: 'Bearer', expiry_date: Date.now() + 3600_000 }, id_token_email: email });
+      const a1 = pool.upsertImportedAccount({ token: mk('1//0g_order_1', 'first@example.com') }).account;
+      const a2 = pool.upsertImportedAccount({ token: mk('1//0g_order_2', 'second@example.com') }).account;
+      const a3 = pool.upsertImportedAccount({ token: mk('1//0g_order_3', 'third@example.com') }).account;
+
+      const snap = pool.reorderAccounts([a3.id, a1.id]);
+      assert.deepEqual(snap.accounts.map((a) => a.id), [a3.id, a1.id, a2.id]);
+      pool.updatePoolStrategy('order');
+      pool.updateAccount(a3.id, { setDefault: true });
+      assert.equal(pool.selectAccount()?.id, a3.id);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });

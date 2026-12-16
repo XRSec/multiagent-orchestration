@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use tauri::{PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
 
 const BOUNDS_FILE_NAME: &str = "window-bounds.json";
-pub const MIN_WINDOW_WIDTH: u32 = 960;
-pub const MIN_WINDOW_HEIGHT: u32 = 640;
+pub const MIN_WINDOW_WIDTH: u32 = 420;
+pub const MIN_WINDOW_HEIGHT: u32 = 520;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MonitorRect {
@@ -162,9 +162,9 @@ mod tests {
     fn clamp_keeps_valid_secondary_monitor_position_and_enforces_min_size() {
         let primary = MonitorRect { x: 0, y: 0, width: 1920, height: 1080 };
         let secondary = MonitorRect { x: 1920, y: 0, width: 2560, height: 1440 };
-        let saved = WindowBounds { x: 2100, y: 100, width: 500, height: 400 };
+        let saved = WindowBounds { x: 2100, y: 100, width: 300, height: 300 };
         let clamped = clamp_window_bounds_to_monitors(saved, &[primary, secondary], MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
-        assert_eq!(clamped, WindowBounds { x: 2100, y: 100, width: 960, height: 640 });
+        assert_eq!(clamped, WindowBounds { x: 2100, y: 100, width: 420, height: 520 });
     }
 
     #[test]

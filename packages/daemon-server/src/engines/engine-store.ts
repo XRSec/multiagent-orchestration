@@ -327,6 +327,24 @@ export class EngineConfigStore {
     return this.save({ ...current, activeAgyAccountId: id, updatedAt: new Date().toISOString() });
   }
 
+  reorderAgyAccounts(orderedIds: readonly string[]): PersistedEngineConfig {
+    const current = this.getConfig();
+    const byId = new Map(current.agyAccounts.map((a) => [a.id, a]));
+    const nextAccounts: AgyAccountMetadataRecord[] = [];
+    const seen = new Set<string>();
+    for (const rawId of orderedIds) {
+      const id = rawId.trim();
+      const item = byId.get(id);
+      if (!item || seen.has(id)) continue;
+      seen.add(id);
+      nextAccounts.push(item);
+    }
+    for (const acc of current.agyAccounts) {
+      if (!seen.has(acc.id)) nextAccounts.push(acc);
+    }
+    return this.save({ ...current, agyAccounts: nextAccounts, updatedAt: new Date().toISOString() });
+  }
+
   listAgyApiProviders(): AgyApiProviderStoredProfile[] {
     return [...(this.getConfig().agyApiProviders ?? [])];
   }

@@ -17,8 +17,8 @@
         "title": "MBot",
         "width": 1280,
         "height": 800,
-        "minWidth": 960,
-        "minHeight": 640,
+        "minWidth": 420,
+        "minHeight": 520,
         "dragDropEnabled": false,
         "titleBarStyle": "Overlay",
         "trafficLightPosition": {

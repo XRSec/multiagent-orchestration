@@ -372,6 +372,21 @@ function readFunctionName(node: ts.Node): string | null {
   return null;
 }
 
+
+test('AgyAccountCard & agyAccounts.css expose reorder/setDefault controls and prevent narrow-card vertical email crush', () => {
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
+  const css = fs.readFileSync(path.join(srcDir, 'features/settings/agyAccounts.css'), 'utf8');
+  assert.match(css, /\.mbot-agy-card__head\s*\{[^}]*flex-wrap:\s*wrap/s);
+  assert.match(css, /\.mbot-agy-card__identity\s*\{[^}]*flex:\s*1 1 220px/s);
+  assert.match(css, /\.mbot-agy-card__email\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+  assert.match(css, /\.mbot-agy-card__actions\s*\{[^}]*flex-wrap:\s*wrap/s);
+  const cardSrc = fs.readFileSync(path.join(srcDir, 'features/settings/AgyAccountCard.tsx'), 'utf8');
+  assert.match(cardSrc, /上移优先级/);
+  assert.match(cardSrc, /下移优先级/);
+  assert.match(cardSrc, /设为默认/);
+  const clientSrc = fs.readFileSync(path.join(srcDir, 'api/agyAccountsClient.ts'), 'utf8');
+  assert.match(clientSrc, /\/api\/engines\/antigravity\/accounts\/order/);
+});
 test('all Track T28 created/modified web-ui source files satisfy <= 500L, and new/touched functions satisfy <= 50L and CC <= 10', () => {
   const newFiles = new Set([
     'src/api/agyAccountsClient.ts',

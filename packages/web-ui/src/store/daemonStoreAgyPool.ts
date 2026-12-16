@@ -35,6 +35,7 @@ export interface AgyPoolStoreActions {
   deleteAntigravityAccount(id: string): Promise<AgyAccountDeleteResult>;
   updateAntigravityPoolStrategy(strategy: AgyPoolStrategy): Promise<AntigravityAccountsSnapshot>;
   updateAntigravityAllocations(input: UpdateAgyAllocationsInput): Promise<boolean>;
+  reorderAntigravityAccounts(orderedIds: readonly string[]): Promise<AntigravityAccountsSnapshot>;
   refreshAntigravityAccountUsage(id: string): Promise<AgyAccountMutationResult>;
 }
 
@@ -136,6 +137,7 @@ type AccountCrudActionKeys =
   | 'deleteAntigravityAccount'
   | 'updateAntigravityPoolStrategy'
   | 'updateAntigravityAllocations'
+  | 'reorderAntigravityAccounts'
   | 'refreshAntigravityAccountUsage';
 
 function buildAccountCrudActions(
@@ -168,6 +170,15 @@ function buildAccountCrudActions(
       applyPoolSnapshot(rt, unwrapPoolSnapshot(res));
       refreshStatusAndCatalog(rt, refreshCatalogSilently);
       return 'ok' in res && typeof res.ok === 'boolean' ? res.ok : true;
+    },
+    async reorderAntigravityAccounts(orderedIds) {
+      const client = rt.getClient();
+      if (!client.reorderAntigravityAccounts) throw new Error('Daemon client does not support reorderAntigravityAccounts.');
+      const res = await client.reorderAntigravityAccounts(orderedIds);
+      const snapshot = unwrapPoolSnapshot(res);
+      applyPoolSnapshot(rt, snapshot);
+      refreshStatusAndCatalog(rt, refreshCatalogSilently);
+      return snapshot;
     },
     refreshAntigravityAccountUsage(id) {
       const client = rt.getClient();

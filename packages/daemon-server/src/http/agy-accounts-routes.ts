@@ -7,6 +7,7 @@
 import {
   ImportAgyTokensBodySchema,
   ImportLocalAgyAccountsBodySchema,
+  ReorderAgyAccountsBodySchema,
   StartAgyBrowserLoginBodySchema,
   StartAgyHeadlessLoginBodySchema,
   SubmitAgyHeadlessLoginCodeBodySchema,
@@ -42,6 +43,7 @@ type AgyAccountOps = AgyAccountBaseOps & {
   completeAgyHeadlessLogin: (input: { sessionId?: string; code: string }) => Promise<AgyHeadlessLoginCompleteResult>;
   cancelAgyHeadlessLogin: () => { cancelled: boolean; snapshot: AntigravityAccountsSnapshot };
   logoutAgyAccount: (id: string) => Promise<AgyAccountLogoutResult>;
+  reorderAgyAccounts: (orderedIds: readonly string[]) => AntigravityAccountsSnapshot;
 };
 
 type AgyAccountOpsCandidate = Partial<AgyAccountOps> & {
@@ -108,6 +110,7 @@ function bindAgyOps(
     completeAgyHeadlessLogin: resolveOptionalOp(rec, engineService, 'completeAgyHeadlessLogin'),
     cancelAgyHeadlessLogin: resolveOptionalOp(rec, engineService, 'cancelAgyHeadlessLogin'),
     logoutAgyAccount: resolveOptionalOp(rec, engineService, 'logoutAgyAccount'),
+    reorderAgyAccounts: resolveOptionalOp(rec, engineService, 'reorderAgyAccounts'),
   };
 }
 
@@ -138,6 +141,11 @@ function buildAgyAccountCrudRoutes(
     route('POST', '/api/engines/antigravity/accounts/import-local', async ({ req, res }) => {
       const input = parseSchema(ImportLocalAgyAccountsBodySchema, await readJsonBody(req));
       sendJson(res, 200, { ok: true, data: await resolveAgyAccountOps(facade).importLocalAgyAccounts(input) });
+    }),
+    route('PUT', '/api/engines/antigravity/accounts/order', async ({ req, res }) => {
+      const body = parseSchema(ReorderAgyAccountsBodySchema, await readJsonBody(req));
+      const snapshot = resolveAgyAccountOps(facade).reorderAgyAccounts(body.orderedIds);
+      sendJson(res, 200, { ok: true, data: snapshot, snapshot });
     }),
     route('PATCH', '/api/engines/antigravity/accounts/:id', async ({ req, res }, params) => {
       const patch = parseSchema(UpdateAgyAccountBodySchema, await readJsonBody(req));

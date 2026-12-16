@@ -34,6 +34,7 @@ export interface AgyAccountsClientMethods {
   deleteAntigravityAccount(id: string): Promise<AgyAccountDeleteResult>;
   updateAntigravityPoolStrategy(strategy: AgyPoolStrategy): Promise<AntigravityAccountsSnapshot>;
   updateAntigravityAllocations(input: UpdateAgyAllocationsInput): Promise<AntigravityAccountsSnapshot | AgyAccountMutationResult>;
+  reorderAntigravityAccounts(orderedIds: readonly string[]): Promise<AntigravityAccountsSnapshot>;
   refreshAntigravityAccountUsage(id: string): Promise<AgyAccountMutationResult>;
 }
 
@@ -90,6 +91,8 @@ export function buildAgyAccountsClientMethods(get: GetFn, send: SendFn): AgyAcco
       send<AntigravityAccountsSnapshot>('PATCH', '/api/engines/antigravity/pool', { strategy }),
     updateAntigravityAllocations: (input) =>
       send<AntigravityAccountsSnapshot | AgyAccountMutationResult>('PUT', '/api/engines/antigravity/allocations', input),
+    reorderAntigravityAccounts: (orderedIds) =>
+      send<AntigravityAccountsSnapshot>('PUT', '/api/engines/antigravity/accounts/order', { orderedIds }),
     refreshAntigravityAccountUsage: (id) =>
       send<AgyAccountMutationResult>(
         'POST',

@@ -195,44 +195,58 @@ function runAccountBusyAction(
   }, fallbackErr);
 }
 
+function buildReorderedAccountIds(accounts: readonly AntigravityAccountSummary[], accountId: string, delta: -1 | 1): string[] | null {
+  const idx = accounts.findIndex((a) => a.id === accountId);
+  const targetIdx = idx + delta;
+  if (idx < 0 || targetIdx < 0 || targetIdx >= accounts.length) return null;
+  const nextIds = accounts.map((a) => a.id);
+  [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+  return nextIds;
+}
+
 function useAgyPoolAccountActions(setFeedback: (fb: PoolFeedback) => void) {
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const run = (account: AntigravityAccountSummary, work: () => Promise<string | null>, err: string) =>
+    runAccountBusyAction(setFeedback, setBusyAccountId, account.id, work, err);
 
-  const handleTogglePause = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
+  const handleTogglePause = (account: AntigravityAccountSummary) => run(account, async () => {
     if (!daemonStore.updateAntigravityAccount) return null;
     await daemonStore.updateAntigravityAccount(account.id, { paused: !account.paused });
     return `${account.paused ? '已恢复' : '已暂停'}账号「${account.email ?? account.label}」。`;
   }, '更新账号状态失败。');
-
-  const handleRefreshUsage = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
+  const handleRefreshUsage = (account: AntigravityAccountSummary) => run(account, async () => {
     if (!daemonStore.refreshAntigravityAccountUsage) return null;
     setRefreshingId(account.id);
-    try {
-      await daemonStore.refreshAntigravityAccountUsage(account.id);
-      return `已刷新「${account.email ?? account.label}」额度。`;
-    } finally { setRefreshingId(null); }
+    try { await daemonStore.refreshAntigravityAccountUsage(account.id); return `已刷新「${account.email ?? account.label}」额度。`; }
+    finally { setRefreshingId(null); }
   }, '刷新账号额度失败。');
-
-  const handleLogout = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
+  const handleLogout = (account: AntigravityAccountSummary) => run(account, async () => {
     if (!daemonStore.logoutAntigravityAccount) return null;
     await daemonStore.logoutAntigravityAccount(account.id);
     return `已登出账号「${account.email ?? account.label}」。`;
   }, '登出账号失败。');
-
-  const handleDelete = (account: AntigravityAccountSummary) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
+  const handleDelete = (account: AntigravityAccountSummary) => run(account, async () => {
     if (!daemonStore.deleteAntigravityAccount) return null;
     await daemonStore.deleteAntigravityAccount(account.id);
     return `已移除账号「${account.email ?? account.label}」。`;
   }, '移除账号失败。');
-
-  const handleRenameLabel = (account: AntigravityAccountSummary, label: string) => runAccountBusyAction(setFeedback, setBusyAccountId, account.id, async () => {
+  const handleRenameLabel = (account: AntigravityAccountSummary, label: string) => run(account, async () => {
     if (!daemonStore.updateAntigravityAccount) return null;
     await daemonStore.updateAntigravityAccount(account.id, { label });
     return `已更新账号备注为「${label}」。`;
   }, '更新账号备注失败。');
-
-  return { busyAccountId, refreshingId, handleTogglePause, handleRefreshUsage, handleLogout, handleRenameLabel, handleDelete };
+  const handleSetDefault = (account: AntigravityAccountSummary) => run(account, async () => {
+    if (!daemonStore.updateAntigravityAccount) return null;
+    await daemonStore.updateAntigravityAccount(account.id, { setDefault: true });
+    return `已将「${account.email ?? account.label}」设为默认账号。`;
+  }, '设置默认账号失败。');
+  const handleMoveAccount = (accounts: readonly AntigravityAccountSummary[], account: AntigravityAccountSummary, delta: -1 | 1) => {
+    const nextIds = buildReorderedAccountIds(accounts, account.id, delta);
+    if (!nextIds) return;
+    run(account, async () => { await daemonStore.reorderAntigravityAccounts?.(nextIds); return null; }, '调整账号顺序失败。');
+  };
+  return { busyAccountId, refreshingId, handleTogglePause, handleRefreshUsage, handleLogout, handleRenameLabel, handleDelete, handleSetDefault, handleMoveAccount };
 }
 
 function useAgyPoolSectionController() {
@@ -299,7 +313,7 @@ function AgyPoolHeader({
 }
 
 function AgyPoolAccountsBody({
-  accounts, loading, busyAccountId, refreshingId, onRenameLabel, onTogglePause, onRefreshUsage, onLogout, onDelete,
+  accounts, loading, busyAccountId, refreshingId, onRenameLabel, onTogglePause, onRefreshUsage, onLogout, onDelete, onSetDefault, onMoveAccount,
 }: {
   readonly accounts: readonly AntigravityAccountSummary[];
   readonly loading: boolean;
@@ -310,6 +324,8 @@ function AgyPoolAccountsBody({
   readonly onRefreshUsage: (account: AntigravityAccountSummary) => void;
   readonly onLogout: (account: AntigravityAccountSummary) => void;
   readonly onDelete: (account: AntigravityAccountSummary) => void;
+  readonly onSetDefault: (account: AntigravityAccountSummary) => void;
+  readonly onMoveAccount: (accounts: readonly AntigravityAccountSummary[], account: AntigravityAccountSummary, delta: -1 | 1) => void;
 }) {
   if (accounts.length === 0) {
     return (
@@ -322,12 +338,17 @@ function AgyPoolAccountsBody({
   }
   return (
     <div className="mbot-agy-pool__list" role="list" aria-label="Antigravity 账号列表">
-      {accounts.map((account) => (
+      {accounts.map((account, index) => (
         <AgyAccountCard
           key={account.id}
           account={account}
+          index={index}
+          total={accounts.length}
           busy={busyAccountId === account.id}
           refreshing={refreshingId === account.id}
+          onMoveUp={(acc) => onMoveAccount(accounts, acc, -1)}
+          onMoveDown={(acc) => onMoveAccount(accounts, acc, 1)}
+          onSetDefault={onSetDefault}
           onRenameLabel={onRenameLabel}
           onTogglePause={onTogglePause}
           onRefreshUsage={onRefreshUsage}
@@ -405,7 +426,7 @@ export function AgyAccountsSection() {
       <AgyPoolAccountsBody
         accounts={accounts} loading={loading} busyAccountId={ctrl.busyAccountId} refreshingId={ctrl.refreshingId}
         onRenameLabel={ctrl.handleRenameLabel} onTogglePause={ctrl.handleTogglePause} onRefreshUsage={ctrl.handleRefreshUsage}
-        onLogout={ctrl.handleLogout} onDelete={ctrl.handleDelete}
+        onLogout={ctrl.handleLogout} onDelete={ctrl.handleDelete} onSetDefault={ctrl.handleSetDefault} onMoveAccount={ctrl.handleMoveAccount}
       />
     </section>
   );

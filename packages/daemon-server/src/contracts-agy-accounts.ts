@@ -252,6 +252,10 @@ export const UpdateAgyPoolBodySchema = z.object({
   strategy: AgyPoolStrategySchema,
 });
 
+export const ReorderAgyAccountsBodySchema = z.object({
+  orderedIds: z.array(z.string().trim().min(1)).min(1),
+});
+
 function sanitizeOptionalString(val: unknown): string | null {
   return typeof val === 'string' && val.trim().length > 0 ? val.trim() : null;
 }

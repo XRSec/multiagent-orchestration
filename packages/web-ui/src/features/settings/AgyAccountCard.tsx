@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./QuotaBar.tsx.
  */
 import { useState } from 'react';
-import { Check, ExternalLink, LogOut, Pause, Pencil, Play, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ExternalLink, LogOut, Pause, Pencil, Play, RefreshCw, ShieldAlert, Star, Trash2, X } from 'lucide-react';
 import { Badge, Button, Input, type BadgeTone } from '../../components/ui/index.ts';
 import type { AgyAccountStatus, AntigravityAccountSummary, EngineQuotaBucket } from '../../types/index.ts';
 import { AGY_PLAN_META, resolveAccountPlan } from './agyAllocationModel.ts';
@@ -173,46 +173,62 @@ function AccountIdentityBlock({
   );
 }
 
-function AccountCardActions({
-  account,
-  busy,
-  refreshing,
-  isLoggedOut,
-  onStartEditLabel,
-  onTogglePause,
-  onRefreshUsage,
-  onLogout,
-  onDelete,
-}: AgyAccountCardProps & { readonly isLoggedOut: boolean; readonly onStartEditLabel: () => void }) {
+function AccountCardOrderButtons({
+  account, busy, index = 0, total = 0, onMoveUp, onMoveDown,
+}: Pick<AgyAccountCardProps, 'account' | 'busy' | 'index' | 'total' | 'onMoveUp' | 'onMoveDown'>) {
+  if (total < 2) return null;
+  const disableUp = busy || index <= 0;
+  const disableDown = busy || index >= total - 1;
   return (
-    <div className="mbot-agy-card__actions">
-      <Button type="button" variant="ghost" size="xs" disabled={busy} title="修改备注" onClick={onStartEditLabel}>
-        <Pencil size={12} />
-        <span>备注</span>
+    <>
+      {onMoveUp ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableUp} title="上移优先级" aria-label="上移优先级" onClick={() => onMoveUp(account)}><ArrowUp size={12} /></Button> : null}
+      {onMoveDown ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableDown} title="下移优先级" aria-label="下移优先级" onClick={() => onMoveDown(account)}><ArrowDown size={12} /></Button> : null}
+    </>
+  );
+}
+
+function AccountSetDefaultButton({
+  account, busy, isLoggedOut, onSetDefault,
+}: Pick<AgyAccountCardProps, 'account' | 'busy' | 'onSetDefault'> & { readonly isLoggedOut: boolean }) {
+  if (account.isDefault || isLoggedOut || !onSetDefault) return null;
+  return (
+    <Button type="button" variant="ghost" size="xs" disabled={busy} title="设为默认账号" onClick={() => onSetDefault(account)}>
+      <Star size={12} />
+      <span>设为默认</span>
+    </Button>
+  );
+}
+
+function AccountPauseRefreshButtons({
+  account, disableLive, refreshing, onTogglePause, onRefreshUsage,
+}: Pick<AgyAccountCardProps, 'account' | 'refreshing' | 'onTogglePause' | 'onRefreshUsage'> & { readonly disableLive: boolean }) {
+  return (
+    <>
+      <Button type="button" variant="secondary" size="xs" disabled={disableLive} onClick={() => onTogglePause(account)}>
+        {account.paused ? <Play size={12} /> : <Pause size={12} />}<span>{account.paused ? '恢复' : '暂停'}</span>
       </Button>
-      <Button type="button" variant="secondary" size="xs" disabled={busy || isLoggedOut} onClick={() => onTogglePause(account)}>
-        {account.paused ? <Play size={12} /> : <Pause size={12} />}
-        <span>{account.paused ? '恢复' : '暂停'}</span>
-      </Button>
-      <Button
-        type="button" variant="ghost" size="xs" iconOnly loading={refreshing} disabled={busy || isLoggedOut}
-        title="刷新该账号额度" aria-label="刷新该账号额度" onClick={() => onRefreshUsage(account)}
-      >
+      <Button type="button" variant="ghost" size="xs" iconOnly loading={refreshing} disabled={disableLive} title="刷新该账号额度" aria-label="刷新该账号额度" onClick={() => onRefreshUsage(account)}>
         {!refreshing ? <RefreshCw size={12} /> : null}
       </Button>
-      {!isLoggedOut && onLogout ? (
-        <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onLogout(account)}>
-          <LogOut size={12} />
-          <span>登出</span>
-        </Button>
-      ) : null}
-      <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}>
-        <Trash2 size={12} />
-        <span>移除</span>
-      </Button>
+    </>
+  );
+}
+
+function AccountCardActions(props: AgyAccountCardProps & { readonly isLoggedOut: boolean; readonly onStartEditLabel: () => void }) {
+  const { account, busy, refreshing, isLoggedOut, onStartEditLabel, onTogglePause, onRefreshUsage, onLogout, onDelete } = props;
+  const showLogout = !isLoggedOut && Boolean(onLogout);
+  return (
+    <div className="mbot-agy-card__actions">
+      <AccountCardOrderButtons account={account} busy={busy} index={props.index} total={props.total} onMoveUp={props.onMoveUp} onMoveDown={props.onMoveDown} />
+      <AccountSetDefaultButton account={account} busy={busy} isLoggedOut={isLoggedOut} onSetDefault={props.onSetDefault} />
+      <Button type="button" variant="ghost" size="xs" disabled={busy} title="修改备注" onClick={onStartEditLabel}><Pencil size={12} /><span>备注</span></Button>
+      <AccountPauseRefreshButtons account={account} disableLive={busy || isLoggedOut} refreshing={refreshing} onTogglePause={onTogglePause} onRefreshUsage={onRefreshUsage} />
+      {showLogout ? <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onLogout!(account)}><LogOut size={12} /><span>登出</span></Button> : null}
+      <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}><Trash2 size={12} /><span>移除</span></Button>
     </div>
   );
 }
+
 
 function InlineLabelEditor({
   value,
@@ -251,6 +267,11 @@ export interface AgyAccountCardProps {
   readonly account: AntigravityAccountSummary;
   readonly busy: boolean;
   readonly refreshing: boolean;
+  readonly index?: number;
+  readonly total?: number;
+  readonly onMoveUp?: (account: AntigravityAccountSummary) => void;
+  readonly onMoveDown?: (account: AntigravityAccountSummary) => void;
+  readonly onSetDefault?: (account: AntigravityAccountSummary) => void;
   readonly onRenameLabel?: (account: AntigravityAccountSummary, label: string) => void;
   readonly onTogglePause: (account: AntigravityAccountSummary) => void;
   readonly onRefreshUsage: (account: AntigravityAccountSummary) => void;

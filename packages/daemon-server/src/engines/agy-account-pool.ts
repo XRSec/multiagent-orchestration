@@ -428,6 +428,12 @@ export class AgyAccountPool {
     return this.getSnapshot(browserLogin);
   }
 
+  reorderAccounts(orderedIds: readonly string[], browserLogin?: AntigravityBrowserLoginStatus): AntigravityAccountsSnapshot {
+    this.ensureMigrated();
+    this.#store.reorderAgyAccounts(orderedIds);
+    return this.getSnapshot(browserLogin);
+  }
+
   private persistUsageProbeResult(
     accountId: string,
     accountDir: string,
