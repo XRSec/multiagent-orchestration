@@ -290,7 +290,7 @@ async function runDispatchConversation(
     permissionMode: args.permissionMode,
   });
   const { conversation, existing } = await ensureDispatchConversation(facade, args, caller, members, runtimeOverrides);
-  const defaultMentions = conversation.kind === 'group' ? members.map((m) => m.partnerId) : undefined;
+  const defaultMentions = !existing && conversation.kind === 'group' ? members.map((m) => m.partnerId) : undefined;
   const mentions = args.mentions ?? defaultMentions;
   const posted = await facade.postMessage({
     conversationId: conversation.id,

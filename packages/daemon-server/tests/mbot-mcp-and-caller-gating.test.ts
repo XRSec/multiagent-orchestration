@@ -954,4 +954,48 @@ describe('Track T17 & T24: :4310/mcp & Caller Identity Companion Auto-Gating', (
       { requestId: 'perm_t24_cancel', cancelled: true },
     ]);
   });
+
+  it('reusing an existing replyMode=lead group via mbot_dispatch_conversation without mentions wakes only lead, never all members or default', async () => {
+    const { addr, workspaceRoot, service } = await setupHarnessRig(createScriptedAdapter());
+    for (const [id, name] of [['spec-castor', 'Castor']] as const) {
+      await service.createPartner({
+        id, name, description: name, defaultHarness: 'agy', modelTier: 'flash',
+        soulMarkdown: `You are ${name}.\n`, nativeTools: ['read_file'],
+      });
+    }
+    const group = await service.createConversation({
+      kind: 'group', title: 'Castor Group', cwd: workspaceRoot, replyMode: 'lead',
+      members: [
+        { partnerId: 'mtcode', harness: 'agy', role: 'lead' },
+        { partnerId: 'spec-castor', harness: 'agy', role: 'specialist' },
+        { partnerId: 'default', harness: 'agy', role: 'specialist' },
+      ],
+    });
+
+    const initRes = await httpRequest(addr.baseUrl, 'POST', '/mcp', {
+      body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', clientInfo: { name: 'pi', version: '1.0' } } },
+    });
+    const sid = String(initRes.headers['mcp-session-id']);
+
+    const r1 = await callMcpTool(addr.baseUrl, sid, 2, 'mbot_dispatch_conversation', {
+      conversationId: group.id, content: 'Implement task A-11 in Castor',
+    });
+    assert.equal(r1.isError, false);
+    const d1 = r1.data.dispatches as Array<{ partnerId: string; action: string }>;
+    assert.deepEqual(d1.filter((d) => d.action !== 'skipped').map((d) => d.partnerId), ['mtcode']);
+
+    const r2 = await callMcpTool(addr.baseUrl, sid, 3, 'mbot_dispatch_conversation', {
+      conversationId: group.id, partnerIds: ['mtcode', 'spec-castor'], content: 'Follow up on A-11',
+    });
+    assert.equal(r2.isError, false);
+    const d2 = r2.data.dispatches as Array<{ partnerId: string; action: string }>;
+    assert.deepEqual(d2.filter((d) => d.action !== 'skipped').map((d) => d.partnerId), ['mtcode']);
+
+    const r3 = await callMcpTool(addr.baseUrl, sid, 4, 'mbot_dispatch_conversation', {
+      conversationId: group.id, content: '@spec-castor Please check tabPool.ts',
+    });
+    assert.equal(r3.isError, false);
+    const d3 = r3.data.dispatches as Array<{ partnerId: string; action: string }>;
+    assert.deepEqual(d3.filter((d) => d.action !== 'skipped').map((d) => d.partnerId), ['spec-castor']);
+  });
 });
