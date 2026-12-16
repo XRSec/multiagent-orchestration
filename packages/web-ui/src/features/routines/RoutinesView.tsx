@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ./RoutineTable.tsx, ./RoutineCard.tsx, ./RoutineFormDialog.tsx.
  */
 import { useMemo, useState } from 'react';
-import { CalendarClock, LayoutGrid, Plus, Table2 } from 'lucide-react';
+import { CalendarClock, LayoutGrid, Plus, Search, Table2, X } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -101,40 +101,47 @@ function useRoutineRunAndToggle() {
 }
 
 function RoutinesToolbar(props: {
-  total: number;
-  enabledCount: number;
+  total: number; enabledCount: number;
   categoryCounts: { all: number; business: number; memory: number };
-  categoryFilter: RoutineCategoryFilter;
-  filter: RoutineFilter;
-  viewMode: RoutineViewMode;
-  batchAction: MemoryBatchToggleAction | null;
-  batchToggling: boolean;
+  categoryFilter: RoutineCategoryFilter; filter: RoutineFilter; searchQuery: string;
+  viewMode: RoutineViewMode; batchAction: MemoryBatchToggleAction | null; batchToggling: boolean;
   onCategoryFilterChange: (next: RoutineCategoryFilter) => void;
-  onFilterChange: (next: RoutineFilter) => void;
+  onFilterChange: (next: RoutineFilter) => void; onSearchChange: (next: string) => void;
   onViewModeChange: (next: RoutineViewMode) => void;
-  onBatchToggle: (action: MemoryBatchToggleAction) => void;
-  onOpenCreate: () => void;
+  onBatchToggle: (action: MemoryBatchToggleAction) => void; onOpenCreate: () => void;
 }) {
   const categoryOptions = useMemo(() => buildCategoryOptions(props.categoryCounts), [props.categoryCounts]);
   return (
-    <header className="mbot-routines-toolbar">
-      <div className="mbot-routines-toolbar__left">
-        <h2 className="mbot-routines-toolbar__title">定时任务工作台</h2>
-        <Badge tone="neutral" size="md">共 {props.total} 项 · 启用中 {props.enabledCount}</Badge>
-        <SegmentedControl size="sm" ariaLabel="定时任务分类筛选" className="mbot-routines-category-tabs" options={categoryOptions} value={props.categoryFilter} onChange={props.onCategoryFilterChange} />
-        <SegmentedControl size="sm" ariaLabel="定时任务状态筛选" options={FILTER_OPTIONS} value={props.filter} onChange={props.onFilterChange} />
-        {props.categoryFilter === 'memory' && props.batchAction ? (
-          <Button variant="secondary" size="sm" className="mbot-routines-batch-toggle" loading={props.batchToggling} disabled={props.batchToggling} onClick={() => props.onBatchToggle(props.batchAction!)}>
-            {props.batchAction.label}
+    <header className="mbot-routines-header">
+      <div className="mbot-routines-toolbar">
+        <div className="mbot-routines-toolbar__left">
+          <h2 className="mbot-routines-toolbar__title">定时任务工作台</h2>
+          <Badge tone="neutral" size="md">共 {props.total} 项 · 启用中 {props.enabledCount}</Badge>
+        </div>
+        <div className="mbot-routines-toolbar__right">
+          <SegmentedControl size="sm" ariaLabel="定时任务视图切换" className="mbot-routines-view-switch" options={VIEW_MODE_OPTIONS} value={props.viewMode} onChange={props.onViewModeChange} />
+          <Button variant="cta" size="md" onClick={props.onOpenCreate}>
+            <Plus size={14} /><span>新建定时任务</span>
           </Button>
-        ) : null}
+        </div>
       </div>
-      <div className="mbot-routines-toolbar__right">
-        <SegmentedControl size="sm" ariaLabel="定时任务视图切换" options={VIEW_MODE_OPTIONS} value={props.viewMode} onChange={props.onViewModeChange} />
-        <Button variant="cta" size="md" onClick={props.onOpenCreate}>
-          <Plus size={14} />
-          <span>新建定时任务</span>
-        </Button>
+      <div className="mbot-routines-filterbar">
+        <div className="mbot-routines-filterbar__controls">
+          <SegmentedControl size="sm" ariaLabel="定时任务分类筛选" className="mbot-routines-category-tabs" options={categoryOptions} value={props.categoryFilter} onChange={props.onCategoryFilterChange} />
+          <SegmentedControl size="sm" ariaLabel="定时任务状态筛选" options={FILTER_OPTIONS} value={props.filter} onChange={props.onFilterChange} />
+          {props.categoryFilter === 'memory' && props.batchAction ? (
+            <Button variant="secondary" size="sm" className="mbot-routines-batch-toggle" loading={props.batchToggling} disabled={props.batchToggling} onClick={() => props.onBatchToggle(props.batchAction!)}>
+              {props.batchAction.label}
+            </Button>
+          ) : null}
+        </div>
+        <label className="mbot-routines-search">
+          <Search size={13} className="mbot-routines-search__icon" aria-hidden="true" />
+          <input type="text" className="mbot-routines-search__input" value={props.searchQuery} placeholder="搜索任务名、伙伴或群聊…" aria-label="搜索定时任务" onChange={(e) => props.onSearchChange(e.target.value)} />
+          {props.searchQuery ? (
+            <button type="button" className="mbot-routines-search__clear" aria-label="清空搜索" onClick={() => props.onSearchChange('')}><X size={12} /></button>
+          ) : null}
+        </label>
       </div>
     </header>
   );
@@ -253,7 +260,16 @@ function openRoutineTargetConversation(routine: RoutineRecord): void {
   daemonStore.setActiveNav('chat');
 }
 
-function useRoutinesViewData(categoryFilter: RoutineCategoryFilter, filter: RoutineFilter) {
+function matchesRoutineSearch(
+  r: RoutineRecord, needle: string, partnerNameMap: ReadonlyMap<string, string>, convTitleMap: ReadonlyMap<string, string>,
+): boolean {
+  if (!needle) return true;
+  const partner = partnerNameMap.get(r.partnerId) ?? '';
+  const conv = convTitleMap.get(r.conversationId) ?? '';
+  return [r.name, r.partnerId, partner, conv, r.prompt].some((s) => s.toLowerCase().includes(needle));
+}
+
+function useRoutinesViewData(categoryFilter: RoutineCategoryFilter, filter: RoutineFilter, searchQuery: string) {
   const routines = useDaemonStore((s) => s.routines);
   const partners = useDaemonStore((s) => s.partners);
   const conversations = useDaemonStore((s) => s.conversations);
@@ -263,18 +279,19 @@ function useRoutinesViewData(categoryFilter: RoutineCategoryFilter, filter: Rout
   const partnerNameMap = useMemo(() => new Map(partners.map((p) => [p.partnerId, p.name])), [partners]);
   const convTitleMap = useMemo(() => new Map(conversations.map((c) => [c.id, c.title])), [conversations]);
   const categoryCounts = useMemo(() => countRoutinesByCategory(routines), [routines]);
-  const categoryRoutines = useMemo(
-    () => filterRoutinesByCategory(routines, categoryFilter),
-    [routines, categoryFilter],
-  );
+  const categoryRoutines = useMemo(() => filterRoutinesByCategory(routines, categoryFilter), [routines, categoryFilter]);
   const memoryRoutines = useMemo(() => filterRoutinesByCategory(routines, 'memory'), [routines]);
   const batchAction = useMemo(
     () => (categoryFilter === 'memory' ? resolveMemoryBatchToggleAction(memoryRoutines) : null),
     [categoryFilter, memoryRoutines],
   );
+  const needle = searchQuery.trim().toLowerCase();
   const filtered = useMemo(
-    () => categoryRoutines.filter((r) => (filter === 'enabled' ? r.enabled : filter === 'paused' ? !r.enabled : true)),
-    [categoryRoutines, filter],
+    () => categoryRoutines.filter((r) => (
+      (filter === 'enabled' ? r.enabled : filter === 'paused' ? !r.enabled : true)
+      && matchesRoutineSearch(r, needle, partnerNameMap, convTitleMap)
+    )),
+    [categoryRoutines, filter, needle, partnerNameMap, convTitleMap],
   );
   return { routines, partners, conversations, threadsByConv, smartRoutes, modelsCatalog, partnerNameMap, convTitleMap, categoryCounts, categoryRoutines, batchAction, filtered };
 }
@@ -283,7 +300,8 @@ export function RoutinesView() {
   const [viewMode, setViewMode] = useState<RoutineViewMode>('table');
   const [categoryFilter, setCategoryFilter] = useState<RoutineCategoryFilter>('all');
   const [filter, setFilter] = useState<RoutineFilter>('all');
-  const data = useRoutinesViewData(categoryFilter, filter);
+  const [searchQuery, setSearchQuery] = useState('');
+  const data = useRoutinesViewData(categoryFilter, filter, searchQuery);
   const modals = useRoutineModals();
   const ops = useRoutineRunAndToggle();
   const deleteDestinationLabel = modals.deletingRoutine
@@ -293,7 +311,7 @@ export function RoutinesView() {
 
   return (
     <section className="mbot-routines-view" aria-label="Scheduled Routines Workbench">
-      <RoutinesToolbar total={data.categoryRoutines.length} enabledCount={enabledCount} categoryCounts={data.categoryCounts} categoryFilter={categoryFilter} filter={filter} viewMode={viewMode} batchAction={data.batchAction} batchToggling={ops.batchToggling} onCategoryFilterChange={setCategoryFilter} onFilterChange={setFilter} onViewModeChange={setViewMode} onBatchToggle={(action) => void ops.handleBatchToggle(action)} onOpenCreate={modals.openCreate} />
+      <RoutinesToolbar total={data.categoryRoutines.length} enabledCount={enabledCount} categoryCounts={data.categoryCounts} categoryFilter={categoryFilter} filter={filter} searchQuery={searchQuery} viewMode={viewMode} batchAction={data.batchAction} batchToggling={ops.batchToggling} onCategoryFilterChange={setCategoryFilter} onFilterChange={setFilter} onSearchChange={setSearchQuery} onViewModeChange={setViewMode} onBatchToggle={(action) => void ops.handleBatchToggle(action)} onOpenCreate={modals.openCreate} />
       <RoutinesMainBody
         totalCount={data.routines.length}
         filteredRoutines={data.filtered}

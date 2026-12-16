@@ -124,3 +124,17 @@
     transition: none;
   }
 }
+
+@media (max-width: 640px) {
+  .mbot-composer-rich-editor {
+    min-height: 40px;
+    max-height: 120px;
+    font-size: 16px;
+    line-height: 1.48;
+  }
+  .mbot-inline-chip {
+    max-width: min(220px, 72vw);
+    font-size: 12.5px;
+    padding: 1px 8px;
+  }
+}

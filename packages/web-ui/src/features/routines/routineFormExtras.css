@@ -116,3 +116,31 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
+
+.mbot-routines-header { display: flex; flex-direction: column; gap: 10px; }
+.mbot-routines-filterbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.mbot-routines-filterbar__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.mbot-routines-search { position: relative; display: inline-flex; align-items: center; min-width: 190px; max-width: 260px; flex: 0 1 230px; }
+.mbot-routines-search__icon { position: absolute; left: 10px; color: var(--text-tertiary); pointer-events: none; }
+.mbot-routines-search__input { width: 100%; height: 30px; padding: 0 26px 0 28px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle); background-color: var(--bg-elevated); color: var(--text-primary); font-size: 12.5px; outline: none; }
+.mbot-routines-search__input:focus { border-color: var(--focus-ring); box-shadow: 0 0 0 2px var(--focus-ring-soft); }
+.mbot-routines-search__clear { position: absolute; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: none; border-radius: var(--radius-full); background: transparent; color: var(--text-tertiary); cursor: pointer; }
+.mbot-routines-search__clear:hover { color: var(--text-primary); background-color: var(--surface-hover); }
+.mbot-routine-table { min-width: 720px; }
+.mbot-routine-table__icon-btn { padding: 0 7px; }
+.mbot-routine-table__action-label { display: none; }
+
+@media (max-width: 768px) {
+  .mbot-routines-search { max-width: none; flex: 1 1 180px; }
+}
+
+@media (max-width: 640px) {
+  .mbot-routines-view-switch { display: none; }
+  .mbot-routines-filterbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mbot-routines-filterbar__controls { width: 100%; gap: 6px; }
+  .mbot-routines-category-tabs { width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .mbot-routines-batch-toggle { width: 100%; justify-content: center; min-height: 36px; }
+  .mbot-routines-search { width: 100%; min-width: 0; max-width: none; flex: none; }
+  .mbot-routines-search__input { height: 38px; font-size: 15px; }
+  .mbot-routine-table__action-label { display: inline; }
+}

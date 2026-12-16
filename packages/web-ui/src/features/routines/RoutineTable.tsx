@@ -26,12 +26,18 @@ function resolveTableStatusBadge(status?: string, running = false): { label: str
   return resolveStatusBadge(status, running);
 }
 
-function formatRoutinePreview(routine: RoutineRecord): string {
+function formatRoutinePreview(routine: RoutineRecord): { text: string; title: string } {
+  const memoryMeta = isMemoryCurationRoutine(routine) ? getMemoryRoutineBadgeMeta(routine) : null;
   const prompt = routine.prompt.trim();
-  if (routine.executionMode === 'script' && routine.scriptConfig?.command) {
-    return prompt ? `$ ${routine.scriptConfig.command} · ${prompt}` : `$ ${routine.scriptConfig.command}`;
+  if (memoryMeta) {
+    const text = `零 Token 水位门禁 · 有增量时自动整理${memoryMeta.scopeLabel}`;
+    return { text, title: prompt || text };
   }
-  return routine.prompt;
+  if (routine.executionMode === 'script' && routine.scriptConfig?.command) {
+    const cmd = routine.scriptConfig.command;
+    return { text: prompt || `$ ${cmd}`, title: `$ ${cmd}${prompt ? ` · ${prompt}` : ''}` };
+  }
+  return { text: prompt, title: prompt };
 }
 
 export interface RoutineTableProps {
@@ -75,7 +81,7 @@ function RoutineNameCell(props: {
         {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>脚本</span></Badge> : null}
         {routine.silentWhenIdle ? <Badge tone="outline" size="xs">空闲静默</Badge> : null}
       </div>
-      <div className="mbot-routine-table__prompt" title={preview}>{preview}</div>
+      <div className="mbot-routine-table__prompt" title={preview.title}>{preview.text}</div>
       <div className="mbot-routine-table__badges">
         <Badge tone={destBadge.tone} size="xs" title={routine.cwd ?? undefined}>
           {destBadge.label}
@@ -143,27 +149,21 @@ function RoutineRowActions(props: {
   const targetConvId = resolveRoutineTargetConversationId(routine);
   return (
     <div className="mbot-routine-table__actions">
-      <Button variant="primary" size="xs" loading={running} onClick={() => props.onRunNow(routine.id)}>
+      <Button variant="primary" size="xs" loading={running} title="立即执行" onClick={() => props.onRunNow(routine.id)}>
         {!running ? <Play size={11} /> : null}
-        <span>立即执行</span>
+        <span>执行</span>
       </Button>
-      <Button
-        variant="secondary"
-        size="xs"
-        disabled={!targetConvId}
-        title={!targetConvId ? '尚未运行生成会话' : undefined}
-        onClick={() => props.onOpenConversation(routine)}
-      >
-        <ArrowUpRight size={12} />
-        <span>打开会话</span>
+      <Button variant="secondary" size="xs" className="mbot-routine-table__icon-btn" disabled={!targetConvId} aria-label="打开会话" title={targetConvId ? '打开目标会话' : '尚未运行生成会话'} onClick={() => props.onOpenConversation(routine)}>
+        <ArrowUpRight size={13} />
+        <span className="mbot-routine-table__action-label">打开会话</span>
       </Button>
-      <Button variant="secondary" size="xs" onClick={() => props.onEdit(routine)}>
-        <Pencil size={11} />
-        <span>编辑</span>
+      <Button variant="secondary" size="xs" className="mbot-routine-table__icon-btn" aria-label="编辑任务" title="编辑任务" onClick={() => props.onEdit(routine)}>
+        <Pencil size={12} />
+        <span className="mbot-routine-table__action-label">编辑</span>
       </Button>
-      <Button variant="danger" size="xs" onClick={() => props.onDelete(routine)}>
-        <Trash2 size={11} />
-        <span>删除</span>
+      <Button variant="danger" size="xs" className="mbot-routine-table__icon-btn" aria-label="删除任务" title="删除任务" onClick={() => props.onDelete(routine)}>
+        <Trash2 size={12} />
+        <span className="mbot-routine-table__action-label">删除</span>
       </Button>
     </div>
   );

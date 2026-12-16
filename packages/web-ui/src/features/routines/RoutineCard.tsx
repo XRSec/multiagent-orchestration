@@ -127,13 +127,18 @@ function RoutineCardHeader(
   );
 }
 
+function formatCardPreview(routine: RoutineRecord): string {
+  const memoryMeta = isMemoryCurationRoutine(routine) ? getMemoryRoutineBadgeMeta(routine) : null;
+  if (memoryMeta) return `零 Token 水位门禁 · 有增量时自动整理${memoryMeta.scopeLabel}`;
+  if (routine.executionMode === 'script' && routine.scriptConfig?.command) {
+    return routine.prompt.trim() || `$ ${routine.scriptConfig.command}`;
+  }
+  return routine.prompt;
+}
 export function RoutineCard(props: RoutineCardProps) {
   const { routine, partnerName, conversationTitle, conversationTitleMap, threadTitle, feedback } = props;
   const cls = ['mbot-routine-card', !routine.enabled ? 'mbot-routine-card--paused' : ''].filter(Boolean).join(' ');
-  const isScript = routine.executionMode === 'script';
-  const previewText = isScript && routine.scriptConfig?.command
-    ? `$ ${routine.scriptConfig.command}${routine.prompt.trim() ? `\n${routine.prompt.trim()}` : ''}`
-    : routine.prompt;
+  const previewText = formatCardPreview(routine);
   const titleMap = conversationTitleMap ?? new Map([[routine.conversationId, conversationTitle]]);
   const destBadge = formatRoutineDestinationBadge(routine, titleMap, threadTitle);
 
