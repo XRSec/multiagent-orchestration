@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Purpose: Zero-dependency SQLite watermark gate script for scheduled group and partner memory curation routines.
- * Context: Invoked by script-mode routines (`rtn_mem_group_*`, `rtn_mem_partner_*`) to avoid LLM tokens when idle.
+ * Context: Invoked by script-mode routines (`rtn_mem_group_*`, `rtn_mem_partner_*`) to guarantee zero LLM tokens when idle (Cindy parity).
  * Exports/Usage: Exports parseCheckArgs, runWatermarkCheck, advanceWatermark, main; CLI exits 0 when idle/advanced, 2 to escalate.
  * Prerequisites: Node >= 22.18.0 ESM with built-in node:sqlite, node:fs, node:path, node:process, and node:url.
  */
@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_THRESHOLD = 20;
+const DIGEST_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const STATE_FILENAME = 'memory-curation-state.json';
 const SQL_ID_CHUNK_SIZE = 400;
 
@@ -21,38 +22,33 @@ const USAGE_TEXT = [
   '  --id <convId|partnerId> Conversation or partner identifier',
   '  --db <sqlitePath>       Path to daemon.sqlite',
   '  --state-dir <dir>       Directory holding memory-curation-state.json (defaults to dirname(--db))',
-  '  --threshold <number>    Minimum human messages since lastReviewedAt to escalate (default: 20)',
+  '  --routine-id <id>       Optional routine ID for baseline created_at lookup (defaults to rtn_mem_<mode>_<id>)',
+  '  --threshold <number>    Minimum human messages since baseline to escalate (default: 20)',
   '  --advance               Atomically advance lastReviewedAt to --now (or current ISO time) and exit 0',
   '  --now <iso>             Override current ISO-8601 timestamp',
 ].join('\n');
 
 function readFlagValue(argv, index, flag) {
   const value = argv[index + 1];
-  if (value === undefined || value.startsWith('--')) {
-    throw new Error(`Missing value for ${flag}`);
-  }
+  if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
   return value;
 }
 
 function parseIsoTimestamp(raw) {
   const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error(`Invalid ISO timestamp for --now: ${raw}`);
-  }
+  if (Number.isNaN(parsed.getTime())) throw new Error(`Invalid ISO timestamp for --now: ${raw}`);
   return parsed.toISOString();
 }
 
 function parseThreshold(raw) {
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(`Invalid positive integer for --threshold: ${raw}`);
-  }
+  if (!Number.isInteger(parsed) || parsed < 1) throw new Error(`Invalid positive integer for --threshold: ${raw}`);
   return parsed;
 }
 
 export function parseCheckArgs(argv = []) {
   const opts = {
-    mode: '', id: '', db: '', stateDir: '',
+    mode: '', id: '', db: '', stateDir: '', routineId: '',
     threshold: DEFAULT_THRESHOLD, advance: false, now: '', help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -63,6 +59,7 @@ export function parseCheckArgs(argv = []) {
     else if (arg === '--id') { opts.id = readFlagValue(argv, i, arg); i += 1; }
     else if (arg === '--db') { opts.db = readFlagValue(argv, i, arg); i += 1; }
     else if (arg === '--state-dir') { opts.stateDir = readFlagValue(argv, i, arg); i += 1; }
+    else if (arg === '--routine-id') { opts.routineId = readFlagValue(argv, i, arg); i += 1; }
     else if (arg === '--threshold') { opts.threshold = parseThreshold(readFlagValue(argv, i, arg)); i += 1; }
     else if (arg === '--now') { opts.now = parseIsoTimestamp(readFlagValue(argv, i, arg)); i += 1; }
     else throw new Error(`Unknown flag: ${arg}`);
@@ -137,6 +134,65 @@ function countByIds(db, tableName, idCol, timeCol, ids, since, extraWhere = '') 
   return total;
 }
 
+function isRealHumanMessage(metaJson) {
+  if (typeof metaJson !== 'string' || !metaJson.trim()) return true;
+  try {
+    const meta = JSON.parse(metaJson);
+    if (!meta || typeof meta !== 'object') return true;
+    if (meta.sourceSynced === true) return false;
+    if (meta.callerKind === 'routine' || meta.callerKind === 'system') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function countRealHumanMessages(db, ids, since, hasMetaCol) {
+  if (ids.length === 0) return 0;
+  if (!hasMetaCol) {
+    return countByIds(db, 'messages', 'conversation_id', 'created_at', ids, since, "sender_kind IN ('user', 'human')");
+  }
+  let total = 0;
+  const whereSince = since ? ' AND created_at > ?' : '';
+  for (let i = 0; i < ids.length; i += SQL_ID_CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + SQL_ID_CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const sql = `SELECT meta_json FROM messages WHERE conversation_id IN (${placeholders}) AND sender_kind IN ('user', 'human')${whereSince}`;
+    const params = since ? [...chunk, since] : chunk;
+    for (const row of db.prepare(sql).iterate(...params)) {
+      if (isRealHumanMessage(row.meta_json)) total += 1;
+    }
+  }
+  return total;
+}
+
+function filterActivePartnerGroups(db, groupIds, partnerId, since) {
+  if (groupIds.length === 0) return [];
+  const active = [];
+  const whereSince = since ? ' AND created_at > ?' : '';
+  for (let i = 0; i < groupIds.length; i += SQL_ID_CHUNK_SIZE) {
+    const chunk = groupIds.slice(i, i + SQL_ID_CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const sql = `SELECT DISTINCT conversation_id AS id FROM messages WHERE conversation_id IN (${placeholders}) AND sender_kind = 'partner' AND sender_id = ?${whereSince}`;
+    const params = since ? [...chunk, partnerId, since] : [...chunk, partnerId];
+    for (const row of db.prepare(sql).all(...params)) {
+      if (row.id) active.push(String(row.id));
+    }
+  }
+  return active;
+}
+
+function resolveBaselineSince(db, tables, opts, lastReviewedAt, nowIso) {
+  if (typeof lastReviewedAt === 'string' && lastReviewedAt && lastReviewedAt < nowIso) {
+    return lastReviewedAt;
+  }
+  if (!tables.has('routines')) return null;
+  const routineId = opts.routineId?.trim() || `rtn_mem_${opts.mode}_${opts.id}`;
+  const row = db.prepare('SELECT created_at FROM routines WHERE id = ?').get(routineId);
+  const createdAt = typeof row?.created_at === 'string' ? row.created_at : null;
+  return createdAt && createdAt < nowIso ? createdAt : null;
+}
+
 function listPartnerConversations(db, tables, partnerId) {
   if (!tables.has('conversation_members')) return { dmIds: [], groupIds: [] };
   let rows;
@@ -164,30 +220,39 @@ function listPartnerConversations(db, tables, partnerId) {
 
 function collectDeltaStats(db, tables, opts, since) {
   const hasMessages = tables.has('messages');
+  const hasMetaCol = hasMessages && hasColumn(db, 'messages', 'meta_json');
   const hasDigests = tables.has('group_blackboard_digests');
   const hasEntries = tables.has('group_blackboard_entries');
-  const humanFilter = "sender_kind IN ('user', 'human')";
   if (opts.mode === 'group') {
     const ids = [opts.id];
-    const newHumanMessages = hasMessages ? countByIds(db, 'messages', 'conversation_id', 'created_at', ids, since, humanFilter) : 0;
+    const newHumanMessages = hasMessages ? countRealHumanMessages(db, ids, since, hasMetaCol) : 0;
     const newDigests = hasDigests ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', ids, since) : 0;
     const newEntries = hasEntries ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', ids, since) : 0;
     return { newHumanMessages, newDigests, newEntries };
   }
   const { dmIds, groupIds } = listPartnerConversations(db, tables, opts.id);
-  const allIds = [...new Set([...dmIds, ...groupIds])];
-  const dmHumanMessages = hasMessages ? countByIds(db, 'messages', 'conversation_id', 'created_at', dmIds, since, humanFilter) : 0;
-  const groupHumanMessages = hasMessages ? countByIds(db, 'messages', 'conversation_id', 'created_at', groupIds, since, humanFilter) : 0;
-  const newDigests = hasDigests ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', allIds, since) : 0;
-  const newEntries = hasEntries ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', allIds, since) : 0;
+  const engagedGroupIds = hasMessages ? filterActivePartnerGroups(db, groupIds, opts.id, since) : [];
+  const dmHumanMessages = hasMessages ? countRealHumanMessages(db, dmIds, since, hasMetaCol) : 0;
+  const groupHumanMessages = hasMessages ? countRealHumanMessages(db, engagedGroupIds, since, hasMetaCol) : 0;
+  const allEngagedIds = [...new Set([...dmIds, ...engagedGroupIds])];
+  const newDigests = hasDigests ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', allEngagedIds, since) : 0;
+  const newEntries = hasEntries ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', allEngagedIds, since) : 0;
   return {
     newHumanMessages: dmHumanMessages + groupHumanMessages,
     dmHumanMessages,
     groupHumanMessages,
     newDigests,
     newEntries,
-    conversationCount: allIds.length,
+    conversationCount: dmIds.length + engagedGroupIds.length,
   };
+}
+
+function shouldTriggerCuration(stats, threshold, lastReviewedAt, nowIso) {
+  if (stats.newHumanMessages >= threshold) return true;
+  if (stats.newDigests <= 0) return false;
+  if (!lastReviewedAt) return true;
+  const elapsedMs = Date.parse(nowIso) - Date.parse(lastReviewedAt);
+  return Number.isFinite(elapsedMs) && elapsedMs >= DIGEST_COOLDOWN_MS;
 }
 
 export function advanceWatermark(opts) {
@@ -213,18 +278,21 @@ export function runWatermarkCheck(opts) {
   const state = readWatermarkState(statePath);
   const key = buildWatermarkKey(opts.mode, opts.id);
   const prev = state[key] && typeof state[key] === 'object' ? state[key] : {};
-  const since = typeof prev.lastReviewedAt === 'string' ? prev.lastReviewedAt : null;
+  const lastReviewedAt = typeof prev.lastReviewedAt === 'string' ? prev.lastReviewedAt : null;
 
   const db = new DatabaseSync(path.resolve(opts.db), { readOnly: true });
+  let since = lastReviewedAt;
   let stats;
   try {
-    stats = collectDeltaStats(db, getExistingTables(db), opts, since);
+    const tables = getExistingTables(db);
+    since = resolveBaselineSince(db, tables, opts, lastReviewedAt, nowIso);
+    stats = collectDeltaStats(db, tables, opts, since);
   } finally {
     db.close();
   }
 
   state[key] = {
-    lastReviewedAt: since,
+    lastReviewedAt,
     lastCheckedAt: nowIso,
     lastHumanMessageCount: stats.newHumanMessages,
     lastDigestCount: stats.newDigests,
@@ -232,7 +300,7 @@ export function runWatermarkCheck(opts) {
   };
   writeWatermarkStateAtomic(statePath, state);
 
-  const shouldCurate = stats.newHumanMessages >= opts.threshold || stats.newDigests > 0 || stats.newEntries > 0;
+  const shouldCurate = shouldTriggerCuration(stats, opts.threshold, lastReviewedAt, nowIso);
   return {
     shouldCurate,
     payload: shouldCurate

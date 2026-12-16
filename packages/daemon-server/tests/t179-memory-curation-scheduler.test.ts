@@ -233,13 +233,22 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     const afterAdv = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T02:16:00.000Z']);
     assert.equal(afterAdv.exitCode, 0);
 
-    // New blackboard digest after lastReviewedAt triggers exit 2 even with 0 human messages
+    // New blackboard entry alone (<20 human msgs, 0 digests) stays idle -> exit 0 (prevents 1-msg LLM burn)
+    store.db.prepare(
+      "INSERT INTO group_blackboard_entries (conversation_id, entry_seq, actor_id, summary, created_at) VALUES (?, 1, 'user', '1 msg', ?)",
+    ).run('conv_g1', '2026-12-16T02:18:00.000Z');
+    const entryOnlyRes = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T02:19:00.000Z']);
+    assert.equal(entryOnlyRes.exitCode, 0);
+
+    // New blackboard digest within 7-day cooldown stays idle (Cindy parity); after >=7d triggers exit 2
     store.db.prepare(
       "INSERT INTO group_blackboard_digests (id, scope_type, conversation_id, key_id, content, status, updated_at) VALUES (?, 'group', ?, 'G-1', 'Goal digest', 'active', ?)",
     ).run('dig_1', 'conv_g1', '2026-12-16T02:20:00.000Z');
-    const digestRes = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir]);
-    assert.equal(digestRes.exitCode, 2);
-    const digestPayload = JSON.parse(digestRes.stdout.trim()) as { newDigests: number; newHumanMessages: number };
+    const digestWithinCooldown = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-17T02:20:00.000Z']);
+    assert.equal(digestWithinCooldown.exitCode, 0);
+    const digestAfterWeek = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-23T02:20:00.000Z']);
+    assert.equal(digestAfterWeek.exitCode, 2);
+    const digestPayload = JSON.parse(digestAfterWeek.stdout.trim()) as { newDigests: number; newHumanMessages: number };
     assert.equal(digestPayload.newDigests, 1);
     assert.equal(digestPayload.newHumanMessages, 0);
   });
@@ -300,6 +309,34 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     assert.equal(parsed.groupHumanMessages, 12);
     assert.equal(parsed.newHumanMessages, 20);
     assert.equal(parsed.conversationCount, 2);
+  });
+
+  it('(b2) skips silent partners who never spoke in a group and anchors first-run baseline to routine created_at', () => {
+    const { stateDir, dbPath } = createTempSandbox('mbot-t179-cindy-parity-');
+    const store = new DaemonSqliteStore(dbPath);
+    cleanups.push(() => store.close());
+    const oldIso = '2026-12-10T01:00:00.000Z';
+    seedGroupAndMessages(store, 'conv_old', 'alpha', 25, oldIso);
+    store.upsertPartner({
+      partnerId: 'lurker', name: 'Lurker', description: 'Silent', defaultHarness: 'agy', modelTier: 'flash',
+      allowedTools: [], skills: [], mcpServers: [], runtimeEpochSha256: 'ep', updatedAt: oldIso,
+    });
+    store.db.prepare(
+      "INSERT INTO conversation_members (conversation_id, partner_id, harness, role, position, last_seen_seq) VALUES ('conv_old', 'lurker', 'agy', 'specialist', 1, 0)",
+    ).run();
+    // Lurker never replied in conv_old -> 0 engaged messages -> exit 0
+    const lurkerRes = runCheckCli(['--mode', 'partner', '--id', 'lurker', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
+    assert.equal(lurkerRes.exitCode, 0);
+
+    // Group routine created AFTER old messages -> baseline is routine.created_at, so 0 new msgs -> exit 0
+    store.createRoutine({
+      id: buildGroupMemoryRoutineId('conv_old'), name: 'Old · 每日整理群记忆', partnerId: 'alpha', harness: 'agy',
+      conversationId: 'conv_old', threadId: null, prompt: 'curate', scheduleKind: 'cron', cronExpr: GROUP_CURATION_CRON,
+      enabled: true, persistentSession: false, silentWhenIdle: true,
+      createdAt: '2026-12-16T00:00:00.000Z', updatedAt: '2026-12-16T00:00:00.000Z',
+    });
+    const oldGroupRes = runCheckCli(['--mode', 'group', '--id', 'conv_old', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
+    assert.equal(oldGroupRes.exitCode, 0);
   });
 
   it('(c) Scheme-A seeder auto-provisions group & non-guideOnly partner routines and respects non-resurrection ledger', async () => {
@@ -569,7 +606,7 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
         senderKind: 'user',
         senderId: 'user',
         content: `Msg ${i + 1}`,
-        createdAt: `2026-12-16T03:00:${String(i).padStart(2, '0')}.000Z`,
+        createdAt: new Date(Date.now() + (i + 1) * 1000).toISOString(),
       });
     }
     const escalatedRun = await service.triggerRoutineNow(groupRoutineId);
