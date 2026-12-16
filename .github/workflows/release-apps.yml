@@ -162,6 +162,8 @@ jobs:
 
       - name: Install web-ui and desktop dependencies
         run: |
+          npm --prefix packages/agent-bridge ci
+          npm --prefix packages/daemon-server ci
           npm --prefix packages/web-ui ci
           npm --prefix packages/desktop ci
 
@@ -237,6 +239,8 @@ jobs:
 
       - name: Install web-ui and desktop dependencies
         run: |
+          npm --prefix packages/agent-bridge ci
+          npm --prefix packages/daemon-server ci
           npm --prefix packages/web-ui ci
           npm --prefix packages/desktop ci
 
