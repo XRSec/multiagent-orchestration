@@ -256,6 +256,17 @@
   color: var(--accent-thinking);
 }
 
+.mbot-conv-sub-badge--interactive {
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-conv-sub-badge--interactive:hover,
+.mbot-conv-sub-badge--open {
+  color: var(--text-primary);
+  background-color: var(--sidebar-item-hover);
+}
+
 .mbot-conv-subagent-branch {
   display: flex;
   flex-direction: column;

@@ -9,7 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent,
 } from 'react';
 import {
-  Archive, ArchiveRestore, BellOff, Bot, ChevronDown, ChevronRight,
+  Archive, ArchiveRestore, BellOff, Bot,
   MessageSquare, MoreVertical, Pin, SlidersHorizontal, Sparkles,
 } from 'lucide-react';
 import { CountBadge, showToast } from '../../components/ui/index.ts';
@@ -114,28 +114,46 @@ function ConversationMcpBadge({ conversation }: { conversation: ConversationReco
   );
 }
 
-function ConversationStatusSlot({
-  attention,
-  muted,
-  subagentCount,
-  hasRunningSubagents,
-  showThinkingDot,
-}: {
+function SubagentCountBadge(props: {
+  subagentCount: number;
+  hasRunningSubagents: boolean;
+  subagentsExpanded?: boolean;
+  onToggleSubagents?: () => void;
+}) {
+  const { subagentCount, hasRunningSubagents, subagentsExpanded, onToggleSubagents } = props;
+  if (subagentCount <= 0) return null;
+  const interactive = Boolean(onToggleSubagents);
+  const title = `${subagentCount} 个子代理${hasRunningSubagents ? '（运行中）' : ''}`;
+  const cls = ['mbot-conv-sub-badge', hasRunningSubagents && 'mbot-conv-sub-badge--running', interactive && 'mbot-conv-sub-badge--interactive', subagentsExpanded && 'mbot-conv-sub-badge--open'].filter(Boolean).join(' ');
+  const interactiveProps = onToggleSubagents
+    ? { role: 'button' as const, 'aria-expanded': Boolean(subagentsExpanded), onClick: (e: ReactMouseEvent) => { e.stopPropagation(); onToggleSubagents(); } }
+    : {};
+  return (
+    <span className={cls} title={title} {...interactiveProps}>
+      <Bot size={10} aria-hidden="true" />
+      <span>{subagentCount}</span>
+    </span>
+  );
+}
+
+function ConversationStatusSlot(props: {
   attention: ConversationAttention;
   muted: boolean;
   subagentCount: number;
   hasRunningSubagents: boolean;
+  subagentsExpanded?: boolean;
+  onToggleSubagents?: () => void;
   showThinkingDot: boolean;
 }) {
-  const subagentLabel = `${subagentCount} 个子代理${hasRunningSubagents ? '（运行中）' : ''}`;
+  const { attention, muted, showThinkingDot } = props;
   return (
     <span className="mbot-conv-status-slot">
-      {subagentCount > 0 ? (
-        <span className={`mbot-conv-sub-badge${hasRunningSubagents ? ' mbot-conv-sub-badge--running' : ''}`} title={subagentLabel}>
-          <Bot size={10} aria-hidden="true" />
-          <span>{subagentCount}</span>
-        </span>
-      ) : null}
+      <SubagentCountBadge
+        subagentCount={props.subagentCount}
+        hasRunningSubagents={props.hasRunningSubagents}
+        subagentsExpanded={props.subagentsExpanded}
+        onToggleSubagents={props.onToggleSubagents}
+      />
       {attention.pendingPermissionCount > 0 ? (
         <span className="mbot-inline-status-dot mbot-inline-status-dot--awaiting" title={`${attention.pendingPermissionCount} 条待处理权限审批`} aria-label={`${attention.pendingPermissionCount} 条待处理权限审批`} />
       ) : null}
@@ -161,8 +179,10 @@ function ConversationBottomLine(props: {
   muted: boolean;
   subagentCount: number;
   hasRunningSubagents: boolean;
+  subagentsExpanded?: boolean;
+  onToggleSubagents?: () => void;
 }) {
-  const { attention, muted, subagentCount, hasRunningSubagents } = props;
+  const { attention, muted, subagentCount, hasRunningSubagents, subagentsExpanded, onToggleSubagents } = props;
   const subCls = `mbot-conv-subtitle${props.titleDisplay === 'preview' ? ' mbot-conv-subtitle--emphasized' : ''}`;
   const showThinkingDot = props.showProgress && !props.showDmProgress && attention.isThinking;
   return (
@@ -180,31 +200,14 @@ function ConversationBottomLine(props: {
         muted={muted}
         subagentCount={subagentCount}
         hasRunningSubagents={hasRunningSubagents}
+        subagentsExpanded={subagentsExpanded}
+        onToggleSubagents={onToggleSubagents}
         showThinkingDot={showThinkingDot}
       />
     </span>
   );
 }
 
-function ConversationExpandChevron({
-  conversationId, subagentCount, expanded, onToggle,
-}: {
-  conversationId: string; subagentCount: number; expanded: boolean; onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`mbot-conv-expand-btn${expanded ? ' mbot-conv-expand-btn--open' : ''}`}
-      aria-expanded={expanded}
-      aria-label={expanded ? `收起 ${subagentCount} 个子代理` : `展开 ${subagentCount} 个子代理`}
-      title={expanded ? '收起子代理' : `展开 ${subagentCount} 个子代理`}
-      data-testid={`conv-subagent-toggle-${conversationId}`}
-      onClick={(e) => { e.stopPropagation(); onToggle(); }}
-    >
-      {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-    </button>
-  );
-}
 
 function RowGroupSettingsButton({
   conversation,
@@ -375,7 +378,7 @@ function ConversationRowButton(props: {
 
   return (
     <button type="button" className={rowCls} aria-current={rowProps.selected ? 'true' : undefined} onClick={onClick} {...touchBindings}>
-      {hasSubagents ? <span className="mbot-conv-lead-spacer" aria-hidden="true" /> : <ConversationLeadGlyph conversation={rowProps.conversation} partners={rowProps.partners} />}
+      <ConversationLeadGlyph conversation={rowProps.conversation} partners={rowProps.partners} />
       <span className="mbot-conv-body">
         <span className="mbot-conv-top">
           <ConversationTitleGroup conversation={rowProps.conversation} pinned={rowProps.pinned} />
@@ -385,7 +388,7 @@ function ConversationRowButton(props: {
           showDmProgress={showDmProgress} showProgress={showProgress} titleDisplay={titleDisplay}
           runningSummary={rowProps.runningSummary} previewText={rowProps.preview.text}
           attention={rowProps.attention} muted={getConversationMuted(rowProps.conversation)}
-          subagentCount={subagentCount} hasRunningSubagents={Boolean(rowProps.hasRunningSubagents)}
+          subagentCount={subagentCount} hasRunningSubagents={Boolean(rowProps.hasRunningSubagents)} subagentsExpanded={Boolean(rowProps.subagentsExpanded)} onToggleSubagents={rowProps.onToggleSubagents}
         />
       </span>
     </button>
@@ -466,9 +469,6 @@ export function ConversationRow(props: ConversationRowProps) {
 
   return (
     <div className={wrapClass} onContextMenu={handleContextMenu}>
-      {hasSubagents && props.onToggleSubagents ? (
-        <ConversationExpandChevron conversationId={props.conversation.id} subagentCount={subagentCount} expanded={Boolean(props.subagentsExpanded)} onToggle={props.onToggleSubagents} />
-      ) : null}
       <ConversationRowButton rowProps={props} subagentCount={subagentCount} hasSubagents={hasSubagents} touchBindings={touchBindings} onClick={handleRowClick} />
       <RowHoverActionButtons
         conversation={props.conversation} archived={Boolean(props.conversation.archivedAt)} menuOpen={menuOpen}
