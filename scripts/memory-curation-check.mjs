@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Purpose: Zero-dependency SQLite watermark gate script for scheduled group and partner memory curation routines.
- * Context: Invoked by script-mode routines (`rtn_mem_group_*`, `rtn_mem_partner_*`) to guarantee zero LLM tokens when idle (Cindy parity).
+ * Context: Invoked by script-mode routines (`rtn_mem_group_*`, `rtn_mem_partner_*`) to guarantee zero LLM tokens when idle, while counting human + API/MCP tasks and excluding routine/companion/source-session noise.
  * Exports/Usage: Exports parseCheckArgs, runWatermarkCheck, advanceWatermark, main; CLI exits 0 when idle/advanced, 2 to escalate.
  * Prerequisites: Node >= 22.18.0 ESM with built-in node:sqlite, node:fs, node:path, node:process, and node:url.
  */
@@ -12,9 +12,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_THRESHOLD = 20;
+const DONE_AFFAIRS_THRESHOLD = 2;
+const ACTIVE_PARTNER_REPLIES_THRESHOLD = 6;
 const DIGEST_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const STATE_FILENAME = 'memory-curation-state.json';
 const SQL_ID_CHUNK_SIZE = 400;
+const EXCLUDED_ORIGINS = new Set(['routine', 'system', 'companion']);
 
 const USAGE_TEXT = [
   'Usage: node scripts/memory-curation-check.mjs --mode <group|partner> --id <targetId> --db <sqlitePath> [options]',
@@ -23,7 +26,7 @@ const USAGE_TEXT = [
   '  --db <sqlitePath>       Path to daemon.sqlite',
   '  --state-dir <dir>       Directory holding memory-curation-state.json (defaults to dirname(--db))',
   '  --routine-id <id>       Optional routine ID for baseline created_at lookup (defaults to rtn_mem_<mode>_<id>)',
-  '  --threshold <number>    Minimum human messages since baseline to escalate (default: 20)',
+  '  --threshold <number>    Minimum human/API/MCP messages since baseline to escalate (default: 20)',
   '  --advance               Atomically advance lastReviewedAt to --now (or current ISO time) and exit 0',
   '  --now <iso>             Override current ISO-8601 timestamp',
 ].join('\n');
@@ -104,6 +107,16 @@ export function writeWatermarkStateAtomic(statePath, state) {
   fs.renameSync(tmpPath, statePath);
 }
 
+function safeParseJson(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function getExistingTables(db) {
   const rows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
   return new Set(rows.map((row) => String(row.name ?? '')));
@@ -134,20 +147,24 @@ function countByIds(db, tableName, idCol, timeCol, ids, since, extraWhere = '') 
   return total;
 }
 
-function isRealHumanMessage(metaJson) {
-  if (typeof metaJson !== 'string' || !metaJson.trim()) return true;
-  try {
-    const meta = JSON.parse(metaJson);
-    if (!meta || typeof meta !== 'object') return true;
-    if (meta.sourceSynced === true) return false;
-    if (meta.callerKind === 'routine' || meta.callerKind === 'system') return false;
-    return true;
-  } catch {
-    return true;
-  }
+function isExcludedConversationMeta(metaJson) {
+  const meta = safeParseJson(metaJson);
+  if (!meta) return false;
+  if (typeof meta.origin === 'string' && EXCLUDED_ORIGINS.has(meta.origin)) return true;
+  if (meta.hidden === true || meta.hiddenInSidebar === true || meta.sourceSession === true) return true;
+  if (typeof meta.sourceGroupId === 'string' && meta.sourceGroupId.trim()) return true;
+  return false;
 }
 
-function countRealHumanMessages(db, ids, since, hasMetaCol) {
+function isEffectiveInboundMessage(metaJson) {
+  const meta = safeParseJson(metaJson);
+  if (!meta) return true;
+  if (meta.sourceSynced === true) return false;
+  if (typeof meta.callerKind === 'string' && EXCLUDED_ORIGINS.has(meta.callerKind)) return false;
+  return true;
+}
+
+function countEffectiveInboundMessages(db, ids, since, hasMetaCol) {
   if (ids.length === 0) return 0;
   if (!hasMetaCol) {
     return countByIds(db, 'messages', 'conversation_id', 'created_at', ids, since, "sender_kind IN ('user', 'human')");
@@ -160,7 +177,7 @@ function countRealHumanMessages(db, ids, since, hasMetaCol) {
     const sql = `SELECT meta_json FROM messages WHERE conversation_id IN (${placeholders}) AND sender_kind IN ('user', 'human')${whereSince}`;
     const params = since ? [...chunk, since] : chunk;
     for (const row of db.prepare(sql).iterate(...params)) {
-      if (isRealHumanMessage(row.meta_json)) total += 1;
+      if (isEffectiveInboundMessage(row.meta_json)) total += 1;
     }
   }
   return total;
@@ -198,8 +215,10 @@ function listPartnerConversations(db, tables, partnerId) {
   let rows;
   if (tables.has('conversations')) {
     const trashFilter = hasColumn(db, 'conversations', 'trashed_at') ? ' AND c.trashed_at IS NULL' : '';
+    const hasMeta = hasColumn(db, 'conversations', 'meta_json');
+    const metaSelect = hasMeta ? ', c.meta_json AS meta_json' : '';
     rows = db.prepare(
-      `SELECT m.conversation_id AS id, c.kind AS kind
+      `SELECT m.conversation_id AS id, c.kind AS kind${metaSelect}
        FROM conversation_members m
        JOIN conversations c ON c.id = m.conversation_id
        WHERE m.partner_id = ?${trashFilter}`,
@@ -211,7 +230,7 @@ function listPartnerConversations(db, tables, partnerId) {
   const groupSet = new Set();
   for (const row of rows) {
     const convId = String(row.id ?? '');
-    if (!convId) continue;
+    if (!convId || isExcludedConversationMeta(row.meta_json)) continue;
     if (String(row.kind ?? 'dm') === 'dm') dmSet.add(convId);
     else groupSet.add(convId);
   }
@@ -223,24 +242,31 @@ function collectDeltaStats(db, tables, opts, since) {
   const hasMetaCol = hasMessages && hasColumn(db, 'messages', 'meta_json');
   const hasDigests = tables.has('group_blackboard_digests');
   const hasEntries = tables.has('group_blackboard_entries');
+  const hasAffairs = tables.has('group_blackboard_affairs');
   if (opts.mode === 'group') {
     const ids = [opts.id];
-    const newHumanMessages = hasMessages ? countRealHumanMessages(db, ids, since, hasMetaCol) : 0;
+    const newHumanMessages = hasMessages ? countEffectiveInboundMessages(db, ids, since, hasMetaCol) : 0;
+    const newPartnerReplies = hasMessages ? countByIds(db, 'messages', 'conversation_id', 'created_at', ids, since, "sender_kind = 'partner'") : 0;
+    const newDoneAffairs = hasAffairs ? countByIds(db, 'group_blackboard_affairs', 'conversation_id', 'updated_at', ids, since, "status = 'done'") : 0;
     const newDigests = hasDigests ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', ids, since) : 0;
     const newEntries = hasEntries ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', ids, since) : 0;
-    return { newHumanMessages, newDigests, newEntries };
+    return { newHumanMessages, newPartnerReplies, newDoneAffairs, newDigests, newEntries };
   }
   const { dmIds, groupIds } = listPartnerConversations(db, tables, opts.id);
   const engagedGroupIds = hasMessages ? filterActivePartnerGroups(db, groupIds, opts.id, since) : [];
-  const dmHumanMessages = hasMessages ? countRealHumanMessages(db, dmIds, since, hasMetaCol) : 0;
-  const groupHumanMessages = hasMessages ? countRealHumanMessages(db, engagedGroupIds, since, hasMetaCol) : 0;
+  const dmHumanMessages = hasMessages ? countEffectiveInboundMessages(db, dmIds, since, hasMetaCol) : 0;
+  const groupHumanMessages = hasMessages ? countEffectiveInboundMessages(db, engagedGroupIds, since, hasMetaCol) : 0;
   const allEngagedIds = [...new Set([...dmIds, ...engagedGroupIds])];
+  const newPartnerReplies = hasMessages ? countByIds(db, 'messages', 'conversation_id', 'created_at', allEngagedIds, since, `sender_kind = 'partner' AND sender_id = '${opts.id.replace(/'/g, "''")}'`) : 0;
+  const newDoneAffairs = hasAffairs ? countByIds(db, 'group_blackboard_affairs', 'conversation_id', 'updated_at', allEngagedIds, since, "status = 'done'") : 0;
   const newDigests = hasDigests ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', allEngagedIds, since) : 0;
   const newEntries = hasEntries ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', allEngagedIds, since) : 0;
   return {
     newHumanMessages: dmHumanMessages + groupHumanMessages,
     dmHumanMessages,
     groupHumanMessages,
+    newPartnerReplies,
+    newDoneAffairs,
     newDigests,
     newEntries,
     conversationCount: dmIds.length + engagedGroupIds.length,
@@ -249,6 +275,8 @@ function collectDeltaStats(db, tables, opts, since) {
 
 function shouldTriggerCuration(stats, threshold, lastReviewedAt, nowIso) {
   if (stats.newHumanMessages >= threshold) return true;
+  if (stats.newDoneAffairs >= DONE_AFFAIRS_THRESHOLD) return true;
+  if (stats.newHumanMessages >= 1 && stats.newPartnerReplies >= ACTIVE_PARTNER_REPLIES_THRESHOLD) return true;
   if (stats.newDigests <= 0) return false;
   if (!lastReviewedAt) return true;
   const elapsedMs = Date.parse(nowIso) - Date.parse(lastReviewedAt);

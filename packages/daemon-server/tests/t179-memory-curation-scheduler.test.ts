@@ -321,6 +321,53 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
       partnerId: 'lurker', name: 'Lurker', description: 'Silent', defaultHarness: 'agy', modelTier: 'flash',
       allowedTools: [], skills: [], mcpServers: [], runtimeEpochSha256: 'ep', updatedAt: oldIso,
     });
+
+  it('(b3) includes API/MCP conversations and doneAffairs>=2 while excluding routine/companion/source-session DMs', () => {
+    const { stateDir, dbPath } = createTempSandbox('mbot-t179-api-routine-');
+    const store = new DaemonSqliteStore(dbPath);
+    cleanups.push(() => store.close());
+    const now = '2026-12-16T01:00:00.000Z';
+    store.upsertPartner({
+      partnerId: 'alpha', name: 'Alpha', description: 'Alpha', defaultHarness: 'agy', modelTier: 'flash',
+      allowedTools: [], skills: [], mcpServers: [], runtimeEpochSha256: 'ep', updatedAt: now,
+    });
+    // 1) Routine DM & hidden source-session DM with 25 messages -> MUST be excluded (exit 0)
+    store.createConversation({
+      id: 'conv_rtn_dm', kind: 'dm', title: 'Routine Run', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
+      members: [{ conversationId: 'conv_rtn_dm', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      meta: { origin: 'routine', initiatorId: 'rtn_1' }, createdAt: now, updatedAt: now,
+    });
+    store.createConversation({
+      id: 'conv_src_dm', kind: 'dm', title: 'Hidden Source', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
+      members: [{ conversationId: 'conv_src_dm', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      meta: { hiddenInSidebar: true, sourceGroupId: 'conv_g1' }, createdAt: now, updatedAt: now,
+    });
+    for (let i = 0; i < 25; i += 1) {
+      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_rtn_dm', senderKind: 'user', senderId: 'user', content: `Rtn ${i}`, createdAt: '2026-12-16T01:05:00.000Z' });
+      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_src_dm', senderKind: 'user', senderId: 'user', content: `Src ${i}`, createdAt: '2026-12-16T01:05:00.000Z' });
+    }
+    const excludedOnly = runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
+    assert.equal(excludedOnly.exitCode, 0);
+
+    // 2) API/MCP conversation with 1 prompt + 2 completed affairs -> MUST escalate (exit 2)
+    store.createConversation({
+      id: 'conv_api_mcp', kind: 'dm', title: 'Aura MCP Task', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
+      members: [{ conversationId: 'conv_api_mcp', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      meta: { origin: 'mcp', initiatorId: 'gemini-architect' }, createdAt: now, updatedAt: now,
+    });
+    store.appendMessage({
+      streamSeq: 1, conversationId: 'conv_api_mcp', senderKind: 'user', senderId: 'user',
+      content: 'Run wave 1', meta: { callerKind: 'mcp', callerId: 'gemini-architect' }, createdAt: '2026-12-16T02:00:00.000Z',
+    });
+    store.db.prepare("INSERT INTO group_blackboard_affairs (id, conversation_id, affair_key, title, status, created_at, updated_at) VALUES ('af1', 'conv_api_mcp', 'A-1', 'T1', 'done', ?, ?)").run('2026-12-16T02:05:00.000Z', '2026-12-16T02:05:00.000Z');
+    store.db.prepare("INSERT INTO group_blackboard_affairs (id, conversation_id, affair_key, title, status, created_at, updated_at) VALUES ('af2', 'conv_api_mcp', 'A-2', 'T2', 'done', ?, ?)").run('2026-12-16T02:10:00.000Z', '2026-12-16T02:10:00.000Z');
+    const mcpRes = runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
+    assert.equal(mcpRes.exitCode, 2);
+    const payload = JSON.parse(mcpRes.stdout.trim()) as { newHumanMessages: number; newDoneAffairs: number; conversationCount: number };
+    assert.equal(payload.newHumanMessages, 1);
+    assert.equal(payload.newDoneAffairs, 2);
+    assert.equal(payload.conversationCount, 1);
+  });
     store.db.prepare(
       "INSERT INTO conversation_members (conversation_id, partner_id, harness, role, position, last_seen_seq) VALUES ('conv_old', 'lurker', 'agy', 'specialist', 1, 0)",
     ).run();
