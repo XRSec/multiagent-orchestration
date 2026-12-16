@@ -322,60 +322,12 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
       allowedTools: [], skills: [], mcpServers: [], runtimeEpochSha256: 'ep', updatedAt: oldIso,
     });
 
-  it('(b3) includes API/MCP conversations and doneAffairs>=2 while excluding routine/companion/source-session DMs', () => {
-    const { stateDir, dbPath } = createTempSandbox('mbot-t179-api-routine-');
-    const store = new DaemonSqliteStore(dbPath);
-    cleanups.push(() => store.close());
-    const now = '2026-12-16T01:00:00.000Z';
-    store.upsertPartner({
-      partnerId: 'alpha', name: 'Alpha', description: 'Alpha', defaultHarness: 'agy', modelTier: 'flash',
-      allowedTools: [], skills: [], mcpServers: [], runtimeEpochSha256: 'ep', updatedAt: now,
-    });
-    // 1) Routine DM & hidden source-session DM with 25 messages -> MUST be excluded (exit 0)
-    store.createConversation({
-      id: 'conv_rtn_dm', kind: 'dm', title: 'Routine Run', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
-      members: [{ conversationId: 'conv_rtn_dm', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
-      meta: { origin: 'routine', initiatorId: 'rtn_1' }, createdAt: now, updatedAt: now,
-    });
-    store.createConversation({
-      id: 'conv_src_dm', kind: 'dm', title: 'Hidden Source', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
-      members: [{ conversationId: 'conv_src_dm', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
-      meta: { hiddenInSidebar: true, sourceGroupId: 'conv_g1' }, createdAt: now, updatedAt: now,
-    });
-    for (let i = 0; i < 25; i += 1) {
-      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_rtn_dm', senderKind: 'user', senderId: 'user', content: `Rtn ${i}`, createdAt: '2026-12-16T01:05:00.000Z' });
-      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_src_dm', senderKind: 'user', senderId: 'user', content: `Src ${i}`, createdAt: '2026-12-16T01:05:00.000Z' });
-    }
-    const excludedOnly = runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
-    assert.equal(excludedOnly.exitCode, 0);
-
-    // 2) API/MCP conversation with 1 prompt + 2 completed affairs -> MUST escalate (exit 2)
-    store.createConversation({
-      id: 'conv_api_mcp', kind: 'dm', title: 'Aura MCP Task', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
-      members: [{ conversationId: 'conv_api_mcp', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
-      meta: { origin: 'mcp', initiatorId: 'gemini-architect' }, createdAt: now, updatedAt: now,
-    });
-    store.appendMessage({
-      streamSeq: 1, conversationId: 'conv_api_mcp', senderKind: 'user', senderId: 'user',
-      content: 'Run wave 1', meta: { callerKind: 'mcp', callerId: 'gemini-architect' }, createdAt: '2026-12-16T02:00:00.000Z',
-    });
-    store.db.prepare("INSERT INTO group_blackboard_affairs (id, conversation_id, affair_key, title, status, created_at, updated_at) VALUES ('af1', 'conv_api_mcp', 'A-1', 'T1', 'done', ?, ?)").run('2026-12-16T02:05:00.000Z', '2026-12-16T02:05:00.000Z');
-    store.db.prepare("INSERT INTO group_blackboard_affairs (id, conversation_id, affair_key, title, status, created_at, updated_at) VALUES ('af2', 'conv_api_mcp', 'A-2', 'T2', 'done', ?, ?)").run('2026-12-16T02:10:00.000Z', '2026-12-16T02:10:00.000Z');
-    const mcpRes = runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
-    assert.equal(mcpRes.exitCode, 2);
-    const payload = JSON.parse(mcpRes.stdout.trim()) as { newHumanMessages: number; newDoneAffairs: number; conversationCount: number };
-    assert.equal(payload.newHumanMessages, 1);
-    assert.equal(payload.newDoneAffairs, 2);
-    assert.equal(payload.conversationCount, 1);
-  });
     store.db.prepare(
       "INSERT INTO conversation_members (conversation_id, partner_id, harness, role, position, last_seen_seq) VALUES ('conv_old', 'lurker', 'agy', 'specialist', 1, 0)",
     ).run();
-    // Lurker never replied in conv_old -> 0 engaged messages -> exit 0
     const lurkerRes = runCheckCli(['--mode', 'partner', '--id', 'lurker', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
     assert.equal(lurkerRes.exitCode, 0);
 
-    // Group routine created AFTER old messages -> baseline is routine.created_at, so 0 new msgs -> exit 0
     store.createRoutine({
       id: buildGroupMemoryRoutineId('conv_old'), name: 'Old · 每日整理群记忆', partnerId: 'alpha', harness: 'agy',
       conversationId: 'conv_old', threadId: null, prompt: 'curate', scheduleKind: 'cron', cronExpr: GROUP_CURATION_CRON,
@@ -384,6 +336,52 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     });
     const oldGroupRes = runCheckCli(['--mode', 'group', '--id', 'conv_old', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
     assert.equal(oldGroupRes.exitCode, 0);
+  });
+
+  it('(b3) includes API/MCP tasks and non-sourceSynced continuations in source-sessions while filtering routine DMs & sourceSynced=true mirrors', () => {
+    const { stateDir, dbPath } = createTempSandbox('mbot-t179-src-cont-');
+    const store = new DaemonSqliteStore(dbPath);
+    cleanups.push(() => store.close());
+    const now = '2026-12-16T01:00:00.000Z';
+    seedGroupAndMessages(store, 'conv_g_parent', 'alpha', 0, now);
+    // 1) Routine DM with 25 messages -> MUST be excluded (exit 0)
+    store.createConversation({
+      id: 'conv_rtn_dm', kind: 'dm', title: 'Routine Run', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
+      members: [{ conversationId: 'conv_rtn_dm', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      meta: { origin: 'routine', initiatorId: 'rtn_1' }, createdAt: now, updatedAt: now,
+    });
+    // 2) Child source-session DM linked to conv_g_parent with ONLY sourceSynced=true mirrors -> MUST NOT count (exit 0)
+    store.createConversation({
+      id: 'conv_src_child', kind: 'dm', title: 'Alpha Source', replyMode: 'all', cwd: process.cwd(), keepAlive: true,
+      members: [{ conversationId: 'conv_src_child', partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      meta: { hiddenInSidebar: true, sourceGroupId: 'conv_g_parent', sourcePartnerId: 'alpha' }, createdAt: now, updatedAt: now,
+    });
+    for (let i = 0; i < 25; i += 1) {
+      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_rtn_dm', senderKind: 'user', senderId: 'user', content: `Rtn ${i}`, createdAt: '2026-12-16T01:05:00.000Z' });
+      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_src_child', senderKind: 'user', senderId: 'user', content: `Mirror ${i}`, meta: { sourceSynced: true }, createdAt: '2026-12-16T01:05:00.000Z' });
+      store.appendMessage({ streamSeq: i + 26, conversationId: 'conv_src_child', senderKind: 'partner', senderId: 'alpha', content: `MirrorRep ${i}`, meta: { sourceSynced: true }, createdAt: '2026-12-16T01:06:00.000Z' });
+    }
+    assert.equal(runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']).exitCode, 0);
+    assert.equal(runCheckCli(['--mode', 'group', '--id', 'conv_g_parent', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']).exitCode, 0);
+
+    // 3) Real non-sourceSynced continuation inside conv_src_child (2 user + 6 partner replies) -> triggers BOTH parent group & partner!
+    store.appendMessage({ streamSeq: 60, conversationId: 'conv_src_child', senderKind: 'user', senderId: 'user', content: 'Continue in source session', createdAt: '2026-12-16T02:00:00.000Z' });
+    store.appendMessage({ streamSeq: 61, conversationId: 'conv_src_child', senderKind: 'user', senderId: 'user', content: 'Second follow-up', meta: { callerKind: 'mcp', callerId: 'gemini-architect' }, createdAt: '2026-12-16T02:01:00.000Z' });
+    for (let i = 0; i < 6; i += 1) {
+      store.appendMessage({ streamSeq: 62 + i, conversationId: 'conv_src_child', senderKind: 'partner', senderId: 'alpha', content: `Direct reply ${i}`, createdAt: '2026-12-16T02:02:00.000Z' });
+    }
+    const grpRes = runCheckCli(['--mode', 'group', '--id', 'conv_g_parent', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
+    assert.equal(grpRes.exitCode, 2);
+    const grpPayload = JSON.parse(grpRes.stdout.trim()) as { newHumanMessages: number; newPartnerReplies: number; sourceSessionIds?: string[] };
+    assert.equal(grpPayload.newHumanMessages, 2);
+    assert.equal(grpPayload.newPartnerReplies, 7); // 1 initial partner msg in parent + 6 direct replies in child
+    assert.deepEqual(grpPayload.sourceSessionIds, ['conv_src_child']);
+
+    const partnerRes = runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
+    assert.equal(partnerRes.exitCode, 2);
+    const partnerPayload = JSON.parse(partnerRes.stdout.trim()) as { newHumanMessages: number; newPartnerReplies: number };
+    assert.equal(partnerPayload.newHumanMessages, 2);
+    assert.equal(partnerPayload.newPartnerReplies, 7);
   });
 
   it('(c) Scheme-A seeder auto-provisions group & non-guideOnly partner routines and respects non-resurrection ledger', async () => {

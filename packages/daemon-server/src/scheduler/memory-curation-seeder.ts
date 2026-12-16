@@ -167,7 +167,7 @@ function buildGroupCurationPrompt(conv: ConversationRecord, advanceCmd: string, 
   const mirrorPath = path.join(stateDir, 'groups', conv.id, 'MEMORY.md');
   return [
     `Curate shared group memory for "${conv.title}" (${conv.id}) using the delta in <routine_script_alert>.`,
-    `Review new messages and blackboard digests/entries, update shared digests and ${mirrorPath}, and keep entries concise.`,
+    `Review new messages (including non-sourceSynced continuation messages in any linked sourceSessionIds) and blackboard digests/entries; ignore sourceSynced=true mirrors, update shared digests and ${mirrorPath}, and keep entries concise.`,
     `After curating, advance the watermark by running: ${advanceCmd}`,
   ].join('\n');
 }
@@ -177,7 +177,7 @@ function buildPartnerCurationPrompt(partner: RegisteredPartnerRecord, advanceCmd
   const groupPattern = path.join(stateDir, 'groups', '<convId>', 'partners', partner.partnerId, 'MEMORY.md');
   return [
     `Curate Tier 1 (DM private) and Tier 2 (group private) memories for partner "${partner.name}" (${partner.partnerId}).`,
-    `Review recent human messages and group context, update ${dmMirrorPath} and ${groupPattern} while preserving scope isolation.`,
+    `Review recent human/API/MCP messages across DMs, groups, and non-sourceSynced source-session continuations (ignoring sourceSynced=true mirrors), then update ${dmMirrorPath} and ${groupPattern} while preserving scope isolation.`,
     `After curating, advance the watermark by running: ${advanceCmd}`,
   ].join('\n');
 }

@@ -151,12 +151,19 @@ function isExcludedConversationMeta(metaJson) {
   const meta = safeParseJson(metaJson);
   if (!meta) return false;
   if (typeof meta.origin === 'string' && EXCLUDED_ORIGINS.has(meta.origin)) return true;
-  if (meta.hidden === true || meta.hiddenInSidebar === true || meta.sourceSession === true) return true;
-  if (typeof meta.sourceGroupId === 'string' && meta.sourceGroupId.trim()) return true;
+  if (meta.hidden === true) return true;
   return false;
 }
 
 function isEffectiveInboundMessage(metaJson) {
+  const meta = safeParseJson(metaJson);
+  if (!meta) return true;
+  if (meta.sourceSynced === true) return false;
+  if (typeof meta.callerKind === 'string' && EXCLUDED_ORIGINS.has(meta.callerKind)) return false;
+  return true;
+}
+
+function isEffectivePartnerReply(metaJson) {
   const meta = safeParseJson(metaJson);
   if (!meta) return true;
   if (meta.sourceSynced === true) return false;
@@ -183,20 +190,52 @@ function countEffectiveInboundMessages(db, ids, since, hasMetaCol) {
   return total;
 }
 
-function filterActivePartnerGroups(db, groupIds, partnerId, since) {
+function countEffectivePartnerReplies(db, ids, since, hasMetaCol, partnerId) {
+  if (ids.length === 0) return 0;
+  const partnerClause = partnerId ? ' AND sender_id = ?' : '';
+  const whereSince = since ? ' AND created_at > ?' : '';
+  let total = 0;
+  for (let i = 0; i < ids.length; i += SQL_ID_CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + SQL_ID_CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const selectCol = hasMetaCol ? 'meta_json' : '1 AS ok';
+    const sql = `SELECT ${selectCol} FROM messages WHERE conversation_id IN (${placeholders}) AND sender_kind = 'partner'${partnerClause}${whereSince}`;
+    const params = [...chunk, ...(partnerId ? [partnerId] : []), ...(since ? [since] : [])];
+    for (const row of db.prepare(sql).iterate(...params)) {
+      if (!hasMetaCol || isEffectivePartnerReply(row.meta_json)) total += 1;
+    }
+  }
+  return total;
+}
+
+function filterActivePartnerGroups(db, groupIds, partnerId, since, hasMetaCol) {
   if (groupIds.length === 0) return [];
-  const active = [];
+  const active = new Set();
   const whereSince = since ? ' AND created_at > ?' : '';
   for (let i = 0; i < groupIds.length; i += SQL_ID_CHUNK_SIZE) {
     const chunk = groupIds.slice(i, i + SQL_ID_CHUNK_SIZE);
     const placeholders = chunk.map(() => '?').join(', ');
-    const sql = `SELECT DISTINCT conversation_id AS id FROM messages WHERE conversation_id IN (${placeholders}) AND sender_kind = 'partner' AND sender_id = ?${whereSince}`;
+    const selectCols = hasMetaCol ? 'conversation_id AS id, meta_json' : 'conversation_id AS id';
+    const sql = `SELECT ${selectCols} FROM messages WHERE conversation_id IN (${placeholders}) AND sender_kind = 'partner' AND sender_id = ?${whereSince}`;
     const params = since ? [...chunk, partnerId, since] : [...chunk, partnerId];
-    for (const row of db.prepare(sql).all(...params)) {
-      if (row.id) active.push(String(row.id));
+    for (const row of db.prepare(sql).iterate(...params)) {
+      if (row.id && (!hasMetaCol || isEffectivePartnerReply(row.meta_json))) active.add(String(row.id));
     }
   }
-  return active;
+  return [...active];
+}
+
+function listChildSourceSessionsForGroup(db, tables, groupId) {
+  if (!tables.has('conversations') || !hasColumn(db, 'conversations', 'meta_json')) return [];
+  const trashFilter = hasColumn(db, 'conversations', 'trashed_at') ? ' AND trashed_at IS NULL' : '';
+  const rows = db.prepare(`SELECT id, meta_json FROM conversations WHERE meta_json LIKE ?${trashFilter}`).all(`%${groupId}%`);
+  const childIds = [];
+  for (const row of rows) {
+    const meta = safeParseJson(row.meta_json);
+    if (!meta || meta.sourceGroupId !== groupId || isExcludedConversationMeta(row.meta_json)) continue;
+    if (row.id && String(row.id) !== groupId) childIds.push(String(row.id));
+  }
+  return childIds;
 }
 
 function resolveBaselineSince(db, tables, opts, lastReviewedAt, nowIso) {
@@ -237,38 +276,43 @@ function listPartnerConversations(db, tables, partnerId) {
   return { dmIds: [...dmSet], groupIds: [...groupSet] };
 }
 
+function collectGroupDeltaStats(db, tables, groupId, since, hasMetaCol) {
+  const childSourceIds = listChildSourceSessionsForGroup(db, tables, groupId);
+  const scopeIds = [groupId, ...childSourceIds];
+  const hasMessages = tables.has('messages');
+  const newHumanMessages = hasMessages ? countEffectiveInboundMessages(db, scopeIds, since, hasMetaCol) : 0;
+  const newPartnerReplies = hasMessages ? countEffectivePartnerReplies(db, scopeIds, since, hasMetaCol, null) : 0;
+  const newDoneAffairs = tables.has('group_blackboard_affairs')
+    ? countByIds(db, 'group_blackboard_affairs', 'conversation_id', 'updated_at', scopeIds, since, "status = 'done'") : 0;
+  const newDigests = tables.has('group_blackboard_digests')
+    ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', [groupId], since) : 0;
+  const newEntries = tables.has('group_blackboard_entries')
+    ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', [groupId], since) : 0;
+  return {
+    newHumanMessages, newPartnerReplies, newDoneAffairs, newDigests, newEntries,
+    ...(childSourceIds.length > 0 ? { sourceSessionIds: childSourceIds } : {}),
+  };
+}
+
 function collectDeltaStats(db, tables, opts, since) {
   const hasMessages = tables.has('messages');
   const hasMetaCol = hasMessages && hasColumn(db, 'messages', 'meta_json');
-  const hasDigests = tables.has('group_blackboard_digests');
-  const hasEntries = tables.has('group_blackboard_entries');
-  const hasAffairs = tables.has('group_blackboard_affairs');
-  if (opts.mode === 'group') {
-    const ids = [opts.id];
-    const newHumanMessages = hasMessages ? countEffectiveInboundMessages(db, ids, since, hasMetaCol) : 0;
-    const newPartnerReplies = hasMessages ? countByIds(db, 'messages', 'conversation_id', 'created_at', ids, since, "sender_kind = 'partner'") : 0;
-    const newDoneAffairs = hasAffairs ? countByIds(db, 'group_blackboard_affairs', 'conversation_id', 'updated_at', ids, since, "status = 'done'") : 0;
-    const newDigests = hasDigests ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', ids, since) : 0;
-    const newEntries = hasEntries ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', ids, since) : 0;
-    return { newHumanMessages, newPartnerReplies, newDoneAffairs, newDigests, newEntries };
-  }
+  if (opts.mode === 'group') return collectGroupDeltaStats(db, tables, opts.id, since, hasMetaCol);
   const { dmIds, groupIds } = listPartnerConversations(db, tables, opts.id);
-  const engagedGroupIds = hasMessages ? filterActivePartnerGroups(db, groupIds, opts.id, since) : [];
+  const engagedGroupIds = hasMessages ? filterActivePartnerGroups(db, groupIds, opts.id, since, hasMetaCol) : [];
   const dmHumanMessages = hasMessages ? countEffectiveInboundMessages(db, dmIds, since, hasMetaCol) : 0;
   const groupHumanMessages = hasMessages ? countEffectiveInboundMessages(db, engagedGroupIds, since, hasMetaCol) : 0;
   const allEngagedIds = [...new Set([...dmIds, ...engagedGroupIds])];
-  const newPartnerReplies = hasMessages ? countByIds(db, 'messages', 'conversation_id', 'created_at', allEngagedIds, since, `sender_kind = 'partner' AND sender_id = '${opts.id.replace(/'/g, "''")}'`) : 0;
-  const newDoneAffairs = hasAffairs ? countByIds(db, 'group_blackboard_affairs', 'conversation_id', 'updated_at', allEngagedIds, since, "status = 'done'") : 0;
-  const newDigests = hasDigests ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', allEngagedIds, since) : 0;
-  const newEntries = hasEntries ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', allEngagedIds, since) : 0;
+  const newPartnerReplies = hasMessages ? countEffectivePartnerReplies(db, allEngagedIds, since, hasMetaCol, opts.id) : 0;
+  const newDoneAffairs = tables.has('group_blackboard_affairs')
+    ? countByIds(db, 'group_blackboard_affairs', 'conversation_id', 'updated_at', allEngagedIds, since, "status = 'done'") : 0;
+  const newDigests = tables.has('group_blackboard_digests')
+    ? countByIds(db, 'group_blackboard_digests', 'conversation_id', 'updated_at', allEngagedIds, since) : 0;
+  const newEntries = tables.has('group_blackboard_entries')
+    ? countByIds(db, 'group_blackboard_entries', 'conversation_id', 'created_at', allEngagedIds, since) : 0;
   return {
     newHumanMessages: dmHumanMessages + groupHumanMessages,
-    dmHumanMessages,
-    groupHumanMessages,
-    newPartnerReplies,
-    newDoneAffairs,
-    newDigests,
-    newEntries,
+    dmHumanMessages, groupHumanMessages, newPartnerReplies, newDoneAffairs, newDigests, newEntries,
     conversationCount: dmIds.length + engagedGroupIds.length,
   };
 }
