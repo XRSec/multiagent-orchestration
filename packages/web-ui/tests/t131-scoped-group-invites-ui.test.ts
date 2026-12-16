@@ -180,7 +180,10 @@ describe('Track T131: Scoped Group Invites & Active Session Audit UI', () => {
 
     assert.match(html, /data-testid="group-guest-invite-section"/);
     assert.match(html, /data-testid="guest-invite-conversation-select"/);
-    assert.match(html, /data-testid="guest-invite-conversation-input"/);
+    assert.doesNotMatch(html, /Design Review \(conv_group_1\)/, 'should not expose raw conv ID next to group title');
+    assert.doesNotMatch(html, /data-testid="guest-invite-conversation-input"/, 'should hide raw ID input when groups exist');
+    const emptyHtml = renderToStaticMarkup(createElement(GroupGuestInviteSection, { daemonBaseUrl: 'http://127.0.0.1:4310', conversations: [], initialInvites: [] }));
+    assert.match(emptyHtml, /data-testid="guest-invite-conversation-input"/);
     assert.match(html, /只读访客/);
     assert.match(html, /协作访客/);
     assert.match(html, /data-testid="guest-invite-created-result"/);

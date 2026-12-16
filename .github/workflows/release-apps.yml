@@ -180,7 +180,7 @@ jobs:
             echo "APPLE_SIGNING_IDENTITY not configured; building ad-hoc / unsigned macOS bundles."
           fi
           npm --prefix packages/web-ui run build
-          npm --prefix packages/desktop exec -- tauri build --target "${{ matrix.target }}" --bundles dmg,app
+          (cd packages/desktop && npm exec -- tauri build --target "${{ matrix.target }}" --bundles dmg,app)
 
       - name: Package macOS release artifacts
         env:
@@ -247,7 +247,8 @@ jobs:
       - name: Build web-ui and Windows Tauri bundles
         run: |
           npm --prefix packages/web-ui run build
-          npm --prefix packages/desktop exec -- tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
+          Push-Location packages/desktop
+          try { npm exec -- tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi } finally { Pop-Location }
 
       - name: Package Windows release artifacts
         shell: pwsh

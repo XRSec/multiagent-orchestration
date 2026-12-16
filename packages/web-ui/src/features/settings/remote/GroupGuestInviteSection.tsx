@@ -58,18 +58,23 @@ function InviteFormControls(props: {
       </div>
       <div className="mbot-remote-form-grid">
         <label className="mbot-remote-form-field">
-          <span className="mbot-remote-row__sub">目标群聊 ID</span>
+          <span className="mbot-remote-row__sub">目标群聊</span>
           {props.groups.length > 0 ? (
             <select
               className="mbot-input mbot-input--sm" data-testid="guest-invite-conversation-select"
               value={props.groups.some((g) => g.id === props.conversationId) ? props.conversationId : ''}
               onChange={(e) => { if (e.target.value) props.onConversationIdChange(e.target.value); }}
             >
-              <option value="">选择已有群聊或下方输入</option>
-              {props.groups.map((g) => <option key={g.id} value={g.id}>{g.title} ({g.id})</option>)}
+              <option value="">请选择目标群聊</option>
+              {props.groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.members.length > 0 ? `${g.title}（${g.members.length} 人）` : g.title}
+                </option>
+              ))}
             </select>
-          ) : null}
-          <Input size="sm" placeholder="例如 conv_group_1" value={props.conversationId} data-testid="guest-invite-conversation-input" onChange={(e) => props.onConversationIdChange(e.target.value)} />
+          ) : (
+            <Input size="sm" placeholder="暂无可用群聊，可手动输入群聊 ID" value={props.conversationId} data-testid="guest-invite-conversation-input" onChange={(e) => props.onConversationIdChange(e.target.value)} />
+          )}
         </label>
         <div className="mbot-remote-form-field">
           <span className="mbot-remote-row__sub">访客权限角色</span>
@@ -124,7 +129,7 @@ function ActiveInvitesList(props: {
 }) {
   const resolveTitle = (id: string) => {
     const match = props.conversations.find((c) => c.id === id);
-    return match ? `${match.title} (${id})` : id;
+    return match?.title?.trim() || id;
   };
   return (
     <div className="mbot-remote-row mbot-remote-row--column">
@@ -141,7 +146,7 @@ function ActiveInvitesList(props: {
               <div className="mbot-remote-session-item__info">
                 <div className="mbot-remote-row__title-line">
                   <Badge tone={invite.role === 'collaborator' ? 'accent' : 'info'} size="xs">{invite.role === 'collaborator' ? '协作访客' : '只读访客'}</Badge>
-                  <span className="mbot-remote-row__title">{resolveTitle(invite.conversationId)}</span>
+                  <span className="mbot-remote-row__title" title={invite.conversationId}>{resolveTitle(invite.conversationId)}</span>
                   {invite.label ? <Badge tone="neutral" size="xs">{invite.label}</Badge> : null}
                 </div>
                 <span className="mbot-remote-row__sub">已使用 {invite.usedCount}/{invite.maxUses} 次 · 有效期至 {formatSessionTimestamp(invite.expiresAt)}</span>
@@ -176,7 +181,7 @@ function useGroupGuestInvitesState(props: GroupGuestInviteSectionProps, baseUrl:
   };
   useEffect(() => { if (props.initialInvites === undefined) void refreshInvites(); }, [baseUrl]);
   const handleCreate = async () => {
-    if (!conversationId.trim()) { setError('请选择或输入目标群聊 ID。'); return; }
+    if (!conversationId.trim()) { setError('请选择目标群聊。'); return; }
     setCreating(true); setError(null);
     const input: CreateGroupInviteInput = {
       conversationId: conversationId.trim(), role,

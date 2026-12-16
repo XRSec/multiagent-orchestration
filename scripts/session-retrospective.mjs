@@ -20,6 +20,7 @@ import {
   parseRolloverInfo,
   summarizeSessionRollovers,
   truncateText,
+  scanDiskMemoryAndBlackboards,
 } from './session-retrospective-helpers.mjs';
 
 export { formatConversationRef, normalizeDispatchTitle, parseRolloverInfo };
@@ -221,6 +222,18 @@ function queryRetroTables(db, tables, range) {
     bbEntriesCount: tables.has('group_blackboard_entries')
       ? Number(db.prepare('SELECT COUNT(*) AS cnt FROM group_blackboard_entries WHERE created_at >= ? AND created_at <= ?').get(...range)?.cnt ?? 0)
       : 0,
+    digests: querySafeAll(db, tables, 'group_blackboard_digests', `
+      SELECT key_id AS keyId, scope_type AS scopeType, conversation_id AS conversationId, status, updated_at AS updatedAt
+      FROM group_blackboard_digests WHERE updated_at >= ? AND updated_at <= ? ORDER BY updated_at DESC
+    `, range),
+    orphanDigests: tables.has('group_blackboard_digests') && tables.has('conversations')
+      ? db.prepare(`SELECT d.conversation_id AS conversationId, COUNT(*) AS count FROM group_blackboard_digests d LEFT JOIN conversations c ON c.id = d.conversation_id WHERE d.scope_type = 'group' AND d.status = 'active' AND c.id IS NULL GROUP BY d.conversation_id`).all()
+      : [],
+    companionSessions: querySafeAll(db, tables, 'companion_sessions', `
+      SELECT cs.conversation_id AS conversationId, c.title AS convTitle, cs.model, cs.cumulative_tokens AS cumulativeTokens, cs.updated_at AS updatedAt
+      FROM companion_sessions cs LEFT JOIN conversations c ON c.id = cs.conversation_id
+      WHERE cs.updated_at >= ? AND cs.updated_at <= ? ORDER BY cs.updated_at DESC
+    `, range),
   };
 }
 
@@ -245,6 +258,11 @@ function buildRetroKpis(sessions, data, gitCommits) {
     affairsDone: data.affairs.filter((a) => a.status === 'done').length,
     affairsOpen: data.affairs.filter((a) => a.status !== 'done' && a.status !== 'dropped').length,
     blackboardEntries: data.bbEntriesCount,
+    blackboardDigestsUpdated: (data.digests || []).length,
+    orphanDigests: (data.orphanDigests || []).reduce((acc, r) => acc + Number(r.count || 0), 0),
+    companionSessionsActive: (data.companionSessions || []).length,
+    companionMaxTokens: (data.companionSessions || []).reduce((m, c) => Math.max(m, Number(c.cumulativeTokens || 0)), 0),
+    partnerMemoryFilesUpdated: data.diskAudit?.partnerMemoryFilesUpdated3d ?? 0,
     callbacksDelivered: data.callbacks.filter((c) => c.status === 'delivered').length,
     callbacksFailed: data.callbacks.filter((c) => c.status !== 'delivered').length,
     permissionTickets: data.perms.length,
@@ -259,6 +277,7 @@ export function collectSessionRetrospective(options) {
   try {
     const tables = getExistingTables(db);
     const data = queryRetroTables(db, tables, [options.since, options.until]);
+    data.diskAudit = scanDiskMemoryAndBlackboards(path.dirname(dbPath), Date.parse(options.since));
     const msgsByConv = new Map();
     for (const row of data.rawMsgs) {
       const list = msgsByConv.get(row.conversation_id) || [];
@@ -291,6 +310,12 @@ export function collectSessionRetrospective(options) {
       callbacks: data.callbacks,
       permissions: data.perms,
       gitCommits,
+      memoryAudit: {
+        digestsUpdated: data.digests.length,
+        orphanDigests: data.orphanDigests,
+        companionSessions: data.companionSessions,
+        ...data.diskAudit,
+      },
     };
     payload.anomalies = detectAllAnomalies(payload);
     return payload;
@@ -309,6 +334,7 @@ export function formatRetroOverviewMarkdown(report) {
     `- **Sessions**: ${k.activeSessions} active (${k.primarySessions} primary + ${k.sourceSessions} source-session DMs) · **Messages**: ${k.totalMessages} (User ${k.userMessages} / Partner ${k.partnerMessages})`,
     `- **Execution**: Managed Runs ${k.managedRunsCompleted} ok / ${k.managedRunsNonCompleted} non-ok · Dispatch Jobs ${k.dispatchJobsCompleted} ok / ${k.dispatchJobsNonCompleted} non-ok`,
     `- **Blackboard & Ops**: Affairs ${k.affairsDone} done / ${k.affairsOpen} open · Entries ${k.blackboardEntries} · Rollovers ${k.epochRollovers} (idle ${k.idleRollovers} / cap ${k.capacityRollovers}${rolloverSuffix}) · Turn Errors ${k.turnErrors} · Callbacks ${k.callbacksDelivered} ok / ${k.callbacksFailed} failed · Git Commits ${k.gitCommits}`,
+    `- **Memory & Companion**: Digests updated ${k.blackboardDigestsUpdated} (orphans ${k.orphanDigests}) · Companion sessions ${k.companionSessionsActive} (max ${Math.round((k.companionMaxTokens || 0) / 1000)}K tok) · Partner MEMORY.md writes ${k.partnerMemoryFilesUpdated}`,
   ];
   const partnerEntries = Object.entries(k.capacityRolloversByPartner || {});
   if (partnerEntries.length > 0) {

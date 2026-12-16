@@ -4,6 +4,8 @@
  * Exports/Usage: Export truncateText, formatConversationRef, parseRolloverInfo, summarizeSessionRollovers, aggregateCapacityRolloversByPartner, normalizeDispatchTitle, detectAllAnomalies.
  * Prerequisites: Node >= 22.18.0 ESM; zero external npm dependencies.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 
 const IDLE_ROLLOVER_RE = /缓存空闲超时|idle[\s_-]*(?:cache|rollover|timeout|expired)/i;
 const CONTEXT_K_PREFIX_RE = /上下文已达\s*(\d+(?:\.\d+)?)\s*K\b/i;
@@ -246,11 +248,77 @@ function collectSessionAnomalies(sessions, anomalies) {
   }
 }
 
+const LARGE_BLACKBOARD_JSON_BYTES = 250_000;
+
+export function collectMemoryAndBlackboardAnomalies(memoryAudit, activeSessionsCount, anomalies) {
+  if (!memoryAudit) return;
+  for (const orph of memoryAudit.orphanDigests || []) {
+    anomalies.push({
+      severity: 'medium',
+      category: 'orphan_blackboard_digest',
+      conversationId: orph.conversationId,
+      ref: formatConversationRef(orph.conversationId),
+      summary: `Deleted conversation ${formatConversationRef(orph.conversationId)} still has ${orph.count} active group digests`,
+    });
+  }
+  for (const large of memoryAudit.largeBlackboardFiles || []) {
+    const kb = Math.round(large.bytes / 1024);
+    anomalies.push({
+      severity: 'low',
+      category: 'large_blackboard_json',
+      conversationId: large.conversationId,
+      ref: formatConversationRef(large.conversationId),
+      summary: `blackboard.json for ${formatConversationRef(large.conversationId)} reached ${kb} KB (>= 250 KB)`,
+    });
+  }
+  if (activeSessionsCount > 0 && (memoryAudit.partnerMemoryFilesUpdated3d ?? 0) === 0) {
+    anomalies.push({
+      severity: 'low',
+      category: 'zero_partner_memory_writes',
+      conversationId: null,
+      ref: 'MemoryScribe',
+      summary: `0 partner MEMORY.md files updated across ${activeSessionsCount} active sessions in window`,
+    });
+  }
+}
+
+export function scanDiskMemoryAndBlackboards(stateDir, sinceMs) {
+  const largeBlackboardFiles = [];
+  const groupsDir = path.join(stateDir, 'groups');
+  if (fs.existsSync(groupsDir)) {
+    try {
+      for (const entry of fs.readdirSync(groupsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const bbPath = path.join(groupsDir, entry.name, 'blackboard.json');
+        if (!fs.existsSync(bbPath)) continue;
+        const size = fs.statSync(bbPath).size;
+        if (size >= LARGE_BLACKBOARD_JSON_BYTES) largeBlackboardFiles.push({ conversationId: entry.name, bytes: size });
+      }
+    } catch { /* ignore */ }
+  }
+  let partnerMemoryFilesTotal = 0;
+  let partnerMemoryFilesUpdated3d = 0;
+  for (const base of [path.join(stateDir, 'partners'), path.join(stateDir, 'runtime', 'agy', 'partners')]) {
+    if (!fs.existsSync(base)) continue;
+    try {
+      for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const memFile = path.join(base, entry.name, 'MEMORY.md');
+        if (!fs.existsSync(memFile)) continue;
+        partnerMemoryFilesTotal += 1;
+        if (fs.statSync(memFile).mtimeMs >= sinceMs) partnerMemoryFilesUpdated3d += 1;
+      }
+    } catch { /* ignore */ }
+  }
+  return { largeBlackboardFiles, partnerMemoryFilesTotal, partnerMemoryFilesUpdated3d };
+}
+
 export function detectAllAnomalies(data) {
   const anomalies = [];
   collectRunAndJobAnomalies(data.runs, data.dispatchJobs, anomalies);
   collectDuplicateDispatchAnomalies(data.dispatchJobs, anomalies);
   collectCallbackAndAffairAnomalies(data.callbacks, data.affairs, anomalies);
   collectSessionAnomalies(data.sessions, anomalies);
+  collectMemoryAndBlackboardAnomalies(data.memoryAudit, data.sessions.length, anomalies);
   return anomalies;
 }

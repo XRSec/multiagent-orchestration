@@ -157,6 +157,15 @@ export class DaemonSqliteStore {
       ]) {
         this.db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
       }
+      const existingTables = new Set(
+        (this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name?: string }>).map((r) => String(r.name ?? '')),
+      );
+      for (const optTable of ['group_blackboard_entries', 'group_blackboard_affairs', 'partner_group_cursors', 'companion_sessions', 'session_epochs']) {
+        if (existingTables.has(optTable)) this.db.prepare(`DELETE FROM ${optTable} WHERE conversation_id = ?`).run(conversationId);
+      }
+      if (existingTables.has('group_blackboard_digests')) {
+        this.db.prepare("DELETE FROM group_blackboard_digests WHERE scope_type = 'group' AND conversation_id = ?").run(conversationId);
+      }
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(conversationId);
       return { deletedId: conversationId, mode: 'permanent' };
     });

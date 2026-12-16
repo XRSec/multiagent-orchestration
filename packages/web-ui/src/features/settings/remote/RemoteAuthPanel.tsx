@@ -12,6 +12,7 @@ import { daemonStore } from '../../../store/daemonStore.ts';
 import type { RemoteAuthSessionSummary, RemotePairCodeResponse } from '../../../types/index.ts';
 import { GroupGuestInviteSection } from './GroupGuestInviteSection.tsx';
 import { formatSessionMetaLine, formatSessionTimestamp, summarizeDeviceAgent } from './remoteAccessModel.ts';
+import { useDaemonStore } from '../../../store/daemonStore.ts';
 
 export interface RemoteAuthPanelProps {
   readonly passwordDraft: string;
@@ -130,15 +131,18 @@ function RemotePairLinkSection(props: RemoteAuthPanelProps) {
 }
 
 function SessionScopeBadges({ session }: { readonly session: RemoteAuthSessionSummary }) {
+  const conversations = useDaemonStore((s) => s.conversations);
   if (!session.scope) return null;
   const isCollab = session.scope.role === 'collaborator';
+  const matchedTitle = conversations.find((c) => c.id === session.scope!.conversationId)?.title?.trim();
+  const scopeLabel = matchedTitle || session.scope.conversationId;
   return (
     <>
       <Badge tone={isCollab ? 'accent' : 'info'} size="xs" data-testid={`session-scope-role-${session.id}`}>
         {isCollab ? '协作访客' : '只读访客'}
       </Badge>
-      <Badge tone="neutral" size="xs" mono data-testid={`session-scope-conv-${session.id}`}>
-        {session.scope.conversationId}
+      <Badge tone="neutral" size="xs" mono={!matchedTitle} data-testid={`session-scope-conv-${session.id}`}>
+        {scopeLabel}
       </Badge>
     </>
   );
