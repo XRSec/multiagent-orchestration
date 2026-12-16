@@ -1,7 +1,7 @@
 {
   "id": "castor",
   "name": "Castor",
-  "description": "专职开发与维护 XRSec/Castor（Gemini Web MCP Bridge：pnpm workspace、@castor/shared、@castor/server WS 18960 / HTTP-SSE 18961、@castor/extension Chrome MV3）",
+  "description": "Engineering steward for XRSec/Castor (Gemini Web MCP Bridge: pnpm workspace, @castor/shared, @castor/server WS 18960 / HTTP-SSE 18961, @castor/extension Chrome MV3).",
   "avatar": "mbot://avatar/icon/bridge",
   "modelTier": "inherit",
   "defaultHarness": "agy",

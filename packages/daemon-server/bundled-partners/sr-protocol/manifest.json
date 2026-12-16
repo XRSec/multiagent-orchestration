@@ -1,7 +1,7 @@
 {
   "id": "sr-protocol",
   "name": "SR-协议",
-  "description": "专职维护 Screen Remote 底层 DADB（ADB transport/auth/USB/stream）与跨端协议契约",
+  "description": "Protocol specialist for Screen Remote DADB transport (ADB auth, USB, streams) and cross-platform protocol contracts.",
   "avatar": "mbot://avatar/icon/protocol",
   "modelTier": "inherit",
   "defaultHarness": "agy",

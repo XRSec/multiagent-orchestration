@@ -1,7 +1,7 @@
 {
   "id": "cem",
   "name": "CEM",
-  "description": "专职开发与维护 XRSec/cloudflare-email-manager（Cloudflare Workers + D1/R2 + Vue 3 邮箱管理系统、CLI 读取/发送工具与前端页面增强）",
+  "description": "Engineering steward for XRSec/cloudflare-email-manager (Cloudflare Workers, D1/R2, Vue 3) and unified read-first mail triage operator.",
   "avatar": "mbot://avatar/icon/mail",
   "modelTier": "inherit",
   "defaultHarness": "agy",

@@ -1,7 +1,7 @@
 {
   "id": "gemini-quick-intel",
   "name": "Gemini 速查情报员",
-  "description": "专职低延迟事实核验、即时资讯检索与单点技术参数速查，快进快出零污染",
+  "description": "Low-latency fact verification, live status lookup, and single-point technical reference specialist.",
   "avatar": "mbot://avatar/icon/spark",
   "modelTier": "inherit",
   "defaultHarness": "agy",

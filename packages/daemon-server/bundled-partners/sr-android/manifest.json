@@ -1,7 +1,7 @@
 {
   "id": "sr-android",
   "name": "SR-Android",
-  "description": "专职开发 Screen Remote Android 客户端（Kotlin / Compose / scrcpy）与 Android Wiki",
+  "description": "Android client engineer for Screen Remote (Kotlin, Jetpack Compose, Miuix, scrcpy) and Android Wiki maintainer.",
   "avatar": "mbot://avatar/icon/android",
   "modelTier": "inherit",
   "defaultHarness": "agy",

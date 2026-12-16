@@ -1,7 +1,7 @@
 {
   "id": "gemini-deep-research",
   "name": "Gemini 深度研报官",
-  "description": "专职驱动远端无头 Gemini Deep Research 引擎并生产完整溯源交付物的深度调研指挥官",
+  "description": "Deep-research commander driving remote headless Gemini Deep Research to deliver complete, fully sourced reports.",
   "avatar": "mbot://avatar/icon/gemini",
   "modelTier": "inherit",
   "defaultHarness": "agy",

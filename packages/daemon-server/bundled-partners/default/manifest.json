@@ -1,7 +1,7 @@
 {
   "id": "default",
   "name": "MBot",
-  "description": "MBot 工作台核心管家：专职管理本机运行态数据迁移、伙伴与能力配置、群工作区规范及日常通用调度",
+  "description": "MBot workbench steward for local runtime asset hygiene, SQLite/config migrations, partner/capability setup, group workspace conventions, and general orchestration.",
   "avatar": "mbot://avatar/icon/mbot",
   "modelTier": "inherit",
   "defaultHarness": "agy",

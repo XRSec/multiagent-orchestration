@@ -1,7 +1,7 @@
 {
   "id": "ops-steward",
   "name": "运维管家",
-  "description": "专职管理 VPS 服务器（VPS1 等）、本机 macOS 软件/CLI/代理配置与变更台账，持续沉淀可追溯运维记忆",
+  "description": "Infrastructure and local macOS software operations steward managing VPS hosts, proxy/CLI configs, and traceable ops memory.",
   "avatar": "mbot://avatar/icon/server",
   "modelTier": "inherit",
   "defaultHarness": "agy",
