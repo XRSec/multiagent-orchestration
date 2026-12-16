@@ -177,6 +177,8 @@ export interface TaskCallbackRequest {
   readonly accountIndex?: number;
   readonly label?: string;
   readonly maxChars?: number;
+  readonly affairKey?: string;
+  readonly waveId?: string;
 }
 
 export const TaskCallbackRequestSchema = z.object({
@@ -185,6 +187,8 @@ export const TaskCallbackRequestSchema = z.object({
   accountIndex: z.number().int().min(0).optional(),
   label: z.string().trim().min(1).max(120).optional(),
   maxChars: z.number().int().min(100).max(8000).optional(),
+  affairKey: z.string().trim().min(1).max(64).optional(),
+  waveId: z.string().trim().min(1).max(128).optional(),
 });
 
 export type TaskCallbackTargetKind = 'conversation' | 'managed_harness';
@@ -203,6 +207,8 @@ export interface TaskCallbackRecord {
   readonly channelKind: string;
   readonly options: TaskCallbackRequest;
   readonly label: string | null;
+  readonly affairKey?: string | null;
+  readonly waveId?: string | null;
   readonly status: TaskCallbackStatus;
   readonly attempts: number;
   readonly lastError: string | null;

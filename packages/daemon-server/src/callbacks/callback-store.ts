@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS task_callbacks (
   channel_kind TEXT NOT NULL,
   options_json TEXT NOT NULL,
   label TEXT,
+  affair_key TEXT,
+  wave_id TEXT,
   status TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
@@ -73,6 +75,8 @@ export interface CreateTaskCallbackInput {
   readonly channelKind: string;
   readonly options: TaskCallbackRequest;
   readonly label: string | null;
+  readonly affairKey?: string | null;
+  readonly waveId?: string | null;
   readonly status?: TaskCallbackStatus;
   readonly lastError?: string | null;
 }
@@ -102,6 +106,12 @@ function optString(val: unknown): string | null {
   return typeof val === 'string' && val.length > 0 ? val : null;
 }
 
+function optTrimmedString(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 function asInt(val: unknown, fallback = 0): number {
   return typeof val === 'number' && Number.isFinite(val) ? Math.trunc(val) : fallback;
 }
@@ -121,6 +131,8 @@ function mapCallbackRow(row: SqlRow): TaskCallbackRecord {
     channelKind: String(row.channel_kind),
     options,
     label: optString(row.label),
+    affairKey: optString(row.affair_key),
+    waveId: optString(row.wave_id),
     status: String(row.status) as TaskCallbackStatus,
     attempts: asInt(row.attempts, 0),
     lastError: optString(row.last_error),
@@ -153,6 +165,17 @@ function ensureDeliveryLabelColumn(db: DatabaseSync): void {
   }
 }
 
+function ensureCallbackScopeColumns(db: DatabaseSync): void {
+  const cols = db.prepare('PRAGMA table_info(task_callbacks)').all() as Array<{ name?: unknown }>;
+  const colNames = new Set(cols.map((c) => c.name));
+  if (!colNames.has('affair_key')) {
+    db.exec('ALTER TABLE task_callbacks ADD COLUMN affair_key TEXT');
+  }
+  if (!colNames.has('wave_id')) {
+    db.exec('ALTER TABLE task_callbacks ADD COLUMN wave_id TEXT');
+  }
+}
+
 export class CallbackStore {
   readonly #db: DatabaseSync;
 
@@ -160,22 +183,25 @@ export class CallbackStore {
     this.#db = db;
     this.#db.exec(CALLBACK_SCHEMA_SQL);
     ensureDeliveryLabelColumn(this.#db);
+    ensureCallbackScopeColumns(this.#db);
   }
 
   createCallback(input: CreateTaskCallbackInput): TaskCallbackRecord {
     const id = `cb_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const now = new Date().toISOString();
     const status: TaskCallbackStatus = input.status ?? 'pending';
+    const affairKey = optTrimmedString(input.affairKey ?? input.options.affairKey);
+    const waveId = optTrimmedString(input.waveId ?? input.options.waveId);
     this.#db.prepare(
       `INSERT INTO task_callbacks (
          id, target_kind, conversation_id, thread_id, run_id, trigger_message_id,
-         partner_ids_json, channel_id, channel_kind, options_json, label,
+         partner_ids_json, channel_id, channel_kind, options_json, label, affair_key, wave_id,
          status, attempts, last_error, created_at, fired_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, ?)`,
     ).run(
       id, input.targetKind, input.conversationId, input.threadId, input.runId, input.triggerMessageId,
       JSON.stringify(input.partnerIds), input.channelId, input.channelKind, JSON.stringify(input.options),
-      input.label, status, input.lastError ?? null, now, now,
+      input.label, affairKey, waveId, status, input.lastError ?? null, now, now,
     );
     return this.getCallback(id)!;
   }

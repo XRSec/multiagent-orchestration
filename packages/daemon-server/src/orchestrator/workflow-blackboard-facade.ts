@@ -7,6 +7,7 @@
 import path from 'node:path';
 import type { WorkflowRuntimeBridge } from '@multiagent/agent-bridge';
 export type { WorkflowRuntimeBridge };
+import { collectAffairStatusMap } from '../blackboard/affair-hygiene-guard.ts';
 import {
   GroupAffairsStore,
   projectBlackboardPayload,
@@ -15,6 +16,7 @@ import {
   type GroupBlackboardStore,
 } from '../blackboard/index.ts';
 import { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
+import { syncSourceSessionDoneAffairsToParent } from './workflow-blackboard-service.ts';
 import type {
   DaemonWorkflowBlackboardFacade,
   GroupWorkflowRun,
@@ -242,8 +244,17 @@ export function createWorkflowBlackboardFacade(
     getConversationAffairs: (conversationId) => affairsStore.listAffairs(resolveKnownConversationId(store, conversationId)),
     patchConversationAffairs(conversationId, patches) {
       const convId = resolveKnownConversationId(store, conversationId);
+      const beforeStatuses = collectAffairStatusMap(affairsStore.listAffairs(convId));
       const res = affairsStore.applyAffairPatches(convId, patches);
       projectConv(convId);
+      syncSourceSessionDoneAffairsToParent({
+        store,
+        affairsStore,
+        convId,
+        beforeStatuses,
+        afterResult: res,
+        projectConv,
+      });
       return { affairs: res.affairs, applied: res.applied };
     },
     ...buildWorkflowMutationMethods(store, affairsStore, workflowStore, projectConv),

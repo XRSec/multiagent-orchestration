@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, it } from 'node:test';
 // @ts-expect-error -- untyped ESM CLI script without .d.ts
-import { collectSessionRetrospective, formatRetroOverviewMarkdown, formatSessionDossierMarkdown, parseRetroArgs, resolveDefaultDbPath, runSessionRetrospective } from '../../../scripts/session-retrospective.mjs';
+import { collectSessionRetrospective, formatConversationRef, formatRetroOverviewMarkdown, formatSessionDossierMarkdown, normalizeDispatchTitle, parseRetroArgs, parseRolloverInfo, resolveDefaultDbPath, runSessionRetrospective } from '../../../scripts/session-retrospective.mjs';
 
 const tempDirs: string[] = [];
 
@@ -143,5 +143,112 @@ describe('scripts/session-retrospective.mjs', () => {
     assert.ok(fs.existsSync(path.join(outDir, 'overview.md')));
     assert.ok(fs.existsSync(path.join(outDir, 'sessions', 'conv_main_1.md')));
     assert.ok(fs.existsSync(path.join(outDir, 'sessions', 'conv_src_1.md')));
+  });
+
+  it('preserves full conv_bundled_* short names while compacting UUID conversation IDs', () => {
+    assert.equal(formatConversationRef('conv_bundled_quant-research'), 'conv_bundled_quant-research');
+    assert.equal(formatConversationRef('conv_bundled_mbot-core'), 'conv_bundled_mbot-core');
+    assert.equal(formatConversationRef('conv_15dbd8ac-4997-4435-8ea1-2c6f2185545f'), 'conv_15dbd8ac');
+    assert.equal(normalizeDispatchTitle('  Run   Unit\tTests  '), 'run unit tests');
+  });
+
+  it('splits idle vs capacity rollovers per partner, detects >=300K high_context_turn, and detects duplicate_dispatch_job', () => {
+    const root = mkTempDir('mbot-retro-t178-');
+    const dbPath = path.join(root, 'daemon.sqlite');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, kind TEXT, title TEXT, dedicated_partner_id TEXT, meta_json TEXT, updated_at TEXT);
+      CREATE TABLE messages (row_id INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, conversation_id TEXT, thread_id TEXT, sender_kind TEXT, sender_id TEXT, content TEXT, meta_json TEXT, created_at TEXT);
+      CREATE TABLE managed_harness_runs (run_id TEXT PRIMARY KEY, parent_conversation_id TEXT, role TEXT, title TEXT, status TEXT, error_message TEXT, started_at TEXT, completed_at TEXT);
+      CREATE TABLE group_dispatch_jobs (id TEXT PRIMARY KEY, conversation_id TEXT, target_partner_id TEXT, status TEXT, title TEXT, wave_id TEXT, created_at TEXT, completed_at TEXT);
+      CREATE TABLE group_blackboard_affairs (conversation_id TEXT, affair_key TEXT, status TEXT, title TEXT, outcome TEXT, updated_at TEXT);
+      CREATE TABLE group_blackboard_entries (id TEXT PRIMARY KEY, created_at TEXT);
+      CREATE TABLE task_callbacks (id TEXT PRIMARY KEY, conversation_id TEXT, label TEXT, status TEXT, attempts INTEGER, last_error TEXT, created_at TEXT, fired_at TEXT);
+      CREATE TABLE permission_tickets (request_id TEXT PRIMARY KEY, conversation_id TEXT, partner_id TEXT, tool_name TEXT, status TEXT, created_at TEXT);
+    `);
+
+    const ts = '2026-12-15T10:00:00Z';
+    const insConv = db.prepare('INSERT INTO conversations VALUES (?, ?, ?, ?, ?, ?)');
+    insConv.run('conv_bundled_quant-research', 'group', 'Quant Research', null, '{}', ts);
+    insConv.run('conv_bundled_mbot-core', 'group', 'MBot Core', null, '{}', ts);
+    insConv.run('conv_15dbd8ac-4997-4435-8ea1-2c6f2185545f', 'dm', 'UUID Session', null, '{}', ts);
+
+    const insMsg = db.prepare('INSERT INTO messages (id, conversation_id, thread_id, sender_kind, sender_id, content, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    // Multi-partner group: 3 distinct partners each 1 capacity rollover + 2 idle rollovers => NO high_epoch_rollover, NO high_context_turn
+    insMsg.run('q1', 'conv_bundled_quant-research', null, 'system', 'mbot-blackboard', '上下文已达 180K · 已为 @alpha 自动开启新会话（Epoch #1）', '{}', '2026-12-15T08:00:00Z');
+    insMsg.run('q2', 'conv_bundled_quant-research', null, 'system', 'mbot-blackboard', '上下文已达 220K · 已为 @beta 自动开启新会话（Epoch #1）', '{}', '2026-12-15T08:05:00Z');
+    insMsg.run('q3', 'conv_bundled_quant-research', null, 'system', 'mbot-blackboard', '上下文已达 240K · 已为 @gamma 自动开启新会话（Epoch #1）', '{}', '2026-12-15T08:10:00Z');
+    insMsg.run('q4', 'conv_bundled_quant-research', null, 'system', 'mbot-blackboard', '缓存空闲超时 · 已为 @alpha 自动开启新会话（Epoch #2）', '{}', '2026-12-15T08:15:00Z');
+    insMsg.run('q5', 'conv_bundled_quant-research', null, 'system', 'mbot-blackboard', 'idle cache rollover for @beta', '{}', '2026-12-15T08:20:00Z');
+
+    // Single-partner 3 capacity rollovers hitting 320K => triggers BOTH high_epoch_rollover & high_context_turn (medium)
+    insMsg.run('m1', 'conv_bundled_mbot-core', null, 'system', 'mbot-blackboard', '上下文已达 210K · 已为 @lead-code 自动开启新会话（Epoch #1）', '{}', '2026-12-15T09:00:00Z');
+    insMsg.run('m2', 'conv_bundled_mbot-core', null, 'system', 'mbot-blackboard', '上下文已达 280K · 已为 @lead-code 自动开启新会话（Epoch #2）', '{}', '2026-12-15T09:10:00Z');
+    insMsg.run('m3', 'conv_bundled_mbot-core', null, 'system', 'mbot-blackboard', '上下文已达 320K · 已为 @lead-code 自动开启新会话（Epoch #3）', '{}', '2026-12-15T09:20:00Z');
+
+    // Default partner fallback without @mention + UUID session
+    insMsg.run('u1', 'conv_15dbd8ac-4997-4435-8ea1-2c6f2185545f', null, 'system', 'mbot-blackboard', '上下文已达 190K · 自动开启新会话（Epoch #1）', '{}', '2026-12-15T09:30:00Z');
+
+    // Dispatch jobs: duplicate in conv_bundled_quant-research wave-1, distinct wave/title/null waveId should NOT duplicate
+    const insJob = db.prepare('INSERT INTO group_dispatch_jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    insJob.run('dj1', 'conv_bundled_quant-research', 'alpha', 'completed', '  Verify   Schema ', 'wave-1', '2026-12-15T08:01:00Z', '2026-12-15T08:02:00Z');
+    insJob.run('dj2', 'conv_bundled_quant-research', 'beta', 'completed', 'verify schema', 'wave-1', '2026-12-15T08:02:00Z', '2026-12-15T08:03:00Z');
+    insJob.run('dj3', 'conv_bundled_quant-research', 'alpha', 'completed', 'Verify Schema', 'wave-2', '2026-12-15T08:04:00Z', '2026-12-15T08:05:00Z');
+    insJob.run('dj4', 'conv_bundled_quant-research', 'alpha', 'completed', 'Run Lint', 'wave-1', '2026-12-15T08:06:00Z', '2026-12-15T08:07:00Z');
+    insJob.run('dj5', 'conv_bundled_mbot-core', 'lead-code', 'completed', 'Standalone Check', null, '2026-12-15T09:01:00Z', '2026-12-15T09:02:00Z');
+    insJob.run('dj6', 'conv_bundled_mbot-core', 'lead-code', 'completed', 'Standalone Check', null, '2026-12-15T09:03:00Z', '2026-12-15T09:04:00Z');
+    db.close();
+
+    const parsedIdle = parseRolloverInfo('system', 'mbot-blackboard', '缓存空闲超时 · 已为 @alpha 自动开启新会话（Epoch #2）', { reason: 'idle_expired', previousTokens: 350000 });
+    assert.deepEqual(parsedIdle, { isRollover: true, kind: 'idle', partnerId: 'alpha', rolloverK: null });
+
+    const report = collectSessionRetrospective({
+      since: '2026-12-14T00:00:00Z',
+      until: '2026-12-16T00:00:00Z',
+      dbPath,
+      includeHidden: true,
+      maxMsgChars: 800,
+      days: 2,
+      repoRoot: root,
+    });
+
+    assert.equal(report.kpis.epochRollovers, 9);
+    assert.equal(report.kpis.idleRollovers, 2);
+    assert.equal(report.kpis.capacityRollovers, 7);
+    assert.equal(report.kpis.maxRolloverK, 320);
+    assert.deepEqual(report.kpis.capacityRolloversByPartner, {
+      alpha: 1, beta: 1, gamma: 1, 'lead-code': 3, default: 1,
+    });
+
+    const quantSess = report.sessions.find((s: { id: string }) => s.id === 'conv_bundled_quant-research');
+    assert.equal(quantSess.counts.idleRollovers, 2);
+    assert.equal(quantSess.counts.capacityRollovers, 3);
+    assert.equal(quantSess.counts.maxRolloverK, 240);
+
+    const highRolloverAnomalies = report.anomalies.filter((a: { category: string }) => a.category === 'high_epoch_rollover');
+    assert.equal(highRolloverAnomalies.length, 1);
+    assert.equal(highRolloverAnomalies[0].conversationId, 'conv_bundled_mbot-core');
+    assert.equal(highRolloverAnomalies[0].ref, 'conv_bundled_mbot-core');
+
+    const highCtxAnomalies = report.anomalies.filter((a: { category: string }) => a.category === 'high_context_turn');
+    assert.equal(highCtxAnomalies.length, 1);
+    assert.equal(highCtxAnomalies[0].severity, 'medium');
+    assert.equal(highCtxAnomalies[0].maxRolloverK, 320);
+    assert.equal(highCtxAnomalies[0].ref, 'conv_bundled_mbot-core');
+    assert.match(highCtxAnomalies[0].summary, /320K/);
+
+    const dupJobAnomalies = report.anomalies.filter((a: { category: string }) => a.category === 'duplicate_dispatch_job');
+    assert.equal(dupJobAnomalies.length, 1);
+    assert.equal(dupJobAnomalies[0].conversationId, 'conv_bundled_quant-research');
+    assert.equal(dupJobAnomalies[0].ref, 'conv_bundled_quant-research');
+    assert.equal(dupJobAnomalies[0].waveId, 'wave-1');
+    assert.equal(dupJobAnomalies[0].count, 2);
+
+    const overviewMd = formatRetroOverviewMarkdown(report);
+    assert.match(overviewMd, /`conv_bundled_quant-research`/);
+    assert.match(overviewMd, /`conv_bundled_mbot-core`/);
+    assert.match(overviewMd, /`conv_15dbd8ac`/);
+    assert.doesNotMatch(overviewMd, /`conv_bundled_`/);
+    assert.match(overviewMd, /idle 2 \/ cap 7, max 320K/);
   });
 });

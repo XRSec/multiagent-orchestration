@@ -9,6 +9,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import { initializeBlackboardSchema } from '../db/blackboard-schema.ts';
 import { asNumber, asOptString, asString, parseJson, type SqlRow } from '../db/schema.ts';
 import {
+  findDuplicateOpenAffair,
+  isUnrelatedDoneTitleOverwrite,
+  normalizeAffairKeyToken,
+} from './affair-hygiene-guard.ts';
+import {
   AffairRevisionConflictError,
   AffairRoleForbiddenError,
   SCALAR_AFFAIR_FIELDS,
@@ -40,15 +45,79 @@ export interface ApplyAffairPatchesResult {
   readonly touchedKeys: readonly string[];
 }
 
-const AFFAIR_KEY_RE = /^a-(\d+)$/i;
 const PROTECTED_ENTRY_REF_RE = /^E-(\d+)(?:\.\d+)?$/i;
 
-function normalizeAffairKey(raw?: string | null): string | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const match = trimmed.match(AFFAIR_KEY_RE);
-  return match ? `A-${match[1]}` : trimmed;
+const AFFAIR_STATUS_RANK: Readonly<Record<BlackboardAffairStatus, number>> = {
+  dropped: 0,
+  todo: 1,
+  in_progress: 2,
+  awaiting_verify: 3,
+  done: 4,
+};
+
+function mergeDuplicateOutcome(existingOutcome: string | null, incomingOutcome?: string | null): string | undefined {
+  const incoming = typeof incomingOutcome === 'string' ? incomingOutcome.trim() : '';
+  if (!incoming) return undefined;
+  const existing = existingOutcome?.trim() ?? '';
+  if (!existing) return incoming;
+  return existing.includes(incoming) ? undefined : `${existing}; ${incoming}`;
+}
+
+function buildDuplicateOpenMergePatch(existing: BlackboardAffairRecord, patch: AffairPatch): AffairPatch {
+  const incomingStatus = patch.status ? normalizeAffairStatus(patch.status, existing.status) : undefined;
+  const upgradeStatus =
+    incomingStatus && AFFAIR_STATUS_RANK[incomingStatus] > AFFAIR_STATUS_RANK[existing.status]
+      ? incomingStatus
+      : undefined;
+  const mergedOutcome = mergeDuplicateOutcome(existing.outcome, patch.outcome);
+  return {
+    action: 'UPDATE',
+    affairKey: existing.affairKey,
+    ...(upgradeStatus ? { status: upgradeStatus } : {}),
+    ...(mergedOutcome !== undefined ? { outcome: mergedOutcome } : {}),
+    ...(patch.owner ? { owner: patch.owner } : {}),
+    ...(patch.assignee ? { assignee: patch.assignee } : {}),
+    ...(patch.workflowRunId ? { workflowRunId: patch.workflowRunId } : {}),
+    ...(patch.stage ? { stage: patch.stage } : {}),
+    ...(patch.verdict ? { verdict: patch.verdict } : {}),
+    ...(patch.dependsOn !== undefined ? { dependsOn: patch.dependsOn } : {}),
+    ...(patch.fromEntries !== undefined ? { fromEntries: patch.fromEntries } : {}),
+    ...(patch.files !== undefined ? { files: patch.files } : {}),
+    ...(patch.deliverable !== undefined ? { deliverable: patch.deliverable } : {}),
+    ...(patch.evidence !== undefined ? { evidence: patch.evidence } : {}),
+    ...(patch.actorRole !== undefined ? { actorRole: patch.actorRole } : {}),
+    ...(patch.expectedRevision !== undefined ? { expectedRevision: patch.expectedRevision } : {}),
+  };
+}
+
+function hasExtraGuardableFields(patch: AffairPatch): boolean {
+  return Boolean(
+    patch.owner !== undefined ||
+      patch.assignee !== undefined ||
+      patch.workflowRunId !== undefined ||
+      patch.stage !== undefined ||
+      patch.verdict !== undefined ||
+      patch.dependsOn?.length ||
+      patch.fromEntries?.length ||
+      patch.files?.length ||
+      patch.deliverable !== undefined ||
+      patch.evidence !== undefined,
+  );
+}
+
+function guardDoneAffairPatch(
+  existing: BlackboardAffairRecord,
+  patch: AffairPatch,
+): { readonly skipNoop: boolean; readonly patch: AffairPatch } {
+  const nextTitle = patch.title?.trim();
+  if (existing.status !== 'done' || !nextTitle || !isUnrelatedDoneTitleOverwrite(existing.title, nextTitle)) {
+    return { skipNoop: false, patch };
+  }
+  const rest = { ...patch };
+  delete (rest as Record<string, unknown>).title;
+  delete (rest as Record<string, unknown>).outcome;
+  const guarded: AffairPatch = { ...rest, action: 'UPDATE', status: 'done' };
+  return { skipNoop: !hasExtraGuardableFields(guarded), patch: guarded };
 }
 
 function parseAffairRevision(raw: SqlRow['revision']): number {
@@ -84,10 +153,15 @@ function mapAffairRow(row: SqlRow): BlackboardAffairRecord {
 export class GroupAffairsStore {
   readonly db: DatabaseSync;
   readonly #fieldRevisions = new Map<string, Map<string, number>>();
+  #onAffairsPatched?: (conversationId: string) => void;
 
   constructor(db: DatabaseSync) {
     this.db = db;
     initializeBlackboardSchema(this.db);
+  }
+
+  setOnAffairsPatched(cb?: (conversationId: string) => void): void {
+    this.#onAffairsPatched = cb;
   }
 
   private withTx<T>(fn: () => T): T {
@@ -143,12 +217,17 @@ export class GroupAffairsStore {
   }
 
   getAffairByKey(conversationId: string, affairKey: string): BlackboardAffairRecord | null {
-    const key = normalizeAffairKey(affairKey);
+    const key = normalizeAffairKeyToken(affairKey);
     if (!key) return null;
     const row = this.db
       .prepare('SELECT * FROM group_blackboard_affairs WHERE conversation_id = ? AND affair_key = ?')
       .get(conversationId, key) as SqlRow | undefined;
     return row ? mapAffairRow(row) : null;
+  }
+
+  private listOpenAffairs(conversationId: string): BlackboardAffairRecord[] {
+    const snap = this.listAffairs(conversationId);
+    return [...snap.inProgress, ...snap.awaitingVerify, ...snap.todo];
   }
 
   getBoardRevision(conversationId: string): number {
@@ -265,20 +344,26 @@ export class GroupAffairsStore {
   }
 
   private applySinglePatch(conversationId: string, patch: AffairPatch, now: string): string {
-    const normalizedKey = normalizeAffairKey(patch.affairKey);
+    const normalizedKey = normalizeAffairKeyToken(patch.affairKey);
     if (patch.action === 'ADD') {
+      const existingByKey = normalizedKey ? this.getAffairByKey(conversationId, normalizedKey) : null;
+      if (existingByKey) {
+        const guarded = guardDoneAffairPatch(existingByKey, sanitizePatchForRole(patch, existingByKey));
+        return guarded.skipNoop ? existingByKey.affairKey : this.updateExistingAffair(conversationId, existingByKey, guarded.patch, now);
+      }
+      const dup = patch.title?.trim() ? findDuplicateOpenAffair(this.listOpenAffairs(conversationId), patch.title) : undefined;
+      if (dup) {
+        const merged = sanitizePatchForRole(buildDuplicateOpenMergePatch(dup, patch), dup);
+        return this.updateExistingAffair(conversationId, dup, merged, now);
+      }
       const targetKey = normalizedKey ?? this.nextAffairKey(conversationId);
-      const existing = normalizedKey ? this.getAffairByKey(conversationId, targetKey) : null;
-      const safePatch = sanitizePatchForRole(patch, existing);
-      return existing
-        ? this.updateExistingAffair(conversationId, existing, safePatch, now)
-        : this.insertNewAffair(conversationId, targetKey, safePatch, now);
+      return this.insertNewAffair(conversationId, targetKey, sanitizePatchForRole(patch, null), now);
     }
     if (!normalizedKey) throw new Error(`Affair ${patch.action} requires affairKey`);
     const existing = this.getAffairByKey(conversationId, normalizedKey);
     if (!existing) throw new Error(`Affair not found: ${normalizedKey}`);
-    const safePatch = sanitizePatchForRole(patch, existing);
-    return this.updateExistingAffair(conversationId, existing, safePatch, now);
+    const guarded = guardDoneAffairPatch(existing, sanitizePatchForRole(patch, existing));
+    return guarded.skipNoop ? existing.affairKey : this.updateExistingAffair(conversationId, existing, guarded.patch, now);
   }
 
   applyAffairPatches(conversationId: string, patches: readonly AffairPatch[]): ApplyAffairPatchesResult {
@@ -293,6 +378,9 @@ export class GroupAffairsStore {
       }
       return keys;
     });
+    if (touchedKeys.length > 0) {
+      try { this.#onAffairsPatched?.(conversationId); } catch { /* non-fatal */ }
+    }
     return { affairs: this.listAffairs(conversationId), applied: touchedKeys.length, touchedKeys };
   }
 

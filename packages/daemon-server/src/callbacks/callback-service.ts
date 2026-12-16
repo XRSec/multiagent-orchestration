@@ -33,6 +33,12 @@ import {
   type FormatCallbackDeps,
   type FormattedCallbackPayload,
 } from './callback-formatter.ts';
+import {
+  ACTIVE_DISPATCH_JOB_STATUSES,
+  BOARD_SETTLEMENT_EVENTS,
+  collectPendingConversationThreadIds,
+  isScopedCallbackReady,
+} from './callback-scope-guard.ts';
 import type { CallbackStore } from './callback-store.ts';
 import {
   buildRegistrationStatus,
@@ -43,7 +49,6 @@ import {
 } from './callback-targets.ts';
 import { executeRetryCallbackDelivery, executeTestCallback, type TestRetryDeps } from './callback-test-retry.ts';
 
-const ACTIVE_DISPATCH_JOB_STATUSES = new Set(['running', 'queued', 'blocked_by_conflict', 'waiting_lead_answer']);
 const DEFAULT_SETTLE_DEBOUNCE_MS = 40;
 const SETTLEMENT_TRIGGER_EVENTS = new Set([
   'turn_event',
@@ -53,6 +58,7 @@ const SETTLEMENT_TRIGGER_EVENTS = new Set([
   'group_wake_updated',
   'dispatch_jobs_updated',
   'managed_harness_updated',
+  ...BOARD_SETTLEMENT_EVENTS,
 ]);
 
 export interface CallbackServiceOptions {
@@ -154,6 +160,8 @@ export class CallbackService {
       channelKind: resolved.target.kind,
       options: request,
       label: request.label ?? null,
+      affairKey: request.affairKey ?? null,
+      waveId: request.waveId ?? null,
     });
     this.#scheduleSettlementCheck(input.conversationId, input.threadId);
     return buildRegistrationStatus(true, record.id);
@@ -182,6 +190,8 @@ export class CallbackService {
       channelKind: resolved.target.kind,
       options: request,
       label: request.label ?? run.title,
+      affairKey: request.affairKey ?? null,
+      waveId: request.waveId ?? null,
     });
     const reg = buildRegistrationStatus(true, record.id);
     this.#runRegistrations.set(run.runId, reg);
@@ -253,8 +263,18 @@ export class CallbackService {
       this.#handleRoutineTriggered(envelope.conversationId ?? payload.conversationId, envelope.threadId ?? null, payload);
       return;
     }
-    const convId = envelope.conversationId;
+    const payloadConvId = 'conversationId' in payload && typeof payload.conversationId === 'string'
+      ? payload.conversationId
+      : undefined;
+    const convId = envelope.conversationId ?? payloadConvId;
     if (!convId || !this.#isSettlementTriggerPayload(payload)) return;
+    if (envelope.threadId === undefined && BOARD_SETTLEMENT_EVENTS.has(payload.type)) {
+      if (!this.#hasPendingOrListeners(convId)) return;
+      const pending = this.#opts.callbackStore.listPendingByConversation(convId);
+      const threadIds = collectPendingConversationThreadIds(pending, this.#settledListeners.size > 0);
+      for (const tid of threadIds) this.#scheduleSettlementCheck(convId, tid);
+      return;
+    }
     const threadId = envelope.threadId ?? null;
     this.#recordAttentionFlag(convId, threadId, payload);
     if (this.#hasPendingOrListeners(convId)) this.#scheduleSettlementCheck(convId, threadId);
@@ -331,8 +351,16 @@ export class CallbackService {
 
   #claimConversationPendingCallbacks(conversationId: string, threadId: string | null): Set<string> {
     const explicitChannelIds = new Set<string>();
-    for (const cb of this.#opts.callbackStore.listPendingByConversation(conversationId)) {
-      if (cb.targetKind !== 'conversation' || (cb.threadId ?? null) !== threadId) continue;
+    const pending = this.#opts.callbackStore
+      .listPendingByConversation(conversationId)
+      .filter((cb) => cb.targetKind === 'conversation' && (cb.threadId ?? null) === threadId);
+    if (pending.length === 0) return explicitChannelIds;
+    const needsAffairs = pending.some((cb) => Boolean(cb.affairKey ?? cb.options.affairKey));
+    const needsDispatch = pending.some((cb) => Boolean(cb.waveId ?? cb.options.waveId));
+    const affairs = needsAffairs ? this.#opts.getConversationAffairs?.(conversationId) : undefined;
+    const dispatchSnapshot = needsDispatch ? this.#opts.getDispatchSnapshot(conversationId) : undefined;
+    for (const cb of pending) {
+      if (!isScopedCallbackReady(cb, { affairs, dispatchSnapshot })) continue;
       if (!this.#opts.callbackStore.claimPendingCallback(cb.id)) continue;
       explicitChannelIds.add(cb.channelId);
       const payload = formatConversationCallbackPayload(cb, this.#formatDeps());

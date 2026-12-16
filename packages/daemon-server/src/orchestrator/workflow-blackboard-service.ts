@@ -7,6 +7,11 @@
 import path from 'node:path';
 import type { WorkflowRuntimeBridge } from '@multiagent/agent-bridge';
 import {
+  buildSourceSessionSyncOutcome,
+  collectAffairStatusMap,
+  findMatchingParentOpenAffair,
+} from '../blackboard/affair-hygiene-guard.ts';
+import {
   GroupAffairsStore,
   buildProjectedEntry,
   projectBlackboardPayload,
@@ -18,6 +23,7 @@ import type {
   ActivateWorkflowInput,
   AdvanceWorkflowInput,
   AffairPatch,
+  BlackboardAffairStatus,
   DaemonWorkflowBlackboardFacade,
   GroupAffairsSnapshot,
   GroupWorkflowRun,
@@ -138,21 +144,74 @@ export function createWorkflowRuntimeBridge(
   };
 }
 
+export function syncSourceSessionDoneAffairsToParent(input: {
+  readonly store: DaemonSqliteStore;
+  readonly affairsStore: GroupAffairsStore;
+  readonly convId: string;
+  readonly beforeStatuses: ReadonlyMap<string, BlackboardAffairStatus>;
+  readonly afterResult: { readonly affairs: GroupAffairsSnapshot; readonly touchedKeys: readonly string[] };
+  readonly projectConv: (conversationId: string) => void;
+}): void {
+  try {
+    const conv = input.store.getConversation(input.convId);
+    const rawSourceGroupId = conv?.meta?.sourceGroupId;
+    const sourceGroupId = typeof rawSourceGroupId === 'string' ? rawSourceGroupId.trim() : '';
+    if (!sourceGroupId || sourceGroupId === input.convId) return;
+    const parentConv = input.store.getConversation(sourceGroupId);
+    if (!parentConv || parentConv.trashedAt) return;
+    const touchedSet = new Set(input.afterResult.touchedKeys);
+    const newlyDone = input.afterResult.affairs.done.filter(
+      (affair) => touchedSet.has(affair.affairKey) && input.beforeStatuses.get(affair.affairKey) !== 'done',
+    );
+    if (newlyDone.length === 0) return;
+    const parentSnap = input.affairsStore.listAffairs(sourceGroupId);
+    let parentOpen = [...parentSnap.inProgress, ...parentSnap.awaitingVerify, ...parentSnap.todo];
+    let syncedCount = 0;
+    for (const sourceAffair of newlyDone) {
+      const matched = findMatchingParentOpenAffair(parentOpen, sourceAffair);
+      if (!matched) continue;
+      input.affairsStore.applyAffairPatches(sourceGroupId, [
+        {
+          action: 'DONE',
+          affairKey: matched.affairKey,
+          outcome: buildSourceSessionSyncOutcome(input.convId, sourceAffair),
+        },
+      ]);
+      parentOpen = parentOpen.filter((affair) => affair.affairKey !== matched.affairKey);
+      syncedCount += 1;
+    }
+    if (syncedCount > 0) input.projectConv(sourceGroupId);
+  } catch {
+    // Non-fatal: parent group sync must never break source-session affair updates.
+  }
+}
+
 export class WorkflowBlackboardService implements DaemonWorkflowBlackboardFacade {
   readonly affairsStore: GroupAffairsStore;
   readonly workflowStore: GroupWorkflowStore;
   readonly #store: DaemonSqliteStore;
   readonly #blackboardStore: GroupBlackboardStore;
+  readonly #onWorkflowUpdated?: (event: WorkflowUpdatedStreamPayload) => void;
 
   constructor(options: WorkflowBlackboardServiceOptions) {
     this.#store = options.store;
     this.#blackboardStore = options.blackboardStore;
+    this.#onWorkflowUpdated = options.onWorkflowUpdated;
     this.affairsStore = options.affairsStore ?? new GroupAffairsStore(options.store.db);
     this.workflowStore = options.workflowStore ?? new GroupWorkflowStore(options.store.db, {
       onWorkflowUpdated: options.onWorkflowUpdated,
       affairsStore: this.affairsStore,
     });
     if (options.workflowStore && options.onWorkflowUpdated) this.workflowStore.setOnWorkflowUpdated(options.onWorkflowUpdated);
+    if (this.#onWorkflowUpdated) {
+      this.affairsStore.setOnAffairsPatched((convId) => {
+        this.#onWorkflowUpdated?.({
+          type: 'workflow_updated',
+          conversationId: convId,
+          workflow: this.workflowStore.getWorkflowSnapshot(convId),
+        });
+      });
+    }
     this.#blackboardStore.setProjectionExtrasProvider((convId) => this.#buildProjectionExtras(convId));
   }
 
@@ -218,9 +277,18 @@ export class WorkflowBlackboardService implements DaemonWorkflowBlackboardFacade
 
   patchConversationAffairs(conversationId: string, patches: readonly AffairPatch[]): { affairs: GroupAffairsSnapshot; applied: number } {
     const convId = resolveKnownConversationId(this.#store, conversationId);
+    const beforeStatuses = collectAffairStatusMap(this.affairsStore.listAffairs(convId));
     const res = this.affairsStore.applyAffairPatches(convId, patches);
     this.#projectConv(convId);
-    return { affairs: res.affairs, applied: res.applied };
+    syncSourceSessionDoneAffairsToParent({
+      store: this.#store,
+      affairsStore: this.affairsStore,
+      convId,
+      beforeStatuses,
+      afterResult: res,
+      projectConv: (id) => this.#projectConv(id),
+    });
+    return { affairs: this.affairsStore.listAffairs(convId), applied: res.applied };
   }
 
   getConversationWorkflow(conversationId: string): GroupWorkflowSnapshot {

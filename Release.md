@@ -33,7 +33,7 @@
 - **安全回撤护栏与长对话大纲导航 (`T117` / `T121`)**：检查点回撤前执行 `previewRestoreFromHiddenGitCheckpoint` 干跑冲突检测，默认拒绝覆盖未跟踪文件并支持自动生成 `pre-restore` 安全引用实现一键撤销回撤；聊天侧边新增 24 刻度长对话大纲滑轨与 `F6` / `Shift+F6` 区域焦点循环。
 
 ### 🚀 新增功能 (New Features)
-- **零依赖全量会话与工具失败复盘脚本 (`npm run retro` / `npm run retro:tools`)**：新增 `scripts/session-retrospective.mjs` 与 `scripts/tool-failure-audit.mjs` 只读复盘 CLI，基于内置 `node:sqlite` 导出多日会话档案、关键 KPI、异常信号以及跨 SQLite 与 AGY 原始 `transcript_full.jsonl` 的硬/软工具失败根因聚合报告，并配套单测守护。
+- **零依赖全量会话与工具失败复盘脚本及 P2 可观测性升级 (`npm run retro` / `npm run retro:tools`, `T178`)**：新增 `scripts/session-retrospective.mjs`（配套纯辅助模块 `scripts/session-retrospective-helpers.mjs`）与 `scripts/tool-failure-audit.mjs` 只读复盘 CLI，基于内置 `node:sqlite` 导出多日会话档案、关键 KPI、异常信号及跨 SQLite / AGY 原始 `transcript_full.jsonl` 的硬/软工具失败根因聚合；保留 `conv_bundled_*` 完整短名避免截断撞名，拆分 `idleRollovers` 与 `capacityRollovers` 并按伙伴聚合防误报、对单回合 `>= 300K` 膨胀输出 `high_context_turn` 告警，同时新增 `duplicate_dispatch_job` 重复派单探针与全量回归单测。
 - **群聊排队消息折叠/展开/行内编辑与 `GroupWakeBar` 去重 (`T156`)**：多成员群聊全面启用完整 `ComposerQueuePanel`（与私聊一致支持折叠/展开、行内编辑、拖拽排序、立即引导与撤回），`GroupWakeBar` 自动过滤已被队列面板覆盖的伙伴唤醒并新增展开预览操作。
 - **远程访问本机角色顶栏与「客户端 / 服务端」双视图分离 (`T157`)**：重构远程访问设置页，顶部清晰展示本机角色与当前连接目标，并拆分为「连接其他主机（客户端）」与「对外提供服务（服务端）」双标签视图，消除本地与远端配置混淆。
 - **正式停更并清理独立 Android APK 客户端 (`T160`)**：移除 `packages/desktop/src-tauri/gen/android`、`icons/android`、`scripts/android-deploy.mjs`、根 `deploy:android` 脚本及 Android CI/Release 流水线，全面聚焦 macOS/Windows 桌面端与纯 Web 移动端响应式体验。
@@ -54,6 +54,7 @@
 - **历史投影缓存与 AGY 标题清洗 (`T117`)**：拆分 `conversation-history-projection.ts` 并加入写失效已结算计数缓存；导入 Antigravity 会话标题时自动剥离前导 XML 上下文块并使用 `Intl.Segmenter` 进行 Emoji/CJK 字素安全截断。
 
 ### 🐛 问题修复 (Bug Fixes)
+- **黑板防覆写历史 `done` 卡、同标题去重、`source-session` 自动同步父群与作用域回调防提前消费 (`T177`)**：新增纯模块 `affair-hygiene-guard.ts` 接入 `group-affairs-store.ts`，拦截把历史 `done` 卡片标题覆写为无关新内容，并在 `ADD` 时对同会话完全一致归一化标题的开放卡片自动合并去重；在 `workflow-blackboard-service.ts` / `workflow-blackboard-facade.ts` 实现 `source-session` DM（`meta.sourceGroupId`）结项时自动匹配并同步关闭父群唯一对应开放卡；扩展 `contracts-callbacks.ts`、`callback-store.ts`、`callback-service.ts` 与 `callback-scope-guard.ts` 支持可选 `affairKey` / `waveId` 作用域绑定，防止前序波次结项提前误消费后续排队任务的回调。
 - **修复 Castor MCP `isError` 瞬断跳过回调指数退避重试与 Antigravity `OAuth` 角标修正 (`T176`)**：在 `callback-mcp-client.ts` 新增纯函数 `isTransientMcpToolError`，对 `extension is not connected`、超时、`ECONNREFUSED`/`ECONNRESET`、`fetch failed`、`disconnected`、`502`/`503`/`504` 与 `temporarily unavailable` 等瞬态工具错误标记 `retryable: true` 以接入 `[2s, 10s, 30s]` 指数退避恢复，确定性参数/权限报错仍保持不重试；同时将 `ProviderRailSidebar.tsx` 中 Antigravity 行的鉴权角标由「插件」修正为 `OAuth`。
 - **根治 `codemode` 65s 假超时与毫秒级幽灵双单 (`T172`)**：将 `managed-harness-manager.ts` 的 `handle.sendPrompt` 改为非阻塞派单并落地异步失败收敛（保留 `wait: true` 语义、立即落库 `job.runId` 恢复 `manage_job(cancel/steer)`，遇瞬断 `isTransientBrokerDisconnectError` 保持 `running` 不误杀）；在 `sandbox.ts` 新增 `timedOut` 熔断门禁阻断超时后僵尸闭包续跑与日志写入；在 `dispatch-queue-service.ts` / `dispatch-wave-helper.ts` 落地波次幂等去重（端到端透传 `forceRetry`）并放行绑定目录子树 `repoRoot` 与允许清单回显。
 - **修复工具与 MCP `codemode` 报错被吞成 `completed` 误显绿勾 (`T173`)**：在 `@multiagent/agent-bridge` 抽出共享 `detectToolOutputFailure`（识别 `step.status === 'ERROR'`、非空 `step.error`、MCP `isError`/`is_error` 及软错误前缀，严格不误伤正常 `rg`/`grep` `exit code 1`），接入 `tool-normalizer.ts`（后置 `resultBucket.consume` 判错）与 `antigravity-transcript.ts` 统一持久化为 `failed`。
