@@ -8,6 +8,7 @@ import path from 'node:path';
 import type {
   BrokerSessionDescriptor,
   HarnessSessionHandle,
+  ImageAttachment,
   ManagedHarnessListItem,
   ManagedHarnessToolBridge,
   NormalizedTurnEvent,
@@ -16,8 +17,8 @@ import type {
   SpawnHarnessInput,
 } from '@multiagent/agent-bridge';
 import type {
-  ContinueManagedHarnessResult, DaemonManagedHarnessFacade, DaemonStopOptions, ManagedHarnessRunRecord,
-  ModelsCatalogResponse, SmartRouteRecord, SpawnManagedHarnessInput, SteerManagedHarnessResult, WorkbenchSettings,
+  ContinueManagedHarnessOptions, ContinueManagedHarnessResult, DaemonManagedHarnessFacade, DaemonStopOptions, ManagedHarnessRunRecord,
+  ModelsCatalogResponse, SmartRouteRecord, SpawnManagedHarnessInput, SteerManagedHarnessOptions, SteerManagedHarnessResult, WorkbenchSettings,
 } from '../contracts.ts';
 import type { ManagedHarnessStore } from '../db/managed-harness-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
@@ -85,7 +86,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   readonly #waiters = new Map<string, Set<(run: ManagedHarnessRunRecord) => void>>();
   readonly #notifiedSettledRunIds = new Set<string>();
   readonly #scoutUnbinds = new Map<string, () => void>();
-  readonly #pendingSteers = new Map<string, string[]>();
+  readonly #pendingSteers = new Map<string, Array<{ text: string; attachments?: readonly ImageAttachment[] }>>();
   #closing = false;
 
   constructor(options: ManagedHarnessManagerOptions) {
@@ -168,9 +169,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   }
 
   async steerManagedHarness(
-    runId: string,
-    text: string,
-    options?: { queueOnFallback?: boolean },
+    runId: string, text: string, options?: SteerManagedHarnessOptions,
   ): Promise<SteerManagedHarnessResult> {
     const existing = this.#opts.managedStore.getRun(runId);
     if (!existing) throw new Error(`Managed harness run "${runId}" not found.`);
@@ -178,17 +177,18 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     if (existing.status !== 'running' || !active) {
       return { runId, ok: false, outcome: 'not_running', reason: `Run status is ${existing.status}` };
     }
-    const res = await active.handle.steer({ text });
+    const payload = options?.attachments?.length ? { text, attachments: options.attachments } : { text };
+    const res = await active.handle.steer(payload);
     if (res.outcome === 'fallback_queued' && options?.queueOnFallback !== false) {
       const queue = this.#pendingSteers.get(runId) ?? [];
-      queue.push(text);
+      queue.push(payload);
       this.#pendingSteers.set(runId, queue);
     }
     return { runId, ok: true, outcome: res.outcome, ...(res.reason ? { reason: res.reason } : {}) };
   }
 
-  continueManagedHarness(runId: string, text: string): Promise<ContinueManagedHarnessResult> {
-    return continueManagedHarnessRun({ getRun: (id) => this.getManagedHarness(id), steerRun: (id, t) => this.steerManagedHarness(id, t), spawnRun: (inp) => this.spawnManagedHarness(inp) }, runId, text);
+  continueManagedHarness(runId: string, text: string, options?: ContinueManagedHarnessOptions): Promise<ContinueManagedHarnessResult> {
+    return continueManagedHarnessRun({ getRun: (id) => this.getManagedHarness(id), steerRun: (id, t, o) => this.steerManagedHarness(id, t, o), spawnRun: (inp) => this.spawnManagedHarness(inp) }, runId, text, options);
   }
 
   async abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord> {
@@ -341,7 +341,8 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       if (handle.launchCommand) {
         this.#persistAndEmit({ ...initial, launchCommand: handle.launchCommand, updatedAt: new Date().toISOString() });
       }
-      void handle.sendPrompt({ text: input.prompt }).catch((err: unknown) => this.#handleAsyncPromptFailure(initial.runId, err));
+      const promptPayload = input.attachments?.length ? { text: input.prompt, attachments: input.attachments } : { text: input.prompt };
+      void handle.sendPrompt(promptPayload).catch((err: unknown) => this.#handleAsyncPromptFailure(initial.runId, err));
       return handle;
     } catch (err) {
       if (!this.#activeRuns.has(initial.runId)) releaseManagedAgyLease({ releaseAgyLease });
@@ -432,7 +433,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     }
   }
 
-  #popPendingSteer(runId: string): string | undefined {
+  #popPendingSteer(runId: string): { text: string; attachments?: readonly ImageAttachment[] } | undefined {
     const queue = this.#pendingSteers.get(runId);
     if (!queue || queue.length === 0) return undefined;
     const next = queue.shift();
@@ -440,11 +441,11 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     return next;
   }
 
-  #dispatchQueuedSteer(runId: string, run: ManagedHarnessRunRecord, text: string, nowIso: string): void {
+  #dispatchQueuedSteer(runId: string, run: ManagedHarnessRunRecord, item: { text: string; attachments?: readonly ImageAttachment[] }, nowIso: string): void {
     const active = this.#activeRuns.get(runId);
     if (!active) return;
     this.#persistAndEmit({ ...run, updatedAt: nowIso });
-    void active.handle.sendPrompt({ text }).catch((err: unknown) => {
+    void active.handle.sendPrompt(item).catch((err: unknown) => {
       if (this.#closing) return;
       const latest = this.getManagedHarness(runId) ?? run;
       if (isTerminalStatus(latest.status)) return;

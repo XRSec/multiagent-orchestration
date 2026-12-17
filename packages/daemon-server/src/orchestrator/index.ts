@@ -15,7 +15,7 @@ import { BrokerCompanionSessionRunner, CompanionDistillerService, CompanionSessi
 import { SideQuestionService, type SideQuestionPromptExecutor } from '../blackboard/side-question-service.ts';
 import type {
   BlackboardDigestRecord, BlackboardPageResult, CallbackDeliveryRecord, CallbackRegistrationResult, CapabilitiesSnapshot, CapabilityProbePaths, CastorProbeResult,
-  ChatMessageRecord, CompactAndLearnResult, ContinueManagedHarnessResult, ConversationBlackboardSnapshot, ConversationCompanionSnapshot, ListMessagesInput,
+  ChatMessageRecord, CompactAndLearnResult, ContinueManagedHarnessOptions, ContinueManagedHarnessResult, ConversationBlackboardSnapshot, ConversationCompanionSnapshot, ListMessagesInput,
   ConversationExpertRuntimeSnapshot, ConversationQueueItem, ConversationRecord, CreateBlackboardDigestInput, CreateConversationInput, CreateRoutineInput,
   CreateTaskHandoffInput, CreateThreadInput, DaemonHealthSnapshot, DaemonServiceFacade, DaemonStopOptions, DaemonStreamEnvelope,
   DaemonWorkflowBlackboardFacade, DaemonGroupSettingsFacade, DeleteConversationResult, DeletePartnerResult, DiscoveredPluginsSnapshot, DiscoveredSkillSummary,
@@ -28,7 +28,7 @@ import type {
   RestartBrokerResult, RestoreBundledGroupsInput, RestoreBundledGroupsResult, RestoreBundledPartnersInput, RestoreBundledPartnersResult, RewindCommitInput,
   RewindCommitResult, RewindPreviewInput, RewindPreviewResult, RoutineRecord, SelfOwnedMcpServerEntry, SelfOwnedSkillDetail, SelfOwnedSkillSummary,
   SetDistillModeInput, SetDistillModeResult, SideQuestionInput, SideQuestionResult, SideQuestionStreamCallbacks, SkillPoolKind, SkillSyncUpdateResult,
-  SkillUpdatesSnapshot, SourceSessionTrajectoryReader, SpawnManagedHarnessInput, SteerManagedHarnessResult, TaskHandoffRecord, TestCallbackRequest,
+  SkillUpdatesSnapshot, SourceSessionTrajectoryReader, SpawnManagedHarnessInput, SteerManagedHarnessOptions, SteerManagedHarnessResult, TaskHandoffRecord, TestCallbackRequest,
   TopicThreadRecord, UpdateConversationInput, UpdateConversationQueueItemInput, UpdateConversationRuntimeConfigInput, UpdateEnginePathsInput,
   UpdateRoutineInput, UpdateWorkbenchSettingsInput, UpsertCapabilityMcpInput, UpsertCapabilitySkillInput, UpsertPartnerWithGrantsInput, WorkbenchSettings,
 } from '../contracts.ts';
@@ -457,8 +457,8 @@ export class MbotDaemonService implements DaemonServiceFacade {
   }
   listManagedHarnesses(conversationId?: string): ManagedHarnessRunRecord[] { return this.managedHarnessManager.listManagedHarnesses(conversationId); }
   getManagedHarness(runId: string): ManagedHarnessRunRecord | undefined { return this.managedHarnessManager.getManagedHarness(runId); }
-  steerManagedHarness(runId: string, text: string): Promise<SteerManagedHarnessResult> { return this.managedHarnessManager.steerManagedHarness(runId, text); }
-  continueManagedHarness(runId: string, text: string): Promise<ContinueManagedHarnessResult> { return this.managedHarnessManager.continueManagedHarness(runId, text); }
+  steerManagedHarness(runId: string, text: string, options?: SteerManagedHarnessOptions): Promise<SteerManagedHarnessResult> { return this.managedHarnessManager.steerManagedHarness(runId, text, options); }
+  continueManagedHarness(runId: string, text: string, options?: ContinueManagedHarnessOptions): Promise<ContinueManagedHarnessResult> { return this.managedHarnessManager.continueManagedHarness(runId, text, options); }
   abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord> { return this.managedHarnessManager.abortManagedHarness(runId); }
   waitManagedHarnesses(runIds: readonly string[], timeoutMs?: number): Promise<ManagedHarnessRunRecord[]> { return this.managedHarnessManager.waitManagedHarnesses(runIds, timeoutMs); }
 

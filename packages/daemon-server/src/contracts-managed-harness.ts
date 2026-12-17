@@ -8,11 +8,13 @@ import { z } from 'zod';
 import {
   EffortLevelSchema,
   HarnessIdSchema,
+  ImageAttachmentSchema,
   NormalizedToolCallSchema,
   SessionPermissionModeSchema,
   type EffortLevel,
   type HarnessId,
   type HarnessLaunchCommand,
+  type ImageAttachment,
   type NormalizedToolCall,
   type SessionPermissionMode,
 } from '@multiagent/agent-bridge/contracts';
@@ -131,6 +133,7 @@ export const SpawnManagedHarnessBodySchema = z.object({
   role: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).optional(),
   prompt: z.string().trim().min(1),
+  attachments: z.array(ImageAttachmentSchema).max(6).optional(),
   cwd: z.string().trim().min(1).optional(),
   model: z.string().trim().min(1).nullable().optional(),
   providerId: z.string().trim().min(1).nullable().optional(),
@@ -155,6 +158,7 @@ export interface SpawnManagedHarnessInput {
   readonly role?: string;
   readonly title?: string;
   readonly prompt: string;
+  readonly attachments?: readonly ImageAttachment[];
   readonly cwd?: string;
   readonly model?: string | null;
   readonly providerId?: string | null;
@@ -172,8 +176,21 @@ export interface SpawnManagedHarnessInput {
   readonly callback?: TaskCallbackRequest;
 }
 
+export interface ContinueManagedHarnessOptions {
+  readonly model?: string | null;
+  readonly effort?: EffortLevel | null;
+  readonly harness?: HarnessId;
+  readonly attachments?: readonly ImageAttachment[];
+}
+
 export const ContinueManagedHarnessBodySchema = z.object({
-  text: z.string().trim().min(1),
+  text: z.string().max(100_000).default(''),
+  model: z.string().trim().min(1).nullable().optional(),
+  effort: EffortLevelSchema.nullable().optional(),
+  harness: HarnessIdSchema.optional(),
+  attachments: z.array(ImageAttachmentSchema).max(6).optional(),
+}).refine((d) => d.text.trim().length > 0 || (d.attachments?.length ?? 0) > 0, {
+  message: 'Continuation text or attachments must be non-empty.',
 });
 
 export interface ContinueManagedHarnessResult {
@@ -183,8 +200,16 @@ export interface ContinueManagedHarnessResult {
   readonly steerResult?: SteerManagedHarnessResult;
 }
 
+export interface SteerManagedHarnessOptions {
+  readonly queueOnFallback?: boolean;
+  readonly attachments?: readonly ImageAttachment[];
+}
+
 export const SteerManagedHarnessBodySchema = z.object({
-  text: z.string().trim().min(1),
+  text: z.string().max(100_000).default(''),
+  attachments: z.array(ImageAttachmentSchema).max(6).optional(),
+}).refine((d) => d.text.trim().length > 0 || (d.attachments?.length ?? 0) > 0, {
+  message: 'Steer text or attachments must be non-empty.',
 });
 
 export interface SteerManagedHarnessResult {
@@ -198,8 +223,8 @@ export interface DaemonManagedHarnessFacade {
   spawnManagedHarness(input: SpawnManagedHarnessInput): Promise<ManagedHarnessRunRecord>;
   listManagedHarnesses(conversationId?: string): ManagedHarnessRunRecord[];
   getManagedHarness(runId: string): ManagedHarnessRunRecord | undefined;
-  steerManagedHarness(runId: string, text: string): Promise<SteerManagedHarnessResult>;
-  continueManagedHarness?(runId: string, text: string): Promise<ContinueManagedHarnessResult>;
+  steerManagedHarness(runId: string, text: string, options?: SteerManagedHarnessOptions): Promise<SteerManagedHarnessResult>;
+  continueManagedHarness?(runId: string, text: string, options?: ContinueManagedHarnessOptions): Promise<ContinueManagedHarnessResult>;
   abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord>;
   waitManagedHarnesses(runIds: readonly string[], timeoutMs?: number): Promise<ManagedHarnessRunRecord[]>;
 }

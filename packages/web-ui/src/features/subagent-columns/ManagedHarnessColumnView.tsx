@@ -4,21 +4,26 @@
  * Exports/Usage: Export ManagedHarnessColumnView and ManagedHarnessColumnViewProps from './ManagedHarnessColumnView.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SubagentConversationPrimitives.tsx.
  */
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Link2, Send, ShieldCheck, Square, X } from 'lucide-react';
+import { AlertCircle, Link2, Lock, ShieldCheck, X } from 'lucide-react';
 import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, showToast, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
 import type {
+  EffortLevel,
   HarnessId,
+  ImageAttachment,
   ManagedHarnessModelSource,
   ManagedHarnessRunRecord,
   ManagedHarnessRunStatus,
   SubagentPaneEntry,
 } from '../../types/index.ts';
+import { ChatComposerShell } from '../composer/ChatComposerShell.tsx';
+import { useImageAttachments } from '../composer/useImageAttachments.ts';
+import { UnifiedModelSelector } from '../model-selector/index.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
 import { ThinkingFold } from '../chat/ThinkingFold.tsx';
 import { StepCallRow, getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
@@ -220,35 +225,41 @@ function resolveSteerFeedback(outcome: 'injected' | 'fallback_queued' | 'not_run
   return reason || i18n.t('workspace:subagent.steerNotRunning');
 }
 
-function useManagedSteerActions(run: ManagedHarnessRunRecord) {
+function useManagedSteerActions(run: ManagedHarnessRunRecord, clearAttachments: () => void) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [aborting, setAborting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [selectedHarness, setSelectedHarness] = useState<HarnessId>(run.harness);
+  const [selectedModel, setSelectedModel] = useState<string | null>(run.requestedModel ?? run.resolvedModel ?? null);
+  const [selectedEffort, setSelectedEffort] = useState<EffortLevel>(run.effortLevel);
   const isRunning = run.status === 'running';
 
   useEffect(() => {
     setFeedback(null);
-  }, [run.runId]);
+    setSelectedHarness(run.harness);
+    setSelectedModel(run.requestedModel ?? run.resolvedModel ?? null);
+    setSelectedEffort(run.effortLevel);
+  }, [run.runId, run.harness, run.requestedModel, run.resolvedModel, run.effortLevel]);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
+  const handleSubmit = (attachments: readonly ImageAttachment[]): void => {
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
+    if ((!trimmed && attachments.length === 0) || sending) return;
+    const effectiveText = trimmed || i18n.t('workspace:subagent.imageFallbackPrompt');
     setSending(true);
     setFeedback(null);
     const req = isRunning
-      ? daemonStore.steerManagedHarness(run.runId, trimmed).then((res) => {
-          setText('');
-          setFeedback(resolveSteerFeedback(res.outcome, res.reason));
+      ? daemonStore.steerManagedHarness(run.runId, effectiveText, attachments.length > 0 ? { attachments } : undefined).then((res) => {
+          setText(''); clearAttachments(); setFeedback(resolveSteerFeedback(res.outcome, res.reason));
         })
-      : daemonStore.continueManagedHarness(run.runId, trimmed).then((res) => {
-          setText('');
+      : daemonStore.continueManagedHarness(run.runId, effectiveText, {
+          model: selectedModel, effort: selectedEffort, harness: selectedHarness,
+          ...(attachments.length > 0 ? { attachments } : {}),
+        }).then((res) => {
+          setText(''); clearAttachments();
           setFeedback(res.outcome === 'steered' ? i18n.t('workspace:subagent.steerInjected') : i18n.t('workspace:subagent.continuedSubsession'));
         });
-    void req
-      .catch((err) => setFeedback(err instanceof Error ? err.message : i18n.t('workspace:subagent.steerSendFailed')))
-      .finally(() => setSending(false));
+    void req.catch((err) => setFeedback(err instanceof Error ? err.message : i18n.t('workspace:subagent.steerSendFailed'))).finally(() => setSending(false));
   };
 
   const handleAbort = (): void => {
@@ -257,64 +268,101 @@ function useManagedSteerActions(run: ManagedHarnessRunRecord) {
     void daemonStore.abortManagedHarness(run.runId).finally(() => setAborting(false));
   };
 
-  return { text, setText, sending, aborting, feedback, handleSubmit, handleAbort };
+  return {
+    text, setText, sending, aborting, feedback,
+    selectedHarness, setSelectedHarness, selectedModel, setSelectedModel, selectedEffort, setSelectedEffort,
+    handleSubmit, handleAbort,
+  };
 }
 
 function resolveManagedControlsCopy(isRunning: boolean, sending: boolean): {
-  placeholder: string;
-  ariaLabel: string;
-  submitLabel: string;
-  submitTestId: string;
+  placeholder: string; ariaLabel: string; submitLabel: string; submitTestId: string;
 } {
   if (isRunning) {
     return {
-      placeholder: i18n.t('workspace:subagent.steerPlaceholder'),
-      ariaLabel: i18n.t('workspace:subagent.steerAria'),
-      submitLabel: sending ? i18n.t('workspace:subagent.sending') : i18n.t('workspace:subagent.steerBtn'),
-      submitTestId: 'managed-harness-steer-submit',
+      placeholder: i18n.t('workspace:subagent.steerPlaceholder'), ariaLabel: i18n.t('workspace:subagent.steerAria'),
+      submitLabel: sending ? i18n.t('workspace:subagent.sending') : i18n.t('workspace:subagent.steerBtn'), submitTestId: 'managed-harness-steer-submit',
     };
   }
   return {
-    placeholder: i18n.t('workspace:subagent.continuePlaceholder'),
-    ariaLabel: i18n.t('workspace:subagent.continueAria'),
-    submitLabel: sending ? i18n.t('workspace:subagent.sending') : i18n.t('workspace:subagent.continueBtn'),
-    submitTestId: 'managed-harness-continue-btn',
+    placeholder: i18n.t('workspace:subagent.continuePlaceholder'), ariaLabel: i18n.t('workspace:subagent.continueAria'),
+    submitLabel: sending ? i18n.t('workspace:subagent.sending') : i18n.t('workspace:subagent.continueBtn'), submitTestId: 'managed-harness-continue-btn',
   };
+}
+
+function ManagedModelSlot(props: {
+  readonly run: ManagedHarnessRunRecord;
+  readonly isRunning: boolean;
+  readonly disabled: boolean;
+  readonly selectedHarness: HarnessId;
+  readonly selectedModel: string | null;
+  readonly selectedEffort: EffortLevel;
+  readonly onChange: (patch: { engine?: HarnessId; modelId?: string | null; effortLevel?: EffortLevel | null }) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  if (props.isRunning) {
+    return (
+      <span className="mbot-chat-shell__locked-model" title={t('subagent.modelLockedHint')} data-testid="managed-harness-model-locked">
+        <Lock size={10} aria-hidden="true" /><span>{props.run.resolvedModel}</span>
+      </span>
+    );
+  }
+  return (
+    <div data-testid="managed-harness-model-select">
+      <UnifiedModelSelector
+        compact allowNull={false} placement="top" align="right"
+        engine={props.selectedHarness} engineFilter="all"
+        modelId={props.selectedModel} effortLevel={props.selectedEffort}
+        disabled={props.disabled} onChange={props.onChange}
+      />
+    </div>
+  );
 }
 
 function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
   const { t } = useTranslation('workspace');
-  const ctl = useManagedSteerActions(run);
+  const img = useImageAttachments();
+  const ctl = useManagedSteerActions(run, img.clearAttachments);
   const isRunning = run.status === 'running';
   const hasActiveTools = run.toolCalls.some((c) => c.status === 'running' || c.status === 'pending');
   if (!isRunning && !hasActiveTools && !run.externalSessionId) return null;
   const copy = resolveManagedControlsCopy(isRunning, ctl.sending);
+  const canSubmit = (ctl.text.trim().length > 0 || img.attachments.length > 0) && !ctl.sending;
 
   return (
     <div className="mbot-managed-pane__controls" data-testid="managed-harness-controls">
-      <form className="mbot-managed-pane__steer-form" onSubmit={ctl.handleSubmit}>
-        <input
-          type="text"
-          className="mbot-managed-pane__steer-input"
-          value={ctl.text}
-          onChange={(e) => ctl.setText(e.target.value)}
-          placeholder={copy.placeholder}
-          aria-label={copy.ariaLabel}
-          disabled={ctl.sending}
-          data-testid="managed-harness-steer-input"
-        />
-        <Button type="submit" variant="primary" size="sm" disabled={!ctl.text.trim() || ctl.sending} data-testid={copy.submitTestId}>
-          <Send size={12} aria-hidden="true" />
-          <span>{copy.submitLabel}</span>
-        </Button>
-        {isRunning || hasActiveTools ? (
-          <Button type="button" variant="danger" size="sm" disabled={ctl.aborting} onClick={ctl.handleAbort} data-testid="managed-harness-abort-btn">
-            <Square size={11} aria-hidden="true" />
-            <span>{ctl.aborting ? t('subagent.stopping') : t('subagent.stop')}</span>
-          </Button>
-        ) : null}
-      </form>
-      {ctl.feedback ? <div className="mbot-managed-pane__feedback">{ctl.feedback}</div> : null}
+      <ChatComposerShell
+        editorTestId="managed-harness-steer-input"
+        value={ctl.text}
+        placeholder={copy.placeholder}
+        ariaLabel={copy.ariaLabel}
+        disabled={ctl.sending}
+        loading={ctl.sending}
+        canSubmit={canSubmit}
+        enableAttachments
+        imageAttachments={img}
+        rightToolbarSlot={
+          <ManagedModelSlot
+            run={run} isRunning={isRunning || hasActiveTools} disabled={ctl.sending}
+            selectedHarness={ctl.selectedHarness} selectedModel={ctl.selectedModel} selectedEffort={ctl.selectedEffort}
+            onChange={(patch) => {
+              if (patch.engine) ctl.setSelectedHarness(patch.engine);
+              if (patch.modelId !== undefined) ctl.setSelectedModel(patch.modelId);
+              if (patch.effortLevel) ctl.setSelectedEffort(patch.effortLevel);
+            }}
+          />
+        }
+        submitLabel={copy.submitLabel}
+        submitTestId={copy.submitTestId}
+        showStopButton={isRunning || hasActiveTools}
+        stopDisabled={ctl.aborting}
+        stopLabel={ctl.aborting ? t('subagent.stopping') : t('subagent.stop')}
+        stopTestId="managed-harness-abort-btn"
+        bottomNoticeSlot={ctl.feedback ? <div className="mbot-managed-pane__feedback">{ctl.feedback}</div> : null}
+        onChange={ctl.setText}
+        onSubmit={() => ctl.handleSubmit(img.attachments)}
+        onStop={ctl.handleAbort}
+      />
     </div>
   );
 }

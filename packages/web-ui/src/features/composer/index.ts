@@ -53,6 +53,7 @@ export {
 } from './composerModel.ts';
 export { ComposerLinkRefStrip } from './ComposerLinkRefStrip.tsx';
 export { ComposerRichEditor } from './ComposerRichEditor.tsx';
+export { ChatComposerShell, type ChatComposerImageAttachments, type ChatComposerShellProps } from './ChatComposerShell.tsx';
 export type {
   ComposerEditorElement,
   ComposerEditorHandle,

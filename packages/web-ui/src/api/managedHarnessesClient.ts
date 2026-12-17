@@ -5,6 +5,9 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ../types/index.ts.
  */
 import type {
+  EffortLevel,
+  HarnessId,
+  ImageAttachment,
   ManagedHarnessContinueResponse,
   ManagedHarnessRunResponse,
   ManagedHarnessSteerResponse,
@@ -74,19 +77,32 @@ export function getManagedHarnessRun(
   return requestManagedHarnessJson<ManagedHarnessRunResponse>(baseUrl, path, { method: 'GET', signal }, fetchFn);
 }
 
+export interface SteerManagedHarnessRequestOptions {
+  readonly attachments?: readonly ImageAttachment[];
+}
+
+export interface ContinueManagedHarnessRequestOptions {
+  readonly model?: string | null;
+  readonly effort?: EffortLevel | null;
+  readonly harness?: HarnessId;
+  readonly attachments?: readonly ImageAttachment[];
+}
+
 export function steerManagedHarnessRun(
   baseUrl: string,
   runId: string,
   text: string,
-  fetchFn?: typeof globalThis.fetch,
+  optionsOrFetch?: SteerManagedHarnessRequestOptions | typeof globalThis.fetch,
+  fetchFnArg?: typeof globalThis.fetch,
 ): Promise<ManagedHarnessSteerResponse> {
+  const fetchFn = typeof optionsOrFetch === 'function' ? optionsOrFetch : fetchFnArg;
+  const opts = typeof optionsOrFetch === 'function' ? undefined : optionsOrFetch;
+  const body = {
+    text,
+    ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+  };
   const path = `/api/managed-harnesses/${encodeURIComponent(runId)}/steer`;
-  return requestManagedHarnessJson<ManagedHarnessSteerResponse>(
-    baseUrl,
-    path,
-    { method: 'POST', body: JSON.stringify({ text }) },
-    fetchFn,
-  );
+  return requestManagedHarnessJson<ManagedHarnessSteerResponse>(baseUrl, path, { method: 'POST', body: JSON.stringify(body) }, fetchFn);
 }
 
 export function abortManagedHarnessRun(
@@ -102,13 +118,18 @@ export function continueManagedHarnessRun(
   baseUrl: string,
   runId: string,
   text: string,
-  fetchFn?: typeof globalThis.fetch,
+  optionsOrFetch?: ContinueManagedHarnessRequestOptions | typeof globalThis.fetch,
+  fetchFnArg?: typeof globalThis.fetch,
 ): Promise<ManagedHarnessContinueResponse> {
+  const fetchFn = typeof optionsOrFetch === 'function' ? optionsOrFetch : fetchFnArg;
+  const opts = typeof optionsOrFetch === 'function' ? undefined : optionsOrFetch;
+  const body = {
+    text,
+    ...(opts?.model !== undefined ? { model: opts.model } : {}),
+    ...(opts?.effort !== undefined ? { effort: opts.effort } : {}),
+    ...(opts?.harness !== undefined ? { harness: opts.harness } : {}),
+    ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+  };
   const path = `/api/managed-harnesses/${encodeURIComponent(runId)}/continue`;
-  return requestManagedHarnessJson<ManagedHarnessContinueResponse>(
-    baseUrl,
-    path,
-    { method: 'POST', body: JSON.stringify({ text }) },
-    fetchFn,
-  );
+  return requestManagedHarnessJson<ManagedHarnessContinueResponse>(baseUrl, path, { method: 'POST', body: JSON.stringify(body) }, fetchFn);
 }

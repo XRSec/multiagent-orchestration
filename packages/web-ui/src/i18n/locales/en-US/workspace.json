@@ -173,6 +173,8 @@
     "continueBtn": "Continue",
     "stopping": "Stopping",
     "stop": "Stop",
+    "modelLockedHint": "Model is locked while running; you can switch models once finished to continue",
+    "imageFallbackPrompt": "Please review the attached image(s) and continue.",
     "managedNotFound": "Managed child Harness record not found ({{runId}})",
     "collapsePrompt": "Collapse prompt",
     "expandPrompt": "Expand all",

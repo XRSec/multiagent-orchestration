@@ -9,6 +9,8 @@ import {
   continueManagedHarnessRun,
   listConversationManagedHarnesses,
   steerManagedHarnessRun,
+  type ContinueManagedHarnessRequestOptions,
+  type SteerManagedHarnessRequestOptions,
 } from '../api/managedHarnessesClient.ts';
 import type {
   ManagedHarnessContinueResponse,
@@ -22,9 +24,9 @@ import { setConversationManagedHarnesses, upsertManagedHarnessRun } from './mana
 
 export interface ManagedHarnessStoreActions {
   loadManagedHarnesses(conversationId: string): Promise<ManagedHarnessRunRecord[]>;
-  steerManagedHarness(runId: string, text: string): Promise<ManagedHarnessSteerResponse>;
+  steerManagedHarness(runId: string, text: string, options?: SteerManagedHarnessRequestOptions): Promise<ManagedHarnessSteerResponse>;
   abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord>;
-  continueManagedHarness(runId: string, text: string): Promise<ManagedHarnessContinueResponse>;
+  continueManagedHarness(runId: string, text: string, options?: ContinueManagedHarnessRequestOptions): Promise<ManagedHarnessContinueResponse>;
   openManagedHarnessPane(run: ManagedHarnessRunRecord): void;
 }
 
@@ -69,8 +71,8 @@ export function buildManagedHarnessActions(rt: StoreRuntime): ManagedHarnessStor
       rt.setState((prev) => setConversationManagedHarnesses(prev, conversationId, runs));
       return runs;
     },
-    async steerManagedHarness(runId, text) {
-      return steerManagedHarnessRun(resolveBaseUrl(rt), runId, text);
+    async steerManagedHarness(runId, text, options) {
+      return steerManagedHarnessRun(resolveBaseUrl(rt), runId, text, options);
     },
     async abortManagedHarness(runId) {
       const res = await abortManagedHarnessRun(resolveBaseUrl(rt), runId);
@@ -79,8 +81,8 @@ export function buildManagedHarnessActions(rt: StoreRuntime): ManagedHarnessStor
       }
       return res.run;
     },
-    async continueManagedHarness(runId, text) {
-      const res = await continueManagedHarnessRun(resolveBaseUrl(rt), runId, text);
+    async continueManagedHarness(runId, text, options) {
+      const res = await continueManagedHarnessRun(resolveBaseUrl(rt), runId, text, options);
       rt.setState((prev) => {
         let nextState = res.run ? upsertManagedHarnessRun(prev, res.run) : prev;
         if (res.outcome === 'continued' && res.runId && res.runId !== runId) {

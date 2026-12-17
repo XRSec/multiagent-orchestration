@@ -36,13 +36,21 @@ function buildManagedHarnessActionRoutes(
     }),
     route('POST', '/api/managed-harnesses/:runId/steer', async ({ req, res }, params) => {
       const body = parseSchema(SteerManagedHarnessBodySchema, await readJsonBody(req));
-      const result = await facade.steerManagedHarness(params.runId, body.text);
+      const opts = body.attachments?.length ? { attachments: body.attachments } : undefined;
+      const result = await facade.steerManagedHarness(params.runId, body.text ?? '', opts);
       sendJson(res, 200, { ok: true, data: result });
     }),
     route('POST', '/api/managed-harnesses/:runId/continue', async ({ req, res }, params) => {
       if (!facade.continueManagedHarness) throw new Error('Managed harness continuation is unavailable.');
       const body = parseSchema(ContinueManagedHarnessBodySchema, await readJsonBody(req));
-      sendJson(res, 200, { ok: true, data: await facade.continueManagedHarness(params.runId, body.text) });
+      const opts = {
+        ...(body.model !== undefined ? { model: body.model } : {}),
+        ...(body.effort !== undefined ? { effort: body.effort } : {}),
+        ...(body.harness !== undefined ? { harness: body.harness } : {}),
+        ...(body.attachments?.length ? { attachments: body.attachments } : {}),
+      };
+      const hasOpts = Object.keys(opts).length > 0;
+      sendJson(res, 200, { ok: true, data: await facade.continueManagedHarness(params.runId, body.text ?? '', hasOpts ? opts : undefined) });
     }),
     route('POST', '/api/managed-harnesses/:runId/abort', async ({ res }, params) => {
       const run = await facade.abortManagedHarness(params.runId);

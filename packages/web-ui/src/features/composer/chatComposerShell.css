@@ -1,0 +1,129 @@
+/**
+ * Purpose: Shared lightweight TipTap composer shell styles for /btw, managed child harnesses, and thread fallback inputs.
+ * Context: Reuses Cindy opaque design tokens from src/styles/tokens.css without backdrop-filter blur.
+ * Exports/Usage: Imported by ChatComposerShell.tsx.
+ * Prerequisites: src/styles/tokens.css and ./composerRichEditor.css.
+ */
+
+.mbot-chat-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-chat-shell__box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px 7px 11px;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+
+.mbot-chat-shell__box:focus-within {
+  border-color: var(--focus-ring);
+}
+
+.mbot-chat-shell__editor-wrap {
+  min-width: 0;
+  width: 100%;
+}
+
+.mbot-chat-shell__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  flex-wrap: wrap;
+}
+
+.mbot-chat-shell__tools-left,
+.mbot-chat-shell__tools-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mbot-chat-shell__tools-right {
+  margin-left: auto;
+}
+
+.mbot-chat-shell__action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-keycap);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--motion-instant), opacity var(--motion-instant);
+}
+
+.mbot-chat-shell__action-btn--labeled {
+  padding: 0 9px;
+}
+
+.mbot-chat-shell__send {
+  background-color: var(--accent-cta-bg);
+  color: var(--accent-cta-fg);
+}
+
+.mbot-chat-shell__send:hover:not(:disabled) {
+  background-color: var(--accent-cta-hover);
+}
+
+.mbot-chat-shell__send:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.mbot-chat-shell__stop {
+  background-color: var(--status-danger);
+  color: var(--text-inverse);
+}
+
+.mbot-chat-shell__stop:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.mbot-chat-shell__stop:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mbot-chat-shell__locked-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-chat-shell__notice {
+  padding-left: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}

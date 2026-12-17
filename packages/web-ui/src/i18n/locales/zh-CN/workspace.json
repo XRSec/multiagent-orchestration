@@ -173,6 +173,8 @@
     "continueBtn": "继续对话",
     "stopping": "停止中",
     "stop": "停止",
+    "modelLockedHint": "运行中锁定当前模型，完成后可切换模型继续对话",
+    "imageFallbackPrompt": "请结合附图继续处理。",
     "managedNotFound": "未找到托管子 Harness 记录（{{runId}}）",
     "collapsePrompt": "收起指令",
     "expandPrompt": "展开全部",

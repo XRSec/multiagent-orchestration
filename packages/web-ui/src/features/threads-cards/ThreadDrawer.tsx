@@ -14,8 +14,8 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MessageSquareText, Send, X } from 'lucide-react';
-import { Badge, Button, Textarea } from '../../components/ui/index.ts';
+import { MessageSquareText, X } from 'lucide-react';
+import { Badge, Button } from '../../components/ui/index.ts';
 import {
   THREAD_DRAWER_WIDTH_MAX,
   THREAD_DRAWER_WIDTH_MIN,
@@ -23,11 +23,8 @@ import {
   useDaemonStore,
 } from '../../store/daemonStore.ts';
 import { toScopeKey, type ChatMessageRecord, type TopicThreadRecord } from '../../types/index.ts';
-import {
-  isMobileTouchComposerRuntime,
-  resolveComposerEnterKeyHint,
-  shouldSubmitComposerOnEnter,
-} from '../composer/mobileEnterPolicy.ts';
+import { ChatComposerShell } from '../composer/ChatComposerShell.tsx';
+import { isMobileTouchComposerRuntime } from '../composer/mobileEnterPolicy.ts';
 import {
   formatClockTime,
   resolvePartnerLabel,
@@ -142,47 +139,33 @@ function FallbackThreadComposer({ conversationId, threadId }: { conversationId: 
   const draft = useDaemonStore((s) => s.draftsByScope[scopeKey]) ?? '';
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const composingRef = useRef(false);
   const isMobileTouch = isMobileTouchComposerRuntime();
 
-  const handleSend = async (): Promise<void> => {
+  const handleSend = (): void => {
     const content = draft.trim();
     if (!content || sending) return;
     setSending(true);
     setErrorMsg(null);
-    try {
-      await daemonStore.sendMessage({ conversationId, threadId, content });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : t('threads.drawer.sendFailed'));
-    } finally {
-      setSending(false);
-    }
+    void daemonStore.sendMessage({ conversationId, threadId, content })
+      .catch((err) => setErrorMsg(err instanceof Error ? err.message : t('threads.drawer.sendFailed')))
+      .finally(() => setSending(false));
   };
 
   return (
-    <div className="mbot-thread-drawer__composer-box">
-      <Textarea
-        rows={2}
-        placeholder={t('threads.drawer.placeholder')}
-        enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)}
-        aria-label={t('threads.drawer.inputAria')}
-        value={draft}
-        disabled={sending}
-        onChange={(e) => daemonStore.setDraft(conversationId, threadId, e.target.value)}
-        onCompositionStart={() => { composingRef.current = true; }}
-        onCompositionEnd={() => { composingRef.current = false; }}
-        onKeyDown={(e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-          if (shouldSubmitComposerOnEnter(e, composingRef.current)) { e.preventDefault(); void handleSend(); }
-        }}
-      />
-      <div className="mbot-thread-drawer__composer-actions">
-        <span className="mbot-thread-drawer__hint">{isMobileTouch ? t('threads.drawer.hintTouch') : t('threads.drawer.hintDesktop')}</span>
-        <Button size="xs" variant="cta" loading={sending} disabled={draft.trim().length === 0} onClick={() => void handleSend()}>
-          <Send size={12} aria-hidden="true" /><span>{t('threads.drawer.send')}</span>
-        </Button>
-      </div>
-      {errorMsg ? <div className="mbot-thread-drawer__err">{errorMsg}</div> : null}
-    </div>
+    <ChatComposerShell
+      wrapperClassName="mbot-thread-drawer__composer-box"
+      value={draft}
+      placeholder={t('threads.drawer.placeholder')}
+      ariaLabel={t('threads.drawer.inputAria')}
+      disabled={sending}
+      loading={sending}
+      canSubmit={draft.trim().length > 0 && !sending}
+      leftToolbarSlot={<span className="mbot-thread-drawer__hint">{isMobileTouch ? t('threads.drawer.hintTouch') : t('threads.drawer.hintDesktop')}</span>}
+      submitLabel={t('threads.drawer.send')}
+      bottomNoticeSlot={errorMsg ? <div className="mbot-thread-drawer__err">{errorMsg}</div> : null}
+      onChange={(next) => daemonStore.setDraft(conversationId, threadId, next)}
+      onSubmit={handleSend}
+    />
   );
 }
 
