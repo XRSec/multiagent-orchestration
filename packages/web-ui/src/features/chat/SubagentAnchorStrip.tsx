@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ./trajectoryModel.ts, ./SubagentNestedTrace.tsx.
  */
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, ArrowRight, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
 import { countNestedSubagents } from '../../store/subagentPaneSelectors.ts';
@@ -68,6 +69,7 @@ function AnchorCardBadges({
   nestedCount: number;
   durationLabel: string;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <span className="mbot-subagent-anchor__left">
       {renderAnchorLeadIcon(summary.status)}
@@ -75,8 +77,8 @@ function AnchorCardBadges({
         {summary.isDefine ? `define · ${summary.roleLabel}` : summary.roleLabel}
       </Badge>
       {summary.modelLabel ? <Badge tone="outline" size="xs" mono>{summary.modelLabel}</Badge> : null}
-      {summary.childToolCount > 0 ? <Badge tone="neutral" size="xs">{summary.childToolCount} 步工具</Badge> : null}
-      {nestedCount > 0 ? <Badge tone="thinking" size="xs">含 {nestedCount} 个子代理</Badge> : null}
+      {summary.childToolCount > 0 ? <Badge tone="neutral" size="xs">{t('trajectory.subagentToolSteps', { count: summary.childToolCount })}</Badge> : null}
+      {nestedCount > 0 ? <Badge tone="thinking" size="xs">{t('trajectory.nestedSubagents', { count: nestedCount })}</Badge> : null}
       {durationLabel ? <span className="mbot-step-row__duration">{durationLabel}</span> : null}
     </span>
   );
@@ -97,6 +99,7 @@ function AnchorCardButton({
   isSelected: boolean;
   onOpen: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <button
       type="button"
@@ -113,7 +116,7 @@ function AnchorCardButton({
           </Badge>
           {canOpen ? (
             <span className="mbot-subagent-anchor__cta">
-              <span>{isSelected ? '正在查看' : '进入查看'}</span>
+              <span>{isSelected ? t('trajectory.subagentSelected') : t('trajectory.subagentEnter')}</span>
               <ArrowRight size={11} aria-hidden="true" />
             </span>
           ) : null}
@@ -190,12 +193,13 @@ function AnchorCardExtras({
 }
 
 function AnchorQuickPeekToggle({ peekOpen, onToggle }: { peekOpen: boolean; onToggle: () => void }) {
+  const { t } = useTranslation('chat');
   return (
     <button
       type="button"
       className="mbot-subagent-anchor__peek"
-      aria-label={peekOpen ? '收起内联摘要' : '内联快速预览'}
-      title={peekOpen ? '收起内联摘要' : '内联快速预览'}
+      aria-label={peekOpen ? t('trajectory.collapseInlinePreview') : t('trajectory.expandInlinePreview')}
+      title={peekOpen ? t('trajectory.collapseInlinePreview') : t('trajectory.expandInlinePreview')}
       aria-expanded={peekOpen}
       onClick={(e) => { e.stopPropagation(); onToggle(); }}
     >

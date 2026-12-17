@@ -4,7 +4,9 @@
  * Exports/Usage: Export ComposerLinkRefStrip and ComposerLinkRefStripProps from './ComposerLinkRefStrip.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../file-viewer/*, ./composerQuoteStore.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { FileCode, X } from 'lucide-react';
+import '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { formatQuoteLocationLabel } from '../file-viewer/fileViewerLineQuote.ts';
 import { openFileViewer } from '../file-viewer/fileViewerStore.ts';
@@ -26,6 +28,7 @@ function formatShortQuotePath(filePath: string): string {
 }
 
 function ComposerFileQuoteChip({ quote }: { readonly quote: ComposerQuoteEntry }) {
+  const { t } = useTranslation('composer');
   const fullLabel = formatQuoteLocationLabel(quote.path, quote.startLine, quote.endLine);
   const shortLabel = formatQuoteLocationLabel(formatShortQuotePath(quote.path), quote.startLine, quote.endLine);
 
@@ -41,7 +44,7 @@ function ComposerFileQuoteChip({ quote }: { readonly quote: ComposerQuoteEntry }
       <button
         type="button"
         className="mbot-workbench-link-chip mbot-workbench-link-chip--composer"
-        title={`打开引用代码: ${fullLabel}`}
+        title={t('linkStrip.openQuoteTitle', { location: fullLabel })}
         onClick={handleOpen}
       >
         <span className="mbot-workbench-link-chip__icon" aria-hidden="true">
@@ -53,8 +56,8 @@ function ComposerFileQuoteChip({ quote }: { readonly quote: ComposerQuoteEntry }
       <button
         type="button"
         className="mbot-composer-link-item__remove"
-        aria-label={`移除代码引用 ${fullLabel}`}
-        title="移除此代码引用"
+        aria-label={t('linkStrip.removeQuoteAria', { location: fullLabel })}
+        title={t('linkStrip.removeQuoteTitle')}
         data-testid="composer-quote-ref-remove"
         onClick={(event) => {
           event.preventDefault();
@@ -69,6 +72,7 @@ function ComposerFileQuoteChip({ quote }: { readonly quote: ComposerQuoteEntry }
 }
 
 export function ComposerLinkRefStrip(_props: ComposerLinkRefStripProps) {
+  const { t } = useTranslation('composer');
   const quotes = useComposerQuotes();
   if (quotes.length === 0) return null;
 
@@ -76,7 +80,7 @@ export function ComposerLinkRefStrip(_props: ComposerLinkRefStripProps) {
     <div
       className="mbot-composer-link-strip"
       role="list"
-      aria-label="引用的代码片段"
+      aria-label={t('linkStrip.listAria')}
       data-testid="composer-link-ref-strip"
     >
       {quotes.map((quote) => (

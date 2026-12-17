@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../../types/index.ts, ../chat/askQuestionTimeline.ts, ../chat/InteractiveAskQuestionCard.tsx.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   isTrueMultiMemberGroupChat,
@@ -76,6 +77,7 @@ function PermissionAskDock({
 }: {
   ticket: PermissionTicketRecord; partnerName: string; compact: boolean;
 }) {
+  const { t } = useTranslation('composer');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   useEffect(() => { setSubmitting(false); setErrorMsg(null); }, [ticket.requestId]);
@@ -87,13 +89,13 @@ function PermissionAskDock({
         optionId: 'allow', answers: res.answers, ...(res.customText ? { customText: res.customText } : {}),
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '提交选择失败'); setSubmitting(false);
+      setErrorMsg(err instanceof Error ? err.message : t('askDock.submitError')); setSubmitting(false);
     }
   };
   const handleSkip = async () => {
     setSubmitting(true); setErrorMsg(null);
     try { await daemonStore.respondPermission(ticket.requestId, { cancelled: true }); }
-    catch (err) { setErrorMsg(err instanceof Error ? err.message : '跳过失败'); setSubmitting(false); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : t('askDock.skipError')); setSubmitting(false); }
   };
   return (
     <InteractiveAskQuestionCard
@@ -111,6 +113,7 @@ function SettledAskDock({
   questions: readonly StructuredAskQuestion[]; partnerName: string; isGroupChat: boolean;
   compact: boolean; onDismiss: (id: string) => void;
 }) {
+  const { t } = useTranslation('composer');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   useEffect(() => { setSubmitting(false); setErrorMsg(null); }, [message.id]);
@@ -124,7 +127,7 @@ function SettledAskDock({
       });
       onDismiss(message.id);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '发送选择失败'); setSubmitting(false);
+      setErrorMsg(err instanceof Error ? err.message : t('askDock.sendError')); setSubmitting(false);
     }
   };
   return (
@@ -166,13 +169,7 @@ export function ComposerAskQuestionDock({
   }, [pendingTicket, hasRunningTurn, messages, dismissedMsgIds, permissionsByConv, conversationId, threadId]);
 
   if (pendingTicket) {
-    return (
-      <PermissionAskDock
-        ticket={pendingTicket}
-        partnerName={resolvePermissionTargetPartnerName(pendingTicket, partners)}
-        compact={compact}
-      />
-    );
+    return <PermissionAskDock ticket={pendingTicket} partnerName={resolvePermissionTargetPartnerName(pendingTicket, partners)} compact={compact} />;
   }
   if (!settledMatch) return null;
   return (

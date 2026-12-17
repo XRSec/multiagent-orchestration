@@ -4,6 +4,7 @@
  * Exports/Usage: Export InteractiveAskQuestionCard, InteractiveAskQuestionCardProps, InteractiveAskQuestionSubmitPayload.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./askQuestionTimeline.ts, ./useAskQuestionStepper.ts, ./interactiveAskQuestion.css.
  */
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, HelpCircle, MessageSquarePlus } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { type StructuredAskOption, type StructuredAskQuestion } from './askQuestionTimeline.ts';
@@ -31,6 +32,7 @@ function AskOptionRow({
 }: {
   index: number; opt: StructuredAskOption; selected: boolean; focused: boolean; multiSelect: boolean; onSelect: () => void;
 }) {
+  const { t } = useTranslation('chat');
   const cls = `mbot-ask-card__opt${selected ? ' mbot-ask-card__opt--selected' : ''}${focused ? ' mbot-ask-card__opt--focused' : ''}`;
   return (
     <button
@@ -41,7 +43,7 @@ function AskOptionRow({
       <span className="mbot-ask-card__opt-body">
         <span className="mbot-ask-card__opt-row">
           <span className="mbot-ask-card__opt-label">{opt.label}</span>
-          {opt.recommended ? <span className="mbot-ask-card__rec">推荐</span> : null}
+          {opt.recommended ? <span className="mbot-ask-card__rec">{t('askQuestion.recommended')}</span> : null}
           {selected ? <Check size={13} aria-hidden="true" style={{ color: 'var(--focus-ring)', marginLeft: 'auto' }} /> : null}
         </span>
         {opt.description ? <span className="mbot-ask-card__desc">{opt.description}</span> : null}
@@ -57,6 +59,7 @@ function AskCustomInputRow({
   inputRef: { current: HTMLInputElement | null };
   onActivate: () => void; onChange: (val: string) => void; onEnter: () => void; onEscape: () => void;
 }) {
+  const { t } = useTranslation('chat');
   const cls = `mbot-ask-card__opt${active ? ' mbot-ask-card__opt--selected' : ''}${focused ? ' mbot-ask-card__opt--focused' : ''}`;
   return (
     <div className="mbot-ask-card__custom-wrap">
@@ -65,14 +68,14 @@ function AskCustomInputRow({
         <span className="mbot-ask-card__opt-body">
           <span className="mbot-ask-card__opt-row">
             <MessageSquarePlus size={13} aria-hidden="true" />
-            <span className="mbot-ask-card__opt-label">其他 / 自定义输入…</span>
+            <span className="mbot-ask-card__opt-label">{t('askQuestion.customToggle')}</span>
           </span>
         </span>
       </button>
       {active ? (
         <input
           ref={inputRef} type="text" className="mbot-ask-card__custom-input" data-testid="ask-custom-input"
-          placeholder="输入自定义回答，按 Enter 提交…" value={value}
+          placeholder={t('askQuestion.customPlaceholder')} value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
@@ -92,33 +95,34 @@ function AskCardHeader({
   stepIdx: number; totalSteps: number; collapsed: boolean;
   onPrev: () => void; onNext: () => void; onToggleCollapse: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-ask-card__head">
       <div className="mbot-ask-card__meta">
         <HelpCircle size={14} aria-hidden="true" style={{ color: 'var(--focus-ring)' }} />
-        <span>{partnerName?.trim() || '伙伴'}</span>
+        <span>{partnerName?.trim() || t('askQuestion.partnerFallback')}</span>
         <Badge tone={mode === 'permission' ? 'warn' : 'info'} size="xs">
-          {mode === 'permission' ? '等待回答' : '可选回复'}
+          {mode === 'permission' ? t('askQuestion.modePermission') : t('askQuestion.modeSettled')}
         </Badge>
         {headerLabel ? <Badge tone="outline" size="xs">{headerLabel}</Badge> : null}
       </div>
       <div className="mbot-ask-card__head-actions">
         {totalSteps > 1 ? (
           <div className="mbot-ask-card__stepper" data-testid="ask-stepper">
-            <Button size="xs" variant="ghost" iconOnly aria-label="上一题" disabled={stepIdx === 0} onClick={onPrev}>
+            <Button size="xs" variant="ghost" iconOnly aria-label={t('askQuestion.prevQuestion')} disabled={stepIdx === 0} onClick={onPrev}>
               <ChevronLeft size={12} />
             </Button>
             <span>{stepIdx + 1} / {totalSteps}</span>
-            <Button size="xs" variant="ghost" iconOnly aria-label="下一题" disabled={stepIdx >= totalSteps - 1} onClick={onNext}>
+            <Button size="xs" variant="ghost" iconOnly aria-label={t('askQuestion.nextQuestion')} disabled={stepIdx >= totalSteps - 1} onClick={onNext}>
               <ChevronRight size={12} />
             </Button>
           </div>
         ) : null}
         <Button
           size="xs" variant="ghost" iconOnly
-          aria-label={collapsed ? '展开问题' : '收起问题'}
+          aria-label={collapsed ? t('askQuestion.expandQuestion') : t('askQuestion.collapseQuestion')}
           aria-expanded={!collapsed}
-          title={collapsed ? '展开问题' : '收起问题'}
+          title={collapsed ? t('askQuestion.expandQuestion') : t('askQuestion.collapseQuestion')}
           data-testid="ask-collapse-toggle"
           onClick={onToggleCollapse}
         >
@@ -135,16 +139,18 @@ function AskCardFooter({
   mode: 'permission' | 'settled'; isMulti: boolean; submitting: boolean; canSubmit: boolean;
   formattedText: string; onFillDraft?: (text: string) => void; onSkip: () => void; onSubmit: () => void;
 }) {
+  const { t } = useTranslation('chat');
+  const multiPrefix = isMulti ? t('askQuestion.multiPrefix') : '';
   return (
     <div className="mbot-ask-card__footer">
-      <span className="mbot-ask-card__hint">{isMulti ? '可多选 · ' : ''}1-9 快选 · Enter 提交 · Esc 跳过</span>
+      <span className="mbot-ask-card__hint">{t('askQuestion.hotkeyHint', { multi: multiPrefix })}</span>
       <div className="mbot-ask-card__actions">
         {mode === 'settled' && onFillDraft && formattedText ? (
-          <Button size="xs" variant="ghost" disabled={submitting} onClick={() => onFillDraft(formattedText)}>填入输入框</Button>
+          <Button size="xs" variant="ghost" disabled={submitting} onClick={() => onFillDraft(formattedText)}>{t('askQuestion.fillDraft')}</Button>
         ) : null}
-        <Button size="xs" variant="secondary" disabled={submitting} onClick={onSkip}>跳过</Button>
+        <Button size="xs" variant="secondary" disabled={submitting} onClick={onSkip}>{t('askQuestion.skip')}</Button>
         <Button size="xs" variant="cta" loading={submitting} disabled={!canSubmit} data-testid="ask-submit-btn" onClick={onSubmit}>
-          {mode === 'permission' ? '提交选择' : '发送选择'}
+          {mode === 'permission' ? t('askQuestion.submitPermission') : t('askQuestion.submitSettled')}
         </Button>
       </div>
     </div>
@@ -155,6 +161,7 @@ export function InteractiveAskQuestionCard({
   questions, mode, variant = 'docked', enableHotkeys = variant === 'docked', partnerName, compact = false,
   submitting = false, errorMsg = null, onSubmit, onSkip, onFillDraft,
 }: InteractiveAskQuestionCardProps) {
+  const { t } = useTranslation('chat');
   const st = useAskQuestionStepper({ questions, enableHotkeys, submitting, onSubmit, onSkip });
   if (!st.current) return null;
   const currentOptions = st.current.options;
@@ -166,7 +173,7 @@ export function InteractiveAskQuestionCard({
   ].filter(Boolean).join(' ');
 
   return (
-    <div className={cardCls} role="region" aria-label={`交互式问题：${st.current.question}`} data-testid="interactive-ask-question-card" data-ask-mode={mode}>
+    <div className={cardCls} role="region" aria-label={t('askQuestion.regionAria', { question: st.current.question })} data-testid="interactive-ask-question-card" data-ask-mode={mode}>
       <AskCardHeader
         partnerName={partnerName} headerLabel={st.current.header} mode={mode}
         stepIdx={st.stepIdx} totalSteps={questions.length} collapsed={st.collapsed}

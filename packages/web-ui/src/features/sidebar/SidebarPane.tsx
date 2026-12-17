@@ -5,7 +5,9 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SidebarFooterBar.tsx, ./sidebarSelectors.ts.
  */
 import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Archive, ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { showToast } from '../../components/ui/index.ts';
 import { SIDEBAR_WIDTH_DEFAULT, daemonStore } from '../../store/daemonStore.ts';
 import { LOCAL_SERVER_ID, useServerProfilesStore, type ServerProfilesState } from '../../store/serverProfilesStore.ts';
@@ -60,7 +62,8 @@ interface SidebarHeaderProps {
 }
 
 function SidebarHeader({ peekMode, onToggleSidebar, onClearHoverLock }: SidebarHeaderProps) {
-  const label = peekMode ? '固定侧栏 (⌘\\)' : '收起侧栏 (⌘\\)';
+  const { t } = useTranslation('sidebar');
+  const label = t(peekMode ? 'pane.pinSidebar' : 'pane.collapseSidebar');
   return (
     <header className="mbot-sidebar-header" data-tauri-drag-region="">
       <button
@@ -80,6 +83,7 @@ function SidebarHeader({ peekMode, onToggleSidebar, onClearHoverLock }: SidebarH
 }
 
 function SidebarResizeHandle({ currentWidth }: { currentWidth: number }) {
+  const { t } = useTranslation('sidebar');
   const [dragging, setDragging] = useState(false);
 
   const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>): void => {
@@ -105,7 +109,7 @@ function SidebarResizeHandle({ currentWidth }: { currentWidth: number }) {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整侧边栏宽度"
+      aria-label={t('pane.resizeWidthAria')}
       onMouseDown={handleMouseDown}
       onDoubleClick={() => daemonStore.setSidebarWidth(SIDEBAR_WIDTH_DEFAULT)}
       className={`mbot-sidebar-resizer${dragging ? ' mbot-sidebar-resizer--active' : ''}`}
@@ -114,16 +118,17 @@ function SidebarResizeHandle({ currentWidth }: { currentWidth: number }) {
 }
 
 function ArchivedConversationsDrawer(props: ConversationListProps & { archivedConvs: readonly ConversationRecord[] }) {
+  const { t } = useTranslation('sidebar');
   const [open, setOpen] = useState(false);
   if (props.archivedConvs.length === 0) return null;
 
   return (
-    <section className="mbot-roster-section mbot-archived-section" aria-label="已归档对话">
+    <section className="mbot-roster-section mbot-archived-section" aria-label={t('pane.archivedSectionAria')}>
       <button type="button" className="mbot-archived-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className="mbot-archived-toggle__left">
           {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
           <Archive size={12} aria-hidden="true" />
-          <span>已归档 ({props.archivedConvs.length})</span>
+          <span>{t('pane.archivedHeader', { count: props.archivedConvs.length })}</span>
         </span>
       </button>
       {open ? renderConversationRows(props.archivedConvs, props) : null}
@@ -273,12 +278,13 @@ function SidebarScrollRoster(props: {
   onPermanentDeleteConv: (conv: ConversationRecord) => void;
   onEmptyTrash: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const { s, viewOptions, sortedAll, filteredPartners, groupChats, collapsedGroupAttention, groupChatsCollapsed, toggleGroupChatsCollapsed, pinned, discoveredProjects, conversationGroups, automationConvs, archivedConvs, trashedConvs, effectiveReadSeqByConv } = props.data;
   const listProps = buildConversationListProps(props.data, props.onSelectConversation, props.onRenameConv, props.onTrashConv);
   const showAutomation = viewOptions.originFilter === 'automation' || (viewOptions.originFilter === 'all' && viewOptions.showAutomationTasks);
 
   return (
-    <div className="mbot-sidebar-scroll" role="region" aria-label="伙伴与项目对话">
+    <div className="mbot-sidebar-scroll" role="region" aria-label={t('pane.scrollRegionAria')}>
       <PartnersRosterSection
         partners={filteredPartners} collapsed={s.partnersSectionCollapsed} sidebarWidth={s.sidebarWidth}
         searchQuery={s.sidebarSearchQuery} activeNav={s.activeNav} activeConversationId={s.activeConversationId}
@@ -427,7 +433,7 @@ function useSidebarModalState() {
   const [emptyTrashOpen, setEmptyTrashOpen] = useState(false);
   const [restoreGroupsOpen, setRestoreGroupsOpen] = useState(false);
   const trashGuard = useGuardedTrashConversation({
-    onTrashed: (conv) => showToast({ kind: 'info', title: '已移入垃圾篓', detail: conv.title }),
+    onTrashed: (conv) => showToast({ kind: 'info', title: i18n.t('sidebar:rowActions.trashedToast'), detail: conv.title }),
   });
   return {
     renamingConv, setRenamingConv, deletingConv, setDeletingConv,

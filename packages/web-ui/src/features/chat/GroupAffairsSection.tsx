@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, GitBranch, ListTodo } from 'lucide-react';
 import { Badge, type BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
 import type {
@@ -35,31 +37,34 @@ export interface GroupAffairsSectionProps {
   workflow?: GroupWorkflowSnapshot | null;
 }
 
-const STATUS_META: Record<BlackboardAffairStatus, { tone: BadgeTone; label: string }> = {
-  in_progress: { tone: 'thinking', label: '进行中' },
-  awaiting_verify: { tone: 'warn', label: '待验收' },
-  done: { tone: 'ok', label: '已完成' },
-  dropped: { tone: 'neutral', label: '已放弃' },
-  todo: { tone: 'neutral', label: '待办' },
-};
+function resolveAffairStatusMeta(status: BlackboardAffairStatus): { tone: BadgeTone; label: string } {
+  switch (status) {
+    case 'in_progress': return { tone: 'thinking', label: i18n.t('chat:affairs.statusInProgress') };
+    case 'awaiting_verify': return { tone: 'warn', label: i18n.t('chat:affairs.statusAwaitingVerify') };
+    case 'done': return { tone: 'ok', label: i18n.t('chat:affairs.statusDone') };
+    case 'dropped': return { tone: 'neutral', label: i18n.t('chat:affairs.statusDropped') };
+    case 'todo':
+    default: return { tone: 'neutral', label: i18n.t('chat:affairs.statusTodo') };
+  }
+}
 
 function resolveVerdictBadge(
   verdict: AffairVerdict,
   status: BlackboardAffairStatus,
   deliverablesCount: number,
 ): { modifier: AffairVerdict; label: string } | null {
-  if (verdict === 'passed') return { modifier: 'passed', label: '已通过' };
-  if (verdict === 'failed') return { modifier: 'failed', label: '未通过' };
+  if (verdict === 'passed') return { modifier: 'passed', label: i18n.t('chat:affairs.verdictPassed') };
+  if (verdict === 'failed') return { modifier: 'failed', label: i18n.t('chat:affairs.verdictFailed') };
   if (status === 'awaiting_verify' || status === 'in_progress' || deliverablesCount > 0) {
-    return { modifier: 'pending', label: '待验收' };
+    return { modifier: 'pending', label: i18n.t('chat:affairs.verdictPending') };
   }
   return null;
 }
 
 function formatAffairActors(owner: string | null, assignee: string | null, partners: readonly PartnerNameLike[]): string {
   const parts: string[] = [];
-  if (owner) parts.push(`负责 ${resolvePartnerDisplayName(owner, partners)}`);
-  if (assignee && assignee !== owner) parts.push(`经办 ${resolvePartnerDisplayName(assignee, partners)}`);
+  if (owner) parts.push(i18n.t('chat:affairs.actorOwner', { name: resolvePartnerDisplayName(owner, partners) }));
+  if (assignee && assignee !== owner) parts.push(i18n.t('chat:affairs.actorAssignee', { name: resolvePartnerDisplayName(assignee, partners) }));
   return parts.join(' · ');
 }
 
@@ -100,12 +105,13 @@ function AffairMetaRow({
   deliverablesCount: number;
   evidenceCount: number;
 }) {
+  const { t } = useTranslation('chat');
   if (!actorText && deliverablesCount === 0 && evidenceCount === 0) return null;
   return (
     <div className="mbot-bb-affair-card__meta">
       {actorText ? <span>{actorText}</span> : null}
-      {deliverablesCount > 0 ? <span className="mbot-affair-receipt-count">回执 {deliverablesCount}</span> : null}
-      {evidenceCount > 0 ? <span className="mbot-affair-receipt-count">核验 {evidenceCount}</span> : null}
+      {deliverablesCount > 0 ? <span className="mbot-affair-receipt-count">{t('affairs.deliverables', { count: deliverablesCount })}</span> : null}
+      {evidenceCount > 0 ? <span className="mbot-affair-receipt-count">{t('affairs.evidence', { count: evidenceCount })}</span> : null}
     </div>
   );
 }
@@ -122,7 +128,7 @@ function AffairFilesRow({ files }: { files: readonly string[] }) {
 }
 
 function AffairCard({ affair, partners }: { affair: AffairInput; partners: readonly PartnerNameLike[] }) {
-  const statusMeta = STATUS_META[affair.status] ?? STATUS_META.todo;
+  const statusMeta = resolveAffairStatusMeta(affair.status);
   const deliverablesCount = affair.deliverables ? affair.deliverables.length : 0;
   const evidenceCount = affair.evidence ? affair.evidence.length : 0;
   const verdictBadge = resolveVerdictBadge(affair.verdict ?? 'pending', affair.status, deliverablesCount);
@@ -181,17 +187,18 @@ function WorkflowTopologyPreview({
   hasActiveRun: boolean;
   partners: readonly PartnerNameLike[];
 }) {
+  const { t } = useTranslation(['chat', 'common']);
   return (
-    <section className="mbot-bb-section" aria-label="Workflow 拓扑预览（只读）" data-testid="workflow-topology-preview">
+    <section className="mbot-bb-section" aria-label={t('chat:affairs.workflowPreviewAria')} data-testid="workflow-topology-preview">
       <div className="mbot-bb-section__head">
         <span className="mbot-bb-section__title">
           <GitBranch size={13} style={{ marginRight: 5, verticalAlign: '-2px' }} />
-          Workflow 拓扑预览
+          {t('chat:affairs.workflowPreviewTitle')}
         </span>
         <div className="mbot-bb-digest-card__badges">
-          {hasActiveRun ? <Badge tone="thinking" size="xs">运行中</Badge> : null}
+          {hasActiveRun ? <Badge tone="thinking" size="xs">{t('chat:affairs.workflowRunning')}</Badge> : null}
           <Badge tone={definition.enabled ? 'ok' : 'outline'} size="xs">
-            {definition.enabled ? '已启用' : '未启用'}
+            {definition.enabled ? t('common:enabled') : t('common:disabled')}
           </Badge>
         </div>
       </div>
@@ -199,7 +206,7 @@ function WorkflowTopologyPreview({
       <div className="mbot-bb-wf-preview">
         <div className="mbot-bb-wf-preview__head">
           <span className="mbot-bb-wf-preview__name">{definition.name}</span>
-          <span className="mbot-bb-wf-preview__hint">由 MBot 维护，直接对话修改</span>
+          <span className="mbot-bb-wf-preview__hint">{t('chat:affairs.workflowHint')}</span>
         </div>
         {definition.description ? (
           <div className="mbot-bb-wf-preview__desc">{definition.description}</div>
@@ -212,7 +219,7 @@ function WorkflowTopologyPreview({
                 {stage.ownerPartnerId ? (
                   <span className="mbot-bb-wf-stage-pill__owner" title={stage.ownerPartnerId}>{resolvePartnerDisplayName(stage.ownerPartnerId, partners)}</span>
                 ) : null}
-                {stage.optional ? <Badge tone="outline" size="xs">可选</Badge> : null}
+                {stage.optional ? <Badge tone="outline" size="xs">{t('chat:affairs.optional')}</Badge> : null}
               </span>
               {idx < definition.stages.length - 1 ? (
                 <span className="mbot-bb-wf-preview__arrow" aria-hidden="true">→</span>
@@ -246,15 +253,17 @@ function isWorkflowRunActive(workflow?: GroupWorkflowSnapshot | null): boolean {
 }
 
 function AffairsSectionBadges({ awaitingCount, inProgressCount }: { awaitingCount: number; inProgressCount: number }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-bb-digest-card__badges">
-      {awaitingCount > 0 ? <Badge tone="warn" size="xs">待验收 {awaitingCount}</Badge> : null}
-      {inProgressCount > 0 ? <Badge tone="thinking" size="xs">进行中 {inProgressCount}</Badge> : null}
+      {awaitingCount > 0 ? <Badge tone="warn" size="xs">{t('affairs.badgeAwaiting', { count: awaitingCount })}</Badge> : null}
+      {inProgressCount > 0 ? <Badge tone="thinking" size="xs">{t('affairs.badgeInProgress', { count: inProgressCount })}</Badge> : null}
     </div>
   );
 }
 
 export function GroupAffairsSection({ affairs, workflow }: GroupAffairsSectionProps) {
+  const { t } = useTranslation('chat');
   const partners = useDaemonStore((s) => s.partners);
   const { awaitingVerify, inProgress, todo, done, totalCount } = extractAffairsBuckets(affairs);
   const definition = workflow ? workflow.definition : null;
@@ -262,22 +271,22 @@ export function GroupAffairsSection({ affairs, workflow }: GroupAffairsSectionPr
 
   return (
     <>
-      <section className="mbot-bb-section" aria-label="群内事宜" data-testid="group-affairs-section">
+      <section className="mbot-bb-section" aria-label={t('affairs.sectionAria')} data-testid="group-affairs-section">
         <div className="mbot-bb-section__head">
           <span className="mbot-bb-section__title">
             <ListTodo size={13} style={{ marginRight: 5, verticalAlign: '-2px' }} />
-            群内事宜 ({totalCount})
+            {t('affairs.sectionTitle', { count: totalCount })}
           </span>
           <AffairsSectionBadges awaitingCount={awaitingVerify.length} inProgressCount={inProgress.length} />
         </div>
         {totalCount === 0 ? (
-          <div className="mbot-bb-empty-hint">暂无群内事宜记录。</div>
+          <div className="mbot-bb-empty-hint">{t('affairs.empty')}</div>
         ) : (
           <div className="mbot-bb-affairs-groups">
-            <AffairGroupList label="待验收" items={awaitingVerify} defaultExpanded={true} partners={partners} />
-            <AffairGroupList label="进行中" items={inProgress} defaultExpanded={true} partners={partners} />
-            <AffairGroupList label="待办" items={todo} defaultExpanded={true} partners={partners} />
-            <AffairGroupList label="已完成" items={done} defaultExpanded={false} partners={partners} />
+            <AffairGroupList label={t('affairs.statusAwaitingVerify')} items={awaitingVerify} defaultExpanded={true} partners={partners} />
+            <AffairGroupList label={t('affairs.statusInProgress')} items={inProgress} defaultExpanded={true} partners={partners} />
+            <AffairGroupList label={t('affairs.statusTodo')} items={todo} defaultExpanded={true} partners={partners} />
+            <AffairGroupList label={t('affairs.statusDone')} items={done} defaultExpanded={false} partners={partners} />
           </div>
         )}
       </section>

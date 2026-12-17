@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import {
   buildPartnerResourceUpsertPayload,
   comparePartnerResources,
@@ -156,11 +157,13 @@ describe('T70 Part A: Copy rename in SidebarTopNav and App mobile topbar', () =>
     assert.doesNotMatch(html, /新建群组对话/);
 
     const appSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'App.tsx'), 'utf8');
-    assert.match(appSrc, /aria-label="新建对话"/);
-    assert.doesNotMatch(appSrc, /aria-label="新建群组对话"/);
+    assert.match(appSrc, /aria-label=\{t\('app\.newConversationLabel'\)\}/);
+    assert.equal(i18n.t('common:app.newConversationLabel'), '新建对话');
+    assert.doesNotMatch(appSrc, /新建群组对话/);
 
     const groupSectionSrc = fs.readFileSync(path.join(WEB_UI_SRC, 'features/sidebar/GroupChatsSection.tsx'), 'utf8');
-    assert.match(groupSectionSrc, /aria-label="新建群聊"/);
+    assert.match(groupSectionSrc, /aria-label=\{t\('groupChats\.createGroup'\)\}/);
+    assert.equal(i18n.t('sidebar:groupChats.createGroup'), '新建群聊');
   });
 });
 

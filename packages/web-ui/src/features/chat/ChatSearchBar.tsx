@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ./chatSearchModel.ts, ./chatVirtualRows.ts, ./chatSearch.css.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp, History, Search, X } from 'lucide-react';
 import type { ChatMessageRecord } from '../../types/index.ts';
 import { findVirtualRowIndexByMessageId, type ChatVirtualRow } from './chatVirtualRows.ts';
@@ -61,14 +62,15 @@ function useGlobalFindShortcut(
   }, [open, setOpen, inputRef]);
 }
 
-function formatMatchCountLabel(query: string, activeIdx: number, matchCount: number): string {
+function formatMatchCountLabel(query: string, activeIdx: number, matchCount: number, noMatchText: string): string {
   if (!query.trim()) return '';
-  if (matchCount === 0) return '无匹配';
+  if (matchCount === 0) return noMatchText;
   const displayIdx = activeIdx >= 0 ? activeIdx + 1 : 1;
   return `${displayIdx} / ${matchCount}`;
 }
 
 export function ChatSearchBar(props: ChatSearchBarProps) {
+  const { t } = useTranslation('chat');
   const { scopeKey, messages, virtualRows, scrollRef, virtualRangeKey, scrollToIndex, pauseStickToBottom, onActiveMatchChange } = props;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -122,17 +124,17 @@ export function ChatSearchBar(props: ChatSearchBarProps) {
     if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
   };
 
-  const countLabel = formatMatchCountLabel(query, safeIdx, totalMatches);
+  const countLabel = formatMatchCountLabel(query, safeIdx, totalMatches, t('search.noMatch'));
   return (
-    <div className="mbot-chat-search-bar" role="search" aria-label="会话内搜索" data-testid="chat-search-bar">
+    <div className="mbot-chat-search-bar" role="search" aria-label={t('search.barAria')} data-testid="chat-search-bar">
       <Search size={13} className="mbot-chat-search-bar__icon" aria-hidden="true" />
       <input
         ref={inputRef}
         type="text"
         className="mbot-chat-search-bar__input"
         value={query}
-        placeholder="搜索当前会话内容…"
-        aria-label="搜索当前会话内容"
+        placeholder={t('search.inputPlaceholder')}
+        aria-label={t('search.inputAria')}
         data-testid="chat-search-input"
         onChange={(e) => { setQuery(e.target.value); setActiveIdx(0); }}
         onKeyDown={handleInputKeyDown}
@@ -143,19 +145,19 @@ export function ChatSearchBar(props: ChatSearchBarProps) {
         </span>
       ) : null}
       <span className="mbot-chat-search-bar__divider" aria-hidden="true" />
-      <button type="button" className="mbot-chat-search-bar__btn" disabled={totalMatches === 0} title="上一条匹配 (Shift+Enter)" aria-label="上一条匹配" onClick={() => step(-1)}>
+      <button type="button" className="mbot-chat-search-bar__btn" disabled={totalMatches === 0} title={t('search.prevTitle')} aria-label={t('search.prevAria')} onClick={() => step(-1)}>
         <ChevronUp size={14} />
       </button>
-      <button type="button" className="mbot-chat-search-bar__btn" disabled={totalMatches === 0} title="下一条匹配 (Enter)" aria-label="下一条匹配" onClick={() => step(1)}>
+      <button type="button" className="mbot-chat-search-bar__btn" disabled={totalMatches === 0} title={t('search.nextTitle')} aria-label={t('search.nextAria')} onClick={() => step(1)}>
         <ChevronDown size={14} />
       </button>
       {props.hasMoreOlder ? (
-        <button type="button" className="mbot-chat-search-bar__btn" disabled={props.loadingOlder} title="加载更早消息以扩大搜索范围" onClick={props.onLoadOlder}>
+        <button type="button" className="mbot-chat-search-bar__btn" disabled={props.loadingOlder} title={t('search.loadOlderTitle')} onClick={props.onLoadOlder}>
           <History size={12} />
-          <span>{props.loadingOlder ? '加载中' : '更早'}</span>
+          <span>{props.loadingOlder ? t('search.loadingShort') : t('search.olderShort')}</span>
         </button>
       ) : null}
-      <button type="button" className="mbot-chat-search-bar__btn" title="关闭搜索 (Esc)" aria-label="关闭搜索" onClick={closeBar}>
+      <button type="button" className="mbot-chat-search-bar__btn" title={t('search.closeTitle')} aria-label={t('search.closeAria')} onClick={closeBar}>
         <X size={14} />
       </button>
     </div>

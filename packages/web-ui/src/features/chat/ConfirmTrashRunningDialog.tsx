@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./runningConversationGuard.ts.
  */
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import { Button, Dialog } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 import {
@@ -50,13 +52,14 @@ export function ConfirmTrashRunningDialog({
   onClose,
   onConfirm,
 }: ConfirmTrashRunningDialogProps) {
+  const { t } = useTranslation(['chat', 'common']);
   return (
     <Dialog
       open={conversation !== null}
       onClose={() => { if (!busy) onClose(); }}
       maxWidth="sm"
-      title="确认中断并移入垃圾篓"
-      description={conversation ? `确定要将「${conversation.title}」移入垃圾篓吗？` : undefined}
+      title={t('chat:confirmTrash.title')}
+      description={conversation ? t('chat:confirmTrash.description', { title: conversation.title }) : undefined}
       footer={
         <>
           <Button
@@ -66,7 +69,7 @@ export function ConfirmTrashRunningDialog({
             data-testid="confirm-trash-running-cancel-btn"
             onClick={onClose}
           >
-            取消
+            {t('common:cancel')}
           </Button>
           <Button
             variant="danger"
@@ -76,7 +79,7 @@ export function ConfirmTrashRunningDialog({
             onClick={onConfirm}
           >
             <Trash2 size={13} aria-hidden="true" />
-            <span>中断并移入垃圾篓</span>
+            <span>{t('chat:confirmTrash.confirmBtn')}</span>
           </Button>
         </>
       }
@@ -108,7 +111,7 @@ function useTrashExecution(
       setPending(null);
       optionsRef.current?.onTrashed?.(conversation);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '移入垃圾篓失败。');
+      setError(err instanceof Error ? err.message : i18n.t('chat:confirmTrash.failed'));
       optionsRef.current?.onError?.(err);
     } finally {
       setBusy(false);

@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../types/index.ts.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AtSign, Check, Download, FolderOpen, GitBranch, Layers, UserPlus } from 'lucide-react';
 import { Tooltip } from '../../components/ui/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
@@ -63,6 +64,7 @@ export function usePopoverDismiss(open: boolean, ref: RefObject<HTMLElement | nu
 }
 
 export function CwdCopyChip({ cwd }: { cwd: string }) {
+  const { t } = useTranslation('chat');
   const [copied, setCopied] = useState(false);
   const shortCwd = compactCwdLabel(cwd);
 
@@ -75,12 +77,12 @@ export function CwdCopyChip({ cwd }: { cwd: string }) {
   };
 
   return (
-    <Tooltip content={copied ? `已复制路径: ${cwd}` : `点击复制工作目录: ${cwd}`} side="bottom">
+    <Tooltip content={copied ? t('header.copiedPath', { cwd }) : t('header.copyCwdTip', { cwd })} side="bottom">
       <button
         type="button"
         className={`mbot-header-chip mbot-header-chip--cwd ${copied ? 'mbot-header-chip--copied' : ''}`}
         onClick={handleCopy}
-        aria-label={`复制工作目录 ${cwd}`}
+        aria-label={t('header.copyCwdAria', { cwd })}
       >
         {copied ? <Check size={11} aria-hidden="true" /> : <FolderOpen size={11} aria-hidden="true" />}
         <span className="mbot-header-chip__cwd-text">{copied ? `✓ ${shortCwd}` : shortCwd}</span>
@@ -121,6 +123,7 @@ export function ConversationHeaderProjectBadge({
   titleOverride,
   className,
 }: ConversationHeaderProjectBadgeProps) {
+  const { t } = useTranslation('chat');
   const projects = useProjectStore((s) => s.projects);
   if (shouldHideHeaderProjectBadge(conversation)) return null;
   const ownership = resolveConversationOwningProject(conversation, projects);
@@ -130,8 +133,8 @@ export function ConversationHeaderProjectBadge({
   const displayLabel = labelOverride?.trim() || project.name;
   const branchText = isChildWorktree ? (worktreeBranch || worktreeName || 'worktree') : null;
   const defaultTitle = branchText
-    ? `${project.name} · Worktree ${branchText}（点击打开项目设置）`
-    : `${project.name}（点击打开项目设置）`;
+    ? t('header.projectWorktreeTitle', { name: project.name, branch: branchText })
+    : t('header.projectTitle', { name: project.name });
   const titleText = titleOverride ?? defaultTitle;
   const badgeClass = className ? `mbot-header-project-badge ${className}` : 'mbot-header-project-badge';
 
@@ -164,6 +167,7 @@ export function MemberAvatarChips({
   conversation: ConversationRecord;
   partners: readonly RegisteredPartnerRecord[];
 }) {
+  const { t } = useTranslation('chat');
   if (conversation.members.length === 0) return null;
 
   const visible = conversation.members.slice(0, 3);
@@ -174,7 +178,7 @@ export function MemberAvatarChips({
 
   return (
     <Tooltip content={fullRoster} side="bottom">
-      <div className="mbot-header-members" aria-label="参与伙伴">
+      <div className="mbot-header-members" aria-label={t('header.membersAria')}>
         {visible.map((m) => {
           const name = getPartnerDisplayName(m.partnerId, partners);
           const partner = partners.find((p) => p.partnerId === m.partnerId);
@@ -227,8 +231,9 @@ function GroupPartnerMentionMenu({
   memberIds: ReadonlySet<string>;
   onMention: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
-    <div className="mbot-header-more-menu" role="menu" aria-label="群组伙伴管理" style={{ minWidth: 220 }}>
+    <div className="mbot-header-more-menu" role="menu" aria-label={t('header.groupPartnersMenuAria')} style={{ minWidth: 220 }}>
       {partners.map((p) => {
         const joined = memberIds.has(p.partnerId);
         const displayName = getPartnerDisplayName(p.partnerId, partners);
@@ -238,10 +243,10 @@ function GroupPartnerMentionMenu({
             <span style={{ display: 'inline-flex', gap: 4 }}>
               {!joined ? (
                 <button type="button" className="mbot-header-pill" onClick={() => void daemonStore.addConversationMember(conversationId, p.partnerId)}>
-                  加入
+                  {t('header.join')}
                 </button>
               ) : null}
-              <button type="button" className="mbot-header-pill" onClick={() => onMention(p.partnerId)} aria-label={`提及 ${displayName}`}>
+              <button type="button" className="mbot-header-pill" onClick={() => onMention(p.partnerId)} aria-label={t('header.mentionAria', { name: displayName })}>
                 <AtSign size={10} />
               </button>
             </span>
@@ -259,6 +264,7 @@ export function GroupPartnerAddMentionButton({
   conversation: ConversationRecord;
   partners: readonly RegisteredPartnerRecord[];
 }) {
+  const { t } = useTranslation('chat');
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   usePopoverDismiss(open, wrapRef, () => setOpen(false));
@@ -274,10 +280,10 @@ export function GroupPartnerAddMentionButton({
 
   return (
     <div ref={wrapRef} className="mbot-threads-toggle-wrap">
-      <Tooltip content="添加或 @提及群组伙伴" side="bottom">
-        <button type="button" className="mbot-header-pill" aria-label="添加或提及伙伴" onClick={() => setOpen((v) => !v)}>
+      <Tooltip content={t('header.addOrMentionTip')} side="bottom">
+        <button type="button" className="mbot-header-pill" aria-label={t('header.addOrMentionAria')} onClick={() => setOpen((v) => !v)}>
           <UserPlus size={11} aria-hidden="true" />
-          <span>成员</span>
+          <span>{t('header.membersBtn')}</span>
         </button>
       </Tooltip>
       {open ? <GroupPartnerMentionMenu conversationId={conversation.id} partners={partners} memberIds={memberIds} onMention={handleMention} /> : null}
@@ -286,6 +292,7 @@ export function GroupPartnerAddMentionButton({
 }
 
 export function ConversationExportButton({ conversationId }: { conversationId?: string }) {
+  const { t } = useTranslation('chat');
   const [exported, setExported] = useState(false);
   const activeConversationId = useDaemonStore((s) => conversationId ?? s.activeConversationId);
   const activeThreadId = useDaemonStore((s) => s.activeThreadId);
@@ -308,16 +315,16 @@ export function ConversationExportButton({ conversationId }: { conversationId?: 
   };
 
   return (
-    <Tooltip content={exported ? '已导出并复制 Markdown' : '导出当前对话为 Markdown（下载并复制）'} side="bottom">
+    <Tooltip content={exported ? t('header.exportedTip') : t('header.exportTip')} side="bottom">
       <button
         type="button"
         className={`mbot-header-pill${exported ? ' mbot-header-chip--copied' : ''}`}
-        aria-label="导出对话 Markdown"
+        aria-label={t('header.exportAria')}
         data-testid="conversation-export-button"
         onClick={handleExport}
       >
         {exported ? <Check size={12} aria-hidden="true" /> : <Download size={12} aria-hidden="true" />}
-        <span>{exported ? '已导出' : '导出'}</span>
+        <span>{exported ? t('header.exported') : t('header.exportBtn')}</span>
       </button>
     </Tooltip>
   );
@@ -336,18 +343,19 @@ export function ConversationBlackboardTrigger({
   open: boolean;
   onOpen: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <>
-      <Tooltip content={`群组黑板：活跃 S/U 摘要 ${activeSuCount} 条，热事件水位 E ${activeEntries}/${highWatermark}`} side="bottom">
+      <Tooltip content={t('header.blackboardTip', { suCount: activeSuCount, active: activeEntries, high: highWatermark })} side="bottom">
         <button
           type="button"
           className={`mbot-header-pill${open ? ' mbot-header-pill--active' : ''}`}
-          aria-label="打开群组黑板"
+          aria-label={t('header.blackboardAria')}
           data-testid="blackboard-trigger"
           onClick={onOpen}
         >
           <Layers size={12} aria-hidden="true" />
-          <span>黑板 · S/U {activeSuCount} · E {activeEntries}/{highWatermark}</span>
+          <span>{t('header.blackboardPill', { suCount: activeSuCount, active: activeEntries, high: highWatermark })}</span>
         </button>
       </Tooltip>
       <ConversationExportButton />

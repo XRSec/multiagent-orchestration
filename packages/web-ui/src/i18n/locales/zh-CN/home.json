@@ -1,1 +1,138 @@
-{}
+{
+  "model": {
+    "defaultPartnerDesc": "默认全能协作伙伴",
+    "stepCount": "{{count}} 步",
+    "localRecord": "本机记录"
+  },
+  "starters": {
+    "archReview": {
+      "label": "架构边界与风险评审",
+      "promptGroup": "@all 请结合当前工作区代码结构评审模块职责边界、潜在耦合风险，并给出分步演进建议。",
+      "promptDm": "请结合当前工作区代码结构评审模块职责边界、潜在耦合风险，并给出分步演进建议。"
+    },
+    "bugRootCause": {
+      "label": "缺陷根因定位与修复",
+      "prompt": "请排查当前仓库最近一次异常或测试失败的根因，给出最小修复方案并运行验证门禁。"
+    },
+    "dagOrchestration": {
+      "label": "多伙伴 DAG 拆解协同",
+      "promptGroup": "@all 请将当前需求拆解为并行子任务，明确主控与专家伙伴分工，并在实现后执行零信任交叉验证。",
+      "promptDm": "请将当前需求拆解为清晰的子步骤，逐步完成实现并运行全量验证门禁。"
+    },
+    "codeGateAudit": {
+      "label": "类型安全与门禁走查",
+      "prompt": "请走查当前工作区最近变更的类型契约、边界条件与函数复杂度，并执行构建与单测门禁。"
+    }
+  },
+  "workspace": {
+    "currentDirLabel": "当前工作目录",
+    "sourceHint": {
+      "recentConversation": "最近会话",
+      "registeredProject": "已注册项目",
+      "localScan": "本机扫描",
+      "defaultDir": "默认工作目录",
+      "customDir": "自定义目录",
+      "customPath": "自定义路径",
+      "fallbackDir": "默认目录"
+    }
+  },
+  "composer": {
+    "createFailed": "创建协作会话失败",
+    "mentionSelected": "已选",
+    "switchWorkspace": "切换工作目录",
+    "currentWorkspace": "当前 · {{name}}",
+    "switchPermissionAria": "切换工具权限模式：{{label}}",
+    "ephemeralAriaActive": "已开启临时会话：不计入记忆整理，仍享伴生与蒸馏",
+    "ephemeralAriaInactive": "开启临时会话：不计入记忆整理，仍享伴生与蒸馏",
+    "ephemeralTitle": "不计入记忆整理，仍享伴生与蒸馏",
+    "ephemeralLabel": "临时会话",
+    "sendLabel": "立即创建协作并发送",
+    "placeholderGroupMobile": "描述多智能体协作目标，输入 @ 点名特定伙伴或 @all 广播",
+    "placeholderDmMobile": "输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同",
+    "placeholderGroupDesktop": "描述多智能体协作目标，输入 @ 点名特定伙伴或 @all 广播 · Enter 立即发车",
+    "placeholderDmDesktop": "输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同 · Enter 立即发送",
+    "inputAriaLabel": "新建协作消息输入框",
+    "provisioningWorktree": "正在创建独立 Worktree…",
+    "dismissErrorAria": "关闭错误提示"
+  },
+  "worktree": {
+    "baseBranchLabel": "基于分支创建",
+    "selectBaseBranchAria": "选择基础分支",
+    "statusRunning": "{{count}} 运行中",
+    "statusSessions": "{{count}} 会话",
+    "statusIdle": "空闲",
+    "dirtyChangesTitle": "存在未提交更改",
+    "existingWorktreesLabel": "直接进入已有 Worktree 工作",
+    "clearSelection": "退出选择",
+    "existingWorktreesListAria": "已有 Worktree 列表",
+    "popoverAria": "分支与 Worktree 设置",
+    "popoverTitle": "分支与 Worktree",
+    "dirtyFilesBadge": "{{count}} 未提交",
+    "isolateLabel": "在独立 Worktree 副本中运行",
+    "isolateHint": "首次发送时自动隔离分支目录",
+    "capsuleAria": "分支与 Worktree {{branch}}",
+    "capsuleDirtyTitle": "工作区存在未提交更改",
+    "capsuleDirtyAria": "存在未提交更改"
+  },
+  "device": {
+    "selectorAria": "选择执行设备",
+    "selectorTitle": "选择执行设备",
+    "deviceCount": "{{count}} 台设备",
+    "localServerLabel": "本机内置 Server",
+    "localLoopbackSubtitle": "本机回环直连",
+    "switchedToast": "已切换执行设备：{{label}}",
+    "switchFailedToast": "切换执行设备失败",
+    "localShortLabel": "本机",
+    "pillAria": "选择执行设备：{{label}}",
+    "pillTitle": "当前执行设备：{{name}}"
+  },
+  "popover": {
+    "projectSettingsAria": "项目设置 {{name}}",
+    "projectSettingsTitle": "编辑项目设置：{{name}}",
+    "removeFolderAria": "移除项目文件夹 {{name}}",
+    "removeFolderTitle": "从候选列表移除 {{cwd}}",
+    "workspaceTitle": "📁 工作目录",
+    "restoreHidden": "恢复 ({{count}})",
+    "optionCount": "{{count}} 个候选",
+    "customPathPlaceholder": "输入自定义本地工作目录路径…",
+    "customPathAria": "自定义工作目录路径",
+    "applyCustomPath": "应用",
+    "newProjectBtn": "+ 新建项目…",
+    "workspaceDialogAria": "切换工作目录",
+    "fullAccess": {
+      "outsideFilesTitle": "工作区外文件访问与编辑",
+      "outsideFilesDesc": "常规操作直接允许，并支持读取或修改工作区外文件。",
+      "terminalNetTitle": "终端与联网命令执行",
+      "terminalNetDesc": "无需逐次审批即可运行本地脚本、构建命令与联网工具。",
+      "externalFetchTitle": "自主外部资源调用",
+      "externalFetchDesc": "允许代理自主拉取外部依赖与网络请求。",
+      "dialogAria": "确认开启完全访问模式",
+      "title": "确认开启完全访问",
+      "note": "内置极高风险破坏性操作仍受安全边界约束，建议仅在受信任代码库或沙箱中启用。",
+      "confirmBtn": "确认开启完全访问"
+    },
+    "permissionDialogAria": "会话工具权限档位",
+    "permissionTitle": "🛡️ 会话权限策略"
+  },
+  "page": {
+    "starterListAria": "协作启动模板",
+    "workspaceButtonAria": "工作目录 {{name}}",
+    "expandSidebarAria": "展开侧栏 (⌘\\)",
+    "title": "开始新的多智能体协作",
+    "subtitle": "支持单伙伴直连深聊，或组建多智能体群聊通过 @ 点名在本地工作区协同编排"
+  },
+  "relay": {
+    "imported": "已导入",
+    "ready": "本机轨迹可接力",
+    "openSession": "打开会话",
+    "oneClickRelay": "一键接力",
+    "emptyBannerAria": "快捷接力本机会话",
+    "emptyBannerPrompt": "需要从 Antigravity 或 Claude Code 接力历史会话？",
+    "browseLocalSessions": "浏览本机会话",
+    "stripAria": "快捷接力最近本机会话",
+    "stripHeading": "快捷接力：最近本机会话",
+    "allSessionsCount": "全部本机会话 ({{count}})",
+    "allSessions": "全部本机会话",
+    "scanning": "正在扫描本机历史轨迹…"
+  }
+}

@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./InterleavedTurnSegments.tsx, ./SettledExecutionSummary.tsx.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, Terminal } from 'lucide-react';
 import { Badge, Drawer } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import {
   extractHistoricalTrajectory,
@@ -159,7 +161,7 @@ function useTurnProcessFetch(open: boolean, message: ChatMessageRecord | null, r
     setData(null);
     void fetchTurnOrSessionFallback(message.id, ref)
       .then((res) => { if (!cancelled) setData(res); })
-      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : '加载执行过程失败。'); })
+      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : i18n.t('chat:processDrawer.loadTurnFailed')); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [open, message, ref]);
@@ -196,7 +198,7 @@ function useFullSessionFetch(
     setError(null);
     void daemonStore.fetchSessionTrajectory(ref.harness, ref.externalSessionId)
       .then((res) => { if (!cancelled) setData(res); })
-      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : '加载原始会话失败。'); })
+      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : i18n.t('chat:processDrawer.loadSessionFailed')); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [open, activeTab, ref, data, turnData]);
@@ -222,18 +224,19 @@ function ProcessMetaBar({
 }
 
 function ProcessDrawerTabs({ activeTab, onSelect }: { activeTab: DrawerTabId; onSelect: (tab: DrawerTabId) => void }) {
+  const { t } = useTranslation('chat');
   return (
-    <div className="mbot-process-drawer__tabs" role="tablist" aria-label="过程视图切换">
+    <div className="mbot-process-drawer__tabs" role="tablist" aria-label={t('processDrawer.tabsAria')}>
       <button
         type="button" role="tab" aria-selected={activeTab === 'turn'} data-testid="process-drawer-tab-turn"
         className={`mbot-process-drawer__tab${activeTab === 'turn' ? ' mbot-process-drawer__tab--active' : ''}`}
         onClick={() => onSelect('turn')}
-      >当前轮过程</button>
+      >{t('processDrawer.tabTurn')}</button>
       <button
         type="button" role="tab" aria-selected={activeTab === 'session'} data-testid="process-drawer-tab-session"
         className={`mbot-process-drawer__tab${activeTab === 'session' ? ' mbot-process-drawer__tab--active' : ''}`}
         onClick={() => onSelect('session')}
-      >原始会话完整记录</button>
+      >{t('processDrawer.tabSession')}</button>
     </div>
   );
 }
@@ -294,6 +297,7 @@ function DrawerErrorAndNotice({
 }: {
   error: string | null; unavailable: boolean; reason?: string; hasFallback: boolean;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <>
       {error ? (
@@ -304,7 +308,7 @@ function DrawerErrorAndNotice({
       {unavailable && !error ? (
         <div className="mbot-process-drawer__notice" role="status">
           <Terminal size={14} aria-hidden="true" />
-          <span>{reason || '原始 CLI 会话轨迹文件已删除或不可用。'}{hasFallback ? '（以下显示已缓存的摘要轨迹）' : ''}</span>
+          <span>{reason || t('processDrawer.unavailableFallback')}{hasFallback ? t('processDrawer.cachedFallbackSuffix') : ''}</span>
         </div>
       ) : null}
     </>
@@ -319,6 +323,7 @@ function CurrentTurnContent(props: {
   toolCallsById: Record<string, NormalizedToolCall>;
   emptyVisible: boolean;
 }) {
+  const { t } = useTranslation('chat');
   const { message, partnerName, segments, resolvedTraj, toolCallsById, emptyVisible } = props;
   if (segments.length > 0) {
     return (
@@ -331,7 +336,7 @@ function CurrentTurnContent(props: {
   if (resolvedTraj && hasTrajectoryContent(resolvedTraj)) {
     return <TrajectoryStepsBody trajectory={resolvedTraj} partnerName={partnerName} />;
   }
-  return emptyVisible ? <div className="mbot-process-drawer__status">当前消息暂无可展示的详细工具轨迹。</div> : null;
+  return emptyVisible ? <div className="mbot-process-drawer__status">{t('processDrawer.emptyTurn')}</div> : null;
 }
 
 function CurrentTurnTabBody(props: {
@@ -344,6 +349,7 @@ function CurrentTurnTabBody(props: {
   unavailable: boolean;
   reason?: string;
 }) {
+  const { t } = useTranslation('chat');
   const { message, partnerName, segments, resolvedTraj, loading, error, unavailable, reason } = props;
   const toolCallsById = useMemo(() => indexCallsById(resolvedTraj?.toolCalls), [resolvedTraj]);
   const hasAny = segments.length > 0 || Boolean(resolvedTraj && hasTrajectoryContent(resolvedTraj));
@@ -351,7 +357,7 @@ function CurrentTurnTabBody(props: {
 
   return (
     <>
-      {loading ? <div className="mbot-process-drawer__status">正在加载当前轮执行轨迹...</div> : null}
+      {loading ? <div className="mbot-process-drawer__status">{t('processDrawer.loadingTurn')}</div> : null}
       <DrawerErrorAndNotice error={error} unavailable={unavailable} reason={reason} hasFallback={hasAny} />
       <CurrentTurnContent
         message={message} partnerName={partnerName} segments={segments}
@@ -366,15 +372,16 @@ function FullSessionTabBody({
 }: {
   partnerName: string; loading: boolean; error: string | null; data: SessionTrajectoryResponse | null;
 }) {
+  const { t } = useTranslation('chat');
   const turns = data?.turns ?? [];
   const unavailable = data !== null && !data.available;
   return (
     <>
-      {loading ? <div className="mbot-process-drawer__status">正在加载原始会话完整记录...</div> : null}
+      {loading ? <div className="mbot-process-drawer__status">{t('processDrawer.loadingSession')}</div> : null}
       <DrawerErrorAndNotice error={error} unavailable={unavailable} reason={data?.reason} hasFallback={turns.length > 0} />
       {turns.length > 0 ? <SessionTurnsBody turns={turns} partnerName={partnerName} /> : null}
       {!loading && !error && !unavailable && turns.length === 0 ? (
-        <div className="mbot-process-drawer__status">原始会话暂无可展示的轮次记录。</div>
+        <div className="mbot-process-drawer__status">{t('processDrawer.emptySession')}</div>
       ) : null}
     </>
   );
@@ -427,6 +434,7 @@ function ProcessDrawerBody(props: {
 }
 
 export function SessionProcessDrawer({ open, message, partnerName, onClose }: SessionProcessDrawerProps) {
+  const { t } = useTranslation('chat');
   const ref = useMemo(() => extractTrajectoryRef(message?.meta), [message]);
   const [activeTab, setActiveTab] = useState<DrawerTabId>('turn');
   useEffect(() => {
@@ -437,8 +445,8 @@ export function SessionProcessDrawer({ open, message, partnerName, onClose }: Se
     <Drawer
       open={open}
       onClose={onClose}
-      title={`${partnerName} · 执行过程`}
-      subtitle={ref?.externalSessionId ? `会话 ${ref.externalSessionId}` : '伙伴工具调用与推理轨迹'}
+      title={t('processDrawer.title', { partner: partnerName })}
+      subtitle={ref?.externalSessionId ? t('processDrawer.subtitleSession', { sessionId: ref.externalSessionId }) : t('processDrawer.subtitleDefault')}
       width={620}
     >
       <ProcessDrawerBody open={open} message={message} partnerName={partnerName} ref={ref} activeTab={activeTab} onSelectTab={setActiveTab} />

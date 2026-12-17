@@ -4,8 +4,10 @@
  * Exports/Usage: Export AttachmentStrip and AttachmentStripProps.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { Button } from '../../components/ui/index.ts';
+import '../../i18n/index.ts';
 import type { ImageAttachment } from '../../types/index.ts';
 import './composer.css';
 
@@ -19,12 +21,13 @@ export interface AttachmentStripProps {
 }
 
 function PreserveOriginalPill({ active, onToggle }: { active: boolean; onToggle: (next: boolean) => void }) {
+  const { t } = useTranslation('composer');
   return (
     <button
       type="button"
       role="switch"
       aria-checked={active}
-      aria-label={active ? '原图发送已开启，点击关闭' : '原图发送已关闭，点击开启'}
+      aria-label={active ? t('attachments.preserveOriginalOnAria') : t('attachments.preserveOriginalOffAria')}
       data-testid="attachment-preserve-original-pill"
       onClick={() => onToggle(!active)}
       style={{
@@ -43,7 +46,7 @@ function PreserveOriginalPill({ active, onToggle }: { active: boolean; onToggle:
         flexShrink: 0,
       }}
     >
-      <span>原图</span>
+      <span>{t('attachments.preserveOriginalShort')}</span>
     </button>
   );
 }
@@ -56,16 +59,22 @@ export function AttachmentStrip({
   onRemove,
   onDismissError,
 }: AttachmentStripProps) {
+  const { t } = useTranslation('composer');
   if (attachments.length === 0 && !error) return null;
 
   return (
     <div className="mbot-attachment-area">
       {attachments.length > 0 ? (
-        <div className="mbot-attachment-strip" role="list" aria-label="待发送图片附件">
+        <div className="mbot-attachment-strip" role="list" aria-label={t('attachments.listAria')}>
           {attachments.map((item) => (
             <div key={item.id} className="mbot-attachment-thumb" role="listitem">
-              <img src={`data:${item.mimeType};base64,${item.dataBase64}`} alt={item.name ?? '粘贴的图片'} className="mbot-attachment-thumb__img" />
-              <button type="button" className="mbot-attachment-thumb__remove" aria-label={item.name ? `移除图片 ${item.name}` : '移除图片'} onClick={() => onRemove(item.id)}>
+              <img src={`data:${item.mimeType};base64,${item.dataBase64}`} alt={item.name ?? t('attachments.pastedImageAlt')} className="mbot-attachment-thumb__img" />
+              <button
+                type="button"
+                className="mbot-attachment-thumb__remove"
+                aria-label={item.name ? t('attachments.removeNamedAria', { name: item.name }) : t('attachments.removeAria')}
+                onClick={() => onRemove(item.id)}
+              >
                 <X size={10} aria-hidden="true" />
               </button>
             </div>
@@ -77,7 +86,7 @@ export function AttachmentStrip({
         <div className="mbot-composer-error" role="alert">
           <span>{error}</span>
           {onDismissError ? (
-            <Button variant="ghost" size="xs" iconOnly aria-label="关闭附件错误提示" onClick={onDismissError}>
+            <Button variant="ghost" size="xs" iconOnly aria-label={t('attachments.dismissErrorAria')} onClick={onDismissError}>
               <X size={12} />
             </Button>
           ) : null}

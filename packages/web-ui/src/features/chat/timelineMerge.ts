@@ -4,6 +4,7 @@
  * Exports/Usage: Export MergedTimelineEntry, isMidTurnSteerMessage, filterQueuedDmMessages, and buildMergedTimeline.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true) and ../../types/index.ts.
  */
+import { formatLocaleTime, i18n } from '../../i18n/index.ts';
 import type {
   ActivePartnerTurn,
   ChatMessageRecord,
@@ -71,7 +72,7 @@ export function isMidTurnSteerMessage(
 
 export function formatMessageTime(iso: string): string {
   const ts = Date.parse(iso);
-  return Number.isFinite(ts) ? new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
+  return Number.isFinite(ts) ? formatLocaleTime(ts, { hour: '2-digit', minute: '2-digit' }) : '';
 }
 
 export function formatQueuedTimeTooltip(message: ChatMessageRecord): string | undefined {
@@ -80,7 +81,7 @@ export function formatQueuedTimeTooltip(message: ChatMessageRecord): string | un
   const queuedLabel = formatMessageTime(queuedAt);
   const deliveredLabel = formatMessageTime(message.createdAt);
   if (!queuedLabel || !deliveredLabel || queuedLabel === deliveredLabel) return undefined;
-  return `进入会话 ${deliveredLabel} · 排队提交于 ${queuedLabel}`;
+  return i18n.t('chat:timeline.queuedTooltip', { delivered: deliveredLabel, queued: queuedLabel });
 }
 
 function collectQueuedMessageIds(queuedItems: readonly ConversationQueueItem[] | undefined): Set<string> {

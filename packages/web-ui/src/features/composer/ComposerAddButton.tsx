@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ./useImageAttachments.ts, ./composerAddButton.css.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AtSign, Camera, ImagePlus, Maximize2, Plus, type LucideIcon } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { MAX_IMAGE_ATTACHMENTS } from './useImageAttachments.ts';
 import './composerAddButton.css';
 
@@ -112,20 +114,20 @@ function buildComposerAddActions(params: {
   const { attachmentCount, maxAttachments, showCameraCapture, preserveOriginalImage, onTriggerFilePicker, onTriggerCameraCapture, onTogglePreserveOriginalImage, onInsertMention, extraActions } = params;
   const full = attachmentCount >= maxAttachments;
   const items: ComposerAddMenuAction[] = [{
-    id: 'attach-image', label: '添加图片', subtitle: '支持粘贴或拖拽 · PNG/JPG/WebP/GIF',
+    id: 'attach-image', label: i18n.t('composer:addMenu.attachImage'), subtitle: i18n.t('composer:addMenu.attachImageSub'),
     badge: attachmentCount > 0 ? `${attachmentCount}/${maxAttachments}` : undefined, icon: ImagePlus, disabled: full, onSelect: onTriggerFilePicker,
   }];
   if (showCameraCapture) {
-    items.push({ id: 'camera-capture', label: '拍照上传', subtitle: '调用相机拍摄照片上传', icon: Camera, disabled: full, onSelect: onTriggerCameraCapture });
+    items.push({ id: 'camera-capture', label: i18n.t('composer:addMenu.cameraCapture'), subtitle: i18n.t('composer:addMenu.cameraCaptureSub'), icon: Camera, disabled: full, onSelect: onTriggerCameraCapture });
   }
   if (onInsertMention) {
-    items.push({ id: 'insert-mention', label: '@ 点名伙伴', subtitle: '在输入框插入 @ 选择成员', icon: AtSign, onSelect: onInsertMention });
+    items.push({ id: 'insert-mention', label: i18n.t('composer:addMenu.insertMention'), subtitle: i18n.t('composer:addMenu.insertMentionSub'), icon: AtSign, onSelect: onInsertMention });
   }
   if (onTogglePreserveOriginalImage) {
     items.push({
-      id: 'preserve-original-image', label: '原图发送',
-      subtitle: preserveOriginalImage ? '已开启 · 保留原始分辨率' : '自动缩放长边至 2048px',
-      badge: preserveOriginalImage ? '已开启' : '未开启', icon: Maximize2, onSelect: () => onTogglePreserveOriginalImage(!preserveOriginalImage),
+      id: 'preserve-original-image', label: i18n.t('composer:addMenu.preserveOriginal'),
+      subtitle: preserveOriginalImage ? i18n.t('composer:addMenu.preserveOriginalOnSub') : i18n.t('composer:addMenu.preserveOriginalOffSub'),
+      badge: preserveOriginalImage ? i18n.t('composer:addMenu.badgeOn') : i18n.t('composer:addMenu.badgeOff'), icon: Maximize2, onSelect: () => onTogglePreserveOriginalImage(!preserveOriginalImage),
     });
   }
   if (extraActions) items.push(...extraActions);
@@ -137,6 +139,7 @@ export function ComposerAddButton({
   showCameraCapture = true, preserveOriginalImage = false, onTogglePreserveOriginalImage,
   onFileInput, onInsertMention, extraActions, disabled = false,
 }: ComposerAddButtonProps) {
+  const { t } = useTranslation('composer');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const { slotRef, isOpen, setOpen } = useAddPopoverState(open, onOpenChange);
@@ -147,7 +150,7 @@ export function ComposerAddButton({
       onTriggerCameraCapture: () => cameraInputRef.current?.click(),
       onTogglePreserveOriginalImage, onInsertMention, extraActions,
     }),
-    [attachmentCount, maxAttachments, showCameraCapture, preserveOriginalImage, onTogglePreserveOriginalImage, onInsertMention, extraActions],
+    [attachmentCount, maxAttachments, showCameraCapture, preserveOriginalImage, onTogglePreserveOriginalImage, onInsertMention, extraActions, t],
   );
   const btnClass = ['mbot-composer-add-btn', size === 'md' ? 'mbot-composer-add-btn--md' : 'mbot-composer-add-btn--sm', isOpen ? 'mbot-composer-add-btn--open' : ''].filter(Boolean).join(' ');
 
@@ -157,11 +160,11 @@ export function ComposerAddButton({
       {showCameraCapture ? (
         <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="mbot-composer-file-input" data-testid="composer-camera-input" onChange={onFileInput} />
       ) : null}
-      <button type="button" disabled={disabled} className={btnClass} aria-expanded={isOpen} aria-haspopup="menu" aria-label="添加内容或快捷操作" title="添加图片、@点名或快捷操作" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!isOpen)}>
+      <button type="button" disabled={disabled} className={btnClass} aria-expanded={isOpen} aria-haspopup="menu" aria-label={t('addMenu.triggerAria')} title={t('addMenu.triggerTitle')} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!isOpen)}>
         <Plus size={size === 'md' ? 15 : 14} strokeWidth={2} aria-hidden="true" />
       </button>
       {isOpen ? (
-        <div className="mbot-composer-add-menu" role="menu" aria-label="添加与快捷操作">
+        <div className="mbot-composer-add-menu" role="menu" aria-label={t('addMenu.menuAria')}>
           {actions.map((action) => <AddMenuRow key={action.id} action={action} onClose={() => setOpen(false)} />)}
         </div>
       ) : null}

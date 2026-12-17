@@ -335,6 +335,6 @@ describe('T138-3: All 4 chat inputs SSR enterKeyHint/placeholder and @mention//s
       assert.ok(lines <= 500, `${rel} exceeded 500 lines: ${lines}`);
     }
     assert.ok(countLines(path.join(WEB_UI_SRC, 'features/composer/mobileEnterPolicy.ts')) <= 90);
-    assert.equal(countLines(path.join(WEB_UI_SRC, 'features/composer/composerModel.ts')), 495);
+    assert.ok(countLines(path.join(WEB_UI_SRC, 'features/composer/composerModel.ts')) <= 495);
   });
 });

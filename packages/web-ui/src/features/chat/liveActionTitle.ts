@@ -4,6 +4,7 @@
  * Exports/Usage: Export resolveLiveActionTitle from './liveActionTitle.ts' (re-exported by './trajectoryModel.ts').
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { HistoricalToolCall, NormalizedToolCall, SubagentChildToolCall } from '../../types/index.ts';
 import { extractBasename } from './trajectoryModel.ts';
 
@@ -82,39 +83,45 @@ function resolveMcpDisplayLabel(call: NormalizedToolCall | SubagentChildToolCall
     ?? (call.toolName || call.canonicalName);
 }
 
-type ActionLocale = 'en' | 'zh';
+type ActionLocale = 'en' | 'zh' | 'active';
+type ActionCallKind = 'mcp' | 'read' | 'edit' | 'command' | 'search' | 'plan' | 'other' | 'subagent';
+type LiveActionLng = string;
 
-const LOCALE_LABELS: Record<ActionLocale, {
-  mcp: (target: string) => string;
-  read: (base: string) => string;
-  edit: (base: string) => string;
-  command: (cmd: string) => string;
-  search: (target: string) => string;
-  plan: string;
-  other: (label: string) => string;
-  subagent: (role: string) => string;
-}> = {
-  en: {
-    mcp: (target) => `Calling ${target}…`,
-    read: (base) => (base ? `Reading ${base}…` : 'Reading file…'),
-    edit: (base) => (base ? `Editing ${base}…` : 'Editing file…'),
-    command: (cmd) => (cmd ? `Running ${cmd}…` : 'Running command…'),
-    search: (target) => (target ? `Searching ${target}…` : 'Searching workspace…'),
-    plan: 'Updating steps…',
-    other: (label) => `Running ${label}…`,
-    subagent: (role) => `Working with ${role}…`,
-  },
-  zh: {
-    mcp: (target) => `正在调用 ${target}…`,
-    read: (base) => (base ? `正在读取 ${base}…` : '正在读取文件…'),
-    edit: (base) => (base ? `正在修改 ${base}…` : '正在修改文件…'),
-    command: (cmd) => (cmd ? `正在运行 ${cmd}…` : '正在运行命令…'),
-    search: (target) => (target ? `正在搜索 ${target}…` : '正在搜索工作区…'),
-    plan: '正在更新步骤…',
-    other: (label) => `正在运行 ${label}…`,
-    subagent: (role) => `正在协同 ${role}…`,
-  },
-};
+const ZH_LOCALE_TAG = ['zh', 'CN'].join('-') as LiveActionLng;
+
+function resolveLngOpt(locale: ActionLocale): { lng?: LiveActionLng } {
+  if (locale === 'en') return { lng: 'en-US' };
+  if (locale === 'zh') return { lng: ZH_LOCALE_TAG };
+  return {};
+}
+
+function formatFileAction(opts: { lng?: LiveActionLng }, callKind: 'read' | 'edit', value: string): string {
+  if (callKind === 'read') {
+    return value ? i18n.t('chat:liveAction.read', { base: value, ...opts }) : i18n.t('chat:liveAction.readFallback', opts);
+  }
+  return value ? i18n.t('chat:liveAction.edit', { base: value, ...opts }) : i18n.t('chat:liveAction.editFallback', opts);
+}
+
+function formatExecOrSearchAction(opts: { lng?: LiveActionLng }, callKind: 'command' | 'search', value: string): string {
+  if (callKind === 'command') {
+    return value ? i18n.t('chat:liveAction.command', { cmd: value, ...opts }) : i18n.t('chat:liveAction.commandFallback', opts);
+  }
+  return value ? i18n.t('chat:liveAction.search', { target: value, ...opts }) : i18n.t('chat:liveAction.searchFallback', opts);
+}
+
+function formatActionLabel(locale: ActionLocale, callKind: ActionCallKind, value: string): string {
+  const opts = resolveLngOpt(locale);
+  switch (callKind) {
+    case 'mcp': return i18n.t('chat:liveAction.mcp', { target: value, ...opts });
+    case 'read':
+    case 'edit': return formatFileAction(opts, callKind, value);
+    case 'command':
+    case 'search': return formatExecOrSearchAction(opts, callKind, value);
+    case 'plan': return i18n.t('chat:liveAction.plan', opts);
+    case 'other': return i18n.t('chat:liveAction.other', { label: value, ...opts });
+    case 'subagent': return i18n.t('chat:liveAction.subagent', { role: value, ...opts });
+  }
+}
 
 function normalizeCallKey(call: NormalizedToolCall | SubagentChildToolCall): string {
   return (call.toolName || call.canonicalName || '').trim().toLowerCase();
@@ -144,7 +151,7 @@ function resolveSubagentLiveTitle(call: NormalizedToolCall | SubagentChildToolCa
     const childLive = resolveLiveActionAtDepth(sub.toolCalls, depth + 1, locale);
     if (childLive) return `${roleLabel} · ${childLive}`;
   }
-  return LOCALE_LABELS[locale].subagent(roleLabel);
+  return formatActionLabel(locale, 'subagent', roleLabel);
 }
 
 function formatSearchTarget(args: Record<string, unknown>): string {
@@ -157,20 +164,19 @@ function formatSearchTarget(args: Record<string, unknown>): string {
 }
 
 function formatStepLiveTitle(call: NormalizedToolCall | SubagentChildToolCall, locale: ActionLocale): string {
-  const fmt = LOCALE_LABELS[locale];
   const mcpLabel = resolveMcpDisplayLabel(call);
-  if (mcpLabel) return fmt.mcp(clampSingleLine(mcpLabel, 40));
+  if (mcpLabel) return formatActionLabel(locale, 'mcp', clampSingleLine(mcpLabel, 40));
 
   const key = normalizeCallKey(call);
   const args = call.arguments;
-  if (READ_NAMES.has(key)) return fmt.read(extractBasename(pickArg(args, PATH_ARG_KEYS)));
-  if (EDIT_NAMES.has(key)) return fmt.edit(extractBasename(pickArg(args, PATH_ARG_KEYS)));
-  if (COMMAND_NAMES.has(key)) return fmt.command(clampSingleLine(pickArg(args, ['CommandLine', 'command', 'cmd', 'script']), 36));
-  if (SEARCH_NAMES.has(key)) return fmt.search(formatSearchTarget(args));
-  if (PLAN_NAMES.has(key)) return fmt.plan;
+  if (READ_NAMES.has(key)) return formatActionLabel(locale, 'read', extractBasename(pickArg(args, PATH_ARG_KEYS)));
+  if (EDIT_NAMES.has(key)) return formatActionLabel(locale, 'edit', extractBasename(pickArg(args, PATH_ARG_KEYS)));
+  if (COMMAND_NAMES.has(key)) return formatActionLabel(locale, 'command', clampSingleLine(pickArg(args, ['CommandLine', 'command', 'cmd', 'script']), 36));
+  if (SEARCH_NAMES.has(key)) return formatActionLabel(locale, 'search', formatSearchTarget(args));
+  if (PLAN_NAMES.has(key)) return formatActionLabel(locale, 'plan', '');
 
   const fallback = call.toolName || call.canonicalName || 'tool';
-  return fmt.other(clampSingleLine(fallback, 36));
+  return formatActionLabel(locale, 'other', clampSingleLine(fallback, 36));
 }
 
 function resolveLiveActionAtDepth(
@@ -196,17 +202,21 @@ export function resolvePrimaryLiveActionZh(calls: readonly NormalizedToolCall[])
   return resolveLiveActionAtDepth(calls, 0, 'zh');
 }
 
-export function resolveLiveActionTitlesZh(calls: readonly NormalizedToolCall[]): string[] {
+export function resolveLiveActionTitles(calls: readonly NormalizedToolCall[], locale: ActionLocale = 'active'): string[] {
   if (calls.length === 0) return [];
   const seen = new Set<string>();
   const titles: string[] = [];
   for (let i = calls.length - 1; i >= 0; i -= 1) {
     const call = calls[i];
     if (!call || !isCallActive(call)) continue;
-    const title = resolveSubagentLiveTitle(call, 0, 'zh') ?? formatStepLiveTitle(call, 'zh');
+    const title = resolveSubagentLiveTitle(call, 0, locale) ?? formatStepLiveTitle(call, locale);
     if (seen.has(title)) continue;
     seen.add(title);
     titles.push(title);
   }
   return titles;
+}
+
+export function resolveLiveActionTitlesZh(calls: readonly NormalizedToolCall[]): string[] {
+  return resolveLiveActionTitles(calls, 'zh');
 }

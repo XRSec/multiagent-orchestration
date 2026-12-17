@@ -4,6 +4,7 @@
  * Exports/Usage: Export origin predicates, partitionAutomationConversations, badge descriptors, attention summary, and collapse storage helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./sidebarSelectors.ts, ./sidebarSubagentTree.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
   toScopeKey,
@@ -54,7 +55,7 @@ export function isAutomationConversation(conv: ConversationRecord): boolean {
     return true;
   }
   const title = conv.title.trim();
-  return title.startsWith('[定时]') || title.startsWith('[Routine]');
+  return title.startsWith('[定时]') || title.startsWith('[Routine]'); // i18n-ignore
 }
 
 export function isAiConversation(conv: ConversationRecord): boolean {
@@ -88,13 +89,13 @@ export function partitionAutomationConversations(
 export function getConversationRowTagBadges(conv: ConversationRecord): readonly ConversationRowTagBadge[] {
   const badges: ConversationRowTagBadge[] = [];
   if (isAutomationConversation(conv)) {
-    badges.push({ kind: 'automation', label: '定时', title: '自动化定时任务' });
+    badges.push({ kind: 'automation', label: i18n.t('sidebar:automation.badgeLabel'), title: i18n.t('sidebar:automation.badgeTitle') });
   }
   if (isEphemeralConversation(conv)) {
     badges.push({
       kind: 'ephemeral',
-      label: '临时',
-      title: '临时会话 · 不计入记忆整理，仍享伴生与蒸馏',
+      label: i18n.t('sidebar:automation.ephemeralBadgeLabel'),
+      title: i18n.t('sidebar:automation.ephemeralBadgeTitle'),
     });
   }
   return badges;

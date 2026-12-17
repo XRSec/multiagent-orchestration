@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./bundledGroupsModel.ts, ./sidebarGroupChats.css.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { RotateCcw } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, Dialog, showToast } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { formatPartnerNamesList } from '../../utils/partnerDisplayName.ts';
@@ -44,6 +46,7 @@ function BundledGroupRow({
   readonly disabled: boolean;
   readonly onToggle: (id: string, next: boolean) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   return (
     <label className="mbot-bundled-groups-row">
       <input
@@ -51,18 +54,18 @@ function BundledGroupRow({
         className="mbot-bundled-groups-row__checkbox"
         checked={checked}
         disabled={disabled}
-        aria-label={`选择内置群聊 ${item.title}`}
+        aria-label={t('restoreGroups.selectGroupAria', { title: item.title })}
         onChange={(e) => onToggle(item.id, e.target.checked)}
       />
       <div className="mbot-bundled-groups-row__info">
         <div className="mbot-bundled-groups-row__title">
           <span>{item.title}</span>
-          <Badge size="xs">{item.memberPartnerIds.length} 位成员</Badge>
+          <Badge size="xs">{t('restoreGroups.memberCount', { count: item.memberPartnerIds.length })}</Badge>
           <Badge tone={item.installed ? 'neutral' : 'ok'} size="xs">
-            {item.installed ? '已安装' : '已删除'}
+            {t(item.installed ? 'restoreGroups.installed' : 'restoreGroups.deleted')}
           </Badge>
         </div>
-        <div className="mbot-bundled-groups-row__desc">{item.description || '内置群聊模板'}</div>
+        <div className="mbot-bundled-groups-row__desc">{item.description || t('restoreGroups.defaultDesc')}</div>
       </div>
     </label>
   );
@@ -97,6 +100,7 @@ function RestoreBundledGroupsOptions({
   readonly onToggleOverwrite: (next: boolean) => void;
   readonly onToggleRestorePartners: (next: boolean) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   return (
     <div className="mbot-bundled-groups-options">
       <label className="mbot-bundled-groups-checkbox">
@@ -106,7 +110,7 @@ function RestoreBundledGroupsOptions({
           disabled={submitting}
           onChange={(e) => onToggleOverwrite(e.target.checked)}
         />
-        <span>覆盖并重置已存在的内置群聊为出厂配置</span>
+        <span>{t('restoreGroups.overwriteLabel')}</span>
       </label>
       <label className="mbot-bundled-groups-checkbox">
         <input
@@ -115,7 +119,7 @@ function RestoreBundledGroupsOptions({
           disabled={submitting}
           onChange={(e) => onToggleRestorePartners(e.target.checked)}
         />
-        <span>自动补齐缺失的内置群成员</span>
+        <span>{t('restoreGroups.restorePartnersLabel')}</span>
       </label>
     </div>
   );
@@ -153,6 +157,7 @@ function RestoreBundledGroupsListBody(props: Pick<
 }
 
 function RestoreBundledGroupsFormBody(props: RestoreBundledGroupsFormProps) {
+  const { t } = useTranslation(['sidebar', 'common']);
   const { items, loading, error, onReloadList, onSubmit } = props;
   return (
     <form id="mbot-restore-bundled-groups-form" className="mbot-bundled-groups-form" onSubmit={onSubmit}>
@@ -161,15 +166,15 @@ function RestoreBundledGroupsFormBody(props: RestoreBundledGroupsFormProps) {
           <span>{error}</span>
           {!loading && items.length === 0 ? (
             <Button type="button" variant="ghost" size="xs" onClick={onReloadList} style={{ marginLeft: 8 }}>
-              重试
+              {t('common:retry')}
             </Button>
           ) : null}
         </div>
       ) : null}
       {loading ? (
-        <div className="mbot-bundled-groups-hint">正在读取内置群聊模板状态…</div>
+        <div className="mbot-bundled-groups-hint">{t('sidebar:restoreGroups.loadingTemplates')}</div>
       ) : items.length === 0 ? (
-        <div className="mbot-bundled-groups-hint">暂无可恢复的内置群聊模板。</div>
+        <div className="mbot-bundled-groups-hint">{t('sidebar:restoreGroups.noTemplates')}</div>
       ) : (
         <RestoreBundledGroupsListBody
           items={props.items}
@@ -192,18 +197,21 @@ function buildRestoreGroupsToast(result: RestoreBundledGroupsResult) {
   const restoredPartners = result.restoredPartnerIds.length;
   if (restoredGroups > 0) {
     const detail = restoredPartners > 0
-      ? `同时补齐 ${restoredPartners} 位内置伙伴（${formatPartnerNamesList(result.restoredPartnerIds, daemonStore.getState().partners)}）`
+      ? i18n.t('sidebar:restoreGroups.toastDetailPartners', {
+          count: restoredPartners,
+          names: formatPartnerNamesList(result.restoredPartnerIds, daemonStore.getState().partners),
+        })
       : result.skippedIds.length > 0
-        ? `已跳过 ${result.skippedIds.length} 个已安装群聊`
+        ? i18n.t('sidebar:restoreGroups.toastDetailSkipped', { count: result.skippedIds.length })
         : undefined;
-    return { kind: 'success' as const, title: `已恢复 ${restoredGroups} 个内置群聊`, detail };
+    return { kind: 'success' as const, title: i18n.t('sidebar:restoreGroups.toastRestoredTitle', { count: restoredGroups }), detail };
   }
   const detail = restoredPartners > 0
-    ? `已补齐 ${restoredPartners} 位内置伙伴`
+    ? i18n.t('sidebar:restoreGroups.toastDetailPartnersOnly', { count: restoredPartners })
     : result.skippedIds.length > 0
-      ? `已跳过 ${result.skippedIds.length} 个已安装群聊`
+      ? i18n.t('sidebar:restoreGroups.toastDetailSkipped', { count: result.skippedIds.length })
       : undefined;
-  return { kind: 'info' as const, title: '未变更内置群聊', detail };
+  return { kind: 'info' as const, title: i18n.t('sidebar:restoreGroups.toastNoChangesTitle'), detail };
 }
 
 async function executeBundledGroupsRestoreSubmit(
@@ -270,7 +278,7 @@ function useRestoreBundledGroupsDialogState(
       setItems(list);
       sel.resetForItems(list);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载内置群聊列表失败。');
+      setError(err instanceof Error ? err.message : i18n.t('sidebar:restoreGroups.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -287,7 +295,7 @@ function useRestoreBundledGroupsDialogState(
     try {
       await executeBundledGroupsRestoreSubmit(sel.selectedIds, sel.overwriteExisting, sel.restoreMissingPartners, onRestored, onClose);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '恢复内置群聊失败。');
+      setError(err instanceof Error ? err.message : i18n.t('sidebar:restoreGroups.restoreFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -296,19 +304,20 @@ function useRestoreBundledGroupsDialogState(
 }
 
 export function RestoreBundledGroupsDialog({ open, onClose, onRestored }: RestoreBundledGroupsDialogProps) {
+  const { t } = useTranslation(['sidebar', 'common']);
   const vm = useRestoreBundledGroupsDialogState(open, onClose, onRestored);
-  const submitLabel = vm.eligibleIds.length > 0 ? `恢复所选 (${vm.eligibleIds.length})` : '恢复内置群聊';
+  const submitLabel = vm.eligibleIds.length > 0 ? t('sidebar:restoreGroups.submitCount', { count: vm.eligibleIds.length }) : t('sidebar:restoreGroups.title');
 
   return (
     <Dialog
       open={open}
       onClose={() => !vm.submitting && onClose()}
       maxWidth="md"
-      title="恢复内置群聊"
-      description="一键恢复已删除的出厂内置群聊，或按需重置为默认配置；未勾选覆盖时不会改动您当前的自定义修改。"
+      title={t('sidebar:restoreGroups.title')}
+      description={t('sidebar:restoreGroups.description')}
       footer={
         <>
-          <Button type="button" variant="secondary" size="sm" disabled={vm.submitting} onClick={onClose}>取消</Button>
+          <Button type="button" variant="secondary" size="sm" disabled={vm.submitting} onClick={onClose}>{t('common:cancel')}</Button>
           <Button
             type="submit"
             form="mbot-restore-bundled-groups-form"

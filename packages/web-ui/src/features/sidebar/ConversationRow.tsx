@@ -4,25 +4,16 @@
  * Exports/Usage: Export ConversationRow and ConversationRowProps.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./conversationRowActions.ts, ./ConversationRowMenu.tsx.
  */
-import {
-  useCallback, useEffect, useRef, useState,
-  type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent,
-} from 'react';
-import {
-  Archive, ArchiveRestore, BellOff, Bot,
-  MessageSquare, MoreVertical, Pin, SlidersHorizontal, Sparkles,
-} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Archive, ArchiveRestore, BellOff, Bot, MessageSquare, MoreVertical, Pin, SlidersHorizontal, Sparkles } from 'lucide-react';
+import '../../i18n/index.ts';
 import { CountBadge, showToast } from '../../components/ui/index.ts';
 import type { ChatMessageRecord, ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import { EntityAvatar, GroupAvatar } from '../avatar/index.ts';
 import {
-  exportConversationFromSidebar,
-  getConversationLabelColor,
-  getConversationLabelColorHex,
-  getConversationLabelColorMeta,
-  getConversationMuted,
-  openConversationInNewTab,
-  type ConversationLabelColor,
+  exportConversationFromSidebar, getConversationLabelColor, getConversationLabelColorHex,
+  getConversationLabelColorMeta, getConversationMuted, openConversationInNewTab, type ConversationLabelColor,
 } from './conversationRowActions.ts';
 import { ConversationRowMenu, type MenuPositionTarget } from './ConversationRowMenu.tsx';
 import { getConversationRowTagBadges } from './sidebarAutomationModel.ts';
@@ -122,10 +113,11 @@ function SubagentCountBadge(props: {
   subagentsExpanded?: boolean;
   onToggleSubagents?: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const { subagentCount, hasRunningSubagents, subagentsExpanded, onToggleSubagents } = props;
   if (subagentCount <= 0) return null;
   const interactive = Boolean(onToggleSubagents);
-  const title = `${subagentCount} 个子代理${hasRunningSubagents ? '（运行中）' : ''}`;
+  const title = `${t('row.subagentCount', { count: subagentCount })}${hasRunningSubagents ? t('row.subagentRunningSuffix') : ''}`;
   const cls = ['mbot-conv-sub-badge', hasRunningSubagents && 'mbot-conv-sub-badge--running', interactive && 'mbot-conv-sub-badge--interactive', subagentsExpanded && 'mbot-conv-sub-badge--open'].filter(Boolean).join(' ');
   const interactiveProps = onToggleSubagents
     ? { role: 'button' as const, 'aria-expanded': Boolean(subagentsExpanded), onClick: (e: ReactMouseEvent) => { e.stopPropagation(); onToggleSubagents(); } }
@@ -147,7 +139,9 @@ function ConversationStatusSlot(props: {
   onToggleSubagents?: () => void;
   showThinkingDot: boolean;
 }) {
+  const { t } = useTranslation('sidebar');
   const { attention, muted, showThinkingDot } = props;
+  const permLabel = t('row.pendingPermissionsAria', { count: attention.pendingPermissionCount });
   return (
     <span className="mbot-conv-status-slot">
       <SubagentCountBadge
@@ -157,15 +151,15 @@ function ConversationStatusSlot(props: {
         onToggleSubagents={props.onToggleSubagents}
       />
       {attention.pendingPermissionCount > 0 ? (
-        <span className="mbot-inline-status-dot mbot-inline-status-dot--awaiting" title={`${attention.pendingPermissionCount} 条待处理权限审批`} aria-label={`${attention.pendingPermissionCount} 条待处理权限审批`} />
+        <span className="mbot-inline-status-dot mbot-inline-status-dot--awaiting" title={permLabel} aria-label={permLabel} />
       ) : null}
       {showThinkingDot ? (
-        <span className="mbot-sidebar-pulse-dot mbot-thinking-pulse" title="伙伴正在工作" aria-label="伙伴正在工作" />
+        <span className="mbot-sidebar-pulse-dot mbot-thinking-pulse" title={t('row.partnerWorking')} aria-label={t('row.partnerWorking')} />
       ) : null}
       {muted ? (
-        <BellOff size={11} className="mbot-conv-muted-icon" aria-label="已开启消息免打扰" />
+        <BellOff size={11} className="mbot-conv-muted-icon" aria-label={t('row.mutedAria')} />
       ) : (
-        <CountBadge count={attention.unreadCount} tone="unread" label={`${attention.unreadCount} 条未读消息`} />
+        <CountBadge count={attention.unreadCount} tone="unread" label={t('row.unreadMessagesAria', { count: attention.unreadCount })} />
       )}
     </span>
   );
@@ -184,6 +178,7 @@ function ConversationBottomLine(props: {
   subagentsExpanded?: boolean;
   onToggleSubagents?: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const { attention, muted, subagentCount, hasRunningSubagents, subagentsExpanded, onToggleSubagents } = props;
   const subCls = `mbot-conv-subtitle${props.titleDisplay === 'preview' ? ' mbot-conv-subtitle--emphasized' : ''}`;
   const showThinkingDot = props.showProgress && !props.showDmProgress && attention.isThinking;
@@ -192,7 +187,7 @@ function ConversationBottomLine(props: {
       {props.showDmProgress ? (
         <span className="mbot-conv-progress mbot-thinking-pulse">
           <Sparkles size={11} aria-hidden="true" />
-          <span className="mbot-conv-progress__text">{props.runningSummary ?? '正在思考…'}</span>
+          <span className="mbot-conv-progress__text">{props.runningSummary ?? t('row.thinkingFallback')}</span>
         </span>
       ) : (
         <span className={subCls}>{props.previewText}</span>
@@ -210,7 +205,6 @@ function ConversationBottomLine(props: {
   );
 }
 
-
 function RowGroupSettingsButton({
   conversation,
   onOpenGroupSettings,
@@ -218,13 +212,14 @@ function RowGroupSettingsButton({
   conversation: ConversationRecord;
   onOpenGroupSettings: (conversation: ConversationRecord) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   return (
     <button
       type="button"
       className="mbot-conv-action-btn mbot-conv-action-btn--group-settings"
       data-testid={`group-chat-settings-btn-${conversation.id}`}
-      aria-label={`群聊设置 ${conversation.title}`}
-      title="群聊设置"
+      aria-label={t('row.groupSettingsAria', { title: conversation.title })}
+      title={t('row.groupSettingsTitle')}
       onClick={(e) => { e.stopPropagation(); onOpenGroupSettings(conversation); }}
     >
       <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
@@ -245,6 +240,7 @@ function RowHoverActionButtons({
   onToggleArchive?: () => void;
   onOpenGroupSettings?: (conversation: ConversationRecord) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   return (
     <div ref={actionsRef} className={`mbot-conv-actions${menuOpen ? ' mbot-conv-actions--open' : ''}`}>
       {onOpenGroupSettings ? <RowGroupSettingsButton conversation={conversation} onOpenGroupSettings={onOpenGroupSettings} /> : null}
@@ -253,8 +249,8 @@ function RowHoverActionButtons({
           type="button"
           className="mbot-conv-action-btn"
           data-testid="conv-row-quick-archive-btn"
-          aria-label={archived ? '取消归档' : '归档对话'}
-          title={archived ? '取消归档 (⌘E)' : '归档 (⌘E)'}
+          aria-label={t(archived ? 'row.unarchiveAria' : 'row.archiveAria')}
+          title={t(archived ? 'row.unarchiveTitle' : 'row.archiveTitle')}
           onClick={(e) => { e.stopPropagation(); onToggleArchive(); }}
         >
           {archived ? <ArchiveRestore size={13} strokeWidth={1.8} aria-hidden="true" /> : <Archive size={13} strokeWidth={1.8} aria-hidden="true" />}
@@ -266,7 +262,7 @@ function RowHoverActionButtons({
           type="button"
           className="mbot-conv-more-btn"
           data-testid="conv-row-more-btn"
-          aria-label="对话快捷操作"
+          aria-label={t('row.moreActionsAria')}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={(e) => { e.stopPropagation(); onToggleMenu(); }}
@@ -294,14 +290,15 @@ function buildRowButtonClassName(selected: boolean, hasSubagents: boolean, title
 }
 
 function ConversationTitleGroup({ conversation, pinned }: { conversation: ConversationRecord; pinned: boolean }) {
+  const { t } = useTranslation('sidebar');
   const labelColor = getConversationLabelColor(conversation);
   const labelHex = getConversationLabelColorHex(labelColor);
   const labelMeta = getConversationLabelColorMeta(labelColor);
   return (
     <span className="mbot-conv-title-group">
-      {pinned ? <Pin size={11} strokeWidth={2} className="mbot-conv-pin-icon" aria-label="已置顶" /> : null}
+      {pinned ? <Pin size={11} strokeWidth={2} className="mbot-conv-pin-icon" aria-label={t('row.pinnedAria')} /> : null}
       {labelHex ? (
-        <span className="mbot-conv-label-dot" style={{ backgroundColor: labelHex }} title={labelMeta ? `标签：${labelMeta.label}` : undefined} aria-hidden="true" />
+        <span className="mbot-conv-label-dot" style={{ backgroundColor: labelHex }} title={labelMeta ? t('row.labelTooltip', { label: labelMeta.label }) : undefined} aria-hidden="true" />
       ) : null}
       <span className="mbot-conv-title">{conversation.title}</span>
       <ConversationMcpBadge conversation={conversation} />

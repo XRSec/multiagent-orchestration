@@ -4,6 +4,7 @@
  * Exports/Usage: Export TaskHandoffCard and TaskHandoffCardProps from './TaskHandoffCard.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./threadsCardsModel.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { ArrowRight } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -73,6 +74,7 @@ export function TaskHandoffCard({
   toPartnerName,
   compact = false,
 }: TaskHandoffCardProps) {
+  const { t } = useTranslation('chat');
   const partners = useDaemonStore((s) => s.partners);
   const fromLabel = resolvePartnerLabel(handoff.fromPartnerId, partners, fromPartnerName);
   const toLabel = resolvePartnerLabel(handoff.toPartnerId, partners, toPartnerName);
@@ -86,19 +88,19 @@ export function TaskHandoffCard({
       className={cardClass}
       data-handoff-id={handoff.handoffId}
       data-status={handoff.status}
-      aria-label={`任务委派 ${fromLabel} 到 ${toLabel}`}
+      aria-label={t('threads.handoffCard.ariaLabel', { from: fromLabel, to: toLabel })}
     >
       <HandoffHeader handoff={handoff} fromLabel={fromLabel} toLabel={toLabel} />
       <div className="mbot-card-summary chat-content-text">{handoff.objective}</div>
       {handoff.resultSummary ? (
         <div className="mbot-handoff-card__result chat-content-text">
-          <strong>结果摘要：</strong>
+          <strong>{t('threads.handoffCard.resultLabel')}</strong>
           {handoff.resultSummary}
         </div>
       ) : null}
       <div className="mbot-handoff-card__footer">
         <Badge tone="outline" size="xs">
-          {handoff.threadId ? '话题委派' : '主群委派'}
+          {handoff.threadId ? t('threads.handoffCard.scopeThread') : t('threads.handoffCard.scopeMain')}
         </Badge>
         <span className="mbot-thread-drawer__time">{timeText}</span>
       </div>

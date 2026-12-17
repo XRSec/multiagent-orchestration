@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../../types/index.ts, ../chat/conversationExport.ts, ./composerModel.ts, ./composerSkills.ts.
  */
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type RefObject } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey, type DiscoveredSkillSummary } from '../../types/index.ts';
 import type { ComposerEditorElement } from './composerEditorHandle.ts';
@@ -40,7 +41,7 @@ function executeExportCommand(
   const md = formatConversationMarkdown({ conversation: conv, messages, partners: storeState.partners });
   downloadMarkdownFile(buildConversationExportFilename(conv.title, conv.id), md);
   void copyMarkdownToClipboard(md);
-  setSlashNotice('已导出对话 Markdown');
+  setSlashNotice(i18n.t('composer:slashNotice.exportedMarkdown'));
 }
 
 async function executeSlashCommandAction(params: {
@@ -69,9 +70,9 @@ async function executeSlashCommandAction(params: {
   if (item.id === 'compact') {
     try {
       const res = await daemonStore.compactBlackboard(conversationId);
-      setSlashNotice(`已沉淀归档 ${res.archivedCount} 条热事件`);
+      setSlashNotice(i18n.t('composer:slashNotice.compacted', { count: res.archivedCount }));
     } catch (err) {
-      setSlashNotice(err instanceof Error ? err.message : '黑板归档失败');
+      setSlashNotice(err instanceof Error ? err.message : i18n.t('composer:slashNotice.compactError'));
     }
     return;
   }

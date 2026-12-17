@@ -4,6 +4,8 @@
  * Exports/Usage: Export DaemonHealthDialog and DaemonHealthDialogProps.
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./DaemonBrokerDiagnosticsPanel.tsx.
  */
+import { useTranslation } from 'react-i18next';
+import '../../i18n/index.ts';
 import { Button, Dialog } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { resolveBrokerHealth } from '../../types/index.ts';
@@ -17,6 +19,7 @@ export interface DaemonHealthDialogProps {
 }
 
 export function DaemonHealthDialog({ open, onClose }: DaemonHealthDialogProps) {
+  const { t } = useTranslation(['sidebar', 'common']);
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const connectionStatus = useDaemonStore((s) => s.connectionStatus);
   const health = useDaemonStore((s) => s.health);
@@ -33,35 +36,28 @@ export function DaemonHealthDialog({ open, onClose }: DaemonHealthDialogProps) {
       open={open}
       onClose={onClose}
       maxWidth="lg"
-      title="Daemon 与 Broker 运行状态"
-      description="实时查看守护进程与 ACP Session Broker 指标，或切换自定义 Daemon 地址。"
+      title={t('sidebar:diagnostics.modalTitle')}
+      description={t('sidebar:diagnostics.modalDesc')}
       footer={
         <>
-          <Button variant="ghost" size="sm" onClick={onClose}>关闭</Button>
-          <Button variant="secondary" size="sm" loading={form.submitting} onClick={() => void form.reconnect()}>立即重连</Button>
-          <Button type="submit" form="mbot-daemon-url-modal-form" variant="cta" size="sm" loading={form.submitting}>保存并连接</Button>
+          <Button variant="ghost" size="sm" onClick={onClose}>{t('common:close')}</Button>
+          <Button variant="secondary" size="sm" loading={form.submitting} onClick={() => void form.reconnect()}>{t('sidebar:diagnostics.reconnectNow')}</Button>
+          <Button type="submit" form="mbot-daemon-url-modal-form" variant="cta" size="sm" loading={form.submitting}>{t('sidebar:diagnostics.saveAndConnect')}</Button>
         </>
       }
     >
       <HealthMetricsBody
-        connectionStatus={connectionStatus}
-        health={health}
-        latestSeq={latestSeq}
-        partnerCount={partners.length}
-        daemonBaseUrl={daemonBaseUrl}
+        connectionStatus={connectionStatus} health={health} latestSeq={latestSeq}
+        partnerCount={partners.length} daemonBaseUrl={daemonBaseUrl}
       />
       {bannerError ? <div className="mbot-sidebar-error" role="alert">{bannerError}</div> : null}
       <form id="mbot-daemon-url-modal-form" className="mbot-sidebar-form" onSubmit={(e) => void form.applyUrl(e)}>
         <div className="mbot-sidebar-field">
-          <label htmlFor="mbot-daemon-url-input" className="mbot-sidebar-field__label">
-            自定义 Daemon URL（留空则使用同源 /api 代理）
-          </label>
+          <label htmlFor="mbot-daemon-url-input" className="mbot-sidebar-field__label">{t('sidebar:diagnostics.customUrlLabel')}</label>
           <Input
-            id="mbot-daemon-url-input"
-            size="md"
-            value={form.urlInput}
+            id="mbot-daemon-url-input" size="md" value={form.urlInput}
             onChange={(e) => form.setUrlInput(e.target.value)}
-            placeholder={`例如 ${exampleUrl}`}
+            placeholder={t('sidebar:diagnostics.customUrlPlaceholder', { exampleUrl })}
           />
         </div>
       </form>

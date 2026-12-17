@@ -4,7 +4,9 @@
  * Exports/Usage: Export ComposerDiffCommentStrip and ComposerDiffCommentStripProps from './ComposerDiffCommentStrip.tsx'.
  * Prerequisites: React 19, lucide-react, ../workspace-hub/diffReviewStore.ts, ../workspace-hub/workspaceHubStore.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { FileDiff, X } from 'lucide-react';
+import '../../i18n/index.ts';
 import { formatLineRangeLabel } from '../workspace-hub/diffReviewModel.ts';
 import {
   clearDiffReviewComments,
@@ -36,6 +38,7 @@ function DiffCommentChip({
   readonly item: DiffReviewComment;
   readonly conversationId: string;
 }) {
+  const { t } = useTranslation('composer');
   const rangeLabel = formatLineRangeLabel(item.startLine, item.endLine);
   const shortLoc = `${getFileBasename(item.filePath)}:${rangeLabel}`;
   const fullLoc = `${item.filePath}:${rangeLabel}`;
@@ -45,8 +48,8 @@ function DiffCommentChip({
       <button
         type="button"
         className="mbot-composer-diff-chip__jump"
-        title={`${fullLoc} — ${item.comment}（点击跳回 Diff 面板）`}
-        aria-label={`跳回 ${fullLoc} 审阅批注`}
+        title={t('diffStrip.jumpTitle', { location: fullLoc, comment: item.comment })}
+        aria-label={t('diffStrip.jumpAria', { location: fullLoc })}
         data-testid={`composer-diff-comment-jump-${item.id}`}
         onClick={() => openRightSidebarTab('diff')}
       >
@@ -57,8 +60,8 @@ function DiffCommentChip({
       <button
         type="button"
         className="mbot-composer-diff-chip__remove"
-        aria-label={`移除批注 ${shortLoc}`}
-        title="移除此批注"
+        aria-label={t('diffStrip.removeAria', { location: shortLoc })}
+        title={t('diffStrip.removeTitle')}
         data-testid={`composer-diff-comment-remove-${item.id}`}
         onClick={(event) => {
           event.stopPropagation();
@@ -72,6 +75,7 @@ function DiffCommentChip({
 }
 
 export function ComposerDiffCommentStrip({ conversationId }: ComposerDiffCommentStripProps) {
+  const { t } = useTranslation('composer');
   const comments = useDiffReviewComments(conversationId);
   if (comments.length === 0) return null;
 
@@ -79,7 +83,7 @@ export function ComposerDiffCommentStrip({ conversationId }: ComposerDiffComment
     <div
       className="mbot-composer-diff-strip"
       role="list"
-      aria-label="待发送的代码审阅批注"
+      aria-label={t('diffStrip.listAria')}
       data-testid="composer-diff-comment-strip"
     >
       {comments.map((item) => (
@@ -88,11 +92,11 @@ export function ComposerDiffCommentStrip({ conversationId }: ComposerDiffComment
       <button
         type="button"
         className="mbot-composer-diff-clear"
-        aria-label="清空代码审阅批注"
+        aria-label={t('diffStrip.clearAria')}
         data-testid="composer-diff-comment-clear"
         onClick={() => clearDiffReviewComments(conversationId)}
       >
-        清空 ({comments.length})
+        {t('diffStrip.clearButton', { count: comments.length })}
       </button>
     </div>
   );

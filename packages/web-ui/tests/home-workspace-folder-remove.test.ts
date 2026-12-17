@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { i18n } from '../src/i18n/index.ts';
 import {
   HOME_WORKSPACE_FOLDERS_STORAGE_KEY,
   addHomeWorkspaceFolder,
@@ -91,7 +92,8 @@ describe('New conversation project folder add/remove/restore preferences', () =>
     const cssSrc = readFileSync(new URL('../src/features/home/homePopovers.css', import.meta.url), 'utf8');
 
     assert.match(popoverSrc, /data-testid="hero-workspace-remove-btn"/);
-    assert.match(popoverSrc, /aria-label=\{`移除项目文件夹 \$\{opt\.basename\}`\}/);
+    assert.match(popoverSrc, /aria-label=\{t\('popover\.removeFolderAria', \{ name: opt\.basename \}\)\}/);
+    assert.equal(i18n.t('home:popover.removeFolderAria', { name: 'demo' }), '移除项目文件夹 demo');
     assert.match(popoverSrc, /e\.stopPropagation\(\)/);
     assert.match(popoverSrc, /data-testid="hero-workspace-restore-btn"/);
     assert.match(homeSrc, /onAddCustomCwd=/);

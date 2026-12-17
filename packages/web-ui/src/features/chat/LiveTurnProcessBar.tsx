@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./liveTurnProcessStore.ts, ./processDrawer.css.
  */
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ActivePartnerTurn } from '../../types/index.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
@@ -41,7 +43,7 @@ export function isOptimisticTurnStart(turn: ActivePartnerTurn): boolean {
 export function formatLiveTurnBarLabel(turn: ActivePartnerTurn, partnerName?: string): string {
   if (isOptimisticTurnStart(turn)) {
     const cleanName = partnerName?.trim() || turn.partnerId;
-    return `${cleanName} 正在思考…`;
+    return i18n.t('chat:liveTurn.partnerThinking', { name: cleanName });
   }
   return formatLiveTurnProcessSummary(turn);
 }
@@ -70,6 +72,7 @@ function buildLiveBarClasses(useShimmer: boolean, hasFailure: boolean) {
 }
 
 export function LiveTurnProcessBar({ turn, expanded, partnerName, onToggle }: LiveTurnProcessBarProps) {
+  const { t } = useTranslation('chat');
   const partners = useDaemonStore((s) => s.partners);
   const [, setTick] = useState(0);
   const tickerRef = useRef<LiveTurnTicker | null>(null);
@@ -106,7 +109,7 @@ export function LiveTurnProcessBar({ turn, expanded, partnerName, onToggle }: Li
       >
         {renderLiveBarLeadIcon(isRunning, hasFailure)}
         <span key={useShimmer ? displayLabel : 'settled'} className={labelClass}>{displayLabel}</span>
-        {expanded ? <span className="mbot-live-process__hint">收起</span> : null}
+        {expanded ? <span className="mbot-live-process__hint">{t('liveTurn.collapse')}</span> : null}
         {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
       </button>
     </div>

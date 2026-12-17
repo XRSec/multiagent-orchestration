@@ -4,6 +4,7 @@
  * Exports/Usage: Export shouldRenderGroupChatsSection, getInitialSelectedBundledGroupIds, and restore selection/hint helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./sidebarViewOptions.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { BundledGroupTemplateSummary } from '../../types/index.ts';
 import type { SidebarFilterStatus } from './sidebarViewOptions.ts';
 
@@ -64,10 +65,10 @@ export function getBundledGroupRestoreHint(
   overwriteExisting: boolean,
 ): string | null {
   if (items.length === 0) return null;
-  if (selectedIds.length === 0) return '请至少选择一个内置群聊。';
+  if (selectedIds.length === 0) return i18n.t('sidebar:bundledGroups.selectAtLeastOne');
   const eligible = resolveEligibleRestoreGroupIds(items, selectedIds, overwriteExisting);
   if (eligible.length === 0) {
-    return '所选内置群聊均已安装；如需重置，请勾选下方“覆盖并重置已存在的内置群聊为出厂配置”。';
+    return i18n.t('sidebar:bundledGroups.allInstalledHint');
   }
   return null;
 }

@@ -4,6 +4,7 @@
  * Exports/Usage: Export ProjectConversationGroup, extractProjectBasename, normalizeProjectKey, resolveConversationProjectKey, and groupConversationsByProject.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../projects/worktreePathFolding.ts, ./sidebarSelectors.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ProjectSummary } from '../../api/projectsClient.ts';
 import type { ChatMessageRecord, ConversationRecord, ScopeKey } from '../../types/index.ts';
 import {
@@ -26,13 +27,13 @@ export interface GroupConversationsOptions {
 
 export function extractProjectBasename(cwd: string): string {
   const trimmed = cwd.trim();
-  if (!trimmed || trimmed === '.' || trimmed === 'default') return '默认工作区';
+  if (!trimmed || trimmed === '.' || trimmed === 'default') return i18n.t('sidebar:projectGroups.defaultWorkspace');
   const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/, '');
-  if (!normalized || normalized === '.') return '默认工作区';
+  if (!normalized || normalized === '.') return i18n.t('sidebar:projectGroups.defaultWorkspace');
   if (normalized === '/') return '/';
   const idx = normalized.lastIndexOf('/');
   const base = idx >= 0 ? normalized.slice(idx + 1) : normalized;
-  return base || '默认工作区';
+  return base || i18n.t('sidebar:projectGroups.defaultWorkspace');
 }
 
 export function normalizeProjectKey(cwd: string): { projectKey: string; normalizedCwd: string } {

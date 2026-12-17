@@ -4,6 +4,7 @@
  * Exports/Usage: Export ModelSelectorFooter.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./EffortSlider.tsx, ./modelSelectorModel.ts, ./modelSelectorPartner.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { Bot, Plus, Zap } from 'lucide-react';
 import { Tooltip } from '../../components/ui/index.ts';
 import type { CatalogModelEntry, EffortLevel, HarnessId } from '../../types/index.ts';
@@ -39,6 +40,7 @@ function FooterLeftActions({
   onTogglePartnersPane?: () => void;
   onOpenSettings: () => void;
 }) {
+  const { t } = useTranslation('composer');
   const hasPartners = Boolean(partnerPicker && partnerPicker.partners.length > 0 && onTogglePartnersPane);
   const partnerBtnLabel = resolveActivePartnerName(partnerPicker);
 
@@ -46,14 +48,14 @@ function FooterLeftActions({
     <div className="mbot-msel-footer__left">
       <button type="button" className="mbot-msel-footer__connect" onClick={onOpenSettings}>
         <Plus size={14} className="shrink-0" aria-hidden="true" />
-        <span>配置模型</span>
+        <span>{t('modelSelector.configureModels')}</span>
       </button>
       {hasPartners ? (
         <button
           type="button"
           data-model-selector-partners-trigger
           aria-pressed={isPartnersPaneActive}
-          title={`切换协作伙伴 (${partnerBtnLabel})`}
+          title={t('modelSelector.switchPartnerTitle', { name: partnerBtnLabel })}
           onClick={onTogglePartnersPane}
           className={`mbot-msel-footer__partners-btn${isPartnersPaneActive ? ' mbot-msel-footer__partners-btn--active' : ''}`}
         >
@@ -74,13 +76,14 @@ function FooterUltracodeToggle({
   active: boolean;
   onToggle: (next: boolean) => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
     <Tooltip content={tooltip} side="top">
       <button
         type="button"
         data-model-selector-ultracode-toggle
         aria-pressed={active}
-        aria-label="开启 Ultracode 多智能体动态工作流编排"
+        aria-label={t('modelSelector.ultracodeAria')}
         onClick={() => onToggle(!active)}
         className={`mbot-msel-ultracode-pill-btn${active ? ' mbot-msel-ultracode-pill-btn--active' : ''}`}
       >

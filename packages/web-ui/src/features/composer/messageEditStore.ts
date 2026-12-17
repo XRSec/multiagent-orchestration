@@ -5,6 +5,7 @@
  * Prerequisites: React 19 (useSyncExternalStore), ../../store/daemonStore.ts, ../chat/historyActionErrors.ts, ./composerFocusBus.ts.
  */
 import { useSyncExternalStore } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, type SendMessageOptions } from '../../store/daemonStore.ts';
 import type { CommitRewindActionOptions } from '../../store/daemonStoreHistoryActions.ts';
 import { toScopeKey, type RewindCommitInput, type RewindCommitResult } from '../../types/index.ts';
@@ -58,9 +59,6 @@ export type SubmitMessageEditOutcome =
   | { status: 'noop' }
   | { status: 'session_running'; message: string }
   | { status: 'error'; message: string };
-
-const SESSION_RUNNING_MESSAGE = '当前仍有进行中的回复，可中止当前回复并从此处回退重发。';
-const DEFAULT_SUBMIT_ERROR = '回退并重发失败';
 
 const targetsByScope = new Map<string, ActiveMessageEditTarget>();
 const storeListeners = new Set<() => void>();
@@ -170,8 +168,8 @@ function applySubmitFailureState(
 ): SubmitMessageEditOutcome {
   const sessionRunning = isSessionRunningError(error);
   const message = sessionRunning
-    ? SESSION_RUNNING_MESSAGE
-    : extractHistoryActionErrorMessage(error, DEFAULT_SUBMIT_ERROR);
+    ? i18n.t('composer:messageEdit.sessionRunningError')
+    : extractHistoryActionErrorMessage(error, i18n.t('composer:messageEdit.submitError'));
   targetsByScope.set(scopeKey, {
     ...target,
     submitting: false,

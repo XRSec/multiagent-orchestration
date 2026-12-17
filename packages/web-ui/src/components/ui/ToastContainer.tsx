@@ -5,6 +5,8 @@
  * Prerequisites: React 19, ./Toast.tsx, and ./toast.css.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import '../../i18n/index.ts';
 import { registerNotificationToastSink } from '../../utils/notificationDispatcher.ts';
 import { Toast, getToastSnapshot, showToast, subscribeToastStore, type ToastItem } from './Toast.tsx';
 import './toast.css';
@@ -56,6 +58,7 @@ function applyFlipStackAnimation(container: HTMLElement, prevTops: Map<string, n
 }
 
 export function ToastContainer() {
+  const { t } = useTranslation('common');
   const items = useSyncExternalStore(subscribeToastStore, getToastSnapshot, getToastSnapshot);
   const containerRef = useRef<HTMLDivElement>(null);
   const prevTopsRef = useRef<Map<string, number>>(new Map());
@@ -68,7 +71,7 @@ export function ToastContainer() {
   });
 
   return (
-    <div ref={containerRef} className="mbot-toast-container" aria-label="系统通知">
+    <div ref={containerRef} className="mbot-toast-container" aria-label={t('toast.systemNotifications')}>
       {items.map((item) => (
         <ToastFadeWrapper key={item.id} item={item}>
           <Toast item={item} />

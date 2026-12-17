@@ -4,6 +4,7 @@
  * Exports/Usage: Export filterScopeActiveTurns, shouldExposeInspectProcess, findFallbackPermissions, resolveSenderLabelFromMap, computeThreadReplyCounts, areReplyCountsEqual.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../../types/index.ts, ./trajectoryModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   isTrueMultiMemberGroupChat,
   toScopeKey,
@@ -52,8 +53,8 @@ export function resolveSenderLabelFromMap(
   msg: ChatMessageRecord,
   partnerNames: Readonly<Record<string, string>>,
 ): string {
-  if (msg.senderKind === 'user') return msg.senderId && msg.senderId !== 'user' ? msg.senderId : '你';
-  if (msg.senderKind === 'system') return '系统';
+  if (msg.senderKind === 'user') return msg.senderId && msg.senderId !== 'user' ? msg.senderId : i18n.t('chat:timeline.senderYou');
+  if (msg.senderKind === 'system') return i18n.t('chat:timeline.senderSystem');
   return partnerNames[msg.senderId] ?? msg.senderId;
 }
 

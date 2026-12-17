@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/remoteAuthClient.ts, ../../components/ui/index.ts, ../../store/daemonStore.ts.
  */
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff, Lock, RefreshCw } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { DaemonApiError } from '../../api/daemonClient.ts';
 import {
   fetchRemoteAuthStatus,
@@ -59,11 +61,11 @@ export function stripPairParamFromUrl(href: string): string {
 }
 
 export function resolveRemoteLoginErrorCopy(code: string | null, fallback?: string): string {
-  if (code === 'INVALID_PASSWORD') return '密码不正确，请检查后重试。';
-  if (code === 'RATE_LIMITED') return '尝试次数过多，请稍后再试。';
-  if (code === 'REMOTE_PASSWORD_NOT_SET') return '主机尚未设置远程访问密码，请先在本机「设置 → 远程访问」中配置密码。';
-  if (code === 'INVALID_PAIR_CODE') return '免密授权链接无效或已过期，请在主机重新生成或直接输入密码登录。';
-  return fallback || '登录失败，请确认网络连接后重试。';
+  if (code === 'INVALID_PASSWORD') return i18n.t('common:auth.invalidPassword');
+  if (code === 'RATE_LIMITED') return i18n.t('common:auth.rateLimited');
+  if (code === 'REMOTE_PASSWORD_NOT_SET') return i18n.t('common:auth.passwordNotSet');
+  if (code === 'INVALID_PAIR_CODE') return i18n.t('common:auth.invalidPairCode');
+  return fallback || i18n.t('common:auth.loginFailedFallback');
 }
 
 function resolveInitialGatePhase(initialStatus?: RemoteAuthStatusResponse | null): 'unlocked' | 'checking' | 'locked' {
@@ -103,27 +105,28 @@ function RemotePasswordForm(props: {
   readonly onToggleShowPassword: () => void;
   readonly onSubmit: (event: FormEvent) => void;
 }) {
+  const { t } = useTranslation('common');
   return (
     <form className="mbot-auth-form" onSubmit={props.onSubmit} data-testid="remote-login-form">
       <div className="mbot-auth-field">
-        <label className="mbot-auth-label" htmlFor="mbot-remote-password-input">访问密码</label>
+        <label className="mbot-auth-label" htmlFor="mbot-remote-password-input">{t('auth.passwordLabel')}</label>
         <div className="mbot-auth-password-wrap">
           <Input
             id="mbot-remote-password-input" type={props.showPassword ? 'text' : 'password'}
-            autoComplete="current-password" autoFocus placeholder="请输入远程访问密码"
+            autoComplete="current-password" autoFocus placeholder={t('auth.passwordPlaceholder')}
             value={props.password} disabled={props.submitting} data-testid="remote-login-password-input"
             onChange={(e) => props.onPasswordChange(e.target.value)}
           />
-          <Button type="button" variant="secondary" size="md" iconOnly aria-label={props.showPassword ? '隐藏密码' : '显示密码'} onClick={props.onToggleShowPassword}>
+          <Button type="button" variant="secondary" size="md" iconOnly aria-label={t(props.showPassword ? 'auth.hidePassword' : 'auth.showPassword')} onClick={props.onToggleShowPassword}>
             {props.showPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
           </Button>
         </div>
       </div>
       {props.errorText ? <div className="mbot-auth-error" role="alert" data-testid="remote-login-error">{props.errorText}</div> : null}
       <Button type="submit" variant="cta" size="md" disabled={props.submitting || props.password.length === 0} loading={props.submitting} data-testid="remote-login-submit">
-        <Lock size={14} aria-hidden="true" /><span>登录</span>
+        <Lock size={14} aria-hidden="true" /><span>{t('auth.signIn')}</span>
       </Button>
-      <p className="mbot-auth-hint">登录成功后将在本设备保持 30 天免密状态；本机回环访问始终无需密码。</p>
+      <p className="mbot-auth-hint">{t('auth.rememberHint')}</p>
     </form>
   );
 }
@@ -139,23 +142,24 @@ function RemotePasswordLoginCard(props: {
   readonly onSubmit: (event: FormEvent) => void;
   readonly onRetryStatus: () => void;
 }) {
+  const { t } = useTranslation('common');
   return (
     <div className="mbot-auth-shell" data-testid="remote-login-gate">
       <div className="mbot-auth-card">
         <div className="mbot-auth-brand">
           <span className="mbot-auth-emblem" aria-hidden="true">M</span>
           <div className="mbot-auth-brand__text">
-            <h1 className="mbot-auth-title">MBot 远程访问</h1>
-            <p className="mbot-auth-subtitle">输入远程访问密码以进入工作台</p>
+            <h1 className="mbot-auth-title">{t('auth.title')}</h1>
+            <p className="mbot-auth-subtitle">{t('auth.subtitle')}</p>
           </div>
         </div>
         {!props.passwordConfigured ? (
           <>
             <div className="mbot-auth-notice" role="status" data-testid="remote-password-not-set">
-              尚未设置远程访问密码。为保障主机安全，请先在本机「设置 → 远程访问」配置密码后再通过外部域名访问。
+              {t('auth.notConfiguredNotice')}
             </div>
             <Button variant="secondary" size="md" onClick={props.onRetryStatus}>
-              <RefreshCw size={14} aria-hidden="true" /><span>重新检测状态</span>
+              <RefreshCw size={14} aria-hidden="true" /><span>{t('auth.recheckStatus')}</span>
             </Button>
           </>
         ) : (
@@ -228,7 +232,7 @@ function useRemoteGateController(
     } catch {
       const local = isLoopbackBrowserLocation();
       setPhase(local ? 'unlocked' : 'locked');
-      if (!local) setErrorText('无法连接 MBot Daemon，请检查反代配置或稍后重试。');
+      if (!local) setErrorText(i18n.t('common:auth.daemonUnreachable'));
     }
   };
 
@@ -250,13 +254,14 @@ function useRemoteGateController(
 }
 
 export function RemoteLoginGate({ children, initialStatus, baseUrl, fetchImpl }: RemoteLoginGateProps) {
+  const { t } = useTranslation('common');
   const resolvedBaseUrl = baseUrl ?? daemonStore.getState().daemonBaseUrl;
   const ctrl = useRemoteGateController(initialStatus, resolvedBaseUrl, fetchImpl);
   if (ctrl.phase === 'unlocked') return <>{children}</>;
   if (ctrl.phase === 'checking') {
     return (
       <div className="mbot-auth-shell" data-testid="remote-login-checking">
-        <div className="mbot-auth-card"><div className="mbot-auth-checking">正在校验远程访问状态...</div></div>
+        <div className="mbot-auth-card"><div className="mbot-auth-checking">{t('auth.checkingStatus')}</div></div>
       </div>
     );
   }

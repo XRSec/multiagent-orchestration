@@ -12,6 +12,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
 } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import {
   IMAGE_ATTACHMENT_MIME_TYPES,
   type ImageAttachment,
@@ -85,7 +86,9 @@ export async function readImageAttachment(
 ): Promise<ImageAttachment> {
   const mimeType = file.type.toLowerCase();
   if (!isSupportedImageMimeType(mimeType)) {
-    throw new Error(`不支持的图片格式：${file.type || '未知'}（仅支持 PNG/JPEG/WebP/GIF）`);
+    throw new Error(i18n.t('composer:attachments.unsupportedTypeDetail', {
+      type: file.type || i18n.t('composer:modelSelector.quota.unknown'),
+    }));
   }
   const effectiveFile = await optimizeImageFileIfNeeded(file, options);
   const candidateMime = effectiveFile.type.toLowerCase();
@@ -96,7 +99,7 @@ export async function readImageAttachment(
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result !== 'string') {
-        reject(new Error('读取图片数据失败'));
+        reject(new Error(i18n.t('composer:attachments.readDataError')));
         return;
       }
       const dataBase64 = stripDataUrlPrefix(reader.result);
@@ -107,7 +110,7 @@ export async function readImageAttachment(
         dataBase64,
       });
     };
-    reader.onerror = () => reject(reader.error ?? new Error('读取图片文件失败'));
+    reader.onerror = () => reject(reader.error ?? new Error(i18n.t('composer:attachments.readFileError')));
     reader.readAsDataURL(effectiveFile);
   });
 }
@@ -133,12 +136,12 @@ async function appendImageFiles(params: {
   if (rawFiles.length === 0) return;
   const { valid, rejectedCount } = filterValidImageFiles(rawFiles);
   if (valid.length === 0) {
-    if (rejectedCount > 0) onError('仅支持 PNG、JPEG、WebP 或 GIF 图片');
+    if (rejectedCount > 0) onError(i18n.t('composer:attachments.supportedFormatsOnly'));
     return;
   }
   const slotsLeft = Math.max(0, MAX_IMAGE_ATTACHMENTS - currentCount);
   if (slotsLeft === 0) {
-    onError(`最多只能添加 ${MAX_IMAGE_ATTACHMENTS} 张图片`);
+    onError(i18n.t('composer:attachments.maxImagesError', { max: MAX_IMAGE_ATTACHMENTS }));
     return;
   }
   const batch = valid.slice(0, slotsLeft);
@@ -146,11 +149,11 @@ async function appendImageFiles(params: {
   try {
     const readItems = await Promise.all(batch.map((file) => readImageAttachment(file, { preserveOriginal })));
     onAppend(readItems);
-    if (truncated) onError(`最多只能添加 ${MAX_IMAGE_ATTACHMENTS} 张图片，已忽略超出部分`);
-    else if (rejectedCount > 0) onError('已跳过不支持的文件格式（仅支持 PNG/JPEG/WebP/GIF）');
+    if (truncated) onError(i18n.t('composer:attachments.maxImagesTruncated', { max: MAX_IMAGE_ATTACHMENTS }));
+    else if (rejectedCount > 0) onError(i18n.t('composer:attachments.skippedUnsupported'));
     else onError(null);
   } catch (err) {
-    onError(err instanceof Error ? err.message : '读取图片失败');
+    onError(err instanceof Error ? err.message : i18n.t('composer:attachments.readGenericError'));
   }
 }
 

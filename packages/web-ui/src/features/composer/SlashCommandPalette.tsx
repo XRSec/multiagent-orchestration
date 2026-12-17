@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../types/index.ts, ./composerModel.ts, ./composerSkills.ts, ./composer.css, ./slashPalette.css.
  */
 import { useEffect, useRef, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Badge, type BadgeTone } from '../../components/ui/index.ts';
 import type { DiscoveredSkillSource, DiscoveredSkillSummary } from '../../types/index.ts';
 import type { SlashCommandItem } from './composerModel.ts';
@@ -137,14 +138,15 @@ export function SlashCommandPalette({
   onHoverIndex,
   onDismiss,
 }: SlashCommandPaletteProps) {
+  const { t } = useTranslation('composer');
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const totalCount = commands.length + skills.length;
   useOutsidePointerDismiss(popoverRef, totalCount > 0, onDismiss);
   if (totalCount === 0) return null;
 
   return (
-    <div ref={popoverRef} className="mbot-mention-popover mbot-slash-palette" role="listbox" aria-label="斜杠命令与技能菜单" data-testid="slash-command-palette">
-      {commands.length > 0 ? <div className="mbot-slash-group-label" role="presentation">快捷指令</div> : null}
+    <div ref={popoverRef} className="mbot-mention-popover mbot-slash-palette" role="listbox" aria-label={t('slashPalette.listAria')} data-testid="slash-command-palette">
+      {commands.length > 0 ? <div className="mbot-slash-group-label" role="presentation">{t('slashPalette.commandsGroup')}</div> : null}
       {commands.map((item, idx) => (
         <SlashCommandRow
           key={item.id}
@@ -155,7 +157,7 @@ export function SlashCommandPalette({
           onHoverIndex={onHoverIndex}
         />
       ))}
-      {skills.length > 0 ? <div className="mbot-slash-group-label" role="presentation">技能 Skill</div> : null}
+      {skills.length > 0 ? <div className="mbot-slash-group-label" role="presentation">{t('slashPalette.skillsGroup')}</div> : null}
       {skills.map((skill, sIdx) => {
         const flatIndex = commands.length + sIdx;
         return (

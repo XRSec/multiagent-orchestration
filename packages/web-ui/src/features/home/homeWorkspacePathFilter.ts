@@ -4,6 +4,7 @@
  * Exports/Usage: Export isPrivateMbotInternalPath, extractFolderBasename, extractConversationWorkspacePaths, resolveInitialWorkspaceCwd, harvestWorkspaceOptions, and WorkspaceOption types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), zero Node built-ins, ../../types/index.ts, ../projects/worktreePathFolding.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ConversationRecord, ImportScanResult } from '../../types/index.ts';
 import { foldWorktreePath } from '../projects/worktreePathFolding.ts';
 
@@ -52,7 +53,7 @@ export function isPrivateMbotInternalPath(rawPath: string, stateDir?: string | n
 /** Extracts a crisp folder basename from POSIX or Windows workspace paths. */
 export function extractFolderBasename(cwd: string): string {
   const trimmed = cwd.trim();
-  if (!trimmed || trimmed === '.') return '当前工作目录';
+  if (!trimmed || trimmed === '.') return i18n.t('home:workspace.currentDirLabel');
   const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/, '');
   if (!normalized) return '/';
   const parts = normalized.split('/').filter(Boolean);
@@ -121,11 +122,11 @@ function appendRecoveredOptions(
   importScan: ImportScanResult | null, stateDir: string | null | undefined,
 ): void {
   for (const conv of conversations) {
-    for (const recovered of extractConversationWorkspacePaths(conv, stateDir)) appendOption(options, seen, hidden, recovered, '最近会话');
+    for (const recovered of extractConversationWorkspacePaths(conv, stateDir)) appendOption(options, seen, hidden, recovered, i18n.t('home:workspace.sourceHint.recentConversation'));
   }
-  for (const proj of projects ?? []) appendOption(options, seen, hidden, resolveCleanWorkspacePath(proj.rootPath, stateDir, true), '已注册项目', proj.name);
+  for (const proj of projects ?? []) appendOption(options, seen, hidden, resolveCleanWorkspacePath(proj.rootPath, stateDir, true), i18n.t('home:workspace.sourceHint.registeredProject'), proj.name);
   for (const cand of importScan?.candidates ?? []) {
-    appendOption(options, seen, hidden, resolveCleanWorkspacePath(cand.cwd, stateDir, true), cand.sourceLabel || '本机扫描');
+    appendOption(options, seen, hidden, resolveCleanWorkspacePath(cand.cwd, stateDir, true), cand.sourceLabel || i18n.t('home:workspace.sourceHint.localScan'));
   }
 }
 
@@ -142,10 +143,10 @@ export function harvestWorkspaceOptions(
   const hidden = buildHiddenCwdSet(prefs);
   const seen = new Set<string>();
   const options: WorkspaceOption[] = [];
-  appendOption(options, seen, hidden, resolveCleanWorkspacePath(defaultCwd, stateDir, false), '默认工作目录');
-  for (const saved of prefs?.savedCwds ?? []) appendOption(options, seen, hidden, resolveCleanWorkspacePath(saved, stateDir, false), '自定义目录');
+  appendOption(options, seen, hidden, resolveCleanWorkspacePath(defaultCwd, stateDir, false), i18n.t('home:workspace.sourceHint.defaultDir'));
+  for (const saved of prefs?.savedCwds ?? []) appendOption(options, seen, hidden, resolveCleanWorkspacePath(saved, stateDir, false), i18n.t('home:workspace.sourceHint.customDir'));
   appendRecoveredOptions(options, seen, hidden, conversations, projects, importScan, stateDir);
-  appendOption(options, seen, hidden, resolveCleanWorkspacePath(activeCwd, stateDir, false), '自定义路径');
-  if (options.length === 0) options.push({ cwd: '.', basename: extractFolderBasename('.'), sourceHint: '默认目录' });
+  appendOption(options, seen, hidden, resolveCleanWorkspacePath(activeCwd, stateDir, false), i18n.t('home:workspace.sourceHint.customPath'));
+  if (options.length === 0) options.push({ cwd: '.', basename: extractFolderBasename('.'), sourceHint: i18n.t('home:workspace.sourceHint.fallbackDir') });
   return options;
 }

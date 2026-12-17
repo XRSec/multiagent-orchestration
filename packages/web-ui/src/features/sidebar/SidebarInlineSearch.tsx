@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./sidebar.css.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Search, X } from 'lucide-react';
+import '../../i18n/index.ts';
 import { Tooltip } from '../../components/ui/index.ts';
 
 export interface SidebarInlineSearchProps {
@@ -22,6 +24,7 @@ interface ExpandedSearchInputProps {
 }
 
 function ExpandedSearchInput(props: ExpandedSearchInputProps) {
+  const { t } = useTranslation('sidebar');
   const handleKeyDown = (ev: KeyboardEvent<HTMLInputElement>): void => {
     if (ev.key !== 'Escape') return;
     ev.preventDefault();
@@ -39,15 +42,15 @@ function ExpandedSearchInput(props: ExpandedSearchInputProps) {
         value={props.query}
         onChange={(e) => props.onQueryChange(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="搜索伙伴或对话…"
-        aria-label="搜索对话"
+        placeholder={t('inlineSearch.placeholder')}
+        aria-label={t('inlineSearch.ariaLabel')}
         className="mbot-inline-search__input"
       />
       {props.query.length > 0 ? (
-        <Tooltip content="清空搜索 (Esc)" side="bottom">
+        <Tooltip content={t('inlineSearch.clearTooltip')} side="bottom">
           <button
             type="button"
-            aria-label="清空搜索"
+            aria-label={t('inlineSearch.clearAria')}
             className="mbot-inline-search__clear"
             onClick={(ev) => {
               props.onQueryChange('');
@@ -64,6 +67,7 @@ function ExpandedSearchInput(props: ExpandedSearchInputProps) {
 }
 
 export function SidebarInlineSearch({ query, onQueryChange, openSignal = 0 }: SidebarInlineSearchProps) {
+  const { t } = useTranslation('sidebar');
   const inputRef = useRef<HTMLInputElement>(null);
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
@@ -104,8 +108,8 @@ export function SidebarInlineSearch({ query, onQueryChange, openSignal = 0 }: Si
           onClearAndCollapse={() => { setForceOpen(false); setHovered(false); }}
         />
       ) : (
-        <button type="button" onClick={activate} onFocus={activate} aria-label="搜索对话" className="mbot-inline-search__trigger">
-          搜索对话
+        <button type="button" onClick={activate} onFocus={activate} aria-label={t('inlineSearch.ariaLabel')} className="mbot-inline-search__trigger">
+          {t('inlineSearch.triggerText')}
         </button>
       )}
     </div>

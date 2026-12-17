@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../settings/providerNavTarget.ts.
  */
 import { ArrowRightLeft, ExternalLink, KeyRound } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { AgyModelFallbackNotice, AgyReauthKind, ChatMessageRecord } from '../../types/index.ts';
 import { requestAntigravityProviderNavigation } from '../settings/providerNavTarget.ts';
 
@@ -16,15 +18,23 @@ export interface TurnReauthHint {
   readonly verificationUrl?: string;
 }
 
-const REAUTH_REASON_LABELS: Record<AgyReauthKind, string> = {
-  invalid_rapt: 'Google OAuth 凭证已过期（invalid_rapt）',
-  invalid_grant: 'Google OAuth 授权已失效（invalid_grant）',
-  adc_missing: '未检测到本地 Antigravity OAuth 凭证（adc_missing）',
-  token_expired: 'Antigravity OAuth 令牌已过期（token_expired）',
-  auth_rejected: 'Antigravity 身份校验被拒绝（auth_rejected）',
-};
+const KNOWN_REAUTH_KINDS: readonly AgyReauthKind[] = [
+  'invalid_rapt',
+  'invalid_grant',
+  'adc_missing',
+  'token_expired',
+  'auth_rejected',
+];
 
-const KNOWN_REAUTH_KINDS = Object.keys(REAUTH_REASON_LABELS) as readonly AgyReauthKind[];
+function resolveReauthReasonLabel(kind: AgyReauthKind): string {
+  switch (kind) {
+    case 'invalid_rapt': return i18n.t('chat:diagnostics.reauthInvalidRapt');
+    case 'invalid_grant': return i18n.t('chat:diagnostics.reauthInvalidGrant');
+    case 'adc_missing': return i18n.t('chat:diagnostics.reauthAdcMissing');
+    case 'token_expired': return i18n.t('chat:diagnostics.reauthTokenExpired');
+    case 'auth_rejected': return i18n.t('chat:diagnostics.reauthRejected');
+  }
+}
 
 function detectReauthKindFromText(text: string): AgyReauthKind | null {
   const lower = text.toLowerCase();
@@ -54,7 +64,7 @@ function resolveMatchedReauthKind(
   explicitKind: AgyReauthKind | undefined,
   combinedText: string,
 ): AgyReauthKind | null {
-  if (explicitKind && explicitKind in REAUTH_REASON_LABELS) return explicitKind;
+  if (explicitKind && KNOWN_REAUTH_KINDS.includes(explicitKind)) return explicitKind;
   return detectReauthKindFromText(combinedText);
 }
 
@@ -73,7 +83,7 @@ export function extractTurnReauthHint(message: ChatMessageRecord): TurnReauthHin
   const matchedKind = resolveMatchedReauthKind(meta?.reauthKind ?? diag?.reauthKind, combined);
   if (!isReauthRequiredFlag(meta, matchedKind, combined)) return null;
 
-  const reasonLabel = matchedKind ? REAUTH_REASON_LABELS[matchedKind] : 'Antigravity 登录凭证已失效，需要重新登录';
+  const reasonLabel = matchedKind ? resolveReauthReasonLabel(matchedKind) : i18n.t('chat:diagnostics.reauthDefault');
   const verificationUrl = isSafeHttpUrl(diag?.verificationUrl) ? diag.verificationUrl.trim() : undefined;
   return { code, reauthKind: matchedKind, reasonLabel, ...(verificationUrl ? { verificationUrl } : {}) };
 }
@@ -96,6 +106,7 @@ export function extractModelFallbackNotice(message: ChatMessageRecord): AgyModel
 }
 
 export function TurnReauthBanner({ message }: { readonly message: ChatMessageRecord }) {
+  const { t } = useTranslation('chat');
   const hint = extractTurnReauthHint(message);
   if (!hint) return null;
 
@@ -106,7 +117,7 @@ export function TurnReauthBanner({ message }: { readonly message: ChatMessageRec
         <span>{hint.reasonLabel}</span>
         {hint.verificationUrl ? (
           <a href={hint.verificationUrl} target="_blank" rel="noopener noreferrer" className="mbot-msg-reauth-cta__verify">
-            <span>安全验证</span>
+            <span>{t('diagnostics.securityVerify')}</span>
             <ExternalLink size={11} aria-hidden="true" />
           </a>
         ) : null}
@@ -117,13 +128,14 @@ export function TurnReauthBanner({ message }: { readonly message: ChatMessageRec
         size="xs"
         onClick={() => requestAntigravityProviderNavigation()}
       >
-        <span>前往重新登录</span>
+        <span>{t('diagnostics.reloginBtn')}</span>
       </Button>
     </div>
   );
 }
 
 export function ModelFallbackNoticeBadge({ message }: { readonly message: ChatMessageRecord }) {
+  const { t } = useTranslation('chat');
   const notice = extractModelFallbackNotice(message);
   if (!notice) return null;
 
@@ -135,7 +147,7 @@ export function ModelFallbackNoticeBadge({ message }: { readonly message: ChatMe
       title={notice.reason}
     >
       <ArrowRightLeft size={12} aria-hidden="true" className="mbot-msg-fallback-notice__icon" />
-      <span>{`模型已自动回退：实际使用 ${notice.resolvedModelId}（原请求 ${notice.requestedModelId}）`}</span>
+      <span>{t('diagnostics.modelFallback', { resolved: notice.resolvedModelId, requested: notice.requestedModelId })}</span>
     </div>
   );
 }

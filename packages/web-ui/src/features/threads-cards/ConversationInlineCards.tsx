@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, sibling card modules.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { GitCommitHorizontal, ShieldAlert } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -36,21 +37,22 @@ function InlineCardsToolbar({
   pendingPermCount: number;
   onOpenDialog: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-inline-cards__bar">
       <div className="mbot-inline-cards__meta">
         <GitCommitHorizontal size={14} aria-hidden="true" />
-        <span>任务委派</span>
-        {activeCount > 0 ? <Badge tone="thinking" size="xs">{activeCount} 进行中</Badge> : null}
+        <span>{t('threads.inlineCards.title')}</span>
+        {activeCount > 0 ? <Badge tone="thinking" size="xs">{t('threads.inlineCards.activeCount', { count: activeCount })}</Badge> : null}
         {pendingPermCount > 0 ? (
           <Badge tone="warn" size="xs">
             <ShieldAlert size={11} aria-hidden="true" />
-            <span>{pendingPermCount} 待审批</span>
+            <span>{t('threads.inlineCards.pendingPermCount', { count: pendingPermCount })}</span>
           </Badge>
         ) : null}
       </div>
       <Button size="xs" variant="secondary" onClick={onOpenDialog}>
-        <span>发起委派 (Handoff)</span>
+        <span>{t('threads.inlineCards.launchHandoff')}</span>
       </Button>
     </div>
   );
@@ -63,6 +65,7 @@ function HandoffCardsList(props: {
   compact: boolean;
   onToggleExpand: () => void;
 }) {
+  const { t } = useTranslation('chat');
   if (props.visibleHandoffs.length === 0) return null;
   return (
     <div className="mbot-inline-cards__list">
@@ -72,7 +75,7 @@ function HandoffCardsList(props: {
       {props.totalTerminalCount > MAX_TERMINAL_VISIBLE ? (
         <div>
           <Button size="xs" variant="ghost" onClick={props.onToggleExpand}>
-            <span>{props.showAllTerminal ? '收起已完成委派' : `展开全部 ${props.totalTerminalCount} 条历史委派`}</span>
+            <span>{props.showAllTerminal ? t('threads.inlineCards.collapseTerminal') : t('threads.inlineCards.expandTerminal', { count: props.totalTerminalCount })}</span>
           </Button>
         </div>
       ) : null}
@@ -122,6 +125,7 @@ export function ConversationInlineCards({
   threadId = null,
   showPermissions = false,
 }: ConversationInlineCardsProps) {
+  const { t } = useTranslation('chat');
   const normalizedThreadId = threadId ?? null;
   const handoffs = useDaemonStore((s) => s.handoffsByConv[conversationId]);
   const permissions = useDaemonStore((s) => s.permissionsByConv[conversationId]);
@@ -136,7 +140,7 @@ export function ConversationInlineCards({
   if (active.length === 0 && terminal.length === 0 && permState.merged.length === 0) return null;
 
   return (
-    <section className="mbot-inline-cards" aria-label={normalizedThreadId ? '话题委派与审批' : '会话委派与审批'}>
+    <section className="mbot-inline-cards" aria-label={normalizedThreadId ? t('threads.inlineCards.ariaThread') : t('threads.inlineCards.ariaConversation')}>
       <InlineCardsToolbar activeCount={active.length} pendingPermCount={permState.pendingCount} onOpenDialog={() => setDialogOpen(true)} />
       {permState.merged.length > 0 ? (
         <div className="mbot-inline-cards__list">

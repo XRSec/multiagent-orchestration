@@ -11,6 +11,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { i18n } from '../src/i18n/index.ts';
 import { createDaemonClient } from '../src/api/daemonClient.ts';
 import {
   normalizeImportScanResult,
@@ -422,7 +423,8 @@ test('UnifiedModelSelector Cindy UX: slider-only compact EffortSlider, partner p
   // 2. Partner page entered via left rail 'partners' item OR footer button right of '+ 配置模型', supporting solo + group mode
   assert.equal(selectorSrc.includes('ModelSelectorPartnerBar'), false);
   assert.match(railSrc, /<RailItemButton rail="partners" active=\{activeRail === 'partners'\} onSelect=\{onSelectRail\}>/);
-  assert.match(footerSrc, /<span>配置模型<\/span>[\s\S]*data-model-selector-partners-trigger/);
+  assert.match(footerSrc, /<span>\{t\('modelSelector\.configureModels'\)\}<\/span>[\s\S]*data-model-selector-partners-trigger/);
+  assert.equal(i18n.t('composer:modelSelector.configureModels'), '配置模型');
   assert.match(footerSrc, /onClick=\{onTogglePartnersPane\}/);
   assert.match(selectorSrc, /s\.isPartnersPane && props\.partnerPicker \? \(\s*<ModelSelectorPartnerPage/);
   assert.match(partnerPageSrc, /data-model-partner-page/);

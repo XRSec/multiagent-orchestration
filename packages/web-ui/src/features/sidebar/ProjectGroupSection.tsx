@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../projects/index.ts, ./ConversationRow.tsx, ./sidebarViewGrouping.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { EyeOff, FolderPlus, GitBranch, MoreHorizontal, Pin, Plus, Settings2, Trash2 } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import type { ProjectSummary } from '../../api/projectsClient.ts';
 import { showToast } from '../../components/ui/index.ts';
 import { useConversationCompanionPresence } from '../../api/companionClient.ts';
@@ -132,16 +134,16 @@ function buildRowActionHandlers(props: ConversationListProps, rootMessages: read
     onToggleMuted: (c: ConversationRecord) => {
       const nextMuted = !getConversationMuted(c);
       void daemonStore.updateConversationMeta(c.id, { muted: nextMuted });
-      showToast({ kind: 'info', title: nextMuted ? '已开启消息免打扰' : '已取消消息免打扰', detail: c.title });
+      showToast({ kind: 'info', title: i18n.t(nextMuted ? 'sidebar:projects.mutedToast' : 'sidebar:projects.unmutedToast'), detail: c.title });
     },
     onSetLabelColor: (c: ConversationRecord, color: ConversationLabelColor | null) => {
       const meta = getConversationLabelColorMeta(color);
       void daemonStore.updateConversationMeta(c.id, { labelColor: color });
-      showToast({ kind: 'info', title: meta ? `已标记「${meta.label}」标签` : '已清除对话标签', detail: c.title });
+      showToast({ kind: 'info', title: meta ? i18n.t('sidebar:rowActions.labeledToast', { label: meta.label }) : i18n.t('sidebar:rowActions.clearedLabelToast'), detail: c.title });
     },
     onMoveToProject: (c: ConversationRecord, cwd: string) => {
       void daemonStore.moveConversationProject(c.id, cwd);
-      showToast({ kind: 'success', title: '已移动对话到项目', detail: cwd });
+      showToast({ kind: 'success', title: i18n.t('sidebar:projects.movedToast'), detail: cwd });
     },
     onExport: (c: ConversationRecord) =>
       exportConversationFromSidebar({ conversation: c, messages: rootMessages ?? [], partners: props.partners, onNotify: showToast }),
@@ -202,12 +204,13 @@ export function renderConversationRows(convs: readonly ConversationRecord[], pro
 }
 
 export function PinnedConversationsSection(props: ConversationListProps & { pinnedConvs: readonly ConversationRecord[] }) {
+  const { t } = useTranslation('sidebar');
   if (props.pinnedConvs.length === 0) return null;
   return (
-    <section className="mbot-roster-section" aria-label="置顶对话">
+    <section className="mbot-roster-section" aria-label={t('projects.pinnedSectionTitle')}>
       <div className="mbot-section-header mbot-section-header--static">
         <Pin size={11} aria-hidden="true" />
-        <span className="mbot-section-header__title">置顶对话</span>
+        <span className="mbot-section-header__title">{t('projects.pinnedSectionTitle')}</span>
         <span className="mbot-section-header__count">{props.pinnedConvs.length}</span>
       </div>
       {renderConversationRows(props.pinnedConvs, props)}
@@ -232,21 +235,22 @@ function ProjectHeaderMenuDropdown({
   readonly group: SidebarConversationGroup; readonly targetProject: ProjectSummary;
   readonly viewOptions: SidebarViewOptions; readonly onCloseMenu: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   return (
     <div className="mbot-project-menu" role="menu" data-testid="project-header-menu">
       <button type="button" role="menuitem" className="mbot-project-menu__item" onClick={() => { onCloseMenu(); projectStore.openEditModal(targetProject); }}>
-        <Settings2 size={12} aria-hidden="true" /><span>项目设置</span>
+        <Settings2 size={12} aria-hidden="true" /><span>{t('projects.projectSettings')}</span>
       </button>
       <button type="button" role="menuitem" className="mbot-project-menu__item" onClick={() => { onCloseMenu(); projectStore.openWorktreeModal(targetProject); }}>
-        <GitBranch size={12} aria-hidden="true" /><span>新建 Worktree 分支树</span>
+        <GitBranch size={12} aria-hidden="true" /><span>{t('projects.newWorktree')}</span>
       </button>
       {targetProject.registered ? (
         <button type="button" role="menuitem" className="mbot-project-menu__item mbot-project-menu__item--danger" onClick={() => { onCloseMenu(); projectStore.openDeleteModal(targetProject); }}>
-          <Trash2 size={12} aria-hidden="true" /><span>移除项目</span>
+          <Trash2 size={12} aria-hidden="true" /><span>{t('projects.removeProject')}</span>
         </button>
       ) : (
         <button type="button" role="menuitem" className="mbot-project-menu__item" onClick={() => { onCloseMenu(); updateSidebarViewOptions({ hiddenProjectKeys: [...viewOptions.hiddenProjectKeys, group.groupKey] }); }}>
-          <EyeOff size={12} aria-hidden="true" /><span>从侧栏隐藏</span>
+          <EyeOff size={12} aria-hidden="true" /><span>{t('projects.hideFromSidebar')}</span>
         </button>
       )}
     </div>
@@ -259,18 +263,19 @@ function ProjectHeaderActionsMenu({
   readonly group: SidebarConversationGroup; readonly menuOpen: boolean; readonly viewOptions: SidebarViewOptions;
   readonly onCloseMenu: () => void; readonly onToggleMenu: () => void; readonly onNewInProject: (cwd: string) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const targetProject = group.project ?? buildDiscoveredProjectSummary({
     rootPath: group.cwd || '.', name: group.groupLabel, updatedAt: group.latestUpdatedAt, conversationCount: group.conversations.length,
   });
   const canManage = Boolean(group.cwd && group.cwd !== '.' && group.cwd !== 'default');
   return (
     <div className="mbot-project-header__actions">
-      <button type="button" className="mbot-project-header__add" aria-label={`在 ${group.groupLabel} 中新建协作`} title={`在 ${group.groupLabel} 中新建协作`} onClick={() => onNewInProject(group.cwd ?? '')}>
+      <button type="button" className="mbot-project-header__add" aria-label={t('projects.newCollabInProject', { name: group.groupLabel })} title={t('projects.newCollabInProject', { name: group.groupLabel })} onClick={() => onNewInProject(group.cwd ?? '')}>
         <Plus size={13} aria-hidden="true" />
       </button>
       {canManage ? (
         <div className="mbot-project-menu-anchor">
-          <button type="button" className="mbot-project-header__more" aria-label={`项目 ${group.groupLabel} 更多操作`} aria-expanded={menuOpen} data-testid="project-header-more-btn" onClick={onToggleMenu}>
+          <button type="button" className="mbot-project-header__more" aria-label={t('projects.projectMoreActions', { name: group.groupLabel })} aria-expanded={menuOpen} data-testid="project-header-more-btn" onClick={onToggleMenu}>
             <MoreHorizontal size={13} aria-hidden="true" />
           </button>
           {menuOpen ? <ProjectHeaderMenuDropdown group={group} targetProject={targetProject} viewOptions={viewOptions} onCloseMenu={onCloseMenu} /> : null}
@@ -294,6 +299,7 @@ function ProjectGroupBody({
   readonly listProps: ConversationListProps;
   readonly onNewInProject: (cwd: string) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const project = group.project;
   if (shouldRenderWorktreeSubtree(group) && project) {
     return (
@@ -309,7 +315,7 @@ function ProjectGroupBody({
   return (
     <div className="mbot-project-group__list">
       {group.conversations.length > 0 ? renderConversationRows(group.conversations, listProps) : (
-        <p className="mbot-project-empty-hint">暂无对话，点击 + 开始</p>
+        <p className="mbot-project-empty-hint">{t('projects.emptyProjectHint')}</p>
       )}
     </div>
   );
@@ -348,18 +354,19 @@ function ProjectGroupItem({
 function ProjectGroupsEmptyState({
   searchQuery, isFiltered, hasPinnedAbove, hasGroupChatsAbove,
 }: { searchQuery: string; isFiltered: boolean; hasPinnedAbove: boolean; hasGroupChatsAbove?: boolean }) {
+  const { t } = useTranslation('sidebar');
   if (hasGroupChatsAbove) return null;
-  if (searchQuery.trim()) return <p className="mbot-quiet-empty">无匹配对话</p>;
+  if (searchQuery.trim()) return <p className="mbot-quiet-empty">{t('projects.emptySearch')}</p>;
   if (isFiltered) {
     return (
       <div className="mbot-empty-filter-wrap">
-        <p className="mbot-quiet-empty">当前筛选条件下无对话</p>
-        <button type="button" className="mbot-empty-reset-btn" onClick={() => resetSidebarViewOptions()}>重置筛选</button>
+        <p className="mbot-quiet-empty">{t('projects.emptyFiltered')}</p>
+        <button type="button" className="mbot-empty-reset-btn" onClick={() => resetSidebarViewOptions()}>{t('projects.resetFilters')}</button>
       </div>
     );
   }
   if (hasPinnedAbove) return null;
-  return <p className="mbot-quiet-empty">暂无对话，点击上方「新建对话」开始</p>;
+  return <p className="mbot-quiet-empty">{t('projects.emptyAll')}</p>;
 }
 
 function ProjectSectionModals({ projectState }: { readonly projectState: ProjectStoreState }) {
@@ -393,13 +400,14 @@ function ProjectSectionHeader({
   readonly sectionTitle: string; readonly totalCount: number;
   readonly viewOptions: SidebarViewOptions; readonly discoveredProjects: readonly DiscoveredSidebarProject[];
 }) {
+  const { t } = useTranslation('sidebar');
   return (
     <div className="mbot-section-header mbot-section-header--static">
       <span className="mbot-section-header__title">{sectionTitle}</span>
       <span className="mbot-section-header__count">{totalCount}</span>
       <span className="mbot-section-header__actions">
         {viewOptions.groupBy === 'project' ? (
-          <button type="button" className="mbot-section-header__icon-btn" aria-label="新建项目" title="新建项目" data-testid="sidebar-new-project-btn" onClick={() => projectStore.openCreateModal()}>
+          <button type="button" className="mbot-section-header__icon-btn" aria-label={t('projects.newProject')} title={t('projects.newProject')} data-testid="sidebar-new-project-btn" onClick={() => projectStore.openCreateModal()}>
             <FolderPlus size={13} aria-hidden="true" />
           </button>
         ) : null}
@@ -415,6 +423,7 @@ export function ProjectGroupsSection(
     viewOptions: SidebarViewOptions; discoveredProjects: readonly DiscoveredSidebarProject[]; onNewInProject: (cwd: string) => void;
   },
 ) {
+  const { t } = useTranslation('sidebar');
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const connectionStatus = useDaemonStore((s) => s.connectionStatus);
@@ -427,7 +436,7 @@ export function ProjectGroupsSection(
 
   const effectiveGroups = mergeSidebarGroupsWithProjects(props.groups, projectState.projects, props.viewOptions, props.searchQuery);
   const totalCount = effectiveGroups.reduce((sum, g) => sum + g.conversations.length, 0);
-  const sectionTitle = props.viewOptions.groupBy === 'project' ? '工作区项目' : '对话列表';
+  const sectionTitle = t(props.viewOptions.groupBy === 'project' ? 'projects.workspaceProjectsTitle' : 'projects.conversationListTitle');
 
   return (
     <section className="mbot-roster-section" aria-label={sectionTitle}>

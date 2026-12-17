@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./composerModel.ts, ./composerSendButton.css.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUp, Check, ChevronUp, CornerDownRight, ListEnd, OctagonX, type LucideIcon } from 'lucide-react';
 import type { HarnessId, MessageDeliveryMode } from '../../types/index.ts';
 import { getSteerModeHint } from './composerModel.ts';
@@ -166,11 +167,12 @@ function SendModePopover({
   onChooseMode: (mode: MessageDeliveryMode) => void;
   onInterruptAndSend?: () => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
-    <div className="mbot-send-mode-popover" role="menu" aria-label="运行中消息发送方式" data-testid="send-mode-popover">
+    <div className="mbot-send-mode-popover" role="menu" aria-label={t('sendButton.modeMenuAria')} data-testid="send-mode-popover">
       <SendModeOptionButton
         icon={CornerDownRight}
-        title="引导 / 插话 (Steer)"
+        title={t('sendButton.steerTitle')}
         hint={getSteerModeHint(engine)}
         active={deliveryMode === 'steer'}
         onClick={() => onChooseMode('steer')}
@@ -178,16 +180,16 @@ function SendModePopover({
       {canSend && onInterruptAndSend ? (
         <SendModeOptionButton
           icon={OctagonX}
-          title="中断并发送"
-          hint="先停止当前运行中的任务，再立即发送此消息"
+          title={t('sendButton.interruptTitle')}
+          hint={t('sendButton.interruptHint')}
           danger
           onClick={onInterruptAndSend}
         />
       ) : null}
       <SendModeOptionButton
         icon={ListEnd}
-        title="排入队列 (Queue)"
-        hint="等待当前任务完成后自动发送"
+        title={t('sendButton.queueTitle')}
+        hint={t('sendButton.queueHint')}
         active={deliveryMode === 'queue'}
         onClick={() => onChooseMode('queue')}
       />
@@ -196,11 +198,12 @@ function SendModePopover({
 }
 
 function SendModeTriggerButton({ menuOpen, onFocus, onClick }: { menuOpen: boolean; onFocus: () => void; onClick: () => void }) {
+  const { t } = useTranslation('composer');
   return (
     <button
       type="button"
       className={menuOpen ? 'mbot-send-mode-trigger mbot-send-mode-trigger--open' : 'mbot-send-mode-trigger'}
-      aria-label="选择运行中发送模式"
+      aria-label={t('sendButton.chooseModeAria')}
       aria-expanded={menuOpen}
       aria-haspopup="menu"
       onFocus={onFocus}
@@ -212,7 +215,10 @@ function SendModeTriggerButton({ menuOpen, onFocus, onClick }: { menuOpen: boole
 }
 
 export function ComposerSendButton(p: ComposerSendButtonProps) {
-  const { canSend, sending, isRunning = false, aborting = false, sendLabel = '发送消息', stopLabel = '停止当前生成' } = p;
+  const { t } = useTranslation('composer');
+  const { canSend, sending, isRunning = false, aborting = false, sendLabel, stopLabel } = p;
+  const resolvedSendLabel = sendLabel ?? t('sendButton.sendDefault');
+  const resolvedStopLabel = stopLabel ?? t('sendButton.stopDefault');
   const slotRef = useRef<HTMLDivElement | null>(null);
   const modeMenuEnabled = isRunning && Boolean(p.onSelectDeliveryMode);
   const menu = useSendModeMenu(modeMenuEnabled, slotRef);
@@ -238,13 +244,13 @@ export function ComposerSendButton(p: ComposerSendButtonProps) {
         />
       ) : null}
       {modeMenuEnabled ? <SendModeTriggerButton menuOpen={menu.menuOpen} onFocus={menu.openMenu} onClick={menu.toggleMenu} /> : null}
-      {showSecondaryStop && p.onStop ? <SecondaryStopButton aborting={aborting} stopLabel={stopLabel} onStop={p.onStop} /> : null}
+      {showSecondaryStop && p.onStop ? <SecondaryStopButton aborting={aborting} stopLabel={resolvedStopLabel} onStop={p.onStop} /> : null}
       <button
         type="button"
         className={mainClasses}
         disabled={showPrimaryStop ? aborting : !canSend && !sending}
-        aria-label={showPrimaryStop ? stopLabel : sendLabel}
-        title={showPrimaryStop ? stopLabel : sendLabel}
+        aria-label={showPrimaryStop ? resolvedStopLabel : resolvedSendLabel}
+        title={showPrimaryStop ? resolvedStopLabel : resolvedSendLabel}
         onClick={() => (showPrimaryStop ? p.onStop?.() : canSend && !sending ? p.onSend() : undefined)}
       >
         {isBusy ? <span className="mbot-spinner" aria-hidden="true" /> : <SendStopIconStage showStop={showPrimaryStop} />}

@@ -4,6 +4,7 @@
  * Exports/Usage: Export RunningConversationGuardState, countRunningTasksForConversation, buildTrashRunningWarningText, evaluateTrashInterception, dispatchGuardedTrashRequest.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 
 export interface GuardTurnEntry {
@@ -72,7 +73,7 @@ export function countRunningTasksForConversation(
 }
 
 export function buildTrashRunningWarningText(runningCount: number): string {
-  return `当前有 ${runningCount} 个任务正在运行，移入垃圾篓将立即中断执行并保留已生成的工具调用轨迹。确认继续吗？`;
+  return i18n.t('chat:guard.trashRunningWarning', { count: runningCount });
 }
 
 export function evaluateTrashInterception(

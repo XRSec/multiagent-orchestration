@@ -4,7 +4,9 @@
  * Exports/Usage: Export filterArchivedConversations, formatArchivedTimestamp, restoreArchivedConversation, and CommandPaletteArchivedList.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./sidebarShortcutsModel.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { Archive, ExternalLink, RotateCcw } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { showToast } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
@@ -49,11 +51,11 @@ export async function restoreArchivedConversation(conversationId: string, openAf
       daemonStore.setActiveNav('chat');
       await daemonStore.selectConversation(conversationId);
     }
-    showToast({ kind: 'success', title: openAfter ? '已恢复并打开对话' : '已恢复对话' });
+    showToast({ kind: 'success', title: i18n.t(openAfter ? 'sidebar:cmdk.restoredAndOpened' : 'sidebar:cmdk.restored') });
     return true;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '恢复归档对话失败';
-    showToast({ kind: 'error', title: '恢复归档对话失败', detail: msg });
+    const msg = err instanceof Error ? err.message : i18n.t('sidebar:cmdk.restoreArchivedFailed');
+    showToast({ kind: 'error', title: i18n.t('sidebar:cmdk.restoreArchivedFailed'), detail: msg });
     return false;
   }
 }
@@ -77,6 +79,7 @@ interface ArchivedRowProps {
 }
 
 function ArchivedConversationRow({ conv, index, isActive, busy, partnerNames, onHover, onView, onRestore }: ArchivedRowProps) {
+  const { t } = useTranslation('sidebar');
   const members = conv.members.map((m) => partnerNames.get(m.partnerId) ?? m.partnerId).join(' · ');
   const subtitle = [members, conv.cwd, formatArchivedTimestamp(conv.archivedAt || conv.updatedAt)].filter(Boolean).join(' · ');
   return (
@@ -88,24 +91,24 @@ function ArchivedConversationRow({ conv, index, isActive, busy, partnerNames, on
       <span className="mbot-cmdk-item__icon" aria-hidden="true"><Archive size={15} strokeWidth={1.85} /></span>
       <span className="mbot-cmdk-item__content">
         <span className="mbot-cmdk-item__title-row">
-          <span className="mbot-cmdk-item__title">{conv.title || '未命名协作'}</span>
-          <span className="mbot-cmdk-item__badge">已归档</span>
+          <span className="mbot-cmdk-item__title">{conv.title || t('shortcuts.untitledCollaboration')}</span>
+          <span className="mbot-cmdk-item__badge">{t('shortcuts.badgeArchived')}</span>
         </span>
         {subtitle ? <span className="mbot-cmdk-item__subtitle">{subtitle}</span> : null}
       </span>
       <button
         type="button" style={ARCHIVED_ACTION_BTN_STYLE} disabled={busy}
-        data-testid={`cmdk-archived-view-${conv.id}`} aria-label={`查看归档对话 ${conv.title || conv.id}`}
+        data-testid={`cmdk-archived-view-${conv.id}`} aria-label={t('cmdk.viewArchivedAria', { label: conv.title || conv.id })}
         onClick={(e) => { e.stopPropagation(); onView(); }}
       >
-        <ExternalLink size={11} aria-hidden="true" /><span>查看</span>
+        <ExternalLink size={11} aria-hidden="true" /><span>{t('cmdk.viewBtn')}</span>
       </button>
       <button
         type="button" style={ARCHIVED_ACTION_BTN_STYLE} disabled={busy}
-        data-testid={`cmdk-archived-restore-${conv.id}`} aria-label={`恢复归档对话 ${conv.title || conv.id}`}
+        data-testid={`cmdk-archived-restore-${conv.id}`} aria-label={t('cmdk.restoreArchivedAria', { label: conv.title || conv.id })}
         onClick={(e) => { e.stopPropagation(); onRestore(); }}
       >
-        <RotateCcw size={11} aria-hidden="true" /><span>{busy ? '恢复中…' : '恢复'}</span>
+        <RotateCcw size={11} aria-hidden="true" /><span>{t(busy ? 'cmdk.restoringBtn' : 'cmdk.restoreBtn')}</span>
       </button>
     </div>
   );
@@ -124,17 +127,18 @@ export function CommandPaletteArchivedList({
   onView: (conversationId: string) => void;
   onRestore: (conversationId: string) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const partnerNames = new Map(partners.map((p) => [p.partnerId, p.name]));
   if (conversations.length === 0) {
     return (
       <div ref={listRef} className="mbot-cmdk-list" role="listbox" data-testid="cmdk-archived-empty">
-        <div className="mbot-cmdk-empty">{hasQuery ? '未找到匹配的已归档对话' : '暂无已归档对话'}</div>
+        <div className="mbot-cmdk-empty">{t(hasQuery ? 'cmdk.noMatchingArchived' : 'cmdk.noArchived')}</div>
       </div>
     );
   }
   return (
     <div ref={listRef} className="mbot-cmdk-list" role="listbox" data-testid="cmdk-archived-list">
-      <div className="mbot-cmdk-section">已归档对话 ({conversations.length})</div>
+      <div className="mbot-cmdk-section">{t('cmdk.archivedSectionHeader', { count: conversations.length })}</div>
       {conversations.map((conv, index) => (
         <ArchivedConversationRow
           key={conv.id} conv={conv} index={index} isActive={index === activeIndex}

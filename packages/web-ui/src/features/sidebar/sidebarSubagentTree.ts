@@ -9,6 +9,7 @@ import { buildManagedHarnessPaneEntry } from '../../store/daemonStoreManagedHarn
 import { sortManagedHarnessRuns } from '../../store/managedHarnessState.ts';
 import { resolveLeafToolCallId } from '../../store/runningTasksSelector.ts';
 import { childToolCallToNormalized, isNestedSubagentChild } from '../../store/subagentPaneSelectors.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
   extractHistoricalTrajectory,
@@ -265,7 +266,7 @@ export function buildCompanionSubagentNode(
     rootToolCallId: '__companion__',
     pathToolCallIds: ['__companion__'],
     depth: 1,
-    roleLabel: '伴生理解',
+    roleLabel: i18n.t('sidebar:subagent.companionRoleLabel'),
     kind: 'companion',
     ...(modelLabel ? { modelLabel } : {}),
     ...(harness ? { harness } : {}),
@@ -274,7 +275,7 @@ export function buildCompanionSubagentNode(
     id: `${conversationId}:companion`,
     conversationId,
     depth: 1,
-    roleLabel: '伴生理解',
+    roleLabel: i18n.t('sidebar:subagent.companionRoleLabel'),
     title: 'companion',
     status: 'completed',
     ...(modelLabel ? { modelLabel } : {}),

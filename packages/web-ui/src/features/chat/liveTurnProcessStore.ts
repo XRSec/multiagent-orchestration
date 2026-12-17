@@ -4,8 +4,9 @@
  * Exports/Usage: Export live-turn expand store hooks/actions, hasLiveTurnProcessContent, and formatLiveTurnProcessSummary.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./trajectoryModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ActivePartnerTurn, NormalizedToolCall } from '../../types/index.ts';
-import { resolveLiveActionTitlesZh } from './liveActionTitle.ts';
+import { resolveLiveActionTitles } from './liveActionTitle.ts';
 import { describeStepCall, isSubagentToolCall } from './trajectoryModel.ts';
 
 const MAX_TRACKED_TURN_IDS = 128;
@@ -91,24 +92,24 @@ function tallyLiveTurnCalls(calls: readonly NormalizedToolCall[]): LiveCallCount
 }
 
 function appendCallCountParts(parts: string[], counts: LiveCallCounts): void {
-  if (counts.filesRead > 0) parts.push(`读了 ${counts.filesRead} 个文件`);
-  if (counts.editedFiles > 0) parts.push(`修改 ${counts.editedFiles} 个文件`);
-  if (counts.commandsRun > 0) parts.push(`运行 ${counts.commandsRun} 条命令`);
-  if (counts.subagents > 0) parts.push(`${counts.subagents} 个子代理`);
-  if (counts.failed > 0) parts.push(`${counts.failed} 条失败`);
-  if (parts.length === 1 && counts.total > 0) parts.push(`执行 ${counts.total} 步工具`);
+  if (counts.filesRead > 0) parts.push(i18n.t('chat:liveTurn.filesRead', { count: counts.filesRead }));
+  if (counts.editedFiles > 0) parts.push(i18n.t('chat:liveTurn.editedFiles', { count: counts.editedFiles }));
+  if (counts.commandsRun > 0) parts.push(i18n.t('chat:liveTurn.commandsRun', { count: counts.commandsRun }));
+  if (counts.subagents > 0) parts.push(i18n.t('chat:liveTurn.subagents', { count: counts.subagents }));
+  if (counts.failed > 0) parts.push(i18n.t('chat:liveTurn.failed', { count: counts.failed }));
+  if (parts.length === 1 && counts.total > 0) parts.push(i18n.t('chat:liveTurn.toolSteps', { count: counts.total }));
 }
 
 export function formatLiveTurnProcessSummary(turn: ActivePartnerTurn): string {
   const calls = collectOrderedTurnCalls(turn);
   const isRunning = turn.status === 'running';
-  const parts: string[] = [isRunning ? '执行中' : '执行过程'];
+  const parts: string[] = [isRunning ? i18n.t('chat:liveTurn.running') : i18n.t('chat:liveTurn.process')];
   if (calls.length > 0) {
     appendCallCountParts(parts, tallyLiveTurnCalls(calls));
     return parts.join(' · ');
   }
   const hasThinking = turn.thinkingBuffer.trim().length > 0 || Boolean(turn.segments?.some((s) => s.kind === 'thinking' && s.text.trim().length > 0));
-  if (hasThinking) parts.push(isRunning ? '思考中' : '思考');
+  if (hasThinking) parts.push(isRunning ? i18n.t('chat:liveTurn.thinking') : i18n.t('chat:liveTurn.thought'));
   return parts.join(' · ');
 }
 
@@ -155,17 +156,17 @@ export function resolveLiveTurnRotationPlan(
   }
   if (!hasTurnThinkingOrTools(turn)) {
     const cleanName = partnerName?.trim() || turn.partnerId;
-    const startingLabel = `${cleanName} 正在思考…`;
+    const startingLabel = i18n.t('chat:liveTurn.partnerThinking', { name: cleanName });
     return { frames: [startingLabel], activeKey: `starting:${cleanName}`, summary: startingLabel, isLive: true, phase: 'starting' };
   }
   const calls = collectOrderedTurnCalls(turn);
-  const activeTitles = resolveLiveActionTitlesZh(calls);
+  const activeTitles = resolveLiveActionTitles(calls);
   if (activeTitles.length > 0) {
     const activeIds = calls.filter((c) => c.status === 'running' || c.status === 'pending').map((c) => c.toolCallId).join(',');
     const frames = activeTitles.includes(summary) ? activeTitles : [...activeTitles, summary];
     return { frames, activeKey: `tool:${activeIds}:${activeTitles[0]}`, summary, isLive: true, phase: 'tool' };
   }
-  const thinkingLabel = '正在思考下一步…';
+  const thinkingLabel = i18n.t('chat:liveTurn.thinkingNext');
   const frames = summary === thinkingLabel ? [thinkingLabel] : [thinkingLabel, summary];
   return { frames, activeKey: `thinking:${calls.length}`, summary, isLive: true, phase: 'thinking' };
 }

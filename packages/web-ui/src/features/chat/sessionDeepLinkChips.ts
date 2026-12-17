@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 ESM (erasableSyntaxOnly: true), zero DOM/React dependencies.
  */
 
+import { i18n } from '../../i18n/index.ts';
+
 export interface SessionDeepLinkChip { readonly conversationId: string; readonly label: string; readonly href: string; }
 export interface ExtractSessionDeepLinksOptions { readonly excludeConversationId?: string; readonly maxChips?: number; }
 
@@ -57,7 +59,7 @@ function readTitleHint(rec: Record<string, unknown>): string {
 function formatChipLabel(conversationId: string, hint: string): string {
   const shortId = conversationId.length > 20 ? `${conversationId.slice(0, 16)}…` : conversationId;
   if (hint && hint !== conversationId) return `${hint.length > 28 ? `${hint.slice(0, 27)}…` : hint} (${shortId})`;
-  return `会话 · ${shortId}`;
+  return i18n.t('chat:deepLink.sessionChip', { id: shortId });
 }
 
 function addCandidate(collector: Map<string, string>, rawId: string, hint: string, excludeId?: string): void {

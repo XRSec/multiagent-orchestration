@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ./ConversationHeaderBar.tsx, ./ScopeMessageStream.tsx.
  */
 import { useEffect, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MessageSquare } from 'lucide-react';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { MissingWorktreeRestoreBanner } from '../projects/MissingWorktreeRestoreBanner.tsx';
@@ -25,6 +26,7 @@ export interface ChatTimelinePaneProps {
 export function ChatTimelinePane({
   conversationId, renderExtraCards, overrideBody, className = '',
 }: ChatTimelinePaneProps) {
+  const { t } = useTranslation('chat');
   const activeConversationId = useDaemonStore((s) => s.activeConversationId);
   const conversations = useDaemonStore((s) => s.conversations);
   useEffect(() => installLandmarkFocusCycle(), []);
@@ -35,12 +37,12 @@ export function ChatTimelinePane({
 
   if (!resolvedConvId || !conversation) {
     return (
-      <section className={paneClasses} aria-label="对话时间线">
+      <section className={paneClasses} aria-label={t('timeline.paneAriaEmpty')}>
         <div className="mbot-chat-pane__empty">
           <MessageSquare size={26} aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
-          <div className="mbot-chat-pane__empty-title">选择一个对话或发起新协作</div>
+          <div className="mbot-chat-pane__empty-title">{t('timeline.paneEmptyTitle')}</div>
           <div className="mbot-chat-pane__empty-desc">
-            从左侧栏选择现有私聊或群聊，即可实时查看伙伴的思考过程、工具轨迹与权限审批。
+            {t('timeline.paneEmptyDesc')}
           </div>
         </div>
       </section>
@@ -48,7 +50,7 @@ export function ChatTimelinePane({
   }
 
   return (
-    <section className={paneClasses} aria-label={`对话: ${conversation.title}`}>
+    <section className={paneClasses} aria-label={t('timeline.paneAriaConv', { title: conversation.title })}>
       <ConversationHeaderBar conversation={conversation} />
       <WorkflowProgressStrip conversationId={conversation.id} />
       <MissingWorktreeRestoreBanner conversation={conversation} />

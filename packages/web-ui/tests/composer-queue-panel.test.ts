@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import { DaemonApiError, type DaemonApiClient } from '../src/api/daemonClient.ts';
 import {
   applyStreamEnvelope,
@@ -651,13 +652,18 @@ test('T16B source contracts: zero nested textarea in ComposerQueuePanel and <= 5
   assert.match(queuePanelSrc, /startQueueItemEdit/);
   assert.match(queuePanelSrc, /reconcileQueueEditWithItems/);
   assert.match(queuePanelSrc, /mbot-queue-item--editing/);
-  assert.match(queuePanelSrc, /编辑中/);
+  assert.match(queuePanelSrc, /t\('composer:queuePanel\.editingPill'\)/);
+  assert.equal(i18n.t('composer:queuePanel.editingPill'), '编辑中');
 
   const bannerSrc = fs.readFileSync(path.join(webRoot, 'src/features/composer/ComposerQueueEditBanner.tsx'), 'utf8');
-  assert.match(bannerSrc, /正在编辑排队消息/);
-  assert.match(bannerSrc, /退回普通草稿/);
-  assert.match(bannerSrc, /取消/);
-  assert.match(bannerSrc, /保存/);
+  assert.match(bannerSrc, /t\('queueEdit\.regionAria'\)/);
+  assert.match(bannerSrc, /t\('composer:queueEdit\.pullToDraftLabel'\)/);
+  assert.match(bannerSrc, /t\('common:cancel'\)/);
+  assert.match(bannerSrc, /t\('common:save'\)/);
+  assert.equal(i18n.t('composer:queueEdit.regionAria'), '正在编辑排队消息');
+  assert.equal(i18n.t('composer:queueEdit.pullToDraftLabel'), '退回普通草稿');
+  assert.equal(i18n.t('common:cancel'), '取消');
+  assert.equal(i18n.t('common:save'), '保存');
 
   const ownedNonTestFiles = [
     'src/features/composer/queueEditStore.ts',

@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./sidebarSelectors.ts.
  */
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Plus, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { EntityAvatar } from '../avatar/index.ts';
 import { CreatePartnerDialog } from '../partners/CreatePartnerDialog.tsx';
 import { openPartnerSettingsDrawer, requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
@@ -120,6 +122,7 @@ function StripAvatarHit(props: StripAvatarHitProps) {
 }
 
 function CollapsedPartnerStrip(props: CollapsedPartnerStripProps) {
+  const { t } = useTranslation('sidebar');
   const maxSlots = Math.max(3, Math.floor((props.sidebarWidth - 24) / 44));
   const hasOverflow = props.items.length > maxSlots;
   const visibleCount = hasOverflow ? Math.max(2, maxSlots - 1) : props.items.length;
@@ -127,7 +130,7 @@ function CollapsedPartnerStrip(props: CollapsedPartnerStripProps) {
   const hiddenItems = props.items.slice(visibleCount);
 
   return (
-    <div className="mbot-partner-strip" role="list" aria-label="伙伴快捷头像栏">
+    <div className="mbot-partner-strip" role="list" aria-label={t('partners.stripAria')}>
       {visibleItems.map(({ partner, status }) => {
         const displayName = getPartnerDisplayName(partner.partnerId, [partner]);
         return (
@@ -143,7 +146,7 @@ function CollapsedPartnerStrip(props: CollapsedPartnerStripProps) {
       })}
       {hasOverflow ? (
         <StripAvatarHit
-          label={`展开查看其余 ${hiddenItems.length} 位伙伴`}
+          label={t('partners.expandMore', { count: hiddenItems.length })}
           avatarText={`+${hiddenItems.length}`}
           moreStyle
           dot={aggregateOverflowDot(hiddenItems.map((x) => x.status))}
@@ -155,6 +158,7 @@ function CollapsedPartnerStrip(props: CollapsedPartnerStripProps) {
 }
 
 function ExpandedPartnerRow({ item, selected, onActivate }: { item: PartnerWithStatus; selected: boolean; onActivate: () => void }) {
+  const { t } = useTranslation('sidebar');
   const { partner, status } = item;
   const displayName = getPartnerDisplayName(partner.partnerId, [partner]);
   const dot = resolveStatusDot(status);
@@ -178,7 +182,7 @@ function ExpandedPartnerRow({ item, selected, onActivate }: { item: PartnerWithS
         {status.isThinkingInDm ? (
           <span className="mbot-partner-row__thinking mbot-thinking-pulse">
             <Sparkles size={11} aria-hidden="true" />
-            <span>正在执行…</span>
+            <span>{t('partners.working')}</span>
           </span>
         ) : dot && dot !== 'thinking' ? (
           <span className={`mbot-inline-status-dot mbot-inline-status-dot--${dot}`} aria-hidden="true" />
@@ -187,8 +191,8 @@ function ExpandedPartnerRow({ item, selected, onActivate }: { item: PartnerWithS
       <button
         type="button"
         className="mbot-partner-row__config-btn"
-        aria-label={`配置伙伴 ${displayName}`}
-        title={`配置伙伴 ${displayName}`}
+        aria-label={t('partners.configurePartner', { name: displayName })}
+        title={t('partners.configurePartner', { name: displayName })}
         data-testid={`partner-config-btn-${partner.partnerId}`}
         onClick={() => requestPartnerSettingsNavigation(partner.partnerId)}
       >
@@ -228,6 +232,7 @@ function PartnersRosterHeader(props: {
   readonly onCreatePartner: () => void;
   readonly onToggleCollapsed: (collapsed: boolean) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const ChevronIcon = props.collapsed ? ChevronRight : ChevronDown;
   return (
     <div className="mbot-partners-header">
@@ -237,12 +242,12 @@ function PartnersRosterHeader(props: {
         aria-expanded={!props.collapsed}
         onClick={() => props.onToggleCollapsed(!props.collapsed)}
       >
-        <span className="mbot-section-header__title">伙伴</span>
+        <span className="mbot-section-header__title">{t('partners.sectionTitle')}</span>
         <span className="mbot-section-header__count">{props.count}</span>
         <ChevronIcon size={13} strokeWidth={1.8} className="mbot-section-header__chevron" aria-hidden="true" />
       </button>
       <SectionSortMenu
-        sectionLabel="伙伴"
+        sectionLabel={t('partners.sectionTitle')}
         options={PARTNER_SORT_OPTIONS}
         value={props.sortBy}
         defaultValue={DEFAULT_PARTNER_SORT_BY}
@@ -252,8 +257,8 @@ function PartnersRosterHeader(props: {
       <button
         type="button"
         className="mbot-partners-header__action"
-        aria-label="新建伙伴"
-        title="新建伙伴"
+        aria-label={t('partners.createPartner')}
+        title={t('partners.createPartner')}
         data-testid="partners-add-btn"
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => { e.stopPropagation(); props.onCreatePartner(); }}
@@ -265,8 +270,9 @@ function PartnersRosterHeader(props: {
 }
 
 function PartnersRosterBody({ props, items }: { readonly props: PartnersRosterSectionProps; readonly items: readonly PartnerWithStatus[] }) {
+  const { t } = useTranslation('sidebar');
   if (items.length === 0) {
-    return <p className="mbot-quiet-empty">{props.searchQuery.trim() ? '无匹配伙伴' : '暂无已注册伙伴'}</p>;
+    return <p className="mbot-quiet-empty">{t(props.searchQuery.trim() ? 'partners.emptyFiltered' : 'partners.emptyAll')}</p>;
   }
   if (props.collapsed) {
     return (
@@ -291,6 +297,7 @@ function PartnersRosterBody({ props, items }: { readonly props: PartnersRosterSe
 }
 
 export function PartnersRosterSection(props: PartnersRosterSectionProps) {
+  const { t } = useTranslation('sidebar');
   const [createOpen, setCreateOpen] = useState(false);
   const { isMobile, closeMobileSidebar } = useMobileNav();
   const sectionSort = useSidebarSectionSort();
@@ -305,11 +312,11 @@ export function PartnersRosterSection(props: PartnersRosterSectionProps) {
   const handlePartnerCreated = (partnerId: string): void => {
     setCreateOpen(false);
     openPartnerSettingsDrawer(partnerId);
-    showToast({ kind: 'success', title: `已创建伙伴「${resolvePartnerDisplayName(partnerId, daemonStore.getState().partners)}」` });
+    showToast({ kind: 'success', title: i18n.t('sidebar:partners.createdToast', { name: resolvePartnerDisplayName(partnerId, daemonStore.getState().partners) }) });
   };
 
   return (
-    <section className="mbot-roster-section" aria-label="伙伴列表">
+    <section className="mbot-roster-section" aria-label={t('partners.sectionAria')}>
       <PartnersRosterHeader
         count={items.length}
         collapsed={props.collapsed}

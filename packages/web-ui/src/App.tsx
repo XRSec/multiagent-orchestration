@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ./components/ui/index.ts, ./features/*, ./store/daemonStore.ts.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Menu, RefreshCw, SquarePen } from 'lucide-react';
+import './i18n/index.ts';
 import { Button, ToastContainer, WorkbenchErrorBoundary } from './components/ui/index.ts';
 import { ChatTimelinePane, LiveRunningTasksBottomOrb, LiveRunningTasksHeaderTrigger } from './features/chat/index.ts';
 import { ComposerBar } from './features/composer/index.ts';
@@ -110,6 +112,7 @@ function useGlobalWorkbenchShortcuts(
 }
 
 function DaemonErrorBanner({ message, dragRegion = false }: { message: string; dragRegion?: boolean }) {
+  const { t } = useTranslation('common');
   return (
     <div className="mbot-shell__error-banner" role="alert" data-tauri-drag-region={dragRegion ? '' : undefined}>
       <div className="mbot-shell__error-text">
@@ -118,7 +121,7 @@ function DaemonErrorBanner({ message, dragRegion = false }: { message: string; d
       </div>
       <Button variant="secondary" size="xs" onClick={() => void daemonStore.bootstrap()}>
         <RefreshCw size={12} aria-hidden="true" />
-        <span>重新连接</span>
+        <span>{t('app.reconnect')}</span>
       </Button>
     </div>
   );
@@ -133,8 +136,9 @@ function ActiveChatCenter({
   activeThreadId: string | null;
   hasOpenSubagentPanes: boolean;
 }) {
+  const { t } = useTranslation('common');
   return (
-    <section className="mbot-shell__center" aria-label="主对话工作区">
+    <section className="mbot-shell__center" aria-label={t('app.chatWorkspaceLabel')}>
       <div className="mbot-live-tasks-header-dock" data-has-conv="true" data-hub-maximized="false">
         <LiveRunningTasksHeaderTrigger conversationId={conversationId} activeThreadId={activeThreadId} />
       </div>
@@ -162,6 +166,7 @@ function ChatWorkspace({
 }: {
   activeConversationId: string | null;
 }) {
+  const { t } = useTranslation('common');
   const hub = useWorkspaceHubStore();
   const activeThreadId = useDaemonStore((s) => s.activeThreadId);
   const openSubagentPanes = useDaemonStore((s) => s.openSubagentPanes);
@@ -177,7 +182,7 @@ function ChatWorkspace({
         <div className="mbot-live-tasks-header-dock" data-has-conv="false" data-hub-maximized="false">
           <LiveRunningTasksHeaderTrigger conversationId={null} activeThreadId={null} />
         </div>
-        <section className="mbot-shell__center" aria-label="新建多智能体协作">
+        <section className="mbot-shell__center" aria-label={t('app.newCollaborationLabel')}>
           <NewCollaborationHome />
         </section>
         <RightInspectorPaneHost />
@@ -205,8 +210,9 @@ function ChatWorkspace({
 }
 
 function FullscreenSettingsLayer({ lastError }: { lastError: string | null }) {
+  const { t } = useTranslation('common');
   return (
-    <div className="mbot-settings-overlay" role="region" aria-label="工作台全屏设置">
+    <div className="mbot-settings-overlay" role="region" aria-label={t('app.settingsOverlayLabel')}>
       <SettingsView errorBanner={lastError ? <DaemonErrorBanner message={lastError} /> : null} />
     </div>
   );
@@ -244,12 +250,13 @@ function useIsMobileViewport(): boolean {
 function MobileHomeTopbar({
   onOpenSidebar, onHoverOpen, onHoverLeave,
 }: { onOpenSidebar: () => void; onHoverOpen?: () => void; onHoverLeave?: () => void }) {
+  const { t } = useTranslation('common');
   return (
     <header className="mbot-mobile-topbar">
       <button
         type="button"
         className="mbot-mobile-topbar__menu-btn"
-        aria-label="打开侧边栏"
+        aria-label={t('app.openSidebarLabel')}
         onPointerEnter={(e) => { if (isMousePointerType(e.pointerType)) onHoverOpen?.(); }}
         onPointerLeave={(e) => { if (isMousePointerType(e.pointerType)) onHoverLeave?.(); }}
         onClick={onOpenSidebar}
@@ -263,7 +270,7 @@ function MobileHomeTopbar({
       <button
         type="button"
         className="mbot-mobile-topbar__action-btn"
-        aria-label="新建对话"
+        aria-label={t('app.newConversationLabel')}
         onClick={() => daemonStore.openNewCollaborationHome()}
       >
         <SquarePen size={16} strokeWidth={1.8} aria-hidden="true" />
@@ -399,6 +406,7 @@ function SidebarPeekEdgeStrip({ s }: { readonly s: ReturnType<typeof useAppShell
   return null;
 }
 export function App() {
+  const { t } = useTranslation('common');
   const s = useAppShellState();
   const workspaceResetKey = `${s.activeNav}:${s.activeConversationId ?? 'home'}`;
   return (
@@ -410,7 +418,7 @@ export function App() {
             <div className="mbot-mobile-sidebar-scrim" aria-hidden="true" onClick={() => s.mobile.setMobileSidebarOpen(false)} />
           ) : null}
           <aside
-            className="mbot-shell__sidebar" aria-label="侧边导航栏" aria-hidden={s.layout.sidebarHidden ? true : undefined}
+            className="mbot-shell__sidebar" aria-label={t('app.sidebarNavLabel')} aria-hidden={s.layout.sidebarHidden ? true : undefined}
             onPointerEnter={s.mobile.isMobile ? (e) => { if (isMousePointerType(e.pointerType)) s.mobile.cancelHoverTimers(); } : undefined}
             onPointerLeave={s.mobile.isMobile ? (e) => { if (isMousePointerType(e.pointerType)) s.mobile.scheduleCloseMobileSidebar(); } : undefined}
           >

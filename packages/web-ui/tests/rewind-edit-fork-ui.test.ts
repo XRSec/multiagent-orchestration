@@ -80,6 +80,7 @@ registerHooks({
 });
 
 const rewindMod = await import('../src/features/chat/RewindConfirmDialog.tsx');
+const { i18n } = await import('../src/i18n/index.ts');
 const messageEditMod = await import('../src/features/composer/messageEditStore.ts');
 const queueEditMod = await import('../src/features/composer/queueEditStore.ts');
 const focusBusMod = await import('../src/features/composer/composerFocusBus.ts');
@@ -418,15 +419,23 @@ test('T26 source contracts: retired InlineUserMessageEditor, inclusive rewind, C
   assert.match(bubbleSrc, /useIsMessageEditTarget/);
   assert.match(bubbleSrc, /RewindConfirmDialog/);
   assert.match(bubbleSrc, /MessageActionBar/);
-  assert.match(actionBarSrc, /aria-label="编辑"|>编辑</);
+  assert.match(actionBarSrc, /aria-label=\{t\('common:edit'\)\}|t\('common:edit'\)/);
   assert.match(actionBarSrc, /executeForkConversationAction/);
-  assert.match(actionBarSrc, />回退</);
-  assert.match(actionBarSrc, /'分叉'/);
+  assert.match(actionBarSrc, /t\('message\.rewind'\)/);
+  assert.match(actionBarSrc, /t\('message\.fork'\)/);
+  assert.equal(i18n.t('common:edit'), '编辑');
+  assert.equal(i18n.t('chat:message.rewind'), '回退');
+  assert.equal(i18n.t('chat:message.fork'), '分叉');
 
   const rewindSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/chat/RewindConfirmDialog.tsx'), 'utf8');
   assert.equal((rewindSrc.match(/includeTarget:\s*true/g) ?? []).length >= 2, true);
-  assert.match(rewindSrc, /移除本条及后续共/);
-  assert.match(rewindSrc, /回填至底部输入框/);
+  assert.match(rewindSrc, /t\('rewind\.summaryHeading'\)/);
+  assert.match(rewindSrc, /t\('rewind\.summaryCount'/);
+  assert.match(rewindSrc, /t\('chat:rewind\.chatOnlyBtn'\)/);
+  assert.equal(i18n.t('chat:rewind.summaryHeading'), '即将从此消息节点回退');
+  assert.match(i18n.t('chat:rewind.summaryCount', { count: 2 }), /移除本条及后续共/);
+  assert.match(i18n.t('chat:rewind.summaryCount', { count: 2 }), /回填至底部输入框/);
+  assert.match(i18n.t('chat:rewind.chatOnlyBtn'), /仅回退对话/);
 
   const composerSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/composer/ComposerBar.tsx'), 'utf8');
   assert.match(composerSrc, /ComposerMessageEditBanner/);

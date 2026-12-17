@@ -5,6 +5,7 @@
  * Prerequisites: React 19, Node >= 22.18.0 (erasableSyntaxOnly: true), ./sidebarViewGrouping.ts.
  */
 import { useSyncExternalStore } from 'react';
+import { i18n } from '../../i18n/index.ts';
 
 export {
   discoverSidebarProjects,
@@ -49,44 +50,44 @@ export type SidebarViewOptionsPatch = Partial<Omit<SidebarViewOptions, 'display'
 };
 
 export const SIDEBAR_GROUP_OPTIONS: readonly { value: SidebarGroupBy; label: string }[] = [
-  { value: 'project', label: '项目' },
-  { value: 'status', label: '运行状态' },
-  { value: 'partner', label: '伙伴' },
-  { value: 'time', label: '时间' },
-  { value: 'none', label: '不分组' },
+  { value: 'project', get label() { return i18n.t('sidebar:viewOptions.group.project'); } },
+  { value: 'status', get label() { return i18n.t('sidebar:viewOptions.group.status'); } },
+  { value: 'partner', get label() { return i18n.t('sidebar:viewOptions.group.partner'); } },
+  { value: 'time', get label() { return i18n.t('sidebar:viewOptions.group.time'); } },
+  { value: 'none', get label() { return i18n.t('sidebar:viewOptions.group.none'); } },
 ];
 
 export const SIDEBAR_SORT_OPTIONS: readonly { value: SidebarSortBy; label: string }[] = [
-  { value: 'activity', label: '最近活跃' },
-  { value: 'created', label: '创建时间' },
-  { value: 'title', label: '标题' },
+  { value: 'activity', get label() { return i18n.t('sidebar:viewOptions.sort.activity'); } },
+  { value: 'created', get label() { return i18n.t('sidebar:viewOptions.sort.created'); } },
+  { value: 'title', get label() { return i18n.t('sidebar:viewOptions.sort.title'); } },
 ];
 
 export const SIDEBAR_FILTER_OPTIONS: readonly { value: SidebarFilterStatus; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'active', label: '进行中' },
-  { value: 'unread', label: '未读' },
-  { value: 'group', label: '仅群聊' },
-  { value: 'dm', label: '仅单聊' },
+  { value: 'all', get label() { return i18n.t('sidebar:viewOptions.filter.all'); } },
+  { value: 'active', get label() { return i18n.t('sidebar:viewOptions.filter.active'); } },
+  { value: 'unread', get label() { return i18n.t('sidebar:viewOptions.filter.unread'); } },
+  { value: 'group', get label() { return i18n.t('sidebar:viewOptions.filter.group'); } },
+  { value: 'dm', get label() { return i18n.t('sidebar:viewOptions.filter.dm'); } },
 ];
 
 export const SIDEBAR_ORIGIN_OPTIONS: readonly { value: SidebarOriginFilter; label: string }[] = [
-  { value: 'all', label: '全部来源' },
-  { value: 'user', label: '用户对话' },
-  { value: 'ai', label: 'AI 接入 (API/MCP)' },
-  { value: 'automation', label: '自动化任务' },
+  { value: 'all', get label() { return i18n.t('sidebar:viewOptions.origin.all'); } },
+  { value: 'user', get label() { return i18n.t('sidebar:viewOptions.origin.user'); } },
+  { value: 'ai', get label() { return i18n.t('sidebar:viewOptions.origin.ai'); } },
+  { value: 'automation', get label() { return i18n.t('sidebar:viewOptions.origin.automation'); } },
 ];
 
 export const SIDEBAR_TITLE_OPTIONS: readonly { value: SidebarTitleDisplay; label: string }[] = [
-  { value: 'title', label: '标题' },
-  { value: 'preview', label: '标题 + 预览' },
+  { value: 'title', get label() { return i18n.t('sidebar:viewOptions.titleDisplay.title'); } },
+  { value: 'preview', get label() { return i18n.t('sidebar:viewOptions.titleDisplay.preview'); } },
 ];
 
 export const SIDEBAR_DISPLAY_ITEMS: readonly { key: keyof SidebarDisplayOptions; label: string }[] = [
-  { key: 'showTime', label: '显示时间戳' },
-  { key: 'showProgress', label: '显示运行进度' },
-  { key: 'showSubagentTree', label: '显示子 Agent 树' },
-  { key: 'showArchived', label: '显示已归档' },
+  { key: 'showTime', get label() { return i18n.t('sidebar:viewOptions.display.showTime'); } },
+  { key: 'showProgress', get label() { return i18n.t('sidebar:viewOptions.display.showProgress'); } },
+  { key: 'showSubagentTree', get label() { return i18n.t('sidebar:viewOptions.display.showSubagentTree'); } },
+  { key: 'showArchived', get label() { return i18n.t('sidebar:viewOptions.display.showArchived'); } },
 ];
 
 const GROUP_SET = new Set<string>(SIDEBAR_GROUP_OPTIONS.map((o) => o.value));

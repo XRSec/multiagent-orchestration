@@ -5,6 +5,7 @@
  * Prerequisites: React 19, Node >= 22.18.0 (erasableSyntaxOnly: true), ./sidebarSelectors.ts, ./sidebarSubagentTree.ts.
  */
 import { useSyncExternalStore } from 'react';
+import { compareLocaleText, i18n } from '../../i18n/index.ts';
 import type { ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
   toScopeKey, type ActivePartnerTurn, type ChatMessageRecord, type ConversationRecord,
@@ -30,12 +31,16 @@ export const DEFAULT_PARTNER_SORT_BY: PartnerSortBy = 'updated';
 export const DEFAULT_GROUP_CHAT_SORT_BY: GroupChatSortBy = 'updated';
 
 export const PARTNER_SORT_OPTIONS: readonly { readonly value: PartnerSortBy; readonly label: string }[] = [
-  { value: 'updated', label: '最近更新' }, { value: 'name', label: '名称' },
-  { value: 'status', label: '运行状态' }, { value: 'default', label: '默认顺序' },
+  { value: 'updated', get label() { return i18n.t('sidebar:sectionSort.partner.updated'); } },
+  { value: 'name', get label() { return i18n.t('sidebar:sectionSort.partner.name'); } },
+  { value: 'status', get label() { return i18n.t('sidebar:sectionSort.partner.status'); } },
+  { value: 'default', get label() { return i18n.t('sidebar:sectionSort.partner.default'); } },
 ];
 export const GROUP_CHAT_SORT_OPTIONS: readonly { readonly value: GroupChatSortBy; readonly label: string }[] = [
-  { value: 'updated', label: '最近更新' }, { value: 'created', label: '创建时间' },
-  { value: 'title', label: '名称' }, { value: 'status', label: '运行状态' },
+  { value: 'updated', get label() { return i18n.t('sidebar:sectionSort.group.updated'); } },
+  { value: 'created', get label() { return i18n.t('sidebar:sectionSort.group.created'); } },
+  { value: 'title', get label() { return i18n.t('sidebar:sectionSort.group.title'); } },
+  { value: 'status', get label() { return i18n.t('sidebar:sectionSort.group.status'); } },
 ];
 
 const PARTNER_SORT_SET = new Set<string>(PARTNER_SORT_OPTIONS.map((o) => o.value));
@@ -156,17 +161,17 @@ function comparePartnersByStatus<T>(a: PartnerSortMeta<T>, b: PartnerSortMeta<T>
   if (a.statusRank !== b.statusRank) return a.statusRank - b.statusRank;
   if (a.unreadCount !== b.unreadCount) return b.unreadCount - a.unreadCount;
   const tsCmp = b.activityTs.localeCompare(a.activityTs);
-  return tsCmp !== 0 ? tsCmp : a.displayName.localeCompare(b.displayName, 'zh-CN');
+  return tsCmp !== 0 ? tsCmp : compareLocaleText(a.displayName, b.displayName);
 }
 
 function comparePartnerMeta<T>(sortBy: PartnerSortBy, a: PartnerSortMeta<T>, b: PartnerSortMeta<T>): number {
   if (sortBy === 'status') return comparePartnersByStatus(a, b);
   if (sortBy === 'name') {
-    const nameCmp = a.displayName.localeCompare(b.displayName, 'zh-CN');
+    const nameCmp = compareLocaleText(a.displayName, b.displayName);
     return nameCmp !== 0 ? nameCmp : a.partnerId.localeCompare(b.partnerId);
   }
   const tsCmp = b.activityTs.localeCompare(a.activityTs);
-  return tsCmp !== 0 ? tsCmp : a.displayName.localeCompare(b.displayName, 'zh-CN');
+  return tsCmp !== 0 ? tsCmp : compareLocaleText(a.displayName, b.displayName);
 }
 
 export interface SortPartnerRosterItemsInput<T extends { readonly partner: RegisteredPartnerRecord; readonly status: PartnerRosterStatus }> {
@@ -256,14 +261,14 @@ function compareGroupMetaByStatus(a: GroupSortMeta, b: GroupSortMeta): number {
   if (a.statusRank !== b.statusRank) return a.statusRank - b.statusRank;
   if (a.unreadCount !== b.unreadCount) return b.unreadCount - a.unreadCount;
   const tsCmp = b.activityTs.localeCompare(a.activityTs);
-  return tsCmp !== 0 ? tsCmp : a.conv.title.localeCompare(b.conv.title, 'zh-CN');
+  return tsCmp !== 0 ? tsCmp : compareLocaleText(a.conv.title, b.conv.title);
 }
 
 function compareGroupMeta(sortBy: GroupChatSortBy, a: GroupSortMeta, b: GroupSortMeta): number {
   if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
   if (sortBy === 'status') return compareGroupMetaByStatus(a, b);
   if (sortBy === 'title') {
-    const titleCmp = a.conv.title.localeCompare(b.conv.title, 'zh-CN');
+    const titleCmp = compareLocaleText(a.conv.title, b.conv.title);
     return titleCmp !== 0 ? titleCmp : b.activityTs.localeCompare(a.activityTs);
   }
   if (sortBy === 'created') {
@@ -271,7 +276,7 @@ function compareGroupMeta(sortBy: GroupChatSortBy, a: GroupSortMeta, b: GroupSor
     if (createdCmp !== 0) return createdCmp;
   }
   const tsCmp = b.activityTs.localeCompare(a.activityTs);
-  return tsCmp !== 0 ? tsCmp : a.conv.title.localeCompare(b.conv.title, 'zh-CN');
+  return tsCmp !== 0 ? tsCmp : compareLocaleText(a.conv.title, b.conv.title);
 }
 
 export function sortGroupChats(conversations: readonly ConversationRecord[], sortBy: GroupChatSortBy, ctx: GroupChatSortContext): ConversationRecord[] {

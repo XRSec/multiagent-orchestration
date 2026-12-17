@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./modelSelectorModel.ts.
  */
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Bot, History, LayoutGrid, Sparkles, Star } from 'lucide-react';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { HarnessId } from '../../types/index.ts';
@@ -52,7 +53,8 @@ function RailItemButton({
   onSelect: (rail: SelectorPaneRail) => void;
   children: ReactNode;
 }) {
-  const label = tooltipOverride?.trim() || (rail === 'partners' ? '伙伴' : MODEL_RAIL_META[rail].tooltip);
+  const { t } = useTranslation('composer');
+  const label = tooltipOverride?.trim() || (rail === 'partners' ? t('partner.fallback') : MODEL_RAIL_META[rail].tooltip);
   return (
     <button
       type="button"
@@ -78,7 +80,8 @@ function RailPrimaryGroup({
   routeCount?: number;
   onSelectRail: (rail: SelectorPaneRail) => void;
 }) {
-  const routesTooltip = routeCount > 0 ? `智能路由 (${routeCount})` : '智能路由';
+  const { t } = useTranslation('composer');
+  const routesTooltip = routeCount > 0 ? t('modelSelector.routesTooltipCount', { count: routeCount }) : MODEL_RAIL_META.routes.tooltip;
   return (
     <>
       <RailItemButton rail="recent" active={activeRail === 'recent'} onSelect={onSelectRail}>
@@ -156,13 +159,14 @@ export function ModelSelectorRail({
   showPartnersRail?: boolean;
   onSelectRail: (rail: SelectorPaneRail) => void;
 }) {
+  const { t } = useTranslation('composer');
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
   const showClaudeEngine =
     isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId) ||
     engineFilter === 'claude-code';
   return (
-    <nav className="mbot-msel-rail" aria-label="模型分类筛选栏">
+    <nav className="mbot-msel-rail" aria-label={t('modelSelector.railNavAria')}>
       <RailPrimaryGroup activeRail={activeRail} routeCount={routeCount} onSelectRail={onSelectRail} />
       <div className="mbot-msel-rail__sep" aria-hidden="true" />
       <RailEngineGroup

@@ -5,6 +5,8 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../../utils/deepLinks.ts, ./chatOutlineRail.css.
  */
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey, type ChatMessageRecord } from '../../types/index.ts';
 import { setPendingDeepLinkTarget } from '../../utils/deepLinks.ts';
@@ -47,7 +49,7 @@ function classifyOutlineItem(item: OutlineSourceItem): 'user' | 'epoch' | null {
 
 function formatOutlineLabel(item: OutlineSourceItem, kind: 'user' | 'epoch', turnNumber: number): string {
   const raw = (item.label ?? item.content ?? '').replace(/\s+/g, ' ').trim();
-  const base = raw || (kind === 'epoch' ? '新纪元切换' : `第 ${turnNumber} 轮`);
+  const base = raw || (kind === 'epoch' ? i18n.t('chat:outline.epochLabel') : i18n.t('chat:outline.turnLabel', { turn: turnNumber }));
   return base.length <= MAX_LABEL_CHARS ? base : `${base.slice(0, MAX_LABEL_CHARS - 1).trimEnd()}…`;
 }
 
@@ -171,6 +173,7 @@ function useOutlineScrubber(
 }
 
 export function ChatOutlineRail({ conversationId, threadId = null, messages, onJumpToMessage }: ChatOutlineRailProps) {
+  const { t } = useTranslation('chat');
   const scopeKey = toScopeKey(conversationId, threadId);
   const storeMessages = useDaemonStore((s) => s.messagesByScope[scopeKey] ?? EMPTY_MESSAGES);
   const sourceItems = messages ?? storeMessages;
@@ -183,7 +186,7 @@ export function ChatOutlineRail({ conversationId, threadId = null, messages, onJ
 
   return (
     <nav
-      ref={s.railRef} className="mbot-outline-rail" aria-label="对话大纲导航" data-testid="chat-outline-rail"
+      ref={s.railRef} className="mbot-outline-rail" aria-label={t('outline.navAria')} data-testid="chat-outline-rail"
       onPointerDown={s.onPointerDown} onPointerMove={s.onPointerMove} onPointerUp={s.stopScrub} onPointerCancel={s.stopScrub}
       onMouseLeave={() => { if (!s.scrubbingRef.current) s.setActiveIndex(null); }}
     >

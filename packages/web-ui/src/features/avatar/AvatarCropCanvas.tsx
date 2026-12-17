@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/mediaClient.ts, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./avatarImageProcessor.ts.
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Globe, Search, Upload } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { importMediaFromUrl, scanMediaIcons, uploadMediaImage } from '../../api/mediaClient.ts';
 import { Button, Input } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -42,10 +44,10 @@ interface LocalImagePreview {
 }
 
 const LOCAL_FILE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,.ico';
-const QUALITY_PRESETS: readonly { readonly id: AvatarQualityPreset; readonly label: string }[] = [
-  { id: 'auto', label: '智能压缩（不裁剪）' },
-  { id: 'original', label: '原图直传' },
-  { id: 'compact', label: '紧凑画质' },
+const QUALITY_PRESETS: readonly { readonly id: AvatarQualityPreset; readonly labelKey: 'avatar.uploader.qualityAuto' | 'avatar.uploader.qualityOriginal' | 'avatar.uploader.qualityCompact' }[] = [
+  { id: 'auto', labelKey: 'avatar.uploader.qualityAuto' },
+  { id: 'original', labelKey: 'avatar.uploader.qualityOriginal' },
+  { id: 'compact', labelKey: 'avatar.uploader.qualityCompact' },
 ];
 
 function LocalDropzone({
@@ -56,6 +58,7 @@ function LocalDropzone({
   readonly onDragState: (active: boolean) => void;
   readonly onDropFile: (file: File) => void;
 }) {
+  const { t } = useTranslation('common');
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     onDragState(false);
@@ -71,15 +74,13 @@ function LocalDropzone({
       onDragLeave={() => onDragState(false)} onDrop={handleDrop}
     >
       <Upload size={22} className="mbot-avup__dropzone-icon" aria-hidden="true" />
-      <p className="mbot-avup__hint">
-        支持直接拖拽、选择文件或 Cmd/Ctrl+V 粘贴图片；默认保留完整尺寸不裁剪，仅按需降低画质后存入本地。
-      </p>
+      <p className="mbot-avup__hint">{t('avatar.uploader.dropzoneHint')}</p>
       <Button
         type="button" variant="secondary" size="sm" data-testid="avatar-choose-file-btn"
         onClick={(e) => { e.stopPropagation(); onPickFile(); }}
       >
         <Upload size={14} aria-hidden="true" />
-        <span>选择本地图片…</span>
+        <span>{t('avatar.uploader.chooseLocalImage')}</span>
       </Button>
     </div>
   );
@@ -93,8 +94,9 @@ function QualityPresetPills({
   readonly disabled: boolean;
   readonly onSelect: (next: AvatarQualityPreset) => void;
 }) {
+  const { t } = useTranslation('common');
   return (
-    <div className="mbot-avup__presets" role="radiogroup" aria-label="画质处理模式">
+    <div className="mbot-avup__presets" role="radiogroup" aria-label={t('avatar.uploader.qualityModeLabel')}>
       {QUALITY_PRESETS.map((opt) => {
         const isDisabled = disabled || (opt.id === 'original' && !allowOriginal);
         const active = preset === opt.id;
@@ -105,7 +107,7 @@ function QualityPresetPills({
             className={`mbot-avup__preset-btn${active ? ' mbot-avup__preset-btn--active' : ''}`}
             onClick={() => onSelect(opt.id)}
           >
-            {opt.label}
+            {t(opt.labelKey)}
           </button>
         );
       })}
@@ -124,19 +126,20 @@ function LocalPreviewCard({
   readonly onCancel?: () => void;
   readonly onUpload: () => void;
 }) {
+  const { t } = useTranslation('common');
   return (
     <>
       <div className="mbot-avup__preview-card">
         <div className="mbot-avup__preview-stage">
-          <img src={preview.dataUrl} alt={preview.file.name || '待上传头像'} className="mbot-avup__preview-img" />
+          <img src={preview.dataUrl} alt={preview.file.name || t('avatar.uploader.pendingAvatarAlt')} className="mbot-avup__preview-img" />
         </div>
         <div className="mbot-avup__preview-side">
           <div className="mbot-avup__badge-row">
-            <div className="mbot-avup__circle-badge" title="圆形头像预览">
-              <img src={preview.dataUrl} alt="圆形头像预览" />
+            <div className="mbot-avup__circle-badge" title={t('avatar.uploader.circlePreview')}>
+              <img src={preview.dataUrl} alt={t('avatar.uploader.circlePreview')} />
             </div>
             <div className="mbot-avup__meta">
-              <span className="mbot-avup__filename">{preview.file.name || '粘贴图片'}</span>
+              <span className="mbot-avup__filename">{preview.file.name || t('avatar.uploader.pastedImage')}</span>
               <span className="mbot-avup__dims">{`${preview.width} × ${preview.height} · ${formatByteSize(preview.file.size)}`}</span>
             </div>
           </div>
@@ -145,11 +148,11 @@ function LocalPreviewCard({
       </div>
       <div className="mbot-avup__actions">
         <div style={{ display: 'inline-flex', gap: 6 }}>
-          <Button type="button" variant="ghost" size="xs" disabled={uploading} onClick={onRepick}>重选图片</Button>
-          {onCancel ? <Button type="button" variant="ghost" size="xs" disabled={uploading} onClick={onCancel}>返回</Button> : null}
+          <Button type="button" variant="ghost" size="xs" disabled={uploading} onClick={onRepick}>{t('avatar.uploader.repickImage')}</Button>
+          {onCancel ? <Button type="button" variant="ghost" size="xs" disabled={uploading} onClick={onCancel}>{t('avatar.uploader.back')}</Button> : null}
         </div>
         <Button type="button" variant="cta" size="sm" loading={uploading} data-testid="avatar-direct-upload-btn" onClick={onUpload}>
-          存入本地并选用
+          {t('avatar.uploader.saveAndUse')}
         </Button>
       </div>
     </>
@@ -190,24 +193,25 @@ function UrlScannerPanel({
   readonly onSelectCandidate: (candidate: ScannedIconCandidate) => void;
   readonly onCancel?: () => void;
 }) {
+  const { t } = useTranslation('common');
   const busy = scanning || importingUrl !== null;
   return (
     <>
-      <p className="mbot-avup__hint">网址仅作为获取图片的手段，选定后将下载并持久化到本地图片库（不依赖外链）。</p>
+      <p className="mbot-avup__hint">{t('avatar.uploader.urlHint')}</p>
       <div className="mbot-avup__url-row">
         <div className="mbot-avup__url-input-wrap">
           <Input
-            size="sm" value={urlInput} placeholder="输入网站域名（如 github.com）或图片直链…"
-            aria-label="网站域名或图片直链" data-testid="avatar-url-input" disabled={busy}
+            size="sm" value={urlInput} placeholder={t('avatar.uploader.urlPlaceholder')}
+            aria-label={t('avatar.uploader.urlAriaLabel')} data-testid="avatar-url-input" disabled={busy}
             onChange={(e) => onUrlChange(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onScan(); } }}
           />
         </div>
         <Button type="button" variant="secondary" size="sm" loading={scanning} disabled={busy} data-testid="avatar-url-scan-btn" onClick={onScan}>
-          <Search size={13} aria-hidden="true" /><span>扫描图标</span>
+          <Search size={13} aria-hidden="true" /><span>{t('avatar.uploader.scanIcons')}</span>
         </Button>
         <Button type="button" variant="cta" size="sm" loading={importingUrl === '__direct__'} disabled={busy} data-testid="avatar-url-import-btn" onClick={onDirectImport}>
-          直接导入
+          {t('avatar.uploader.directImport')}
         </Button>
       </div>
       {scanResult && scanResult.candidates.length > 0 ? (
@@ -219,7 +223,7 @@ function UrlScannerPanel({
       ) : null}
       {onCancel ? (
         <div className="mbot-avup__actions">
-          <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onCancel}>返回</Button>
+          <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onCancel}>{t('avatar.uploader.back')}</Button>
         </div>
       ) : null}
     </>
@@ -275,7 +279,7 @@ function useLocalUploadState(
       const { width, height } = await loadImageElement(dataUrl);
       setPreview({ file, dataUrl, width, height });
       setPreset((prev) => (prev === 'original' && !canUseOriginalPreset(file) ? 'auto' : prev));
-    } catch (readErr) { setError(readErr instanceof Error ? readErr.message : '读取图片失败。'); }
+    } catch (readErr) { setError(readErr instanceof Error ? readErr.message : i18n.t('common:avatar.uploader.readImageFailed')); }
   }, [setError]);
 
   useLocalPasteAndInitialFile(props, mode, onForceLocal, loadFile);
@@ -296,7 +300,7 @@ function useLocalUploadState(
       });
       const res = await uploadMediaImage({ dataBase64: prepared.dataBase64, label: props.defaultLabel ?? preview.file.name }, { baseUrl: daemonBaseUrl });
       props.onUploaded(res.image);
-    } catch (err) { setError(err instanceof Error ? err.message : '上传图片失败。'); }
+    } catch (err) { setError(err instanceof Error ? err.message : i18n.t('common:avatar.uploader.uploadImageFailed')); }
     finally { setUploading(false); }
   };
 
@@ -330,20 +334,20 @@ function useUrlImportState(props: AvatarCropCanvasProps, setError: (err: string 
     setImportingUrl(busyKey);
     setError(null);
     try { props.onUploaded(await task()); }
-    catch (err) { setError(err instanceof Error ? err.message : '导入远程图片失败。'); }
+    catch (err) { setError(err instanceof Error ? err.message : i18n.t('common:avatar.uploader.importRemoteFailed')); }
     finally { setImportingUrl(null); }
   };
 
   const handleScan = async () => {
     const trimmed = urlInput.trim();
-    if (!trimmed) { setError('请输入网站域名或图片链接。'); return; }
+    if (!trimmed) { setError(i18n.t('common:avatar.uploader.enterDomainOrUrl')); return; }
     setScanning(true);
     setError(null);
     try {
       const res = await scanMediaIcons({ url: trimmed }, { baseUrl: daemonBaseUrl });
       setScanResult(res);
-      if (res.candidates.length === 0) setError('未从该网址发现可用图标，请尝试直接导入图片链接。');
-    } catch (err) { setError(err instanceof Error ? err.message : '扫描站点图标失败。'); }
+      if (res.candidates.length === 0) setError(i18n.t('common:avatar.uploader.noIconsFound'));
+    } catch (err) { setError(err instanceof Error ? err.message : i18n.t('common:avatar.uploader.scanFailed')); }
     finally { setScanning(false); }
   };
 
@@ -352,7 +356,7 @@ function useUrlImportState(props: AvatarCropCanvasProps, setError: (err: string 
       void runBusyImport(cand.url, () => persistRemoteIconToMedia({ daemonBaseUrl, targetUrl: cand.url, label: cand.label, defaultLabel: props.defaultLabel }));
       return;
     }
-    if (!cand.previewDataUrl) { setError('该图标无法预览或导入，请选用其他图标。'); return; }
+    if (!cand.previewDataUrl) { setError(i18n.t('common:avatar.uploader.iconUnusable')); return; }
     const previewDataUrl = cand.previewDataUrl;
     void runBusyImport(cand.url, async () => {
       const prepared = await transcodeDataUrlToLocalBase64(previewDataUrl, cand.mimeType);
@@ -362,7 +366,7 @@ function useUrlImportState(props: AvatarCropCanvasProps, setError: (err: string 
 
   const handleDirectImport = () => {
     const trimmed = urlInput.trim();
-    if (!trimmed) { setError('请输入要直接导入的图片链接。'); return; }
+    if (!trimmed) { setError(i18n.t('common:avatar.uploader.enterImportUrl')); return; }
     void runBusyImport('__direct__', () => persistRemoteIconToMedia({ daemonBaseUrl, targetUrl: trimmed, label: 'url-avatar', defaultLabel: props.defaultLabel }));
   };
 
@@ -370,27 +374,29 @@ function useUrlImportState(props: AvatarCropCanvasProps, setError: (err: string 
 }
 
 function UploadModeTabs({ mode, onChange }: { readonly mode: UploadMode; readonly onChange: (next: UploadMode) => void }) {
+  const { t } = useTranslation('common');
   return (
-    <div className="mbot-avup__modes" role="tablist" aria-label="图片获取方式">
+    <div className="mbot-avup__modes" role="tablist" aria-label={t('avatar.uploader.acquisitionMethodLabel')}>
       <button
         type="button" role="tab" aria-selected={mode === 'local'} data-testid="avatar-mode-local"
         className={`mbot-avup__mode-btn${mode === 'local' ? ' mbot-avup__mode-btn--active' : ''}`}
         onClick={() => onChange('local')}
       >
-        本地 / 粘贴图片
+        {t('avatar.uploader.localOrPasteTab')}
       </button>
       <button
         type="button" role="tab" aria-selected={mode === 'url'} data-testid="avatar-mode-url"
         className={`mbot-avup__mode-btn${mode === 'url' ? ' mbot-avup__mode-btn--active' : ''}`}
         onClick={() => onChange('url')}
       >
-        网址 / 站点图标
+        {t('avatar.uploader.urlOrFaviconTab')}
       </button>
     </div>
   );
 }
 
 export function AvatarCropCanvas(props: AvatarCropCanvasProps) {
+  const { t } = useTranslation('common');
   const [mode, setMode] = useState<UploadMode>('local');
   const [error, setError] = useState<string | null>(null);
   const forceLocal = useCallback(() => setMode('local'), []);
@@ -412,7 +418,7 @@ export function AvatarCropCanvas(props: AvatarCropCanvasProps) {
         ) : (
           <>
             <LocalDropzone dragging={local.dragging} onPickFile={pickFile} onDragState={local.setDragging} onDropFile={(f) => void local.loadFile(f)} />
-            {props.onCancel ? <div className="mbot-avup__actions"><Button type="button" variant="ghost" size="xs" onClick={props.onCancel}>返回</Button></div> : null}
+            {props.onCancel ? <div className="mbot-avup__actions"><Button type="button" variant="ghost" size="xs" onClick={props.onCancel}>{t('avatar.uploader.back')}</Button></div> : null}
           </>
         )
       ) : (

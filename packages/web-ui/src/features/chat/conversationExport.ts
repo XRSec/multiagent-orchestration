@@ -4,6 +4,7 @@
  * Exports/Usage: Export formatConversationMarkdown, buildConversationExportFilename, downloadMarkdownFile, and copyMarkdownToClipboard.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./trajectoryHelpers.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   ChatMessageRecord,
   ConversationRecord,
@@ -31,8 +32,8 @@ function resolveSenderLabel(
   msg: ChatMessageRecord,
   partnerMap: ReadonlyMap<string, RegisteredPartnerRecord>,
 ): string {
-  if (msg.senderKind === 'user') return '用户';
-  if (msg.senderKind === 'system') return '系统';
+  if (msg.senderKind === 'user') return i18n.t('chat:export.senderUser');
+  if (msg.senderKind === 'system') return i18n.t('chat:export.senderSystem');
   const partner = partnerMap.get(msg.senderId);
   const displayName = partner?.name?.trim();
   return displayName || msg.senderId;
@@ -42,10 +43,14 @@ function formatToolCallsSummary(toolCalls: readonly NormalizedToolCall[]): strin
   if (toolCalls.length === 0) return '';
   const items = toolCalls.map((tc) => {
     const name = tc.canonicalName || tc.toolName;
-    const status = tc.status === 'failed' ? '失败' : tc.status === 'running' ? '进行中' : '完成';
+    const status = tc.status === 'failed'
+      ? i18n.t('chat:export.statusFailed')
+      : tc.status === 'running'
+        ? i18n.t('chat:export.statusRunning')
+        : i18n.t('chat:export.statusCompleted');
     return `\`${name}\` (${status})`;
   });
-  return `> 工具调用 (${toolCalls.length}): ${items.join(', ')}`;
+  return i18n.t('chat:export.toolCallsLine', { count: toolCalls.length, items: items.join(', ') });
 }
 
 function formatConversationHeader(
@@ -53,19 +58,19 @@ function formatConversationHeader(
   partnerMap: ReadonlyMap<string, RegisteredPartnerRecord>,
 ): string[] {
   const { conversation, exportedAt } = input;
-  const title = conversation.title.trim() || `会话 ${conversation.id}`;
-  const kindLabel = conversation.kind === 'group' ? '群组协作' : '单聊协作';
+  const title = conversation.title.trim() || i18n.t('chat:export.untitledConv', { id: conversation.id });
+  const kindLabel = conversation.kind === 'group' ? i18n.t('chat:export.kindGroup') : i18n.t('chat:export.kindDm');
   const lines: string[] = [`# ${title}`, ''];
-  lines.push(`- 会话 ID: \`${conversation.id}\``);
-  lines.push(`- 类型: ${kindLabel}`);
-  if (conversation.cwd) lines.push(`- 工作目录: \`${conversation.cwd}\``);
+  lines.push(i18n.t('chat:export.fieldId', { id: conversation.id }));
+  lines.push(i18n.t('chat:export.fieldKind', { kind: kindLabel }));
+  if (conversation.cwd) lines.push(i18n.t('chat:export.fieldCwd', { cwd: conversation.cwd }));
   if (conversation.members.length > 0) {
     const roster = conversation.members
       .map((m) => `${partnerMap.get(m.partnerId)?.name ?? m.partnerId} (\`${m.partnerId}\`, ${m.harness})`)
-      .join('、');
-    lines.push(`- 参与伙伴: ${roster}`);
+      .join(i18n.t('chat:export.memberSep'));
+    lines.push(i18n.t('chat:export.fieldMembers', { roster }));
   }
-  lines.push(`- 导出时间: ${formatExportTimestamp(exportedAt ?? new Date().toISOString())}`);
+  lines.push(i18n.t('chat:export.fieldExportedAt', { time: formatExportTimestamp(exportedAt ?? new Date().toISOString()) }));
   lines.push('', '---', '');
   return lines;
 }
@@ -103,7 +108,7 @@ export function formatConversationMarkdown(input: ConversationExportInput): stri
   }
 
   if (blocks.length === 0) {
-    lines.push('_暂无消息记录_', '');
+    lines.push(i18n.t('chat:export.noMessages'), '');
   } else {
     lines.push(...blocks);
   }

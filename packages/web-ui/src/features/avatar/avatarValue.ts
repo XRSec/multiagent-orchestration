@@ -4,6 +4,7 @@
  * Exports/Usage: Export AVATAR_HUES, BUILTIN_AVATAR_ICON_IDS, parseAvatarValue, resolveAvatarHue, isSingleGraphemeEmoji, and hue/default helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import { AVATAR_HUES, type AvatarHue } from '../../types/index.ts';
 
 export { AVATAR_HUES, type AvatarHue };
@@ -70,15 +71,15 @@ export const DEFAULT_PARTNER_ICON_BY_ID: Readonly<Record<string, BuiltinAvatarIc
 };
 
 export const AVATAR_HUE_LABELS: Readonly<Record<AvatarHue, string>> = {
-  red: '珊瑚红',
-  orange: '琥珀橙',
-  amber: '暖金',
-  green: '翠绿',
-  teal: '青碧',
-  blue: '晴空蓝',
-  violet: '星云紫',
-  pink: '玫瑰粉',
-  graphite: '石墨灰',
+  get red() { return i18n.t('common:avatar.hues.red'); },
+  get orange() { return i18n.t('common:avatar.hues.orange'); },
+  get amber() { return i18n.t('common:avatar.hues.amber'); },
+  get green() { return i18n.t('common:avatar.hues.green'); },
+  get teal() { return i18n.t('common:avatar.hues.teal'); },
+  get blue() { return i18n.t('common:avatar.hues.blue'); },
+  get violet() { return i18n.t('common:avatar.hues.violet'); },
+  get pink() { return i18n.t('common:avatar.hues.pink'); },
+  get graphite() { return i18n.t('common:avatar.hues.graphite'); },
 };
 
 export const CURATED_AVATAR_EMOJIS: readonly string[] = [

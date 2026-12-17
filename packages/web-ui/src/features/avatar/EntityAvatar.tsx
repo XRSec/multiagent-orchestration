@@ -5,6 +5,8 @@
  * Prerequisites: React 19, ./avatarValue.ts, ./builtinAvatarIcons.tsx, ./mediaAvatarCache.ts, ./avatar.css.
  */
 import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import '../../i18n/index.ts';
 import {
   formatAvatarInitial,
   getAvatarHueStyle,
@@ -97,6 +99,7 @@ export function EntityAvatar({
   title,
   onClick,
 }: EntityAvatarProps) {
+  const { t } = useTranslation('common');
   const parsed = parseAvatarValue(avatar, fallbackPartnerId ?? id);
   const hue = resolveAvatarHue(id || name, avatarColor);
   const hueStyle = getAvatarHueStyle(hue);
@@ -119,7 +122,7 @@ export function EntityAvatar({
         className={classes}
         style={hueStyle}
         title={title}
-        aria-label={title ?? `更换 ${name || id} 头像`}
+        aria-label={title ?? t('avatar.changeAvatarAria', { name: name || id })}
         onClick={onClick}
       >
         {content}

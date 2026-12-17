@@ -4,28 +4,27 @@
  * Exports/Usage: Export shouldConfirmBrokerRestart, formatRuntimePid, resolveBrokerPidDisplay, RUNTIME_SUPERVISOR_COPY.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { DaemonHealthSnapshot } from '../../types/index.ts';
 
 export const RUNTIME_SUPERVISOR_COPY = {
-  sectionTitle: '后台常驻与进程控制',
-  alwaysAliveBadge: '⌘Q 后台常驻',
-  alwaysAliveBanner:
-    'Daemon 网关（本地 HTTP/SSE 服务）与 Harness 守护（SessionRunnerBroker）默认在 ⌘Q 退出桌面端后继续常驻；可在「设置 → 守护进程」中分别配置退出后的常驻策略。',
-  restartDaemonBtn: '重启 Daemon 网关（无感）',
-  restartBrokerBtn: '重启 Harness 守护 (Broker)',
-  confirmDialogTitle: '确认强制重启 Harness 守护 (Broker)？',
-  confirmDialogConfirm: '强制重启 Broker',
-  confirmDialogCancel: '取消',
-  confirmDialogExtraNote:
-    '若仅需更新或恢复网关路由，建议点击「重启 Daemon 网关（无感）」，该操作不会中断 Broker 内正在执行的会话。',
+  get sectionTitle(): string { return i18n.t('sidebar:runtime.sectionTitle'); },
+  get alwaysAliveBadge(): string { return i18n.t('sidebar:runtime.alwaysAliveBadge'); },
+  get alwaysAliveBanner(): string { return i18n.t('sidebar:runtime.alwaysAliveBanner'); },
+  get restartDaemonBtn(): string { return i18n.t('sidebar:runtime.restartDaemonBtn'); },
+  get restartBrokerBtn(): string { return i18n.t('sidebar:runtime.restartBrokerBtn'); },
+  get confirmDialogTitle(): string { return i18n.t('sidebar:runtime.confirmDialogTitle'); },
+  get confirmDialogConfirm(): string { return i18n.t('sidebar:runtime.confirmDialogConfirm'); },
+  get confirmDialogCancel(): string { return i18n.t('sidebar:runtime.confirmDialogCancel'); },
+  get confirmDialogExtraNote(): string { return i18n.t('sidebar:runtime.confirmDialogExtraNote'); },
   formatConfirmDialogDesc: (activeSessions: number): string =>
-    `当前仍有 ${activeSessions} 个活跃会话正在运行。重启 SessionRunnerBroker 将中断这些进行中的任务，确认继续吗？`,
+    i18n.t('sidebar:runtime.confirmDialogDesc', { activeSessions }),
   daemonRestartSuccess: (pid?: number | null): string =>
-    pid ? `Daemon 网关已无感重启就绪（新 PID ${pid}），Broker 保持存活。` : 'Daemon 网关已无感重启并恢复连接。',
-  daemonRestartDesktopAccepted: '已通过桌面端触发 Daemon 重启，正在刷新运行状态…',
-  daemonRestartPending: '已发送重启请求，Daemon 网关正在后台恢复连接…',
+    pid ? i18n.t('sidebar:runtime.daemonRestartSuccessWithPid', { pid }) : i18n.t('sidebar:runtime.daemonRestartSuccess'),
+  get daemonRestartDesktopAccepted(): string { return i18n.t('sidebar:runtime.daemonRestartDesktopAccepted'); },
+  get daemonRestartPending(): string { return i18n.t('sidebar:runtime.daemonRestartPending'); },
   brokerRestartSuccess: (pid?: number | null): string =>
-    pid ? `Harness 守护 (Broker) 已重启（新 PID ${pid}）。` : 'Harness 守护 (Broker) 已完成重启。',
+    pid ? i18n.t('sidebar:runtime.brokerRestartSuccessWithPid', { pid }) : i18n.t('sidebar:runtime.brokerRestartSuccess'),
 } as const;
 
 export function shouldConfirmBrokerRestart(activeSessions: number | undefined | null): boolean {
@@ -54,6 +53,6 @@ export function resolveBrokerPidDisplay(health: DaemonHealthSnapshot | null | un
   if (parsedPid) return parsedPid;
   const status = typeof broker?.status === 'string' ? broker.status.trim().toLowerCase() : '';
   if (status === 'in-process' || broker?.enabled === false) return 'In-process';
-  if (status === 'offline') return '离线';
+  if (status === 'offline') return i18n.t('sidebar:runtime.brokerOffline');
   return 'In-process / —';
 }

@@ -4,21 +4,21 @@
  * Exports/Usage: Import MessageBubble and MessageBubbleProps from './MessageBubble.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../types/index.ts, ./MarkdownContent.tsx, ./MessageTrajectory.tsx.
  */
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
-  AlertTriangle, ChevronDown, ChevronRight, MessagesSquare, X,
+  AlertTriangle, ChevronDown, ChevronRight, MessagesSquare,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   extractHistoricalTrajectory,
   extractTrajectorySegments,
-  IMAGE_ATTACHMENT_MIME_TYPES,
   toScopeKey,
   type ChatMessageRecord,
   type HistoricalTrajectoryData,
   type ImageAttachment,
-  type ImageAttachmentMimeType,
   type MessageTrajectoryRef,
   type NormalizedToolCall,
   type TopicThreadRecord,
@@ -30,6 +30,11 @@ import { EpochRolloverNotice, isEpochRolloverMessage } from './EpochRolloverNoti
 import { extractFederatedMessageBadge } from '../federation/federatedMentionHelpers.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { MessageActionBar } from './MessageActionBar.tsx';
+import {
+  extractMessageImageAttachments,
+  MessageAttachmentsGrid,
+  MessageImageLightbox,
+} from './MessageAttachments.tsx';
 import { RewindConfirmDialog } from './RewindConfirmDialog.tsx';
 import {
   extractTrajectoryRef,
@@ -75,6 +80,7 @@ function MessageHeaderRow({
   message: ChatMessageRecord; isUser: boolean; senderLabel: string; senderId: string; avatar?: string | null; avatarColor?: string | null;
   agentSlug?: string | null; timeLabel: string; timeTitle?: string; isEditingTarget: boolean; showSteerBadge: boolean;
 }) {
+  const { t } = useTranslation('chat');
   const badgeText = resolvePartnerBadgeText(isUser, senderId, agentSlug);
   const fedBadge = extractFederatedMessageBadge(message);
   return (
@@ -83,10 +89,10 @@ function MessageHeaderRow({
       <span className="mbot-msg-sender">{senderLabel}</span>
       {badgeText ? <Badge tone="neutral" size="xs" mono>{badgeText}</Badge> : null}
       {fedBadge ? <Badge tone={fedBadge.kind === 'remote_human' ? 'info' : 'accent'} size="xs" className="mbot-msg-fed-pill" data-testid="federated-actor-badge">{fedBadge.label}</Badge> : null}
-      {showSteerBadge ? <span className="mbot-steer-badge" data-testid="steer-badge">中途引导</span> : null}
-      {isEditingTarget ? <Badge tone="info" size="xs">正在编辑</Badge> : null}
+      {showSteerBadge ? <span className="mbot-steer-badge" data-testid="steer-badge">{t('message.steerBadge')}</span> : null}
+      {isEditingTarget ? <Badge tone="info" size="xs">{t('message.editingBadge')}</Badge> : null}
       {timeLabel ? <span className="mbot-msg-time" title={timeTitle}>{timeLabel}</span> : null}
-      {isUser ? <span className="mbot-avatar mbot-avatar--inline mbot-avatar--user" aria-hidden="true">你</span> : null}
+      {isUser ? <span className="mbot-avatar mbot-avatar--inline mbot-avatar--user" aria-hidden="true">{t('message.userAvatar')}</span> : null}
     </div>
   );
 }
@@ -96,73 +102,13 @@ function MessageThreadFooter({
 }: {
   conversationId: string; threadId: string | null; linkedThread?: TopicThreadRecord; replyCount: number;
 }) {
+  const { t } = useTranslation('chat');
   if (threadId !== null || !linkedThread) return null;
   return (
     <button type="button" className="mbot-thread-entry" onClick={() => void daemonStore.openThread(conversationId, linkedThread.id)}>
       <MessagesSquare size={12} aria-hidden="true" />
-      <span>{replyCount > 0 ? `${replyCount} 条话题回复 · ${formatMessageTime(linkedThread.updatedAt)}` : `查看话题 · ${linkedThread.title}`}</span>
+      <span>{replyCount > 0 ? t('message.threadReplies', { count: replyCount, time: formatMessageTime(linkedThread.updatedAt) }) : t('message.viewThreadNamed', { title: linkedThread.title })}</span>
     </button>
-  );
-}
-
-function readNonEmptyStr(val: unknown): string | undefined {
-  return typeof val === 'string' && val ? val : undefined;
-}
-
-function parseOneImageAttachment(item: unknown, idx: number): ImageAttachment | null {
-  if (!item || typeof item !== 'object') return null;
-  const rec = item as Record<string, unknown>;
-  const mime = (readNonEmptyStr(rec.mimeType) ?? '').toLowerCase();
-  const dataBase64 = readNonEmptyStr(rec.dataBase64);
-  if (!dataBase64 || !(IMAGE_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime)) return null;
-  const id = readNonEmptyStr(rec.id) ?? `att-${idx}`;
-  const name = readNonEmptyStr(rec.name);
-  return { id, ...(name ? { name } : {}), mimeType: mime as ImageAttachmentMimeType, dataBase64 };
-}
-
-function extractMessageImageAttachments(meta?: Record<string, unknown>): ImageAttachment[] {
-  const raw = meta?.attachments;
-  if (!Array.isArray(raw)) return [];
-  const valid: ImageAttachment[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    const parsed = parseOneImageAttachment(raw[i], i);
-    if (parsed) valid.push(parsed);
-  }
-  return valid;
-}
-
-function MessageAttachmentsGrid({
-  attachments, onPreview,
-}: {
-  attachments: readonly ImageAttachment[]; onPreview: (item: ImageAttachment) => void;
-}) {
-  return (
-    <div className="mbot-msg-attachments">
-      {attachments.map((item) => (
-        <button key={item.id} type="button" className="mbot-msg-attachment-btn" aria-label={item.name ? `查看大图 ${item.name}` : '查看大图'} onClick={() => onPreview(item)}>
-          <img src={`data:${item.mimeType};base64,${item.dataBase64}`} alt={item.name ?? '图片附件'} className="mbot-msg-attachment-img" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function MessageImageLightbox({ attachment, onClose }: { attachment: ImageAttachment | null; onClose: () => void }) {
-  useEffect(() => {
-    if (!attachment) return;
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [attachment, onClose]);
-
-  if (!attachment) return null;
-  return (
-    <div className="mbot-lightbox-backdrop" role="dialog" aria-modal="true" aria-label="图片预览" onClick={onClose}>
-      <div className="mbot-lightbox-content" onClick={(e) => e.stopPropagation()}>
-        <button type="button" className="mbot-lightbox-close" aria-label="关闭图片预览" onClick={onClose}><X size={18} aria-hidden="true" /></button>
-        <img src={`data:${attachment.mimeType};base64,${attachment.dataBase64}`} alt={attachment.name ?? '图片预览'} className="mbot-lightbox-img" />
-      </div>
-    </div>
   );
 }
 
@@ -174,7 +120,7 @@ function resolveTurnErrorText(message: ChatMessageRecord): string {
   if (message.content.trim().length > 0) return message.content;
   const metaMsg = message.meta?.message ?? message.meta?.errorMessage;
   if (typeof metaMsg === 'string' && metaMsg.trim().length > 0) return metaMsg;
-  return '执行失败，请稍后重试。';
+  return i18n.t('chat:message.turnErrorFallback');
 }
 
 function readTurnErrorCode(message: ChatMessageRecord): string | null {
@@ -183,13 +129,14 @@ function readTurnErrorCode(message: ChatMessageRecord): string | null {
 }
 
 function TurnErrorCard({ message }: { message: ChatMessageRecord }) {
+  const { t } = useTranslation('chat');
   const code = readTurnErrorCode(message);
   const text = resolveTurnErrorText(message);
   return (
     <div className="mbot-msg-error-card" role="alert" data-testid="turn-error-card">
       <div className="mbot-msg-error-card__head">
         <AlertTriangle size={14} aria-hidden="true" className="mbot-msg-error-card__icon" />
-        <Badge tone="danger" size="xs">执行错误</Badge>
+        <Badge tone="danger" size="xs">{t('message.turnErrorBadge')}</Badge>
         {code ? <Badge tone="outline" size="xs" mono>{code}</Badge> : null}
       </div>
       <div className="mbot-msg-error-card__body chat-content-text">{text}</div>
@@ -216,7 +163,8 @@ function UserPromptExpandButton({
   lineCount: number;
   onToggle: () => void;
 }) {
-  const collapsedLabel = `展开全部${lineCount > 1 ? ` (${lineCount} 行)` : ''}`;
+  const { t } = useTranslation('chat');
+  const collapsedLabel = lineCount > 1 ? t('message.expandPromptLines', { count: lineCount }) : t('message.expandPrompt');
   return (
     <button
       type="button"
@@ -226,7 +174,7 @@ function UserPromptExpandButton({
       onClick={onToggle}
     >
       {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-      <span>{expanded ? '收起请求' : collapsedLabel}</span>
+      <span>{expanded ? t('message.collapsePrompt') : collapsedLabel}</span>
     </button>
   );
 }
@@ -439,6 +387,7 @@ function useMessageBubbleHandlers(props: MessageBubbleProps, isTurnError: boolea
 }
 
 export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
+  const { t } = useTranslation('chat');
   const { message, conversationId, threadId, senderLabel, linkedThread, linkedThreadReplyCount = 0, compact = false, highlighted = false } = props;
   const [previewAttachment, setPreviewAttachment] = useState<ImageAttachment | null>(null);
   const [rewindOpen, setRewindOpen] = useState(false);
@@ -476,7 +425,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
           onInspectProcess={handleInspect} onStartEdit={handleStartEdit} onOpenRewind={handleOpenRewind}
         />
       </div>
-      {vm.isUser ? <div className={vm.avatarClass} aria-hidden="true">你</div> : null}
+      {vm.isUser ? <div className={vm.avatarClass} aria-hidden="true">{t('message.userAvatar')}</div> : null}
       <MessageImageLightbox attachment={previewAttachment} onClose={handleClosePreview} />
       {vm.isUser && rewindOpen ? <RewindConfirmDialog open={rewindOpen} conversationId={conversationId} threadId={threadId} targetMessageId={message.id} onClose={handleCloseRewind} /> : null}
     </article>

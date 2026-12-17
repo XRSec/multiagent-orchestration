@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../types/index.ts, ./groupWakeBar.css.
  */
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { resolveQueuePartnerLabel } from '../../store/daemonStateHistory.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
@@ -29,9 +31,10 @@ export function formatGroupWakeLabel(
   wake: Pick<GroupWakeRecord, 'partnerId' | 'count'>,
   partners: readonly RegisteredPartnerRecord[],
 ): string {
-  const partnerName = resolveQueuePartnerLabel(wake.partnerId, partners);
-  const countSuffix = wake.count > 1 ? ` (${wake.count}条)` : '';
-  return `⏳ ${partnerName} 有新消息待同步${countSuffix}`;
+  const name = resolveQueuePartnerLabel(wake.partnerId, partners);
+  return wake.count > 1
+    ? i18n.t('composer:groupWake.pendingWithCount', { name, count: wake.count })
+    : i18n.t('composer:groupWake.pending', { name });
 }
 
 export function filterDeduplicatedGroupWakes(
@@ -57,6 +60,7 @@ interface GroupWakePillActionsProps {
 function GroupWakePillActions({
   hasPreview, expanded, busy, partnerId, onToggleExpand, onSteer, onCancel,
 }: GroupWakePillActionsProps) {
+  const { t } = useTranslation(['composer', 'common']);
   return (
     <div className="mbot-group-wake-actions">
       {hasPreview ? (
@@ -65,11 +69,11 @@ function GroupWakePillActions({
           className="mbot-group-wake-btn mbot-group-wake-btn--toggle"
           data-testid="group-wake-preview-toggle"
           aria-expanded={expanded}
-          aria-label={expanded ? '收起唤醒预览' : '展开唤醒预览'}
+          aria-label={expanded ? t('composer:groupWake.collapsePreviewAria') : t('composer:groupWake.expandPreviewAria')}
           onClick={onToggleExpand}
         >
           {expanded ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
-          <span>{expanded ? '收起' : '展开预览'}</span>
+          <span>{expanded ? t('composer:queuePanel.collapse') : t('composer:groupWake.expandPreview')}</span>
         </button>
       ) : null}
       <button
@@ -79,7 +83,7 @@ function GroupWakePillActions({
         disabled={busy}
         onClick={() => onSteer(partnerId)}
       >
-        立即引导
+        {t('composer:groupWake.steerNow')}
       </button>
       <button
         type="button"
@@ -88,7 +92,7 @@ function GroupWakePillActions({
         disabled={busy}
         onClick={() => onCancel(partnerId)}
       >
-        取消
+        {t('common:cancel')}
       </button>
     </div>
   );
@@ -162,6 +166,7 @@ function useGroupWakeActions(conversationId: string, threadId: string | null) {
 }
 
 export function GroupWakeBar({ conversationId, threadId }: GroupWakeBarProps) {
+  useTranslation('composer');
   const scopeKey = toScopeKey(conversationId, threadId);
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
   const wakes = useDaemonStore((s) => s.groupWakesByScope[scopeKey] ?? EMPTY_WAKES);

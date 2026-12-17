@@ -5,6 +5,8 @@
  * Prerequisites: React 19, ../settings/usage/usageFormatters.ts, tokens.css custom properties.
  */
 import type { CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
+import '../../i18n/index.ts';
 import { formatCompactTokens } from '../settings/usage/usageFormatters.ts';
 
 export interface MobileSidebarUsageSummary {
@@ -61,14 +63,15 @@ function UsageStripBody({ summary, tone, remainingPct }: {
   tone: MobileUsageTone;
   remainingPct: number | null;
 }) {
+  const { t } = useTranslation('sidebar');
   const toneColor = resolveToneColor(tone);
   const tokensText = typeof summary.totalTokensToday === 'number' && Number.isFinite(summary.totalTokensToday)
     ? `${formatCompactUsageTokens(summary.totalTokensToday)} tok`
     : null;
   const sessionsText = typeof summary.activeSessions === 'number' && Number.isFinite(summary.activeSessions)
-    ? `${Math.max(0, Math.trunc(summary.activeSessions))} 活跃`
+    ? t('usageStrip.activeSessions', { count: Math.max(0, Math.trunc(summary.activeSessions)) })
     : null;
-  const primaryLabel = summary.label?.trim() || '用量概览';
+  const primaryLabel = summary.label?.trim() || t('usageStrip.defaultLabel');
 
   return (
     <>

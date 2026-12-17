@@ -5,8 +5,10 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ./useChatVirtualizer.ts, ./ChatVirtualRowView.tsx, ./useStreamPaginationScroll.ts.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowDown } from 'lucide-react';
 import { showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { usePendingClientMsgIds } from '../../store/pendingOutboundStore.ts';
 import {
@@ -146,16 +148,17 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
 function StreamHistoryBanner({ loadingOlder, hasMoreOlder, hasMessages, onLoadOlder }: {
   loadingOlder: boolean; hasMoreOlder: boolean; hasMessages: boolean; onLoadOlder: () => void;
 }) {
+  const { t } = useTranslation('chat');
   if (!hasMessages && !loadingOlder) return null;
-  if (loadingOlder) return <div className="mbot-chat-stream__history-banner">加载更早消息...</div>;
+  if (loadingOlder) return <div className="mbot-chat-stream__history-banner">{t('timeline.loadingOlder')}</div>;
   if (hasMoreOlder) {
     return (
       <div className="mbot-chat-stream__history-banner">
-        <button type="button" className="mbot-chat-stream__history-btn" onClick={onLoadOlder}>加载更早消息</button>
+        <button type="button" className="mbot-chat-stream__history-btn" onClick={onLoadOlder}>{t('timeline.loadOlderBtn')}</button>
       </div>
     );
   }
-  return <div className="mbot-chat-stream__history-banner">已加载全部历史</div>;
+  return <div className="mbot-chat-stream__history-banner">{t('timeline.allHistoryLoaded')}</div>;
 }
 
 function resolveMatchingDeepLinkMsgId(target: ParsedWorkbenchDeepLink | null, conversationId: string, normalizedThreadId: string | null, visibleMessages: readonly ChatMessageRecord[]): string | null {
@@ -233,7 +236,7 @@ function useProcessInspectionHandler(conversationId: string, normalizedThreadId:
       threadId: normalizedThreadId,
     }).catch((err: unknown) => {
       const detail = err instanceof Error ? err.message : String(err);
-      showToast({ kind: 'error', title: '无法打开原始会话', detail });
+      showToast({ kind: 'error', title: i18n.t('chat:timeline.openSourceFailed'), detail });
     });
   }, [conversationId, normalizedThreadId]);
 
@@ -258,6 +261,7 @@ function VirtualRowsViewport(props: {
   onInspectProcess?: (message: ChatMessageRecord) => void;
   renderExtraFooter?: (conversationId: string) => ReactNode;
 }) {
+  const { t } = useTranslation('chat');
   const { vm, conversationId, normalizedThreadId, compact, emptyText, highlightedMsgId, range, measureRowRef, onInspectProcess, renderExtraFooter } = props;
   const visibleSlice = range.endIndex >= range.startIndex ? vm.virtualRows.slice(range.startIndex, range.endIndex + 1) : [];
   return (
@@ -269,7 +273,7 @@ function VirtualRowsViewport(props: {
       {visibleSlice.map((row, offset) => (
         <div key={row.key} ref={measureRowRef} data-virtual-index={range.startIndex + offset} className={getVirtualRowClassName(row)}>
           {row.kind === 'unread_divider' ? (
-            <div className="mbot-unread-divider" role="separator" aria-label={vm.unreadDividerLabel || '未读消息分割线'} data-testid="chat-unread-divider">
+            <div className="mbot-unread-divider" role="separator" aria-label={vm.unreadDividerLabel || t('unread.dividerAria')} data-testid="chat-unread-divider">
               <span className="mbot-unread-divider__line" />
               <span className="mbot-unread-divider__pill">{vm.unreadDividerLabel || 'NEW'}</span>
               <span className="mbot-unread-divider__line" />
@@ -297,9 +301,10 @@ function getVirtualRowClassName(row: ChatVirtualRow): string {
 function ScrollToBottomButton({ visible, compact, jumpLabel, onClick }: {
   visible: boolean; compact: boolean; jumpLabel?: string; onClick: () => void;
 }) {
+  const { t } = useTranslation('chat');
   if (!visible) return null;
   const activeJumpLabel = jumpLabel?.trim() || '';
-  const ariaLabel = activeJumpLabel || '回到底部';
+  const ariaLabel = activeJumpLabel || t('unread.scrollToBottom');
   return (
     <button
       type="button"
@@ -341,6 +346,7 @@ function useScopeStreamWiring(conversationId: string, normalizedThreadId: string
 }
 
 export function ScopeMessageStream(props: ScopeMessageStreamProps) {
+  const { t } = useTranslation('chat');
   const { conversationId, threadId = null, compact = false, renderExtraFooter } = props;
   const normalizedThreadId = threadId ?? null;
   const { vm, pagination, virtualizer, handleInspectProcess, highlightedMsgId } = useScopeStreamWiring(
@@ -348,7 +354,7 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
   );
   const [searchHighlightMsgId, setSearchHighlightMsgId] = useState<string | null>(null);
   const activeHighlightedMsgId = searchHighlightMsgId ?? highlightedMsgId;
-  const emptyText = normalizedThreadId === null ? '暂无消息，在下方输入内容开始协作。' : '暂无话题回复，发送第一条回复开启讨论。';
+  const emptyText = normalizedThreadId === null ? t('timeline.emptyRoot') : t('timeline.emptyThread');
   const handleScrollToBottom = useCallback(() => { pagination.scrollToBottom(); virtualizer.handleVirtualScroll(); }, [pagination.scrollToBottom, virtualizer.handleVirtualScroll]);
 
   return (

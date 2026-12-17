@@ -1,1 +1,407 @@
-{}
+{
+  "effort": {
+    "title": "推理强度",
+    "groupAria": "推理强度档位调节",
+    "stopLabel": "推理强度 {{level}}",
+    "fallbackShort": "High",
+    "fallbackCompact": "高",
+    "levels": {
+      "minimal": {
+        "short": "Min",
+        "compact": "极低",
+        "full": "Minimal · 极速"
+      },
+      "low": {
+        "short": "Low",
+        "compact": "低",
+        "full": "Low · 轻量"
+      },
+      "medium": {
+        "short": "Med",
+        "compact": "中",
+        "full": "Medium · 均衡"
+      },
+      "high": {
+        "short": "High",
+        "compact": "高",
+        "full": "High · 深度"
+      },
+      "xhigh": {
+        "short": "Extra",
+        "compact": "极高",
+        "full": "Extra · 超强"
+      },
+      "max": {
+        "short": "Max",
+        "compact": "最大",
+        "full": "Max · 满血"
+      }
+    }
+  },
+  "permissionMode": {
+    "listAria": "工具权限档位",
+    "default": {
+      "short": "默认权限",
+      "label": "默认权限",
+      "hint": "操作按需由你审批。"
+    },
+    "accept-edits": {
+      "short": "允许编辑",
+      "label": "允许编辑",
+      "hint": "文件编辑直接允许，其他操作按需由你审批。"
+    },
+    "auto": {
+      "short": "自动审批",
+      "label": "自动审批",
+      "hint": "操作由 AI 模型审批，可能需要额外等待；必要时由你确认。"
+    },
+    "bypass": {
+      "short": "完全访问",
+      "label": "完全访问",
+      "hint": "常规操作直接允许，可访问工作区外文件和联网执行命令。"
+    }
+  },
+  "partner": {
+    "fallback": "伙伴",
+    "group": "群聊",
+    "groupCount": "群聊({{count}})",
+    "singleGroup": "{{name}} · 群"
+  },
+  "smartRoute": {
+    "strategy": {
+      "auto": "自动",
+      "ordered": "按顺序用"
+    },
+    "desc": {
+      "empty": "0 个来源 · 未配置",
+      "allOffline": "0/{{total}} 可用 · 已全部断开",
+      "allReady": "{{total}} 个来源 · {{strategy}} · {{preview}}",
+      "partialReady": "{{available}}/{{total}} 可用 · {{strategy}} · {{preview}}"
+    }
+  },
+  "modelSelector": {
+    "autoDefault": "自动默认",
+    "inheritOptionDefault": "Auto / 跟随默认",
+    "unavailable": "模型不可用",
+    "searchResults": "搜索结果",
+    "searchModelsPlaceholder": "搜索模型...",
+    "searchPartnersPlaceholder": "搜索伙伴...",
+    "clearSearch": "清空搜索",
+    "configureModels": "配置模型",
+    "switchPartnerTitle": "切换协作伙伴 ({{name}})",
+    "ultracodeTooltip": "多智能体动态工作流编排（会话级）",
+    "ultracodeAria": "开启 Ultracode 多智能体动态工作流编排",
+    "railNavAria": "模型分类筛选栏",
+    "routesTooltipCount": "智能路由 ({{count}})",
+    "catalogAria": "可用模型目录",
+    "dialogAria": "选择模型与推理强度",
+    "sheetTitlePartners": "选择协作伙伴",
+    "sheetTitleModels": "模型与推理设置",
+    "closeSheetAria": "关闭面板",
+    "smartRoute": "智能路由",
+    "routeBadge": "路由",
+    "orchestratorTitle": "Orchestrator 编排模型",
+    "favorite": "收藏模型",
+    "unfavorite": "取消收藏",
+    "favoriteAria": "收藏 {{name}}",
+    "unfavoriteAria": "取消收藏 {{name}}",
+    "favoriteAndEffortAria": "收藏与推理强度",
+    "quota": {
+      "unknown": "未知"
+    },
+    "status": {
+      "available": "可用",
+      "offline": "离线"
+    },
+    "rail": {
+      "recent": "最近使用",
+      "favorites": "已收藏",
+      "routes": "智能路由",
+      "all": "全部模型",
+      "agy": "Antigravity",
+      "claude-code": "Claude Code"
+    },
+    "empty": {
+      "search": "未找到匹配的模型",
+      "routes": "暂无智能路由，点击下方「配置模型」创建",
+      "favorites": "暂无收藏模型，悬停模型行点击星标即可收藏",
+      "recent": "暂无最近使用记录",
+      "customProvider": "当前提供商暂无模型，点击下方「配置模型」拉取或添加",
+      "default": "暂无可用模型"
+    }
+  },
+  "partnerPage": {
+    "title": "选择伙伴",
+    "backToModels": "选择模型",
+    "modeGroupAria": "对话模式",
+    "solo": "单聊",
+    "group": "群聊",
+    "replyLabel": "群聊回复",
+    "replyModeAria": "群聊回复模式",
+    "replyLead": "负责人接话",
+    "replyLeadTitle": "未指定时负责人接话",
+    "replyMentioned": "仅 @ 点名",
+    "replyMentionedTitle": "仅 @ 点名回复",
+    "defaultBadge": "默认",
+    "listAria": "协作伙伴列表",
+    "empty": "未找到匹配的伙伴"
+  },
+  "archived": {
+    "unarchiveErrorTitle": "取消归档失败",
+    "readOnlyNotice": "该会话已归档（只读）",
+    "unarchiveAndContinue": "取消归档并继续"
+  },
+  "attachments": {
+    "preserveOriginalOnAria": "原图发送已开启，点击关闭",
+    "preserveOriginalOffAria": "原图发送已关闭，点击开启",
+    "preserveOriginalShort": "原图",
+    "listAria": "待发送图片附件",
+    "pastedImageAlt": "粘贴的图片",
+    "removeAria": "移除图片",
+    "removeNamedAria": "移除图片 {{name}}",
+    "dismissErrorAria": "关闭附件错误提示",
+    "unsupportedTypeDetail": "不支持的图片格式：{{type}}（仅支持 PNG/JPEG/WebP/GIF）",
+    "readDataError": "读取图片数据失败",
+    "readFileError": "读取图片文件失败",
+    "supportedFormatsOnly": "仅支持 PNG、JPEG、WebP 或 GIF 图片",
+    "maxImagesError": "最多只能添加 {{max}} 张图片",
+    "maxImagesTruncated": "最多只能添加 {{max}} 张图片，已忽略超出部分",
+    "skippedUnsupported": "已跳过不支持的文件格式（仅支持 PNG/JPEG/WebP/GIF）",
+    "readGenericError": "读取图片失败"
+  },
+  "addMenu": {
+    "triggerAria": "添加内容或快捷操作",
+    "triggerTitle": "添加图片、@点名或快捷操作",
+    "menuAria": "添加与快捷操作",
+    "attachImage": "添加图片",
+    "attachImageSub": "支持粘贴或拖拽 · PNG/JPG/WebP/GIF",
+    "cameraCapture": "拍照上传",
+    "cameraCaptureSub": "调用相机拍摄照片上传",
+    "insertMention": "@ 点名伙伴",
+    "insertMentionSub": "在输入框插入 @ 选择成员",
+    "preserveOriginal": "原图发送",
+    "preserveOriginalOnSub": "已开启 · 保留原始分辨率",
+    "preserveOriginalOffSub": "自动缩放长边至 2048px",
+    "badgeOn": "已开启",
+    "badgeOff": "未开启",
+    "slashSkillLabel": "/ 技能 Skill",
+    "slashSkillSubtitle": "在光标处插入 / 调用技能 Skill",
+    "slashCommandAndSkillLabel": "/ 快捷指令与技能",
+    "slashCommandAndSkillSubtitle": "打开 /compact · /learn · /export · /clear 或技能"
+  },
+  "askDock": {
+    "submitError": "提交选择失败",
+    "skipError": "跳过失败",
+    "sendError": "发送选择失败"
+  },
+  "replyQuote": {
+    "userSender": "用户",
+    "replyingTo": "回复 {{sender}}",
+    "cancelAria": "取消引用回复",
+    "markdownPrefix": "> 回复 {{sender}}: {{excerpt}}"
+  },
+  "slot": {
+    "defaultWithLabelUnavailable": "默认 · {{label}}（模型不可用）",
+    "defaultUnavailable": "默认 · 模型不可用",
+    "defaultWithLabel": "默认 · {{label}}",
+    "followDefault": "跟随默认"
+  },
+  "permissionPill": {
+    "switchAria": "切换会话工具权限模式：{{label}}"
+  },
+  "input": {
+    "ariaLabel": "消息输入框",
+    "desktopPlaceholder": "输入消息，@ 点名伙伴 · / 快捷指令 · Enter 发送 · Shift+Enter 换行",
+    "mobilePlaceholder": "输入消息，@ 点名伙伴 · / 快捷指令"
+  },
+  "notice": {
+    "dismissNoticeAria": "关闭提示",
+    "dismissErrorAria": "关闭错误提示"
+  },
+  "diffStrip": {
+    "jumpTitle": "{{location}} — {{comment}}（点击跳回 Diff 面板）",
+    "jumpAria": "跳回 {{location}} 审阅批注",
+    "removeAria": "移除批注 {{location}}",
+    "removeTitle": "移除此批注",
+    "listAria": "待发送的代码审阅批注",
+    "clearAria": "清空代码审阅批注",
+    "clearButton": "清空 ({{count}})",
+    "promptLeadIn": "请根据以下行内代码审阅批注修改对应文件："
+  },
+  "linkStrip": {
+    "openQuoteTitle": "打开引用代码: {{location}}",
+    "removeQuoteAria": "移除代码引用 {{location}}",
+    "removeQuoteTitle": "移除此代码引用",
+    "listAria": "引用的代码片段"
+  },
+  "messageEdit": {
+    "cancelTitle": "取消编辑 (Esc)",
+    "submitTitle": "回退并重发 (Enter)",
+    "submitLabel": "回退并重发",
+    "resendingLabel": "正在重发…",
+    "conflictNotice": "当前仍有进行中的回复",
+    "abortAndResend": "中止当前回复并重发",
+    "regionAria": "正在编辑历史消息",
+    "bannerLabel": "正在编辑历史消息 · 发送将从此处回退并重发",
+    "sessionRunningError": "当前仍有进行中的回复，可中止当前回复并从此处回退重发。",
+    "submitError": "回退并重发失败"
+  },
+  "queueEdit": {
+    "pullToDraftTitle": "取消排队并将当前内容保留在输入框作为普通草稿",
+    "pullToDraftLabel": "退回普通草稿",
+    "cancelTitle": "放弃编辑并恢复原草稿 (Esc)",
+    "saveTitle": "保存修改到排队消息 (Enter)",
+    "regionAria": "正在编辑排队消息",
+    "saveButtonLabel": "保存排队消息",
+    "emptyError": "排队消息内容不能为空",
+    "updateError": "更新排队消息失败",
+    "pullBackError": "退回普通草稿失败"
+  },
+  "queuePanel": {
+    "promoteTitle": "立即引导 / Steer 插入当前执行",
+    "promoteAria": "立即引导发送",
+    "promoteLabel": "引导",
+    "moveUpTitle": "上移",
+    "moveUpAria": "上移排队消息",
+    "moveDownTitle": "下移",
+    "moveDownAria": "下移排队消息",
+    "editTitle": "在主输入框中编辑",
+    "editAria": "编辑排队消息",
+    "deleteTitle": "取消并移除",
+    "deleteAria": "删除排队消息",
+    "collapse": "收起",
+    "expand": "展开",
+    "expandTitle": "展开全文",
+    "collapseAria": "收起排队消息全文",
+    "expandAria": "展开排队消息全文",
+    "emptyMessage": "(空消息)",
+    "editingPill": "编辑中",
+    "cancelEditTitle": "取消编辑并恢复原草稿",
+    "promoteError": "立即引导发送失败",
+    "moveError": "调整队列顺序失败",
+    "deleteError": "删除排队消息失败",
+    "summary": "待发送队列 · {{count}}",
+    "expandQueueAria": "展开待发送队列",
+    "collapseQueueAria": "收起待发送队列",
+    "dismissErrorAria": "关闭队列错误",
+    "sectionAria": "待发送队列",
+    "listAria": "排队消息列表"
+  },
+  "sendButton": {
+    "modeMenuAria": "运行中消息发送方式",
+    "steerTitle": "引导 / 插话 (Steer)",
+    "interruptTitle": "中断并发送",
+    "interruptHint": "先停止当前运行中的任务，再立即发送此消息",
+    "queueTitle": "排入队列 (Queue)",
+    "queueHint": "等待当前任务完成后自动发送",
+    "chooseModeAria": "选择运行中发送模式",
+    "sendDefault": "发送消息",
+    "stopDefault": "停止当前生成",
+    "stopRunningPartners": "停止当前运行中的伙伴",
+    "enterSend": "Enter 发送",
+    "steerSend": "引导/插话发送",
+    "enterSteer": "Enter 引导",
+    "queueSend": "排入队列发送",
+    "enterQueue": "Enter 入队",
+    "steerHintNative": "原生支持实时引导，直接注入当前生成",
+    "steerHintFallback": "当前引擎不支持原生引导，将尝试插话或自动入队"
+  },
+  "steerGate": {
+    "slashCommand": "斜杠指令走命令/队列通道",
+    "unsupportedEngine": "当前引擎仅支持排队发送",
+    "waitingTurn": "等待轮次就绪后可排队"
+  },
+  "groupWake": {
+    "pending": "⏳ {{name}} 有新消息待同步",
+    "pendingWithCount": "⏳ {{name}} 有新消息待同步 ({{count}}条)",
+    "collapsePreviewAria": "收起唤醒预览",
+    "expandPreviewAria": "展开唤醒预览",
+    "expandPreview": "展开预览",
+    "steerNow": "立即引导"
+  },
+  "checklist": {
+    "stepsFraction": "{{completed}}/{{total}} 步",
+    "queueDepth": "队列 · {{count}}",
+    "runningFallback": "执行中",
+    "collapseAria": "收起实时步骤清单",
+    "expandAria": "展开实时步骤清单",
+    "stepsLabel": "步骤",
+    "listAria": "实时执行步骤清单",
+    "errorFallback": "执行出错",
+    "thinking": "正在思考推理…",
+    "generating": "正在生成回复…",
+    "queued": "排队等待执行",
+    "queuedCount": "排队等待执行 ({{count}} 条)"
+  },
+  "mentionPicker": {
+    "listAria": "选择要提及的伙伴",
+    "allSubtitle": "通知当前会话全部成员"
+  },
+  "pendingTray": {
+    "imageOnlyPreview": "[图片消息]",
+    "dismiss": "移除",
+    "failedBadge": "发送失败",
+    "dispatchingBadge": "待发 · 派发中",
+    "imageCount": "{{count}} 张图片",
+    "sectionAria": "待发送消息"
+  },
+  "permissionFeedback": {
+    "declineHint": "直接发送消息将拒绝本次权限并作为反馈发给伙伴",
+    "keepPendingHint": "已关闭发送时拒绝，消息将仅排队发送并保留待审批权限",
+    "bannerAria": "待审批权限反馈提示",
+    "pendingLine": "待审批：{{partner}} 请求 {{tool}}",
+    "toggleAria": "发送时拒绝本次权限并作为反馈",
+    "toggleLabel": "发送时拒绝并反馈",
+    "declineError": "拒绝待审批权限失败"
+  },
+  "runningBar": {
+    "stopPartnerAria": "停止 {{partner}}",
+    "stopLabel": "停止",
+    "abortError": "停止会话失败"
+  },
+  "slashPalette": {
+    "listAria": "斜杠命令与技能菜单",
+    "commandsGroup": "快捷指令",
+    "skillsGroup": "技能 Skill"
+  },
+  "slashCommands": {
+    "compact": {
+      "description": "立即沉淀归档黑板",
+      "badge": "黑板"
+    },
+    "learn": {
+      "description": "提取经验到黑板",
+      "badge": "黑板"
+    },
+    "export": {
+      "description": "导出对话为 Markdown",
+      "badge": "导出"
+    },
+    "clear": {
+      "description": "清空输入框",
+      "badge": "编辑"
+    },
+    "btw": {
+      "description": "侧边追问（不污染主对话）",
+      "badge": "追问"
+    }
+  },
+  "slashNotice": {
+    "exportedMarkdown": "已导出对话 Markdown",
+    "compacted": "已沉淀归档 {{count}} 条热事件",
+    "compactError": "黑板归档失败"
+  },
+  "skillSource": {
+    "gemini-native": "Gemini",
+    "workspace": "项目",
+    "mbot": "MBot",
+    "bot-pool": "Bot 专用库",
+    "partner": "伙伴"
+  },
+  "dispatch": {
+    "queued": "{{label}} · 排队中 ({{count}})",
+    "steered": "{{label}} · 已插话",
+    "woken": "{{label}} · 已唤醒",
+    "skipped": "{{label}} · 已跳过"
+  }
+}

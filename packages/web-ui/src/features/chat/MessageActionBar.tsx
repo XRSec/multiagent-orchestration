@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../utils/deepLinks.ts.
  */
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Check,
   Copy,
@@ -18,6 +19,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { showToast } from '../../components/ui/index.ts';
+import { formatLocaleDateTime, i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ChatMessageRecord } from '../../types/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
@@ -42,26 +44,20 @@ export interface MessageActionBarProps {
 
 function buildExcerpt(raw: string, maxLen = 96): string {
   const clean = raw.replace(/\s+/g, ' ').trim();
-  if (!clean) return '历史执行轨迹';
+  if (!clean) return i18n.t('chat:message.excerptFallback');
   return clean.length <= maxLen ? clean : `${clean.slice(0, maxLen - 1)}…`;
 }
 
 function deriveThreadTitle(raw: string): string {
   const firstLine = (raw.trim().split('\n')[0] ?? '').replace(/^[#>*`\s]+/, '').trim();
-  if (!firstLine) return '新话题';
+  if (!firstLine) return i18n.t('chat:message.newThreadTitle');
   return firstLine.length <= 40 ? firstLine : `${firstLine.slice(0, 39)}…`;
 }
 
 export function formatMessageTimestamp(iso: string): string {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return iso || '';
-  return new Date(ts).toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatLocaleDateTime(ts);
 }
 
 function triggerReplyQuote(
@@ -111,7 +107,7 @@ function useMessageCopyActions(params: {
     const link = buildMbotChatProtocolUrl({ conversationId, messageId, threadId });
     void copyTextToClipboard(link).then((ok) => {
       if (!ok) return;
-      showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
+      showToast({ kind: 'success', title: i18n.t('chat:message.copiedMbotLink') });
     });
   };
 
@@ -169,24 +165,25 @@ function OverflowPrimaryGroup(props: {
   onInspectProcess?: () => void;
   onCopyLink: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <>
       {props.threadId === null ? (
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" data-testid="msg-menu-thread" onClick={props.onOpenThread}>
           <MessageSquarePlus size={13} aria-hidden="true" />
-          <span>{props.hasThread ? '查看话题' : '开启话题'}</span>
+          <span>{props.hasThread ? t('message.viewThread') : t('message.startThread')}</span>
         </button>
       ) : null}
       {props.canInspectProcess && props.onInspectProcess ? (
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" data-testid="action-inspect-process-btn" onClick={props.onInspectProcess}>
           <Terminal size={13} aria-hidden="true" />
-          <span>看过程</span>
+          <span>{t('message.inspectProcess')}</span>
         </button>
       ) : null}
       {props.canForkOrLink ? (
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" data-testid="msg-menu-copy-link" onClick={props.onCopyLink}>
           <Link2 size={13} aria-hidden="true" />
-          <span>复制消息链接</span>
+          <span>{t('message.copyLink')}</span>
         </button>
       ) : null}
     </>
@@ -201,6 +198,7 @@ function OverflowHistoryGroup(props: {
   onFork: () => void;
   onForkFromMessage?: () => void;
 }) {
+  const { t } = useTranslation('chat');
   if (!props.isUser && !props.canForkOrLink && !props.onForkFromMessage) return null;
   return (
     <>
@@ -208,7 +206,7 @@ function OverflowHistoryGroup(props: {
       {props.isUser ? (
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" data-testid="msg-action-rewind" onClick={props.onOpenRewind}>
           <RotateCcw size={13} aria-hidden="true" />
-          <span>回退</span>
+          <span>{t('message.rewind')}</span>
         </button>
       ) : null}
       {props.onForkFromMessage ? (
@@ -221,13 +219,13 @@ function OverflowHistoryGroup(props: {
           onClick={props.onForkFromMessage}
         >
           <GitBranch size={13} aria-hidden="true" />
-          <span>从此处分叉新会话</span>
+          <span>{t('message.forkFromHere')}</span>
         </button>
       ) : null}
       {props.canForkOrLink ? (
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" disabled={props.forking} data-testid="msg-action-fork" onClick={props.onFork}>
           <GitBranch size={13} aria-hidden="true" />
-          <span>{props.forking ? '分叉中...' : '分叉'}</span>
+          <span>{props.forking ? t('message.forking') : t('message.fork')}</span>
         </button>
       ) : null}
     </>
@@ -235,9 +233,10 @@ function OverflowHistoryGroup(props: {
 }
 
 export function MessageMorePopover(props: OverflowMenuProps) {
+  const { t } = useTranslation('chat');
   const timestamp = formatMessageTimestamp(props.createdAt);
   return (
-    <div className="mbot-msg-more-menu" role="menu" aria-label="更多消息操作">
+    <div className="mbot-msg-more-menu" role="menu" aria-label={t('message.moreMenuAria')}>
       <OverflowPrimaryGroup
         threadId={props.threadId}
         hasThread={props.hasThread}
@@ -266,6 +265,7 @@ export function MessageMorePopover(props: OverflowMenuProps) {
 }
 
 function MessageMoreMenuButton(props: OverflowMenuProps & { open: boolean; onToggle: () => void; onClose: () => void }) {
+  const { t } = useTranslation('chat');
   const wrapRef = useRef<HTMLDivElement | null>(null);
   usePopoverDismiss(props.open, wrapRef, props.onClose);
   return (
@@ -274,8 +274,8 @@ function MessageMoreMenuButton(props: OverflowMenuProps & { open: boolean; onTog
         type="button"
         className="mbot-msg-action-btn mbot-msg-action-btn--icon"
         data-testid="msg-action-more"
-        aria-label="更多操作"
-        title="更多操作"
+        aria-label={t('message.moreBtnAria')}
+        title={t('message.moreBtnAria')}
         aria-haspopup="menu"
         aria-expanded={props.open}
         onClick={props.onToggle}
@@ -295,6 +295,7 @@ function PrimaryInlineActions(props: {
   onQuote: () => void;
   onStartEdit: () => void;
 }) {
+  const { t } = useTranslation(['chat', 'common']);
   return (
     <>
       {props.copySource ? (
@@ -302,8 +303,8 @@ function PrimaryInlineActions(props: {
           type="button"
           className={`mbot-msg-action-btn mbot-msg-action-btn--icon${props.copied ? ' mbot-msg-action-btn--copied' : ''}`}
           data-testid="msg-action-copy"
-          aria-label={props.copied ? '已复制' : '复制'}
-          title={props.copied ? '已复制' : '复制'}
+          aria-label={props.copied ? t('common:copied') : t('common:copy')}
+          title={props.copied ? t('common:copied') : t('common:copy')}
           onClick={props.onCopyText}
         >
           {props.copied ? <Check size={16} strokeWidth={2} aria-hidden="true" /> : <Copy size={16} strokeWidth={1.85} aria-hidden="true" />}
@@ -313,8 +314,8 @@ function PrimaryInlineActions(props: {
         type="button"
         className="mbot-msg-action-btn mbot-msg-action-btn--icon"
         data-testid="msg-action-quote"
-        aria-label="引用回复"
-        title="引用回复"
+        aria-label={t('chat:message.quoteReply')}
+        title={t('chat:message.quoteReply')}
         onClick={props.onQuote}
       >
         <Quote size={16} strokeWidth={1.85} aria-hidden="true" />
@@ -324,8 +325,8 @@ function PrimaryInlineActions(props: {
           type="button"
           className="mbot-msg-action-btn mbot-msg-action-btn--icon"
           data-testid="msg-action-edit"
-          aria-label="编辑"
-          title="编辑"
+          aria-label={t('common:edit')}
+          title={t('common:edit')}
           onClick={props.onStartEdit}
         >
           <Pencil size={16} strokeWidth={1.85} aria-hidden="true" />
@@ -339,6 +340,7 @@ export function MessageActionBar({
   message, copySource, conversationId, threadId, hasThread, canInspectProcess = false, initialMoreOpen = false,
   onInspectProcess, onStartEdit, onOpenRewind, onForkFromMessage,
 }: MessageActionBarProps) {
+  const { t } = useTranslation('chat');
   const [moreOpen, setMoreOpen] = useState(initialMoreOpen);
   const closeMore = useCallback(() => setMoreOpen(false), []);
   const { copied, handleCopyText, handleCopyLink } = useMessageCopyActions({
@@ -351,7 +353,7 @@ export function MessageActionBar({
   const canForkOrLink = isUser || message.senderKind === 'partner';
 
   return (
-    <div className={`mbot-msg-actions${moreOpen ? ' mbot-msg-actions--menu-open' : ''}`} role="toolbar" aria-label="消息操作">
+    <div className={`mbot-msg-actions${moreOpen ? ' mbot-msg-actions--menu-open' : ''}`} role="toolbar" aria-label={t('message.toolbarAria')}>
       <PrimaryInlineActions
         copySource={copySource}
         copied={copied}

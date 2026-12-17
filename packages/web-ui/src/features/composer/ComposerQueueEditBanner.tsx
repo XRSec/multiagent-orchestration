@@ -4,8 +4,10 @@
  * Exports/Usage: Export ComposerQueueEditBanner and ComposerQueueEditBannerProps for ComposerBar.tsx.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/*, ./queueEditStore.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { Check, CornerDownLeft } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
+import '../../i18n/index.ts';
 import { resolveQueuePartnerLabel } from '../../store/daemonStateHistory.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ActiveQueueEditTarget } from './queueEditStore.ts';
@@ -27,14 +29,15 @@ function QueueEditBannerActions({
   onCancel,
   onSave,
 }: Pick<ComposerQueueEditBannerProps, 'canSave' | 'busy' | 'onPullToDraft' | 'onCancel' | 'onSave'>) {
+  const { t } = useTranslation(['composer', 'common']);
   return (
     <div className="mbot-queue-edit-banner__actions">
-      <Button variant="ghost" size="xs" disabled={busy} title="取消排队并将当前内容保留在输入框作为普通草稿" onClick={onPullToDraft}>
+      <Button variant="ghost" size="xs" disabled={busy} title={t('composer:queueEdit.pullToDraftTitle')} onClick={onPullToDraft}>
         <CornerDownLeft size={12} aria-hidden="true" />
-        <span>退回普通草稿</span>
+        <span>{t('composer:queueEdit.pullToDraftLabel')}</span>
       </Button>
-      <Button variant="ghost" size="xs" disabled={busy} title="放弃编辑并恢复原草稿 (Esc)" onClick={onCancel}>
-        <span>取消</span>
+      <Button variant="ghost" size="xs" disabled={busy} title={t('composer:queueEdit.cancelTitle')} onClick={onCancel}>
+        <span>{t('common:cancel')}</span>
       </Button>
       <Button
         variant="primary"
@@ -42,17 +45,18 @@ function QueueEditBannerActions({
         className="mbot-queue-edit-banner__save"
         loading={busy}
         disabled={!canSave || busy}
-        title="保存修改到排队消息 (Enter)"
+        title={t('composer:queueEdit.saveTitle')}
         onClick={onSave}
       >
         {!busy ? <Check size={12} aria-hidden="true" /> : null}
-        <span>保存</span>
+        <span>{t('common:save')}</span>
       </Button>
     </div>
   );
 }
 
 export function ComposerQueueEditBanner(p: ComposerQueueEditBannerProps) {
+  const { t } = useTranslation('composer');
   const isGroupChat = useDaemonStore(
     (s) => s.conversations.find((c) => c.id === p.target.conversationId)?.kind === 'group',
   );
@@ -60,10 +64,10 @@ export function ComposerQueueEditBanner(p: ComposerQueueEditBannerProps) {
   const partnerLabel = isGroupChat ? resolveQueuePartnerLabel(p.target.recipientId, partners) : null;
 
   return (
-    <div className="mbot-queue-edit-banner" role="region" aria-label="正在编辑排队消息" data-testid="composer-queue-edit-banner">
+    <div className="mbot-queue-edit-banner" role="region" aria-label={t('queueEdit.regionAria')} data-testid="composer-queue-edit-banner">
       <div className="mbot-queue-edit-banner__info">
         <span className="mbot-queue-edit-banner__dot" aria-hidden="true" />
-        <span className="mbot-queue-edit-banner__label">正在编辑排队消息</span>
+        <span className="mbot-queue-edit-banner__label">{t('queueEdit.regionAria')}</span>
         {partnerLabel ? <Badge tone="info" size="xs" mono>@{partnerLabel}</Badge> : null}
       </div>
       <QueueEditBannerActions

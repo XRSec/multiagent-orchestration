@@ -4,6 +4,7 @@
  * Exports/Usage: Export AvatarQualityPreset, size/MIME constants, planQualityCompression, prepareAvatarBase64ForUpload, transcodeDataUrlToLocalBase64, and helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./avatarValue.ts, ./avatarCropModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ScannedIconSource } from '../../types/index.ts';
 import { MAX_AVATAR_IMAGE_BYTES } from './avatarValue.ts';
 import { stripDataUrlPrefix } from './avatarCropModel.ts';
@@ -25,9 +26,14 @@ const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|ico|bmp)$/i;
 const COMPACT_MAX_EDGE = 1280;
 const TINY_SVG_MIN_EDGE = 256;
 
-const SOURCE_LABELS: Readonly<Record<ScannedIconSource, string>> = {
-  direct: '图片直链', 'apple-touch-icon': 'Apple Touch 图标', manifest: 'Web Manifest 图标',
-  'link-icon': '页面 Icon', 'og-image': 'Open Graph 封面', 'twitter-image': 'Twitter 卡片图', 'favicon-probe': '站点 Favicon',
+const SOURCE_LABEL_KEYS: Readonly<Record<ScannedIconSource, string>> = {
+  direct: 'common:avatar.processor.sources.direct',
+  'apple-touch-icon': 'common:avatar.processor.sources.apple-touch-icon',
+  manifest: 'common:avatar.processor.sources.manifest',
+  'link-icon': 'common:avatar.processor.sources.link-icon',
+  'og-image': 'common:avatar.processor.sources.og-image',
+  'twitter-image': 'common:avatar.processor.sources.twitter-image',
+  'favicon-probe': 'common:avatar.processor.sources.favicon-probe',
 };
 
 const EXT_TO_MIME: Readonly<Record<string, string>> = {
@@ -91,9 +97,9 @@ export function validateLocalAvatarFile(file: {
   const mime = normalizeMimeType(file.type, file.name);
   const hasValidMime = (SUPPORTED_LOCAL_AVATAR_MIME_TYPES as readonly string[]).includes(mime);
   const hasValidExt = SUPPORTED_EXT_RE.test((file.name ?? '').trim());
-  if (!hasValidMime && !hasValidExt) return '仅支持 PNG、JPG、WebP、GIF、SVG 或 ICO 格式图片。';
-  if (!Number.isFinite(file.size) || file.size <= 0) return '所选图片文件为空。';
-  if (file.size > AVATAR_MAX_INPUT_BYTES) return '原始图片不能超过 20 MB。';
+  if (!hasValidMime && !hasValidExt) return i18n.t('common:avatar.processor.invalidLocalFormat');
+  if (!Number.isFinite(file.size) || file.size <= 0) return i18n.t('common:avatar.processor.emptyFile');
+  if (file.size > AVATAR_MAX_INPUT_BYTES) return i18n.t('common:avatar.processor.maxInput20Mb');
   return null;
 }
 
@@ -170,7 +176,7 @@ export function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(new Error('读取本地图片失败。'));
+    reader.onerror = () => reject(new Error(i18n.t('common:avatar.processor.readFailed')));
     reader.readAsDataURL(file);
   });
 }
@@ -183,7 +189,7 @@ export function loadImageElement(src: string): Promise<{ readonly img: HTMLImage
       const height = img.naturalHeight || img.height || TINY_SVG_MIN_EDGE;
       resolve({ img, width, height });
     };
-    img.onerror = () => reject(new Error('无法解码图片内容。'));
+    img.onerror = () => reject(new Error(i18n.t('common:avatar.processor.decodeFailed')));
     img.src = src;
   });
 }
@@ -193,7 +199,7 @@ function drawFullImageToCanvas(img: HTMLImageElement, width: number, height: num
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('浏览器不支持 Canvas 2D 图像处理。');
+  if (!ctx) throw new Error(i18n.t('common:avatar.processor.canvasUnsupported'));
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   return canvas;
@@ -334,5 +340,6 @@ export function formatByteSize(bytes: number): string {
 }
 
 export function formatScannedSourceLabel(source: ScannedIconSource): string {
-  return SOURCE_LABELS[source] ?? source;
+  const key = SOURCE_LABEL_KEYS[source];
+  return key ? i18n.t(key as never) : source;
 }

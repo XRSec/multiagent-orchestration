@@ -4,6 +4,7 @@
  * Exports/Usage: Import conversation/partner selectors, search filters, pin partitioning, and time/badge formatters.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   extractHistoricalTrajectory,
   resolveConversationLaunchInfo,
@@ -47,11 +48,11 @@ const LEGACY_DEFAULT_PARTNER_NAMES = new Set([
   'default agent',
   'agy default',
   'claude default',
-  'antigravity 原生主代理',
-  'antigravity 原生主代理 (main agent)',
-  'antigravity 主代理',
-  'claude code 主代理',
-  'claude 主代理',
+  'antigravity 原生主代理', // i18n-ignore
+  'antigravity 原生主代理 (main agent)', // i18n-ignore
+  'antigravity 主代理', // i18n-ignore
+  'claude code 主代理', // i18n-ignore
+  'claude 主代理', // i18n-ignore
 ]);
 
 function isDefaultPartnerAlias(partnerId: string): boolean {
@@ -154,14 +155,14 @@ function resolveMessageSpeakerName(
   msg: ChatMessageRecord,
   partners: readonly RegisteredPartnerRecord[],
 ): string {
-  if (msg.senderKind === 'user') return '我';
-  if (msg.senderKind === 'system') return '系统';
+  if (msg.senderKind === 'user') return i18n.t('sidebar:selectors.speakerMe');
+  if (msg.senderKind === 'system') return i18n.t('sidebar:selectors.speakerSystem');
   return getPartnerDisplayName(msg.senderId, partners);
 }
 
 function toSingleLineExcerpt(content: string): string {
   const compact = content.replace(/\s+/g, ' ').trim();
-  return compact.length > 0 ? compact : '[空消息]';
+  return compact.length > 0 ? compact : i18n.t('sidebar:selectors.emptyMessage');
 }
 
 export function getConversationPreview(
@@ -176,18 +177,18 @@ export function getConversationPreview(
     const speakerName = resolveMessageSpeakerName(latestRoot, partners);
     const excerpt = toSingleLineExcerpt(latestRoot.content);
     if (conv.kind === 'group') {
-      return { text: `${speakerName}：${excerpt}`, timestamp };
+      return { text: i18n.t('sidebar:selectors.speakerExcerpt', { speaker: speakerName, excerpt }), timestamp };
     }
-    const prefix = latestRoot.senderKind === 'user' ? '我：' : '';
+    const prefix = latestRoot.senderKind === 'user' ? i18n.t('sidebar:selectors.mePrefix') : '';
     return { text: `${prefix}${excerpt}`, timestamp };
   }
 
   const memberNames = conv.members
     .map((m) => getPartnerDisplayName(m.partnerId, partners))
-    .join('、');
+    .join(i18n.t('sidebar:selectors.listSeparator'));
 
   if (conv.kind === 'group') {
-    const countLabel = `${conv.members.length} 位伙伴`;
+    const countLabel = i18n.t('sidebar:selectors.partnerCount', { count: conv.members.length });
     return {
       text: memberNames ? `${countLabel} · ${memberNames}` : countLabel,
       timestamp,
@@ -202,7 +203,7 @@ export function getConversationPreview(
         : undefined))
     : undefined;
   return {
-    text: partner?.description.trim() || memberNames || `工作目录 ${conv.cwd}`,
+    text: partner?.description.trim() || memberNames || i18n.t('sidebar:selectors.workspaceCwd', { cwd: conv.cwd }),
     timestamp,
   };
 }
@@ -218,10 +219,10 @@ export function getConversationRunningSummary(
       const lastCallId = turn.toolCallOrder[turn.toolCallOrder.length - 1];
       const activeCall = lastCallId ? turn.toolCalls[lastCallId] : undefined;
       if (activeCall && (activeCall.status === 'running' || activeCall.status === 'pending')) {
-        return `执行 ${activeCall.toolName}…`;
+        return i18n.t('sidebar:selectors.runningTool', { toolName: activeCall.toolName });
       }
       const name = getPartnerDisplayName(turn.partnerId, partners);
-      return `${name} 正在思考…`;
+      return i18n.t('sidebar:selectors.partnerThinking', { name });
     }
   }
   return null;
@@ -436,11 +437,11 @@ function buildProcessSummaryFromCounts(counts: {
   durationMs: number;
 }): string {
   const parts: string[] = [];
-  if (counts.filesRead > 0) parts.push(`读了 ${counts.filesRead} 个文件`);
-  if (counts.commandsRun > 0) parts.push(`运行 ${counts.commandsRun} 条命令`);
-  if (counts.failedTools > 0) parts.push(`${counts.failedTools} 条失败`);
+  if (counts.filesRead > 0) parts.push(i18n.t('sidebar:selectors.processFilesRead', { count: counts.filesRead }));
+  if (counts.commandsRun > 0) parts.push(i18n.t('sidebar:selectors.processCommandsRun', { count: counts.commandsRun }));
+  if (counts.failedTools > 0) parts.push(i18n.t('sidebar:selectors.processFailedTools', { count: counts.failedTools }));
   const otherTools = Math.max(0, counts.toolCount - counts.filesRead - counts.commandsRun);
-  if (parts.length === 0 && otherTools > 0) parts.push(`执行 ${otherTools} 步工具`);
+  if (parts.length === 0 && otherTools > 0) parts.push(i18n.t('sidebar:selectors.processOtherTools', { count: otherTools }));
   const dur = formatProcessDurationLabel(counts.durationMs);
   if (parts.length === 0) return dur ? `Worked for ${dur}` : 'Worked';
   return dur ? `${parts.join(' · ')} · ${dur}` : parts.join(' · ');
@@ -466,7 +467,7 @@ export function formatProcessSummaryLine(message: ChatMessageRecord): string | n
     });
   }
   const traj = extractHistoricalTrajectory(message);
-  if (!traj) return meta?.trajectoryRef && typeof meta.trajectoryRef === 'object' ? '查看执行过程' : null;
+  if (!traj) return meta?.trajectoryRef && typeof meta.trajectoryRef === 'object' ? i18n.t('sidebar:selectors.viewExecutionProcess') : null;
   let filesRead = 0;
   let commandsRun = 0;
   let failedTools = 0;

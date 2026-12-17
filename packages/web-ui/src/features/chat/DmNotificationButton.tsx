@@ -4,7 +4,9 @@
  * Exports/Usage: Export DmNotificationButton and DmNotificationButtonProps from './DmNotificationButton.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../types/index.ts, ./ConversationHeaderBadges.tsx, ./ConversationNotificationSection.tsx.
  */
+import type { TFunction } from 'i18next';
 import { useCallback, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Bell, BellOff, BellRing } from 'lucide-react';
 import { daemonStore } from '../../store/daemonStore.ts';
 import {
@@ -20,10 +22,10 @@ export interface DmNotificationButtonProps {
   readonly conversation: ConversationRecord;
 }
 
-function resolveNotificationAriaLabel(level: ConversationNotificationLevel, boundCount: number): string {
-  if (level === 'muted') return '消息通知：免打扰';
-  if (level === 'alerts_only') return '消息通知：仅异常与确认';
-  return boundCount > 0 ? `消息通知设置（已绑定 ${boundCount} 个外部推送）` : '消息通知设置';
+function resolveNotificationAriaLabel(level: ConversationNotificationLevel, boundCount: number, t: TFunction<'chat'>): string {
+  if (level === 'muted') return t('notifications.dmMutedAria');
+  if (level === 'alerts_only') return t('notifications.dmAlertsAria');
+  return boundCount > 0 ? t('notifications.dmBoundAria', { count: boundCount }) : t('notifications.dmDefaultAria');
 }
 
 function NotificationGlyph({ level, hasBinding }: { readonly level: ConversationNotificationLevel; readonly hasBinding: boolean }) {
@@ -33,6 +35,7 @@ function NotificationGlyph({ level, hasBinding }: { readonly level: Conversation
 }
 
 export function DmNotificationButton({ conversation }: DmNotificationButtonProps) {
+  const { t } = useTranslation('chat');
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const closePopover = useCallback(() => setOpen(false), []);
@@ -40,7 +43,7 @@ export function DmNotificationButton({ conversation }: DmNotificationButtonProps
 
   const { level, outboundChannelIds } = resolveConversationNotificationConfig(conversation.meta);
   const hasActiveSignal = level === 'alerts_only' || (level !== 'muted' && outboundChannelIds.length > 0);
-  const label = resolveNotificationAriaLabel(level, outboundChannelIds.length);
+  const label = resolveNotificationAriaLabel(level, outboundChannelIds.length, t);
 
   return (
     <div ref={wrapRef} className="mbot-threads-toggle-wrap">
@@ -58,7 +61,7 @@ export function DmNotificationButton({ conversation }: DmNotificationButtonProps
         {hasActiveSignal ? <span className="mbot-dm-notif-dot" aria-hidden="true" /> : null}
       </button>
       {open ? (
-        <div className="mbot-dm-notif-popover" role="dialog" aria-label="对话消息通知设置" data-testid="dm-notification-popover">
+        <div className="mbot-dm-notif-popover" role="dialog" aria-label={t('notifications.dmPopoverAria')} data-testid="dm-notification-popover">
           <ConversationNotificationSection
             conversation={conversation}
             compact

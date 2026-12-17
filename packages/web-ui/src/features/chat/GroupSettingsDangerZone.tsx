@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../types/index.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, RotateCcw, Trash2 } from 'lucide-react';
 import { Button, Dialog, showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 import { ConfirmTrashRunningDialog, useGuardedTrashConversation } from './ConfirmTrashRunningDialog.tsx';
@@ -27,16 +29,17 @@ function ConfirmPermanentDeleteGroupDialog(props: {
   readonly onClose: () => void;
   readonly onConfirm: () => void;
 }) {
+  const { t } = useTranslation(['chat', 'common']);
   return (
     <Dialog
       open={props.open}
       onClose={() => { if (!props.deleting) props.onClose(); }}
       maxWidth="sm"
-      title="确认彻底删除群聊"
-      description={`确定要彻底删除群聊「${props.title}」吗？`}
+      title={t('chat:groupSettings.confirmDeleteTitle')}
+      description={t('chat:groupSettings.confirmDeleteDesc', { title: props.title })}
       footer={
         <>
-          <Button variant="secondary" size="sm" disabled={props.deleting} onClick={props.onClose}>取消</Button>
+          <Button variant="secondary" size="sm" disabled={props.deleting} onClick={props.onClose}>{t('common:cancel')}</Button>
           <Button
             variant="danger"
             size="sm"
@@ -44,13 +47,13 @@ function ConfirmPermanentDeleteGroupDialog(props: {
             data-testid="group-settings-confirm-delete-btn"
             onClick={props.onConfirm}
           >
-            <Trash2 size={13} aria-hidden="true" /><span>彻底删除群聊</span>
+            <Trash2 size={13} aria-hidden="true" /><span>{t('header.deleteGroupPerm')}</span>
           </Button>
         </>
       }
     >
       <div className="mbot-gs-danger-dialog-body">
-        <span>此操作将永久删除该群聊的全部消息记录、成员配置与群内黑板数据，无法恢复。</span>
+        <span>{t('chat:groupSettings.confirmDeleteWarning')}</span>
         {props.error ? <span className="mbot-gs-danger-dialog-error" role="alert">{props.error}</span> : null}
       </div>
     </Dialog>
@@ -64,9 +67,9 @@ async function restoreGroupAction(
   setActionBusy('restore');
   try {
     await daemonStore.restoreConversation(conversation.id);
-    showToast({ kind: 'success', title: '群聊已从垃圾篓还原' });
+    showToast({ kind: 'success', title: i18n.t('chat:groupSettings.restoredToast') });
   } catch (err) {
-    showToast({ kind: 'error', title: '还原群聊失败', detail: err instanceof Error ? err.message : String(err) });
+    showToast({ kind: 'error', title: i18n.t('chat:groupSettings.restoreFailedToast'), detail: err instanceof Error ? err.message : String(err) });
   } finally {
     setActionBusy(null);
   }
@@ -79,8 +82,8 @@ function useGroupDangerZoneActions(conversation: ConversationRecord, onClose: ()
   const trashed = Boolean(conversation.trashedAt);
   const trashGuard = useGuardedTrashConversation({
     trashFn: () => daemonStore.trashConversation(conversation.id),
-    onTrashed: () => { showToast({ kind: 'success', title: '群聊已移入垃圾篓' }); onClose(); },
-    onError: (err) => { showToast({ kind: 'error', title: '移入垃圾篓失败', detail: err instanceof Error ? err.message : String(err) }); },
+    onTrashed: () => { showToast({ kind: 'success', title: i18n.t('chat:groupSettings.trashedToast') }); onClose(); },
+    onError: (err) => { showToast({ kind: 'error', title: i18n.t('chat:groupSettings.trashFailedToast'), detail: err instanceof Error ? err.message : String(err) }); },
   });
 
   const handleTrashOrRestore = async (): Promise<void> => {
@@ -94,10 +97,10 @@ function useGroupDangerZoneActions(conversation: ConversationRecord, onClose: ()
     try {
       await daemonStore.deleteConversation(conversation.id, { permanent: true });
       setConfirmOpen(false);
-      showToast({ kind: 'success', title: '群聊已彻底删除' });
+      showToast({ kind: 'success', title: i18n.t('chat:groupSettings.deletedToast') });
       onClose();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : '彻底删除群聊失败。');
+      setDeleteError(err instanceof Error ? err.message : i18n.t('chat:groupSettings.deleteFailedErr'));
     } finally {
       setActionBusy(null);
     }
@@ -118,12 +121,14 @@ function GroupTrashOrRestoreRow(props: {
   readonly loading: boolean;
   readonly onClick: () => void;
 }) {
+  const { t } = useTranslation('chat');
+  const label = props.trashed ? t('header.restoreFromTrash') : t('header.moveToTrash');
   return (
     <div className="mbot-gs-danger-row">
       <div className="mbot-gs-companion-info">
-        <span className="mbot-gs-companion-title">{props.trashed ? '从垃圾篓还原' : '移入垃圾篓'}</span>
+        <span className="mbot-gs-companion-title">{label}</span>
         <span className="mbot-gs-companion-desc">
-          {props.trashed ? '恢复群聊到侧栏列表并保留全部历史消息' : '隐藏群聊至垃圾篓，后续可随时还原或彻底删除'}
+          {props.trashed ? t('groupSettings.restoreDesc') : t('groupSettings.trashDesc')}
         </span>
       </div>
       <Button
@@ -135,22 +140,23 @@ function GroupTrashOrRestoreRow(props: {
         onClick={props.onClick}
       >
         {props.trashed ? <RotateCcw size={12} aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
-        <span>{props.trashed ? '从垃圾篓还原' : '移入垃圾篓'}</span>
+        <span>{label}</span>
       </Button>
     </div>
   );
 }
 
 export function GroupSettingsDangerZone({ conversation, busy, onClose }: GroupSettingsDangerZoneProps) {
+  const { t } = useTranslation('chat');
   const ctrl = useGroupDangerZoneActions(conversation, onClose);
   const disabled = busy || ctrl.actionBusy !== null || ctrl.trashBusy;
 
   return (
     <>
-      <section className="mbot-gs-section mbot-gs-danger-zone" aria-label="危险区域" data-testid="group-settings-danger-zone">
+      <section className="mbot-gs-section mbot-gs-danger-zone" aria-label={t('groupSettings.dangerZoneTitle')} data-testid="group-settings-danger-zone">
         <div className="mbot-gs-section__head">
           <span className="mbot-gs-section__title mbot-gs-danger-zone__title">
-            <AlertTriangle size={14} aria-hidden="true" /><span>危险区域</span>
+            <AlertTriangle size={14} aria-hidden="true" /><span>{t('groupSettings.dangerZoneTitle')}</span>
           </span>
         </div>
         <div className="mbot-gs-danger-list">
@@ -162,8 +168,8 @@ export function GroupSettingsDangerZone({ conversation, busy, onClose }: GroupSe
           />
           <div className="mbot-gs-danger-row">
             <div className="mbot-gs-companion-info">
-              <span className="mbot-gs-companion-title">彻底删除群聊</span>
-              <span className="mbot-gs-companion-desc">永久移除当前群聊、全部消息与群内黑板数据，不可撤销</span>
+              <span className="mbot-gs-companion-title">{t('header.deleteGroupPerm')}</span>
+              <span className="mbot-gs-companion-desc">{t('groupSettings.deleteDesc')}</span>
             </div>
             <Button
               variant="danger"
@@ -173,7 +179,7 @@ export function GroupSettingsDangerZone({ conversation, busy, onClose }: GroupSe
               data-testid="group-settings-delete-btn"
               onClick={ctrl.openConfirm}
             >
-              <Trash2 size={12} aria-hidden="true" /><span>彻底删除群聊</span>
+              <Trash2 size={12} aria-hidden="true" /><span>{t('header.deleteGroupPerm')}</span>
             </Button>
           </div>
         </div>

@@ -4,6 +4,7 @@
  * Exports/Usage: Export PERMISSION_MODE_ICONS, PERMISSION_MODE_ORDER, and PermissionModeOptionList.
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./modelSelectorModel.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { Check, Shield, ShieldCheck, ShieldOff, Sparkles, type LucideIcon } from 'lucide-react';
 import { PERMISSION_MODES, type PermissionMode } from '../../types/index.ts';
 import { PERMISSION_MODE_META } from './modelSelectorModel.ts';
@@ -27,6 +28,7 @@ function PermissionModeOptionRow({
   selected: boolean;
   onClick: (mode: PermissionMode) => void;
 }) {
+  useTranslation('composer');
   const Icon = PERMISSION_MODE_ICONS[mode];
   const meta = PERMISSION_MODE_META[mode];
   return (
@@ -49,7 +51,7 @@ function PermissionModeOptionRow({
 
 export function PermissionModeOptionList({
   value,
-  ariaLabel = '工具权限档位',
+  ariaLabel,
   className = '',
   onSelectMode,
 }: {
@@ -58,9 +60,10 @@ export function PermissionModeOptionList({
   className?: string;
   onSelectMode: (mode: PermissionMode) => void;
 }) {
+  const { t } = useTranslation('composer');
   const listClass = className ? `mbot-perm-list ${className}` : 'mbot-perm-list';
   return (
-    <div className={listClass} role="radiogroup" aria-label={ariaLabel}>
+    <div className={listClass} role="radiogroup" aria-label={ariaLabel ?? t('permissionMode.listAria')}>
       {PERMISSION_MODE_ORDER.map((mode) => (
         <PermissionModeOptionRow
           key={mode}

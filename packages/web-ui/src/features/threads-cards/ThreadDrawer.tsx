@@ -13,6 +13,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MessageSquareText, Send, X } from 'lucide-react';
 import { Badge, Button, Textarea } from '../../components/ui/index.ts';
 import {
@@ -44,14 +45,15 @@ export interface ThreadDrawerProps {
 }
 
 function ThreadHeader({ title, onClose }: { title: string; onClose: () => void }) {
+  const { t } = useTranslation('chat');
   return (
     <header className="mbot-thread-drawer__header">
       <div className="mbot-thread-drawer__title-group">
         <MessageSquareText size={15} aria-hidden="true" style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
         <h2 className="mbot-thread-drawer__title" title={title}>{title}</h2>
-        <Badge tone="info" size="xs">话题</Badge>
+        <Badge tone="info" size="xs">{t('threads.scope.thread')}</Badge>
       </div>
-      <Button variant="ghost" size="sm" iconOnly aria-label="关闭话题抽屉" onClick={onClose}>
+      <Button variant="ghost" size="sm" iconOnly aria-label={t('threads.drawer.closeAria')} onClick={onClose}>
         <X size={15} />
       </Button>
     </header>
@@ -67,12 +69,13 @@ function ThreadRootSnapshot({
   rootMessage: ChatMessageRecord | undefined;
   rootSender: string | null;
 }) {
-  const fallbackText = thread ? '原消息暂未加载到主会话缓存' : '正在加载话题上下文…';
+  const { t } = useTranslation('chat');
+  const fallbackText = thread ? t('threads.drawer.rootMissing') : t('threads.drawer.rootLoading');
   return (
-    <section className="mbot-thread-drawer__snapshot" aria-label="原消息完整内容">
+    <section className="mbot-thread-drawer__snapshot" aria-label={t('threads.drawer.rootAria')}>
       <div className="mbot-thread-drawer__snapshot-meta">
         <span className="mbot-thread-drawer__snapshot-sender">
-          <Badge tone="outline" size="xs">原消息</Badge>
+          <Badge tone="outline" size="xs">{t('threads.drawer.rootBadge')}</Badge>
           {rootSender ? <span>{rootSender}</span> : null}
         </span>
         {rootMessage ? <span className="mbot-thread-drawer__time">{formatClockTime(rootMessage.createdAt)}</span> : null}
@@ -85,23 +88,25 @@ function ThreadRootSnapshot({
 }
 
 function ThreadReplyDivider({ replyCount }: { replyCount: number }) {
+  const { t } = useTranslation('chat');
   return (
-    <div className="mbot-thread-drawer__divider" role="separator" aria-label="话题回复分割线">
-      <span className="mbot-thread-drawer__divider-label">{replyCount > 0 ? `${replyCount} 条回复` : '话题回复'}</span>
+    <div className="mbot-thread-drawer__divider" role="separator" aria-label={t('threads.drawer.dividerAria')}>
+      <span className="mbot-thread-drawer__divider-label">{replyCount > 0 ? t('threads.drawer.replyCount', { count: replyCount }) : t('threads.drawer.dividerTitle')}</span>
       <span className="mbot-thread-drawer__divider-line" aria-hidden="true" />
     </div>
   );
 }
 
 function FallbackThreadTimeline({ conversationId, threadId }: { conversationId: string; threadId: string }) {
+  const { t } = useTranslation('chat');
   const scopeKey = toScopeKey(conversationId, threadId);
   const list = useDaemonStore((s) => s.messagesByScope[scopeKey]) ?? [];
   const activeTurns = useDaemonStore((s) => s.activeTurnsByScope[scopeKey]);
   const partners = useDaemonStore((s) => s.partners);
-  const runningTurns = Object.values(activeTurns ?? {}).filter((t) => t.status === 'running');
+  const runningTurns = Object.values(activeTurns ?? {}).filter((turn) => turn.status === 'running');
 
   if (list.length === 0 && runningTurns.length === 0) {
-    return <div className="mbot-thread-drawer__empty">暂无话题回复，请在下方发送消息开始讨论</div>;
+    return <div className="mbot-thread-drawer__empty">{t('threads.drawer.empty')}</div>;
   }
 
   return (
@@ -122,9 +127,9 @@ function FallbackThreadTimeline({ conversationId, threadId }: { conversationId: 
               <span className="mbot-thinking-pulse" aria-hidden="true">●</span>
               <span>{resolvePartnerLabel(turn.partnerId, partners)}</span>
             </span>
-            <Badge tone="thinking" size="xs">生成中</Badge>
+            <Badge tone="thinking" size="xs">{t('threads.drawer.generating')}</Badge>
           </div>
-          <div className="mbot-thread-drawer__msg-body chat-content-text">{turn.textBuffer || '正在思考…'}</div>
+          <div className="mbot-thread-drawer__msg-body chat-content-text">{turn.textBuffer || t('threads.drawer.thinking')}</div>
         </div>
       ))}
     </div>
@@ -132,6 +137,7 @@ function FallbackThreadTimeline({ conversationId, threadId }: { conversationId: 
 }
 
 function FallbackThreadComposer({ conversationId, threadId }: { conversationId: string; threadId: string }) {
+  const { t } = useTranslation('chat');
   const scopeKey = toScopeKey(conversationId, threadId);
   const draft = useDaemonStore((s) => s.draftsByScope[scopeKey]) ?? '';
   const [sending, setSending] = useState(false);
@@ -147,7 +153,7 @@ function FallbackThreadComposer({ conversationId, threadId }: { conversationId: 
     try {
       await daemonStore.sendMessage({ conversationId, threadId, content });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '发送话题消息失败');
+      setErrorMsg(err instanceof Error ? err.message : t('threads.drawer.sendFailed'));
     } finally {
       setSending(false);
     }
@@ -157,9 +163,9 @@ function FallbackThreadComposer({ conversationId, threadId }: { conversationId: 
     <div className="mbot-thread-drawer__composer-box">
       <Textarea
         rows={2}
-        placeholder="在当前话题内回复…"
+        placeholder={t('threads.drawer.placeholder')}
         enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)}
-        aria-label="话题回复输入框"
+        aria-label={t('threads.drawer.inputAria')}
         value={draft}
         disabled={sending}
         onChange={(e) => daemonStore.setDraft(conversationId, threadId, e.target.value)}
@@ -170,9 +176,9 @@ function FallbackThreadComposer({ conversationId, threadId }: { conversationId: 
         }}
       />
       <div className="mbot-thread-drawer__composer-actions">
-        <span className="mbot-thread-drawer__hint">{isMobileTouch ? '仅投递至当前话题' : '仅投递至当前话题 · Enter 发送'}</span>
+        <span className="mbot-thread-drawer__hint">{isMobileTouch ? t('threads.drawer.hintTouch') : t('threads.drawer.hintDesktop')}</span>
         <Button size="xs" variant="cta" loading={sending} disabled={draft.trim().length === 0} onClick={() => void handleSend()}>
-          <Send size={12} aria-hidden="true" /><span>发送</span>
+          <Send size={12} aria-hidden="true" /><span>{t('threads.drawer.send')}</span>
         </Button>
       </div>
       {errorMsg ? <div className="mbot-thread-drawer__err">{errorMsg}</div> : null}
@@ -261,13 +267,14 @@ function ThreadDrawerResizer({
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div
       className="mbot-thread-drawer__resizer"
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
-      aria-label="调整话题抽屉宽度"
+      aria-label={t('threads.drawer.resizerAria')}
       aria-valuemin={THREAD_DRAWER_WIDTH_MIN}
       aria-valuemax={THREAD_DRAWER_WIDTH_MAX}
       aria-valuenow={drawerWidth}
@@ -285,6 +292,7 @@ export function ThreadDrawer({
   renderTimeline,
   renderComposer,
 }: ThreadDrawerProps) {
+  const { t } = useTranslation('chat');
   const drawerWidth = useDaemonStore((s) => s.threadDrawerWidth);
   const threads = useDaemonStore((s) => s.threadsByConv[conversationId]);
   const rootMessages = useDaemonStore((s) => s.messagesByScope[toScopeKey(conversationId, null)]);
@@ -308,10 +316,10 @@ export function ThreadDrawer({
       className={`mbot-thread-drawer${embedded ? ' mbot-thread-drawer--embedded' : ''}`}
       style={embedded ? undefined : { width: `${drawerWidth}px` }}
       data-resizing={!embedded && resize.resizing ? true : undefined}
-      aria-label={thread?.title ?? '话题抽屉'}
+      aria-label={thread?.title ?? t('threads.drawer.ariaFallback')}
     >
       {!embedded ? <ThreadDrawerResizer drawerWidth={drawerWidth} onPointerDown={resize.handlePointerDown} onKeyDown={resize.handleKeyDown} /> : null}
-      <ThreadHeader title={thread?.title ?? '话题讨论'} onClose={handleClose} />
+      <ThreadHeader title={thread?.title ?? t('threads.drawer.titleFallback')} onClose={handleClose} />
       <div ref={behavior.scrollRef} onScroll={behavior.handleScroll} className="mbot-thread-drawer__scroll" data-thread-scope={scopeKey}>
         <ThreadRootSnapshot thread={thread} rootMessage={rootMessage} rootSender={rootSender} />
         <ThreadReplyDivider replyCount={replyCount} />

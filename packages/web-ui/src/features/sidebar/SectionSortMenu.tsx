@@ -6,7 +6,9 @@
  */
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { ArrowUpDown, Check } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import './sectionSortMenu.css';
 
 export interface SectionSortOption<T extends string> {
@@ -69,18 +71,19 @@ function SortMenuPortal<T extends string>(props: {
   readonly value: T;
   readonly onSelect: (value: T) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   if (!props.open || typeof document === 'undefined') return null;
   return createPortal(
     <div
       ref={props.menuRef}
       role="menu"
-      aria-label={`${props.sectionLabel}排序方式`}
+      aria-label={t('sectionSort.menuAria', { section: props.sectionLabel })}
       className="mbot-section-sort-popover"
       style={{ top: `${props.pos.top}px`, left: `${props.pos.left}px` }}
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <div className="mbot-section-sort-popover__header">{props.sectionLabel}排序</div>
+      <div className="mbot-section-sort-popover__header">{t('sectionSort.menuHeader', { section: props.sectionLabel })}</div>
       {props.options.map((opt) => {
         const checked = opt.value === props.value;
         return (
@@ -116,10 +119,11 @@ function buildSortTriggerMeta<T extends string>(props: SectionSortMenuProps<T>, 
     open ? 'mbot-section-sort-btn--open' : '',
     isCustom ? 'mbot-section-sort-btn--custom' : '',
   ].filter(Boolean).join(' ');
-  return { activeLabel, isCustom, btnClass, ariaLabel: props.ariaLabel ?? `${props.sectionLabel}排序方式：${activeLabel}` };
+  return { activeLabel, isCustom, btnClass, ariaLabel: props.ariaLabel ?? i18n.t('sidebar:sectionSort.triggerAria', { section: props.sectionLabel, label: activeLabel }) };
 }
 
 export function SectionSortMenu<T extends string>(props: SectionSortMenuProps<T>) {
+  const { t } = useTranslation('sidebar');
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<FloatingPos>({ top: 48, left: 16 });
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -142,7 +146,7 @@ export function SectionSortMenu<T extends string>(props: SectionSortMenuProps<T>
         aria-label={meta.ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={`排序方式：${meta.activeLabel}`}
+        title={t('sectionSort.triggerTitle', { label: meta.activeLabel })}
         data-testid={props.testId}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={handleToggle}

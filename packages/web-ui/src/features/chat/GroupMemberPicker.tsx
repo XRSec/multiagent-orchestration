@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../sidebar/sidebarSelectors.ts, and ./TrajectoryTree.tsx.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
 import { Badge, Button, Input } from '../../components/ui/index.ts';
 import type { RegisteredPartnerRecord } from '../../types/index.ts';
@@ -66,6 +67,7 @@ function PickerPartnerRow({ partner, displayName, busy, onAdd }: {
   busy: boolean;
   onAdd: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-gmp__row" data-testid={`group-add-partner-row-${partner.partnerId}`}>
       <div className="mbot-gmp__row-main">
@@ -84,7 +86,7 @@ function PickerPartnerRow({ partner, displayName, busy, onAdd }: {
         data-testid={`add-member-${partner.partnerId}`}
         onClick={() => onAdd(partner.partnerId)}
       >
-        <span>+ 加入</span>
+        <span>{t('groupSettings.pickerAddPrefix')}</span>
       </Button>
     </div>
   );
@@ -98,22 +100,23 @@ function PickerPopover({ filtered, allPartners, query, busy, onQueryChange, onAd
   onQueryChange: (next: string) => void;
   onAdd: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
-    <div className="mbot-gmp__popover" data-testid="group-add-partner-popover" role="dialog" aria-label="添加群成员">
+    <div className="mbot-gmp__popover" data-testid="group-add-partner-popover" role="dialog" aria-label={t('groupSettings.pickerPopoverAria')}>
       <Input
         size="sm"
         wrapperClassName="mbot-gmp__search"
         leading={<Search size={13} />}
         value={query}
         autoFocus
-        placeholder="搜索伙伴名称或 @id..."
-        aria-label="搜索可添加伙伴"
+        placeholder={t('groupSettings.pickerSearchPlaceholder')}
+        aria-label={t('groupSettings.pickerSearchAria')}
         data-testid="group-add-partner-search"
         onChange={(e) => onQueryChange(e.target.value)}
       />
       <div className="mbot-gmp__list" data-testid="group-addable-partners">
         {filtered.length === 0 ? (
-          <div className="mbot-gmp__empty" data-testid="group-add-partner-empty">未找到匹配的伙伴</div>
+          <div className="mbot-gmp__empty" data-testid="group-add-partner-empty">{t('groupSettings.pickerEmpty')}</div>
         ) : (
           filtered.map((partner) => (
             <PickerPartnerRow
@@ -131,6 +134,7 @@ function PickerPopover({ filtered, allPartners, query, busy, onQueryChange, onAd
 }
 
 export function GroupMemberPicker({ addable, allPartners, busy, onAdd }: GroupMemberPickerProps) {
+  const { t } = useTranslation('chat');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -156,11 +160,11 @@ export function GroupMemberPicker({ addable, allPartners, busy, onAdd }: GroupMe
         disabled={addable.length === 0 || busy}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title={addable.length === 0 ? '所有已注册伙伴均已加入本群' : '添加伙伴到群聊'}
+        title={addable.length === 0 ? t('groupSettings.pickerAllJoined') : t('groupSettings.pickerAddTip')}
         data-testid="group-add-partner-trigger"
         onClick={() => setOpen((prev) => !prev)}
       >
-        <span>+ 添加伙伴</span>
+        <span>{t('groupSettings.pickerTrigger')}</span>
         <span className="mbot-gmp__count">{addable.length}</span>
       </Button>
       {open ? (

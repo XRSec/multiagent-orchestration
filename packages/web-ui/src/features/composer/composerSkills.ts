@@ -4,17 +4,18 @@
  * Exports/Usage: Export formatSkillSourceBadge, detectInlineSlashQuery, filterSlashPaletteEntries, replaceInlineSlashQuery, extractRequestedSkillsFromText, and mergeAvailableComposerSkills.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, and ./composerModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { CapabilitySkillRecord, DiscoveredSkillSource, DiscoveredSkillSummary } from '../../types/index.ts';
 import { filterSlashCommands, type SlashCommandItem } from './composerModel.ts';
 
 export const MAX_REQUESTED_SKILLS = 12;
 
-const SKILL_SOURCE_BADGES: Record<DiscoveredSkillSource, string> = {
-  'gemini-native': 'Gemini',
-  workspace: '项目',
-  mbot: 'MBot',
-  'bot-pool': 'Bot 专用库',
-  partner: '伙伴',
+const SKILL_SOURCE_KEY_MAP: Record<DiscoveredSkillSource, `composer:skillSource.${DiscoveredSkillSource}`> = {
+  'gemini-native': 'composer:skillSource.gemini-native',
+  workspace: 'composer:skillSource.workspace',
+  mbot: 'composer:skillSource.mbot',
+  'bot-pool': 'composer:skillSource.bot-pool',
+  partner: 'composer:skillSource.partner',
 };
 
 const SLASH_QUERY_BODY_RE = /^[a-zA-Z0-9._-]*$/;
@@ -38,7 +39,8 @@ export interface FilteredSlashPaletteEntries {
 }
 
 export function formatSkillSourceBadge(source: DiscoveredSkillSource): string {
-  return SKILL_SOURCE_BADGES[source] ?? source;
+  const key = SKILL_SOURCE_KEY_MAP[source];
+  return key ? i18n.t(key) : source;
 }
 
 export function detectInlineSlashQuery(text: string, cursorPos: number): InlineSlashQueryMatch | null {

@@ -5,6 +5,8 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../composer/*, ../model-selector/*, ./homeModel.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   ConversationRecord,
@@ -107,6 +109,7 @@ function useWorkspaceFolderActions(params: {
 }
 
 function useHeroWorkspaceState() {
+  const { t } = useTranslation('home');
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const conversations = useDaemonStore((s) => s.conversations);
   const importScan = useDaemonStore((s) => s.importScan);
@@ -133,7 +136,7 @@ function useHeroWorkspaceState() {
   });
   const options = useMemo(
     () => harvestWorkspaceOptions(conversations, importScan, cwd, defaultCwd, folderPrefs, stateDir, projects),
-    [conversations, importScan, cwd, defaultCwd, folderPrefs, stateDir, projects],
+    [conversations, importScan, cwd, defaultCwd, folderPrefs, stateDir, projects, t],
   );
   return {
     daemonBaseUrl,
@@ -354,7 +357,7 @@ function useHeroSubmitAction(params: {
       composerDraftPersistence.clearDraftNow(HOME_DRAFT_SCOPE);
       clearAttachments(); setDraft(''); setCursorPos(0); selection.resetPermissionMode(); setEphemeral(false);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : '创建协作会话失败');
+      setSubmitError(err instanceof Error ? err.message : i18n.t('home:composer.createFailed'));
     } finally {
       setProvisioningWorktree(false);
       setSubmitting(false);
@@ -371,7 +374,7 @@ function buildHeroMentionCandidates(
   return partners.map((p) => ({
     id: p.partnerId,
     label: p.name,
-    subtitle: selectedIds.includes(p.partnerId) ? '已选' : p.description || `@${p.partnerId}`,
+    subtitle: selectedIds.includes(p.partnerId) ? i18n.t('home:composer.mentionSelected') : p.description || `@${p.partnerId}`,
   }));
 }
 

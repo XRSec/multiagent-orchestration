@@ -4,6 +4,7 @@
  * Exports/Usage: Export SidebarConversationGroup, DiscoveredSidebarProject, resolveConversationStatusBucket, filterSortAndGroupConversations, discoverSidebarProjects, mergeSidebarGroupsWithProjects.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./sidebarProjectGroups.ts, ./sidebarSelectors.ts, ./sidebarSubagentTree.ts.
  */
+import { compareLocaleText, i18n } from '../../i18n/index.ts';
 import type { ProjectSummary } from '../../api/projectsClient.ts';
 import type { ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import {
@@ -95,12 +96,9 @@ interface GroupMeta {
   fixedOrder?: number;
 }
 
-const STATUS_LABELS: Record<ConversationStatusBucket, string> = {
-  awaiting: '待审批',
-  running: '运行中',
-  unread: '未读',
-  idle: '空闲',
-};
+function resolveStatusLabel(bucket: ConversationStatusBucket): string {
+  return i18n.t(`sidebar:grouping.status.${bucket}`);
+}
 
 const STATUS_ORDER: Record<ConversationStatusBucket, number> = {
   awaiting: 0,
@@ -179,14 +177,14 @@ function getConversationSortTimestamp(
 
 function compareRuntimeInfo(a: ConvRuntimeInfo, b: ConvRuntimeInfo, sortBy: SidebarSortBy): number {
   if (sortBy === 'title') {
-    const cmp = a.conv.title.localeCompare(b.conv.title, 'zh-CN');
+    const cmp = compareLocaleText(a.conv.title, b.conv.title);
     if (cmp !== 0) return cmp;
   }
   return b.sortTimestamp.localeCompare(a.sortTimestamp);
 }
 
 function resolvePartnerGroupMeta(conv: ConversationRecord, partners: readonly RegisteredPartnerRecord[]): GroupMeta {
-  if (conv.members.length === 0) return { groupKey: 'partner:__none__', groupLabel: '未指定伙伴' };
+  if (conv.members.length === 0) return { groupKey: 'partner:__none__', groupLabel: i18n.t('sidebar:grouping.partnerNone') };
   if (conv.members.length === 1) {
     const pid = conv.members[0].partnerId;
     return { groupKey: `partner:${pid}`, groupLabel: getPartnerDisplayName(pid, partners) };
@@ -196,17 +194,17 @@ function resolvePartnerGroupMeta(conv: ConversationRecord, partners: readonly Re
     const pid = leads[0].partnerId;
     return { groupKey: `partner:${pid}`, groupLabel: getPartnerDisplayName(pid, partners) };
   }
-  return { groupKey: 'partner:__multi__', groupLabel: '多伙伴群聊' };
+  return { groupKey: 'partner:__multi__', groupLabel: i18n.t('sidebar:grouping.partnerMulti') };
 }
 
 function resolveTimeGroupMeta(isoTimestamp: string, nowMs: number): GroupMeta {
   const tsMs = Date.parse(isoTimestamp);
-  if (Number.isNaN(tsMs)) return { groupKey: 'time:earlier', groupLabel: '更早', fixedOrder: 2 };
+  if (Number.isNaN(tsMs)) return { groupKey: 'time:earlier', groupLabel: i18n.t('sidebar:grouping.timeEarlier'), fixedOrder: 2 };
   const now = new Date(nowMs);
   const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (tsMs >= startOfTodayMs) return { groupKey: 'time:today', groupLabel: '今天', fixedOrder: 0 };
-  if (tsMs >= startOfTodayMs - 6 * DAY_MS) return { groupKey: 'time:week', groupLabel: '近 7 天', fixedOrder: 1 };
-  return { groupKey: 'time:earlier', groupLabel: '更早', fixedOrder: 2 };
+  if (tsMs >= startOfTodayMs) return { groupKey: 'time:today', groupLabel: i18n.t('sidebar:grouping.timeToday'), fixedOrder: 0 };
+  if (tsMs >= startOfTodayMs - 6 * DAY_MS) return { groupKey: 'time:week', groupLabel: i18n.t('sidebar:grouping.timeWeek'), fixedOrder: 1 };
+  return { groupKey: 'time:earlier', groupLabel: i18n.t('sidebar:grouping.timeEarlier'), fixedOrder: 2 };
 }
 
 function resolveGroupMeta(
@@ -231,7 +229,7 @@ function resolveGroupMeta(
     case 'status':
       return {
         groupKey: `status:${item.statusBucket}`,
-        groupLabel: STATUS_LABELS[item.statusBucket],
+        groupLabel: resolveStatusLabel(item.statusBucket),
         statusBucket: item.statusBucket,
         fixedOrder: STATUS_ORDER[item.statusBucket],
       };

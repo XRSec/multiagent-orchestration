@@ -4,6 +4,7 @@
  * Exports/Usage: Re-exported by ./trajectoryModel.ts; consumed by ThinkingFold, MessageTrajectory, and tests.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   extractHistoricalTrajectory,
   normalizeHistoricalToolCall,
@@ -22,19 +23,21 @@ export function formatDurationMs(durationMs: number): string {
   return `${Math.floor(elapsedSec / 60)}m ${Math.floor(elapsedSec % 60)}s`;
 }
 
-const TRAJECTORY_UNAVAILABLE_COPY: Record<string, string> = {
-  raw_session_not_found: '未找到该轮对应的原始 CLI 会话轨迹文件（可能已被清理或目录变更）。',
-  no_trajectory_ref: '该消息未记录原始会话索引，无法加载历史过程。',
-  parse_error: '解析原始 CLI 会话轨迹失败。',
-  read_failed: '解析原始 CLI 会话轨迹失败。',
+const TRAJECTORY_UNAVAILABLE_KEY_MAP: Record<string, string> = {
+  raw_session_not_found: 'chat:trajectory.rawSessionNotFound',
+  no_trajectory_ref: 'chat:trajectory.noTrajectoryRef',
+  parse_error: 'chat:trajectory.parseError',
+  read_failed: 'chat:trajectory.parseError',
 };
 
 export function formatTrajectoryUnavailableReason(reason?: string | null): string {
   const trimmed = typeof reason === 'string' ? reason.trim() : '';
-  if (!trimmed) return '原始 CLI 会话轨迹已删除或不可用。';
-  const mapped = TRAJECTORY_UNAVAILABLE_COPY[trimmed];
-  if (mapped) return mapped;
-  return /^[a-z0-9_]+$/.test(trimmed) ? '原始 CLI 会话轨迹不可用。' : trimmed;
+  if (!trimmed) return i18n.t('chat:trajectory.unavailableDefault');
+  const key = TRAJECTORY_UNAVAILABLE_KEY_MAP[trimmed];
+  if (key === 'chat:trajectory.rawSessionNotFound') return i18n.t('chat:trajectory.rawSessionNotFound');
+  if (key === 'chat:trajectory.noTrajectoryRef') return i18n.t('chat:trajectory.noTrajectoryRef');
+  if (key === 'chat:trajectory.parseError') return i18n.t('chat:trajectory.parseError');
+  return /^[a-z0-9_]+$/.test(trimmed) ? i18n.t('chat:trajectory.unavailableGeneric') : trimmed;
 }
 
 export function formatThoughtDuration(startedAt: string, updatedAt: string, nowMs?: number): string {

@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./ThinkingFold.tsx, ./trajectoryFold.tsx, ./trajectoryModel.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUpRight } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { HistoricalTrajectoryData, MessageTrajectoryMeta, MessageTrajectoryRef } from '../../types/index.ts';
 import { formatProcessSummaryLine } from '../sidebar/sidebarSelectors.ts';
@@ -51,11 +53,12 @@ export function ProcessSummaryBar({
   summary: string;
   onInspect: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-process-summary-bar" data-testid="process-summary-bar">
       <span className="mbot-process-summary-bar__text">{summary}</span>
       <button type="button" className="mbot-process-summary-bar__btn" onClick={onInspect}>
-        <span>看过程</span>
+        <span>{t('message.inspectProcess')}</span>
         <ArrowUpRight size={12} aria-hidden="true" />
       </button>
     </div>
@@ -73,6 +76,7 @@ function HistoricalFoldBody(props: {
   threadId: string | null;
   messageId?: string;
 }) {
+  const { t } = useTranslation('chat');
   const { effective, groups, lazyLoading, lazyNotice, durationMs, partnerName, conversationId, threadId, messageId } = props;
   const thinkingText = effective?.thinking ?? '';
   const hasThinking = thinkingText.trim().length > 0;
@@ -80,7 +84,7 @@ function HistoricalFoldBody(props: {
 
   return (
     <>
-      {lazyLoading ? <div className="mbot-process-drawer__status">正在加载轨迹...</div> : null}
+      {lazyLoading ? <div className="mbot-process-drawer__status">{t('trajectory.loadingLazy')}</div> : null}
       {lazyNotice ? <div className="mbot-process-drawer__status">{lazyNotice}</div> : null}
       {!hasThinking && modelLabel ? (
         <div className="mbot-trajectory__meta-pills"><Badge tone="neutral" size="xs" mono>{modelLabel}</Badge></div>
@@ -110,7 +114,7 @@ function loadLazyTrajectory(
       if (parsed && hasTrajectoryContent(parsed)) setLazyTraj(parsed);
       else if (!res.available) setLazyNotice(formatTrajectoryUnavailableReason(res.reason));
     })
-    .catch(() => setLazyNotice('加载工具轨迹失败'))
+    .catch(() => setLazyNotice(i18n.t('chat:trajectory.loadLazyFailed')))
     .finally(() => setLazyLoading(false));
 }
 

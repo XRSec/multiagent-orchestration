@@ -4,6 +4,7 @@
  * Exports/Usage: Export PartnerTurnTrajectory and PartnerTurnTrajectoryProps from './ActiveTurnTrajectory.tsx'.
  * Prerequisites: React 19, ../../components/ui/index.ts, ./TrajectoryTree.tsx, ./trajectoryFold.tsx, ./ThinkingFold.tsx, ./InlinePermissionBar.tsx.
  */
+import { useTranslation } from 'react-i18next';
 import { Badge } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ActivePartnerTurn, NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
@@ -188,13 +189,14 @@ export function PartnerTurnAvatar({ partnerId, partnerName, compact, isContinuat
 export function PartnerTurnHeader({ partnerId, partnerName, isRunning }: {
   partnerId: string; partnerName: string; isRunning: boolean;
 }) {
+  const { t } = useTranslation('chat');
   const avatar = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatar);
   const avatarColor = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatarColor);
   return (
     <div className="mbot-msg-meta">
       <EntityAvatar id={partnerId} name={partnerName} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" />
       <span className="mbot-msg-sender">{partnerName}</span>
-      {isRunning ? <Badge tone="thinking" size="xs">进行中</Badge> : null}
+      {isRunning ? <Badge tone="thinking" size="xs">{t('liveTurn.running')}</Badge> : null}
     </div>
   );
 }

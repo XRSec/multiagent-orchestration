@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts.
  */
 import { useEffect, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, RotateCcw, Trash2 } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { Button, Dialog, Input } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord } from '../../types/index.ts';
@@ -16,6 +18,7 @@ interface ConversationDialogProps {
 }
 
 export function ConversationRenameDialog({ conversation, onClose }: ConversationDialogProps) {
+  const { t } = useTranslation(['sidebar', 'common']);
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,11 +31,11 @@ export function ConversationRenameDialog({ conversation, onClose }: Conversation
 
   const handleSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!conversation || !title.trim()) { setError('对话标题不能为空。'); return; }
+    if (!conversation || !title.trim()) { setError(i18n.t('sidebar:dialogs.renameEmptyError')); return; }
     setSaving(true);
     setError(null);
     try { await daemonStore.renameConversation(conversation.id, title.trim()); onClose(); }
-    catch (err) { setError(err instanceof Error ? err.message : '重命名对话失败。'); }
+    catch (err) { setError(err instanceof Error ? err.message : i18n.t('sidebar:dialogs.renameFailed')); }
     finally { setSaving(false); }
   };
 
@@ -41,16 +44,16 @@ export function ConversationRenameDialog({ conversation, onClose }: Conversation
       open={conversation !== null}
       onClose={() => !saving && onClose()}
       maxWidth="sm"
-      title="重命名对话"
+      title={t('sidebar:dialogs.renameTitle')}
       footer={
         <>
-          <Button variant="secondary" size="sm" disabled={saving} onClick={onClose}>取消</Button>
-          <Button type="submit" form="mbot-conv-rename-form" variant="cta" size="sm" loading={saving}>保存标题</Button>
+          <Button variant="secondary" size="sm" disabled={saving} onClick={onClose}>{t('common:cancel')}</Button>
+          <Button type="submit" form="mbot-conv-rename-form" variant="cta" size="sm" loading={saving}>{t('sidebar:dialogs.saveTitle')}</Button>
         </>
       }
     >
       <form id="mbot-conv-rename-form" onSubmit={(e) => void handleSubmit(e)} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <Input size="md" value={title} autoFocus onChange={(e) => setTitle(e.target.value)} placeholder="输入新的对话标题…" aria-label="对话标题" />
+        <Input size="md" value={title} autoFocus onChange={(e) => setTitle(e.target.value)} placeholder={t('sidebar:dialogs.renamePlaceholder')} aria-label={t('sidebar:dialogs.renameInputAria')} />
         {error ? <span style={{ fontSize: 12, color: 'var(--status-danger)' }}>{error}</span> : null}
       </form>
     </Dialog>
@@ -58,6 +61,7 @@ export function ConversationRenameDialog({ conversation, onClose }: Conversation
 }
 
 export function ConversationDeleteDialog({ conversation, onClose }: ConversationDialogProps) {
+  const { t } = useTranslation(['sidebar', 'common']);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,7 +72,7 @@ export function ConversationDeleteDialog({ conversation, onClose }: Conversation
     setDeleting(true);
     setError(null);
     try { await daemonStore.deleteConversation(conversation.id, { permanent: true }); onClose(); }
-    catch (err) { setError(err instanceof Error ? err.message : '彻底删除对话失败。'); }
+    catch (err) { setError(err instanceof Error ? err.message : i18n.t('sidebar:dialogs.deleteFailed')); }
     finally { setDeleting(false); }
   };
 
@@ -79,29 +83,23 @@ export function ConversationDeleteDialog({ conversation, onClose }: Conversation
       open={conversation !== null}
       onClose={() => !deleting && onClose()}
       maxWidth="sm"
-      title={isGroup ? '确认彻底删除群聊' : '确认彻底删除'}
+      title={t(isGroup ? 'sidebar:dialogs.deleteGroupTitle' : 'sidebar:dialogs.deleteChatTitle')}
       description={
         conversation
-          ? isGroup
-            ? `确定要彻底删除群聊「${conversation.title}」吗？`
-            : `确定要从垃圾篓中彻底删除对话「${conversation.title}」吗？`
+          ? t(isGroup ? 'sidebar:dialogs.deleteGroupDesc' : 'sidebar:dialogs.deleteChatDesc', { title: conversation.title })
           : undefined
       }
       footer={
         <>
-          <Button variant="secondary" size="sm" disabled={deleting} onClick={onClose}>取消</Button>
+          <Button variant="secondary" size="sm" disabled={deleting} onClick={onClose}>{t('common:cancel')}</Button>
           <Button variant="danger" size="sm" loading={deleting} onClick={() => void handleConfirm()}>
-            <Trash2 size={13} /><span>{isGroup ? '彻底删除群聊' : '彻底删除'}</span>
+            <Trash2 size={13} /><span>{t(isGroup ? 'sidebar:dialogs.deleteGroupBtn' : 'sidebar:dialogs.deleteChatBtn')}</span>
           </Button>
         </>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-        <span>
-          {isGroup
-            ? '彻底删除后该群聊及其全部关联消息与黑板数据将被永久销毁，无法恢复。'
-            : '彻底删除后该会话及其全部关联消息将被永久销毁，无法恢复。'}
-        </span>
+        <span>{t(isGroup ? 'sidebar:dialogs.deleteGroupNote' : 'sidebar:dialogs.deleteChatNote')}</span>
         {error ? <span style={{ color: 'var(--status-danger)' }}>{error}</span> : null}
       </div>
     </Dialog>
@@ -117,6 +115,7 @@ export function ConversationEmptyTrashDialog({
   trashedCount: number;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['sidebar', 'common']);
   const [purging, setPurging] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -126,7 +125,7 @@ export function ConversationEmptyTrashDialog({
     setPurging(true);
     setError(null);
     try { await daemonStore.emptyConversationTrash(); onClose(); }
-    catch (err) { setError(err instanceof Error ? err.message : '清空垃圾篓失败。'); }
+    catch (err) { setError(err instanceof Error ? err.message : i18n.t('sidebar:dialogs.emptyTrashFailed')); }
     finally { setPurging(false); }
   };
 
@@ -135,17 +134,17 @@ export function ConversationEmptyTrashDialog({
       open={open}
       onClose={() => !purging && onClose()}
       maxWidth="sm"
-      title="确认清空垃圾篓"
-      description={`确定要永久清空垃圾篓中的全部 ${trashedCount} 条对话吗？`}
+      title={t('sidebar:dialogs.emptyTrashTitle')}
+      description={t('sidebar:dialogs.emptyTrashDesc', { count: trashedCount })}
       footer={
         <>
-          <Button variant="secondary" size="sm" disabled={purging} onClick={onClose}>取消</Button>
-          <Button variant="danger" size="sm" loading={purging} onClick={() => void handlePurge()}><Trash2 size={13} /><span>清空垃圾篓</span></Button>
+          <Button variant="secondary" size="sm" disabled={purging} onClick={onClose}>{t('common:cancel')}</Button>
+          <Button variant="danger" size="sm" loading={purging} onClick={() => void handlePurge()}><Trash2 size={13} /><span>{t('sidebar:dialogs.emptyTrashBtn')}</span></Button>
         </>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-        <span>此操作将永久销毁垃圾篓内所有会话及历史消息记录，不可撤销。</span>
+        <span>{t('sidebar:dialogs.emptyTrashNote')}</span>
         {error ? <span style={{ color: 'var(--status-danger)' }}>{error}</span> : null}
       </div>
     </Dialog>
@@ -165,20 +164,21 @@ export function TrashConversationsDrawer({
   onPermanentDelete: (conv: ConversationRecord) => void;
   onEmptyTrash: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const [open, setOpen] = useState(false);
   if (trashedConvs.length === 0) return null;
 
   return (
-    <section className="mbot-roster-section mbot-archived-section" aria-label="垃圾篓">
+    <section className="mbot-roster-section mbot-archived-section" aria-label={t('dialogs.trashAria')}>
       <div className="mbot-trash-head">
         <button type="button" className="mbot-archived-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           <span className="mbot-archived-toggle__left">
             {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
             <Trash2 size={12} aria-hidden="true" />
-            <span>垃圾篓 ({trashedConvs.length})</span>
+            <span>{t('dialogs.trashHeader', { count: trashedConvs.length })}</span>
           </span>
         </button>
-        <button type="button" className="mbot-trash-empty-btn" onClick={onEmptyTrash}>清空垃圾篓</button>
+        <button type="button" className="mbot-trash-empty-btn" onClick={onEmptyTrash}>{t('dialogs.emptyTrashBtn')}</button>
       </div>
       {open ? (
         <div className="mbot-conv-list">
@@ -186,8 +186,8 @@ export function TrashConversationsDrawer({
             <div key={conv.id} className={`mbot-trash-row${conv.id === activeConversationId ? ' mbot-trash-row--selected' : ''}`}>
               <button type="button" className="mbot-trash-row__title" onClick={() => onSelect(conv.id)} title={conv.title}>{conv.title}</button>
               <div className="mbot-trash-row__actions">
-                <button type="button" className="mbot-trash-act-btn" aria-label={`还原对话 ${conv.title}`} onClick={() => void daemonStore.restoreConversation(conv.id)}><RotateCcw size={12} /><span>还原</span></button>
-                <button type="button" className="mbot-trash-act-btn mbot-trash-act-btn--danger" aria-label={`彻底删除对话 ${conv.title}`} onClick={() => onPermanentDelete(conv)}><Trash2 size={12} /><span>彻底删除</span></button>
+                <button type="button" className="mbot-trash-act-btn" aria-label={t('dialogs.restoreChatAria', { title: conv.title })} onClick={() => void daemonStore.restoreConversation(conv.id)}><RotateCcw size={12} /><span>{t('dialogs.restore')}</span></button>
+                <button type="button" className="mbot-trash-act-btn mbot-trash-act-btn--danger" aria-label={t('dialogs.permanentDeleteAria', { title: conv.title })} onClick={() => onPermanentDelete(conv)}><Trash2 size={12} /><span>{t('dialogs.deleteChatBtn')}</span></button>
               </div>
             </div>
           ))}

@@ -1,1 +1,138 @@
-{}
+{
+  "model": {
+    "defaultPartnerDesc": "Default all-around collaboration partner",
+    "stepCount": "{{count}} steps",
+    "localRecord": "Local transcript"
+  },
+  "starters": {
+    "archReview": {
+      "label": "Architecture & Risk Review",
+      "promptGroup": "@all Review the module boundaries and coupling risks in the current workspace codebase, and propose a phased evolution plan.",
+      "promptDm": "Review the module boundaries and coupling risks in the current workspace codebase, and propose a phased evolution plan."
+    },
+    "bugRootCause": {
+      "label": "Bug Root Cause & Fix",
+      "prompt": "Diagnose the root cause of the latest error or failing test in this repository, apply a minimal fix, and run verification checks."
+    },
+    "dagOrchestration": {
+      "label": "Multi-Partner DAG Orchestration",
+      "promptGroup": "@all Decompose this task into parallel subtasks with clear lead and specialist roles, then run zero-trust cross-verification.",
+      "promptDm": "Break this task down into clear sequential steps, implement them incrementally, and run the full verification suite."
+    },
+    "codeGateAudit": {
+      "label": "Type Safety & Gate Audit",
+      "prompt": "Audit recent workspace changes for type contracts, edge cases, and function complexity, then run build and unit test gates."
+    }
+  },
+  "workspace": {
+    "currentDirLabel": "Current Workspace",
+    "sourceHint": {
+      "recentConversation": "Recent chat",
+      "registeredProject": "Registered project",
+      "localScan": "Local scan",
+      "defaultDir": "Default workspace",
+      "customDir": "Custom folder",
+      "customPath": "Custom path",
+      "fallbackDir": "Default folder"
+    }
+  },
+  "composer": {
+    "createFailed": "Failed to create collaboration session",
+    "mentionSelected": "Selected",
+    "switchWorkspace": "Switch Workspace",
+    "currentWorkspace": "Current · {{name}}",
+    "switchPermissionAria": "Switch tool permission mode: {{label}}",
+    "ephemeralAriaActive": "Temporary chat enabled: excluded from memory compaction while keeping companion & distillation",
+    "ephemeralAriaInactive": "Enable temporary chat: excluded from memory compaction while keeping companion & distillation",
+    "ephemeralTitle": "Excluded from memory compaction, still includes companion & distillation",
+    "ephemeralLabel": "Temporary",
+    "sendLabel": "Create collaboration and send",
+    "placeholderGroupMobile": "Describe your multi-agent goal, type @ to mention a partner or @all to broadcast",
+    "placeholderDmMobile": "Describe your task or ask a question, type @ to bring in more partners",
+    "placeholderGroupDesktop": "Describe your multi-agent goal, type @ to mention a partner or @all to broadcast · Press Enter to send",
+    "placeholderDmDesktop": "Describe your task or ask a question, type @ to bring in more partners · Press Enter to send",
+    "inputAriaLabel": "New collaboration message input",
+    "provisioningWorktree": "Creating isolated Worktree…",
+    "dismissErrorAria": "Dismiss error"
+  },
+  "worktree": {
+    "baseBranchLabel": "Create from branch",
+    "selectBaseBranchAria": "Select base branch",
+    "statusRunning": "{{count}} running",
+    "statusSessions": "{{count}} sessions",
+    "statusIdle": "Idle",
+    "dirtyChangesTitle": "Uncommitted changes present",
+    "existingWorktreesLabel": "Open existing Worktree",
+    "clearSelection": "Clear",
+    "existingWorktreesListAria": "Existing Worktrees",
+    "popoverAria": "Branch & Worktree Settings",
+    "popoverTitle": "Branch & Worktree",
+    "dirtyFilesBadge": "{{count}} uncommitted",
+    "isolateLabel": "Run in isolated Worktree copy",
+    "isolateHint": "Automatically isolate branch directory on first send",
+    "capsuleAria": "Branch & Worktree {{branch}}",
+    "capsuleDirtyTitle": "Workspace has uncommitted changes",
+    "capsuleDirtyAria": "Uncommitted changes present"
+  },
+  "device": {
+    "selectorAria": "Select execution device",
+    "selectorTitle": "Select Execution Device",
+    "deviceCount": "{{count}} devices",
+    "localServerLabel": "Local Built-in Server",
+    "localLoopbackSubtitle": "Local loopback connection",
+    "switchedToast": "Switched execution device: {{label}}",
+    "switchFailedToast": "Failed to switch execution device",
+    "localShortLabel": "Local",
+    "pillAria": "Select execution device: {{label}}",
+    "pillTitle": "Current execution device: {{name}}"
+  },
+  "popover": {
+    "projectSettingsAria": "Project settings {{name}}",
+    "projectSettingsTitle": "Edit project settings: {{name}}",
+    "removeFolderAria": "Remove project folder {{name}}",
+    "removeFolderTitle": "Remove {{cwd}} from list",
+    "workspaceTitle": "📁 Workspace",
+    "restoreHidden": "Restore ({{count}})",
+    "optionCount": "{{count}} options",
+    "customPathPlaceholder": "Enter custom local workspace path…",
+    "customPathAria": "Custom workspace path",
+    "applyCustomPath": "Apply",
+    "newProjectBtn": "+ New Project…",
+    "workspaceDialogAria": "Switch Workspace",
+    "fullAccess": {
+      "outsideFilesTitle": "Access & edit files outside workspace",
+      "outsideFilesDesc": "Allows routine operations and reading or modifying files outside the workspace.",
+      "terminalNetTitle": "Run terminal & network commands",
+      "terminalNetDesc": "Execute local scripts, build commands, and network tools without per-call approval.",
+      "externalFetchTitle": "Autonomous external resource calls",
+      "externalFetchDesc": "Allows agents to fetch external dependencies and make network requests.",
+      "dialogAria": "Confirm Full Access Mode",
+      "title": "Confirm Full Access",
+      "note": "High-risk destructive built-in operations remain bounded by safety policies; enable only in trusted repositories or sandboxes.",
+      "confirmBtn": "Enable Full Access"
+    },
+    "permissionDialogAria": "Session Tool Permission Mode",
+    "permissionTitle": "🛡️ Session Permissions"
+  },
+  "page": {
+    "starterListAria": "Collaboration starter templates",
+    "workspaceButtonAria": "Workspace {{name}}",
+    "expandSidebarAria": "Expand sidebar (⌘\\)",
+    "title": "Start a New Multi-Agent Collaboration",
+    "subtitle": "Chat 1-on-1 with a partner or form a multi-agent group using @mentions in your local workspace"
+  },
+  "relay": {
+    "imported": "Imported",
+    "ready": "Ready to relay",
+    "openSession": "Open Session",
+    "oneClickRelay": "Relay",
+    "emptyBannerAria": "Quick-relay local sessions",
+    "emptyBannerPrompt": "Need to relay a past session from Antigravity or Claude Code?",
+    "browseLocalSessions": "Browse Local Sessions",
+    "stripAria": "Quick-relay recent local sessions",
+    "stripHeading": "Quick Relay: Recent Local Sessions",
+    "allSessionsCount": "All Local Sessions ({{count}})",
+    "allSessions": "All Local Sessions",
+    "scanning": "Scanning local session history…"
+  }
+}

@@ -4,6 +4,7 @@
  * Exports/Usage: Export crop constants, computeCoverScale, clampCropOffset, computeZoomStep, computeCanvasDrawRect, validateAvatarImageFile, stripDataUrlPrefix.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./avatarValue.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import { MAX_AVATAR_IMAGE_BYTES } from './avatarValue.ts';
 
 export const CROP_VIEWPORT_SIZE = 240;
@@ -110,13 +111,13 @@ export function validateAvatarImageFile(file: {
   const hasValidMime = (ACCEPTED_AVATAR_MIME_TYPES as readonly string[]).includes(mime);
   const hasValidExt = ACCEPTED_EXT_RE.test((file.name ?? '').trim());
   if (!hasValidMime && !(mime === '' && hasValidExt)) {
-    return '仅支持 PNG、JPG 或 WebP 格式的图片。';
+    return i18n.t('common:avatar.crop.invalidFormat');
   }
   if (!Number.isFinite(file.size) || file.size <= 0) {
-    return '所选图片文件为空。';
+    return i18n.t('common:avatar.crop.emptyFile');
   }
   if (file.size > MAX_AVATAR_IMAGE_BYTES) {
-    return '图片大小不能超过 5 MB。';
+    return i18n.t('common:avatar.crop.maxSize5Mb');
   }
   return null;
 }

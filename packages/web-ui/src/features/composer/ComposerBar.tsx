@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./useComposerState.ts, ./composerModel.ts.
  */
 import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, CornerDownRight, Terminal, X } from 'lucide-react';
 import { Badge, Button, type BadgeTone } from '../../components/ui/index.ts';
 import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
@@ -72,16 +73,17 @@ const DISPATCH_TONE: Record<MessageDispatchResult['action'], BadgeTone> = {
 };
 
 function ReplyQuoteBanner({ target, onClear }: { target: ReplyQuoteTarget; onClear: () => void }) {
+  const { t } = useTranslation('composer');
   const partners = useDaemonStore((s) => s.partners);
-  const senderLabel = target.senderKind === 'user' ? '用户' : resolvePartnerDisplayName(target.senderId, partners);
+  const senderLabel = target.senderKind === 'user' ? t('replyQuote.userSender') : resolvePartnerDisplayName(target.senderId, partners);
   return (
     <div className="mbot-composer-reply" data-testid="reply-quote-banner">
       <div className="mbot-composer-reply__main">
         <CornerDownRight size={12} aria-hidden="true" className="mbot-composer-reply__icon" />
-        <Badge tone="info" size="xs" mono>回复 {senderLabel}</Badge>
+        <Badge tone="info" size="xs" mono>{t('replyQuote.replyingTo', { sender: senderLabel })}</Badge>
         <span className="mbot-composer-reply__text">{target.excerpt}</span>
       </div>
-      <Button variant="ghost" size="xs" iconOnly aria-label="取消引用回复" onClick={onClear}>
+      <Button variant="ghost" size="xs" iconOnly aria-label={t('replyQuote.cancelAria')} onClick={onClear}>
         <X size={12} />
       </Button>
     </div>
@@ -108,6 +110,7 @@ function resolveComposerSlotDefaults(
   conversation: ConversationRecord,
   rtCfg: ReturnType<typeof readConversationRuntime>,
 ) {
+  const { t } = useTranslation('composer');
   const partners = useDaemonStore((s) => s.partners);
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
@@ -128,8 +131,8 @@ function resolveComposerSlotDefaults(
   const leadHarness = rtCfg.modelOverride ? fallbackHarness : defaultAvail.engine;
   const resolvedDefaultLabel = formatCatalogOrRouteLabel(effectiveDefaultModel, { smartRoutes, modelsCatalog });
   const inheritLabel = !defaultAvail.available
-    ? (resolvedDefaultLabel ? `默认 · ${resolvedDefaultLabel}（模型不可用）` : '默认 · 模型不可用')
-    : (resolvedDefaultLabel ? `默认 · ${resolvedDefaultLabel}` : '跟随默认');
+    ? (resolvedDefaultLabel ? t('slot.defaultWithLabelUnavailable', { label: resolvedDefaultLabel }) : t('slot.defaultUnavailable'))
+    : (resolvedDefaultLabel ? t('slot.defaultWithLabel', { label: resolvedDefaultLabel }) : t('slot.followDefault'));
   return { leadHarness, inheritLabel, defaultUnavailable: !defaultAvail.available };
 }
 
@@ -163,6 +166,7 @@ function ComposerRuntimeSelectorSlot({ conversation }: { conversation: Conversat
 }
 
 function ComposerPermissionPill({ conversation }: { conversation: ConversationRecord }) {
+  const { t } = useTranslation('composer');
   const partners = useDaemonStore((s) => s.partners);
   const [open, setOpen] = useState(false);
   const slotRef = useRef<HTMLDivElement | null>(null);
@@ -191,7 +195,7 @@ function ComposerPermissionPill({ conversation }: { conversation: ConversationRe
         type="button"
         className={pillClass}
         aria-expanded={open}
-        aria-label={`切换会话工具权限模式：${permMeta.label}`}
+        aria-label={t('permissionPill.switchAria', { label: permMeta.label })}
         title={permMeta.label}
         onClick={() => setOpen((prev) => !prev)}
       >
@@ -212,6 +216,7 @@ function ComposerMetaRow({
   compact: boolean;
   state: ReturnType<typeof useComposerState>;
 }) {
+  const { t } = useTranslation('composer');
   const partners = useDaemonStore((s) => s.partners);
   const hasDraftText = state.draft.trim().length > 0;
   const visibleDispatches = filterVisibleComposerDispatches(state.lastDispatches, state.runningTurns);
@@ -225,8 +230,8 @@ function ComposerMetaRow({
         extraActions={[
           {
             id: 'slash',
-            label: hasDraftText ? '/ 技能 Skill' : '/ 快捷指令与技能',
-            subtitle: hasDraftText ? '在光标处插入 / 调用技能 Skill' : '打开 /compact · /learn · /export · /clear 或技能',
+            label: hasDraftText ? t('addMenu.slashSkillLabel') : t('addMenu.slashCommandAndSkillLabel'),
+            subtitle: hasDraftText ? t('addMenu.slashSkillSubtitle') : t('addMenu.slashCommandAndSkillSubtitle'),
             icon: Terminal,
             onSelect: state.insertSlashTrigger,
           },
@@ -254,6 +259,7 @@ interface ComposerFooterProps {
 }
 
 function ComposerFooter({ conversation, compact, canSend, supportsSteer, state }: ComposerFooterProps) {
+  const { t } = useTranslation('composer');
   const partners = useDaemonStore((s) => s.partners);
   const leadHarness = resolveConversationLeadHarness(conversation, partners);
   const isRunning = state.runningTurns.length > 0;
@@ -272,7 +278,7 @@ function ComposerFooter({ conversation, compact, canSend, supportsSteer, state }
         {!compact ? <ComposerRuntimeSelectorSlot conversation={conversation} /> : null}
         <ComposerSendButton
           canSend={canSend} sending={state.sending} isRunning={isRunning} aborting={state.abortingIds.length > 0}
-          sendLabel={sendLabel} stopLabel="停止当前运行中的伙伴" engine={leadHarness} deliveryMode={effectiveMode}
+          sendLabel={sendLabel} stopLabel={t('sendButton.stopRunningPartners')} engine={leadHarness} deliveryMode={effectiveMode}
           onSelectDeliveryMode={isEditMode ? undefined : (m) => state.setDeliveryMode(gateMode(m))}
           onSendWithMode={isEditMode ? undefined : (m) => void state.handleSendWithMode(gateMode(m))}
           onInterruptAndSend={isEditMode ? undefined : () => void state.handleInterruptAndSend()}
@@ -297,6 +303,7 @@ function ComposerInputField({
   enterKeyHint?: 'enter';
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }) {
+  const { t } = useTranslation('composer');
   const conversations = useDaemonStore((s) => s.conversations);
   return (
     <ComposerRichEditor
@@ -306,7 +313,7 @@ function ComposerInputField({
       placeholder={placeholder}
       compact={compact}
       enterKeyHint={enterKeyHint}
-      ariaLabel="消息输入框"
+      ariaLabel={t('input.ariaLabel')}
       skills={state.availableSkills}
       mentionCandidates={state.mentionCandidates}
       conversations={conversations}
@@ -344,18 +351,19 @@ function ComposerNoticeBanner({
   onDismissSlashNotice: () => void;
   onDismissSendError: () => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
     <>
       {slashNotice ? (
         <div className="mbot-composer-error" role="status" style={{ color: 'var(--status-ok)', backgroundColor: 'var(--status-ok-soft)' }}>
           <span>{slashNotice}</span>
-          <Button variant="ghost" size="xs" iconOnly aria-label="关闭提示" onClick={onDismissSlashNotice}><X size={12} /></Button>
+          <Button variant="ghost" size="xs" iconOnly aria-label={t('notice.dismissNoticeAria')} onClick={onDismissSlashNotice}><X size={12} /></Button>
         </div>
       ) : null}
       {sendError ? (
         <div className="mbot-composer-error" role="alert">
           <span>{sendError}</span>
-          <Button variant="ghost" size="xs" iconOnly aria-label="关闭错误提示" onClick={onDismissSendError}><X size={12} /></Button>
+          <Button variant="ghost" size="xs" iconOnly aria-label={t('notice.dismissErrorAria')} onClick={onDismissSendError}><X size={12} /></Button>
         </div>
       ) : null}
     </>
@@ -434,6 +442,7 @@ export function ComposerBar({
   compact = false,
   placeholder,
 }: ComposerBarProps) {
+  useTranslation('composer');
   const isMobileTouch = isMobileTouchComposerRuntime();
   const resolvedPlaceholder = resolveComposerPlaceholder(placeholder, isMobileTouch);
   const state = useComposerState({ conversationId, threadId, compact });
@@ -454,15 +463,7 @@ export function ComposerBar({
         <MentionPicker candidates={state.mentionPicker.filteredCandidates} activeIndex={state.mentionPicker.activeIndex} onSelect={state.mentionPicker.selectCandidate} onHoverIndex={state.mentionPicker.setActiveIndex} onDismiss={state.mentionPicker.dismiss} />
       ) : null}
       {slash.paletteOpen ? (
-        <SlashCommandPalette
-          commands={slash.filteredCommands}
-          skills={slash.filteredSkills}
-          activeIndex={slash.activeIndex}
-          onSelect={(cmd) => void slash.executeCommand(cmd)}
-          onSelectSkill={slash.selectSkill}
-          onHoverIndex={slash.setActiveIndex}
-          onDismiss={slash.dismissPalette}
-        />
+        <SlashCommandPalette commands={slash.filteredCommands} skills={slash.filteredSkills} activeIndex={slash.activeIndex} onSelect={(cmd) => void slash.executeCommand(cmd)} onSelectSkill={slash.selectSkill} onHoverIndex={slash.setActiveIndex} onDismiss={slash.dismissPalette} />
       ) : null}
       {isGroupChat ? <GroupWakeBar conversationId={conversationId} threadId={threadId} /> : null}
       <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />

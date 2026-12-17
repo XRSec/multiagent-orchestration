@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts.
  */
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Archive, Ban, ChevronDown, ChevronRight, Layers, Pencil, Plus, Sparkles } from 'lucide-react';
 import { Badge, Button, Input, Textarea } from '../../components/ui/index.ts';
+import { formatLocaleTime } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import type {
@@ -30,6 +32,7 @@ function DigestEditForm({
   onSave: (nextContent: string) => Promise<void>;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation(['chat', 'common']);
   const [draftContent, setDraftContent] = useState(initialContent);
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -39,18 +42,19 @@ function DigestEditForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="mbot-bb-section">
-      <Textarea rows={2} value={draftContent} onChange={(e) => setDraftContent(e.target.value)} aria-label={`编辑 ${keyId}`} />
+      <Textarea rows={2} value={draftContent} onChange={(e) => setDraftContent(e.target.value)} aria-label={t('chat:blackboard.editDigestAria', { keyId })} />
       <div className="mbot-bb-digest-card__actions">
-        <Button type="submit" variant="cta" size="xs" loading={busy}>确认覆盖 (Supersede)</Button>
-        <Button type="button" variant="ghost" size="xs" onClick={onCancel}>取消</Button>
+        <Button type="submit" variant="cta" size="xs" loading={busy}>{t('chat:blackboard.confirmSupersede')}</Button>
+        <Button type="button" variant="ghost" size="xs" onClick={onCancel}>{t('common:cancel')}</Button>
       </div>
     </form>
   );
 }
 
 function DigestCardHeader({ digest, isRevoked }: { digest: BlackboardDigestRecord; isRevoked: boolean }) {
+  const { t } = useTranslation('chat');
   const scopeTone = digest.scopeType === 'global' ? 'info' : digest.scopeType === 'workspace' ? 'accent' : 'neutral';
-  const scopeLabel = digest.scopeType === 'global' ? 'Global' : digest.scopeType === 'workspace' ? '工作区' : 'Group';
+  const scopeLabel = digest.scopeType === 'global' ? 'Global' : digest.scopeType === 'workspace' ? t('blackboard.scopeWorkspace') : 'Group';
   return (
     <div className="mbot-bb-digest-card__head">
       <span className="mbot-bb-digest-card__key">{digest.keyId}</span>
@@ -75,6 +79,7 @@ function DigestCard({
   onSupersede: (d: BlackboardDigestRecord, nextContent: string) => Promise<void>;
   onRevoke: (d: BlackboardDigestRecord) => Promise<void>;
 }) {
+  const { t } = useTranslation('chat');
   const [editing, setEditing] = useState(false);
   const isRevoked = digest.status === 'revoked' || digest.status === 'superseded';
 
@@ -94,8 +99,8 @@ function DigestCard({
           <div className="mbot-bb-digest-card__body">{digest.content}</div>
           {!isRevoked ? (
             <div className="mbot-bb-digest-card__actions">
-              <Button variant="ghost" size="xs" disabled={busy} onClick={() => setEditing(true)}><Pencil size={11} /><span>编辑 / Supersede</span></Button>
-              <Button variant="ghost" size="xs" disabled={busy} onClick={() => void onRevoke(digest)}><Ban size={11} /><span>撤销 (Revoke)</span></Button>
+              <Button variant="ghost" size="xs" disabled={busy} onClick={() => setEditing(true)}><Pencil size={11} /><span>{t('blackboard.editSupersede')}</span></Button>
+              <Button variant="ghost" size="xs" disabled={busy} onClick={() => void onRevoke(digest)}><Ban size={11} /><span>{t('blackboard.revoke')}</span></Button>
             </div>
           ) : null}
         </>
@@ -105,6 +110,7 @@ function DigestCard({
 }
 
 function EntryRichDetails({ payload }: { payload: BlackboardEntryPayload | null | undefined }) {
+  const { t } = useTranslation('chat');
   if (!payload) return null;
   const userText = payload.userRequest?.raw;
   const companionText = payload.companionUnderstanding?.normalized ?? payload.companionUnderstanding?.inferredIntent;
@@ -115,19 +121,19 @@ function EntryRichDetails({ payload }: { payload: BlackboardEntryPayload | null 
     <div className="mbot-bb-entry__rich">
       {userText ? (
         <div className="mbot-bb-entry__rich-row">
-          <span className="mbot-bb-entry__rich-label">用户需求</span>
+          <span className="mbot-bb-entry__rich-label">{t('blackboard.userRequest')}</span>
           <span className="mbot-bb-entry__rich-val">{userText}</span>
         </div>
       ) : null}
       {companionText ? (
         <div className="mbot-bb-entry__rich-row">
-          <span className="mbot-bb-entry__rich-label">伴生理解</span>
+          <span className="mbot-bb-entry__rich-label">{t('blackboard.companionUnderstanding')}</span>
           <span className="mbot-bb-entry__rich-val">{companionText}</span>
         </div>
       ) : null}
       {replyText ? (
         <div className="mbot-bb-entry__rich-row">
-          <span className="mbot-bb-entry__rich-label">回复摘要</span>
+          <span className="mbot-bb-entry__rich-label">{t('blackboard.botReply')}</span>
           <span className="mbot-bb-entry__rich-val">{replyText}</span>
         </div>
       ) : null}
@@ -136,10 +142,11 @@ function EntryRichDetails({ payload }: { payload: BlackboardEntryPayload | null 
 }
 
 function EntryStreamHeader({ entry }: { entry: BlackboardEntryRecord }) {
+  const { t } = useTranslation('chat');
   const partners = useDaemonStore((s) => s.partners);
   const topicLabel = entry.topic ?? entry.payload?.topic;
   const seqLabel = entry.partnerId ? `E-${entry.seq} · ${resolvePartnerDisplayName(entry.partnerId, partners)}` : `E-${entry.seq}`;
-  const timeLabel = new Date(entry.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const timeLabel = formatLocaleTime(entry.createdAt, { hour: '2-digit', minute: '2-digit' });
 
   return (
     <div className="mbot-bb-entry__head">
@@ -149,7 +156,7 @@ function EntryStreamHeader({ entry }: { entry: BlackboardEntryRecord }) {
         {entry.affairId ? <Badge tone="outline" size="xs" mono>{entry.affairId}</Badge> : null}
       </div>
       <div className="mbot-bb-digest-card__badges">
-        {entry.archived ? <Badge tone="outline" size="xs">已归档</Badge> : null}
+        {entry.archived ? <Badge tone="outline" size="xs">{t('blackboard.archived')}</Badge> : null}
         <span>{timeLabel}</span>
       </div>
     </div>
@@ -215,6 +222,7 @@ export function BlackboardTopBar({
   compacting: boolean;
   onCompact: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-bb-topbar">
       <div className="mbot-bb-watermark">
@@ -223,7 +231,7 @@ export function BlackboardTopBar({
       </div>
       <Button variant="cta" size="sm" loading={compacting} onClick={onCompact}>
         <Sparkles size={13} />
-        <span>立即沉淀归档 (Compact & Learn)</span>
+        <span>{t('blackboard.compactBtn')}</span>
       </Button>
     </div>
   );
@@ -238,6 +246,7 @@ function AddDigestForm({
   onAdd: (scopeType: BlackboardScopeType, keyId: string, content: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation(['chat', 'common']);
   const [scopeType, setScopeType] = useState<BlackboardScopeType>('group');
   const [keyId, setKeyId] = useState('');
   const [content, setContent] = useState('');
@@ -254,17 +263,17 @@ function AddDigestForm({
   return (
     <form className="mbot-bb-add-form" onSubmit={(e) => void handleSubmit(e)}>
       <div className="mbot-bb-add-form__row">
-        <select className="mbot-bb-select" aria-label="作用域" value={scopeType} onChange={(e) => setScopeType(e.target.value as BlackboardScopeType)}>
+        <select className="mbot-bb-select" aria-label={t('chat:blackboard.scopeAria')} value={scopeType} onChange={(e) => setScopeType(e.target.value as BlackboardScopeType)}>
           <option value="group">Group (S/U)</option>
-          <option value="workspace">工作区 (W)</option>
+          <option value="workspace">{t('chat:blackboard.scopeOptWorkspace')}</option>
           <option value="global">Global (G)</option>
         </select>
-        <Input size="sm" placeholder="Key ID (如 S-api-freeze, W-repo-law, U-pref, G-style)" aria-label="摘要 Key ID" value={keyId} onChange={(e) => setKeyId(e.target.value)} />
+        <Input size="sm" placeholder={t('chat:blackboard.keyIdPlaceholder')} aria-label={t('chat:blackboard.keyIdAria')} value={keyId} onChange={(e) => setKeyId(e.target.value)} />
       </div>
-      <Textarea rows={2} placeholder="输入事实、约束或决策内容…" aria-label="摘要内容" value={content} onChange={(e) => setContent(e.target.value)} />
+      <Textarea rows={2} placeholder={t('chat:blackboard.contentPlaceholder')} aria-label={t('chat:blackboard.contentAria')} value={content} onChange={(e) => setContent(e.target.value)} />
       <div className="mbot-bb-digest-card__actions">
-        <Button type="submit" variant="cta" size="xs" loading={busy}>保存卡片</Button>
-        <Button type="button" variant="ghost" size="xs" onClick={onCancel}>取消</Button>
+        <Button type="submit" variant="cta" size="xs" loading={busy}>{t('chat:blackboard.saveCard')}</Button>
+        <Button type="button" variant="ghost" size="xs" onClick={onCancel}>{t('common:cancel')}</Button>
       </div>
     </form>
   );
@@ -283,17 +292,18 @@ export function BlackboardDigestsSection({
   onSupersede: (d: BlackboardDigestRecord, nextContent: string) => Promise<void>;
   onRevoke: (d: BlackboardDigestRecord) => Promise<void>;
 }) {
+  const { t } = useTranslation('chat');
   const [adding, setAdding] = useState(false);
 
   return (
-    <section className="mbot-bb-section" aria-label="关键决策摘要卡片">
+    <section className="mbot-bb-section" aria-label={t('blackboard.digestsAria')}>
       <div className="mbot-bb-section__head">
         <span className="mbot-bb-section__title">
           <Layers size={13} style={{ marginRight: 5, verticalAlign: '-2px' }} />
-          G-* / W-* / S-* / U-* 摘要卡片 ({digests.length})
+          {t('blackboard.digestsTitle', { count: digests.length })}
         </span>
         <Button variant="secondary" size="xs" onClick={() => setAdding((v) => !v)}>
-          <Plus size={12} /><span>新增卡片</span>
+          <Plus size={12} /><span>{t('blackboard.addCard')}</span>
         </Button>
       </div>
       {adding ? (
@@ -309,7 +319,7 @@ export function BlackboardDigestsSection({
       ) : null}
       <div className="mbot-bb-digests-list">
         {digests.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>暂无共享摘要卡片。</div>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('blackboard.noDigests')}</div>
         ) : (
           digests.map((d) => <DigestCard key={`${d.scopeType}:${d.keyId}`} digest={d} busy={busy} onSupersede={onSupersede} onRevoke={onRevoke} />)
         )}
@@ -335,26 +345,27 @@ export function BlackboardEntriesSection({
   onToggleArchived: (next: boolean) => void;
   onLoadMore: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
-    <section className="mbot-bb-section" aria-label="蒸馏事件流">
+    <section className="mbot-bb-section" aria-label={t('blackboard.entriesAria')}>
       <div className="mbot-bb-section__head">
-        <span className="mbot-bb-section__title">E-&lt;seq&gt; 蒸馏事件流 ({visibleEntries.length})</span>
+        <span className="mbot-bb-section__title">{t('blackboard.entriesTitle', { count: visibleEntries.length })}</span>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-secondary)', cursor: 'pointer' }}>
           <input type="checkbox" checked={includeArchived} onChange={(e) => onToggleArchived(e.target.checked)} />
-          <Archive size={11} /><span>包含已归档</span>
+          <Archive size={11} /><span>{t('blackboard.includeArchived')}</span>
         </label>
       </div>
       <div className="mbot-bb-entries-list">
         {loading && visibleEntries.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>正在加载黑板事件流…</div>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('blackboard.loadingEntries')}</div>
         ) : visibleEntries.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>暂无蒸馏事件记录。</div>
+          <div style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('blackboard.noEntries')}</div>
         ) : (
           visibleEntries.map((entry) => <EntryStreamRow key={entry.seq} entry={entry} />)
         )}
       </div>
       {hasMore && totalEntries > 0 ? (
-        <Button variant="secondary" size="xs" onClick={onLoadMore}>加载更早事件 (分页)</Button>
+        <Button variant="secondary" size="xs" onClick={onLoadMore}>{t('blackboard.loadMoreEntries')}</Button>
       ) : null}
     </section>
   );

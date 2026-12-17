@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../store/workflowState.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Pause, Play, SkipForward, Square } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
 import { buildWorkflowStripViewModel, type WorkflowStripStageItem, type WorkflowStripViewModel } from '../../store/workflowState.ts';
@@ -26,8 +28,9 @@ function StageStatusIcon({ status }: { status: WorkflowStripStageItem['status'] 
 }
 
 function StageChainItem({ stage, showArrow, partners }: { stage: WorkflowStripStageItem; showArrow: boolean; partners: readonly PartnerNameLike[] }) {
+  const { t } = useTranslation('chat');
   const tooltipParts = [
-    stage.ownerPartnerId ? `负责人: ${resolvePartnerDisplayName(stage.ownerPartnerId, partners)}` : null,
+    stage.ownerPartnerId ? t('workflow.owner', { name: resolvePartnerDisplayName(stage.ownerPartnerId, partners) }) : null,
     stage.description,
     stage.note,
   ].filter(Boolean);
@@ -45,7 +48,7 @@ function StageChainItem({ stage, showArrow, partners }: { stage: WorkflowStripSt
 }
 
 function formatControlError(err: unknown): string {
-  return err instanceof Error ? err.message : '流程控制操作失败';
+  return err instanceof Error ? err.message : i18n.t('chat:workflow.controlError');
 }
 
 function WorkflowStripActions({
@@ -57,26 +60,27 @@ function WorkflowStripActions({
   busy: boolean;
   onAction: (action: WorkflowControlAction) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-wf-strip__actions">
       {vm.canPause ? (
         <Button className="mbot-wf-strip__btn" variant="secondary" size="xs" disabled={busy} onClick={() => onAction('pause')}>
-          <Pause size={11} /><span>暂停</span>
+          <Pause size={11} /><span>{t('workflow.pause')}</span>
         </Button>
       ) : null}
       {vm.canResume ? (
         <Button className="mbot-wf-strip__btn" variant="cta" size="xs" disabled={busy} onClick={() => onAction('resume')}>
-          <Play size={11} /><span>继续</span>
+          <Play size={11} /><span>{t('workflow.resume')}</span>
         </Button>
       ) : null}
       {vm.canSkip ? (
         <Button className="mbot-wf-strip__btn" variant="ghost" size="xs" disabled={busy} onClick={() => onAction('skip')}>
-          <SkipForward size={11} /><span>跳过</span>
+          <SkipForward size={11} /><span>{t('workflow.skip')}</span>
         </Button>
       ) : null}
       {vm.canAbort ? (
         <Button className="mbot-wf-strip__btn" variant="danger" size="xs" disabled={busy} onClick={() => onAction('abort')}>
-          <Square size={10} /><span>退出流程</span>
+          <Square size={10} /><span>{t('workflow.abort')}</span>
         </Button>
       ) : null}
     </div>
@@ -84,6 +88,7 @@ function WorkflowStripActions({
 }
 
 export function WorkflowProgressStrip({ conversationId }: WorkflowProgressStripProps) {
+  const { t } = useTranslation('chat');
   const partners = useDaemonStore((s) => s.partners);
   const snapshot = useDaemonStore((s) => s.workflowByConv[conversationId]);
   const busy = useDaemonStore((s) => Boolean(s.workflowBusyByConv[conversationId]));
@@ -100,17 +105,17 @@ export function WorkflowProgressStrip({ conversationId }: WorkflowProgressStripP
   };
 
   return (
-    <div className="mbot-wf-strip" role="region" aria-label={`当前流程: ${vm.workflowName}`} data-testid="workflow-progress-strip">
+    <div className="mbot-wf-strip" role="region" aria-label={t('workflow.regionAria', { name: vm.workflowName })} data-testid="workflow-progress-strip">
       <div className="mbot-wf-strip__meta">
         <span className="mbot-wf-strip__name">{vm.workflowName}</span>
         <Badge tone={vm.status === 'running' ? 'thinking' : 'warn'} size="xs">
-          {vm.status === 'running' ? '进行中' : '已暂停'}
+          {vm.status === 'running' ? t('workflow.running') : t('workflow.paused')}
         </Badge>
         {vm.affairId ? (
-          <Badge tone="outline" size="xs" mono title={`关联事宜 ${vm.affairId}`}>{vm.affairId}</Badge>
+          <Badge tone="outline" size="xs" mono title={t('workflow.linkedAffairTitle', { id: vm.affairId })}>{vm.affairId}</Badge>
         ) : null}
       </div>
-      <div className="mbot-wf-strip__stages" aria-label="流程阶段进度">
+      <div className="mbot-wf-strip__stages" aria-label={t('workflow.stagesAria')}>
         {vm.stages.map((stage, idx) => (
           <StageChainItem key={stage.id} stage={stage} showArrow={idx < vm.stages.length - 1} partners={partners} />
         ))}

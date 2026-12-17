@@ -14,6 +14,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { submitPendingOutbound } from '../../store/pendingOutboundStore.ts';
 import { isSelectablePartner } from '../partners/partnerVisibility.ts';
@@ -64,7 +65,6 @@ export { useMentionPicker };
 const EMPTY_MESSAGES: readonly ChatMessageRecord[] = [];
 const EMPTY_TURNS: readonly ActivePartnerTurn[] = [];
 const EMPTY_DISPATCHES: readonly MessageDispatchResult[] = [];
-const DEFAULT_DIFF_REVIEW_LEAD_IN = '请根据以下行内代码审阅批注修改对应文件：';
 
 export function useAutoResizeTextarea(
   textareaRef: RefObject<ComposerEditorElement | null>,
@@ -192,7 +192,7 @@ function useComposerAbort(
     try {
       await daemonStore.abortSession(sessionId);
     } catch (err) {
-      setSendError(err instanceof Error ? err.message : '停止会话失败');
+      setSendError(err instanceof Error ? err.message : i18n.t('composer:runningBar.abortError'));
     } finally {
       setAbortingIds((prev) => prev.filter((id) => id !== sessionId));
     }
@@ -236,7 +236,7 @@ function composeOutgoingDraft(draft: string, diffComments: readonly DiffReviewCo
   if (diffComments.length === 0) return draft;
   const trimmed = draft.trim();
   const reviewBlock = formatDiffReviewCommentsForPrompt(diffComments);
-  return trimmed ? `${trimmed}\n\n${reviewBlock}` : `${DEFAULT_DIFF_REVIEW_LEAD_IN}\n\n${reviewBlock}`;
+  return trimmed ? `${trimmed}\n\n${reviewBlock}` : `${i18n.t('composer:diffStrip.promptLeadIn')}\n\n${reviewBlock}`;
 }
 
 function buildSendMessagePayload(
@@ -337,7 +337,7 @@ async function dispatchComposedSend(params: {
   if (!quotedContent && attachments.length === 0) return;
   if (ticketToDecline) {
     try { await daemonStore.respondPermission(ticketToDecline.requestId, { cancelled: true }); }
-    catch (err) { setSendError(err instanceof Error ? err.message : '拒绝待审批权限失败'); return; }
+    catch (err) { setSendError(err instanceof Error ? err.message : i18n.t('composer:permissionFeedback.declineError')); return; }
   }
   const effectiveMode: MessageDeliveryMode = forceQueue || data.runningTurns.length === 0 ? 'queue' : (modeOverride ?? deliveryMode);
   const rawDraft = data.draft;

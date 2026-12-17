@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/mediaClient.ts, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./avatarValue.ts.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { deleteMediaImage, listMediaImages } from '../../api/mediaClient.ts';
 import { Badge, Button, Dialog, Input } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -25,10 +27,10 @@ import './avatar.css';
 export type AvatarPickerTabId = 'icons' | 'library' | 'upload' | 'emoji';
 
 export const AVATAR_PICKER_TABS: readonly { readonly id: AvatarPickerTabId; readonly label: string }[] = [
-  { id: 'icons', label: '内置图标（矢量）' },
-  { id: 'library', label: '图片库（共享复用）' },
-  { id: 'upload', label: '上传与获取' },
-  { id: 'emoji', label: 'Emoji 与配色' },
+  { id: 'icons', get label() { return i18n.t('common:avatar.tabs.icons'); } },
+  { id: 'library', get label() { return i18n.t('common:avatar.tabs.library'); } },
+  { id: 'upload', get label() { return i18n.t('common:avatar.tabs.upload'); } },
+  { id: 'emoji', get label() { return i18n.t('common:avatar.tabs.emoji'); } },
 ];
 
 export interface AvatarPickerDialogProps {
@@ -53,16 +55,18 @@ export function resolveInitialPickerTab(currentAvatar?: string | null): AvatarPi
 }
 
 function HueSwatchPicker({ selectedHue, onSelect }: { readonly selectedHue: AvatarHue; readonly onSelect: (hue: AvatarHue) => void }) {
+  const { t } = useTranslation('common');
   return (
     <div>
-      <div className="mbot-apicker__section-label" style={{ marginBottom: 6 }}>背景配色</div>
-      <div className="mbot-apicker__hues" role="radiogroup" aria-label="选择头像背景配色">
+      <div className="mbot-apicker__section-label" style={{ marginBottom: 6 }}>{t('avatar.picker.backgroundColor')}</div>
+      <div className="mbot-apicker__hues" role="radiogroup" aria-label={t('avatar.picker.chooseBackgroundAria')}>
         {AVATAR_HUES.map((hue) => {
           const active = selectedHue === hue;
+          const hueLabel = t(`avatar.hues.${hue}`);
           return (
             <button
               key={hue} type="button" role="radio" aria-checked={active}
-              aria-label={AVATAR_HUE_LABELS[hue]} title={AVATAR_HUE_LABELS[hue]}
+              aria-label={hueLabel} title={hueLabel}
               data-testid={`avatar-hue-${hue}`}
               className={`mbot-apicker__hue-btn${active ? ' mbot-apicker__hue-btn--active' : ''}`}
               style={{ backgroundColor: `var(--mbot-avatar-${hue}-bg)`, color: `var(--mbot-avatar-${hue}-fg)` }}
@@ -83,13 +87,14 @@ function IconsTabPanel({ selectedAvatar, selectedHue, onSelectAvatar, onSelectHu
   readonly onSelectAvatar: (uri: string) => void;
   readonly onSelectHue: (hue: AvatarHue) => void;
 }) {
+  const { t } = useTranslation('common');
   return (
     <div className="mbot-apicker__panel" data-testid="avatar-tab-panel-icons">
       <HueSwatchPicker selectedHue={selectedHue} onSelect={onSelectHue} />
       <div className="mbot-apicker__icon-groups">
         {AVATAR_ICON_CATEGORIES.map((cat) => (
           <div key={cat.id}>
-            <div className="mbot-apicker__section-label" style={{ marginBottom: 5 }}>{cat.label}</div>
+            <div className="mbot-apicker__section-label" style={{ marginBottom: 5 }}>{t(`avatar.categories.${cat.id}`)}</div>
             <div className="mbot-apicker__icon-grid">
               {BUILTIN_AVATAR_ICON_META.filter((m) => m.category === cat.id).map((item) => {
                 const uri = buildBuiltinIconUri(item.id);
@@ -100,7 +105,7 @@ function IconsTabPanel({ selectedAvatar, selectedHue, onSelectAvatar, onSelectHu
                     onClick={() => onSelectAvatar(uri)}
                   >
                     <BuiltinAvatarIcon iconId={item.id} size={20} />
-                    <span className="mbot-apicker__icon-label">{item.label}</span>
+                    <span className="mbot-apicker__icon-label">{t(`avatar.icons.${item.id}`)}</span>
                   </button>
                 );
               })}
@@ -119,18 +124,19 @@ function LibraryImageCard({ img, active, deleting, onSelect, onDelete }: {
   readonly onSelect: () => void;
   readonly onDelete: () => void;
 }) {
+  const { t } = useTranslation('common');
   const inUse = img.refCount > 0;
   return (
     <div className={`mbot-apicker__lib-card${active ? ' mbot-apicker__lib-card--active' : ''}`} data-testid={`avatar-library-item-${img.hash}`}>
-      <button type="button" className="mbot-apicker__lib-pick" aria-label={`选择图片 ${img.label || img.hash.slice(0, 8)}`} onClick={onSelect}>
+      <button type="button" className="mbot-apicker__lib-pick" aria-label={t('avatar.picker.pickImageAria', { label: img.label || img.hash.slice(0, 8) })} onClick={onSelect}>
         <EntityAvatar id={img.hash} name={img.label || 'avatar'} avatar={img.url} size="lg" />
       </button>
       <div className="mbot-apicker__lib-meta">
-        <Badge tone={inUse ? 'info' : 'neutral'} size="xs">{`${img.refCount} 处使用`}</Badge>
+        <Badge tone={inUse ? 'info' : 'neutral'} size="xs">{t('avatar.picker.refCountBadge', { count: img.refCount })}</Badge>
         <button
           type="button" className="mbot-apicker__lib-del" disabled={inUse || deleting}
-          title={inUse ? '该图片正在被使用，无法删除' : '删除未引用图片'}
-          aria-label={inUse ? '使用中无法删除' : `删除图片 ${img.hash.slice(0, 8)}`}
+          title={t(inUse ? 'avatar.picker.inUseCannotDelete' : 'avatar.picker.deleteUnusedImage')}
+          aria-label={inUse ? t('avatar.picker.inUseCannotDeleteAria') : t('avatar.picker.deleteImageAria', { hash: img.hash.slice(0, 8) })}
           data-testid={`avatar-library-delete-${img.hash}`} onClick={onDelete}
         >
           <Trash2 size={12} aria-hidden="true" />
@@ -153,24 +159,25 @@ function LibraryTabPanel({
   readonly onDeleteImage: (img: ManagedMediaImageRecord) => void;
   readonly onGoUpload: () => void;
 }) {
+  const { t } = useTranslation('common');
   return (
     <div className="mbot-apicker__panel" data-testid="avatar-tab-panel-library">
       <div className="mbot-apicker__lib-toolbar">
-        <span className="mbot-apicker__section-label">所有伙伴与群聊共享同一图片库，点击即可复用</span>
+        <span className="mbot-apicker__section-label">{t('avatar.picker.sharedLibraryHint')}</span>
         <div style={{ display: 'inline-flex', gap: 6 }}>
-          <Button type="button" variant="ghost" size="xs" disabled={loading} onClick={onRefresh} aria-label="刷新图片库">
+          <Button type="button" variant="ghost" size="xs" disabled={loading} onClick={onRefresh} aria-label={t('avatar.picker.refreshLibraryAria')}>
             <RefreshCw size={12} className={loading ? 'mbot-spin' : ''} aria-hidden="true" />
           </Button>
           <Button type="button" variant="secondary" size="xs" data-testid="avatar-library-upload-btn" onClick={onGoUpload}>
-            <Upload size={12} aria-hidden="true" /><span>上传新图片</span>
+            <Upload size={12} aria-hidden="true" /><span>{t('avatar.picker.uploadNewImage')}</span>
           </Button>
         </div>
       </div>
       {error ? <div className="mbot-apicker__error" role="alert">{error}</div> : null}
       {loading && images.length === 0 ? (
-        <div className="mbot-apicker__empty">正在加载共享图片库…</div>
+        <div className="mbot-apicker__empty">{t('avatar.picker.loadingLibrary')}</div>
       ) : images.length === 0 ? (
-        <div className="mbot-apicker__empty">暂无已上传图片，点击右上角「上传新图片」添加首个共享头像。</div>
+        <div className="mbot-apicker__empty">{t('avatar.picker.emptyLibrary')}</div>
       ) : (
         <div className="mbot-apicker__lib-grid">
           {images.map((img) => (
@@ -191,11 +198,12 @@ function EmojiTabPanel({ selectedAvatar, selectedHue, onSelectEmoji, onSelectHue
   readonly onSelectEmoji: (emoji: string) => void;
   readonly onSelectHue: (hue: AvatarHue) => void;
 }) {
+  const { t } = useTranslation('common');
   const [customInput, setCustomInput] = useState('');
   const [inputErr, setInputErr] = useState<string | null>(null);
   const handleApplyCustom = () => {
     const trimmed = customInput.trim();
-    if (!isSingleGraphemeEmoji(trimmed)) { setInputErr('请输入单个标准 Emoji（例如 🚀 或 🤖）。'); return; }
+    if (!isSingleGraphemeEmoji(trimmed)) { setInputErr(t('avatar.picker.invalidEmoji')); return; }
     setInputErr(null);
     onSelectEmoji(trimmed);
   };
@@ -215,11 +223,11 @@ function EmojiTabPanel({ selectedAvatar, selectedHue, onSelectEmoji, onSelectHue
       </div>
       <div className="mbot-apicker__custom-emoji-row">
         <Input
-          size="sm" value={customInput} placeholder="输入任意单个 Emoji…" aria-label="自定义单个 Emoji"
+          size="sm" value={customInput} placeholder={t('avatar.picker.customEmojiPlaceholder')} aria-label={t('avatar.picker.customEmojiAria')}
           onChange={(e) => { setInputErr(null); setCustomInput(e.target.value); }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleApplyCustom(); } }}
         />
-        <Button type="button" variant="secondary" size="sm" onClick={handleApplyCustom}>使用</Button>
+        <Button type="button" variant="secondary" size="sm" onClick={handleApplyCustom}>{t('avatar.picker.useEmoji')}</Button>
       </div>
       {inputErr ? <div className="mbot-apicker__error" role="alert">{inputErr}</div> : null}
     </div>
@@ -238,6 +246,7 @@ function PickerHeroPreview({
   readonly partners: readonly RegisteredPartnerRecord[];
   readonly onReset: () => void;
 }) {
+  const { t } = useTranslation('common');
   const showGroupCollage = mode === 'group' && !draftAvatar && groupPreviewConversation;
   return (
     <div className="mbot-apicker__hero">
@@ -249,12 +258,12 @@ function PickerHeroPreview({
         )}
         <div className="mbot-apicker__hero-text">
           <span className="mbot-apicker__hero-name">{entityName || entityId}</span>
-          <span className="mbot-apicker__hero-sub">{mode === 'group' ? '群聊头像（自定义或成员组合）' : '伙伴头像（全局同步）'}</span>
+          <span className="mbot-apicker__hero-sub">{t(mode === 'group' ? 'avatar.picker.groupAvatarSub' : 'avatar.picker.partnerAvatarSub')}</span>
         </div>
       </div>
       <Button type="button" variant="ghost" size="xs" data-testid="avatar-picker-reset-btn" onClick={onReset}>
         <RotateCcw size={12} aria-hidden="true" />
-        <span>{mode === 'group' ? '恢复成员组合头像' : '恢复默认'}</span>
+        <span>{t(mode === 'group' ? 'avatar.picker.restoreGroupCollage' : 'avatar.picker.restoreDefault')}</span>
       </Button>
     </div>
   );
@@ -269,7 +278,7 @@ function usePickerMediaLibrary(open: boolean, activeTab: AvatarPickerTabId, daem
     setLibLoading(true);
     setLibError(null);
     try { setImages(await listMediaImages({ baseUrl: daemonBaseUrl })); }
-    catch (err) { setLibError(err instanceof Error ? err.message : '加载图片库失败。'); }
+    catch (err) { setLibError(err instanceof Error ? err.message : i18n.t('common:avatar.picker.loadLibraryFailed')); }
     finally { setLibLoading(false); }
   }, [daemonBaseUrl]);
   useEffect(() => { if (open && activeTab === 'library') void loadLibrary(); }, [open, activeTab, loadLibrary]);
@@ -281,7 +290,7 @@ function usePickerMediaLibrary(open: boolean, activeTab: AvatarPickerTabId, daem
       await deleteMediaImage(img.hash, { baseUrl: daemonBaseUrl });
       setImages((prev) => prev.filter((item) => item.hash !== img.hash));
       if (draftAvatar === img.url) setDraftAvatar(null);
-    } catch (err) { setLibError(err instanceof Error ? err.message : '删除图片失败。'); }
+    } catch (err) { setLibError(err instanceof Error ? err.message : i18n.t('common:avatar.picker.deleteImageFailed')); }
     finally { setDeletingHash(null); }
   };
   return { images, setImages, libLoading, libError, setLibError, deletingHash, loadLibrary, handleDeleteImage };
@@ -377,6 +386,7 @@ function PickerTabContent({ st, entityName, entityId }: {
 }
 
 export function AvatarPickerDialog(props: AvatarPickerDialogProps) {
+  const { t } = useTranslation('common');
   const storePartners = useDaemonStore((s) => s.partners);
   const partners = props.partners ?? storePartners;
   const st = useAvatarPickerState(props);
@@ -386,11 +396,11 @@ export function AvatarPickerDialog(props: AvatarPickerDialogProps) {
       open={props.open}
       onClose={() => !st.saving && props.onClose()}
       maxWidth="md"
-      title={props.mode === 'group' ? '更换群聊头像' : '更换伙伴头像'}
+      title={t(props.mode === 'group' ? 'avatar.picker.changeGroupTitle' : 'avatar.picker.changePartnerTitle')}
       footer={
         <>
-          <Button type="button" variant="secondary" size="sm" disabled={st.saving} onClick={props.onClose}>取消</Button>
-          <Button type="button" variant="cta" size="sm" loading={st.saving} data-testid="avatar-picker-apply-btn" onClick={() => void st.handleApply()}>应用头像</Button>
+          <Button type="button" variant="secondary" size="sm" disabled={st.saving} onClick={props.onClose}>{t('cancel')}</Button>
+          <Button type="button" variant="cta" size="sm" loading={st.saving} data-testid="avatar-picker-apply-btn" onClick={() => void st.handleApply()}>{t('avatar.picker.applyAvatar')}</Button>
         </>
       }
     >
@@ -400,14 +410,14 @@ export function AvatarPickerDialog(props: AvatarPickerDialogProps) {
           draftAvatar={st.draftAvatar} draftHue={st.draftHue} groupPreviewConversation={props.groupPreviewConversation} partners={partners}
           onReset={() => { st.setDraftAvatar(null); st.setDraftHue(resolveAvatarHue(props.entityId || props.entityName, null)); }}
         />
-        <div className="mbot-apicker__tabs" role="tablist" aria-label="头像来源分类">
+        <div className="mbot-apicker__tabs" role="tablist" aria-label={t('avatar.picker.sourceTabsAria')}>
           {AVATAR_PICKER_TABS.map((tab) => (
             <button
               key={tab.id} type="button" role="tab" aria-selected={st.activeTab === tab.id} data-testid={`avatar-tab-${tab.id}`}
               className={`mbot-apicker__tab${st.activeTab === tab.id ? ' mbot-apicker__tab--active' : ''}`}
               onClick={() => st.setActiveTab(tab.id)}
             >
-              {tab.label}
+              {t(`avatar.tabs.${tab.id}`)}
             </button>
           ))}
         </div>

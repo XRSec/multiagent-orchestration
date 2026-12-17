@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ./HeroComposer.tsx, ./RecentLocalSessionsStrip.tsx, ./useHeroComposerState.ts.
  */
 import { useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, Folder, PanelLeftOpen, Sparkles, Users } from 'lucide-react';
+import '../../i18n/index.ts';
 import { Tooltip } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import {
@@ -36,8 +38,9 @@ function StarterSuggestionRow({
   suggestions: readonly StarterSuggestion[];
   onSelect: (suggestion: StarterSuggestion) => void;
 }) {
+  const { t } = useTranslation('home');
   return (
-    <div className="mbot-home-starters" role="list" aria-label="协作启动模板">
+    <div className="mbot-home-starters" role="list" aria-label={t('page.starterListAria')}>
       {suggestions.map((item) => (
         <button
           key={item.id}
@@ -71,6 +74,7 @@ function WorkspacePickerButton({
   isOpen: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation('home');
   const displayName = matchedProject ? matchedProject.name : cwdBasename;
   return (
     <Tooltip content={cwd} side="top">
@@ -78,7 +82,7 @@ function WorkspacePickerButton({
         type="button"
         className={isOpen ? 'mbot-home-cwd-btn mbot-home-cwd-btn--open' : 'mbot-home-cwd-btn'}
         aria-expanded={isOpen}
-        aria-label={`工作目录 ${displayName}`}
+        aria-label={t('page.workspaceButtonAria', { name: displayName })}
         data-testid="hero-workspace-picker-btn"
         onClick={onToggle}
       >
@@ -149,6 +153,7 @@ function ComposerTopWorkspaceBar({
 }
 
 function HomeDesktopTopbar() {
+  const { t } = useTranslation('home');
   const { isMobile } = useMobileNav();
   const peek = useSidebarPeekContext();
   const storeCollapsed = useDaemonStore((s) => s.sidebarCollapsed);
@@ -160,8 +165,8 @@ function HomeDesktopTopbar() {
         <button
           type="button"
           className="mbot-header-bare-btn mbot-header-expand-btn"
-          aria-label="展开侧栏 (⌘\)"
-          title="展开侧栏 (⌘\)"
+          aria-label={t('page.expandSidebarAria')}
+          title={t('page.expandSidebarAria')}
           data-testid="sidebar-expand-btn"
           onMouseEnter={peek.openPeek}
           onMouseLeave={peek.scheduleClosePeek}
@@ -175,11 +180,12 @@ function HomeDesktopTopbar() {
 }
 
 export function NewCollaborationHome({ className }: NewCollaborationHomeProps) {
+  const { t } = useTranslation('home');
   const controller = useHeroComposerState();
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const suggestions = useMemo(
     () => buildStarterSuggestions(controller.selection.selectablePartners),
-    [controller.selection.selectablePartners],
+    [controller.selection.selectablePartners, t],
   );
   const rootClass = className ? `mbot-home ${className}` : 'mbot-home';
 
@@ -189,10 +195,8 @@ export function NewCollaborationHome({ className }: NewCollaborationHomeProps) {
       <div className="mbot-home__surface">
         <div className="mbot-home__column">
           <header className="mbot-home__header">
-            <h1 className="mbot-home__title">开始新的多智能体协作</h1>
-            <p className="mbot-home__subtitle">
-              支持单伙伴直连深聊，或组建多智能体群聊通过 @ 点名在本地工作区协同编排
-            </p>
+            <h1 className="mbot-home__title">{t('page.title')}</h1>
+            <p className="mbot-home__subtitle">{t('page.subtitle')}</p>
           </header>
 
           <div className="mbot-home__composer-stack">

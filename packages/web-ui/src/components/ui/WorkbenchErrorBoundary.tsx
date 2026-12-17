@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ./Button.tsx, ./errorBoundary.css (zero icon-library dependency for crash-safe fallback rendering).
  */
 import React, { type ErrorInfo, type ReactNode } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import { Button } from './Button.tsx';
 import './errorBoundary.css';
 
@@ -64,7 +65,7 @@ interface WorkbenchErrorBoundaryState {
 
 export function formatBoundaryErrorSummary(error: Error): string {
   const name = error.name?.trim() || 'RenderError';
-  const msg = error.message?.trim() || '未知渲染错误';
+  const msg = error.message?.trim() || i18n.t('common:errorBoundary.unknownRenderError');
   const combined = msg.startsWith(name) ? msg : `${name}: ${msg}`;
   return combined.length > 280 ? `${combined.slice(0, 277)}...` : combined;
 }
@@ -110,12 +111,10 @@ export class WorkbenchErrorBoundary extends ReactComponentBase<
     const { error } = this.state;
     if (!error) return this.props.children ?? null;
     const scope = this.props.scope ?? 'workspace';
-    const title = this.props.title ?? (scope === 'root' ? '页面渲染遇到异常' : '当前工作区渲染异常');
+    const title = this.props.title ?? i18n.t(scope === 'root' ? 'common:errorBoundary.rootTitle' : 'common:errorBoundary.workspaceTitle');
     const description =
       this.props.description ??
-      (scope === 'root'
-        ? '已阻止白屏崩溃。你可以尝试重新渲染或刷新页面恢复。'
-        : '已将异常隔离在当前工作区，侧边栏与导航仍可正常切换。');
+      i18n.t(scope === 'root' ? 'common:errorBoundary.rootDescription' : 'common:errorBoundary.workspaceDescription');
     return (
       <div className="mbot-error-boundary" data-scope={scope} role="alert" aria-live="assertive">
         <div className="mbot-error-boundary__card">
@@ -132,11 +131,11 @@ export class WorkbenchErrorBoundary extends ReactComponentBase<
           <div className="mbot-error-boundary__actions">
             <Button variant="primary" size="sm" onClick={this.handleRetry}>
               <BoundaryRetryIcon />
-              <span>重试渲染</span>
+              <span>{i18n.t('common:errorBoundary.retryRender')}</span>
             </Button>
             <Button variant="secondary" size="sm" onClick={this.handleReload}>
               <BoundaryReloadIcon />
-              <span>刷新页面</span>
+              <span>{i18n.t('common:errorBoundary.reloadPage')}</span>
             </Button>
           </div>
         </div>

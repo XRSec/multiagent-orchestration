@@ -4,6 +4,7 @@
  * Exports/Usage: Export SelectorPaneRail, ModelSelectorPartnerOption, ModelSelectorPartnerPickerProps, and pure helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./modelSelectorModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { GroupReplyMode } from '../../types/index.ts';
 import type { ModelRailFilter } from './modelSelectorModel.ts';
 
@@ -50,16 +51,17 @@ export function resolveModelSelectorPartnerChips(
 }
 
 export function resolveActivePartnerName(partnerPicker?: ModelSelectorPartnerPickerProps): string {
-  if (!partnerPicker || partnerPicker.partners.length === 0) return '伙伴';
+  const fallbackPartner = i18n.t('composer:partner.fallback');
+  if (!partnerPicker || partnerPicker.partners.length === 0) return fallbackPartner;
   if (partnerPicker.mode === 'group' && partnerPicker.selectedIds) {
     const count = partnerPicker.selectedIds.length;
-    if (count > 1) return `群聊(${count})`;
+    if (count > 1) return i18n.t('composer:partner.groupCount', { count });
     if (count === 1) {
       const single = partnerPicker.partners.find((p) => p.id === partnerPicker.selectedIds?.[0]);
-      return `${single?.name ?? '伙伴'} · 群`;
+      return i18n.t('composer:partner.singleGroup', { name: single?.name ?? fallbackPartner });
     }
-    return '群聊';
+    return i18n.t('composer:partner.group');
   }
   const active = partnerPicker.partners.find((p) => p.id === partnerPicker.selectedId);
-  return active?.name ?? '伙伴';
+  return active?.name ?? fallbackPartner;
 }

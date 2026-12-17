@@ -5,6 +5,8 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./interleavedSegments.css.
  */
 import { RefreshCw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ChatMessageRecord } from '../../types/index.ts';
 import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
@@ -45,13 +47,13 @@ export function formatEpochRolloverFallbackCopy(
   const epochNo = readEpochNumber(message.meta);
   const reason = readRolloverReason(message.meta);
   if (reason === 'idle_expired') {
-    return `缓存空闲超时 · 已为 ${partnerLabel} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+    return i18n.t('chat:epoch.idleExpired', { partner: partnerLabel, epoch: epochNo });
   }
   if (reason === 'token_watermark') {
     const tokensK = readPreviousTokensK(message.meta);
-    return `上下文已达 ${tokensK}K · 已为 ${partnerLabel} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+    return i18n.t('chat:epoch.tokenWatermark', { tokensK, partner: partnerLabel, epoch: epochNo });
   }
-  return `已为 ${partnerLabel} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+  return i18n.t('chat:epoch.default', { partner: partnerLabel, epoch: epochNo });
 }
 
 export function EpochRolloverNotice({
@@ -61,6 +63,7 @@ export function EpochRolloverNotice({
   message: ChatMessageRecord;
   highlighted?: boolean;
 }) {
+  useTranslation('chat');
   const partners = useDaemonStore((s) => s.partners);
   const copy = formatEpochRolloverFallbackCopy(message, partners);
   const reason = readRolloverReason(message.meta);

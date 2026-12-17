@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/subagentRouteModel.ts, ../../types/index.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
 import {
@@ -24,13 +25,14 @@ export interface SubagentBreadcrumbSwitcherProps {
 }
 
 function SwitcherStatusDot({ status }: { status: SubagentRouteEntryStatus }) {
+  const { t } = useTranslation('chat');
   if (status === 'running' || status === 'pending') {
-    return <span className="mbot-hub-dot mbot-hub-dot--pulse" aria-label="运行中" />;
+    return <span className="mbot-hub-dot mbot-hub-dot--pulse" aria-label={t('trajectory.statusRunning')} />;
   }
   if (status === 'failed') {
-    return <span className="mbot-crumb-switcher__dot mbot-crumb-switcher__dot--failed" aria-label="失败" />;
+    return <span className="mbot-crumb-switcher__dot mbot-crumb-switcher__dot--failed" aria-label={t('trajectory.statusFailed')} />;
   }
-  return <span className="mbot-crumb-switcher__dot mbot-crumb-switcher__dot--completed" aria-label="已完成" />;
+  return <span className="mbot-crumb-switcher__dot mbot-crumb-switcher__dot--completed" aria-label={t('trajectory.statusCompleted')} />;
 }
 
 function SwitcherOptionRow({
@@ -98,15 +100,16 @@ function SwitcherPopover({
   nowMs: number;
   onSelectOption: (option: SubagentRouteOption) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div
       className="mbot-crumb-switcher__popover"
       role="menu"
-      aria-label="子代理与托管任务快切列表"
+      aria-label={t('trajectory.switcherPopoverAria')}
       data-testid="subagent-breadcrumb-switcher-popover"
     >
       <div className="mbot-crumb-switcher__head">
-        <span>子代理 / 托管任务</span>
+        <span>{t('trajectory.switcherPopoverTitle')}</span>
         <span className="mbot-crumb-switcher__count">{options.length}</span>
       </div>
       <div className="mbot-crumb-switcher__list">
@@ -131,6 +134,7 @@ export function SubagentBreadcrumbSwitcher({
   onToggle,
   onSelectOption,
 }: SubagentBreadcrumbSwitcherProps) {
+  const { t } = useTranslation('chat');
   const nowMs = useLivePopoverNow(open);
   if (options.length === 0) return null;
 
@@ -139,10 +143,10 @@ export function SubagentBreadcrumbSwitcher({
       <button
         type="button"
         className={`mbot-crumb-switcher-btn${open ? ' mbot-crumb-switcher-btn--open' : ''}`}
-        aria-label={`切换子代理或托管任务 (${options.length})`}
+        aria-label={t('trajectory.switcherBtnAria', { count: options.length })}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={`快速切换子代理 (${options.length})`}
+        title={t('trajectory.switcherBtnTitle', { count: options.length })}
         data-testid="subagent-breadcrumb-switcher-btn"
         onClick={onToggle}
       >

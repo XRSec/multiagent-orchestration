@@ -13,8 +13,8 @@ interface ParsedChoice {
   readonly markerNum?: number;
 }
 
-const REC_RE = /\(\s*recommended\s*\)|[（(]\s*推荐\s*[）)]/gi;
-const CUE_RE = /[?？]|选择|请问|哪个|哪项|如何|怎么|偏好|方案|倾向|which|choose|select|prefer|option|pick|would you|do you/i;
+const REC_RE = /\(\s*recommended\s*\)|[（(]\s*推荐\s*[）)]/gi; // i18n-ignore
+const CUE_RE = /[?？]|选择|请问|哪个|哪项|如何|怎么|偏好|方案|倾向|which|choose|select|prefer|option|pick|would you|do you/i; // i18n-ignore
 const norm = (v: string): string => v.replace(/\s+/g, ' ').trim();
 
 export function splitOptionLabelDesc(raw: string, explicitRec = false): StructuredAskOption | null {

@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../api/workspaceDirClient.ts, ../../store/daemonStore.ts.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUp, ChevronRight, Folder, Home } from 'lucide-react';
 import { listWorkspaceDirectories, type WorkspaceDirectoriesResult } from '../../api/workspaceDirClient.ts';
 import { Button, Dialog, Input } from '../../components/ui/index.ts';
@@ -100,18 +101,19 @@ function DirPickerNavBar(props: {
   readonly onPathInputChange: (next: string) => void;
   readonly onNavigate: (targetPath?: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   const trimmedInput = props.pathInput.trim();
   return (
     <div className="mbot-dir-picker__nav">
       <Input
         size="sm"
         value={props.pathInput}
-        placeholder="输入目录路径，如 /path/to/repo"
+        placeholder={t('dirPicker.placeholder')}
         data-testid="dir-picker-path-input"
         onChange={(e) => props.onPathInputChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && trimmedInput && !props.loading) props.onNavigate(trimmedInput); }}
       />
-      <Button variant="secondary" size="sm" disabled={props.loading || !trimmedInput} onClick={() => props.onNavigate(trimmedInput)}>前往</Button>
+      <Button variant="secondary" size="sm" disabled={props.loading || !trimmedInput} onClick={() => props.onNavigate(trimmedInput)}>{t('dirPicker.go')}</Button>
       <Button
         variant="secondary"
         size="sm"
@@ -120,7 +122,7 @@ function DirPickerNavBar(props: {
         onClick={() => { if (props.parentPath) props.onNavigate(props.parentPath); }}
       >
         <ArrowUp size={13} aria-hidden="true" />
-        <span>返回上级</span>
+        <span>{t('dirPicker.parent')}</span>
       </Button>
       <Button
         variant="secondary"
@@ -130,7 +132,7 @@ function DirPickerNavBar(props: {
         onClick={() => props.onNavigate(props.homePath)}
       >
         <Home size={13} aria-hidden="true" />
-        <span>主目录</span>
+        <span>{t('dirPicker.home')}</span>
       </Button>
     </div>
   );
@@ -141,10 +143,11 @@ function DirPickerRecentChips(props: {
   readonly loading: boolean;
   readonly onSelectDir: (dir: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   if (props.recentDirs.length === 0) return null;
   return (
     <div className="mbot-dir-picker__recent" data-testid="dir-picker-recent-dirs">
-      <span className="mbot-dir-picker__section-label">常用目录</span>
+      <span className="mbot-dir-picker__section-label">{t('dirPicker.recent')}</span>
       <div className="mbot-dir-picker__chips">
         {props.recentDirs.map((dir) => (
           <button
@@ -169,15 +172,16 @@ function DirPickerEntriesList(props: {
   readonly error: string | null;
   readonly onOpenDir: (dirPath: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   const entries = props.data?.directories ?? [];
   return (
     <div className="mbot-dir-picker__list" data-testid="dir-picker-list">
       {props.loading ? (
-        <div className="mbot-dir-picker__state">正在读取目录…</div>
+        <div className="mbot-dir-picker__state">{t('dirPicker.loading')}</div>
       ) : props.error ? (
         <div className="mbot-dir-picker__error" role="alert">{props.error}</div>
       ) : entries.length === 0 ? (
-        <div className="mbot-dir-picker__state">当前目录下没有子目录</div>
+        <div className="mbot-dir-picker__state">{t('dirPicker.empty')}</div>
       ) : (
         entries.map((entry) => (
           <button
@@ -204,6 +208,7 @@ function DirPickerBody(props: {
   readonly state: ReturnType<typeof useDirectoryPickerState>;
   readonly currentPath: string;
 }) {
+  const { t } = useTranslation('chat');
   const { state, currentPath } = props;
   return (
     <div className="mbot-dir-picker">
@@ -216,8 +221,8 @@ function DirPickerBody(props: {
         onNavigate={(target) => void state.loadDirectory(target)}
       />
       <div className="mbot-dir-picker__current" data-testid="dir-picker-current-path" title={currentPath}>
-        <span className="mbot-dir-picker__current-label">当前路径</span>
-        <span className="mbot-dir-picker__current-value">{currentPath || '未加载'}</span>
+        <span className="mbot-dir-picker__current-label">{t('dirPicker.currentPath')}</span>
+        <span className="mbot-dir-picker__current-value">{currentPath || t('dirPicker.notLoaded')}</span>
       </div>
       <DirPickerRecentChips
         recentDirs={state.data?.recentDirs ?? []}
@@ -231,7 +236,7 @@ function DirPickerBody(props: {
         onOpenDir={(dir) => void state.loadDirectory(dir)}
       />
       {state.data?.truncated ? (
-        <p className="mbot-dir-picker__hint">目录项较多，已截断显示；可在上方输入完整路径直达。</p>
+        <p className="mbot-dir-picker__hint">{t('dirPicker.truncatedHint')}</p>
       ) : null}
     </div>
   );
@@ -239,13 +244,14 @@ function DirPickerBody(props: {
 
 export function DirectoryPickerModal({
   open,
-  title = '选择目录',
+  title,
   initialPath,
   baseUrl,
   initialData,
   onClose,
   onSelect,
 }: DirectoryPickerModalProps) {
+  const { t } = useTranslation(['chat', 'common']);
   const storeBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const resolvedBaseUrl = baseUrl !== undefined ? baseUrl : storeBaseUrl;
   const state = useDirectoryPickerState(open, resolvedBaseUrl, initialPath, initialData);
@@ -253,7 +259,7 @@ export function DirectoryPickerModal({
 
   const footer = (
     <>
-      <Button variant="ghost" size="sm" onClick={onClose}>取消</Button>
+      <Button variant="ghost" size="sm" onClick={onClose}>{t('common:cancel')}</Button>
       <Button
         variant="cta"
         size="sm"
@@ -261,13 +267,13 @@ export function DirectoryPickerModal({
         data-testid="dir-picker-confirm-btn"
         onClick={() => { if (currentPath) onSelect(currentPath); }}
       >
-        选择当前目录
+        {t('chat:dirPicker.confirm')}
       </Button>
     </>
   );
 
   return (
-    <Dialog open={open} onClose={onClose} title={title} maxWidth="lg" footer={footer}>
+    <Dialog open={open} onClose={onClose} title={title ?? t('chat:dirPicker.defaultTitle')} maxWidth="lg" footer={footer}>
       <DirPickerBody state={state} currentPath={currentPath} />
     </Dialog>
   );

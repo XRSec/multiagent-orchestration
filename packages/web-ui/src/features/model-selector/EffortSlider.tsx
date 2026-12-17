@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../types/index.ts, ./modelSelectorModel.ts.
  */
 import type { KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { EffortLevel } from '../../types/index.ts';
 import { EFFORT_META, normalizeEffortStops } from './modelSelectorModel.ts';
 import './effortSlider.css';
@@ -30,12 +31,13 @@ function EffortStopButtons({
   compact: boolean;
   onChange: (next: EffortLevel) => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
     <div className="mbot-effort-slider__stops">
       {stops.map((lvl, idx) => {
         const selected = idx === activeIdx;
         const cls = `mbot-effort-stop${selected ? ' mbot-effort-stop--active' : idx <= activeIdx ? ' mbot-effort-stop--passed' : ''}`;
-        const label = `推理强度 ${EFFORT_META[lvl].full}`;
+        const label = t('effort.stopLabel', { level: EFFORT_META[lvl].full });
         return (
           <button
             key={lvl}
@@ -57,6 +59,7 @@ function EffortStopButtons({
 }
 
 export function EffortSlider({ levels, value, disabled = false, compact = false, onChange }: EffortSliderProps) {
+  const { t } = useTranslation('composer');
   const stops = normalizeEffortStops(levels);
   const rawIdx = stops.indexOf(value);
   const activeIdx = rawIdx >= 0 ? rawIdx : stops.length - 1;
@@ -73,12 +76,12 @@ export function EffortSlider({ levels, value, disabled = false, compact = false,
     <div
       className={`mbot-effort-slider${compact ? ' mbot-effort-slider--compact' : ''}${disabled ? ' mbot-effort-slider--disabled' : ''}`}
       role="group"
-      aria-label="推理强度档位调节"
+      aria-label={t('effort.groupAria')}
       onKeyDown={handleKeyDown}
     >
       {!compact ? (
         <div className="mbot-effort-slider__head">
-          <span className="mbot-effort-slider__title">推理强度</span>
+          <span className="mbot-effort-slider__title">{t('effort.title')}</span>
           <span className="mbot-effort-slider__current">{EFFORT_META[activeLevel].full}</span>
         </div>
       ) : null}

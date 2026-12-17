@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/projectsClient.ts, ../../components/ui/index.ts, ../projects/index.ts.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Clock, Folder, FolderOpen, Users } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import type { ProjectSummary } from '../../api/projectsClient.ts';
 import { showToast } from '../../components/ui/index.ts';
 import { ProjectAvatar, projectStore } from '../projects/index.ts';
@@ -44,16 +46,13 @@ function ProjectHeaderInlineRenameInput({
 }: {
   readonly project: ProjectSummary; readonly fallbackLabel: string; readonly onStopEdit: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const [draft, setDraft] = useState(project.name || fallbackLabel);
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const doneRef = useRef(false);
 
-  useEffect(() => {
-    doneRef.current = false;
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, []);
+  useEffect(() => { doneRef.current = false; inputRef.current?.focus(); inputRef.current?.select(); }, []);
 
   const commit = async (): Promise<void> => {
     if (doneRef.current) return;
@@ -64,7 +63,7 @@ function ProjectHeaderInlineRenameInput({
     try {
       await projectStore.updateProject(project.id, { name: resolved.nextName });
     } catch (err) {
-      showToast({ kind: 'error', title: '重命名项目失败', detail: err instanceof Error ? err.message : String(err) });
+      showToast({ kind: 'error', title: i18n.t('sidebar:projects.renameProjectFailed'), detail: err instanceof Error ? err.message : String(err) });
     } finally {
       setSaving(false);
       onStopEdit();
@@ -79,7 +78,7 @@ function ProjectHeaderInlineRenameInput({
   return (
     <input
       ref={inputRef} type="text" className="mbot-project-header__rename-input"
-      data-testid="project-inline-rename-input" aria-label="重命名项目"
+      data-testid="project-inline-rename-input" aria-label={t('projects.renameProjectAria')}
       value={draft} disabled={saving}
       onChange={(e) => setDraft(e.target.value)}
       onClick={(e) => e.stopPropagation()}
@@ -93,6 +92,7 @@ function ProjectHeaderInlineRenameInput({
 export function ProjectHeaderInlineRename({
   project, label, isProjectGroup, editing, onStartEdit, onStopEdit, isMobileOverride,
 }: ProjectHeaderInlineRenameProps) {
+  const { t } = useTranslation('sidebar');
   const { isMobile: navMobile } = useMobileNav();
   const isMobile = isMobileOverride ?? navMobile;
   const canRename = !isMobile && isProjectGroup && Boolean(project?.registered);
@@ -104,7 +104,7 @@ export function ProjectHeaderInlineRename({
     <span
       className="mbot-project-header__label"
       data-testid={canRename ? 'project-header-label' : undefined}
-      title={canRename ? '双击重命名项目' : undefined}
+      title={canRename ? t('projects.doubleClickRenameTitle') : undefined}
       onDoubleClick={canRename ? (ev) => { ev.preventDefault(); ev.stopPropagation(); onStartEdit(); } : undefined}
     >
       {label}
@@ -135,9 +135,10 @@ export function ProjectGroupHeaderRow({
   readonly onToggleCollapse: () => void;
   readonly actions?: ReactNode;
 }) {
+  const { t } = useTranslation('sidebar');
   const [editing, setEditing] = useState(false);
   const ChevronIcon = isOpen ? ChevronDown : ChevronRight;
-  const headerTitle = group.kind === 'project' ? (group.cwd || '默认工作区') : group.groupLabel;
+  const headerTitle = group.kind === 'project' ? (group.cwd || t('projectGroups.defaultWorkspace')) : group.groupLabel;
   const labelNode = (
     <>
       <ChevronIcon size={12} className="mbot-project-header__chevron" aria-hidden="true" />
@@ -146,7 +147,7 @@ export function ProjectGroupHeaderRow({
         project={group.project} label={group.groupLabel} isProjectGroup={group.kind === 'project'}
         editing={editing} onStartEdit={() => setEditing(true)} onStopEdit={() => setEditing(false)}
       />
-      {isThinking && group.kind !== 'status' ? <span className="mbot-project-header__dot" aria-label="思考中" /> : null}
+      {isThinking && group.kind !== 'status' ? <span className="mbot-project-header__dot" aria-label={t('projects.thinkingAria')} /> : null}
       <span className="mbot-project-header__count">{group.conversations.length}</span>
     </>
   );

@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./InterleavedTurnSegments.tsx, ./MessageTrajectory.tsx, ./trajectoryModel.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import type {
   ChatMessageRecord,
   HistoricalTrajectoryData,
@@ -145,8 +147,8 @@ function formatCallsLabel(calls: readonly NormalizedToolCall[], durLabel: string
   const chain = summarizeExecutionChain(calls);
   const subagentCount = chain.subagentCount || countProcessSubagents(calls);
   const stepCount = chain.stepCount > 0 ? chain.stepCount : calls.length;
-  const parts = ['执行过程', `${stepCount} 步`];
-  if (subagentCount > 0) parts.push(`${subagentCount} 个子代理`);
+  const parts = [i18n.t('chat:trajectory.settledProcess'), i18n.t('chat:trajectory.settledSteps', { count: stepCount })];
+  if (subagentCount > 0) parts.push(i18n.t('chat:trajectory.settledSubagents', { count: subagentCount }));
   if (durLabel) parts.push(durLabel);
   return parts.join(' · ');
 }
@@ -157,13 +159,16 @@ function formatSegmentsOrThinkingLabel(
   durLabel: string,
 ): string {
   const hasThinking = Boolean(trajectory?.thinking?.trim()) || processSegments.some((s) => s.kind === 'thinking');
-  const parts = ['执行过程', hasThinking ? '思考' : `${processSegments.length} 步`];
+  const parts = [
+    i18n.t('chat:trajectory.settledProcess'),
+    hasThinking ? i18n.t('chat:trajectory.settledThinking') : i18n.t('chat:trajectory.settledSteps', { count: processSegments.length }),
+  ];
   if (durLabel) parts.push(durLabel);
   return parts.join(' · ');
 }
 
 function isRichSummaryLine(line: string | null): line is string {
-  return Boolean(line && line !== '查看执行过程' && line !== 'Worked');
+  return Boolean(line && line !== '查看执行过程' && line !== i18n.t('chat:trajectory.legacyInspectLine') && line !== 'Worked'); // i18n-ignore
 }
 
 function resolveDurationLabelFromTrajectory(trajectory: HistoricalTrajectoryData | null): string {
@@ -176,15 +181,16 @@ function buildSettledSummaryLabel(
   trajectory: HistoricalTrajectoryData | null,
   processSegments: readonly TurnTrajectorySegment[],
 ): string {
+  const proc = i18n.t('chat:trajectory.settledProcess');
   const summaryLine = formatProcessSummaryLine(message);
-  if (isRichSummaryLine(summaryLine)) return `执行过程 · ${summaryLine}`;
+  if (isRichSummaryLine(summaryLine)) return `${proc} · ${summaryLine}`;
   const calls = trajectory?.toolCalls ?? [];
   const durLabel = resolveDurationLabelFromTrajectory(trajectory);
   if (calls.length > 0) return formatCallsLabel(calls, durLabel);
   if (processSegments.length > 0 || Boolean(trajectory?.thinking?.trim())) {
     return formatSegmentsOrThinkingLabel(trajectory, processSegments, durLabel);
   }
-  return summaryLine ? `执行过程 · ${summaryLine}` : '执行过程';
+  return summaryLine ? `${proc} · ${summaryLine}` : proc;
 }
 
 function SettledSummaryToggle({
@@ -249,6 +255,7 @@ function SettledSummaryExpandedBody(props: SettledExecutionSummaryProps) {
 }
 
 export function SettledExecutionSummary(props: SettledExecutionSummaryProps) {
+  const { t } = useTranslation('chat');
   const [expanded, setExpanded] = useState(Boolean(props.defaultExpanded));
   const calls = props.trajectory?.toolCalls ?? [];
   const hasFailure = calls.some((c) => c.status === 'failed');
@@ -270,7 +277,7 @@ export function SettledExecutionSummary(props: SettledExecutionSummaryProps) {
             data-testid="msg-inspect-process-btn"
             onClick={props.onInspect}
           >
-            <span>看过程</span>
+            <span>{t('message.inspectProcess')}</span>
             <ArrowUpRight size={12} aria-hidden="true" />
           </button>
         ) : null}

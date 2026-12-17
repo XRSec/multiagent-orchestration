@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./threadsCardsModel.ts.
  */
 import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Dialog, SegmentedControl, Textarea } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord, MessageDeliveryMode, RegisteredPartnerRecord } from '../../types/index.ts';
@@ -29,11 +30,6 @@ interface HandoffFormDraft {
   deliveryMode: MessageDeliveryMode;
   objective: string;
 }
-
-const DELIVERY_OPTIONS: readonly { value: MessageDeliveryMode; label: string }[] = [
-  { value: 'queue', label: '排队 (queue)' },
-  { value: 'steer', label: '插话 (steer)' },
-];
 
 function buildPartnerOptions(
   memberIds: readonly string[],
@@ -76,6 +72,7 @@ function useHandoffDialogForm(input: {
   partners: readonly RegisteredPartnerRecord[];
   onClose: () => void;
 }) {
+  const { t } = useTranslation('chat');
   const [draft, setDraft] = useState<HandoffFormDraft>({ fromPartnerId: '', toPartnerId: '', deliveryMode: 'queue', objective: '' });
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -92,8 +89,8 @@ function useHandoffDialogForm(input: {
   const handleSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     const objective = draft.objective.trim();
-    if (!draft.fromPartnerId || !draft.toPartnerId) { setErrorMsg('请选择发起方与接收方伙伴'); return; }
-    if (!objective) { setErrorMsg('请输入委派目标说明'); return; }
+    if (!draft.fromPartnerId || !draft.toPartnerId) { setErrorMsg(t('threads.handoffDialog.errSelectPartners')); return; }
+    if (!objective) { setErrorMsg(t('threads.handoffDialog.errObjectiveRequired')); return; }
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -107,7 +104,7 @@ function useHandoffDialogForm(input: {
       });
       input.onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '发起委派失败');
+      setErrorMsg(err instanceof Error ? err.message : t('threads.handoffDialog.errCreateFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -126,24 +123,29 @@ function HandoffFormBody(props: {
   onPatch: (next: Partial<HandoffFormDraft>) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
+  const { t } = useTranslation('chat');
   const objectiveId = useId();
+  const deliveryOptions: readonly { value: MessageDeliveryMode; label: string }[] = [
+    { value: 'queue', label: t('threads.handoffDialog.deliveryQueue') },
+    { value: 'steer', label: t('threads.handoffDialog.deliverySteer') },
+  ];
   return (
     <form id={props.formId} className="mbot-handoff-form" onSubmit={props.onSubmit}>
       <div className="mbot-handoff-form__scope">
-        <Badge tone={props.threadId ? 'info' : 'outline'} size="xs">{props.threadId ? '话题内委派' : '主会话委派'}</Badge>
+        <Badge tone={props.threadId ? 'info' : 'outline'} size="xs">{props.threadId ? t('threads.handoffDialog.scopeThread') : t('threads.handoffDialog.scopeMain')}</Badge>
         {props.conversationTitle ? <Badge tone="neutral" size="xs">{props.conversationTitle}</Badge> : null}
       </div>
       <div className="mbot-handoff-form__row">
-        <PartnerSelectField label="发起伙伴" value={props.draft.fromPartnerId} options={props.options} onChange={(fromPartnerId) => props.onPatch({ fromPartnerId })} />
-        <PartnerSelectField label="接收伙伴" value={props.draft.toPartnerId} options={props.options} onChange={(toPartnerId) => props.onPatch({ toPartnerId })} />
+        <PartnerSelectField label={t('threads.handoffDialog.fromPartner')} value={props.draft.fromPartnerId} options={props.options} onChange={(fromPartnerId) => props.onPatch({ fromPartnerId })} />
+        <PartnerSelectField label={t('threads.handoffDialog.toPartner')} value={props.draft.toPartnerId} options={props.options} onChange={(toPartnerId) => props.onPatch({ toPartnerId })} />
       </div>
       <div className="mbot-handoff-form__field">
-        <span className="mbot-handoff-form__label">投递模式</span>
-        <SegmentedControl fullWidth size="sm" ariaLabel="委派投递模式" options={DELIVERY_OPTIONS} value={props.draft.deliveryMode} onChange={(deliveryMode) => props.onPatch({ deliveryMode })} />
+        <span className="mbot-handoff-form__label">{t('threads.handoffDialog.deliveryModeLabel')}</span>
+        <SegmentedControl fullWidth size="sm" ariaLabel={t('threads.handoffDialog.deliveryModeAria')} options={deliveryOptions} value={props.draft.deliveryMode} onChange={(deliveryMode) => props.onPatch({ deliveryMode })} />
       </div>
       <div className="mbot-handoff-form__field">
-        <label htmlFor={objectiveId} className="mbot-handoff-form__label">委派目标</label>
-        <Textarea id={objectiveId} rows={3} placeholder="描述需要目标伙伴接手完成的任务、输入上下文或期望交付…" value={props.draft.objective} onChange={(e) => props.onPatch({ objective: e.target.value })} />
+        <label htmlFor={objectiveId} className="mbot-handoff-form__label">{t('threads.handoffDialog.objectiveLabel')}</label>
+        <Textarea id={objectiveId} rows={3} placeholder={t('threads.handoffDialog.objectivePlaceholder')} value={props.draft.objective} onChange={(e) => props.onPatch({ objective: e.target.value })} />
       </div>
       {props.errorMsg ? <div className="mbot-thread-drawer__err">{props.errorMsg}</div> : null}
     </form>
@@ -156,6 +158,7 @@ export function HandoffCreateDialog({
   conversationId,
   threadId = null,
 }: HandoffCreateDialogProps) {
+  const { t } = useTranslation(['chat', 'common']);
   const conversations = useDaemonStore((s) => s.conversations);
   const partners = useDaemonStore((s) => s.partners);
   const conversation = conversations.find((c) => c.id === conversationId);
@@ -167,13 +170,13 @@ export function HandoffCreateDialog({
     <Dialog
       open={open}
       onClose={() => { if (!form.submitting) onClose(); }}
-      title="发起委派 (Handoff)"
-      description={threadId ? '在当前话题线程内向目标伙伴指派协同任务' : '在当前会话主群向目标伙伴指派协同任务'}
+      title={t('chat:threads.handoffDialog.title')}
+      description={threadId ? t('chat:threads.handoffDialog.descThread') : t('chat:threads.handoffDialog.descMain')}
       footer={
         <>
-          <Button variant="secondary" size="sm" disabled={form.submitting} onClick={onClose}><span>取消</span></Button>
+          <Button variant="secondary" size="sm" disabled={form.submitting} onClick={onClose}><span>{t('common:cancel')}</span></Button>
           <Button type="submit" form={formId} variant="cta" size="sm" loading={form.submitting} disabled={options.length === 0}>
-            <span>确认发起</span>
+            <span>{t('chat:threads.handoffDialog.confirmSubmit')}</span>
           </Button>
         </>
       }

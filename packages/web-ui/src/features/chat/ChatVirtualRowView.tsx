@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ./MessageBubble.tsx, ./ActiveTurnTrajectory.tsx, ./InterleavedTurnSegments.tsx, ./TrajectoryTree.tsx.
  */
 import { memo, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { ChatMessageRecord, PermissionTicketRecord, TaskHandoffRecord } from '../../types/index.ts';
 import { PartnerTurnAvatar, PartnerTurnFooter, PartnerTurnHeader, PartnerTurnTrajectory } from './ActiveTurnTrajectory.tsx';
 import type { ChatVirtualRow } from './chatVirtualRows.ts';
@@ -32,8 +33,9 @@ export interface ChatVirtualRowViewProps {
 }
 
 function UnreadMessageDivider() {
+  const { t } = useTranslation('chat');
   return (
-    <div className="mbot-unread-divider" role="separator" aria-label="未读消息分割线">
+    <div className="mbot-unread-divider" role="separator" aria-label={t('unread.dividerAria')}>
       <span className="mbot-unread-divider__line" />
       <span className="mbot-unread-divider__pill">NEW</span>
       <span className="mbot-unread-divider__line" />

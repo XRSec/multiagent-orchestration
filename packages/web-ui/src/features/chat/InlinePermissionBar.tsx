@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, and ./trajectory.css.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Globe, ShieldAlert } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
@@ -22,12 +23,12 @@ export interface InlinePermissionBarProps {
 
 function isRejectOption(option: PermissionOption): boolean {
   const hay = `${option.kind ?? ''} ${option.optionId} ${option.name}`.toLowerCase();
-  return hay.includes('deny') || hay.includes('reject') || hay.includes('cancel') || hay.includes('拒绝');
+  return hay.includes('deny') || hay.includes('reject') || hay.includes('cancel') || hay.includes('拒绝'); // i18n-ignore
 }
 
 function isAllowOption(option: PermissionOption): boolean {
   const hay = `${option.kind ?? ''} ${option.optionId} ${option.name}`.toLowerCase();
-  return hay.includes('allow') || hay.includes('approve') || hay.includes('once') || hay.includes('允许');
+  return hay.includes('allow') || hay.includes('approve') || hay.includes('once') || hay.includes('允许'); // i18n-ignore
 }
 
 interface PermissionActionButtonsProps {
@@ -72,12 +73,13 @@ function buildQuestionFallback(ticket: PermissionTicketRecord): StructuredAskQue
 }
 
 function CrossNodeTriggerBadge({ ticket }: { ticket: PermissionTicketRecord }) {
+  const { t } = useTranslation('chat');
   const trigger = extractCrossNodePermissionTrigger(ticket);
   if (!trigger) return null;
   return (
     <Badge tone="danger" size="xs" data-testid="cross-node-permission-badge">
       <Globe size={11} aria-hidden="true" />
-      <span>跨机触发 · 来自 {trigger.callerDisplayName}</span>
+      <span>{t('permission.crossNodeTrigger', { caller: trigger.callerDisplayName })}</span>
     </Badge>
   );
 }
@@ -88,10 +90,11 @@ function StandardPermissionView({
   ticket: PermissionTicketRecord; displayName: string; submittingId: string | null;
   errorMsg: string | null; onChoose: (optionId?: string, cancelled?: boolean) => void;
 }) {
+  const { t } = useTranslation('chat');
   const crossNode = extractCrossNodePermissionTrigger(ticket);
   const summaryText = crossNode ? crossNode.cleanedSummary : ticket.summary;
   return (
-    <div className="mbot-inline-perm" role="region" aria-label={`权限请求: ${ticket.toolName}`}>
+    <div className="mbot-inline-perm" role="region" aria-label={t('permission.regionAria', { toolName: ticket.toolName })}>
       <div className="mbot-inline-perm__head">
         <div className="mbot-inline-perm__title">
           <ShieldAlert size={14} aria-hidden="true" style={{ color: 'var(--status-warn)' }} />
@@ -99,7 +102,7 @@ function StandardPermissionView({
           <Badge tone="warn" size="xs" mono>{ticket.toolName}</Badge>
           <CrossNodeTriggerBadge ticket={ticket} />
         </div>
-        <Badge tone="outline" size="xs">等待审批</Badge>
+        <Badge tone="outline" size="xs">{t('permission.pendingBadge')}</Badge>
       </div>
       {summaryText ? <div className="mbot-inline-perm__summary">{summaryText}</div> : null}
       <PermissionActionButtons options={ticket.options} submittingId={submittingId} onChoose={onChoose} />
@@ -128,6 +131,7 @@ function QuestionPermissionView({
 }
 
 export function InlinePermissionBar({ ticket, partnerName }: InlinePermissionBarProps) {
+  const { t } = useTranslation('chat');
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   if (ticket.status !== 'pending') return null;
@@ -138,7 +142,7 @@ export function InlinePermissionBar({ ticket, partnerName }: InlinePermissionBar
     setSubmittingId(key);
     setErrorMsg(null);
     try { await daemonStore.respondPermission(ticket.requestId, payload); }
-    catch (err) { setErrorMsg(err instanceof Error ? err.message : '权限响应失败'); setSubmittingId(null); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : t('permission.respondFailed')); setSubmittingId(null); }
   };
 
   if (isQuestionTicket) {

@@ -4,18 +4,17 @@
  * Exports/Usage: Export extractMentionsFromText, buildLiveChecklistState, mention query helpers, and compatibility aliases.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   readConversationRuntime,
   toScopeKey,
   type ActivePartnerTurn,
   type ConversationRecord,
   type HarnessId,
-  type MessageDeliveryMode,
   type MessageDispatchResult,
   type NormalizedToolCall,
   type PermissionMode,
   type RegisteredPartnerRecord,
-  type ReplyQuoteTarget,
   type ScopeKey,
 } from '../../types/index.ts';
 
@@ -198,10 +197,10 @@ function collectTurnChecklistRows(turn: ActivePartnerTurn): {
       turn.status === 'error' ? 'failed' : turn.status === 'completed' ? 'completed' : 'running';
     const label =
       turn.status === 'error'
-        ? (turn.errorMessage ?? '执行出错')
+        ? (turn.errorMessage ?? i18n.t('composer:checklist.errorFallback'))
         : turn.thinkingBuffer.length > 0 && turn.textBuffer.length === 0
-          ? '正在思考推理…'
-          : '正在生成回复…';
+          ? i18n.t('composer:checklist.thinking')
+          : i18n.t('composer:checklist.generating');
     total = 1;
     completed = status === 'completed' ? 1 : 0;
     rows.push({ id: `turn:${turn.turnId}:${turn.partnerId}`, partnerId: turn.partnerId, label, status });
@@ -233,7 +232,9 @@ function collectQueuedChecklistRows(dispatches: readonly MessageDispatchResult[]
     rows.push({
       id: `queued:${partnerId}`,
       partnerId,
-      label: entry.depth > 1 ? `排队等待执行 (${entry.depth} 条)` : '排队等待执行',
+      label: entry.depth > 1
+        ? i18n.t('composer:checklist.queuedCount', { count: entry.depth })
+        : i18n.t('composer:checklist.queued'),
       status: 'queued',
       detail: entry.detail,
     });
@@ -316,7 +317,7 @@ export function filterMentionCandidates(
 ): MentionCandidate[] {
   const normalized = query.trim().toLowerCase();
   const baseList: MentionCandidate[] = includeAllOption
-    ? [...candidates, { id: 'all', label: '@all', subtitle: '通知当前会话全部成员', isAll: true }]
+    ? [...candidates, { id: 'all', label: '@all', subtitle: i18n.t('composer:mentionPicker.allSubtitle'), isAll: true }]
     : [...candidates];
   if (!normalized) return baseList;
   return baseList.filter(
@@ -373,50 +374,22 @@ export function insertTriggerTokenAtCursor(
   };
 }
 
-import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
 export { filterVisibleComposerDispatches } from './composerDispatchFilter.ts';
-
-/** Formats a concise receipt badge label for a sendMessage dispatch result. */
-export function formatDispatchBadgeLabel(
-  dispatch: MessageDispatchResult, partners?: readonly PartnerNameLike[]): string {
-  const label = resolvePartnerDisplayName(dispatch.partnerId, partners);
-  if (dispatch.action === 'queued') return `${label} · 排队中 (${Math.max(dispatch.receipt?.queueDepth ?? 1, 1)})`;
-  if (dispatch.action === 'steered') return `${label} · 已插话`;
-  if (dispatch.action === 'woken') return `${label} · 已唤醒`;
-  return `${label} · 已跳过`;
-}
-
-/** Prepends a single-line markdown quote when a reply target is attached. */
-export function buildQuotedContent(content: string, replyTarget: ReplyQuoteTarget | null, partners?: readonly PartnerNameLike[]): string {
-  const trimmed = content.trim();
-  if (!replyTarget || !trimmed) return trimmed;
-  const senderLabel = replyTarget.senderKind === 'user' ? '用户' : resolvePartnerDisplayName(replyTarget.senderId, partners);
-  const cleanExcerpt = replyTarget.excerpt.replace(/\s+/g, ' ').trim();
-  return `> 回复 ${senderLabel}: ${cleanExcerpt}\n\n${trimmed}`;
-}
-
-export type SlashCommandId = 'compact' | 'learn' | 'export' | 'clear' | 'btw';
-
-export interface SlashCommandItem {
-  readonly id: SlashCommandId;
-  readonly command: `/${SlashCommandId}`;
-  readonly label: string;
-  readonly description: string;
-  readonly badge?: string;
-}
+export {
+  COMPOSER_SLASH_COMMANDS,
+  buildQuotedContent,
+  formatDispatchBadgeLabel,
+  getSteerModeHint,
+  resolveComposerSendCopy,
+  type SlashCommandId,
+  type SlashCommandItem,
+} from './composerCopyHelpers.ts';
+import type { SlashCommandItem } from './composerCopyHelpers.ts';
 
 export interface SlashQueryMatch {
   readonly query: string;
   readonly triggerIndex: 0;
 }
-
-export const COMPOSER_SLASH_COMMANDS: readonly SlashCommandItem[] = [
-  { id: 'compact', command: '/compact', label: '/compact', description: '立即沉淀归档黑板', badge: '黑板' },
-  { id: 'learn', command: '/learn', label: '/learn', description: '提取经验到黑板', badge: '黑板' },
-  { id: 'export', command: '/export', label: '/export', description: '导出对话为 Markdown', badge: '导出' },
-  { id: 'clear', command: '/clear', label: '/clear', description: '清空输入框', badge: '编辑' },
-  { id: 'btw', command: '/btw', label: '/btw', description: '侧边追问（不污染主对话）', badge: '追问' },
-];
 
 export type ParsedBtwSlashSubmission =
   | { readonly matched: true; readonly question: string }
@@ -439,10 +412,7 @@ export function detectActiveSlashQuery(text: string, cursorPos: number): SlashQu
 }
 
 /** Filters available `/slash` commands by command id, slash label, or description. */
-export function filterSlashCommands(
-  commands: readonly SlashCommandItem[],
-  query: string,
-): SlashCommandItem[] {
+export function filterSlashCommands(commands: readonly SlashCommandItem[], query: string): SlashCommandItem[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return [...commands];
   return commands.filter(
@@ -451,13 +421,6 @@ export function filterSlashCommands(
       item.command.toLowerCase().includes(normalized) ||
       item.description.toLowerCase().includes(normalized),
   );
-}
-
-/** Returns engine-specific Steer capability hint for the send-button hover popover. */
-export function getSteerModeHint(engine?: HarnessId): string {
-  return engine === 'claude-code'
-    ? '原生支持实时引导，直接注入当前生成'
-    : '当前引擎不支持原生引导，将尝试插话或自动入队';
 }
 
 /** Resolves effective permission mode from conversation runtime override, lead partner default, or 'default'. */
@@ -479,17 +442,4 @@ export function resolveConversationLeadHarness(
   const leadMember = conversation.members[0];
   const leadPartner = leadMember ? partners.find((p) => p.partnerId === leadMember.partnerId) : undefined;
   return rtCfg.harness ?? leadMember?.harness ?? leadPartner?.defaultHarness ?? 'agy';
-}
-
-/** Resolves Cindy send button aria-label and Enter key hint based on running state and delivery mode. */
-export function resolveComposerSendCopy(
-  isRunning: boolean,
-  _canSend: boolean,
-  deliveryMode: MessageDeliveryMode,
-): { readonly sendLabel: string; readonly enterHint: string } {
-  if (!isRunning) return { sendLabel: '发送消息', enterHint: 'Enter 发送' };
-  if (deliveryMode === 'steer') {
-    return { sendLabel: '引导/插话发送', enterHint: 'Enter 引导' };
-  }
-  return { sendLabel: '排入队列发送', enterHint: 'Enter 入队' };
 }

@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true).
  */
 
+import { i18n } from '../../i18n/index.ts';
+
 export const SELECTION_QUOTE_MAX_CHARS = 4_000;
 export const TOOLBAR_GAP_PX = 8;
 export const TOOLBAR_HEIGHT_ESTIMATE_PX = 34;
@@ -98,5 +100,5 @@ export function formatSideQuestionWithQuote(quoteText: string, question: string)
   const trimmedQuestion = question.trim();
   const normalizedQuote = normalizeSelectedQuoteText(quoteText);
   if (!normalizedQuote) return trimmedQuestion;
-  return `> 引用内容：\n${formatMarkdownBlockquote(normalizedQuote)}\n\n${trimmedQuestion}`;
+  return `${i18n.t('chat:quote.quotedPrefix')}\n${formatMarkdownBlockquote(normalizedQuote)}\n\n${trimmedQuestion}`;
 }

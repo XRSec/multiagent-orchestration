@@ -5,16 +5,18 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./subagentTrace.css.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Badge, type BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { SubagentChildToolCall, SubagentTrajectory } from '../../types/index.ts';
 import './subagentTrace.css';
 
 export function resolveSubagentStatusLabel(status: string): string {
-  if (status === 'completed') return '已完成';
-  if (status === 'failed') return '失败';
-  if (status === 'running') return '运行中';
-  if (status === 'pending') return '等待中';
+  if (status === 'completed') return i18n.t('chat:trajectory.statusCompleted');
+  if (status === 'failed') return i18n.t('chat:trajectory.statusFailed');
+  if (status === 'running') return i18n.t('chat:trajectory.statusRunning');
+  if (status === 'pending') return i18n.t('chat:trajectory.statusPending');
   return status;
 }
 
@@ -41,6 +43,7 @@ function formatCompactArgs(args: Record<string, unknown>): string {
 }
 
 function ChildToolCallRow({ tool }: { tool: SubagentChildToolCall }) {
+  const { t } = useTranslation('chat');
   const [outputOpen, setOutputOpen] = useState(false);
   const displayName = tool.serverName ? `${tool.serverName} · ${tool.toolName}` : tool.toolName || tool.canonicalName;
   const argPreview = formatCompactArgs(tool.arguments);
@@ -57,7 +60,7 @@ function ChildToolCallRow({ tool }: { tool: SubagentChildToolCall }) {
         <div className="mbot-traj-subagent-tool__controls">
           {hasOutput ? (
             <button type="button" className="mbot-step-args-toggle" onClick={() => setOutputOpen((v) => !v)} aria-expanded={outputOpen}>
-              {outputOpen ? '收起输出' : '输出'}
+              {outputOpen ? t('trajectory.collapseOutput') : t('trajectory.showOutput')}
             </button>
           ) : null}
           <Badge tone={statusToBadgeTone(tool.status)} size="xs">{resolveSubagentStatusLabel(tool.status)}</Badge>
@@ -75,6 +78,7 @@ export interface SubagentNestedTraceProps {
 }
 
 export function SubagentNestedTrace({ subagent, objectiveFallback, outputFallback }: SubagentNestedTraceProps) {
+  const { t } = useTranslation('chat');
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const objective = subagent?.description || objectiveFallback || '';
   const thinking = subagent?.thinking || '';
@@ -85,7 +89,7 @@ export function SubagentNestedTrace({ subagent, objectiveFallback, outputFallbac
     <div className="mbot-traj-subagent-panel">
       {objective ? (
         <div className="mbot-traj-subagent-section">
-          <span className="mbot-traj-subagent-section__title">任务目标</span>
+          <span className="mbot-traj-subagent-section__title">{t('trajectory.objectiveTitle')}</span>
           <div className="mbot-traj-subagent-objective">{objective}</div>
         </div>
       ) : null}
@@ -98,14 +102,14 @@ export function SubagentNestedTrace({ subagent, objectiveFallback, outputFallbac
             aria-expanded={thinkingOpen}
           >
             {thinkingOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-            <span>子 Agent 思考过程</span>
+            <span>{t('trajectory.subagentThinking')}</span>
           </button>
           {thinkingOpen ? <div className="mbot-traj-subagent-thinking">{thinking}</div> : null}
         </div>
       ) : null}
       {toolCalls.length > 0 ? (
         <div className="mbot-traj-subagent-section">
-          <span className="mbot-traj-subagent-section__title">子工具调用 ({toolCalls.length})</span>
+          <span className="mbot-traj-subagent-section__title">{t('trajectory.childToolCalls', { count: toolCalls.length })}</span>
           <div className="mbot-traj-subagent-tools">
             {toolCalls.map((tool) => (
               <ChildToolCallRow key={tool.toolCallId} tool={tool} />
@@ -115,7 +119,7 @@ export function SubagentNestedTrace({ subagent, objectiveFallback, outputFallbac
       ) : null}
       {finalOutput ? (
         <div className="mbot-traj-subagent-section">
-          <span className="mbot-traj-subagent-section__title">输出摘要</span>
+          <span className="mbot-traj-subagent-section__title">{t('trajectory.outputSummary')}</span>
           <div className="mbot-traj-subagent-output">{finalOutput}</div>
         </div>
       ) : null}

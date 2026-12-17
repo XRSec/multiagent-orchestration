@@ -1,12 +1,14 @@
 /**
  * Purpose: Floating view-options popover menu with secondary submenus for sidebar grouping, sorting, filtering, display, and projects.
- * Context: Mounted on the right side of the sidebar section header in ProjectGroupSection.tsx.
+ * Context: Mounted on the right side of the sidebar section header in ProjectGroupSection.tsx (switches: 显示 AI 对话, 显示自动化任务).
  * Exports/Usage: Export SidebarViewOptionsMenu and SidebarViewOptionsMenuProps.
  * Prerequisites: React 19, react-dom, lucide-react, ./sidebarViewOptions.ts, ./sidebarViewOptions.css.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import {
   SIDEBAR_DISPLAY_ITEMS,
   SIDEBAR_FILTER_OPTIONS,
@@ -149,6 +151,7 @@ function ProjectSubmenuRow(props: {
   visible: boolean;
   allKeys: readonly string[];
 }) {
+  const { t } = useTranslation('sidebar');
   const { proj, visible, allKeys } = props;
   return (
     <div className="mbot-view-opts-project-row">
@@ -171,7 +174,7 @@ function ProjectSubmenuRow(props: {
         className="mbot-view-opts-only-btn"
         onClick={() => focusOnlySidebarProject(proj.projectKey, allKeys)}
       >
-        仅看此项目
+        {t('viewOptionsMenu.onlyThisProject')}
       </button>
     </div>
   );
@@ -181,10 +184,11 @@ function ProjectsSubmenuPanel(props: {
   projects: readonly DiscoveredSidebarProject[];
   hiddenKeys: readonly string[];
 }) {
+  const { t } = useTranslation('sidebar');
   const hiddenSet = new Set(props.hiddenKeys);
   const allKeys = props.projects.map((p) => p.projectKey);
   if (props.projects.length === 0) {
-    return <p className="mbot-view-opts-empty">暂无工作区项目</p>;
+    return <p className="mbot-view-opts-empty">{t('viewOptionsMenu.noProjects')}</p>;
   }
   return (
     <>
@@ -196,7 +200,7 @@ function ProjectsSubmenuPanel(props: {
         onClick={() => showAllSidebarProjects()}
       >
         <span className="mbot-view-opts-item__check" aria-hidden="true" />
-        <span className="mbot-view-opts-item__text">全部显示</span>
+        <span className="mbot-view-opts-item__text">{t('viewOptionsMenu.showAllProjects')}</span>
       </button>
       <div className="mbot-view-opts-divider" role="separator" />
       {props.projects.map((proj) => (
@@ -261,13 +265,13 @@ function buildPopoverRows(
   const displayChecked = SIDEBAR_DISPLAY_ITEMS.filter((i) => options.display[i.key]).length;
   const visibleProj = discoveredProjects.filter((p) => !options.hiddenProjectKeys.includes(p.projectKey)).length;
   return [
-    { key: 'groupBy', label: '分组', valueText: findOptionLabel(SIDEBAR_GROUP_OPTIONS, options.groupBy) },
-    { key: 'sortBy', label: '排序', valueText: findOptionLabel(SIDEBAR_SORT_OPTIONS, options.sortBy) },
-    { key: 'filterStatus', label: '筛选', valueText: findOptionLabel(SIDEBAR_FILTER_OPTIONS, options.filterStatus) },
-    { key: 'originFilter', label: '来源', valueText: findOptionLabel(SIDEBAR_ORIGIN_OPTIONS, options.originFilter) },
-    { key: 'titleDisplay', label: '标题', valueText: findOptionLabel(SIDEBAR_TITLE_OPTIONS, options.titleDisplay) },
-    { key: 'display', label: '显示', valueText: `${displayChecked}/${SIDEBAR_DISPLAY_ITEMS.length}` },
-    { key: 'projects', label: '项目', valueText: options.hiddenProjectKeys.length === 0 ? '全部' : `${visibleProj}/${discoveredProjects.length}` },
+    { key: 'groupBy', label: i18n.t('sidebar:viewOptionsMenu.rowGroupBy'), valueText: findOptionLabel(SIDEBAR_GROUP_OPTIONS, options.groupBy) },
+    { key: 'sortBy', label: i18n.t('sidebar:viewOptionsMenu.rowSortBy'), valueText: findOptionLabel(SIDEBAR_SORT_OPTIONS, options.sortBy) },
+    { key: 'filterStatus', label: i18n.t('sidebar:viewOptionsMenu.rowFilterStatus'), valueText: findOptionLabel(SIDEBAR_FILTER_OPTIONS, options.filterStatus) },
+    { key: 'originFilter', label: i18n.t('sidebar:viewOptionsMenu.rowOriginFilter'), valueText: findOptionLabel(SIDEBAR_ORIGIN_OPTIONS, options.originFilter) },
+    { key: 'titleDisplay', label: i18n.t('sidebar:viewOptionsMenu.rowTitleDisplay'), valueText: findOptionLabel(SIDEBAR_TITLE_OPTIONS, options.titleDisplay) },
+    { key: 'display', label: i18n.t('sidebar:viewOptionsMenu.rowDisplay'), valueText: `${displayChecked}/${SIDEBAR_DISPLAY_ITEMS.length}` },
+    { key: 'projects', label: i18n.t('sidebar:viewOptionsMenu.rowProjects'), valueText: options.hiddenProjectKeys.length === 0 ? i18n.t('sidebar:viewOptionsMenu.projectsAll') : `${visibleProj}/${discoveredProjects.length}` },
   ];
 }
 
@@ -302,6 +306,7 @@ function ViewOptionsPopoverContent(props: {
   onActivateSubmenu: (key: SubmenuKey, el: HTMLElement) => void;
   onToggleSubmenu: (key: SubmenuKey, el: HTMLElement) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const rows = buildPopoverRows(props.options, props.discoveredProjects);
   return (
     <>
@@ -317,13 +322,13 @@ function ViewOptionsPopoverContent(props: {
       ))}
       <div className="mbot-view-opts-divider" role="separator" />
       <ViewOptionsSwitchRow
-        label="显示 AI 对话 (API/MCP)"
+        label={t('viewOptionsMenu.showAiChats')}
         checked={props.options.showBackgroundWorkspaces}
         testId="view-opts-toggle-ai"
         onToggle={() => updateSidebarViewOptions({ showBackgroundWorkspaces: !props.options.showBackgroundWorkspaces })}
       />
       <ViewOptionsSwitchRow
-        label="显示自动化任务"
+        label={t('viewOptionsMenu.showAutomationTasks')}
         checked={props.options.showAutomationTasks}
         testId="view-opts-toggle-automation"
         onToggle={() => updateSidebarViewOptions({ showAutomationTasks: !props.options.showAutomationTasks })}
@@ -333,7 +338,7 @@ function ViewOptionsPopoverContent(props: {
           <div className="mbot-view-opts-divider" role="separator" />
           <button type="button" role="menuitem" className="mbot-view-opts-item mbot-view-opts-reset-btn" onClick={() => resetSidebarViewOptions()}>
             <RotateCcw size={12} aria-hidden="true" />
-            <span>重置默认</span>
+            <span>{t('viewOptionsMenu.resetDefaults')}</span>
           </button>
         </>
       ) : null}
@@ -381,13 +386,14 @@ function ViewOptionsFloatingPortal(props: {
   onActivateSubmenu: (key: SubmenuKey, el: HTMLElement) => void;
   onToggleSubmenu: (key: SubmenuKey, el: HTMLElement) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   if (!props.open || typeof document === 'undefined') return null;
   return createPortal(
     <>
       <div
         ref={props.popoverRef}
         role="menu"
-        aria-label="对话列表视图选项"
+        aria-label={t('viewOptionsMenu.menuAria')}
         className="mbot-view-opts-popover"
         style={{ top: `${props.popoverPos.top}px`, left: `${props.popoverPos.left}px` }}
       >
@@ -413,6 +419,7 @@ function ViewOptionsFloatingPortal(props: {
 }
 
 export function SidebarViewOptionsMenu({ options, discoveredProjects }: SidebarViewOptionsMenuProps) {
+  const { t } = useTranslation('sidebar');
   const [open, setOpen] = useState(false);
   const [activeSubmenu, setActiveSubmenu] = useState<SubmenuKey | null>(null);
   const [popoverPos, setPopoverPos] = useState<FloatingPos>({ top: 48, left: 12 });
@@ -440,15 +447,9 @@ export function SidebarViewOptionsMenu({ options, discoveredProjects }: SidebarV
   return (
     <>
       <button
-        ref={btnRef}
-        type="button"
+        ref={btnRef} type="button" data-testid="sidebar-view-options-btn" onClick={toggleMenu}
         className={`mbot-view-opts-btn${open ? ' mbot-view-opts-btn--open' : ''}`}
-        aria-label="对话列表视图选项"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="分组、排序与筛选选项"
-        data-testid="sidebar-view-options-btn"
-        onClick={toggleMenu}
+        aria-label={t('viewOptionsMenu.menuAria')} aria-haspopup="menu" aria-expanded={open} title={t('viewOptionsMenu.btnTitle')}
       >
         <SlidersHorizontal size={13} aria-hidden="true" />
         {isFiltered ? <span className="mbot-view-opts-btn__dot" aria-hidden="true" /> : null}

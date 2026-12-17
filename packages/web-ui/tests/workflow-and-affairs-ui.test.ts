@@ -13,6 +13,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import { createDaemonClient } from '../src/api/daemonClient.ts';
 import { createDaemonStore, type EventSourceLike } from '../src/store/daemonStore.ts';
 import { buildWorkflowStripViewModel, getActiveWorkflowRun } from '../src/store/workflowState.ts';
@@ -363,7 +364,8 @@ test('static source guard: WorkflowProgressStrip returns null when inactive and 
 
   assert.equal(stripSrc.includes('buildWorkflowStripViewModel'), true);
   assert.equal(stripSrc.includes('if (!vm) return null;'), true);
-  assert.equal(affairsSrc.includes('由 MBot 维护，直接对话修改'), true);
+  assert.equal(affairsSrc.includes("t('chat:affairs.workflowHint')"), true);
+  assert.ok(i18n.t('chat:affairs.workflowHint').includes('由 MBot 维护，直接对话修改'));
 
   for (const src of [stripSrc, affairsSrc]) {
     assert.equal(src.includes('<form'), false);

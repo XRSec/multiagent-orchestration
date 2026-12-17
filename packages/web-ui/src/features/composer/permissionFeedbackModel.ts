@@ -4,11 +4,17 @@
  * Exports/Usage: Export resolveScopePendingPermissions, resolvePermissionTargetPartnerName, buildPermissionDeclineFeedbackText, and declinePermissionWithFeedback.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../sidebar/sidebarSelectors.ts, ./composerModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { PermissionRespondInput, PermissionTicketRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
 import { extractMentionsFromText } from './composerModel.ts';
 
-export const PERMISSION_DECLINE_FEEDBACK_HINT = '直接发送消息将拒绝本次权限并作为反馈发给伙伴';
+export function getPermissionDeclineFeedbackHint(): string {
+  return i18n.t('composer:permissionFeedback.declineHint');
+}
+
+/** @deprecated Legacy test-only compatibility export; UI components must use useTranslation('composer'). */
+export const PERMISSION_DECLINE_FEEDBACK_HINT = getPermissionDeclineFeedbackHint();
 
 export interface BuildPermissionDeclineFeedbackInput {
   readonly draftText: string;
@@ -43,7 +49,7 @@ export function resolvePermissionTargetPartnerName(
   partners: readonly RegisteredPartnerRecord[],
 ): string {
   const partnerId = ticket?.partnerId?.trim();
-  if (!partnerId) return '伙伴';
+  if (!partnerId) return i18n.t('composer:partner.fallback');
   return getPartnerDisplayName(partnerId, partners);
 }
 

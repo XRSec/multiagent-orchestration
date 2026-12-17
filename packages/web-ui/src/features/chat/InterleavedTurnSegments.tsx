@@ -5,9 +5,11 @@
  * Prerequisites: React 19, ../../types/index.ts, ./trajectoryFold.tsx, ./ThinkingFold.tsx, ./MarkdownContent.tsx, ./interleavedSegments.css.
  */
 import type { MouseEvent, ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CornerDownRight, HelpCircle } from 'lucide-react';
 import { createDaemonClient, DaemonApiError } from '../../api/daemonClient.ts';
 import { Badge, showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
 import { extractAskQuestionAnswer, extractAskQuestionPreview, isAskQuestionTool } from './askQuestionTimeline.ts';
@@ -90,7 +92,9 @@ function buildSegmentFoldSummary(calls: readonly NormalizedToolCall[]): Executio
     .filter((p): p is string => Boolean(p));
   if (askPreviews.length === 0) return summary;
   const allAsk = calls.every((c) => isAskQuestionTool(c));
-  const label = allAsk ? `询问：${askPreviews[0]}` : `${summary.label} · 询问：${askPreviews[0]}`;
+  const label = allAsk
+    ? i18n.t('chat:trajectory.askLabel', { preview: askPreviews[0] })
+    : i18n.t('chat:trajectory.askWithSummary', { summary: summary.label, preview: askPreviews[0] });
   return { ...summary, label };
 }
 
@@ -135,13 +139,13 @@ export async function openSessionDeepLinkChip(
 ): Promise<boolean> {
   const state = daemonStore.getState();
   if (state.conversations.length > 0 && !state.conversations.some((c) => c.id === conversationId)) {
-    showToast({ kind: 'warning', title: '会话不存在或尚未同步', detail: conversationId });
+    showToast({ kind: 'warning', title: i18n.t('chat:deepLink.sessionNotFound'), detail: conversationId });
     return false;
   }
   const verifier = deps?.verifyConversationExists
     ?? (state.daemonBaseUrl ? (id: string) => checkRemoteConversationExists(state.daemonBaseUrl, id) : null);
   if (verifier && !(await verifier(conversationId))) {
-    showToast({ kind: 'warning', title: '会话不存在或尚未同步', detail: conversationId });
+    showToast({ kind: 'warning', title: i18n.t('chat:deepLink.sessionNotFound'), detail: conversationId });
     return false;
   }
   if (daemonStore.getState().activeNav !== 'chat') daemonStore.setActiveNav('chat');
@@ -193,6 +197,7 @@ function SessionDeepLinksStrip({
   calls: readonly NormalizedToolCall[];
   currentConversationId?: string;
 }) {
+  const { t } = useTranslation('chat');
   const conversations = useDaemonStore((s) => s.conversations);
   const chips = filterChipsByKnownConversations(
     collectSegmentSessionLinks(calls, currentConversationId),
@@ -213,7 +218,7 @@ function SessionDeepLinksStrip({
         >
           <span className="mbot-workbench-link-chip__icon"><CornerDownRight size={12} aria-hidden="true" /></span>
           <span className="mbot-workbench-link-chip__label">{chip.label}</span>
-          <span className="mbot-workbench-link-chip__kind">会话</span>
+          <span className="mbot-workbench-link-chip__kind">{t('deepLink.sessionKind')}</span>
         </a>
       ))}
     </div>

@@ -1,1 +1,407 @@
-{}
+{
+  "effort": {
+    "title": "Reasoning Effort",
+    "groupAria": "Reasoning effort selector",
+    "stopLabel": "Reasoning effort {{level}}",
+    "fallbackShort": "High",
+    "fallbackCompact": "High",
+    "levels": {
+      "minimal": {
+        "short": "Min",
+        "compact": "Min",
+        "full": "Minimal · Fast"
+      },
+      "low": {
+        "short": "Low",
+        "compact": "Low",
+        "full": "Low · Light"
+      },
+      "medium": {
+        "short": "Med",
+        "compact": "Med",
+        "full": "Medium · Balanced"
+      },
+      "high": {
+        "short": "High",
+        "compact": "High",
+        "full": "High · Deep"
+      },
+      "xhigh": {
+        "short": "Extra",
+        "compact": "Extra",
+        "full": "Extra · Extra High"
+      },
+      "max": {
+        "short": "Max",
+        "compact": "Max",
+        "full": "Max · Max"
+      }
+    }
+  },
+  "permissionMode": {
+    "listAria": "Tool permission modes",
+    "default": {
+      "short": "Default",
+      "label": "Default",
+      "hint": "Actions require your approval as needed."
+    },
+    "accept-edits": {
+      "short": "Accept Edits",
+      "label": "Accept Edits",
+      "hint": "File edits are allowed automatically; other actions require your approval."
+    },
+    "auto": {
+      "short": "Auto Approve",
+      "label": "Auto Approve",
+      "hint": "Actions are reviewed by an AI model, which may add latency; you confirm when needed."
+    },
+    "bypass": {
+      "short": "Full Access",
+      "label": "Full Access",
+      "hint": "Routine actions run without prompts, including files outside the workspace and network commands."
+    }
+  },
+  "partner": {
+    "fallback": "Partner",
+    "group": "Group",
+    "groupCount": "Group ({{count}})",
+    "singleGroup": "{{name}} · Group"
+  },
+  "smartRoute": {
+    "strategy": {
+      "auto": "Auto",
+      "ordered": "Ordered"
+    },
+    "desc": {
+      "empty": "0 sources · Unconfigured",
+      "allOffline": "0/{{total}} available · All disconnected",
+      "allReady": "{{total}} sources · {{strategy}} · {{preview}}",
+      "partialReady": "{{available}}/{{total}} available · {{strategy}} · {{preview}}"
+    }
+  },
+  "modelSelector": {
+    "autoDefault": "Auto Default",
+    "inheritOptionDefault": "Auto / Follow Default",
+    "unavailable": "Model Unavailable",
+    "searchResults": "Search Results",
+    "searchModelsPlaceholder": "Search models...",
+    "searchPartnersPlaceholder": "Search partners...",
+    "clearSearch": "Clear search",
+    "configureModels": "Configure Models",
+    "switchPartnerTitle": "Switch Partner ({{name}})",
+    "ultracodeTooltip": "Multi-agent dynamic workflow orchestration (session-scoped)",
+    "ultracodeAria": "Toggle Ultracode multi-agent dynamic workflow orchestration",
+    "railNavAria": "Model category filter",
+    "routesTooltipCount": "Smart Routes ({{count}})",
+    "catalogAria": "Available models catalog",
+    "dialogAria": "Select model and reasoning effort",
+    "sheetTitlePartners": "Select Partner",
+    "sheetTitleModels": "Model & Reasoning",
+    "closeSheetAria": "Close panel",
+    "smartRoute": "Smart Route",
+    "routeBadge": "Route",
+    "orchestratorTitle": "Orchestrator model",
+    "favorite": "Favorite model",
+    "unfavorite": "Remove from favorites",
+    "favoriteAria": "Favorite {{name}}",
+    "unfavoriteAria": "Remove {{name}} from favorites",
+    "favoriteAndEffortAria": "Favorite and reasoning effort",
+    "quota": {
+      "unknown": "Unknown"
+    },
+    "status": {
+      "available": "Available",
+      "offline": "Offline"
+    },
+    "rail": {
+      "recent": "Recent",
+      "favorites": "Favorites",
+      "routes": "Smart Routes",
+      "all": "All Models",
+      "agy": "Antigravity",
+      "claude-code": "Claude Code"
+    },
+    "empty": {
+      "search": "No matching models found",
+      "routes": "No Smart Routes yet. Click \"Configure Models\" below to create one.",
+      "favorites": "No favorite models yet. Hover a model row and click the star to pin it.",
+      "recent": "No recently used models",
+      "customProvider": "No models configured for this provider. Click \"Configure Models\" below to fetch or add models.",
+      "default": "No available models"
+    }
+  },
+  "partnerPage": {
+    "title": "Select Partner",
+    "backToModels": "Models",
+    "modeGroupAria": "Conversation mode",
+    "solo": "DM",
+    "group": "Group",
+    "replyLabel": "Group replies",
+    "replyModeAria": "Group reply mode",
+    "replyLead": "Lead replies",
+    "replyLeadTitle": "Lead replies by default when no one is mentioned",
+    "replyMentioned": "@Mentions only",
+    "replyMentionedTitle": "Reply only when @mentioned",
+    "defaultBadge": "Default",
+    "listAria": "Partners list",
+    "empty": "No matching partners found"
+  },
+  "archived": {
+    "unarchiveErrorTitle": "Failed to unarchive",
+    "readOnlyNotice": "This conversation is archived (read-only)",
+    "unarchiveAndContinue": "Unarchive & Continue"
+  },
+  "attachments": {
+    "preserveOriginalOnAria": "Original image quality enabled, click to disable",
+    "preserveOriginalOffAria": "Original image quality disabled, click to enable",
+    "preserveOriginalShort": "Original",
+    "listAria": "Pending image attachments",
+    "pastedImageAlt": "Pasted image",
+    "removeAria": "Remove image",
+    "removeNamedAria": "Remove image {{name}}",
+    "dismissErrorAria": "Dismiss attachment error",
+    "unsupportedTypeDetail": "Unsupported image format: {{type}} (only PNG/JPEG/WebP/GIF supported)",
+    "readDataError": "Failed to read image data",
+    "readFileError": "Failed to read image file",
+    "supportedFormatsOnly": "Only PNG, JPEG, WebP, or GIF images are supported",
+    "maxImagesError": "You can attach at most {{max}} images",
+    "maxImagesTruncated": "You can attach at most {{max}} images; extra files were ignored",
+    "skippedUnsupported": "Skipped unsupported file format(s) (only PNG/JPEG/WebP/GIF supported)",
+    "readGenericError": "Failed to read image"
+  },
+  "addMenu": {
+    "triggerAria": "Add content or quick actions",
+    "triggerTitle": "Add images, @mention, or quick actions",
+    "menuAria": "Add and quick actions",
+    "attachImage": "Add Image",
+    "attachImageSub": "Paste or drag & drop · PNG/JPG/WebP/GIF",
+    "cameraCapture": "Take Photo",
+    "cameraCaptureSub": "Capture and upload a photo with your camera",
+    "insertMention": "@ Mention Partner",
+    "insertMentionSub": "Insert @ to mention a member",
+    "preserveOriginal": "Send Original Image",
+    "preserveOriginalOnSub": "Enabled · Keep original resolution",
+    "preserveOriginalOffSub": "Auto-resize long edge to 2048px",
+    "badgeOn": "On",
+    "badgeOff": "Off",
+    "slashSkillLabel": "/ Skill",
+    "slashSkillSubtitle": "Insert / at cursor to invoke a Skill",
+    "slashCommandAndSkillLabel": "/ Commands & Skills",
+    "slashCommandAndSkillSubtitle": "Open /compact · /learn · /export · /clear or Skills"
+  },
+  "askDock": {
+    "submitError": "Failed to submit selection",
+    "skipError": "Failed to skip question",
+    "sendError": "Failed to send selection"
+  },
+  "replyQuote": {
+    "userSender": "User",
+    "replyingTo": "Reply to {{sender}}",
+    "cancelAria": "Cancel reply quote",
+    "markdownPrefix": "> Reply to {{sender}}: {{excerpt}}"
+  },
+  "slot": {
+    "defaultWithLabelUnavailable": "Default · {{label}} (Model unavailable)",
+    "defaultUnavailable": "Default · Model unavailable",
+    "defaultWithLabel": "Default · {{label}}",
+    "followDefault": "Follow Default"
+  },
+  "permissionPill": {
+    "switchAria": "Switch conversation tool permission mode: {{label}}"
+  },
+  "input": {
+    "ariaLabel": "Message input",
+    "desktopPlaceholder": "Type a message, @ mention partner · / commands · Enter to send · Shift+Enter for newline",
+    "mobilePlaceholder": "Type a message, @ mention partner · / commands"
+  },
+  "notice": {
+    "dismissNoticeAria": "Dismiss notice",
+    "dismissErrorAria": "Dismiss error"
+  },
+  "diffStrip": {
+    "jumpTitle": "{{location}} — {{comment}} (Click to jump to Diff panel)",
+    "jumpAria": "Jump to review comment at {{location}}",
+    "removeAria": "Remove comment {{location}}",
+    "removeTitle": "Remove this comment",
+    "listAria": "Pending code review comments",
+    "clearAria": "Clear code review comments",
+    "clearButton": "Clear ({{count}})",
+    "promptLeadIn": "Please update the corresponding files according to the following inline code review comments:"
+  },
+  "linkStrip": {
+    "openQuoteTitle": "Open quoted code: {{location}}",
+    "removeQuoteAria": "Remove code quote {{location}}",
+    "removeQuoteTitle": "Remove this code quote",
+    "listAria": "Quoted code snippets"
+  },
+  "messageEdit": {
+    "cancelTitle": "Cancel editing (Esc)",
+    "submitTitle": "Rewind and resend (Enter)",
+    "submitLabel": "Rewind & Resend",
+    "resendingLabel": "Resending...",
+    "conflictNotice": "A reply is still in progress",
+    "abortAndResend": "Abort & Resend",
+    "regionAria": "Editing previous message",
+    "bannerLabel": "Editing previous message · Sending will rewind from here and resend",
+    "sessionRunningError": "A reply is still in progress. You can abort it and rewind from here to resend.",
+    "submitError": "Failed to rewind and resend"
+  },
+  "queueEdit": {
+    "pullToDraftTitle": "Remove from queue and keep in input as a regular draft",
+    "pullToDraftLabel": "Move to Draft",
+    "cancelTitle": "Discard edits and restore draft (Esc)",
+    "saveTitle": "Save changes to queued message (Enter)",
+    "regionAria": "Editing queued message",
+    "saveButtonLabel": "Save queued message",
+    "emptyError": "Queued message cannot be empty",
+    "updateError": "Failed to update queued message",
+    "pullBackError": "Failed to move queued message to draft"
+  },
+  "queuePanel": {
+    "promoteTitle": "Steer into current execution now",
+    "promoteAria": "Steer message now",
+    "promoteLabel": "Steer",
+    "moveUpTitle": "Move up",
+    "moveUpAria": "Move queued message up",
+    "moveDownTitle": "Move down",
+    "moveDownAria": "Move queued message down",
+    "editTitle": "Edit in main input",
+    "editAria": "Edit queued message",
+    "deleteTitle": "Cancel and remove",
+    "deleteAria": "Delete queued message",
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "expandTitle": "Expand full text",
+    "collapseAria": "Collapse full queued message",
+    "expandAria": "Expand full queued message",
+    "emptyMessage": "(Empty message)",
+    "editingPill": "Editing",
+    "cancelEditTitle": "Cancel editing and restore previous draft",
+    "promoteError": "Failed to steer queued message",
+    "moveError": "Failed to reorder queue",
+    "deleteError": "Failed to remove queued message",
+    "summary": "Queue · {{count}}",
+    "expandQueueAria": "Expand queue",
+    "collapseQueueAria": "Collapse queue",
+    "dismissErrorAria": "Dismiss queue error",
+    "sectionAria": "Pending message queue",
+    "listAria": "Queued messages list"
+  },
+  "sendButton": {
+    "modeMenuAria": "Delivery mode while running",
+    "steerTitle": "Steer",
+    "interruptTitle": "Interrupt & Send",
+    "interruptHint": "Stop the active task first, then send immediately",
+    "queueTitle": "Queue",
+    "queueHint": "Send automatically after the current task finishes",
+    "chooseModeAria": "Select delivery mode while running",
+    "sendDefault": "Send message",
+    "stopDefault": "Stop current generation",
+    "stopRunningPartners": "Stop currently running partners",
+    "enterSend": "Enter to send",
+    "steerSend": "Steer & Send",
+    "enterSteer": "Enter to steer",
+    "queueSend": "Queue & Send",
+    "enterQueue": "Enter to queue",
+    "steerHintNative": "Native live steering supported; injects directly into active generation",
+    "steerHintFallback": "Engine lacks native steering; will attempt steer or queue automatically"
+  },
+  "steerGate": {
+    "slashCommand": "Slash commands use command/queue channel",
+    "unsupportedEngine": "Current engine only supports queued delivery",
+    "waitingTurn": "Waiting for turn to be ready to queue"
+  },
+  "groupWake": {
+    "pending": "⏳ {{name}} has new messages to sync",
+    "pendingWithCount": "⏳ {{name}} has new messages to sync ({{count}})",
+    "collapsePreviewAria": "Collapse wake preview",
+    "expandPreviewAria": "Expand wake preview",
+    "expandPreview": "Preview",
+    "steerNow": "Steer Now"
+  },
+  "checklist": {
+    "stepsFraction": "{{completed}}/{{total}} steps",
+    "queueDepth": "Queue · {{count}}",
+    "runningFallback": "Running",
+    "collapseAria": "Collapse live checklist",
+    "expandAria": "Expand live checklist",
+    "stepsLabel": "Steps",
+    "listAria": "Live execution steps",
+    "errorFallback": "Execution failed",
+    "thinking": "Thinking...",
+    "generating": "Generating reply...",
+    "queued": "Queued",
+    "queuedCount": "Queued ({{count}})"
+  },
+  "mentionPicker": {
+    "listAria": "Select a partner to mention",
+    "allSubtitle": "Notify all members in this conversation"
+  },
+  "pendingTray": {
+    "imageOnlyPreview": "[Image message]",
+    "dismiss": "Remove",
+    "failedBadge": "Send failed",
+    "dispatchingBadge": "Sending...",
+    "imageCount": "{{count}} image(s)",
+    "sectionAria": "Pending outbound messages"
+  },
+  "permissionFeedback": {
+    "declineHint": "Sending a message will decline this permission request and send it as feedback",
+    "keepPendingHint": "Decline-on-send is off; your message will be queued and the permission request will stay pending",
+    "bannerAria": "Pending permission feedback notice",
+    "pendingLine": "Pending approval: {{partner}} requested {{tool}}",
+    "toggleAria": "Decline this permission request on send and send as feedback",
+    "toggleLabel": "Decline & Send Feedback",
+    "declineError": "Failed to decline pending permission"
+  },
+  "runningBar": {
+    "stopPartnerAria": "Stop {{partner}}",
+    "stopLabel": "Stop",
+    "abortError": "Failed to stop session"
+  },
+  "slashPalette": {
+    "listAria": "Slash commands and skills menu",
+    "commandsGroup": "Commands",
+    "skillsGroup": "Skills"
+  },
+  "slashCommands": {
+    "compact": {
+      "description": "Compact and archive Blackboard now",
+      "badge": "Blackboard"
+    },
+    "learn": {
+      "description": "Extract learnings to Blackboard",
+      "badge": "Blackboard"
+    },
+    "export": {
+      "description": "Export conversation as Markdown",
+      "badge": "Export"
+    },
+    "clear": {
+      "description": "Clear composer input",
+      "badge": "Edit"
+    },
+    "btw": {
+      "description": "Side question (keeps main chat clean)",
+      "badge": "Side"
+    }
+  },
+  "slashNotice": {
+    "exportedMarkdown": "Conversation exported as Markdown",
+    "compacted": "Archived {{count}} hot events to Blackboard",
+    "compactError": "Failed to compact Blackboard"
+  },
+  "skillSource": {
+    "gemini-native": "Gemini",
+    "workspace": "Workspace",
+    "mbot": "MBot",
+    "bot-pool": "Bot Pool",
+    "partner": "Partner"
+  },
+  "dispatch": {
+    "queued": "{{label}} · Queued ({{count}})",
+    "steered": "{{label}} · Steered",
+    "woken": "{{label}} · Woken",
+    "skipped": "{{label}} · Skipped"
+  }
+}

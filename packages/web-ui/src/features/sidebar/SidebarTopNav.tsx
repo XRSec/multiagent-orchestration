@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./SidebarFooterBar.tsx.
  */
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Blocks, CirclePlus, Clock, Download, type LucideIcon } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { CountBadge } from '../../components/ui/index.ts';
 import { AttentionInboxButton } from '../attention/index.ts';
 import type { SidebarShortcutsConfig, WorkbenchNavTab } from '../../types/index.ts';
@@ -36,6 +38,7 @@ interface NavRowSpec {
 }
 
 function NavActionRow({ row }: { row: NavRowSpec }) {
+  const { t } = useTranslation('sidebar');
   const Icon = row.icon;
   const classes = row.active ? 'mbot-nav-row mbot-nav-row--active' : 'mbot-nav-row';
   return (
@@ -52,7 +55,7 @@ function NavActionRow({ row }: { row: NavRowSpec }) {
       {row.badgeCount && row.badgeCount > 0 ? (
         <CountBadge
           count={row.badgeCount}
-          label={row.badgeLabel ?? `${row.badgeCount} 项`}
+          label={row.badgeLabel ?? t('topNav.itemCountAria', { count: row.badgeCount })}
           className="mbot-nav-row__badge"
         />
       ) : null}
@@ -65,16 +68,16 @@ function buildOptionalShortcutRows(props: SidebarTopNavProps): NavRowSpec[] {
   const candidates: NavRowSpec[] = [
     {
       id: 'import-sessions',
-      label: '导入会话',
+      label: i18n.t('sidebar:rail.importSessions'),
       icon: Download,
       active: false,
       badgeCount: props.unimportedCount,
-      badgeLabel: `${props.unimportedCount} 个未导入外部会话`,
+      badgeLabel: i18n.t('sidebar:topNav.unimportedBadgeAria', { count: props.unimportedCount }),
       onClick: props.onOpenImportModal,
     },
     {
       id: 'routines',
-      label: '定时任务',
+      label: i18n.t('sidebar:rail.routines'),
       icon: Clock,
       active: props.activeNav === 'routines',
       onClick: () => props.onSelectNav('routines'),
@@ -84,6 +87,7 @@ function buildOptionalShortcutRows(props: SidebarTopNavProps): NavRowSpec[] {
 }
 
 export function SidebarTopNav(props: SidebarTopNavProps) {
+  const { t } = useTranslation('sidebar');
   const { searchOpenSignal = 0 } = props;
   useEffect(() => {
     if (searchOpenSignal > 0 && typeof window !== 'undefined') {
@@ -93,7 +97,7 @@ export function SidebarTopNav(props: SidebarTopNavProps) {
 
   const newChatRow: NavRowSpec = {
     id: 'new-collab',
-    label: '新建对话',
+    label: t('topNav.newChat'),
     icon: CirclePlus,
     active: props.activeNav === 'chat' && props.activeConversationId === null,
     shortcutHint: '⌘N',
@@ -101,7 +105,7 @@ export function SidebarTopNav(props: SidebarTopNavProps) {
   };
   const hubRow: NavRowSpec = {
     id: 'partners-hub',
-    label: '伙伴与能力中心',
+    label: t('topNav.partnersHub'),
     icon: Blocks,
     active: props.activeNav === 'settings' || props.activeNav === 'partners',
     onClick: () => props.onSelectNav('partners'),
@@ -109,7 +113,7 @@ export function SidebarTopNav(props: SidebarTopNavProps) {
   const shortcutRows = buildOptionalShortcutRows(props);
 
   return (
-    <nav className="mbot-top-nav" aria-label="工作台主导航">
+    <nav className="mbot-top-nav" aria-label={t('topNav.navAria')}>
       <NavActionRow row={newChatRow} />
       <NavActionRow row={hubRow} />
       <AttentionInboxButton />

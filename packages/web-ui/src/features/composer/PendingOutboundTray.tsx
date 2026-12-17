@@ -5,6 +5,8 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../../store/pendingOutboundStore.ts, ./pendingOutboundTray.css.
  */
 import { useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import {
   removePendingOutbound,
@@ -33,26 +35,28 @@ interface PendingOutboundRowProps {
 function resolvePreviewText(item: PendingOutboundItem): string {
   const trimmed = item.displayText.trim();
   if (trimmed.length > 0) return trimmed;
-  return item.attachmentCount > 0 ? '[图片消息]' : '';
+  return item.attachmentCount > 0 ? i18n.t('composer:pendingTray.imageOnlyPreview') : '';
 }
 
 function PendingFailedActions({ item, onRetry, onEdit, onDismiss }: PendingOutboundRowProps) {
+  const { t } = useTranslation(['composer', 'common']);
   return (
     <div className="mbot-pending-row__actions">
       <button type="button" className="mbot-pending-btn mbot-pending-btn--retry" data-testid="pending-retry-btn" onClick={() => onRetry(item)}>
-        重试
+        {t('common:retry')}
       </button>
       <button type="button" className="mbot-pending-btn mbot-pending-btn--edit" data-testid="pending-edit-btn" onClick={() => onEdit(item)}>
-        编辑
+        {t('common:edit')}
       </button>
       <button type="button" className="mbot-pending-btn mbot-pending-btn--dismiss" data-testid="pending-dismiss-btn" onClick={() => onDismiss(item)}>
-        移除
+        {t('composer:pendingTray.dismiss')}
       </button>
     </div>
   );
 }
 
 function PendingOutboundRow({ item, onRetry, onEdit, onDismiss }: PendingOutboundRowProps) {
+  const { t } = useTranslation('composer');
   const preview = resolvePreviewText(item);
   const isFailed = item.status === 'failed';
   const rowClass = isFailed ? 'mbot-pending-row mbot-pending-row--failed' : 'mbot-pending-row';
@@ -61,15 +65,15 @@ function PendingOutboundRow({ item, onRetry, onEdit, onDismiss }: PendingOutboun
     <div className={rowClass} role="listitem" data-testid="pending-outbound-row" data-client-msg-id={item.clientMsgId} data-status={item.status}>
       <div className="mbot-pending-row__main">
         {isFailed ? (
-          <span className="mbot-pending-row__badge mbot-pending-row__badge--failed">发送失败</span>
+          <span className="mbot-pending-row__badge mbot-pending-row__badge--failed">{t('pendingTray.failedBadge')}</span>
         ) : (
           <>
             <span className="mbot-pending-row__spinner" aria-hidden="true" />
-            <span className="mbot-pending-row__badge mbot-pending-row__badge--dispatching">待发 · 派发中</span>
+            <span className="mbot-pending-row__badge mbot-pending-row__badge--dispatching">{t('pendingTray.dispatchingBadge')}</span>
           </>
         )}
         <span className="mbot-pending-row__preview" title={preview}>{preview}</span>
-        {item.attachmentCount > 0 ? <span className="mbot-pending-row__attach">{item.attachmentCount} 张图片</span> : null}
+        {item.attachmentCount > 0 ? <span className="mbot-pending-row__attach">{t('pendingTray.imageCount', { count: item.attachmentCount })}</span> : null}
         {isFailed && item.errorMessage ? (
           <span className="mbot-pending-row__error" title={item.errorMessage}>{item.errorMessage}</span>
         ) : null}
@@ -80,6 +84,7 @@ function PendingOutboundRow({ item, onRetry, onEdit, onDismiss }: PendingOutboun
 }
 
 export function PendingOutboundTray({ conversationId, threadId = null, compact = false, itemsOverride }: PendingOutboundTrayProps) {
+  const { t } = useTranslation('composer');
   const normalizedThreadId = threadId ?? null;
   const scopeKey = toScopeKey(conversationId, normalizedThreadId);
   const storeItems = usePendingOutboundItems(scopeKey);
@@ -104,7 +109,7 @@ export function PendingOutboundTray({ conversationId, threadId = null, compact =
 
   const trayClass = compact ? 'mbot-pending-tray mbot-pending-tray--compact' : 'mbot-pending-tray';
   return (
-    <section className={trayClass} data-testid="pending-outbound-tray" role="status" aria-live="polite" aria-label="待发送消息">
+    <section className={trayClass} data-testid="pending-outbound-tray" role="status" aria-live="polite" aria-label={t('pendingTray.sectionAria')}>
       <div className="mbot-pending-tray__list" role="list">
         {items.map((item) => (
           <PendingOutboundRow key={item.clientMsgId} item={item} onRetry={handleRetry} onEdit={handleEdit} onDismiss={handleDismiss} />

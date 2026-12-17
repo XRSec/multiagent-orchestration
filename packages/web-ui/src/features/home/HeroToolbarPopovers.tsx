@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../model-selector/index.ts, ./homeModel.ts, ./homePopovers.css.
  */
 import { useEffect, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, FolderOpen, FolderPlus, Globe, RotateCcw, Settings2, ShieldAlert, Terminal, Trash2, type LucideIcon } from 'lucide-react';
+import '../../i18n/index.ts';
 import type { ProjectSummary } from '../../api/projectsClient.ts';
 import { Badge, Button, Input } from '../../components/ui/index.ts';
 import type { PermissionMode } from '../../types/index.ts';
@@ -55,6 +57,7 @@ function WorkspaceRowActions({
   onEditProject?: (project: ProjectSummary) => void;
   onRemove?: (cwd: string) => void;
 }) {
+  const { t } = useTranslation('home');
   const canRemove = Boolean(onRemove && opt.cwd.trim() !== '.');
   return (
     <>
@@ -62,8 +65,8 @@ function WorkspaceRowActions({
         <button
           type="button"
           className="mbot-hero-cwd-row__gear"
-          aria-label={`项目设置 ${matchedProject.name}`}
-          title={`编辑项目设置：${matchedProject.name}`}
+          aria-label={t('popover.projectSettingsAria', { name: matchedProject.name })}
+          title={t('popover.projectSettingsTitle', { name: matchedProject.name })}
           data-testid="hero-workspace-edit-project-btn"
           onClick={(e) => {
             e.stopPropagation();
@@ -77,8 +80,8 @@ function WorkspaceRowActions({
         <button
           type="button"
           className="mbot-hero-cwd-row__remove"
-          aria-label={`移除项目文件夹 ${opt.basename}`}
-          title={`从候选列表移除 ${opt.cwd}`}
+          aria-label={t('popover.removeFolderAria', { name: opt.basename })}
+          title={t('popover.removeFolderTitle', { cwd: opt.cwd })}
           data-testid="hero-workspace-remove-btn"
           onClick={(e) => {
             e.stopPropagation();
@@ -165,9 +168,10 @@ function WorkspacePopoverHeader({
   hiddenCount: number;
   onRestoreHidden?: () => void;
 }) {
+  const { t } = useTranslation('home');
   return (
     <div className="mbot-hero-popover__head">
-      <span className="mbot-hero-popover__title">📁 工作目录</span>
+      <span className="mbot-hero-popover__title">{t('popover.workspaceTitle')}</span>
       <div className="mbot-hero-popover__head-meta">
         {hiddenCount > 0 && onRestoreHidden ? (
           <button
@@ -177,10 +181,10 @@ function WorkspacePopoverHeader({
             onClick={onRestoreHidden}
           >
             <RotateCcw size={11} aria-hidden="true" />
-            <span>恢复 ({hiddenCount})</span>
+            <span>{t('popover.restoreHidden', { count: hiddenCount })}</span>
           </button>
         ) : null}
-        <Badge tone="neutral" size="xs" mono>{optionCount} 个候选</Badge>
+        <Badge tone="neutral" size="xs" mono>{t('popover.optionCount', { count: optionCount })}</Badge>
       </div>
     </div>
   );
@@ -192,20 +196,21 @@ function WorkspacePopoverFooter({
   customPath: string; onChangeCustomPath: (val: string) => void;
   onApplyCustom: () => void; onCreateProject?: () => void;
 }) {
+  const { t } = useTranslation('home');
   return (
     <>
       <div className="mbot-hero-popover__custom">
         <Input
-          size="sm" value={customPath} placeholder="输入自定义本地工作目录路径…" aria-label="自定义工作目录路径"
+          size="sm" value={customPath} placeholder={t('popover.customPathPlaceholder')} aria-label={t('popover.customPathAria')}
           onChange={(e) => onChangeCustomPath(e.target.value)}
           onKeyDown={(e) => (e.key === 'Enter' ? (e.preventDefault(), onApplyCustom()) : undefined)}
         />
-        <Button variant="secondary" size="sm" disabled={!customPath.trim()} onClick={onApplyCustom}>应用</Button>
+        <Button variant="secondary" size="sm" disabled={!customPath.trim()} onClick={onApplyCustom}>{t('popover.applyCustomPath')}</Button>
       </div>
       {onCreateProject ? (
         <Button variant="secondary" size="sm" data-testid="hero-workspace-new-project-btn" onClick={onCreateProject}>
           <FolderPlus size={13} aria-hidden="true" />
-          <span>+ 新建项目…</span>
+          <span>{t('popover.newProjectBtn')}</span>
         </Button>
       ) : null}
     </>
@@ -213,6 +218,7 @@ function WorkspacePopoverFooter({
 }
 
 export function WorkspacePopover(props: WorkspacePopoverProps) {
+  const { t } = useTranslation('home');
   const { options, activeCwd, placement = 'top-left', hiddenCount = 0 } = props;
   const [customPath, setCustomPath] = useState('');
   const applyCustom = () => {
@@ -226,7 +232,7 @@ export function WorkspacePopover(props: WorkspacePopoverProps) {
     : 'mbot-hero-popover mbot-hero-popover--wide';
 
   return (
-    <div className={popoverClass} role="dialog" aria-label="切换工作目录">
+    <div className={popoverClass} role="dialog" aria-label={t('popover.workspaceDialogAria')}>
       <WorkspacePopoverHeader optionCount={options.length} hiddenCount={hiddenCount} onRestoreHidden={props.onRestoreHidden} />
       <div className="mbot-hero-popover__list">
         {options.map((opt) => (
@@ -249,10 +255,14 @@ export function WorkspacePopover(props: WorkspacePopoverProps) {
   );
 }
 
-const FULL_ACCESS_ITEMS: ReadonlyArray<{ icon: LucideIcon; title: string; description: string }> = [
-  { icon: FolderOpen, title: '工作区外文件访问与编辑', description: '常规操作直接允许，并支持读取或修改工作区外文件。' },
-  { icon: Terminal, title: '终端与联网命令执行', description: '无需逐次审批即可运行本地脚本、构建命令与联网工具。' },
-  { icon: Globe, title: '自主外部资源调用', description: '允许代理自主拉取外部依赖与网络请求。' },
+const FULL_ACCESS_ITEMS: ReadonlyArray<{
+  icon: LucideIcon;
+  titleKey: 'popover.fullAccess.outsideFilesTitle' | 'popover.fullAccess.terminalNetTitle' | 'popover.fullAccess.externalFetchTitle';
+  descKey: 'popover.fullAccess.outsideFilesDesc' | 'popover.fullAccess.terminalNetDesc' | 'popover.fullAccess.externalFetchDesc';
+}> = [
+  { icon: FolderOpen, titleKey: 'popover.fullAccess.outsideFilesTitle', descKey: 'popover.fullAccess.outsideFilesDesc' },
+  { icon: Terminal, titleKey: 'popover.fullAccess.terminalNetTitle', descKey: 'popover.fullAccess.terminalNetDesc' },
+  { icon: Globe, titleKey: 'popover.fullAccess.externalFetchTitle', descKey: 'popover.fullAccess.externalFetchDesc' },
 ];
 
 function FullAccessConfirmView({
@@ -262,29 +272,30 @@ function FullAccessConfirmView({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const { t } = useTranslation(['home', 'common']);
   return (
-    <div className="mbot-hero-popover mbot-hero-popover--wide" role="dialog" aria-label="确认开启完全访问模式">
+    <div className="mbot-hero-popover mbot-hero-popover--wide" role="dialog" aria-label={t('home:popover.fullAccess.dialogAria')}>
       <div className="mbot-hero-popover__head">
         <span className="mbot-hero-popover__title mbot-perm-confirm__title">
           <ShieldAlert size={14} aria-hidden="true" />
-          <span>确认开启完全访问</span>
+          <span>{t('home:popover.fullAccess.title')}</span>
         </span>
       </div>
       <div className="mbot-perm-confirm__list">
-        {FULL_ACCESS_ITEMS.map(({ icon: Icon, title, description }) => (
-          <div key={title} className="mbot-perm-confirm__item">
+        {FULL_ACCESS_ITEMS.map(({ icon: Icon, titleKey, descKey }) => (
+          <div key={titleKey} className="mbot-perm-confirm__item">
             <Icon size={15} className="mbot-perm-confirm__icon" aria-hidden="true" />
             <div className="mbot-perm-confirm__text">
-              <div className="mbot-perm-confirm__item-title">{title}</div>
-              <div className="mbot-perm-confirm__item-desc">{description}</div>
+              <div className="mbot-perm-confirm__item-title">{t(`home:${titleKey}`)}</div>
+              <div className="mbot-perm-confirm__item-desc">{t(`home:${descKey}`)}</div>
             </div>
           </div>
         ))}
       </div>
-      <p className="mbot-perm-confirm__note">内置极高风险破坏性操作仍受安全边界约束，建议仅在受信任代码库或沙箱中启用。</p>
+      <p className="mbot-perm-confirm__note">{t('home:popover.fullAccess.note')}</p>
       <div className="mbot-perm-confirm__actions">
-        <Button variant="ghost" size="sm" onClick={onCancel}>取消</Button>
-        <Button variant="cta" size="sm" onClick={onConfirm}>确认开启完全访问</Button>
+        <Button variant="ghost" size="sm" onClick={onCancel}>{t('common:cancel')}</Button>
+        <Button variant="cta" size="sm" onClick={onConfirm}>{t('home:popover.fullAccess.confirmBtn')}</Button>
       </div>
     </div>
   );
@@ -297,6 +308,7 @@ export function PermissionModePopover({
   value: PermissionMode;
   onSelect: (mode: PermissionMode) => void;
 }) {
+  const { t } = useTranslation('home');
   const [confirmingBypass, setConfirmingBypass] = useState(false);
 
   if (confirmingBypass) {
@@ -309,15 +321,15 @@ export function PermissionModePopover({
   }
 
   return (
-    <div className="mbot-hero-popover mbot-hero-popover--wide" role="dialog" aria-label="会话工具权限档位">
+    <div className="mbot-hero-popover mbot-hero-popover--wide" role="dialog" aria-label={t('popover.permissionDialogAria')}>
       <div className="mbot-hero-popover__head">
-        <span className="mbot-hero-popover__title">🛡️ 会话权限策略</span>
+        <span className="mbot-hero-popover__title">{t('popover.permissionTitle')}</span>
         <Badge tone={value === 'bypass' ? 'warn' : 'neutral'} size="xs">{PERMISSION_MODE_META[value].short}</Badge>
       </div>
       <div className="mbot-hero-popover__list">
         <PermissionModeOptionList
           value={value}
-          ariaLabel="会话工具权限档位"
+          ariaLabel={t('popover.permissionDialogAria')}
           onSelectMode={(mode) => {
             const res = resolvePermissionModeSelection(value, mode);
             if (res.needsFullAccessConfirm) setConfirmingBypass(true);

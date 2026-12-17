@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../composer/*, ../model-selector/*, ./HeroToolbarPopovers.tsx.
  */
 import { useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, FolderOpen, Ghost, X } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { Button } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { AttachmentStrip, ComposerAddButton, ComposerLinkRefStrip, ComposerRichEditor, ComposerSendButton, MentionPicker, SlashCommandPalette } from '../composer/index.ts';
@@ -37,6 +39,7 @@ function HeroActivePopoverLayer({ controller }: { controller: ReturnType<typeof 
 }
 
 function HeroAddActionButton({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const { t } = useTranslation('home');
   const { workspace, activePopover, togglePopover, closePopover } = controller;
   return (
     <ComposerAddButton
@@ -55,8 +58,8 @@ function HeroAddActionButton({ controller }: { controller: ReturnType<typeof use
       extraActions={[
         {
           id: 'workspace',
-          label: '切换工作目录',
-          subtitle: `当前 · ${workspace.cwdBasename}`,
+          label: t('composer.switchWorkspace'),
+          subtitle: t('composer.currentWorkspace', { name: workspace.cwdBasename }),
           icon: FolderOpen,
           onSelect: () => togglePopover('workspace'),
         },
@@ -66,6 +69,7 @@ function HeroAddActionButton({ controller }: { controller: ReturnType<typeof use
 }
 
 function HeroToolbarLeftPills({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const { t } = useTranslation('home');
   const { selection, activePopover, togglePopover, ephemeral, toggleEphemeral } = controller;
   const PermIcon = PERMISSION_MODE_ICONS[selection.permissionMode];
   const permMeta = PERMISSION_MODE_META[selection.permissionMode];
@@ -80,7 +84,7 @@ function HeroToolbarLeftPills({ controller }: { controller: ReturnType<typeof us
         type="button"
         className={permBtnClass}
         aria-expanded={activePopover === 'permission'}
-        aria-label={`切换工具权限模式：${permMeta.label}`}
+        aria-label={t('composer.switchPermissionAria', { label: permMeta.label })}
         title={permMeta.label}
         onClick={() => togglePopover('permission')}
       >
@@ -92,13 +96,13 @@ function HeroToolbarLeftPills({ controller }: { controller: ReturnType<typeof us
         type="button"
         className={ephemeralBtnClass}
         aria-pressed={ephemeralActive}
-        aria-label={ephemeralActive ? '已开启临时会话：不计入记忆整理，仍享伴生与蒸馏' : '开启临时会话：不计入记忆整理，仍享伴生与蒸馏'}
-        title="不计入记忆整理，仍享伴生与蒸馏"
+        aria-label={t(ephemeralActive ? 'composer.ephemeralAriaActive' : 'composer.ephemeralAriaInactive')}
+        title={t('composer.ephemeralTitle')}
         data-testid="hero-ephemeral-toggle"
         onClick={toggleEphemeral}
       >
         <Ghost size={13} aria-hidden="true" />
-        <span className="mbot-hero-pill__label">临时会话</span>
+        <span className="mbot-hero-pill__label">{t('composer.ephemeralLabel')}</span>
       </button>
       <HeroDeviceSelector />
     </div>
@@ -124,6 +128,7 @@ function buildHeroPartnerPicker(selection: ReturnType<typeof useHeroComposerStat
 }
 
 function HeroToolbarRightActions({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
+  const { t } = useTranslation('home');
   const { selection, closePopover } = controller;
   const partnerPicker = useMemo(() => buildHeroPartnerPicker(selection), [
     selection.selectablePartners,
@@ -153,7 +158,7 @@ function HeroToolbarRightActions({ controller }: { controller: ReturnType<typeof
       <ComposerSendButton
         canSend={controller.canSend}
         sending={controller.submitting}
-        sendLabel="立即创建协作并发送"
+        sendLabel={t('composer.sendLabel')}
         onSend={() => void controller.handleSubmit()}
       />
     </div>
@@ -182,13 +187,9 @@ function resolveHeroPlaceholder(
 ): string {
   const isGroup = selection.mode === 'group' || selection.selectedIds.length >= 2;
   if (isMobileTouch) {
-    return isGroup
-      ? '描述多智能体协作目标，输入 @ 点名特定伙伴或 @all 广播'
-      : '输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同';
+    return i18n.t(isGroup ? 'home:composer.placeholderGroupMobile' : 'home:composer.placeholderDmMobile');
   }
-  return isGroup
-    ? '描述多智能体协作目标，输入 @ 点名特定伙伴或 @all 广播 · Enter 立即发车'
-    : '输入任务目标或直接提问，输入 @ 可拉入更多伙伴协同 · Enter 立即发送';
+  return i18n.t(isGroup ? 'home:composer.placeholderGroupDesktop' : 'home:composer.placeholderDmDesktop');
 }
 
 function HeroComposerPickers({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
@@ -218,6 +219,7 @@ function HeroComposerPickers({ controller }: { controller: ReturnType<typeof use
 }
 
 export function HeroComposer({ controller }: HeroComposerProps) {
+  const { t } = useTranslation('home');
   const isMobileTouch = isMobileTouchComposerRuntime();
   const placeholder = resolveHeroPlaceholder(controller.selection, isMobileTouch);
   const conversations = useDaemonStore((s) => s.conversations);
@@ -235,7 +237,7 @@ export function HeroComposer({ controller }: HeroComposerProps) {
           placeholder={placeholder}
           disabled={controller.provisioningWorktree}
           enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)}
-          ariaLabel="新建协作消息输入框"
+          ariaLabel={t('composer.inputAriaLabel')}
           skills={controller.availableSkills}
           mentionCandidates={controller.mentionCandidates}
           conversations={conversations}
@@ -249,13 +251,13 @@ export function HeroComposer({ controller }: HeroComposerProps) {
         {controller.provisioningWorktree ? (
           <div className="mbot-hero-provisioning" role="status" aria-live="polite" data-testid="hero-worktree-provisioning">
             <span className="mbot-spinner" aria-hidden="true" />
-            <span>正在创建独立 Worktree…</span>
+            <span>{t('composer.provisioningWorktree')}</span>
           </div>
         ) : null}
         {controller.submitError ? (
           <div className="mbot-composer-error" role="alert">
             <span>{controller.submitError}</span>
-            <Button variant="ghost" size="xs" iconOnly aria-label="关闭错误提示" onClick={controller.dismissError}><X size={12} /></Button>
+            <Button variant="ghost" size="xs" iconOnly aria-label={t('composer.dismissErrorAria')} onClick={controller.dismissError}><X size={12} /></Button>
           </div>
         ) : null}
         <HeroToolbar controller={controller} />

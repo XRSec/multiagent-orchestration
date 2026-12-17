@@ -5,9 +5,11 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../store/subagentRouteStore.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ChevronRight, Folder } from 'lucide-react';
 import { useConversationCompanionPresence } from '../../api/companionClient.ts';
 import { Badge } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   isSubagentPaneResolvedTerminal,
@@ -108,6 +110,7 @@ function ActiveSubagentBreadcrumbItems({
   managedRuns: readonly ManagedHarnessRunRecord[] | undefined;
   resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <>
       {panes.map((pane, idx) => {
@@ -126,7 +129,7 @@ function ActiveSubagentBreadcrumbItems({
               <button
                 type="button"
                 className="mbot-crumb mbot-crumb--link"
-                title={`返回 ${label}`}
+                title={t('header.returnLabel', { label })}
                 onClick={() => daemonStore.closeSubagentPaneFromDepth(pane.depth + 1)}
               >
                 <span className="mbot-crumb__text">{label}</span>
@@ -152,6 +155,7 @@ function RememberedSubagentBreadcrumbItems({
   resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
   onEnterSlice: (slice: readonly SubagentPaneEntry[]) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <>
       {panes.map((pane, idx) => {
@@ -164,7 +168,7 @@ function RememberedSubagentBreadcrumbItems({
               type="button"
               className="mbot-crumb mbot-crumb--remembered"
               data-testid="remembered-subagent-crumb"
-              title={`回到子代理视图：${label}`}
+              title={t('header.returnRememberedSubagent', { label })}
               onClick={() => onEnterSlice(panes.slice(0, idx + 1))}
             >
               {running ? <span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" /> : null}
@@ -178,13 +182,14 @@ function RememberedSubagentBreadcrumbItems({
 }
 
 function BreadcrumbBackButton({ targetDepth }: { targetDepth: number }) {
+  const { t } = useTranslation('chat');
   return (
     <button
       type="button"
       className="mbot-crumb-back-btn"
       data-testid="breadcrumb-back-btn"
-      aria-label="返回上一级对话"
-      title="返回上一级"
+      aria-label={t('header.backLevelAria')}
+      title={t('header.backLevelTitle')}
       onClick={() => daemonStore.closeSubagentPaneFromDepth(targetDepth)}
     >
       <ArrowLeft size={14} aria-hidden="true" />
@@ -240,12 +245,13 @@ function Level2ConvBreadcrumb({
   onToggleSwitcher: () => void;
   onSelectOption: (option: SubagentRouteOption) => void;
 }) {
+  const { t } = useTranslation('chat');
   const hasOptions = rankedOptions.length > 0;
   const cls = `mbot-crumb mbot-crumb--conv${isL3Active ? ' mbot-crumb--link' : ' mbot-crumb--current'}${!isL3Active && hasOptions ? ' mbot-crumb--switchable' : ''}`;
   const title = isL3Active
-    ? `返回主对话：${conversation.title}`
+    ? t('header.backMainTitle', { title: conversation.title })
     : hasOptions
-      ? `${conversation.title}（点击快切子代理）`
+      ? t('header.switchableTitle', { title: conversation.title })
       : conversation.title;
   return (
     <div ref={convWrapRef} className="mbot-crumb-conv-wrap">
@@ -323,8 +329,9 @@ function ProjectCrumbSegment({
 }
 
 function ConversationStatusBadge({ conversation }: { conversation: ConversationRecord }) {
-  if (conversation.trashedAt) return <Badge tone="danger" size="xs">垃圾篓</Badge>;
-  if (conversation.archivedAt) return <Badge tone="warn" size="xs">已归档</Badge>;
+  const { t } = useTranslation('chat');
+  if (conversation.trashedAt) return <Badge tone="danger" size="xs">{t('header.trashedBadge')}</Badge>;
+  if (conversation.archivedAt) return <Badge tone="warn" size="xs">{t('header.archivedBadge')}</Badge>;
   return null;
 }
 
@@ -383,22 +390,23 @@ function resolveSourceGroupBackTarget(
   if (!groupId) return null;
   const liveTitle = conversations.find((c) => c.id === groupId)?.title?.trim();
   const metaTitle = typeof conversation.meta?.sourceGroupTitle === 'string' ? conversation.meta.sourceGroupTitle.trim() : '';
-  const groupTitle = liveTitle || metaTitle || '原群聊';
+  const groupTitle = liveTitle || metaTitle || i18n.t('chat:header.sourceGroupFallback');
   const rawExt = conversation.meta?.sourceSessionExternalId;
   const sessionIdHint = typeof rawExt === 'string' && rawExt.trim() ? rawExt.trim() : null;
   return { groupId, groupTitle, sessionIdHint };
 }
 
 function SourceGroupBackButton({ target }: { target: SourceGroupBackTarget }) {
+  const { t } = useTranslation('chat');
   const title = target.sessionIdHint
-    ? `返回原群：${target.groupTitle}（会话 ${target.sessionIdHint}）`
-    : `返回原群：${target.groupTitle}`;
+    ? t('header.backSourceGroupSession', { title: target.groupTitle, sessionId: target.sessionIdHint })
+    : t('header.backSourceGroup', { title: target.groupTitle });
   return (
     <button
       type="button"
       className="mbot-crumb-back-btn"
       data-testid="source-group-back-btn"
-      aria-label="返回原群"
+      aria-label={t('header.backSourceGroupAria')}
       title={title}
       onClick={() => { void daemonStore.selectConversation(target.groupId); }}
     >
@@ -408,9 +416,10 @@ function SourceGroupBackButton({ target }: { target: SourceGroupBackTarget }) {
 }
 
 function SourceGroupCrumbSegment({ target }: { target: SourceGroupBackTarget }) {
+  const { t } = useTranslation('chat');
   const title = target.sessionIdHint
-    ? `返回原群：${target.groupTitle}（会话 ${target.sessionIdHint}）`
-    : `返回原群：${target.groupTitle}`;
+    ? t('header.backSourceGroupSession', { title: target.groupTitle, sessionId: target.sessionIdHint })
+    : t('header.backSourceGroup', { title: target.groupTitle });
   return (
     <span className="mbot-crumb-segment">
       <button
@@ -428,6 +437,7 @@ function SourceGroupCrumbSegment({ target }: { target: SourceGroupBackTarget }) 
 }
 
 export function ConversationRouteBreadcrumbs({ conversation }: ConversationRouteBreadcrumbsProps) {
+  const { t } = useTranslation('chat');
   const conversations = useDaemonStore((s) => s.conversations);
   const { activeTurns, managedRuns, resolvedStatuses, rankedOptions, route } = useBreadcrumbRouteData(conversation);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -452,7 +462,7 @@ export function ConversationRouteBreadcrumbs({ conversation }: ConversationRoute
   };
 
   return (
-    <nav className="mbot-breadcrumbs" aria-label="会话路由面包屑" data-testid="conversation-breadcrumbs">
+    <nav className="mbot-breadcrumbs" aria-label={t('header.breadcrumbsAria')} data-testid="conversation-breadcrumbs">
       {activeLast ? <BreadcrumbBackButton targetDepth={activeLast.depth} /> : sourceGroup ? <SourceGroupBackButton target={sourceGroup} /> : null}
       {sourceGroup ? <SourceGroupCrumbSegment target={sourceGroup} /> : <ProjectCrumbSegment conversation={conversation} cwd={projectCrumb.title} label={projectCrumb.label} />}
       <Level2ConvBreadcrumb

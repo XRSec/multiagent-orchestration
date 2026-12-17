@@ -6,6 +6,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { MessageSquarePlus } from 'lucide-react';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey } from '../../types/index.ts';
@@ -208,13 +209,14 @@ interface SelectionToolbarPillProps {
 function SelectionToolbarPill({
   pillRef, anchor, pillWidth, mobileDock, showSideAsk, onInteractStart, onAddToChat, onSideAsk,
 }: SelectionToolbarPillProps) {
+  const { t } = useTranslation('chat');
   const cls = mobileDock ? 'mbot-selection-toolbar mbot-selection-toolbar--mobile-dock' : 'mbot-selection-toolbar';
   return (
     <div
       ref={pillRef}
       className={cls}
       role="toolbar"
-      aria-label="文字选中快捷操作"
+      aria-label={t('quote.toolbarAria')}
       data-testid="selection-quote-toolbar"
       onMouseDown={(e) => { onInteractStart(); e.preventDefault(); }}
       onTouchStart={onInteractStart}
@@ -223,13 +225,13 @@ function SelectionToolbarPill({
     >
       <button type="button" className="mbot-selection-toolbar__btn" data-testid="selection-add-to-chat-btn" onClick={onAddToChat}>
         <MessageSquarePlus size={14} aria-hidden="true" />
-        <span>添加到对话</span>
+        <span>{t('quote.addToChat')}</span>
       </button>
       {showSideAsk ? (
         <>
           <span className="mbot-selection-toolbar__divider" aria-hidden="true" />
           <button type="button" className="mbot-selection-toolbar__btn" data-testid="selection-side-ask-btn" onClick={onSideAsk}>
-            <span>侧边追问</span>
+            <span>{t('quote.sideAsk')}</span>
           </button>
         </>
       ) : null}

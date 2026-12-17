@@ -4,7 +4,9 @@
  * Exports/Usage: Export SidebarSubagentTree and SidebarSubagentTreeProps from './SidebarSubagentTree.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ./sidebarSubagentTree.ts, ../../types/index.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { Check } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { SubagentPaneEntry } from '../../types/index.ts';
 import { isSubagentNodeActive, type SidebarSubagentNode } from './sidebarSubagentTree.ts';
@@ -17,26 +19,27 @@ export interface SidebarSubagentTreeProps {
 }
 
 function SubagentNodeStatusIcon({ status }: { status: SidebarSubagentNode['status'] }) {
+  const { t } = useTranslation('sidebar');
   if (status === 'completed') {
     return (
-      <span className="mbot-subagent-tree__status mbot-subagent-tree__status--completed" aria-label="已完成">
+      <span className="mbot-subagent-tree__status mbot-subagent-tree__status--completed" aria-label={t('subagent.statusCompleted')}>
         <Check size={10} strokeWidth={2.4} aria-hidden="true" />
       </span>
     );
   }
   if (status === 'failed') {
-    return <span className="mbot-subagent-tree__status mbot-subagent-tree__status--failed" aria-label="失败" />;
+    return <span className="mbot-subagent-tree__status mbot-subagent-tree__status--failed" aria-label={t('subagent.statusFailed')} />;
   }
   return (
     <span
       className="mbot-subagent-tree__status mbot-subagent-tree__status--running mbot-thinking-pulse"
-      aria-label="运行中"
+      aria-label={t('subagent.statusRunning')}
     />
   );
 }
 
 function formatNodeMetaHint(node: SidebarSubagentNode): string | null {
-  if (node.toolCount > 0) return `${node.toolCount}步`;
+  if (node.toolCount > 0) return i18n.t('sidebar:subagent.stepCount', { count: node.toolCount });
   if (!node.modelLabel) return null;
   const compact = node.modelLabel
     .replace(/\[1m\]$/i, '')
@@ -77,11 +80,12 @@ function SubagentTreeNodeItem({
   openPanes: readonly SubagentPaneEntry[];
   onSelectConversation: (conversationId: string) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const active = isSubagentNodeActive(node, openPanes);
   const metaHint = formatNodeMetaHint(node);
   const harnessTag = node.brokerManaged ? formatHarnessTag(node.harness) : null;
   const showSubtitle = Boolean(node.title && node.title !== node.roleLabel);
-  const brokerHint = node.brokerManaged ? ' [Broker 托管]' : '';
+  const brokerHint = node.brokerManaged ? t('subagent.brokerManagedTag') : '';
   const fullTooltip = `${showSubtitle ? `${node.roleLabel} · ${node.title}` : node.roleLabel}${brokerHint}`;
   const testId = node.managedRunId ? `sidebar-managed-node-${node.managedRunId}` : `sidebar-subagent-node-L${node.depth}`;
 
@@ -98,7 +102,7 @@ function SubagentTreeNodeItem({
         <SubagentNodeStatusIcon status={node.status} />
         <span className="mbot-subagent-tree__labels">
           <span className="mbot-subagent-tree__role">{node.roleLabel}</span>
-          {harnessTag ? <span className="mbot-subagent-tree__broker-pill" title="Broker 托管子 Harness">{harnessTag}</span> : null}
+          {harnessTag ? <span className="mbot-subagent-tree__broker-pill" title={t('subagent.brokerManagedTooltip')}>{harnessTag}</span> : null}
           {showSubtitle ? <span className="mbot-subagent-tree__title">{node.title}</span> : null}
         </span>
         {metaHint ? <span className="mbot-subagent-tree__meta">{metaHint}</span> : null}
@@ -129,12 +133,13 @@ function SidebarSubagentTreeList({
   onSelectConversation: (conversationId: string) => void;
   nested?: boolean;
 }) {
+  const { t } = useTranslation('sidebar');
   if (nodes.length === 0) return null;
   return (
     <ul
       className={`mbot-subagent-tree${nested ? ' mbot-subagent-tree--nested' : ''}`}
       role="list"
-      aria-label={nested ? '嵌套子代理' : '子代理列表'}
+      aria-label={t(nested ? 'subagent.nestedListAria' : 'subagent.listAria')}
     >
       {nodes.map((node) => (
         <SubagentTreeNodeItem

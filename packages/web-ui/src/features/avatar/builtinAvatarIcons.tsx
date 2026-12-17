@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ./avatarValue.ts.
  */
 import type { ReactNode } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import type { BuiltinAvatarIconId } from './avatarValue.ts';
 
 export type AvatarIconCategoryId = 'core' | 'dev' | 'intel' | 'platform';
@@ -16,37 +17,37 @@ export interface BuiltinAvatarIconMeta {
 }
 
 export const AVATAR_ICON_CATEGORIES: readonly { readonly id: AvatarIconCategoryId; readonly label: string }[] = [
-  { id: 'core', label: '核心与协作' },
-  { id: 'dev', label: '工程与运维' },
-  { id: 'intel', label: '研究与情报' },
-  { id: 'platform', label: '终端与通信' },
+  { id: 'core', get label() { return i18n.t('common:avatar.categories.core'); } },
+  { id: 'dev', get label() { return i18n.t('common:avatar.categories.dev'); } },
+  { id: 'intel', get label() { return i18n.t('common:avatar.categories.intel'); } },
+  { id: 'platform', get label() { return i18n.t('common:avatar.categories.platform'); } },
 ];
 
 export const BUILTIN_AVATAR_ICON_META: readonly BuiltinAvatarIconMeta[] = [
-  { id: 'mbot', label: 'MBot', category: 'core' },
-  { id: 'orchestrator', label: '总控编排', category: 'core' },
-  { id: 'dispatch', label: '任务调度', category: 'core' },
-  { id: 'group', label: '群聊协作', category: 'core' },
-  { id: 'aura', label: 'Aura', category: 'core' },
-  { id: 'rocket', label: '发布推进', category: 'core' },
-  { id: 'code', label: '代码开发', category: 'dev' },
-  { id: 'terminal', label: '终端命令', category: 'dev' },
-  { id: 'server', label: '运维服务', category: 'dev' },
-  { id: 'tunnel', label: '隧道穿透', category: 'dev' },
-  { id: 'shield', label: '安全守护', category: 'dev' },
-  { id: 'audit', label: '审计校验', category: 'dev' },
-  { id: 'gemini', label: 'Gemini', category: 'intel' },
-  { id: 'spark', label: '速查灵感', category: 'intel' },
-  { id: 'github', label: 'GitHub', category: 'intel' },
-  { id: 'x', label: 'X 情报', category: 'intel' },
-  { id: 'xiaohongshu', label: '小红书', category: 'intel' },
-  { id: 'book', label: '知识文档', category: 'intel' },
-  { id: 'android', label: 'Android', category: 'platform' },
-  { id: 'desktop', label: '桌面端', category: 'platform' },
-  { id: 'protocol', label: '协议栈', category: 'platform' },
-  { id: 'bridge', label: '桥接器', category: 'platform' },
-  { id: 'browser', label: '浏览器', category: 'platform' },
-  { id: 'mail', label: '邮件通知', category: 'platform' },
+  { id: 'mbot', get label() { return i18n.t('common:avatar.icons.mbot'); }, category: 'core' },
+  { id: 'orchestrator', get label() { return i18n.t('common:avatar.icons.orchestrator'); }, category: 'core' },
+  { id: 'dispatch', get label() { return i18n.t('common:avatar.icons.dispatch'); }, category: 'core' },
+  { id: 'group', get label() { return i18n.t('common:avatar.icons.group'); }, category: 'core' },
+  { id: 'aura', get label() { return i18n.t('common:avatar.icons.aura'); }, category: 'core' },
+  { id: 'rocket', get label() { return i18n.t('common:avatar.icons.rocket'); }, category: 'core' },
+  { id: 'code', get label() { return i18n.t('common:avatar.icons.code'); }, category: 'dev' },
+  { id: 'terminal', get label() { return i18n.t('common:avatar.icons.terminal'); }, category: 'dev' },
+  { id: 'server', get label() { return i18n.t('common:avatar.icons.server'); }, category: 'dev' },
+  { id: 'tunnel', get label() { return i18n.t('common:avatar.icons.tunnel'); }, category: 'dev' },
+  { id: 'shield', get label() { return i18n.t('common:avatar.icons.shield'); }, category: 'dev' },
+  { id: 'audit', get label() { return i18n.t('common:avatar.icons.audit'); }, category: 'dev' },
+  { id: 'gemini', get label() { return i18n.t('common:avatar.icons.gemini'); }, category: 'intel' },
+  { id: 'spark', get label() { return i18n.t('common:avatar.icons.spark'); }, category: 'intel' },
+  { id: 'github', get label() { return i18n.t('common:avatar.icons.github'); }, category: 'intel' },
+  { id: 'x', get label() { return i18n.t('common:avatar.icons.x'); }, category: 'intel' },
+  { id: 'xiaohongshu', get label() { return i18n.t('common:avatar.icons.xiaohongshu'); }, category: 'intel' },
+  { id: 'book', get label() { return i18n.t('common:avatar.icons.book'); }, category: 'intel' },
+  { id: 'android', get label() { return i18n.t('common:avatar.icons.android'); }, category: 'platform' },
+  { id: 'desktop', get label() { return i18n.t('common:avatar.icons.desktop'); }, category: 'platform' },
+  { id: 'protocol', get label() { return i18n.t('common:avatar.icons.protocol'); }, category: 'platform' },
+  { id: 'bridge', get label() { return i18n.t('common:avatar.icons.bridge'); }, category: 'platform' },
+  { id: 'browser', get label() { return i18n.t('common:avatar.icons.browser'); }, category: 'platform' },
+  { id: 'mail', get label() { return i18n.t('common:avatar.icons.mail'); }, category: 'platform' },
 ];
 
 interface IconShapeSpec {

@@ -5,9 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./permissionFeedbackModel.ts, ./composerQueue.css.
  */
 import type { CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ShieldAlert } from 'lucide-react';
+import '../../i18n/index.ts';
 import type { PermissionTicketRecord } from '../../types/index.ts';
-import { PERMISSION_DECLINE_FEEDBACK_HINT } from './permissionFeedbackModel.ts';
 import './composerQueue.css';
 
 export interface PermissionFeedbackBannerProps {
@@ -45,19 +46,20 @@ export function PermissionFeedbackBanner({
   declineOnSend,
   onToggleDeclineOnSend,
 }: PermissionFeedbackBannerProps) {
+  const { t } = useTranslation('composer');
   if (!ticket || ticket.status !== 'pending') return null;
 
-  const displayPartner = partnerName.trim() || ticket.partnerId || '伙伴';
+  const displayPartner = partnerName.trim() || ticket.partnerId || t('partner.fallback');
   const hintText = declineOnSend
-    ? PERMISSION_DECLINE_FEEDBACK_HINT
-    : '已关闭发送时拒绝，消息将仅排队发送并保留待审批权限';
+    ? t('permissionFeedback.declineHint')
+    : t('permissionFeedback.keepPendingHint');
 
   return (
     <div
       className="mbot-message-edit-banner"
       style={BANNER_STYLE}
       role="region"
-      aria-label="待审批权限反馈提示"
+      aria-label={t('permissionFeedback.bannerAria')}
       data-testid="permission-feedback-banner"
       data-permission-id={ticket.requestId}
     >
@@ -65,7 +67,7 @@ export function PermissionFeedbackBanner({
         <div className="mbot-message-edit-banner__info">
           <ShieldAlert size={13} aria-hidden="true" style={{ color: 'var(--status-warn)', flexShrink: 0 }} />
           <span className="mbot-message-edit-banner__label" title={ticket.summary || ticket.toolName}>
-            待审批：{displayPartner} 请求 {ticket.toolName}
+            {t('permissionFeedback.pendingLine', { partner: displayPartner, tool: ticket.toolName })}
           </span>
         </div>
         <div className="mbot-message-edit-banner__actions">
@@ -74,10 +76,10 @@ export function PermissionFeedbackBanner({
               type="checkbox"
               checked={declineOnSend}
               data-testid="permission-feedback-toggle"
-              aria-label="发送时拒绝本次权限并作为反馈"
+              aria-label={t('permissionFeedback.toggleAria')}
               onChange={(ev) => onToggleDeclineOnSend(ev.target.checked)}
             />
-            <span>发送时拒绝并反馈</span>
+            <span>{t('permissionFeedback.toggleLabel')}</span>
           </label>
         </div>
       </div>

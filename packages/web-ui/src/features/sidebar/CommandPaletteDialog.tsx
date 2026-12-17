@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/searchClient.ts, ../../store/daemonStore.ts, ./commandPaletteArchived.tsx.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Archive, Loader2, Search, X } from 'lucide-react';
+import '../../i18n/index.ts';
 import { hasNonEmptySearchQuery, searchDaemon, type SearchHit } from '../../api/searchClient.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { summarizeAttentionInbox } from '../attention/index.ts';
@@ -49,14 +51,15 @@ function tabButtonStyle(active: boolean) {
 }
 
 function CommandPaletteTabBar({ tab, archivedCount, onTabChange }: { tab: PaletteTabMode; archivedCount: number; onTabChange: (next: PaletteTabMode) => void }) {
+  const { t } = useTranslation('sidebar');
   return (
-    <div style={TAB_BAR_STYLE} role="tablist" aria-label="命令面板视图模式">
+    <div style={TAB_BAR_STYLE} role="tablist" aria-label={t('cmdk.tablistAria')}>
       <button type="button" role="tab" aria-selected={tab === 'all'} data-testid="cmdk-tab-all" style={tabButtonStyle(tab === 'all')} onClick={() => onTabChange('all')}>
-        <span>全部</span>
+        <span>{t('cmdk.tabAll')}</span>
       </button>
       <button type="button" role="tab" aria-selected={tab === 'archived'} data-testid="cmdk-tab-archived" style={tabButtonStyle(tab === 'archived')} onClick={() => onTabChange('archived')}>
         <Archive size={12} aria-hidden="true" />
-        <span>归档{archivedCount > 0 ? ` (${archivedCount})` : ''}</span>
+        <span>{t('cmdk.tabArchived')}{archivedCount > 0 ? ` (${archivedCount})` : ''}</span>
       </button>
     </div>
   );
@@ -68,13 +71,14 @@ function CommandPaletteSearchHeader({
   inputRef: React.RefObject<HTMLInputElement | null>; query: string; tab: PaletteTabMode; archivedCount: number;
   isSearching: boolean; onChange: (value: string) => void; onClear: () => void; onTabChange: (next: PaletteTabMode) => void;
 }) {
-  const placeholder = tab === 'archived' ? '筛选已归档对话…' : '搜索对话、消息内容、黑板、伙伴或操作…（> 动作 · @ 伙伴 · # 对话）';
+  const { t } = useTranslation('sidebar');
+  const placeholder = t(tab === 'archived' ? 'cmdk.searchPlaceholderArchived' : 'cmdk.searchPlaceholderAll');
   return (
     <>
       <div className="mbot-cmdk-search">
         {isSearching ? <Loader2 size={16} className="mbot-cmdk-search__icon" aria-hidden="true" /> : <Search size={16} className="mbot-cmdk-search__icon" aria-hidden="true" />}
-        <input ref={inputRef} type="text" className="mbot-cmdk-search__input" value={query} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label="搜索对话、外部历史、伙伴或操作" />
-        {query ? <button type="button" className="mbot-cmdk-search__clear" aria-label="清空搜索" onClick={onClear}><X size={12} aria-hidden="true" /></button> : null}
+        <input ref={inputRef} type="text" className="mbot-cmdk-search__input" value={query} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={t('cmdk.searchInputAria')} />
+        {query ? <button type="button" className="mbot-cmdk-search__clear" aria-label={t('cmdk.clearSearchAria')} onClick={onClear}><X size={12} aria-hidden="true" /></button> : null}
       </div>
       <CommandPaletteTabBar tab={tab} archivedCount={archivedCount} onTabChange={onTabChange} />
     </>
@@ -96,10 +100,11 @@ function CommandPaletteList({
   onHover: (index: number) => void;
   onSelect: (entry: ExtendedPaletteEntry, jumpToHub?: boolean) => void;
 }) {
+  const { t } = useTranslation('sidebar');
   if (items.length === 0) {
     return (
       <div ref={listRef} className="mbot-cmdk-list" role="listbox">
-        <div className="mbot-cmdk-empty">未找到匹配的对话、历史或操作</div>
+        <div className="mbot-cmdk-empty">{t('cmdk.emptyAll')}</div>
       </div>
     );
   }
@@ -111,7 +116,7 @@ function CommandPaletteList({
           <div key={item.id}>
             {showSection ? (
               <div className={index > 0 ? 'mbot-cmdk-section mbot-cmdk-section--bordered' : 'mbot-cmdk-section'}>
-                {EXTENDED_SECTION_LABELS[item.section]}
+                {t(`cmdk.sections.${item.section}`)}
               </div>
             ) : null}
             <CommandPaletteRow
@@ -132,20 +137,21 @@ function CommandPaletteList({
 }
 
 function CommandPaletteFooter({ tab }: { tab: PaletteTabMode }) {
+  const { t } = useTranslation('sidebar');
   return (
     <div className="mbot-cmdk-footer">
       <span className="mbot-cmdk-footer__keys">
         <span className="mbot-cmdk-footer__hint">
-          <kbd className="mbot-cmdk-kbd">↑↓</kbd> 导航
+          <kbd className="mbot-cmdk-kbd">↑↓</kbd> {t('cmdk.footerNav')}
         </span>
         <span className="mbot-cmdk-footer__hint">
-          <kbd className="mbot-cmdk-kbd">↵</kbd> {tab === 'archived' ? '查看 (⇧↵ 恢复)' : '执行 / 跳转'}
+          <kbd className="mbot-cmdk-kbd">↵</kbd> {t(tab === 'archived' ? 'cmdk.footerViewRestore' : 'cmdk.footerExecuteJump')}
         </span>
         <span className="mbot-cmdk-footer__hint">
-          <kbd className="mbot-cmdk-kbd">Esc</kbd> 关闭
+          <kbd className="mbot-cmdk-kbd">Esc</kbd> {t('cmdk.footerClose')}
         </span>
       </span>
-      <span>&gt; 动作 · @ 伙伴 · # 对话</span>
+      <span>{t('cmdk.footerLegend')}</span>
     </div>
   );
 }
@@ -241,6 +247,7 @@ function useRemotePaletteSearch(tab: PaletteTabMode, query: string) {
 }
 
 function useCommandPaletteEntries(importScan: unknown) {
+  const { t } = useTranslation('sidebar');
   const conversations = useDaemonStore((s) => s.conversations);
   const partners = useDaemonStore((s) => s.partners);
   const activeConversationId = useDaemonStore((s) => s.activeConversationId);
@@ -261,7 +268,7 @@ function useCommandPaletteEntries(importScan: unknown) {
   );
   const allEntries = useMemo(
     () => [...buildCommandPaletteEntries({ conversations, partners, activeConversationId, importCandidates }), buildAttentionPaletteEntry(attentionSummary)],
-    [conversations, partners, activeConversationId, importCandidates, attentionSummary],
+    [conversations, partners, activeConversationId, importCandidates, attentionSummary, t],
   );
   return { conversations, partners, activeConversationId, defaultCwd, allEntries };
 }
@@ -353,6 +360,7 @@ function useCommandPaletteController(onClose: () => void) {
 }
 
 function CommandPaletteContent({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation('sidebar');
   const ctrl = useCommandPaletteController(onClose);
   return (
     <div
@@ -363,43 +371,25 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
       }}
     >
       <div
-        className="mbot-cmdk-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="命令面板与快速切换"
-        data-testid="command-palette-dialog"
-        onKeyDown={ctrl.handleKeyDown}
+        className="mbot-cmdk-panel" role="dialog" aria-modal="true"
+        aria-label={t('cmdk.dialogAria')} data-testid="command-palette-dialog" onKeyDown={ctrl.handleKeyDown}
       >
         <CommandPaletteSearchHeader
-          inputRef={ctrl.inputRef}
-          query={ctrl.query}
-          tab={ctrl.tab}
-          archivedCount={ctrl.archivedCount}
-          isSearching={ctrl.isSearching}
-          onChange={ctrl.setQuery}
+          inputRef={ctrl.inputRef} query={ctrl.query} tab={ctrl.tab}
+          archivedCount={ctrl.archivedCount} isSearching={ctrl.isSearching} onChange={ctrl.setQuery}
           onClear={() => { ctrl.setQuery(''); ctrl.inputRef.current?.focus(); }}
           onTabChange={(next) => { ctrl.setTab(next); ctrl.inputRef.current?.focus(); }}
         />
         {ctrl.tab === 'archived' ? (
           <CommandPaletteArchivedList
-            listRef={ctrl.listRef}
-            conversations={ctrl.archivedItems}
-            partners={ctrl.partners}
-            activeIndex={ctrl.activeIndex}
-            busyId={ctrl.archivedBusyId}
-            hasQuery={ctrl.query.trim().length > 0}
-            onHover={ctrl.setActiveIndex}
-            onView={ctrl.viewArchived}
-            onRestore={ctrl.restoreArchived}
+            listRef={ctrl.listRef} conversations={ctrl.archivedItems} partners={ctrl.partners}
+            activeIndex={ctrl.activeIndex} busyId={ctrl.archivedBusyId} hasQuery={ctrl.query.trim().length > 0}
+            onHover={ctrl.setActiveIndex} onView={ctrl.viewArchived} onRestore={ctrl.restoreArchived}
           />
         ) : (
           <CommandPaletteList
-            listRef={ctrl.listRef}
-            items={ctrl.items}
-            activeIndex={ctrl.activeIndex}
-            importingId={ctrl.importingId}
-            onHover={ctrl.setActiveIndex}
-            onSelect={ctrl.runEntry}
+            listRef={ctrl.listRef} items={ctrl.items} activeIndex={ctrl.activeIndex} importingId={ctrl.importingId}
+            onHover={ctrl.setActiveIndex} onSelect={ctrl.runEntry}
           />
         )}
         <CommandPaletteFooter tab={ctrl.tab} />

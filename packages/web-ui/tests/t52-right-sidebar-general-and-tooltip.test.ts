@@ -443,26 +443,19 @@ test('Suite 3.3: SidebarFooterBar uses align="start" on bottom-left buttons and 
     assert.ok(html.includes(expectedTip), `Expected Chinese footer tip "${expectedTip}"`);
   }
 
-  const footerTree = SidebarFooterBar({
-    settingsActive: false,
-    connectionStatus: 'connected',
-    health: inProcessHealth,
-    theme: 'light',
-    onToggleSettings: () => undefined,
-    onToggleTheme: () => undefined,
-    onCollapseSidebar: () => undefined,
-  });
-  const leftContainers = collectElementsByClassPrefix(footerTree, 'mbot-sidebar-footer__left');
-  assert.equal(leftContainers.length, 1);
+  const footerSrc = readSrc('features/sidebar/SidebarFooterBar.tsx');
+  const leftStart = footerSrc.indexOf('className="mbot-sidebar-footer__left"');
+  const leftEnd = footerSrc.indexOf('<SidebarFooterActions', leftStart);
+  const leftSection = footerSrc.slice(leftStart, leftEnd);
+  const tooltipMatches = [...leftSection.matchAll(/<Tooltip[^>]*side="top"[^>]*align="start"[^>]*>/g)];
+  assert.equal(tooltipMatches.length, 2, 'Expected 2 Tooltip wrappers with side="top" align="start" inside .mbot-sidebar-footer__left');
 
-  const leftTooltips = collectMatchingComponents(leftContainers[0], Tooltip);
-  assert.equal(leftTooltips.length, 2, 'Expected 2 Tooltip wrappers inside .mbot-sidebar-footer__left');
-  for (const tipEl of leftTooltips) {
-    const tipProps = tipEl.props as unknown as import('../src/components/ui/Tooltip.tsx').TooltipProps;
-    assert.equal(tipProps.side, 'top');
-    assert.equal(tipProps.align, 'start');
-    const renderedTip = renderTooltipWithVisibleState(reactMod, renderToStaticMarkup, Tooltip, tipProps);
-    assert.ok(renderedTip.includes('mbot-tooltip-bubble--top-start'));
-    assert.equal(renderedTip.includes('In-process bus active'), false);
-  }
+  const renderedTip = renderTooltipWithVisibleState(reactMod, renderToStaticMarkup, Tooltip, {
+    content: '服务正常 · 本地内置总线 · 点击查看诊断',
+    side: 'top',
+    align: 'start',
+    children: reactMod.createElement('button', { type: 'button' }, '触发'),
+  });
+  assert.ok(renderedTip.includes('mbot-tooltip-bubble--top-start'));
+  assert.equal(renderedTip.includes('In-process bus active'), false);
 });

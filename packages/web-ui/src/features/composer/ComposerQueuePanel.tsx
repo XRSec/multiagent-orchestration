@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/*, ./queueEditStore.ts.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUp, ChevronDown, ChevronUp, Pencil, X } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import {
   computeQueueMoveTargetIndex,
   formatQueuePreviewText,
@@ -65,16 +67,17 @@ interface QueueItemRowActionsProps {
 }
 
 function QueueItemRowActions(p: QueueItemRowActionsProps) {
+  const { t } = useTranslation('composer');
   return (
     <div className="mbot-queue-item__actions">
-      <Button variant="ghost" size="xs" disabled={p.busy} title="立即引导 / Steer 插入当前执行" aria-label="立即引导发送" onClick={p.onPromote}>
+      <Button variant="ghost" size="xs" disabled={p.busy} title={t('queuePanel.promoteTitle')} aria-label={t('queuePanel.promoteAria')} onClick={p.onPromote}>
         <ArrowUp size={12} aria-hidden="true" />
-        <span>引导</span>
+        <span>{t('queuePanel.promoteLabel')}</span>
       </Button>
-      <QueueActionIconBtn title="上移" label="上移排队消息" disabled={p.busy || !p.canMoveUp} onClick={p.onMoveUp} icon={<ChevronUp size={12} />} />
-      <QueueActionIconBtn title="下移" label="下移排队消息" disabled={p.busy || !p.canMoveDown} onClick={p.onMoveDown} icon={<ChevronDown size={12} />} />
-      <QueueActionIconBtn title="在主输入框中编辑" label="编辑排队消息" disabled={p.busy} onClick={p.onStartEdit} icon={<Pencil size={12} />} />
-      <QueueActionIconBtn title="取消并移除" label="删除排队消息" disabled={p.busy} onClick={p.onDelete} icon={<X size={12} />} />
+      <QueueActionIconBtn title={t('queuePanel.moveUpTitle')} label={t('queuePanel.moveUpAria')} disabled={p.busy || !p.canMoveUp} onClick={p.onMoveUp} icon={<ChevronUp size={12} />} />
+      <QueueActionIconBtn title={t('queuePanel.moveDownTitle')} label={t('queuePanel.moveDownAria')} disabled={p.busy || !p.canMoveDown} onClick={p.onMoveDown} icon={<ChevronDown size={12} />} />
+      <QueueActionIconBtn title={t('queuePanel.editTitle')} label={t('queuePanel.editAria')} disabled={p.busy} onClick={p.onStartEdit} icon={<Pencil size={12} />} />
+      <QueueActionIconBtn title={t('queuePanel.deleteTitle')} label={t('queuePanel.deleteAria')} disabled={p.busy} onClick={p.onDelete} icon={<X size={12} />} />
     </div>
   );
 }
@@ -101,8 +104,9 @@ export function isQueueItemPreviewExpandable(text: string): boolean {
 }
 
 function QueueItemExpandToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
-  const label = expanded ? '收起' : '展开';
-  const ariaLabel = expanded ? '收起排队消息全文' : '展开排队消息全文';
+  const { t } = useTranslation('composer');
+  const label = expanded ? t('queuePanel.collapse') : t('queuePanel.expand');
+  const ariaLabel = expanded ? t('queuePanel.collapseAria') : t('queuePanel.expandAria');
   return (
     <Button
       variant="ghost"
@@ -111,7 +115,7 @@ function QueueItemExpandToggle({ expanded, onToggle }: { expanded: boolean; onTo
       data-testid="queue-item-expand-btn"
       aria-expanded={expanded}
       aria-label={ariaLabel}
-      title={expanded ? '收起' : '展开全文'}
+      title={expanded ? t('queuePanel.collapse') : t('queuePanel.expandTitle')}
       onClick={onToggle}
     >
       {label}
@@ -127,7 +131,7 @@ function resolveQueueItemBodyView(text: string, expanded: boolean) {
     showFull,
     bodyClass: showFull ? 'mbot-queue-item__body mbot-queue-item__body--expanded' : 'mbot-queue-item__body',
     previewClass: showFull ? 'mbot-queue-item__preview mbot-queue-item__preview--expanded' : 'mbot-queue-item__preview',
-    previewText: showFull ? (text.trim() || '(空消息)') : formatQueuePreviewText(text),
+    previewText: showFull ? (text.trim() || i18n.t('composer:queuePanel.emptyMessage')) : formatQueuePreviewText(text),
   };
 }
 
@@ -156,6 +160,7 @@ function QueueItemBody(p: {
 }
 
 function QueueItemRow(p: QueueItemRowProps) {
+  const { t } = useTranslation(['composer', 'common']);
   const [expanded, setExpanded] = useState(false);
   const bounds = getQueueMoveBounds(p.allItems, p.item.messageId, p.item.recipientId);
   const partnerLabel = resolveQueuePartnerLabel(p.item.recipientId, p.partners);
@@ -173,9 +178,9 @@ function QueueItemRow(p: QueueItemRowProps) {
         />
         {p.isEditing ? (
           <div className="mbot-queue-item__editing-controls">
-            <span className="mbot-queue-item__editing-pill">编辑中</span>
-            <Button variant="ghost" size="xs" disabled={p.isBusy} title="取消编辑并恢复原草稿" onClick={p.onCancelEdit}>
-              取消
+            <span className="mbot-queue-item__editing-pill">{t('composer:queuePanel.editingPill')}</span>
+            <Button variant="ghost" size="xs" disabled={p.isBusy} title={t('composer:queuePanel.cancelEditTitle')} onClick={p.onCancelEdit}>
+              {t('common:cancel')}
             </Button>
           </div>
         ) : (
@@ -209,7 +214,7 @@ function useQueueOrderAndDeleteActions(params: {
   const handlePromote = useCallback((item: ConversationQueueItem) => {
     void runMutation(item.messageId, async () => {
       await daemonStore.promoteQueuedMessage(conversationId, item.messageId, { recipientId: item.recipientId, threadId });
-    }, '立即引导发送失败');
+    }, i18n.t('composer:queuePanel.promoteError'));
   }, [conversationId, threadId, runMutation]);
 
   const handleMove = useCallback((item: ConversationQueueItem, direction: 'up' | 'down') => {
@@ -217,14 +222,14 @@ function useQueueOrderAndDeleteActions(params: {
     if (newIndex === null) return;
     void runMutation(item.messageId, async () => {
       await daemonStore.moveQueuedMessage(conversationId, item.messageId, { recipientId: item.recipientId, newIndex, threadId });
-    }, '调整队列顺序失败');
+    }, i18n.t('composer:queuePanel.moveError'));
   }, [conversationId, threadId, items, runMutation]);
 
   const handleDelete = useCallback((item: ConversationQueueItem) => {
     void runMutation(item.messageId, async () => {
       await daemonStore.cancelQueuedMessage(conversationId, item.messageId, { recipientId: item.recipientId, threadId });
       if (editingMessageId === item.messageId) cancelQueueItemEdit(scopeKey);
-    }, '删除排队消息失败');
+    }, i18n.t('composer:queuePanel.deleteError'));
   }, [conversationId, threadId, scopeKey, editingMessageId, runMutation]);
 
   return { handlePromote, handleMove, handleDelete };
@@ -289,12 +294,13 @@ function QueueDockHeader({
   onToggleCollapsed: () => void;
   onClearError: () => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
     <>
       <div className="mbot-queue-header">
         <div className="mbot-queue-summary">
           <span className="mbot-queue-dot" aria-hidden="true" />
-          <span className="mbot-queue-summary__text">待发送队列 · {count}</span>
+          <span className="mbot-queue-summary__text">{t('queuePanel.summary', { count })}</span>
         </div>
         <Button
           variant="ghost"
@@ -302,8 +308,8 @@ function QueueDockHeader({
           iconOnly
           className="mbot-queue-toggle"
           aria-expanded={!collapsed}
-          aria-label={collapsed ? '展开待发送队列' : '收起待发送队列'}
-          title={collapsed ? '展开待发送队列' : '收起待发送队列'}
+          aria-label={collapsed ? t('queuePanel.expandQueueAria') : t('queuePanel.collapseQueueAria')}
+          title={collapsed ? t('queuePanel.expandQueueAria') : t('queuePanel.collapseQueueAria')}
           onClick={onToggleCollapsed}
         >
           {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -312,7 +318,7 @@ function QueueDockHeader({
       {error ? (
         <div className="mbot-queue-error" role="alert">
           <span>{error}</span>
-          <Button variant="ghost" size="xs" iconOnly aria-label="关闭队列错误" onClick={onClearError}><X size={12} /></Button>
+          <Button variant="ghost" size="xs" iconOnly aria-label={t('queuePanel.dismissErrorAria')} onClick={onClearError}><X size={12} /></Button>
         </div>
       ) : null}
     </>
@@ -327,6 +333,7 @@ export function shouldShowComposerQueuePanel(
 }
 
 export function ComposerQueuePanel({ conversationId, threadId = null, compact = false }: ComposerQueuePanelProps) {
+  const { t } = useTranslation('composer');
   const scopeKey = toScopeKey(conversationId, threadId);
   const rawItems = useDaemonStore((s) => s.queuedItemsByScope[scopeKey] ?? EMPTY_QUEUE);
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId));
@@ -338,10 +345,10 @@ export function ComposerQueuePanel({ conversationId, threadId = null, compact = 
   const dockClass = compact ? 'mbot-queue-dock mbot-queue-dock--compact' : 'mbot-queue-dock';
 
   return (
-    <section className={dockClass} aria-label="待发送队列" data-testid="composer-queue-panel">
+    <section className={dockClass} aria-label={t('queuePanel.sectionAria')} data-testid="composer-queue-panel">
       <QueueDockHeader count={items.length} collapsed={ctrl.collapsed} error={ctrl.error} onToggleCollapsed={ctrl.toggleCollapsed} onClearError={ctrl.clearError} />
       {!ctrl.collapsed ? (
-        <div className="mbot-queue-list" role="list" aria-label="排队消息列表">
+        <div className="mbot-queue-list" role="list" aria-label={t('queuePanel.listAria')}>
           {items.map((item, index) => (
             <QueueItemRow
               key={`${item.recipientId}:${item.messageId}`}

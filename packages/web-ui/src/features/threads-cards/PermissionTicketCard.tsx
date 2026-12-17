@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./threadsCardsModel.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CheckCircle2, ShieldAlert, ShieldOff } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -45,6 +46,7 @@ function TicketCardHeader({
   displayName: string;
   statusMeta: { label: string; tone: 'neutral' | 'outline' | 'accent' | 'ok' | 'warn' | 'danger' | 'thinking' | 'info'; resolved: boolean };
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-card-head">
       <div className="mbot-card-title">
@@ -53,7 +55,7 @@ function TicketCardHeader({
         <Badge tone={!statusMeta.resolved ? 'warn' : 'neutral'} size="xs" mono>{ticket.toolName}</Badge>
       </div>
       <div className="mbot-card-badges">
-        <Badge tone={ticket.threadId ? 'info' : 'outline'} size="xs">{ticket.threadId ? '话题' : '主群'}</Badge>
+        <Badge tone={ticket.threadId ? 'info' : 'outline'} size="xs">{ticket.threadId ? t('threads.scope.thread') : t('threads.scope.main')}</Badge>
         <Badge tone={statusMeta.tone} size="xs">{statusMeta.label}</Badge>
       </div>
     </div>
@@ -88,6 +90,7 @@ function usePermissionTicketAction(
   ticket: PermissionTicketRecord,
   onResolved?: (ticket: PermissionTicketRecord, resolution: LocalPermissionResolution) => void,
 ) {
+  const { t } = useTranslation('chat');
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localResolution, setLocalResolution] = useState<LocalPermissionResolution | null>(null);
@@ -110,7 +113,7 @@ function usePermissionTicketAction(
       setLocalResolution(resolution);
       onResolved?.(ticket, resolution);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '权限请求响应失败');
+      setErrorMsg(err instanceof Error ? err.message : t('threads.permission.respondFailed'));
     } finally {
       setSubmittingKey(null);
     }
@@ -125,6 +128,7 @@ export function PermissionTicketCard({
   compact = false,
   onResolved,
 }: PermissionTicketCardProps) {
+  const { t } = useTranslation('chat');
   const partners = useDaemonStore((s) => s.partners);
   const action = usePermissionTicketAction(ticket, onResolved);
   const displayName = resolvePartnerLabel(ticket.partnerId, partners, partnerName);
@@ -139,7 +143,7 @@ export function PermissionTicketCard({
       className={cardClass}
       data-permission-id={ticket.requestId}
       data-status={statusMeta.resolved ? 'resolved' : 'pending'}
-      aria-label={`权限审批 ${ticket.toolName}`}
+      aria-label={t('threads.permission.ariaLabel', { toolName: ticket.toolName })}
     >
       <TicketCardHeader ticket={ticket} displayName={displayName} statusMeta={statusMeta} />
       {ticket.summary ? <div className="mbot-ticket-card__operation chat-content-text">{ticket.summary}</div> : null}
@@ -147,7 +151,7 @@ export function PermissionTicketCard({
         <PermissionActionsRow specs={buildPermissionActionPlan(ticket.options)} compact={compact} submittingKey={action.submittingKey} onSelect={(spec) => void action.respond(spec)} />
       ) : timeText ? (
         <div className="mbot-handoff-card__footer">
-          <span>请求编号 {ticket.requestId.slice(0, 8)}</span>
+          <span>{t('threads.permission.requestId', { id: ticket.requestId.slice(0, 8) })}</span>
           <span className="mbot-thread-drawer__time">{timeText}</span>
         </div>
       ) : null}

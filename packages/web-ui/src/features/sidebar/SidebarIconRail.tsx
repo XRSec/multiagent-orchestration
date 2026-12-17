@@ -4,7 +4,9 @@
  * Exports/Usage: Export SidebarIconRail and SidebarIconRailProps.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./SidebarIconButton.tsx, ./SidebarFooterBar.tsx.
  */
+import { useTranslation } from 'react-i18next';
 import { Blocks, CirclePlus, Clock, Download, Moon, PanelLeftOpen, Search, Settings, Sun } from 'lucide-react';
+import '../../i18n/index.ts';
 import { CountBadge, Tooltip } from '../../components/ui/index.ts';
 import type {
   ActivePartnerTurn,
@@ -98,29 +100,30 @@ function RailAvatarItem(props: RailAvatarItemProps) {
 }
 
 function RailTopActions(props: SidebarIconRailProps) {
+  const { t } = useTranslation('sidebar');
   const visible = new Set(resolveVisibleSidebarShortcuts(props.shortcuts));
   return (
     <div className="mbot-sidebar-rail__actions">
       <SidebarIconButton
         icon={CirclePlus}
-        label="新建对话 (⌘N)"
+        label={t('rail.newChat')}
         active={props.activeNav === 'chat' && props.activeConversationId === null}
         onClick={props.onNewCollaboration}
       />
-      <SidebarIconButton icon={Search} label="搜索对话 (⌘K)" onClick={props.onExpandAndSearch} />
+      <SidebarIconButton icon={Search} label={t('rail.searchChats')} onClick={props.onExpandAndSearch} />
       {visible.has('partners') ? (
-        <SidebarIconButton icon={Blocks} label="伙伴管理" active={props.activeNav === 'partners'} onClick={() => props.onSelectNav('partners')} />
+        <SidebarIconButton icon={Blocks} label={t('rail.partnersManage')} active={props.activeNav === 'partners'} onClick={() => props.onSelectNav('partners')} />
       ) : null}
       {visible.has('import-sessions') ? (
         <SidebarIconButton
           icon={Download}
-          label={props.unimportedCount > 0 ? `导入会话 (${props.unimportedCount})` : '导入会话'}
-          badge={props.unimportedCount > 0 ? <CountBadge count={props.unimportedCount} label={`${props.unimportedCount} 个未导入`} /> : undefined}
+          label={props.unimportedCount > 0 ? t('rail.importSessionsCount', { count: props.unimportedCount }) : t('rail.importSessions')}
+          badge={props.unimportedCount > 0 ? <CountBadge count={props.unimportedCount} label={t('rail.unimportedBadgeAria', { count: props.unimportedCount })} /> : undefined}
           onClick={props.onOpenImportModal}
         />
       ) : null}
       {visible.has('routines') ? (
-        <SidebarIconButton icon={Clock} label="定时任务" active={props.activeNav === 'routines'} onClick={() => props.onSelectNav('routines')} />
+        <SidebarIconButton icon={Clock} label={t('rail.routines')} active={props.activeNav === 'routines'} onClick={() => props.onSelectNav('routines')} />
       ) : null}
     </div>
   );
@@ -144,7 +147,7 @@ function selectNotableRailGroups(props: SidebarIconRailProps): ConversationRecor
   });
 }
 
-function renderGroupRailItem(g: ConversationRecord, props: SidebarIconRailProps) {
+function renderGroupRailItem(g: ConversationRecord, props: SidebarIconRailProps, groupLabel: string) {
   const attn = getConversationAttention({
     conversationId: g.id,
     activeConversationId: props.activeConversationId,
@@ -159,7 +162,7 @@ function renderGroupRailItem(g: ConversationRecord, props: SidebarIconRailProps)
   return (
     <RailAvatarItem
       key={g.id}
-      label={`群聊 · ${g.title}`}
+      label={groupLabel}
       initial={getPartnerInitial(g.title || fallback)}
       active={props.activeNav === 'chat' && g.id === props.activeConversationId}
       dotTone={dot}
@@ -169,6 +172,7 @@ function renderGroupRailItem(g: ConversationRecord, props: SidebarIconRailProps)
 }
 
 function RailRosterAvatars(props: SidebarIconRailProps) {
+  const { t } = useTranslation('sidebar');
   const notableGroups = selectNotableRailGroups(props);
   return (
     <div className="mbot-sidebar-rail__roster">
@@ -194,19 +198,20 @@ function RailRosterAvatars(props: SidebarIconRailProps) {
           />
         );
       })}
-      {notableGroups.map((g) => renderGroupRailItem(g, props))}
+      {notableGroups.map((g) => renderGroupRailItem(g, props, t('rail.groupPrefix', { title: g.title })))}
     </div>
   );
 }
 
 export function SidebarIconRail(props: SidebarIconRailProps) {
+  const { t } = useTranslation('sidebar');
   const connDotState =
     props.connectionStatus === 'connected' && props.brokerDegraded ? 'reconnecting' : props.connectionStatus;
   const alert = resolveSidebarSettingsAlert(props.connectionStatus, props.health);
   const settingsDot: RailDotTone | null = alert.hasAlert ? 'thinking' : null;
 
   return (
-    <div className="mbot-sidebar-rail" role="navigation" aria-label="精简侧边导航栏">
+    <div className="mbot-sidebar-rail" role="navigation" aria-label={t('rail.navAria')}>
       <div className="mbot-sidebar-rail__top">
         <Tooltip content={props.statusTooltip} side="right">
           <button type="button" className="mbot-rail-emblem-btn" aria-label={props.statusTooltip} onClick={props.onOpenHealth}>
@@ -231,10 +236,10 @@ export function SidebarIconRail(props: SidebarIconRailProps) {
         />
         <SidebarIconButton
           icon={props.theme === 'light' ? Moon : Sun}
-          label={props.theme === 'light' ? '切换深色主题' : '切换浅色主题'}
+          label={t(props.theme === 'light' ? 'footer.switchDarkTheme' : 'footer.switchLightTheme')}
           onClick={props.onToggleTheme}
         />
-        <SidebarIconButton icon={PanelLeftOpen} label="展开侧边栏" onClick={props.onExpandSidebar} />
+        <SidebarIconButton icon={PanelLeftOpen} label={t('rail.expandSidebar')} onClick={props.onExpandSidebar} />
       </div>
     </div>
   );

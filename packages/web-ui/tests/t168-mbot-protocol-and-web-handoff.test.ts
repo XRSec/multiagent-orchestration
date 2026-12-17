@@ -11,6 +11,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import {
   buildMbotChatProtocolUrl,
   buildMbotInviteProtocolUrl,
@@ -461,18 +462,24 @@ describe('T168 OpenInDesktopBanner & DesktopDeepLinkHost helpers', () => {
       assert.ok(definedVars.has(match[1]), `Undefined CSS variable in desktopHandoff.css: ${match[1]}`);
     }
 
-    const copyLinkFiles = [
-      'packages/web-ui/src/features/chat/ConversationHeaderBar.tsx',
-      'packages/web-ui/src/features/chat/MessageActionBar.tsx',
-      'packages/web-ui/src/features/sidebar/ConversationRowMenu.tsx',
-      'packages/web-ui/src/features/subagent-columns/SubagentColumnPane.tsx',
-      'packages/web-ui/src/features/subagent-columns/CompanionSubagentView.tsx',
-      'packages/web-ui/src/features/subagent-columns/ManagedHarnessColumnView.tsx',
+    const copyLinkFiles: Array<{ rel: string; extraRel?: string; toastKey?: string }> = [
+      { rel: 'packages/web-ui/src/features/chat/ConversationHeaderBar.tsx', extraRel: 'packages/web-ui/src/features/chat/conversationHeaderActions.ts', toastKey: 'chat:message.copiedMbotLink' },
+      { rel: 'packages/web-ui/src/features/chat/MessageActionBar.tsx', toastKey: 'chat:message.copiedMbotLink' },
+      { rel: 'packages/web-ui/src/features/sidebar/ConversationRowMenu.tsx', toastKey: 'sidebar:rowMenu.copyLinkSuccess' },
+      { rel: 'packages/web-ui/src/features/subagent-columns/SubagentColumnPane.tsx' },
+      { rel: 'packages/web-ui/src/features/subagent-columns/CompanionSubagentView.tsx' },
+      { rel: 'packages/web-ui/src/features/subagent-columns/ManagedHarnessColumnView.tsx' },
     ];
-    for (const rel of copyLinkFiles) {
-      const content = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
-      assert.match(content, /buildMbotChatProtocolUrl/, `${rel} must use buildMbotChatProtocolUrl`);
-      assert.match(content, /已复制 mbot:\/\/ 链接/, `${rel} must show mbot:// copy toast`);
+    for (const item of copyLinkFiles) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, item.rel), 'utf8')
+        + (item.extraRel ? '\n' + fs.readFileSync(path.join(REPO_ROOT, item.extraRel), 'utf8') : '');
+      assert.match(content, /buildMbotChatProtocolUrl/, `${item.rel} must use buildMbotChatProtocolUrl`);
+      if (item.toastKey) {
+        assert.ok(content.includes(item.toastKey), `${item.rel} must use i18n key ${item.toastKey}`);
+        assert.equal(i18n.t(item.toastKey as never), '已复制 mbot:// 链接');
+      } else {
+        assert.match(content, /已复制 mbot:\/\/ 链接/, `${item.rel} must show mbot:// copy toast`);
+      }
     }
 
     const rowMenuSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/sidebar/ConversationRowMenu.tsx'), 'utf8');

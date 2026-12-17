@@ -4,6 +4,7 @@
  * Exports/Usage: Export ModelSelectorPartnerPage.
  * Prerequisites: React 19, lucide-react, ./modelSelectorPartner.ts, ./modelSelectorPartnerBar.css.
  */
+import { useTranslation } from 'react-i18next';
 import { Bot, Check } from 'lucide-react';
 import type { GroupReplyMode } from '../../types/index.ts';
 import {
@@ -21,8 +22,9 @@ function PartnerModeSwitcher({
   mode: PartnerPickerMode;
   onModeChange: (next: PartnerPickerMode) => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
-    <div className="mbot-msel-partner-seg" role="group" aria-label="对话模式">
+    <div className="mbot-msel-partner-seg" role="group" aria-label={t('partnerPage.modeGroupAria')}>
       <button
         type="button"
         data-partner-mode="solo"
@@ -30,7 +32,7 @@ function PartnerModeSwitcher({
         className={`mbot-msel-partner-seg__btn${mode === 'solo' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
         onClick={() => onModeChange('solo')}
       >
-        单聊
+        {t('partnerPage.solo')}
       </button>
       <button
         type="button"
@@ -39,7 +41,7 @@ function PartnerModeSwitcher({
         className={`mbot-msel-partner-seg__btn${mode === 'group' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
         onClick={() => onModeChange('group')}
       >
-        群聊
+        {t('partnerPage.group')}
       </button>
     </div>
   );
@@ -52,32 +54,33 @@ function PartnerReplyModeBar({
   replyMode: GroupReplyMode;
   onReplyModeChange: (mode: GroupReplyMode) => void;
 }) {
+  const { t } = useTranslation('composer');
   const normalized: 'lead' | 'mentioned' = replyMode === 'mentioned' ? 'mentioned' : 'lead';
   return (
     <div className="mbot-msel-partner-reply-bar" data-partner-reply-bar>
-      <span className="mbot-msel-partner-reply-bar__label">群聊回复</span>
-      <div className="mbot-msel-partner-seg" role="group" aria-label="群聊回复模式">
+      <span className="mbot-msel-partner-reply-bar__label">{t('partnerPage.replyLabel')}</span>
+      <div className="mbot-msel-partner-seg" role="group" aria-label={t('partnerPage.replyModeAria')}>
         <button
           type="button"
           data-reply-mode="lead"
           aria-pressed={normalized === 'lead'}
-          title="未指定时负责人接话"
-          aria-label="未指定时负责人接话"
+          title={t('partnerPage.replyLeadTitle')}
+          aria-label={t('partnerPage.replyLeadTitle')}
           className={`mbot-msel-partner-seg__btn${normalized === 'lead' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
           onClick={() => onReplyModeChange('lead')}
         >
-          负责人接话
+          {t('partnerPage.replyLead')}
         </button>
         <button
           type="button"
           data-reply-mode="mentioned"
           aria-pressed={normalized === 'mentioned'}
-          title="仅 @ 点名回复"
-          aria-label="仅 @ 点名回复"
+          title={t('partnerPage.replyMentionedTitle')}
+          aria-label={t('partnerPage.replyMentionedTitle')}
           className={`mbot-msel-partner-seg__btn${normalized === 'mentioned' ? ' mbot-msel-partner-seg__btn--active' : ''}`}
           onClick={() => onReplyModeChange('mentioned')}
         >
-          仅 @ 点名
+          {t('partnerPage.replyMentioned')}
         </button>
       </div>
     </div>
@@ -93,6 +96,7 @@ function PartnerOptionRow({
   isGroup: boolean;
   onSelect: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
     <button
       type="button"
@@ -107,7 +111,7 @@ function PartnerOptionRow({
           <Bot size={14} aria-hidden="true" />
         </span>
         <span className="mbot-msel-row__name">{partner.name}</span>
-        {partner.isDefault ? <span className="mbot-msel-partner-tag">默认</span> : null}
+        {partner.isDefault ? <span className="mbot-msel-partner-tag">{t('partnerPage.defaultBadge')}</span> : null}
       </div>
       <div className="mbot-msel-row__tuple">
         {isGroup ? (
@@ -134,13 +138,14 @@ function PartnerPageHeader({
   onModeChange?: (next: PartnerPickerMode) => void;
   onBackToModels: () => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
     <div className="mbot-msel-rail-header">
-      <span className="mbot-msel-rail-header__title">选择伙伴</span>
+      <span className="mbot-msel-rail-header__title">{t('partnerPage.title')}</span>
       <div className="mbot-msel-partner-header__actions">
         {onModeChange ? <PartnerModeSwitcher mode={mode} onModeChange={onModeChange} /> : null}
         <button type="button" className="mbot-msel-partner-page__back" onClick={onBackToModels}>
-          选择模型
+          {t('partnerPage.backToModels')}
         </button>
       </div>
     </div>
@@ -156,17 +161,18 @@ function PartnerOptionList({
   isGroup: boolean;
   onSelect: (id: string) => void;
 }) {
+  const { t } = useTranslation('composer');
   return (
     <div
       className="mbot-msel-list"
       role="listbox"
-      aria-label="协作伙伴列表"
+      aria-label={t('partnerPage.listAria')}
       aria-multiselectable={isGroup || undefined}
     >
       {items.map((partner) => (
         <PartnerOptionRow key={partner.id} partner={partner} isGroup={isGroup} onSelect={onSelect} />
       ))}
-      {items.length === 0 ? <div className="mbot-msel-empty">未找到匹配的伙伴</div> : null}
+      {items.length === 0 ? <div className="mbot-msel-empty">{t('partnerPage.empty')}</div> : null}
     </div>
   );
 }

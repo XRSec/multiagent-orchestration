@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/projectsClient.ts, ../../components/ui/index.ts, ../projects/index.ts, ./heroWorktreeModel.ts, ./homeWorktreeCapsule.css.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, GitBranch } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import {
   getProjectGitStatus,
   type LinkedWorktreeStatusEntry,
@@ -131,13 +133,14 @@ function WorktreeBranchPicker({
   readonly activeBranch: string | null;
   readonly onSelectBranch: (branch: string) => void;
 }) {
+  const { t } = useTranslation('home');
   if (branches.length === 0) return null;
   return (
     <div className="mbot-home-wt-section" data-testid="hero-worktree-branch-section">
       <div className="mbot-home-wt-section__head">
-        <span className="mbot-home-wt-section__label">基于分支创建</span>
+        <span className="mbot-home-wt-section__label">{t('worktree.baseBranchLabel')}</span>
       </div>
-      <div className="mbot-home-wt-list" role="listbox" aria-label="选择基础分支">
+      <div className="mbot-home-wt-list" role="listbox" aria-label={t('worktree.selectBaseBranchAria')}>
         {branches.map((branch) => {
           const isActive = branch === activeBranch;
           return (
@@ -163,9 +166,9 @@ function WorktreeBranchPicker({
 }
 
 function formatWorktreeSessionStatus(entry: LinkedWorktreeStatusEntry): string {
-  if (entry.activeSessionCount > 0) return `${entry.activeSessionCount} 运行中`;
-  if (entry.sessionCount > 0) return `${entry.sessionCount} 会话`;
-  return '空闲';
+  if (entry.activeSessionCount > 0) return i18n.t('home:worktree.statusRunning', { count: entry.activeSessionCount });
+  if (entry.sessionCount > 0) return i18n.t('home:worktree.statusSessions', { count: entry.sessionCount });
+  return i18n.t('home:worktree.statusIdle');
 }
 
 function ExistingWorktreeRow({
@@ -177,6 +180,7 @@ function ExistingWorktreeRow({
   readonly isSelected: boolean;
   readonly onSelect: (path: string) => void;
 }) {
+  const { t } = useTranslation('home');
   const label = wt.branch || wt.name;
   return (
     <button
@@ -192,7 +196,7 @@ function ExistingWorktreeRow({
         <span className="mbot-home-wt-item__name" title={wt.path}>{label}</span>
       </span>
       <span className="mbot-home-wt-item__meta">
-        {wt.isDirty ? <span className="mbot-home-wt-btn__dirty" title="存在未提交更改" /> : null}
+        {wt.isDirty ? <span className="mbot-home-wt-btn__dirty" title={t('worktree.dirtyChangesTitle')} /> : null}
         <span>{formatWorktreeSessionStatus(wt)}</span>
         {isSelected ? <Check size={13} className="mbot-home-wt-item__check" aria-hidden="true" /> : null}
       </span>
@@ -209,19 +213,20 @@ function ExistingWorktreeList({
   readonly selectedWorktree: LinkedWorktreeStatusEntry | null;
   readonly onSelectWorktree: (path: string | null) => void;
 }) {
+  const { t } = useTranslation('home');
   if (worktrees.length === 0) return null;
   const selectedNorm = selectedWorktree ? normalizeProjectPath(selectedWorktree.path) : null;
   return (
     <div className="mbot-home-wt-section" data-testid="hero-existing-worktrees-section">
       <div className="mbot-home-wt-section__head">
-        <span className="mbot-home-wt-section__label">直接进入已有 Worktree 工作</span>
+        <span className="mbot-home-wt-section__label">{t('worktree.existingWorktreesLabel')}</span>
         {selectedWorktree ? (
           <button type="button" className="mbot-home-wt-clear-btn" onClick={() => onSelectWorktree(null)}>
-            退出选择
+            {t('worktree.clearSelection')}
           </button>
         ) : null}
       </div>
-      <div className="mbot-home-wt-list" role="listbox" aria-label="已有 Worktree 列表">
+      <div className="mbot-home-wt-list" role="listbox" aria-label={t('worktree.existingWorktreesListAria')}>
         {worktrees.map((wt) => (
           <ExistingWorktreeRow
             key={wt.path}
@@ -242,25 +247,26 @@ function WorktreeCapsulePopover({
   readonly worktree: HeroWorktreeController;
   readonly onClose: () => void;
 }) {
+  const { t } = useTranslation('home');
   const gitStatus = worktree.gitStatus;
   if (!gitStatus?.isGitRepo) return null;
   const existingWorktrees = listSelectableExistingWorktrees(gitStatus);
   const toggleActive = worktree.isolateWithWorktree && !worktree.selectedWorktree;
   return (
-    <div className="mbot-home-wt-popover" role="dialog" aria-label="分支与 Worktree 设置" data-testid="hero-worktree-popover">
+    <div className="mbot-home-wt-popover" role="dialog" aria-label={t('worktree.popoverAria')} data-testid="hero-worktree-popover">
       <div className="mbot-home-wt-popover__head">
         <span className="mbot-home-wt-popover__title">
           <GitBranch size={13} aria-hidden="true" />
-          <span>分支与 Worktree</span>
+          <span>{t('worktree.popoverTitle')}</span>
         </span>
-        {gitStatus.dirtyFileCount > 0 ? <Badge tone="warn" size="xs" mono>{gitStatus.dirtyFileCount} 未提交</Badge> : null}
+        {gitStatus.dirtyFileCount > 0 ? <Badge tone="warn" size="xs" mono>{t('worktree.dirtyFilesBadge', { count: gitStatus.dirtyFileCount })}</Badge> : null}
       </div>
       <div className="mbot-home-wt-toggle-row">
         <div className="mbot-home-wt-toggle-row__text">
-          <span className="mbot-home-wt-toggle-row__label">在独立 Worktree 副本中运行</span>
-          <span className="mbot-home-wt-toggle-row__hint">首次发送时自动隔离分支目录</span>
+          <span className="mbot-home-wt-toggle-row__label">{t('worktree.isolateLabel')}</span>
+          <span className="mbot-home-wt-toggle-row__hint">{t('worktree.isolateHint')}</span>
         </div>
-        <Switch checked={toggleActive} ariaLabel="在独立 Worktree 副本中运行" data-testid="hero-worktree-isolate-switch" onCheckedChange={worktree.toggleIsolateWithWorktree} />
+        <Switch checked={toggleActive} ariaLabel={t('worktree.isolateLabel')} data-testid="hero-worktree-isolate-switch" onCheckedChange={worktree.toggleIsolateWithWorktree} />
       </div>
       {toggleActive ? (
         <WorktreeBranchPicker branches={gitStatus.branches} activeBranch={worktree.sourceBranch} onSelectBranch={(b) => { worktree.setSourceBranch(b); onClose(); }} />
@@ -293,6 +299,7 @@ export function HeroBranchWorktreeCapsule({
   onToggle,
   onClose,
 }: HeroBranchWorktreeCapsuleProps) {
+  const { t } = useTranslation('home');
   const slotRef = useRef<HTMLDivElement | null>(null);
   useDismissiblePopover(isOpen ? 'worktree' : null, slotRef, onClose);
 
@@ -306,14 +313,14 @@ export function HeroBranchWorktreeCapsule({
         type="button"
         className={btnClass}
         aria-expanded={isOpen}
-        aria-label={`分支与 Worktree ${activeBranch}`}
+        aria-label={t('worktree.capsuleAria', { branch: activeBranch })}
         data-testid="hero-worktree-capsule-btn"
         onClick={onToggle}
       >
         <GitBranch size={12} aria-hidden="true" />
         <span className="mbot-home-wt-btn__branch">{activeBranch}</span>
         {isIsolated ? <span className="mbot-home-wt-btn__badge">worktree</span> : null}
-        {isDirty ? <span className="mbot-home-wt-btn__dirty" title="工作区存在未提交更改" aria-label="存在未提交更改" /> : null}
+        {isDirty ? <span className="mbot-home-wt-btn__dirty" title={t('worktree.capsuleDirtyTitle')} aria-label={t('worktree.capsuleDirtyAria')} /> : null}
         <ChevronDown size={11} className="mbot-home-cwd-btn__caret" aria-hidden="true" />
       </button>
       {isOpen ? <WorktreeCapsulePopover worktree={worktree} onClose={onClose} /> : null}

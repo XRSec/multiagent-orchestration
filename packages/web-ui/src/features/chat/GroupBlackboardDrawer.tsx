@@ -5,7 +5,9 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./GroupBlackboardSections.tsx.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Drawer } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   createEmptyBlackboardSnapshot,
@@ -52,22 +54,22 @@ function useBlackboardMutations(conversationId: string, setFeedback: (fb: Feedba
   };
 
   const handleAdd = (scopeType: BlackboardScopeType, keyId: string, content: string) =>
-    runBusy(() => daemonStore.addBlackboardDigest(conversationId, { scopeType, keyId, content, op: 'ADD' }).then(() => undefined), '添加摘要卡片失败。');
+    runBusy(() => daemonStore.addBlackboardDigest(conversationId, { scopeType, keyId, content, op: 'ADD' }).then(() => undefined), i18n.t('chat:blackboard.errAddDigest'));
 
   const handleSupersede = (d: BlackboardDigestRecord, nextContent: string) =>
-    runBusy(() => daemonStore.patchBlackboardDigest(conversationId, d.keyId, { op: 'SUPERSEDE', content: nextContent, scopeType: d.scopeType }).then(() => undefined), '更新摘要卡片失败。').then(() => undefined);
+    runBusy(() => daemonStore.patchBlackboardDigest(conversationId, d.keyId, { op: 'SUPERSEDE', content: nextContent, scopeType: d.scopeType }).then(() => undefined), i18n.t('chat:blackboard.errUpdateDigest')).then(() => undefined);
 
   const handleRevoke = (d: BlackboardDigestRecord) =>
-    runBusy(() => daemonStore.patchBlackboardDigest(conversationId, d.keyId, { op: 'REVOKE', scopeType: d.scopeType }).then(() => undefined), '撤销摘要卡片失败。').then(() => undefined);
+    runBusy(() => daemonStore.patchBlackboardDigest(conversationId, d.keyId, { op: 'REVOKE', scopeType: d.scopeType }).then(() => undefined), i18n.t('chat:blackboard.errRevokeDigest')).then(() => undefined);
 
   const handleCompact = async () => {
     setCompacting(true);
     setFeedback(null);
     try {
       const res = await daemonStore.compactBlackboard(conversationId);
-      setFeedback({ kind: 'ok', text: `已沉淀归档 ${res.archivedCount} 条热事件（当前租约 Epoch ${res.leaseEpoch}）。` });
+      setFeedback({ kind: 'ok', text: i18n.t('chat:blackboard.compactSuccess', { count: res.archivedCount, epoch: res.leaseEpoch }) });
     } catch (err) {
-      setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '沉淀归档失败。' });
+      setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('chat:blackboard.errCompact') });
     } finally {
       setCompacting(false);
     }
@@ -92,7 +94,7 @@ async function fetchMoreEntries(
     });
     setHasMore(page.hasMore);
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '加载更多条目失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('chat:blackboard.errLoadMore') });
   }
 }
 
@@ -138,8 +140,9 @@ export function GroupBlackboardBody({ conversationId, active = true }: GroupBlac
 }
 
 export function GroupBlackboardDrawer({ open, conversationId, onClose }: GroupBlackboardDrawerProps) {
+  const { t } = useTranslation('chat');
   return (
-    <Drawer open={open} onClose={onClose} title="群组黑板 (Group Blackboard)" subtitle="G-*/W-*/S-*/U-* 共享决策卡片与 E-<seq> 蒸馏事件流" width={560}>
+    <Drawer open={open} onClose={onClose} title={t('blackboard.drawerTitle')} subtitle={t('blackboard.drawerSubtitle')} width={560}>
       <GroupBlackboardBody conversationId={conversationId} active={open} />
     </Drawer>
   );

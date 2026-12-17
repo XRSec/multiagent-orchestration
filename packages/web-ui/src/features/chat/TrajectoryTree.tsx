@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./trajectoryModel.ts, ./ThinkingFold.tsx, ./InlinePermissionBar.tsx.
  */
 import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Users } from 'lucide-react';
 import { Badge, type BadgeTone } from '../../components/ui/index.ts';
 import type { NormalizedToolCall, PermissionTicketRecord, TaskHandoffRecord } from '../../types/index.ts';
@@ -62,6 +63,7 @@ function resolveStepVerbLabel(detail: StepCallDetail): string {
 }
 
 function StepFilePill({ target, label, conversationId }: { target: ParsedFileReference; label: string; conversationId?: string }) {
+  const { t } = useTranslation('chat');
   const onOpen = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     const st = daemonStore.getState();
@@ -74,7 +76,7 @@ function StepFilePill({ target, label, conversationId }: { target: ParsedFileRef
       type="button"
       className="mbot-step-file-pill"
       onClick={onOpen}
-      title={`打开文件: ${target.filePath}${target.line ? `:${target.line}` : ''}`}
+      title={t('markdown.openFileTitle', { target: `${target.filePath}${target.line ? `:${target.line}` : ''}` })}
     >
       <span className="mbot-step-file-pill__text">{label}</span>
     </button>
@@ -211,6 +213,7 @@ function SubagentCallHead({
   isOpen: boolean;
   onToggleOpen: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <button
       type="button"
@@ -224,7 +227,7 @@ function SubagentCallHead({
           {summary.isDefine ? `define · ${summary.roleLabel}` : summary.roleLabel}
         </Badge>
         {summary.modelLabel ? <Badge tone="outline" size="xs" mono>{summary.modelLabel}</Badge> : null}
-        {summary.childToolCount > 0 ? <Badge tone="neutral" size="xs">{summary.childToolCount} 步工具</Badge> : null}
+        {summary.childToolCount > 0 ? <Badge tone="neutral" size="xs">{t('trajectory.subagentToolSteps', { count: summary.childToolCount })}</Badge> : null}
         {resolvedDuration ? <span className="mbot-step-row__duration">{resolvedDuration}</span> : null}
       </span>
       <span className="mbot-step-row__controls">
@@ -251,6 +254,7 @@ function SubagentCallDetails({
   hasArgs: boolean;
   hasTrace: boolean;
 }) {
+  const { t } = useTranslation('chat');
   const [argsOpen, setArgsOpen] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
 
@@ -260,12 +264,12 @@ function SubagentCallDetails({
         <div className="mbot-step-row__controls">
           {hasTrace ? (
             <button type="button" className="mbot-step-args-toggle" onClick={() => setTraceOpen((v) => !v)} aria-expanded={traceOpen}>
-              {traceOpen ? '收起轨迹' : '展开轨迹'}
+              {traceOpen ? t('trajectory.collapseTrace') : t('trajectory.expandTrace')}
             </button>
           ) : null}
           {hasArgs ? (
             <button type="button" className="mbot-step-args-toggle" onClick={() => setArgsOpen((v) => !v)} aria-expanded={argsOpen}>
-              {argsOpen ? '收起参数' : '参数'}
+              {argsOpen ? t('trajectory.collapseArgs') : t('trajectory.showArgs')}
             </button>
           ) : null}
         </div>

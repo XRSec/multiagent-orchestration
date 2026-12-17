@@ -4,6 +4,7 @@
  * Exports/Usage: Export UnreadDividerState, formatUnreadCountDisplay, computeUnreadDividerState.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ChatMessageRecord } from '../../types/index.ts';
 
 export interface UnreadDividerState {
@@ -63,7 +64,7 @@ export function computeUnreadDividerState(
     firstUnreadId,
     unreadCount,
     showJumpToBottom: !isAtBottom,
-    jumpLabel: `回到底部 (+${displayCount})`,
-    dividerLabel: `以下为 ${displayCount} 条未读消息`,
+    jumpLabel: i18n.t('chat:unread.jumpLabel', { count: displayCount }),
+    dividerLabel: i18n.t('chat:unread.dividerLabel', { count: displayCount }),
   };
 }

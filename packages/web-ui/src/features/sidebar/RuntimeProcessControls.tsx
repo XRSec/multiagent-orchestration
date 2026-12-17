@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/runtimeControlClient.ts, ../../utils/desktopBridge.ts, ./runtimeProcessControlModel.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Info, RotateCw, ServerCog } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { DaemonApiError } from '../../api/daemonClient.ts';
 import {
   BrokerRestartConflictError,
@@ -64,7 +66,7 @@ async function performDesktopBrokerFallback(
   if (!force && desktopRes.conflict) {
     return { kind: 'conflict', activeSessions: desktopRes.activeSessions };
   }
-  if (!desktopRes.restarted) throw new Error(desktopRes.message || '重启 Broker 失败。');
+  if (!desktopRes.restarted) throw new Error(desktopRes.message || i18n.t('sidebar:runtime.restartBrokerFailed'));
   return { kind: 'restarted', message: RUNTIME_SUPERVISOR_COPY.brokerRestartSuccess(desktopRes.brokerPid) };
 }
 
@@ -137,6 +139,7 @@ function BrokerRestartConfirmDialog(props: {
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  useTranslation('sidebar');
   return (
     <Dialog
       open={props.open}
@@ -189,6 +192,7 @@ function useDaemonRestartAction(
 }
 
 export function RuntimeProcessControls({ daemonBaseUrl, health, onRefreshed }: RuntimeProcessControlsProps) {
+  useTranslation('sidebar');
   const isDesktop = isTauriDesktopRuntime();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

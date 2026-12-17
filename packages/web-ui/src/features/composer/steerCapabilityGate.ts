@@ -4,6 +4,7 @@
  * Exports/Usage: Export isSlashCommandDraft, doesHarnessSupportSteer, canOptimisticallySteer, resolveEffectiveDeliveryMode, resolveRunningTurnId, resolveSteerBlockedReason, resolveFooterSendControls.
  * Prerequisites: Node >= 22.18.0 ESM (erasableSyntaxOnly: true), ../../types/index.ts, ./composerModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ActivePartnerTurn, HarnessId, MessageDeliveryMode } from '../../types/index.ts';
 import { resolveComposerSendCopy } from './composerModel.ts';
 
@@ -47,9 +48,11 @@ export function resolveEffectiveDeliveryMode(input: EffectiveDeliveryModeInput):
 
 export function resolveSteerBlockedReason(input: SteerCapabilityInput): string | null {
   if (!input.isRunning) return null;
-  if (isSlashCommandDraft(input.draftText)) return '斜杠指令走命令/队列通道';
-  if (input.supportsSteer === false) return '当前引擎仅支持排队发送';
-  if (typeof input.activeTurnId !== 'string' || input.activeTurnId.trim().length === 0) return '等待轮次就绪后可排队';
+  if (isSlashCommandDraft(input.draftText)) return i18n.t('composer:steerGate.slashCommand');
+  if (input.supportsSteer === false) return i18n.t('composer:steerGate.unsupportedEngine');
+  if (typeof input.activeTurnId !== 'string' || input.activeTurnId.trim().length === 0) {
+    return i18n.t('composer:steerGate.waitingTurn');
+  }
   return null;
 }
 
@@ -74,9 +77,9 @@ export function resolveFooterSendControls(params: {
   const effectiveMode = resolveEffectiveDeliveryMode({ ...gateInput, requestedMode: params.requestedMode });
   const copy = resolveComposerSendCopy(isRunning, params.canSend, effectiveMode);
   const sendLabel = params.isQueueEdit
-    ? '保存排队消息'
+    ? i18n.t('composer:queueEdit.saveButtonLabel')
     : params.isMessageEdit
-      ? (params.messageEditSubmitting ? '正在重发…' : '回退并重发')
+      ? (params.messageEditSubmitting ? i18n.t('composer:messageEdit.resendingLabel') : i18n.t('composer:messageEdit.submitLabel'))
       : copy.sendLabel;
   return {
     effectiveMode,

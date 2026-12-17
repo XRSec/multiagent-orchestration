@@ -4,6 +4,7 @@
  * Exports/Usage: Export LiveRunningTaskItem, collectLiveRunningTasks, collectWorkbenchBackgroundTasks, shortcut guards, and formatLiveElapsed.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../workspace-hub/backgroundTasksModel.ts, ./trajectoryModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   ActivePartnerTurn,
   ConversationRecord,
@@ -230,9 +231,9 @@ function collectPendingPermissionItems(params: CollectLiveRunningTasksParams): L
     items.push({
       id: `perm:${ticket.requestId}`,
       kind: 'permission',
-      title: ticket.summary?.trim() || ticket.toolName || '等待权限审批',
+      title: ticket.summary?.trim() || ticket.toolName || i18n.t('chat:liveTasks.pendingApprovalFallback'),
       attentionState: 'needs_attention',
-      liveAction: `需要审批 · ${ticket.toolName}`,
+      liveAction: i18n.t('chat:liveTasks.needsApprovalAction', { toolName: ticket.toolName }),
       ...(snippet ? { outputSnippet: snippet } : {}),
       role: ticket.partnerId,
       ...(Number.isFinite(createdMs) ? { startedAtMs: createdMs } : {}),
@@ -379,7 +380,7 @@ export function resolveCompactTaskLabel(item: LiveRunningTaskItem): string {
   if (role && (RAW_TASK_BRIEF_RE.test(title) || !title || (item.kind === 'subagent' && role.includes('[')))) {
     return role;
   }
-  return title || role || '后台任务';
+  return title || role || i18n.t('chat:liveTasks.backgroundTaskFallback');
 }
 
 export function buildTaskTooltip(item: LiveRunningTaskItem, label: string): string {

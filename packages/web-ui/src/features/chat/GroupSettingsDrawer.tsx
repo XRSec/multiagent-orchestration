@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../workspace-hub/workspaceHubStore.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { GitBranch, Layers, Sparkles, UserMinus, Users, X } from 'lucide-react';
 import { Badge, Button, Drawer, Input, SegmentedControl, Switch, showToast, type SegmentedOption } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   ConversationDistillMode,
@@ -38,16 +40,6 @@ export interface GroupSettingsDrawerProps {
 
 type GroupUiReplyMode = 'lead' | 'mentioned';
 
-const REPLY_OPTIONS: readonly SegmentedOption<GroupUiReplyMode>[] = [
-  { value: 'lead', label: '未指定时负责人接话' },
-  { value: 'mentioned', label: '仅 @ 点名回复' },
-];
-
-const DISTILL_OPTIONS: readonly SegmentedOption<ConversationDistillMode>[] = [
-  { value: 'auto', label: '自动蒸馏' },
-  { value: 'off', label: '关闭' },
-];
-
 async function runGroupMutation(
   setBusyKey: (key: string | null) => void,
   key: string,
@@ -70,19 +62,20 @@ function GroupAvatarRow(props: {
   conversation: ConversationRecord; partners: readonly RegisteredPartnerRecord[]; busyAvatar: boolean;
   onOpenPicker: () => void; onResetAvatar: () => void;
 }) {
+  const { t } = useTranslation('chat');
   const hasCustomAvatar = Boolean(typeof props.conversation.meta?.avatar === 'string' && props.conversation.meta.avatar.trim());
   return (
     <div className="mbot-avatar-field-row">
       <GroupAvatar conversation={props.conversation} partners={props.partners} size="lg" />
       <div className="mbot-avatar-field-row__meta">
-        <span className="mbot-avatar-field-row__title">群头像</span>
-        <span className="mbot-avatar-field-row__hint">{hasCustomAvatar ? '已设置自定义群头像' : '默认展示成员组合头像'}</span>
+        <span className="mbot-avatar-field-row__title">{t('groupSettings.avatarTitle')}</span>
+        <span className="mbot-avatar-field-row__hint">{hasCustomAvatar ? t('groupSettings.avatarCustom') : t('groupSettings.avatarDefault')}</span>
       </div>
       <div className="mbot-avatar-field-row__actions">
         {hasCustomAvatar ? (
-          <Button variant="ghost" size="xs" disabled={props.busyAvatar} data-testid="group-settings-reset-avatar" onClick={props.onResetAvatar}>恢复成员组合头像</Button>
+          <Button variant="ghost" size="xs" disabled={props.busyAvatar} data-testid="group-settings-reset-avatar" onClick={props.onResetAvatar}>{t('groupSettings.resetAvatar')}</Button>
         ) : null}
-        <Button variant="secondary" size="xs" disabled={props.busyAvatar} data-testid="group-settings-change-avatar" onClick={props.onOpenPicker}>更换群头像</Button>
+        <Button variant="secondary" size="xs" disabled={props.busyAvatar} data-testid="group-settings-change-avatar" onClick={props.onOpenPicker}>{t('groupSettings.changeAvatar')}</Button>
       </div>
     </div>
   );
@@ -94,20 +87,21 @@ function GroupBasicSection(props: {
   onTitleChange: (next: string) => void; onSaveTitle: () => void; onCopyCwd: () => void;
   onSaveExtraDirs: (nextExtraDirs: string[]) => void; onOpenAvatarPicker: () => void; onResetAvatar: () => void;
 }) {
+  const { t } = useTranslation(['chat', 'common']);
   const saveDisabled = props.busyTitle || !props.titleDraft.trim() || props.titleDraft.trim() === props.originalTitle.trim();
   return (
-    <section className="mbot-gs-section" aria-label="基本信息">
-      <div className="mbot-gs-section__head"><span className="mbot-gs-section__title">基本信息</span></div>
+    <section className="mbot-gs-section" aria-label={t('chat:groupSettings.basicSection')}>
+      <div className="mbot-gs-section__head"><span className="mbot-gs-section__title">{t('chat:groupSettings.basicSection')}</span></div>
       <GroupAvatarRow conversation={props.conversation} partners={props.partners} busyAvatar={props.busyAvatar} onOpenPicker={props.onOpenAvatarPicker} onResetAvatar={props.onResetAvatar} />
       <div className="mbot-gs-field">
-        <label className="mbot-gs-field-label" htmlFor="mbot-gs-title-input">群名称</label>
+        <label className="mbot-gs-field-label" htmlFor="mbot-gs-title-input">{t('chat:groupSettings.groupName')}</label>
         <div className="mbot-gs-title-row">
           <Input
-            id="mbot-gs-title-input" size="sm" value={props.titleDraft} placeholder="输入群聊名称"
+            id="mbot-gs-title-input" size="sm" value={props.titleDraft} placeholder={t('chat:groupSettings.groupNamePlaceholder')}
             data-testid="group-settings-title-input" onChange={(e) => props.onTitleChange(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !saveDisabled) props.onSaveTitle(); }}
           />
-          <Button variant="cta" size="sm" disabled={saveDisabled} loading={props.busyTitle} data-testid="group-settings-save-title" onClick={props.onSaveTitle}>保存</Button>
+          <Button variant="cta" size="sm" disabled={saveDisabled} loading={props.busyTitle} data-testid="group-settings-save-title" onClick={props.onSaveTitle}>{t('common:save')}</Button>
         </div>
       </div>
       <GroupWorkspaceDirsSection
@@ -123,20 +117,19 @@ function GroupReplyModeSection({ replyMode, busy, onChange }: {
   busy: boolean;
   onChange: (nextMode: GroupReplyMode) => void;
 }) {
+  const { t } = useTranslation('chat');
   const uiReplyMode: GroupUiReplyMode = replyMode === 'mentioned' ? 'mentioned' : 'lead';
-  const hint = uiReplyMode === 'lead'
-    ? '未通过 @ 指定伙伴时，自动由群聊负责人接话；显式 @ 伙伴时仅唤醒被点名成员。'
-    : '仅在消息中通过 @伙伴 显式点名时才唤醒对应成员回复，未点名时全员静默。';
+  const replyOptions: readonly SegmentedOption<GroupUiReplyMode>[] = [
+    { value: 'lead', label: t('groupSettings.replyModeLead'), disabled: busy },
+    { value: 'mentioned', label: t('groupSettings.replyModeMentioned'), disabled: busy },
+  ];
+  const hint = uiReplyMode === 'lead' ? t('groupSettings.replyModeHintLead') : t('groupSettings.replyModeHintMentioned');
   return (
-    <section className="mbot-gs-section" aria-label="唤醒策略">
-      <div className="mbot-gs-section__head"><span className="mbot-gs-section__title">唤醒策略</span></div>
+    <section className="mbot-gs-section" aria-label={t('groupSettings.replyModeSection')}>
+      <div className="mbot-gs-section__head"><span className="mbot-gs-section__title">{t('groupSettings.replyModeSection')}</span></div>
       <div data-testid="group-settings-reply-mode">
         <SegmentedControl<GroupUiReplyMode>
-          fullWidth
-          size="sm"
-          ariaLabel="唤醒策略"
-          value={uiReplyMode}
-          options={REPLY_OPTIONS.map((opt) => ({ ...opt, disabled: busy }))}
+          fullWidth size="sm" ariaLabel={t('groupSettings.replyModeSection')} value={uiReplyMode} options={replyOptions}
           onChange={(next) => { if (!busy && next !== uiReplyMode) onChange(next); }}
         />
       </div>
@@ -149,8 +142,9 @@ function JoinedMemberRow({ member, partner, displayName, isLastMember, busy, onP
   member: ConversationMemberRecord; partner?: RegisteredPartnerRecord; displayName: string;
   isLastMember: boolean; busy: boolean; onPromote: (partnerId: string) => void; onRemove: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   const isLead = member.role === 'lead';
-  const removeLabel = isLastMember ? '至少保留 1 名成员' : `移除成员 ${displayName}`;
+  const removeLabel = isLastMember ? t('groupSettings.minOneMember') : t('groupSettings.removeMemberAria', { name: displayName });
   return (
     <div className="mbot-gs-member-row" data-testid={`group-member-row-${member.partnerId}`}>
       <div className="mbot-gs-member-main">
@@ -158,17 +152,17 @@ function JoinedMemberRow({ member, partner, displayName, isLastMember, busy, onP
         <div className="mbot-gs-member-info">
           <div className="mbot-gs-member-name-row">
             <span className="mbot-gs-member-name" title={member.partnerId}>{displayName}</span>
-            <Badge tone={isLead ? 'accent' : 'neutral'} size="xs">{isLead ? '负责人 Lead' : '专家 Specialist'}</Badge>
+            <Badge tone={isLead ? 'accent' : 'neutral'} size="xs">{isLead ? t('groupSettings.roleLead') : t('groupSettings.roleSpecialist')}</Badge>
           </div>
           <span className="mbot-gs-member-id">{member.harness}</span>
         </div>
       </div>
       <div className="mbot-gs-member-actions">
         {!isLead ? (
-          <Button variant="secondary" size="xs" disabled={busy} data-testid={`promote-member-${member.partnerId}`} onClick={() => onPromote(member.partnerId)}>设为负责人</Button>
+          <Button variant="secondary" size="xs" disabled={busy} data-testid={`promote-member-${member.partnerId}`} onClick={() => onPromote(member.partnerId)}>{t('groupSettings.setLead')}</Button>
         ) : null}
         <Button variant="ghost" size="xs" disabled={busy || isLastMember} title={removeLabel} aria-label={removeLabel} data-testid={`remove-member-${member.partnerId}`} onClick={() => onRemove(member.partnerId)}>
-          <UserMinus size={12} aria-hidden="true" /><span>移除</span>
+          <UserMinus size={12} aria-hidden="true" /><span>{t('groupSettings.removeBtn')}</span>
         </Button>
       </div>
     </div>
@@ -183,16 +177,17 @@ function GroupMembersSection({ members, partners, busy, onPromote, onRemove, onA
   onRemove: (partnerId: string) => void;
   onAdd: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   const memberIds = new Set(members.map((m) => m.partnerId));
   const addable = filterSelectablePartners(partners).filter((p) => !memberIds.has(p.partnerId));
   const isLastMember = members.length <= 1;
   return (
-    <section className="mbot-gs-section" aria-label="群成员管理">
+    <section className="mbot-gs-section" aria-label={t('groupSettings.membersSection')}>
       <div className="mbot-gs-section__head">
         <span className="mbot-gs-section__title">
           <Users size={14} aria-hidden="true" />
-          <span>群成员管理</span>
-          <Badge tone="neutral" size="xs">{members.length} 人</Badge>
+          <span>{t('groupSettings.membersSection')}</span>
+          <Badge tone="neutral" size="xs">{t('groupSettings.membersCount', { count: members.length })}</Badge>
         </span>
         <GroupMemberPicker addable={addable} allPartners={partners} busy={busy} onAdd={onAdd} />
       </div>
@@ -210,17 +205,18 @@ function GroupMembersSection({ members, partners, busy, onPromote, onRemove, onA
           />
         ))}
       </div>
-      {isLastMember ? <p className="mbot-gs-section__hint">至少保留 1 名成员，无法移除最后一人。</p> : null}
+      {isLastMember ? <p className="mbot-gs-section__hint">{t('groupSettings.minOneMemberHint')}</p> : null}
     </section>
   );
 }
 
 function GroupWorkflowOverviewSection({ definition, partners }: { definition: GroupWorkflowDefinition; partners: readonly RegisteredPartnerRecord[] }) {
+  const { t } = useTranslation(['chat', 'common']);
   return (
-    <section className="mbot-gs-section" aria-label="群组 Workflow 概览" data-testid="group-settings-workflow-overview">
+    <section className="mbot-gs-section" aria-label={t('chat:groupSettings.workflowOverviewAria')} data-testid="group-settings-workflow-overview">
       <div className="mbot-gs-section__head">
-        <span className="mbot-gs-section__title"><GitBranch size={14} aria-hidden="true" /><span>群组 Workflow</span></span>
-        <Badge tone={definition.enabled ? 'ok' : 'neutral'} size="xs">{definition.enabled ? '已启用' : '未启用'}</Badge>
+        <span className="mbot-gs-section__title"><GitBranch size={14} aria-hidden="true" /><span>{t('chat:groupSettings.workflowTitle')}</span></span>
+        <Badge tone={definition.enabled ? 'ok' : 'neutral'} size="xs">{definition.enabled ? t('common:enabled') : t('common:disabled')}</Badge>
       </div>
       <div className="mbot-gs-wf-card">
         <div className="mbot-gs-wf-name">{definition.name}</div>
@@ -237,7 +233,7 @@ function GroupWorkflowOverviewSection({ definition, partners }: { definition: Gr
           ))}
         </div>
       </div>
-      <p className="mbot-gs-section__hint">由 MBot 维护，在对话中直接交代修改</p>
+      <p className="mbot-gs-section__hint">{t('chat:groupSettings.workflowHint')}</p>
     </section>
   );
 }
@@ -248,28 +244,30 @@ function GroupBlackboardSection({ distillMode, busy, onChangeDistillMode, onOpen
   onChangeDistillMode: (nextMode: ConversationDistillMode) => void;
   onOpenBlackboard: () => void;
 }) {
+  const { t } = useTranslation('chat');
+  const distillOptions: readonly SegmentedOption<ConversationDistillMode>[] = [
+    { value: 'auto', label: t('groupSettings.distillAuto'), disabled: busy },
+    { value: 'off', label: t('groupSettings.distillOff'), disabled: busy },
+  ];
   return (
-    <section className="mbot-gs-section" aria-label="伴生黑板与蒸馏">
+    <section className="mbot-gs-section" aria-label={t('groupSettings.blackboardSection')}>
       <div className="mbot-gs-section__head">
-        <span className="mbot-gs-section__title"><Sparkles size={14} aria-hidden="true" /><span>伴生黑板与蒸馏</span></span>
+        <span className="mbot-gs-section__title"><Sparkles size={14} aria-hidden="true" /><span>{t('groupSettings.blackboardSection')}</span></span>
       </div>
       <div className="mbot-gs-companion-row">
         <div className="mbot-gs-companion-info">
-          <span className="mbot-gs-companion-title">伴生蒸馏开关</span>
-          <span className="mbot-gs-companion-desc">自动提炼关键事实与结论沉淀至群内黑板</span>
+          <span className="mbot-gs-companion-title">{t('groupSettings.distillSwitch')}</span>
+          <span className="mbot-gs-companion-desc">{t('groupSettings.distillDesc')}</span>
         </div>
         <div data-testid="group-settings-distill-mode">
           <SegmentedControl<ConversationDistillMode>
-            size="xs"
-            ariaLabel="伴生蒸馏开关"
-            value={distillMode}
-            options={DISTILL_OPTIONS.map((opt) => ({ ...opt, disabled: busy }))}
+            size="xs" ariaLabel={t('groupSettings.distillSwitch')} value={distillMode} options={distillOptions}
             onChange={(next) => { if (!busy && next !== distillMode) onChangeDistillMode(next); }}
           />
         </div>
       </div>
       <Button variant="secondary" size="sm" data-testid="group-settings-open-blackboard" onClick={onOpenBlackboard}>
-        <Layers size={14} aria-hidden="true" /><span>打开群内黑板与事宜</span>
+        <Layers size={14} aria-hidden="true" /><span>{t('groupSettings.openBlackboardBtn')}</span>
       </Button>
     </section>
   );
@@ -278,15 +276,16 @@ function GroupBlackboardSection({ distillMode, busy, onChangeDistillMode, onOpen
 function GroupNeedsAttentionRow({ conversation, busy, onToggle }: {
   conversation: ConversationRecord; busy: boolean; onToggle: (next: boolean) => void;
 }) {
+  const { t } = useTranslation('chat');
   const raw = conversation.meta?.notifications as { level?: string } | undefined;
   return (
-    <section className="mbot-gs-section" aria-label="仅需介入时提醒" data-testid="group-settings-needs-attention-row">
+    <section className="mbot-gs-section" aria-label={t('groupSettings.needsAttentionTitle')} data-testid="group-settings-needs-attention-row">
       <div className="mbot-gs-companion-row">
         <div className="mbot-gs-companion-info">
-          <span className="mbot-gs-companion-title">仅需介入时提醒</span>
-          <span className="mbot-gs-companion-desc">仅需介入时提醒（跳过常规完成，仅在审批/提问/异常时推送）</span>
+          <span className="mbot-gs-companion-title">{t('groupSettings.needsAttentionTitle')}</span>
+          <span className="mbot-gs-companion-desc">{t('groupSettings.needsAttentionDesc')}</span>
         </div>
-        <Switch checked={raw?.level === 'needs_attention'} disabled={busy} ariaLabel="仅需介入时提醒" data-testid="group-settings-needs-attention-switch" onCheckedChange={onToggle} />
+        <Switch checked={raw?.level === 'needs_attention'} disabled={busy} ariaLabel={t('groupSettings.needsAttentionTitle')} data-testid="group-settings-needs-attention-switch" onCheckedChange={onToggle} />
       </div>
     </section>
   );
@@ -301,23 +300,23 @@ function useGroupDrawerActions(conversation: ConversationRecord, open: boolean) 
   const copyCwd = () => {
     if (!conversation.cwd) return;
     void copyTextToClipboard(conversation.cwd).then((ok) => {
-      if (ok) { setCopiedCwd(true); showToast({ kind: 'success', title: '已复制工作目录' }); }
+      if (ok) { setCopiedCwd(true); showToast({ kind: 'success', title: i18n.t('chat:header.copiedCwd') }); }
     });
   };
   return {
     titleDraft, setTitleDraft, copiedCwd, busyKey, copyCwd, avatarPickerOpen, setAvatarPickerOpen,
-    saveTitle: () => void runGroupMutation(setBusyKey, 'title', () => daemonStore.updateGroupSettings(conversation.id, { title: titleDraft.trim() }), '群聊名称已更新', '更新群聊名称失败'),
+    saveTitle: () => void runGroupMutation(setBusyKey, 'title', () => daemonStore.updateGroupSettings(conversation.id, { title: titleDraft.trim() }), i18n.t('chat:groupSettings.titleUpdated'), i18n.t('chat:groupSettings.titleUpdateFailed')),
     saveAvatar: (patch: { avatar: string | null; avatarColor: 'red' | 'orange' | 'amber' | 'green' | 'teal' | 'blue' | 'violet' | 'pink' | 'graphite' | null }) =>
-      runGroupMutation(setBusyKey, 'avatar', () => daemonStore.updateGroupSettings(conversation.id, patch), patch.avatar ? '群头像已更新' : '已恢复成员组合头像', '更新群头像失败'),
-    saveExtraDirs: (nextExtraDirs: string[]) => void runGroupMutation(setBusyKey, 'extraDirs', () => daemonStore.updateGroupSettings(conversation.id, { extraDirs: nextExtraDirs }), '关联项目目录已更新', '更新关联项目目录失败'),
-    setReplyMode: (replyMode: GroupReplyMode) => void runGroupMutation(setBusyKey, 'replyMode', () => daemonStore.updateGroupSettings(conversation.id, { replyMode }), '唤醒策略已更新', '切换唤醒策略失败'),
-    promoteMember: (partnerId: string) => void runGroupMutation(setBusyKey, `promote:${partnerId}`, () => daemonStore.setConversationMemberRole(conversation.id, partnerId, 'lead'), '已设为群聊负责人', '设置负责人失败'),
-    removeMember: (partnerId: string) => void runGroupMutation(setBusyKey, `remove:${partnerId}`, () => daemonStore.removeConversationMember(conversation.id, partnerId), '已移除群成员', '移除成员失败'),
-    addMember: (partnerId: string) => void runGroupMutation(setBusyKey, `add:${partnerId}`, () => daemonStore.addConversationMember(conversation.id, partnerId), '已邀请加入群聊', '添加成员失败'),
-    setDistillMode: (mode: ConversationDistillMode) => void runGroupMutation(setBusyKey, 'distill', () => daemonStore.setConversationDistillMode(conversation.id, mode), mode === 'auto' ? '已开启自动蒸馏' : '已关闭伴生蒸馏', '切换蒸馏模式失败'),
+      runGroupMutation(setBusyKey, 'avatar', () => daemonStore.updateGroupSettings(conversation.id, patch), patch.avatar ? i18n.t('chat:groupSettings.avatarUpdated') : i18n.t('chat:groupSettings.avatarReset'), i18n.t('chat:groupSettings.avatarUpdateFailed')),
+    saveExtraDirs: (nextExtraDirs: string[]) => void runGroupMutation(setBusyKey, 'extraDirs', () => daemonStore.updateGroupSettings(conversation.id, { extraDirs: nextExtraDirs }), i18n.t('chat:groupSettings.extraDirsUpdated'), i18n.t('chat:groupSettings.extraDirsUpdateFailed')),
+    setReplyMode: (replyMode: GroupReplyMode) => void runGroupMutation(setBusyKey, 'replyMode', () => daemonStore.updateGroupSettings(conversation.id, { replyMode }), i18n.t('chat:groupSettings.replyModeUpdated'), i18n.t('chat:groupSettings.replyModeUpdateFailed')),
+    promoteMember: (partnerId: string) => void runGroupMutation(setBusyKey, `promote:${partnerId}`, () => daemonStore.setConversationMemberRole(conversation.id, partnerId, 'lead'), i18n.t('chat:groupSettings.promotedLead'), i18n.t('chat:groupSettings.promoteFailed')),
+    removeMember: (partnerId: string) => void runGroupMutation(setBusyKey, `remove:${partnerId}`, () => daemonStore.removeConversationMember(conversation.id, partnerId), i18n.t('chat:groupSettings.removedMember'), i18n.t('chat:groupSettings.removeMemberFailed')),
+    addMember: (partnerId: string) => void runGroupMutation(setBusyKey, `add:${partnerId}`, () => daemonStore.addConversationMember(conversation.id, partnerId), i18n.t('chat:groupSettings.addedMember'), i18n.t('chat:groupSettings.addMemberFailed')),
+    setDistillMode: (mode: ConversationDistillMode) => void runGroupMutation(setBusyKey, 'distill', () => daemonStore.setConversationDistillMode(conversation.id, mode), mode === 'auto' ? i18n.t('chat:groupSettings.distillEnabled') : i18n.t('chat:groupSettings.distillDisabled'), i18n.t('chat:groupSettings.distillFailed')),
     setNeedsAttention: (next: boolean) => {
       const prev = (conversation.meta?.notifications as { outboundChannelIds?: readonly string[] } | undefined)?.outboundChannelIds ?? [];
-      void runGroupMutation(setBusyKey, 'needsAttention', () => daemonStore.updateConversationMeta(conversation.id, { notifications: { level: next ? 'needs_attention' : 'all', outboundChannelIds: prev }, muted: false }), next ? '已开启仅需介入时提醒' : '已恢复全部消息提醒', '更新消息提醒模式失败');
+      void runGroupMutation(setBusyKey, 'needsAttention', () => daemonStore.updateConversationMeta(conversation.id, { notifications: { level: next ? 'needs_attention' : 'all', outboundChannelIds: prev }, muted: false }), next ? i18n.t('chat:groupSettings.needsAttentionEnabled') : i18n.t('chat:groupSettings.needsAttentionDisabled'), i18n.t('chat:groupSettings.needsAttentionFailed'));
     },
   };
 }
@@ -355,6 +354,7 @@ function GroupSettingsContent({ conversation, partners, workflowDefinition, dist
 }
 
 export function GroupSettingsDrawer({ open, conversation, onClose, partners: partnersProp, docked = false }: GroupSettingsDrawerProps) {
+  const { t } = useTranslation('chat');
   const storePartners = useDaemonStore((s) => s.partners);
   const workflowDefinition = useDaemonStore((s) => s.workflowByConv[conversation.id]?.definition ?? null);
   const partners = partnersProp ?? storePartners;
@@ -362,19 +362,20 @@ export function GroupSettingsDrawer({ open, conversation, onClose, partners: par
   if (!open || conversation.kind !== 'group') return null;
   const distillMode: ConversationDistillMode =
     conversation.meta?.distillMode === 'off' || Boolean(conversation.meta?.distillModeManualOff) ? 'off' : 'auto';
-  const subtitle = `${conversation.members.length} 位成员 · ${conversation.replyMode === 'mentioned' ? '仅 @ 点名回复' : '未指定时负责人接话'}`;
+  const replyModeText = conversation.replyMode === 'mentioned' ? t('groupSettings.replyModeMentioned') : t('groupSettings.replyModeLead');
+  const subtitle = t('groupSettings.drawerSubtitle', { count: conversation.members.length, replyMode: replyModeText });
   const content = (
     <GroupSettingsContent conversation={conversation} partners={partners} workflowDefinition={workflowDefinition} distillMode={distillMode} ctrl={ctrl} onClose={onClose} />
   );
   if (docked) {
     return (
-      <aside className="mbot-gs-docked" data-testid="group-settings-drawer" aria-label="群聊设置">
+      <aside className="mbot-gs-docked" data-testid="group-settings-drawer" aria-label={t('groupSettings.drawerTitle')}>
         <div className="mbot-gs-docked__header">
           <div className="mbot-gs-docked__title-wrap">
-            <h2 className="mbot-gs-docked__title">群聊设置</h2>
+            <h2 className="mbot-gs-docked__title">{t('groupSettings.drawerTitle')}</h2>
             <span className="mbot-gs-docked__subtitle">{subtitle}</span>
           </div>
-          <Button variant="ghost" size="sm" iconOnly className="mbot-gs-docked__close" aria-label="关闭群聊设置" onClick={onClose}>
+          <Button variant="ghost" size="sm" iconOnly className="mbot-gs-docked__close" aria-label={t('groupSettings.drawerCloseAria')} onClick={onClose}>
             <X size={15} aria-hidden="true" />
           </Button>
         </div>
@@ -384,7 +385,7 @@ export function GroupSettingsDrawer({ open, conversation, onClose, partners: par
   }
   return (
     <div className="mbot-group-drawer-root">
-      <Drawer open={open} onClose={onClose} title="群聊设置" subtitle={subtitle} width={440}>
+      <Drawer open={open} onClose={onClose} title={t('groupSettings.drawerTitle')} subtitle={subtitle} width={440}>
         <div className="mbot-gs-shell" data-testid="group-settings-drawer">{content}</div>
       </Drawer>
     </div>

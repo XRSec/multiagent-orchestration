@@ -5,6 +5,7 @@
  * Prerequisites: ../../types/index.ts.
  */
 import type { BadgeTone } from '../../components/ui/index.ts';
+import { formatLocaleTime, i18n } from '../../i18n/index.ts';
 import type {
   ConversationRecord,
   MessageDeliveryMode,
@@ -35,28 +36,28 @@ export interface StatusDisplayMeta {
   tone: BadgeTone;
 }
 
-const REJECT_PATTERN = /deny|reject|cancel|decline|block|refuse|拒绝|取消/i;
-const ALLOW_PATTERN = /allow|approve|accept|permit|once|always|同意|允许/i;
+const REJECT_PATTERN = /deny|reject|cancel|decline|block|refuse|拒绝|取消/i; // i18n-ignore
+const ALLOW_PATTERN = /allow|approve|accept|permit|once|always|同意|允许/i; // i18n-ignore
 
 export const HANDOFF_STATUS_META: Record<TaskHandoffStatus, StatusDisplayMeta> = {
-  queued: { label: '排队中', tone: 'neutral' },
-  running: { label: '执行中', tone: 'thinking' },
-  steered: { label: '已插话', tone: 'info' },
-  completed: { label: '已完成', tone: 'ok' },
-  failed: { label: '失败', tone: 'danger' },
-  cancelled: { label: '已取消', tone: 'outline' },
+  get queued(): StatusDisplayMeta { return { label: i18n.t('chat:threads.handoffStatus.queued'), tone: 'neutral' }; },
+  get running(): StatusDisplayMeta { return { label: i18n.t('chat:threads.handoffStatus.running'), tone: 'thinking' }; },
+  get steered(): StatusDisplayMeta { return { label: i18n.t('chat:threads.handoffStatus.steered'), tone: 'info' }; },
+  get completed(): StatusDisplayMeta { return { label: i18n.t('chat:threads.handoffStatus.completed'), tone: 'ok' }; },
+  get failed(): StatusDisplayMeta { return { label: i18n.t('chat:threads.handoffStatus.failed'), tone: 'danger' }; },
+  get cancelled(): StatusDisplayMeta { return { label: i18n.t('chat:threads.handoffStatus.cancelled'), tone: 'outline' }; },
 };
 
 export const WAKE_KIND_LABELS: Record<WakeKind, string> = {
-  resumed: '唤醒恢复',
-  'already-active': '复用会话',
-  queued: '入队等待',
-  steered: '实时注入',
+  get resumed(): string { return i18n.t('chat:threads.wakeKind.resumed'); },
+  get 'already-active'(): string { return i18n.t('chat:threads.wakeKind.already-active'); },
+  get queued(): string { return i18n.t('chat:threads.wakeKind.queued'); },
+  get steered(): string { return i18n.t('chat:threads.wakeKind.steered'); },
 };
 
 export const DELIVERY_MODE_LABELS: Record<MessageDeliveryMode, string> = {
-  queue: 'queue · 排队',
-  steer: 'steer · 插话',
+  get queue(): string { return i18n.t('chat:threads.deliveryMode.queue'); },
+  get steer(): string { return i18n.t('chat:threads.deliveryMode.steer'); },
 };
 
 const TERMINAL_HANDOFF_STATUSES = new Set<TaskHandoffStatus>(['completed', 'failed', 'cancelled']);
@@ -76,8 +77,8 @@ export function resolveSenderLabel(
   senderId: string,
   partners: readonly RegisteredPartnerRecord[],
 ): string {
-  if (senderKind === 'user') return '我';
-  if (senderKind === 'system') return '系统';
+  if (senderKind === 'user') return i18n.t('chat:threads.sender.me');
+  if (senderKind === 'system') return i18n.t('chat:threads.sender.system');
   return resolvePartnerLabel(senderId, partners);
 }
 
@@ -124,10 +125,10 @@ export function resolvePermissionStatusMeta(
   const effectiveOptionId = localResolution ? localResolution.selectedOptionId : ticket.selectedOptionId;
 
   if (effectiveStatus === 'pending') {
-    return { label: '等待审批', tone: 'warn', resolved: false };
+    return { label: i18n.t('chat:threads.permission.pending'), tone: 'warn', resolved: false };
   }
   if (effectiveStatus === 'cancelled') {
-    return { label: '已取消', tone: 'neutral', resolved: true };
+    return { label: i18n.t('chat:threads.permission.cancelled'), tone: 'neutral', resolved: true };
   }
 
   const matched = ticket.options.find((opt) => opt.optionId === effectiveOptionId);
@@ -136,8 +137,8 @@ export function resolvePermissionStatusMeta(
     : Boolean(effectiveOptionId && REJECT_PATTERN.test(effectiveOptionId));
 
   return rejected
-    ? { label: '已拒绝', tone: 'danger', resolved: true }
-    : { label: '已允许', tone: 'ok', resolved: true };
+    ? { label: i18n.t('chat:threads.permission.rejected'), tone: 'danger', resolved: true }
+    : { label: i18n.t('chat:threads.permission.allowed'), tone: 'ok', resolved: true };
 }
 
 export function filterAndSortHandoffs(
@@ -173,7 +174,5 @@ export function pickDefaultHandoffPartners(
 
 export function formatClockTime(isoString?: string): string {
   if (!isoString) return '';
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return formatLocaleTime(isoString, { hour: '2-digit', minute: '2-digit', hour12: false });
 }

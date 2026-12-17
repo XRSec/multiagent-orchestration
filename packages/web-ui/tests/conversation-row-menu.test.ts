@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import { buildPhase6Methods } from '../src/api/daemonClientPhase6.ts';
 import { createDaemonStore, type EventSourceLike } from '../src/store/daemonStore.ts';
 import type { DaemonApiClient } from '../src/api/daemonClient.ts';
@@ -174,9 +175,22 @@ test('T16-2: source contracts and AST file/function size limits across Lane 2 ow
   const menuSrc = fs.readFileSync(path.join(webRoot, 'src/features/sidebar/ConversationRowMenu.tsx'), 'utf8');
   assert.match(menuSrc, /createPortal/);
   assert.match(menuSrc, /CONVERSATION_LABEL_COLORS\.map/);
-  for (const label of ['置顶', '重命名', '消息免打扰', '复制对话链接', '复制工作目录', '移动到项目', '导出对话', '在新窗口打开', '归档', '删除']) {
-    assert.ok(menuSrc.includes(label), `Missing menu label: ${label}`);
+  for (const [key, expected] of [
+    ['rowMenu.pin', '置顶'],
+    ['rowMenu.rename', '重命名'],
+    ['rowMenu.mute', '消息免打扰'],
+    ['rowMenu.copyLink', '复制对话链接'],
+    ['rowMenu.copyCwd', '复制工作目录'],
+    ['rowMenu.moveToProject', '移动到项目'],
+    ['rowMenu.exportChat', '导出对话…'],
+    ['rowMenu.openInNewWindow', '在新窗口打开'],
+    ['rowMenu.archive', '归档'],
+  ] as const) {
+    assert.ok(menuSrc.includes(key), `Missing menu key: ${key}`);
+    assert.equal(i18n.t(`sidebar:${key}`), expected);
   }
+  assert.ok(menuSrc.includes("t('common:delete')"), 'Missing common:delete key');
+  assert.equal(i18n.t('common:delete'), '删除');
 
   const appSrc = fs.readFileSync(path.join(webRoot, 'src/App.tsx'), 'utf8');
   assert.match(appSrc, /readConvIdFromSearch|parseWorkbenchDeepLink|useWorkbenchUrlSync/);

@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ./composerFocusBus.ts, ./queueEditStore.ts, ./messageEditStore.ts.
  */
 import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ImageAttachment } from '../../types/index.ts';
 import type { ComposerEditorElement } from './composerEditorHandle.ts';
@@ -58,10 +59,10 @@ export function useComposerQueueEditActions(params: {
     setSendError(null);
     try {
       const outcome = await saveActiveQueueEdit(scopeKey, draft);
-      if (outcome === 'empty') setSendError('排队消息内容不能为空');
+      if (outcome === 'empty') setSendError(i18n.t('composer:queueEdit.emptyError'));
       else if (outcome === 'saved') setCursorPos(queueEditTarget.stashedDraft.length);
     } catch (err) {
-      setSendError(err instanceof Error && err.message.trim() ? err.message : '更新排队消息失败');
+      setSendError(err instanceof Error && err.message.trim() ? err.message : i18n.t('composer:queueEdit.updateError'));
     } finally { setQueueEditBusy(false); }
   }, [queueEditTarget, queueEditBusy, scopeKey, draft, setCursorPos, setSendError]);
 
@@ -77,7 +78,7 @@ export function useComposerQueueEditActions(params: {
     setQueueEditBusy(true);
     setSendError(null);
     try { await pullBackActiveQueueEditToDraft(scopeKey); }
-    catch (err) { setSendError(err instanceof Error && err.message.trim() ? err.message : '退回普通草稿失败'); }
+    catch (err) { setSendError(err instanceof Error && err.message.trim() ? err.message : i18n.t('composer:queueEdit.pullBackError')); }
     finally { setQueueEditBusy(false); }
   }, [queueEditTarget, queueEditBusy, scopeKey, setSendError]);
 

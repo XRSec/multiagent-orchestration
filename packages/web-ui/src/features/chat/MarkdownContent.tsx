@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ./markdownParser.ts, ./markdownStreaming.ts, and ./trajectory.css.
  */
 import { Fragment, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Copy, FileText } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import {
   parseMarkdownBlocks,
   tokenizeCodeLine,
@@ -63,7 +65,7 @@ function renderCodeSpan(text: string, key: string): ReactNode {
       type="button"
       className="mbot-file-ref-chip"
       onClick={() => openWorkspaceFileRef(ref)}
-      title={`打开文件: ${fullTarget}`}
+      title={i18n.t('chat:markdown.openFileTitle', { target: fullTarget })}
     >
       <FileText className="mbot-file-ref-chip-icon" size={12} aria-hidden="true" />
       <span className="mbot-file-ref-chip-label">{formatFileChipLabel(ref)}</span>
@@ -80,22 +82,22 @@ function formatHttpLinkTooltip(trimmed: string): string {
     const hostname = parsed.hostname || parsed.host || 'unknown';
     const hasPunycode = hostname.toLowerCase().split('.').some((label) => label.startsWith('xn--'));
     if (hasPunycode) {
-      return `⚠️ 检测到 Punycode 国际域名 (${hostname}) · 请核对真实域名 · ${parsed.href}`;
+      return i18n.t('chat:markdown.punycodeWarn', { hostname, href: parsed.href });
     }
     return `${hostname} · ${parsed.href}`;
   } catch {
-    return `⚠️ 链接格式异常 · ${trimmed}`;
+    return i18n.t('chat:markdown.invalidUrlWarn', { url: trimmed });
   }
 }
 
 export function formatMarkdownLinkTooltip(href: string): string {
   const trimmed = href.trim();
   if (!trimmed) return '';
-  if (RELATIVE_LINK_PREFIX_RE.test(trimmed)) return `相对链接: ${trimmed}`;
+  if (RELATIVE_LINK_PREFIX_RE.test(trimmed)) return i18n.t('chat:markdown.relativeLink', { url: trimmed });
   const scheme = /^([a-z][a-z0-9+.-]*:)/i.exec(trimmed)?.[1]?.toLowerCase();
   if (scheme && scheme !== 'http:' && scheme !== 'https:') {
-    const dangerHint = NON_HTTP_DANGEROUS_SCHEMES.has(scheme) ? ' · 高风险脚本/数据协议，请勿随意打开' : '';
-    return `⚠️ 非 HTTP(S) 链接 (${scheme})${dangerHint} · ${trimmed}`;
+    const dangerHint = NON_HTTP_DANGEROUS_SCHEMES.has(scheme) ? i18n.t('chat:markdown.dangerousSchemeHint') : '';
+    return i18n.t('chat:markdown.nonHttpWarn', { scheme, hint: dangerHint, url: trimmed });
   }
   return formatHttpLinkTooltip(trimmed);
 }
@@ -121,7 +123,7 @@ function renderLinkSpan(href: string, label: string, key: string): ReactNode {
         className="mbot-md__link"
         href={href}
         onClick={(e) => { e.preventDefault(); openWorkspaceFileRef(ref); }}
-        title={`打开文件: ${ref.filePath}${ref.line ? `:${ref.line}` : ''}`}
+        title={i18n.t('chat:markdown.openFileTitle', { target: `${ref.filePath}${ref.line ? `:${ref.line}` : ''}` })}
       >
         {displayLabel}
       </a>
@@ -224,6 +226,7 @@ function CodeBlockHeader({
   copied: boolean;
   onCopy: () => void;
 }) {
+  const { t } = useTranslation(['chat', 'common']);
   const quoteLocation = quoteMeta ? formatQuoteLocationLabel(quoteMeta.path, quoteMeta.startLine, quoteMeta.endLine) : null;
   return (
     <div className="mbot-md__code-head">
@@ -234,7 +237,7 @@ function CodeBlockHeader({
         {quoteMeta && quoteLocation ? (
           <button
             type="button" className="mbot-file-ref-chip" data-testid="md-code-quote-badge"
-            title={`打开引用文件: ${quoteLocation}`}
+            title={t('chat:markdown.openQuotedFile', { location: quoteLocation })}
             onClick={() => openWorkspaceFileRef({ filePath: quoteMeta.path, line: quoteMeta.startLine })}
           >
             <FileText className="mbot-file-ref-chip-icon" size={12} aria-hidden="true" />
@@ -242,8 +245,8 @@ function CodeBlockHeader({
           </button>
         ) : null}
       </div>
-      <button type="button" className={`mbot-md__copy-btn ${copied ? 'mbot-md__copy-btn--copied' : ''}`} onClick={onCopy} aria-label="复制代码块">
-        {copied ? <span>✓ 已复制</span> : <><Copy size={11} aria-hidden="true" /><span>复制</span></>}
+      <button type="button" className={`mbot-md__copy-btn ${copied ? 'mbot-md__copy-btn--copied' : ''}`} onClick={onCopy} aria-label={t('chat:markdown.copyCodeAria')}>
+        {copied ? <span>{t('chat:markdown.copiedCheck')}</span> : <><Copy size={11} aria-hidden="true" /><span>{t('common:copy')}</span></>}
       </button>
     </div>
   );

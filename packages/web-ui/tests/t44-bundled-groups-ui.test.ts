@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import { listBundledGroups, restoreBundledGroups } from '../src/api/bundledGroupsClient.ts';
 import { createDaemonClient, DaemonApiError, HUMAN_CALLER_HEADERS } from '../src/api/daemonClient.ts';
 import {
@@ -389,14 +390,20 @@ test('RestoreBundledGroupsDialog SSR and SidebarPane / barrel integration satisf
   assert.equal(openHtml.includes('id="mbot-restore-bundled-groups-form"'), true);
 
   const dialogSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/sidebar/RestoreBundledGroupsDialog.tsx'), 'utf8');
-  assert.equal(dialogSrc.includes('位成员'), true);
-  assert.equal(dialogSrc.includes('已安装'), true);
-  assert.equal(dialogSrc.includes('已删除'), true);
-  assert.equal(dialogSrc.includes('覆盖并重置已存在的内置群聊为出厂配置'), true);
-  assert.equal(dialogSrc.includes('自动补齐缺失的内置群成员'), true);
+  assert.equal(dialogSrc.includes('restoreGroups.memberCount'), true);
+  assert.equal(dialogSrc.includes('restoreGroups.installed'), true);
+  assert.equal(dialogSrc.includes('restoreGroups.deleted'), true);
+  assert.equal(dialogSrc.includes('restoreGroups.overwriteLabel'), true);
+  assert.equal(dialogSrc.includes('restoreGroups.restorePartnersLabel'), true);
   assert.match(dialogSrc, /useState\(true\)/);
-  assert.equal(dialogSrc.includes('重试'), true);
+  assert.equal(dialogSrc.includes('common:retry'), true);
   assert.equal(dialogSrc.includes('showToast'), true);
+  assert.match(i18n.t('sidebar:restoreGroups.memberCount', { count: 3 }), /位成员/);
+  assert.equal(i18n.t('sidebar:restoreGroups.installed'), '已安装');
+  assert.equal(i18n.t('sidebar:restoreGroups.deleted'), '已删除');
+  assert.equal(i18n.t('sidebar:restoreGroups.overwriteLabel'), '覆盖并重置已存在的内置群聊为出厂配置');
+  assert.equal(i18n.t('sidebar:restoreGroups.restorePartnersLabel'), '自动补齐缺失的内置群成员');
+  assert.equal(i18n.t('common:retry'), '重试');
 
   const sidebarSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/sidebar/SidebarPane.tsx'), 'utf8');
   assert.equal(sidebarSrc.includes('restoreGroupsOpen'), true);

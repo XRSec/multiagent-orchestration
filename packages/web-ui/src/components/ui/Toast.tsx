@@ -6,6 +6,8 @@
  */
 import { CircleCheck, CircleX, Info, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { useRef, type FocusEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import '../../i18n/index.ts';
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
@@ -204,6 +206,7 @@ function useToastHoverFocus(id: string) {
 }
 
 export function Toast({ item }: ToastProps) {
+  const { t } = useTranslation('common');
   const meta = KIND_META[item.kind];
   const Icon = meta.icon;
   const hoverFocusProps = useToastHoverFocus(item.id);
@@ -239,7 +242,7 @@ export function Toast({ item }: ToastProps) {
           {item.action.label}
         </button>
       ) : null}
-      <button type="button" className="mbot-toast__close" aria-label="关闭通知" onClick={() => dismissToast(item.id)}>
+      <button type="button" className="mbot-toast__close" aria-label={t('toast.closeNotification')} onClick={() => dismissToast(item.id)}>
         <X size={13} aria-hidden="true" />
       </button>
     </div>

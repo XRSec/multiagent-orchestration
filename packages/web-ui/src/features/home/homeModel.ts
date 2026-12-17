@@ -4,6 +4,7 @@
  * Exports/Usage: Import pure home helpers and types from './homeModel.ts' or './index.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   ConversationRecord,
   CreateConversationMemberInput,
@@ -171,7 +172,7 @@ export function buildSelectableHeroPartners(
     : {
         partnerId: 'default',
         name: 'MBot',
-        description: '默认全能协作伙伴',
+        description: i18n.t('home:model.defaultPartnerDesc'),
         defaultHarness,
         modelTier: 'inherit',
         allowedTools: [],
@@ -344,7 +345,7 @@ export function formatCandidateLaunchBadges(c: ImportSessionCandidate): Candidat
     shortId: c.externalId.slice(0, 8),
     identityLabel,
     modelLabel: c.model?.trim() || null,
-    stepLabel: c.stepCount > 0 ? `${c.stepCount} 步` : '本机记录',
+    stepLabel: c.stepCount > 0 ? i18n.t('home:model.stepCount', { count: c.stepCount }) : i18n.t('home:model.localRecord'),
   };
 }
 
@@ -359,33 +360,29 @@ export function buildStarterSuggestions(
   return [
     {
       id: 'arch-review',
-      label: '架构边界与风险评审',
-      prompt: hasGroup
-        ? '@all 请结合当前工作区代码结构评审模块职责边界、潜在耦合风险，并给出分步演进建议。'
-        : '请结合当前工作区代码结构评审模块职责边界、潜在耦合风险，并给出分步演进建议。',
+      label: i18n.t('home:starters.archReview.label'),
+      prompt: i18n.t(hasGroup ? 'home:starters.archReview.promptGroup' : 'home:starters.archReview.promptDm'),
       presetMode: hasGroup ? 'group' : 'dm',
       partnerIds: hasGroup ? groupIds : dmIds,
     },
     {
       id: 'bug-root-cause',
-      label: '缺陷根因定位与修复',
-      prompt: '请排查当前仓库最近一次异常或测试失败的根因，给出最小修复方案并运行验证门禁。',
+      label: i18n.t('home:starters.bugRootCause.label'),
+      prompt: i18n.t('home:starters.bugRootCause.prompt'),
       presetMode: 'dm',
       partnerIds: dmIds,
     },
     {
       id: 'dag-orchestration',
-      label: '多伙伴 DAG 拆解协同',
-      prompt: hasGroup
-        ? '@all 请将当前需求拆解为并行子任务，明确主控与专家伙伴分工，并在实现后执行零信任交叉验证。'
-        : '请将当前需求拆解为清晰的子步骤，逐步完成实现并运行全量验证门禁。',
+      label: i18n.t('home:starters.dagOrchestration.label'),
+      prompt: i18n.t(hasGroup ? 'home:starters.dagOrchestration.promptGroup' : 'home:starters.dagOrchestration.promptDm'),
       presetMode: hasGroup ? 'group' : 'dm',
       partnerIds: hasGroup ? groupIds : dmIds,
     },
     {
       id: 'code-gate-audit',
-      label: '类型安全与门禁走查',
-      prompt: '请走查当前工作区最近变更的类型契约、边界条件与函数复杂度，并执行构建与单测门禁。',
+      label: i18n.t('home:starters.codeGateAudit.label'),
+      prompt: i18n.t('home:starters.codeGateAudit.prompt'),
       presetMode: 'dm',
       partnerIds: dmIds,
     },

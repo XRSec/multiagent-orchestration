@@ -4,8 +4,10 @@
  * Exports/Usage: Export LiveChecklistDock and LiveChecklistDockProps for ComposerBar.tsx.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./composerModel.ts, ./composer.css.
  */
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, Check, ChevronDown, ChevronUp, Clock, Loader2 } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import type { ChecklistRow, ChecklistRowStatus, LiveChecklistState } from './composerModel.ts';
@@ -89,9 +91,9 @@ function RowStatusIcon({ status }: { status: ChecklistRowStatus }) {
 
 function buildSummaryLabel(state: LiveChecklistState): string {
   const parts: string[] = [];
-  if (state.totalSteps > 0) parts.push(`${state.completedSteps}/${state.totalSteps} 步`);
-  if (state.queueDepth > 0) parts.push(`队列 · ${state.queueDepth}`);
-  return parts.join(' · ') || '执行中';
+  if (state.totalSteps > 0) parts.push(i18n.t('composer:checklist.stepsFraction', { completed: state.completedSteps, total: state.totalSteps }));
+  if (state.queueDepth > 0) parts.push(i18n.t('composer:checklist.queueDepth', { count: state.queueDepth }));
+  return parts.join(' · ') || i18n.t('composer:checklist.runningFallback');
 }
 
 function ChecklistRowItem({ row, partnerLabel }: { row: ChecklistRow; partnerLabel: string }) {
@@ -111,6 +113,31 @@ function ChecklistRowItem({ row, partnerLabel }: { row: ChecklistRow; partnerLab
   );
 }
 
+function ChecklistExpandButton({
+  isVisible,
+  expanded,
+  onToggleExpand,
+}: {
+  isVisible: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
+}) {
+  const { t } = useTranslation('composer');
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      disabled={!isVisible}
+      aria-expanded={isVisible ? expanded : false}
+      aria-label={expanded ? t('checklist.collapseAria') : t('checklist.expandAria')}
+      onClick={onToggleExpand}
+    >
+      <span>{expanded ? t('queuePanel.collapse') : t('checklist.stepsLabel')}</span>
+      {expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+    </Button>
+  );
+}
+
 export function LiveChecklistDock({
   state,
   hasRunningTurn,
@@ -118,11 +145,11 @@ export function LiveChecklistDock({
   onToggleExpand,
   activeTurnId,
 }: LiveChecklistDockProps) {
+  const { t } = useTranslation('composer');
   const partners = useDaemonStore((s) => s.partners);
   const isVisible = shouldShowChecklistDock(state, activeTurnId, hasRunningTurn);
   const dockClasses = isVisible ? 'mbot-checklist-dock' : 'mbot-checklist-dock mbot-checklist-dock--hidden';
   const dotClasses = hasRunningTurn ? 'mbot-checklist-dot mbot-checklist-dot--running' : 'mbot-checklist-dot';
-  const summaryLabel = buildSummaryLabel(state);
   const ratio = state.totalSteps > 0 ? Math.min(100, Math.round((state.completedSteps / state.totalSteps) * 100)) : 0;
 
   return (
@@ -131,27 +158,17 @@ export function LiveChecklistDock({
         <div className="mbot-checklist-header">
           <div className="mbot-checklist-summary">
             <span className={dotClasses} aria-hidden="true" />
-            <span className="mbot-checklist-summary__text">{summaryLabel}</span>
+            <span className="mbot-checklist-summary__text">{buildSummaryLabel(state)}</span>
             {state.totalSteps > 0 ? (
               <span className="mbot-checklist-progress" aria-hidden="true">
                 <span className="mbot-checklist-progress__fill" style={{ width: `${ratio}%` }} />
               </span>
             ) : null}
           </div>
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={!isVisible}
-            aria-expanded={isVisible ? expanded : false}
-            aria-label={expanded ? '收起实时步骤清单' : '展开实时步骤清单'}
-            onClick={onToggleExpand}
-          >
-            <span>{expanded ? '收起' : '步骤'}</span>
-            {expanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-          </Button>
+          <ChecklistExpandButton isVisible={isVisible} expanded={expanded} onToggleExpand={onToggleExpand} />
         </div>
         {isVisible && expanded && state.rows.length > 0 ? (
-          <div className="mbot-checklist-rows" role="list" aria-label="实时执行步骤清单">
+          <div className="mbot-checklist-rows" role="list" aria-label={t('checklist.listAria')}>
             {state.rows.map((row) => (
               <ChecklistRowItem key={row.id} row={row} partnerLabel={resolvePartnerDisplayName(row.partnerId, partners)} />
             ))}

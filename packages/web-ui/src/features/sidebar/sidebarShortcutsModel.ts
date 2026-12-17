@@ -4,6 +4,7 @@
  * Exports/Usage: Import resolveSidebarSettingsAlert and resolveVisibleSidebarShortcuts.
  * Prerequisites: ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   DEFAULT_SIDEBAR_SHORTCUTS,
   resolveBrokerHealth,
@@ -31,14 +32,14 @@ export function resolveSidebarSettingsAlert(
     return {
       hasAlert: true,
       tone: 'danger',
-      label: '设置 · Daemon 已离线（点击查看连接诊断）',
+      label: i18n.t('sidebar:shortcuts.settingsOffline'),
     };
   }
   if (connectionStatus === 'connecting' || connectionStatus === 'reconnecting') {
     return {
       hasAlert: true,
       tone: 'warn',
-      label: connectionStatus === 'connecting' ? '设置 · Daemon 连接中' : '设置 · Daemon 重连中',
+      label: i18n.t(connectionStatus === 'connecting' ? 'sidebar:shortcuts.settingsConnecting' : 'sidebar:shortcuts.settingsReconnecting'),
     };
   }
   const broker = resolveBrokerHealth(health);
@@ -46,13 +47,13 @@ export function resolveSidebarSettingsAlert(
     return {
       hasAlert: true,
       tone: 'warn',
-      label: `设置 · ${broker.label}（点击查看诊断）`,
+      label: i18n.t('sidebar:shortcuts.settingsBrokerAlert', { label: broker.label }),
     };
   }
   return {
     hasAlert: false,
     tone: null,
-    label: '打开设置中心 (⌘,)',
+    label: i18n.t('sidebar:shortcuts.openSettingsCenter'),
   };
 }
 
@@ -157,16 +158,16 @@ function buildConversationEntries(
     const memberLabels = conv.members.map((m) => partnerNames.get(m.partnerId) ?? m.partnerId);
     const badge =
       conv.id === activeConversationId
-        ? '当前'
+        ? i18n.t('sidebar:shortcuts.badgeCurrent')
         : conv.archivedAt
-          ? '已归档'
+          ? i18n.t('sidebar:shortcuts.badgeArchived')
           : conv.kind === 'group'
-            ? '群组'
-            : '对话';
+            ? i18n.t('sidebar:shortcuts.badgeGroup')
+            : i18n.t('sidebar:shortcuts.badgeChat');
     return {
       id: `conv:${conv.id}`,
       section: 'conversations',
-      title: conv.title || '未命名协作',
+      title: conv.title || i18n.t('sidebar:shortcuts.untitledCollaboration'),
       subtitle: memberLabels.length > 0 ? `${memberLabels.join(' · ')} · ${conv.cwd}` : conv.cwd,
       badge,
       keywords: `conversation group chat ${conv.cwd} ${memberLabels.join(' ')}`,
@@ -205,7 +206,7 @@ function buildImportEntries(
         candidate.cwd.trim(),
       ].filter((part): part is string => Boolean(part));
       const keywords = [
-        'import history external 导入 历史',
+        i18n.t('sidebar:shortcuts.importKeywords'),
         candidate.source,
         candidate.sourceLabel,
         harnessHint,
@@ -220,9 +221,9 @@ function buildImportEntries(
       return {
         id: `import:${candidate.source}:${candidate.externalId}`,
         section: 'imports',
-        title: candidate.title || '未命名外部会话',
+        title: candidate.title || i18n.t('sidebar:shortcuts.untitledExternalSession'),
         subtitle: subtitleParts.join(' · ') || undefined,
-        badge: '可导入',
+        badge: i18n.t('sidebar:shortcuts.badgeImportable'),
         sourceBadge,
         keywords,
         importCandidate: candidate,
@@ -235,55 +236,57 @@ function buildPartnerEntries(partners: readonly RegisteredPartnerRecord[]): Comm
     id: `partner:${partner.partnerId}`,
     section: 'partners',
     title: partner.name,
-    subtitle: partner.description || `回车发起或打开协作 · ${partner.defaultHarness}`,
+    subtitle: partner.description || i18n.t('sidebar:shortcuts.partnerSubtitleFallback', { harness: partner.defaultHarness }),
     badge: partner.defaultHarness,
     keywords: `partner agent bot ${partner.partnerId} ${partner.defaultHarness} ${partner.skills.join(' ')}`,
     partnerId: partner.partnerId,
   }));
 }
 
-const HUB_QUICK_ACTION_ENTRIES: readonly CommandPaletteEntry[] = [
-  {
-    id: 'action:hub-partners',
-    section: 'actions',
-    title: '打开 Hub · 伙伴 (Partners)',
-    subtitle: '管理与配置多智能体伙伴',
-    keywords: 'hub partners agents 管理 伙伴',
-    actionId: 'hub-partners',
-  },
-  {
-    id: 'action:hub-capabilities',
-    section: 'actions',
-    title: '打开 Hub · 能力中心 (Capabilities)',
-    subtitle: '管理 Workspace Skills 与 MCP Servers',
-    keywords: 'hub capabilities skills mcp 能力 技能',
-    actionId: 'hub-capabilities',
-  },
-  {
-    id: 'action:hub-engines',
-    section: 'actions',
-    title: '打开 Hub · 引擎与模型 (Engines)',
-    subtitle: '查看 AGY / Claude Code 运行时与模型目录',
-    keywords: 'hub engines models agy claude 引擎 模型',
-    actionId: 'hub-engines',
-  },
-  {
-    id: 'action:hub-routines',
-    section: 'actions',
-    title: '打开 Hub · 定时任务 (Routines)',
-    subtitle: '管理自动化调度与周期任务',
-    keywords: 'hub routines schedule cron 定时 任务',
-    actionId: 'hub-routines',
-  },
-  {
-    id: 'action:hub-imports',
-    section: 'actions',
-    title: '打开 Hub · 会话导入 (Imports)',
-    subtitle: '扫描并导入本地历史会话',
-    keywords: 'hub imports sessions scan 导入 会话',
-    actionId: 'hub-imports',
-  },
-];
+function buildHubQuickActionEntries(): CommandPaletteEntry[] {
+  return [
+    {
+      id: 'action:hub-partners',
+      section: 'actions',
+      title: i18n.t('sidebar:shortcuts.hubPartnersTitle'),
+      subtitle: i18n.t('sidebar:shortcuts.hubPartnersSub'),
+      keywords: i18n.t('sidebar:shortcuts.hubPartnersKeywords'),
+      actionId: 'hub-partners',
+    },
+    {
+      id: 'action:hub-capabilities',
+      section: 'actions',
+      title: i18n.t('sidebar:shortcuts.hubCapabilitiesTitle'),
+      subtitle: i18n.t('sidebar:shortcuts.hubCapabilitiesSub'),
+      keywords: i18n.t('sidebar:shortcuts.hubCapabilitiesKeywords'),
+      actionId: 'hub-capabilities',
+    },
+    {
+      id: 'action:hub-engines',
+      section: 'actions',
+      title: i18n.t('sidebar:shortcuts.hubEnginesTitle'),
+      subtitle: i18n.t('sidebar:shortcuts.hubEnginesSub'),
+      keywords: i18n.t('sidebar:shortcuts.hubEnginesKeywords'),
+      actionId: 'hub-engines',
+    },
+    {
+      id: 'action:hub-routines',
+      section: 'actions',
+      title: i18n.t('sidebar:shortcuts.hubRoutinesTitle'),
+      subtitle: i18n.t('sidebar:shortcuts.hubRoutinesSub'),
+      keywords: i18n.t('sidebar:shortcuts.hubRoutinesKeywords'),
+      actionId: 'hub-routines',
+    },
+    {
+      id: 'action:hub-imports',
+      section: 'actions',
+      title: i18n.t('sidebar:shortcuts.hubImportsTitle'),
+      subtitle: i18n.t('sidebar:shortcuts.hubImportsSub'),
+      keywords: i18n.t('sidebar:shortcuts.hubImportsKeywords'),
+      actionId: 'hub-imports',
+    },
+  ];
+}
 
 function buildQuickActionEntries(activeConversationId: string | null): CommandPaletteEntry[] {
   const hasConv = Boolean(activeConversationId);
@@ -291,29 +294,29 @@ function buildQuickActionEntries(activeConversationId: string | null): CommandPa
     {
       id: 'action:new-group',
       section: 'actions',
-      title: '新建多智能体协作',
-      subtitle: '创建新的群组或双边对话',
-      keywords: 'new group collaboration create 新建 群组 协作',
+      title: i18n.t('sidebar:shortcuts.newGroupTitle'),
+      subtitle: i18n.t('sidebar:shortcuts.newGroupSub'),
+      keywords: i18n.t('sidebar:shortcuts.newGroupKeywords'),
       shortcut: '⌘N',
       actionId: 'new-group',
     },
     {
       id: 'action:open-blackboard',
       section: 'actions',
-      title: '打开群组黑板 (Blackboard)',
-      subtitle: hasConv ? '查看当前群组的 G/S/U 摘要与事件流' : '需先选择一个对话或群组',
-      keywords: 'blackboard drawer memory digest 黑板 抽屉 摘要',
+      title: i18n.t('sidebar:shortcuts.openBlackboardTitle'),
+      subtitle: i18n.t(hasConv ? 'sidebar:shortcuts.openBlackboardSubActive' : 'sidebar:shortcuts.openBlackboardSubEmpty'),
+      keywords: i18n.t('sidebar:shortcuts.openBlackboardKeywords'),
       actionId: 'open-blackboard',
     },
     {
       id: 'action:compact-and-learn',
       section: 'actions',
-      title: '压缩整理黑板 (Compact & Learn)',
-      subtitle: hasConv ? '对当前群组黑板执行压缩并沉淀摘要' : '需先选择一个对话或群组',
-      keywords: 'compact learn blackboard summarize 压缩 黑板 沉淀',
+      title: i18n.t('sidebar:shortcuts.compactLearnTitle'),
+      subtitle: i18n.t(hasConv ? 'sidebar:shortcuts.compactLearnSubActive' : 'sidebar:shortcuts.compactLearnSubEmpty'),
+      keywords: i18n.t('sidebar:shortcuts.compactLearnKeywords'),
       actionId: 'compact-and-learn',
     },
-    ...HUB_QUICK_ACTION_ENTRIES,
+    ...buildHubQuickActionEntries(),
   ];
 }
 

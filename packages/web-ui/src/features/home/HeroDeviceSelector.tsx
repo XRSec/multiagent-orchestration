@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/serverProfilesStore.ts, ../settings/remote/remoteServersModel.ts.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, Laptop, Server } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, showToast } from '../../components/ui/index.ts';
 import { LOCAL_SERVER_ID, useServerProfilesStore, type SavedRemoteServerProfile } from '../../store/serverProfilesStore.ts';
 import { switchToLocalServer, switchToRemoteServer } from '../settings/remote/remoteServersModel.ts';
@@ -83,17 +85,18 @@ function DeviceSelectorPopover({
   readonly onSelectLocal: () => void;
   readonly onSelectRemote: (profile: SavedRemoteServerProfile) => void;
 }) {
+  const { t } = useTranslation('home');
   return (
-    <div className="mbot-hero-popover mbot-hero-device-popover" role="dialog" aria-label="选择执行设备">
+    <div className="mbot-hero-popover mbot-hero-device-popover" role="dialog" aria-label={t('device.selectorAria')}>
       <div className="mbot-hero-popover__head">
-        <span className="mbot-hero-popover__title">选择执行设备</span>
-        <Badge tone="neutral" size="xs" mono>{profiles.length + 1} 台设备</Badge>
+        <span className="mbot-hero-popover__title">{t('device.selectorTitle')}</span>
+        <Badge tone="neutral" size="xs" mono>{t('device.deviceCount', { count: profiles.length + 1 })}</Badge>
       </div>
       <div className="mbot-hero-popover__list">
         <DeviceOptionRow
           isLocal
-          label="本机内置 Server"
-          subtitle="本机回环直连"
+          label={t('device.localServerLabel')}
+          subtitle={t('device.localLoopbackSubtitle')}
           isCurrent={activeServerId === LOCAL_SERVER_ID}
           disabled={switchingId !== null}
           onSelect={onSelectLocal}
@@ -122,9 +125,9 @@ function useDeviceSwitch(activeServerId: string, onBeforeSwitch: () => void) {
     setSwitchingId(targetId);
     try {
       await runner();
-      showToast({ kind: 'success', title: `已切换执行设备：${targetLabel}` });
+      showToast({ kind: 'success', title: i18n.t('home:device.switchedToast', { label: targetLabel }) });
     } catch (err) {
-      showToast({ kind: 'error', title: '切换执行设备失败', detail: err instanceof Error ? err.message : String(err) });
+      showToast({ kind: 'error', title: i18n.t('home:device.switchFailedToast'), detail: err instanceof Error ? err.message : String(err) });
     } finally {
       setSwitchingId(null);
     }
@@ -133,6 +136,7 @@ function useDeviceSwitch(activeServerId: string, onBeforeSwitch: () => void) {
 }
 
 export function HeroDeviceSelector({ initialOpen = false }: HeroDeviceSelectorProps) {
+  const { t } = useTranslation('home');
   const { activeServerId, profiles } = useServerProfilesStore();
   const [open, setOpen] = useState(initialOpen);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -142,8 +146,9 @@ export function HeroDeviceSelector({ initialOpen = false }: HeroDeviceSelectorPr
   if (profiles.length === 0) return null;
 
   const activeProfile = activeServerId === LOCAL_SERVER_ID ? null : (profiles.find((p) => p.id === activeServerId) ?? null);
-  const pillLabel = activeProfile ? activeProfile.name : '本机';
+  const pillLabel = activeProfile ? activeProfile.name : t('device.localShortLabel');
   const ActiveIcon = activeProfile ? Server : Laptop;
+  const localServerLabel = t('device.localServerLabel');
 
   return (
     <div ref={containerRef} className="mbot-hero-device-slot">
@@ -152,7 +157,7 @@ export function HeroDeviceSelector({ initialOpen = false }: HeroDeviceSelectorPr
           activeServerId={activeServerId}
           profiles={profiles}
           switchingId={switchingId}
-          onSelectLocal={() => void switchDevice(LOCAL_SERVER_ID, '本机内置 Server', () => switchToLocalServer())}
+          onSelectLocal={() => void switchDevice(LOCAL_SERVER_ID, localServerLabel, () => switchToLocalServer())}
           onSelectRemote={(profile) => void switchDevice(profile.id, profile.name, () => switchToRemoteServer(profile))}
         />
       ) : null}
@@ -161,8 +166,8 @@ export function HeroDeviceSelector({ initialOpen = false }: HeroDeviceSelectorPr
         data-testid="hero-device-selector"
         className={`mbot-hero-pill mbot-hero-pill--device${open ? ' mbot-hero-pill--open' : ''}`}
         aria-expanded={open}
-        aria-label={`选择执行设备：${pillLabel}`}
-        title={`当前执行设备：${activeProfile ? activeProfile.name : '本机内置 Server'}`}
+        aria-label={t('device.pillAria', { label: pillLabel })}
+        title={t('device.pillTitle', { name: activeProfile ? activeProfile.name : localServerLabel })}
         disabled={switchingId !== null}
         onClick={() => setOpen((prev) => !prev)}
       >

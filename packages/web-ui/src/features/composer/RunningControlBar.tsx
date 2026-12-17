@@ -4,6 +4,7 @@
  * Exports/Usage: Export RunningControlBar and RunningControlBarProps for ComposerBar.tsx.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./composer.css.
  */
+import { useTranslation } from 'react-i18next';
 import { Square } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -33,6 +34,7 @@ export function RunningControlBar({
   supportsSteer,
   deliveryMode = 'queue',
 }: RunningControlBarProps) {
+  const { t } = useTranslation('composer');
   if (runningTurns.length === 0) return null;
   const partners = useDaemonStore((s) => s.partners);
   const activeTurnId = resolveRunningTurnId(runningTurns);
@@ -55,11 +57,11 @@ export function RunningControlBar({
                 variant="danger"
                 size="xs"
                 loading={isAborting}
-                aria-label={`停止 ${partnerLabel}`}
+                aria-label={t('runningBar.stopPartnerAria', { partner: partnerLabel })}
                 onClick={() => onAbortSession(turn.daemonSessionId)}
               >
                 {!isAborting ? <Square size={9} fill="currentColor" aria-hidden="true" /> : null}
-                <span>停止</span>
+                <span>{t('runningBar.stopLabel')}</span>
               </Button>
             </span>
           );

@@ -5,7 +5,9 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ./composerModel.ts, ./composer.css.
  */
 import { useEffect, useRef, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Badge } from '../../components/ui/index.ts';
+import '../../i18n/index.ts';
 import type { MentionCandidate } from './composerModel.ts';
 import './composer.css';
 
@@ -78,12 +80,13 @@ export function MentionPicker({
   onHoverIndex,
   onDismiss,
 }: MentionPickerProps) {
+  const { t } = useTranslation('composer');
   const popoverRef = useRef<HTMLDivElement | null>(null);
   useOutsidePointerDismiss(popoverRef, candidates.length > 0, onDismiss);
   if (candidates.length === 0) return null;
 
   return (
-    <div ref={popoverRef} className="mbot-mention-popover" role="listbox" aria-label="选择要提及的伙伴">
+    <div ref={popoverRef} className="mbot-mention-popover" role="listbox" aria-label={t('mentionPicker.listAria')}>
       {candidates.map((candidate, idx) => (
         <MentionOptionRow
           key={candidate.id}

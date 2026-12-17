@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/serverProfilesStore.ts, ../../utils/desktopBridge.ts, ./DirectoryPickerModal.tsx.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { FolderOpen, X } from 'lucide-react';
 import { Button, Input, showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { isRemoteServerActive } from '../../store/serverProfilesStore.ts';
 import { isTauriDesktopRuntime, pickDirectory } from '../../utils/desktopBridge.ts';
 import { DirectoryPickerModal } from './DirectoryPickerModal.tsx';
@@ -69,6 +71,7 @@ function ExtraDirsList(props: {
   readonly busy: boolean;
   readonly onRemove: (dir: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   if (props.extraDirs.length === 0) return null;
   return (
     <div className="mbot-gs-list">
@@ -81,8 +84,8 @@ function ExtraDirsList(props: {
             size="xs"
             iconOnly
             disabled={props.busy}
-            aria-label={`移除关联目录 ${dir}`}
-            title={`移除关联目录 ${dir}`}
+            aria-label={t('groupSettings.extraDirRemoveAria', { dir })}
+            title={t('groupSettings.extraDirRemoveAria', { dir })}
             onClick={() => props.onRemove(dir)}
           >
             <X size={12} aria-hidden="true" />
@@ -102,12 +105,13 @@ function ExtraDirsAddBar(props: {
   readonly onPick: () => void;
   readonly onAdd: () => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-gs-add-dir-row">
       <Input
         size="sm"
         value={props.draft}
-        placeholder="输入关联项目目录路径，如 /path/to/repo"
+        placeholder={t('groupSettings.extraDirPlaceholder')}
         data-testid="group-settings-add-dir-input"
         onChange={(e) => props.onDraftChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !props.addDisabled) props.onAdd(); }}
@@ -119,7 +123,7 @@ function ExtraDirsAddBar(props: {
         data-testid="group-settings-pick-extra-dir"
         onClick={props.onPick}
       >
-        选择目录
+        {t('groupSettings.pickDirBtn')}
       </Button>
       <Button
         variant="secondary"
@@ -129,7 +133,7 @@ function ExtraDirsAddBar(props: {
         data-testid="group-settings-add-dir-btn"
         onClick={props.onAdd}
       >
-        添加
+        {t('groupSettings.addDirBtn')}
       </Button>
     </div>
   );
@@ -150,8 +154,8 @@ function commitPickedExtraDir(
   }
   showToast({
     kind: 'info',
-    title: '目录未添加',
-    detail: '该目录已关联、与群专属目录相同，或已达到 16 个上限。',
+    title: i18n.t('chat:groupSettings.extraDirNotAddedTitle'),
+    detail: i18n.t('chat:groupSettings.extraDirNotAddedDetail'),
   });
 }
 
@@ -165,9 +169,10 @@ function ExtraDirsSection(props: {
   readonly onAdd: () => void;
   readonly onRemove: (dir: string) => void;
 }) {
+  const { t } = useTranslation('chat');
   return (
     <div className="mbot-gs-field" data-testid="group-settings-extra-dirs">
-      <span className="mbot-gs-field-label">关联项目目录（--add-dir）</span>
+      <span className="mbot-gs-field-label">{t('groupSettings.extraDirsLabel')}</span>
       <ExtraDirsList extraDirs={props.extraDirs} busy={props.busy} onRemove={props.onRemove} />
       <ExtraDirsAddBar
         draft={props.draft}
@@ -179,13 +184,14 @@ function ExtraDirsSection(props: {
         onAdd={props.onAdd}
       />
       <p className="mbot-gs-section__hint">
-        修改关联项目目录会重置当前群聊活跃会话，并在下次唤醒时通过 --add-dir 挂载全部项目目录。
+        {t('groupSettings.extraDirsHint')}
       </p>
     </div>
   );
 }
 
 export function GroupWorkspaceDirsSection(props: GroupWorkspaceDirsSectionProps) {
+  const { t } = useTranslation('chat');
   const [extraDirDraft, setExtraDirDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   useEffect(() => { setExtraDirDraft(''); setPickerOpen(false); }, [props.conversationId]);
@@ -217,7 +223,7 @@ export function GroupWorkspaceDirsSection(props: GroupWorkspaceDirsSectionProps)
       />
       <DirectoryPickerModal
         open={pickerOpen}
-        title="选择关联项目目录"
+        title={t('groupSettings.extraDirModalTitle')}
         baseUrl={props.baseUrl}
         onClose={() => setPickerOpen(false)}
         onSelect={(picked) => { setPickerOpen(false); commitPickedExtraDir(picked, props.extraDirs, props.cwd, props.onSaveExtraDirs); }}

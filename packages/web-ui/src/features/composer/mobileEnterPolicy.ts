@@ -4,6 +4,7 @@
  * Exports/Usage: Export MobileEnterKeyEventLike, MobileTouchWindowLike, isMobileTouchComposerRuntime, shouldSubmitComposerOnEnter, resolveComposerEnterKeyHint, and resolveComposerPlaceholder.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../utils/androidShellBridge.ts, ../../utils/desktopBridge.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import { isAndroidShell } from '../../utils/androidShellBridge.ts';
 import { isTauriMobileRuntime } from '../../utils/desktopBridge.ts';
 
@@ -31,8 +32,6 @@ export interface MobileTouchWindowLike {
 }
 
 const MOBILE_TOUCH_MEDIA_QUERY = '(pointer: coarse) and (hover: none)';
-const DESKTOP_COMPOSER_PLACEHOLDER = '输入消息，@ 点名伙伴 · / 快捷指令 · Enter 发送 · Shift+Enter 换行';
-const MOBILE_COMPOSER_PLACEHOLDER = '输入消息，@ 点名伙伴 · / 快捷指令';
 
 export function isMobileTouchComposerRuntime(win?: MobileTouchWindowLike | null): boolean {
   const target = win !== undefined ? win : (typeof window !== 'undefined' ? window : null);
@@ -62,5 +61,7 @@ export function resolveComposerEnterKeyHint(isMobileTouch: boolean): 'enter' | u
 
 export function resolveComposerPlaceholder(customPlaceholder: string | undefined, isMobileTouch: boolean): string {
   if (customPlaceholder !== undefined && customPlaceholder.length > 0) return customPlaceholder;
-  return isMobileTouch ? MOBILE_COMPOSER_PLACEHOLDER : DESKTOP_COMPOSER_PLACEHOLDER;
+  return isMobileTouch
+    ? i18n.t('composer:input.mobilePlaceholder')
+    : i18n.t('composer:input.desktopPlaceholder');
 }

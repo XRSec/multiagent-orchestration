@@ -4,6 +4,7 @@
  * Exports/Usage: Export buildSmartRouteCatalogEntries, formatSmartRouteStrategyLabel, findMatchingCatalogEntry, and normalizeEffortStops.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   EFFORT_LEVELS,
   SMART_ROUTE_PREFIX,
@@ -22,7 +23,9 @@ export function normalizeEffortStops(levels: readonly EffortLevel[] | undefined)
 }
 
 export function formatSmartRouteStrategyLabel(strategy?: SmartRouteRecord['strategy']): string {
-  return strategy === 'auto' ? '自动' : '按顺序用';
+  return strategy === 'auto'
+    ? i18n.t('composer:smartRoute.strategy.auto')
+    : i18n.t('composer:smartRoute.strategy.ordered');
 }
 
 export function findMatchingCatalogEntry(
@@ -53,13 +56,13 @@ function formatSmartRouteDescription(
   effectiveMatch: CatalogModelEntry | undefined,
 ): string {
   const total = route.sources.length;
-  if (total === 0) return '0 个来源 · 未配置';
-  if (availableCount === 0) return `0/${total} 可用 · 已全部断开`;
-  const strategyLabel = formatSmartRouteStrategyLabel(route.strategy);
+  if (total === 0) return i18n.t('composer:smartRoute.desc.empty');
+  if (availableCount === 0) return i18n.t('composer:smartRoute.desc.allOffline', { total });
+  const strategy = formatSmartRouteStrategyLabel(route.strategy);
   const preview = resolvePreviewDisplayName(effectiveSource, effectiveMatch);
   return availableCount === total
-    ? `${total} 个来源 · ${strategyLabel} · ${preview}`
-    : `${availableCount}/${total} 可用 · ${strategyLabel} · ${preview}`;
+    ? i18n.t('composer:smartRoute.desc.allReady', { total, strategy, preview })
+    : i18n.t('composer:smartRoute.desc.partialReady', { available: availableCount, total, strategy, preview });
 }
 
 function resolveRouteEffortLevels(
@@ -84,13 +87,14 @@ function buildSingleSmartRouteEntry(
   const effectiveSource = availableSources[0] ?? route.sources[0];
   const effectiveMatch = effectiveSource ? findMatchingCatalogEntry(effectiveSource, concreteCatalog) : undefined;
   const available = route.sources.length > 0 && (!hasAvailabilitySignal || availableCount > 0);
+  const routeTitle = i18n.t('composer:modelSelector.smartRoute');
   return {
     id: `${SMART_ROUTE_PREFIX}${route.id}`,
     name: route.name,
     engine: effectiveSource?.engine ?? 'agy',
-    providerName: '智能路由',
+    providerName: routeTitle,
     providerKind: 'smart-route',
-    group: '智能路由',
+    group: routeTitle,
     description: formatSmartRouteDescription(route, availableCount, effectiveSource, effectiveMatch),
     isOrchestrator: false,
     effortLevels: resolveRouteEffortLevels(effectiveSource, effectiveMatch),

@@ -9,6 +9,8 @@ import {
   type ClipboardEvent as ReactClipboardEvent, type CompositionEvent as ReactCompositionEvent,
   type ForwardedRef, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject,
 } from 'react';
+import { useTranslation } from 'react-i18next';
+import '../../i18n/index.ts';
 import Document from '@tiptap/extension-document';
 import HardBreak from '@tiptap/extension-hard-break';
 import History from '@tiptap/extension-history';
@@ -136,11 +138,11 @@ function reconcileAndEmitUpdate(editor: Editor, refs: EditorBridgeRefs): void {
   refs.propsRef.current.onChange(plain, cursor);
 }
 
-function buildEditorProps(props: ComposerRichEditorProps, refs: EditorBridgeRefs) {
+function buildEditorProps(props: ComposerRichEditorProps, refs: EditorBridgeRefs, defaultAriaLabel: string) {
   return {
     attributes: {
       role: 'textbox', 'aria-multiline': 'true',
-      'aria-label': props.ariaLabel ?? '消息输入框',
+      'aria-label': props.ariaLabel ?? defaultAriaLabel,
       ...(props.enterKeyHint ? { enterkeyhint: props.enterKeyHint } : {}),
     },
     handleKeyDown(view: { dom: HTMLElement }, domEvent: globalThis.KeyboardEvent) {
@@ -231,6 +233,7 @@ function useRichEditorHandle(ref: ForwardedRef<ComposerEditorHandle>, editor: Ed
 
 const ComposerRichEditorSsr = forwardRef<ComposerEditorHandle, ComposerRichEditorProps>(
   function ComposerRichEditorSsr(props, ref) {
+    const { t } = useTranslation('composer');
     useImperativeHandle(ref, () => ({
       get value() { return props.value; },
       get selectionStart() { return props.value.length; },
@@ -245,7 +248,7 @@ const ComposerRichEditorSsr = forwardRef<ComposerEditorHandle, ComposerRichEdito
         className={buildRootClassName(props)}
         role="textbox"
         aria-multiline="true"
-        aria-label={props.ariaLabel ?? '消息输入框'}
+        aria-label={props.ariaLabel ?? t('input.ariaLabel')}
         aria-disabled={props.disabled || undefined}
         enterKeyHint={props.enterKeyHint}
         data-testid="composer-rich-editor-ssr"
@@ -259,6 +262,7 @@ const ComposerRichEditorSsr = forwardRef<ComposerEditorHandle, ComposerRichEdito
 
 const ComposerRichEditorClient = forwardRef<ComposerEditorHandle, ComposerRichEditorProps>(
   function ComposerRichEditorClient(props, ref) {
+    const { t } = useTranslation('composer');
     const propsRef = useRef(props);
     propsRef.current = props;
     const placeholderRef = useRef(props.placeholder);
@@ -287,7 +291,7 @@ const ComposerRichEditorClient = forwardRef<ComposerEditorHandle, ComposerRichEd
       content: initialDoc as Content,
       editable: !props.disabled,
       immediatelyRender: false,
-      editorProps: buildEditorProps(props, bridge),
+      editorProps: buildEditorProps(props, bridge, t('input.ariaLabel')),
       onUpdate({ editor: ed }) { if (!bridge.suppressUpdateRef.current) reconcileAndEmitUpdate(ed, bridge); },
       onSelectionUpdate({ editor: ed }) {
         if (bridge.suppressUpdateRef.current || bridge.isComposingRef.current) return;

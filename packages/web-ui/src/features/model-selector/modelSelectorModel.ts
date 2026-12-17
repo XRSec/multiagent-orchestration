@@ -4,6 +4,7 @@
  * Exports/Usage: Import sortCatalogModels, resolveEffectiveCatalog, resolveEffectiveEffort, and formatting helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   extractSmartRouteId,
   isSmartRouteModelId,
@@ -21,48 +22,28 @@ import {
   FALLBACK_CATALOG_MODELS,
   isModelEntryCompatibleWithEngine,
 } from './modelSelectorCompatibility.ts';
+import {
+  EFFORT_META,
+  MODEL_RAIL_ITEMS,
+  MODEL_RAIL_META,
+  PERMISSION_MODE_META,
+  type ModelRailFilter,
+} from './modelSelectorMeta.ts';
 import { buildSmartRouteCatalogEntries } from './smartRouteSelectorModel.ts';
 
 export { FALLBACK_CATALOG_MODELS, isModelEntryCompatibleWithEngine };
+export {
+  EFFORT_META,
+  MODEL_RAIL_ITEMS,
+  MODEL_RAIL_META,
+  PERMISSION_MODE_META,
+  type ModelRailFilter,
+};
 export {
   buildSmartRouteCatalogEntries,
   formatSmartRouteStrategyLabel,
   normalizeEffortStops,
 } from './smartRouteSelectorModel.ts';
-
-export const EFFORT_META: Record<
-  EffortLevel,
-  { readonly short: string; readonly compactZh: string; readonly full: string }
-> = {
-  minimal: { short: 'Min', compactZh: '极低', full: 'Minimal · 极速' },
-  low: { short: 'Low', compactZh: '低', full: 'Low · 轻量' },
-  medium: { short: 'Med', compactZh: '中', full: 'Medium · 均衡' },
-  high: { short: 'High', compactZh: '高', full: 'High · 深度' },
-  xhigh: { short: 'Extra', compactZh: '极高', full: 'Extra · 超强' },
-  max: { short: 'Max', compactZh: '最大', full: 'Max · 满血' },
-};
-
-export const MODEL_RAIL_ITEMS = ['recent', 'favorites', 'routes', 'all', 'agy', 'claude-code'] as const;
-export type ModelRailFilter = (typeof MODEL_RAIL_ITEMS)[number];
-
-export const MODEL_RAIL_META: Record<ModelRailFilter, { readonly title: string; readonly tooltip: string }> = {
-  recent: { title: '最近使用', tooltip: '最近使用' },
-  favorites: { title: '已收藏', tooltip: '已收藏' },
-  routes: { title: '智能路由', tooltip: '智能路由' },
-  all: { title: '全部模型', tooltip: '全部模型' },
-  agy: { title: 'Antigravity', tooltip: 'Antigravity' },
-  'claude-code': { title: 'Claude Code', tooltip: 'Claude Code' },
-};
-
-export const PERMISSION_MODE_META: Record<
-  PermissionMode,
-  { readonly short: string; readonly label: string; readonly hint: string; readonly requiresConfirm?: boolean }
-> = {
-  default: { short: '默认权限', label: '默认权限', hint: '操作按需由你审批。' },
-  'accept-edits': { short: '允许编辑', label: '允许编辑', hint: '文件编辑直接允许，其他操作按需由你审批。' },
-  auto: { short: '自动审批', label: '自动审批', hint: '操作由 AI 模型审批，可能需要额外等待；必要时由你确认。' },
-  bypass: { short: '完全访问', label: '完全访问', hint: '常规操作直接允许，可访问工作区外文件和联网执行命令。', requiresConfirm: true },
-};
 
 export function resolvePermissionModeSelection(
   currentMode: PermissionMode,
@@ -134,7 +115,7 @@ export function partitionDirectVsOrchestrator(models: readonly CatalogModelEntry
 }
 
 export function formatEffortShortLabel(level?: EffortLevel | null): string {
-  if (!level || !(level in EFFORT_META)) return 'High';
+  if (!level || !(level in EFFORT_META)) return i18n.t('composer:effort.fallbackShort');
   return EFFORT_META[level].short;
 }
 
@@ -152,7 +133,7 @@ export function resolveEffectiveEffort(
 export interface ModelRowTrailingTuple {
   readonly engineBadge: 'Antigravity' | 'Claude';
   readonly effortBadge: string;
-  readonly statusLabel: '可用' | '离线';
+  readonly statusLabel: string;
   readonly available: boolean;
 }
 
@@ -167,7 +148,7 @@ export function resolveModelRowTrailingTuple(
   return {
     engineBadge: entry.engine === 'claude-code' ? 'Claude' : 'Antigravity',
     effortBadge: formatEffortShortLabel(effectiveEffort),
-    statusLabel: entry.available ? '可用' : '离线',
+    statusLabel: entry.available ? i18n.t('composer:modelSelector.status.available') : i18n.t('composer:modelSelector.status.offline'),
     available: entry.available,
   };
 }
@@ -210,12 +191,13 @@ export function resolveSelectorTriggerSummary(
   engine: HarnessId,
   modelId: string | null | undefined,
   sortedModels: readonly CatalogModelEntry[],
-  inheritTriggerLabel = '自动默认',
+  inheritTriggerLabel?: string,
   smartRoutes: readonly SmartRouteRecord[] = [],
 ): SelectorTriggerSummary {
+  const resolvedInheritLabel = inheritTriggerLabel ?? i18n.t('composer:modelSelector.autoDefault');
   if (isDefaultInheritModelId(modelId)) {
     const engineRef = sortedModels.find((m) => m.engine === engine && !isSmartRouteModelId(m.id)) ?? sortedModels.find((m) => m.engine === engine);
-    return { isInherit: true, effectiveEngine: engine, displayName: inheritTriggerLabel, activeModel: engineRef };
+    return { isInherit: true, effectiveEngine: engine, displayName: resolvedInheritLabel, activeModel: engineRef };
   }
   const cleanId = modelId!.trim();
   const routeId = extractSmartRouteId(cleanId);
@@ -237,7 +219,7 @@ export function resolveUltracodeControlState(
   return {
     showToggle: isClaude,
     activeBadge: isClaude && Boolean(ultracodeEnabled),
-    tooltip: '多智能体动态工作流编排（会话级）',
+    tooltip: i18n.t('composer:modelSelector.ultracodeTooltip'),
   };
 }
 
@@ -267,7 +249,7 @@ function matchesSmartRouteQuery(route: SmartRouteRecord, query: string): boolean
     route.id.toLowerCase().includes(q) ||
     route.name.toLowerCase().includes(q) ||
     (route.description ? route.description.toLowerCase().includes(q) : false) ||
-    '智能路由'.includes(q)
+    MODEL_RAIL_META.routes.title.toLowerCase().includes(q)
   ) {
     return true;
   }
@@ -341,7 +323,7 @@ export function resolveQuickAccessModels(
 }
 
 export function formatEffortCompactLabel(level?: EffortLevel | null): string {
-  if (!level || !(level in EFFORT_META)) return '高';
+  if (!level || !(level in EFFORT_META)) return i18n.t('composer:effort.fallbackCompact');
   return EFFORT_META[level].compactZh;
 }
 
@@ -424,7 +406,7 @@ export function resolveRailHeaderTitle(
   isSearching: boolean,
   claudeProviderName?: string | null,
 ): string {
-  if (isSearching) return '搜索结果';
+  if (isSearching) return i18n.t('composer:modelSelector.searchResults');
   if (rail === 'claude-code' && claudeProviderName && claudeProviderName.trim().length > 0) {
     return claudeProviderName.trim();
   }
@@ -432,7 +414,7 @@ export function resolveRailHeaderTitle(
 }
 
 function formatBucketPercentText(remainingPercent: number | null | undefined): string {
-  if (typeof remainingPercent !== 'number' || !Number.isFinite(remainingPercent)) return '未知';
+  if (typeof remainingPercent !== 'number' || !Number.isFinite(remainingPercent)) return i18n.t('composer:modelSelector.quota.unknown');
   return `${Math.round(remainingPercent)}%`;
 }
 

@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../types/index.ts, ../../store/daemonStore.ts, ../chat/conversationExport.ts.
  */
 import { useEffect } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { buildConversationDeepLink, readConvIdFromSearch } from '../../utils/deepLinks.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
@@ -21,13 +22,13 @@ import {
 } from '../chat/conversationExport.ts';
 
 export const CONVERSATION_LABEL_COLORS = [
-  { id: 'red', label: '红色', hex: '#ef4444' },
-  { id: 'orange', label: '橙色', hex: '#f97316' },
-  { id: 'yellow', label: '黄色', hex: '#eab308' },
-  { id: 'green', label: '绿色', hex: '#22c55e' },
-  { id: 'blue', label: '蓝色', hex: '#3b82f6' },
-  { id: 'purple', label: '紫色', hex: '#a855f7' },
-  { id: 'brown', label: '棕色', hex: '#a16207' },
+  { id: 'red', get label() { return i18n.t('sidebar:rowActions.colors.red'); }, hex: '#ef4444' },
+  { id: 'orange', get label() { return i18n.t('sidebar:rowActions.colors.orange'); }, hex: '#f97316' },
+  { id: 'yellow', get label() { return i18n.t('sidebar:rowActions.colors.yellow'); }, hex: '#eab308' },
+  { id: 'green', get label() { return i18n.t('sidebar:rowActions.colors.green'); }, hex: '#22c55e' },
+  { id: 'blue', get label() { return i18n.t('sidebar:rowActions.colors.blue'); }, hex: '#3b82f6' },
+  { id: 'purple', get label() { return i18n.t('sidebar:rowActions.colors.purple'); }, hex: '#a855f7' },
+  { id: 'brown', get label() { return i18n.t('sidebar:rowActions.colors.brown'); }, hex: '#a16207' },
 ] as const;
 
 export type ConversationLabelColor = (typeof CONVERSATION_LABEL_COLORS)[number]['id'];
@@ -99,8 +100,8 @@ export function exportConversationFromSidebar(input: {
   const ok = downloadMarkdownFile(filename, markdown);
   input.onNotify?.(
     ok
-      ? { kind: 'success', title: '已导出对话 Markdown', detail: filename }
-      : { kind: 'error', title: '导出对话失败' },
+      ? { kind: 'success', title: i18n.t('sidebar:rowActions.exportSuccess'), detail: filename }
+      : { kind: 'error', title: i18n.t('sidebar:rowActions.exportFailed') },
   );
   return ok;
 }
@@ -172,7 +173,7 @@ function executeShortcutAction(
   if (action === 'archive') {
     const nextArchived = !conv.archivedAt;
     void daemonStore.setConversationArchived(conv.id, nextArchived);
-    onNotify?.({ kind: 'info', title: nextArchived ? '已归档对话' : '已取消归档', detail: conv.title });
+    onNotify?.({ kind: 'info', title: i18n.t(nextArchived ? 'sidebar:rowActions.archivedToast' : 'sidebar:rowActions.unarchivedToast'), detail: conv.title });
     return;
   }
   if (action === 'trash') {
@@ -181,7 +182,7 @@ function executeShortcutAction(
       return;
     }
     void daemonStore.trashConversation(conv.id);
-    onNotify?.({ kind: 'info', title: '已移入垃圾篓', detail: conv.title });
+    onNotify?.({ kind: 'info', title: i18n.t('sidebar:rowActions.trashedToast'), detail: conv.title });
     return;
   }
   const nextColor = getNextConversationLabelColor(getConversationLabelColor(conv));
@@ -189,7 +190,7 @@ function executeShortcutAction(
   void daemonStore.updateConversationMeta(conv.id, { labelColor: nextColor });
   onNotify?.({
     kind: 'info',
-    title: colorMeta ? `已标记「${colorMeta.label}」标签` : '已清除对话标签',
+    title: colorMeta ? i18n.t('sidebar:rowActions.labeledToast', { label: colorMeta.label }) : i18n.t('sidebar:rowActions.clearedLabelToast'),
     detail: conv.title,
   });
 }

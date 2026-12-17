@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import {
   buildDaemonStatusSnapshotData,
   formatDaemonEndpoint,
@@ -254,10 +255,16 @@ describe('Track T65 Part B: GroupSettingsDrawer Danger Zone & ConversationHeader
       path.join(WEB_UI_SRC, 'features/chat/ConversationHeaderBar.tsx'),
       'utf8',
     );
-    assert.match(headerSource, /isGroup \? '归档群聊' : '归档对话'/);
-    assert.match(headerSource, /移入垃圾篓/);
-    assert.match(headerSource, /从垃圾篓还原/);
-    assert.match(headerSource, /isGroup \? '彻底删除群聊' : '彻底删除'/);
+    assert.match(headerSource, /isGroup \? t\('header\.archiveGroup'\) : t\('header\.archiveConv'\)/);
+    assert.match(headerSource, /t\('header\.moveToTrash'\)/);
+    assert.match(headerSource, /t\('header\.restoreFromTrash'\)/);
+    assert.match(headerSource, /isGroup \? t\('header\.deleteGroupPerm'\) : t\('header\.deletePerm'\)/);
+    assert.equal(i18n.t('chat:header.archiveGroup'), '归档群聊');
+    assert.equal(i18n.t('chat:header.archiveConv'), '归档对话');
+    assert.equal(i18n.t('chat:header.moveToTrash'), '移入垃圾篓');
+    assert.equal(i18n.t('chat:header.restoreFromTrash'), '从垃圾篓还原');
+    assert.equal(i18n.t('chat:header.deleteGroupPerm'), '彻底删除群聊');
+    assert.equal(i18n.t('chat:header.deletePerm'), '彻底删除');
 
     const dangerSource = fs.readFileSync(
       path.join(WEB_UI_SRC, 'features/chat/GroupSettingsDangerZone.tsx'),
@@ -266,7 +273,9 @@ describe('Track T65 Part B: GroupSettingsDrawer Danger Zone & ConversationHeader
     assert.match(dangerSource, /daemonStore\.trashConversation\(conversation\.id\)/);
     assert.match(dangerSource, /daemonStore\.restoreConversation\(conversation\.id\)/);
     assert.match(dangerSource, /daemonStore\.deleteConversation\(conversation\.id,\s*\{\s*permanent:\s*true\s*\}\)/);
-    assert.match(dangerSource, /群聊已移入垃圾篓/);
-    assert.match(dangerSource, /群聊已彻底删除/);
+    assert.match(dangerSource, /chat:groupSettings\.trashedToast/);
+    assert.match(dangerSource, /chat:groupSettings\.deletedToast/);
+    assert.equal(i18n.t('chat:groupSettings.trashedToast'), '群聊已移入垃圾篓');
+    assert.equal(i18n.t('chat:groupSettings.deletedToast'), '群聊已彻底删除');
   });
 });

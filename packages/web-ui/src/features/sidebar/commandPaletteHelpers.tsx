@@ -4,10 +4,12 @@
  * Exports/Usage: Export SECTION_LABELS, EXTENDED_SECTION_LABELS, mergePaletteWithSearchHits, executePaletteEntry, and CommandPaletteRow.
  * Prerequisites: React 19, lucide-react, ../../api/importNormalizers.ts, ../../api/searchClient.ts, ../../store/daemonStore.ts.
  */
+import { useTranslation } from 'react-i18next';
 import {
   Bell, Bot, ClipboardList, Cpu, Clock, Download, FileText, History,
   Layers, MessageSquare, PanelRightOpen, Plus, Sparkles, Users, type LucideIcon,
 } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { toImportCandidateSummary } from '../../api/importNormalizers.ts';
 import { hasNonEmptySearchQuery, type SearchHit, type SearchHitKind } from '../../api/searchClient.ts';
 import { showToast } from '../../components/ui/index.ts';
@@ -31,11 +33,19 @@ export interface ExtendedPaletteEntry extends Omit<CommandPaletteEntry, 'section
 }
 
 export const SECTION_LABELS: Record<CommandPaletteSection, string> = {
-  conversations: '对话与群组', partners: '智能体伙伴', imports: '可导入历史', actions: '快捷操作',
+  get conversations() { return i18n.t('sidebar:cmdk.sections.conversations'); },
+  get partners() { return i18n.t('sidebar:cmdk.sections.partners'); },
+  get imports() { return i18n.t('sidebar:cmdk.sections.imports'); },
+  get actions() { return i18n.t('sidebar:cmdk.sections.actions'); },
 };
 
 export const EXTENDED_SECTION_LABELS: Record<ExtendedPaletteSection, string> = {
-  ...SECTION_LABELS, messages: '消息内容 (FTS5)', blackboard: '黑板与事务',
+  get conversations() { return i18n.t('sidebar:cmdk.sections.conversations'); },
+  get partners() { return i18n.t('sidebar:cmdk.sections.partners'); },
+  get imports() { return i18n.t('sidebar:cmdk.sections.imports'); },
+  get actions() { return i18n.t('sidebar:cmdk.sections.actions'); },
+  get messages() { return i18n.t('sidebar:cmdk.sections.messages'); },
+  get blackboard() { return i18n.t('sidebar:cmdk.sections.blackboard'); },
 };
 
 const ACTION_ICONS: Record<CommandPaletteActionId, LucideIcon> = {
@@ -60,12 +70,12 @@ function hitToPaletteEntry(hit: SearchHit): ExtendedPaletteEntry {
   const section: ExtendedPaletteSection =
     hit.kind === 'conversation' ? 'conversations' : hit.kind === 'message' ? 'messages' : 'blackboard';
   const badge =
-    hit.kind === 'conversation' ? (hit.archived ? '已归档' : '搜索命中')
-      : hit.kind === 'message' ? '消息' : hit.kind === 'affair' ? '事务' : '黑板';
+    hit.kind === 'conversation' ? i18n.t(hit.archived ? 'sidebar:shortcuts.badgeArchived' : 'sidebar:cmdk.badgeSearchHit')
+      : hit.kind === 'message' ? i18n.t('sidebar:cmdk.badgeMessage') : hit.kind === 'affair' ? i18n.t('sidebar:cmdk.badgeAffair') : i18n.t('sidebar:cmdk.badgeBlackboard');
   return {
     id: `search:${hit.kind}:${hit.kind === 'conversation' ? hit.conversationId : hit.id}`,
     section,
-    title: hit.title || (hit.kind === 'conversation' ? '未命名协作' : hit.kind === 'message' ? '对话消息' : '黑板记录'),
+    title: hit.title || i18n.t(hit.kind === 'conversation' ? 'sidebar:shortcuts.untitledCollaboration' : hit.kind === 'message' ? 'sidebar:cmdk.fallbackMessageTitle' : 'sidebar:cmdk.fallbackBlackboardTitle'),
     subtitle: hit.snippet || undefined,
     badge,
     keywords: `${hit.title} ${hit.snippet}`,
@@ -110,10 +120,10 @@ export function buildAttentionPaletteEntry(summary: { readonly totalCount: numbe
   return {
     id: FOCUS_NEXT_ATTENTION_ENTRY_ID,
     section: 'actions',
-    title: '跳转到下一条待处理事项 (Attention Inbox)',
-    subtitle: summary.totalCount > 0 ? `当前 ${summary.blockingCount} 项阻塞 · 共 ${summary.totalCount} 项待处理` : '跳转到下一条待审批、异常或未读对话',
+    title: i18n.t('sidebar:cmdk.attentionTitle'),
+    subtitle: summary.totalCount > 0 ? i18n.t('sidebar:cmdk.attentionSubActive', { blocking: summary.blockingCount, total: summary.totalCount }) : i18n.t('sidebar:cmdk.attentionSubEmpty'),
     badge: summary.totalCount > 0 ? String(summary.totalCount) : undefined,
-    keywords: 'attention inbox next jump permission unread error 待处理 收件箱 审批 跳转',
+    keywords: i18n.t('sidebar:cmdk.attentionKeywords'),
     shortcut: '⌘⇧.',
   };
 }
@@ -142,7 +152,7 @@ async function activatePartnerGroup(partner: RegisteredPartnerRecord, conversati
   if (existing) { daemonStore.setActiveNav('chat'); await daemonStore.selectConversation(existing.id); return; }
   if (daemonStore.getState().connectionStatus === 'offline') {
     daemonStore.openNewCollaborationHome();
-    showToast({ kind: 'warning', title: 'Daemon 离线，已切换至新建协作页' });
+    showToast({ kind: 'warning', title: i18n.t('sidebar:cmdk.daemonOfflineToast') });
     return;
   }
   try {
@@ -150,29 +160,29 @@ async function activatePartnerGroup(partner: RegisteredPartnerRecord, conversati
       kind: 'group', title: partner.name, cwd: defaultCwd.trim() || conversations[0]?.cwd || '.',
       members: [{ partnerId: partner.partnerId, harness: partner.defaultHarness, role: 'lead' }],
     });
-    showToast({ kind: 'success', title: `已开启与「${partner.name}」的协作` });
+    showToast({ kind: 'success', title: i18n.t('sidebar:cmdk.startedCollabToast', { name: partner.name }) });
   } catch (err) {
-    showToast({ kind: 'error', title: '创建协作失败', detail: err instanceof Error ? err.message : '创建协作失败' });
+    showToast({ kind: 'error', title: i18n.t('sidebar:cmdk.createCollabFailed'), detail: err instanceof Error ? err.message : i18n.t('sidebar:cmdk.createCollabFailed') });
   }
 }
 
 async function runCompactAndLearn(conversationId: string | null): Promise<void> {
-  if (!conversationId) { showToast({ kind: 'info', title: '请先选择一个群组或对话' }); return; }
+  if (!conversationId) { showToast({ kind: 'info', title: i18n.t('sidebar:cmdk.selectConvPrompt') }); return; }
   try {
     const res = await daemonStore.compactBlackboard(conversationId);
     const archived = res.archivedCount ?? 0;
-    showToast({ kind: 'success', title: '黑板已压缩整理', detail: archived > 0 ? `已归档 ${archived} 条历史事件` : '当前黑板已是最新精简状态' });
+    showToast({ kind: 'success', title: i18n.t('sidebar:cmdk.blackboardCompacted'), detail: archived > 0 ? i18n.t('sidebar:cmdk.blackboardArchivedCount', { count: archived }) : i18n.t('sidebar:cmdk.blackboardUpToDate') });
   } catch (err) {
-    showToast({ kind: 'error', title: '黑板压缩失败', detail: err instanceof Error ? err.message : '压缩失败' });
+    showToast({ kind: 'error', title: i18n.t('sidebar:cmdk.blackboardCompactFailed'), detail: err instanceof Error ? err.message : i18n.t('sidebar:cmdk.compactFailedFallback') });
   }
 }
 
 function triggerBlackboardDrawer(conversationId: string | null): void {
-  if (!conversationId) { showToast({ kind: 'info', title: '请先选择一个群组或对话' }); return; }
+  if (!conversationId) { showToast({ kind: 'info', title: i18n.t('sidebar:cmdk.selectConvPrompt') }); return; }
   daemonStore.setActiveNav('chat');
   requestAnimationFrame(() => {
     const btn = document.querySelector<HTMLButtonElement>('[data-testid="blackboard-trigger"]');
-    if (btn) btn.click(); else showToast({ kind: 'warning', title: '当前视图未挂载黑板入口' });
+    if (btn) btn.click(); else showToast({ kind: 'warning', title: i18n.t('sidebar:cmdk.blackboardUnavailable') });
   });
 }
 
@@ -181,10 +191,10 @@ export async function importAndOpenCandidate(candidate: ImportCandidateSummary):
     const res = await daemonStore.importSession({ source: candidate.source, externalId: candidate.externalId });
     daemonStore.setActiveNav('chat');
     if (daemonStore.getState().activeConversationId !== res.conversation.id) await daemonStore.selectConversation(res.conversation.id);
-    showToast({ kind: 'success', title: '已导入并打开会话', detail: res.conversation.title || candidate.title });
+    showToast({ kind: 'success', title: i18n.t('sidebar:cmdk.importedAndOpened'), detail: res.conversation.title || candidate.title });
     return true;
   } catch (err) {
-    showToast({ kind: 'error', title: '导入会话失败', detail: err instanceof Error ? err.message : '导入会话失败' });
+    showToast({ kind: 'error', title: i18n.t('sidebar:cmdk.importFailed'), detail: err instanceof Error ? err.message : i18n.t('sidebar:cmdk.importFailed') });
     return false;
   }
 }
@@ -209,7 +219,7 @@ export async function executePaletteEntry(
     return;
   }
   if (entry.id === FOCUS_NEXT_ATTENTION_ENTRY_ID) {
-    if (!(await focusNextAttentionItem())) showToast({ kind: 'info', title: '暂无待处理事项' });
+    if (!(await focusNextAttentionItem())) showToast({ kind: 'info', title: i18n.t('sidebar:cmdk.noAttentionItems') });
     return;
   }
   if (entry.actionId) await executeActionEntry(entry.actionId, opts.activeConversationId);
@@ -229,8 +239,9 @@ export function CommandPaletteRow({
   entry: ExtendedPaletteEntry; index: number; isActive: boolean; isImporting?: boolean; disabled?: boolean;
   onHover: () => void; onSelect: () => void; onJumpPartnerHub?: () => void;
 }) {
+  const { t } = useTranslation('sidebar');
   const Icon = getEntryIcon(entry);
-  const badgeText = isImporting ? '导入中…' : entry.badge;
+  const badgeText = isImporting ? t('cmdk.importingBadge') : entry.badge;
   return (
     <button
       type="button" role="option" aria-selected={isActive} aria-busy={isImporting || undefined} disabled={disabled}
