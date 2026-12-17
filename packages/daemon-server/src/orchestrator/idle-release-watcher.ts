@@ -89,8 +89,8 @@ function isFrequentRoutine(routine: RoutineRecord): boolean {
   }
   if (routine.scheduleKind === 'cron' && routine.cronExpr) {
     try {
-      const first = computeNextCronDate(routine.cronExpr, new Date());
-      const second = computeNextCronDate(routine.cronExpr, first);
+      const first = computeNextCronDate(routine.cronExpr, new Date(), { utc: false });
+      const second = computeNextCronDate(routine.cronExpr, first, { utc: false });
       return second.getTime() - first.getTime() <= FREQUENT_ROUTINE_MAX_INTERVAL_MS;
     } catch {
       return false;

@@ -257,7 +257,7 @@ export class MemoryCurationSeeder {
     const now = new Date();
     const nowIso = now.toISOString();
     const partner = this.#store.getPartner(input.partnerId)!;
-    const nextRunAt = input.enabled !== false && input.cronExpr ? computeNextCronDate(input.cronExpr, now).toISOString() : undefined;
+    const nextRunAt = input.enabled !== false && input.cronExpr ? computeNextCronDate(input.cronExpr, now, { utc: false }).toISOString() : undefined;
     const created = this.#store.createRoutine({
       id, name: input.name, partnerId: input.partnerId, harness: input.harness ?? partner.defaultHarness,
       conversationId: input.conversationId ?? '', threadId: input.threadId ?? null, prompt: input.prompt ?? '',

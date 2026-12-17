@@ -163,6 +163,7 @@ function ScheduleSection({
               </Button>
             ))}
           </div>
+          <span className="mbot-routine-hint">按本机系统时区触发（5 位 Cron：分 时 日 月 周）</span>
         </>
       ) : (
         <div className="mbot-routine-field__row">

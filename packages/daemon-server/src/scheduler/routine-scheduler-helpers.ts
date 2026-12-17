@@ -44,7 +44,7 @@ export function computeNextRunIso(
   if (input.scheduleKind === 'interval') {
     return new Date(fromDate.getTime() + (input.intervalMs ?? 60_000)).toISOString();
   }
-  return computeNextCronDate(input.cronExpr!, fromDate).toISOString();
+  return computeNextCronDate(input.cronExpr!, fromDate, { utc: false }).toISOString();
 }
 
 export function resolveUpdatedRoutineState(

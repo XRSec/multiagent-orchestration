@@ -26,7 +26,7 @@ import {
 } from './blackboard-row-helpers.ts';
 import { buildProjectedEntry, trimDiskBlackboardAffairs } from './blackboard-projection.ts';
 import { GroupAffairsStore } from './group-affairs-store.ts';
-import { projectGroupSharedMemoryMarkdown } from './partner-memory-projection.ts';
+import { projectGroupSharedMemoryIfEligible } from './partner-memory-projection.ts';
 import {
   buildListDigestsQuery, buildSearchDigestScopeClause, defaultDigestPrefixForScope,
   inferDigestScopeType, mapDigestRowWithWorkspace, resolveDigestWriteTarget, type ListDigestsQueryOptions,
@@ -488,7 +488,7 @@ export class GroupBlackboardStore {
       ...(resolved.workflow !== undefined ? { workflow: resolved.workflow } : {}),
     };
     writeJsonAtomic(outPath, projection);
-    projectGroupSharedMemoryMarkdown({ stateDir: this.mbotDir, conversationId, digests: [...projection.digests.global, ...(projection.digests.workspace ?? []), ...projection.digests.group] });
+    projectGroupSharedMemoryIfEligible(this.db, { stateDir: this.mbotDir, conversationId, digests: [...projection.digests.global, ...(projection.digests.workspace ?? []), ...projection.digests.group] });
     return outPath;
   }
 }

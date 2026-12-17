@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import type { PartnerMemoryCategory, PartnerMemoryRecord } from './partner-memory-store.ts';
 import type { BlackboardDigestRecord } from './types.ts';
 
@@ -182,6 +183,49 @@ export function projectGroupSharedMemoryMarkdown(input: ProjectGroupSharedMemory
   ];
   writeTextAtomic(outPath, [...header, ...renderDigestSectionLines(active)].join('\n'));
   return outPath;
+}
+
+const EXCLUDED_MEMORY_ORIGINS = new Set(['routine', 'system', 'companion']);
+
+function isExcludedGroupMemoryMeta(metaJson: string | null): boolean {
+  if (!metaJson) return false;
+  try {
+    const meta = JSON.parse(metaJson) as Record<string, unknown>;
+    if (!meta || typeof meta !== 'object') return false;
+    if (meta.ephemeral === true || meta.hidden === true || meta.hiddenInSidebar === true || meta.sourceSession === true) return true;
+    if (Boolean(meta.routineId)) return true;
+    return typeof meta.origin === 'string' && EXCLUDED_MEMORY_ORIGINS.has(meta.origin);
+  } catch {
+    return false;
+  }
+}
+
+export function shouldProjectGroupSharedMemory(
+  db: DatabaseSync,
+  conversationId: string,
+): { readonly eligible: boolean; readonly groupTitle?: string } {
+  const tbl = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'conversations'").get() as { ok?: number } | undefined;
+  if (!tbl?.ok) return { eligible: true };
+  const row = db.prepare('SELECT kind, title, meta_json, trashed_at FROM conversations WHERE id = ?').get(conversationId) as
+    | { kind?: string; title?: string | null; meta_json?: string | null; trashed_at?: string | null }
+    | undefined;
+  if (!row) return { eligible: true };
+  if (row.kind !== 'group' || row.trashed_at !== null) return { eligible: false };
+  if (isExcludedGroupMemoryMeta(row.meta_json ?? null)) return { eligible: false };
+  const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : undefined;
+  return title ? { eligible: true, groupTitle: title } : { eligible: true };
+}
+
+export function projectGroupSharedMemoryIfEligible(
+  db: DatabaseSync,
+  input: ProjectGroupSharedMemoryInput,
+): string | undefined {
+  const check = shouldProjectGroupSharedMemory(db, input.conversationId);
+  if (!check.eligible) return undefined;
+  return projectGroupSharedMemoryMarkdown({
+    ...input,
+    ...(input.groupTitle ? {} : check.groupTitle ? { groupTitle: check.groupTitle } : {}),
+  });
 }
 
 export function cleanupConversationMemoryFiles(stateDir: string, conversationId: string): boolean {

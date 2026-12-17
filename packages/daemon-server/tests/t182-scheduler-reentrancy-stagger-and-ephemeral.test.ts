@@ -30,6 +30,8 @@ import {
   allocateStaggeredCurationCron,
   formatDailyCronFromMinutes,
 } from '../src/scheduler/memory-curation-seeder.ts';
+import { computeNextRunIso } from '../src/scheduler/routine-scheduler-helpers.ts';
+import { GroupBlackboardStore } from '../src/blackboard/group-blackboard-store.ts';
 
 const CHECK_SCRIPT_PATH = fileURLToPath(new URL('../../../scripts/memory-curation-check.mjs', import.meta.url));
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -618,5 +620,46 @@ describe('Track T182 Lane A: Scheduler re-entrancy, lazy fresh session, 1-min st
     const ephGroupRes = runCheckCli(['--mode', 'group', '--id', 'conv_eph_grp', '--db', dbPath, '--state-dir', stateDir]);
     assert.equal(ephGroupRes.exitCode, 0);
     assert.equal(ephGroupRes.stdout, '');
+  });
+
+  it('(5) evaluates scheduler Cron in local system timezone and guards groups/<id>/MEMORY.md against DM, routine & ephemeral chats', () => {
+    // Local timezone Cron: 03:15 local time from 2026-12-17 02:00 local time -> 2026-12-17 03:15 local time
+    const localFrom = new Date(2026, 11, 17, 2, 0, 0, 0);
+    const nextIso = computeNextRunIso({ scheduleKind: 'cron', cronExpr: '15 3 * * *' }, localFrom);
+    const nextDate = new Date(nextIso);
+    assert.equal(nextDate.getFullYear(), 2026);
+    assert.equal(nextDate.getMonth(), 11);
+    assert.equal(nextDate.getDate(), 17);
+    assert.equal(nextDate.getHours(), 3);
+    assert.equal(nextDate.getMinutes(), 15);
+
+    // MEMORY.md projection guard: only eligible kind='group' writes groups/<id>/MEMORY.md
+    const { stateDir, dbPath } = createTempSandbox('mbot-t182-memguard-');
+    const store = new DaemonSqliteStore(dbPath);
+    cleanups.push(() => store.close());
+    const now = '2026-12-17T01:00:00.000Z';
+    store.upsertPartner({
+      partnerId: 'alpha', name: 'Alpha', description: 'Alpha', defaultHarness: 'agy', modelTier: 'flash',
+      allowedTools: [], skills: [], mcpServers: [], runtimeEpochSha256: 'ep', updatedAt: now,
+    });
+    const cases: Array<{ id: string; kind: 'group' | 'dm'; title: string; meta?: Record<string, unknown>; expectMemoryMd: boolean }> = [
+      { id: 'conv_real_group', kind: 'group', title: 'Core Team', expectMemoryMd: true },
+      { id: 'conv_dm_chat', kind: 'dm', title: 'Direct Chat', expectMemoryMd: false },
+      { id: 'conv_rtn_dm', kind: 'dm', title: '[定时] Routine', meta: { origin: 'routine' }, expectMemoryMd: false },
+      { id: 'conv_eph_grp', kind: 'group', title: 'Temp Group', meta: { ephemeral: true }, expectMemoryMd: false },
+    ];
+    const bb = new GroupBlackboardStore(store.db, { mbotDir: stateDir });
+    for (const c of cases) {
+      store.createConversation({
+        id: c.id, kind: c.kind, title: c.title, replyMode: 'lead', cwd: process.cwd(), keepAlive: true,
+        members: [{ conversationId: c.id, partnerId: 'alpha', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+        ...(c.meta ? { meta: c.meta } : {}), createdAt: now, updatedAt: now,
+      });
+      bb.applyDigestPatches(c.id, [{ op: 'ADD', scopeType: 'group', prefix: 'S', content: `Digest for ${c.id}` }]);
+      bb.projectBlackboardJson(c.id);
+      const memPath = path.join(stateDir, 'groups', c.id, 'MEMORY.md');
+      assert.equal(fs.existsSync(memPath), c.expectMemoryMd, `expected MEMORY.md=${c.expectMemoryMd} for ${c.id}`);
+      if (c.expectMemoryMd) assert.match(fs.readFileSync(memPath, 'utf8'), /Core Team/);
+    }
   });
 });

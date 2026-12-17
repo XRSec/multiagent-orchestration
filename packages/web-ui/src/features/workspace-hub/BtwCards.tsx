@@ -73,6 +73,18 @@ function derivePromoteTitle(question: string): string {
   return firstLine.length > 36 ? `${firstLine.slice(0, 36)}…` : firstLine;
 }
 
+function buildEphemeralPromoteMeta(sourceMeta?: Record<string, unknown>): Record<string, unknown> {
+  const meta: Record<string, unknown> = { ephemeral: true };
+  const rawDirs = sourceMeta?.extraDirs;
+  if (Array.isArray(rawDirs)) {
+    const extraDirs = rawDirs.map((d) => (typeof d === 'string' ? d.trim() : '')).filter(Boolean);
+    if (extraDirs.length > 0) meta.extraDirs = extraDirs;
+  }
+  if (typeof sourceMeta?.projectDir === 'string' && sourceMeta.projectDir.trim()) {
+    meta.projectDir = sourceMeta.projectDir.trim();
+  }
+  return meta;
+}
 export function buildBtwPromoteToEphemeralPayload(
   conversationId: string,
   item: SideQuestionResult,
@@ -101,7 +113,7 @@ export function buildBtwPromoteToEphemeralPayload(
     content,
     defaultHarness: member.harness,
     harness: member.harness,
-    meta: { ephemeral: true },
+    meta: buildEphemeralPromoteMeta(sourceConv?.meta),
     ...(liveAttachments.length > 0 ? { attachments: liveAttachments } : {}),
   };
 }

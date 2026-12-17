@@ -346,4 +346,25 @@ describe('T181-CLAUDE: Host-layer bypass auto-allow for uninterrupted AskUserQue
     assert.ok(resolvedCancel && resolvedCancel.kind === 'permission_resolved');
     assert.equal(resolvedCancel.outcome, 'cancelled');
   });
+
+  it('auto-allows nested Agent subagent tool calls via can_use_tool under permissionMode=bypass', async () => {
+    const { partnerDir, workspaceRoot } = createTempSandbox();
+    const artifact = await new ClaudeCodePartnerCompiler().compile({ partnerDir, workspaceRoot });
+    const mock = createMockClaudeFactory();
+    const adapter = new ClaudeCodeHarnessAdapter({ transportFactory: mock.factory });
+    const handle = await adapter.openSession({
+      sessionId: 't181-bypass-subagent', artifact, cwd: workspaceRoot, permissionMode: 'bypass',
+    });
+    cleanupQueue.push(() => handle.close());
+    mock.emitFrame({
+      type: 'control_request',
+      request_id: 'cli-subagent-bash',
+      parent_tool_use_id: 'tu-agent-parent',
+      request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'npm test' }, tool_use_id: 'tu-sub-bash' },
+    });
+    const reply = mock.sentFrames.at(-1);
+    assert.equal(reply?.type, 'control_response');
+    assert.equal((reply?.response as Record<string, unknown>)?.request_id, 'cli-subagent-bash');
+    assert.equal(((reply?.response as Record<string, unknown>)?.response as Record<string, unknown>)?.behavior, 'allow');
+  });
 });

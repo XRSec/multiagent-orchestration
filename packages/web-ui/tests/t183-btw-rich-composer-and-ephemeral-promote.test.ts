@@ -386,6 +386,24 @@ test('promoteBtwToEphemeralChat creates ephemeral DM with meta.ephemeral=true an
   assert.equal(daemonStore.getState().activeConversationId, createdConv.id);
 });
 
+test('buildBtwPromoteToEphemeralPayload inherits extraDirs and projectDir from source group conversation', async () => {
+  const { buildBtwPromoteToEphemeralPayload } = await import('../src/features/workspace-hub/BtwCards.tsx');
+  const state = {
+    conversations: [{
+      id: 'conv-grp-src', kind: 'group', title: 'Repo Group', replyMode: 'lead', cwd: '/ws/groups/conv-grp-src', keepAlive: true,
+      members: [{ conversationId: 'conv-grp-src', partnerId: 'lead-orchestrator', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z',
+      meta: { extraDirs: ['/repo/app', '/repo/shared'], projectDir: '/repo/app' },
+    }],
+    partners: [],
+    settings: { defaultCwd: '/fallback', defaultHarness: 'agy' },
+  } as unknown as Parameters<typeof buildBtwPromoteToEphemeralPayload>[2];
+  const payload = buildBtwPromoteToEphemeralPayload('conv-grp-src', makeResult({ question: 'Check API', answer: 'OK' }), state);
+  assert.deepEqual(payload.meta, { ephemeral: true, extraDirs: ['/repo/app', '/repo/shared'], projectDir: '/repo/app' });
+  assert.equal(payload.cwd, '/ws/groups/conv-grp-src');
+  assert.equal(payload.members[0]?.partnerId, 'lead-orchestrator');
+});
+
 test('T183 Lane B strict line budgets, CSS rules, and D7 cleanliness hold', () => {
   const budgets: Array<[string, number]> = [
     ['src/types/btw.ts', 500],
