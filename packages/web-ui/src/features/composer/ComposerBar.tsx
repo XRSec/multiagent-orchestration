@@ -7,6 +7,7 @@
 import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, CornerDownRight, Terminal, X } from 'lucide-react';
 import { Badge, Button, type BadgeTone } from '../../components/ui/index.ts';
+import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   isTrueMultiMemberGroupChat,
@@ -71,7 +72,8 @@ const DISPATCH_TONE: Record<MessageDispatchResult['action'], BadgeTone> = {
 };
 
 function ReplyQuoteBanner({ target, onClear }: { target: ReplyQuoteTarget; onClear: () => void }) {
-  const senderLabel = target.senderKind === 'user' ? '用户' : `@${target.senderId}`;
+  const partners = useDaemonStore((s) => s.partners);
+  const senderLabel = target.senderKind === 'user' ? '用户' : resolvePartnerDisplayName(target.senderId, partners);
   return (
     <div className="mbot-composer-reply" data-testid="reply-quote-banner">
       <div className="mbot-composer-reply__main">
@@ -210,6 +212,7 @@ function ComposerMetaRow({
   compact: boolean;
   state: ReturnType<typeof useComposerState>;
 }) {
+  const partners = useDaemonStore((s) => s.partners);
   const hasDraftText = state.draft.trim().length > 0;
   const visibleDispatches = filterVisibleComposerDispatches(state.lastDispatches, state.runningTurns);
   return (
@@ -231,11 +234,11 @@ function ComposerMetaRow({
       />
       {!compact && conversation ? <ComposerPermissionPill conversation={conversation} /> : null}
       {state.detectedMentions.map((partnerId) => (
-        <Badge key={`mention:${partnerId}`} tone="info" size="xs" mono>@{partnerId}</Badge>
+        <Badge key={`mention:${partnerId}`} tone="info" size="xs" title={partnerId}>@{resolvePartnerDisplayName(partnerId, partners)}</Badge>
       ))}
       {visibleDispatches.map((dispatch) => (
-        <Badge key={`dispatch:${dispatch.partnerId}`} tone={DISPATCH_TONE[dispatch.action]} size="xs" mono>
-          {formatDispatchBadgeLabel(dispatch)}
+        <Badge key={`dispatch:${dispatch.partnerId}`} tone={DISPATCH_TONE[dispatch.action]} size="xs" title={dispatch.partnerId}>
+          {formatDispatchBadgeLabel(dispatch, partners)}
         </Badge>
       ))}
     </div>

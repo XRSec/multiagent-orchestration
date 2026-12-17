@@ -6,6 +6,8 @@
  */
 import { AlertCircle, Check, ChevronDown, ChevronUp, Clock, Loader2 } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import type { ChecklistRow, ChecklistRowStatus, LiveChecklistState } from './composerModel.ts';
 import './composer.css';
 
@@ -92,15 +94,15 @@ function buildSummaryLabel(state: LiveChecklistState): string {
   return parts.join(' · ') || '执行中';
 }
 
-function ChecklistRowItem({ row }: { row: ChecklistRow }) {
+function ChecklistRowItem({ row, partnerLabel }: { row: ChecklistRow; partnerLabel: string }) {
   return (
     <div className="mbot-checklist-row" data-status={row.status} role="listitem">
       <div className="mbot-checklist-row__left">
         <span className={`mbot-checklist-row__icon mbot-checklist-row__icon--${row.status}`}>
           <RowStatusIcon status={row.status} />
         </span>
-        <Badge tone={row.status === 'running' ? 'thinking' : 'neutral'} size="xs" mono>
-          @{row.partnerId}
+        <Badge tone={row.status === 'running' ? 'thinking' : 'neutral'} size="xs" title={row.partnerId}>
+          {partnerLabel}
         </Badge>
         <span className="mbot-checklist-row__label">{row.label}</span>
       </div>
@@ -116,6 +118,7 @@ export function LiveChecklistDock({
   onToggleExpand,
   activeTurnId,
 }: LiveChecklistDockProps) {
+  const partners = useDaemonStore((s) => s.partners);
   const isVisible = shouldShowChecklistDock(state, activeTurnId, hasRunningTurn);
   const dockClasses = isVisible ? 'mbot-checklist-dock' : 'mbot-checklist-dock mbot-checklist-dock--hidden';
   const dotClasses = hasRunningTurn ? 'mbot-checklist-dot mbot-checklist-dot--running' : 'mbot-checklist-dot';
@@ -150,7 +153,7 @@ export function LiveChecklistDock({
         {isVisible && expanded && state.rows.length > 0 ? (
           <div className="mbot-checklist-rows" role="list" aria-label="实时执行步骤清单">
             {state.rows.map((row) => (
-              <ChecklistRowItem key={row.id} row={row} />
+              <ChecklistRowItem key={row.id} row={row} partnerLabel={resolvePartnerDisplayName(row.partnerId, partners)} />
             ))}
           </div>
         ) : null}

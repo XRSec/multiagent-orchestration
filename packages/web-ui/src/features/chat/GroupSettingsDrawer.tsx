@@ -157,10 +157,10 @@ function JoinedMemberRow({ member, partner, displayName, isLastMember, busy, onP
         <EntityAvatar id={member.partnerId} name={displayName} avatar={partner?.avatar} avatarColor={partner?.avatarColor} size="sm" className={isLead ? 'mbot-gs-avatar--lead' : undefined} />
         <div className="mbot-gs-member-info">
           <div className="mbot-gs-member-name-row">
-            <span className="mbot-gs-member-name">{displayName}</span>
+            <span className="mbot-gs-member-name" title={member.partnerId}>{displayName}</span>
             <Badge tone={isLead ? 'accent' : 'neutral'} size="xs">{isLead ? '负责人 Lead' : '专家 Specialist'}</Badge>
           </div>
-          <span className="mbot-gs-member-id">@{member.partnerId} · {member.harness}</span>
+          <span className="mbot-gs-member-id">{member.harness}</span>
         </div>
       </div>
       <div className="mbot-gs-member-actions">
@@ -215,7 +215,7 @@ function GroupMembersSection({ members, partners, busy, onPromote, onRemove, onA
   );
 }
 
-function GroupWorkflowOverviewSection({ definition }: { definition: GroupWorkflowDefinition }) {
+function GroupWorkflowOverviewSection({ definition, partners }: { definition: GroupWorkflowDefinition; partners: readonly RegisteredPartnerRecord[] }) {
   return (
     <section className="mbot-gs-section" aria-label="群组 Workflow 概览" data-testid="group-settings-workflow-overview">
       <div className="mbot-gs-section__head">
@@ -230,7 +230,7 @@ function GroupWorkflowOverviewSection({ definition }: { definition: GroupWorkflo
             <span key={stage.id} className="mbot-gs-wf-step">
               <span className="mbot-gs-wf-stage" title={stage.description}>
                 <span>{stage.label}</span>
-                {stage.ownerPartnerId ? <span className="mbot-gs-wf-owner">@{stage.ownerPartnerId}</span> : null}
+                {stage.ownerPartnerId ? <span className="mbot-gs-wf-owner" title={stage.ownerPartnerId}>{getPartnerDisplayName(stage.ownerPartnerId, partners)}</span> : null}
               </span>
               {idx < definition.stages.length - 1 ? <span className="mbot-gs-wf-arrow" aria-hidden="true">→</span> : null}
             </span>
@@ -338,7 +338,7 @@ function GroupSettingsContent({ conversation, partners, workflowDefinition, dist
       />
       <GroupReplyModeSection replyMode={conversation.replyMode} busy={ctrl.busyKey === 'replyMode'} onChange={ctrl.setReplyMode} />
       <GroupMembersSection members={conversation.members} partners={partners} busy={ctrl.busyKey !== null} onPromote={ctrl.promoteMember} onRemove={ctrl.removeMember} onAdd={ctrl.addMember} />
-      {workflowDefinition ? <GroupWorkflowOverviewSection definition={workflowDefinition} /> : null}
+      {workflowDefinition ? <GroupWorkflowOverviewSection definition={workflowDefinition} partners={partners} /> : null}
       <GroupBlackboardSection distillMode={distillMode} busy={ctrl.busyKey === 'distill'} onChangeDistillMode={ctrl.setDistillMode} onOpenBlackboard={() => { onClose(); openRightSidebarTab('blackboard'); }} />
       <FederationGroupSection conversationId={conversation.id} partners={partners} />
       <ConversationNotificationSection conversation={conversation} onNavigateToCallbacks={() => { onClose(); daemonStore.openSettings('callbacks'); }} />

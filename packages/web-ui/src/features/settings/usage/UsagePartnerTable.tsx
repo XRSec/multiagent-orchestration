@@ -107,12 +107,8 @@ function PartnerRowPrimaryCell({
         ) : (
           <span className="mbot-usage-partner-chevron mbot-usage-partner-chevron--empty" aria-hidden="true" />
         )}
-        <span className="mbot-usage-table__name">{row.partnerName}</span>
-        {row.isUnassigned ? (
-          <span className="mbot-usage-badge">未归属</span>
-        ) : (
-          <span className="mbot-usage-partner-id">@{row.partnerId}</span>
-        )}
+        <span className="mbot-usage-table__name" title={!row.isUnassigned ? row.partnerId : undefined}>{row.partnerName.trim() || row.partnerId}</span>
+        {row.isUnassigned ? <span className="mbot-usage-badge">未归属</span> : null}
       </div>
       <div className="mbot-usage-mini-bar" aria-hidden="true">
         <span className="mbot-usage-mini-bar__fill" style={{ width: barPct }} />

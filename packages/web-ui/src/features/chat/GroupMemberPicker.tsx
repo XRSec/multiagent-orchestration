@@ -72,10 +72,9 @@ function PickerPartnerRow({ partner, displayName, busy, onAdd }: {
         <EntityAvatar id={partner.partnerId} name={displayName} avatar={partner.avatar} avatarColor={partner.avatarColor} size="sm" />
         <div className="mbot-gmp__info">
           <div className="mbot-gmp__name-row">
-            <span className="mbot-gmp__name">{displayName}</span>
+            <span className="mbot-gmp__name" title={partner.partnerId}>{displayName}</span>
             <Badge tone="neutral" size="xs">{partner.defaultHarness}</Badge>
           </div>
-          <span className="mbot-gmp__id">@{partner.partnerId}</span>
         </div>
       </div>
       <Button

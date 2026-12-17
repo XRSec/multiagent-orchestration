@@ -116,7 +116,7 @@ test('conversation Markdown export includes metadata, partner labels, timestamps
   assert.match(withTools, /^# 架构评审: Web UI \/ 导出/m);
   assert.match(withTools, /参与伙伴: 架构师 \(`architect`, agy\)/);
   assert.match(withTools, /### 用户 · 2026-12-03 10:00:00/);
-  assert.match(withTools, /### 架构师 \(@architect\) · 2026-12-03 10:01:00/);
+  assert.match(withTools, /### 架构师 · 2026-12-03 10:01:00/);
   assert.match(withTools, /> 工具调用 \(1\): `read_file` \(完成\)/);
   assert.ok(withTools.indexOf('### 用户') < withTools.indexOf('### 架构师'));
 

@@ -36,7 +36,7 @@ function TargetPartnerSelect({ partnerId, partners, disabled, onPartnerChange }:
       <label className="mbot-cap-pool-label" htmlFor="mbot-cap-target-partner">绑定到指定 Bot（可选）</label>
       <select id="mbot-cap-target-partner" className="mbot-cap-select" aria-label="绑定到指定 Bot" value={partnerId} disabled={disabled} onChange={(e) => onPartnerChange(e.target.value)}>
         <option value="">暂不绑定（仅存入 Bot 专用库）</option>
-        {selectable.map((p) => <option key={p.partnerId} value={p.partnerId}>{`${p.name || p.partnerId} (@${p.partnerId})`}</option>)}
+        {selectable.map((p) => <option key={p.partnerId} value={p.partnerId}>{p.name.trim() || p.partnerId}</option>)}
       </select>
     </div>
   );

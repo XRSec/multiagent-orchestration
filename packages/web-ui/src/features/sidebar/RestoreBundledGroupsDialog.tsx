@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { RotateCcw } from 'lucide-react';
 import { Badge, Button, Dialog, showToast } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
+import { formatPartnerNamesList } from '../../utils/partnerDisplayName.ts';
 import type { BundledGroupTemplateSummary, RestoreBundledGroupsResult } from '../../types/index.ts';
 import {
   canSubmitBundledGroupRestore,
@@ -191,7 +192,7 @@ function buildRestoreGroupsToast(result: RestoreBundledGroupsResult) {
   const restoredPartners = result.restoredPartnerIds.length;
   if (restoredGroups > 0) {
     const detail = restoredPartners > 0
-      ? `同时补齐 ${restoredPartners} 位内置伙伴（${result.restoredPartnerIds.map((id) => `@${id}`).join('、')}）`
+      ? `同时补齐 ${restoredPartners} 位内置伙伴（${formatPartnerNamesList(result.restoredPartnerIds, daemonStore.getState().partners)}）`
       : result.skippedIds.length > 0
         ? `已跳过 ${result.skippedIds.length} 个已安装群聊`
         : undefined;

@@ -7,6 +7,8 @@
 import { useState, type FormEvent } from 'react';
 import { Archive, Ban, ChevronDown, ChevronRight, Layers, Pencil, Plus, Sparkles } from 'lucide-react';
 import { Badge, Button, Input, Textarea } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import type {
   BlackboardDigestRecord,
   BlackboardEntryPayload,
@@ -134,8 +136,9 @@ function EntryRichDetails({ payload }: { payload: BlackboardEntryPayload | null 
 }
 
 function EntryStreamHeader({ entry }: { entry: BlackboardEntryRecord }) {
+  const partners = useDaemonStore((s) => s.partners);
   const topicLabel = entry.topic ?? entry.payload?.topic;
-  const seqLabel = entry.partnerId ? `E-${entry.seq} · @${entry.partnerId}` : `E-${entry.seq}`;
+  const seqLabel = entry.partnerId ? `E-${entry.seq} · ${resolvePartnerDisplayName(entry.partnerId, partners)}` : `E-${entry.seq}`;
   const timeLabel = new Date(entry.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
   return (

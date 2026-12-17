@@ -6,6 +6,8 @@
  */
 import { Square } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import type { ActivePartnerTurn, MessageDeliveryMode } from '../../types/index.ts';
 import {
   canOptimisticallySteer,
@@ -32,6 +34,7 @@ export function RunningControlBar({
   deliveryMode = 'queue',
 }: RunningControlBarProps) {
   if (runningTurns.length === 0) return null;
+  const partners = useDaemonStore((s) => s.partners);
   const activeTurnId = resolveRunningTurnId(runningTurns);
   const gateInput = { draftText, isRunning: true, supportsSteer, activeTurnId };
   const steerAllowed = canOptimisticallySteer(gateInput);
@@ -43,15 +46,16 @@ export function RunningControlBar({
       <div className="mbot-composer-running-pills">
         {runningTurns.map((turn) => {
           const isAborting = abortingSessionIds.includes(turn.daemonSessionId);
+          const partnerLabel = resolvePartnerDisplayName(turn.partnerId, partners);
           return (
             <span key={turn.daemonSessionId} className="mbot-composer-active-pill">
               <span className="mbot-checklist-dot mbot-checklist-dot--running" aria-hidden="true" />
-              <span className="mbot-composer-active-pill__name">@{turn.partnerId}</span>
+              <span className="mbot-composer-active-pill__name" title={turn.partnerId}>{partnerLabel}</span>
               <Button
                 variant="danger"
                 size="xs"
                 loading={isAborting}
-                aria-label={`停止 ${turn.partnerId}`}
+                aria-label={`停止 ${partnerLabel}`}
                 onClick={() => onAbortSession(turn.daemonSessionId)}
               >
                 {!isAborting ? <Square size={9} fill="currentColor" aria-hidden="true" /> : null}

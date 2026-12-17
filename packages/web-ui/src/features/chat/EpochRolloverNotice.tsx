@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./interleavedSegments.css.
  */
 import { RefreshCw } from 'lucide-react';
+import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ChatMessageRecord } from '../../types/index.ts';
+import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
 import './interleavedSegments.css';
 
 export function isEpochRolloverMessage(message: ChatMessageRecord): boolean {
@@ -33,20 +35,23 @@ function readRolloverReason(meta: ChatMessageRecord['meta']): string {
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : 'epoch_rollover';
 }
 
-export function formatEpochRolloverFallbackCopy(message: ChatMessageRecord): string {
+export function formatEpochRolloverFallbackCopy(
+  message: ChatMessageRecord,
+  partners?: readonly PartnerNameLike[],
+): string {
   const trimmed = message.content.trim();
   if (trimmed.length > 0) return trimmed;
-  const partnerId = readPartnerLabel(message);
+  const partnerLabel = resolvePartnerDisplayName(readPartnerLabel(message), partners);
   const epochNo = readEpochNumber(message.meta);
   const reason = readRolloverReason(message.meta);
   if (reason === 'idle_expired') {
-    return `缓存空闲超时 · 已为 @${partnerId} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+    return `缓存空闲超时 · 已为 ${partnerLabel} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
   }
   if (reason === 'token_watermark') {
     const tokensK = readPreviousTokensK(message.meta);
-    return `上下文已达 ${tokensK}K · 已为 @${partnerId} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+    return `上下文已达 ${tokensK}K · 已为 ${partnerLabel} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
   }
-  return `已为 @${partnerId} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+  return `已为 ${partnerLabel} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
 }
 
 export function EpochRolloverNotice({
@@ -56,7 +61,8 @@ export function EpochRolloverNotice({
   message: ChatMessageRecord;
   highlighted?: boolean;
 }) {
-  const copy = formatEpochRolloverFallbackCopy(message);
+  const partners = useDaemonStore((s) => s.partners);
+  const copy = formatEpochRolloverFallbackCopy(message, partners);
   const reason = readRolloverReason(message.meta);
   const className = highlighted
     ? 'mbot-epoch-rollover-divider mbot-msg-row--deep-link-highlight'

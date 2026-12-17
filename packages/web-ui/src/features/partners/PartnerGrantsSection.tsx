@@ -126,8 +126,7 @@ function DelegatePartnersField({
           {peerPartners.map((peer) => (
             <label key={peer.partnerId} className="mbot-pedit-delegate-chip">
               <input type="checkbox" checked={delegatesTo.includes(peer.partnerId)} disabled={readOnly} onChange={() => onPatch({ delegatesTo: toggleDelegatePartner(delegatesTo, peer.partnerId) })} />
-              <span>{peer.name}</span>
-              <span className="mbot-pedit-grant-id">@{peer.partnerId}</span>
+              <span title={peer.partnerId}>{peer.name.trim() || peer.partnerId}</span>
             </label>
           ))}
         </div>

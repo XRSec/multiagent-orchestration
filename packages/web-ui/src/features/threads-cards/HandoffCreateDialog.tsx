@@ -45,8 +45,8 @@ function buildPartnerOptions(
   for (const id of [...memberIds, ...partners.map((p) => p.partnerId)]) {
     if (seen.has(id)) continue;
     seen.add(id);
-    const name = byId.get(id);
-    result.push({ partnerId: id, label: name ? `${name} (@${id})` : id });
+    const name = byId.get(id)?.trim();
+    result.push({ partnerId: id, label: name || id });
   }
   return result;
 }

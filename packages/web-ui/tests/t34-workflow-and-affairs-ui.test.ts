@@ -474,12 +474,12 @@ test('GroupAffairsSection renders 进行中/待办/已完成 groups, read-only w
   assert.equal(text.includes('已完成 (1)'), true);
   assert.equal(text.includes('A-101'), true);
   assert.equal(text.includes('完成 T34 Pillar 4 前端单测'), true);
-  assert.equal(text.includes('负责 @default · 经办 @coder'), true);
+  assert.equal(text.includes('负责 MBot · 经办 coder'), true);
   assert.equal(text.includes('build'), true);
   assert.equal(text.includes('WorkflowProgressStrip.tsx'), true);
   assert.equal(text.includes('Workflow 拓扑预览'), true);
   assert.equal(text.includes('由 MBot 维护，直接对话修改'), true);
-  assert.equal(text.includes('@arch'), true);
+  assert.equal(text.includes('arch'), true);
   assert.equal(text.includes('可选'), true);
 
   // Zero <form>, <input>, <textarea>, or draggable elements anywhere in rendered tree
@@ -538,7 +538,7 @@ test('GroupBlackboardDrawer / GroupBlackboardBody renders rich entries (topic, u
 
   const bodyTree = renderDeep(GroupBlackboardBody({ conversationId: convId, active: true }));
   const bodyText = collectText(bodyTree);
-  assert.equal(bodyText.includes('E-12 · @default'), true);
+  assert.equal(bodyText.includes('E-12 · MBot'), true);
   assert.equal(bodyText.includes('T34 四支柱验收'), true);
   assert.equal(bodyText.includes('A-101'), true);
   assert.equal(bodyText.includes('用户需求'), true);

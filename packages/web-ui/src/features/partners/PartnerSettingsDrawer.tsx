@@ -8,6 +8,7 @@ import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react
 import { ExternalLink, X } from 'lucide-react';
 import { Badge, Button, showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import type { PartnerDetailRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import { CreatePartnerDialog } from './CreatePartnerDialog.tsx';
 import { isDefaultPartnerId } from './partnerEditorModel.ts';
@@ -129,11 +130,12 @@ function usePartnerDrawerController(drawerPartnerId: string) {
 
   const handleSaved = async (savedId: string): Promise<void> => {
     await reloadDetail();
-    showToast({ kind: 'success', title: `已保存伙伴「${savedId}」配置` });
+    showToast({ kind: 'success', title: `已保存伙伴「${resolvePartnerDisplayName(savedId, daemonStore.getState().partners)}」配置` });
   };
   const handleDeleted = (deletedId: string): void => {
+    const label = resolvePartnerDisplayName(deletedId, daemonStore.getState().partners, partner?.name);
     closePartnerSettingsDrawer();
-    showToast({ kind: 'success', title: `已删除自定义伙伴 @${deletedId}` });
+    showToast({ kind: 'success', title: `已删除自定义伙伴「${label}」` });
   };
 
   return {
@@ -187,7 +189,7 @@ function PartnerDrawerContent({ drawerPartnerId, docked }: { drawerPartnerId: st
       open={ctrl.cloneSource !== null}
       cloneSource={ctrl.cloneSource}
       onClose={() => ctrl.setCloneSource(null)}
-      onCreated={(newId) => { ctrl.setCloneSource(null); openPartnerSettingsDrawer(newId); showToast({ kind: 'success', title: `已创建伙伴 @${newId}` }); }}
+      onCreated={(newId) => { ctrl.setCloneSource(null); openPartnerSettingsDrawer(newId); showToast({ kind: 'success', title: `已创建伙伴「${resolvePartnerDisplayName(newId, daemonStore.getState().partners)}」` }); }}
     />
   );
 

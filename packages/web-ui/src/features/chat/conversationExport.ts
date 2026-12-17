@@ -34,10 +34,8 @@ function resolveSenderLabel(
   if (msg.senderKind === 'user') return '用户';
   if (msg.senderKind === 'system') return '系统';
   const partner = partnerMap.get(msg.senderId);
-  if (partner && partner.name && partner.name !== msg.senderId) {
-    return `${partner.name} (@${msg.senderId})`;
-  }
-  return `@${msg.senderId}`;
+  const displayName = partner?.name?.trim();
+  return displayName || msg.senderId;
 }
 
 function formatToolCallsSummary(toolCalls: readonly NormalizedToolCall[]): string {

@@ -99,8 +99,8 @@ describe('T135 Pillar 3: Composer skipped-badge removal & woken deduplication', 
     );
     assert.equal(visible.some((d) => d.action === 'skipped'), false);
     assert.equal(filterDirect(dispatches).map((d) => d.action).includes('skipped'), false);
-    assert.equal(formatDispatchBadgeLabel({ partnerId: 'tunnelflow', action: 'skipped' }), '@tunnelflow · 已跳过');
-    assert.equal(formatDispatchBadgeLabel(dispatches[3]), '@gamma · 排队中 (2)');
+    assert.equal(formatDispatchBadgeLabel({ partnerId: 'tunnelflow', action: 'skipped' }), 'tunnelflow · 已跳过');
+    assert.equal(formatDispatchBadgeLabel(dispatches[3]), 'gamma · 排队中 (2)');
   });
 
   it('wires filterVisibleComposerDispatches in ComposerBar and omits 已跳过 in ComposerBar SSR', async (t) => {

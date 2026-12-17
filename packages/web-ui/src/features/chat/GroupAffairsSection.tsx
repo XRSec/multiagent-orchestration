@@ -7,6 +7,8 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, GitBranch, ListTodo } from 'lucide-react';
 import { Badge, type BadgeTone } from '../../components/ui/index.ts';
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
 import type {
   AffairVerdict,
   BlackboardAffairRecord,
@@ -54,10 +56,10 @@ function resolveVerdictBadge(
   return null;
 }
 
-function formatAffairActors(owner: string | null, assignee: string | null): string {
+function formatAffairActors(owner: string | null, assignee: string | null, partners: readonly PartnerNameLike[]): string {
   const parts: string[] = [];
-  if (owner) parts.push(`负责 @${owner}`);
-  if (assignee && assignee !== owner) parts.push(`经办 @${assignee}`);
+  if (owner) parts.push(`负责 ${resolvePartnerDisplayName(owner, partners)}`);
+  if (assignee && assignee !== owner) parts.push(`经办 ${resolvePartnerDisplayName(assignee, partners)}`);
   return parts.join(' · ');
 }
 
@@ -119,12 +121,12 @@ function AffairFilesRow({ files }: { files: readonly string[] }) {
   );
 }
 
-function AffairCard({ affair }: { affair: AffairInput }) {
+function AffairCard({ affair, partners }: { affair: AffairInput; partners: readonly PartnerNameLike[] }) {
   const statusMeta = STATUS_META[affair.status] ?? STATUS_META.todo;
   const deliverablesCount = affair.deliverables ? affair.deliverables.length : 0;
   const evidenceCount = affair.evidence ? affair.evidence.length : 0;
   const verdictBadge = resolveVerdictBadge(affair.verdict ?? 'pending', affair.status, deliverablesCount);
-  const actorText = formatAffairActors(affair.owner, affair.assignee);
+  const actorText = formatAffairActors(affair.owner, affair.assignee, partners);
 
   return (
     <article className="mbot-bb-affair-card">
@@ -140,10 +142,12 @@ function AffairGroupList({
   label,
   items,
   defaultExpanded,
+  partners,
 }: {
   label: string;
   items: readonly AffairInput[];
   defaultExpanded: boolean;
+  partners: readonly PartnerNameLike[];
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   if (items.length === 0) return null;
@@ -161,7 +165,7 @@ function AffairGroupList({
       </button>
       {expanded ? (
         <div className="mbot-bb-affair-group__list">
-          {items.map((affair) => <AffairCard key={affair.id || affair.affairKey} affair={affair} />)}
+          {items.map((affair) => <AffairCard key={affair.id || affair.affairKey} affair={affair} partners={partners} />)}
         </div>
       ) : null}
     </div>
@@ -171,9 +175,11 @@ function AffairGroupList({
 function WorkflowTopologyPreview({
   definition,
   hasActiveRun,
+  partners,
 }: {
   definition: GroupWorkflowDefinition;
   hasActiveRun: boolean;
+  partners: readonly PartnerNameLike[];
 }) {
   return (
     <section className="mbot-bb-section" aria-label="Workflow 拓扑预览（只读）" data-testid="workflow-topology-preview">
@@ -204,7 +210,7 @@ function WorkflowTopologyPreview({
               <span className="mbot-bb-wf-stage-pill" title={stage.description}>
                 <span>{stage.label}</span>
                 {stage.ownerPartnerId ? (
-                  <span className="mbot-bb-wf-stage-pill__owner">@{stage.ownerPartnerId}</span>
+                  <span className="mbot-bb-wf-stage-pill__owner" title={stage.ownerPartnerId}>{resolvePartnerDisplayName(stage.ownerPartnerId, partners)}</span>
                 ) : null}
                 {stage.optional ? <Badge tone="outline" size="xs">可选</Badge> : null}
               </span>
@@ -249,6 +255,7 @@ function AffairsSectionBadges({ awaitingCount, inProgressCount }: { awaitingCoun
 }
 
 export function GroupAffairsSection({ affairs, workflow }: GroupAffairsSectionProps) {
+  const partners = useDaemonStore((s) => s.partners);
   const { awaitingVerify, inProgress, todo, done, totalCount } = extractAffairsBuckets(affairs);
   const definition = workflow ? workflow.definition : null;
   const hasActiveRun = isWorkflowRunActive(workflow);
@@ -267,14 +274,14 @@ export function GroupAffairsSection({ affairs, workflow }: GroupAffairsSectionPr
           <div className="mbot-bb-empty-hint">暂无群内事宜记录。</div>
         ) : (
           <div className="mbot-bb-affairs-groups">
-            <AffairGroupList label="待验收" items={awaitingVerify} defaultExpanded={true} />
-            <AffairGroupList label="进行中" items={inProgress} defaultExpanded={true} />
-            <AffairGroupList label="待办" items={todo} defaultExpanded={true} />
-            <AffairGroupList label="已完成" items={done} defaultExpanded={false} />
+            <AffairGroupList label="待验收" items={awaitingVerify} defaultExpanded={true} partners={partners} />
+            <AffairGroupList label="进行中" items={inProgress} defaultExpanded={true} partners={partners} />
+            <AffairGroupList label="待办" items={todo} defaultExpanded={true} partners={partners} />
+            <AffairGroupList label="已完成" items={done} defaultExpanded={false} partners={partners} />
           </div>
         )}
       </section>
-      {definition ? <WorkflowTopologyPreview definition={definition} hasActiveRun={hasActiveRun} /> : null}
+      {definition ? <WorkflowTopologyPreview definition={definition} hasActiveRun={hasActiveRun} partners={partners} /> : null}
     </>
   );
 }

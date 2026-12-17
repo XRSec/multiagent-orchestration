@@ -501,7 +501,8 @@ describe('T59 Part A UI & Part B Partner/Subagent Usage UI', () => {
     assert.ok(html.includes('data-testid="usage-partner-table"'));
     assert.ok(html.includes('data-testid="usage-subagent-ratio-bar"'));
     assert.ok(html.includes('Lead Orchestrator'));
-    assert.ok(html.includes('@lead-orchestrator'));
+    assert.ok(html.includes('title="lead-orchestrator"'));
+    assert.equal(html.includes('@lead-orchestrator'), false);
     assert.ok(html.includes('主会话 200K (2) · 子代理 1.20M (11)'));
     assert.ok(html.includes('data-testid="usage-subagent-row-lead-orchestrator-native-lo-implementer"'));
     assert.ok(html.includes('lo-implementer'));

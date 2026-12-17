@@ -16,6 +16,7 @@ import type {
   RestoreBundledPartnersResult,
 } from '../../types/index.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
+import { formatPartnerNamesList, resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import { isHiddenSourceSessionConversation } from '../sidebar/sidebarShortcutsModel.ts';
 import { isDefaultPartnerId } from './partnerEditorModel.ts';
 import { consumePartnerNavSelection, subscribePartnerNavTarget } from './partnerNavTarget.ts';
@@ -110,7 +111,7 @@ export function usePartnerDetailLoader(selectedId: string | null) {
 
 function formatRestoredBundledBanner(result: RestoreBundledPartnersResult): FeedbackBanner {
   if (result.restoredIds.length > 0) {
-    return { kind: 'ok', message: `已恢复内置伙伴：${result.restoredIds.map((id) => `@${id}`).join('、')}。` };
+    return { kind: 'ok', message: `已恢复内置伙伴：${formatPartnerNamesList(result.restoredIds, daemonStore.getState().partners)}。` };
   }
   return { kind: 'ok', message: '未有需要恢复的内置伙伴（已存在项已保留）。' };
 }
@@ -127,7 +128,8 @@ async function runResetBundledPartner(
   try {
     const result = await daemonStore.restoreBundledPartners({ partnerIds: [partner.partnerId], overwriteExisting: true });
     await Promise.all([reloadDetail(), reloadBundled()]);
-    setFeedback({ kind: 'ok', message: result.restoredIds.includes(partner.partnerId) ? `已重置内置伙伴 @${partner.partnerId} 为默认配置。` : `未变更 @${partner.partnerId}。` });
+    const label = resolvePartnerDisplayName(partner.partnerId, daemonStore.getState().partners, partner.name);
+    setFeedback({ kind: 'ok', message: result.restoredIds.includes(partner.partnerId) ? `已重置内置伙伴「${label}」为默认配置。` : `未变更「${label}」。` });
   } catch (e) { setFeedback({ kind: 'danger', message: e instanceof Error ? e.message : String(e) }); }
   finally { setReloading(false); }
 }
@@ -162,13 +164,13 @@ function usePartnersWorkspaceActions(
 
   const handleSaved = async (partnerId: string): Promise<void> => {
     if (partnerId === selectedId) await reloadDetail();
-    setFeedback({ kind: 'ok', message: `已保存伙伴「${partnerId}」配置。` });
+    setFeedback({ kind: 'ok', message: `已保存伙伴「${resolvePartnerDisplayName(partnerId, daemonStore.getState().partners)}」配置。` });
   };
-
   const handleDeleted = (partnerId: string): void => {
+    const label = resolvePartnerDisplayName(partnerId, daemonStore.getState().partners);
     if (selectedId === partnerId) setSelectedId(null);
     void reloadBundled();
-    setFeedback({ kind: 'ok', message: `已删除伙伴 @${partnerId}。` });
+    setFeedback({ kind: 'ok', message: `已删除伙伴「${label}」。` });
   };
 
   const handleRestoredBundled = async (result: RestoreBundledPartnersResult): Promise<void> => {

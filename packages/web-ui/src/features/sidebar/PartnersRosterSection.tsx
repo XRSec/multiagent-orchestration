@@ -10,6 +10,8 @@ import { EntityAvatar } from '../avatar/index.ts';
 import { CreatePartnerDialog } from '../partners/CreatePartnerDialog.tsx';
 import { openPartnerSettingsDrawer, requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
 import { showToast, Tooltip } from '../../components/ui/index.ts';
+import { daemonStore } from '../../store/daemonStore.ts';
+import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import { useMobileNav } from './mobileNavContext.ts';
 import type {
   ActivePartnerTurn,
@@ -303,7 +305,7 @@ export function PartnersRosterSection(props: PartnersRosterSectionProps) {
   const handlePartnerCreated = (partnerId: string): void => {
     setCreateOpen(false);
     openPartnerSettingsDrawer(partnerId);
-    showToast({ kind: 'success', title: `已创建伙伴 @${partnerId}` });
+    showToast({ kind: 'success', title: `已创建伙伴「${resolvePartnerDisplayName(partnerId, daemonStore.getState().partners)}」` });
   };
 
   return (

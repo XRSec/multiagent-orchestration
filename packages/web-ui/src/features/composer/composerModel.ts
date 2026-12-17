@@ -373,24 +373,24 @@ export function insertTriggerTokenAtCursor(
   };
 }
 
+import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
 export { filterVisibleComposerDispatches } from './composerDispatchFilter.ts';
 
 /** Formats a concise receipt badge label for a sendMessage dispatch result. */
-export function formatDispatchBadgeLabel(dispatch: MessageDispatchResult): string {
-  if (dispatch.action === 'queued') {
-    const depth = Math.max(dispatch.receipt?.queueDepth ?? 1, 1);
-    return `@${dispatch.partnerId} · 排队中 (${depth})`;
-  }
-  if (dispatch.action === 'steered') return `@${dispatch.partnerId} · 已插话`;
-  if (dispatch.action === 'woken') return `@${dispatch.partnerId} · 已唤醒`;
-  return `@${dispatch.partnerId} · 已跳过`;
+export function formatDispatchBadgeLabel(
+  dispatch: MessageDispatchResult, partners?: readonly PartnerNameLike[]): string {
+  const label = resolvePartnerDisplayName(dispatch.partnerId, partners);
+  if (dispatch.action === 'queued') return `${label} · 排队中 (${Math.max(dispatch.receipt?.queueDepth ?? 1, 1)})`;
+  if (dispatch.action === 'steered') return `${label} · 已插话`;
+  if (dispatch.action === 'woken') return `${label} · 已唤醒`;
+  return `${label} · 已跳过`;
 }
 
 /** Prepends a single-line markdown quote when a reply target is attached. */
-export function buildQuotedContent(content: string, replyTarget: ReplyQuoteTarget | null): string {
+export function buildQuotedContent(content: string, replyTarget: ReplyQuoteTarget | null, partners?: readonly PartnerNameLike[]): string {
   const trimmed = content.trim();
   if (!replyTarget || !trimmed) return trimmed;
-  const senderLabel = replyTarget.senderKind === 'user' ? '用户' : `@${replyTarget.senderId}`;
+  const senderLabel = replyTarget.senderKind === 'user' ? '用户' : resolvePartnerDisplayName(replyTarget.senderId, partners);
   const cleanExcerpt = replyTarget.excerpt.replace(/\s+/g, ' ').trim();
   return `> 回复 ${senderLabel}: ${cleanExcerpt}\n\n${trimmed}`;
 }

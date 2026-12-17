@@ -371,7 +371,7 @@ describe('T122-5: Steer capability & slash-command gate (Paseo #13058)', () => {
       abortingSessionIds: [],
       onAbortSession: () => undefined,
     }));
-    assert.match(legacyHtml, /@alpha/);
+    assert.match(legacyHtml, />alpha<\/span>/);
     assert.equal(legacyHtml.includes('data-testid="steer-gate-badge"'), false);
 
     const slashGateHtml = renderToStaticMarkup(createElement(RunningControlBar, {

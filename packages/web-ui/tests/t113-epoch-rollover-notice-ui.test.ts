@@ -112,7 +112,7 @@ describe('T113 Pillar 4: EpochRolloverNotice & MessageBubble integration', () =>
     });
     assert.equal(
       formatEpochRolloverFallbackCopy(tokenWatermarkFallback),
-      '上下文已达 162K · 已为 @lead-code 自动开启新会话（Epoch #4）并载入黑板记忆',
+      '上下文已达 162K · 已为 lead-code 自动开启新会话（Epoch #4）并载入黑板记忆',
     );
     const wmHtml = renderToStaticMarkup(
       React.createElement(EpochRolloverNotice, { message: tokenWatermarkFallback, highlighted: true }),
@@ -125,7 +125,7 @@ describe('T113 Pillar 4: EpochRolloverNotice & MessageBubble integration', () =>
     assert.match(wmHtml, /class="mbot-epoch-rollover-divider__line"/);
     assert.match(wmHtml, /class="mbot-epoch-rollover-divider__pill"/);
     assert.match(wmHtml, /class="mbot-epoch-rollover-divider__text"/);
-    assert.match(wmHtml, /上下文已达 162K · 已为 @lead-code 自动开启新会话（Epoch #4）并载入黑板记忆/);
+    assert.match(wmHtml, /上下文已达 162K · 已为 lead-code 自动开启新会话（Epoch #4）并载入黑板记忆/);
 
     const idleExpiredFallback = makeMessage({
       id: 'msg-idle-1',
@@ -141,11 +141,11 @@ describe('T113 Pillar 4: EpochRolloverNotice & MessageBubble integration', () =>
     });
     assert.equal(
       formatEpochRolloverFallbackCopy(idleExpiredFallback),
-      '缓存空闲超时 · 已为 @researcher 自动开启新会话（Epoch #2）并载入黑板记忆',
+      '缓存空闲超时 · 已为 researcher 自动开启新会话（Epoch #2）并载入黑板记忆',
     );
     const idleHtml = renderToStaticMarkup(React.createElement(EpochRolloverNotice, { message: idleExpiredFallback }));
     assert.match(idleHtml, /data-rollover-reason="idle_expired"/);
-    assert.match(idleHtml, /缓存空闲超时 · 已为 @researcher 自动开启新会话（Epoch #2）并载入黑板记忆/);
+    assert.match(idleHtml, /缓存空闲超时 · 已为 researcher 自动开启新会话（Epoch #2）并载入黑板记忆/);
 
     const customContentMsg = makeMessage({
       id: 'msg-custom-1',

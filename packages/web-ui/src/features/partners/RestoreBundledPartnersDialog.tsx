@@ -1,6 +1,7 @@
 /**
  * Purpose: Modal Dialog for inspecting bundled built-in partner templates and restoring or resetting them.
  * Context: Opened from PartnerRosterRail '恢复内置' button; calls GET /api/partners/bundled and POST /api/partners/restore-bundled via daemonStore.
+import { formatPartnerNamesList } from '../../utils/partnerDisplayName.ts';
  * Exports/Usage: Export RestoreBundledPartnersDialog, RestoreBundledPartnersDialogProps, and re-exported pure selection helpers.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts.
  */
@@ -8,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { RotateCcw } from 'lucide-react';
 import { Badge, Button, Dialog, showToast } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
+import { formatPartnerNamesList } from '../../utils/partnerDisplayName.ts';
 import type { BundledPartnerTemplateSummary, RestoreBundledPartnersResult } from '../../types/index.ts';
 import {
   canSubmitBundledRestore,
@@ -59,8 +61,7 @@ function BundledPartnerRow({
       />
       <div className="mbot-bundled-row__info">
         <div className="mbot-bundled-row__title">
-          <span>{item.name}</span>
-          <span className="mbot-cindy-cap-row__id">@{item.id}</span>
+          <span title={item.id}>{item.name.trim() || item.id}</span>
           {!deletedMode ? (
             <Badge tone={item.installed ? 'neutral' : 'ok'} size="xs">
               {item.installed ? '已安装' : '未安装（可恢复）'}
@@ -147,7 +148,7 @@ async function executeBundledRestoreSubmit(
   const result = await daemonStore.restoreBundledPartners({ partnerIds: selectedIds, overwriteExisting });
   showToast(
     result.restoredIds.length > 0
-      ? { kind: 'success', title: `已恢复 ${result.restoredIds.length} 位内置伙伴`, detail: result.restoredIds.map((id) => `@${id}`).join('、') }
+      ? { kind: 'success', title: `已恢复 ${result.restoredIds.length} 位内置伙伴`, detail: formatPartnerNamesList(result.restoredIds, daemonStore.getState().partners) }
       : { kind: 'info', title: '未变更内置伙伴', detail: result.skippedIds.length > 0 ? `已跳过 ${result.skippedIds.length} 位已安装伙伴` : undefined },
   );
   onRestored(result);

@@ -82,7 +82,7 @@ function PartnerDelegatesCard({ partnerId, delegatesTo, readOnly, onChange }: {
           {peers.map((peer) => (
             <div key={peer.partnerId} className="mbot-cindy-cap-row">
               <div className="mbot-cindy-cap-row__info">
-                <div className="mbot-cindy-cap-row__title"><span>{peer.name}</span><span className="mbot-cindy-cap-row__id">@{peer.partnerId}</span></div>
+                <div className="mbot-cindy-cap-row__title"><span title={peer.partnerId}>{peer.name.trim() || peer.partnerId}</span></div>
                 <div className="mbot-cindy-cap-row__desc">{peer.description || '允许通过工具或受管子 Harness 委派任务'}</div>
               </div>
               <Switch checked={delegatesTo.includes(peer.partnerId)} disabled={readOnly} ariaLabel={`允许委派给 ${peer.name}`} onCheckedChange={(v) => toggleDelegate(peer.partnerId, v)} />

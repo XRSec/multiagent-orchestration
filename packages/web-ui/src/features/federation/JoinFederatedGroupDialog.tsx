@@ -55,8 +55,7 @@ function JoinPartnerChecklist({ selectable, selectedIds, submitting, onToggle }:
               data-testid={`join-mount-partner-${p.partnerId}`}
               onChange={() => onToggle(p.partnerId)}
             />
-            <span>{p.name}</span>
-            <span className="mbot-fed-partner-check__id">@{p.partnerId}</span>
+            <span title={p.partnerId}>{p.name.trim() || p.partnerId}</span>
           </span>
         </label>
       ))}

@@ -501,7 +501,8 @@ test('PartnerCapabilitiesSubpage, PartnerGrantsSection, and Capabilities dialogs
   assert.match(skillDialogHtml, /全局 \(Global\)/);
   assert.match(skillDialogHtml, /Bot 专用库 \(bot-skills\)/);
   assert.match(skillDialogHtml, /绑定到指定 Bot/);
-  assert.match(skillDialogHtml, /Deep Research \(@deep-research\)/);
+  assert.match(skillDialogHtml, />Deep Research<\/option>/);
+  assert.equal(skillDialogHtml.includes('(@deep-research)'), false);
 
   const absItems = buildAbstractCapabilities(
     { skills: [makeSkill('code-audit', 'global')], botSkills: [makeSkill('read-twitter', 'bot')], mcpServers: [] },

@@ -170,8 +170,7 @@ function PeerPartnerMountCard({ partners, selectedIds, busy, onToggle, onSync }:
         <label key={p.partnerId} className="mbot-fed-partner-check">
           <span className="mbot-fed-partner-check__left">
             <input type="checkbox" checked={selectedIds.includes(p.partnerId)} disabled={busy} onChange={() => onToggle(p.partnerId)} />
-            <span>{p.name}</span>
-            <span className="mbot-fed-partner-check__id">@{p.partnerId}</span>
+            <span title={p.partnerId}>{p.name.trim() || p.partnerId}</span>
           </span>
         </label>
       ))}

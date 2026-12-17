@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Check, Pause, Play, SkipForward, Square } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { resolvePartnerDisplayName, type PartnerNameLike } from '../../utils/partnerDisplayName.ts';
 import { buildWorkflowStripViewModel, type WorkflowStripStageItem, type WorkflowStripViewModel } from '../../store/workflowState.ts';
 import type { WorkflowControlAction } from '../../types/index.ts';
 import './workflowStrip.css';
@@ -24,9 +25,9 @@ function StageStatusIcon({ status }: { status: WorkflowStripStageItem['status'] 
   return <span className="mbot-wf-stage__dot--pending" aria-hidden="true">○</span>;
 }
 
-function StageChainItem({ stage, showArrow }: { stage: WorkflowStripStageItem; showArrow: boolean }) {
+function StageChainItem({ stage, showArrow, partners }: { stage: WorkflowStripStageItem; showArrow: boolean; partners: readonly PartnerNameLike[] }) {
   const tooltipParts = [
-    stage.ownerPartnerId ? `负责人: @${stage.ownerPartnerId}` : null,
+    stage.ownerPartnerId ? `负责人: ${resolvePartnerDisplayName(stage.ownerPartnerId, partners)}` : null,
     stage.description,
     stage.note,
   ].filter(Boolean);
@@ -83,6 +84,7 @@ function WorkflowStripActions({
 }
 
 export function WorkflowProgressStrip({ conversationId }: WorkflowProgressStripProps) {
+  const partners = useDaemonStore((s) => s.partners);
   const snapshot = useDaemonStore((s) => s.workflowByConv[conversationId]);
   const busy = useDaemonStore((s) => Boolean(s.workflowBusyByConv[conversationId]));
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -110,7 +112,7 @@ export function WorkflowProgressStrip({ conversationId }: WorkflowProgressStripP
       </div>
       <div className="mbot-wf-strip__stages" aria-label="流程阶段进度">
         {vm.stages.map((stage, idx) => (
-          <StageChainItem key={stage.id} stage={stage} showArrow={idx < vm.stages.length - 1} />
+          <StageChainItem key={stage.id} stage={stage} showArrow={idx < vm.stages.length - 1} partners={partners} />
         ))}
       </div>
       {errorText ? <span className="mbot-wf-strip__error" role="alert">{errorText}</span> : null}
