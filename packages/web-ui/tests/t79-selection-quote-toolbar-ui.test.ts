@@ -189,11 +189,11 @@ test('btwStore stages and clears transient pendingQuote without leaking to sessi
         ),
     });
 
-    const rawStored = session.getItem(BTW_STORAGE_KEY) ?? '';
+    const rawStored = local.getItem(BTW_STORAGE_KEY) ?? '';
     assert.ok(rawStored.length > 0);
     assert.equal(rawStored.includes('pendingQuote'), false);
     assert.equal(rawStored.includes('quoted snippet'), false);
-    assert.equal(local.length, 0);
+    assert.equal(session.length, 0);
 
     clearSideQuestionQuote('conv-1');
     assert.equal(getBtwConversationState('conv-1').pendingQuote, null);

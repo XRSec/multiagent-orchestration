@@ -1,6 +1,6 @@
 /**
  * Purpose: SSE streaming route builder for POST /api/conversations/:id/btw/stream.
- * Context: Streams meta -> delta -> done (or error) events and aborts underlying side-question turns immediately on disconnect.
+ * Context: Streams meta -> tool -> delta -> done (or error) events and aborts underlying side-question turns immediately on disconnect.
  * Exports/Usage: Export buildBtwStreamRoute from './btw-stream-route.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ./settings-partner-routes.ts.
  */
@@ -61,6 +61,7 @@ export function buildBtwStreamRoute(facade: DaemonServiceFacade, helpers: HttpRo
         ? await facade.askSideQuestionStream(params.id, body, {
             signal: abortController.signal,
             onMeta: (meta) => writeSseEvent(res, 'meta', meta),
+            onToolStep: (step) => writeSseEvent(res, 'tool', step),
             onDelta: (delta) => { if (delta) writeSseEvent(res, 'delta', { delta }); },
           })
         : await facade.askSideQuestion(params.id, body);

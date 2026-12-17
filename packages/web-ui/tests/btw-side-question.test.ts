@@ -57,13 +57,18 @@ function createMemoryStorage(): Storage {
   };
 }
 
-function withIsolatedSessionStorage<T>(fn: (storage: Storage) => Promise<T> | T): Promise<T> {
-  const storage = createMemoryStorage();
-  const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
-  Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true });
-  return Promise.resolve(fn(storage)).finally(() => {
+function withIsolatedBtwStorage<T>(fn: (storage: Storage) => Promise<T> | T): Promise<T> {
+  const local = createMemoryStorage();
+  const session = createMemoryStorage();
+  const prevLocal = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: local, configurable: true });
+  Object.defineProperty(globalThis, 'sessionStorage', { value: session, configurable: true });
+  return Promise.resolve(fn(local)).finally(() => {
     resetBtwStoreState(false);
-    if (prevDesc) Object.defineProperty(globalThis, 'sessionStorage', prevDesc);
+    if (prevLocal) Object.defineProperty(globalThis, 'localStorage', prevLocal);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+    if (prevSession) Object.defineProperty(globalThis, 'sessionStorage', prevSession);
     else Reflect.deleteProperty(globalThis, 'sessionStorage');
   });
 }
@@ -172,8 +177,8 @@ test('askConversationSideQuestion posts to /api/conversations/:id/btw and unwrap
   );
 });
 
-test('btwStore isolates conversations, passes up to 12 prior history items, handles errors/clear, and persists in sessionStorage', async () => {
-  await withIsolatedSessionStorage(async (storage) => {
+test('btwStore isolates conversations, passes up to 12 prior history items, handles errors/clear, and persists in localStorage', async () => {
+  await withIsolatedBtwStorage(async (storage) => {
     resetBtwStoreState(true);
 
     // Empty / whitespace question is ignored cleanly
@@ -211,7 +216,7 @@ test('btwStore isolates conversations, passes up to 12 prior history items, hand
     assert.equal(getBtwConversationState('conv-a').items.length, 14);
     assert.equal(getBtwConversationState('conv-b').items.length, 0);
 
-    // Verify sessionStorage persistence & reload
+    // Verify localStorage persistence & reload
     const rawStored = storage.getItem(BTW_STORAGE_KEY);
     assert.ok(rawStored);
     resetBtwStoreState(false);
@@ -252,7 +257,7 @@ test('btwStore isolates conversations, passes up to 12 prior history items, hand
     assert.equal(getBtwConversationState('conv-a').items.length, 0);
     assert.equal(getBtwConversationState('conv-b').items.length, 1);
 
-    // Verify cap at MAX_BTW_ITEMS_PER_CONV (24)
+    // Verify cap at MAX_BTW_ITEMS_PER_CONV (20)
     for (let i = 1; i <= MAX_BTW_ITEMS_PER_CONV + 3; i += 1) {
       await submitSideQuestion('conv-cap', `CQ${i}`, {
         baseUrl: 'http://127.0.0.1:4310',
@@ -303,6 +308,7 @@ test('RightSidebar btw wiring, composer /btw interception, and <= 500L file limi
   const emptyStateSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/workspace-hub/RightSidebarEmptyState.tsx'), 'utf8');
   const hubPaneSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/workspace-hub/WorkspaceHubPane.tsx'), 'utf8');
   const btwTabSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/workspace-hub/RightSidebarBtwTab.tsx'), 'utf8');
+  const btwComposerSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/workspace-hub/BtwComposerBox.tsx'), 'utf8');
   const composerModelSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/composer/composerModel.ts'), 'utf8');
   const useComposerSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/composer/useComposerState.ts'), 'utf8');
 
@@ -311,8 +317,9 @@ test('RightSidebar btw wiring, composer /btw interception, and <= 500L file limi
   assert.match(hubPaneSrc, /<RightSidebarBtwTab/);
   assert.match(btwTabSrc, /只读上下文 · 不入主历史/);
   assert.match(btwTabSrc, /data-testid="btw-model-select"/);
+  assert.match(btwTabSrc, /<UnifiedModelSelector/);
   assert.match(btwTabSrc, /BtwQuestionCard/);
-  assert.match(btwTabSrc, /顺便问一句（不进入主对话历史）…/);
+  assert.match(btwComposerSrc, /顺便问一句（不进入主对话历史）…/);
   assert.match(composerModelSrc, /export function parseBtwSlashSubmission/);
   assert.match(useComposerSrc, /tryDispatchBtwSlash/);
   assert.match(useComposerSrc, /openRightSidebarTab\('btw'\)/);
@@ -328,7 +335,9 @@ test('RightSidebar btw wiring, composer /btw interception, and <= 500L file limi
     'src/types/btw.ts',
     'src/types/index.ts',
     'src/api/btwClient.ts',
+    'src/features/workspace-hub/btwPersistence.ts',
     'src/features/workspace-hub/btwStore.ts',
+    'src/features/workspace-hub/BtwComposerBox.tsx',
     'src/features/workspace-hub/BtwCards.tsx',
     'src/features/workspace-hub/RightSidebarBtwTab.tsx',
     'src/features/workspace-hub/rightSidebarBtw.css',

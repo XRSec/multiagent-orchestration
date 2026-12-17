@@ -1,8 +1,8 @@
 /**
- * Purpose: Presentational Q&A cards, live streaming Markdown pending card, failed retry/restore card, and quick-ask empty state for RightSidebarBtwTab.
- * Context: Consumed by RightSidebarBtwTab.tsx; uses MarkdownContent with streaming={true} and Wave 1/2 design tokens.
- * Exports/Usage: Export BTW_QUICK_ASK_CHIPS, BtwEmptyNotice, BtwQuestionCard, BtwPendingCard, BtwFailedCard, and BtwQuickChip.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../chat/MarkdownContent.tsx.
+ * Purpose: Presentational Q&A cards, attachments, live tool step chips, streaming pending card, failed card, and ephemeral promote actions for RightSidebarBtwTab.
+ * Context: Consumed by RightSidebarBtwTab.tsx; uses MarkdownContent with streaming={true} and T182 meta.ephemeral=true promotion.
+ * Exports/Usage: Export BTW_QUICK_ASK_CHIPS, BtwEmptyNotice, BtwQuestionCard, BtwPendingCard, BtwFailedCard, buildBtwPromoteToEphemeralPayload, promoteBtwToEphemeralChat, and helpers.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../chat/MarkdownContent.tsx.
  */
 import { useEffect, useState } from 'react';
 import {
@@ -10,17 +10,29 @@ import {
   Check,
   Copy,
   CornerDownLeft,
+  Image as ImageIcon,
   Loader2,
   MessageCircleQuestion,
+  MessageSquarePlus,
   RotateCcw,
   Sparkles,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { Badge, showToast } from '../../components/ui/index.ts';
+import type { DaemonState } from '../../store/daemonState.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
+import type { CreateAndSendInput } from '../../store/daemonStorePhase4.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { toScopeKey, type SideQuestionResult } from '../../types/index.ts';
+import {
+  toScopeKey,
+  type CreateConversationMemberInput,
+  type ImageAttachment,
+  type SideQuestionAttachmentMeta,
+  type SideQuestionResult,
+  type SideQuestionToolStep,
+} from '../../types/index.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
 
 export interface BtwQuickChip {
@@ -54,12 +66,125 @@ function splitQuestionQuote(raw: string): { readonly quote: string | null; reado
   return { quote: quoteLines.join('\n').trim(), body: body || raw };
 }
 
+function derivePromoteTitle(question: string): string {
+  const { body } = splitQuestionQuote(question);
+  const firstLine = body.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? '';
+  if (!firstLine) return '临时追问会话';
+  return firstLine.length > 36 ? `${firstLine.slice(0, 36)}…` : firstLine;
+}
+
+export function buildBtwPromoteToEphemeralPayload(
+  conversationId: string,
+  item: SideQuestionResult,
+  state: DaemonState,
+): CreateAndSendInput {
+  const sourceConv = state.conversations.find((c) => c.id === conversationId);
+  const cwd = sourceConv?.cwd?.trim() || state.settings.defaultCwd?.trim() || '.';
+  const leadMember = sourceConv?.members.find((m) => m.role === 'lead') ?? sourceConv?.members[0];
+  const fallbackPartner = state.partners.find((p) => !p.guideOnly) ?? state.partners[0];
+  const member: CreateConversationMemberInput = leadMember
+    ? { partnerId: leadMember.partnerId, harness: leadMember.harness, role: 'lead' }
+    : {
+        partnerId: fallbackPartner?.partnerId ?? 'default',
+        harness: fallbackPartner?.defaultHarness ?? state.settings.defaultHarness ?? 'agy',
+        role: 'lead',
+      };
+  const liveAttachments = (item.attachments ?? []).filter(
+    (att): att is ImageAttachment => typeof att.dataBase64 === 'string' && att.dataBase64.length > 0,
+  );
+  const content = `基于以下侧边追问继续深入讨论：\n\n**问题：**\n${item.question.trim()}\n\n**已有回答：**\n${item.answer.trim()}`;
+  return {
+    kind: 'dm',
+    title: derivePromoteTitle(item.question),
+    cwd,
+    members: [member],
+    content,
+    defaultHarness: member.harness,
+    harness: member.harness,
+    meta: { ephemeral: true },
+    ...(liveAttachments.length > 0 ? { attachments: liveAttachments } : {}),
+  };
+}
+
+export async function promoteBtwToEphemeralChat(
+  conversationId: string,
+  item: SideQuestionResult,
+): Promise<boolean> {
+  try {
+    const payload = buildBtwPromoteToEphemeralPayload(conversationId, item, daemonStore.getState());
+    await daemonStore.createAndSend(payload);
+    showToast({ kind: 'success', title: '已转为临时会话' });
+    return true;
+  } catch (err) {
+    showToast({
+      kind: 'error',
+      title: '转临时会话失败',
+      detail: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
+}
+
 function BtwQuestionBubble({ question }: { readonly question: string }) {
   const { quote, body } = splitQuestionQuote(question);
   return (
     <div className="mbot-btw-card__question">
       {quote ? <blockquote className="mbot-btw-card__quote">{quote}</blockquote> : null}
       <div className="mbot-btw-card__qtext">{body}</div>
+    </div>
+  );
+}
+
+function BtwAttachmentList({ attachments }: { readonly attachments?: readonly SideQuestionAttachmentMeta[] }) {
+  if (!attachments || attachments.length === 0) return null;
+  return (
+    <div className="mbot-btw-card__attachments" data-testid="btw-card-attachments">
+      {attachments.map((att) =>
+        att.dataBase64 ? (
+          <div key={att.id} className="mbot-btw-att-thumb" title={att.name ?? '附件图片'}>
+            <img src={`data:${att.mimeType};base64,${att.dataBase64}`} alt={att.name ?? '附件图片'} />
+          </div>
+        ) : (
+          <span key={att.id} className="mbot-btw-att-chip" data-testid="btw-att-chip" title={att.name ?? att.mimeType}>
+            <ImageIcon size={11} aria-hidden="true" />
+            <span>{att.name || att.mimeType.replace('image/', '').toUpperCase()}</span>
+          </span>
+        ),
+      )}
+    </div>
+  );
+}
+
+function stepToneClass(status: string): string {
+  const s = status.toLowerCase();
+  if (s === 'running' || s === 'pending') return 'mbot-btw-tool-chip--running';
+  if (s === 'failed' || s === 'error') return 'mbot-btw-tool-chip--error';
+  return 'mbot-btw-tool-chip--done';
+}
+
+function StepStatusIcon({ status }: { readonly status: string }) {
+  const s = status.toLowerCase();
+  if (s === 'running' || s === 'pending') return <Loader2 size={10} className="mbot-btw-pending__spin" aria-hidden="true" />;
+  if (s === 'failed' || s === 'error') return <AlertCircle size={10} aria-hidden="true" />;
+  return <Wrench size={10} aria-hidden="true" />;
+}
+
+function BtwToolStepChips({ steps }: { readonly steps?: readonly SideQuestionToolStep[] }) {
+  if (!steps || steps.length === 0) return null;
+  return (
+    <div className="mbot-btw-tool-steps" data-testid="btw-tool-steps">
+      {steps.map((step, idx) => (
+        <span
+          key={`${step.toolName}-${idx}`}
+          className={`mbot-btw-tool-chip ${stepToneClass(step.status)}`}
+          title={step.summary ? `${step.toolName}: ${step.summary}` : step.toolName}
+          data-testid="btw-tool-step-chip"
+        >
+          <StepStatusIcon status={step.status} />
+          <span className="mbot-btw-tool-chip__name">{step.toolName}</span>
+          {step.summary ? <span className="mbot-btw-tool-chip__summary">{step.summary}</span> : null}
+        </span>
+      ))}
     </div>
   );
 }
@@ -84,39 +209,69 @@ function fillAnswerIntoMainComposer(conversationId: string, answer: string): voi
   showToast({ kind: 'success', title: '已填入主输入框' });
 }
 
-function BtwCardFooter(props: {
-  readonly item: SideQuestionResult;
+function BtwCardActions(props: {
+  readonly itemId: string;
   readonly copied: boolean;
+  readonly promoting: boolean;
   readonly busy: boolean;
   readonly onCopy: () => void;
   readonly onFill: () => void;
+  readonly onPromote: () => void;
   readonly onRegenerate: () => void;
   readonly onDelete: () => void;
 }) {
-  const { item, copied, busy, onCopy, onFill, onRegenerate, onDelete } = props;
+  const { itemId, copied, promoting, busy, onCopy, onFill, onPromote, onRegenerate, onDelete } = props;
+  return (
+    <div className="mbot-btw-card__actions">
+      <button type="button" className={`mbot-btw-action-btn${copied ? ' mbot-btw-action-btn--done' : ''}`} onClick={onCopy} data-testid={`btw-copy-${itemId}`}>
+        {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+        <span>{copied ? '已复制' : '复制'}</span>
+      </button>
+      <button type="button" className="mbot-btw-action-btn" onClick={onFill} data-testid={`btw-fill-${itemId}`}>
+        <CornerDownLeft size={11} aria-hidden="true" />
+        <span>填入主输入框</span>
+      </button>
+      <button
+        type="button" className="mbot-btw-action-btn" disabled={promoting} onClick={onPromote}
+        title="创建包含此追问上下文的临时会话（不计入记忆整理）" aria-label="转临时会话" data-testid="btw-promote-ephemeral-btn"
+      >
+        <MessageSquarePlus size={11} aria-hidden="true" />
+        <span>{promoting ? '创建中…' : '转临时会话'}</span>
+      </button>
+      <button type="button" className="mbot-btw-action-btn" disabled={busy} onClick={onRegenerate} title="重新生成" data-testid={`btw-regen-${itemId}`}>
+        <RotateCcw size={11} aria-hidden="true" />
+        <span>重新生成</span>
+      </button>
+      <button type="button" className="mbot-btw-action-btn mbot-btw-action-btn--danger" onClick={onDelete} aria-label="删除此追问" title="删除" data-testid={`btw-delete-${itemId}`}>
+        <Trash2 size={11} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function BtwCardFooter(props: {
+  readonly item: SideQuestionResult;
+  readonly copied: boolean;
+  readonly promoting: boolean;
+  readonly busy: boolean;
+  readonly onCopy: () => void;
+  readonly onFill: () => void;
+  readonly onPromote: () => void;
+  readonly onRegenerate: () => void;
+  readonly onDelete: () => void;
+}) {
+  const { item, copied, promoting, busy, onCopy, onFill, onPromote, onRegenerate, onDelete } = props;
   return (
     <div className="mbot-btw-card__footer">
       <div className="mbot-btw-card__meta">
         {item.model ? <Badge tone="outline" size="xs" mono>{item.model}</Badge> : null}
+        {item.readOnlyToolsEnabled ? <Badge tone="info" size="xs">只读工具</Badge> : null}
         <span className="mbot-btw-card__duration">{formatBtwDurationMs(item.durationMs)}</span>
       </div>
-      <div className="mbot-btw-card__actions">
-        <button type="button" className={`mbot-btw-action-btn${copied ? ' mbot-btw-action-btn--done' : ''}`} onClick={onCopy} data-testid={`btw-copy-${item.id}`}>
-          {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-          <span>{copied ? '已复制' : '复制'}</span>
-        </button>
-        <button type="button" className="mbot-btw-action-btn" onClick={onFill} data-testid={`btw-fill-${item.id}`}>
-          <CornerDownLeft size={11} aria-hidden="true" />
-          <span>填入主输入框</span>
-        </button>
-        <button type="button" className="mbot-btw-action-btn" disabled={busy} onClick={onRegenerate} title="重新生成" data-testid={`btw-regen-${item.id}`}>
-          <RotateCcw size={11} aria-hidden="true" />
-          <span>重新生成</span>
-        </button>
-        <button type="button" className="mbot-btw-action-btn mbot-btw-action-btn--danger" onClick={onDelete} aria-label="删除此追问" title="删除" data-testid={`btw-delete-${item.id}`}>
-          <Trash2 size={11} aria-hidden="true" />
-        </button>
-      </div>
+      <BtwCardActions
+        itemId={item.id} copied={copied} promoting={promoting} busy={busy}
+        onCopy={onCopy} onFill={onFill} onPromote={onPromote} onRegenerate={onRegenerate} onDelete={onDelete}
+      />
     </div>
   );
 }
@@ -129,22 +284,32 @@ export function BtwQuestionCard(props: {
   readonly onDelete: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [promoting, setPromoting] = useState(false);
   const handleCopy = () => {
     copyBtwAnswer(props.item.answer, () => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     });
   };
+  const handlePromote = () => {
+    if (promoting) return;
+    setPromoting(true);
+    void promoteBtwToEphemeralChat(props.conversationId, props.item).finally(() => setPromoting(false));
+  };
   return (
     <article className="mbot-btw-card" data-testid={`btw-card-${props.item.id}`}>
       <BtwQuestionBubble question={props.item.question} />
+      <BtwAttachmentList attachments={props.item.attachments} />
+      <BtwToolStepChips steps={props.item.toolSteps} />
       <div className="mbot-btw-card__answer"><MarkdownContent content={props.item.answer} /></div>
       <BtwCardFooter
         item={props.item}
         copied={copied}
+        promoting={promoting}
         busy={props.busy}
         onCopy={handleCopy}
         onFill={() => fillAnswerIntoMainComposer(props.conversationId, props.item.answer)}
+        onPromote={handlePromote}
         onRegenerate={props.onRegenerate}
         onDelete={props.onDelete}
       />
@@ -159,7 +324,7 @@ export function BtwEmptyNotice({ onSelectChip }: { readonly onSelectChip: (promp
         <MessageCircleQuestion size={18} />
       </div>
       <div className="mbot-btw-empty__title">随时顺便问一句</div>
-      <div className="mbot-btw-empty__desc">只读零工具侧边追问，不进入主对话历史，也不中断伙伴运行。</div>
+      <div className="mbot-btw-empty__desc">不进入主对话历史，也不中断伙伴运行；可按需开启「只读工具」查文件或搜代码。</div>
       <div className="mbot-btw-chips" data-testid="btw-quick-chips">
         {BTW_QUICK_ASK_CHIPS.map((chip) => (
           <button
@@ -192,6 +357,9 @@ function useElapsedSeconds(startedAtMs: number | null): string {
 
 export function BtwPendingCard(props: {
   readonly question: string;
+  readonly attachments?: readonly SideQuestionAttachmentMeta[];
+  readonly toolSteps?: readonly SideQuestionToolStep[];
+  readonly readOnlyToolsEnabled?: boolean;
   readonly streamingAnswer: string;
   readonly streamingModel: string | null;
   readonly startedAtMs: number | null;
@@ -201,13 +369,16 @@ export function BtwPendingCard(props: {
   return (
     <div className="mbot-btw-pending" data-testid="btw-pending-card">
       <BtwQuestionBubble question={props.question} />
+      <BtwAttachmentList attachments={props.attachments} />
       <div className="mbot-btw-pending__status">
         <span className="mbot-btw-pending__status-left">
           <Loader2 size={13} className="mbot-btw-pending__spin" aria-hidden="true" />
           <span data-testid="btw-pending-phase">{`${phaseLabel} · ${elapsed}`}</span>
+          {props.readOnlyToolsEnabled ? <Badge tone="info" size="xs">只读工具</Badge> : null}
         </span>
         {props.streamingModel ? <Badge tone="outline" size="xs" mono>{props.streamingModel}</Badge> : null}
       </div>
+      <BtwToolStepChips steps={props.toolSteps} />
       {props.streamingAnswer.length > 0 ? (
         <div className="mbot-btw-card__answer mbot-btw-pending__stream" data-testid="btw-streaming-answer">
           <MarkdownContent content={props.streamingAnswer} streaming={true} />

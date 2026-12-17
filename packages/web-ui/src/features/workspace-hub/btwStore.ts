@@ -1,31 +1,41 @@
 /**
- * Purpose: Ephemeral per-conversation store for Right-Sidebar Side Question (`侧边追问`) with SSE streaming, abort, retry, and model override.
- * Context: Uses useSyncExternalStore backed by sessionStorage without touching SQLite main messages or interrupting active partner turns.
- * Exports/Usage: Export useBtwStore, submitSideQuestion, abortSideQuestion, retryLastSideQuestion, deleteSideQuestionItem, regenerateSideQuestionItem, setBtwModelOverride, clearSideQuestions, and helpers.
- * Prerequisites: React 19 (useSyncExternalStore), ../../api/btwClient.ts, ../../api/daemonClient.ts, ../../types/index.ts.
+ * Purpose: Ephemeral per-conversation store for Right-Sidebar Side Question (`侧边追问`) with SSE streaming, attachments, read-only tools, and LRU localStorage persistence.
+ * Context: Uses useSyncExternalStore backed by bounded localStorage (`mbot.btw.v2`) without touching SQLite main messages or interrupting active partner turns.
+ * Exports/Usage: Export useBtwStore, submitSideQuestion, askBtw, abortSideQuestion, retryLastSideQuestion, deleteSideQuestionItem, regenerateSideQuestionItem, setBtwModelOverride, setBtwReadOnlyTools, clearSideQuestions, and helpers.
+ * Prerequisites: React 19 (useSyncExternalStore), ../../api/btwClient.ts, ../../api/daemonClient.ts, ../../types/index.ts, ./btwPersistence.ts.
  */
 import { useSyncExternalStore } from 'react';
 import { streamConversationSideQuestion } from '../../api/btwClient.ts';
 import { DaemonApiError } from '../../api/daemonClient.ts';
-import type { SideQuestionHistoryItem, SideQuestionResult } from '../../types/index.ts';
+import type {
+  ImageAttachment,
+  SideQuestionHistoryItem,
+  SideQuestionResult,
+  SideQuestionToolStep,
+} from '../../types/index.ts';
 import { normalizeSelectedQuoteText } from '../chat/selectionQuoteModel.ts';
+import {
+  applyConvLru,
+  BTW_STORAGE_KEY,
+  EMPTY_BTW_CONVERSATION_STATE,
+  LEGACY_BTW_STORAGE_KEY,
+  MAX_BTW_CONVS,
+  MAX_BTW_HISTORY_ITEMS,
+  MAX_BTW_ITEMS_PER_CONV,
+  readStoredBtwState,
+  writeStoredBtwState,
+  type BtwConversationState,
+} from './btwPersistence.ts';
 
-export const BTW_STORAGE_KEY = 'mbot' + '.btwSideQuestions.v1';
-export const MAX_BTW_ITEMS_PER_CONV = 24;
-export const MAX_BTW_HISTORY_ITEMS = 12;
-
-export interface BtwConversationState {
-  readonly items: readonly SideQuestionResult[];
-  readonly loading: boolean;
-  readonly pendingQuestion: string | null;
-  readonly pendingQuote?: string | null;
-  readonly streamingAnswer: string;
-  readonly streamingModel: string | null;
-  readonly startedAtMs: number | null;
-  readonly failedQuestion: string | null;
-  readonly selectedModel: string | null;
-  readonly error: string | null;
-}
+export {
+  BTW_STORAGE_KEY,
+  EMPTY_BTW_CONVERSATION_STATE,
+  LEGACY_BTW_STORAGE_KEY,
+  MAX_BTW_CONVS,
+  MAX_BTW_HISTORY_ITEMS,
+  MAX_BTW_ITEMS_PER_CONV,
+  type BtwConversationState,
+};
 
 export interface BtwStoreState {
   readonly byConv: Readonly<Record<string, BtwConversationState>>;
@@ -35,76 +45,30 @@ export interface SubmitSideQuestionOptions {
   readonly baseUrl?: string;
   readonly fetch?: typeof globalThis.fetch;
   readonly model?: string | null;
+  readonly attachments?: readonly ImageAttachment[];
+  readonly enableReadOnlyTools?: boolean;
 }
 
-export const EMPTY_BTW_CONVERSATION_STATE: BtwConversationState = {
-  items: [],
-  loading: false,
-  pendingQuestion: null,
-  pendingQuote: null,
-  streamingAnswer: '',
-  streamingModel: null,
-  startedAtMs: null,
-  failedQuestion: null,
-  selectedModel: null,
-  error: null,
-};
-
-function isValidSideQuestionResult(value: unknown): value is SideQuestionResult {
-  if (!value || typeof value !== 'object') return false;
-  const item = value as Record<string, unknown>;
-  return (
-    typeof item.id === 'string' && typeof item.conversationId === 'string' &&
-    typeof item.question === 'string' && typeof item.answer === 'string' &&
-    (item.model === null || typeof item.model === 'string') &&
-    typeof item.durationMs === 'number' && typeof item.createdAt === 'string'
-  );
-}
-
-function readStoredByConv(): Record<string, BtwConversationState> {
-  if (typeof sessionStorage === 'undefined') return {};
-  try {
-    const raw = sessionStorage.getItem(BTW_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const next: Record<string, BtwConversationState> = {};
-    for (const [convId, list] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(list)) continue;
-      const valid = list.filter(isValidSideQuestionResult).slice(-MAX_BTW_ITEMS_PER_CONV);
-      if (valid.length > 0) next[convId] = { ...EMPTY_BTW_CONVERSATION_STATE, items: valid };
-    }
-    return next;
-  } catch {
-    return {};
-  }
-}
-
-function writeStoredByConv(byConv: Readonly<Record<string, BtwConversationState>>): void {
-  if (typeof sessionStorage === 'undefined') return;
-  try {
-    const serializable: Record<string, readonly SideQuestionResult[]> = {};
-    for (const [convId, convState] of Object.entries(byConv)) {
-      if (convState.items.length > 0) serializable[convId] = convState.items.slice(-MAX_BTW_ITEMS_PER_CONV);
-    }
-    if (Object.keys(serializable).length === 0) sessionStorage.removeItem(BTW_STORAGE_KEY);
-    else sessionStorage.setItem(BTW_STORAGE_KEY, JSON.stringify(serializable));
-  } catch {
-    // Ignore storage quota or restricted private browsing errors.
-  }
-}
-
-let currentState: BtwStoreState = { byConv: readStoredByConv() };
+const initialStored = readStoredBtwState();
+let currentState: BtwStoreState = { byConv: initialStored.byConv };
+let convOrder: string[] = initialStored.order;
 const listeners = new Set<() => void>();
 const controllersByConv = new Map<string, AbortController>();
 
 function emit(): void { for (const listener of listeners) listener(); }
 
-function updateConvState(conversationId: string, updater: (prev: BtwConversationState) => BtwConversationState): void {
+function updateConvState(
+  conversationId: string,
+  updater: (prev: BtwConversationState) => BtwConversationState,
+  persist = false,
+): void {
   const prevConv = currentState.byConv[conversationId] ?? EMPTY_BTW_CONVERSATION_STATE;
   const nextConv = updater(prevConv);
   if (nextConv === prevConv) return;
-  currentState = { byConv: { ...currentState.byConv, [conversationId]: nextConv } };
+  const next = applyConvLru(currentState.byConv, convOrder, conversationId, nextConv);
+  currentState = { byConv: next.byConv };
+  convOrder = next.order;
+  if (persist) writeStoredBtwState(currentState.byConv, convOrder);
   emit();
 }
 
@@ -152,7 +116,7 @@ export function useBtwStore(): BtwStoreState { return useSyncExternalStore(subsc
 export function dismissBtwError(conversationId: string): void {
   const prev = currentState.byConv[conversationId];
   if (!prev || (prev.error === null && prev.failedQuestion === null)) return;
-  updateConvState(conversationId, (curr) => ({ ...curr, error: null, failedQuestion: null }));
+  updateConvState(conversationId, (curr) => ({ ...curr, error: null, failedQuestion: null, failedAttachments: [] }));
 }
 
 export function clearFailedSideQuestion(conversationId: string): void {
@@ -162,7 +126,12 @@ export function clearFailedSideQuestion(conversationId: string): void {
 export function setBtwModelOverride(conversationId: string, model: string | null): void {
   if (!conversationId) return;
   const normalized = model?.trim() || null;
-  updateConvState(conversationId, (curr) => (curr.selectedModel === normalized ? curr : { ...curr, selectedModel: normalized }));
+  updateConvState(conversationId, (curr) => (curr.selectedModel === normalized ? curr : { ...curr, selectedModel: normalized }), true);
+}
+
+export function setBtwReadOnlyTools(conversationId: string, enabled: boolean): void {
+  if (!conversationId) return;
+  updateConvState(conversationId, (curr) => (curr.readOnlyToolsEnabled === enabled ? curr : { ...curr, readOnlyToolsEnabled: enabled }), true);
 }
 
 export function stageSideQuestionQuote(conversationId: string, quote: string): void {
@@ -185,7 +154,8 @@ export function abortSideQuestion(conversationId: string): void {
   const prev = currentState.byConv[conversationId];
   if (!prev || !prev.loading) return;
   updateConvState(conversationId, (curr) => ({
-    ...curr, loading: false, pendingQuestion: null, streamingAnswer: '', streamingModel: null, startedAtMs: null,
+    ...curr, loading: false, pendingQuestion: null, pendingAttachments: [],
+    streamingAnswer: '', streamingModel: null, streamingToolSteps: [], startedAtMs: null,
   }));
 }
 
@@ -194,14 +164,22 @@ export function clearSideQuestions(conversationId: string): void {
   controllersByConv.delete(conversationId);
   const prev = currentState.byConv[conversationId];
   if (!prev) return;
-  if (prev.selectedModel) {
-    currentState = { byConv: { ...currentState.byConv, [conversationId]: { ...EMPTY_BTW_CONVERSATION_STATE, selectedModel: prev.selectedModel } } };
+  if (prev.selectedModel || prev.readOnlyToolsEnabled) {
+    const resetConv: BtwConversationState = {
+      ...EMPTY_BTW_CONVERSATION_STATE,
+      selectedModel: prev.selectedModel,
+      readOnlyToolsEnabled: prev.readOnlyToolsEnabled,
+    };
+    const next = applyConvLru(currentState.byConv, convOrder, conversationId, resetConv);
+    currentState = { byConv: next.byConv };
+    convOrder = next.order;
   } else {
     const nextByConv = { ...currentState.byConv };
     delete nextByConv[conversationId];
     currentState = { byConv: nextByConv };
+    convOrder = convOrder.filter((id) => id !== conversationId);
   }
-  writeStoredByConv(currentState.byConv);
+  writeStoredBtwState(currentState.byConv, convOrder);
   emit();
 }
 
@@ -210,33 +188,52 @@ export function deleteSideQuestionItem(conversationId: string, itemId: string): 
   if (!prev) return;
   const nextItems = prev.items.filter((item) => item.id !== itemId);
   if (nextItems.length === prev.items.length) return;
-  updateConvState(conversationId, (curr) => ({ ...curr, items: nextItems }));
-  writeStoredByConv(currentState.byConv);
+  updateConvState(conversationId, (curr) => ({ ...curr, items: nextItems }), true);
 }
 
 function buildSideQuestionHistory(conversationId: string): SideQuestionHistoryItem[] {
   return getBtwConversationState(conversationId).items.slice(-MAX_BTW_HISTORY_ITEMS).map((e) => ({ question: e.question, answer: e.answer }));
 }
 
+function upsertToolStep(steps: readonly SideQuestionToolStep[], next: SideQuestionToolStep): readonly SideQuestionToolStep[] {
+  let matchIdx = -1;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const cur = steps[i]!;
+    if (cur.toolName === next.toolName && (cur.summary ?? '') === (next.summary ?? '') && cur.status !== 'completed' && cur.status !== 'failed') {
+      matchIdx = i;
+      break;
+    }
+  }
+  if (matchIdx >= 0) {
+    const copy = [...steps];
+    copy[matchIdx] = next;
+    return copy;
+  }
+  return [...steps, next].slice(-24);
+}
+
 function handleSideQuestionError(
   conversationId: string,
   controller: AbortController,
   question: string,
+  attachments: readonly ImageAttachment[],
   startedAtMs: number,
   err: unknown,
 ): null {
   if (controller.signal.aborted || isAbortError(err)) {
     if (controllersByConv.get(conversationId) === controller) {
       updateConvState(conversationId, (prev) => ({
-        ...prev, loading: false, pendingQuestion: null, streamingAnswer: '', streamingModel: null, startedAtMs: null,
+        ...prev, loading: false, pendingQuestion: null, pendingAttachments: [],
+        streamingAnswer: '', streamingModel: null, streamingToolSteps: [], startedAtMs: null,
       }));
     }
     return null;
   }
   const message = localizeBtwError(err, Date.now() - startedAtMs);
   updateConvState(conversationId, (prev) => ({
-    ...prev, loading: false, pendingQuestion: null, streamingAnswer: '', streamingModel: null,
-    startedAtMs: null, failedQuestion: question, error: message,
+    ...prev, loading: false, pendingQuestion: null, pendingAttachments: [],
+    streamingAnswer: '', streamingModel: null, streamingToolSteps: [],
+    startedAtMs: null, failedQuestion: question, failedAttachments: attachments, error: message,
   }));
   return null;
 }
@@ -245,17 +242,30 @@ function runStreamRequest(
   conversationId: string,
   question: string,
   effectiveModel: string | undefined,
+  attachments: readonly ImageAttachment[],
+  enableReadOnlyTools: boolean,
   controller: AbortController,
   options: SubmitSideQuestionOptions,
 ): Promise<SideQuestionResult> {
   const history = buildSideQuestionHistory(conversationId);
   return streamConversationSideQuestion(
     conversationId,
-    { question, ...(history.length > 0 ? { history } : {}), ...(effectiveModel ? { model: effectiveModel } : {}) },
+    {
+      question,
+      ...(history.length > 0 ? { history } : {}),
+      ...(effectiveModel ? { model: effectiveModel } : {}),
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(enableReadOnlyTools ? { enableReadOnlyTools: true } : {}),
+    },
     {
       baseUrl: options.baseUrl, fetch: options.fetch, signal: controller.signal,
       onMeta: (meta) => {
         if (!controller.signal.aborted) updateConvState(conversationId, (prev) => ({ ...prev, streamingModel: meta.model }));
+      },
+      onToolStep: (step) => {
+        if (!controller.signal.aborted) {
+          updateConvState(conversationId, (prev) => ({ ...prev, streamingToolSteps: upsertToolStep(prev.streamingToolSteps, step) }));
+        }
       },
       onDelta: (delta) => {
         if (!controller.signal.aborted && delta) updateConvState(conversationId, (prev) => ({ ...prev, streamingAnswer: prev.streamingAnswer + delta }));
@@ -264,46 +274,86 @@ function runStreamRequest(
   );
 }
 
+function settleSideQuestionState(
+  prev: BtwConversationState,
+  result: SideQuestionResult,
+  attachments: readonly ImageAttachment[],
+  enableReadOnlyTools: boolean,
+): BtwConversationState {
+  const settled: SideQuestionResult = {
+    ...result,
+    ...(attachments.length > 0 ? { attachments } : {}),
+    ...(enableReadOnlyTools ? { readOnlyToolsEnabled: true } : {}),
+    ...(prev.streamingToolSteps.length > 0 ? { toolSteps: prev.streamingToolSteps } : {}),
+  };
+  return {
+    ...prev, items: [...prev.items, settled].slice(-MAX_BTW_ITEMS_PER_CONV), loading: false,
+    pendingQuestion: null, pendingAttachments: [], streamingAnswer: '', streamingModel: null,
+    streamingToolSteps: [], startedAtMs: null, failedQuestion: null, failedAttachments: [], error: null,
+  };
+}
+
+function prepareSideQuestionSubmission(
+  conversationId: string,
+  rawQuestion: string,
+  options: SubmitSideQuestionOptions,
+) {
+  const attachments = options.attachments ?? [];
+  const trimmed = rawQuestion.trim();
+  if (!conversationId || (!trimmed && attachments.length === 0)) return null;
+  const prevState = getBtwConversationState(conversationId);
+  const rawModel = options.model !== undefined ? options.model : prevState.selectedModel;
+  return {
+    question: trimmed || '请查看附件图片',
+    attachments,
+    effectiveModel: rawModel?.trim() || undefined,
+    enableReadOnlyTools: options.enableReadOnlyTools ?? prevState.readOnlyToolsEnabled,
+  };
+}
+
 export async function submitSideQuestion(
   conversationId: string,
   rawQuestion: string,
   options: SubmitSideQuestionOptions = {},
 ): Promise<SideQuestionResult | null> {
-  const question = rawQuestion.trim();
-  if (!conversationId || !question) return null;
+  const prep = prepareSideQuestionSubmission(conversationId, rawQuestion, options);
+  if (!prep) return null;
   controllersByConv.get(conversationId)?.abort();
   const controller = new AbortController();
   controllersByConv.set(conversationId, controller);
   const startedAtMs = Date.now();
-  const prevModel = getBtwConversationState(conversationId).selectedModel;
-  const effectiveModel = (options.model !== undefined ? options.model : prevModel)?.trim() || undefined;
   updateConvState(conversationId, (prev) => ({
-    ...prev, loading: true, pendingQuestion: question, streamingAnswer: '', streamingModel: effectiveModel ?? null,
-    startedAtMs, failedQuestion: null, error: null,
+    ...prev, loading: true, pendingQuestion: prep.question, pendingAttachments: prep.attachments,
+    streamingAnswer: '', streamingModel: prep.effectiveModel ?? null, streamingToolSteps: [],
+    startedAtMs, failedQuestion: null, failedAttachments: [], error: null,
   }));
   try {
-    const result = await runStreamRequest(conversationId, question, effectiveModel, controller, options);
+    const result = await runStreamRequest(
+      conversationId, prep.question, prep.effectiveModel, prep.attachments, prep.enableReadOnlyTools, controller, options,
+    );
     if (controller.signal.aborted) return null;
-    updateConvState(conversationId, (prev) => ({
-      ...prev, items: [...prev.items, result].slice(-MAX_BTW_ITEMS_PER_CONV), loading: false,
-      pendingQuestion: null, streamingAnswer: '', streamingModel: null, startedAtMs: null, failedQuestion: null, error: null,
-    }));
-    writeStoredByConv(currentState.byConv);
+    updateConvState(conversationId, (prev) => settleSideQuestionState(prev, result, prep.attachments, prep.enableReadOnlyTools), true);
     return result;
   } catch (err) {
-    return handleSideQuestionError(conversationId, controller, question, startedAtMs, err);
+    return handleSideQuestionError(conversationId, controller, prep.question, prep.attachments, startedAtMs, err);
   } finally {
     if (controllersByConv.get(conversationId) === controller) controllersByConv.delete(conversationId);
   }
 }
 
+export const askBtw = submitSideQuestion;
+
 export function retryLastSideQuestion(
   conversationId: string,
   options: SubmitSideQuestionOptions = {},
 ): Promise<SideQuestionResult | null> {
-  const failed = getBtwConversationState(conversationId).failedQuestion;
-  if (!failed) return Promise.resolve(null);
-  return submitSideQuestion(conversationId, failed, options);
+  const st = getBtwConversationState(conversationId);
+  if (!st.failedQuestion) return Promise.resolve(null);
+  const attachments = options.attachments ?? st.failedAttachments;
+  return submitSideQuestion(conversationId, st.failedQuestion, {
+    ...options,
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+  });
 }
 
 export function regenerateSideQuestionItem(
@@ -315,15 +365,22 @@ export function regenerateSideQuestionItem(
   const target = prev.items.find((item) => item.id === itemId);
   if (!target) return Promise.resolve(null);
   const nextItems = prev.items.filter((item) => item.id !== itemId);
-  updateConvState(conversationId, (curr) => ({ ...curr, items: nextItems }));
-  writeStoredByConv(currentState.byConv);
-  return submitSideQuestion(conversationId, target.question, options);
+  updateConvState(conversationId, (curr) => ({ ...curr, items: nextItems }), true);
+  const liveAttachments = (target.attachments ?? []).filter(
+    (a): a is ImageAttachment => typeof a.dataBase64 === 'string' && a.dataBase64.length > 0,
+  );
+  return submitSideQuestion(conversationId, target.question, {
+    ...options,
+    ...(liveAttachments.length > 0 ? { attachments: liveAttachments } : {}),
+  });
 }
 
 export function reloadBtwStoreFromStorage(): void {
   for (const controller of controllersByConv.values()) controller.abort();
   controllersByConv.clear();
-  currentState = { byConv: readStoredByConv() };
+  const loaded = readStoredBtwState();
+  currentState = { byConv: loaded.byConv };
+  convOrder = loaded.order;
   emit();
 }
 
@@ -331,6 +388,7 @@ export function resetBtwStoreState(clearStorage = true): void {
   for (const controller of controllersByConv.values()) controller.abort();
   controllersByConv.clear();
   currentState = { byConv: {} };
-  if (clearStorage) writeStoredByConv({});
+  convOrder = [];
+  if (clearStorage) writeStoredBtwState({}, []);
   emit();
 }

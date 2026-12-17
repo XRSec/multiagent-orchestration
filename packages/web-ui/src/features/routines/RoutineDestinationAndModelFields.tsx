@@ -81,7 +81,7 @@ function PartnerSelectField(props: {
         {props.partners.length === 0 ? <option value="">暂无可用伙伴</option> : null}
         {props.partners.map((p) => (
           <option key={p.partnerId} value={p.partnerId}>
-            {p.name} (@{p.partnerId})
+            {p.name.trim() || p.partnerId}
           </option>
         ))}
       </select>

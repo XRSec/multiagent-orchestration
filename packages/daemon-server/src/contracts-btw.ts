@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and zod.
  */
 import { z } from 'zod';
+import { ImageAttachmentSchema } from '@multiagent/agent-bridge/contracts';
 
 export type ConversationMetaRecord = Record<string, unknown>;
 
@@ -39,6 +40,8 @@ export const SideQuestionInputSchema = z.object({
   question: z.string().trim().min(1).max(8_000),
   history: z.array(SideQuestionHistoryItemSchema).max(12).optional(),
   model: z.string().trim().min(1).max(200).optional(),
+  attachments: z.array(ImageAttachmentSchema).max(6).optional(),
+  enableReadOnlyTools: z.boolean().optional(),
 });
 
 export type SideQuestionInput = z.input<typeof SideQuestionInputSchema>;
@@ -53,6 +56,12 @@ export interface SideQuestionResult {
   readonly createdAt: string;
 }
 
+export interface SideQuestionToolStep {
+  readonly toolName: string;
+  readonly summary?: string;
+  readonly status: string;
+}
+
 export interface SideQuestionStreamMeta {
   readonly model: string | null;
   readonly harness: string;
@@ -61,10 +70,12 @@ export interface SideQuestionStreamMeta {
     readonly messageCount: number;
     readonly affairCount: number;
   };
+  readonly readOnlyToolsEnabled?: boolean;
 }
 
 export interface SideQuestionStreamCallbacks {
   readonly onMeta?: (meta: SideQuestionStreamMeta) => void;
+  readonly onToolStep?: (step: SideQuestionToolStep) => void;
   readonly onDelta?: (delta: string) => void;
   readonly signal?: AbortSignal;
 }

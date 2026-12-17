@@ -186,7 +186,7 @@ function RoutinesMainBody(props: RoutinesBodyProps) {
         <RoutineCard
           key={r.id}
           routine={r}
-          partnerName={props.partnerNameMap.get(r.partnerId) ?? r.partnerId}
+          partnerName={props.partnerNameMap.get(r.partnerId)?.trim() || r.partnerId}
           conversationTitle={props.conversationTitleMap.get(r.conversationId) ?? r.conversationId}
           conversationTitleMap={props.conversationTitleMap}
           threadTitle={props.resolveThreadTitle(r)}
@@ -206,13 +206,15 @@ function RoutinesMainBody(props: RoutinesBodyProps) {
   );
 }
 
-function DeleteRoutineDialog(props: {
+export function DeleteRoutineDialog(props: {
   deletingRoutine: RoutineRecord | null;
   deletingBusy: boolean;
+  partnerName?: string;
   destinationLabel: string;
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const resolvedPartnerName = props.partnerName?.trim() || props.deletingRoutine?.partnerId || '';
   return (
     <Dialog
       open={props.deletingRoutine !== null}
@@ -228,7 +230,7 @@ function DeleteRoutineDialog(props: {
       }
     >
       <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-        目标伙伴：{props.deletingRoutine?.partnerId} · 运行目标：{props.destinationLabel}
+        <span title={props.deletingRoutine?.partnerId}>目标伙伴：{resolvedPartnerName}</span> · 运行目标：{props.destinationLabel}
       </div>
     </Dialog>
   );
@@ -269,6 +271,10 @@ function matchesRoutineSearch(
   return [r.name, r.partnerId, partner, conv, r.prompt].some((s) => s.toLowerCase().includes(needle));
 }
 
+export function buildRoutinePartnerNameMap(partners: readonly { partnerId: string; name: string }[]): Map<string, string> {
+  return new Map(partners.map((p) => [p.partnerId, p.name.trim() || p.partnerId]));
+}
+
 function useRoutinesViewData(categoryFilter: RoutineCategoryFilter, filter: RoutineFilter, searchQuery: string) {
   const routines = useDaemonStore((s) => s.routines);
   const partners = useDaemonStore((s) => s.partners);
@@ -276,7 +282,7 @@ function useRoutinesViewData(categoryFilter: RoutineCategoryFilter, filter: Rout
   const threadsByConv = useDaemonStore((s) => s.threadsByConv);
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
-  const partnerNameMap = useMemo(() => new Map(partners.map((p) => [p.partnerId, p.name])), [partners]);
+  const partnerNameMap = useMemo(() => buildRoutinePartnerNameMap(partners), [partners]);
   const convTitleMap = useMemo(() => new Map(conversations.map((c) => [c.id, c.title])), [conversations]);
   const categoryCounts = useMemo(() => countRoutinesByCategory(routines), [routines]);
   const categoryRoutines = useMemo(() => filterRoutinesByCategory(routines, categoryFilter), [routines, categoryFilter]);
@@ -307,6 +313,9 @@ export function RoutinesView() {
   const deleteDestinationLabel = modals.deletingRoutine
     ? formatRoutineDestinationBadge(modals.deletingRoutine, data.convTitleMap).label
     : '';
+  const deletePartnerName = modals.deletingRoutine
+    ? (data.partnerNameMap.get(modals.deletingRoutine.partnerId)?.trim() || modals.deletingRoutine.partnerId)
+    : '';
   const enabledCount = data.categoryRoutines.filter((r) => r.enabled).length;
 
   return (
@@ -332,7 +341,7 @@ export function RoutinesView() {
         onDelete={modals.setDeletingRoutine}
       />
       <RoutineFormDialog open={modals.formOpen} editingRoutine={modals.editingRoutine} partners={data.partners} conversations={data.conversations} threadsByConv={data.threadsByConv} onClose={modals.closeForm} onCreate={async (input) => { await daemonStore.createRoutine(input); }} onUpdate={async (id, patch) => { await daemonStore.updateRoutine(id, patch); }} />
-      <DeleteRoutineDialog deletingRoutine={modals.deletingRoutine} deletingBusy={modals.deletingBusy} destinationLabel={deleteDestinationLabel} onClose={() => modals.setDeletingRoutine(null)} onConfirm={() => void modals.confirmDelete()} />
+      <DeleteRoutineDialog deletingRoutine={modals.deletingRoutine} deletingBusy={modals.deletingBusy} partnerName={deletePartnerName} destinationLabel={deleteDestinationLabel} onClose={() => modals.setDeletingRoutine(null)} onConfirm={() => void modals.confirmDelete()} />
     </section>
   );
 }

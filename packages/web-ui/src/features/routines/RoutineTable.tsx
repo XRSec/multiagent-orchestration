@@ -107,13 +107,15 @@ function RoutineMetaCells(props: {
   const statusInfo = resolveTableStatusBadge(routine.lastStatus, running);
   const modelBadge = formatRoutineModelBadge(routine, { smartRoutes, modelsCatalog });
   const showExitCode = routine.executionMode === 'script' && typeof routine.lastExitCode === 'number';
+  const displayPartnerName = partnerName.trim() || routine.partnerId;
   return (
     <>
       <td className="mbot-routine-table__cell">
         <div className="mbot-routine-table__partner">
-          <span className="mbot-routine-table__partner-name">{partnerName}</span>
+          <span className="mbot-routine-table__partner-name" title={routine.partnerId}>
+            {displayPartnerName}
+          </span>
           <div className="mbot-routine-table__partner-sub">
-            <span className="mbot-routine-table__partner-id">@{routine.partnerId}</span>
             <Badge tone={modelBadge.isInherit ? 'neutral' : 'info'} size="xs" title={modelBadge.engineLabel}>{modelBadge.label}</Badge>
           </div>
         </div>
@@ -233,7 +235,7 @@ export function RoutineTable(props: RoutineTableProps) {
             <RoutineTableRow
               key={routine.id}
               routine={routine}
-              partnerName={props.partnerNameMap.get(routine.partnerId) ?? routine.partnerId}
+              partnerName={(props.partnerNameMap.get(routine.partnerId) ?? '').trim() || routine.partnerId}
               conversationTitleMap={props.conversationTitleMap}
               threadTitle={props.resolveThreadTitle(routine)}
               smartRoutes={props.smartRoutes}

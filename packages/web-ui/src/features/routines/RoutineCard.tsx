@@ -141,12 +141,13 @@ export function RoutineCard(props: RoutineCardProps) {
   const previewText = formatCardPreview(routine);
   const titleMap = conversationTitleMap ?? new Map([[routine.conversationId, conversationTitle]]);
   const destBadge = formatRoutineDestinationBadge(routine, titleMap, threadTitle);
+  const displayPartnerName = partnerName.trim() || routine.partnerId;
 
   return (
     <article className={cls} data-routine-id={routine.id}>
       <RoutineCardHeader {...props} />
       <div className="mbot-routine-card__meta">
-        <Badge tone="outline" size="sm">伙伴: {partnerName} (@{routine.partnerId})</Badge>
+        <Badge tone="outline" size="sm" title={routine.partnerId}>伙伴: {displayPartnerName}</Badge>
         <Badge tone="neutral" size="sm" mono><Clock size={11} /><span>{formatScheduleLabel(routine)}</span></Badge>
         <Badge tone={destBadge.tone} size="sm" title={routine.cwd ?? undefined}>{destBadge.label}</Badge>
         {routine.silentWhenIdle ? <Badge tone="warn" size="xs">空闲静默</Badge> : null}

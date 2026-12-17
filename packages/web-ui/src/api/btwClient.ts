@@ -4,7 +4,12 @@
  * Exports/Usage: Export askConversationSideQuestion, streamConversationSideQuestion, BtwRequestOptions, and BtwStreamOptions from './btwClient.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ../types/index.ts.
  */
-import type { SideQuestionInput, SideQuestionResult, SideQuestionStreamMeta } from '../types/index.ts';
+import type {
+  SideQuestionInput,
+  SideQuestionResult,
+  SideQuestionStreamMeta,
+  SideQuestionToolStep,
+} from '../types/index.ts';
 import { DaemonApiError, normalizeBaseUrl } from './daemonClient.ts';
 
 export interface BtwRequestOptions {
@@ -16,6 +21,7 @@ export interface BtwRequestOptions {
 export interface BtwStreamOptions extends BtwRequestOptions {
   readonly onMeta?: (meta: SideQuestionStreamMeta) => void;
   readonly onDelta?: (delta: string) => void;
+  readonly onToolStep?: (step: SideQuestionToolStep) => void;
 }
 
 type ApiEnvelope<T> =
@@ -28,6 +34,8 @@ function buildBtwPayload(input: SideQuestionInput): SideQuestionInput {
     question: input.question,
     ...(input.history && input.history.length > 0 ? { history: input.history } : {}),
     ...(model ? { model } : {}),
+    ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
+    ...(input.enableReadOnlyTools === true ? { enableReadOnlyTools: true } : {}),
   };
 }
 
@@ -90,6 +98,12 @@ function parseSseFrame(rawFrame: string): { event: string; data: string } | null
   return { event, data: dataLines.join('\n') };
 }
 
+function dispatchToolFrame(parsed: Record<string, unknown>, onToolStep?: (step: SideQuestionToolStep) => void): void {
+  if (!onToolStep || typeof parsed.toolName !== 'string' || typeof parsed.status !== 'string') return;
+  const summary = typeof parsed.summary === 'string' && parsed.summary.length > 0 ? parsed.summary : undefined;
+  onToolStep({ toolName: parsed.toolName, ...(summary ? { summary } : {}), status: parsed.status });
+}
+
 function dispatchSseFrame(
   frame: { event: string; data: string },
   status: number,
@@ -98,6 +112,10 @@ function dispatchSseFrame(
   const parsed = JSON.parse(frame.data) as Record<string, unknown>;
   if (frame.event === 'meta') {
     options.onMeta?.(parsed as unknown as SideQuestionStreamMeta);
+    return undefined;
+  }
+  if (frame.event === 'tool') {
+    dispatchToolFrame(parsed, options.onToolStep);
     return undefined;
   }
   if (frame.event === 'delta') {

@@ -1,23 +1,23 @@
 /**
- * Purpose: Polished styles for Right Sidebar "侧边追问" (`/btw`) toolbar, quick-ask chips, Q&A cards, live streaming, failed retry card, and composer.
+ * Purpose: Polished styles for Right Sidebar "侧边追问" (`/btw`) toolbar, UnifiedModelSelector slot, attachment/tool chips, Q&A cards, and TipTap composer.
  * Context: Imported by RightSidebarBtwTab.tsx; strictly uses light/dark tokens from tokens.css with zero WKWebView blur/overflow anti-patterns.
  * Exports/Usage: Styles .mbot-btw-* classes.
  * Prerequisites: src/styles/tokens.css.
  */
 
 .mbot-btw-panel {
-  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0;
   background-color: var(--bg-surface);
 }
 
 .mbot-btw-toolbar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: 34px; padding: 4px 12px; flex-shrink: 0;
+  min-height: 36px; padding: 5px 12px; flex-shrink: 0;
   border-bottom: 1px solid var(--border-subtle); background-color: var(--bg-surface);
 }
 
 .mbot-btw-toolbar__left {
-  display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto;
+  display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; flex-wrap: wrap;
 }
 
 .mbot-btw-context-pill {
@@ -26,14 +26,9 @@
   font-size: 10.5px; font-weight: var(--weight-medium); white-space: nowrap;
 }
 
-.mbot-btw-model-select {
-  min-width: 0; max-width: 170px; height: 22px; padding: 0 6px;
-  border-radius: var(--radius-keycap); border: 1px solid var(--border-subtle);
-  background-color: var(--bg-elevated); color: var(--text-secondary);
-  font-family: var(--font-sans); font-size: 11px; cursor: pointer; outline: none; text-overflow: ellipsis;
+.mbot-btw-model-selector {
+  display: inline-flex; align-items: center; min-width: 0; max-width: 100%;
 }
-.mbot-btw-model-select:hover { border-color: var(--border-strong); color: var(--text-primary); }
-.mbot-btw-model-select:focus-visible { border-color: var(--focus-ring); }
 
 .mbot-btw-toolbar__right { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .mbot-btw-toolbar__count {
@@ -44,7 +39,7 @@
 }
 
 .mbot-btw-feed {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 14px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 14px;
   display: flex; flex-direction: column; gap: 10px;
 }
 
@@ -72,7 +67,7 @@
 .mbot-btw-chip:hover { background-color: var(--bg-hover); color: var(--text-primary); border-color: var(--border-strong); }
 
 .mbot-btw-card {
-  display: flex; flex-direction: column; gap: 9px; padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 9px; padding: 11px 12px; min-width: 0;
   border-radius: var(--radius-card); border: 1px solid var(--border-subtle); background-color: var(--bg-elevated);
 }
 
@@ -87,7 +82,40 @@
   color: var(--text-secondary); font-size: 11.5px; font-weight: var(--weight-regular);
 }
 .mbot-btw-card__qtext { min-width: 0; }
-.mbot-btw-card__answer { font-size: 12.5px; line-height: 1.55; color: var(--text-primary); min-width: 0; }
+.mbot-btw-card__answer { font-size: 12.5px; line-height: 1.55; color: var(--text-primary); min-width: 0; overflow-wrap: anywhere; }
+
+.mbot-btw-card__attachments { display: flex; flex-wrap: wrap; gap: 6px; }
+.mbot-btw-att-thumb {
+  width: 40px; height: 40px; border-radius: var(--radius-keycap); overflow: hidden;
+  border: 1px solid var(--border-subtle); background-color: var(--bg-surface); flex-shrink: 0;
+}
+.mbot-btw-att-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mbot-btw-att-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 7px;
+  border-radius: var(--radius-full); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip); color: var(--text-secondary); font-size: 11px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.mbot-btw-tool-steps { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.mbot-btw-tool-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; height: 20px; padding: 0 7px;
+  border-radius: var(--radius-full); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface); color: var(--text-secondary); font-size: 10.5px; line-height: 1;
+}
+.mbot-btw-tool-chip--running {
+  border-color: var(--accent-thinking); background-color: var(--accent-thinking-soft); color: var(--accent-thinking);
+}
+.mbot-btw-tool-chip--error {
+  border-color: var(--status-danger); background-color: var(--status-danger-soft); color: var(--status-danger);
+}
+.mbot-btw-tool-chip--done {
+  border-color: var(--status-ok); background-color: var(--status-ok-soft); color: var(--status-ok);
+}
+.mbot-btw-tool-chip__name { font-family: var(--font-mono); font-weight: var(--weight-medium); flex-shrink: 0; }
+.mbot-btw-tool-chip__summary {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-tertiary);
+}
 
 .mbot-btw-card__footer {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
@@ -113,11 +141,11 @@
 .mbot-btw-action-btn--danger:hover:not(:disabled) { color: var(--status-danger); border-color: var(--status-danger); background-color: var(--status-danger-soft); }
 
 .mbot-btw-pending {
-  display: flex; flex-direction: column; gap: 8px; padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; min-width: 0;
   border-radius: var(--radius-card); border: 1px solid var(--border-strong); background-color: var(--bg-elevated);
 }
 .mbot-btw-pending__status {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   font-size: 11.5px; color: var(--text-secondary);
 }
 .mbot-btw-pending__status-left { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
@@ -125,7 +153,7 @@
 .mbot-btw-pending__stream { padding-top: 2px; }
 
 .mbot-btw-failed {
-  display: flex; flex-direction: column; gap: 8px; padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; min-width: 0;
   border-radius: var(--radius-card); border: 1px solid var(--status-danger); background-color: var(--status-danger-soft);
 }
 .mbot-btw-failed__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -148,16 +176,32 @@
   padding: 10px 14px 12px; border-top: 1px solid var(--border-subtle); background-color: var(--bg-surface); flex-shrink: 0;
 }
 .mbot-btw-composer__box {
-  display: flex; align-items: flex-end; gap: 8px; padding: 7px 8px 7px 10px;
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 9px 7px 11px;
   border-radius: var(--radius-composer); border: 1px solid var(--border-subtle); background-color: var(--bg-elevated);
 }
 .mbot-btw-composer__box:focus-within { border-color: var(--focus-ring); }
-.mbot-btw-composer__input {
-  flex: 1 1 auto; min-width: 0; min-height: 22px; max-height: 120px; padding: 2px 0;
-  border: none; outline: none; resize: none; background: transparent; color: var(--text-primary);
-  font-family: var(--font-sans); font-size: 12.5px; line-height: 1.45;
+.mbot-btw-composer__editor-wrap { min-width: 0; width: 100%; }
+.mbot-btw-composer__footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px;
 }
-.mbot-btw-composer__input::placeholder { color: var(--text-placeholder); }
+.mbot-btw-composer__tools {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap;
+}
+
+.mbot-btw-ro-toggle {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border-radius: var(--radius-full); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip); color: var(--text-secondary);
+  font-family: var(--font-sans); font-size: 11px; font-weight: var(--weight-medium);
+  cursor: pointer; white-space: nowrap;
+  transition: background-color var(--motion-instant), color var(--motion-instant), border-color var(--motion-instant);
+}
+.mbot-btw-ro-toggle:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-primary); }
+.mbot-btw-ro-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
+.mbot-btw-ro-toggle--active,
+.mbot-btw-ro-toggle[aria-pressed='true'] {
+  border-color: var(--focus-ring); background-color: var(--status-info-soft); color: var(--status-info);
+}
 
 .mbot-btw-composer__send,
 .mbot-btw-composer__stop {
@@ -198,7 +242,6 @@
       border-radius var(--motion-sheet) var(--motion-ease-snap),
       background-color var(--motion-sheet) var(--motion-ease-snap);
   }
-
   .mbot-btw-panel[data-btw-card='active'] .mbot-btw-composer {
     border-bottom-left-radius: var(--radius-card);
     border-bottom-right-radius: var(--radius-card);
@@ -210,6 +253,13 @@
   .mbot-btw-panel[data-btw-card='active'] .mbot-btw-composer {
     border-radius: 0;
   }
+}
+
+@media (max-width: 640px) {
+  .mbot-btw-toolbar { padding: 6px 10px; }
+  .mbot-btw-feed { padding: 10px; }
+  .mbot-btw-composer { padding: 8px 10px 10px; }
+  .mbot-btw-card__footer { align-items: flex-start; }
 }
 
 @media (prefers-reduced-motion: reduce) {

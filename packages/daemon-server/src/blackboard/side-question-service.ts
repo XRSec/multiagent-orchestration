@@ -7,7 +7,14 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { isModelValidForHarness } from '@multiagent/agent-bridge';
-import type { HarnessId, HarnessSessionHandle, NormalizedTurnEvent, OpenPartnerSessionRequest } from '@multiagent/agent-bridge/contracts';
+import type {
+  HarnessId,
+  HarnessSessionHandle,
+  ImageAttachment,
+  NormalizedToolCall,
+  NormalizedTurnEvent,
+  OpenPartnerSessionRequest,
+} from '@multiagent/agent-bridge/contracts';
 import {
   SideQuestionInputSchema,
   type ChatMessageRecord,
@@ -17,6 +24,7 @@ import {
   type SideQuestionInput,
   type SideQuestionResult,
   type SideQuestionStreamCallbacks,
+  type SideQuestionToolStep,
   type SmartRouteRecord,
   type WorkbenchSettings,
 } from '../contracts.ts';
@@ -27,7 +35,7 @@ import { resolveManagedHarnessModelAndEnv, type ResolvedManagedHarnessModel } fr
 import { GroupAffairsStore } from './group-affairs-store.ts';
 import { GroupBlackboardStore } from './group-blackboard-store.ts';
 import { trimMessageForDistiller } from './message-trimmer.ts';
-import { prepareSideQuestionOpenRequest } from './side-question-materializer.ts';
+import { prepareSideQuestionOpenRequest, resolveSideQuestionReadOnlyTools } from './side-question-materializer.ts';
 import type { BlackboardAffairRecord, BlackboardDigestRecord } from './types.ts';
 
 export const DEFAULT_SIDE_QUESTION_TIMEOUT_MS = 90_000;
@@ -41,6 +49,13 @@ export const SIDE_QUESTION_SYSTEM_PROMPT = [
   'You have NO tools and NO filesystem/MCP access; never claim to run commands or edit files.',
 ].join('\n');
 
+export const SIDE_QUESTION_READONLY_SYSTEM_PROMPT = [
+  'You are an ephemeral, read-only side-question assistant (/btw) for an active MBot conversation.',
+  'Answer the user question directly and concisely using the provided conversation metadata, blackboard digests, active affairs, recent root messages, prior side Q&A, and any attached images.',
+  'You may ONLY use your read-only inspection tools (reading files, searching code or directories, and fetching web content) to verify facts.',
+  'Do NOT edit files, run shell commands, invoke MCP tools, or mutate the main conversation or memory.',
+].join('\n');
+
 export interface SideQuestionPromptExecutionInput {
   readonly conversationId: string;
   readonly prompt: string;
@@ -49,10 +64,13 @@ export interface SideQuestionPromptExecutionInput {
   readonly model: string;
   readonly nativeTools: readonly string[];
   readonly mcpServers: Readonly<Record<string, unknown>>;
+  readonly attachments?: readonly ImageAttachment[];
+  readonly enableReadOnlyTools?: boolean;
   readonly cwd: string;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   readonly onDelta?: (delta: string) => void;
+  readonly onToolStep?: (step: SideQuestionToolStep) => void;
 }
 
 export type SideQuestionPromptExecutor = (
@@ -137,13 +155,39 @@ function readExtraDirs(conversation: ConversationRecord): string[] {
   return raw.map((d) => (typeof d === 'string' ? d.trim() : '')).filter(Boolean);
 }
 
-function executeHandleTurn(
-  handle: HarnessSessionHandle,
-  prompt: string,
-  timeoutMs: number,
-  onDelta?: (delta: string) => void,
-  signal?: AbortSignal,
-): Promise<string> {
+const TOOL_SUMMARY_ARG_KEYS = [
+  'file_path', 'path', 'TargetFile', 'DirectoryPath', 'SearchPath', 'SearchDirectory', 'pattern', 'Query', 'query', 'url', 'Url',
+] as const;
+
+function formatToolStep(call: NormalizedToolCall): SideQuestionToolStep {
+  const args = call.arguments;
+  let summary: string | undefined;
+  for (const key of TOOL_SUMMARY_ARG_KEYS) {
+    const raw = args?.[key];
+    if (typeof raw === 'string' && raw.trim()) {
+      summary = raw.trim().slice(0, 160);
+      break;
+    }
+  }
+  return {
+    toolName: call.toolName || call.canonicalName,
+    ...(summary ? { summary } : {}),
+    status: call.status,
+  };
+}
+
+interface ExecuteHandleTurnInput {
+  readonly handle: HarnessSessionHandle;
+  readonly prompt: string;
+  readonly attachments?: readonly ImageAttachment[];
+  readonly timeoutMs: number;
+  readonly onDelta?: (delta: string) => void;
+  readonly onToolStep?: (step: SideQuestionToolStep) => void;
+  readonly signal?: AbortSignal;
+}
+
+function executeHandleTurn(input: ExecuteHandleTurnInput): Promise<string> {
+  const { handle, prompt, attachments, timeoutMs, onDelta, onToolStep, signal } = input;
   if (signal?.aborted) return Promise.reject(createAbortError());
   return new Promise((resolve, reject) => {
     let textBuffer = '';
@@ -163,11 +207,13 @@ function executeHandleTurn(
     signal?.addEventListener('abort', onAbort, { once: true });
     unsubscribe = handle.subscribe((event: NormalizedTurnEvent) => {
       if (event.kind === 'text_delta') { textBuffer += event.delta; onDelta?.(event.delta); }
+      else if (event.kind === 'tool_call' || event.kind === 'tool_call_update') onToolStep?.(formatToolStep(event.call));
       else if (event.kind === 'turn_completed') finish(undefined, textBuffer);
       else if (event.kind === 'turn_error') finish(new Error(event.message || `Side question turn failed: ${event.code}`));
     }, { afterSeq: handle.getState().latestSeq });
     timer = setTimeout(() => { void handle.abort().catch(() => undefined); finish(new Error(`Side question timed out after ${timeoutMs}ms`)); }, Math.max(1, timeoutMs));
-    void handle.sendPrompt({ text: prompt }).catch((err: unknown) => finish(err instanceof Error ? err : new Error(String(err))));
+    void handle.sendPrompt({ text: prompt, ...(attachments?.length ? { attachments } : {}) })
+      .catch((err: unknown) => finish(err instanceof Error ? err : new Error(String(err))));
   });
 }
 
@@ -205,10 +251,22 @@ export class SideQuestionService {
     const startedAtMs = Date.now();
     const { prompt, contextSummary } = this.#assemblePrompt(conversation, parsed);
     const resolved = this.#resolveModelConfig(parsed.model);
-    callbacks?.onMeta?.({ model: resolved.resolvedModel ?? null, harness: resolved.harness, contextSummary });
+    const enableReadOnlyTools = parsed.enableReadOnlyTools === true;
+    const attachments = parsed.attachments?.length ? parsed.attachments : undefined;
+    callbacks?.onMeta?.({
+      model: resolved.resolvedModel ?? null,
+      harness: resolved.harness,
+      contextSummary,
+      readOnlyToolsEnabled: enableReadOnlyTools,
+    });
     const execution = await this.#runPrompt({
       conversationId, prompt, resolved, cwd: conversation.cwd || this.#opts.workspaceRoot,
-      timeoutMs: this.#opts.timeoutMs ?? DEFAULT_SIDE_QUESTION_TIMEOUT_MS, signal: callbacks?.signal, onDelta: callbacks?.onDelta,
+      timeoutMs: this.#opts.timeoutMs ?? DEFAULT_SIDE_QUESTION_TIMEOUT_MS,
+      ...(attachments ? { attachments } : {}),
+      enableReadOnlyTools,
+      signal: callbacks?.signal,
+      onDelta: callbacks?.onDelta,
+      onToolStep: callbacks?.onToolStep,
     });
     return {
       id: `btw_${randomUUID()}`, conversationId, question: parsed.question, answer: execution.answer.trim(),
@@ -264,28 +322,40 @@ export class SideQuestionService {
 
   async #runPrompt(input: {
     readonly conversationId: string; readonly prompt: string; readonly resolved: ResolvedManagedHarnessModel;
-    readonly cwd: string; readonly timeoutMs: number; readonly signal?: AbortSignal; readonly onDelta?: (delta: string) => void;
+    readonly cwd: string; readonly timeoutMs: number; readonly attachments?: readonly ImageAttachment[];
+    readonly enableReadOnlyTools?: boolean; readonly signal?: AbortSignal;
+    readonly onDelta?: (delta: string) => void; readonly onToolStep?: (step: SideQuestionToolStep) => void;
   }): Promise<{ readonly answer: string; readonly model?: string | null }> {
     throwIfAborted(input.signal);
+    const enableReadOnlyTools = input.enableReadOnlyTools === true;
+    const systemPrompt = enableReadOnlyTools ? SIDE_QUESTION_READONLY_SYSTEM_PROMPT : SIDE_QUESTION_SYSTEM_PROMPT;
+    const nativeTools = enableReadOnlyTools ? resolveSideQuestionReadOnlyTools(input.resolved.harness) : [];
     if (this.#opts.executeZeroToolPrompt) {
       return this.#opts.executeZeroToolPrompt({
-        conversationId: input.conversationId, prompt: input.prompt, systemPrompt: SIDE_QUESTION_SYSTEM_PROMPT,
-        harness: input.resolved.harness, model: input.resolved.resolvedModel, nativeTools: [], mcpServers: {},
-        cwd: input.cwd, timeoutMs: input.timeoutMs, signal: input.signal, onDelta: input.onDelta,
+        conversationId: input.conversationId, prompt: input.prompt, systemPrompt,
+        harness: input.resolved.harness, model: input.resolved.resolvedModel, nativeTools, mcpServers: {},
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        enableReadOnlyTools,
+        cwd: input.cwd, timeoutMs: input.timeoutMs, signal: input.signal,
+        onDelta: input.onDelta, onToolStep: input.onToolStep,
       });
     }
     if (!this.#opts.openSession) throw new Error('SideQuestionService requires either executeZeroToolPrompt or openSession.');
     const stateDir = this.#opts.stateDir?.trim() || path.join(this.#opts.workspaceRoot, '.mbot');
     const { request, agyAccountId } = prepareSideQuestionOpenRequest({
       daemonSessionId: `btw_${randomUUID()}`, conversationId: input.conversationId, cwd: input.cwd,
-      stateDir, systemPrompt: SIDE_QUESTION_SYSTEM_PROMPT, resolved: input.resolved, engineService: this.#opts.engineService,
+      stateDir, systemPrompt, resolved: input.resolved, engineService: this.#opts.engineService,
+      enableReadOnlyTools,
     });
     const releaseLease = agyAccountId ? this.#opts.engineService?.agyAccountPool?.acquireLease(agyAccountId) : undefined;
     let handle: HarnessSessionHandle | undefined;
     try {
       handle = await this.#opts.openSession(request);
       if (input.signal?.aborted) throw createAbortError();
-      const answer = await executeHandleTurn(handle, input.prompt, input.timeoutMs, input.onDelta, input.signal);
+      const answer = await executeHandleTurn({
+        handle, prompt: input.prompt, attachments: input.attachments, timeoutMs: input.timeoutMs,
+        onDelta: input.onDelta, onToolStep: input.onToolStep, signal: input.signal,
+      });
       return { answer, model: input.resolved.resolvedModel };
     } finally {
       await handle?.close().catch(() => undefined);
