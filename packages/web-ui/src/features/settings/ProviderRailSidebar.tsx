@@ -6,6 +6,8 @@
  */
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Plus, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button } from '../../components/ui/index.ts';
 import type {
   AgyApiProviderProfile,
@@ -37,6 +39,7 @@ function SmartRoutesRailRow({
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <button
       type="button"
@@ -46,8 +49,8 @@ function SmartRoutesRailRow({
     >
       <span className="mbot-pr-avatar mbot-pr-avatar--routes" aria-hidden="true"><Sparkles size={15} /></span>
       <span className="mbot-pr-item__body">
-        <span className="mbot-pr-item__top"><span className="mbot-pr-item__name">✨ 智能路由</span></span>
-        <span className="mbot-pr-item__sub">{routeCount > 0 ? `${routeCount} 条路由` : '多来源回退'}</span>
+        <span className="mbot-pr-item__top"><span className="mbot-pr-item__name">{t('rail.smartRoutesTitle')}</span></span>
+        <span className="mbot-pr-item__sub">{routeCount > 0 ? t('rail.smartRoutesCount', { count: routeCount }) : t('rail.smartRoutesFallback')}</span>
       </span>
     </button>
   );
@@ -64,8 +67,10 @@ function CustomProviderRailRow({
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
+  const { t } = useTranslation('providers');
   const counts = countEnabledClaudeModels(profile.models);
   const initial = resolveProviderBadgeInitial(profile.name);
+  const dotTitle = active ? t('common.status.active') : t('common.status.unactivated');
   return (
     <button
       type="button"
@@ -76,9 +81,9 @@ function CustomProviderRailRow({
       <span className="mbot-pr-avatar" aria-hidden="true">{initial}</span>
       <span className="mbot-pr-item__body">
         <span className="mbot-pr-item__top"><span className="mbot-pr-item__name">{profile.name}</span></span>
-        <span className="mbot-pr-item__sub">{`${counts.enabled}/${counts.total} 个模型`}</span>
+        <span className="mbot-pr-item__sub">{t('common.models.slashCount', { enabled: counts.enabled, total: counts.total })}</span>
       </span>
-      <span className={`mbot-pr-dot${active ? ' mbot-pr-dot--active' : ''}`} title={active ? '使用中' : '未激活'} aria-label={active ? '使用中' : '未激活'} />
+      <span className={`mbot-pr-dot${active ? ' mbot-pr-dot--active' : ''}`} title={dotTitle} aria-label={dotTitle} />
     </button>
   );
 }
@@ -92,10 +97,14 @@ function AgyApiProviderRailRow({
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
+  const { t } = useTranslation('providers');
   const counts = countEnabledAgyModels(profile.models);
   const initial = resolveProviderBadgeInitial(profile.name);
   const active = profile.enabled && profile.hasApiKey;
-  const subLabel = profile.hasApiKey ? `${counts.enabled}/${counts.total} 个模型` : '未配置密钥';
+  const subLabel = profile.hasApiKey
+    ? t('common.models.slashCount', { enabled: counts.enabled, total: counts.total })
+    : t('common.status.missingKey');
+  const dotTitle = active ? t('common.status.enabled') : t('common.status.disabled');
   return (
     <button
       type="button"
@@ -111,7 +120,7 @@ function AgyApiProviderRailRow({
         </span>
         <span className="mbot-pr-item__sub">{subLabel}</span>
       </span>
-      <span className={`mbot-pr-dot${active ? ' mbot-pr-dot--active' : ''}`} title={active ? '已启用' : '已停用'} aria-label={active ? '已启用' : '已停用'} />
+      <span className={`mbot-pr-dot${active ? ' mbot-pr-dot--active' : ''}`} title={dotTitle} aria-label={dotTitle} />
     </button>
   );
 }
@@ -123,12 +132,14 @@ function resolveAntigravityRailMeta(
 ): { readonly configured: boolean; readonly subLabel: string } {
   const hasAccounts = Boolean(accountsCount && accountsCount > 0);
   const configured = isAntigravityConfigured(agyStatus) || hasAccounts;
-  if (!configured) return { configured: false, subLabel: '未配置' };
+  if (!configured) return { configured: false, subLabel: i18n.t('providers:common.status.unconfigured') };
   if (hasAccounts) {
     const suffix = modelCounts.total > 0 ? ` · ${modelCounts.enabled}/${modelCounts.total}` : '';
-    return { configured: true, subLabel: `${accountsCount} 个账号${suffix}` };
+    return { configured: true, subLabel: i18n.t('providers:rail.agyAccountsCount', { count: accountsCount, suffix }) };
   }
-  const subLabel = modelCounts.total > 0 ? `已启用 ${modelCounts.enabled}/${modelCounts.total}` : (agyStatus.email || '已配置');
+  const subLabel = modelCounts.total > 0
+    ? i18n.t('providers:rail.agySubEnabled', { enabled: modelCounts.enabled, total: modelCounts.total })
+    : (agyStatus.email || i18n.t('providers:common.status.configured'));
   return { configured: true, subLabel };
 }
 
@@ -145,7 +156,9 @@ function AntigravityRailRow({
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) {
+  const { t } = useTranslation('providers');
   const { configured, subLabel } = resolveAntigravityRailMeta(agyStatus, modelCounts, accountsCount);
+  const dotTitle = configured ? t('common.status.configured') : t('common.status.unconfigured');
   return (
     <button
       type="button"
@@ -161,7 +174,7 @@ function AntigravityRailRow({
         </span>
         <span className="mbot-pr-item__sub">{subLabel}</span>
       </span>
-      <span className={`mbot-pr-dot${configured ? ' mbot-pr-dot--active' : ''}`} title={configured ? '已配置' : '未配置'} aria-label={configured ? '已配置' : '未配置'} />
+      <span className={`mbot-pr-dot${configured ? ' mbot-pr-dot--active' : ''}`} title={dotTitle} aria-label={dotTitle} />
     </button>
   );
 }
@@ -179,6 +192,7 @@ function InactiveProvidersCollapse({
   readonly selection: ProviderSelection;
   readonly onSelect: (next: ProviderSelection) => void;
 }) {
+  const { t } = useTranslation('providers');
   const [expanded, setExpanded] = useState(false);
   const totalInactive = providers.length + inactiveAgyApiProviders.length;
   if (totalInactive === 0) return null;
@@ -191,7 +205,7 @@ function InactiveProvidersCollapse({
     <div className="mbot-pr-inactive-group">
       <button type="button" className="mbot-pr-inactive-toggle" aria-expanded={open} onClick={() => setExpanded((v) => !v)}>
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <span>{`已停用 / 未激活 (${totalInactive})`}</span>
+        <span>{t('rail.inactiveGroup', { total: totalInactive })}</span>
       </button>
       {open ? (
         <div className="mbot-pr-inactive-list">
@@ -216,16 +230,17 @@ function LocalConfigDetectedCard({
   readonly busy: boolean;
   readonly onQuickImport: (item: ClaudeLocalProviderSummary) => void;
 }) {
+  const { t } = useTranslation('providers');
   if (localProviders.length === 0) return null;
   const primary = localProviders[0];
   return (
     <div className="mbot-providers-rail__local">
       <div className="mbot-providers-rail__local-head">
-        <span className="mbot-providers-rail__local-title">检测到本机配置</span>
+        <span className="mbot-providers-rail__local-title">{t('rail.localDetectedTitle')}</span>
         <span className="mbot-providers-rail__local-meta">{primary.name} ({localProviders.length})</span>
       </div>
       <Button type="button" variant="secondary" size="xs" loading={busy} onClick={() => onQuickImport(primary)}>
-        <span>使用本机配置</span>
+        <span>{t('rail.useLocalConfig')}</span>
       </Button>
     </div>
   );
@@ -238,13 +253,14 @@ function RailFooterActions({
   readonly selection: ProviderSelection;
   readonly onSelect: (next: ProviderSelection) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-providers-rail__footer">
       <button type="button" className={`mbot-providers-rail__action-btn${selection === 'create' ? ' mbot-providers-rail__action-btn--active' : ''}`} onClick={() => onSelect('create')}>
-        <Plus size={13} /><span>添加供应商</span>
+        <Plus size={13} /><span>{t('rail.addProvider')}</span>
       </button>
       <button type="button" className={`mbot-providers-rail__action-btn${selection === 'import' ? ' mbot-providers-rail__action-btn--active' : ''}`} onClick={() => onSelect('import')}>
-        <Download size={13} /><span>从本地应用导入</span>
+        <Download size={13} /><span>{t('rail.importFromLocalApp')}</span>
       </button>
     </div>
   );
@@ -266,6 +282,7 @@ interface ProviderRailSidebarProps {
 }
 
 export function ProviderRailSidebar(props: ProviderRailSidebarProps) {
+  const { t } = useTranslation('providers');
   const { mainProviders, inactiveProviders } = useMemo(
     () => partitionCustomProvidersForRail(props.providers, props.activeProviderId),
     [props.providers, props.activeProviderId],
@@ -275,7 +292,7 @@ export function ProviderRailSidebar(props: ProviderRailSidebarProps) {
     [props.agyApiProviders],
   );
   return (
-    <aside className="mbot-providers-rail" aria-label="模型供应商列表">
+    <aside className="mbot-providers-rail" aria-label={t('rail.listAria')}>
       <div className="mbot-providers-rail__top">
         <div className="mbot-pr-smart-rail-header" role="list">
           <SmartRoutesRailRow routeCount={props.smartRoutesCount ?? 0} selected={isSmartRoutesSelection(props.selection)} onSelect={() => props.onSelect(SMART_ROUTES_SELECTION)} />

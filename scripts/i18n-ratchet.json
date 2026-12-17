@@ -30,7 +30,8 @@
     "packages/web-ui/src/utils",
     "packages/web-ui/src/api",
     "packages/web-ui/src/hooks",
-    "packages/web-ui/src/types"
+    "packages/web-ui/src/types",
+    "packages/web-ui/src/features/settings"
   ],
   "excludePaths": ["packages/web-ui/src/i18n/locales/zh-CN", "packages/web-ui/src/i18n/locales/en-US"],
   "brandTerms": ["MBot", "Antigravity", "Claude Code", "Pro Trial", "MCP"],

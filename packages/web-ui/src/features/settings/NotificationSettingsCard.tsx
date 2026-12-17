@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../utils/notification*.ts.
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Bell, BellRing, Globe, Send, Sparkles } from 'lucide-react';
 import { Badge, Button, Switch, showToast, type BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import {
   getDesktopStatus,
@@ -74,28 +76,23 @@ interface PermissionBadgeMeta {
   readonly desc: string;
 }
 
-const PERMISSION_META: Record<Exclude<BrowserNotificationState, 'desktop'>, PermissionBadgeMeta> = {
-  granted: {
-    label: '已授权',
-    tone: 'ok',
-    desc: '浏览器已授权原生系统通知，切换标签页时将弹出桌面提醒并支持点击直达会话。',
-  },
-  default: {
-    label: '未授权',
-    tone: 'neutral',
-    desc: '尚未授权浏览器原生通知，授权后可在标签页后台运行时接收系统提醒。',
-  },
-  denied: {
-    label: '已拦截',
-    tone: 'warn',
-    desc: '浏览器已拦截通知权限，请在地址栏站点设置中重新允许；当前自动使用标签页降级提醒。',
-  },
-  http_fallback: {
-    label: '纯 HTTP 降级模式',
-    tone: 'info',
-    desc: '当前环境不支持 Web Notification（如纯 HTTP 局域网 IP 或移动端浏览器），将自动使用标签页未读角标与站内提示。',
-  },
+const PERMISSION_TONES: Record<Exclude<BrowserNotificationState, 'desktop'>, BadgeTone> = {
+  granted: 'ok',
+  default: 'neutral',
+  denied: 'warn',
+  http_fallback: 'info',
 };
+
+function resolvePermissionMeta(
+  t: ReturnType<typeof useTranslation<'settings'>>['t'],
+  state: Exclude<BrowserNotificationState, 'desktop'>,
+): PermissionBadgeMeta {
+  return {
+    label: t(`notifications.permissionMeta.${state}.label`),
+    tone: PERMISSION_TONES[state],
+    desc: t(`notifications.permissionMeta.${state}.desc`),
+  };
+}
 
 function resolveTargetWindow(win?: NotificationWindowLike | null): NotificationWindowLike | undefined {
   if (win !== undefined) return win ?? undefined;
@@ -131,20 +128,21 @@ async function dispatchTestNotification(daemonBaseUrl: string, enabled: boolean)
   try {
     const result = await postTestNotification(daemonBaseUrl);
     if (!result.published) {
-      showToast({ kind: 'warning', title: '测试通知未发送', detail: '后端已过滤或跳过本次通知。' });
+      showToast({ kind: 'warning', title: i18n.t('settings:notifications.testNotSentTitle'), detail: i18n.t('settings:notifications.testNotSentDetail') });
     } else if (!enabled) {
-      showToast({ kind: 'warning', title: '本地通知已关闭', detail: '后端已推送测试事件，但当前端开关已禁用展示。' });
+      showToast({ kind: 'warning', title: i18n.t('settings:notifications.localDisabledTitle'), detail: i18n.t('settings:notifications.localDisabledDetail') });
     }
   } catch (err) {
     showToast({
       kind: 'error',
-      title: '发送测试通知失败',
+      title: i18n.t('settings:notifications.sendTestFailedTitle'),
       detail: err instanceof Error ? err.message : String(err),
     });
   }
 }
 
 function NotificationToggleRow({ enabled }: { enabled: boolean }) {
+  const { t } = useTranslation('settings');
   return (
     <label className="mbot-shortcut-row">
       <div className="mbot-shortcut-row__left">
@@ -152,13 +150,13 @@ function NotificationToggleRow({ enabled }: { enabled: boolean }) {
           <Bell size={15} aria-hidden="true" />
         </span>
         <div className="mbot-shortcut-row__text">
-          <span className="mbot-shortcut-row__title">开启消息通知</span>
-          <span className="mbot-shortcut-row__desc">关闭后本客户端将静默忽略所有实时通知提醒（不影响会话消息接收）。</span>
+          <span className="mbot-shortcut-row__title">{t('notifications.toggleRowTitle')}</span>
+          <span className="mbot-shortcut-row__desc">{t('notifications.toggleRowDesc')}</span>
         </div>
       </div>
       <Switch
         checked={enabled}
-        ariaLabel="开启消息通知"
+        ariaLabel={t('notifications.toggleRowAria')}
         data-testid="notification-enabled-switch"
         onCheckedChange={(next) => {
           writeNotificationEnabled(next);
@@ -175,6 +173,7 @@ function NeedsAttentionToggleRow({
   enabled: boolean;
   mode: NotificationTriggerMode;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <label className="mbot-shortcut-row" data-testid="notification-needs-attention-row">
       <div className="mbot-shortcut-row__left">
@@ -182,16 +181,14 @@ function NeedsAttentionToggleRow({
           <BellRing size={15} aria-hidden="true" />
         </span>
         <div className="mbot-shortcut-row__text">
-          <span className="mbot-shortcut-row__title">仅需介入时提醒</span>
-          <span className="mbot-shortcut-row__desc">
-            仅需介入时提醒（跳过常规完成，仅在审批/提问/异常时推送）
-          </span>
+          <span className="mbot-shortcut-row__title">{t('notifications.needsAttentionTitle')}</span>
+          <span className="mbot-shortcut-row__desc">{t('notifications.needsAttentionDesc')}</span>
         </div>
       </div>
       <Switch
         checked={mode === 'needs_attention'}
         disabled={!enabled}
-        ariaLabel="仅需介入时提醒"
+        ariaLabel={t('notifications.needsAttentionAria')}
         data-testid="notification-needs-attention-switch"
         onCheckedChange={(next) => {
           writeNotificationMode(next ? 'needs_attention' : 'all');
@@ -210,6 +207,7 @@ function NotchIslandToggleRow({
   disabled: boolean;
   onToggle: (next: boolean) => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <label className="mbot-shortcut-row">
       <div className="mbot-shortcut-row__left">
@@ -217,16 +215,14 @@ function NotchIslandToggleRow({
           <Sparkles size={15} aria-hidden="true" />
         </span>
         <div className="mbot-shortcut-row__text">
-          <span className="mbot-shortcut-row__title">macOS 刘海灵动岛</span>
-          <span className="mbot-shortcut-row__desc">
-            在顶部物理刘海区域常驻展示任务完成、需确认与报错动态（后台隐藏主窗口时仍可见）。
-          </span>
+          <span className="mbot-shortcut-row__title">{t('notifications.notchTitle')}</span>
+          <span className="mbot-shortcut-row__desc">{t('notifications.notchDesc')}</span>
         </div>
       </div>
       <Switch
         checked={enabled}
         disabled={disabled}
-        ariaLabel="开启 macOS 刘海灵动岛"
+        ariaLabel={t('notifications.notchAria')}
         data-testid="notification-notch-switch"
         onCheckedChange={onToggle}
       />
@@ -243,7 +239,8 @@ function BrowserPermissionRow({
   requesting: boolean;
   onRequest: () => void;
 }) {
-  const meta = PERMISSION_META[state];
+  const { t } = useTranslation('settings');
+  const meta = resolvePermissionMeta(t, state);
   return (
     <div className="mbot-shortcut-row">
       <div className="mbot-shortcut-row__left">
@@ -251,7 +248,7 @@ function BrowserPermissionRow({
           <Globe size={15} aria-hidden="true" />
         </span>
         <div className="mbot-shortcut-row__text">
-          <span className="mbot-shortcut-row__title">浏览器通知权限</span>
+          <span className="mbot-shortcut-row__title">{t('notifications.browserPermTitle')}</span>
           <span className="mbot-shortcut-row__desc">{meta.desc}</span>
         </div>
       </div>
@@ -267,7 +264,7 @@ function BrowserPermissionRow({
             data-testid="notification-request-permission-btn"
             onClick={onRequest}
           >
-            授权浏览器通知
+            {t('notifications.authorizeBtn')}
           </Button>
         ) : null}
       </div>
@@ -309,7 +306,7 @@ function useNotificationCardState(daemonBaseUrl: string, enabled: boolean, brows
       const updated = await setNotchIslandEnabled(next);
       if (!updated) {
         setNotchEnabled(prev);
-        showToast({ kind: 'warning', title: '切换刘海灵动岛失败', detail: '未能同步到桌面端配置，已恢复原状态。' });
+        showToast({ kind: 'warning', title: i18n.t('settings:notifications.notchFailedTitle'), detail: i18n.t('settings:notifications.notchFailedDetail') });
         return;
       }
       setDesktopPlatform(updated.platform); setNotchEnabled(updated.notchIslandEnabled ?? next);
@@ -319,6 +316,7 @@ function useNotificationCardState(daemonBaseUrl: string, enabled: boolean, brows
 }
 
 export function NotificationSettingsCard({ browserStateOverride }: NotificationSettingsCardProps) {
+  const { t } = useTranslation('settings');
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const enabled = useNotificationEnabled();
   const mode = useNotificationMode();
@@ -326,19 +324,17 @@ export function NotificationSettingsCard({ browserStateOverride }: NotificationS
   const showNotchRow = state.effectiveState === 'desktop' && (state.desktopPlatform === null || state.desktopPlatform === 'macos');
 
   return (
-    <section className="mbot-settings-card" aria-label="消息通知设置" data-testid="notification-settings-card">
+    <section className="mbot-settings-card" aria-label={t('notifications.ariaLabel')} data-testid="notification-settings-card">
       <div className="mbot-settings-card__head">
         <div>
-          <h3 className="mbot-settings-card__title">消息通知</h3>
+          <h3 className="mbot-settings-card__title">{t('notifications.title')}</h3>
           <p className="mbot-settings-card__desc">
-            {state.effectiveState === 'desktop'
-              ? '由后端统一触发：Desktop 走系统原生通知与 macOS 刘海灵动岛，系统通知不可用时自动播放分层提示音并降级展示。'
-              : '由后端统一触发：网页端优先浏览器通知，并在纯 HTTP/移动端自动降级为标签页提醒。'}
+            {state.effectiveState === 'desktop' ? t('notifications.desktopDesc') : t('notifications.webDesc')}
           </p>
         </div>
         <Button variant="secondary" size="sm" loading={state.testing} data-testid="notification-test-btn" onClick={() => void state.handleSendTest()}>
           <Send size={13} aria-hidden="true" />
-          <span>发送测试通知</span>
+          <span>{t('notifications.sendTestBtn')}</span>
         </Button>
       </div>
       <div className="mbot-shortcut-rows">

@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../import/index.ts.
  */
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, ExternalLink, History } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 import { SessionImportPanel } from '../import/index.ts';
@@ -29,7 +31,7 @@ function extractImportedConversations(conversations: readonly ConversationRecord
     if (!ext.trim()) continue;
     list.push({
       conversationId: conv.id,
-      title: conv.title || `会话 ${ext.slice(0, 8)}`,
+      title: conv.title || i18n.t('settings:imports.defaultConvTitle', { id: ext.slice(0, 8) }),
       shortExtId: ext.trim().slice(0, 8),
     });
   }
@@ -43,11 +45,12 @@ function ImportedRelayShortcutsCard({
   shortcuts: readonly ImportedRelayShortcut[];
   onJump: (id: string) => void;
 }) {
+  const { t } = useTranslation('settings');
   if (shortcuts.length === 0) return null;
   return (
-    <section className="mbot-settings-card mbot-settings-card--compact" aria-label="已入库会话快速打开">
+    <section className="mbot-settings-card mbot-settings-card--compact" aria-label={t('imports.importedCardAria')}>
       <div className="mbot-settings-imported-bar">
-        <span className="mbot-settings-imported-bar__label"><History size={14} /><span>已入库可接力会话：</span></span>
+        <span className="mbot-settings-imported-bar__label"><History size={14} /><span>{t('imports.importedLabel')}</span></span>
         <div className="mbot-settings-imported-bar__chips">
           {shortcuts.map((item) => (
             <button key={item.conversationId} type="button" className="mbot-settings-imported-chip" onClick={() => onJump(item.conversationId)}>
@@ -63,6 +66,7 @@ function ImportedRelayShortcutsCard({
 }
 
 export function InlineSessionImportSection() {
+  const { t } = useTranslation('settings');
   const conversations = useDaemonStore((s) => s.conversations);
   const importedShortcuts = useMemo(() => extractImportedConversations(conversations), [conversations]);
 
@@ -70,15 +74,15 @@ export function InlineSessionImportSection() {
     <div className="mbot-settings-stack">
       <header className="mbot-settings-page-head mbot-settings-page-head--row">
         <div>
-          <h2 className="mbot-settings-page-head__title">会话导入与接力</h2>
-          <p className="mbot-settings-page-head__desc">扫描本机 Antigravity 与 Claude Code 历史轨迹，一键无损入库或接力已有长轨迹会话。</p>
+          <h2 className="mbot-settings-page-head__title">{t('imports.title')}</h2>
+          <p className="mbot-settings-page-head__desc">{t('imports.desc')}</p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => daemonStore.setImportModalOpen(true)}>
-          <ExternalLink size={13} /><span>弹窗视图打开</span>
+          <ExternalLink size={13} /><span>{t('imports.openModalBtn')}</span>
         </Button>
       </header>
       <ImportedRelayShortcutsCard shortcuts={importedShortcuts} onJump={(id) => { daemonStore.setActiveNav('chat'); void daemonStore.selectConversation(id); }} />
-      <section className="mbot-settings-card" aria-label="外部会话扫描面板"><SessionImportPanel /></section>
+      <section className="mbot-settings-card" aria-label={t('imports.panelAria')}><SessionImportPanel /></section>
     </div>
   );
 }

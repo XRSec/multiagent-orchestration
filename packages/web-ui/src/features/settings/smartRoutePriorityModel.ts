@@ -4,6 +4,7 @@
  * Exports/Usage: Export SMART_ROUTE_PRIORITY_PRESET_OPTIONS, formatSmartRoutePriorityLabel, describeSmartRoutePriorityPreset, clampSmartRouteWeight, formatSmartRouteWeightBadge, and payload helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   SmartRoutePriorityPreset,
   SmartRouteRecord,
@@ -22,18 +23,18 @@ export const DEFAULT_SMART_ROUTE_WEIGHT = 50;
 export const SMART_ROUTE_PRIORITY_PRESET_OPTIONS: readonly SmartRoutePriorityPresetOption[] = [
   {
     value: 'speed',
-    label: '极速优先',
-    description: '优先轻量高速模型（Flash/Haiku/Mini/Lite）、低并发租约与更高权重来源，降低等待延迟。',
+    get label() { return i18n.t('providers:routes.priorityPresets.speedLabel'); },
+    get description() { return i18n.t('providers:routes.priorityPresets.speedDesc'); },
   },
   {
     value: 'balanced',
-    label: '均衡默认',
-    description: '按「主力 → 备用 → 兜底」档位优先，同档内综合权重、剩余配额与并发租约均衡调度。',
+    get label() { return i18n.t('providers:routes.priorityPresets.balancedLabel'); },
+    get description() { return i18n.t('providers:routes.priorityPresets.balancedDesc'); },
   },
   {
     value: 'quality',
-    label: '质量优先',
-    description: '优先高阶推理模型（Opus/Pro/Sonnet/Thinking/Max）与高档位高权重来源，保障复杂任务上限。',
+    get label() { return i18n.t('providers:routes.priorityPresets.qualityLabel'); },
+    get description() { return i18n.t('providers:routes.priorityPresets.qualityDesc'); },
   },
 ];
 
@@ -64,7 +65,7 @@ export function clampSmartRouteWeight(weight?: number | null): number {
 }
 
 export function formatSmartRouteWeightBadge(weight?: number | null): string {
-  return `权重 ${clampSmartRouteWeight(weight)}`;
+  return i18n.t('providers:routes.priorityPresets.weightBadge', { weight: clampSmartRouteWeight(weight) });
 }
 
 export function updateRouteSourceWeight(

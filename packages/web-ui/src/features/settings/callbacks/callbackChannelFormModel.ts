@@ -4,6 +4,7 @@
  * Exports/Usage: Export ChannelFormDraft, createEmptyChannelDraft, channelToDraft, buildChannelFromDraft, validateCastorDraft, formatChannelTargetSummary, formatDeliveryTimestamp.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../../../types/index.ts.
  */
+import { getEffectiveUiLocale, i18n } from '../../../i18n/index.ts';
 import type {
   CallbackChannelConfig,
   McpCallbackChannelConfig,
@@ -79,13 +80,13 @@ export function validateCastorDraft(
 ): { ok: true; mcpUrl: string; defaultAccountIndex: number | null } | { ok: false; error: string } {
   const cleanUrl = mcpUrl.trim();
   if (!isValidHttpUrl(cleanUrl)) {
-    return { ok: false, error: 'Castor MCP URL 必须为有效的 http:// 或 https:// 地址。' };
+    return { ok: false, error: i18n.t('settings:callbacks.validation.castorUrlInvalid') };
   }
   const cleanIdx = accountIndexText.trim();
   if (!cleanIdx) return { ok: true, mcpUrl: cleanUrl, defaultAccountIndex: null };
   const parsed = Number(cleanIdx);
   if (!Number.isInteger(parsed) || parsed < 0) {
-    return { ok: false, error: '默认 account_index 必须为非负整数。' };
+    return { ok: false, error: i18n.t('settings:callbacks.validation.accountIndexInvalid') };
   }
   return { ok: true, mcpUrl: cleanUrl, defaultAccountIndex: parsed };
 }
@@ -99,24 +100,24 @@ function parseJsonObjectField(
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ok: false, error: `${fieldName} 必须为 JSON 对象。` };
+      return { ok: false, error: i18n.t('settings:callbacks.validation.jsonObjectErr', { fieldName }) };
     }
     return { ok: true, value: parsed as Record<string, unknown> };
   } catch {
-    return { ok: false, error: `${fieldName} JSON 格式无效。` };
+    return { ok: false, error: i18n.t('settings:callbacks.validation.jsonInvalidErr', { fieldName }) };
   }
 }
 
 function parseHeadersField(
   raw: string,
 ): { ok: true; value?: Record<string, string> } | { ok: false; error: string } {
-  const parsed = parseJsonObjectField(raw, '自定义请求头');
+  const parsed = parseJsonObjectField(raw, i18n.t('settings:callbacks.validation.customHeadersField'));
   if (!parsed.ok) return parsed;
   if (!parsed.value) return { ok: true, value: undefined };
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(parsed.value)) {
     if (typeof v !== 'string') {
-      return { ok: false, error: '自定义请求头的每个值必须为字符串。' };
+      return { ok: false, error: i18n.t('settings:callbacks.validation.headerStringErr') };
     }
     out[k] = v;
   }
@@ -136,7 +137,7 @@ function generateChannelId(name: string, existingIds: ReadonlySet<string>): stri
 
 function buildWebhookChannel(draft: ChannelFormDraft, id: string, name: string): { ok: true; channel: WebhookCallbackChannelConfig } | { ok: false; error: string } {
   const url = draft.url.trim();
-  if (!isValidHttpUrl(url)) return { ok: false, error: 'Webhook URL 必须为有效的 http:// 或 https:// 地址。' };
+  if (!isValidHttpUrl(url)) return { ok: false, error: i18n.t('settings:callbacks.validation.webhookUrlInvalid') };
   const headers = parseHeadersField(draft.headersJson);
   if (!headers.ok) return headers;
   return {
@@ -150,23 +151,23 @@ function buildMcpTransportPart(
 ): { ok: true; fields: Pick<McpCallbackChannelConfig, 'url' | 'headers' | 'command' | 'args'> } | { ok: false; error: string } {
   if (draft.transport === 'http') {
     const url = draft.url.trim();
-    if (!isValidHttpUrl(url)) return { ok: false, error: 'HTTP MCP 通道必须填写有效的 http:// 或 https:// 地址。' };
+    if (!isValidHttpUrl(url)) return { ok: false, error: i18n.t('settings:callbacks.validation.httpMcpUrlInvalid') };
     const headers = parseHeadersField(draft.headersJson);
     if (!headers.ok) return headers;
     return { ok: true, fields: { url, ...(headers.value ? { headers: headers.value } : {}) } };
   }
   const command = draft.command.trim();
-  if (!command) return { ok: false, error: 'Stdio MCP 通道必须填写可执行命令（command）。' };
+  if (!command) return { ok: false, error: i18n.t('settings:callbacks.validation.stdioMcpCmdRequired') };
   const args = draft.argsText.trim() ? draft.argsText.trim().split(/\s+/) : undefined;
   return { ok: true, fields: { command, ...(args ? { args } : {}) } };
 }
 
 function buildMcpChannel(draft: ChannelFormDraft, id: string, name: string): { ok: true; channel: McpCallbackChannelConfig } | { ok: false; error: string } {
   const toolName = draft.toolName.trim();
-  if (!toolName) return { ok: false, error: '请填写要调用的 MCP 工具名称（toolName）。' };
+  if (!toolName) return { ok: false, error: i18n.t('settings:callbacks.validation.mcpToolNameRequired') };
   const transportPart = buildMcpTransportPart(draft);
   if (!transportPart.ok) return transportPart;
-  const template = parseJsonObjectField(draft.argsTemplateJson, '参数模板');
+  const template = parseJsonObjectField(draft.argsTemplateJson, i18n.t('settings:callbacks.validation.templateField'));
   if (!template.ok) return template;
   return {
     ok: true,
@@ -188,7 +189,7 @@ export function buildChannelFromDraft(
   existingChannels: readonly CallbackChannelConfig[],
 ): { ok: true; channel: CallbackChannelConfig } | { ok: false; error: string } {
   const name = draft.name.trim();
-  if (!name) return { ok: false, error: '请填写回调通道名称。' };
+  if (!name) return { ok: false, error: i18n.t('settings:callbacks.validation.channelNameRequired') };
   const existingIds = new Set(existingChannels.map((c) => c.id));
   const id = draft.editingId ?? generateChannelId(name, existingIds);
   return draft.kind === 'webhook' ? buildWebhookChannel(draft, id, name) : buildMcpChannel(draft, id, name);
@@ -207,7 +208,7 @@ export function formatDeliveryTimestamp(iso: string): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso;
   try {
-    return new Date(parsed).toLocaleString('zh-CN', {
+    return new Date(parsed).toLocaleString(getEffectiveUiLocale(), {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',

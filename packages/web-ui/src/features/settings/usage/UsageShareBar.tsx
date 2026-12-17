@@ -5,23 +5,25 @@
  * Prerequisites: React 19, ./usageFormatters.ts, ../../../types/index.ts.
  */
 import { memo, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { UsageTotalsSummary } from '../../../types/index.ts';
 import { buildTokenShareSegments, formatCompactTokens, formatPercent, formatUsd } from './usageFormatters.ts';
 
 export const UsageShareBar = memo(function UsageShareBar({ totals }: { readonly totals: UsageTotalsSummary }) {
+  const { t } = useTranslation('settings');
   const segments = useMemo(() => buildTokenShareSegments(totals), [totals]);
   const visible = useMemo(() => segments.filter((seg) => seg.tokens > 0), [segments]);
 
   return (
     <section className="mbot-usage-card mbot-usage-share" data-testid="usage-share-bar">
       <div className="mbot-usage-section-head">
-        <h3 className="mbot-usage-section-title">Token 构成占比</h3>
+        <h3 className="mbot-usage-section-title">{t('usage.share.title')}</h3>
         <span className="mbot-usage-section-meta mbot-usage-tabular">
-          缓存命中率 {formatPercent(totals.cacheHitRate)} · 预计节省 {formatUsd(totals.cacheSavingsUsd)}
+          {t('usage.share.meta', { hitRate: formatPercent(totals.cacheHitRate), savings: formatUsd(totals.cacheSavingsUsd) })}
         </span>
       </div>
 
-      <div className="mbot-usage-share__track" role="img" aria-label="Token 构成比例条">
+      <div className="mbot-usage-share__track" role="img" aria-label={t('usage.share.trackAria')}>
         {visible.length === 0 ? (
           <div className="mbot-usage-share__empty" />
         ) : (
@@ -36,7 +38,7 @@ export const UsageShareBar = memo(function UsageShareBar({ totals }: { readonly 
         )}
       </div>
 
-      <ul className="mbot-usage-share__legend" aria-label="Token 构成图例">
+      <ul className="mbot-usage-share__legend" aria-label={t('usage.share.legendAria')}>
         {segments.map((seg) => (
           <li key={seg.id} className="mbot-usage-share__legend-item">
             <span className="mbot-usage-share__swatch" style={{ backgroundColor: seg.colorVar }} aria-hidden="true" />

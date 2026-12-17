@@ -6,6 +6,8 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { Eye, EyeOff, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Button, Input, Textarea } from '../../components/ui/index.ts';
 import type { ClaudeProviderModelEntry, ClaudeProviderProfile, EngineRuntimeStatus } from '../../types/index.ts';
 import {
@@ -46,12 +48,12 @@ interface SlotRowConfig {
 }
 
 const SLOT_ROWS: readonly SlotRowConfig[] = [
-  { roleLabel: 'Sonnet', modelKey: 'sonnetModel', nameKey: 'sonnetName', placeholder: 'claude-sonnet-4-5', namePlaceholder: '可选显示名（如 Gemini 4 Neon）' },
-  { roleLabel: 'Opus', modelKey: 'opusModel', nameKey: 'opusName', placeholder: 'claude-opus-4-6', namePlaceholder: '可选显示名（如 Gemini 4 Carbon）' },
-  { roleLabel: 'Fable', modelKey: 'fableModel', nameKey: 'fableName', placeholder: '主推/自定义模型 ID', namePlaceholder: '可选显示名（如 Gemini 4 Hydrogen）' },
-  { roleLabel: 'Haiku', modelKey: 'haikuModel', nameKey: 'haikuName', placeholder: 'claude-haiku-4-5', namePlaceholder: '可选显示名（如 Gemini 3.8 Flash）' },
-  { roleLabel: 'Subagent', modelKey: 'subagentModel', nameKey: 'subagentName', placeholder: 'claude-haiku-4-5', namePlaceholder: '可选子代理显示名' },
-  { roleLabel: '默认兜底模型', modelKey: 'defaultModel', nameKey: 'defaultName', placeholder: 'claude-sonnet-4-5', namePlaceholder: '可选默认显示名', isDefaultRow: true },
+  { roleLabel: 'Sonnet', modelKey: 'sonnetModel', nameKey: 'sonnetName', placeholder: 'claude-sonnet-4-5', get namePlaceholder() { return i18n.t('providers:claude.slots.sonnetNamePlaceholder'); } },
+  { roleLabel: 'Opus', modelKey: 'opusModel', nameKey: 'opusName', placeholder: 'claude-opus-4-6', get namePlaceholder() { return i18n.t('providers:claude.slots.opusNamePlaceholder'); } },
+  { roleLabel: 'Fable', modelKey: 'fableModel', nameKey: 'fableName', get placeholder() { return i18n.t('providers:claude.slots.fableModelPlaceholder'); }, get namePlaceholder() { return i18n.t('providers:claude.slots.fableNamePlaceholder'); } },
+  { roleLabel: 'Haiku', modelKey: 'haikuModel', nameKey: 'haikuName', placeholder: 'claude-haiku-4-5', get namePlaceholder() { return i18n.t('providers:claude.slots.haikuNamePlaceholder'); } },
+  { roleLabel: 'Subagent', modelKey: 'subagentModel', nameKey: 'subagentName', placeholder: 'claude-haiku-4-5', get namePlaceholder() { return i18n.t('providers:claude.slots.subagentNamePlaceholder'); } },
+  { get roleLabel() { return i18n.t('providers:claude.slots.defaultRoleLabel'); }, modelKey: 'defaultModel', nameKey: 'defaultName', placeholder: 'claude-sonnet-4-5', get namePlaceholder() { return i18n.t('providers:claude.slots.defaultNamePlaceholder'); }, isDefaultRow: true },
 ];
 
 function Slot1mCheckbox({
@@ -63,19 +65,20 @@ function Slot1mCheckbox({
   readonly value: string;
   readonly onToggle: (checked: boolean) => void;
 }) {
+  const { t } = useTranslation('providers');
   const checked = hasSlot1mSuffix(value);
   const disabled = value.trim().length === 0;
   return (
     <label
       className={`mbot-slots-1m-row-check${checked ? ' mbot-slots-1m-row-check--active' : ''}${disabled ? ' mbot-slots-1m-row-check--disabled' : ''}`}
-      title={disabled ? '请先填写或选择模型' : checked ? '取消勾选以移除 [1m] 后缀' : '勾选以追加 [1m] 启用 1M 上下文'}
+      title={disabled ? t('claude.slots.requireModelTitle') : checked ? t('claude.slots.remove1mTitle') : t('claude.slots.add1mTitle')}
     >
       <input
         type="checkbox"
         className="mbot-slots-1m-checkbox"
         checked={checked}
         disabled={disabled}
-        aria-label={`${roleLabel} 启用 1M 上下文`}
+        aria-label={t('claude.slots.enable1mRoleAria', { roleLabel })}
         onChange={(e) => onToggle(e.target.checked)}
       />
       <span>1M</span>
@@ -94,6 +97,7 @@ function AllSlots1mCheckbox({
   readonly disabled: boolean;
   readonly onChange: (next: boolean) => void;
 }) {
+  const { t } = useTranslation('providers');
   const inputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (inputRef.current) inputRef.current.indeterminate = indeterminate;
@@ -101,7 +105,7 @@ function AllSlots1mCheckbox({
   return (
     <label
       className={`mbot-slots-1m-head-check${checked ? ' mbot-slots-1m-head-check--active' : ''}${disabled ? ' mbot-slots-1m-head-check--disabled' : ''}`}
-      title={checked ? '取消勾选：移除全部槽位的 [1m] 后缀' : '勾选：为全部非空槽位追加 [1m] 启用 1M 上下文'}
+      title={checked ? t('claude.slots.uncheckAll1mTitle') : t('claude.slots.checkAll1mTitle')}
     >
       <input
         ref={inputRef}
@@ -109,10 +113,10 @@ function AllSlots1mCheckbox({
         className="mbot-slots-1m-checkbox"
         checked={checked}
         disabled={disabled}
-        aria-label="全部槽位启用 1M 上下文"
+        aria-label={t('claude.slots.enable1mAllAria')}
         onChange={(e) => onChange(e.target.checked)}
       />
-      <span>启用 1M</span>
+      <span>{t('claude.slots.enable1mLabel')}</span>
     </label>
   );
 }
@@ -137,6 +141,7 @@ function selectModelIntoSlot(
 }
 
 function ModelSlotMappingRow({ config, value, nameValue, models, prefer1m, onChange, onNameChange }: SlotMappingRowProps) {
+  const { t } = useTranslation('providers');
   const { roleLabel, placeholder, namePlaceholder, isDefaultRow } = config;
   return (
     <div className={`mbot-slots-row${isDefaultRow ? ' mbot-slots-row--default' : ''}`}>
@@ -145,12 +150,12 @@ function ModelSlotMappingRow({ config, value, nameValue, models, prefer1m, onCha
         size="sm"
         value={value}
         placeholder={placeholder}
-        aria-label={`${roleLabel} 实际请求模型`}
+        aria-label={t('claude.slots.actualModelAria', { roleLabel })}
         trailing={<Slot1mCheckbox roleLabel={roleLabel} value={value} onToggle={(checked) => onChange(applySlot1mSuffix(value, checked))} />}
         onChange={(e) => onChange(e.target.value)}
       />
       <div className="mbot-slots-name-group">
-        <Input size="sm" value={nameValue} placeholder={namePlaceholder} aria-label={`${roleLabel} 显示名称`} onChange={(e) => onNameChange(e.target.value)} />
+        <Input size="sm" value={nameValue} placeholder={namePlaceholder} aria-label={t('claude.slots.displayNameAria', { roleLabel })} onChange={(e) => onNameChange(e.target.value)} />
         <SlotModelPickerPopover roleLabel={roleLabel} value={value} models={models} onSelect={(nextId) => selectModelIntoSlot(nextId, value, nameValue, models, prefer1m, onChange, onNameChange)} />
       </div>
     </div>
@@ -169,6 +174,7 @@ function extractSlotModelsRecord(draft: ClaudeProviderDraft): SlotModelsRecord {
 }
 
 export function ClaudeModelSlotsTable({ draft, onPatch }: { readonly draft: ClaudeProviderDraft; readonly onPatch: (patch: Partial<ClaudeProviderDraft>) => void }) {
+  const { t } = useTranslation('providers');
   const sortedModels = useMemo(() => [...draft.models].sort((a, b) => Number(b.enabled) - Number(a.enabled)), [draft.models]);
   const slotModels = extractSlotModelsRecord(draft);
   const hasModels = sortedModels.length > 0;
@@ -178,16 +184,16 @@ export function ClaudeModelSlotsTable({ draft, onPatch }: { readonly draft: Clau
   return (
     <div className="mbot-slots-section">
       <div className="mbot-slots-head">
-        <span className="mbot-cp-section__title">模型槽位映射 (Model Slots)</span>
+        <span className="mbot-cp-section__title">{t('claude.models.slotsTitle')}</span>
         <div className="mbot-slots-head__actions">
           <AllSlots1mCheckbox checked={all1m} indeterminate={any1m && !all1m} disabled={!hasAnySlotValue} onChange={(checked) => onPatch(applyAllSlots1mPatch(slotModels, checked))} />
-          <Button type="button" variant="secondary" size="xs" disabled={!hasModels} title={hasModels ? '根据当前模型列表智能填充全部槽位与显示名称' : '请先拉取或添加至少 1 个模型后再自动填充'} onClick={() => onPatch(autoFillClaudeModelSlotsWithNames(draft.models, draft, { enable1m: all1m || any1m }))}>
-            <Sparkles size={12} /><span>一键自动填充</span>
+          <Button type="button" variant="secondary" size="xs" disabled={!hasModels} title={hasModels ? t('claude.slots.autoFillTitle') : t('claude.slots.autoFillDisabledTitle')} onClick={() => onPatch(autoFillClaudeModelSlotsWithNames(draft.models, draft, { enable1m: all1m || any1m }))}>
+            <Sparkles size={12} /><span>{t('claude.slots.autoFillBtn')}</span>
           </Button>
         </div>
       </div>
-      <div className="mbot-slots-table" role="group" aria-label="模型槽位映射表">
-        <div className="mbot-slots-table__head"><span>模型角色</span><span>实际请求模型</span><span>显示名称</span></div>
+      <div className="mbot-slots-table" role="group" aria-label={t('claude.slots.tableAria')}>
+        <div className="mbot-slots-table__head"><span>{t('claude.slots.colRole')}</span><span>{t('claude.slots.colActualModel')}</span><span>{t('claude.slots.colDisplayName')}</span></div>
         {SLOT_ROWS.map((row) => (
           <ModelSlotMappingRow
             key={row.modelKey}
@@ -212,16 +218,17 @@ export function ProviderConfigSummaryStrip({
   readonly profile: ClaudeProviderProfile;
   readonly claudeStatus: EngineRuntimeStatus;
 }) {
+  const { t } = useTranslation('providers');
   const maskedKey = maskProviderCredential(profile);
-  const cliPath = claudeStatus.customPath ?? claudeStatus.binaryPath ?? 'PATH 自动检测';
+  const cliPath = claudeStatus.customPath ?? claudeStatus.binaryPath ?? t('claude.slots.pathAutoDetect');
   return (
     <div className="mbot-pd-summary-strip">
       <span className="mbot-pd-summary-strip__item">
-        端点：<code className="mbot-eng-preview__mono">{profile.baseUrl || '默认端点'}</code>
+        {t('claude.slots.endpointPrefix')}<code className="mbot-eng-preview__mono">{profile.baseUrl || t('claude.slots.defaultEndpoint')}</code>
       </span>
       {maskedKey ? (
         <span className="mbot-pd-summary-strip__item">
-          凭证：<code className="mbot-eng-preview__mono">{maskedKey}</code>
+          {t('claude.slots.credentialPrefix')}<code className="mbot-eng-preview__mono">{maskedKey}</code>
         </span>
       ) : null}
       <span className="mbot-pd-summary-strip__item">
@@ -242,25 +249,26 @@ function ProviderPrimaryConfigFields({
   readonly onToggleSecrets: () => void;
   readonly onPatch: (patch: Partial<ClaudeProviderDraft>) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-cp-form-grid">
       <label className="mbot-cp-field">
-        <span className="mbot-cp-field__label">名称 *</span>
+        <span className="mbot-cp-field__label">{t('claude.editor.nameLabel')}</span>
         <Input size="sm" value={draft.name} onChange={(e) => onPatch({ name: e.target.value })} />
       </label>
       <label className="mbot-cp-field">
-        <span className="mbot-cp-field__label">Base URL *</span>
-        <Input size="sm" value={draft.baseUrl} placeholder="https://api.example.com" onChange={(e) => onPatch({ baseUrl: e.target.value })} />
+        <span className="mbot-cp-field__label">{t('claude.editor.baseUrlLabel')}</span>
+        <Input size="sm" value={draft.baseUrl} placeholder={t('claude.editor.baseUrlPlaceholder')} onChange={(e) => onPatch({ baseUrl: e.target.value })} />
       </label>
       <label className="mbot-cp-field mbot-cp-field--full">
-        <span className="mbot-cp-field__label">API Key / Auth Token</span>
+        <span className="mbot-cp-field__label">{t('claude.editor.credentialLabel')}</span>
         <Input
           size="sm"
           type={showSecrets ? 'text' : 'password'}
           value={draft.authToken}
-          placeholder="sk-ant-... 或 Bearer Token"
+          placeholder={t('claude.editor.credentialPlaceholder')}
           trailing={(
-            <button type="button" className="mbot-cp-eye-btn" onClick={onToggleSecrets} aria-label={showSecrets ? '隐藏凭证' : '显示凭证'}>
+            <button type="button" className="mbot-cp-eye-btn" onClick={onToggleSecrets} aria-label={showSecrets ? t('claude.editor.hideCredentialAria') : t('claude.editor.showCredentialAria')}>
               {showSecrets ? <EyeOff size={13} /> : <Eye size={13} />}
             </button>
           )}
@@ -280,24 +288,25 @@ function ProviderAdvancedConfigDetails({
   readonly showSecrets: boolean;
   readonly onPatch: (patch: Partial<ClaudeProviderDraft>) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <details className="mbot-cp-accordion">
       <summary className="mbot-cp-accordion__summary">
         <SlidersHorizontal size={13} />
-        <span>高级选项：模型槽位与 Headers</span>
+        <span>{t('claude.slots.advancedSummary')}</span>
       </summary>
       <div className="mbot-cp-accordion__body">
         <div className="mbot-cp-form-grid">
           <label className="mbot-cp-field">
-            <span className="mbot-cp-field__label">备用 Key（ANTHROPIC_API_KEY）</span>
+            <span className="mbot-cp-field__label">{t('claude.slots.fallbackKeyLabel')}</span>
             <Input size="sm" type={showSecrets ? 'text' : 'password'} value={draft.apiKey} onChange={(e) => onPatch({ apiKey: e.target.value })} />
           </label>
           <label className="mbot-cp-field">
-            <span className="mbot-cp-field__label">站点链接（可选）</span>
+            <span className="mbot-cp-field__label">{t('claude.editor.websiteLabel')}</span>
             <Input size="sm" value={draft.websiteUrl} onChange={(e) => onPatch({ websiteUrl: e.target.value })} />
           </label>
           <label className="mbot-cp-field mbot-cp-field--full">
-            <span className="mbot-cp-field__label">自定义请求头（每行 Header: Value）</span>
+            <span className="mbot-cp-field__label">{t('claude.editor.headersLabel')}</span>
             <Textarea rows={2} value={draft.customHeadersText} style={{ minHeight: 54, fontFamily: 'var(--font-mono)', fontSize: 12 }} onChange={(e) => onPatch({ customHeadersText: e.target.value })} />
           </label>
         </div>
@@ -321,14 +330,15 @@ export interface ProviderConfigEditPanelProps {
 }
 
 export function ProviderConfigEditPanel(props: ProviderConfigEditPanelProps) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-pd-config-box">
       <ProviderPrimaryConfigFields draft={props.draft} showSecrets={props.showSecrets} onToggleSecrets={props.onToggleSecrets} onPatch={props.onPatch} />
-      <BinaryPathEditorRow status={props.claudeStatus} saving={props.enginesSaving} label="Claude CLI 路径" onSavePath={(p) => void props.onSaveCustomPath(p)} />
+      <BinaryPathEditorRow status={props.claudeStatus} saving={props.enginesSaving} label={t('claude.slots.cliPathLabel')} onSavePath={(p) => void props.onSaveCustomPath(p)} />
       <ProviderAdvancedConfigDetails draft={props.draft} showSecrets={props.showSecrets} onPatch={props.onPatch} />
       <div className="mbot-cp-editor__actions">
-        <Button type="button" variant="ghost" size="sm" disabled={props.saving} onClick={props.onCancel}>取消</Button>
-        <Button type="button" variant="cta" size="sm" loading={props.saving} onClick={props.onSave}>保存配置</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={props.saving} onClick={props.onCancel}>{t('common.actions.cancel')}</Button>
+        <Button type="button" variant="cta" size="sm" loading={props.saving} onClick={props.onSave}>{t('common.actions.saveConfig')}</Button>
       </div>
     </div>
   );

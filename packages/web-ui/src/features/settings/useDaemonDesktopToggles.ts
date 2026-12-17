@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../utils/desktopBridge.ts.
  */
 import { useEffect, useState } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import {
   getDesktopStatus,
   setKeepBrokerAlive,
@@ -35,10 +36,12 @@ export function resolveDesktopTogglesFromStatus(
   };
 }
 
-const TOGGLE_FEEDBACK: Record<DesktopToggleKey, readonly [string, string]> = {
-  keepDaemonAlive: ['退出 MBot 后将保持 Daemon 继续运行。', '退出 MBot 时将自动停止内置 Daemon。'],
-  keepBrokerAlive: ['退出 MBot 后将保持 Harness 守护继续运行。', '退出 MBot 时将自动停止 Harness 守护 (Broker)。'],
-};
+function resolveToggleFeedback(key: DesktopToggleKey, enabled: boolean): string {
+  if (key === 'keepDaemonAlive') {
+    return i18n.t(enabled ? 'settings:daemon.desktopToggles.keepDaemonOn' : 'settings:daemon.desktopToggles.keepDaemonOff');
+  }
+  return i18n.t(enabled ? 'settings:daemon.desktopToggles.keepBrokerOn' : 'settings:daemon.desktopToggles.keepBrokerOff');
+}
 
 const TOGGLE_INVOKER: Record<DesktopToggleKey, (enabled: boolean) => Promise<DesktopStatusSnapshot | null>> = {
   keepDaemonAlive: (enabled) => setKeepDaemonAlive(enabled),
@@ -71,13 +74,12 @@ export function useDaemonDesktopToggles(
     const updated = await TOGGLE_INVOKER[key](next);
     setToggleBusy(false);
     if (!updated) {
-      onError('无法保存桌面端运行策略，请确认 Tauri 进程状态。');
+      onError(i18n.t('settings:daemon.desktopToggles.saveError'));
       return;
     }
     const nextState = resolveDesktopTogglesFromStatus(updated, { ...toggles, [key]: next });
     setToggles(nextState);
-    const [onMsg, offMsg] = TOGGLE_FEEDBACK[key];
-    onFeedback(nextState[key] ? onMsg : offMsg);
+    onFeedback(resolveToggleFeedback(key, nextState[key]));
   };
 
   return {

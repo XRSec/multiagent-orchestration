@@ -1,11 +1,12 @@
 /**
- * Purpose: Unified Available Models Catalog overview table in Settings -> 模型供应商 with refresh & engine filters.
+ * Purpose: Unified Available Models Catalog overview table in Settings -> Model Providers with refresh & engine filters.
  * Context: Orders regular direct models before Orchestrator (Carbon/Neon/Argon) models and merges Claude available models.
  * Exports/Usage: Export ModelsCatalogTable from './ModelsCatalogTable.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/index.ts.
  */
 import { useMemo, useState } from 'react';
 import { RefreshCw, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, SegmentedControl, type SegmentedOption } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { CatalogModelEntry, HarnessId } from '../../types/index.ts';
@@ -14,6 +15,7 @@ import { resolveActiveCustomProviderName } from '../model-selector/modelSelector
 import { isClaudeHarnessAvailable, shouldShowClaudeCatalogTab } from './providerAvailability.ts';
 
 function ModelCatalogRow({ model }: { model: CatalogModelEntry }) {
+  const { t } = useTranslation('providers');
   const sourceLabel = model.providerName || (model.engine === 'agy' ? 'Antigravity' : 'Claude Code');
   return (
     <tr className={model.available ? '' : 'mbot-mcat-row--offline'}>
@@ -45,7 +47,7 @@ function ModelCatalogRow({ model }: { model: CatalogModelEntry }) {
       </td>
       <td>
         <Badge tone={model.available ? 'ok' : 'neutral'} size="xs">
-          {model.available ? '可用' : '未就绪'}
+          {model.available ? t('common.status.available') : t('common.status.notReady')}
         </Badge>
       </td>
     </tr>
@@ -69,16 +71,17 @@ function ModelsCatalogHeader({
   loading,
   onRefresh,
 }: ModelsCatalogHeaderProps) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-settings-card__head mbot-mcat-head">
       <div>
-        <h3 className="mbot-settings-card__title">可用模型目录 ({modelCount})</h3>
-        <p className="mbot-settings-card__desc">常规直连模型优先排列，Orchestrator 编排模型置于尾部，合并展示 Antigravity 与当前已启用提供商的可用模型及推理强度档位。</p>
+        <h3 className="mbot-settings-card__title">{t('catalog.title', { count: modelCount })}</h3>
+        <p className="mbot-settings-card__desc">{t('catalog.desc')}</p>
       </div>
       <div className="mbot-mcat-controls">
-        <SegmentedControl size="xs" ariaLabel="模型引擎筛选" options={engineFilterOptions} value={engineFilter} onChange={onFilterChange} />
+        <SegmentedControl size="xs" ariaLabel={t('catalog.engineFilterAria')} options={engineFilterOptions} value={engineFilter} onChange={onFilterChange} />
         <Button type="button" variant="secondary" size="sm" loading={loading} onClick={onRefresh}>
-          {!loading ? <RefreshCw size={13} /> : null}<span>刷新模型列表</span>
+          {!loading ? <RefreshCw size={13} /> : null}<span>{t('catalog.refreshList')}</span>
         </Button>
       </div>
     </div>
@@ -86,16 +89,15 @@ function ModelsCatalogHeader({
 }
 
 function ModelsCatalogBody({ models }: { models: readonly CatalogModelEntry[] }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-mcat-table-wrap">
       <table className="mbot-mcat-table">
-        <thead><tr><th>模型名称</th><th>Model ID</th><th>归属提供商 / 引擎</th><th>支持的推理强度</th><th>状态</th></tr></thead>
+        <thead><tr><th>{t('catalog.colName')}</th><th>{t('catalog.colId')}</th><th>{t('catalog.colProvider')}</th><th>{t('catalog.colEffort')}</th><th>{t('catalog.colStatus')}</th></tr></thead>
         <tbody>
           {models.length === 0 ? (
             <tr>
-              <td colSpan={5} className="mbot-mcat-empty">
-                暂无可用模型。若已启用自定义提供商，请在提供商配置中添加或拉取模型后刷新目录。
-              </td>
+              <td colSpan={5} className="mbot-mcat-empty">{t('catalog.empty')}</td>
             </tr>
           ) : (
             models.map((m) => <ModelCatalogRow key={`${m.engine}:${m.id}`} model={m} />)
@@ -107,6 +109,7 @@ function ModelsCatalogBody({ models }: { models: readonly CatalogModelEntry[] })
 }
 
 export function ModelsCatalogTable() {
+  const { t } = useTranslation('providers');
   const catalog = useDaemonStore((s) => s.modelsCatalog);
   const loading = useDaemonStore((s) => s.modelsLoading);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
@@ -130,21 +133,21 @@ export function ModelsCatalogTable() {
   );
   const engineFilterOptions: readonly SegmentedOption<HarnessId | 'all'>[] = useMemo(() => {
     const opts: SegmentedOption<HarnessId | 'all'>[] = [
-      { value: 'all', label: '全部引擎' },
+      { value: 'all', label: t('catalog.allEngines') },
       { value: 'agy', label: 'Antigravity' },
     ];
     if (showClaudeTab) opts.push({ value: 'claude-code', label: customProviderName ?? 'Claude Code' });
     return opts;
-  }, [showClaudeTab, customProviderName]);
+  }, [showClaudeTab, customProviderName, t]);
 
   const handleRefresh = async (): Promise<void> => {
     setRefreshErr(null);
     try { await daemonStore.refreshModelsCatalog(true); }
-    catch (err) { setRefreshErr(err instanceof Error ? err.message : '刷新模型列表失败。'); }
+    catch (err) { setRefreshErr(err instanceof Error ? err.message : t('catalog.refreshFailed')); }
   };
 
   return (
-    <section className="mbot-settings-card" aria-label="可用模型总览表">
+    <section className="mbot-settings-card" aria-label={t('catalog.cardAria')}>
       <ModelsCatalogHeader
         modelCount={models.length}
         engineFilterOptions={engineFilterOptions}

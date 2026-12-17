@@ -1,10 +1,11 @@
 /**
  * Purpose: Dedicated Paseo-style Daemon & Runtime settings page replacing nested diagnostics boxes.
- * Context: Houses header status pills, 3 flat hairline-grouped sections (Daemon, 代理运行时, 危险区域), log copy/open, and runtime modals.
+ * Context: Houses header status pills, 3 flat hairline-grouped sections (Daemon, Agent Runtime, Danger Zone), log copy/open, and runtime modals.
  * Exports/Usage: Export DaemonSettingsSection from './DaemonSettingsSection.tsx'.
  * Prerequisites: React 19, lucide-react, ../../api/runtimeControlClient.ts, ../../store/daemonStore.ts, ../file-viewer/fileViewerStore.ts.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Check, Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import { DaemonApiError } from '../../api/daemonClient.ts';
 import {
@@ -14,9 +15,11 @@ import {
   waitForDaemonHealthRecovery,
 } from '../../api/runtimeControlClient.ts';
 import { Button, Input, Switch } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { LOCAL_SERVER_ID, useServerProfilesStore } from '../../store/serverProfilesStore.ts';
 import type { ConnectionStatus, DaemonHealthSnapshot, IdleReleaseSettings } from '../../types/index.ts';
+import { isPureRemoteClient } from '../../utils/clientCapabilities.ts';
 import {
   isTauriDesktopRuntime,
   restartDaemon,
@@ -25,28 +28,24 @@ import {
 import { openFileViewer } from '../file-viewer/fileViewerStore.ts';
 import { useDaemonUrlForm } from '../sidebar/DaemonBrokerDiagnosticsPanel.tsx';
 import { RUNTIME_SUPERVISOR_COPY, shouldConfirmBrokerRestart } from '../sidebar/runtimeProcessControlModel.ts';
+import { DaemonHostBanner } from './DaemonHostBanner.tsx';
 import {
-  DaemonBrokerRestartDialog,
-  DaemonFullStatusDialog,
-  IdleReleaseEditDialog,
-  copyTextToClipboard,
-} from './DaemonSettingsDialogs.tsx';
+  AgentRuntimeGroup,
+  DaemonHeader,
+  DaemonModalsHost,
+  DaemonRow,
+  DangerZoneGroup,
+} from './DaemonSettingsCards.tsx';
+import { copyTextToClipboard } from './DaemonSettingsDialogs.tsx';
 import {
   buildToggledIdleReleasePolicy,
-  formatDaemonEndpoint,
   formatDaemonExampleUrl,
-  formatDaemonVersion,
-  formatIdleReleaseSummary,
   isIdleReleaseEnabled,
-  resolveBrokerRuntimeState,
-  resolveDaemonConnectionPill,
   resolveDaemonLogPath,
   resolveDaemonRuntimeState,
 } from './daemonSettingsModel.ts';
-import { isPureRemoteClient } from '../../utils/clientCapabilities.ts';
-import { DaemonHostBanner } from './DaemonHostBanner.tsx';
-import { useDaemonDesktopToggles } from './useDaemonDesktopToggles.ts';
 import { ServerUpdateSection } from './ServerUpdateSection.tsx';
+import { useDaemonDesktopToggles } from './useDaemonDesktopToggles.ts';
 import './daemonSettings.css';
 
 type BrokerRestartOutcome =
@@ -74,7 +73,7 @@ async function runDesktopBrokerRestartFallback(force: boolean, originalErr: unkn
   const desktopRes = await restartDesktopBroker(force);
   if (!desktopRes) throw originalErr;
   if (!force && desktopRes.conflict) return { kind: 'conflict', activeSessions: desktopRes.activeSessions };
-  if (!desktopRes.restarted) throw new Error(desktopRes.message || '重启 Broker 失败。');
+  if (!desktopRes.restarted) throw new Error(desktopRes.message || i18n.t('settings:daemon.danger.restartBrokerFallbackErr'));
   return { kind: 'restarted', message: RUNTIME_SUPERVISOR_COPY.brokerRestartSuccess(desktopRes.brokerPid) };
 }
 
@@ -168,7 +167,7 @@ function useIdleReleaseToggle(idleRelease: IdleReleaseSettings, onFeedback: (msg
     try {
       await daemonStore.saveSettings({ idleRelease: patch });
     } catch (err) {
-      onError(err instanceof Error ? err.message : '保存空闲释放策略失败。');
+      onError(err instanceof Error ? err.message : i18n.t('settings:daemon.runtime.saveIdleError'));
     }
   };
 
@@ -177,35 +176,6 @@ function useIdleReleaseToggle(idleRelease: IdleReleaseSettings, onFeedback: (msg
   };
 
   return { enabled: isIdleReleaseEnabled(idleRelease), persist, toggleMaster };
-}
-
-function DaemonHeader({ connectionStatus, daemonBaseUrl, health }: { readonly connectionStatus: ConnectionStatus; readonly daemonBaseUrl: string; readonly health: DaemonHealthSnapshot | null }) {
-  const pill = resolveDaemonConnectionPill(connectionStatus);
-  return (
-    <header className="mbot-daemon-header">
-      <h2 className="mbot-daemon-header__title">守护进程</h2>
-      <div className="mbot-daemon-pills" aria-label="守护进程运行摘要">
-        <span className={`mbot-daemon-pill mbot-daemon-pill--${pill.tone}`} data-testid="daemon-status-pill">
-          <span className={`mbot-daemon-pill__dot${pill.pulse ? ' mbot-thinking-pulse' : ''}`} aria-hidden="true" />
-          <span>{pill.label}</span>
-        </span>
-        <span className="mbot-daemon-pill mbot-daemon-pill--mono" data-testid="daemon-endpoint-pill">{formatDaemonEndpoint(daemonBaseUrl, health)}</span>
-        <span className="mbot-daemon-pill mbot-daemon-pill--mono" data-testid="daemon-version-pill">{formatDaemonVersion(health)}</span>
-      </div>
-    </header>
-  );
-}
-
-function DaemonRow({ title, subtitle, subtitleMono = false, children }: { readonly title: string; readonly subtitle: string; readonly subtitleMono?: boolean; readonly children: ReactNode }) {
-  return (
-    <div className="mbot-daemon-row">
-      <div className="mbot-daemon-row__main">
-        <div className="mbot-daemon-row__title">{title}</div>
-        <div className={`mbot-daemon-row__sub${subtitleMono ? ' mbot-daemon-mono' : ''}`}>{subtitle}</div>
-      </div>
-      <div className="mbot-daemon-row__right">{children}</div>
-    </div>
-  );
 }
 
 function DaemonAdvancedUrlPanel({
@@ -219,17 +189,18 @@ function DaemonAdvancedUrlPanel({
   readonly health: DaemonHealthSnapshot | null;
   readonly configuredPort?: number | null;
 }) {
+  const { t } = useTranslation('settings');
   const form = useDaemonUrlForm(daemonBaseUrl, open);
   if (!open) return null;
   const exampleUrl = formatDaemonExampleUrl(health, configuredPort);
   return (
     <form className="mbot-daemon-advanced" onSubmit={(e) => void form.applyUrl(e)} data-testid="daemon-advanced-panel">
       <div className="mbot-daemon-advanced__row">
-        <Input size="sm" value={form.urlInput} onChange={(e) => form.setUrlInput(e.target.value)} placeholder={`例如 ${exampleUrl}（留空使用同源 /api 代理）`} aria-label="自定义 Daemon URL" />
-        <Button type="submit" variant="cta" size="sm" loading={form.submitting}>保存并连接</Button>
+        <Input size="sm" value={form.urlInput} onChange={(e) => form.setUrlInput(e.target.value)} placeholder={t('daemon.primary.urlPlaceholder', { exampleUrl })} aria-label={t('daemon.primary.urlAria')} />
+        <Button type="submit" variant="cta" size="sm" loading={form.submitting}>{t('daemon.primary.saveConnectBtn')}</Button>
       </div>
       {form.formError ? <div className="mbot-daemon-inline-error" role="alert">{form.formError}</div> : null}
-      {form.savedOk ? <div className="mbot-daemon-inline-ok" role="status">连接状态已更新</div> : null}
+      {form.savedOk ? <div className="mbot-daemon-inline-ok" role="status">{t('daemon.primary.savedOk')}</div> : null}
     </form>
   );
 }
@@ -258,178 +229,67 @@ function DaemonLifecycleToggleOrNotice(props: {
   readonly toggleBusy: boolean;
   readonly onToggleKeepDaemon: (next: boolean) => void;
 }) {
+  const { t } = useTranslation('settings');
   if (props.isRemote) {
     return (
       <div className="mbot-daemon-row" data-testid="remote-daemon-lifecycle-notice">
         <div className="mbot-daemon-row__main">
-          <div className="mbot-daemon-row__title">远程服务独立常驻</div>
-          <div className="mbot-daemon-row__sub">当前已连接远程服务器：服务端独立常驻运行，关闭本机 App 不会停止远端服务</div>
+          <div className="mbot-daemon-row__title">{t('daemon.primary.remotePersistTitle')}</div>
+          <div className="mbot-daemon-row__sub">{t('daemon.primary.remotePersistSub')}</div>
         </div>
       </div>
     );
   }
   return (
-    <DaemonRow title="退出后保持 Daemon 运行" subtitle="退出 MBot 后 Daemon 会继续运行">
-      <Switch data-testid="toggle-keep-daemon-alive" checked={props.keepDaemonAlive} disabled={!props.isDesktop || props.toggleBusy} ariaLabel="退出后保持 Daemon 运行" onCheckedChange={props.onToggleKeepDaemon} />
+    <DaemonRow title={t('daemon.primary.keepAliveTitle')} subtitle={t('daemon.primary.keepAliveSub')}>
+      <Switch data-testid="toggle-keep-daemon-alive" checked={props.keepDaemonAlive} disabled={!props.isDesktop || props.toggleBusy} ariaLabel={t('daemon.primary.keepAliveTitle')} onCheckedChange={props.onToggleKeepDaemon} />
     </DaemonRow>
   );
 }
 
 function DaemonPrimaryGroup(props: DaemonPrimaryGroupProps) {
+  const { t } = useTranslation('settings');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const configuredPort = useDaemonStore((s) => s.settings.remoteAccess?.listenPort);
   const daemonMeta = resolveDaemonRuntimeState(props.connectionStatus, props.health);
-  const statusSubtitle = props.isRemote ? '这里显示当前连接的远程服务器 Daemon 状态' : '这里显示当前连接的内置桌面 Daemon 状态';
+  const statusSubtitle = props.isRemote ? t('daemon.primary.statusRemoteSub') : t('daemon.primary.statusLocalSub');
 
   return (
-    <section className="mbot-daemon-group" aria-label="Daemon">
+    <section className="mbot-daemon-group" aria-label={t('daemon.primary.groupTitle')}>
       <div className="mbot-daemon-group__head">
-        <h3 className="mbot-daemon-group__title">Daemon</h3>
+        <h3 className="mbot-daemon-group__title">{t('daemon.primary.groupTitle')}</h3>
         <button type="button" className="mbot-daemon-link-btn" aria-expanded={advancedOpen} data-testid="daemon-advanced-toggle" onClick={() => setAdvancedOpen((v) => !v)}>
-          <span>高级设置</span><ArrowUpRight size={13} aria-hidden="true" />
+          <span>{t('daemon.primary.advancedToggle')}</span><ArrowUpRight size={13} aria-hidden="true" />
         </button>
       </div>
       <DaemonAdvancedUrlPanel daemonBaseUrl={props.daemonBaseUrl} open={advancedOpen} health={props.health} configuredPort={configuredPort} />
       <div className="mbot-daemon-list">
-        <DaemonRow title="状态" subtitle={statusSubtitle}>
+        <DaemonRow title={t('daemon.primary.statusTitle')} subtitle={statusSubtitle}>
           <div className="mbot-daemon-metric-stack">
             <span className={`mbot-daemon-state${daemonMeta.isRunning ? ' mbot-daemon-state--ok' : ' mbot-daemon-state--off'}`}>{daemonMeta.stateText}</span>
             <span className="mbot-daemon-meta mbot-daemon-mono">PID {daemonMeta.pidText}</span>
           </div>
           <Button type="button" variant={daemonMeta.isRunning ? 'ghost' : 'secondary'} size="sm" data-testid="daemon-reconnect-btn" loading={props.reconnecting} onClick={props.onReconnectNow}>
             <RefreshCw size={13} aria-hidden="true" />
-            <span>{daemonMeta.isRunning ? '重新连接' : '立即重连'}</span>
+            <span>{daemonMeta.isRunning ? t('daemon.primary.reconnectBtn') : t('daemon.primary.reconnectNowBtn')}</span>
           </Button>
         </DaemonRow>
         <DaemonLifecycleToggleOrNotice isRemote={props.isRemote} isDesktop={props.isDesktop} keepDaemonAlive={props.keepDaemonAlive} toggleBusy={props.toggleBusy} onToggleKeepDaemon={props.onToggleKeepDaemon} />
-        <DaemonRow title="日志文件" subtitle={props.logPath} subtitleMono>
+        <DaemonRow title={t('daemon.primary.logFileTitle')} subtitle={props.logPath} subtitleMono>
           <Button type="button" variant="secondary" size="sm" data-testid="copy-log-path-btn" onClick={props.onCopyLogPath}>
-            {props.copiedPath ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}<span>{props.copiedPath ? '已复制' : '复制路径'}</span>
+            {props.copiedPath ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}<span>{props.copiedPath ? t('daemon.primary.copiedBtn') : t('daemon.primary.copyPathBtn')}</span>
           </Button>
           {!props.isRemote ? (
             <Button type="button" variant="secondary" size="sm" data-testid="open-log-btn" onClick={() => openFileViewer({ filePath: props.logPath })}>
-              <ExternalLink size={13} aria-hidden="true" /><span>打开日志</span>
+              <ExternalLink size={13} aria-hidden="true" /><span>{t('daemon.primary.openLogBtn')}</span>
             </Button>
           ) : null}
         </DaemonRow>
-        <DaemonRow title="完整状态" subtitle="查看 Daemon、Broker 与活跃会话的实时诊断快照">
-          <Button type="button" variant="secondary" size="sm" data-testid="view-full-status-btn" onClick={props.onOpenStatusDialog}>查看状态</Button>
+        <DaemonRow title={t('daemon.primary.fullStatusTitle')} subtitle={t('daemon.primary.fullStatusSub')}>
+          <Button type="button" variant="secondary" size="sm" data-testid="view-full-status-btn" onClick={props.onOpenStatusDialog}>{t('daemon.primary.viewStatusBtn')}</Button>
         </DaemonRow>
       </div>
     </section>
-  );
-}
-
-function AgentRuntimeGroup(props: {
-  readonly health: DaemonHealthSnapshot | null;
-  readonly isDesktop: boolean;
-  readonly isRemote: boolean;
-  readonly keepBrokerAlive: boolean;
-  readonly toggleBusy: boolean;
-  readonly idleRelease: IdleReleaseSettings;
-  readonly idleEnabled: boolean;
-  readonly settingsSaving: boolean;
-  readonly onToggleKeepBroker: (next: boolean) => void;
-  readonly onEditIdle: () => void;
-  readonly onToggleIdle: (next: boolean) => void;
-}) {
-  const brokerMeta = resolveBrokerRuntimeState(props.health);
-  return (
-    <section className="mbot-daemon-group" aria-label="代理运行时">
-      <div className="mbot-daemon-group__head"><h3 className="mbot-daemon-group__title">代理运行时</h3></div>
-      <div className="mbot-daemon-list">
-        <DaemonRow title="Harness 守护 (Broker)" subtitle="独立托管全部 Agent 会话，Daemon 重启时不中断">
-          <div className="mbot-daemon-metric-stack">
-            <span className={`mbot-daemon-state${brokerMeta.stateText === 'running' ? ' mbot-daemon-state--ok' : ''}`}>{brokerMeta.stateText}</span>
-            <span className="mbot-daemon-meta mbot-daemon-mono">PID {brokerMeta.pidText} · {brokerMeta.sessionsText}</span>
-          </div>
-        </DaemonRow>
-        {!props.isRemote ? (
-          <DaemonRow title="退出后保持 Harness 守护运行" subtitle="退出 MBot 后 Harness 守护 (Broker) 与活跃 Agent 会话会继续运行">
-            <Switch data-testid="toggle-keep-broker-alive" checked={props.keepBrokerAlive} disabled={!props.isDesktop || props.toggleBusy} ariaLabel="退出后保持 Harness 守护运行" onCheckedChange={props.onToggleKeepBroker} />
-          </DaemonRow>
-        ) : null}
-        <DaemonRow title="释放空闲 Agent" subtitle={formatIdleReleaseSummary(props.idleRelease)}>
-          <Button type="button" variant="secondary" size="sm" data-testid="edit-idle-release-btn" onClick={props.onEditIdle}>编辑</Button>
-          <Switch checked={props.idleEnabled} disabled={props.settingsSaving} ariaLabel="释放空闲 Agent" onCheckedChange={props.onToggleIdle} />
-        </DaemonRow>
-      </div>
-    </section>
-  );
-}
-
-function DangerZoneGroup(props: { readonly daemonBusy: boolean; readonly brokerBusy: boolean; readonly onRestartDaemon: () => void; readonly onRestartBroker: () => void }) {
-  return (
-    <section className="mbot-daemon-group" aria-label="危险区域">
-      <div className="mbot-daemon-group__head"><h3 className="mbot-daemon-group__title mbot-daemon-group__title--danger">危险区域</h3></div>
-      <div className="mbot-daemon-list mbot-daemon-list--danger">
-        <DaemonRow title="重启 Daemon" subtitle="重启 Daemon 进程，应用会自动重新连接且保留活跃会话">
-          <Button type="button" variant="secondary" size="sm" data-testid="restart-daemon-btn" loading={props.daemonBusy} disabled={props.brokerBusy} onClick={props.onRestartDaemon}>重启</Button>
-        </DaemonRow>
-        <DaemonRow title="重启 Harness 守护" subtitle="重启底层守护进程的同时关闭所有活跃 Agent 会话">
-          <Button type="button" variant="danger" size="sm" data-testid="restart-broker-btn" loading={props.brokerBusy} disabled={props.daemonBusy} onClick={props.onRestartBroker}>重启并关闭会话</Button>
-        </DaemonRow>
-      </div>
-    </section>
-  );
-}
-
-function ConnectedDaemonFullStatusDialog(props: {
-  readonly onClose: () => void;
-  readonly connectionStatus: ConnectionStatus;
-  readonly daemonBaseUrl: string;
-  readonly health: DaemonHealthSnapshot | null;
-  readonly partnerCount: number;
-  readonly idleRelease: IdleReleaseSettings;
-}) {
-  const latestSeq = useDaemonStore((s) => s.latestSeq);
-  return (
-    <DaemonFullStatusDialog
-      open
-      onClose={props.onClose}
-      connectionStatus={props.connectionStatus}
-      daemonBaseUrl={props.daemonBaseUrl}
-      health={props.health}
-      latestSeq={latestSeq}
-      partnerCount={props.partnerCount}
-      idleRelease={props.idleRelease}
-    />
-  );
-}
-
-function DaemonModalsHost(props: {
-  readonly statusDialogOpen: boolean;
-  readonly idleDialogOpen: boolean;
-  readonly onCloseStatus: () => void;
-  readonly onCloseIdle: () => void;
-  readonly connectionStatus: ConnectionStatus;
-  readonly daemonBaseUrl: string;
-  readonly health: DaemonHealthSnapshot | null;
-  readonly partnerCount: number;
-  readonly idleRelease: IdleReleaseSettings;
-  readonly settingsSaving: boolean;
-  readonly onUpdateIdle: (patch: Partial<IdleReleaseSettings>) => void;
-  readonly confirmOpen: boolean;
-  readonly confirmActiveSessions: number;
-  readonly brokerBusy: boolean;
-  readonly onCancelConfirm: () => void;
-  readonly onConfirmBroker: () => void;
-}) {
-  return (
-    <>
-      {props.statusDialogOpen ? (
-        <ConnectedDaemonFullStatusDialog
-          onClose={props.onCloseStatus}
-          connectionStatus={props.connectionStatus}
-          daemonBaseUrl={props.daemonBaseUrl}
-          health={props.health}
-          partnerCount={props.partnerCount}
-          idleRelease={props.idleRelease}
-        />
-      ) : null}
-      <IdleReleaseEditDialog open={props.idleDialogOpen} onClose={props.onCloseIdle} idleRelease={props.idleRelease} disabled={props.settingsSaving} onUpdate={props.onUpdateIdle} />
-      <DaemonBrokerRestartDialog open={props.confirmOpen} activeSessions={props.confirmActiveSessions} busy={props.brokerBusy} onCancel={props.onCancelConfirm} onConfirm={props.onConfirmBroker} />
-    </>
   );
 }
 
@@ -475,7 +335,7 @@ export function DaemonSettingsSection() {
   };
 
   const handleCopyLogPath = async (): Promise<void> => {
-    if (!(await copyTextToClipboard(logPath))) { setErrorMsg('无法写入剪贴板，请手动复制日志路径。'); return; }
+    if (!(await copyTextToClipboard(logPath))) { setErrorMsg(i18n.t('settings:daemon.primary.copyLogError')); return; }
     setCopiedPath(true);
     window.setTimeout(() => setCopiedPath(false), 1800);
   };

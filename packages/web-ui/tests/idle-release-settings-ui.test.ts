@@ -240,28 +240,36 @@ test('IdleReleaseSettingsCard, DaemonSettingsDialogs, and DaemonSettingsSection 
   const daemonSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/DaemonSettingsSection.tsx'), 'utf8');
   const generalSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/GeneralSettingsSection.tsx'), 'utf8');
 
-  assert.equal(cardSrc.includes('空闲会话回收'), true);
-  assert.equal(cardSrc.includes('释放仅关闭后台空闲进程以节省内存，不丢失历史；下次发消息自动 Resume 续接。'), true);
+  const settingsZh = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/i18n/locales/zh-CN/settings.json'), 'utf8');
+
+  assert.equal(cardSrc.includes("t('idleRelease.title')"), true);
+  assert.equal(cardSrc.includes("t('idleRelease.desc')"), true);
+  assert.equal(settingsZh.includes('空闲会话回收'), true);
+  assert.equal(settingsZh.includes('释放仅关闭后台空闲进程以节省内存，不丢失历史；下次发消息自动 Resume 续接。'), true);
   for (const needle of [
     'primaryMinutes',
+    'automatedMinutes',
+    'companionMinutes',
+    'maxIdleResident',
+    'buildIdleReleaseSelectOptions',
+    'embedded',
+  ]) {
+    assert.equal(cardSrc.includes(needle), true, `Missing expected symbol: ${needle}`);
+  }
+  for (const zhNeedle of [
     '人工对话空闲释放',
     '15 分钟（推荐）',
     '永不自动释放 (0)',
-    'automatedMinutes',
     '自动化 / MCP 对话空闲释放',
     '3 分钟（推荐）',
-    'companionMinutes',
     '1:1 伴生理解空闲释放',
     '5 分钟（推荐）',
-    'maxIdleResident',
     '常驻空闲进程上限 (LRU)',
     '8（推荐）',
     '不限制 (0)',
     '（自定义）',
-    'buildIdleReleaseSelectOptions',
-    'embedded',
   ]) {
-    assert.equal(cardSrc.includes(needle), true, `Missing expected UI string/symbol: ${needle}`);
+    assert.equal(settingsZh.includes(zhNeedle), true, `Missing expected zh-CN i18n string: ${zhNeedle}`);
   }
 
   assert.equal(dialogsSrc.includes("from './IdleReleaseSettingsCard.tsx'"), true);

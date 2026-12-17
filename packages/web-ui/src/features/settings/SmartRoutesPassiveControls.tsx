@@ -1,36 +1,45 @@
 /**
- * Purpose: Per-platform passive (subagent) model controls and override-partner helpers for「伙伴的模型」in Smart Routes.
- * Context: Configures AGY ModelTier and Claude Code model IDs for subagent invocation globally and per partner, plus partner override helpers.
+ * Purpose: Per-platform passive (subagent) model controls and override-partner picker for Partner Models in Smart Routes.
+ * Context: Configures AGY ModelTier and Claude Code model IDs for subagent invocation globally and per partner; re-exports helper executors from SmartRoutesPassiveHelpers.tsx.
  * Exports/Usage: Export DefaultPassiveModelsRow, PartnerPassiveModelsBar, AddPartnerOverridePicker, buildPartnerPassiveUpdateInput, and override helpers.
- * Prerequisites: React 19, lucide-react, ../../types/index.ts, ../sidebar/sidebarSelectors.ts, ./smartRoutesModel.ts.
+ * Prerequisites: React 19, lucide-react, react-i18next, ../../types/index.ts, ../sidebar/sidebarSelectors.ts, ./SmartRoutesPassiveHelpers.tsx.
  */
-import { useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { daemonStore } from '../../store/daemonStore.ts';
-import {
-  mergePassiveModelsConfig,
-  type CatalogModelEntry,
-  type ModelTier,
-  type PartnerDetailRecord,
-  type PassiveModelsConfig,
-  type RegisteredPartnerRecord,
-  type UpsertPartnerInput,
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
+import type {
+  CatalogModelEntry,
+  ModelTier,
+  PassiveModelsConfig,
+  RegisteredPartnerRecord,
 } from '../../types/index.ts';
-import type { UnifiedModelSelectionPatch } from '../model-selector/UnifiedModelSelector.tsx';
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
 import { OrphanPassiveModelNotice, hasOrphanClaudePassiveModel } from './OrphanPassiveModelNotice.tsx';
-import { buildPartnerModelUpdateInput } from './smartRoutesModel.ts';
+
+export {
+  buildPartnerPassiveUpdateInput,
+  buildPartnerResetOverrideInput,
+  executeResetPartnerOverride,
+  executeSaveDefaultPassive,
+  executeSaveDefaultSlot,
+  executeSavePartnerOverride,
+  executeSavePartnerPassive,
+  hasExplicitPassiveOverride,
+  hasPersistedPartnerOverride,
+  type FallbackDefaultsState,
+} from './SmartRoutesPassiveHelpers.tsx';
 
 const AGY_PASSIVE_TIERS: readonly { readonly value: ModelTier; readonly label: string }[] = [
-  { value: 'inherit', label: '跟随主会话 (inherit)' },
+  { value: 'inherit', get label() { return i18n.t('providers:routes.passive.followMainSession'); } },
   { value: 'flash', label: 'flash' },
   { value: 'flash_lite', label: 'flash_lite' },
   { value: 'pro', label: 'pro' },
 ];
 
 const CLAUDE_PRESET_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
-  { value: 'inherit', label: '跟随主会话 (inherit)' },
+  { value: 'inherit', get label() { return i18n.t('providers:routes.passive.followMainSession'); } },
   { value: 'fable', label: 'fable' },
   { value: 'haiku', label: 'haiku' },
   { value: 'sonnet', label: 'sonnet' },
@@ -113,80 +122,6 @@ function buildClaudePassiveOptions(
   return options;
 }
 
-function normalizePassivePayload(next: PassiveModelsConfig | null | undefined): PassiveModelsConfig | null {
-  if (!next) return null;
-  const agy = next.agy ?? undefined;
-  const claude = next['claude-code']?.trim() || undefined;
-  if (!agy && !claude) return null;
-  return { ...(agy ? { agy } : {}), ...(claude ? { 'claude-code': claude } : {}) };
-}
-
-export function hasExplicitPassiveOverride(passive: PassiveModelsConfig | null | undefined): boolean {
-  return Boolean(passive?.agy?.trim() || passive?.['claude-code']?.trim());
-}
-
-export function hasPersistedPartnerOverride(
-  partner: RegisteredPartnerRecord,
-  detail?: PartnerDetailRecord,
-): boolean {
-  const activeRaw = detail
-    ? detail.manifest.defaultModel
-    : (partner.defaultModel !== undefined ? partner.defaultModel : partner.model);
-  const passive = detail?.manifest.passiveModels ?? partner.passiveModels;
-  const tier = detail?.manifest.modelTier ?? partner.modelTier;
-  const fallbacks = detail?.manifest.fallbackModels ?? partner.fallbackModels ?? [];
-  return (
-    Boolean(activeRaw?.trim()) ||
-    hasExplicitPassiveOverride(passive) ||
-    tier !== 'inherit' ||
-    fallbacks.length > 0
-  );
-}
-
-export function buildPartnerResetOverrideInput(detail: PartnerDetailRecord): UpsertPartnerInput {
-  return {
-    ...buildPartnerModelUpdateInput(detail, {
-      engine: detail.defaultHarness,
-      modelId: null,
-      effortLevel: detail.manifest.defaultEffort ?? 'high',
-      ultracode: false,
-    }),
-    modelTier: 'inherit',
-    fallbackModels: [],
-    passiveModels: null,
-  };
-}
-
-export function buildPartnerPassiveUpdateInput(
-  detail: PartnerDetailRecord,
-  nextPassiveModels: PassiveModelsConfig | null,
-): UpsertPartnerInput {
-  const m = detail.manifest;
-  return {
-    id: detail.id,
-    name: m.name,
-    description: m.description,
-    defaultHarness: detail.defaultHarness,
-    modelTier: m.modelTier,
-    ...(m.harnessModels ? { harnessModels: { ...m.harnessModels } } : {}),
-    passiveModels: normalizePassivePayload(nextPassiveModels),
-    nativeTools: [...m.nativeTools],
-    soulMarkdown: detail.soulMarkdown,
-    mcpConfig: { servers: { ...detail.mcpConfig.servers } },
-    skills: [...m.skills],
-    ...(m.tags ? { tags: [...m.tags] } : {}),
-    ...(m.mainAgent !== undefined ? { mainAgent: m.mainAgent } : {}),
-    ...(m.subagent !== undefined ? { subagent: m.subagent } : {}),
-    defaultModel: m.defaultModel ?? null,
-    defaultEffort: m.defaultEffort ?? null,
-    ...(m.ultracode !== undefined ? { ultracode: m.ultracode } : {}),
-    ...(m.fallbackModels ? { fallbackModels: [...m.fallbackModels] } : {}),
-    ...(m.defaultPermissionMode ? { defaultPermissionMode: m.defaultPermissionMode } : {}),
-    ...(m.skillGrants ? { skillGrants: m.skillGrants } : {}),
-    ...(m.delegatesTo ? { delegatesTo: [...m.delegatesTo] } : {}),
-  };
-}
-
 function AgyPassiveSelect({
   ariaLabel, value, allowGlobalFollow, globalFollowLabel, disabled, onChange,
 }: AgyPassiveSelectProps) {
@@ -208,6 +143,7 @@ function AgyPassiveSelect({
 function ClaudePassiveCustomEditor({
   ariaLabel, draft, disabled, onDraftChange, onCommit, onCancel,
 }: ClaudePassiveCustomEditorProps) {
+  const { t } = useTranslation('providers');
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { e.preventDefault(); onCommit(); }
     else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
@@ -217,21 +153,22 @@ function ClaudePassiveCustomEditor({
       <input
         type="text"
         className="mbot-sr-passive-input"
-        aria-label={`${ariaLabel} 自定义模型 ID`}
-        placeholder="输入模型 ID（如 claude-haiku-4-5）"
+        aria-label={t('routes.passive.customIdAria', { ariaLabel })}
+        placeholder={t('routes.passive.customIdPlaceholder')}
         value={draft}
         disabled={disabled}
         autoFocus
         onChange={(e) => onDraftChange(e.target.value)}
         onKeyDown={handleKeyDown}
       />
-      <button type="button" className="mbot-sr-passive-btn" disabled={disabled || !draft.trim()} onClick={onCommit}>确定</button>
-      <button type="button" className="mbot-sr-passive-btn" disabled={disabled} onClick={onCancel}>取消</button>
+      <button type="button" className="mbot-sr-passive-btn" disabled={disabled || !draft.trim()} onClick={onCommit}>{t('common.actions.confirm')}</button>
+      <button type="button" className="mbot-sr-passive-btn" disabled={disabled} onClick={onCancel}>{t('common.actions.cancel')}</button>
     </span>
   );
 }
 
 function ClaudePassiveSelectInput(props: ClaudePassiveSelectInputProps) {
+  const { t } = useTranslation('providers');
   const { ariaLabel, value, catalog, allowGlobalFollow, globalFollowLabel, disabled, onChange } = props;
   const [editingCustom, setEditingCustom] = useState(false);
   const [customDraft, setCustomDraft] = useState('');
@@ -263,7 +200,7 @@ function ClaudePassiveSelectInput(props: ClaudePassiveSelectInputProps) {
     >
       {allowGlobalFollow ? <option value="">{globalFollowLabel}</option> : null}
       {options.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-      <option value={CUSTOM_SENTINEL}>自定义模型 ID…</option>
+      <option value={CUSTOM_SENTINEL}>{t('routes.passive.customIdOption')}</option>
     </select>
   );
 }
@@ -271,19 +208,20 @@ function ClaudePassiveSelectInput(props: ClaudePassiveSelectInputProps) {
 export function DefaultPassiveModelsRow({
   passiveModels, catalog, saving, showClaude = true, onChangeAgy, onChangeClaude,
 }: DefaultPassiveModelsRowProps) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-sr-default-row mbot-sr-default-row--passive">
       <div className="mbot-sr-default-row__left">
         <div className="mbot-sr-default-row__info">
-          <span className="mbot-sr-default-row__title">默认被动模型（Subagent）</span>
-          <span className="mbot-sr-default-row__desc">被委派为 Subagent 执行时使用的分平台默认模型，伙伴未单独覆盖时按此生效</span>
+          <span className="mbot-sr-default-row__title">{t('routes.passive.defaultPassiveTitle')}</span>
+          <span className="mbot-sr-default-row__desc">{t('routes.passive.defaultPassiveDesc')}</span>
         </div>
       </div>
       <div className="mbot-sr-passive-controls">
         <label className="mbot-sr-passive-pill">
           <span className="mbot-sr-passive-pill__label">AGY</span>
           <AgyPassiveSelect
-            ariaLabel="默认 AGY 被动模型"
+            ariaLabel={t('routes.passive.defaultAgyAria')}
             value={passiveModels?.agy}
             allowGlobalFollow={false}
             globalFollowLabel=""
@@ -295,7 +233,7 @@ export function DefaultPassiveModelsRow({
           <label className="mbot-sr-passive-pill">
             <span className="mbot-sr-passive-pill__label">Claude</span>
             <ClaudePassiveSelectInput
-              ariaLabel="默认 Claude 被动模型"
+              ariaLabel={t('routes.passive.defaultClaudeAria')}
               value={passiveModels?.['claude-code']}
               catalog={catalog}
               allowGlobalFollow={false}
@@ -315,33 +253,34 @@ export function DefaultPassiveModelsRow({
 export function PartnerPassiveModelsBar({
   partnerName, passiveModels, globalDefaultPassive, catalog, disabled, showClaude = true, onChangeAgy, onChangeClaude,
 }: PartnerPassiveModelsBarProps) {
+  const { t } = useTranslation('providers');
   const globalAgy = globalDefaultPassive?.agy ?? 'inherit';
   const globalClaude = globalDefaultPassive?.['claude-code'] ?? 'inherit';
 
   return (
     <div className="mbot-sr-partner-passive-bar">
-      <span className="mbot-sr-partner-passive-bar__label">被动模型（分平台）</span>
+      <span className="mbot-sr-partner-passive-bar__label">{t('routes.passive.partnerPassiveLabel')}</span>
       <div className="mbot-sr-passive-controls">
         <label className="mbot-sr-passive-pill">
-          <span className="mbot-sr-passive-pill__label">AGY 被动</span>
+          <span className="mbot-sr-passive-pill__label">{t('routes.passive.agyPassiveLabel')}</span>
           <AgyPassiveSelect
-            ariaLabel={`${partnerName} AGY 被动模型`}
+            ariaLabel={t('routes.passive.partnerAgyAria', { name: partnerName })}
             value={passiveModels?.agy}
             allowGlobalFollow
-            globalFollowLabel={`跟随全局默认 (${globalAgy})`}
+            globalFollowLabel={t('routes.passive.followGlobalDefault', { value: globalAgy })}
             disabled={disabled}
             onChange={onChangeAgy}
           />
         </label>
         {showClaude ? (
           <label className="mbot-sr-passive-pill">
-            <span className="mbot-sr-passive-pill__label">Claude 被动</span>
+            <span className="mbot-sr-passive-pill__label">{t('routes.passive.claudePassiveLabel')}</span>
             <ClaudePassiveSelectInput
-              ariaLabel={`${partnerName} Claude 被动模型`}
+              ariaLabel={t('routes.passive.partnerClaudeAria', { name: partnerName })}
               value={passiveModels?.['claude-code']}
               catalog={catalog}
               allowGlobalFollow
-              globalFollowLabel={`跟随全局默认 (${globalClaude})`}
+              globalFollowLabel={t('routes.passive.followGlobalDefault', { value: globalClaude })}
               disabled={disabled}
               onChange={onChangeClaude}
             />
@@ -363,6 +302,7 @@ export function AddPartnerOverridePicker({
   readonly unoverriddenPartners: readonly RegisteredPartnerRecord[];
   readonly onAddOverride: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('providers');
   const selectableUnoverridden = filterSelectablePartners(unoverriddenPartners);
   const selectablePartners = filterSelectablePartners(partners);
   const hasEditable = selectableUnoverridden.some((p) => !p.readOnly);
@@ -370,19 +310,19 @@ export function AddPartnerOverridePicker({
     <div className="mbot-sr-partner-picker">
       <select
         className="mbot-sr-partner-picker__select"
-        aria-label="为一位伙伴单独设置"
+        aria-label={t('routes.defaults.overrideSingleTitle')}
         value=""
         disabled={!hasEditable}
         onChange={(e) => {
           if (e.target.value) onAddOverride(e.target.value);
         }}
       >
-        <option value="" disabled>{selectablePartners.length === 0 ? '暂无可用伙伴' : '为一位伙伴单独设置'}</option>
+        <option value="" disabled>{selectablePartners.length === 0 ? t('routes.passive.noAvailablePartners') : t('routes.defaults.overrideSingleTitle')}</option>
         {selectableUnoverridden.map((partner) => {
           const name = getPartnerDisplayName(partner.partnerId, partners);
           return (
             <option key={partner.partnerId} value={partner.partnerId} disabled={Boolean(partner.readOnly)}>
-              {partner.readOnly ? `${name}（只读）` : name}
+              {partner.readOnly ? t('routes.passive.readOnlySuffix', { name }) : name}
             </option>
           );
         })}
@@ -390,107 +330,4 @@ export function AddPartnerOverridePicker({
       <ChevronDown size={13} className="mbot-sr-partner-picker__chevron" aria-hidden="true" />
     </div>
   );
-}
-
-export interface FallbackDefaultsState {
-  readonly defaultStartupModel?: string | null;
-  readonly defaultAuxModel?: string | null;
-  readonly defaultPassiveModels?: PassiveModelsConfig | null;
-}
-
-export async function executeSaveDefaultSlot(
-  slot: 'startup' | 'aux',
-  patch: UnifiedModelSelectionPatch,
-  setFallbackDefaults: Dispatch<SetStateAction<FallbackDefaultsState>>,
-  onFeedback?: (message: string) => void,
-  onError?: (message: string | null) => void,
-): Promise<void> {
-  const payload = slot === 'startup' ? { defaultStartupModel: patch.modelId } : { defaultAuxModel: patch.modelId };
-  try {
-    await daemonStore.saveSettings(payload);
-    setFallbackDefaults((prev) => ({ ...prev, ...payload }));
-    const okMsg = slot === 'startup'
-      ? (patch.modelId ? '已更新默认模型。' : '已将默认模型恢复为跟随系统默认。')
-      : (patch.modelId ? '已更新辅助模型。' : '已将辅助模型恢复为跟随默认模型。');
-    onFeedback?.(okMsg);
-  } catch (err) {
-    onError?.(err instanceof Error ? err.message : '保存默认模型配置失败。');
-  }
-}
-
-export async function executeSaveDefaultPassive(
-  currentPassive: PassiveModelsConfig | null,
-  patch: PassiveModelsConfig,
-  setFallbackDefaults: Dispatch<SetStateAction<FallbackDefaultsState>>,
-  onFeedback?: (message: string) => void,
-  onError?: (message: string | null) => void,
-): Promise<void> {
-  const nextPassive = mergePassiveModelsConfig(currentPassive, patch);
-  try {
-    await daemonStore.saveSettings({ defaultPassiveModels: nextPassive });
-    setFallbackDefaults((prev) => ({ ...prev, defaultPassiveModels: nextPassive }));
-    onFeedback?.('已更新默认被动模型。');
-  } catch (err) {
-    onError?.(err instanceof Error ? err.message : '保存默认被动模型失败。');
-  }
-}
-
-export async function executeSavePartnerOverride(
-  partner: RegisteredPartnerRecord,
-  displayName: string,
-  patch: UnifiedModelSelectionPatch,
-  onFeedback?: (message: string) => void,
-  onError?: (message: string | null) => void,
-): Promise<void> {
-  try {
-    const detail = await daemonStore.fetchPartnerDetail(partner.partnerId);
-    if (!detail) throw new Error(`未找到伙伴「${displayName}」的完整配置。`);
-    const nextInput = {
-      ...buildPartnerModelUpdateInput(detail, patch),
-      ...(detail.manifest.passiveModels ? { passiveModels: { ...detail.manifest.passiveModels } } : {}),
-    };
-    await daemonStore.savePartner('edit', nextInput, partner.partnerId);
-    onFeedback?.(patch.modelId ? `已更新「${displayName}」的专属模型配置。` : `已将「${displayName}」主动模型恢复为跟随默认模型。`);
-  } catch (err) {
-    onError?.(err instanceof Error ? err.message : `更新伙伴「${displayName}」模型配置失败。`);
-  }
-}
-
-export async function executeSavePartnerPassive(
-  partner: RegisteredPartnerRecord,
-  displayName: string,
-  patch: PassiveModelsConfig,
-  onFeedback?: (message: string) => void,
-  onError?: (message: string | null) => void,
-): Promise<void> {
-  try {
-    const detail = await daemonStore.fetchPartnerDetail(partner.partnerId);
-    if (!detail) throw new Error(`未找到伙伴「${displayName}」的完整配置。`);
-    const nextPassive = mergePassiveModelsConfig(detail.manifest.passiveModels, patch);
-    await daemonStore.savePartner('edit', buildPartnerPassiveUpdateInput(detail, nextPassive), partner.partnerId);
-    onFeedback?.(`已更新「${displayName}」的被动模型配置。`);
-  } catch (err) {
-    onError?.(err instanceof Error ? err.message : `更新伙伴「${displayName}」被动模型失败。`);
-  }
-}
-
-export async function executeResetPartnerOverride(
-  partner: RegisteredPartnerRecord,
-  displayName: string,
-  detail: PartnerDetailRecord | undefined,
-  onFeedback?: (message: string) => void,
-  onError?: (message: string | null) => void,
-): Promise<void> {
-  if (!hasPersistedPartnerOverride(partner, detail)) {
-    onFeedback?.(`已取消「${displayName}」的单独设置。`);
-    return;
-  }
-  try {
-    const freshDetail = await daemonStore.fetchPartnerDetail(partner.partnerId);
-    if (!freshDetail) throw new Error(`未找到伙伴「${displayName}」的完整配置。`);
-    await daemonStore.savePartner('edit', buildPartnerResetOverrideInput(freshDetail), partner.partnerId);
-    onFeedback?.(`已将「${displayName}」恢复为跟随默认模型。`);
-  } catch (err) {
-    onError?.(err instanceof Error ? err.message : `重置伙伴「${displayName}」失败。`);
-  }
 }

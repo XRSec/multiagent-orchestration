@@ -6,6 +6,8 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Check, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button } from '../../components/ui/index.ts';
 import {
   AGY_ACCOUNT_PLANS,
@@ -41,11 +43,11 @@ export interface AgyModelAllocationMatrixProps {
 
 type MatrixFeedback = { readonly tone: 'ok' | 'danger'; readonly text: string } | null;
 
-const STRATEGY_LABELS: Readonly<Record<AgyPoolStrategy, string>> = {
-  'model-weighted': '按模型比例',
-  'least-busy': '最少占用',
-  'round-robin': '轮询',
-  order: '按顺序',
+const STRATEGY_KEYS: Readonly<Record<AgyPoolStrategy, 'modelWeighted' | 'leastBusy' | 'roundRobin' | 'order'>> = {
+  'model-weighted': 'modelWeighted',
+  'least-busy': 'leastBusy',
+  'round-robin': 'roundRobin',
+  order: 'order',
 };
 
 export function summarizeAccountPlans(accounts: readonly AntigravityAccountSummary[]): string {
@@ -59,7 +61,9 @@ export function summarizeAccountPlans(accounts: readonly AntigravityAccountSumma
     const n = counts.get(planId) ?? 0;
     if (n > 0) parts.push(`${AGY_PLAN_META[planId].label} × ${n}`);
   }
-  return parts.length > 0 ? `账号 × 模型分配比例 · ${parts.join(' · ')}` : '账号 × 模型分配比例';
+  return parts.length > 0
+    ? i18n.t('providers:agy.allocation.titleWithSummary', { summary: parts.join(' · ') })
+    : i18n.t('providers:agy.allocation.titleBase');
 }
 
 function parseNumericInput(raw: string, fallback: number): number {
@@ -86,6 +90,7 @@ interface AllocationBucketCellProps {
 function AllocationBucketCell({
   accountName, row, bucket, bucketLabel, share, disabled, onChangeWeight,
 }: AllocationBucketCellProps) {
+  const { t } = useTranslation('providers');
   const value = row.modelWeights[bucket];
   const isZero = value <= 0;
   const toggleWeight = () => onChangeWeight(isZero ? resolveRestoreWeight(row.plan, bucket) : 0);
@@ -96,17 +101,17 @@ function AllocationBucketCell({
         <div className="mbot-agy-alloc-cell__top">
           <input
             type="number" min={0} max={100} step={1} className="mbot-agy-alloc__num"
-            value={value} disabled={disabled} aria-label={`${accountName} ${bucketLabel} 权重`}
+            value={value} disabled={disabled} aria-label={t('agy.allocation.weightAria', { accountName, bucketLabel })}
             onChange={(e) => onChangeWeight(parseNumericInput(e.target.value, 0))}
           />
-          {isZero ? <Badge tone="neutral" size="xs">禁用</Badge> : <span className="mbot-agy-alloc-cell__share">{`${share}%`}</span>}
+          {isZero ? <Badge tone="neutral" size="xs">{t('agy.allocation.disabledBadge')}</Badge> : <span className="mbot-agy-alloc-cell__share">{`${share}%`}</span>}
         </div>
         <div className="mbot-agy-alloc-cell__bar" aria-hidden="true">
           <div className="mbot-agy-alloc-cell__fill" style={{ width: `${value}%` }} />
         </div>
         <div>
           <button type="button" className="mbot-agy-alloc-cell__toggle" disabled={disabled} onClick={toggleWeight}>
-            {isZero ? '启用' : '设为禁用'}
+            {isZero ? t('common.actions.enable') : t('agy.allocation.setDisabled')}
           </button>
         </div>
       </div>
@@ -125,17 +130,18 @@ interface AllocationAccountMetaCellProps {
 function AllocationAccountMetaCell({
   accountName, row, disabled, onPlanChange, onAccountWeightChange,
 }: AllocationAccountMetaCellProps) {
+  const { t } = useTranslation('providers');
   return (
     <td>
       <div className="mbot-agy-alloc__account-cell">
         <div className="mbot-agy-alloc__account-top">
           <span className="mbot-agy-alloc__account-name" title={accountName}>{accountName}</span>
-          {row.status === 'paused' ? <Badge tone="neutral" size="xs">已暂停</Badge> : null}
+          {row.status === 'paused' ? <Badge tone="neutral" size="xs">{t('common.status.paused')}</Badge> : null}
         </div>
         <div className="mbot-agy-alloc__account-controls">
           <select
             className="mbot-agy-alloc__plan-select" value={row.plan} disabled={disabled}
-            aria-label={`${accountName} 套餐档位`}
+            aria-label={t('agy.allocation.planSelectAria', { accountName })}
             onChange={(e) => onPlanChange(e.target.value as AgyAccountPlan)}
           >
             {AGY_ACCOUNT_PLANS.map((planId) => (
@@ -143,10 +149,10 @@ function AllocationAccountMetaCell({
             ))}
           </select>
           <label className="mbot-agy-alloc__weight-wrap">
-            <span>权重</span>
+            <span>{t('agy.allocation.weightLabel')}</span>
             <input
               type="number" min={1} max={100} step={1} className="mbot-agy-alloc__num mbot-agy-alloc__num--sm"
-              value={row.weight} disabled={disabled} aria-label={`${accountName} 全局权重`}
+              value={row.weight} disabled={disabled} aria-label={t('agy.allocation.globalWeightAria', { accountName })}
               onChange={(e) => onAccountWeightChange(parseNumericInput(e.target.value, 1))}
             />
           </label>
@@ -199,7 +205,8 @@ function AllocationCollapsedSummary({
   readonly expanded: boolean;
   readonly onToggle: () => void;
 }) {
-  const summaryText = useMemo(() => summarizeAccountPlans(accounts), [accounts]);
+  const { t } = useTranslation('providers');
+  const summaryText = summarizeAccountPlans(accounts);
   return (
     <button
       type="button"
@@ -212,11 +219,11 @@ function AllocationCollapsedSummary({
         <SlidersHorizontal size={13} />
         <span className="mbot-agy-alloc__title">{summaryText}</span>
         <Badge tone={strategy === 'model-weighted' ? 'accent' : 'neutral'} size="xs">
-          {STRATEGY_LABELS[strategy]}
+          {t(`agy.strategies.${STRATEGY_KEYS[strategy]}`)}
         </Badge>
-        {dirty ? <Badge tone="warn" size="xs">未保存</Badge> : null}
+        {dirty ? <Badge tone="warn" size="xs">{t('agy.allocation.unsavedBadge')}</Badge> : null}
       </span>
-      <span className="mbot-agy-alloc__toggle-label">{expanded ? '收起配置 ▾' : '展开配置 ▸'}</span>
+      <span className="mbot-agy-alloc__toggle-label">{expanded ? t('agy.allocation.collapseConfig') : t('agy.allocation.expandConfig')}</span>
     </button>
   );
 }
@@ -234,21 +241,20 @@ function AllocationMatrixHeader({
   readonly onApplyPresets: () => void;
   readonly onSave: () => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-agy-alloc__head">
       <div className="mbot-agy-alloc__title-block">
-        <p className="mbot-agy-alloc__sub">
-          为每个账号指定套餐档位与各模型（Neon / Carbon / Claude / Hydrogen）的分配倾向；新建对话绑定后将固定单号，最大化缓存命中率。
-        </p>
+        <p className="mbot-agy-alloc__sub">{t('agy.allocation.desc')}</p>
       </div>
       <div className="mbot-agy-alloc__actions">
         <Button type="button" variant="secondary" size="xs" disabled={busy || saving} onClick={onApplyPresets}>
           <Sparkles size={12} />
-          <span>按套餐自动填充推荐比例</span>
+          <span>{t('agy.allocation.applyPresets')}</span>
         </Button>
         <Button type="button" variant={dirty ? 'cta' : 'secondary'} size="xs" loading={saving} disabled={!dirty || busy || saving} onClick={onSave}>
           {!saving ? <Check size={12} /> : null}
-          <span>保存分配比例</span>
+          <span>{t('agy.allocation.saveAllocations')}</span>
         </Button>
       </div>
     </div>
@@ -262,15 +268,16 @@ function AllocationFooterRow({
   readonly drafts: readonly AgyAllocationDraftRow[];
   readonly sharesByBucket: Readonly<Record<AgyModelBucket, Readonly<Record<string, number>>>>;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <tfoot>
       <tr>
-        <td>列占比合计</td>
+        <td>{t('agy.allocation.columnTotal')}</td>
         {AGY_MODEL_BUCKET_COLUMNS.map((col) => {
           const total = drafts.reduce((sum, row) => sum + (sharesByBucket[col.id][row.id] ?? 0), 0);
           return (
             <td key={col.id} className={total === 0 ? 'mbot-agy-alloc__total--warn' : undefined}>
-              {total === 0 ? '0% · 全禁用' : `${total}%`}
+              {total === 0 ? t('agy.allocation.allDisabledTotal') : `${total}%`}
             </td>
           );
         })}
@@ -305,12 +312,13 @@ function AllocationMatrixTable({
   readonly onAccountWeightChange: (accountId: string, weight: number) => void;
   readonly onBucketWeightChange: (accountId: string, bucket: AgyModelBucket, weight: number) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-agy-alloc-table-wrap">
       <table className="mbot-agy-alloc-table">
         <thead>
           <tr>
-            <th>账号 &amp; 套餐</th>
+            <th>{t('agy.allocation.accountAndPlanCol')}</th>
             {AGY_MODEL_BUCKET_COLUMNS.map((col) => (
               <th key={col.id}>
                 <div>{col.label}</div>
@@ -369,6 +377,7 @@ function AllocationExpandedBody({
 }
 
 export function AgyModelAllocationMatrix({ accounts, strategy, busy, onSave }: AgyModelAllocationMatrixProps) {
+  const { t } = useTranslation('providers');
   const [expanded, setExpanded] = useState(false);
   const [drafts, setDrafts] = useState<AgyAllocationDraftRow[]>(() => buildAllocationDrafts(accounts));
   const [saving, setSaving] = useState(false);
@@ -384,16 +393,16 @@ export function AgyModelAllocationMatrix({ accounts, strategy, busy, onSave }: A
     setFeedback(null);
     try {
       const ok = await onSave(toUpdateAllocationsPayload(drafts, strategy));
-      if (ok) setFeedback({ tone: 'ok', text: '已保存账号与模型分配比例。' });
+      if (ok) setFeedback({ tone: 'ok', text: t('agy.allocation.savedFeedback') });
     } catch (err) {
-      setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '保存分配比例失败。' });
+      setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : t('agy.allocation.saveFailed') });
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="mbot-agy-alloc" aria-label="账号与模型分配比例矩阵">
+    <div className="mbot-agy-alloc" aria-label={t('agy.allocation.matrixAria')}>
       <AllocationCollapsedSummary
         accounts={accounts} strategy={strategy} dirty={dirty} expanded={expanded}
         onToggle={() => setExpanded((v) => !v)}

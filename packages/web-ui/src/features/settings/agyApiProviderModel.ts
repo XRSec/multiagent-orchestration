@@ -4,6 +4,7 @@
  * Exports/Usage: Export AgyApiProviderDraft and pure helper functions from './agyApiProviderModel.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./claudeProviderModel.ts, ./tokenAutocomplete.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   AgyApiFetchModelsRequest,
   AgyApiProviderProfile,
@@ -66,20 +67,20 @@ export function normalizeAgyApiBaseUrl(rawUrl: string): string {
 }
 
 export function validateAgyApiDraft(draft: AgyApiProviderDraft): string | null {
-  if (!draft.name.trim()) return '请填写供应商名称。';
+  if (!draft.name.trim()) return i18n.t('providers:common.validation.providerNameRequired');
   const normalizedUrl = normalizeAgyApiBaseUrl(draft.baseUrl);
   if (normalizedUrl) {
     try {
       const parsed = new URL(normalizedUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return 'Base URL 仅支持 http:// 或 https:// 协议。';
+        return i18n.t('providers:common.validation.baseUrlProtocol');
       }
     } catch {
-      return 'Base URL 格式无效，请检查后重试。';
+      return i18n.t('providers:common.validation.baseUrlInvalid');
     }
   }
   if (!draft.hasApiKey && !stripWrappingQuotes(draft.apiKey)) {
-    return '请填写 GEMINI_API_KEY。';
+    return i18n.t('providers:agy.api.keyRequired');
   }
   return null;
 }

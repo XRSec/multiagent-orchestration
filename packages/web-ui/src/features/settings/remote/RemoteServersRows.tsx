@@ -4,8 +4,10 @@
  * Exports/Usage: Export ActiveServerBanner, LocalServerRow, SavedServerRow, CollapsibleAddHostBar, and AndroidLiveUiControls.
  * Prerequisites: React 19, lucide-react, ../../../components/ui/index.ts, ../../../utils/androidShellBridge.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { ArrowRightLeft, BookmarkPlus, ExternalLink, Laptop, Pencil, PlugZap, Plus, RefreshCw, RotateCcw, Server, Trash2 } from 'lucide-react';
 import { Badge, Button } from '../../../components/ui/index.ts';
+import { i18n } from '../../../i18n/index.ts';
 import { LOCAL_SERVER_ID, type SavedRemoteServerProfile } from '../../../store/serverProfilesStore.ts';
 import type { ConnectionStatus } from '../../../types/index.ts';
 import { openAndroidHostSwitcher, reloadAndroidLiveUi } from '../../../utils/androidShellBridge.ts';
@@ -41,9 +43,9 @@ function ConnectionPathAndRttBadges(props: {
 }
 
 function resolveBannerPill(status: ConnectionStatus): { label: string; tone: 'ok' | 'warn' | 'danger' } {
-  if (status === 'connected') return { label: '在线', tone: 'ok' };
-  if (status === 'offline') return { label: '离线', tone: 'danger' };
-  return { label: '连接中', tone: 'warn' };
+  if (status === 'connected') return { label: i18n.t('settings:remote.servers.pillOnline'), tone: 'ok' };
+  if (status === 'offline') return { label: i18n.t('settings:remote.servers.pillOffline'), tone: 'danger' };
+  return { label: i18n.t('settings:remote.servers.pillConnecting'), tone: 'warn' };
 }
 
 function resolveBannerDisplay(params: {
@@ -55,33 +57,34 @@ function resolveBannerDisplay(params: {
   readonly connectionStatus: ConnectionStatus;
 }) {
   if (params.activeProfile) {
+    const suffix = params.pureClient ? '' : i18n.t('settings:remote.servers.remoteSubLocalSwitchSuffix');
     return {
       isRemote: true,
-      title: `远程服务器 · ${params.activeProfile.name}`,
-      sub: `当前连接地址：${params.activeProfile.url}${params.pureClient ? '' : '（服务端独立常驻，可随时一键切回本机）'}`,
+      title: i18n.t('settings:remote.servers.remoteServerTitle', { name: params.activeProfile.name }),
+      sub: i18n.t('settings:remote.servers.remoteSub', { url: params.activeProfile.url, suffix }),
       pill: resolveBannerPill(params.connectionStatus),
     };
   }
   if (params.pureClient && params.connectedRemote) {
     return {
       isRemote: true,
-      title: params.sameOriginConnected ? '当前访问主机（同源直连）' : '已连接远端主机',
-      sub: `当前连接地址：${params.effectiveBaseUrl}`,
+      title: i18n.t(params.sameOriginConnected ? 'settings:remote.servers.currentHostTitle' : 'settings:remote.servers.connectedHostTitle'),
+      sub: i18n.t('settings:remote.servers.remoteSub', { url: params.effectiveBaseUrl, suffix: '' }),
       pill: resolveBannerPill(params.connectionStatus),
     };
   }
   if (params.pureClient) {
     return {
       isRemote: false,
-      title: '尚未连接主机',
-      sub: '请粘贴 5 分钟免密授权链接或输入主机 HTTP 地址与密码以连接远端服务',
-      pill: { label: '未连接', tone: 'warn' as const },
+      title: i18n.t('settings:remote.servers.noHostTitle'),
+      sub: i18n.t('settings:remote.servers.noHostSub'),
+      pill: { label: i18n.t('settings:remote.servers.notConnectedPill'), tone: 'warn' as const },
     };
   }
   return {
     isRemote: false,
-    title: '本机内置 Server',
-    sub: '当前连接本机内置 Daemon，可添加并切换至局域网 / Tailscale / 公网 HTTP 服务器',
+    title: i18n.t('settings:remote.servers.localServerName'),
+    sub: i18n.t('settings:remote.servers.localServerSub'),
     pill: resolveBannerPill(params.connectionStatus),
   };
 }
@@ -99,6 +102,7 @@ export function ActiveServerBanner(props: {
   readonly onSwitchLocal: () => void;
   readonly onSaveCurrentOrigin: () => void;
 }) {
+  const { t } = useTranslation('settings');
   const view = resolveBannerDisplay(props);
   const showSwitchBack = !props.pureClient && props.activeProfile !== null;
   const bannerTargetUrl = view.isRemote
@@ -111,25 +115,20 @@ export function ActiveServerBanner(props: {
           {view.isRemote ? <Server size={14} aria-hidden="true" /> : <Laptop size={14} aria-hidden="true" />}
           <span className="mbot-remote-row__title">{view.title}</span>
           <Badge tone={view.pill.tone} size="xs">{view.pill.label}</Badge>
-          <ConnectionPathAndRttBadges
-            url={bannerTargetUrl}
-            latencyMs={props.probeLatencyMs}
-            pathTestId="banner-connection-path"
-            rttTestId="banner-rtt-badge"
-          />
+          <ConnectionPathAndRttBadges url={bannerTargetUrl} latencyMs={props.probeLatencyMs} pathTestId="banner-connection-path" rttTestId="banner-rtt-badge" />
         </div>
         <span className="mbot-remote-row__sub">{view.sub}</span>
       </div>
       {showSwitchBack ? (
         <div className="mbot-remote-row__right">
           <Button type="button" variant="secondary" size="sm" loading={props.switchingId === LOCAL_SERVER_ID} disabled={props.switchingId !== null} data-testid="switch-to-local-banner-btn" onClick={props.onSwitchLocal}>
-            <RotateCcw size={13} aria-hidden="true" /><span>切换回本机内置 Server</span>
+            <RotateCcw size={13} aria-hidden="true" /><span>{t('remote.servers.switchBackBtn')}</span>
           </Button>
         </div>
       ) : props.canQuickSaveCurrent ? (
         <div className="mbot-remote-row__right">
           <Button type="button" variant="secondary" size="sm" data-testid="save-current-origin-host-btn" onClick={props.onSaveCurrentOrigin}>
-            <BookmarkPlus size={13} aria-hidden="true" /><span>保存当前主机</span>
+            <BookmarkPlus size={13} aria-hidden="true" /><span>{t('remote.servers.saveCurrentHostBtn')}</span>
           </Button>
         </div>
       ) : null}
@@ -138,19 +137,20 @@ export function ActiveServerBanner(props: {
 }
 
 export function LocalServerRow(props: { readonly isLocalActive: boolean; readonly switchingId: string | null; readonly onSwitchLocal: () => void }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-remote-row" data-testid="server-row-local">
       <div className="mbot-remote-row__main">
         <div className="mbot-remote-row__title-line">
-          <span className="mbot-remote-row__title">本机内置 Server</span>
-          {props.isLocalActive ? <Badge tone="ok" size="xs">当前连接</Badge> : null}
+          <span className="mbot-remote-row__title">{t('remote.servers.localServerName')}</span>
+          {props.isLocalActive ? <Badge tone="ok" size="xs">{t('remote.servers.currentConnBadge')}</Badge> : null}
         </div>
-        <span className="mbot-remote-row__sub">本机回环直连，桌面端启动时自动管理本地进程</span>
+        <span className="mbot-remote-row__sub">{t('remote.servers.localRowSub')}</span>
       </div>
       <div className="mbot-remote-row__right">
         {!props.isLocalActive ? (
           <Button type="button" variant="secondary" size="xs" loading={props.switchingId === LOCAL_SERVER_ID} disabled={props.switchingId !== null} data-testid="switch-to-local-btn" onClick={props.onSwitchLocal}>
-            <span>切换至此</span>
+            <span>{t('remote.servers.switchHereBtn')}</span>
           </Button>
         ) : null}
       </div>
@@ -169,21 +169,22 @@ function SavedServerRowActions(props: {
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-remote-server-actions">
       <Button type="button" variant="secondary" size="xs" loading={props.testing} disabled={props.anySwitching} data-testid={`test-server-${props.profileId}`} onClick={props.onTest}>
-        <PlugZap size={12} aria-hidden="true" /><span>测试连接</span>
+        <PlugZap size={12} aria-hidden="true" /><span>{t('remote.servers.testConnBtn')}</span>
       </Button>
       {!props.isActive ? (
         <Button type="button" variant="cta" size="xs" loading={props.switching} disabled={props.anySwitching} data-testid={`switch-server-${props.profileId}`} onClick={props.onSwitch}>
-          <ArrowRightLeft size={12} aria-hidden="true" /><span>切换连接</span>
+          <ArrowRightLeft size={12} aria-hidden="true" /><span>{t('remote.servers.switchConnBtn')}</span>
         </Button>
       ) : null}
       <Button type="button" variant="ghost" size="xs" disabled={props.anySwitching} data-testid={`edit-server-${props.profileId}`} onClick={props.onEdit}>
-        <Pencil size={12} aria-hidden="true" /><span>编辑</span>
+        <Pencil size={12} aria-hidden="true" /><span>{t('remote.servers.editBtn')}</span>
       </Button>
       <Button type="button" variant="ghost" size="xs" disabled={props.anySwitching} data-testid={`delete-server-${props.profileId}`} onClick={props.onDelete}>
-        <Trash2 size={12} aria-hidden="true" /><span>删除</span>
+        <Trash2 size={12} aria-hidden="true" /><span>{t('remote.servers.deleteBtn')}</span>
       </Button>
     </div>
   );
@@ -201,6 +202,7 @@ export function SavedServerRow(props: {
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }) {
+  const { t } = useTranslation('settings');
   const { profile } = props;
   const effectiveProbe = props.probeResult ?? props.probe ?? null;
   const probeLatencyMs = effectiveProbe && (effectiveProbe.ok || effectiveProbe.latencyMs > 0) ? effectiveProbe.latencyMs : null;
@@ -210,8 +212,8 @@ export function SavedServerRow(props: {
         <div className="mbot-remote-row__main">
           <div className="mbot-remote-row__title-line">
             <span className="mbot-remote-row__title">{profile.name}</span>
-            {props.isActive ? <Badge tone="ok" size="xs">当前连接</Badge> : null}
-            <Badge tone="neutral" size="xs">{profile.password ? '已设密码' : '无密码'}</Badge>
+            {props.isActive ? <Badge tone="ok" size="xs">{t('remote.servers.currentConnBadge')}</Badge> : null}
+            <Badge tone="neutral" size="xs">{profile.password ? t('remote.servers.pwdSetBadge') : t('remote.servers.pwdNoneBadge')}</Badge>
             <ConnectionPathAndRttBadges
               url={profile.url}
               latencyMs={probeLatencyMs}
@@ -238,15 +240,16 @@ export function SavedServerRow(props: {
 }
 
 export function CollapsibleAddHostBar(props: { readonly onExpand: () => void }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-remote-row" data-testid="remote-add-other-host-bar">
       <div className="mbot-remote-row__main">
-        <span className="mbot-remote-row__title">需要切换或管理其他 MBot 主机？</span>
-        <span className="mbot-remote-row__sub">展开表单可粘贴 5 分钟免密授权链接或添加其他主机地址</span>
+        <span className="mbot-remote-row__title">{t('remote.servers.expandBarTitle')}</span>
+        <span className="mbot-remote-row__sub">{t('remote.servers.expandBarSub')}</span>
       </div>
       <div className="mbot-remote-row__right">
         <Button type="button" variant="secondary" size="xs" data-testid="toggle-add-other-host-btn" onClick={props.onExpand}>
-          <Plus size={12} aria-hidden="true" /><span>添加 / 连接其他主机</span>
+          <Plus size={12} aria-hidden="true" /><span>{t('remote.servers.expandBarBtn')}</span>
         </Button>
       </div>
     </div>
@@ -260,36 +263,37 @@ export function AndroidLiveUiControls(props: {
   readonly handingOff: boolean;
   readonly onOpenLiveUi: () => void;
 }) {
+  const { t } = useTranslation('settings');
   const isLive = props.shellMode === 'live-remote';
   return (
     <div className="mbot-remote-row mbot-remote-row--column mbot-remote-banner" data-testid="android-live-ui-controls">
       <div className="mbot-remote-server-top">
         <div className="mbot-remote-row__main">
           <div className="mbot-remote-row__title-line">
-            <span className="mbot-remote-row__title">Android 实时界面壳</span>
-            <Badge tone={isLive ? 'ok' : 'warn'} size="xs">{isLive ? '直连主机实时 UI' : '本地壳兜底模式'}</Badge>
+            <span className="mbot-remote-row__title">{t('remote.servers.androidShellTitle')}</span>
+            <Badge tone={isLive ? 'ok' : 'warn'} size="xs">{isLive ? t('remote.servers.androidLiveBadge') : t('remote.servers.androidBundledBadge')}</Badge>
           </div>
           <span className="mbot-remote-row__sub">
-            {isLive ? '当前直接加载主机实时 Web UI，更新主机前端后可一键刷新拉取最新界面。' : '当前使用 APK 内置壳界面，可直连主机实时 Web UI 或切换其他主机。'}
+            {isLive ? t('remote.servers.androidLiveSub') : t('remote.servers.androidBundledSub')}
           </span>
         </div>
         <div className="mbot-remote-server-actions">
           <Button type="button" variant="secondary" size="xs" data-testid="android-reload-live-ui-btn" onClick={() => { reloadAndroidLiveUi(); }}>
-            <RefreshCw size={12} aria-hidden="true" /><span>刷新界面（拉取主机最新 UI）</span>
+            <RefreshCw size={12} aria-hidden="true" /><span>{t('remote.servers.androidRefreshBtn')}</span>
           </Button>
           {!isLive && props.targetLiveUrl ? (
             <Button type="button" variant="cta" size="xs" loading={props.handingOff} data-testid="android-open-live-ui-btn" onClick={props.onOpenLiveUi}>
-              <ExternalLink size={12} aria-hidden="true" /><span>直连主机实时 UI</span>
+              <ExternalLink size={12} aria-hidden="true" /><span>{t('remote.servers.androidLiveUiBtn')}</span>
             </Button>
           ) : null}
           <Button type="button" variant="secondary" size="xs" data-testid="android-switch-host-btn" onClick={() => { openAndroidHostSwitcher(); }}>
-            <ArrowRightLeft size={12} aria-hidden="true" /><span>切换其他主机</span>
+            <ArrowRightLeft size={12} aria-hidden="true" /><span>{t('remote.servers.androidSwitchHostBtn')}</span>
           </Button>
         </div>
       </div>
       {props.offlineUrl ? (
         <div className="mbot-remote-error" role="status" data-testid="android-offline-notice">
-          无法连接到上次主机（{props.offlineUrl}），已切回本地主机切换器。
+          {t('remote.servers.androidOfflineNotice', { url: props.offlineUrl })}
         </div>
       ) : null}
     </div>

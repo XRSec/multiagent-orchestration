@@ -6,6 +6,7 @@
  */
 import { fetchWithTimeout } from '../../../api/fetchWithTimeout.ts';
 import { fetchRemoteAuthStatus, loginWithRemotePassword, redeemRemotePairCode } from '../../../api/remoteAuthClient.ts';
+import { i18n } from '../../../i18n/index.ts';
 import { daemonStore } from '../../../store/daemonStore.ts';
 import {
   LOCAL_SERVER_ID,
@@ -87,17 +88,17 @@ export function describeActiveHostRole(params: {
   readonly connectedRemote: boolean;
 }): ActiveHostRoleSummary {
   const hostFromUrl = resolveHostLabel(params.effectiveBaseUrl);
-  const remoteHost = params.activeProfileName?.trim() || hostFromUrl || '远端主机';
+  const remoteHost = params.activeProfileName?.trim() || hostFromUrl || i18n.t('settings:remote.page.remoteHostFallback');
   const isRemoteSelected = params.activeServerId !== LOCAL_SERVER_ID || params.connectedRemote;
   if (params.pureClient) {
     return isRemoteSelected
-      ? { roleBadge: 'Pure Client', roleLabel: '纯客户端（已连接远端主机）', hostLabel: remoteHost, isRemote: true }
-      : { roleBadge: 'Pure Client', roleLabel: '纯客户端（未连接主机）', hostLabel: '未连接', isRemote: false };
+      ? { roleBadge: 'Pure Client', roleLabel: i18n.t('settings:remote.model.hostBadgePureConnected'), hostLabel: remoteHost, isRemote: true }
+      : { roleBadge: 'Pure Client', roleLabel: i18n.t('settings:remote.model.hostBadgePureDisconnected'), hostLabel: i18n.t('settings:remote.model.hostLabelUnconnected'), isRemote: false };
   }
   if (isRemoteSelected) {
-    return { roleBadge: 'Client', roleLabel: '桌面端客户端（连接远端主机）', hostLabel: remoteHost, isRemote: true };
+    return { roleBadge: 'Client', roleLabel: i18n.t('settings:remote.model.hostBadgeClient'), hostLabel: remoteHost, isRemote: true };
   }
-  return { roleBadge: 'Host', roleLabel: '本机守护进程（Host）', hostLabel: '本机内置 Server', isRemote: false };
+  return { roleBadge: 'Host', roleLabel: i18n.t('settings:remote.model.hostBadgeHost'), hostLabel: i18n.t('settings:remote.servers.localServerName'), isRemote: false };
 }
 
 export function classifyRttLatency(latencyMs: number): RttLatencyClassification {
@@ -105,9 +106,9 @@ export function classifyRttLatency(latencyMs: number): RttLatencyClassification 
     return { tier: 'slow', label: '-- ms', tone: 'danger' };
   }
   const ms = Math.max(0, Math.round(latencyMs));
-  if (ms < 80) return { tier: 'fast', label: `${ms}ms · 极速`, tone: 'ok' };
-  if (ms <= 250) return { tier: 'moderate', label: `${ms}ms · 中等`, tone: 'warn' };
-  return { tier: 'slow', label: `${ms}ms · 较慢`, tone: 'danger' };
+  if (ms < 80) return { tier: 'fast', label: i18n.t('settings:remote.model.rttFast', { ms }), tone: 'ok' };
+  if (ms <= 250) return { tier: 'moderate', label: i18n.t('settings:remote.model.rttModerate', { ms }), tone: 'warn' };
+  return { tier: 'slow', label: i18n.t('settings:remote.model.rttSlow', { ms }), tone: 'danger' };
 }
 
 function parseRemoteUrlHost(rawUrl: string): { hostname: string; host: string; protocol: string } {
@@ -151,12 +152,12 @@ function isLanHostname(hostname: string, octets: readonly [number, number, numbe
 
 export function describeRemoteConnectionPath(url: string): RemoteConnectionPathInfo {
   const { hostname, host, protocol } = parseRemoteUrlHost(url);
-  if (!hostname) return { kind: 'remote', label: '未知节点', host: '' };
+  if (!hostname) return { kind: 'remote', label: i18n.t('settings:remote.model.pathUnknown'), host: '' };
   const octets = parseIpv4Octets(hostname);
-  if (isLocalHostname(hostname, octets)) return { kind: 'local', label: '本机回环', host };
+  if (isLocalHostname(hostname, octets)) return { kind: 'local', label: i18n.t('settings:remote.model.pathLocal'), host };
   if (isTailscaleHostname(hostname, octets)) return { kind: 'tailscale', label: 'Tailscale', host };
-  if (isLanHostname(hostname, octets)) return { kind: 'lan', label: '局域网 LAN', host };
-  return { kind: 'remote', label: protocol === 'https:' ? '公网 HTTPS' : '远程 HTTP', host };
+  if (isLanHostname(hostname, octets)) return { kind: 'lan', label: i18n.t('settings:remote.model.pathLan'), host };
+  return { kind: 'remote', label: i18n.t(protocol === 'https:' ? 'settings:remote.model.pathPublicHttps' : 'settings:remote.model.pathRemoteHttp'), host };
 }
 
 function resolveHostLabel(url: string): string {
@@ -195,7 +196,7 @@ async function inspectAuthFailure(
         latencyMs,
         version: null,
         endpoint,
-        message: '服务端未设密码（请在服务端「远程访问」配置密码后再连）。',
+        message: i18n.t('settings:remote.model.authNoPasswordErr'),
       };
     }
   } catch {
@@ -207,7 +208,7 @@ async function inspectAuthFailure(
     latencyMs,
     version: null,
     endpoint,
-    message: '密码错误或未通过鉴权，请核对访问密码。',
+    message: i18n.t('settings:remote.model.authInvalidPwdErr'),
   };
 }
 
@@ -224,18 +225,18 @@ async function evaluateHealthResponse(params: {
     return inspectAuthFailure(url, authHeader, fetchFn, latencyMs, endpoint);
   }
   if (!healthRes.ok) {
-    return { ok: false, status: 'unreachable', latencyMs, version: null, endpoint, message: `无法连接：服务端返回 HTTP ${healthRes.status}。` };
+    return { ok: false, status: 'unreachable', latencyMs, version: null, endpoint, message: i18n.t('settings:remote.model.probeUnreachableHttp', { status: healthRes.status }) };
   }
   const version = await parseHealthVersion(healthRes);
   const authStatus = await fetchRemoteAuthStatus(url, fetchFn, authHeader).catch(() => null);
   if (authStatus && !authStatus.isLocal && !authStatus.passwordConfigured) {
-    return { ok: false, status: 'password_not_set', latencyMs, version, endpoint, message: `已连接 ${endpoint}，但服务端未设密码。` };
+    return { ok: false, status: 'password_not_set', latencyMs, version, endpoint, message: i18n.t('settings:remote.model.probeConnectedNoPwd', { endpoint }) };
   }
   if (authStatus && !authStatus.authenticated) {
-    return { ok: false, status: 'invalid_password', latencyMs, version, endpoint, message: '密码错误或未认证。' };
+    return { ok: false, status: 'invalid_password', latencyMs, version, endpoint, message: i18n.t('settings:remote.model.probeUnauthErr') };
   }
   const verLabel = version ? `v${version.replace(/^v/i, '')} · ` : '';
-  return { ok: true, status: 'authenticated', latencyMs, version, endpoint, message: `已认证 · ${verLabel}${latencyMs}ms` };
+  return { ok: true, status: 'authenticated', latencyMs, version, endpoint, message: i18n.t('settings:remote.model.probeAuthenticated', { verLabel, latencyMs }) };
 }
 
 export async function testRemoteServerConnection(
@@ -262,7 +263,7 @@ export async function testRemoteServerConnection(
   } catch (err) {
     const latencyMs = Math.max(0, Math.round(now() - startedAt));
     const detail = err instanceof Error ? err.message : String(err);
-    return { ok: false, status: 'unreachable', latencyMs, version: null, endpoint, message: `无法连接（${detail}）` };
+    return { ok: false, status: 'unreachable', latencyMs, version: null, endpoint, message: i18n.t('settings:remote.model.probeUnreachableErr', { detail }) };
   }
 }
 
@@ -408,7 +409,7 @@ export async function connectWithPairLink(
 ): Promise<SavedRemoteServerProfile> {
   const parsed = parsePairLinkInput(rawInput);
   if (!parsed) {
-    throw new Error('请输入有效的 5 分钟免密授权链接（例如 http://host:7026/?pair=<code>）。');
+    throw new Error(i18n.t('settings:remote.model.pairLinkInvalidErr'));
   }
   const redeem = deps?.redeemPairCode ?? redeemRemotePairCode;
   await redeem(parsed.baseUrl, parsed.pairCode, deps?.fetchImpl);

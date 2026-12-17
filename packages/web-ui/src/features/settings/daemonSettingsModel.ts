@@ -4,6 +4,7 @@
  * Exports/Usage: Import formatters and policy helpers from './daemonSettingsModel.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../sidebar/runtimeProcessControlModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   DEFAULT_IDLE_RELEASE_SETTINGS,
   resolveBrokerHealth,
@@ -24,7 +25,7 @@ export const DISABLED_IDLE_RELEASE_SETTINGS: IdleReleaseSettings = {
 };
 
 export interface DaemonConnectionPillMeta {
-  readonly label: '在线' | '离线' | '连接中';
+  readonly label: string;
   readonly tone: 'ok' | 'danger' | 'warn';
   readonly pulse: boolean;
 }
@@ -123,12 +124,12 @@ export function resolveDaemonLogPath(health: DaemonHealthSnapshot | null | undef
 
 export function resolveDaemonConnectionPill(connectionStatus: ConnectionStatus): DaemonConnectionPillMeta {
   if (connectionStatus === 'offline') {
-    return { label: '离线', tone: 'danger', pulse: false };
+    return { label: i18n.t('settings:daemon.pills.offline'), tone: 'danger', pulse: false };
   }
   if (connectionStatus === 'connecting' || connectionStatus === 'reconnecting') {
-    return { label: '连接中', tone: 'warn', pulse: true };
+    return { label: i18n.t('settings:daemon.pills.connecting'), tone: 'warn', pulse: true };
   }
-  return { label: '在线', tone: 'ok', pulse: false };
+  return { label: i18n.t('settings:daemon.pills.online'), tone: 'ok', pulse: false };
 }
 
 export function resolveDaemonRuntimeState(
@@ -163,8 +164,8 @@ export function resolveBrokerRuntimeState(health: DaemonHealthSnapshot | null): 
     stateText,
     pidText: resolveBrokerPidDisplay(health),
     activeSessions,
-    sessionsText: `${activeSessions} 活跃会话`,
-    urlText: broker.url || 'In-process 总线',
+    sessionsText: i18n.t('settings:daemon.model.activeSessionsCount', { count: activeSessions }),
+    urlText: broker.url || i18n.t('settings:daemon.model.inProcessBus'),
     statusLabel: broker.label,
   };
 }
@@ -179,11 +180,17 @@ export function isIdleReleaseEnabled(idleRelease: IdleReleaseSettings): boolean 
 }
 
 export function formatIdleReleaseSummary(idleRelease: IdleReleaseSettings): string {
-  if (!isIdleReleaseEnabled(idleRelease)) return '已关闭自动释放';
-  const primary = idleRelease.primaryMinutes > 0 ? `人工 ${idleRelease.primaryMinutes} 分钟` : '人工不释放';
-  const automated = idleRelease.automatedMinutes > 0 ? `自动 ${idleRelease.automatedMinutes} 分钟` : '自动不释放';
-  const cap = idleRelease.maxIdleResident > 0 ? `，上限 ${idleRelease.maxIdleResident} 个` : '';
-  return `${primary} / ${automated}后释放内存${cap}`;
+  if (!isIdleReleaseEnabled(idleRelease)) return i18n.t('settings:daemon.model.idleOff');
+  const primary = idleRelease.primaryMinutes > 0
+    ? i18n.t('settings:daemon.model.idlePrimaryMinutes', { minutes: idleRelease.primaryMinutes })
+    : i18n.t('settings:daemon.model.idlePrimaryOff');
+  const automated = idleRelease.automatedMinutes > 0
+    ? i18n.t('settings:daemon.model.idleAutomatedMinutes', { minutes: idleRelease.automatedMinutes })
+    : i18n.t('settings:daemon.model.idleAutomatedOff');
+  const cap = idleRelease.maxIdleResident > 0
+    ? i18n.t('settings:daemon.model.idleResidentCap', { cap: idleRelease.maxIdleResident })
+    : '';
+  return i18n.t('settings:daemon.model.idleSummary', { primary, automated, cap });
 }
 
 export function buildToggledIdleReleasePolicy(
@@ -207,22 +214,22 @@ export function buildDaemonStatusSnapshotData(input: DaemonStatusSnapshotInput):
   const partnerCount = input.health?.partnerCount ?? input.partnerCount;
 
   const daemonMetrics: readonly DaemonStatusMetricRow[] = [
-    { label: '连接状态', value: `${daemonMeta.stateText} (${input.connectionStatus})` },
-    { label: 'Daemon PID', value: daemonMeta.pidText, mono: true },
-    { label: '网关端点', value: endpoint, mono: true },
-    { label: '版本', value: version, mono: true },
-    { label: '活跃会话', value: String(input.health?.activeSessions ?? 0) },
-    { label: '事件序号 (latestSeq)', value: String(latestSeq) },
-    { label: '注册伙伴', value: String(partnerCount) },
-    { label: '状态目录', value: input.health?.stateDir?.trim() || '—', mono: true },
-    { label: '日志文件', value: logPath, mono: true },
+    { label: i18n.t('settings:daemon.model.metricConnStatus'), value: `${daemonMeta.stateText} (${input.connectionStatus})` },
+    { label: i18n.t('settings:daemon.model.metricDaemonPid'), value: daemonMeta.pidText, mono: true },
+    { label: i18n.t('settings:daemon.model.metricEndpoint'), value: endpoint, mono: true },
+    { label: i18n.t('settings:daemon.model.metricVersion'), value: version, mono: true },
+    { label: i18n.t('settings:daemon.model.metricActiveSessions'), value: String(input.health?.activeSessions ?? 0) },
+    { label: i18n.t('settings:daemon.model.metricLatestSeq'), value: String(latestSeq) },
+    { label: i18n.t('settings:daemon.model.metricPartnerCount'), value: String(partnerCount) },
+    { label: i18n.t('settings:daemon.model.metricStateDir'), value: input.health?.stateDir?.trim() || '—', mono: true },
+    { label: i18n.t('settings:daemon.model.metricLogFile'), value: logPath, mono: true },
   ];
 
   const brokerMetrics: readonly DaemonStatusMetricRow[] = [
-    { label: '运行状态', value: `${brokerMeta.stateText} · ${brokerMeta.statusLabel}` },
-    { label: 'Broker PID', value: brokerMeta.pidText, mono: true },
-    { label: '活跃会话', value: brokerMeta.sessionsText },
-    { label: 'Broker 地址', value: brokerMeta.urlText, mono: true },
+    { label: i18n.t('settings:daemon.model.metricBrokerStatus'), value: `${brokerMeta.stateText} · ${brokerMeta.statusLabel}` },
+    { label: i18n.t('settings:daemon.model.metricBrokerPid'), value: brokerMeta.pidText, mono: true },
+    { label: i18n.t('settings:daemon.model.metricBrokerActiveSessions'), value: brokerMeta.sessionsText },
+    { label: i18n.t('settings:daemon.model.metricBrokerUrl'), value: brokerMeta.urlText, mono: true },
   ];
 
   const payload = {

@@ -1,9 +1,10 @@
 /**
  * Purpose: Pure DOM-free filtering, family classification, and [1m] context-suffix helpers for SlotModelPickerPopover & Model Slots.
- * Context: Powers searchable/filterable model selection and per-slot / batch "启用 1M" ([1m]) toggles in ClaudeModelSlotsTable.
+ * Context: Powers searchable/filterable model selection and per-slot / batch "Enable 1M" ([1m]) toggles in ClaudeModelSlotsTable.
  * Exports/Usage: Import filterSlotPickerModels, buildSlotFilterTabs, stripSlot1mSuffix, hasSlot1mSuffix, applySlot1mSuffix, applyAllSlots1mPatch.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { ClaudeProviderModelEntry } from '../../types/index.ts';
 
 export const SLOT_MODEL_FILTER_IDS = ['all', 'enabled', 'gemini', 'claude', 'other'] as const;
@@ -106,11 +107,11 @@ export function buildSlotFilterTabs(models: readonly ClaudeProviderModelEntry[])
   }
 
   const base: SlotModelFilterTab[] = [
-    { id: 'all', label: '全部', count: models.length },
-    { id: 'enabled', label: '已启用', count: enabledCount },
+    { id: 'all', label: i18n.t('providers:claude.slots.picker.tabAll'), count: models.length },
+    { id: 'enabled', label: i18n.t('providers:claude.slots.picker.tabEnabled'), count: enabledCount },
     { id: 'gemini', label: 'Gemini', count: geminiCount },
     { id: 'claude', label: 'Claude', count: claudeCount },
-    { id: 'other', label: '其他', count: otherCount },
+    { id: 'other', label: i18n.t('providers:claude.slots.picker.tabOther'), count: otherCount },
   ];
 
   return base.filter((tab) => tab.id === 'all' || tab.id === 'enabled' || tab.count > 0);

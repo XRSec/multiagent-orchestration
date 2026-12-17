@@ -1,13 +1,15 @@
 /**
- * Purpose: Card 2 in Settings ->「任务回调」managing Castor MCP endpoint, auto-probe, live chat picker, and test delivery.
+ * Purpose: Card 2 in Settings Task Callbacks managing Castor MCP endpoint, auto-probe, live chat picker, and test delivery.
  * Context: Built-in first-class Castor callback configuration; toggles persist immediately and never expose Castor to partner mcp.json.
  * Exports/Usage: Export CastorCallbackCard from './CastorCallbackCard.tsx'.
- * Prerequisites: React 19, lucide-react, ../../../api/callbackClient.ts, ../../../components/ui/index.ts, ../../../types/index.ts.
+ * Prerequisites: React 19, react-i18next, lucide-react, ../../../api/callbackClient.ts, ../../../components/ui/index.ts, ../../../types/index.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Radio } from 'lucide-react';
 import { probeCastorCallback, sendTestCallback } from '../../../api/callbackClient.ts';
 import { Badge, showToast } from '../../../components/ui/index.ts';
+import { i18n } from '../../../i18n/index.ts';
 import type {
   CallbackDeliveryRecord,
   CallbackSettings,
@@ -73,8 +75,8 @@ async function persistCastorEndpoint(
       defaultAccountIndex: checked.defaultAccountIndex,
     },
   });
-  showToast({ kind: 'success', title: 'Castor 回调配置已保存' });
-  return 'Castor 回调配置已保存。';
+  showToast({ kind: 'success', title: i18n.t('settings:callbacks.castor.savedToast') });
+  return i18n.t('settings:callbacks.castor.savedFeedback');
 }
 
 async function runCastorTest(
@@ -93,9 +95,13 @@ async function runCastorTest(
     ...(checked.defaultAccountIndex !== null ? { accountIndex: checked.defaultAccountIndex } : {}),
   }, { baseUrl: daemonBaseUrl });
   onTestCompleted(delivery);
-  showToast({ kind: delivery.status === 'failed' ? 'warning' : 'success', title: '已发送 Castor 测试回调' });
-  const targetLabel = chatId ? `会话 ${chatId}` : 'Castor 新建测试会话';
-  return delivery.status === 'delivered' ? `测试回调已送达（${targetLabel}）。` : `测试回调状态：${delivery.status}`;
+  showToast({ kind: delivery.status === 'failed' ? 'warning' : 'success', title: i18n.t('settings:callbacks.castor.testSentToast') });
+  const targetLabel = chatId
+    ? i18n.t('settings:callbacks.castor.testChatLabel', { chatId })
+    : i18n.t('settings:callbacks.castor.testNewChatLabel');
+  return delivery.status === 'delivered'
+    ? i18n.t('settings:callbacks.castor.testDelivered', { targetLabel })
+    : i18n.t('settings:callbacks.castor.testStatusFeedback', { status: delivery.status });
 }
 
 function useAutoProbeEffect(
@@ -157,34 +163,38 @@ function useCastorCardActions(props: CastorCallbackCardProps, draft: CastorDraft
 
   const handlePickChat = (chatId: string): void => {
     draft.setDefaultChatId(chatId);
-    void commitToggle({ castor: { defaultChatId: chatId || null } }, chatId ? `已设为默认会话 ${chatId}` : '已清空默认 chat_id');
+    const toastMsg = chatId
+      ? i18n.t('settings:callbacks.castor.setDefaultChatToast', { chatId })
+      : i18n.t('settings:callbacks.castor.clearedDefaultChatToast');
+    void commitToggle({ castor: { defaultChatId: chatId || null } }, toastMsg);
   };
 
   return { saving, probing, testing, probeResult, errorMsg, feedbackMsg, commitToggle, handleSave, handleProbe, handleTest, handlePickChat };
 }
 
 export function CastorCallbackCard(props: CastorCallbackCardProps) {
+  const { t } = useTranslation('settings');
   const draft = useCastorEndpointDraft(props.settings);
   const act = useCastorCardActions(props, draft);
   return (
-    <section className="mbot-callbacks-card" aria-label="Castor 专属回调配置" data-testid="castor-callback-card">
+    <section className="mbot-callbacks-card" aria-label={t('callbacks.castor.ariaLabel')} data-testid="castor-callback-card">
       <div className="mbot-callbacks-card__head">
         <div className="mbot-callbacks-card__title-wrap">
           <div className="mbot-callbacks-card__title-row">
             <Radio size={15} aria-hidden="true" />
-            <h3 className="mbot-callbacks-card__title">Castor 专属回调</h3>
-            <Badge tone="accent" size="xs">主推内置</Badge>
+            <h3 className="mbot-callbacks-card__title">{t('callbacks.castor.title')}</h3>
+            <Badge tone="accent" size="xs">{t('callbacks.castor.builtInBadge')}</Badge>
             <CastorProbeBadge probe={act.probeResult} probing={act.probing} />
           </div>
           <p className="mbot-callbacks-card__desc">
-            任务最终完成时通过 Daemon 主动调用 Castor MCP（<code className="mbot-callbacks-mono">castor_chat</code>）回传摘要，不暴露给任何伙伴。
+            {t('callbacks.castor.desc')}<code className="mbot-callbacks-mono">castor_chat</code>{t('callbacks.castor.descSuffix')}
           </p>
         </div>
       </div>
       <CastorToggleRow
         castorEnabled={props.settings.castor.enabled}
         busy={act.saving}
-        onCastorChange={(enabled) => void act.commitToggle({ castor: { enabled } }, enabled ? '已开启 Castor 完成回调' : '已关闭 Castor 完成回调')}
+        onCastorChange={(enabled) => void act.commitToggle({ castor: { enabled } }, t(enabled ? 'callbacks.castor.enableToast' : 'callbacks.castor.disableToast'))}
       />
       <CastorEndpointFields
         mcpUrl={draft.mcpUrl} onMcpUrlChange={draft.setMcpUrl}
@@ -196,7 +206,7 @@ export function CastorCallbackCard(props: CastorCallbackCardProps) {
         autoFallback={props.settings.castor.autoFallbackOnApiMcp}
         missingDefaultChat={!draft.defaultChatId.trim()}
         busy={act.saving}
-        onFallbackChange={(autoFallbackOnApiMcp) => void act.commitToggle({ castor: { autoFallbackOnApiMcp } }, autoFallbackOnApiMcp ? '已开启默认 Castor 自动回退' : '已关闭默认 Castor 自动回退')}
+        onFallbackChange={(autoFallbackOnApiMcp) => void act.commitToggle({ castor: { autoFallbackOnApiMcp } }, t(autoFallbackOnApiMcp ? 'callbacks.castor.fallbackOnToast' : 'callbacks.castor.fallbackOffToast'))}
       />
       <CastorActionFooter
         isDirty={draft.isDirty} errorMsg={act.errorMsg} feedbackMsg={act.feedbackMsg}

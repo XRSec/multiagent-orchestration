@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./IdleReleaseSettingsCard.tsx, ./daemonSettingsModel.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Copy } from 'lucide-react';
 import { Button, Dialog } from '../../components/ui/index.ts';
 import type { ConnectionStatus, DaemonHealthSnapshot, IdleReleaseSettings } from '../../types/index.ts';
@@ -63,19 +64,12 @@ export interface DaemonFullStatusDialogProps {
 }
 
 export function DaemonFullStatusDialog(props: DaemonFullStatusDialogProps) {
+  const { t } = useTranslation('settings');
   const [copied, setCopied] = useState(false);
-  const snapshot = buildDaemonStatusSnapshotData({
-    connectionStatus: props.connectionStatus,
-    daemonBaseUrl: props.daemonBaseUrl,
-    health: props.health,
-    latestSeq: props.latestSeq,
-    partnerCount: props.partnerCount,
-    idleRelease: props.idleRelease,
-  });
+  const snapshot = buildDaemonStatusSnapshotData(props);
 
   const handleCopyJson = async (): Promise<void> => {
-    const ok = await copyTextToClipboard(snapshot.jsonText);
-    if (!ok) return;
+    if (!(await copyTextToClipboard(snapshot.jsonText))) return;
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
   };
@@ -85,28 +79,24 @@ export function DaemonFullStatusDialog(props: DaemonFullStatusDialogProps) {
       open={props.open}
       onClose={props.onClose}
       maxWidth="lg"
-      title="Daemon 完整状态"
-      description="查看 Daemon 网关、Harness 守护 (Broker) 与活跃会话的实时诊断快照。"
+      title={t('daemon.dialogs.fullStatusTitle')}
+      description={t('daemon.dialogs.fullStatusDesc')}
       footer={
         <>
           <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopyJson()}>
             {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-            <span>{copied ? '已复制 JSON' : '复制 JSON'}</span>
+            <span>{copied ? t('daemon.dialogs.copiedJsonBtn') : t('daemon.dialogs.copyJsonBtn')}</span>
           </Button>
-          <Button type="button" variant="cta" size="sm" onClick={props.onClose}>
-            关闭
-          </Button>
+          <Button type="button" variant="cta" size="sm" onClick={props.onClose}>{t('daemon.dialogs.closeBtn')}</Button>
         </>
       }
     >
       <div className="mbot-daemon-status-dialog">
-        <StatusMetricsGroup heading="Daemon 网关" rows={snapshot.daemonMetrics} />
-        <StatusMetricsGroup heading="Harness 守护 (Broker)" rows={snapshot.brokerMetrics} />
+        <StatusMetricsGroup heading={t('daemon.dialogs.daemonGatewayHeading')} rows={snapshot.daemonMetrics} />
+        <StatusMetricsGroup heading={t('daemon.dialogs.brokerHeading')} rows={snapshot.brokerMetrics} />
         <section className="mbot-daemon-status-section">
-          <h4 className="mbot-daemon-status-section__title">诊断 JSON 快照</h4>
-          <pre className="mbot-daemon-json-pre" data-testid="daemon-status-json">
-            {snapshot.jsonText}
-          </pre>
+          <h4 className="mbot-daemon-status-section__title">{t('daemon.dialogs.jsonSnapshotHeading')}</h4>
+          <pre className="mbot-daemon-json-pre" data-testid="daemon-status-json">{snapshot.jsonText}</pre>
         </section>
       </div>
     </Dialog>
@@ -122,16 +112,17 @@ export interface IdleReleaseEditDialogProps {
 }
 
 export function IdleReleaseEditDialog(props: IdleReleaseEditDialogProps) {
+  const { t } = useTranslation('settings');
   return (
     <Dialog
       open={props.open}
       onClose={props.onClose}
       maxWidth="md"
-      title="释放空闲 Agent"
-      description="释放仅关闭后台空闲进程以节省内存，不丢失历史；下次发消息自动 Resume 续接。"
+      title={t('daemon.dialogs.idleEditTitle')}
+      description={t('daemon.dialogs.idleEditDesc')}
       footer={
         <Button type="button" variant="cta" size="sm" onClick={props.onClose}>
-          完成
+          {t('daemon.dialogs.doneBtn')}
         </Button>
       }
     >

@@ -1,13 +1,15 @@
 /**
- * Purpose: Track T68 Capabilities Hub「插件」Plugins management view for discovering host plugins and importing Skills/MCP into MBot.
+ * Purpose: Track T68 Capabilities Hub Plugins management view for discovering host plugins and importing Skills/MCP into MBot.
  * Context: Rendered inside CapabilitiesHubSection when the 'plugins' tab is active; supports SSR overrides for deterministic tests.
  * Exports/Usage: Export CapabilitiesPluginsSection, PluginsHubView, resolveDefaultGrantedPartnerIds, filterDiscoveredPlugins.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../api/pluginsClient.ts, ../../store/daemonStore.ts, ./capabilitiesPlugins.css.
+ * Prerequisites: React 19, react-i18next, lucide-react, ../../components/ui/index.ts, ../../api/pluginsClient.ts, ../../store/daemonStore.ts, ./capabilitiesPlugins.css.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Download, Info, Layers, Plug, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { Badge, Button, Tooltip, type BadgeTone } from '../../components/ui/index.ts';
 import { fetchDiscoveredPlugins, importDiscoveredPlugin } from '../../api/pluginsClient.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   DiscoveredPluginSource,
@@ -37,11 +39,20 @@ const SOURCE_META: Record<DiscoveredPluginSource, { readonly label: string; read
   agents: { label: 'Agents', tone: 'neutral' },
 };
 
-const IMPORT_STATUS_META: Record<PluginImportStatus, { readonly label: string; readonly tone: BadgeTone }> = {
-  not_imported: { label: '未接入', tone: 'outline' },
-  partial: { label: '部分接入', tone: 'warn' },
-  imported: { label: '已接入', tone: 'ok' },
+const IMPORT_STATUS_TONES: Record<PluginImportStatus, BadgeTone> = {
+  not_imported: 'outline',
+  partial: 'warn',
+  imported: 'ok',
 };
+
+function resolveImportStatusMeta(
+  status: PluginImportStatus,
+  t: ReturnType<typeof useTranslation<'settings'>>['t'],
+): { readonly label: string; readonly tone: BadgeTone } {
+  if (status === 'imported') return { label: t('capabilities.plugins.statusImported'), tone: IMPORT_STATUS_TONES.imported };
+  if (status === 'partial') return { label: t('capabilities.plugins.statusPartial'), tone: IMPORT_STATUS_TONES.partial };
+  return { label: t('capabilities.plugins.statusNotImported'), tone: IMPORT_STATUS_TONES.not_imported };
+}
 
 export function resolveDefaultGrantedPartnerIds(partners: readonly RegisteredPartnerRecord[]): string[] {
   return partners
@@ -78,6 +89,7 @@ function PartnerGrantPicker({
   readonly selectedPartnerIds: readonly string[];
   readonly onTogglePartner: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('settings');
   const grantable = partners.filter((p) => !p.guideOnly);
   if (grantable.length === 0) return null;
   const selectedSet = new Set(selectedPartnerIds);
@@ -85,9 +97,9 @@ function PartnerGrantPicker({
     <div className="mbot-plugins-grant-bar" data-testid="plugin-partner-grant-picker">
       <span className="mbot-plugins-grant-bar__label">
         <Users size={13} aria-hidden="true" />
-        <span>导入后自动授权给伙伴</span>
+        <span>{t('capabilities.plugins.grantTitle')}</span>
       </span>
-      <div className="mbot-plugins-grant-bar__pills" role="group" aria-label="选择要授权的伙伴">
+      <div className="mbot-plugins-grant-bar__pills" role="group" aria-label={t('capabilities.plugins.grantAria')}>
         {grantable.map((partner) => {
           const active = selectedSet.has(partner.partnerId);
           return (
@@ -110,18 +122,19 @@ function PartnerGrantPicker({
 }
 
 function PluginPreviewDetails({ plugin }: { readonly plugin: DiscoveredPluginSummary }) {
+  const { t } = useTranslation('settings');
   if (plugin.skills.length === 0 && plugin.mcpServers.length === 0) return null;
   return (
     <details className="mbot-plugin-preview">
       <summary className="mbot-plugin-preview__summary">
-        展开内容预览（{plugin.skills.length} Skills · {plugin.mcpServers.length} MCP）
+        {t('capabilities.plugins.previewSummary', { skills: plugin.skills.length, mcp: plugin.mcpServers.length })}
       </summary>
       <ul className="mbot-plugin-preview__list">
         {plugin.skills.map((skill) => (
           <li key={`skill:${skill.id}`} className="mbot-plugin-preview__item">
             <span className="mbot-plugin-preview__name">/{skill.id} · {skill.name}</span>
             <Badge tone={skill.alreadyImported ? 'ok' : 'neutral'} size="xs">
-              {skill.alreadyImported ? '已导入' : 'Skill'}
+              {skill.alreadyImported ? t('capabilities.plugins.importedBadge') : 'Skill'}
             </Badge>
           </li>
         ))}
@@ -129,7 +142,7 @@ function PluginPreviewDetails({ plugin }: { readonly plugin: DiscoveredPluginSum
           <li key={`mcp:${mcp.name}`} className="mbot-plugin-preview__item">
             <span className="mbot-plugin-preview__name">{mcp.name} ({mcp.type})</span>
             <Badge tone={mcp.alreadyImported ? 'ok' : 'info'} size="xs">
-              {mcp.alreadyImported ? '已导入' : 'MCP'}
+              {mcp.alreadyImported ? t('capabilities.plugins.importedBadge') : 'MCP'}
             </Badge>
           </li>
         ))}
@@ -147,11 +160,12 @@ function PluginActionButton({
   readonly importing: boolean;
   readonly onImport: (plugin: DiscoveredPluginSummary) => void;
 }) {
+  const { t } = useTranslation('settings');
   const hasImportable = plugin.skills.length > 0 || plugin.mcpServers.length > 0;
   if (!hasImportable) {
     return (
       <Button variant="secondary" size="sm" disabled data-testid={`plugin-import-btn-${plugin.id}`}>
-        仅宿主规则/Hook
+        {t('capabilities.plugins.hostRulesOnlyBtn')}
       </Button>
     );
   }
@@ -165,14 +179,15 @@ function PluginActionButton({
       onClick={() => onImport(plugin)}
     >
       {!importing ? (isUpdate ? <RefreshCw size={13} /> : <Download size={13} />) : null}
-      <span>{isUpdate ? '同步更新' : '一键接入 MBot'}</span>
+      <span>{isUpdate ? t('capabilities.plugins.syncUpdateBtn') : t('capabilities.plugins.oneClickImportBtn')}</span>
     </Button>
   );
 }
 
 function PluginCardHeader({ plugin }: { readonly plugin: DiscoveredPluginSummary }) {
+  const { t } = useTranslation('settings');
   const sourceMeta = SOURCE_META[plugin.source];
-  const statusMeta = IMPORT_STATUS_META[plugin.importStatus];
+  const statusMeta = resolveImportStatusMeta(plugin.importStatus, t);
   return (
     <div className="mbot-plugin-card__head">
       <div className="mbot-plugin-card__title-wrap">
@@ -202,21 +217,22 @@ function PluginSummaryCard({
   readonly importing: boolean;
   readonly onImport: (plugin: DiscoveredPluginSummary) => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <article className="mbot-plugin-card" data-testid={`plugin-card-${plugin.id}`}>
       <PluginCardHeader plugin={plugin} />
-      <p className="mbot-plugin-card__desc">{plugin.description || '本地宿主插件包，支持将 Skills 与 MCP 工具导入 MBot。'}</p>
+      <p className="mbot-plugin-card__desc">{plugin.description || t('capabilities.plugins.defaultDesc')}</p>
       <div className="mbot-plugin-card__inventory">
-        <span className="mbot-plugin-inventory-pill">{plugin.skills.length} 个 Skills</span>
-        <span className="mbot-plugin-inventory-pill">{plugin.mcpServers.length} 个 MCP</span>
-        <span className="mbot-plugin-inventory-pill">{plugin.rules.length} 条 Rules</span>
-        <span className="mbot-plugin-inventory-pill">{plugin.hooks.length} 个 Hooks</span>
+        <span className="mbot-plugin-inventory-pill">{t('capabilities.plugins.skillsPill', { count: plugin.skills.length })}</span>
+        <span className="mbot-plugin-inventory-pill">{t('capabilities.plugins.mcpPill', { count: plugin.mcpServers.length })}</span>
+        <span className="mbot-plugin-inventory-pill">{t('capabilities.plugins.rulesPill', { count: plugin.rules.length })}</span>
+        <span className="mbot-plugin-inventory-pill">{t('capabilities.plugins.hooksPill', { count: plugin.hooks.length })}</span>
       </div>
       <div className="mbot-plugin-card__note">
-        <Tooltip content="MCP 服务与 Skills 会复制导入 MBot 隔离能力池；宿主 Hooks 与 Rules 保留在原宿主环境运行，不写入 MBot。">
+        <Tooltip content={t('capabilities.plugins.isolationTooltip')}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <Info size={12} aria-hidden="true" />
-            <span>MCP 与 Skills 将导入 MBot 隔离能力池；宿主 Hooks 保留在宿主侧</span>
+            <span>{t('capabilities.plugins.isolationNotice')}</span>
           </span>
         </Tooltip>
       </div>
@@ -224,7 +240,7 @@ function PluginSummaryCard({
       <div className="mbot-plugin-card__foot">
         <span className="mbot-plugin-card__host-state">
           <ShieldCheck size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} aria-hidden="true" />
-          {plugin.enabledInHost ? '宿主已启用' : '宿主未启用'}
+          {plugin.enabledInHost ? t('capabilities.plugins.hostEnabled') : t('capabilities.plugins.hostDisabled')}
         </span>
         <PluginActionButton plugin={plugin} importing={importing} onImport={onImport} />
       </div>
@@ -233,20 +249,19 @@ function PluginSummaryCard({
 }
 
 function PluginsEmptyState({ hasRawPlugins }: { readonly hasRawPlugins: boolean }) {
+  const { t } = useTranslation('settings');
   if (hasRawPlugins) {
     return (
       <div className="mbot-plugins-empty" data-testid="plugins-search-empty">
-        <p className="mbot-plugins-empty__title">未找到匹配的本机插件</p>
-        <p className="mbot-plugins-empty__paths">请尝试清空搜索词或点击「重新扫描本机插件」。</p>
+        <p className="mbot-plugins-empty__title">{t('capabilities.plugins.searchEmptyTitle')}</p>
+        <p className="mbot-plugins-empty__paths">{t('capabilities.plugins.searchEmptyHint')}</p>
       </div>
     );
   }
   return (
     <div className="mbot-plugins-empty" data-testid="plugins-empty-state">
-      <p className="mbot-plugins-empty__title">暂未在本机发现可导入的宿主插件</p>
-      <p className="mbot-plugins-empty__paths">
-        已扫描路径：~/.gemini/config/plugins · ~/.agents/plugins · ~/.claude/plugins
-      </p>
+      <p className="mbot-plugins-empty__title">{t('capabilities.plugins.emptyTitle')}</p>
+      <p className="mbot-plugins-empty__paths">{t('capabilities.plugins.emptyPaths')}</p>
     </div>
   );
 }
@@ -260,22 +275,21 @@ function PluginsToolbar({
   readonly loading: boolean;
   readonly onRefresh: () => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-plugins-toolbar">
       <div className="mbot-plugins-toolbar__info">
         <h3 className="mbot-plugins-toolbar__title">
           <Layers size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} aria-hidden="true" />
-          本机插件发现与接入
+          {t('capabilities.plugins.toolbarTitle')}
         </h3>
-        <p className="mbot-plugins-toolbar__sub">
-          自动发现 Antigravity、Claude Code 与 Agents 本地插件，将 Skills 与 MCP 接入 MBot 隔离能力池。
-        </p>
+        <p className="mbot-plugins-toolbar__sub">{t('capabilities.plugins.toolbarSub')}</p>
       </div>
       <div className="mbot-plugins-toolbar__meta">
-        {scannedAt ? <span className="mbot-plugins-scanned-at">扫描时间 {scannedAt}</span> : null}
+        {scannedAt ? <span className="mbot-plugins-scanned-at">{t('capabilities.plugins.scannedAt', { time: scannedAt })}</span> : null}
         <Button variant="secondary" size="sm" loading={loading} data-testid="plugins-refresh-btn" onClick={onRefresh}>
           {!loading ? <RefreshCw size={13} /> : null}
-          <span>重新扫描本机插件</span>
+          <span>{t('capabilities.plugins.rescanBtn')}</span>
         </Button>
       </div>
     </div>
@@ -296,6 +310,7 @@ export interface PluginsHubViewProps {
 }
 
 export function PluginsHubView(props: PluginsHubViewProps) {
+  const { t } = useTranslation('settings');
   const rawPlugins = props.snapshot?.plugins ?? [];
   const visiblePlugins = useMemo(() => filterDiscoveredPlugins(rawPlugins, props.query), [rawPlugins, props.query]);
   return (
@@ -308,7 +323,7 @@ export function PluginsHubView(props: PluginsHubViewProps) {
         </div>
       ) : null}
       {props.loading && props.snapshot === null ? (
-        <div className="mbot-plugins-empty"><p className="mbot-plugins-empty__title">正在扫描本机插件目录…</p></div>
+        <div className="mbot-plugins-empty"><p className="mbot-plugins-empty__title">{t('capabilities.plugins.scanningMsg')}</p></div>
       ) : visiblePlugins.length === 0 ? (
         <PluginsEmptyState hasRawPlugins={rawPlugins.length > 0} />
       ) : (
@@ -325,9 +340,14 @@ export function PluginsHubView(props: PluginsHubViewProps) {
 
 function formatImportFeedback(plugin: DiscoveredPluginSummary, res: ImportPluginResult): string {
   const title = plugin.displayName || plugin.name;
-  const parts = [`导入 ${res.importedSkills.length} 个 Skill`, `${res.importedMcpServers.length} 个 MCP`];
-  if (res.grantedPartnerIds.length > 0) parts.push(`已授权给 ${res.grantedPartnerIds.length} 位伙伴`);
-  return `已接入「${title}」：${parts.join('、')}。`;
+  const parts = [
+    i18n.t('settings:capabilities.plugins.importSkillCount', { count: res.importedSkills.length }),
+    i18n.t('settings:capabilities.plugins.importMcpCount', { count: res.importedMcpServers.length }),
+  ];
+  if (res.grantedPartnerIds.length > 0) {
+    parts.push(i18n.t('settings:capabilities.plugins.grantedPartnersCount', { count: res.grantedPartnerIds.length }));
+  }
+  return i18n.t('settings:capabilities.plugins.importFeedback', { title, details: parts.join(', ') });
 }
 
 function buildImportInput(plugin: DiscoveredPluginSummary, selectedPartnerIds: readonly string[]): ImportPluginInput {
@@ -364,7 +384,7 @@ function usePluginsHubController(props: CapabilitiesPluginsSectionProps) {
       const next = props.onRefresh ? await props.onRefresh() : await fetchDiscoveredPlugins(daemonBaseUrl);
       setSnapshot(next);
     } catch (err) {
-      setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '扫描本机插件失败。' });
+      setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.plugins.scanFailed') });
     } finally {
       setLoading(false);
     }
@@ -395,7 +415,7 @@ async function runPluginImport(
       void daemonStore.reloadPartners().catch(() => undefined);
     }
   } catch (err) {
-    ctl.setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '接入插件失败。' });
+    ctl.setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.plugins.importFailed') });
   } finally {
     ctl.setImportingKey(null);
   }

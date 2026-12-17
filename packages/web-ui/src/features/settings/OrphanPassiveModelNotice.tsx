@@ -4,6 +4,8 @@
  * Exports/Usage: Export hasOrphanClaudePassiveModel and OrphanPassiveModelNotice from './OrphanPassiveModelNotice.tsx'.
  * Prerequisites: React 19 and ./smartRoutes.css (.mbot-sr-orphan-passive*).
  */
+import { i18n } from '../../i18n/index.ts';
+
 export interface OrphanPassiveModelNoticeProps {
   readonly value: string;
   readonly disabled?: boolean;
@@ -23,7 +25,7 @@ export function OrphanPassiveModelNotice({
   return (
     <div className="mbot-sr-orphan-passive" data-testid="orphan-claude-passive-row">
       <span className="mbot-sr-orphan-passive__text">
-        {`Claude 被动模型 (${value.trim()}) · 供应商已不可用（不会执行）`}
+        {i18n.t('providers:routes.orphan.claudeNotice', { value: value.trim() })}
       </span>
       <button
         type="button"
@@ -31,7 +33,7 @@ export function OrphanPassiveModelNotice({
         disabled={disabled}
         onClick={onClear}
       >
-        清除
+        {i18n.t('providers:common.actions.clear')}
       </button>
     </div>
   );

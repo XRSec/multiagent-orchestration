@@ -1,11 +1,12 @@
 /**
- * Purpose: Cindy-aligned 3-column SmartRouteTopologyGraph (路由 -> 来源 -> 账号) with SVG Bezier curves and full-chain hover/focus highlight.
- * Context: Rendered inside SmartRoutesDetailPane's「现在怎么走」card; collapses cleanly to 2 columns when no AGY OAuth accounts exist.
+ * Purpose: Cindy-aligned 3-column SmartRouteTopologyGraph (Route -> Source -> Account) with SVG Bezier curves and full-chain hover/focus highlight.
+ * Context: Rendered inside SmartRoutesDetailPane's topology card; collapses cleanly to 2 columns when no AGY OAuth accounts exist.
  * Exports/Usage: Export SmartRouteTopologyGraph from './SmartRouteTopologyGraph.tsx'.
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./smartRoutesModel.ts, ./smartRouteTopologyModel.ts, ./smartRouteTopology.css.
  */
 import { useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { SmartRouteRecord } from '../../types/index.ts';
 import { formatRouteEffortLabel } from './smartRoutesModel.ts';
 import {
@@ -50,6 +51,7 @@ function RouteNodeButton({
   readonly onHoverNode: (nodeId: string | null) => void;
   readonly onClickRoute: (route: SmartRouteRecord) => void;
 }) {
+  const { t } = useTranslation('providers');
   const cls = `mbot-srt-node mbot-srt-node--route${getNodeHighlightClasses(node.id, hasHover, highlight)}`;
   return (
     <button
@@ -73,7 +75,7 @@ function RouteNodeButton({
         {node.offlineSummary ? (
           <span className="mbot-sr-route-offline-meta">{node.offlineSummary}</span>
         ) : (
-          <span className="mbot-srt-node__meta-text">{`${node.sourceCount} 个来源`}</span>
+          <span className="mbot-srt-node__meta-text">{t('routes.topology.sourceCount', { count: node.sourceCount })}</span>
         )}
       </span>
     </button>
@@ -158,6 +160,7 @@ function SourceNodeCard({
   readonly highlight: ConnectedTopologyHighlight;
   readonly onHoverNode: (nodeId: string | null) => void;
 }) {
+  const { t } = useTranslation('providers');
   const offline = !node.available;
   const cls = [
     'mbot-srt-node mbot-srt-node--interactive',
@@ -184,7 +187,7 @@ function SourceNodeCard({
       <span className="mbot-srt-node__meta">
         <span className="mbot-srt-node__meta-text">{node.modelId}</span>
         {offline && node.offlineLabel ? <span className="mbot-sr-effort-tag mbot-sr-badge--offline">{node.offlineLabel}</span> : null}
-        {node.effortLevel ? <span className="mbot-sr-effort-tag">{`思考:${formatRouteEffortLabel(node.effortLevel)}`}</span> : null}
+        {node.effortLevel ? <span className="mbot-sr-effort-tag">{t('routes.topology.thinkingTag', { effort: formatRouteEffortLabel(node.effortLevel) })}</span> : null}
       </span>
     </div>
   );
@@ -262,6 +265,7 @@ function AccountColumn({
   readonly highlight: ConnectedTopologyHighlight;
   readonly onHoverNode: (nodeId: string | null) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-srt-col" style={{ height: `${height}px` }}>
       {nodes.map((node) => {
@@ -271,7 +275,9 @@ function AccountColumn({
           getNodeHighlightClasses(node.id, hasHover, highlight).trim(),
           offline ? 'mbot-srt-offline' : '',
         ].filter(Boolean).join(' ');
-        const quotaLabel = node.remainingPercent !== null ? `余 ${Math.round(node.remainingPercent)}%` : '额度未知';
+        const quotaLabel = node.remainingPercent !== null
+          ? t('routes.dryRun.remainingShort', { percent: Math.round(node.remainingPercent) })
+          : t('routes.topology.quotaUnknown');
         return (
           <div
             key={node.id}
@@ -289,7 +295,7 @@ function AccountColumn({
             </span>
             <span className="mbot-srt-node__meta">
               <span className={`mbot-srt-quota mbot-srt-quota--${node.quotaTone}`}>{quotaLabel}</span>
-              {node.activeLeases > 0 ? <span className="mbot-srt-node__meta-text">{`并发 ${node.activeLeases}`}</span> : null}
+              {node.activeLeases > 0 ? <span className="mbot-srt-node__meta-text">{t('routes.topology.activeLeases', { count: node.activeLeases })}</span> : null}
               {node.subLabel ? <span className="mbot-srt-node__meta-text">{node.subLabel}</span> : null}
             </span>
           </div>
@@ -300,6 +306,7 @@ function AccountColumn({
 }
 
 export function SmartRouteTopologyGraph({ layout, routesById, onClickRoute }: SmartRouteTopologyGraphProps) {
+  const { t } = useTranslation('providers');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const highlight = useMemo(() => computeConnectedNodeIds(hoveredNodeId, layout), [hoveredNodeId, layout]);
   const hasHover = hoveredNodeId !== null;
@@ -308,8 +315,8 @@ export function SmartRouteTopologyGraph({ layout, routesById, onClickRoute }: Sm
   return (
     <div className="mbot-srt-graph-wrap">
       <div className={`mbot-srt-cols-head mbot-srt-cols-head--${colMode}`}>
-        <span>路由</span><span /><span>来源</span>
-        {layout.hasAccountsColumn ? <><span /><span>账号</span></> : null}
+        <span>{t('routes.topology.colRoute')}</span><span /><span>{t('routes.topology.colSource')}</span>
+        {layout.hasAccountsColumn ? <><span /><span>{t('routes.topology.colAccount')}</span></> : null}
       </div>
       <div className={`mbot-srt-graph mbot-srt-graph--${colMode}`} style={{ height: `${layout.height}px` }}>
         <RouteColumn nodes={layout.routes} height={layout.height} routesById={routesById} hasHover={hasHover} highlight={highlight} onHoverNode={setHoveredNodeId} onClickRoute={onClickRoute} />

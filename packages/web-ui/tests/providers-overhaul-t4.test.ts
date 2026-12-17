@@ -249,14 +249,21 @@ test('Track T4 UI invariants and <= 500 line budget hold across modified/created
   const formSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/CustomProviderConfigForm.tsx'), 'utf8');
   const railSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/ProviderRailSidebar.tsx'), 'utf8');
 
-  assert.match(agyPaneSrc, /未配置 MBot 凭证/);
+  const providersZh = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/i18n/locales/zh-CN/providers.json'), 'utf8');
+
+  assert.match(agyPaneSrc, /agy\.detail\.unconfiguredCreds/);
   assert.match(agyPaneSrc, /AgyAccountsSection/);
-  assert.match(agyPaneSrc, /CLI 路径与存储隔离/);
+  assert.match(agyPaneSrc, /agy\.detail\.cliPathSection/);
   assert.match(agyPaneSrc, /includeDisabled: true/);
-  assert.match(tokenPanelSrc, /清除 MBot 凭证/);
+  assert.match(tokenPanelSrc, /tokens\.importPanel\.clearCredsBtn/);
   assert.match(formSrc, /SLOT_ROWS/);
-  assert.match(formSrc, /显示名称/);
-  assert.match(railSrc, /已停用 \/ 未激活/);
+  assert.match(formSrc, /claude\.slots\.colDisplayName/);
+  assert.match(railSrc, /rail\.inactiveGroup/);
+  assert.match(providersZh, /未配置 MBot 凭证/);
+  assert.match(providersZh, /CLI 路径与存储隔离/);
+  assert.match(providersZh, /清除 MBot 凭证/);
+  assert.match(providersZh, /显示名称/);
+  assert.match(providersZh, /已停用 \/ 未激活/);
 
   const files = [
     'src/types/engines.ts',

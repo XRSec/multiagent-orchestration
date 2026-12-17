@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ./UsageTimeSeriesChart.tsx, ./usageFormatters.ts, ../../../types/index.ts.
  */
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { UsageMetricMode, UsageProviderSummary, UsageSummarySnapshot } from '../../../types/index.ts';
 import { UsageTimeSeriesChart } from './UsageTimeSeriesChart.tsx';
 import { formatCompactTokens, formatPercent, formatUsd } from './usageFormatters.ts';
@@ -36,6 +37,7 @@ function ProviderBreakdownRow({
   readonly item: UsageProviderSummary;
   readonly metric: UsageMetricMode;
 }) {
+  const { t } = useTranslation('settings');
   const dotClass = item.provider === 'agy' ? 'mbot-usage-dot--agy' : 'mbot-usage-dot--claude';
   const share = metric === 'cost' ? item.costShare : item.tokenShare;
   return (
@@ -44,7 +46,7 @@ function ProviderBreakdownRow({
         <span className="mbot-usage-provider-row__name">
           <span className={`mbot-usage-dot ${dotClass}`} aria-hidden="true" />
           <span>{item.label}</span>
-          <span className="mbot-usage-provider-row__meta">{item.sessions} 会话</span>
+          <span className="mbot-usage-provider-row__meta">{t('usage.overview.providerSessions', { count: item.sessions })}</span>
         </span>
         <span className="mbot-usage-provider-row__share mbot-usage-tabular">{formatPercent(share)}</span>
       </div>
@@ -57,34 +59,46 @@ function ProviderBreakdownRow({
 }
 
 function UsageKpiStrip({ summary, metric }: { readonly summary: UsageSummarySnapshot; readonly metric: UsageMetricMode }) {
+  const { t } = useTranslation('settings');
   const { totals, streak } = summary;
   const heroPrimary = metric === 'cost' ? formatUsd(totals.costUsd) : formatCompactTokens(totals.totalTokens);
-  const heroSecondary = metric === 'cost' ? `${formatCompactTokens(totals.totalTokens)} tokens` : `等效 API 费用 ${formatUsd(totals.costUsd)}`;
+  const heroSecondary = metric === 'cost'
+    ? `${formatCompactTokens(totals.totalTokens)} tokens`
+    : t('usage.overview.equivApiCost', { usd: formatUsd(totals.costUsd) });
   const todayValue = metric === 'cost' ? formatUsd(totals.todayCostUsd) : formatCompactTokens(totals.todayTokens);
-  const todaySub = metric === 'cost' ? `${formatCompactTokens(totals.todayTokens)} tokens` : `等效 ${formatUsd(totals.todayCostUsd)}`;
+  const todaySub = metric === 'cost'
+    ? `${formatCompactTokens(totals.todayTokens)} tokens`
+    : t('usage.overview.equivShort', { usd: formatUsd(totals.todayCostUsd) });
 
   return (
-    <section className="mbot-usage-kpi-strip" aria-label="核心用量指标" data-testid="usage-kpi-strip">
-      <KpiCell testId="usage-kpi-total" label={metric === 'cost' ? '总预估费用' : '总用量'} value={heroPrimary} sublabel={heroSecondary} />
-      <KpiCell testId="usage-kpi-today" label="今日用量" value={todayValue} sublabel={todaySub} />
-      <KpiCell testId="usage-kpi-cache" label="缓存命中率" value={formatPercent(totals.cacheHitRate)} sublabel={`缓存节省 ${formatUsd(totals.cacheSavingsUsd)}`} />
-      <KpiCell testId="usage-kpi-streak" label="活跃连续天数" value={`当前 ${streak.currentDays} 天`} sublabel={`历史最长 ${streak.longestDays} 天`} />
+    <section className="mbot-usage-kpi-strip" aria-label={t('usage.overview.kpiAria')} data-testid="usage-kpi-strip">
+      <KpiCell testId="usage-kpi-total" label={t(metric === 'cost' ? 'usage.overview.kpiTotalCost' : 'usage.overview.kpiTotalTokens')} value={heroPrimary} sublabel={heroSecondary} />
+      <KpiCell testId="usage-kpi-today" label={t('usage.overview.kpiToday')} value={todayValue} sublabel={todaySub} />
+      <KpiCell testId="usage-kpi-cache" label={t('usage.overview.kpiCache')} value={formatPercent(totals.cacheHitRate)} sublabel={t('usage.overview.kpiCacheSaved', { usd: formatUsd(totals.cacheSavingsUsd) })} />
+      <KpiCell testId="usage-kpi-streak" label={t('usage.overview.kpiStreak')} value={t('usage.overview.kpiStreakValue', { days: streak.currentDays })} sublabel={t('usage.overview.kpiStreakSub', { days: streak.longestDays })} />
     </section>
   );
 }
 
 function UsageHeroLeftPane({ summary, metric }: { readonly summary: UsageSummarySnapshot; readonly metric: UsageMetricMode }) {
+  const { t } = useTranslation('settings');
   const { totals, providers } = summary;
   const heroPrimary = metric === 'cost' ? formatUsd(totals.costUsd) : formatCompactTokens(totals.totalTokens);
-  const heroSecondary = metric === 'cost' ? `${formatCompactTokens(totals.totalTokens)} tokens` : `等效 API 费用 ${formatUsd(totals.costUsd)}`;
+  const heroSecondary = metric === 'cost'
+    ? `${formatCompactTokens(totals.totalTokens)} tokens`
+    : t('usage.overview.equivApiCost', { usd: formatUsd(totals.costUsd) });
   return (
     <div className="mbot-usage-overview__left">
       <div className="mbot-usage-hero">
-        <span className="mbot-usage-hero__eyebrow">{metric === 'cost' ? '窗口内 API 等效总费用' : '窗口内总消耗 Tokens'}</span>
+        <span className="mbot-usage-hero__eyebrow">{t(metric === 'cost' ? 'usage.overview.heroCostEyebrow' : 'usage.overview.heroTokensEyebrow')}</span>
         <strong className="mbot-usage-hero__figure mbot-usage-tabular">{heroPrimary}</strong>
-        <span className="mbot-usage-hero__meta mbot-usage-tabular">{totals.sessions} 个会话 · {totals.records} 次调用 · {heroSecondary}</span>
+        <span className="mbot-usage-hero__meta mbot-usage-tabular">
+          {t('usage.overview.heroMeta', { sessions: totals.sessions, records: totals.records, secondary: heroSecondary })}
+        </span>
         {totals.unpricedTokens > 0 ? (
-          <span className="mbot-usage-hero__note mbot-usage-tabular">含 {formatCompactTokens(totals.unpricedTokens)} 未定价模型 tokens</span>
+          <span className="mbot-usage-hero__note mbot-usage-tabular">
+            {t('usage.overview.unpricedNote', { tokens: formatCompactTokens(totals.unpricedTokens) })}
+          </span>
         ) : null}
       </div>
       <div className="mbot-usage-provider-list">

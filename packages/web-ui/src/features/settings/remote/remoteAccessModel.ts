@@ -4,6 +4,7 @@
  * Exports/Usage: Export RemoteDeviceRole, RemoteSettingsTab, isConnectedToRemoteHost, shouldMutateLocalDesktopDaemon, resolveCurrentDeviceRole, resolveDefaultRemoteTab, and form/session helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../../types/index.ts.
  */
+import { i18n } from '../../../i18n/index.ts';
 import {
   REMOTE_LISTEN_PORT_MAX,
   REMOTE_LISTEN_PORT_MIN,
@@ -94,53 +95,22 @@ export function extractRemoteHostDisplay(daemonBaseUrl: string, activeServerName
   const parsed = parseRemoteTargetUrl(daemonBaseUrl);
   if (parsed?.host) return parsed.host;
   const trimmed = daemonBaseUrl.trim();
-  return trimmed || '远端主机';
+  return trimmed || i18n.t('settings:remote.page.remoteHostFallback');
 }
 
 export function resolveCurrentDeviceRole(input: DeviceRoleResolutionInput): ResolvedDeviceRoleInfo {
   const remoteFlag = input.isConnectedRemote ?? isConnectedToRemoteHost(input.daemonBaseUrl, input.activeServerId);
-  const targetHost = extractRemoteHostDisplay(input.daemonBaseUrl, input.activeServerName);
-
+  const host = extractRemoteHostDisplay(input.daemonBaseUrl, input.activeServerName);
   if (!input.canHostLocal) {
     if (remoteFlag) {
-      return {
-        role: 'pure_client_connected',
-        badgeLabel: 'Pure Client',
-        title: `纯移动/Web 客户端 · 已连接 ${targetHost} [Pure Client]`,
-        subtitle: '当前设备仅作为远程客户端运行，不托管本地守护进程；所有设置均作用于已连接的远端主机。',
-        targetLabel: targetHost,
-        isRemoteTarget: true,
-      };
+      return { role: 'pure_client_connected', badgeLabel: 'Pure Client', title: i18n.t('settings:remote.role.pureConnectedTitle', { host }), subtitle: i18n.t('settings:remote.role.pureConnectedSub'), targetLabel: host, isRemoteTarget: true };
     }
-    return {
-      role: 'pure_client_disconnected',
-      badgeLabel: 'Pure Client',
-      title: '纯移动/Web 客户端 [Pure Client]',
-      subtitle: '当前设备不托管本地守护进程，请先连接一台远端 MBot 主机以开启会话与远程管理。',
-      targetLabel: '未连接远端主机',
-      isRemoteTarget: false,
-    };
+    return { role: 'pure_client_disconnected', badgeLabel: 'Pure Client', title: i18n.t('settings:remote.role.pureDisconnectedTitle'), subtitle: i18n.t('settings:remote.role.pureDisconnectedSub'), targetLabel: i18n.t('settings:remote.role.pureDisconnectedTarget'), isRemoteTarget: false };
   }
-
   if (remoteFlag) {
-    return {
-      role: 'remote_client',
-      badgeLabel: 'Client',
-      title: `已连接远端主机 ${targetHost} [Client]`,
-      subtitle: '当前桌面端正以客户端身份控制远端 MBot 主机；修改远端端口或授权不会改动本机守护进程。',
-      targetLabel: targetHost,
-      isRemoteTarget: true,
-    };
+    return { role: 'remote_client', badgeLabel: 'Client', title: i18n.t('settings:remote.role.remoteClientTitle', { host }), subtitle: i18n.t('settings:remote.role.remoteClientSub'), targetLabel: host, isRemoteTarget: true };
   }
-
-  return {
-    role: 'local_host',
-    badgeLabel: 'Host',
-    title: '本机内置守护进程 [Host]',
-    subtitle: '当前设备正在运行并管理本机 MBot 守护进程，可对外提供远程访问或切换连接其他主机。',
-    targetLabel: '本机守护进程',
-    isRemoteTarget: false,
-  };
+  return { role: 'local_host', badgeLabel: 'Host', title: i18n.t('settings:remote.role.localHostTitle'), subtitle: i18n.t('settings:remote.role.localHostSub'), targetLabel: i18n.t('settings:remote.role.localHostTarget'), isRemoteTarget: false };
 }
 
 export function resolveDefaultRemoteTab(role: RemoteDeviceRole): RemoteSettingsTab {
@@ -176,7 +146,7 @@ export function validateNetworkForm(
   const trimmedPublic = publicBaseUrl.trim();
   const normalizedPublic = normalizePublicBaseUrlInput(trimmedPublic);
   if (trimmedPublic && !normalizedPublic) {
-    return { ok: false, error: '外部访问域名必须为有效的 http:// 或 https:// 地址。' };
+    return { ok: false, error: i18n.t('settings:remote.model.invalidPublicUrlErr') };
   }
   return { ok: true, patch: { listenPort: portCheck.port, bindHost, allowedDomains, publicBaseUrl: normalizedPublic } };
 }
@@ -184,11 +154,11 @@ export function validateNetworkForm(
 export function validateListenPortInput(raw: string): { valid: true; port: number } | { valid: false; error: string } {
   const trimmed = raw.trim();
   if (!/^\d+$/.test(trimmed)) {
-    return { valid: false, error: `端口必须为 ${REMOTE_LISTEN_PORT_MIN}–${REMOTE_LISTEN_PORT_MAX} 的整数。` };
+    return { valid: false, error: i18n.t('settings:remote.model.portIntegerErr', { min: REMOTE_LISTEN_PORT_MIN, max: REMOTE_LISTEN_PORT_MAX }) };
   }
   const port = Number(trimmed);
   if (!Number.isInteger(port) || port < REMOTE_LISTEN_PORT_MIN || port > REMOTE_LISTEN_PORT_MAX) {
-    return { valid: false, error: `端口范围必须为 ${REMOTE_LISTEN_PORT_MIN}–${REMOTE_LISTEN_PORT_MAX}。` };
+    return { valid: false, error: i18n.t('settings:remote.model.portRangeErr', { min: REMOTE_LISTEN_PORT_MIN, max: REMOTE_LISTEN_PORT_MAX }) };
   }
   return { valid: true, port };
 }
@@ -221,11 +191,11 @@ export function summarizeDeviceAgent(userAgent: string): string {
   const ua = userAgent.toLowerCase();
   if (ua.includes('iphone')) return 'iPhone';
   if (ua.includes('ipad')) return 'iPad';
-  if (ua.includes('android')) return 'Android 设备';
-  if (ua.includes('macintosh') || ua.includes('mac os')) return 'macOS 浏览器';
-  if (ua.includes('windows')) return 'Windows 浏览器';
-  if (ua.includes('linux')) return 'Linux 浏览器';
-  return userAgent.slice(0, 48) || '远程设备';
+  if (ua.includes('android')) return i18n.t('settings:remote.model.uaAndroid');
+  if (ua.includes('macintosh') || ua.includes('mac os')) return i18n.t('settings:remote.model.uaMac');
+  if (ua.includes('windows')) return i18n.t('settings:remote.model.uaWindows');
+  if (ua.includes('linux')) return i18n.t('settings:remote.model.uaLinux');
+  return userAgent.slice(0, 48) || i18n.t('settings:remote.model.uaRemoteDevice');
 }
 
 export function formatSessionTimestamp(iso: string): string {
@@ -240,5 +210,5 @@ export function formatSessionTimestamp(iso: string): string {
 }
 
 export function formatSessionMetaLine(session: RemoteAuthSessionSummary): string {
-  return `${session.remoteIp} · 最近活跃 ${formatSessionTimestamp(session.lastSeenAt)}`;
+  return i18n.t('settings:remote.model.sessionMetaLine', { ip: session.remoteIp, time: formatSessionTimestamp(session.lastSeenAt) });
 }

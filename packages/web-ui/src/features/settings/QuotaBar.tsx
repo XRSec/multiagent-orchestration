@@ -6,6 +6,8 @@
  */
 import type { CSSProperties } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { formatLocaleDateTime, i18n } from '../../i18n/index.ts';
 import type { EngineQuotaGroup, QuotaPoolKind } from '../../types/index.ts';
 
 export type QuotaSeverity = 'normal' | 'warn' | 'crit' | 'unknown';
@@ -57,22 +59,27 @@ export function normalizeQuotaPercent(percent: number | null | undefined): numbe
 /** Formats remaining percentage text without coercing null to 0%. */
 export function formatQuotaRemainingLabel(remainingPercent: number | null | undefined): string {
   const normalized = normalizeQuotaPercent(remainingPercent);
-  return normalized === null ? '剩余 未知' : `剩余 ${normalized}%`;
+  return normalized === null
+    ? i18n.t('providers:quotaBar.remainingUnknown')
+    : i18n.t('providers:quotaBar.remainingPercent', { percent: normalized });
 }
 
 /** Formats reset timestamp, treating null or zero/epoch-zero timestamps as unknown. */
 export function formatQuotaResetTimeLabel(resetTime: string | null | undefined): string {
   const trimmed = resetTime?.trim();
-  if (!trimmed || trimmed === '0') return '重置时间未知';
+  if (!trimmed || trimmed === '0') return i18n.t('providers:quotaBar.resetUnknown');
   const ts = Date.parse(trimmed);
   if (Number.isFinite(ts)) {
-    if (ts <= 0) return '重置时间未知';
-    const formatted = new Date(ts).toLocaleString('zh-CN', {
-      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    if (ts <= 0) return i18n.t('providers:quotaBar.resetUnknown');
+    const formatted = formatLocaleDateTime(ts, {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
     });
-    return `重置 ${formatted}`;
+    return i18n.t('providers:quotaBar.resetAt', { time: formatted });
   }
-  return `重置 ${trimmed}`;
+  return i18n.t('providers:quotaBar.resetAt', { time: trimmed });
 }
 
 /** Classifies a quota group into Gemini primary pool, Claude/GPT (3P) secondary pool, or other. */
@@ -83,10 +90,10 @@ export function resolveQuotaGroupPool(group: Pick<EngineQuotaGroup, 'groupName' 
   return 'other';
 }
 
-const POOL_TITLES: Record<QuotaPoolKind, string> = {
-  gemini: 'Gemini 配额池（主池）',
-  '3p': 'Claude / GPT 配额池（3P）',
-  other: '其他配额池',
+const POOL_TITLE_KEYS: Record<QuotaPoolKind, 'gemini' | 'threeP' | 'other'> = {
+  gemini: 'gemini',
+  '3p': 'threeP',
+  other: 'other',
 };
 
 /** Partitions quota groups into Gemini primary pool first, then Claude/GPT (3P), then other. */
@@ -98,7 +105,7 @@ export function partitionQuotaGroupsByPool(groups: readonly EngineQuotaGroup[]):
   const order: readonly QuotaPoolKind[] = ['gemini', '3p', 'other'];
   return order
     .filter((pool) => buckets[pool].length > 0)
-    .map((pool) => ({ pool, title: POOL_TITLES[pool], groups: buckets[pool] }));
+    .map((pool) => ({ pool, title: i18n.t(`providers:quotaBar.pools.${POOL_TITLE_KEYS[pool]}`), groups: buckets[pool] }));
 }
 
 /** Clamps a quota percentage into [0, 100], returning 0 for non-finite inputs. */
@@ -122,7 +129,7 @@ export function classifyQuotaWindow(windowLabel: string): QuotaWindowKind {
   if (normalized.includes('5h') || normalized.includes('5 hour') || normalized.includes('5-hour')) {
     return '5h';
   }
-  if (normalized.includes('week') || normalized.includes('7d') || normalized.includes('周')) {
+  if (normalized.includes('week') || normalized.includes('7d') || normalized.includes('周')) { // i18n-ignore
     return 'weekly';
   }
   return 'other';
@@ -131,8 +138,8 @@ export function classifyQuotaWindow(windowLabel: string): QuotaWindowKind {
 /** Formats a concise window badge label for 5h / weekly quota buckets. */
 export function formatQuotaWindowTag(windowLabel: string): string {
   const kind = classifyQuotaWindow(windowLabel);
-  if (kind === '5h') return '5h 窗口';
-  if (kind === 'weekly') return '周度窗口';
+  if (kind === '5h') return i18n.t('providers:quotaBar.window5h');
+  if (kind === 'weekly') return i18n.t('providers:quotaBar.windowWeekly');
   return windowLabel;
 }
 
@@ -158,6 +165,7 @@ export function QuotaBar({
   ariaValueText,
   className,
 }: QuotaBarProps) {
+  const { t } = useTranslation('providers');
   const { isUnknown, displayedPercent, severity } = resolveQuotaBarMetrics(usedPercent, showRemaining, severityOverride);
   const isMini = size === 'mini';
   const trackStyle: CSSProperties = {
@@ -182,7 +190,7 @@ export function QuotaBar({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={isUnknown ? undefined : Math.round(displayedPercent)}
-      aria-valuetext={ariaValueText ?? (isUnknown ? '剩余 未知' : undefined)}
+      aria-valuetext={ariaValueText ?? (isUnknown ? t('quotaBar.remainingUnknown') : undefined)}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       data-severity={severity}
@@ -200,7 +208,7 @@ export function formatQuotaUpdatedAt(isoOrRaw?: string | null): string | null {
   if (!trimmed) return null;
   const ts = Date.parse(trimmed);
   if (!Number.isFinite(ts)) return trimmed;
-  return new Date(ts).toLocaleString('zh-CN', {
+  return formatLocaleDateTime(ts, {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -217,28 +225,31 @@ export function resolveQuotaNotice(status: QuotaNoticeInput): QuotaNotice | null
 
   const updatedAtLabel = formatQuotaUpdatedAt(status.quotaUpdatedAt);
   if (hasGroups) {
-    const reason = errorText ? `（上次刷新失败：${errorText}）` : '（当前为本地缓存数据）';
+    const reason = errorText
+      ? i18n.t('providers:quotaBar.staleReasonError', { error: errorText })
+      : i18n.t('providers:quotaBar.staleReasonCache');
     return {
       isStale: true,
-      message: `已显示缓存额度${reason}`,
+      message: i18n.t('providers:quotaBar.staleMessage', { reason }),
       updatedAtLabel,
     };
   }
 
   return {
     isStale: Boolean(status.quotaStale),
-    message: errorText ? `配额刷新失败：${errorText}` : '当前配额缓存已过期，请点击刷新额度重试。',
+    message: errorText ? i18n.t('providers:quotaBar.refreshFailed', { error: errorText }) : i18n.t('providers:quotaBar.cacheExpired'),
     updatedAtLabel,
   };
 }
 
 export function QuotaStaleBanner({ notice }: { readonly notice: QuotaNotice }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-eng-quota-stale" role="status">
       <AlertTriangle size={13} className="mbot-eng-quota-stale__icon" aria-hidden="true" />
       <span className="mbot-eng-quota-stale__text">{notice.message}</span>
       {notice.updatedAtLabel ? (
-        <span className="mbot-eng-quota-stale__time">{`缓存时间 ${notice.updatedAtLabel}`}</span>
+        <span className="mbot-eng-quota-stale__time">{t('quotaBar.cachedAt', { time: notice.updatedAtLabel })}</span>
       ) : null}
     </div>
   );

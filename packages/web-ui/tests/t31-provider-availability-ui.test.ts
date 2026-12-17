@@ -273,6 +273,9 @@ test('T31 UI modules wire offline indicators and Claude visibility guards while 
 
   // Provider re-enablement rail remains completely intact
   const railSidebar = readSrc('src/features/settings/ProviderRailSidebar.tsx');
-  assert.match(railSidebar, /已停用 \/ 未激活/);
-  assert.match(railSidebar, /添加供应商/);
+  const providersZh = readSrc('src/i18n/locales/zh-CN/providers.json');
+  assert.match(railSidebar, /rail\.inactiveGroup/);
+  assert.match(railSidebar, /rail\.addProvider/);
+  assert.match(providersZh, /已停用 \/ 未激活/);
+  assert.match(providersZh, /添加供应商/);
 });

@@ -1,13 +1,15 @@
 /**
- * Purpose: Dedicated Settings tab「远程访问」splitting current-device role overview, Client server switcher, and Server exposure/auth config.
+ * Purpose: Dedicated Settings tab Remote Access splitting current-device role overview, Client server switcher, and Server exposure/auth config.
  * Context: Mounted inside SettingsView when activeTab === 'remote'; guards local Tauri daemon port/restart calls when connected to a remote host.
  * Exports/Usage: Export RemoteAccessSettingsSection, persistNetworkSettings, resolveNextBaseUrl, and syncDesktopAndRestartDaemon.
- * Prerequisites: React 19, ../../../api/remoteAuthClient.ts, ../../../api/runtimeControlClient.ts, ../../../store/daemonStore.ts, ../../../utils/desktopBridge.ts.
+ * Prerequisites: React 19, react-i18next, ../../../api/remoteAuthClient.ts, ../../../api/runtimeControlClient.ts, ../../../store/daemonStore.ts, ../../../utils/desktopBridge.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { createRemotePairCode, listRemoteAuthSessions, revokeRemoteAuthSession } from '../../../api/remoteAuthClient.ts';
 import { requestRestartDaemon, waitForDaemonHealthRecovery } from '../../../api/runtimeControlClient.ts';
 import { SegmentedControl, showToast, type SegmentedOption } from '../../../components/ui/index.ts';
+import { i18n } from '../../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../../store/daemonStore.ts';
 import { LOCAL_SERVER_ID, useServerProfilesStore } from '../../../store/serverProfilesStore.ts';
 import {
@@ -42,11 +44,6 @@ import { switchToLocalServer } from './remoteServersModel.ts';
 import './remoteAccess.css';
 
 export type { NetworkPersistDeps, ValidatedNetworkPatch };
-
-const REMOTE_TAB_OPTIONS: readonly SegmentedOption<RemoteSettingsTab>[] = [
-  { value: 'client', label: '客户端：连接远端主机' },
-  { value: 'server', label: '服务端：对外提供远程访问' },
-];
 
 export async function resolveNextBaseUrl(
   oldBaseUrl: string,
@@ -90,9 +87,9 @@ function formatRestartFeedback(
   newPort: number,
   recovered: { daemonPid?: number | null } | null,
 ): string {
-  const hostPrefix = isRemoteTarget ? '远端 ' : '';
-  if (!recovered) return `已保存并触发${hostPrefix}Daemon 重启（目标端口 ${newPort}）。`;
-  return `已保存并重启${hostPrefix}Daemon（端口 ${newPort}，PID ${recovered.daemonPid ?? '-'}）。`;
+  const hostPrefix = isRemoteTarget ? i18n.t('settings:remote.model.restartRemotePrefix') : '';
+  if (!recovered) return i18n.t('settings:remote.model.restartTriggered', { hostPrefix, port: newPort });
+  return i18n.t('settings:remote.model.restartCompleted', { hostPrefix, port: newPort, pid: recovered.daemonPid ?? '-' });
 }
 
 export async function syncDesktopAndRestartDaemon(
@@ -153,7 +150,7 @@ export async function persistNetworkSettings(
     await resolved.setLocalDaemonPort(params.patch.listenPort);
   }
   if (!params.shouldRestart) {
-    return portChanged ? '监听设置已保存，重启 Daemon 后新端口生效。' : '反代域名与访问地址已保存并立即生效。';
+    return i18n.t(portChanged ? 'settings:remote.model.savedNeedRestart' : 'settings:remote.model.savedImmediate');
   }
   return syncDesktopAndRestartDaemon(
     {
@@ -198,7 +195,7 @@ function useRemoteNetworkDraft(activeServerId: string) {
 
   const handleAddDomain = () => {
     const normalized = normalizeAllowedDomainInput(domainDraft);
-    if (!normalized) { setNetworkError('请输入有效域名或通配符（例如 mbot.example.com 或 *.example.com）。'); return; }
+    if (!normalized) { setNetworkError(i18n.t('settings:remote.network.invalidDomainErr')); return; }
     setNetworkError(null);
     if (!allowedDomains.includes(normalized)) setAllowedDomains((prev) => [...prev, normalized]);
     setDomainDraft('');
@@ -213,7 +210,7 @@ function useRemoteNetworkDraft(activeServerId: string) {
         patch: checked.patch, previousPort: remote.listenPort, daemonBaseUrl, daemonPid, shouldRestart, activeServerId,
       });
       setNetworkFeedback(feedback);
-      showToast({ kind: 'success', title: shouldRestart ? '远程监听设置已生效' : '监听设置已保存' });
+      showToast({ kind: 'success', title: i18n.t(shouldRestart ? 'settings:remote.network.savedRestartToast' : 'settings:remote.network.savedToast') });
     } catch (err) {
       setNetworkError(err instanceof Error ? err.message : String(err));
     } finally { setBusyMode('idle'); }
@@ -224,7 +221,7 @@ function useRemoteNetworkDraft(activeServerId: string) {
     publicBaseUrl, setPublicBaseUrl, copiedUrl, saving: busyMode === 'saving', restarting: busyMode === 'restarting',
     networkError, networkFeedback, handleAddDomain, handleSaveNetwork,
     removeDomain: (d: string) => setAllowedDomains((prev) => prev.filter((item) => item !== d)),
-    handleCopyRemoteUrl: (url: string) => triggerClipboardToast(url, '已复制 Web 访问地址', setCopiedUrl),
+    handleCopyRemoteUrl: (url: string) => triggerClipboardToast(url, i18n.t('settings:remote.network.copyUrlToast'), setCopiedUrl),
   };
 }
 
@@ -243,8 +240,8 @@ function useRemotePasswordState() {
     setSavingPassword(true); setPasswordError(null); setPasswordFeedback(null);
     try {
       await daemonStore.saveSettings({ remoteAccess: { password: passwordDraft } });
-      setPasswordFeedback(passwordDraft ? '远程密码已保存至 .mbot/settings.json。' : '已清空密码，远程访问现已关闭。');
-      showToast({ kind: 'success', title: passwordDraft ? '远程密码已更新' : '已禁用远程访问' });
+      setPasswordFeedback(i18n.t(passwordDraft ? 'settings:remote.auth.savedPwdFeedback' : 'settings:remote.auth.clearedPwdFeedback'));
+      showToast({ kind: 'success', title: i18n.t(passwordDraft ? 'settings:remote.auth.updatedPwdToast' : 'settings:remote.auth.disabledPwdToast') });
     } catch (err) {
       setPasswordError(err instanceof Error ? err.message : String(err));
     } finally { setSavingPassword(false); }
@@ -255,7 +252,7 @@ function useRemotePasswordState() {
     toggleShowPassword: () => setShowPassword((prev) => !prev),
     handleSavePassword,
     handleGeneratePassword: () => { setPasswordDraft(generateStrongRemotePassword()); setShowPassword(true); },
-    handleCopyPassword: () => triggerClipboardToast(passwordDraft, '已复制远程密码', setCopiedPassword),
+    handleCopyPassword: () => triggerClipboardToast(passwordDraft, i18n.t('settings:remote.auth.copyPwdToast'), setCopiedPassword),
   };
 }
 
@@ -294,16 +291,16 @@ function useRemotePairAndSessionsState(enabled: boolean) {
     try {
       await revokeRemoteAuthSession(daemonBaseUrl, sessionId);
       setSessions((prev) => prev.filter((item) => item.id !== sessionId));
-      showToast({ kind: 'success', title: '已吊销远程设备会话' });
+      showToast({ kind: 'success', title: i18n.t('settings:remote.auth.revokeSessionToast') });
     } catch (err) {
-      showToast({ kind: 'error', title: '吊销失败', detail: err instanceof Error ? err.message : String(err) });
+      showToast({ kind: 'error', title: i18n.t('settings:remote.auth.revokeFailToast'), detail: err instanceof Error ? err.message : String(err) });
     } finally { setRevokingId(null); }
   };
 
   return {
     pairBusy, pairResult, copiedPairLink, pairError, sessions, sessionsLoading, revokingId,
     refreshSessions, handleGeneratePairLink, handleRevokeSession,
-    handleCopyPairLink: (link: string) => triggerClipboardToast(link, '已复制 5 分钟免密授权链接', setCopiedPairLink),
+    handleCopyPairLink: (link: string) => triggerClipboardToast(link, i18n.t('settings:remote.auth.copyPairToast'), setCopiedPairLink),
   };
 }
 
@@ -313,7 +310,7 @@ function resolveRemoteHostLabel(activeName: string | undefined, daemonBaseUrl: s
     const host = new URL(daemonBaseUrl).host;
     if (host) return host;
   } catch { /* fall back */ }
-  return '远端主机';
+  return i18n.t('settings:remote.page.remoteHostFallback');
 }
 
 function RemoteServerExposureHost(props: {
@@ -325,6 +322,7 @@ function RemoteServerExposureHost(props: {
   readonly activeServerId: string;
   readonly onGoClient: () => void;
 }) {
+  const { t } = useTranslation('settings');
   const net = useRemoteNetworkDraft(props.activeServerId);
   const pwd = useRemotePasswordState();
   const pair = useRemotePairAndSessionsState(props.enabled);
@@ -334,7 +332,7 @@ function RemoteServerExposureHost(props: {
       <ServerConfigTargetBar isManagingRemoteHost={props.isManagingRemoteHost} remoteHostName={props.remoteHostName} effectiveBaseUrl={props.effectiveBaseUrl} />
       {props.isManagingRemoteHost ? (
         <h3 className="mbot-remote-group__title" data-testid="remote-host-config-heading">
-          {`当前远端主机监听与访问授权（${props.remoteHostName}）`}
+          {t('remote.page.remoteHostHeading', { hostName: props.remoteHostName })}
         </h3>
       ) : null}
       <RemoteNetworkPanel
@@ -363,14 +361,11 @@ function RemoteServerExposureHost(props: {
 }
 
 function RemoteAccessPageHeader({ canHostLocal }: { readonly canHostLocal: boolean }) {
+  const { t } = useTranslation('settings');
   return (
     <header className="mbot-remote-header">
-      <h2 className="mbot-remote-header__title">{canHostLocal ? '远程访问' : '服务器连接'}</h2>
-      <p className="mbot-remote-header__sub">
-        {canHostLocal
-          ? '清晰区分客户端连接与本机/远端服务端对外访问配置，切换目标主机时互不干扰。'
-          : '连接并切换远端 MBot 主机服务；连接成功后可管理该远端主机的监听端口、访问密码与授权设备。'}
-      </p>
+      <h2 className="mbot-remote-header__title">{t(canHostLocal ? 'remote.page.titleHost' : 'remote.page.titleClient')}</h2>
+      <p className="mbot-remote-header__sub">{t(canHostLocal ? 'remote.page.subHost' : 'remote.page.subClient')}</p>
     </header>
   );
 }
@@ -398,8 +393,8 @@ function useRemoteSectionContext(props: { readonly pureClient?: boolean; readonl
 
   const handleSwitchLocal = async (): Promise<void> => {
     setSwitchingToLocal(true);
-    try { await switchToLocalServer(); showToast({ kind: 'success', title: '已切换回本机守护进程' }); }
-    catch (err) { showToast({ kind: 'error', title: '切换回本机失败', detail: err instanceof Error ? err.message : String(err) }); }
+    try { await switchToLocalServer(); showToast({ kind: 'success', title: i18n.t('settings:remote.page.switchedLocalToast') }); }
+    catch (err) { showToast({ kind: 'error', title: i18n.t('settings:remote.page.switchLocalFailedToast'), detail: err instanceof Error ? err.message : String(err) }); }
     finally { setSwitchingToLocal(false); }
   };
 
@@ -413,13 +408,18 @@ function useRemoteSectionContext(props: { readonly pureClient?: boolean; readonl
 }
 
 export function RemoteAccessSettingsSection(props: { readonly pureClient?: boolean; readonly initialTab?: RemoteSettingsTab }) {
+  const { t } = useTranslation('settings');
   const ctx = useRemoteSectionContext(props);
+  const tabOptions: readonly SegmentedOption<RemoteSettingsTab>[] = [
+    { value: 'client', label: t('remote.page.tabClient') },
+    { value: 'server', label: t('remote.page.tabServer') },
+  ];
   return (
     <div className="mbot-remote-page" data-testid="remote-access-settings-section">
       <RemoteAccessPageHeader canHostLocal={ctx.canHostLocal} />
       <RemoteRoleOverviewHeader roleInfo={ctx.roleInfo} effectiveBaseUrl={ctx.effectiveBaseUrl} canHostLocal={ctx.canHostLocal} switchingToLocal={ctx.switchingToLocal} onSwitchToLocal={() => void ctx.handleSwitchLocal()} />
       <div className="mbot-remote-tabs" data-testid="remote-role-tabs">
-        <SegmentedControl<RemoteSettingsTab> size="sm" ariaLabel="远程访问角色视图" value={ctx.activeTab} options={REMOTE_TAB_OPTIONS} onChange={ctx.setActiveTab} />
+        <SegmentedControl<RemoteSettingsTab> size="sm" ariaLabel={t('remote.page.roleTabsAria')} value={ctx.activeTab} options={tabOptions} onChange={ctx.setActiveTab} />
       </div>
       <div role="tabpanel" className="mbot-remote-tabpanel" data-testid="remote-tab-panel-client" hidden={ctx.activeTab !== 'client'}>
         <RemoteServersPanel pureClient={!ctx.canHostLocal} />

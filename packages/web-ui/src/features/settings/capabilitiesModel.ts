@@ -4,6 +4,7 @@
  * Exports/Usage: Export CapabilityKind, CapabilityFilterTab, CapabilitiesHubTab, AbstractCapabilityItem, BUILTIN_RUNTIME_CAPABILITIES, buildAbstractCapabilities, filterAbstractCapabilities, and countCapabilitiesByKind.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   CapabilitiesSnapshot,
   CapabilityMcpServerRecord,
@@ -58,35 +59,24 @@ export interface BuiltinRuntimeCapabilitySpec {
   readonly endpointOrPath: string;
 }
 
+function createBuiltinRuntimeSpec(
+  id: 'group-blackboard' | 'managed-harnesses' | 'workspace-files' | 'mbot-control',
+  endpointOrPath: string,
+): BuiltinRuntimeCapabilitySpec {
+  return {
+    id,
+    get name() { return i18n.t(`settings:capabilities.model.builtin.${id}.name`); },
+    get summary() { return i18n.t(`settings:capabilities.model.builtin.${id}.summary`); },
+    get metaTag() { return i18n.t(`settings:capabilities.model.builtin.${id}.metaTag`); },
+    endpointOrPath,
+  };
+}
+
 export const BUILTIN_RUNTIME_CAPABILITIES: readonly BuiltinRuntimeCapabilitySpec[] = [
-  {
-    id: 'group-blackboard',
-    name: '群组黑板 (Group Blackboard)',
-    summary: '跨伙伴共享群组摘要 (SU) 与 LSM-Tree 结构化工作记忆，支持追加、修订与压缩。',
-    metaTag: 'Blackboard',
-    endpointOrPath: 'mbot-runtime://blackboard',
-  },
-  {
-    id: 'managed-harnesses',
-    name: '受管子 Harness 调度 (Broker Managed Harnesses)',
-    summary: '通过 SessionRunnerBroker 独立托管子 Claude Code / Antigravity 会话，支持 MBot 重启后断线续连与实时遥测。',
-    metaTag: 'Broker',
-    endpointOrPath: 'mbot-runtime://managed-harnesses',
-  },
-  {
-    id: 'workspace-files',
-    name: '工作区文件读取服务 (Workspace Files)',
-    summary: '安全读取工作区源码、SOUL.md 与项目文档，并在全局文件预览器中实时追踪变更。',
-    metaTag: 'Workspace',
-    endpointOrPath: 'mbot-runtime://workspace-files',
-  },
-  {
-    id: 'mbot-control',
-    name: 'MBot 编排与配置控制面',
-    summary: '内置受控管理能力（不可删除）：支持伙伴 CRUD、非密钥工作台设置读写、智能路由查询与受深度保护的对话派发。高权限能力仅默认对 @default 开启，受管子 Harness 强制禁用，不暴露权限审批或明文密钥。',
-    metaTag: '受管引擎 Runtime · 高权限',
-    endpointOrPath: 'mbot-runtime://control',
-  },
+  createBuiltinRuntimeSpec('group-blackboard', 'mbot-runtime://blackboard'),
+  createBuiltinRuntimeSpec('managed-harnesses', 'mbot-runtime://managed-harnesses'),
+  createBuiltinRuntimeSpec('workspace-files', 'mbot-runtime://workspace-files'),
+  createBuiltinRuntimeSpec('mbot-control', 'mbot-runtime://control'),
 ];
 
 function partnerUsesSkill(partner: RegisteredPartnerRecord, skillId: string): boolean {
@@ -144,12 +134,12 @@ function mapSkillCapability(
     id: skill.id,
     kind: 'skill',
     name: skill.name,
-    summary: skill.description || (isBot ? 'Bot 专用库技能包 (SKILL.md)' : '共享工作区技能包 (SKILL.md)'),
+    summary: skill.description || i18n.t(isBot ? 'settings:capabilities.model.botSkillSummary' : 'settings:capabilities.model.globalSkillSummary'),
     source: 'shared',
     pool,
     skillSource,
     sourceBadge: formatSkillSourceBadge(skillSource),
-    metaTag: isBot ? 'Bot 专用库 · SKILL.md' : 'SKILL.md',
+    metaTag: isBot ? i18n.t('settings:capabilities.model.botPoolMetaTag') : 'SKILL.md',
     endpointOrPath: isBot ? `bot-skills/${skill.id}/SKILL.md` : `.mbot/skills/${skill.id}/SKILL.md`,
     usedByPartnerIds: usage.ids,
     usedByPartnerNames: usage.names,
@@ -161,31 +151,43 @@ function mapSkillCapability(
   };
 }
 
+function resolveDiscoveredSkillMeta(skill: DiscoveredSkillSummary): {
+  readonly isBuiltinPool: boolean;
+  readonly pool: SkillPoolKind | undefined;
+  readonly key: string;
+} {
+  if (skill.source === 'mbot') {
+    return { isBuiltinPool: true, pool: skill.pool ?? 'global', key: `skill:${skill.id}` };
+  }
+  if (skill.source === 'bot-pool') {
+    return { isBuiltinPool: true, pool: skill.pool ?? 'bot', key: `skill:bot:${skill.id}` };
+  }
+  return { isBuiltinPool: false, pool: skill.pool, key: `skill:${skill.source}:${skill.id}:${skill.sourceDir}` };
+}
+
 function mapDiscoveredSkillCapability(
   skill: DiscoveredSkillSummary,
   partners: readonly RegisteredPartnerRecord[],
 ): AbstractCapabilityItem {
-  const isMbot = skill.source === 'mbot';
-  const isBotPool = skill.source === 'bot-pool';
-  const pool: SkillPoolKind | undefined = skill.pool ?? (isBotPool ? 'bot' : isMbot ? 'global' : undefined);
+  const meta = resolveDiscoveredSkillMeta(skill);
   const badge = formatSkillSourceBadge(skill.source);
   const usage = collectPartnerUsage(partners, (p) => partnerUsesSkill(p, skill.id));
   return {
-    key: isMbot ? `skill:${skill.id}` : isBotPool ? `skill:bot:${skill.id}` : `skill:${skill.source}:${skill.id}:${skill.sourceDir}`,
+    key: meta.key,
     id: skill.id,
     kind: 'skill',
     name: skill.name || skill.id,
-    summary: skill.description || '外部发现技能 (SKILL.md)',
+    summary: skill.description || i18n.t('settings:capabilities.model.discoveredSummary'),
     source: 'shared',
-    ...(pool ? { pool } : {}),
+    ...(meta.pool ? { pool: meta.pool } : {}),
     skillSource: skill.source,
     sourceBadge: badge,
-    metaTag: `${badge} · SKILL.md`,
+    metaTag: i18n.t('settings:capabilities.model.discoveredMetaTag', { badge }),
     endpointOrPath: skill.skillMdPath || skill.sourceDir,
     usedByPartnerIds: usage.ids,
     usedByPartnerNames: usage.names,
-    readOnly: !isMbot && !isBotPool,
-    canImport: !isMbot && !isBotPool && !skill.imported,
+    readOnly: !meta.isBuiltinPool,
+    canImport: !meta.isBuiltinPool && !skill.imported,
     imported: skill.imported,
     rawDiscoveredSkill: skill,
   };
@@ -201,7 +203,7 @@ function mapMcpCapability(
     id: mcp.name,
     kind: 'mcp',
     name: mcp.name,
-    summary: formatMcpEndpoint(mcp) || `外部 ${mcp.transport} MCP 工具服务`,
+    summary: formatMcpEndpoint(mcp) || i18n.t('settings:capabilities.model.mcpFallbackSummary', { transport: mcp.transport }),
     source: 'shared',
     metaTag: mcp.transport,
     endpointOrPath: formatMcpEndpoint(mcp),
@@ -265,7 +267,11 @@ export function filterAbstractCapabilities(
   return items.filter((item) => {
     if (filter.kind !== 'all' && item.kind !== filter.kind) return false;
     if (!cleanQuery) return true;
-    const poolTokens = item.pool === 'bot' ? 'bot 专用库 bot-skills' : item.pool === 'global' ? '全局 global' : '';
+    const poolTokens = item.pool === 'bot'
+      ? i18n.t('settings:capabilities.model.filterBotTokens')
+      : item.pool === 'global'
+        ? i18n.t('settings:capabilities.model.filterGlobalTokens')
+        : '';
     const haystack = [
       item.id,
       item.name,

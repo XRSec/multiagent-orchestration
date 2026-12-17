@@ -28,30 +28,34 @@ interface RadioPillOption<T extends string> {
   readonly hint: string;
 }
 
-const HARNESS_OPTIONS: Record<HarnessId, RadioPillOption<HarnessId>> = {
-  agy: {
-    value: 'agy',
-    label: 'Antigravity',
-    icon: Zap,
-    tag: '推荐',
-    hint: '支持多智能体子代理 DAG、原生流式思考轨迹与会话热接力。',
-  },
-  'claude-code': {
-    value: 'claude-code',
-    label: 'Claude Code',
-    icon: Terminal,
-    tag: 'CLI',
-    hint: '调用本机 Claude Code CLI 工具链执行仓库级检索与补丁编写。',
-  },
-};
+function buildHarnessOptions(t: ReturnType<typeof useTranslation<'settings'>>['t']): Record<HarnessId, RadioPillOption<HarnessId>> {
+  return {
+    agy: {
+      value: 'agy',
+      label: 'Antigravity',
+      icon: Zap,
+      tag: t('general.harness.agyTag'),
+      hint: t('general.harness.agyHint'),
+    },
+    'claude-code': {
+      value: 'claude-code',
+      label: 'Claude Code',
+      icon: Terminal,
+      tag: t('general.harness.claudeTag'),
+      hint: t('general.harness.claudeHint'),
+    },
+  };
+}
 
-const PERMISSION_OPTIONS: readonly RadioPillOption<PermissionMode>[] = PERMISSION_MODE_ORDER.map((mode) => ({
-  value: mode,
-  label: PERMISSION_MODE_META[mode].label,
-  icon: PERMISSION_MODE_ICONS[mode],
-  warn: mode === 'bypass',
-  hint: PERMISSION_MODE_META[mode].hint,
-}));
+function buildPermissionOptions(): readonly RadioPillOption<PermissionMode>[] {
+  return PERMISSION_MODE_ORDER.map((mode) => ({
+    value: mode,
+    label: PERMISSION_MODE_META[mode].label,
+    icon: PERMISSION_MODE_ICONS[mode],
+    warn: mode === 'bypass',
+    hint: PERMISSION_MODE_META[mode].hint,
+  }));
+}
 
 function CompactRadioPillBar<T extends string>({
   options,
@@ -95,10 +99,11 @@ function QuickWorkspaceChips({
   quickPaths: ReadonlyArray<{ cwd: string; basename: string }>;
   onPick: (cwd: string) => void;
 }) {
+  const { t } = useTranslation('settings');
   if (quickPaths.length === 0) return null;
   return (
     <div className="mbot-settings-quick-cwds">
-      <span className="mbot-settings-quick-cwds__label">最近仓库：</span>
+      <span className="mbot-settings-quick-cwds__label">{t('general.workspace.recentLabel')}</span>
       {quickPaths.map((opt) => (
         <button key={opt.cwd} type="button" className="mbot-settings-cwd-chip" onClick={() => onPick(opt.cwd)}>
           <span>{opt.basename}</span>
@@ -117,6 +122,7 @@ function DefaultWorkspaceCard({
   saving: boolean;
   onSaveCwd: (nextCwd: string) => void;
 }) {
+  const { t } = useTranslation('settings');
   const conversations = useDaemonStore((s) => s.conversations);
   const importScan = useDaemonStore((s) => s.importScan);
   const [cwdDraft, setCwdDraft] = useState(defaultCwd);
@@ -134,17 +140,17 @@ function DefaultWorkspaceCard({
   };
 
   return (
-    <section className="mbot-settings-card" aria-label="默认工作目录配置">
+    <section className="mbot-settings-card" aria-label={t('general.workspace.ariaLabel')}>
       <div className="mbot-settings-card__head">
         <div>
-          <h3 className="mbot-settings-card__title">默认工作目录 (defaultCwd)</h3>
-          <p className="mbot-settings-card__desc">新建私聊或群聊协作时默认挂载的本地仓库路径；留空则自动沿用最近活跃会话目录。</p>
+          <h3 className="mbot-settings-card__title">{t('general.workspace.title')}</h3>
+          <p className="mbot-settings-card__desc">{t('general.workspace.desc')}</p>
         </div>
-        {justSaved ? <Badge tone="ok" size="xs"><Check size={11} /><span>已保存</span></Badge> : null}
+        {justSaved ? <Badge tone="ok" size="xs"><Check size={11} /><span>{t('general.workspace.savedBadge')}</span></Badge> : null}
       </div>
       <form className="mbot-settings-cwd-form" onSubmit={(ev) => { ev.preventDefault(); commitCwd(cwdDraft.trim()); }}>
-        <Input size="md" value={cwdDraft} leading={<Folder size={14} style={{ color: 'var(--text-tertiary)' }} />} onChange={(e) => setCwdDraft(e.target.value)} placeholder="例如 ~/workspace/my-repo（留空自动推断）" aria-label="默认工作目录路径" />
-        <Button type="submit" variant="cta" size="md" loading={saving} disabled={cwdDraft.trim() === defaultCwd}>保存目录</Button>
+        <Input size="md" value={cwdDraft} leading={<Folder size={14} style={{ color: 'var(--text-tertiary)' }} />} onChange={(e) => setCwdDraft(e.target.value)} placeholder={t('general.workspace.placeholder')} aria-label={t('general.workspace.inputAriaLabel')} />
+        <Button type="submit" variant="cta" size="md" loading={saving} disabled={cwdDraft.trim() === defaultCwd}>{t('general.workspace.saveButton')}</Button>
       </form>
       <QuickWorkspaceChips quickPaths={quickPaths} onPick={(cwd) => { setCwdDraft(cwd); commitCwd(cwd); }} />
     </section>
@@ -162,17 +168,19 @@ function DefaultHarnessChoiceCard({
   disabled: boolean;
   onSelectHarness: (h: HarnessId) => void;
 }) {
+  const { t } = useTranslation('settings');
+  const harnessOptions = buildHarnessOptions(t);
   const showClaudeChoice = claudeAvailable || defaultHarness === 'claude-code';
-  const options = showClaudeChoice ? [HARNESS_OPTIONS.agy, HARNESS_OPTIONS['claude-code']] : [HARNESS_OPTIONS.agy];
+  const options = showClaudeChoice ? [harnessOptions.agy, harnessOptions['claude-code']] : [harnessOptions.agy];
   return (
-    <section className="mbot-settings-card mbot-settings-card--compact" aria-label="默认执行引擎">
+    <section className="mbot-settings-card mbot-settings-card--compact" aria-label={t('general.harness.ariaLabel')}>
       <div className="mbot-settings-card__head">
         <div>
-          <h3 className="mbot-settings-card__title">默认执行引擎</h3>
-          <p className="mbot-settings-card__desc">新建会话与创建伙伴时的首选底层代理运行时。</p>
+          <h3 className="mbot-settings-card__title">{t('general.harness.title')}</h3>
+          <p className="mbot-settings-card__desc">{t('general.harness.desc')}</p>
         </div>
       </div>
-      <CompactRadioPillBar options={options} value={defaultHarness} ariaLabel="默认执行引擎" disabled={disabled} onSelect={onSelectHarness} />
+      <CompactRadioPillBar options={options} value={defaultHarness} ariaLabel={t('general.harness.ariaLabel')} disabled={disabled} onSelect={onSelectHarness} />
     </section>
   );
 }
@@ -192,6 +200,7 @@ function DefaultPermissionModeCard({
   disabled: boolean;
   onSelect: (mode: PermissionMode) => void;
 }) {
+  const permissionOptions = buildPermissionOptions();
   return (
     <section className="mbot-settings-card mbot-settings-card--compact" aria-label={ariaLabel}>
       <div className="mbot-settings-card__head">
@@ -203,7 +212,7 @@ function DefaultPermissionModeCard({
           {PERMISSION_MODE_META[value].short}
         </Badge>
       </div>
-      <CompactRadioPillBar options={PERMISSION_OPTIONS} value={value} ariaLabel={ariaLabel} disabled={disabled} onSelect={onSelect} />
+      <CompactRadioPillBar options={permissionOptions} value={value} ariaLabel={ariaLabel} disabled={disabled} onSelect={onSelect} />
     </section>
   );
 }
@@ -215,20 +224,21 @@ function DualDefaultPermissionsGrid(props: {
   onSelectTaskPermission: (m: PermissionMode) => void;
   onSelectPartnerPermission: (m: PermissionMode) => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-settings-dual-grid">
       <DefaultPermissionModeCard
-        title="新任务默认权限"
-        desc="在主页发起新会话时默认采用的工具审批门禁。"
-        ariaLabel="新任务默认权限"
+        title={t('general.permissions.taskTitle')}
+        desc={t('general.permissions.taskDesc')}
+        ariaLabel={t('general.permissions.taskTitle')}
         value={props.defaultTaskPermissionMode}
         disabled={props.disabled}
         onSelect={props.onSelectTaskPermission}
       />
       <DefaultPermissionModeCard
-        title="新伙伴默认权限"
-        desc="新建自定义伙伴时自动继承的默认权限档位。"
-        ariaLabel="新伙伴默认权限"
+        title={t('general.permissions.partnerTitle')}
+        desc={t('general.permissions.partnerDesc')}
+        ariaLabel={t('general.permissions.partnerTitle')}
         value={props.defaultPartnerPermissionMode}
         disabled={props.disabled}
         onSelect={props.onSelectPartnerPermission}
@@ -244,18 +254,19 @@ function SidebarShortcutsCard({
   shortcuts: SidebarShortcutsConfig;
   onToggle: (key: keyof SidebarShortcutsConfig, next: boolean) => void;
 }) {
+  const { t } = useTranslation('settings');
   const items: ReadonlyArray<{ key: keyof SidebarShortcutsConfig; icon: typeof Blocks; title: string; desc: string }> = [
-    { key: 'partners', icon: Blocks, title: '在主侧栏显示「伙伴管理」', desc: '在左侧导航顶部保留伙伴列表快捷入口，点击直达伙伴视图' },
-    { key: 'importSession', icon: Download, title: '在主侧栏显示「导入会话」', desc: '在左侧导航顶部显示外部会话弹窗入口及未导入数量角标' },
-    { key: 'routines', icon: Clock, title: '在主侧栏显示「定时任务」', desc: '在左侧导航顶部显示周期自动化调度工作台入口' },
+    { key: 'partners', icon: Blocks, title: t('general.shortcuts.partnersTitle'), desc: t('general.shortcuts.partnersDesc') },
+    { key: 'importSession', icon: Download, title: t('general.shortcuts.importSessionTitle'), desc: t('general.shortcuts.importSessionDesc') },
+    { key: 'routines', icon: Clock, title: t('general.shortcuts.routinesTitle'), desc: t('general.shortcuts.routinesDesc') },
   ];
 
   return (
-    <section className="mbot-settings-card" aria-label="主侧栏快捷入口显隐">
+    <section className="mbot-settings-card" aria-label={t('general.shortcuts.ariaLabel')}>
       <div className="mbot-settings-card__head">
         <div>
-          <h3 className="mbot-settings-card__title">主界面侧栏快捷入口</h3>
-          <p className="mbot-settings-card__desc">默认仅保留「新建对话」与「搜索」以保持极简；开启后可将低频入口重新固定回侧栏顶部。</p>
+          <h3 className="mbot-settings-card__title">{t('general.shortcuts.title')}</h3>
+          <p className="mbot-settings-card__desc">{t('general.shortcuts.desc')}</p>
         </div>
       </div>
       <div className="mbot-shortcut-rows">
@@ -289,6 +300,7 @@ export interface GeneralSettingsSectionProps {
 }
 
 function DesktopWebUiLaunchCard({ onOpenWebUrl }: { readonly onOpenWebUrl?: (url: string) => void }) {
+  const { t } = useTranslation('settings');
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const remoteAccess = useDaemonStore((s) => s.settings.remoteAccess);
   const connectionMode = isRemoteServerActive() || remoteAccess.connectionMode === 'remote' ? 'remote' : 'local';
@@ -302,15 +314,15 @@ function DesktopWebUiLaunchCard({ onOpenWebUrl }: { readonly onOpenWebUrl?: (url
   const handleOpen = () => (onOpenWebUrl ? onOpenWebUrl(webUrl) : void openExternalUrl(webUrl));
 
   return (
-    <section className="mbot-settings-card mbot-settings-card--compact" aria-label="网页版入口" data-testid="general-web-ui-launch-card">
+    <section className="mbot-settings-card mbot-settings-card--compact" aria-label={t('general.desktopWeb.ariaLabel')} data-testid="general-web-ui-launch-card">
       <div className="mbot-settings-card__head">
         <div>
-          <h3 className="mbot-settings-card__title">在浏览器中打开网页版</h3>
-          <p className="mbot-settings-card__desc">使用系统默认浏览器打开当前 MBot 控制台（{webUrl}）。</p>
+          <h3 className="mbot-settings-card__title">{t('general.desktopWeb.title')}</h3>
+          <p className="mbot-settings-card__desc">{t('general.desktopWeb.desc', { webUrl })}</p>
         </div>
         <Button type="button" variant="secondary" size="sm" data-testid="general-open-web-ui-btn" onClick={handleOpen}>
           <ExternalLink size={13} aria-hidden="true" />
-          <span>打开网页版</span>
+          <span>{t('general.desktopWeb.openBtn')}</span>
         </Button>
       </div>
     </section>
@@ -363,6 +375,7 @@ function LanguageSettingsCard({ disabled, onSelectLocale }: { disabled: boolean;
 }
 
 export function GeneralSettingsSection({ showDesktopWebLaunch, onOpenWebUrl }: GeneralSettingsSectionProps) {
+  const { t } = useTranslation('settings');
   const settings = useDaemonStore((s) => s.settings);
   const settingsSaving = useDaemonStore((s) => s.settingsSaving);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
@@ -376,15 +389,15 @@ export function GeneralSettingsSection({ showDesktopWebLaunch, onOpenWebUrl }: G
     try {
       await daemonStore.saveSettings(patch);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : '保存设置失败。');
+      setSaveError(err instanceof Error ? err.message : t('general.saveErrorFallback'));
     }
   };
 
   return (
     <div className="mbot-settings-stack">
       <header className="mbot-settings-page-head">
-        <h2 className="mbot-settings-page-head__title">通用与运行环境</h2>
-        <p className="mbot-settings-page-head__desc">管理工作台默认目录、底层引擎、工具权限门禁与侧栏快捷入口。</p>
+        <h2 className="mbot-settings-page-head__title">{t('general.title')}</h2>
+        <p className="mbot-settings-page-head__desc">{t('general.desc')}</p>
       </header>
       {saveError ? <div className="mbot-sidebar-error" role="alert">{saveError}</div> : null}
 

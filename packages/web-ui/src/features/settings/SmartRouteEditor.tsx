@@ -1,11 +1,13 @@
 /**
  * Purpose: Cindy-style modal editor for creating, stratifying ('auto' | 'ordered' + 3 tiers), dry-running, and deleting Smart Routes.
- * Context: Opened from SmartRoutesDetailPane when clicking a topology node, route card, or `+ 新建路由`.
+ * Context: Opened from SmartRoutesDetailPane when clicking a topology node, route card, or New Route.
  * Exports/Usage: Export SmartRouteEditor from './SmartRouteEditor.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./smartRoutesModel.ts, ./smartRouteTopologyModel.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, Dialog, Input } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
@@ -76,9 +78,10 @@ function PresetChipsBar({
   readonly currentName: string;
   readonly onPickPreset: (preset: SmartRoutePreset) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-sr-presets">
-      <span className="mbot-sr-presets__label">推荐预设：</span>
+      <span className="mbot-sr-presets__label">{t('routes.editor.presetsLabel')}</span>
       {SMART_ROUTE_PRESETS.map((preset) => {
         const active = currentName.trim() === preset.name;
         return (
@@ -110,17 +113,18 @@ function OrderedSourceControls({ source, strategy, modelLabel, index, total, eff
   readonly onEffortChange: (index: number, effortLevel?: EffortLevel) => void;
   readonly onTierChange: (index: number, tier: SmartRouteSourceTier) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <>
       {strategy === 'auto' ? <SmartRouteTierSelect source={source} modelLabel={modelLabel} disabled={busy} onChange={(tier) => onTierChange(index, tier)} /> : null}
-      <select className="mbot-sr-effort-select" aria-label={`思考等级 ${modelLabel}`} title="思考等级" value={source.effortLevel ?? ''} disabled={busy} onChange={(e) => { const next = e.target.value as EffortLevel | ''; onEffortChange(index, next || undefined); }}>
-        <option value="">默认</option>
+      <select className="mbot-sr-effort-select" aria-label={t('routes.editor.effortAria', { modelLabel })} title={t('routes.editor.effortTitle')} value={source.effortLevel ?? ''} disabled={busy} onChange={(e) => { const next = e.target.value as EffortLevel | ''; onEffortChange(index, next || undefined); }}>
+        <option value="">{t('routes.editor.effortDefaultOption')}</option>
         {effortOptions.map((lvl) => <option key={lvl} value={lvl}>{`${formatRouteEffortLabel(lvl)} (${lvl})`}</option>)}
       </select>
       <div className="mbot-sr-ordered-row__actions">
-        <button type="button" className="mbot-sr-icon-btn" aria-label={`上移 ${modelLabel}`} disabled={busy || index === 0} onClick={() => onMove(index, -1)}><ArrowUp size={13} /></button>
-        <button type="button" className="mbot-sr-icon-btn" aria-label={`下移 ${modelLabel}`} disabled={busy || index === total - 1} onClick={() => onMove(index, 1)}><ArrowDown size={13} /></button>
-        <button type="button" className="mbot-sr-icon-btn mbot-sr-icon-btn--danger" aria-label={`移除 ${modelLabel}`} disabled={busy} onClick={() => onRemove(index)}><X size={13} /></button>
+        <button type="button" className="mbot-sr-icon-btn" aria-label={t('routes.editor.moveUpAria', { modelLabel })} disabled={busy || index === 0} onClick={() => onMove(index, -1)}><ArrowUp size={13} /></button>
+        <button type="button" className="mbot-sr-icon-btn" aria-label={t('routes.editor.moveDownAria', { modelLabel })} disabled={busy || index === total - 1} onClick={() => onMove(index, 1)}><ArrowDown size={13} /></button>
+        <button type="button" className="mbot-sr-icon-btn mbot-sr-icon-btn--danger" aria-label={t('routes.editor.removeAria', { modelLabel })} disabled={busy} onClick={() => onRemove(index)}><X size={13} /></button>
       </div>
     </>
   );
@@ -136,17 +140,17 @@ function renderSourceStatusBadge(
     const deleted = isSourceDeleted(availability);
     return (
       <Badge tone={deleted ? 'danger' : 'warn'} size="xs" className="mbot-sr-badge--offline">
-        {deleted ? '供应商已删除' : formatSourceOfflineLabel(availability)}
+        {deleted ? i18n.t('providers:routes.offline.providerDeleted') : formatSourceOfflineLabel(availability)}
       </Badge>
     );
   }
   if (strategy === 'auto') {
-    return <Badge tone="ok" size="xs">可用</Badge>;
+    return <Badge tone="ok" size="xs">{i18n.t('providers:common.status.available')}</Badge>;
   }
   if (index === firstAvailableIdx) {
-    return <Badge tone="ok" size="xs">{firstAvailableIdx > 0 ? '实际主选' : '主选'}</Badge>;
+    return <Badge tone="ok" size="xs">{i18n.t(firstAvailableIdx > 0 ? 'providers:routes.editor.effectivePrimary' : 'providers:routes.editor.primary')}</Badge>;
   }
-  return <Badge tone="neutral" size="xs">备选</Badge>;
+  return <Badge tone="neutral" size="xs">{i18n.t('providers:routes.editor.backup')}</Badge>;
 }
 
 function OrderedSourceRow({ source, strategy, index, total, firstAvailableIdx, availabilityCtx, catalog, providers, agyApiProviders, busy, onMove, onRemove, onEffortChange, onTierChange }: {
@@ -200,6 +204,7 @@ function CatalogPickerRow({
   readonly busy: boolean;
   readonly onAdd: () => void;
 }) {
+  const { t } = useTranslation('providers');
   const src = catalogEntryToRouteSource(entry);
   const providerLabel = entry.providerName || (entry.engine === 'agy' ? 'Antigravity' : 'Claude Code');
   const badgeKind = resolveSourceBadgeKind(src, providerLabel);
@@ -212,7 +217,7 @@ function CatalogPickerRow({
         <code className="mbot-sr-picker-item__id">{entry.id}</code>
       </span>
       <span className="mbot-sr-picker-item__action">
-        {added ? <><Check size={12} /><span>已添加</span></> : <><Plus size={12} /><span>添加</span></>}
+        {added ? <><Check size={12} /><span>{t('routes.editor.added')}</span></> : <><Plus size={12} /><span>{t('routes.editor.add')}</span></>}
       </span>
     </button>
   );
@@ -222,7 +227,7 @@ function buildPickerFilters(
   claudeAvailable: boolean,
 ): ReadonlyArray<{ readonly id: 'all' | HarnessId; readonly label: string }> {
   const filters: Array<{ readonly id: 'all' | HarnessId; readonly label: string }> = [
-    { id: 'all', label: '全部来源' },
+    { id: 'all', label: i18n.t('providers:routes.editor.filterAll') },
     { id: 'agy', label: 'Antigravity' },
   ];
   if (claudeAvailable) filters.push({ id: 'claude-code', label: 'Claude Code' });
@@ -243,6 +248,7 @@ function CatalogSourcePicker({
   readonly onEngineFilterChange: (next: 'all' | HarnessId) => void;
   readonly onAddEntry: (entry: CatalogModelEntry) => void;
 }) {
+  const { t } = useTranslation('providers');
   const effectiveFilter: 'all' | HarnessId = !claudeAvailable && engineFilter === 'claude-code' ? 'all' : engineFilter;
   const filtered = useMemo(
     () =>
@@ -255,18 +261,18 @@ function CatalogSourcePicker({
   return (
     <div className="mbot-sr-picker">
       <div className="mbot-sr-picker__head">
-        <span className="mbot-sr-section-label">从可用模型中添加来源</span>
+        <span className="mbot-sr-section-label">{t('routes.editor.pickerTitle')}</span>
         <div className="mbot-sr-picker__filters">
           {filters.map((f) => (
             <button key={f.id} type="button" className={`mbot-sr-filter-chip${effectiveFilter === f.id ? ' mbot-sr-filter-chip--active' : ''}`} onClick={() => onEngineFilterChange(f.id)}>{f.label}</button>
           ))}
         </div>
       </div>
-      <Input size="sm" value={query} leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />} placeholder="搜索模型名称或供应商（如 Claude / Gemini / CPA）" aria-label="搜索可用模型来源" onChange={(e) => onQueryChange(e.target.value)} />
+      <Input size="sm" value={query} leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />} placeholder={t('routes.editor.searchPlaceholder')} aria-label={t('routes.editor.searchAria')} onChange={(e) => onQueryChange(e.target.value)} />
       {filtered.length === 0 ? (
-        <div className="mbot-sr-picker__empty">暂无匹配的可用模型，请先在左侧配置模型供应商或刷新检测。</div>
+        <div className="mbot-sr-picker__empty">{t('routes.editor.pickerEmpty')}</div>
       ) : (
-        <div className="mbot-sr-picker__list" role="list" aria-label="可添加的模型来源">
+        <div className="mbot-sr-picker__list" role="list" aria-label={t('routes.editor.pickerListAria')}>
           {filtered.map((entry) => (
             <CatalogPickerRow key={`${entry.engine}::${entry.providerId ?? ''}::${entry.id}`} entry={entry} added={selectedKeys.has(buildSourceKey(catalogEntryToRouteSource(entry)))} busy={busy} onAdd={() => onAddEntry(entry)} />
           ))}
@@ -307,7 +313,7 @@ function useSmartRouteEditorState(props: SmartRouteEditorProps) {
       const payload = buildSmartRouteUpsertPayload(props.editingRoute?.id ?? null, name, description, strategy, sources);
       const saved = await daemonStore.upsertSmartRoute(payload);
       props.onSaved(saved);
-    } catch (e) { setError(e instanceof Error ? e.message : '保存智能路由失败。'); }
+    } catch (e) { setError(e instanceof Error ? e.message : i18n.t('providers:routes.editor.saveFailed')); }
     finally { setSaving(false); }
   };
 
@@ -316,7 +322,7 @@ function useSmartRouteEditorState(props: SmartRouteEditorProps) {
     setSaving(true);
     setError(null);
     try { await daemonStore.deleteSmartRoute(props.editingRoute.id); props.onDeleted(props.editingRoute.id); }
-    catch (e) { setError(e instanceof Error ? e.message : '删除智能路由失败。'); }
+    catch (e) { setError(e instanceof Error ? e.message : i18n.t('providers:routes.editor.deleteFailed')); }
     finally { setSaving(false); }
   };
 
@@ -336,12 +342,13 @@ function SmartRouteEditorFooter({
   readonly onClose: () => void;
   readonly onSave: () => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-sr-editor-footer">
-      <div>{editingRoute ? <Button type="button" variant="danger" size="sm" disabled={saving} onClick={onDelete}><Trash2 size={13} /><span>删除路由</span></Button> : null}</div>
+      <div>{editingRoute ? <Button type="button" variant="danger" size="sm" disabled={saving} onClick={onDelete}><Trash2 size={13} /><span>{t('routes.editor.deleteRoute')}</span></Button> : null}</div>
       <div className="mbot-sr-editor-footer__right">
-        <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={onClose}>取消</Button>
-        <Button type="button" variant="cta" size="sm" loading={saving} onClick={onSave}>保存路由</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={onClose}>{t('common.actions.cancel')}</Button>
+        <Button type="button" variant="cta" size="sm" loading={saving} onClick={onSave}>{t('routes.editor.saveRoute')}</Button>
       </div>
     </div>
   );
@@ -368,13 +375,15 @@ function SmartRouteSourcesField({
   readonly busy: boolean;
   readonly onSetSources: (updater: (prev: SmartRouteSource[]) => SmartRouteSource[]) => void;
 }) {
+  const { t } = useTranslation('providers');
+  const modeLabel = strategy === 'auto' ? t('routes.strategies.autoShortBadge') : t('routes.strategies.ordered');
   return (
     <div className="mbot-sr-field">
       <div className="mbot-sr-field__head">
-        <span className="mbot-sr-section-label">{`已选来源（${sources.length} 个 · ${strategy === 'auto' ? '按档位与余量' : '按顺序用'}）`}</span>
+        <span className="mbot-sr-section-label">{t('routes.editor.selectedSourcesHead', { count: sources.length, mode: modeLabel })}</span>
       </div>
-      {sources.length === 0 ? <div className="mbot-sr-ordered-empty">尚未添加来源，请在下方模型目录中点击「添加」。</div> : (
-        <div className="mbot-sr-ordered-list" role="list" aria-label="已选来源列表">
+      {sources.length === 0 ? <div className="mbot-sr-ordered-empty">{t('routes.editor.selectedSourcesEmpty')}</div> : (
+        <div className="mbot-sr-ordered-list" role="list" aria-label={t('routes.editor.selectedSourcesAria')}>
           {sources.map((src, idx) => (
             <OrderedSourceRow
               key={buildSourceKey(src)} source={src} strategy={strategy} index={idx} total={sources.length}
@@ -403,6 +412,7 @@ function isRouteDraftChanged(
 }
 
 export function SmartRouteEditor(props: SmartRouteEditorProps) {
+  const { t } = useTranslation('providers');
   const storeActiveProviderId = useDaemonStore((st) => st.activeClaudeProviderId);
   const storeAgyAccounts = useDaemonStore((st) => st.agyAccounts);
   const storeAgyApiProviders = useDaemonStore((st) => st.agyApiProviders);
@@ -420,17 +430,17 @@ export function SmartRouteEditor(props: SmartRouteEditorProps) {
   const isDraftChanged = isRouteDraftChanged(props.editingRoute, s.strategy, s.sources);
 
   return (
-    <Dialog open={props.open} onClose={() => { if (!s.saving) props.onClose(); }} title={props.editingRoute ? `编辑路由 · ${props.editingRoute.name}` : '新建智能路由'} description="配置多个来源与路由策略，MBot 会在主力不可用或余量偏低时自动调度与回退。" maxWidth="lg" footer={<SmartRouteEditorFooter editingRoute={props.editingRoute} saving={s.saving} onDelete={() => void s.handleDelete()} onClose={props.onClose} onSave={() => void s.handleSave()} />}>
+    <Dialog open={props.open} onClose={() => { if (!s.saving) props.onClose(); }} title={props.editingRoute ? t('routes.editor.editTitle', { name: props.editingRoute.name }) : t('routes.editor.createTitle')} description={t('routes.editor.dialogDesc')} maxWidth="lg" footer={<SmartRouteEditorFooter editingRoute={props.editingRoute} saving={s.saving} onDelete={() => void s.handleDelete()} onClose={props.onClose} onSave={() => void s.handleSave()} />}>
       <div className="mbot-sr-editor-body">
         {s.error ? <div className="mbot-eng-feedback mbot-eng-feedback--danger" role="alert">{s.error}</div> : null}
         <div className="mbot-sr-field">
-          <label className="mbot-sr-section-label" htmlFor="mbot-sr-name-input">路由名称</label>
-          <Input id="mbot-sr-name-input" size="sm" value={s.name} placeholder="例如：伙伴模型、辅助模型" onChange={(e) => s.setName(e.target.value)} />
+          <label className="mbot-sr-section-label" htmlFor="mbot-sr-name-input">{t('routes.editor.routeNameLabel')}</label>
+          <Input id="mbot-sr-name-input" size="sm" value={s.name} placeholder={t('routes.editor.routeNamePlaceholder')} onChange={(e) => s.setName(e.target.value)} />
           <PresetChipsBar currentName={s.name} onPickPreset={(p) => { s.setName(p.name); if (!s.description.trim()) s.setDescription(p.description); }} />
         </div>
         <SmartRouteStrategySelector strategy={s.strategy} disabled={s.saving} onChange={s.setStrategy} />
         <SmartRouteSourcesField sources={s.sources} strategy={s.strategy} firstAvailableIdx={firstAvailableIdx} availabilityCtx={availabilityCtx} catalog={props.catalog} providers={props.providers} agyApiProviders={agyApiProviders} busy={s.saving} onSetSources={s.setSources} />
-        {props.editingRoute?.id ? <SmartRouteDryRunPanel routeId={props.editingRoute.id} resetKey={dryRunResetKey} notice={isDraftChanged ? '当前有未保存修改，试算基于已保存路由；点击「保存路由」后可再次试算。' : null} disabled={s.saving} /> : null}
+        {props.editingRoute?.id ? <SmartRouteDryRunPanel routeId={props.editingRoute.id} resetKey={dryRunResetKey} notice={isDraftChanged ? t('routes.editor.unsavedDryRunNotice') : null} disabled={s.saving} /> : null}
         <CatalogSourcePicker catalog={props.catalog} selectedKeys={selectedKeys} query={s.query} engineFilter={s.engineFilter} claudeAvailable={isClaudeHarnessAvailable(props.providers, activeClaudeProviderId)} availabilityCtx={availabilityCtx} busy={s.saving} onQueryChange={s.setQuery} onEngineFilterChange={s.setEngineFilter} onAddEntry={(entry) => s.setSources((prev) => addRouteSource(prev, catalogEntryToRouteSource(entry)))} />
       </div>
     </Dialog>

@@ -4,6 +4,7 @@
  * Exports/Usage: Export RemoteRoleOverviewHeader and RemoteRoleOverviewHeaderProps from './RemoteRoleOverviewHeader.tsx'.
  * Prerequisites: React 19, lucide-react, ../../../components/ui/index.ts, ./remoteAccessModel.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { ArrowRightLeft, Laptop, RotateCcw, Server, Smartphone } from 'lucide-react';
 import { Badge, Button, type BadgeTone } from '../../../components/ui/index.ts';
 import type { RemoteDeviceRole, ResolvedDeviceRoleInfo } from './remoteAccessModel.ts';
@@ -30,6 +31,7 @@ function RoleIcon({ role }: { readonly role: RemoteDeviceRole }) {
 }
 
 function SwitchLocalAction(props: { readonly loading?: boolean; readonly onSwitch: () => void }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-remote-role-card__actions">
       <Button
@@ -41,20 +43,21 @@ function SwitchLocalAction(props: { readonly loading?: boolean; readonly onSwitc
         onClick={props.onSwitch}
       >
         <RotateCcw size={13} aria-hidden="true" />
-        <span>切换回本机守护进程</span>
+        <span>{t('remote.overview.switchLocalBtn')}</span>
       </Button>
     </div>
   );
 }
 
 export function RemoteRoleOverviewHeader(props: RemoteRoleOverviewHeaderProps) {
+  const { t } = useTranslation('settings');
   const { roleInfo, effectiveBaseUrl, canHostLocal } = props;
   const showSwitchLocal = canHostLocal && roleInfo.role === 'remote_client' && typeof props.onSwitchToLocal === 'function';
   const showEndpoint = effectiveBaseUrl.trim().length > 0 && (roleInfo.isRemoteTarget || roleInfo.role === 'local_host');
   const cardModifier = roleInfo.isRemoteTarget ? ' mbot-remote-role-card--remote' : '';
 
   return (
-    <section className={`mbot-remote-role-card${cardModifier}`} aria-label="当前设备角色概览" data-testid="remote-role-overview-header">
+    <section className={`mbot-remote-role-card${cardModifier}`} aria-label={t('remote.overview.ariaLabel')} data-testid="remote-role-overview-header">
       <div className="mbot-remote-role-card__main">
         <div className="mbot-remote-role-card__title-line">
           <span className="mbot-remote-role-card__icon"><RoleIcon role={roleInfo.role} /></span>
@@ -63,7 +66,7 @@ export function RemoteRoleOverviewHeader(props: RemoteRoleOverviewHeaderProps) {
         </div>
         <p className="mbot-remote-role-card__sub">{roleInfo.subtitle}</p>
         <div className="mbot-remote-role-card__meta">
-          <Badge tone="neutral" size="xs" data-testid="remote-role-target">目标主机：{roleInfo.targetLabel}</Badge>
+          <Badge tone="neutral" size="xs" data-testid="remote-role-target">{t('remote.overview.targetHostLabel', { target: roleInfo.targetLabel })}</Badge>
           {showEndpoint ? <span className="mbot-remote-mono" data-testid="remote-role-endpoint">{effectiveBaseUrl}</span> : null}
         </div>
       </div>
@@ -77,14 +80,15 @@ export function ServerConfigTargetBar(props: {
   readonly remoteHostName: string;
   readonly effectiveBaseUrl: string;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-remote-server-target-bar" data-testid="remote-server-config-target-bar">
       <div className="mbot-remote-server-target-bar__left">
         <Badge tone={props.isManagingRemoteHost ? 'info' : 'ok'} size="xs" data-testid="remote-server-config-target-badge">
-          {props.isManagingRemoteHost ? `正在配置：远端主机 ${props.remoteHostName}` : '正在配置：本机守护进程'}
+          {props.isManagingRemoteHost ? t('remote.overview.managingRemoteBadge', { hostName: props.remoteHostName }) : t('remote.overview.managingLocalBadge')}
         </Badge>
         <span className="mbot-remote-row__sub">
-          {props.isManagingRemoteHost ? '保存监听设置仅作用于该远端主机，不会改动本机守护进程。' : '保存后将同步更新本机 .mbot/settings.json 与桌面端守护进程。'}
+          {props.isManagingRemoteHost ? t('remote.overview.managingRemoteSub') : t('remote.overview.managingLocalSub')}
         </span>
       </div>
       {props.isManagingRemoteHost && props.effectiveBaseUrl ? <span className="mbot-remote-mono">{props.effectiveBaseUrl}</span> : null}
@@ -93,19 +97,18 @@ export function ServerConfigTargetBar(props: {
 }
 
 export function RemoteServerDisconnectedEmptyState(props: { readonly onGoClient: () => void }) {
+  const { t } = useTranslation('settings');
   return (
     <section className="mbot-remote-group" data-testid="remote-server-disconnected-empty">
       <div className="mbot-remote-list">
         <div className="mbot-remote-row mbot-remote-row--column">
           <div className="mbot-remote-row__main">
-            <span className="mbot-remote-row__title">尚未连接远端主机</span>
-            <span className="mbot-remote-row__sub">
-              当前设备为纯移动/Web 客户端；请先在「客户端：连接远端主机」完成配对或连接，随后即可管理该主机的监听端口与访问授权。
-            </span>
+            <span className="mbot-remote-row__title">{t('remote.overview.disconnectedTitle')}</span>
+            <span className="mbot-remote-row__sub">{t('remote.overview.disconnectedSub')}</span>
           </div>
           <div className="mbot-remote-actions-bar" style={{ justifyContent: 'flex-start' }}>
             <Button type="button" variant="cta" size="sm" data-testid="goto-remote-client-tab-btn" onClick={props.onGoClient}>
-              <ArrowRightLeft size={13} aria-hidden="true" /><span>前往连接远端主机</span>
+              <ArrowRightLeft size={13} aria-hidden="true" /><span>{t('remote.overview.goClientBtn')}</span>
             </Button>
           </div>
         </div>

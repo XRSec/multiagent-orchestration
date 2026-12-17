@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../partners/*, ../routines/*.
  */
 import { useEffect, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -50,17 +51,18 @@ interface SettingsNavSpec {
 }
 
 function SettingsTopBarAndroidActions() {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-settings-topbar__actions" data-testid="settings-android-topbar-actions">
       <button
         type="button"
         className="mbot-settings-back-btn"
-        title="刷新界面（拉取主机最新 UI）"
+        title={t('view.topBar.androidRefreshTitle')}
         data-testid="settings-android-refresh-btn"
         onClick={() => { reloadAndroidLiveUi(); }}
       >
         <RefreshCw size={14} strokeWidth={1.8} aria-hidden="true" />
-        <span>刷新界面</span>
+        <span>{t('view.topBar.androidRefreshBtn')}</span>
       </button>
       <button
         type="button"
@@ -69,7 +71,7 @@ function SettingsTopBarAndroidActions() {
         onClick={() => { openAndroidHostSwitcher(); }}
       >
         <ArrowRightLeft size={14} strokeWidth={1.8} aria-hidden="true" />
-        <span>切换其他主机</span>
+        <span>{t('view.topBar.androidSwitchHostBtn')}</span>
       </button>
     </div>
   );
@@ -84,17 +86,18 @@ function SettingsTopBar({
   readonly androidShell: boolean;
   readonly onBackToChat: () => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <header className="mbot-settings-topbar" data-tauri-drag-region="">
       <div className="mbot-settings-topbar__left">
         <button type="button" className="mbot-settings-back-btn" onClick={onBackToChat}>
           <ArrowLeft size={15} strokeWidth={1.9} aria-hidden="true" />
-          <span>返回对话</span>
+          <span>{t('view.topBar.backToChat')}</span>
           <kbd className="mbot-settings-back-btn__kbd">Esc</kbd>
         </button>
         <span className="mbot-settings-topbar__divider" aria-hidden="true" />
         <div className="mbot-settings-topbar__crumb">
-          <span className="mbot-settings-topbar__root">工作台设置</span>
+          <span className="mbot-settings-topbar__root">{t('view.topBar.rootCrumb')}</span>
           <span className="mbot-settings-topbar__sep" aria-hidden="true">/</span>
           <span className="mbot-settings-topbar__current">{activeLabel}</span>
         </div>
@@ -144,10 +147,11 @@ function SettingsSidebarNav({
   pureClient: boolean;
   onSelectTab: (tab: SettingsTabId) => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
-    <aside className="mbot-settings-nav" aria-label="设置中心分类导航">
+    <aside className="mbot-settings-nav" aria-label={t('view.nav.ariaLabel')}>
       <SettingsEnvSwitcher pureClient={pureClient} />
-      <div className="mbot-settings-nav__group-label">分类导航</div>
+      <div className="mbot-settings-nav__group-label">{t('view.nav.groupLabel')}</div>
       <nav className="mbot-settings-nav__list">
         {items.map((item) => (
           <SettingsSidebarNavItem key={item.id} item={item} active={activeTab === item.id} onSelectTab={onSelectTab} />
@@ -170,30 +174,33 @@ function SettingsActiveTabPane({ activeTab, pureClient }: { readonly activeTab: 
   return <RoutinesView />;
 }
 
-function buildSettingsNavItems(params: {
-  readonly partnersCount: number;
-  readonly capabilitiesCount: number;
-  readonly routinesCount: number;
-  readonly unimportedCount: number;
-  readonly alertTone: 'warn' | 'danger' | null;
-  readonly pureClient: boolean;
-  readonly hideDaemonTab: boolean;
-}): readonly SettingsNavSpec[] {
+function buildSettingsNavItems(
+  t: ReturnType<typeof useTranslation<'settings'>>['t'],
+  params: {
+    readonly partnersCount: number;
+    readonly capabilitiesCount: number;
+    readonly routinesCount: number;
+    readonly unimportedCount: number;
+    readonly alertTone: 'warn' | 'danger' | null;
+    readonly pureClient: boolean;
+    readonly hideDaemonTab: boolean;
+  },
+): readonly SettingsNavSpec[] {
   const items: SettingsNavSpec[] = [
-    { id: 'partners', label: '伙伴工坊', icon: Users, count: params.partnersCount },
-    { id: 'capabilities', label: '能力库 (Skills & MCP)', icon: Blocks, count: params.capabilitiesCount },
-    { id: 'engines', label: '模型供应商', icon: Cpu },
-    { id: 'routines', label: '定时任务', icon: CalendarClock, count: params.routinesCount },
-    { id: 'imports', label: '会话导入与接力', icon: Download, count: params.unimportedCount },
-    { id: 'general', label: '通用与运行环境', icon: SlidersHorizontal },
-    { id: 'usage', label: '使用情况', icon: BarChart3 },
+    { id: 'partners', label: t('view.nav.partners'), icon: Users, count: params.partnersCount },
+    { id: 'capabilities', label: t('view.nav.capabilities'), icon: Blocks, count: params.capabilitiesCount },
+    { id: 'engines', label: t('view.nav.engines'), icon: Cpu },
+    { id: 'routines', label: t('view.nav.routines'), icon: CalendarClock, count: params.routinesCount },
+    { id: 'imports', label: t('view.nav.imports'), icon: Download, count: params.unimportedCount },
+    { id: 'general', label: t('view.nav.general'), icon: SlidersHorizontal },
+    { id: 'usage', label: t('view.nav.usage'), icon: BarChart3 },
   ];
   if (!params.hideDaemonTab) {
-    items.push({ id: 'callbacks', label: '任务回调', icon: Radio });
+    items.push({ id: 'callbacks', label: t('view.nav.callbacks'), icon: Radio });
   }
-  items.push({ id: 'remote', label: params.pureClient ? '服务器连接' : '远程访问', icon: Globe });
+  items.push({ id: 'remote', label: params.pureClient ? t('view.nav.remoteClient') : t('view.nav.remoteHost'), icon: Globe });
   if (!params.hideDaemonTab) {
-    items.push({ id: 'daemon', label: '守护进程', icon: Server, alertTone: params.alertTone });
+    items.push({ id: 'daemon', label: t('view.nav.daemon'), icon: Server, alertTone: params.alertTone });
   }
   return items;
 }
@@ -211,6 +218,7 @@ export function SettingsView({
   pureClient: pureClientProp,
   androidShell: androidShellProp,
 }: { readonly errorBanner?: ReactNode; readonly pureClient?: boolean; readonly androidShell?: boolean }) {
+  const { t } = useTranslation('settings');
   const activeTab = useDaemonStore((s) => s.activeSettingsTab);
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const connectionStatus = useDaemonStore((s) => s.connectionStatus);
@@ -230,14 +238,14 @@ export function SettingsView({
     if (hiddenHostTab) daemonStore.setActiveSettingsTab('remote');
   }, [hiddenHostTab]);
 
-  const navItems = buildSettingsNavItems({
+  const navItems = buildSettingsNavItems(t, {
     partnersCount, capabilitiesCount, routinesCount,
     unimportedCount: countUnimportedCandidates(importScan),
     alertTone: resolveSidebarSettingsAlert(connectionStatus, health).tone,
     pureClient, hideDaemonTab,
   });
 
-  const activeLabel = navItems.find((item) => item.id === effectiveTab)?.label ?? '通用与运行环境';
+  const activeLabel = navItems.find((item) => item.id === effectiveTab)?.label ?? t('view.nav.general');
   const { mainClass, contentClass } = computeSettingsLayoutClasses(effectiveTab);
 
   return (

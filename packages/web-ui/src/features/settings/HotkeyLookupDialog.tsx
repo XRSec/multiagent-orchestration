@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./hotkeyLookupModel.ts.
  */
 import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Keyboard, Search, X } from 'lucide-react';
 import { Badge, Button, Dialog, Input, type BadgeTone } from '../../components/ui/index.ts';
 import {
@@ -70,6 +71,7 @@ function HotkeyCaptureBox(props: {
   readonly onCapture: (combo: string) => void;
   readonly onFocusChange: (focused: boolean) => void;
 }) {
+  const { t } = useTranslation('settings');
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     const combo = formatKeyComboFromEvent(event);
     if (!combo) return;
@@ -82,7 +84,7 @@ function HotkeyCaptureBox(props: {
     <div
       tabIndex={0}
       role="region"
-      aria-label="Press any key combination to look up"
+      aria-label={t('hotkeys.captureAria')}
       data-testid="hotkey-capture-box"
       onFocus={() => props.onFocusChange(true)}
       onBlur={() => props.onFocusChange(false)}
@@ -101,7 +103,7 @@ function HotkeyCaptureBox(props: {
     >
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)' }}>
         <Keyboard size={14} aria-hidden="true" />
-        <span>{props.capturedCombo ? '已捕获组合键：' : '点击此处并按下任意组合键查询（Press any key combination to look up）'}</span>
+        <span>{props.capturedCombo ? t('hotkeys.capturedLabel') : t('hotkeys.capturePrompt')}</span>
       </span>
       {props.capturedCombo ? <ShortcutKeycaps keys={keys} /> : null}
     </div>
@@ -109,10 +111,11 @@ function HotkeyCaptureBox(props: {
 }
 
 function HotkeyResultsList({ items }: { readonly items: readonly WorkbenchShortcutEntry[] }) {
+  const { t } = useTranslation('settings');
   if (items.length === 0) {
     return (
       <div className="mbot-cmdk-empty" data-testid="hotkey-lookup-empty">
-        未找到匹配的快捷键，请尝试其他组合键或关键词。
+        {t('hotkeys.empty')}
       </div>
     );
   }
@@ -138,13 +141,14 @@ function HotkeySearchToolbar(props: {
   readonly onQueryChange: (next: string) => void;
   readonly onClear: () => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <div style={{ flex: '1 1 auto' }}>
         <Input
           size="sm"
           leading={<Search size={13} />}
-          placeholder="搜索功能名称、快捷键或分类..."
+          placeholder={t('hotkeys.searchPlaceholder')}
           value={props.query}
           data-testid="hotkey-search-input"
           onChange={(e) => props.onQueryChange(e.target.value)}
@@ -159,13 +163,14 @@ function HotkeySearchToolbar(props: {
         onClick={props.onClear}
       >
         <X size={13} aria-hidden="true" />
-        <span>清除</span>
+        <span>{t('hotkeys.clearBtn')}</span>
       </Button>
     </div>
   );
 }
 
 export function HotkeyLookupDialog({ open, onClose }: HotkeyLookupDialogProps) {
+  const { t } = useTranslation('settings');
   const [capturedCombo, setCapturedCombo] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [captureFocused, setCaptureFocused] = useState(false);
@@ -178,9 +183,9 @@ export function HotkeyLookupDialog({ open, onClose }: HotkeyLookupDialogProps) {
 
   const footer = (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8 }}>
-      <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>共匹配 {matched.length} 项快捷键</span>
+      <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>{t('hotkeys.matchedCount', { count: matched.length })}</span>
       <Button type="button" variant="secondary" size="sm" data-testid="hotkey-lookup-close-btn" onClick={onClose}>
-        关闭
+        {t('hotkeys.closeBtn')}
       </Button>
     </div>
   );
@@ -189,8 +194,8 @@ export function HotkeyLookupDialog({ open, onClose }: HotkeyLookupDialogProps) {
     <Dialog
       open={open}
       onClose={onClose}
-      title="快捷键查询"
-      description="按下任意组合键或输入关键词，快速定位工作台快捷键功能"
+      title={t('hotkeys.title')}
+      description={t('hotkeys.desc')}
       maxWidth="lg"
       closeOnEsc={!captureFocused}
       footer={footer}

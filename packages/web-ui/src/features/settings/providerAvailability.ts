@@ -4,6 +4,7 @@
  * Exports/Usage: Export isClaudeHarnessAvailable, isAgyHarnessAvailable, getSmartRouteSourceAvailability, and summary/visibility helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   extractSmartRouteId,
   type AgyApiProviderProfile,
@@ -31,9 +32,7 @@ export type SmartRouteSourceAvailabilityReason =
   | 'disconnected'
   | 'missing'
   | 'disabled'
-  | '已删除'
-  | '已停用'
-  | '未配置密钥';
+  | 'no-api-key';
 
 export interface SmartRouteSourceAvailability {
   readonly available: boolean;
@@ -94,9 +93,9 @@ function getAgyApiProviderAvailability(
   providers: readonly AgyApiProviderProfile[],
 ): SmartRouteSourceAvailability {
   const provider = providers.find((p) => p.id === providerId);
-  if (!provider) return { available: false, status: 'deleted', reason: '已删除' };
-  if (!provider.enabled) return { available: false, status: 'offline', reason: '已停用' };
-  if (!provider.hasApiKey) return { available: false, status: 'offline', reason: '未配置密钥' };
+  if (!provider) return { available: false, status: 'deleted', reason: 'missing' };
+  if (!provider.enabled) return { available: false, status: 'offline', reason: 'disabled' };
+  if (!provider.hasApiKey) return { available: false, status: 'offline', reason: 'no-api-key' };
   return { available: true, status: 'available' };
 }
 
@@ -126,11 +125,7 @@ export function findFirstAvailableSourceIndex(
 }
 
 export function isSourceDeleted(availability: SmartRouteSourceAvailability): boolean {
-  return (
-    availability.status === 'deleted' ||
-    availability.reason === 'missing' ||
-    availability.reason === '已删除'
-  );
+  return availability.status === 'deleted' || availability.reason === 'missing';
 }
 
 function formatRouteAvailabilitySummaryLabel(
@@ -141,12 +136,25 @@ function formatRouteAvailabilitySummaryLabel(
 ): string | null {
   if (deletedCount === 0 && disconnectedCount === 0) return null;
   if (deletedCount > 0 && disconnectedCount > 0) {
-    return `${availableCount}/${totalCount} 可用 · ${deletedCount} 已删除 / ${disconnectedCount} 已断开`;
+    return i18n.t('providers:routes.availability.summaryMixed', {
+      available: availableCount,
+      total: totalCount,
+      deleted: deletedCount,
+      disconnected: disconnectedCount,
+    });
   }
   if (deletedCount > 0) {
-    return `${availableCount}/${totalCount} 可用 · ${deletedCount} 供应商已删除`;
+    return i18n.t('providers:routes.availability.summaryDeleted', {
+      available: availableCount,
+      total: totalCount,
+      deleted: deletedCount,
+    });
   }
-  return `${availableCount}/${totalCount} 可用 · ${disconnectedCount} 已断开`;
+  return i18n.t('providers:routes.availability.summaryDisconnected', {
+    available: availableCount,
+    total: totalCount,
+    disconnected: disconnectedCount,
+  });
 }
 
 export function summarizeRouteAvailability(
@@ -245,7 +253,7 @@ function resolveSmartRouteDefaultAvailability(
   return {
     available: false,
     engine: route?.sources[0]?.engine ?? defaultHarness,
-    reasonLabel: '模型不可用',
+    reasonLabel: i18n.t('providers:common.status.unavailable'),
   };
 }
 
@@ -268,13 +276,13 @@ export function resolveDefaultModeAvailability(params: {
   if (clean && isDirectModelOwnedByClaudeProvider(clean, params.catalog, params.availabilityCtx.claudeProviders)) {
     return claudeOk
       ? { available: true, engine: 'claude-code', reasonLabel: null }
-      : { available: false, engine: 'claude-code', reasonLabel: '模型不可用' };
+      : { available: false, engine: 'claude-code', reasonLabel: i18n.t('providers:common.status.unavailable') };
   }
   if (clean && hasAvailableAgyCatalogModel(clean, params.catalog)) {
     return { available: true, engine: 'agy', reasonLabel: null };
   }
   if (params.defaultHarness === 'claude-code' && !claudeOk) {
-    return { available: false, engine: 'claude-code', reasonLabel: '模型不可用' };
+    return { available: false, engine: 'claude-code', reasonLabel: i18n.t('providers:common.status.unavailable') };
   }
   return { available: true, engine: params.defaultHarness, reasonLabel: null };
 }

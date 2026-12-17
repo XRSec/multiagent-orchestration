@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ./usageFormatters.ts, ../../../types/index.ts.
  */
 import { memo, useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { UsageMetricMode, UsageSeriesPoint } from '../../../types/index.ts';
 import {
   buildTimeSeriesBars,
@@ -37,6 +38,7 @@ function SeriesTooltip({
   readonly metric: UsageMetricMode;
   readonly anchorRatio: number;
 }) {
+  const { t } = useTranslation('settings');
   const alignRight = anchorRatio > 0.65;
   const leftPercent = Math.min(92, Math.max(8, anchorRatio * 100));
   return (
@@ -65,7 +67,7 @@ function SeriesTooltip({
         </span>
       </div>
       <div className="mbot-usage-tooltip__total">
-        <span>合计</span>
+        <span>{t('usage.chart.total')}</span>
         <span className="mbot-usage-tabular">
           {metric === 'cost'
             ? `${formatUsd(bar.totalCostUsd)} (${formatCompactTokens(bar.totalTokens)})`
@@ -195,10 +197,11 @@ const ChartHoverHitTargets = memo(function ChartHoverHitTargets({
 });
 
 const ChartHeader = memo(function ChartHeader({ resolution }: { readonly resolution: 'hour' | 'day' }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-usage-chart__header">
       <span className="mbot-usage-chart__title">
-        {resolution === 'hour' ? '24 小时分引擎趋势' : '按日分引擎趋势'}
+        {t(resolution === 'hour' ? 'usage.chart.titleHour' : 'usage.chart.titleDay')}
       </span>
       <div className="mbot-usage-chart__legend">
         <span className="mbot-usage-legend-item"><span className="mbot-usage-dot mbot-usage-dot--agy" aria-hidden="true" />Antigravity</span>
@@ -217,6 +220,7 @@ export const UsageTimeSeriesChart = memo(function UsageTimeSeriesChart({
   readonly metric: UsageMetricMode;
   readonly resolution: 'hour' | 'day';
 }) {
+  const { t } = useTranslation('settings');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const chart = useMemo(() => buildTimeSeriesBars(series, metric), [series, metric]);
   const count = chart.bars.length;
@@ -229,7 +233,7 @@ export const UsageTimeSeriesChart = memo(function UsageTimeSeriesChart({
     <div className="mbot-usage-chart" data-testid="usage-timeseries-chart" onMouseLeave={handleMouseLeave}>
       <ChartHeader resolution={resolution} />
       <div className="mbot-usage-chart__canvas">
-        <svg className="mbot-usage-chart__svg" viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`} role="img" aria-label={resolution === 'hour' ? '24 小时 Token 用量柱状图' : '每日 Token 用量柱状图'}>
+        <svg className="mbot-usage-chart__svg" viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`} role="img" aria-label={t(resolution === 'hour' ? 'usage.chart.ariaHour' : 'usage.chart.ariaDay')}>
           {hoveredIdx !== null ? (
             <rect x={PAD_LEFT + hoveredIdx * stepX} y={PAD_TOP} width={stepX} height={PLOT_H} className="mbot-usage-chart__hover-band" />
           ) : null}

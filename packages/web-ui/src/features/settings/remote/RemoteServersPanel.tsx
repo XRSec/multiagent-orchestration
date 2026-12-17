@@ -1,11 +1,13 @@
 /**
- * Purpose: Client-side「已连接/已保存主机」and server connection switcher panel for Settings.
+ * Purpose: Client-side Connected/Saved Hosts and server connection switcher panel for Settings.
  * Context: Manages saved remote HTTP profiles, pair-link quick connect, same-origin URL quick save, and capability-gated local/remote switching.
  * Exports/Usage: Export RemoteServersPanel from './RemoteServersPanel.tsx'.
- * Prerequisites: React 19, ./RemoteServersRows.tsx, ./RemoteServerForm.tsx, ./remoteServersModel.ts.
+ * Prerequisites: React 19, react-i18next, ./RemoteServersRows.tsx, ./RemoteServerForm.tsx, ./remoteServersModel.ts.
  */
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { showToast } from '../../../components/ui/index.ts';
+import { i18n } from '../../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../../store/daemonStore.ts';
 import {
   LOCAL_SERVER_ID, addServerProfile, removeServerProfile, setActiveServerId, updateServerProfile,
@@ -34,7 +36,7 @@ function saveCurrentOriginProfile(effectiveBaseUrl: string): void {
   if (!effectiveBaseUrl) return;
   const added = addServerProfile({ name: extractOriginHostLabel(effectiveBaseUrl), url: effectiveBaseUrl, password: '' });
   setActiveServerId(added.id);
-  showToast({ kind: 'success', title: `已保存当前主机「${added.name}」` });
+  showToast({ kind: 'success', title: i18n.t('settings:remote.servers.savedOriginToast', { name: added.name }) });
 }
 
 async function saveServerFormEntry(params: {
@@ -46,16 +48,16 @@ async function saveServerFormEntry(params: {
 }): Promise<void> {
   if (params.editingId) {
     updateServerProfile(params.editingId, { name: params.name, url: params.cleanUrl, password: params.password });
-    showToast({ kind: 'success', title: '远程服务器配置已更新' });
+    showToast({ kind: 'success', title: i18n.t('settings:remote.servers.updatedToast') });
     return;
   }
   const added = addServerProfile({ name: params.name, url: params.cleanUrl, password: params.password });
   if (params.unconnectedPureClient) {
     await switchToRemoteServer(added);
-    showToast({ kind: 'success', title: `已连接主机「${added.name}」` });
+    showToast({ kind: 'success', title: i18n.t('settings:remote.servers.connectedToast', { name: added.name }) });
     return;
   }
-  showToast({ kind: 'success', title: `已添加远程服务器「${added.name}」` });
+  showToast({ kind: 'success', title: i18n.t('settings:remote.servers.addedToast', { name: added.name }) });
 }
 
 function useRemoteFormFields() {
@@ -103,7 +105,7 @@ function useRemoteServerFormState(unconnectedPureClient: boolean) {
     fields.setFormError(null); setPairConnecting(true);
     try {
       const profile = await connectWithPairLink(fields.pairLinkInput);
-      showToast({ kind: 'success', title: `已连接主机「${profile.name}」` });
+      showToast({ kind: 'success', title: i18n.t('settings:remote.servers.connectedToast', { name: profile.name }) });
       fields.resetForm();
     } catch (err) { fields.setFormError(err instanceof Error ? err.message : String(err)); }
     finally { setPairConnecting(false); }
@@ -137,22 +139,22 @@ function useRemoteServerSwitchActions(activeServerId: string, editingId: string 
   };
   const handleSwitchRemote = async (profile: SavedRemoteServerProfile): Promise<void> => {
     setSwitchingId(profile.id);
-    try { await switchToRemoteServer(profile); showToast({ kind: 'success', title: `已切换至远程服务器「${profile.name}」` }); }
-    catch (err) { showToast({ kind: 'error', title: '切换服务器失败', detail: err instanceof Error ? err.message : String(err) }); }
+    try { await switchToRemoteServer(profile); showToast({ kind: 'success', title: i18n.t('settings:remote.servers.switchedRemoteToast', { name: profile.name }) }); }
+    catch (err) { showToast({ kind: 'error', title: i18n.t('settings:remote.servers.switchFailToast'), detail: err instanceof Error ? err.message : String(err) }); }
     finally { setSwitchingId(null); }
   };
   const handleSwitchLocal = async (): Promise<void> => {
     if (pureClient) return;
     setSwitchingId(LOCAL_SERVER_ID);
-    try { await switchToLocalServer(); showToast({ kind: 'success', title: '已切换回本机内置 Server' }); }
-    catch (err) { showToast({ kind: 'error', title: '切换回本机失败', detail: err instanceof Error ? err.message : String(err) }); }
+    try { await switchToLocalServer(); showToast({ kind: 'success', title: i18n.t('settings:remote.servers.switchedLocalToast') }); }
+    catch (err) { showToast({ kind: 'error', title: i18n.t('settings:remote.servers.switchLocalFailToast'), detail: err instanceof Error ? err.message : String(err) }); }
     finally { setSwitchingId(null); }
   };
   const handleDelete = (profile: SavedRemoteServerProfile): void => {
     const wasActive = activeServerId === profile.id;
     removeServerProfile(profile.id);
     if (editingId === profile.id) resetForm();
-    showToast({ kind: 'info', title: `已删除「${profile.name}」` });
+    showToast({ kind: 'info', title: i18n.t('settings:remote.servers.deletedToast', { name: profile.name }) });
     if (wasActive && !pureClient) void handleSwitchLocal();
     else if (wasActive) { setActiveServerId(LOCAL_SERVER_ID); void daemonStore.setDaemonBaseUrl(''); }
   };
@@ -177,7 +179,7 @@ function resolveRemotePanelMeta(params: {
   const sameOriginConnected = params.pureClient && connectedRemote && activeProfile === null && isSameOriginRemoteConnection(params.daemonBaseUrl);
   const canQuickSaveCurrent = sameOriginConnected && !hasSavedProfileUrl(params.profiles, effectiveBaseUrl);
   const unconnectedPureClient = params.pureClient && !connectedRemote && activeProfile === null;
-  const heading = params.pureClient ? '已连接/已保存主机（客户端）' : '服务器连接与切换';
+  const heading = i18n.t(params.pureClient ? 'settings:remote.servers.titlePure' : 'settings:remote.servers.titleHost');
   return { effectiveBaseUrl, connectedRemote, activeProfile, sameOriginConnected, canQuickSaveCurrent, unconnectedPureClient, heading };
 }
 
@@ -198,7 +200,7 @@ function useAndroidLiveUiHandoff(targetLiveUrl: string | null) {
     setHandingOff(true);
     try {
       const outcome = await handoffAndroidLiveUiIfSupported(targetLiveUrl);
-      if (outcome === 'fallback_bundled') showToast({ kind: 'info', title: '主机未开启静态 Web UI，将继续使用本地壳模式' });
+      if (outcome === 'fallback_bundled') showToast({ kind: 'info', title: i18n.t('settings:remote.servers.androidLiveFallbackToast') });
     } finally { setHandingOff(false); }
   };
   return { handingOff, handleOpenLiveUi };
@@ -254,6 +256,7 @@ function renderSavedServerRows(
 }
 
 export function RemoteServersPanel(props: { readonly pureClient?: boolean; readonly androidShell?: boolean }) {
+  const { t } = useTranslation('settings');
   const pureClient = props.pureClient ?? isPureRemoteClient();
   const androidShell = props.androidShell ?? isAndroidShell();
   const { activeServerId, profiles } = useServerProfilesStore();
@@ -278,9 +281,7 @@ export function RemoteServersPanel(props: { readonly pureClient?: boolean; reado
     <section className="mbot-remote-group" aria-label={meta.heading} data-testid="remote-servers-panel">
       <h3 className="mbot-remote-group__title">{meta.heading}</h3>
       <span className="mbot-remote-row__sub" style={{ padding: '0 2px' }} data-testid="remote-client-panel-hint">
-        {pureClient
-          ? `纯客户端视角（${roleSummary.roleBadge}）：管理已保存远端主机与 5 分钟免密授权连接`
-          : `客户端视角（${roleSummary.roleBadge}）：选择或添加要连接的远端主机（不会改动本机服务端端口配置）`}
+        {t(pureClient ? 'remote.servers.hintPure' : 'remote.servers.hintHost', { roleBadge: roleSummary.roleBadge })}
       </span>
       <div className="mbot-remote-list" data-testid="remote-server-list">
         {renderAndroidControlsIfEnabled(androidShell, targetLiveUrl, liveHandoff.handingOff, () => void liveHandoff.handleOpenLiveUi())}

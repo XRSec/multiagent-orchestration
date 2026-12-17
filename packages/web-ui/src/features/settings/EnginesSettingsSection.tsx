@@ -1,11 +1,13 @@
 /**
- * Purpose: Settings -> 模型供应商 2-pane Master-Detail hub (left provider rail + right detail/create/import pane).
+ * Purpose: Settings -> Model Providers 2-pane Master-Detail hub (left provider rail + right detail/create/import pane).
  * Context: Hydrates /api/engines/status, /api/models/catalog, /api/engines/claude/providers, and local Claude configs on mount.
  * Exports/Usage: Export EnginesSettingsSection from './EnginesSettingsSection.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ProviderRailSidebar, CustomProviderDetailPane, AntigravityDetailPane, ClaudeProviderEditor.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Button, showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { ClaudeLocalProviderSummary } from '../../types/index.ts';
@@ -35,15 +37,16 @@ import './smartRoutes.css';
 import './providersOverhaul.css';
 
 function ProvidersPageHeader({ loading, onRefreshAll }: { readonly loading: boolean; readonly onRefreshAll: () => void }) {
+  const { t } = useTranslation('providers');
   return (
     <header className="mbot-settings-page-head mbot-settings-page-head--row">
       <div>
-        <h2 className="mbot-settings-page-head__title">模型供应商</h2>
-        <p className="mbot-settings-page-head__desc">选择模型时的来源。每个来源提供它支持的模型与配置方式，可按任务分别切换。</p>
+        <h2 className="mbot-settings-page-head__title">{t('page.title')}</h2>
+        <p className="mbot-settings-page-head__desc">{t('page.subtitle')}</p>
       </div>
       <Button type="button" variant="secondary" size="sm" loading={loading} onClick={onRefreshAll}>
         {!loading ? <RefreshCw size={13} /> : null}
-        <span>刷新额度 / 检测</span>
+        <span>{t('page.refreshQuotas')}</span>
       </Button>
     </header>
   );
@@ -84,12 +87,12 @@ function ProviderDetailSwitch(props: DetailSwitchProps) {
       <CustomProviderDetailPane
         profile={selectedProfile} isActive={selectedProfile.id === props.activeClaudeProviderId}
         claudeStatus={enginesStatus.claude} enginesSaving={props.loading}
-        onSaveCustomPath={(p) => props.runGuarded(() => daemonStore.saveEngineCustomPaths({ claudeCustomPath: p }), '保存 Claude CLI 路径失败。')}
+        onSaveCustomPath={(p) => props.runGuarded(() => daemonStore.saveEngineCustomPaths({ claudeCustomPath: p }), i18n.t('providers:page.saveClaudePathFailed'))}
         onAfterDelete={(deleted) => props.onSelectExplicit(resolveDefaultProviderSelection(claudeProviders.filter((p) => p.id !== deleted.id), props.activeClaudeProviderId === deleted.id ? null : props.activeClaudeProviderId))}
       />
     );
   }
-  return <AntigravityDetailPane agyStatus={enginesStatus.agy} loading={props.loading} onRefreshQuota={() => void props.runGuarded(() => daemonStore.refreshEnginesStatus(true), '刷新 Antigravity 额度失败。')} onSaveCustomPath={(p) => void props.runGuarded(() => daemonStore.saveEngineCustomPaths({ agyCustomPath: p }), '保存 Antigravity CLI 路径失败。')} />;
+  return <AntigravityDetailPane agyStatus={enginesStatus.agy} loading={props.loading} onRefreshQuota={() => void props.runGuarded(() => daemonStore.refreshEnginesStatus(true), i18n.t('providers:page.refreshAgyQuotaFailed'))} onSaveCustomPath={(p) => void props.runGuarded(() => daemonStore.saveEngineCustomPaths({ agyCustomPath: p }), i18n.t('providers:page.saveAgyPathFailed'))} />;
 }
 
 function hydrateAllProvidersInitial(): void {
@@ -143,7 +146,7 @@ function useProvidersSplitController() {
       const snap = await daemonStore.loadClaudeProviders();
       const targetId = snap.activeProviderId ?? snap.providers.find((p) => p.id === local.id)?.id ?? null;
       if (targetId) selectExplicit({ providerId: targetId });
-    } catch (err) { setBannerError(err instanceof Error ? err.message : '导入本机配置失败。'); }
+    } catch (err) { setBannerError(err instanceof Error ? err.message : i18n.t('providers:page.importLocalFailed')); }
     finally { setQuickImporting(false); }
   };
 
@@ -163,15 +166,20 @@ async function refreshAllProvidersAndQuotas(): Promise<void> {
   if (daemonStore.refreshAllAntigravityAccountsUsage) {
     const summary = await daemonStore.refreshAllAntigravityAccountsUsage(3);
     if (summary.total > 0) {
-      const parts = [`成功 ${summary.succeeded}/${summary.total}`];
-      if (summary.verificationRequired > 0) parts.push(`需验证 ${summary.verificationRequired}`);
-      if (summary.failed > 0) parts.push(`失败 ${summary.failed}`);
-      showToast({ kind: summary.verificationRequired > 0 || summary.failed > 0 ? 'info' : 'success', title: 'Antigravity 账号额度刷新完成', detail: parts.join(' · ') });
+      const parts = [i18n.t('providers:page.agyQuotaToastSucceeded', { succeeded: summary.succeeded, total: summary.total })];
+      if (summary.verificationRequired > 0) parts.push(i18n.t('providers:page.agyQuotaToastVerify', { count: summary.verificationRequired }));
+      if (summary.failed > 0) parts.push(i18n.t('providers:page.agyQuotaToastFailed', { count: summary.failed }));
+      showToast({
+        kind: summary.verificationRequired > 0 || summary.failed > 0 ? 'info' : 'success',
+        title: i18n.t('providers:page.agyQuotaToastTitle'),
+        detail: parts.join(' · '),
+      });
     }
   }
 }
 
 export function EnginesSettingsSection() {
+  const { t } = useTranslation('providers');
   const enginesStatus = useDaemonStore((s) => s.enginesStatus);
   const loading = useDaemonStore((s) => s.enginesLoading);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
@@ -189,7 +197,7 @@ export function EnginesSettingsSection() {
   const ctrl = useProvidersSplitController();
   const handleRefreshAll = (): void => {
     setRefreshingAll(true);
-    void ctrl.runGuarded(refreshAllProvidersAndQuotas, '刷新供应商检测失败。').finally(() => setRefreshingAll(false));
+    void ctrl.runGuarded(refreshAllProvidersAndQuotas, t('page.refreshCheckFailed')).finally(() => setRefreshingAll(false));
   };
 
   return (
@@ -204,7 +212,7 @@ export function EnginesSettingsSection() {
           onSelect={(next) => { ctrl.setPrefillSnippet(null); ctrl.selectExplicit(next); }}
           onQuickImportLocal={(item) => void ctrl.quickImportLocal(item)}
         />
-        <section className="mbot-providers-detail" aria-label="供应商配置详情">
+        <section className="mbot-providers-detail" aria-label={t('page.detailAria')}>
           <ProviderDetailSwitch
             selection={ctrl.selection} activeClaudeProviderId={activeClaudeProviderId} prefillSnippet={ctrl.prefillSnippet}
             loading={loading} runGuarded={ctrl.runGuarded} onSelectExplicit={ctrl.selectExplicit}

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import {
   addManualClaudeModel,
@@ -62,7 +62,7 @@ function buildStatefulReactStub(): string {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === 'react' || specifier === 'react/jsx-runtime' || specifier === 'lucide-react') {
+    if (specifier === 'react' || specifier === 'react/jsx-runtime' || specifier === 'lucide-react' || specifier === 'react-i18next') {
       return { url: `stub:${specifier}`, shortCircuit: true };
     }
     if (specifier.endsWith('.css')) return { url: 'stub:css', shortCircuit: true };
@@ -71,6 +71,18 @@ registerHooks({
   load(url, context, nextLoad) {
     if (url === 'stub:css') return { format: 'module', source: 'export default {};', shortCircuit: true };
     if (url === 'stub:react') return { format: 'module', source: buildStatefulReactStub(), shortCircuit: true };
+    if (url === 'stub:react-i18next') {
+      const i18nUrl = pathToFileURL(path.join(WEB_UI_ROOT, 'src/i18n/index.ts')).href;
+      return {
+        format: 'module',
+        source: [
+          `import { i18n } from ${JSON.stringify(i18nUrl)};`,
+          'export const useTranslation = (ns) => ({ t: i18n.getFixedT(null, ns), i18n, ready: true });',
+          'export const initReactI18next = { type: "3rdParty", init() {} };',
+        ].join('\n'),
+        shortCircuit: true,
+      };
+    }
     if (url === 'stub:react/jsx-runtime') {
       return {
         format: 'module',
@@ -492,12 +504,17 @@ test('CustomProviderDetailPane, AgyApiProviderDetailPane, and ModelSelectorItems
     'utf8',
   );
 
+  const providersZh = fs.readFileSync(
+    path.join(WEB_UI_ROOT, 'src/i18n/locales/zh-CN/providers.json'),
+    'utf8',
+  );
   for (const src of [customPaneSrc, agyPaneSrc]) {
     assert.match(src, /ProviderModelRowItem/);
     assert.match(src, /renameProviderModel/);
     assert.match(src, /serializeProviderModels/);
-    assert.match(src, /显示名（留空自动美化）/);
+    assert.match(src, /common\.models\.displayNamePlaceholder/);
   }
+  assert.match(providersZh, /显示名（留空自动美化）/);
   assert.match(selectorSrc, /isFreeTierModelId/);
 
   const guardedFiles = [

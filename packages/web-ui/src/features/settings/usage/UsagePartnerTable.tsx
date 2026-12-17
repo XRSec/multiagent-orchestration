@@ -1,11 +1,12 @@
 /**
  * Purpose: Expandable Partner & Subagent Token Usage breakdown table with direct-vs-subagent ratio strip.
- * Context: Mounted as the first tab ('按伙伴') inside UsageBreakdownTable to attribute main and subagent consumption.
+ * Context: Mounted as the first tab ('By Partner') inside UsageBreakdownTable to attribute main and subagent consumption.
  * Exports/Usage: Export UsagePartnerTable and UsagePartnerTableProps from './UsagePartnerTable.tsx'.
- * Prerequisites: React 19, lucide-react, ./usageFormatters.ts, ../../../types/index.ts.
+ * Prerequisites: React 19, react-i18next, lucide-react, ./usageFormatters.ts, ../../../types/index.ts.
  */
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, memo, useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type {
   UsageMetricMode,
   UsagePartnerBreakdownRow,
@@ -28,6 +29,7 @@ function SubagentOverviewStrip({
   readonly totals: UsageSubagentTotalsSummary;
   readonly metric: UsageMetricMode;
 }) {
+  const { t } = useTranslation('settings');
   if (totals.subagentTokens <= 0) return null;
   const subPct = Math.max(2, Math.min(98, totals.subagentTokenShare * 100));
   const directPct = Math.max(0, 100 - subPct);
@@ -39,11 +41,11 @@ function SubagentOverviewStrip({
       <div className="mbot-usage-subagent-strip__head">
         <span className="mbot-usage-subagent-strip__legend">
           <span className="mbot-usage-dot mbot-usage-dot--agy" aria-hidden="true" />
-          <span>主会话 {directText} ({totals.directSessions})</span>
+          <span>{t('usage.partnerTable.mainSessionLegend', { text: directText, sessions: totals.directSessions })}</span>
         </span>
         <span className="mbot-usage-subagent-strip__legend">
           <span className="mbot-usage-dot mbot-usage-dot--claude" aria-hidden="true" />
-          <span>子代理 {subText} ({totals.subagentSessions}) · 占比 {formatPercent(totals.subagentTokenShare)}</span>
+          <span>{t('usage.partnerTable.subagentLegend', { text: subText, sessions: totals.subagentSessions, share: formatPercent(totals.subagentTokenShare) })}</span>
         </span>
       </div>
       <div className="mbot-usage-share__track" aria-hidden="true">
@@ -63,7 +65,8 @@ function PartnerSubagentDetailRow({
   readonly partnerId: string;
   readonly sub: UsagePartnerSubagentRow;
 }) {
-  const kindLabel = sub.kind === 'managed' ? '托管' : '原生';
+  const { t } = useTranslation('settings');
+  const kindLabel = t(sub.kind === 'managed' ? 'usage.partnerTable.kindManaged' : 'usage.partnerTable.kindNative');
   const kindClass = sub.kind === 'managed' ? 'mbot-usage-badge--managed' : 'mbot-usage-badge--native';
   return (
     <tr className="mbot-usage-subagent-row" data-testid={`usage-subagent-row-${partnerId}-${sub.kind}-${sub.role}`}>
@@ -94,6 +97,7 @@ function PartnerRowPrimaryCell({
   readonly metric: UsageMetricMode;
   readonly expanded: boolean;
 }) {
+  const { t } = useTranslation('settings');
   const share = metric === 'cost' ? row.costShare : row.tokenShare;
   const barPct = `${Math.max(share > 0 ? 2 : 0, Math.min(100, share * 100)).toFixed(1)}%`;
   const expandable = row.subagents.length > 0;
@@ -108,14 +112,20 @@ function PartnerRowPrimaryCell({
           <span className="mbot-usage-partner-chevron mbot-usage-partner-chevron--empty" aria-hidden="true" />
         )}
         <span className="mbot-usage-table__name" title={!row.isUnassigned ? row.partnerId : undefined}>{row.partnerName.trim() || row.partnerId}</span>
-        {row.isUnassigned ? <span className="mbot-usage-badge">未归属</span> : null}
+        {row.isUnassigned ? <span className="mbot-usage-badge">{t('usage.partnerTable.unassignedBadge')}</span> : null}
       </div>
       <div className="mbot-usage-mini-bar" aria-hidden="true">
         <span className="mbot-usage-mini-bar__fill" style={{ width: barPct }} />
       </div>
       {row.subagentTokens > 0 ? (
         <div className="mbot-usage-partner-split mbot-usage-tabular">
-          主会话 {formatCompactTokens(row.directTokens)} ({row.directSessions}) · 子代理 {formatCompactTokens(row.subagentTokens)} ({row.subagentSessions}) · 子代理占比 {formatPercent(row.subagentTokenShare)}
+          {t('usage.partnerTable.partnerSplit', {
+            directTokens: formatCompactTokens(row.directTokens),
+            directSessions: row.directSessions,
+            subTokens: formatCompactTokens(row.subagentTokens),
+            subSessions: row.subagentSessions,
+            share: formatPercent(row.subagentTokenShare),
+          })}
         </div>
       ) : null}
     </td>
@@ -199,6 +209,7 @@ export const UsagePartnerTable = memo(function UsagePartnerTable({
   metric,
   defaultExpandedPartnerIds,
 }: UsagePartnerTableProps) {
+  const { t } = useTranslation('settings');
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
     () => new Set(defaultExpandedPartnerIds ?? []),
   );
@@ -213,7 +224,7 @@ export const UsagePartnerTable = memo(function UsagePartnerTable({
   }, []);
 
   if (partners.length === 0) {
-    return <div className="mbot-usage-table-empty">当前筛选条件下暂无使用记录</div>;
+    return <div className="mbot-usage-table-empty">{t('usage.partnerTable.empty')}</div>;
   }
 
   return (
@@ -223,13 +234,13 @@ export const UsagePartnerTable = memo(function UsagePartnerTable({
         <table className="mbot-usage-table">
           <thead>
             <tr>
-              <th>伙伴</th>
-              <th className="mbot-usage-num">会话数</th>
-              <th className="mbot-usage-num">直属</th>
-              <th className="mbot-usage-num">子代理</th>
-              <th className="mbot-usage-num">缓存命中率</th>
-              <th className="mbot-usage-num">总计</th>
-              <th className="mbot-usage-num">预估费用</th>
+              <th>{t('usage.partnerTable.colPartner')}</th>
+              <th className="mbot-usage-num">{t('usage.partnerTable.colSessions')}</th>
+              <th className="mbot-usage-num">{t('usage.partnerTable.colDirect')}</th>
+              <th className="mbot-usage-num">{t('usage.partnerTable.colSubagent')}</th>
+              <th className="mbot-usage-num">{t('usage.partnerTable.colCacheHitRate')}</th>
+              <th className="mbot-usage-num">{t('usage.partnerTable.colTotal')}</th>
+              <th className="mbot-usage-num">{t('usage.partnerTable.colEstCost')}</th>
             </tr>
           </thead>
           <PartnerTableBody partners={partners} metric={metric} expandedIds={expandedIds} onToggle={togglePartner} />

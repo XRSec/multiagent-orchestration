@@ -1,9 +1,10 @@
 /**
- * Purpose: Strategy ('auto' | 'ordered') segmented selector and per-source 3-tier ('主力' | '备用' | '兜底') controls for SmartRouteEditor.
+ * Purpose: Strategy ('auto' | 'ordered') segmented selector and per-source 3-tier ('Primary' | 'Secondary' | 'Fallback') controls for SmartRouteEditor.
  * Context: Extracted from SmartRouteEditor.tsx to keep editor component concise and well under 500 lines.
  * Exports/Usage: Export SmartRouteStrategySelector and SmartRouteTierSelect from './SmartRouteStrategyControls.tsx'.
  * Prerequisites: React 19, ../../types/index.ts, ./providerAvailability.ts, ./smartRouteTopologyModel.ts, ./smartRouteTopology.css.
  */
+import { useTranslation } from 'react-i18next';
 import type {
   SmartRoutePriorityPreset,
   SmartRouteSource,
@@ -31,10 +32,11 @@ export function SmartRouteStrategySelector({
   readonly disabled?: boolean;
   readonly onChange: (next: SmartRouteStrategy) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-sr-field">
-      <span className="mbot-sr-section-label">路由策略</span>
-      <div className="mbot-sr-strategy-seg" role="radiogroup" aria-label="路由策略">
+      <span className="mbot-sr-section-label">{t('routes.strategyControls.label')}</span>
+      <div className="mbot-sr-strategy-seg" role="radiogroup" aria-label={t('routes.strategyControls.label')}>
         <button
           type="button"
           role="radio"
@@ -43,7 +45,7 @@ export function SmartRouteStrategySelector({
           className={`mbot-sr-strategy-btn${strategy === 'auto' ? ' mbot-sr-strategy-btn--active' : ''}`}
           onClick={() => onChange('auto')}
         >
-          自动（按档位与余量）
+          {t('routes.strategies.autoLong')}
         </button>
         <button
           type="button"
@@ -53,13 +55,11 @@ export function SmartRouteStrategySelector({
           className={`mbot-sr-strategy-btn${strategy === 'ordered' ? ' mbot-sr-strategy-btn--active' : ''}`}
           onClick={() => onChange('ordered')}
         >
-          按顺序用
+          {t('routes.strategies.ordered')}
         </button>
       </div>
       <p className="mbot-sr-strategy-hint">
-        {strategy === 'auto'
-          ? '按「主力 → 备用 → 兜底」档位优先，并在同档内结合余量与健康度自动择优。'
-          : '严格按 #1、#2… 列表顺序尝试，仅当当前来源不可用时回退到下一个。'}
+        {strategy === 'auto' ? t('routes.strategyControls.autoHint') : t('routes.strategyControls.orderedHint')}
       </p>
     </div>
   );
@@ -76,12 +76,13 @@ export function SmartRouteTierSelect({
   readonly disabled?: boolean;
   readonly onChange: (tier: SmartRouteSourceTier) => void;
 }) {
+  const { t } = useTranslation('providers');
   const effectiveTier = inferDefaultSmartRouteSourceTier(source);
   return (
     <select
       className="mbot-sr-tier-select"
-      aria-label={`来源档位 ${modelLabel}`}
-      title="来源档位"
+      aria-label={t('routes.strategyControls.tierAria', { modelLabel })}
+      title={t('routes.strategyControls.tierTitle')}
       value={effectiveTier}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value as SmartRouteSourceTier)}
@@ -104,10 +105,11 @@ export function SmartRoutePriorityPresetSelector({
   readonly showHint?: boolean;
   readonly onChange: (next: SmartRoutePriorityPreset) => void;
 }) {
+  const { t } = useTranslation('providers');
   const active = normalizeSmartRoutePriorityPreset(value);
   return (
     <div className="mbot-sr-field" data-testid="smart-route-priority-preset">
-      <div className="mbot-sr-strategy-seg" role="radiogroup" aria-label="调度优先级预设">
+      <div className="mbot-sr-strategy-seg" role="radiogroup" aria-label={t('routes.strategyControls.priorityAria')}>
         {SMART_ROUTE_PRIORITY_PRESET_OPTIONS.map((opt) => (
           <button
             key={opt.value}
@@ -140,12 +142,13 @@ export function SmartRouteWeightInput({
   readonly disabled?: boolean;
   readonly onChange: (nextWeight: number) => void;
 }) {
+  const { t } = useTranslation('providers');
   const effectiveWeight = clampSmartRouteWeight(weight);
   return (
     <label
       style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--text-tertiary)' }}
     >
-      <span>权重</span>
+      <span>{t('routes.strategyControls.weightLabel')}</span>
       <input
         type="number"
         className="mbot-sr-tier-select"
@@ -153,8 +156,8 @@ export function SmartRouteWeightInput({
         min={1}
         max={100}
         step={1}
-        aria-label={`来源权重 ${modelLabel}`}
-        title="来源权重 (1-100)"
+        aria-label={t('routes.strategyControls.weightAria', { modelLabel })}
+        title={t('routes.strategyControls.weightTitle')}
         value={effectiveWeight}
         disabled={disabled}
         onChange={(e) => {

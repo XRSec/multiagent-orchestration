@@ -1,13 +1,15 @@
 /**
- * Purpose: Card 2 in Settings ->「任务回调」managing isolated Webhook and callback-only MCP channels.
+ * Purpose: Card 2 in Settings Task Callbacks managing isolated Webhook and callback-only MCP channels.
  * Context: Strictly isolated from partner capability pools (mcp.json) and used solely for final task completion callbacks.
  * Exports/Usage: Export ExtensibleCallbackChannelsCard from './ExtensibleCallbackChannelsCard.tsx'.
- * Prerequisites: React 19, lucide-react, ../../../api/callbackClient.ts, ../../../components/ui/index.ts, ../../../types/index.ts.
+ * Prerequisites: React 19, react-i18next, lucide-react, ../../../api/callbackClient.ts, ../../../components/ui/index.ts, ../../../types/index.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Pencil, Plus, Send, ShieldAlert, Trash2, Webhook } from 'lucide-react';
 import { sendTestCallback } from '../../../api/callbackClient.ts';
 import { Badge, Button, Switch, showToast } from '../../../components/ui/index.ts';
+import { i18n } from '../../../i18n/index.ts';
 import type {
   CallbackChannelConfig,
   CallbackDeliveryRecord,
@@ -40,6 +42,7 @@ interface ChannelRowProps {
 }
 
 function ChannelRowItem({ channel, testingId, busy, onToggle, onTest, onEdit, onDelete }: ChannelRowProps) {
+  const { t } = useTranslation('settings');
   const kindLabel = channel.kind === 'mcp' ? `MCP (${channel.transport.toUpperCase()})` : 'Webhook';
   return (
     <div className="mbot-callbacks-channel-item" data-testid={`callback-channel-row-${channel.id}`}>
@@ -52,15 +55,15 @@ function ChannelRowItem({ channel, testingId, busy, onToggle, onTest, onEdit, on
         <span className="mbot-callbacks-mono">{formatChannelTargetSummary(channel)}</span>
       </div>
       <div className="mbot-callbacks-channel-item__actions">
-        <Switch checked={channel.enabled} disabled={busy} ariaLabel={`启用通道 ${channel.name}`} data-testid={`channel-toggle-${channel.id}`} onCheckedChange={(en) => onToggle(channel, en)} />
+        <Switch checked={channel.enabled} disabled={busy} ariaLabel={t('callbacks.extensible.toggleAria', { name: channel.name })} data-testid={`channel-toggle-${channel.id}`} onCheckedChange={(en) => onToggle(channel, en)} />
         <Button variant="secondary" size="xs" loading={testingId === channel.id} disabled={busy} data-testid={`channel-test-${channel.id}`} onClick={() => onTest(channel)}>
-          <Send size={12} aria-hidden="true" /><span>测试</span>
+          <Send size={12} aria-hidden="true" /><span>{t('callbacks.extensible.testBtn')}</span>
         </Button>
         <Button variant="ghost" size="xs" disabled={busy} data-testid={`channel-edit-${channel.id}`} onClick={() => onEdit(channel)}>
-          <Pencil size={12} aria-hidden="true" /><span>编辑</span>
+          <Pencil size={12} aria-hidden="true" /><span>{t('callbacks.extensible.editBtn')}</span>
         </Button>
         <Button variant="ghost" size="xs" disabled={busy} data-testid={`channel-delete-${channel.id}`} onClick={() => onDelete(channel)}>
-          <Trash2 size={12} aria-hidden="true" /><span>删除</span>
+          <Trash2 size={12} aria-hidden="true" /><span>{t('callbacks.extensible.deleteBtn')}</span>
         </Button>
       </div>
     </div>
@@ -101,16 +104,19 @@ function useChannelCardActions(
     const built = buildChannelFromDraft(draft, channels);
     if (!built.ok) { setErrorMsg(built.error); return; }
     const { next, exists } = buildUpdatedChannels(channels, built.channel);
-    if (await persist(next, exists ? '回调通道已更新' : '回调通道已添加')) setDraft(null);
+    if (await persist(next, i18n.t(exists ? 'settings:callbacks.extensible.updatedToast' : 'settings:callbacks.extensible.addedToast'))) setDraft(null);
   };
 
   const handleToggle = (channel: CallbackChannelConfig, enabled: boolean): void => {
-    void persist(channels.map((c) => (c.id === channel.id ? { ...c, enabled } : c)), enabled ? `已启用 ${channel.name}` : `已停用 ${channel.name}`);
+    void persist(
+      channels.map((c) => (c.id === channel.id ? { ...c, enabled } : c)),
+      i18n.t(enabled ? 'settings:callbacks.extensible.enabledToast' : 'settings:callbacks.extensible.disabledToast', { name: channel.name }),
+    );
   };
 
   const handleDelete = (channel: CallbackChannelConfig): void => {
     if (draft?.editingId === channel.id) setDraft(null);
-    void persist(channels.filter((c) => c.id !== channel.id), `已删除通道 ${channel.name}`);
+    void persist(channels.filter((c) => c.id !== channel.id), i18n.t('settings:callbacks.extensible.deletedToast', { name: channel.name }));
   };
 
   const handleTest = async (channel: CallbackChannelConfig): Promise<void> => {
@@ -118,7 +124,7 @@ function useChannelCardActions(
     try {
       const delivery = await sendTestCallback({ channel: channel.id }, { baseUrl: daemonBaseUrl });
       onTestCompleted(delivery);
-      showToast({ kind: delivery.status === 'failed' ? 'warning' : 'success', title: `已触发测试：${channel.name}` });
+      showToast({ kind: delivery.status === 'failed' ? 'warning' : 'success', title: i18n.t('settings:callbacks.extensible.testToast', { name: channel.name }) });
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : String(err)); }
     finally { setTestingId(null); }
   };
@@ -127,34 +133,36 @@ function useChannelCardActions(
 }
 
 function ChannelsCardHeader({ busy, onAdd }: { readonly busy: boolean; readonly onAdd: () => void }) {
+  const { t } = useTranslation('settings');
   return (
     <>
       <div className="mbot-callbacks-card__head">
         <div className="mbot-callbacks-card__title-wrap">
           <div className="mbot-callbacks-card__title-row">
             <Webhook size={15} aria-hidden="true" />
-            <h3 className="mbot-callbacks-card__title">扩展回调通道</h3>
-            <Badge tone="neutral" size="xs">Webhook / 独立 MCP</Badge>
+            <h3 className="mbot-callbacks-card__title">{t('callbacks.extensible.title')}</h3>
+            <Badge tone="neutral" size="xs">{t('callbacks.extensible.badge')}</Badge>
           </div>
-          <p className="mbot-callbacks-card__desc">支持自定义 Webhook HTTP 通知或独立的回调专用 MCP 工具，与伙伴能力库完全隔离。</p>
+          <p className="mbot-callbacks-card__desc">{t('callbacks.extensible.desc')}</p>
         </div>
         <Button variant="secondary" size="sm" disabled={busy} data-testid="add-callback-channel-btn" onClick={onAdd}>
-          <Plus size={13} aria-hidden="true" /><span>添加通道</span>
+          <Plus size={13} aria-hidden="true" /><span>{t('callbacks.extensible.addBtn')}</span>
         </Button>
       </div>
       <div className="mbot-callbacks-notice" data-testid="callback-isolation-notice">
         <ShieldAlert size={14} aria-hidden="true" />
-        <span>仅用于任务最终完成回调，不会注入给任何伙伴</span>
+        <span>{t('callbacks.extensible.isolationNotice')}</span>
       </div>
     </>
   );
 }
 
 export function ExtensibleCallbackChannelsCard(props: ExtensibleCallbackChannelsCardProps) {
+  const { t } = useTranslation('settings');
   const act = useChannelCardActions(props.channels, props.daemonBaseUrl, props.onSaveChannels, props.onTestCompleted);
   const extensibleChannels = props.channels.filter((ch) => ch.kind !== 'feishu_webhook');
   return (
-    <section className="mbot-callbacks-card" aria-label="扩展回调通道配置" data-testid="extensible-callback-channels-card">
+    <section className="mbot-callbacks-card" aria-label={t('callbacks.extensible.ariaLabel')} data-testid="extensible-callback-channels-card">
       <ChannelsCardHeader busy={act.saving} onAdd={() => { act.setErrorMsg(null); act.setDraft(createEmptyChannelDraft()); }} />
       {act.draft ? (
         <CallbackChannelForm
@@ -170,7 +178,7 @@ export function ExtensibleCallbackChannelsCard(props: ExtensibleCallbackChannels
         <div className="mbot-callbacks-row"><span className="mbot-callbacks-error" role="alert">{act.errorMsg}</span></div>
       ) : null}
       {extensibleChannels.length === 0 ? (
-        <div className="mbot-callbacks-empty">暂未配置扩展回调通道。点击右上角「添加通道」可新增 Webhook 或回调专用 MCP。</div>
+        <div className="mbot-callbacks-empty">{t('callbacks.extensible.empty')}</div>
       ) : (
         extensibleChannels.map((ch) => (
           <ChannelRowItem

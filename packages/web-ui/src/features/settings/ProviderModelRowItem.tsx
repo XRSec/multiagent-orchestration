@@ -6,6 +6,7 @@
  */
 import { useState } from 'react';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Switch } from '../../components/ui/index.ts';
 import type { ClaudeProviderModelEntry } from '../../types/index.ts';
 import { resolveModelDisplayInfo, type ParsedModelDisplayInfo } from './modelDisplayName.ts';
@@ -28,6 +29,7 @@ interface EditBarProps {
 }
 
 function ProviderModelRowEditBar(p: EditBarProps) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-cp-model-row__edit">
       <input
@@ -36,19 +38,19 @@ function ProviderModelRowEditBar(p: EditBarProps) {
         value={p.draft}
         disabled={p.busy}
         autoFocus
-        aria-label="自定义显示名"
+        aria-label={t('modelRow.customDisplayNameAria')}
         data-testid={`provider-model-rename-input-${p.modelId}`}
-        placeholder="留空恢复自动美化"
+        placeholder={t('modelRow.autoBeautifyPlaceholder')}
         onChange={(e) => p.onChangeDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') { e.preventDefault(); p.onConfirm(); }
           else if (e.key === 'Escape') { e.preventDefault(); p.onCancel(); }
         }}
       />
-      <button type="button" className="mbot-cp-model-row__edit-btn mbot-cp-model-row__edit-btn--ok" disabled={p.busy} aria-label="确认显示名" title="保存" onClick={p.onConfirm}>
+      <button type="button" className="mbot-cp-model-row__edit-btn mbot-cp-model-row__edit-btn--ok" disabled={p.busy} aria-label={t('modelRow.confirmDisplayNameAria')} title={t('common.actions.save')} onClick={p.onConfirm}>
         <Check size={13} />
       </button>
-      <button type="button" className="mbot-cp-model-row__edit-btn" disabled={p.busy} aria-label="取消重命名" title="取消" onClick={p.onCancel}>
+      <button type="button" className="mbot-cp-model-row__edit-btn" disabled={p.busy} aria-label={t('modelRow.cancelRenameAria')} title={t('common.actions.cancel')} onClick={p.onCancel}>
         <X size={13} />
       </button>
     </div>
@@ -65,12 +67,13 @@ interface DisplayRowProps {
 }
 
 function ProviderModelRowDisplay({ model, displayInfo, busy, onStartEdit, onToggle, onDelete }: DisplayRowProps) {
+  const { t } = useTranslation('providers');
   return (
     <>
       <div className="mbot-cp-model-row__meta">
         <span className="mbot-cp-model-row__name">{displayInfo.displayName}</span>
         {displayInfo.displayName !== model.id ? <code className="mbot-cp-model-row__id">{model.id}</code> : null}
-        {displayInfo.isFree ? <Badge tone="ok" size="xs">free</Badge> : null}
+        {displayInfo.isFree ? <Badge tone="ok" size="xs">{t('modelRow.freeBadge')}</Badge> : null}
         {model.source ? <Badge tone="outline" size="xs" mono>{model.source}</Badge> : null}
       </div>
       <div className="mbot-agy-api-model-actions">
@@ -78,16 +81,16 @@ function ProviderModelRowDisplay({ model, displayInfo, busy, onStartEdit, onTogg
           type="button"
           className="mbot-cp-model-row__rename-btn"
           disabled={busy}
-          aria-label="自定义模型显示名"
-          title="自定义模型显示名"
+          aria-label={t('modelRow.customModelDisplayName')}
+          title={t('modelRow.customModelDisplayName')}
           data-testid={`provider-model-rename-btn-${model.id}`}
           onClick={onStartEdit}
         >
           <Pencil size={12} />
         </button>
-        <Switch checked={model.enabled} disabled={busy} ariaLabel={`启用模型 ${model.id}`} onCheckedChange={(checked) => onToggle(model.id, checked)} />
+        <Switch checked={model.enabled} disabled={busy} ariaLabel={t('common.models.enableModelAria', { id: model.id })} onCheckedChange={(checked) => onToggle(model.id, checked)} />
         {onDelete ? (
-          <button type="button" className="mbot-agy-api-model-del" disabled={busy} aria-label={`删除模型 ${model.id}`} onClick={() => onDelete(model.id)}>
+          <button type="button" className="mbot-agy-api-model-del" disabled={busy} aria-label={t('common.models.deleteModelAria', { id: model.id })} onClick={() => onDelete(model.id)}>
             <Trash2 size={13} />
           </button>
         ) : null}

@@ -1,12 +1,14 @@
 /**
- * Purpose: Dedicated Settings tab「任务回调」integrating CallbackGlobalCard, CastorCallbackCard, FeishuWebhookCard, ExtensibleCallbackChannelsCard, and CallbackDeliveriesCard.
+ * Purpose: Dedicated Settings tab Task Callbacks integrating CallbackGlobalCard, CastorCallbackCard, FeishuWebhookCard, ExtensibleCallbackChannelsCard, and CallbackDeliveriesCard.
  * Context: Hydrates live Daemon settings on mount and persists updates via daemonStore.saveSettings.
  * Exports/Usage: Export CallbackSettingsSection and CallbackSettingsSectionProps from './CallbackSettingsSection.tsx' or './index.ts'.
- * Prerequisites: React 19, ../../../api/callbackClient.ts, ../../../components/ui/index.ts, ../../../store/daemonStore.ts.
+ * Prerequisites: React 19, react-i18next, ../../../api/callbackClient.ts, ../../../components/ui/index.ts, ../../../store/daemonStore.ts.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { listCallbackDeliveries, retryCallbackDelivery } from '../../../api/callbackClient.ts';
 import { showToast } from '../../../components/ui/index.ts';
+import { i18n } from '../../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../../store/daemonStore.ts';
 import type { CallbackDeliveryRecord, UpdateCallbackSettingsInput } from '../../../types/index.ts';
 import { CallbackDeliveriesCard } from './CallbackDeliveriesCard.tsx';
@@ -73,7 +75,10 @@ function useCallbackDeliveriesState(
     try {
       const updated = await retryCallbackDelivery(deliveryId, { baseUrl: daemonBaseUrl });
       setDeliveries((prev) => upsertDeliveryRecord(prev, updated));
-      showToast({ kind: updated.status === 'failed' ? 'warning' : 'success', title: updated.status === 'failed' ? '重试投递失败' : '已重新投递回调' });
+      showToast({
+        kind: updated.status === 'failed' ? 'warning' : 'success',
+        title: i18n.t(updated.status === 'failed' ? 'settings:callbacks.page.retryFailedToast' : 'settings:callbacks.page.retrySuccessToast'),
+      });
     } catch (err) { setErrorMsg(err instanceof Error ? err.message : String(err)); }
     finally { setRetryingId(null); }
   };
@@ -86,6 +91,7 @@ function useCallbackDeliveriesState(
 }
 
 export function CallbackSettingsSection({ initialDeliveries }: CallbackSettingsSectionProps) {
+  const { t } = useTranslation('settings');
   const callbacks = useDaemonStore((s) => s.settings.callbacks);
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const ds = useCallbackDeliveriesState(daemonBaseUrl, initialDeliveries);
@@ -94,10 +100,8 @@ export function CallbackSettingsSection({ initialDeliveries }: CallbackSettingsS
   return (
     <div className="mbot-callbacks-page" data-testid="callback-settings-section">
       <header className="mbot-callbacks-header">
-        <h2 className="mbot-callbacks-header__title">任务回调</h2>
-        <p className="mbot-callbacks-header__sub">
-          管理 Daemon 宿主侧的任务最终完成回调（Castor 专属投递、飞书群机器人与扩展 Webhook / 独立 MCP 通道）；所有回调仅在任务彻底收敛后触发一次，与伙伴能力库完全隔离。
-        </p>
+        <h2 className="mbot-callbacks-header__title">{t('callbacks.page.title')}</h2>
+        <p className="mbot-callbacks-header__sub">{t('callbacks.page.subtitle')}</p>
       </header>
       <CallbackGlobalCard settings={callbacks} onSave={handleSaveCallbacks} />
       <CastorCallbackCard settings={callbacks} daemonBaseUrl={daemonBaseUrl} autoProbe={initialDeliveries === undefined} onSave={handleSaveCallbacks} onTestCompleted={handleTestCompleted} />

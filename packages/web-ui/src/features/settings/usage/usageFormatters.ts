@@ -4,6 +4,7 @@
  * Exports/Usage: Export formatCompactTokens, formatUsd, formatPercent, buildTimeSeriesBars, buildHeatmapGrid, buildTokenShareSegments.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../../types/index.ts.
  */
+import { i18n } from '../../../i18n/index.ts';
 import type {
   UsageHeatmapCell,
   UsageMetricMode,
@@ -125,22 +126,31 @@ export interface TokenShareSegment {
   readonly colorVar: string;
 }
 
+type TokenSegmentLabelKey =
+  | 'settings:usage.formatters.segInput'
+  | 'settings:usage.formatters.segCacheRead'
+  | 'settings:usage.formatters.segCacheWrite'
+  | 'settings:usage.formatters.segOutput';
+
 export function buildTokenShareSegments(totals: UsageTotalsSummary): TokenShareSegment[] {
   const raw: ReadonlyArray<{
     readonly id: TokenShareSegment['id'];
-    readonly label: string;
+    readonly labelKey: TokenSegmentLabelKey;
     readonly tokens: number;
     readonly colorVar: string;
   }> = [
-    { id: 'input', label: '未缓存输入', tokens: totals.inputTokens, colorVar: 'var(--focus-ring)' },
-    { id: 'cacheRead', label: '缓存读取', tokens: totals.cacheReadTokens, colorVar: 'var(--status-ok)' },
-    { id: 'cacheWrite', label: '缓存写入', tokens: totals.cacheCreationTokens, colorVar: 'var(--status-warn)' },
-    { id: 'output', label: '输出', tokens: totals.outputTokens, colorVar: 'var(--accent-thinking)' },
+    { id: 'input', labelKey: 'settings:usage.formatters.segInput', tokens: totals.inputTokens, colorVar: 'var(--focus-ring)' },
+    { id: 'cacheRead', labelKey: 'settings:usage.formatters.segCacheRead', tokens: totals.cacheReadTokens, colorVar: 'var(--status-ok)' },
+    { id: 'cacheWrite', labelKey: 'settings:usage.formatters.segCacheWrite', tokens: totals.cacheCreationTokens, colorVar: 'var(--status-warn)' },
+    { id: 'output', labelKey: 'settings:usage.formatters.segOutput', tokens: totals.outputTokens, colorVar: 'var(--accent-thinking)' },
   ];
   const sum = raw.reduce((acc, item) => acc + item.tokens, 0);
   return raw.map((item) => ({
-    ...item,
+    id: item.id,
+    get label() { return i18n.t(item.labelKey); },
+    tokens: item.tokens,
     ratio: sum > 0 ? item.tokens / sum : 0,
+    colorVar: item.colorVar,
   }));
 }
 
@@ -158,7 +168,20 @@ export interface HeatmapGridModel {
   readonly monthLabels: readonly HeatmapMonthLabel[];
 }
 
-const MONTH_NAMES_ZH = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'] as const;
+const MONTH_KEYS = [
+  'settings:usage.formatters.months.1',
+  'settings:usage.formatters.months.2',
+  'settings:usage.formatters.months.3',
+  'settings:usage.formatters.months.4',
+  'settings:usage.formatters.months.5',
+  'settings:usage.formatters.months.6',
+  'settings:usage.formatters.months.7',
+  'settings:usage.formatters.months.8',
+  'settings:usage.formatters.months.9',
+  'settings:usage.formatters.months.10',
+  'settings:usage.formatters.months.11',
+  'settings:usage.formatters.months.12',
+] as const;
 
 function weekdayOfDayKey(dayKey: string): number {
   const [y = 1970, m = 1, d = 1] = dayKey.split('-').map(Number);
@@ -174,8 +197,12 @@ function collectMonthLabels(columns: readonly (readonly HeatmapGridCell[])[]): H
     const monthNum = Number(firstReal.day.slice(5, 7));
     if (monthNum === lastMonth || monthNum < 1 || monthNum > 12) continue;
     const prevCol = monthLabels[monthLabels.length - 1]?.col;
-    if (prevCol === undefined || colIdx - prevCol >= 2) {
-      monthLabels.push({ col: colIdx, label: MONTH_NAMES_ZH[monthNum - 1]! });
+    const monthKey = MONTH_KEYS[monthNum - 1];
+    if (monthKey && (prevCol === undefined || colIdx - prevCol >= 2)) {
+      monthLabels.push({
+        col: colIdx,
+        get label() { return i18n.t(monthKey); },
+      });
     }
     lastMonth = monthNum;
   }

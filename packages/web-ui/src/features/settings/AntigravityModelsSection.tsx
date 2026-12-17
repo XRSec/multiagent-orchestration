@@ -6,6 +6,7 @@
  */
 import { useMemo, useState } from 'react';
 import { CheckSquare, ChevronDown, ChevronRight, Search, Sparkles, Square } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
 import type { CatalogModelEntry } from '../../types/index.ts';
 import { EFFORT_META } from '../model-selector/index.ts';
@@ -24,6 +25,7 @@ function AntigravityModelRow({
   readonly saving: boolean;
   readonly onToggle: (modelId: string, enabled: boolean) => void;
 }) {
+  const { t } = useTranslation('providers');
   const isEnabled = model.enabled !== false;
   return (
     <div className={`mbot-cp-model-row${isEnabled && model.available ? '' : ' mbot-cp-model-row--disabled'}`} role="listitem">
@@ -40,12 +42,12 @@ function AntigravityModelRow({
           </Badge>
         ))}
         <Badge tone={isEnabled && model.available ? 'ok' : 'neutral'} size="xs">
-          {!isEnabled ? '已停用' : model.available ? '可用' : '未就绪'}
+          {!isEnabled ? t('common.status.disabled') : model.available ? t('common.status.available') : t('common.status.notReady')}
         </Badge>
         <Switch
           checked={isEnabled}
           disabled={saving}
-          ariaLabel={`启用模型 ${model.id}`}
+          ariaLabel={t('common.models.enableModelAria', { id: model.id })}
           onCheckedChange={(checked) => onToggle(model.id, checked)}
         />
       </div>
@@ -70,25 +72,26 @@ function AgyModelsToolbar({
   readonly onSearchChange: (q: string) => void;
   readonly onBatchToggle: (enabled: boolean) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-pd-models__head">
       <div className="mbot-pd-models__title-row">
-        <span className="mbot-cp-section__title">可用模型</span>
-        <Badge tone="neutral" size="xs">{`已启用 ${enabledCount} / ${totalCount}`}</Badge>
+        <span className="mbot-cp-section__title">{t('common.models.availableSectionTitle')}</span>
+        <Badge tone="neutral" size="xs">{t('common.models.enabledCountBadgeSpaced', { enabled: enabledCount, total: totalCount })}</Badge>
       </div>
       <div className="mbot-pd-models__toolbar">
         <Button type="button" variant="secondary" size="xs" disabled={saving || filteredCount === 0} onClick={() => onBatchToggle(true)}>
-          <CheckSquare size={12} /><span>全部启用</span>
+          <CheckSquare size={12} /><span>{t('common.actions.enableAll')}</span>
         </Button>
         <Button type="button" variant="secondary" size="xs" disabled={saving || filteredCount === 0} onClick={() => onBatchToggle(false)}>
-          <Square size={12} /><span>全部停用</span>
+          <Square size={12} /><span>{t('common.actions.disableAll')}</span>
         </Button>
         <Input
           size="sm"
           value={searchQuery}
           leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />}
-          placeholder="搜索模型"
-          aria-label="搜索 Antigravity 模型"
+          placeholder={t('common.actions.searchModels')}
+          aria-label={t('agy.detail.searchPlaceholder')}
           onChange={(e) => onSearchChange(e.target.value)}
         />
       </div>
@@ -111,16 +114,17 @@ function AgyDisabledModelsCollapse({
   readonly onToggleExpanded: () => void;
   readonly onToggleModel: (modelId: string, enabled: boolean) => void;
 }) {
+  const { t } = useTranslation('providers');
   if (disabledModels.length === 0) return null;
   const open = (isSearching && disabledModels.length > 0) || expanded;
   return (
     <div className="mbot-pd-disabled-group">
       <button type="button" className="mbot-pd-disabled-toggle" aria-expanded={open} onClick={onToggleExpanded}>
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <span>{`已停用 (${disabledModels.length})`}</span>
+        <span>{t('common.models.disabledGroup', { count: disabledModels.length })}</span>
       </button>
       {open ? (
-        <div className="mbot-pd-models-list" role="list" aria-label="已停用的 Antigravity 模型">
+        <div className="mbot-pd-models-list" role="list" aria-label={t('agy.detail.disabledListAria')}>
           {disabledModels.map((m) => (
             <AntigravityModelRow key={m.id} model={m} saving={saving} onToggle={onToggleModel} />
           ))}
@@ -149,16 +153,17 @@ function AgyModelsListBody({
   readonly onToggleExpanded: () => void;
   readonly onToggleModel: (modelId: string, enabled: boolean) => void;
 }) {
-  if (models.length === 0) return <div className="mbot-cp-models-empty">暂无 Antigravity 可用模型，请确认 CLI 已安装并配置凭证后刷新。</div>;
-  if (filtered.length === 0) return <div className="mbot-cp-models-empty">{`未找到匹配「${searchQuery}」的模型。`}</div>;
+  const { t } = useTranslation('providers');
+  if (models.length === 0) return <div className="mbot-cp-models-empty">{t('agy.detail.emptyModels')}</div>;
+  if (filtered.length === 0) return <div className="mbot-cp-models-empty">{t('common.models.noMatch', { query: searchQuery })}</div>;
   return (
     <>
       {partitioned.enabled.length > 0 ? (
-        <div className="mbot-pd-models-list" role="list" aria-label="Antigravity 模型列表">
+        <div className="mbot-pd-models-list" role="list" aria-label={t('agy.detail.modelsListAria')}>
           {partitioned.enabled.map((m) => <AntigravityModelRow key={m.id} model={m} saving={saving} onToggle={onToggleModel} />)}
         </div>
       ) : (
-        <div className="mbot-cp-models-empty">当前筛选下无已启用模型，可在下方「已停用」分组重新开启。</div>
+        <div className="mbot-cp-models-empty">{t('common.models.noneEnabledUnderFilter')}</div>
       )}
       <AgyDisabledModelsCollapse
         disabledModels={partitioned.disabled} isSearching={searchQuery.trim().length > 0}

@@ -5,6 +5,7 @@
  * Prerequisites: ../../store/daemonStore.ts, ./claudeProviderModel.ts, ../../types/index.ts.
  */
 import type { Dispatch, SetStateAction } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ClaudeProviderProfile } from '../../types/index.ts';
 import {
@@ -26,7 +27,7 @@ export async function fetchClaudeModelsForDraft(
 ): Promise<void> {
   const input = buildFetchModelsInput(draft);
   if (!input.baseUrl) {
-    setFeedback({ tone: 'danger', text: '请先填写 Base URL 再拉取模型列表。' });
+    setFeedback({ tone: 'danger', text: i18n.t('providers:claude.actions.fillBaseUrlBeforeFetch') });
     return;
   }
   setFetching(true);
@@ -35,9 +36,12 @@ export async function fetchClaudeModelsForDraft(
     const res = await daemonStore.fetchClaudeProviderModels(input);
     const merged = mergeFetchedClaudeModels(draft.models, res.models);
     setDraft((prev) => ({ ...prev, models: merged }));
-    setFeedback({ tone: 'ok', text: `已从端点拉取 ${res.models.length} 个模型，当前共 ${merged.length} 个。` });
+    setFeedback({
+      tone: 'ok',
+      text: i18n.t('providers:claude.actions.fetchedModels', { fetched: res.models.length, total: merged.length }),
+    });
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '拉取模型列表失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:claude.actions.fetchModelsFailed') });
   } finally {
     setFetching(false);
   }
@@ -62,7 +66,7 @@ export async function saveAndActivateDraft(
     await daemonStore.activateClaudeProvider(payload.id);
     onSaved?.(payload, true);
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '保存并激活供应商失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:claude.actions.saveAndActivateFailed') });
   } finally {
     setSaving(false);
   }
@@ -80,7 +84,7 @@ export async function deleteProviderProfile(
     await daemonStore.deleteClaudeProvider(profile.id);
     onDeleted?.(profile);
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '删除供应商失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:claude.actions.deleteFailed') });
   } finally {
     setSaving(false);
   }
@@ -104,9 +108,9 @@ export async function applyLocalProviderToDraft(
       setDraft(profileToClaudeProviderDraft(imported));
       onImported?.(imported);
     }
-    setFeedback({ tone: 'ok', text: `已导入本机配置「${name}」。` });
+    setFeedback({ tone: 'ok', text: i18n.t('providers:claude.actions.importedLocal', { name }) });
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '导入本机配置失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:claude.actions.importLocalFailed') });
   } finally {
     setSaving(false);
   }
@@ -123,10 +127,10 @@ export async function applyDirectSnippetConfig(
   try {
     await daemonStore.applyClaudeProviderConfig({ rawSnippet });
     const snap = await daemonStore.loadClaudeProviders().catch(() => null);
-    setFeedback({ tone: 'ok', text: '已直接应用环境变量覆盖。' });
+    setFeedback({ tone: 'ok', text: i18n.t('providers:claude.actions.appliedDirectEnv') });
     onApplied?.(snap?.activeProviderId ?? null);
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '应用环境变量失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:claude.actions.applyDirectEnvFailed') });
   } finally {
     setSaving(false);
   }

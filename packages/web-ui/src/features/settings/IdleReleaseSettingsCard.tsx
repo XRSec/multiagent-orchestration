@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts.
  */
 import type { CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Bot, Layers, MessageSquare, Sparkles } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import type { IdleReleaseSettings } from '../../types/index.ts';
 
 export interface IdleReleaseSelectOption {
@@ -21,60 +23,65 @@ export interface IdleReleaseFieldConfig {
   readonly options: readonly IdleReleaseSelectOption[];
 }
 
+type IdleOptionKey =
+  | `settings:idleRelease.fields.primaryMinutes.opt${0 | 5 | 15 | 30 | 60 | 90}`
+  | `settings:idleRelease.fields.automatedMinutes.opt${0 | 2 | 3 | 5 | 15}`
+  | `settings:idleRelease.fields.companionMinutes.opt${0 | 3 | 5 | 10 | 30}`
+  | `settings:idleRelease.fields.maxIdleResident.opt${0 | 4 | 8 | 12 | 16}`;
+
+type IdleOptionSpec = {
+  readonly value: number;
+  readonly labelKey: IdleOptionKey;
+};
+
+function createIdleFieldConfig(
+  key: keyof IdleReleaseSettings,
+  optionSpecs: readonly IdleOptionSpec[],
+): IdleReleaseFieldConfig {
+  return {
+    key,
+    get title() { return i18n.t(`settings:idleRelease.fields.${key}.title`); },
+    get desc() { return i18n.t(`settings:idleRelease.fields.${key}.desc`); },
+    get customSuffix() { return i18n.t(`settings:idleRelease.fields.${key}.customSuffix`); },
+    get options() {
+      return optionSpecs.map((spec) => ({
+        value: spec.value,
+        label: i18n.t(spec.labelKey),
+      }));
+    },
+  };
+}
+
 export const IDLE_RELEASE_FIELDS: readonly IdleReleaseFieldConfig[] = [
-  {
-    key: 'primaryMinutes',
-    title: '人工对话空闲释放',
-    desc: '人工发起的主会话静默超时后自动释放后台进程',
-    customSuffix: ' 分钟（自定义）',
-    options: [
-      { value: 5, label: '5 分钟' },
-      { value: 15, label: '15 分钟（推荐）' },
-      { value: 30, label: '30 分钟' },
-      { value: 60, label: '60 分钟' },
-      { value: 90, label: '90 分钟' },
-      { value: 0, label: '永不自动释放 (0)' },
-    ],
-  },
-  {
-    key: 'automatedMinutes',
-    title: '自动化 / MCP 对话空闲释放',
-    desc: '定时任务、MCP 或非人工触发会话的空闲释放阈值',
-    customSuffix: ' 分钟（自定义）',
-    options: [
-      { value: 2, label: '2 分钟' },
-      { value: 3, label: '3 分钟（推荐）' },
-      { value: 5, label: '5 分钟' },
-      { value: 15, label: '15 分钟' },
-      { value: 0, label: '永不 (0)' },
-    ],
-  },
-  {
-    key: 'companionMinutes',
-    title: '1:1 伴生理解空闲释放',
-    desc: '伴生蒸馏子会话空闲后关闭进程并保留 Token 水位',
-    customSuffix: ' 分钟（自定义）',
-    options: [
-      { value: 3, label: '3 分钟' },
-      { value: 5, label: '5 分钟（推荐）' },
-      { value: 10, label: '10 分钟' },
-      { value: 30, label: '30 分钟' },
-      { value: 0, label: '永不 (0)' },
-    ],
-  },
-  {
-    key: 'maxIdleResident',
-    title: '常驻空闲进程上限 (LRU)',
-    desc: '超过上限时按最近最少使用顺序淘汰空闲 ≥5 分钟的进程',
-    customSuffix: '（自定义）',
-    options: [
-      { value: 4, label: '4' },
-      { value: 8, label: '8（推荐）' },
-      { value: 12, label: '12' },
-      { value: 16, label: '16' },
-      { value: 0, label: '不限制 (0)' },
-    ],
-  },
+  createIdleFieldConfig('primaryMinutes', [
+    { value: 5, labelKey: 'settings:idleRelease.fields.primaryMinutes.opt5' },
+    { value: 15, labelKey: 'settings:idleRelease.fields.primaryMinutes.opt15' },
+    { value: 30, labelKey: 'settings:idleRelease.fields.primaryMinutes.opt30' },
+    { value: 60, labelKey: 'settings:idleRelease.fields.primaryMinutes.opt60' },
+    { value: 90, labelKey: 'settings:idleRelease.fields.primaryMinutes.opt90' },
+    { value: 0, labelKey: 'settings:idleRelease.fields.primaryMinutes.opt0' },
+  ]),
+  createIdleFieldConfig('automatedMinutes', [
+    { value: 2, labelKey: 'settings:idleRelease.fields.automatedMinutes.opt2' },
+    { value: 3, labelKey: 'settings:idleRelease.fields.automatedMinutes.opt3' },
+    { value: 5, labelKey: 'settings:idleRelease.fields.automatedMinutes.opt5' },
+    { value: 15, labelKey: 'settings:idleRelease.fields.automatedMinutes.opt15' },
+    { value: 0, labelKey: 'settings:idleRelease.fields.automatedMinutes.opt0' },
+  ]),
+  createIdleFieldConfig('companionMinutes', [
+    { value: 3, labelKey: 'settings:idleRelease.fields.companionMinutes.opt3' },
+    { value: 5, labelKey: 'settings:idleRelease.fields.companionMinutes.opt5' },
+    { value: 10, labelKey: 'settings:idleRelease.fields.companionMinutes.opt10' },
+    { value: 30, labelKey: 'settings:idleRelease.fields.companionMinutes.opt30' },
+    { value: 0, labelKey: 'settings:idleRelease.fields.companionMinutes.opt0' },
+  ]),
+  createIdleFieldConfig('maxIdleResident', [
+    { value: 4, labelKey: 'settings:idleRelease.fields.maxIdleResident.opt4' },
+    { value: 8, labelKey: 'settings:idleRelease.fields.maxIdleResident.opt8' },
+    { value: 12, labelKey: 'settings:idleRelease.fields.maxIdleResident.opt12' },
+    { value: 16, labelKey: 'settings:idleRelease.fields.maxIdleResident.opt16' },
+    { value: 0, labelKey: 'settings:idleRelease.fields.maxIdleResident.opt0' },
+  ]),
 ];
 
 const FIELD_ICONS: Readonly<Record<keyof IdleReleaseSettings, typeof MessageSquare>> = {
@@ -167,6 +174,7 @@ export function IdleReleaseSettingsCard({
   embedded = false,
   onUpdate,
 }: IdleReleaseSettingsCardProps) {
+  const { t } = useTranslation('settings');
   const rows = (
     <div className="mbot-shortcut-rows">
       {IDLE_RELEASE_FIELDS.map((field) => (
@@ -184,13 +192,11 @@ export function IdleReleaseSettingsCard({
   if (embedded) return rows;
 
   return (
-    <section className="mbot-settings-card" aria-label="空闲会话回收">
+    <section className="mbot-settings-card" aria-label={t('idleRelease.ariaLabel')}>
       <div className="mbot-settings-card__head">
         <div>
-          <h3 className="mbot-settings-card__title">空闲会话回收</h3>
-          <p className="mbot-settings-card__desc">
-            释放仅关闭后台空闲进程以节省内存，不丢失历史；下次发消息自动 Resume 续接。
-          </p>
+          <h3 className="mbot-settings-card__title">{t('idleRelease.title')}</h3>
+          <p className="mbot-settings-card__desc">{t('idleRelease.desc')}</p>
         </div>
       </div>
       {rows}

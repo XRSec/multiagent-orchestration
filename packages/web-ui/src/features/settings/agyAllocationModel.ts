@@ -4,6 +4,7 @@
  * Exports/Usage: Export plan metadata, bucket columns, preset helpers, draft mutators, largest-remainder share normalization, and payload serialization.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { BadgeTone } from '../../components/ui/Badge.tsx';
 import {
   AGY_ACCOUNT_PLANS,
@@ -17,13 +18,13 @@ import {
 } from '../../types/index.ts';
 
 export const AGY_PLAN_META: Readonly<Record<AgyAccountPlan, { readonly label: string; readonly tone: BadgeTone }>> = {
-  ultra: { label: 'Ultra', tone: 'accent' },
-  pro: { label: 'Pro', tone: 'info' },
-  'pro-trial': { label: 'Pro Trial', tone: 'warn' },
-  'pixel-pro': { label: 'Pixel Pro', tone: 'thinking' },
-  'student-pro': { label: '学生 Pro', tone: 'ok' },
-  free: { label: 'Free', tone: 'neutral' },
-  custom: { label: '自定义', tone: 'outline' },
+  ultra: { get label() { return i18n.t('providers:agy.plans.ultra'); }, tone: 'accent' },
+  pro: { get label() { return i18n.t('providers:agy.plans.pro'); }, tone: 'info' },
+  'pro-trial': { get label() { return i18n.t('providers:agy.plans.proTrial'); }, tone: 'warn' },
+  'pixel-pro': { get label() { return i18n.t('providers:agy.plans.pixelPro'); }, tone: 'thinking' },
+  'student-pro': { get label() { return i18n.t('providers:agy.plans.studentPro'); }, tone: 'ok' },
+  free: { get label() { return i18n.t('providers:agy.plans.free'); }, tone: 'neutral' },
+  custom: { get label() { return i18n.t('providers:agy.plans.custom'); }, tone: 'outline' },
 };
 
 export const AGY_MODEL_BUCKET_COLUMNS: ReadonlyArray<{
@@ -31,10 +32,10 @@ export const AGY_MODEL_BUCKET_COLUMNS: ReadonlyArray<{
   readonly label: string;
   readonly hint: string;
 }> = [
-  { id: 'neon', label: 'Neon', hint: '高阶推理' },
-  { id: 'carbon', label: 'Carbon', hint: '均衡主力' },
-  { id: 'claude', label: 'Claude', hint: 'Opus / Sonnet' },
-  { id: 'hydrogen', label: 'Hydrogen', hint: '高速轻量' },
+  { id: 'neon', label: 'Neon', get hint() { return i18n.t('providers:agy.buckets.neonHint'); } },
+  { id: 'carbon', label: 'Carbon', get hint() { return i18n.t('providers:agy.buckets.carbonHint'); } },
+  { id: 'claude', label: 'Claude', get hint() { return i18n.t('providers:agy.buckets.claudeHint'); } },
+  { id: 'hydrogen', label: 'Hydrogen', get hint() { return i18n.t('providers:agy.buckets.hydrogenHint'); } },
 ];
 
 const RECOMMENDED_WEIGHTS_BY_PLAN: Readonly<Record<AgyAccountPlan, Readonly<Record<AgyModelBucket, number>>>> = {

@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/serverProfilesStore.ts, ../../store/daemonStore.ts, ../../utils/clientCapabilities.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Laptop, Plus, Server } from 'lucide-react';
 import { Badge, showToast, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -26,25 +27,31 @@ function extractHostLabel(url: string): string {
   }
 }
 
-function resolveEnvRoleBadge(role: RemoteDeviceRole): { readonly tone: BadgeTone; readonly label: string } {
-  if (role === 'local_host') return { tone: 'ok', label: 'Host · 本机' };
-  if (role === 'remote_client') return { tone: 'info', label: 'Client · 远端' };
-  if (role === 'pure_client_connected') return { tone: 'accent', label: 'Pure Client · 远端' };
-  return { tone: 'warn', label: 'Pure Client · 未连' };
+function resolveEnvRoleBadge(
+  role: RemoteDeviceRole,
+  t: ReturnType<typeof useTranslation<'settings'>>['t'],
+): { readonly tone: BadgeTone; readonly label: string } {
+  if (role === 'local_host') return { tone: 'ok', label: t('view.envSwitcher.roleHost') };
+  if (role === 'remote_client') return { tone: 'info', label: t('view.envSwitcher.roleClient') };
+  if (role === 'pure_client_connected') return { tone: 'accent', label: t('view.envSwitcher.rolePureConnected') };
+  return { tone: 'warn', label: t('view.envSwitcher.rolePureOffline') };
 }
 
-function resolveEnvActiveLabel(params: {
-  readonly activeProfile: SavedRemoteServerProfile | null;
-  readonly isPureClient: boolean;
-  readonly sameOriginConnected: boolean;
-  readonly daemonBaseUrl: string;
-}): string {
+function resolveEnvActiveLabel(
+  params: {
+    readonly activeProfile: SavedRemoteServerProfile | null;
+    readonly isPureClient: boolean;
+    readonly sameOriginConnected: boolean;
+    readonly daemonBaseUrl: string;
+  },
+  t: ReturnType<typeof useTranslation<'settings'>>['t'],
+): string {
   if (params.activeProfile) return params.activeProfile.name;
   if (params.sameOriginConnected) {
     const effective = resolveEffectiveRemoteUrl(params.daemonBaseUrl);
     if (effective) return extractHostLabel(effective);
   }
-  return params.isPureClient ? '未连接主机' : '本机内置 Server';
+  return params.isPureClient ? t('view.envSwitcher.unconnectedHost') : t('view.envSwitcher.localBuiltInServer');
 }
 
 function EnvSwitcherItem({
@@ -79,15 +86,16 @@ function EnvSwitcherItem({
 }
 
 function useEnvSwitchAction(activeServerId: string) {
+  const { t } = useTranslation('settings');
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const handleSwitch = async (targetId: string, label: string, runner: () => Promise<unknown>): Promise<void> => {
     if (targetId === activeServerId || switchingId !== null) return;
     setSwitchingId(targetId);
     try {
       await runner();
-      showToast({ kind: 'success', title: `已切换运行环境：${label}` });
+      showToast({ kind: 'success', title: t('view.envSwitcher.switchedToast', { label }) });
     } catch (err) {
-      showToast({ kind: 'error', title: '切换运行环境失败', detail: err instanceof Error ? err.message : String(err) });
+      showToast({ kind: 'error', title: t('view.envSwitcher.switchFailedToast'), detail: err instanceof Error ? err.message : String(err) });
     } finally {
       setSwitchingId(null);
     }
@@ -96,6 +104,7 @@ function useEnvSwitchAction(activeServerId: string) {
 }
 
 function EmptyPureClientEnvPrompt() {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-settings-env" data-testid="settings-env-switcher">
       <button
@@ -105,7 +114,7 @@ function EmptyPureClientEnvPrompt() {
         onClick={() => daemonStore.setActiveSettingsTab('remote')}
       >
         <Plus size={13} aria-hidden="true" />
-        <span className="mbot-settings-env__name">添加主机</span>
+        <span className="mbot-settings-env__name">{t('view.envSwitcher.addHostBtn')}</span>
       </button>
     </div>
   );
@@ -118,16 +127,18 @@ function EnvSwitcherList(props: {
   readonly profiles: readonly SavedRemoteServerProfile[];
   readonly onSwitch: (targetId: string, label: string, runner: () => Promise<unknown>) => Promise<void>;
 }) {
+  const { t } = useTranslation('settings');
+  const localLabel = t('view.envSwitcher.localBuiltInServer');
   return (
-    <div className="mbot-settings-env__list" role="group" aria-label="快速切换运行环境">
+    <div className="mbot-settings-env__list" role="group" aria-label={t('view.envSwitcher.listAriaLabel')}>
       {!props.isPureClient ? (
         <EnvSwitcherItem
           isLocal
-          label="本机内置 Server"
+          label={localLabel}
           isActive={props.activeServerId === LOCAL_SERVER_ID}
           loading={props.switchingId === LOCAL_SERVER_ID}
           disabled={props.switchingId !== null}
-          onSelect={() => void props.onSwitch(LOCAL_SERVER_ID, '本机内置 Server', () => switchToLocalServer())}
+          onSelect={() => void props.onSwitch(LOCAL_SERVER_ID, localLabel, () => switchToLocalServer())}
         />
       ) : null}
       {props.profiles.map((profile: SavedRemoteServerProfile) => (
@@ -146,11 +157,12 @@ function EnvSwitcherList(props: {
 }
 
 function EnvSwitcherHeader(props: { readonly role: RemoteDeviceRole; readonly activeLabel: string }) {
-  const roleBadge = resolveEnvRoleBadge(props.role);
+  const { t } = useTranslation('settings');
+  const roleBadge = resolveEnvRoleBadge(props.role, t);
   return (
     <>
       <div className="mbot-settings-env__head">
-        <span className="mbot-settings-env__title">运行环境</span>
+        <span className="mbot-settings-env__title">{t('view.envSwitcher.title')}</span>
         <Badge tone={roleBadge.tone} size="xs" data-testid="settings-env-role-badge">
           {roleBadge.label}
         </Badge>
@@ -164,21 +176,27 @@ function EnvSwitcherHeader(props: { readonly role: RemoteDeviceRole; readonly ac
   );
 }
 
-function resolveSwitcherRoleState(params: {
-  readonly isPureClient: boolean;
-  readonly activeServerId: string;
-  readonly profiles: readonly SavedRemoteServerProfile[];
-  readonly daemonBaseUrl: string;
-  readonly sameOriginConnected: boolean;
-}) {
+function resolveSwitcherRoleState(
+  params: {
+    readonly isPureClient: boolean;
+    readonly activeServerId: string;
+    readonly profiles: readonly SavedRemoteServerProfile[];
+    readonly daemonBaseUrl: string;
+    readonly sameOriginConnected: boolean;
+  },
+  t: ReturnType<typeof useTranslation<'settings'>>['t'],
+) {
   const activeProfile =
     params.activeServerId === LOCAL_SERVER_ID ? null : (params.profiles.find((p) => p.id === params.activeServerId) ?? null);
-  const activeLabel = resolveEnvActiveLabel({
-    activeProfile,
-    isPureClient: params.isPureClient,
-    sameOriginConnected: params.sameOriginConnected,
-    daemonBaseUrl: params.daemonBaseUrl,
-  });
+  const activeLabel = resolveEnvActiveLabel(
+    {
+      activeProfile,
+      isPureClient: params.isPureClient,
+      sameOriginConnected: params.sameOriginConnected,
+      daemonBaseUrl: params.daemonBaseUrl,
+    },
+    t,
+  );
   const roleInfo = resolveCurrentDeviceRole({
     canHostLocal: !params.isPureClient,
     activeServerId: params.activeServerId,
@@ -190,6 +208,7 @@ function resolveSwitcherRoleState(params: {
 }
 
 export function SettingsEnvSwitcher(props: { readonly pureClient?: boolean }) {
+  const { t } = useTranslation('settings');
   const isPureClient = props.pureClient ?? isPureRemoteClient();
   const { activeServerId, profiles } = useServerProfilesStore();
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
@@ -205,9 +224,10 @@ export function SettingsEnvSwitcher(props: { readonly pureClient?: boolean }) {
     return isPureClient && !sameOriginConnected ? <EmptyPureClientEnvPrompt /> : null;
   }
 
-  const { activeLabel, role } = resolveSwitcherRoleState({
-    isPureClient, activeServerId, profiles, daemonBaseUrl, sameOriginConnected,
-  });
+  const { activeLabel, role } = resolveSwitcherRoleState(
+    { isPureClient, activeServerId, profiles, daemonBaseUrl, sameOriginConnected },
+    t,
+  );
 
   return (
     <div className="mbot-settings-env" data-testid="settings-env-switcher">

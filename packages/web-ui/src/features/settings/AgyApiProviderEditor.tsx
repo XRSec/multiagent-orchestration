@@ -1,11 +1,13 @@
 /**
- * Purpose: Create/edit form for Antigravity Gemini-protocol API providers and shared Harness selector bar for「+ 添加供应商」.
+ * Purpose: Create/edit form for Antigravity Gemini-protocol API providers and shared Harness selector bar for Add Provider.
  * Context: Supports native Gemini API endpoints (official or reverse proxy via GOOGLE_GEMINI_BASE_URL + GEMINI_API_KEY) with zero local protocol proxy.
  * Exports/Usage: Export AgyApiProviderEditor, ProviderHarnessSelectorBar, CREATE_HARNESS_OPTIONS, and ProviderCreateHarness.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./agyApiProviderModel.ts, ./agyApiProvider.css.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, DownloadCloud, Eye, EyeOff, Info, Plus, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, Input, SegmentedControl, Switch, type SegmentedOption } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { AgyApiProviderProfile, ClaudeProviderModelEntry } from '../../types/index.ts';
@@ -27,8 +29,8 @@ import './agyApiProvider.css';
 export type ProviderCreateHarness = 'claude-code' | 'agy';
 
 export const CREATE_HARNESS_OPTIONS: readonly SegmentedOption<ProviderCreateHarness>[] = [
-  { value: 'claude-code', label: 'Claude Code · Anthropic 协议' },
-  { value: 'agy', label: 'Antigravity · Gemini 协议' },
+  { value: 'claude-code', get label() { return i18n.t('providers:agy.api.claudeHarnessOption'); } },
+  { value: 'agy', get label() { return i18n.t('providers:agy.api.agyHarnessOption'); } },
 ];
 
 type AgyEditorFeedback = { readonly tone: 'ok' | 'danger'; readonly text: string } | null;
@@ -42,19 +44,17 @@ export function ProviderHarnessSelectorBar({
   readonly disabled?: boolean;
   readonly onChange: (next: ProviderCreateHarness) => void;
 }) {
-  const hint =
-    harness === 'agy'
-      ? '使用 Gemini 原生协议直连官方或反代端点（不支持 OpenAI 协议转换）。'
-      : '使用 Anthropic Messages 原生协议接入 Claude Code 自定义或中转端点。';
+  const { t } = useTranslation('providers');
+  const hint = harness === 'agy' ? t('agy.api.agyHarnessHint') : t('agy.api.claudeHarnessHint');
   return (
-    <div className="mbot-cp-harness-bar" aria-label="供应商 Harness 选择器">
+    <div className="mbot-cp-harness-bar" aria-label={t('agy.api.harnessSelectorAria')}>
       <div className="mbot-cp-harness-bar__meta">
-        <span className="mbot-cp-harness-bar__label">目标 Harness 与协议</span>
+        <span className="mbot-cp-harness-bar__label">{t('agy.api.targetHarnessLabel')}</span>
         <span className="mbot-cp-harness-bar__hint">{hint}</span>
       </div>
       <SegmentedControl
         size="sm"
-        ariaLabel="选择供应商 Harness"
+        ariaLabel={t('agy.api.selectHarnessAria')}
         options={CREATE_HARNESS_OPTIONS.map((opt) => ({ ...opt, disabled }))}
         value={harness}
         onChange={onChange}
@@ -64,12 +64,11 @@ export function ProviderHarnessSelectorBar({
 }
 
 function AgyProtocolHelperNote() {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-agy-api-note">
       <Info size={14} aria-hidden="true" />
-      <span>
-        直接以 Gemini 原生协议连接（注入 GEMINI_API_KEY / GOOGLE_GEMINI_BASE_URL，不挂载 OAuth 账号池，无本地协议转换）。
-      </span>
+      <span>{t('agy.api.protocolNote')}</span>
     </div>
   );
 }
@@ -85,27 +84,28 @@ function AgyCredentialFields({
   readonly onToggleKey: () => void;
   readonly onPatch: (patch: Partial<AgyApiProviderDraft>) => void;
 }) {
-  const keyPlaceholder = draft.hasApiKey
-    ? '已保存密钥，留空保持不变'
-    : 'AIza...（GEMINI_API_KEY）';
+  const { t } = useTranslation('providers');
+  const keyPlaceholder = draft.hasApiKey ? t('agy.api.keySavedPlaceholder') : t('agy.api.keyNewPlaceholder');
   return (
     <div className="mbot-cp-form-grid">
       <label className="mbot-cp-field">
-        <span className="mbot-cp-field__label">供应商名称 *</span>
-        <Input size="sm" value={draft.name} placeholder="例如 我的 Gemini 反代" onChange={(e) => onPatch({ name: e.target.value })} />
+        <span className="mbot-cp-field__label">{t('agy.api.nameLabel')}</span>
+        <Input size="sm" value={draft.name} placeholder={t('agy.api.namePlaceholder')} onChange={(e) => onPatch({ name: e.target.value })} />
       </label>
       <label className="mbot-cp-field">
-        <span className="mbot-cp-field__label">Gemini API Base URL（GOOGLE_GEMINI_BASE_URL，可选）</span>
+        <span className="mbot-cp-field__label">{t('agy.api.baseUrlLabel')}</span>
         <Input
           size="sm"
           value={draft.baseUrl}
-          placeholder="https://generativelanguage.googleapis.com（留空使用官方地址，反代填自定义 URL）"
+          placeholder={t('agy.api.baseUrlPlaceholder')}
           onChange={(e) => onPatch({ baseUrl: e.target.value })}
         />
       </label>
       <label className="mbot-cp-field mbot-cp-field--full">
         <span className="mbot-cp-field__label">
-          {`GEMINI_API_KEY${draft.hasApiKey && draft.maskedApiKey ? `（当前 ${draft.maskedApiKey}）` : ' *'}`}
+          {draft.hasApiKey && draft.maskedApiKey
+            ? t('agy.api.apiKeyLabelCurrent', { masked: draft.maskedApiKey })
+            : t('agy.api.apiKeyLabelRequired')}
         </span>
         <Input
           size="sm"
@@ -113,7 +113,7 @@ function AgyCredentialFields({
           value={draft.apiKey}
           placeholder={keyPlaceholder}
           trailing={(
-            <button type="button" className="mbot-cp-eye-btn" onClick={onToggleKey} aria-label={showKey ? '隐藏 GEMINI_API_KEY' : '显示 GEMINI_API_KEY'}>
+            <button type="button" className="mbot-cp-eye-btn" onClick={onToggleKey} aria-label={showKey ? t('agy.api.hideKeyAria') : t('agy.api.showKeyAria')}>
               {showKey ? <EyeOff size={13} /> : <Eye size={13} />}
             </button>
           )}
@@ -135,6 +135,7 @@ function AgyDraftModelRow({
   readonly onToggle: (id: string, enabled: boolean) => void;
   readonly onRemove: (id: string) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className={`mbot-cp-model-row${model.enabled ? '' : ' mbot-cp-model-row--disabled'}`} role="listitem">
       <div className="mbot-cp-model-row__meta">
@@ -143,8 +144,8 @@ function AgyDraftModelRow({
         {model.source ? <Badge tone="outline" size="xs" mono>{model.source}</Badge> : null}
       </div>
       <div className="mbot-agy-api-model-actions">
-        <Switch checked={model.enabled} disabled={busy} ariaLabel={`启用模型 ${model.id}`} onCheckedChange={(checked) => onToggle(model.id, checked)} />
-        <button type="button" className="mbot-agy-api-model-del" disabled={busy} aria-label={`移除模型 ${model.id}`} onClick={() => onRemove(model.id)}>
+        <Switch checked={model.enabled} disabled={busy} ariaLabel={t('common.models.enableModelAria', { id: model.id })} onCheckedChange={(checked) => onToggle(model.id, checked)} />
+        <button type="button" className="mbot-agy-api-model-del" disabled={busy} aria-label={t('common.models.removeModelAria', { id: model.id })} onClick={() => onRemove(model.id)}>
           <Trash2 size={13} />
         </button>
       </div>
@@ -161,11 +162,12 @@ function AgyDraftModelsList({
   readonly busy: boolean;
   readonly onChangeModels: (next: ClaudeProviderModelEntry[]) => void;
 }) {
+  const { t } = useTranslation('providers');
   if (models.length === 0) {
-    return <div className="mbot-cp-models-empty">暂无模型条目，可点击「拉取模型」或手动添加模型 ID。</div>;
+    return <div className="mbot-cp-models-empty">{t('agy.api.emptyDraftModels')}</div>;
   }
   return (
-    <div className="mbot-cp-models-list" role="list" aria-label="Gemini API 模型列表">
+    <div className="mbot-cp-models-list" role="list" aria-label={t('agy.api.draftModelsListAria')}>
       {models.map((m) => (
         <AgyDraftModelRow
           key={m.id}
@@ -192,6 +194,7 @@ function AgyDraftModelsSection({
   readonly onFetchModels: () => void;
   readonly onChangeModels: (next: ClaudeProviderModelEntry[]) => void;
 }) {
+  const { t } = useTranslation('providers');
   const [manualInput, setManualInput] = useState('');
   const counts = useMemo(() => countEnabledAgyModels(models), [models]);
   const handleAdd = (): void => {
@@ -204,18 +207,18 @@ function AgyDraftModelsSection({
     <div className="mbot-cp-section">
       <div className="mbot-cp-section__head mbot-cp-section__head--row">
         <div>
-          <span className="mbot-cp-section__title">{`可用模型 (${counts.enabled} / ${counts.total})`}</span>
-          <p className="mbot-cp-section__hint">从端点 `/v1beta/models` 拉取或手动添加 Gemini 模型 ID。</p>
+          <span className="mbot-cp-section__title">{t('common.models.availableWithCount', { enabled: counts.enabled, total: counts.total })}</span>
+          <p className="mbot-cp-section__hint">{t('agy.api.draftModelsHint')}</p>
         </div>
         <Button type="button" variant="secondary" size="sm" loading={fetching} disabled={busy} onClick={onFetchModels}>
           {!fetching ? <DownloadCloud size={13} /> : null}
-          <span>拉取模型</span>
+          <span>{t('common.actions.fetchModels')}</span>
         </Button>
       </div>
       <div className="mbot-cp-models-toolbar">
-        <Input size="sm" value={manualInput} placeholder="手动添加模型 ID（如 gemini-2.5-pro）" aria-label="手动添加 Gemini 模型 ID" onChange={(e) => setManualInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAdd(); } }} />
+        <Input size="sm" value={manualInput} placeholder={t('agy.api.manualAddPlaceholder')} aria-label={t('agy.api.manualAddAria')} onChange={(e) => setManualInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAdd(); } }} />
         <Button type="button" variant="secondary" size="sm" disabled={busy || !manualInput.trim()} onClick={handleAdd}>
-          <Plus size={13} /><span>添加模型</span>
+          <Plus size={13} /><span>{t('common.actions.addModel')}</span>
         </Button>
       </div>
       <AgyDraftModelsList models={models} busy={busy} onChangeModels={onChangeModels} />
@@ -235,9 +238,12 @@ async function fetchAgyDraftModelsAction(
     const res = await daemonStore.fetchAgyApiProviderModels(buildAgyFetchModelsInput(draft));
     const merged = mergeFetchedAgyModels(draft.models, res.models);
     setDraft((prev) => ({ ...prev, models: merged }));
-    setFeedback({ tone: 'ok', text: res.warning ?? `已从 /v1beta/models 拉取 ${res.models.length} 个模型，当前共 ${merged.length} 个。` });
+    setFeedback({
+      tone: 'ok',
+      text: res.warning ?? i18n.t('providers:agy.api.fetchedFromBeta', { fetched: res.models.length, total: merged.length }),
+    });
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '拉取 Gemini 模型列表失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:agy.api.fetchModelsFailed') });
   } finally { setFetching(false); }
 }
 
@@ -254,9 +260,9 @@ async function saveAgyDraftAction(
   try {
     const res = await daemonStore.saveAgyApiProvider(buildAgyApiUpsertInput(draft));
     if (res.provider) onSaved?.(res.provider);
-    setFeedback({ tone: 'ok', text: `已保存 Gemini API 供应商「${draft.name.trim()}」。` });
+    setFeedback({ tone: 'ok', text: i18n.t('providers:agy.api.savedProvider', { name: draft.name.trim() }) });
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '保存 Gemini API 供应商失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:agy.api.saveProviderFailed') });
   } finally { setSaving(false); }
 }
 
@@ -303,6 +309,7 @@ export function AgyApiProviderEditor({
   onCancel,
   onSaved,
 }: AgyApiProviderEditorProps) {
+  const { t } = useTranslation('providers');
   const state = useAgyApiEditorState(editingProfile, onSaved);
   const body = (
     <>
@@ -323,10 +330,10 @@ export function AgyApiProviderEditor({
       {state.feedback ? <div className={`mbot-eng-feedback mbot-eng-feedback--${state.feedback.tone}`}>{state.feedback.text}</div> : null}
       <div className="mbot-cp-editor__actions">
         {onCancel ? (
-          <Button type="button" variant="ghost" size="sm" disabled={state.saving || state.fetching} onClick={onCancel}>取消</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={state.saving || state.fetching} onClick={onCancel}>{t('common.actions.cancel')}</Button>
         ) : null}
         <Button type="button" variant="cta" size="sm" loading={state.saving} disabled={state.fetching} onClick={() => void state.handleSave()}>
-          <CheckCircle2 size={13} /><span>{editingProfile ? '保存配置' : '保存并启用'}</span>
+          <CheckCircle2 size={13} /><span>{editingProfile ? t('common.actions.saveConfig') : t('common.actions.saveAndEnable')}</span>
         </Button>
       </div>
     </>
@@ -334,7 +341,7 @@ export function AgyApiProviderEditor({
 
   if (embedded) return body;
   return (
-    <div className="mbot-pd-config-box" aria-label="Antigravity Gemini API 编辑器">
+    <div className="mbot-pd-config-box" aria-label={t('agy.api.editorAria')}>
       {body}
     </div>
   );

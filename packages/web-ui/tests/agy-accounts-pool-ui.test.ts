@@ -381,9 +381,13 @@ test('AgyAccountCard & agyAccounts.css expose reorder/setDefault controls and pr
   assert.match(css, /\.mbot-agy-card__email\s*\{[^}]*overflow-wrap:\s*anywhere/s);
   assert.match(css, /\.mbot-agy-card__actions\s*\{[^}]*flex-wrap:\s*wrap/s);
   const cardSrc = fs.readFileSync(path.join(srcDir, 'features/settings/AgyAccountCard.tsx'), 'utf8');
-  assert.match(cardSrc, /上移优先级/);
-  assert.match(cardSrc, /下移优先级/);
-  assert.match(cardSrc, /设为默认/);
+  const providersZh = fs.readFileSync(path.join(srcDir, 'i18n/locales/zh-CN/providers.json'), 'utf8');
+  assert.match(cardSrc, /agy\.card\.moveUp/);
+  assert.match(cardSrc, /agy\.card\.moveDown/);
+  assert.match(cardSrc, /agy\.card\.setDefault/);
+  assert.match(providersZh, /上移优先级/);
+  assert.match(providersZh, /下移优先级/);
+  assert.match(providersZh, /设为默认/);
   const clientSrc = fs.readFileSync(path.join(srcDir, 'api/agyAccountsClient.ts'), 'utf8');
   assert.match(clientSrc, /\/api\/engines\/antigravity\/accounts\/order/);
 });

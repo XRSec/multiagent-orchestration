@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../../components/ui/index.ts, ./remoteServersModel.ts.
  */
 import type { FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff, Link2, PlugZap, Save, X } from 'lucide-react';
 import { Button, Input } from '../../../components/ui/index.ts';
 import type { RemoteServerProbeResult } from './remoteServersModel.ts';
@@ -41,9 +42,10 @@ function PairLinkQuickConnectRow(props: {
   readonly onChange: (next: string) => void;
   readonly onConnect: () => void;
 }) {
+  const { t } = useTranslation('settings');
   return (
     <label className="mbot-remote-form-field">
-      <span className="mbot-remote-row__sub">粘贴 5 分钟免密授权链接快速连接（可选）</span>
+      <span className="mbot-remote-row__sub">{t('remote.servers.pairLinkLabel')}</span>
       <div className="mbot-remote-inline-row">
         <Input
           size="sm"
@@ -63,7 +65,7 @@ function PairLinkQuickConnectRow(props: {
           onClick={props.onConnect}
         >
           <Link2 size={13} aria-hidden="true" />
-          <span>配对链接连接</span>
+          <span>{t('remote.servers.pairLinkBtn')}</span>
         </Button>
       </div>
     </label>
@@ -71,6 +73,7 @@ function PairLinkQuickConnectRow(props: {
 }
 
 function RemoteServerFormFields(props: RemoteServerFormProps) {
+  const { t } = useTranslation('settings');
   const busy = props.saving || props.pairConnecting;
   return (
     <>
@@ -85,19 +88,19 @@ function RemoteServerFormFields(props: RemoteServerFormProps) {
       ) : null}
       <div className="mbot-remote-form-grid">
         <label className="mbot-remote-form-field">
-          <span className="mbot-remote-row__sub">名称</span>
-          <Input size="sm" placeholder="例如 Linux VPS / Mac Studio" value={props.name} disabled={busy} data-testid="remote-server-name-input" onChange={(e) => props.onNameChange(e.target.value)} />
+          <span className="mbot-remote-row__sub">{t('remote.servers.nameLabel')}</span>
+          <Input size="sm" placeholder={t('remote.servers.namePlaceholder')} value={props.name} disabled={busy} data-testid="remote-server-name-input" onChange={(e) => props.onNameChange(e.target.value)} />
         </label>
         <label className="mbot-remote-form-field">
-          <span className="mbot-remote-row__sub">服务端 HTTP 地址</span>
-          <Input size="sm" placeholder="http://100.64.0.10:4310 或 https://mbot.example.com" value={props.url} disabled={busy} data-testid="remote-server-url-input" onChange={(e) => props.onUrlChange(e.target.value)} />
+          <span className="mbot-remote-row__sub">{t('remote.servers.urlLabel')}</span>
+          <Input size="sm" placeholder={t('remote.servers.urlPlaceholder')} value={props.url} disabled={busy} data-testid="remote-server-url-input" onChange={(e) => props.onUrlChange(e.target.value)} />
         </label>
       </div>
       <label className="mbot-remote-form-field">
-        <span className="mbot-remote-row__sub">访问密码（服务端设置的纯密码，可选）</span>
+        <span className="mbot-remote-row__sub">{t('remote.servers.passwordLabel')}</span>
         <div className="mbot-remote-inline-row">
-          <Input type={props.showPassword ? 'text' : 'password'} size="sm" placeholder="输入远程服务器访问密码" value={props.password} disabled={busy} data-testid="remote-server-password-input" onChange={(e) => props.onPasswordChange(e.target.value)} />
-          <Button type="button" variant="secondary" size="sm" iconOnly aria-label={props.showPassword ? '隐藏访问密码' : '显示访问密码'} data-testid="remote-server-password-toggle" onClick={props.onToggleShowPassword}>
+          <Input type={props.showPassword ? 'text' : 'password'} size="sm" placeholder={t('remote.servers.passwordPlaceholder')} value={props.password} disabled={busy} data-testid="remote-server-password-input" onChange={(e) => props.onPasswordChange(e.target.value)} />
+          <Button type="button" variant="secondary" size="sm" iconOnly aria-label={props.showPassword ? t('remote.servers.hidePwdAria') : t('remote.servers.showPwdAria')} data-testid="remote-server-password-toggle" onClick={props.onToggleShowPassword}>
             {props.showPassword ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
           </Button>
         </div>
@@ -107,11 +110,16 @@ function RemoteServerFormFields(props: RemoteServerFormProps) {
 }
 
 function RemoteServerFormActions(props: RemoteServerFormProps) {
-  const submitLabel = props.editingId ? '保存修改' : props.unconnectedPureClient ? '连接主机' : '保存服务器';
+  const { t } = useTranslation('settings');
+  const submitLabel = props.editingId
+    ? t('remote.servers.saveEditBtn')
+    : props.unconnectedPureClient
+      ? t('remote.servers.connectBtn')
+      : t('remote.servers.saveBtn');
   return (
     <div className="mbot-remote-actions-bar">
       <Button type="button" variant="secondary" size="sm" loading={props.testing} disabled={props.saving || props.pairConnecting || !props.url.trim()} data-testid="remote-server-test-btn" onClick={props.onTestConnection}>
-        <PlugZap size={13} aria-hidden="true" /><span>测试连接</span>
+        <PlugZap size={13} aria-hidden="true" /><span>{t('remote.servers.testBtn')}</span>
       </Button>
       <Button type="submit" variant="cta" size="sm" loading={props.saving} disabled={props.testing || props.pairConnecting || !props.url.trim()} data-testid="remote-server-save-btn">
         <Save size={13} aria-hidden="true" /><span>{submitLabel}</span>
@@ -121,15 +129,16 @@ function RemoteServerFormActions(props: RemoteServerFormProps) {
 }
 
 export function RemoteServerForm(props: RemoteServerFormProps) {
+  const { t } = useTranslation('settings');
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     props.onSave();
   };
   const formTitle = props.editingId
-    ? '编辑远程 HTTP 服务器'
+    ? t('remote.servers.editServerTitle')
     : props.pureClient
-      ? '连接主机'
-      : '添加远程 HTTP 服务器';
+      ? t('remote.servers.connectHostTitle')
+      : t('remote.servers.addServerTitle');
 
   return (
     <form className="mbot-remote-row mbot-remote-row--column" data-testid="remote-server-form" onSubmit={handleSubmit}>
@@ -137,7 +146,7 @@ export function RemoteServerForm(props: RemoteServerFormProps) {
         <span className="mbot-remote-row__title">{formTitle}</span>
         {props.editingId ? (
           <Button type="button" variant="ghost" size="xs" data-testid="remote-server-cancel-btn" onClick={props.onCancelEdit}>
-            <X size={12} aria-hidden="true" /><span>取消编辑</span>
+            <X size={12} aria-hidden="true" /><span>{t('remote.servers.cancelEditBtn')}</span>
           </Button>
         ) : null}
       </div>

@@ -1,14 +1,16 @@
 /**
  * Purpose: Unified Capabilities Registry Hub managing Skills, MCP Servers, and built-in Runtime capabilities with grouped sections, source sub-filters, and Dialog CRUD.
- * Context: Mounted as the 'capabilities' tab inside SettingsView ('能力库'); tracks live partner usage counts and discovered Gemini/workspace skills.
+ * Context: Mounted as the 'capabilities' tab inside SettingsView; tracks live partner usage counts and discovered Gemini/workspace skills.
  * Exports/Usage: Export CapabilitiesHubSection from './CapabilitiesHubSection.tsx'.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./capabilitiesModel.ts, ./CapabilitiesHubForms.tsx.
+ * Prerequisites: React 19, react-i18next, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./capabilitiesModel.ts, ./CapabilitiesHubCards.tsx, ./CapabilitiesHubForms.tsx.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { Cpu, Search, Server, Sparkles, X } from 'lucide-react';
-import { Badge, Button, Input, SegmentedControl, type SegmentedOption } from '../../components/ui/index.ts';
+import { useTranslation } from 'react-i18next';
+import { Search, X } from 'lucide-react';
+import { Button, Input, SegmentedControl, type SegmentedOption } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import type { DiscoveredSkillSource, ImportLocalCapabilitiesResult, SkillPoolKind } from '../../types/index.ts';
+import type { ImportLocalCapabilitiesResult, SkillPoolKind } from '../../types/index.ts';
 import {
   buildAbstractCapabilities,
   countCapabilitiesByKind,
@@ -16,12 +18,14 @@ import {
   type AbstractCapabilityItem,
   type CapabilitiesHubTab,
   type CapabilityFilterTab,
-  type CapabilityKind,
 } from './capabilitiesModel.ts';
-import { CapabilitiesPluginsSection } from './CapabilitiesPluginsSection.tsx';
 import {
-  AbstractCapabilityCard,
+  CapabilitiesGridBody,
   CapabilitiesHeader,
+  SkillSourceSubfilterBar,
+  type SkillSourceFilter,
+} from './CapabilitiesHubCards.tsx';
+import {
   McpEditorDialog,
   RuntimeCapabilityDialog,
   SkillEditorDialog,
@@ -30,24 +34,8 @@ import {
   type SkillFormState,
 } from './CapabilitiesHubForms.tsx';
 import { ImportDiscoveredSkillDialog, ScanImportDialog } from './CapabilitiesImportDialogs.tsx';
+import { CapabilitiesPluginsSection } from './CapabilitiesPluginsSection.tsx';
 import './capabilities.css';
-
-type SkillSourceFilter = 'all' | DiscoveredSkillSource;
-
-const SKILL_SOURCE_FILTERS: readonly { id: SkillSourceFilter; label: string }[] = [
-  { id: 'all', label: '全部来源' },
-  { id: 'mbot', label: 'MBot 全局' },
-  { id: 'bot-pool', label: 'Bot 专用库' },
-  { id: 'gemini-native', label: 'Gemini 原生' },
-  { id: 'workspace', label: '工作区项目' },
-  { id: 'partner', label: '伙伴私有' },
-];
-
-const GROUP_SECTIONS: readonly { kind: CapabilityKind; title: string; hint: string }[] = [
-  { kind: 'skill', title: '技能包 · Skills', hint: '可在输入框用 / 随叫随用' },
-  { kind: 'mcp', title: '外部工具 · MCP', hint: '标准本地进程或 HTTP/SSE 扩展' },
-  { kind: 'runtime', title: '内置受管引擎 · Runtime', hint: '工作台核心能力，按需介入' },
-];
 
 async function runScanPreview(
   setImporting: (v: boolean) => void,
@@ -59,12 +47,12 @@ async function runScanPreview(
   try {
     const preview = await daemonStore.importLocalCapabilities({ dryRun: true });
     if (preview.scanned.skills.length === 0 && preview.scanned.mcpServers.length === 0) {
-      setFeedback({ kind: 'ok', text: '本地扫描完成，未发现可导入的新增 Skill 或 MCP 服务。' });
+      setFeedback({ kind: 'ok', text: i18n.t('settings:capabilities.feedback.scanEmpty') });
       return;
     }
     setScanPreview(preview);
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '本地能力扫描失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.feedback.scanFailed') });
   } finally {
     setImporting(false);
   }
@@ -90,10 +78,13 @@ async function runScanImportConfirm(
       ...(target.pool === 'bot' && target.partnerId ? { partnerId: target.partnerId } : {}),
     });
     setScanPreview(null);
-    const poolLabel = target.pool === 'bot' ? 'Bot 专用库' : '全局池';
-    setFeedback({ kind: 'ok', text: `扫描导入完成（${poolLabel}）：新增 ${res.imported.skills.length} 个技能包、${res.imported.mcpServers.length} 个 MCP 服务。` });
+    const poolLabel = i18n.t(target.pool === 'bot' ? 'settings:capabilities.feedback.poolBot' : 'settings:capabilities.feedback.poolGlobal');
+    setFeedback({
+      kind: 'ok',
+      text: i18n.t('settings:capabilities.feedback.scanDone', { poolLabel, skills: res.imported.skills.length, mcp: res.imported.mcpServers.length }),
+    });
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '本地能力扫描导入失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.feedback.scanImportFailed') });
   } finally {
     setImporting(false);
   }
@@ -120,9 +111,9 @@ async function submitSkillForm(
       ...(partnerId ? { partnerId } : {}),
     });
     setSkillForm(null);
-    setFeedback({ kind: 'ok', text: `已保存技能包「${skillForm.name.trim()}」。` });
+    setFeedback({ kind: 'ok', text: i18n.t('settings:capabilities.feedback.savedSkill', { name: skillForm.name.trim() }) });
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '保存技能包失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.feedback.saveSkillFailed') });
   } finally {
     setSaving(false);
   }
@@ -146,9 +137,9 @@ async function submitMcpForm(
         : { url: mcpForm.url.trim() }),
     });
     setMcpForm(null);
-    setFeedback({ kind: 'ok', text: `已保存 MCP 服务「${mcpForm.name.trim()}」。` });
+    setFeedback({ kind: 'ok', text: i18n.t('settings:capabilities.feedback.savedMcp', { name: mcpForm.name.trim() }) });
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '保存 MCP 服务失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.feedback.saveMcpFailed') });
   } finally {
     setSaving(false);
   }
@@ -175,9 +166,9 @@ async function runImportDiscoveredSkill(
     });
     setImportTarget(null);
     const poolPath = target.pool === 'bot' ? 'bot-skills/' : '.mbot/skills/';
-    setFeedback({ kind: 'ok', text: `已将技能「${target.item.name}」导入到 ${poolPath}` });
+    setFeedback({ kind: 'ok', text: i18n.t('settings:capabilities.feedback.importedSkill', { name: target.item.name, poolPath }) });
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '导入技能失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.feedback.importSkillFailed') });
   } finally {
     setImportingKey(null);
   }
@@ -191,10 +182,12 @@ async function runCheckSkillUpdates(setFeedback: (fb: CapabilityFeedback) => voi
     const updateCount = entries.filter((e) => e.status === 'update-available').length;
     setFeedback({
       kind: 'ok',
-      text: updateCount > 0 ? `检查完成：发现 ${updateCount} 个已导入技能有可用更新。` : '检查完成：已导入技能均为最新状态。',
+      text: updateCount > 0
+        ? i18n.t('settings:capabilities.feedback.updatesFound', { count: updateCount })
+        : i18n.t('settings:capabilities.feedback.updatesUpToDate'),
     });
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '检查技能更新失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.feedback.checkUpdatesFailed') });
   }
 }
 
@@ -202,10 +195,37 @@ async function runSyncSkillUpdate(item: AbstractCapabilityItem, setFeedback: (fb
   setFeedback(null);
   try {
     await daemonStore.syncSkillUpdate(item.id);
-    setFeedback({ kind: 'ok', text: `已将技能「${item.name}」同步至源目录最新版本。` });
+    setFeedback({ kind: 'ok', text: i18n.t('settings:capabilities.feedback.syncedSkill', { name: item.name }) });
   } catch (err) {
-    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : '同步技能更新失败。' });
+    setFeedback({ kind: 'danger', text: err instanceof Error ? err.message : i18n.t('settings:capabilities.feedback.syncSkillFailed') });
   }
+}
+
+function buildSkillEditForm(item: AbstractCapabilityItem): SkillFormState | null {
+  const raw = item.rawSkill;
+  if (!raw) return null;
+  return {
+    mode: 'edit',
+    id: raw.id,
+    name: raw.name,
+    description: raw.description,
+    content: raw.content ?? '',
+    pool: item.pool ?? raw.pool ?? 'global',
+    partnerId: '',
+  };
+}
+
+function buildMcpEditForm(item: AbstractCapabilityItem): McpFormState | null {
+  const raw = item.rawMcp;
+  if (!raw) return null;
+  return {
+    mode: 'edit',
+    name: raw.name,
+    transport: raw.transport,
+    command: raw.command ?? '',
+    argsText: (raw.args ?? []).join(' '),
+    url: raw.url ?? '',
+  };
 }
 
 function useCapabilitiesHubActions(activeCwd?: string) {
@@ -220,19 +240,8 @@ function useCapabilitiesHubActions(activeCwd?: string) {
   const [feedback, setFeedback] = useState<CapabilityFeedback>(null);
 
   const openEdit = (item: AbstractCapabilityItem): void => {
-    if (item.kind === 'skill' && item.rawSkill) {
-      setSkillForm({
-        mode: 'edit',
-        id: item.rawSkill.id,
-        name: item.rawSkill.name,
-        description: item.rawSkill.description,
-        content: item.rawSkill.content ?? '',
-        pool: item.pool ?? item.rawSkill.pool ?? 'global',
-        partnerId: '',
-      });
-    } else if (item.kind === 'mcp' && item.rawMcp) {
-      setMcpForm({ mode: 'edit', name: item.rawMcp.name, transport: item.rawMcp.transport, command: item.rawMcp.command ?? '', argsText: (item.rawMcp.args ?? []).join(' '), url: item.rawMcp.url ?? '' });
-    }
+    if (item.kind === 'skill') { const next = buildSkillEditForm(item); if (next) setSkillForm(next); }
+    else if (item.kind === 'mcp') { const next = buildMcpEditForm(item); if (next) setMcpForm(next); }
   };
 
   const removeItem = (item: AbstractCapabilityItem): void => {
@@ -307,107 +316,12 @@ function useCapabilitiesHubData(filterTab: CapabilityFilterTab, sourceFilter: Sk
   return { loading, activeCwd, partners, counts, skillSourceCounts, visible, refresh, checkingUpdates: updatesState.checkingSkillUpdates, syncingSkillId: updatesState.syncingSkillId };
 }
 
-function GroupKindIcon({ kind }: { readonly kind: CapabilityKind }) {
-  if (kind === 'skill') return <Sparkles size={13} aria-hidden="true" />;
-  if (kind === 'mcp') return <Server size={13} aria-hidden="true" />;
-  return <Cpu size={13} aria-hidden="true" />;
-}
-
-function SkillSourceSubfilterBar({
-  sourceFilter,
-  counts,
-  onSelect,
-}: {
-  readonly sourceFilter: SkillSourceFilter;
-  readonly counts: Record<SkillSourceFilter, number>;
-  readonly onSelect: (next: SkillSourceFilter) => void;
-}) {
-  const available = SKILL_SOURCE_FILTERS.filter((opt) => opt.id === 'all' || counts[opt.id] > 0);
-  if (available.length <= 2) return null;
-  return (
-    <div className="mbot-cap-subfilters" role="group" aria-label="按技能来源筛选">
-      <span className="mbot-cap-subfilter-label">来源</span>
-      {available.map((opt) => (
-        <button
-          key={opt.id}
-          type="button"
-          className={`mbot-cap-pill${sourceFilter === opt.id ? ' mbot-cap-pill--active' : ''}`}
-          aria-pressed={sourceFilter === opt.id}
-          onClick={() => onSelect(opt.id)}
-        >
-          <span>{opt.label}</span>
-          <span className="mbot-cap-pill__count">{counts[opt.id]}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-interface CapabilitiesGridBodyProps {
-  readonly items: readonly AbstractCapabilityItem[];
-  readonly grouped: boolean;
-  readonly importingKey: string | null;
-  readonly syncingSkillId: string | null;
-  readonly onInspect: (item: AbstractCapabilityItem) => void;
-  readonly onEdit: (item: AbstractCapabilityItem) => void;
-  readonly onDelete: (item: AbstractCapabilityItem) => void;
-  readonly onImportDiscovered: (item: AbstractCapabilityItem) => void;
-  readonly onSyncSkillUpdate: (item: AbstractCapabilityItem) => void;
-}
-
-function CapabilityCardList(props: Omit<CapabilitiesGridBodyProps, 'grouped'>) {
-  return (
-    <div className="mbot-cap-grid">
-      {props.items.map((item) => (
-        <AbstractCapabilityCard
-          key={item.key}
-          item={item}
-          importingKey={props.importingKey}
-          syncingSkillId={props.syncingSkillId}
-          onInspect={props.onInspect}
-          onEdit={props.onEdit}
-          onDelete={props.onDelete}
-          onImportDiscoveredSkill={props.onImportDiscovered}
-          onSyncSkillUpdate={props.onSyncSkillUpdate}
-        />
-      ))}
-    </div>
-  );
-}
-
-function CapabilitiesGridBody({ grouped, ...cardProps }: CapabilitiesGridBodyProps) {
-  if (cardProps.items.length === 0) {
-    return <div className="mbot-cap-empty">未找到匹配的能力条目；可切换分类、清空搜索词或新建 Skill / MCP。</div>;
-  }
-  if (!grouped) return <CapabilityCardList {...cardProps} />;
-  return (
-    <div className="mbot-cap-groups">
-      {GROUP_SECTIONS.map((sec) => {
-        const subset = cardProps.items.filter((item) => item.kind === sec.kind);
-        if (subset.length === 0) return null;
-        return (
-          <section key={sec.kind} className="mbot-cap-group" aria-label={sec.title}>
-            <div className="mbot-cap-group__head">
-              <div className="mbot-cap-group__title-wrap">
-                <GroupKindIcon kind={sec.kind} />
-                <h3 className="mbot-cap-group__title">{sec.title}</h3>
-                <Badge tone="neutral" size="xs" mono>{subset.length}</Badge>
-              </div>
-              <span className="mbot-cap-group__hint">{sec.hint}</span>
-            </div>
-            <CapabilityCardList {...cardProps} items={subset} />
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
 export interface CapabilitiesHubSectionProps {
   readonly initialTab?: CapabilitiesHubTab;
 }
 
 export function CapabilitiesHubSection({ initialTab = 'all' }: CapabilitiesHubSectionProps) {
+  const { t } = useTranslation('settings');
   const [filterTab, setFilterTab] = useState<CapabilitiesHubTab>(initialTab);
   const [sourceFilter, setSourceFilter] = useState<SkillSourceFilter>('all');
   const [query, setQuery] = useState('');
@@ -415,11 +329,11 @@ export function CapabilitiesHubSection({ initialTab = 'all' }: CapabilitiesHubSe
   const act = useCapabilitiesHubActions(data.activeCwd);
 
   const tabOptions: readonly SegmentedOption<CapabilitiesHubTab>[] = [
-    { value: 'all', label: `全部 (${data.counts.all})` },
-    { value: 'skill', label: `技能包 (${data.counts.skill})` },
-    { value: 'mcp', label: `MCP (${data.counts.mcp})` },
-    { value: 'runtime', label: `受管引擎 (${data.counts.runtime})` },
-    { value: 'plugins', label: '插件' },
+    { value: 'all', label: t('capabilities.tabs.all', { count: data.counts.all }) },
+    { value: 'skill', label: t('capabilities.tabs.skill', { count: data.counts.skill }) },
+    { value: 'mcp', label: t('capabilities.tabs.mcp', { count: data.counts.mcp }) },
+    { value: 'runtime', label: t('capabilities.tabs.runtime', { count: data.counts.runtime }) },
+    { value: 'plugins', label: t('capabilities.tabs.plugins') },
   ];
   const handleSelectTab = (next: CapabilitiesHubTab): void => {
     setFilterTab(next);
@@ -432,9 +346,9 @@ export function CapabilitiesHubSection({ initialTab = 'all' }: CapabilitiesHubSe
       {act.feedback ? <div className={`mbot-cap-banner${act.feedback.kind === 'danger' ? ' mbot-cap-banner--danger' : ''}`} role="status">{act.feedback.text}</div> : null}
       <div className="mbot-cap-toolbar">
         <div className="mbot-cap-filterbar">
-          <SegmentedControl size="sm" ariaLabel="能力分类过滤" options={tabOptions} value={filterTab} onChange={handleSelectTab} />
+          <SegmentedControl size="sm" ariaLabel={t('capabilities.tabs.filterAria')} options={tabOptions} value={filterTab} onChange={handleSelectTab} />
           <div className="mbot-cap-filterbar__search">
-            <Input size="sm" value={query} placeholder="搜索能力名称、ID、描述或关联伙伴…" aria-label="搜索能力库" leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />} trailing={query ? <Button type="button" variant="ghost" size="xs" iconOnly aria-label="清空能力搜索" onClick={() => setQuery('')}><X size={12} /></Button> : null} onChange={(e) => setQuery(e.target.value)} />
+            <Input size="sm" value={query} placeholder={t('capabilities.tabs.searchPlaceholder')} aria-label={t('capabilities.tabs.searchAria')} leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />} trailing={query ? <Button type="button" variant="ghost" size="xs" iconOnly aria-label={t('capabilities.tabs.clearSearchAria')} onClick={() => setQuery('')}><X size={12} /></Button> : null} onChange={(e) => setQuery(e.target.value)} />
           </div>
         </div>
         {filterTab === 'skill' ? <SkillSourceSubfilterBar sourceFilter={sourceFilter} counts={data.skillSourceCounts} onSelect={setSourceFilter} /> : null}

@@ -1,11 +1,13 @@
 /**
- * Purpose: Cindy-style「智能路由」detail pane with 3-column SmartRouteTopologyGraph, inline「试一下」dry-run preview, and SmartRouteEditor modal.
+ * Purpose: Cindy-style Smart Routes detail pane with 3-column SmartRouteTopologyGraph, inline dry-run preview, and SmartRouteEditor modal.
  * Context: Rendered inside EnginesSettingsSection's right detail pane when `{ kind: 'smart-routes' }` is selected on the left rail.
  * Exports/Usage: Export SmartRoutesDetailPane from './SmartRoutesDetailPane.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SmartRouteTopologyGraph.tsx, ./SmartRouteDryRunPanel.tsx, ./SmartRouteEditor.tsx.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Play, Plus, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
@@ -60,42 +62,41 @@ export interface SmartRoutesDetailPaneProps {
 }
 
 function SmartRoutesHeader() {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-sr-head">
       <div className="mbot-sr-head__title-row">
         <span className="mbot-sr-head__icon" aria-hidden="true"><Sparkles size={15} /></span>
-        <h3 className="mbot-pd-head__title">智能路由</h3>
+        <h3 className="mbot-pd-head__title">{t('routes.detailPane.title')}</h3>
       </div>
-      <p className="mbot-sr-head__desc">
-        把模型供应商里已有的几个来源合成一个可选项。选模型时在「智能路由」里选它，由 MBot 决定这次用哪个来源。
-      </p>
+      <p className="mbot-sr-head__desc">{t('routes.detailPane.desc')}</p>
     </div>
   );
 }
 
 function FlowGraphHeader({ hasAccountsColumn }: { readonly hasAccountsColumn: boolean }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-sr-card__head">
       <div>
-        <h4 className="mbot-sr-card__title">现在怎么走</h4>
+        <h4 className="mbot-sr-card__title">{t('routes.detailPane.flowTitle')}</h4>
         <p className="mbot-sr-card__desc">
-          {hasAccountsColumn
-            ? '从左到右：路由 → 来源 → 账号池。悬停任意节点高亮整条链路，点路由可编辑。'
-            : '从左到右：走哪个路由，落到哪个来源。点路由可以修改。'}
+          {hasAccountsColumn ? t('routes.detailPane.flowDesc3Col') : t('routes.detailPane.flowDesc2Col')}
         </p>
       </div>
       <div className="mbot-sr-legend" aria-hidden="true">
-        <span className="mbot-sr-legend__item"><span className="mbot-sr-legend__line mbot-sr-legend__line--solid" /><span>主选</span></span>
-        <span className="mbot-sr-legend__item"><span className="mbot-sr-legend__line mbot-sr-legend__line--dashed" /><span>备用 / 回退</span></span>
+        <span className="mbot-sr-legend__item"><span className="mbot-sr-legend__line mbot-sr-legend__line--solid" /><span>{t('routes.detailPane.legendPrimary')}</span></span>
+        <span className="mbot-sr-legend__item"><span className="mbot-sr-legend__line mbot-sr-legend__line--dashed" /><span>{t('routes.detailPane.legendFallback')}</span></span>
       </div>
     </div>
   );
 }
 
 function RouteTierPills({ route }: { readonly route: SmartRouteRecord }) {
+  const { t } = useTranslation('providers');
   if (route.strategy !== 'auto' || route.sources.length === 0) return null;
   return (
-    <span className="mbot-sr-route-row__tiers" aria-label="来源档位">
+    <span className="mbot-sr-route-row__tiers" aria-label={t('routes.detailPane.tiersAria')}>
       {route.sources.map((src) => {
         const tier = inferDefaultSmartRouteSourceTier(src);
         return (
@@ -136,7 +137,7 @@ function collectUnavailableRouteSources(
       source,
       index,
       providerLabel: resolveTopologySourceProviderLabel(source, catalog, claudeProviders, agyApiProviders),
-      statusLabel: deleted ? '供应商已删除' : formatSourceOfflineLabel(availability),
+      statusLabel: deleted ? i18n.t('providers:routes.offline.providerDeleted') : formatSourceOfflineLabel(availability),
       deleted,
     });
   });
@@ -154,6 +155,7 @@ function RouteOfflineSourcesStrip({
   readonly removingSourceKey: string | null;
   readonly onRemoveSource: (sourceIndex: number) => void;
 }) {
+  const { t } = useTranslation('providers');
   if (items.length === 0) return null;
   return (
     <div className="mbot-sr-route-offline-strip" data-testid="route-offline-sources">
@@ -168,11 +170,11 @@ function RouteOfflineSourcesStrip({
               type="button"
               className="mbot-sr-route-offline-chip__remove"
               data-testid="route-remove-offline-source-btn"
-              aria-label={`从路由「${route.name}」移除失效来源 ${item.source.modelId}`}
+              aria-label={t('routes.detailPane.removeOfflineAria', { routeName: route.name, modelId: item.source.modelId })}
               disabled={removingSourceKey !== null}
               onClick={() => onRemoveSource(item.index)}
             >
-              {busyThis ? '移除中...' : '移除'}
+              {busyThis ? t('common.actions.removing') : t('common.actions.remove')}
             </button>
           </div>
         );
@@ -211,6 +213,7 @@ function RouteSourceWeightsBar(props: {
   readonly saving: boolean;
   readonly onSaveSources: (nextSources: SmartRouteSource[]) => void;
 }) {
+  const { t } = useTranslation('providers');
   const { route, catalog, claudeProviders, agyApiProviders, saving, onSaveSources } = props;
   const [draftWeights, setDraftWeights] = useState<number[]>(() => route.sources.map((s) => clampSmartRouteWeight(s.weight)));
   const sourceSig = route.sources.map((s) => `${buildSourceKey(s)}:${clampSmartRouteWeight(s.weight)}`).join(',');
@@ -234,7 +237,7 @@ function RouteSourceWeightsBar(props: {
           onChange={(nextW) => setDraftWeights((prev) => prev.map((v, i) => (i === idx ? nextW : v)))}
         />
       ))}
-      {dirty ? <Button type="button" variant="secondary" size="xs" disabled={saving} onClick={handleSave}>{saving ? '保存中...' : '保存权重'}</Button> : null}
+      {dirty ? <Button type="button" variant="secondary" size="xs" disabled={saving} onClick={handleSave}>{saving ? t('routes.detailPane.saving') : t('routes.detailPane.saveWeights')}</Button> : null}
     </div>
   );
 }
@@ -244,10 +247,11 @@ function RouteAutoPriorityStrip({ route, saving, onChangePreset }: {
   readonly saving: boolean;
   readonly onChangePreset: (next: SmartRoutePriorityPreset) => void;
 }) {
+  const { t } = useTranslation('providers');
   if (route.strategy !== 'auto') return null;
   return (
     <div className="mbot-sr-route-offline-strip" style={{ gap: 8, paddingTop: 7, paddingBottom: 7 }} data-testid={`route-priority-strip-${route.id}`}>
-      <span className="mbot-sr-dryrun-card__label">调度预设</span>
+      <span className="mbot-sr-dryrun-card__label">{t('routes.detailPane.priorityStripLabel')}</span>
       <SmartRoutePriorityPresetSelector value={normalizeSmartRoutePriorityPreset(route.priorityPreset)} disabled={saving} showHint={false} onChange={onChangePreset} />
     </div>
   );
@@ -259,6 +263,7 @@ function RouteRowTriggerButton(props: {
   readonly availabilityCtx: ProviderAvailabilityContext;
   readonly onEdit: () => void;
 }) {
+  const { t } = useTranslation('providers');
   const { route, strategy, availabilityCtx, onEdit } = props;
   const primaryEffort = route.sources[0]?.effortLevel;
   const customEffortCount = route.sources.filter((s) => Boolean(s.effortLevel)).length;
@@ -277,9 +282,9 @@ function RouteRowTriggerButton(props: {
         <RouteTierPills route={route} />
         {customWeightCount > 0 ? <Badge tone="neutral" size="xs">{formatSmartRouteWeightBadge(route.sources[0]?.weight)}</Badge> : null}
         {availSummary.summaryLabel ? <span className="mbot-sr-route-offline-meta">{availSummary.summaryLabel}</span> : null}
-        {primaryEffort ? <Badge tone="info" size="xs">{`思考 ${formatRouteEffortLabel(primaryEffort)}`}</Badge>
-          : customEffortCount > 0 ? <Badge tone="neutral" size="xs">{`${customEffortCount} 源设思考`}</Badge> : null}
-        <span className="mbot-sr-route-row__count">{`${route.sources.length} 个来源`}</span>
+        {primaryEffort ? <Badge tone="info" size="xs">{t('routes.detailPane.effortBadge', { effort: formatRouteEffortLabel(primaryEffort) })}</Badge>
+          : customEffortCount > 0 ? <Badge tone="neutral" size="xs">{t('routes.detailPane.customEffortSources', { count: customEffortCount })}</Badge> : null}
+        <span className="mbot-sr-route-row__count">{t('routes.topology.sourceCount', { count: route.sources.length })}</span>
         <ChevronRight size={14} className="mbot-sr-route-row__chevron" />
       </span>
     </button>
@@ -297,6 +302,7 @@ export function RouteRowItem(props: {
   readonly onRemoveSource?: (sourceIndex: number) => void;
   readonly onSaveRoute?: (route: SmartRouteRecord, patch: { readonly priorityPreset?: SmartRoutePriorityPreset; readonly sources?: readonly SmartRouteSource[] }) => void;
 }) {
+  const { t } = useTranslation('providers');
   const { route, availabilityCtx, catalog = [], claudeProviders = [], agyApiProviders = [], removingSourceKey = null, onEdit, onRemoveSource, onSaveRoute } = props;
   const [savingInline, setSavingInline] = useState(false);
   const strategy = route.strategy === 'auto' ? 'auto' : 'ordered';
@@ -317,8 +323,8 @@ export function RouteRowItem(props: {
     <div className="mbot-sr-route-item" role="listitem">
       <div className="mbot-sr-route-row-shell">
         <RouteRowTriggerButton route={route} strategy={strategy} availabilityCtx={availabilityCtx} onEdit={onEdit} />
-        <button type="button" className="mbot-sr-try-btn" disabled={dryRun.loading} aria-label={`试一下 ${route.name}`} onClick={() => void dryRun.run()}>
-          <Play size={11} /><span>{dryRun.loading ? '试算中...' : '试一下'}</span>
+        <button type="button" className="mbot-sr-try-btn" disabled={dryRun.loading} aria-label={t('routes.detailPane.tryAria', { name: route.name })} onClick={() => void dryRun.run()}>
+          <Play size={11} /><span>{dryRun.loading ? t('routes.dryRun.running') : t('routes.dryRun.tryBtn')}</span>
         </button>
       </div>
       <RouteAutoPriorityStrip route={route} saving={savingInline} onChangePreset={(next) => void commitPatch({ priorityPreset: next })} />
@@ -342,23 +348,24 @@ function RoutesListCard(props: {
   readonly onRemoveSource: (route: SmartRouteRecord, sourceIndex: number) => void;
   readonly onSaveRoute: (route: SmartRouteRecord, patch: { readonly priorityPreset?: SmartRoutePriorityPreset; readonly sources?: readonly SmartRouteSource[] }) => void;
 }) {
+  const { t } = useTranslation('providers');
   const { routes, onCreateNew, onCreatePreset, onEditRoute, onRemoveSource, onSaveRoute } = props;
   const existingNames = new Set(routes.map((r) => r.name.trim()));
   const missingPresets = SMART_ROUTE_PRESETS.filter((p) => !existingNames.has(p.name));
   return (
-    <section className="mbot-sr-card" aria-label="智能路由列表">
+    <section className="mbot-sr-card" aria-label={t('routes.detailPane.routesListAria')}>
       <div className="mbot-sr-card__head">
         <div className="mbot-sr-card__title-row">
-          <h4 className="mbot-sr-card__title">路由</h4>
+          <h4 className="mbot-sr-card__title">{t('routes.detailPane.routesCardTitle')}</h4>
           <Badge tone="neutral" size="xs">{`${routes.length}`}</Badge>
         </div>
-        <Button type="button" variant="secondary" size="xs" onClick={onCreateNew}><Plus size={12} /><span>新建路由</span></Button>
+        <Button type="button" variant="secondary" size="xs" onClick={onCreateNew}><Plus size={12} /><span>{t('routes.detailPane.newRoute')}</span></Button>
       </div>
       {routes.length === 0 ? (
         <div className="mbot-sr-list-empty">
-          <span>暂无自定义路由，可快速创建推荐路由或新建自定义路由：</span>
+          <span>{t('routes.detailPane.emptyRoutesHint')}</span>
           <div className="mbot-sr-quick-presets">
-            {SMART_ROUTE_PRESETS.map((p) => <Button key={p.id} type="button" variant="secondary" size="xs" onClick={() => onCreatePreset(p)}><Sparkles size={11} /><span>{`创建「${p.name}」`}</span></Button>)}
+            {SMART_ROUTE_PRESETS.map((p) => <Button key={p.id} type="button" variant="secondary" size="xs" onClick={() => onCreatePreset(p)}><Sparkles size={11} /><span>{t('routes.detailPane.createPreset', { name: p.name })}</span></Button>)}
           </div>
         </div>
       ) : (
@@ -370,7 +377,7 @@ function RoutesListCard(props: {
       )}
       {routes.length > 0 && missingPresets.length > 0 ? (
         <div className="mbot-sr-quick-presets mbot-sr-quick-presets--inline">
-          <span className="mbot-sr-presets__label">快速添加推荐路由：</span>
+          <span className="mbot-sr-presets__label">{t('routes.detailPane.quickAddPresets')}</span>
           {missingPresets.map((p) => <button key={p.id} type="button" className="mbot-sr-preset-chip" onClick={() => onCreatePreset(p)}><Plus size={11} /><span>{p.name}</span></button>)}
         </div>
       ) : null}
@@ -396,9 +403,9 @@ function useSmartRoutesPaneState() {
     try {
       const nextSources = route.sources.filter((_, idx) => idx !== sourceIndex);
       await daemonStore.upsertSmartRoute(buildSmartRoutePriorityUpsertPayload(route, { sources: nextSources }));
-      setFeedback(`已从路由「${route.name}」移除失效来源。`);
+      setFeedback(i18n.t('providers:routes.detailPane.removedOfflineSource', { name: route.name }));
     } catch (err) {
-      showErr(err instanceof Error ? err.message : '移除失效来源失败。');
+      showErr(err instanceof Error ? err.message : i18n.t('providers:routes.detailPane.removeOfflineSourceFailed'));
     } finally {
       setRemovingSourceKey(null);
     }
@@ -410,15 +417,16 @@ function useSmartRoutesPaneState() {
     setErrorFeedback(null);
     try {
       await daemonStore.upsertSmartRoute(buildSmartRoutePriorityUpsertPayload(route, patch));
-      setFeedback(`已更新路由「${route.name}」配置。`);
+      setFeedback(i18n.t('providers:routes.detailPane.updatedRoute', { name: route.name }));
     } catch (err) {
-      showErr(err instanceof Error ? err.message : '更新路由配置失败。');
+      showErr(err instanceof Error ? err.message : i18n.t('providers:routes.detailPane.updateRouteFailed'));
     }
   };
   return { editorOpen, setEditorOpen, editingRoute, initialPreset, feedback, errorFeedback, removingSourceKey, openCreate, openEdit, showOk, showErr, removeOfflineSource, saveRouteInlinePatch };
 }
 
 export function SmartRoutesDetailPane(props: SmartRoutesDetailPaneProps = {}) {
+  const { t } = useTranslation('providers');
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog);
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
@@ -435,13 +443,13 @@ export function SmartRoutesDetailPane(props: SmartRoutesDetailPaneProps = {}) {
   const routesById = useMemo(() => new Map(smartRoutes.map((r) => [r.id, r])), [smartRoutes]);
 
   return (
-    <div className="mbot-pd-pane mbot-sr-pane" aria-label="智能路由配置">
+    <div className="mbot-pd-pane mbot-sr-pane" aria-label={t('routes.detailPane.paneAria')}>
       <SmartRoutesHeader />
       {s.errorFeedback ? <div className="mbot-sidebar-error" role="alert">{s.errorFeedback}</div> : null}
       {s.feedback ? <div className="mbot-eng-feedback mbot-eng-feedback--ok">{s.feedback}</div> : null}
-      <section className="mbot-sr-card" aria-label="现在怎么走">
+      <section className="mbot-sr-card" aria-label={t('routes.detailPane.flowTitle')}>
         <FlowGraphHeader hasAccountsColumn={layout.hasAccountsColumn} />
-        {smartRoutes.length === 0 ? <div className="mbot-sr-graph-empty">暂无路由连线。点击「新建路由」或下方推荐预设（如「伙伴模型」「辅助模型」）后，这里会实时展示路由到来源的连接拓扑图。</div>
+        {smartRoutes.length === 0 ? <div className="mbot-sr-graph-empty">{t('routes.detailPane.emptyGraph')}</div>
           : <SmartRouteTopologyGraph layout={layout} routesById={routesById} onClickRoute={s.openEdit} />}
       </section>
       <RoutesListCard
@@ -454,8 +462,8 @@ export function SmartRoutesDetailPane(props: SmartRoutesDetailPaneProps = {}) {
         open={s.editorOpen} editingRoute={s.editingRoute} initialPreset={s.initialPreset} catalog={modelsCatalog.models}
         providers={claudeProviders} activeProviderId={activeClaudeProviderId} agyAccounts={agyAccounts} agyApiProviders={agyApiProviders} agyStatus={agyStatus}
         onClose={() => s.setEditorOpen(false)}
-        onSaved={(saved) => { s.setEditorOpen(false); s.showOk(`已保存智能路由「${saved.name}」（${saved.sources.length} 个来源）。`); }}
-        onDeleted={() => { s.setEditorOpen(false); s.showOk('已删除智能路由。'); }}
+        onSaved={(saved) => { s.setEditorOpen(false); s.showOk(t('routes.detailPane.savedRoute', { name: saved.name, count: saved.sources.length })); }}
+        onDeleted={() => { s.setEditorOpen(false); s.showOk(t('routes.detailPane.deletedRoute')); }}
       />
     </div>
   );

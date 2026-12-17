@@ -1,23 +1,22 @@
 /**
- * Purpose: Cindy-style「伙伴的模型」section with「默认模型」(plus collapsible aux/passive defaults) and「单独设置的伙伴」override picker.
+ * Purpose: Cindy-style Partner Models section with Default Model (plus collapsible aux/passive defaults) and Partner Overrides picker.
  * Context: Rendered directly beneath the routes list in SmartRoutesDetailPane; persists via daemonStore.saveSettings and fetchPartnerDetail+savePartner.
  * Exports/Usage: Export SmartRoutesDefaultsSection and SmartRoutesDefaultsSectionProps from './SmartRoutesDefaultsSection.tsx'.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/UnifiedModelSelector.tsx, ./SmartRoutesPassiveControls.tsx.
+ * Prerequisites: React 19, lucide-react, react-i18next, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/UnifiedModelSelector.tsx, ./SmartRoutesPassiveControls.tsx.
  */
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RefreshCw, RotateCcw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge } from '../../components/ui/index.ts';
-import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import {
-  extractSmartRouteId,
-  normalizeWorkbenchSettings,
-  type CatalogModelEntry,
-  type HarnessId,
-  type ModelTier,
-  type PartnerDetailRecord,
-  type PassiveModelsConfig,
-  type RegisteredPartnerRecord,
-  type SmartRouteRecord,
+import { useDaemonStore } from '../../store/daemonStore.ts';
+import type {
+  CatalogModelEntry,
+  HarnessId,
+  ModelTier,
+  PartnerDetailRecord,
+  PassiveModelsConfig,
+  RegisteredPartnerRecord,
+  SmartRouteRecord,
 } from '../../types/index.ts';
 import { UnifiedModelSelector, type UnifiedModelSelectionPatch } from '../model-selector/UnifiedModelSelector.tsx';
 import { isDefaultPartnerId } from '../partners/partnerEditorModel.ts';
@@ -25,33 +24,25 @@ import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import { getPartnerDisplayName, getPartnerInitial } from '../sidebar/sidebarSelectors.ts';
 import { formatPassiveSummary, isClaudeHarnessAvailable } from './providerAvailability.ts';
 import { resolveEffectivePartnerModelDisplay } from './smartRoutesModel.ts';
-import { consumeSmartRoutesFocusPartnerId, subscribeProviderNavTarget } from './providerNavTarget.ts';
+import {
+  DefaultModelAssignmentRow,
+  PartnersOverrideEmptyRow,
+  partitionPartnersForOverrides,
+  resolveAuxSummaryLabel,
+  useDefaultModelMutations,
+  useFocusNavigatedPartner,
+  usePartnerOverrideMutations,
+  useSettingsModelDefaults,
+} from './SmartRoutesDefaultsHelpers.tsx';
 import {
   AddPartnerOverridePicker,
   DefaultPassiveModelsRow,
   PartnerPassiveModelsBar,
-  executeResetPartnerOverride,
-  executeSaveDefaultPassive,
-  executeSaveDefaultSlot,
-  executeSavePartnerOverride,
-  executeSavePartnerPassive,
-  hasPersistedPartnerOverride,
-  type FallbackDefaultsState,
 } from './SmartRoutesPassiveControls.tsx';
 
 export interface SmartRoutesDefaultsSectionProps {
   readonly onFeedback?: (message: string) => void;
   readonly onError?: (message: string | null) => void;
-}
-
-interface DefaultModelAssignmentRowProps {
-  readonly title: string;
-  readonly description: string;
-  readonly engine: HarnessId;
-  readonly modelId: string | null;
-  readonly inheritLabel: string;
-  readonly saving: boolean;
-  readonly onSelect: (patch: UnifiedModelSelectionPatch) => void;
 }
 
 interface DefaultModelsCardProps {
@@ -103,74 +94,10 @@ interface PartnersOverrideCardProps {
   readonly onResetPartner: (p: RegisteredPartnerRecord, name: string) => void;
 }
 
-function resolveAuxSummaryLabel(
-  auxModel: string | null,
-  smartRoutes: readonly SmartRouteRecord[],
-  catalog: readonly CatalogModelEntry[],
-): string {
-  const clean = auxModel?.trim();
-  if (!clean) return '跟随默认';
-  const routeId = extractSmartRouteId(clean);
-  if (routeId) {
-    const route = smartRoutes.find((r) => r.id === routeId);
-    return `✨ ${route?.name.trim() || routeId}`;
-  }
-  return catalog.find((m) => m.id === clean)?.name.trim() || clean;
-}
-
-function useSettingsModelDefaults() {
-  const settings = useDaemonStore((s) => s.settings);
-  const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
-  const [fallbackDefaults, setFallbackDefaults] = useState<FallbackDefaultsState>({});
-
-  useEffect(() => {
-    if (settings.updatedAt) return;
-    let alive = true;
-    void fetch(`${daemonBaseUrl}/api/settings`, { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: { ok?: boolean; data?: unknown } | null) => {
-        if (!alive || !body?.ok || !body.data) return;
-        const n = normalizeWorkbenchSettings(body.data);
-        setFallbackDefaults({ defaultStartupModel: n.defaultStartupModel ?? null, defaultAuxModel: n.defaultAuxModel ?? null, defaultPassiveModels: n.defaultPassiveModels ?? null });
-      })
-      .catch(() => null);
-    return () => { alive = false; };
-  }, [daemonBaseUrl, settings.updatedAt]);
-
-  const useStore = Boolean(settings.updatedAt);
-  return {
-    defaultHarness: settings.defaultHarness,
-    startupModel: useStore ? (settings.defaultStartupModel ?? null) : (fallbackDefaults.defaultStartupModel ?? settings.defaultStartupModel ?? null),
-    auxModel: useStore ? (settings.defaultAuxModel ?? null) : (fallbackDefaults.defaultAuxModel ?? settings.defaultAuxModel ?? null),
-    passiveModels: useStore ? (settings.defaultPassiveModels ?? null) : (fallbackDefaults.defaultPassiveModels ?? settings.defaultPassiveModels ?? null),
-    setFallbackDefaults,
-  };
-}
-
-function DefaultModelAssignmentRow({
-  title, description, engine, modelId, inheritLabel, saving, onSelect,
-}: DefaultModelAssignmentRowProps) {
-  return (
-    <div className="mbot-sr-default-row">
-      <div className="mbot-sr-default-row__left">
-        <div className="mbot-sr-default-row__info">
-          <span className="mbot-sr-default-row__title">{title}</span>
-          <span className="mbot-sr-default-row__desc">{description}</span>
-        </div>
-      </div>
-      <div className="mbot-sr-default-row__control">
-        <UnifiedModelSelector
-          engine={engine} engineFilter="all" modelId={modelId} allowNull compact align="right" placement="bottom"
-          disabled={saving} inheritTriggerLabel={inheritLabel} inheritOptionLabel={inheritLabel} onChange={onSelect}
-        />
-      </div>
-    </div>
-  );
-}
-
 function AdvancedDefaultsCollapse({
   defaultHarness, auxModel, passiveModels, smartRoutes, catalog, claudeAvailable, savingKey, onSaveAux, onSavePassive,
 }: Pick<DefaultModelsCardProps, 'defaultHarness' | 'auxModel' | 'passiveModels' | 'smartRoutes' | 'catalog' | 'claudeAvailable' | 'savingKey' | 'onSaveAux' | 'onSavePassive'>) {
+  const { t } = useTranslation('providers');
   const [expanded, setExpanded] = useState(false);
   const auxSummary = resolveAuxSummaryLabel(auxModel, smartRoutes, catalog);
   const passiveSummary = formatPassiveSummary(passiveModels, claudeAvailable);
@@ -178,17 +105,17 @@ function AdvancedDefaultsCollapse({
   return (
     <div className="mbot-sr-sub-section">
       <button type="button" className="mbot-sr-sub-toggle" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-        <span className="mbot-sr-sub-toggle__label">辅助模型与默认被动模型</span>
+        <span className="mbot-sr-sub-toggle__label">{t('routes.defaults.auxAndPassiveToggle')}</span>
         <span className="mbot-sr-sub-toggle__right">
-          <span className="mbot-sr-sub-toggle__summary">{`辅助: ${auxSummary} · 被动: ${passiveSummary}`}</span>
+          <span className="mbot-sr-sub-toggle__summary">{t('routes.defaults.auxAndPassiveSummary', { aux: auxSummary, passive: passiveSummary })}</span>
           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
       </button>
       {expanded ? (
         <div className="mbot-sr-sub-body">
           <DefaultModelAssignmentRow
-            title="辅助模型" description="后台清洗、摘要与轻量辅助任务使用" engine={defaultHarness}
-            modelId={auxModel} inheritLabel="跟随默认模型" saving={savingKey === 'aux'} onSelect={onSaveAux}
+            title={t('routes.defaults.auxTitle')} description={t('routes.defaults.auxDesc')} engine={defaultHarness}
+            modelId={auxModel} inheritLabel={t('routes.defaults.followDefaultModel')} saving={savingKey === 'aux'} onSelect={onSaveAux}
           />
           <DefaultPassiveModelsRow
             passiveModels={passiveModels} catalog={catalog} saving={savingKey === 'passive'} showClaude={claudeAvailable}
@@ -201,27 +128,28 @@ function AdvancedDefaultsCollapse({
 }
 
 function DefaultModelsCard(props: DefaultModelsCardProps) {
+  const { t } = useTranslation('providers');
   const { defaultHarness, startupModel, savingKey, refreshing, onRefresh, onSaveStartup } = props;
   return (
-    <section className="mbot-sr-card mbot-sr-card--flush" aria-label="默认模型">
+    <section className="mbot-sr-card mbot-sr-card--flush" aria-label={t('routes.defaults.defaultModelAria')}>
       <div className="mbot-sr-default-row mbot-sr-default-row--primary">
         <div className="mbot-sr-default-row__left">
           <div className="mbot-sr-default-row__info">
-            <span className="mbot-sr-default-row__title">默认模型</span>
-            <span className="mbot-sr-default-row__desc">伙伴默认都用它，新建的和从别的电脑接过来的伙伴也用它。</span>
+            <span className="mbot-sr-default-row__title">{t('routes.defaults.defaultModelTitle')}</span>
+            <span className="mbot-sr-default-row__desc">{t('routes.defaults.defaultModelDesc')}</span>
           </div>
         </div>
         <div className="mbot-sr-default-row__control">
           <button
-            type="button" className="mbot-sr-refresh-btn" aria-label="刷新可用模型与智能路由"
-            title="刷新可用模型与智能路由" disabled={refreshing} onClick={onRefresh}
+            type="button" className="mbot-sr-refresh-btn" aria-label={t('routes.defaults.refreshBtnAria')}
+            title={t('routes.defaults.refreshBtnAria')} disabled={refreshing} onClick={onRefresh}
           >
             <RefreshCw size={13} className={refreshing ? 'mbot-sr-spin' : undefined} />
           </button>
           <UnifiedModelSelector
             engine={defaultHarness} engineFilter="all" modelId={startupModel} allowNull compact align="right"
-            placement="bottom" disabled={savingKey === 'startup'} inheritTriggerLabel="跟随系统默认"
-            inheritOptionLabel="跟随系统默认" onChange={onSaveStartup}
+            placement="bottom" disabled={savingKey === 'startup'} inheritTriggerLabel={t('routes.defaults.followSystemDefault')}
+            inheritOptionLabel={t('routes.defaults.followSystemDefault')} onChange={onSaveStartup}
           />
         </div>
       </div>
@@ -231,6 +159,7 @@ function DefaultModelsCard(props: DefaultModelsCardProps) {
 }
 
 function PartnerOverrideRow(props: PartnerOverrideRowProps) {
+  const { t } = useTranslation('providers');
   const {
     partner, partnerPassiveModels, globalDefaultPassive, displayName, startupModel,
     smartRoutes, catalog, claudeAvailable, saving, onSelectActive, onChangePassiveAgy, onChangePassiveClaude, onReset,
@@ -248,8 +177,8 @@ function PartnerOverrideRow(props: PartnerOverrideRowProps) {
           <div className="mbot-sr-default-row__info">
             <div className="mbot-sr-default-row__title-line">
               <span className="mbot-sr-default-row__title">{displayName}</span>
-              {isDefault ? <Badge tone="accent" size="xs">默认</Badge> : null}
-              {partner.readOnly ? <Badge tone="outline" size="xs">只读</Badge> : null}
+              {isDefault ? <Badge tone="accent" size="xs">{t('routes.defaults.defaultBadge')}</Badge> : null}
+              {partner.readOnly ? <Badge tone="outline" size="xs">{t('routes.defaults.readOnlyBadge')}</Badge> : null}
             </div>
             <span className="mbot-sr-default-row__desc" title={effective.hint}>{effective.hint}</span>
           </div>
@@ -259,11 +188,11 @@ function PartnerOverrideRow(props: PartnerOverrideRowProps) {
             engine={partner.defaultHarness} engineFilter="all" modelId={effective.modelId}
             effortLevel={partner.defaultEffort ?? null} ultracode={Boolean(partner.ultracode)}
             allowNull compact align="right" placement="top" disabled={isDisabled}
-            inheritTriggerLabel="跟随默认模型" inheritOptionLabel="跟随默认模型" onChange={onSelectActive}
+            inheritTriggerLabel={t('routes.defaults.followDefaultModel')} inheritOptionLabel={t('routes.defaults.followDefaultModel')} onChange={onSelectActive}
           />
           {!partner.readOnly ? (
-            <button type="button" className="mbot-sr-reset-btn" title={`将「${displayName}」恢复为默认模型`} disabled={saving} onClick={onReset}>
-              <RotateCcw size={12} /><span>恢复默认</span>
+            <button type="button" className="mbot-sr-reset-btn" title={t('routes.defaults.resetPartnerTitle', { name: displayName })} disabled={saving} onClick={onReset}>
+              <RotateCcw size={12} /><span>{t('common.actions.resetDefault')}</span>
             </button>
           ) : null}
         </div>
@@ -276,31 +205,8 @@ function PartnerOverrideRow(props: PartnerOverrideRowProps) {
   );
 }
 
-function PartnersOverrideEmptyRow({
-  partners, unoverriddenPartners, onAddOverride,
-}: {
-  readonly partners: readonly RegisteredPartnerRecord[];
-  readonly unoverriddenPartners: readonly RegisteredPartnerRecord[];
-  readonly onAddOverride: (partnerId: string) => void;
-}) {
-  return (
-    <div className="mbot-sr-default-row">
-      <div className="mbot-sr-default-row__left">
-        <div className="mbot-sr-default-row__info">
-          <span className="mbot-sr-default-row__title">为一位伙伴单独设置</span>
-          <span className="mbot-sr-default-row__desc">
-            {partners.length === 0 ? '暂无已注册伙伴，创建或同步伙伴后即可单独设置。' : '现在所有伙伴都用默认模型。'}
-          </span>
-        </div>
-      </div>
-      <div className="mbot-sr-default-row__control">
-        <AddPartnerOverridePicker partners={partners} unoverriddenPartners={unoverriddenPartners} onAddOverride={onAddOverride} />
-      </div>
-    </div>
-  );
-}
-
 function PartnersOverrideCard(props: PartnersOverrideCardProps) {
+  const { t } = useTranslation('providers');
   const {
     partners, overriddenPartners, unoverriddenPartners, partnerDetailsById, startupModel, globalDefaultPassive,
     smartRoutes, catalog, claudeAvailable, savingPartnerId, onAddOverride, onSelectPartnerActive, onSavePartnerPassive, onResetPartner,
@@ -308,8 +214,8 @@ function PartnersOverrideCard(props: PartnersOverrideCardProps) {
 
   return (
     <div className="mbot-sr-overrides-block">
-      <h5 className="mbot-sr-subhead">单独设置的伙伴</h5>
-      <section className="mbot-sr-card mbot-sr-card--flush" aria-label="单独设置的伙伴">
+      <h5 className="mbot-sr-subhead">{t('routes.defaults.overriddenPartnersTitle')}</h5>
+      <section className="mbot-sr-card mbot-sr-card--flush" data-partner-overrides-card="true" aria-label={t('routes.defaults.overriddenPartnersTitle')}>
         {overriddenPartners.length === 0 ? (
           <PartnersOverrideEmptyRow partners={partners} unoverriddenPartners={unoverriddenPartners} onAddOverride={onAddOverride} />
         ) : (
@@ -331,7 +237,7 @@ function PartnersOverrideCard(props: PartnersOverrideCardProps) {
             })}
             {unoverriddenPartners.length > 0 ? (
               <div className="mbot-sr-override-footer">
-                <span className="mbot-sr-override-footer__hint">{`还有 ${unoverriddenPartners.length} 位伙伴跟随默认模型`}</span>
+                <span className="mbot-sr-override-footer__hint">{t('routes.defaults.remainingPartnersHint', { count: unoverriddenPartners.length })}</span>
                 <AddPartnerOverridePicker partners={partners} unoverriddenPartners={unoverriddenPartners} onAddOverride={onAddOverride} />
               </div>
             ) : null}
@@ -342,114 +248,8 @@ function PartnersOverrideCard(props: PartnersOverrideCardProps) {
   );
 }
 
-function useDefaultModelMutations(
-  passiveModels: PassiveModelsConfig | null,
-  setFallbackDefaults: Dispatch<SetStateAction<FallbackDefaultsState>>,
-  onFeedback?: (message: string) => void,
-  onError?: (message: string | null) => void,
-) {
-  const [savingKey, setSavingKey] = useState<'startup' | 'aux' | 'passive' | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const refreshModelsAndRoutes = async (): Promise<void> => {
-    setRefreshing(true);
-    onError?.(null);
-    try {
-      await Promise.all([daemonStore.refreshModelsCatalog(true), daemonStore.refreshSmartRoutes()]);
-      onFeedback?.('已刷新可用模型与智能路由列表。');
-    } catch (err) {
-      onError?.(err instanceof Error ? err.message : '刷新模型列表失败。');
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const saveDefaultSlot = async (slot: 'startup' | 'aux', patch: UnifiedModelSelectionPatch): Promise<void> => {
-    setSavingKey(slot);
-    onError?.(null);
-    await executeSaveDefaultSlot(slot, patch, setFallbackDefaults, onFeedback, onError);
-    setSavingKey(null);
-  };
-
-  const saveDefaultPassive = async (patch: PassiveModelsConfig): Promise<void> => {
-    setSavingKey('passive');
-    onError?.(null);
-    await executeSaveDefaultPassive(passiveModels, patch, setFallbackDefaults, onFeedback, onError);
-    setSavingKey(null);
-  };
-
-  return { savingKey, refreshing, refreshModelsAndRoutes, saveDefaultSlot, saveDefaultPassive };
-}
-
-function usePartnerOverrideMutations(
-  partnerDetailsById: Readonly<Record<string, PartnerDetailRecord>>,
-  onFeedback?: (message: string) => void,
-  onError?: (message: string | null) => void,
-) {
-  const [savingPartnerId, setSavingPartnerId] = useState<string | null>(null);
-  const [addedOverrideIds, setAddedOverrideIds] = useState<readonly string[]>([]);
-
-  const addOverrideId = (partnerId: string): void => {
-    setAddedOverrideIds((prev) => (prev.includes(partnerId) ? prev : [...prev, partnerId]));
-  };
-
-  const savePartnerOverride = async (p: RegisteredPartnerRecord, name: string, patch: UnifiedModelSelectionPatch): Promise<void> => {
-    setSavingPartnerId(p.partnerId);
-    onError?.(null);
-    await executeSavePartnerOverride(p, name, patch, onFeedback, onError);
-    setSavingPartnerId(null);
-  };
-
-  const savePartnerPassive = async (p: RegisteredPartnerRecord, name: string, patch: PassiveModelsConfig): Promise<void> => {
-    setSavingPartnerId(p.partnerId);
-    onError?.(null);
-    await executeSavePartnerPassive(p, name, patch, onFeedback, onError);
-    setSavingPartnerId(null);
-  };
-
-  const resetPartnerOverride = async (p: RegisteredPartnerRecord, name: string): Promise<void> => {
-    setSavingPartnerId(p.partnerId);
-    onError?.(null);
-    setAddedOverrideIds((prev) => prev.filter((id) => id !== p.partnerId));
-    await executeResetPartnerOverride(p, name, partnerDetailsById[p.partnerId], onFeedback, onError);
-    setSavingPartnerId(null);
-  };
-
-  return { savingPartnerId, addedOverrideIds, addOverrideId, savePartnerOverride, savePartnerPassive, resetPartnerOverride };
-}
-
-function partitionPartnersForOverrides(
-  partners: readonly RegisteredPartnerRecord[],
-  partnerDetailsById: Readonly<Record<string, PartnerDetailRecord>>,
-  addedOverrideIds: readonly string[],
-) {
-  const addedSet = new Set(addedOverrideIds);
-  const overridden: RegisteredPartnerRecord[] = [];
-  const unoverridden: RegisteredPartnerRecord[] = [];
-  for (const p of partners) {
-    if (addedSet.has(p.partnerId) || hasPersistedPartnerOverride(p, partnerDetailsById[p.partnerId])) {
-      overridden.push(p);
-    } else {
-      unoverridden.push(p);
-    }
-  }
-  return { overriddenPartners: overridden, unoverriddenPartners: unoverridden };
-}
-
-function useFocusNavigatedPartner(): void {
-  useEffect(() => {
-    const focus = (): void => {
-      const targetId = consumeSmartRoutesFocusPartnerId();
-      if (!targetId || typeof document === 'undefined') return;
-      const el = document.querySelector(`[data-partner-override-id="${targetId}"]`) ?? document.querySelector('[aria-label="单独设置的伙伴"]');
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    };
-    focus();
-    return subscribeProviderNavTarget(focus);
-  }, []);
-}
-
 export function SmartRoutesDefaultsSection({ onFeedback, onError }: SmartRoutesDefaultsSectionProps) {
+  const { t } = useTranslation('providers');
   const rawPartners = useDaemonStore((s) => s.partners);
   const partners = useMemo(() => filterSelectablePartners(rawPartners), [rawPartners]);
   const partnerDetailsById = useDaemonStore((s) => s.partnerDetailsById);
@@ -470,10 +270,8 @@ export function SmartRoutesDefaultsSection({ onFeedback, onError }: SmartRoutesD
   return (
     <div className="mbot-sr-defaults-stack">
       <div className="mbot-sr-section-head">
-        <h4 className="mbot-sr-section-head__title">伙伴的模型</h4>
-        <p className="mbot-sr-section-head__desc">
-          伙伴都用一个默认模型，个别需要不同的再单独设置。想让伙伴出问题时自动换来源，就选一条智能路由。
-        </p>
+        <h4 className="mbot-sr-section-head__title">{t('routes.defaults.sectionTitle')}</h4>
+        <p className="mbot-sr-section-head__desc">{t('routes.defaults.sectionDesc')}</p>
       </div>
       <DefaultModelsCard
         defaultHarness={defaultHarness} startupModel={startupModel} auxModel={auxModel} passiveModels={passiveModels}

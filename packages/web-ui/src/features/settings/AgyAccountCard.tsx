@@ -6,6 +6,7 @@
  */
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Check, ExternalLink, LogOut, Pause, Pencil, Play, RefreshCw, ShieldAlert, Star, Trash2, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Input, type BadgeTone } from '../../components/ui/index.ts';
 import type { AgyAccountStatus, AntigravityAccountSummary, EngineQuotaBucket } from '../../types/index.ts';
 import { AGY_PLAN_META, resolveAccountPlan } from './agyAllocationModel.ts';
@@ -22,12 +23,12 @@ import {
   type QuotaPoolPartition,
 } from './QuotaBar.tsx';
 
-const ACCOUNT_STATUS_META: Record<AgyAccountStatus, { readonly label: string; readonly tone: BadgeTone }> = {
-  ready: { label: '就绪', tone: 'ok' },
-  cooldown: { label: '冷却中', tone: 'warn' },
-  'verification-required': { label: '需验证', tone: 'danger' },
-  paused: { label: '已暂停', tone: 'neutral' },
-  'logged-out': { label: '已登出', tone: 'neutral' },
+const ACCOUNT_STATUS_TONES: Record<AgyAccountStatus, { readonly key: 'ready' | 'cooldown' | 'verificationRequired' | 'paused' | 'loggedOut'; readonly tone: BadgeTone }> = {
+  ready: { key: 'ready', tone: 'ok' },
+  cooldown: { key: 'cooldown', tone: 'warn' },
+  'verification-required': { key: 'verificationRequired', tone: 'danger' },
+  paused: { key: 'paused', tone: 'neutral' },
+  'logged-out': { key: 'loggedOut', tone: 'neutral' },
 };
 
 function isSafeHttpUrl(raw: string | null | undefined): raw is string {
@@ -46,6 +47,7 @@ function shortQuotaGroupName(groupName: string): string {
 }
 
 function AccountQuotaRow({ groupName, bucket }: GroupedAccountBucket) {
+  const { t } = useTranslation('providers');
   const remainingPct = normalizeQuotaPercent(bucket.remainingPercent);
   const remainingLabel = formatQuotaRemainingLabel(remainingPct);
   const kind = classifyQuotaWindow(bucket.window);
@@ -61,7 +63,7 @@ function AccountQuotaRow({ groupName, bucket }: GroupedAccountBucket) {
       <QuotaBar
         usedPercent={remainingPct === null ? null : 100 - remainingPct}
         showRemaining
-        ariaLabel={`${bucket.label} ${bucket.window} 配额`}
+        ariaLabel={t('engineShared.quotaAria', { label: bucket.label, window: bucket.window })}
         ariaValueText={remainingLabel}
       />
     </div>
@@ -69,14 +71,16 @@ function AccountQuotaRow({ groupName, bucket }: GroupedAccountBucket) {
 }
 
 function AccountQuotaPoolSection({ section }: { readonly section: QuotaPoolPartition }) {
+  const { t } = useTranslation('providers');
   const buckets = section.groups.flatMap((g) => g.buckets.map((bucket) => ({ groupName: g.groupName, bucket })));
   if (buckets.length === 0) return null;
+  const isGeminiPool = resolveQuotaGroupPool({ groupName: section.title, pool: section.pool }) === 'gemini';
   return (
     <div className={`mbot-agy-card__pool-group mbot-agy-card__pool-group--${section.pool}`} data-pool={section.pool}>
       <div className="mbot-agy-card__pool-title">
         <span>{section.title}</span>
         <Badge tone={section.pool === 'gemini' ? 'info' : 'neutral'} size="xs">
-          {resolveQuotaGroupPool({ groupName: section.title, pool: section.pool }) === 'gemini' ? '主池' : '3P'}
+          {isGeminiPool ? t('agy.card.primaryPoolBadge') : t('agy.card.thirdPartyPoolBadge')}
         </Badge>
       </div>
       <div className="mbot-agy-card__quotas">
@@ -87,12 +91,13 @@ function AccountQuotaPoolSection({ section }: { readonly section: QuotaPoolParti
 }
 
 function AccountVerificationAlert({ url }: { readonly url: string }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-agy-card__alert mbot-agy-card__alert--danger">
       <ShieldAlert size={13} />
-      <span>账号需要完成安全验证后才能继续调用</span>
+      <span>{t('agy.card.verifyAlertText')}</span>
       <a href={url} target="_blank" rel="noopener noreferrer" className="mbot-agy-card__verify-link">
-        <span>前往验证</span>
+        <span>{t('agy.card.goVerify')}</span>
         <ExternalLink size={11} />
       </a>
     </div>
@@ -100,16 +105,18 @@ function AccountVerificationAlert({ url }: { readonly url: string }) {
 }
 
 function AccountWarnAlert({ cooldownLabel, lastError }: { readonly cooldownLabel: string | null; readonly lastError: string | null }) {
+  const { t } = useTranslation('providers');
   if (!cooldownLabel && !lastError) return null;
   return (
     <div className="mbot-agy-card__alert mbot-agy-card__alert--warn">
-      {cooldownLabel ? <span>{`冷却至 ${cooldownLabel}`}</span> : null}
+      {cooldownLabel ? <span>{t('agy.card.cooldownUntil', { time: cooldownLabel })}</span> : null}
       {lastError ? <span className="mbot-agy-card__error-text">{lastError}</span> : null}
     </div>
   );
 }
 
 function AccountAlertStrip({ account, isLoggedOut }: { readonly account: AntigravityAccountSummary; readonly isLoggedOut: boolean }) {
+  const { t } = useTranslation('providers');
   const showVerify = account.verificationRequired && isSafeHttpUrl(account.verificationUrl);
   const cooldownLabel = account.cooldownUntil ? formatQuotaUpdatedAt(account.cooldownUntil) : null;
   const hasWarn = Boolean(cooldownLabel || account.lastError);
@@ -120,7 +127,7 @@ function AccountAlertStrip({ account, isLoggedOut }: { readonly account: Antigra
       {isLoggedOut ? (
         <div className="mbot-agy-card__alert mbot-agy-card__alert--neutral" data-testid="agy-logged-out-banner">
           <LogOut size={13} />
-          <span>账号已安全登出，需重新登录后才可恢复调度</span>
+          <span>{t('agy.card.loggedOutBanner')}</span>
         </div>
       ) : null}
       {showVerify ? <AccountVerificationAlert url={account.verificationUrl!} /> : null}
@@ -129,15 +136,25 @@ function AccountAlertStrip({ account, isLoggedOut }: { readonly account: Antigra
   );
 }
 
-function formatActiveLeasesBadge(activeLeases: number, concurrencyLimit: number | null): string | null {
+function formatActiveLeasesBadge(
+  activeLeases: number,
+  concurrencyLimit: number | null,
+  t: (k: 'agy.card.activeLeasesWithLimit' | 'agy.card.activeLeases', opts: Record<string, number>) => string,
+): string | null {
   if (activeLeases <= 0) return null;
-  return concurrencyLimit != null ? `并发 ${activeLeases}/${concurrencyLimit}` : `并发 ${activeLeases}`;
+  return concurrencyLimit != null
+    ? t('agy.card.activeLeasesWithLimit', { active: activeLeases, limit: concurrencyLimit })
+    : t('agy.card.activeLeases', { active: activeLeases });
 }
 
-function formatAccountSubText(account: AntigravityAccountSummary, updatedLabel: string | null): string | null {
+function formatAccountSubText(
+  account: AntigravityAccountSummary,
+  updatedLabel: string | null,
+  t: (k: 'agy.card.quotaUpdated', opts: { time: string }) => string,
+): string | null {
   const parts: string[] = [];
   if (account.email && account.label && account.label !== account.email) parts.push(account.label);
-  if (updatedLabel) parts.push(`额度更新 ${updatedLabel}`);
+  if (updatedLabel) parts.push(t('agy.card.quotaUpdated', { time: updatedLabel }));
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
@@ -150,22 +167,23 @@ function AccountIdentityBlock({
   readonly primaryName: string;
   readonly updatedLabel: string | null;
 }) {
-  const statusMeta = ACCOUNT_STATUS_META[account.status] ?? ACCOUNT_STATUS_META.ready;
-  const leasesLabel = formatActiveLeasesBadge(account.activeLeases, account.concurrencyLimit);
-  const subText = formatAccountSubText(account, updatedLabel);
+  const { t } = useTranslation('providers');
+  const statusMeta = ACCOUNT_STATUS_TONES[account.status] ?? ACCOUNT_STATUS_TONES.ready;
+  const leasesLabel = formatActiveLeasesBadge(account.activeLeases, account.concurrencyLimit, t);
+  const subText = formatAccountSubText(account, updatedLabel, t);
   const planMeta = AGY_PLAN_META[resolveAccountPlan(account)];
   const rawTier = account.subscriptionTier?.trim();
   const planTitle = rawTier && rawTier.toLowerCase() !== planMeta.label.toLowerCase()
-    ? `原始套餐: ${rawTier}`
+    ? t('agy.card.rawPlanTitle', { tier: rawTier })
     : undefined;
 
   return (
     <div className="mbot-agy-card__identity">
       <div className="mbot-agy-card__title-row">
         <span className="mbot-agy-card__email">{primaryName}</span>
-        <Badge tone={statusMeta.tone} size="xs">{statusMeta.label}</Badge>
+        <Badge tone={statusMeta.tone} size="xs">{t(`common.status.${statusMeta.key}`)}</Badge>
         <Badge tone={planMeta.tone} size="xs" title={planTitle}>{planMeta.label}</Badge>
-        {account.isDefault ? <Badge tone="info" size="xs">默认</Badge> : null}
+        {account.isDefault ? <Badge tone="info" size="xs">{t('agy.card.defaultBadge')}</Badge> : null}
         {leasesLabel ? <Badge tone="neutral" size="xs">{leasesLabel}</Badge> : null}
       </div>
       {subText ? <div className="mbot-agy-card__sub">{subText}</div> : null}
@@ -176,13 +194,14 @@ function AccountIdentityBlock({
 function AccountCardOrderButtons({
   account, busy, index = 0, total = 0, onMoveUp, onMoveDown,
 }: Pick<AgyAccountCardProps, 'account' | 'busy' | 'index' | 'total' | 'onMoveUp' | 'onMoveDown'>) {
+  const { t } = useTranslation('providers');
   if (total < 2) return null;
   const disableUp = busy || index <= 0;
   const disableDown = busy || index >= total - 1;
   return (
     <>
-      {onMoveUp ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableUp} title="上移优先级" aria-label="上移优先级" onClick={() => onMoveUp(account)}><ArrowUp size={12} /></Button> : null}
-      {onMoveDown ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableDown} title="下移优先级" aria-label="下移优先级" onClick={() => onMoveDown(account)}><ArrowDown size={12} /></Button> : null}
+      {onMoveUp ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableUp} title={t('agy.card.moveUp')} aria-label={t('agy.card.moveUp')} onClick={() => onMoveUp(account)}><ArrowUp size={12} /></Button> : null}
+      {onMoveDown ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableDown} title={t('agy.card.moveDown')} aria-label={t('agy.card.moveDown')} onClick={() => onMoveDown(account)}><ArrowDown size={12} /></Button> : null}
     </>
   );
 }
@@ -190,11 +209,12 @@ function AccountCardOrderButtons({
 function AccountSetDefaultButton({
   account, busy, isLoggedOut, onSetDefault,
 }: Pick<AgyAccountCardProps, 'account' | 'busy' | 'onSetDefault'> & { readonly isLoggedOut: boolean }) {
+  const { t } = useTranslation('providers');
   if (account.isDefault || isLoggedOut || !onSetDefault) return null;
   return (
-    <Button type="button" variant="ghost" size="xs" disabled={busy} title="设为默认账号" onClick={() => onSetDefault(account)}>
+    <Button type="button" variant="ghost" size="xs" disabled={busy} title={t('agy.card.setDefaultTitle')} onClick={() => onSetDefault(account)}>
       <Star size={12} />
-      <span>设为默认</span>
+      <span>{t('agy.card.setDefault')}</span>
     </Button>
   );
 }
@@ -202,12 +222,13 @@ function AccountSetDefaultButton({
 function AccountPauseRefreshButtons({
   account, disableLive, refreshing, onTogglePause, onRefreshUsage,
 }: Pick<AgyAccountCardProps, 'account' | 'refreshing' | 'onTogglePause' | 'onRefreshUsage'> & { readonly disableLive: boolean }) {
+  const { t } = useTranslation('providers');
   return (
     <>
       <Button type="button" variant="secondary" size="xs" disabled={disableLive} onClick={() => onTogglePause(account)}>
-        {account.paused ? <Play size={12} /> : <Pause size={12} />}<span>{account.paused ? '恢复' : '暂停'}</span>
+        {account.paused ? <Play size={12} /> : <Pause size={12} />}<span>{account.paused ? t('agy.card.resume') : t('agy.card.pause')}</span>
       </Button>
-      <Button type="button" variant="ghost" size="xs" iconOnly loading={refreshing} disabled={disableLive} title="刷新该账号额度" aria-label="刷新该账号额度" onClick={() => onRefreshUsage(account)}>
+      <Button type="button" variant="ghost" size="xs" iconOnly loading={refreshing} disabled={disableLive} title={t('agy.card.refreshUsageTitle')} aria-label={t('agy.card.refreshUsageTitle')} onClick={() => onRefreshUsage(account)}>
         {!refreshing ? <RefreshCw size={12} /> : null}
       </Button>
     </>
@@ -215,16 +236,17 @@ function AccountPauseRefreshButtons({
 }
 
 function AccountCardActions(props: AgyAccountCardProps & { readonly isLoggedOut: boolean; readonly onStartEditLabel: () => void }) {
+  const { t } = useTranslation('providers');
   const { account, busy, refreshing, isLoggedOut, onStartEditLabel, onTogglePause, onRefreshUsage, onLogout, onDelete } = props;
   const showLogout = !isLoggedOut && Boolean(onLogout);
   return (
     <div className="mbot-agy-card__actions">
       <AccountCardOrderButtons account={account} busy={busy} index={props.index} total={props.total} onMoveUp={props.onMoveUp} onMoveDown={props.onMoveDown} />
       <AccountSetDefaultButton account={account} busy={busy} isLoggedOut={isLoggedOut} onSetDefault={props.onSetDefault} />
-      <Button type="button" variant="ghost" size="xs" disabled={busy} title="修改备注" onClick={onStartEditLabel}><Pencil size={12} /><span>备注</span></Button>
+      <Button type="button" variant="ghost" size="xs" disabled={busy} title={t('agy.card.editLabelTitle')} onClick={onStartEditLabel}><Pencil size={12} /><span>{t('agy.card.labelBtn')}</span></Button>
       <AccountPauseRefreshButtons account={account} disableLive={busy || isLoggedOut} refreshing={refreshing} onTogglePause={onTogglePause} onRefreshUsage={onRefreshUsage} />
-      {showLogout ? <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onLogout!(account)}><LogOut size={12} /><span>登出</span></Button> : null}
-      <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}><Trash2 size={12} /><span>移除</span></Button>
+      {showLogout ? <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onLogout!(account)}><LogOut size={12} /><span>{t('agy.card.logout')}</span></Button> : null}
+      <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}><Trash2 size={12} /><span>{t('common.actions.remove')}</span></Button>
     </div>
   );
 }
@@ -243,21 +265,22 @@ function InlineLabelEditor({
   readonly onSave: () => void;
   readonly onCancel: () => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-agy-card__label-edit">
       <Input
         size="sm"
         value={value}
-        placeholder="输入账号备注"
-        aria-label="账号备注"
+        placeholder={t('agy.card.labelPlaceholder')}
+        aria-label={t('agy.card.labelAria')}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onCancel(); }}
       />
       <Button type="button" variant="primary" size="xs" disabled={busy || !value.trim()} onClick={onSave}>
-        <Check size={12} /><span>保存</span>
+        <Check size={12} /><span>{t('common.actions.save')}</span>
       </Button>
       <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onCancel}>
-        <X size={12} /><span>取消</span>
+        <X size={12} /><span>{t('common.actions.cancel')}</span>
       </Button>
     </div>
   );
@@ -280,6 +303,7 @@ export interface AgyAccountCardProps {
 }
 
 export function AgyAccountCard(props: AgyAccountCardProps) {
+  const { t } = useTranslation('providers');
   const { account } = props;
   const [editingLabel, setEditingLabel] = useState(false);
   const [labelDraft, setLabelDraft] = useState(account.label);
@@ -299,7 +323,7 @@ export function AgyAccountCard(props: AgyAccountCardProps) {
   return (
     <article
       className={`mbot-agy-card${account.paused || isLoggedOut ? ' mbot-agy-card--paused' : ''}`}
-      aria-label={`Antigravity 账号 ${primaryName}`}
+      aria-label={t('agy.card.cardAria', { name: primaryName })}
     >
       <div className="mbot-agy-card__head">
         <AccountIdentityBlock account={account} primaryName={primaryName} updatedLabel={updatedLabel} />
@@ -314,7 +338,7 @@ export function AgyAccountCard(props: AgyAccountCardProps) {
           {poolSections.map((sec) => <AccountQuotaPoolSection key={sec.pool} section={sec} />)}
         </div>
       ) : (
-        <div className="mbot-agy-card__quota-empty">暂无配额数据，点击顶部「刷新额度 / 检测」或卡片刷新图标拉取 5h / 周度配额。</div>
+        <div className="mbot-agy-card__quota-empty">{t('agy.card.emptyQuota')}</div>
       )}
     </article>
   );

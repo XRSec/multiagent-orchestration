@@ -1,11 +1,13 @@
 /**
- * Purpose: Read-only「试一下」Smart Route dry-run attribution preview component and state hook.
+ * Purpose: Read-only "Try" Smart Route dry-run attribution preview component and state hook.
  * Context: Used inline in SmartRoutesDetailPane route rows and inside SmartRouteEditor when editing saved routes.
  * Exports/Usage: Export SmartRouteDryRunPanel, SmartRouteDryRunCard, and useSmartRouteDryRun from './SmartRouteDryRunPanel.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./providerAvailability.ts, ./smartRouteTopologyModel.ts.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Play, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { SmartRouteDryRunResult, SmartRouteSourceTier } from '../../types/index.ts';
@@ -54,7 +56,7 @@ export function useSmartRouteDryRun(
       setResult(next);
     } catch (err) {
       setResult(null);
-      setError(err instanceof Error ? err.message : '路由试算失败。');
+      setError(err instanceof Error ? err.message : i18n.t('providers:routes.dryRun.failed'));
     } finally {
       setLoading(false);
     }
@@ -73,10 +75,11 @@ function SkippedSourcesList({
 }: {
   readonly skippedSources: SmartRouteDryRunResult['skippedSources'];
 }) {
+  const { t } = useTranslation('providers');
   if (skippedSources.length === 0) return null;
   return (
     <div className="mbot-sr-dryrun-skipped">
-      <span>未选用 / 跳过来源：</span>
+      <span>{t('routes.dryRun.skippedHeading')}</span>
       {skippedSources.map((item) => (
         <div key={item.sourceKey} className="mbot-sr-dryrun-skipped__item">
           <span className={`mbot-srt-tag mbot-srt-tag--tier-${item.tier}`}>{formatSmartRouteTierLabel(item.tier)}</span>
@@ -90,6 +93,7 @@ function SkippedSourcesList({
 }
 
 function SelectedSourceRow({ result }: { readonly result: SmartRouteDryRunResult }) {
+  const { t } = useTranslation('providers');
   const source = result.selectedSource;
   const presetBadge =
     result.priorityPreset || result.strategy === 'auto' ? (
@@ -100,7 +104,7 @@ function SelectedSourceRow({ result }: { readonly result: SmartRouteDryRunResult
   if (!source) {
     return (
       <div className="mbot-sr-dryrun-card__row">
-        <Badge tone="warn" size="xs">暂无可用来源</Badge>
+        <Badge tone="warn" size="xs">{t('routes.dryRun.noAvailableSource')}</Badge>
         <span className={`mbot-srt-tag mbot-srt-tag--${result.strategy}`}>{formatSmartRouteStrategyLabel(result.strategy)}</span>
         {presetBadge}
       </div>
@@ -110,7 +114,7 @@ function SelectedSourceRow({ result }: { readonly result: SmartRouteDryRunResult
   const providerDisplay = resolveProviderDisplay(source.engine, source.providerName);
   return (
     <div className="mbot-sr-dryrun-card__row">
-      <span className="mbot-sr-dryrun-card__label">本次将选</span>
+      <span className="mbot-sr-dryrun-card__label">{t('routes.dryRun.selectedLabel')}</span>
       <span className={`mbot-srt-tag mbot-srt-tag--tier-${tier}`}>{formatSmartRouteTierLabel(tier)}</span>
       <Badge tone="info" size="xs">{providerDisplay}</Badge>
       <code className="mbot-sr-dryrun-card__model">{source.modelId}</code>
@@ -121,16 +125,17 @@ function SelectedSourceRow({ result }: { readonly result: SmartRouteDryRunResult
 }
 
 function SelectedAccountRow({ account }: { readonly account: SmartRouteDryRunResult['selectedAccount'] }) {
+  const { t } = useTranslation('providers');
   if (!account) return null;
   const accountLabel = account.email?.trim() || account.label?.trim() || account.id;
   const remaining = typeof account.remainingPercent === 'number' ? Math.round(account.remainingPercent) : null;
   const quotaTone = classifyQuotaTone(remaining);
   return (
     <div className="mbot-sr-dryrun-card__row">
-      <span className="mbot-sr-dryrun-card__label">命中账号</span>
+      <span className="mbot-sr-dryrun-card__label">{t('routes.dryRun.matchedAccountLabel')}</span>
       <span>{accountLabel}</span>
       {remaining !== null ? (
-        <span className={`mbot-srt-quota mbot-srt-quota--${quotaTone}`}>{`余 ${remaining}%`}</span>
+        <span className={`mbot-srt-quota mbot-srt-quota--${quotaTone}`}>{t('routes.dryRun.remainingShort', { percent: remaining })}</span>
       ) : null}
     </div>
   );
@@ -149,16 +154,17 @@ export function SmartRouteDryRunCard({
   readonly inline?: boolean;
   readonly onClear?: () => void;
 }) {
+  const { t } = useTranslation('providers');
   if (!result && !error) return null;
   return (
     <div className={`mbot-sr-dryrun-wrap${inline ? ' mbot-sr-dryrun-wrap--inline' : ''}`}>
       {error ? <div className="mbot-eng-feedback mbot-eng-feedback--danger" role="alert">{error}</div> : null}
       {result ? (
-        <div className="mbot-sr-dryrun-card" role="status" aria-label="路由试算结果">
+        <div className="mbot-sr-dryrun-card" role="status" aria-label={t('routes.dryRun.resultAria')}>
           <div className="mbot-sr-dryrun-bar">
             <SelectedSourceRow result={result} />
             {onClear ? (
-              <button type="button" className="mbot-sr-icon-btn" aria-label="收起试算结果" onClick={onClear}>
+              <button type="button" className="mbot-sr-icon-btn" aria-label={t('routes.dryRun.collapseAria')} onClick={onClear}>
                 <X size={12} />
               </button>
             ) : null}
@@ -166,7 +172,7 @@ export function SmartRouteDryRunCard({
           <SelectedAccountRow account={result.selectedAccount} />
           {result.selectionReason ? (
             <p className="mbot-sr-dryrun-card__explain" data-testid="dryrun-selection-reason">
-              {`调度依据：${result.selectionReason}`}
+              {t('routes.dryRun.selectionReason', { reason: result.selectionReason })}
             </p>
           ) : null}
           <p className="mbot-sr-dryrun-card__explain">{result.explanation}</p>
@@ -189,11 +195,12 @@ export function SmartRouteDryRunPanel({
   readonly notice?: string | null;
   readonly disabled?: boolean;
 }) {
+  const { t } = useTranslation('providers');
   const dryRun = useSmartRouteDryRun(routeId, resetKey);
   return (
     <div className="mbot-sr-dryrun-wrap">
       <div className="mbot-sr-dryrun-bar">
-        <span className="mbot-sr-strategy-hint">按当前账号池余量与来源状态模拟选择结果（只读，不发起真实请求）。</span>
+        <span className="mbot-sr-strategy-hint">{t('routes.dryRun.hint')}</span>
         <button
           type="button"
           className="mbot-sr-try-btn"
@@ -201,7 +208,7 @@ export function SmartRouteDryRunPanel({
           onClick={() => void dryRun.run()}
         >
           <Play size={11} />
-          <span>{dryRun.loading ? '试算中...' : '试一下'}</span>
+          <span>{dryRun.loading ? t('routes.dryRun.running') : t('routes.dryRun.tryBtn')}</span>
         </button>
       </div>
       <SmartRouteDryRunCard result={dryRun.result} error={dryRun.error} notice={notice} onClear={dryRun.clear} />

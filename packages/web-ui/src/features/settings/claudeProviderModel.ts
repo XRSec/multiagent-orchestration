@@ -4,6 +4,7 @@
  * Exports/Usage: Import presets, draft/profile converters, model list helpers, and snippet-to-draft extractors.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./tokenAutocomplete.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   ClaudeModelSlots,
   ClaudeProviderKind,
@@ -28,11 +29,46 @@ export interface ClaudeProviderPresetMeta {
 }
 
 export const CLAUDE_PROVIDER_PRESETS: readonly ClaudeProviderPresetMeta[] = [
-  { kind: 'anthropic-official', label: 'Anthropic 官方', shortLabel: '官方', defaultBaseUrl: 'https://api.anthropic.com', placeholderUrl: 'https://api.anthropic.com', hint: '直连 Anthropic 官方 API，适合官方 API Key 或订阅凭证。' },
-  { kind: 'anthropic-compatible', label: 'Anthropic 兼容', shortLabel: '兼容', defaultBaseUrl: '', placeholderUrl: 'https://api.example.com/anthropic', hint: '兼容 Anthropic Messages 协议的第三方网关或模型平台。' },
-  { kind: 'new-api', label: 'New-API', shortLabel: 'New-API', defaultBaseUrl: '', placeholderUrl: 'https://new-api.example.com', hint: '支持 /v1/models 自动拉取与多模型路由的 New-API 站点。' },
-  { kind: 'sub2api', label: 'Sub2API', shortLabel: 'Sub2API', defaultBaseUrl: '', placeholderUrl: 'https://sub2api.example.com', hint: 'Sub2API 订阅池与中转端点，支持槽位映射与模型开关。' },
-  { kind: 'custom', label: 'Claude Code · 自定义', shortLabel: '自定义', defaultBaseUrl: '', placeholderUrl: 'https://api.example.com', hint: '仅支持自定义接入，当前用于 Claude Code。' },
+  {
+    kind: 'anthropic-official',
+    get label() { return i18n.t('providers:claude.presets.officialLabel'); },
+    get shortLabel() { return i18n.t('providers:claude.presets.officialShort'); },
+    defaultBaseUrl: 'https://api.anthropic.com',
+    placeholderUrl: 'https://api.anthropic.com',
+    get hint() { return i18n.t('providers:claude.presets.officialHint'); },
+  },
+  {
+    kind: 'anthropic-compatible',
+    get label() { return i18n.t('providers:claude.presets.compatibleLabel'); },
+    get shortLabel() { return i18n.t('providers:claude.presets.compatibleShort'); },
+    defaultBaseUrl: '',
+    placeholderUrl: 'https://api.example.com/anthropic',
+    get hint() { return i18n.t('providers:claude.presets.compatibleHint'); },
+  },
+  {
+    kind: 'new-api',
+    get label() { return i18n.t('providers:claude.presets.newApiLabel'); },
+    get shortLabel() { return i18n.t('providers:claude.presets.newApiShort'); },
+    defaultBaseUrl: '',
+    placeholderUrl: 'https://new-api.example.com',
+    get hint() { return i18n.t('providers:claude.presets.newApiHint'); },
+  },
+  {
+    kind: 'sub2api',
+    get label() { return i18n.t('providers:claude.presets.sub2apiLabel'); },
+    get shortLabel() { return i18n.t('providers:claude.presets.sub2apiShort'); },
+    defaultBaseUrl: '',
+    placeholderUrl: 'https://sub2api.example.com',
+    get hint() { return i18n.t('providers:claude.presets.sub2apiHint'); },
+  },
+  {
+    kind: 'custom',
+    get label() { return i18n.t('providers:claude.presets.customLabel'); },
+    get shortLabel() { return i18n.t('providers:claude.presets.customShort'); },
+    defaultBaseUrl: '',
+    placeholderUrl: 'https://api.example.com',
+    get hint() { return i18n.t('providers:claude.presets.customHint'); },
+  },
 ];
 
 export interface ClaudeProviderDraft {
@@ -102,7 +138,7 @@ export function createEmptyClaudeProviderDraft(
   const preset = getClaudeProviderPreset(kind);
   return {
     id: id ?? `claude-provider-${Date.now().toString(36)}`,
-    name: kind === 'anthropic-official' ? 'Anthropic 官方' : '',
+    name: kind === 'anthropic-official' ? i18n.t('providers:claude.presets.officialLabel') : '',
     providerKind: kind,
     source: 'manual',
     baseUrl: preset.defaultBaseUrl,
@@ -214,19 +250,19 @@ export function draftToClaudeProviderProfile(draft: ClaudeProviderDraft): Claude
 }
 
 export function validateClaudeProviderDraft(draft: ClaudeProviderDraft): string | null {
-  if (!draft.name.trim()) return '请填写供应商名称。';
+  if (!draft.name.trim()) return i18n.t('providers:common.validation.providerNameRequired');
   const baseUrl = normalizeClaudeProviderBaseUrl(draft.baseUrl);
   if (draft.providerKind !== 'anthropic-official' && !baseUrl) {
-    return '请填写 Base URL（例如 https://api.example.com）。';
+    return i18n.t('providers:common.validation.baseUrlExampleRequired');
   }
   if (baseUrl) {
     try {
       const parsed = new URL(baseUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return 'Base URL 仅支持 http:// 或 https:// 协议。';
+        return i18n.t('providers:common.validation.baseUrlProtocol');
       }
     } catch {
-      return 'Base URL 格式无效，请检查后重试。';
+      return i18n.t('providers:common.validation.baseUrlInvalid');
     }
   }
   return null;

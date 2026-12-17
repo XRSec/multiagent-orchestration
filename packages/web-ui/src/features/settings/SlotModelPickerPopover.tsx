@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { ClaudeProviderModelEntry } from '../../types/index.ts';
 import {
   buildSlotFilterTabs,
@@ -109,6 +110,7 @@ function SlotPickerModelRow({
   readonly onFocusIndex: () => void;
   readonly onPick: () => void;
 }) {
+  const { t } = useTranslation('providers');
   const hasDistinctName = Boolean(entry.displayName && entry.displayName.trim() && entry.displayName.trim() !== entry.id);
   const title = hasDistinctName ? entry.displayName!.trim() : entry.id;
   const cls = [
@@ -123,7 +125,7 @@ function SlotPickerModelRow({
       <span className="mbot-slot-picker__item-main">
         <span className="mbot-slot-picker__item-title-row">
           <span className="mbot-slot-picker__item-name">{title}</span>
-          {!entry.enabled ? <span className="mbot-slot-picker__item-off-tag">停用</span> : null}
+          {!entry.enabled ? <span className="mbot-slot-picker__item-off-tag">{t('claude.slots.picker.disabledTag')}</span> : null}
         </span>
         {hasDistinctName ? <code className="mbot-slot-picker__item-id">{entry.id}</code> : null}
       </span>
@@ -145,6 +147,7 @@ function SlotPickerSearchInput({
   readonly onQueryChange: (v: string) => void;
   readonly onClear: () => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-slot-picker__search-row">
       <Search size={13} className="mbot-slot-picker__search-icon" aria-hidden="true" />
@@ -153,12 +156,12 @@ function SlotPickerSearchInput({
         type="text"
         className="mbot-slot-picker__search-input"
         value={query}
-        placeholder={`搜索 ${roleLabel} 模型名称或 ID…`}
-        aria-label={`搜索 ${roleLabel} 模型`}
+        placeholder={t('claude.slots.picker.searchPlaceholder', { roleLabel })}
+        aria-label={t('claude.slots.picker.searchAria', { roleLabel })}
         onChange={(e) => onQueryChange(e.target.value)}
       />
       {query ? (
-        <button type="button" className="mbot-slot-picker__clear-btn" aria-label="清空搜索" onClick={onClear}>
+        <button type="button" className="mbot-slot-picker__clear-btn" aria-label={t('claude.slots.picker.clearSearchAria')} onClick={onClear}>
           <X size={11} aria-hidden="true" />
         </button>
       ) : null}
@@ -175,8 +178,9 @@ function SlotPickerFilterBar({
   readonly tabs: readonly SlotModelFilterTab[];
   readonly onSelectFilter: (next: SlotModelFilterId) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
-    <div className="mbot-slot-picker__filters" role="tablist" aria-label="模型分类过滤">
+    <div className="mbot-slot-picker__filters" role="tablist" aria-label={t('claude.slots.picker.filterTablistAria')}>
       {tabs.map((tab) => (
         <button
           key={tab.id}
@@ -202,6 +206,7 @@ function SlotPickerPopoverBody(props: {
   readonly popoverRef: RefObject<HTMLDivElement | null>;
   readonly onPick: (modelId: string) => void;
 }) {
+  const { t } = useTranslation('providers');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SlotModelFilterId>('all');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -226,12 +231,12 @@ function SlotPickerPopoverBody(props: {
   };
 
   return (
-    <div ref={props.popoverRef} className="mbot-slot-picker-popover" role="dialog" aria-label={`${props.roleLabel} 模型选择弹窗`} style={{ top: `${props.coords.top}px`, left: `${props.coords.left}px` }} onKeyDown={handleKeyDown}>
+    <div ref={props.popoverRef} className="mbot-slot-picker-popover" role="dialog" aria-label={t('claude.slots.picker.dialogAria', { roleLabel: props.roleLabel })} style={{ top: `${props.coords.top}px`, left: `${props.coords.left}px` }} onKeyDown={handleKeyDown}>
       <SlotPickerSearchInput roleLabel={props.roleLabel} query={query} inputRef={inputRef} onQueryChange={(v) => { setQuery(v); setActiveIdx(0); }} onClear={() => { setQuery(''); setActiveIdx(0); inputRef.current?.focus(); }} />
       <SlotPickerFilterBar filter={filter} tabs={tabs} onSelectFilter={(next) => { setFilter(next); setActiveIdx(0); inputRef.current?.focus(); }} />
-      <div className="mbot-slot-picker__list" role="listbox" aria-label={`${props.roleLabel} 可选模型列表`}>
+      <div className="mbot-slot-picker__list" role="listbox" aria-label={t('claude.slots.picker.listboxAria', { roleLabel: props.roleLabel })}>
         {filtered.length === 0 ? (
-          <div className="mbot-slot-picker__empty">未找到匹配的模型</div>
+          <div className="mbot-slot-picker__empty">{t('claude.slots.picker.emptyMatch')}</div>
         ) : (
           filtered.map((entry, idx) => (
             <SlotPickerModelRow key={entry.id} entry={entry} selected={isSlotModelSelected(entry.id, props.value)} focused={idx === clampedIdx} onFocusIndex={() => setActiveIdx(idx)} onPick={() => props.onPick(entry.id)} />
@@ -243,6 +248,7 @@ function SlotPickerPopoverBody(props: {
 }
 
 export function SlotModelPickerPopover(props: SlotModelPickerPopoverProps) {
+  const { t } = useTranslation('providers');
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -265,8 +271,8 @@ export function SlotModelPickerPopover(props: SlotModelPickerPopoverProps) {
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${props.roleLabel} 打开模型搜索选择小窗`}
-        title={disabled ? '请先拉取或添加模型' : '点击打开模型搜索与过滤小窗'}
+        aria-label={t('claude.slots.picker.triggerAria', { roleLabel: props.roleLabel })}
+        title={disabled ? t('claude.slots.picker.triggerDisabledTitle') : t('claude.slots.picker.triggerTitle')}
         onClick={() => !disabled && setOpen((prev) => !prev)}
       >
         <ChevronDown size={14} className="mbot-slots-arrow-btn__icon" aria-hidden="true" />

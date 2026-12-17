@@ -5,6 +5,8 @@
  * Prerequisites: React 19, ./usageFormatters.ts, ../../../types/index.ts.
  */
 import { memo, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../../i18n/index.ts';
 import type {
   UsageBreakdownTab,
   UsageMetricMode,
@@ -28,13 +30,6 @@ interface NormalizedBreakdownRow {
   readonly costUsd: number;
   readonly share: number;
 }
-
-const TABS: readonly { readonly id: UsageBreakdownTab; readonly label: string }[] = [
-  { id: 'partners', label: '按伙伴' },
-  { id: 'models', label: '按模型' },
-  { id: 'accounts', label: '按账号 / 来源' },
-  { id: 'days', label: '按日期' },
-];
 
 function buildRows(
   summary: UsageSummarySnapshot,
@@ -61,7 +56,7 @@ function buildRows(
     return summary.accounts.map((row) => ({
       key: `${row.provider}:${row.scope}:${row.accountId}`,
       primary: row.label,
-      badge: row.scope === 'mbot' ? 'MBot' : '全局',
+      badge: row.scope === 'mbot' ? 'MBot' : i18n.t('settings:usage.breakdown.badgeGlobal'),
       provider: row.provider,
       sessions: row.sessions,
       inputTokens: row.inputTokens,
@@ -115,20 +110,21 @@ function BreakdownTableRow({ row }: { readonly row: NormalizedBreakdownRow }) {
 }
 
 function BreakdownTableContent({ primaryColLabel, rows }: { readonly primaryColLabel: string; readonly rows: readonly NormalizedBreakdownRow[] }) {
-  if (rows.length === 0) return <div className="mbot-usage-table-empty">当前筛选条件下暂无使用记录</div>;
+  const { t } = useTranslation('settings');
+  if (rows.length === 0) return <div className="mbot-usage-table-empty">{t('usage.breakdown.empty')}</div>;
   return (
     <div className="mbot-usage-table-wrap">
       <table className="mbot-usage-table">
         <thead>
           <tr>
             <th>{primaryColLabel}</th>
-            <th className="mbot-usage-num">会话数</th>
-            <th className="mbot-usage-num">输入</th>
-            <th className="mbot-usage-num">缓存读取</th>
-            <th className="mbot-usage-num">输出</th>
-            <th className="mbot-usage-num">缓存命中率</th>
-            <th className="mbot-usage-num">总计</th>
-            <th className="mbot-usage-num">预估费用</th>
+            <th className="mbot-usage-num">{t('usage.breakdown.colSessions')}</th>
+            <th className="mbot-usage-num">{t('usage.breakdown.colInput')}</th>
+            <th className="mbot-usage-num">{t('usage.breakdown.colCacheRead')}</th>
+            <th className="mbot-usage-num">{t('usage.breakdown.colOutput')}</th>
+            <th className="mbot-usage-num">{t('usage.breakdown.colCacheHitRate')}</th>
+            <th className="mbot-usage-num">{t('usage.breakdown.colTotal')}</th>
+            <th className="mbot-usage-num">{t('usage.breakdown.colEstCost')}</th>
           </tr>
         </thead>
         <tbody>
@@ -148,10 +144,17 @@ function BreakdownTabsHeader({
   readonly itemCount: number;
   readonly onSelectTab: (next: UsageBreakdownTab) => void;
 }) {
+  const { t } = useTranslation('settings');
+  const tabs: readonly { readonly id: UsageBreakdownTab; readonly label: string }[] = [
+    { id: 'partners', label: t('usage.breakdown.tabPartners') },
+    { id: 'models', label: t('usage.breakdown.tabModels') },
+    { id: 'accounts', label: t('usage.breakdown.tabAccounts') },
+    { id: 'days', label: t('usage.breakdown.tabDays') },
+  ];
   return (
     <div className="mbot-usage-section-head">
-      <div className="mbot-usage-segmented" role="tablist" aria-label="用量拆解维度">
-        {TABS.map((item) => (
+      <div className="mbot-usage-segmented" role="tablist" aria-label={t('usage.breakdown.tablistAria')}>
+        {tabs.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -164,7 +167,7 @@ function BreakdownTabsHeader({
           </button>
         ))}
       </div>
-      <span className="mbot-usage-section-meta mbot-usage-tabular">共 {itemCount} 项</span>
+      <span className="mbot-usage-section-meta mbot-usage-tabular">{t('usage.breakdown.countMeta', { count: itemCount })}</span>
     </div>
   );
 }
@@ -180,12 +183,17 @@ export const UsageBreakdownTable = memo(function UsageBreakdownTable({
   readonly defaultTab?: UsageBreakdownTab;
   readonly defaultExpandedPartnerIds?: readonly string[];
 }) {
+  const { t, i18n: reactI18n } = useTranslation('settings');
   const initialTab: UsageBreakdownTab =
     defaultTab ?? (summary.partners.length > 0 || summary.models.length === 0 ? 'partners' : 'models');
   const [tab, setTab] = useState<UsageBreakdownTab>(initialTab);
-  const rows = useMemo(() => (tab === 'partners' ? [] : buildRows(summary, tab, metric)), [summary, tab, metric]);
+  const rows = useMemo(
+    () => (tab === 'partners' ? [] : buildRows(summary, tab, metric)),
+    [summary, tab, metric, reactI18n.language],
+  );
   const itemCount = tab === 'partners' ? summary.partners.length : rows.length;
-  const primaryColLabel = tab === 'models' ? '模型' : tab === 'accounts' ? '账号 / 来源' : '日期';
+  const primaryColLabel =
+    tab === 'models' ? t('usage.breakdown.colModel') : tab === 'accounts' ? t('usage.breakdown.colAccount') : t('usage.breakdown.colDate');
 
   return (
     <section className="mbot-usage-card mbot-usage-breakdown" data-testid="usage-breakdown-card">

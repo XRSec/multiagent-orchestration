@@ -1,12 +1,14 @@
 /**
- * Purpose: Settings「使用情况」Token Usage Analytics Dashboard container with cache-first persistence, filter toolbar, and 5 unified blocks.
+ * Purpose: Settings Usage Token Usage Analytics Dashboard container with cache-first persistence, filter toolbar, and 5 unified blocks.
  * Context: Integrates Cindy KPI/heatmap cards with T3 Code stacked chart, share bar, switchable breakdown table, and T62 LRU snapshot caching.
  * Exports/Usage: Export UsageSettingsSection from './UsageSettingsSection.tsx' or './index.ts'.
- * Prerequisites: React 19, lucide-react, ../../../api/usageAnalyticsClient.ts, ../../../store/daemonStore.ts, ./usageSummaryCache.ts, ./usageSettings.css.
+ * Prerequisites: React 19, react-i18next, lucide-react, ../../../api/usageAnalyticsClient.ts, ../../../store/daemonStore.ts, ./usageSummaryCache.ts, ./usageSettings.css.
  */
 import { RefreshCw } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { fetchUsageSummary } from '../../../api/usageAnalyticsClient.ts';
+import { i18n } from '../../../i18n/index.ts';
 import { useDaemonStore } from '../../../store/daemonStore.ts';
 import type {
   UsageMetricMode,
@@ -35,28 +37,28 @@ interface PillOption<T extends string> {
   readonly label: string;
 }
 
-const WINDOW_OPTIONS: readonly PillOption<UsageWindow>[] = [
-  { value: '24h', label: '24 小时' },
-  { value: '7d', label: '7 天' },
-  { value: '30d', label: '30 天' },
-  { value: 'all', label: '全部' },
-];
-
-const METRIC_OPTIONS: readonly PillOption<UsageMetricMode>[] = [
-  { value: 'tokens', label: 'Tokens' },
-  { value: 'cost', label: '预估费用' },
-];
-
-const SCOPE_OPTIONS: readonly PillOption<UsageScope>[] = [
-  { value: 'all', label: '全部来源' },
-  { value: 'mbot', label: '仅 MBot' },
-];
-
-const PROVIDER_OPTIONS: readonly PillOption<UsageProviderFilter>[] = [
-  { value: 'all', label: '全部' },
-  { value: 'agy', label: 'Antigravity' },
-  { value: 'claude-code', label: 'Claude Code' },
-];
+function buildFilterOptionSets(t: ReturnType<typeof useTranslation<'settings'>>['t']) {
+  const windowOptions: readonly PillOption<UsageWindow>[] = [
+    { value: '24h', label: t('usage.filters.window24h') },
+    { value: '7d', label: t('usage.filters.window7d') },
+    { value: '30d', label: t('usage.filters.window30d') },
+    { value: 'all', label: t('usage.filters.windowAll') },
+  ];
+  const metricOptions: readonly PillOption<UsageMetricMode>[] = [
+    { value: 'tokens', label: t('usage.filters.metricTokens') },
+    { value: 'cost', label: t('usage.filters.metricCost') },
+  ];
+  const scopeOptions: readonly PillOption<UsageScope>[] = [
+    { value: 'all', label: t('usage.filters.scopeAll') },
+    { value: 'mbot', label: t('usage.filters.scopeMbot') },
+  ];
+  const providerOptions: readonly PillOption<UsageProviderFilter>[] = [
+    { value: 'all', label: t('usage.filters.providerAll') },
+    { value: 'agy', label: 'Antigravity' },
+    { value: 'claude-code', label: 'Claude Code' },
+  ];
+  return { windowOptions, metricOptions, scopeOptions, providerOptions };
+}
 
 function SegmentedPills<T extends string>({
   ariaLabel,
@@ -102,10 +104,10 @@ function UsageLoadingSkeleton() {
 
 function buildFreshnessLabel(summary: UsageSummarySnapshot, isFromCache: boolean, cachedAt: number | null): string {
   if (isFromCache && cachedAt !== null) {
-    return `缓存快照 · 更新于 ${formatCachedTimeLabel(cachedAt)} · 点击刷新重新扫描`;
+    return i18n.t('settings:usage.page.cachedFreshness', { time: formatCachedTimeLabel(cachedAt) });
   }
   const durationMs = Math.max(1, Math.round(summary.scanStats.durationMs));
-  return `刚刚刷新 · 已扫描 ${summary.scanStats.scannedFiles} 个会话文件 (${durationMs}ms)`;
+  return i18n.t('settings:usage.page.liveFreshness', { files: summary.scanStats.scannedFiles, durationMs });
 }
 
 export interface UsageSettingsSectionProps {
@@ -129,12 +131,14 @@ interface UsageHeaderToolbarProps {
 }
 
 const UsageHeaderToolbar = memo(function UsageHeaderToolbar(p: UsageHeaderToolbarProps) {
+  const { t } = useTranslation('settings');
+  const opts = buildFilterOptionSets(t);
   return (
     <header className="mbot-usage-header">
       <div className="mbot-usage-header__titles">
-        <h2 className="mbot-usage-header__title">使用情况</h2>
+        <h2 className="mbot-usage-header__title">{t('usage.page.title')}</h2>
         <p className="mbot-usage-header__subtitle">
-          汇总 Antigravity 与 Claude Code 本地真实会话的 Token 消耗、缓存效率与 API 等效费用
+          {t('usage.page.subtitle')}
           {p.summary ? (
             <span className="mbot-usage-header__scan mbot-usage-tabular" data-testid="usage-freshness-status">
               {' '}· {buildFreshnessLabel(p.summary, p.isFromCache, p.cachedAt)}
@@ -143,13 +147,13 @@ const UsageHeaderToolbar = memo(function UsageHeaderToolbar(p: UsageHeaderToolba
         </p>
       </div>
       <div className="mbot-usage-toolbar" data-testid="usage-filter-toolbar">
-        <SegmentedPills ariaLabel="时间窗口" value={p.windowRange} options={WINDOW_OPTIONS} onChange={p.onWindowChange} />
-        <SegmentedPills ariaLabel="展示指标" value={p.metric} options={METRIC_OPTIONS} onChange={p.onMetricChange} />
-        <SegmentedPills ariaLabel="数据来源范围" value={p.scope} options={SCOPE_OPTIONS} onChange={p.onScopeChange} />
-        <SegmentedPills ariaLabel="引擎筛选" value={p.provider} options={PROVIDER_OPTIONS} onChange={p.onProviderChange} />
-        <button type="button" className="mbot-usage-refresh-btn" data-testid="usage-refresh-btn" aria-label="刷新使用情况统计" disabled={p.refreshing} onClick={p.onRefresh}>
+        <SegmentedPills ariaLabel={t('usage.filters.windowAria')} value={p.windowRange} options={opts.windowOptions} onChange={p.onWindowChange} />
+        <SegmentedPills ariaLabel={t('usage.filters.metricAria')} value={p.metric} options={opts.metricOptions} onChange={p.onMetricChange} />
+        <SegmentedPills ariaLabel={t('usage.filters.scopeAria')} value={p.scope} options={opts.scopeOptions} onChange={p.onScopeChange} />
+        <SegmentedPills ariaLabel={t('usage.filters.providerAria')} value={p.provider} options={opts.providerOptions} onChange={p.onProviderChange} />
+        <button type="button" className="mbot-usage-refresh-btn" data-testid="usage-refresh-btn" aria-label={t('usage.page.refreshAria')} disabled={p.refreshing} onClick={p.onRefresh}>
           <RefreshCw size={14} className={p.refreshing ? 'mbot-usage-spin' : undefined} aria-hidden="true" />
-          <span>刷新</span>
+          <span>{t('usage.page.refreshBtn')}</span>
         </button>
       </div>
     </header>
@@ -157,11 +161,12 @@ const UsageHeaderToolbar = memo(function UsageHeaderToolbar(p: UsageHeaderToolba
 });
 
 const UsageDashboardBody = memo(function UsageDashboardBody({ summary, metric }: { readonly summary: UsageSummarySnapshot; readonly metric: UsageMetricMode }) {
+  const { t } = useTranslation('settings');
   return (
     <div className="mbot-usage-sections">
       {summary.totals.totalTokens === 0 ? (
         <div className="mbot-usage-empty-banner" data-testid="usage-empty-banner">
-          当前筛选条件下暂无 Token 使用记录，开始对话或切换「全部来源 / 全部时间」即可查看统计。
+          {t('usage.page.emptyBanner')}
         </div>
       ) : null}
       <UsageOverviewSection summary={summary} metric={metric} />
@@ -265,7 +270,7 @@ async function runUsageSummaryRequest(
     applyResolvedSummary(outcome.entry, outcome.fromCache, hasSummaryRef, setters);
   } catch (err) {
     if (reqId !== requestIdRef.current) return;
-    setters.setError(err instanceof Error ? err.message : '加载使用情况失败');
+    setters.setError(err instanceof Error ? err.message : i18n.t('settings:usage.page.loadError'));
     setters.setLoading(false);
     setters.setRefreshing(false);
   }
@@ -307,6 +312,7 @@ function useUsageSummaryState(daemonBaseUrl: string, initialSummary: UsageSummar
 }
 
 export function UsageSettingsSection(props: UsageSettingsSectionProps) {
+  const { t } = useTranslation('settings');
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const state = useUsageSummaryState(daemonBaseUrl, props.initialSummary ?? null);
   const handleRefresh = useCallback(() => {
@@ -332,8 +338,8 @@ export function UsageSettingsSection(props: UsageSettingsSectionProps) {
       />
       {state.error ? (
         <div className="mbot-usage-error" role="alert">
-          <span>无法读取本地使用统计：{state.error}</span>
-          <button type="button" className="mbot-usage-refresh-btn" onClick={handleRefresh}>重试</button>
+          <span>{t('usage.page.loadErrorPrefix', { error: state.error })}</span>
+          <button type="button" className="mbot-usage-refresh-btn" onClick={handleRefresh}>{t('usage.page.retryBtn')}</button>
         </div>
       ) : null}
       {state.loading && state.summary === null ? (

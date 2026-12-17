@@ -6,6 +6,8 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { CheckSquare, ChevronDown, ChevronRight, Plus, RefreshCw, Search, Square } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, Input } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { AgyApiProviderProfile, ClaudeProviderModelEntry } from '../../types/index.ts';
@@ -35,9 +37,9 @@ function resolveAgyApiStatusBadge(profile: AgyApiProviderProfile): {
   readonly label: string;
   readonly tone: 'connected' | 'warning' | 'disabled';
 } {
-  if (!profile.enabled) return { label: '已停用', tone: 'disabled' };
-  if (!profile.hasApiKey) return { label: '未配置密钥', tone: 'warning' };
-  return { label: '已启用', tone: 'connected' };
+  if (!profile.enabled) return { label: i18n.t('providers:common.status.disabled'), tone: 'disabled' };
+  if (!profile.hasApiKey) return { label: i18n.t('providers:common.status.missingKey'), tone: 'warning' };
+  return { label: i18n.t('providers:common.status.enabled'), tone: 'connected' };
 }
 
 function InlineRenameBar({
@@ -51,15 +53,16 @@ function InlineRenameBar({
   readonly onSave: (nextName: string) => void;
   readonly onCancel: () => void;
 }) {
+  const { t } = useTranslation('providers');
   const [nameInput, setNameInput] = useState(initialName);
   const trimmed = nameInput.trim();
   return (
-    <div className="mbot-pd-rename-bar" role="region" aria-label="重命名供应商">
+    <div className="mbot-pd-rename-bar" role="region" aria-label={t('agy.api.renameBarAria')}>
       <Input
         size="sm"
         value={nameInput}
-        placeholder="输入新的供应商名称"
-        aria-label="新的供应商名称"
+        placeholder={t('agy.api.renamePlaceholder')}
+        aria-label={t('agy.api.renameAria')}
         onChange={(e) => setNameInput(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && trimmed) { e.preventDefault(); onSave(trimmed); }
@@ -67,24 +70,25 @@ function InlineRenameBar({
         }}
       />
       <div className="mbot-pd-rename-bar__actions">
-        <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onCancel}>取消</Button>
-        <Button type="button" variant="cta" size="xs" loading={busy} disabled={!trimmed} onClick={() => onSave(trimmed)}>保存名称</Button>
+        <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onCancel}>{t('common.actions.cancel')}</Button>
+        <Button type="button" variant="cta" size="xs" loading={busy} disabled={!trimmed} onClick={() => onSave(trimmed)}>{t('common.actions.saveName')}</Button>
       </div>
     </div>
   );
 }
 
 function AgyApiSummaryStrip({ profile }: { readonly profile: AgyApiProviderProfile }) {
-  const cleanUrl = sanitizeProviderSubtitleUrl(profile.baseUrl) ?? 'generativelanguage.googleapis.com（官方）';
+  const { t } = useTranslation('providers');
+  const cleanUrl = sanitizeProviderSubtitleUrl(profile.baseUrl) ?? t('agy.api.officialEndpointShort');
   return (
     <div className="mbot-pd-summary-strip">
       <span className="mbot-pd-summary-strip__item">
-        端点：<code className="mbot-eng-preview__mono">{cleanUrl}</code>
+        {t('agy.api.endpointPrefix')}<code className="mbot-eng-preview__mono">{cleanUrl}</code>
       </span>
       <span className="mbot-pd-summary-strip__item">
-        密钥：<code className="mbot-eng-preview__mono">{profile.hasApiKey ? (profile.maskedApiKey ?? '已保存') : '未配置'}</code>
+        {t('agy.api.keyPrefix')}<code className="mbot-eng-preview__mono">{profile.hasApiKey ? (profile.maskedApiKey ?? t('common.status.saved')) : t('common.status.unconfigured')}</code>
       </span>
-      <Badge tone="neutral" size="xs">原生 Gemini 协议直连 · 无协议转换</Badge>
+      <Badge tone="neutral" size="xs">{t('agy.api.nativeBadge')}</Badge>
     </div>
   );
 }
@@ -110,26 +114,27 @@ function AgyApiModelsToolbar({
   readonly onFetchModels: () => void;
   readonly onBatchToggle: (enabled: boolean) => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-pd-models__head">
       <div className="mbot-pd-models__title-row">
-        <span className="mbot-cp-section__title">模型</span>
-        <Badge tone="neutral" size="xs">{`已启用 ${counts.enabled}/${counts.total}`}</Badge>
+        <span className="mbot-cp-section__title">{t('common.models.sectionTitle')}</span>
+        <Badge tone="neutral" size="xs">{t('common.models.enabledCountBadge', { enabled: counts.enabled, total: counts.total })}</Badge>
       </div>
       <div className="mbot-pd-models__toolbar">
         <Button type="button" variant="secondary" size="xs" disabled={busy || filteredCount === 0} onClick={() => onBatchToggle(true)}>
-          <CheckSquare size={12} /><span>全部启用</span>
+          <CheckSquare size={12} /><span>{t('common.actions.enableAll')}</span>
         </Button>
         <Button type="button" variant="secondary" size="xs" disabled={busy || filteredCount === 0} onClick={() => onBatchToggle(false)}>
-          <Square size={12} /><span>全部停用</span>
+          <Square size={12} /><span>{t('common.actions.disableAll')}</span>
         </Button>
         <Button type="button" variant="secondary" size="xs" loading={fetching} disabled={busy} onClick={onFetchModels}>
-          {!fetching ? <RefreshCw size={12} /> : null}<span>拉取模型</span>
+          {!fetching ? <RefreshCw size={12} /> : null}<span>{t('common.actions.fetchModels')}</span>
         </Button>
         <Button type="button" variant="secondary" size="xs" disabled={busy} onClick={onToggleAddModel}>
-          <Plus size={12} /><span>添加模型</span>
+          <Plus size={12} /><span>{t('common.actions.addModel')}</span>
         </Button>
-        <Input size="sm" value={searchQuery} leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />} placeholder="搜索模型" aria-label="搜索 Gemini 模型" onChange={(e) => onSearchChange(e.target.value)} />
+        <Input size="sm" value={searchQuery} leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />} placeholder={t('common.actions.searchModels')} aria-label={t('agy.api.searchPlaceholder')} onChange={(e) => onSearchChange(e.target.value)} />
       </div>
     </div>
   );
@@ -165,15 +170,16 @@ function AgyApiDisabledModelsCollapse({
   readonly onRenameModel: (id: string, nextDisplayName: string) => void;
   readonly onDeleteModel: (id: string) => void;
 }) {
+  const { t } = useTranslation('providers');
   if (disabledModels.length === 0) return null;
   return (
     <div className="mbot-pd-disabled-group">
       <button type="button" className="mbot-pd-disabled-toggle" aria-expanded={open} onClick={onToggleExpanded}>
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <span>{`已停用 (${disabledModels.length})`}</span>
+        <span>{t('common.models.disabledGroup', { count: disabledModels.length })}</span>
       </button>
       {open ? (
-        <div className="mbot-pd-models-list" role="list" aria-label="已停用的 Gemini 模型">
+        <div className="mbot-pd-models-list" role="list" aria-label={t('agy.api.disabledModelsAria')}>
           {disabledModels.map((m) => (
             <ProviderModelRowItem key={m.id} model={m} busy={busy} onToggle={onToggleModel} onRename={onRenameModel} onDelete={onDeleteModel} />
           ))}
@@ -184,19 +190,20 @@ function AgyApiDisabledModelsCollapse({
 }
 
 function AgyApiModelsListBody(p: AgyModelsListBodyProps) {
-  if (p.models.length === 0) return <div className="mbot-cp-models-empty">暂无模型，点击「拉取模型」或「添加模型」加入可用 Gemini 模型。</div>;
-  if (p.filtered.length === 0) return <div className="mbot-cp-models-empty">{`未找到匹配「${p.searchQuery}」的模型。`}</div>;
+  const { t } = useTranslation('providers');
+  if (p.models.length === 0) return <div className="mbot-cp-models-empty">{t('agy.api.emptyDetailModels')}</div>;
+  if (p.filtered.length === 0) return <div className="mbot-cp-models-empty">{t('common.models.noMatch', { query: p.searchQuery })}</div>;
   const openDisabled = p.searchQuery.trim().length > 0 || p.disabledExpanded;
   return (
     <>
       {p.partitioned.enabled.length > 0 ? (
-        <div className="mbot-pd-models-list" role="list" aria-label="Gemini 模型列表">
+        <div className="mbot-pd-models-list" role="list" aria-label={t('agy.api.modelsListAria')}>
           {p.partitioned.enabled.map((m) => (
             <ProviderModelRowItem key={m.id} model={m} busy={p.busy} onToggle={p.onToggleModel} onRename={p.onRenameModel} onDelete={p.onDeleteModel} />
           ))}
         </div>
       ) : (
-        <div className="mbot-cp-models-empty">当前筛选下无已启用模型，可在下方「已停用」分组重新开启。</div>
+        <div className="mbot-cp-models-empty">{t('common.models.noneEnabledUnderFilter')}</div>
       )}
       <AgyApiDisabledModelsCollapse
         disabledModels={p.partitioned.disabled} open={openDisabled} busy={p.busy}
@@ -222,11 +229,12 @@ function AgyApiAddModelBar({
   readonly onChangeDisplayName: (v: string) => void;
   readonly onSubmit: () => void;
 }) {
+  const { t } = useTranslation('providers');
   return (
     <div className="mbot-cp-models-toolbar">
-      <Input size="sm" value={manualId} placeholder="输入 Gemini 模型 ID（如 gemini-2.5-pro）" aria-label="新增 Gemini 模型 ID" onChange={(e) => onChangeId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onSubmit(); } }} />
-      <Input size="sm" value={manualDisplayName} placeholder="显示名（留空自动美化）" aria-label="显示名" onChange={(e) => onChangeDisplayName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onSubmit(); } }} />
-      <Button type="button" variant="cta" size="sm" disabled={busy || !manualId.trim()} onClick={onSubmit}>确认添加</Button>
+      <Input size="sm" value={manualId} placeholder={t('agy.api.detailManualPlaceholder')} aria-label={t('agy.api.detailManualAria')} onChange={(e) => onChangeId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onSubmit(); } }} />
+      <Input size="sm" value={manualDisplayName} placeholder={t('common.models.displayNamePlaceholder')} aria-label={t('common.models.displayNameAria')} onChange={(e) => onChangeDisplayName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onSubmit(); } }} />
+      <Button type="button" variant="cta" size="sm" disabled={busy || !manualId.trim()} onClick={onSubmit}>{t('common.actions.confirmAdd')}</Button>
     </div>
   );
 }
@@ -240,6 +248,7 @@ interface AgyApiModelsSectionProps {
 }
 
 function AgyApiModelsSection(props: AgyApiModelsSectionProps) {
+  const { t } = useTranslation('providers');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [manualId, setManualId] = useState('');
@@ -256,7 +265,7 @@ function AgyApiModelsSection(props: AgyApiModelsSectionProps) {
     setManualId('');
     setManualDisplayName('');
     setShowAdd(false);
-    props.onPersistModels(next, '已添加模型并保存。');
+    props.onPersistModels(next, t('common.models.addedAndSaved'));
   };
 
   return (
@@ -279,7 +288,7 @@ function AgyApiModelsSection(props: AgyApiModelsSectionProps) {
         onToggleExpanded={() => setDisabledExpanded((v) => !v)}
         onToggleModel={(id, checked) => props.onPersistModels(toggleAgyModelEnabled(models, id, checked))}
         onRenameModel={(id, nextName) => props.onPersistModels(renameProviderModel(models, id, nextName))}
-        onDeleteModel={(id) => props.onPersistModels(removeAgyModel(models, id), '已移除模型。')}
+        onDeleteModel={(id) => props.onPersistModels(removeAgyModel(models, id), t('common.models.removed'))}
       />
     </div>
   );
@@ -318,9 +327,9 @@ async function fetchAgyDetailModels(
       models: serializeProviderModels(merged),
       enabled: profile.enabled,
     });
-    setFeedback({ tone: 'ok', text: res.warning ?? `已拉取 ${res.models.length} 个模型并保存，当前共 ${merged.length} 个。` });
+    setFeedback({ tone: 'ok', text: res.warning ?? i18n.t('providers:agy.api.fetchedAndSaved', { fetched: res.models.length, total: merged.length }) });
   } catch (err) {
-    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : '拉取模型失败。' });
+    setFeedback({ tone: 'danger', text: err instanceof Error ? err.message : i18n.t('providers:common.models.fetchFailed') });
   } finally {
     setFetching(false);
   }
@@ -345,16 +354,16 @@ function useAgyApiDetailController(
   const persistModels = (nextModels: readonly ClaudeProviderModelEntry[], successMsg?: string): void => {
     void runAgyDetailAction(async () => {
       await daemonStore.saveAgyApiProvider({ id: profile.id, name: profile.name, baseUrl: profile.baseUrl ?? '', models: serializeProviderModels(nextModels), enabled: profile.enabled });
-      return successMsg ?? '已更新模型状态。';
-    }, '保存模型列表失败。', setBusy, setFeedback);
+      return successMsg ?? i18n.t('providers:common.models.statusUpdated');
+    }, i18n.t('providers:common.models.saveListFailed'), setBusy, setFeedback);
   };
 
   return {
     renaming, setRenaming, editing, setEditing, busy, fetching, feedback, setFeedback, persistModels,
     fetchAndSave: () => void fetchAgyDetailModels(profile, setFetching, setFeedback),
-    toggleEnabled: () => void runAgyDetailAction(async () => { await daemonStore.toggleAgyApiProvider(profile.id, !profile.enabled); return profile.enabled ? `已停用「${profile.name}」。` : `已启用「${profile.name}」。`; }, '切换启用状态失败。', setBusy, setFeedback),
-    rename: (nextName: string) => void runAgyDetailAction(async () => { await daemonStore.saveAgyApiProvider({ id: profile.id, name: nextName, baseUrl: profile.baseUrl ?? '', models: serializeProviderModels(profile.models), enabled: profile.enabled }); setRenaming(false); return `已重命名为「${nextName}」。`; }, '重命名失败。', setBusy, setFeedback),
-    remove: () => void runAgyDetailAction(async () => { await daemonStore.deleteAgyApiProvider(profile.id); onAfterDelete(profile); return `已删除「${profile.name}」。`; }, '删除失败。', setBusy, setFeedback),
+    toggleEnabled: () => void runAgyDetailAction(async () => { await daemonStore.toggleAgyApiProvider(profile.id, !profile.enabled); return i18n.t(profile.enabled ? 'providers:agy.api.disabledFeedback' : 'providers:agy.api.enabledFeedback', { name: profile.name }); }, i18n.t('providers:agy.api.toggleFailed'), setBusy, setFeedback),
+    rename: (nextName: string) => void runAgyDetailAction(async () => { await daemonStore.saveAgyApiProvider({ id: profile.id, name: nextName, baseUrl: profile.baseUrl ?? '', models: serializeProviderModels(profile.models), enabled: profile.enabled }); setRenaming(false); return i18n.t('providers:agy.api.renamedFeedback', { name: nextName }); }, i18n.t('providers:agy.api.renameFailed'), setBusy, setFeedback),
+    remove: () => void runAgyDetailAction(async () => { await daemonStore.deleteAgyApiProvider(profile.id); onAfterDelete(profile); return i18n.t('providers:agy.api.deletedFeedback', { name: profile.name }); }, i18n.t('providers:agy.api.deleteFailed'), setBusy, setFeedback),
   };
 }
 
@@ -365,8 +374,9 @@ function AgyApiDetailHeader({
   readonly profile: AgyApiProviderProfile;
   readonly ctrl: ReturnType<typeof useAgyApiDetailController>;
 }) {
+  const { t } = useTranslation('providers');
   const locked = ctrl.busy || ctrl.fetching;
-  const subtitle = sanitizeProviderSubtitleUrl(profile.baseUrl) ?? 'generativelanguage.googleapis.com（官方端点）';
+  const subtitle = sanitizeProviderSubtitleUrl(profile.baseUrl) ?? t('agy.api.officialEndpointLong');
   const menuItems = buildCanonicalProviderMenuItems({
     onRename: () => { ctrl.setEditing(false); ctrl.setRenaming(true); },
     onEditSettings: () => { ctrl.setRenaming(false); ctrl.setEditing((v) => !v); },
@@ -386,7 +396,7 @@ function AgyApiDetailHeader({
       subtitle={subtitle}
       statusBadge={resolveAgyApiStatusBadge(profile)}
       primaryAction={{
-        label: profile.enabled ? '停用' : '启用',
+        label: profile.enabled ? t('common.actions.disable') : t('common.actions.enable'),
         variant: profile.enabled ? 'secondary' : 'primary',
         disabled: locked,
         onClick: ctrl.toggleEnabled,
@@ -404,16 +414,17 @@ export function AgyApiProviderDetailPane({
   readonly profile: AgyApiProviderProfile;
   readonly onAfterDelete: (deleted: AgyApiProviderProfile) => void;
 }) {
+  const { t } = useTranslation('providers');
   const ctrl = useAgyApiDetailController(profile, onAfterDelete);
   return (
-    <div className="mbot-pd-pane" aria-label={`${profile.name} Gemini API 详情`}>
+    <div className="mbot-pd-pane" aria-label={t('agy.api.detailPaneAria', { name: profile.name })}>
       <AgyApiDetailHeader profile={profile} ctrl={ctrl} />
       {ctrl.renaming ? <InlineRenameBar initialName={profile.name} busy={ctrl.busy} onSave={ctrl.rename} onCancel={() => ctrl.setRenaming(false)} /> : null}
       {ctrl.editing ? (
         <AgyApiProviderEditor
           editingProfile={profile}
           onCancel={() => ctrl.setEditing(false)}
-          onSaved={() => { ctrl.setEditing(false); ctrl.setFeedback({ tone: 'ok', text: '已保存 Gemini API 连接配置。' }); }}
+          onSaved={() => { ctrl.setEditing(false); ctrl.setFeedback({ tone: 'ok', text: t('agy.api.savedConnectionConfig') }); }}
         />
       ) : (
         <AgyApiSummaryStrip profile={profile} />

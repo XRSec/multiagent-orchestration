@@ -4,6 +4,7 @@
  * Exports/Usage: Export computeTightestAccountQuotaPercent, formatAgyAccountPoolStatus, buildSmartRouteTopologyLayout, computeConnectedNodeIds, and tier/upsert helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./providerAvailability.ts, ./smartRoutesModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   AgyApiProviderProfile,
   AntigravityAccountSummary,
@@ -128,16 +129,25 @@ const NODE_HEIGHT = 58;
 const NODE_GAP = 10;
 const GRAPH_PAD_Y = 8;
 const GRAPH_SVG_WIDTH = 120;
-const TIER_LABELS: Record<SmartRouteSourceTier, string> = { primary: '主力', secondary: '备用', fallback: '兜底' };
+const TIER_KEY_MAP: Record<SmartRouteSourceTier, 'primary' | 'secondary' | 'fallback'> = {
+  primary: 'primary',
+  secondary: 'secondary',
+  fallback: 'fallback',
+};
 
-export function formatSmartRouteTierLabel(tier: SmartRouteSourceTier): string { return TIER_LABELS[tier]; }
-export function formatSmartRouteStrategyLabel(strategy: SmartRouteStrategy): string { return strategy === 'auto' ? '自动' : '按顺序用'; }
+export function formatSmartRouteTierLabel(tier: SmartRouteSourceTier): string {
+  return i18n.t(`providers:routes.tiers.${TIER_KEY_MAP[tier]}`);
+}
+
+export function formatSmartRouteStrategyLabel(strategy: SmartRouteStrategy): string {
+  return i18n.t(strategy === 'auto' ? 'providers:routes.strategies.auto' : 'providers:routes.strategies.ordered');
+}
 
 export function formatSourceOfflineLabel(availability: SmartRouteSourceAvailability): string {
-  if (availability.reason === 'missing' || availability.reason === '已删除') return '已删除';
-  if (availability.reason === 'disabled' || availability.reason === '已停用') return '已停用';
-  if (availability.reason === '未配置密钥') return '未配置密钥';
-  return '已断开';
+  if (availability.reason === 'missing') return i18n.t('providers:routes.offline.deleted');
+  if (availability.reason === 'disabled') return i18n.t('providers:routes.offline.disabled');
+  if (availability.reason === 'no-api-key') return i18n.t('providers:routes.offline.noApiKey');
+  return i18n.t('providers:routes.offline.disconnected');
 }
 
 export function computeTightestAccountQuotaPercent(account: AntigravityAccountSummary): number | null {
@@ -162,11 +172,11 @@ export function classifyQuotaTone(remainingPercent: number | null): QuotaTone {
 export function formatAgyAccountPoolStatus(
   status: AntigravityAccountSummary['status'] | 'verification_required' | 'auth_error',
 ): { readonly label: string; readonly tone: AgyPoolStatusTone } {
-  if (status === 'ready') return { label: '就绪', tone: 'ready' };
-  if (status === 'cooldown') return { label: '冷却中', tone: 'cooldown' };
-  if (status === 'paused') return { label: '已暂停', tone: 'paused' };
-  if (status === 'logged-out') return { label: '已登出', tone: 'paused' };
-  return { label: '需重登', tone: 'warning' };
+  if (status === 'ready') return { label: i18n.t('providers:common.status.ready'), tone: 'ready' };
+  if (status === 'cooldown') return { label: i18n.t('providers:common.status.cooldown'), tone: 'cooldown' };
+  if (status === 'paused') return { label: i18n.t('providers:common.status.paused'), tone: 'paused' };
+  if (status === 'logged-out') return { label: i18n.t('providers:common.status.loggedOut'), tone: 'paused' };
+  return { label: i18n.t('providers:common.status.reloginRequired'), tone: 'warning' };
 }
 
 export function resolveTopologySourceProviderLabel(

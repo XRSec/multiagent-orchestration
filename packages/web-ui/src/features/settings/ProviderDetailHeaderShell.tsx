@@ -1,11 +1,13 @@
 /**
  * Purpose: Unified 72px Cindy-aligned ProviderDetailHeaderShell component, canonical menu builder, and URL subtitle sanitizer.
- * Context: Reused by AntigravityDetailPane, CustomProviderDetailPane, and AgyApiProviderDetailPane inside Settings -> 模型供应商.
+ * Context: Reused by AntigravityDetailPane, CustomProviderDetailPane, and AgyApiProviderDetailPane inside Settings -> Model Providers.
  * Exports/Usage: Export ProviderDetailHeaderShell, buildCanonicalProviderMenuItems, sanitizeProviderSubtitleUrl, and header contract types.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./providerDetailHeader.css.
  */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, type BadgeTone, type ButtonVariant } from '../../components/ui/index.ts';
 import './providerDetailHeader.css';
 
@@ -64,14 +66,14 @@ const MENU_STEP_MAP: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp:
 
 export function buildCanonicalProviderMenuItems(actions: ProviderDetailHeaderCanonicalActions): ProviderDetailHeaderMenuItem[] {
   const items: ProviderDetailHeaderMenuItem[] = [];
-  if (actions.onRename) items.push({ id: 'rename', label: '重命名', onSelect: actions.onRename, disabled: actions.renameDisabled });
-  if (actions.onEditSettings) items.push({ id: 'edit-settings', label: '编辑连接设置', onSelect: actions.onEditSettings, disabled: actions.editSettingsDisabled });
+  if (actions.onRename) items.push({ id: 'rename', label: i18n.t('providers:common.actions.rename'), onSelect: actions.onRename, disabled: actions.renameDisabled });
+  if (actions.onEditSettings) items.push({ id: 'edit-settings', label: i18n.t('providers:common.actions.editSettings'), onSelect: actions.onEditSettings, disabled: actions.editSettingsDisabled });
   if (actions.onToggleEnabled) {
-    items.push({ id: 'toggle-enabled', label: actions.isEnabled ? '停用' : '启用', onSelect: actions.onToggleEnabled, disabled: actions.toggleDisabled });
+    items.push({ id: 'toggle-enabled', label: actions.isEnabled ? i18n.t('providers:common.actions.disable') : i18n.t('providers:common.actions.enable'), onSelect: actions.onToggleEnabled, disabled: actions.toggleDisabled });
   }
   if (actions.customMenuItems?.length) items.push(...actions.customMenuItems);
   if (actions.onDelete) {
-    items.push({ id: 'delete', label: '删除连接', onSelect: actions.onDelete, disabled: actions.deleteDisabled, variant: 'danger', dividerBefore: items.length > 0 });
+    items.push({ id: 'delete', label: i18n.t('providers:common.actions.deleteConnection'), onSelect: actions.onDelete, disabled: actions.deleteDisabled, variant: 'danger', dividerBefore: items.length > 0 });
   }
   return items;
 }
@@ -119,6 +121,7 @@ function focusMenuItemByStep(menuEl: HTMLElement | null, key: string): void {
 }
 
 function ProviderHeaderOverflowMenu({ items, providerName }: { readonly items: readonly ProviderDetailHeaderMenuItem[]; readonly providerName: string }) {
+  const { t } = useTranslation('providers');
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -138,7 +141,7 @@ function ProviderHeaderOverflowMenu({ items, providerName }: { readonly items: r
         ref={triggerRef}
         type="button"
         className={`mbot-pdh-more-btn${open ? ' mbot-pdh-more-btn--open' : ''}`}
-        aria-label={`${providerName} 更多操作`}
+        aria-label={t('headerShell.moreActionsAria', { name: providerName })}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
@@ -146,7 +149,7 @@ function ProviderHeaderOverflowMenu({ items, providerName }: { readonly items: r
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>
       {open ? (
-        <div ref={menuRef} className="mbot-pdh-menu" role="menu" aria-label={`${providerName} 操作菜单`} onKeyDown={onMenuKeyDown}>
+        <div ref={menuRef} className="mbot-pdh-menu" role="menu" aria-label={t('headerShell.actionsMenuAria', { name: providerName })} onKeyDown={onMenuKeyDown}>
           {items.map((item) => (
             <div key={item.id}>
               {item.dividerBefore ? <div className="mbot-pdh-menu__divider" role="separator" /> : null}

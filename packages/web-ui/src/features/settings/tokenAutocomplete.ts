@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
 
+import { i18n } from '../../i18n/index.ts';
+
 export interface NormalizedAntigravityOAuthObject {
   readonly auth_method: string;
   readonly token: {
@@ -89,7 +91,7 @@ function parseJsonAntigravityToken(obj: Record<string, unknown>): AntigravityTok
     (typeof obj.refresh_token === 'string' ? obj.refresh_token : '');
   const refresh = stripWrappingQuotes(rawRefresh);
   if (!refresh || /\s/.test(refresh) || refresh.length < 10) {
-    return { valid: false, error: 'JSON 中未检测到合法的 refresh_token 字段。' };
+    return { valid: false, error: i18n.t('providers:tokens.parse.invalidRefreshInJson') };
   }
   const hasFullEnvelope =
     typeof obj.auth_method === 'string' &&
@@ -105,7 +107,9 @@ function parseJsonAntigravityToken(obj: Record<string, unknown>): AntigravityTok
   return {
     valid: true,
     wasAutoCompleted: !hasFullEnvelope,
-    statusLabel: hasFullEnvelope ? '标准 OAuth 存储结构就绪' : '已自动补全 OAuth 存储结构',
+    statusLabel: hasFullEnvelope
+      ? i18n.t('providers:tokens.parse.standardOAuthReady')
+      : i18n.t('providers:tokens.parse.autoCompletedOAuth'),
     maskedRefreshToken: maskSecretValue(refresh),
     normalizedObject: normalized,
     normalizedJson: JSON.stringify(normalized, null, 2),
@@ -114,29 +118,29 @@ function parseJsonAntigravityToken(obj: Record<string, unknown>): AntigravityTok
 
 export function parseAntigravityImportToken(rawInput: string): AntigravityTokenParseResult {
   const trimmed = rawInput.trim();
-  if (!trimmed) return { valid: false, error: '请粘贴 Antigravity OAuth JSON 或 refresh_token。' };
+  if (!trimmed) return { valid: false, error: i18n.t('providers:tokens.parse.pasteTokenOrJson') };
 
   if (trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return { valid: false, error: 'JSON 顶层结构必须为对象。' };
+        return { valid: false, error: i18n.t('providers:tokens.parse.jsonTopObjectRequired') };
       }
       return parseJsonAntigravityToken(parsed as Record<string, unknown>);
     } catch {
-      return { valid: false, error: 'JSON 语法格式有误，请检查括号或引号。' };
+      return { valid: false, error: i18n.t('providers:tokens.parse.jsonSyntaxError') };
     }
   }
 
   const unquoted = stripWrappingQuotes(trimmed);
   if (/\s/.test(unquoted) || unquoted.length < 12 || /^[{}]/.test(unquoted)) {
-    return { valid: false, error: '未识别的凭证格式：请粘贴合法的 refresh_token（如 1//0...）或完整 JSON。' };
+    return { valid: false, error: i18n.t('providers:tokens.parse.unrecognizedCredFormat') };
   }
   const normalized = buildOAuthEnvelope(unquoted);
   return {
     valid: true,
     wasAutoCompleted: true,
-    statusLabel: '已自动补全 OAuth 存储结构',
+    statusLabel: i18n.t('providers:tokens.parse.autoCompletedOAuth'),
     maskedRefreshToken: maskSecretValue(unquoted),
     normalizedObject: normalized,
     normalizedJson: JSON.stringify(normalized, null, 2),
@@ -188,7 +192,7 @@ function extractKeyValuesFromShell(raw: string): Record<string, string> {
 
 export function parseClaudeEnvSnippet(rawInput: string): ClaudeEnvParseResult {
   const trimmed = rawInput.trim();
-  if (!trimmed) return { valid: false, error: '请粘贴 export ANTHROPIC_* 环境变量或 settings.json 片段。' };
+  if (!trimmed) return { valid: false, error: i18n.t('providers:tokens.parse.pasteEnvOrSettings') };
 
   let kv: Record<string, unknown> = {};
   if (trimmed.startsWith('{')) {
@@ -197,7 +201,7 @@ export function parseClaudeEnvSnippet(rawInput: string): ClaudeEnvParseResult {
       const nestedEnv = obj.env && typeof obj.env === 'object' ? (obj.env as Record<string, unknown>) : {};
       kv = { ...obj, ...nestedEnv };
     } catch {
-      return { valid: false, error: 'JSON 片段解析失败，请检查语法。' };
+      return { valid: false, error: i18n.t('providers:tokens.parse.jsonSnippetParseError') };
     }
   } else if (trimmed.includes('=')) {
     kv = extractKeyValuesFromShell(trimmed);
@@ -213,7 +217,7 @@ export function parseClaudeEnvSnippet(rawInput: string): ClaudeEnvParseResult {
   const maskedApiKey = rawKey ? maskSecretValue(stripWrappingQuotes(rawKey)) : null;
 
   if (!baseUrl && !maskedApiKey && customHeaders.length === 0) {
-    return { valid: false, error: '未识别到 ANTHROPIC_AUTH_TOKEN、ANTHROPIC_API_KEY 或 ANTHROPIC_BASE_URL。' };
+    return { valid: false, error: i18n.t('providers:tokens.parse.missingAnthropicKeys') };
   }
   return { valid: true, baseUrl, urlProtocolAutoAdded: autoAdded, maskedApiKey, model: rawModel || null, customHeaders };
 }
@@ -253,18 +257,18 @@ function toBatchUnknownItem(entry: unknown): AntigravityBatchImportPreviewItem {
   if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
     return toBatchObjectItem(entry as Record<string, unknown>);
   }
-  return { ok: false, error: '条目必须是 refresh_token 字符串或 OAuth JSON 对象。' };
+  return { ok: false, error: i18n.t('providers:tokens.parse.batchEntryTypeError') };
 }
 
 function parseBatchJsonArray(trimmed: string): AntigravityBatchImportPreviewItem[] {
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     if (!Array.isArray(parsed) || parsed.length === 0) {
-      return [{ ok: false, error: 'JSON 数组为空或格式不正确。' }];
+      return [{ ok: false, error: i18n.t('providers:tokens.parse.batchArrayEmptyError') }];
     }
     return parsed.map(toBatchUnknownItem);
   } catch {
-    return [{ ok: false, error: 'JSON 数组语法有误，请检查括号或引号。' }];
+    return [{ ok: false, error: i18n.t('providers:tokens.parse.batchArraySyntaxError') }];
   }
 }
 
@@ -275,10 +279,10 @@ function parseBatchSingleOrLines(trimmed: string): AntigravityBatchImportPreview
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return [toBatchObjectItem(parsed as Record<string, unknown>)];
       }
-      return [{ ok: false, error: 'JSON 顶层结构必须为对象或数组。' }];
+      return [{ ok: false, error: i18n.t('providers:tokens.parse.batchTopObjectOrArray') }];
     } catch {
       const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      if (lines.length <= 1) return [{ ok: false, error: 'JSON 语法格式有误，请检查括号或引号。' }];
+      if (lines.length <= 1) return [{ ok: false, error: i18n.t('providers:tokens.parse.jsonSyntaxError') }];
       return lines.map((line) => toBatchUnknownItem(line));
     }
   }

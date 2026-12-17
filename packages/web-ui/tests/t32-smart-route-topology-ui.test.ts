@@ -333,9 +333,11 @@ test('Pillar C files stay <= 500 lines and wire topology, strategy/tier, and dry
   }
 
   const detailPane = readSrc('src/features/settings/SmartRoutesDetailPane.tsx');
+  const providersZh = readSrc('src/i18n/locales/zh-CN/providers.json');
   assert.match(detailPane, /SmartRouteTopologyGraph/);
   assert.match(detailPane, /SmartRouteDryRunCard/);
-  assert.match(detailPane, /试一下/);
+  assert.match(detailPane, /routes\.dryRun\.tryBtn/);
+  assert.match(providersZh, /试一下/);
 
   const editor = readSrc('src/features/settings/SmartRouteEditor.tsx');
   assert.match(editor, /SmartRouteStrategySelector/);

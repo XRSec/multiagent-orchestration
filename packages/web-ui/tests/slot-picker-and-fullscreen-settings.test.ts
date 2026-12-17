@@ -79,12 +79,17 @@ test('Fullscreen SettingsView overlay, top 返回对话 header, 1M toggles, and 
   const settingsSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/SettingsView.tsx'), 'utf8');
   const formSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/settings/CustomProviderConfigForm.tsx'), 'utf8');
 
+  const settingsZh = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/i18n/locales/zh-CN/settings.json'), 'utf8');
+  const providersZh = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/i18n/locales/zh-CN/providers.json'), 'utf8');
+
   assert.match(appSrc, /mbot-settings-overlay/);
   assert.match(appSrc, /\.mbot-slot-picker-popover/);
   assert.match(settingsSrc, /mbot-settings-topbar/);
-  assert.match(settingsSrc, /返回对话/);
+  assert.match(settingsSrc, /view\.topBar\.backToChat/);
+  assert.match(settingsZh, /返回对话/);
   assert.match(formSrc, /<SlotModelPickerPopover\b/);
-  assert.match(formSrc, /启用 1M/);
+  assert.match(formSrc, /claude\.slots\.enable1mLabel/);
+  assert.match(providersZh, /启用 1M/);
 
   const checkedFiles = [
     'src/App.tsx',
