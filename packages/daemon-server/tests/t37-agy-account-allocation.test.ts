@@ -23,10 +23,13 @@ import {
 } from '../src/index.ts';
 import {
   computeAllocationShares,
+  filterCompatibleAccountsForModel,
   inferAgyModelBucket,
   isPreferredAccountAllowedForModel,
   resolveEffectiveAccountModelWeight,
+  resolveQuotaAwareAccountModelWeight,
   resolveQuotaRemainingForBucket,
+  resolveQuotaWeightFactor,
   selectModelWeightedAccount,
 } from '../src/engines/agy-account-allocation.ts';
 
@@ -363,5 +366,80 @@ describe('T37.4: HTTP PUT /allocations & PATCH /accounts/:id persistence with ze
     } finally {
       await daemon.stop({ shutdownSessions: true, killSessions: true });
     }
+  });
+});
+
+describe('T190: Quota-aware weighting, 0%-exhausted filtering, and strategy consistency', () => {
+  const geminiQuota = (remainingPercent: number) => [
+    { groupName: 'Gemini Models', pool: 'gemini' as const, buckets: [{ id: 'g-weekly', label: 'Weekly', window: 'weekly', remainingPercent, resetTime: null }] },
+  ];
+
+  it('applies exact frozen quota weight factors and keeps static resolveEffectiveAccountModelWeight unchanged', () => {
+    assert.equal(resolveQuotaWeightFactor(0), 0);
+    assert.equal(resolveQuotaWeightFactor(-5), 0);
+    assert.equal(resolveQuotaWeightFactor(2), 0.1);
+    assert.equal(resolveQuotaWeightFactor(5), 0.1);
+    assert.equal(resolveQuotaWeightFactor(6), 0.4);
+    assert.equal(resolveQuotaWeightFactor(15), 0.4);
+    assert.equal(resolveQuotaWeightFactor(16), 1);
+    assert.equal(resolveQuotaWeightFactor(100), 1);
+
+    const lowUltra = makeRecord({ id: 'u-low', plan: 'ultra', quotaGroups: geminiQuota(2) });
+    assert.equal(resolveEffectiveAccountModelWeight(lowUltra, 'neon'), 100);
+    assert.equal(resolveQuotaAwareAccountModelWeight(lowUltra, 'neon', 'gemini-4-neon'), 10);
+  });
+
+  it('excludes 0%-exhausted accounts from filterCompatibleAccountsForModel, sticky rebind, and computeAllocationShares', () => {
+    const exhaustedFree = makeRecord({ id: 'free-0', plan: 'free', quotaGroups: geminiQuota(0) });
+    const healthyPro = makeRecord({ id: 'pro-80', plan: 'pro', quotaGroups: geminiQuota(80) });
+    const lowPro = makeRecord({ id: 'pro-2', plan: 'pro', quotaGroups: geminiQuota(2) });
+    const pausedPro = makeRecord({ id: 'pro-paused', plan: 'pro', paused: true, quotaGroups: geminiQuota(90) });
+
+    assert.deepEqual(
+      filterCompatibleAccountsForModel([exhaustedFree, healthyPro], 'gemini-4-hydrogen').map((a) => a.id),
+      ['pro-80'],
+    );
+    // Sticky rotates off 0%-exhausted account when non-exhausted alternative exists
+    assert.equal(isPreferredAccountAllowedForModel(exhaustedFree, [exhaustedFree, healthyPro], 'gemini-4-hydrogen'), false);
+    assert.equal(isPreferredAccountAllowedForModel(exhaustedFree, [exhaustedFree], 'gemini-4-hydrogen'), true);
+
+    // Low-quota account is derated (0.1x) so healthy account gets ~10x share and wins first pick despite lower static weight
+    const highWeightLowQuota = makeRecord({ id: 'ultra-2', plan: 'ultra', quotaGroups: geminiQuota(2) }); // 100 * 0.1 = 10
+    const lowerWeightHealthy = makeRecord({ id: 'pro-84', plan: 'pro', modelWeights: { neon: 20 }, quotaGroups: geminiQuota(84) }); // 20 * 1.0 = 20
+    const picked = selectModelWeightedAccount({
+      eligible: [highWeightLowQuota, lowerWeightHealthy],
+      modelId: 'gemini-4-neon',
+      activeLeasesByAccount: new Map(),
+      assignedCountsByAccount: new Map(),
+      defaultAccountId: 'ultra-2',
+    });
+    assert.equal(picked?.id, 'pro-84');
+
+    // computeAllocationShares excludes 0% and paused, and reflects derated 2% weight; healthy shares sum to 1
+    const shares = computeAllocationShares([exhaustedFree, pausedPro, healthyPro, lowPro], 'hydrogen');
+    assert.equal(shares.get('free-0'), 0);
+    assert.equal(shares.get('pro-paused'), 0);
+    assert.ok(Math.abs((shares.get('pro-80') ?? 0) - 100 / 110) < 1e-6);
+    assert.ok(Math.abs((shares.get('pro-2') ?? 0) - 10 / 110) < 1e-6);
+  });
+
+  it('skips 0%-exhausted accounts across all pool strategies when modelId is given and falls back when all exhausted', () => {
+    const sb = makeSandbox();
+    const store = new EngineConfigStore(sb.stateDir);
+    const pool = new AgyAccountPool({ stateDir: sb.stateDir, store });
+    const a0 = pool.upsertImportedAccount({ token: makeToken('1//0z0', 'z0@example.com'), subscriptionTier: 'Google AI Pro' }, { setDefault: true }).account;
+    const a1 = pool.upsertImportedAccount({ token: makeToken('1//0z1', 'z1@example.com'), subscriptionTier: 'Google AI Pro' }).account;
+    store.updateAgyAccount(a0.id, { quotaGroups: geminiQuota(0) });
+    store.updateAgyAccount(a1.id, { quotaGroups: geminiQuota(75) });
+
+    for (const strategy of ['order', 'round-robin', 'least-busy', 'model-weighted'] as const) {
+      pool.updatePoolStrategy(strategy);
+      assert.equal(pool.selectAccount({ modelId: 'gemini-4-hydrogen' })?.id, a1.id, `strategy=${strategy}`);
+    }
+
+    // Fallback when ALL eligible accounts are 0%-exhausted
+    store.updateAgyAccount(a1.id, { quotaGroups: geminiQuota(0) });
+    pool.updatePoolStrategy('order');
+    assert.equal(pool.selectAccount({ modelId: 'gemini-4-hydrogen' })?.id, a0.id);
   });
 });

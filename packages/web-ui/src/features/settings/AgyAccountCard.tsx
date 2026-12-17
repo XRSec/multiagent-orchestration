@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Check, ExternalLink, LogOut, Pause, Pencil, Play, RefreshCw, ShieldAlert, Star, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, Input, type BadgeTone } from '../../components/ui/index.ts';
 import type { AgyAccountStatus, AntigravityAccountSummary, EngineQuotaBucket } from '../../types/index.ts';
 import { AGY_PLAN_META, resolveAccountPlan } from './agyAllocationModel.ts';
@@ -17,10 +18,13 @@ import {
   formatQuotaResetTimeLabel,
   formatQuotaUpdatedAt,
   formatQuotaWindowTag,
+  localizeQuotaBucketLabel,
   normalizeQuotaPercent,
   partitionQuotaGroupsByPool,
+  quotaSeverity,
   resolveQuotaGroupPool,
   type QuotaPoolPartition,
+  type QuotaWindowKind,
 } from './QuotaBar.tsx';
 
 const ACCOUNT_STATUS_TONES: Record<AgyAccountStatus, { readonly key: 'ready' | 'cooldown' | 'verificationRequired' | 'paused' | 'loggedOut'; readonly tone: BadgeTone }> = {
@@ -46,24 +50,53 @@ function shortQuotaGroupName(groupName: string): string {
   return groupName;
 }
 
+function localizedWindowLabelForKind(kind: QuotaWindowKind): string | null {
+  if (kind === '5h') return i18n.t('providers:quotaBar.label5h');
+  if (kind === 'weekly') return i18n.t('providers:quotaBar.labelWeekly');
+  return null;
+}
+
+function formatAccountQuotaRowTitle(
+  groupName: string,
+  bucket: Pick<EngineQuotaBucket, 'label' | 'window'>,
+): { readonly title: string; readonly showBadge: boolean } {
+  const shortGroup = shortQuotaGroupName(groupName);
+  const localized = localizeQuotaBucketLabel(bucket.label, bucket.window);
+  if (localized.windowCovered) return { title: `${shortGroup} · ${localized.text}`, showBadge: false };
+  const lowerText = localized.text.toLowerCase();
+  if (lowerText === shortGroup.toLowerCase() || lowerText === groupName.trim().toLowerCase()) {
+    const winLabel = localizedWindowLabelForKind(classifyQuotaWindow(bucket.window));
+    return winLabel ? { title: `${shortGroup} · ${winLabel}`, showBadge: false } : { title: shortGroup, showBadge: true };
+  }
+  const title = lowerText.startsWith(shortGroup.toLowerCase()) ? localized.text : `${shortGroup} · ${localized.text}`;
+  return { title, showBadge: true };
+}
+
 function AccountQuotaRow({ groupName, bucket }: GroupedAccountBucket) {
   const { t } = useTranslation('providers');
   const remainingPct = normalizeQuotaPercent(bucket.remainingPercent);
   const remainingLabel = formatQuotaRemainingLabel(remainingPct);
+  const resetLabel = formatQuotaResetTimeLabel(bucket.resetTime);
+  const usedPct = remainingPct === null ? null : 100 - remainingPct;
+  const severity = quotaSeverity(usedPct);
   const kind = classifyQuotaWindow(bucket.window);
+  const { title, showBadge } = formatAccountQuotaRowTitle(groupName, bucket);
   return (
     <div className="mbot-agy-card__quota-item">
       <div className="mbot-agy-card__quota-top">
         <span className="mbot-agy-card__quota-label">
-          <span>{`${shortQuotaGroupName(groupName)} · ${bucket.label}`}</span>
-          <Badge tone={kind === '5h' ? 'info' : 'neutral'} size="xs">{formatQuotaWindowTag(bucket.window)}</Badge>
+          <span className="mbot-agy-card__quota-title">{title}</span>
+          {showBadge ? <Badge tone={kind === '5h' ? 'info' : 'neutral'} size="xs">{formatQuotaWindowTag(bucket.window)}</Badge> : null}
         </span>
-        <span className="mbot-agy-card__quota-meta">{`${remainingLabel} · ${formatQuotaResetTimeLabel(bucket.resetTime)}`}</span>
+        <span className="mbot-agy-card__quota-meta">
+          <strong className={`mbot-agy-card__quota-pct mbot-agy-card__quota-pct--${severity}`}>{remainingLabel}</strong>
+          <span className="mbot-agy-card__quota-reset">{resetLabel}</span>
+        </span>
       </div>
       <QuotaBar
-        usedPercent={remainingPct === null ? null : 100 - remainingPct}
+        usedPercent={usedPct}
         showRemaining
-        ariaLabel={t('engineShared.quotaAria', { label: bucket.label, window: bucket.window })}
+        ariaLabel={t('engineShared.quotaAria', { label: title, window: bucket.window })}
         ariaValueText={remainingLabel}
       />
     </div>
@@ -241,12 +274,16 @@ function AccountCardActions(props: AgyAccountCardProps & { readonly isLoggedOut:
   const showLogout = !isLoggedOut && Boolean(onLogout);
   return (
     <div className="mbot-agy-card__actions">
-      <AccountCardOrderButtons account={account} busy={busy} index={props.index} total={props.total} onMoveUp={props.onMoveUp} onMoveDown={props.onMoveDown} />
-      <AccountSetDefaultButton account={account} busy={busy} isLoggedOut={isLoggedOut} onSetDefault={props.onSetDefault} />
-      <Button type="button" variant="ghost" size="xs" disabled={busy} title={t('agy.card.editLabelTitle')} onClick={onStartEditLabel}><Pencil size={12} /><span>{t('agy.card.labelBtn')}</span></Button>
-      <AccountPauseRefreshButtons account={account} disableLive={busy || isLoggedOut} refreshing={refreshing} onTogglePause={onTogglePause} onRefreshUsage={onRefreshUsage} />
-      {showLogout ? <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onLogout!(account)}><LogOut size={12} /><span>{t('agy.card.logout')}</span></Button> : null}
-      <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}><Trash2 size={12} /><span>{t('common.actions.remove')}</span></Button>
+      <div className="mbot-agy-card__action-group">
+        <AccountCardOrderButtons account={account} busy={busy} index={props.index} total={props.total} onMoveUp={props.onMoveUp} onMoveDown={props.onMoveDown} />
+        <AccountSetDefaultButton account={account} busy={busy} isLoggedOut={isLoggedOut} onSetDefault={props.onSetDefault} />
+        <Button type="button" variant="ghost" size="xs" disabled={busy} title={t('agy.card.editLabelTitle')} onClick={onStartEditLabel}><Pencil size={12} /><span>{t('agy.card.labelBtn')}</span></Button>
+      </div>
+      <div className="mbot-agy-card__action-group">
+        <AccountPauseRefreshButtons account={account} disableLive={busy || isLoggedOut} refreshing={refreshing} onTogglePause={onTogglePause} onRefreshUsage={onRefreshUsage} />
+        {showLogout ? <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onLogout!(account)}><LogOut size={12} /><span>{t('agy.card.logout')}</span></Button> : null}
+        <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => onDelete(account)}><Trash2 size={12} /><span>{t('common.actions.remove')}</span></Button>
+      </div>
     </div>
   );
 }

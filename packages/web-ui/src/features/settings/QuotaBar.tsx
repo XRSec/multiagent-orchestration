@@ -1,7 +1,7 @@
 /**
  * Purpose: Cindy-inspired visual quota usage progress bar with severity thresholds (warn <=30% remaining, crit <=10% remaining) and stale-cache fallback banner helpers.
  * Context: Consumed by EnginesSettingsSection to display AGY 5h and weekly quota telemetry from GET /api/engines/status.
- * Exports/Usage: Export QuotaBar, QuotaStaleBanner, quotaSeverity, clampQuotaPercent, classifyQuotaWindow, formatQuotaWindowTag, formatQuotaUpdatedAt, resolveQuotaNotice, and QuotaBarProps.
+ * Exports/Usage: Export QuotaBar, QuotaStaleBanner, quotaSeverity, clampQuotaPercent, classifyQuotaWindow, localizeQuotaBucketLabel, formatQuotaWindowTag, formatQuotaUpdatedAt, resolveQuotaNotice, and QuotaBarProps.
  * Prerequisites: React 19, lucide-react, src/styles/tokens.css.
  */
 import type { CSSProperties } from 'react';
@@ -135,12 +135,43 @@ export function classifyQuotaWindow(windowLabel: string): QuotaWindowKind {
   return 'other';
 }
 
+const WEEKLY_LABEL_RE = /^(?:weekly(?:\s+limit)?(?:\s+remaining)?(?:\s+quota)?|7d(?:\s+limit)?)$/i;
+const FIVE_HOUR_LABEL_RE = /^(?:5[\s-]?h(?:our)?(?:\s+limit)?(?:\s+remaining)?(?:\s+quota)?|five[\s-]?hour(?:\s+limit)?(?:\s+remaining)?|session(?:\s*\(5h\))?)$/i;
+
+export interface LocalizedQuotaBucketLabel {
+  readonly text: string;
+  readonly windowCovered: boolean;
+}
+
+/** Maps verbose upstream quota window labels (e.g. "Weekly Limit Remaining") to concise localized labels. */
+export function localizeQuotaBucketLabel(label: string, windowLabel = ''): LocalizedQuotaBucketLabel {
+  const trimmed = label.trim();
+  if (WEEKLY_LABEL_RE.test(trimmed)) {
+    return { text: i18n.t('providers:quotaBar.labelWeekly'), windowCovered: true };
+  }
+  if (FIVE_HOUR_LABEL_RE.test(trimmed)) {
+    return { text: i18n.t('providers:quotaBar.label5h'), windowCovered: true };
+  }
+  if (!trimmed) {
+    const kind = classifyQuotaWindow(windowLabel);
+    if (kind === 'weekly') return { text: i18n.t('providers:quotaBar.labelWeekly'), windowCovered: true };
+    if (kind === '5h') return { text: i18n.t('providers:quotaBar.label5h'), windowCovered: true };
+  }
+  return { text: trimmed || label, windowCovered: false };
+}
+
 /** Formats a concise window badge label for 5h / weekly quota buckets. */
 export function formatQuotaWindowTag(windowLabel: string): string {
   const kind = classifyQuotaWindow(windowLabel);
   if (kind === '5h') return i18n.t('providers:quotaBar.window5h');
   if (kind === 'weekly') return i18n.t('providers:quotaBar.windowWeekly');
   return windowLabel;
+}
+
+function resolveQuotaFillMinWidth(displayedPercent: number, isMini: boolean): number {
+  if (displayedPercent <= 0) return 0;
+  if (isMini) return 5;
+  return displayedPercent <= 10 ? 12 : 7;
 }
 
 function resolveQuotaBarMetrics(
@@ -179,7 +210,7 @@ export function QuotaBar({
   const fillStyle: CSSProperties = {
     height: '100%',
     width: `${displayedPercent}%`,
-    minWidth: displayedPercent > 0 ? (isMini ? 4 : 7) : 0,
+    minWidth: resolveQuotaFillMinWidth(displayedPercent, isMini),
     borderRadius: 9999,
     backgroundColor: SEVERITY_FILL_COLOR[severity],
     transition: 'width var(--motion-base) var(--motion-ease-out)',

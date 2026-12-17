@@ -22,6 +22,7 @@ import type {
   UpdateAgyAllocationsInput,
 } from '../contracts.ts';
 import {
+  filterNonExhaustedAccountsForModel,
   inferAgyModelBucket,
   isPreferredAccountAllowedForModel,
   selectModelWeightedAccount,
@@ -232,7 +233,8 @@ export class AgyAccountPool {
     if (eligible.length === 0) return null;
     const preferred = this.pickPreferredAccount(eligible, opts?.preferredAccountId, opts?.modelId);
     if (preferred) return preferred;
-    return this.selectByStrategy(cfg.agyPoolStrategy, eligible, cfg.activeAgyAccountId, opts);
+    const poolEligible = opts?.modelId ? filterNonExhaustedAccountsForModel(eligible, opts.modelId) : eligible;
+    return this.selectByStrategy(cfg.agyPoolStrategy, poolEligible, cfg.activeAgyAccountId, opts);
   }
 
   private pickPreferredAccount(

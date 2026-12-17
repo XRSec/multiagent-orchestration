@@ -157,22 +157,26 @@ function PoolActionToolbar(p: PoolActionToolbarProps) {
   const { t } = useTranslation('providers');
   return (
     <div className="mbot-agy-pool__actions">
-      <Button type="button" variant="cta" size="sm" loading={p.browserLoginRunning} disabled={p.anyBusy && !p.browserLoginRunning} onClick={p.onBrowserLogin}>
-        {!p.browserLoginRunning ? <Globe size={13} /> : null}
-        <span>{p.browserLoginRunning ? t('agy.pool.browserSigningIn') : t('agy.pool.browserAdd')}</span>
-      </Button>
-      {p.browserLoginRunning ? (
-        <Button type="button" variant="secondary" size="sm" onClick={p.onCancelBrowserLogin}><X size={13} /><span>{t('agy.pool.cancelSignIn')}</span></Button>
-      ) : null}
-      <Button type="button" variant={p.headlessOpen ? 'primary' : 'secondary'} size="sm" disabled={p.anyBusy} onClick={p.onToggleHeadless}>
-        <Terminal size={13} /><span>{t('agy.pool.headlessSignIn')}</span>
-      </Button>
-      <Button type="button" variant="secondary" size="sm" loading={p.importingLocal} disabled={p.anyBusy} onClick={p.onImportLocal}>
-        {!p.importingLocal ? <Download size={13} /> : null}<span>{t('agy.pool.importLocal')}</span>
-      </Button>
-      <Button type="button" variant={p.pasteOpen ? 'primary' : 'secondary'} size="sm" disabled={p.anyBusy} onClick={p.onTogglePaste}>
-        <KeyRound size={13} /><span>{t('agy.pool.pasteImport')}</span>
-      </Button>
+      <div className="mbot-agy-pool__actions-primary">
+        <Button type="button" variant="cta" size="sm" loading={p.browserLoginRunning} disabled={p.anyBusy && !p.browserLoginRunning} onClick={p.onBrowserLogin}>
+          {!p.browserLoginRunning ? <Globe size={13} /> : null}
+          <span>{p.browserLoginRunning ? t('agy.pool.browserSigningIn') : t('agy.pool.browserAdd')}</span>
+        </Button>
+        {p.browserLoginRunning ? (
+          <Button type="button" variant="secondary" size="sm" onClick={p.onCancelBrowserLogin}><X size={13} /><span>{t('agy.pool.cancelSignIn')}</span></Button>
+        ) : null}
+      </div>
+      <div className="mbot-agy-pool__actions-secondary">
+        <Button type="button" variant={p.headlessOpen ? 'primary' : 'secondary'} size="sm" disabled={p.anyBusy} onClick={p.onToggleHeadless}>
+          <Terminal size={13} /><span>{t('agy.pool.headlessSignIn')}</span>
+        </Button>
+        <Button type="button" variant="secondary" size="sm" loading={p.importingLocal} disabled={p.anyBusy} onClick={p.onImportLocal}>
+          {!p.importingLocal ? <Download size={13} /> : null}<span>{t('agy.pool.importLocal')}</span>
+        </Button>
+        <Button type="button" variant={p.pasteOpen ? 'primary' : 'secondary'} size="sm" disabled={p.anyBusy} onClick={p.onTogglePaste}>
+          <KeyRound size={13} /><span>{t('agy.pool.pasteImport')}</span>
+        </Button>
+      </div>
     </div>
   );
 }

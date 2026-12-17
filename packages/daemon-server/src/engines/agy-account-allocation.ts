@@ -1,7 +1,7 @@
 /**
  * Purpose: Pure model-bucket inference, plan-aware weight resolution, and deficit-based AGY account selection.
  * Context: Powers AgyAccountPool `'model-weighted'` strategy and sticky-session rebind checks without I/O side effects.
- * Exports/Usage: Export inferAgyModelBucket, inferAgyAccountPlan, getRecommendedModelWeightsForPlan, resolveEffectiveAccountModelWeight, computeAllocationShares, resolveQuotaRemainingForBucket, selectModelWeightedAccount, isPreferredAccountAllowedForModel.
+ * Exports/Usage: Export inferAgyModelBucket, inferAgyAccountPlan, getRecommendedModelWeightsForPlan, resolveQuotaWeightFactor, resolveEffectiveAccountModelWeight, resolveQuotaAwareAccountModelWeight, computeAllocationShares, resolveQuotaRemainingForBucket, filterNonExhaustedAccountsForModel, filterCompatibleAccountsForModel, selectModelWeightedAccount, isPreferredAccountAllowedForModel.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../contracts-agy-accounts.ts.
  */
 import {
@@ -9,6 +9,7 @@ import {
   inferAgyAccountPlan,
   type AgyAccountMetadataRecord,
   type AgyAccountPlan,
+  type AgyAccountStatus,
   type AgyModelBucket,
   type AgyModelWeights,
 } from '../contracts-agy-accounts.ts';
@@ -76,6 +77,14 @@ export function inferAgyModelBucket(modelId?: string | null): AgyModelBucket | n
   return null;
 }
 
+export function resolveQuotaWeightFactor(remainingPercent: number): number {
+  if (!Number.isFinite(remainingPercent)) return 1;
+  if (remainingPercent <= 0) return 0;
+  if (remainingPercent <= 5) return 0.1;
+  if (remainingPercent <= 15) return 0.4;
+  return 1;
+}
+
 export function resolveEffectiveAccountModelWeight(
   account: Pick<AgyAccountMetadataRecord, 'plan' | 'subscriptionTier' | 'weight' | 'modelWeights'>,
   bucket: AgyModelBucket | null,
@@ -97,13 +106,37 @@ export function resolveEffectiveAccountModelWeight(
   return baseWeight * accountWeight;
 }
 
-export function computeAllocationShares(
-  accounts: readonly AgyAccountMetadataRecord[],
+export function resolveQuotaAwareAccountModelWeight(
+  account: Pick<AgyAccountMetadataRecord, 'plan' | 'subscriptionTier' | 'weight' | 'modelWeights' | 'quotaGroups'>,
   bucket: AgyModelBucket | null,
+  modelId?: string | null,
+): number {
+  const effective = resolveEffectiveAccountModelWeight(account, bucket);
+  if (effective <= 0) return 0;
+  const remaining = modelId ? resolveQuotaRemainingForModel(account, modelId) : resolveQuotaRemainingForBucket(account, bucket);
+  return effective * resolveQuotaWeightFactor(remaining);
+}
+
+type AllocationAccount = AgyAccountMetadataRecord & { readonly status?: AgyAccountStatus };
+
+function isAccountReadyForAllocation(account: AllocationAccount, nowMs: number): boolean {
+  if (account.status !== undefined) return account.status === 'ready';
+  if (account.loggedOut === true || account.paused || account.verificationRequired) return false;
+  if (account.cooldownUntil) {
+    const ts = Date.parse(account.cooldownUntil);
+    if (Number.isFinite(ts) && ts > nowMs) return false;
+  }
+  return true;
+}
+
+export function computeAllocationShares(
+  accounts: readonly AllocationAccount[],
+  bucket: AgyModelBucket | null,
+  nowMs = Date.now(),
 ): ReadonlyMap<string, number> {
   const weights = accounts.map((acc) => ({
     id: acc.id,
-    weight: resolveEffectiveAccountModelWeight(acc, bucket),
+    weight: isAccountReadyForAllocation(acc, nowMs) ? resolveQuotaAwareAccountModelWeight(acc, bucket) : 0,
   }));
   const total = weights.reduce((sum, item) => sum + item.weight, 0);
   const shares = new Map<string, number>();
@@ -194,15 +227,25 @@ export function isAgyPoolExhaustedForModel(
   return resolveQuotaRemainingForModel(account, modelId) <= 0;
 }
 
+export function filterNonExhaustedAccountsForModel(
+  eligible: readonly AgyAccountMetadataRecord[],
+  modelId?: string | null,
+): readonly AgyAccountMetadataRecord[] {
+  if (eligible.length === 0) return [];
+  const nonExhausted = eligible.filter((a) => !isAgyPoolExhaustedForModel(a, modelId));
+  return nonExhausted.length > 0 ? nonExhausted : eligible;
+}
+
 export function filterCompatibleAccountsForModel(
   eligible: readonly AgyAccountMetadataRecord[],
   modelId?: string | null,
 ): readonly AgyAccountMetadataRecord[] {
   if (eligible.length === 0) return [];
+  const quotaPool = filterNonExhaustedAccountsForModel(eligible, modelId);
   const bucket = inferAgyModelBucket(modelId);
-  if (bucket === null) return eligible;
-  const positive = eligible.filter((a) => resolveEffectiveAccountModelWeight(a, bucket) > 0);
-  return positive.length > 0 ? positive : eligible;
+  if (bucket === null) return quotaPool;
+  const positive = quotaPool.filter((a) => resolveEffectiveAccountModelWeight(a, bucket) > 0);
+  return positive.length > 0 ? positive : quotaPool;
 }
 
 export function isPreferredAccountAllowedForModel(
@@ -211,10 +254,7 @@ export function isPreferredAccountAllowedForModel(
   modelId?: string | null,
 ): boolean {
   if (!eligible.some((a) => a.id === preferred.id)) return false;
-  const bucket = inferAgyModelBucket(modelId);
-  if (bucket === null) return true;
-  if (resolveEffectiveAccountModelWeight(preferred, bucket) > 0) return true;
-  return !eligible.some((a) => a.id !== preferred.id && resolveEffectiveAccountModelWeight(a, bucket) > 0);
+  return filterCompatibleAccountsForModel(eligible, modelId).some((a) => a.id === preferred.id);
 }
 
 export interface SelectModelWeightedInput {
@@ -246,7 +286,7 @@ export function selectModelWeightedAccount(input: SelectModelWeightedInput): Agy
   if (input.eligible.length === 0) return null;
   const bucket = inferAgyModelBucket(input.modelId);
   const candidates = filterCompatibleAccountsForModel(input.eligible, input.modelId);
-  const rawWeights = candidates.map((a) => resolveEffectiveAccountModelWeight(a, bucket));
+  const rawWeights = candidates.map((a) => resolveQuotaAwareAccountModelWeight(a, bucket, input.modelId));
   const totalWeight = rawWeights.reduce((sum, w) => sum + w, 0);
   const loads = candidates.map(
     (a) => (input.assignedCountsByAccount.get(a.id) ?? 0) + (input.activeLeasesByAccount.get(a.id) ?? 0),

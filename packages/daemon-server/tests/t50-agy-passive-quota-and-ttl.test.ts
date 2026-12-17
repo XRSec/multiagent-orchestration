@@ -172,6 +172,34 @@ describe('Track T50 Suite 2: parseAgyQuotaExhaustedError Classifier & Reset Hint
     assert.deepEqual(parseAgyQuotaExhaustedError('ECONNREFUSED 127.0.0.1:443', nowMs), { exhausted: false });
     assert.deepEqual(parseAgyQuotaExhaustedError('   ', nowMs), { exhausted: false });
   });
+
+  it('T190: parses "Individual quota reached" and compound reset/retry durations accurately', () => {
+    const nowMs = Date.parse('2026-12-18T00:00:00.000Z');
+
+    const reachedLong = parseAgyQuotaExhaustedError(
+      '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 160h10m36s.',
+      nowMs,
+    );
+    assert.equal(reachedLong.exhausted, true);
+    assert.equal(reachedLong.cooldownMs, MAX_PASSIVE_COOLDOWN_MS);
+    assert.equal(reachedLong.cooldownUntilIso, new Date(nowMs + MAX_PASSIVE_COOLDOWN_MS).toISOString());
+
+    const compound2h30m = parseAgyQuotaExhaustedError('Individual quota reached. Resets in 2h30m', nowMs);
+    assert.equal(compound2h30m.exhausted, true);
+    assert.equal(compound2h30m.cooldownMs, (2 * 60 + 30) * 60_000);
+
+    const compound45m12s = parseAgyQuotaExhaustedError('quota limit hit, reset in 45m12s', nowMs);
+    assert.equal(compound45m12s.exhausted, true);
+    assert.equal(compound45m12s.cooldownMs, 45 * 60_000 + 12_000);
+
+    const compoundSpaced = parseAgyQuotaExhaustedError('429 rate limit retry-after: 2h 15m 5s', nowMs);
+    assert.equal(compoundSpaced.exhausted, true);
+    assert.equal(compoundSpaced.cooldownMs, (2 * 3600 + 15 * 60 + 5) * 1_000);
+
+    const compoundDay = parseAgyQuotaExhaustedError('usage reached, resets in 1d2h30m', nowMs);
+    assert.equal(compoundDay.exhausted, true);
+    assert.equal(compoundDay.cooldownMs, MAX_PASSIVE_COOLDOWN_MS);
+  });
 });
 
 describe('Track T50 Suite 3: AgyAccountPool.recordPassiveAccountError Cooldown & Healthy Failover', () => {
@@ -215,5 +243,13 @@ describe('Track T50 Suite 3: AgyAccountPool.recordPassiveAccountError Cooldown &
 
     assert.equal(pool.selectAccount({ now: nowMs })?.id, 'acct-b');
     assert.equal(pool.selectAccount({ now: nowMs + 120_001 })?.id, 'acct-a');
+
+    const reachedRes = pool.recordPassiveAccountError(
+      'acct-b',
+      'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 160h10m36s.',
+      nowMs,
+    );
+    assert.equal(reachedRes.cooledDown, true);
+    assert.equal(reachedRes.cooldownUntil, new Date(nowMs + MAX_PASSIVE_COOLDOWN_MS).toISOString());
   });
 });

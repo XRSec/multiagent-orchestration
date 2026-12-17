@@ -12,6 +12,7 @@ import {
   createDefaultBuiltInArtifact,
   mapNativeToolsForHarness,
   type BrokerSessionDescriptor,
+  type ManagedHarnessListItem,
   type ManagedHarnessReadResult,
   type ManagedHarnessSpawnResult,
   type ManagedHarnessWaitSummary,
@@ -375,6 +376,14 @@ export function toManagedWaitSummary(run: ManagedHarnessRunRecord): ManagedHarne
   };
 }
 
+export function toManagedListItem(r: ManagedHarnessRunRecord): ManagedHarnessListItem {
+  return {
+    runId: r.runId, daemonSessionId: r.daemonSessionId, harness: r.harness, role: r.role, title: r.title,
+    resolvedModel: r.resolvedModel, status: r.status, brokerManaged: true, contextTokens: r.contextTokens,
+    durationMs: r.durationMs, startedAt: r.startedAt, updatedAt: r.updatedAt,
+  };
+}
+
 export function toManagedReadResult(run: ManagedHarnessRunRecord, recentToolLimit: number, tailThinkingChars: number, tailTextChars: number): ManagedHarnessReadResult {
   const recentToolCalls = run.toolCalls.slice(-recentToolLimit).map((tc) => ({
     toolCallId: tc.toolCallId, toolName: tc.toolName, status: tc.status,
@@ -410,6 +419,42 @@ export function isTransientBrokerDisconnectError(err: unknown): boolean {
   }
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
   return TRANSIENT_DISCONNECT_PATTERNS.some((pat) => msg.includes(pat));
+}
+
+export async function abortDetachedBrokerSession(
+  getBrokerClient: () => Promise<SessionRunnerBrokerClient>,
+  daemonSessionId: string,
+): Promise<void> {
+  try {
+    const attached = await (await getBrokerClient()).attachSession(daemonSessionId, { afterSeq: 0 });
+    await attached.handle.abort().catch(() => undefined);
+    await attached.handle.close().catch(() => undefined);
+  } catch { /* ignore if session already closed */ }
+}
+
+export function waitSingleManagedRun(
+  runId: string,
+  timeoutMs: number,
+  getRun: (id: string) => ManagedHarnessRunRecord | undefined,
+  waiters: Map<string, Set<(run: ManagedHarnessRunRecord) => void>>,
+): Promise<void> {
+  const current = getRun(runId);
+  if (!current || current.status !== 'running') return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      if (timer) clearTimeout(timer);
+      waiters.get(runId)?.delete(done);
+      resolve();
+    };
+    let set = waiters.get(runId);
+    if (!set) {
+      set = new Set();
+      waiters.set(runId, set);
+    }
+    set.add(done);
+    timer = setTimeout(done, timeoutMs);
+  });
 }
 
 export function handleManagedRunFailure(params: {

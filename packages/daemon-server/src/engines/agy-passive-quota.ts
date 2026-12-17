@@ -16,10 +16,13 @@ export interface ParsedAgyQuotaError {
   readonly reason?: string;
 }
 
-const QUOTA_EXHAUSTED_RE = /\b429\b|resource[ _-]?exhausted|quota[ _-]?(?:exceeded|exhausted|limit)|usage[ _-]?limit|rate[ _-]?limit(?:ed)?/i;
+const QUOTA_EXHAUSTED_RE = /\b429\b|resource[ _-]?exhausted|quota[ _-]?(?:exceeded|exhausted|limit|reached)|usage[ _-]?(?:limit|reached)|rate[ _-]?limit(?:ed)?/i;
 const ISO_TIMESTAMP_RE = /20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)/g;
-const RETRY_AFTER_RE = /retry(?:[-_\s]+after)?[:\s]+(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b/i;
-const RESET_IN_RE = /reset(?:s)?\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b/i;
+const DURATION_UNIT_PATTERN = 'ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d';
+const COMPOUND_DURATION_SRC = `(?:\\d+(?:\\.\\d+)?\\s*(?:${DURATION_UNIT_PATTERN})(?![a-zA-Z])\\s*)+`;
+const RETRY_AFTER_RE = new RegExp(`retry(?:[-_\\s]+after)?[:\\s]+(${COMPOUND_DURATION_SRC})`, 'i');
+const RESET_IN_RE = new RegExp(`reset(?:s)?\\s+(?:in|after)\\s+(${COMPOUND_DURATION_SRC})`, 'i');
+const DURATION_SEGMENT_RE = new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(${DURATION_UNIT_PATTERN})(?![a-zA-Z])`, 'gi');
 
 const UNIT_MS_MAP: Readonly<Record<string, number>> = {
   ms: 1,
@@ -38,6 +41,9 @@ const UNIT_MS_MAP: Readonly<Record<string, number>> = {
   hrs: 3_600_000,
   hour: 3_600_000,
   hours: 3_600_000,
+  d: 86_400_000,
+  day: 86_400_000,
+  days: 86_400_000,
 };
 
 function sanitizePassiveReason(text: string): string {
@@ -64,12 +70,18 @@ function parseIsoHintMs(text: string, nowMs: number): number | null {
 }
 
 function parseDurationHintMs(text: string, pattern: RegExp): number | null {
-  const match = pattern.exec(text);
-  if (!match) return null;
-  const amount = Number(match[1]);
-  const unitMs = UNIT_MS_MAP[(match[2] ?? '').toLowerCase()];
-  if (!Number.isFinite(amount) || amount <= 0 || !unitMs) return null;
-  return amount * unitMs;
+  const phrase = pattern.exec(text)?.[1];
+  if (!phrase) return null;
+  let totalMs = 0;
+  let matchedAny = false;
+  for (const seg of phrase.matchAll(DURATION_SEGMENT_RE)) {
+    const amount = Number(seg[1]);
+    const unitMs = UNIT_MS_MAP[(seg[2] ?? '').toLowerCase()];
+    if (!Number.isFinite(amount) || amount < 0 || !unitMs) return null;
+    totalMs += amount * unitMs;
+    matchedAny = true;
+  }
+  return matchedAny && Number.isFinite(totalMs) && totalMs > 0 ? totalMs : null;
 }
 
 function resolveCooldownMs(text: string, nowMs: number): number {

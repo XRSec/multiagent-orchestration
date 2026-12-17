@@ -14,6 +14,7 @@ import {
   type AgyModelBucket,
   type AgyPoolStrategy,
   type AntigravityAccountSummary,
+  type EngineQuotaGroup,
   type UpdateAgyAllocationsInput,
 } from '../../types/index.ts';
 
@@ -58,6 +59,20 @@ const TIER_PLAN_MATCHERS: ReadonlyArray<readonly [RegExp, AgyAccountPlan]> = [
 ];
 
 const PLAN_SET = new Set<string>(AGY_ACCOUNT_PLANS);
+const THIRD_PARTY_GROUP_RE = /claude|gpt|3p|anthropic|openai/i;
+const GEMINI_GROUP_RE = /gemini/i;
+
+export type AgyQuotaPoolKind = 'gemini' | '3p';
+export type AgyQuotaPoolRemaining = Readonly<Record<AgyQuotaPoolKind, number>>;
+export type DraftBucketQuotaStateKind = 'inactive-status' | 'exhausted' | 'critical-low' | 'warn-low' | 'healthy';
+
+export interface DraftBucketQuotaState {
+  readonly kind: DraftBucketQuotaStateKind;
+  readonly pool: AgyQuotaPoolKind;
+  readonly remainingPercent: number;
+  readonly weightFactor: number;
+  readonly eligible: boolean;
+}
 
 export interface AgyAllocationDraftRow {
   readonly id: string;
@@ -67,6 +82,82 @@ export interface AgyAllocationDraftRow {
   readonly plan: AgyAccountPlan;
   readonly weight: number;
   readonly modelWeights: Record<AgyModelBucket, number>;
+  readonly quotaRemainingByPool?: AgyQuotaPoolRemaining;
+}
+
+function isThirdPartyGroup(group: Pick<EngineQuotaGroup, 'groupName' | 'pool'>): boolean {
+  return group.pool === '3p' || THIRD_PARTY_GROUP_RE.test(group.groupName);
+}
+
+function isGeminiGroup(group: Pick<EngineQuotaGroup, 'groupName' | 'pool'>): boolean {
+  return group.pool === 'gemini' || GEMINI_GROUP_RE.test(group.groupName);
+}
+
+function selectQuotaTargetGroups(groups: readonly EngineQuotaGroup[], targetPool: AgyQuotaPoolKind): readonly EngineQuotaGroup[] {
+  if (targetPool === '3p') {
+    const matched = groups.filter(isThirdPartyGroup);
+    return matched.length > 0 ? matched : groups.filter((g) => !isGeminiGroup(g));
+  }
+  const matched = groups.filter(isGeminiGroup);
+  return matched.length > 0 ? matched : groups.filter((g) => !isThirdPartyGroup(g));
+}
+
+function extractMinFinitePercent(groups: readonly EngineQuotaGroup[]): number | null {
+  let minPercent = Infinity;
+  for (const group of groups) {
+    for (const bucket of group.buckets) {
+      if (typeof bucket.remainingPercent === 'number' && Number.isFinite(bucket.remainingPercent)) {
+        if (bucket.remainingPercent < minPercent) minPercent = bucket.remainingPercent;
+      }
+    }
+  }
+  return Number.isFinite(minPercent) ? Math.max(0, Math.min(100, minPercent)) : null;
+}
+
+export function resolveAccountPoolRemaining(
+  quotaGroups: readonly EngineQuotaGroup[] | undefined,
+  targetPool: AgyQuotaPoolKind,
+): number {
+  if (!quotaGroups || quotaGroups.length === 0) return 100;
+  const targetGroups = selectQuotaTargetGroups(quotaGroups, targetPool);
+  return extractMinFinitePercent(targetGroups) ?? 100;
+}
+
+export function resolveBucketQuotaPool(bucket: AgyModelBucket): AgyQuotaPoolKind {
+  return bucket === 'claude' ? '3p' : 'gemini';
+}
+
+export function resolveQuotaWeightFactor(remainingPercent: number): number {
+  if (!Number.isFinite(remainingPercent)) return 1.0;
+  if (remainingPercent <= 0) return 0;
+  if (remainingPercent <= 5) return 0.1;
+  if (remainingPercent <= 15) return 0.4;
+  return 1.0;
+}
+
+export function resolveDraftPoolRemaining(
+  row: Pick<AgyAllocationDraftRow, 'quotaRemainingByPool'>,
+  pool: AgyQuotaPoolKind,
+): number {
+  const raw = row.quotaRemainingByPool?.[pool];
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 100;
+}
+
+export function resolveDraftBucketQuotaState(
+  row: Pick<AgyAllocationDraftRow, 'status' | 'quotaRemainingByPool'>,
+  bucket: AgyModelBucket,
+): DraftBucketQuotaState {
+  const pool = resolveBucketQuotaPool(bucket);
+  const remainingPercent = resolveDraftPoolRemaining(row, pool);
+  if (row.status !== 'ready') {
+    return { kind: 'inactive-status', pool, remainingPercent, weightFactor: 0, eligible: false };
+  }
+  if (remainingPercent <= 0) {
+    return { kind: 'exhausted', pool, remainingPercent: 0, weightFactor: 0, eligible: false };
+  }
+  const weightFactor = resolveQuotaWeightFactor(remainingPercent);
+  const kind: DraftBucketQuotaStateKind = remainingPercent <= 5 ? 'critical-low' : remainingPercent <= 15 ? 'warn-low' : 'healthy';
+  return { kind, pool, remainingPercent, weightFactor, eligible: true };
 }
 
 function clampInt(raw: number, min: number, max: number, fallback: number): number {
@@ -123,6 +214,10 @@ export function buildAllocationDrafts(
       plan,
       weight: clampInt(account.weight, 1, 100, 1),
       modelWeights: resolveInitialModelWeights(account, plan),
+      quotaRemainingByPool: {
+        gemini: resolveAccountPoolRemaining(account.quotaGroups, 'gemini'),
+        '3p': resolveAccountPoolRemaining(account.quotaGroups, '3p'),
+      },
     };
   });
 }
@@ -176,31 +271,38 @@ export function applyRecommendedPresetsToAll(
   }));
 }
 
+function resolveRowEffectiveWeight(row: AgyAllocationDraftRow, bucket: AgyModelBucket): number {
+  const state = resolveDraftBucketQuotaState(row, bucket);
+  if (!state.eligible) return 0;
+  const raw = row.modelWeights[bucket];
+  return (raw <= 0 ? 0 : raw * Math.max(1, row.weight)) * state.weightFactor;
+}
+
 export function computeBucketColumnShares(
   rows: readonly AgyAllocationDraftRow[],
   bucket: AgyModelBucket,
 ): Readonly<Record<string, number>> {
   const shares: Record<string, number> = {};
   const entries = rows.map((row, idx) => {
-    const raw = row.modelWeights[bucket];
-    const eff = raw <= 0 ? 0 : raw * Math.max(1, row.weight);
     shares[row.id] = 0;
-    return { id: row.id, idx, eff };
+    return { id: row.id, idx, eff: resolveRowEffectiveWeight(row, bucket) };
   });
   const total = entries.reduce((sum, item) => sum + item.eff, 0);
   if (total <= 0) return shares;
 
-  const ranked = entries.map((item) => {
-    const exact = (item.eff * 100) / total;
-    const floor = Math.floor(exact);
-    shares[item.id] = floor;
-    return { id: item.id, idx: item.idx, rem: exact - floor };
-  });
-  const used = ranked.reduce((sum, item) => sum + shares[item.id]!, 0);
+  const activeRanked = entries
+    .filter((item) => item.eff > 0)
+    .map((item) => {
+      const exact = (item.eff * 100) / total;
+      const floor = Math.floor(exact);
+      shares[item.id] = floor;
+      return { id: item.id, idx: item.idx, rem: exact - floor };
+    });
+  const used = activeRanked.reduce((sum, item) => sum + shares[item.id]!, 0);
   const remaining = 100 - used;
-  ranked.sort((a, b) => b.rem - a.rem || a.idx - b.idx);
+  activeRanked.sort((a, b) => b.rem - a.rem || a.idx - b.idx);
   for (let i = 0; i < remaining; i += 1) {
-    const pick = ranked[i];
+    const pick = activeRanked[i];
     if (pick) shares[pick.id] = (shares[pick.id] ?? 0) + 1;
   }
   return shares;
@@ -233,4 +335,47 @@ export function toUpdateAllocationsPayload(
       modelWeights: { ...row.modelWeights },
     })),
   };
+}
+
+export interface AgyPlanCountItem {
+  readonly planId: AgyAccountPlan;
+  readonly label: string;
+  readonly count: number;
+}
+
+export function summarizeAccountPlanCounts(accounts: readonly AntigravityAccountSummary[]): AgyPlanCountItem[] {
+  const counts = new Map<AgyAccountPlan, number>();
+  for (const acc of accounts) {
+    const plan = resolveAccountPlan(acc);
+    counts.set(plan, (counts.get(plan) ?? 0) + 1);
+  }
+  const items: AgyPlanCountItem[] = [];
+  for (const planId of AGY_ACCOUNT_PLANS) {
+    const count = counts.get(planId) ?? 0;
+    if (count > 0) items.push({ planId, label: AGY_PLAN_META[planId].label, count });
+  }
+  return items;
+}
+
+export function summarizeAccountPlans(accounts: readonly AntigravityAccountSummary[]): string {
+  const parts = summarizeAccountPlanCounts(accounts).map((item) => `${item.label} × ${item.count}`);
+  return parts.length > 0
+    ? i18n.t('providers:agy.allocation.titleWithSummary', { summary: parts.join(' · ') })
+    : i18n.t('providers:agy.allocation.titleBase');
+}
+
+export function computeAllBucketShares(
+  drafts: readonly AgyAllocationDraftRow[],
+): Record<AgyModelBucket, Readonly<Record<string, number>>> {
+  return {
+    neon: computeBucketColumnShares(drafts, 'neon'),
+    carbon: computeBucketColumnShares(drafts, 'carbon'),
+    claude: computeBucketColumnShares(drafts, 'claude'),
+    hydrogen: computeBucketColumnShares(drafts, 'hydrogen'),
+  };
+}
+
+export function resolveRestoreBucketWeight(plan: AgyAccountPlan, bucket: AgyModelBucket): number {
+  const rec = getRecommendedModelWeightsForPlan(plan)[bucket];
+  return rec > 0 ? rec : 50;
 }

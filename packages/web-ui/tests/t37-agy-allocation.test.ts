@@ -21,6 +21,8 @@ import {
   inferAgyAccountPlan,
   isAllocationDraftDirty,
   resolveAccountPlan,
+  resolveDraftBucketQuotaState,
+  resolveQuotaWeightFactor,
   toUpdateAllocationsPayload,
   updateDraftAccountWeight,
   updateDraftCellWeight,
@@ -62,7 +64,7 @@ function makeAccount(id: string, overrides: Partial<AntigravityAccountSummary> =
     status: overrides.status ?? 'ready',
     verificationRequired: false,
     verificationUrl: null,
-    quotaGroups: [],
+    quotaGroups: overrides.quotaGroups ?? [],
     quotaUpdatedAt: '2026-12-08T00:00:00.000Z',
     cooldownUntil: null,
     lastError: null,
@@ -135,6 +137,62 @@ test('computeBucketColumnShares normalizes to exact 100%, handles all-zero disab
   const neonScaled = computeBucketColumnShares(scaledDrafts, 'neon');
   assert.deepEqual(neonScaled, { a: 67, b: 0, c: 33 });
   assert.equal(Object.values(neonScaled).reduce((s, n) => s + n, 0), 100);
+});
+
+test('computeBucketColumnShares excludes inactive/exhausted accounts and applies quota-aware derating', () => {
+  assert.equal(resolveQuotaWeightFactor(0), 0);
+  assert.equal(resolveQuotaWeightFactor(2), 0.1);
+  assert.equal(resolveQuotaWeightFactor(10), 0.4);
+  assert.equal(resolveQuotaWeightFactor(50), 1.0);
+
+  const drafts = buildAllocationDrafts([
+    makeAccount('paused-acc', {
+      status: 'paused',
+      paused: true,
+      plan: 'ultra',
+      modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
+    }),
+    makeAccount('exhausted-gem', {
+      status: 'ready',
+      plan: 'ultra',
+      modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
+      quotaGroups: [
+        { groupName: 'Gemini', pool: 'gemini', buckets: [{ id: 'g-w', label: 'Weekly', window: 'weekly', remainingPercent: 0, resetTime: null }] },
+        { groupName: 'Claude & GPT', pool: '3p', buckets: [{ id: 'c-w', label: 'Weekly', window: 'weekly', remainingPercent: 80, resetTime: null }] },
+      ],
+    }),
+    makeAccount('low-gem', {
+      status: 'ready',
+      plan: 'ultra',
+      modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
+      quotaGroups: [
+        { groupName: 'Gemini', pool: 'gemini', buckets: [{ id: 'g-w', label: 'Weekly', window: 'weekly', remainingPercent: 5, resetTime: null }] },
+        { groupName: 'Claude & GPT', pool: '3p', buckets: [{ id: 'c-w', label: 'Weekly', window: 'weekly', remainingPercent: 80, resetTime: null }] },
+      ],
+    }),
+    makeAccount('healthy', {
+      status: 'ready',
+      plan: 'ultra',
+      modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
+      quotaGroups: [
+        { groupName: 'Gemini', pool: 'gemini', buckets: [{ id: 'g-w', label: 'Weekly', window: 'weekly', remainingPercent: 75, resetTime: null }] },
+        { groupName: 'Claude & GPT', pool: '3p', buckets: [{ id: 'c-w', label: 'Weekly', window: 'weekly', remainingPercent: 75, resetTime: null }] },
+      ],
+    }),
+  ]);
+
+  const neonShares = computeBucketColumnShares(drafts, 'neon');
+  assert.equal(neonShares['paused-acc'], 0);
+  assert.equal(neonShares['exhausted-gem'], 0);
+  assert.equal(neonShares['low-gem'], 9); // 10 / 110 = 9.09%
+  assert.equal(neonShares['healthy'], 91); // 100 / 110 = 90.91%
+  assert.equal(Object.values(neonShares).reduce((s, n) => s + n, 0), 100);
+
+  const claudeShares = computeBucketColumnShares(drafts, 'claude');
+  assert.equal(claudeShares['paused-acc'], 0);
+  assert.deepEqual(claudeShares, { 'paused-acc': 0, 'exhausted-gem': 34, 'low-gem': 33, healthy: 33 });
+  assert.equal(resolveDraftBucketQuotaState(drafts[1]!, 'neon').kind, 'exhausted');
+  assert.equal(resolveDraftBucketQuotaState(drafts[1]!, 'claude').kind, 'healthy');
 });
 
 test('applyRecommendedPresetsToAll, draft mutators, dirty detection, and payload serialization behave deterministically', () => {

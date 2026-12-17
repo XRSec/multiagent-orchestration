@@ -63,6 +63,11 @@
   flex-wrap: wrap;
 }
 
+.mbot-agy-pool__actions-primary,
+.mbot-agy-pool__actions-secondary {
+  display: contents;
+}
+
 .mbot-agy-pool__actions .mbot-btn--cta {
   box-shadow: 0 1px 2px color-mix(in srgb, #000000 10%, transparent);
 }
@@ -275,6 +280,13 @@
   flex-shrink: 0;
 }
 
+.mbot-agy-card__action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
 .mbot-agy-card__alerts { display: flex; flex-direction: column; gap: 5px; }
 
 .mbot-agy-card__alert {
@@ -335,14 +347,46 @@
 }
 .mbot-agy-card__quota-top {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 10px;
+  flex-wrap: wrap;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
-.mbot-agy-card__quota-label { display: inline-flex; align-items: center; gap: 5px; font-weight: var(--weight-medium); color: var(--text-primary); }
-.mbot-agy-card__quota-meta { font-size: 11px; color: var(--text-secondary); opacity: 0.88; }
+.mbot-agy-card__quota-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.mbot-agy-card__quota-title {
+  white-space: nowrap;
+}
+.mbot-agy-card__quota-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.mbot-agy-card__quota-pct {
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.mbot-agy-card__quota-pct--warn { color: var(--status-warn); }
+.mbot-agy-card__quota-pct--crit { color: var(--status-danger); }
+.mbot-agy-card__quota-reset {
+  white-space: nowrap;
+  opacity: 0.88;
+}
 .mbot-agy-card__quota-empty {
   padding-top: 6px;
   border-top: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
@@ -354,11 +398,48 @@
   .mbot-agy-pool { padding: 11px; gap: 10px; }
   .mbot-agy-pool__head,
   .mbot-agy-pool__strategy { flex-direction: column; align-items: flex-start; width: 100%; }
-  .mbot-agy-pool__actions { flex-direction: column; align-items: stretch; }
-  .mbot-agy-pool__actions > button { width: 100%; justify-content: center; }
+  .mbot-agy-pool__strategy .mbot-segmented {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    border-radius: var(--radius-composer);
+    overflow: visible;
+  }
+  .mbot-agy-pool__strategy .mbot-segmented__item {
+    width: 100%;
+    min-width: 0;
+    padding: 0 8px;
+    border-radius: calc(var(--radius-composer) - 2px);
+  }
+  .mbot-agy-pool__actions { flex-direction: column; align-items: stretch; gap: 7px; }
+  .mbot-agy-pool__actions-primary { display: flex; align-items: center; gap: 6px; width: 100%; }
+  .mbot-agy-pool__actions-primary > button { flex: 1 1 auto; justify-content: center; }
+  .mbot-agy-pool__actions-secondary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; }
+  .mbot-agy-pool__actions-secondary > button {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+    height: auto;
+    min-height: 30px;
+    padding: 5px 8px;
+  }
+  .mbot-agy-pool__actions-secondary > button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .mbot-agy-batch-box__actions { flex-wrap: wrap; }
   .mbot-agy-card { padding: 10px 11px; }
-  .mbot-agy-card__head { flex-direction: column; align-items: stretch; }
-  .mbot-agy-card__actions { width: 100%; flex-wrap: wrap; }
+  .mbot-agy-card__head { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mbot-agy-card__identity { flex: 0 0 auto; width: 100%; }
+  .mbot-agy-card__actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--border-subtle) 55%, transparent);
+  }
   .mbot-agy-card__quotas { grid-template-columns: minmax(0, 1fr); }
 }

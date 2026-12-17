@@ -9,7 +9,6 @@ import type {
   BrokerSessionDescriptor,
   HarnessSessionHandle,
   ImageAttachment,
-  ManagedHarnessListItem,
   ManagedHarnessToolBridge,
   NormalizedTurnEvent,
   PassiveModelsConfig,
@@ -26,6 +25,7 @@ import type { EngineService } from '../engines/engine-service.ts';
 import { continueManagedHarnessRun } from './managed-harness-continue.ts';
 import { findRecentDuplicateRunningHarness } from './managed-harness-dedupe.ts';
 import {
+  abortDetachedBrokerSession,
   acquireManagedAgyLease,
   applyTurnEventToRun,
   buildAbortedRunRecord,
@@ -42,12 +42,19 @@ import {
   releaseManagedAgyLease,
   resolveManagedHarnessModelAndEnv,
   settleReplayedRun,
+  toManagedListItem,
   toManagedReadResult,
   toManagedSpawnResult,
   toManagedWaitSummary,
+  waitSingleManagedRun,
 } from './managed-harness-helpers.ts';
 import { maybeMaterializeAgyChildArtifact } from './agy-child-materializer.ts';
-import { recordPassiveAgyAccountFailure } from './agy-account-failover.ts';
+import {
+  clearManagedAgyFailoverContext,
+  handleManagedAgyTurnEventFailover,
+  registerManagedAgyFailoverContext,
+  type ManagedAgyFailoverRetryState,
+} from './managed-harness-failover.ts';
 import { collectConversationExtraDirs } from './dispatch-wave-helper.ts';
 import { applyPartnerDefaultsToSpawnInput, resolveManagedPartnerDefinition, type ResolvedManagedPartnerDefinition } from './managed-harness-partner-resolver.ts';
 import { maybeAttachScoutReadonlyBinding, releaseScoutReadonlyBinding } from './scout-readonly-binding.ts';
@@ -87,6 +94,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   readonly #notifiedSettledRunIds = new Set<string>();
   readonly #scoutUnbinds = new Map<string, () => void>();
   readonly #pendingSteers = new Map<string, Array<{ text: string; attachments?: readonly ImageAttachment[] }>>();
+  readonly #agyFailoverStates = new Map<string, ManagedAgyFailoverRetryState>();
   #closing = false;
 
   constructor(options: ManagedHarnessManagerOptions) {
@@ -105,6 +113,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     const ctx = this.#prepareSpawnContext(input);
     if (ctx.dup) return this.#awaitOrReturnRun(ctx.dup.runId, ctx.dup, ctx.effectiveInput.wait, ctx.effectiveInput.timeoutMs);
     const initial = buildInitialManagedHarnessRecord(ctx.effectiveInput, ctx);
+    registerManagedAgyFailoverContext(this.#agyFailoverStates, initial, ctx.effectiveInput, ctx);
     this.#persistAndEmit(initial);
     try {
       await this.#openAndStartRun(initial, ctx.effectiveInput, ctx);
@@ -199,23 +208,15 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     const aborted = isTerminalStatus(existing.status) ? existing : buildAbortedRunRecord(existing);
     if (!isTerminalStatus(existing.status)) this.#persistAndEmit(aborted);
     if (active) await active.handle.abort().catch(() => undefined);
-    else if (existing.daemonSessionId) await this.#abortDetachedBrokerSession(existing.daemonSessionId);
+    else if (existing.daemonSessionId) await abortDetachedBrokerSession(this.#opts.getBrokerClient, existing.daemonSessionId);
     this.#cleanupActiveRun(runId, true);
     return aborted;
-  }
-
-  async #abortDetachedBrokerSession(daemonSessionId: string): Promise<void> {
-    try {
-      const attached = await (await this.#opts.getBrokerClient()).attachSession(daemonSessionId, { afterSeq: 0 });
-      await attached.handle.abort().catch(() => undefined);
-      await attached.handle.close().catch(() => undefined);
-    } catch { /* ignore if session already closed */ }
   }
 
   async waitManagedHarnesses(runIds: readonly string[], timeoutMs?: number): Promise<ManagedHarnessRunRecord[]> {
     if (runIds.length === 0) return [];
     const deadlineMs = timeoutMs && timeoutMs > 0 ? timeoutMs : DEFAULT_WAIT_TIMEOUT_MS;
-    await Promise.all(runIds.map((id) => this.#waitSingleRun(id, deadlineMs)));
+    await Promise.all(runIds.map((id) => waitSingleManagedRun(id, deadlineMs, (r) => this.#opts.managedStore.getRun(r), this.#waiters)));
     return runIds
       .map((id) => this.#opts.managedStore.getRun(id))
       .filter((r): r is ManagedHarnessRunRecord => r !== undefined);
@@ -279,11 +280,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
         const runs = await this.waitManagedHarnesses(runIds, timeoutMs);
         return runs.map(toManagedWaitSummary);
       },
-      listHarnesses: async () => this.listManagedHarnesses(ctx.conversationId).map((r): ManagedHarnessListItem => ({
-        runId: r.runId, daemonSessionId: r.daemonSessionId, harness: r.harness, role: r.role, title: r.title,
-        resolvedModel: r.resolvedModel, status: r.status, brokerManaged: true, contextTokens: r.contextTokens,
-        durationMs: r.durationMs, startedAt: r.startedAt, updatedAt: r.updatedAt,
-      })),
+      listHarnesses: async () => this.listManagedHarnesses(ctx.conversationId).map(toManagedListItem),
       readHarness: async ({ runId }) => {
         const run = this.getManagedHarness(runId);
         if (!run) throw new Error(`Managed harness run "${runId}" not found.`);
@@ -305,6 +302,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
       this.#cleanupActiveRun(runId, closeSessions);
     }
     this.#pendingSteers.clear();
+    this.#agyFailoverStates.clear();
     this.#waiters.clear();
   }
 
@@ -336,6 +334,13 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
         stateDir: this.#opts.stateDir ?? path.join(this.#opts.workspaceRoot, '.mbot'),
       });
       const handle = await brokerClient.openSession(request);
+      const latest = this.getManagedHarness(initial.runId);
+      if (this.#closing || (latest && isTerminalStatus(latest.status))) {
+        releaseManagedAgyLease({ releaseAgyLease });
+        releaseScoutReadonlyBinding(this.#scoutUnbinds, initial.runId);
+        void handle.close().catch(() => undefined);
+        return handle;
+      }
       const unsubscribe = handle.subscribe((event) => this.#onTurnEvent(initial.runId, event), { afterSeq: 0 });
       this.#activeRuns.set(initial.runId, { handle, unsubscribe, releaseAgyLease });
       if (handle.launchCommand) {
@@ -353,15 +358,28 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   #onTurnEvent(runId: string, event: NormalizedTurnEvent): void {
     const current = this.#opts.managedStore.getRun(runId);
     if (!current || isTerminalStatus(current.status)) return;
-    const extId = this.#activeRuns.get(runId)?.handle.externalSessionId;
+    const active = this.#activeRuns.get(runId);
+    if (active && active.handle.sessionId !== event.sessionId) return;
+    const extId = active?.handle.externalSessionId;
     const withExt = extId && extId !== current.externalSessionId ? { ...current, externalSessionId: extId } : current;
     const eventTs = event.timestamp || new Date().toISOString();
+    if (this.#tryHandleAgyFailover(runId, withExt, event, eventTs)) return;
     if (event.kind === 'turn_completed' && this.#tryDispatchQueuedSteer(runId, withExt, eventTs)) return;
     const updated = applyTurnEventToRun(withExt, event, eventTs);
     if (updated === current) return;
-    this.#reportAgyTurnErrorIfNeeded(updated, event);
     this.#persistAndEmit(updated);
     if (isTerminalStatus(updated.status)) this.#cleanupActiveRun(runId, true);
+  }
+
+  #tryHandleAgyFailover(runId: string, run: ManagedHarnessRunRecord, event: NormalizedTurnEvent, nowIso: string): boolean {
+    return handleManagedAgyTurnEventFailover({
+      runId, run, event, nowIso, closing: this.#closing, engineService: this.#opts.engineService,
+      failoverStates: this.#agyFailoverStates, activeRuns: this.#activeRuns, scoutUnbinds: this.#scoutUnbinds,
+      getRun: (id) => this.getManagedHarness(id), isClosing: () => this.#closing,
+      persistAndEmit: (r) => this.#persistAndEmit(r), cleanupActiveRun: (id, c) => this.#cleanupActiveRun(id, c),
+      openAndStartRun: (i, inp, ctx) => this.#openAndStartRun(i, inp, ctx),
+      handleAsyncPromptFailure: (id, err, fb) => this.#handleAsyncPromptFailure(id, err, fb),
+    });
   }
 
   #tryDispatchQueuedSteer(runId: string, run: ManagedHarnessRunRecord, nowIso: string): boolean {
@@ -369,11 +387,6 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     if (nextSteer === undefined) return false;
     this.#dispatchQueuedSteer(runId, run, nextSteer, nowIso);
     return true;
-  }
-
-  #reportAgyTurnErrorIfNeeded(run: ManagedHarnessRunRecord, event: NormalizedTurnEvent): void {
-    if (event.kind !== 'turn_error' || run.harness !== 'agy') return;
-    recordPassiveAgyAccountFailure(this.#opts.engineService?.agyAccountPool, run.agyAccountId, `${event.code} ${event.message}`);
   }
 
   async #reattachSingleRun(
@@ -457,6 +470,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
 
   #cleanupActiveRun(runId: string, closeSession: boolean): void {
     this.#pendingSteers.delete(runId);
+    clearManagedAgyFailoverContext(this.#agyFailoverStates, runId);
     releaseScoutReadonlyBinding(this.#scoutUnbinds, runId);
     const active = this.#activeRuns.get(runId);
     if (!active) return;
@@ -471,25 +485,5 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     if (!set) return;
     this.#waiters.delete(record.runId);
     for (const cb of set) cb(record);
-  }
-
-  #waitSingleRun(runId: string, timeoutMs: number): Promise<void> {
-    const current = this.#opts.managedStore.getRun(runId);
-    if (!current || isTerminalStatus(current.status)) return Promise.resolve();
-    return new Promise<void>((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const done = () => {
-        if (timer) clearTimeout(timer);
-        this.#waiters.get(runId)?.delete(done);
-        resolve();
-      };
-      let set = this.#waiters.get(runId);
-      if (!set) {
-        set = new Set();
-        this.#waiters.set(runId, set);
-      }
-      set.add(done);
-      timer = setTimeout(done, timeoutMs);
-    });
   }
 }

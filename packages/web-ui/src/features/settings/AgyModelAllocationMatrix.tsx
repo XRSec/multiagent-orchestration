@@ -7,11 +7,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { i18n } from '../../i18n/index.ts';
-import { Badge, Button } from '../../components/ui/index.ts';
+import { Badge, Button, type BadgeTone } from '../../components/ui/index.ts';
 import {
   AGY_ACCOUNT_PLANS,
   type AgyAccountPlan,
+  type AgyAccountStatus,
   type AgyModelBucket,
   type AgyPoolStrategy,
   type AntigravityAccountSummary,
@@ -22,17 +22,24 @@ import {
   AGY_PLAN_META,
   applyRecommendedPresetsToAll,
   buildAllocationDrafts,
-  computeBucketColumnShares,
-  getRecommendedModelWeightsForPlan,
+  computeAllBucketShares,
   isAllocationDraftDirty,
-  resolveAccountPlan,
+  resolveDraftBucketQuotaState,
+  resolveRestoreBucketWeight,
+  summarizeAccountPlanCounts,
+  summarizeAccountPlans,
   toUpdateAllocationsPayload,
   updateDraftAccountWeight,
   updateDraftCellWeight,
   updateDraftPlan,
   type AgyAllocationDraftRow,
+  type AgyPlanCountItem,
+  type AgyQuotaPoolRemaining,
+  type DraftBucketQuotaState,
 } from './agyAllocationModel.ts';
 import './agyAllocation.css';
+
+export { summarizeAccountPlanCounts, summarizeAccountPlans, type AgyPlanCountItem };
 
 export interface AgyModelAllocationMatrixProps {
   readonly accounts: readonly AntigravityAccountSummary[];
@@ -50,31 +57,19 @@ const STRATEGY_KEYS: Readonly<Record<AgyPoolStrategy, 'modelWeighted' | 'leastBu
   order: 'order',
 };
 
-export function summarizeAccountPlans(accounts: readonly AntigravityAccountSummary[]): string {
-  const counts = new Map<AgyAccountPlan, number>();
-  for (const acc of accounts) {
-    const plan = resolveAccountPlan(acc);
-    counts.set(plan, (counts.get(plan) ?? 0) + 1);
-  }
-  const parts: string[] = [];
-  for (const planId of AGY_ACCOUNT_PLANS) {
-    const n = counts.get(planId) ?? 0;
-    if (n > 0) parts.push(`${AGY_PLAN_META[planId].label} × ${n}`);
-  }
-  return parts.length > 0
-    ? i18n.t('providers:agy.allocation.titleWithSummary', { summary: parts.join(' · ') })
-    : i18n.t('providers:agy.allocation.titleBase');
-}
+const INACTIVE_STATUS_BADGES: Readonly<
+  Record<Exclude<AgyAccountStatus, 'ready'>, { readonly key: 'paused' | 'cooldown' | 'loggedOut' | 'verificationRequired'; readonly tone: BadgeTone }>
+> = {
+  paused: { key: 'paused', tone: 'neutral' },
+  cooldown: { key: 'cooldown', tone: 'warn' },
+  'logged-out': { key: 'loggedOut', tone: 'neutral' },
+  'verification-required': { key: 'verificationRequired', tone: 'danger' },
+};
 
 function parseNumericInput(raw: string, fallback: number): number {
   if (raw.trim() === '') return fallback;
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function resolveRestoreWeight(plan: AgyAccountPlan, bucket: AgyModelBucket): number {
-  const rec = getRecommendedModelWeightsForPlan(plan)[bucket];
-  return rec > 0 ? rec : 50;
 }
 
 interface AllocationBucketCellProps {
@@ -87,24 +82,59 @@ interface AllocationBucketCellProps {
   readonly onChangeWeight: (next: number) => void;
 }
 
+function AllocationCellShareBadge({
+  isZero, share, quotaState,
+}: {
+  readonly isZero: boolean;
+  readonly share: number;
+  readonly quotaState: DraftBucketQuotaState;
+}) {
+  const { t } = useTranslation('providers');
+  if (isZero) return <Badge tone="neutral" size="xs">{t('agy.allocation.disabledBadge')}</Badge>;
+  if (!quotaState.eligible) {
+    const isExhausted = quotaState.kind === 'exhausted';
+    return (
+      <span className="mbot-agy-alloc-cell__share-group">
+        <span className="mbot-agy-alloc-cell__share mbot-agy-alloc-cell__share--zero">0%</span>
+        <Badge tone={isExhausted ? 'danger' : 'neutral'} size="xs">
+          {t(isExhausted ? 'agy.allocation.exhaustedBadge' : 'agy.allocation.unavailableBadge')}
+        </Badge>
+      </span>
+    );
+  }
+  if (quotaState.kind === 'critical-low' || quotaState.kind === 'warn-low') {
+    const tone: BadgeTone = quotaState.kind === 'critical-low' ? 'danger' : 'warn';
+    const title = t('agy.allocation.deratedTitle', { percent: quotaState.remainingPercent, factor: quotaState.weightFactor });
+    return (
+      <span className="mbot-agy-alloc-cell__share-group">
+        <span className="mbot-agy-alloc-cell__share">{`${share}%`}</span>
+        <Badge tone={tone} size="xs" title={title}>{t('agy.allocation.deratedBadge', { factor: quotaState.weightFactor })}</Badge>
+      </span>
+    );
+  }
+  return <span className="mbot-agy-alloc-cell__share">{`${share}%`}</span>;
+}
+
 function AllocationBucketCell({
   accountName, row, bucket, bucketLabel, share, disabled, onChangeWeight,
 }: AllocationBucketCellProps) {
   const { t } = useTranslation('providers');
   const value = row.modelWeights[bucket];
   const isZero = value <= 0;
-  const toggleWeight = () => onChangeWeight(isZero ? resolveRestoreWeight(row.plan, bucket) : 0);
+  const quotaState = resolveDraftBucketQuotaState(row, bucket);
+  const isDimmed = isZero || !quotaState.eligible;
+  const toggleWeight = () => onChangeWeight(isZero ? resolveRestoreBucketWeight(row.plan, bucket) : 0);
 
   return (
     <td>
-      <div className={`mbot-agy-alloc-cell${isZero ? ' mbot-agy-alloc-cell--disabled' : ''}`}>
+      <div className={`mbot-agy-alloc-cell${isDimmed ? ' mbot-agy-alloc-cell--disabled' : ''}`}>
         <div className="mbot-agy-alloc-cell__top">
           <input
             type="number" min={0} max={100} step={1} className="mbot-agy-alloc__num"
             value={value} disabled={disabled} aria-label={t('agy.allocation.weightAria', { accountName, bucketLabel })}
             onChange={(e) => onChangeWeight(parseNumericInput(e.target.value, 0))}
           />
-          {isZero ? <Badge tone="neutral" size="xs">{t('agy.allocation.disabledBadge')}</Badge> : <span className="mbot-agy-alloc-cell__share">{`${share}%`}</span>}
+          <AllocationCellShareBadge isZero={isZero} share={share} quotaState={quotaState} />
         </div>
         <div className="mbot-agy-alloc-cell__bar" aria-hidden="true">
           <div className="mbot-agy-alloc-cell__fill" style={{ width: `${value}%` }} />
@@ -127,17 +157,38 @@ interface AllocationAccountMetaCellProps {
   readonly onAccountWeightChange: (weight: number) => void;
 }
 
+function quotaPoolTone(percent: number): BadgeTone {
+  if (percent <= 0) return 'danger';
+  if (percent <= 15) return 'warn';
+  return 'neutral';
+}
+
+function AccountPoolQuotaPills({ quota }: { readonly quota?: AgyQuotaPoolRemaining }) {
+  const { t } = useTranslation('providers');
+  if (!quota) return null;
+  const gem = Math.round(quota.gemini);
+  const threeP = Math.round(quota['3p']);
+  return (
+    <div className="mbot-agy-alloc__pool-pills">
+      <Badge tone={quotaPoolTone(gem)} size="xs">{t('agy.allocation.poolRemainingHint', { pool: 'Gemini', percent: gem })}</Badge>
+      <Badge tone={quotaPoolTone(threeP)} size="xs">{t('agy.allocation.poolRemainingHint', { pool: '3P', percent: threeP })}</Badge>
+    </div>
+  );
+}
+
 function AllocationAccountMetaCell({
   accountName, row, disabled, onPlanChange, onAccountWeightChange,
 }: AllocationAccountMetaCellProps) {
   const { t } = useTranslation('providers');
+  const statusMeta = row.status !== 'ready' ? INACTIVE_STATUS_BADGES[row.status] : null;
   return (
     <td>
       <div className="mbot-agy-alloc__account-cell">
         <div className="mbot-agy-alloc__account-top">
           <span className="mbot-agy-alloc__account-name" title={accountName}>{accountName}</span>
-          {row.status === 'paused' ? <Badge tone="neutral" size="xs">{t('common.status.paused')}</Badge> : null}
+          {statusMeta ? <Badge tone={statusMeta.tone} size="xs">{t(`common.status.${statusMeta.key}`)}</Badge> : null}
         </div>
+        <AccountPoolQuotaPills quota={row.quotaRemainingByPool} />
         <div className="mbot-agy-alloc__account-controls">
           <select
             className="mbot-agy-alloc__plan-select" value={row.plan} disabled={disabled}
@@ -175,8 +226,9 @@ function AllocationAccountRow({
   row, sharesByBucket, disabled, onPlanChange, onAccountWeightChange, onBucketWeightChange,
 }: AllocationAccountRowProps) {
   const accountName = row.email || row.label || row.id;
+  const rowClass = row.status === 'paused' ? 'mbot-agy-alloc__row--paused' : row.status !== 'ready' ? 'mbot-agy-alloc__row--inactive' : undefined;
   return (
-    <tr className={row.status === 'paused' ? 'mbot-agy-alloc__row--paused' : undefined}>
+    <tr className={rowClass}>
       <AllocationAccountMetaCell
         accountName={accountName} row={row} disabled={disabled}
         onPlanChange={onPlanChange} onAccountWeightChange={onAccountWeightChange}
@@ -206,7 +258,7 @@ function AllocationCollapsedSummary({
   readonly onToggle: () => void;
 }) {
   const { t } = useTranslation('providers');
-  const summaryText = summarizeAccountPlans(accounts);
+  const planCounts = summarizeAccountPlanCounts(accounts);
   return (
     <button
       type="button"
@@ -216,12 +268,21 @@ function AllocationCollapsedSummary({
       onClick={onToggle}
     >
       <span className="mbot-agy-alloc__toggle-left">
-        <SlidersHorizontal size={13} />
-        <span className="mbot-agy-alloc__title">{summaryText}</span>
-        <Badge tone={strategy === 'model-weighted' ? 'accent' : 'neutral'} size="xs">
-          {t(`agy.strategies.${STRATEGY_KEYS[strategy]}`)}
-        </Badge>
-        {dirty ? <Badge tone="warn" size="xs">{t('agy.allocation.unsavedBadge')}</Badge> : null}
+        <span className="mbot-agy-alloc__toggle-title-row">
+          <SlidersHorizontal size={13} className="mbot-agy-alloc__toggle-icon" />
+          <span className="mbot-agy-alloc__title">{t('agy.allocation.titleBase')}</span>
+          <Badge tone={strategy === 'model-weighted' ? 'accent' : 'neutral'} size="xs">
+            {t(`agy.strategies.${STRATEGY_KEYS[strategy]}`)}
+          </Badge>
+          {dirty ? <Badge tone="warn" size="xs">{t('agy.allocation.unsavedBadge')}</Badge> : null}
+        </span>
+        {planCounts.length > 0 ? (
+          <span className="mbot-agy-alloc__plan-pills">
+            {planCounts.map((item) => (
+              <span key={item.planId} className="mbot-agy-alloc__plan-pill">{`${item.label} × ${item.count}`}</span>
+            ))}
+          </span>
+        ) : null}
       </span>
       <span className="mbot-agy-alloc__toggle-label">{expanded ? t('agy.allocation.collapseConfig') : t('agy.allocation.expandConfig')}</span>
     </button>
@@ -284,17 +345,6 @@ function AllocationFooterRow({
       </tr>
     </tfoot>
   );
-}
-
-function computeAllBucketShares(
-  drafts: readonly AgyAllocationDraftRow[],
-): Record<AgyModelBucket, Readonly<Record<string, number>>> {
-  return {
-    neon: computeBucketColumnShares(drafts, 'neon'),
-    carbon: computeBucketColumnShares(drafts, 'carbon'),
-    claude: computeBucketColumnShares(drafts, 'claude'),
-    hydrogen: computeBucketColumnShares(drafts, 'hydrogen'),
-  };
 }
 
 function AllocationMatrixTable({
