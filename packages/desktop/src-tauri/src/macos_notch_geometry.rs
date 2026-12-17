@@ -129,7 +129,11 @@ pub fn sanitize_recent_items(items: Vec<NotchRecentItem>) -> Vec<NotchRecentItem
                 return None;
             }
             let trimmed_title = item.title.trim();
-            let title = if trimmed_title.is_empty() { "未命名对话" } else { trimmed_title }.to_string();
+            let title = if trimmed_title.is_empty() {
+                crate::i18n::t("notch.untitledConversation")
+            } else {
+                trimmed_title.to_string()
+            };
             Some(NotchRecentItem {
                 id,
                 title,
@@ -247,11 +251,11 @@ pub fn tone_accent_rgb(tone: NotchEventTone) -> (f64, f64, f64) {
     }
 }
 
-pub fn tone_badge_label(tone: NotchEventTone) -> &'static str {
+pub fn tone_badge_label(tone: NotchEventTone) -> String {
     match tone {
-        NotchEventTone::Done => "完成",
-        NotchEventTone::Confirm => "需确认",
-        NotchEventTone::Error => "报错",
+        NotchEventTone::Done => crate::i18n::t("notch.toneDone"),
+        NotchEventTone::Confirm => crate::i18n::t("notch.toneConfirm"),
+        NotchEventTone::Error => crate::i18n::t("notch.toneError"),
     }
 }
 
@@ -273,6 +277,8 @@ mod tests {
 
     #[test]
     fn tone_mapping_and_metadata_match_spec() {
+        let _guard = crate::i18n::lock_locale_for_test();
+        crate::i18n::set_locale_pref("zh-CN");
         assert_eq!(NotchEventTone::from_kind("turn_error"), NotchEventTone::Error);
         assert_eq!(NotchEventTone::from_kind("error"), NotchEventTone::Error);
         assert_eq!(NotchEventTone::from_kind("permission_request"), NotchEventTone::Confirm);
@@ -282,9 +288,23 @@ mod tests {
         assert_eq!(auto_collapse_duration_ms(NotchEventTone::Done), 4_200);
         assert_eq!(auto_collapse_duration_ms(NotchEventTone::Confirm), 6_000);
         assert_eq!(auto_collapse_duration_ms(NotchEventTone::Error), 6_000);
-        assert_eq!(tone_badge_label(NotchEventTone::Done), "完成");
-        assert_eq!(tone_badge_label(NotchEventTone::Confirm), "需确认");
-        assert_eq!(tone_badge_label(NotchEventTone::Error), "报错");
+        assert_eq!(
+            tone_badge_label(NotchEventTone::Done),
+            crate::i18n::t_for(crate::i18n::DesktopLocale::ZhCn, "notch.toneDone")
+        );
+        assert_eq!(
+            tone_badge_label(NotchEventTone::Confirm),
+            crate::i18n::t_for(crate::i18n::DesktopLocale::ZhCn, "notch.toneConfirm")
+        );
+        assert_eq!(
+            tone_badge_label(NotchEventTone::Error),
+            crate::i18n::t_for(crate::i18n::DesktopLocale::ZhCn, "notch.toneError")
+        );
+        crate::i18n::set_locale_pref("en-US");
+        assert_eq!(tone_badge_label(NotchEventTone::Done), "Done");
+        assert_eq!(tone_badge_label(NotchEventTone::Confirm), "Confirm");
+        assert_eq!(tone_badge_label(NotchEventTone::Error), "Error");
+        crate::i18n::set_locale_pref("zh-CN");
         assert!(tone_accent_rgb(NotchEventTone::Done).1 > 0.8);
     }
 
@@ -306,20 +326,28 @@ mod tests {
 
     #[test]
     fn sanitize_recent_items_filters_trims_defaults_and_truncates() {
+        let _guard = crate::i18n::lock_locale_for_test();
+        crate::i18n::set_locale_pref("zh-CN");
         let raw = vec![
             item("   ", "skip", "1m"),
             item(" c1 ", "  ", " 2m "),
-            item("c2", " Alpha ", "运行中"),
+            item("c2", " Alpha ", "running"),
             item("c3", "Beta", ""),
             item("c4", "Gamma", "5m"),
             item("c5", "Delta", "10m"),
             item("c6", "Epsilon", "15m"),
         ];
         let out = sanitize_recent_items(raw);
+        let default_zh = crate::i18n::t_for(crate::i18n::DesktopLocale::ZhCn, "notch.untitledConversation");
         assert_eq!(out.len(), MAX_RECENT_ITEMS);
-        assert_eq!(out[0], item("c1", "未命名对话", "2m"));
-        assert_eq!(out[1], item("c2", "Alpha", "运行中"));
+        assert_eq!(out[0], item("c1", &default_zh, "2m"));
+        assert_eq!(out[1], item("c2", "Alpha", "running"));
         assert_eq!(out[4].id, "c5");
+
+        crate::i18n::set_locale_pref("en-US");
+        let out_en = sanitize_recent_items(vec![item("c1", "  ", "2m")]);
+        assert_eq!(out_en[0].title, "Untitled Conversation");
+        crate::i18n::set_locale_pref("zh-CN");
     }
 
     #[test]

@@ -7,6 +7,7 @@
 import { createHmac } from 'node:crypto';
 import { DEFAULT_CALLBACK_MAX_CHARS } from '../contracts-callbacks.ts';
 import { truncateMcpText } from '../http/mbot-mcp-projection.ts';
+import { dt } from '../i18n/index.ts';
 import type { FormattedCallbackPayload } from './callback-formatter.ts';
 import { CallbackTransportError } from './callback-mcp-client.ts';
 
@@ -35,19 +36,19 @@ export function computeFeishuWebhookSign(timestampSec: string, secret: string): 
 function resolveCardHeaderMeta(
   eventKind: FormattedCallbackPayload['eventKind'] | FormattedCallbackPayload['status'],
 ): { readonly template: FeishuCardTemplate; readonly statusLabel: string } {
-  if (eventKind === 'permission_request') return { template: 'orange', statusLabel: '需人工确认' };
+  if (eventKind === 'permission_request') return { template: 'orange', statusLabel: dt('callbacks.feishu.statusPermission') };
   if (eventKind === 'failed' || eventKind === 'aborted' || eventKind === 'turn_error') {
-    return { template: 'red', statusLabel: '执行异常' };
+    return { template: 'red', statusLabel: dt('callbacks.feishu.statusError') };
   }
-  return { template: 'green', statusLabel: '已完成' };
+  return { template: 'green', statusLabel: dt('callbacks.feishu.statusCompleted') };
 }
 
 function formatMetadataLine(payload: FormattedCallbackPayload): string {
   const parts: string[] = [];
-  if (payload.partnerName?.trim()) parts.push(`伙伴: ${payload.partnerName.trim()}`);
-  if (payload.label?.trim()) parts.push(`标签: ${payload.label.trim()}`);
+  if (payload.partnerName?.trim()) parts.push(dt('callbacks.feishu.metaPartner', { name: payload.partnerName.trim() }));
+  if (payload.label?.trim()) parts.push(dt('callbacks.feishu.metaLabel', { label: payload.label.trim() }));
   if (typeof payload.touchedFilesCount === 'number' && payload.touchedFilesCount > 0) {
-    parts.push(`变更文件: ${payload.touchedFilesCount}`);
+    parts.push(dt('callbacks.feishu.metaTouchedFiles', { count: payload.touchedFilesCount }));
   }
   return parts.join(' · ');
 }
@@ -68,14 +69,14 @@ function buildDeepLinkElement(publicBaseUrl: string | undefined, conversationId:
   const url = `${base}/?conv=${encodeURIComponent(conversationId)}`;
   return {
     tag: 'action',
-    actions: [{ tag: 'button', text: { tag: 'plain_text', content: '在 MBot 中查看' }, type: 'primary', url }],
+    actions: [{ tag: 'button', text: { tag: 'plain_text', content: dt('callbacks.feishu.viewInMbot') }, type: 'primary', url }],
   };
 }
 
 export function buildFeishuWebhookBody(input: BuildFeishuWebhookBodyInput): Record<string, unknown> {
   const { payload } = input;
   const { template, statusLabel } = resolveCardHeaderMeta(payload.eventKind ?? payload.status);
-  const titleBase = payload.conversationTitle?.trim() || payload.label?.trim() || '任务回调';
+  const titleBase = payload.conversationTitle?.trim() || payload.label?.trim() || dt('callbacks.feishu.defaultTitle');
   const deepLink = buildDeepLinkElement(input.publicBaseUrl, payload.conversationId);
   const card = {
     config: { wide_screen_mode: true },

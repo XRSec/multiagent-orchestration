@@ -8,6 +8,7 @@ import type { NormalizedToolCall, NormalizedTurnEvent } from '@multiagent/agent-
 import type { DaemonStreamEnvelope, DaemonStreamPayload } from '../contracts.ts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
 import type { MessageTrajectoryMeta } from '../imports/types.ts';
 import type { ChatMessageAppender } from './scope-turn-handler.ts';
@@ -195,8 +196,8 @@ function hasPersistedPartnerTurn(
 
 function formatStaleTurnContent(textBuffer: string, toolCallCount: number): string {
   const trimmed = textBuffer.trim();
-  if (trimmed.length > 0) return `${trimmed}\n\n> [任务已中断：服务端重启前未完成]`;
-  return `> [任务已中断：服务端重启前未完成，已保留 ${toolCallCount} 条工具调用轨迹]`;
+  if (trimmed.length > 0) return `${trimmed}\n\n${dt('orchestrator.staleTurnNotice')}`;
+  return dt('orchestrator.staleTurnNoticeToolsOnly', { toolCount: toolCallCount });
 }
 
 function buildStaleTurnMeta(

@@ -16,6 +16,7 @@ import type {
 } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
+import { dt } from '../i18n/index.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 import { extractTouchedFilesFromMessages, type WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
 
@@ -286,21 +287,21 @@ export async function evaluateRewindFilesPlan(params: {
 }): Promise<{ affectedFiles: RewindAffectedFile[]; canRestoreFiles: boolean; unavailableReason?: string }> {
   const { conv, threadId, target, includeTarget, removedMessages, snapshotStore, snapshotService } = params;
   if (removedMessages.length === 0) {
-    return { affectedFiles: [], canRestoreFiles: false, unavailableReason: '目标消息之后没有可回退的消息。' };
+    return { affectedFiles: [], canRestoreFiles: false, unavailableReason: dt('orchestrator.rewind.noFollowingMessages') };
   }
   const snapshot = snapshotStore.findCutoffSnapshot(conv.id, threadId, target, includeTarget);
   const isGit = await snapshotService.isGitWorkspace(conv.cwd);
   if (!isGit) {
     const files = collectFallbackTouchedFiles({ conversationId: conv.id, cwd: conv.cwd, removedMessages, snapshotStore });
-    return { affectedFiles: files, canRestoreFiles: false, unavailableReason: '当前工作区不是 Git 仓库，无法还原文件。' };
+    return { affectedFiles: files, canRestoreFiles: false, unavailableReason: dt('orchestrator.rewind.notGitWorkspace') };
   }
   if (!snapshot || !snapshot.isGit) {
     const files = collectFallbackTouchedFiles({ conversationId: conv.id, cwd: conv.cwd, removedMessages, snapshotStore });
-    return { affectedFiles: files, canRestoreFiles: false, unavailableReason: '未找到该回合的磁盘快照，仅支持回退对话记录。' };
+    return { affectedFiles: files, canRestoreFiles: false, unavailableReason: dt('orchestrator.rewind.noSnapshot') };
   }
   const { affectedFiles } = await snapshotService.computeRestorePlan(conv.cwd, snapshot);
   if (affectedFiles.length === 0) {
-    return { affectedFiles: [], canRestoreFiles: false, unavailableReason: '回退范围内没有检测到文件变更。' };
+    return { affectedFiles: [], canRestoreFiles: false, unavailableReason: dt('orchestrator.rewind.noFileChanges') };
   }
   return { affectedFiles, canRestoreFiles: true };
 }

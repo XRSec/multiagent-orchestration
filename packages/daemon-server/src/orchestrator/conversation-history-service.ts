@@ -12,6 +12,7 @@ import type {
   RewindCommitResult, RewindPreviewInput, RewindPreviewResult, UpdateConversationQueueItemInput,
 } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { updatePendingQueuedMessageContent } from '../db/queued-message-reanchor.ts';
 import { reanchorQueuedMessagesOnDelivery, syncCancelledQueuedMessages } from './queued-delivery-reanchor.ts';
 import type { TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
@@ -336,7 +337,7 @@ export class ConversationHistoryService {
     const target = this.requireTargetMessage(conversationId, input.targetMessageId, input.threadId);
     const threadId = input.threadId !== undefined ? input.threadId : target.threadId;
     const scopeMessages = this.#snapshotStore.listMessagesInScope(conversationId, threadId);
-    const title = input.title?.trim() || `分支 · ${source.title}`;
+    const title = input.title?.trim() || dt('orchestrator.forkTitlePrefix', { title: source.title });
     const { conversation, latestEntrySeq } = this.createForkedConversationTx({ source, sourceThreadId: threadId, target, title });
     const nativeFork = await tryNativeAgyForkForConversation({
       source, targetMessage: target, scopeMessages, newConversationId: conversation.id, threadId,
@@ -364,7 +365,7 @@ export class ConversationHistoryService {
   private async abortActiveTurnsIfAllowed(conv: ConversationRecord, threadId: string | null, abortActive: boolean): Promise<void> {
     const active = this.#sessionPool.listActiveTurnSnapshots(conv.id).filter((t) => t.threadId === threadId);
     if (active.length === 0) return;
-    if (!abortActive) throw createCodedError(409, 'SESSION_RUNNING', '当前会话仍有正在执行的回合，请先中止或确认强制回退。');
+    if (!abortActive) throw createCodedError(409, 'SESSION_RUNNING', dt('orchestrator.rewindActiveTurnError'));
     this.clearScopeQueues(conv, threadId);
     await Promise.allSettled(active.map((t) => this.#sessionPool.abortSession(t.daemonSessionId)));
   }

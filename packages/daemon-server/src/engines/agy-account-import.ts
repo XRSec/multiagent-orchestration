@@ -14,6 +14,7 @@ import type {
   AgyAccountMetadataRecord, AntigravityBrowserLoginStatus, ImportAgyAccountItemResult,
   ImportAgyBatchResult, StoredAntigravityToken,
 } from '../contracts.ts';
+import { dt } from '../i18n/index.ts';
 import { resolveSyncedAgyPlanAndWeights } from './agy-account-allocation.ts';
 import type { AgyAccountPool } from './agy-account-pool.ts';
 import {
@@ -194,7 +195,7 @@ export async function importLocalAntigravityAccounts(
 ): Promise<ImportAgyBatchResult> {
   const candidates = readAllHostAgyCredentialsForImport(options.hostHomeDir);
   if (candidates.length === 0) {
-    throw new AntigravityTokenError(404, 'ANTIGRAVITY_LOCAL_TOKEN_NOT_FOUND', '未在本机检测到可导入的 Antigravity 登录凭证（~/.gemini/antigravity-cli/antigravity-oauth-token）。请使用浏览器登录或粘贴 Refresh Token / OAuth JSON 导入。');
+    throw new AntigravityTokenError(404, 'ANTIGRAVITY_LOCAL_TOKEN_NOT_FOUND', dt('engines.agyLocalTokenNotFound'));
   }
   const results: ImportAgyAccountItemResult[] = [];
   for (const c of candidates) {

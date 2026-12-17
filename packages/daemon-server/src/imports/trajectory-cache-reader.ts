@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { HarnessId, NormalizedToolCall } from '@multiagent/agent-bridge/contracts';
 import type { ChatMessageRecord } from '../contracts.ts';
+import { dt } from '../i18n/index.ts';
 import { discoverAntigravityVariantDirs } from './antigravity-source.ts';
 import { parseAntigravityTranscript, resolveAntigravityTranscriptPath } from './antigravity-transcript.ts';
 import { parseClaudeSession } from './claude-source.ts';
@@ -146,11 +147,13 @@ export function buildProcessSummary(trajectory: MessageTrajectoryMeta | undefine
   const toolCount = toolCalls.length;
   const durationMs = trajectory?.durationMs ?? 0;
   const parts: string[] = [];
-  if (filesRead > 0) parts.push(`读了 ${filesRead} 个文件`);
-  if (commandsRun > 0) parts.push(`运行 ${commandsRun} 条命令`);
-  if (parts.length === 0 && toolCount > 0) parts.push(`执行 ${toolCount} 次工具调用`);
-  if (failedTools > 0) parts.push(`${failedTools} 条失败`);
-  if (parts.length === 0) parts.push(durationMs > 0 ? `耗时 ${(durationMs / 1000).toFixed(1)}s` : '已完成');
+  if (filesRead > 0) parts.push(dt('imports.process.filesRead', { count: filesRead }));
+  if (commandsRun > 0) parts.push(dt('imports.process.commandsRun', { count: commandsRun }));
+  if (parts.length === 0 && toolCount > 0) parts.push(dt('imports.process.toolCalls', { count: toolCount }));
+  if (failedTools > 0) parts.push(dt('imports.process.failedTools', { count: failedTools }));
+  if (parts.length === 0) {
+    parts.push(durationMs > 0 ? dt('imports.process.duration', { seconds: (durationMs / 1000).toFixed(1) }) : dt('imports.process.completed'));
+  }
   return {
     filesRead,
     commandsRun,

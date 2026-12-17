@@ -30,6 +30,7 @@ import type {
   SenderKind,
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { isSmartRouteModelId, type ResolvedSmartRouteTarget } from '../engines/smart-route-resolver.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
 import type { ImportSourceRoots } from '../imports/types.ts';
@@ -389,7 +390,7 @@ export function persistTurnErrorMessage(input: {
   turnId?: string; code?: string; message: string;
   reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics;
 }): void {
-  const content = input.message.trim() || '执行失败';
+  const content = input.message.trim() || dt('orchestrator.turnErrorFallback');
   input.appendChatMessage({
     conversationId: input.target.conversationId, threadId: input.target.threadId, senderKind: 'partner', senderId: input.target.partnerId, content,
     ...(input.turnId ? { turnId: input.turnId } : {}),
@@ -483,8 +484,7 @@ function dispatchStreamingTurnEvent(
 
 export function createScopeTurnEventHandler(deps: ScopeTurnHandlerDeps) {
   return (target: ScopeTurnTarget, event: NormalizedTurnEvent): void => {
-  const canonical =
-    'isReplay' in event && event.isReplay !== undefined ? ({ ...event, isReplay: undefined } as NormalizedTurnEvent) : event;
+  const canonical = 'isReplay' in event && event.isReplay !== undefined ? ({ ...event, isReplay: undefined } as NormalizedTurnEvent) : event;
   deps.emitStreamEvent({
     conversationId: target.conversationId, threadId: target.threadId, timestamp: canonical.timestamp,
     payload: { type: 'turn_event', daemonSessionId: target.handle.sessionId, event: canonical },

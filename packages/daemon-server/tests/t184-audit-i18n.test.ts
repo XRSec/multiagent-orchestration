@@ -246,5 +246,46 @@ describe('T184 CLI & repo artifacts', () => {
     const ratchet = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'scripts/i18n-ratchet.json'), 'utf8'));
     assert.equal(ratchet.baseLocale, 'zh-CN');
     assert.deepEqual(ratchet.targetLocales, ['en-US']);
+    assert.deepEqual(ratchet.localesDirs, [
+      'packages/web-ui/src/i18n/locales',
+      'packages/daemon-server/src/i18n/locales',
+      'packages/desktop/src-tauri/src/i18n/locales',
+    ]);
+    assert.deepEqual(ratchet.lockedPaths, ratchet.strictScanRoots);
+  });
+
+  it('audits all configured localesDirs across web-ui, daemon-server, and desktop', () => {
+    const root = mkTempDir('mbot-i18n-multidir-');
+    seedCleanFixture(root);
+    writeFiles(root, {
+      'scripts/i18n-ratchet.json': JSON.stringify({
+        localesDir: 'packages/web-ui/src/i18n/locales',
+        localesDirs: [
+          'packages/web-ui/src/i18n/locales',
+          'packages/daemon-server/src/i18n/locales',
+          'packages/desktop/src-tauri/src/i18n/locales',
+        ],
+        baseLocale: 'zh-CN',
+        targetLocales: ['en-US'],
+        lockedPaths: ['packages/web-ui/src/i18n', 'packages/web-ui/src/main.tsx'],
+        excludePaths: [],
+        brandTerms: ['MBot'],
+        strictScanRoots: ['packages/web-ui/src', 'packages/daemon-server/src', 'packages/desktop/src-tauri/src'],
+      }, null, 2),
+      'packages/daemon-server/src/i18n/locales/zh-CN/daemon.json': JSON.stringify({ ok: 'MBot 就绪 {{count}}' }),
+      'packages/daemon-server/src/i18n/locales/en-US/daemon.json': JSON.stringify({ ok: 'MBot ready {{count}}' }),
+      'packages/desktop/src-tauri/src/i18n/locales/zh-CN/desktop.json': JSON.stringify({ tray: { open: '打开 MBot' } }),
+      'packages/desktop/src-tauri/src/i18n/locales/en-US/desktop.json': JSON.stringify({ tray: { open: 'Open MBot' } }),
+    });
+    const ok = runI18nAudit({ root });
+    assert.equal(ok.ok, true);
+    assert.equal(ok.checkedLocalePairs, 3);
+
+    writeFiles(root, {
+      'packages/daemon-server/src/i18n/locales/en-US/daemon.json': JSON.stringify({}),
+    });
+    const bad = runI18nAudit({ root });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.violations.some((v: { rule: string; file: string }) => v.rule === 'I18N_MISSING_KEY' && v.file.includes('daemon.json')));
   });
 });

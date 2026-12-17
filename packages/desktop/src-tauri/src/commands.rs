@@ -377,6 +377,21 @@ pub async fn open_external_url(url: String) -> Result<bool, String> {
     deep_link::open_external_http_url(&url)
 }
 
+#[tauri::command]
+pub async fn set_desktop_locale(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    locale: String,
+) -> Result<String, String> {
+    let resolved = crate::i18n::set_locale_pref(&locale);
+    let cfg = state.config.lock().await.clone();
+    let status = state.supervisor.lock().await.status.as_str().to_string();
+    tray::refresh_tray_labels(&app, &status, &cfg);
+    crate::app_menu::refresh_app_menu(&app);
+    crate::macos_notch::refresh_notch_locale(&app);
+    Ok(resolved.as_code().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

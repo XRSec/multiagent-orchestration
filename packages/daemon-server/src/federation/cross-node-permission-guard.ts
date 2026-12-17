@@ -6,6 +6,7 @@
  */
 import type { SessionPermissionMode } from '@multiagent/agent-bridge/contracts';
 import type { PermissionTicketRecord } from '../contracts.ts';
+import { dt } from '../i18n/index.ts';
 import type { CrossNodePolicy } from './federation-protocol.ts';
 
 export type ToolMutationRisk = 'read_only' | 'mutating';
@@ -161,7 +162,7 @@ export const crossNodeTurnRegistry = new CrossNodeTurnContextRegistry();
 
 export function formatCrossNodeTriggerPrefix(callerDisplayName: string): string {
   const cleanName = callerDisplayName.trim() || 'Remote Peer';
-  return `[跨机触发 · 来自 ${cleanName}] `;
+  return dt('federation.crossNodeTriggerPrefix', { name: cleanName });
 }
 
 export function decorateCrossNodePermissionTicket<T extends PermissionTicketRecord>(
@@ -172,7 +173,8 @@ export function decorateCrossNodePermissionTicket<T extends PermissionTicketReco
   const ctx = registry.get(scopeKey);
   if (!ctx) return ticketDraft;
   const prefix = formatCrossNodeTriggerPrefix(ctx.callerDisplayName);
-  const summary = ticketDraft.summary.startsWith('[跨机触发')
+  const alreadyTagged = ticketDraft.summary.startsWith('[跨机触发') || ticketDraft.summary.startsWith('[Cross-Node Trigger'); // i18n-ignore
+  const summary = alreadyTagged
     ? ticketDraft.summary
     : `${prefix}${ticketDraft.summary}`;
   const crossNodeTrigger: CrossNodeTriggerInfo = {

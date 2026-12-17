@@ -1,0 +1,34 @@
+{
+  "app_menu": {
+    "about": "关于 MBot",
+    "hide": "隐藏 MBot",
+    "quit": "退出 MBot",
+    "edit": "编辑",
+    "view": "视图",
+    "reload": "重新加载",
+    "window": "窗口"
+  },
+  "tray": {
+    "open": "打开 MBot",
+    "openWeb": "打开网页版",
+    "statusRunning": "Daemon: 运行中 (:{{port}})",
+    "statusStarting": "Daemon: 启动中...",
+    "statusOffline": "Daemon: 离线",
+    "remoteConnectedFallback": "已连接",
+    "remotePrefix": "远程: {{name}}",
+    "keepDaemon": "退出后保持 Daemon 运行",
+    "keepBroker": "退出后保持 Harness 守护运行",
+    "restartDaemon": "重启 Daemon 网关",
+    "restartBroker": "重启 Harness 守护 (Broker)",
+    "quit": "退出 MBot"
+  },
+  "notch": {
+    "untitledConversation": "未命名对话",
+    "toneDone": "完成",
+    "toneConfirm": "需确认",
+    "toneError": "报错",
+    "recentHeaderTitle": "最近对话",
+    "recentHeaderHint": "点击收起",
+    "recentEmptyLabel": "暂无最近对话 · 点击打开 MBot"
+  }
+}

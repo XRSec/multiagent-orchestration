@@ -9,6 +9,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { WorkflowUpdatedStreamPayload } from '../contracts-workflow.ts';
 import { initializeBlackboardSchema } from '../db/blackboard-schema.ts';
 import { asNumber, asOptString, asString, parseJson, type SqlRow } from '../db/schema.ts';
+import { dt } from '../i18n/index.ts';
 import { GroupAffairsStore } from './group-affairs-store.ts';
 import type {
   ActivateWorkflowInput,
@@ -426,7 +427,7 @@ export class GroupWorkflowStore {
     if (input.stages !== undefined) {
       return {
         workflowId: input.workflowId?.trim() || `adhoc_${randomUUID().slice(0, 8)}`,
-        workflowName: input.name?.trim() || '临时工作流',
+        workflowName: input.name?.trim() || dt('blackboard.adhocWorkflowName'),
         stages: validateAndNormalizeStages(input.stages),
       };
     }

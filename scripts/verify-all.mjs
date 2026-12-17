@@ -94,6 +94,13 @@ export function buildVerifyPlan({
       command: process.execPath,
       args: [viteBin, 'build', '--outDir', '.vite-verify-dist'],
     },
+    {
+      id: 'i18n:audit',
+      stage: 1,
+      cwd: repoRoot,
+      command: process.execPath,
+      args: [path.join(repoRoot, 'scripts', 'audit-i18n.mjs'), '--strict'],
+    },
   ];
   const stage2 = TEST_PACKAGES.map((name) => {
     const cwd = pkgDir(name);

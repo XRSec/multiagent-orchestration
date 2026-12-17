@@ -159,12 +159,12 @@ pub(crate) fn build_views(mtm: MainThreadMarker, idle: NotchRect) -> NotchUiView
     let idle_dot = make_circle(mtm, 6.0, emerald);
     let idle_label = make_label(mtm, "M", &NSFont::boldSystemFontOfSize(10.5), &rgba(1.0, 1.0, 1.0, 0.78), NSTextAlignment::Center);
     let exp_dot = make_circle(mtm, 8.0, emerald);
-    let exp_badge = make_label(mtm, "完成", &NSFont::boldSystemFontOfSize(11.0), &white, NSTextAlignment::Left);
+    let exp_badge = make_label(mtm, &tone_badge_label(NotchEventTone::Done), &NSFont::boldSystemFontOfSize(11.0), &white, NSTextAlignment::Left);
     let exp_title = make_label(mtm, "", &NSFont::boldSystemFontOfSize(12.5), &white, NSTextAlignment::Left);
     let exp_body = make_label(mtm, "", &NSFont::systemFontOfSize(11.5), &rgba(1.0, 1.0, 1.0, 0.68), NSTextAlignment::Left);
-    let recent_header_title = make_label(mtm, "最近对话", &NSFont::boldSystemFontOfSize(11.5), &rgba(1.0, 1.0, 1.0, 0.76), NSTextAlignment::Left);
-    let recent_header_hint = make_label(mtm, "点击收起", &NSFont::systemFontOfSize(10.5), &rgba(1.0, 1.0, 1.0, 0.45), NSTextAlignment::Right);
-    let recent_empty_label = make_label(mtm, "暂无最近对话 · 点击打开 MBot", &NSFont::systemFontOfSize(11.5), &rgba(1.0, 1.0, 1.0, 0.58), NSTextAlignment::Center);
+    let recent_header_title = make_label(mtm, &crate::i18n::t("notch.recentHeaderTitle"), &NSFont::boldSystemFontOfSize(11.5), &rgba(1.0, 1.0, 1.0, 0.76), NSTextAlignment::Left);
+    let recent_header_hint = make_label(mtm, &crate::i18n::t("notch.recentHeaderHint"), &NSFont::systemFontOfSize(10.5), &rgba(1.0, 1.0, 1.0, 0.45), NSTextAlignment::Right);
+    let recent_empty_label = make_label(mtm, &crate::i18n::t("notch.recentEmptyLabel"), &NSFont::systemFontOfSize(11.5), &rgba(1.0, 1.0, 1.0, 0.58), NSTextAlignment::Center);
     for v in [&*idle_dot, &*idle_label, &*exp_dot, &*exp_badge, &*exp_title, &*exp_body, &*recent_header_title, &*recent_header_hint, &*recent_empty_label] {
         root_view.addSubview(v);
     }
@@ -215,13 +215,13 @@ pub(crate) fn apply_alert_views(views: &NotchUiViews, m: &ScreenNotchMetrics, ex
     let (r, g, b) = tone_accent_rgb(payload.tone);
     let accent = rgba(r, g, b, 1.0);
     if let Some(dot_layer) = views.exp_dot.layer() { dot_layer.setBackgroundColor(Some(&accent.CGColor())); }
-    views.exp_badge.setStringValue(&NSString::from_str(tone_badge_label(payload.tone)));
+    views.exp_badge.setStringValue(&NSString::from_str(&tone_badge_label(payload.tone)));
     views.exp_badge.setTextColor(Some(&accent));
     views.exp_title.setStringValue(&NSString::from_str(&payload.title));
     views.exp_body.setStringValue(&NSString::from_str(&payload.body));
     views.exp_dot.setFrame(local_rect(16.0, band_y + 35.0, 8.0, 8.0));
-    views.exp_badge.setFrame(local_rect(30.0, band_y + 30.0, 48.0, 18.0));
-    views.exp_title.setFrame(local_rect(80.0, band_y + 30.0, (exp.width - 96.0).max(80.0), 18.0));
+    views.exp_badge.setFrame(local_rect(30.0, band_y + 30.0, 52.0, 18.0));
+    views.exp_title.setFrame(local_rect(84.0, band_y + 30.0, (exp.width - 100.0).max(80.0), 18.0));
     views.exp_body.setFrame(local_rect(16.0, band_y + 10.0, (exp.width - 32.0).max(120.0), 16.0));
     set_mode_visibility(views, NotchMode::Alert);
     if let Some(layer) = views.root_view.layer() { layer.setCornerRadius(20.0); }
@@ -257,10 +257,16 @@ fn apply_recent_row(row: &RecentRowViews, item: Option<&NotchRecentItem>, idx: u
     for v in [&*row.bg, &*row.dot, &*row.title, &*row.subtitle] { v.setHidden(false); }
 }
 
+pub(crate) fn refresh_static_labels(views: &NotchUiViews) {
+    views.recent_header_title.setStringValue(&NSString::from_str(&crate::i18n::t("notch.recentHeaderTitle")));
+    views.recent_header_hint.setStringValue(&NSString::from_str(&crate::i18n::t("notch.recentHeaderHint")));
+    views.recent_empty_label.setStringValue(&NSString::from_str(&crate::i18n::t("notch.recentEmptyLabel")));
+}
+
 pub(crate) fn apply_recent_views(views: &NotchUiViews, m: &ScreenNotchMetrics, rect: NotchRect, items: &[NotchRecentItem]) {
     let header_bottom = rect.height - recent_top_band(m) - RECENT_HEADER_HEIGHT;
     views.recent_header_title.setFrame(local_rect(14.0, header_bottom + 6.0, 120.0, 16.0));
-    views.recent_header_hint.setFrame(local_rect((rect.width - 94.0).max(120.0), header_bottom + 7.0, 80.0, 14.0));
+    views.recent_header_hint.setFrame(local_rect((rect.width - 154.0).max(140.0), header_bottom + 7.0, 140.0, 14.0));
     set_mode_visibility(views, NotchMode::RecentList);
     if items.is_empty() {
         let row_y = compute_recent_row_y(rect.height, m, 0);

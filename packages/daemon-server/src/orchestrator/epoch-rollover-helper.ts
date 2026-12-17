@@ -12,6 +12,7 @@ import type { GroupBlackboardStore } from '../blackboard/index.ts';
 import type { PartnerGroupCursorRecord } from '../blackboard/types.ts';
 import type { ChatMessageRecord, SenderKind } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { GEMINI_CACHE_HOT_LEASE_IDLE_MS } from './session-lease-helper.ts';
 
 export type AutoRolloverNoticeReason = 'token_watermark' | 'idle_expired';
@@ -87,9 +88,13 @@ function formatRolloverNoticeContent(
   reason: AutoRolloverNoticeReason, partnerId: string, epochNo: number, previousTokens: number,
 ): string {
   if (reason === 'token_watermark') {
-    return `上下文已达 ${Math.round(previousTokens / 1000)}K · 已为 @${partnerId} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+    return dt('orchestrator.epochRolloverTokenWatermark', {
+      tokensK: Math.round(previousTokens / 1000),
+      partnerId,
+      epochNo,
+    });
   }
-  return `缓存空闲超时 · 已为 @${partnerId} 自动开启新会话（Epoch #${epochNo}）并载入黑板记忆`;
+  return dt('orchestrator.epochRolloverIdleTimeout', { partnerId, epochNo });
 }
 
 export function emitEpochRolloverNotice(input: EmitEpochRolloverNoticeInput): boolean {

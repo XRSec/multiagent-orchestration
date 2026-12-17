@@ -11,6 +11,7 @@ import type {
   SmartRouteSource,
   SmartRouteSourceTier,
 } from '../contracts-settings.ts';
+import { dt } from '../i18n/index.ts';
 
 export const SMART_ROUTE_PREFIX = 'route:';
 
@@ -45,17 +46,13 @@ const TIER_RANK: Readonly<Record<SmartRouteSourceTier, number>> = {
   fallback: 2,
 };
 
-const PRESET_LABEL_ZH: Readonly<Record<SmartRoutePriorityPreset, string>> = {
-  speed: '极速优先',
-  balanced: '均衡默认',
-  quality: '质量优先',
-};
+function getPresetLabel(preset: SmartRoutePriorityPreset): string {
+  return dt(`smartRoute.preset.${preset}`);
+}
 
-const TIER_LABEL_ZH: Readonly<Record<SmartRouteSourceTier, string>> = {
-  primary: '主力',
-  secondary: '备用',
-  fallback: '兜底',
-};
+function getTierLabel(tier: SmartRouteSourceTier): string {
+  return dt(`smartRoute.resolverTier.${tier}`);
+}
 
 const FAST_MODEL_PATTERN = /(?:^|[^a-z])(?:flash|haiku|mini|fast|lite)(?:s|lite)?(?:[^a-z]|$)/i;
 const TOP_QUALITY_MODEL_PATTERN = /(?:^|[^a-z])(?:opus|reasoning|thinking|max)(?:[^a-z]|$)/i;
@@ -128,9 +125,9 @@ function resolveWinnerSourceFromRoute(
 }
 
 function formatAutoTraitPart(modelId: string, preset: SmartRoutePriorityPreset): string | null {
-  if (preset === 'speed' && FAST_MODEL_PATTERN.test(modelId)) return '极速模型亲和';
+  if (preset === 'speed' && FAST_MODEL_PATTERN.test(modelId)) return dt('smartRoute.resolver.traitFast');
   if (preset === 'quality' && (TOP_QUALITY_MODEL_PATTERN.test(modelId) || HIGH_QUALITY_MODEL_PATTERN.test(modelId))) {
-    return '高阶推理模型亲和';
+    return dt('smartRoute.resolver.traitQuality');
   }
   return null;
 }
@@ -143,21 +140,29 @@ export function describeSmartRouteSelectionReason(
   const { source, sourceIndex } = resolveWinnerSourceFromRoute(route, winner);
   const weight = normalizeSmartRouteSourceWeight(source.weight);
   if (route.strategy !== 'auto') {
-    const orderPart = sourceIndex >= 0 ? `第 #${sourceIndex + 1} 顺位` : '可用';
-    return `按顺序路由命中${orderPart}来源（${source.modelId} · 权重 ${weight}）`;
+    const orderPart =
+      sourceIndex >= 0
+        ? dt('smartRoute.resolver.orderAt', { index: sourceIndex + 1 })
+        : dt('smartRoute.resolver.orderAvailable');
+    return dt('smartRoute.resolver.orderedReason', { orderPart, modelId: source.modelId, weight });
   }
   const preset = normalizeSmartRoutePriorityPreset(route.priorityPreset);
   const tier = inferDefaultSmartRouteSourceTier(source);
-  const extras: string[] = [`权重 ${weight}`];
+  const extras: string[] = [dt('smartRoute.resolver.weightMetric', { weight })];
   const trait = formatAutoTraitPart(source.modelId, preset);
   if (trait) extras.push(trait);
   if (typeof metrics?.remainingPercent === 'number' && Number.isFinite(metrics.remainingPercent)) {
-    extras.push(`余量 ${Math.round(metrics.remainingPercent)}%`);
+    extras.push(dt('smartRoute.resolver.remainingMetric', { percent: Math.round(metrics.remainingPercent) }));
   }
   if (typeof metrics?.activeLeases === 'number' && Number.isFinite(metrics.activeLeases)) {
-    extras.push(`并发 ${metrics.activeLeases}`);
+    extras.push(dt('smartRoute.resolver.leasesMetric', { count: metrics.activeLeases }));
   }
-  return `智能路由「${PRESET_LABEL_ZH[preset]}」选中${TIER_LABEL_ZH[tier]}档（${source.modelId}）：${extras.join(' · ')}`;
+  return dt('smartRoute.resolver.autoReason', {
+    preset: getPresetLabel(preset),
+    tier: getTierLabel(tier),
+    modelId: source.modelId,
+    extras: extras.join(' · '),
+  });
 }
 
 function toResolvedTarget(

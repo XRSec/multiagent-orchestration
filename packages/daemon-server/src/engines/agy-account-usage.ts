@@ -15,6 +15,7 @@ import type {
   QuotaGroupStatus,
   QuotaPoolKind,
 } from '../contracts.ts';
+import { dt } from '../i18n/index.ts';
 import { resolveSyncedAgyPlanAndWeights } from './agy-account-allocation.ts';
 
 const AGY_USAGE_TIMEOUT_MS = 15_000;
@@ -148,7 +149,12 @@ function resolveCanonicalBucketId(
 }
 
 function resolveQuotaBucketLabel(raw: RawUsageBucket, windowVal: string): string {
-  const defaultLabel = windowVal === '5h' ? '5 小时限额' : windowVal === 'weekly' ? '每周限额' : windowVal;
+  const defaultLabel =
+    windowVal === '5h'
+      ? dt('engines.quotaWindow5h')
+      : windowVal === 'weekly'
+        ? dt('engines.quotaWindowWeekly')
+        : windowVal;
   const rawLabel = typeof raw.label === 'string' ? raw.label.trim() : '';
   const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
   return rawLabel || rawName || defaultLabel;

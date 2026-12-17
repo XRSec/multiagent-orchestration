@@ -201,3 +201,8 @@ pub async fn consume_pending_deep_link() -> Result<Option<String>, String> {
 pub async fn open_external_url(_url: String) -> Result<bool, String> {
     Ok(false)
 }
+
+#[tauri::command]
+pub async fn set_desktop_locale(locale: String) -> Result<String, String> {
+    Ok(crate::i18n::set_locale_pref(&locale).as_code().to_string())
+}

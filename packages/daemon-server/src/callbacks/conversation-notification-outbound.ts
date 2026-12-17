@@ -13,6 +13,7 @@ import {
   type ConversationNotificationLevel,
 } from '../contracts-callbacks.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { CallbackDispatcher, buildTargetSummary, type ResolvedCallbackTarget } from './callback-dispatcher.ts';
 import { formatConversationCallbackPayload, type FormatCallbackDeps, type FormattedCallbackPayload } from './callback-formatter.ts';
 import type { CallbackStore } from './callback-store.ts';
@@ -39,8 +40,8 @@ function findLastBySender(messages: readonly ChatMessageRecord[], kind: ChatMess
 function formatPermissionBody(partnerName: string, ticket: PermissionTicketRecord): string {
   const tool = ticket.toolName?.trim() ?? '';
   const summary = ticket.summary?.trim() ?? '';
-  const detail = summary && tool && summary !== tool ? `${tool}: ${summary}` : summary || tool || '操作';
-  return `${partnerName} 请求 ${detail}`;
+  const detail = summary && tool && summary !== tool ? `${tool}: ${summary}` : summary || tool || dt('callbacks.defaultAction');
+  return dt('callbacks.permissionBody', { partnerName, detail });
 }
 
 function pickNonEmptyString(values: readonly unknown[]): string | undefined {
@@ -55,7 +56,7 @@ function extractQuestionDetail(call: NormalizedToolCall): string {
   const direct = pickNonEmptyString([args?.question, args?.prompt, args?.message, args?.title]);
   if (direct) return direct;
   const first = Array.isArray(args?.questions) ? (args.questions[0] as { question?: unknown; header?: unknown } | undefined) : undefined;
-  return pickNonEmptyString([first?.question, first?.header, call.toolName]) ?? '请确认并输入补充信息';
+  return pickNonEmptyString([first?.question, first?.header, call.toolName]) ?? dt('callbacks.askQuestionFallback');
 }
 
 function extractPendingAttentionToolCall(
@@ -175,10 +176,10 @@ export class ConversationNotificationOutbound {
     this.#trackSeenKey(this.#seenPermissions, dedupeKey);
     const conv = this.#opts.store.getConversation(item.conversationId);
     const partnerName = this.#opts.store.getPartner(item.partnerId)?.name?.trim() || item.partnerId;
-    const bodyText = `${partnerName} 等待你的输入: ${extractQuestionDetail(item.call)}`;
+    const bodyText = dt('callbacks.waitingInputBody', { partnerName, detail: extractQuestionDetail(item.call) });
     const callbackId = `ask_${item.call.toolCallId}`;
     this.#fanOutToChannels(policy.outboundChannelIds, {
-      source: 'mbot', callbackId, label: item.call.toolName?.trim() || '需要人工输入', status: 'failed',
+      source: 'mbot', callbackId, label: item.call.toolName?.trim() || dt('callbacks.manualInputLabel'), status: 'failed',
       summary: `[MBot Callback] id=${callbackId} hop=1 status=ask_question\nTarget: conversation ${item.conversationId}\n\n${bodyText}`,
       conversationId: item.conversationId, runId: null, hop: 1, timestamp: item.timestamp,
       eventKind: 'permission_request', conversationTitle: conv?.title ?? null, partnerName, touchedFilesCount: 0, bodyText,

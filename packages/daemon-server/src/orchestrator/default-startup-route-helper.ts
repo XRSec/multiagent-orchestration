@@ -23,6 +23,7 @@ import {
   type SmartRouteSourceAvailabilityCheck,
   type SmartRouteSourceMetricsResolver,
 } from '../engines/smart-route-resolver.ts';
+import { dt } from '../i18n/index.ts';
 
 export const SMART_ROUTE_NO_AVAILABLE_SOURCE_CODE = 'SMART_ROUTE_NO_AVAILABLE_SOURCE';
 
@@ -33,8 +34,10 @@ export class SmartRouteNoAvailableSourceError extends Error {
   readonly routeId: string;
 
   constructor(routeId: string, routeName?: string) {
-    const label = routeName?.trim() ? `「${routeName.trim()}」(${routeId})` : routeId;
-    super(`当前路由无可用模型：智能路由 ${label} 的所有来源均已断开或供应商已删除；请移除失效来源或添加可用来源后重试。`);
+    const label = routeName?.trim()
+      ? dt('smartRoute.routeLabelWithName', { name: routeName.trim(), routeId })
+      : routeId;
+    super(dt('smartRoute.noAvailableSource', { label }));
     this.name = 'SmartRouteNoAvailableSourceError';
     this.routeId = routeId;
   }

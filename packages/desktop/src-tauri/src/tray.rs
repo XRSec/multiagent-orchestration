@@ -1,10 +1,11 @@
 // Purpose: macOS menu bar tray icon, daemon/broker controls, and quit-persistence toggles.
 // Context: Creates the monochrome template tray icon and handles tray menu & left-click events.
-// Exports: TrayState, setup_tray, show_main_window, update_tray_status, sync_tray_toggles.
-// Prerequisites: tauri (tray-icon, image-png features), icons/tray-icon.png, crate::commands, crate::config.
+// Exports: TrayState, setup_tray, show_main_window, update_tray_status, sync_tray_toggles, refresh_tray_labels.
+// Prerequisites: tauri (tray-icon, image-png features), icons/tray-icon.png, crate::commands, crate::config, crate::i18n.
 
 use crate::commands::{self, AppState};
 use crate::config::DesktopConfig;
+use crate::i18n;
 use std::sync::atomic::Ordering;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -22,9 +23,14 @@ const MENU_RESTART_BROKER: &str = "tray_restart_broker";
 const MENU_QUIT: &str = "tray_quit";
 
 pub struct TrayState {
+    open_item: MenuItem<Wry>,
+    open_web_item: MenuItem<Wry>,
     status_item: MenuItem<Wry>,
     keep_daemon_item: CheckMenuItem<Wry>,
     keep_broker_item: CheckMenuItem<Wry>,
+    restart_item: MenuItem<Wry>,
+    restart_broker_item: MenuItem<Wry>,
+    quit_item: MenuItem<Wry>,
 }
 
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
@@ -39,23 +45,29 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn format_status_label(status: &str, port: u16) -> String {
+    let locale = i18n::current_locale();
     match status {
-        "running" => format!("Daemon: 运行中 (:{port})"),
-        "starting" => "Daemon: 启动中...".to_string(),
-        _ => "Daemon: 离线".to_string(),
+        "running" => {
+            let port_str = port.to_string();
+            i18n::t_fmt(locale, "tray.statusRunning", &[("port", &port_str)])
+        }
+        "starting" => i18n::t_for(locale, "tray.statusStarting"),
+        _ => i18n::t_for(locale, "tray.statusOffline"),
     }
 }
 
 pub fn format_status_label_for_config(status: &str, cfg: &DesktopConfig) -> String {
     if cfg.is_remote_mode() {
+        let locale = i18n::current_locale();
+        let fallback = i18n::t_for(locale, "tray.remoteConnectedFallback");
         let name = cfg
             .remote_server_name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .or_else(|| cfg.active_remote_url())
-            .unwrap_or("已连接");
-        return format!("远程: {name}");
+            .unwrap_or(&fallback);
+        return i18n::t_fmt(locale, "tray.remotePrefix", &[("name", name)]);
     }
     format_status_label(status, cfg.daemon_port)
 }
@@ -65,6 +77,22 @@ pub fn update_tray_status(app: &AppHandle, status: &str, cfg: &DesktopConfig) {
     if let Ok(guard) = state.tray.lock() {
         if let Some(tray) = guard.as_ref() {
             let _ = tray.status_item.set_text(format_status_label_for_config(status, cfg));
+        }
+    };
+}
+
+pub fn refresh_tray_labels(app: &AppHandle, status: &str, cfg: &DesktopConfig) {
+    let state = app.state::<AppState>();
+    if let Ok(guard) = state.tray.lock() {
+        if let Some(tray) = guard.as_ref() {
+            let _ = tray.open_item.set_text(i18n::t("tray.open"));
+            let _ = tray.open_web_item.set_text(i18n::t("tray.openWeb"));
+            let _ = tray.status_item.set_text(format_status_label_for_config(status, cfg));
+            let _ = tray.keep_daemon_item.set_text(i18n::t("tray.keepDaemon"));
+            let _ = tray.keep_broker_item.set_text(i18n::t("tray.keepBroker"));
+            let _ = tray.restart_item.set_text(i18n::t("tray.restartDaemon"));
+            let _ = tray.restart_broker_item.set_text(i18n::t("tray.restartBroker"));
+            let _ = tray.quit_item.set_text(i18n::t("tray.quit"));
         }
     };
 }
@@ -169,22 +197,22 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
 }
 
 fn build_tray_menu(app: &App, cfg: &DesktopConfig) -> tauri::Result<(Menu<Wry>, TrayState)> {
-    let open_item = MenuItem::with_id(app, MENU_OPEN, "打开 MBot", true, None::<&str>)?;
-    let open_web_item = MenuItem::with_id(app, MENU_OPEN_WEB, "打开网页版", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, MENU_OPEN, i18n::t("tray.open"), true, None::<&str>)?;
+    let open_web_item = MenuItem::with_id(app, MENU_OPEN_WEB, i18n::t("tray.openWeb"), true, None::<&str>)?;
     let initial_status = format_status_label_for_config("starting", cfg);
     let status_item = MenuItem::with_id(app, MENU_STATUS, initial_status, false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let keep_daemon_item = CheckMenuItem::with_id(
-        app, MENU_KEEP_DAEMON, "退出后保持 Daemon 运行", true, cfg.keep_daemon_alive, None::<&str>,
+        app, MENU_KEEP_DAEMON, i18n::t("tray.keepDaemon"), true, cfg.keep_daemon_alive, None::<&str>,
     )?;
     let keep_broker_item = CheckMenuItem::with_id(
-        app, MENU_KEEP_BROKER, "退出后保持 Harness 守护运行", true, cfg.keep_broker_alive, None::<&str>,
+        app, MENU_KEEP_BROKER, i18n::t("tray.keepBroker"), true, cfg.keep_broker_alive, None::<&str>,
     )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let restart_item = MenuItem::with_id(app, MENU_RESTART, "重启 Daemon 网关", true, None::<&str>)?;
-    let restart_broker_item = MenuItem::with_id(app, MENU_RESTART_BROKER, "重启 Harness 守护 (Broker)", true, None::<&str>)?;
+    let restart_item = MenuItem::with_id(app, MENU_RESTART, i18n::t("tray.restartDaemon"), true, None::<&str>)?;
+    let restart_broker_item = MenuItem::with_id(app, MENU_RESTART_BROKER, i18n::t("tray.restartBroker"), true, None::<&str>)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, MENU_QUIT, "退出 MBot", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, i18n::t("tray.quit"), true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -193,7 +221,10 @@ fn build_tray_menu(app: &App, cfg: &DesktopConfig) -> tauri::Result<(Menu<Wry>, 
             &restart_item, &restart_broker_item, &sep3, &quit_item,
         ],
     )?;
-    let tray_state = TrayState { status_item, keep_daemon_item, keep_broker_item };
+    let tray_state = TrayState {
+        open_item, open_web_item, status_item, keep_daemon_item, keep_broker_item,
+        restart_item, restart_broker_item, quit_item,
+    };
     Ok((menu, tray_state))
 }
 
@@ -225,4 +256,41 @@ pub fn setup_tray(app: &App, cfg: &DesktopConfig) -> tauri::Result<TrayState> {
     }
     builder.build(app)?;
     Ok(tray_state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_status_labels_respect_active_locale_and_remote_config() {
+        let _guard = i18n::lock_locale_for_test();
+        i18n::set_locale_pref("en-US");
+        assert_eq!(format_status_label("running", 4310), "Daemon: Running (:4310)");
+        assert_eq!(format_status_label("starting", 4310), "Daemon: Starting...");
+        assert_eq!(format_status_label("offline", 4310), "Daemon: Offline");
+
+        let mut cfg = DesktopConfig::default();
+        cfg.connection_mode = "remote".to_string();
+        cfg.remote_server_url = Some("https://mbot.example.com".to_string());
+        cfg.remote_server_name = Some("Lab Mac".to_string());
+        assert_eq!(format_status_label_for_config("running", &cfg), "Remote: Lab Mac");
+        cfg.remote_server_name = None;
+        cfg.remote_server_url = None;
+        assert_eq!(format_status_label_for_config("running", &cfg), "Remote: Connected");
+
+        i18n::set_locale_pref("zh-CN");
+        assert_eq!(
+            format_status_label("running", 4310),
+            i18n::t_fmt(i18n::DesktopLocale::ZhCn, "tray.statusRunning", &[("port", "4310")])
+        );
+        assert_eq!(
+            format_status_label_for_config("running", &cfg),
+            i18n::t_fmt(
+                i18n::DesktopLocale::ZhCn,
+                "tray.remotePrefix",
+                &[("name", &i18n::t_for(i18n::DesktopLocale::ZhCn, "tray.remoteConnectedFallback"))],
+            )
+        );
+    }
 }

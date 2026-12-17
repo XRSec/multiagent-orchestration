@@ -17,6 +17,7 @@ import type {
 import type { RoutineRuntimeStore } from '../db/routine-runtime-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { isSmartRouteModelId, resolveSmartRouteTarget } from '../engines/smart-route-resolver.ts';
+import { dt } from '../i18n/index.ts';
 import type { PartnerSessionPool } from '../orchestrator/session-pool.ts';
 
 export type RoutineStreamEmitter = (input: {
@@ -247,7 +248,7 @@ function resolvePersistentDestination(params: {
     runtimeStore: params.runtimeStore,
     emitStreamEvent: params.emitStreamEvent,
     routine: params.routine,
-    title: `[定时] ${params.routine.name}`,
+    title: dt('scheduler.routineConvTitle', { name: params.routine.name }),
     cwd,
     effectiveHarness: params.effectiveHarness,
     normalizedModel: params.normalizedModel,
@@ -302,7 +303,7 @@ export function resolveRoutineDestination(params: {
     runtimeStore: params.runtimeStore,
     emitStreamEvent: params.emitStreamEvent,
     routine: params.routine,
-    title: `[定时] ${params.routine.name} · ${formatFreshRoutineStamp(params.startedAt)}`,
+    title: dt('scheduler.routineConvTitleStamped', { name: params.routine.name, stamp: formatFreshRoutineStamp(params.startedAt) }),
     cwd,
     effectiveHarness,
     normalizedModel,

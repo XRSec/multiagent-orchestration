@@ -28,6 +28,7 @@ import {
   type UpdateWorkbenchSettingsInput,
   type WorkbenchSettings,
 } from '../contracts.ts';
+import { setDaemonLocale } from '../i18n/index.ts';
 
 export interface WorkbenchSettingsStoreOptions {
   stateDir: string;
@@ -77,7 +78,9 @@ export class WorkbenchSettingsStore {
 
   getSettings(): WorkbenchSettings {
     if (!fs.existsSync(this.#filePath)) {
-      return cloneSettings(this.#defaults);
+      const cloned = cloneSettings(this.#defaults);
+      setDaemonLocale(cloned.locale ?? 'system');
+      return cloned;
     }
     const raw = fs.readFileSync(this.#filePath, 'utf8');
     const parsedJson = JSON.parse(raw) as unknown;
@@ -98,7 +101,9 @@ export class WorkbenchSettingsStore {
             defaultPartnerPermissionMode: legacyPolicyToPermissionMode(parsedPatch.permissionPolicy),
           }
         : this.#defaults;
-    return mergeSettings(base, parsedPatch, updatedAt);
+    const merged = mergeSettings(base, parsedPatch, updatedAt);
+    setDaemonLocale(merged.locale ?? 'system');
+    return merged;
   }
 
   updateSettings(input: UpdateWorkbenchSettingsInput): WorkbenchSettings {
@@ -106,6 +111,7 @@ export class WorkbenchSettingsStore {
     const current = this.getSettings();
     const next = mergeSettings(current, patch, new Date().toISOString());
     this.writeAtomic(next);
+    setDaemonLocale(next.locale ?? 'system');
     return next;
   }
 

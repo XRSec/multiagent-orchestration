@@ -8,14 +8,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { dt } from '../i18n/index.ts';
 import type { RawUsageRecord, UsageSourceRoots, UsageSubagentKind } from './types.ts';
 
 export { createPartnerAggregationTracker, type PartnerAggregationTracker } from './usage-partner-tracker.ts';
 
 export const UNASSIGNED_PARTNER_ID = '__unassigned__';
-export const UNASSIGNED_PARTNER_NAME = '外部 / 未归属会话';
+export const UNASSIGNED_PARTNER_NAME = dt('usage.unassignedPartnerName', undefined, 'zh-CN');
 export const COMPANION_PARTNER_ID = 'companion_distiller';
-const COMPANION_DEFAULT_NAME = '黑板整理助手';
 const MAX_PARENT_WALK_DEPTH = 12;
 
 export interface ResolvedPartnerAttribution {
@@ -195,8 +195,8 @@ function loadSingleAgySummaryDb(dbPath: string, out: Map<string, AgySummaryRow>)
 }
 
 function resolveDisplayName(partnerId: string, partnerNames: ReadonlyMap<string, string>): string {
-  if (partnerId === UNASSIGNED_PARTNER_ID) return UNASSIGNED_PARTNER_NAME;
-  return partnerNames.get(partnerId) ?? (partnerId === COMPANION_PARTNER_ID ? COMPANION_DEFAULT_NAME : partnerId);
+  if (partnerId === UNASSIGNED_PARTNER_ID) return dt('usage.unassignedPartnerName');
+  return partnerNames.get(partnerId) ?? (partnerId === COMPANION_PARTNER_ID ? dt('usage.companionDefaultName') : partnerId);
 }
 
 function normalizePartnerCandidate(raw: string, partnerNames: ReadonlyMap<string, string>): string {

@@ -1,0 +1,153 @@
+{
+  "blackboard": {
+    "adhocWorkflowName": "临时工作流",
+    "truncationNoticeWithId": "[部分内容已截断，原长 {{originalChars}} 字符, raw_message_id: {{rawMessageId}}，这是用户/伙伴消息]",
+    "truncationNotice": "[部分内容已截断，原长 {{originalChars}} 字符，这是用户/伙伴消息]"
+  },
+  "callbacks": {
+    "defaultAction": "操作",
+    "permissionBody": "{{partnerName}} 请求 {{detail}}",
+    "askQuestionFallback": "请确认并输入补充信息",
+    "waitingInputBody": "{{partnerName}} 等待你的输入: {{detail}}",
+    "manualInputLabel": "需要人工输入",
+    "feishu": {
+      "statusPermission": "需人工确认",
+      "statusError": "执行异常",
+      "statusCompleted": "已完成",
+      "metaPartner": "伙伴: {{name}}",
+      "metaLabel": "标签: {{label}}",
+      "metaTouchedFiles": "变更文件: {{count}}",
+      "viewInMbot": "在 MBot 中查看",
+      "defaultTitle": "任务回调"
+    }
+  },
+  "engines": {
+    "agyLocalTokenNotFound": "未在本机检测到可导入的 Antigravity 登录凭证（~/.gemini/antigravity-cli/antigravity-oauth-token）。请使用浏览器登录或粘贴 Refresh Token / OAuth JSON 导入。",
+    "quotaWindow5h": "5 小时限额",
+    "quotaWindowWeekly": "每周限额",
+    "claudeProviderDisabled": "模型不可用：Claude Code 供应商未启用，无法启动 Claude 会话；请先在设置中启用 Claude 供应商，或切换至可用模型或智能路由。"
+  },
+  "smartRoute": {
+    "tier": {
+      "primary": "主线",
+      "secondary": "次选",
+      "fallback": "兜底"
+    },
+    "resolverTier": {
+      "primary": "主力",
+      "secondary": "备用",
+      "fallback": "兜底"
+    },
+    "preset": {
+      "speed": "极速优先",
+      "balanced": "均衡默认",
+      "quality": "质量优先"
+    },
+    "unavailable": {
+      "agyPoolEmpty": "Antigravity 账号池无就绪账号或未登录",
+      "providerInactive": "供应商「{{name}}」当前未激活或不可用",
+      "generic": "该来源当前不可用"
+    },
+    "dryRun": {
+      "skippedOrdered": "按顺序优先策略，顺位靠前来源已命中，保留作顺延备用",
+      "skippedLowerTier": "层级优先级低于已选{{selectedTier}}来源（当前为{{currentTier}}），保留作降级备用",
+      "skippedSameTier": "同层级综合优先级预设、权重、剩余配额或并发租约评分低于已选来源，保留作降级备用",
+      "explainEmpty": "该路由未配置任何模型来源，无法选中目标。",
+      "explainAllUnavailable": "全部 {{count}} 个配置来源当前均不可用，未能选中目标。",
+      "strategyAuto": "智能自动路由（{{preset}}）",
+      "strategyOrdered": "按顺序路由",
+      "tierWithId": "{{label}}（{{tier}}）",
+      "weightPart": "，权重 {{weight}}",
+      "quotaPart": "（剩余配额 {{percent}}%）",
+      "accountSuffix": "，池内优选账号「{{label}}」{{quotaText}}",
+      "explainSelected": "{{strategyLabel}}选中{{tierLabel}}来源「{{sourceLabel}}」（{{engine}}/{{modelId}}{{weightText}}）{{accountSuffix}}；已跳过 {{skippedCount}} 个备选来源。",
+      "reasonEmpty": "路由未配置可用来源",
+      "reasonAllUnavailable": "全部来源当前不可用，无可选目标"
+    },
+    "resolver": {
+      "traitFast": "极速模型亲和",
+      "traitQuality": "高阶推理模型亲和",
+      "orderAt": "第 #{{index}} 顺位",
+      "orderAvailable": "可用",
+      "orderedReason": "按顺序路由命中{{orderPart}}来源（{{modelId}} · 权重 {{weight}}）",
+      "weightMetric": "权重 {{weight}}",
+      "remainingMetric": "余量 {{percent}}%",
+      "leasesMetric": "并发 {{count}}",
+      "autoReason": "智能路由「{{preset}}」选中{{tier}}档（{{modelId}}）：{{extras}}"
+    },
+    "routes": {
+      "claudeNotFound": "未找到 Claude 供应商配置 ({{providerId}})",
+      "claudeInactive": "Claude 供应商「{{name}}」当前未激活",
+      "claudeNoneActive": "当前无已激活的 Claude 供应商配置",
+      "agyNotFound": "未找到 Antigravity API 供应商配置 ({{providerId}})",
+      "agyDisabled": "Antigravity API 供应商「{{name}}」已停用",
+      "agyMissingKey": "Antigravity API 供应商「{{name}}」缺少有效密钥",
+      "agyUnavailable": "Antigravity API 供应商「{{name}}」当前不可用",
+      "sourceUnavailable": "该模型来源当前不可用"
+    },
+    "noAvailableSource": "当前路由无可用模型：智能路由 {{label}} 的所有来源均已断开或供应商已删除；请移除失效来源或添加可用来源后重试。",
+    "routeLabelWithName": "「{{name}}」({{routeId}})"
+  },
+  "federation": {
+    "crossNodeTriggerPrefix": "[跨机触发 · 来自 {{name}}] "
+  },
+  "imports": {
+    "process": {
+      "filesRead": "读了 {{count}} 个文件",
+      "commandsRun": "运行 {{count}} 条命令",
+      "toolCalls": "执行 {{count}} 次工具调用",
+      "failedTools": "{{count}} 条失败",
+      "duration": "耗时 {{seconds}}s",
+      "completed": "已完成"
+    }
+  },
+  "orchestrator": {
+    "turnErrorFallback": "执行失败",
+    "defaultPartnerDescription": "全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权",
+    "rewind": {
+      "noFollowingMessages": "目标消息之后没有可回退的消息。",
+      "notGitWorkspace": "当前工作区不是 Git 仓库，无法还原文件。",
+      "noSnapshot": "未找到该回合的磁盘快照，仅支持回退对话记录。",
+      "noFileChanges": "回退范围内没有检测到文件变更。"
+    },
+    "forkTitlePrefix": "分支 · {{title}}",
+    "rewindActiveTurnError": "当前会话仍有正在执行的回合，请先中止或确认强制回退。",
+    "epochRolloverTokenWatermark": "上下文已达 {{tokensK}}K · 已为 @{{partnerId}} 自动开启新会话（Epoch #{{epochNo}}）并载入黑板记忆",
+    "epochRolloverIdleTimeout": "缓存空闲超时 · 已为 @{{partnerId}} 自动开启新会话（Epoch #{{epochNo}}）并载入黑板记忆",
+    "interruptReason": {
+      "conversation_trashed": "对话已移入垃圾篓",
+      "aborted": "已手动中止",
+      "cwd_changed": "工作目录已变更",
+      "session_closed": "会话已关闭"
+    },
+    "interruptedNotice": "> [任务已中断：{{reasonLabel}}]",
+    "interruptedNoticeToolsOnly": "> [任务已中断：{{reasonLabel}}，已保留 {{toolCount}} 条工具调用轨迹]",
+    "staleTurnNotice": "> [任务已中断：服务端重启前未完成]",
+    "staleTurnNoticeToolsOnly": "> [任务已中断：服务端重启前未完成，已保留 {{toolCount}} 条工具调用轨迹]",
+    "notification": {
+      "defaultAction": "操作",
+      "permissionTitleGroup": "{{groupTitle}} · 权限确认",
+      "permissionTitleDefault": "MBot 权限确认",
+      "permissionBody": "{{partnerName}} 请求 {{detail}}",
+      "turnErrorTitle": "{{scopeTitle}} 执行异常",
+      "routineTitleGroup": "{{groupTitle}} · 定时任务已触发",
+      "routineTitleDefault": "定时任务已触发",
+      "routineBodyDefault": "定时任务已开始执行"
+    },
+    "conversationArchived": "该会话已归档（只读），请先取消归档再继续发送消息。",
+    "conversationTrashed": "该会话已移入回收站，请先恢复后再发送消息。",
+    "sourceSessionNotFound": "该消息尚未关联底层 CLI 会话，无法打开原始会话。"
+  },
+  "scheduler": {
+    "dailyGroupMemoryCuration": "每日整理群记忆",
+    "dailyPartnerMemoryCuration": "每日整理记忆",
+    "routineConvTitle": "[定时] {{name}}",
+    "routineConvTitleStamped": "[定时] {{name}} · {{stamp}}"
+  },
+  "usage": {
+    "agyLocalDefaultLabel": "本地默认 (AGY)",
+    "claudeLocalLabel": "Claude Code (本地)",
+    "unassignedPartnerName": "外部 / 未归属会话",
+    "companionDefaultName": "黑板整理助手"
+  }
+}

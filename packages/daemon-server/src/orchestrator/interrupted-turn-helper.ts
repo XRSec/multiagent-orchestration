@@ -12,6 +12,7 @@ import type {
   SubagentTrajectory,
 } from '@multiagent/agent-bridge/contracts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
 import type { MessageTrajectoryMeta } from '../imports/types.ts';
 import {
@@ -35,12 +36,9 @@ export interface PersistInterruptedTurnInput {
 
 const INTERRUPTED_TOOL_OUTPUT = 'Interrupted before completion';
 
-const INTERRUPT_REASON_LABELS: Readonly<Record<TurnInterruptReason, string>> = {
-  conversation_trashed: '对话已移入垃圾篓',
-  aborted: '已手动中止',
-  cwd_changed: '工作目录已变更',
-  session_closed: '会话已关闭',
-};
+function getInterruptReasonLabel(reason: TurnInterruptReason): string {
+  return dt(`orchestrator.interruptReason.${reason}`);
+}
 
 function finalizeChildToolCall(call: SubagentChildToolCall): SubagentChildToolCall {
   const nextSubagent = call.subagent ? finalizeSubagentTrajectory(call.subagent) : undefined;
@@ -76,8 +74,8 @@ function finalizeToolCall(call: NormalizedToolCall): NormalizedToolCall {
 
 function formatInterruptedContent(textBuffer: string, reasonLabel: string, toolCount: number): string {
   const trimmed = textBuffer.trim();
-  if (trimmed.length > 0) return `${trimmed}\n\n> [任务已中断：${reasonLabel}]`;
-  return `> [任务已中断：${reasonLabel}，已保留 ${toolCount} 条工具调用轨迹]`;
+  if (trimmed.length > 0) return `${trimmed}\n\n${dt('orchestrator.interruptedNotice', { reasonLabel })}`;
+  return dt('orchestrator.interruptedNoticeToolsOnly', { reasonLabel, toolCount });
 }
 
 function settleInterruptedWork(
@@ -154,7 +152,7 @@ export function persistInterruptedTurnIfNeeded(input: PersistInterruptedTurnInpu
   const active = input.target.activeTurn;
   if (!active) return false;
   input.target.activeTurn = null;
-  const reasonLabel = INTERRUPT_REASON_LABELS[input.reason];
+  const reasonLabel = getInterruptReasonLabel(input.reason);
   const snap = active.trajectory.snapshot();
   const hasObservableWork =
     snap.toolCalls.length > 0 || snap.thinking.trim().length > 0 || active.textBuffer.trim().length > 0;

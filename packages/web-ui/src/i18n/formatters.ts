@@ -70,10 +70,26 @@ export function getStoredUiLocale(): UiLocale {
 
 let currentUiLocale: UiLocale = getStoredUiLocale();
 
+function syncDesktopLocale(effective: EffectiveUiLocale): void {
+  if (typeof globalThis.window !== 'object' || globalThis.window === null) return;
+  const win = globalThis.window as {
+    __TAURI_INTERNALS__?: { invoke?: (cmd: string, args?: Record<string, unknown>) => unknown } | null;
+    __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => unknown } } | null;
+  };
+  const invoke = win.__TAURI_INTERNALS__?.invoke ?? win.__TAURI__?.core?.invoke;
+  if (typeof invoke !== 'function') return;
+  try {
+    void Promise.resolve(invoke('set_desktop_locale', { locale: effective })).catch(() => {});
+  } catch {
+    // Best-effort sync; ignore in plain browser or unsupported environments.
+  }
+}
+
 export function syncDocumentLanguage(effective: EffectiveUiLocale): void {
   if (typeof document !== 'undefined' && document?.documentElement) {
     document.documentElement.lang = effective;
   }
+  syncDesktopLocale(effective);
 }
 
 export function ensureStoredUiLocaleSynced(): UiLocale {

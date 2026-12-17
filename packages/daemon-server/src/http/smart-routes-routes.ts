@@ -16,6 +16,7 @@ import type { EngineService } from '../engines/engine-service.ts';
 import { createEngineRouteSourceAvailabilityChecker } from '../engines/model-harness-router.ts';
 import { evaluateSmartRouteDryRun, type EvaluateSmartRouteDryRunDeps } from '../engines/smart-route-dry-run.ts';
 import { SmartRouteStore } from '../engines/smart-route-store.ts';
+import { dt } from '../i18n/index.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
 
 export type SmartRouteStoreResolver = (facade: DaemonServiceFacade) => SmartRouteStore;
@@ -74,28 +75,29 @@ function describeClaudeUnavailable(engineService: EngineService | undefined, sou
   const cfg = engineService?.configStore.getConfig();
   if (source.providerId && cfg) {
     const exists = cfg.claudeProviders.some((p) => p.id === source.providerId);
-    if (!exists) return `未找到 Claude 供应商配置 (${source.providerId})`;
+    if (!exists) return dt('smartRoute.routes.claudeNotFound', { providerId: source.providerId });
     if (cfg.activeClaudeProviderId !== source.providerId) {
-      return `Claude 供应商「${source.providerName ?? source.providerId}」当前未激活`;
+      return dt('smartRoute.routes.claudeInactive', { name: source.providerName ?? source.providerId });
     }
   }
-  return '当前无已激活的 Claude 供应商配置';
+  return dt('smartRoute.routes.claudeNoneActive');
 }
 
 function describeAgyUnavailable(engineService: EngineService | undefined, source: SmartRouteSource): string {
-  if (!source.providerId) return 'Antigravity 账号池无就绪账号或未登录';
+  if (!source.providerId) return dt('smartRoute.unavailable.agyPoolEmpty');
   const provider = engineService?.getStoredAgyApiProvider?.(source.providerId);
-  if (!provider) return `未找到 Antigravity API 供应商配置 (${source.providerId})`;
-  if (!provider.enabled) return `Antigravity API 供应商「${source.providerName ?? provider.name}」已停用`;
-  if (!provider.apiKey.trim()) return `Antigravity API 供应商「${source.providerName ?? provider.name}」缺少有效密钥`;
-  return `Antigravity API 供应商「${source.providerName ?? provider.name}」当前不可用`;
+  if (!provider) return dt('smartRoute.routes.agyNotFound', { providerId: source.providerId });
+  const name = source.providerName ?? provider.name;
+  if (!provider.enabled) return dt('smartRoute.routes.agyDisabled', { name });
+  if (!provider.apiKey.trim()) return dt('smartRoute.routes.agyMissingKey', { name });
+  return dt('smartRoute.routes.agyUnavailable', { name });
 }
 
 function buildUnavailableReasonDescriber(engineService?: EngineService): (source: SmartRouteSource) => string {
   return (source) => {
     if (source.engine === 'claude-code') return describeClaudeUnavailable(engineService, source);
     if (source.engine === 'agy') return describeAgyUnavailable(engineService, source);
-    return '该模型来源当前不可用';
+    return dt('smartRoute.routes.sourceUnavailable');
   };
 }
 

@@ -1,39 +1,29 @@
 {
   "localesDir": "packages/web-ui/src/i18n/locales",
+  "localesDirs": [
+    "packages/web-ui/src/i18n/locales",
+    "packages/daemon-server/src/i18n/locales",
+    "packages/desktop/src-tauri/src/i18n/locales"
+  ],
   "baseLocale": "zh-CN",
   "targetLocales": ["en-US"],
   "lockedPaths": [
-    "packages/web-ui/src/i18n",
-    "packages/web-ui/src/main.tsx",
-    "packages/web-ui/src/App.tsx",
-    "packages/web-ui/src/components/ui",
-    "packages/web-ui/src/features/auth",
-    "packages/web-ui/src/features/home",
-    "packages/web-ui/src/features/sidebar",
-    "packages/web-ui/src/features/avatar",
-    "packages/web-ui/src/features/chat",
-    "packages/web-ui/src/features/threads-cards",
-    "packages/web-ui/src/features/composer",
-    "packages/web-ui/src/features/model-selector",
-    "packages/web-ui/src/features/partners",
-    "packages/web-ui/src/features/federation",
-    "packages/web-ui/src/features/import",
-    "packages/web-ui/src/features/attention",
-    "packages/web-ui/src/features/routines",
-    "packages/web-ui/src/features/projects",
-    "packages/web-ui/src/features/file-viewer",
-    "packages/web-ui/src/features/desktop-handoff",
-    "packages/web-ui/src/features/workspace-hub",
-    "packages/web-ui/src/features/subagent-columns",
-    "packages/web-ui/src/features/terminal",
-    "packages/web-ui/src/store",
-    "packages/web-ui/src/utils",
-    "packages/web-ui/src/api",
-    "packages/web-ui/src/hooks",
-    "packages/web-ui/src/types",
-    "packages/web-ui/src/features/settings"
+    "packages/web-ui/src",
+    "packages/daemon-server/src",
+    "packages/desktop/src-tauri/src"
   ],
-  "excludePaths": ["packages/web-ui/src/i18n/locales/zh-CN", "packages/web-ui/src/i18n/locales/en-US"],
+  "excludePaths": [
+    "packages/web-ui/src/i18n/locales/zh-CN",
+    "packages/web-ui/src/i18n/locales/en-US",
+    "packages/daemon-server/src/i18n/locales/zh-CN",
+    "packages/daemon-server/src/i18n/locales/en-US",
+    "packages/desktop/src-tauri/src/i18n/locales/zh-CN",
+    "packages/desktop/src-tauri/src/i18n/locales/en-US"
+  ],
   "brandTerms": ["MBot", "Antigravity", "Claude Code", "Pro Trial", "MCP"],
-  "strictScanRoots": ["packages/web-ui/src", "packages/daemon-server/src", "packages/desktop/src-tauri/src"]
+  "strictScanRoots": [
+    "packages/web-ui/src",
+    "packages/daemon-server/src",
+    "packages/desktop/src-tauri/src"
+  ]
 }

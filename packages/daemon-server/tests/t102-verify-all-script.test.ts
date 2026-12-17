@@ -106,14 +106,15 @@ describe('T102 verify-all CLI and planning', () => {
     const fakeList = (dir: string) => [`tests/${path.basename(dir)}-a.test.ts`, `tests/${path.basename(dir)}-b.test.ts`];
     const plan = verifyMod.buildVerifyPlan({ repoRoot: REPO_ROOT, parallelism: 10, serial: false, listTests: fakeList });
 
-    assert.equal(plan.stage1.length, 4);
+    assert.equal(plan.stage1.length, 5);
     assert.deepEqual(
       plan.stage1.map((s) => s.id),
-      ['agent-bridge:typecheck', 'daemon-server:typecheck', 'web-ui:typecheck', 'web-ui:build:vite'],
+      ['agent-bridge:typecheck', 'daemon-server:typecheck', 'web-ui:typecheck', 'web-ui:build:vite', 'i18n:audit'],
     );
     assert.equal(plan.stage1[0].command, process.execPath);
     assert.equal(plan.stage1[0].args[1], '--noEmit');
     assert.equal(plan.stage1[3].args[1], 'build');
+    assert.equal(plan.stage1[4].args[1], '--strict');
 
     assert.equal(plan.stage2.length, 3);
     assert.deepEqual(
@@ -168,7 +169,7 @@ describe('T102 pipeline execution and summary formatting', () => {
     assert.equal(res.exitCode, 1);
     assert.equal(res.failedStage, 1);
     assert.equal(res.skippedStage2, true);
-    assert.equal(executed.length, 4);
+    assert.equal(executed.length, 5);
     assert.equal(executed.some((id) => id.endsWith(':test')), false);
   });
 
@@ -190,7 +191,7 @@ describe('T102 pipeline execution and summary formatting', () => {
     assert.equal(res.exitCode, 1);
     assert.equal(res.failedStage, 2);
     assert.equal(res.skippedStage2, false);
-    assert.equal(res.results.length, 7);
+    assert.equal(res.results.length, 8);
     assert.deepEqual(events.slice(0, 4), [
       'start:agent-bridge:typecheck',
       'end:agent-bridge:typecheck',

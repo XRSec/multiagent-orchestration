@@ -108,7 +108,7 @@ export interface AssembleOutboundPromptResult {
 }
 
 const SLASH_CMD_RE = /^\/[a-zA-Z][a-zA-Z0-9_-]*(?:\s|$)/;
-const CONFIRMATION_TOKEN_RE = /^(ok|okay|yes|yep|sure|go|proceed|continue|approve|approved|lgtm|done|ack|确认|同意|继续|好的|收到|没问题|行|可以)[.!！。]?$/i;
+const CONFIRMATION_TOKEN_RE = /^(ok|okay|yes|yep|sure|go|proceed|continue|approve|approved|lgtm|done|ack|确认|同意|继续|好的|收到|没问题|行|可以)[.!！。]?$/i; // i18n-ignore
 const ERROR_HEADER_RE = /^(?:[A-Z][a-zA-Z0-9]*Error:|Traceback \(most recent call last\):|FATAL:|panic:|ENOENT:|EACCES:|SQLITE_)/;
 const STACK_FRAME_RE = /^\s+(?:at\s+.+\(.+:\d+:\d+\)|at\s+\S+:\d+:\d+|File ".+", line \d+)/m;
 
@@ -130,8 +130,8 @@ export function computeContextTokensFromUsage(usage?: TurnUsageMetrics): number 
 
 export function estimateTokenCount(text: string): number {
   if (!text) return 0;
-  const cjkCount = (text.match(/[一-鿿぀-ヿ가-힯]/g) ?? []).length;
-  const nonCjk = text.replace(/[一-鿿぀-ヿ가-힯]/g, ' ').trim();
+  const cjkCount = (text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) ?? []).length;
+  const nonCjk = text.replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, ' ').trim();
   const wordTokens = nonCjk ? Math.ceil(nonCjk.split(/\s+/).length * 1.35) : 0;
   return cjkCount + wordTokens;
 }
@@ -222,11 +222,11 @@ function resolveHeuristicTargetIds(ctx: L0PerceptionContext): string[] {
 
 function heuristicDistill(ctx: L0PerceptionContext): L0DistillerOutput {
   const immediatePatches: DigestPatch[] = [];
-  const revokeMatch = ctx.userText.match(/(?:revoke|forget|取消|作废|移除)\s+([GWSU]-\d+)/i);
+  const revokeMatch = ctx.userText.match(/(?:revoke|forget|取消|作废|移除)\s+([GWSU]-\d+)/i); // i18n-ignore
   if (revokeMatch) {
     immediatePatches.push({ op: 'REVOKE', targetKeyId: revokeMatch[1].toUpperCase() });
   }
-  const supersedeMatch = ctx.userText.match(/(?:replace|supersede|更新|替换)\s+([GWSU]-\d+)\s*(?:with|to|为|:)\s*(.+)$/i);
+  const supersedeMatch = ctx.userText.match(/(?:replace|supersede|更新|替换)\s+([GWSU]-\d+)\s*(?:with|to|为|:)\s*(.+)$/i); // i18n-ignore
   if (supersedeMatch) {
     immediatePatches.push({
       op: 'SUPERSEDE',

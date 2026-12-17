@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { dt } from '../i18n/index.ts';
 import {
   AGY_MODEL_IDS,
   decodeTrajectoryTimestamp,
@@ -103,7 +104,7 @@ export function discoverAgyUsageFiles(roots?: UsageSourceRoots): UsageSourceFile
     path.join(os.homedir(), '.gemini', 'antigravity', 'conversations'),
   ];
   for (const dir of globalDirs) {
-    collectDbFilesInConversationsDir(dir, 'global', 'local-default', '本地默认 (AGY)', seenCanonical, files);
+    collectDbFilesInConversationsDir(dir, 'global', 'local-default', dt('usage.agyLocalDefaultLabel'), seenCanonical, files);
   }
   return files;
 }

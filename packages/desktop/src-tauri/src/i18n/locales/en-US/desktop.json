@@ -1,0 +1,34 @@
+{
+  "app_menu": {
+    "about": "About MBot",
+    "hide": "Hide MBot",
+    "quit": "Quit MBot",
+    "edit": "Edit",
+    "view": "View",
+    "reload": "Reload",
+    "window": "Window"
+  },
+  "tray": {
+    "open": "Open MBot",
+    "openWeb": "Open Web UI",
+    "statusRunning": "Daemon: Running (:{{port}})",
+    "statusStarting": "Daemon: Starting...",
+    "statusOffline": "Daemon: Offline",
+    "remoteConnectedFallback": "Connected",
+    "remotePrefix": "Remote: {{name}}",
+    "keepDaemon": "Keep Daemon Running on Quit",
+    "keepBroker": "Keep Harness Supervisor Running on Quit",
+    "restartDaemon": "Restart Daemon Gateway",
+    "restartBroker": "Restart Harness Supervisor (Broker)",
+    "quit": "Quit MBot"
+  },
+  "notch": {
+    "untitledConversation": "Untitled Conversation",
+    "toneDone": "Done",
+    "toneConfirm": "Confirm",
+    "toneError": "Error",
+    "recentHeaderTitle": "Recent Chats",
+    "recentHeaderHint": "Click to collapse",
+    "recentEmptyLabel": "No recent chats · Click to open MBot"
+  }
+}

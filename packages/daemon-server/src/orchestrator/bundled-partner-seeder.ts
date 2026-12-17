@@ -16,6 +16,7 @@ import {
   syncPartnerBotSkillSymlinks,
 } from '../capabilities/index.ts';
 import type { BundledPartnerTemplateSummary } from '../contracts.ts';
+import { dt } from '../i18n/index.ts';
 
 const DEFAULT_BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../../bundled-partners', import.meta.url));
 const BUNDLED_PRIORITY_ORDER = ['default', 'mtcode-demo', 'lead-orchestrator', 'lead-code', 'track-dispatcher'] as const;
@@ -26,7 +27,6 @@ const EXECUTABLE_SCRIPT_EXTS = new Set(['.sh', '.mjs', '.py']);
 const SYNTHETIC_DEFAULT_MANIFEST = {
   id: 'default',
   name: 'MBot',
-  description: '全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权',
   avatar: 'mbot://avatar/icon/mbot',
   modelTier: 'inherit',
   defaultHarness: 'claude-code',
@@ -176,7 +176,8 @@ function copyTemplateFiles(templateDir: string, targetDir: string): void {
 
 function writeSyntheticDefaultFiles(targetDir: string): void {
   fs.mkdirSync(targetDir, { recursive: true });
-  fs.writeFileSync(path.join(targetDir, 'manifest.json'), `${JSON.stringify(SYNTHETIC_DEFAULT_MANIFEST, null, 2)}\n`, 'utf8');
+  const manifest = { ...SYNTHETIC_DEFAULT_MANIFEST, description: dt('orchestrator.defaultPartnerDescription') };
+  fs.writeFileSync(path.join(targetDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   fs.writeFileSync(path.join(targetDir, 'SOUL.md'), SYNTHETIC_DEFAULT_SOUL, 'utf8');
   fs.writeFileSync(path.join(targetDir, 'mcp.json'), '{\n  "servers": {}\n}\n', 'utf8');
 }

@@ -449,6 +449,16 @@ mod imp {
         ALERT_GEN.fetch_add(1, Ordering::SeqCst);
         run_on_main(app, |_| hide_manager());
     }
+
+    pub fn refresh_notch_locale(app: &AppHandle) {
+        run_on_main(app, |_| {
+            MANAGER.with(|cell| {
+                if let Some(mgr) = cell.borrow().as_ref() {
+                    for inst in &mgr.instances { crate::macos_notch_views::refresh_static_labels(&inst.views); }
+                }
+            });
+        });
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -460,11 +470,12 @@ mod imp {
     pub fn show_notch_alert(_app: &AppHandle, _payload: NotchPayload) -> bool { false }
     pub(super) fn refresh_recent_conversations(_app: &AppHandle, _items: Vec<NotchRecentItem>) {}
     pub fn hide_notch_island(_app: &AppHandle) {}
+    pub fn refresh_notch_locale(_app: &AppHandle) {}
 }
 
 #[cfg(target_os = "macos")]
 pub(crate) use imp::handle_notch_click;
-pub use imp::{hide_notch_island, init_notch_island, set_notch_enabled};
+pub use imp::{hide_notch_island, init_notch_island, refresh_notch_locale, set_notch_enabled};
 
 pub fn update_recent_conversations(app: &AppHandle, items: Vec<NotchRecentItem>) {
     let sanitized = sanitize_recent_items(items);

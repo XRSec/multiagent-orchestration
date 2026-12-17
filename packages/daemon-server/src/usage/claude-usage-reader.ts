@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { dt } from '../i18n/index.ts';
 import type { RawUsageRecord, UsageRecordScope, UsageSourceFile, UsageSourceRoots } from './types.ts';
 
 export const CLAUDE_SYNTHETIC_MODEL = '<synthetic>';
@@ -261,6 +262,6 @@ export function discoverClaudeUsageFiles(roots?: UsageSourceRoots): UsageSourceF
 
   const claudeHome = process.env['CLAUDE_CONFIG_DIR']?.trim() || path.join(os.homedir(), '.claude');
   const globalProjectsDir = roots?.claudeGlobalProjectsDir ?? path.join(claudeHome, 'projects');
-  walkJsonlFiles(globalProjectsDir, 'global', 'claude-local', 'Claude Code (本地)', seenCanonical, files);
+  walkJsonlFiles(globalProjectsDir, 'global', 'claude-local', dt('usage.claudeLocalLabel'), seenCanonical, files);
   return files;
 }

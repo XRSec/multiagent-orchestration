@@ -1,0 +1,153 @@
+{
+  "blackboard": {
+    "adhocWorkflowName": "Ad-hoc Workflow",
+    "truncationNoticeWithId": "[Content truncated, original length {{originalChars}} chars, raw_message_id: {{rawMessageId}}, user/partner message]",
+    "truncationNotice": "[Content truncated, original length {{originalChars}} chars, user/partner message]"
+  },
+  "callbacks": {
+    "defaultAction": "operation",
+    "permissionBody": "{{partnerName}} requested {{detail}}",
+    "askQuestionFallback": "Please confirm and provide additional input",
+    "waitingInputBody": "{{partnerName}} is waiting for your input: {{detail}}",
+    "manualInputLabel": "Input Required",
+    "feishu": {
+      "statusPermission": "Action Required",
+      "statusError": "Failed",
+      "statusCompleted": "Completed",
+      "metaPartner": "Partner: {{name}}",
+      "metaLabel": "Label: {{label}}",
+      "metaTouchedFiles": "Modified files: {{count}}",
+      "viewInMbot": "View in MBot",
+      "defaultTitle": "Task Callback"
+    }
+  },
+  "engines": {
+    "agyLocalTokenNotFound": "No importable Antigravity credentials detected locally (~/.gemini/antigravity-cli/antigravity-oauth-token). Please sign in via browser or paste a Refresh Token / OAuth JSON to import.",
+    "quotaWindow5h": "5-Hour Quota",
+    "quotaWindowWeekly": "Weekly Quota",
+    "claudeProviderDisabled": "Model unavailable: Claude Code provider is not enabled, so a Claude session cannot be started. Please enable a Claude provider in Settings, or switch to an available model or Smart Route."
+  },
+  "smartRoute": {
+    "tier": {
+      "primary": "Primary",
+      "secondary": "Secondary",
+      "fallback": "Fallback"
+    },
+    "resolverTier": {
+      "primary": "Primary",
+      "secondary": "Secondary",
+      "fallback": "Fallback"
+    },
+    "preset": {
+      "speed": "Speed First",
+      "balanced": "Balanced",
+      "quality": "Quality First"
+    },
+    "unavailable": {
+      "agyPoolEmpty": "No ready or signed-in accounts in the Antigravity pool",
+      "providerInactive": "Provider \"{{name}}\" is currently inactive or unavailable",
+      "generic": "This source is currently unavailable"
+    },
+    "dryRun": {
+      "skippedOrdered": "Higher-priority source matched under ordered strategy; kept as sequential fallback",
+      "skippedLowerTier": "Tier priority is lower than selected {{selectedTier}} source (current: {{currentTier}}); kept as fallback",
+      "skippedSameTier": "Same-tier composite score (preset, weight, remaining quota, or active leases) is lower than selected source; kept as fallback",
+      "explainEmpty": "No model sources are configured for this route, so no target can be selected.",
+      "explainAllUnavailable": "All {{count}} configured sources are currently unavailable; no target selected.",
+      "strategyAuto": "Smart Auto Route ({{preset}})",
+      "strategyOrdered": "Ordered Route",
+      "tierWithId": "{{label}} ({{tier}})",
+      "weightPart": ", weight {{weight}}",
+      "quotaPart": " ({{percent}}% quota remaining)",
+      "accountSuffix": ", preferred pool account \"{{label}}\"{{quotaText}}",
+      "explainSelected": "{{strategyLabel}} selected {{tierLabel}} source \"{{sourceLabel}}\" ({{engine}}/{{modelId}}{{weightText}}){{accountSuffix}}; skipped {{skippedCount}} alternative source(s).",
+      "reasonEmpty": "No available sources configured in route",
+      "reasonAllUnavailable": "All sources are currently unavailable; no selectable target"
+    },
+    "resolver": {
+      "traitFast": "Fast-model affinity",
+      "traitQuality": "High-reasoning affinity",
+      "orderAt": "#{{index}}",
+      "orderAvailable": "available",
+      "orderedReason": "Ordered route matched {{orderPart}} source ({{modelId}} · weight {{weight}})",
+      "weightMetric": "weight {{weight}}",
+      "remainingMetric": "quota {{percent}}%",
+      "leasesMetric": "leases {{count}}",
+      "autoReason": "Smart Route \"{{preset}}\" selected {{tier}} tier ({{modelId}}): {{extras}}"
+    },
+    "routes": {
+      "claudeNotFound": "Claude provider configuration not found ({{providerId}})",
+      "claudeInactive": "Claude provider \"{{name}}\" is not currently active",
+      "claudeNoneActive": "No active Claude provider configuration found",
+      "agyNotFound": "Antigravity API provider configuration not found ({{providerId}})",
+      "agyDisabled": "Antigravity API provider \"{{name}}\" is disabled",
+      "agyMissingKey": "Antigravity API provider \"{{name}}\" is missing a valid API key",
+      "agyUnavailable": "Antigravity API provider \"{{name}}\" is currently unavailable",
+      "sourceUnavailable": "This model source is currently unavailable"
+    },
+    "noAvailableSource": "No available model for current route: all sources in Smart Route {{label}} are disconnected or their providers were removed; please remove invalid sources or add an available source and retry.",
+    "routeLabelWithName": "\"{{name}}\" ({{routeId}})"
+  },
+  "federation": {
+    "crossNodeTriggerPrefix": "[Cross-Node Trigger · from {{name}}] "
+  },
+  "imports": {
+    "process": {
+      "filesRead": "Read {{count}} file(s)",
+      "commandsRun": "Ran {{count}} command(s)",
+      "toolCalls": "Executed {{count}} tool call(s)",
+      "failedTools": "{{count}} failed",
+      "duration": "Duration {{seconds}}s",
+      "completed": "Completed"
+    }
+  },
+  "orchestrator": {
+    "turnErrorFallback": "Execution failed",
+    "defaultPartnerDescription": "Global default assistant for general conversations and task orchestration, with customizable system prompt and capability grants",
+    "rewind": {
+      "noFollowingMessages": "No following messages to rewind after the target message.",
+      "notGitWorkspace": "Current workspace is not a Git repository; files cannot be restored.",
+      "noSnapshot": "No disk snapshot found for this turn; only conversation history can be rewound.",
+      "noFileChanges": "No file changes detected within the rewind range."
+    },
+    "forkTitlePrefix": "Fork · {{title}}",
+    "rewindActiveTurnError": "This conversation still has an active turn; please abort it first or confirm forced rewind.",
+    "epochRolloverTokenWatermark": "Context reached {{tokensK}}K · Automatically started a new session (Epoch #{{epochNo}}) for @{{partnerId}} and loaded Blackboard memory",
+    "epochRolloverIdleTimeout": "Cache idle timeout · Automatically started a new session (Epoch #{{epochNo}}) for @{{partnerId}} and loaded Blackboard memory",
+    "interruptReason": {
+      "conversation_trashed": "Conversation moved to trash",
+      "aborted": "Manually aborted",
+      "cwd_changed": "Working directory changed",
+      "session_closed": "Session closed"
+    },
+    "interruptedNotice": "> [Task interrupted: {{reasonLabel}}]",
+    "interruptedNoticeToolsOnly": "> [Task interrupted: {{reasonLabel}}, preserved {{toolCount}} tool call trajectory item(s)]",
+    "staleTurnNotice": "> [Task interrupted: incomplete before server restart]",
+    "staleTurnNoticeToolsOnly": "> [Task interrupted: incomplete before server restart, preserved {{toolCount}} tool call trajectory item(s)]",
+    "notification": {
+      "defaultAction": "operation",
+      "permissionTitleGroup": "{{groupTitle}} · Permission Required",
+      "permissionTitleDefault": "MBot Permission Required",
+      "permissionBody": "{{partnerName}} requested {{detail}}",
+      "turnErrorTitle": "{{scopeTitle}} Execution Failed",
+      "routineTitleGroup": "{{groupTitle}} · Routine Triggered",
+      "routineTitleDefault": "Routine Triggered",
+      "routineBodyDefault": "Routine execution started"
+    },
+    "conversationArchived": "This conversation is archived (read-only). Please unarchive it before sending messages.",
+    "conversationTrashed": "This conversation has been moved to trash. Please restore it before sending messages.",
+    "sourceSessionNotFound": "This message is not linked to an underlying CLI session; cannot open source session."
+  },
+  "scheduler": {
+    "dailyGroupMemoryCuration": "Daily Group Memory Curation",
+    "dailyPartnerMemoryCuration": "Daily Memory Curation",
+    "routineConvTitle": "[Routine] {{name}}",
+    "routineConvTitleStamped": "[Routine] {{name}} · {{stamp}}"
+  },
+  "usage": {
+    "agyLocalDefaultLabel": "Local Default (AGY)",
+    "claudeLocalLabel": "Claude Code (Local)",
+    "unassignedPartnerName": "External / Unassigned Sessions",
+    "companionDefaultName": "Blackboard Distiller"
+  }
+}

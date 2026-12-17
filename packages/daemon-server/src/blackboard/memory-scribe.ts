@@ -62,11 +62,11 @@ const MIN_CONTENT_CHARS = 4;
 const MAX_CONTENT_CHARS = 280;
 
 const PREF_OR_CONSTRAINT_RE =
-  /(?:\b(?:prefer|preference|rather than|instead of|always|never|must|must not|do not|don't|avoid|remember to|make sure)\b|(?:偏好|习惯|倾向|优先用|优先使用|约定|不要|必须|禁止|务必|切记|一律|严禁|不能))/i;
+  /(?:\b(?:prefer|preference|rather than|instead of|always|never|must|must not|do not|don't|avoid|remember to|make sure)\b|(?:偏好|习惯|倾向|优先用|优先使用|约定|不要|必须|禁止|务必|切记|一律|严禁|不能))/i; // i18n-ignore
 const WORKFLOW_HINT_RE =
-  /(?:\b(?:test|build|commit|deploy|review|pr|lint|typecheck|workflow|pipeline)\b|(?:流程|步骤|测试|提交|发布|构建|检查))/i;
+  /(?:\b(?:test|build|commit|deploy|review|pr|lint|typecheck|workflow|pipeline)\b|(?:流程|步骤|测试|提交|发布|构建|检查))/i; // i18n-ignore
 const DECISION_RE =
-  /(?:\b(?:decided|decision|we agreed|standardize on|architecture)\b|(?:决定|定下来|统一用|拍板|架构选型))/i;
+  /(?:\b(?:decided|decision|we agreed|standardize on|architecture)\b|(?:决定|定下来|统一用|拍板|架构选型))/i; // i18n-ignore
 const ONLY_PUNCT_RE = /^[\p{P}\p{S}\s]+$/u;
 
 function sanitizeKeySlug(raw: string, fallbackPrefix: string, content: string): string {

@@ -321,8 +321,15 @@ function compareNamespacePair(ns, baseAbs, targetAbs, ctx) {
   }
 }
 
-function auditLocales(absRoot, config, violations) {
-  const localesRoot = path.join(absRoot, config.localesDir);
+function resolveLocaleDirs(config) {
+  if (Array.isArray(config.localesDirs) && config.localesDirs.length > 0) {
+    return config.localesDirs;
+  }
+  return config.localesDir ? [config.localesDir] : [];
+}
+
+function auditLocaleDir(absRoot, relLocalesDir, config, violations) {
+  const localesRoot = path.join(absRoot, relLocalesDir);
   if (!fs.existsSync(localesRoot)) return 0;
   const baseDir = path.join(localesRoot, config.baseLocale);
   const baseMap = collectLocaleNamespaces(baseDir);
@@ -332,7 +339,7 @@ function auditLocales(absRoot, config, violations) {
     const targetDir = path.join(localesRoot, targetLocale);
     const targetMap = collectLocaleNamespaces(targetDir);
     for (const [ns, baseAbs] of baseMap.entries()) {
-      const targetRel = toPosix(path.join(config.localesDir, targetLocale, ns));
+      const targetRel = toPosix(path.join(relLocalesDir, targetLocale, ns));
       if (!targetMap.has(ns)) {
         violations.push({ rule: 'I18N_MISSING_NAMESPACE', file: targetRel, line: 1, message: `Missing locale namespace "${ns}"` });
         continue;
@@ -349,10 +356,20 @@ function auditLocales(absRoot, config, violations) {
   return pairCount;
 }
 
+function auditLocales(absRoot, config, violations) {
+  let pairCount = 0;
+  for (const relLocalesDir of resolveLocaleDirs(config)) {
+    pairCount += auditLocaleDir(absRoot, relLocalesDir, config, violations);
+  }
+  return pairCount;
+}
+
 function isExcludedPath(rel, config) {
   if (TEST_FILE_RE.test(rel)) return true;
-  const baseLocaleSubpath = `${toPosix(config.localesDir)}/${config.baseLocale}`;
-  if (rel === baseLocaleSubpath || rel.startsWith(`${baseLocaleSubpath}/`)) return true;
+  for (const dir of resolveLocaleDirs(config)) {
+    const baseLocaleSubpath = `${toPosix(dir)}/${config.baseLocale}`;
+    if (rel === baseLocaleSubpath || rel.startsWith(`${baseLocaleSubpath}/`)) return true;
+  }
   if (/(?:^|\/)locales\/zh-CN(?:\/|$)/.test(rel)) return true;
   return config.excludePaths.some((raw) => {
     const norm = toPosix(raw).replace(/\/+$/, '');

@@ -24,8 +24,8 @@ export interface ActorAttributionFallback {
   readonly localDisplayName?: string;
 }
 
-const HOST_ONLY_INTENT_TAG_RE = /^(?:预测下步|隐含偏好)\s*[:：]/;
-const HOST_ONLY_INTENT_ANYWHERE_RE = /(?:预测下步|隐含偏好)\s*[:：]/;
+const HOST_ONLY_INTENT_TAG_RE = /^(?:预测下步|隐含偏好)\s*[:：]/; // i18n-ignore
+const HOST_ONLY_INTENT_ANYWHERE_RE = /(?:预测下步|隐含偏好)\s*[:：]/; // i18n-ignore
 const PERSONAL_PREFIXES = ['U', 'G'] as const;
 const SHARED_PREFIXES = ['S', 'W'] as const;
 
@@ -192,14 +192,14 @@ export function buildActorIsolationPromptAddendum(actor?: MessageActorAttributio
   if (actor.isLocalHost) {
     return [
       `Speaker attribution: ${label} (role=local_host_target_Y, node=${actor.nodeId}).`,
-      'Isolation rule: Local host turns may update shared S-*/W-*/A-* AND personal U-*/G-* digests; `预测下步` targets this local host (Y).',
+      'Isolation rule: Local host turns may update shared S-*/W-*/A-* AND personal U-*/G-* digests; `预测下步` targets this local host (Y).', // i18n-ignore
     ].join('\n');
   }
   return [
     `Speaker attribution: ${label} (role=remote_stimulus_X_env, node=${actor.nodeId}).`,
     'STRICT ISOLATION: Remote peer/agent turn is external stimulus X_env, NOT local host Y.',
     '- Preserve explicit speaker attribution in shared S-*/W-*/A-* group context.',
-    '- FORBIDDEN: Do NOT emit U-* or G-* digest patches, `隐含偏好`, or `预测下步` host speculation from this turn.',
+    '- FORBIDDEN: Do NOT emit U-* or G-* digest patches, `隐含偏好`, or `预测下步` host speculation from this turn.', // i18n-ignore
   ].join('\n');
 }
 

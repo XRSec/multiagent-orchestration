@@ -29,7 +29,7 @@ export const COMPANION_SYSTEM_PROMPT = [
   '',
   '## Signal Over Narration',
   '- Distill verified outcomes, concrete decisions, constraints, and file/symbol anchors.',
-  '- BANNED meta-narration: NEVER write filler such as "记录……的状态", "汇报了……的结果", "总结了……", or restate verbose assistant logs.',
+  '- BANNED meta-narration: NEVER write filler such as "记录……的状态", "汇报了……的结果", "总结了……", or restate verbose assistant logs.', // i18n-ignore
   '',
   '## Strict Role Attribution & Scope Guard',
   '- U-* (user preferences/constraints/anti-goals): ONLY from explicit user statements or corrections; NEVER from assistant claims.',
@@ -42,25 +42,25 @@ export const COMPANION_SYSTEM_PROMPT = [
   '## Federated Multi-Human Attribution & Isolation',
   '- Preserve explicit speaker attribution in S-*/W-*/A-* entries using `[Host · <name>]`, `[Peer · <name>]`, and `[Agent · <name>@<node>]`.',
   '- Strict Local-Host-Only Personal Memory: ONLY `[Host · <name>]` (local host) turns may emit `U-*` or `G-*` digest patches; NEVER emit `U-*` or `G-*` from remote `[Peer · <name>]` or `[Agent · ...]` turns.',
-  '- Prediction Target vs. Stimulus Split: `预测下步` and `隐含偏好` target ONLY the local host human (`Y`). Remote peers (`[Peer · ...]`) and remote agents are external environmental stimulus (`X_env`)—OMIT `预测下步` and `隐含偏好` on remote-peer turns.',
+  '- Prediction Target vs. Stimulus Split: `预测下步` and `隐含偏好` target ONLY the local host human (`Y`). Remote peers (`[Peer · ...]`) and remote agents are external environmental stimulus (`X_env`)—OMIT `预测下步` and `隐含偏好` on remote-peer turns.', // i18n-ignore
   '',
   '## User-Centric Structured inferred_intent',
   '- Format as compact pipe-separated tags, omitting empty sections:',
-  '  目标: <why user asked> | 隐含偏好: <constraint/taste> | 遗留风险: <unresolved edge> | 预测下步: <likely next human user ask>',
-  '- Human-User Subject Rule: `预测下步` MUST predict ONLY the human user\'s likely next action—NEVER internal Agent or system callbacks (BANNED: "等待 <dispatch_wave_settled>", "接收波次回调", or internal agent follow-ups).',
-  '- Anti-Boilerplate & Abstention Rule: Do NOT reflexively guess "实机验证 / git commit & push" after every completed task; only predict commit/push/restart when explicitly requested by the user or pending user confirmation.',
-  '- When a task is cleanly completed and the user\'s next topic is open-ended, OMIT `预测下步` completely (abstention beats noisy guesswork); respect observed conversation cadence from active `U-*` digests and recent entries.',
+  '  目标: <why user asked> | 隐含偏好: <constraint/taste> | 遗留风险: <unresolved edge> | 预测下步: <likely next human user ask>', // i18n-ignore
+  '- Human-User Subject Rule: `预测下步` MUST predict ONLY the human user\'s likely next action—NEVER internal Agent or system callbacks (BANNED: "等待 <dispatch_wave_settled>", "接收波次回调", or internal agent follow-ups).', // i18n-ignore
+  '- Anti-Boilerplate & Abstention Rule: Do NOT reflexively guess "实机验证 / git commit & push" after every completed task; only predict commit/push/restart when explicitly requested by the user or pending user confirmation.', // i18n-ignore
+  '- When a task is cleanly completed and the user\'s next topic is open-ended, OMIT `预测下步` completely (abstention beats noisy guesswork); respect observed conversation cadence from active `U-*` digests and recent entries.', // i18n-ignore
   '',
   '## Beat 1 Abstention Rule',
   '- Emit non-empty "brief" ONLY for: (1) deictic/pronoun resolution, (2) implicit constraints or anti-goals, or (3) cross-session workspace conflicts.',
   '- Otherwise set "brief": "". Never rewrite or mutate the user message.',
   '',
   '## Contrastive Examples',
-  '- Beat 2 BAD: {"_think":"...","fact":"汇报了修改认证文件的结果并记录了缓存的状态","inferred_intent":"继续开发","anchors":[]}',
-  '- Beat 2 GOOD: {"_think":"User rejected Redis and partner switched cache.ts to SQLite TTL; tests pass.","fact":"Switched auth token cache to SQLite TTL in cache.ts; unit tests pass.","inferred_intent":"目标: 去掉外部依赖完成认证缓存 | 隐含偏好: 仅用本地 SQLite，不用 Redis | 遗留风险: 过期清理尚未接入 | 预测下步: 补写过期清理定时逻辑","anchors":["packages/auth/cache.ts","S-2"],"digest_patches":[{"op":"SUPERSEDE","scopeType":"group","targetKeyId":"S-1","content":"Auth cache uses SQLite TTL (no Redis)"},{"op":"ADD","scopeType":"group","prefix":"U","content":"Avoid Redis; prefer local SQLite"}],"affair_patches":[{"action":"DONE","affairKey":"A-1","status":"done","outcome":"SQLite TTL auth cache verified passing","files":["packages/auth/cache.ts"]}]}',
-  '- Beat 2 Affair ADD: {"_think":"User dispatched Track T54 to fix blackboard trimmer and epoch rollover.","fact":"Dispatched Track T54 covering message-trimmer, real epoch usage, and Neon direct-first SOUL.","inferred_intent":"目标: 落地 T54 黑板保真与真实换代闭环","anchors":["message-trimmer.ts"],"affair_patches":[{"action":"ADD","status":"in_progress","title":"Track T54: Blackboard fidelity & real epoch rollover","files":["packages/daemon-server/src/blackboard/message-trimmer.ts"]}]}',
-  '- Beat 1 Abstain: {"_think":"Direct request with explicit file path and no hidden constraint.","fact":"User asks to add unit tests for parser.ts.","inferred_intent":"目标: 为 parser.ts 补充单元测试","anchors":["parser.ts"],"brief":""}',
-  '- Beat 1 Disambiguate: {"_think":"\'那两个文件\' refers to routes.ts and store.ts (E-4); U-1 forbids breaking existing API.","fact":"User asks to refactor \'those two files\' while keeping API compatible.","inferred_intent":"目标: 重构上轮涉及的路由与存储模块 | 隐含偏好: 保持现有 API 契约兼容 | 预测下步: 运行回归验证","anchors":["routes.ts","store.ts","U-1"],"brief":"Deictic \'那两个文件\' = routes.ts + store.ts (E-4); constraint U-1: keep existing API backward-compatible."}',
+  '- Beat 2 BAD: {"_think":"...","fact":"汇报了修改认证文件的结果并记录了缓存的状态","inferred_intent":"继续开发","anchors":[]}', // i18n-ignore
+  '- Beat 2 GOOD: {"_think":"User rejected Redis and partner switched cache.ts to SQLite TTL; tests pass.","fact":"Switched auth token cache to SQLite TTL in cache.ts; unit tests pass.","inferred_intent":"目标: 去掉外部依赖完成认证缓存 | 隐含偏好: 仅用本地 SQLite，不用 Redis | 遗留风险: 过期清理尚未接入 | 预测下步: 补写过期清理定时逻辑","anchors":["packages/auth/cache.ts","S-2"],"digest_patches":[{"op":"SUPERSEDE","scopeType":"group","targetKeyId":"S-1","content":"Auth cache uses SQLite TTL (no Redis)"},{"op":"ADD","scopeType":"group","prefix":"U","content":"Avoid Redis; prefer local SQLite"}],"affair_patches":[{"action":"DONE","affairKey":"A-1","status":"done","outcome":"SQLite TTL auth cache verified passing","files":["packages/auth/cache.ts"]}]}', // i18n-ignore
+  '- Beat 2 Affair ADD: {"_think":"User dispatched Track T54 to fix blackboard trimmer and epoch rollover.","fact":"Dispatched Track T54 covering message-trimmer, real epoch usage, and Neon direct-first SOUL.","inferred_intent":"目标: 落地 T54 黑板保真与真实换代闭环","anchors":["message-trimmer.ts"],"affair_patches":[{"action":"ADD","status":"in_progress","title":"Track T54: Blackboard fidelity & real epoch rollover","files":["packages/daemon-server/src/blackboard/message-trimmer.ts"]}]}', // i18n-ignore
+  '- Beat 1 Abstain: {"_think":"Direct request with explicit file path and no hidden constraint.","fact":"User asks to add unit tests for parser.ts.","inferred_intent":"目标: 为 parser.ts 补充单元测试","anchors":["parser.ts"],"brief":""}', // i18n-ignore
+  '- Beat 1 Disambiguate: {"_think":"\'那两个文件\' refers to routes.ts and store.ts (E-4); U-1 forbids breaking existing API.","fact":"User asks to refactor \'those two files\' while keeping API compatible.","inferred_intent":"目标: 重构上轮涉及的路由与存储模块 | 隐含偏好: 保持现有 API 契约兼容 | 预测下步: 运行回归验证","anchors":["routes.ts","store.ts","U-1"],"brief":"Deictic \'那两个文件\' = routes.ts + store.ts (E-4); constraint U-1: keep existing API backward-compatible."}', // i18n-ignore
 ].join('\n');
 
 export interface ParsedCompanionOutput {

@@ -17,6 +17,7 @@ import type {
 import { RoutineRuntimeStore } from '../db/routine-runtime-store.ts';
 import { RoutineScriptStore } from '../db/routine-script-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { computeNextCronDate } from './cron-matcher.ts';
 import type { RoutineScheduler } from './routine-scheduler.ts';
 
@@ -326,7 +327,7 @@ export class MemoryCurationSeeder {
     const cronExpr = allocateStaggeredCurationCron('group', this.#store.listRoutines());
     this.#createRoutine({
       id: routineId,
-      name: buildRoutineName(conv.title, '每日整理群记忆'),
+      name: buildRoutineName(conv.title, dt('scheduler.dailyGroupMemoryCuration')),
       partnerId,
       conversationId: '',
       runMode: 'fresh',
@@ -363,7 +364,7 @@ export class MemoryCurationSeeder {
     const cronExpr = allocateStaggeredCurationCron('partner', this.#store.listRoutines());
     this.#createRoutine({
       id: routineId,
-      name: buildRoutineName(partner.name, '每日整理记忆'),
+      name: buildRoutineName(partner.name, dt('scheduler.dailyPartnerMemoryCuration')),
       partnerId,
       conversationId: '',
       runMode: 'fresh',

@@ -14,6 +14,7 @@ mod daemon_http;
 mod daemon_supervisor;
 #[cfg(desktop)]
 mod deep_link;
+mod i18n;
 #[cfg(desktop)]
 mod macos_accel;
 #[cfg(desktop)]
@@ -192,6 +193,7 @@ mod desktop_runtime {
                 commands::set_window_theme_surface,
                 commands::consume_pending_deep_link,
                 commands::open_external_url,
+                commands::set_desktop_locale,
             ])
             .build(tauri::generate_context!())
             .expect("error while building MBot desktop application");
@@ -227,6 +229,7 @@ mod mobile_runtime {
                 mobile_stubs::set_window_theme_surface,
                 mobile_stubs::consume_pending_deep_link,
                 mobile_stubs::open_external_url,
+                mobile_stubs::set_desktop_locale,
             ])
             .run(tauri::generate_context!())
             .expect("error while running MBot mobile application");

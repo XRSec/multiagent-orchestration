@@ -24,6 +24,7 @@ import {
   type SmartRouteSourceAvailabilityCheck,
   type SmartRouteSourceMetricsResolver,
 } from './smart-route-resolver.ts';
+import { dt } from '../i18n/index.ts';
 
 const TIER_RANK: Readonly<Record<SmartRouteSourceTier, number>> = {
   primary: 0,
@@ -31,17 +32,13 @@ const TIER_RANK: Readonly<Record<SmartRouteSourceTier, number>> = {
   fallback: 2,
 };
 
-const TIER_LABEL_ZH: Readonly<Record<SmartRouteSourceTier, string>> = {
-  primary: '主线',
-  secondary: '次选',
-  fallback: '兜底',
-};
+function getTierLabel(tier: SmartRouteSourceTier): string {
+  return dt(`smartRoute.tier.${tier}`);
+}
 
-const PRIORITY_PRESET_LABEL_ZH: Readonly<Record<SmartRoutePriorityPreset, string>> = {
-  speed: '极速优先',
-  balanced: '均衡默认',
-  quality: '质量优先',
-};
+function getPresetLabel(preset: SmartRoutePriorityPreset): string {
+  return dt(`smartRoute.preset.${preset}`);
+}
 
 interface RankedAgyAccount {
   readonly account: AntigravityAccountSummary;
@@ -126,12 +123,12 @@ export function createAgyPoolMetricsResolver(
 
 function defaultUnavailableReason(source: SmartRouteSource): string {
   if (source.engine === 'agy' && !source.providerId) {
-    return 'Antigravity 账号池无就绪账号或未登录';
+    return dt('smartRoute.unavailable.agyPoolEmpty');
   }
   if (source.providerId) {
-    return `供应商「${source.providerName ?? source.providerId}」当前未激活或不可用`;
+    return dt('smartRoute.unavailable.providerInactive', { name: source.providerName ?? source.providerId });
   }
-  return '该来源当前不可用';
+  return dt('smartRoute.unavailable.generic');
 }
 
 function describeSkippedReason(
@@ -145,12 +142,15 @@ function describeSkippedReason(
     return deps.describeUnavailableReason?.(source) ?? defaultUnavailableReason(source);
   }
   if (strategy === 'ordered') {
-    return '按顺序优先策略，顺位靠前来源已命中，保留作顺延备用';
+    return dt('smartRoute.dryRun.skippedOrdered');
   }
   if (selectedTier && TIER_RANK[tier] > TIER_RANK[selectedTier]) {
-    return `层级优先级低于已选${TIER_LABEL_ZH[selectedTier]}来源（当前为${TIER_LABEL_ZH[tier]}），保留作降级备用`;
+    return dt('smartRoute.dryRun.skippedLowerTier', {
+      selectedTier: getTierLabel(selectedTier),
+      currentTier: getTierLabel(tier),
+    });
   }
-  return '同层级综合优先级预设、权重、剩余配额或并发租约评分低于已选来源，保留作降级备用';
+  return dt('smartRoute.dryRun.skippedSameTier');
 }
 
 function buildSkippedSources(
@@ -187,22 +187,33 @@ function buildDryRunExplanation(
 ): string {
   if (!selectedSource) {
     return route.sources.length === 0
-      ? '该路由未配置任何模型来源，无法选中目标。'
-      : `全部 ${route.sources.length} 个配置来源当前均不可用，未能选中目标。`;
+      ? dt('smartRoute.dryRun.explainEmpty')
+      : dt('smartRoute.dryRun.explainAllUnavailable', { count: route.sources.length });
   }
   const strategyLabel =
     route.strategy === 'auto'
-      ? `智能自动路由（${PRIORITY_PRESET_LABEL_ZH[priorityPreset]}）`
-      : '按顺序路由';
-  const tierLabel = selectedTier ? `${TIER_LABEL_ZH[selectedTier]}（${selectedTier}）` : '';
+      ? dt('smartRoute.dryRun.strategyAuto', { preset: getPresetLabel(priorityPreset) })
+      : dt('smartRoute.dryRun.strategyOrdered');
+  const tierLabel = selectedTier ? dt('smartRoute.dryRun.tierWithId', { label: getTierLabel(selectedTier), tier: selectedTier }) : '';
   const sourceLabel = selectedSource.label ?? selectedSource.modelId;
-  const weightText = `，权重 ${normalizeSmartRouteSourceWeight(selectedSource.weight)}`;
+  const weightText = dt('smartRoute.dryRun.weightPart', { weight: normalizeSmartRouteSourceWeight(selectedSource.weight) });
   const quotaText =
     selectedAccount?.remainingPercent !== null && selectedAccount?.remainingPercent !== undefined
-      ? `（剩余配额 ${selectedAccount.remainingPercent}%）`
+      ? dt('smartRoute.dryRun.quotaPart', { percent: selectedAccount.remainingPercent })
       : '';
-  const accountSuffix = selectedAccount ? `，池内优选账号「${selectedAccount.label}」${quotaText}` : '';
-  return `${strategyLabel}选中${tierLabel}来源「${sourceLabel}」（${selectedSource.engine}/${selectedSource.modelId}${weightText}）${accountSuffix}；已跳过 ${skippedCount} 个备选来源。`;
+  const accountSuffix = selectedAccount
+    ? dt('smartRoute.dryRun.accountSuffix', { label: selectedAccount.label, quotaText })
+    : '';
+  return dt('smartRoute.dryRun.explainSelected', {
+    strategyLabel,
+    tierLabel,
+    sourceLabel,
+    engine: selectedSource.engine,
+    modelId: selectedSource.modelId,
+    weightText,
+    accountSuffix,
+    skippedCount,
+  });
 }
 
 function resolveSelectedAccount(
@@ -251,8 +262,8 @@ export function evaluateSmartRouteDryRun(
     selectedSource && target
       ? (target.selectionReason ?? describeSmartRouteSelectionReason(route, target, metricsResolver(selectedSource)))
       : route.sources.length === 0
-        ? '路由未配置可用来源'
-        : '全部来源当前不可用，无可选目标';
+        ? dt('smartRoute.dryRun.reasonEmpty')
+        : dt('smartRoute.dryRun.reasonAllUnavailable');
   const explanation = buildDryRunExplanation(
     route,
     priorityPreset,

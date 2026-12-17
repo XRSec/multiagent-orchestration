@@ -18,6 +18,7 @@ import type {
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { markMessageQueuedPending } from '../db/queued-message-reanchor.ts';
+import { dt } from '../i18n/index.ts';
 import type { BlackboardCoordinator, PreTurnPerceptionWithBrief } from './blackboard-coordinator.ts';
 import type { ConversationHistoryService } from './conversation-history-service.ts';
 import { applyHumanTakeoverDistillActivation, buildPostMessageCallerMeta } from './conversation-origin-helper.ts';
@@ -198,13 +199,13 @@ function isPureQueuedDispatch(
 export function assertConversationWritable(conversation: ConversationRecord): void {
   if (conversation.archivedAt !== null) {
     throw Object.assign(
-      new Error('该会话已归档（只读），请先取消归档再继续发送消息。'),
+      new Error(dt('orchestrator.conversationArchived')),
       { status: 409, code: 'CONVERSATION_ARCHIVED' },
     );
   }
   if (conversation.trashedAt !== null) {
     throw Object.assign(
-      new Error('该会话已移入回收站，请先恢复后再发送消息。'),
+      new Error(dt('orchestrator.conversationTrashed')),
       { status: 409, code: 'CONVERSATION_TRASHED' },
     );
   }

@@ -24,6 +24,7 @@ import type {
 } from '@multiagent/agent-bridge/contracts';
 import type { GroupBlackboardStore } from '../blackboard/index.ts';
 import type { CapabilityRegistryService } from '../capabilities/index.ts';
+import { dt } from '../i18n/index.ts';
 import type {
   CatalogModelEntry,
   ConversationMemberRecord,
@@ -126,7 +127,7 @@ export function ensureBuiltInPartnerRecord(
   return store.upsertPartner({
     partnerId: canonicalId,
     name: 'MBot',
-    description: '全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权',
+    description: dt('orchestrator.defaultPartnerDescription'),
     defaultHarness: harness,
     modelTier: 'inherit',
     mainAgent: true,

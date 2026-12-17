@@ -16,6 +16,7 @@ import {
   type PublishNotificationResult,
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import type { StreamEmitter } from './scope-turn-handler.ts';
 
 const DEFAULT_DEDUPE_TTL_MS = 3_000;
@@ -49,7 +50,7 @@ function formatPermissionDetail(ticket: PermissionTicketRecord): string {
   const toolName = ticket.toolName?.trim() ?? '';
   const summary = ticket.summary?.trim() ?? '';
   if (summary && toolName && summary !== toolName) return `${toolName}: ${summary}`;
-  return summary || toolName || '操作';
+  return summary || toolName || dt('orchestrator.notification.defaultAction');
 }
 
 function formatGroupScopedBody(groupTitle: string | undefined, partnerName: string, body: string): string {
@@ -172,8 +173,10 @@ export class NotificationService {
     const groupTitle = this.#resolveGroupTitle(ticket.conversationId);
     return this.publish({
       kind: 'permission_request',
-      title: groupTitle ? `${groupTitle} · 权限确认` : 'MBot 权限确认',
-      body: `${partnerName} 请求 ${formatPermissionDetail(ticket)}`,
+      title: groupTitle
+        ? dt('orchestrator.notification.permissionTitleGroup', { groupTitle })
+        : dt('orchestrator.notification.permissionTitleDefault'),
+      body: dt('orchestrator.notification.permissionBody', { partnerName, detail: formatPermissionDetail(ticket) }),
       conversationId: ticket.conversationId,
       threadId: ticket.threadId,
       partnerId: ticket.partnerId,
@@ -186,10 +189,10 @@ export class NotificationService {
     const partnerName = this.#resolvePartnerName(message.senderId);
     const groupTitle = this.#resolveGroupTitle(message.conversationId);
     if (message.meta?.kind === 'turn_error') {
-      const detail = message.content.trim() || '执行失败';
+      const detail = message.content.trim() || dt('orchestrator.turnErrorFallback');
       return this.publish({
         kind: 'turn_error',
-        title: `${groupTitle ?? partnerName} 执行异常`,
+        title: dt('orchestrator.notification.turnErrorTitle', { scopeTitle: groupTitle ?? partnerName }),
         body: formatGroupScopedBody(groupTitle, partnerName, detail),
         conversationId: message.conversationId,
         threadId: message.threadId,
@@ -220,8 +223,12 @@ export class NotificationService {
     const convTitle = groupTitle ?? normalizeOptionalString(this.#store.getConversation(payload.conversationId)?.title);
     return this.publish({
       kind: 'routine',
-      title: groupTitle ? `${groupTitle} · 定时任务已触发` : '定时任务已触发',
-      body: groupTitle ? (routineName || '定时任务已开始执行') : (convTitle || routineName || '定时任务已开始执行'),
+      title: groupTitle
+        ? dt('orchestrator.notification.routineTitleGroup', { groupTitle })
+        : dt('orchestrator.notification.routineTitleDefault'),
+      body: groupTitle
+        ? (routineName || dt('orchestrator.notification.routineBodyDefault'))
+        : (convTitle || routineName || dt('orchestrator.notification.routineBodyDefault')),
       conversationId: payload.conversationId,
       ...(envelope.threadId !== undefined ? { threadId: envelope.threadId } : {}),
       dedupeKey: `routine:${payload.routineId}:${envelope.seq}`,

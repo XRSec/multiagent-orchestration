@@ -6,11 +6,11 @@
  */
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { CatalogModelEntry, ClaudeProviderProfile } from '../contracts.ts';
+import { dt } from '../i18n/index.ts';
 import type { EngineConfigStore, PersistedEngineConfig } from './engine-store.ts';
 
 export const CLAUDE_PROVIDER_DISABLED_CODE = 'CLAUDE_PROVIDER_DISABLED';
-export const CLAUDE_PROVIDER_DISABLED_MESSAGE =
-  '模型不可用：Claude Code 供应商未启用，无法启动 Claude 会话；请先在设置中启用 Claude 供应商，或切换至可用模型或智能路由。';
+export const CLAUDE_PROVIDER_DISABLED_MESSAGE = dt('engines.claudeProviderDisabled', undefined, 'zh-CN');
 
 const EXPLICIT_CLAUDE_MODEL_RE = /^(?:claude[-/]|sonnet|opus|haiku|fable|anthropic\/claude|(?:claude|imported|cc-switch):)/i;
 
@@ -19,7 +19,7 @@ export class ClaudeProviderDisabledError extends Error {
   readonly status = 409;
   readonly code = CLAUDE_PROVIDER_DISABLED_CODE;
 
-  constructor(message = CLAUDE_PROVIDER_DISABLED_MESSAGE) {
+  constructor(message = dt('engines.claudeProviderDisabled')) {
     super(message);
     this.name = 'ClaudeProviderDisabledError';
   }

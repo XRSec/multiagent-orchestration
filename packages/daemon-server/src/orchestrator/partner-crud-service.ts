@@ -34,6 +34,7 @@ import {
 } from '../contracts.ts';
 import { ConversationMemberStore } from '../db/conversation-member-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { resolvePartnerEffectiveAvatar } from '../media/avatar-value.ts';
 import type { MediaService } from '../media/media-service.ts';
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
@@ -173,7 +174,7 @@ function buildBuiltInPartnerDetail(partnerId: string, store: DaemonSqliteStore):
     manifest: {
       id,
       name: existing?.name ?? 'MBot',
-      description: existing?.description ?? '全局默认通用会话与任务调度助理，可自定义系统提示词与能力授权',
+      description: existing?.description ?? dt('orchestrator.defaultPartnerDescription'),
       modelTier: existing?.modelTier ?? 'inherit',
       ...(existing?.passiveModels ? { passiveModels: { ...existing.passiveModels } } : {}),
       defaultHarness,

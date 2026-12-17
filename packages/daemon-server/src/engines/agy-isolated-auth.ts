@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgyAccountMetadataRecord, EngineRuntimeStatus, QuotaGroupStatus, StoredAntigravityToken } from '../contracts.ts';
+import { dt } from '../i18n/index.ts';
 import { probeAgyUsage, readAgyLocalIdentity, type AgyIdentityPaths, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import { AntigravityTokenError, parseAntigravityImportToken } from './agy-token-import.ts';
 import type { ResolvedBinaryInfo } from './binary-resolver.ts';
@@ -224,7 +225,7 @@ export function readHostAgyCredentialForImport(hostHomeDir: string): HostAgyCred
   throw new AntigravityTokenError(
     404,
     'ANTIGRAVITY_LOCAL_TOKEN_NOT_FOUND',
-    '未在本机检测到可导入的 Antigravity 登录凭证（~/.gemini/antigravity-cli/antigravity-oauth-token）。请使用浏览器登录或粘贴 Refresh Token / OAuth JSON 导入。',
+    dt('engines.agyLocalTokenNotFound'),
   );
 }
 

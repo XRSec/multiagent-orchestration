@@ -8,6 +8,7 @@ import type { BrokerSessionDescriptor } from '@multiagent/agent-bridge';
 import type { NormalizedToolCall, NormalizedTurnEvent } from '@multiagent/agent-bridge/contracts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
 import type { MessageTrajectoryMeta } from '../imports/types.ts';
 import type { ChatMessageAppender, StreamEmitter } from './scope-turn-handler.ts';
@@ -175,7 +176,7 @@ function backfillErrorTurn(
   terminalEvent: Extract<TerminalTurnEvent, { kind: 'turn_error' }>,
   nextAfterSeq: number,
 ): BackfillMissedTerminalTurnResult {
-  const content = terminalEvent.message?.trim() || '执行失败';
+  const content = terminalEvent.message?.trim() || dt('orchestrator.turnErrorFallback');
   const meta = buildErrorTurnMeta(input, terminalEvent);
   emitTerminalTurnEvent(input, terminalEvent);
   input.appendChatMessage({

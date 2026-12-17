@@ -21,6 +21,7 @@ import type {
   SourceSessionTrajectoryReader,
 } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { dt } from '../i18n/index.ts';
 import { buildProcessSummary, TrajectoryCacheReader } from '../imports/trajectory-cache-reader.ts';
 import type { ImportSourceRoots } from '../imports/types.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
@@ -363,7 +364,7 @@ export class SourceSessionOpenerService implements DaemonSourceSessionFacade {
       activeEpoch?.externalSessionId?.trim() ||
       '';
     if (!externalSessionId) {
-      throw httpError(404, 'SOURCE_SESSION_NOT_FOUND', '该消息尚未关联底层 CLI 会话，无法打开原始会话。');
+      throw httpError(404, 'SOURCE_SESSION_NOT_FOUND', dt('orchestrator.sourceSessionNotFound'));
     }
     const currentGroupExtId =
       livePooled?.handle.externalSessionId?.trim() ||

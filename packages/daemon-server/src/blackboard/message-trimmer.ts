@@ -4,6 +4,7 @@
  * Exports/Usage: Export DISTILL_TRIM_* constants, TrimmedDistillMessage, and trimMessageForDistiller.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly).
  */
+import { dt } from '../i18n/index.ts';
 
 export const DISTILL_TRIM_PASS_THROUGH_CHARS = 2_400;
 export const DISTILL_TRIM_HEAD_CHARS = 300;
@@ -77,8 +78,10 @@ function collapseLogRuns(input: string): { text: string; count: number } {
 }
 
 function buildTruncationNotice(originalChars: number, rawMessageId?: string | null): string {
-  const idPart = rawMessageId ? `, raw_message_id: ${rawMessageId}` : '';
-  return `[部分内容已截断，原长 ${originalChars} 字符${idPart}，这是用户/伙伴消息]`;
+  if (rawMessageId) {
+    return dt('blackboard.truncationNoticeWithId', { originalChars, rawMessageId });
+  }
+  return dt('blackboard.truncationNotice', { originalChars });
 }
 
 const MARKDOWN_HEADING_RE = /^#{2,3}\s+[^\n]+/gm;
