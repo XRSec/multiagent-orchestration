@@ -391,7 +391,8 @@ describe('Track T45 Gemini-native skills discovery, projection & per-turn inject
 
       const runtimeAgentMd = fs.readFileSync(path.join(partnerRuntimeDir, '.agents', 'agents', 'coder.md'), 'utf8');
       assert.match(runtimeAgentMd, /inheritCustomizations:\s*false/);
-      assert.match(runtimeAgentMd, /skills:\s*\r?\n\s*-\s*"?native-oracle"?/);
+      const expectedRuntimeSkillPath = path.join(partnerRuntimeDir, '.agents', 'skills', 'native-oracle').split(path.sep).join('/');
+      assert.ok(runtimeAgentMd.includes(`skills:\n  - ${JSON.stringify(expectedRuntimeSkillPath)}`), `Expected absolute skill path in runtime agent frontmatter:\n${runtimeAgentMd}`);
     });
   });
 

@@ -373,6 +373,11 @@ async function registerCompiledMount(
   return registryPath;
 }
 
+function resolveAbsoluteSkillPaths(skillsRootDir: string, entries: readonly MaterializeSkillEntry[]): string[] {
+  const resolvedRoot = path.resolve(skillsRootDir);
+  return entries.map((entry) => toPosixPath(path.join(resolvedRoot, entry.id)));
+}
+
 async function compileAgyPartnerFiles(
   bundle: PartnerSourceBundle,
   snapshot: PartnerRuntimeSnapshot,
@@ -384,6 +389,7 @@ async function compileAgyPartnerFiles(
 ): Promise<{
   compiledFilePath: string;
   compiledSkillsDir: string;
+  frontmatter: AgyAgentFrontmatter;
   compiledMarkdown: string;
   byteZeroPrompt: string;
   promptMetadata: CompiledSystemPromptResult;
@@ -401,19 +407,15 @@ async function compileAgyPartnerFiles(
     generationCache: promptCache,
   });
   const byteZeroPrompt = finalizePromptForWire(promptMetadata.systemPrompt);
-  const resolvedSkillIds = resolvedEntries.map((entry) => entry.id);
+  const compiledSkillPaths = resolveAbsoluteSkillPaths(compiledSkillsDir, resolvedEntries);
   const frontmatter = buildAgyFrontmatter(
-    bundle.manifest,
-    snapshot,
-    resolvedSkillIds,
-    defaultPassiveModels,
-    harnessModel,
+    bundle.manifest, snapshot, compiledSkillPaths, defaultPassiveModels, harnessModel,
   );
   const compiledMarkdown = renderAgyMarkdown(frontmatter, byteZeroPrompt);
   const compiledFilePath = path.join(compiledRootDir, `${bundle.manifest.id}.md`);
   await fs.writeFile(compiledFilePath, compiledMarkdown, 'utf8');
 
-  return { compiledFilePath, compiledSkillsDir, compiledMarkdown, byteZeroPrompt, promptMetadata };
+  return { compiledFilePath, compiledSkillsDir, frontmatter, compiledMarkdown, byteZeroPrompt, promptMetadata };
 }
 
 export class AgyPartnerCompiler implements PartnerCompiler {
@@ -455,8 +457,20 @@ export class AgyPartnerCompiler implements PartnerCompiler {
     );
     this.#lastPromptMetadata.set(bundle.manifest.id, files.promptMetadata);
     const agentsRegistryPath = await registerCompiledMount(options, workspaceRoot, compiledRootDir);
+    const runtimeMarkdown = options.runtimeAgyDir?.trim()
+      ? renderAgyMarkdown(
+          {
+            ...files.frontmatter,
+            skills: resolveAbsoluteSkillPaths(
+              path.join(resolvePartnerRuntimeAgyDir(options.runtimeAgyDir, bundle.manifest.id), '.agents', 'skills'),
+              resolvedEntries,
+            ),
+          },
+          files.byteZeroPrompt,
+        )
+      : files.compiledMarkdown;
     const addDirs = await writeRuntimeAgyProjection(
-      options.runtimeAgyDir, bundle.manifest.id, files.compiledMarkdown, resolvedEntries,
+      options.runtimeAgyDir, bundle.manifest.id, runtimeMarkdown, resolvedEntries,
     );
     return {
       partnerId: bundle.manifest.id,

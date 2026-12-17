@@ -141,7 +141,8 @@ describe('Folder-per-Partner compilers', () => {
     const { frontmatter, body } = splitFrontmatterAndBody(compiledMd);
     assert.match(frontmatter, /^inheritCustomizations:\s*false$/m);
     assert.doesNotMatch(frontmatter, /inheritScopes/);
-    assert.match(frontmatter, /^skills:\n\s+- "evidence-verification"$/m);
+    const expectedSkillPath = path.join(artifact.compiledSkillsDir, 'evidence-verification').split(path.sep).join('/');
+    assert.ok(frontmatter.includes(`skills:\n  - ${JSON.stringify(expectedSkillPath)}`), `Expected absolute skill path in frontmatter:\n${frontmatter}`);
     assert.match(frontmatter, /^mcpServers:\n\s+- name:\s*"?mbot-runtime"?$/m);
     assert.doesNotMatch(compiledMd, /unused_internal_admin/);
 
@@ -404,7 +405,13 @@ describe('Folder-per-Partner compilers', () => {
     assert.deepEqual(artifact.addDirs, [partnerRuntimeDir]);
     const projectedPath = path.join(partnerRuntimeDir, '.agents', 'agents', 'research-auditor.md');
     assert.equal(fs.existsSync(projectedPath), true);
-    assert.equal(fs.readFileSync(projectedPath, 'utf8'), fs.readFileSync(artifact.compiledFilePath, 'utf8'));
+    const projectedMd = fs.readFileSync(projectedPath, 'utf8');
+    const compiledMd = fs.readFileSync(artifact.compiledFilePath, 'utf8');
+    const projectedParts = splitFrontmatterAndBody(projectedMd);
+    const compiledParts = splitFrontmatterAndBody(compiledMd);
+    assert.equal(projectedParts.body, compiledParts.body);
+    const expectedRuntimeSkillPath = path.join(partnerRuntimeDir, '.agents', 'skills', 'evidence-verification').split(path.sep).join('/');
+    assert.ok(projectedParts.frontmatter.includes(`skills:\n  - ${JSON.stringify(expectedRuntimeSkillPath)}`));
     const projectedSkillMd = path.join(partnerRuntimeDir, '.agents', 'skills', 'evidence-verification', 'SKILL.md');
     assert.equal(fs.existsSync(projectedSkillMd), true);
   });
@@ -468,7 +475,11 @@ describe('Folder-per-Partner compilers', () => {
     const agyMd = fs.readFileSync(agyArtifact.compiledFilePath, 'utf8');
     const { frontmatter } = splitFrontmatterAndBody(agyMd);
     assert.match(frontmatter, /^inheritCustomizations:\s*false$/m);
-    assert.match(frontmatter, /^skills:\n\s+- "mbot-audit"$/m);
+    const expectedExtSkillPath = path.join(agyArtifact.compiledSkillsDir, 'mbot-audit').split(path.sep).join('/');
+    assert.ok(frontmatter.includes(`skills:\n  - ${JSON.stringify(expectedExtSkillPath)}`));
+    const runtimePartnerMd = fs.readFileSync(path.join(runtimeAgyDir, 'partners', 'ext-partner', '.agents', 'agents', 'ext-partner.md'), 'utf8');
+    const expectedRuntimeExtSkillPath = path.join(path.resolve(runtimeAgyDir), 'partners', 'ext-partner', '.agents', 'skills', 'mbot-audit').split(path.sep).join('/');
+    assert.ok(runtimePartnerMd.includes(`skills:\n  - ${JSON.stringify(expectedRuntimeExtSkillPath)}`));
     assert.equal(
       fs.existsSync(path.join(runtimeAgyDir, 'partners', 'ext-partner', '.agents', 'skills', 'mbot-audit', 'SKILL.md')),
       true,
