@@ -27,6 +27,8 @@ import {
 export * from './callbacks.ts';
 export * from './remoteAccess.ts';
 
+export const UI_LOCALES = ['system', 'zh-CN', 'en-US'] as const;
+export type UiLocale = (typeof UI_LOCALES)[number];
 export type PermissionPolicyMode = 'auto-allow' | 'ask';
 export type SettingsTabId =
   | 'general'
@@ -72,6 +74,7 @@ export interface WorkbenchSettings {
   readonly idleRelease: IdleReleaseSettings;
   readonly remoteAccess: RemoteAccessSettings;
   readonly callbacks: CallbackSettings;
+  readonly locale?: UiLocale;
   readonly updatedAt: string;
 }
 
@@ -88,6 +91,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly idleRelease?: Partial<IdleReleaseSettings>;
   readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
   readonly callbacks?: UpdateCallbackSettingsInput;
+  readonly locale?: UiLocale;
 }
 
 export interface PartnerSkillSummary {
@@ -297,6 +301,10 @@ export function mergePassiveModelsConfig(
   };
 }
 
+function normalizeUiLocale(raw: unknown, fallback: UiLocale = 'system'): UiLocale {
+  return raw === 'system' || raw === 'zh-CN' || raw === 'en-US' ? raw : fallback;
+}
+
 export function createDefaultWorkbenchSettings(): WorkbenchSettings {
   return {
     defaultCwd: '',
@@ -311,6 +319,7 @@ export function createDefaultWorkbenchSettings(): WorkbenchSettings {
     idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
     remoteAccess: { ...DEFAULT_REMOTE_ACCESS_SETTINGS, allowedDomains: [], remoteServers: [] },
     callbacks: createDefaultCallbackSettings(),
+    locale: 'system',
     updatedAt: '',
   };
 }
@@ -350,6 +359,7 @@ export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
     idleRelease: normalizeIdleReleaseSettings(obj.idleRelease),
     remoteAccess: normalizeRemoteAccessSettings(obj.remoteAccess),
     callbacks: normalizeCallbackSettings(obj.callbacks),
+    locale: normalizeUiLocale(obj.locale),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
   };
 }
@@ -398,6 +408,7 @@ export function mergeWorkbenchSettings(
     idleRelease: mergeIdleReleaseSettings(current.idleRelease, patch.idleRelease),
     remoteAccess: mergeRemoteAccessSettings(current.remoteAccess, patch.remoteAccess),
     callbacks: mergeCallbackSettings(current.callbacks, patch.callbacks),
+    locale: patch.locale !== undefined ? normalizeUiLocale(patch.locale, current.locale ?? 'system') : (current.locale ?? 'system'),
     updatedAt: new Date().toISOString(),
   };
 }

@@ -5,11 +5,13 @@
  * Prerequisites: ../api/daemonClient.ts, ../types/index.ts, ./daemonSse.ts, ./storage.ts.
  */
 import { DaemonApiError } from '../api/daemonClient.ts';
+import { setUiLocale } from '../i18n/index.ts';
 import {
   mergeWorkbenchSettings,
   type PartnerDetailRecord,
   type RegisteredPartnerRecord,
   type SettingsTabId,
+  type UiLocale,
   type UpdateWorkbenchSettingsInput,
   type UpsertPartnerInput,
   type WorkbenchSettings,
@@ -113,6 +115,17 @@ function detailToRegisteredPartner(
   };
 }
 
+function isValidUiLocale(value: unknown): value is UiLocale {
+  return value === 'system' || value === 'zh-CN' || value === 'en-US';
+}
+
+function syncRemoteUiLocale(locale: unknown): void {
+  if (!isValidUiLocale(locale)) return;
+  if (typeof window !== 'undefined' || locale !== 'system') {
+    setUiLocale(locale);
+  }
+}
+
 function reconcileSavedSettings(
   optimistic: WorkbenchSettings,
   saved: WorkbenchSettings,
@@ -121,6 +134,7 @@ function reconcileSavedSettings(
   const legacySavedMode = saved.permissionPolicy === 'auto-allow' ? 'bypass' : 'default';
   return {
     ...saved,
+    locale: patch.locale ?? saved.locale ?? optimistic.locale,
     defaultTaskPermissionMode:
       patch.defaultTaskPermissionMode ??
       (saved.defaultTaskPermissionMode !== legacySavedMode
@@ -138,6 +152,9 @@ async function executeSaveSettings(
   rt: StoreRuntime,
   patch: UpdateWorkbenchSettingsInput,
 ): Promise<WorkbenchSettings> {
+  if (isValidUiLocale(patch.locale)) {
+    setUiLocale(patch.locale);
+  }
   const optimistic = mergeWorkbenchSettings(rt.getState().settings, patch);
   writeStoredSettings(optimistic);
   rt.setState((prev) => ({ ...prev, settings: optimistic, settingsSaving: true }));
@@ -177,6 +194,7 @@ function buildSettingsNavAndSaveActions(
       try {
         const remote = await client.getSettings();
         writeStoredSettings(remote);
+        syncRemoteUiLocale(remote.locale);
         rt.setState((prev) => ({ ...prev, settings: remote }));
         return remote;
       } catch {

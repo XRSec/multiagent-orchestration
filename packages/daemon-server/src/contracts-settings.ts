@@ -82,6 +82,10 @@ export interface SessionImportRecord {
 // Workbench Settings Contracts
 // ---------------------------------------------------------------------------
 
+export const UI_LOCALES = ['system', 'zh-CN', 'en-US'] as const;
+export type UiLocale = (typeof UI_LOCALES)[number];
+export const UiLocaleSchema = z.enum(UI_LOCALES);
+
 export const WORKBENCH_PERMISSION_POLICIES = ['auto-allow', 'ask'] as const;
 export type WorkbenchPermissionPolicy = (typeof WORKBENCH_PERMISSION_POLICIES)[number];
 export const WorkbenchPermissionPolicySchema = z.enum(WORKBENCH_PERMISSION_POLICIES);
@@ -134,6 +138,7 @@ export interface WorkbenchSettings {
   readonly idleRelease: IdleReleaseSettings;
   readonly remoteAccess?: RemoteAccessSettings;
   readonly callbacks?: CallbackSettings;
+  readonly locale?: UiLocale;
   readonly updatedAt: string;
 }
 
@@ -150,6 +155,7 @@ export const WorkbenchSettingsSchema = z.object({
   idleRelease: IdleReleaseSettingsSchema,
   remoteAccess: RemoteAccessSettingsSchema.optional(),
   callbacks: CallbackSettingsSchema.optional(),
+  locale: UiLocaleSchema.optional(),
   updatedAt: z.string().min(1),
 });
 
@@ -166,6 +172,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly idleRelease?: Partial<IdleReleaseSettings>;
   readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
   readonly callbacks?: UpdateCallbackSettingsInput;
+  readonly locale?: UiLocale;
 }
 
 export const UpdateWorkbenchSettingsInputSchema = z.object({
@@ -181,6 +188,7 @@ export const UpdateWorkbenchSettingsInputSchema = z.object({
   idleRelease: IdleReleaseSettingsSchema.partial().optional(),
   remoteAccess: UpdateRemoteAccessSettingsInputSchema.optional(),
   callbacks: UpdateCallbackSettingsInputSchema.optional(),
+  locale: UiLocaleSchema.optional(),
 });
 
 export { DEFAULT_CALLBACK_SETTINGS, DEFAULT_REMOTE_ACCESS_SETTINGS };

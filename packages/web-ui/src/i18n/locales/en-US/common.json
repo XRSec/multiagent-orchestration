@@ -1,0 +1,21 @@
+{
+  "save": "Save",
+  "saved": "Saved",
+  "cancel": "Cancel",
+  "confirm": "Confirm",
+  "delete": "Delete",
+  "close": "Close",
+  "loading": "Loading...",
+  "retry": "Retry",
+  "copy": "Copy",
+  "copied": "Copied",
+  "search": "Search",
+  "create": "Create",
+  "edit": "Edit",
+  "enable": "Enable",
+  "disable": "Disable",
+  "enabled": "Enabled",
+  "disabled": "Disabled",
+  "ok": "OK",
+  "error": "Error"
+}

@@ -4,12 +4,14 @@
  * Exports/Usage: Export GeneralSettingsSection from './GeneralSettingsSection.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/index.ts.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { Blocks, Check, Clock, Download, ExternalLink, Folder, Terminal, Zap, type LucideIcon } from 'lucide-react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Blocks, Check, Clock, Download, ExternalLink, Folder, Globe, Terminal, Zap, type LucideIcon } from 'lucide-react';
 import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
+import { getUiLocale, resolveEffectiveLocale, setUiLocale, subscribeUiLocale } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { isRemoteServerActive } from '../../store/serverProfilesStore.ts';
-import type { HarnessId, PermissionMode, SidebarShortcutsConfig } from '../../types/index.ts';
+import type { HarnessId, PermissionMode, SidebarShortcutsConfig, UiLocale } from '../../types/index.ts';
 import { resolveShareableBaseUrl } from '../../utils/deepLinks.ts';
 import { DEFAULT_DESKTOP_DAEMON_URL, isTauriDesktopRuntime, openExternalUrl } from '../../utils/desktopBridge.ts';
 import { harvestWorkspaceOptions } from '../home/homeModel.ts';
@@ -315,6 +317,51 @@ function DesktopWebUiLaunchCard({ onOpenWebUrl }: { readonly onOpenWebUrl?: (url
   );
 }
 
+function buildLocaleOptions(
+  t: ReturnType<typeof useTranslation<'settings'>>['t'],
+  effectiveLocale: string,
+): ReadonlyArray<{ value: UiLocale; label: string; hint: string }> {
+  return [
+    { value: 'system', label: t('general.language.options.system.label'), hint: t('general.language.options.system.hint', { effectiveLocale }) },
+    { value: 'zh-CN', label: t('general.language.options.zh-CN.label'), hint: t('general.language.options.zh-CN.hint') },
+    { value: 'en-US', label: t('general.language.options.en-US.label'), hint: t('general.language.options.en-US.hint') },
+  ];
+}
+
+function LanguageSettingsCard({ disabled, onSelectLocale }: { disabled: boolean; onSelectLocale: (next: UiLocale) => void }) {
+  const { t } = useTranslation('settings');
+  const currentLocale = useSyncExternalStore(subscribeUiLocale, getUiLocale, getUiLocale);
+  const options = buildLocaleOptions(t, resolveEffectiveLocale(currentLocale));
+  const activeOption = options.find((opt) => opt.value === currentLocale) ?? options[0];
+
+  return (
+    <section className="mbot-settings-card" aria-label={t('general.language.ariaLabel')} data-testid="general-language-card">
+      <div className="mbot-settings-card__head">
+        <div>
+          <h3 className="mbot-settings-card__title">{t('general.language.title')}</h3>
+          <p className="mbot-settings-card__desc">{t('general.language.desc')}</p>
+        </div>
+        <Badge tone="neutral" size="xs">{t('general.language.badge', { localeLabel: activeOption.label })}</Badge>
+      </div>
+      <div className="mbot-compact-choice">
+        <div className="mbot-option-bar" role="radiogroup" aria-label={t('general.language.ariaLabel')}>
+          {options.map((opt) => {
+            const selected = opt.value === currentLocale;
+            const cls = `mbot-option-pill${selected ? ' mbot-option-pill--active' : ''}`;
+            return (
+              <button key={opt.value} type="button" role="radio" aria-checked={selected} disabled={disabled} data-testid={`locale-option-${opt.value}`} className={cls} onClick={() => { setUiLocale(opt.value); onSelectLocale(opt.value); }}>
+                <Globe size={13} aria-hidden="true" />
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mbot-settings-card__desc">{activeOption.hint}</p>
+      </div>
+    </section>
+  );
+}
+
 export function GeneralSettingsSection({ showDesktopWebLaunch, onOpenWebUrl }: GeneralSettingsSectionProps) {
   const settings = useDaemonStore((s) => s.settings);
   const settingsSaving = useDaemonStore((s) => s.settingsSaving);
@@ -341,6 +388,7 @@ export function GeneralSettingsSection({ showDesktopWebLaunch, onOpenWebUrl }: G
       </header>
       {saveError ? <div className="mbot-sidebar-error" role="alert">{saveError}</div> : null}
 
+      <LanguageSettingsCard disabled={settingsSaving} onSelectLocale={(locale) => void persistPatch({ locale })} />
       <DefaultWorkspaceCard defaultCwd={settings.defaultCwd} saving={settingsSaving} onSaveCwd={(cwd) => void persistPatch({ defaultCwd: cwd })} />
       <DualDefaultPermissionsGrid
         defaultTaskPermissionMode={settings.defaultTaskPermissionMode}

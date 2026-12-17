@@ -8,6 +8,7 @@ import { installInsecureContextPolyfills } from './utils/insecureContextPolyfill
 import { installDeepLinkBaseUrlResolver } from './utils/deepLinkBootstrap.ts';
 import { installModulePreloadSelfHeal } from './utils/modulePreloadSelfHeal.ts';
 import { installDesktopExternalLinkHandler } from './utils/desktopExternalLinks.ts';
+import { initUiI18n } from './i18n/index.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.css';
@@ -20,6 +21,7 @@ installInsecureContextPolyfills();
 installDeepLinkBaseUrlResolver();
 installModulePreloadSelfHeal();
 installDesktopExternalLinkHandler();
+initUiI18n();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

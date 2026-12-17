@@ -66,6 +66,7 @@ export class WorkbenchSettingsStore {
       idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
       remoteAccess: cloneRemoteAccessSettings(DEFAULT_REMOTE_ACCESS_SETTINGS),
       callbacks: cloneCallbackSettings(DEFAULT_CALLBACK_SETTINGS),
+      locale: 'system',
       updatedAt: new Date().toISOString(),
     };
   }
@@ -160,6 +161,7 @@ function mergeSettings(
     },
     remoteAccess: mergeRemoteAccessSettings(base.remoteAccess, patch.remoteAccess),
     callbacks: mergeCallbackSettings(base.callbacks, patch.callbacks),
+    locale: patch.locale ?? base.locale ?? 'system',
     updatedAt,
   };
 }

@@ -1,0 +1,9 @@
+{
+  "localesDir": "packages/web-ui/src/i18n/locales",
+  "baseLocale": "zh-CN",
+  "targetLocales": ["en-US"],
+  "lockedPaths": ["packages/web-ui/src/i18n", "packages/web-ui/src/main.tsx"],
+  "excludePaths": ["packages/web-ui/src/i18n/locales/zh-CN", "packages/web-ui/src/i18n/locales/en-US"],
+  "brandTerms": ["MBot", "Antigravity", "Claude Code", "Pro Trial", "MCP"],
+  "strictScanRoots": ["packages/web-ui/src", "packages/daemon-server/src", "packages/desktop/src-tauri/src"]
+}

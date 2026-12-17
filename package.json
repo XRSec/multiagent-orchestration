@@ -22,6 +22,8 @@
     "verify": "node scripts/verify-all.mjs",
     "verify:serial": "node scripts/verify-all.mjs --serial",
     "audit:arch": "node scripts/audit-arch.mjs",
+    "audit:i18n": "node scripts/audit-i18n.mjs",
+    "i18n:extract": "npm --prefix packages/web-ui exec -- i18next-cli extract",
     "retro": "node scripts/session-retrospective.mjs",
     "retro:tools": "node scripts/tool-failure-audit.mjs"
   }
