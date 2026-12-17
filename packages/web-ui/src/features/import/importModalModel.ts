@@ -4,6 +4,7 @@
  * Exports/Usage: Import source filter pills, search filter, project grouping, short ID, and time/step/variant formatters.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   ConversationRecord,
   ImportSessionCandidate,
@@ -45,7 +46,7 @@ export function computeImportSourcePills(
   }
 
   return [
-    { id: 'all', label: '全部', count: candidates.length },
+    { id: 'all', label: i18n.t('partners:import.sourceAll'), count: candidates.length },
     { id: 'antigravity', label: 'Antigravity', count: antigravityCount },
     { id: 'claude', label: 'Claude', count: claudeCount },
   ];
@@ -77,34 +78,40 @@ export function filterModalCandidates(
   });
 }
 
+function appendCandidateToProjectGroup(
+  map: Map<string, ImportProjectGroup>,
+  item: ImportSessionCandidate,
+  isImported: boolean,
+): void {
+  const key = item.displayPath || item.groupKey || '~';
+  const existing = map.get(key);
+  if (!existing) {
+    map.set(key, {
+      groupKey: key,
+      groupName: item.groupName || key,
+      displayPath: item.displayPath || '~',
+      latestUpdatedAt: item.updatedAt,
+      candidates: [item],
+      unimportedKeys: isImported ? [] : [item.key],
+    });
+    return;
+  }
+  existing.candidates.push(item);
+  if (!isImported) existing.unimportedKeys.push(item.key);
+  if (Date.parse(item.updatedAt) > Date.parse(existing.latestUpdatedAt)) {
+    (existing as { latestUpdatedAt: string }).latestUpdatedAt = item.updatedAt;
+  }
+}
+
 export function groupCandidatesByProject(
   candidates: readonly ImportSessionCandidate[],
   justImportedByKey: Readonly<Record<string, string>> = {},
 ): ImportProjectGroup[] {
   const map = new Map<string, ImportProjectGroup>();
-
   for (const item of candidates) {
-    const key = item.displayPath || item.groupKey || '~';
     const isImported = item.alreadyImported || Boolean(justImportedByKey[item.key]);
-    const existing = map.get(key);
-    if (!existing) {
-      map.set(key, {
-        groupKey: key,
-        groupName: item.groupName || key,
-        displayPath: item.displayPath || '~',
-        latestUpdatedAt: item.updatedAt,
-        candidates: [item],
-        unimportedKeys: isImported ? [] : [item.key],
-      });
-      continue;
-    }
-    existing.candidates.push(item);
-    if (!isImported) existing.unimportedKeys.push(item.key);
-    if (Date.parse(item.updatedAt) > Date.parse(existing.latestUpdatedAt)) {
-      (existing as { latestUpdatedAt: string }).latestUpdatedAt = item.updatedAt;
-    }
+    appendCandidateToProjectGroup(map, item, isImported);
   }
-
   return Array.from(map.values()).sort(
     (a, b) => Date.parse(b.latestUpdatedAt) - Date.parse(a.latestUpdatedAt),
   );
@@ -118,7 +125,7 @@ export function formatShortExternalId(externalId: string): string {
 
 export function formatCandidateStepsZh(stepCount: number): string {
   const safe = Number.isFinite(stepCount) && stepCount >= 0 ? Math.floor(stepCount) : 0;
-  return `${safe} 步`;
+  return i18n.t('partners:import.stepsCount', { count: safe });
 }
 
 export function formatSourceMicroTag(
@@ -159,6 +166,15 @@ export function formatImportTimestamp(isoTimestamp: string): string {
   return `${month}/${day}`;
 }
 
+function extractConversationExternalId(conv: ConversationRecord): string {
+  if (conv.trashedAt) return '';
+  const meta = conv.meta;
+  if (!meta || typeof meta !== 'object') return '';
+  const importedFrom = meta.importedFrom as Record<string, unknown> | undefined;
+  if (typeof importedFrom?.externalId === 'string') return importedFrom.externalId.trim().toLowerCase();
+  return typeof meta.externalId === 'string' ? meta.externalId.trim().toLowerCase() : '';
+}
+
 export function resolveCandidateConversationId(
   candidate: ImportSessionCandidate,
   conversations: readonly ConversationRecord[],
@@ -171,14 +187,7 @@ export function resolveCandidateConversationId(
   if (!targetExt) return null;
 
   for (const conv of conversations) {
-    if (conv.trashedAt) continue;
-    const meta = conv.meta;
-    if (!meta || typeof meta !== 'object') continue;
-    const importedFrom = meta.importedFrom as Record<string, unknown> | undefined;
-    const ext =
-      (typeof importedFrom?.externalId === 'string' ? importedFrom.externalId : '') ||
-      (typeof meta.externalId === 'string' ? meta.externalId : '');
-    if (ext.trim().toLowerCase() === targetExt) return conv.id;
+    if (extractConversationExternalId(conv) === targetExt) return conv.id;
   }
   return null;
 }

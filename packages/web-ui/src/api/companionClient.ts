@@ -5,6 +5,7 @@
  * Prerequisites: React 19, Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ../types/index.ts.
  */
 import { useEffect, useSyncExternalStore } from 'react';
+import { i18n } from '../i18n/index.ts';
 import type {
   BlackboardDigestRecord,
   ConversationCompanionSnapshot,
@@ -171,10 +172,10 @@ export function computeCompanionTokenProgress(
 
 export function formatCompanionActorLabel(actorId: string): string {
   const trimmed = actorId.trim();
-  if (trimmed === 'user') return '用户';
-  if (trimmed.startsWith('partner:')) return trimmed.slice('partner:'.length) || '伙伴';
-  if (trimmed.startsWith('system:')) return trimmed.slice('system:'.length) || '系统';
-  return trimmed || '未知';
+  if (trimmed === 'user') return i18n.t('workspace:api.actorUser');
+  if (trimmed.startsWith('partner:')) return trimmed.slice('partner:'.length) || i18n.t('workspace:api.actorPartner');
+  if (trimmed.startsWith('system:')) return trimmed.slice('system:'.length) || i18n.t('workspace:api.actorSystem');
+  return trimmed || i18n.t('workspace:api.actorUnknown');
 }
 
 export function resolveCompanionDigestScopeTag(digest: BlackboardDigestRecord): 'G' | 'W' | 'S' | 'U' {

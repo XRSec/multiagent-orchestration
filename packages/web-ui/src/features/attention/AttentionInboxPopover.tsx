@@ -6,6 +6,7 @@
  */
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, ArrowUpRight, HelpCircle, MessageSquareDot, ShieldAlert } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
@@ -41,12 +42,12 @@ export interface AttentionInboxPopoverProps {
   readonly onJumpNext?: () => Promise<unknown> | void;
 }
 
-const KIND_META: Readonly<Record<AttentionItemKind, { label: string; tone: 'warn' | 'info' | 'danger' | 'neutral' }>> = {
-  pending_permission: { label: '待审批', tone: 'warn' },
-  waiting_decision: { label: '待决策', tone: 'warn' },
-  turn_error: { label: '异常', tone: 'danger' },
-  unread_reply: { label: '未读', tone: 'info' },
-};
+const KIND_META = {
+  pending_permission: { labelKey: 'attention.kinds.pendingPermission', tone: 'warn' },
+  waiting_decision: { labelKey: 'attention.kinds.waitingDecision', tone: 'warn' },
+  turn_error: { labelKey: 'attention.kinds.turnError', tone: 'danger' },
+  unread_reply: { labelKey: 'attention.kinds.unreadReply', tone: 'info' },
+} as const satisfies Record<AttentionItemKind, { labelKey: string; tone: 'warn' | 'info' | 'danger' | 'neutral' }>;
 
 function KindIcon({ kind }: { readonly kind: AttentionItemKind }) {
   if (kind === 'pending_permission') return <ShieldAlert size={13} aria-hidden="true" style={{ color: 'var(--status-warn)', flexShrink: 0 }} />;
@@ -110,6 +111,7 @@ function AttentionItemCard({
   readonly onJump: (item: AttentionItem) => void;
   readonly onAction: (item: AttentionItem, spec: PermissionButtonSpec, ev: ReactMouseEvent) => void;
 }) {
+  const { t } = useTranslation('partners');
   const meta = KIND_META[item.kind];
   const handleKeyDown = (ev: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (ev.key === 'Enter' || ev.key === ' ') {
@@ -132,10 +134,10 @@ function AttentionItemCard({
           <KindIcon kind={item.kind} />
           <span className="mbot-attention-card__title">{item.title}</span>
         </span>
-        <Badge tone={meta.tone} size="xs">{meta.label}</Badge>
+        <Badge tone={meta.tone} size="xs">{t(meta.labelKey)}</Badge>
       </div>
       <div className="mbot-attention-card__conv">
-        {item.conversationTitle}{item.threadId ? ' · 话题' : ''}
+        {item.conversationTitle}{item.threadId ? ` · ${t('attention.threadSuffix')}` : ''}
       </div>
       {item.subtitle ? <div className="mbot-attention-card__subtitle">{item.subtitle}</div> : null}
       {item.kind === 'pending_permission' ? (
@@ -155,8 +157,9 @@ function AttentionFilterPills({
   readonly filter: AttentionFilterMode;
   readonly onSelect: (mode: AttentionFilterMode) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
-    <div className="mbot-attention-popover__filters" role="tablist" aria-label="筛选待处理事项">
+    <div className="mbot-attention-popover__filters" role="tablist" aria-label={t('attention.filterAria')}>
       {ATTENTION_FILTER_TABS.map((tab) => {
         const count = filterAttentionItems(items, tab.id).length;
         const active = filter === tab.id;
@@ -188,10 +191,11 @@ function AttentionPopoverHeader({
   readonly onClose: () => void;
   readonly onJumpNext?: () => Promise<unknown> | void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-attention-popover__header">
       <span className="mbot-attention-popover__title">
-        <span>待处理收件箱</span>
+        <span>{t('attention.inboxTitle')}</span>
         <Badge tone={items.some((i) => i.blocking) ? 'warn' : 'info'} size="xs">{items.length}</Badge>
       </span>
       {items.length > 0 && onJumpNext ? (
@@ -204,7 +208,7 @@ function AttentionPopoverHeader({
             void onJumpNext();
           }}
         >
-          <span>下一条</span>
+          <span>{t('attention.nextItem')}</span>
           <ArrowUpRight size={12} aria-hidden="true" />
         </button>
       ) : null}
@@ -225,10 +229,11 @@ function AttentionPopoverList({
   readonly onJump: (item: AttentionItem) => void;
   readonly onAction: (item: AttentionItem, spec: PermissionButtonSpec, ev: ReactMouseEvent) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-attention-popover__list">
       {visibleItems.length === 0 ? (
-        <div className="mbot-attention-empty">当前筛选下暂无待处理事项</div>
+        <div className="mbot-attention-empty">{t('attention.emptyFiltered')}</div>
       ) : (
         visibleItems.map((item) => (
           <AttentionItemCard
@@ -246,6 +251,7 @@ function AttentionPopoverList({
 }
 
 function useAttentionPopoverActions(props: AttentionInboxPopoverProps) {
+  const { t } = useTranslation('partners');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorsById, setErrorsById] = useState<Record<string, string>>({});
 
@@ -271,7 +277,7 @@ function useAttentionPopoverActions(props: AttentionInboxPopoverProps) {
     setBusyKey(`${ticket.requestId}:${spec.key}`);
     void respond(ticket.requestId, payload)
       .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : '权限响应失败';
+        const message = err instanceof Error ? err.message : t('attention.permissionRespondFailed');
         setErrorsById((prev) => ({ ...prev, [item.id]: message }));
       })
       .finally(() => setBusyKey(null));
@@ -281,6 +287,7 @@ function useAttentionPopoverActions(props: AttentionInboxPopoverProps) {
 }
 
 export function AttentionInboxPopover(props: AttentionInboxPopoverProps) {
+  const { t } = useTranslation('partners');
   const { items, open = true, anchorRect, popoverRef, inline = false, initialFilter = 'all' } = props;
   const [filter, setFilter] = useState<AttentionFilterMode>(initialFilter);
   const { busyKey, errorsById, handleJump, handlePermissionAction } = useAttentionPopoverActions(props);
@@ -293,7 +300,7 @@ export function AttentionInboxPopover(props: AttentionInboxPopoverProps) {
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label="待处理收件箱"
+      aria-label={t('attention.inboxTitle')}
       data-testid="attention-inbox-popover"
       className="mbot-attention-popover"
       style={inline ? undefined : { top: `${pos.top}px`, left: `${pos.left}px` }}

@@ -4,6 +4,7 @@
  * Exports/Usage: Import normalizeImportScanResult, crossMarkImportedCandidates, normalizeExecuteImportResult, and helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../types/index.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import type {
   ConversationRecord,
   ExecuteImportItemResult,
@@ -40,7 +41,7 @@ export function resolveImportVariantLabel(
     return undefined;
   }
   if (dir.includes('preview') || dir.includes('insiders') || dir.includes('canary')) {
-    return '预览版';
+    return i18n.t('workspace:api.importVariantPreview');
   }
   if (dir.includes('gemini-app') || dir.includes('gemini_app') || dir.endsWith('/gemini')) {
     return 'Gemini App';

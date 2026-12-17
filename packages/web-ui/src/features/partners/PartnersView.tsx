@@ -5,7 +5,9 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./PartnerRosterRail.tsx, ./PartnerSettingsPanel.tsx, ./CreatePartnerDialog.tsx.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   BundledPartnerTemplateSummary,
@@ -111,9 +113,9 @@ export function usePartnerDetailLoader(selectedId: string | null) {
 
 function formatRestoredBundledBanner(result: RestoreBundledPartnersResult): FeedbackBanner {
   if (result.restoredIds.length > 0) {
-    return { kind: 'ok', message: `已恢复内置伙伴：${formatPartnerNamesList(result.restoredIds, daemonStore.getState().partners)}。` };
+    return { kind: 'ok', message: i18n.t('partners:view.bannerRestoredBundled', { names: formatPartnerNamesList(result.restoredIds, daemonStore.getState().partners) }) };
   }
-  return { kind: 'ok', message: '未有需要恢复的内置伙伴（已存在项已保留）。' };
+  return { kind: 'ok', message: i18n.t('partners:view.bannerNoneRestored') };
 }
 
 async function runResetBundledPartner(
@@ -129,7 +131,7 @@ async function runResetBundledPartner(
     const result = await daemonStore.restoreBundledPartners({ partnerIds: [partner.partnerId], overwriteExisting: true });
     await Promise.all([reloadDetail(), reloadBundled()]);
     const label = resolvePartnerDisplayName(partner.partnerId, daemonStore.getState().partners, partner.name);
-    setFeedback({ kind: 'ok', message: result.restoredIds.includes(partner.partnerId) ? `已重置内置伙伴「${label}」为默认配置。` : `未变更「${label}」。` });
+    setFeedback({ kind: 'ok', message: result.restoredIds.includes(partner.partnerId) ? i18n.t('partners:view.bannerResetBundled', { name: label }) : i18n.t('partners:view.bannerUnchanged', { name: label }) });
   } catch (e) { setFeedback({ kind: 'danger', message: e instanceof Error ? e.message : String(e) }); }
   finally { setReloading(false); }
 }
@@ -140,6 +142,7 @@ function usePartnersWorkspaceActions(
   reloadDetail: () => Promise<void>,
   reloadBundled: () => Promise<void>,
 ) {
+  const { t } = useTranslation('partners');
   const conversations = useDaemonStore((s) => s.conversations);
   const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
   const [reloading, setReloading] = useState(false);
@@ -151,34 +154,32 @@ function usePartnersWorkspaceActions(
     try {
       await daemonStore.reloadPartners();
       await reloadDetail();
-      setFeedback({ kind: 'ok', message: `伙伴目录已刷新，当前共 ${daemonStore.getState().partners.length} 位伙伴。` });
-    } catch (err) { setFeedback({ kind: 'danger', message: err instanceof Error ? err.message : '热重载伙伴失败。' }); }
+      setFeedback({ kind: 'ok', message: t('view.bannerReloaded', { count: daemonStore.getState().partners.length }) });
+    } catch (err) { setFeedback({ kind: 'danger', message: err instanceof Error ? err.message : t('view.bannerReloadFailed') }); }
     finally { setReloading(false); }
   };
 
   const handleOpenChat = async (partner: RegisteredPartnerRecord): Promise<void> => {
     if (partner.guideOnly) return;
     try { await openPartnerDedicatedChat(conversations, defaultCwd, partner); }
-    catch (err) { setFeedback({ kind: 'danger', message: err instanceof Error ? err.message : '打开专属对话失败。' }); }
+    catch (err) { setFeedback({ kind: 'danger', message: err instanceof Error ? err.message : t('view.bannerOpenChatFailed') }); }
   };
 
   const handleSaved = async (partnerId: string): Promise<void> => {
     if (partnerId === selectedId) await reloadDetail();
-    setFeedback({ kind: 'ok', message: `已保存伙伴「${resolvePartnerDisplayName(partnerId, daemonStore.getState().partners)}」配置。` });
+    setFeedback({ kind: 'ok', message: t('view.bannerSaved', { name: resolvePartnerDisplayName(partnerId, daemonStore.getState().partners) }) });
   };
   const handleDeleted = (partnerId: string): void => {
     const label = resolvePartnerDisplayName(partnerId, daemonStore.getState().partners);
     if (selectedId === partnerId) setSelectedId(null);
     void reloadBundled();
-    setFeedback({ kind: 'ok', message: `已删除伙伴「${label}」。` });
+    setFeedback({ kind: 'ok', message: t('view.bannerDeleted', { name: label }) });
   };
-
   const handleRestoredBundled = async (result: RestoreBundledPartnersResult): Promise<void> => {
     await Promise.all([reloadDetail(), reloadBundled()]);
     if (!selectedId && result.restoredIds[0]) setSelectedId(result.restoredIds[0]);
     setFeedback(formatRestoredBundledBanner(result));
   };
-
   const handleResetBundled = (partner: RegisteredPartnerRecord): Promise<void> =>
     runResetBundledPartner(partner, reloadDetail, reloadBundled, setReloading, setFeedback);
 
@@ -241,13 +242,14 @@ function usePartnersSplitController() {
 }
 
 export function PartnersView() {
+  const { t } = useTranslation(['partners', 'common']);
   const vm = usePartnersSplitController();
   return (
-    <section className="mbot-partners-cindy" aria-label="Partners Workshop">
+    <section className="mbot-partners-cindy" aria-label={t('view.workshopAria')}>
       {vm.actions.feedback ? (
         <div className={`mbot-partners-banner mbot-partners-banner--${vm.actions.feedback.kind}`} role="status">
           <span>{vm.actions.feedback.message}</span>
-          <Button variant="ghost" size="xs" onClick={() => vm.actions.setFeedback(null)}>关闭</Button>
+          <Button variant="ghost" size="xs" onClick={() => vm.actions.setFeedback(null)}>{t('common:close')}</Button>
         </div>
       ) : null}
       <div className="mbot-partners-split">
@@ -272,7 +274,7 @@ export function PartnersView() {
         />
         <PartnerSettingsPanel partner={vm.selectedPartner} detail={vm.detailState.detail} isBundled={vm.selectedPartner ? vm.bundledPartnerIds.has(vm.selectedPartner.partnerId) : false} loading={vm.detailState.loading} reloading={vm.actions.reloading} onReload={() => void vm.actions.handleReloadAll()} onResetBundled={vm.actions.handleResetBundled} onOpenDedicatedChat={(p) => void vm.actions.handleOpenChat(p)} onClonePartner={(d) => vm.setCreateModal({ open: true, cloneSource: d })} onSaved={vm.actions.handleSaved} onDeleted={vm.actions.handleDeleted} />
       </div>
-      <CreatePartnerDialog open={vm.createModal.open} cloneSource={vm.createModal.cloneSource} onClose={() => vm.setCreateModal({ open: false, cloneSource: null })} onCreated={(id) => { vm.setSelectedId(id); vm.actions.setFeedback({ kind: 'ok', message: `已创建伙伴 @${id}。` }); }} />
+      <CreatePartnerDialog open={vm.createModal.open} cloneSource={vm.createModal.cloneSource} onClose={() => vm.setCreateModal({ open: false, cloneSource: null })} onCreated={(id) => { vm.setSelectedId(id); vm.actions.setFeedback({ kind: 'ok', message: t('view.bannerCreated', { id }) }); }} />
       <RestoreBundledPartnersDialog open={vm.restoreModal.open} mode={vm.restoreModal.mode} onClose={() => vm.setRestoreModal((prev) => ({ ...prev, open: false }))} onRestored={(res) => void vm.actions.handleRestoredBundled(res)} />
     </section>
   );

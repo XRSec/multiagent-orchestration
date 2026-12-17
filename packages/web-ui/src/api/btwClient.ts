@@ -4,6 +4,7 @@
  * Exports/Usage: Export askConversationSideQuestion, streamConversationSideQuestion, BtwRequestOptions, and BtwStreamOptions from './btwClient.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ../types/index.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import type {
   SideQuestionInput,
   SideQuestionResult,
@@ -125,7 +126,7 @@ function dispatchSseFrame(
   if (frame.event === 'done') return parsed as unknown as SideQuestionResult;
   if (frame.event === 'error') {
     const code = typeof parsed.code === 'string' ? parsed.code : 'SIDE_QUESTION_FAILED';
-    const message = typeof parsed.message === 'string' ? parsed.message : '侧边追问请求失败';
+    const message = typeof parsed.message === 'string' ? parsed.message : i18n.t('workspace:api.btwRequestFailed');
     throw new DaemonApiError(status, code, message);
   }
   return undefined;
@@ -153,7 +154,7 @@ async function consumeSideQuestionSseStream(
   response: Response,
   options: BtwStreamOptions,
 ): Promise<SideQuestionResult> {
-  if (!response.body) throw new DaemonApiError(502, 'INCOMPLETE_STREAM', '侧边追问流式响应体为空');
+  if (!response.body) throw new DaemonApiError(502, 'INCOMPLETE_STREAM', i18n.t('workspace:api.btwEmptyStream'));
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -170,7 +171,7 @@ async function consumeSideQuestionSseStream(
   } finally {
     reader.releaseLock();
   }
-  if (!finalResult) throw new DaemonApiError(502, 'INCOMPLETE_STREAM', '侧边追问流式响应意外中断');
+  if (!finalResult) throw new DaemonApiError(502, 'INCOMPLETE_STREAM', i18n.t('workspace:api.btwIncompleteStream'));
   return finalResult;
 }
 

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import {
   buildBoundConversationChangePatch,
   buildRoutineFormInitial,
@@ -300,8 +301,10 @@ describe('T175 Routine 3-mode destination, model badge & UI budgets', () => {
       'utf8',
     );
     assert.match(fieldsSrc, /UnifiedModelSelector/);
-    assert.match(fieldsSrc, /inheritTriggerLabel="跟随默认（会话\/伙伴）"/);
-    assert.match(fieldsSrc, /inheritOptionLabel="跟随目标会话或伙伴默认模型"/);
+    assert.match(fieldsSrc, /inheritTriggerLabel=\{t\('routines\.form\.inheritModelTrigger'\)\}/);
+    assert.equal(i18n.t('routines:routines.form.inheritModelTrigger'), '跟随默认（会话/伙伴）');
+    assert.match(fieldsSrc, /inheritOptionLabel=\{t\('routines\.form\.inheritModelOption'\)\}/);
+    assert.equal(i18n.t('routines:routines.form.inheritModelOption'), '跟随目标会话或伙伴默认模型');
     assert.equal(/disabled=\{props\.isEditing\}/.test(fieldsSrc), false);
   });
 });

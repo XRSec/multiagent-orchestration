@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../api/federationClient.ts, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./federationStore.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { resolveJoinedConversationId, type CrossNodePolicy } from '../../api/federationClient.ts';
 import { Button, Dialog, SegmentedControl, Textarea, showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -40,8 +41,9 @@ function JoinPartnerChecklist({ selectable, selectedIds, submitting, onToggle }:
   readonly submitting: boolean;
   readonly onToggle: (partnerId: string) => void;
 }) {
+  const { t } = useTranslation('partners');
   if (selectable.length === 0) {
-    return <span className="mbot-gs-section__hint">暂无可挂载的本地伙伴，加入后仍可随时挂载。</span>;
+    return <span className="mbot-gs-section__hint">{t('federation.joinNoSelectablePartners')}</span>;
   }
   return (
     <div className="mbot-fed-stack">
@@ -92,6 +94,7 @@ function useJoinFederatedForm(
   onClose: () => void,
   onJoined?: (conversationId: string) => void,
 ) {
+  const { t } = useTranslation('partners');
   const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
   const [inviteInput, setInviteInput] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -111,12 +114,12 @@ function useJoinFederatedForm(
 
   const handleJoin = async () => {
     const trimmed = inviteInput.trim();
-    if (!trimmed) { setErrorMsg('请粘贴跨机邀请码或邀请链接'); return; }
+    if (!trimmed) { setErrorMsg(t('federation.joinMissingTokenError')); return; }
     setSubmitting(true);
     setErrorMsg(null);
     try {
       await submitJoinRoomRequest({ trimmed, selectedIds, trustPolicy, defaultCwd, onJoined });
-      showToast({ kind: 'success', title: '已加入跨机群聊' });
+      showToast({ kind: 'success', title: t('federation.toastJoinedRoom') });
       setInviteInput('');
       setSelectedIds([]);
       onClose();
@@ -131,6 +134,7 @@ function useJoinFederatedForm(
 }
 
 export function JoinFederatedGroupDialog({ open, initialInvite, onClose, onJoined }: JoinFederatedGroupDialogProps) {
+  const { t } = useTranslation(['partners', 'common']);
   const partners = useDaemonStore((s) => s.partners);
   const selectable = useMemo(() => filterSelectablePartners(partners), [partners]);
   const form = useJoinFederatedForm(open, initialInvite, onClose, onJoined);
@@ -139,29 +143,29 @@ export function JoinFederatedGroupDialog({ open, initialInvite, onClose, onJoine
     <Dialog
       open={open}
       onClose={() => { if (!form.submitting) onClose(); }}
-      title="加入跨机群聊"
-      description="粘贴对方 MBot 节点生成的邀请码（mbot-fed-v1:...）或邀请链接，并选择要挂载进群的本地伙伴。"
+      title={t('federation.joinDialogTitle')}
+      description={t('federation.joinDialogDescription')}
       maxWidth="md"
       footer={(
         <>
-          <Button variant="ghost" size="sm" disabled={form.submitting} onClick={onClose}>取消</Button>
+          <Button variant="ghost" size="sm" disabled={form.submitting} onClick={onClose}>{t('common:cancel')}</Button>
           <Button variant="cta" size="sm" loading={form.submitting} disabled={form.submitting || !form.inviteInput.trim()} data-testid="join-federated-submit-btn" onClick={() => void form.handleJoin()}>
-            加入并同步群聊
+            {t('federation.joinSubmit')}
           </Button>
         </>
       )}
     >
       <div className="mbot-fed-stack" data-testid="join-federated-group-dialog">
         <div className="mbot-fed-field">
-          <label className="mbot-fed-label" htmlFor="mbot-join-fed-token">邀请码或邀请链接</label>
-          <Textarea id="mbot-join-fed-token" rows={3} value={form.inviteInput} placeholder="mbot-fed-v1:...、mbot://invite/... 或 https://host.example.com/?fedInvite=..." data-testid="join-federated-token-input" onChange={(e) => form.setInviteInput(e.target.value)} />
+          <label className="mbot-fed-label" htmlFor="mbot-join-fed-token">{t('federation.joinTokenLabel')}</label>
+          <Textarea id="mbot-join-fed-token" rows={3} value={form.inviteInput} placeholder={t('federation.joinTokenPlaceholder')} data-testid="join-federated-token-input" onChange={(e) => form.setInviteInput(e.target.value)} />
         </div>
         <div className="mbot-fed-field">
-          <span className="mbot-fed-label">默认跨机权限策略（保护本机安全）</span>
-          <SegmentedControl<CrossNodePolicy> fullWidth size="xs" ariaLabel="默认跨机权限策略" value={form.trustPolicy} options={CROSS_NODE_POLICY_OPTIONS.map((opt) => ({ ...opt, disabled: form.submitting }))} onChange={form.setTrustPolicy} />
+          <span className="mbot-fed-label">{t('federation.joinDefaultPolicyHint')}</span>
+          <SegmentedControl<CrossNodePolicy> fullWidth size="xs" ariaLabel={t('federation.joinDefaultPolicyAria')} value={form.trustPolicy} options={CROSS_NODE_POLICY_OPTIONS.map((opt) => ({ ...opt, disabled: form.submitting }))} onChange={form.setTrustPolicy} />
         </div>
         <div className="mbot-fed-field">
-          <span className="mbot-fed-label">挂载本地伙伴进群（可选，已选 {form.selectedIds.length}）</span>
+          <span className="mbot-fed-label">{t('federation.joinMountPartnersLabel', { count: form.selectedIds.length })}</span>
           <JoinPartnerChecklist selectable={selectable} selectedIds={form.selectedIds} submitting={form.submitting} onToggle={form.togglePartner} />
         </div>
         {form.errorMsg ? <div className="mbot-fed-error" role="alert" data-testid="join-federated-error">{form.errorMsg}</div> : null}

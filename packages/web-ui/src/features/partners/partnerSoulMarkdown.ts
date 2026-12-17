@@ -5,6 +5,7 @@
  * Prerequisites: ../../components/ui/index.ts and ../../types/index.ts.
  */
 import type { BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { HarnessId, ModelTier, RegisteredPartnerRecord } from '../../types/index.ts';
 
 export type PartnerHarnessFilter = 'all' | HarnessId;
@@ -55,7 +56,7 @@ export function resolvePartnerLaunchSpec(partner: RegisteredPartnerRecord): Part
     partner.partnerId === 'default-claude';
   const agentSlug = partner.agentSlug?.trim() || partner.partnerId;
   const modeLabel = isDefaultAgent ? 'MBot' : `--agent ${agentSlug}`;
-  const detailLabel = isDefaultAgent ? 'MBot (内置默认伙伴)' : `--agent ${agentSlug}`;
+  const detailLabel = isDefaultAgent ? i18n.t('partners:card.defaultPartnerDetailLabel') : `--agent ${agentSlug}`;
   const harnessLabel = partner.defaultHarness === 'claude-code' ? 'Claude Code' : 'Antigravity';
   const modelName = partner.model && partner.model.trim().length > 0 ? partner.model.trim() : null;
 

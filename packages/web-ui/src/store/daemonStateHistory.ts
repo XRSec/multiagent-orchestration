@@ -4,6 +4,7 @@
  * Exports/Usage: Export setConversationQueueItems, applyQueueUpdatedEnvelope, applyMessagesRewoundEnvelope, applyCommitRewindResult, and queue helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../types/index.ts.
  */
+import { compareLocaleText, i18n } from '../i18n/index.ts';
 import {
   toScopeKey,
   type ConversationQueueItem,
@@ -18,8 +19,8 @@ import { touchScopeLruOrder } from './scopeMemoryLru.ts';
 export function sortQueueItems(items: readonly ConversationQueueItem[]): ConversationQueueItem[] {
   return [...items].sort((a, b) => {
     if (a.position !== b.position) return a.position - b.position;
-    if (a.createdAt !== b.createdAt) return a.createdAt.localeCompare(b.createdAt);
-    return a.messageId.localeCompare(b.messageId);
+    if (a.createdAt !== b.createdAt) return compareLocaleText(a.createdAt, b.createdAt);
+    return compareLocaleText(a.messageId, b.messageId);
   });
 }
 
@@ -121,7 +122,7 @@ export function applyCommitRewindResult(
 
 export function formatQueuePreviewText(text: string, maxLength = 140): string {
   const collapsed = text.replace(/\s+/g, ' ').trim();
-  if (!collapsed) return '(空消息)';
+  if (!collapsed) return i18n.t('workspace:store.emptyQueueMessage');
   if (collapsed.length <= maxLength) return collapsed;
   return `${collapsed.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }

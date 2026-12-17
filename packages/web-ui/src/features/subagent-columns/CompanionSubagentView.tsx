@@ -1,11 +1,13 @@
 /**
- * Purpose: Chat-aligned 760px route & column view for inspecting the 1:1 Companion Distiller ("推测伙伴") session, digests, and E-seq turns.
+ * Purpose: Chat-aligned 760px route & column view for inspecting the 1:1 Companion Distiller session, digests, and E-seq turns.
  * Context: Rendered inside SubagentColumnPane when entry.kind === "companion"; loads snapshot via GET /api/conversations/:id/companion.
  * Exports/Usage: Export CompanionSubagentView and CompanionSubagentViewProps from './CompanionSubagentView.tsx'.
  * Prerequisites: React 19, lucide-react, ../../api/companionClient.ts, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../workspace-hub/companionDisplayHelpers.ts.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 import { FileCode2, Link2, RefreshCw, Sparkles, X } from 'lucide-react';
+import { formatLocaleTime, i18n } from '../../i18n/index.ts';
 import {
   computeCompanionTokenProgress,
   DEFAULT_COMPANION_TOKEN_WATERMARK,
@@ -71,7 +73,7 @@ function digestScopeTone(tag: 'G' | 'W' | 'S' | 'U'): BadgeTone {
 function formatEntryTime(iso: string): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso;
-  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return formatLocaleTime(ms, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) || iso;
 }
 
 function useCompanionSnapshotState(conversationId: string, baseUrl: string) {
@@ -88,7 +90,7 @@ function useCompanionSnapshotState(conversationId: string, baseUrl: string) {
       const next = await fetchConversationCompanion(conversationId, { baseUrl });
       setSnapshot(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加载伴生理解快照失败');
+      setError(err instanceof Error ? err.message : i18n.t('workspace:subagent.companionLoadFailed'));
     } finally {
       setLoading(false);
     }
@@ -105,7 +107,7 @@ function useCompanionSnapshotState(conversationId: string, baseUrl: string) {
 function copyCompanionSubagentLink(conversationId: string): void {
   const link = buildMbotChatProtocolUrl({ conversationId, isCompanion: true, kind: 'companion' });
   void copyTextToClipboard(link).then((ok) => {
-    if (ok) showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
+    if (ok) showToast({ kind: 'success', title: i18n.t('workspace:subagent.copiedLinkToast') });
   });
 }
 
@@ -122,30 +124,31 @@ function CompanionColumnHeader({
   onRefresh: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const active = Boolean(snapshot?.active);
   return (
     <header className="mbot-subagent-pane__header">
       <div className="mbot-subagent-pane__title-wrap">
-        <Badge tone="thinking" size="xs"><Sparkles size={10} aria-hidden="true" /><span>伴生理解</span></Badge>
-        <span className="mbot-subagent-pane__role">推测伙伴 · companion</span>
-        <Badge tone={active ? 'ok' : 'neutral'} size="xs">{active ? '活跃' : '待命'}</Badge>
+        <Badge tone="thinking" size="xs"><Sparkles size={10} aria-hidden="true" /><span>{t('subagent.companionTitle')}</span></Badge>
+        <span className="mbot-subagent-pane__role">{t('subagent.companionRoleSubtitle')}</span>
+        <Badge tone={active ? 'ok' : 'neutral'} size="xs">{active ? t('subagent.statusActive') : t('subagent.statusStandby')}</Badge>
       </div>
       <div className="mbot-subagent-pane__header-actions">
         <Button
           variant="ghost"
           size="sm"
           iconOnly
-          aria-label="复制子会话链接"
-          title="复制子会话链接"
+          aria-label={t('subagent.copyLinkAria')}
+          title={t('subagent.copyLinkAria')}
           data-testid="subagent-col-copy-link"
           onClick={() => copyCompanionSubagentLink(conversationId)}
         >
           <Link2 size={14} />
         </Button>
-        <Button variant="ghost" size="sm" iconOnly aria-label="刷新伴生理解" title="刷新伴生理解" onClick={onRefresh}>
+        <Button variant="ghost" size="sm" iconOnly aria-label={t('subagent.refreshCompanion')} title={t('subagent.refreshCompanion')} onClick={onRefresh}>
           <RefreshCw size={14} className={loading ? 'mbot-subagent-pane__refresh-spin' : undefined} />
         </Button>
-        <Button variant="ghost" size="sm" iconOnly aria-label="关闭伴生理解分栏" onClick={onClose}>
+        <Button variant="ghost" size="sm" iconOnly aria-label={t('subagent.closeCompanion')} onClick={onClose}>
           <X size={15} />
         </Button>
       </div>
@@ -162,32 +165,34 @@ function CompanionSummaryBadges({
   loading: boolean;
   onRefresh: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const session = snapshot?.session;
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-        <Badge tone="thinking" size="xs"><Sparkles size={10} aria-hidden="true" /><span>伴生理解 · 推测伙伴</span></Badge>
+        <Badge tone="thinking" size="xs"><Sparkles size={10} aria-hidden="true" /><span>{t('subagent.companionHeaderBadge')}</span></Badge>
         {session?.harness ? <Badge tone="info" size="xs">{formatHarnessLabel(session.harness)}</Badge> : null}
         {session?.model ? <Badge tone="outline" size="xs" mono>{session.model}</Badge> : null}
-        <Badge tone={snapshot?.active ? 'ok' : 'neutral'} size="xs">{snapshot?.active ? '活跃' : '待命中'}</Badge>
+        <Badge tone={snapshot?.active ? 'ok' : 'neutral'} size="xs">{snapshot?.active ? t('subagent.statusActive') : t('subagent.statusWaiting')}</Badge>
       </div>
       <Button
         variant="ghost"
         size="xs"
-        aria-label="刷新伴生理解"
-        title="刷新伴生理解"
+        aria-label={t('subagent.refreshCompanion')}
+        title={t('subagent.refreshCompanion')}
         disabled={loading}
         onClick={onRefresh}
         data-testid="companion-refresh-btn"
       >
         <RefreshCw size={12} className={loading ? 'mbot-subagent-pane__refresh-spin' : undefined} aria-hidden="true" />
-        <span>{loading ? '刷新中' : '刷新'}</span>
+        <span>{loading ? t('subagent.refreshing') : t('subagent.refresh')}</span>
       </Button>
     </div>
   );
 }
 
 function CompanionTokenMeterBar({ session }: { session?: ConversationCompanionSnapshot['session'] | null }) {
+  const { t } = useTranslation('workspace');
   const meter = computeCompanionTokenProgress(
     session?.cumulativeTokens ?? 0,
     session?.tokenWatermark ?? DEFAULT_COMPANION_TOKEN_WATERMARK,
@@ -196,7 +201,7 @@ function CompanionTokenMeterBar({ session }: { session?: ConversationCompanionSn
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-        <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: 500 }}>伴生上下文水位 (80K 自滚动阈值)</span>
+        <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: 500 }}>{t('subagent.companionWatermark')}</span>
         <span style={{ ...MUTED_MONO_STYLE, color: 'var(--text-primary)' }} data-testid="companion-token-label">
           {meter.label} ({meter.percent}%)
         </span>
@@ -212,9 +217,9 @@ function CompanionTokenMeterBar({ session }: { session?: ConversationCompanionSn
       </div>
       {session?.daemonSessionId || session?.updatedAt ? (
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', ...MUTED_MONO_STYLE }}>
-          {session.daemonSessionId ? <span>会话: {session.daemonSessionId.slice(0, 12)}</span> : null}
-          {session.externalSessionId ? <span>外部 ID: {session.externalSessionId.slice(0, 12)}</span> : null}
-          {session.updatedAt ? <span>更新: {formatEntryTime(session.updatedAt)}</span> : null}
+          {session.daemonSessionId ? <span>{t('subagent.sessionIdShort', { id: session.daemonSessionId.slice(0, 12) })}</span> : null}
+          {session.externalSessionId ? <span>{t('subagent.externalIdShort', { id: session.externalSessionId.slice(0, 12) })}</span> : null}
+          {session.updatedAt ? <span>{t('subagent.updatedAtShort', { time: formatEntryTime(session.updatedAt) })}</span> : null}
         </div>
       ) : null}
     </div>
@@ -239,14 +244,15 @@ function CompanionTopSummaryCard({
 }
 
 function CompanionDigestsSection({ digests }: { digests: readonly BlackboardDigestRecord[] }) {
+  const { t } = useTranslation('workspace');
   return (
     <section style={CARD_STYLE} data-testid="companion-digests-section">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span className="mbot-subagent-pane__section-title">活跃黑板摘要 (S-* / U-* / W-* / G-*)</span>
+        <span className="mbot-subagent-pane__section-title">{t('subagent.activeDigestsTitle')}</span>
         <span style={MUTED_MONO_STYLE}>{digests.length}</span>
       </div>
       {digests.length === 0 ? (
-        <div style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>暂无活跃摘要记录</div>
+        <div style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>{t('subagent.noActiveDigests')}</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
           {digests.map((digest) => {
@@ -292,6 +298,7 @@ function CompanionIntentTagsRow({ tags }: { tags: readonly StructuredIntentTag[]
 }
 
 function CompanionTouchedFilesFold({ files }: { files: readonly string[] }) {
+  const { t } = useTranslation('workspace');
   const [expanded, setExpanded] = useState(false);
   if (files.length === 0) return null;
   const hiddenCount = Math.max(0, files.length - COMPANION_FILES_FOLD_LIMIT);
@@ -320,7 +327,7 @@ function CompanionTouchedFilesFold({ files }: { files: readonly string[] }) {
             cursor: 'pointer',
           }}
         >
-          {expanded ? '收起' : `+${hiddenCount} 展开`}
+          {expanded ? t('subagent.collapse') : t('subagent.expandMore', { count: hiddenCount })}
         </button>
       ) : null}
     </div>
@@ -328,6 +335,7 @@ function CompanionTouchedFilesFold({ files }: { files: readonly string[] }) {
 }
 
 function CompanionTurnCard({ entry, cwd }: { entry: ConversationCompanionEntry; cwd: string | null }) {
+  const { t } = useTranslation('workspace');
   const actorLabel = formatCompanionActorLabel(entry.actorId);
   const display = resolveCompanionEntryDisplay(entry, cwd);
   return (
@@ -342,7 +350,7 @@ function CompanionTurnCard({ entry, cwd }: { entry: ConversationCompanionEntry; 
       </div>
       {display.fact ? (
         <div style={{ fontSize: '12.5px', lineHeight: 1.5, color: 'var(--text-primary)' }}>
-          <span style={{ fontWeight: 600, color: 'var(--text-secondary)', marginRight: '6px' }}>事实</span>
+          <span style={{ fontWeight: 600, color: 'var(--text-secondary)', marginRight: '6px' }}>{t('subagent.factTag')}</span>
           <span>{display.fact}</span>
         </div>
       ) : null}
@@ -364,14 +372,15 @@ function CompanionEntriesSection({
   entries: readonly ConversationCompanionEntry[];
   cwd: string | null;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: '10px' }} data-testid="companion-entries-section">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span className="mbot-subagent-pane__section-title">伴生蒸馏时序记录 (E-seq)</span>
-        <span style={MUTED_MONO_STYLE}>{entries.length} 条</span>
+        <span className="mbot-subagent-pane__section-title">{t('subagent.companionEntriesTitle')}</span>
+        <span style={MUTED_MONO_STYLE}>{t('subagent.entriesCount', { count: entries.length })}</span>
       </div>
       {entries.length === 0 ? (
-        <div className="mbot-subagent-pane__empty">暂无伴生蒸馏记录；当对话产生首轮交互后将自动呈现。</div>
+        <div className="mbot-subagent-pane__empty">{t('subagent.noCompanionEntries')}</div>
       ) : (
         entries.map((entry) => <CompanionTurnCard key={entry.entrySeq} entry={entry} cwd={cwd} />)
       )}
@@ -380,6 +389,7 @@ function CompanionEntriesSection({
 }
 
 export function CompanionSubagentView({ conversationId, routeMode = false, onClose }: CompanionSubagentViewProps) {
+  const { t } = useTranslation('workspace');
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const conversationCwd = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId)?.cwd ?? null);
   const { snapshot, loading, error, refresh } = useCompanionSnapshotState(conversationId, daemonBaseUrl);
@@ -411,7 +421,7 @@ export function CompanionSubagentView({ conversationId, routeMode = false, onClo
         modelLabel={session?.model || 'auto'}
         status={snapshot?.active ? 'completed' : 'pending'}
         isLive={false}
-        parentLabel="主对话"
+        parentLabel={t('subagent.parentMain')}
         onReturnParent={onClose}
       />
     </>

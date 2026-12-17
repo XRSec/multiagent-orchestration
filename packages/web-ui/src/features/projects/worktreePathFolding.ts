@@ -4,6 +4,7 @@
  * Exports/Usage: Export foldWorktreePath, normalizeProjectPath, extractPathBasename, isGroupDedicatedWorkspacePath, resolveProjectRootForConversation.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), zero Node built-ins (browser Vite safe).
  */
+import { i18n } from '../../i18n/index.ts';
 import { isPrivateMbotInternalPath } from '../home/homeWorkspacePathFilter.ts';
 
 export type WorktreeContainerKind =
@@ -98,10 +99,11 @@ export function normalizeProjectPath(rawPath: string): string {
 
 export function extractPathBasename(rawPath: string): string {
   const trimmed = rawPath.trim();
-  if (!trimmed || trimmed === '.' || trimmed === 'default') return '默认工作区';
+  const fallback = i18n.t('routines:projects.worktree.defaultWorkspace');
+  if (!trimmed || trimmed === '.' || trimmed === 'default') return fallback;
   const { root, segments } = splitPathWithRoot(trimmed);
-  if (segments.length === 0) return root || '默认工作区';
-  return segments[segments.length - 1] ?? '默认工作区';
+  if (segments.length === 0) return root || fallback;
+  return segments[segments.length - 1] ?? fallback;
 }
 
 export function isGroupDedicatedWorkspacePath(rawPath: string): boolean {

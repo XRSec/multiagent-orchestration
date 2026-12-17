@@ -6,7 +6,9 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { getProjectAutoIcon, type ProjectAutoIconKind, type ProjectAutoIconMeta, type ProjectSummary } from '../../api/projectsClient.ts';
+import { i18n } from '../../i18n/index.ts';
 import { ProjectAvatar } from './ProjectAvatar.tsx';
 import './projects.css';
 
@@ -38,10 +40,10 @@ export interface ProjectAutoIconPreviewState {
 }
 
 export function formatAutoIconKindLabel(kind: ProjectAutoIconKind): string {
-  if (kind === 'local') return '本地文件';
-  if (kind === 'website') return '项目官网';
-  if (kind === 'github') return 'GitHub';
-  return '默认';
+  if (kind === 'local') return i18n.t('routines:projects.autoIcon.kind.local');
+  if (kind === 'website') return i18n.t('routines:projects.autoIcon.kind.website');
+  if (kind === 'github') return i18n.t('routines:projects.autoIcon.kind.github');
+  return i18n.t('routines:projects.autoIcon.kind.none');
 }
 
 export function resolveEffectiveProjectIcon(project: Pick<ProjectSummary, 'icon' | 'autoIcon'> | null | undefined): string | null {
@@ -51,8 +53,7 @@ export function resolveEffectiveProjectIcon(project: Pick<ProjectSummary, 'icon'
 function buildSeededAutoIconMeta(project?: ProjectSummary | null): ProjectAutoIconMeta | null {
   if (!project) return null;
   if (project.autoIconMeta) return project.autoIconMeta;
-  if (!project.autoIcon) return null;
-  return { icon: project.autoIcon, candidateIcon: null, source: '', kind: 'local', candidate: false, checkedAt: 0 };
+  return project.autoIcon ? { icon: project.autoIcon, candidateIcon: null, source: '', kind: 'local', candidate: false, checkedAt: 0 } : null;
 }
 
 export function useProjectAutoIconPreview(params: UseProjectAutoIconPreviewParams): ProjectAutoIconPreviewState {
@@ -92,28 +93,30 @@ export function useProjectAutoIconPreview(params: UseProjectAutoIconPreviewParam
 }
 
 function RescanButton({ refreshing, onRefresh }: { readonly refreshing: boolean; readonly onRefresh: () => void }) {
+  const { t } = useTranslation('routines');
   return (
     <button type="button" className="mbot-project-auto-icon__btn" data-testid="project-icon-rescan-btn" disabled={refreshing} onClick={onRefresh}>
       <RefreshCw size={11} className={refreshing ? 'mbot-project-auto-icon__spin' : undefined} aria-hidden="true" />
-      <span>{refreshing ? '扫描中…' : '重新扫描'}</span>
+      <span>{refreshing ? t('projects.autoIcon.rescanning') : t('projects.autoIcon.rescan')}</span>
     </button>
   );
 }
 
 function AutoIconPrimaryRow({ manualIcon, meta, refreshing, canRefresh, onRestoreDefault, onRefresh }: ProjectAutoIconBannerProps) {
+  const { t } = useTranslation('routines');
   if (manualIcon !== null) {
-    const defaultSource = meta?.icon ? ` · 默认来源：${meta.source || formatAutoIconKindLabel(meta.kind)}` : '';
+    const defaultSource = meta?.icon ? t('projects.autoIcon.defaultSourceSuffix', { source: meta.source || formatAutoIconKindLabel(meta.kind) }) : '';
     return (
       <div className="mbot-project-auto-icon__row">
-        <span className="mbot-project-auto-icon__text">已使用自定义图标{defaultSource}</span>
+        <span className="mbot-project-auto-icon__text">{t('projects.autoIcon.customIconActive')}{defaultSource}</span>
         <button type="button" className="mbot-project-auto-icon__btn" data-testid="project-icon-restore-default-btn" onClick={onRestoreDefault}>
-          <RotateCcw size={11} aria-hidden="true" /><span>恢复默认</span>
+          <RotateCcw size={11} aria-hidden="true" /><span>{t('projects.autoIcon.restoreDefault')}</span>
         </button>
       </div>
     );
   }
   if (meta?.icon) {
-    const label = `自动识别 · ${formatAutoIconKindLabel(meta.kind)}${meta.source ? ` (${meta.source})` : ''}`;
+    const label = t('projects.autoIcon.autoDetected', { kind: formatAutoIconKindLabel(meta.kind), source: meta.source ? ` (${meta.source})` : '' });
     return (
       <div className="mbot-project-auto-icon__row">
         <span className="mbot-project-auto-icon__lead">
@@ -125,7 +128,7 @@ function AutoIconPrimaryRow({ manualIcon, meta, refreshing, canRefresh, onRestor
   }
   return (
     <div className="mbot-project-auto-icon__row">
-      <span className="mbot-project-auto-icon__text">未扫描到项目内图标，默认显示首字母方块</span>
+      <span className="mbot-project-auto-icon__text">{t('projects.autoIcon.noneFound')}</span>
       {canRefresh ? <RescanButton refreshing={refreshing} onRefresh={onRefresh} /> : null}
     </div>
   );
@@ -135,17 +138,16 @@ function AutoIconCandidateChip(props: {
   readonly meta: ProjectAutoIconMeta; readonly showRescan: boolean; readonly refreshing: boolean;
   readonly onAdoptCandidate: (candidateIcon: string) => void; readonly onRefresh: () => void;
 }) {
+  const { t } = useTranslation('routines');
   const { meta, showRescan, refreshing, onAdoptCandidate, onRefresh } = props;
   return (
     <div className="mbot-project-auto-icon__candidate" data-testid="project-auto-icon-candidate">
       <span className="mbot-project-auto-icon__lead">
         <ProjectAvatar name="GitHub" icon={meta.candidateIcon} size="xs" />
-        <span className="mbot-project-auto-icon__text">发现 GitHub 候选头像{meta.source ? ` (${meta.source})` : ''}</span>
+        <span className="mbot-project-auto-icon__text">{t('projects.autoIcon.candidateFound', { source: meta.source ? ` (${meta.source})` : '' })}</span>
       </span>
       <span className="mbot-project-auto-icon__actions">
-        <button type="button" className="mbot-project-auto-icon__btn mbot-project-auto-icon__btn--accent" data-testid="project-icon-adopt-candidate-btn" onClick={() => onAdoptCandidate(meta.candidateIcon!)}>
-          采用候选
-        </button>
+        <button type="button" className="mbot-project-auto-icon__btn mbot-project-auto-icon__btn--accent" data-testid="project-icon-adopt-candidate-btn" onClick={() => onAdoptCandidate(meta.candidateIcon!)}>{t('projects.autoIcon.adoptCandidate')}</button>
         {showRescan ? <RescanButton refreshing={refreshing} onRefresh={onRefresh} /> : null}
       </span>
     </div>
@@ -153,17 +155,13 @@ function AutoIconCandidateChip(props: {
 }
 
 export function ProjectAutoIconBanner(props: ProjectAutoIconBannerProps) {
+  const { t } = useTranslation('routines');
   const { manualIcon, meta, loading, refreshing, canRefresh, onAdoptCandidate, onRefresh } = props;
   if (loading && !meta) {
     return (
-      <div className="mbot-project-auto-icon" data-testid="project-auto-icon-banner">
-        <div className="mbot-project-auto-icon__row">
-          <span className="mbot-project-auto-icon__lead">
-            <Loader2 size={12} className="mbot-project-auto-icon__spin" aria-hidden="true" />
-            <span className="mbot-project-auto-icon__text">正在扫描项目图标…</span>
-          </span>
-        </div>
-      </div>
+      <div className="mbot-project-auto-icon" data-testid="project-auto-icon-banner"><div className="mbot-project-auto-icon__row">
+        <span className="mbot-project-auto-icon__lead"><Loader2 size={12} className="mbot-project-auto-icon__spin" aria-hidden="true" /><span className="mbot-project-auto-icon__text">{t('projects.autoIcon.scanning')}</span></span>
+      </div></div>
     );
   }
   const hasCandidate = Boolean(meta?.candidate && meta.candidateIcon && manualIcon !== meta.candidateIcon);

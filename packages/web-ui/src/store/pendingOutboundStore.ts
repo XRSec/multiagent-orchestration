@@ -5,6 +5,7 @@
  * Prerequisites: React 19 (useSyncExternalStore), ../types/index.ts, ./daemonStore.ts.
  */
 import { useSyncExternalStore } from 'react';
+import { i18n } from '../i18n/index.ts';
 import { toScopeKey } from '../types/index.ts';
 import type { SendMessageOptions } from './daemonStore.ts';
 
@@ -62,7 +63,7 @@ const EMPTY_CLIENT_MSG_IDS: ReadonlySet<string> = new Set();
 function formatErrorMessage(err: unknown): string {
   if (err instanceof Error && err.message.trim().length > 0) return err.message.trim();
   if (typeof err === 'string' && err.trim().length > 0) return err.trim();
-  return '发送消息失败';
+  return i18n.t('workspace:store.sendMessageFailed');
 }
 
 function buildPendingItem(input: EnqueuePendingOutboundInput): PendingOutboundItem {

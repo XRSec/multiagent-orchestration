@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { i18n } from '../src/i18n/index.ts';
 import {
   BUILTIN_RUNTIME_CAPABILITIES,
   buildAbstractCapabilities,
@@ -140,6 +141,8 @@ test('synthesizeFallbackPartnerDetail and resolvePartnerMenuSummaries preserve m
     'utf8',
   );
   assert.equal(subpageSrc.includes('MbotControlCapabilityGroup'), true);
-  assert.equal(subpageSrc.includes('高权限 · 仅默认对 @default 开启'), true);
-  assert.equal(subpageSrc.includes('启用 MBot 管理控制面'), true);
+  assert.equal(subpageSrc.includes("t('capabilities.mbotControlBadge')"), true);
+  assert.equal(i18n.t('partners:capabilities.mbotControlBadge'), '高权限 · 仅默认对 @default 开启');
+  assert.equal(subpageSrc.includes("t('capabilities.mbotControlAria')"), true);
+  assert.equal(i18n.t('partners:capabilities.mbotControlAria'), '启用 MBot 管理控制面');
 });

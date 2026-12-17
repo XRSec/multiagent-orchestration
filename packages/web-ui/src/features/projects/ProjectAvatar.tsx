@@ -10,14 +10,16 @@ import {
   Flame, Folder, GitBranch, Globe, Layers, Package, Rocket, Shield,
   Sparkles, Terminal, Upload, Wrench, Zap, type LucideIcon,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { listMediaImages, uploadMediaImage } from '../../api/mediaClient.ts';
 import { Button, Input, SegmentedControl } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { ManagedMediaImageRecord } from '../../types/index.ts';
 import { useResolvedMediaUrl } from '../avatar/mediaAvatarCache.ts';
 import {
-  CURATED_PROJECT_EMOJIS, PROJECT_ICON_COLORS, PROJECT_ICON_COLOR_LABELS,
+  CURATED_PROJECT_EMOJIS, PROJECT_ICON_COLORS,
   PROJECT_ICON_SYMBOLS, computeProjectMonogram, formatEmojiIcon, formatSymbolIcon,
-  formatTextIcon, hashProjectColor, isProjectIconColor, parseProjectIcon,
+  formatTextIcon, getProjectIconColorLabel, hashProjectColor, isProjectIconColor, parseProjectIcon,
   resolveProjectColorStyle, type ProjectIconColor, type ProjectIconSymbolName,
 } from './projectIconModel.ts';
 import './projects.css';
@@ -85,6 +87,7 @@ function renderAvatarBody(
 export function ProjectAvatar({
   icon, name, seed, size = 'md', className, title, ariaLabel, onClick,
 }: ProjectAvatarProps) {
+  const { t } = useTranslation('routines');
   const parsed = parseProjectIcon(icon, name, seed);
   const colorStyle = parsed.kind === 'symbol' || parsed.kind === 'text'
     ? resolveProjectColorStyle(parsed.color)
@@ -102,7 +105,8 @@ export function ProjectAvatar({
     return (
       <button
         type="button" className={classes} style={colorStyle}
-        title={title ?? '点击更换项目图标'} aria-label={ariaLabel ?? `更换 ${name || '项目'} 图标`}
+        title={title ?? t('projects.avatar.clickToChangeTitle')}
+        aria-label={ariaLabel ?? t('projects.avatar.changeIconAria', { name: name || t('projects.avatar.defaultProjectName') })}
         onClick={onClick}
       >
         {content}
@@ -119,14 +123,16 @@ export function ProjectAvatar({
 function ColorSwatchStrip({
   selected, onSelect,
 }: { readonly selected: ProjectIconColor; readonly onSelect: (c: ProjectIconColor) => void }) {
+  const { t } = useTranslation('routines');
   return (
-    <div className="mbot-project-picker__swatches" role="radiogroup" aria-label="选择图标配色">
+    <div className="mbot-project-picker__swatches" role="radiogroup" aria-label={t('projects.avatar.chooseColorAria')}>
       {PROJECT_ICON_COLORS.map((c) => {
         const active = selected === c;
+        const colorLabel = getProjectIconColorLabel(c);
         return (
           <button
             key={c} type="button" role="radio" aria-checked={active}
-            aria-label={PROJECT_ICON_COLOR_LABELS[c]} title={PROJECT_ICON_COLOR_LABELS[c]}
+            aria-label={colorLabel} title={colorLabel}
             className={`mbot-project-picker__swatch${active ? ' mbot-project-picker__swatch--active' : ''}`}
             style={resolveProjectColorStyle(c)}
             onClick={() => onSelect(c)}
@@ -146,6 +152,7 @@ function SymbolPickerTab({
   readonly fallbackColor: ProjectIconColor;
   readonly onChangeIcon: (next: string | null) => void;
 }) {
+  const { t } = useTranslation('routines');
   const activeColor: ProjectIconColor = parsed.kind === 'symbol' && isProjectIconColor(parsed.color)
     ? parsed.color : fallbackColor;
   const activeSymbol: ProjectIconSymbolName = parsed.kind === 'symbol' ? parsed.symbolName : 'Folder';
@@ -159,7 +166,7 @@ function SymbolPickerTab({
           const active = parsed.kind === 'symbol' && parsed.symbolName === sym;
           return (
             <button
-              key={sym} type="button" title={sym} aria-label={`图标 ${sym}`}
+              key={sym} type="button" title={sym} aria-label={t('projects.avatar.symbolAria', { symbol: sym })}
               className={`mbot-project-picker__cell${active ? ' mbot-project-picker__cell--active' : ''}`}
               onClick={() => onChangeIcon(formatSymbolIcon(sym, activeColor))}
             >
@@ -175,6 +182,7 @@ function SymbolPickerTab({
 function EmojiPickerTab({
   currentEmoji, onChangeIcon,
 }: { readonly currentEmoji: string; readonly onChangeIcon: (next: string | null) => void }) {
+  const { t } = useTranslation('routines');
   const [draft, setDraft] = useState(currentEmoji);
   return (
     <div className="mbot-project-picker__panel" data-testid="project-icon-tab-emoji">
@@ -191,14 +199,14 @@ function EmojiPickerTab({
       </div>
       <div className="mbot-project-picker__inline-row">
         <Input
-          size="sm" value={draft} placeholder="输入任意 Emoji" aria-label="自定义 Emoji"
+          size="sm" value={draft} placeholder={t('projects.avatar.emojiPlaceholder')} aria-label={t('projects.avatar.customEmojiAria')}
           onChange={(e) => setDraft(e.target.value)}
         />
         <Button
           variant="secondary" size="sm" disabled={!draft.trim()}
           onClick={() => onChangeIcon(formatEmojiIcon(draft))}
         >
-          应用
+          {t('projects.avatar.apply')}
         </Button>
       </div>
     </div>
@@ -213,6 +221,7 @@ function TextMonogramTab({
   readonly fallbackColor: ProjectIconColor;
   readonly onChangeIcon: (next: string | null) => void;
 }) {
+  const { t } = useTranslation('routines');
   const activeColor: ProjectIconColor = parsed.kind === 'text' && isProjectIconColor(parsed.color)
     ? parsed.color : fallbackColor;
   const activeText = parsed.kind === 'text' ? parsed.text : computeProjectMonogram(projectName);
@@ -222,10 +231,10 @@ function TextMonogramTab({
       <ColorSwatchStrip selected={activeColor} onSelect={(c) => onChangeIcon(formatTextIcon(activeText, c))} />
       <div className="mbot-project-picker__inline-row">
         <Input
-          size="sm" value={activeText} maxLength={4} placeholder="1-2 个字符" aria-label="字母缩写"
+          size="sm" value={activeText} maxLength={4} placeholder={t('projects.avatar.monogramPlaceholder')} aria-label={t('projects.avatar.monogramAria')}
           onChange={(e) => onChangeIcon(formatTextIcon(e.target.value, activeColor))}
         />
-        <Button variant="ghost" size="sm" onClick={() => onChangeIcon(null)}>恢复默认</Button>
+        <Button variant="ghost" size="sm" onClick={() => onChangeIcon(null)}>{t('projects.avatar.restoreDefault')}</Button>
       </div>
     </div>
   );
@@ -239,7 +248,7 @@ function readFileAsBase64(file: File): Promise<string> {
       const comma = result.indexOf(',');
       resolve(comma >= 0 ? result.slice(comma + 1) : result);
     };
-    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onerror = () => reject(new Error(i18n.t('routines:projects.avatar.readImageFailed')));
     reader.readAsDataURL(file);
   });
 }
@@ -279,6 +288,7 @@ function useMediaPickerState(baseUrl?: string, onChangeIcon?: (next: string | nu
 function MediaPickerTab({
   currentUri, baseUrl, onChangeIcon,
 }: { readonly currentUri: string; readonly baseUrl?: string; readonly onChangeIcon: (next: string | null) => void }) {
+  const { t } = useTranslation('routines');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const { images, busy, err, uploadFile } = useMediaPickerState(baseUrl, onChangeIcon);
 
@@ -294,7 +304,7 @@ function MediaPickerTab({
         <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={handleFileChange} />
         <Button variant="secondary" size="sm" disabled={busy} onClick={() => fileRef.current?.click()}>
           <Upload size={13} aria-hidden="true" />
-          <span>{busy ? '上传中…' : '上传图片'}</span>
+          <span>{busy ? t('projects.avatar.uploading') : t('projects.avatar.uploadImage')}</span>
         </Button>
         {err ? <span className="mbot-project-picker__error">{err}</span> : null}
       </div>
@@ -311,18 +321,11 @@ function MediaPickerTab({
           ))}
         </div>
       ) : (
-        <p className="mbot-project-picker__hint">支持 PNG / JPG / WebP，或点击上方上传。</p>
+        <p className="mbot-project-picker__hint">{t('projects.avatar.mediaHint')}</p>
       )}
     </div>
   );
 }
-
-const PICKER_TABS: ReadonlyArray<{ value: ProjectIconTab; label: string }> = [
-  { value: 'symbol', label: '图标' },
-  { value: 'emoji', label: 'Emoji' },
-  { value: 'text', label: '字母' },
-  { value: 'media', label: '图片' },
-];
 
 export function resolveInitialProjectIconTab(icon?: string | null): ProjectIconTab {
   const parsed = parseProjectIcon(icon, 'P');
@@ -341,13 +344,20 @@ export function ProjectIconPickerPanel({
   readonly baseUrl?: string;
   readonly onChangeIcon: (next: string | null) => void;
 }) {
+  const { t } = useTranslation('routines');
   const [tab, setTab] = useState<ProjectIconTab>(() => resolveInitialProjectIconTab(icon));
   const parsed = parseProjectIcon(icon, projectName, seed);
   const fallbackColor = hashProjectColor(seed || projectName || 'project');
+  const pickerTabs: ReadonlyArray<{ value: ProjectIconTab; label: string }> = [
+    { value: 'symbol', label: t('projects.avatar.tabs.symbol') },
+    { value: 'emoji', label: t('projects.avatar.tabs.emoji') },
+    { value: 'text', label: t('projects.avatar.tabs.text') },
+    { value: 'media', label: t('projects.avatar.tabs.media') },
+  ];
 
   return (
     <div className="mbot-project-picker" data-testid="project-icon-picker">
-      <SegmentedControl options={PICKER_TABS} value={tab} onChange={setTab} size="xs" fullWidth ariaLabel="项目图标类型" />
+      <SegmentedControl options={pickerTabs} value={tab} onChange={setTab} size="xs" fullWidth ariaLabel={t('projects.avatar.pickerAria')} />
       {tab === 'symbol' ? <SymbolPickerTab parsed={parsed} fallbackColor={fallbackColor} onChangeIcon={onChangeIcon} /> : null}
       {tab === 'emoji' ? <EmojiPickerTab currentEmoji={parsed.kind === 'emoji' ? parsed.emoji : ''} onChangeIcon={onChangeIcon} /> : null}
       {tab === 'text' ? <TextMonogramTab parsed={parsed} projectName={projectName} fallbackColor={fallbackColor} onChangeIcon={onChangeIcon} /> : null}

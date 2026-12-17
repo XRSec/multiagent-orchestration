@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../chat/trajectoryModel.ts.
  */
 import type { ActiveBgTaskDiagnostic } from '../../api/agySubagentClient.ts';
+import { i18n } from '../../i18n/index.ts';
 import { buildManagedHarnessPaneEntry } from '../../store/daemonStoreManagedHarness.ts';
 import {
   extractHistoricalTrajectory,
@@ -172,7 +173,7 @@ function buildSubagentItem(
       : (parseTimestampMs(call.subagent?.completedAt) ?? completedFromDuration ?? ctx.fallbackFinishedAtMs);
   const rawPrompt = summary.promptPreview?.trim() ?? '';
   const useRoleTitle = Boolean(summary.roleLabel && (!rawPrompt || /^<task_brief>|JOB_ID\s*&/i.test(rawPrompt)));
-  const title = (useRoleTitle ? summary.roleLabel : rawPrompt) || summary.roleLabel || '子代理任务';
+  const title = (useRoleTitle ? summary.roleLabel : rawPrompt) || summary.roleLabel || i18n.t('workspace:tasks.defaultSubagentTitle');
   const liveAction =
     status === 'running' && call.subagent?.toolCalls
       ? resolveLiveActionTitle(call.subagent.toolCalls as readonly NormalizedToolCall[])
@@ -204,7 +205,7 @@ function buildCommandItem(
   const desc = pickArgString(call.arguments, DESCRIPTION_ARG_KEYS);
   const status = resolveCallStatus(call.status, ctx.turnStatus);
   const outputText = formatToolOutputPreview(call.output, 8000);
-  const title = truncateLine(desc || command || call.toolName || '命令执行', 96);
+  const title = truncateLine(desc || command || call.toolName || i18n.t('workspace:tasks.defaultCommandTitle'), 96);
 
   return {
     id: call.toolCallId,
@@ -357,7 +358,7 @@ function collectFromManagedRuns(
     items.push({
       id: `managed:${run.runId}`,
       kind: 'subagent',
-      title: title || '托管子 Harness',
+      title: title || i18n.t('workspace:tasks.defaultManagedTitle'),
       status,
       ...(liveAction ? { liveAction } : {}),
       ...(outputText ? { outputText } : {}),
@@ -403,7 +404,7 @@ function collectFromHandoffs(
     items.push({
       id: `handoff:${h.handoffId}`,
       kind: 'handoff',
-      title: truncateLine(h.objective, 96) || `交接给 ${h.toPartnerId}`,
+      title: truncateLine(h.objective, 96) || i18n.t('workspace:tasks.handoffToTitle', { partner: h.toPartnerId }),
       status,
       role: h.toPartnerId,
       ...(h.resultSummary ? { outputText: h.resultSummary } : {}),
@@ -461,38 +462,4 @@ export function collectConversationBackgroundTasks(params: CollectBackgroundTask
   };
 }
 
-function matchesSearchTerms(item: BackgroundTaskItem, terms: readonly string[]): boolean {
-  const haystack = [
-    item.title,
-    item.command,
-    item.role,
-    item.model,
-    item.resolvedModel,
-    item.harness,
-    item.status,
-    item.description,
-    item.liveAction,
-    item.brokerManaged ? 'broker 托管' : '',
-  ]
-    .filter((v): v is string => Boolean(v))
-    .join(' ')
-    .toLowerCase();
-  return terms.every((term) => haystack.includes(term));
-}
-
-export function filterBackgroundTasks(summary: BackgroundTasksSummary, query: string): BackgroundTasksSummary {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return summary;
-  const running = summary.running.filter((item) => matchesSearchTerms(item, terms));
-  const finished = summary.finished.filter((item) => matchesSearchTerms(item, terms));
-  return {
-    running,
-    finished,
-    totalCount: running.length + finished.length,
-    runningCount: running.length,
-  };
-}
-
-export function countRunningBackgroundTasks(summary: BackgroundTasksSummary): number {
-  return summary.runningCount;
-}
+export { countRunningBackgroundTasks, filterBackgroundTasks } from './backgroundTasksFilter.ts';

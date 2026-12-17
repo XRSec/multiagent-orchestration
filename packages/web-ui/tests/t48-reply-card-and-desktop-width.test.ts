@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { i18n } from '../src/i18n/index.ts';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WEB_UI_SRC = path.resolve(TEST_DIR, '../src');
@@ -164,10 +165,12 @@ test('T48 Suite 3: Settings 3-column 2-independent-scroll split and PartnerModel
 
   const passiveBarOverride = extractRuleBody(partnerModelCss, '.mbot-pmodel-page .mbot-sr-partner-passive-bar');
   assert.ok(passiveBarOverride.includes('margin-left: 0'), 'partnerModel.css must zero out SmartRoutes 38px indent');
-  assert.ok(partnerModelTsx.includes('>模型档位</span>'), 'PartnerModelSubpage must keep clean 模型档位 label');
-  assert.ok(partnerModelTsx.includes('>备选降级模型链</span>'), 'PartnerModelSubpage must keep clean 备选降级模型链 label');
-  assert.equal(/模型档位\s*\(modelTier\)/.test(partnerModelTsx), false, 'PartnerModelSubpage must omit raw (modelTier) suffix');
-  assert.equal(/备选降级模型链\s*\(fallbackModels\)/.test(partnerModelTsx), false, 'PartnerModelSubpage must omit raw (fallbackModels) suffix');
+  assert.ok(partnerModelTsx.includes("{t('model.tierLabel')}</span>"), 'PartnerModelSubpage must keep clean 模型档位 label');
+  assert.equal(i18n.t('partners:model.tierLabel'), '模型档位');
+  assert.ok(partnerModelTsx.includes("{t('model.fallbackChainTitle')}</span>"), 'PartnerModelSubpage must keep clean 备选降级模型链 label');
+  assert.equal(i18n.t('partners:model.fallbackChainTitle'), '备选降级模型链');
+  assert.equal(/模型档位\s*\(modelTier\)/.test(i18n.t('partners:model.tierLabel')), false, 'PartnerModelSubpage must omit raw (modelTier) suffix');
+  assert.equal(/备选降级模型链\s*\(fallbackModels\)/.test(i18n.t('partners:model.fallbackChainTitle')), false, 'PartnerModelSubpage must omit raw (fallbackModels) suffix');
 
   const passiveSelect = extractRuleBody(smartRoutesCss, '.mbot-sr-passive-select');
   const passiveSelectDark = extractRuleBody(smartRoutesCss, "[data-theme='dark'] .mbot-sr-passive-select");

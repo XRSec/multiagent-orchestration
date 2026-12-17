@@ -4,8 +4,10 @@
  * Exports/Usage: Export PartnerCard and PartnerCardProps from './PartnerCard.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../types/index.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { BookOpen, CopyPlus, MessageSquare, Plug, Settings2, Sparkles, Trash2, Wrench } from 'lucide-react';
 import { Badge, Button, Tooltip } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import {
   extractSmartRouteId,
@@ -36,6 +38,18 @@ interface PartnerModelDisplay {
   readonly tooltip: string;
 }
 
+function resolveRouteModelDisplay(
+  routeId: string,
+  smartRoutes: readonly SmartRouteRecord[],
+): PartnerModelDisplay {
+  const route = smartRoutes.find((r) => r.id === routeId);
+  const routeName = route?.name.trim() || routeId;
+  const tooltip = route
+    ? i18n.t('partners:card.smartRouteTooltipWithCount', { name: routeName, count: route.sources.length })
+    : i18n.t('partners:card.smartRouteTooltip', { name: routeName });
+  return { label: `✨ ${routeName}`, isRoute: true, isInherit: false, tooltip };
+}
+
 function resolvePartnerModelDisplay(
   partner: RegisteredPartnerRecord,
   smartRoutes: readonly SmartRouteRecord[],
@@ -44,29 +58,25 @@ function resolvePartnerModelDisplay(
   const rawModel = (partner.defaultModel ?? partner.model ?? '').trim();
   if (rawModel) {
     const routeId = extractSmartRouteId(rawModel);
-    if (routeId) {
-      const route = smartRoutes.find((r) => r.id === routeId);
-      const routeName = route?.name.trim() || routeId;
-      const sourceCount = route?.sources.length ?? 0;
-      const tooltip = route
-        ? `智能路由 · ${routeName}（${sourceCount} 个按序来源）`
-        : `智能路由 · ${routeName}`;
-      return { label: `✨ ${routeName}`, isRoute: true, isInherit: false, tooltip };
-    }
+    if (routeId) return resolveRouteModelDisplay(routeId, smartRoutes);
     const matched = modelsCatalog.find((m) => m.id === rawModel);
-    const modelLabel = matched?.name.trim() || rawModel;
-    return { label: modelLabel, isRoute: false, isInherit: false, tooltip: `绑定模型 · ${rawModel}` };
+    return {
+      label: matched?.name.trim() || rawModel,
+      isRoute: false,
+      isInherit: false,
+      tooltip: i18n.t('partners:card.boundModelTooltip', { model: rawModel }),
+    };
   }
   const spec = resolvePartnerLaunchSpec(partner);
   if (partner.modelTier && partner.modelTier !== 'inherit') {
     return {
-      label: `跟随会话 · ${spec.modelTierLabel}`,
+      label: i18n.t('partners:card.followSessionTierLabel', { tier: spec.modelTierLabel }),
       isRoute: false,
       isInherit: true,
-      tooltip: `未绑定固定模型，默认档位 ${spec.modelTierLabel}`,
+      tooltip: i18n.t('partners:card.followSessionTierTooltip', { tier: spec.modelTierLabel }),
     };
   }
-  return { label: '跟随会话模型', isRoute: false, isInherit: true, tooltip: '未绑定固定模型，跟随当前会话选择' };
+  return { label: i18n.t('partners:card.followSessionModel'), isRoute: false, isInherit: true, tooltip: i18n.t('partners:card.followSessionTooltip') };
 }
 
 function CapabilityCountPill({
@@ -78,8 +88,9 @@ function CapabilityCountPill({
   label: string;
   items: readonly string[];
 }) {
+  const { t } = useTranslation('partners');
   const Icon = icon === 'skills' ? Sparkles : icon === 'mcp' ? Plug : Wrench;
-  const tip = items.length > 0 ? `${label}: ${items.join(', ')}` : `${label}: 暂未挂载`;
+  const tip = items.length > 0 ? `${label}: ${items.join(', ')}` : `${label}: ${t('card.notMounted')}`;
   return (
     <Tooltip content={tip}>
       <span className="mbot-partner-card__cap-pill" aria-label={`${label} ${items.length}`}>
@@ -101,6 +112,7 @@ function PartnerCardHeader({
   displayId: string;
   isDefaultAgent: boolean;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <header className="mbot-partner-card__head">
       <div className="mbot-partner-card__identity-row">
@@ -116,11 +128,11 @@ function PartnerCardHeader({
           <div className="mbot-partner-card__title-line">
             <h3 className="mbot-partner-card__name">{displayName}</h3>
             {isDefaultAgent ? (
-              <Badge tone="accent" size="xs">默认</Badge>
+              <Badge tone="accent" size="xs">{t('card.defaultBadge')}</Badge>
             ) : partner.guideOnly ? (
-              <Badge tone="outline" size="xs">参考模板 · 不可选用</Badge>
+              <Badge tone="outline" size="xs">{t('card.guideOnlyBadge')}</Badge>
             ) : partner.readOnly ? (
-              <Badge tone="outline" size="xs">内置</Badge>
+              <Badge tone="outline" size="xs">{t('card.builtinBadge')}</Badge>
             ) : null}
           </div>
           <span className="mbot-partner-card__id">@{displayId}</span>
@@ -138,23 +150,24 @@ function PartnerCardActions({ partner, isReadOnly, startingChat, onStartDm, onEd
   onEditPartner?: (partner: RegisteredPartnerRecord) => void;
   onClone?: () => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-partner-card__actions">
       {onEditPartner ? (
         <Button variant="secondary" size="sm" onClick={() => onEditPartner(partner)}>
           <Settings2 size={13} />
-          <span>{isReadOnly ? '查看' : '配置'}</span>
+          <span>{isReadOnly ? t('card.inspect') : t('card.configure')}</span>
         </Button>
       ) : null}
       {!partner.guideOnly ? (
         <Button variant="cta" size="sm" loading={startingChat} onClick={() => onStartDm(partner)}>
           <MessageSquare size={13} />
-          <span>对话</span>
+          <span>{t('card.chat')}</span>
         </Button>
       ) : onClone ? (
         <Button variant="primary" size="sm" onClick={onClone}>
           <CopyPlus size={13} />
-          <span>克隆为可用伙伴</span>
+          <span>{t('card.cloneToUsable')}</span>
         </Button>
       ) : null}
     </div>
@@ -162,6 +175,7 @@ function PartnerCardActions({ partner, isReadOnly, startingChat, onStartDm, onEd
 }
 
 function PartnerCardFooter(props: Omit<PartnerCardProps, 'actionError'> & { displayName: string }) {
+  const { t } = useTranslation('partners');
   const { partner, displayName, startingChat, onStartDm, onOpenSoul, onEditPartner, onDeletePartner, onClone } = props;
   const isReadOnly = Boolean(partner.readOnly || partner.guideOnly);
   const canDelete = !partner.guideOnly && isCustomDeletablePartner(partner);
@@ -170,7 +184,7 @@ function PartnerCardFooter(props: Omit<PartnerCardProps, 'actionError'> & { disp
     <footer className="mbot-partner-card__footer">
       <div className="mbot-partner-card__footer-meta">
         {onOpenSoul ? (
-          <Tooltip content="查看 SOUL.md 宪章与运行时信息">
+          <Tooltip content={t('card.viewSoulTooltip')}>
             <Button variant="ghost" size="xs" onClick={() => onOpenSoul(partner)}>
               <BookOpen size={13} />
               <span>SOUL.md</span>
@@ -178,8 +192,8 @@ function PartnerCardFooter(props: Omit<PartnerCardProps, 'actionError'> & { disp
           </Tooltip>
         ) : null}
         {canDelete && onDeletePartner ? (
-          <Tooltip content={`删除伙伴 ${displayName}`}>
-            <Button variant="ghost" size="xs" iconOnly className="mbot-partner-card__delete-btn" aria-label={`删除伙伴 ${displayName}`} onClick={() => onDeletePartner(partner)}>
+          <Tooltip content={t('panel.deletePartnerAria', { name: displayName })}>
+            <Button variant="ghost" size="xs" iconOnly className="mbot-partner-card__delete-btn" aria-label={t('panel.deletePartnerAria', { name: displayName })} onClick={() => onDeletePartner(partner)}>
               <Trash2 size={13} />
             </Button>
           </Tooltip>
@@ -191,6 +205,7 @@ function PartnerCardFooter(props: Omit<PartnerCardProps, 'actionError'> & { disp
 }
 
 export function PartnerCard(props: PartnerCardProps) {
+  const { t } = useTranslation('partners');
   const { partner, actionError } = props;
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
@@ -208,7 +223,7 @@ export function PartnerCard(props: PartnerCardProps) {
         isDefaultAgent={spec.isDefaultAgent}
       />
 
-      <p className="mbot-partner-card__desc">{partner.description || '暂无伙伴职责描述。'}</p>
+      <p className="mbot-partner-card__desc">{partner.description || t('card.emptyDescription')}</p>
 
       <div className="mbot-partner-card__meta-row">
         <Tooltip content={modelDisplay.tooltip}>
@@ -223,7 +238,7 @@ export function PartnerCard(props: PartnerCardProps) {
           <CapabilityCountPill icon="skills" label="Skills" items={partner.skills} />
           <CapabilityCountPill icon="mcp" label="MCP" items={partner.mcpServers} />
           {partner.allowedTools.length > 0 ? (
-            <CapabilityCountPill icon="tools" label="工具" items={partner.allowedTools} />
+            <CapabilityCountPill icon="tools" label={t('card.toolsLabel')} items={partner.allowedTools} />
           ) : null}
         </div>
       </div>

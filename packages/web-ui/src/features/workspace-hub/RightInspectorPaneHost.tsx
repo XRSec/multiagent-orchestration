@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../chat/GroupSettingsDrawer.tsx, ../partners/PartnerSettingsDrawer.tsx.
  */
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 import { GroupSettingsDrawer } from '../chat/GroupSettingsDrawer.tsx';
@@ -55,6 +56,7 @@ function RightInspectorBody({
 }
 
 export function RightInspectorPaneHost() {
+  const { t } = useTranslation('workspace');
   const target = useRightInspectorTarget();
   const activeConversationId = useDaemonStore((s) => s.activeConversationId);
   const conversations = useDaemonStore((s) => s.conversations);
@@ -70,7 +72,7 @@ export function RightInspectorPaneHost() {
   return (
     <aside
       className="mbot-right-inspector-pane"
-      aria-label={target.kind === 'group-settings' ? '群聊设置面板' : '伙伴配置面板'}
+      aria-label={target.kind === 'group-settings' ? t('hub.groupSettingsPanelAria') : t('hub.partnerSettingsPanelAria')}
       data-testid="right-inspector-pane-host"
       data-inspector-kind={target.kind}
     >

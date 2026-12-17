@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ../model-selector/index.ts, ./partnerEditorModel.ts, ./partnerSoulMarkdown.ts.
  */
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Badge,
   Button,
@@ -19,13 +20,6 @@ import { AvatarPickerDialog, EntityAvatar } from '../avatar/index.ts';
 import { PERMISSION_MODE_META } from '../model-selector/index.ts';
 import { countSoulMetrics, isDefaultPartnerId, type PartnerEditorDraft } from './partnerEditorModel.ts';
 import { parseSoulMarkdown, tokenizeSoulInline, type SoulBlock } from './partnerSoulMarkdown.ts';
-
-const PERM_OPTIONS: readonly SegmentedOption<PermissionMode>[] = [
-  { value: 'default', label: PERMISSION_MODE_META.default.label },
-  { value: 'accept-edits', label: PERMISSION_MODE_META['accept-edits'].label },
-  { value: 'auto', label: PERMISSION_MODE_META.auto.label },
-  { value: 'bypass', label: PERMISSION_MODE_META.bypass.label },
-];
 
 function renderSoulInline(text: string): ReactNode {
   return tokenizeSoulInline(text).map((tok, i) => {
@@ -55,18 +49,19 @@ function renderSoulBlock(block: SoulBlock, idx: number): ReactNode {
 }
 
 function ProfileBanner({ readOnly, isDefault, onClone }: { readonly readOnly: boolean; readonly isDefault: boolean; readonly onClone: () => void }) {
+  const { t } = useTranslation('partners');
   if (readOnly) {
     return (
       <div className="mbot-pedit-readonly-banner">
-        <span>该伙伴为系统内置只读伙伴；可克隆为自定义伙伴后再编辑。</span>
-        <Button type="button" variant="secondary" size="xs" onClick={onClone}>克隆新建</Button>
+        <span>{t('profile.readonlyBanner')}</span>
+        <Button type="button" variant="secondary" size="xs" onClick={onClone}>{t('profile.cloneCreate')}</Button>
       </div>
     );
   }
   if (!isDefault) return null;
   return (
     <div className="mbot-pedit-readonly-banner" role="note">
-      <span>默认伙伴 (@default) 的资料与 SOUL.md 可跨引擎定制，但不可删除。</span>
+      <span>{t('profile.defaultBanner')}</span>
     </div>
   );
 }
@@ -81,15 +76,16 @@ function PartnerAvatarFieldRow({
   readonly readOnly: boolean;
   readonly onOpenPicker: () => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-avatar-field-row">
       <EntityAvatar id={avatarId} name={avatarName} avatar={avatar} avatarColor={avatarColor} size="lg" onClick={readOnly ? undefined : onOpenPicker} />
       <div className="mbot-avatar-field-row__meta">
-        <span className="mbot-avatar-field-row__title">伙伴头像</span>
-        <span className="mbot-avatar-field-row__hint">支持内置矢量图标、共享图片库裁剪复用或 Emoji</span>
+        <span className="mbot-avatar-field-row__title">{t('profile.avatarTitle')}</span>
+        <span className="mbot-avatar-field-row__hint">{t('profile.avatarHint')}</span>
       </div>
       {!readOnly ? (
-        <Button type="button" variant="secondary" size="xs" data-testid="partner-change-avatar-btn" onClick={onOpenPicker}>更换头像</Button>
+        <Button type="button" variant="secondary" size="xs" data-testid="partner-change-avatar-btn" onClick={onOpenPicker}>{t('profile.changeAvatar')}</Button>
       ) : null}
     </div>
   );
@@ -101,6 +97,7 @@ function ProfileBasicCard({ draft, displayId, readOnly, onPatch }: {
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   const [pickerOpen, setPickerOpen] = useState(false);
   const avatarId = draft.id || 'partner-preview';
   const avatarName = draft.name || displayId || 'P';
@@ -109,21 +106,21 @@ function ProfileBasicCard({ draft, displayId, readOnly, onPatch }: {
       <PartnerAvatarFieldRow avatarId={avatarId} avatarName={avatarName} avatar={draft.avatar} avatarColor={draft.avatarColor} readOnly={readOnly} onOpenPicker={() => setPickerOpen(true)} />
       <div className="mbot-pedit-grid-2">
         <div className="mbot-pedit-field">
-          <label className="mbot-pedit-label">伙伴显示名称 *</label>
-          <Input size="sm" value={draft.name} disabled={readOnly} aria-label="伙伴显示名称" onChange={(e) => onPatch({ name: e.target.value })} />
+          <label className="mbot-pedit-label">{t('profile.displayNameRequired')}</label>
+          <Input size="sm" value={draft.name} disabled={readOnly} aria-label={t('profile.displayNameAria')} onChange={(e) => onPatch({ name: e.target.value })} />
         </div>
         <div className="mbot-pedit-field">
-          <label className="mbot-pedit-label">伙伴标识 ID</label>
-          <Input size="sm" value={displayId} disabled aria-label="伙伴标识 ID" />
+          <label className="mbot-pedit-label">{t('profile.partnerIdLabel')}</label>
+          <Input size="sm" value={displayId} disabled aria-label={t('profile.partnerIdLabel')} />
         </div>
       </div>
       <div className="mbot-pedit-field">
-        <label className="mbot-pedit-label">职责简介</label>
-        <Textarea rows={3} value={draft.description} disabled={readOnly} placeholder="一句话概括该伙伴的专长与协作定位…" aria-label="伙伴职责简介" onChange={(e) => onPatch({ description: e.target.value })} />
+        <label className="mbot-pedit-label">{t('profile.descriptionLabel')}</label>
+        <Textarea rows={3} value={draft.description} disabled={readOnly} placeholder={t('profile.descriptionPlaceholder')} aria-label={t('profile.descriptionAria')} onChange={(e) => onPatch({ description: e.target.value })} />
       </div>
       <div className="mbot-pedit-field">
-        <label className="mbot-pedit-label">分类标签 (tags，逗号分隔)</label>
-        <Input size="sm" value={draft.tagsText} disabled={readOnly} placeholder="例如 review, frontend, research" aria-label="分类标签" onChange={(e) => onPatch({ tagsText: e.target.value })} />
+        <label className="mbot-pedit-label">{t('profile.tagsLabel')}</label>
+        <Input size="sm" value={draft.tagsText} disabled={readOnly} placeholder={t('profile.tagsPlaceholder')} aria-label={t('profile.tagsAria')} onChange={(e) => onPatch({ tagsText: e.target.value })} />
       </div>
       <AvatarPickerDialog
         open={pickerOpen} mode="partner" entityId={avatarId} entityName={avatarName}
@@ -139,21 +136,28 @@ function ProfileRoleCard({ draft, readOnly, onPatch }: {
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
+  const permOptions: readonly SegmentedOption<PermissionMode>[] = [
+    { value: 'default', label: PERMISSION_MODE_META.default.label },
+    { value: 'accept-edits', label: PERMISSION_MODE_META['accept-edits'].label },
+    { value: 'auto', label: PERMISSION_MODE_META.auto.label },
+    { value: 'bypass', label: PERMISSION_MODE_META.bypass.label },
+  ];
   return (
     <div className="mbot-pedit-section">
       <div className="mbot-pedit-field">
-        <label className="mbot-pedit-label">默认会话权限档位</label>
-        <SegmentedControl size="xs" ariaLabel="伙伴默认权限档位" options={PERM_OPTIONS} value={draft.defaultPermissionMode} onChange={(mode) => !readOnly && onPatch({ defaultPermissionMode: mode })} />
+        <label className="mbot-pedit-label">{t('profile.defaultPermissionLabel')}</label>
+        <SegmentedControl size="xs" ariaLabel={t('profile.defaultPermissionAria')} options={permOptions} value={draft.defaultPermissionMode} onChange={(mode) => !readOnly && onPatch({ defaultPermissionMode: mode })} />
         <span className="mbot-pedit-hint">{PERMISSION_MODE_META[draft.defaultPermissionMode].hint}</span>
       </div>
       <div className="mbot-pedit-role-switches">
         <label className="mbot-pedit-switch-item">
-          <Switch checked={draft.mainAgent} disabled={readOnly} ariaLabel="允许作为主会话智能体" onCheckedChange={(v) => onPatch({ mainAgent: v })} />
-          <span>主会话智能体 (mainAgent)</span>
+          <Switch checked={draft.mainAgent} disabled={readOnly} ariaLabel={t('profile.mainAgentAria')} onCheckedChange={(v) => onPatch({ mainAgent: v })} />
+          <span>{t('profile.mainAgentLabel')}</span>
         </label>
         <label className="mbot-pedit-switch-item">
-          <Switch checked={draft.subagent} disabled={readOnly} ariaLabel="允许作为被委派子智能体" onCheckedChange={(v) => onPatch({ subagent: v })} />
-          <span>允许子智能体委派 (subagent)</span>
+          <Switch checked={draft.subagent} disabled={readOnly} ariaLabel={t('profile.subagentAria')} onCheckedChange={(v) => onPatch({ subagent: v })} />
+          <span>{t('profile.subagentLabel')}</span>
         </label>
       </div>
     </div>
@@ -181,6 +185,7 @@ export function PartnerPersonalitySubpage({ soulMarkdown, readOnly, onChange }: 
   readonly readOnly: boolean;
   readonly onChange: (next: string) => void;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const [viewMode, setViewMode] = useState<'edit' | 'preview'>(readOnly ? 'preview' : 'edit');
   const stats = countSoulMetrics(soulMarkdown);
   const blocks = parseSoulMarkdown(soulMarkdown);
@@ -190,19 +195,19 @@ export function PartnerPersonalitySubpage({ soulMarkdown, readOnly, onChange }: 
       <div className="mbot-pedit-section">
         <div className="mbot-pedit-section__head">
           <div className="mbot-pedit-section__title-wrap">
-            <span className="mbot-pedit-section__title">SOUL.md 角色宪章与说话习惯</span>
-            <Badge tone="outline" size="xs" mono>{`${stats.lines} 行 · ${stats.chars} 字符`}</Badge>
+            <span className="mbot-pedit-section__title">{t('personality.title')}</span>
+            <Badge tone="outline" size="xs" mono>{t('personality.metricsBadge', { lines: stats.lines, chars: stats.chars })}</Badge>
           </div>
-          <SegmentedControl size="xs" ariaLabel="SOUL.md 视图模式" options={[{ value: 'edit', label: '编辑' }, { value: 'preview', label: '预览' }]} value={viewMode} onChange={setViewMode} />
+          <SegmentedControl size="xs" ariaLabel={t('personality.viewModeAria')} options={[{ value: 'edit', label: t('common:edit') }, { value: 'preview', label: t('personality.preview') }]} value={viewMode} onChange={setViewMode} />
         </div>
         {viewMode === 'edit' ? (
           <div className="mbot-soul-editor">
-            <div className="mbot-soul-editor__bar"><span>SOUL.md</span><span className="mbot-soul-editor__stats">{readOnly ? '只读' : '可独立保存'}</span></div>
-            <textarea className="mbot-soul-editor__textarea" style={{ minHeight: 320 }} value={soulMarkdown} readOnly={readOnly} spellCheck={false} aria-label="性格与说话习惯 SOUL.md 编辑器" placeholder="# 伙伴性格、语言风格与硬性工作原则…" onChange={(e) => onChange(e.target.value)} />
+            <div className="mbot-soul-editor__bar"><span>SOUL.md</span><span className="mbot-soul-editor__stats">{readOnly ? t('personality.readOnly') : t('personality.independentSave')}</span></div>
+            <textarea className="mbot-soul-editor__textarea" style={{ minHeight: 320 }} value={soulMarkdown} readOnly={readOnly} spellCheck={false} aria-label={t('personality.editorAria')} placeholder={t('personality.editorPlaceholder')} onChange={(e) => onChange(e.target.value)} />
           </div>
         ) : (
           <div className="mbot-cindy-soul-preview">
-            {blocks.length === 0 ? <div className="mbot-pedit-hint">尚未编写 SOUL.md 内容。</div> : blocks.map((block, idx) => renderSoulBlock(block, idx))}
+            {blocks.length === 0 ? <div className="mbot-pedit-hint">{t('personality.emptyPreview')}</div> : blocks.map((block, idx) => renderSoulBlock(block, idx))}
           </div>
         )}
       </div>

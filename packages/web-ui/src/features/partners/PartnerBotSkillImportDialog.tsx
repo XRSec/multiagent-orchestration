@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../composer/composerSkills.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Download, Plus } from 'lucide-react';
 import { Badge, Button, Dialog, Input, SegmentedControl, Textarea } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { DiscoveredSkillSummary } from '../../types/index.ts';
 import { formatSkillSourceBadge } from '../composer/composerSkills.ts';
@@ -39,8 +41,9 @@ function DiscoveredSkillImportList({
   readonly busyId: string | null;
   readonly onImport: (skill: DiscoveredSkillSummary) => void;
 }) {
+  const { t } = useTranslation('partners');
   if (items.length === 0) {
-    return <div className="mbot-pedit-hint">暂未发现可导入的本地技能；可切换到「新建 Bot 技能」直接编写 SKILL.md。</div>;
+    return <div className="mbot-pedit-hint">{t('botSkillDialog.emptyDiscovered')}</div>;
   }
   return (
     <div className="mbot-bot-import-list">
@@ -64,7 +67,7 @@ function DiscoveredSkillImportList({
             disabled={busyId !== null}
             onClick={() => onImport(skill)}
           >
-            <Download size={12} /><span>导入并绑定</span>
+            <Download size={12} /><span>{t('botSkillDialog.importAndBind')}</span>
           </Button>
         </div>
       ))}
@@ -81,14 +84,15 @@ function CreateBotSkillFields({
   readonly disabled: boolean;
   readonly onChange: (patch: Partial<BotSkillCreateDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-bot-import-fields">
       <div className="mbot-bot-import-row">
-        <Input size="sm" placeholder="Skill ID (如 ego-browser)" aria-label="Bot 技能 ID" value={form.skillId} disabled={disabled} onChange={(e) => onChange({ skillId: e.target.value })} />
-        <Input size="sm" placeholder="显示名称" aria-label="Bot 技能名称" value={form.name} disabled={disabled} onChange={(e) => onChange({ name: e.target.value })} />
+        <Input size="sm" placeholder={t('botSkillDialog.skillIdPlaceholder')} aria-label={t('botSkillDialog.skillIdAria')} value={form.skillId} disabled={disabled} onChange={(e) => onChange({ skillId: e.target.value })} />
+        <Input size="sm" placeholder={t('botSkillDialog.skillNamePlaceholder')} aria-label={t('botSkillDialog.skillNameAria')} value={form.name} disabled={disabled} onChange={(e) => onChange({ name: e.target.value })} />
       </div>
-      <Input size="sm" placeholder="一句话职责描述" aria-label="Bot 技能描述" value={form.description} disabled={disabled} onChange={(e) => onChange({ description: e.target.value })} />
-      <Textarea rows={5} placeholder="SKILL.md 指令与脚本文档正文（可选）" aria-label="Bot 技能正文" value={form.content} disabled={disabled} onChange={(e) => onChange({ content: e.target.value })} />
+      <Input size="sm" placeholder={t('botSkillDialog.skillDescPlaceholder')} aria-label={t('botSkillDialog.skillDescAria')} value={form.description} disabled={disabled} onChange={(e) => onChange({ description: e.target.value })} />
+      <Textarea rows={5} placeholder={t('botSkillDialog.skillContentPlaceholder')} aria-label={t('botSkillDialog.skillContentAria')} value={form.content} disabled={disabled} onChange={(e) => onChange({ content: e.target.value })} />
     </div>
   );
 }
@@ -111,7 +115,7 @@ async function runImportDiscoveredToBotPool(
     });
     onSuccess(skill.id);
   } catch (err) {
-    setError(err instanceof Error ? err.message : '导入 Bot 专用技能失败。');
+    setError(err instanceof Error ? err.message : i18n.t('partners:botSkillDialog.importFailed'));
   } finally {
     setBusyId(null);
   }
@@ -125,7 +129,7 @@ async function runCreateBotPoolSkill(
   onSuccess: (skillId: string) => void,
 ): Promise<void> {
   const id = form.skillId.trim();
-  if (!id) { setError('请填写 Skill ID。'); return; }
+  if (!id) { setError(i18n.t('partners:botSkillDialog.skillIdRequired')); return; }
   setSaving(true);
   setError(null);
   try {
@@ -139,7 +143,7 @@ async function runCreateBotPoolSkill(
     });
     onSuccess(id);
   } catch (err) {
-    setError(err instanceof Error ? err.message : '创建 Bot 专用技能失败。');
+    setError(err instanceof Error ? err.message : i18n.t('partners:botSkillDialog.createFailed'));
   } finally {
     setSaving(false);
   }
@@ -182,46 +186,32 @@ function usePartnerBotSkillImportController(props: PartnerBotSkillImportDialogPr
 }
 
 export function PartnerBotSkillImportDialog(props: PartnerBotSkillImportDialogProps) {
+  const { t } = useTranslation(['partners', 'common']);
   const ctl = usePartnerBotSkillImportController(props);
   const busy = ctl.saving || ctl.busyId !== null;
   const targetLabel = ctl.cleanPartnerId
-    ? `Bot 专用库 (bot-skills) → 自动绑定 @${ctl.cleanPartnerId}`
-    : 'Bot 专用库 (bot-skills)';
+    ? t('botSkillDialog.targetPoolWithPartner', { partnerId: ctl.cleanPartnerId })
+    : t('botSkillDialog.targetPoolBase');
+  const tabOptions = [{ value: 'discover' as const, label: t('botSkillDialog.tabDiscover') }, { value: 'create' as const, label: t('botSkillDialog.tabCreate') }];
+  const footer = (
+    <div className="mbot-bot-import-footer">
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={props.onClose}>{t('common:close')}</Button>
+      {ctl.tab === 'create' ? <Button type="button" variant="cta" size="sm" loading={ctl.saving} onClick={ctl.createSkill}><Plus size={13} /><span>{t('botSkillDialog.saveAndBind')}</span></Button> : null}
+    </div>
+  );
 
   return (
-    <Dialog
-      open={props.open}
-      onClose={() => !busy && props.onClose()}
-      title="导入 / 新增 Bot 专用技能"
-      description={`目标池：${targetLabel}`}
-      maxWidth="md"
-      footer={
-        <div className="mbot-bot-import-footer">
-          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={props.onClose}>关闭</Button>
-          {ctl.tab === 'create' ? (
-            <Button type="button" variant="cta" size="sm" loading={ctl.saving} onClick={ctl.createSkill}>
-              <Plus size={13} /><span>存入 Bot 专用库并绑定</span>
-            </Button>
-          ) : null}
-        </div>
-      }
-    >
+    <Dialog open={props.open} onClose={() => !busy && props.onClose()} title={t('botSkillDialog.dialogTitle')} description={t('botSkillDialog.dialogDescription', { target: targetLabel })} maxWidth="md" footer={footer}>
       <div className="mbot-bot-import-body" data-testid="partner-bot-skill-import-dialog">
         <div className="mbot-bot-import-meta">
-          <Badge tone="info" size="xs">Bot 专用库</Badge>
-          <span className="mbot-pedit-hint">物理文件存入 bot-skills/，启用后自动软链接至当前伙伴目录。</span>
+          <Badge tone="info" size="xs">{t('capabilities.botPoolMeta')}</Badge>
+          <span className="mbot-pedit-hint">{t('botSkillDialog.poolHint')}</span>
         </div>
-        <SegmentedControl
-          size="xs"
-          ariaLabel="Bot 技能导入方式"
-          options={[{ value: 'discover', label: '从发现列表导入' }, { value: 'create', label: '新建 Bot 技能' }]}
-          value={ctl.tab}
-          onChange={ctl.setTab}
-        />
+        <SegmentedControl size="xs" ariaLabel={t('botSkillDialog.modeAria')} options={tabOptions} value={ctl.tab} onChange={ctl.setTab} />
         {ctl.error ? <div className="mbot-pedit-error" role="alert">{ctl.error}</div> : null}
         {ctl.tab === 'discover' ? (
           <>
-            <Input size="sm" value={ctl.query} placeholder="筛选已发现技能…" aria-label="筛选已发现技能" onChange={(e) => ctl.setQuery(e.target.value)} />
+            <Input size="sm" value={ctl.query} placeholder={t('botSkillDialog.filterPlaceholder')} aria-label={t('botSkillDialog.filterAria')} onChange={(e) => ctl.setQuery(e.target.value)} />
             <DiscoveredSkillImportList items={ctl.filteredDiscovered} busyId={ctl.busyId} onImport={ctl.importDiscovered} />
           </>
         ) : (

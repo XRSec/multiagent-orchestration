@@ -21,6 +21,7 @@ import {
   type UpdateProjectInput,
 } from '../../api/projectsClient.ts';
 import { removeWorkspaceWorktree } from '../../api/worktreeClient.ts';
+import { compareLocaleText, i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 
 export type ProjectEditorModalState =
@@ -83,7 +84,7 @@ function upsertProjectInList(list: readonly ProjectSummary[], item: ProjectSumma
   const next = idx >= 0
     ? list.map((p, i) => (i === idx ? item : p))
     : [item, ...list];
-  next.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
+  next.sort((a, b) => Number(b.pinned) - Number(a.pinned) || compareLocaleText(b.updatedAt, a.updatedAt));
   return next;
 }
 
@@ -210,7 +211,7 @@ export const projectStore = {
       resolved.fetchImpl,
     );
     if (!res.ok) {
-      throw new Error(res.error || '移除 Worktree 失败');
+      throw new Error(res.error || i18n.t('routines:projects.worktree.removeFailed'));
     }
     await this.refreshProjects(options);
   },

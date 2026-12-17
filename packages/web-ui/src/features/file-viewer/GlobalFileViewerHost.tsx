@@ -1,12 +1,13 @@
 /**
  * Purpose: Session-level portal host rendering the GlobalFileViewerHost lightbox and watching agent file edits.
- * Context: Mounted once in App.tsx; survives message virtualization/unmounts and surfaces "文件已变更 · 点击刷新".
+ * Context: Mounted once in App.tsx; survives message virtualization/unmounts and surfaces "File changed · Click to refresh".
  * Exports/Usage: Export GlobalFileViewerHost.
  * Prerequisites: React 19 (createPortal), daemonStore.ts, workspaceFilesClient.ts, fileViewerStore.ts, and fileViewer.css.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, Copy, FileCode2, FileText, Image as ImageIcon, RefreshCw, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   isAmbiguousWorkspaceFileRead,
   readWorkspaceFile,
@@ -15,6 +16,7 @@ import {
   type WorkspaceFileReadResponseData,
   type WorkspaceFileReadResult,
 } from '../../api/workspaceFilesClient.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import type { ActivePartnerTurn } from '../../types/index.ts';
@@ -130,7 +132,7 @@ function useFileViewerRead(
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
-          setErrorMessage(err instanceof Error ? err.message : '读取文件失败');
+          setErrorMessage(err instanceof Error ? err.message : i18n.t('routines:fileViewer.header.readFailed'));
           setLoading(false);
         }
       });
@@ -165,24 +167,25 @@ function FileViewerHeaderActions({
   fileChangedNotice: boolean;
   loading: boolean;
 }) {
+  const { t } = useTranslation('routines');
   const [copiedContent, setCopiedContent] = useState(false);
   return (
     <div className="mbot-fv-actions">
       {fileChangedNotice && (
         <button type="button" className="mbot-fv-changed-btn" onClick={refreshFileViewer}>
           <AlertCircle size={13} />
-          <span>文件已变更 · 点击刷新</span>
+          <span>{t('fileViewer.header.fileChangedRefresh')}</span>
         </button>
       )}
-      <button type="button" className="mbot-fv-icon-btn" onClick={refreshFileViewer} disabled={loading} title="刷新文件">
+      <button type="button" className="mbot-fv-icon-btn" onClick={refreshFileViewer} disabled={loading} title={t('fileViewer.header.refreshFile')}>
         <RefreshCw size={14} />
       </button>
       {typeof content === 'string' && (
-        <button type="button" className="mbot-fv-icon-btn" onClick={() => copyClipboardWithFeedback(content, setCopiedContent)} title="复制全文">
+        <button type="button" className="mbot-fv-icon-btn" onClick={() => copyClipboardWithFeedback(content, setCopiedContent)} title={t('fileViewer.header.copyAll')}>
           {copiedContent ? <Check size={14} /> : <Copy size={14} />}
         </button>
       )}
-      <button type="button" className="mbot-fv-icon-btn" onClick={closeFileViewer} aria-label="关闭文件预览">
+      <button type="button" className="mbot-fv-icon-btn" onClick={closeFileViewer} aria-label={t('fileViewer.header.closePreviewAria')}>
         <X size={16} />
       </button>
     </div>
@@ -200,6 +203,7 @@ function FileViewerHeader({
   fileChangedNotice: boolean;
   loading: boolean;
 }) {
+  const { t } = useTranslation('routines');
   const displayName = result?.name ?? (filePath.split(/[\\/]/).pop() || filePath);
   const displayPath = result?.path ?? filePath;
   const lineCount = useMemo(
@@ -217,7 +221,7 @@ function FileViewerHeader({
             {result && (
               <span className="mbot-fv-meta-text">
                 {formatFileSize(result.sizeBytes)}
-                {lineCount !== null ? ` · ${lineCount} 行` : ''}
+                {lineCount !== null ? t('fileViewer.header.lineCount', { count: lineCount }) : ''}
               </span>
             )}
           </div>
@@ -240,13 +244,15 @@ function AmbiguousFilePicker({
   ambiguous: WorkspaceFileAmbiguousResult;
   onSelectCandidate: (candidatePath: string) => void;
 }) {
+  const { t } = useTranslation('routines');
+  const [prefix, suffix = ''] = t('fileViewer.ambiguous.subtitle', { path: '__CODE_SLOT__' }).split('__CODE_SLOT__');
   return (
     <div className="mbot-fv-ambiguous-wrap">
       <div className="mbot-fv-ambiguous-card">
         <div className="mbot-fv-ambiguous-header">
-          <div className="mbot-fv-ambiguous-title">找到 {ambiguous.candidates.length} 个匹配文件</div>
+          <div className="mbot-fv-ambiguous-title">{t('fileViewer.ambiguous.title', { count: ambiguous.candidates.length })}</div>
           <div className="mbot-fv-ambiguous-subtitle">
-            路径 <code className="mbot-fv-ambiguous-query">{ambiguous.requestedPath}</code> 存在多个候选，请选择要打开的文件：
+            {prefix}<code className="mbot-fv-ambiguous-query">{ambiguous.requestedPath}</code>{suffix}
           </div>
         </div>
         <div className="mbot-fv-ambiguous-list" role="list">

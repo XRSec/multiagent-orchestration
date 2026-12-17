@@ -1,5 +1,5 @@
 /**
- * Purpose: Ephemeral per-conversation store for Right-Sidebar Side Question (`侧边追问`) with SSE streaming, attachments, read-only tools, and LRU localStorage persistence.
+ * Purpose: Ephemeral per-conversation store for Right-Sidebar Side Question with SSE streaming, attachments, read-only tools, and LRU localStorage persistence.
  * Context: Uses useSyncExternalStore backed by bounded localStorage (`mbot.btw.v2`) without touching SQLite main messages or interrupting active partner turns.
  * Exports/Usage: Export useBtwStore, submitSideQuestion, askBtw, abortSideQuestion, retryLastSideQuestion, deleteSideQuestionItem, regenerateSideQuestionItem, setBtwModelOverride, setBtwReadOnlyTools, clearSideQuestions, and helpers.
  * Prerequisites: React 19 (useSyncExternalStore), ../../api/btwClient.ts, ../../api/daemonClient.ts, ../../types/index.ts, ./btwPersistence.ts.
@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { streamConversationSideQuestion } from '../../api/btwClient.ts';
 import { DaemonApiError } from '../../api/daemonClient.ts';
+import { i18n } from '../../i18n/index.ts';
 import type {
   ImageAttachment,
   SideQuestionHistoryItem,
@@ -79,12 +80,14 @@ function isAbortError(err: unknown): boolean {
 function formatTimeoutMessage(elapsedMs?: number): string {
   const secs = elapsedMs !== undefined && elapsedMs >= 1000 ? `${Math.max(1, Math.round(elapsedMs / 1000))}s` : '';
   return secs
-    ? `侧边追问超时（已等待 ${secs}），可点击「重试」或切换更快的模型`
-    : '侧边追问超时，可点击「重试」或切换更快的模型';
+    ? i18n.t('workspace:btw.timeoutWithSecs', { secs })
+    : i18n.t('workspace:btw.timeoutNoSecs');
 }
 
 function formatUnavailableModelMessage(raw: string): string {
-  return raw ? `当前辅助模型不可用（${raw}），请切换模型或检查引擎配置` : '当前辅助模型不可用，请切换模型或检查引擎配置';
+  return raw
+    ? i18n.t('workspace:btw.modelUnavailableWithRaw', { raw })
+    : i18n.t('workspace:btw.modelUnavailable');
 }
 
 const isTimeoutError = (code: string, raw: string): boolean => code === 'TIMEOUT' || /timed?\s*out|timeout/i.test(raw);
@@ -97,10 +100,10 @@ export function localizeBtwError(err: unknown, elapsedMs?: number): string {
   const raw = err instanceof Error ? err.message.trim() : '';
   const code = err instanceof DaemonApiError ? err.code : '';
   if (isTimeoutError(code, raw)) return formatTimeoutMessage(elapsedMs);
-  if (isNetworkError(err, raw)) return '网络连接失败，请确认后台服务运行正常后重试';
+  if (isNetworkError(err, raw)) return i18n.t('workspace:btw.networkError');
   if (isModelUnavailable(code, raw)) return formatUnavailableModelMessage(raw);
-  if (code === 'NOT_FOUND') return '当前对话不存在或已被删除';
-  return raw || '侧边追问请求失败，请稍后重试';
+  if (code === 'NOT_FOUND') return i18n.t('workspace:btw.notFoundError');
+  return raw || i18n.t('workspace:btw.genericError');
 }
 
 export function getBtwStoreState(): BtwStoreState { return currentState; }
@@ -304,7 +307,7 @@ function prepareSideQuestionSubmission(
   const prevState = getBtwConversationState(conversationId);
   const rawModel = options.model !== undefined ? options.model : prevState.selectedModel;
   return {
-    question: trimmed || '请查看附件图片',
+    question: trimmed || i18n.t('workspace:btw.imageFallbackQuestion'),
     attachments,
     effectiveModel: rawModel?.trim() || undefined,
     enableReadOnlyTools: options.enableReadOnlyTools ?? prevState.readOnlyToolsEnabled,

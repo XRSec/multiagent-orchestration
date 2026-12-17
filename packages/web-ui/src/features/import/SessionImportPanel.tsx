@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./importModalModel.ts.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronRight, Folder, RefreshCw, Search, X } from 'lucide-react';
 import { Button, CountBadge, Input } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -58,6 +59,7 @@ export interface ImportBatchFooterBarProps {
 }
 
 function ImportToolbarAndPills(props: ToolbarAndPillsProps) {
+  const { t } = useTranslation('partners');
   return (
     <>
       <div className="mbot-imp-toolbar">
@@ -68,27 +70,27 @@ function ImportToolbarAndPills(props: ToolbarAndPillsProps) {
             className="mbot-imp-search__field"
             value={props.query}
             onChange={(e) => props.onQueryChange(e.target.value)}
-            placeholder="搜索标题、短 ID (如 b72a43f6 / 7514d656)、cwd、--agent 或模型…"
-            aria-label="搜索外部会话"
+            placeholder={t('import.searchPlaceholder')}
+            aria-label={t('import.searchAria')}
           />
           {props.query ? (
-            <button type="button" className="mbot-imp-search__clear" aria-label="清空搜索" onClick={() => props.onQueryChange('')}>
+            <button type="button" className="mbot-imp-search__clear" aria-label={t('import.clearSearchAria')} onClick={() => props.onQueryChange('')}>
               <X size={13} aria-hidden="true" />
             </button>
           ) : null}
         </div>
         <Button variant="secondary" size="sm" loading={props.scanning} disabled={props.executing} onClick={props.onRescan}>
           <RefreshCw size={13} aria-hidden="true" />
-          <span>重新扫描</span>
+          <span>{t('import.rescan')}</span>
         </Button>
       </div>
-      <div className="mbot-imp-pills" role="tablist" aria-label="会话来源筛选">
+      <div className="mbot-imp-pills" role="tablist" aria-label={t('import.sourceFilterAria')}>
         {props.sourcePills.map((pill) => {
           const active = props.sourceFilter === pill.id;
           return (
             <button key={pill.id} type="button" role="tab" aria-selected={active} className={`mbot-imp-pill${active ? ' mbot-imp-pill--active' : ''}`} onClick={() => props.onSelectSource(pill.id)}>
               <span>{pill.label}</span>
-              {pill.count > 0 ? <CountBadge count={pill.count} label={`${pill.label} ${pill.count} 项`} /> : <span className="mbot-imp-pill__zero">0</span>}
+              {pill.count > 0 ? <CountBadge count={pill.count} label={t('import.pillCountAria', { label: pill.label, count: pill.count })} /> : <span className="mbot-imp-pill__zero">0</span>}
             </button>
           );
         })}
@@ -98,6 +100,7 @@ function ImportToolbarAndPills(props: ToolbarAndPillsProps) {
 }
 
 function ProjectGroupSection(props: ProjectGroupSectionProps) {
+  const { t } = useTranslation('partners');
   const { group } = props;
   const Chevron = props.collapsed ? ChevronRight : ChevronDown;
   const selectable = group.unimportedKeys;
@@ -111,7 +114,7 @@ function ProjectGroupSection(props: ProjectGroupSectionProps) {
             type="button"
             role="checkbox"
             aria-checked={allSelected}
-            aria-label={`全选目录 ${group.displayPath} 下未导入会话`}
+            aria-label={t('import.selectGroupAria', { path: group.displayPath })}
             disabled={props.disabled}
             className={`mbot-imp-checkbox${allSelected ? ' mbot-imp-checkbox--checked' : ''}`}
             onClick={() => props.onToggleGroupKeys(selectable, !allSelected)}
@@ -147,22 +150,23 @@ function ProjectGroupSection(props: ProjectGroupSectionProps) {
 }
 
 export function ImportBatchFooterBar(props: ImportBatchFooterBarProps) {
+  const { t } = useTranslation(['partners', 'common']);
   return (
     <div className="mbot-imp-footer">
       <div className="mbot-imp-footer__left">
         <Button variant="secondary" size="sm" disabled={props.visibleUnimportedCount === 0 || props.busy} onClick={props.onToggleSelectAll}>
-          {props.allVisibleSelected ? '取消全选' : '全选未导入'}
+          {props.allVisibleSelected ? t('import.deselectAll') : t('import.selectAllUnimported')}
         </Button>
         <span className="mbot-imp-footer__summary">
-          {`已选 ${props.selectedCount} 项 · 当前列表 ${props.visibleUnimportedCount} 项未导入`}
+          {t('import.footerSummary', { selected: props.selectedCount, unimported: props.visibleUnimportedCount })}
         </span>
       </div>
       <div className="mbot-imp-footer__right">
         {props.onClose ? (
-          <Button variant="ghost" size="sm" onClick={props.onClose}>关闭</Button>
+          <Button variant="ghost" size="sm" onClick={props.onClose}>{t('common:close')}</Button>
         ) : null}
         <Button variant="cta" size="sm" loading={props.executing} disabled={props.selectedCount === 0 || props.busy} onClick={props.onExecuteBatch}>
-          {`导入选中 (${props.selectedCount})`}
+          {t('import.importSelected', { count: props.selectedCount })}
         </Button>
       </div>
     </div>
@@ -268,15 +272,16 @@ export function useSessionImportController(isActive: boolean, onAfterOpen?: () =
 function ImportGroupsList(props: {
   controller: ReturnType<typeof useSessionImportController>;
 }) {
+  const { t } = useTranslation('partners');
   const { ctl, busy, executeImport, openConv } = props.controller;
   if (ctl.importScanning && ctl.allCandidates.length === 0) {
-    return <p className="mbot-imp-empty">正在扫描本地会话目录…</p>;
+    return <p className="mbot-imp-empty">{t('import.emptyScanning')}</p>;
   }
   if (ctl.allCandidates.length === 0) {
-    return <p className="mbot-imp-empty">未发现可导入的 Antigravity 或 Claude Code 本地会话。</p>;
+    return <p className="mbot-imp-empty">{t('import.emptyNoCandidates')}</p>;
   }
   if (ctl.groups.length === 0) {
-    return <p className="mbot-imp-empty">没有匹配当前筛选或搜索条件的会话。</p>;
+    return <p className="mbot-imp-empty">{t('import.emptyNoMatch')}</p>;
   }
   return (
     <>

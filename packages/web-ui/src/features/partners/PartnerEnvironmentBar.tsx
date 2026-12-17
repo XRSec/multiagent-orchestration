@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/*, ./partnerEnvDiffModel.ts, ./partnerEnvBar.css.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowDownToLine, ArrowUpFromLine, Laptop, MessageSquare, RefreshCw, Server } from 'lucide-react';
 import { Badge, Button, showToast, type BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { LOCAL_SERVER_ID, useServerProfilesStore } from '../../store/serverProfilesStore.ts';
 import type { ConversationRecord, PartnerDetailRecord, RegisteredPartnerRecord } from '../../types/index.ts';
@@ -38,18 +40,18 @@ export interface PartnerEnvironmentBarProps {
 type DedicatedConversation = ConversationRecord & { dedicatedPartnerId?: string | null };
 type BusyEnvAction = 'launch' | 'push' | 'pull' | null;
 
-const DIFF_STATUS_META: Record<PartnerResourceDiffStatus, { readonly label: string; readonly tone: BadgeTone }> = {
-  identical: { label: '资源完全一致', tone: 'ok' },
-  modified: { label: '存在资源差异', tone: 'warn' },
-  missing_on_target: { label: '目标环境未部署', tone: 'info' },
-  unreachable: { label: '无法连接', tone: 'danger' },
-};
+const DIFF_STATUS_META = {
+  identical: { labelKey: 'env.status.identical', tone: 'ok' },
+  modified: { labelKey: 'env.status.modified', tone: 'warn' },
+  missing_on_target: { labelKey: 'env.status.missingOnTarget', tone: 'info' },
+  unreachable: { labelKey: 'env.status.unreachable', tone: 'danger' },
+} as const satisfies Record<PartnerResourceDiffStatus, { readonly labelKey: string; readonly tone: BadgeTone }>;
 
-const ITEM_STATUS_BADGE: Record<PartnerResourceDiffItem['status'], { readonly label: string; readonly tone: BadgeTone }> = {
-  same: { label: '一致', tone: 'ok' },
-  changed: { label: '差异', tone: 'warn' },
-  missing: { label: '缺失', tone: 'danger' },
-};
+const ITEM_STATUS_BADGE = {
+  same: { labelKey: 'env.itemStatus.same', tone: 'ok' },
+  changed: { labelKey: 'env.itemStatus.changed', tone: 'warn' },
+  missing: { labelKey: 'env.itemStatus.missing', tone: 'danger' },
+} as const satisfies Record<PartnerResourceDiffItem['status'], { readonly labelKey: string; readonly tone: BadgeTone }>;
 
 function findExistingDedicatedChat(conversations: readonly ConversationRecord[], partnerId: string): ConversationRecord | undefined {
   return conversations
@@ -102,10 +104,10 @@ function resolveLaunchDisabledTooltip(
   guideOnly: boolean | undefined,
   comparing: boolean,
 ): string | undefined {
-  if (guideOnly) return '参考模板不可发起对话';
-  if (comparing || !comparison) return '正在检查目标环境伙伴状态';
-  if (comparison.status === 'missing_on_target') return '目标环境未部署该伙伴，请先推送资源';
-  if (comparison.status === 'unreachable') return '无法连接目标环境';
+  if (guideOnly) return i18n.t('partners:env.launchDisabled.guideOnly');
+  if (comparing || !comparison) return i18n.t('partners:env.launchDisabled.checking');
+  if (comparison.status === 'missing_on_target') return i18n.t('partners:env.launchDisabled.missing');
+  if (comparison.status === 'unreachable') return i18n.t('partners:env.launchDisabled.unreachable');
   return undefined;
 }
 
@@ -121,31 +123,32 @@ interface PartnerEnvTargetRowProps {
 }
 
 function PartnerEnvTargetRow(p: PartnerEnvTargetRowProps) {
+  const { t } = useTranslation('partners');
   const ActiveIcon = p.activeTarget.isLocal ? Laptop : Server;
   return (
     <div className="mbot-partner-env-bar__row">
       <div className="mbot-partner-env-bar__active">
         <ActiveIcon size={14} aria-hidden="true" />
-        <span className="mbot-partner-env-bar__active-label">当前环境</span>
+        <span className="mbot-partner-env-bar__active-label">{t('env.currentEnvLabel')}</span>
         <span>{p.activeTarget.name}</span>
       </div>
       <div className="mbot-partner-env-bar__controls">
         <select
           className="mbot-partner-env-bar__select"
-          aria-label="选择目标运行环境"
+          aria-label={t('env.selectTargetAria')}
           value={p.selectedEnvId}
           disabled={p.busy}
           onChange={(e) => p.onSelectEnv(e.target.value)}
         >
-          {p.targets.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.id === p.activeServerId ? `${t.name} (当前)` : t.name}
+          {p.targets.map((target) => (
+            <option key={target.id} value={target.id}>
+              {target.id === p.activeServerId ? t('env.currentEnvOption', { name: target.name }) : target.name}
             </option>
           ))}
         </select>
         <Button type="button" variant="secondary" size="xs" loading={p.comparing} disabled={p.busy || p.selectedEnvId === p.activeServerId} onClick={p.onCompare}>
           <RefreshCw size={12} aria-hidden="true" />
-          <span>对比版本</span>
+          <span>{t('env.compareVersions')}</span>
         </Button>
       </div>
     </div>
@@ -164,6 +167,7 @@ interface PartnerEnvDiffActionsProps {
 }
 
 function PartnerEnvDiffActions(p: PartnerEnvDiffActionsProps) {
+  const { t } = useTranslation('partners');
   const anyBusy = p.busyAction !== null;
   const launchTooltip = resolveLaunchDisabledTooltip(p.comparison, p.guideOnly, p.comparing);
   const showPush = p.comparison?.status === 'modified' || p.comparison?.status === 'missing_on_target';
@@ -173,18 +177,18 @@ function PartnerEnvDiffActions(p: PartnerEnvDiffActionsProps) {
     <div className="mbot-partner-env-diff__actions">
       <Button type="button" variant="primary" size="xs" loading={p.busyAction === 'launch'} disabled={anyBusy || Boolean(launchTooltip)} title={launchTooltip} data-testid="partner-launch-in-env-btn" onClick={p.onLaunch}>
         <MessageSquare size={12} aria-hidden="true" />
-        <span>在该环境发起对话</span>
+        <span>{t('env.launchInEnv')}</span>
       </Button>
       {showPush ? (
         <Button type="button" variant="secondary" size="xs" loading={p.busyAction === 'push'} disabled={anyBusy || p.comparing} data-testid="partner-push-env-btn" onClick={p.onPush}>
           <ArrowUpFromLine size={12} aria-hidden="true" />
-          <span>推送到目标环境</span>
+          <span>{t('env.pushToTarget')}</span>
         </Button>
       ) : null}
       {showPull ? (
         <Button type="button" variant="secondary" size="xs" loading={p.busyAction === 'pull'} disabled={anyBusy || p.comparing} data-testid="partner-pull-env-btn" onClick={p.onPull}>
           <ArrowDownToLine size={12} aria-hidden="true" />
-          <span>从目标环境拉取</span>
+          <span>{t('env.pullFromTarget')}</span>
         </Button>
       ) : null}
     </div>
@@ -192,6 +196,7 @@ function PartnerEnvDiffActions(p: PartnerEnvDiffActionsProps) {
 }
 
 function PartnerEnvDiffItems({ items }: { readonly items: readonly PartnerResourceDiffItem[] }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-partner-env-diff__items">
       {items.map((item) => {
@@ -204,7 +209,7 @@ function PartnerEnvDiffItems({ items }: { readonly items: readonly PartnerResour
             </span>
             <span className="mbot-partner-env-diff__summary">
               <span>{item.summary}</span>
-              <Badge tone={itemMeta.tone} size="xs">{itemMeta.label}</Badge>
+              <Badge tone={itemMeta.tone} size="xs">{t(itemMeta.labelKey)}</Badge>
             </span>
           </div>
         );
@@ -219,25 +224,26 @@ interface PartnerEnvDiffCardProps extends PartnerEnvDiffActionsProps {
 }
 
 function PartnerEnvDiffCard(p: PartnerEnvDiffCardProps) {
+  const { t } = useTranslation('partners');
   if (p.isSameAsActive) {
     return (
       <div className="mbot-partner-env-diff" data-testid="partner-env-diff-card">
         <div className="mbot-partner-env-diff__head">
-          <Badge tone="ok" size="xs">当前运行环境 · 版本 {formatShortFingerprint(p.detail.runtimeEpochSha256)}</Badge>
+          <Badge tone="ok" size="xs">{t('env.activeEnvVersionBadge', { sha: formatShortFingerprint(p.detail.runtimeEpochSha256) })}</Badge>
         </div>
-        <p className="mbot-partner-env-diff__hint">在上方选择另一台设备，即可按需对比 SOUL.md、manifest.json 与 mcp.json 资源版本。</p>
+        <p className="mbot-partner-env-diff__hint">{t('env.activeEnvHint')}</p>
       </div>
     );
   }
   const meta = p.comparison ? DIFF_STATUS_META[p.comparison.status] : null;
   return (
     <div className="mbot-partner-env-diff" data-testid="partner-env-diff-card">
-      {p.comparing && !p.comparison ? <div className="mbot-partner-env-diff__hint">正在获取目标环境资源并对比版本…</div> : null}
+      {p.comparing && !p.comparison ? <div className="mbot-partner-env-diff__hint">{t('env.comparingHint')}</div> : null}
       {p.comparison && meta ? (
         <>
           <div className="mbot-partner-env-diff__head">
-            <Badge tone={meta.tone} size="xs">{meta.label}</Badge>
-            <span className="mbot-partner-env-diff__sha">当前 {p.comparison.sourceFingerprint} ↔ 目标 {p.comparison.targetFingerprint ?? '无'}</span>
+            <Badge tone={meta.tone} size="xs">{t(meta.labelKey)}</Badge>
+            <span className="mbot-partner-env-diff__sha">{t('env.shaComparison', { source: p.comparison.sourceFingerprint, target: p.comparison.targetFingerprint ?? t('env.missingShaFallback') })}</span>
           </div>
           {p.comparison.error ? <div className="mbot-partner-env-diff__error">{p.comparison.error}</div> : null}
           <PartnerEnvDiffItems items={p.comparison.items} />
@@ -259,6 +265,7 @@ interface PartnerEnvActionInput {
 }
 
 function usePartnerEnvBarActions(p: PartnerEnvActionInput) {
+  const { t } = useTranslation('partners');
   const [busyAction, setBusyAction] = useState<BusyEnvAction>(null);
   const runAction = useCallback(async (kind: Exclude<BusyEnvAction, null>, failTitle: string, task: () => Promise<void>): Promise<void> => {
     setBusyAction(kind);
@@ -267,25 +274,25 @@ function usePartnerEnvBarActions(p: PartnerEnvActionInput) {
     finally { setBusyAction(null); }
   }, []);
 
-  const handleLaunch = useCallback(() => runAction('launch', '在目标环境发起对话失败', async () => {
+  const handleLaunch = useCallback(() => runAction('launch', t('env.toast.launchFailed'), async () => {
     await launchPartnerInTargetEnv(p.effectiveTarget, p.partner);
-    showToast({ kind: 'success', title: `已切换至 ${p.effectiveTarget.name} 并打开对话` });
-  }), [p.effectiveTarget, p.partner, runAction]);
+    showToast({ kind: 'success', title: t('env.toast.launchSuccess', { env: p.effectiveTarget.name }) });
+  }), [p.effectiveTarget, p.partner, runAction, t]);
 
-  const handlePush = useCallback(() => runAction('push', '推送伙伴资源失败', async () => {
+  const handlePush = useCallback(() => runAction('push', t('env.toast.pushFailed'), async () => {
     if (!p.comparison) return;
     await syncPartnerResourcesToEnvironment(p.effectiveTarget.baseUrl, p.detail, p.comparison.status === 'modified', p.effectiveTarget.authHeader);
-    showToast({ kind: 'success', title: `已将「${p.partner.name}」推送到 ${p.effectiveTarget.name}` });
+    showToast({ kind: 'success', title: t('env.toast.pushSuccess', { name: p.partner.name, env: p.effectiveTarget.name }) });
     await p.runCompare();
-  }), [p, runAction]);
+  }), [p, runAction, t]);
 
-  const handlePull = useCallback(() => runAction('pull', '拉取伙伴资源失败', async () => {
+  const handlePull = useCallback(() => runAction('pull', t('env.toast.pullFailed'), async () => {
     if (!p.comparison?.targetDetail || p.readOnly) return;
     await daemonStore.savePartner('edit', buildPartnerResourceUpsertPayload(p.comparison.targetDetail), p.partner.partnerId);
     await p.onSaved(p.partner.partnerId);
-    showToast({ kind: 'success', title: `已从 ${p.effectiveTarget.name} 拉取并更新「${p.partner.name}」` });
+    showToast({ kind: 'success', title: t('env.toast.pullSuccess', { name: p.partner.name, env: p.effectiveTarget.name }) });
     await p.runCompare();
-  }), [p, runAction]);
+  }), [p, runAction, t]);
 
   return { busyAction, handleLaunch, handlePush, handlePull };
 }
@@ -331,12 +338,13 @@ function usePartnerEnvCompareState(
 }
 
 export function PartnerEnvironmentBar({ partner, detail, readOnly, onSaved, initialTargetEnvId, initialComparison }: PartnerEnvironmentBarProps) {
+  const { t } = useTranslation('partners');
   const state = usePartnerEnvCompareState(partner.partnerId, detail, initialTargetEnvId, initialComparison);
   const actions = usePartnerEnvBarActions({ partner, detail, readOnly, onSaved, effectiveTarget: state.effectiveTarget, comparison: state.comparison, runCompare: state.runCompare });
   if (state.profilesCount === 0) return null;
 
   return (
-    <section className="mbot-partner-env-bar" data-testid="partner-env-bar" aria-label="伙伴运行环境与版本对比">
+    <section className="mbot-partner-env-bar" data-testid="partner-env-bar" aria-label={t('env.barAria')}>
       <PartnerEnvTargetRow
         activeServerId={state.activeServerId}
         activeTarget={state.activeTarget}

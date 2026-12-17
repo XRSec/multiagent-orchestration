@@ -5,6 +5,8 @@
  * Prerequisites: React 19, lucide-react, ../../api/workspaceDiffClient.ts, ./diffReviewStore.ts, ./diffReviewModel.ts, ../file-viewer/index.ts.
  */
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import {
   AlignJustify,
   ChevronDown,
@@ -32,13 +34,13 @@ import { toScopeKey } from '../../types/index.ts';
 import { openFileViewer } from '../file-viewer/index.ts';
 import { HubSearchInput } from './RightSidebarFilesTab.tsx';
 import {
-  DIFF_SCOPE_OPTIONS,
   DIFF_STATUS_BADGE,
   buildSplitDiffRows,
   collectSnippetForRange,
   computeDefaultCollapsedFiles,
   filterDiffFiles,
   formatLineRangeLabel,
+  getDiffScopeOptions,
   getLineAttachmentMatches,
   isDiffLineSelected,
   pickLatestTurnMessageId,
@@ -94,7 +96,7 @@ function useWorkspaceDiffQuery(params: {
       .then((res) => { if (!controller.signal.aborted) { setData(res); setLoading(false); } })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : '加载 Git Diff 失败');
+        setError(err instanceof Error ? err.message : i18n.t('workspace:diff.loadFailed'));
         setLoading(false);
       });
     return () => controller.abort();
@@ -110,29 +112,31 @@ function DiffToolbar(p: {
   onToggleWhitespace: () => void; onRepoChange: (repoRoot: string) => void;
   onRefresh: () => void; onQueryChange: (q: string) => void;
 }) {
+  const { t } = useTranslation('workspace');
+  const scopeOptions = getDiffScopeOptions();
   return (
     <div className="mbot-diff-toolbar">
       <div className="mbot-diff-toolbar__row">
-        <div className="mbot-diff-segmented" role="group" aria-label="Diff 范围">
-          {DIFF_SCOPE_OPTIONS.map((opt) => (
+        <div className="mbot-diff-segmented" role="group" aria-label={t('diff.scopeGroupAria')}>
+          {scopeOptions.map((opt) => (
             <button key={opt.id} type="button" data-testid={`diff-scope-${opt.id}`}
               className={`mbot-diff-segmented__btn${p.scope === opt.id ? ' mbot-diff-segmented__btn--active' : ''}`}
               onClick={() => p.onScopeChange(opt.id)}>{opt.label}</button>
           ))}
         </div>
         <div className="mbot-diff-controls">
-          <div className="mbot-diff-segmented" role="group" aria-label="Diff 布局">
-            <button type="button" data-testid="diff-layout-unified" title="统一视图"
+          <div className="mbot-diff-segmented" role="group" aria-label={t('diff.layoutGroupAria')}>
+            <button type="button" data-testid="diff-layout-unified" title={t('diff.layoutUnifiedTitle')}
               className={`mbot-diff-segmented__btn${p.layout === 'unified' ? ' mbot-diff-segmented__btn--active' : ''}`}
-              onClick={() => p.onLayoutChange('unified')}><AlignJustify size={12} aria-hidden="true" /><span>统一</span></button>
-            <button type="button" data-testid="diff-layout-split" title="分栏视图"
+              onClick={() => p.onLayoutChange('unified')}><AlignJustify size={12} aria-hidden="true" /><span>{t('diff.layoutUnifiedShort')}</span></button>
+            <button type="button" data-testid="diff-layout-split" title={t('diff.layoutSplitTitle')}
               className={`mbot-diff-segmented__btn${p.layout === 'split' ? ' mbot-diff-segmented__btn--active' : ''}`}
-              onClick={() => p.onLayoutChange('split')}><Columns2 size={12} aria-hidden="true" /><span>分栏</span></button>
+              onClick={() => p.onLayoutChange('split')}><Columns2 size={12} aria-hidden="true" /><span>{t('diff.layoutSplitShort')}</span></button>
           </div>
           <button type="button" data-testid="diff-whitespace-toggle" aria-pressed={p.ignoreWhitespace}
             className={`mbot-diff-toggle-btn${p.ignoreWhitespace ? ' mbot-diff-toggle-btn--active' : ''}`}
-            onClick={p.onToggleWhitespace}>忽略空白</button>
-          <button type="button" className="mbot-diff-icon-btn" aria-label="刷新变更" title="刷新变更"
+            onClick={p.onToggleWhitespace}>{t('diff.ignoreWhitespace')}</button>
+          <button type="button" className="mbot-diff-icon-btn" aria-label={t('diff.refreshChanges')} title={t('diff.refreshChanges')}
             data-testid="diff-refresh-btn" onClick={p.onRefresh}>
             {p.loading ? <Loader2 size={13} className="mbot-hub-spin" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
           </button>
@@ -140,49 +144,53 @@ function DiffToolbar(p: {
       </div>
       {p.repos.length > 1 ? (
         <div className="mbot-diff-toolbar__row">
-          <select className="mbot-diff-repo-select" aria-label="选择 Git 仓库" data-testid="diff-repo-select"
+          <select className="mbot-diff-repo-select" aria-label={t('diff.selectRepoAria')} data-testid="diff-repo-select"
             value={p.selectedRepo} onChange={(e) => p.onRepoChange(e.target.value)}>
             {p.repos.map((r) => <option key={r.path} value={r.path}>{r.name}{r.branch ? ` (${r.branch})` : ''}</option>)}
           </select>
         </div>
       ) : null}
-      <HubSearchInput query={p.query} placeholder="筛选变更文件路径…" ariaLabel="筛选变更文件"
+      <HubSearchInput query={p.query} placeholder={t('diff.filterPlaceholder')} ariaLabel={t('diff.filterAria')}
         onChange={p.onQueryChange} onClear={() => p.onQueryChange('')} />
     </div>
   );
 }
 
 function InlineCommentDraftBox({ draft, onSave, onCancel }: { draft: DraftCommentAnchor; onSave: (text: string) => void; onCancel: () => void }) {
+  const { t } = useTranslation(['workspace', 'common']);
   const [text, setText] = useState('');
   const rangeLabel = formatLineRangeLabel(draft.startLine, draft.endLine);
+  const sideLabel = draft.side === 'original' ? t('workspace:diff.sideOriginal') : t('workspace:diff.sideModified');
   return (
     <div className="mbot-diff-inline-box" data-testid="diff-inline-comment-box">
       <div className="mbot-diff-inline-box__head">
-        <span>批注 {draft.filePath}:{rangeLabel} ({draft.side === 'original' ? '原文件' : '变更后'})</span>
-        <span>Shift+点击行号可扩展范围</span>
+        <span>{t('workspace:diff.inlineBoxHeader', { path: draft.filePath, range: rangeLabel, side: sideLabel })}</span>
+        <span>{t('workspace:diff.shiftClickHint')}</span>
       </div>
-      <textarea className="mbot-diff-inline-box__textarea" placeholder="输入代码审阅意见或修改要求…"
+      <textarea className="mbot-diff-inline-box__textarea" placeholder={t('workspace:diff.inlinePlaceholder')}
         value={text} onChange={(e) => setText(e.target.value)} autoFocus />
       <div className="mbot-diff-inline-box__actions">
-        <button type="button" className="mbot-diff-btn" onClick={onCancel}>取消</button>
-        <button type="button" className="mbot-diff-btn mbot-diff-btn--primary" disabled={!text.trim()} onClick={() => onSave(text)}>添加批注</button>
+        <button type="button" className="mbot-diff-btn" onClick={onCancel}>{t('common:cancel')}</button>
+        <button type="button" className="mbot-diff-btn mbot-diff-btn--primary" disabled={!text.trim()} onClick={() => onSave(text)}>{t('workspace:diff.addComment')}</button>
       </div>
     </div>
   );
 }
 
 function SavedCommentBadge({ item, onUpdate, onDelete }: { item: DiffReviewComment; onUpdate: (id: string, nextText: string) => void; onDelete: (id: string) => void }) {
+  const { t } = useTranslation(['workspace', 'common']);
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState(item.comment);
   const rangeLabel = formatLineRangeLabel(item.startLine, item.endLine);
+  const sideLabel = item.side === 'original' ? t('workspace:diff.sideOriginal') : t('workspace:diff.sideModified');
   return (
     <div className="mbot-diff-comment-badge" data-testid={`diff-saved-comment-${item.id}`}>
       <div className="mbot-diff-comment-badge__top">
-        <span>{rangeLabel} · {item.side === 'original' ? '原文件' : '变更后'}</span>
+        <span>{rangeLabel} · {sideLabel}</span>
         <div className="mbot-diff-comment-badge__btns">
-          <button type="button" className="mbot-diff-icon-btn" aria-label="编辑批注"
+          <button type="button" className="mbot-diff-icon-btn" aria-label={t('workspace:diff.editCommentAria')}
             onClick={() => { setDraftText(item.comment); setEditing((v) => !v); }}><Pencil size={11} aria-hidden="true" /></button>
-          <button type="button" className="mbot-diff-icon-btn" aria-label="删除批注"
+          <button type="button" className="mbot-diff-icon-btn" aria-label={t('workspace:diff.deleteCommentAria')}
             onClick={() => onDelete(item.id)}><Trash2 size={11} aria-hidden="true" /></button>
         </div>
       </div>
@@ -190,9 +198,9 @@ function SavedCommentBadge({ item, onUpdate, onDelete }: { item: DiffReviewComme
         <>
           <textarea className="mbot-diff-inline-box__textarea" value={draftText} onChange={(e) => setDraftText(e.target.value)} />
           <div className="mbot-diff-inline-box__actions">
-            <button type="button" className="mbot-diff-btn" onClick={() => setEditing(false)}>取消</button>
+            <button type="button" className="mbot-diff-btn" onClick={() => setEditing(false)}>{t('common:cancel')}</button>
             <button type="button" className="mbot-diff-btn mbot-diff-btn--primary" disabled={!draftText.trim()}
-              onClick={() => { onUpdate(item.id, draftText); setEditing(false); }}>保存</button>
+              onClick={() => { onUpdate(item.id, draftText); setEditing(false); }}>{t('common:save')}</button>
           </div>
         </>
       ) : (
@@ -221,6 +229,7 @@ function DiffUnifiedHunk({ filePath, hunk, draft, comments, onPickLine, callback
   comments: readonly DiffReviewComment[]; onPickLine: (hunk: WorkspaceDiffHunk, line: WorkspaceDiffLine, shiftKey: boolean) => void;
   callbacks: CommentCallbacks;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div>
       <div className="mbot-diff-hunk__header">{hunk.header}</div>
@@ -231,7 +240,7 @@ function DiffUnifiedHunk({ filePath, hunk, draft, comments, onPickLine, callback
           return (
             <div key={`${hunk.header}-${idx}`}>
               <div className={`mbot-diff-row${lineCls}${selCls}`}>
-                <button type="button" className="mbot-diff-gutter-btn" aria-label="添加行内审阅批注"
+                <button type="button" className="mbot-diff-gutter-btn" aria-label={t('diff.addLineCommentAria')}
                   onClick={(e: MouseEvent<HTMLButtonElement>) => onPickLine(hunk, line, e.shiftKey)}>
                   <Plus size={11} aria-hidden="true" />
                 </button>
@@ -252,13 +261,14 @@ function SplitCell({ filePath, line, sideType, draft, onPick }: {
   filePath: string; line: WorkspaceDiffLine | null; sideType: 'left' | 'right';
   draft: DraftCommentAnchor | null; onPick: (line: WorkspaceDiffLine, shiftKey: boolean) => void;
 }) {
+  const { t } = useTranslation('workspace');
   if (!line) return <div className="mbot-diff-split-cell"><span /><span className="mbot-diff-ln" /><span className="mbot-diff-code" /></div>;
   const lineCls = line.kind === 'add' ? ' mbot-diff-line--add' : line.kind === 'del' ? ' mbot-diff-line--del' : '';
   const selCls = isDiffLineSelected(line, filePath, draft) ? ' mbot-diff-line--selected' : '';
   const num = sideType === 'left' ? line.oldLine : line.newLine;
   return (
     <div className={`mbot-diff-split-cell${lineCls}${selCls}`}>
-      <button type="button" className="mbot-diff-gutter-btn" aria-label="添加行内审阅批注"
+      <button type="button" className="mbot-diff-gutter-btn" aria-label={t('diff.addLineCommentAria')}
         onClick={(e: MouseEvent<HTMLButtonElement>) => onPick(line, e.shiftKey)}>
         <Plus size={11} aria-hidden="true" />
       </button>
@@ -303,6 +313,7 @@ function DiffFileSection(p: {
   onToggleCollapse: () => void; onPickLine: (filePath: string, hunk: WorkspaceDiffHunk, line: WorkspaceDiffLine, shiftKey: boolean) => void;
   callbacks: CommentCallbacks;
 }) {
+  const { t } = useTranslation('workspace');
   const { file, collapsed, layout } = p;
   const displayPath = file.oldPath && file.status === 'renamed' ? `${file.oldPath} → ${file.path}` : file.path;
   const firstLine = file.status === 'deleted' ? 1 : (file.hunks[0]?.newStart || 1);
@@ -319,14 +330,14 @@ function DiffFileSection(p: {
           <span className="mbot-diff-stat--del">-{file.deletions}</span>
           <button type="button" className="mbot-diff-open-btn" data-testid={`diff-open-file-${file.path}`}
             onClick={() => openFileViewer({ filePath: file.path, initialLine: firstLine, ...(p.effectiveCwd ? { cwd: p.effectiveCwd } : {}), ...(p.conversationId ? { conversationId: p.conversationId } : {}) })}>
-            <ExternalLink size={11} aria-hidden="true" /><span>打开完整文件</span>
+            <ExternalLink size={11} aria-hidden="true" /><span>{t('diff.openFullFile')}</span>
           </button>
         </div>
       </header>
       {!collapsed ? (
         <>
-          {file.binary ? <div className="mbot-diff-file__notice">二进制文件变更，已跳过行级预览。</div> : null}
-          {file.truncated ? <div className="mbot-diff-file__notice">文件变更过大，已按安全上限截断预览。</div> : null}
+          {file.binary ? <div className="mbot-diff-file__notice">{t('diff.binaryNotice')}</div> : null}
+          {file.truncated ? <div className="mbot-diff-file__notice">{t('diff.truncatedNotice')}</div> : null}
           {!file.binary && file.hunks.map((hunk) =>
             layout === 'split'
               ? <DiffSplitHunk key={hunk.header} filePath={file.path} hunk={hunk} draft={p.draft} comments={p.comments} onPickLine={(h, l, s) => p.onPickLine(file.path, h, l, s)} callbacks={p.callbacks} />
@@ -338,6 +349,7 @@ function DiffFileSection(p: {
 }
 
 function DiffMetaBar({ data }: { data: WorkspaceDiffResponseData | null }) {
+  const { t } = useTranslation('workspace');
   if (!data?.isGitRepo) return null;
   return (
     <div className="mbot-diff-toolbar" style={{ paddingTop: 6, paddingBottom: 6 }}>
@@ -347,7 +359,7 @@ function DiffMetaBar({ data }: { data: WorkspaceDiffResponseData | null }) {
           <span>{data.branch ?? 'HEAD'}{data.baseRef ? ` ← ${data.baseRef}` : ''}</span>
         </span>
         <span className="mbot-diff-meta-bar__stats">
-          <span>{data.stats.filesChanged} 文件</span>
+          <span>{t('diff.filesChangedCount', { count: data.stats.filesChanged })}</span>
           <span className="mbot-diff-stat--add">+{data.stats.additions}</span>
           <span className="mbot-diff-stat--del">-{data.stats.deletions}</span>
         </span>
@@ -359,10 +371,11 @@ function DiffMetaBar({ data }: { data: WorkspaceDiffResponseData | null }) {
 function DiffEmptyStatus({ error, data, query, fileCount }: {
   error: string | null; data: WorkspaceDiffResponseData | null; query: string; fileCount: number;
 }) {
+  const { t } = useTranslation('workspace');
   if (error) return <div className="mbot-hub-error">{error}</div>;
-  if (data && !data.isGitRepo) return <div className="mbot-hub-empty">当前工作目录不是 Git 仓库</div>;
+  if (data && !data.isGitRepo) return <div className="mbot-hub-empty">{t('diff.notGitRepo')}</div>;
   if (data?.isGitRepo && fileCount === 0) {
-    return <div className="mbot-hub-empty">{query.trim() ? '没有匹配筛选条件的文件变更' : '当前范围暂无代码变更'}</div>;
+    return <div className="mbot-hub-empty">{query.trim() ? t('diff.emptyFiltered') : t('diff.emptyNoChanges')}</div>;
   }
   return null;
 }

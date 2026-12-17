@@ -7,6 +7,7 @@
 import '@xterm/xterm/css/xterm.css';
 import './terminal.css';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Plus, Terminal as TerminalIcon } from 'lucide-react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey } from '../../types/index.ts';
@@ -72,17 +73,18 @@ function TerminalEmptyStage({
 }: {
   conversationId: string | null; loading: boolean; errorMessage: string | null; onCreate: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-term-empty" data-testid="terminal-empty-stage">
       <TerminalIcon size={24} aria-hidden="true" />
       {!conversationId ? (
-        <span>请先选择一个对话以启动集成终端</span>
+        <span>{t('terminal.selectConvHint')}</span>
       ) : loading ? (
-        <span>正在连接终端会话…</span>
+        <span>{t('terminal.connectingSession')}</span>
       ) : (
         <>
-          <span>{errorMessage || '当前对话暂无活动终端会话'}</span>
-          <button type="button" className="mbot-term-pill-btn mbot-term-pill-btn--primary" data-testid="terminal-empty-create-btn" onClick={onCreate}>新建终端</button>
+          <span>{errorMessage || t('terminal.noActiveSession')}</span>
+          <button type="button" className="mbot-term-pill-btn mbot-term-pill-btn--primary" data-testid="terminal-empty-create-btn" onClick={onCreate}>{t('terminal.newTerminal')}</button>
         </>
       )}
     </div>
@@ -145,6 +147,7 @@ function TerminalViewportStage({
   registerSlot: (id: string, el: HTMLDivElement | null) => void;
   onSelectPane: (id: string) => void; onCreate: () => void; onRestart: () => void; onClose: () => void; onClearSelection: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const stageCls = splitMode === 'single' ? 'mbot-term-stage' : `mbot-term-stage mbot-term-stage--split-${splitMode}`;
   return (
     <div className={stageCls} data-split-mode={splitMode}>
@@ -162,7 +165,7 @@ function TerminalViewportStage({
       {splitMode !== 'single' && tabs.length === 1 ? (
         <div className="mbot-term-split-hint" data-testid="terminal-split-empty-pane">
           <button type="button" className="mbot-term-pill-btn" data-testid="terminal-split-create-btn" onClick={onCreate}>
-            <Plus size={12} aria-hidden="true" /><span>新建分屏终端</span>
+            <Plus size={12} aria-hidden="true" /><span>{t('terminal.newSplitTerminal')}</span>
           </button>
         </div>
       ) : null}

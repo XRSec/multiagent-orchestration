@@ -13,6 +13,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { GitBranch } from 'lucide-react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { selectReconciledConversationTasks } from '../../store/runningTasksSelector.ts';
@@ -111,6 +112,7 @@ function TasksTabPanel({
   conversationId: string | null;
   baseUrl: string;
 }) {
+  const { t } = useTranslation('workspace');
   const [taskQuery, setTaskQuery] = useState('');
   const openSubagentPanes = useDaemonStore((s) => s.openSubagentPanes);
   const filteredSummary = useMemo(() => filterBackgroundTasks(summary, taskQuery), [summary, taskQuery]);
@@ -119,8 +121,8 @@ function TasksTabPanel({
     <div className="mbot-rs-tabpanel mbot-rs-tabpanel--scroll" style={{ display: active ? 'flex' : 'none' }} data-testid="right-sidebar-panel-tasks">
       <HubSearchInput
         query={taskQuery}
-        placeholder="搜索后台任务…"
-        ariaLabel="搜索后台任务"
+        placeholder={t('hub.searchTasksPlaceholder')}
+        ariaLabel={t('hub.searchTasksAria')}
         onChange={setTaskQuery}
         onClear={() => setTaskQuery('')}
       />
@@ -144,13 +146,14 @@ function HubResizerHandle({
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div
       className="mbot-hub-pane__resizer"
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
-      aria-label="调整右侧栏宽度"
+      aria-label={t('hub.resizeWidthAria')}
       aria-valuemin={WORKSPACE_HUB_WIDTH_MIN}
       aria-valuemax={WORKSPACE_HUB_WIDTH_MAX}
       aria-valuenow={width}
@@ -227,9 +230,10 @@ function useAutoOpenThreadTab(activeThreadId: string | null): void {
 }
 
 function RightSidebarBlackboardPanel({ active, conversationId }: { active: boolean; conversationId: string | null }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-rs-tabpanel mbot-rs-tabpanel--scroll" style={{ display: active ? 'flex' : 'none' }} data-testid="right-sidebar-panel-blackboard">
-      {conversationId ? <GroupBlackboardBody conversationId={conversationId} active={active} /> : <div className="mbot-hub-empty">请先选择一个对话</div>}
+      {conversationId ? <GroupBlackboardBody conversationId={conversationId} active={active} /> : <div className="mbot-hub-empty">{t('hub.selectConversation')}</div>}
     </div>
   );
 }
@@ -303,14 +307,15 @@ function handleCloseSidebarTab(tab: RightSidebarTabId): void {
 }
 
 function WorkspaceHubWorktreeBar({ cwd, onOpen }: { cwd: string; onOpen: () => void }) {
+  const { t } = useTranslation('workspace');
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '4px 12px', borderBottom: '1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent)', backgroundColor: 'var(--bg-surface)', flexShrink: 0 }}>
-      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} title={cwd || '未绑定工作目录'}>
-        {cwd || '未绑定工作目录'}
+      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }} title={cwd || t('hub.noCwdBound')}>
+        {cwd || t('hub.noCwdBound')}
       </span>
-      <button type="button" className="mbot-rs-icon-btn" style={{ width: 'auto', height: 24, padding: '0 8px', gap: 5, fontSize: 11.5 }} aria-label="Worktree 隔离与清理" title="Worktree 隔离与清理" data-testid="workspace-hub-worktree-btn" onClick={onOpen}>
+      <button type="button" className="mbot-rs-icon-btn" style={{ width: 'auto', height: 24, padding: '0 8px', gap: 5, fontSize: 11.5 }} aria-label={t('hub.worktreeButton')} title={t('hub.worktreeButton')} data-testid="workspace-hub-worktree-btn" onClick={onOpen}>
         <GitBranch size={13} aria-hidden="true" />
-        <span>Worktree 隔离与清理</span>
+        <span>{t('hub.worktreeButton')}</span>
       </button>
     </div>
   );
@@ -334,6 +339,7 @@ function buildHubAsideAttrs(
 }
 
 export function WorkspaceHubPane({ conversationId }: WorkspaceHubPaneProps) {
+  const { t } = useTranslation('workspace');
   const hub = useWorkspaceHubStore();
   const baseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const asideRef = useRef<HTMLElement | null>(null);
@@ -352,7 +358,7 @@ export function WorkspaceHubPane({ conversationId }: WorkspaceHubPaneProps) {
       ref={asideRef}
       {...asideAttrs}
       data-testid="workspace-hub-pane"
-      aria-label="右侧工作栏"
+      aria-label={t('hub.rightHubAria')}
     >
       {!hub.maximized ? <HubResizerHandle width={hub.width} onPointerDown={resize.handlePointerDown} onKeyDown={resize.handleKeyDown} /> : null}
       <RightSidebarTabBar

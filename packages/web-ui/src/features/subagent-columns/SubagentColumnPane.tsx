@@ -4,14 +4,16 @@
  * Exports/Usage: Export SubagentColumnPane and SubagentColumnPaneProps from './SubagentColumnPane.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../store/subagentPaneSelectors.ts, ./SubagentConversationPrimitives.tsx.
  */
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
+import { useEffect, useMemo, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowRight, Link2, RefreshCw, X } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import {
   cacheHydratedSubagentLineage,
   resolveHydratedNestedSubagent,
 } from '../../api/subagentSessionClient.ts';
 import { Badge, Button, showToast } from '../../components/ui/index.ts';
-import { SUBAGENT_PANE_WIDTH_DEFAULT, daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   childToolCallToNormalized,
   countNestedSubagents,
@@ -35,6 +37,7 @@ import {
   SubagentPromptMessage,
   SubagentStepsCollapsible,
 } from './SubagentConversationPrimitives.tsx';
+import { SubagentPaneResizer } from './SubagentPaneResizer.tsx';
 import { SubagentStatusBar } from './SubagentStatusBar.tsx';
 import {
   buildUnifiedSubagentLiveSync,
@@ -61,38 +64,6 @@ function resolveHarnessLabel(modelLabel?: string | null): string {
   return 'Subagent';
 }
 
-function PaneResizeHandle({ currentWidth }: { currentWidth: number }) {
-  const [dragging, setDragging] = useState(false);
-
-  const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>): void => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = currentWidth;
-    setDragging(true);
-    const onMove = (ev: MouseEvent): void => daemonStore.setSubagentPaneWidth(startWidth + (startX - ev.clientX));
-    const onUp = (): void => {
-      setDragging(false);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
-
-  return (
-    <div
-      role="separator" aria-orientation="vertical" aria-label="调整子代理分栏宽度"
-      onMouseDown={handleMouseDown}
-      onDoubleClick={() => daemonStore.setSubagentPaneWidth(SUBAGENT_PANE_WIDTH_DEFAULT)}
-      className={`mbot-subagent-pane__resizer${dragging ? ' mbot-subagent-pane__resizer--active' : ''}`}
-    />
-  );
-}
-
 function handleCopySubagentLink(entry: SubagentPaneEntry): void {
   const toolCallId = entry.pathToolCallIds[entry.pathToolCallIds.length - 1] ?? entry.rootToolCallId;
   const url = buildMbotChatProtocolUrl({
@@ -104,7 +75,7 @@ function handleCopySubagentLink(entry: SubagentPaneEntry): void {
     kind: entry.kind,
   });
   void copyTextToClipboard(url).then((ok) => {
-    if (ok) showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
+    if (ok) showToast({ kind: 'success', title: i18n.t('workspace:subagent.copiedLinkToast') });
   });
 }
 
@@ -121,7 +92,8 @@ function LegacyColumnHeader({
   liveSync: UnifiedSubagentLiveSync;
   onClose: () => void;
 }) {
-  const depthText = entry.depth === 1 ? '子代理' : `子代理 L${entry.depth}`;
+  const { t } = useTranslation('workspace');
+  const depthText = entry.depth === 1 ? t('subagent.depthLabelRoot') : t('subagent.depthLabelLevel', { depth: entry.depth });
   const sourceLabel = liveSync.sourceLabel;
   return (
     <header className="mbot-subagent-pane__header">
@@ -137,8 +109,8 @@ function LegacyColumnHeader({
           variant="ghost"
           size="sm"
           iconOnly
-          aria-label="复制子会话链接"
-          title="复制子会话链接"
+          aria-label={t('subagent.copyLinkAria')}
+          title={t('subagent.copyLinkAria')}
           data-testid="subagent-col-copy-link"
           onClick={() => handleCopySubagentLink(entry)}
         >
@@ -149,7 +121,7 @@ function LegacyColumnHeader({
             <RefreshCw size={14} className={liveSync.refreshing ? 'mbot-subagent-pane__refresh-spin' : undefined} />
           </Button>
         ) : null}
-        <Button variant="ghost" size="sm" iconOnly aria-label={`关闭 ${depthText} 分栏`} onClick={onClose}>
+        <Button variant="ghost" size="sm" iconOnly aria-label={t('subagent.closePaneAria', { label: depthText })} onClick={onClose}>
           <X size={15} />
         </Button>
       </div>
@@ -179,7 +151,7 @@ function resolveNestedCardLabels(tool: SubagentChildToolCall, parentDepth: numbe
     roleLabel: tool.subagent?.subagentType || tool.toolName || tool.canonicalName,
     modelLabel: tool.subagent?.model,
     status: tool.subagent?.status ?? tool.status,
-    ctaLabel: isSelectedChild ? '正在查看' : `进入 L${parentDepth + 1}`,
+    ctaLabel: isSelectedChild ? i18n.t('workspace:subagent.viewingChild') : i18n.t('workspace:subagent.enterLevel', { level: parentDepth + 1 }),
   };
 }
 
@@ -192,6 +164,7 @@ function NestedSubagentPaneCard({
   parentEntry: SubagentPaneEntry;
   isSelectedChild: boolean;
 }) {
+  const { t } = useTranslation('workspace');
   const info = resolveNestedCardLabels(tool, parentEntry.depth, isSelectedChild);
 
   return (
@@ -205,8 +178,8 @@ function NestedSubagentPaneCard({
         <span className="mbot-subagent-pane__nested-left">
           <Badge tone="info" size="xs">{info.roleLabel}</Badge>
           {info.modelLabel ? <Badge tone="outline" size="xs" mono>{info.modelLabel}</Badge> : null}
-          {info.childCount > 0 ? <Badge tone="neutral" size="xs">{info.childCount} 步工具</Badge> : null}
-          {info.nestedCount > 0 ? <Badge tone="thinking" size="xs">含 {info.nestedCount} 个子代理</Badge> : null}
+          {info.childCount > 0 ? <Badge tone="neutral" size="xs">{t('subagent.toolStepsCount', { count: info.childCount })}</Badge> : null}
+          {info.nestedCount > 0 ? <Badge tone="thinking" size="xs">{t('subagent.nestedSubagentsCount', { count: info.nestedCount })}</Badge> : null}
         </span>
         <span className="mbot-subagent-pane__nested-right">
           <Badge tone={statusToBadgeTone(info.status)} size="xs">{resolveSubagentStatusLabel(info.status)}</Badge>
@@ -302,11 +275,12 @@ function isShowLiveLoading(liveSync: UnifiedSubagentLiveSync, finalOutput: strin
 }
 
 function PaneBodyContent(p: PaneBodyProps) {
+  const { t } = useTranslation('workspace');
   const { entry, nextPane, hasTarget, effectiveSubagent, liveSync, isLive, promptText, finalOutput, modelLabel, status, durationMs } = p;
   const toolCalls = effectiveSubagent?.toolCalls ?? [];
   const showLiveLoading = isShowLiveLoading(liveSync, finalOutput, toolCalls.length);
   if (!hasTarget && !effectiveSubagent && !showLiveLoading) {
-    return <div className="mbot-subagent-pane__empty">该子代理轨迹暂不可用或已被清理</div>;
+    return <div className="mbot-subagent-pane__empty">{t('subagent.unavailable')}</div>;
   }
   return (
     <div className="mbot-subagent-chat-col">
@@ -432,6 +406,7 @@ function LegacySubagentColumnContent({
   routeMode: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const vm = useSubagentPaneModel(entry);
   const nextPane = allPanes.find((p) => p.depth === entry.depth + 1);
 
@@ -449,7 +424,7 @@ function LegacySubagentColumnContent({
       <SubagentStatusBar
         harnessLabel={resolveHarnessLabel(vm.modelLabel ?? vm.liveSync.kind)}
         modelLabel={vm.modelLabel ?? 'default'} status={vm.status} isLive={vm.isLive} durationMs={vm.durationMs}
-        parentLabel={entry.depth === 1 ? '主对话' : `L${entry.depth - 1}`} onReturnParent={onClose}
+        parentLabel={entry.depth === 1 ? t('subagent.parentMain') : `L${entry.depth - 1}`} onReturnParent={onClose}
       />
     </>
   );
@@ -458,7 +433,11 @@ function LegacySubagentColumnContent({
 function resolvePaneMeta(entry: SubagentPaneEntry) {
   const isCompanion = entry.kind === 'companion';
   const isManaged = !isCompanion && Boolean(entry.managedRunId);
-  const ariaLabel = isCompanion ? '伴生理解（推测伙伴）视图' : isManaged ? `${entry.roleLabel} 托管子 Harness 视图` : `${entry.roleLabel} 子代理视图`;
+  const ariaLabel = isCompanion
+    ? i18n.t('workspace:subagent.viewAriaCompanion')
+    : isManaged
+      ? i18n.t('workspace:subagent.viewAriaManaged', { role: entry.roleLabel })
+      : i18n.t('workspace:subagent.viewAriaDefault', { role: entry.roleLabel });
   const testId = isCompanion ? 'subagent-pane-companion' : entry.managedRunId ? `subagent-pane-managed-${entry.managedRunId}` : `subagent-pane-depth-${entry.depth}`;
   return { isCompanion, isManaged, ariaLabel, testId };
 }
@@ -475,7 +454,7 @@ export function SubagentColumnPane({ entry, allPanes, paneWidth, paneRef, routeM
       aria-label={meta.ariaLabel}
       data-testid={meta.testId}
     >
-      {!routeMode ? <PaneResizeHandle currentWidth={paneWidth} /> : null}
+      {!routeMode ? <SubagentPaneResizer currentWidth={paneWidth} /> : null}
       {meta.isCompanion ? (
         <CompanionSubagentView conversationId={entry.conversationId} routeMode={routeMode} onClose={closeSelf} />
       ) : meta.isManaged ? (

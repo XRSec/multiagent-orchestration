@@ -4,6 +4,7 @@
  * Exports/Usage: Export normalizeHistoricalToolCall, extractHistoricalTrajectory, resolveConversationLaunchInfo, resolveBrokerHealth.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true); imports types only from ./index.ts and ./trajectory.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import type {
   ChatMessageRecord, ConversationRecord, DaemonHealthSnapshot, HarnessId, NormalizedToolCall, RegisteredPartnerRecord,
 } from './index.ts';
@@ -227,12 +228,7 @@ function formatImportSourceLabel(rawSource: string | null): string | null {
   return rawSource.trim();
 }
 
-interface MessageImportHints {
-  source: string | null;
-  externalId: string | null;
-  model: string | null;
-  agentSlug: string | null;
-}
+interface MessageImportHints { source: string | null; externalId: string | null; model: string | null; agentSlug: string | null; }
 
 function mergeHintFromMessage(hints: MessageImportHints, msg: ChatMessageRecord | undefined): void {
   const meta = asRecord(msg?.meta);
@@ -321,7 +317,11 @@ function resolveBrokerOutcome(
 ): { healthy: boolean; status: ResolvedBrokerHealth['status']; label: string } {
   const healthy = broker?.healthy ?? health.brokerHealthy ?? HEALTHY_BROKER_STATUSES.has(rawStatus);
   const status: ResolvedBrokerHealth['status'] = healthy ? 'healthy' : rawStatus === 'degraded' ? 'degraded' : 'offline';
-  const label = status === 'healthy' ? 'Broker 已连接' : status === 'degraded' ? 'Broker 降级' : error || 'Broker 不可达';
+  const label = status === 'healthy'
+    ? i18n.t('workspace:brokerHealth.connected')
+    : status === 'degraded'
+      ? i18n.t('workspace:brokerHealth.degraded')
+      : error || i18n.t('workspace:brokerHealth.unreachable');
   return { healthy, status, label };
 }
 
@@ -337,13 +337,13 @@ function readBrokerContext(health: DaemonHealthSnapshot) {
 }
 
 export function resolveBrokerHealth(health: DaemonHealthSnapshot | null): ResolvedBrokerHealth {
-  if (!health) return { available: false, healthy: false, status: 'offline', label: 'Daemon 已离线', url: null, connectedPeers: 0, error: null };
+  if (!health) return { available: false, healthy: false, status: 'offline', label: i18n.t('workspace:brokerHealth.daemonOffline'), url: null, connectedPeers: 0, error: null };
   const { broker, rawStatus, url, error, connectedPeers } = readBrokerContext(health);
   if (!broker && !rawStatus && health.brokerHealthy === undefined) {
-    return { available: false, healthy: true, status: 'unknown', label: '本地内置总线运行中', url: null, connectedPeers: 0, error: null };
+    return { available: false, healthy: true, status: 'unknown', label: i18n.t('workspace:brokerHealth.localBusActive'), url: null, connectedPeers: 0, error: null };
   }
   if (broker?.enabled === false || rawStatus === 'disabled') {
-    return { available: false, healthy: true, status: 'disabled', label: 'Broker 已禁用', url, connectedPeers, error };
+    return { available: false, healthy: true, status: 'disabled', label: i18n.t('workspace:brokerHealth.disabled'), url, connectedPeers, error };
   }
   return { available: true, ...resolveBrokerOutcome(broker, health, rawStatus, error), url, connectedPeers, error };
 }

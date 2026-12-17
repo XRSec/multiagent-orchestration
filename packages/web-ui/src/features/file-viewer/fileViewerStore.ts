@@ -1,6 +1,6 @@
 /**
  * Purpose: External React-sync store managing global file viewer state and live agent edit notifications.
- * Context: Keeps preview open across trajectory row unmounts and flags "文件已变更" when agents finish editing the open file.
+ * Context: Keeps preview open across trajectory row unmounts and flags "File changed" when agents finish editing the open file.
  * Exports/Usage: Export openFileViewer, closeFileViewer, refreshFileViewer, markFileChangedIfOpen, getFileViewerState, useFileViewerStore, resetFileViewerState.
  * Prerequisites: React 19 (useSyncExternalStore) and ./fileViewerModel.ts.
  */

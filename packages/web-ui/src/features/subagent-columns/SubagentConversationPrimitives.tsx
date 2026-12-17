@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../chat/MarkdownContent.tsx, ../chat/TrajectoryTree.tsx, ../chat/chat.css.
  */
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
 import '../chat/chat.css';
 import './subagentConversation.css';
@@ -20,6 +22,7 @@ function shouldClampPrompt(text: string): boolean {
 }
 
 export function SubagentPromptMessage({ prompt }: { readonly prompt: string }) {
+  const { t } = useTranslation('workspace');
   const [expanded, setExpanded] = useState(false);
   const trimmed = prompt.trim();
   if (!trimmed) return null;
@@ -44,7 +47,7 @@ export function SubagentPromptMessage({ prompt }: { readonly prompt: string }) {
               onClick={() => setExpanded((v) => !v)}
             >
               {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-              <span>{expanded ? '收起指令' : `展开全部${lineCount > 1 ? ` (${lineCount} 行)` : ''}`}</span>
+              <span>{expanded ? t('subagent.collapsePrompt') : (lineCount > 1 ? t('subagent.expandPromptLines', { count: lineCount }) : t('subagent.expandPrompt'))}</span>
             </button>
           ) : null}
         </div>
@@ -95,9 +98,9 @@ export function SubagentPartnerMetaRow({
 function buildStepsFoldLabel(totalSteps: number, nestedCount: number, isRunning: boolean): string {
   const toolCount = Math.max(0, totalSteps - nestedCount);
   const parts: string[] = [];
-  if (toolCount > 0) parts.push(`${toolCount} 步工具`);
-  if (nestedCount > 0) parts.push(`${nestedCount} 个子代理`);
-  const prefix = isRunning ? '执行中' : '执行步骤';
+  if (toolCount > 0) parts.push(i18n.t('workspace:subagent.toolStepsCount', { count: toolCount }));
+  if (nestedCount > 0) parts.push(i18n.t('workspace:subagent.stepsNestedCount', { count: nestedCount }));
+  const prefix = isRunning ? i18n.t('workspace:subagent.stepsRunning') : i18n.t('workspace:subagent.stepsCompleted');
   return parts.length > 0 ? `${prefix} · ${parts.join(' · ')}` : `${prefix} (${totalSteps})`;
 }
 

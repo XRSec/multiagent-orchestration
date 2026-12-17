@@ -4,6 +4,7 @@
  * Exports/Usage: Import PARTNER_SETTINGS_MENU_ITEMS, PARTNER_CAPABILITY_FOLD_LIMIT, sortAndFoldCapabilities, groupPartnerProjects, searchPartnerHistory, and summary helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./partnerEditorModel.ts.
  */
+import { compareLocaleText, i18n } from '../../i18n/index.ts';
 import {
   extractSmartRouteId,
   toScopeKey,
@@ -39,16 +40,28 @@ export interface PartnerSettingsMenuItem {
   readonly description: string;
 }
 
+function createMenuItem(id: PartnerSubPageId): PartnerSettingsMenuItem {
+  return {
+    id,
+    get label() {
+      return i18n.t(`partners:settings.menu.${id}.label`);
+    },
+    get description() {
+      return i18n.t(`partners:settings.menu.${id}.description`);
+    },
+  };
+}
+
 export const PARTNER_SETTINGS_MENU_ITEMS: readonly PartnerSettingsMenuItem[] = [
-  { id: 'profile', label: '资料', description: '名称、ID、职责描述与角色定位' },
-  { id: 'personality', label: '性格与说话习惯', description: 'SOUL.md 角色宪章与 Markdown 预览' },
-  { id: 'memory', label: '记忆', description: '伙伴记忆文件与群组黑板摘要' },
-  { id: 'projects', label: '关联项目', description: '按工作区目录分组的参与对话' },
-  { id: 'automations', label: '自动化', description: '关联定时任务与后台触发开关' },
-  { id: 'model', label: '模型', description: '主模型路由、思考强度与后台子模型' },
-  { id: 'capabilities', label: '能力', description: 'Skills、MCP 服务与原生工具授权' },
-  { id: 'history', label: '搜索伙伴历史', description: '按关键词过滤伙伴对话与消息摘要' },
-  { id: 'advanced', label: '高级配置', description: '目录来源、委派白名单与运行时指纹' },
+  createMenuItem('profile'),
+  createMenuItem('personality'),
+  createMenuItem('memory'),
+  createMenuItem('projects'),
+  createMenuItem('automations'),
+  createMenuItem('model'),
+  createMenuItem('capabilities'),
+  createMenuItem('history'),
+  createMenuItem('advanced'),
 ];
 
 export const PARTNER_CAPABILITY_FOLD_LIMIT = 4;
@@ -63,6 +76,24 @@ export interface CapabilityToggleItem {
   readonly pool?: SkillPoolKind;
 }
 
+function appendSkillPoolItem(
+  map: Map<string, CapabilityToggleItem>,
+  s: CapabilitySkillRecord,
+  pool: SkillPoolKind,
+  grant: PartnerSkillGrant | undefined,
+): void {
+  const isBot = pool === 'bot';
+  map.set(s.id, {
+    id: s.id,
+    name: s.name || s.id,
+    description: s.description || i18n.t(isBot ? 'partners:capabilities.botPoolDesc' : 'partners:capabilities.globalPoolDesc'),
+    enabled: Boolean(grant?.enabled),
+    pinned: Boolean(grant?.pinned),
+    pool,
+    meta: i18n.t(isBot ? 'partners:capabilities.botPoolMeta' : 'partners:capabilities.globalPoolMeta'),
+  });
+}
+
 export function mergePartnerSkillPoolItems(
   globalSkills: readonly CapabilitySkillRecord[],
   botSkills: readonly CapabilitySkillRecord[] | undefined,
@@ -70,36 +101,17 @@ export function mergePartnerSkillPoolItems(
 ): CapabilityToggleItem[] {
   const map = new Map<string, CapabilityToggleItem>();
   for (const s of globalSkills) {
-    const pool: SkillPoolKind = s.pool === 'bot' ? 'bot' : 'global';
-    const grant = skillGrants[s.id];
-    map.set(s.id, {
-      id: s.id,
-      name: s.name || s.id,
-      description: s.description || (pool === 'bot' ? 'Bot 专用库技能包' : '全局共享技能包'),
-      enabled: Boolean(grant?.enabled),
-      pinned: Boolean(grant?.pinned),
-      pool,
-      meta: pool === 'bot' ? 'Bot 专用库' : '全局',
-    });
+    appendSkillPoolItem(map, s, s.pool === 'bot' ? 'bot' : 'global', skillGrants[s.id]);
   }
   for (const s of botSkills ?? []) {
-    const grant = skillGrants[s.id];
-    map.set(s.id, {
-      id: s.id,
-      name: s.name || s.id,
-      description: s.description || 'Bot 专用库技能包',
-      enabled: Boolean(grant?.enabled),
-      pinned: Boolean(grant?.pinned),
-      pool: 'bot',
-      meta: 'Bot 专用库',
-    });
+    appendSkillPoolItem(map, s, 'bot', skillGrants[s.id]);
   }
   for (const [id, grant] of Object.entries(skillGrants)) {
     if (!map.has(id)) {
       map.set(id, {
         id,
         name: id,
-        description: '已配置技能授权',
+        description: i18n.t('partners:capabilities.configuredGrantDesc'),
         enabled: Boolean(grant.enabled),
         pinned: Boolean(grant.pinned),
       });
@@ -221,7 +233,7 @@ export function sortAndFoldCapabilities<T extends CapabilityToggleItem>(
 
 function formatCwdLabel(cwd: string): string {
   const clean = cwd.trim();
-  if (!clean || clean === '.') return '默认工作区';
+  if (!clean || clean === '.') return i18n.t('partners:projects.defaultWorkspace');
   const parts = clean.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] || clean;
 }
@@ -240,7 +252,7 @@ export function groupPartnerProjects(
   }
   const groups: PartnerProjectGroup[] = [];
   for (const [cwd, list] of byCwd.entries()) {
-    const sorted = [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const sorted = [...list].sort((a, b) => compareLocaleText(b.updatedAt, a.updatedAt));
     groups.push({
       cwd,
       label: formatCwdLabel(cwd),
@@ -248,7 +260,7 @@ export function groupPartnerProjects(
       latestUpdatedAt: sorted[0]?.updatedAt ?? '',
     });
   }
-  return groups.sort((a, b) => b.latestUpdatedAt.localeCompare(a.latestUpdatedAt));
+  return groups.sort((a, b) => compareLocaleText(b.latestUpdatedAt, a.latestUpdatedAt));
 }
 
 export function filterPartnerRoutines(
@@ -267,7 +279,7 @@ export function searchPartnerHistory(
   const cleanQuery = query.trim().toLowerCase();
   const partnerConvs = conversations
     .filter((conv) => conversationInvolvesPartner(conv, partnerId))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    .sort((a, b) => compareLocaleText(b.updatedAt, a.updatedAt));
   const results: PartnerHistoryItem[] = [];
   for (const conv of partnerConvs) {
     const rootMessages = messagesByScope[toScopeKey(conv.id, null)] ?? [];
@@ -351,10 +363,10 @@ function resolvePartnerModelMenuSummary(input: PartnerMenuSummaryInput): string 
   const { draft, smartRoutes, modelsCatalog, defaultStartupModel } = input;
   if (!hasPartnerCustomModelConfig(draft)) {
     const inherited = formatCatalogOrRouteLabel(defaultStartupModel, { smartRoutes, modelsCatalog });
-    return inherited ? `跟随默认 · ${inherited}` : '使用默认配置';
+    return inherited ? i18n.t('partners:settings.summary.modelInherited', { model: inherited }) : i18n.t('partners:settings.summary.modelDefault');
   }
   const explicit = formatCatalogOrRouteLabel(draft.defaultModel, { smartRoutes, modelsCatalog, includeProvider: true });
-  return explicit ?? '独立策略';
+  return explicit ?? i18n.t('partners:settings.summary.modelCustomPolicy');
 }
 
 export function resolvePartnerMenuSummaries(
@@ -365,15 +377,16 @@ export function resolvePartnerMenuSummaries(
   const enabledRoutines = routines.filter((r) => r.enabled).length;
   const enabledSkills = Object.values(draft.skillGrants).filter((g) => g.enabled).length;
   const displayId = isDefaultPartnerId(partner.partnerId) ? 'default' : partner.partnerId;
+  const capBase = i18n.t('partners:settings.summary.capabilitiesBase', { skills: enabledSkills, mcp: draft.mcpRows.length });
   return {
     profile: `@${displayId}`,
-    personality: soulLines > 0 ? `${soulLines} 行 SOUL.md` : '未编写',
-    memory: memoryDigestCount > 0 ? `${memoryDigestCount} 条黑板摘要` : 'SOUL 与黑板',
-    projects: conversationCount > 0 ? `${projectGroupsCount} 个项目 · ${conversationCount} 个对话` : '暂无对话',
-    automations: routines.length > 0 ? `${enabledRoutines}/${routines.length} 已启用` : '无定时任务',
+    personality: soulLines > 0 ? i18n.t('partners:settings.summary.soulLines', { count: soulLines }) : i18n.t('partners:settings.summary.soulEmpty'),
+    memory: memoryDigestCount > 0 ? i18n.t('partners:settings.summary.memoryDigests', { count: memoryDigestCount }) : i18n.t('partners:settings.summary.memoryFallback'),
+    projects: conversationCount > 0 ? i18n.t('partners:settings.summary.projectsCount', { projects: projectGroupsCount, conversations: conversationCount }) : i18n.t('partners:settings.summary.projectsEmpty'),
+    automations: routines.length > 0 ? i18n.t('partners:settings.summary.automationsCount', { enabled: enabledRoutines, total: routines.length }) : i18n.t('partners:settings.summary.automationsEmpty'),
     model: resolvePartnerModelMenuSummary(input),
-    capabilities: `${enabledSkills} 技能 · ${draft.mcpRows.length} MCP${draft.mbotControlEnabled ? ' · 控制面' : ''}`,
-    history: `${conversationCount} 个会话`,
-    advanced: `${draft.delegatesTo.length} 委派`,
+    capabilities: draft.mbotControlEnabled ? `${capBase} · ${i18n.t('partners:settings.summary.controlPlane')}` : capBase,
+    history: i18n.t('partners:settings.summary.historyCount', { count: conversationCount }),
+    advanced: i18n.t('partners:settings.summary.advancedDelegates', { count: draft.delegatesTo.length }),
   };
 }

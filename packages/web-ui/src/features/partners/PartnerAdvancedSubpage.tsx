@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts.
  */
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Copy, CopyPlus, FolderCog, Trash2 } from 'lucide-react';
 import { Badge, Button, Switch } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -31,27 +32,28 @@ function CopyValueButton({ value, label }: { readonly value: string; readonly la
 }
 
 function PartnerMetadataCard({ detail, sourcePath }: { readonly detail: PartnerDetailRecord | null; readonly sourcePath: string }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-pedit-section">
       <div className="mbot-pedit-section__head">
         <span className="mbot-pedit-section__title">
           <FolderCog size={13} style={{ marginRight: 6, verticalAlign: '-2px' }} />
-          伙伴目录与运行时指纹
+          {t('advanced.metadataTitle')}
         </span>
         {detail ? <Badge tone="outline" size="xs" mono>{detail.sourceOrigin}</Badge> : null}
       </div>
       <div className="mbot-pedit-kv">
-        <span className="mbot-pedit-label">目录路径</span>
+        <span className="mbot-pedit-label">{t('advanced.dirPath')}</span>
         <div className="mbot-pedit-section__btns">
           <code className="mbot-pedit-kv__code">{sourcePath}</code>
-          <CopyValueButton value={sourcePath} label="复制伙伴目录路径" />
+          <CopyValueButton value={sourcePath} label={t('advanced.copyDirPathAria')} />
         </div>
       </div>
       <div className="mbot-pedit-kv">
         <span className="mbot-pedit-label">Epoch SHA-256</span>
         <div className="mbot-pedit-section__btns">
           <code className="mbot-pedit-kv__code">{detail?.runtimeEpochSha256 || '—'}</code>
-          {detail?.runtimeEpochSha256 ? <CopyValueButton value={detail.runtimeEpochSha256} label="复制 Epoch SHA-256" /> : null}
+          {detail?.runtimeEpochSha256 ? <CopyValueButton value={detail.runtimeEpochSha256} label={t('advanced.copyEpochAria')} /> : null}
         </div>
       </div>
     </div>
@@ -64,6 +66,7 @@ function PartnerDelegatesCard({ partnerId, delegatesTo, readOnly, onChange }: {
   readonly readOnly: boolean;
   readonly onChange: (next: string[]) => void;
 }) {
+  const { t } = useTranslation('partners');
   const partners = useDaemonStore((s) => s.partners);
   const peers = useMemo(() => filterSelectablePartners(partners).filter((p) => p.partnerId !== partnerId), [partners, partnerId]);
 
@@ -74,18 +77,18 @@ function PartnerDelegatesCard({ partnerId, delegatesTo, readOnly, onChange }: {
   return (
     <div className="mbot-pedit-section">
       <div className="mbot-pedit-section__head">
-        <span className="mbot-pedit-section__title">允许委派的伙伴白名单 (delegatesTo)</span>
+        <span className="mbot-pedit-section__title">{t('advanced.delegatesTitle')}</span>
         <Badge tone="outline" size="xs" mono>{delegatesTo.length}</Badge>
       </div>
-      {peers.length === 0 ? <div className="mbot-pedit-hint">暂无其他可委派伙伴。</div> : (
+      {peers.length === 0 ? <div className="mbot-pedit-hint">{t('advanced.delegatesEmpty')}</div> : (
         <div className="mbot-cindy-cap-list">
           {peers.map((peer) => (
             <div key={peer.partnerId} className="mbot-cindy-cap-row">
               <div className="mbot-cindy-cap-row__info">
                 <div className="mbot-cindy-cap-row__title"><span title={peer.partnerId}>{peer.name.trim() || peer.partnerId}</span></div>
-                <div className="mbot-cindy-cap-row__desc">{peer.description || '允许通过工具或受管子 Harness 委派任务'}</div>
+                <div className="mbot-cindy-cap-row__desc">{peer.description || t('advanced.delegatesDescFallback')}</div>
               </div>
-              <Switch checked={delegatesTo.includes(peer.partnerId)} disabled={readOnly} ariaLabel={`允许委派给 ${peer.name}`} onCheckedChange={(v) => toggleDelegate(peer.partnerId, v)} />
+              <Switch checked={delegatesTo.includes(peer.partnerId)} disabled={readOnly} ariaLabel={t('advanced.allowDelegateAria', { name: peer.name })} onCheckedChange={(v) => toggleDelegate(peer.partnerId, v)} />
             </div>
           ))}
         </div>
@@ -102,6 +105,7 @@ export function PartnerAdvancedSubpage({ detail, draft, readOnly, onPatch, onClo
   readonly onClone: () => void;
   readonly onRequestDelete: () => void;
 }) {
+  const { t } = useTranslation('partners');
   const canDelete = !detail?.manifest.guideOnly && isCustomDeletablePartner(detail);
   const sourcePath = detail?.sourceDir || `.mbot/partners/${draft.id}`;
 
@@ -110,10 +114,10 @@ export function PartnerAdvancedSubpage({ detail, draft, readOnly, onPatch, onClo
       <PartnerMetadataCard detail={detail} sourcePath={sourcePath} />
       <PartnerDelegatesCard partnerId={draft.id} delegatesTo={draft.delegatesTo} readOnly={readOnly} onChange={(delegatesTo) => onPatch({ delegatesTo })} />
       <div className="mbot-pedit-section">
-        <div className="mbot-pedit-section__head"><span className="mbot-pedit-section__title">模板与生命周期操作</span></div>
+        <div className="mbot-pedit-section__head"><span className="mbot-pedit-section__title">{t('advanced.lifecycleTitle')}</span></div>
         <div className="mbot-pedit-section__btns">
-          <Button type="button" variant="secondary" size="sm" onClick={onClone}><CopyPlus size={13} /><span>以此为模板新建伙伴</span></Button>
-          {canDelete ? <Button type="button" variant="danger" size="sm" onClick={onRequestDelete}><Trash2 size={13} /><span>删除此伙伴</span></Button> : null}
+          <Button type="button" variant="secondary" size="sm" onClick={onClone}><CopyPlus size={13} /><span>{t('advanced.cloneAsTemplate')}</span></Button>
+          {canDelete ? <Button type="button" variant="danger" size="sm" onClick={onRequestDelete}><Trash2 size={13} /><span>{t('advanced.deletePartner')}</span></Button> : null}
         </div>
       </div>
     </div>

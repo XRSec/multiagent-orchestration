@@ -6,7 +6,9 @@
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { Quote, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { tokenizeCodeLine, type CodeToken } from '../chat/markdownParser.ts';
 import { addQuote } from '../composer/composerQuoteStore.ts';
@@ -123,17 +125,19 @@ function LineQuoteActionBar({
 }: {
   filePath: string; range: { start: number; end: number }; onQuote: () => void; onClear: () => void;
 }) {
+  const { t } = useTranslation('routines');
+  const location = formatQuoteLocationLabel(filePath, range.start, range.end);
   return (
     <div className="mbot-fv-quote-bar" data-testid="fv-line-quote-bar" style={QUOTE_BAR_STYLE}>
       <span data-testid="fv-line-quote-range" style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--text-secondary)' }}>
-        已选中 {formatQuoteLocationLabel(filePath, range.start, range.end)}
+        {t('fileViewer.code.selectedRange', { location })}
       </span>
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
         <button type="button" className="mbot-fv-icon-btn mbot-fv-icon-btn--active" data-testid="fv-quote-to-composer-btn" onClick={onQuote}>
           <Quote size={12} aria-hidden="true" />
-          <span>引用到输入框</span>
+          <span>{t('fileViewer.code.quoteToComposer')}</span>
         </button>
-        <button type="button" className="mbot-fv-icon-btn" aria-label="取消行选择" title="取消行选择" data-testid="fv-quote-clear-btn" onClick={onClear}>
+        <button type="button" className="mbot-fv-icon-btn" aria-label={t('fileViewer.code.clearSelectionAria')} title={t('fileViewer.code.clearSelectionAria')} data-testid="fv-quote-clear-btn" onClick={onClear}>
           <X size={12} aria-hidden="true" />
         </button>
       </div>
@@ -184,7 +188,7 @@ function useCodeLineSelection(params: {
     else {
       addQuote(quote);
       const convId = getFileViewerState().conversationId ?? daemonStore.getState().activeConversationId;
-      if (convId) showToast({ kind: 'success', title: '已引用代码到输入框', detail: formatQuoteLocationLabel(quote.path, quote.startLine, quote.endLine) });
+      if (convId) showToast({ kind: 'success', title: i18n.t('routines:fileViewer.code.quotedToastTitle'), detail: formatQuoteLocationLabel(quote.path, quote.startLine, quote.endLine) });
     }
     setSelectedRange(null);
   };
@@ -204,9 +208,10 @@ function CodeLineRow(props: {
   activeMatchLine: number | null;
   matchSet: Set<number>;
   selectedRange: { start: number; end: number } | null;
+  gutterTitle: string;
   onGutterClick: (lineNo: number, event: MouseEvent<HTMLSpanElement>) => void;
 }) {
-  const { lineNo, line, language, shouldTokenize, queryLower, lineNumbers, textClass, initialLine, activeMatchLine, matchSet, selectedRange, onGutterClick } = props;
+  const { lineNo, line, language, shouldTokenize, queryLower, lineNumbers, textClass, initialLine, activeMatchLine, matchSet, selectedRange, gutterTitle, onGutterClick } = props;
   const isSelected = Boolean(selectedRange && lineNo >= selectedRange.start && lineNo <= selectedRange.end);
   return (
     <div
@@ -219,7 +224,7 @@ function CodeLineRow(props: {
           className="mbot-fv-code-gutter"
           role="button"
           tabIndex={-1}
-          title={`点击选择第 ${lineNo} 行 (Shift+点击多选)`}
+          title={gutterTitle}
           style={{ cursor: 'pointer' }}
           onClick={(e) => onGutterClick(lineNo, e)}
         >
@@ -232,6 +237,7 @@ function CodeLineRow(props: {
 }
 
 export function FileViewerCodeView(props: FileViewerCodeViewProps) {
+  const { t } = useTranslation('routines');
   const { content, language, initialLine, lineNumbers, wordWrap, searchQuery, activeMatchLine, matchLines, filePath, onQuoteLines } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lines = useMemo(() => content.split(/\r\n|\r|\n/), [content]);
@@ -261,7 +267,9 @@ export function FileViewerCodeView(props: FileViewerCodeViewProps) {
         <CodeLineRow
           key={index + 1} lineNo={index + 1} line={line} language={language} shouldTokenize={shouldTokenize}
           queryLower={queryLower} lineNumbers={lineNumbers} textClass={textClass} initialLine={initialLine}
-          activeMatchLine={activeMatchLine} matchSet={matchSet} selectedRange={sel.selectedRange} onGutterClick={sel.handleGutterClick}
+          activeMatchLine={activeMatchLine} matchSet={matchSet} selectedRange={sel.selectedRange}
+          gutterTitle={t('fileViewer.code.gutterTitle', { lineNo: index + 1 })}
+          onGutterClick={sel.handleGutterClick}
         />
       ))}
     </div>

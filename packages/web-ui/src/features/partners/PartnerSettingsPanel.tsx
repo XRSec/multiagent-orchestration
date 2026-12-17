@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts, ./partnerSettingsModel.ts, and sub-page modules.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   Brain,
@@ -24,7 +25,7 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
-import { Badge, Button, Dialog } from '../../components/ui/index.ts';
+import { Badge, Button } from '../../components/ui/index.ts';
 import { EntityAvatar } from '../avatar/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { PartnerDetailRecord, RegisteredPartnerRecord } from '../../types/index.ts';
@@ -56,6 +57,7 @@ import { PartnerModelSubpage } from './PartnerModelSubpage.tsx';
 import { PartnerCapabilitiesSubpage } from './PartnerCapabilitiesSubpage.tsx';
 import { PartnerEnvironmentBar } from './PartnerEnvironmentBar.tsx';
 import { PartnerAdvancedSubpage } from './PartnerAdvancedSubpage.tsx';
+import { DeletePartnerConfirmDialog, ResetPartnerConfirmDialog } from './PartnerConfirmDialogs.tsx';
 
 export interface PartnerSettingsPanelProps {
   readonly partner: RegisteredPartnerRecord | null;
@@ -108,14 +110,15 @@ function PartnerHeaderBadges({
   readonly isGuideOnly: boolean;
   readonly isReadOnly: boolean;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-cindy-home__title-row">
       <h2 className="mbot-cindy-home__name">{name}</h2>
-      {isDefault ? <Badge tone="accent" size="xs">默认</Badge> : null}
+      {isDefault ? <Badge tone="accent" size="xs">{t('card.defaultBadge')}</Badge> : null}
       {isGuideOnly ? (
-        <Badge tone="outline" size="xs">参考模板 · 不可选用</Badge>
+        <Badge tone="outline" size="xs">{t('card.guideOnlyBadge')}</Badge>
       ) : isReadOnly ? (
-        <Badge tone="outline" size="xs">只读</Badge>
+        <Badge tone="outline" size="xs">{t('card.readOnlyBadge')}</Badge>
       ) : null}
     </div>
   );
@@ -146,21 +149,22 @@ function PartnerHeaderActions({
   readonly onRequestReset?: () => void;
   readonly onRequestDelete: () => void;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   return (
     <div className="mbot-cindy-home__actions">
       {!isGuideOnly ? (
-        <Button type="button" variant="cta" size="sm" onClick={onOpenChat}><MessageSquare size={13} /><span>进入专属对话</span></Button>
+        <Button type="button" variant="cta" size="sm" onClick={onOpenChat}><MessageSquare size={13} /><span>{t('panel.enterDedicatedChat')}</span></Button>
       ) : canClone ? (
-        <Button type="button" variant="cta" size="sm" onClick={onClone}><CopyPlus size={13} /><span>克隆为可用伙伴</span></Button>
+        <Button type="button" variant="cta" size="sm" onClick={onClone}><CopyPlus size={13} /><span>{t('card.cloneToUsable')}</span></Button>
       ) : null}
-      <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onReload}><RefreshCw size={13} className={reloading ? 'mbot-spin' : ''} /><span>热重载</span></Button>
+      <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onReload}><RefreshCw size={13} className={reloading ? 'mbot-spin' : ''} /><span>{t('panel.hotReload')}</span></Button>
       {isBundled && !isGuideOnly && onRequestReset ? (
-        <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onRequestReset} aria-label={`重置内置伙伴 ${partnerName}`}>
+        <Button type="button" variant="secondary" size="sm" disabled={reloading} onClick={onRequestReset} aria-label={t('panel.resetBundledAria', { name: partnerName })}>
           <RotateCcw size={13} />
-          <span>重置</span>
+          <span>{t('panel.reset')}</span>
         </Button>
       ) : null}
-      {canDelete ? <Button type="button" variant="ghost" size="sm" className="mbot-cindy-home__delete-btn" onClick={onRequestDelete} aria-label={`删除伙伴 ${partnerName}`}><Trash2 size={13} /><span>删除</span></Button> : null}
+      {canDelete ? <Button type="button" variant="ghost" size="sm" className="mbot-cindy-home__delete-btn" onClick={onRequestDelete} aria-label={t('panel.deletePartnerAria', { name: partnerName })}><Trash2 size={13} /><span>{t('common:delete')}</span></Button> : null}
     </div>
   );
 }
@@ -177,6 +181,7 @@ function PartnerHomeHeader({ partner, detail, isBundled, reloading, onEditProfil
   readonly onRequestReset?: () => void;
   readonly onRequestDelete: () => void;
 }) {
+  const { t } = useTranslation('partners');
   const isGuideOnly = resolvePartnerGuideOnly(partner, detail);
   const isReadOnly = resolvePartnerReadOnly(partner, detail);
   const canDelete = !isGuideOnly && isCustomDeletablePartner(detail);
@@ -187,7 +192,7 @@ function PartnerHomeHeader({ partner, detail, isBundled, reloading, onEditProfil
     <div className="mbot-cindy-home__hero">
       <div className="mbot-cindy-avatar-wrap">
         <EntityAvatar id={partner.partnerId} name={partner.name} avatar={avatar} avatarColor={avatarColor} size="xl" className="mbot-cindy-avatar" />
-        <button type="button" className="mbot-cindy-avatar-edit" aria-label="编辑伙伴资料" onClick={onEditProfile}><Pencil size={12} aria-hidden="true" /></button>
+        <button type="button" className="mbot-cindy-avatar-edit" aria-label={t('panel.editProfileAria')} onClick={onEditProfile}><Pencil size={12} aria-hidden="true" /></button>
       </div>
       <PartnerHeaderBadges name={partner.name} isDefault={isDefaultPartnerId(partner.partnerId)} isGuideOnly={isGuideOnly} isReadOnly={isReadOnly} />
       <div className="mbot-cindy-home__meta">
@@ -243,16 +248,17 @@ function PartnerSubPageBar({ pageId, dirty, readOnly, saving, onBack, onSave }: 
   readonly onBack: () => void;
   readonly onSave: () => void;
 }) {
+  const { t } = useTranslation('partners');
   const meta = PARTNER_SETTINGS_MENU_ITEMS.find((m) => m.id === pageId);
   return (
     <div className="mbot-cindy-subbar">
       <div className="mbot-cindy-subbar__left">
-        <Button type="button" variant="ghost" size="sm" onClick={onBack} aria-label="返回伙伴首页"><ArrowLeft size={14} /><span>返回</span></Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onBack} aria-label={t('panel.backHomeAria')}><ArrowLeft size={14} /><span>{t('panel.back')}</span></Button>
         <h3 className="mbot-cindy-subbar__title">{meta?.label ?? pageId}</h3>
       </div>
       <div className="mbot-cindy-subbar__right">
-        {dirty && !readOnly ? <Badge tone="warn" size="xs">未保存更改</Badge> : null}
-        {!readOnly ? <Button type="button" variant={dirty ? 'cta' : 'secondary'} size="sm" disabled={saving || !dirty} onClick={onSave}>{saving ? '保存中…' : '保存更改'}</Button> : null}
+        {dirty && !readOnly ? <Badge tone="warn" size="xs">{t('panel.unsavedChanges')}</Badge> : null}
+        {!readOnly ? <Button type="button" variant={dirty ? 'cta' : 'secondary'} size="sm" disabled={saving || !dirty} onClick={onSave}>{saving ? t('panel.saving') : t('panel.saveChanges')}</Button> : null}
       </div>
     </div>
   );
@@ -279,58 +285,6 @@ function SubPageBody({ page, partnerId, detail, draft, readOnly, onPatch, onClon
     case 'history': return <PartnerHistorySubpage partnerId={partnerId} />;
     case 'advanced': return <PartnerAdvancedSubpage detail={detail} draft={draft} readOnly={readOnly} onPatch={onPatch} onClone={onClone} onRequestDelete={onRequestDelete} />;
   }
-}
-
-function ResetPartnerConfirmDialog({ partner, open, saving, onClose, onConfirm }: {
-  readonly partner: RegisteredPartnerRecord;
-  readonly open: boolean;
-  readonly saving: boolean;
-  readonly onClose: () => void;
-  readonly onConfirm: () => void;
-}) {
-  return (
-    <Dialog
-      open={open}
-      onClose={() => !saving && onClose()}
-      title={`重置内置伙伴「${partner.name}」`}
-      description="将把该伙伴的 manifest.json、SOUL.md 与能力配置恢复为系统内置默认状态，覆盖当前本地自定义修改。"
-      maxWidth="sm"
-      footer={
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onClose}>取消</Button>
-          <Button type="button" variant="primary" size="sm" loading={saving} onClick={onConfirm}>确认重置</Button>
-        </div>
-      }
-    >
-      <div className="mbot-pedit-hint">目标标识：@{partner.partnerId}</div>
-    </Dialog>
-  );
-}
-
-function DeletePartnerConfirmDialog({ partner, open, saving, onClose, onConfirm }: {
-  readonly partner: RegisteredPartnerRecord;
-  readonly open: boolean;
-  readonly saving: boolean;
-  readonly onClose: () => void;
-  readonly onConfirm: () => void;
-}) {
-  return (
-    <Dialog
-      open={open}
-      onClose={() => !saving && onClose()}
-      title={`删除伙伴「${partner.name}」`}
-      description="删除后将永久移除该自定义伙伴及其 SOUL.md，不可恢复；历史对话消息不会丢失。"
-      maxWidth="sm"
-      footer={
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onClose}>取消</Button>
-          <Button type="button" variant="danger" size="sm" disabled={saving} onClick={onConfirm}>{saving ? '删除中…' : '确认删除'}</Button>
-        </div>
-      }
-    >
-      <div className="mbot-pedit-hint">目标标识：@{partner.partnerId}</div>
-    </Dialog>
-  );
 }
 
 function usePartnerPanelState(
@@ -427,13 +381,14 @@ function PartnerSubViewShell(props: {
   readonly onClone: () => void;
   readonly onRequestDelete: () => void;
 }) {
+  const { t } = useTranslation('partners');
   const { page, partnerId, detail, draft, dirty, readOnly, loading, saving, error, onBack, onSave, onPatch, onClone, onRequestDelete } = props;
   const subPageId: PartnerSubPageId = page === 'home' ? 'profile' : page;
   return (
     <div className="mbot-cindy-subshell">
       <PartnerSubPageBar pageId={subPageId} dirty={dirty} readOnly={readOnly} saving={saving} onBack={onBack} onSave={onSave} />
       {error ? <div className="mbot-pedit-error" role="alert">{error}</div> : null}
-      {loading || !draft ? <div className="mbot-pedit-hint">正在加载伙伴详细配置…</div> : (
+      {loading || !draft ? <div className="mbot-pedit-hint">{t('panel.loadingDetail')}</div> : (
         <SubPageBody page={subPageId} partnerId={partnerId} detail={detail} draft={draft} readOnly={readOnly} onPatch={onPatch} onClone={onClone} onRequestDelete={onRequestDelete} />
       )}
     </div>
@@ -453,11 +408,12 @@ export function PartnerSettingsPanel({
   onSaved,
   onDeleted,
 }: PartnerSettingsPanelProps) {
+  const { t } = useTranslation('partners');
   const st = usePartnerPanelState(partner, detail, onSaved, onDeleted);
   const summaries = usePartnerMenuSummaries(partner, st.draft);
 
   if (!partner) {
-    return <div className="mbot-cindy-empty"><p>从左侧选择一位伙伴，查看或配置其角色性格、模型与能力。</p></div>;
+    return <div className="mbot-cindy-empty"><p>{t('panel.emptySelection')}</p></div>;
   }
 
   const isReadOnly = resolvePartnerReadOnly(partner, detail);

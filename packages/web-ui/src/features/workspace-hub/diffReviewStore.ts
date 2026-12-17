@@ -5,6 +5,7 @@
  * Prerequisites: React 19 (useSyncExternalStore), Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
 import { useSyncExternalStore } from 'react';
+import { i18n } from '../../i18n/index.ts';
 
 export type DiffCommentSide = 'original' | 'modified';
 
@@ -139,13 +140,13 @@ export function formatDiffReviewCommentsForPrompt(comments: readonly DiffReviewC
   if (comments.length === 0) return '';
   const blocks = comments.map((item, idx) => {
     const range = item.startLine === item.endLine ? `L${item.startLine}` : `L${item.startLine}-L${item.endLine}`;
-    const sideLabel = item.side === 'original' ? '原文件' : '变更后';
+    const sideLabel = item.side === 'original' ? i18n.t('workspace:diff.sideOriginal') : i18n.t('workspace:diff.sideModified');
     const snippet = item.codeSnippet.trim();
     const lines = [`${idx + 1}. \`${item.filePath}:${range}\` (${sideLabel})`];
     if (snippet) {
       lines.push('```', snippet, '```');
     }
-    lines.push(`批注: ${item.comment}`);
+    lines.push(i18n.t('workspace:diff.promptAnnotation', { comment: item.comment }));
     return lines.join('\n');
   });
   return `<diff_review_comments>\n${blocks.join('\n\n')}\n</diff_review_comments>`;

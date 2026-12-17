@@ -6,6 +6,7 @@
  */
 import type { CompanionDistillMode } from '../../api/expertRuntimeClient.ts';
 import type { BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { ConversationCompanionEntry, ConversationRecord } from '../../types/index.ts';
 
 export const COMPANION_FILES_FOLD_LIMIT = 6;
@@ -25,14 +26,14 @@ export interface CompanionEntryDisplayModel {
   readonly touchedFiles: readonly string[];
 }
 
-const INTENT_LABEL_TONES: Record<string, StructuredIntentTone> = {
-  目标: 'goal',
-  隐含偏好: 'pref',
-  遗留风险: 'risk',
-  预测下步: 'next',
+const INTENT_LABEL_META: Record<string, { readonly tone: StructuredIntentTone; readonly key: string }> = {
+  目标: { tone: 'goal', key: 'workspace:expert.intentGoal' }, // i18n-ignore
+  隐含偏好: { tone: 'pref', key: 'workspace:expert.intentPref' }, // i18n-ignore
+  遗留风险: { tone: 'risk', key: 'workspace:expert.intentRisk' }, // i18n-ignore
+  预测下步: { tone: 'next', key: 'workspace:expert.intentNext' }, // i18n-ignore
 };
 
-const STRUCTURED_INTENT_SEGMENT_RE = /^(目标|隐含偏好|遗留风险|预测下步)\s*[:：]\s*(.*)$/;
+const STRUCTURED_INTENT_SEGMENT_RE = /^(目标|隐含偏好|遗留风险|预测下步)\s*[:：]\s*(.*)$/; // i18n-ignore
 
 function normalizeSlashes(rawPath: string): string {
   return rawPath.replace(/\\/g, '/').replace(/\/+/g, '/');
@@ -86,17 +87,22 @@ export function parseStructuredIntentTags(
   const segments = trimmed.split('|').map((s) => s.trim()).filter(Boolean);
   const hasStructuredPrefix = segments.some((seg) => STRUCTURED_INTENT_SEGMENT_RE.test(seg));
   if (!hasStructuredPrefix) {
-    return [{ label: '推测意图', text: trimmed, tone: 'default' }];
+    return [{ label: i18n.t('workspace:expert.intentInferred'), text: trimmed, tone: 'default' }];
   }
 
   const tags: StructuredIntentTag[] = [];
   for (const segment of segments) {
     const match = STRUCTURED_INTENT_SEGMENT_RE.exec(segment);
     if (match) {
-      const label = match[1]!;
+      const rawLabel = match[1]!;
       const text = (match[2] ?? '').trim();
       if (text) {
-        tags.push({ label, text, tone: INTENT_LABEL_TONES[label] ?? 'default' });
+        const meta = INTENT_LABEL_META[rawLabel];
+        tags.push({
+          label: meta ? i18n.t(meta.key as never) : rawLabel,
+          text,
+          tone: meta?.tone ?? 'default',
+        });
       }
       continue;
     }
@@ -106,7 +112,7 @@ export function parseStructuredIntentTags(
     }
   }
 
-  return tags.length > 0 ? tags : [{ label: '推测意图', text: trimmed, tone: 'default' }];
+  return tags.length > 0 ? tags : [{ label: i18n.t('workspace:expert.intentInferred'), text: trimmed, tone: 'default' }];
 }
 
 export function resolveIntentTagBadgeTone(tone: StructuredIntentTone): BadgeTone {

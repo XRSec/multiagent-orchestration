@@ -5,6 +5,8 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./backgroundTasksModel.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import {
   AlertCircle,
   ArrowRight,
@@ -75,10 +77,10 @@ function TaskStatusIndicator({ status }: { status: BackgroundTaskItem['status'] 
 }
 
 function statusLabel(status: BackgroundTaskItem['status']): string {
-  if (status === 'running') return '运行中';
-  if (status === 'queued') return '排队中';
-  if (status === 'failed') return '失败';
-  return '已完成';
+  if (status === 'running') return i18n.t('workspace:tasks.statusRunning');
+  if (status === 'queued') return i18n.t('workspace:tasks.statusQueued');
+  if (status === 'failed') return i18n.t('workspace:tasks.statusFailed');
+  return i18n.t('workspace:tasks.statusCompleted');
 }
 
 function statusTone(status: BackgroundTaskItem['status']): BadgeTone {
@@ -101,28 +103,30 @@ function formatHarnessBadge(harness?: BackgroundTaskItem['harness']): string {
 }
 
 function TaskMetaBadges({ item }: { item: BackgroundTaskItem }) {
+  const { t } = useTranslation('workspace');
   const harnessLabel = formatHarnessBadge(item.harness);
   const modelLabel = item.resolvedModel || item.model;
   return (
     <>
       {item.brokerManaged ? (
-        <Badge tone="accent" size="xs" title="独立运行于 SessionRunnerBroker，关闭 MBot 后仍继续执行">Broker 托管</Badge>
+        <Badge tone="accent" size="xs" title={t('subagent.brokerTooltip')}>{t('subagent.brokerManagedBadge')}</Badge>
       ) : null}
       {harnessLabel ? <Badge tone="info" size="xs">{harnessLabel}</Badge> : null}
       {item.role ? <Badge tone="neutral" size="xs">{item.role}</Badge> : null}
       {modelLabel ? <Badge tone="outline" size="xs" mono>{modelLabel}</Badge> : null}
-      {item.rawStatus === 'aborted' ? <Badge tone="warn" size="xs">已终止</Badge> : null}
+      {item.rawStatus === 'aborted' ? <Badge tone="warn" size="xs">{t('subagent.statusAborted')}</Badge> : null}
       {item.depth > 1 ? <Badge tone="thinking" size="xs">L{item.depth}</Badge> : null}
     </>
   );
 }
 
 function TaskMetaLine({ item, elapsed }: { item: BackgroundTaskItem; elapsed: string }) {
+  const { t } = useTranslation('workspace');
   const tokenLabel = formatCompactTokens(item.contextTokens);
   return (
     <span className="mbot-hub-task__meta">
       <TaskMetaBadges item={item} />
-      {item.toolCallCount ? <span className="mbot-hub-task__elapsed">{item.toolCallCount}步</span> : null}
+      {item.toolCallCount ? <span className="mbot-hub-task__elapsed">{t('tasks.stepCount', { count: item.toolCallCount })}</span> : null}
       {tokenLabel ? <span className="mbot-hub-task__elapsed">{tokenLabel}</span> : null}
       {elapsed ? <span className="mbot-hub-task__elapsed">{elapsed}</span> : null}
     </span>
@@ -130,6 +134,7 @@ function TaskMetaLine({ item, elapsed }: { item: BackgroundTaskItem; elapsed: st
 }
 
 function ManagedTaskStopButton({ runId, title }: { runId: string; title: string }) {
+  const { t } = useTranslation('workspace');
   const [stopping, setStopping] = useState(false);
   const handleAbort = (): void => {
     if (stopping) return;
@@ -142,12 +147,12 @@ function ManagedTaskStopButton({ runId, title }: { runId: string; title: string 
       className="mbot-hub-task__stop-btn"
       data-testid={`hub-managed-stop-${runId}`}
       disabled={stopping}
-      title="停止该 Broker 托管子 Harness"
-      aria-label={`停止 ${title}`}
+      title={t('tasks.stopManagedTitle')}
+      aria-label={t('tasks.stopManagedAria', { title })}
       onClick={handleAbort}
     >
       <Square size={10} aria-hidden="true" />
-      <span>{stopping ? '停止中' : '停止'}</span>
+      <span>{stopping ? t('subagent.stopping') : t('subagent.stop')}</span>
     </button>
   );
 }
@@ -200,6 +205,7 @@ function SubagentTaskRow({
   item: BackgroundTaskItem; elapsed: string; isOpenInColumns: boolean;
   bgTasks?: readonly ActiveBgTaskDiagnostic[]; conversationId?: string | null;
 }) {
+  const { t } = useTranslation('workspace');
   const entry = item.subagentPaneEntry;
   const stopRunId = item.brokerManaged && item.status === 'running' ? item.managedRunId : undefined;
   const attentionTask = pickAttentionBgTask(bgTasks);
@@ -223,7 +229,7 @@ function SubagentTaskRow({
             <TaskMetaLine item={item} elapsed={elapsed} />
           </span>
           <span className="mbot-hub-task__cta">
-            <span>{isOpenInColumns ? '已展开' : '分栏'}</span>
+            <span>{isOpenInColumns ? t('tasks.ctaExpanded') : t('tasks.ctaColumn')}</span>
             <ArrowRight size={11} aria-hidden="true" />
           </span>
         </button>
@@ -235,6 +241,7 @@ function SubagentTaskRow({
 }
 
 function CommandAccordionDetails({ item }: { item: BackgroundTaskItem }) {
+  const { t } = useTranslation('workspace');
   const [copied, setCopied] = useState(false);
   const copyCommand = (): void => {
     const text = item.command || item.title;
@@ -252,12 +259,12 @@ function CommandAccordionDetails({ item }: { item: BackgroundTaskItem }) {
         <code className="mbot-hub-task__cmd-text">$ {item.command || item.title}</code>
         <div className="mbot-hub-task__cmd-actions">
           <Badge tone={statusTone(item.status)} size="xs">{statusLabel(item.status)}</Badge>
-          <button type="button" className="mbot-hub-copy-btn" aria-label="复制命令" onClick={copyCommand}>
+          <button type="button" className="mbot-hub-copy-btn" aria-label={t('tasks.copyCommandAria')} onClick={copyCommand}>
             {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
           </button>
         </div>
       </div>
-      <pre className="mbot-hub-task__output">{item.outputText || '暂无命令输出'}</pre>
+      <pre className="mbot-hub-task__output">{item.outputText || t('tasks.noCommandOutput')}</pre>
     </div>
   );
 }
@@ -294,6 +301,7 @@ function CommandTaskRow({ item, elapsed, conversationId }: { item: BackgroundTas
 }
 
 function HandoffTaskRow({ item, elapsed }: { item: BackgroundTaskItem; elapsed: string }) {
+  const { t } = useTranslation('workspace');
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="mbot-hub-task__card">
@@ -322,7 +330,7 @@ function HandoffTaskRow({ item, elapsed }: { item: BackgroundTaskItem; elapsed: 
         <div className="mbot-hub-task__accordion">
           <div className="mbot-hub-task__handoff-head">
             <Badge tone={statusTone(item.status)} size="xs">{statusLabel(item.status)}</Badge>
-            {item.role ? <span className="mbot-hub-task__handoff-role">目标伙伴：{item.role}</span> : null}
+            {item.role ? <span className="mbot-hub-task__handoff-role">{t('tasks.handoffTargetPartner', { partner: item.role })}</span> : null}
           </div>
           {item.description ? <p className="mbot-hub-task__handoff-text">{item.description}</p> : null}
           {item.outputText ? <pre className="mbot-hub-task__output">{item.outputText}</pre> : null}
@@ -382,13 +390,14 @@ function FinishedTasksGroup({
   conversationId?: string | null;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   if (items.length === 0) return null;
   return (
     <div className="mbot-hub-tasks__group">
       <div className="mbot-hub-tasks__group-head">
-        <span className="mbot-hub-tasks__group-label">已完成 ({items.length})</span>
+        <span className="mbot-hub-tasks__group-label">{t('tasks.finishedGroup', { count: items.length })}</span>
         <button type="button" className="mbot-hub-see-all-btn" onClick={onToggle}>
-          {expanded ? '收起' : `查看全部 (${items.length})`}
+          {expanded ? t('subagent.collapse') : t('tasks.seeAll', { count: items.length })}
         </button>
       </div>
       {expanded ? (
@@ -408,6 +417,7 @@ function FinishedTasksGroup({
 export function BackgroundTasksSection({
   summary, searchQuery, openSubagentPanes, conversationId,
 }: BackgroundTasksSectionProps) {
+  const { t } = useTranslation('workspace');
   const [userExpandedFinished, setUserExpandedFinished] = useState<boolean | null>(null);
   const nowMs = useLiveTicker(summary.running.length > 0);
   const resolvedStatuses = useResolvedSubagentStatuses();
@@ -415,17 +425,17 @@ export function BackgroundTasksSection({
   const finishedExpanded = hasSearch ? true : (userExpandedFinished ?? summary.running.length === 0);
 
   return (
-    <section className="mbot-hub-section" aria-label="后台任务">
+    <section className="mbot-hub-section" aria-label={t('tasks.sectionAria')}>
       <header className="mbot-hub-section__header">
         <span className="mbot-hub-section__title"><Layers size={13} aria-hidden="true" /><span>Background Tasks · {summary.totalCount}</span></span>
         {summary.runningCount > 0 ? (
-          <Badge tone="thinking" size="xs"><span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" /><span>{summary.runningCount} 运行中</span></Badge>
+          <Badge tone="thinking" size="xs"><span className="mbot-hub-dot mbot-hub-dot--pulse" aria-hidden="true" /><span>{t('tasks.runningCountBadge', { count: summary.runningCount })}</span></Badge>
         ) : null}
       </header>
-      {summary.totalCount === 0 ? <div className="mbot-hub-empty">{hasSearch ? '没有匹配的后台任务' : '当前会话暂无后台任务'}</div> : null}
+      {summary.totalCount === 0 ? <div className="mbot-hub-empty">{hasSearch ? t('tasks.emptyMatched') : t('tasks.emptyNone')}</div> : null}
       {summary.running.length > 0 ? (
         <div className="mbot-hub-tasks__group">
-          <div className="mbot-hub-tasks__group-head"><span className="mbot-hub-tasks__group-label">运行中 ({summary.running.length})</span></div>
+          <div className="mbot-hub-tasks__group-head"><span className="mbot-hub-tasks__group-label">{t('tasks.runningGroup', { count: summary.running.length })}</span></div>
           <div className="mbot-hub-tasks__list">
             {summary.running.map((item) => (
               <TaskItemRow

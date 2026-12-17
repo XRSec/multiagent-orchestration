@@ -18,6 +18,7 @@ import {
   resolveConversationMcpBadge,
 } from '../src/features/sidebar/sidebarViewGrouping.ts';
 import { createDefaultSidebarViewOptions } from '../src/features/sidebar/sidebarViewOptions.ts';
+import { i18n } from '../src/i18n/index.ts';
 import {
   COMPANION_FILES_FOLD_LIMIT,
   normalizeCompanionTouchedFiles,
@@ -258,15 +259,17 @@ test('T17-C5: owned TSX components wire MCP badge, companion dedup/fold/switch a
   assert.match(expertSrc, /resolveCompanionEntryDisplay/);
   assert.match(expertSrc, /COMPANION_FILES_FOLD_LIMIT/);
   assert.match(expertSrc, /setConversationDistillMode/);
-  assert.match(expertSrc, /收起/);
-  assert.match(expertSrc, /展开/);
+  assert.match(expertSrc, /subagent\.collapse/);
+  assert.match(expertSrc, /subagent\.expandMore/);
+  assert.equal(i18n.t('workspace:subagent.collapse'), '收起');
+  assert.match(i18n.t('workspace:subagent.expandMore', { count: 2 }), /展开/);
   assert.equal(expertSrc.includes('entry.summary'), false);
 
   const subagentSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/subagent-columns/CompanionSubagentView.tsx'), 'utf8');
   assert.match(subagentSrc, /resolveCompanionEntryDisplay/);
   assert.match(subagentSrc, /COMPANION_FILES_FOLD_LIMIT/);
-  assert.match(subagentSrc, /收起/);
-  assert.match(subagentSrc, /展开/);
+  assert.match(subagentSrc, /subagent\.collapse/);
+  assert.match(subagentSrc, /subagent\.expandMore/);
   assert.equal(subagentSrc.includes('entry.summary'), false);
 
   const ownedSourceFiles = [

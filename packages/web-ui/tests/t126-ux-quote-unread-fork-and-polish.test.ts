@@ -11,6 +11,7 @@ import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import {
   buildFileLineQuote,
   formatQuoteLocationLabel,
@@ -386,7 +387,8 @@ test('T126-5: line count caps, AST <=50L function budgets, erasableSyntaxOnly, a
   }
 
   const fvSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/file-viewer/FileViewerCodeView.tsx'), 'utf8');
-  assert.match(fvSrc, /引用到输入框/);
+  assert.match(fvSrc, /fileViewer\.code\.quoteToComposer/);
+  assert.equal(i18n.t('routines:fileViewer.code.quoteToComposer'), '引用到输入框');
   assert.match(fvSrc, /fv-quote-to-composer-btn/);
 
   const streamSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/chat/ScopeMessageStream.tsx'), 'utf8');

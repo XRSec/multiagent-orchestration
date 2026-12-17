@@ -4,6 +4,7 @@
  * Exports/Usage: Export BrokerRestartConflictError, requestRestartDaemon, requestRestartBroker, waitForDaemonHealthRecovery.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./daemonClient.ts, ../types/index.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import type { DaemonHealthSnapshot } from '../types/index.ts';
 import { DaemonApiError, HUMAN_CALLER_HEADERS, normalizeBaseUrl } from './daemonClient.ts';
 import { applyActiveServerAuthHeader } from './remoteServerTransport.ts';
@@ -38,7 +39,7 @@ export class BrokerRestartConflictError extends DaemonApiError {
   readonly activeSessions: number;
 
   constructor(activeSessions: number, message?: string) {
-    super(409, 'ACTIVE_SESSIONS_EXIST', message || `当前仍有 ${activeSessions} 个活跃会话，无法直接重启 Broker。`);
+    super(409, 'ACTIVE_SESSIONS_EXIST', message || i18n.t('workspace:api.brokerRestartConflict', { count: activeSessions }));
     this.name = 'BrokerRestartConflictError';
     this.activeSessions = activeSessions;
   }

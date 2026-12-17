@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SessionImportPanel.tsx.
  */
 import { useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
@@ -20,6 +21,7 @@ export interface SessionImportModalProps {
 }
 
 export function SessionImportModal({ open: openProp, onClose: onCloseProp }: SessionImportModalProps = {}) {
+  const { t } = useTranslation('partners');
   const storeOpen = useDaemonStore((s) => s.importModalOpen);
   const isOpen = openProp ?? storeOpen;
   const closeModal = useCallback(
@@ -34,8 +36,8 @@ export function SessionImportModal({ open: openProp, onClose: onCloseProp }: Ses
       open={isOpen}
       onClose={closeModal}
       maxWidth="xl"
-      title="导入外部会话"
-      description="扫描本地 Antigravity 与 Claude Code 历史轨迹，无损保留工具步骤与启动身份。"
+      title={t('import.modalTitle')}
+      description={t('import.modalDescription')}
       footer={
         <ImportBatchFooterBar
           visibleUnimportedCount={ctl.visibleUnimported.length}

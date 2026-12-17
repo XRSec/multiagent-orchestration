@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../model-selector/index.ts, ./partnerEditorModel.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Plus, X } from 'lucide-react';
 import {
   Badge,
@@ -14,6 +15,7 @@ import {
   Switch,
   type SegmentedOption,
 } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import {
   extractSmartRouteId,
@@ -31,13 +33,6 @@ import {
 import type { PartnerEditorDraft } from './partnerEditorModel.ts';
 import { formatCatalogOrRouteLabel } from './partnerSettingsModel.ts';
 
-const PERM_OPTIONS: readonly SegmentedOption<PermissionMode>[] = [
-  { value: 'default', label: PERMISSION_MODE_META.default.label },
-  { value: 'accept-edits', label: PERMISSION_MODE_META['accept-edits'].label },
-  { value: 'auto', label: PERMISSION_MODE_META.auto.label },
-  { value: 'bypass', label: PERMISSION_MODE_META.bypass.label },
-];
-
 function FallbackChipsList({
   fallbackModels,
   modelsCatalog,
@@ -49,8 +44,9 @@ function FallbackChipsList({
   readOnly: boolean;
   onRemove: (id: string) => void;
 }) {
+  const { t } = useTranslation('partners');
   if (fallbackModels.length === 0) {
-    return <span className="mbot-pedit-hint">未配置备选模型；当主模型配额耗尽或不可用时将按此顺序自动回退。</span>;
+    return <span className="mbot-pedit-hint">{t('runtime.fallbackEmpty')}</span>;
   }
   return (
     <div className="mbot-custom-tools-chips">
@@ -60,7 +56,7 @@ function FallbackChipsList({
           <span key={id} className="mbot-custom-tool-chip" title={id}>
             <span>{`${idx + 1}. ${displayLabel}`}</span>
             {!readOnly ? (
-              <button type="button" className="mbot-custom-tool-chip__rm" aria-label={`移除备选模型 ${displayLabel}`} onClick={() => onRemove(id)}>
+              <button type="button" className="mbot-custom-tool-chip__rm" aria-label={t('model.removeFallbackAria', { label: displayLabel })} onClick={() => onRemove(id)}>
                 <X size={11} />
               </button>
             ) : null}
@@ -81,6 +77,7 @@ function FallbackModelsCollapse({
   readOnly: boolean;
   onChange: (next: string[]) => void;
 }) {
+  const { t } = useTranslation('partners');
   const rawModels = useDaemonStore((s) => s.modelsCatalog.models);
   const [customId, setCustomId] = useState('');
   const catalogIds = sortCatalogModels(resolveEffectiveCatalog(rawModels), 'all')
@@ -97,15 +94,15 @@ function FallbackModelsCollapse({
   return (
     <details className="mbot-pedit-fallbacks">
       <summary className="mbot-pedit-fallbacks__summary">
-        <span>备选降级模型链 (fallbackModels)</span>
+        <span>{t('runtime.fallbackChainSummary')}</span>
         <Badge tone="outline" size="xs" mono>{fallbackModels.length}</Badge>
       </summary>
       <div className="mbot-pedit-fallbacks__body">
         <FallbackChipsList fallbackModels={fallbackModels} modelsCatalog={rawModels} readOnly={readOnly} onRemove={(id) => onChange(fallbackModels.filter((x) => x !== id))} />
         {!readOnly ? (
           <div className="mbot-custom-tools-bar">
-            <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder="输入备选 Model ID 或点击下方快捷添加…" aria-label="备选模型 ID" />
-            <Button type="button" variant="secondary" size="sm" onClick={() => append(customId)}><Plus size={12} /><span>添加</span></Button>
+            <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder={t('runtime.fallbackPlaceholder')} aria-label={t('model.fallbackInputAria')} />
+            <Button type="button" variant="secondary" size="sm" onClick={() => append(customId)}><Plus size={12} /><span>{t('model.add')}</span></Button>
           </div>
         ) : null}
         {!readOnly && catalogIds.length > 0 ? (
@@ -129,15 +126,16 @@ function PartnerRoleSwitches({
   readOnly: boolean;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-pedit-role-switches">
       <label className="mbot-pedit-switch-item">
-        <Switch checked={mainAgent} disabled={readOnly} aria-label="允许作为主会话智能体" onCheckedChange={(v) => onPatch({ mainAgent: v })} />
-        <span>允许作为主会话智能体 (mainAgent)</span>
+        <Switch checked={mainAgent} disabled={readOnly} aria-label={t('profile.mainAgentAria')} onCheckedChange={(v) => onPatch({ mainAgent: v })} />
+        <span>{t('runtime.mainAgentLabel')}</span>
       </label>
       <label className="mbot-pedit-switch-item">
-        <Switch checked={subagent} disabled={readOnly} aria-label="允许作为被委派子智能体" onCheckedChange={(v) => onPatch({ subagent: v })} />
-        <span>允许作为子智能体委派 (subagent)</span>
+        <Switch checked={subagent} disabled={readOnly} aria-label={t('profile.subagentAria')} onCheckedChange={(v) => onPatch({ subagent: v })} />
+        <span>{t('runtime.subagentLabel')}</span>
       </label>
     </div>
   );
@@ -148,11 +146,11 @@ function formatModelFieldHint(defaultModel: string, smartRoutes: readonly SmartR
   if (routeId) {
     const matched = smartRoutes.find((r) => r.id === routeId);
     if (matched) {
-      return `当前使用智能路由「✨ ${matched.name}」（共 ${matched.sources.length} 个按序来源）；也可切换为其他路由、具体模型或跟随会话。`;
+      return i18n.t('partners:runtime.routeMatchedHint', { name: matched.name, count: matched.sources.length });
     }
-    return `当前使用智能路由（${routeId}）；可在选择器中切换其他路由、具体模型或跟随会话。`;
+    return i18n.t('partners:runtime.routeIdHint', { routeId });
   }
-  return '可直接选择智能路由（如 ✨ 伙伴模型）或具体模型；未绑定时将跟随当前会话选择。';
+  return i18n.t('partners:runtime.defaultModelHint');
 }
 
 function PartnerModelPickerField({
@@ -166,18 +164,19 @@ function PartnerModelPickerField({
   smartRoutes: readonly SmartRouteRecord[];
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-pedit-field">
       <div className="mbot-pedit-section__head">
-        <label className="mbot-pedit-label">默认模型 / 智能路由</label>
+        <label className="mbot-pedit-label">{t('model.primaryCardTitle')}</label>
         <UnifiedModelSelector
           engine={draft.defaultHarness}
           engineFilter="all"
           modelId={draft.defaultModel.trim() || null}
           effortLevel={draft.defaultEffort}
           ultracode={draft.ultracode}
-          inheritTriggerLabel="跟随会话模型"
-          inheritOptionLabel="不绑定固定模型（跟随会话选择）"
+          inheritTriggerLabel={t('card.followSessionModel')}
+          inheritOptionLabel={t('createDialog.inheritOptionLabel')}
           placement="bottom"
           disabled={readOnly}
           onChange={(next) =>
@@ -205,16 +204,23 @@ export function PartnerRuntimeSection({
   readOnly: boolean;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
+  const permOptions: readonly SegmentedOption<PermissionMode>[] = [
+    { value: 'default', label: PERMISSION_MODE_META.default.label },
+    { value: 'accept-edits', label: PERMISSION_MODE_META['accept-edits'].label },
+    { value: 'auto', label: PERMISSION_MODE_META.auto.label },
+    { value: 'bypass', label: PERMISSION_MODE_META.bypass.label },
+  ];
   return (
-    <section className="mbot-pedit-section" aria-label="伙伴模型路由与权限策略">
+    <section className="mbot-pedit-section" aria-label={t('runtime.sectionAria')}>
       <div className="mbot-pedit-section__head">
-        <span className="mbot-pedit-section__title">模型路由与运行策略</span>
+        <span className="mbot-pedit-section__title">{t('runtime.sectionTitle')}</span>
       </div>
       <PartnerModelPickerField draft={draft} readOnly={readOnly} smartRoutes={smartRoutes} onPatch={onPatch} />
       <div className="mbot-pedit-field">
-        <label className="mbot-pedit-label">默认会话权限档位 (defaultPermissionMode)</label>
-        <SegmentedControl size="xs" ariaLabel="伙伴默认权限档位" options={PERM_OPTIONS} value={draft.defaultPermissionMode} onChange={(mode) => !readOnly && onPatch({ defaultPermissionMode: mode })} />
+        <label className="mbot-pedit-label">{t('runtime.defaultPermissionLabel')}</label>
+        <SegmentedControl size="xs" ariaLabel={t('profile.defaultPermissionAria')} options={permOptions} value={draft.defaultPermissionMode} onChange={(mode) => !readOnly && onPatch({ defaultPermissionMode: mode })} />
         <span className="mbot-pedit-hint">{PERMISSION_MODE_META[draft.defaultPermissionMode].hint}</span>
       </div>
       <PartnerRoleSwitches mainAgent={draft.mainAgent} subagent={draft.subagent} readOnly={readOnly} onPatch={onPatch} />

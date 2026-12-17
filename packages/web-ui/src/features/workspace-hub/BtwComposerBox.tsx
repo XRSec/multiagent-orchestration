@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../composer/*, ../chat/selectionQuoteModel.ts, ../../types/index.ts.
  */
 import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUp, Search, Square, X } from 'lucide-react';
 import type { DiscoveredSkillSummary, ImageAttachment } from '../../types/index.ts';
 import { formatSideQuestionWithQuote } from '../chat/selectionQuoteModel.ts';
@@ -64,13 +65,14 @@ function useBtwComposerFocus(
 }
 
 function BtwStagedQuoteBanner({ quote, onClear }: { readonly quote: string; readonly onClear: () => void }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-btw-staged-quote" data-testid="btw-staged-quote">
       <div className="mbot-btw-staged-quote__text" title={quote}>{quote}</div>
       <button
         type="button"
         className="mbot-btw-staged-quote__close"
-        aria-label="移除选中引用"
+        aria-label={t('btw.removeQuoteAria')}
         data-testid="btw-staged-quote-clear"
         onClick={onClear}
       >
@@ -86,12 +88,13 @@ function BtwActionButton(props: {
   readonly onSubmit: () => void;
   readonly onStop: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   if (props.loading) {
     return (
       <button
         type="button"
         className="mbot-btw-composer__stop"
-        aria-label="停止侧边追问"
+        aria-label={t('btw.stopAria')}
         data-testid="btw-stop-btn"
         onClick={props.onStop}
       >
@@ -104,7 +107,7 @@ function BtwActionButton(props: {
       type="button"
       className="mbot-btw-composer__send"
       disabled={!props.canSubmit}
-      aria-label="发送侧边追问"
+      aria-label={t('btw.sendAria')}
       data-testid="btw-send-btn"
       onClick={props.onSubmit}
     >
@@ -122,18 +125,19 @@ function BtwReadOnlyToolsToggle({
   readonly disabled: boolean;
   readonly onToggle: (next: boolean) => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <button
       type="button"
       className={`mbot-btw-ro-toggle${enabled ? ' mbot-btw-ro-toggle--active' : ''}`}
       aria-pressed={enabled}
-      title="允许只读查文件/搜代码/联网，零写入"
+      title={t('btw.readOnlyToolsTooltip')}
       data-testid="btw-readonly-tools-toggle"
       disabled={disabled}
       onClick={() => onToggle(!enabled)}
     >
       <Search size={11} aria-hidden="true" />
-      <span>只读工具</span>
+      <span>{t('btw.readOnlyToolsBadge')}</span>
     </button>
   );
 }
@@ -173,19 +177,20 @@ function BtwComposerFooter(props: {
 }
 
 function useBtwComposerSubmit(props: BtwComposerBoxProps) {
+  const { t } = useTranslation('workspace');
   const composingRef = useRef(false);
   const isMobileTouch = isMobileTouchComposerRuntime();
   const img = useImageAttachments();
   useBtwComposerFocus(props.active, props.pendingQuote, props.editorRef);
 
   const canSubmit = (props.draft.trim().length > 0 || img.attachments.length > 0) && !props.loading;
-  const placeholder = props.pendingQuote ? '针对选中内容追问（不进入主对话历史）…' : '顺便问一句（不进入主对话历史）…';
+  const placeholder = props.pendingQuote ? t('btw.placeholderQuoted') : t('btw.placeholderDefault');
 
   const submit = () => {
     const trimmed = props.draft.trim();
     const attachments = img.attachments;
     if ((!trimmed && attachments.length === 0) || props.loading) return;
-    const formatted = formatSideQuestionWithQuote(props.pendingQuote ?? '', trimmed || '请查看附件图片');
+    const formatted = formatSideQuestionWithQuote(props.pendingQuote ?? '', trimmed || t('btw.imageFallbackQuestion'));
     props.onDraftChange('');
     img.clearAttachments();
     if (props.pendingQuote) props.onClearQuote();
@@ -203,6 +208,7 @@ function useBtwComposerSubmit(props: BtwComposerBoxProps) {
 }
 
 export function BtwComposerBox(props: BtwComposerBoxProps) {
+  const { t } = useTranslation('workspace');
   const s = useBtwComposerSubmit(props);
   return (
     <div className="mbot-btw-composer">
@@ -215,7 +221,7 @@ export function BtwComposerBox(props: BtwComposerBoxProps) {
         <div className="mbot-btw-composer__editor-wrap" data-testid="btw-input">
           <ComposerRichEditor
             ref={props.editorRef} compact disabled={props.loading} value={props.draft} placeholder={s.placeholder}
-            ariaLabel="侧边追问输入框" enterKeyHint={resolveComposerEnterKeyHint(s.isMobileTouch)}
+            ariaLabel={t('btw.inputAria')} enterKeyHint={resolveComposerEnterKeyHint(s.isMobileTouch)}
             skills={EMPTY_SKILLS} mentionCandidates={EMPTY_MENTIONS}
             onChange={(nextValue) => props.onDraftChange(nextValue)} onKeyDown={s.handleKeyDown} onPaste={s.img.handlePaste}
             onCompositionStart={() => { s.composingRef.current = true; }} onCompositionEnd={() => { s.composingRef.current = false; }}

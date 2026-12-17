@@ -4,6 +4,7 @@
  * Exports/Usage: Export MAX_NOTCH_RECENT_ITEMS, NotchRecentSourceState, formatNotchTimeLabel, buildNotchRecentConversations, and installDesktopNotchRecentSync.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./desktopBridge.ts, ../store/daemonStore.ts, ../types/index.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import { daemonStore } from '../store/daemonStore.ts';
 import type { ConversationRecord, PermissionTicketRecord, RegisteredPartnerRecord } from '../types/index.ts';
 import {
@@ -40,8 +41,8 @@ export function formatNotchTimeLabel(isoTimestamp: string, nowMs = Date.now()): 
   const ts = Date.parse(isoTimestamp);
   if (!Number.isFinite(ts)) return '';
   const diffMs = Math.max(0, nowMs - ts);
-  if (diffMs < MS_PER_MINUTE) return '刚刚';
-  if (diffMs < MS_PER_HOUR) return `${Math.floor(diffMs / MS_PER_MINUTE)}分钟前`;
+  if (diffMs < MS_PER_MINUTE) return i18n.t('workspace:utils.justNow');
+  if (diffMs < MS_PER_HOUR) return i18n.t('workspace:utils.minutesAgo', { count: Math.floor(diffMs / MS_PER_MINUTE) });
 
   const date = new Date(ts);
   const now = new Date(nowMs);
@@ -49,7 +50,7 @@ export function formatNotchTimeLabel(isoTimestamp: string, nowMs = Date.now()): 
   const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   if (startOfDate === startOfToday) return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
   const startOfYesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
-  if (startOfDate === startOfYesterday) return '昨天';
+  if (startOfDate === startOfYesterday) return i18n.t('workspace:utils.yesterday');
   return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`;
 }
 
@@ -64,7 +65,7 @@ function resolveNotchConversationTitle(
     const partnerName = partner?.name?.trim();
     if (partnerName) return partnerName;
   }
-  return '未命名对话';
+  return i18n.t('workspace:utils.unnamedConversation');
 }
 
 function isConversationRunning(convId: string, activeTurnsByScope: NotchRecentSourceState['activeTurnsByScope']): boolean {
@@ -81,8 +82,8 @@ function resolveNotchSubtitle(
   timestampIso: string,
   nowMs: number,
 ): string {
-  if ((permissionsByConv[convId] ?? []).some((ticket) => ticket.status === 'pending')) return '待确认';
-  if (running) return '运行中';
+  if ((permissionsByConv[convId] ?? []).some((ticket) => ticket.status === 'pending')) return i18n.t('workspace:utils.pendingConfirm');
+  if (running) return i18n.t('workspace:utils.running');
   return formatNotchTimeLabel(timestampIso, nowMs);
 }
 

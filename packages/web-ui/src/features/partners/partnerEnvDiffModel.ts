@@ -6,6 +6,7 @@
  */
 import { HUMAN_CALLER_HEADERS } from '../../api/daemonClient.ts';
 import { fetchWithTimeout } from '../../api/fetchWithTimeout.ts';
+import { i18n } from '../../i18n/index.ts';
 import { LOCAL_SERVER_ID, type SavedRemoteServerProfile } from '../../store/serverProfilesStore.ts';
 import type { PartnerDetailRecord, PartnerMcpServerDefinition, UpsertPartnerInput } from '../../types/index.ts';
 import { resolveDefaultDaemonBaseUrl } from '../../utils/desktopBridge.ts';
@@ -111,11 +112,13 @@ function compareSoulResource(
   const targetLines = countNormalizedLines(dst);
   const delta = sourceLines - targetLines;
   if (src === dst) {
-    return { item: { file: 'SOUL.md', status: 'same', summary: '一致' }, stats: { sourceLines, targetLines, delta: 0 } };
+    return { item: { file: 'SOUL.md', status: 'same', summary: i18n.t('partners:env.diff.same') }, stats: { sourceLines, targetLines, delta: 0 } };
   }
-  const deltaText = delta === 0 ? '行数相同' : `${delta > 0 ? '+' : ''}${delta} 行`;
+  const deltaText = delta === 0
+    ? i18n.t('partners:env.diff.sameLines')
+    : i18n.t('partners:env.diff.deltaLines', { sign: delta > 0 ? '+' : '', count: delta });
   return {
-    item: { file: 'SOUL.md', status: 'changed', summary: `内容有变更 (${deltaText})` },
+    item: { file: 'SOUL.md', status: 'changed', summary: i18n.t('partners:env.diff.soulChanged', { delta: deltaText }) },
     stats: { sourceLines, targetLines, delta },
   };
 }
@@ -149,12 +152,12 @@ function buildManifestModelSnapshot(detail: PartnerDetailRecord): string {
 function buildManifestPortableGroups(detail: PartnerDetailRecord): readonly { readonly label: string; readonly snapshot: string }[] {
   const m = detail.manifest;
   return [
-    { label: '基础信息', snapshot: buildManifestIdentitySnapshot(m) },
-    { label: '模型档位', snapshot: buildManifestModelSnapshot(detail) },
-    { label: '工具', snapshot: stableJson(sortedStrings(m.nativeTools)) },
-    { label: '技能', snapshot: stableJson({ skills: sortedStrings(m.skills), grants: m.skillGrants ?? {} }) },
+    { label: i18n.t('partners:env.diff.groups.identity'), snapshot: buildManifestIdentitySnapshot(m) },
+    { label: i18n.t('partners:env.diff.groups.model'), snapshot: buildManifestModelSnapshot(detail) },
+    { label: i18n.t('partners:env.diff.groups.tools'), snapshot: stableJson(sortedStrings(m.nativeTools)) },
+    { label: i18n.t('partners:env.diff.groups.skills'), snapshot: stableJson({ skills: sortedStrings(m.skills), grants: m.skillGrants ?? {} }) },
     { label: 'MCP', snapshot: stableJson(sortedStrings(m.mcpServers)) },
-    { label: '委派', snapshot: stableJson(sortedStrings(m.delegatesTo)) },
+    { label: i18n.t('partners:env.diff.groups.delegates'), snapshot: stableJson(sortedStrings(m.delegatesTo)) },
   ];
 }
 
@@ -166,9 +169,9 @@ function compareManifestResource(source: PartnerDetailRecord, target: PartnerDet
     if (srcGroups[i].snapshot !== dstGroups[i].snapshot) changedLabels.push(srcGroups[i].label);
   }
   if (changedLabels.length === 0) {
-    return { file: 'manifest.json', status: 'same', summary: '一致' };
+    return { file: 'manifest.json', status: 'same', summary: i18n.t('partners:env.diff.same') };
   }
-  return { file: 'manifest.json', status: 'changed', summary: `${changedLabels.join('/')}有变更` };
+  return { file: 'manifest.json', status: 'changed', summary: i18n.t('partners:env.diff.manifestChanged', { fields: changedLabels.join('/') }) };
 }
 
 function compareMcpResource(
@@ -178,7 +181,7 @@ function compareMcpResource(
   const srcKeys = Object.keys(sourceServers).sort();
   const dstKeys = Object.keys(targetServers).sort();
   if (stableJson(sourceServers) === stableJson(targetServers)) {
-    return { file: 'mcp.json', status: 'same', summary: '一致' };
+    return { file: 'mcp.json', status: 'same', summary: i18n.t('partners:env.diff.same') };
   }
   const dstSet = new Set(dstKeys);
   const srcSet = new Set(srcKeys);
@@ -186,10 +189,10 @@ function compareMcpResource(
   const onlyTarget = dstKeys.filter((k) => !srcSet.has(k)).length;
   const modified = srcKeys.filter((k) => dstSet.has(k) && stableJson(sourceServers[k]) !== stableJson(targetServers[k])).length;
   const parts: string[] = [];
-  if (onlySource > 0) parts.push(`当前多 ${onlySource} 项`);
-  if (onlyTarget > 0) parts.push(`目标多 ${onlyTarget} 项`);
-  if (modified > 0) parts.push(`${modified} 项配置变更`);
-  return { file: 'mcp.json', status: 'changed', summary: parts.join(' · ') || '配置有变更' };
+  if (onlySource > 0) parts.push(i18n.t('partners:env.diff.mcpOnlySource', { count: onlySource }));
+  if (onlyTarget > 0) parts.push(i18n.t('partners:env.diff.mcpOnlyTarget', { count: onlyTarget }));
+  if (modified > 0) parts.push(i18n.t('partners:env.diff.mcpModified', { count: modified }));
+  return { file: 'mcp.json', status: 'changed', summary: parts.join(' · ') || i18n.t('partners:env.diff.mcpGenericChanged') };
 }
 
 function buildMissingItems(summary: string): readonly PartnerResourceDiffItem[] {
@@ -229,10 +232,10 @@ export function comparePartnerResources(
   const sourceFingerprint = formatShortFingerprint(source.runtimeEpochSha256);
   const sourceLines = countNormalizedLines(source.soulMarkdown);
   if (meta.unreachableError) {
-    return buildUnavailableComparison(meta, sourceFingerprint, sourceLines, 'unreachable', '无法连接目标环境');
+    return buildUnavailableComparison(meta, sourceFingerprint, sourceLines, 'unreachable', i18n.t('partners:env.diff.unreachable'));
   }
   if (!target) {
-    return buildUnavailableComparison(meta, sourceFingerprint, sourceLines, 'missing_on_target', '目标环境未部署');
+    return buildUnavailableComparison(meta, sourceFingerprint, sourceLines, 'missing_on_target', i18n.t('partners:env.diff.missingOnTarget'));
   }
   const soul = compareSoulResource(source.soulMarkdown, target.soulMarkdown);
   const manifestItem = compareManifestResource(source, target);
@@ -336,14 +339,14 @@ export async function fetchPartnerDetailFromEnvironment(
       timeoutMs: ENV_REQUEST_TIMEOUT_MS,
     });
     if (response.status === 404) {
-      return { ok: false, notFound: true, error: '目标环境未部署该伙伴' };
+      return { ok: false, notFound: true, error: i18n.t('partners:env.errors.notDeployed') };
     }
     if (!response.ok) {
-      const msg = await parseErrorText(response, `目标环境返回 HTTP ${response.status}`);
+      const msg = await parseErrorText(response, i18n.t('partners:env.errors.httpStatus', { status: response.status }));
       return { ok: false, notFound: false, error: msg };
     }
     const detail = unwrapPartnerDetailEnvelope(await response.json());
-    if (!detail) return { ok: false, notFound: false, error: '目标环境返回的伙伴详情格式无效' };
+    if (!detail) return { ok: false, notFound: false, error: i18n.t('partners:env.errors.invalidDetailFormat') };
     return { ok: true, detail };
   } catch (err) {
     return { ok: false, notFound: false, error: err instanceof Error ? err.message : String(err) };
@@ -376,11 +379,11 @@ export async function syncPartnerResourcesToEnvironment(
     timeoutMs: ENV_REQUEST_TIMEOUT_MS,
   });
   if (!response.ok) {
-    const msg = await parseErrorText(response, `同步伙伴资源失败 (HTTP ${response.status})`);
+    const msg = await parseErrorText(response, i18n.t('partners:env.errors.syncHttpFailed', { status: response.status }));
     throw new Error(msg);
   }
   const detail = unwrapPartnerDetailEnvelope(await response.json());
-  if (!detail) throw new Error('目标环境同步成功但未返回有效伙伴详情');
+  if (!detail) throw new Error(i18n.t('partners:env.errors.syncInvalidDetail'));
   return detail;
 }
 
@@ -391,7 +394,7 @@ export function resolvePartnerEnvironmentTargets(
   const resolvedLocal = localBaseUrl !== undefined ? normalizeEnvBaseUrl(localBaseUrl) : resolveDefaultDaemonBaseUrl('');
   const localEntry: PartnerEnvironmentTarget = {
     id: LOCAL_SERVER_ID,
-    name: '本机内置 Server',
+    name: i18n.t('partners:env.localBuiltInServer'),
     baseUrl: resolvedLocal,
     authHeader: null,
     isLocal: true,

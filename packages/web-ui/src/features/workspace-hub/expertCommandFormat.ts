@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../../types/index.ts.
  */
 import type { BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type {
   ExpertSessionState,
   HarnessId,
@@ -63,7 +64,7 @@ function formatCollapsedArgsCommand(
       if (val.length > SYSTEM_PROMPT_COLLAPSE_THRESHOLD) {
         hasCollapsiblePrompt = true;
         promptCharCount += val.length;
-        out.push(`'...<已折叠 ${val.length} 字符>'`);
+        out.push(`'...<${i18n.t('workspace:expert.collapsedPromptToken', { count: val.length })}>'`);
       } else {
         out.push(quoteShellToken(val));
       }
@@ -75,7 +76,7 @@ function formatCollapsedArgsCommand(
       const len = inlineMatch[2]?.length ?? 0;
       hasCollapsiblePrompt = true;
       promptCharCount += len;
-      out.push(`${inlineMatch[1]}='...<已折叠 ${len} 字符>'`);
+      out.push(`${inlineMatch[1]}='...<${i18n.t('workspace:expert.collapsedPromptToken', { count: len })}>'`);
       continue;
     }
     out.push(quoteShellToken(arg));
@@ -98,7 +99,7 @@ export function collapseDisplayCommandPrompt(
       if (len <= SYSTEM_PROMPT_COLLAPSE_THRESHOLD) return full;
       hasCollapsiblePrompt = true;
       promptCharCount += len;
-      return `${flag}${sep}'...<已折叠 ${len} 字符>'`;
+      return `${flag}${sep}'...<${i18n.t('workspace:expert.collapsedPromptToken', { count: len })}>'`;
     },
   );
 
@@ -131,7 +132,7 @@ export function formatLaunchCommandPreview(
 export function formatExpertHarnessLabel(harness: HarnessId | null | undefined): string {
   if (harness === 'claude-code') return 'Claude Code';
   if (harness === 'agy') return 'Antigravity';
-  return '未知引擎';
+  return i18n.t('workspace:expert.unknownHarness');
 }
 
 export function formatExpertDurationMs(durationMs: number | null): string {
@@ -145,15 +146,15 @@ export function formatExpertDurationMs(durationMs: number | null): string {
 }
 
 export function resolveExpertSessionStateMeta(state: ExpertSessionState): ExpertStatusMeta {
-  if (state === 'running') return { label: '运行中', tone: 'thinking' };
-  if (state === 'idle') return { label: '空闲保活', tone: 'ok' };
-  if (state === 'detached') return { label: '已分离', tone: 'warn' };
-  return { label: '尚未启动', tone: 'neutral' };
+  if (state === 'running') return { label: i18n.t('workspace:expert.stateRunning'), tone: 'thinking' };
+  if (state === 'idle') return { label: i18n.t('workspace:expert.stateIdle'), tone: 'ok' };
+  if (state === 'detached') return { label: i18n.t('workspace:expert.stateDetached'), tone: 'warn' };
+  return { label: i18n.t('workspace:expert.stateNotStarted'), tone: 'neutral' };
 }
 
 export function resolveManagedRunStatusMeta(status: ManagedHarnessRunStatus): ExpertStatusMeta {
-  if (status === 'running') return { label: '运行中', tone: 'thinking' };
-  if (status === 'completed') return { label: '已完成', tone: 'ok' };
-  if (status === 'failed') return { label: '失败', tone: 'danger' };
-  return { label: '已中止', tone: 'warn' };
+  if (status === 'running') return { label: i18n.t('workspace:expert.stateRunning'), tone: 'thinking' };
+  if (status === 'completed') return { label: i18n.t('workspace:expert.runCompleted'), tone: 'ok' };
+  if (status === 'failed') return { label: i18n.t('workspace:expert.runFailed'), tone: 'danger' };
+  return { label: i18n.t('workspace:expert.runAborted'), tone: 'warn' };
 }

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { i18n } from '../src/i18n/index.ts';
 import { DaemonApiError } from '../src/api/daemonClient.ts';
 import { getConversationExpertRuntime } from '../src/api/expertRuntimeClient.ts';
 import { getPartnerDisplayName, getPartnerInitial } from '../src/features/sidebar/sidebarSelectors.ts';
@@ -208,18 +209,23 @@ test('Expert tab registration, simplified header, 3-section wiring, and <= 500L 
   const expertTabSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/workspace-hub/RightSidebarExpertTab.tsx'), 'utf8');
   const companionSecSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/workspace-hub/ExpertCompanionSection.tsx'), 'utf8');
 
-  assert.match(tabBarSrc, /id:\s*'expert',\s*label:\s*'专家模式',\s*menuLabel:\s*'专家模式'/);
+  assert.match(tabBarSrc, /id:\s*'expert',\s*labelKey:\s*'hub\.tabExpertMenu',\s*menuLabelKey:\s*'hub\.tabExpertMenu'/);
+  assert.equal(i18n.t('workspace:hub.tabExpertMenu'), '专家模式');
   assert.equal(tabBarSrc.includes('启动命令与伴生'), false);
-  assert.match(emptyStateSrc, /id:\s*'expert',\s*label:\s*'专家模式',\s*subtitle:\s*''/);
-  assert.match(emptyStateSrc, /item\.subtitle\s*\?\s*<span className="mbot-rs-empty__row-sub">\{item\.subtitle\}<\/span>\s*:\s*null/);
+  assert.match(emptyStateSrc, /id:\s*'expert',\s*labelKey:\s*'hub\.tabExpertMenu'/);
+  assert.match(emptyStateSrc, /subtitle\s*\?\s*<span className="mbot-rs-empty__row-sub">\{subtitle\}<\/span>\s*:\s*null/);
   assert.equal(headerSrc.includes('expert-mode-toggle-btn'), false);
   assert.equal(headerSrc.includes('ExpertModeHeaderToggle'), false);
   assert.match(hubPaneSrc, /<RightSidebarExpertTab/);
-  assert.equal(expertTabSrc.includes('<span>专家模式</span>'), true);
+  assert.equal(expertTabSrc.includes("<span>{t('expert.title')}</span>"), true);
+  assert.equal(i18n.t('workspace:expert.title'), '专家模式');
   assert.equal(expertTabSrc.includes('真实进程与伴生追踪'), false);
-  assert.match(expertTabSrc, /主会话 Harness 启动命令/);
-  assert.match(expertTabSrc, /Broker 受管子 Harness/);
-  assert.match(companionSecSrc, /1:1 伴生理解（Companion Distiller）/);
+  assert.match(expertTabSrc, /expert\.primarySessionsTitle/);
+  assert.equal(i18n.t('workspace:expert.primarySessionsTitle'), '主会话 Harness 启动命令');
+  assert.match(expertTabSrc, /expert\.managedSectionTitle/);
+  assert.equal(i18n.t('workspace:expert.managedSectionTitle'), 'Broker 受管子 Harness');
+  assert.match(companionSecSrc, /expert\.companionSectionTitle/);
+  assert.equal(i18n.t('workspace:expert.companionSectionTitle'), '1:1 伴生理解（Companion Distiller）');
 
   const ownedFiles = [
     'src/features/sidebar/PartnersRosterSection.tsx',

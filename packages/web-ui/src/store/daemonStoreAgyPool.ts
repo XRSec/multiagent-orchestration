@@ -4,6 +4,7 @@
  * Exports/Usage: Export AgyPoolStoreActions and buildAgyPoolStoreActions.
  * Prerequisites: ../types/index.ts and ./daemonSse.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import type {
   AgyAccountDeleteResult,
   AgyAccountLogoutResult,
@@ -61,7 +62,7 @@ function unwrapPoolSnapshot(
 ): AntigravityAccountsSnapshot {
   if (res && 'accounts' in res && Array.isArray(res.accounts)) return res;
   if (res && 'snapshot' in res && res.snapshot && Array.isArray(res.snapshot.accounts)) return res.snapshot;
-  throw new Error('服务端返回的账号池快照无效。');
+  throw new Error(i18n.t('workspace:store.invalidPoolSnapshot'));
 }
 function applyPoolSnapshot(rt: StoreRuntime, snapshot: AntigravityAccountsSnapshot): void {
   rt.setState((prev) => ({
@@ -121,7 +122,7 @@ function buildLoginAndImportActions(
       try {
         return await runPoolMutation(rt, refreshCatalogSilently, () => client.loginAntigravityAccountBrowser!(label));
       } catch (err) {
-        const message = err instanceof Error ? err.message : '浏览器登录 Antigravity 失败。';
+        const message = err instanceof Error ? err.message : i18n.t('workspace:store.agyBrowserLoginFailed');
         rt.setState((prev) => ({ ...prev, agyBrowserLoginRunning: false, agyBrowserLoginError: message }));
         throw err;
       }

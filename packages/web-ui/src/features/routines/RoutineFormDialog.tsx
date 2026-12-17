@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../components/ui/index.ts, ./routineFormatters.ts, ./RoutineDestinationAndModelFields.tsx, ../../types/index.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Button,
   Dialog,
@@ -14,6 +15,7 @@ import {
   Textarea,
   type SegmentedOption,
 } from '../../components/ui/index.ts';
+import { getEffectiveUiLocale, i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type {
   ConversationRecord,
@@ -49,21 +51,6 @@ export interface RoutineFormDialogProps {
   onCreate: (input: CreateRoutineInput) => Promise<void>;
   onUpdate: (routineId: string, patch: UpdateRoutineInput) => Promise<void>;
 }
-
-const SCHEDULE_KIND_OPTIONS: readonly SegmentedOption<ScheduleKind>[] = [
-  { value: 'cron', label: 'Cron 表达式' },
-  { value: 'interval', label: '固定间隔' },
-];
-
-const INTERVAL_UNIT_OPTIONS: readonly SegmentedOption<IntervalUnit>[] = [
-  { value: 'minutes', label: '分钟' },
-  { value: 'ms', label: '毫秒 (ms)' },
-];
-
-const EXECUTION_MODE_OPTIONS: readonly SegmentedOption<RoutineExecutionMode>[] = [
-  { value: 'llm', label: 'LLM 伙伴' },
-  { value: 'script', label: '脚本巡检' },
-];
 
 interface DialogRoutineFormState extends RoutineFormState {
   executionMode: RoutineExecutionMode;
@@ -102,23 +89,23 @@ function parseOptionalTimeoutMs(raw: string): number | undefined {
 function validateSchedulePart(form: DialogRoutineFormState): string | null {
   if (form.scheduleKind === 'cron') {
     const fields = form.cronExpr.trim().split(/\s+/).filter(Boolean);
-    return fields.length === 5 ? null : 'Cron 表达式须包含 5 个字段（分 时 日 月 周）。';
+    return fields.length === 5 ? null : i18n.t('routines:routines.validation.cronFields');
   }
-  return computeIntervalMs(form) ? null : '请输入大于 0 的有效轮询间隔。';
+  return computeIntervalMs(form) ? null : i18n.t('routines:routines.validation.invalidInterval');
 }
 
 function validateDialogForm(form: DialogRoutineFormState): string | null {
-  if (form.name.trim().length === 0) return '请输入任务名称。';
-  if (form.partnerId.trim().length === 0) return '请选择执行伙伴。';
-  if (form.runMode === 'bound' && form.conversationId.trim().length === 0) return '请选择目标会话。';
+  if (form.name.trim().length === 0) return i18n.t('routines:routines.validation.missingName');
+  if (form.partnerId.trim().length === 0) return i18n.t('routines:routines.validation.missingPartner');
+  if (form.runMode === 'bound' && form.conversationId.trim().length === 0) return i18n.t('routines:routines.validation.missingConversation');
   if (form.executionMode === 'script') {
-    if (form.scriptCommand.trim().length === 0) return '请输入巡检脚本命令。';
+    if (form.scriptCommand.trim().length === 0) return i18n.t('routines:routines.validation.missingScriptCommand');
     if (Number.isNaN(parseOptionalTimeoutMs(form.scriptTimeoutMs))) {
-      return '脚本超时须为 100 - 300000 之间的整数毫秒。';
+      return i18n.t('routines:routines.validation.invalidScriptTimeout');
     }
     return validateSchedulePart(form);
   }
-  if (form.prompt.trim().length === 0) return '请输入定时任务 Prompt。';
+  if (form.prompt.trim().length === 0) return i18n.t('routines:routines.validation.missingPrompt');
   return validateSchedulePart(form);
 }
 
@@ -134,28 +121,38 @@ function buildScriptConfigPayload(form: DialogRoutineFormState): RoutineScriptCo
   };
 }
 
-function ScheduleSection({
-  form,
-  onPatch,
-}: {
-  form: RoutineFormState;
-  onPatch: (patch: Partial<RoutineFormState>) => void;
-}) {
+function ScheduleIntervalControls({ form, onPatch }: { form: RoutineFormState; onPatch: (patch: Partial<RoutineFormState>) => void }) {
+  const { t } = useTranslation('routines');
+  const intervalUnitOptions: readonly SegmentedOption<IntervalUnit>[] = [
+    { value: 'minutes', label: t('routines.form.intervalUnitMinutes') },
+    { value: 'ms', label: t('routines.form.intervalUnitMs') },
+  ];
   const intervalMs = computeIntervalMs(form);
+  const formattedInterval = intervalMs ? intervalMs.toLocaleString(getEffectiveUiLocale()) : '';
+  return (
+    <div className="mbot-routine-field__row">
+      <Input size="sm" type="number" min={1} placeholder={form.intervalUnit === 'minutes' ? '15' : '60000'} value={form.intervalValue} onChange={(e) => onPatch({ intervalValue: e.target.value })} />
+      <SegmentedControl fullWidth size="sm" ariaLabel={t('routines.form.intervalUnitAria')} options={intervalUnitOptions} value={form.intervalUnit} onChange={(intervalUnit) => onPatch({ intervalUnit })} />
+      <span className="mbot-routine-hint" style={{ gridColumn: '1 / -1' }}>
+        {intervalMs ? t('routines.form.equivalentInterval', { ms: formattedInterval }) : t('routines.form.positiveIntegerHint')}
+      </span>
+    </div>
+  );
+}
+
+function ScheduleSection({ form, onPatch }: { form: RoutineFormState; onPatch: (patch: Partial<RoutineFormState>) => void }) {
+  const { t } = useTranslation('routines');
+  const scheduleKindOptions: readonly SegmentedOption<ScheduleKind>[] = [
+    { value: 'cron', label: t('routines.form.scheduleKindCron') },
+    { value: 'interval', label: t('routines.form.scheduleKindInterval') },
+  ];
   return (
     <div className="mbot-routine-field">
-      <span className="mbot-routine-field__label">触发周期</span>
-      <SegmentedControl
-        fullWidth
-        size="sm"
-        ariaLabel="触发周期类型"
-        options={SCHEDULE_KIND_OPTIONS}
-        value={form.scheduleKind}
-        onChange={(scheduleKind) => onPatch({ scheduleKind })}
-      />
+      <span className="mbot-routine-field__label">{t('routines.form.scheduleLabel')}</span>
+      <SegmentedControl fullWidth size="sm" ariaLabel={t('routines.form.scheduleKindAria')} options={scheduleKindOptions} value={form.scheduleKind} onChange={(scheduleKind) => onPatch({ scheduleKind })} />
       {form.scheduleKind === 'cron' ? (
         <>
-          <Input size="sm" placeholder="例如 */15 * * * *" value={form.cronExpr} onChange={(e) => onPatch({ cronExpr: e.target.value })} />
+          <Input size="sm" placeholder={t('routines.form.cronPlaceholder')} value={form.cronExpr} onChange={(e) => onPatch({ cronExpr: e.target.value })} />
           <div className="mbot-routine-presets">
             {CRON_PRESETS.map((preset) => (
               <Button key={preset.expr} variant={form.cronExpr.trim() === preset.expr ? 'primary' : 'secondary'} size="xs" onClick={() => onPatch({ cronExpr: preset.expr })}>
@@ -163,16 +160,10 @@ function ScheduleSection({
               </Button>
             ))}
           </div>
-          <span className="mbot-routine-hint">按本机系统时区触发（5 位 Cron：分 时 日 月 周）</span>
+          <span className="mbot-routine-hint">{t('routines.form.cronHint')}</span>
         </>
       ) : (
-        <div className="mbot-routine-field__row">
-          <Input size="sm" type="number" min={1} placeholder={form.intervalUnit === 'minutes' ? '15' : '60000'} value={form.intervalValue} onChange={(e) => onPatch({ intervalValue: e.target.value })} />
-          <SegmentedControl fullWidth size="sm" ariaLabel="间隔时间单位" options={INTERVAL_UNIT_OPTIONS} value={form.intervalUnit} onChange={(intervalUnit) => onPatch({ intervalUnit })} />
-          <span className="mbot-routine-hint" style={{ gridColumn: '1 / -1' }}>
-            {intervalMs ? `等效间隔: ${intervalMs.toLocaleString()} ms` : '请输入正整数间隔。'}
-          </span>
-        </div>
+        <ScheduleIntervalControls form={form} onPatch={onPatch} />
       )}
     </div>
   );
@@ -182,24 +173,25 @@ function ScriptConfigSection(props: {
   form: DialogRoutineFormState;
   onPatch: (patch: Partial<DialogRoutineFormState>) => void;
 }) {
+  const { t } = useTranslation('routines');
   return (
     <div className="mbot-routine-field">
       <label className="mbot-routine-field">
-        <span className="mbot-routine-field__label">巡检脚本命令 (cwd 下执行)</span>
-        <Input size="sm" placeholder="例如 git status --porcelain || exit 1" value={props.form.scriptCommand} onChange={(e) => props.onPatch({ scriptCommand: e.target.value })} />
+        <span className="mbot-routine-field__label">{t('routines.form.scriptCommandLabel')}</span>
+        <Input size="sm" placeholder={t('routines.form.scriptCommandPlaceholder')} value={props.form.scriptCommand} onChange={(e) => props.onPatch({ scriptCommand: e.target.value })} />
       </label>
       <div className="mbot-routine-field__row">
         <label className="mbot-routine-field">
-          <span className="mbot-routine-field__label">告警正则 / 关键词 (可选)</span>
-          <Input size="sm" placeholder="例如 ERROR|CRITICAL" value={props.form.escalatePattern} onChange={(e) => props.onPatch({ escalatePattern: e.target.value })} />
+          <span className="mbot-routine-field__label">{t('routines.form.escalatePatternLabel')}</span>
+          <Input size="sm" placeholder={t('routines.form.escalatePatternPlaceholder')} value={props.form.escalatePattern} onChange={(e) => props.onPatch({ escalatePattern: e.target.value })} />
         </label>
         <label className="mbot-routine-field">
-          <span className="mbot-routine-field__label">脚本超时 (ms，默认 30000)</span>
+          <span className="mbot-routine-field__label">{t('routines.form.scriptTimeoutLabel')}</span>
           <Input size="sm" type="number" min={100} max={300000} placeholder="30000" value={props.form.scriptTimeoutMs} onChange={(e) => props.onPatch({ scriptTimeoutMs: e.target.value })} />
         </label>
       </div>
       <div className="mbot-routine-switches">
-        <Switch checked={props.form.escalateOnNonZero} label="非零退出码时唤醒伙伴 (escalateOnNonZero)" onCheckedChange={(escalateOnNonZero) => props.onPatch({ escalateOnNonZero })} />
+        <Switch checked={props.form.escalateOnNonZero} label={t('routines.form.escalateOnNonZeroLabel')} onCheckedChange={(escalateOnNonZero) => props.onPatch({ escalateOnNonZero })} />
       </div>
     </div>
   );
@@ -280,7 +272,7 @@ function useRoutineDialogState(props: RoutineFormDialogProps, defaultCwd: string
       await submitRoutineForm(form, editingRoutine, onCreate, onUpdate);
       onClose();
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : '保存定时任务失败。');
+      setFormError(error instanceof Error ? error.message : i18n.t('routines:routines.feedback.saveFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -299,28 +291,33 @@ function RoutineFormFields(props: {
   onPatch: (patch: Partial<DialogRoutineFormState>) => void;
   onTouchModel: () => void;
 }) {
+  const { t } = useTranslation('routines');
+  const executionModeOptions: readonly SegmentedOption<RoutineExecutionMode>[] = [
+    { value: 'llm', label: t('routines.form.executionModeLlm') },
+    { value: 'script', label: t('routines.form.executionModeScript') },
+  ];
   const isScript = props.form.executionMode === 'script';
   return (
     <div className="mbot-routine-form">
       <label className="mbot-routine-field">
-        <span className="mbot-routine-field__label">任务名称</span>
-        <Input size="md" placeholder="例如 每日巡检仓库状态" value={props.form.name} onChange={(e) => props.onPatch({ name: e.target.value })} />
+        <span className="mbot-routine-field__label">{t('routines.form.nameLabel')}</span>
+        <Input size="md" placeholder={t('routines.form.namePlaceholder')} value={props.form.name} onChange={(e) => props.onPatch({ name: e.target.value })} />
       </label>
       <div className="mbot-routine-field">
-        <span className="mbot-routine-field__label">执行模式</span>
-        <SegmentedControl fullWidth size="sm" ariaLabel="选择任务执行模式" options={EXECUTION_MODE_OPTIONS} value={props.form.executionMode} onChange={(executionMode) => props.onPatch({ executionMode })} />
+        <span className="mbot-routine-field__label">{t('routines.form.executionModeLabel')}</span>
+        <SegmentedControl fullWidth size="sm" ariaLabel={t('routines.form.executionModeAria')} options={executionModeOptions} value={props.form.executionMode} onChange={(executionMode) => props.onPatch({ executionMode })} />
       </div>
       <RoutinePartnerAndModelRow form={props.form} partners={props.partners} modelTouched={props.modelTouched} onPatch={props.onPatch} onTouchModel={props.onTouchModel} />
       <RoutineDestinationSection form={props.form} conversations={props.conversations} threadsByConv={props.threadsByConv} defaultCwd={props.defaultCwd} onPatch={props.onPatch} />
       <ScheduleSection form={props.form} onPatch={props.onPatch} />
       {isScript ? <ScriptConfigSection form={props.form} onPatch={props.onPatch} /> : null}
       <label className="mbot-routine-field">
-        <span className="mbot-routine-field__label">{isScript ? '异常时唤醒伙伴的指令' : '任务提示词 (Prompt)'}</span>
-        <Textarea rows={3} placeholder={isScript ? '可选：脚本失败或命中告警时附带发送给伙伴的说明...' : '输入每次触发时发送给伙伴的指令内容...'} value={props.form.prompt} onChange={(e) => props.onPatch({ prompt: e.target.value })} />
+        <span className="mbot-routine-field__label">{isScript ? t('routines.form.scriptPromptLabel') : t('routines.form.llmPromptLabel')}</span>
+        <Textarea rows={3} placeholder={isScript ? t('routines.form.scriptPromptPlaceholder') : t('routines.form.llmPromptPlaceholder')} value={props.form.prompt} onChange={(e) => props.onPatch({ prompt: e.target.value })} />
       </label>
       <div className="mbot-routine-switches">
-        <Switch checked={props.form.silentWhenIdle} label="空闲时静默跳过 (silentWhenIdle)" onCheckedChange={(silentWhenIdle) => props.onPatch({ silentWhenIdle })} />
-        <Switch checked={props.form.persistentSession} label="持久化上下文会话 (persistentSession)" onCheckedChange={(persistentSession) => props.onPatch({ persistentSession })} />
+        <Switch checked={props.form.silentWhenIdle} label={t('routines.form.silentWhenIdleLabel')} onCheckedChange={(silentWhenIdle) => props.onPatch({ silentWhenIdle })} />
+        <Switch checked={props.form.persistentSession} label={t('routines.form.persistentSessionLabel')} onCheckedChange={(persistentSession) => props.onPatch({ persistentSession })} />
       </div>
       {props.formError ? <div className="mbot-routine-card__feedback mbot-routine-card__feedback--error" role="alert">{props.formError}</div> : null}
     </div>
@@ -328,6 +325,7 @@ function RoutineFormFields(props: {
 }
 
 export function RoutineFormDialog(props: RoutineFormDialogProps) {
+  const { t } = useTranslation(['routines', 'common']);
   const isEditing = props.editingRoutine !== null;
   const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
   const selectablePartners = useMemo(() => filterSelectablePartners(props.partners), [props.partners]);
@@ -338,13 +336,13 @@ export function RoutineFormDialog(props: RoutineFormDialogProps) {
       open={props.open}
       onClose={() => { if (!state.submitting) props.onClose(); }}
       maxWidth="lg"
-      title={isEditing ? '编辑定时任务' : '新建定时任务'}
-      description={isEditing ? '调整执行伙伴、运行会话位置、模型与调度周期。' : '配置伙伴按周期向指定会话或专属工作区派发任务。'}
+      title={isEditing ? t('routines.form.editTitle') : t('routines.form.createTitle')}
+      description={isEditing ? t('routines.form.editDescription') : t('routines.form.createDescription')}
       footer={
         <>
-          <Button variant="secondary" size="md" disabled={state.submitting} onClick={props.onClose}>取消</Button>
+          <Button variant="secondary" size="md" disabled={state.submitting} onClick={props.onClose}>{t('common:cancel')}</Button>
           <Button variant="cta" size="md" loading={state.submitting} onClick={() => void state.handleSubmit()}>
-            {isEditing ? '保存修改' : '创建任务'}
+            {isEditing ? t('routines.form.saveChanges') : t('routines.form.createRoutine')}
           </Button>
         </>
       }

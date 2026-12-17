@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../api/workspaceDiffClient.ts, ./diffReviewStore.ts.
  */
 import type { DiffFileStatus, DiffScope, WorkspaceDiffFile, WorkspaceDiffLine } from '../../api/workspaceDiffClient.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { DiffCommentSide, DiffReviewComment } from './diffReviewStore.ts';
 
 export type DiffViewLayout = 'unified' | 'split';
@@ -32,11 +33,13 @@ export const DIFF_STATUS_BADGE: Record<DiffFileStatus, string> = {
   untracked: 'U',
 };
 
-export const DIFF_SCOPE_OPTIONS: readonly { readonly id: DiffScope; readonly label: string }[] = [
-  { id: 'uncommitted', label: '未提交' },
-  { id: 'branch', label: '当前分支' },
-  { id: 'turn', label: '本轮变更' },
-];
+export function getDiffScopeOptions(): readonly { readonly id: DiffScope; readonly label: string }[] {
+  return [
+    { id: 'uncommitted', label: i18n.t('workspace:diff.scopeUncommitted') },
+    { id: 'branch', label: i18n.t('workspace:diff.scopeBranch') },
+    { id: 'turn', label: i18n.t('workspace:diff.scopeTurn') },
+  ];
+}
 
 const AUTO_COLLAPSE_FILE_COUNT = 15;
 const AUTO_COLLAPSE_LINE_COUNT = 400;

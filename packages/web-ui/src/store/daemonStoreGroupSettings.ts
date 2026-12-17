@@ -4,6 +4,7 @@
  * Exports/Usage: Export GroupSettingsStoreActions, replaceConversationInState, and buildGroupSettingsActions.
  * Prerequisites: ../types/index.ts, ./daemonSse.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import type {
   ConversationDistillMode,
   ConversationMeta,
@@ -139,7 +140,7 @@ async function removeConversationMemberAction(
     return updated;
   }
   if (conv.members.length <= 1) {
-    throw new Error('至少保留 1 名成员');
+    throw new Error(i18n.t('workspace:store.minOneMember'));
   }
   const nextConv: ConversationRecord = {
     ...conv,

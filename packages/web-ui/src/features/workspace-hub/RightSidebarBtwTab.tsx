@@ -1,10 +1,11 @@
 /**
- * Purpose: Right Sidebar "侧边追问" (`/btw`) tab with UnifiedModelSelector toolbar, live SSE Markdown/tool feed, and TipTap BtwComposerBox.
+ * Purpose: Right Sidebar Side Question (`/btw`) tab with UnifiedModelSelector toolbar, live SSE Markdown/tool feed, and TipTap BtwComposerBox.
  * Context: Mounted keep-alive inside WorkspaceHubPane; reads bounded localStorage LRU state from btwStore without polluting main chat.
  * Exports/Usage: Export RightSidebarBtwTab, RightSidebarBtwTabProps, and isBtwEnterSubmit from './RightSidebarBtwTab.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../model-selector/index.ts, ./btwStore.ts, ./BtwCards.tsx, ./BtwComposerBox.tsx.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Trash2, X } from 'lucide-react';
 import { Button } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -51,6 +52,7 @@ function resolveSelectedModelEngine(
 }
 
 function useBtwToolbarModelConfig(selectedModel: string | null) {
+  const { t } = useTranslation('workspace');
   const smartRoutes = useDaemonStore((s) => s.smartRoutes);
   const catalogModels = useDaemonStore((s) => s.modelsCatalog.models);
   const defaultAuxModel = useDaemonStore((s) => s.settings.defaultAuxModel);
@@ -65,8 +67,8 @@ function useBtwToolbarModelConfig(selectedModel: string | null) {
   );
   return {
     engine,
-    inheritLabel: auxLabel ? `辅助 · ${auxLabel}` : '辅助模型（自动）',
-    inheritOptLabel: auxLabel ? `辅助模型 · ${auxLabel}` : '辅助模型（自动）',
+    inheritLabel: auxLabel ? t('btw.auxLabel', { label: auxLabel }) : t('btw.auxAuto'),
+    inheritOptLabel: auxLabel ? t('btw.auxOptLabel', { label: auxLabel }) : t('btw.auxAuto'),
   };
 }
 
@@ -77,11 +79,12 @@ function BtwContextToolbar(props: {
   readonly clearDisabled: boolean;
   readonly onClear: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const cfg = useBtwToolbarModelConfig(props.selectedModel);
   return (
     <div className="mbot-btw-toolbar" data-testid="btw-toolbar">
       <div className="mbot-btw-toolbar__left">
-        <span className="mbot-btw-context-pill">只读上下文 · 不入主历史</span>
+        <span className="mbot-btw-context-pill">{t('btw.readOnlyPill')}</span>
         <div className="mbot-btw-model-selector" data-testid="btw-model-select">
           <UnifiedModelSelector
             compact
@@ -101,9 +104,9 @@ function BtwContextToolbar(props: {
         {props.itemCount > 0 ? (
           <span className="mbot-btw-toolbar__count" data-testid="btw-count-badge">{props.itemCount}</span>
         ) : null}
-        <Button variant="ghost" size="xs" disabled={props.clearDisabled} onClick={props.onClear} aria-label="清空侧边追问记录" data-testid="btw-clear-btn">
+        <Button variant="ghost" size="xs" disabled={props.clearDisabled} onClick={props.onClear} aria-label={t('btw.clearAria')} data-testid="btw-clear-btn">
           <Trash2 size={11} aria-hidden="true" />
-          <span>清空</span>
+          <span>{t('btw.clearShort')}</span>
         </Button>
       </div>
     </div>
@@ -111,10 +114,11 @@ function BtwContextToolbar(props: {
 }
 
 function BtwErrorBanner({ error, onDismiss }: { readonly error: string; readonly onDismiss: () => void }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-btw-error" role="alert" data-testid="btw-error-banner">
       <span>{error}</span>
-      <button type="button" className="mbot-btw-error__close" aria-label="关闭错误提示" onClick={onDismiss}>
+      <button type="button" className="mbot-btw-error__close" aria-label={t('btw.closeErrorAria')} onClick={onDismiss}>
         <X size={12} aria-hidden="true" />
       </button>
     </div>
@@ -229,10 +233,11 @@ function BtwConversationPanel({
 }
 
 export function RightSidebarBtwTab({ active, conversationId, baseUrl }: RightSidebarBtwTabProps) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-rs-tabpanel" style={{ display: active ? 'flex' : 'none' }} data-testid="right-sidebar-panel-btw">
       {!conversationId ? (
-        <div className="mbot-hub-empty">请先选择一个对话以开始侧边追问</div>
+        <div className="mbot-hub-empty">{t('btw.selectConvHint')}</div>
       ) : (
         <BtwConversationPanel active={active} conversationId={conversationId} baseUrl={baseUrl} />
       )}

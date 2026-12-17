@@ -4,6 +4,7 @@
  * Exports/Usage: Export PROJECT_ICON_COLORS, PROJECT_ICON_SYMBOLS, CURATED_PROJECT_EMOJIS, parseProjectIcon, format* helpers, and color styles.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), zero runtime Node dependencies.
  */
+import { i18n } from '../../i18n/index.ts';
 
 export const PROJECT_ICON_COLORS = [
   'slate',
@@ -22,19 +23,23 @@ export const PROJECT_ICON_COLORS = [
 
 export type ProjectIconColor = (typeof PROJECT_ICON_COLORS)[number];
 
+export function getProjectIconColorLabel(color: ProjectIconColor): string {
+  return i18n.t(`routines:projects.iconColors.${color}`);
+}
+
 export const PROJECT_ICON_COLOR_LABELS: Readonly<Record<ProjectIconColor, string>> = {
-  slate: '石墨灰',
-  red: '珊瑚红',
-  orange: '琥珀橙',
-  amber: '暖金',
-  lime: '青柠绿',
-  green: '翠绿',
-  teal: '青碧',
-  cyan: '天青',
-  blue: '晴空蓝',
-  indigo: '靛蓝',
-  violet: '星云紫',
-  pink: '玫瑰粉',
+  get slate() { return getProjectIconColorLabel('slate'); },
+  get red() { return getProjectIconColorLabel('red'); },
+  get orange() { return getProjectIconColorLabel('orange'); },
+  get amber() { return getProjectIconColorLabel('amber'); },
+  get lime() { return getProjectIconColorLabel('lime'); },
+  get green() { return getProjectIconColorLabel('green'); },
+  get teal() { return getProjectIconColorLabel('teal'); },
+  get cyan() { return getProjectIconColorLabel('cyan'); },
+  get blue() { return getProjectIconColorLabel('blue'); },
+  get indigo() { return getProjectIconColorLabel('indigo'); },
+  get violet() { return getProjectIconColorLabel('violet'); },
+  get pink() { return getProjectIconColorLabel('pink'); },
 };
 
 export const PROJECT_ICON_COLOR_TOKENS: Readonly<Record<ProjectIconColor, { readonly bg: string; readonly fg: string }>> = {

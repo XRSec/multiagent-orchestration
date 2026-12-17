@@ -1,1 +1,420 @@
-{}
+{
+  "routines": {
+    "workbenchAria": "定时任务工作台",
+    "toolbar": {
+      "title": "定时任务工作台",
+      "summary": "共 {{total}} 项 · 启用中 {{enabledCount}}",
+      "viewSwitchAria": "定时任务视图切换",
+      "viewTable": "表格式",
+      "viewCards": "卡片流",
+      "newRoutine": "新建定时任务",
+      "categoryFilterAria": "定时任务分类筛选",
+      "statusFilterAria": "定时任务状态筛选",
+      "searchPlaceholder": "搜索任务名、伙伴或群聊…",
+      "searchAria": "搜索定时任务",
+      "clearSearchAria": "清空搜索"
+    },
+    "categories": {
+      "all": "全部",
+      "business": "业务任务",
+      "memory": "记忆整理"
+    },
+    "filters": {
+      "all": "全部",
+      "enabled": "启用中",
+      "paused": "已暂停"
+    },
+    "status": {
+      "enabled": "启用中",
+      "paused": "已暂停",
+      "running": "运行中",
+      "pending": "待执行",
+      "suppressed": "静默跳过",
+      "succeeded": "成功",
+      "failed": "失败",
+      "unknown": "未知",
+      "scriptOk": "脚本正常",
+      "scriptEscalated": "脚本告警唤醒"
+    },
+    "badges": {
+      "script": "脚本",
+      "silentWhenIdle": "空闲静默",
+      "memoryLabel": "记忆整理",
+      "memoryScopeGroup": "群聊记忆",
+      "memoryScopePartner": "伙伴记忆",
+      "memoryPreview": "零 Token 水位门禁 · 有增量时自动整理{{scopeLabel}}",
+      "partnerPrefix": "伙伴: {{name}}",
+      "inheritModel": "跟随默认 · {{engine}}"
+    },
+    "batch": {
+      "pauseAllMemory": "一键暂停全部记忆任务",
+      "enableAllMemory": "一键启用全部记忆任务"
+    },
+    "schedule": {
+      "noInterval": "未设置间隔",
+      "everyHours": "每 {{count}} 小时",
+      "everyMinutes": "每 {{count}} 分钟",
+      "everySeconds": "每 {{count}} 秒",
+      "everyMs": "每 {{ms}} ms",
+      "cronPrefix": "Cron: {{expr}}",
+      "cronUnset": "未设置",
+      "cronCompactUnset": "未设置 Cron",
+      "intervalPrefix": "间隔: {{interval}}",
+      "presets": {
+        "every15m": "每 15 分钟",
+        "hourly": "每小时整点",
+        "daily09": "每天 09:00",
+        "weekdays09": "工作日 09:00"
+      }
+    },
+    "conversationKind": {
+      "group": "群聊",
+      "groupWithCount": "群聊 · {{count}}人",
+      "dm": "私聊"
+    },
+    "destination": {
+      "unboundConversation": "未指定会话",
+      "boundLabel": "绑定: {{label}}",
+      "defaultDir": "默认目录",
+      "persistentLabel": "持续专属会话 · {{dir}}",
+      "freshLabel": "每次新建会话 · {{dir}}"
+    },
+    "actions": {
+      "toggleAria": "切换任务 {{name}} 启用状态",
+      "runNow": "立即执行",
+      "runShort": "执行",
+      "openConversation": "打开会话",
+      "openConversationTitle": "打开目标会话",
+      "noConversationYet": "尚未运行生成会话",
+      "editRoutineAria": "编辑任务",
+      "deleteRoutineAria": "删除任务"
+    },
+    "card": {
+      "lastRun": "上次执行: {{time}}",
+      "nextRun": "下次执行: {{time}}"
+    },
+    "table": {
+      "ariaLabel": "定时任务列表",
+      "colNameTarget": "任务名称 / 运行目标",
+      "colPartnerModel": "伙伴与模型",
+      "colSchedule": "调度周期",
+      "colLastRun": "最近运行",
+      "colEnabled": "启用",
+      "colActions": "操作",
+      "nextRunPrefix": "下次: {{time}}"
+    },
+    "empty": {
+      "noRoutines": "暂无定时任务，点击“新建定时任务”创建周期自动化调度。",
+      "noMatches": "当前筛选条件下没有匹配的定时任务。"
+    },
+    "feedback": {
+      "toggleFailed": "更新启用状态失败。",
+      "suppressedIdle": "静默跳过 (suppressedIdle)：目标会话当前处于空闲守卫状态。",
+      "triggered": "已触发：任务已派发至目标会话。",
+      "runFailed": "立即执行失败。",
+      "saveFailed": "保存定时任务失败。"
+    },
+    "deleteDialog": {
+      "title": "确认删除定时任务",
+      "description": "确定要删除“{{name}}”吗？删除后将停止后续调度且不可恢复。",
+      "confirm": "确认删除",
+      "targetPartner": "目标伙伴：{{name}}",
+      "targetDestination": "运行目标：{{destination}}"
+    },
+    "form": {
+      "editTitle": "编辑定时任务",
+      "createTitle": "新建定时任务",
+      "editDescription": "调整执行伙伴、运行会话位置、模型与调度周期。",
+      "createDescription": "配置伙伴按周期向指定会话或专属工作区派发任务。",
+      "saveChanges": "保存修改",
+      "createRoutine": "创建任务",
+      "nameLabel": "任务名称",
+      "namePlaceholder": "例如 每日巡检仓库状态",
+      "executionModeLabel": "执行模式",
+      "executionModeAria": "选择任务执行模式",
+      "executionModeLlm": "LLM 伙伴",
+      "executionModeScript": "脚本巡检",
+      "partnerLabel": "执行伙伴",
+      "noPartners": "暂无可用伙伴",
+      "modelLabel": "执行模型与推理强度",
+      "inheritModelTrigger": "跟随默认（会话/伙伴）",
+      "inheritModelOption": "跟随目标会话或伙伴默认模型",
+      "destinationLabel": "发送位置（运行会话）",
+      "runModeAria": "选择任务运行会话模式",
+      "runModes": {
+        "bound": "绑定已有会话",
+        "persistent": "持续专属会话",
+        "fresh": "每次新建会话"
+      },
+      "runModeHints": {
+        "bound": "任务将直接派发至选定的已有会话（或指定话题分支），切换会话会重置显式模型覆写。",
+        "persistent": "首次触发时在目标工作区自动创建专属 1:1 会话，后续运行持续复用同一上下文。",
+        "fresh": "每次触发都在目标工作区自动创建全新独立会话，避免历史运行上下文互相干扰。"
+      },
+      "searchConversationAria": "筛选目标会话",
+      "searchConversationPlaceholder": "搜索会话标题、目录或 群聊 / 私聊...",
+      "targetConversationLabel": "目标会话",
+      "noMatchingConversations": "无匹配会话",
+      "noAvailableConversations": "暂无可用会话",
+      "targetThreadLabel": "目标话题分支 (可选)",
+      "mainTimelineOption": "主时间线 (无话题分支)",
+      "cwdLabel": "工作区目录 (cwd)",
+      "selectKnownCwdAria": "选择已知工作区目录",
+      "quickSelectCwdOption": "从已有项目 / 会话目录快速选择...",
+      "customCwdAria": "自定义工作区目录路径",
+      "defaultCwdPlaceholder": "默认工作区：{{defaultCwd}}",
+      "customCwdPlaceholder": "输入绝对工作区路径（留空则使用系统默认工作区）",
+      "scheduleLabel": "触发周期",
+      "scheduleKindAria": "触发周期类型",
+      "scheduleKindCron": "Cron 表达式",
+      "scheduleKindInterval": "固定间隔",
+      "cronPlaceholder": "例如 */15 * * * *",
+      "cronHint": "按本机系统时区触发（5 位 Cron：分 时 日 月 周）",
+      "intervalUnitAria": "间隔时间单位",
+      "intervalUnitMinutes": "分钟",
+      "intervalUnitMs": "毫秒 (ms)",
+      "equivalentInterval": "等效间隔: {{ms}} ms",
+      "positiveIntegerHint": "请输入正整数间隔。",
+      "scriptCommandLabel": "巡检脚本命令 (cwd 下执行)",
+      "scriptCommandPlaceholder": "例如 git status --porcelain || exit 1",
+      "escalatePatternLabel": "告警正则 / 关键词 (可选)",
+      "escalatePatternPlaceholder": "例如 ERROR|CRITICAL",
+      "scriptTimeoutLabel": "脚本超时 (ms，默认 30000)",
+      "escalateOnNonZeroLabel": "非零退出码时唤醒伙伴 (escalateOnNonZero)",
+      "scriptPromptLabel": "异常时唤醒伙伴的指令",
+      "llmPromptLabel": "任务提示词 (Prompt)",
+      "scriptPromptPlaceholder": "可选：脚本失败或命中告警时附带发送给伙伴的说明...",
+      "llmPromptPlaceholder": "输入每次触发时发送给伙伴的指令内容...",
+      "silentWhenIdleLabel": "空闲时静默跳过 (silentWhenIdle)",
+      "persistentSessionLabel": "持久化上下文会话 (persistentSession)"
+    },
+    "validation": {
+      "cronFields": "Cron 表达式须包含 5 个字段（分 时 日 月 周）。",
+      "invalidInterval": "请输入大于 0 的有效轮询间隔。",
+      "missingName": "请输入任务名称。",
+      "missingPartner": "请选择执行伙伴。",
+      "missingConversation": "请选择目标会话。",
+      "missingScriptCommand": "请输入巡检脚本命令。",
+      "invalidScriptTimeout": "脚本超时须为 100 - 300000 之间的整数毫秒。",
+      "missingPrompt": "请输入定时任务 Prompt。"
+    }
+  },
+  "projects": {
+    "iconColors": {
+      "slate": "石墨灰",
+      "red": "珊瑚红",
+      "orange": "琥珀橙",
+      "amber": "暖金",
+      "lime": "青柠绿",
+      "green": "翠绿",
+      "teal": "青碧",
+      "cyan": "天青",
+      "blue": "晴空蓝",
+      "indigo": "靛蓝",
+      "violet": "星云紫",
+      "pink": "玫瑰粉"
+    },
+    "avatar": {
+      "clickToChangeTitle": "点击更换项目图标",
+      "changeIconAria": "更换 {{name}} 图标",
+      "defaultProjectName": "项目",
+      "chooseColorAria": "选择图标配色",
+      "symbolAria": "图标 {{symbol}}",
+      "emojiPlaceholder": "输入任意 Emoji",
+      "customEmojiAria": "自定义 Emoji",
+      "apply": "应用",
+      "monogramPlaceholder": "1-2 个字符",
+      "monogramAria": "字母缩写",
+      "restoreDefault": "恢复默认",
+      "readImageFailed": "读取图片失败",
+      "uploading": "上传中…",
+      "uploadImage": "上传图片",
+      "mediaHint": "支持 PNG / JPG / WebP，或点击上方上传。",
+      "pickerAria": "项目图标类型",
+      "tabs": {
+        "symbol": "图标",
+        "emoji": "Emoji",
+        "text": "字母",
+        "media": "图片"
+      }
+    },
+    "autoIcon": {
+      "kind": {
+        "local": "本地文件",
+        "website": "项目官网",
+        "github": "GitHub",
+        "none": "默认"
+      },
+      "scanning": "正在扫描项目图标…",
+      "rescanning": "扫描中…",
+      "rescan": "重新扫描",
+      "customIconActive": "已使用自定义图标",
+      "defaultSourceSuffix": " · 默认来源：{{source}}",
+      "restoreDefault": "恢复默认",
+      "autoDetected": "自动识别 · {{kind}}{{source}}",
+      "noneFound": "未扫描到项目内图标，默认显示首字母方块",
+      "candidateFound": "发现 GitHub 候选头像{{source}}",
+      "adoptCandidate": "采用候选"
+    },
+    "intro": {
+      "dialogTitle": "认识「项目」工作区",
+      "lead": "将本地代码目录、项目背景说明与独立分支集中管理，让每一次协作更轻盈。",
+      "closeAria": "关闭项目介绍",
+      "continueBtn": "继续新建项目",
+      "benefits": {
+        "localFilesTitle": "成果都是你的本地文件",
+        "localFilesDesc": "所有产出与代码都保存在你的本地目录，随时可控可迁移。",
+        "sharedContextTitle": "新对话不用反复交代背景",
+        "sharedContextDesc": "一次配置项目说明与共享目录，所有对话自动继承上下文。",
+        "worktreeIsolationTitle": "多条分支并行互不污染",
+        "worktreeIsolationDesc": "为复杂任务开启独立 Worktree 副本，多任务并行互不干扰。"
+      }
+    },
+    "editor": {
+      "editTitle": "项目设置",
+      "createTitle": "新建项目",
+      "cloning": "正在克隆…",
+      "saving": "保存中…",
+      "saveSettings": "保存设置",
+      "createProject": "创建项目",
+      "pickExtraDirTitle": "选择关联目录",
+      "pickLocalDirTitle": "选择项目本地文件夹",
+      "sourceLocal": "本地文件夹",
+      "sourceClone": "仓库导入",
+      "sourceAria": "项目来源",
+      "rootPathLabel": "项目根目录",
+      "localRootPlaceholder": "选择已有文件夹，或留空自动新建…",
+      "localRootAria": "本地项目目录",
+      "browseWithEllipsis": "浏览…",
+      "browse": "浏览",
+      "autoCreateHint": "留空将在 {{path}} 自动创建新文件夹",
+      "repoUrlPlaceholder": "https://github.com/org/repo.git 或 git@host:org/repo.git",
+      "repoUrlAria": "Git 仓库地址",
+      "cloneHint": "将克隆至 {{path}}",
+      "extraDirsLabel": "共享关联目录 (extraDirs)",
+      "removeExtraDirAria": "移除关联目录 {{dir}}",
+      "extraDirPlaceholder": "添加额外授权读取/搜索的目录…",
+      "addExtraDirAria": "新增关联目录",
+      "extraDirDuplicateOrLimit": "该目录已存在、与主目录重叠，或已达到 10 个上限。",
+      "nameLabel": "项目名称",
+      "nameCreatePlaceholder": "输入名称，或直接粘贴 Git 仓库 URL…",
+      "nameEditPlaceholder": "项目显示名称",
+      "instructionsLabel": "项目指令（可选）",
+      "instructionsPlaceholder": "为该项目的对话补充默认规范、构建命令或上下文约束…",
+      "instructionsAria": "项目指令",
+      "worktreeSwitchLabel": "默认在新对话启用 Git Worktree 隔离",
+      "defaultBaseBranchPlaceholder": "默认基准分支（留空使用当前 HEAD）",
+      "defaultBaseBranchAria": "默认基准分支"
+    },
+    "delete": {
+      "titleWithName": "移除项目「{{name}}」",
+      "title": "移除项目",
+      "removing": "移除中…",
+      "confirmRemove": "确认移除项目",
+      "scanning": "正在扫描项目运行状态与 Worktree…",
+      "safeTitle": "磁盘源码文件将完好保留",
+      "safeDesc": "仅从 MBot 工作区移除项目登记，不会删除主目录 {{path}} 中的任何文件。",
+      "runningConvs": "{{count}} 个对话正在运行",
+      "dirtyWorktrees": "{{count}} 个 Worktree 有未提交改动",
+      "statConversations": "关联对话：",
+      "statRoutines": "关联 Routine：",
+      "statManagedWorktrees": "托管 Worktree：",
+      "dirtyBadge": "未提交改动",
+      "cleanBadge": "干净",
+      "removeCleanWorktrees": "同时清理干净的托管 Worktree ({{count}})",
+      "forceRemoveDirtyWorktrees": "同时强制移除含未提交改动的 Worktree ({{count}})（不可恢复）",
+      "archiveConversations": "同时归档项目下的历史对话 ({{count}})"
+    },
+    "worktree": {
+      "defaultWorkspace": "默认工作区",
+      "standaloneBranch": "独立分支",
+      "missingRestorable": "该会话的独立 Worktree 目录已被清理，分支 {{branch}} 仍完好保留",
+      "missingRepo": "该会话的独立 Worktree 目录及原项目仓库路径不可用，无法自动恢复",
+      "missingUnrestorable": "该会话的独立 Worktree 目录已被清理，且分支 {{branch}} 已不存在，无法自动恢复",
+      "missingRebuild": "该会话的独立 Worktree 目录已被清理，将基于默认基准分支重建 ({{branch}})",
+      "restoredTitle": "已恢复 Worktree 目录",
+      "restoreFailedTitle": "恢复 Worktree 目录失败",
+      "restoring": "正在恢复…",
+      "restoreBtn": "恢复 Worktree 目录",
+      "dirtyTooltipSuffix": " (未提交改动)",
+      "dirtyLabel": "未提交改动",
+      "runningLabel": "运行中",
+      "newChatInBranch": "在 {{branch}} 中新建对话",
+      "cleanWorktree": "清理 Worktree {{branch}}",
+      "confirmDirtyRemove": "Worktree「{{branch}}」包含未提交改动，确认强制删除？",
+      "removedTitle": "已移除 Worktree",
+      "removeFailed": "移除 Worktree 失败",
+      "createDialogTitleWithProject": "新建 Worktree 分支树 · {{name}}",
+      "createDialogTitle": "新建 Worktree 分支树",
+      "creating": "创建中…",
+      "createBtn": "创建 Worktree",
+      "createdTitle": "已创建 Worktree 分支树",
+      "branchLabel": "分支名称 / 任务标签",
+      "branchPlaceholder": "如 feat/auth-refactor",
+      "branchAria": "Worktree 分支名称",
+      "baseRefLabel": "基准分支或提交（可选）",
+      "baseRefPlaceholder": "留空基于当前 HEAD",
+      "baseRefAria": "Worktree 基准分支"
+    }
+  },
+  "fileViewer": {
+    "header": {
+      "fileChangedRefresh": "文件已变更 · 点击刷新",
+      "refreshFile": "刷新文件",
+      "copyAll": "复制全文",
+      "closePreviewAria": "关闭文件预览",
+      "lineCount": " · {{count}} 行",
+      "readFailed": "读取文件失败"
+    },
+    "ambiguous": {
+      "title": "找到 {{count}} 个匹配文件",
+      "subtitle": "路径 {{path}} 存在多个候选，请选择要打开的文件："
+    },
+    "modes": {
+      "markdownPreview": "渲染预览",
+      "htmlPreview": "沙箱预览",
+      "csvPreview": "表格视图",
+      "jsonPreview": "格式化预览",
+      "source": "源码",
+      "jsonRaw": "原始文本",
+      "imageFit": "适应窗口",
+      "imageActual": "100%"
+    },
+    "toolbar": {
+      "searchPlaceholder": "文档内搜索...",
+      "prevMatch": "上一个匹配",
+      "nextMatch": "下一个匹配",
+      "clearSearch": "清空搜索",
+      "toggleLineNumbers": "切换行号",
+      "lineNumbers": "行号",
+      "toggleWordWrap": "切换自动换行",
+      "wordWrap": "换行"
+    },
+    "status": {
+      "loadingFile": "正在读取文件...",
+      "cannotOpen": "无法打开文件",
+      "truncatedBanner": "文件内容较大，已按后端上限截断显示前段内容。",
+      "csvEmpty": "CSV 文件为空",
+      "imageLoadFailed": "图片加载失败",
+      "binaryDesc": "此文件为二进制格式（{{mime}}，{{size}}），暂不支持直接文本预览。",
+      "openRawNewTab": "在新标签页打开原始文件",
+      "jsonParseFailed": "JSON 解析失败",
+      "jsonFallbackBanner": "JSON 语法无效，已回退显示原始文本：{{message}}"
+    },
+    "code": {
+      "selectedRange": "已选中 {{location}}",
+      "quoteToComposer": "引用到输入框",
+      "quotedToastTitle": "已引用代码到输入框",
+      "clearSelectionAria": "取消行选择",
+      "gutterTitle": "点击选择第 {{lineNo}} 行 (Shift+点击多选)"
+    }
+  },
+  "desktopHandoff": {
+    "bannerAria": "在桌面客户端中打开",
+    "title": "已在网页端打开 MBot",
+    "subtitle": "使用 MBot 桌面客户端获得原生快捷键与本地代理体验",
+    "autoWakeLabel": "下次打开链接自动唤醒客户端",
+    "openInDesktopBtn": "在 MBot 桌面客户端中打开",
+    "continueWebBtn": "继续使用网页版"
+  }
+}

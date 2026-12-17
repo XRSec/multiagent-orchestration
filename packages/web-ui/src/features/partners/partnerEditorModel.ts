@@ -4,6 +4,7 @@
  * Exports/Usage: Import PartnerEditorDraft, McpServerDraftRow, COMMON_NATIVE_TOOLS, and conversion helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../types/index.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   AvatarHue,
   BundledPartnerTemplateSummary,
@@ -18,15 +19,21 @@ import type {
   UpsertPartnerInput,
 } from '../../types/index.ts';
 
+type CommonNativeToolId = 'read_file' | 'write_file' | 'edit_file' | 'grep_search' | 'find_by_name' | 'list_dir' | 'run_command' | 'search_web';
+
+function createNativeToolItem(id: CommonNativeToolId): { readonly id: string; readonly hint: string } {
+  return { id, get hint() { return i18n.t(`partners:editor.nativeTools.${id}`); } };
+}
+
 export const COMMON_NATIVE_TOOLS: readonly { readonly id: string; readonly hint: string }[] = [
-  { id: 'read_file', hint: '读取源码与文档' },
-  { id: 'write_file', hint: '创建或覆盖文件' },
-  { id: 'edit_file', hint: '精确块替换编辑' },
-  { id: 'grep_search', hint: '全文代码检索' },
-  { id: 'find_by_name', hint: '按文件名查找' },
-  { id: 'list_dir', hint: '浏览目录结构' },
-  { id: 'run_command', hint: '执行终端命令' },
-  { id: 'search_web', hint: '联网检索信息' },
+  createNativeToolItem('read_file'),
+  createNativeToolItem('write_file'),
+  createNativeToolItem('edit_file'),
+  createNativeToolItem('grep_search'),
+  createNativeToolItem('find_by_name'),
+  createNativeToolItem('list_dir'),
+  createNativeToolItem('run_command'),
+  createNativeToolItem('search_web'),
 ];
 
 export const READONLY_TOOL_PRESET = ['read_file', 'grep_search', 'find_by_name', 'list_dir'] as const;
@@ -265,7 +272,7 @@ export function clonePartnerDraft(detail: PartnerDetailRecord): PartnerEditorDra
   return {
     ...base,
     id: slugifyPartnerId(`${detail.id}-custom`),
-    name: `${detail.manifest.name} (自定义副本)`,
+    name: `${detail.manifest.name} (${i18n.t('partners:editor.customCopySuffix')})`,
     guideOnly: false,
     mainAgent: true,
     subagent: true,
@@ -291,28 +298,30 @@ function splitSpaceArgs(raw: string): string[] {
     .filter(Boolean);
 }
 
+function validateMcpRows(rows: readonly McpServerDraftRow[]): string | null {
+  const seenNames = new Set<string>();
+  for (const row of rows) {
+    const serverName = row.name.trim();
+    if (!serverName) return i18n.t('partners:editor.validation.mcpNameRequired');
+    if (seenNames.has(serverName)) return i18n.t('partners:editor.validation.mcpNameDuplicate', { name: serverName });
+    seenNames.add(serverName);
+    if (row.type === 'http' && !row.url.trim()) return i18n.t('partners:editor.validation.mcpUrlRequired', { name: serverName });
+    if (row.type === 'stdio' && !row.command.trim()) return i18n.t('partners:editor.validation.mcpCommandRequired', { name: serverName });
+  }
+  return null;
+}
+
 export function validatePartnerDraft(
   draft: PartnerEditorDraft,
   mode: 'create' | 'edit',
 ): string | null {
-  if (!draft.name.trim()) return '请填写伙伴显示名称。';
-  const resolvedId = mode === 'create' ? (draft.id.trim() || slugifyPartnerId(draft.name)) : draft.id.trim();
-  if (mode === 'create' && !resolvedId) {
-    return '请填写合法的伙伴标识 ID（小写字母、数字、连字符或下划线）。';
+  if (!draft.name.trim()) return i18n.t('partners:editor.validation.nameRequired');
+  if (mode === 'create') {
+    const resolvedId = draft.id.trim() || slugifyPartnerId(draft.name);
+    if (!resolvedId) return i18n.t('partners:editor.validation.idRequired');
+    if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(resolvedId)) return i18n.t('partners:editor.validation.idInvalid');
   }
-  if (mode === 'create' && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(resolvedId)) {
-    return '伙伴 ID 需以小写字母或数字开头，仅限 a-z、0-9、- 与 _。';
-  }
-  const seenNames = new Set<string>();
-  for (const row of draft.mcpRows) {
-    const serverName = row.name.trim();
-    if (!serverName) return 'MCP 服务条目名称不能为空。';
-    if (seenNames.has(serverName)) return `MCP 服务名称重复：${serverName}`;
-    seenNames.add(serverName);
-    if (row.type === 'http' && !row.url.trim()) return `MCP 服务「${serverName}」需填写 HTTP URL。`;
-    if (row.type === 'stdio' && !row.command.trim()) return `MCP 服务「${serverName}」需填写启动命令。`;
-  }
-  return null;
+  return validateMcpRows(draft.mcpRows);
 }
 
 function rowsToMcpRecord(rows: readonly McpServerDraftRow[]): Record<string, PartnerMcpServerDefinition> {
@@ -473,10 +482,10 @@ export function getBundledRestoreHint(
   overwriteExisting: boolean,
 ): string | null {
   if (items.length === 0) return null;
-  if (selectedIds.length === 0) return '请至少选择一位内置伙伴。';
+  if (selectedIds.length === 0) return i18n.t('partners:bundled.selectAtLeastOne');
   const eligible = resolveEligibleRestorePartnerIds(items, selectedIds, overwriteExisting);
   if (eligible.length === 0) {
-    return '所选内置伙伴均已安装；如需重置，请勾选下方“覆盖并重置已存在的内置伙伴为出厂配置”。';
+    return i18n.t('partners:bundled.alreadyInstalledHint');
   }
   return null;
 }

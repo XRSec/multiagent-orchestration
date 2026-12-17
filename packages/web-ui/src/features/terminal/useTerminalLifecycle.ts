@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { Terminal } from '@xterm/xterm';
+import { i18n } from '../../i18n/index.ts';
 import {
   connectTerminalSocket,
   createTerminal,
@@ -105,7 +106,7 @@ async function loadOrSpawnTerminals(
   } catch (err) {
     if (isCancelled()) return;
     setConversationTerminalsLoading(conversationId, false);
-    setConversationTerminalsError(conversationId, err instanceof Error ? err.message : '加载终端失败');
+    setConversationTerminalsError(conversationId, err instanceof Error ? err.message : i18n.t('workspace:terminal.loadFailed'));
   }
 }
 
@@ -192,7 +193,7 @@ function useTerminalActions(params: {
       });
       upsertTerminalSession(created, true);
     } catch (err) {
-      setConversationTerminalsError(p.conversationId, err instanceof Error ? err.message : '创建终端失败');
+      setConversationTerminalsError(p.conversationId, err instanceof Error ? err.message : i18n.t('workspace:terminal.createFailed'));
     } finally { setCreating(false); }
   }, [p.baseUrl, p.conversationId, p.selectedShellId, creating, selectedCwdRef]);
 
@@ -212,7 +213,7 @@ function useTerminalActions(params: {
         connectSocketForTab({ baseUrl: p.baseUrl, conversationId: p.conversationId, terminalId: id, pool: poolRef.current, sockets: socketsRef.current, isFocusedRef: activeRef });
       }
     } catch (err) {
-      if (p.conversationId) updateTerminalConnectionState(p.conversationId, id, 'error', err instanceof Error ? err.message : '重启失败');
+      if (p.conversationId) updateTerminalConnectionState(p.conversationId, id, 'error', err instanceof Error ? err.message : i18n.t('workspace:terminal.restartFailed'));
     }
   }, [p.baseUrl, p.conversationId, poolRef, socketsRef, activeRef]);
 

@@ -5,6 +5,7 @@
  * Prerequisites: ../../components/ui/index.ts, ../../types/index.ts, ../home/homeWorkspacePathFilter.ts, ../model-selector/modelSelectorModel.ts.
  */
 import type { BadgeTone } from '../../components/ui/index.ts';
+import { formatLocaleDateTime, i18n } from '../../i18n/index.ts';
 import {
   extractSmartRouteId,
   type CatalogModelEntry,
@@ -80,8 +81,10 @@ export function getMemoryRoutineBadgeMeta(
   const kind = getMemoryRoutineKind(routine);
   if (!kind) return null;
   return {
-    label: '记忆整理',
-    scopeLabel: kind === 'group' ? '群聊记忆' : '伙伴记忆',
+    label: i18n.t('routines:routines.badges.memoryLabel'),
+    scopeLabel: i18n.t(
+      kind === 'group' ? 'routines:routines.badges.memoryScopeGroup' : 'routines:routines.badges.memoryScopePartner',
+    ),
   };
 }
 
@@ -94,13 +97,13 @@ export function resolveMemoryBatchToggleAction(
     return {
       nextEnabled: false,
       targetIds: enabledIds,
-      label: '一键暂停全部记忆任务',
+      label: i18n.t('routines:routines.batch.pauseAllMemory'),
     };
   }
   return {
     nextEnabled: true,
     targetIds: memoryRoutines.map((r) => r.id),
-    label: '一键启用全部记忆任务',
+    label: i18n.t('routines:routines.batch.enableAllMemory'),
   };
 }
 
@@ -110,10 +113,10 @@ export interface CronPreset {
 }
 
 export const CRON_PRESETS: readonly CronPreset[] = [
-  { label: '每 15 分钟', expr: '*/15 * * * *' },
-  { label: '每小时整点', expr: '0 * * * *' },
-  { label: '每天 09:00', expr: '0 9 * * *' },
-  { label: '工作日 09:00', expr: '0 9 * * 1-5' },
+  { get label() { return i18n.t('routines:routines.schedule.presets.every15m'); }, expr: '*/15 * * * *' },
+  { get label() { return i18n.t('routines:routines.schedule.presets.hourly'); }, expr: '0 * * * *' },
+  { get label() { return i18n.t('routines:routines.schedule.presets.daily09'); }, expr: '0 9 * * *' },
+  { get label() { return i18n.t('routines:routines.schedule.presets.weekdays09'); }, expr: '0 9 * * 1-5' },
 ];
 
 export interface RoutineFormState {
@@ -155,23 +158,25 @@ export interface FormatRoutineModelOptions {
 }
 
 export function formatIntervalMs(ms?: number): string {
-  if (!ms || ms <= 0) return '未设置间隔';
-  if (ms % 3_600_000 === 0) return `每 ${ms / 3_600_000} 小时`;
-  if (ms % 60_000 === 0) return `每 ${ms / 60_000} 分钟`;
-  if (ms % 1_000 === 0) return `每 ${ms / 1_000} 秒`;
-  return `每 ${ms} ms`;
+  if (!ms || ms <= 0) return i18n.t('routines:routines.schedule.noInterval');
+  if (ms % 3_600_000 === 0) return i18n.t('routines:routines.schedule.everyHours', { count: ms / 3_600_000 });
+  if (ms % 60_000 === 0) return i18n.t('routines:routines.schedule.everyMinutes', { count: ms / 60_000 });
+  if (ms % 1_000 === 0) return i18n.t('routines:routines.schedule.everySeconds', { count: ms / 1_000 });
+  return i18n.t('routines:routines.schedule.everyMs', { ms });
 }
 
 export function formatScheduleLabel(routine: RoutineRecord): string {
   if (routine.scheduleKind === 'cron') {
-    return routine.cronExpr ? `Cron: ${routine.cronExpr}` : 'Cron: 未设置';
+    return routine.cronExpr
+      ? i18n.t('routines:routines.schedule.cronPrefix', { expr: routine.cronExpr })
+      : i18n.t('routines:routines.schedule.cronPrefix', { expr: i18n.t('routines:routines.schedule.cronUnset') });
   }
-  return `间隔: ${formatIntervalMs(routine.intervalMs)}`;
+  return i18n.t('routines:routines.schedule.intervalPrefix', { interval: formatIntervalMs(routine.intervalMs) });
 }
 
 export function formatScheduleCompact(routine: RoutineRecord): string {
   if (routine.scheduleKind === 'cron') {
-    return routine.cronExpr || '未设置 Cron';
+    return routine.cronExpr || i18n.t('routines:routines.schedule.cronCompactUnset');
   }
   return formatIntervalMs(routine.intervalMs);
 }
@@ -180,7 +185,7 @@ export function formatRoutineTime(iso?: string): string {
   if (!iso) return '—';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString('zh-CN', { hour12: false });
+  return formatLocaleDateTime(parsed, { second: '2-digit', hour12: false }) || iso;
 }
 
 const RUNNING_STATUSES = new Set(['running', 'in_progress']);
@@ -193,12 +198,12 @@ export function resolveStatusBadge(
   running = false,
 ): { label: string; tone: BadgeTone } {
   const norm = status?.trim().toLowerCase() ?? '';
-  if (running || RUNNING_STATUSES.has(norm)) return { label: '运行中', tone: 'thinking' };
-  if (!norm) return { label: '待执行', tone: 'neutral' };
-  if (SKIPPED_STATUSES.has(norm) || norm.includes('suppressed')) return { label: '静默跳过', tone: 'warn' };
-  if (OK_STATUSES.has(norm)) return { label: '成功', tone: 'ok' };
-  if (FAIL_TOKENS.some((tok) => norm.includes(tok))) return { label: '失败', tone: 'danger' };
-  return { label: status ?? '未知', tone: 'info' };
+  if (running || RUNNING_STATUSES.has(norm)) return { label: i18n.t('routines:routines.status.running'), tone: 'thinking' };
+  if (!norm) return { label: i18n.t('routines:routines.status.pending'), tone: 'neutral' };
+  if (SKIPPED_STATUSES.has(norm) || norm.includes('suppressed')) return { label: i18n.t('routines:routines.status.suppressed'), tone: 'warn' };
+  if (OK_STATUSES.has(norm)) return { label: i18n.t('routines:routines.status.succeeded'), tone: 'ok' };
+  if (FAIL_TOKENS.some((tok) => norm.includes(tok))) return { label: i18n.t('routines:routines.status.failed'), tone: 'danger' };
+  return { label: status ?? i18n.t('routines:routines.status.unknown'), tone: 'info' };
 }
 
 export function resolveRoutineRunMode(
@@ -228,7 +233,9 @@ export function isSelectableRoutineConversation(conv: ConversationRecord): boole
 
 export function formatRoutineConversationOptionLabel(conv: ConversationRecord): string {
   const isGroup = conv.kind === 'group' || conv.members.length > 1;
-  const kindLabel = isGroup ? `群聊 · ${conv.members.length}人` : '私聊';
+  const kindLabel = isGroup
+    ? i18n.t('routines:routines.conversationKind.groupWithCount', { count: conv.members.length })
+    : i18n.t('routines:routines.conversationKind.dm');
   return `${conv.title} (${kindLabel})`;
 }
 
@@ -240,7 +247,10 @@ export function filterSelectableRoutineConversations(
   return conversations.filter((conv) => {
     if (!isSelectableRoutineConversation(conv)) return false;
     if (!q) return true;
-    const kindWord = conv.kind === 'group' || conv.members.length > 1 ? '群聊' : '私聊';
+    const isGroup = conv.kind === 'group' || conv.members.length > 1;
+    const kindWord = i18n.t(
+      isGroup ? 'routines:routines.conversationKind.group' : 'routines:routines.conversationKind.dm',
+    ).toLowerCase();
     return (
       conv.title.toLowerCase().includes(q) ||
       conv.cwd.toLowerCase().includes(q) ||
@@ -272,15 +282,16 @@ export function formatRoutineDestinationBadge(
 ): RoutineDestinationBadgeInfo {
   const mode = resolveRoutineRunMode(routine);
   if (mode === 'bound') {
-    const convLabel = conversationTitleMap.get(routine.conversationId) ?? (routine.conversationId || '未指定会话');
+    const convLabel = conversationTitleMap.get(routine.conversationId)
+      ?? (routine.conversationId || i18n.t('routines:routines.destination.unboundConversation'));
     const suffix = threadTitle ? ` / #${threadTitle}` : '';
-    return { mode, label: `绑定: ${convLabel}${suffix}`, tone: 'neutral' };
+    return { mode, label: i18n.t('routines:routines.destination.boundLabel', { label: `${convLabel}${suffix}` }), tone: 'neutral' };
   }
-  const dirLabel = routine.cwd?.trim() ? extractFolderBasename(routine.cwd) : '默认目录';
+  const dirLabel = routine.cwd?.trim() ? extractFolderBasename(routine.cwd) : i18n.t('routines:routines.destination.defaultDir');
   if (mode === 'persistent') {
-    return { mode, label: `持续专属会话 · ${dirLabel}`, tone: 'thinking' };
+    return { mode, label: i18n.t('routines:routines.destination.persistentLabel', { dir: dirLabel }), tone: 'thinking' };
   }
-  return { mode, label: `每次新建会话 · ${dirLabel}`, tone: 'info' };
+  return { mode, label: i18n.t('routines:routines.destination.freshLabel', { dir: dirLabel }), tone: 'info' };
 }
 
 function resolveRoutineModelBaseName(
@@ -304,7 +315,7 @@ export function formatRoutineModelBadge(
   const cleanModel = routine.modelOverride?.trim() ?? '';
   if (!cleanModel) {
     return {
-      label: `跟随默认 · ${engineLabel}`,
+      label: i18n.t('routines:routines.badges.inheritModel', { engine: engineLabel }),
       isInherit: true,
       isSmartRoute: false,
       engineLabel,
@@ -390,15 +401,15 @@ export function computeIntervalMs(form: RoutineFormState): number | undefined {
 }
 
 export function validateRoutineForm(form: RoutineFormState): string | null {
-  if (form.name.trim().length === 0) return '请输入任务名称。';
-  if (form.partnerId.trim().length === 0) return '请选择执行伙伴。';
-  if (form.runMode === 'bound' && form.conversationId.trim().length === 0) return '请选择目标会话。';
-  if (form.prompt.trim().length === 0) return '请输入定时任务 Prompt。';
+  if (form.name.trim().length === 0) return i18n.t('routines:routines.validation.missingName');
+  if (form.partnerId.trim().length === 0) return i18n.t('routines:routines.validation.missingPartner');
+  if (form.runMode === 'bound' && form.conversationId.trim().length === 0) return i18n.t('routines:routines.validation.missingConversation');
+  if (form.prompt.trim().length === 0) return i18n.t('routines:routines.validation.missingPrompt');
   if (form.scheduleKind === 'cron') {
     const fields = form.cronExpr.trim().split(/\s+/).filter(Boolean);
-    if (fields.length !== 5) return 'Cron 表达式须包含 5 个字段（分 时 日 月 周）。';
+    if (fields.length !== 5) return i18n.t('routines:routines.validation.cronFields');
     return null;
   }
-  if (!computeIntervalMs(form)) return '请输入大于 0 的有效轮询间隔。';
+  if (!computeIntervalMs(form)) return i18n.t('routines:routines.validation.invalidInterval');
   return null;
 }

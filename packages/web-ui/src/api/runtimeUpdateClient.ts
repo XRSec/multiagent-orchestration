@@ -1,6 +1,6 @@
 /**
  * Purpose: Typed HTTP REST client for server version/git status inspection and explicit non-HMR server update/rebuild-restart actions.
- * Context: Consumed by ServerUpdateSection in Settings「守护进程」for both remote HTTP servers and standalone local servers.
+ * Context: Consumed by ServerUpdateSection in Settings (Daemon) for both remote HTTP servers and standalone local servers.
  * Exports/Usage: Export RuntimeUpdate* types, fetchRuntimeUpdateStatus, and triggerRuntimeUpdate.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./daemonClient.ts, ./remoteServerTransport.ts.
  */

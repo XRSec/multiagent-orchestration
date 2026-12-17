@@ -4,7 +4,9 @@
  * Exports/Usage: Export RightSidebarThreadTab and RightSidebarThreadTabProps from './RightSidebarThreadTab.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../chat/ScopeMessageStream.tsx, ../composer/ComposerBar.tsx, ../threads-cards/ThreadDrawer.tsx.
  */
+import { useTranslation } from 'react-i18next';
 import { MessagesSquare, Plus } from 'lucide-react';
+import { compareLocaleText, formatLocaleTime, i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { toScopeKey, type ChatMessageRecord, type TopicThreadRecord } from '../../types/index.ts';
 import { ScopeMessageStream } from '../chat/ScopeMessageStream.tsx';
@@ -21,13 +23,13 @@ const EMPTY_MESSAGES: readonly ChatMessageRecord[] = [];
 function formatThreadTime(iso: string): string {
   const ts = Date.parse(iso);
   return Number.isFinite(ts)
-    ? new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    ? formatLocaleTime(ts, { hour: '2-digit', minute: '2-digit' })
     : '';
 }
 
 function deriveThreadTitle(content: string): string {
   const line = (content.trim().split('\n')[0] ?? '').replace(/^[#>*`\s]+/, '').trim();
-  if (!line) return '协作子话题';
+  if (!line) return i18n.t('workspace:thread.defaultTitle');
   return line.length <= 36 ? line : `${line.slice(0, 35)}…`;
 }
 
@@ -40,11 +42,12 @@ function ThreadListHeader({
   count: number;
   latestMessage: ChatMessageRecord | undefined;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-rs-thread-list-head">
       <span className="mbot-rs-thread-list-head__title">
         <MessagesSquare size={13} aria-hidden="true" />
-        <span>话题讨论 ({count})</span>
+        <span>{t('thread.headerTitle', { count })}</span>
       </span>
       {latestMessage ? (
         <button
@@ -57,7 +60,7 @@ function ThreadListHeader({
           })}
         >
           <Plus size={12} aria-hidden="true" />
-          <span>从最新消息开启</span>
+          <span>{t('thread.startFromLatest')}</span>
         </button>
       ) : null}
     </div>
@@ -73,14 +76,15 @@ function ThreadSelectorList({
   threads: readonly TopicThreadRecord[];
   latestMessage: ChatMessageRecord | undefined;
 }) {
-  const sorted = [...threads].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const { t } = useTranslation('workspace');
+  const sorted = [...threads].sort((a, b) => compareLocaleText(b.updatedAt, a.updatedAt));
 
   return (
     <div className="mbot-rs-thread-list-wrap" data-testid="right-sidebar-thread-list">
       <ThreadListHeader conversationId={conversationId} count={sorted.length} latestMessage={latestMessage} />
       {sorted.length === 0 ? (
         <div className="mbot-hub-empty">
-          当前会话暂无子话题，悬停任意消息点击「开启话题」或使用右上角按钮创建。
+          {t('thread.emptyNotice')}
         </div>
       ) : (
         <div className="mbot-rs-thread-list">
@@ -102,6 +106,7 @@ function ThreadSelectorList({
 }
 
 export function RightSidebarThreadTab({ conversationId }: RightSidebarThreadTabProps) {
+  const { t } = useTranslation('workspace');
   const activeThreadId = useDaemonStore((s) => s.activeThreadId);
   const threads = useDaemonStore((s) => (conversationId ? (s.threadsByConv[conversationId] ?? EMPTY_THREADS) : EMPTY_THREADS));
   const rootMessages = useDaemonStore((s) =>
@@ -109,7 +114,7 @@ export function RightSidebarThreadTab({ conversationId }: RightSidebarThreadTabP
   );
 
   if (!conversationId) {
-    return <div className="mbot-hub-empty">请先选择一个对话</div>;
+    return <div className="mbot-hub-empty">{t('hub.selectConversation')}</div>;
   }
 
   if (activeThreadId) {

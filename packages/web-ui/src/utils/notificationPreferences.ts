@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { HUMAN_CALLER_HEADERS } from '../api/daemonClient.ts';
 import { applyActiveServerAuthHeader } from '../api/remoteServerTransport.ts';
+import { i18n } from '../i18n/index.ts';
 import type { PublishNotificationResult } from '../types/index.ts';
 
 export const NOTIFICATION_PREFS_STORAGE_KEY = 'mbot.notifications.v1';
@@ -118,8 +119,8 @@ export async function postTestNotification(
     headers,
     body: JSON.stringify({
       kind: 'system',
-      title: 'MBot 测试通知',
-      body: '双层通知通道已就绪（后端统一调度）。',
+      title: i18n.t('workspace:utils.testNotificationTitle'),
+      body: i18n.t('workspace:utils.testNotificationBody'),
     }),
   });
 

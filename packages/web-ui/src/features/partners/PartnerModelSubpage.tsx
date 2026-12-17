@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../model-selector/index.ts, ../settings/SmartRoutesPassiveControls.tsx.
  */
 import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Lock, Plus, X } from 'lucide-react';
 import { Badge, Button, Input, SegmentedControl, type SegmentedOption } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import {
   extractSmartRouteId,
@@ -35,25 +37,13 @@ import './partnerModel.css';
 
 type PartnerModelMode = 'default' | 'custom';
 
-const MODE_OPTIONS: readonly SegmentedOption<PartnerModelMode>[] = [
-  { value: 'default', label: '使用默认配置' },
-  { value: 'custom', label: '单独指定' },
-];
-
-const TIER_OPTIONS: readonly SegmentedOption<ModelTier>[] = [
-  { value: 'inherit', label: '跟随默认' },
-  { value: 'pro', label: 'Pro' },
-  { value: 'flash', label: 'Flash' },
-  { value: 'flash_lite', label: 'Flash Lite' },
-];
-
 function resolveGlobalModelLabel(
   modelId: string | null | undefined,
   smartRoutes: readonly SmartRouteRecord[],
   catalog: readonly CatalogModelEntry[],
 ): string {
   const clean = modelId?.trim();
-  if (!clean) return '跟随系统默认';
+  if (!clean) return i18n.t('partners:model.followSystemDefault');
   const routeId = extractSmartRouteId(clean);
   if (routeId) {
     const matched = smartRoutes.find((r) => r.id === routeId);
@@ -77,6 +67,7 @@ function DefaultConfigPreviewBox({
   readonly catalog: readonly CatalogModelEntry[];
   readonly claudeAvailable: boolean;
 }) {
+  const { t } = useTranslation('partners');
   const mainLabel = resolveGlobalModelLabel(startupModel, smartRoutes, catalog);
   const agyPassive = globalPassive?.agy ?? 'inherit';
   const claudePassive = globalPassive?.['claude-code'] ?? 'inherit';
@@ -85,46 +76,42 @@ function DefaultConfigPreviewBox({
     <div className="mbot-cindy-default-preview" data-testid="partner-model-default-preview">
       <div className="mbot-cindy-default-preview__row">
         <Lock size={13} aria-hidden="true" />
-        <span>当前使用智能路由全局默认配置，下方单伙伴覆写项已锁定。</span>
+        <span>{t('model.defaultPreviewNotice')}</span>
       </div>
       <div className="mbot-cindy-default-preview__meta">
-        <span>{`默认主模型：${mainLabel}`}</span>
+        <span>{t('model.defaultPrimaryMeta', { model: mainLabel })}</span>
         <span>·</span>
-        <span>{`AGY 被动：${agyPassive}`}</span>
+        <span>{t('model.agyPassiveMeta', { model: agyPassive })}</span>
         {claudeAvailable ? (
           <>
             <span>·</span>
-            <span>{`Claude 被动：${claudePassive}`}</span>
+            <span>{t('model.claudePassiveMeta', { model: claudePassive })}</span>
           </>
         ) : null}
       </div>
       <div>
         <button type="button" className="mbot-cindy-link-btn" onClick={() => requestSmartRoutesNavigation(partnerId)}>
-          前往智能路由修改全局默认 ↗
+          {t('model.goToSmartRoutesArrow')}
         </button>
       </div>
     </div>
   );
 }
 
-function PrimaryModelSelectorRow({
-  draft,
-  readOnly,
-  isCustom,
-  onSwitchMode,
-  onPatch,
-}: {
+function PrimaryModelSelectorRow(p: {
   readonly draft: PartnerEditorDraft;
   readonly readOnly: boolean;
   readonly isCustom: boolean;
   readonly onSwitchMode: (mode: PartnerModelMode) => void;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
+  const { draft, readOnly, isCustom, onSwitchMode, onPatch } = p;
   return (
     <div className="mbot-pmodel-row">
       <div className="mbot-pmodel-row__meta">
-        <label className="mbot-pmodel-row__label">主模型</label>
-        <span className="mbot-pmodel-row__desc">选择具体模型或智能路由，驱动该伙伴的主会话推理</span>
+        <label className="mbot-pmodel-row__label">{t('model.primaryLabel')}</label>
+        <span className="mbot-pmodel-row__desc">{t('model.primaryDesc')}</span>
       </div>
       <div className="mbot-pmodel-row__control">
         <div className="mbot-pmodel-selector-wrap">
@@ -135,8 +122,8 @@ function PrimaryModelSelectorRow({
             effortLevel={draft.defaultEffort}
             ultracode={draft.ultracode}
             allowNull
-            inheritTriggerLabel="使用默认配置"
-            inheritOptionLabel="使用默认配置（跟随智能路由全局默认）"
+            inheritTriggerLabel={t('model.modeDefault')}
+            inheritOptionLabel={t('model.inheritOptionLabel')}
             placement="bottom"
             disabled={readOnly}
             onChange={(next) => {
@@ -172,58 +159,37 @@ function PrimaryModelCard(props: {
   readonly onSwitchMode: (mode: PartnerModelMode) => void;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
-  const { partnerId, draft, readOnly, isCustom, startupModel, globalPassive, smartRoutes, catalog, claudeAvailable, onSwitchMode, onPatch } = props;
+  const { t } = useTranslation('partners');
+  const { partnerId, draft, readOnly, isCustom, smartRoutes, onSwitchMode, onPatch } = props;
   const routeId = extractSmartRouteId(draft.defaultModel);
   const matchedRoute = routeId ? smartRoutes.find((r) => r.id === routeId) : null;
-
+  const modeOptions: readonly SegmentedOption<PartnerModelMode>[] = [{ value: 'default', label: t('model.modeDefault') }, { value: 'custom', label: t('model.modeCustom') }];
   return (
-    <section className="mbot-pmodel-card" aria-label="默认模型与智能路由">
+    <section className="mbot-pmodel-card" aria-label={t('model.primarySectionAria')}>
       <div className="mbot-pmodel-card__head">
         <div className="mbot-pmodel-card__title-wrap">
-          <span className="mbot-pmodel-card__title">默认模型 / 智能路由</span>
-          <Badge tone={isCustom ? 'info' : 'neutral'} size="xs">{isCustom ? '单独指定' : '使用默认配置'}</Badge>
+          <span className="mbot-pmodel-card__title">{t('model.primaryCardTitle')}</span>
+          <Badge tone={isCustom ? 'info' : 'neutral'} size="xs">{isCustom ? t('model.modeCustom') : t('model.modeDefault')}</Badge>
         </div>
-        <Button type="button" variant="ghost" size="xs" onClick={() => requestSmartRoutesNavigation(partnerId)}>
-          <span>前往智能路由</span>
-          <ArrowUpRight size={12} aria-hidden="true" />
-        </Button>
+        <Button type="button" variant="ghost" size="xs" onClick={() => requestSmartRoutesNavigation(partnerId)}><span>{t('model.goToSmartRoutes')}</span><ArrowUpRight size={12} aria-hidden="true" /></Button>
       </div>
       <div className="mbot-pmodel-card__body">
         <div className="mbot-pmodel-row">
-          <div className="mbot-pmodel-row__meta">
-            <span className="mbot-pmodel-row__label">配置方式</span>
-            <span className="mbot-pmodel-row__desc">继承全局智能路由，或为当前伙伴单独覆盖</span>
-          </div>
-          <div className="mbot-pmodel-row__control">
-            <SegmentedControl size="xs" ariaLabel="伙伴模型配置模式" options={MODE_OPTIONS} value={isCustom ? 'custom' : 'default'} onChange={(next) => !readOnly && onSwitchMode(next)} />
-          </div>
+          <div className="mbot-pmodel-row__meta"><span className="mbot-pmodel-row__label">{t('model.configModeLabel')}</span><span className="mbot-pmodel-row__desc">{t('model.configModeDesc')}</span></div>
+          <div className="mbot-pmodel-row__control"><SegmentedControl size="xs" ariaLabel={t('model.configModeAria')} options={modeOptions} value={isCustom ? 'custom' : 'default'} onChange={(next) => !readOnly && onSwitchMode(next)} /></div>
         </div>
         <PrimaryModelSelectorRow draft={draft} readOnly={readOnly} isCustom={isCustom} onSwitchMode={onSwitchMode} onPatch={onPatch} />
         {!isCustom ? (
-          <div style={{ marginTop: 10 }}>
-            <DefaultConfigPreviewBox partnerId={partnerId} startupModel={startupModel} globalPassive={globalPassive} smartRoutes={smartRoutes} catalog={catalog} claudeAvailable={claudeAvailable} />
-          </div>
+          <div style={{ marginTop: 10 }}><DefaultConfigPreviewBox partnerId={partnerId} startupModel={props.startupModel} globalPassive={props.globalPassive} smartRoutes={smartRoutes} catalog={props.catalog} claudeAvailable={props.claudeAvailable} /></div>
         ) : (
-          <div className="mbot-pmodel-note">
-            {matchedRoute
-              ? `已绑定智能路由「✨ ${matchedRoute.name}」（${matchedRoute.sources.length} 个来源）；保存后与「智能路由 → 单独设置的伙伴」实时同步。`
-              : '已启用单伙伴专属配置；保存后与「智能路由 → 单独设置的伙伴」共用同一份配置。'}
-          </div>
+          <div className="mbot-pmodel-note">{matchedRoute ? t('model.boundRouteNote', { name: matchedRoute.name, count: matchedRoute.sources.length }) : t('model.customNote')}</div>
         )}
       </div>
     </section>
   );
 }
 
-function CustomModelTierAndPassiveCard({
-  partnerName,
-  draft,
-  globalPassive,
-  catalog,
-  claudeAvailable,
-  locked,
-  onPatch,
-}: {
+function CustomModelTierAndPassiveCard(p: {
   readonly partnerName: string;
   readonly draft: PartnerEditorDraft;
   readonly globalPassive: PassiveModelsConfig | null | undefined;
@@ -232,32 +198,21 @@ function CustomModelTierAndPassiveCard({
   readonly locked: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
+  const { partnerName, draft, globalPassive, catalog, claudeAvailable, locked, onPatch } = p;
+  const tierOptions: readonly SegmentedOption<ModelTier>[] = [{ value: 'inherit', label: t('model.tierInherit') }, { value: 'pro', label: 'Pro' }, { value: 'flash', label: 'Flash' }, { value: 'flash_lite', label: 'Flash Lite' }];
   return (
-    <section className={`mbot-pmodel-card${locked ? ' mbot-pmodel-card--locked' : ''}`} aria-disabled={locked} aria-label="档位与子代理被动模型">
+    <section className={`mbot-pmodel-card${locked ? ' mbot-pmodel-card--locked' : ''}`} aria-disabled={locked} aria-label={t('model.tierAndPassiveTitle')}>
       <div className="mbot-pmodel-card__head">
-        <span className="mbot-pmodel-card__title">档位与子代理被动模型</span>
-        {locked ? <Badge tone="outline" size="xs">使用默认配置时不可选</Badge> : null}
+        <span className="mbot-pmodel-card__title">{t('model.tierAndPassiveTitle')}</span>
+        {locked ? <Badge tone="outline" size="xs">{t('model.lockedInDefaultBadge')}</Badge> : null}
       </div>
       <div className="mbot-pmodel-card__body">
         <div className="mbot-pmodel-row">
-          <div className="mbot-pmodel-row__meta">
-            <span className="mbot-pmodel-row__label">模型档位</span>
-            <span className="mbot-pmodel-row__desc">控制未指定具体模型时的推理档位倾向</span>
-          </div>
-          <div className="mbot-pmodel-row__control">
-            <SegmentedControl size="xs" ariaLabel="模型档位" options={TIER_OPTIONS} value={draft.modelTier} onChange={(next) => !locked && onPatch({ modelTier: next })} />
-          </div>
+          <div className="mbot-pmodel-row__meta"><span className="mbot-pmodel-row__label">{t('model.tierLabel')}</span><span className="mbot-pmodel-row__desc">{t('model.tierDesc')}</span></div>
+          <div className="mbot-pmodel-row__control"><SegmentedControl size="xs" ariaLabel={t('model.tierLabel')} options={tierOptions} value={draft.modelTier} onChange={(next) => !locked && onPatch({ modelTier: next })} /></div>
         </div>
-        <PartnerPassiveModelsBar
-          partnerName={partnerName}
-          passiveModels={draft.passiveModels}
-          globalDefaultPassive={globalPassive}
-          catalog={catalog}
-          disabled={locked}
-          showClaude={claudeAvailable}
-          onChangeAgy={(agy) => onPatch({ passiveModels: mergePassiveModelsConfig(draft.passiveModels, { agy }) })}
-          onChangeClaude={(claude) => onPatch({ passiveModels: mergePassiveModelsConfig(draft.passiveModels, { 'claude-code': claude }) })}
-        />
+        <PartnerPassiveModelsBar partnerName={partnerName} passiveModels={draft.passiveModels} globalDefaultPassive={globalPassive} catalog={catalog} disabled={locked} showClaude={claudeAvailable} onChangeAgy={(agy) => onPatch({ passiveModels: mergePassiveModelsConfig(draft.passiveModels, { agy }) })} onChangeClaude={(claude) => onPatch({ passiveModels: mergePassiveModelsConfig(draft.passiveModels, { 'claude-code': claude }) })} />
       </div>
     </section>
   );
@@ -273,8 +228,9 @@ export function FallbackSelectedList({
   readonly availabilityCtx: ProviderAvailabilityContext;
   readonly onRemove: (id: string) => void;
 }) {
+  const { t } = useTranslation('partners');
   if (fallbackModels.length === 0) {
-    return <span className="mbot-pedit-hint">{locked ? '使用默认配置时跟随智能路由回退策略。' : '尚未配置备选模型；可输入 Model ID 或点击下方候选一键加入。'}</span>;
+    return <span className="mbot-pedit-hint">{locked ? t('model.fallbackEmptyLocked') : t('model.fallbackEmptyCustom')}</span>;
   }
   return (
     <div className="mbot-pmodel-fallback-chips">
@@ -285,9 +241,9 @@ export function FallbackSelectedList({
           <span key={id} className={`mbot-pmodel-fallback-item${available ? '' : ' mbot-pmodel-fallback-item--invalid'}`} title={id}>
             <span className="mbot-pmodel-fallback-item__idx">{idx + 1}</span>
             <span>{label}</span>
-            {!available ? <Badge tone="warn" size="xs" data-testid="fallback-invalid-badge">已失效</Badge> : null}
+            {!available ? <Badge tone="warn" size="xs" data-testid="fallback-invalid-badge">{t('model.fallbackInvalidBadge')}</Badge> : null}
             {!locked ? (
-              <button type="button" className="mbot-custom-tool-chip__rm" aria-label={`移除备选模型 ${label}`} onClick={() => onRemove(id)}>
+              <button type="button" className="mbot-custom-tool-chip__rm" aria-label={t('model.removeFallbackAria', { label })} onClick={() => onRemove(id)}>
                 <X size={11} />
               </button>
             ) : null}
@@ -307,10 +263,11 @@ function FallbackSuggestChips({
   readonly catalog: readonly CatalogModelEntry[];
   readonly onAppend: (id: string) => void;
 }) {
+  const { t } = useTranslation('partners');
   if (catalogIds.length === 0) return null;
   return (
     <div className="mbot-pmodel-suggest-wrap">
-      <span className="mbot-pmodel-suggest-label">快速添加候选模型</span>
+      <span className="mbot-pmodel-suggest-label">{t('model.quickAddCandidate')}</span>
       <div className="mbot-pmodel-fallback-chips">
         {catalogIds.slice(0, 6).map((id) => (
           <button key={id} type="button" className="mbot-pmodel-suggest-chip" title={id} onClick={() => onAppend(id)}>
@@ -374,6 +331,7 @@ export function FallbackChainCard({
   readonly availabilityCtx: ProviderAvailabilityContext;
   readonly onChange: (next: string[]) => void;
 }) {
+  const { t } = useTranslation('partners');
   const [customId, setCustomId] = useState('');
   const catalogIds = computeSuggestFallbackIds(catalog, availabilityCtx, primaryModel, fallbackModels);
   const append = (id: string): void => {
@@ -384,21 +342,21 @@ export function FallbackChainCard({
     if (e.key === 'Enter') { e.preventDefault(); append(customId); }
   };
   return (
-    <section className={`mbot-pmodel-card${locked ? ' mbot-pmodel-card--locked' : ''}`} aria-disabled={locked} aria-label="备选降级模型链">
+    <section className={`mbot-pmodel-card${locked ? ' mbot-pmodel-card--locked' : ''}`} aria-disabled={locked} aria-label={t('model.fallbackChainTitle')}>
       <div className="mbot-pmodel-card__head">
         <div className="mbot-pmodel-card__title-wrap">
-          <span className="mbot-pmodel-card__title">备选降级模型链</span>
+          <span className="mbot-pmodel-card__title">{t('model.fallbackChainTitle')}</span>
           <Badge tone="neutral" size="xs" mono>{fallbackModels.length}</Badge>
         </div>
-        <span className="mbot-pmodel-row__desc">{locked ? '跟随智能路由回退策略' : '主模型配额耗尽时按顺序自动降级'}</span>
+        <span className="mbot-pmodel-row__desc">{locked ? t('model.fallbackDescLocked') : t('model.fallbackDescCustom')}</span>
       </div>
       <div className="mbot-pmodel-fallback-body">
         <FallbackSelectedList fallbackModels={fallbackModels} locked={locked} catalog={catalog} smartRoutes={smartRoutes} availabilityCtx={availabilityCtx} onRemove={(id) => onChange(fallbackModels.filter((x) => x !== id))} />
         {!locked ? (
           <>
             <div className="mbot-pmodel-fallback-bar">
-              <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} onKeyDown={onEnter} placeholder="输入备选 Model ID 并按回车…" aria-label="备选模型 ID" />
-              <Button type="button" variant="secondary" size="sm" disabled={!customId.trim()} onClick={() => append(customId)}><Plus size={12} /><span>添加</span></Button>
+              <Input size="sm" value={customId} onChange={(e) => setCustomId(e.target.value)} onKeyDown={onEnter} placeholder={t('model.fallbackInputPlaceholder')} aria-label={t('model.fallbackInputAria')} />
+              <Button type="button" variant="secondary" size="sm" disabled={!customId.trim()} onClick={() => append(customId)}><Plus size={12} /><span>{t('model.add')}</span></Button>
             </div>
             <FallbackSuggestChips catalogIds={catalogIds} catalog={catalog} onAppend={append} />
           </>

@@ -1,1 +1,420 @@
-{}
+{
+  "routines": {
+    "workbenchAria": "Scheduled Routines Workbench",
+    "toolbar": {
+      "title": "Scheduled Routines Workbench",
+      "summary": "{{total}} total · {{enabledCount}} active",
+      "viewSwitchAria": "Switch routines view",
+      "viewTable": "Table",
+      "viewCards": "Cards",
+      "newRoutine": "New Routine",
+      "categoryFilterAria": "Filter routines by category",
+      "statusFilterAria": "Filter routines by status",
+      "searchPlaceholder": "Search routine name, partner, or group…",
+      "searchAria": "Search routines",
+      "clearSearchAria": "Clear search"
+    },
+    "categories": {
+      "all": "All",
+      "business": "Tasks",
+      "memory": "Memory Curation"
+    },
+    "filters": {
+      "all": "All",
+      "enabled": "Active",
+      "paused": "Paused"
+    },
+    "status": {
+      "enabled": "Active",
+      "paused": "Paused",
+      "running": "Running",
+      "pending": "Pending",
+      "suppressed": "Skipped (Idle)",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "unknown": "Unknown",
+      "scriptOk": "Script OK",
+      "scriptEscalated": "Script Escalated"
+    },
+    "badges": {
+      "script": "Script",
+      "silentWhenIdle": "Silent When Idle",
+      "memoryLabel": "Memory Curation",
+      "memoryScopeGroup": "Group Memory",
+      "memoryScopePartner": "Partner Memory",
+      "memoryPreview": "Zero-token watermark gate · auto-curates {{scopeLabel}} on new deltas",
+      "partnerPrefix": "Partner: {{name}}",
+      "inheritModel": "Inherit Default · {{engine}}"
+    },
+    "batch": {
+      "pauseAllMemory": "Pause All Memory Routines",
+      "enableAllMemory": "Enable All Memory Routines"
+    },
+    "schedule": {
+      "noInterval": "Interval unset",
+      "everyHours": "Every {{count}}h",
+      "everyMinutes": "Every {{count}}m",
+      "everySeconds": "Every {{count}}s",
+      "everyMs": "Every {{ms}} ms",
+      "cronPrefix": "Cron: {{expr}}",
+      "cronUnset": "Unset",
+      "cronCompactUnset": "Cron unset",
+      "intervalPrefix": "Interval: {{interval}}",
+      "presets": {
+        "every15m": "Every 15 min",
+        "hourly": "Hourly",
+        "daily09": "Daily 09:00",
+        "weekdays09": "Weekdays 09:00"
+      }
+    },
+    "conversationKind": {
+      "group": "Group",
+      "groupWithCount": "Group · {{count}}",
+      "dm": "DM"
+    },
+    "destination": {
+      "unboundConversation": "Unassigned chat",
+      "boundLabel": "Bound: {{label}}",
+      "defaultDir": "Default folder",
+      "persistentLabel": "Persistent Session · {{dir}}",
+      "freshLabel": "Fresh Session · {{dir}}"
+    },
+    "actions": {
+      "toggleAria": "Toggle Routine {{name}}",
+      "runNow": "Run Now",
+      "runShort": "Run",
+      "openConversation": "Open Chat",
+      "openConversationTitle": "Open target conversation",
+      "noConversationYet": "No conversation created yet",
+      "editRoutineAria": "Edit Routine",
+      "deleteRoutineAria": "Delete Routine"
+    },
+    "card": {
+      "lastRun": "Last run: {{time}}",
+      "nextRun": "Next run: {{time}}"
+    },
+    "table": {
+      "ariaLabel": "Scheduled Routines List",
+      "colNameTarget": "Routine / Destination",
+      "colPartnerModel": "Partner & Model",
+      "colSchedule": "Schedule",
+      "colLastRun": "Last Run",
+      "colEnabled": "Enabled",
+      "colActions": "Actions",
+      "nextRunPrefix": "Next: {{time}}"
+    },
+    "empty": {
+      "noRoutines": "No Routines yet. Click \"New Routine\" to create a scheduled automation.",
+      "noMatches": "No Routines match the current filters."
+    },
+    "feedback": {
+      "toggleFailed": "Failed to update Routine status.",
+      "suppressedIdle": "Skipped (suppressedIdle): target conversation is currently idle-guarded.",
+      "triggered": "Triggered: task dispatched to target conversation.",
+      "runFailed": "Failed to run Routine.",
+      "saveFailed": "Failed to save Routine."
+    },
+    "deleteDialog": {
+      "title": "Delete Routine",
+      "description": "Delete \"{{name}}\"? Future scheduled runs will stop and this cannot be undone.",
+      "confirm": "Delete",
+      "targetPartner": "Target Partner: {{name}}",
+      "targetDestination": "Destination: {{destination}}"
+    },
+    "form": {
+      "editTitle": "Edit Routine",
+      "createTitle": "New Routine",
+      "editDescription": "Update execution Partner, destination conversation, model, and schedule.",
+      "createDescription": "Schedule a Partner to dispatch tasks to a conversation or dedicated workspace.",
+      "saveChanges": "Save Changes",
+      "createRoutine": "Create Routine",
+      "nameLabel": "Routine Name",
+      "namePlaceholder": "e.g. Daily repo health check",
+      "executionModeLabel": "Execution Mode",
+      "executionModeAria": "Select execution mode",
+      "executionModeLlm": "LLM Partner",
+      "executionModeScript": "Script Check",
+      "partnerLabel": "Partner",
+      "noPartners": "No Partners available",
+      "modelLabel": "Model & Reasoning Effort",
+      "inheritModelTrigger": "Inherit Default (Chat / Partner)",
+      "inheritModelOption": "Inherit target chat or Partner default model",
+      "destinationLabel": "Destination (Run Session)",
+      "runModeAria": "Select Routine session mode",
+      "runModes": {
+        "bound": "Bind Existing Chat",
+        "persistent": "Persistent Dedicated",
+        "fresh": "Fresh Every Run"
+      },
+      "runModeHints": {
+        "bound": "Dispatches directly to the selected conversation (or topic thread). Switching chats resets explicit model overrides.",
+        "persistent": "Creates a dedicated 1:1 chat in the target workspace on first run and reuses its context thereafter.",
+        "fresh": "Creates a brand-new isolated conversation in the target workspace on every run so contexts never mix."
+      },
+      "searchConversationAria": "Filter target conversations",
+      "searchConversationPlaceholder": "Search chat title, folder, or Group / DM...",
+      "targetConversationLabel": "Target Conversation",
+      "noMatchingConversations": "No matching chats",
+      "noAvailableConversations": "No available chats",
+      "targetThreadLabel": "Target Thread (Optional)",
+      "mainTimelineOption": "Main timeline (no thread)",
+      "cwdLabel": "Workspace Directory (cwd)",
+      "selectKnownCwdAria": "Select known workspace directory",
+      "quickSelectCwdOption": "Quick-pick from existing project / chat folders...",
+      "customCwdAria": "Custom workspace directory path",
+      "defaultCwdPlaceholder": "Default workspace: {{defaultCwd}}",
+      "customCwdPlaceholder": "Enter absolute workspace path (leave blank for system default)",
+      "scheduleLabel": "Schedule",
+      "scheduleKindAria": "Select schedule type",
+      "scheduleKindCron": "Cron Expression",
+      "scheduleKindInterval": "Fixed Interval",
+      "cronPlaceholder": "e.g. */15 * * * *",
+      "cronHint": "Evaluated in local system timezone (5-field Cron: min hour dom mon dow)",
+      "intervalUnitAria": "Interval unit",
+      "intervalUnitMinutes": "Minutes",
+      "intervalUnitMs": "Milliseconds (ms)",
+      "equivalentInterval": "Equivalent interval: {{ms}} ms",
+      "positiveIntegerHint": "Enter a positive integer interval.",
+      "scriptCommandLabel": "Check Script Command (runs in cwd)",
+      "scriptCommandPlaceholder": "e.g. git status --porcelain || exit 1",
+      "escalatePatternLabel": "Alert Regex / Keyword (Optional)",
+      "escalatePatternPlaceholder": "e.g. ERROR|CRITICAL",
+      "scriptTimeoutLabel": "Script Timeout (ms, default 30000)",
+      "escalateOnNonZeroLabel": "Wake Partner on non-zero exit (escalateOnNonZero)",
+      "scriptPromptLabel": "Escalation Prompt for Partner",
+      "llmPromptLabel": "Task Prompt",
+      "scriptPromptPlaceholder": "Optional instructions sent to the Partner when the script fails or matches an alert...",
+      "llmPromptPlaceholder": "Enter the prompt sent to the Partner on each trigger...",
+      "silentWhenIdleLabel": "Skip silently when idle (silentWhenIdle)",
+      "persistentSessionLabel": "Persist context session (persistentSession)"
+    },
+    "validation": {
+      "cronFields": "Cron expression must have 5 fields (min hour dom mon dow).",
+      "invalidInterval": "Enter a valid interval greater than 0.",
+      "missingName": "Please enter a Routine name.",
+      "missingPartner": "Please select a Partner.",
+      "missingConversation": "Please select a target conversation.",
+      "missingScriptCommand": "Please enter a check script command.",
+      "invalidScriptTimeout": "Script timeout must be an integer between 100 and 300000 ms.",
+      "missingPrompt": "Please enter the Routine prompt."
+    }
+  },
+  "projects": {
+    "iconColors": {
+      "slate": "Graphite",
+      "red": "Coral Red",
+      "orange": "Amber Orange",
+      "amber": "Warm Gold",
+      "lime": "Lime Green",
+      "green": "Emerald",
+      "teal": "Teal",
+      "cyan": "Cyan",
+      "blue": "Sky Blue",
+      "indigo": "Indigo",
+      "violet": "Nebula Violet",
+      "pink": "Rose Pink"
+    },
+    "avatar": {
+      "clickToChangeTitle": "Click to change project icon",
+      "changeIconAria": "Change icon for {{name}}",
+      "defaultProjectName": "Project",
+      "chooseColorAria": "Choose icon color",
+      "symbolAria": "Icon {{symbol}}",
+      "emojiPlaceholder": "Enter any Emoji",
+      "customEmojiAria": "Custom Emoji",
+      "apply": "Apply",
+      "monogramPlaceholder": "1-2 chars",
+      "monogramAria": "Monogram letters",
+      "restoreDefault": "Restore Default",
+      "readImageFailed": "Failed to read image",
+      "uploading": "Uploading…",
+      "uploadImage": "Upload Image",
+      "mediaHint": "Supports PNG / JPG / WebP, or click above to upload.",
+      "pickerAria": "Project icon type",
+      "tabs": {
+        "symbol": "Icon",
+        "emoji": "Emoji",
+        "text": "Letters",
+        "media": "Image"
+      }
+    },
+    "autoIcon": {
+      "kind": {
+        "local": "Local File",
+        "website": "Project Website",
+        "github": "GitHub",
+        "none": "Default"
+      },
+      "scanning": "Scanning project icon…",
+      "rescanning": "Scanning…",
+      "rescan": "Rescan",
+      "customIconActive": "Using custom icon",
+      "defaultSourceSuffix": " · Default source: {{source}}",
+      "restoreDefault": "Restore Default",
+      "autoDetected": "Auto-detected · {{kind}}{{source}}",
+      "noneFound": "No project icon found; showing monogram tile by default",
+      "candidateFound": "Found GitHub candidate avatar{{source}}",
+      "adoptCandidate": "Use Candidate"
+    },
+    "intro": {
+      "dialogTitle": "Meet \"Projects\" Workspace",
+      "lead": "Manage your local codebase folder, project context instructions, and isolated branches in one place for smoother collaboration.",
+      "closeAria": "Close project intro",
+      "continueBtn": "Continue to New Project",
+      "benefits": {
+        "localFilesTitle": "Your work stays in local files",
+        "localFilesDesc": "All outputs and code live in your local directory—always under your control and portable.",
+        "sharedContextTitle": "Skip repeating context in new chats",
+        "sharedContextDesc": "Configure project instructions and shared folders once; every conversation inherits them automatically.",
+        "worktreeIsolationTitle": "Parallel branches without interference",
+        "worktreeIsolationDesc": "Enable isolated Worktree copies for complex tasks so concurrent work never collides."
+      }
+    },
+    "editor": {
+      "editTitle": "Project Settings",
+      "createTitle": "New Project",
+      "cloning": "Cloning…",
+      "saving": "Saving…",
+      "saveSettings": "Save Settings",
+      "createProject": "Create Project",
+      "pickExtraDirTitle": "Select Shared Folder",
+      "pickLocalDirTitle": "Select Local Project Folder",
+      "sourceLocal": "Local Folder",
+      "sourceClone": "Import Repo",
+      "sourceAria": "Project source",
+      "rootPathLabel": "Project Root",
+      "localRootPlaceholder": "Select an existing folder, or leave blank to create automatically…",
+      "localRootAria": "Local project folder",
+      "browseWithEllipsis": "Browse…",
+      "browse": "Browse",
+      "autoCreateHint": "Leave blank to auto-create a folder at {{path}}",
+      "repoUrlPlaceholder": "https://github.com/org/repo.git or git@host:org/repo.git",
+      "repoUrlAria": "Git repository URL",
+      "cloneHint": "Will clone to {{path}}",
+      "extraDirsLabel": "Shared Folders (extraDirs)",
+      "removeExtraDirAria": "Remove shared folder {{dir}}",
+      "extraDirPlaceholder": "Add extra folder authorized for read/search…",
+      "addExtraDirAria": "Add shared folder",
+      "extraDirDuplicateOrLimit": "Folder already exists, overlaps primary root, or reached the limit of 10.",
+      "nameLabel": "Project Name",
+      "nameCreatePlaceholder": "Enter a name, or paste a Git repository URL…",
+      "nameEditPlaceholder": "Project display name",
+      "instructionsLabel": "Project Instructions (Optional)",
+      "instructionsPlaceholder": "Add default conventions, build commands, or context constraints for chats in this project…",
+      "instructionsAria": "Project instructions",
+      "worktreeSwitchLabel": "Enable Git Worktree isolation by default for new chats",
+      "defaultBaseBranchPlaceholder": "Default base branch (leave blank for current HEAD)",
+      "defaultBaseBranchAria": "Default base branch"
+    },
+    "delete": {
+      "titleWithName": "Remove Project \"{{name}}\"",
+      "title": "Remove Project",
+      "removing": "Removing…",
+      "confirmRemove": "Remove Project",
+      "scanning": "Scanning project status & Worktrees…",
+      "safeTitle": "Source files on disk will be preserved",
+      "safeDesc": "Only removes the project entry from the MBot workspace; no files inside {{path}} will be deleted.",
+      "runningConvs": "{{count}} active chats running",
+      "dirtyWorktrees": "{{count}} Worktrees have uncommitted changes",
+      "statConversations": "Linked chats: ",
+      "statRoutines": "Attached Routines: ",
+      "statManagedWorktrees": "Managed Worktrees: ",
+      "dirtyBadge": "Uncommitted changes",
+      "cleanBadge": "Clean",
+      "removeCleanWorktrees": "Also clean up clean managed Worktrees ({{count}})",
+      "forceRemoveDirtyWorktrees": "Force remove Worktrees with uncommitted changes ({{count}}) (irreversible)",
+      "archiveConversations": "Also archive historical chats under this project ({{count}})"
+    },
+    "worktree": {
+      "defaultWorkspace": "Default Workspace",
+      "standaloneBranch": "Isolated branch",
+      "missingRestorable": "The isolated Worktree folder for this chat was removed; branch {{branch}} is intact",
+      "missingRepo": "Both the Worktree folder and original project repository path are unavailable; cannot auto-restore",
+      "missingUnrestorable": "The Worktree folder was removed and branch {{branch}} no longer exists; cannot auto-restore",
+      "missingRebuild": "The Worktree folder was removed and will be rebuilt from the default base branch ({{branch}})",
+      "restoredTitle": "Restored Worktree directory",
+      "restoreFailedTitle": "Failed to restore Worktree directory",
+      "restoring": "Restoring…",
+      "restoreBtn": "Restore Worktree",
+      "dirtyTooltipSuffix": " (Uncommitted changes)",
+      "dirtyLabel": "Uncommitted changes",
+      "runningLabel": "Running",
+      "newChatInBranch": "New chat in {{branch}}",
+      "cleanWorktree": "Remove Worktree {{branch}}",
+      "confirmDirtyRemove": "Worktree \"{{branch}}\" has uncommitted changes. Force remove anyway?",
+      "removedTitle": "Removed Worktree",
+      "removeFailed": "Failed to remove Worktree",
+      "createDialogTitleWithProject": "New Worktree · {{name}}",
+      "createDialogTitle": "New Worktree",
+      "creating": "Creating…",
+      "createBtn": "Create Worktree",
+      "createdTitle": "Created Worktree",
+      "branchLabel": "Branch Name / Task Label",
+      "branchPlaceholder": "e.g. feat/auth-refactor",
+      "branchAria": "Worktree branch name",
+      "baseRefLabel": "Base Branch or Commit (Optional)",
+      "baseRefPlaceholder": "Leave blank to base on current HEAD",
+      "baseRefAria": "Worktree base branch"
+    }
+  },
+  "fileViewer": {
+    "header": {
+      "fileChangedRefresh": "File changed · Click to refresh",
+      "refreshFile": "Refresh file",
+      "copyAll": "Copy all",
+      "closePreviewAria": "Close file preview",
+      "lineCount": " · {{count}} lines",
+      "readFailed": "Failed to read file"
+    },
+    "ambiguous": {
+      "title": "Found {{count}} matching files",
+      "subtitle": "Multiple candidates match {{path}}. Choose a file to open:"
+    },
+    "modes": {
+      "markdownPreview": "Preview",
+      "htmlPreview": "Sandbox",
+      "csvPreview": "Table",
+      "jsonPreview": "Formatted",
+      "source": "Source",
+      "jsonRaw": "Raw",
+      "imageFit": "Fit",
+      "imageActual": "100%"
+    },
+    "toolbar": {
+      "searchPlaceholder": "Find in file...",
+      "prevMatch": "Previous match",
+      "nextMatch": "Next match",
+      "clearSearch": "Clear search",
+      "toggleLineNumbers": "Toggle line numbers",
+      "lineNumbers": "Lines",
+      "toggleWordWrap": "Toggle word wrap",
+      "wordWrap": "Wrap"
+    },
+    "status": {
+      "loadingFile": "Loading file...",
+      "cannotOpen": "Unable to open file",
+      "truncatedBanner": "File exceeds preview limit; showing truncated leading content.",
+      "csvEmpty": "CSV file is empty",
+      "imageLoadFailed": "Failed to load image",
+      "binaryDesc": "This file is binary ({{mime}}, {{size}}); direct text preview is not supported.",
+      "openRawNewTab": "Open raw file in new tab",
+      "jsonParseFailed": "JSON parse failed",
+      "jsonFallbackBanner": "Invalid JSON syntax; showing raw text instead: {{message}}"
+    },
+    "code": {
+      "selectedRange": "Selected {{location}}",
+      "quoteToComposer": "Quote to Composer",
+      "quotedToastTitle": "Quoted code to Composer",
+      "clearSelectionAria": "Clear line selection",
+      "gutterTitle": "Click to select line {{lineNo}} (Shift+Click for range)"
+    }
+  },
+  "desktopHandoff": {
+    "bannerAria": "Open in Desktop app",
+    "title": "MBot is open in Web",
+    "subtitle": "Use the MBot Desktop app for native shortcuts and local agent workflows",
+    "autoWakeLabel": "Auto-launch Desktop app next time a link opens",
+    "openInDesktopBtn": "Open in MBot Desktop",
+    "continueWebBtn": "Continue in Web"
+  }
+}

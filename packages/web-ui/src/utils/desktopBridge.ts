@@ -4,6 +4,7 @@
  * Exports/Usage: Export DEFAULT_DESKTOP_DAEMON_URL, runtime detection, IPC wrappers, and SSE envelope notification helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../types/index.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import type { ConversationRecord, DaemonStreamEnvelope, PermissionTicketRecord, RegisteredPartnerRecord } from '../types/index.ts';
 
 export const DEFAULT_DESKTOP_DAEMON_URL = 'http://127.0.0.1:4310';
@@ -235,8 +236,10 @@ function buildPermissionNotification(
   const summary = ticket.summary.trim();
   const detail = summary && summary !== ticket.toolName ? `${ticket.toolName}: ${summary}` : ticket.toolName;
   return {
-    title: groupTitle ? `${groupTitle} · 权限确认` : 'MBot 权限确认',
-    body: formatNotificationSnippet(`${partnerLabel} 请求 ${detail}`),
+    title: groupTitle
+      ? i18n.t('workspace:utils.permissionTitleGroup', { group: groupTitle })
+      : i18n.t('workspace:utils.permissionTitleDefault'),
+    body: formatNotificationSnippet(i18n.t('workspace:utils.permissionBody', { partner: partnerLabel, detail })),
   };
 }
 
@@ -259,7 +262,7 @@ function buildStreamNotification(
   const partnerLabel = resolvePartnerLabel(message.senderId, context);
   const groupTitle = resolveGroupTitle(message.conversationId, context);
   return {
-    title: groupTitle ?? partnerLabel ?? 'MBot 新回复',
+    title: groupTitle ?? partnerLabel ?? i18n.t('workspace:utils.newReplyTitleDefault'),
     body: formatGroupNotificationBody(groupTitle, partnerLabel, trimmed),
   };
 }

@@ -6,8 +6,10 @@
  */
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, GitBranch, Plus, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { ProjectSummary, ProjectTreeEntry } from '../../api/projectsClient.ts';
 import { Button, Dialog, Input, showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import { projectStore } from './projectStore.ts';
@@ -54,26 +56,27 @@ function WorktreeRow({
   readonly onToggleExpand: () => void; readonly onStartChatInTree: (tree: ProjectTreeEntry, project: ProjectSummary) => void;
   readonly onRemoveTree: (tree: ProjectTreeEntry) => void;
 }) {
+  const { t } = useTranslation('routines');
   const { tree, conversations } = bucket;
   const branchLabel = tree.isMain ? (tree.branch || 'main') : (tree.branch || tree.name);
   const Chevron = expanded ? ChevronDown : ChevronRight;
   const canDelete = !tree.isMain && tree.activeTurnCount === 0;
   return (
     <div className="mbot-wt-row" data-testid="project-worktree-row" data-tree-main={tree.isMain ? '1' : '0'}>
-      <button type="button" className="mbot-wt-row__toggle" aria-expanded={expanded} title={`${tree.path}${tree.isDirty ? ' (未提交改动)' : ''}`} onClick={onToggleExpand}>
+      <button type="button" className="mbot-wt-row__toggle" aria-expanded={expanded} title={`${tree.path}${tree.isDirty ? t('projects.worktree.dirtyTooltipSuffix') : ''}`} onClick={onToggleExpand}>
         <Chevron size={11} className="mbot-wt-row__chevron" aria-hidden="true" />
         <GitBranch size={11} className="mbot-wt-row__icon" aria-hidden="true" />
         <span className="mbot-wt-row__branch">{branchLabel}</span>
-        {tree.isDirty ? <span className="mbot-wt-row__dirty-dot" title="未提交改动" aria-label="未提交改动" /> : null}
-        {tree.activeTurnCount > 0 ? <span className="mbot-project-header__dot" aria-label="运行中" /> : null}
+        {tree.isDirty ? <span className="mbot-wt-row__dirty-dot" title={t('projects.worktree.dirtyLabel')} aria-label={t('projects.worktree.dirtyLabel')} /> : null}
+        {tree.activeTurnCount > 0 ? <span className="mbot-project-header__dot" aria-label={t('projects.worktree.runningLabel')} /> : null}
         <span className="mbot-wt-row__count">{conversations.length}</span>
       </button>
       <div className="mbot-wt-row__actions">
-        <button type="button" className="mbot-wt-row__btn" aria-label={`在 ${branchLabel} 中新建对话`} title={`在 ${branchLabel} 中新建对话`} data-testid="worktree-new-chat-btn" onClick={() => onStartChatInTree(tree, project)}>
+        <button type="button" className="mbot-wt-row__btn" aria-label={t('projects.worktree.newChatInBranch', { branch: branchLabel })} title={t('projects.worktree.newChatInBranch', { branch: branchLabel })} data-testid="worktree-new-chat-btn" onClick={() => onStartChatInTree(tree, project)}>
           <Plus size={12} aria-hidden="true" />
         </button>
         {canDelete ? (
-          <button type="button" className="mbot-wt-row__btn mbot-wt-row__btn--danger" aria-label={`清理 Worktree ${branchLabel}`} title={`清理 Worktree ${branchLabel}`} data-testid="worktree-remove-btn" onClick={() => onRemoveTree(tree)}>
+          <button type="button" className="mbot-wt-row__btn mbot-wt-row__btn--danger" aria-label={t('projects.worktree.cleanWorktree', { branch: branchLabel })} title={t('projects.worktree.cleanWorktree', { branch: branchLabel })} data-testid="worktree-remove-btn" onClick={() => onRemoveTree(tree)}>
             <Trash2 size={11} aria-hidden="true" />
           </button>
         ) : null}
@@ -97,15 +100,16 @@ export function ProjectWorktreeSubtree({
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
 
   const handleRemoveTree = async (tree: ProjectTreeEntry): Promise<void> => {
+    const branch = tree.branch || tree.name;
     if (tree.isDirty && typeof window !== 'undefined') {
-      const confirmed = window.confirm(`Worktree「${tree.branch || tree.name}」包含未提交改动，确认强制删除？`);
+      const confirmed = window.confirm(i18n.t('routines:projects.worktree.confirmDirtyRemove', { branch }));
       if (!confirmed) return;
     }
     try {
       await projectStore.removeWorktree(project.rootPath, tree.path, tree.isDirty);
-      showToast({ kind: 'success', title: '已移除 Worktree', detail: tree.branch || tree.name });
+      showToast({ kind: 'success', title: i18n.t('routines:projects.worktree.removedTitle'), detail: branch });
     } catch (err) {
-      showToast({ kind: 'error', title: '移除 Worktree 失败', detail: err instanceof Error ? err.message : String(err) });
+      showToast({ kind: 'error', title: i18n.t('routines:projects.worktree.removeFailed'), detail: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -147,7 +151,7 @@ function useCreateWorktreeSubmit(project: ProjectSummary | null, onClose: () => 
         taskLabel: branchName.trim() || 'feature',
         baseRef: baseRef.trim() || undefined,
       });
-      showToast({ kind: 'success', title: '已创建 Worktree 分支树', detail: created.branch || created.name });
+      showToast({ kind: 'success', title: i18n.t('routines:projects.worktree.createdTitle'), detail: created.branch || created.name });
       setBranchName('');
       setBaseRef('');
       onClose();
@@ -163,28 +167,32 @@ function useCreateWorktreeSubmit(project: ProjectSummary | null, onClose: () => 
 export function CreateWorktreeDialog({
   open, project, onClose,
 }: { readonly open: boolean; readonly project: ProjectSummary | null; readonly onClose: () => void }) {
+  const { t } = useTranslation(['routines', 'common']);
   const st = useCreateWorktreeSubmit(project, onClose);
+  const title = project
+    ? t('projects.worktree.createDialogTitleWithProject', { name: project.name })
+    : t('projects.worktree.createDialogTitle');
   return (
     <Dialog
       open={open && Boolean(project)} onClose={onClose}
-      title={project ? `新建 Worktree 分支树 · ${project.name}` : '新建 Worktree 分支树'} maxWidth="sm"
+      title={title} maxWidth="sm"
       footer={(
         <>
-          <Button variant="ghost" size="sm" disabled={st.busy} onClick={onClose}>取消</Button>
+          <Button variant="ghost" size="sm" disabled={st.busy} onClick={onClose}>{t('common:cancel')}</Button>
           <Button variant="cta" size="sm" disabled={st.busy || !project} onClick={() => void st.submit()}>
-            {st.busy ? '创建中…' : '创建 Worktree'}
+            {st.busy ? t('projects.worktree.creating') : t('projects.worktree.createBtn')}
           </Button>
         </>
       )}
     >
       <div className="mbot-project-editor">
         <div className="mbot-project-field">
-          <label className="mbot-project-field__label">分支名称 / 任务标签</label>
-          <Input size="sm" value={st.branchName} placeholder="如 feat/auth-refactor" aria-label="Worktree 分支名称" onChange={(e) => st.setBranchName(e.target.value)} />
+          <label className="mbot-project-field__label">{t('projects.worktree.branchLabel')}</label>
+          <Input size="sm" value={st.branchName} placeholder={t('projects.worktree.branchPlaceholder')} aria-label={t('projects.worktree.branchAria')} onChange={(e) => st.setBranchName(e.target.value)} />
         </div>
         <div className="mbot-project-field">
-          <label className="mbot-project-field__label">基准分支或提交（可选）</label>
-          <Input size="sm" value={st.baseRef} placeholder={project?.defaultBaseBranch || '留空基于当前 HEAD'} aria-label="Worktree 基准分支" onChange={(e) => st.setBaseRef(e.target.value)} />
+          <label className="mbot-project-field__label">{t('projects.worktree.baseRefLabel')}</label>
+          <Input size="sm" value={st.baseRef} placeholder={project?.defaultBaseBranch || t('projects.worktree.baseRefPlaceholder')} aria-label={t('projects.worktree.baseRefAria')} onChange={(e) => st.setBaseRef(e.target.value)} />
         </div>
         {st.error ? <div className="mbot-project-error" role="alert">{st.error}</div> : null}
       </div>

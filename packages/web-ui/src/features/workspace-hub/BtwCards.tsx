@@ -1,10 +1,12 @@
 /**
  * Purpose: Presentational Q&A cards, attachments, live tool step chips, streaming pending card, failed card, and ephemeral promote actions for RightSidebarBtwTab.
  * Context: Consumed by RightSidebarBtwTab.tsx; uses MarkdownContent with streaming={true} and T182 meta.ephemeral=true promotion.
- * Exports/Usage: Export BTW_QUICK_ASK_CHIPS, BtwEmptyNotice, BtwQuestionCard, BtwPendingCard, BtwFailedCard, buildBtwPromoteToEphemeralPayload, promoteBtwToEphemeralChat, and helpers.
+ * Exports/Usage: Export getBtwQuickAskChips, BtwEmptyNotice, BtwQuestionCard, BtwPendingCard, BtwFailedCard, buildBtwPromoteToEphemeralPayload, promoteBtwToEphemeralChat, and helpers.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../chat/MarkdownContent.tsx.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../i18n/index.ts';
 import {
   AlertCircle,
   Check,
@@ -41,11 +43,13 @@ export interface BtwQuickChip {
   readonly prompt: string;
 }
 
-export const BTW_QUICK_ASK_CHIPS: readonly BtwQuickChip[] = [
-  { id: 'summary', label: '总结当前进展', prompt: '请简要总结当前对话的核心进展与已达成结论。' },
-  { id: 'todos', label: '梳理未完成待办与风险', prompt: '请梳理目前尚未完成的待办事项、阻塞点或潜在风险。' },
-  { id: 'changes', label: '解释刚才的关键改动', prompt: '请解释最近几轮讨论或改动中最关键的技术变化与原因。' },
-];
+export function getBtwQuickAskChips(): readonly BtwQuickChip[] {
+  return [
+    { id: 'summary', label: i18n.t('workspace:btw.chipSummaryLabel'), prompt: i18n.t('workspace:btw.chipSummaryPrompt') },
+    { id: 'todos', label: i18n.t('workspace:btw.chipTodosLabel'), prompt: i18n.t('workspace:btw.chipTodosPrompt') },
+    { id: 'changes', label: i18n.t('workspace:btw.chipChangesLabel'), prompt: i18n.t('workspace:btw.chipChangesPrompt') },
+  ];
+}
 
 export function formatBtwDurationMs(durationMs: number): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return '0ms';
@@ -69,7 +73,7 @@ function splitQuestionQuote(raw: string): { readonly quote: string | null; reado
 function derivePromoteTitle(question: string): string {
   const { body } = splitQuestionQuote(question);
   const firstLine = body.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? '';
-  if (!firstLine) return '临时追问会话';
+  if (!firstLine) return i18n.t('workspace:btw.promoteTitleFallback');
   return firstLine.length > 36 ? `${firstLine.slice(0, 36)}…` : firstLine;
 }
 
@@ -104,7 +108,10 @@ export function buildBtwPromoteToEphemeralPayload(
   const liveAttachments = (item.attachments ?? []).filter(
     (att): att is ImageAttachment => typeof att.dataBase64 === 'string' && att.dataBase64.length > 0,
   );
-  const content = `基于以下侧边追问继续深入讨论：\n\n**问题：**\n${item.question.trim()}\n\n**已有回答：**\n${item.answer.trim()}`;
+  const content = i18n.t('workspace:btw.promotePromptContent', {
+    question: item.question.trim(),
+    answer: item.answer.trim(),
+  });
   return {
     kind: 'dm',
     title: derivePromoteTitle(item.question),
@@ -125,12 +132,12 @@ export async function promoteBtwToEphemeralChat(
   try {
     const payload = buildBtwPromoteToEphemeralPayload(conversationId, item, daemonStore.getState());
     await daemonStore.createAndSend(payload);
-    showToast({ kind: 'success', title: '已转为临时会话' });
+    showToast({ kind: 'success', title: i18n.t('workspace:btw.promotedToast') });
     return true;
   } catch (err) {
     showToast({
       kind: 'error',
-      title: '转临时会话失败',
+      title: i18n.t('workspace:btw.promoteFailedToast'),
       detail: err instanceof Error ? err.message : String(err),
     });
     return false;
@@ -148,13 +155,14 @@ function BtwQuestionBubble({ question }: { readonly question: string }) {
 }
 
 function BtwAttachmentList({ attachments }: { readonly attachments?: readonly SideQuestionAttachmentMeta[] }) {
+  const { t } = useTranslation('workspace');
   if (!attachments || attachments.length === 0) return null;
   return (
     <div className="mbot-btw-card__attachments" data-testid="btw-card-attachments">
       {attachments.map((att) =>
         att.dataBase64 ? (
-          <div key={att.id} className="mbot-btw-att-thumb" title={att.name ?? '附件图片'}>
-            <img src={`data:${att.mimeType};base64,${att.dataBase64}`} alt={att.name ?? '附件图片'} />
+          <div key={att.id} className="mbot-btw-att-thumb" title={att.name ?? t('btw.attachmentAlt')}>
+            <img src={`data:${att.mimeType};base64,${att.dataBase64}`} alt={att.name ?? t('btw.attachmentAlt')} />
           </div>
         ) : (
           <span key={att.id} className="mbot-btw-att-chip" data-testid="btw-att-chip" title={att.name ?? att.mimeType}>
@@ -206,7 +214,7 @@ function copyBtwAnswer(answer: string, onDone: () => void): void {
   void copyTextToClipboard(answer).then((ok) => {
     if (!ok) return;
     onDone();
-    showToast({ kind: 'success', title: '已复制追问回答' });
+    showToast({ kind: 'success', title: i18n.t('workspace:btw.copiedToast') });
   });
 }
 
@@ -218,7 +226,7 @@ function fillAnswerIntoMainComposer(conversationId: string, answer: string): voi
   const existingDraft = st.draftsByScope[scopeKey] ?? '';
   const nextDraft = existingDraft.trim().length > 0 ? `${existingDraft.trimEnd()}\n\n${trimmed}` : trimmed;
   daemonStore.setDraft(conversationId, st.activeThreadId, nextDraft);
-  showToast({ kind: 'success', title: '已填入主输入框' });
+  showToast({ kind: 'success', title: i18n.t('workspace:btw.filledComposerToast') });
 }
 
 function BtwCardActions(props: {
@@ -232,29 +240,30 @@ function BtwCardActions(props: {
   readonly onRegenerate: () => void;
   readonly onDelete: () => void;
 }) {
+  const { t } = useTranslation(['workspace', 'common']);
   const { itemId, copied, promoting, busy, onCopy, onFill, onPromote, onRegenerate, onDelete } = props;
   return (
     <div className="mbot-btw-card__actions">
       <button type="button" className={`mbot-btw-action-btn${copied ? ' mbot-btw-action-btn--done' : ''}`} onClick={onCopy} data-testid={`btw-copy-${itemId}`}>
         {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-        <span>{copied ? '已复制' : '复制'}</span>
+        <span>{copied ? t('common:copied') : t('common:copy')}</span>
       </button>
       <button type="button" className="mbot-btw-action-btn" onClick={onFill} data-testid={`btw-fill-${itemId}`}>
         <CornerDownLeft size={11} aria-hidden="true" />
-        <span>填入主输入框</span>
+        <span>{t('workspace:btw.fillComposer')}</span>
       </button>
       <button
         type="button" className="mbot-btw-action-btn" disabled={promoting} onClick={onPromote}
-        title="创建包含此追问上下文的临时会话（不计入记忆整理）" aria-label="转临时会话" data-testid="btw-promote-ephemeral-btn"
+        title={t('workspace:btw.promoteTooltip')} aria-label={t('workspace:btw.promoteBtn')} data-testid="btw-promote-ephemeral-btn"
       >
         <MessageSquarePlus size={11} aria-hidden="true" />
-        <span>{promoting ? '创建中…' : '转临时会话'}</span>
+        <span>{promoting ? t('workspace:btw.promotingBtn') : t('workspace:btw.promoteBtn')}</span>
       </button>
-      <button type="button" className="mbot-btw-action-btn" disabled={busy} onClick={onRegenerate} title="重新生成" data-testid={`btw-regen-${itemId}`}>
+      <button type="button" className="mbot-btw-action-btn" disabled={busy} onClick={onRegenerate} title={t('workspace:btw.regenerate')} data-testid={`btw-regen-${itemId}`}>
         <RotateCcw size={11} aria-hidden="true" />
-        <span>重新生成</span>
+        <span>{t('workspace:btw.regenerate')}</span>
       </button>
-      <button type="button" className="mbot-btw-action-btn mbot-btw-action-btn--danger" onClick={onDelete} aria-label="删除此追问" title="删除" data-testid={`btw-delete-${itemId}`}>
+      <button type="button" className="mbot-btw-action-btn mbot-btw-action-btn--danger" onClick={onDelete} aria-label={t('workspace:btw.deleteAria')} title={t('common:delete')} data-testid={`btw-delete-${itemId}`}>
         <Trash2 size={11} aria-hidden="true" />
       </button>
     </div>
@@ -272,12 +281,13 @@ function BtwCardFooter(props: {
   readonly onRegenerate: () => void;
   readonly onDelete: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const { item, copied, promoting, busy, onCopy, onFill, onPromote, onRegenerate, onDelete } = props;
   return (
     <div className="mbot-btw-card__footer">
       <div className="mbot-btw-card__meta">
         {item.model ? <Badge tone="outline" size="xs" mono>{item.model}</Badge> : null}
-        {item.readOnlyToolsEnabled ? <Badge tone="info" size="xs">只读工具</Badge> : null}
+        {item.readOnlyToolsEnabled ? <Badge tone="info" size="xs">{t('btw.readOnlyToolsBadge')}</Badge> : null}
         <span className="mbot-btw-card__duration">{formatBtwDurationMs(item.durationMs)}</span>
       </div>
       <BtwCardActions
@@ -330,15 +340,17 @@ export function BtwQuestionCard(props: {
 }
 
 export function BtwEmptyNotice({ onSelectChip }: { readonly onSelectChip: (prompt: string) => void }) {
+  const { t } = useTranslation('workspace');
+  const chips = getBtwQuickAskChips();
   return (
     <div className="mbot-btw-empty" data-testid="btw-empty-notice">
       <div className="mbot-btw-empty__icon" aria-hidden="true">
         <MessageCircleQuestion size={18} />
       </div>
-      <div className="mbot-btw-empty__title">随时顺便问一句</div>
-      <div className="mbot-btw-empty__desc">不进入主对话历史，也不中断伙伴运行；可按需开启「只读工具」查文件或搜代码。</div>
+      <div className="mbot-btw-empty__title">{t('btw.emptyTitle')}</div>
+      <div className="mbot-btw-empty__desc">{t('btw.emptyDesc')}</div>
       <div className="mbot-btw-chips" data-testid="btw-quick-chips">
-        {BTW_QUICK_ASK_CHIPS.map((chip) => (
+        {chips.map((chip) => (
           <button
             key={chip.id}
             type="button"
@@ -376,8 +388,9 @@ export function BtwPendingCard(props: {
   readonly streamingModel: string | null;
   readonly startedAtMs: number | null;
 }) {
+  const { t } = useTranslation('workspace');
   const elapsed = useElapsedSeconds(props.startedAtMs);
-  const phaseLabel = props.streamingAnswer.length > 0 ? '生成中' : '思考中';
+  const phaseLabel = props.streamingAnswer.length > 0 ? t('btw.phaseGenerating') : t('btw.phaseThinking');
   return (
     <div className="mbot-btw-pending" data-testid="btw-pending-card">
       <BtwQuestionBubble question={props.question} />
@@ -386,7 +399,7 @@ export function BtwPendingCard(props: {
         <span className="mbot-btw-pending__status-left">
           <Loader2 size={13} className="mbot-btw-pending__spin" aria-hidden="true" />
           <span data-testid="btw-pending-phase">{`${phaseLabel} · ${elapsed}`}</span>
-          {props.readOnlyToolsEnabled ? <Badge tone="info" size="xs">只读工具</Badge> : null}
+          {props.readOnlyToolsEnabled ? <Badge tone="info" size="xs">{t('btw.readOnlyToolsBadge')}</Badge> : null}
         </span>
         {props.streamingModel ? <Badge tone="outline" size="xs" mono>{props.streamingModel}</Badge> : null}
       </div>
@@ -407,14 +420,15 @@ export function BtwFailedCard(props: {
   readonly onRestore: () => void;
   readonly onDismiss: () => void;
 }) {
+  const { t } = useTranslation(['workspace', 'common']);
   return (
     <article className="mbot-btw-failed" role="alert" data-testid="btw-failed-card">
       <div className="mbot-btw-failed__head">
         <span className="mbot-btw-failed__badge">
           <AlertCircle size={13} aria-hidden="true" />
-          <span>追问未完成</span>
+          <span>{t('workspace:btw.failedTitle')}</span>
         </span>
-        <button type="button" className="mbot-btw-error__close" aria-label="关闭失败卡片" onClick={props.onDismiss}>
+        <button type="button" className="mbot-btw-error__close" aria-label={t('workspace:btw.closeFailedAria')} onClick={props.onDismiss}>
           <X size={12} aria-hidden="true" />
         </button>
       </div>
@@ -423,11 +437,11 @@ export function BtwFailedCard(props: {
       <div className="mbot-btw-failed__actions">
         <button type="button" className="mbot-btw-action-btn mbot-btw-action-btn--primary" onClick={props.onRetry} data-testid="btw-retry-btn">
           <RotateCcw size={11} aria-hidden="true" />
-          <span>重试</span>
+          <span>{t('common:retry')}</span>
         </button>
         <button type="button" className="mbot-btw-action-btn" onClick={props.onRestore} data-testid="btw-restore-btn">
           <CornerDownLeft size={11} aria-hidden="true" />
-          <span>回填编辑</span>
+          <span>{t('workspace:btw.restoreToEdit')}</span>
         </button>
       </div>
     </article>

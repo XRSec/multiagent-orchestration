@@ -1,9 +1,10 @@
 /**
  * Purpose: T3 Code-style read-only footer bar for Column 3 & Column 4+ Subagent panes.
- * Context: Displays harness badge, model slug, live running/duration status, and '↖ 返回上级' parent navigation button.
+ * Context: Displays harness badge, model slug, live running/duration status, and '↖ Back' parent navigation button.
  * Exports/Usage: Export SubagentStatusBar and SubagentStatusBarProps from './SubagentStatusBar.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./subagentColumns.css.
  */
+import { useTranslation } from 'react-i18next';
 import { ArrowUpLeft, Cpu } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { formatDurationMs } from '../chat/trajectoryModel.ts';
@@ -29,7 +30,8 @@ export function SubagentStatusBar({
   parentLabel,
   onReturnParent,
 }: SubagentStatusBarProps) {
-  const statusLabel = isLive ? '运行中…' : resolveSubagentStatusLabel(status);
+  const { t } = useTranslation('workspace');
+  const statusLabel = isLive ? t('subagent.statusRunningEllipsis') : resolveSubagentStatusLabel(status);
   const durationLabel = durationMs !== undefined && durationMs > 0 ? formatDurationMs(durationMs) : '';
 
   return (
@@ -49,16 +51,16 @@ export function SubagentStatusBar({
         </span>
       </div>
       <div className="mbot-subagent-statusbar__actions">
-        <span className="mbot-subagent-statusbar__hint">独立运行</span>
+        <span className="mbot-subagent-statusbar__hint">{t('subagent.standaloneRun')}</span>
         <Button
           variant="ghost"
           size="xs"
-          aria-label={`返回${parentLabel}`}
-          title={`关闭当前分栏并返回${parentLabel}`}
+          aria-label={t('subagent.returnToAria', { parent: parentLabel })}
+          title={t('subagent.returnToTitle', { parent: parentLabel })}
           onClick={onReturnParent}
         >
           <ArrowUpLeft size={12} aria-hidden="true" />
-          <span>返回上级</span>
+          <span>{t('subagent.returnParent')}</span>
         </Button>
       </div>
     </footer>

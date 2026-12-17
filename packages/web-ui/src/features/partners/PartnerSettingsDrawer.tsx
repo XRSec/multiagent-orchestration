@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./PartnerSettingsPanel.tsx.
  */
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ExternalLink, X } from 'lucide-react';
 import { Badge, Button, showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -63,6 +64,7 @@ function PartnerDrawerHeader({
   displayTag: string;
   onOpenHub: () => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <header className="mbot-partner-drawer__header">
       <div className="mbot-partner-drawer__title-group">
@@ -77,14 +79,14 @@ function PartnerDrawerHeader({
           onClick={onOpenHub}
         >
           <ExternalLink size={12} aria-hidden="true" />
-          <span>在伙伴中心打开</span>
+          <span>{t('drawer.openInHub')}</span>
         </button>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           iconOnly
-          aria-label="关闭伙伴配置抽屉"
+          aria-label={t('drawer.closeAria')}
           onClick={closePartnerSettingsDrawer}
         >
           <X size={15} aria-hidden="true" />
@@ -95,6 +97,7 @@ function PartnerDrawerHeader({
 }
 
 function usePartnerDrawerController(drawerPartnerId: string) {
+  const { t } = useTranslation('partners');
   const partners = useDaemonStore((s) => s.partners);
   const conversations = useDaemonStore((s) => s.conversations);
   const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
@@ -110,9 +113,9 @@ function usePartnerDrawerController(drawerPartnerId: string) {
     try {
       await daemonStore.reloadPartners();
       await reloadDetail();
-      showToast({ kind: 'success', title: '伙伴配置已刷新' });
+      showToast({ kind: 'success', title: t('drawer.toastRefreshed') });
     } catch (err) {
-      showToast({ kind: 'error', title: '热重载伙伴失败', detail: err instanceof Error ? err.message : String(err) });
+      showToast({ kind: 'error', title: t('drawer.toastReloadFailed'), detail: err instanceof Error ? err.message : String(err) });
     } finally {
       setReloading(false);
     }
@@ -124,18 +127,18 @@ function usePartnerDrawerController(drawerPartnerId: string) {
       await openPartnerDedicatedChat(conversations, defaultCwd, target);
       closePartnerSettingsDrawer();
     } catch (err) {
-      showToast({ kind: 'error', title: '打开专属对话失败', detail: err instanceof Error ? err.message : String(err) });
+      showToast({ kind: 'error', title: t('drawer.toastOpenChatFailed'), detail: err instanceof Error ? err.message : String(err) });
     }
   };
 
   const handleSaved = async (savedId: string): Promise<void> => {
     await reloadDetail();
-    showToast({ kind: 'success', title: `已保存伙伴「${resolvePartnerDisplayName(savedId, daemonStore.getState().partners)}」配置` });
+    showToast({ kind: 'success', title: t('drawer.toastSaved', { name: resolvePartnerDisplayName(savedId, daemonStore.getState().partners) }) });
   };
   const handleDeleted = (deletedId: string): void => {
     const label = resolvePartnerDisplayName(deletedId, daemonStore.getState().partners, partner?.name);
     closePartnerSettingsDrawer();
-    showToast({ kind: 'success', title: `已删除自定义伙伴「${label}」` });
+    showToast({ kind: 'success', title: t('drawer.toastDeleted', { name: label }) });
   };
 
   return {
@@ -180,6 +183,7 @@ function PartnerDrawerBody({
 }
 
 function PartnerDrawerContent({ drawerPartnerId, docked }: { drawerPartnerId: string; docked: boolean }) {
+  const { t } = useTranslation('partners');
   const titleId = useId();
   const ctrl = usePartnerDrawerController(drawerPartnerId);
   const displayName = ctrl.partner?.name || drawerPartnerId;
@@ -189,7 +193,7 @@ function PartnerDrawerContent({ drawerPartnerId, docked }: { drawerPartnerId: st
       open={ctrl.cloneSource !== null}
       cloneSource={ctrl.cloneSource}
       onClose={() => ctrl.setCloneSource(null)}
-      onCreated={(newId) => { ctrl.setCloneSource(null); openPartnerSettingsDrawer(newId); showToast({ kind: 'success', title: `已创建伙伴「${resolvePartnerDisplayName(newId, daemonStore.getState().partners)}」` }); }}
+      onCreated={(newId) => { ctrl.setCloneSource(null); openPartnerSettingsDrawer(newId); showToast({ kind: 'success', title: t('drawer.toastCreated', { name: resolvePartnerDisplayName(newId, daemonStore.getState().partners) }) }); }}
     />
   );
 

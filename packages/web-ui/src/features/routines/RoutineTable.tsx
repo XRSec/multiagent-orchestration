@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./routineFormatters.ts, ./RoutineCard.tsx.
  */
 import { ArrowUpRight, Clock, Pencil, Play, Terminal, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Switch, type BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { CatalogModelEntry, RoutineRecord, SmartRouteRecord } from '../../types/index.ts';
 import type { RoutineRunFeedback } from './RoutineCard.tsx';
 import {
@@ -21,8 +23,8 @@ import {
 
 function resolveTableStatusBadge(status?: string, running = false): { label: string; tone: BadgeTone } {
   const norm = status?.trim().toLowerCase() ?? '';
-  if (!running && norm === 'script_ok') return { label: '脚本正常', tone: 'ok' };
-  if (!running && norm === 'script_escalated') return { label: '脚本告警唤醒', tone: 'warn' };
+  if (!running && norm === 'script_ok') return { label: i18n.t('routines:routines.status.scriptOk'), tone: 'ok' };
+  if (!running && norm === 'script_escalated') return { label: i18n.t('routines:routines.status.scriptEscalated'), tone: 'warn' };
   return resolveStatusBadge(status, running);
 }
 
@@ -30,7 +32,7 @@ function formatRoutinePreview(routine: RoutineRecord): { text: string; title: st
   const memoryMeta = isMemoryCurationRoutine(routine) ? getMemoryRoutineBadgeMeta(routine) : null;
   const prompt = routine.prompt.trim();
   if (memoryMeta) {
-    const text = `零 Token 水位门禁 · 有增量时自动整理${memoryMeta.scopeLabel}`;
+    const text = i18n.t('routines:routines.badges.memoryPreview', { scopeLabel: memoryMeta.scopeLabel });
     return { text, title: prompt || text };
   }
   if (routine.executionMode === 'script' && routine.scriptConfig?.command) {
@@ -63,6 +65,7 @@ function RoutineNameCell(props: {
   threadTitle: string | null;
   feedback: RoutineRunFeedback | null;
 }) {
+  const { t } = useTranslation('routines');
   const { routine, conversationTitleMap, threadTitle, feedback } = props;
   const isScript = routine.executionMode === 'script';
   const memoryBadge = isMemoryCurationRoutine(routine) ? getMemoryRoutineBadgeMeta(routine) : null;
@@ -78,8 +81,8 @@ function RoutineNameCell(props: {
             {memoryBadge.label}
           </Badge>
         ) : null}
-        {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>脚本</span></Badge> : null}
-        {routine.silentWhenIdle ? <Badge tone="outline" size="xs">空闲静默</Badge> : null}
+        {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>{t('routines.badges.script')}</span></Badge> : null}
+        {routine.silentWhenIdle ? <Badge tone="outline" size="xs">{t('routines.badges.silentWhenIdle')}</Badge> : null}
       </div>
       <div className="mbot-routine-table__prompt" title={preview.title}>{preview.text}</div>
       <div className="mbot-routine-table__badges">
@@ -103,6 +106,7 @@ function RoutineMetaCells(props: {
   modelsCatalog?: readonly CatalogModelEntry[];
   running: boolean;
 }) {
+  const { t } = useTranslation('routines');
   const { routine, partnerName, smartRoutes, modelsCatalog, running } = props;
   const statusInfo = resolveTableStatusBadge(routine.lastStatus, running);
   const modelBadge = formatRoutineModelBadge(routine, { smartRoutes, modelsCatalog });
@@ -123,7 +127,7 @@ function RoutineMetaCells(props: {
       <td className="mbot-routine-table__cell">
         <div className="mbot-routine-table__schedule">
           <Badge tone="neutral" size="xs" mono={routine.scheduleKind === 'cron'}><Clock size={11} /><span>{formatScheduleCompact(routine)}</span></Badge>
-          <span className="mbot-routine-table__subtime">下次: {formatRoutineTime(routine.nextRunAt)}</span>
+          <span className="mbot-routine-table__subtime">{t('routines.table.nextRunPrefix', { time: formatRoutineTime(routine.nextRunAt) })}</span>
         </div>
       </td>
       <td className="mbot-routine-table__cell">
@@ -147,25 +151,26 @@ function RoutineRowActions(props: {
   onEdit: (routine: RoutineRecord) => void;
   onDelete: (routine: RoutineRecord) => void;
 }) {
+  const { t } = useTranslation(['routines', 'common']);
   const { routine, running } = props;
   const targetConvId = resolveRoutineTargetConversationId(routine);
   return (
     <div className="mbot-routine-table__actions">
-      <Button variant="primary" size="xs" loading={running} title="立即执行" onClick={() => props.onRunNow(routine.id)}>
+      <Button variant="primary" size="xs" loading={running} title={t('routines.actions.runNow')} onClick={() => props.onRunNow(routine.id)}>
         {!running ? <Play size={11} /> : null}
-        <span>执行</span>
+        <span>{t('routines.actions.runShort')}</span>
       </Button>
-      <Button variant="secondary" size="xs" className="mbot-routine-table__icon-btn" disabled={!targetConvId} aria-label="打开会话" title={targetConvId ? '打开目标会话' : '尚未运行生成会话'} onClick={() => props.onOpenConversation(routine)}>
+      <Button variant="secondary" size="xs" className="mbot-routine-table__icon-btn" disabled={!targetConvId} aria-label={t('routines.actions.openConversation')} title={targetConvId ? t('routines.actions.openConversationTitle') : t('routines.actions.noConversationYet')} onClick={() => props.onOpenConversation(routine)}>
         <ArrowUpRight size={13} />
-        <span className="mbot-routine-table__action-label">打开会话</span>
+        <span className="mbot-routine-table__action-label">{t('routines.actions.openConversation')}</span>
       </Button>
-      <Button variant="secondary" size="xs" className="mbot-routine-table__icon-btn" aria-label="编辑任务" title="编辑任务" onClick={() => props.onEdit(routine)}>
+      <Button variant="secondary" size="xs" className="mbot-routine-table__icon-btn" aria-label={t('routines.actions.editRoutineAria')} title={t('routines.actions.editRoutineAria')} onClick={() => props.onEdit(routine)}>
         <Pencil size={12} />
-        <span className="mbot-routine-table__action-label">编辑</span>
+        <span className="mbot-routine-table__action-label">{t('common:edit')}</span>
       </Button>
-      <Button variant="danger" size="xs" className="mbot-routine-table__icon-btn" aria-label="删除任务" title="删除任务" onClick={() => props.onDelete(routine)}>
+      <Button variant="danger" size="xs" className="mbot-routine-table__icon-btn" aria-label={t('routines.actions.deleteRoutineAria')} title={t('routines.actions.deleteRoutineAria')} onClick={() => props.onDelete(routine)}>
         <Trash2 size={12} />
-        <span className="mbot-routine-table__action-label">删除</span>
+        <span className="mbot-routine-table__action-label">{t('common:delete')}</span>
       </Button>
     </div>
   );
@@ -187,6 +192,7 @@ function RoutineTableRow(props: {
   onEdit: (routine: RoutineRecord) => void;
   onDelete: (routine: RoutineRecord) => void;
 }) {
+  const { t } = useTranslation('routines');
   const { routine } = props;
   const rowCls = !routine.enabled ? 'mbot-routine-table__row mbot-routine-table__row--paused' : 'mbot-routine-table__row';
 
@@ -198,7 +204,7 @@ function RoutineTableRow(props: {
         <Switch
           checked={routine.enabled}
           disabled={props.toggling}
-          ariaLabel={`切换任务 ${routine.name} 启用状态`}
+          ariaLabel={t('routines.actions.toggleAria', { name: routine.name })}
           onCheckedChange={(next) => props.onToggleEnabled(routine.id, next)}
         />
       </td>
@@ -217,17 +223,18 @@ function RoutineTableRow(props: {
 }
 
 export function RoutineTable(props: RoutineTableProps) {
+  const { t } = useTranslation('routines');
   return (
     <div className="mbot-routine-table-wrap">
-      <table className="mbot-routine-table" aria-label="定时任务列表">
+      <table className="mbot-routine-table" aria-label={t('routines.table.ariaLabel')}>
         <thead>
           <tr>
-            <th>任务名称 / 运行目标</th>
-            <th>伙伴与模型</th>
-            <th>调度周期</th>
-            <th>最近运行</th>
-            <th>启用</th>
-            <th className="mbot-routine-table__th-actions">操作</th>
+            <th>{t('routines.table.colNameTarget')}</th>
+            <th>{t('routines.table.colPartnerModel')}</th>
+            <th>{t('routines.table.colSchedule')}</th>
+            <th>{t('routines.table.colLastRun')}</th>
+            <th>{t('routines.table.colEnabled')}</th>
+            <th className="mbot-routine-table__th-actions">{t('routines.table.colActions')}</th>
           </tr>
         </thead>
         <tbody>

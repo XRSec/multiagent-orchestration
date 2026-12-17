@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react';
 import { AlertTriangle, GitBranch, ShieldCheck } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   getProjectDeletePreview,
   type ProjectDeletePreview,
@@ -24,13 +25,15 @@ export interface ProjectDeleteDialogProps {
 }
 
 function DeleteSafetyBanner({ rootPath }: { readonly rootPath: string }) {
+  const { t } = useTranslation('routines');
+  const [prefix, suffix = ''] = t('projects.delete.safeDesc', { path: '__CODE_SLOT__' }).split('__CODE_SLOT__');
   return (
     <div className="mbot-project-delete-safe" data-testid="project-delete-safe-banner">
       <ShieldCheck size={16} className="mbot-project-delete-safe__icon" aria-hidden="true" />
       <div className="mbot-project-delete-safe__body">
-        <div className="mbot-project-delete-safe__title">磁盘源码文件将完好保留</div>
+        <div className="mbot-project-delete-safe__title">{t('projects.delete.safeTitle')}</div>
         <div className="mbot-project-delete-safe__desc">
-          仅从 MBot 工作区移除项目登记，不会删除主目录 <code title={rootPath}>{rootPath}</code> 中的任何文件。
+          {prefix}<code title={rootPath}>{rootPath}</code>{suffix}
         </div>
       </div>
     </div>
@@ -38,6 +41,7 @@ function DeleteSafetyBanner({ rootPath }: { readonly rootPath: string }) {
 }
 
 function DeleteImpactSummary({ preview }: { readonly preview: ProjectDeletePreview }) {
+  const { t } = useTranslation('routines');
   const nonMainTrees = preview.worktrees.filter((w) => !w.isMain);
   return (
     <div className="mbot-project-delete-impact">
@@ -46,21 +50,21 @@ function DeleteImpactSummary({ preview }: { readonly preview: ProjectDeletePrevi
           {preview.runningConversationCount > 0 ? (
             <Badge tone="warn" size="sm">
               <AlertTriangle size={12} aria-hidden="true" />
-              <span>{preview.runningConversationCount} 个对话正在运行</span>
+              <span>{t('projects.delete.runningConvs', { count: preview.runningConversationCount })}</span>
             </Badge>
           ) : null}
           {preview.dirtyWorktreeCount > 0 ? (
             <Badge tone="danger" size="sm">
               <AlertTriangle size={12} aria-hidden="true" />
-              <span>{preview.dirtyWorktreeCount} 个 Worktree 有未提交改动</span>
+              <span>{t('projects.delete.dirtyWorktrees', { count: preview.dirtyWorktreeCount })}</span>
             </Badge>
           ) : null}
         </div>
       ) : null}
       <div className="mbot-project-delete-stats">
-        <span>关联对话：<strong>{preview.conversationCount}</strong></span>
-        <span>关联 Routine：<strong>{preview.attachedRoutineCount}</strong></span>
-        <span>托管 Worktree：<strong>{nonMainTrees.length}</strong></span>
+        <span>{t('projects.delete.statConversations')}<strong>{preview.conversationCount}</strong></span>
+        <span>{t('projects.delete.statRoutines')}<strong>{preview.attachedRoutineCount}</strong></span>
+        <span>{t('projects.delete.statManagedWorktrees')}<strong>{nonMainTrees.length}</strong></span>
       </div>
       {nonMainTrees.length > 0 ? (
         <ul className="mbot-project-delete-trees">
@@ -70,7 +74,7 @@ function DeleteImpactSummary({ preview }: { readonly preview: ProjectDeletePrevi
               <span className="mbot-project-delete-trees__branch">{wt.branch || 'detached'}</span>
               <span className="mbot-project-delete-trees__path" title={wt.path}>{wt.path}</span>
               <Badge tone={wt.isDirty ? 'warn' : 'ok'} size="xs">
-                {wt.isDirty ? '未提交改动' : '干净'}
+                {wt.isDirty ? t('projects.delete.dirtyBadge') : t('projects.delete.cleanBadge')}
               </Badge>
             </li>
           ))}
@@ -97,24 +101,25 @@ function DeleteOptionsCheckboxes({
   readonly onToggleDirty: (checked: boolean) => void;
   readonly onToggleArchive: (checked: boolean) => void;
 }) {
+  const { t } = useTranslation('routines');
   return (
     <div className="mbot-project-delete-options">
       {preview.cleanManagedWorktreeCount > 0 ? (
         <label className="mbot-project-checkbox-row">
           <input type="checkbox" checked={alsoRemoveCleanWorktrees} onChange={(e) => onToggleClean(e.target.checked)} />
-          <span>同时清理干净的托管 Worktree ({preview.cleanManagedWorktreeCount})</span>
+          <span>{t('projects.delete.removeCleanWorktrees', { count: preview.cleanManagedWorktreeCount })}</span>
         </label>
       ) : null}
       {preview.dirtyWorktreeCount > 0 ? (
         <label className="mbot-project-checkbox-row mbot-project-checkbox-row--danger">
           <input type="checkbox" checked={forceRemoveDirtyWorktrees} onChange={(e) => onToggleDirty(e.target.checked)} />
-          <span>同时强制移除含未提交改动的 Worktree ({preview.dirtyWorktreeCount})（不可恢复）</span>
+          <span>{t('projects.delete.forceRemoveDirtyWorktrees', { count: preview.dirtyWorktreeCount })}</span>
         </label>
       ) : null}
       {preview.conversationCount > 0 ? (
         <label className="mbot-project-checkbox-row">
           <input type="checkbox" checked={archiveConversations} onChange={(e) => onToggleArchive(e.target.checked)} />
-          <span>同时归档项目下的历史对话 ({preview.conversationCount})</span>
+          <span>{t('projects.delete.archiveConversations', { count: preview.conversationCount })}</span>
         </label>
       ) : null}
     </div>
@@ -171,17 +176,18 @@ function useProjectDeleteState(open: boolean, project: ProjectSummary | null, on
 }
 
 export function ProjectDeleteDialog({ open, project, onClose, onDeleted }: ProjectDeleteDialogProps) {
+  const { t } = useTranslation(['routines', 'common']);
   const st = useProjectDeleteState(open, project, onDeleted, onClose);
-  const title = project ? `移除项目「${project.name}」` : '移除项目';
+  const title = project ? t('projects.delete.titleWithName', { name: project.name }) : t('projects.delete.title');
 
   return (
     <Dialog
       open={open && Boolean(project)} onClose={onClose} title={title} maxWidth="md"
       footer={(
         <>
-          <Button variant="ghost" size="sm" disabled={st.submitting} onClick={onClose}>取消</Button>
+          <Button variant="ghost" size="sm" disabled={st.submitting} onClick={onClose}>{t('common:cancel')}</Button>
           <Button variant="danger" size="sm" disabled={st.loading || st.submitting || !project} data-testid="project-delete-confirm-btn" onClick={() => void st.handleConfirm()}>
-            {st.submitting ? '移除中…' : '确认移除项目'}
+            {st.submitting ? t('projects.delete.removing') : t('projects.delete.confirmRemove')}
           </Button>
         </>
       )}
@@ -189,7 +195,7 @@ export function ProjectDeleteDialog({ open, project, onClose, onDeleted }: Proje
       {project ? (
         <div className="mbot-project-delete-body" data-testid="project-delete-dialog">
           <DeleteSafetyBanner rootPath={project.rootPath} />
-          {st.loading ? <p className="mbot-project-field__hint">正在扫描项目运行状态与 Worktree…</p> : null}
+          {st.loading ? <p className="mbot-project-field__hint">{t('projects.delete.scanning')}</p> : null}
           {st.preview ? (
             <>
               <DeleteImpactSummary preview={st.preview} />

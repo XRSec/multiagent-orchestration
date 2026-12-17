@@ -11,6 +11,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { listBundledPartners, restoreBundledPartners } from '../src/api/bundledPartnersClient.ts';
 import { DaemonApiError } from '../src/api/daemonClient.ts';
+import { i18n } from '../src/i18n/index.ts';
 import {
   canSubmitBundledRestore,
   getBundledRestoreHint,
@@ -252,7 +253,8 @@ test('PartnerRosterRail, PartnersView, RestoreBundledPartnersDialog, and owned s
   );
 
   assert.equal(railSrc.includes('RotateCcw'), true);
-  assert.equal(railSrc.includes('恢复内置'), true);
+  assert.equal(railSrc.includes("t('roster.restoreBundled')"), true);
+  assert.equal(i18n.t('partners:roster.restoreBundled'), '恢复内置');
   assert.equal(railSrc.includes('restore-bundled-partners-btn'), true);
 
   assert.equal(viewSrc.includes('RestoreBundledPartnersDialog'), true);
@@ -261,10 +263,14 @@ test('PartnerRosterRail, PartnersView, RestoreBundledPartnersDialog, and owned s
 
   assert.equal(dialogSrc.includes('listBundledPartners'), true);
   assert.equal(dialogSrc.includes('restoreBundledPartners'), true);
-  assert.equal(dialogSrc.includes('已安装'), true);
-  assert.equal(dialogSrc.includes('未安装（可恢复）'), true);
-  assert.equal(dialogSrc.includes('默认不可删'), true);
-  assert.equal(dialogSrc.includes('覆盖并重置已存在的内置伙伴为出厂配置'), true);
+  assert.equal(dialogSrc.includes("t('bundled.installedBadge')"), true);
+  assert.equal(i18n.t('partners:bundled.installedBadge'), '已安装');
+  assert.equal(dialogSrc.includes("t('bundled.notInstalledBadge')"), true);
+  assert.equal(i18n.t('partners:bundled.notInstalledBadge'), '未安装（可恢复）');
+  assert.equal(dialogSrc.includes("t('bundled.protectedBadge')"), true);
+  assert.equal(i18n.t('partners:bundled.protectedBadge'), '默认不可删');
+  assert.equal(dialogSrc.includes("t('bundled.overwriteCheckboxLabel')"), true);
+  assert.equal(i18n.t('partners:bundled.overwriteCheckboxLabel'), '覆盖并重置已存在的内置伙伴为出厂配置');
   assert.equal(dialogSrc.includes('showToast'), true);
 
   const ownedNonTestFiles = [

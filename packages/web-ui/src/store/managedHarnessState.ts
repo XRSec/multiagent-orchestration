@@ -4,6 +4,7 @@
  * Exports/Usage: Export sortManagedHarnessRuns, applyManagedHarnessesSnapshot, upsertManagedHarnessRun, setConversationManagedHarnesses, replaceConversationManagedHarnesses.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../types/index.ts, ./daemonState.ts.
  */
+import { compareLocaleText } from '../i18n/index.ts';
 import type { ManagedHarnessRunRecord } from '../types/index.ts';
 import type { DaemonState } from './daemonState.ts';
 
@@ -12,9 +13,9 @@ export function sortManagedHarnessRuns(runs: readonly ManagedHarnessRunRecord[])
     const aRunning = a.status === 'running' ? 0 : 1;
     const bRunning = b.status === 'running' ? 0 : 1;
     if (aRunning !== bRunning) return aRunning - bRunning;
-    const cmp = b.startedAt.localeCompare(a.startedAt);
+    const cmp = compareLocaleText(b.startedAt, a.startedAt);
     if (cmp !== 0) return cmp;
-    return a.runId.localeCompare(b.runId);
+    return compareLocaleText(a.runId, b.runId);
   });
 }
 

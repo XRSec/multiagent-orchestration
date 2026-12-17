@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../api/agySubagentClient.ts, ../../components/ui/index.ts, ./workspaceHubTasks.css.
  */
 import { useState, type MouseEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown, ChevronRight, Square } from 'lucide-react';
 import type { ActiveBgTaskDiagnostic } from '../../api/agySubagentClient.ts';
 import { Badge } from '../../components/ui/index.ts';
@@ -27,18 +28,19 @@ export function pickAttentionBgTask(tasks?: readonly ActiveBgTaskDiagnostic[]): 
 }
 
 function BgTaskStallPills({ task }: { task: ActiveBgTaskDiagnostic }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-bg-stall__pills">
       {task.likelyInteractivePrompt ? (
         <Badge tone="warn" size="xs" data-testid="bg-task-prompt-pill">
           <AlertTriangle size={11} aria-hidden="true" />
-          <span>等待交互输入</span>
+          <span>{t('tasks.stallInteractivePrompt')}</span>
         </Badge>
       ) : null}
       {task.likelyStalled ? (
         <Badge tone="warn" size="xs" data-testid="bg-task-stall-pill">
           <AlertTriangle size={11} aria-hidden="true" />
-          <span>疑似静默卡住 · {formatStallMinutes(task.silentMs)}</span>
+          <span>{t('tasks.stallSilent', { minutes: formatStallMinutes(task.silentMs) })}</span>
         </Badge>
       ) : null}
     </div>
@@ -58,21 +60,23 @@ function BgTaskStallActions({
   onToggle: (e: MouseEvent<HTMLButtonElement>) => void;
   onStop: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-bg-stall__actions">
       <button type="button" className="mbot-bg-stall__toggle" data-testid="bg-task-log-toggle" aria-expanded={expanded} onClick={onToggle}>
         {expanded ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
-        <span>{expanded ? '收起日志' : '日志尾部'}</span>
+        <span>{expanded ? t('tasks.collapseLog') : t('tasks.logTail')}</span>
       </button>
       <button type="button" className="mbot-bg-stall__stop-btn" data-testid="bg-task-force-stop" disabled={stopping || !canStop} onClick={onStop}>
         <Square size={10} aria-hidden="true" />
-        <span>{stopping ? '停止中…' : '强制停止'}</span>
+        <span>{stopping ? t('tasks.stoppingEllipsis') : t('tasks.forceStop')}</span>
       </button>
     </div>
   );
 }
 
 export function BgTaskStallBadge({ tasks, onForceStop, defaultExpanded = false }: BgTaskStallBadgeProps) {
+  const { t } = useTranslation('workspace');
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [stopping, setStopping] = useState(false);
   const task = pickAttentionBgTask(tasks);
@@ -98,7 +102,7 @@ export function BgTaskStallBadge({ tasks, onForceStop, defaultExpanded = false }
       </div>
       {expanded ? (
         <pre className="mbot-bg-stall__log" data-testid="bg-task-log-tail">
-          {task.tailLines.length > 0 ? task.tailLines.join('\n') : '暂无日志输出'}
+          {task.tailLines.length > 0 ? task.tailLines.join('\n') : t('tasks.noLogOutput')}
         </pre>
       ) : null}
     </div>

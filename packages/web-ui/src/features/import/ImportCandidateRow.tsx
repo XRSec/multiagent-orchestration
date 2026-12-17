@@ -4,6 +4,7 @@
  * Exports/Usage: Export ImportCandidateRow and ImportCandidateRowProps.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./importModalModel.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { ArrowRight, Check } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import type { ImportSessionCandidate } from '../../types/index.ts';
@@ -51,29 +52,39 @@ function CandidateIdentityMeta({ candidate }: { candidate: ImportSessionCandidat
 }
 
 function CandidateTrailingAction(props: CandidateTrailingActionProps) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-imp-row__actions">
       {props.importedConversationId ? (
         <Button variant="primary" size="xs" disabled={props.disabled} onClick={() => props.onOpen(props.importedConversationId!)}>
-          <span>已导入 · 直接打开</span>
+          <span>{t('import.importedOpen')}</span>
           <ArrowRight size={12} aria-hidden="true" />
         </Button>
       ) : props.isImported ? (
-        <Badge tone="ok" size="xs">已导入</Badge>
+        <Badge tone="ok" size="xs">{t('import.importedBadge')}</Badge>
       ) : (
-        <Button variant="ghost" size="xs" disabled={props.disabled} onClick={props.onQuickImport}>导入</Button>
+        <Button variant="ghost" size="xs" disabled={props.disabled} onClick={props.onQuickImport}>{t('import.importAction')}</Button>
       )}
     </div>
   );
 }
 
+function buildCandidateRowClass(selected: boolean, isImported: boolean): string {
+  return `mbot-imp-row${selected && !isImported ? ' mbot-imp-row--selected' : ''}${isImported ? ' mbot-imp-row--imported' : ''}`;
+}
+
+function hasDistinctVariantBadge(variantLabel: string | undefined, tagLabel: string): boolean {
+  return Boolean(variantLabel && variantLabel.toLowerCase() !== tagLabel.toLowerCase());
+}
+
 export function ImportCandidateRow(props: ImportCandidateRowProps) {
+  const { t } = useTranslation('partners');
   const { candidate } = props;
   const isImported = Boolean(candidate.alreadyImported || props.importedConversationId);
   const shortId = formatShortExternalId(candidate.externalId);
   const sourceTag = formatSourceMicroTag(candidate.sourceCategory, candidate.variantLabel);
   const checked = props.selected || isImported;
-  const rowClass = `mbot-imp-row${props.selected && !isImported ? ' mbot-imp-row--selected' : ''}${isImported ? ' mbot-imp-row--imported' : ''}`;
+  const rowClass = buildCandidateRowClass(props.selected, isImported);
 
   return (
     <div className={rowClass} data-external-id={candidate.externalId}>
@@ -81,7 +92,7 @@ export function ImportCandidateRow(props: ImportCandidateRowProps) {
         type="button"
         role="checkbox"
         aria-checked={checked}
-        aria-label={`选择会话 ${candidate.title}`}
+        aria-label={t('import.selectSessionAria', { title: candidate.title })}
         disabled={isImported || props.disabled}
         className={`mbot-imp-checkbox${checked ? ' mbot-imp-checkbox--checked' : ''}`}
         onClick={() => props.onToggleSelect(candidate.key)}
@@ -91,7 +102,7 @@ export function ImportCandidateRow(props: ImportCandidateRowProps) {
       <div className="mbot-imp-row__main" onClick={() => { if (!isImported && !props.disabled) props.onToggleSelect(candidate.key); }}>
         <div className="mbot-imp-row__top">
           <Badge tone={sourceTag.tone} size="xs" mono>{sourceTag.label}</Badge>
-          {sourceTag.variantLabel && sourceTag.variantLabel.toLowerCase() !== sourceTag.label.toLowerCase() ? (
+          {hasDistinctVariantBadge(sourceTag.variantLabel, sourceTag.label) ? (
             <Badge tone="outline" size="xs">{sourceTag.variantLabel}</Badge>
           ) : null}
           <span className="mbot-imp-row__title" title={candidate.title}>{candidate.title}</span>

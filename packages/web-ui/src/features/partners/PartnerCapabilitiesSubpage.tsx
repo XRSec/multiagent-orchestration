@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts, ./partnerSettingsModel.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp, Pin, Plus, Search, X } from 'lucide-react';
 import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { COMMON_NATIVE_TOOLS, READONLY_TOOL_PRESET, type PartnerEditorDraft } from './partnerEditorModel.ts';
 import { PartnerBotSkillImportDialog } from './PartnerBotSkillImportDialog.tsx';
@@ -20,10 +22,11 @@ import {
 } from './partnerSettingsModel.ts';
 
 function CapabilityFoldButton({ expanded, hiddenCount, onToggle }: { readonly expanded: boolean; readonly hiddenCount: number; readonly onToggle: () => void }) {
+  const { t } = useTranslation('partners');
   return (
     <button type="button" className="mbot-cindy-fold-btn" onClick={onToggle}>
       {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-      <span>{expanded ? '收起部分项' : `展开其余 ${hiddenCount} 项`}</span>
+      <span>{expanded ? t('capabilities.collapseItems') : t('capabilities.expandRemaining', { count: hiddenCount })}</span>
     </button>
   );
 }
@@ -34,6 +37,7 @@ function SkillToggleRow({ item, readOnly, onToggle, onPin }: {
   readonly onToggle: (enabled: boolean) => void;
   readonly onPin: (pinned: boolean) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-cindy-cap-row">
       <div className="mbot-cindy-cap-row__info">
@@ -42,7 +46,7 @@ function SkillToggleRow({ item, readOnly, onToggle, onPin }: {
           <span className="mbot-cindy-cap-row__id">@{item.id}</span>
           {item.pool ? (
             <Badge tone={item.pool === 'bot' ? 'info' : 'outline'} size="xs">
-              {item.pool === 'bot' ? 'Bot 专用库' : '全局'}
+              {item.pool === 'bot' ? t('capabilities.botPoolMeta') : t('capabilities.globalPoolMeta')}
             </Badge>
           ) : null}
         </div>
@@ -53,14 +57,14 @@ function SkillToggleRow({ item, readOnly, onToggle, onPin }: {
           type="button"
           disabled={readOnly || !item.enabled}
           aria-pressed={Boolean(item.pinned)}
-          aria-label={`置顶技能 ${item.name}`}
+          aria-label={t('capabilities.pinSkillAria', { name: item.name })}
           className={`mbot-pedit-pin-btn${item.pinned ? ' mbot-pedit-pin-btn--active' : ''}`}
           onClick={() => onPin(!item.pinned)}
         >
           <Pin size={11} aria-hidden="true" />
-          <span>{item.pinned ? '已置顶' : '置顶'}</span>
+          <span>{item.pinned ? t('capabilities.pinned') : t('capabilities.pin')}</span>
         </button>
-        <Switch checked={item.enabled} disabled={readOnly} ariaLabel={`启用技能 ${item.name}`} onCheckedChange={onToggle} />
+        <Switch checked={item.enabled} disabled={readOnly} ariaLabel={t('capabilities.enableSkillAria', { name: item.name })} onCheckedChange={onToggle} />
       </div>
     </div>
   );
@@ -72,15 +76,16 @@ function SkillsCapabilityHeader({ enabledCount, totalCount, readOnly, onOpenImpo
   readonly readOnly: boolean;
   readonly onOpenImport: () => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-pedit-section__head">
       <div className="mbot-pedit-section__title-wrap">
-        <span className="mbot-pedit-section__title">技能包 (Skills)</span>
+        <span className="mbot-pedit-section__title">{t('capabilities.skillsTitle')}</span>
         <Badge tone="outline" size="xs" mono>{`${enabledCount} / ${totalCount}`}</Badge>
       </div>
       {!readOnly ? (
         <Button type="button" variant="secondary" size="xs" data-testid="partner-add-bot-skill-btn" onClick={onOpenImport}>
-          <Plus size={12} /><span>导入 / 新增 Bot 技能</span>
+          <Plus size={12} /><span>{t('capabilities.importAddBotSkill')}</span>
         </Button>
       ) : null}
     </div>
@@ -93,6 +98,7 @@ function SkillsCapabilityGroup({ draft, query, readOnly, onPatch }: {
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   const globalSkills = useDaemonStore((s) => s.capabilities.skills);
   const botSkills = useDaemonStore((s) => s.capabilities.botSkills);
   const [expanded, setExpanded] = useState(false);
@@ -108,7 +114,7 @@ function SkillsCapabilityGroup({ draft, query, readOnly, onPatch }: {
     <div className="mbot-pedit-section">
       <SkillsCapabilityHeader enabledCount={folded.enabledCount} totalCount={items.length} readOnly={readOnly} onOpenImport={() => setImportOpen(true)} />
       {folded.visible.length === 0 ? (
-        <div className="mbot-pedit-hint">没有匹配的技能包；可点击「导入 / 新增 Bot 技能」或在「能力库」中新增/导入。</div>
+        <div className="mbot-pedit-hint">{t('capabilities.skillsEmpty')}</div>
       ) : (
         <div className="mbot-cindy-cap-list">
           {folded.visible.map((item) => (
@@ -134,17 +140,18 @@ function NativeToolsHeader({ enabledCount, totalCount, readOnly, onPreset }: {
   readonly readOnly: boolean;
   readonly onPreset: (next: string[]) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-pedit-section__head">
       <div className="mbot-pedit-section__title-wrap">
-        <span className="mbot-pedit-section__title">原生工具白名单 (nativeTools)</span>
+        <span className="mbot-pedit-section__title">{t('capabilities.nativeToolsTitle')}</span>
         <Badge tone="outline" size="xs" mono>{`${enabledCount} / ${totalCount}`}</Badge>
       </div>
       {!readOnly ? (
         <div className="mbot-pedit-section__btns">
-          <Button type="button" variant="ghost" size="xs" onClick={() => onPreset([...READONLY_TOOL_PRESET])}>仅只读</Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => onPreset(COMMON_NATIVE_TOOLS.map((t) => t.id))}>全选常用</Button>
-          <Button type="button" variant="ghost" size="xs" onClick={() => onPreset([])}>清空</Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => onPreset([...READONLY_TOOL_PRESET])}>{t('capabilities.presetReadonly')}</Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => onPreset(COMMON_NATIVE_TOOLS.map((item) => item.id))}>{t('capabilities.presetCommon')}</Button>
+          <Button type="button" variant="ghost" size="xs" onClick={() => onPreset([])}>{t('capabilities.presetClear')}</Button>
         </div>
       ) : null}
     </div>
@@ -157,19 +164,20 @@ function NativeToolsCapabilityGroup({ nativeTools, query, readOnly, onChange }: 
   readonly readOnly: boolean;
   readonly onChange: (next: string[]) => void;
 }) {
+  const { t } = useTranslation('partners');
   const [expanded, setExpanded] = useState(false);
   const [customInput, setCustomInput] = useState('');
   const items = useMemo<CapabilityToggleItem[]>(() => {
     const selected = new Set(nativeTools);
-    const list: CapabilityToggleItem[] = COMMON_NATIVE_TOOLS.map((t) => ({ id: t.id, name: t.id, description: t.hint, enabled: selected.has(t.id) }));
-    const commonIds = new Set(COMMON_NATIVE_TOOLS.map((t) => t.id));
-    for (const extra of nativeTools) if (!commonIds.has(extra)) list.push({ id: extra, name: extra, description: '自定义原生工具白名单', enabled: true });
+    const list: CapabilityToggleItem[] = COMMON_NATIVE_TOOLS.map((tool) => ({ id: tool.id, name: tool.id, description: tool.hint, enabled: selected.has(tool.id) }));
+    const commonIds = new Set(COMMON_NATIVE_TOOLS.map((tool) => tool.id));
+    for (const extra of nativeTools) if (!commonIds.has(extra)) list.push({ id: extra, name: extra, description: t('capabilities.customNativeToolDesc'), enabled: true });
     return list;
-  }, [nativeTools]);
+  }, [nativeTools, t]);
 
   const folded = useMemo(() => sortAndFoldCapabilities(items, query, expanded), [items, query, expanded]);
   const toggleTool = (id: string, enabled: boolean): void => {
-    if (!readOnly) onChange(enabled ? Array.from(new Set([...nativeTools, id])) : nativeTools.filter((t) => t !== id));
+    if (!readOnly) onChange(enabled ? Array.from(new Set([...nativeTools, id])) : nativeTools.filter((item) => item !== id));
   };
 
   return (
@@ -182,15 +190,15 @@ function NativeToolsCapabilityGroup({ nativeTools, query, readOnly, onChange }: 
               <div className="mbot-cindy-cap-row__title mbot-cindy-cap-row__title--mono">{tool.name}</div>
               <div className="mbot-cindy-cap-row__desc">{tool.description}</div>
             </div>
-            <Switch checked={tool.enabled} disabled={readOnly} ariaLabel={`启用工具 ${tool.name}`} onCheckedChange={(v) => toggleTool(tool.id, v)} />
+            <Switch checked={tool.enabled} disabled={readOnly} ariaLabel={t('capabilities.enableToolAria', { name: tool.name })} onCheckedChange={(v) => toggleTool(tool.id, v)} />
           </div>
         ))}
       </div>
       {folded.canToggleFold ? <CapabilityFoldButton expanded={expanded} hiddenCount={folded.hiddenCount} onToggle={() => setExpanded((v) => !v)} /> : null}
       {!readOnly ? (
         <div className="mbot-custom-tools-bar">
-          <Input size="sm" value={customInput} onChange={(e) => setCustomInput(e.target.value)} placeholder="添加自定义工具名 (如 invoke_subagent)…" aria-label="添加自定义工具名" />
-          <Button type="button" variant="secondary" size="sm" onClick={() => { const c = customInput.trim(); if (c) { toggleTool(c, true); setCustomInput(''); } }}>添加</Button>
+          <Input size="sm" value={customInput} onChange={(e) => setCustomInput(e.target.value)} placeholder={t('capabilities.customToolPlaceholder')} aria-label={t('capabilities.customToolAria')} />
+          <Button type="button" variant="secondary" size="sm" onClick={() => { const c = customInput.trim(); if (c) { toggleTool(c, true); setCustomInput(''); } }}>{t('model.add')}</Button>
         </div>
       ) : null}
     </div>
@@ -200,7 +208,7 @@ function NativeToolsCapabilityGroup({ nativeTools, query, readOnly, onChange }: 
 function matchesMbotControlQuery(query: string): boolean {
   const clean = query.trim().toLowerCase();
   if (!clean) return true;
-  return 'mbot-control mbot 管理控制面 控制面 创建伙伴 修改配置 派发对话 高权限'.includes(clean);
+  return i18n.t('partners:capabilities.mbotControlSearchKeywords').toLowerCase().includes(clean);
 }
 
 function MbotControlCapabilityGroup({ draft, query, readOnly, onPatch }: {
@@ -209,30 +217,31 @@ function MbotControlCapabilityGroup({ draft, query, readOnly, onPatch }: {
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   if (!matchesMbotControlQuery(query)) return null;
   return (
     <div className="mbot-pedit-section" data-testid="partner-cap-mbot-control">
       <div className="mbot-pedit-section__head">
         <div className="mbot-pedit-section__title-wrap">
-          <span className="mbot-pedit-section__title">控制面与编排能力</span>
-          <Badge tone="warn" size="xs">高权限 · 仅默认对 @default 开启</Badge>
+          <span className="mbot-pedit-section__title">{t('capabilities.mbotControlTitle')}</span>
+          <Badge tone="warn" size="xs">{t('capabilities.mbotControlBadge')}</Badge>
         </div>
       </div>
       <div className="mbot-cindy-cap-row">
         <div className="mbot-cindy-cap-row__info">
           <div className="mbot-cindy-cap-row__title">
-            <span>MBot 管理控制面 (创建伙伴 / 修改配置 / 派发对话)</span>
+            <span>{t('capabilities.mbotControlRowTitle')}</span>
             <span className="mbot-cindy-cap-row__id">@mbot-control</span>
           </div>
           <div className="mbot-cindy-cap-row__desc mbot-cindy-cap-row__desc--wrap">
-            受管子 Harness 强制禁用；不暴露权限审批或明文密钥
+            {t('capabilities.mbotControlRowDesc')}
           </div>
         </div>
         <div className="mbot-cindy-cap-row__actions">
           <Switch
             checked={draft.mbotControlEnabled}
             disabled={readOnly}
-            ariaLabel="启用 MBot 管理控制面"
+            ariaLabel={t('capabilities.mbotControlAria')}
             onCheckedChange={(checked) => onPatch({ mbotControlEnabled: checked })}
           />
         </div>
@@ -246,6 +255,7 @@ export function PartnerCapabilitiesSubpage({ draft, readOnly, onPatch }: {
   readonly readOnly: boolean;
   readonly onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   const skillsLen = useDaemonStore((s) => s.capabilities.skills.length + (s.capabilities.botSkills?.length ?? 0));
   const [query, setQuery] = useState('');
 
@@ -258,10 +268,10 @@ export function PartnerCapabilitiesSubpage({ draft, readOnly, onPatch }: {
       <Input
         size="sm"
         value={query}
-        placeholder="搜索技能包、原生工具或控制面…"
-        aria-label="搜索伙伴能力"
+        placeholder={t('capabilities.searchPlaceholder')}
+        aria-label={t('capabilities.searchAria')}
         leading={<Search size={13} style={{ color: 'var(--text-tertiary)' }} />}
-        trailing={query ? <Button type="button" variant="ghost" size="xs" iconOnly aria-label="清空能力搜索" onClick={() => setQuery('')}><X size={12} /></Button> : null}
+        trailing={query ? <Button type="button" variant="ghost" size="xs" iconOnly aria-label={t('capabilities.clearSearchAria')} onClick={() => setQuery('')}><X size={12} /></Button> : null}
         onChange={(e) => setQuery(e.target.value)}
       />
       <MbotControlCapabilityGroup draft={draft} query={query} readOnly={readOnly} onPatch={onPatch} />

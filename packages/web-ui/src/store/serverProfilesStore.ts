@@ -5,6 +5,7 @@
  * Prerequisites: React 19 (useSyncExternalStore), Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
 import { useSyncExternalStore } from 'react';
+import { i18n } from '../i18n/index.ts';
 
 export const SERVER_PROFILES_STORAGE_KEY = 'mbot.serverProfiles.v1';
 export const LOCAL_SERVER_ID = 'local';
@@ -78,22 +79,22 @@ export function normalizeServerUrl(raw: string): string {
 export function validateServerUrl(raw: string): ServerUrlValidationResult {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { valid: false, error: '请输入服务端 HTTP 地址。' };
+    return { valid: false, error: i18n.t('workspace:store.serverUrlRequired') };
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { valid: false, error: '请输入有效的 http:// 或 https:// 地址。' };
+    return { valid: false, error: i18n.t('workspace:store.serverUrlInvalid') };
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { valid: false, error: '仅支持 http:// 或 https:// 协议。' };
+    return { valid: false, error: i18n.t('workspace:store.serverUrlProtocol') };
   }
   if (!parsed.hostname) {
-    return { valid: false, error: '服务端地址缺少主机名或 IP。' };
+    return { valid: false, error: i18n.t('workspace:store.serverUrlNoHost') };
   }
   if (parsed.username || parsed.password) {
-    return { valid: false, error: '请勿在地址中嵌入用户名或密码，请使用下方访问密码输入框。' };
+    return { valid: false, error: i18n.t('workspace:store.serverUrlNoCreds') };
   }
   return { valid: true, url: normalizeServerUrl(parsed.toString()) };
 }

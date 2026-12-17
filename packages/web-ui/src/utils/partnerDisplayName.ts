@@ -4,6 +4,8 @@
  * Exports/Usage: Export resolvePartnerDisplayName and formatPartnerNamesList from '../../utils/partnerDisplayName.ts'.
  * Prerequisites: Node >= 22.18.0 ESM (erasableSyntaxOnly: true), zero DOM/React dependencies.
  */
+import { i18n } from '../i18n/index.ts';
+
 export interface PartnerNameLike {
   readonly partnerId: string;
   readonly name?: string | null;
@@ -11,11 +13,11 @@ export interface PartnerNameLike {
 
 const DEFAULT_PARTNER_ALIASES = new Set(['default', 'main', 'antigravity']);
 const LEGACY_DEFAULT_PARTNER_NAMES = new Set([
-  'antigravity 原生主代理',
-  'antigravity 原生主代理 (main agent)',
-  'antigravity 主代理',
-  'claude code 主代理',
-  'claude 主代理',
+  'antigravity 原生主代理', // i18n-ignore
+  'antigravity 原生主代理 (main agent)', // i18n-ignore
+  'antigravity 主代理', // i18n-ignore
+  'claude code 主代理', // i18n-ignore
+  'claude 主代理', // i18n-ignore
 ]);
 
 function isDefaultAlias(id: string): boolean {
@@ -46,5 +48,5 @@ export function formatPartnerNamesList(
   partnerIds: readonly string[],
   partners?: readonly PartnerNameLike[],
 ): string {
-  return partnerIds.map((id) => resolvePartnerDisplayName(id, partners)).filter(Boolean).join('、');
+  return partnerIds.map((id) => resolvePartnerDisplayName(id, partners)).filter(Boolean).join(i18n.t('workspace:utils.listSeparator'));
 }

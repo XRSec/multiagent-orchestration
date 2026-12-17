@@ -4,6 +4,7 @@
  * Exports/Usage: Export collectAttentionItems, blockingCount, totalCount, pickNextAttentionItem, filterAttentionItems, and attention types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ./attentionInboxCollectors.ts.
  */
+import { compareLocaleText, i18n } from '../../i18n/index.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 import {
   ATTENTION_PRIORITY,
@@ -36,10 +37,22 @@ export interface AttentionFilterTab {
   readonly label: string;
 }
 
+function createFilterTab(
+  id: AttentionFilterMode,
+  key: 'all' | 'pendingPermission' | 'alertsUnread',
+): AttentionFilterTab {
+  return {
+    id,
+    get label() {
+      return i18n.t(`partners:attention.filters.${key}`);
+    },
+  };
+}
+
 export const ATTENTION_FILTER_TABS: readonly AttentionFilterTab[] = [
-  { id: 'all', label: '全部' },
-  { id: 'pending_permission', label: '待审批' },
-  { id: 'alerts_unread', label: '异常与未读' },
+  createFilterTab('all', 'all'),
+  createFilterTab('pending_permission', 'pendingPermission'),
+  createFilterTab('alerts_unread', 'alertsUnread'),
 ];
 
 export interface AttentionInboxSummary {
@@ -66,7 +79,7 @@ export function collectAttentionItems(state: AttentionSourceState): AttentionIte
   return items.sort((a, b) => {
     if (a.priority !== b.priority) return a.priority - b.priority;
     if (a.timestampMs !== b.timestampMs) return b.timestampMs - a.timestampMs;
-    return a.id.localeCompare(b.id);
+    return compareLocaleText(a.id, b.id);
   });
 }
 

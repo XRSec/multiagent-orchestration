@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ./workspaceHubStore.ts.
  */
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Activity,
   Cpu,
@@ -58,27 +59,27 @@ export interface RightSidebarTabBarProps {
 
 interface TabMeta {
   readonly id: RightSidebarTabId;
-  readonly label: string;
-  readonly menuLabel: string;
+  readonly labelKey: string;
+  readonly menuLabelKey: string;
   readonly Icon: ComponentType<{ size?: number; className?: string; 'aria-hidden'?: boolean }>;
 }
 
 const TAB_METAS: readonly TabMeta[] = [
-  { id: 'files', label: '文件', menuLabel: '文件浏览器', Icon: FolderSearch },
-  { id: 'diff', label: '变更', menuLabel: '代码变更 (Diff)', Icon: FileDiff },
-  { id: 'tasks', label: '任务', menuLabel: '后台任务', Icon: Activity },
-  { id: 'blackboard', label: '黑板', menuLabel: '群组黑板', Icon: Layers },
-  { id: 'thread', label: '话题', menuLabel: '话题讨论', Icon: MessagesSquare },
-  { id: 'expert', label: '专家模式', menuLabel: '专家模式', Icon: Cpu },
-  { id: 'btw', label: '侧边追问', menuLabel: '侧边追问', Icon: MessageCircleQuestion },
-  { id: 'terminal', label: '终端', menuLabel: '集成终端', Icon: Terminal },
+  { id: 'files', labelKey: 'hub.tabFilesShort', menuLabelKey: 'hub.tabFilesMenu', Icon: FolderSearch },
+  { id: 'diff', labelKey: 'hub.tabDiffShort', menuLabelKey: 'hub.tabDiffMenu', Icon: FileDiff },
+  { id: 'tasks', labelKey: 'hub.tabTasksShort', menuLabelKey: 'hub.tabTasksMenu', Icon: Activity },
+  { id: 'blackboard', labelKey: 'hub.tabBlackboardShort', menuLabelKey: 'hub.tabBlackboardMenu', Icon: Layers },
+  { id: 'thread', labelKey: 'hub.tabThreadShort', menuLabelKey: 'hub.tabThreadMenu', Icon: MessagesSquare },
+  { id: 'expert', labelKey: 'hub.tabExpertMenu', menuLabelKey: 'hub.tabExpertMenu', Icon: Cpu },
+  { id: 'btw', labelKey: 'hub.tabBtwMenu', menuLabelKey: 'hub.tabBtwMenu', Icon: MessageCircleQuestion },
+  { id: 'terminal', labelKey: 'hub.tabTerminalShort', menuLabelKey: 'hub.tabTerminalMenu', Icon: Terminal },
 ];
 
 const TAB_META_MAP = new Map<RightSidebarTabId, TabMeta>(TAB_METAS.map((item) => [item.id, item]));
 
-const TAB_DISPLAY_LABELS: Partial<Record<RightSidebarTabId, string>> = {
-  expert: '专家',
-  btw: '追问',
+const TAB_DISPLAY_LABEL_KEYS: Partial<Record<RightSidebarTabId, string>> = {
+  expert: 'hub.tabExpertShort',
+  btw: 'hub.tabBtwShort',
 };
 
 function getVisibleTabIds(
@@ -142,10 +143,13 @@ interface FlatTabItemProps {
 }
 
 function FlatTabItem({ tabId, active, badgeCount, badgePulse, onSelect, onClose }: FlatTabItemProps) {
+  const { t } = useTranslation('workspace');
   const meta = TAB_META_MAP.get(tabId);
   if (!meta) return null;
   const Icon = meta.Icon;
-  const displayLabel = TAB_DISPLAY_LABELS[tabId] ?? meta.label;
+  const metaLabel = t(meta.labelKey as never);
+  const menuLabel = t(meta.menuLabelKey as never);
+  const displayLabel = TAB_DISPLAY_LABEL_KEYS[tabId] ? t(TAB_DISPLAY_LABEL_KEYS[tabId] as never) : metaLabel;
 
   return (
     <div className={`mbot-rs-tab${active ? ' mbot-rs-tab--active' : ''}`}>
@@ -154,8 +158,8 @@ function FlatTabItem({ tabId, active, badgeCount, badgePulse, onSelect, onClose 
         role="tab"
         aria-selected={active}
         tabIndex={active ? 0 : -1}
-        title={meta.menuLabel}
-        aria-label={meta.menuLabel}
+        title={menuLabel}
+        aria-label={menuLabel}
         className="mbot-rs-tab__trigger"
         data-testid={`right-sidebar-tab-${tabId}`}
         onClick={onSelect}
@@ -169,8 +173,8 @@ function FlatTabItem({ tabId, active, badgeCount, badgePulse, onSelect, onClose 
       <button
         type="button"
         className="mbot-rs-tab__close"
-        aria-label={`关闭${meta.label}`}
-        title={`关闭${meta.label}`}
+        aria-label={t('hub.closeTabAria', { label: metaLabel })}
+        title={t('hub.closeTabAria', { label: metaLabel })}
         data-testid={`right-sidebar-tab-close-${tabId}`}
         onClick={(e) => { e.stopPropagation(); onClose(); }}
       >
@@ -181,6 +185,7 @@ function FlatTabItem({ tabId, active, badgeCount, badgePulse, onSelect, onClose 
 }
 
 function AddMenuOption({ meta, onPick }: { meta: TabMeta; onPick: (id: RightSidebarTabId) => void }) {
+  const { t } = useTranslation('workspace');
   const Icon = meta.Icon;
   return (
     <button
@@ -192,7 +197,7 @@ function AddMenuOption({ meta, onPick }: { meta: TabMeta; onPick: (id: RightSide
     >
       <span className="mbot-rs-dropdown__lead">
         <Icon size={13} aria-hidden={true} />
-        <span>{meta.menuLabel}</span>
+        <span>{t(meta.menuLabelKey as never)}</span>
       </span>
     </button>
   );
@@ -205,6 +210,7 @@ function RightSidebarAddMenu({
   availableTabs: readonly TabMeta[];
   onAddTab?: (tab: RightSidebarTabId) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const { open, setOpen } = useDismissibleMenu(wrapRef);
   if (availableTabs.length === 0) return null;
@@ -214,8 +220,8 @@ function RightSidebarAddMenu({
       <button
         type="button"
         className="mbot-rs-icon-btn mbot-rs-add-btn"
-        aria-label="添加面板"
-        title="添加面板"
+        aria-label={t('hub.addPanel')}
+        title={t('hub.addPanel')}
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid="right-sidebar-add-tab-btn"
@@ -224,7 +230,7 @@ function RightSidebarAddMenu({
         <Plus size={14} aria-hidden="true" />
       </button>
       {open ? (
-        <div className="mbot-rs-dropdown mbot-rs-add-menu" role="menu" aria-label="添加面板" data-testid="right-sidebar-add-menu">
+        <div className="mbot-rs-dropdown mbot-rs-add-menu" role="menu" aria-label={t('hub.addPanel')} data-testid="right-sidebar-add-menu">
           {availableTabs.map((meta) => (
             <AddMenuOption key={meta.id} meta={meta} onPick={(id) => { onAddTab?.(id); setOpen(false); }} />
           ))}
@@ -243,13 +249,14 @@ function TopBarActions({
   onToggleMaximize: () => void;
   onClosePanel: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-rs-topbar__actions">
       <button
         type="button"
         className={`mbot-rs-icon-btn${maximized ? ' mbot-rs-icon-btn--active mbot-rs-restore-btn' : ''}`}
-        aria-label={maximized ? '退出最大化' : '最大化右侧栏'}
-        title={maximized ? '退出最大化 / 还原' : '最大化'}
+        aria-label={maximized ? t('hub.exitMaximize') : t('hub.maximizeSidebar')}
+        title={maximized ? t('hub.exitMaximizeTitle') : t('hub.maximize')}
         aria-pressed={maximized}
         data-testid="right-sidebar-maximize-btn"
         onClick={onToggleMaximize}
@@ -257,7 +264,7 @@ function TopBarActions({
         {maximized ? (
           <>
             <Minimize2 size={13} aria-hidden="true" />
-            <span className="mbot-rs-restore-btn__label">还原</span>
+            <span className="mbot-rs-restore-btn__label">{t('hub.restore')}</span>
           </>
         ) : (
           <Maximize2 size={14} aria-hidden="true" />
@@ -266,8 +273,8 @@ function TopBarActions({
       <button
         type="button"
         className="mbot-rs-icon-btn"
-        aria-label="关闭右侧栏"
-        title="关闭右侧栏"
+        aria-label={t('hub.closeRightSidebar')}
+        title={t('hub.closeRightSidebar')}
         data-testid="right-sidebar-close-btn"
         onClick={onClosePanel}
       >
@@ -278,12 +285,13 @@ function TopBarActions({
 }
 
 function CollapsedAlertDot() {
+  const { t } = useTranslation('workspace');
   return (
     <span
       className="mbot-rs-alert-dot"
       data-testid="collapsed-sidebar-alert-dot"
       role="status"
-      aria-label="侧栏有待处理提醒"
+      aria-label={t('hub.collapsedAlertAria')}
       style={{ position: 'absolute', top: '4px', right: '4px', width: '7px', height: '7px', borderRadius: 'var(--radius-full)', backgroundColor: 'var(--status-warn)', pointerEvents: 'none' }}
     />
   );
@@ -296,6 +304,7 @@ function MaximizedHubExpandButton({
   maximized: boolean;
   alertInput: CollapsedSidebarAlertInput;
 }) {
+  const { t } = useTranslation('workspace');
   const { isMobile } = useMobileNav();
   const peek = useSidebarPeekContext();
   const storeCollapsed = useDaemonStore((s) => s.sidebarCollapsed);
@@ -310,7 +319,7 @@ function MaximizedHubExpandButton({
     ...alertInput,
     pendingApprovals: alertInput.pendingApprovals ?? storePendingApprovals,
   });
-  const label = hasAlert ? '展开侧栏 (⌘\\) · 有待处理提醒' : '展开侧栏 (⌘\\)';
+  const label = hasAlert ? t('hub.expandSidebarAlert') : t('hub.expandSidebar');
   return (
     <button
       type="button"
@@ -345,6 +354,7 @@ export function RightSidebarTabBar({
   onToggleMaximize,
   onClosePanel,
 }: RightSidebarTabBarProps) {
+  const { t } = useTranslation('workspace');
   const visibleTabIds = getVisibleTabIds(isGroupChat, openTabs, activeTab);
   const availableToAdd = getAvailableAddTabs(isGroupChat, visibleTabIds);
 
@@ -355,7 +365,7 @@ export function RightSidebarTabBar({
           maximized={maximized}
           alertInput={{ unreadTerminal, pendingApprovals, hasTurnDiff, activeBgTasks: runningTaskCount }}
         />
-        <div className="mbot-rs-tabs" role="tablist" aria-label="右侧栏面板">
+        <div className="mbot-rs-tabs" role="tablist" aria-label={t('hub.tabsAria')}>
           {visibleTabIds.map((tabId) => (
             <FlatTabItem
               key={tabId}

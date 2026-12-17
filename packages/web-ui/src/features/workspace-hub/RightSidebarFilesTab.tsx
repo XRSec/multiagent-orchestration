@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/workspaceFilesClient.ts, ../file-viewer/index.ts.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Copy, FileCode2, FileSearch, FolderOpen, Loader2, Search, X } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { searchWorkspaceFiles, type WorkspaceFileSearchItem } from '../../api/workspaceFilesClient.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { formatFileSize, openFileViewer } from '../file-viewer/index.ts';
@@ -57,7 +59,7 @@ function useWorkspaceFileSearch(params: {
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
-          const msg = err instanceof Error ? err.message : '搜索工作区文件失败';
+          const msg = err instanceof Error ? err.message : i18n.t('workspace:files.searchFailed');
           setState({ loading: false, error: msg, files: [], resolvedCwd: cwd });
         });
     }, 180);
@@ -72,6 +74,7 @@ function useWorkspaceFileSearch(params: {
 }
 
 function FilesCwdBar({ cwd }: { cwd: string }) {
+  const { t } = useTranslation(['workspace', 'common']);
   const [copied, setCopied] = useState(false);
 
   const handleCopy = (): void => {
@@ -85,20 +88,20 @@ function FilesCwdBar({ cwd }: { cwd: string }) {
 
   return (
     <div className="mbot-rs-cwd-bar" data-testid="files-cwd-bar">
-      <div className="mbot-rs-cwd-bar__main" title={cwd || '未绑定工作目录'}>
+      <div className="mbot-rs-cwd-bar__main" title={cwd || t('workspace:hub.noCwdBound')}>
         <FolderOpen size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-        <span className="mbot-rs-cwd-bar__path">{cwd || '未绑定工作目录'}</span>
+        <span className="mbot-rs-cwd-bar__path">{cwd || t('workspace:hub.noCwdBound')}</span>
       </div>
       {cwd ? (
         <button
           type="button"
           className={`mbot-rs-cwd-bar__copy${copied ? ' mbot-rs-cwd-bar__copy--done' : ''}`}
-          aria-label={`复制工作目录 ${cwd}`}
+          aria-label={t('workspace:files.copyCwdAria', { cwd })}
           data-testid="files-cwd-copy-btn"
           onClick={handleCopy}
         >
           {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-          <span>{copied ? '已复制' : '复制'}</span>
+          <span>{copied ? t('common:copied') : t('common:copy')}</span>
         </button>
       ) : null}
     </div>
@@ -120,6 +123,7 @@ export function HubSearchInput({
   onChange: (value: string) => void;
   onClear: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-hub-search">
       <Search size={13} className="mbot-hub-search__icon" aria-hidden="true" />
@@ -133,7 +137,7 @@ export function HubSearchInput({
         onChange={(e) => onChange(e.target.value)}
       />
       {query ? (
-        <button type="button" className="mbot-hub-search__clear" aria-label="清空搜索" onClick={onClear}>
+        <button type="button" className="mbot-hub-search__clear" aria-label={t('files.clearSearchAria')} onClick={onClear}>
           <X size={12} aria-hidden="true" />
         </button>
       ) : null}
@@ -182,9 +186,10 @@ function FilesResultList({
   effectiveCwd: string;
   conversationId: string | null;
 }) {
-  const title = query.trim() ? `工作区文件 (${searchState.files.length})` : '最近工作区文件';
+  const { t } = useTranslation('workspace');
+  const title = query.trim() ? t('files.searchResultsTitle', { count: searchState.files.length }) : t('files.recentTitle');
   return (
-    <section className="mbot-hub-section" aria-label="工作区文件列表">
+    <section className="mbot-hub-section" aria-label={t('files.listAria')}>
       <header className="mbot-hub-section__header">
         <span className="mbot-hub-section__title">
           <FileSearch size={13} aria-hidden="true" />
@@ -194,7 +199,7 @@ function FilesResultList({
       </header>
       {searchState.error ? <div className="mbot-hub-error">{searchState.error}</div> : null}
       {!searchState.loading && !searchState.error && searchState.files.length === 0 ? (
-        <div className="mbot-hub-empty">{query.trim() ? '未找到匹配的工作区文件' : '当前工作区暂无可展示文件'}</div>
+        <div className="mbot-hub-empty">{query.trim() ? t('files.emptyMatched') : t('files.emptyNoFiles')}</div>
       ) : null}
       <div className="mbot-hub-files__list">
         {searchState.files.map((item) => (
@@ -212,6 +217,7 @@ export function RightSidebarFilesTab({
   conversationId,
   query,
 }: RightSidebarFilesTabProps) {
+  const { t } = useTranslation('workspace');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileSearch = useWorkspaceFileSearch({ enabled: active, baseUrl, cwd, conversationId, query });
   const effectiveCwd = fileSearch.resolvedCwd || cwd;
@@ -226,8 +232,8 @@ export function RightSidebarFilesTab({
       <HubSearchInput
         inputRef={inputRef}
         query={query}
-        placeholder="搜索工作区文件…"
-        ariaLabel="搜索工作区文件"
+        placeholder={t('files.searchPlaceholder')}
+        ariaLabel={t('files.searchAria')}
         onChange={setWorkspaceHubSearchQuery}
         onClear={() => { setWorkspaceHubSearchQuery(''); inputRef.current?.focus(); }}
       />

@@ -4,6 +4,7 @@
  * Exports/Usage: Export DaemonState, createInitialDaemonState, applyPendingPermissionsSnapshot, applyStreamEnvelope, and mergeConversationMessages.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../types/index.ts, and ./storage.ts.
  */
+import { compareLocaleText } from '../i18n/index.ts';
 import {
   createEmptyCapabilitiesSnapshot, createDefaultEnginesStatus, createDefaultModelsCatalog, createDefaultWorkbenchSettings, toScopeKey,
   type ActivePartnerTurn, type AgyPoolStrategy, type AntigravityAccountSummary, type AntigravityHeadlessLoginStatus, type BlackboardSnapshot, type CapabilitiesSnapshot, type ChatMessageRecord,
@@ -129,7 +130,7 @@ function compareTimestampsDesc(a: string, b: string): number {
   const ta = Date.parse(a);
   const tb = Date.parse(b);
   if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
-  return b.localeCompare(a);
+  return compareLocaleText(b, a);
 }
 
 export function sortConversationsDescending(list: readonly ConversationRecord[]): ConversationRecord[] {

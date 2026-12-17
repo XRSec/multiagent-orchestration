@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./expertCommandFormat.ts.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronRight, Copy, FolderGit2 } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, showToast } from '../../components/ui/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import type { HarnessLaunchCommand } from '../../types/index.ts';
@@ -22,14 +24,15 @@ function copyTextWithFeedback(text: string, onDone: () => void): void {
   void copyTextToClipboard(text).then((ok) => {
     if (!ok) return;
     onDone();
-    showToast({ kind: 'success', title: '已复制真实启动命令' });
+    showToast({ kind: 'success', title: i18n.t('workspace:expert.copiedCommandToast') });
   });
 }
 
 function LaunchEnvBadges({ envKeys }: { readonly envKeys: readonly string[] }) {
+  const { t } = useTranslation('workspace');
   if (envKeys.length === 0) return null;
   return (
-    <div className="mbot-expert-cmd__env" aria-label="脱敏环境变量键">
+    <div className="mbot-expert-cmd__env" aria-label={t('expert.envKeysAria')}>
       {envKeys.map((key) => (
         <Badge key={key} tone="outline" size="xs" mono>{key}</Badge>
       ))}
@@ -52,6 +55,7 @@ function CommandToolbar({
   readonly onTogglePrompt: () => void;
   readonly onCopy: () => void;
 }) {
+  const { t } = useTranslation(['workspace', 'common']);
   return (
     <div className="mbot-expert-cmd__toolbar">
       {hasCollapsiblePrompt ? (
@@ -62,7 +66,7 @@ function CommandToolbar({
           data-testid="expert-cmd-toggle-prompt"
         >
           {promptExpanded ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
-          <span>{promptExpanded ? '折叠 Prompt' : `展开完整 Prompt (${promptCharCount} 字符)`}</span>
+          <span>{promptExpanded ? t('workspace:expert.collapsePrompt') : t('workspace:expert.expandPrompt', { count: promptCharCount })}</span>
         </button>
       ) : (
         <span className="mbot-expert-cmd__label">SHELL</span>
@@ -74,7 +78,7 @@ function CommandToolbar({
         data-testid="expert-cmd-copy-btn"
       >
         {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-        <span>{copied ? '已复制' : '复制命令'}</span>
+        <span>{copied ? t('common:copied') : t('workspace:expert.copyCommand')}</span>
       </button>
     </div>
   );
@@ -82,16 +86,17 @@ function CommandToolbar({
 
 export function ExpertLaunchCommandCard({
   launchCommand,
-  emptyText = '尚未启动（发送消息后捕获真实启动命令）',
+  emptyText,
   testId,
 }: ExpertLaunchCommandCardProps) {
+  const { t } = useTranslation('workspace');
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
   if (!launchCommand) {
     return (
       <div className="mbot-expert-cmd__empty" data-testid={testId ? `${testId}-empty` : undefined}>
-        {emptyText}
+        {emptyText ?? t('expert.emptyLaunchCommand')}
       </div>
     );
   }

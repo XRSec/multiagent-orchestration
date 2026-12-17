@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ./attentionInboxModel.ts, ./AttentionInboxPopover.tsx.
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Bell } from 'lucide-react';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { focusNextAttentionItem } from './attentionInboxActions.ts';
@@ -105,6 +106,7 @@ function useAttentionStoreSummary(): AttentionInboxSummary {
 }
 
 function AttentionInboxBadge({ count, tone }: { readonly count: number; readonly tone: AttentionBadgeTone }) {
+  const { t } = useTranslation('partners');
   if (count <= 0) return null;
   const displayCount = count > 99 ? '99+' : String(count);
   return (
@@ -112,7 +114,7 @@ function AttentionInboxBadge({ count, tone }: { readonly count: number; readonly
       className={`mbot-attention-badge mbot-attention-badge--${tone}`}
       data-testid="attention-inbox-badge"
       data-tone={tone}
-      aria-label={`${count} 条待处理事项`}
+      aria-label={t('attention.badgeAria', { count })}
     >
       {displayCount}
     </span>
@@ -120,6 +122,7 @@ function AttentionInboxBadge({ count, tone }: { readonly count: number; readonly
 }
 
 export function AttentionInboxButton() {
+  const { t } = useTranslation('partners');
   const [open, setOpen] = useState(false);
   const [anchorRect, setAnchorRect] = useState<AttentionAnchorRect | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -143,7 +146,7 @@ export function AttentionInboxButton() {
         ref={buttonRef}
         type="button"
         className={`mbot-nav-row mbot-attention-nav-btn${open ? ' mbot-attention-nav-btn--active' : ''}`}
-        aria-label="待处理收件箱"
+        aria-label={t('attention.inboxTitle')}
         aria-expanded={open}
         aria-haspopup="dialog"
         data-testid="attention-inbox-button"
@@ -151,7 +154,7 @@ export function AttentionInboxButton() {
         onClick={handleToggle}
       >
         <Bell size={15} strokeWidth={1.8} className="mbot-nav-row__icon" aria-hidden="true" />
-        <span className="mbot-nav-row__label">待处理收件箱</span>
+        <span className="mbot-nav-row__label">{t('attention.inboxTitle')}</span>
         <kbd className="mbot-nav-row__kbd">⌘⇧.</kbd>
         <AttentionInboxBadge count={summary.totalCount} tone={tone} />
       </button>

@@ -11,7 +11,7 @@ import {
 } from './deepLinks.ts';
 import { parseMbotProtocolUrl } from './mbotProtocol.ts';
 
-export type WorkbenchLinkKindLabel = '会话' | '消息' | '过程' | '子代理' | '伴生理解';
+export type WorkbenchLinkKindLabel = '会话' | '消息' | '过程' | '子代理' | '伴生理解'; // i18n-ignore
 
 export interface ParsedInternalWorkbenchLink {
   readonly href: string;
@@ -52,11 +52,11 @@ function extractSearchFromHref(rawHref: string): string | null {
 }
 
 function resolveLinkKindLabel(deep: ParsedWorkbenchDeepLink): WorkbenchLinkKindLabel {
-  if (deep.isCompanion) return '伴生理解';
-  if (deep.subagentToolCallId || deep.managedRunId) return '子代理';
-  if (deep.process) return '过程';
-  if (deep.msgId) return '消息';
-  return '会话';
+  if (deep.isCompanion) return '伴生理解'; // i18n-ignore
+  if (deep.subagentToolCallId || deep.managedRunId) return '子代理'; // i18n-ignore
+  if (deep.process) return '过程'; // i18n-ignore
+  if (deep.msgId) return '消息'; // i18n-ignore
+  return '会话'; // i18n-ignore
 }
 
 function parseMbotChatWorkbenchLink(trimmed: string): ParsedInternalWorkbenchLink | null {

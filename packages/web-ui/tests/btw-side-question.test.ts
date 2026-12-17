@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { i18n } from '../src/i18n/index.ts';
 import { askConversationSideQuestion } from '../src/api/btwClient.ts';
 import { DaemonApiError } from '../src/api/daemonClient.ts';
 import {
@@ -312,14 +313,17 @@ test('RightSidebar btw wiring, composer /btw interception, and <= 500L file limi
   const composerModelSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/composer/composerModel.ts'), 'utf8');
   const useComposerSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/composer/useComposerState.ts'), 'utf8');
 
-  assert.match(tabBarSrc, /id:\s*'btw',\s*label:\s*'侧边追问',\s*menuLabel:\s*'侧边追问',\s*Icon:\s*MessageCircleQuestion/);
-  assert.match(emptyStateSrc, /id:\s*'btw',\s*label:\s*'侧边追问',\s*subtitle:\s*'',\s*Icon:\s*MessageCircleQuestion/);
+  assert.match(tabBarSrc, /id:\s*'btw',\s*labelKey:\s*'hub\.tabBtwMenu',\s*menuLabelKey:\s*'hub\.tabBtwMenu',\s*Icon:\s*MessageCircleQuestion/);
+  assert.equal(i18n.t('workspace:hub.tabBtwMenu'), '侧边追问');
+  assert.match(emptyStateSrc, /id:\s*'btw',\s*labelKey:\s*'hub\.tabBtwMenu',\s*Icon:\s*MessageCircleQuestion/);
   assert.match(hubPaneSrc, /<RightSidebarBtwTab/);
-  assert.match(btwTabSrc, /只读上下文 · 不入主历史/);
+  assert.match(btwTabSrc, /btw\.readOnlyPill/);
+  assert.equal(i18n.t('workspace:btw.readOnlyPill'), '只读上下文 · 不入主历史');
   assert.match(btwTabSrc, /data-testid="btw-model-select"/);
   assert.match(btwTabSrc, /<UnifiedModelSelector/);
   assert.match(btwTabSrc, /BtwQuestionCard/);
-  assert.match(btwComposerSrc, /顺便问一句（不进入主对话历史）…/);
+  assert.match(btwComposerSrc, /btw\.placeholderDefault/);
+  assert.equal(i18n.t('workspace:btw.placeholderDefault'), '顺便问一句（不进入主对话历史）…');
   assert.match(composerModelSrc, /export function parseBtwSlashSubmission/);
   assert.match(useComposerSrc, /tryDispatchBtwSlash/);
   assert.match(useComposerSrc, /openRightSidebarTab\('btw'\)/);

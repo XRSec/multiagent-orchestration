@@ -4,6 +4,7 @@
  * Exports/Usage: Export TerminalSubTabStrip and TerminalSubTabStripProps from './TerminalSubTabStrip.tsx'.
  * Prerequisites: React 19, lucide-react, ../../types/terminal.ts, ./terminalTheme.ts.
  */
+import { useTranslation } from 'react-i18next';
 import { Columns2, Eraser, FolderOpen, Keyboard, Plus, RotateCw, Rows2, Search, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import type { TerminalShellInfo, TerminalTabRecord } from '../../types/terminal.ts';
 import type { TerminalSplitMode } from './terminalPreferences.ts';
@@ -45,11 +46,12 @@ function getStatusDotClass(tab: TerminalTabRecord): string {
 }
 
 function SubTabProgressBar({ tabId, progress }: { tabId: string; progress: TerminalTabRecord['session']['progress'] }) {
+  const { t } = useTranslation('workspace');
   if (!progress || progress.state === 'hidden') return null;
   const pct = progress.state === 'indeterminate' ? '45%' : `${progress.progress ?? 100}%`;
   const suffix = progress.progress !== null ? ` (${progress.progress}%)` : '';
   return (
-    <span className="mbot-term-subtab__progress" title={`进度: ${progress.state}${suffix}`} data-testid={`terminal-progress-${tabId}`}>
+    <span className="mbot-term-subtab__progress" title={t('terminal.progressTitle', { state: progress.state, suffix })} data-testid={`terminal-progress-${tabId}`}>
       <span className={`mbot-term-subtab__progress-fill mbot-term-subtab__progress-fill--${progress.state}`} style={{ width: pct }} />
     </span>
   );
@@ -68,6 +70,7 @@ function SubTabItem({
   onSelect: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const label = tab.session.title.trim() || `${tab.session.shellName} ${index + 1}`;
   const displayCwd = tab.session.liveCwd ?? tab.session.cwd;
   return (
@@ -75,9 +78,9 @@ function SubTabItem({
       <button type="button" className="mbot-term-subtab__btn" title={`${label} · ${displayCwd}`} onClick={onSelect}>
         <span className={getStatusDotClass(tab)} aria-hidden="true" />
         <span className="mbot-term-subtab__label">{label}</span>
-        {tab.hasUnreadActivity ? <span className="mbot-term-subtab__unread" aria-label="有新输出" data-testid={`terminal-unread-${tab.session.id}`} /> : null}
+        {tab.hasUnreadActivity ? <span className="mbot-term-subtab__unread" aria-label={t('terminal.unreadActivity')} data-testid={`terminal-unread-${tab.session.id}`} /> : null}
       </button>
-      <button type="button" className="mbot-term-subtab__close" aria-label={`关闭终端 ${label}`} onClick={onClose}>
+      <button type="button" className="mbot-term-subtab__close" aria-label={t('terminal.closeTerminalAria', { label })} onClick={onClose}>
         <X size={11} aria-hidden="true" />
       </button>
       <SubTabProgressBar tabId={tab.session.id} progress={tab.session.progress} />
@@ -86,31 +89,32 @@ function SubTabItem({
 }
 
 function TerminalActionButtons(p: Pick<TerminalSubTabStripProps, 'activeRecord' | 'searchOpen' | 'touchBarForced' | 'splitMode' | 'prefsOpen' | 'onRestartActive' | 'onClearActive' | 'onToggleSearch' | 'onToggleTouchBar' | 'onCycleSplitMode' | 'onTogglePrefs'>) {
+  const { t } = useTranslation('workspace');
   const SplitIcon = p.splitMode === 'vertical' ? Rows2 : Columns2;
   return (
     <div className="mbot-term-actions">
       {p.activeRecord?.session.useSafeRmShim ? (
-        <span className="mbot-term-safe-rm" title="已启用 T80 Safe rm 保护垫片" data-testid="terminal-safe-rm-badge">
+        <span className="mbot-term-safe-rm" title={t('terminal.safeRmTooltip')} data-testid="terminal-safe-rm-badge">
           <ShieldCheck size={11} aria-hidden="true" />
           <span className="mbot-term-safe-rm__text">Safe rm</span>
         </span>
       ) : null}
-      <button type="button" className="mbot-term-icon-btn" aria-label="重启终端" title="重启当前终端" disabled={!p.activeRecord} data-testid="terminal-restart-btn" onClick={p.onRestartActive}>
+      <button type="button" className="mbot-term-icon-btn" aria-label={t('terminal.restartTerminal')} title={t('terminal.restartCurrent')} disabled={!p.activeRecord} data-testid="terminal-restart-btn" onClick={p.onRestartActive}>
         <RotateCw size={13} aria-hidden="true" />
       </button>
-      <button type="button" className="mbot-term-icon-btn" aria-label="清屏" title="清屏" disabled={!p.activeRecord} data-testid="terminal-clear-btn" onClick={p.onClearActive}>
+      <button type="button" className="mbot-term-icon-btn" aria-label={t('terminal.clearScreen')} title={t('terminal.clearScreen')} disabled={!p.activeRecord} data-testid="terminal-clear-btn" onClick={p.onClearActive}>
         <Eraser size={13} aria-hidden="true" />
       </button>
-      <button type="button" className={`mbot-term-icon-btn${p.searchOpen ? ' mbot-term-icon-btn--active' : ''}`} aria-label="搜索终端输出" title="搜索终端输出" disabled={!p.activeRecord} data-testid="terminal-search-toggle-btn" onClick={p.onToggleSearch}>
+      <button type="button" className={`mbot-term-icon-btn${p.searchOpen ? ' mbot-term-icon-btn--active' : ''}`} aria-label={t('terminal.searchAria')} title={t('terminal.searchAria')} disabled={!p.activeRecord} data-testid="terminal-search-toggle-btn" onClick={p.onToggleSearch}>
         <Search size={13} aria-hidden="true" />
       </button>
-      <button type="button" className={`mbot-term-icon-btn${p.splitMode !== 'single' ? ' mbot-term-icon-btn--active' : ''}`} aria-label="切换分屏布局" title={`分屏模式: ${p.splitMode}`} data-testid="terminal-split-toggle-btn" onClick={p.onCycleSplitMode}>
+      <button type="button" className={`mbot-term-icon-btn${p.splitMode !== 'single' ? ' mbot-term-icon-btn--active' : ''}`} aria-label={t('terminal.toggleSplit')} title={t('terminal.splitModeTitle', { mode: p.splitMode })} data-testid="terminal-split-toggle-btn" onClick={p.onCycleSplitMode}>
         <SplitIcon size={13} aria-hidden="true" />
       </button>
-      <button type="button" className={`mbot-term-icon-btn${p.touchBarForced ? ' mbot-term-icon-btn--active' : ''}`} aria-label="切换快捷按键栏" title="切换快捷按键栏" data-testid="terminal-touchbar-toggle-btn" onClick={p.onToggleTouchBar}>
+      <button type="button" className={`mbot-term-icon-btn${p.touchBarForced ? ' mbot-term-icon-btn--active' : ''}`} aria-label={t('terminal.toggleTouchBar')} title={t('terminal.toggleTouchBar')} data-testid="terminal-touchbar-toggle-btn" onClick={p.onToggleTouchBar}>
         <Keyboard size={13} aria-hidden="true" />
       </button>
-      <button type="button" className={`mbot-term-icon-btn${p.prefsOpen ? ' mbot-term-icon-btn--active' : ''}`} aria-label="终端偏好设置" title="终端偏好设置" data-testid="terminal-prefs-toggle-btn" onClick={p.onTogglePrefs}>
+      <button type="button" className={`mbot-term-icon-btn${p.prefsOpen ? ' mbot-term-icon-btn--active' : ''}`} aria-label={t('terminal.prefsTitle')} title={t('terminal.prefsTitle')} data-testid="terminal-prefs-toggle-btn" onClick={p.onTogglePrefs}>
         <SlidersHorizontal size={13} aria-hidden="true" />
       </button>
     </div>
@@ -118,17 +122,18 @@ function TerminalActionButtons(p: Pick<TerminalSubTabStripProps, 'activeRecord' 
 }
 
 function TerminalRepoShellPicker(p: Pick<TerminalSubTabStripProps, 'repoOptions' | 'selectedCwd' | 'shells' | 'selectedShellId' | 'onCwdChange' | 'onShellChange'>) {
+  const { t } = useTranslation('workspace');
   if (p.repoOptions.length <= 1 && p.shells.length <= 1) return null;
   return (
     <div className="mbot-term-cwd-row">
       <FolderOpen size={12} aria-hidden="true" />
       {p.repoOptions.length > 0 ? (
-        <select className="mbot-term-select" aria-label="选择终端工作目录" data-testid="terminal-cwd-select" value={p.selectedCwd} onChange={(e) => p.onCwdChange(e.target.value)}>
+        <select className="mbot-term-select" aria-label={t('terminal.selectCwdAria')} data-testid="terminal-cwd-select" value={p.selectedCwd} onChange={(e) => p.onCwdChange(e.target.value)}>
           {p.repoOptions.map((dir) => <option key={dir} value={dir} title={dir}>{formatTerminalRepoLabel(dir)}</option>)}
         </select>
       ) : null}
       {p.shells.length > 1 ? (
-        <select className="mbot-term-select mbot-term-select--shell" aria-label="选择 Shell" data-testid="terminal-shell-select" value={p.selectedShellId} onChange={(e) => p.onShellChange(e.target.value)}>
+        <select className="mbot-term-select mbot-term-select--shell" aria-label={t('terminal.selectShellAria')} data-testid="terminal-shell-select" value={p.selectedShellId} onChange={(e) => p.onShellChange(e.target.value)}>
           {p.shells.map((sh) => <option key={sh.id} value={sh.id}>{sh.name}</option>)}
         </select>
       ) : null}
@@ -137,10 +142,11 @@ function TerminalRepoShellPicker(p: Pick<TerminalSubTabStripProps, 'repoOptions'
 }
 
 export function TerminalSubTabStrip(p: TerminalSubTabStripProps) {
+  const { t } = useTranslation('workspace');
   return (
     <>
       <div className="mbot-term-strip">
-        <div className="mbot-term-tabs" role="tablist" aria-label="终端会话标签">
+        <div className="mbot-term-tabs" role="tablist" aria-label={t('terminal.tabListAria')}>
           {p.tabs.map((tab, idx) => (
             <SubTabItem
               key={tab.session.id} tab={tab} index={idx} active={tab.session.id === p.activeTerminalId}
@@ -148,7 +154,7 @@ export function TerminalSubTabStrip(p: TerminalSubTabStripProps) {
             />
           ))}
         </div>
-        <button type="button" className="mbot-term-icon-btn" aria-label="新建终端" title="新建终端" disabled={p.creating} data-testid="terminal-new-btn" onClick={p.onCreateTab}>
+        <button type="button" className="mbot-term-icon-btn" aria-label={t('terminal.newTerminal')} title={t('terminal.newTerminal')} disabled={p.creating} data-testid="terminal-new-btn" onClick={p.onCreateTab}>
           <Plus size={14} aria-hidden="true" />
         </button>
         <TerminalActionButtons

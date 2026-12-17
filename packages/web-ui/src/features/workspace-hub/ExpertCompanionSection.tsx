@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../api/companionClient.ts, ../../api/expertRuntimeClient.ts, ../../components/ui/index.ts, ../../store/daemonStore.ts.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { FileCode2, RefreshCw, Sparkles } from 'lucide-react';
+import { formatLocaleTime, i18n } from '../../i18n/index.ts';
 import {
   computeCompanionTokenProgress,
   DEFAULT_COMPANION_TOKEN_WATERMARK,
@@ -53,7 +55,7 @@ function digestTone(tag: 'G' | 'W' | 'S' | 'U'): BadgeTone {
 function formatEntryClock(iso: string): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso;
-  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return formatLocaleTime(ms, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) || iso;
 }
 
 function useCompanionDistillToggle(input: {
@@ -86,7 +88,7 @@ function useCompanionDistillToggle(input: {
       onRefresh();
     } catch (err) {
       setMode(prevMode);
-      setToggleError(err instanceof Error ? err.message : '切换伴生开关失败');
+      setToggleError(err instanceof Error ? err.message : i18n.t('workspace:expert.toggleDistillFailed'));
     } finally {
       setToggling(false);
     }
@@ -100,6 +102,7 @@ function CompanionMeterBlock({
 }: {
   readonly companion: ConversationExpertRuntimeSnapshot['companion'];
 }) {
+  const { t } = useTranslation('workspace');
   const { session } = companion;
   const meter = computeCompanionTokenProgress(
     session.cumulativeTokens,
@@ -108,7 +111,7 @@ function CompanionMeterBlock({
   return (
     <div className="mbot-expert-meter">
       <div className="mbot-expert-meter__head">
-        <span>伴生上下文水位 (80K 阈值)</span>
+        <span>{t('expert.watermarkLabel')}</span>
         <span className="mbot-expert-mono" data-testid="expert-companion-tokens">
           {meter.label} ({meter.percent}%)
         </span>
@@ -127,9 +130,9 @@ function CompanionMeterBlock({
       </div>
       {session.daemonSessionId || session.externalSessionId ? (
         <div className="mbot-expert-kv">
-          {session.daemonSessionId ? <span>会话 {session.daemonSessionId.slice(0, 14)}</span> : null}
-          {session.externalSessionId ? <span>外部 {session.externalSessionId.slice(0, 14)}</span> : null}
-          {session.updatedAt ? <span>更新 {formatEntryClock(session.updatedAt)}</span> : null}
+          {session.daemonSessionId ? <span>{t('expert.sessionShort', { id: session.daemonSessionId.slice(0, 14) })}</span> : null}
+          {session.externalSessionId ? <span>{t('expert.externalShort', { id: session.externalSessionId.slice(0, 14) })}</span> : null}
+          {session.updatedAt ? <span>{t('expert.updatedShort', { time: formatEntryClock(session.updatedAt) })}</span> : null}
         </div>
       ) : null}
     </div>
@@ -137,14 +140,15 @@ function CompanionMeterBlock({
 }
 
 function CompanionDigestChips({ digests }: { readonly digests: readonly BlackboardDigestRecord[] }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-expert-subblock">
       <div className="mbot-expert-subblock__head">
-        <span>活跃黑板摘要 (S-* / U-* / W-* / G-*)</span>
+        <span>{t('expert.digestsTitle')}</span>
         <span className="mbot-expert-mono">{digests.length}</span>
       </div>
       {digests.length === 0 ? (
-        <div className="mbot-expert-muted">暂无活跃黑板摘要</div>
+        <div className="mbot-expert-muted">{t('expert.noDigests')}</div>
       ) : (
         <div className="mbot-expert-digests">
           {digests.map((digest) => (
@@ -176,6 +180,7 @@ function CompanionIntentTagList({ tags }: { readonly tags: readonly StructuredIn
 }
 
 function CompanionTouchedFilesList({ files }: { readonly files: readonly string[] }) {
+  const { t } = useTranslation('workspace');
   const [expanded, setExpanded] = useState(false);
   if (files.length === 0) return null;
   const hiddenCount = Math.max(0, files.length - COMPANION_FILES_FOLD_LIMIT);
@@ -204,7 +209,7 @@ function CompanionTouchedFilesList({ files }: { readonly files: readonly string[
             cursor: 'pointer',
           }}
         >
-          {expanded ? '收起' : `+${hiddenCount} 展开`}
+          {expanded ? t('subagent.collapse') : t('subagent.expandMore', { count: hiddenCount })}
         </button>
       ) : null}
     </div>
@@ -250,14 +255,15 @@ function CompanionBriefListBlock({
   readonly entries: readonly ConversationCompanionEntry[];
   readonly cwd: string | null;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-expert-subblock">
       <div className="mbot-expert-subblock__head">
-        <span>伴生蒸馏输出 (&lt;companion_brief&gt;)</span>
-        <span className="mbot-expert-mono">{entries.length} 条</span>
+        <span>{t('expert.briefsTitle')}</span>
+        <span className="mbot-expert-mono">{t('subagent.entriesCount', { count: entries.length })}</span>
       </div>
       {entries.length === 0 ? (
-        <div className="mbot-expert-muted">暂无伴生蒸馏记录；产生首轮交互后将在此呈现。</div>
+        <div className="mbot-expert-muted">{t('expert.noBriefs')}</div>
       ) : (
         <div className="mbot-expert-brief-list">
           {entries.map((entry) => <CompanionBriefEntryRow key={entry.entrySeq} entry={entry} cwd={cwd} />)}
@@ -276,15 +282,16 @@ function CompanionDistillSwitch({
   readonly disabled: boolean;
   readonly onToggle: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }} data-testid="expert-companion-distill-control">
       <span className="mbot-expert-mono" data-testid="expert-companion-distill-label">
-        {mode === 'auto' ? '伴生: auto' : '伴生: off'}
+        {mode === 'auto' ? t('expert.distillModeAuto') : t('expert.distillModeOff')}
       </span>
       <Switch
         checked={mode === 'auto'}
         disabled={disabled}
-        ariaLabel="切换伴生自动蒸馏开关"
+        ariaLabel={t('expert.distillSwitchAria')}
         onCheckedChange={onToggle}
       />
     </div>
@@ -292,15 +299,16 @@ function CompanionDistillSwitch({
 }
 
 function CompanionSectionHeader({ loading, onRefresh }: { readonly loading: boolean; readonly onRefresh: () => void }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="mbot-hub-section__header">
       <span className="mbot-hub-section__title">
         <Sparkles size={13} aria-hidden="true" />
-        <span>1:1 伴生理解（Companion Distiller）</span>
+        <span>{t('expert.companionSectionTitle')}</span>
       </span>
-      <Button variant="ghost" size="xs" disabled={loading} onClick={onRefresh} aria-label="刷新伴生与专家运行时" data-testid="expert-companion-refresh-btn">
+      <Button variant="ghost" size="xs" disabled={loading} onClick={onRefresh} aria-label={t('expert.refreshCompanionAria')} data-testid="expert-companion-refresh-btn">
         <RefreshCw size={11} className={loading ? 'mbot-subagent-pane__refresh-spin' : undefined} aria-hidden="true" />
-        <span>{loading ? '刷新中' : '刷新'}</span>
+        <span>{loading ? t('subagent.refreshing') : t('subagent.refresh')}</span>
       </Button>
     </div>
   );
@@ -315,6 +323,7 @@ export function ExpertCompanionSection({
   distillMode: distillModeProp,
   onDistillModeChange,
 }: ExpertCompanionSectionProps) {
+  const { t } = useTranslation('workspace');
   const { session, active, launchCommand, activeDigests, entries } = companion;
   const storeBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === companion.conversationId));
@@ -339,7 +348,7 @@ export function ExpertCompanionSection({
       <div className="mbot-expert-card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
           <div className="mbot-expert-badges">
-            <Badge tone={active ? 'ok' : 'neutral'} size="xs">{active ? '活跃' : '待命中'}</Badge>
+            <Badge tone={active ? 'ok' : 'neutral'} size="xs">{active ? t('subagent.statusActive') : t('subagent.statusWaiting')}</Badge>
             {session.harness ? <Badge tone="info" size="xs">{formatExpertHarnessLabel(session.harness)}</Badge> : null}
             {session.model ? <Badge tone="outline" size="xs" mono>{session.model}</Badge> : null}
           </div>
@@ -347,7 +356,7 @@ export function ExpertCompanionSection({
         </div>
         {toggleState.toggleError ? <div className="mbot-hub-error" role="alert">{toggleState.toggleError}</div> : null}
         <CompanionMeterBlock companion={companion} />
-        <ExpertLaunchCommandCard launchCommand={launchCommand} emptyText="尚未启动（发送消息后捕获真实零工具启动命令）" testId="expert-companion-launch-cmd" />
+        <ExpertLaunchCommandCard launchCommand={launchCommand} emptyText={t('expert.emptyCompanionCmd')} testId="expert-companion-launch-cmd" />
         <CompanionDigestChips digests={activeDigests} />
         <CompanionBriefListBlock entries={entries} cwd={cwd} />
       </div>

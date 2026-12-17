@@ -4,6 +4,7 @@
  * Exports/Usage: Export collectConversationSubagentOptions, resolveConversationBreadcrumbRoute, isSubagentRouteVisible, and helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../types/index.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import {
   extractHistoricalTrajectory, type ActivePartnerTurn, type ChatMessageRecord,
   type ConversationCompanionSnapshot, type HarnessId, type ManagedHarnessRunRecord,
@@ -479,11 +480,11 @@ export function resolveConversationBreadcrumbRoute(params: {
 export function formatRelativeUpdateTime(updatedAtMs: number, nowMs: number): string {
   if (!updatedAtMs || !Number.isFinite(updatedAtMs)) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - updatedAtMs) / 1000));
-  if (diffSec < 10) return '刚刚';
-  if (diffSec < 60) return `${diffSec}秒前`;
+  if (diffSec < 10) return i18n.t('workspace:store.justNow');
+  if (diffSec < 60) return i18n.t('workspace:store.secondsAgo', { count: diffSec });
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}分钟前`;
+  if (diffMin < 60) return i18n.t('workspace:store.minutesAgo', { count: diffMin });
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}小时前`;
-  return `${Math.floor(diffHr / 24)}天前`;
+  if (diffHr < 24) return i18n.t('workspace:store.hoursAgo', { count: diffHr });
+  return i18n.t('workspace:store.daysAgo', { count: Math.floor(diffHr / 24) });
 }

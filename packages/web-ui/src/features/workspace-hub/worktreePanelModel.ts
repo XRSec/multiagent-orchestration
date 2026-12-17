@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true) and ../../api/worktreeClient.ts.
  */
 import type { ManagedWorktreeInfo, WorktreeListSnapshot } from '../../api/worktreeClient.ts';
+import { i18n } from '../../i18n/index.ts';
 
 export const WORKTREE_ISOLATION_STORAGE_KEY = 'mbot.workspace.autoIsolateWorktree';
 
@@ -106,17 +107,17 @@ export function summarizeWorktreeCleanupStatus(
       orphanCount: 0,
       preparingCount: 0,
       hasOrphans: false,
-      summaryText: '尚未加载 Worktree 状态',
+      summaryText: i18n.t('workspace:worktree.notLoaded'),
     };
   }
   const partitioned = partitionManagedWorktrees(snapshot.worktrees);
   const orphanFromList = snapshot.worktrees.filter((w) => w.isOrphanPreparing).length;
   const orphanCount = Math.max(snapshot.orphanPreparing.length, orphanFromList);
   const preparingCount = snapshot.preparingMarkers.length;
-  const parts = [`${partitioned.isolated.length} 个隔离 Worktree`];
-  if (orphanCount > 0) parts.push(`${orphanCount} 个待清理孤儿`);
-  if (partitioned.dirtyCount > 0) parts.push(`${partitioned.dirtyCount} 个未提交改动`);
-  if (orphanCount === 0 && partitioned.dirtyCount === 0) parts.push('状态正常');
+  const parts = [i18n.t('workspace:worktree.isolatedCount', { count: partitioned.isolated.length })];
+  if (orphanCount > 0) parts.push(i18n.t('workspace:worktree.orphanCount', { count: orphanCount }));
+  if (partitioned.dirtyCount > 0) parts.push(i18n.t('workspace:worktree.dirtyCount', { count: partitioned.dirtyCount }));
+  if (orphanCount === 0 && partitioned.dirtyCount === 0) parts.push(i18n.t('workspace:worktree.healthy'));
   return {
     totalCount: snapshot.worktrees.length,
     isolatedCount: partitioned.isolated.length,

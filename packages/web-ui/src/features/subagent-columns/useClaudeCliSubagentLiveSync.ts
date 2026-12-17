@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../api/subagentSessionClient.ts, ../../types/index.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import {
   extractCommandFromToolCall,
   fetchClaudeCliSubagentSession,
@@ -104,7 +105,7 @@ async function executeClaudePollStep(
   } catch (err) {
     if (getState().disposed || ctrl.signal.aborted) return;
     setUnavailableCount(getState().unavailableCount + 1);
-    opts.setError(err instanceof Error ? err.message : '读取 Claude 会话失败');
+    opts.setError(err instanceof Error ? err.message : i18n.t('workspace:subagent.claudeLoadFailed'));
     scheduleNext(null);
   } finally {
     if (!getState().disposed) {

@@ -1,13 +1,14 @@
 /**
  * Purpose: First-class ProjectEditorDialog (Create & Edit) with Local/Git-Clone dual-source, URL auto-switch, 4-in-1 icon, extraDirs, and worktree toggle.
- * Context: Opened from Sidebar 新建项目/项目设置 and Hero '+ 新建项目…'; aligns 100% with T149 POST/PATCH /api/projects contracts.
+ * Context: Opened from Sidebar new/settings and Hero '+ New Project...'; aligns 100% with T149 POST/PATCH /api/projects contracts.
  * Exports/Usage: Export ProjectEditorDialog, ProjectEditorDialogProps, detectGitRepositoryUrlInput, and mergeProjectExtraDir.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../chat/DirectoryPickerModal.tsx, ./ProjectAvatar.tsx, ./projectStore.ts.
+ * Prerequisites: React 19, react-i18next, ../../components/ui/index.ts, ../chat/DirectoryPickerModal.tsx, ./ProjectAvatar.tsx, ./ProjectEditorFormSections.tsx, ./projectStore.ts.
  */
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
-import { FolderOpen, GitBranch, Plus, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { ProjectSummary } from '../../api/projectsClient.ts';
-import { Button, Dialog, Input, SegmentedControl, Switch, Textarea } from '../../components/ui/index.ts';
+import { Button, Dialog, Input } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { DirectoryPickerModal } from '../chat/DirectoryPickerModal.tsx';
 import { useMobileNav } from '../sidebar/mobileNavContext.ts';
@@ -17,13 +18,27 @@ import {
   useProjectAutoIconPreview,
   type ProjectAutoIconPreviewState,
 } from './ProjectAutoIconBanner.tsx';
+import {
+  ExtraDirsField,
+  MAX_PROJECT_EXTRA_DIRS,
+  ProjectPolicyFields,
+  SourceTargetSection,
+  mergeProjectExtraDir,
+  sanitizeProjectFolderPreview,
+  type ProjectEditorDraft,
+  type ProjectSourceMode,
+} from './ProjectEditorFormSections.tsx';
 import { ProjectFeatureIntroSheet, useProjectFeatureIntroState } from './ProjectFeatureIntroSheet.tsx';
 import { projectStore, useProjectStore } from './projectStore.ts';
-import { extractPathBasename, normalizeProjectPath } from './worktreePathFolding.ts';
+import { extractPathBasename } from './worktreePathFolding.ts';
 import './projects.css';
 
-export type ProjectSourceMode = 'local' | 'clone';
-export const MAX_PROJECT_EXTRA_DIRS = 10;
+export {
+  MAX_PROJECT_EXTRA_DIRS,
+  mergeProjectExtraDir,
+  sanitizeProjectFolderPreview,
+  type ProjectSourceMode,
+};
 
 export interface ProjectEditorDialogProps {
   readonly open: boolean;
@@ -40,23 +55,7 @@ export interface GitUrlDetectionResult {
   readonly derivedName: string;
 }
 
-interface ProjectEditorDraft {
-  readonly source: ProjectSourceMode;
-  readonly name: string;
-  readonly rootPath: string;
-  readonly repositoryUrl: string;
-  readonly icon: string | null;
-  readonly extraDirs: readonly string[];
-  readonly instructions: string;
-  readonly worktreeEnabled: boolean;
-  readonly defaultBaseBranch: string;
-}
-
 const SCP_GIT_URL_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/;
-const SOURCE_OPTIONS: ReadonlyArray<{ value: ProjectSourceMode; label: string }> = [
-  { value: 'local', label: '本地文件夹' },
-  { value: 'clone', label: '仓库导入' },
-];
 
 export function detectGitRepositoryUrlInput(rawValue: string): GitUrlDetectionResult {
   const trimmed = rawValue.trim();
@@ -75,20 +74,6 @@ export function detectGitRepositoryUrlInput(rawValue: string): GitUrlDetectionRe
   const segments = pathPart.split('/').filter(Boolean);
   const slug = (segments[segments.length - 1] ?? '').replace(/\.git$/i, '').trim();
   return { isGitUrl: Boolean(slug), repositoryUrl: trimmed, derivedName: slug || 'project' };
-}
-
-export function sanitizeProjectFolderPreview(rawName: string): string {
-  const clean = rawName.trim().replace(/\.git$/i, '').replace(/[<>:"/\\|?*]+/g, '-').replace(/\s+/g, '-');
-  return clean.replace(/^-+|-+$/g, '') || 'new-project';
-}
-
-export function mergeProjectExtraDir(existing: readonly string[], candidate: string, primaryRoot: string): string[] | null {
-  const clean = normalizeProjectPath(candidate);
-  const root = normalizeProjectPath(primaryRoot);
-  if (!clean || clean === root || existing.length >= MAX_PROJECT_EXTRA_DIRS) return null;
-  const normalizedList = existing.map(normalizeProjectPath).filter((d) => d && d !== root);
-  if (normalizedList.includes(clean)) return null;
-  return [...normalizedList, clean];
 }
 
 function buildInitialDraft(mode: 'create' | 'edit', project?: ProjectSummary | null, initialRootPath?: string): ProjectEditorDraft {
@@ -117,93 +102,6 @@ function buildInitialDraft(mode: 'create' | 'edit', project?: ProjectSummary | n
     worktreeEnabled: false,
     defaultBaseBranch: '',
   };
-}
-
-function SourceTargetSection({
-  mode, source, rootPath, repositoryUrl, name, defaultCreationRoot,
-  onSourceChange, onRootPathChange, onRepoUrlChange, onPickFolder,
-}: {
-  readonly mode: 'create' | 'edit'; readonly source: ProjectSourceMode; readonly rootPath: string;
-  readonly repositoryUrl: string; readonly name: string; readonly defaultCreationRoot: string;
-  readonly onSourceChange: (next: ProjectSourceMode) => void; readonly onRootPathChange: (next: string) => void;
-  readonly onRepoUrlChange: (next: string) => void; readonly onPickFolder: () => void;
-}) {
-  if (mode === 'edit') {
-    return (
-      <div className="mbot-project-field">
-        <label className="mbot-project-field__label">项目根目录</label>
-        <div className="mbot-project-readonly-path" title={rootPath}>{rootPath}</div>
-      </div>
-    );
-  }
-  const previewDest = `${defaultCreationRoot || '~/Projects'}/${sanitizeProjectFolderPreview(name)}`;
-  return (
-    <div className="mbot-project-field">
-      <SegmentedControl options={SOURCE_OPTIONS} value={source} onChange={onSourceChange} size="sm" fullWidth ariaLabel="项目来源" />
-      {source === 'local' ? (
-        <>
-          <div className="mbot-project-path-row">
-            <Input size="sm" value={rootPath} placeholder="选择已有文件夹，或留空自动新建…" aria-label="本地项目目录" data-testid="project-editor-root-input" onChange={(e) => onRootPathChange(e.target.value)} />
-            <Button variant="secondary" size="sm" onClick={onPickFolder} data-testid="project-editor-browse-btn">
-              <FolderOpen size={13} aria-hidden="true" />
-              <span>浏览…</span>
-            </Button>
-          </div>
-          {!rootPath.trim() ? <p className="mbot-project-field__hint">留空将在 <code>{previewDest}</code> 自动创建新文件夹</p> : null}
-        </>
-      ) : (
-        <>
-          <Input size="sm" value={repositoryUrl} placeholder="https://github.com/org/repo.git 或 git@host:org/repo.git" aria-label="Git 仓库地址" data-testid="project-editor-repo-url-input" onChange={(e) => onRepoUrlChange(e.target.value)} />
-          <p className="mbot-project-field__hint">将克隆至 <code>{previewDest}</code></p>
-        </>
-      )}
-    </div>
-  );
-}
-
-function ExtraDirsField({
-  extraDirs, primaryRoot, onAddDir, onRemoveDir, onPickExtraDir,
-}: {
-  readonly extraDirs: readonly string[];
-  readonly primaryRoot: string;
-  readonly onAddDir: (dir: string) => boolean;
-  readonly onRemoveDir: (dir: string) => void;
-  readonly onPickExtraDir: () => void;
-}) {
-  const [draft, setDraft] = useState('');
-  const atLimit = extraDirs.length >= MAX_PROJECT_EXTRA_DIRS;
-  const applyDraft = () => { if (draft.trim() && onAddDir(draft)) setDraft(''); };
-  return (
-    <div className="mbot-project-field">
-      <div className="mbot-project-field__head">
-        <label className="mbot-project-field__label">共享关联目录 (extraDirs)</label>
-        <span className="mbot-project-field__meta">{extraDirs.length}/{MAX_PROJECT_EXTRA_DIRS}</span>
-      </div>
-      {extraDirs.length > 0 ? (
-        <div className="mbot-project-extra-list">
-          {extraDirs.map((dir) => (
-            <div key={dir} className="mbot-project-extra-chip">
-              <span className="mbot-project-extra-chip__text" title={dir}>{dir}</span>
-              <button type="button" className="mbot-project-extra-chip__remove" aria-label={`移除关联目录 ${dir}`} onClick={() => onRemoveDir(dir)}>
-                <X size={12} aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <div className="mbot-project-path-row">
-        <Input
-          size="sm" value={draft} disabled={atLimit} placeholder="添加额外授权读取/搜索的目录…" aria-label="新增关联目录"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyDraft(); } }}
-        />
-        <Button variant="secondary" size="sm" disabled={atLimit} onClick={onPickExtraDir}>浏览</Button>
-        <Button variant="secondary" size="sm" disabled={atLimit || !draft.trim() || !mergeProjectExtraDir(extraDirs, draft, primaryRoot)} onClick={applyDraft}>
-          <Plus size={13} aria-hidden="true" />
-        </Button>
-      </div>
-    </div>
-  );
 }
 
 async function saveProjectDraft(
@@ -245,27 +143,29 @@ interface ProjectIdentitySectionProps {
 function ProjectIdentitySection({
   mode, draft, autoIcon, showAutoIconBanner, setDraft, pickerOpen, setPickerOpen, daemonBaseUrl, onNameChange,
 }: ProjectIdentitySectionProps) {
+  const { t } = useTranslation('routines');
   const previewIcon = draft.icon ?? autoIcon.meta?.icon ?? null;
+  const fallbackName = t('projects.avatar.defaultProjectName');
   return (
     <>
       <div className="mbot-project-identity-row">
         <ProjectAvatar
-          icon={previewIcon} name={draft.name || extractPathBasename(draft.rootPath) || '项目'}
+          icon={previewIcon} name={draft.name || extractPathBasename(draft.rootPath) || fallbackName}
           seed={draft.rootPath || draft.name} size="lg" onClick={() => setPickerOpen((v) => !v)}
         />
         <div className="mbot-project-identity-row__fields">
-          <label className="mbot-project-field__label">项目名称</label>
+          <label className="mbot-project-field__label">{t('projects.editor.nameLabel')}</label>
           <Input
             size="sm" value={draft.name}
-            placeholder={mode === 'create' ? '输入名称，或直接粘贴 Git 仓库 URL…' : '项目显示名称'}
-            aria-label="项目名称" data-testid="project-editor-name-input"
+            placeholder={mode === 'create' ? t('projects.editor.nameCreatePlaceholder') : t('projects.editor.nameEditPlaceholder')}
+            aria-label={t('projects.editor.nameLabel')} data-testid="project-editor-name-input"
             onChange={(e) => onNameChange(e.target.value)}
           />
         </div>
       </div>
       {pickerOpen ? (
         <ProjectIconPickerPanel
-          icon={previewIcon} projectName={draft.name || '项目'} seed={draft.rootPath || draft.name}
+          icon={previewIcon} projectName={draft.name || fallbackName} seed={draft.rootPath || draft.name}
           baseUrl={daemonBaseUrl} onChangeIcon={(next) => setDraft((d) => ({ ...d, icon: next }))}
         />
       ) : null}
@@ -278,41 +178,6 @@ function ProjectIdentitySection({
           onRefresh={autoIcon.refresh}
         />
       ) : null}
-    </>
-  );
-}
-
-function ProjectPolicyFields({
-  draft, setDraft,
-}: {
-  readonly draft: ProjectEditorDraft;
-  readonly setDraft: Dispatch<SetStateAction<ProjectEditorDraft>>;
-}) {
-  return (
-    <>
-      <div className="mbot-project-field">
-        <label className="mbot-project-field__label">项目指令（可选）</label>
-        <Textarea
-          value={draft.instructions} rows={2} placeholder="为该项目的对话补充默认规范、构建命令或上下文约束…"
-          aria-label="项目指令" onChange={(e) => setDraft((d) => ({ ...d, instructions: e.target.value }))}
-        />
-      </div>
-      <div className="mbot-project-worktree-policy">
-        <Switch
-          checked={draft.worktreeEnabled}
-          onCheckedChange={(checked) => setDraft((d) => ({ ...d, worktreeEnabled: checked }))}
-          label="默认在新对话启用 Git Worktree 隔离" data-testid="project-editor-worktree-switch"
-        />
-        {draft.worktreeEnabled ? (
-          <div className="mbot-project-branch-row">
-            <GitBranch size={13} aria-hidden="true" />
-            <Input
-              size="sm" value={draft.defaultBaseBranch} placeholder="默认基准分支（留空使用当前 HEAD）"
-              aria-label="默认基准分支" onChange={(e) => setDraft((d) => ({ ...d, defaultBaseBranch: e.target.value }))}
-            />
-          </div>
-        ) : null}
-      </div>
     </>
   );
 }
@@ -339,7 +204,7 @@ function ProjectEditorFormBody(props: ProjectEditorFormBodyProps) {
         extraDirs={draft.extraDirs} primaryRoot={draft.rootPath}
         onAddDir={(dir) => {
           const merged = mergeProjectExtraDir(draft.extraDirs, dir, draft.rootPath);
-          if (!merged) { onSetError('该目录已存在、与主目录重叠，或已达到 10 个上限。'); return false; }
+          if (!merged) { onSetError(i18n.t('routines:projects.editor.extraDirDuplicateOrLimit')); return false; }
           onSetError(null);
           setDraft((d) => ({ ...d, extraDirs: merged }));
           return true;
@@ -376,7 +241,7 @@ function useProjectEditorHandlers(
     if (dirPickerTarget === 'extra') {
       const merged = mergeProjectExtraDir(draft.extraDirs, selectedPath, draft.rootPath);
       if (merged) setDraft((d) => ({ ...d, extraDirs: merged }));
-      else setError('该目录已存在、与主目录重叠，或已达到 10 个上限。');
+      else setError(i18n.t('routines:projects.editor.extraDirDuplicateOrLimit'));
     } else {
       setDraft((d) => ({ ...d, rootPath: selectedPath, name: d.name.trim() ? d.name : extractPathBasename(selectedPath) }));
     }
@@ -424,7 +289,34 @@ function useProjectEditorState(props: ProjectEditorDialogProps, daemonBaseUrl: s
   };
 }
 
+function ProjectEditorFooter({
+  mode, draft, saving, onClose, onSubmit,
+}: {
+  readonly mode: 'create' | 'edit';
+  readonly draft: ProjectEditorDraft;
+  readonly saving: boolean;
+  readonly onClose: () => void;
+  readonly onSubmit: () => void;
+}) {
+  const { t } = useTranslation(['routines', 'common']);
+  const canSubmit = mode === 'edit'
+    ? Boolean(draft.name.trim())
+    : draft.source === 'clone' ? Boolean(draft.repositoryUrl.trim()) : Boolean(draft.name.trim() || draft.rootPath.trim());
+  const submitLabel = saving
+    ? (draft.source === 'clone' ? t('projects.editor.cloning') : t('projects.editor.saving'))
+    : (mode === 'edit' ? t('projects.editor.saveSettings') : t('projects.editor.createProject'));
+  return (
+    <>
+      <Button variant="ghost" size="sm" disabled={saving} onClick={onClose}>{t('common:cancel')}</Button>
+      <Button variant="cta" size="sm" disabled={!canSubmit || saving} onClick={onSubmit} data-testid="project-editor-submit-btn">
+        {submitLabel}
+      </Button>
+    </>
+  );
+}
+
 export function ProjectEditorDialog(props: ProjectEditorDialogProps) {
+  const { t } = useTranslation('routines');
   const projectState = useProjectStore();
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const { isMobile: navMobile } = useMobileNav();
@@ -436,27 +328,21 @@ export function ProjectEditorDialog(props: ProjectEditorDialogProps) {
   const st = useProjectEditorState(props, daemonBaseUrl);
   if (intro.showingIntro) {
     return (
-      <Dialog open={props.open} onClose={intro.dismissIntro} title="认识「项目」工作区" maxWidth="md">
+      <Dialog open={props.open} onClose={intro.dismissIntro} title={t('projects.intro.dialogTitle')} maxWidth="md">
         <ProjectFeatureIntroSheet onContinue={intro.advanceToForm} onDismiss={intro.dismissIntro} />
       </Dialog>
     );
   }
-  const canSubmit = props.mode === 'edit'
-    ? Boolean(st.draft.name.trim())
-    : st.draft.source === 'clone' ? Boolean(st.draft.repositoryUrl.trim()) : Boolean(st.draft.name.trim() || st.draft.rootPath.trim());
-  const submitLabel = st.saving ? (st.draft.source === 'clone' ? '正在克隆…' : '保存中…') : (props.mode === 'edit' ? '保存设置' : '创建项目');
   const footer = (
-    <>
-      <Button variant="ghost" size="sm" disabled={st.saving} onClick={props.onClose}>取消</Button>
-      <Button variant="cta" size="sm" disabled={!canSubmit || st.saving} onClick={() => void st.handleSubmit()} data-testid="project-editor-submit-btn">
-        {submitLabel}
-      </Button>
-    </>
+    <ProjectEditorFooter
+      mode={props.mode} draft={st.draft} saving={st.saving}
+      onClose={props.onClose} onSubmit={() => void st.handleSubmit()}
+    />
   );
 
   return (
     <>
-      <Dialog open={props.open} onClose={props.onClose} title={props.mode === 'edit' ? '项目设置' : '新建项目'} maxWidth="md" footer={footer}>
+      <Dialog open={props.open} onClose={props.onClose} title={props.mode === 'edit' ? t('projects.editor.editTitle') : t('projects.editor.createTitle')} maxWidth="md" footer={footer}>
         <ProjectEditorFormBody
           mode={props.mode} draft={st.draft} autoIcon={st.autoIcon} showAutoIconBanner={st.showAutoIconBanner}
           setDraft={st.setDraft} pickerOpen={st.pickerOpen} setPickerOpen={st.setPickerOpen}
@@ -467,7 +353,7 @@ export function ProjectEditorDialog(props: ProjectEditorDialogProps) {
       </Dialog>
       <DirectoryPickerModal
         open={st.dirPickerTarget !== null}
-        title={st.dirPickerTarget === 'extra' ? '选择关联目录' : '选择项目本地文件夹'}
+        title={st.dirPickerTarget === 'extra' ? t('projects.editor.pickExtraDirTitle') : t('projects.editor.pickLocalDirTitle')}
         initialPath={st.dirPickerTarget === 'root' ? (st.draft.rootPath || projectState.defaultCreationRoot || undefined) : (st.draft.rootPath || undefined)}
         onClose={() => st.setDirPickerTarget(null)} onSelect={st.handleRootPicked}
       />

@@ -4,6 +4,7 @@
  * Exports/Usage: Export PartnerRosterCategory, PARTNER_ROSTER_FILTER_OPTIONS, classifyPartnerCategory, filterPartnerRoster, and countPartnerCategories.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ./partnerEditorModel.ts, ./partnerSoulMarkdown.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type { RegisteredPartnerRecord } from '../../types/index.ts';
 import { isDefaultPartnerId } from './partnerEditorModel.ts';
 import { filterPartners } from './partnerSoulMarkdown.ts';
@@ -15,11 +16,20 @@ export interface PartnerRosterFilterOption {
   readonly label: string;
 }
 
+function createRosterFilterOption(id: PartnerRosterCategory): PartnerRosterFilterOption {
+  return {
+    id,
+    get label() {
+      return i18n.t(`partners:roster.filters.${id}`);
+    },
+  };
+}
+
 export const PARTNER_ROSTER_FILTER_OPTIONS: readonly PartnerRosterFilterOption[] = [
-  { id: 'all', label: '全部' },
-  { id: 'core', label: '核心' },
-  { id: 'builtin', label: '内置' },
-  { id: 'custom', label: '自定义' },
+  createRosterFilterOption('all'),
+  createRosterFilterOption('core'),
+  createRosterFilterOption('builtin'),
+  createRosterFilterOption('custom'),
 ];
 
 const CORE_PARTNER_IDS = new Set([

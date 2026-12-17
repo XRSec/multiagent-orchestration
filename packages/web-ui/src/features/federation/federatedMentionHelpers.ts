@@ -4,6 +4,7 @@
  * Exports/Usage: Export mergeFederatedMentionCandidates, extractFederatedMentionsFromText, extractFederatedMessageBadge, extractCrossNodePermissionTrigger.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../api/federationClient.ts, ../../types/index.ts, ../composer/composerModel.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import type {
   FederationMountedAgentSummary,
   FederationPeerSummary,
@@ -36,7 +37,7 @@ export interface CrossNodePermissionTrigger {
 
 const FEDERATED_MENTION_RE =
   /(?:^|[^a-zA-Z0-9._-])@([a-zA-Z0-9][a-zA-Z0-9_-]{0,62}(?:@[a-zA-Z0-9][a-zA-Z0-9_-]{0,31})?)(?![a-zA-Z0-9_.-])/g;
-const CROSS_NODE_SUMMARY_RE = /^\[跨机触发\s*[·:]\s*来自\s*([^\]]+)\]\s*([\s\S]*)$/;
+const CROSS_NODE_SUMMARY_RE = /^\[跨机触发\s*[·:]\s*来自\s*([^\]]+)\]\s*([\s\S]*)$/; // i18n-ignore
 
 function readNonEmptyStr(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
@@ -113,7 +114,7 @@ function buildLocalFederatedCandidate(
   localNodeId?: string,
 ): FederatedMentionCandidate {
   const qualified = colliding ? `${c.id}@${localAlias}` : c.id;
-  const baseSubtitle = c.subtitle ?? '本地';
+  const baseSubtitle = c.subtitle ?? i18n.t('partners:federation.localBadge');
   return {
     ...c,
     id: qualified,
@@ -137,7 +138,7 @@ function buildRemoteFederatedCandidate(
     partnerId: qualified,
     rawPartnerId: agent.partnerId,
     label: readNonEmptyStr(agent.partnerName) ?? agent.partnerId,
-    subtitle: `${nodeAlias} · 跨机`,
+    subtitle: `${nodeAlias} · ${i18n.t('partners:federation.remoteBadge')}`,
     nodeId: agent.ownerNodeId,
     nodeAlias,
     isRemote: true,
@@ -207,7 +208,10 @@ function extractProcessSummaryLabel(fed: Record<string, unknown> | undefined): s
   const files = Array.isArray(summary.filesRead) ? summary.filesRead.length : 0;
   const cmds = Array.isArray(summary.commandsRun) ? summary.commandsRun.length : 0;
   if (files === 0 && cmds === 0) return undefined;
-  return [files > 0 ? `读取 ${files} 文件` : '', cmds > 0 ? `执行 ${cmds} 命令` : ''].filter(Boolean).join(' · ');
+  return [
+    files > 0 ? i18n.t('partners:federation.filesReadCount', { count: files }) : '',
+    cmds > 0 ? i18n.t('partners:federation.commandsRunCount', { count: cmds }) : '',
+  ].filter(Boolean).join(' · ');
 }
 
 function buildRemoteHumanBadge(
@@ -220,7 +224,7 @@ function buildRemoteHumanBadge(
   const nodeLabel = firstNonEmpty(actor?.nodeAlias, fed?.ownerNodeAlias, actor?.nodeId);
   return {
     kind: 'remote_human',
-    label: `协作者 · ${displayName}`,
+    label: i18n.t('partners:federation.collaboratorLabel', { name: displayName }),
     ...(nodeLabel ? { nodeLabel } : {}),
     ...(processSummaryLabel ? { processSummaryLabel } : {}),
   };
@@ -235,7 +239,7 @@ function buildRemoteAgentBadge(
   const ownerAlias = firstNonEmpty(fed?.ownerNodeAlias, actor?.nodeAlias, fed?.ownerDisplayName, fed?.ownerNodeId, actor?.nodeId);
   if (actor?.isLocalHost !== false && !ownerAlias) return null;
   const partnerName = firstNonEmpty(fed?.partnerName, actor?.displayName, fed?.partnerId) ?? message.senderId;
-  const resolvedAlias = ownerAlias ?? '远程节点';
+  const resolvedAlias = ownerAlias ?? i18n.t('partners:federation.remoteNodeFallback');
   return {
     kind: 'remote_agent',
     label: `${partnerName} · ${resolvedAlias}`,
@@ -273,6 +277,6 @@ export function extractCrossNodePermissionTrigger(ticket: PermissionTicketRecord
       return { callerDisplayName, ...(callerNodeId ? { callerNodeId } : {}), ...(callerNodeAlias ? { callerNodeAlias } : {}), cleanedSummary };
     }
   }
-  if (summaryMatch) return { callerDisplayName: summaryMatch[1].trim() || '远程节点', cleanedSummary };
+  if (summaryMatch) return { callerDisplayName: summaryMatch[1].trim() || i18n.t('partners:federation.remoteNodeFallback'), cleanedSummary };
   return null;
 }

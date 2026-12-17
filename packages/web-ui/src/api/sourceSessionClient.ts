@@ -1,6 +1,6 @@
 /**
  * Purpose: Typed HTTP client for @multiagent/daemon-server native source-session materialization route.
- * Context: Powers Track T87 "看过程 ↗" navigation by opening/materializing the underlying 1:1 conversation via POST /api/conversations/:groupId/open-source-session.
+ * Context: Powers Track T87 "View Process ↗" navigation by opening/materializing the underlying 1:1 conversation via POST /api/conversations/:groupId/open-source-session.
  * Exports/Usage: Export OpenSourceSessionInput, OpenSourceSessionResult, and openSourceSession.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ./daemonClient.ts, ./remoteServerTransport.ts, ../types/index.ts.
  */

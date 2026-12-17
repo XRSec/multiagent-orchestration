@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { i18n } from '../src/i18n/index.ts';
 import {
   buildSelectableHeroPartners,
   reconcileSelectedPartnerIds,
@@ -180,15 +181,17 @@ test('clonePartnerDraft and draftToUpsertPartnerInput clone mtcode-demo into edi
 
 test('PartnerSettingsPanel, PartnerEditorDrawer, PartnerGrantsSection, PartnerRosterRail, and PartnerCard enforce guideOnly UX', () => {
   const settingsPanel = readSrc('features/partners/PartnerSettingsPanel.tsx');
-  assert.match(settingsPanel, /参考模板 · 不可选用/);
-  assert.match(settingsPanel, /克隆为可用伙伴/);
+  assert.match(settingsPanel, /card\.guideOnlyBadge/);
+  assert.equal(i18n.t('partners:card.guideOnlyBadge'), '参考模板 · 不可选用');
+  assert.match(settingsPanel, /card\.cloneToUsable/);
+  assert.equal(i18n.t('partners:card.cloneToUsable'), '克隆为可用伙伴');
   assert.match(settingsPanel, /partner\.readOnly \|\| partner\.guideOnly/);
   assert.match(settingsPanel, /readOnly=\{isReadOnly\}/);
   assert.match(settingsPanel, /!\s*isGuideOnly/);
 
   const editorDrawer = readSrc('features/partners/PartnerEditorDrawer.tsx');
   assert.match(editorDrawer, /ctl\.detail\?\.readOnly \|\| ctl\.detail\?\.manifest\.guideOnly/);
-  assert.match(editorDrawer, /参考模板 · 不可选用/);
+  assert.match(editorDrawer, /card\.guideOnlyBadge/);
   assert.match(editorDrawer, /switchToCloneCreate/);
 
   const grantsSection = readSrc('features/partners/PartnerGrantsSection.tsx');
@@ -197,13 +200,14 @@ test('PartnerSettingsPanel, PartnerEditorDrawer, PartnerGrantsSection, PartnerRo
 
   const rosterRail = readSrc('features/partners/PartnerRosterRail.tsx');
   assert.match(rosterRail, /partner\.guideOnly/);
-  assert.match(rosterRail, /参考模板/);
+  assert.match(rosterRail, /roster\.guideOnlyBadge/);
+  assert.equal(i18n.t('partners:roster.guideOnlyBadge'), '参考模板');
   assert.match(rosterRail, /!\s*partner\.guideOnly/);
 
   const partnerCard = readSrc('features/partners/PartnerCard.tsx');
-  assert.match(partnerCard, /参考模板 · 不可选用/);
+  assert.match(partnerCard, /card\.guideOnlyBadge/);
   assert.match(partnerCard, /onClone\?:\s*\(\)\s*=>\s*void/);
-  assert.match(partnerCard, /克隆为可用伙伴/);
+  assert.match(partnerCard, /card\.cloneToUsable/);
   assert.match(partnerCard, /!\s*partner\.guideOnly/);
 });
 

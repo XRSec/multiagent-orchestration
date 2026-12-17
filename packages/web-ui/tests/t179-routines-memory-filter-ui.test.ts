@@ -10,6 +10,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { i18n } from '../src/i18n/index.ts';
 import {
   MEMORY_ROUTINE_ID_PREFIXES,
   countRoutinesByCategory,
@@ -165,9 +166,12 @@ describe('T179 Routines memory curation filter, badge & batch toggle UI', () => 
     assert.match(viewSrc, /filterRoutinesByCategory/);
     assert.match(viewSrc, /countRoutinesByCategory/);
     assert.match(viewSrc, /resolveMemoryBatchToggleAction/);
-    assert.match(viewSrc, /全部/);
-    assert.match(viewSrc, /业务任务/);
-    assert.match(viewSrc, /记忆整理/);
+    assert.match(viewSrc, /routines\.categories\.all/);
+    assert.equal(i18n.t('routines:routines.categories.all'), '全部');
+    assert.match(viewSrc, /routines\.categories\.business/);
+    assert.equal(i18n.t('routines:routines.categories.business'), '业务任务');
+    assert.match(viewSrc, /routines\.categories\.memory/);
+    assert.equal(i18n.t('routines:routines.categories.memory'), '记忆整理');
     assert.match(viewSrc, /categoryFilter === 'memory'/);
     assert.match(viewSrc, /batchToggling/);
     assert.match(viewSrc, /mbot-routines-batch-toggle/);

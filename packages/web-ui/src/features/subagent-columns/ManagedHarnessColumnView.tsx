@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SubagentConversationPrimitives.tsx.
  */
 import { useEffect, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertCircle, Link2, Send, ShieldCheck, Square, X } from 'lucide-react';
+import { i18n } from '../../i18n/index.ts';
 import { Badge, Button, showToast, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
@@ -34,18 +36,16 @@ export interface ManagedHarnessColumnViewProps {
   onClose: () => void;
 }
 
-const BROKER_TOOLTIP = '独立运行于 SessionRunnerBroker，关闭 MBot 后仍继续执行';
-
 function formatHarnessName(harness: HarnessId): string {
   return harness === 'claude-code' ? 'Claude Code' : 'AGY';
 }
 
 function formatModelSourceLabel(source: ManagedHarnessModelSource): string {
-  if (source === 'explicit') return '显式指定';
-  if (source === 'partner-passive') return '伙伴默认';
-  if (source === 'workbench-default') return '工作台默认';
-  if (source === 'provider-slot') return '槽位默认';
-  return 'Harness 默认';
+  if (source === 'explicit') return i18n.t('workspace:subagent.modelSourceExplicit');
+  if (source === 'partner-passive') return i18n.t('workspace:subagent.modelSourcePartner');
+  if (source === 'workbench-default') return i18n.t('workspace:subagent.modelSourceWorkbench');
+  if (source === 'provider-slot') return i18n.t('workspace:subagent.modelSourceSlot');
+  return i18n.t('workspace:subagent.modelSourceHarness');
 }
 
 function managedStatusTone(status: ManagedHarnessRunStatus): BadgeTone {
@@ -56,10 +56,10 @@ function managedStatusTone(status: ManagedHarnessRunStatus): BadgeTone {
 }
 
 function managedStatusText(status: ManagedHarnessRunStatus): string {
-  if (status === 'running') return '运行中';
-  if (status === 'completed') return '已完成';
-  if (status === 'aborted') return '已终止';
-  return '失败';
+  if (status === 'running') return i18n.t('workspace:subagent.statusRunning');
+  if (status === 'completed') return i18n.t('workspace:subagent.statusCompleted');
+  if (status === 'aborted') return i18n.t('workspace:subagent.statusAborted');
+  return i18n.t('workspace:subagent.statusFailed');
 }
 
 function formatTokensCompact(tokens: number): string {
@@ -94,7 +94,7 @@ function copyManagedSubagentLink(entry: SubagentPaneEntry): void {
     kind: entry.kind ?? 'managed',
   });
   void copyTextToClipboard(link).then((ok) => {
-    if (ok) showToast({ kind: 'success', title: '已复制 mbot:// 链接' });
+    if (ok) showToast({ kind: 'success', title: i18n.t('workspace:subagent.copiedLinkToast') });
   });
 }
 
@@ -107,6 +107,7 @@ function ManagedPaneHeader({
   run: ManagedHarnessRunRecord | undefined;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const harness = run?.harness ?? entry.harness;
   const resolvedModel = run?.resolvedModel ?? entry.modelLabel;
   const status = run?.status ?? 'running';
@@ -114,7 +115,7 @@ function ManagedPaneHeader({
   return (
     <header className="mbot-subagent-pane__header">
       <div className="mbot-subagent-pane__title-wrap">
-        <Badge tone="accent" size="xs" title={BROKER_TOOLTIP}><ShieldCheck size={10} aria-hidden="true" /><span>Broker 托管</span></Badge>
+        <Badge tone="accent" size="xs" title={t('subagent.brokerTooltip')}><ShieldCheck size={10} aria-hidden="true" /><span>{t('subagent.brokerManagedBadge')}</span></Badge>
         {harness ? <Badge tone="info" size="xs">{formatHarnessName(harness)}</Badge> : null}
         <span className="mbot-subagent-pane__role" title={run?.title || roleLabel}>{roleLabel}</span>
         {resolvedModel ? <Badge tone="outline" size="xs" mono>{resolvedModel}</Badge> : null}
@@ -125,14 +126,14 @@ function ManagedPaneHeader({
           variant="ghost"
           size="sm"
           iconOnly
-          aria-label="复制子会话链接"
-          title="复制子会话链接"
+          aria-label={t('subagent.copyLinkAria')}
+          title={t('subagent.copyLinkAria')}
           data-testid="subagent-col-copy-link"
           onClick={() => copyManagedSubagentLink(entry)}
         >
           <Link2 size={14} />
         </Button>
-        <Button variant="ghost" size="sm" iconOnly aria-label="关闭托管子 Harness 分栏" onClick={onClose}><X size={15} /></Button>
+        <Button variant="ghost" size="sm" iconOnly aria-label={t('subagent.closeManagedPane')} onClick={onClose}><X size={15} /></Button>
       </div>
     </header>
   );
@@ -178,6 +179,7 @@ function ManagedRunBody({
   conversationId: string;
   elapsedMs: number | undefined;
 }) {
+  const { t } = useTranslation('workspace');
   const output = run.finalOutput || run.textBuffer;
   const isStreamingThinking = run.status === 'running' && !output && run.toolCalls.length === 0;
   const roleLabel = run.role || formatHarnessName(run.harness);
@@ -193,7 +195,7 @@ function ManagedRunBody({
           <div className="mbot-msg-body">
             <SubagentPartnerMetaRow
               roleLabel={roleLabel} status={run.status} statusLabel={managedStatusText(run.status)}
-              metaItems={['Broker 托管', run.resolvedModel, formatModelSourceLabel(run.modelSource), elapsedText, tokenText]}
+              metaItems={[t('subagent.brokerManagedBadge'), run.resolvedModel, formatModelSourceLabel(run.modelSource), elapsedText, tokenText]}
             />
             <div className="mbot-trajectory">
               <ThinkingFold
@@ -213,9 +215,9 @@ function ManagedRunBody({
 }
 
 function resolveSteerFeedback(outcome: 'injected' | 'fallback_queued' | 'not_running', reason?: string): string {
-  if (outcome === 'injected') return '已实时注入当前运行';
-  if (outcome === 'fallback_queued') return '已加入续轮队列';
-  return reason || '当前运行已结束';
+  if (outcome === 'injected') return i18n.t('workspace:subagent.steerInjected');
+  if (outcome === 'fallback_queued') return i18n.t('workspace:subagent.steerQueued');
+  return reason || i18n.t('workspace:subagent.steerNotRunning');
 }
 
 function useManagedSteerActions(run: ManagedHarnessRunRecord) {
@@ -242,10 +244,10 @@ function useManagedSteerActions(run: ManagedHarnessRunRecord) {
         })
       : daemonStore.continueManagedHarness(run.runId, trimmed).then((res) => {
           setText('');
-          setFeedback(res.outcome === 'steered' ? '已实时注入当前运行' : '已继续该子会话');
+          setFeedback(res.outcome === 'steered' ? i18n.t('workspace:subagent.steerInjected') : i18n.t('workspace:subagent.continuedSubsession'));
         });
     void req
-      .catch((err) => setFeedback(err instanceof Error ? err.message : '追问发送失败'))
+      .catch((err) => setFeedback(err instanceof Error ? err.message : i18n.t('workspace:subagent.steerSendFailed')))
       .finally(() => setSending(false));
   };
 
@@ -266,21 +268,22 @@ function resolveManagedControlsCopy(isRunning: boolean, sending: boolean): {
 } {
   if (isRunning) {
     return {
-      placeholder: '追问 / Steer 运行中的子 Harness…',
-      ariaLabel: '追问运行中的子 Harness',
-      submitLabel: sending ? '发送中' : '追问',
+      placeholder: i18n.t('workspace:subagent.steerPlaceholder'),
+      ariaLabel: i18n.t('workspace:subagent.steerAria'),
+      submitLabel: sending ? i18n.t('workspace:subagent.sending') : i18n.t('workspace:subagent.steerBtn'),
       submitTestId: 'managed-harness-steer-submit',
     };
   }
   return {
-    placeholder: '继续在该子会话中追问…',
-    ariaLabel: '继续在该子会话中追问',
-    submitLabel: sending ? '发送中' : '继续对话',
+    placeholder: i18n.t('workspace:subagent.continuePlaceholder'),
+    ariaLabel: i18n.t('workspace:subagent.continueAria'),
+    submitLabel: sending ? i18n.t('workspace:subagent.sending') : i18n.t('workspace:subagent.continueBtn'),
     submitTestId: 'managed-harness-continue-btn',
   };
 }
 
 function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
+  const { t } = useTranslation('workspace');
   const ctl = useManagedSteerActions(run);
   const isRunning = run.status === 'running';
   const hasActiveTools = run.toolCalls.some((c) => c.status === 'running' || c.status === 'pending');
@@ -307,7 +310,7 @@ function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
         {isRunning || hasActiveTools ? (
           <Button type="button" variant="danger" size="sm" disabled={ctl.aborting} onClick={ctl.handleAbort} data-testid="managed-harness-abort-btn">
             <Square size={11} aria-hidden="true" />
-            <span>{ctl.aborting ? '停止中' : '停止'}</span>
+            <span>{ctl.aborting ? t('subagent.stopping') : t('subagent.stop')}</span>
           </Button>
         ) : null}
       </form>
@@ -317,6 +320,7 @@ function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
 }
 
 export function ManagedHarnessColumnView({ entry, routeMode = false, onClose }: ManagedHarnessColumnViewProps) {
+  const { t } = useTranslation('workspace');
   const runId = entry.managedRunId;
   const run = useDaemonStore((state) =>
     (state.managedHarnessesByConv[entry.conversationId] ?? []).find((r) => r.runId === runId),
@@ -336,7 +340,7 @@ export function ManagedHarnessColumnView({ entry, routeMode = false, onClose }: 
         <ManagedRunBody run={run} conversationId={entry.conversationId} elapsedMs={elapsedMs} />
       ) : (
         <div className="mbot-subagent-pane__scroll">
-          <div className="mbot-subagent-pane__empty">未找到托管子 Harness 记录（{runId}）</div>
+          <div className="mbot-subagent-pane__empty">{t('subagent.managedNotFound', { runId })}</div>
         </div>
       )}
       {run ? <ManagedSteerControls run={run} /> : null}
@@ -346,7 +350,7 @@ export function ManagedHarnessColumnView({ entry, routeMode = false, onClose }: 
         status={run?.status === 'aborted' ? 'failed' : (run?.status ?? 'running')}
         isLive={run?.status === 'running'}
         durationMs={elapsedMs}
-        parentLabel="主对话"
+        parentLabel={t('subagent.parentMain')}
         onReturnParent={onClose}
       />
     </>

@@ -6,12 +6,14 @@
  */
 import { useEffect, useState } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   getConversationWorktreeStatus,
   restoreConversationWorktree,
   type ConversationWorktreeStatusResult,
 } from '../../api/projectsClient.ts';
 import { Button, showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import type { ConversationRecord } from '../../types/index.ts';
 import { isPotentialWorktreeConversation } from './projectOwnershipHelpers.ts';
@@ -35,14 +37,14 @@ export function buildMissingWorktreeBannerViewModel(
   status: ConversationWorktreeStatusResult | null,
 ): MissingWorktreeBannerViewModel | null {
   if (!status || !status.isWorktreeConversation || status.exists) return null;
-  const branchLabel = status.branch || '独立分支';
-  let message = `该会话的独立 Worktree 目录已被清理，分支 ${branchLabel} 仍完好保留`;
+  const branchLabel = status.branch || i18n.t('routines:projects.worktree.standaloneBranch');
+  let message = i18n.t('routines:projects.worktree.missingRestorable', { branch: branchLabel });
   if (status.reason === 'missing_repo' || !status.projectRootPath) {
-    message = '该会话的独立 Worktree 目录及原项目仓库路径不可用，无法自动恢复';
+    message = i18n.t('routines:projects.worktree.missingRepo');
   } else if (!status.branchExists && !status.canRestore) {
-    message = `该会话的独立 Worktree 目录已被清理，且分支 ${branchLabel} 已不存在，无法自动恢复`;
+    message = i18n.t('routines:projects.worktree.missingUnrestorable', { branch: branchLabel });
   } else if (!status.branchExists && status.canRestore) {
-    message = `该会话的独立 Worktree 目录已被清理，将基于默认基准分支重建 (${branchLabel})`;
+    message = i18n.t('routines:projects.worktree.missingRebuild', { branch: branchLabel });
   }
   return {
     message,
@@ -89,16 +91,17 @@ async function performWorktreeRestore(
     const restored = await restoreConversationWorktree(conversationId, { baseUrl });
     st.setFetchedStatus(null);
     st.setRestoredHidden(true);
-    showToast({ kind: 'success', title: '已恢复 Worktree 目录', detail: restored.branch || restored.worktreePath });
+    showToast({ kind: 'success', title: i18n.t('routines:projects.worktree.restoredTitle'), detail: restored.branch || restored.worktreePath });
     void projectStore.refreshProjects({ baseUrl });
   } catch (err) {
-    showToast({ kind: 'error', title: '恢复 Worktree 目录失败', detail: err instanceof Error ? err.message : String(err) });
+    showToast({ kind: 'error', title: i18n.t('routines:projects.worktree.restoreFailedTitle'), detail: err instanceof Error ? err.message : String(err) });
   } finally {
     st.setRestoring(false);
   }
 }
 
 export function MissingWorktreeRestoreBanner({ conversation, statusOverride }: MissingWorktreeRestoreBannerProps) {
+  const { t } = useTranslation('routines');
   const baseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const st = useMissingWorktreeStatus(conversation, baseUrl, statusOverride);
   const vm = buildMissingWorktreeBannerViewModel(st.effectiveStatus);
@@ -119,7 +122,7 @@ export function MissingWorktreeRestoreBanner({ conversation, statusOverride }: M
         onClick={() => { if (!st.restoring && vm.canRestore) void performWorktreeRestore(conversation.id, baseUrl, st); }}
       >
         <RotateCcw size={12} aria-hidden="true" />
-        <span>{st.restoring ? '正在恢复…' : '恢复 Worktree 目录'}</span>
+        <span>{st.restoring ? t('projects.worktree.restoring') : t('projects.worktree.restoreBtn')}</span>
       </Button>
     </div>
   );

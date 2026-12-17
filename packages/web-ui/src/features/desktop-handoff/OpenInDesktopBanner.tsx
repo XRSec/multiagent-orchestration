@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react';
 import { MonitorSmartphone } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/index.ts';
 import { isTauriDesktopRuntime } from '../../utils/desktopBridge.ts';
 import { convertWebLocationToMbotProtocolUrl, parseMbotProtocolUrl } from '../../utils/mbotProtocol.ts';
@@ -163,17 +164,18 @@ function useOpenInDesktopBannerState(targetProtocolUrl?: string) {
 }
 
 export function OpenInDesktopBanner({ forceShow, targetProtocolUrl }: OpenInDesktopBannerProps) {
+  const { t } = useTranslation('routines');
   const s = useOpenInDesktopBannerState(targetProtocolUrl);
   const visible = forceShow ?? shouldShowOpenInDesktopBanner({ viewportWidth: s.viewportWidth, dismissed: s.dismissed });
   if (!visible) return null;
 
   return (
-    <aside className="mbot-desktop-wake-banner" role="region" aria-label="在桌面客户端中打开" data-testid="open-in-desktop-banner">
+    <aside className="mbot-desktop-wake-banner" role="region" aria-label={t('desktopHandoff.bannerAria')} data-testid="open-in-desktop-banner">
       <div className="mbot-desktop-wake-banner__lead">
         <span className="mbot-desktop-wake-banner__badge" aria-hidden="true"><MonitorSmartphone size={14} /></span>
         <div className="mbot-desktop-wake-banner__copy">
-          <span className="mbot-desktop-wake-banner__title">已在网页端打开 MBot</span>
-          <span className="mbot-desktop-wake-banner__sub">使用 MBot 桌面客户端获得原生快捷键与本地代理体验</span>
+          <span className="mbot-desktop-wake-banner__title">{t('desktopHandoff.title')}</span>
+          <span className="mbot-desktop-wake-banner__sub">{t('desktopHandoff.subtitle')}</span>
         </div>
       </div>
       <div className="mbot-desktop-wake-banner__actions">
@@ -184,16 +186,16 @@ export function OpenInDesktopBanner({ forceShow, targetProtocolUrl }: OpenInDesk
             data-testid="web-auto-wake-checkbox"
             onChange={(e) => s.toggleAutoWake(e.target.checked)}
           />
-          <span>下次打开链接自动唤醒客户端</span>
+          <span>{t('desktopHandoff.autoWakeLabel')}</span>
         </label>
         <Button
           type="button" variant="cta" size="xs" data-testid="open-in-desktop-cta"
           onClick={() => triggerMbotProtocolWake(resolveCurrentTargetProtocolUrl(s.initialProtocolUrl, targetProtocolUrl))}
         >
-          在 MBot 桌面客户端中打开
+          {t('desktopHandoff.openInDesktopBtn')}
         </Button>
         <Button type="button" variant="ghost" size="xs" data-testid="dismiss-desktop-banner-btn" onClick={s.dismissBanner}>
-          继续使用网页版
+          {t('desktopHandoff.continueWebBtn')}
         </Button>
       </div>
     </aside>

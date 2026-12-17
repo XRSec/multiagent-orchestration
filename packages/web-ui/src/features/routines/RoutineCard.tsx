@@ -5,7 +5,9 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./routineFormatters.ts.
  */
 import { ArrowUpRight, Clock, Pencil, Play, Terminal, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge, Button, Switch, type BadgeTone } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import type { CatalogModelEntry, RoutineRecord, SmartRouteRecord } from '../../types/index.ts';
 import {
   formatRoutineDestinationBadge,
@@ -47,6 +49,7 @@ function RoutineCardControls(
     'routine' | 'toggling' | 'running' | 'onToggleEnabled' | 'onRunNow' | 'onOpenConversation' | 'onEdit' | 'onDelete'
   >,
 ) {
+  const { t } = useTranslation(['routines', 'common']);
   const { routine, toggling, running } = props;
   const targetConvId = resolveRoutineTargetConversationId(routine);
   return (
@@ -54,31 +57,31 @@ function RoutineCardControls(
       <Switch
         checked={routine.enabled}
         disabled={toggling}
-        ariaLabel={`切换任务 ${routine.name} 启用状态`}
-        label={routine.enabled ? '启用中' : '已暂停'}
+        ariaLabel={t('routines.actions.toggleAria', { name: routine.name })}
+        label={routine.enabled ? t('routines.status.enabled') : t('routines.status.paused')}
         onCheckedChange={(next) => props.onToggleEnabled(routine.id, next)}
       />
       <Button variant="primary" size="xs" loading={running} onClick={() => props.onRunNow(routine.id)}>
         {!running ? <Play size={12} /> : null}
-        <span>立即执行</span>
+        <span>{t('routines.actions.runNow')}</span>
       </Button>
       <Button
         variant="secondary"
         size="xs"
         disabled={!targetConvId}
-        title={!targetConvId ? '尚未运行生成会话' : undefined}
+        title={!targetConvId ? t('routines.actions.noConversationYet') : undefined}
         onClick={() => props.onOpenConversation(routine)}
       >
         <ArrowUpRight size={12} />
-        <span>打开会话</span>
+        <span>{t('routines.actions.openConversation')}</span>
       </Button>
       <Button variant="secondary" size="xs" onClick={() => props.onEdit(routine)}>
         <Pencil size={12} />
-        <span>编辑</span>
+        <span>{t('common:edit')}</span>
       </Button>
       <Button variant="danger" size="xs" onClick={() => props.onDelete(routine)}>
         <Trash2 size={12} />
-        <span>删除</span>
+        <span>{t('common:delete')}</span>
       </Button>
     </div>
   );
@@ -86,8 +89,8 @@ function RoutineCardControls(
 
 function resolveCardStatusBadge(status?: string, running = false): { label: string; tone: BadgeTone } {
   const norm = status?.trim().toLowerCase() ?? '';
-  if (!running && norm === 'script_ok') return { label: '脚本正常', tone: 'ok' };
-  if (!running && norm === 'script_escalated') return { label: '脚本告警唤醒', tone: 'warn' };
+  if (!running && norm === 'script_ok') return { label: i18n.t('routines:routines.status.scriptOk'), tone: 'ok' };
+  if (!running && norm === 'script_escalated') return { label: i18n.t('routines:routines.status.scriptEscalated'), tone: 'warn' };
   return resolveStatusBadge(status, running);
 }
 
@@ -97,6 +100,7 @@ function RoutineCardHeader(
     'routine' | 'smartRoutes' | 'modelsCatalog' | 'toggling' | 'running' | 'onToggleEnabled' | 'onRunNow' | 'onOpenConversation' | 'onEdit' | 'onDelete'
   >,
 ) {
+  const { t } = useTranslation('routines');
   const { routine, running, smartRoutes, modelsCatalog } = props;
   const statusInfo = resolveCardStatusBadge(routine.lastStatus, running);
   const modelBadge = formatRoutineModelBadge(routine, { smartRoutes, modelsCatalog });
@@ -107,13 +111,13 @@ function RoutineCardHeader(
     <header className="mbot-routine-card__head">
       <div className="mbot-routine-card__title-row">
         <h3 className="mbot-routine-card__name">{routine.name}</h3>
-        <Badge tone={routine.enabled ? 'ok' : 'neutral'} size="xs">{routine.enabled ? '启用中' : '已暂停'}</Badge>
+        <Badge tone={routine.enabled ? 'ok' : 'neutral'} size="xs">{routine.enabled ? t('routines.status.enabled') : t('routines.status.paused')}</Badge>
         {memoryBadge ? (
           <Badge tone="info" size="xs" className="rtn-memory-badge" title={memoryBadge.scopeLabel}>
             {memoryBadge.label}
           </Badge>
         ) : null}
-        {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>脚本</span></Badge> : null}
+        {isScript ? <Badge tone="thinking" size="xs"><Terminal size={10} /><span>{t('routines.badges.script')}</span></Badge> : null}
         <Badge tone={modelBadge.isInherit ? 'neutral' : 'info'} size="xs" title={modelBadge.engineLabel}>
           {modelBadge.label}
         </Badge>
@@ -129,13 +133,14 @@ function RoutineCardHeader(
 
 function formatCardPreview(routine: RoutineRecord): string {
   const memoryMeta = isMemoryCurationRoutine(routine) ? getMemoryRoutineBadgeMeta(routine) : null;
-  if (memoryMeta) return `零 Token 水位门禁 · 有增量时自动整理${memoryMeta.scopeLabel}`;
+  if (memoryMeta) return i18n.t('routines:routines.badges.memoryPreview', { scopeLabel: memoryMeta.scopeLabel });
   if (routine.executionMode === 'script' && routine.scriptConfig?.command) {
     return routine.prompt.trim() || `$ ${routine.scriptConfig.command}`;
   }
   return routine.prompt;
 }
 export function RoutineCard(props: RoutineCardProps) {
+  const { t } = useTranslation('routines');
   const { routine, partnerName, conversationTitle, conversationTitleMap, threadTitle, feedback } = props;
   const cls = ['mbot-routine-card', !routine.enabled ? 'mbot-routine-card--paused' : ''].filter(Boolean).join(' ');
   const previewText = formatCardPreview(routine);
@@ -147,15 +152,15 @@ export function RoutineCard(props: RoutineCardProps) {
     <article className={cls} data-routine-id={routine.id}>
       <RoutineCardHeader {...props} />
       <div className="mbot-routine-card__meta">
-        <Badge tone="outline" size="sm" title={routine.partnerId}>伙伴: {displayPartnerName}</Badge>
+        <Badge tone="outline" size="sm" title={routine.partnerId}>{t('routines.badges.partnerPrefix', { name: displayPartnerName })}</Badge>
         <Badge tone="neutral" size="sm" mono><Clock size={11} /><span>{formatScheduleLabel(routine)}</span></Badge>
         <Badge tone={destBadge.tone} size="sm" title={routine.cwd ?? undefined}>{destBadge.label}</Badge>
-        {routine.silentWhenIdle ? <Badge tone="warn" size="xs">空闲静默</Badge> : null}
+        {routine.silentWhenIdle ? <Badge tone="warn" size="xs">{t('routines.badges.silentWhenIdle')}</Badge> : null}
       </div>
       <p className="mbot-routine-card__prompt">{previewText}</p>
       <div className="mbot-routine-card__times">
-        <span>上次执行: {formatRoutineTime(routine.lastRunAt)}</span>
-        <span>下次执行: {formatRoutineTime(routine.nextRunAt)}</span>
+        <span>{t('routines.card.lastRun', { time: formatRoutineTime(routine.lastRunAt) })}</span>
+        <span>{t('routines.card.nextRun', { time: formatRoutineTime(routine.nextRunAt) })}</span>
       </div>
       {feedback ? (
         <div className={`mbot-routine-card__feedback mbot-routine-card__feedback--${feedback.kind}`} role="status">

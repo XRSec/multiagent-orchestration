@@ -5,8 +5,10 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./PartnerEditorSections.tsx.
  */
 import { useEffect, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CopyPlus, Save, Trash2 } from 'lucide-react';
 import { Badge, Button, Drawer } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { HarnessId, PartnerDetailRecord, PermissionMode } from '../../types/index.ts';
 import {
@@ -63,7 +65,7 @@ function usePartnerDetailLoader(
     void daemonStore
       .fetchPartnerDetail(props.targetPartnerId)
       .then((loaded) => { if (alive) { setDetail(loaded); if (loaded) setDraft(detailToPartnerDraft(loaded)); } })
-      .catch((err) => { if (alive) setError(err instanceof Error ? err.message : '加载伙伴配置详情失败。'); })
+      .catch((err) => { if (alive) setError(err instanceof Error ? err.message : i18n.t('partners:editor.loadDetailFailed')); })
       .finally(() => { if (alive) setLoadingDetail(false); });
     return () => { alive = false; };
   }, [props.open, props.mode, props.targetPartnerId, defaultHarness, defaultPermissionMode, setActiveMode, setDetail, setDraft, setError]);
@@ -115,6 +117,7 @@ function usePartnerEditorSubmissions(
   ctl: ReturnType<typeof usePartnerEditorController>,
   isReadOnly: boolean,
 ) {
+  const { t } = useTranslation('partners');
   const handleSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (isReadOnly) return;
@@ -127,12 +130,12 @@ function usePartnerEditorSubmissions(
       const saved = await daemonStore.savePartner(ctl.activeMode, payload, props.targetPartnerId ?? undefined);
       props.onSaved?.(
         ctl.activeMode === 'create'
-          ? `已创建新伙伴「${saved.manifest.name}」(@${saved.id})。`
-          : `已保存伙伴「${saved.manifest.name}」的配置与 SOUL.md。`,
+          ? t('editor.savedCreatedMessage', { name: saved.manifest.name, id: saved.id })
+          : t('editor.savedUpdatedMessage', { name: saved.manifest.name }),
       );
       props.onClose();
     } catch (err) {
-      ctl.setError(err instanceof Error ? err.message : '保存伙伴配置失败。');
+      ctl.setError(err instanceof Error ? err.message : t('editor.saveFailed'));
     } finally {
       ctl.setSaving(false);
     }
@@ -144,10 +147,10 @@ function usePartnerEditorSubmissions(
     ctl.setError(null);
     try {
       await daemonStore.removePartner(ctl.detail.id);
-      props.onSaved?.(`已移除自定义伙伴「${ctl.detail.manifest.name}」。`);
+      props.onSaved?.(t('editor.removedCustomMessage', { name: ctl.detail.manifest.name }));
       props.onClose();
     } catch (err) {
-      ctl.setError(err instanceof Error ? err.message : '删除伙伴失败。');
+      ctl.setError(err instanceof Error ? err.message : t('editor.deleteFailed'));
     } finally {
       ctl.setDeleting(false);
     }
@@ -165,11 +168,12 @@ function PartnerEditorFormBody({
   isReadOnly: boolean;
   onSubmit: (e: FormEvent) => void;
 }) {
+  const { t } = useTranslation('partners');
   if (ctl.loadingDetail) {
     return (
       <div className="mbot-soul-doc__loading">
         <span className="mbot-spinner" aria-hidden="true" />
-        <span>正在加载伙伴完整配置与 SOUL.md…</span>
+        <span>{t('editor.loadingFullDetail')}</span>
       </div>
     );
   }
@@ -180,14 +184,14 @@ function PartnerEditorFormBody({
         <div className="mbot-pedit-readonly-banner">
           <span>
             {ctl.detail?.manifest.guideOnly
-              ? '该伙伴为参考模板（不可选用、对话或直接覆写）；您可以将其克隆为新的自定义伙伴自由定制。'
-              : '该伙伴为系统内置只读伙伴，不可直接覆写；您可以将其克隆为新的自定义伙伴自由定制。'}
+              ? t('editor.guideOnlyBanner')
+              : t('editor.builtinReadonlyBanner')}
           </span>
-          <Button type="button" variant="secondary" size="xs" onClick={ctl.switchToCloneCreate}>克隆新建</Button>
+          <Button type="button" variant="secondary" size="xs" onClick={ctl.switchToCloneCreate}>{t('profile.cloneCreate')}</Button>
         </div>
       ) : isDefaultPartner ? (
         <div className="mbot-pedit-readonly-banner" role="note">
-          <span>默认伙伴 (@default) 的 SOUL.md 将跨引擎替换内置系统提示词（System Prompt），可自由编辑并保存，但不支持删除。</span>
+          <span>{t('editor.defaultPartnerBanner')}</span>
         </div>
       ) : null}
       {ctl.error ? <div className="mbot-pedit-error" role="alert">{ctl.error}</div> : null}
@@ -214,6 +218,7 @@ interface PartnerDrawerFooterProps {
 }
 
 function PartnerDrawerFooter(props: PartnerDrawerFooterProps) {
+  const { t } = useTranslation(['partners', 'common']);
   const [confirmDelete, setConfirmDelete] = useState(false);
   return (
     <div className="mbot-pedit-footer-bar">
@@ -221,21 +226,21 @@ function PartnerDrawerFooter(props: PartnerDrawerFooterProps) {
         {props.canDelete ? (
           confirmDelete ? (
             <div className="mbot-pedit-section__btns">
-              <Button type="button" variant="danger" size="sm" loading={props.deleting} onClick={props.onDelete}>确认永久删除</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={props.deleting} onClick={() => setConfirmDelete(false)}>取消</Button>
+              <Button type="button" variant="danger" size="sm" loading={props.deleting} onClick={props.onDelete}>{t('editor.confirmPermanentDelete')}</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={props.deleting} onClick={() => setConfirmDelete(false)}>{t('common:cancel')}</Button>
             </div>
           ) : (
-            <Button type="button" variant="danger" size="sm" onClick={() => setConfirmDelete(true)}><Trash2 size={13} /><span>删除伙伴</span></Button>
+            <Button type="button" variant="danger" size="sm" onClick={() => setConfirmDelete(true)}><Trash2 size={13} /><span>{t('editor.deletePartner')}</span></Button>
           )
         ) : null}
       </div>
       <div className="mbot-pedit-footer-bar__right">
-        <Button variant="secondary" size="sm" onClick={props.onClose}>取消</Button>
+        <Button variant="secondary" size="sm" onClick={props.onClose}>{t('common:cancel')}</Button>
         {props.isReadOnly ? (
-          <Button variant="cta" size="sm" onClick={props.onClone}><CopyPlus size={14} /><span>以此为模板新建伙伴</span></Button>
+          <Button variant="cta" size="sm" onClick={props.onClone}><CopyPlus size={14} /><span>{t('advanced.cloneAsTemplate')}</span></Button>
         ) : (
           <Button type="submit" form="mbot-partner-editor-form" variant="cta" size="sm" loading={props.saving}>
-            <Save size={14} /><span>{props.activeMode === 'create' ? '创建伙伴' : '保存配置'}</span>
+            <Save size={14} /><span>{props.activeMode === 'create' ? t('roster.createPartner') : t('editor.saveConfig')}</span>
           </Button>
         )}
       </div>
@@ -243,20 +248,26 @@ function PartnerDrawerFooter(props: PartnerDrawerFooterProps) {
   );
 }
 
+function resolveEditorDrawerTitle(
+  activeMode: 'create' | 'edit',
+  isGuideOnly: boolean,
+  isReadOnly: boolean,
+  name: string,
+): string {
+  if (activeMode === 'create') return i18n.t('partners:editor.createDrawerTitle');
+  if (isGuideOnly) return i18n.t('partners:editor.inspectGuideDrawerTitle');
+  if (isReadOnly) return i18n.t('partners:editor.inspectBuiltinDrawerTitle');
+  return i18n.t('partners:editor.editDrawerTitle', { name });
+}
+
 export function PartnerEditorDrawer(props: PartnerEditorDrawerProps) {
+  const { t } = useTranslation('partners');
   const ctl = usePartnerEditorController(props);
   const isGuideOnly = ctl.activeMode === 'edit' && Boolean(ctl.detail?.manifest.guideOnly);
   const isReadOnly = ctl.activeMode === 'edit' && Boolean(ctl.detail?.readOnly || ctl.detail?.manifest.guideOnly);
   const canDelete = ctl.activeMode === 'edit' && isCustomDeletablePartner(ctl.detail);
   const { handleSubmit, handleDelete } = usePartnerEditorSubmissions(props, ctl, isReadOnly);
-  const titleText =
-    ctl.activeMode === 'create'
-      ? '新建智能体伙伴'
-      : isGuideOnly
-        ? '查看参考模板配置'
-        : isReadOnly
-          ? '查看内置伙伴配置'
-          : `编辑伙伴 · ${ctl.draft.name || ctl.draft.id}`;
+  const titleText = resolveEditorDrawerTitle(ctl.activeMode, isGuideOnly, isReadOnly, ctl.draft.name || ctl.draft.id);
 
   return (
     <Drawer
@@ -268,10 +279,10 @@ export function PartnerEditorDrawer(props: PartnerEditorDrawerProps) {
         <span className="mbot-soul-drawer__title">
           <span>{titleText}</span>
           {ctl.activeMode === 'edit' && ctl.draft.id ? <Badge tone="outline" size="xs" mono>@{ctl.draft.id}</Badge> : null}
-          {isGuideOnly ? <Badge tone="outline" size="xs">参考模板 · 不可选用</Badge> : null}
+          {isGuideOnly ? <Badge tone="outline" size="xs">{t('card.guideOnlyBadge')}</Badge> : null}
         </span>
       }
-      subtitle="配置模型路由、SOUL.md 角色宪章、原生工具权限与专属 MCP 服务"
+      subtitle={t('editor.drawerSubtitle')}
       footer={
         <PartnerDrawerFooter
           key={`${ctl.activeMode}-${ctl.detail?.id ?? 'new'}`}

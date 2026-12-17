@@ -448,7 +448,8 @@ describe('T168 OpenInDesktopBanner & DesktopDeepLinkHost helpers', () => {
     const fedSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/federation/FederationGroupSection.tsx'), 'utf8');
     assert.match(fedSrc, /data-testid="copy-federation-token-btn"/);
     assert.match(fedSrc, /data-testid="copy-federation-url-btn"/);
-    assert.match(fedSrc, /复制 mbot:\/\/ 链接/);
+    assert.match(fedSrc, /federation\.copyInviteUrl/);
+    assert.equal(i18n.t('partners:federation.copyInviteUrl'), '复制 mbot:// 链接');
     assert.match(fedSrc, /buildMbotInviteProtocolUrl/);
     void FederationGroupSection;
   });
@@ -466,9 +467,9 @@ describe('T168 OpenInDesktopBanner & DesktopDeepLinkHost helpers', () => {
       { rel: 'packages/web-ui/src/features/chat/ConversationHeaderBar.tsx', extraRel: 'packages/web-ui/src/features/chat/conversationHeaderActions.ts', toastKey: 'chat:message.copiedMbotLink' },
       { rel: 'packages/web-ui/src/features/chat/MessageActionBar.tsx', toastKey: 'chat:message.copiedMbotLink' },
       { rel: 'packages/web-ui/src/features/sidebar/ConversationRowMenu.tsx', toastKey: 'sidebar:rowMenu.copyLinkSuccess' },
-      { rel: 'packages/web-ui/src/features/subagent-columns/SubagentColumnPane.tsx' },
-      { rel: 'packages/web-ui/src/features/subagent-columns/CompanionSubagentView.tsx' },
-      { rel: 'packages/web-ui/src/features/subagent-columns/ManagedHarnessColumnView.tsx' },
+      { rel: 'packages/web-ui/src/features/subagent-columns/SubagentColumnPane.tsx', toastKey: 'workspace:subagent.copiedLinkToast' },
+      { rel: 'packages/web-ui/src/features/subagent-columns/CompanionSubagentView.tsx', toastKey: 'workspace:subagent.copiedLinkToast' },
+      { rel: 'packages/web-ui/src/features/subagent-columns/ManagedHarnessColumnView.tsx', toastKey: 'workspace:subagent.copiedLinkToast' },
     ];
     for (const item of copyLinkFiles) {
       const content = fs.readFileSync(path.join(REPO_ROOT, item.rel), 'utf8')

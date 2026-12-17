@@ -4,12 +4,12 @@
  * Exports/Usage: Export REST helpers, frame codecs, buildTerminalWsUrl, and connectTerminalSocket.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../types/terminal.ts, ./daemonClient.ts, ./remoteServerTransport.ts.
  */
+import { i18n } from '../i18n/index.ts';
 import { getActiveServerAuthHeader } from '../store/serverProfilesStore.ts';
 import {
   MAX_INPUT_CHUNK_BYTES, TERMINAL_BINARY_FRAME_DATA, TERMINAL_BINARY_FRAME_REPLAY,
-  type CreateTerminalInput, type TerminalClientControlMessage, type TerminalConnectionState,
-  type TerminalProgressState, type TerminalServerControlMessage, type TerminalSessionInfo,
-  type TerminalShellsResponse, type TerminalWsTicketResponse,
+  type CreateTerminalInput, type TerminalClientControlMessage, type TerminalConnectionState, type TerminalProgressState,
+  type TerminalServerControlMessage, type TerminalSessionInfo, type TerminalShellsResponse, type TerminalWsTicketResponse,
 } from '../types/terminal.ts';
 import { DaemonApiError, HUMAN_CALLER_HEADERS, normalizeBaseUrl } from './daemonClient.ts';
 import { fetchWithTimeout } from './fetchWithTimeout.ts';
@@ -167,7 +167,7 @@ function handleSocketMessage(
 
 function reportSocketAuthOrRetry(err: unknown, handlers: TerminalSocketHandlers, setError: () => void, retryLater: () => void): void {
   const code = err instanceof DaemonApiError ? err.code : 'WS_CONNECT_FAILED';
-  const msg = err instanceof Error ? err.message : '获取终端连接票据失败';
+  const msg = err instanceof Error ? err.message : i18n.t('workspace:api.terminalTicketFailed');
   handlers.onError?.(code, msg);
   if (err instanceof DaemonApiError && (err.status === 401 || err.status === 403)) setError();
   else retryLater();
@@ -203,7 +203,7 @@ export function connectTerminalSocket(options: ConnectTerminalSocketOptions): Te
       ws.binaryType = 'arraybuffer'; socket = ws;
       ws.onopen = () => { attempt = 0; streamCodec.reset(); setState('connected'); sendJson({ type: 'claim_size', cols, rows }); };
       ws.onmessage = (ev) => handleSocketMessage(ev.data, options.handlers, () => { exited = true; }, streamCodec);
-      ws.onerror = () => options.handlers.onError?.('WS_ERROR', '终端连接发生错误');
+      ws.onerror = () => options.handlers.onError?.('WS_ERROR', i18n.t('workspace:api.terminalWsError'));
       ws.onclose = (ev) => { if (socket === ws) socket = null; if (closed || exited || ev.code === 1008) setState(ev.code === 1008 ? 'error' : 'closed'); else retryLater(); };
     } catch (err) { reportSocketAuthOrRetry(err, options.handlers, () => setState('error'), retryLater); }
   };

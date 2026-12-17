@@ -6,7 +6,9 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { FolderOpen, GitBranch, Sparkles, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import {
   markProjectFeatureIntroSeen,
   shouldShowProjectFeatureIntro,
@@ -23,18 +25,18 @@ export interface ProjectIntroBenefitItem {
 export const PROJECT_INTRO_BENEFITS: readonly ProjectIntroBenefitItem[] = [
   {
     id: 'local-files',
-    title: '成果都是你的本地文件',
-    description: '所有产出与代码都保存在你的本地目录，随时可控可迁移。',
+    get title() { return i18n.t('routines:projects.intro.benefits.localFilesTitle'); },
+    get description() { return i18n.t('routines:projects.intro.benefits.localFilesDesc'); },
   },
   {
     id: 'shared-context',
-    title: '新对话不用反复交代背景',
-    description: '一次配置项目说明与共享目录，所有对话自动继承上下文。',
+    get title() { return i18n.t('routines:projects.intro.benefits.sharedContextTitle'); },
+    get description() { return i18n.t('routines:projects.intro.benefits.sharedContextDesc'); },
   },
   {
     id: 'worktree-isolation',
-    title: '多条分支并行互不污染',
-    description: '为复杂任务开启独立 Worktree 副本，多任务并行互不干扰。',
+    get title() { return i18n.t('routines:projects.intro.benefits.worktreeIsolationTitle'); },
+    get description() { return i18n.t('routines:projects.intro.benefits.worktreeIsolationDesc'); },
   },
 ];
 
@@ -111,16 +113,15 @@ export function ProjectFeatureIntroSheet({
   onDismiss,
   showFooter = true,
 }: ProjectFeatureIntroSheetProps) {
+  const { t } = useTranslation(['routines', 'common']);
   return (
     <div className="mbot-project-intro" data-testid="project-feature-intro-sheet">
       <div className="mbot-project-intro__head">
-        <p className="mbot-project-intro__lead">
-          将本地代码目录、项目背景说明与独立分支集中管理，让每一次协作更轻盈。
-        </p>
+        <p className="mbot-project-intro__lead">{t('projects.intro.lead')}</p>
         <button
           type="button"
           className="mbot-project-intro__close"
-          aria-label="关闭项目介绍"
+          aria-label={t('projects.intro.closeAria')}
           data-testid="project-intro-close-btn"
           onClick={onDismiss}
         >
@@ -142,9 +143,9 @@ export function ProjectFeatureIntroSheet({
       </div>
       {showFooter ? (
         <div className="mbot-project-intro__footer">
-          <Button variant="ghost" size="sm" onClick={onDismiss}>取消</Button>
+          <Button variant="ghost" size="sm" onClick={onDismiss}>{t('common:cancel')}</Button>
           <Button variant="cta" size="sm" data-testid="project-intro-continue-btn" onClick={onContinue}>
-            继续新建项目
+            {t('projects.intro.continueBtn')}
           </Button>
         </div>
       ) : null}

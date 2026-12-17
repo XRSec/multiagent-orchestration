@@ -1,11 +1,13 @@
 /**
- * Purpose: Right Sidebar "专家" (Expert Mode) tab showing primary session launch commands, 1:1 companion launch + briefs, and managed harnesses.
+ * Purpose: Right Sidebar Expert Mode tab showing primary session launch commands, 1:1 companion launch + briefs, and managed harnesses.
  * Context: Fetches GET /api/conversations/:id/expert-runtime when active and stays keep-alive inside WorkspaceHubPane.
  * Exports/Usage: Export RightSidebarExpertTab and RightSidebarExpertTabProps from './RightSidebarExpertTab.tsx'.
  * Prerequisites: React 19, lucide-react, ../../api/expertRuntimeClient.ts, ../../store/daemonStore.ts, ./ExpertCompanionSection.tsx.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Bot, Cpu, RefreshCw, Terminal } from 'lucide-react';
+import { getEffectiveUiLocale, i18n } from '../../i18n/index.ts';
 import { getConversationExpertRuntime } from '../../api/expertRuntimeClient.ts';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
@@ -72,7 +74,7 @@ function useExpertRuntimeState(conversationId: string | null, baseUrl: string, a
       if (!controller.signal.aborted) setSnapshot(next);
     } catch (err) {
       if (!controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : '加载专家模式运行时数据失败');
+        setError(err instanceof Error ? err.message : i18n.t('workspace:expert.loadRuntimeFailed'));
       }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -112,7 +114,7 @@ function PrimarySessionCard({ item }: { readonly item: ExpertSessionCommandItem 
       {item.externalSessionId || item.contextTokens > 0 ? (
         <div className="mbot-expert-kv">
           {item.externalSessionId ? <span>Session: {item.externalSessionId}</span> : null}
-          {item.contextTokens > 0 ? <span>Tokens: {item.contextTokens.toLocaleString()}</span> : null}
+          {item.contextTokens > 0 ? <span>Tokens: {item.contextTokens.toLocaleString(getEffectiveUiLocale())}</span> : null}
         </div>
       ) : null}
       <ExpertLaunchCommandCard launchCommand={item.launchCommand} testId={`expert-primary-cmd-${item.partnerId}`} />
@@ -121,17 +123,18 @@ function PrimarySessionCard({ item }: { readonly item: ExpertSessionCommandItem 
 }
 
 function PrimarySessionsSection({ sessions }: { readonly sessions: readonly ExpertSessionCommandItem[] }) {
+  const { t } = useTranslation('workspace');
   return (
     <section className="mbot-hub-section" data-testid="expert-primary-section">
       <div className="mbot-hub-section__header">
         <span className="mbot-hub-section__title">
           <Terminal size={13} aria-hidden="true" />
-          <span>主会话 Harness 启动命令</span>
+          <span>{t('expert.primarySessionsTitle')}</span>
         </span>
         <span className="mbot-expert-mono">{sessions.length}</span>
       </div>
       {sessions.length === 0 ? (
-        <div className="mbot-hub-empty">尚未启动（发送消息后捕获真实启动命令）</div>
+        <div className="mbot-hub-empty">{t('expert.emptyLaunchCommand')}</div>
       ) : (
         <div className="mbot-expert-list">
           {sessions.map((item) => (
@@ -144,6 +147,7 @@ function PrimarySessionsSection({ sessions }: { readonly sessions: readonly Expe
 }
 
 function ManagedHarnessCard({ item }: { readonly item: ExpertManagedHarnessItem }) {
+  const { t } = useTranslation('workspace');
   const statusMeta = resolveManagedRunStatusMeta(item.status);
   return (
     <article className="mbot-expert-card" data-testid={`expert-managed-${item.runId}`}>
@@ -164,7 +168,7 @@ function ManagedHarnessCard({ item }: { readonly item: ExpertManagedHarnessItem 
       {item.title ? <div className="mbot-expert-card__subtitle">{item.title}</div> : null}
       <ExpertLaunchCommandCard
         launchCommand={item.launchCommand}
-        emptyText="尚未记录子 Harness 启动命令"
+        emptyText={t('expert.managedCardEmptyCmd')}
         testId={`expert-managed-cmd-${item.runId}`}
       />
     </article>
@@ -172,17 +176,18 @@ function ManagedHarnessCard({ item }: { readonly item: ExpertManagedHarnessItem 
 }
 
 function ManagedHarnessesSection({ runs }: { readonly runs: readonly ExpertManagedHarnessItem[] }) {
+  const { t } = useTranslation('workspace');
   return (
     <section className="mbot-hub-section" data-testid="expert-managed-section">
       <div className="mbot-hub-section__header">
         <span className="mbot-hub-section__title">
           <Bot size={13} aria-hidden="true" />
-          <span>Broker 受管子 Harness</span>
+          <span>{t('expert.managedSectionTitle')}</span>
         </span>
         <span className="mbot-expert-mono">{runs.length}</span>
       </div>
       {runs.length === 0 ? (
-        <div className="mbot-hub-empty">当前对话暂无 Broker 受管子 Harness 运行记录</div>
+        <div className="mbot-hub-empty">{t('expert.managedEmptyList')}</div>
       ) : (
         <div className="mbot-expert-list">
           {runs.map((item) => <ManagedHarnessCard key={item.runId} item={item} />)}
@@ -193,6 +198,7 @@ function ManagedHarnessesSection({ runs }: { readonly runs: readonly ExpertManag
 }
 
 export function RightSidebarExpertTab({ active, conversationId, baseUrl }: RightSidebarExpertTabProps) {
+  const { t } = useTranslation('workspace');
   const { snapshot, loading, error, refresh } = useExpertRuntimeState(conversationId, baseUrl, active);
 
   return (
@@ -202,24 +208,24 @@ export function RightSidebarExpertTab({ active, conversationId, baseUrl }: Right
       data-testid="right-sidebar-panel-expert"
     >
       {!conversationId ? (
-        <div className="mbot-hub-empty">请先选择一个对话以查看真实启动命令与伴生运行时</div>
+        <div className="mbot-hub-empty">{t('expert.selectConvHint')}</div>
       ) : (
         <>
           <div className="mbot-expert-topbar">
             <span className="mbot-expert-topbar__lead">
               <Cpu size={13} aria-hidden="true" />
-              <span>专家模式</span>
+              <span>{t('expert.title')}</span>
             </span>
             <Button
               variant="ghost"
               size="xs"
               disabled={loading}
               onClick={() => void refresh()}
-              aria-label="刷新专家模式"
+              aria-label={t('expert.refreshExpertAria')}
               data-testid="expert-tab-refresh-btn"
             >
               <RefreshCw size={11} className={loading ? 'mbot-subagent-pane__refresh-spin' : undefined} aria-hidden="true" />
-              <span>{loading ? '刷新中' : '刷新'}</span>
+              <span>{loading ? t('subagent.refreshing') : t('subagent.refresh')}</span>
             </Button>
           </div>
           {error ? <div className="mbot-hub-error" role="alert">{error}</div> : null}
@@ -234,7 +240,7 @@ export function RightSidebarExpertTab({ active, conversationId, baseUrl }: Right
               <ManagedHarnessesSection runs={snapshot.managedHarnesses} />
             </>
           ) : loading ? (
-            <div className="mbot-hub-empty">正在读取真实启动命令与伴生运行时…</div>
+            <div className="mbot-hub-empty">{t('expert.loadingSnapshot')}</div>
           ) : null}
         </>
       )}

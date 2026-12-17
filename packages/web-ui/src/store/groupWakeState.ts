@@ -4,6 +4,7 @@
  * Exports/Usage: Export applyGroupWakeUpdated, setScopeGroupWakes, clearConversationGroupWakes, and removePartnerGroupWake.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../types/index.ts.
  */
+import { compareLocaleText } from '../i18n/index.ts';
 import {
   toScopeKey,
   type GroupWakeRecord,
@@ -13,8 +14,8 @@ import {
 
 function sortWakes(wakes: readonly GroupWakeRecord[]): GroupWakeRecord[] {
   return [...wakes].sort((a, b) => {
-    const byTime = a.updatedAt.localeCompare(b.updatedAt);
-    return byTime !== 0 ? byTime : a.partnerId.localeCompare(b.partnerId);
+    const byTime = compareLocaleText(a.updatedAt, b.updatedAt);
+    return byTime !== 0 ? byTime : compareLocaleText(a.partnerId, b.partnerId);
   });
 }
 

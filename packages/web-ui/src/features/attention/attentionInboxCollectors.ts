@@ -4,6 +4,7 @@
  * Exports/Usage: Export collectPermissionItems, collectWaitingDecisionItems, collectTurnErrorItems, collectUnreadReplyItems, and shared model types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts, ../sidebar/sidebarSelectors.ts.
  */
+import { i18n } from '../../i18n/index.ts';
 import {
   toScopeKey,
   type ActivePartnerTurn,
@@ -120,7 +121,7 @@ function resolveConvTitle(
   const title = conv.title.trim();
   if (title) return title;
   if (conv.dedicatedPartnerId) return getPartnerDisplayName(conv.dedicatedPartnerId, partners);
-  return '未命名对话';
+  return i18n.t('partners:attention.untitledConversation');
 }
 
 export function collectPermissionItems(
@@ -146,7 +147,7 @@ export function collectPermissionItems(
         threadId: ticket.threadId ?? null,
         partnerId: ticket.partnerId,
         partnerName,
-        title: `${partnerName} 请求 ${ticket.toolName}`,
+        title: i18n.t('partners:attention.permissionRequestTitle', { partnerName, toolName: ticket.toolName }),
         subtitle: useSummary ? summary : convTitle,
         timestamp: ticket.createdAt,
         timestampMs: parseTimestampMs(ticket.createdAt),
@@ -164,7 +165,9 @@ function buildWaitingDecisionItem(
 ): AttentionItem {
   const convTitle = resolveConvTitle(raw.convId, convMap, state.partners);
   const partnerName = raw.partnerId ? getPartnerDisplayName(raw.partnerId, state.partners) : undefined;
-  const fallbackTitle = partnerName ? `${partnerName} 等待确认` : '等待决策确认';
+  const fallbackTitle = partnerName
+    ? i18n.t('partners:attention.waitingPartnerConfirm', { partnerName })
+    : i18n.t('partners:attention.waitingDecisionConfirm');
   return {
     id: raw.id,
     kind: 'waiting_decision',
@@ -272,7 +275,7 @@ function toActiveTurnErrorItem(
     threadId: turn.threadId ?? null,
     partnerId: turn.partnerId,
     partnerName,
-    title: reauth ? `${partnerName} 需要重新登录授权` : `${partnerName} 执行异常`,
+    title: i18n.t(reauth ? 'partners:attention.reauthRequiredTitle' : 'partners:attention.turnErrorTitle', { partnerName }),
     subtitle: turn.errorMessage?.trim() || convTitle,
     timestamp: ts,
     timestampMs: parseTimestampMs(ts),
@@ -307,7 +310,9 @@ function toMessageTurnErrorItem(
   if (!actionable) return null;
   if (msg.turnId) seenTurnIds.add(`${msg.conversationId}:${msg.turnId}`);
   const convTitle = resolveConvTitle(msg.conversationId, convMap, state.partners);
-  const partnerName = msg.senderKind === 'partner' ? getPartnerDisplayName(msg.senderId, state.partners) : '系统';
+  const partnerName = msg.senderKind === 'partner'
+    ? getPartnerDisplayName(msg.senderId, state.partners)
+    : i18n.t('partners:attention.systemSender');
   return {
     id: `err:msg:${msg.id}`,
     kind: 'turn_error',
@@ -318,7 +323,7 @@ function toMessageTurnErrorItem(
     threadId: msg.threadId ?? null,
     partnerId: msg.senderKind === 'partner' ? msg.senderId : undefined,
     partnerName,
-    title: reauth ? `${partnerName} 需要重新登录授权` : `${partnerName} 执行异常`,
+    title: i18n.t(reauth ? 'partners:attention.reauthRequiredTitle' : 'partners:attention.turnErrorTitle', { partnerName }),
     subtitle: msg.content.trim() || convTitle,
     timestamp: msg.createdAt,
     timestampMs: parseTimestampMs(msg.createdAt),
@@ -376,9 +381,11 @@ function toUnreadReplyItem(
   convMap: Map<string, ConversationRecord>,
 ): AttentionItem {
   const convTitle = resolveConvTitle(conv.id, convMap, state.partners);
-  const partnerName = latest.senderKind === 'partner' ? getPartnerDisplayName(latest.senderId, state.partners) : '系统';
+  const partnerName = latest.senderKind === 'partner'
+    ? getPartnerDisplayName(latest.senderId, state.partners)
+    : i18n.t('partners:attention.systemSender');
   const ts = pickFirstDefined(latest.createdAt, conv.updatedAt, conv.createdAt) ?? '';
-  const snippet = latest.content.replace(/\s+/g, ' ').trim() || '[新回复]';
+  const snippet = latest.content.replace(/\s+/g, ' ').trim() || i18n.t('partners:attention.newReplyFallback');
   return {
     id: `unread:${conv.id}`,
     kind: 'unread_reply',
@@ -389,8 +396,8 @@ function toUnreadReplyItem(
     threadId: null,
     partnerId: latest.senderKind === 'partner' ? latest.senderId : undefined,
     partnerName,
-    title: `${convTitle} · ${count} 条未读`,
-    subtitle: `${partnerName}：${snippet}`,
+    title: i18n.t('partners:attention.unreadTitle', { title: convTitle, count }),
+    subtitle: i18n.t('partners:attention.unreadSubtitle', { partnerName, snippet }),
     timestamp: ts,
     timestampMs: parseTimestampMs(ts),
     unreadCount: count,

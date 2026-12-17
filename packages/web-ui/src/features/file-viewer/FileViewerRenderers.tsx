@@ -9,7 +9,9 @@ import {
   AlertCircle, ChevronDown, ChevronUp, ExternalLink, File as FileIcon,
   ListOrdered, Loader2, RefreshCw, Search, WrapText, X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { buildWorkspaceFileRawUrl, type WorkspaceFileKind, type WorkspaceFileReadResult } from '../../api/workspaceFilesClient.ts';
+import { i18n } from '../../i18n/index.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
 import { findLineMatches, formatFileSize, parseCsvRows } from './fileViewerModel.ts';
 import { FileViewerCodeView } from './FileViewerCodeView.tsx';
@@ -55,10 +57,10 @@ function getDefaultViewMode(kind: WorkspaceFileKind, initialLine: number | null)
 }
 
 function resolveModeLabels(kind: WorkspaceFileKind): [string, string] | null {
-  if (kind === 'markdown') return ['渲染预览', '源码'];
-  if (kind === 'html') return ['沙箱预览', '源码'];
-  if (kind === 'csv') return ['表格视图', '源码'];
-  if (kind === 'json') return ['格式化预览', '原始文本'];
+  if (kind === 'markdown') return [i18n.t('routines:fileViewer.modes.markdownPreview'), i18n.t('routines:fileViewer.modes.source')];
+  if (kind === 'html') return [i18n.t('routines:fileViewer.modes.htmlPreview'), i18n.t('routines:fileViewer.modes.source')];
+  if (kind === 'csv') return [i18n.t('routines:fileViewer.modes.csvPreview'), i18n.t('routines:fileViewer.modes.source')];
+  if (kind === 'json') return [i18n.t('routines:fileViewer.modes.jsonPreview'), i18n.t('routines:fileViewer.modes.jsonRaw')];
   return null;
 }
 
@@ -66,8 +68,8 @@ function formatJsonPreview(raw: string): { text: string; parseError: string | nu
   try {
     return { text: JSON.stringify(JSON.parse(raw), null, 2), parseError: null };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'JSON 解析失败';
-    return { text: raw, parseError: `JSON 语法无效，已回退显示原始文本：${msg}` };
+    const msg = err instanceof Error ? err.message : i18n.t('routines:fileViewer.status.jsonParseFailed');
+    return { text: raw, parseError: i18n.t('routines:fileViewer.status.jsonFallbackBanner', { message: msg }) };
   }
 }
 
@@ -86,13 +88,14 @@ function SearchControls({
   onStep: (delta: -1 | 1) => void;
   onClear: () => void;
 }) {
+  const { t } = useTranslation('routines');
   return (
     <div className="mbot-fv-search">
       <Search size={13} aria-hidden="true" />
       <input
         type="text"
         className="mbot-fv-search-input"
-        placeholder="文档内搜索..."
+        placeholder={t('fileViewer.toolbar.searchPlaceholder')}
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}
         onKeyDown={(e) => {
@@ -105,13 +108,13 @@ function SearchControls({
       {query && (
         <>
           <span className="mbot-fv-search-count">{matchCount > 0 ? `${activeIdx + 1}/${matchCount}` : '0/0'}</span>
-          <button type="button" className="mbot-fv-icon-btn" onClick={() => onStep(-1)} disabled={matchCount === 0} title="上一个匹配">
+          <button type="button" className="mbot-fv-icon-btn" onClick={() => onStep(-1)} disabled={matchCount === 0} title={t('fileViewer.toolbar.prevMatch')}>
             <ChevronUp size={13} />
           </button>
-          <button type="button" className="mbot-fv-icon-btn" onClick={() => onStep(1)} disabled={matchCount === 0} title="下一个匹配">
+          <button type="button" className="mbot-fv-icon-btn" onClick={() => onStep(1)} disabled={matchCount === 0} title={t('fileViewer.toolbar.nextMatch')}>
             <ChevronDown size={13} />
           </button>
-          <button type="button" className="mbot-fv-icon-btn" onClick={onClear} title="清空搜索">
+          <button type="button" className="mbot-fv-icon-btn" onClick={onClear} title={t('fileViewer.toolbar.clearSearch')}>
             <X size={13} />
           </button>
         </>
@@ -121,8 +124,9 @@ function SearchControls({
 }
 
 function CsvTablePreview({ content }: { content: string }) {
+  const { t } = useTranslation('routines');
   const rows = useMemo(() => parseCsvRows(content, 500), [content]);
-  if (rows.length === 0) return <div className="mbot-fv-center-state">CSV 文件为空</div>;
+  if (rows.length === 0) return <div className="mbot-fv-center-state">{t('fileViewer.status.csvEmpty')}</div>;
   const [header, ...bodyRows] = rows;
   return (
     <div className="mbot-fv-scroll">
@@ -147,13 +151,14 @@ function CsvTablePreview({ content }: { content: string }) {
 }
 
 function ImagePreview({ rawUrl, name, zoom }: { rawUrl: string; name: string; zoom: ImageZoom }) {
+  const { t } = useTranslation('routines');
   const [imgError, setImgError] = useState(false);
   useEffect(() => setImgError(false), [rawUrl]);
   if (imgError) {
     return (
       <div className="mbot-fv-center-state">
         <AlertCircle size={24} />
-        <div className="mbot-fv-center-title">图片加载失败</div>
+        <div className="mbot-fv-center-title">{t('fileViewer.status.imageLoadFailed')}</div>
       </div>
     );
   }
@@ -170,16 +175,20 @@ function ImagePreview({ rawUrl, name, zoom }: { rawUrl: string; name: string; zo
 }
 
 function BinaryPreview({ result, rawUrl }: { result: WorkspaceFileReadResult; rawUrl: string }) {
+  const { t } = useTranslation('routines');
   return (
     <div className="mbot-fv-center-state">
       <FileIcon size={30} />
       <div className="mbot-fv-center-title">{result.name}</div>
       <div className="mbot-fv-center-desc">
-        此文件为二进制格式（{result.mimeType || 'application/octet-stream'}，{formatFileSize(result.sizeBytes)}），暂不支持直接文本预览。
+        {t('fileViewer.status.binaryDesc', {
+          mime: result.mimeType || 'application/octet-stream',
+          size: formatFileSize(result.sizeBytes),
+        })}
       </div>
       <a className="mbot-fv-icon-btn mbot-fv-icon-btn--active" href={rawUrl} target="_blank" rel="noopener noreferrer">
         <ExternalLink size={13} />
-        <span>在新标签页打开原始文件</span>
+        <span>{t('fileViewer.status.openRawNewTab')}</span>
       </a>
     </div>
   );
@@ -207,6 +216,7 @@ function ModeSegmentedToggle({
 }
 
 function FileViewerSubbar(props: SubbarProps) {
+  const { t } = useTranslation('routines');
   const modeLabels = resolveModeLabels(props.result.kind);
   if (!modeLabels && props.result.kind !== 'image' && !props.showCodeControls) return null;
   return (
@@ -221,7 +231,7 @@ function FileViewerSubbar(props: SubbarProps) {
         )}
         {props.result.kind === 'image' && (
           <ModeSegmentedToggle
-            labels={['适应窗口', '100%']}
+            labels={[t('fileViewer.modes.imageFit'), t('fileViewer.modes.imageActual')]}
             isPreview={props.imageZoom === 'fit'}
             onSelect={(fit) => props.onImageZoomChange(fit ? 'fit' : 'actual')}
           />
@@ -237,13 +247,13 @@ function FileViewerSubbar(props: SubbarProps) {
             onStep={props.onSearchStep}
             onClear={() => props.onSearchChange('')}
           />
-          <button type="button" className={`mbot-fv-icon-btn ${props.lineNumbers ? 'mbot-fv-icon-btn--active' : ''}`} onClick={props.onToggleLineNumbers} title="切换行号">
+          <button type="button" className={`mbot-fv-icon-btn ${props.lineNumbers ? 'mbot-fv-icon-btn--active' : ''}`} onClick={props.onToggleLineNumbers} title={t('fileViewer.toolbar.toggleLineNumbers')}>
             <ListOrdered size={13} />
-            <span>行号</span>
+            <span>{t('fileViewer.toolbar.lineNumbers')}</span>
           </button>
-          <button type="button" className={`mbot-fv-icon-btn ${props.wordWrap ? 'mbot-fv-icon-btn--active' : ''}`} onClick={props.onToggleWordWrap} title="切换自动换行">
+          <button type="button" className={`mbot-fv-icon-btn ${props.wordWrap ? 'mbot-fv-icon-btn--active' : ''}`} onClick={props.onToggleWordWrap} title={t('fileViewer.toolbar.toggleWordWrap')}>
             <WrapText size={13} />
-            <span>换行</span>
+            <span>{t('fileViewer.toolbar.wordWrap')}</span>
           </button>
         </div>
       )}
@@ -252,22 +262,23 @@ function FileViewerSubbar(props: SubbarProps) {
 }
 
 function ViewerStatusFallback({ loading, errorMessage, onRetry }: { loading: boolean; errorMessage: string | null; onRetry: () => void }) {
+  const { t } = useTranslation(['routines', 'common']);
   if (loading) {
     return (
       <div className="mbot-fv-center-state">
         <Loader2 size={24} className="mbot-spin" />
-        <div className="mbot-fv-center-title">正在读取文件...</div>
+        <div className="mbot-fv-center-title">{t('fileViewer.status.loadingFile')}</div>
       </div>
     );
   }
   return (
     <div className="mbot-fv-center-state">
       <AlertCircle size={26} />
-      <div className="mbot-fv-center-title">无法打开文件</div>
+      <div className="mbot-fv-center-title">{t('fileViewer.status.cannotOpen')}</div>
       <div className="mbot-fv-center-desc">{errorMessage}</div>
       <button type="button" className="mbot-fv-icon-btn mbot-fv-icon-btn--active" onClick={onRetry}>
         <RefreshCw size={13} />
-        <span>重试</span>
+        <span>{t('common:retry')}</span>
       </button>
     </div>
   );
@@ -372,7 +383,10 @@ function resolveActiveMatchLine(matchLines: readonly number[], activeMatchIdx: n
 export function FileViewerBody({
   daemonBaseUrl, filePath, cwd, conversationId, initialLine, refreshNonce, loading, errorMessage, result, onRetry,
 }: FileViewerBodyProps) {
+  const { t, i18n: activeI18n } = useTranslation('routines');
   const s = useViewerBodyState(result, initialLine);
+  const _lang = activeI18n.language;
+  void _lang;
   if (!result) {
     return loading || errorMessage ? <ViewerStatusFallback loading={loading} errorMessage={errorMessage} onRetry={onRetry} /> : null;
   }
@@ -391,7 +405,7 @@ export function FileViewerBody({
         onToggleLineNumbers={() => s.setLineNumbers((v) => !v)} onToggleWordWrap={() => s.setWordWrap((v) => !v)}
         onSearchChange={(q) => { s.setSearchQuery(q); s.setActiveMatchIdx(0); }} onSearchStep={stepSearch}
       />
-      {result.truncated && <div className="mbot-fv-banner">文件内容较大，已按后端上限截断显示前段内容。</div>}
+      {result.truncated && <div className="mbot-fv-banner">{t('fileViewer.status.truncatedBanner')}</div>}
       {s.jsonState?.parseError && <div className="mbot-fv-banner">{s.jsonState.parseError}</div>}
       <ViewerContentArea
         result={result} viewMode={s.viewMode} imageZoom={s.imageZoom} rawUrl={rawUrl} rawContent={s.rawContent}

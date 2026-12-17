@@ -4,6 +4,7 @@
  * Exports/Usage: Export TouchModifierState, applyStickyModifiers, resolveTouchKeySequence, and TerminalTouchKeyBar.
  * Prerequisites: React 19, lucide-react, Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
+import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste } from 'lucide-react';
 
 export interface TouchModifierState {
@@ -110,6 +111,7 @@ export function TerminalTouchKeyBar({
   onSendInput,
   onFocusTerminal,
 }: TerminalTouchKeyBarProps) {
+  const { t } = useTranslation('workspace');
   const triggerKey = (keyId: TouchKeyActionId): void => {
     if (disabled) return;
     if (keyId === 'paste') {
@@ -126,7 +128,7 @@ export function TerminalTouchKeyBar({
     <div
       className={`mbot-term-touchbar${forcedVisible ? ' mbot-term-touchbar--forced' : ''}`}
       role="toolbar"
-      aria-label="终端快捷按键"
+      aria-label={t('terminal.touchBarAria')}
       data-testid="terminal-touch-keybar"
     >
       <button type="button" className="mbot-term-key" disabled={disabled} data-testid="term-key-esc" onClick={() => triggerKey('esc')}>Esc</button>
@@ -134,11 +136,11 @@ export function TerminalTouchKeyBar({
       <button type="button" className={`mbot-term-key${modifiers.ctrl ? ' mbot-term-key--active' : ''}`} aria-pressed={modifiers.ctrl} disabled={disabled} data-testid="term-key-ctrl" onClick={() => triggerKey('ctrl')}>Ctrl</button>
       <button type="button" className={`mbot-term-key${modifiers.alt ? ' mbot-term-key--active' : ''}`} aria-pressed={modifiers.alt} disabled={disabled} data-testid="term-key-alt" onClick={() => triggerKey('alt')}>Alt</button>
       <button type="button" className="mbot-term-key mbot-term-key--danger" disabled={disabled} data-testid="term-key-ctrl-c" onClick={() => triggerKey('ctrl_c')}>^C</button>
-      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label="上方向键" disabled={disabled} data-testid="term-key-up" onClick={() => triggerKey('up')}><ArrowUp size={13} aria-hidden="true" /></button>
-      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label="下方向键" disabled={disabled} data-testid="term-key-down" onClick={() => triggerKey('down')}><ArrowDown size={13} aria-hidden="true" /></button>
-      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label="左方向键" disabled={disabled} data-testid="term-key-left" onClick={() => triggerKey('left')}><ArrowLeft size={13} aria-hidden="true" /></button>
-      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label="右方向键" disabled={disabled} data-testid="term-key-right" onClick={() => triggerKey('right')}><ArrowRight size={13} aria-hidden="true" /></button>
-      <button type="button" className="mbot-term-key" aria-label="粘贴" disabled={disabled} data-testid="term-key-paste" onClick={() => triggerKey('paste')}><ClipboardPaste size={12} aria-hidden="true" /><span>粘贴</span></button>
+      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label={t('terminal.keyUp')} disabled={disabled} data-testid="term-key-up" onClick={() => triggerKey('up')}><ArrowUp size={13} aria-hidden="true" /></button>
+      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label={t('terminal.keyDown')} disabled={disabled} data-testid="term-key-down" onClick={() => triggerKey('down')}><ArrowDown size={13} aria-hidden="true" /></button>
+      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label={t('terminal.keyLeft')} disabled={disabled} data-testid="term-key-left" onClick={() => triggerKey('left')}><ArrowLeft size={13} aria-hidden="true" /></button>
+      <button type="button" className="mbot-term-key mbot-term-key--icon" aria-label={t('terminal.keyRight')} disabled={disabled} data-testid="term-key-right" onClick={() => triggerKey('right')}><ArrowRight size={13} aria-hidden="true" /></button>
+      <button type="button" className="mbot-term-key" aria-label={t('terminal.paste')} disabled={disabled} data-testid="term-key-paste" onClick={() => triggerKey('paste')}><ClipboardPaste size={12} aria-hidden="true" /><span>{t('terminal.paste')}</span></button>
     </div>
   );
 }

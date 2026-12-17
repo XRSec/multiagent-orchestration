@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Pin, Plus, ShieldCheck } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -42,6 +43,7 @@ function SkillGrantRow({
   readOnly: boolean;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   const pinned = Boolean(skill.pinned);
   return (
     <div className="mbot-pedit-grant-row">
@@ -51,7 +53,7 @@ function SkillGrantRow({
         <span className="mbot-pedit-grant-id">{skill.id}</span>
         {skill.pool ? (
           <Badge tone={skill.pool === 'bot' ? 'info' : 'outline'} size="xs">
-            {skill.pool === 'bot' ? 'Bot 专用库' : '全局'}
+            {skill.pool === 'bot' ? t('capabilities.botPoolMeta') : t('capabilities.globalPoolMeta')}
           </Badge>
         ) : null}
       </label>
@@ -59,11 +61,11 @@ function SkillGrantRow({
         type="button"
         disabled={readOnly || !skill.enabled}
         aria-pressed={pinned}
-        aria-label={`置顶技能 ${skill.name}`}
+        aria-label={t('capabilities.pinSkillAria', { name: skill.name })}
         className={`mbot-pedit-pin-btn${pinned ? ' mbot-pedit-pin-btn--active' : ''}`}
         onClick={() => onPatch(buildSkillPinTogglePatch(draft, skill.id, !pinned))}
       >
-        <Pin size={11} aria-hidden="true" /><span>{pinned ? '已置顶' : '置顶'}</span>
+        <Pin size={11} aria-hidden="true" /><span>{pinned ? t('capabilities.pinned') : t('capabilities.pin')}</span>
       </button>
     </div>
   );
@@ -82,18 +84,19 @@ function SkillGrantsField({
   onOpenBotImport: () => void;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-pedit-field">
       <div className="mbot-pedit-label-row">
-        <label className="mbot-pedit-label">Workspace &amp; Bot Skill Grants（勾选启用，可置顶注入）</label>
+        <label className="mbot-pedit-label">{t('grants.skillGrantsLabel')}</label>
         {!readOnly ? (
           <Button type="button" variant="secondary" size="xs" data-testid="grants-add-bot-skill-btn" onClick={onOpenBotImport}>
-            <Plus size={12} /><span>导入 / 新增 Bot 技能</span>
+            <Plus size={12} /><span>{t('capabilities.importAddBotSkill')}</span>
           </Button>
         ) : null}
       </div>
       {skillRows.length === 0 ? (
-        <div className="mbot-pedit-hint">能力库暂无已注册 Skill，可点击右上角「导入 / 新增 Bot 技能」或在「伙伴与能力中心 → 能力库」中创建或导入。</div>
+        <div className="mbot-pedit-hint">{t('grants.skillsEmpty')}</div>
       ) : (
         <div className="mbot-pedit-grants-grid">
           {skillRows.map((skill) => (
@@ -116,11 +119,12 @@ function DelegatePartnersField({
   readOnly: boolean;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <div className="mbot-pedit-field">
-      <label className="mbot-pedit-label">允许委派的伙伴白名单 (delegatesTo)</label>
+      <label className="mbot-pedit-label">{t('advanced.delegatesTitle')}</label>
       {peerPartners.length === 0 ? (
-        <div className="mbot-pedit-hint">暂无其他可委派伙伴。</div>
+        <div className="mbot-pedit-hint">{t('advanced.delegatesEmpty')}</div>
       ) : (
         <div className="mbot-pedit-delegates-grid">
           {peerPartners.map((peer) => (
@@ -136,6 +140,7 @@ function DelegatePartnersField({
 }
 
 export function PartnerGrantsSection({ draft, readOnly, onPatch }: PartnerGrantsSectionProps) {
+  const { t } = useTranslation('partners');
   const globalSkills = useDaemonStore((s) => s.capabilities.skills);
   const botSkills = useDaemonStore((s) => s.capabilities.botSkills);
   const partners = useDaemonStore((s) => s.partners);
@@ -157,14 +162,17 @@ export function PartnerGrantsSection({ draft, readOnly, onPatch }: PartnerGrants
   );
 
   return (
-    <section className="mbot-pedit-section" aria-label="技能授权与委派白名单">
+    <section className="mbot-pedit-section" aria-label={t('grants.sectionAria')}>
       <div className="mbot-pedit-section__head">
         <span className="mbot-pedit-section__title">
           <ShieldCheck size={13} aria-hidden="true" style={{ marginRight: 4, verticalAlign: '-2px' }} />
-          技能授权 (skillGrants) 与委派白名单 (delegatesTo)
+          {t('grants.sectionTitle')}
         </span>
         <Badge tone="outline" size="xs">
-          {Object.values(draft.skillGrants).filter((g) => g.enabled).length} 技能 · {draft.delegatesTo.length} 委派
+          {t('grants.summaryBadge', {
+            skills: Object.values(draft.skillGrants).filter((g) => g.enabled).length,
+            delegates: draft.delegatesTo.length,
+          })}
         </Badge>
       </div>
       <SkillGrantsField skillRows={skillRows} draft={draft} readOnly={readOnly} onOpenBotImport={() => setImportOpen(true)} onPatch={onPatch} />

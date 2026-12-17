@@ -6,8 +6,10 @@ import { formatPartnerNamesList } from '../../utils/partnerDisplayName.ts';
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./partnerEditorModel.ts.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { RotateCcw } from 'lucide-react';
 import { Badge, Button, Dialog, showToast } from '../../components/ui/index.ts';
+import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
 import { formatPartnerNamesList } from '../../utils/partnerDisplayName.ts';
 import type { BundledPartnerTemplateSummary, RestoreBundledPartnersResult } from '../../types/index.ts';
@@ -49,6 +51,7 @@ function BundledPartnerRow({
   readonly onToggle: (id: string, next: boolean) => void;
   readonly onQuickRestore?: (id: string) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <label className="mbot-bundled-row">
       <input
@@ -56,7 +59,7 @@ function BundledPartnerRow({
         className="mbot-bundled-row__checkbox"
         checked={checked}
         disabled={disabled}
-        aria-label={`选择内置伙伴 ${item.name}`}
+        aria-label={t('bundled.selectPartnerAria', { name: item.name })}
         onChange={(e) => onToggle(item.id, e.target.checked)}
       />
       <div className="mbot-bundled-row__info">
@@ -64,17 +67,17 @@ function BundledPartnerRow({
           <span title={item.id}>{item.name.trim() || item.id}</span>
           {!deletedMode ? (
             <Badge tone={item.installed ? 'neutral' : 'ok'} size="xs">
-              {item.installed ? '已安装' : '未安装（可恢复）'}
+              {item.installed ? t('bundled.installedBadge') : t('bundled.notInstalledBadge')}
             </Badge>
           ) : null}
-          {item.protected ? <Badge tone="accent" size="xs">默认不可删</Badge> : null}
+          {item.protected ? <Badge tone="accent" size="xs">{t('bundled.protectedBadge')}</Badge> : null}
         </div>
-        <div className="mbot-bundled-row__desc">{item.description || '内置伙伴模板'}</div>
+        <div className="mbot-bundled-row__desc">{item.description || t('bundled.defaultDescription')}</div>
       </div>
       {deletedMode && onQuickRestore ? (
         <Button type="button" variant="secondary" size="xs" disabled={disabled} onClick={(e) => { e.preventDefault(); onQuickRestore(item.id); }}>
           <RotateCcw size={12} aria-hidden="true" />
-          <span>恢复</span>
+          <span>{t('bundled.restoreAction')}</span>
         </Button>
       ) : null}
     </label>
@@ -101,17 +104,18 @@ function RestoreBundledFormBody({
   items, selectedIds, overwriteExisting, deletedMode, loading, submitting, error, hint,
   onReloadList, onToggleItem, onToggleOverwrite, onQuickRestore, onSubmit,
 }: RestoreBundledFormProps) {
+  const { t } = useTranslation(['partners', 'common']);
   const selectedSet = new Set(selectedIds);
-  const emptyText = deletedMode ? '暂无已删除的内置伙伴。' : '暂无可恢复的内置伙伴模板。';
+  const emptyText = deletedMode ? t('bundled.emptyDeleted') : t('bundled.emptyTemplates');
   return (
     <form id="mbot-restore-bundled-form" className="mbot-bundled-form" onSubmit={onSubmit}>
       {error ? (
         <div className="mbot-pedit-error" role="alert">
           <span>{error}</span>
-          {!loading && items.length === 0 ? <Button type="button" variant="ghost" size="xs" onClick={onReloadList} style={{ marginLeft: 8 }}>重试</Button> : null}
+          {!loading && items.length === 0 ? <Button type="button" variant="ghost" size="xs" onClick={onReloadList} style={{ marginLeft: 8 }}>{t('common:retry')}</Button> : null}
         </div>
       ) : null}
-      {loading ? <div className="mbot-pedit-hint">正在读取内置伙伴模板状态…</div> : items.length === 0 ? <div className="mbot-pedit-hint">{emptyText}</div> : (
+      {loading ? <div className="mbot-pedit-hint">{t('bundled.loadingStatus')}</div> : items.length === 0 ? <div className="mbot-pedit-hint">{emptyText}</div> : (
         <>
           <div className="mbot-bundled-list" role="list">
             {items.map((item) => (
@@ -129,7 +133,7 @@ function RestoreBundledFormBody({
           {!deletedMode ? (
             <label className="mbot-bundled-overwrite">
               <input type="checkbox" checked={overwriteExisting} disabled={submitting} onChange={(e) => onToggleOverwrite(e.target.checked)} />
-              <span>覆盖并重置已存在的内置伙伴为出厂配置</span>
+              <span>{t('bundled.overwriteCheckboxLabel')}</span>
             </label>
           ) : null}
           {!deletedMode && hint ? <div className="mbot-pedit-hint" data-testid="restore-bundled-hint">{hint}</div> : null}
@@ -148,8 +152,8 @@ async function executeBundledRestoreSubmit(
   const result = await daemonStore.restoreBundledPartners({ partnerIds: selectedIds, overwriteExisting });
   showToast(
     result.restoredIds.length > 0
-      ? { kind: 'success', title: `已恢复 ${result.restoredIds.length} 位内置伙伴`, detail: formatPartnerNamesList(result.restoredIds, daemonStore.getState().partners) }
-      : { kind: 'info', title: '未变更内置伙伴', detail: result.skippedIds.length > 0 ? `已跳过 ${result.skippedIds.length} 位已安装伙伴` : undefined },
+      ? { kind: 'success', title: i18n.t('partners:bundled.toastRestoredTitle', { count: result.restoredIds.length }), detail: formatPartnerNamesList(result.restoredIds, daemonStore.getState().partners) }
+      : { kind: 'info', title: i18n.t('partners:bundled.toastUnchangedTitle'), detail: result.skippedIds.length > 0 ? i18n.t('partners:bundled.toastSkippedDetail', { count: result.skippedIds.length }) : undefined },
   );
   onRestored(result);
   onClose();
@@ -175,7 +179,7 @@ function useRestoreBundledDialogState(
       setItems(list);
       setSelectedIds(getInitialSelectedBundledIds(list));
       setOverwriteExisting(false);
-    } catch (err) { setError(err instanceof Error ? err.message : '加载内置伙伴列表失败。'); }
+    } catch (err) { setError(err instanceof Error ? err.message : i18n.t('partners:bundled.loadFailed')); }
     finally { setLoading(false); }
   }, []);
 
@@ -199,13 +203,14 @@ function useRestoreBundledDialogState(
     setSubmitting(true);
     setError(null);
     try { await executeBundledRestoreSubmit(selectedIds, overwriteExisting, onRestored, onClose); }
-    catch (err) { setError(err instanceof Error ? err.message : '恢复内置伙伴失败。'); }
+    catch (err) { setError(err instanceof Error ? err.message : i18n.t('partners:bundled.restoreFailed')); }
     finally { setSubmitting(false); }
   };
   return { items, selectedIds, overwriteExisting, loading, submitting, error, eligibleIds, canSubmit, hint, loadBundled, toggleItem, toggleOverwrite, handleSubmit };
 }
 
 export function RestoreBundledPartnersDialog({ open, mode = 'all', onClose, onRestored }: RestoreBundledPartnersDialogProps) {
+  const { t } = useTranslation(['partners', 'common']);
   const vm = useRestoreBundledDialogState(open, onClose, onRestored);
   const deletedMode = mode === 'deleted';
   const visibleItems = useMemo(() => (deletedMode ? vm.items.filter((i) => !i.installed) : vm.items), [deletedMode, vm.items]);
@@ -213,18 +218,22 @@ export function RestoreBundledPartnersDialog({ open, mode = 'all', onClose, onRe
     try { await executeBundledRestoreSubmit([id], false, onRestored, onClose); }
     catch { /* handled in submit banner if needed */ }
   };
-  const submitLabel = vm.eligibleIds.length > 0 ? `恢复所选 (${vm.eligibleIds.length})` : deletedMode ? '全部恢复' : '恢复内置伙伴';
+  const submitLabel = vm.eligibleIds.length > 0
+    ? t('bundled.restoreSelected', { count: vm.eligibleIds.length })
+    : deletedMode
+      ? t('bundled.restoreAll')
+      : t('bundled.restoreTitle');
 
   return (
     <Dialog
       open={open}
       onClose={() => !vm.submitting && onClose()}
       maxWidth="md"
-      title={deletedMode ? '删除的内置伙伴' : '恢复内置伙伴'}
-      description={deletedMode ? '以下内置伙伴已被删除，点击右侧“恢复”即可直接恢复到伙伴列表。' : '一键恢复已删除的出厂内置伙伴，或按需重置为默认配置；未勾选覆盖时不会改动您当前的自定义修改。'}
+      title={deletedMode ? t('roster.deletedBundled') : t('bundled.restoreTitle')}
+      description={deletedMode ? t('bundled.deletedDescription') : t('bundled.restoreDescription')}
       footer={
         <>
-          <Button type="button" variant="secondary" size="sm" disabled={vm.submitting} onClick={onClose}>取消</Button>
+          <Button type="button" variant="secondary" size="sm" disabled={vm.submitting} onClick={onClose}>{t('common:cancel')}</Button>
           <Button type="submit" form="mbot-restore-bundled-form" variant="primary" size="sm" loading={vm.submitting} disabled={!vm.canSubmit}>
             <RotateCcw size={13} aria-hidden="true" />
             <span>{submitLabel}</span>

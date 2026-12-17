@@ -5,6 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./partnerEditorModel.ts.
  */
 import { useState, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Check, Copy, Plus, X } from 'lucide-react';
 import {
   Badge,
@@ -40,20 +41,21 @@ function PartnerRoutingAndTagsFields({
   readOnly: boolean;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   return (
     <>
       <div className="mbot-pedit-field">
-        <label className="mbot-pedit-label">模型档位 (modelTier)</label>
-        <SegmentedControl size="xs" ariaLabel="模型档位" options={MODEL_TIER_OPTIONS} value={draft.modelTier} onChange={(next) => !readOnly && onPatch({ modelTier: next })} />
+        <label className="mbot-pedit-label">{t('editorSections.modelTierLabel')}</label>
+        <SegmentedControl size="xs" ariaLabel={t('model.tierLabel')} options={MODEL_TIER_OPTIONS} value={draft.modelTier} onChange={(next) => !readOnly && onPatch({ modelTier: next })} />
       </div>
       <div className="mbot-pedit-grid-2">
         <div className="mbot-pedit-field">
-          <label className="mbot-pedit-label">技能挂载 (skills，逗号分隔)</label>
-          <Input size="sm" value={draft.skillsText} disabled={readOnly} onChange={(e) => onPatch({ skillsText: e.target.value })} placeholder="例如 deep-research, script-standards" aria-label="挂载技能列表" />
+          <label className="mbot-pedit-label">{t('editorSections.skillsLabel')}</label>
+          <Input size="sm" value={draft.skillsText} disabled={readOnly} onChange={(e) => onPatch({ skillsText: e.target.value })} placeholder={t('editorSections.skillsPlaceholder')} aria-label={t('editorSections.skillsAria')} />
         </div>
         <div className="mbot-pedit-field">
-          <label className="mbot-pedit-label">分类标签 (tags，逗号分隔)</label>
-          <Input size="sm" value={draft.tagsText} disabled={readOnly} onChange={(e) => onPatch({ tagsText: e.target.value })} placeholder="例如 review, frontend" aria-label="分类标签" />
+          <label className="mbot-pedit-label">{t('profile.tagsLabel')}</label>
+          <Input size="sm" value={draft.tagsText} disabled={readOnly} onChange={(e) => onPatch({ tagsText: e.target.value })} placeholder={t('editorSections.tagsPlaceholder')} aria-label={t('profile.tagsAria')} />
         </div>
       </div>
     </>
@@ -71,29 +73,48 @@ export function PartnerIdentitySection({
   readOnly: boolean;
   onPatch: (patch: Partial<PartnerEditorDraft>) => void;
 }) {
+  const { t } = useTranslation('partners');
   const autoSlug = slugifyPartnerId(draft.name);
   return (
-    <section className="mbot-pedit-section" aria-label="基础身份与模型配置">
+    <section className="mbot-pedit-section" aria-label={t('editorSections.identityAria')}>
       <div className="mbot-pedit-section__head">
-        <span className="mbot-pedit-section__title">基础身份与模型路由</span>
+        <span className="mbot-pedit-section__title">{t('editorSections.identityTitle')}</span>
       </div>
       <div className="mbot-pedit-grid-2">
         <div className="mbot-pedit-field">
-          <label className="mbot-pedit-label">伙伴显示名称 *</label>
-          <Input size="sm" value={draft.name} disabled={readOnly} onChange={(e) => onPatch({ name: e.target.value })} placeholder="例如 架构审计官" aria-label="伙伴显示名称" />
+          <label className="mbot-pedit-label">{t('profile.displayNameRequired')}</label>
+          <Input size="sm" value={draft.name} disabled={readOnly} onChange={(e) => onPatch({ name: e.target.value })} placeholder={t('editorSections.namePlaceholder')} aria-label={t('profile.displayNameAria')} />
         </div>
         <div className="mbot-pedit-field">
-          <label className="mbot-pedit-label">{mode === 'create' ? '伙伴标识 ID (slug)' : '伙伴标识 ID (固定)'}</label>
-          <Input size="sm" value={draft.id} disabled={mode === 'edit' || readOnly} onChange={(e) => onPatch({ id: e.target.value })} placeholder={autoSlug ? `自动生成: ${autoSlug}` : '例如 arch-auditor'} aria-label="伙伴标识 ID" />
+          <label className="mbot-pedit-label">{mode === 'create' ? t('editorSections.idCreateLabel') : t('editorSections.idEditLabel')}</label>
+          <Input size="sm" value={draft.id} disabled={mode === 'edit' || readOnly} onChange={(e) => onPatch({ id: e.target.value })} placeholder={autoSlug ? t('editorSections.idAutoPlaceholder', { slug: autoSlug }) : t('editorSections.idExamplePlaceholder')} aria-label={t('profile.partnerIdLabel')} />
         </div>
       </div>
       <div className="mbot-pedit-field">
-        <label className="mbot-pedit-label">职责简介</label>
-        <Textarea rows={2} value={draft.description} disabled={readOnly} onChange={(e) => onPatch({ description: e.target.value })} placeholder="一句话概括该伙伴的核心职责与擅长场景…" aria-label="伙伴职责简介" style={{ minHeight: 58 }} />
+        <label className="mbot-pedit-label">{t('profile.descriptionLabel')}</label>
+        <Textarea rows={2} value={draft.description} disabled={readOnly} onChange={(e) => onPatch({ description: e.target.value })} placeholder={t('editorSections.descriptionPlaceholder')} aria-label={t('profile.descriptionAria')} style={{ minHeight: 58 }} />
       </div>
       <PartnerRoutingAndTagsFields draft={draft} readOnly={readOnly} onPatch={onPatch} />
     </section>
   );
+}
+
+function insertTwoSpaceTab(
+  event: KeyboardEvent<HTMLTextAreaElement>,
+  value: string,
+  readOnly: boolean,
+  onChange: (next: string) => void,
+): void {
+  if (event.key !== 'Tab' || readOnly) return;
+  event.preventDefault();
+  const target = event.currentTarget;
+  const start = target.selectionStart ?? value.length;
+  const end = target.selectionEnd ?? value.length;
+  onChange(`${value.slice(0, start)}  ${value.slice(end)}`);
+  window.requestAnimationFrame(() => {
+    target.selectionStart = start + 2;
+    target.selectionEnd = start + 2;
+  });
 }
 
 export function PartnerSoulCodeEditor({
@@ -105,42 +126,29 @@ export function PartnerSoulCodeEditor({
   readOnly: boolean;
   onChange: (next: string) => void;
 }) {
+  const { t } = useTranslation('partners');
   const stats = countSoulMetrics(value);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key !== 'Tab' || readOnly) return;
-    event.preventDefault();
-    const target = event.currentTarget;
-    const start = target.selectionStart ?? value.length;
-    const end = target.selectionEnd ?? value.length;
-    const next = `${value.slice(0, start)}  ${value.slice(end)}`;
-    onChange(next);
-    window.requestAnimationFrame(() => {
-      target.selectionStart = start + 2;
-      target.selectionEnd = start + 2;
-    });
-  };
-
   return (
-    <section className="mbot-pedit-section" aria-label="SOUL.md 宪章编辑器">
+    <section className="mbot-pedit-section" aria-label={t('editorSections.soulEditorAria')}>
       <div className="mbot-pedit-section__head">
-        <span className="mbot-pedit-section__title">SOUL.md 角色宪章与系统指令</span>
-        <span className="mbot-pedit-hint">支持 Markdown · Tab 缩进</span>
+        <span className="mbot-pedit-section__title">{t('editorSections.soulEditorTitle')}</span>
+        <span className="mbot-pedit-hint">{t('editorSections.soulEditorHint')}</span>
       </div>
       <div className="mbot-soul-editor">
         <div className="mbot-soul-editor__bar">
           <span>SOUL.md</span>
-          <span className="mbot-soul-editor__stats">{`${stats.lines} 行 · ${stats.chars} 字符`}</span>
+          <span className="mbot-soul-editor__stats">{t('personality.metricsBadge', { lines: stats.lines, chars: stats.chars })}</span>
         </div>
         <textarea
           className="mbot-soul-editor__textarea"
           value={value}
           readOnly={readOnly}
           spellCheck={false}
-          aria-label="SOUL.md 正文代码编辑器"
-          placeholder="# 伙伴角色定义与硬性不变量…"
+          aria-label={t('editorSections.soulTextareaAria')}
+          placeholder={t('editorSections.soulTextareaPlaceholder')}
           onChange={(e) => onChange(e.target.value)}
-          onKeyDown={handleKeyDown}
+          onKeyDown={(e) => insertTwoSpaceTab(e, value, readOnly, onChange)}
         />
       </div>
     </section>
@@ -158,6 +166,7 @@ function CustomToolAdder({
   onAdd: (tool: string) => void;
   onRemove: (tool: string) => void;
 }) {
+  const { t } = useTranslation('partners');
   const [input, setInput] = useState('');
   const submit = (): void => {
     const clean = input.trim();
@@ -170,8 +179,8 @@ function CustomToolAdder({
     <>
       {!readOnly ? (
         <div className="mbot-custom-tools-bar">
-          <Input size="sm" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }} placeholder="添加自定义工具白名单 (如 invoke_subagent)…" aria-label="自定义工具名" />
-          <Button type="button" variant="secondary" size="sm" onClick={submit}><Plus size={13} /><span>添加</span></Button>
+          <Input size="sm" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }} placeholder={t('editorSections.customToolPlaceholder')} aria-label={t('editorSections.customToolAria')} />
+          <Button type="button" variant="secondary" size="sm" onClick={submit}><Plus size={13} /><span>{t('model.add')}</span></Button>
         </div>
       ) : null}
       {extraTools.length > 0 ? (
@@ -179,7 +188,7 @@ function CustomToolAdder({
           {extraTools.map((tool) => (
             <span key={tool} className="mbot-custom-tool-chip">
               <span>{tool}</span>
-              {!readOnly ? <button type="button" className="mbot-custom-tool-chip__rm" aria-label={`移除 ${tool}`} onClick={() => onRemove(tool)}><X size={11} /></button> : null}
+              {!readOnly ? <button type="button" className="mbot-custom-tool-chip__rm" aria-label={t('editorSections.removeToolAria', { tool })} onClick={() => onRemove(tool)}><X size={11} /></button> : null}
             </span>
           ))}
         </div>
@@ -232,35 +241,37 @@ export function PartnerToolsSection({
   readOnly: boolean;
   onChange: (nextTools: string[]) => void;
 }) {
+  const { t } = useTranslation('partners');
   const selectedSet = new Set(nativeTools);
-  const presetIds = new Set(COMMON_NATIVE_TOOLS.map((t) => t.id));
-  const extraTools = nativeTools.filter((t) => !presetIds.has(t));
+  const presetIds = new Set(COMMON_NATIVE_TOOLS.map((tool) => tool.id));
+  const extraTools = nativeTools.filter((tool) => !presetIds.has(tool));
   const toggleTool = (id: string): void => {
-    if (!readOnly) onChange(selectedSet.has(id) ? nativeTools.filter((t) => t !== id) : [...nativeTools, id]);
+    if (!readOnly) onChange(selectedSet.has(id) ? nativeTools.filter((item) => item !== id) : [...nativeTools, id]);
   };
 
   return (
-    <section className="mbot-pedit-section" aria-label="原生工具权限开关">
+    <section className="mbot-pedit-section" aria-label={t('editorSections.toolsAria')}>
       <div className="mbot-pedit-section__head">
         <div className="mbot-pedit-section__title-wrap">
-          <span className="mbot-pedit-section__title">原生工具白名单 (nativeTools)</span>
+          <span className="mbot-pedit-section__title">{t('capabilities.nativeToolsTitle')}</span>
           <Badge tone="neutral" size="xs" mono>{nativeTools.length}</Badge>
         </div>
         {!readOnly ? (
           <div className="mbot-pedit-section__btns">
-            <Button type="button" variant="ghost" size="xs" onClick={() => onChange([...READONLY_TOOL_PRESET])}>仅只读</Button>
-            <Button type="button" variant="ghost" size="xs" onClick={() => onChange([...COMMON_NATIVE_TOOLS.map((t) => t.id), ...extraTools])}>全选常用</Button>
-            <Button type="button" variant="ghost" size="xs" onClick={() => onChange([])}>清空</Button>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onChange([...READONLY_TOOL_PRESET])}>{t('capabilities.presetReadonly')}</Button>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onChange([...COMMON_NATIVE_TOOLS.map((tool) => tool.id), ...extraTools])}>{t('capabilities.presetCommon')}</Button>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onChange([])}>{t('capabilities.presetClear')}</Button>
           </div>
         ) : null}
       </div>
       <CommonToolsCheckboxGrid selectedSet={selectedSet} readOnly={readOnly} onToggle={toggleTool} />
-      <CustomToolAdder extraTools={extraTools} readOnly={readOnly} onAdd={(t) => !selectedSet.has(t) && onChange([...nativeTools, t])} onRemove={(t) => onChange(nativeTools.filter((item) => item !== t))} />
+      <CustomToolAdder extraTools={extraTools} readOnly={readOnly} onAdd={(tool) => !selectedSet.has(tool) && onChange([...nativeTools, tool])} onRemove={(tool) => onChange(nativeTools.filter((item) => item !== tool))} />
     </section>
   );
 }
 
 export function PartnerAdvancedSection({ detail }: { detail: PartnerDetailRecord | null }) {
+  const { t } = useTranslation('partners');
   const [copied, setCopied] = useState(false);
   if (!detail) return null;
 
@@ -274,18 +285,18 @@ export function PartnerAdvancedSection({ detail }: { detail: PartnerDetailRecord
   return (
     <details className="mbot-pedit-advanced">
       <summary className="mbot-pedit-advanced__summary">
-        高级诊断 · Epoch SHA-256、来源路径与已解析技能 ({detail.mountedSkills.length})
+        {t('editorSections.diagnosticsSummary', { count: detail.mountedSkills.length })}
       </summary>
       <div className="mbot-pedit-advanced__body">
         <div className="mbot-pedit-kv">
-          <span className="mbot-pedit-label">数据来源 (sourceOrigin)</span>
+          <span className="mbot-pedit-label">{t('editorSections.sourceOriginLabel')}</span>
           <Badge tone="outline" size="xs" mono>{`${detail.sourceOrigin}${detail.sourceDir ? ` · ${detail.sourceDir}` : ''}`}</Badge>
         </div>
         <div className="mbot-pedit-kv">
           <span className="mbot-pedit-label">Epoch SHA-256</span>
           <div className="mbot-pedit-section__btns">
             <code className="mbot-pedit-kv__code">{detail.runtimeEpochSha256 || '—'}</code>
-            <Button type="button" variant="ghost" size="xs" iconOnly aria-label="复制 Epoch SHA-256" onClick={() => void copyEpoch()}>
+            <Button type="button" variant="ghost" size="xs" iconOnly aria-label={t('advanced.copyEpochAria')} onClick={() => void copyEpoch()}>
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </Button>
           </div>

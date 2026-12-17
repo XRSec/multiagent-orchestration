@@ -11,9 +11,7 @@ import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { DaemonApiError } from '../src/api/daemonClient.ts';
-import { extractHistoryActionErrorMessage, isSessionRunningError } from '../src/features/chat/historyActionErrors.ts';
-import { toScopeKey, type ConversationRecord, type RewindCommitInput, type RewindCommitResult, type RewindPreviewResult } from '../src/types/index.ts';
+import type { ConversationRecord, RewindCommitInput, RewindCommitResult, RewindPreviewResult } from '../src/types/index.ts';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WEB_UI_ROOT = path.resolve(TEST_DIR, '..');
@@ -79,6 +77,9 @@ registerHooks({
   },
 });
 
+const { DaemonApiError } = await import('../src/api/daemonClient.ts');
+const { extractHistoryActionErrorMessage, isSessionRunningError } = await import('../src/features/chat/historyActionErrors.ts');
+const { toScopeKey } = await import('../src/types/index.ts');
 const rewindMod = await import('../src/features/chat/RewindConfirmDialog.tsx');
 const { i18n } = await import('../src/i18n/index.ts');
 const messageEditMod = await import('../src/features/composer/messageEditStore.ts');

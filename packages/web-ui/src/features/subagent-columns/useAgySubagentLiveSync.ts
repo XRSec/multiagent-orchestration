@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../api/agySubagentClient.ts, ../../api/subagentSessionClient.ts, ../../store/daemonStore.ts, ../../types/index.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { i18n } from '../../i18n/index.ts';
 import {
   fetchAgySubagentSession,
   type AgySubagentSessionRequest,
@@ -203,7 +204,7 @@ async function executeAgyPollStep(
   } catch (err) {
     if (getState().disposed || ctrl.signal.aborted) return;
     setUnavailableCount(getState().unavailableCount + 1);
-    opts.setError(err instanceof Error ? err.message : '读取 AGY 会话失败');
+    opts.setError(err instanceof Error ? err.message : i18n.t('workspace:subagent.agyLoadFailed'));
     scheduleNext(null);
   } finally {
     if (!getState().disposed) { opts.setLoading(false); opts.setRefreshing(false); }
@@ -319,14 +320,14 @@ export interface UnifiedSubagentLiveSync {
 
 function buildClaudeLiveSourceLabel(liveSync: UseClaudeCliSubagentLiveSyncResult): string | null {
   if (liveSync.snapshot?.available && liveSync.snapshot.sessionId) return `Claude ${liveSync.snapshot.sessionId.slice(0, 8)}`;
-  if (liveSync.loading) return '读取 Claude 会话…';
-  return liveSync.snapshot?.available ? 'Claude 会话' : null;
+  if (liveSync.loading) return i18n.t('workspace:subagent.loadingClaudeSession');
+  return liveSync.snapshot?.available ? i18n.t('workspace:subagent.claudeSession') : null;
 }
 
 function buildAgyLiveSourceLabel(liveSync: UseAgySubagentLiveSyncResult): string | null {
   if (liveSync.snapshot?.available && liveSync.snapshot.childConversationId) return `AGY ${liveSync.snapshot.childConversationId.slice(0, 8)}`;
-  if (liveSync.loading) return '读取 AGY 会话…';
-  return liveSync.snapshot?.available ? 'AGY 会话' : null;
+  if (liveSync.loading) return i18n.t('workspace:subagent.loadingAgySession');
+  return liveSync.snapshot?.available ? i18n.t('workspace:subagent.agySession') : null;
 }
 
 export function buildUnifiedSubagentLiveSync(
@@ -338,14 +339,14 @@ export function buildUnifiedSubagentLiveSync(
     return {
       active: true, kind: 'claude', loading: claudeSync.loading, refreshing: claudeSync.refreshing,
       isLikelyRunning: Boolean(claudeSync.snapshot?.isLikelyRunning), sourceLabel: buildClaudeLiveSourceLabel(claudeSync),
-      refreshLabel: '刷新 Claude 会话', loadingText: '正在实时读取 Claude Code 会话日志…', refreshNow: claudeSync.refreshNow,
+      refreshLabel: i18n.t('workspace:subagent.refreshClaude'), loadingText: i18n.t('workspace:subagent.loadingClaudeLog'), refreshNow: claudeSync.refreshNow,
     };
   }
   if (agyEligible) {
     return {
       active: true, kind: 'agy', loading: agySync.loading, refreshing: agySync.refreshing,
       isLikelyRunning: Boolean(agySync.snapshot?.isLikelyRunning), sourceLabel: buildAgyLiveSourceLabel(agySync),
-      refreshLabel: '刷新 AGY 会话', loadingText: '正在实时读取 Antigravity 子会话日志…', refreshNow: agySync.refresh,
+      refreshLabel: i18n.t('workspace:subagent.refreshAgy'), loadingText: i18n.t('workspace:subagent.loadingAgyLog'), refreshNow: agySync.refresh,
     };
   }
   return {
