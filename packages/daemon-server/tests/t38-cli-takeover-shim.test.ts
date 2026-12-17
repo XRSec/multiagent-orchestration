@@ -238,6 +238,16 @@ describe('T38 real child-process gateway execution against mock Daemon', () => {
     const spawns: Array<Record<string, unknown>> = [];
     const waitRequests: Array<Record<string, unknown>> = [];
     let waitAttempt = 0;
+    let port = 0;
+    let restartPromise: Promise<void> | null = null;
+    const triggerMidWaitRestart = (): void => {
+      if (restartPromise) return;
+      restartPromise = (async () => {
+        await closeServer(server);
+        server = createMockDaemon();
+        await listenServer(server, port);
+      })();
+    };
 
     const createMockDaemon = () =>
       http.createServer(async (req, res) => {
@@ -257,6 +267,7 @@ describe('T38 real child-process gateway execution against mock Daemon', () => {
             waitAttempt += 1;
             if (waitAttempt === 1) {
               req.socket.destroy();
+              triggerMidWaitRestart();
               return;
             }
             if (waitAttempt === 2) {
@@ -298,16 +309,11 @@ describe('T38 real child-process gateway execution against mock Daemon', () => {
       });
 
     let server = createMockDaemon();
-    const port = await listenServer(server, 0);
-    cleanups.push(() => closeServer(server));
-
-    setTimeout(() => {
-      void (async () => {
-        await closeServer(server);
-        server = createMockDaemon();
-        await listenServer(server, port);
-      })();
-    }, 60);
+    port = await listenServer(server, 0);
+    cleanups.push(async () => {
+      await restartPromise?.catch(() => undefined);
+      await closeServer(server);
+    });
 
     const env = mergePrimaryCliTakeoverEnv({
       stateDir,
@@ -357,6 +363,8 @@ describe('T38 real child-process gateway execution against mock Daemon', () => {
       affairKey: 't38-pillar-2',
       wait: false,
     });
+    assert.ok(restartPromise !== null, 'Expected mid-wait mock Daemon restart to have been triggered');
+    await restartPromise;
     assert.ok(waitRequests.length >= 3);
     assert.deepEqual(JSON.parse(claudeRes.stdout.trim()), {
       ok: true,
