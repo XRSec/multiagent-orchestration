@@ -19,7 +19,7 @@ import {
 export const AGY_PLAN_META: Readonly<Record<AgyAccountPlan, { readonly label: string; readonly tone: BadgeTone }>> = {
   ultra: { label: 'Ultra', tone: 'accent' },
   pro: { label: 'Pro', tone: 'info' },
-  'pro-trial': { label: 'Pro 体验', tone: 'warn' },
+  'pro-trial': { label: 'Pro Trial', tone: 'warn' },
   'pixel-pro': { label: 'Pixel Pro', tone: 'thinking' },
   'student-pro': { label: '学生 Pro', tone: 'ok' },
   free: { label: 'Free', tone: 'neutral' },
