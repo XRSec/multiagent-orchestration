@@ -7,7 +7,15 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { QuotaBucketStatus, QuotaGroupStatus, QuotaPoolKind } from '../contracts.ts';
+import type {
+  AgyAccountMetadataRecord,
+  AgyAccountPlan,
+  AgyModelWeights,
+  QuotaBucketStatus,
+  QuotaGroupStatus,
+  QuotaPoolKind,
+} from '../contracts.ts';
+import { resolveSyncedAgyPlanAndWeights } from './agy-account-allocation.ts';
 
 const AGY_USAGE_TIMEOUT_MS = 15_000;
 const ACCESS_DENIED_ERR_RE =
@@ -18,6 +26,7 @@ const USAGE_VERIFICATION_RE =
 export interface AgyUsageProbeResult {
   readonly ok: boolean;
   readonly quotaGroups: readonly QuotaGroupStatus[];
+  readonly subscriptionTier?: string | null;
   readonly error?: string;
   readonly accessDenied?: boolean;
   readonly errorKind?: 'access_denied' | 'probe_failed';
@@ -334,18 +343,32 @@ function extractUsageVerifyUrl(message: string): string | null {
   return m ? m[0].replace(/[.,;!?)]+$/, '') || null : null;
 }
 
-export function buildUsageProbeAccountPatch(probe: AgyUsageProbeResult): {
+export function buildUsageProbeAccountPatch(
+  probe: AgyUsageProbeResult,
+  existing?: Pick<AgyAccountMetadataRecord, 'subscriptionTier' | 'plan' | 'modelWeights'> | null,
+): {
   quotaGroups?: readonly QuotaGroupStatus[];
   quotaUpdatedAt?: string;
+  subscriptionTier?: string | null;
+  plan?: AgyAccountPlan;
+  modelWeights?: AgyModelWeights;
   verificationRequired?: boolean;
   verificationUrl?: string | null;
   cooldownUntil?: string | null;
   lastError: string | null;
 } {
   if (probe.ok) {
+    const synced = probe.subscriptionTier?.trim()
+      ? resolveSyncedAgyPlanAndWeights(existing, probe.subscriptionTier)
+      : null;
     return {
-      quotaGroups: probe.quotaGroups, quotaUpdatedAt: new Date().toISOString(),
-      verificationRequired: false, verificationUrl: null, cooldownUntil: null, lastError: null,
+      quotaGroups: probe.quotaGroups,
+      quotaUpdatedAt: new Date().toISOString(),
+      ...(synced ? { subscriptionTier: synced.subscriptionTier, plan: synced.plan, ...(synced.modelWeights ? { modelWeights: synced.modelWeights } : {}) } : {}),
+      verificationRequired: false,
+      verificationUrl: null,
+      cooldownUntil: null,
+      lastError: null,
     };
   }
   const errText = probe.error ?? 'Antigravity usage probe failed.';

@@ -9,8 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { resolveSyncedAgyPlanAndWeights } from '../src/engines/agy-account-allocation.ts';
 import { buildUsageProbeAccountPatch } from '../src/engines/agy-account-usage.ts';
 import { AgyAccountPool } from '../src/engines/agy-account-pool.ts';
+import { EngineService } from '../src/engines/engine-service.ts';
 import { EngineConfigStore } from '../src/engines/engine-store.ts';
 import {
   classifyAgyAccountError,
@@ -75,6 +77,189 @@ describe('Antigravity usage probe verification & ⚠ pseudo-success error handli
       assert.match(after?.lastError ?? '', /MODEL_PLACEHOLDER_M532/);
     } finally {
       fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+
+describe('Antigravity subscriptionTier / plan sync on refresh and re-import', () => {
+  const makeToken = (refresh: string, email: string) => ({
+    auth_method: 'consumer' as const,
+    id_token_email: email,
+    token: { access_token: '', refresh_token: refresh, token_type: 'Bearer', expiry: '1970-01-01T00:00:00Z' },
+  });
+
+  it('downgrades Ultra -> Free and resets modelWeights, while preserving compatible manual Pro refinements', () => {
+    const downgraded = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Google AI Ultra',
+        plan: 'ultra',
+        modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
+      },
+      'Antigravity Starter Quota',
+    );
+    assert.equal(downgraded.subscriptionTier, 'Antigravity Starter Quota');
+    assert.equal(downgraded.plan, 'free');
+    assert.deepEqual(downgraded.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+    assert.equal(downgraded.planChanged, true);
+
+    const preservedStudent = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Google AI Pro',
+        plan: 'student-pro',
+        modelWeights: { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
+      },
+      'Google AI Pro',
+    );
+    assert.equal(preservedStudent.plan, 'student-pro');
+    assert.deepEqual(preservedStudent.modelWeights, { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
+    assert.equal(preservedStudent.planChanged, false);
+
+    const downgradedStudent = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Google AI Pro',
+        plan: 'student-pro',
+        modelWeights: { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
+      },
+      'Antigravity Starter Quota',
+    );
+    assert.equal(downgradedStudent.plan, 'free');
+    assert.deepEqual(downgradedStudent.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+
+    const selfHealed = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Antigravity Starter Quota',
+        plan: 'ultra',
+        modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
+      },
+      'Antigravity Starter Quota',
+    );
+    assert.equal(selfHealed.plan, 'free');
+    assert.deepEqual(selfHealed.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+
+    const missingTier = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Google AI Ultra',
+        plan: 'ultra',
+        modelWeights: { neon: 80, carbon: 80, claude: 80, hydrogen: 20 },
+      },
+      null,
+    );
+    assert.equal(missingTier.subscriptionTier, 'Google AI Ultra');
+    assert.equal(missingTier.plan, 'ultra');
+    assert.deepEqual(missingTier.modelWeights, { neon: 80, carbon: 80, claude: 80, hydrogen: 20 });
+  });
+
+  it('updates plan and modelWeights when re-importing an existing downgraded account instead of locking existing.plan', () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-agy-reimport-tier-'));
+    try {
+      const store = new EngineConfigStore(stateDir);
+      const pool = new AgyAccountPool({ stateDir, store });
+      const tok = makeToken('1//0gReimportDowngradeToken', 'downgrade@example.com');
+
+      const first = pool.upsertImportedAccount({ token: tok, subscriptionTier: 'Google AI Ultra' }, { setDefault: true }).account;
+      assert.equal(first.plan, 'ultra');
+      pool.updateAccount(first.id, { plan: 'ultra', modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 } });
+
+      const reimported = pool.upsertImportedAccount({ token: tok, subscriptionTier: 'Antigravity Starter Quota' }).account;
+      assert.equal(reimported.id, first.id);
+      assert.equal(reimported.subscriptionTier, 'Antigravity Starter Quota');
+      assert.equal(reimported.plan, 'free');
+      assert.deepEqual(reimported.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+
+      // Re-importing with null tier (e.g. skipVerify) preserves current tier/plan
+      const kept = pool.upsertImportedAccount({ token: tok, subscriptionTier: null }).account;
+      assert.equal(kept.subscriptionTier, 'Antigravity Starter Quota');
+      assert.equal(kept.plan, 'free');
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('syncs subscriptionTier/plan/modelWeights during refreshAccountUsage and degrades safely on tier probe error', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-agy-refresh-tier-'));
+    try {
+      const store = new EngineConfigStore(stateDir);
+      const pool = new AgyAccountPool({ stateDir, store });
+      const created = pool.upsertImportedAccount(
+        { token: makeToken('1//0gRefreshTierToken', 'refresh-tier@example.com'), subscriptionTier: 'Google AI Ultra' },
+        { setDefault: true },
+      ).account;
+      pool.updateAccount(created.id, { plan: 'ultra', modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 } });
+
+      const okUsage = async () => ({
+        ok: true,
+        quotaGroups: [{ groupName: 'Gemini Models', buckets: [{ id: 'gemini-weekly', label: 'Weekly', window: 'weekly', remainingPercent: 95, resetTime: null }] }],
+      });
+
+      // Tier probe failure must not break usage refresh or clobber existing tier
+      const resilient = await pool.refreshAccountUsage(
+        created.id,
+        '/usr/bin/agy',
+        okUsage,
+        undefined,
+        {
+          force: true,
+          probeTierFn: async () => { throw new Error('ACP handshake timeout'); },
+        },
+      );
+      assert.equal(resilient.account.plan, 'ultra');
+      assert.equal(resilient.account.quotaGroups[0]?.buckets[0]?.remainingPercent, 95);
+
+      // Tier probe reporting Starter Quota downgrades plan -> free and resets weights
+      const downgraded = await pool.refreshAccountUsage(
+        created.id,
+        '/usr/bin/agy',
+        okUsage,
+        undefined,
+        {
+          force: true,
+          probeTierFn: async () => ({ subscriptionTier: 'Antigravity Starter Quota' }),
+        },
+      );
+      assert.equal(downgraded.account.subscriptionTier, 'Antigravity Starter Quota');
+      assert.equal(downgraded.account.plan, 'free');
+      assert.deepEqual(downgraded.account.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+      assert.equal(store.getAgyAccount(created.id)?.plan, 'free');
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('wires verifyAntigravityTokenFn through EngineService.refreshAgyAccountUsage to update downgraded tier', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-eng-refresh-tier-'));
+    const stateDir = path.join(root, 'state');
+    const binDir = path.join(root, 'bin');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+    const fakeAgy = path.join(binDir, 'agy');
+    fs.writeFileSync(fakeAgy, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    try {
+      let currentTier = 'Google AI Ultra';
+      const engine = new EngineService({
+        stateDir,
+        workspaceRoot: root,
+        hostHomeDir: root,
+        binaryOptions: { env: { PATH: binDir }, homeDir: root },
+        verifyAntigravityTokenFn: async () => ({ subscriptionTier: currentTier }),
+        probeAgyUsageFn: async () => ({
+          ok: true,
+          quotaGroups: [{ groupName: 'Gemini Models', buckets: [{ id: 'gemini-weekly', label: 'Weekly', window: 'weekly', remainingPercent: 90, resetTime: null }] }],
+        }),
+      });
+      const acc = engine.agyAccountPool.upsertImportedAccount(
+        { token: makeToken('1//0gEngineRefreshTier', 'eng-tier@example.com'), subscriptionTier: 'Google AI Ultra' },
+        { setDefault: true },
+      ).account;
+      engine.updateAgyAccount(acc.id, { plan: 'ultra', modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 } });
+
+      currentTier = 'Antigravity Starter Quota';
+      const refreshed = await engine.refreshAgyAccountUsage(acc.id, { force: true });
+      assert.equal(refreshed.account.subscriptionTier, 'Antigravity Starter Quota');
+      assert.equal(refreshed.account.plan, 'free');
+      assert.deepEqual(refreshed.account.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });

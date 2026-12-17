@@ -363,7 +363,23 @@ export class EngineService {
   }
   updateAgyPoolStrategy(strategy: AgyPoolStrategy): AntigravityAccountsSnapshot { return this.agyAccountPool.updatePoolStrategy(strategy, this.agyBrowserLogin.getStatus()); }
   reorderAgyAccounts(orderedIds: readonly string[]): AntigravityAccountsSnapshot { return this.agyAccountPool.reorderAccounts(orderedIds, this.agyBrowserLogin.getStatus()); }
-  async refreshAgyAccountUsage(id: string, options?: { force?: boolean; nowMs?: number }): Promise<AgyAccountMutationResult> { return this.agyAccountPool.refreshAccountUsage(id, this.resolveAgyBinaryPath(), this.#options.probeAgyUsageFn, this.agyBrowserLogin.getStatus(), options); }
+  async refreshAgyAccountUsage(id: string, options?: { force?: boolean; nowMs?: number }): Promise<AgyAccountMutationResult> {
+    const prev = this.#store.getAgyAccount(id);
+    const verifyFn = this.#options.verifyAntigravityTokenFn;
+    const probeTierFn = verifyFn
+      ? (input: { binaryPath: string; tokenPath: string; cwd: string; extraEnv: Record<string, string> }) =>
+          verifyFn({ binaryPath: input.binaryPath, tokenFilePath: input.tokenPath, cwd: input.cwd, extraEnv: input.extraEnv })
+      : undefined;
+    const res = await this.agyAccountPool.refreshAccountUsage(
+      id, this.resolveAgyBinaryPath(), this.#options.probeAgyUsageFn, this.agyBrowserLogin.getStatus(),
+      { ...options, cwd: this.#workspaceRoot, ...(probeTierFn ? { probeTierFn } : {}) },
+    );
+    if (prev && (res.account.subscriptionTier !== prev.subscriptionTier || res.account.plan !== prev.plan)) {
+      this.#cachedTier = null;
+      this.invalidateCaches();
+    }
+    return res;
+  }
   resolveAgyLaunchIsolation(preferredAccountId?: string, modelId?: string | null): AgyLaunchIsolation | null { return this.agyAccountPool.resolveLaunchIsolation(preferredAccountId, modelId); }
 
   async updateAgyModels(input: UpdateAgyModelsInput): Promise<UpdateAgyModelsResult> {

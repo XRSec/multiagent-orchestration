@@ -8,10 +8,62 @@ import {
   getRecommendedModelWeightsForPlan,
   inferAgyAccountPlan,
   type AgyAccountMetadataRecord,
+  type AgyAccountPlan,
   type AgyModelBucket,
+  type AgyModelWeights,
 } from '../contracts-agy-accounts.ts';
 
 export { getRecommendedModelWeightsForPlan, inferAgyAccountPlan };
+
+export interface SyncedAgyPlanResult {
+  readonly subscriptionTier: string | null;
+  readonly plan: AgyAccountPlan;
+  readonly modelWeights?: AgyModelWeights;
+  readonly planChanged: boolean;
+}
+
+function isCompatibleManualPlan(existingPlan: AgyAccountPlan, inferredPlan: AgyAccountPlan): boolean {
+  if (existingPlan === inferredPlan) return true;
+  if (existingPlan === 'custom') return inferredPlan !== 'free';
+  return inferredPlan === 'pro' && (existingPlan === 'pixel-pro' || existingPlan === 'student-pro');
+}
+
+export function resolveSyncedAgyPlanAndWeights(
+  existing: Pick<AgyAccountMetadataRecord, 'subscriptionTier' | 'plan' | 'modelWeights'> | null | undefined,
+  incomingSubscriptionTier: string | null | undefined,
+): SyncedAgyPlanResult {
+  const trimmed = typeof incomingSubscriptionTier === 'string' && incomingSubscriptionTier.trim()
+    ? incomingSubscriptionTier.trim()
+    : null;
+  if (!trimmed) {
+    const subscriptionTier = existing?.subscriptionTier ?? null;
+    const plan = existing?.plan ?? inferAgyAccountPlan(subscriptionTier);
+    return {
+      subscriptionTier,
+      plan,
+      ...(existing?.modelWeights ? { modelWeights: existing.modelWeights } : {}),
+      planChanged: false,
+    };
+  }
+  const inferred = inferAgyAccountPlan(trimmed);
+  const prevInferred = existing?.subscriptionTier ? inferAgyAccountPlan(existing.subscriptionTier) : null;
+  const tierChanged = prevInferred !== null && prevInferred !== inferred;
+  if (existing?.plan && !tierChanged && isCompatibleManualPlan(existing.plan, inferred)) {
+    return {
+      subscriptionTier: trimmed,
+      plan: existing.plan,
+      ...(existing.modelWeights ? { modelWeights: existing.modelWeights } : {}),
+      planChanged: false,
+    };
+  }
+  const planChanged = Boolean(existing?.plan && existing.plan !== inferred);
+  return {
+    subscriptionTier: trimmed,
+    plan: inferred,
+    ...(existing ? { modelWeights: getRecommendedModelWeightsForPlan(inferred) } : {}),
+    planChanged,
+  };
+}
 
 export function inferAgyModelBucket(modelId?: string | null): AgyModelBucket | null {
   if (!modelId || typeof modelId !== 'string') return null;

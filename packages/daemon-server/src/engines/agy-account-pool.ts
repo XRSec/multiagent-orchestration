@@ -26,7 +26,7 @@ import {
   isPreferredAccountAllowedForModel,
   selectModelWeightedAccount,
 } from './agy-account-allocation.ts';
-import { buildUpsertedAccountRecord, isPlaceholderAgyLabel } from './agy-account-import.ts';
+import { buildUpsertedAccountRecord, isPlaceholderAgyLabel, verifyAccountAgyTokenViaAcp } from './agy-account-import.ts';
 import { buildUsageProbeAccountPatch, probeAgyUsage, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import {
   buildAgyAccountAcpIsolation,
@@ -62,6 +62,14 @@ export type AgyAccountUsageProbeFn = (
   binaryPath: string | null,
   extraEnv?: Record<string, string>,
 ) => Promise<AgyUsageProbeResult>;
+
+export type AgyAccountTierProbeFn = (input: {
+  binaryPath: string;
+  geminiDir: string;
+  tokenPath: string;
+  cwd: string;
+  extraEnv: Record<string, string>;
+}) => Promise<{ subscriptionTier?: string | null }>;
 
 const DEFAULT_BROWSER_LOGIN_STATUS: AntigravityBrowserLoginStatus = {
   running: false,
@@ -435,23 +443,32 @@ export class AgyAccountPool {
   }
 
   private persistUsageProbeResult(
-    accountId: string,
-    accountDir: string,
-    probe: Awaited<ReturnType<AgyAccountUsageProbeFn>>,
-    nowMs?: number,
+    accountId: string, accountDir: string, probe: AgyUsageProbeResult, existing: AgyAccountMetadataRecord, nowMs?: number,
   ): AgyAccountMetadataRecord | null {
+    try { recordAgyUsageProbeResult(accountDir, { ok: probe.ok, quotaGroups: probe.quotaGroups, nowMs }); }
+    catch { /* best-effort throttle persistence */ }
+    return this.#store.updateAgyAccount(accountId, buildUsageProbeAccountPatch(probe, existing));
+  }
+
+  private async probeAccountTierSafe(
+    binaryPath: string | null, paths: AgyAccountAuthPaths, hasCustomUsageProbe: boolean,
+    options?: { cwd?: string; probeTierFn?: AgyAccountTierProbeFn },
+  ): Promise<string | null> {
+    if (!binaryPath || (!options?.probeTierFn && hasCustomUsageProbe)) return null;
+    const { extraEnv } = buildAgyAccountAcpIsolation(paths);
+    const cwd = options?.cwd ?? paths.accountDir;
     try {
-      recordAgyUsageProbeResult(accountDir, { ok: probe.ok, quotaGroups: probe.quotaGroups, nowMs });
-    } catch { /* best-effort throttle persistence */ }
-    return this.#store.updateAgyAccount(accountId, buildUsageProbeAccountPatch(probe));
+      const res = options?.probeTierFn
+        ? await options.probeTierFn({ binaryPath, geminiDir: paths.geminiDir, tokenPath: paths.tokenPath, cwd, extraEnv })
+        : await verifyAccountAgyTokenViaAcp({ binaryPath, geminiDir: paths.geminiDir, cwd, extraEnv });
+      return typeof res?.subscriptionTier === 'string' && res.subscriptionTier.trim() ? res.subscriptionTier.trim() : null;
+    } catch { return null; }
   }
 
   async refreshAccountUsage(
-    accountId: string,
-    binaryPath: string | null,
-    probeUsageFn?: AgyAccountUsageProbeFn,
+    accountId: string, binaryPath: string | null, probeUsageFn?: AgyAccountUsageProbeFn,
     browserLogin?: AntigravityBrowserLoginStatus,
-    options?: { force?: boolean; nowMs?: number },
+    options?: { force?: boolean; nowMs?: number; cwd?: string; probeTierFn?: AgyAccountTierProbeFn },
   ): Promise<AgyAccountMutationResult> {
     this.ensureMigrated();
     const existing = this.#store.getAgyAccount(accountId);
@@ -463,8 +480,12 @@ export class AgyAccountPool {
       const snapshot = this.getSnapshot(browserLogin);
       return { account: this.toSummary(existing, snapshot.defaultAccountId), snapshot };
     }
-    const probe = await (probeUsageFn ?? probeAgyUsage)(binaryPath, buildAgyAccountCliEnv(paths.accountDir));
-    const updated = this.persistUsageProbeResult(accountId, paths.accountDir, probe, options?.nowMs);
+    const [usageProbe, probedTier] = await Promise.all([
+      (probeUsageFn ?? probeAgyUsage)(binaryPath, buildAgyAccountCliEnv(paths.accountDir)),
+      this.probeAccountTierSafe(binaryPath, paths, Boolean(probeUsageFn), options),
+    ]);
+    const probe: AgyUsageProbeResult = usageProbe.subscriptionTier !== undefined || !probedTier ? usageProbe : { ...usageProbe, subscriptionTier: probedTier };
+    const updated = this.persistUsageProbeResult(accountId, paths.accountDir, probe, existing, options?.nowMs);
     const snapshot = this.getSnapshot(browserLogin);
     return { account: this.toSummary(updated ?? existing, snapshot.defaultAccountId), snapshot };
   }

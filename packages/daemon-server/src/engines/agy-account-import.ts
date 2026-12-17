@@ -14,7 +14,7 @@ import type {
   AgyAccountMetadataRecord, AntigravityBrowserLoginStatus, ImportAgyAccountItemResult,
   ImportAgyBatchResult, StoredAntigravityToken,
 } from '../contracts.ts';
-import { inferAgyAccountPlan } from './agy-account-allocation.ts';
+import { resolveSyncedAgyPlanAndWeights } from './agy-account-allocation.ts';
 import type { AgyAccountPool } from './agy-account-pool.ts';
 import {
   buildAgyAccountAcpIsolation, computeAgyAccountFingerprint, readAllHostAgyCredentialsForImport,
@@ -43,8 +43,9 @@ export function splitRawAntigravityTokenBatch(rawInput: string): string[] {
 }
 
 function extractTierFromResult(result: Record<string, unknown> | undefined): string | null {
-  const tier = ((result?._meta as Record<string, unknown> | undefined)?.antigravity as Record<string, unknown> | undefined)?.tier as { name?: unknown } | undefined;
-  return typeof tier?.name === 'string' && tier.name.trim() ? tier.name.trim() : null;
+  const tier = ((result?._meta as Record<string, unknown> | undefined)?.antigravity as Record<string, unknown> | undefined)?.tier as { name?: unknown; id?: unknown } | undefined;
+  if (typeof tier?.name === 'string' && tier.name.trim()) return tier.name.trim();
+  return typeof tier?.id === 'string' && tier.id.trim() ? tier.id.trim() : null;
 }
 
 export async function verifyAccountAgyTokenViaAcp(input: {
@@ -247,16 +248,15 @@ export function buildUpsertedAccountRecord(
   fingerprint: string,
 ): AgyAccountMetadataRecord {
   const now = new Date().toISOString();
-  const subscriptionTier = input.subscriptionTier ?? existing?.subscriptionTier ?? null;
-  const modelWeightsPatch = existing?.modelWeights ? { modelWeights: existing.modelWeights } : {};
+  const synced = resolveSyncedAgyPlanAndWeights(existing, input.subscriptionTier);
   return {
     id,
     label: resolveUpsertedLabel(input.label, existing?.label, id, email),
     email: email ?? existing?.email ?? null,
     fingerprint,
-    subscriptionTier,
-    plan: existing?.plan ?? inferAgyAccountPlan(subscriptionTier),
-    ...modelWeightsPatch,
+    subscriptionTier: synced.subscriptionTier,
+    plan: synced.plan,
+    ...(synced.modelWeights ? { modelWeights: synced.modelWeights } : {}),
     ...resolveUpsertedStateFields(existing, now),
     verificationRequired: false,
     verificationUrl: null,
