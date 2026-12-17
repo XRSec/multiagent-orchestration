@@ -8,7 +8,7 @@
 export const AGY_POOL_STRATEGIES = ['model-weighted', 'least-busy', 'round-robin', 'order'] as const;
 export type AgyPoolStrategy = (typeof AGY_POOL_STRATEGIES)[number];
 
-export const AGY_ACCOUNT_PLANS = ['ultra', 'pro', 'pixel-pro', 'student-pro', 'free', 'custom'] as const;
+export const AGY_ACCOUNT_PLANS = ['ultra', 'pro', 'pro-trial', 'pixel-pro', 'student-pro', 'free', 'custom'] as const;
 export type AgyAccountPlan = (typeof AGY_ACCOUNT_PLANS)[number];
 
 export const AGY_MODEL_BUCKETS = ['neon', 'carbon', 'claude', 'hydrogen'] as const;

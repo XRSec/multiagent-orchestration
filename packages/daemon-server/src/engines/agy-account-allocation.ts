@@ -24,7 +24,7 @@ export interface SyncedAgyPlanResult {
 
 function isCompatibleManualPlan(existingPlan: AgyAccountPlan, inferredPlan: AgyAccountPlan): boolean {
   if (existingPlan === inferredPlan) return true;
-  if (existingPlan === 'custom') return inferredPlan !== 'free';
+  if (existingPlan === 'custom') return inferredPlan !== 'free' && inferredPlan !== 'pro-trial';
   return inferredPlan === 'pro' && (existingPlan === 'pixel-pro' || existingPlan === 'student-pro');
 }
 

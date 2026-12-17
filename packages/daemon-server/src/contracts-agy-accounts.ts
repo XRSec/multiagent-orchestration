@@ -11,7 +11,7 @@ export const AGY_POOL_STRATEGIES = ['model-weighted', 'least-busy', 'round-robin
 export type AgyPoolStrategy = (typeof AGY_POOL_STRATEGIES)[number];
 export const AgyPoolStrategySchema = z.enum(AGY_POOL_STRATEGIES);
 
-export const AGY_ACCOUNT_PLANS = ['ultra', 'pro', 'pixel-pro', 'student-pro', 'free', 'custom'] as const;
+export const AGY_ACCOUNT_PLANS = ['ultra', 'pro', 'pro-trial', 'pixel-pro', 'student-pro', 'free', 'custom'] as const;
 export type AgyAccountPlan = (typeof AGY_ACCOUNT_PLANS)[number];
 export const AgyAccountPlanSchema = z.enum(AGY_ACCOUNT_PLANS);
 
@@ -30,6 +30,7 @@ export const AgyModelWeightsSchema = z.object({
 const RECOMMENDED_MODEL_WEIGHTS: Record<AgyAccountPlan, Readonly<Record<AgyModelBucket, number>>> = {
   ultra: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
   pro: { neon: 15, carbon: 10, claude: 15, hydrogen: 100 },
+  'pro-trial': { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
   'pixel-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
   'student-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
   free: { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
@@ -41,6 +42,7 @@ export function inferAgyAccountPlan(subscriptionTier?: string | null): AgyAccoun
   if (/ultra/i.test(subscriptionTier)) return 'ultra';
   if (/pixel/i.test(subscriptionTier)) return 'pixel-pro';
   if (/student|edu/i.test(subscriptionTier)) return 'student-pro';
+  if (/pro.*trial|trial.*pro|\btrial\b/i.test(subscriptionTier)) return 'pro-trial';
   if (/pro/i.test(subscriptionTier)) return 'pro';
   return 'free';
 }

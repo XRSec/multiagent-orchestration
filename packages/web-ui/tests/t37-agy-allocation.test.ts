@@ -94,6 +94,7 @@ test('inferAgyAccountPlan, resolveAccountPlan, and getRecommendedModelWeightsFor
   assert.equal(inferAgyAccountPlan('Pixel Pro'), 'pixel-pro');
   assert.equal(inferAgyAccountPlan('Google AI Student Pro'), 'student-pro');
   assert.equal(inferAgyAccountPlan('PRO'), 'pro');
+  assert.equal(inferAgyAccountPlan('Google AI Pro · Trial'), 'pro-trial');
   assert.equal(inferAgyAccountPlan('Free'), 'free');
   assert.equal(inferAgyAccountPlan(null), 'custom');
   assert.equal(inferAgyAccountPlan(''), 'custom');
@@ -103,6 +104,7 @@ test('inferAgyAccountPlan, resolveAccountPlan, and getRecommendedModelWeightsFor
 
   assert.deepEqual(getRecommendedModelWeightsForPlan('ultra'), { neon: 100, carbon: 100, claude: 100, hydrogen: 20 });
   assert.deepEqual(getRecommendedModelWeightsForPlan('pro'), { neon: 15, carbon: 10, claude: 15, hydrogen: 100 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('pro-trial'), { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
   assert.deepEqual(getRecommendedModelWeightsForPlan('pixel-pro'), { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
   assert.deepEqual(getRecommendedModelWeightsForPlan('student-pro'), { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
   assert.deepEqual(getRecommendedModelWeightsForPlan('free'), { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });

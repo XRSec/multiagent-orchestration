@@ -147,6 +147,42 @@ describe('Antigravity subscriptionTier / plan sync on refresh and re-import', ()
     );
     assert.equal(missingTier.subscriptionTier, 'Google AI Ultra');
     assert.equal(missingTier.plan, 'ultra');
+
+    const trialSelfHeal = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Google AI Pro · Trial',
+        plan: 'pro',
+        modelWeights: { neon: 15, carbon: 10, claude: 15, hydrogen: 100 },
+      },
+      'Google AI Pro · Trial',
+    );
+    assert.equal(trialSelfHeal.plan, 'pro-trial');
+    assert.deepEqual(trialSelfHeal.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+    assert.equal(trialSelfHeal.planChanged, true);
+
+    const customDowngradedToTrial = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Google AI Pro',
+        plan: 'custom',
+        modelWeights: { neon: 50, carbon: 50, claude: 50, hydrogen: 50 },
+      },
+      'Google AI Pro · Trial',
+    );
+    assert.equal(customDowngradedToTrial.plan, 'pro-trial');
+    assert.deepEqual(customDowngradedToTrial.modelWeights, { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
+    assert.equal(customDowngradedToTrial.planChanged, true);
+
+    const upgradedFromTrial = resolveSyncedAgyPlanAndWeights(
+      {
+        subscriptionTier: 'Google AI Pro · Trial',
+        plan: 'pro-trial',
+        modelWeights: { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
+      },
+      'Google AI Pro',
+    );
+    assert.equal(upgradedFromTrial.plan, 'pro');
+    assert.deepEqual(upgradedFromTrial.modelWeights, { neon: 15, carbon: 10, claude: 15, hydrogen: 100 });
+    assert.equal(upgradedFromTrial.planChanged, true);
     assert.deepEqual(missingTier.modelWeights, { neon: 80, carbon: 80, claude: 80, hydrogen: 20 });
   });
 

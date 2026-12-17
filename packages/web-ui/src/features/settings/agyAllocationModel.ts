@@ -19,6 +19,7 @@ import {
 export const AGY_PLAN_META: Readonly<Record<AgyAccountPlan, { readonly label: string; readonly tone: BadgeTone }>> = {
   ultra: { label: 'Ultra', tone: 'accent' },
   pro: { label: 'Pro', tone: 'info' },
+  'pro-trial': { label: 'Pro 体验', tone: 'warn' },
   'pixel-pro': { label: 'Pixel Pro', tone: 'thinking' },
   'student-pro': { label: '学生 Pro', tone: 'ok' },
   free: { label: 'Free', tone: 'neutral' },
@@ -39,6 +40,7 @@ export const AGY_MODEL_BUCKET_COLUMNS: ReadonlyArray<{
 const RECOMMENDED_WEIGHTS_BY_PLAN: Readonly<Record<AgyAccountPlan, Readonly<Record<AgyModelBucket, number>>>> = {
   ultra: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
   pro: { neon: 15, carbon: 10, claude: 15, hydrogen: 100 },
+  'pro-trial': { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
   'pixel-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
   'student-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
   free: { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
@@ -49,6 +51,7 @@ const TIER_PLAN_MATCHERS: ReadonlyArray<readonly [RegExp, AgyAccountPlan]> = [
   [/ultra/i, 'ultra'],
   [/pixel/i, 'pixel-pro'],
   [/student|edu/i, 'student-pro'],
+  [/pro.*trial|trial.*pro|\btrial\b/i, 'pro-trial'],
   [/pro|plus/i, 'pro'],
   [/free|basic|starter/i, 'free'],
 ];
