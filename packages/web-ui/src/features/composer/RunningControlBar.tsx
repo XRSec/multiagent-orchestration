@@ -35,8 +35,8 @@ export function RunningControlBar({
   deliveryMode = 'queue',
 }: RunningControlBarProps) {
   const { t } = useTranslation('composer');
-  if (runningTurns.length === 0) return null;
   const partners = useDaemonStore((s) => s.partners);
+  if (runningTurns.length === 0) return null;
   const activeTurnId = resolveRunningTurnId(runningTurns);
   const gateInput = { draftText, isRunning: true, supportsSteer, activeTurnId };
   const steerAllowed = canOptimisticallySteer(gateInput);
