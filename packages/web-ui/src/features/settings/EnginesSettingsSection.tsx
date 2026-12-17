@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { Button } from '../../components/ui/index.ts';
+import { Button, showToast } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { ClaudeLocalProviderSummary } from '../../types/index.ts';
 import { resolveEffectiveCatalog } from '../model-selector/index.ts';
@@ -151,7 +151,7 @@ function useProvidersSplitController() {
 }
 
 async function refreshAllProvidersAndQuotas(): Promise<void> {
-  await Promise.all([
+  await Promise.allSettled([
     daemonStore.refreshEnginesStatus(true),
     daemonStore.refreshModelsCatalog(true),
     daemonStore.loadClaudeProviders(),
@@ -160,9 +160,14 @@ async function refreshAllProvidersAndQuotas(): Promise<void> {
     daemonStore.loadAntigravityAccounts?.() ?? Promise.resolve(null),
     daemonStore.loadAgyApiProviders?.() ?? Promise.resolve(null),
   ]);
-  const latestAccounts = daemonStore.getState().agyAccounts;
-  if (daemonStore.refreshAntigravityAccountUsage && latestAccounts.length > 0) {
-    await Promise.allSettled(latestAccounts.map((a) => daemonStore.refreshAntigravityAccountUsage!(a.id)));
+  if (daemonStore.refreshAllAntigravityAccountsUsage) {
+    const summary = await daemonStore.refreshAllAntigravityAccountsUsage(3);
+    if (summary.total > 0) {
+      const parts = [`成功 ${summary.succeeded}/${summary.total}`];
+      if (summary.verificationRequired > 0) parts.push(`需验证 ${summary.verificationRequired}`);
+      if (summary.failed > 0) parts.push(`失败 ${summary.failed}`);
+      showToast({ kind: summary.verificationRequired > 0 || summary.failed > 0 ? 'info' : 'success', title: 'Antigravity 账号额度刷新完成', detail: parts.join(' · ') });
+    }
   }
 }
 

@@ -183,15 +183,15 @@ async function runPoolUiAction(
 
 function runAccountBusyAction(
   setFeedback: (fb: PoolFeedback) => void,
-  setBusyAccountId: (id: string | null) => void,
+  setBusyIds: (updater: (prev: ReadonlySet<string>) => ReadonlySet<string>) => void,
   accountId: string,
   work: () => Promise<string | null>,
   fallbackErr: string,
 ): void {
   void runPoolUiAction(setFeedback, async () => {
-    setBusyAccountId(accountId);
+    setBusyIds((prev) => new Set(prev).add(accountId));
     try { return await work(); }
-    finally { setBusyAccountId(null); }
+    finally { setBusyIds((prev) => { const n = new Set(prev); n.delete(accountId); return n; }); }
   }, fallbackErr);
 }
 
@@ -205,21 +205,23 @@ function buildReorderedAccountIds(accounts: readonly AntigravityAccountSummary[]
 }
 
 function useAgyPoolAccountActions(setFeedback: (fb: PoolFeedback) => void) {
-  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
-  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [busyAccountIds, setBusyAccountIds] = useState<ReadonlySet<string>>(() => new Set());
   const run = (account: AntigravityAccountSummary, work: () => Promise<string | null>, err: string) =>
-    runAccountBusyAction(setFeedback, setBusyAccountId, account.id, work, err);
+    runAccountBusyAction(setFeedback, setBusyAccountIds, account.id, work, err);
 
   const handleTogglePause = (account: AntigravityAccountSummary) => run(account, async () => {
     if (!daemonStore.updateAntigravityAccount) return null;
     await daemonStore.updateAntigravityAccount(account.id, { paused: !account.paused });
     return `${account.paused ? '已恢复' : '已暂停'}账号「${account.email ?? account.label}」。`;
   }, '更新账号状态失败。');
-  const handleRefreshUsage = (account: AntigravityAccountSummary) => run(account, async () => {
+  const handleRefreshUsage = (account: AntigravityAccountSummary) => void runPoolUiAction(setFeedback, async () => {
     if (!daemonStore.refreshAntigravityAccountUsage) return null;
-    setRefreshingId(account.id);
-    try { await daemonStore.refreshAntigravityAccountUsage(account.id); return `已刷新「${account.email ?? account.label}」额度。`; }
-    finally { setRefreshingId(null); }
+    const res = await daemonStore.refreshAntigravityAccountUsage(account.id);
+    const label = account.email ?? account.label;
+    const acc = res.account ?? res.snapshot.accounts.find((a) => a.id === account.id);
+    if (acc?.verificationRequired) return `「${label}」需要完成安全验证。`;
+    if (acc?.lastError) throw new Error(`「${label}」刷新失败：${acc.lastError}`);
+    return `已刷新「${label}」额度。`;
   }, '刷新账号额度失败。');
   const handleLogout = (account: AntigravityAccountSummary) => run(account, async () => {
     if (!daemonStore.logoutAntigravityAccount) return null;
@@ -246,7 +248,7 @@ function useAgyPoolAccountActions(setFeedback: (fb: PoolFeedback) => void) {
     if (!nextIds) return;
     run(account, async () => { await daemonStore.reorderAntigravityAccounts?.(nextIds); return null; }, '调整账号顺序失败。');
   };
-  return { busyAccountId, refreshingId, handleTogglePause, handleRefreshUsage, handleLogout, handleRenameLabel, handleDelete, handleSetDefault, handleMoveAccount };
+  return { busyAccountIds, handleTogglePause, handleRefreshUsage, handleLogout, handleRenameLabel, handleDelete, handleSetDefault, handleMoveAccount };
 }
 
 function useAgyPoolSectionController() {
@@ -313,12 +315,12 @@ function AgyPoolHeader({
 }
 
 function AgyPoolAccountsBody({
-  accounts, loading, busyAccountId, refreshingId, onRenameLabel, onTogglePause, onRefreshUsage, onLogout, onDelete, onSetDefault, onMoveAccount,
+  accounts, loading, busyAccountIds, refreshingIds, onRenameLabel, onTogglePause, onRefreshUsage, onLogout, onDelete, onSetDefault, onMoveAccount,
 }: {
   readonly accounts: readonly AntigravityAccountSummary[];
   readonly loading: boolean;
-  readonly busyAccountId: string | null;
-  readonly refreshingId: string | null;
+  readonly busyAccountIds: ReadonlySet<string>;
+  readonly refreshingIds: readonly string[];
   readonly onRenameLabel: (account: AntigravityAccountSummary, label: string) => void;
   readonly onTogglePause: (account: AntigravityAccountSummary) => void;
   readonly onRefreshUsage: (account: AntigravityAccountSummary) => void;
@@ -344,8 +346,8 @@ function AgyPoolAccountsBody({
           account={account}
           index={index}
           total={accounts.length}
-          busy={busyAccountId === account.id}
-          refreshing={refreshingId === account.id}
+          busy={busyAccountIds.has(account.id)}
+          refreshing={refreshingIds.includes(account.id)}
           onMoveUp={(acc) => onMoveAccount(accounts, acc, -1)}
           onMoveDown={(acc) => onMoveAccount(accounts, acc, 1)}
           onSetDefault={onSetDefault}
@@ -390,6 +392,7 @@ export function AgyAccountsSection() {
   const accounts = useDaemonStore((s) => s.agyAccounts);
   const strategy = useDaemonStore((s) => s.agyPoolStrategy);
   const loading = useDaemonStore((s) => s.agyAccountsLoading);
+  const refreshingIds = useDaemonStore((s) => s.agyRefreshingAccountIds);
   const browserLoginRunning = useDaemonStore((s) => s.agyBrowserLoginRunning);
   const browserLoginError = useDaemonStore((s) => s.agyBrowserLoginError);
   const headlessLogin = useDaemonStore((s) => s.agyHeadlessLogin);
@@ -424,7 +427,7 @@ export function AgyAccountsSection() {
         <AgyModelAllocationMatrix accounts={accounts} strategy={strategy} busy={anyBusy} onSave={(payload) => saveAgyAllocationsAction(payload, ctrl.setFeedback)} />
       ) : null}
       <AgyPoolAccountsBody
-        accounts={accounts} loading={loading} busyAccountId={ctrl.busyAccountId} refreshingId={ctrl.refreshingId}
+        accounts={accounts} loading={loading} busyAccountIds={ctrl.busyAccountIds} refreshingIds={refreshingIds}
         onRenameLabel={ctrl.handleRenameLabel} onTogglePause={ctrl.handleTogglePause} onRefreshUsage={ctrl.handleRefreshUsage}
         onLogout={ctrl.handleLogout} onDelete={ctrl.handleDelete} onSetDefault={ctrl.handleSetDefault} onMoveAccount={ctrl.handleMoveAccount}
       />

@@ -4,6 +4,7 @@
  * Exports/Usage: Export EngineConfigStore, PersistedEngineConfig, and ClaudeOverrideConfig from './engine-store.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../contracts.ts.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
@@ -436,7 +437,7 @@ export class EngineConfigStore {
       ...config, agyAccounts: sanitizeAgyAccounts(config.agyAccounts), agyPoolStrategy: normalizeAgyPoolStrategy(config.agyPoolStrategy),
     };
     fs.mkdirSync(path.dirname(this.#filePath), { recursive: true, mode: 0o700 });
-    const tmpPath = `${this.#filePath}.tmp.${process.pid}.${Date.now()}`;
+    const tmpPath = `${this.#filePath}.tmp.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}`;
     fs.writeFileSync(tmpPath, `${JSON.stringify(sanitized, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     fs.chmodSync(tmpPath, 0o600);
     fs.renameSync(tmpPath, this.#filePath);

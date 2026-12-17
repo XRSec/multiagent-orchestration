@@ -20,6 +20,7 @@ import type {
   UpdateAgyAllocationsInput,
 } from '../types/index.ts';
 import type { StoreRuntime } from './daemonSse.ts';
+import { refreshAllAgyAccountsUsage, refreshSingleAgyAccountUsage, type AgyBatchRefreshSummary } from './daemonStoreAgyPoolRefresh.ts';
 
 export interface AgyPoolStoreActions {
   loadAntigravityAccounts(): Promise<AntigravityAccountsSnapshot>;
@@ -37,6 +38,7 @@ export interface AgyPoolStoreActions {
   updateAntigravityAllocations(input: UpdateAgyAllocationsInput): Promise<boolean>;
   reorderAntigravityAccounts(orderedIds: readonly string[]): Promise<AntigravityAccountsSnapshot>;
   refreshAntigravityAccountUsage(id: string): Promise<AgyAccountMutationResult>;
+  refreshAllAntigravityAccountsUsage(concurrency?: number): Promise<AgyBatchRefreshSummary>;
 }
 
 function readFallbackPoolSnapshot(rt: StoreRuntime): AntigravityAccountsSnapshot {
@@ -138,7 +140,8 @@ type AccountCrudActionKeys =
   | 'updateAntigravityPoolStrategy'
   | 'updateAntigravityAllocations'
   | 'reorderAntigravityAccounts'
-  | 'refreshAntigravityAccountUsage';
+  | 'refreshAntigravityAccountUsage'
+  | 'refreshAllAntigravityAccountsUsage';
 
 function buildAccountCrudActions(
   rt: StoreRuntime,
@@ -181,9 +184,10 @@ function buildAccountCrudActions(
       return snapshot;
     },
     refreshAntigravityAccountUsage(id) {
-      const client = rt.getClient();
-      if (!client.refreshAntigravityAccountUsage) throw new Error('Daemon client does not support refreshAntigravityAccountUsage.');
-      return runPoolMutation(rt, refreshCatalogSilently, () => client.refreshAntigravityAccountUsage!(id));
+      return refreshSingleAgyAccountUsage(rt, id, refreshCatalogSilently);
+    },
+    refreshAllAntigravityAccountsUsage(concurrency = 3) {
+      return refreshAllAgyAccountsUsage(rt, refreshCatalogSilently, concurrency);
     },
   };
 }

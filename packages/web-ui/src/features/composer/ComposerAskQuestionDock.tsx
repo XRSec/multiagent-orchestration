@@ -49,6 +49,28 @@ function resolvePartnerLabel(partnerId: string, partners: readonly RegisteredPar
   return partners.find((p) => p.partnerId === partnerId)?.name ?? partnerId;
 }
 
+function hasResolvedAskTicketForLatestTurn(
+  tickets: readonly PermissionTicketRecord[] | undefined,
+  messages: readonly ChatMessageRecord[],
+  latest: ChatMessageRecord,
+  threadId: string | null,
+): boolean {
+  if (!tickets || tickets.length === 0) return false;
+  const latestMs = Date.parse(latest.createdAt);
+  let prevUserMs = -Infinity;
+  for (let i = messages.length - 2; i >= 0; i -= 1) {
+    if (messages[i]?.senderKind === 'user') { prevUserMs = Date.parse(messages[i]!.createdAt); break; }
+  }
+  return tickets.some((t) => {
+    if (t.status === 'pending' || (t.threadId ?? null) !== threadId) return false;
+    if (!isAskQuestionTool({ toolName: t.toolName }) && !t.questions?.length) return false;
+    const createdMs = Date.parse(t.createdAt);
+    if (!Number.isFinite(createdMs)) return false;
+    if (Number.isFinite(prevUserMs) && createdMs < prevUserMs) return false;
+    return !Number.isFinite(latestMs) || createdMs <= latestMs + 5_000;
+  });
+}
+
 function PermissionAskDock({
   ticket, partnerName, compact,
 }: {
@@ -138,9 +160,10 @@ export function ComposerAskQuestionDock({
     if (pendingTicket || hasRunningTurn || messages.length === 0) return null;
     const latest = messages[messages.length - 1];
     if (!latest || latest.senderKind !== 'partner' || dismissedMsgIds[latest.id]) return null;
+    if (hasResolvedAskTicketForLatestTurn(permissionsByConv[conversationId], messages, latest, threadId)) return null;
     const questions = extractInteractiveQuestionFromSettledMessage(latest);
     return questions?.length ? { message: latest, questions } : null;
-  }, [pendingTicket, hasRunningTurn, messages, dismissedMsgIds]);
+  }, [pendingTicket, hasRunningTurn, messages, dismissedMsgIds, permissionsByConv, conversationId, threadId]);
 
   if (pendingTicket) {
     return (

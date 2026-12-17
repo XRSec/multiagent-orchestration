@@ -12,6 +12,8 @@ import type { QuotaBucketStatus, QuotaGroupStatus, QuotaPoolKind } from '../cont
 const AGY_USAGE_TIMEOUT_MS = 15_000;
 const ACCESS_DENIED_ERR_RE =
   /\b(?:http\s*)?403\b|access[_\s-]*denied|permission[_\s-]*denied|user_model_access_denied/i;
+const USAGE_VERIFICATION_RE =
+  /\(#3501\)|\b3501\b|verify your account|verification|validation_required|invalid_rapt|validation_url|subscription_required|not eligible for antigravity/i;
 
 export interface AgyUsageProbeResult {
   readonly ok: boolean;
@@ -326,6 +328,32 @@ export async function probeAgyUsage(
 }
 
 export const probeAgyAccountUsage = probeAgyUsage;
+
+function extractUsageVerifyUrl(message: string): string | null {
+  const m = /https?:\/\/[^\s"'<>]+/i.exec(message);
+  return m ? m[0].replace(/[.,;!?)]+$/, '') || null : null;
+}
+
+export function buildUsageProbeAccountPatch(probe: AgyUsageProbeResult): {
+  quotaGroups?: readonly QuotaGroupStatus[];
+  quotaUpdatedAt?: string;
+  verificationRequired?: boolean;
+  verificationUrl?: string | null;
+  cooldownUntil?: string | null;
+  lastError: string | null;
+} {
+  if (probe.ok) {
+    return {
+      quotaGroups: probe.quotaGroups, quotaUpdatedAt: new Date().toISOString(),
+      verificationRequired: false, verificationUrl: null, cooldownUntil: null, lastError: null,
+    };
+  }
+  const errText = probe.error ?? 'Antigravity usage probe failed.';
+  if (USAGE_VERIFICATION_RE.test(errText)) {
+    return { verificationRequired: true, verificationUrl: extractUsageVerifyUrl(errText), lastError: errText };
+  }
+  return { lastError: errText };
+}
 
 function readJsonSafe(filePath: string): Record<string, unknown> | undefined {
   if (!fs.existsSync(filePath)) return undefined;

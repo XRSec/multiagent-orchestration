@@ -51,9 +51,10 @@ export interface AgyAccountFailoverContext {
   readonly scheduleNextQueuedDrain?: (pooled: PooledScopeSession) => void;
 }
 
-const VERIFICATION_RE = /\(#3501\)|\b3501\b|verify your account|verification/i;
+const VERIFICATION_RE = /\(#3501\)|\b3501\b|verify your account|verification|validation_required|invalid_rapt|validation_url|accounts\.google\.com\/signin\/continue|subscription_required|not eligible for antigravity/i;
 const QUOTA_RE = /usage[-_\s]?limit|quota|rate[-_\s]?limit(?:ed)?|\b429\b|resource[-_\s]?exhausted/i;
 const AUTH_RE = /auth[-_\s]?required|authentication\s+required|-32000|invalid_grant|unauthorized/i;
+const EXECUTOR_MODEL_ERR_RE = /unknown model key|failed to construct executor|agent executor error.*model not found/i;
 const HANDOFF_HEADER_RE = /^\[AGY account failover:[^\]]+\]\n\n/;
 
 const agyTurnMetaByTracker = new WeakMap<ActiveTurnTracker, AgyFailoverTurnMeta>();
@@ -91,7 +92,7 @@ export function classifyAgyAccountError(errorMessage: string): AgyAccountErrorCl
   if (!text) return null;
   if (VERIFICATION_RE.test(text)) return { kind: 'verification-required', verificationUrl: extractFirstHttpUrl(text) };
   if (QUOTA_RE.test(text)) return { kind: 'cooldown', cooldownMs: 15 * 60_000 };
-  if (AUTH_RE.test(text)) return { kind: 'cooldown', cooldownMs: 10 * 60_000 };
+  if (AUTH_RE.test(text) || EXECUTOR_MODEL_ERR_RE.test(text)) return { kind: 'cooldown', cooldownMs: 10 * 60_000 };
   return null;
 }
 
@@ -146,12 +147,36 @@ export function recordPassiveAgyAccountFailure(
   return true;
 }
 
+export function extractPseudoSuccessAgyError(replyText: string | undefined): string | null {
+  if (!replyText) return null;
+  const warningLines = replyText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('⚠'));
+  for (let i = warningLines.length - 1; i >= 0; i -= 1) {
+    const cleaned = warningLines[i]!.replace(/^⚠\s*/, '').trim();
+    if (cleaned && classifyAgyAccountError(cleaned)) return cleaned;
+  }
+  return null;
+}
+
+export function extractStandalonePseudoSuccessAgyError(replyText: string | undefined): string | null {
+  const trimmed = replyText?.trim() ?? '';
+  if (!trimmed || !trimmed.startsWith('⚠')) return null;
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0 || !lines.every((l) => l.startsWith('⚠'))) return null;
+  return extractPseudoSuccessAgyError(trimmed);
+}
+
 export function recordPassiveAgySettledOutcome(
   pool: EngineService['agyAccountPool'] | undefined,
   pooled: Pick<PooledScopeSession, 'harness' | 'agyAccountId'>,
-  outcome: { kind: string; summary?: string; code?: string; message?: string },
+  outcome: { kind: string; summary?: string; code?: string; message?: string; replyText?: string },
 ): void {
-  if (outcome.kind !== 'error' || pooled.harness !== 'agy') return;
+  if (pooled.harness !== 'agy') return;
+  if (outcome.kind === 'completed') {
+    const pseudoErr = extractPseudoSuccessAgyError(outcome.replyText);
+    if (pseudoErr) recordPassiveAgyAccountFailure(pool, pooled.agyAccountId, pseudoErr);
+    return;
+  }
+  if (outcome.kind !== 'error') return;
   if (outcome.summary?.startsWith('[PROMPT_DISPATCH_FAILED]')) return;
   const errMsg = outcome.message ? `${outcome.code ?? ''} ${outcome.message}` : (outcome.summary ?? '');
   recordPassiveAgyAccountFailure(pool, pooled.agyAccountId, errMsg);

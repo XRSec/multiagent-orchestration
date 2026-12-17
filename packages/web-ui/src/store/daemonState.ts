@@ -55,7 +55,7 @@ export interface DaemonState extends DaemonAgyApiProvidersState, WorkflowStoreSl
   partnerSoulCache: Record<string, string>; settings: WorkbenchSettings; settingsSaving: boolean;
   activeSettingsTab: SettingsTabId; partnerDetailsById: Record<string, PartnerDetailRecord>;
   enginesStatus: EnginesStatusSnapshot; enginesLoading: boolean;
-  agyAccounts: AntigravityAccountSummary[]; agyPoolStrategy: AgyPoolStrategy; agyAccountsLoading: boolean; agyBrowserLoginRunning: boolean; agyBrowserLoginError: string | null; agyHeadlessLogin: AntigravityHeadlessLoginStatus | null;
+  agyAccounts: AntigravityAccountSummary[]; agyPoolStrategy: AgyPoolStrategy; agyAccountsLoading: boolean; agyRefreshingAccountIds: string[]; agyBrowserLoginRunning: boolean; agyBrowserLoginError: string | null; agyHeadlessLogin: AntigravityHeadlessLoginStatus | null;
   modelsCatalog: ModelsCatalogSnapshot; modelsLoading: boolean; smartRoutes: SmartRouteRecord[];
   claudeLocalProviders: ClaudeLocalProviderSummary[]; claudeProviders: ClaudeProviderProfile[];
   activeClaudeProviderId: string | null; claudeProvidersLoading: boolean;
@@ -89,7 +89,7 @@ function buildInitialConfigSlice(options?: InitialDaemonStateOptions) {
     partnerSoulCache: {}, settings: options?.settings ?? createDefaultWorkbenchSettings(), settingsSaving: false,
     activeSettingsTab: 'general' as SettingsTabId, partnerDetailsById: {},
     enginesStatus: createDefaultEnginesStatus(), enginesLoading: false,
-    agyAccounts: [], agyPoolStrategy: 'least-busy' as AgyPoolStrategy, agyAccountsLoading: false, agyBrowserLoginRunning: false, agyBrowserLoginError: null, agyHeadlessLogin: null,
+    agyAccounts: [], agyPoolStrategy: 'least-busy' as AgyPoolStrategy, agyAccountsLoading: false, agyRefreshingAccountIds: [], agyBrowserLoginRunning: false, agyBrowserLoginError: null, agyHeadlessLogin: null,
     agyApiProviders: [], agyApiProvidersLoading: false,
     modelsCatalog: createDefaultModelsCatalog(), modelsLoading: false,
     smartRoutes: [], claudeLocalProviders: [], claudeProviders: [], activeClaudeProviderId: null, claudeProvidersLoading: false,

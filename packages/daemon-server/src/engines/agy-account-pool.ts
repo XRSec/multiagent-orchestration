@@ -27,7 +27,7 @@ import {
   selectModelWeightedAccount,
 } from './agy-account-allocation.ts';
 import { buildUpsertedAccountRecord, isPlaceholderAgyLabel } from './agy-account-import.ts';
-import { probeAgyUsage, type AgyUsageProbeResult } from './agy-account-usage.ts';
+import { buildUsageProbeAccountPatch, probeAgyUsage, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import {
   buildAgyAccountAcpIsolation,
   buildAgyAccountCliEnv,
@@ -443,10 +443,7 @@ export class AgyAccountPool {
     try {
       recordAgyUsageProbeResult(accountDir, { ok: probe.ok, quotaGroups: probe.quotaGroups, nowMs });
     } catch { /* best-effort throttle persistence */ }
-    const patch = probe.ok
-      ? { quotaGroups: probe.quotaGroups, quotaUpdatedAt: new Date().toISOString(), lastError: null }
-      : { lastError: probe.error ?? 'Antigravity usage probe failed.' };
-    return this.#store.updateAgyAccount(accountId, patch);
+    return this.#store.updateAgyAccount(accountId, buildUsageProbeAccountPatch(probe));
   }
 
   async refreshAccountUsage(

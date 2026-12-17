@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { extractAgyAuthDiagnostics } from '@multiagent/agent-bridge';
+import { extractStandalonePseudoSuccessAgyError } from './agy-account-failover.ts';
 import type {
   AgyAuthErrorDiagnostics,
   AgyModelFallbackNotice,
@@ -347,6 +348,8 @@ function handleTurnCompleted(
   if (settled && usage) turnUsageByTracker.set(settled, usage);
   if (settled && target.handle.externalSessionId) turnExternalSessionIdByTracker.set(settled, target.handle.externalSessionId);
   const replyText = settled?.textBuffer ?? '';
+  const pseudoErr = target.harness === 'agy' ? extractStandalonePseudoSuccessAgyError(replyText) : null;
+  if (pseudoErr) { target.activeTurn = settled; handleTurnErrorEvent(deps, target, { kind: 'turn_error', seq: event.seq, sessionId: event.sessionId, partnerId: event.partnerId, turnId: event.turnId, timestamp: event.timestamp, code: 'AGY_EXECUTOR_ERROR', message: pseudoErr }); return; }
   const suppressedNoReply = replyText.trim() === 'NO_REPLY' || replyText.trim().length === 0;
   if (suppressedNoReply) {
     deps.emitStreamEvent({ conversationId: target.conversationId, threadId: target.threadId, payload: { type: 'partner_skipped', partnerId: target.partnerId, reason: 'no_reply_suppressed' } });

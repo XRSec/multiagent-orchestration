@@ -456,8 +456,9 @@ describe('Track T77 Part B.3-B.5: dispatch queue, path leases, verify lock, comm
     await waitForCondition(() => {
       const snap = fx.service.getConversationDispatchJobs(fx.conv.id);
       const c = snap.jobs.find((j) => j.id === jobC.jobId);
-      return c?.status === 'running' && Boolean(c.runId);
-    }, 'blocked job C auto-drained to running');
+      const dispatched = fx.controls.some((ctrl) => ctrl.sentTexts.some((t) => t.includes('Updated brief before execution')));
+      return c?.status === 'running' && Boolean(c.runId) && dispatched;
+    }, 'blocked job C auto-drained to running with updated brief');
 
     const ctrlC = fx.controls.find((c) => c.sentTexts.some((t) => t.includes('Updated brief before execution')));
     assert.ok(ctrlC, 'Auto-drained job C must execute with updated brief');
