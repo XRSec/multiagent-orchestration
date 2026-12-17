@@ -209,7 +209,7 @@ describe('Track T62 Part B: Automatic stale runtime AGY agent pruning', () => {
 });
 
 describe('Track T62 Part B: Two-tier Neon + lead-code routing in lead-orchestrator SOUL.md', () => {
-  it('documents invoke_subagent -> lead-code (Model: flash), tier thresholds, retry stop-loss, and bans define_subagent', () => {
+  it('documents invoke_subagent -> lead-code (Model: flash), tier thresholds, retry stop-loss, and static lead-code / inline recon boundaries', () => {
     const bundledSoul = fs.readFileSync(path.join(BUNDLED_PARTNERS_DIR, 'lead-orchestrator', 'SOUL.md'), 'utf8');
     const activeSoulPath = path.join(ACTIVE_STATE_PARTNERS_DIR, 'lead-orchestrator', 'SOUL.md');
     if (fs.existsSync(activeSoulPath)) {
@@ -223,8 +223,8 @@ describe('Track T62 Part B: Two-tier Neon + lead-code routing in lead-orchestrat
     assert.ok(bundledSoul.includes('invoke_subagent'));
     assert.ok(bundledSoul.includes('TypeName: "lead-code"'));
     assert.ok(bundledSoul.includes('Model: "flash"'));
-    assert.ok(bundledSoul.includes('define_subagent'));
-    assert.ok(bundledSoul.includes('lo-scout'));
+    assert.ok(bundledSoul.includes('static compiled `lead-code`'));
+    assert.ok(bundledSoul.includes('read-only recon'));
     assert.ok(bundledSoul.includes('Retry Stop-Loss'));
     assert.ok(bundledSoul.includes('spawn_harness'));
   });

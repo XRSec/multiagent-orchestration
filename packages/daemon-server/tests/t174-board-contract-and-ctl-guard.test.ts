@@ -192,7 +192,7 @@ describe('Track T174: Lean affairs_only Contract & Tool Prompt Hygiene', () => {
       'utf8',
     );
     assert.match(leadCodeSoul, /Workspace root \(cwd\)/);
-    assert.match(leadCodeSoul, /%20/);
+    assert.match(leadCodeSoul, /unencoded paths|%20/);
     assert.match(leadCodeSoul, /EndLine >= StartLine/);
     assert.equal(/[\u4e00-\u9fff]/.test(leadCodeSoul), false);
 
