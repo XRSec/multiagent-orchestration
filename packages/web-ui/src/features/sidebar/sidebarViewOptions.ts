@@ -22,6 +22,7 @@ export const SIDEBAR_VIEW_OPTIONS_STORAGE_KEY = 'mbot.sidebarViewOptions.v1';
 export type SidebarGroupBy = 'project' | 'status' | 'partner' | 'time' | 'none';
 export type SidebarSortBy = 'activity' | 'created' | 'title';
 export type SidebarFilterStatus = 'all' | 'active' | 'unread' | 'group' | 'dm';
+export type SidebarOriginFilter = 'all' | 'user' | 'ai' | 'automation';
 export type SidebarTitleDisplay = 'title' | 'preview';
 
 export interface SidebarDisplayOptions {
@@ -35,10 +36,12 @@ export interface SidebarViewOptions {
   readonly groupBy: SidebarGroupBy;
   readonly sortBy: SidebarSortBy;
   readonly filterStatus: SidebarFilterStatus;
+  readonly originFilter: SidebarOriginFilter;
   readonly titleDisplay: SidebarTitleDisplay;
   readonly display: SidebarDisplayOptions;
   readonly hiddenProjectKeys: readonly string[];
   readonly showBackgroundWorkspaces: boolean;
+  readonly showAutomationTasks: boolean;
 }
 
 export type SidebarViewOptionsPatch = Partial<Omit<SidebarViewOptions, 'display'>> & {
@@ -67,6 +70,13 @@ export const SIDEBAR_FILTER_OPTIONS: readonly { value: SidebarFilterStatus; labe
   { value: 'dm', label: '仅单聊' },
 ];
 
+export const SIDEBAR_ORIGIN_OPTIONS: readonly { value: SidebarOriginFilter; label: string }[] = [
+  { value: 'all', label: '全部来源' },
+  { value: 'user', label: '用户对话' },
+  { value: 'ai', label: 'AI 接入 (API/MCP)' },
+  { value: 'automation', label: '自动化任务' },
+];
+
 export const SIDEBAR_TITLE_OPTIONS: readonly { value: SidebarTitleDisplay; label: string }[] = [
   { value: 'title', label: '标题' },
   { value: 'preview', label: '标题 + 预览' },
@@ -82,6 +92,7 @@ export const SIDEBAR_DISPLAY_ITEMS: readonly { key: keyof SidebarDisplayOptions;
 const GROUP_SET = new Set<string>(SIDEBAR_GROUP_OPTIONS.map((o) => o.value));
 const SORT_SET = new Set<string>(SIDEBAR_SORT_OPTIONS.map((o) => o.value));
 const FILTER_SET = new Set<string>(SIDEBAR_FILTER_OPTIONS.map((o) => o.value));
+const ORIGIN_SET = new Set<string>(SIDEBAR_ORIGIN_OPTIONS.map((o) => o.value));
 const TITLE_SET = new Set<string>(SIDEBAR_TITLE_OPTIONS.map((o) => o.value));
 
 const DEFAULT_DISPLAY: SidebarDisplayOptions = {
@@ -95,10 +106,12 @@ const DEFAULT_OPTIONS: SidebarViewOptions = {
   groupBy: 'project',
   sortBy: 'activity',
   filterStatus: 'all',
+  originFilter: 'all',
   titleDisplay: 'title',
   display: DEFAULT_DISPLAY,
   hiddenProjectKeys: [],
   showBackgroundWorkspaces: true,
+  showAutomationTasks: true,
 };
 
 export function createDefaultSidebarViewOptions(): SidebarViewOptions {
@@ -116,32 +129,39 @@ function normalizeHiddenKeys(raw: unknown): string[] {
   );
 }
 
+function pickEnumOption<T extends string>(val: unknown, allowed: ReadonlySet<string>, fallback: T): T {
+  return typeof val === 'string' && allowed.has(val) ? (val as T) : fallback;
+}
+
+function pickBooleanOption(val: unknown, fallback: boolean): boolean {
+  return typeof val === 'boolean' ? val : fallback;
+}
+
+function normalizeDisplayOptions(raw: unknown): SidebarDisplayOptions {
+  const rec = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    showTime: pickBooleanOption(rec.showTime, true),
+    showProgress: pickBooleanOption(rec.showProgress, true),
+    showSubagentTree: pickBooleanOption(rec.showSubagentTree, true),
+    showArchived: pickBooleanOption(rec.showArchived, true),
+  };
+}
+
 export function normalizeSidebarViewOptions(raw: unknown): SidebarViewOptions {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return createDefaultSidebarViewOptions();
   }
   const rec = raw as Record<string, unknown>;
-  const rawDisplay = rec.display && typeof rec.display === 'object' && !Array.isArray(rec.display)
-    ? (rec.display as Record<string, unknown>)
-    : {};
-
   return {
-    groupBy: typeof rec.groupBy === 'string' && GROUP_SET.has(rec.groupBy) ? (rec.groupBy as SidebarGroupBy) : 'project',
-    sortBy: typeof rec.sortBy === 'string' && SORT_SET.has(rec.sortBy) ? (rec.sortBy as SidebarSortBy) : 'activity',
-    filterStatus: typeof rec.filterStatus === 'string' && FILTER_SET.has(rec.filterStatus)
-      ? (rec.filterStatus as SidebarFilterStatus)
-      : 'all',
-    titleDisplay: typeof rec.titleDisplay === 'string' && TITLE_SET.has(rec.titleDisplay)
-      ? (rec.titleDisplay as SidebarTitleDisplay)
-      : 'title',
-    display: {
-      showTime: typeof rawDisplay.showTime === 'boolean' ? rawDisplay.showTime : true,
-      showProgress: typeof rawDisplay.showProgress === 'boolean' ? rawDisplay.showProgress : true,
-      showSubagentTree: typeof rawDisplay.showSubagentTree === 'boolean' ? rawDisplay.showSubagentTree : true,
-      showArchived: typeof rawDisplay.showArchived === 'boolean' ? rawDisplay.showArchived : true,
-    },
+    groupBy: pickEnumOption<SidebarGroupBy>(rec.groupBy, GROUP_SET, 'project'),
+    sortBy: pickEnumOption<SidebarSortBy>(rec.sortBy, SORT_SET, 'activity'),
+    filterStatus: pickEnumOption<SidebarFilterStatus>(rec.filterStatus, FILTER_SET, 'all'),
+    originFilter: pickEnumOption<SidebarOriginFilter>(rec.originFilter, ORIGIN_SET, 'all'),
+    titleDisplay: pickEnumOption<SidebarTitleDisplay>(rec.titleDisplay, TITLE_SET, 'title'),
+    display: normalizeDisplayOptions(rec.display),
     hiddenProjectKeys: normalizeHiddenKeys(rec.hiddenProjectKeys),
-    showBackgroundWorkspaces: typeof rec.showBackgroundWorkspaces === 'boolean' ? rec.showBackgroundWorkspaces : true,
+    showBackgroundWorkspaces: pickBooleanOption(rec.showBackgroundWorkspaces, true),
+    showAutomationTasks: pickBooleanOption(rec.showAutomationTasks, true),
   };
 }
 
@@ -180,18 +200,20 @@ export function writeStoredSidebarViewOptions(options: SidebarViewOptions): void
 }
 
 export function hasActiveSidebarFilters(options: SidebarViewOptions): boolean {
-  return (
-    options.groupBy !== 'project' ||
-    options.sortBy !== 'activity' ||
-    options.filterStatus !== 'all' ||
-    options.titleDisplay !== 'title' ||
-    !options.display.showTime ||
-    !options.display.showProgress ||
-    !options.display.showSubagentTree ||
-    !options.display.showArchived ||
-    options.hiddenProjectKeys.length > 0 ||
-    !options.showBackgroundWorkspaces
-  );
+  return [
+    options.groupBy !== 'project',
+    options.sortBy !== 'activity',
+    options.filterStatus !== 'all',
+    options.originFilter !== 'all',
+    options.titleDisplay !== 'title',
+    !options.display.showTime,
+    !options.display.showProgress,
+    !options.display.showSubagentTree,
+    !options.display.showArchived,
+    options.hiddenProjectKeys.length > 0,
+    !options.showBackgroundWorkspaces,
+    !options.showAutomationTasks,
+  ].some(Boolean);
 }
 
 let cachedOptions: SidebarViewOptions | null = null;

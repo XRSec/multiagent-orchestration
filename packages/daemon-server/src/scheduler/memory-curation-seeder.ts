@@ -22,8 +22,19 @@ import type { RoutineScheduler } from './routine-scheduler.ts';
 
 export const MEMORY_GROUP_ROUTINE_PREFIX = 'rtn_mem_group_';
 export const MEMORY_PARTNER_ROUTINE_PREFIX = 'rtn_mem_partner_';
-export const GROUP_CURATION_CRON = '30 3 * * *';
-export const PARTNER_CURATION_CRON = '40 3 * * *';
+export const GROUP_CURATION_BASE_MINUTE = 3 * 60;
+export const PARTNER_CURATION_BASE_MINUTE = 3 * 60 + 20;
+const MINUTES_PER_DAY = 24 * 60;
+
+export function formatDailyCronFromMinutes(totalMinutes: number): string {
+  const normalized = ((Math.trunc(totalMinutes) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+  const hour = Math.floor(normalized / 60) % 24;
+  const minute = normalized % 60;
+  return `${minute} ${hour} * * *`;
+}
+
+export const GROUP_CURATION_CRON = formatDailyCronFromMinutes(GROUP_CURATION_BASE_MINUTE);
+export const PARTNER_CURATION_CRON = formatDailyCronFromMinutes(PARTNER_CURATION_BASE_MINUTE);
 export const MEMORY_CURATION_LEDGER_FILENAME = 'seeded-memory-routines.json';
 const WATERMARK_STATE_FILENAME = 'memory-curation-state.json';
 const MAX_ROUTINE_NAME_CHARS = 160;
@@ -70,6 +81,24 @@ export function buildPartnerMemoryRoutineId(partnerId: string): string {
 
 export function isMemoryCurationRoutineId(routineId: string): boolean {
   return routineId.startsWith(MEMORY_GROUP_ROUTINE_PREFIX) || routineId.startsWith(MEMORY_PARTNER_ROUTINE_PREFIX);
+}
+
+export function allocateStaggeredCurationCron(
+  kind: 'group' | 'partner',
+  existingRoutines: readonly Pick<RoutineRecord, 'id' | 'cronExpr'>[],
+): string {
+  const baseMinutes = kind === 'group' ? GROUP_CURATION_BASE_MINUTE : PARTNER_CURATION_BASE_MINUTE;
+  const occupied = new Set<string>();
+  for (const routine of existingRoutines) {
+    if (!isMemoryCurationRoutineId(routine.id)) continue;
+    const expr = routine.cronExpr?.trim();
+    if (expr) occupied.add(expr);
+  }
+  for (let offset = 0; offset < MINUTES_PER_DAY; offset += 1) {
+    const candidate = formatDailyCronFromMinutes(baseMinutes + offset);
+    if (!occupied.has(candidate)) return candidate;
+  }
+  return formatDailyCronFromMinutes(baseMinutes);
 }
 
 function quoteShellArg(value: string): string {
@@ -159,7 +188,7 @@ function pickGroupCurationPartnerId(conv: ConversationRecord, store: DaemonSqlit
 function isEligibleGroupConversation(conv: ConversationRecord): boolean {
   if (conv.kind !== 'group') return false;
   if (conv.trashedAt !== null || conv.archivedAt !== null) return false;
-  if (conv.meta?.hidden === true || conv.meta?.sourceSession === true) return false;
+  if (conv.meta?.hidden === true || conv.meta?.sourceSession === true || conv.meta?.ephemeral === true) return false;
   return true;
 }
 
@@ -167,7 +196,7 @@ function buildGroupCurationPrompt(conv: ConversationRecord, advanceCmd: string, 
   const mirrorPath = path.join(stateDir, 'groups', conv.id, 'MEMORY.md');
   return [
     `Curate shared group memory for "${conv.title}" (${conv.id}) using the delta in <routine_script_alert>.`,
-    `Review new messages (including non-sourceSynced continuations in linked sourceSessionIds) and blackboard digests/entries, ignoring sourceSynced=true mirrors.`,
+    `Review new messages (including non-sourceSynced continuations in linked sourceSessionIds) and blackboard digests/entries, ignoring sourceSynced=true mirrors and ephemeral (meta.ephemeral === true) conversations.`,
     `Update shared digests and ${mirrorPath} per agent-first-docs: dense en-US, <= 80 lines, D7 clean (zero absolute home paths), durable rules/decisions only (skip ephemeral logs).`,
     `After curating, advance the watermark by running: ${advanceCmd}`,
   ].join('\n');
@@ -178,7 +207,7 @@ function buildPartnerCurationPrompt(partner: RegisteredPartnerRecord, advanceCmd
   const groupPattern = path.join(stateDir, 'groups', '<convId>', 'partners', partner.partnerId, 'MEMORY.md');
   return [
     `Curate Tier 1 (DM private) and Tier 2 (group private) memories for partner "${partner.name}" (${partner.partnerId}).`,
-    `Review recent human/API/MCP messages across DMs, groups, and non-sourceSynced source-session continuations, ignoring sourceSynced=true mirrors.`,
+    `Review recent human/API/MCP messages across DMs, groups, and non-sourceSynced source-session continuations, ignoring sourceSynced=true mirrors and skipping ephemeral (meta.ephemeral === true) conversations.`,
     `Update ${dmMirrorPath} and ${groupPattern} with strict scope isolation per agent-first-docs: dense en-US, <= 80 lines, D7 clean (zero absolute home paths), structured under Preferences/Decisions/Workflows/Facts, durable lessons only.`,
     `After curating, advance the watermark by running: ${advanceCmd}`,
   ].join('\n');
@@ -294,6 +323,7 @@ export class MemoryCurationSeeder {
     if (ledger.routines[routineId]) return false;
 
     const advanceCmd = this.#buildCommand('group', conv.id, true);
+    const cronExpr = allocateStaggeredCurationCron('group', this.#store.listRoutines());
     this.#createRoutine({
       id: routineId,
       name: buildRoutineName(conv.title, '每日整理群记忆'),
@@ -301,7 +331,7 @@ export class MemoryCurationSeeder {
       conversationId: '',
       runMode: 'fresh',
       scheduleKind: 'cron',
-      cronExpr: GROUP_CURATION_CRON,
+      cronExpr,
       enabled: true,
       persistentSession: false,
       silentWhenIdle: true,
@@ -330,6 +360,7 @@ export class MemoryCurationSeeder {
     if (ledger.routines[routineId]) return false;
 
     const advanceCmd = this.#buildCommand('partner', partnerId, true);
+    const cronExpr = allocateStaggeredCurationCron('partner', this.#store.listRoutines());
     this.#createRoutine({
       id: routineId,
       name: buildRoutineName(partner.name, '每日整理记忆'),
@@ -337,7 +368,7 @@ export class MemoryCurationSeeder {
       conversationId: '',
       runMode: 'fresh',
       scheduleKind: 'cron',
-      cronExpr: PARTNER_CURATION_CRON,
+      cronExpr,
       enabled: true,
       persistentSession: false,
       silentWhenIdle: true,

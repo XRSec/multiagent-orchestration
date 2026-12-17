@@ -49,6 +49,7 @@ export interface ConversationMeta extends Record<string, unknown> {
   readonly avatar?: string;
   readonly avatarColor?: AvatarHue;
   readonly notifications?: ConversationNotificationConfig;
+  readonly ephemeral?: boolean;
 }
 
 export function normalizeExtraDirs(raw: readonly string[] | undefined, primaryCwd?: string): string[] {

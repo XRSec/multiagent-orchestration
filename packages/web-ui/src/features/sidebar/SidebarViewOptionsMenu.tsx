@@ -11,6 +11,7 @@ import {
   SIDEBAR_DISPLAY_ITEMS,
   SIDEBAR_FILTER_OPTIONS,
   SIDEBAR_GROUP_OPTIONS,
+  SIDEBAR_ORIGIN_OPTIONS,
   SIDEBAR_SORT_OPTIONS,
   SIDEBAR_TITLE_OPTIONS,
   focusOnlySidebarProject,
@@ -30,7 +31,7 @@ export interface SidebarViewOptionsMenuProps {
   discoveredProjects: readonly DiscoveredSidebarProject[];
 }
 
-type SubmenuKey = 'groupBy' | 'sortBy' | 'filterStatus' | 'titleDisplay' | 'display' | 'projects';
+type SubmenuKey = 'groupBy' | 'sortBy' | 'filterStatus' | 'originFilter' | 'titleDisplay' | 'display' | 'projects';
 
 interface FloatingPos {
   top: number;
@@ -43,7 +44,7 @@ function findOptionLabel<T extends string>(items: readonly { value: T; label: st
 
 function clampPopoverPos(rect: DOMRect): FloatingPos {
   const width = 220;
-  const estHeight = 290;
+  const estHeight = 340;
   const maxLeft = Math.max(8, window.innerWidth - width - 8);
   const maxTop = Math.max(8, window.innerHeight - estHeight - 8);
   return {
@@ -222,6 +223,8 @@ function renderSubmenuBody(
       return <RadioSubmenuPanel items={SIDEBAR_SORT_OPTIONS} selectedValue={options.sortBy} onSelect={(sortBy) => updateSidebarViewOptions({ sortBy })} />;
     case 'filterStatus':
       return <RadioSubmenuPanel items={SIDEBAR_FILTER_OPTIONS} selectedValue={options.filterStatus} onSelect={(filterStatus) => updateSidebarViewOptions({ filterStatus })} />;
+    case 'originFilter':
+      return <RadioSubmenuPanel items={SIDEBAR_ORIGIN_OPTIONS} selectedValue={options.originFilter} onSelect={(originFilter) => updateSidebarViewOptions({ originFilter })} />;
     case 'titleDisplay':
       return <RadioSubmenuPanel items={SIDEBAR_TITLE_OPTIONS} selectedValue={options.titleDisplay} onSelect={(titleDisplay) => updateSidebarViewOptions({ titleDisplay })} />;
     case 'display':
@@ -261,10 +264,34 @@ function buildPopoverRows(
     { key: 'groupBy', label: '分组', valueText: findOptionLabel(SIDEBAR_GROUP_OPTIONS, options.groupBy) },
     { key: 'sortBy', label: '排序', valueText: findOptionLabel(SIDEBAR_SORT_OPTIONS, options.sortBy) },
     { key: 'filterStatus', label: '筛选', valueText: findOptionLabel(SIDEBAR_FILTER_OPTIONS, options.filterStatus) },
+    { key: 'originFilter', label: '来源', valueText: findOptionLabel(SIDEBAR_ORIGIN_OPTIONS, options.originFilter) },
     { key: 'titleDisplay', label: '标题', valueText: findOptionLabel(SIDEBAR_TITLE_OPTIONS, options.titleDisplay) },
     { key: 'display', label: '显示', valueText: `${displayChecked}/${SIDEBAR_DISPLAY_ITEMS.length}` },
     { key: 'projects', label: '项目', valueText: options.hiddenProjectKeys.length === 0 ? '全部' : `${visibleProj}/${discoveredProjects.length}` },
   ];
+}
+
+function ViewOptionsSwitchRow(props: {
+  label: string;
+  checked: boolean;
+  testId?: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={props.checked}
+      className="mbot-view-opts-item"
+      data-testid={props.testId}
+      onClick={props.onToggle}
+    >
+      <span className="mbot-view-opts-item__text">{props.label}</span>
+      <span className={`mbot-view-opts-switch${props.checked ? ' mbot-view-opts-switch--on' : ''}`} aria-hidden="true">
+        <span className="mbot-view-opts-switch__thumb" />
+      </span>
+    </button>
+  );
 }
 
 function ViewOptionsPopoverContent(props: {
@@ -289,18 +316,18 @@ function ViewOptionsPopoverContent(props: {
         />
       ))}
       <div className="mbot-view-opts-divider" role="separator" />
-      <button
-        type="button"
-        role="menuitemcheckbox"
-        aria-checked={props.options.showBackgroundWorkspaces}
-        className="mbot-view-opts-item"
-        onClick={() => updateSidebarViewOptions({ showBackgroundWorkspaces: !props.options.showBackgroundWorkspaces })}
-      >
-        <span className="mbot-view-opts-item__text">显示后台对话</span>
-        <span className={`mbot-view-opts-switch${props.options.showBackgroundWorkspaces ? ' mbot-view-opts-switch--on' : ''}`} aria-hidden="true">
-          <span className="mbot-view-opts-switch__thumb" />
-        </span>
-      </button>
+      <ViewOptionsSwitchRow
+        label="显示 AI 对话 (API/MCP)"
+        checked={props.options.showBackgroundWorkspaces}
+        testId="view-opts-toggle-ai"
+        onToggle={() => updateSidebarViewOptions({ showBackgroundWorkspaces: !props.options.showBackgroundWorkspaces })}
+      />
+      <ViewOptionsSwitchRow
+        label="显示自动化任务"
+        checked={props.options.showAutomationTasks}
+        testId="view-opts-toggle-automation"
+        onToggle={() => updateSidebarViewOptions({ showAutomationTasks: !props.options.showAutomationTasks })}
+      />
       {props.isFiltered ? (
         <>
           <div className="mbot-view-opts-divider" role="separator" />

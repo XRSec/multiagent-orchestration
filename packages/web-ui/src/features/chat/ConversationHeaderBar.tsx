@@ -457,6 +457,7 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
           )}
           <ConversationHeaderAvatar conversation={conversation} />
           <ConversationRouteBreadcrumbs conversation={conversation} />
+          {conversation.meta?.ephemeral ? <span className="mbot-header-ephemeral-badge" data-testid="conversation-ephemeral-badge" title="临时会话 · 不计入记忆整理，仍享伴生与蒸馏">临时</span> : null}
         </div>
         <div className="mbot-header-drag-spacer" data-tauri-drag-region="" />
         <div className="mbot-conv-header__right">
@@ -480,8 +481,7 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
       </header>
       <HeaderBarDialogs
         conversation={conversation} renaming={h.renaming} deleting={h.deleting}
-        trashDialogProps={h.trashGuard.dialogProps}
-        onCloseRename={() => h.setRenaming(false)} onCloseDelete={() => h.setDeleting(false)}
+        trashDialogProps={h.trashGuard.dialogProps} onCloseRename={() => h.setRenaming(false)} onCloseDelete={() => h.setDeleting(false)}
       />
     </>
   );

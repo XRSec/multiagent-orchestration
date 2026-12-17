@@ -17,6 +17,7 @@ import { useSidebarStoreSlices, type SidebarStoreSlices } from './useSidebarStor
 import type { ConnectionStatus, ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import { ConversationDeleteDialog, ConversationEmptyTrashDialog, ConversationRenameDialog, TrashConversationsDrawer } from './ConversationDialogs.tsx';
 import { ConfirmTrashRunningDialog, useGuardedTrashConversation, type ConfirmTrashRunningDialogProps } from '../chat/ConfirmTrashRunningDialog.tsx';
+import { AutomationTasksSection } from './AutomationTasksSection.tsx';
 import { GroupChatsSection } from './GroupChatsSection.tsx';
 import { PartnersRosterSection } from './PartnersRosterSection.tsx';
 import { PinnedConversationsSection, ProjectGroupsSection, renderConversationRows, type ConversationListProps } from './ProjectGroupSection.tsx';
@@ -29,6 +30,7 @@ import { useMobileNav } from './mobileNavContext.ts';
 import { deriveSidebarGroupChats, readGroupChatsCollapsed, writeGroupChatsCollapsed } from './sidebarGroupChats.ts';
 import { useSidebarSectionSort } from './sidebarSectionSort.ts';
 import { discoverSidebarProjects, filterSortAndGroupConversations, useSidebarViewOptions } from './sidebarViewOptions.ts';
+import { partitionAutomationConversations } from './sidebarAutomationModel.ts';
 import { isHiddenSourceSessionConversation, partitionConversationsByLifecycle } from './sidebarShortcutsModel.ts';
 import { filterSelectablePartners } from '../partners/partnerVisibility.ts';
 import {
@@ -172,8 +174,9 @@ function useSidebarDerivedData(collapsedOverride?: boolean) {
   const filteredPartners = useMemo(() => filterPartnersByQuery(selectablePartners, s.sidebarSearchQuery), [selectablePartners, s.sidebarSearchQuery]);
   const filteredConvs = useMemo(() => filterConversationsByQuery(nonDedicatedConvs, s.partners, s.messagesByScope, s.sidebarSearchQuery), [nonDedicatedConvs, s.partners, s.messagesByScope, s.sidebarSearchQuery]);
   const { active: activeConvs, archived: archivedConvs, trashed: trashedConvs } = useMemo(() => partitionConversationsByLifecycle(filteredConvs), [filteredConvs]);
+  const { primary: primaryActiveConvs, automation: automationConvs } = useMemo(() => partitionAutomationConversations(activeConvs), [activeConvs]);
   const viewOptions = useSidebarViewOptions();
-  const groupState = useSidebarGroupState(s, pinnedSet, activeConvs, viewOptions, effectiveReadSeqByConv, resolvedStatuses);
+  const groupState = useSidebarGroupState(s, pinnedSet, primaryActiveConvs, viewOptions, effectiveReadSeqByConv, resolvedStatuses);
   const { pinned, regular } = useMemo(() => partitionPinnedConversations(groupState.sessionConvs, s.pinnedConversationIds), [groupState.sessionConvs, s.pinnedConversationIds]);
   const discoveredProjects = useMemo(() => discoverSidebarProjects(groupState.sessionConvs, s.messagesByScope), [groupState.sessionConvs, s.messagesByScope]);
   const conversationGroups = useMemo(() => filterSortAndGroupConversations({
@@ -187,7 +190,7 @@ function useSidebarDerivedData(collapsedOverride?: boolean) {
     daemonStore.markConversationRead(conversationId);
   }, []);
 
-  return { s, pinnedSet, viewOptions, sortedAll, selectablePartners, filteredPartners, groupChats: groupState.groupChats, collapsedGroupAttention: groupState.attention, groupChatsCollapsed: groupState.groupChatsCollapsed, toggleGroupChatsCollapsed: groupState.toggleGroupChatsCollapsed, pinned, regular, discoveredProjects, conversationGroups, archivedConvs, trashedConvs, effectiveReadSeqByConv, resolvedStatuses, markRead };
+  return { s, pinnedSet, viewOptions, sortedAll, selectablePartners, filteredPartners, groupChats: groupState.groupChats, collapsedGroupAttention: groupState.attention, groupChatsCollapsed: groupState.groupChatsCollapsed, toggleGroupChatsCollapsed: groupState.toggleGroupChatsCollapsed, pinned, regular, discoveredProjects, conversationGroups, automationConvs, archivedConvs, trashedConvs, effectiveReadSeqByConv, resolvedStatuses, markRead };
 }
 
 type SidebarDerivedData = ReturnType<typeof useSidebarDerivedData>;
@@ -270,8 +273,9 @@ function SidebarScrollRoster(props: {
   onPermanentDeleteConv: (conv: ConversationRecord) => void;
   onEmptyTrash: () => void;
 }) {
-  const { s, viewOptions, sortedAll, filteredPartners, groupChats, collapsedGroupAttention, groupChatsCollapsed, toggleGroupChatsCollapsed, pinned, discoveredProjects, conversationGroups, archivedConvs, trashedConvs, effectiveReadSeqByConv } = props.data;
+  const { s, viewOptions, sortedAll, filteredPartners, groupChats, collapsedGroupAttention, groupChatsCollapsed, toggleGroupChatsCollapsed, pinned, discoveredProjects, conversationGroups, automationConvs, archivedConvs, trashedConvs, effectiveReadSeqByConv } = props.data;
   const listProps = buildConversationListProps(props.data, props.onSelectConversation, props.onRenameConv, props.onTrashConv);
+  const showAutomation = viewOptions.originFilter === 'automation' || (viewOptions.originFilter === 'all' && viewOptions.showAutomationTasks);
 
   return (
     <div className="mbot-sidebar-scroll" role="region" aria-label="伙伴与项目对话">
@@ -293,6 +297,7 @@ function SidebarScrollRoster(props: {
         {...listProps} groups={conversationGroups} hasPinnedAbove={pinned.length > 0} hasGroupChatsAbove={groupChats.length > 0}
         viewOptions={viewOptions} discoveredProjects={discoveredProjects} onNewInProject={props.onNewInProject}
       />
+      <AutomationTasksSection {...listProps} automationConvs={automationConvs} visible={showAutomation} forceExpanded={viewOptions.originFilter === 'automation'} />
       {viewOptions.display.showArchived ? <ArchivedConversationsDrawer {...listProps} archivedConvs={archivedConvs} /> : null}
       <TrashConversationsDrawer
         trashedConvs={trashedConvs} activeConversationId={s.activeNav === 'chat' ? s.activeConversationId : null}

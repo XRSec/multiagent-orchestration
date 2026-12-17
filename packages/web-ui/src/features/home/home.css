@@ -419,6 +419,15 @@
   background-color: color-mix(in srgb, var(--status-warn) 14%, transparent);
 }
 
+.mbot-hero-pill--ephemeral.mbot-hero-pill--active,
+.mbot-hero-pill--ephemeral[aria-pressed='true'] {
+  color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 42%, var(--border-subtle)); background-color: var(--status-info-soft);
+}
+.mbot-hero-pill--ephemeral.mbot-hero-pill--active:hover,
+.mbot-hero-pill--ephemeral[aria-pressed='true']:hover {
+  color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 60%, var(--border-strong)); background-color: color-mix(in srgb, var(--status-info) 18%, transparent);
+}
+
 @media (max-width: 640px) {
   .mbot-home-composer-bar {
     justify-content: flex-end;
@@ -454,7 +463,8 @@
     gap: 6px;
   }
 
-  .mbot-hero-pill--perm {
+  .mbot-hero-pill--perm,
+  .mbot-hero-pill--ephemeral {
     width: 28px;
     height: 28px;
     padding: 0;
@@ -463,7 +473,8 @@
   }
 
   .mbot-hero-pill--perm .mbot-hero-pill__label,
-  .mbot-hero-pill--perm .mbot-hero-pill__caret {
+  .mbot-hero-pill--perm .mbot-hero-pill__caret,
+  .mbot-hero-pill--ephemeral .mbot-hero-pill__label {
     display: none;
   }
 

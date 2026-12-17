@@ -1,0 +1,122 @@
+/**
+ * Purpose: Scoped stylesheet for the collapsible 「自动化任务」 sidebar section and subtle ConversationRow '定时' / '临时' origin badges.
+ * Context: Keeps sidebar.css untouched and strictly <= 496L with zero blur filters and 100% tokenized colors.
+ * Exports/Usage: Imported by AutomationTasksSection.tsx and ConversationRow.tsx.
+ * Prerequisites: src/styles/tokens.css and ./sidebar.css.
+ */
+
+.mbot-automation-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding-right: 2px;
+  border-radius: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-automation-header:hover {
+  background-color: var(--sidebar-item-hover);
+}
+
+.mbot-automation-header__toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 26px;
+  gap: 5px;
+  padding: 0 4px 0 6px;
+}
+
+.mbot-automation-header__toggle:hover {
+  background: transparent;
+}
+
+.mbot-automation-header__toggle .mbot-section-header__chevron {
+  margin-left: 0;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-automation-header__icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-automation-header__toggle:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-automation-header__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.mbot-automation-header__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.mbot-automation-header__dot--awaiting {
+  background-color: var(--status-awaiting);
+}
+
+.mbot-automation-header__dot--running {
+  background-color: var(--accent-thinking);
+}
+
+.mbot-automation-header__unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mbot-conv-origin-badge {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  font-size: 9.5px;
+  font-weight: var(--weight-semibold);
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  transition: opacity var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-conv-origin-badge--automation {
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+}
+
+.mbot-conv-origin-badge--ephemeral {
+  background-color: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.mbot-conv-row-wrap:hover .mbot-conv-origin-badge,
+.mbot-conv-row-wrap--menu-open .mbot-conv-origin-badge,
+.mbot-conv-row-wrap:has(.mbot-conv-actions :focus-visible) .mbot-conv-origin-badge {
+  opacity: 0;
+}
+
+@media (hover: none), (max-width: 640px) {
+  :root body .mbot-sidebar-pane .mbot-conv-row-wrap:not(:has(.mbot-conv-row--selected)):not(.mbot-conv-row-wrap--menu-open) .mbot-conv-origin-badge {
+    opacity: 1;
+  }
+}

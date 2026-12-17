@@ -471,3 +471,19 @@
   .mbot-msg-body { width: 100%; }
   .mbot-msg-bubble--user { max-width: 96%; padding: 9px 13px; }
 }
+
+.mbot-header-ephemeral-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--status-info) 38%, var(--border-subtle));
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

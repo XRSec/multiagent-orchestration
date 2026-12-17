@@ -25,9 +25,11 @@ import {
   type ConversationLabelColor,
 } from './conversationRowActions.ts';
 import { ConversationRowMenu, type MenuPositionTarget } from './ConversationRowMenu.tsx';
+import { getConversationRowTagBadges } from './sidebarAutomationModel.ts';
 import { formatSidebarTime, getPartnerDisplayName, type ConversationAttention, type ConversationPreview } from './sidebarSelectors.ts';
 import { resolveConversationMcpBadge } from './sidebarViewGrouping.ts';
 import type { DiscoveredSidebarProject, SidebarTitleDisplay } from './sidebarViewOptions.ts';
+import './sidebarAutomation.css';
 
 export interface ConversationRowProps {
   conversation: ConversationRecord;
@@ -303,6 +305,9 @@ function ConversationTitleGroup({ conversation, pinned }: { conversation: Conver
       ) : null}
       <span className="mbot-conv-title">{conversation.title}</span>
       <ConversationMcpBadge conversation={conversation} />
+      {getConversationRowTagBadges(conversation).map((b) => (
+        <span key={b.kind} title={b.title} aria-label={b.title} className={`mbot-conv-origin-badge mbot-conv-origin-badge--${b.kind}`} data-testid={`conv-tag-badge-${b.kind}`}>{b.label}</span>
+      ))}
     </span>
   );
 }

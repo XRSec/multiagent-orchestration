@@ -12,26 +12,32 @@ import {
   type CreateRoutineInput,
   type DaemonStreamEnvelope,
   type DaemonStreamPayload,
-  type RoutineExecutionMode,
   type RoutineRecord,
   type RoutineRunMode,
-  type RoutineScriptConfig,
-  type ScheduleKind,
   type UpdateRoutineInput,
 } from '../contracts.ts';
 import { RoutineRuntimeStore } from '../db/routine-runtime-store.ts';
 import { RoutineScriptStore } from '../db/routine-script-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { PartnerSessionPool } from '../orchestrator/session-pool.ts';
-import { computeNextCronDate, parseCronExpression } from './cron-matcher.ts';
 import {
   resolveRoutineDestination,
   type ResolvedRoutineDestination,
 } from './routine-destination-helper.ts';
 import {
+  buildStoreUpdatePatch,
+  computeNextRunIso,
+  resolveReadOnlyScriptContext,
+  resolveUpdatedRoutineState,
+  validateRoutineModeUpdate,
+  validateScheduleConfig,
+} from './routine-scheduler-helpers.ts';
+import {
   buildScriptAlertPrompt,
   evaluateScriptEscalation,
   runRoutineScript,
+  type RoutineScriptRunResult,
+  type ScriptEscalationReason,
 } from './routine-script-runner.ts';
 
 export interface RoutineSchedulerOptions {
@@ -49,88 +55,6 @@ export interface RoutineSchedulerOptions {
   }) => DaemonStreamEnvelope;
 }
 
-function validateScheduleConfig(input: {
-  scheduleKind: ScheduleKind;
-  intervalMs?: number;
-  cronExpr?: string;
-}): void {
-  if (input.scheduleKind === 'interval') {
-    if (typeof input.intervalMs !== 'number' || !Number.isInteger(input.intervalMs) || input.intervalMs <= 0) {
-      throw new Error('Interval routine requires a positive integer intervalMs.');
-    }
-    return;
-  }
-  if (typeof input.cronExpr !== 'string' || input.cronExpr.trim().length === 0) {
-    throw new Error('Cron routine requires a non-empty cronExpr.');
-  }
-  parseCronExpression(input.cronExpr);
-}
-
-function computeNextRunIso(
-  input: { scheduleKind: ScheduleKind; intervalMs?: number; cronExpr?: string },
-  fromDate: Date,
-): string {
-  if (input.scheduleKind === 'interval') {
-    return new Date(fromDate.getTime() + (input.intervalMs ?? 60_000)).toISOString();
-  }
-  return computeNextCronDate(input.cronExpr!, fromDate).toISOString();
-}
-
-function resolveUpdatedRoutineState(
-  existing: RoutineRecord,
-  parsed: ReturnType<typeof UpdateRoutineInputSchema.parse>,
-) {
-  const scheduleKind = parsed.scheduleKind ?? existing.scheduleKind;
-  const intervalMs = parsed.intervalMs ?? existing.intervalMs;
-  const cronExpr = parsed.cronExpr ?? existing.cronExpr;
-  const enabled = parsed.enabled ?? existing.enabled;
-  const executionMode = parsed.executionMode ?? existing.executionMode ?? 'llm';
-  const prompt = parsed.prompt ?? existing.prompt;
-  const scriptConfig = parsed.scriptConfig ?? existing.scriptConfig;
-  return { scheduleKind, intervalMs, cronExpr, enabled, executionMode, prompt, scriptConfig };
-}
-
-function buildStoreUpdatePatch(
-  parsed: ReturnType<typeof UpdateRoutineInputSchema.parse>,
-  schedule: { scheduleKind: ScheduleKind; intervalMs?: number; cronExpr?: string; enabled: boolean },
-  conversationId: string,
-  threadId: string | null,
-): UpdateRoutineInput {
-  const {
-    executionMode: _em,
-    scriptConfig: _sc,
-    runMode: _rm,
-    cwd: _cwd,
-    modelOverride: _mo,
-    effortLevel: _el,
-    autoConversationId: _ac,
-    ...storePatch
-  } = parsed;
-  const nextPatch: UpdateRoutineInput = { ...storePatch, conversationId, threadId };
-  const scheduleKeys = [parsed.scheduleKind, parsed.intervalMs, parsed.cronExpr, parsed.enabled];
-  const scheduleTouched = scheduleKeys.some((v) => v !== undefined);
-  if (parsed.nextRunAt === undefined && scheduleTouched) {
-    nextPatch.nextRunAt = schedule.enabled ? computeNextRunIso(schedule, new Date()) : undefined;
-  }
-  return nextPatch;
-}
-
-function validateRoutineModeUpdate(input: {
-  executionMode: RoutineExecutionMode;
-  prompt: string;
-  scriptConfig?: RoutineScriptConfig;
-}): void {
-  if (input.executionMode === 'script') {
-    if (!input.scriptConfig || input.scriptConfig.command.trim().length === 0) {
-      throw new Error('Script routine requires a non-empty scriptConfig.command.');
-    }
-    return;
-  }
-  if (input.prompt.length === 0) {
-    throw new Error('LLM routine requires a non-empty prompt.');
-  }
-}
-
 export class RoutineScheduler {
   readonly #store: DaemonSqliteStore;
   readonly #scriptStore: RoutineScriptStore;
@@ -139,6 +63,7 @@ export class RoutineScheduler {
   readonly #workspaceRoot?: string;
   readonly #emitStreamEvent: RoutineSchedulerOptions['emitStreamEvent'];
   readonly #inFlight = new Set<string>();
+  #tickRunning = false;
   #onRoutineDeleted?: (routineId: string) => void;
   #timer: ReturnType<typeof setInterval> | null = null;
 
@@ -265,28 +190,25 @@ export class RoutineScheduler {
     return deleted;
   }
 
-  async triggerRoutineNow(routineId: string): Promise<{ routine: RoutineRecord; suppressedIdle: boolean }> {
+  async triggerRoutineNow(
+    routineId: string,
+    options?: { readonly preClaimed?: boolean },
+  ): Promise<{ routine: RoutineRecord; suppressedIdle: boolean }> {
     const rawRoutine = this.#store.getRoutine(routineId);
     if (!rawRoutine) throw new Error(`Routine not found: ${routineId}`);
+    if (!options?.preClaimed) {
+      if (this.#inFlight.has(routineId)) {
+        throw new Error(`Routine is already running: ${routineId}`);
+      }
+      this.#inFlight.add(routineId);
+    }
     const routine = this.#hydrate(rawRoutine);
-    this.#inFlight.add(routineId);
     const startedAt = new Date();
     try {
-      const destination = resolveRoutineDestination({
-        store: this.#store, runtimeStore: this.#runtimeStore, sessionPool: this.#sessionPool,
-        emitStreamEvent: this.#emitStreamEvent, routine, workspaceRoot: this.#workspaceRoot, startedAt,
-      });
-      if (destination.kind === 'missing_bound') {
-        return this.#handleMissingBoundConversation(destination.routine, startedAt);
+      if (routine.executionMode === 'script' && routine.scriptConfig?.command.trim()) {
+        return await this.#runScriptFirstRoutine(routine, startedAt);
       }
-      try {
-        if (destination.routine.executionMode === 'script' && destination.routine.scriptConfig?.command.trim()) {
-          return await this.#executeScriptRoutine(destination, startedAt);
-        }
-        return await this.#executeLlmRoutine(destination, startedAt);
-      } finally {
-        destination.cleanupRuntimeConfig?.();
-      }
+      return await this.#runLlmDestinationRoutine(routine, startedAt);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       this.#store.updateRoutine(routineId, {
@@ -336,6 +258,24 @@ export class RoutineScheduler {
     });
   }
 
+  async #runLlmDestinationRoutine(
+    routine: RoutineRecord,
+    startedAt: Date,
+  ): Promise<{ routine: RoutineRecord; suppressedIdle: boolean }> {
+    const destination = resolveRoutineDestination({
+      store: this.#store, runtimeStore: this.#runtimeStore, sessionPool: this.#sessionPool,
+      emitStreamEvent: this.#emitStreamEvent, routine, workspaceRoot: this.#workspaceRoot, startedAt,
+    });
+    if (destination.kind === 'missing_bound') {
+      return this.#handleMissingBoundConversation(destination.routine, startedAt);
+    }
+    try {
+      return await this.#executeLlmRoutine(destination, startedAt);
+    } finally {
+      destination.cleanupRuntimeConfig?.();
+    }
+  }
+
   async #executeLlmRoutine(
     dest: Extract<ResolvedRoutineDestination, { kind: 'ready' }>,
     startedAt: Date,
@@ -346,24 +286,47 @@ export class RoutineScheduler {
     return this.#finalizeRoutineRun(dest.routine, dest.conversationId, dest.threadId, startedAt, lastStatus, suppressedIdle);
   }
 
-  async #executeScriptRoutine(
-    dest: Extract<ResolvedRoutineDestination, { kind: 'ready' }>,
+  async #runScriptFirstRoutine(
+    routine: RoutineRecord,
     startedAt: Date,
   ): Promise<{ routine: RoutineRecord; suppressedIdle: boolean }> {
-    const { routine } = dest;
+    const scriptCtx = resolveReadOnlyScriptContext({ store: this.#store, routine, workspaceRoot: this.#workspaceRoot });
+    if (scriptCtx.kind === 'missing_bound') {
+      return this.#handleMissingBoundConversation(routine, startedAt);
+    }
     const scriptConfig = routine.scriptConfig!;
-    const runResult = await runRoutineScript({ command: scriptConfig.command, cwd: dest.cwd, timeoutMs: scriptConfig.timeoutMs });
+    const runResult = await runRoutineScript({ command: scriptConfig.command, cwd: scriptCtx.cwd, timeoutMs: scriptConfig.timeoutMs });
     this.#scriptStore.recordRunResult(routine.id, { exitCode: runResult.exitCode, outputTail: runResult.outputTail });
     const decision = evaluateScriptEscalation({
       exitCode: runResult.exitCode, timedOut: runResult.timedOut, output: runResult.output, config: scriptConfig,
     });
     if (!decision.shouldEscalate) {
-      return this.#finalizeRoutineRun(routine, dest.conversationId, dest.threadId, startedAt, 'script_ok', routine.silentWhenIdle);
+      return this.#finalizeRoutineRun(routine, routine.conversationId || '', routine.threadId ?? null, startedAt, 'script_ok', routine.silentWhenIdle);
     }
-    const alertPrompt = buildScriptAlertPrompt(routine, runResult, decision.reason ?? 'non_zero_exit');
-    const dispatch = await this.#dispatchPrompt(dest, alertPrompt);
-    const suppressedIdle = routine.silentWhenIdle && dispatch.suppressedNoReply;
-    return this.#finalizeRoutineRun(routine, dest.conversationId, dest.threadId, startedAt, 'script_escalated', suppressedIdle);
+    return this.#escalateScriptDestination(routine, runResult, decision.reason ?? 'non_zero_exit', startedAt);
+  }
+
+  async #escalateScriptDestination(
+    routine: RoutineRecord,
+    runResult: RoutineScriptRunResult,
+    reason: ScriptEscalationReason,
+    startedAt: Date,
+  ): Promise<{ routine: RoutineRecord; suppressedIdle: boolean }> {
+    const dest = resolveRoutineDestination({
+      store: this.#store, runtimeStore: this.#runtimeStore, sessionPool: this.#sessionPool,
+      emitStreamEvent: this.#emitStreamEvent, routine, workspaceRoot: this.#workspaceRoot, startedAt,
+    });
+    if (dest.kind === 'missing_bound') {
+      return this.#handleMissingBoundConversation(dest.routine, startedAt);
+    }
+    try {
+      const alertPrompt = buildScriptAlertPrompt(dest.routine, runResult, reason);
+      const dispatch = await this.#dispatchPrompt(dest, alertPrompt);
+      const suppressedIdle = dest.routine.silentWhenIdle && dispatch.suppressedNoReply;
+      return this.#finalizeRoutineRun(dest.routine, dest.conversationId, dest.threadId, startedAt, 'script_escalated', suppressedIdle);
+    } finally {
+      dest.cleanupRuntimeConfig?.();
+    }
   }
 
   #finalizeRoutineRun(
@@ -410,18 +373,32 @@ export class RoutineScheduler {
   }
 
   async tick(now = new Date()): Promise<void> {
-    const nowMs = now.getTime();
-    const due = this.#store.listRoutines().filter((routine) => {
-      if (!routine.enabled || !routine.nextRunAt || this.#inFlight.has(routine.id)) return false;
-      const scheduledMs = Date.parse(routine.nextRunAt);
-      return Number.isFinite(scheduledMs) && scheduledMs <= nowMs;
-    });
-    for (const routine of due) {
-      try {
-        await this.triggerRoutineNow(routine.id);
-      } catch {
-        // Error state already recorded on routine; isolate failures across scheduled routines.
+    if (this.#tickRunning) return;
+    this.#tickRunning = true;
+    const claimedIds: string[] = [];
+    try {
+      const nowMs = now.getTime();
+      const due = this.#store.listRoutines().filter((routine) => {
+        if (!routine.enabled || !routine.nextRunAt || this.#inFlight.has(routine.id)) return false;
+        const scheduledMs = Date.parse(routine.nextRunAt);
+        return Number.isFinite(scheduledMs) && scheduledMs <= nowMs;
+      });
+      for (const routine of due) {
+        this.#inFlight.add(routine.id);
+        claimedIds.push(routine.id);
       }
+      for (const routine of due) {
+        try {
+          await this.triggerRoutineNow(routine.id, { preClaimed: true });
+        } catch {
+          // Error state already recorded on routine; isolate failures across scheduled routines.
+        } finally {
+          this.#inFlight.delete(routine.id);
+        }
+      }
+    } finally {
+      for (const id of claimedIds) this.#inFlight.delete(id);
+      this.#tickRunning = false;
     }
   }
 }

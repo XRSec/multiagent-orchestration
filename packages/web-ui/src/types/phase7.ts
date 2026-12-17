@@ -378,6 +378,9 @@ export interface ConversationMeta {
   readonly avatar?: string | null;
   readonly avatarColor?: AvatarHue | null;
   readonly notifications?: ConversationNotificationConfig;
+  readonly ephemeral?: boolean;
+  readonly routineId?: string;
+  readonly origin?: 'human' | 'api' | 'mcp' | 'routine' | 'system' | string;
   readonly [key: string]: unknown;
 }
 

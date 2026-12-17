@@ -29,8 +29,19 @@ import {
   getPartnerDisplayName,
   type ConversationAttention,
 } from './sidebarSelectors.ts';
+import {
+  classifyConversationOrigin,
+  isAiConversation,
+  isAutomationConversation,
+} from './sidebarAutomationModel.ts';
 import { collectConversationSubagentTree, hasRunningSubagentNode } from './sidebarSubagentTree.ts';
-import type { SidebarFilterStatus, SidebarGroupBy, SidebarSortBy, SidebarViewOptions } from './sidebarViewOptions.ts';
+import type {
+  SidebarFilterStatus,
+  SidebarGroupBy,
+  SidebarOriginFilter,
+  SidebarSortBy,
+  SidebarViewOptions,
+} from './sidebarViewOptions.ts';
 
 export type ConversationStatusBucket = 'awaiting' | 'running' | 'unread' | 'idle';
 
@@ -111,12 +122,13 @@ export function resolveConversationStatusBucket(input: {
 }
 
 export function isBackgroundConversation(conv: ConversationRecord): boolean {
-  if (conv.meta) {
-    if (Boolean(conv.meta.routineId) || conv.meta.background === true) return true;
-    const o = conv.meta.origin;
-    if (o === 'api' || o === 'mcp' || o === 'routine' || o === 'system') return true;
-  }
-  return conv.title.trim().startsWith('[Routine]');
+  if (conv.meta?.background === true) return true;
+  return isAiConversation(conv) || isAutomationConversation(conv);
+}
+
+function matchesOriginFilter(conv: ConversationRecord, originFilter: SidebarOriginFilter | undefined): boolean {
+  if (!originFilter || originFilter === 'all') return true;
+  return classifyConversationOrigin(conv) === originFilter;
 }
 
 export function resolveConversationMcpBadge(
@@ -270,6 +282,7 @@ function buildFilteredRuntimeItems(
 
   for (const conv of input.conversations) {
     if (!options.showBackgroundWorkspaces && isBackgroundConversation(conv)) continue;
+    if (!matchesOriginFilter(conv, options.originFilter)) continue;
     if (hiddenSet.size > 0) {
       const rawKey = normalizeProjectKey(conv.cwd).projectKey;
       const foldedKey = resolveConversationProjectKey(conv, knownTreeToRepo).projectKey;
@@ -315,7 +328,7 @@ function appendEmptyRegisteredProjects(
   projects: readonly ProjectSummary[] | undefined,
   options: SidebarViewOptions,
 ): void {
-  if (!projects || options.groupBy !== 'project' || options.filterStatus !== 'all') return;
+  if (!projects || options.groupBy !== 'project' || options.filterStatus !== 'all' || options.originFilter === 'automation') return;
   const hiddenSet = new Set(options.hiddenProjectKeys);
   for (const proj of projects) {
     if (!proj.registered) continue;
@@ -333,6 +346,28 @@ function appendEmptyRegisteredProjects(
   }
 }
 
+function addItemToBuckets(
+  buckets: Map<string, MutableGroupBucket>,
+  item: ConvRuntimeInfo,
+  meta: GroupMeta,
+  groupBy: SidebarGroupBy,
+): void {
+  const existing = buckets.get(meta.groupKey);
+  if (!existing) {
+    buckets.set(meta.groupKey, {
+      groupKey: meta.groupKey, groupLabel: meta.groupLabel, kind: groupBy,
+      ...(meta.cwd !== undefined ? { cwd: meta.cwd } : {}),
+      ...(meta.project !== undefined ? { project: meta.project } : {}),
+      ...(meta.statusBucket !== undefined ? { statusBucket: meta.statusBucket } : {}),
+      ...(meta.fixedOrder !== undefined ? { fixedOrder: meta.fixedOrder } : {}),
+      latestUpdatedAt: item.sortTimestamp, conversations: [item.conv],
+    });
+    return;
+  }
+  existing.conversations.push(item.conv);
+  if (item.sortTimestamp > existing.latestUpdatedAt) existing.latestUpdatedAt = item.sortTimestamp;
+}
+
 export function filterSortAndGroupConversations(input: FilterSortGroupInput): SidebarConversationGroup[] {
   const knownTreeToRepo = buildTreeToRepoMap(input.projects);
   const projectByRoot = new Map<string, ProjectSummary>(
@@ -345,20 +380,7 @@ export function filterSortAndGroupConversations(input: FilterSortGroupInput): Si
 
   for (const item of items) {
     const meta = resolveGroupMeta(item, groupBy, input.partners, nowMs, knownTreeToRepo, projectByRoot);
-    const existing = buckets.get(meta.groupKey);
-    if (!existing) {
-      buckets.set(meta.groupKey, {
-        groupKey: meta.groupKey, groupLabel: meta.groupLabel, kind: groupBy,
-        ...(meta.cwd !== undefined ? { cwd: meta.cwd } : {}),
-        ...(meta.project !== undefined ? { project: meta.project } : {}),
-        ...(meta.statusBucket !== undefined ? { statusBucket: meta.statusBucket } : {}),
-        ...(meta.fixedOrder !== undefined ? { fixedOrder: meta.fixedOrder } : {}),
-        latestUpdatedAt: item.sortTimestamp, conversations: [item.conv],
-      });
-    } else {
-      existing.conversations.push(item.conv);
-      if (item.sortTimestamp > existing.latestUpdatedAt) existing.latestUpdatedAt = item.sortTimestamp;
-    }
+    addItemToBuckets(buckets, item, meta, groupBy);
   }
   appendEmptyRegisteredProjects(buckets, input.projects, input.options);
   if (buckets.size === 0) return [];
@@ -371,6 +393,29 @@ export function filterSortAndGroupConversations(input: FilterSortGroupInput): Si
     return b.latestUpdatedAt.localeCompare(a.latestUpdatedAt);
   });
   return groups.map(({ fixedOrder: _ignored, ...group }) => group);
+}
+
+function mergeProjectGroupIntoBuckets(
+  buckets: Map<string, MutableGroupBucket>,
+  group: SidebarConversationGroup,
+  resolvedKey: string,
+  matched: ProjectSummary | undefined,
+): void {
+  const existing = buckets.get(resolvedKey);
+  if (!existing) {
+    buckets.set(resolvedKey, {
+      groupKey: resolvedKey,
+      groupLabel: matched?.name || group.groupLabel,
+      kind: 'project',
+      cwd: matched?.rootPath || group.cwd,
+      ...(matched ? { project: matched } : {}),
+      latestUpdatedAt: group.latestUpdatedAt,
+      conversations: [...group.conversations],
+    });
+    return;
+  }
+  existing.conversations.push(...group.conversations);
+  if (group.latestUpdatedAt > existing.latestUpdatedAt) existing.latestUpdatedAt = group.latestUpdatedAt;
 }
 
 export function mergeSidebarGroupsWithProjects(
@@ -390,22 +435,7 @@ export function mergeSidebarGroupsWithProjects(
   for (const group of groups) {
     const resolvedKey = group.cwd ? (knownTreeToRepo.get(normalizeProjectKey(group.cwd).projectKey) ?? group.groupKey) : group.groupKey;
     if (hiddenSet.has(resolvedKey)) continue;
-    const matched = projectByRoot.get(resolvedKey);
-    const existing = buckets.get(resolvedKey);
-    if (!existing) {
-      buckets.set(resolvedKey, {
-        groupKey: resolvedKey,
-        groupLabel: matched?.name || group.groupLabel,
-        kind: 'project',
-        cwd: matched?.rootPath || group.cwd,
-        ...(matched ? { project: matched } : {}),
-        latestUpdatedAt: group.latestUpdatedAt,
-        conversations: [...group.conversations],
-      });
-    } else {
-      existing.conversations.push(...group.conversations);
-      if (group.latestUpdatedAt > existing.latestUpdatedAt) existing.latestUpdatedAt = group.latestUpdatedAt;
-    }
+    mergeProjectGroupIntoBuckets(buckets, group, resolvedKey, projectByRoot.get(resolvedKey));
   }
 
   if (!searchQuery.trim()) {

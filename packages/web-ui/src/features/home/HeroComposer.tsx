@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../composer/*, ../model-selector/*, ./HeroToolbarPopovers.tsx.
  */
 import { useMemo, useRef } from 'react';
-import { ChevronDown, FolderOpen, X } from 'lucide-react';
+import { ChevronDown, FolderOpen, Ghost, X } from 'lucide-react';
 import { Button } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { AttachmentStrip, ComposerAddButton, ComposerLinkRefStrip, ComposerRichEditor, ComposerSendButton, MentionPicker, SlashCommandPalette } from '../composer/index.ts';
@@ -66,10 +66,12 @@ function HeroAddActionButton({ controller }: { controller: ReturnType<typeof use
 }
 
 function HeroToolbarLeftPills({ controller }: { controller: ReturnType<typeof useHeroComposerState> }) {
-  const { selection, activePopover, togglePopover } = controller;
+  const { selection, activePopover, togglePopover, ephemeral, toggleEphemeral } = controller;
   const PermIcon = PERMISSION_MODE_ICONS[selection.permissionMode];
   const permMeta = PERMISSION_MODE_META[selection.permissionMode];
   const permBtnClass = `mbot-hero-pill mbot-hero-pill--perm${activePopover === 'permission' ? ' mbot-hero-pill--open' : ''}${selection.permissionMode === 'bypass' ? ' mbot-hero-pill--bypass' : ''}`;
+  const ephemeralActive = Boolean(ephemeral);
+  const ephemeralBtnClass = `mbot-hero-pill mbot-hero-pill--ephemeral${ephemeralActive ? ' mbot-hero-pill--active' : ''}`;
 
   return (
     <div className="mbot-hero-toolbar__left">
@@ -85,6 +87,18 @@ function HeroToolbarLeftPills({ controller }: { controller: ReturnType<typeof us
         <PermIcon size={13} aria-hidden="true" />
         <span className="mbot-hero-pill__label">{permMeta.short}</span>
         <ChevronDown size={11} className="mbot-hero-pill__caret" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={ephemeralBtnClass}
+        aria-pressed={ephemeralActive}
+        aria-label={ephemeralActive ? '已开启临时会话：不计入记忆整理，仍享伴生与蒸馏' : '开启临时会话：不计入记忆整理，仍享伴生与蒸馏'}
+        title="不计入记忆整理，仍享伴生与蒸馏"
+        data-testid="hero-ephemeral-toggle"
+        onClick={toggleEphemeral}
+      >
+        <Ghost size={13} aria-hidden="true" />
+        <span className="mbot-hero-pill__label">临时会话</span>
       </button>
       <HeroDeviceSelector />
     </div>

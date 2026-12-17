@@ -274,6 +274,7 @@ export interface HeroCreatePayloadSelection {
   readonly replyMode: GroupReplyMode;
   readonly permissionMode: PermissionMode;
   readonly availableSkillIds?: readonly string[];
+  readonly ephemeral?: boolean;
 }
 
 export function buildHeroCreateAndSendPayload(
@@ -296,6 +297,7 @@ export function buildHeroCreateAndSendPayload(
   const requestedSkills = selection.availableSkillIds
     ? extractRequestedSkillsFromText(content, selection.availableSkillIds)
     : [];
+  const resolvedMeta = selection.ephemeral ? { ...(meta ?? {}), ephemeral: true } : meta;
   return {
     content,
     members: spec.members,
@@ -305,7 +307,7 @@ export function buildHeroCreateAndSendPayload(
     mentions: extractMentionsFromText(content, selection.selectedIds),
     ...(requestedSkills.length > 0 ? { requestedSkills } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
-    ...(meta && Object.keys(meta).length > 0 ? { meta } : {}),
+    ...(resolvedMeta && Object.keys(resolvedMeta).length > 0 ? { meta: resolvedMeta } : {}),
     defaultHarness: spec.activeEngine,
     harness: spec.activeEngine,
     modelOverride: spec.modelOverride,
@@ -329,6 +331,8 @@ function useHeroSubmitAction(params: {
   const [submitting, setSubmitting] = useState(false);
   const [provisioningWorktree, setProvisioningWorktree] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [ephemeral, setEphemeral] = useState(false);
+  const toggleEphemeral = useCallback(() => setEphemeral((v) => !v), []);
 
   const handleSubmit = useCallback(async () => {
     const content = draft.trim();
@@ -345,19 +349,19 @@ function useHeroSubmitAction(params: {
       });
       setProvisioningWorktree(false);
       await daemonStore.createAndSend(
-        buildHeroCreateAndSendPayload(content, { ...selection, availableSkillIds }, target.cwd, attachments, target.meta),
+        buildHeroCreateAndSendPayload(content, { ...selection, availableSkillIds, ephemeral }, target.cwd, attachments, target.meta),
       );
       composerDraftPersistence.clearDraftNow(HOME_DRAFT_SCOPE);
-      clearAttachments(); setDraft(''); setCursorPos(0); selection.resetPermissionMode();
+      clearAttachments(); setDraft(''); setCursorPos(0); selection.resetPermissionMode(); setEphemeral(false);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : '创建协作会话失败');
     } finally {
       setProvisioningWorktree(false);
       setSubmitting(false);
     }
-  }, [draft, attachments, clearAttachments, submitting, selection, availableSkillIds, cwd, daemonBaseUrl, worktree, setDraft, setCursorPos, closePopover]);
+  }, [draft, attachments, clearAttachments, submitting, selection, availableSkillIds, ephemeral, cwd, daemonBaseUrl, worktree, setDraft, setCursorPos, closePopover]);
 
-  return { submitting, provisioningWorktree, submitError, setSubmitError, handleSubmit };
+  return { submitting, provisioningWorktree, submitError, setSubmitError, handleSubmit, ephemeral, setEphemeral, toggleEphemeral };
 }
 
 function buildHeroMentionCandidates(
@@ -434,20 +438,17 @@ export function useHeroComposerState() {
   const pickers = useHeroDraftPickers({ draft, cursorPos, selection, availableSkills, textareaRef, updateDraft });
   const handleKeyDown = useImeEnterKeyDown(pickers.pickerKeyDown, ime.composingRef, submit.handleSubmit);
   const applySuggestion = useCallback((s: StarterSuggestion) => {
-    if (s.presetMode === 'group' && s.partnerIds.length >= 2) {
-      selection.setMode('group'); selection.setRawSelectedIds(s.partnerIds); selection.setReplyMode('lead');
-    }
-    updateDraft(s.prompt, s.prompt.length);
-    window.requestAnimationFrame(() => textareaRef.current?.focus());
+    if (s.presetMode === 'group' && s.partnerIds.length >= 2) { selection.setMode('group'); selection.setRawSelectedIds(s.partnerIds); selection.setReplyMode('lead'); }
+    updateDraft(s.prompt, s.prompt.length); window.requestAnimationFrame(() => textareaRef.current?.focus());
   }, [selection, updateDraft]);
 
   return {
     textareaRef, draft, updateDraft, setCursorPos, workspace, worktree, selection,
     availableSkills, mentionCandidates: pickers.mentionCandidates,
     mentionPicker: pickers.mentionPicker, skillPalette: pickers.skillPalette, imageAttachments,
-    activePopover, togglePopover, closePopover,
+    activePopover, togglePopover, closePopover, insertMentionTrigger: pickers.insertMentionTrigger,
+    ephemeral: submit.ephemeral, setEphemeral: submit.setEphemeral, toggleEphemeral: submit.toggleEphemeral,
     submitting: submit.submitting, provisioningWorktree: submit.provisioningWorktree,
-    insertMentionTrigger: pickers.insertMentionTrigger,
     submitError: submit.submitError, dismissError: () => submit.setSubmitError(null),
     canSend: canSubmitHeroComposer(draft, imageAttachments.attachments.length, selection.selectedIds.length, submit.submitting),
     handleSubmit: submit.handleSubmit, handleKeyDown, applySuggestion,

@@ -151,8 +151,14 @@ function isExcludedConversationMeta(metaJson) {
   const meta = safeParseJson(metaJson);
   if (!meta) return false;
   if (typeof meta.origin === 'string' && EXCLUDED_ORIGINS.has(meta.origin)) return true;
-  if (meta.hidden === true) return true;
+  if (meta.hidden === true || meta.ephemeral === true) return true;
   return false;
+}
+
+function isGroupExcludedByMeta(db, tables, groupId) {
+  if (!tables.has('conversations') || !hasColumn(db, 'conversations', 'meta_json')) return false;
+  const row = db.prepare('SELECT meta_json FROM conversations WHERE id = ?').get(groupId);
+  return Boolean(row && isExcludedConversationMeta(row.meta_json));
 }
 
 function isEffectiveInboundMessage(metaJson) {
@@ -277,6 +283,9 @@ function listPartnerConversations(db, tables, partnerId) {
 }
 
 function collectGroupDeltaStats(db, tables, groupId, since, hasMetaCol) {
+  if (isGroupExcludedByMeta(db, tables, groupId)) {
+    return { newHumanMessages: 0, newPartnerReplies: 0, newDoneAffairs: 0, newDigests: 0, newEntries: 0 };
+  }
   const childSourceIds = listChildSourceSessionsForGroup(db, tables, groupId);
   const scopeIds = [groupId, ...childSourceIds];
   const hasMessages = tables.has('messages');
