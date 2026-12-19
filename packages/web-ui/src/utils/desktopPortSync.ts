@@ -12,6 +12,7 @@ import {
 } from './desktopBridge.ts';
 import { installDesktopDockBadgeSync } from './desktopDockBadgeSync.ts';
 import { installDesktopNotchRecentSync } from './desktopNotchRecentSync.ts';
+import { installDesktopNotificationActivation } from './desktopNotificationActivation.ts';
 
 export interface DesktopNotchNavigatePayload { readonly conversationId?: string | null; readonly threadId?: string | null; }
 export interface DesktopNotchNavigateDeps { navigateConversation?: (conversationId: string, threadId: string | null) => Promise<void> | void; }
@@ -103,12 +104,14 @@ type DesktopPortSyncDeps = {
   installNotchListener?: ((win?: DesktopWindowLike | null) => Promise<unknown> | unknown) | false;
   installNotchRecentSync?: ((win?: DesktopWindowLike | null) => unknown) | false;
   installDockBadgeSync?: ((win?: DesktopWindowLike | null) => unknown) | false;
+  installNotificationActivation?: ((win?: DesktopWindowLike | null) => Promise<unknown> | unknown) | false;
 };
 
 function installDesktopSyncHooks(deps?: DesktopPortSyncDeps): void {
   if (deps?.installNotchListener !== false) void (deps?.installNotchListener ?? installDesktopNotchNavigateListener)(deps?.win);
   if (deps?.installNotchRecentSync !== false) (deps?.installNotchRecentSync ?? installDesktopNotchRecentSync)(deps?.win);
   if (deps?.installDockBadgeSync !== false) (deps?.installDockBadgeSync ?? installDesktopDockBadgeSync)(deps?.win);
+  if (deps?.installNotificationActivation !== false) void (deps?.installNotificationActivation ?? installDesktopNotificationActivation)(deps?.win);
 }
 
 function shouldRouteMobileToRemoteSetup(

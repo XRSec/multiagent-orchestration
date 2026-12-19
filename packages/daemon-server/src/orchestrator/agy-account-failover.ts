@@ -4,6 +4,7 @@
  * Exports/Usage: Export classifyAgyAccountError, canAttemptAgyAccountFailover, tryExecuteAgyAccountFailover, and turn meta helpers.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../engines/engine-service.ts, and ./scope-turn-handler.ts.
  */
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import type { ImageAttachment } from '@multiagent/agent-bridge/contracts';
 import type { CompanionBriefResult } from '../blackboard/companion-distiller.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
@@ -223,7 +224,7 @@ async function runAgyAccountFailoverTransition(
       pooled, fromAccountId: pooled.agyAccountId!, toAccountId: nextAccountId,
       meta, explicitPrompt: ctx.promptText, failoverPromptAssembler: ctx.failoverPromptAssembler,
     });
-    const convConfig = ctx.store.getConversationRuntimeConfig(pooled.conversationId);
+    const convConfig = resolveScopedRuntimeConfig(ctx.store, pooled.conversationId, pooled.threadId);
     const preserved = resolvePreservedAgyModel({
       requestedModelId: convConfig?.modelOverride ?? pooled.modelOverride,
       previousModelId: pooled.modelOverride,

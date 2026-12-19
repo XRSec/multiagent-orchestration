@@ -4,6 +4,7 @@
  * Exports/Usage: Export lifecycle constants, shouldDistillConversation, CompanionSessionQueue, CompanionDistillerService, appendCompanionBriefToUserPrompt.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./message-trimmer.ts, ./perception-distiller.ts, ./companion-distiller-prompts.ts.
  */
+import { threadScopeKey } from './thread-scope-helpers.ts';
 import {
   buildBeat1Prompt,
   buildBeat2Prompt,
@@ -58,6 +59,7 @@ export interface CompanionSessionRunner {
 }
 
 export interface Beat1PreTurnInput {
+  readonly threadId?: string | null;
   readonly conversationId: string;
   readonly actor?: MessageActorAttribution;
   readonly userText: string;
@@ -73,6 +75,7 @@ export interface Beat1PreTurnInput {
 }
 
 export interface Beat2DistilledPayload {
+  readonly threadId?: string | null;
   readonly conversationId: string;
   readonly actorId: string;
   readonly rawMessageId?: string | null;
@@ -95,6 +98,7 @@ export interface Beat2DistilledPayload {
 }
 
 export interface Beat2PostTurnInput {
+  readonly threadId?: string | null;
   readonly conversationId: string;
   readonly actorId: string;
   readonly actor?: MessageActorAttribution;
@@ -391,7 +395,7 @@ export class CompanionDistillerService {
     let timedOut = false;
     const job = this.queue.enqueue(input.conversationId, async () => {
       const res = await this.runCompanionTurn(
-        input.conversationId,
+        threadScopeKey(input.conversationId, input.threadId),
         (seeds) => buildBeat1Prompt(trimmed.text, input.peerIndexHint, seeds, input.activeDigests, input.actor),
         runnerTimeoutMs,
       );
@@ -438,13 +442,13 @@ export class CompanionDistillerService {
     fallbackFact: string,
     trimmedUserText?: string,
   ): Promise<Beat2DistilledPayload> {
-    const state = this.getState(input.conversationId);
+    const state = this.getState(threadScopeKey(input.conversationId, input.threadId));
     let parsed: ParsedCompanionOutput;
     let rotated = false;
     let totalTokens = state.cumulativeTokens;
     try {
       const res = await this.runCompanionTurn(
-        input.conversationId,
+        threadScopeKey(input.conversationId, input.threadId),
         (seeds) => buildBeat2Prompt(input, trimmedReply, seeds, trimmedUserText, input.activeDigests, input.activeAffairs),
         undefined,
         input.digestSeedHints,
@@ -457,7 +461,7 @@ export class CompanionDistillerService {
     }
     this.recordDigestHint(state, `${input.actorId}: ${parsed.fact}`);
     const payload: Beat2DistilledPayload = {
-      conversationId: input.conversationId,
+      conversationId: input.conversationId, threadId: input.threadId,
       actorId: input.actorId,
       rawMessageId: input.rawMessageId,
       cwd: input.cwd,

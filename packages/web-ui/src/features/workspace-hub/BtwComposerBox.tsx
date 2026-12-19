@@ -4,7 +4,7 @@
  * Exports/Usage: Export BtwComposerBox, BtwComposerBoxProps, and isBtwEnterSubmit from './BtwComposerBox.tsx'.
  * Prerequisites: React 19, lucide-react, ../composer/*, ../chat/selectionQuoteModel.ts, ../../types/index.ts.
  */
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, X } from 'lucide-react';
 import type { ImageAttachment } from '../../types/index.ts';
@@ -16,6 +16,7 @@ import { useImageAttachments } from '../composer/useImageAttachments.ts';
 
 export interface BtwComposerBoxProps {
   readonly active: boolean;
+  readonly rightToolbarSlot?: ReactNode;
   readonly loading: boolean;
   readonly draft: string;
   readonly onDraftChange: (value: string) => void;
@@ -87,7 +88,7 @@ function BtwReadOnlyToolsToggle({
       type="button"
       className={`mbot-btw-ro-toggle${enabled ? ' mbot-btw-ro-toggle--active' : ''}`}
       aria-pressed={enabled}
-      title={t('btw.readOnlyToolsTooltip')}
+      title={t('btw.readOnlyToolsTooltip')} aria-label={t('btw.readOnlyToolsBadge')}
       data-testid="btw-readonly-tools-toggle"
       disabled={disabled}
       onClick={() => onToggle(!enabled)}
@@ -124,6 +125,7 @@ export function BtwComposerBox(props: BtwComposerBoxProps) {
       disabled={props.loading} loading={props.loading} canSubmit={canSubmit}
       enableAttachments imageAttachments={img}
       topSlot={props.pendingQuote ? <BtwStagedQuoteBanner quote={props.pendingQuote} onClear={props.onClearQuote} /> : null}
+      rightToolbarSlot={props.rightToolbarSlot}
       leftToolbarSlot={
         <BtwReadOnlyToolsToggle
           enabled={props.readOnlyToolsEnabled} disabled={props.loading} onToggle={props.onToggleReadOnlyTools}

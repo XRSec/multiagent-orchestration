@@ -4,14 +4,18 @@
  * Exports/Usage: Export PendingQueueRecovery and PendingQueueRecoveryOptions from './pending-queue-recovery.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../db/pending-queue-store.ts, ../db/sqlite-store.ts, ./session-pool.ts.
  */
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import type { HarnessId, QueuedPartnerMessage } from '@multiagent/agent-bridge/contracts';
-import type { DaemonStreamEnvelope } from '../contracts.ts';
+import type { ConversationRecord, DaemonStreamEnvelope } from '../contracts.ts';
+import { inferLegacyQueueVisibility } from '../db/pending-queue-migration.ts';
 import {
   PendingQueueStore,
   toQueuedPartnerMessage,
+  type PendingQueueItemMeta,
   type PendingQueueItemRecord,
 } from '../db/pending-queue-store.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { extractPromptWrappers, type QueuedTurnProvenance } from './queued-turn-metadata.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 
 export interface PendingQueueRecoveryOptions {
@@ -77,14 +81,18 @@ export class PendingQueueRecovery {
     this.#bound = true;
     const hub = this.#opts.sessionPool.orchestration;
     hub.setMutationObserver((scopeKey, items) => {
-      this.#opts.pendingStore.replaceScopeQueue(scopeKey, items);
+      this.#opts.pendingStore.replaceScopeQueue(scopeKey, items, (item) => this.#resolvePersistMeta(scopeKey, item));
     });
     const prevDrain = hub.drainNextForRecipient.bind(hub);
     hub.drainNextForRecipient = (recipientId: string) => {
       const drained = prevDrain(recipientId);
       if (drained) {
         this.#activeDispatchingByScope.set(recipientId, drained.message.messageId);
-        this.#opts.pendingStore.markDispatching(recipientId, drained.message);
+        this.#opts.pendingStore.markDispatching(
+          recipientId,
+          drained.message,
+          this.#resolvePersistMeta(recipientId, drained.message),
+        );
       }
       return drained;
     };
@@ -124,6 +132,17 @@ export class PendingQueueRecovery {
     return recoveredCount;
   }
 
+  #resolveDrainHarness(conv: ConversationRecord, parsed: ParsedScopeKey) {
+    const member = conv.members.find((m) => m.partnerId === parsed.partnerId);
+    const partner = this.#opts.store.getPartner(parsed.partnerId);
+    if (!member && !partner) {
+      return null;
+    }
+    const persisted = this.#opts.store.getPartnerScopeSession(conv.id, parsed.threadId, parsed.partnerId);
+    const runtime = parsed.threadId ? resolveScopedRuntimeConfig(this.#opts.store, conv.id, parsed.threadId) : conv.runtimeConfig;
+    return persisted?.harness ?? runtime?.harness ?? member?.harness ?? partner?.defaultHarness ?? 'claude-code';
+  }
+
   #recoverSingleScope(
     scopeKey: string,
     rows: readonly PendingQueueItemRecord[],
@@ -134,13 +153,12 @@ export class PendingQueueRecovery {
       this.#opts.pendingStore.clearScope(scopeKey);
       return null;
     }
-    if (parsed.threadId !== null && !this.#opts.store.getThread(parsed.threadId)) {
+    if (parsed.threadId !== null && this.#opts.store.getThread(parsed.threadId)?.conversationId !== conv.id) {
       this.#opts.pendingStore.clearScope(scopeKey);
       return null;
     }
-    const member = conv.members.find((m) => m.partnerId === parsed.partnerId);
-    const partner = this.#opts.store.getPartner(parsed.partnerId);
-    if (!member && !partner) {
+    const harness = this.#resolveDrainHarness(conv, parsed);
+    if (!harness) {
       this.#opts.pendingStore.clearScope(scopeKey);
       return null;
     }
@@ -150,8 +168,6 @@ export class PendingQueueRecovery {
     if (finalQueued.length === 0 || isRunning) {
       return { conversationId: conv.id, threadId: parsed.threadId, hydratedCount: finalQueued.length };
     }
-    const persisted = this.#opts.store.getPartnerScopeSession(conv.id, parsed.threadId, parsed.partnerId);
-    const harness = persisted?.harness ?? member?.harness ?? conv.runtimeConfig?.harness ?? partner?.defaultHarness ?? 'claude-code';
     return {
       conversationId: conv.id,
       threadId: parsed.threadId,
@@ -176,19 +192,65 @@ export class PendingQueueRecovery {
     const dispatchingRows: PendingQueueItemRecord[] = [];
     const queuedRows: PendingQueueItemRecord[] = [];
     for (const row of rows) {
-      if (inFlightId && row.messageId === inFlightId) continue;
+      if (row.messageId === inFlightId) continue;
       if (row.state === 'dispatching') dispatchingRows.push(row);
       else queuedRows.push(row);
     }
     if (isRunning) {
-      for (const row of dispatchingRows) this.#opts.pendingStore.deleteMessage(row.messageId);
+      for (const row of dispatchingRows) this.#opts.pendingStore.deleteScopeMessage(scopeKey, row.messageId);
+      for (const row of queuedRows) this.#hydrateRecoveredRowMetadata(scopeKey, row);
       return queuedRows.map(toQueuedPartnerMessage);
     }
-    const combined = [...dispatchingRows, ...queuedRows].map(toQueuedPartnerMessage);
+    const combinedRows = [...dispatchingRows, ...queuedRows];
+    const combined = combinedRows.map(toQueuedPartnerMessage);
     if (dispatchingRows.length > 0) {
-      this.#opts.pendingStore.replaceScopeQueue(scopeKey, combined);
+      const metaById = new Map<string, PendingQueueItemMeta>(
+        combinedRows.map((row) => [
+          row.messageId,
+          { visibility: row.visibility, ...(row.displayText !== undefined ? { displayText: row.displayText } : {}) },
+        ]),
+      );
+      this.#opts.pendingStore.replaceScopeQueue(scopeKey, combined, (item) => metaById.get(item.messageId));
     }
+    for (const row of combinedRows) this.#hydrateRecoveredRowMetadata(scopeKey, row);
     return combined;
+  }
+
+  #resolvePersistMeta(scopeKey: string, item: QueuedPartnerMessage): PendingQueueItemMeta {
+    const prov = this.#opts.sessionPool.queuedMeta?.bindProvenance(scopeKey, item.messageId, item.text);
+    if (prov) {
+      return {
+        visibility: prov.visibility,
+        ...(prov.displayText !== undefined ? { displayText: prov.displayText } : {}),
+      };
+    }
+    const dbMsg = this.#opts.store.getMessageById(item.messageId);
+    if (dbMsg) {
+      const callerKind = dbMsg.meta?.callerKind;
+      const isUser = dbMsg.senderKind === 'user' && callerKind !== 'system' && callerKind !== 'routine';
+      return { visibility: isUser ? 'user' : 'internal', ...(isUser ? { displayText: dbMsg.content } : {}) };
+    }
+    return { visibility: inferLegacyQueueVisibility(item.senderId, item.text) };
+  }
+
+  #hydrateRecoveredRowMetadata(scopeKey: string, row: PendingQueueItemRecord): void {
+    const dbMsg = this.#opts.store.getMessageById(row.messageId);
+    let visibility = row.visibility;
+    let displayText = row.displayText;
+    if (dbMsg) {
+      const callerKind = dbMsg.meta?.callerKind;
+      const isUser = dbMsg.senderKind === 'user' && callerKind !== 'system' && callerKind !== 'routine';
+      visibility = isUser ? 'user' : 'internal';
+      displayText = isUser ? (row.displayText ?? dbMsg.content) : undefined;
+    }
+    const wrappers = visibility === 'user' && displayText !== undefined ? extractPromptWrappers(row.text, displayText) : {};
+    const prov: QueuedTurnProvenance = {
+      visibility,
+      ...(displayText !== undefined ? { displayText } : {}),
+      ...wrappers,
+      callerId: row.senderId,
+    };
+    this.#opts.sessionPool.queuedMeta?.setProvenance(scopeKey, row.messageId, prov);
   }
 
   #isScopeRunning(conversationId: string, scopeKey: string): boolean {
@@ -226,6 +288,6 @@ export class PendingQueueRecovery {
     const activeMsgId = this.#activeDispatchingByScope.get(scopeKey);
     if (!activeMsgId) return;
     this.#activeDispatchingByScope.delete(scopeKey);
-    this.#opts.pendingStore.deleteMessage(activeMsgId);
+    this.#opts.pendingStore.deleteScopeMessage(scopeKey, activeMsgId);
   }
 }

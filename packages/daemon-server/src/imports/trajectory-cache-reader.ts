@@ -134,23 +134,43 @@ function isCommandTool(call: NormalizedToolCall): boolean {
   return COMMAND_TOOL_NAMES.has(call.toolName.toLowerCase());
 }
 
-export function buildProcessSummary(trajectory: MessageTrajectoryMeta | undefined): MessageProcessSummary {
-  const toolCalls = trajectory?.toolCalls ?? [];
-  let filesRead = 0;
-  let commandsRun = 0;
-  let failedTools = 0;
-  for (const call of toolCalls) {
-    if (isReadFileTool(call)) filesRead += 1;
-    else if (isCommandTool(call)) commandsRun += 1;
-    if (call.status === 'failed') failedTools += 1;
-  }
-  const toolCount = toolCalls.length;
-  const durationMs = trajectory?.durationMs ?? 0;
+function hasErrorFlag(out: object): boolean {
+  return ('is_error' in out && out.is_error === true) || ('isError' in out && out.isError === true);
+}
+
+function failedCall(call: NormalizedToolCall): boolean {
+  if (call.status === 'failed' || call.subagent?.status === 'failed') return true;
+  const out = call.output;
+  if (out && typeof out === 'object') return hasErrorFlag(out);
+  if (typeof out !== 'string' || !isSubagentToolCallLike(call)) return false;
+  return /^(?:error:|invalid subagent|agent type .+ not found|unknown subagent|<tool_use_error>)/i.test(out.trim());
+}
+
+function countFailedCalls(calls: readonly NormalizedToolCall[]): number {
+  return calls.reduce((sum, call) => sum + Number(failedCall(call)) + countFailedCalls(call.subagent?.toolCalls ?? []), 0);
+}
+
+function toolSummaryParts(filesRead: number, commandsRun: number, toolCount: number, failedTools: number, failed: boolean) {
   const parts: string[] = [];
   if (filesRead > 0) parts.push(dt('imports.process.filesRead', { count: filesRead }));
   if (commandsRun > 0) parts.push(dt('imports.process.commandsRun', { count: commandsRun }));
   if (parts.length === 0 && toolCount > 0) parts.push(dt('imports.process.toolCalls', { count: toolCount }));
   if (failedTools > 0) parts.push(dt('imports.process.failedTools', { count: failedTools }));
+  else if (failed) parts.push(dt('imports.process.failed'));
+  return parts;
+}
+
+export function buildProcessSummary(trajectory: MessageTrajectoryMeta | undefined): MessageProcessSummary {
+  const { toolCalls = [], durationMs = 0, status } = trajectory ?? {};
+  let filesRead = 0;
+  let commandsRun = 0;
+  const failedTools = countFailedCalls(toolCalls);
+  for (const call of toolCalls) {
+    if (isReadFileTool(call)) filesRead += 1;
+    else if (isCommandTool(call)) commandsRun += 1;
+  }
+  const toolCount = toolCalls.length;
+  const parts = toolSummaryParts(filesRead, commandsRun, toolCount, failedTools, status === 'failed');
   if (parts.length === 0) {
     parts.push(durationMs > 0 ? dt('imports.process.duration', { seconds: (durationMs / 1000).toFixed(1) }) : dt('imports.process.completed'));
   }
@@ -246,6 +266,16 @@ function readActiveEpochNo(
   }
 }
 
+function resolveEmbeddedTrajectory(input: Parameters<typeof buildCompletedTurnMeta>[0], externalSessionId: string) {
+  const hasSubagent = Boolean(input.trajectory?.toolCalls?.some((c) => isSubagentToolCallLike(c)));
+  const rawOnDisk = hasRawSessionOnDisk(input.harness, externalSessionId, input.roots);
+  const segments = input.trajectory?.segments ?? [];
+  const lastTool = segments.map((s) => s.kind).lastIndexOf('tools');
+  const hasProgress = input.harness === 'claude-code' && segments.some((s, i) => i < lastTool && s.kind === 'text');
+  const omitEmbeddedTrajectory = !hasSubagent && !hasProgress && rawOnDisk;
+  return !omitEmbeddedTrajectory && input.trajectory ? compactTrajectoryForTurnMeta(input.trajectory) : undefined;
+}
+
 export function buildCompletedTurnMeta(input: {
   store: {
     getConversation?: (conversationId: string) => { cwd?: string; dedicatedPartnerId?: string | null } | undefined;
@@ -277,11 +307,7 @@ export function buildCompletedTurnMeta(input: {
     ...(conversation?.cwd ? { cwd: conversation.cwd } : {}),
     ...(input.agyAccountId ? { agyAccountId: input.agyAccountId } : {}),
   };
-  const hasSubagent = Boolean(input.trajectory?.toolCalls?.some((c) => isSubagentToolCallLike(c)));
-  const rawOnDisk = hasRawSessionOnDisk(input.harness, input.externalSessionId, input.roots);
-  const omitEmbeddedTrajectory = !hasSubagent && rawOnDisk;
-  const embeddedTrajectory =
-    !omitEmbeddedTrajectory && input.trajectory ? compactTrajectoryForTurnMeta(input.trajectory) : undefined;
+  const embeddedTrajectory = resolveEmbeddedTrajectory(input, input.externalSessionId);
   return {
     processSummary,
     trajectoryRef,
@@ -340,6 +366,25 @@ function parseRawSessionTurns(
     agentName: null,
   });
   return pairMessagesIntoTurns(parsed.messages);
+}
+
+function inlineResult(message: ChatMessageRecord, inlineTrajectory: MessageTrajectoryMeta,
+  ref?: MessageTrajectoryRef, storedSummary?: MessageProcessSummary): MessageTrajectoryReadResult {
+  return {
+    available: true,
+    source: 'inline',
+    messageId: message.id,
+    harness: ref?.harness ?? 'agy',
+    externalSessionId: ref?.externalSessionId ?? '',
+    turns: [{
+      ...(message.turnId ? { turnId: message.turnId } : {}),
+      createdAt: message.createdAt,
+      content: message.content,
+      trajectory: inlineTrajectory,
+    }],
+    trajectory: inlineTrajectory,
+    processSummary: storedSummary ?? buildProcessSummary(inlineTrajectory),
+  };
 }
 
 export class TrajectoryCacheReader {
@@ -410,26 +455,11 @@ export class TrajectoryCacheReader {
   }
 
   readMessageTrajectory(message: ChatMessageRecord): MessageTrajectoryReadResult {
-    const inlineTrajectory = message.meta?.trajectory as MessageTrajectoryMeta | undefined;
-    const ref = message.meta?.trajectoryRef as MessageTrajectoryRef | undefined;
-    const storedSummary = message.meta?.processSummary as MessageProcessSummary | undefined;
-    if (inlineTrajectory) {
-      return {
-        available: true,
-        source: 'inline',
-        messageId: message.id,
-        harness: ref?.harness ?? 'agy',
-        externalSessionId: ref?.externalSessionId ?? '',
-        turns: [{
-          ...(message.turnId ? { turnId: message.turnId } : {}),
-          createdAt: message.createdAt,
-          content: message.content,
-          trajectory: inlineTrajectory,
-        }],
-        trajectory: inlineTrajectory,
-        processSummary: storedSummary ?? buildProcessSummary(inlineTrajectory),
-      };
-    }
+    const meta = message.meta ?? {};
+    const inlineTrajectory = meta.trajectory as MessageTrajectoryMeta | undefined;
+    const ref = meta.trajectoryRef as MessageTrajectoryRef | undefined;
+    const storedSummary = meta.processSummary as MessageProcessSummary | undefined;
+    if (inlineTrajectory) return inlineResult(message, inlineTrajectory, ref, storedSummary);
     if (ref?.harness && ref.externalSessionId) {
       const res = this.readSessionTrajectory({
         harness: ref.harness,

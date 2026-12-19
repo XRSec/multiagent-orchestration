@@ -29,6 +29,7 @@ export type CompactLearnDistillerFn = (
 ) => readonly DigestPatch[] | Promise<readonly DigestPatch[]>;
 
 export interface CompactAndLearnInput {
+  readonly threadId?: string | null;
   readonly conversationId: string;
   readonly store: GroupBlackboardStore;
   readonly force?: boolean;
@@ -162,25 +163,28 @@ function consolidateAndPrune(store: GroupBlackboardStore, conversationId: string
 }
 
 export async function compactAndLearn(input: CompactAndLearnInput): Promise<CompactAndLearnResult> {
-  const unarchived = input.store.listEntries(input.conversationId, { archived: false, order: 'asc' });
-  const currentEpoch = input.store.getGroupLeaseEpoch(input.conversationId);
+  const threadId = input.threadId?.trim() || null;
+  const unarchived = input.store.listEntries(input.conversationId, { threadId, ownOnly: true, archived: false, order: 'asc' });
+  const currentEpoch = input.store.getGroupLeaseEpoch(input.conversationId, threadId);
   const entriesToFold = selectEntriesToFold(input, unarchived);
   if (!entriesToFold) {
     return noOpCompactResult(unarchived.length, currentEpoch);
   }
 
-  const initialPatches = await runDistillerIfNeeded(input, entriesToFold);
+  const initialPatches = threadId ? [] : await runDistillerIfNeeded(input, entriesToFold);
   if (initialPatches.length > 0) {
     input.store.applyDigestPatches(input.conversationId, initialPatches);
   }
   const archivedEntryIds = entriesToFold.map((e) => e.id);
   if (archivedEntryIds.length > 0) {
-    input.store.archiveEntries(input.conversationId, archivedEntryIds);
+    input.store.archiveEntries(input.conversationId, archivedEntryIds, threadId);
   }
 
-  const { consolidationPatches, prunedCursors } = consolidateAndPrune(input.store, input.conversationId);
-  const didMutateBoard = archivedEntryIds.length > 0 || initialPatches.length > 0 || consolidationPatches.length > 0;
-  const newLeaseEpoch = didMutateBoard ? input.store.incrementGroupLeaseEpoch(input.conversationId) : currentEpoch;
+  const { consolidationPatches, prunedCursors } = threadId
+    ? { consolidationPatches: [], prunedCursors: input.store.pruneOrphanCursors(input.conversationId, undefined, threadId) }
+    : consolidateAndPrune(input.store, input.conversationId);
+  const didMutateBoard = archivedEntryIds.length + initialPatches.length + consolidationPatches.length > 0;
+  const newLeaseEpoch = didMutateBoard ? input.store.incrementGroupLeaseEpoch(input.conversationId, threadId) : currentEpoch;
 
   return {
     compacted: didMutateBoard || prunedCursors.length > 0,

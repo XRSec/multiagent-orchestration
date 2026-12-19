@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 and ../src/index.ts.
  */
 import assert from 'node:assert/strict';
+import { resolveClaudeResultUsage } from '../src/harness/claude-result-usage.ts';
+import { TurnUsageMetricsSchema } from '../src/contracts-lease.ts';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -240,8 +242,9 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
 
     const ccTurn = claudeHandle.sendPrompt({ turnId: 't-cc', text: 'Audit' });
     claudeMock.emitFrame({ type: 'system', subtype: 'init', session_id: 'cc-sess-1' });
-    claudeMock.emitFrame({ type: 'assistant', message: { content: [{ type: 'text', text: 'CC ok' }] } });
-    claudeMock.emitFrame({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn' });
+    claudeMock.emitFrame({ type: 'assistant', message: { model: 'main', usage: { input_tokens: 8, cache_read_input_tokens: 50 }, content: [{ type: 'text', text: 'CC ok' }] } });
+    claudeMock.emitFrame({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', usage: { input_tokens: 999 },
+      modelUsage: { child: { contextWindow: 1_000_000 }, main: { contextWindow: 272_000 } } });
     await ccTurn;
 
     const agyEvents: NormalizedTurnEvent[] = [];
@@ -251,6 +254,18 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
     assert.deepEqual(agyEvents.map((e) => e.kind), ['turn_started', 'text_delta', 'turn_completed']);
     assert.deepEqual(ccEvents.map((e) => e.kind), ['turn_started', 'text_delta', 'turn_completed']);
     assert.equal(claudeHandle.externalSessionId, 'cc-sess-1');
+    const completed = ccEvents.at(-1);
+    assert.ok(completed?.kind === 'turn_completed');
+    assert.deepEqual(TurnUsageMetricsSchema.parse(completed.usage), { inputTokens: 8, cacheReadInputTokens: 50, totalContextTokens: 58, contextWindow: 272_000 });
+  });
+
+  it('matches canonical names then falls back to the largest valid model window', () => {
+    const frame = { modelUsage: { alias: { canonicalModel: 'main', contextWindow: 200000 }, other: { contextWindow: 500000 },
+      bad: { contextWindow: 900000.5 }, invalid: { contextWindow: '1000000' } } };
+    assert.deepEqual(resolveClaudeResultUsage(frame, undefined, 'main'), { contextWindow: 200000 });
+    assert.deepEqual(resolveClaudeResultUsage(frame), { contextWindow: 500000 });
+    assert.equal(resolveClaudeResultUsage({ modelUsage: { a: { contextWindow: 0 } } }), undefined);
+    assert.equal(TurnUsageMetricsSchema.safeParse({ contextWindow: -1 }).success, false);
   });
 
   it('translates stream_event without duplicate assistant text, normalizes MCP tool_use/tool_result, steers, and aborts', async () => {
@@ -308,13 +323,14 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
     await handle.abort();
     assert.deepEqual(mock.sentFrames.at(-1), { type: 'control_request', request_id: 'ctrl-1', request: { subtype: 'interrupt' } });
 
-    mock.emitFrame({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'tool_use' });
-    await Promise.resolve();
-    assert.equal(turnDone, false);
-    assert.equal(handle.getState().state, 'running');
-
+    // T192: steer merges into the active turn, so the single result settles the turn and any extra stale result is ignored.
     mock.emitFrame({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn' });
     await turnPromise;
+    assert.equal(turnDone, true);
+    assert.equal(handle.getState().state, 'idle');
+
+    mock.emitFrame({ type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn' });
+    await Promise.resolve();
     unsub();
 
     assert.equal(handle.externalSessionId, 'cc-ext-99');
@@ -353,11 +369,13 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
     });
     const replayed: NormalizedTurnEvent[] = [];
     askHandle.subscribe((e) => replayed.push(e), { afterSeq: 0 })();
-    assert.equal(replayed[0]?.kind, 'permission_requested');
-    if (replayed[0]?.kind === 'permission_requested') {
-      assert.deepEqual(replayed[0].options.map((o) => o.optionId), ['allow', 'deny']);
-      await askHandle.respondPermission({ requestId: replayed[0].requestId, optionId: 'allow' });
-    }
+    assert.deepEqual(replayed.map(e => e.kind), ['turn_started', 'permission_requested']);
+    assert.match(replayed[0].turnId, /^bg-/);
+    assert.equal(replayed[1].turnId, replayed[0].turnId);
+    const permission = replayed[1];
+    assert.ok(permission.kind === 'permission_requested');
+    assert.deepEqual(permission.options.map(o => o.optionId), ['allow', 'deny']);
+    await askHandle.respondPermission({ requestId: permission.requestId, optionId: 'allow' });
     assert.deepEqual(mock.sentFrames.at(-1), {
       type: 'control_response',
       response: { subtype: 'success', request_id: 'cli-req-1', response: { behavior: 'allow', updatedInput: { command: 'ls' }, toolUseID: 'toolu-1' } },
@@ -384,6 +402,8 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
       response: { subtype: 'success', request_id: 'cli-req-3', response: { behavior: 'allow', updatedInput: { file: 'x.ts' }, toolUseID: 'toolu-3' } },
     });
 
+    mock.emitFrame({ type: 'result', subtype: 'success', is_error: false });
+    assert.equal(autoHandle.getState().state, 'idle');
     const errPrompt = autoHandle.sendPrompt({ turnId: 't-err', text: 'Fail me' });
     mock.emitFrame({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Quota exceeded' });
     await assert.rejects(() => errPrompt, /Quota exceeded/);

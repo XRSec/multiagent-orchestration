@@ -10,7 +10,10 @@ import { asNumber, asOptString, asString, parseJson, type SqlRow } from '../db/s
 import type { ExtendedAppendBlackboardEntryInput, ExtendedBlackboardEntryRecord } from './group-blackboard-store.ts';
 import type { BlackboardEntryPayload, BlackboardPageResult, GroupAffairsSnapshot, GroupWorkflowSnapshot } from './types.ts';
 
+import { addEntryScope, normalizeThreadId } from './thread-scope-helpers.ts';
+
 export interface PageEntriesOptions {
+  readonly threadId?: string | null;
   readonly cursor?: number;
   readonly limit?: number;
   readonly includeArchived?: boolean;
@@ -46,7 +49,7 @@ function normalizeSubIndex(value: unknown): number {
 export function mapEntryRow(row: SqlRow): ExtendedBlackboardEntryRecord {
   const payload = parseEntryPayload(row.payload_json);
   return {
-    id: asString(row.id), conversationId: asString(row.conversation_id), entrySeq: asNumber(row.entry_seq),
+    id: asString(row.id), conversationId: asString(row.conversation_id), threadId: optStr(row.thread_id), entrySeq: asNumber(row.entry_seq),
     actorId: asString(row.actor_id), summary: asString(row.summary), rawMessageId: optStr(row.raw_message_id),
     rawBytes: asNumber(row.raw_bytes), touchedFiles: parseJson<string[]>(row.touched_files_json, []),
     archived: asNumber(row.archived) === 1, createdAt: asString(row.created_at),
@@ -65,7 +68,7 @@ export function prepareAppendEntryParams(
   const payloadJson = input.payload ? JSON.stringify(input.payload) : null;
   const topic = input.topic ?? input.payload?.topic ?? null;
   const values: SQLInputValue[] = [
-    id, input.conversationId, entrySeq, input.actorId, input.summary,
+    id, input.conversationId, normalizeThreadId(input.threadId), entrySeq, input.actorId, input.summary,
     orNull(input.cwd), orNull(input.fact), orNull(input.inferredIntent),
     orNull(input.rawMessageId), orDefault(input.rawBytes, 0),
     JSON.stringify(orDefault(input.touchedFiles, [])),
@@ -80,6 +83,7 @@ export function buildPageEntriesQuery(conversationId: string, options?: PageEntr
   const dir = isAsc ? 'ASC' : 'DESC';
   const clauses = options?.includeArchived ? ['conversation_id = ?'] : ['conversation_id = ?', 'archived = 0'];
   const baseArgs: SQLInputValue[] = [conversationId];
+  addEntryScope(clauses, baseArgs, options);
   const pageClauses = [...clauses];
   const pageArgs = [...baseArgs];
   if (options?.cursor !== undefined) {

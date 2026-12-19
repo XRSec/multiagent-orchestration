@@ -5,63 +5,19 @@
  * Prerequisites: ../../types/index.ts.
  */
 import type {
-  ImageAttachment,
   SideQuestionAttachmentMeta,
   SideQuestionResult,
   SideQuestionToolStep,
 } from '../../types/index.ts';
 
-export const BTW_STORAGE_KEY = 'mbot' + '.btw.v2';
+import { MAX_BTW_SESSIONS, newSession, projectSessions, sessionTitle, type BtwSession, type BtwConversationState } from './btwSessionModel.ts';
+export { EMPTY_BTW_CONVERSATION_STATE, type BtwConversationState } from './btwSessionModel.ts';
+export const BTW_STORAGE_KEY = 'mbot' + '.btw.v3';
+export const BTW_V2_STORAGE_KEY = 'mbot' + '.btw.v2';
 export const LEGACY_BTW_STORAGE_KEY = 'mbot' + '.btwSideQuestions.v1';
 export const MAX_BTW_CONVS = 24;
 export const MAX_BTW_ITEMS_PER_CONV = 20;
 export const MAX_BTW_HISTORY_ITEMS = 12;
-
-export interface BtwConversationState {
-  readonly items: readonly SideQuestionResult[];
-  readonly loading: boolean;
-  readonly pendingQuestion: string | null;
-  readonly pendingAttachments?: readonly ImageAttachment[];
-  readonly pendingQuote?: string | null;
-  readonly streamingAnswer: string;
-  readonly streamingModel: string | null;
-  readonly streamingToolSteps: readonly SideQuestionToolStep[];
-  readonly startedAtMs: number | null;
-  readonly failedQuestion: string | null;
-  readonly failedAttachments?: readonly ImageAttachment[];
-  readonly selectedModel: string | null;
-  readonly readOnlyToolsEnabled: boolean;
-  readonly error: string | null;
-}
-
-export const EMPTY_BTW_CONVERSATION_STATE: BtwConversationState = {
-  items: [],
-  loading: false,
-  pendingQuestion: null,
-  pendingAttachments: [],
-  pendingQuote: null,
-  streamingAnswer: '',
-  streamingModel: null,
-  streamingToolSteps: [],
-  startedAtMs: null,
-  failedQuestion: null,
-  failedAttachments: [],
-  selectedModel: null,
-  readOnlyToolsEnabled: false,
-  error: null,
-};
-
-interface PersistedBtwConvEntry {
-  readonly items: readonly SideQuestionResult[];
-  readonly selectedModel?: string | null;
-  readonly readOnlyToolsEnabled?: boolean;
-}
-
-interface PersistedBtwStoreV2 {
-  readonly version: 2;
-  readonly order: readonly string[];
-  readonly byConv: Readonly<Record<string, PersistedBtwConvEntry>>;
-}
 
 const DATA_URL_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{16,}/g;
 
@@ -154,105 +110,96 @@ function sanitizeItemsArray(raw: unknown): SideQuestionResult[] {
   return raw.filter(isValidSideQuestionResult).slice(-MAX_BTW_ITEMS_PER_CONV).map(sanitizeItemForPersist);
 }
 
-function parseV2Payload(parsed: Record<string, unknown>): { byConv: Record<string, BtwConversationState>; order: string[] } {
-  const rawByConv = parsed.byConv;
-  if (!rawByConv || typeof rawByConv !== 'object' || Array.isArray(rawByConv)) return { byConv: {}, order: [] };
-  const rawOrder = Array.isArray(parsed.order)
-    ? parsed.order.filter((id): id is string => typeof id === 'string')
-    : Object.keys(rawByConv);
-  const dedupedOrder = Array.from(new Set(rawOrder)).filter((id) => id in (rawByConv as Record<string, unknown>));
-  const byConv: Record<string, BtwConversationState> = {};
-  const finalOrder: string[] = [];
-  for (const convId of dedupedOrder.slice(-MAX_BTW_CONVS)) {
-    const entry = (rawByConv as Record<string, unknown>)[convId];
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const obj = entry as Record<string, unknown>;
-    const items = sanitizeItemsArray(obj.items);
-    const selectedModel = typeof obj.selectedModel === 'string' && obj.selectedModel.trim() ? obj.selectedModel.trim() : null;
-    const readOnlyToolsEnabled = obj.readOnlyToolsEnabled === true;
-    if (items.length === 0 && !selectedModel && !readOnlyToolsEnabled) continue;
-    byConv[convId] = { ...EMPTY_BTW_CONVERSATION_STATE, items, selectedModel, readOnlyToolsEnabled };
-    finalOrder.push(convId);
-  }
-  return { byConv, order: finalOrder };
+type StoredState = { byConv: Record<string, BtwConversationState>; order: string[] };
+
+function object(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
 }
 
-function parseLegacyV1Payload(parsed: Record<string, unknown>): { byConv: Record<string, BtwConversationState>; order: string[] } {
-  const byConv: Record<string, BtwConversationState> = {};
-  const order: string[] = [];
-  for (const [convId, list] of Object.entries(parsed).slice(-MAX_BTW_CONVS)) {
-    const items = sanitizeItemsArray(list);
-    if (items.length === 0) continue;
-    byConv[convId] = { ...EMPTY_BTW_CONVERSATION_STATE, items };
-    order.push(convId);
-  }
-  return { byConv, order };
+function storedString(value: unknown) { return typeof value === 'string' ? value.trim() : ''; }
+function storedTime(value: unknown, fallback: string) {
+  const ms = Date.parse(storedString(value));
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : fallback;
 }
 
-export function readStoredBtwState(): { byConv: Record<string, BtwConversationState>; order: string[] } {
+function restoreSession(data: Record<string, unknown>): BtwSession {
+  const items = sanitizeItemsArray(data.items);
+  const base = newSession();
+  const createdAt = storedTime(data.createdAt ?? items[0]?.createdAt, base.createdAt);
+  const updatedAt = storedTime(data.updatedAt ?? items.at(-1)?.createdAt, createdAt);
+  return {
+    ...base, id: storedString(data.id) || base.id, createdAt, updatedAt, items,
+    title: stripDataUrls(storedString(data.title)) || sessionTitle(items[0]?.question ?? ''),
+    selectedModel: storedString(data.selectedModel) || null, readOnlyToolsEnabled: data.readOnlyToolsEnabled === true,
+  };
+}
+
+function restoreConversation(raw: unknown): BtwConversationState | undefined {
+  const data = Array.isArray(raw) ? { items: raw } as Record<string, unknown> : object(raw);
+  if (!data) return;
+  const records = Array.isArray(data.sessions) ? data.sessions : [data];
+  const sessions = new Map<string, BtwSession>();
+  for (const rawSession of records) {
+    const record = object(rawSession);
+    if (!record) continue;
+    const session = restoreSession(record);
+    sessions.set(session.id, session);
+    if (sessions.size === MAX_BTW_SESSIONS) break;
+  }
+  if (sessions.size) return projectSessions([...sessions.values()], storedString(data.activeSessionId));
+}
+
+function parseStored(raw: string, legacy: boolean): StoredState | undefined {
+  const parsed = object(JSON.parse(raw));
+  if (!parsed) return;
+  const entries = legacy ? parsed : object(parsed.byConv);
+  if (!entries) return;
+  const order = Array.isArray(parsed.order) ? parsed.order.filter(id => typeof id === 'string') : [];
+  const ids = [...new Set([...Object.keys(entries).filter(id => !order.includes(id)), ...order])];
+  const result: StoredState = { byConv: {}, order: [] };
+  for (const id of ids.slice(-MAX_BTW_CONVS)) {
+    const restored = restoreConversation(entries[id]);
+    if (restored) { result.byConv[id] = restored; result.order.push(id); }
+  }
+  return result;
+}
+
+export function readStoredBtwState(): StoredState {
   const local = resolveWebStorage('localStorage');
-  if (local) {
+  const sources = [[local, BTW_STORAGE_KEY], [local, BTW_V2_STORAGE_KEY],
+    [resolveWebStorage('sessionStorage'), LEGACY_BTW_STORAGE_KEY]] as const;
+  for (const [storage, key] of sources) {
     try {
-      const raw = local.getItem(BTW_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return parseV2Payload(parsed as Record<string, unknown>);
-        }
-      }
-    } catch {
-      return { byConv: {}, order: [] };
-    }
+      const raw = storage?.getItem(key);
+      if (!raw) continue;
+      const state = parseStored(raw, key === LEGACY_BTW_STORAGE_KEY);
+      if (!state) continue;
+      if (key !== BTW_STORAGE_KEY && writeStoredBtwState(state.byConv, state.order)) storage?.removeItem(key);
+      return state;
+    } catch { /* Try the previous format when local storage is malformed or inaccessible. */ }
   }
-  const session = resolveWebStorage('sessionStorage');
-  if (!session) return { byConv: {}, order: [] };
-  try {
-    const legacyRaw = session.getItem(LEGACY_BTW_STORAGE_KEY);
-    if (!legacyRaw) return { byConv: {}, order: [] };
-    const parsed = JSON.parse(legacyRaw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { byConv: {}, order: [] };
-    const migrated = parseLegacyV1Payload(parsed as Record<string, unknown>);
-    if (migrated.order.length > 0) writeStoredBtwState(migrated.byConv, migrated.order);
-    session.removeItem(LEGACY_BTW_STORAGE_KEY);
-    return migrated;
-  } catch {
-    return { byConv: {}, order: [] };
-  }
+  return { byConv: {}, order: [] };
 }
 
-export function writeStoredBtwState(
-  byConv: Readonly<Record<string, BtwConversationState>>,
-  order: readonly string[],
-): void {
+function persistSession(session: BtwSession) {
+  const { id, createdAt, updatedAt, selectedModel, readOnlyToolsEnabled } = session;
+  return { id, createdAt, updatedAt, selectedModel, readOnlyToolsEnabled, title: stripDataUrls(session.title),
+    items: session.items.slice(-MAX_BTW_ITEMS_PER_CONV).map(sanitizeItemForPersist) };
+}
+
+export function writeStoredBtwState(byConv: Readonly<Record<string, BtwConversationState>>, order: readonly string[]): boolean {
   const local = resolveWebStorage('localStorage');
-  if (!local) return;
+  if (!local) return false;
   try {
-    const serializable: Record<string, PersistedBtwConvEntry> = {};
-    const orderedKeys = Array.from(new Set([...order, ...Object.keys(byConv)]));
-    const activeOrder: string[] = [];
-    for (const convId of orderedKeys) {
-      const st = byConv[convId];
-      if (!st) continue;
-      if (st.items.length === 0 && !st.selectedModel && !st.readOnlyToolsEnabled) continue;
-      activeOrder.push(convId);
-    }
-    const cappedOrder = activeOrder.slice(-MAX_BTW_CONVS);
-    for (const convId of cappedOrder) {
-      const st = byConv[convId]!;
-      serializable[convId] = {
-        items: st.items.slice(-MAX_BTW_ITEMS_PER_CONV).map(sanitizeItemForPersist),
-        ...(st.selectedModel ? { selectedModel: st.selectedModel } : {}),
-        ...(st.readOnlyToolsEnabled ? { readOnlyToolsEnabled: true } : {}),
-      };
-    }
-    if (cappedOrder.length === 0) local.removeItem(BTW_STORAGE_KEY);
-    else {
-      const payload: PersistedBtwStoreV2 = { version: 2, order: cappedOrder, byConv: serializable };
-      local.setItem(BTW_STORAGE_KEY, JSON.stringify(payload));
-    }
-  } catch {
-    // Ignore storage quota or restricted private browsing errors.
-  }
+    const active = order.filter(id => byConv[id]?.sessions.length).slice(-MAX_BTW_CONVS);
+    const payload = Object.fromEntries(active.map(id => [id, {
+      activeSessionId: byConv[id].activeSessionId, sessions: byConv[id].sessions.map(persistSession),
+    }]));
+    if (!active.length) local.removeItem(BTW_STORAGE_KEY);
+    else local.setItem(BTW_STORAGE_KEY, JSON.stringify({ version: 3, order: active, byConv: payload }));
+    return true;
+  } catch { return false; }
 }
 
 export function applyConvLru(
@@ -264,8 +211,9 @@ export function applyConvLru(
   const byConv: Record<string, BtwConversationState> = { ...prevByConv, [conversationId]: nextConv };
   const order = [...prevOrder.filter((id) => id !== conversationId && id in byConv), conversationId];
   while (order.length > MAX_BTW_CONVS) {
-    const evictIdx = order.findIndex((id) => id !== conversationId && !byConv[id]?.loading);
-    const targetIdx = evictIdx >= 0 ? evictIdx : 0;
+    const evictIdx = order.findIndex((id) => id !== conversationId && !byConv[id]?.sessions.some(s => s.loading));
+    if (evictIdx < 0) break;
+    const targetIdx = evictIdx;
     const evictedId = order[targetIdx];
     order.splice(targetIdx, 1);
     if (evictedId) delete byConv[evictedId];

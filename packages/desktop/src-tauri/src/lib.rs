@@ -30,6 +30,8 @@ mod macos_notch_views;
 #[cfg(desktop)]
 mod macos_notif;
 #[cfg(desktop)]
+mod macos_notification_activation;
+#[cfg(desktop)]
 mod macos_sound;
 #[cfg(mobile)]
 mod mobile_stubs;
@@ -46,8 +48,8 @@ mod window_geometry;
 mod desktop_runtime {
     use crate::commands::{self, AppState};
     use crate::{
-        app_menu, daemon_supervisor, deep_link, macos_accel, macos_notch, quit_policy, tray,
-        window_geometry,
+        app_menu, daemon_supervisor, deep_link, macos_accel, macos_notch, macos_notif,
+        macos_notification_activation, quit_policy, tray, window_geometry,
     };
     use std::sync::atomic::Ordering;
     #[cfg(target_os = "macos")]
@@ -151,6 +153,11 @@ mod desktop_runtime {
                     macos_accel::configure_native_window_acceleration(&window);
                 }
                 macos_notch::init_notch_island(app.handle(), cfg.notch_island_enabled);
+                if !macos_notification_activation::install_notification_delegate(app.handle())
+                    && macos_notif::has_app_bundle()
+                {
+                    eprintln!("[mbot-desktop] Failed to verify UNUserNotificationCenterDelegate ownership.");
+                }
                 deep_link::handle_startup_args(app.handle(), std::env::args());
                 spawn_startup_probe(app.handle().clone());
                 Ok(())
@@ -183,6 +190,7 @@ mod desktop_runtime {
                 commands::restart_daemon,
                 commands::restart_broker,
                 commands::show_native_notification,
+                commands::consume_pending_notification_activations,
                 commands::set_notch_island_enabled,
                 commands::show_notch_notification,
                 commands::sync_notch_recent_conversations,

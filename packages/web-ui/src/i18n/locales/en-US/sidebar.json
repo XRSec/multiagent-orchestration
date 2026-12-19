@@ -492,6 +492,7 @@
     "unimportedBadgeAria": "{{count}} unimported external session(s)",
     "itemCountAria": "{{count}} item(s)",
     "newChat": "New Chat",
+    "findInChat": "Find in Chat",
     "partnersHub": "Partners & Capabilities",
     "navAria": "Primary workbench navigation"
   }

@@ -1,5 +1,5 @@
 /**
- * Purpose: 3-Layer Sandwich Handoff Packet builder and prompt formatter for 250K / manual session epoch rollovers.
+ * Purpose: 3-Layer Sandwich Handoff Packet builder and prompt formatter for adaptive and manual session epoch rollovers.
  * Context: Hydrates Epoch N+1 Turn 0 with L1 verbatim G/S/U pins, L1.5 active affairs/workflow, L2 milestones, and L3 tail turns.
  * Exports/Usage: Export EPOCH_HANDOFF_MAX_L2_MILESTONES, EPOCH_HANDOFF_MAX_L3_TURN_CHARS, EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS, EpochHandoffTurn, EpochHandoffPacket, BuildEpochHandoffInput, buildEpochHandoffPacket, formatEpochHandoffPrompt.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./affair-handoff-helper.ts, ./companion-distiller.ts, and ./types.ts.
@@ -10,8 +10,8 @@ import type { BlackboardDigestRecord, BlackboardEntryRecord } from './types.ts';
 import type { GroupAffairsSnapshot, GroupWorkflowSnapshot } from './workflow-types.ts';
 
 export const EPOCH_HANDOFF_MAX_L2_MILESTONES = 20;
-export const EPOCH_HANDOFF_MAX_L3_TURN_CHARS = 1_200;
-export const EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS = 5_000;
+export const EPOCH_HANDOFF_MAX_L3_TURN_CHARS = 2_400;
+export const EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS = 12_000;
 const L3_TRUNCATION_MARKER = '\n[...truncated; use tools.board_raw({ entrySeq }) or raw_message_id for full text...]\n';
 
 export interface EpochHandoffTurn {
@@ -29,6 +29,7 @@ export interface EpochHandoffPacket {
   readonly l15ActiveAffairs?: readonly string[];
   readonly l15ActiveWorkflow?: string | null;
   readonly l2Milestones: readonly string[];
+  readonly recentTouchedFiles?: readonly string[];
   readonly l3TailVerbatimTurns: readonly EpochHandoffTurn[];
 }
 
@@ -39,6 +40,8 @@ export interface BuildEpochHandoffInput {
   readonly l1VerbatimPins?: readonly string[];
   readonly l15ActiveAffairs?: readonly string[];
   readonly l15ActiveWorkflow?: string | null;
+  readonly threadId?: string | null;
+  readonly fileEntries?: readonly BlackboardEntryRecord[];
   readonly entries?: readonly BlackboardEntryRecord[];
   readonly l2Milestones?: readonly string[];
   readonly recentTurns?: readonly EpochHandoffTurn[];
@@ -128,8 +131,27 @@ function buildL3TailTurns(input: BuildEpochHandoffInput): readonly EpochHandoffT
   }));
 }
 
+function validFile(file: string): boolean {
+  return file.length > 0 && !/[\r\n]/.test(file);
+}
+
+function recentFiles(input: BuildEpochHandoffInput): string[] {
+  const files = new Set<string>();
+  const entries = [...(input.fileEntries ?? input.entries ?? [])].sort((a, b) => b.entrySeq - a.entrySeq);
+  for (const entry of entries) {
+    if ((entry.threadId ?? null) !== (input.threadId?.trim() || null)) continue;
+    for (const path of entry.touchedFiles) {
+      const file = path.trim();
+      if (validFile(file)) files.add(file);
+      if (files.size === 8) return [...files];
+    }
+  }
+  return [...files];
+}
+
 export function buildEpochHandoffPacket(input: BuildEpochHandoffInput): EpochHandoffPacket {
   const l15 = resolveL15Data(input);
+  const recentTouchedFiles = recentFiles(input);
   return {
     version: 1,
     epochNo: input.epochNo,
@@ -138,6 +160,7 @@ export function buildEpochHandoffPacket(input: BuildEpochHandoffInput): EpochHan
     l15ActiveAffairs: l15.l15ActiveAffairs,
     l15ActiveWorkflow: l15.l15ActiveWorkflow,
     l2Milestones: buildL2Milestones(input),
+    ...(recentTouchedFiles.length ? { recentTouchedFiles } : {}),
     l3TailVerbatimTurns: buildL3TailTurns(input),
   };
 }
@@ -170,6 +193,7 @@ export function formatEpochHandoffPrompt(packet: EpochHandoffPacket): string {
     '## L2 Distilled Milestones (E-<seq>)',
     ...(packet.l2Milestones.length === 0 ? ['- (none)'] : packet.l2Milestones.map((m) => `- ${m}`)),
     '',
+    ...(packet.recentTouchedFiles?.length ? ['## Recent Touched Files', ...packet.recentTouchedFiles.map((file) => `- ${file}`), ''] : []),
     '## L3 Tail Verbatim Window',
     ...formatTurnsBlock(packet.l3TailVerbatimTurns),
     '</epoch_handoff>',

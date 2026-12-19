@@ -17,7 +17,8 @@ import type {
   ResolvedMcpGrant,
   SessionLeasePolicy,
 } from '@multiagent/agent-bridge/contracts';
-import { EPOCH_HARD_ROLLOVER_TOKENS } from '../blackboard/companion-distiller.ts';
+import { effectiveEpochTokens, resolveEpochRolloverPolicy, type ClaudeRolloverProfile } from './epoch-rollover-policy.ts';
+import type { EpochRolloverRuntime } from './epoch-rollover-runtime.ts';
 import { EpochStore } from '../blackboard/epoch-store.ts';
 import type { GroupBlackboardStore } from '../blackboard/index.ts';
 import type {
@@ -72,6 +73,7 @@ function resolveCachedFallbackDecision(
 }
 
 export interface EvaluatePartnerSessionLeaseInput {
+  readonly threadId?: string | null;
   readonly blackboardStore: GroupBlackboardStore;
   readonly conversationId: string;
   readonly partnerId: string;
@@ -83,6 +85,10 @@ export interface EvaluatePartnerSessionLeaseInput {
   readonly permissionPolicy?: PermissionPolicy;
   readonly modelOverride?: string;
   readonly leasePolicy?: Partial<SessionLeasePolicy>;
+  readonly rollover?: EpochRolloverRuntime;
+  readonly reportedContextWindow?: number;
+  readonly providerMaxContextTokens?: number | string;
+  readonly rolloverProfile?: ClaudeRolloverProfile;
   readonly isMultiMemberGroup?: boolean;
   readonly allowIdleRollover?: boolean;
   readonly nowMs?: number;
@@ -100,36 +106,29 @@ function resolveKnownRuntimeSha(input: EvaluatePartnerSessionLeaseInput): string
 
 function resolveLeaseEvaluationPolicy(
   input: EvaluatePartnerSessionLeaseInput,
-  hasPriorContext: boolean,
+  effectiveTokens: number,
 ): Partial<SessionLeasePolicy> {
-  const allowIdle = (input.allowIdleRollover ?? Boolean(input.isMultiMemberGroup)) && hasPriorContext;
-  const defaultIdleMs = allowIdle ? GEMINI_CACHE_HOT_LEASE_IDLE_MS : Number.MAX_SAFE_INTEGER;
+  const target = { ...input, modelId: input.modelOverride };
+  const limits = input.rollover?.resolve(target, input.reportedContextWindow) ?? resolveEpochRolloverPolicy(target);
+  const minimum = input.leasePolicy?.idleRolloverMinTokens ?? limits.idleRolloverMinTokens;
+  const enabled = input.allowIdleRollover ?? Boolean(input.isMultiMemberGroup || input.leasePolicy?.hotLeaseIdleMs);
+  const idle = enabled && effectiveTokens >= minimum && effectiveTokens > 0;
   return {
-    tokenWatermark: input.leasePolicy?.tokenWatermark ?? EPOCH_HARD_ROLLOVER_TOKENS,
-    hotLeaseIdleMs: input.leasePolicy?.hotLeaseIdleMs ?? defaultIdleMs,
+    tokenWatermark: input.leasePolicy?.tokenWatermark ?? limits.hardRolloverTokens,
+    hotLeaseIdleMs: idle ? input.leasePolicy?.hotLeaseIdleMs ?? GEMINI_CACHE_HOT_LEASE_IDLE_MS : Number.MAX_SAFE_INTEGER,
   };
 }
 
-function resolveEffectiveLeaseTokens(
-  activeEpoch: { readonly contextTokens: number } | undefined,
-  cursorEstimatedTokens: number | undefined,
-): number {
-  const cursorTokens = cursorEstimatedTokens ?? 0;
-  if (!activeEpoch) return cursorTokens;
-  return activeEpoch.contextTokens === 0 ? 0 : Math.max(cursorTokens, activeEpoch.contextTokens);
-}
-
 export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseInput): PartnerLeaseDecision {
-  const groupEpoch = input.blackboardStore.getGroupLeaseEpoch(input.conversationId);
-  const cursor = input.blackboardStore.getCursor(input.conversationId, input.partnerId);
+  const groupEpoch = input.blackboardStore.getGroupLeaseEpoch(input.conversationId, input.threadId);
+  const cursor = input.blackboardStore.getCursor(input.conversationId, input.partnerId, input.threadId);
 
   if (cursor && cursor.leaseEpoch < groupEpoch) {
     return { action: 'rotate_lease', reason: 'compact_epoch_bump', nextLeaseEpoch: groupEpoch, forceFresh: true };
   }
 
-  const activeEpoch = new EpochStore(input.blackboardStore.db).getActiveEpoch(input.conversationId, input.partnerId);
-  const effectiveTokens = resolveEffectiveLeaseTokens(activeEpoch, cursor?.estimatedTokens);
-  const hasPriorContext = effectiveTokens > 0;
+  const activeEpoch = new EpochStore(input.blackboardStore.db).getActiveEpoch(input.conversationId, input.partnerId, input.threadId);
+  const effectiveTokens = effectiveEpochTokens(activeEpoch?.contextTokens, cursor?.estimatedTokens);
   const leaseDecision = evaluateSessionLease({
     state: {
       leaseEpoch: cursor?.leaseEpoch ?? groupEpoch,
@@ -139,7 +138,7 @@ export function evaluatePartnerSessionLease(input: EvaluatePartnerSessionLeaseIn
     },
     nowMs: input.nowMs ?? Date.now(),
     currentRuntimeEpochSha256: input.currentRuntimeEpochSha256,
-    policy: resolveLeaseEvaluationPolicy(input, hasPriorContext),
+    policy: resolveLeaseEvaluationPolicy(input, effectiveTokens),
   });
 
   if (leaseDecision.action === 'SUPERSEDE') {
@@ -182,6 +181,10 @@ export function injectRuntimeMcpGrant(
   };
 }
 
+function shouldUseArtifactDefault(enabled: boolean, hasPrompt: boolean) {
+  return enabled && !hasPrompt;
+}
+
 function resolveAgentModeFlags(
   artifact: CompiledPartnerArtifact,
   launchSpec: Partial<SessionLaunchSpec> | undefined,
@@ -189,9 +192,9 @@ function resolveAgentModeFlags(
 ) {
   const hasCompiledPrompt = artifact.subagentSpec.systemPrompt.trim().length > 0;
   const useArtifactDefaultAgent = artifact.useDefaultAgent ?? false;
-  const fallbackMode = launchSpec?.useDefaultAgent || (useArtifactDefaultAgent && !hasCompiledPrompt) ? 'main-agent' : 'custom-partner';
+  const fallbackMode = launchSpec?.useDefaultAgent || shouldUseArtifactDefault(useArtifactDefaultAgent, hasCompiledPrompt) ? 'main-agent' : 'custom-partner';
   const sessionMode = convConfig?.agentMode ?? fallbackMode;
-  const fallbackUseDefault = launchSpec?.useDefaultAgent ?? (hasCompiledPrompt ? false : useArtifactDefaultAgent);
+  const fallbackUseDefault = launchSpec?.useDefaultAgent ?? shouldUseArtifactDefault(useArtifactDefaultAgent, hasCompiledPrompt);
   const useDefaultAgent = sessionMode === 'main-agent' ? true : fallbackUseDefault;
   return { sessionMode, useDefaultAgent };
 }
@@ -203,13 +206,21 @@ function resolveSessionParamOverrides(opts: {
   convConfig?: ConversationRuntimeConfig;
   partnerRecord?: RegisteredPartnerRecord;
 }) {
-  const { artifact, launchSpec, permissionPolicy, convConfig, partnerRecord } = opts;
+  const { artifact, launchSpec, convConfig, partnerRecord } = opts;
   const modelOverride = convConfig?.modelOverride ?? launchSpec?.modelOverride ?? partnerRecord?.defaultModel ?? artifact.harnessModel;
+  return { modelOverride, ...resolveEffortOverrides(convConfig, partnerRecord), permissionMode: resolvePermissionOverride(opts) };
+}
+
+function resolveEffortOverrides(convConfig?: ConversationRuntimeConfig, partnerRecord?: RegisteredPartnerRecord) {
   const effortLevel = convConfig?.effortLevel ?? partnerRecord?.defaultEffort;
   const ultracode = convConfig?.ultracode ?? partnerRecord?.ultracode;
+  return { effortLevel, ultracode };
+}
+
+function resolvePermissionOverride({ permissionPolicy, convConfig, partnerRecord }: Parameters<typeof resolveSessionParamOverrides>[0]) {
   const policyDefault = permissionPolicy === 'auto-allow' ? 'bypass' : undefined;
   const permissionMode = convConfig?.permissionMode ?? partnerRecord?.defaultPermissionMode ?? policyDefault;
-  return { modelOverride, effortLevel, ultracode, permissionMode };
+  return permissionMode;
 }
 
 function resolveScopeSessionModes(opts: {
@@ -235,7 +246,7 @@ function pickTruthyFields(entries: ReadonlyArray<readonly [string, unknown]>): R
 
 function resolveForkSessionFields(
   resumeExternalSessionId: string | undefined,
-  launchOverride?: { forkSession?: boolean; forkAtMessageId?: string },
+  launchOverride?: { forkSession?: boolean; forkExternalSessionId?: string; forkAtMessageId?: string },
 ): Pick<Partial<OpenPartnerSessionRequest>, 'forkSession' | 'forkAtMessageId'> {
   if (!resumeExternalSessionId) return {};
   const forkSession = launchOverride?.forkSession;
@@ -247,7 +258,7 @@ function resolveForkSessionFields(
 }
 
 function buildOptionalScopeSessionFields(opts: {
-  input: { sessionName?: string; launchOverride?: { appDataDir?: string; forkSession?: boolean; forkAtMessageId?: string } };
+  input: { sessionName?: string; launchOverride?: { appDataDir?: string; forkSession?: boolean; forkExternalSessionId?: string; forkAtMessageId?: string } };
   sessionName?: string;
   resumeExternalSessionId: string | undefined;
   permissionPolicy: PermissionPolicy | undefined;
@@ -336,7 +347,7 @@ export function buildScopeSessionRequest(opts: {
     partnerId: string;
     cwd: string;
     readonly sessionName?: string;
-    launchOverride?: { appDataDir?: string; forkSession?: boolean; forkAtMessageId?: string };
+    launchOverride?: { appDataDir?: string; forkSession?: boolean; forkExternalSessionId?: string; forkAtMessageId?: string };
   };
   readonly sessionName?: string;
   readonly conversationMeta?: Record<string, unknown>;
@@ -362,6 +373,7 @@ export function buildScopeSessionRequest(opts: {
     artifact,
     cwd: expandedCwd,
     resumeExternalSessionId: opts.resumeExternalSessionId,
+    ...reservedClaudeForkId(artifact.harness, optional.forkSession, opts.input.launchOverride?.forkExternalSessionId),
     sessionMode: modes.sessionMode,
     ...(modes.useDefaultAgent !== undefined ? { useDefaultAgent: modes.useDefaultAgent } : {}),
     ...(modes.modelOverride ? { modelOverride: modes.modelOverride } : {}),
@@ -370,4 +382,9 @@ export function buildScopeSessionRequest(opts: {
     ...(modes.permissionMode ? { permissionMode: modes.permissionMode } : {}),
     ...optional,
   };
+}
+
+// The broker must bind a distinct fork before the CLI emits its first system/init frame.
+function reservedClaudeForkId(harness: HarnessId, forkSession?: boolean, forkExternalSessionId?: string) {
+  return harness === 'claude-code' && forkSession && forkExternalSessionId ? { forkExternalSessionId } : {};
 }

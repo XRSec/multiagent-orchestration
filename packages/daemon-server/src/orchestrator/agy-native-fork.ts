@@ -135,6 +135,14 @@ async function executeLiveHandleAgyFork(
   return { externalSessionId: forkRes.externalSessionId, agyAccountId };
 }
 
+function supportsRequestedFork(caps: { supportsNativeFork?: boolean; supportsTurnLevelFork?: boolean } | undefined, anchor?: string) {
+  return caps?.supportsNativeFork !== false && !(anchor && caps?.supportsTurnLevelFork === false);
+}
+
+function isSingleAgy(conv: ConversationRecord) {
+  return conv.members.length === 1 && conv.members[0].harness === 'agy';
+}
+
 async function executePersistedAgyFork(
   input: NativeAgyForkInput,
   persisted: PartnerScopeSessionRecord,
@@ -153,10 +161,7 @@ async function executePersistedAgyFork(
     },
   });
   const caps = forkedPooled.handle.forkCapabilities;
-  const unsupported =
-    caps?.supportsNativeFork === false ||
-    Boolean(input.forkAtMessageId && caps?.supportsTurnLevelFork === false) ||
-    !forkedPooled.handle.externalSessionId;
+  const unsupported = !supportsRequestedFork(caps, input.forkAtMessageId) || !forkedPooled.handle.externalSessionId;
   if (unsupported) {
     await input.sessionPool.closeScopeSession(forkedPooled.scopeKey).catch(() => {});
     input.sessionPool.clearScopeExternalSessionBinding(input.targetConversationId, input.partnerId, 'agy', input.targetThreadId);
@@ -185,7 +190,7 @@ export async function tryNativeAgyForkForConversation(input: {
   store: DaemonSqliteStore;
   sessionPool: PartnerSessionPool;
 }): Promise<NativeAgyForkResult> {
-  if (input.source.members.length !== 1 || input.source.members[0].harness !== 'agy') {
+  if (!isSingleAgy(input.source)) {
     return { usedNativeFork: false, forkStrategy: 'epoch-handoff' };
   }
   const partnerId = input.source.members[0].partnerId;
@@ -236,7 +241,7 @@ export async function tryNativeAgyRewindFork(input: {
   store: DaemonSqliteStore;
   sessionPool: PartnerSessionPool;
 }): Promise<NativeAgyRewindForkResult> {
-  if (input.conversation.members.length !== 1 || input.conversation.members[0].harness !== 'agy') {
+  if (!isSingleAgy(input.conversation)) {
     return { usedNativeFork: false };
   }
   const partnerId = input.conversation.members[0].partnerId;
@@ -277,9 +282,11 @@ export function hydrateNativeForkEpochAndCursor(input: {
   partnerId: string;
   externalSessionId: string;
   latestEntrySeq: number;
+  harness?: 'agy' | 'claude-code';
 }): void {
-  const epoch = input.epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, input.latestEntrySeq, 'agy');
-  input.epochStore.updateEpochTokens(epoch.id, 0, input.externalSessionId, { reset: true }, 'agy');
+  const harness = input.harness ?? 'agy';
+  const epoch = input.epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, input.latestEntrySeq, harness);
+  input.epochStore.updateEpochTokens(epoch.id, 0, input.externalSessionId, { reset: true }, harness);
   const groupEpoch = input.blackboard.getGroupLeaseEpoch(input.conversationId);
   input.blackboard.upsertCursor({
     conversationId: input.conversationId,
@@ -294,16 +301,16 @@ export function hydrateNativeForkEpochAndCursor(input: {
 export function hydrateNativeRewindEpochAndCursor(input: {
   blackboard: GroupBlackboardStore;
   epochStore: EpochStore;
-  conversationId: string;
+  conversationId: string; threadId?: string | null;
   partnerId: string;
   externalSessionId: string;
 }): void {
-  const latestSeq = input.blackboard.listEntries(input.conversationId, { limit: 1, order: 'desc' })[0]?.entrySeq ?? 0;
-  const epoch = input.epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, latestSeq, 'agy');
+  const latestSeq = input.blackboard.listEntries(input.conversationId, { threadId: input.threadId, limit: 1, order: 'desc' })[0]?.entrySeq ?? 0;
+  const epoch = input.epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, latestSeq, 'agy', input.threadId);
   input.epochStore.updateEpochTokens(epoch.id, 0, input.externalSessionId, { reset: true }, 'agy');
-  const groupEpoch = input.blackboard.getGroupLeaseEpoch(input.conversationId);
+  const groupEpoch = input.blackboard.getGroupLeaseEpoch(input.conversationId, input.threadId);
   input.blackboard.upsertCursor({
-    conversationId: input.conversationId,
+    conversationId: input.conversationId, threadId: input.threadId,
     partnerId: input.partnerId,
     lastSeenEntrySeq: latestSeq,
     leaseEpoch: groupEpoch,

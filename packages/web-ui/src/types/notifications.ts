@@ -22,6 +22,7 @@ export interface NotificationRecord {
   readonly body: string;
   readonly conversationId?: string;
   readonly threadId?: string | null;
+  readonly messageId?: string;
   readonly partnerId?: string;
   readonly deepLink?: string;
   readonly createdAt: string;

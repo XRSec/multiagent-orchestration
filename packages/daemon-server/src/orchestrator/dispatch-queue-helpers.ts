@@ -4,25 +4,21 @@
  * Exports/Usage: Export pure dispatch helpers and prompt builders for ./dispatch-queue-service.ts.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../blackboard/dispatch-job-store.ts.
  */
-import { isMbotControlAuthorized, type DispatchHarnessOption, type DispatchJobInput, type ManageJobInput, type ReplyLeadStatus } from '@multiagent/agent-bridge';
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
+import { isPinnedModel, partnerTurn } from './dispatch-turn.ts';
+import { isMbotControlAuthorized, type DispatchJobInput, type ManageJobInput, type ReplyLeadStatus } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import {
-  findConflictingJobs,
-  normalizeLeasePaths,
-  type DispatchJobStore,
+  findConflictingJobs, normalizeDispatchThreadId, normalizeLeasePaths, type DispatchJobStore,
 } from '../blackboard/dispatch-job-store.ts';
 import type { ConversationRecord, ManagedHarnessRunRecord, SpawnManagedHarnessInput } from '../contracts.ts';
-import type {
-  DispatchJobMode,
-  DispatchJobRecord,
-  DispatchJobTargetKind,
-  WorkerQuestionRecord,
-} from '../contracts-dispatch.ts';
+import type { DispatchJobMode, DispatchJobRecord, DispatchJobTargetKind, WorkerQuestionRecord } from '../contracts-dispatch.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { ManagedHarnessManager } from './managed-harness-manager.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 
+type DispatchDependencies = { store: DaemonSqliteStore; sessionPool: PartnerSessionPool; jobStore: DispatchJobStore };
 const MAX_WAKE_SUMMARY_CHARS = 1_500;
 
 export interface DispatchCallerContext {
@@ -50,9 +46,12 @@ export function requireConversation(store: DaemonSqliteStore, conversationId: st
   return conv;
 }
 
+function isSoloDmCaller(conv: ConversationRecord, isMember: boolean, callerId: string): boolean {
+  return conv.kind === 'dm' && conv.members.length <= 1 && (isMember || callerId === 'default');
+}
+
 export function assertLeadAuthorized(
-  deps: { store: DaemonSqliteStore; sessionPool: PartnerSessionPool },
-  ctx: DispatchCallerContext,
+  deps: DispatchDependencies, ctx: DispatchCallerContext,
 ): ConversationRecord {
   const conv = requireConversation(deps.store, ctx.conversationId);
   if (ctx.isManagedChild === true) {
@@ -61,7 +60,7 @@ export function assertLeadAuthorized(
   const callerId = canonicalizePartnerId(ctx.partnerId);
   const member = conv.members.find((m) => m.partnerId === callerId);
   const isLeadMember = member?.role === 'lead';
-  const isSoloDm = conv.kind === 'dm' && conv.members.length <= 1 && (member !== undefined || callerId === 'default');
+  const isSoloDm = isSoloDmCaller(conv, member !== undefined, callerId);
   const controlEnabled = deps.sessionPool.registry.isPartnerControlEnabled(callerId)
     ?? deps.store.getPartner(callerId)?.mbotControlEnabled;
   const hasControl = isMbotControlAuthorized({
@@ -84,17 +83,34 @@ export function assertWorkerOrLeadAuthorized(
   const callerId = canonicalizePartnerId(ctx.partnerId);
   if (conv.members.some((m) => m.partnerId === callerId)) return conv;
   if (ctx.isManagedChild === true) return conv;
-  if (jobId) {
-    const job = deps.jobStore.getJob(jobId);
-    if (job && job.conversationId === conv.id) return conv;
+  const trimmedJobId = jobId?.trim();
+  if (trimmedJobId) {
+    const job = deps.jobStore.getJob(trimmedJobId);
+    if (job && job.conversationId === conv.id && (job.targetPartnerId === callerId || job.parentPartnerId === callerId)) {
+      return conv;
+    }
   }
   const hasJob = deps.jobStore.listJobs(conv.id).some((j) => j.targetPartnerId === callerId);
   if (hasJob) return conv;
   throw new Error(`[DISPATCH_FORBIDDEN] Caller "${ctx.partnerId}" is not a member or worker in conversation "${ctx.conversationId}".`);
 }
 
+export function assertCallerCanTargetJob(
+  conv: ConversationRecord,
+  ctx: DispatchCallerContext,
+  job: DispatchJobRecord,
+): void {
+  const callerId = canonicalizePartnerId(ctx.partnerId);
+  if (job.targetPartnerId === callerId || job.parentPartnerId === callerId) return;
+  if (conv.members.some((m) => m.partnerId === callerId && m.role === 'lead')) return;
+  if (ctx.isManagedChild === true && job.targetKind === 'subagent') return;
+  throw new Error(
+    `[DISPATCH_FORBIDDEN] Caller "${ctx.partnerId}" is not authorized to target dispatch job "${job.id}".`,
+  );
+}
+
 export function resolveDispatchTarget(
-  deps: { store: DaemonSqliteStore; sessionPool: PartnerSessionPool },
+  deps: DispatchDependencies,
   conv: ConversationRecord,
   callerPartnerId: string,
   rawTarget: string,
@@ -122,13 +138,12 @@ export function resolveLeadPartnerId(conv: ConversationRecord, job?: DispatchJob
 }
 
 export function resolveTargetPartnerHarness(
-  store: DaemonSqliteStore,
-  conv: ConversationRecord,
-  partnerId: string,
+  store: DaemonSqliteStore, conv: ConversationRecord, partnerId: string, parentHarness?: HarnessId, threadId?: string | null,
 ): HarnessId {
   const member = conv.members.find((m) => m.partnerId === partnerId);
   const partner = store.getPartner(partnerId);
-  return member?.harness ?? conv.runtimeConfig?.harness ?? partner?.defaultHarness ?? 'agy';
+  const preferred = threadId ? resolveScopedRuntimeConfig(store, conv.id, threadId)?.harness : isPinnedModel(partner?.defaultModel) ? undefined : parentHarness ?? conv.runtimeConfig?.harness;
+  return preferred ?? member?.harness ?? partner?.defaultHarness ?? 'agy';
 }
 
 export function computeEffectiveModeAndPaths(
@@ -145,11 +160,13 @@ export function isPartnerScopeBusy(
   activeJobsInConv: readonly DispatchJobRecord[],
   conversationId: string,
   partnerId: string,
+  threadId: string | null = null,
 ): boolean {
-  if (activeJobsInConv.some((j) => j.targetPartnerId === partnerId)) return true;
+  const canonicalThreadId = normalizeDispatchThreadId(threadId);
+  if (activeJobsInConv.some((j) => j.targetPartnerId === partnerId && (j.threadId?.trim() || null) === canonicalThreadId)) return true;
   return sessionPool
     .listConversationSessions(conversationId)
-    .some((s) => s.partnerId === partnerId && (s.activeTurn !== null || s.draining || s.handle.getState().state === 'running'));
+    .some((s) => s.partnerId === partnerId && (s.threadId?.trim() || null) === canonicalThreadId && (s.activeTurn !== null || s.draining || s.handle.getState().state === 'running'));
 }
 
 export function evaluateNewJobStatus(input: {
@@ -314,7 +331,7 @@ export function buildDispatchJobResponse(job: DispatchJobRecord): Record<string,
 
 export function buildSubagentSpawnInput(
   job: DispatchJobRecord,
-  opts?: { harness?: DispatchHarnessOption; model?: string },
+  opts?: DispatchJobRecord['launch'],
 ): SpawnManagedHarnessInput {
   return {
     parentConversationId: job.conversationId,
@@ -326,6 +343,7 @@ export function buildSubagentSpawnInput(
     prompt: buildSubagentDispatchPrompt(job),
     cwd: job.cwd,
     ...(opts?.harness ? { harness: opts.harness } : {}),
+    ...(opts?.permissionMode ? { permissionMode: opts.permissionMode } : {}),
     ...(opts?.model ? { model: opts.model } : {}),
     ...(job.affairKey ? { affairKey: job.affairKey } : {}),
     wait: false,
@@ -339,13 +357,14 @@ export function findActivePartnerSession(
   threadId: string | null,
   partnerId: string,
 ) {
+  const canonicalThreadId = normalizeDispatchThreadId(threadId);
   return sessionPool.listConversationSessions(conversationId).find(
-    (s) => s.partnerId === partnerId && (threadId === null || s.threadId === threadId),
+    (s) => s.partnerId === partnerId && (s.threadId?.trim() || null) === canonicalThreadId,
   );
 }
 
 export async function steerActiveDispatchHandle(
-  deps: { managedHarnessManager: ManagedHarnessManager; sessionPool: PartnerSessionPool },
+  deps: { managedHarnessManager: ManagedHarnessManager; sessionPool: PartnerSessionPool; jobStore: DispatchJobStore },
   job: DispatchJobRecord,
   text: string,
 ): Promise<'injected' | 'fallback_queued'> {
@@ -428,35 +447,44 @@ async function deliverAnswerToSubagent(
   return 'not_running';
 }
 
+function answerHarness(job?: DispatchJobRecord) { return job?.launch?.harness; }
+async function trySteerAnswer(
+  pooled: ReturnType<typeof findActivePartnerSession>, job: DispatchJobRecord | undefined, answerPrompt: string,
+  onFallbackQueued: (job: DispatchJobRecord, answerPrompt: string) => Promise<void>,
+) {
+  if (pooled && (pooled.activeTurn !== null || pooled.handle.getState().state === 'running')) {
+    const res = await pooled.handle.steer({ text: answerPrompt });
+    if (res.outcome === 'injected') return 'injected';
+    if (job) { await onFallbackQueued(job, answerPrompt); return 'fallback_queued'; }
+  }
+}
+
 async function deliverAnswerToPartner(
-  deps: { store: DaemonSqliteStore; sessionPool: PartnerSessionPool },
-  conv: ConversationRecord,
-  question: WorkerQuestionRecord,
+  deps: DispatchDependencies, conv: ConversationRecord, question: WorkerQuestionRecord,
   job: DispatchJobRecord | undefined,
   fallbackCwd: string,
   answerPrompt: string,
   onFallbackQueued: (job: DispatchJobRecord, answerPrompt: string) => Promise<void>,
 ): Promise<string> {
   const targetPartner = job?.targetPartnerId ?? question.fromPartnerId;
-  if (!conv.members.some((m) => m.partnerId === targetPartner)) return 'not_running';
+  const target = conv.members.find((m) => m.partnerId === targetPartner);
+  if (!target) return 'not_running';
   const pooled = findActivePartnerSession(deps.sessionPool, conv.id, question.threadId, targetPartner);
-  if (pooled && (pooled.activeTurn !== null || pooled.handle.getState().state === 'running')) {
-    const res = await pooled.handle.steer({ text: answerPrompt });
-    if (res.outcome === 'injected') return 'injected';
-    if (job) { await onFallbackQueued(job, answerPrompt); return 'fallback_queued'; }
-  }
+  const delivery = await trySteerAnswer(pooled, job, answerPrompt, onFallbackQueued);
+  if (delivery) return delivery;
   await deps.sessionPool.dispatchToScope({
     conversationId: conv.id, threadId: question.threadId, partnerId: targetPartner,
-    harness: resolveTargetPartnerHarness(deps.store, conv, targetPartner), cwd: job?.cwd ?? fallbackCwd,
+    ...(job ? partnerTurn(deps.jobStore, job) : {}),
+    harness: answerHarness(job) ?? resolveTargetPartnerHarness(deps.store, conv, targetPartner, undefined, question.threadId), cwd: job?.cwd ?? fallbackCwd,
     promptText: answerPrompt, deliveryMode: 'queue',
     provenance: { callerId: question.toLeadId, callerKind: 'lead', attested: true },
-    targetIsLead: conv.members.find((m) => m.partnerId === targetPartner)?.role === 'lead',
+    targetIsLead: target.role === 'lead',
   }).catch(() => undefined);
   return 'resumed';
 }
 
 export async function deliverLeadAnswerToWorker(
-  deps: { store: DaemonSqliteStore; managedHarnessManager: ManagedHarnessManager; sessionPool: PartnerSessionPool },
+  deps: { store: DaemonSqliteStore; managedHarnessManager: ManagedHarnessManager; sessionPool: PartnerSessionPool; jobStore: DispatchJobStore },
   conv: ConversationRecord,
   question: WorkerQuestionRecord,
   job: DispatchJobRecord | undefined,

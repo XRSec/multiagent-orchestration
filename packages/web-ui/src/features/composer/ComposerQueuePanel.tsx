@@ -140,10 +140,10 @@ function QueueItemBody(p: {
   item: ConversationQueueItem;
   isGroupChat: boolean;
   partnerLabel: string;
-  expanded: boolean;
+  view: ReturnType<typeof resolveQueueItemBodyView>;
   onToggleExpand: () => void;
 }) {
-  const view = resolveQueueItemBodyView(p.item.text, p.expanded);
+  const { view } = p;
   return (
     <div className={view.bodyClass}>
       <span className="mbot-queue-item__index" aria-hidden="true">{p.index + 1}</span>
@@ -164,7 +164,8 @@ function QueueItemRow(p: QueueItemRowProps) {
   const [expanded, setExpanded] = useState(false);
   const bounds = getQueueMoveBounds(p.allItems, p.item.messageId, p.item.recipientId);
   const partnerLabel = resolveQueuePartnerLabel(p.item.recipientId, p.partners);
-  const rowClass = p.isEditing ? 'mbot-queue-item mbot-queue-item--editing' : 'mbot-queue-item';
+  const view = resolveQueueItemBodyView(p.item.text, expanded);
+  const rowClass = `mbot-queue-item${p.isEditing ? ' mbot-queue-item--editing' : ''}${view.showFull ? ' mbot-queue-item--expanded' : ''}`;
   return (
     <div className={rowClass} role="listitem" data-message-id={p.item.messageId}>
       <div className="mbot-queue-item__main">
@@ -173,7 +174,7 @@ function QueueItemRow(p: QueueItemRowProps) {
           item={p.item}
           isGroupChat={p.isGroupChat}
           partnerLabel={partnerLabel}
-          expanded={expanded}
+          view={view}
           onToggleExpand={() => setExpanded((prev) => !prev)}
         />
         {p.isEditing ? (

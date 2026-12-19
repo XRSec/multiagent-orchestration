@@ -1,7 +1,7 @@
 /**
- * Purpose: Cindy-aligned styles for ComposerBar, LiveChecklistDock, MentionPicker, and RunningControlBar.
+ * Purpose: Cindy-aligned styles for ComposerBar, LiveChecklistDock, and MentionPicker.
  * Context: Uses tokens.css variables with 8px composer radius, docked live checklist, and reduced-motion guards.
- * Exports/Usage: Imported by ComposerBar, LiveChecklistDock, MentionPicker, and RunningControlBar.
+ * Exports/Usage: Imported by ComposerBar, LiveChecklistDock, and MentionPicker.
  * Prerequisites: src/styles/tokens.css and ./composerSendButton.css.
  */
 @import './composerSendButton.css';
@@ -297,42 +297,6 @@
   min-width: 0;
 }
 
-.mbot-composer-running-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 0 6px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.mbot-composer-running-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.mbot-composer-active-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 3px 2px 8px;
-  border-radius: var(--radius-full);
-  background-color: var(--accent-thinking-soft);
-  color: var(--accent-thinking);
-  font-size: 12px;
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.mbot-composer-active-pill__name {
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
 .mbot-composer-textarea {
   width: 100%;
   min-height: 44px;
@@ -421,6 +385,16 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.mbot-thread-model-error {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  padding: 4px 8px;
+  background: var(--bg-elevated);
+  color: var(--status-danger);
+  font-size: 12px;
 }
 
 .mbot-composer-error {

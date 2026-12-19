@@ -38,6 +38,7 @@ import { resolvePartnerEffectiveAvatar } from '../media/avatar-value.ts';
 import type { MediaService } from '../media/media-service.ts';
 import { WorkbenchSettingsStore } from '../settings/settings-store.ts';
 import { BundledPartnerSeeder } from './bundled-partner-seeder.ts';
+import { normalizeLegacyUnmodifiedPartnerManifest, resolvePartnerSearchRoots } from './managed-harness-partner-resolver.ts';
 
 export function canonicalizePartnerId(partnerId: string): string {
   return partnerId === 'default-agy' || partnerId === 'default-claude' ? 'default' : partnerId;
@@ -220,11 +221,27 @@ export class PartnerRegistryManager {
     const id = canonicalizePartnerId(partnerId);
     const cached = this.#bundles.get(id)?.partnerDir;
     if (cached) return cached;
-    for (const rootDir of [this.#partnersRootDir, this.statePartnersDir]) {
+    for (const { rootDir } of this.#canonicalRootEntries()) {
       const candidate = path.join(rootDir, id);
       if (fsSync.existsSync(path.join(candidate, 'manifest.json'))) return candidate;
     }
     return undefined;
+  }
+
+  #canonicalRootEntries() {
+    return resolvePartnerSearchRoots({
+      workspaceRoot: this.#workspaceRoot,
+      partnersRootDir: this.#partnersRootDir,
+      stateDir: this.#stateDir,
+      includeBundled: false,
+    });
+  }
+
+  #normalizeBundleIfStateLegacy(bundle: PartnerSourceBundle, rootDir: string): PartnerSourceBundle {
+    if (path.resolve(rootDir) !== path.resolve(this.statePartnersDir)) return bundle;
+    const normalized = normalizeLegacyUnmodifiedPartnerManifest(bundle.manifest as unknown as Record<string, unknown>);
+    if (normalized === (bundle.manifest as unknown)) return bundle;
+    return { ...bundle, manifest: normalized as unknown as PartnerSourceBundle['manifest'] };
   }
 
   isPartnerControlEnabled(partnerId: string): boolean | undefined {
@@ -294,7 +311,7 @@ export class PartnerRegistryManager {
     const globalImportIds = new Set(
       this.#importStore.listSessionImports().filter((r) => r.hasGlobalAgentFile).map((r) => r.partnerId),
     );
-    for (const rootDir of [this.#partnersRootDir, path.join(this.#stateDir, 'partners')]) {
+    for (const { rootDir } of this.#canonicalRootEntries()) {
       await this.scanPartnerRoot(rootDir, activeIds, globalImportIds);
     }
     for (const existing of this.#store.listPartners()) {
@@ -378,7 +395,7 @@ export class PartnerRegistryManager {
       if (!entry.isDirectory()) continue;
       const partnerDir = path.join(rootDir, entry.name);
       if (!(await hasManifestFile(partnerDir))) continue;
-      let bundle = await loadPartnerSourceBundle(partnerDir);
+      let bundle = this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(partnerDir), rootDir);
       if (activeIds.includes(bundle.manifest.id)) continue;
       if (path.resolve(rootDir) === path.resolve(this.statePartnersDir)) {
         const syncedLinks = syncPartnerBotSkillSymlinks(
@@ -387,7 +404,7 @@ export class PartnerRegistryManager {
           resolveEnabledPartnerSkillIds(bundle.manifest),
         );
         if (syncedLinks.linked.length > 0 || syncedLinks.unlinked.length > 0) {
-          bundle = await loadPartnerSourceBundle(partnerDir);
+          bundle = this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(partnerDir), rootDir);
         }
       }
       this.#bundles.set(bundle.manifest.id, bundle);
@@ -409,10 +426,11 @@ export class PartnerRegistryManager {
       byDir.set(bundle.partnerDir, bundle);
     }
     const collected = new Map<string, PartnerSourceBundle>();
-    for (const rootDir of [this.#partnersRootDir, this.statePartnersDir]) {
+    for (const { rootDir } of this.#canonicalRootEntries()) {
       const dirs = await listPartnerDirs(rootDir);
       for (const partnerDir of dirs) {
-        const bundle = byDir.get(partnerDir) ?? (await loadPartnerSourceBundle(partnerDir));
+        const bundle = byDir.get(partnerDir)
+          ?? this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(partnerDir), rootDir);
         if (!this.#bundles.has(bundle.manifest.id)) this.#bundles.set(bundle.manifest.id, bundle);
         if (!collected.has(bundle.manifest.id)) collected.set(bundle.manifest.id, bundle);
       }
@@ -423,10 +441,10 @@ export class PartnerRegistryManager {
   private async loadBundle(partnerId: string): Promise<PartnerSourceBundle> {
     const cached = this.#bundles.get(partnerId);
     if (cached) return cached;
-    for (const rootDir of [this.#partnersRootDir, path.join(this.#stateDir, 'partners')]) {
+    for (const { rootDir } of this.#canonicalRootEntries()) {
       const candidate = path.join(rootDir, partnerId);
       if (await hasManifestFile(candidate)) {
-        const bundle = await loadPartnerSourceBundle(candidate);
+        const bundle = this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(candidate), rootDir);
         this.#bundles.set(partnerId, bundle);
         return bundle;
       }

@@ -172,7 +172,7 @@ describe('Track T114 Pillar 1: Unified Auto-Distill 1h Idle Rollover for 1:1 DMs
     const store = new DaemonSqliteStore(path.join(stateDir, 'daemon.sqlite'));
     cleanups.push(() => store.close());
     const bb = new GroupBlackboardStore(store.db, { mbotDir: stateDir });
-    const rig = createScriptedAgyAdapters(() => ({ inputTokens: 28_000, outputTokens: 120 }));
+    const rig = createScriptedAgyAdapters(() => ({ inputTokens: 40_000, outputTokens: 120 }));
     const coordinator = new ConversationCoordinator({
       store,
       workspaceRoot: root,
@@ -189,7 +189,7 @@ describe('Track T114 Pillar 1: Unified Auto-Distill 1h Idle Rollover for 1:1 DMs
     });
     assert.equal(bb.getConversationDistillMode(conv.id), 'auto');
 
-    // Run Turn 1 so castor has contextTokens = 28K and a persisted externalSessionId
+    // Run Turn 1 so castor has contextTokens = 40K and a persisted externalSessionId
     await coordinator.postMessage({ conversationId: conv.id, content: 'Initial DM prompt' });
     await waitUntil(() => rig.sessions.find((s) => s.partnerId === 'castor')?.completedCount === 1, 'DM turn 1');
 
@@ -239,14 +239,14 @@ describe('Track T114 Pillar 1: Unified Auto-Distill 1h Idle Rollover for 1:1 DMs
       partnerId: 'castor',
       epochNo: 1,
       reason: 'idle_expired',
-      previousTokens: 28_000,
+      previousTokens: 40_000,
     });
     assert.equal(dupNotice, false);
 
     const notices = store.listMessages({ conversationId: conv.id }).filter((m) => m.meta?.kind === 'epoch_rollover');
     assert.equal(notices.length, 1);
     assert.equal(notices[0]!.meta?.reason, 'idle_expired');
-    assert.equal(notices[0]!.meta?.previousTokens, 28_000);
+    assert.equal(notices[0]!.meta?.previousTokens, 40_000);
   });
 
   it('does NOT trigger idle_expired rollover or emit notices for 0-turn empty DMs or distill_mode=off DMs', async () => {
@@ -258,7 +258,7 @@ describe('Track T114 Pillar 1: Unified Auto-Distill 1h Idle Rollover for 1:1 DMs
     const store = new DaemonSqliteStore(path.join(stateDir, 'daemon.sqlite'));
     cleanups.push(() => store.close());
     const bb = new GroupBlackboardStore(store.db, { mbotDir: stateDir });
-    const rig = createScriptedAgyAdapters(() => ({ inputTokens: 24_000, outputTokens: 100 }));
+    const rig = createScriptedAgyAdapters(() => ({ inputTokens: 45_000, outputTokens: 100 }));
     const coordinator = new ConversationCoordinator({
       store,
       workspaceRoot: root,
@@ -437,10 +437,10 @@ describe('Track T114 Pillar 2: Fresh-Session Account & Smart-Route Reselection',
     assert.equal(s1.agyAccountId, ultra1.id);
     assert.equal(s1.modelOverride, 'gemini-4-neon');
 
-    // Record warm turn activity (< 1h, < 160K) and flip quotas so ultra2 has higher quota (86% vs 49%)
+    // Record warm turn activity (< 1h, < 400K) and flip quotas so ultra2 has higher quota (86% vs 49%)
     const e0 = epochStore.ensureActiveEpoch(conv.id, 'lead-dev', 0, 'agy');
-    epochStore.updateEpochTokens(e0.id, 30_000, s1.handle.externalSessionId, undefined, 'agy');
-    bb.upsertCursor({ conversationId: conv.id, partnerId: 'lead-dev', leaseEpoch: 0, estimatedTokens: 30_000, lastTurnAtMs: Date.now() });
+    epochStore.updateEpochTokens(e0.id, 45_000, s1.handle.externalSessionId, undefined, 'agy');
+    bb.upsertCursor({ conversationId: conv.id, partnerId: 'lead-dev', leaseEpoch: 0, estimatedTokens: 45_000, lastTurnAtMs: Date.now() });
     daemon.service.engineService.configStore.updateAgyAccount(ultra1.id, {
       quotaGroups: [{ groupName: 'Gemini Models', pool: 'gemini', buckets: [{ id: 'g-5h', label: '5h', window: '5h', remainingPercent: 49, resetTime: null }] }],
     });
@@ -456,7 +456,7 @@ describe('Track T114 Pillar 2: Fresh-Session Account & Smart-Route Reselection',
       ],
     });
 
-    // 2. Warm turn within 1h and < 160K retains sticky account binding (reuse_hot_lease) without non-preferred selectAccount increments
+    // 2. Warm turn within 1h and < 400K retains sticky account binding (reuse_hot_lease) without non-preferred selectAccount increments
     const nonPreferredBeforeWarm = nonPreferredSelectCalls;
     const sWarm = await daemon.service.sessionPool.ensureScopeSession({
       conversationId: conv.id, threadId: null, partnerId: 'lead-dev', harness: 'agy', cwd: root,
@@ -472,7 +472,7 @@ describe('Track T114 Pillar 2: Fresh-Session Account & Smart-Route Reselection',
       conversationId: conv.id,
       partnerId: 'lead-dev',
       leaseEpoch: 0,
-      estimatedTokens: 30_000,
+      estimatedTokens: 45_000,
       lastTurnAtMs: Date.now() - GEMINI_CACHE_HOT_LEASE_IDLE_MS - 60_000,
     });
     selectCallCount = 0;
@@ -487,7 +487,7 @@ describe('Track T114 Pillar 2: Fresh-Session Account & Smart-Route Reselection',
     assert.equal(rig.sessions.length, 2);
     assert.equal(rig.sessions[1]!.resumeExternalSessionId, undefined);
 
-    // 4. Automatic token_watermark rollover (>= 160K) also clears stale activeRouteTargets & releases sticky account
+    // 4. Automatic token_watermark rollover (>= 400K) also clears stale activeRouteTargets & releases sticky account
     // Set ultra1 quota back above ultra2 (92% vs 40%) and flip route back to gemini-4-neon
     daemon.service.engineService.configStore.updateAgyAccount(ultra1.id, {
       quotaGroups: [{ groupName: 'Gemini Models', pool: 'gemini', buckets: [{ id: 'g-5h', label: '5h', window: '5h', remainingPercent: 92, resetTime: null }] }],
@@ -505,8 +505,8 @@ describe('Track T114 Pillar 2: Fresh-Session Account & Smart-Route Reselection',
       ],
     });
     const e1 = epochStore.rotateEpoch({ conversationId: conv.id, partnerId: 'lead-dev', endEntrySeq: 1 });
-    epochStore.updateEpochTokens(e1.id, 165_000, sIdle.handle.externalSessionId, undefined, 'agy');
-    bb.upsertCursor({ conversationId: conv.id, partnerId: 'lead-dev', leaseEpoch: 0, estimatedTokens: 165_000, lastTurnAtMs: Date.now() });
+    epochStore.updateEpochTokens(e1.id, 405_000, sIdle.handle.externalSessionId, undefined, 'agy');
+    bb.upsertCursor({ conversationId: conv.id, partnerId: 'lead-dev', leaseEpoch: 0, estimatedTokens: 405_000, lastTurnAtMs: Date.now() });
 
     selectCallCount = 0;
     nonPreferredSelectCalls = 0;

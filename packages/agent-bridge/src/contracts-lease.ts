@@ -13,6 +13,7 @@ export const TurnUsageMetricsSchema = z.object({
   outputTokens: z.number().int().nonnegative().optional(),
   cacheReadInputTokens: z.number().int().nonnegative().optional(),
   cacheCreationInputTokens: z.number().int().nonnegative().optional(),
+  contextWindow: z.number().int().positive().optional(),
   totalContextTokens: z.number().int().nonnegative().optional(),
 });
 
@@ -21,6 +22,7 @@ export interface TurnUsageMetrics {
   outputTokens?: number;
   cacheReadInputTokens?: number;
   cacheCreationInputTokens?: number;
+  contextWindow?: number;
   totalContextTokens?: number;
 }
 
@@ -95,11 +97,13 @@ export const DEFAULT_HOT_LEASE_TOKEN_WATERMARK = 80_000;
 
 export interface SessionLeasePolicy {
   readonly hotLeaseIdleMs: number;
+  readonly idleRolloverMinTokens?: number;
   readonly tokenWatermark: number;
 }
 
 export const SessionLeasePolicySchema = z.object({
   hotLeaseIdleMs: z.number().int().positive().default(DEFAULT_HOT_LEASE_IDLE_MS),
+  idleRolloverMinTokens: z.number().int().nonnegative().optional(),
   tokenWatermark: z.number().int().positive().default(DEFAULT_HOT_LEASE_TOKEN_WATERMARK),
 });
 

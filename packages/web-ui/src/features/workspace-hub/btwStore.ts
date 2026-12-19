@@ -1,6 +1,6 @@
 /**
  * Purpose: Ephemeral per-conversation store for Right-Sidebar Side Question with SSE streaming, attachments, read-only tools, and LRU localStorage persistence.
- * Context: Uses useSyncExternalStore backed by bounded localStorage (`mbot.btw.v2`) without touching SQLite main messages or interrupting active partner turns.
+ * Context: Uses useSyncExternalStore backed by bounded localStorage (`mbot.btw.v3`) without touching SQLite main messages or interrupting active partner turns.
  * Exports/Usage: Export useBtwStore, submitSideQuestion, askBtw, abortSideQuestion, retryLastSideQuestion, deleteSideQuestionItem, regenerateSideQuestionItem, setBtwModelOverride, setBtwReadOnlyTools, clearSideQuestions, and helpers.
  * Prerequisites: React 19 (useSyncExternalStore), ../../api/btwClient.ts, ../../api/daemonClient.ts, ../../types/index.ts, ./btwPersistence.ts.
  */
@@ -38,6 +38,9 @@ export {
   type BtwConversationState,
 };
 
+import { MAX_BTW_SESSIONS, newSession, projectSessions, replaceSession, sessionTitle, type BtwSession } from './btwSessionModel.ts';
+export { MAX_BTW_SESSIONS, type BtwSession };
+
 export interface BtwStoreState {
   readonly byConv: Readonly<Record<string, BtwConversationState>>;
 }
@@ -54,23 +57,64 @@ const initialStored = readStoredBtwState();
 let currentState: BtwStoreState = { byConv: initialStored.byConv };
 let convOrder: string[] = initialStored.order;
 const listeners = new Set<() => void>();
-const controllersByConv = new Map<string, AbortController>();
+const controllers = new Map<string, AbortController>();
 
 function emit(): void { for (const listener of listeners) listener(); }
 
-function updateConvState(
-  conversationId: string,
-  updater: (prev: BtwConversationState) => BtwConversationState,
-  persist = false,
-): void {
-  const prevConv = currentState.byConv[conversationId] ?? EMPTY_BTW_CONVERSATION_STATE;
-  const nextConv = updater(prevConv);
-  if (nextConv === prevConv) return;
-  const next = applyConvLru(currentState.byConv, convOrder, conversationId, nextConv);
+function commit(conversationId: string, state: BtwConversationState, persist = true) {
+  const next = applyConvLru(currentState.byConv, convOrder, conversationId, state);
   currentState = { byConv: next.byConv };
   convOrder = next.order;
   if (persist) writeStoredBtwState(currentState.byConv, convOrder);
   emit();
+}
+
+function updateConvState(conversationId: string, updater: (prev: BtwSession) => BtwSession,
+  persist = false, sessionId?: string, reveal = false): void {
+  const state = getBtwConversationState(conversationId);
+  const id = sessionId ?? state.activeSessionId;
+  const prev = id ? state.sessions.find(session => session.id === id) : { ...newSession(), id: 'initial' };
+  if (!prev) return;
+  const next = updater(prev);
+  if (next === prev && !reveal) return;
+  const updated = { ...next, updatedAt: new Date().toISOString() };
+  commit(conversationId, replaceSession(state, updated, reveal), persist);
+}
+
+const requestKey = (conversationId: string, id: string) => `${conversationId}::${id}`;
+function stopRequest(conversationId: string, id: string) {
+  const key = requestKey(conversationId, id);
+  controllers.get(key)?.abort();
+  controllers.delete(key);
+}
+
+export function createBtwSession(conversationId: string): string | null {
+  const state = getBtwConversationState(conversationId);
+  if (!conversationId || state.sessions.length >= MAX_BTW_SESSIONS) return null;
+  const session = newSession();
+  commit(conversationId, replaceSession(state, session, true));
+  return session.id;
+}
+
+export function selectBtwSession(conversationId: string, sessionId: string) {
+  const { sessions } = getBtwConversationState(conversationId);
+  if (sessions.some(s => s.id === sessionId)) commit(conversationId, projectSessions(sessions, sessionId));
+}
+
+export function deleteBtwSession(conversationId: string, sessionId: string) {
+  const state = getBtwConversationState(conversationId);
+  const sessions = state.sessions.filter(s => s.id !== sessionId);
+  if (sessions.length === state.sessions.length) return;
+  stopRequest(conversationId, sessionId);
+  commit(conversationId, projectSessions(sessions, state.activeSessionId, state.showSessionList && sessions.length > 0));
+}
+
+export function showBtwSessions(conversationId: string, showSessionList: boolean) {
+  commit(conversationId, { ...getBtwConversationState(conversationId), showSessionList }, false);
+}
+
+export function setBtwDraft(conversationId: string, draft: string) {
+  updateConvState(conversationId, prev => ({ ...prev, draft }));
 }
 
 function isAbortError(err: unknown): boolean {
@@ -141,7 +185,7 @@ export function stageSideQuestionQuote(conversationId: string, quote: string): v
   if (!conversationId) return;
   const normalized = normalizeSelectedQuoteText(quote);
   if (!normalized) return;
-  updateConvState(conversationId, (curr) => (curr.pendingQuote === normalized ? curr : { ...curr, pendingQuote: normalized }));
+  updateConvState(conversationId, (curr) => (curr.pendingQuote === normalized ? curr : { ...curr, pendingQuote: normalized }), false, undefined, true);
 }
 
 export function clearSideQuestionQuote(conversationId: string): void {
@@ -152,8 +196,7 @@ export function clearSideQuestionQuote(conversationId: string): void {
 }
 
 export function abortSideQuestion(conversationId: string): void {
-  const active = controllersByConv.get(conversationId);
-  if (active) { active.abort(); controllersByConv.delete(conversationId); }
+  stopRequest(conversationId, getBtwConversationState(conversationId).id);
   const prev = currentState.byConv[conversationId];
   if (!prev || !prev.loading) return;
   updateConvState(conversationId, (curr) => ({
@@ -163,27 +206,11 @@ export function abortSideQuestion(conversationId: string): void {
 }
 
 export function clearSideQuestions(conversationId: string): void {
-  controllersByConv.get(conversationId)?.abort();
-  controllersByConv.delete(conversationId);
-  const prev = currentState.byConv[conversationId];
-  if (!prev) return;
-  if (prev.selectedModel || prev.readOnlyToolsEnabled) {
-    const resetConv: BtwConversationState = {
-      ...EMPTY_BTW_CONVERSATION_STATE,
-      selectedModel: prev.selectedModel,
-      readOnlyToolsEnabled: prev.readOnlyToolsEnabled,
-    };
-    const next = applyConvLru(currentState.byConv, convOrder, conversationId, resetConv);
-    currentState = { byConv: next.byConv };
-    convOrder = next.order;
-  } else {
-    const nextByConv = { ...currentState.byConv };
-    delete nextByConv[conversationId];
-    currentState = { byConv: nextByConv };
-    convOrder = convOrder.filter((id) => id !== conversationId);
-  }
-  writeStoredBtwState(currentState.byConv, convOrder);
-  emit();
+  const state = getBtwConversationState(conversationId);
+  if (!state.activeSessionId) return;
+  stopRequest(conversationId, state.activeSessionId);
+  updateConvState(conversationId, prev => ({ ...newSession(prev.createdAt), id: prev.id,
+    selectedModel: prev.selectedModel, readOnlyToolsEnabled: prev.readOnlyToolsEnabled }), true);
 }
 
 export function deleteSideQuestionItem(conversationId: string, itemId: string): void {
@@ -194,8 +221,8 @@ export function deleteSideQuestionItem(conversationId: string, itemId: string): 
   updateConvState(conversationId, (curr) => ({ ...curr, items: nextItems }), true);
 }
 
-function buildSideQuestionHistory(conversationId: string): SideQuestionHistoryItem[] {
-  return getBtwConversationState(conversationId).items.slice(-MAX_BTW_HISTORY_ITEMS).map((e) => ({ question: e.question, answer: e.answer }));
+function buildSideQuestionHistory(session: BtwSession): SideQuestionHistoryItem[] {
+  return session.items.slice(-MAX_BTW_HISTORY_ITEMS).map((e) => ({ question: e.question, answer: e.answer }));
 }
 
 function upsertToolStep(steps: readonly SideQuestionToolStep[], next: SideQuestionToolStep): readonly SideQuestionToolStep[] {
@@ -216,7 +243,7 @@ function upsertToolStep(steps: readonly SideQuestionToolStep[], next: SideQuesti
 }
 
 function handleSideQuestionError(
-  conversationId: string,
+  conversationId: string, session: BtwSession,
   controller: AbortController,
   question: string,
   attachments: readonly ImageAttachment[],
@@ -224,11 +251,11 @@ function handleSideQuestionError(
   err: unknown,
 ): null {
   if (controller.signal.aborted || isAbortError(err)) {
-    if (controllersByConv.get(conversationId) === controller) {
+    if (controllers.get(requestKey(conversationId, session.id)) === controller) {
       updateConvState(conversationId, (prev) => ({
         ...prev, loading: false, pendingQuestion: null, pendingAttachments: [],
         streamingAnswer: '', streamingModel: null, streamingToolSteps: [], startedAtMs: null,
-      }));
+      }), false, session.id);
     }
     return null;
   }
@@ -237,12 +264,12 @@ function handleSideQuestionError(
     ...prev, loading: false, pendingQuestion: null, pendingAttachments: [],
     streamingAnswer: '', streamingModel: null, streamingToolSteps: [],
     startedAtMs: null, failedQuestion: question, failedAttachments: attachments, error: message,
-  }));
+  }), false, session.id);
   return null;
 }
 
 function runStreamRequest(
-  conversationId: string,
+  conversationId: string, session: BtwSession,
   question: string,
   effectiveModel: string | undefined,
   attachments: readonly ImageAttachment[],
@@ -250,7 +277,7 @@ function runStreamRequest(
   controller: AbortController,
   options: SubmitSideQuestionOptions,
 ): Promise<SideQuestionResult> {
-  const history = buildSideQuestionHistory(conversationId);
+  const history = buildSideQuestionHistory(session);
   return streamConversationSideQuestion(
     conversationId,
     {
@@ -263,26 +290,26 @@ function runStreamRequest(
     {
       baseUrl: options.baseUrl, fetch: options.fetch, signal: controller.signal,
       onMeta: (meta) => {
-        if (!controller.signal.aborted) updateConvState(conversationId, (prev) => ({ ...prev, streamingModel: meta.model }));
+        if (!controller.signal.aborted) updateConvState(conversationId, (prev) => ({ ...prev, streamingModel: meta.model }), false, session.id);
       },
       onToolStep: (step) => {
         if (!controller.signal.aborted) {
-          updateConvState(conversationId, (prev) => ({ ...prev, streamingToolSteps: upsertToolStep(prev.streamingToolSteps, step) }));
+          updateConvState(conversationId, (prev) => ({ ...prev, streamingToolSteps: upsertToolStep(prev.streamingToolSteps, step) }), false, session.id);
         }
       },
       onDelta: (delta) => {
-        if (!controller.signal.aborted && delta) updateConvState(conversationId, (prev) => ({ ...prev, streamingAnswer: prev.streamingAnswer + delta }));
+        if (!controller.signal.aborted && delta) updateConvState(conversationId, (prev) => ({ ...prev, streamingAnswer: prev.streamingAnswer + delta }), false, session.id);
       },
     },
   );
 }
 
 function settleSideQuestionState(
-  prev: BtwConversationState,
+  prev: BtwSession,
   result: SideQuestionResult,
   attachments: readonly ImageAttachment[],
   enableReadOnlyTools: boolean,
-): BtwConversationState {
+): BtwSession {
   const settled: SideQuestionResult = {
     ...result,
     ...(attachments.length > 0 ? { attachments } : {}),
@@ -321,26 +348,31 @@ export async function submitSideQuestion(
 ): Promise<SideQuestionResult | null> {
   const prep = prepareSideQuestionSubmission(conversationId, rawQuestion, options);
   if (!prep) return null;
-  controllersByConv.get(conversationId)?.abort();
+  const session = getBtwConversationState(conversationId);
+  const sessionId = session.activeSessionId ?? createBtwSession(conversationId);
+  if (!sessionId) return null;
+  const target = getBtwConversationState(conversationId);
+  const key = requestKey(conversationId, sessionId);
+  controllers.get(key)?.abort();
   const controller = new AbortController();
-  controllersByConv.set(conversationId, controller);
+  controllers.set(key, controller);
   const startedAtMs = Date.now();
   updateConvState(conversationId, (prev) => ({
-    ...prev, loading: true, pendingQuestion: prep.question, pendingAttachments: prep.attachments,
+    ...prev, title: prev.title || sessionTitle(prep.question), loading: true, pendingQuestion: prep.question, pendingAttachments: prep.attachments,
     streamingAnswer: '', streamingModel: prep.effectiveModel ?? null, streamingToolSteps: [],
     startedAtMs, failedQuestion: null, failedAttachments: [], error: null,
-  }));
+  }), true, sessionId, true);
   try {
     const result = await runStreamRequest(
-      conversationId, prep.question, prep.effectiveModel, prep.attachments, prep.enableReadOnlyTools, controller, options,
+      conversationId, target, prep.question, prep.effectiveModel, prep.attachments, prep.enableReadOnlyTools, controller, options,
     );
     if (controller.signal.aborted) return null;
-    updateConvState(conversationId, (prev) => settleSideQuestionState(prev, result, prep.attachments, prep.enableReadOnlyTools), true);
+    updateConvState(conversationId, (prev) => settleSideQuestionState(prev, result, prep.attachments, prep.enableReadOnlyTools), true, sessionId);
     return result;
   } catch (err) {
-    return handleSideQuestionError(conversationId, controller, prep.question, prep.attachments, startedAtMs, err);
+    return handleSideQuestionError(conversationId, target, controller, prep.question, prep.attachments, startedAtMs, err);
   } finally {
-    if (controllersByConv.get(conversationId) === controller) controllersByConv.delete(conversationId);
+    if (controllers.get(key) === controller) controllers.delete(key);
   }
 }
 
@@ -379,8 +411,8 @@ export function regenerateSideQuestionItem(
 }
 
 export function reloadBtwStoreFromStorage(): void {
-  for (const controller of controllersByConv.values()) controller.abort();
-  controllersByConv.clear();
+  for (const controller of controllers.values()) controller.abort();
+  controllers.clear();
   const loaded = readStoredBtwState();
   currentState = { byConv: loaded.byConv };
   convOrder = loaded.order;
@@ -388,8 +420,8 @@ export function reloadBtwStoreFromStorage(): void {
 }
 
 export function resetBtwStoreState(clearStorage = true): void {
-  for (const controller of controllersByConv.values()) controller.abort();
-  controllersByConv.clear();
+  for (const controller of controllers.values()) controller.abort();
+  controllers.clear();
   currentState = { byConv: {} };
   convOrder = [];
   if (clearStorage) writeStoredBtwState({}, []);

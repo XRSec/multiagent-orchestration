@@ -134,19 +134,19 @@ function buildFullBlackboardProjection(
   affairsStore: GroupAffairsStore,
   workflowStore: GroupWorkflowStore,
   conversationId: string,
-  entryLimit?: number,
+  entryLimit?: number, threadId?: string | null,
 ): Record<string, unknown> {
   const limit =
     typeof entryLimit === 'number' && Number.isFinite(entryLimit)
       ? Math.max(1, Math.min(MAX_FILTERED_ENTRY_LIMIT, Math.floor(entryLimit)))
       : DEFAULT_FILTERED_ENTRY_LIMIT;
   const entries = blackboardStore
-    .listEntries(conversationId, { archived: false, limit, order: 'desc' })
+    .listEntries(conversationId, { threadId, archived: false, limit, order: 'desc' })
     .reverse()
     .map((entry) => buildProjectedEntry(entry));
   return {
     conversationId,
-    leaseEpoch: blackboardStore.getGroupLeaseEpoch(conversationId),
+    leaseEpoch: blackboardStore.getGroupLeaseEpoch(conversationId, threadId),
     updatedAt: new Date().toISOString(),
     digests: {
       global: blackboardStore.listDigests({ scopeType: 'global', status: 'active' }),
@@ -154,7 +154,7 @@ function buildFullBlackboardProjection(
       group: blackboardStore.listDigests({ scopeType: 'group', conversationId, status: 'active' }),
     },
     entries,
-    cursors: blackboardStore.listCursors(conversationId),
+    cursors: blackboardStore.listCursors(conversationId, threadId),
     affairs: affairsStore.listAffairs(conversationId),
     workflow: workflowStore.getWorkflowSnapshot(conversationId),
   };
@@ -238,7 +238,7 @@ export function createWorkflowBlackboardFacade(
     resolveConversationCwd: (idOrPrefix) => resolveConversationCwdByIdOrPrefix(store, idOrPrefix),
     readBlackboardFiltered(input) {
       const targetConvId = resolveFilteredTargetConversationId(store, input);
-      const fullPayload = buildFullBlackboardProjection(blackboardStore, affairsStore, workflowStore, targetConvId, input.entryLimit);
+      const fullPayload = buildFullBlackboardProjection(blackboardStore, affairsStore, workflowStore, targetConvId, input.entryLimit, input.threadId);
       return projectBlackboardPayload(fullPayload, { fields: input.fields, excludeFields: input.excludeFields, preset: input.preset });
     },
     getConversationAffairs: (conversationId) => affairsStore.listAffairs(resolveKnownConversationId(store, conversationId)),

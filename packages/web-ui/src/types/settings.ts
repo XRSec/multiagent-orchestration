@@ -61,6 +61,8 @@ export interface IdleReleaseSettings {
   readonly maxIdleResident: number;
 }
 
+export type ContextRollover = { readonly claudeProfile: 'compact' | 'balanced' | 'extended' };
+
 export interface WorkbenchSettings {
   readonly defaultCwd: string;
   readonly permissionPolicy: PermissionPolicyMode;
@@ -71,6 +73,7 @@ export interface WorkbenchSettings {
   readonly defaultAuxModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts: SidebarShortcutsConfig;
+  readonly contextRollover?: ContextRollover;
   readonly idleRelease: IdleReleaseSettings;
   readonly remoteAccess: RemoteAccessSettings;
   readonly callbacks: CallbackSettings;
@@ -88,6 +91,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly defaultAuxModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
+  readonly contextRollover?: ContextRollover;
   readonly idleRelease?: Partial<IdleReleaseSettings>;
   readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
   readonly callbacks?: UpdateCallbackSettingsInput;
@@ -294,7 +298,7 @@ export function mergePassiveModelsConfig(
   if (patch === undefined) return base ? { ...base } : null;
   const nextAgy = patch.agy !== undefined ? patch.agy : base?.agy;
   const rawClaude = patch['claude-code'] !== undefined ? patch['claude-code'] : base?.['claude-code'];
-  const nextClaude = rawClaude === null ? null : typeof rawClaude === 'string' ? (rawClaude.trim() || null) : undefined;
+  const nextClaude = normalizeOptionalModelId(rawClaude);
   return {
     ...(nextAgy !== undefined ? { agy: nextAgy } : {}),
     ...(nextClaude !== undefined ? { 'claude-code': nextClaude } : {}),
@@ -316,6 +320,7 @@ export function createDefaultWorkbenchSettings(): WorkbenchSettings {
     defaultAuxModel: null,
     defaultPassiveModels: { agy: 'inherit', 'claude-code': 'inherit' },
     sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
+    contextRollover: { claudeProfile: 'balanced' },
     idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
     remoteAccess: { ...DEFAULT_REMOTE_ACCESS_SETTINGS, allowedDomains: [], remoteServers: [] },
     callbacks: createDefaultCallbackSettings(),
@@ -324,22 +329,18 @@ export function createDefaultWorkbenchSettings(): WorkbenchSettings {
   };
 }
 
-export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
-  const fallback = createDefaultWorkbenchSettings();
-  if (!raw || typeof raw !== 'object') return fallback;
-  const obj = raw as Record<string, unknown>;
-  const rawShortcuts =
-    obj.sidebarShortcuts && typeof obj.sidebarShortcuts === 'object'
-      ? (obj.sidebarShortcuts as Record<string, unknown>)
-      : {};
+function normalizeRollover(raw: unknown): ContextRollover {
+  const profile = (raw as Partial<ContextRollover> | null)?.claudeProfile;
+  return { claudeProfile: profile === 'compact' || profile === 'extended' ? profile : 'balanced' };
+}
+function normalizeShortcuts(raw: unknown): SidebarShortcutsConfig {
+  const value = (raw ?? {}) as Partial<SidebarShortcutsConfig>;
+  return { partners: Boolean(value.partners), importSession: Boolean(value.importSession), routines: Boolean(value.routines) };
+}
+function normalizePermissions(obj: Record<string, unknown>) {
   const permissionPolicy: PermissionPolicyMode = obj.permissionPolicy === 'auto-allow' ? 'auto-allow' : 'ask';
   const legacyPermMode: PermissionMode = permissionPolicy === 'auto-allow' ? 'bypass' : 'default';
-  const startupModel = normalizeOptionalModelId(obj.defaultStartupModel);
-  const auxModel = normalizeOptionalModelId(obj.defaultAuxModel);
-  const passiveModels = normalizePassiveModelsConfig(obj.defaultPassiveModels);
-
   return {
-    defaultCwd: typeof obj.defaultCwd === 'string' ? obj.defaultCwd : fallback.defaultCwd,
     permissionPolicy,
     defaultTaskPermissionMode: isPermissionModeValue(obj.defaultTaskPermissionMode)
       ? obj.defaultTaskPermissionMode
@@ -347,15 +348,25 @@ export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
     defaultPartnerPermissionMode: isPermissionModeValue(obj.defaultPartnerPermissionMode)
       ? obj.defaultPartnerPermissionMode
       : legacyPermMode,
+  };
+}
+export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
+  const fallback = createDefaultWorkbenchSettings();
+  if (!raw || typeof raw !== 'object') return fallback;
+  const obj = raw as Record<string, unknown>;
+  const startupModel = normalizeOptionalModelId(obj.defaultStartupModel);
+  const auxModel = normalizeOptionalModelId(obj.defaultAuxModel);
+  const passiveModels = normalizePassiveModelsConfig(obj.defaultPassiveModels);
+
+  return {
+    defaultCwd: typeof obj.defaultCwd === 'string' ? obj.defaultCwd : fallback.defaultCwd,
+    ...normalizePermissions(obj),
     defaultHarness: obj.defaultHarness === 'claude-code' ? 'claude-code' : 'agy',
     defaultStartupModel: startupModel !== undefined ? startupModel : fallback.defaultStartupModel,
     defaultAuxModel: auxModel !== undefined ? auxModel : fallback.defaultAuxModel,
     defaultPassiveModels: passiveModels !== undefined ? passiveModels : fallback.defaultPassiveModels,
-    sidebarShortcuts: {
-      partners: Boolean(rawShortcuts.partners),
-      importSession: Boolean(rawShortcuts.importSession),
-      routines: Boolean(rawShortcuts.routines),
-    },
+    sidebarShortcuts: normalizeShortcuts(obj.sidebarShortcuts),
+    contextRollover: normalizeRollover(obj.contextRollover),
     idleRelease: normalizeIdleReleaseSettings(obj.idleRelease),
     remoteAccess: normalizeRemoteAccessSettings(obj.remoteAccess),
     callbacks: normalizeCallbackSettings(obj.callbacks),
@@ -364,10 +375,7 @@ export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
   };
 }
 
-export function mergeWorkbenchSettings(
-  current: WorkbenchSettings,
-  patch: UpdateWorkbenchSettingsInput,
-): WorkbenchSettings {
+function mergePermissions(current: WorkbenchSettings, patch: UpdateWorkbenchSettingsInput) {
   const legacyModeFromPatch: PermissionMode | undefined =
     patch.permissionPolicy !== undefined
       ? (patch.permissionPolicy === 'auto-allow' ? 'bypass' : 'default')
@@ -380,31 +388,28 @@ export function mergeWorkbenchSettings(
     (patch.defaultTaskPermissionMode !== undefined
       ? (patch.defaultTaskPermissionMode === 'bypass' ? 'auto-allow' : 'ask')
       : current.permissionPolicy);
-  const nextStartup =
-    patch.defaultStartupModel !== undefined
-      ? (normalizeOptionalModelId(patch.defaultStartupModel) ?? null)
-      : (current.defaultStartupModel ?? null);
-  const nextAux =
-    patch.defaultAuxModel !== undefined
-      ? (normalizeOptionalModelId(patch.defaultAuxModel) ?? null)
-      : (current.defaultAuxModel ?? null);
-
+  return { permissionPolicy: nextPolicy, defaultTaskPermissionMode: nextTaskPerm, defaultPartnerPermissionMode: nextPartnerPerm };
+}
+function mergeModels(current: WorkbenchSettings, patch: UpdateWorkbenchSettingsInput) {
+  const pick = (value: string | null | undefined, fallback?: string | null) =>
+    value === undefined ? fallback ?? null : normalizeOptionalModelId(value) ?? null;
+  return { defaultStartupModel: pick(patch.defaultStartupModel, current.defaultStartupModel),
+    defaultAuxModel: pick(patch.defaultAuxModel, current.defaultAuxModel) };
+}
+function mergeShortcuts(current: SidebarShortcutsConfig, patch?: Partial<SidebarShortcutsConfig>) {
+  if (!patch) return current;
+  return { partners: patch.partners ?? current.partners, importSession: patch.importSession ?? current.importSession,
+    routines: patch.routines ?? current.routines };
+}
+export function mergeWorkbenchSettings(current: WorkbenchSettings, patch: UpdateWorkbenchSettingsInput): WorkbenchSettings {
   return {
     defaultCwd: patch.defaultCwd !== undefined ? patch.defaultCwd : current.defaultCwd,
-    permissionPolicy: nextPolicy,
-    defaultTaskPermissionMode: nextTaskPerm,
-    defaultPartnerPermissionMode: nextPartnerPerm,
+    ...mergePermissions(current, patch),
+    ...mergeModels(current, patch),
+    sidebarShortcuts: mergeShortcuts(current.sidebarShortcuts, patch.sidebarShortcuts),
     defaultHarness: patch.defaultHarness ?? current.defaultHarness,
-    defaultStartupModel: nextStartup,
-    defaultAuxModel: nextAux,
     defaultPassiveModels: mergePassiveModelsConfig(current.defaultPassiveModels, patch.defaultPassiveModels),
-    sidebarShortcuts: patch.sidebarShortcuts
-      ? {
-          partners: patch.sidebarShortcuts.partners ?? current.sidebarShortcuts.partners,
-          importSession: patch.sidebarShortcuts.importSession ?? current.sidebarShortcuts.importSession,
-          routines: patch.sidebarShortcuts.routines ?? current.sidebarShortcuts.routines,
-        }
-      : current.sidebarShortcuts,
+    contextRollover: normalizeRollover(patch.contextRollover ?? current.contextRollover),
     idleRelease: mergeIdleReleaseSettings(current.idleRelease, patch.idleRelease),
     remoteAccess: mergeRemoteAccessSettings(current.remoteAccess, patch.remoteAccess),
     callbacks: mergeCallbackSettings(current.callbacks, patch.callbacks),

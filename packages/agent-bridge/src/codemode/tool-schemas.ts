@@ -243,7 +243,7 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
   },
   dispatch_job: {
     name: 'dispatch_job',
-    signature: 'dispatch_job({ target, delivery?: "new"|"queue"|"steer"|"preempt", mode?: "read_only"|"write", writePaths?, title, brief, affairKey?, harness?, model?, waveId?, wakePolicy?: "each"|"on_error_or_wave_idle"|"never", repoRoot?, forceRetry? })',
+    signature: 'dispatch_job({ target, delivery?: "new"|"queue"|"steer"|"preempt", mode?: "read_only"|"write", writePaths?, title, brief, affairKey?, harness?, model?, permissionMode?, waveId?, wakePolicy?: "each"|"on_error_or_wave_idle"|"never", repoRoot?, forceRetry? })',
     description: 'Dispatch a non-blocking job to a group partner or worker with optional path leases, wave grouping, canonical repo root selection, and forceRetry wave-deduplication override.',
     inputSchema: obj({
       target: STR,
@@ -255,6 +255,7 @@ export const CODEMODE_TOOL_SCHEMAS: Readonly<Record<string, CodemodeToolSchemaEn
       affairKey: STR,
       harness: { type: 'string', enum: ['agy', 'claude-code'] },
       model: STR,
+      permissionMode: STR,
       waveId: STR,
       wakePolicy: { type: 'string', enum: ['each', 'on_error_or_wave_idle', 'never'] },
       repoRoot: STR,

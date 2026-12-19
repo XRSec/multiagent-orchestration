@@ -33,7 +33,12 @@ export const EffortLevelSchema = z.enum(EFFORT_LEVELS);
 export type EffortLevel = z.infer<typeof EffortLevelSchema>;
 
 export const SESSION_PERMISSION_MODES = ['default', 'accept-edits', 'auto', 'bypass'] as const;
-export const SessionPermissionModeSchema = z.enum(SESSION_PERMISSION_MODES);
+export const SessionPermissionModeSchema = z.enum(SESSION_PERMISSION_MODES).or(
+  z.enum(['acceptEdits', 'bypassPermissions', 'plan']).transform((mode) => {
+    if (mode === 'acceptEdits') return 'accept-edits' as const;
+    return mode === 'plan' ? 'default' as const : 'bypass' as const;
+  }),
+);
 export type SessionPermissionMode = z.infer<typeof SessionPermissionModeSchema>;
 
 export const SESSION_AGENT_MODES = ['main-agent', 'custom-partner'] as const;
@@ -344,14 +349,14 @@ export interface NormalizedTurnEventBase {
 export type NormalizedTurnEvent = NormalizedTurnEventBase &
   (
     | { kind: 'turn_started'; promptText: string }
-    | { kind: 'text_delta'; delta: string }
+    | { kind: 'text_delta'; delta: string; textPhase?: 'progress' | 'final'; segmentIndex?: number }
     | { kind: 'thinking_delta'; delta: string }
     | { kind: 'tool_call'; call: NormalizedToolCall }
     | { kind: 'tool_call_update'; call: NormalizedToolCall }
     | { kind: 'steer_applied'; text: string; outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }
     | { kind: 'permission_requested'; requestId: string; toolName: string; summary: string; options: PermissionOption[]; questions?: PermissionQuestionItem[]; autoResolved?: boolean }
     | { kind: 'permission_resolved'; requestId: string; outcome: 'selected' | 'cancelled'; optionId?: string }
-    | { kind: 'turn_completed'; stopReason: string; usage?: TurnUsageMetrics; acpMessageId?: string; modelFallbackNotice?: AgyModelFallbackNotice }
+    | { kind: 'turn_completed'; stopReason: string; usage?: TurnUsageMetrics; acpMessageId?: string; modelFallbackNotice?: AgyModelFallbackNotice; progressText?: string; finalText?: string }
     | { kind: 'turn_error'; code: string; message: string; reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics }
   );
 
@@ -375,6 +380,7 @@ export interface OpenPartnerSessionRequest {
   readonly daemonSessionId?: string;
   resumeExternalSessionId?: string;
   readonly forkSession?: boolean;
+  readonly forkExternalSessionId?: string;
   readonly forkAtMessageId?: string;
   artifact: CompiledPartnerArtifact;
   cwd: string;

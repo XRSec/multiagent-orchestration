@@ -56,7 +56,7 @@ export function createRuntimeMcpLazyResolver(deps: RuntimeMcpLazyResolverDeps): 
     deps.runtimeMcpHost.stdioPool?.setHostContext?.(resolveRuntimeMcpHostContext(deps));
     const match = deps.store
       .listPartnerScopeSessions()
-      .find((row) => deriveRuntimeSessionToken(row.conversationId, row.partnerId) === trimmed);
+      .find((row) => deriveRuntimeSessionToken(row.conversationId, row.partnerId, row.threadId) === trimmed);
     if (!match) return undefined;
 
     const conv = deps.store.getConversation(match.conversationId);
@@ -68,6 +68,7 @@ export function createRuntimeMcpLazyResolver(deps: RuntimeMcpLazyResolverDeps): 
       const bound = await deps.runtimeMcpHost.bindSession({
         partnerId: match.partnerId,
         conversationId: match.conversationId,
+        threadId: match.threadId ?? null,
         workspaceRoot,
         snapshot: artifact.snapshot,
         partnerDir,

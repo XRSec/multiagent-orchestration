@@ -69,7 +69,7 @@ export function resolvePartnerLabel(
 ): string {
   if (explicitName && explicitName.trim().length > 0) return explicitName.trim();
   const found = partners.find((p) => p.partnerId === partnerId);
-  return found?.name ?? partnerId;
+  return found?.name?.trim() || i18n.t('chat:askQuestion.partnerFallback');
 }
 
 export function resolveSenderLabel(

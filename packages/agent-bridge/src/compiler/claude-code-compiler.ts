@@ -147,7 +147,9 @@ function selectRosterPeers(
   if (!peerBundles || peerBundles.length === 0) {
     return [];
   }
-  const allowlist = manifest.delegatesTo ? new Set(manifest.delegatesTo) : undefined;
+  const allowlist = manifest.delegatesTo
+    ? new Set(manifest.delegatesTo.map((id) => id.trim()).filter(Boolean))
+    : undefined;
   return peerBundles.filter((peer) => {
     if (peer.manifest.id === manifest.id) {
       return false;
@@ -162,7 +164,7 @@ async function buildClaudeRosterFile(
   snapshot: PartnerRuntimeSnapshot,
   runtimeClaudeDir: string,
   promptCache?: PromptBuildGenerationCache,
-): Promise<string | undefined> {
+): Promise<{ agentsRosterFile?: string; rosterIds: string[] }> {
   const rosterFilePath = path.join(runtimeClaudeDir, 'rosters', `${manifest.id}.json`);
   const peers = selectRosterPeers(manifest, options.peerPartnerBundles);
   const roster: Record<string, ClaudeRosterEntry> = {};
@@ -195,14 +197,15 @@ async function buildClaudeRosterFile(
     defaultPassiveModels: options.defaultPassiveModels,
   });
 
-  if (Object.keys(roster).length === 0) {
+  const rosterIds = Object.keys(roster);
+  if (rosterIds.length === 0) {
     fsSync.rmSync(rosterFilePath, { force: true });
-    return undefined;
+    return { rosterIds };
   }
 
   await fs.mkdir(path.dirname(rosterFilePath), { recursive: true });
   await fs.writeFile(rosterFilePath, `${JSON.stringify(roster, null, 2)}\n`, 'utf8');
-  return rosterFilePath;
+  return { agentsRosterFile: rosterFilePath, rosterIds };
 }
 
 async function compileClaudePartnerFiles(
@@ -210,6 +213,7 @@ async function compileClaudePartnerFiles(
   snapshot: PartnerRuntimeSnapshot,
   compiledRootDir: string,
   resolvedEntries: readonly MaterializeSkillEntry[],
+  delegatesTo: readonly string[],
   promptCache?: PromptBuildGenerationCache,
 ): Promise<{
   compiledFilePath: string;
@@ -236,6 +240,7 @@ async function compileClaudePartnerFiles(
     resolvedSkills: snapshot.resolvedSkills,
     harness: 'claude-code',
     allowedNativeTools: snapshot.allowedNativeTools,
+    delegatesTo,
     generationCache: promptCache,
   });
   const byteZeroPrompt = finalizePromptForWire(promptMetadata.systemPrompt);
@@ -277,18 +282,18 @@ export class ClaudeCodePartnerCompiler implements PartnerCompiler {
     const compiledRootDir = path.resolve(
       options.compiledRootDir ?? path.join(path.resolve(options.workspaceRoot), '.bridge', 'compiled-partners'),
     );
-    const files = await compileClaudePartnerFiles(
-      bundle, snapshot, compiledRootDir, resolvedEntries, this.#promptCache,
-    );
-    this.#lastPromptMetadata.set(bundle.manifest.id, files.promptMetadata);
-
     const runtimeClaudeDir = path.resolve(
       options.runtimeClaudeDir?.trim() || path.join(compiledRootDir, 'claude-runtime'),
     );
-    const systemPromptFile = await writeClaudePromptFile(runtimeClaudeDir, bundle.manifest.id, files.byteZeroPrompt);
-    const agentsRosterFile = await buildClaudeRosterFile(
+    const { agentsRosterFile, rosterIds } = await buildClaudeRosterFile(
       options, bundle.manifest, snapshot, runtimeClaudeDir, this.#promptCache,
     );
+    const bindingDelegates = rosterIds;
+    const files = await compileClaudePartnerFiles(
+      bundle, snapshot, compiledRootDir, resolvedEntries, bindingDelegates, this.#promptCache,
+    );
+    this.#lastPromptMetadata.set(bundle.manifest.id, files.promptMetadata);
+    const systemPromptFile = await writeClaudePromptFile(runtimeClaudeDir, bundle.manifest.id, files.byteZeroPrompt);
     const harnessModel = resolvePartnerHarnessModel(bundle.manifest, 'claude-code');
     return {
       partnerId: bundle.manifest.id,

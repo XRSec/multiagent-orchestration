@@ -25,6 +25,7 @@ export interface WorkflowUpdatedStreamPayload {
 }
 
 export interface ReadBlackboardFilteredInput {
+  readonly threadId?: string | null;
   readonly conversationId?: string;
   readonly cwd?: string;
   readonly fields?: readonly string[];

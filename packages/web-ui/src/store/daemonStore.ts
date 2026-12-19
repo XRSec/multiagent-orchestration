@@ -24,6 +24,7 @@ import { applyConversationReadWithCrossAck, commitConversationRead } from './con
 import { hydrateConversationDetailNonFatal } from './activeTurnsReconcile.ts';
 import { buildPhase4Actions, executeNonFatalImportScan, type CreateAndSendInput, type Phase4StoreActions } from './daemonStorePhase4.ts';
 import { buildPhase5Actions, type Phase5StoreActions } from './daemonStorePhase5.ts';
+import { pendingTopicChange } from './daemonStoreThreadRuntime.ts';
 import { buildPhase6Actions, type Phase6StoreActions } from './daemonStorePhase6.ts';
 import { buildPhase7Actions, loadConversationWorkflowNonFatal, type Phase7StoreActions } from './daemonStorePhase7.ts';
 import { buildSubagentPaneActions, type SubagentStoreActions } from './daemonStoreSubagent.ts';
@@ -128,6 +129,7 @@ async function fetchMessagesPageCompat(
   };
 }
 
+function queueBaseUrl(rt: StoreRuntime) { return rt.getState().daemonBaseUrl || rt.getClient().baseUrl; }
 function buildThreadSelectionActions(rt: StoreRuntime): Pick<
   DaemonStore,
   'selectConversation' | 'openThread' | 'closeThread' | 'startOrOpenThread' | 'loadOlderMessages' | 'fetchMessageTrajectory' | 'fetchSessionTrajectory'
@@ -138,7 +140,7 @@ function buildThreadSelectionActions(rt: StoreRuntime): Pick<
     const scopeKey = toScopeKey(conversationId, threadId);
     rt.setState((prev) => applyLatestPageWithScopeLru(prev, scopeKey, page, mergeConversationMessages));
     const isGroup = isTrueMultiMemberGroupChat(rt.getState().conversations.find((c) => c.id === conversationId));
-    void loadConversationQueueNonFatal(rt.getState().daemonBaseUrl || rt.getClient().baseUrl, rt.setState, conversationId, threadId, undefined, isGroup);
+    void loadConversationQueueNonFatal(queueBaseUrl(rt), rt.setState, conversationId, threadId, undefined, isGroup);
   };
   return {
     async selectConversation(conversationId) {
@@ -172,15 +174,14 @@ function buildThreadSelectionActions(rt: StoreRuntime): Pick<
   };
 }
 
+function oldestKnownRow(s: DaemonState, key: string) { return s.oldestRowIdByScope[key] ?? s.messagesByScope[key]?.[0]?.rowId ?? null; }
 async function loadOlderScopeMessages(
   rt: StoreRuntime,
-  conversationId: string,
-  threadId: string | null,
+  conversationId: string, threadId: string | null,
 ): Promise<boolean> {
-  const scopeKey = toScopeKey(conversationId, threadId);
-  const snap = rt.getState();
+  const scopeKey = toScopeKey(conversationId, threadId), snap = rt.getState();
   if (snap.loadingOlderByScope[scopeKey] || snap.hasMoreOlderByScope[scopeKey] === false) return false;
-  const beforeRowId = snap.oldestRowIdByScope[scopeKey] ?? snap.messagesByScope[scopeKey]?.[0]?.rowId ?? null;
+  const beforeRowId = oldestKnownRow(snap, scopeKey);
   if (beforeRowId === null || beforeRowId <= 1) {
     rt.setState((prev) => ({ ...prev, hasMoreOlderByScope: { ...prev.hasMoreOlderByScope, [scopeKey]: false } }));
     return false;
@@ -230,6 +231,8 @@ function buildConversationActions(rt: StoreRuntime, drafts: ComposerDraftPersist
     },
     async sendMessage(input) {
       const scopeKey = toScopeKey(input.conversationId, input.threadId ?? null);
+      const pending = pendingTopicChange(rt, input.threadId);
+      if (pending) await pending;
       const result = await rt.getClient().postMessage({ ...input, threadId: input.threadId ?? null });
       if ((rt.getState().draftsByScope[scopeKey] ?? '') === input.content) drafts.clearDraftNow(scopeKey);
       rt.setState((prev) => ({
@@ -329,7 +332,7 @@ async function hydrateConversationScope(
   setState((prev) => {
     const hydrated = applyLatestPageWithScopeLru({
       ...prev,
-      threadsByConv: { ...prev.threadsByConv, [conversationId]: threads },
+      threadsByConv: { ...prev.threadsByConv, [conversationId]: Array.isArray(threads) ? threads : [] },
       handoffsByConv: { ...prev.handoffsByConv, [conversationId]: handoffs },
     }, rootScope, rootPage, mergeConversationMessages);
     const next = applyConversationReadWithCrossAck(hydrated, conversationId, maxRootSeq);
@@ -448,11 +451,15 @@ function buildCoreStoreControls(
   };
 }
 
+const navCapabilityByStore = new WeakMap<object, Pick<StoreRuntime, 'getClient' | 'setState' | 'loadConversationScope'>>();
+export const getDaemonStoreNavCapability = (store: object): Pick<StoreRuntime, 'getClient' | 'setState' | 'loadConversationScope'> | null =>
+  navCapabilityByStore.get(store) ?? null;
+
 export function createDaemonStore(options?: DaemonStoreOptions): DaemonStore {
   const { rt, listeners, makeClient, drafts } = createStoreRuntime(options);
   const convActions = buildConversationActions(rt, drafts);
   const phase6Actions = buildPhase6Actions(rt);
-  return {
+  const store: DaemonStore = {
     getState: rt.getState,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     bootstrap: () => runFullBootstrap(rt, phase6Actions.refreshSmartRoutes),
@@ -463,13 +470,11 @@ export function createDaemonStore(options?: DaemonStoreOptions): DaemonStore {
     ...buildCoreStoreControls(rt, makeClient, phase6Actions.refreshSmartRoutes, drafts),
     ...convActions,
     ...buildPartnerAndRoutineActions(rt),
-    ...buildPhase4Actions(rt, {
-      selectConversation: (id) => convActions.selectConversation(id),
-      createConversation: (input) => convActions.createConversation(input),
-      sendMessage: (input) => convActions.sendMessage(input),
-    }),
+    ...buildPhase4Actions(rt, { selectConversation: convActions.selectConversation, createConversation: convActions.createConversation, sendMessage: convActions.sendMessage }),
     ...buildPhase5Actions(rt), ...phase6Actions, ...buildPhase7Actions(rt), ...buildSubagentPaneActions(rt), ...buildManagedHarnessActions(rt), ...buildHistoryAndQueueActions(rt, options?.fetch), ...buildPartnerBundledActions(rt, options?.fetch), ...buildGroupBundledActions(rt, options?.fetch), ...createAgyApiProvidersActions(rt, phase6Actions.refreshModelsCatalog),
   };
+  navCapabilityByStore.set(store, { getClient: rt.getClient, setState: rt.setState, loadConversationScope: rt.loadConversationScope });
+  return store;
 }
 
 export const daemonStore = createDaemonStore();

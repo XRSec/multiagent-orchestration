@@ -331,7 +331,7 @@ describe('managed-harness-manager', () => {
       smartRoutes: [],
     });
     assert.equal(fallback.modelSource, 'harness-default');
-    assert.equal(fallback.resolvedModel, 'auto/gemini-4-hydrogen');
+    assert.equal(fallback.resolvedModel, 'inherit');
 
     const smartRoute = resolveManagedHarnessModelAndEnv({
       model: 'route:smart-fast',

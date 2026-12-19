@@ -193,11 +193,18 @@ export function resolveSelectorTriggerSummary(
   sortedModels: readonly CatalogModelEntry[],
   inheritTriggerLabel?: string,
   smartRoutes: readonly SmartRouteRecord[] = [],
+  inheritedModelId?: string | null,
 ): SelectorTriggerSummary {
   const resolvedInheritLabel = inheritTriggerLabel ?? i18n.t('composer:modelSelector.autoDefault');
   if (isDefaultInheritModelId(modelId)) {
     const engineRef = sortedModels.find((m) => m.engine === engine && !isSmartRouteModelId(m.id)) ?? sortedModels.find((m) => m.engine === engine);
-    return { isInherit: true, effectiveEngine: engine, displayName: resolvedInheritLabel, activeModel: engineRef };
+    const inherited = inheritedModelId?.trim()
+      ? resolveSelectorTriggerSummary(engine, inheritedModelId, sortedModels, inheritTriggerLabel, smartRoutes)
+      : undefined;
+    return {
+      isInherit: true, effectiveEngine: inherited?.effectiveEngine ?? engine,
+      displayName: resolvedInheritLabel, activeModel: inherited?.activeModel ?? engineRef,
+    };
   }
   const cleanId = modelId!.trim();
   const routeId = extractSmartRouteId(cleanId);

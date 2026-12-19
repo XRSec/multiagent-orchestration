@@ -13,11 +13,12 @@ import {
   type UpdateConversationRuntimeConfigInput, type UpdateEnginesStatusInput, type UpsertSmartRouteInput,
 } from '../types/index.ts';
 import type { DeleteClaudeProviderSnapshot } from '../api/daemonClientPhase6.ts';
+import { buildThreadRuntimeActions, type ThreadRuntimeActions } from './daemonStoreThreadRuntime.ts';
 import type { StoreRuntime } from './daemonSse.ts';
 import { buildAntigravityStoreActions, type AntigravityStoreActions } from './daemonStoreAntigravity.ts';
 import { writeStoredPinnedConversationIds } from './storage.ts';
 
-export interface Phase6StoreActions extends AntigravityStoreActions {
+export interface Phase6StoreActions extends AntigravityStoreActions, ThreadRuntimeActions {
   refreshEnginesStatus(forceRefresh?: boolean): Promise<EnginesStatusSnapshot>;
   saveEngineCustomPaths(input: UpdateEnginesStatusInput): Promise<EnginesStatusSnapshot>;
   fetchClaudeLocalProviders(): Promise<ClaudeLocalProviderSummary[]>;
@@ -220,7 +221,7 @@ function applyOptimisticRuntimePatch(
   patch: UpdateConversationRuntimeConfigInput,
 ): ConversationRecord {
   const nextMembers =
-    patch.harness && conv.members.length > 0
+    patch.harness
       ? conv.members.map((m, idx) => (idx === 0 ? { ...m, harness: patch.harness! } : m))
       : conv.members;
   const nextRuntimeConfig: ConversationRuntimeConfig = {
@@ -253,7 +254,7 @@ async function patchConversationField(
   rt: StoreRuntime,
   conversationId: string,
   optimistic: (c: ConversationRecord) => ConversationRecord,
-  payload: { title?: string; cwd?: string; meta?: Record<string, unknown> },
+  payload: { title?: string; cwd?: string; meta?: Record<string, unknown>; archived?: boolean },
 ): Promise<ConversationRecord | null> {
   rt.setState((prev) => ({ ...prev, conversations: prev.conversations.map((c) => (c.id === conversationId ? optimistic(c) : c)) }));
   const client = rt.getClient();
@@ -291,6 +292,8 @@ function buildConversationPatchActions(
   };
 }
 
+function externalId(value: unknown) { return typeof value === 'string' ? value.trim() : ''; }
+
 function extractExternalIdsForConversations(
   conversations: readonly ConversationRecord[],
   targetIds: ReadonlySet<string>,
@@ -303,9 +306,7 @@ function extractExternalIdsForConversations(
       meta?.importedFrom && typeof meta.importedFrom === 'object'
         ? (meta.importedFrom as Record<string, unknown>)
         : null;
-    const ext =
-      (typeof importedFrom?.externalId === 'string' ? importedFrom.externalId.trim() : '') ||
-      (typeof meta?.externalId === 'string' ? meta.externalId.trim() : '');
+    const ext = externalId(importedFrom?.externalId) || externalId(meta?.externalId);
     if (ext) extIds.add(ext.toLowerCase());
   }
   return extIds;
@@ -339,19 +340,16 @@ function withRestoredScan(prev: ReturnType<StoreRuntime['getState']>, nextConvs:
   return { ...prev, conversations: nextConvs, importScan: prev.importScan ? crossMarkImportedCandidates(prev.importScan, activeConvs) : null };
 }
 
+async function setArchived(rt: StoreRuntime, conversationId: string, archived: boolean) {
+  const archivedAt = archived ? new Date().toISOString() : null;
+  return patchConversationField(rt, conversationId, (c) => ({ ...c, archivedAt }), { archived });
+}
+
 function buildConversationArchiveActions(
   rt: StoreRuntime,
 ): Pick<Phase6StoreActions, 'setConversationArchived' | 'trashConversation' | 'restoreConversation'> {
   return {
-    async setConversationArchived(conversationId, archived) {
-      const optimisticTs = archived ? new Date().toISOString() : null;
-      rt.setState((prev) => ({ ...prev, conversations: prev.conversations.map((c) => (c.id === conversationId ? { ...c, archivedAt: optimisticTs } : c)) }));
-      const client = rt.getClient();
-      if (!client.updateConversation) return rt.getState().conversations.find((c) => c.id === conversationId) ?? null;
-      const updated = await client.updateConversation(conversationId, { archived });
-      rt.setState((prev) => ({ ...prev, conversations: prev.conversations.map((c) => (c.id === conversationId ? updated : c)) }));
-      return updated;
-    },
+    setConversationArchived: (id, archived) => setArchived(rt, id, archived),
     async trashConversation(conversationId) {
       const optimisticTs = new Date().toISOString();
       const targetIds = new Set([conversationId]);
@@ -484,6 +482,7 @@ export function buildPhase6Actions(rt: StoreRuntime): Phase6StoreActions {
     refreshModelsCatalog,
     ...buildSmartRouteActions(rt),
     ...buildConversationPatchActions(rt),
+    ...buildThreadRuntimeActions(rt),
     ...buildConversationArchiveActions(rt),
     ...buildConversationPurgeActions(rt),
   };

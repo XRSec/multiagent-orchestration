@@ -393,8 +393,8 @@ describe('Track T54 (P1-3 & P2-2): Stale-Turn Reconciler & AGY Brain Orphan GC',
   });
 });
 
-describe('Track T54 (P0-4): Lead-Orchestrator Neon Direct-First Manifest & SOUL Parity', () => {
-  it('equips bundled & active lead-orchestrator with write/edit/run_command, mbotControlEnabled, no define_subagent, and D7/D11-clean SOUL.md', () => {
+describe('Track T54 (P0-4): Lead-Orchestrator Pure-Dispatcher Manifest & SOUL Parity', () => {
+  it('equips bundled & active lead-orchestrator as read-only pure dispatcher (no write/edit/run_command/define_subagent), mbotControlEnabled, and D7/D11-clean SOUL.md', () => {
     const manifestPaths = [
       'packages/daemon-server/bundled-partners/lead-orchestrator/manifest.json',
       '.mbot/partners/lead-orchestrator/manifest.json',
@@ -411,10 +411,12 @@ describe('Track T54 (P0-4): Lead-Orchestrator Neon Direct-First Manifest & SOUL 
       assert.equal(m.defaultEffort, 'high', rel);
       assert.equal(m.mbotControlEnabled, true, rel);
       const tools = m.nativeTools ?? [];
-      for (const required of ['write_file', 'edit_file', 'run_command']) {
+      for (const required of ['read_file', 'list_dir', 'find_by_name', 'grep_search', 'ask_question']) {
         assert.ok(tools.includes(required), `${rel} missing ${required}`);
       }
-      assert.equal(tools.includes('define_subagent'), false, `${rel} must not include define_subagent`);
+      for (const forbidden of ['write_file', 'edit_file', 'run_command', 'define_subagent']) {
+        assert.equal(tools.includes(forbidden), false, `${rel} must not include ${forbidden}`);
+      }
     }
 
     const bundledSoul = fs.readFileSync(path.join(REPO_ROOT, 'packages/daemon-server/bundled-partners/lead-orchestrator/SOUL.md'), 'utf8');
@@ -424,6 +426,8 @@ describe('Track T54 (P0-4): Lead-Orchestrator Neon Direct-First Manifest & SOUL 
     }
     assert.equal(/\/Users\//.test(bundledSoul), false, 'D7 violation');
     assert.ok(bundledSoul.includes('Two-Tier'));
+    assert.ok(bundledSoul.includes('Pure Dispatcher'));
+    assert.ok(bundledSoul.includes('tools.dispatch_job'));
     assert.ok(bundledSoul.includes('invoke_subagent'));
     assert.ok(bundledSoul.includes('lead-code'));
     assert.ok(bundledSoul.includes('MAX_SUBAGENTS <= 2'));

@@ -12,6 +12,7 @@ import type {
   SessionPermissionMode,
 } from '@multiagent/agent-bridge/contracts';
 import type {
+  ManagedHarnessModelResolutionKind,
   ManagedHarnessModelSource,
   ManagedHarnessRunRecord,
   ManagedHarnessRunStatus,
@@ -60,7 +61,10 @@ CREATE TABLE IF NOT EXISTS managed_harness_runs (
   affair_key TEXT,
   provider_id TEXT,
   agy_account_id TEXT,
-  gemini_dir TEXT
+  gemini_dir TEXT,
+  model_resolution_kind TEXT,
+  route_id TEXT,
+  route_source_key TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_managed_harness_runs_conv_started
@@ -127,6 +131,17 @@ function mapRunRow(row: SqlRow): ManagedHarnessRunRecord {
     providerId: asOptString(row.provider_id),
     agyAccountId: asOptString(row.agy_account_id),
     geminiDir: asOptString(row.gemini_dir),
+    ...readRouteMetadata(row),
+  };
+}
+
+function readRouteMetadata(row: SqlRow) {
+  return {
+    ...(row.model_resolution_kind === 'direct' || row.model_resolution_kind === 'routed'
+      ? { modelResolutionKind: row.model_resolution_kind as ManagedHarnessModelResolutionKind }
+      : {}),
+    ...(row.route_id !== undefined ? { routeId: asOptString(row.route_id) } : {}),
+    ...(row.route_source_key !== undefined ? { routeSourceKey: asOptString(row.route_source_key) } : {}),
   };
 }
 
@@ -156,6 +171,15 @@ function ensureProvenanceColumns(db: DatabaseSync): void {
   if (!names.has('gemini_dir')) {
     db.exec('ALTER TABLE managed_harness_runs ADD COLUMN gemini_dir TEXT;');
   }
+  if (!names.has('model_resolution_kind')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN model_resolution_kind TEXT;');
+  }
+  if (!names.has('route_id')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN route_id TEXT;');
+  }
+  if (!names.has('route_source_key')) {
+    db.exec('ALTER TABLE managed_harness_runs ADD COLUMN route_source_key TEXT;');
+  }
 }
 
 const UPSERT_RUN_SQL = `
@@ -166,8 +190,8 @@ INSERT INTO managed_harness_runs (
   status, broker_managed, prompt, thinking_buffer, text_buffer, tool_calls_json,
   final_output, error_message, context_tokens, started_at, updated_at,
   completed_at, duration_ms, launch_command_json, notify_on_complete, completion_notified_at, affair_key,
-  provider_id, agy_account_id, gemini_dir
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  provider_id, agy_account_id, gemini_dir, model_resolution_kind, route_id, route_source_key
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id) DO UPDATE SET
   parent_conversation_id = excluded.parent_conversation_id,
   parent_thread_id = excluded.parent_thread_id,
@@ -196,13 +220,20 @@ ON CONFLICT(run_id) DO UPDATE SET
   updated_at = excluded.updated_at,
   completed_at = excluded.completed_at,
   duration_ms = excluded.duration_ms,
-  launch_command_json = COALESCE(excluded.launch_command_json, managed_harness_runs.launch_command_json),
+  launch_command_json = CASE WHEN excluded.daemon_session_id <> managed_harness_runs.daemon_session_id THEN excluded.launch_command_json
+    ELSE COALESCE(excluded.launch_command_json, managed_harness_runs.launch_command_json) END,
   notify_on_complete = excluded.notify_on_complete,
   completion_notified_at = COALESCE(excluded.completion_notified_at, managed_harness_runs.completion_notified_at),
   affair_key = COALESCE(excluded.affair_key, managed_harness_runs.affair_key),
-  provider_id = COALESCE(excluded.provider_id, managed_harness_runs.provider_id),
-  agy_account_id = COALESCE(excluded.agy_account_id, managed_harness_runs.agy_account_id),
-  gemini_dir = COALESCE(excluded.gemini_dir, managed_harness_runs.gemini_dir)
+  provider_id = CASE WHEN excluded.daemon_session_id <> managed_harness_runs.daemon_session_id THEN excluded.provider_id
+    ELSE COALESCE(excluded.provider_id, managed_harness_runs.provider_id) END,
+  agy_account_id = CASE WHEN excluded.daemon_session_id <> managed_harness_runs.daemon_session_id THEN excluded.agy_account_id
+    ELSE COALESCE(excluded.agy_account_id, managed_harness_runs.agy_account_id) END,
+  gemini_dir = CASE WHEN excluded.daemon_session_id <> managed_harness_runs.daemon_session_id THEN excluded.gemini_dir
+    ELSE COALESCE(excluded.gemini_dir, managed_harness_runs.gemini_dir) END,
+  model_resolution_kind = COALESCE(excluded.model_resolution_kind, managed_harness_runs.model_resolution_kind),
+  route_id = COALESCE(excluded.route_id, managed_harness_runs.route_id),
+  route_source_key = COALESCE(excluded.route_source_key, managed_harness_runs.route_source_key)
 `;
 
 export class ManagedHarnessStore {
@@ -250,9 +281,7 @@ export class ManagedHarnessStore {
       record.notifyOnComplete ? 1 : 0,
       record.completionNotifiedAt ?? null,
       record.affairKey ?? null,
-      record.providerId ?? null,
-      record.agyAccountId ?? null,
-      record.geminiDir ?? null,
+      ...routeParams(record),
     ];
     this.db.prepare(UPSERT_RUN_SQL).run(...params);
     return record;
@@ -312,4 +341,9 @@ export class ManagedHarnessStore {
       .all() as SqlRow[];
     return rows.map(mapRunRow);
   }
+}
+
+function routeParams(record: ManagedHarnessRunRecord): SQLInputValue[] {
+  return [record.providerId ?? null, record.agyAccountId ?? null, record.geminiDir ?? null,
+    record.modelResolutionKind ?? null, record.routeId ?? null, record.routeSourceKey ?? null];
 }

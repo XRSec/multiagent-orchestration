@@ -181,30 +181,24 @@ export function serializeAcpMcpServers(bindings: readonly RuntimeMcpBinding[]): 
   });
 }
 
+const PLAN_UPDATES = new Set<unknown>(['plan', 'plan_update', 'plan_removed']);
+
 export function toReplayPayload(
   update: Record<string, unknown>,
   allowedServerNames: readonly string[],
   normalizeToolFrame: ToolNotificationNormalizer,
 ): DistributiveEventPayload | undefined {
-  const kind =
-    typeof update.sessionUpdate === 'string'
-      ? update.sessionUpdate
-      : typeof update.type === 'string'
-        ? update.type
-        : undefined;
-  if (kind === 'agent_message_chunk') {
+  const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : update.type;
+  if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
     const delta = extractChunkText(update);
-    return delta ? ({ kind: 'text_delta', delta } as DistributiveEventPayload) : undefined;
-  }
-  if (kind === 'agent_thought_chunk') {
-    const delta = extractChunkText(update);
-    return delta ? ({ kind: 'thinking_delta', delta } as DistributiveEventPayload) : undefined;
+    if (!delta) return undefined;
+    return { kind: kind === 'agent_message_chunk' ? 'text_delta' : 'thinking_delta', delta } as DistributiveEventPayload;
   }
   if (kind === 'tool_call' || kind === 'tool_call_update') {
     const call = normalizeToolFrame(update, allowedServerNames);
     return call ? ({ kind, call } as DistributiveEventPayload) : undefined;
   }
-  if (kind === 'plan' || kind === 'plan_update' || kind === 'plan_removed') {
+  if (PLAN_UPDATES.has(kind)) {
     return toNormalizedPlanTurnEvent(update);
   }
   return undefined;
@@ -282,7 +276,7 @@ export function ensureAcpTextBlockSeparation(
 
 export function buildAcpPromptBlocks(
   textOrBlocks: string | readonly string[],
-  attachments?: readonly ImageAttachment[],
+  attachments: readonly ImageAttachment[] = [],
   options?: BuildAcpPromptBlocksOptions,
 ): Array<Record<string, unknown>> {
   const escapeContext = options?.escapeContextSlashes !== false;
@@ -302,11 +296,11 @@ export function buildAcpPromptBlocks(
   const separated = ensureAcpTextBlockSeparation(blocks);
   return [
     ...separated,
-    ...(attachments?.map((attachment) => ({
+    ...attachments.map((attachment) => ({
       type: 'image',
       data: attachment.dataBase64,
       mimeType: attachment.mimeType,
-    })) ?? []),
+    })),
   ];
 }
 
@@ -320,10 +314,11 @@ export function buildAgySpawnEnv(
   geminiDir?: string,
 ): Record<string, string> | undefined {
   const env: Record<string, string> = { ...request.env, ...request.extraEnv };
+  env.AGY_CLI_AUTO_COMPACT_OVERRIDE ??= process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? '650K';
   if (geminiDir?.trim()) {
     env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
   }
-  return Object.keys(env).length > 0 ? env : undefined;
+  return env;
 }
 
 export function buildAgySpawnSpec(
@@ -394,24 +389,37 @@ export async function syncAgySessionConfig(input: {
   }
 }
 
-export async function dispatchConcurrentAcpSteer(input: {
+interface ConcurrentAcpSteerInput {
   transport: AcpTransport;
   externalSessionId: string;
   turnId: string;
   text: string;
   attachments?: readonly ImageAttachment[];
+  canSubmit?: () => boolean;
   onStart: () => void;
   onSuccess: (res: Record<string, unknown> | undefined) => void;
   onImmediateFailure: () => void;
   onAsyncFailure: (err: unknown) => void;
   emitSteer: (outcome: 'injected' | 'fallback_queued', reason?: SteerFallbackReason) => void;
-}): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
+}
+
+export async function dispatchConcurrentAcpSteer(input: ConcurrentAcpSteerInput): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
+  let prompt: Array<Record<string, unknown>>;
+  try {
+    prompt = buildAcpPromptBlocks(input.text, input.attachments);
+  } catch {
+    input.emitSteer('fallback_queued', 'STEER_UNSUPPORTED');
+    return { outcome: 'fallback_queued', reason: 'STEER_UNSUPPORTED' };
+  }
+  if (input.canSubmit && !input.canSubmit()) {
+    input.emitSteer('fallback_queued', 'INPUT_BOUNDARY_BUSY');
+    return { outcome: 'fallback_queued', reason: 'INPUT_BOUNDARY_BUSY' };
+  }
   input.onStart();
   let immediateSettled = false;
   let immediateError: unknown;
   let steerPromise: Promise<Record<string, unknown>>;
   try {
-    const prompt = buildAcpPromptBlocks(input.text, input.attachments);
     steerPromise = input.transport.request<Record<string, unknown>>('session/prompt', {
       sessionId: input.externalSessionId,
       prompt,

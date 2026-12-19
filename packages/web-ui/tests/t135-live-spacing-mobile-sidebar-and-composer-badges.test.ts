@@ -72,8 +72,8 @@ function calcCyclomaticComplexity(node: ts.Node): number {
   return cc;
 }
 
-describe('T135 Pillar 3: Composer skipped-badge removal & woken deduplication', () => {
-  it('filters skipped receipts, deduplicates woken against active runningTurns, and preserves queued/steered', async () => {
+describe('T135 Pillar 3: Composer skipped-badge removal & woken suppression', () => {
+  it('filters skipped and woken receipts regardless of runningTurns activity, and preserves queued/steered', async () => {
     ensureTsxHooks();
     const { filterVisibleComposerDispatches: filterFromIndex } = await import('../src/features/composer/index.ts');
     assert.equal(filterDirect, filterFromModel);
@@ -95,15 +95,17 @@ describe('T135 Pillar 3: Composer skipped-badge removal & woken deduplication', 
     const visible = filterDirect(dispatches, runningTurns);
     assert.deepEqual(
       visible.map((d) => `${d.partnerId}:${d.action}`),
-      ['beta:woken', 'gamma:queued', 'delta:steered'],
+      ['gamma:queued', 'delta:steered'],
     );
     assert.equal(visible.some((d) => d.action === 'skipped'), false);
+    assert.equal(visible.some((d) => d.action === 'woken'), false);
     assert.equal(filterDirect(dispatches).map((d) => d.action).includes('skipped'), false);
+    assert.equal(filterDirect(dispatches).map((d) => d.action).includes('woken'), false);
     assert.equal(formatDispatchBadgeLabel({ partnerId: 'tunnelflow', action: 'skipped' }), 'tunnelflow · 已跳过');
     assert.equal(formatDispatchBadgeLabel(dispatches[3]), 'gamma · 排队中 (2)');
   });
 
-  it('wires filterVisibleComposerDispatches in ComposerBar and omits 已跳过 in ComposerBar SSR', async (t) => {
+  it('wires filterVisibleComposerDispatches in ComposerBar and omits 已跳过 and woken badges in ComposerBar SSR', async (t) => {
     const composerSrc = readSrc('features/composer/ComposerBar.tsx');
     assert.match(composerSrc, /filterVisibleComposerDispatches\(state\.lastDispatches,\s*state\.runningTurns\)/);
 
@@ -159,8 +161,12 @@ describe('T135 Pillar 3: Composer skipped-badge removal & woken deduplication', 
     await daemonStore.sendMessage({ conversationId: 'conv-t135-1', content: '@alpha hi' });
 
     const html = renderToStaticMarkup(createElement(ComposerBar, { conversationId: 'conv-t135-1', threadId: null }));
-    assert.match(html, /data-testid="running-control-bar"/);
+    assert.equal(html.includes('data-testid="running-control-bar"'), false);
+    assert.equal(html.includes('mbot-composer-running-bar'), false);
+    assert.match(html, /mbot-composer-send-btn--stop/);
     assert.equal(html.includes('已跳过'), false);
+    assert.equal(html.includes('已唤醒'), false);
+    assert.equal(html.includes('Woken'), false);
   });
 });
 

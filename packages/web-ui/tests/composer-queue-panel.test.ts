@@ -644,6 +644,30 @@ test('T16B queueEditStore stashes/restores draft across switching, cancel, save,
   assert.equal(store.getState().draftsByScope[scopeKey], 'Original unsent draft');
 });
 
+test('expanded queue rows keep their content height and only the edited index is highlighted', () => {
+  const root = path.resolve(import.meta.dirname, '../src/features/composer');
+  const panel = fs.readFileSync(path.join(root, 'ComposerQueuePanel.tsx'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'composerQueue.css'), 'utf8');
+  const rules = [...css.matchAll(/^([.][^{}\n]+?)\s*\{([^}]+)\}/gm)];
+  function rule(selector: string) {
+    const matches = rules.filter(([, name]) => name === selector);
+    assert.equal(matches.length, 1, `Expected one base rule for ${selector}`);
+    return matches[0]![2]!;
+  }
+  assert.match(panel, /const showFull = expanded && expandable/);
+  assert.match(panel, /view\.showFull \? ' mbot-queue-item--expanded'/);
+  assert.match(panel, /className=\{rowClass\} role="listitem"/);
+  assert.match(rule('.mbot-queue-list'), /overflow-y:\s*auto/);
+  assert.match(rule('.mbot-queue-item'), /flex-shrink:\s*0;/);
+  assert.match(rule('.mbot-queue-item--expanded'), /justify-content:\s*flex-start/);
+  assert.match(rule('.mbot-queue-item--expanded .mbot-queue-item__main'), /align-items:\s*flex-start/);
+  assert.match(rule('.mbot-queue-item__main'), /min-width:\s*0;/);
+  assert.match(rule('.mbot-queue-item__preview--expanded'), /overflow-wrap:\s*anywhere/);
+  assert.match(rule('.mbot-queue-item__index'), /color:\s*var\(--text-tertiary\)/);
+  assert.doesNotMatch(rule('.mbot-queue-item__index'), /--focus-ring/);
+  assert.match(rule('.mbot-queue-item--editing .mbot-queue-item__index'), /color:\s*var\(--focus-ring\)/);
+});
+
 test('T16B source contracts: zero nested textarea in ComposerQueuePanel and <= 500L / <= 50L AST limits', () => {
   const webRoot = path.resolve(import.meta.dirname, '..');
   const queuePanelSrc = fs.readFileSync(path.join(webRoot, 'src/features/composer/ComposerQueuePanel.tsx'), 'utf8');

@@ -201,6 +201,8 @@
     "markdownPrefix": "> 回复 {{sender}}: {{excerpt}}"
   },
   "slot": {
+    "followMain": "跟随主群 · {{label}}",
+    "saveFailed": "模型设置保存失败，请重试",
     "defaultWithLabelUnavailable": "默认 · {{label}}（模型不可用）",
     "defaultUnavailable": "默认 · 模型不可用",
     "defaultWithLabel": "默认 · {{label}}",

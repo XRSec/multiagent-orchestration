@@ -1,13 +1,17 @@
 // Purpose: Native macOS UNUserNotificationCenter delivery with safe unbundled binary detection.
-// Context: Sends notifications branded as MBot.app when bundled, and safely skips UNUserNotificationCenter in `cargo test` / `tauri dev`.
-// Exports: has_app_bundle, send_macos_app_notification.
-// Prerequisites: macOS objc2-foundation (NSBundle, NSString), objc2-user-notifications 0.3, and block2 0.6.
+// Context: Sends notifications branded as MBot.app when bundled, attaches bounded click targets, and safely skips UNUserNotificationCenter in `cargo test` / `tauri dev`.
+// Exports: has_app_bundle, send_macos_app_notification, send_macos_app_notification_with_target.
+// Prerequisites: macOS objc2-foundation (NSBundle, NSDictionary, NSString), objc2-user-notifications 0.3, block2 0.6, crate::macos_notification_activation.
 
 #[cfg(target_os = "macos")]
 mod imp {
+    use crate::macos_notification_activation::{
+        build_user_info_entries, NativeNotificationTarget,
+    };
     use block2::RcBlock;
+    use objc2::rc::Retained;
     use objc2::runtime::Bool;
-    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_foundation::{NSBundle, NSDictionary, NSError, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
         UNNotificationSound, UNUserNotificationCenter,
@@ -62,8 +66,29 @@ mod imp {
         NOTIF_AUTH_DENIED.store(denied, Ordering::Relaxed);
     }
 
-    /// Delivers a native macOS UserNotification when bundled; returns Ok(false) safely when unbundled or denied.
-    pub fn send_macos_app_notification(title: &str, body: &str) -> Result<bool, String> {
+    fn attach_user_info(
+        content: &UNMutableNotificationContent,
+        target: Option<NativeNotificationTarget>,
+    ) {
+        let entries = build_user_info_entries(target);
+        if entries.is_empty() {
+            return;
+        }
+        let keys: Vec<Retained<NSString>> = entries.iter().map(|(k, _)| NSString::from_str(k)).collect();
+        let vals: Vec<Retained<NSString>> = entries.iter().map(|(_, v)| NSString::from_str(v)).collect();
+        let key_refs: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
+        let val_refs: Vec<&NSString> = vals.iter().map(|v| &**v).collect();
+        let dict = NSDictionary::<NSString, NSString>::from_slices(&key_refs, &val_refs);
+        let untyped: Retained<NSDictionary> = unsafe { Retained::cast_unchecked(dict) };
+        unsafe { content.setUserInfo(&untyped) };
+    }
+
+    /// Delivers a native macOS UserNotification with optional bounded click target when bundled; returns Ok(false) safely when unbundled or denied.
+    pub fn send_macos_app_notification_with_target(
+        title: &str,
+        body: &str,
+        target: Option<NativeNotificationTarget>,
+    ) -> Result<bool, String> {
         if !has_app_bundle() || NOTIF_AUTH_DENIED.load(Ordering::Relaxed) {
             return Ok(false);
         }
@@ -75,6 +100,7 @@ mod imp {
         content.setBody(&NSString::from_str(body));
         let sound = UNNotificationSound::defaultSound();
         content.setSound(Some(&sound));
+        attach_user_info(&content, target);
 
         let request_id = NSString::from_str(&next_notification_id());
         let request =
@@ -82,10 +108,17 @@ mod imp {
         center.addNotificationRequest_withCompletionHandler(&request, None);
         Ok(true)
     }
+
+    #[allow(dead_code)]
+    pub fn send_macos_app_notification(title: &str, body: &str) -> Result<bool, String> {
+        send_macos_app_notification_with_target(title, body, None)
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
+    use crate::macos_notification_activation::NativeNotificationTarget;
+
     pub fn has_app_bundle() -> bool {
         false
     }
@@ -93,15 +126,24 @@ mod imp {
     pub fn send_macos_app_notification(_title: &str, _body: &str) -> Result<bool, String> {
         Ok(false)
     }
+
+    pub fn send_macos_app_notification_with_target(
+        _title: &str,
+        _body: &str,
+        _target: Option<NativeNotificationTarget>,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 #[allow(unused_imports)]
-pub use imp::has_app_bundle;
-pub use imp::send_macos_app_notification;
+pub use imp::{has_app_bundle, send_macos_app_notification};
+pub use imp::send_macos_app_notification_with_target;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::macos_notification_activation::NativeNotificationTarget;
 
     #[test]
     fn has_app_bundle_returns_false_under_cargo_test() {
@@ -112,6 +154,18 @@ mod tests {
     fn send_macos_app_notification_returns_ok_false_safely_when_unbundled() {
         let res = send_macos_app_notification("MBot", "hello");
         assert_eq!(res, Ok(false));
+        let targeted = send_macos_app_notification_with_target(
+            "MBot",
+            "hello",
+            Some(NativeNotificationTarget {
+                profile_id: "local".to_string(),
+                notification_id: "notif_1".to_string(),
+                conversation_id: "conv_1".to_string(),
+                thread_id: Some("th-1".to_string()),
+                message_id: None,
+            }),
+        );
+        assert_eq!(targeted, Ok(false));
     }
 
     #[cfg(target_os = "macos")]

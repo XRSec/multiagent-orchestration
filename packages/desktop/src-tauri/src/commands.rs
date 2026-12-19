@@ -13,6 +13,9 @@ use crate::daemon_supervisor::{
 };
 use crate::deep_link::{self, PendingDeepLinkSlot};
 use crate::macos_accel::{self, AppNapGuard};
+use crate::macos_notification_activation::{
+    NativeNotificationTarget, PendingNotificationActivationQueue,
+};
 use crate::tray::{self, TrayState};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -27,6 +30,7 @@ pub struct AppState {
     pub tray: StdMutex<Option<TrayState>>,
     pub app_nap: StdMutex<Option<AppNapGuard>>,
     pub pending_deep_link: PendingDeepLinkSlot,
+    pub pending_notification_activations: PendingNotificationActivationQueue,
 }
 
 impl AppState {
@@ -34,12 +38,9 @@ impl AppState {
         let cfg = load_config();
         let supervisor = new_shared_supervisor(&cfg);
         Self {
-            supervisor,
-            config: Arc::new(Mutex::new(cfg)),
-            is_quitting: Arc::new(AtomicBool::new(false)),
-            tray: StdMutex::new(None),
-            app_nap: StdMutex::new(Some(AppNapGuard::acquire())),
-            pending_deep_link: PendingDeepLinkSlot::new(),
+            supervisor, config: Arc::new(Mutex::new(cfg)), is_quitting: Arc::new(AtomicBool::new(false)),
+            tray: StdMutex::new(None), app_nap: StdMutex::new(Some(AppNapGuard::acquire())),
+            pending_deep_link: PendingDeepLinkSlot::new(), pending_notification_activations: PendingNotificationActivationQueue::new(),
         }
     }
 }
@@ -241,16 +242,16 @@ pub async fn restart_broker(
 }
 
 #[tauri::command]
-pub async fn show_native_notification(title: String, body: String) -> Result<bool, String> {
+pub async fn show_native_notification(title: String, body: String, target: Option<NativeNotificationTarget>) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
-    {
-        crate::macos_notif::send_macos_app_notification(&title, &body)
-    }
+    { crate::macos_notif::send_macos_app_notification_with_target(&title, &body, target) }
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (title, body);
-        Ok(false)
-    }
+    { let _ = (title, body, target); Ok(false) }
+}
+
+#[tauri::command]
+pub async fn consume_pending_notification_activations(state: State<'_, AppState>) -> Result<Vec<NativeNotificationTarget>, String> {
+    Ok(state.pending_notification_activations.drain())
 }
 
 #[tauri::command]
@@ -410,9 +411,10 @@ mod tests {
 
     #[tokio::test]
     async fn show_native_notification_returns_false_when_unbundled() {
-        let delivered = show_native_notification("MBot".to_string(), "in-app fallback".to_string())
-            .await
-            .expect("ok");
+        let delivered =
+            show_native_notification("MBot".to_string(), "in-app fallback".to_string(), None)
+                .await
+                .expect("ok");
         assert!(!delivered);
     }
 

@@ -47,6 +47,8 @@ function upsertToolCall(list: readonly NormalizedToolCall[], incoming: Normalize
   return next;
 }
 
+import { completedReply } from './completed-reply.ts';
+
 function computeUsageContextTokens(event: Extract<NormalizedTurnEvent, { kind: 'turn_completed' }>): number {
   const u = event.usage;
   if (!u) return 0;
@@ -68,7 +70,7 @@ function applyTurnCompleted(
 ): ManagedHarnessRunRecord {
   if (record.status === 'aborted') return record;
   const contextTokens = Math.max(record.contextTokens, computeUsageContextTokens(event));
-  const finalOutput = record.textBuffer.length > 0 ? record.textBuffer : null;
+  const finalOutput = completedReply(event, record.textBuffer, record.harness) || null;
   return {
     ...record,
     status: 'completed',
@@ -241,6 +243,10 @@ export function buildAbortedRunRecord(
   };
 }
 
+function replayOutput(record: ManagedHarnessRunRecord) {
+  return record.finalOutput ?? (record.textBuffer.length > 0 ? record.textBuffer : null);
+}
+
 export function settleReplayedRun(
   record: ManagedHarnessRunRecord,
   brokerState: BrokerSessionState,
@@ -252,7 +258,7 @@ export function settleReplayedRun(
   if (hasErrorEvent || record.errorMessage) {
     return buildFailedRunRecord(record, record.errorMessage || 'Child harness turn failed before daemon restart', nowIso);
   }
-  const finalOutput = record.finalOutput ?? (record.textBuffer.length > 0 ? record.textBuffer : null);
+  const finalOutput = replayOutput(record);
   return {
     ...record,
     status: 'completed',

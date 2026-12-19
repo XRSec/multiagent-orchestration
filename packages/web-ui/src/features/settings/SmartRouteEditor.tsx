@@ -119,6 +119,11 @@ function OrderedSourceControls({ source, strategy, modelLabel, index, total, eff
       {strategy === 'auto' ? <SmartRouteTierSelect source={source} modelLabel={modelLabel} disabled={busy} onChange={(tier) => onTierChange(index, tier)} /> : null}
       <select className="mbot-sr-effort-select" aria-label={t('routes.editor.effortAria', { modelLabel })} title={t('routes.editor.effortTitle')} value={source.effortLevel ?? ''} disabled={busy} onChange={(e) => { const next = e.target.value as EffortLevel | ''; onEffortChange(index, next || undefined); }}>
         <option value="">{t('routes.editor.effortDefaultOption')}</option>
+        {source.effortLevel && !effortOptions.includes(source.effortLevel) ? (
+          <option value={source.effortLevel} disabled>
+            {`${formatRouteEffortLabel(source.effortLevel)} · ${t('common.status.unavailable')}`}
+          </option>
+        ) : null}
         {effortOptions.map((lvl) => <option key={lvl} value={lvl}>{`${formatRouteEffortLabel(lvl)} (${lvl})`}</option>)}
       </select>
       <div className="mbot-sr-ordered-row__actions">
@@ -186,7 +191,7 @@ function OrderedSourceRow({ source, strategy, index, total, firstAvailableIdx, a
       {renderSourceStatusBadge(availability, strategy, index, firstAvailableIdx)}
       <OrderedSourceControls
         source={source} strategy={strategy} modelLabel={modelLabel} index={index} total={total}
-        effortOptions={resolveSourceEffortOptions(source, catalog)} busy={busy}
+        effortOptions={resolveSourceEffortOptions(source, catalog, { includeSaved: false })} busy={busy}
         onMove={onMove} onRemove={onRemove} onEffortChange={onEffortChange} onTierChange={onTierChange}
       />
     </div>

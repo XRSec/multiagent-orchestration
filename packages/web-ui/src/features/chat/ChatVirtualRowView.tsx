@@ -13,7 +13,7 @@ import { InlinePermissionBar } from './InlinePermissionBar.tsx';
 import { InterleavedTurnSegments } from './InterleavedTurnSegments.tsx';
 import { LiveTurnProcessBar } from './LiveTurnProcessBar.tsx';
 import { MessageBubble } from './MessageBubble.tsx';
-import { resolveSenderLabelFromMap } from './scopeStreamModel.ts';
+import { partnerLabelFromMap, resolveSenderLabelFromMap } from './scopeStreamModel.ts';
 import { HandoffSubagentCluster } from './TrajectoryTree.tsx';
 import { matchPermissionsToTurn } from './trajectoryModel.ts';
 
@@ -51,7 +51,7 @@ function ActiveTurnProcessBarRow({
   partnerNames: Readonly<Record<string, string>>;
 }) {
   const { turn, isFirstInTurn, isContinuationSlice, expanded } = row;
-  const partnerName = partnerNames[turn.partnerId] ?? turn.partnerId;
+  const partnerName = partnerLabelFromMap(partnerNames, turn.partnerId);
   const barNode = <LiveTurnProcessBar turn={turn} expanded={expanded} />;
   return (
     <div className={`mbot-msg-row mbot-msg-row--partner${!isFirstInTurn ? ' mbot-msg-row--continuation' : ''}`}>
@@ -75,7 +75,7 @@ function ActiveTurnSegmentRow({
   scopePermissions: readonly PermissionTicketRecord[];
 }) {
   const { turn, segment, isFirstInTurn, isContinuationSlice, isLastInTurn, hasLaterToolsInTurn, flatTools } = row;
-  const partnerName = partnerNames[turn.partnerId] ?? turn.partnerId;
+  const partnerName = partnerLabelFromMap(partnerNames, turn.partnerId);
   const { byCallId } = matchPermissionsToTurn(turn, scopePermissions);
   const segNode = (
     <InterleavedTurnSegments
@@ -104,7 +104,7 @@ function ActiveTurnFooterRow({
   scopePermissions: readonly PermissionTicketRecord[];
 }) {
   const { turn, processExpanded } = row;
-  const partnerName = partnerNames[turn.partnerId] ?? turn.partnerId;
+  const partnerName = partnerLabelFromMap(partnerNames, turn.partnerId);
   const { byCallId, unmatched } = matchPermissionsToTurn(turn, scopePermissions);
   const visibleTickets = processExpanded === false
     ? [...Object.values(byCallId).flat(), ...unmatched]
@@ -138,7 +138,7 @@ function renderPrimaryChatRow(props: ChatVirtualRowViewProps): ReactNode {
     return (
       <PartnerTurnTrajectory
         turn={row.entry.turn} conversationId={conversationId} threadId={normalizedThreadId}
-        partnerName={partnerNames[row.entry.turn.partnerId] ?? row.entry.turn.partnerId}
+        partnerName={partnerLabelFromMap(partnerNames, row.entry.turn.partnerId)}
         tickets={scopePermissions} compact={compact}
         segmentsOverride={row.entry.fallbackUnsegmented ? undefined : row.entry.segments}
         isContinuation={!row.entry.isFirstSlice} isFinalSlice={row.entry.isLastSlice}
@@ -160,7 +160,7 @@ function renderSecondaryChatRow(props: ChatVirtualRowViewProps): ReactNode {
   if (row.kind === 'unread_divider') return <UnreadMessageDivider />;
   if (row.kind === 'active_turn_footer') return <ActiveTurnFooterRow row={row} partnerNames={partnerNames} scopePermissions={scopePermissions} />;
   if (row.kind === 'handoff_cluster') return <HandoffSubagentCluster handoffs={scopeHandoffs} partnerNames={partnerNames} />;
-  if (row.kind === 'permission_bar') return <InlinePermissionBar ticket={row.ticket} partnerName={partnerNames[row.ticket.partnerId] ?? row.ticket.partnerId} />;
+  if (row.kind === 'permission_bar') return <InlinePermissionBar ticket={row.ticket} partnerName={partnerLabelFromMap(partnerNames, row.ticket.partnerId)} />;
   return renderExtraFooter ? <>{renderExtraFooter(conversationId)}</> : null;
 }
 

@@ -50,6 +50,7 @@ interface ResolvedBlackboardServices {
 }
 
 const BlackboardTransactionBodySchema = z.object({
+  threadId: z.string().trim().min(1).nullable().optional(),
   conversationId: z.string().trim().min(1),
   sender: z.object({
     kind: z.enum(['user', 'partner', 'system']),

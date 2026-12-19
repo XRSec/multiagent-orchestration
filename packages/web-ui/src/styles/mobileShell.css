@@ -58,4 +58,73 @@
   :root[data-mobile-drawer-dragging='true'] .mbot-shell--mobile .mbot-shell__sidebar {
     transition: none;
   }
+
+  :root .mbot-shell__composer {
+    padding: 6px max(10px, env(safe-area-inset-right, 0px)) max(12px, calc(8px + env(safe-area-inset-bottom, 0px))) max(10px, env(safe-area-inset-left, 0px));
+  }
+
+  :root .mbot-header-drag-spacer {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  :root .mbot-conv-header {
+    padding-right: max(8px, env(safe-area-inset-right, 0px));
+  }
+
+  :root .mbot-conv-header__left {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  :root .mbot-conv-header__right {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+
+  :root .mbot-breadcrumbs {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  :root .mbot-crumb-conv-wrap {
+    min-width: 0;
+    max-width: 100%;
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+
+  :root .mbot-crumb--conv {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  :root .mbot-header-drag-spacer {
+    display: none;
+  }
+}
+
+@media (max-width: 430px) {
+  :root .mbot-conv-header {
+    gap: 4px;
+    padding-right: max(6px, env(safe-area-inset-right, 0px));
+  }
+
+  :root .mbot-header-project-badge {
+    max-width: min(120px, 34vw);
+    padding: 0 6px;
+  }
+
+  :root .mbot-header-bare-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  :root .mbot-shell__composer {
+    padding: 4px max(8px, env(safe-area-inset-right, 0px)) max(10px, calc(8px + env(safe-area-inset-bottom, 0px))) max(8px, env(safe-area-inset-left, 0px));
+  }
 }

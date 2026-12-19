@@ -77,6 +77,10 @@ function buildConversationLifecycleRoutes(
       const patch = parseSchema(UpdateConversationRuntimeConfigInputSchema, await readJsonBody(req));
       sendJson(res, 200, { ok: true, data: await facade.updateConversationRuntimeConfig(params.id, patch) });
     }),
+    route('PATCH', '/api/conversations/:id/threads/:threadId/runtime-config', async ({ req, res }, params) => {
+      const patch = parseSchema(UpdateConversationRuntimeConfigInputSchema, await readJsonBody(req));
+      sendJson(res, 200, { ok: true, data: await facade.updateThreadRuntimeConfig(params.id, params.threadId, patch) });
+    }),
     route('PATCH', '/api/conversations/:id/runtime-config', async ({ req, res }, params) => {
       const patch = parseSchema(UpdateConversationRuntimeConfigInputSchema, await readJsonBody(req));
       sendJson(res, 200, { ok: true, data: await facade.updateConversationRuntimeConfig(params.id, patch) });

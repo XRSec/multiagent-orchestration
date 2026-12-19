@@ -96,6 +96,7 @@
       "filesRead": "读了 {{count}} 个文件",
       "commandsRun": "运行 {{count}} 条命令",
       "toolCalls": "执行 {{count}} 次工具调用",
+      "failed": "执行失败",
       "failedTools": "{{count}} 条失败",
       "duration": "耗时 {{seconds}}s",
       "completed": "已完成"

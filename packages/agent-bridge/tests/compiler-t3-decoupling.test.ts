@@ -1,6 +1,6 @@
 /**
  * Purpose: Unit tests for Track T3 cross-harness model resolution, lo-* subagent cost discipline, and dispatch binding.
- * Context: Verifies AGY/Claude compilers decouple model slugs, route lightweight subagents to fable, and inject <harness_subagent_binding>.
+ * Context: Verifies AGY/Claude compilers decouple model slugs, default lightweight subagents to inherit, and inject <harness_subagent_binding>.
  * Exports/Usage: Executed via `node --test packages/agent-bridge/tests/compiler-t3-decoupling.test.ts`.
  * Prerequisites: Node >= 22.18.0 and ../src/index.ts.
  */
@@ -113,7 +113,7 @@ describe('T3 cross-harness model resolver and compiler isolation', () => {
       { model: string }
     >;
     for (const role of ['lo-scout', 'lo-implementer', 'lo-worker', 'lo-verifier', 'lo-gate', 'lo-integrator']) {
-      assert.equal(roster[role]?.model, 'fable');
+      assert.equal(roster[role]?.model, 'inherit');
     }
     assert.equal(roster['lo-investigator']?.model, 'inherit');
 
@@ -202,7 +202,7 @@ describe('T3 cross-harness model resolver and compiler isolation', () => {
     const allArt = await claudeCompiler.compile({ partnerDir: orchAll, workspaceRoot: sandbox, runtimeClaudeDir, peerPartnerBundles: [] });
     const allRoster = JSON.parse(fs.readFileSync(allArt.agentsRosterFile!, 'utf8')) as Record<string, { tools: string[]; model: string; mcpServers: string[] }>;
     assert.deepEqual(Object.keys(allRoster).sort(), ['lo-gate', 'lo-implementer', 'lo-integrator', 'lo-investigator', 'lo-scout', 'lo-verifier', 'lo-worker']);
-    assert.equal(allRoster['lo-scout']?.model, 'fable');
+    assert.equal(allRoster['lo-scout']?.model, 'inherit');
     assert.equal(allRoster['lo-investigator']?.model, 'inherit');
     assert.deepEqual(allRoster['lo-worker']?.tools, ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']);
 

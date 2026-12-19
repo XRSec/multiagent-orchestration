@@ -62,7 +62,7 @@ export interface L0DistillerOutput {
 export type L0DistillerFn = (ctx: L0PerceptionContext) => L0DistillerOutput | Promise<L0DistillerOutput>;
 
 export interface DistillPreTurnInput {
-  readonly conversationId: string;
+  readonly conversationId: string; readonly threadId?: string | null;
   readonly userText: string;
   readonly store: GroupBlackboardStore;
   readonly partners: readonly PerceptionPartnerInfo[];
@@ -83,7 +83,7 @@ export interface PreTurnPerceptionResult {
 
 export interface AssembleOutboundPromptInput {
   readonly userText: string;
-  readonly conversationId: string;
+  readonly conversationId: string; readonly threadId?: string | null;
   readonly partnerId: string;
   readonly store: GroupBlackboardStore;
   readonly perceivedIntent?: string;
@@ -285,7 +285,7 @@ export async function distillPreTurnIntent(input: DistillPreTurnInput): Promise<
     status: 'active',
   });
   const recentEntries = input.store
-    .listEntries(input.conversationId, { archived: false, limit: 20, order: 'desc' })
+    .listEntries(input.conversationId, { threadId: input.threadId, archived: false, limit: 20, order: 'desc' })
     .reverse();
 
   const ctx: L0PerceptionContext = {
@@ -349,9 +349,7 @@ function buildBlackboardSection(
   const lines: string[] = [];
   if (mode === 'delta') {
     const afterSeq = cursor?.lastSeenEntrySeq ?? 0;
-    const deltaEntries = input.store.listEntries(input.conversationId, {
-      archived: false, afterSeq, order: 'asc',
-    });
+    const deltaEntries = input.store.listEntriesSince(input.conversationId, afterSeq, input.threadId);
     lines.push(`<group_blackboard mode="delta" lease_epoch="${currentEpoch}" after_seq="${afterSeq}">`);
     for (const entry of deltaEntries) lines.push(formatEntryLine(entry));
     lines.push('</group_blackboard>');
@@ -365,13 +363,17 @@ function buildBlackboardSection(
     scopeType: 'group', conversationId: input.conversationId, status: 'active',
   });
   const recentEntries = input.store
-    .listEntries(input.conversationId, { archived: false, limit: 20, order: 'desc' })
+    .listEntries(input.conversationId, { threadId: input.threadId, archived: false, limit: 20, order: 'desc' })
     .reverse();
   lines.push(`<group_blackboard mode="snapshot" lease_epoch="${currentEpoch}">`);
   for (const d of [...globalDigests, ...workspaceDigests, ...groupDigests]) lines.push(`- ${d.keyId}: ${d.content}`);
   for (const entry of recentEntries) lines.push(formatEntryLine(entry));
   lines.push('</group_blackboard>');
   return { block: lines.join('\n'), includedEntryCount: recentEntries.length };
+}
+
+function resolveRoster(input: AssembleOutboundPromptInput, mode: 'delta' | 'snapshot') {
+  return input.rosterBlock?.trim() || input.resolveRosterBlock?.(mode)?.trim();
 }
 
 function appendOptionalOutboundSections(
@@ -383,11 +385,11 @@ function appendOptionalOutboundSections(
 ): void {
   if (!trimmedHandoff?.includes('## L1.5')) {
     const affairsBlock = buildAffairsPromptBlock({
-      mode, affairs: input.affairs, workflow: input.workflow, afterMs: input.sinceMs ?? cursor?.lastTurnAtMs ?? null,
+      mode, affairs: input.affairs, workflow: input.workflow, afterMs: resolveAfterMs(input, cursor),
     });
     if (affairsBlock) sections.push(affairsBlock);
   }
-  const roster = input.rosterBlock?.trim() || input.resolveRosterBlock?.(mode)?.trim();
+  const roster = resolveRoster(input, mode);
   if (roster) sections.push(roster);
   if (trimmedHandoff) sections.push(trimmedHandoff);
   const intent = input.perceivedIntent?.trim();
@@ -397,8 +399,8 @@ function appendOptionalOutboundSections(
 export function assembleBlackboardOutboundPrompt(
   input: AssembleOutboundPromptInput,
 ): AssembleOutboundPromptResult {
-  const cursor = input.store.getCursor(input.conversationId, input.partnerId);
-  const currentEpoch = input.store.getGroupLeaseEpoch(input.conversationId);
+  const cursor = input.store.getCursor(input.conversationId, input.partnerId, input.threadId);
+  const currentEpoch = input.store.getGroupLeaseEpoch(input.conversationId, input.threadId);
   const mode = resolveOutboundMode(input, cursor, currentEpoch);
   const trimmedHandoff = mode === 'snapshot' ? input.handoffPrompt?.trim() : undefined;
   const { block, includedEntryCount } = trimmedHandoff
@@ -428,7 +430,7 @@ export function buildToolFootprintDigest(input: {
 }
 
 export interface RecordPostTurnEntryInput {
-  readonly conversationId: string;
+  readonly conversationId: string; readonly threadId?: string | null;
   readonly actorId: string;
   readonly summary: string;
   readonly cwd?: string | null;
@@ -458,7 +460,7 @@ export function recordPostTurnEntry(
     touchedFiles: input.touchedFiles,
   });
   const entry = store.appendEntry({
-    conversationId: input.conversationId,
+    conversationId: input.conversationId, threadId: input.threadId,
     actorId: input.actorId,
     summary: formattedSummary,
     cwd: input.cwd,
@@ -473,14 +475,14 @@ export function recordPostTurnEntry(
     subIndex: input.subIndex,
   });
   if (input.updateCursorPartnerId) {
-    const existing = store.getCursor(input.conversationId, input.updateCursorPartnerId);
+    const existing = store.getCursor(input.conversationId, input.updateCursorPartnerId, input.threadId);
     const explicitTokens =
       input.contextTokens ?? computeContextTokensFromUsage(input.usage) ?? input.estimatedTokens;
     const prevTokens = existing?.estimatedTokens ?? 0;
     const deltaTokens = Math.max(0, Math.floor(input.deltaTokensEstimate ?? estimateTokenCount(formattedSummary)));
     const nextTokens = explicitTokens !== undefined ? Math.max(0, Math.floor(explicitTokens)) : prevTokens + deltaTokens;
     store.upsertCursor({
-      conversationId: input.conversationId,
+      conversationId: input.conversationId, threadId: input.threadId,
       partnerId: input.updateCursorPartnerId,
       lastSeenEntrySeq: entry.entrySeq,
       lastTurnAtMs: Date.now(),
@@ -488,4 +490,8 @@ export function recordPostTurnEntry(
     });
   }
   return entry;
+}
+
+function resolveAfterMs(input: AssembleOutboundPromptInput, cursor: ReturnType<GroupBlackboardStore['getCursor']>) {
+  return input.sinceMs ?? cursor?.lastTurnAtMs ?? null;
 }

@@ -363,7 +363,7 @@ export class EngineService {
   }
   updateAgyPoolStrategy(strategy: AgyPoolStrategy): AntigravityAccountsSnapshot { return this.agyAccountPool.updatePoolStrategy(strategy, this.agyBrowserLogin.getStatus()); }
   reorderAgyAccounts(orderedIds: readonly string[]): AntigravityAccountsSnapshot { return this.agyAccountPool.reorderAccounts(orderedIds, this.agyBrowserLogin.getStatus()); }
-  async refreshAgyAccountUsage(id: string, options?: { force?: boolean; nowMs?: number }): Promise<AgyAccountMutationResult> {
+  async refreshAgyAccountUsage(id: string, options?: { force?: boolean; nowMs?: number; skipTierProbeIfKnown?: boolean }): Promise<AgyAccountMutationResult> {
     const prev = this.#store.getAgyAccount(id);
     const verifyFn = this.#options.verifyAntigravityTokenFn;
     const probeTierFn = verifyFn

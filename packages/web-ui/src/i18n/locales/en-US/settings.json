@@ -33,6 +33,13 @@
       "saveButton": "Save Directory",
       "recentLabel": "Recent Repos:"
     },
+    "rollover": {
+      "title": "Claude Code automatic rollover",
+      "compact": "Compact (200K)",
+      "balanced": "Balanced (400K · Recommended)",
+      "extended": "Extended (500K)",
+      "hint": "Smaller windows cap rollover at 78% of capacity. AGY prewarms and rolls over independently at 300K/400K for Gemini 4 and 260K/350K for Claude."
+    },
     "harness": {
       "ariaLabel": "Default Harness",
       "title": "Default Harness",

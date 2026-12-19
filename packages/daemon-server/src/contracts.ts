@@ -164,6 +164,7 @@ export interface DeleteConversationResult {
 }
 
 export interface TopicThreadRecord {
+  readonly runtimeConfig?: ConversationRuntimeConfig;
   id: string;
   conversationId: string;
   threadRootId: string;
@@ -463,6 +464,7 @@ export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHa
     conversationId: string,
     patch: UpdateConversationRuntimeConfigInput,
   ): Promise<ConversationRecord>;
+  updateThreadRuntimeConfig(conversationId: string, threadId: string, patch: UpdateConversationRuntimeConfigInput): Promise<TopicThreadRecord>;
   listThreads(conversationId: string): TopicThreadRecord[];
   createThread(input: CreateThreadInput): TopicThreadRecord;
   listMessages(input: ListMessagesInput): ChatMessageRecord[];

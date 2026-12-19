@@ -125,6 +125,9 @@ export const IdleReleaseSettingsSchema = z.object({
 
 export type { SessionPermissionMode };
 
+const ContextRolloverSchema = z.object({ claudeProfile: z.enum(['compact', 'balanced', 'extended']) });
+export type ContextRollover = z.infer<typeof ContextRolloverSchema>;
+
 export interface WorkbenchSettings {
   readonly defaultCwd: string;
   readonly permissionPolicy: WorkbenchPermissionPolicy;
@@ -135,6 +138,7 @@ export interface WorkbenchSettings {
   readonly defaultAuxModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts: SidebarShortcutsConfig;
+  readonly contextRollover?: ContextRollover;
   readonly idleRelease: IdleReleaseSettings;
   readonly remoteAccess?: RemoteAccessSettings;
   readonly callbacks?: CallbackSettings;
@@ -152,6 +156,7 @@ export const WorkbenchSettingsSchema = z.object({
   defaultAuxModel: z.string().trim().min(1).nullable().optional(),
   defaultPassiveModels: PassiveModelsConfigSchema.nullable().optional(),
   sidebarShortcuts: SidebarShortcutsConfigSchema,
+  contextRollover: ContextRolloverSchema.optional(),
   idleRelease: IdleReleaseSettingsSchema,
   remoteAccess: RemoteAccessSettingsSchema.optional(),
   callbacks: CallbackSettingsSchema.optional(),
@@ -169,6 +174,7 @@ export interface UpdateWorkbenchSettingsInput {
   readonly defaultAuxModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
+  readonly contextRollover?: ContextRollover;
   readonly idleRelease?: Partial<IdleReleaseSettings>;
   readonly remoteAccess?: UpdateRemoteAccessSettingsInput;
   readonly callbacks?: UpdateCallbackSettingsInput;
@@ -185,6 +191,7 @@ export const UpdateWorkbenchSettingsInputSchema = z.object({
   defaultAuxModel: z.string().trim().min(1).nullable().optional(),
   defaultPassiveModels: PassiveModelsConfigSchema.nullable().optional(),
   sidebarShortcuts: SidebarShortcutsConfigSchema.partial().optional(),
+  contextRollover: ContextRolloverSchema.optional(),
   idleRelease: IdleReleaseSettingsSchema.partial().optional(),
   remoteAccess: UpdateRemoteAccessSettingsInputSchema.optional(),
   callbacks: UpdateCallbackSettingsInputSchema.optional(),

@@ -160,7 +160,7 @@ async function waitUntil(pred: () => boolean, label: string, timeoutMs = 4_000):
 }
 
 describe('Track T113 Pillar 1: Zero Ping-Pong Group Epoch Bumps & Lease Stability', () => {
-  it('isolates externalSessionId drift and 160K rollover to that single partner while keeping sibling partners on reuse_hot_lease + delta', async () => {
+  it('isolates externalSessionId drift and 400K rollover to that single partner while keeping sibling partners on reuse_hot_lease + delta', async () => {
     const root = mkTempDir('mbot-t113-p1-');
     const partnersRootDir = path.join(root, 'partners');
     const stateDir = path.join(root, '.mbot');
@@ -243,13 +243,13 @@ describe('Track T113 Pillar 1: Zero Ping-Pong Group Epoch Bumps & Lease Stabilit
     });
     assert.equal(backendLeaseAfterDrift.action, 'reuse_hot_lease');
 
-    // 2. lead-dev crosses 160K -> rolls over lead-dev ONLY, keeps groupLeaseEpoch at 0
-    usageByPartner.set('lead-dev', { inputTokens: 165_000, cacheReadInputTokens: 0, outputTokens: 250 });
+    // 2. lead-dev crosses 400K -> rolls over lead-dev ONLY, keeps groupLeaseEpoch at 0
+    usageByPartner.set('lead-dev', { inputTokens: 405_000, cacheReadInputTokens: 0, outputTokens: 250 });
     await coordinator.postMessage({ conversationId: conv.id, content: '@lead-dev heavy context' });
     await waitUntil(() => rig.sessions.find((s) => s.partnerId === 'lead-dev')?.completedCount === 2, 'lead turn 165k');
     await coordinator.blackboard.awaitPendingRollovers(conv.id);
 
-    assert.equal(bb.getGroupLeaseEpoch(conv.id), 0, 'Single-partner 160K rollover must NOT bump groupLeaseEpoch');
+    assert.equal(bb.getGroupLeaseEpoch(conv.id), 0, 'Single-partner 400K rollover must NOT bump groupLeaseEpoch');
     const leadEpochs = coordinator.blackboard.epochStore.listEpochs(conv.id, 'lead-dev');
     assert.equal(leadEpochs[leadEpochs.length - 1]!.contextTokens, 0);
     assert.equal(bb.getCursor(conv.id, 'lead-dev')?.estimatedTokens, 0);
@@ -291,8 +291,8 @@ describe('Track T113 Pillar 1: Zero Ping-Pong Group Epoch Bumps & Lease Stabilit
     assert.equal(freshEpochDecision.action, 'reuse_hot_lease');
 
     const eB = epochStore.ensureActiveEpoch('conv_lease_guard', 'b', 0, 'agy');
-    epochStore.updateEpochTokens(eB.id, 165_000, 'ext_b', undefined, 'agy');
-    bb.upsertCursor({ conversationId: 'conv_lease_guard', partnerId: 'b', leaseEpoch: 0, estimatedTokens: 165_000, lastTurnAtMs: 1_765_000_000_000 });
+    epochStore.updateEpochTokens(eB.id, 405_000, 'ext_b', undefined, 'agy');
+    bb.upsertCursor({ conversationId: 'conv_lease_guard', partnerId: 'b', leaseEpoch: 0, estimatedTokens: 405_000, lastTurnAtMs: 1_765_000_000_000 });
     const supersede = evaluatePartnerSessionLease({
       blackboardStore: bb, conversationId: 'conv_lease_guard', partnerId: 'b', cached,
       currentRuntimeEpochSha256: 'sha-1', harness: 'agy', effectiveCwd: root,
@@ -350,7 +350,7 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     });
     bb.applyDigestPatches(conv.id, [{ op: 'ADD', scopeType: 'group', prefix: 'G', content: 'Frozen API contract v1' }]);
 
-    // Warm Turn 1 + Turn 2 under 160K -> stays on same session + Turn 2 uses delta
+    // Warm Turn 1 + Turn 2 under 400K -> stays on same session + Turn 2 uses delta
     await coordinator.postMessage({ conversationId: conv.id, content: '@lead-dev warm turn 1' });
     await waitUntil(() => rig.sessions.find((s) => s.partnerId === 'lead-dev')?.completedCount === 1, 'warm turn 1');
     await coordinator.blackboard.awaitPendingRollovers(conv.id);
@@ -361,8 +361,8 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     assert.equal(rig.sessions.filter((s) => s.partnerId === 'lead-dev').length, 1);
     assert.match(rig.sessions[0]!.prompts[1]!, /<group_blackboard mode="delta"/);
 
-    // Turn 3 hits 165K -> rolls over to Epoch 1 and emits 1 token_watermark system notice
-    nextLeadTokens = 165_000;
+    // Turn 3 hits 405K -> rolls over to Epoch 1 and emits 1 token_watermark system notice
+    nextLeadTokens = 405_000;
     await coordinator.postMessage({ conversationId: conv.id, content: '@lead-dev cross 165k' });
     await waitUntil(() => rig.sessions.find((s) => s.partnerId === 'lead-dev')?.completedCount === 3, 'turn 165k');
     await coordinator.blackboard.awaitPendingRollovers(conv.id);
@@ -373,13 +373,13 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     const notice = noticesAfter165k[0]!;
     assert.equal(notice.senderId, 'mbot-blackboard');
     assert.equal(notice.clientMsgId, `epoch-rollover:${conv.id}:lead-dev:1`);
-    assert.equal(notice.content, '上下文已达 165K · 已为 @lead-dev 自动开启新会话（Epoch #1）并载入黑板记忆');
+    assert.equal(notice.content, '上下文已达 405K · 已为 @lead-dev 自动开启新会话（Epoch #1）并载入黑板记忆');
     assert.deepEqual(notice.meta, {
       kind: 'epoch_rollover',
       partnerId: 'lead-dev',
       epochNo: 1,
       reason: 'token_watermark',
-      previousTokens: 165_000,
+      previousTokens: 405_000,
       handoffLoaded: true,
     });
 
@@ -391,7 +391,7 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
       partnerId: 'lead-dev',
       epochNo: 1,
       reason: 'token_watermark',
-      previousTokens: 165_000,
+      previousTokens: 405_000,
     });
     assert.equal(dedupInserted, false);
     assert.equal(
@@ -424,7 +424,7 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     // System rollover notice must NEVER leak into group_blackboard_entries, distiller prompts, or L3 handoff turns
     const entries = bb.listEntries(conv.id, { archived: false });
     assert.equal(entries.some((e) => e.actorId === 'mbot-blackboard' || e.summary.includes('上下文已达')), false);
-    assert.equal(distillerPrompts.some((p) => p.includes('上下文已达 165K')), false);
+    assert.equal(distillerPrompts.some((p) => p.includes('上下文已达 405K')), false);
     const l3Packet = buildCoordinatorHandoffPacket({ blackboard: bb, conversationId: conv.id, epochNo: 2 });
     assert.equal(l3Packet.l3TailVerbatimTurns.some((t) => t.actor === 'mbot-blackboard' || t.content.includes('上下文已达')), false);
   });
@@ -441,8 +441,8 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     const bb = new GroupBlackboardStore(store.db, { mbotDir: stateDir });
     let holdLead = false;
     const leadIdleUsages: TurnUsageMetrics[] = [
-      { inputTokens: 25_000, outputTokens: 150 },
-      { inputTokens: 165_000, outputTokens: 150 },
+      { inputTokens: 40_000, outputTokens: 150 },
+      { inputTokens: 405_000, outputTokens: 150 },
       { inputTokens: 8_000, outputTokens: 100 },
     ];
     const rig = createScriptedAdapters({
@@ -464,7 +464,7 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
       ],
     });
 
-    // Run Turn 1 so lead-dev has contextTokens = 25K and a persisted externalSessionId
+    // Run Turn 1 so lead-dev has contextTokens = 40K and a persisted externalSessionId
     await coordinator.postMessage({ conversationId: conv.id, content: '@lead-dev initial idle setup' });
     await waitUntil(() => rig.sessions.find((s) => s.partnerId === 'lead-dev')?.completedCount === 1, 'initial turn');
 
@@ -488,7 +488,7 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     assert.equal(idleNotices.length, 1);
     assert.equal(idleNotices[0]!.content, '缓存空闲超时 · 已为 @lead-dev 自动开启新会话（Epoch #1）并载入黑板记忆');
     assert.equal(idleNotices[0]!.meta?.reason, 'idle_expired');
-    assert.equal(idleNotices[0]!.meta?.previousTokens, 25_000);
+    assert.equal(idleNotices[0]!.meta?.previousTokens, 40_000);
 
     // Next warm turn on Epoch 1 (after contextTokens > 0) returns delta + forceFresh=false
     const e1 = coordinator.blackboard.epochStore.getActiveEpoch(conv.id, 'lead-dev')!;
@@ -504,7 +504,7 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     assert.equal(warmNext.handoffInjected, false);
     assert.equal(warmNext.mode, 'delta');
 
-    // Coalesced GroupWakeService drain after 165K rollover delivers <epoch_handoff> + opens fresh session
+    // Coalesced GroupWakeService drain after 405K rollover delivers <epoch_handoff> + opens fresh session
     holdLead = true;
     await coordinator.postMessage({ conversationId: conv.id, content: '@lead-dev hold me' });
     await waitUntil(() => rig.sessions.some((s) => s.partnerId === 'lead-dev' && Boolean(s.finishHold)), 'lead held');
@@ -514,7 +514,7 @@ describe('Track T113 Pillar 2 & 4: Turn-0 <epoch_handoff> Hydration, Idle Expiry
     assert.equal(coalescedRes.dispatches.find((d) => d.partnerId === 'lead-dev')?.action, 'queued');
     assert.equal(coordinator.groupWakeService.listGroupWakes(conv.id).length, 1);
     holdLead = false;
-    heldSession.finishHold!('Held turn hit 165K');
+    heldSession.finishHold!('Held turn hit 405K');
     await waitUntil(() => rig.sessions.filter((s) => s.partnerId === 'lead-dev').length >= 2, 'wake opened fresh session');
     const wakeSession = rig.sessions.filter((s) => s.partnerId === 'lead-dev').pop()!;
     await waitUntil(() => wakeSession.completedCount >= 1, 'wake turn completed');

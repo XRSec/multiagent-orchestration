@@ -12,15 +12,13 @@ import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
   isTrueMultiMemberGroupChat,
-  readConversationRuntime,
   type ConversationRecord,
   type MessageDispatchResult,
   type ReplyQuoteTarget,
 } from '../../types/index.ts';
 import { PermissionModePopover, useDismissiblePopover } from '../home/HeroToolbarPopovers.tsx';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
-import { formatCatalogOrRouteLabel } from '../partners/partnerSettingsModel.ts';
-import { resolveDefaultModeAvailability, type ProviderAvailabilityContext } from '../settings/providerAvailability.ts';
+import { useComposerRuntimeSlot, useThreadRuntime } from './useComposerRuntimeSlot.ts';
 import { AttachmentStrip } from './AttachmentStrip.tsx';
 import { ArchivedConversationBar } from './ArchivedConversationBar.tsx';
 import { ComposerAddButton } from './ComposerAddButton.tsx';
@@ -36,7 +34,6 @@ import { GroupWakeBar } from './GroupWakeBar.tsx';
 import { MentionPicker } from './MentionPicker.tsx';
 import { PendingOutboundTray } from './PendingOutboundTray.tsx';
 import { PermissionFeedbackBanner } from './PermissionFeedbackBanner.tsx';
-import { RunningControlBar } from './RunningControlBar.tsx';
 import { SlashCommandPalette } from './SlashCommandPalette.tsx';
 import {
   doesHarnessSupportSteer,
@@ -90,78 +87,13 @@ function ReplyQuoteBanner({ target, onClear }: { target: ReplyQuoteTarget; onCle
   );
 }
 
-function useStoreAvailabilityCtx(): ProviderAvailabilityContext {
-  const claudeProviders = useDaemonStore((s) => s.claudeProviders);
-  const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
-  const agyAccounts = useDaemonStore((s) => s.agyAccounts);
-  const agyApiProviders = useDaemonStore((s) => s.agyApiProviders);
-  const agyStatus = useDaemonStore((s) => s.enginesStatus.agy);
-  return { claudeProviders, activeClaudeProviderId, agyAccounts, agyStatus, agyApiProviders };
-}
-
-function pickEffectiveDefaultModelId(
-  leadPartner: { readonly defaultModel?: string | null; readonly model?: string | null } | undefined,
-  defaultStartupModel: string | null | undefined,
-): string {
-  return leadPartner?.defaultModel?.trim() || leadPartner?.model?.trim() || defaultStartupModel?.trim() || '';
-}
-
-function resolveComposerSlotDefaults(
-  conversation: ConversationRecord,
-  rtCfg: ReturnType<typeof readConversationRuntime>,
-) {
-  const { t } = useTranslation('composer');
-  const partners = useDaemonStore((s) => s.partners);
-  const smartRoutes = useDaemonStore((s) => s.smartRoutes);
-  const modelsCatalog = useDaemonStore((s) => s.modelsCatalog.models);
-  const defaultStartupModel = useDaemonStore((s) => s.settings.defaultStartupModel);
-  const defaultHarness = useDaemonStore((s) => s.settings.defaultHarness);
-  const availabilityCtx = useStoreAvailabilityCtx();
-  const leadMember = conversation.members[0];
-  const leadPartner = leadMember ? partners.find((p) => p.partnerId === leadMember.partnerId) : undefined;
-  const fallbackHarness = rtCfg.harness ?? leadMember?.harness ?? leadPartner?.defaultHarness ?? defaultHarness;
-  const effectiveDefaultModel = pickEffectiveDefaultModelId(leadPartner, defaultStartupModel);
-  const defaultAvail = resolveDefaultModeAvailability({
-    defaultStartupModel: effectiveDefaultModel || null,
-    defaultHarness,
-    smartRoutes,
-    catalog: modelsCatalog,
-    availabilityCtx,
-  });
-  const leadHarness = rtCfg.modelOverride ? fallbackHarness : defaultAvail.engine;
-  const resolvedDefaultLabel = formatCatalogOrRouteLabel(effectiveDefaultModel, { smartRoutes, modelsCatalog });
-  const inheritLabel = !defaultAvail.available
-    ? (resolvedDefaultLabel ? t('slot.defaultWithLabelUnavailable', { label: resolvedDefaultLabel }) : t('slot.defaultUnavailable'))
-    : (resolvedDefaultLabel ? t('slot.defaultWithLabel', { label: resolvedDefaultLabel }) : t('slot.followDefault'));
-  return { leadHarness, inheritLabel, defaultUnavailable: !defaultAvail.available };
-}
-
-function ComposerRuntimeSelectorSlot({ conversation }: { conversation: ConversationRecord | undefined }) {
-  if (!conversation) return null;
-  const rtCfg = readConversationRuntime(conversation);
-  const { leadHarness, inheritLabel, defaultUnavailable } = resolveComposerSlotDefaults(conversation, rtCfg);
-
+function ComposerRuntimeSelectorSlot({ conversation, threadId }: { conversation: ConversationRecord; threadId: string | null }) {
+  const { selector, error } = useComposerRuntimeSlot(conversation, threadId);
   return (
-    <UnifiedModelSelector
-      compact
-      placement="top"
-      align="right"
-      engine={leadHarness}
-      engineFilter="all"
-      modelId={rtCfg.modelOverride}
-      effortLevel={rtCfg.effortLevel}
-      ultracode={rtCfg.ultracode}
-      inheritTriggerLabel={inheritLabel}
-      defaultUnavailable={defaultUnavailable}
-      onChange={(next) => {
-        void daemonStore.patchConversationRuntime(conversation.id, {
-          modelOverride: next.modelId,
-          effortLevel: next.effortLevel,
-          ultracode: next.ultracode,
-          harness: next.engine,
-        });
-      }}
-    />
+    <>
+      <UnifiedModelSelector compact placement="top" align="right" engineFilter="all" {...selector} />
+      {error ? <span role="alert" className="mbot-thread-model-error">{error}</span> : null}
+    </>
   );
 }
 
@@ -251,6 +183,8 @@ function ComposerMetaRow({
 }
 
 interface ComposerFooterProps {
+  threadId: string | null;
+  leadHarness: ReturnType<typeof resolveConversationLeadHarness>;
   conversation: ConversationRecord | undefined;
   compact: boolean;
   canSend: boolean;
@@ -258,10 +192,13 @@ interface ComposerFooterProps {
   state: ReturnType<typeof useComposerState>;
 }
 
-function ComposerFooter({ conversation, compact, canSend, supportsSteer, state }: ComposerFooterProps) {
+function showRuntimeSelector(conversation: ConversationRecord | undefined, threadId: string | null, compact: boolean): conversation is ConversationRecord {
+  return Boolean(conversation && (threadId || !compact));
+}
+
+function ComposerFooter({ conversation, threadId, leadHarness, compact, canSend, supportsSteer, state }: ComposerFooterProps) {
   const { t } = useTranslation('composer');
-  const partners = useDaemonStore((s) => s.partners);
-  const leadHarness = resolveConversationLeadHarness(conversation, partners);
+
   const isRunning = state.runningTurns.length > 0;
   const isQueueEdit = Boolean(state.queueEditTarget);
   const isMessageEdit = Boolean(state.messageEditTarget);
@@ -273,9 +210,11 @@ function ComposerFooter({ conversation, compact, canSend, supportsSteer, state }
 
   return (
     <div className="mbot-composer-footer">
-      <ComposerMetaRow conversation={conversation} compact={compact} state={state} />
+      <ComposerMetaRow conversation={conversation} compact={compact || Boolean(threadId)} state={state} />
       <div className="mbot-composer-actions">
-        {!compact ? <ComposerRuntimeSelectorSlot conversation={conversation} /> : null}
+        {showRuntimeSelector(conversation, threadId, compact) ? (
+          <ComposerRuntimeSelectorSlot key={threadId ?? 'main'} conversation={conversation} threadId={threadId} />
+        ) : null}
         <ComposerSendButton
           canSend={canSend} sending={state.sending} isRunning={isRunning} aborting={state.abortingIds.length > 0}
           sendLabel={sendLabel} stopLabel={t('sendButton.stopRunningPartners')} engine={leadHarness} deliveryMode={effectiveMode}
@@ -406,7 +345,9 @@ function ComposerEditBannerSlot({ state, hasText }: { state: ReturnType<typeof u
 function ComposerSurface(p: ComposerSurfaceProps) {
   const { state, compact } = p;
   const partners = useDaemonStore((s) => s.partners);
-  const supportsSteer = doesHarnessSupportSteer(resolveConversationLeadHarness(p.conversation, partners));
+  const threadHarness = useThreadRuntime(p.conversationId, p.threadId)?.harness;
+  const leadHarness = threadHarness ?? resolveConversationLeadHarness(p.conversation, partners);
+  const supportsSteer = doesHarnessSupportSteer(leadHarness);
   const hasText = state.draft.trim().length > 0;
   const canSend = resolveComposerCanSend(state, hasText);
   const boxClass = compact ? 'mbot-composer-box mbot-composer-box--compact' : 'mbot-composer-box';
@@ -420,7 +361,6 @@ function ComposerSurface(p: ComposerSurfaceProps) {
         onToggleDeclineOnSend={state.setDeclinePermissionOnSend}
       />
       {state.replyTarget ? <ReplyQuoteBanner target={state.replyTarget} onClear={state.clearReplyTarget} /> : null}
-      <RunningControlBar runningTurns={state.runningTurns} abortingSessionIds={state.abortingIds} draftText={state.draft} supportsSteer={supportsSteer} deliveryMode={state.deliveryMode} onAbortSession={(id) => void state.handleAbortSession(id)} />
       {p.threadId === null ? <ComposerDiffCommentStrip conversationId={p.conversationId} /> : null}
       <AttachmentStrip
         attachments={state.imageAttachments.attachments}
@@ -431,7 +371,7 @@ function ComposerSurface(p: ComposerSurfaceProps) {
       <ComposerLinkRefStrip />
       <ComposerInputField state={state} compact={compact} placeholder={p.placeholder} enterKeyHint={p.enterKeyHint} onKeyDown={p.onKeyDown} />
       <ComposerNoticeBanner slashNotice={p.slashNotice} sendError={state.sendError} onDismissSlashNotice={p.onDismissSlashNotice} onDismissSendError={state.dismissError} />
-      <ComposerFooter conversation={p.conversation} compact={compact} canSend={canSend} supportsSteer={supportsSteer} state={state} />
+      <ComposerFooter conversation={p.conversation} threadId={p.threadId} leadHarness={leadHarness} compact={compact} canSend={canSend} supportsSteer={supportsSteer} state={state} />
     </div>
   );
 }
@@ -455,7 +395,6 @@ export function ComposerBar({
       </div>
     );
   }
-  const surfaceConversation = threadId === null ? (conversation ?? undefined) : undefined;
   const isGroupChat = isTrueMultiMemberGroupChat(conversation);
   return (
     <div className="mbot-composer-wrap">
@@ -469,7 +408,7 @@ export function ComposerBar({
       <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />
       <PendingOutboundTray conversationId={conversationId} threadId={threadId} compact={compact} />
       <ComposerAskQuestionDock conversationId={conversationId} threadId={threadId} compact={compact} />
-      <ComposerSurface conversationId={conversationId} threadId={threadId} conversation={surfaceConversation} state={state} compact={compact} placeholder={resolvedPlaceholder} enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
+      <ComposerSurface conversationId={conversationId} threadId={threadId} conversation={conversation ?? undefined} state={state} compact={compact} placeholder={resolvedPlaceholder} enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
     </div>
   );
 }

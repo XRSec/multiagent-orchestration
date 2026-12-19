@@ -18,6 +18,7 @@ export interface BlackboardTransactionSender {
 }
 
 export interface BlackboardTransactionInput {
+  readonly threadId?: string | null;
   readonly conversationId: string;
   readonly sender: BlackboardTransactionSender;
   readonly content: string;
@@ -91,11 +92,9 @@ export class BlackboardTransactionDispatcher {
       input.conversationId,
       input.sender.id,
       0,
-      input.harness ?? null,
+      input.harness ?? null, input.threadId,
     );
-    const needsExt = Boolean(input.externalSessionId && !active.externalSessionId);
-    const needsHarness = Boolean(input.harness && !active.harness);
-    if (needsExt || needsHarness) {
+    if (needsSessionProvenance(input, active)) {
       this.epochStore.updateEpochTokens(
         active.id,
         active.contextTokens,
@@ -113,7 +112,7 @@ export class BlackboardTransactionDispatcher {
   ): Promise<{ fact: string; inferredIntent: string | null; touchedFiles: readonly string[] }> {
     if (this.companionDistiller) {
       const distilled = await this.companionDistiller.enqueueBeat2PostTurn({
-        conversationId: input.conversationId,
+        conversationId: input.conversationId, threadId: input.threadId,
         actorId,
         content: input.content,
         rawMessageId: input.rawMessageId,
@@ -163,7 +162,7 @@ export class BlackboardTransactionDispatcher {
     );
 
     const entry = this.store.appendEntry({
-      conversationId: input.conversationId,
+      conversationId: input.conversationId, threadId: input.threadId,
       actorId,
       summary: fact.slice(0, 240),
       cwd: input.cwd ?? null,
@@ -183,4 +182,8 @@ export class BlackboardTransactionDispatcher {
       trimmed: trimmed.truncated,
     };
   }
+}
+
+function needsSessionProvenance(input: BlackboardTransactionInput, active: { externalSessionId: string | null; harness: string | null }) {
+  return (input.externalSessionId && !active.externalSessionId) || (input.harness && !active.harness);
 }

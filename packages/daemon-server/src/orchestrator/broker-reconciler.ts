@@ -37,6 +37,7 @@ export interface ReconciledSessionRegistration {
 }
 
 export interface ReconcileBrokerOptions {
+  onDispatchTurnSettled?: (input: import('./dispatch-turn.ts').DispatchSettlement) => void;
   brokerClient: SessionRunnerBrokerClient;
   store: DaemonSqliteStore;
   importStore: DaemonImportStore;
@@ -118,6 +119,7 @@ function resolveReattachedAfterSeq(
 ): number {
   if (!options.appendChatMessage) return lastPersistedSeq;
   return backfillMissedTerminalTurn({
+    onDispatchTurnSettled: options.onDispatchTurnSettled,
     descriptor: attached.descriptor,
     currentTurnEvents: attached.currentTurnEvents,
     lastPersistedSeq,

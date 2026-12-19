@@ -5,6 +5,7 @@
  * Exports/Usage: Export DEFAULT_PARTNER_MENTION_MAX_HOPS, PartnerMentionRelay, PartnerMentionRelayOptions, and types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ./mention-parser.ts, ./group-wake-service.ts.
  */
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { ConversationMemberRecord, ConversationRecord, RegisteredPartnerRecord } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
@@ -137,8 +138,7 @@ export class PartnerMentionRelay {
       return { dispatched: [], blocked: [], hopDepth: currentHop };
     }
     const conv = this.#options.store.getConversation(input.conversationId);
-    const fedService = getFederationServiceForStore(this.#options.store);
-    const isFederated = fedService?.hasActiveFederationRoom(input.conversationId) ?? false;
+    const isFederated = Boolean(getFederationServiceForStore(this.#options.store)?.hasActiveFederationRoom(input.conversationId));
     if (!conv || conv.archivedAt !== null || conv.trashedAt !== null || (!isTrueMultiMemberGroupChat(conv) && !isFederated)) {
       return { dispatched: [], blocked: [], hopDepth: currentHop };
     }
@@ -173,6 +173,29 @@ export class PartnerMentionRelay {
     return dispatched;
   }
 
+  private resolveRelayTargets(conv: ConversationRecord, senderMember: ConversationMemberRecord, replyText: string,
+    partnerMap: Map<string, RegisteredPartnerRecord>) {
+    const fedService = getFederationServiceForStore(this.#options.store);
+    const federated = fedService?.resolveTurnMentionRelayTargets({ conversationId: conv.id, senderPartnerId: senderMember.partnerId, replyText }) ?? null;
+    const mentionedIds = federated ? federated.localTargets : extractMemberPartnerMentions(replyText, collectMentionCandidates(conv.members, partnerMap));
+    const remoteTargets = federated?.remoteTargets ?? [];
+    return { fedService, remoteTargets, ...this.filterRelayMembers(conv, senderMember, mentionedIds, partnerMap) };
+  }
+
+  private filterRelayMembers(conv: ConversationRecord, senderMember: ConversationMemberRecord, mentionedIds: readonly string[],
+    partnerMap: Map<string, RegisteredPartnerRecord>) {
+    const blocked: PartnerMentionBlockedEntry[] = [];
+    const candidateMembers: ConversationMemberRecord[] = [];
+    for (const targetId of mentionedIds) {
+      if (targetId === senderMember.partnerId) { blocked.push({ partnerId: targetId, reason: 'self_mention' }); continue; }
+      const member = conv.members.find((m) => m.partnerId === targetId);
+      if (member) candidateMembers.push(member);
+    }
+    const { targets, skippedGuideOnly } = excludeGuideOnlyTargets(candidateMembers, partnerMap);
+    for (const skipped of skippedGuideOnly) blocked.push({ partnerId: skipped.partnerId, reason: 'guide_only' });
+    return { targets, blocked };
+  }
+
   private async relayMentionsForTurn(params: {
     conv: ConversationRecord;
     threadId: string | null;
@@ -183,27 +206,12 @@ export class PartnerMentionRelay {
   }): Promise<PartnerMentionRelayOutcome> {
     const { conv, threadId, scopePrefix, senderMember, replyText, currentHop } = params;
     const partnerMap = new Map(this.#options.store.listPartners().map((p) => [p.partnerId, p]));
-    const fedService = getFederationServiceForStore(this.#options.store);
-    const federated = fedService?.resolveTurnMentionRelayTargets({ conversationId: conv.id, senderPartnerId: senderMember.partnerId, replyText }) ?? null;
-    const mentionedIds = federated ? federated.localTargets : extractMemberPartnerMentions(replyText, collectMentionCandidates(conv.members, partnerMap));
-    const remoteTargets = federated?.remoteTargets ?? [];
-    if (mentionedIds.length === 0 && remoteTargets.length === 0) return { dispatched: [], blocked: [], hopDepth: currentHop };
-
-    const blocked: PartnerMentionBlockedEntry[] = [];
-    const candidateMembers: ConversationMemberRecord[] = [];
-    for (const targetId of mentionedIds) {
-      if (targetId === senderMember.partnerId) { blocked.push({ partnerId: targetId, reason: 'self_mention' }); continue; }
-      const member = conv.members.find((m) => m.partnerId === targetId);
-      if (member) candidateMembers.push(member);
-    }
-    const { targets, skippedGuideOnly } = excludeGuideOnlyTargets(candidateMembers, partnerMap);
-    for (const skipped of skippedGuideOnly) blocked.push({ partnerId: skipped.partnerId, reason: 'guide_only' });
+    const { fedService, remoteTargets, targets, blocked } = this.resolveRelayTargets(conv, senderMember, replyText, partnerMap);
     if (targets.length === 0 && remoteTargets.length === 0) return { dispatched: [], blocked, hopDepth: currentHop };
-
     const nextHop = currentHop + 1;
     if (nextHop > this.#maxHops) {
-      for (const target of targets) blocked.push({ partnerId: target.partnerId, reason: 'max_hops_exceeded' });
-      for (const remote of remoteTargets) blocked.push({ partnerId: `${remote.partnerId}@${remote.ownerNodeAlias}`, reason: 'max_hops_exceeded' });
+      const ids = [...targets.map(t => t.partnerId), ...remoteTargets.map(t => `${t.partnerId}@${t.ownerNodeAlias}`)];
+      blocked.push(...ids.map(partnerId => ({ partnerId, reason: 'max_hops_exceeded' as const })));
       return { dispatched: [], blocked, hopDepth: currentHop };
     }
 
@@ -216,7 +224,7 @@ export class PartnerMentionRelay {
     }
     if (remoteTargets.length > 0 && fedService) {
       const sent = fedService.dispatchRemoteRelayWakes({ conversationId: conv.id, threadId, senderPartnerId: senderMember.partnerId, senderPartnerName: senderPartner?.name, replyText, hopCount: nextHop, targets: remoteTargets });
-      if (sent > 0) for (const r of remoteTargets) dispatched.push(`${r.partnerId}@${r.ownerNodeAlias}`);
+      if (sent > 0) dispatched.push(...remoteTargets.map(r => `${r.partnerId}@${r.ownerNodeAlias}`));
     }
     return { dispatched, blocked, hopDepth: nextHop };
   }
@@ -246,7 +254,7 @@ export class PartnerMentionRelay {
         conversationId: conv.id, threadId, partnerId: target.partnerId, harness, userText: anchored,
       });
       const routeModelId = resolveEffectiveRoutingModel({
-        convModelOverride: conv.runtimeConfig?.modelOverride,
+        convModelOverride: resolveScopedRuntimeConfig(this.#options.store, conv.id, threadId)?.modelOverride,
         partnerDefaultModel: targetPartner?.defaultModel,
         defaultStartupModel: this.#options.defaultStartupModelProvider?.(),
       });

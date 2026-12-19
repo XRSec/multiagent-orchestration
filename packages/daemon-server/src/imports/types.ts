@@ -19,6 +19,7 @@ export function normalizeImportSourceId(source: LegacyImportSourceId): ImportSou
 }
 
 export interface MessageTrajectoryMeta {
+  readonly status?: 'completed' | 'failed' | 'running' | 'aborted';
   readonly thinking?: string;
   readonly durationMs?: number;
   readonly startedAt?: string;
@@ -130,18 +131,18 @@ export interface BuildDeterministicHandoffInput {
   readonly maxChars?: number;
 }
 
-export function resolveImportSourceRoots(roots?: ImportSourceRoots): ResolvedImportSourceRoots {
+export function resolveImportSourceRoots(roots: ImportSourceRoots = {}): ResolvedImportSourceRoots {
   const home = os.homedir();
-  const geminiRootDir = roots?.geminiRootDir ?? path.join(home, '.gemini');
+  const geminiRootDir = roots.geminiRootDir ?? path.join(home, '.gemini');
   const explicitAntigravityOnly =
-    !roots?.geminiRootDir && Boolean(roots?.antigravityDesktopDir || roots?.antigravityCliDir);
+    !roots.geminiRootDir && Boolean(roots.antigravityDesktopDir || roots.antigravityCliDir);
   return {
-    stateDir: roots?.stateDir ? path.resolve(roots.stateDir) : undefined,
+    stateDir: roots.stateDir ? path.resolve(roots.stateDir) : undefined,
     geminiRootDir,
-    antigravityDesktopDir: roots?.antigravityDesktopDir ?? path.join(geminiRootDir, 'antigravity'),
-    antigravityCliDir: roots?.antigravityCliDir ?? path.join(geminiRootDir, 'antigravity-cli'),
-    claudeProjectsDir: roots?.claudeProjectsDir ?? path.join(home, '.claude', 'projects'),
-    geminiAgentsDir: roots?.geminiAgentsDir ?? path.join(geminiRootDir, 'config', 'agents'),
+    antigravityDesktopDir: roots.antigravityDesktopDir ?? path.join(geminiRootDir, 'antigravity'),
+    antigravityCliDir: roots.antigravityCliDir ?? path.join(geminiRootDir, 'antigravity-cli'),
+    claudeProjectsDir: roots.claudeProjectsDir ?? path.join(home, '.claude', 'projects'),
+    geminiAgentsDir: roots.geminiAgentsDir ?? path.join(geminiRootDir, 'config', 'agents'),
     explicitAntigravityOnly,
   };
 }

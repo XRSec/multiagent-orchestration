@@ -19,16 +19,11 @@ import {
   type DaemonServiceFacade,
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { handleScopedMessagesSearch } from '../db/scoped-message-search.ts';
 import { TrajectoryCacheReader } from '../imports/trajectory-cache-reader.ts';
 import type { ImportSourceRoots } from '../imports/types.ts';
 import { createSseHub, type SseHub } from './sse-hub.ts';
-import {
-  buildSettingsAndPartnerCrudRoutes,
-  type RouteDef,
-  type RouteHandler,
-  type RouteParams,
-  type RouteRequestContext,
-} from './settings-partner-routes.ts';
+import { buildSettingsAndPartnerCrudRoutes, type RouteDef, type RouteHandler, type RouteParams, type RouteRequestContext } from './settings-partner-routes.ts';
 import { buildEnginesModelsAndRuntimeRoutes } from './engines-models-routes.ts';
 import { buildCapabilityRoutes } from './capability-routes.ts';
 import { buildBlackboardRoutes } from './blackboard-routes.ts';
@@ -132,7 +127,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-function parseSchema<T>(schema: z.ZodType<T>, raw: unknown): T {
+function parseSchema<T, Input = T>(schema: z.ZodType<T, z.ZodTypeDef, Input>, raw: unknown): T {
   const result = schema.safeParse(raw);
   if (result.success) return result.data;
   const summary = result.error.issues
@@ -218,7 +213,9 @@ function normalizeTrajectoryHarness(raw: string | null): 'claude-code' | 'agy' {
 
 function listConversationMessages(facade: DaemonServiceFacade, conversationId: string, query: URLSearchParams): unknown {
   const rawThreadId = query.get('threadId');
-  const threadId = rawThreadId && rawThreadId.length > 0 ? rawThreadId : null;
+  const threadId = rawThreadId || null;
+  const searchQuery = query.get('q') ?? query.get('search');
+  if (searchQuery !== null) return handleScopedMessagesSearch(facade, conversationId, threadId, searchQuery);
   const afterRowId = parseOptionalIntParam(query, 'afterRowId', 0);
   const beforeRowId = parseOptionalIntParam(query, 'beforeRowId', 1);
   const limit = parseOptionalIntParam(query, 'limit', 1);
@@ -446,32 +443,34 @@ async function closeHttpServer(httpServer: ReturnType<typeof createServer>): Pro
   });
 }
 
-export function createDaemonHttpServer(facade: DaemonServiceFacade, options?: DaemonHttpServerOptions): DaemonHttpServer {
-  const bindHost = options?.host ?? '127.0.0.1';
+function resolveTrajectoryRoots(roots: DaemonHttpServerOptions['importSourceRoots'], stateDir?: string) {
+  return stateDir ? { ...roots, stateDir: roots?.stateDir ?? stateDir } : roots;
+}
+
+export function createDaemonHttpServer(facade: DaemonServiceFacade, options: DaemonHttpServerOptions = {}): DaemonHttpServer {
+  const bindHost = options.host ?? '127.0.0.1';
   if (!isAllowedBindHost(bindHost)) throw new Error(`Daemon HTTP server bind host is not allowed, received: ${bindHost}`);
-  const requestedPort = options?.port ?? 0;
-  const closeFacadeOnStop = options?.closeFacadeOnStop ?? false;
-  const resolvedStateDir = options?.stateDir ?? (() => { try { return facade.getHealth().stateDir; } catch { return undefined; } })();
+  const requestedPort = options.port ?? 0;
+  const closeFacadeOnStop = options.closeFacadeOnStop ?? false;
+  const resolvedStateDir = options.stateDir ?? (() => { try { return facade.getHealth().stateDir; } catch { return undefined; } })();
   const authStore = new RemoteAuthSessionStore({ stateDir: resolvedStateDir });
-  const sseHub = createSseHub({ keepaliveMs: options?.keepaliveMs });
-  const staticUiHandler = createStaticUiHandler(options?.webUiDistDir);
-  const trajectoryRoots = resolvedStateDir
-    ? { ...options?.importSourceRoots, stateDir: options?.importSourceRoots?.stateDir ?? resolvedStateDir }
-    : options?.importSourceRoots;
+  const sseHub = createSseHub({ keepaliveMs: options.keepaliveMs });
+  const staticUiHandler = createStaticUiHandler(options.webUiDistDir);
+  const trajectoryRoots = resolveTrajectoryRoots(options.importSourceRoots, resolvedStateDir);
   const trajectoryReader = new TrajectoryCacheReader({ roots: trajectoryRoots });
   const routeHelpers = { route, sendJson, readJsonBody, parseSchema }; const federationAttachment = createFederationHttpAttachment({ facade, routeHelpers, bindHost, stateDir: resolvedStateDir, getBaseUrl: () => boundAddress?.baseUrl });
-  const terminalAttachment = createTerminalHttpAttachment({ facade, routeHelpers, authStore, bindHost, stateDir: resolvedStateDir, terminalPtySpawn: options?.terminalPtySpawn, terminalManager: options?.terminalManager, wsBackpressureBytes: options?.wsBackpressureBytes });
+  const terminalAttachment = createTerminalHttpAttachment({ facade, routeHelpers, authStore, bindHost, stateDir: resolvedStateDir, terminalPtySpawn: options.terminalPtySpawn, terminalManager: options.terminalManager, wsBackpressureBytes: options.wsBackpressureBytes });
   let boundAddress: DaemonHttpServerAddress | undefined;
   const routes: RouteDef[] = [
     ...buildPartnerRoutes(facade, () => boundAddress), ...buildRemoteAuthRoutes(facade, routeHelpers, authStore),
     ...buildSettingsAndPartnerCrudRoutes(facade, routeHelpers),
     ...buildEnginesModelsAndRuntimeRoutes(facade, routeHelpers), ...buildCapabilityRoutes(facade, routeHelpers),
     ...buildBlackboardRoutes(facade, routeHelpers), ...buildWorkspaceFileRoutes(facade, routeHelpers),
-    ...buildSubagentSessionRoutes(facade, routeHelpers, { claudeProjectsDir: options?.importSourceRoots?.claudeProjectsDir }),
+    ...buildSubagentSessionRoutes(facade, routeHelpers, { claudeProjectsDir: options.importSourceRoots?.claudeProjectsDir }),
     ...buildManagedHarnessRoutes(facade, routeHelpers), ...buildHistoryAndQueueRoutes(facade, routeHelpers),
     ...buildConversationRoutes(facade), ...buildSourceSessionRoutes(facade, routeHelpers, trajectoryReader), ...buildTrajectoryRoutes(facade, trajectoryReader),
     ...buildSessionAndHandoffRoutes(facade), ...buildRoutineAndEventRoutes(facade, sseHub),
-    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildMediaRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options?.onRestartDaemon, runtimeUpdateService: options?.runtimeUpdateService, webUiDistDir: options?.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options?.usageSourceRoots }), ...buildCallbackRoutes(facade, routeHelpers), ...buildSearchRoutes(facade, routeHelpers), ...terminalAttachment.routes, ...federationAttachment.routes,
+    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildMediaRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options.onRestartDaemon, runtimeUpdateService: options.runtimeUpdateService, webUiDistDir: options.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options.usageSourceRoots }), ...buildCallbackRoutes(facade, routeHelpers), ...buildSearchRoutes(facade, routeHelpers), ...terminalAttachment.routes, ...federationAttachment.routes,
   ];
   const dispatchCtx: RequestDispatchContext = { bindHost, facade, authStore, routes, staticUiHandler };
   const httpServer = createServer((req, res) => {

@@ -222,6 +222,8 @@
   },
   "search": {
     "noMatch": "No matches",
+    "searchingShort": "Searching…",
+    "errorShort": "Search failed",
     "barAria": "Search in conversation",
     "inputPlaceholder": "Search messages in this conversation…",
     "inputAria": "Search messages in this conversation",
@@ -276,7 +278,9 @@
     "nonHttpWarn": "⚠️ Non-HTTP(S) link ({{scheme}}){{hint}} · {{url}}",
     "openQuotedFile": "Open quoted file: {{location}}",
     "copyCodeAria": "Copy code block",
-    "copiedCheck": "✓ Copied"
+    "copiedCheck": "✓ Copied",
+    "expandCodeLines": "Show all ({{count}} lines)",
+    "collapseCode": "Collapse code"
   },
   "workbenchLink": {
     "kindCompanion": "Companion",

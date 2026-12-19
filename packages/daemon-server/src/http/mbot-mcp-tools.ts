@@ -7,7 +7,8 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { isMbotControlAuthorized } from '@multiagent/agent-bridge';
-import { EffortLevelSchema, HarnessIdSchema, SessionPermissionModeSchema } from '@multiagent/agent-bridge/contracts';
+import { EffortLevelSchema, HarnessIdSchema } from '@multiagent/agent-bridge/contracts';
+import { NormalizedPermissionModeSchema } from '../contracts-managed-harness.ts';
 import { projectBlackboardPayload } from '../blackboard/blackboard-projection.ts';
 import {
   ConversationKindSchema, ConversationOriginSchema, DistillModeSchema, ManagedHarnessRunStatusSchema,
@@ -35,7 +36,7 @@ export const MBOT_MCP_TOOLS = [
         partnerIds: { type: 'array', items: { type: 'string' } }, content: { type: 'string' },
         mentions: { type: 'array', items: { type: 'string' } }, harness: { type: 'string', enum: ['claude-code', 'agy'] },
         modelOverride: { type: 'string' }, effortLevel: { type: 'string', enum: ['low', 'medium', 'high', 'max'] },
-        permissionMode: { type: 'string', enum: ['default', 'acceptEdits', 'bypass', 'plan'] },
+        permissionMode: { type: 'string', enum: ['default', 'accept-edits', 'acceptEdits', 'auto', 'bypass', 'bypassPermissions', 'plan'] },
         distillMode: { type: 'string', enum: ['auto', 'off'] }, deliveryMode: { type: 'string', enum: ['queue', 'steer'] },
         callback: {
           type: 'object',
@@ -61,7 +62,7 @@ export const MBOT_MCP_TOOLS = [
         harness: { type: 'string', enum: ['claude-code', 'agy'] }, agentName: { type: 'string' },
         systemPrompt: { type: 'string' }, role: { type: 'string' }, title: { type: 'string' }, cwd: { type: 'string' },
         model: { type: 'string' }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'max'] },
-        permissionMode: { type: 'string', enum: ['default', 'acceptEdits', 'bypass', 'plan'] },
+        permissionMode: { type: 'string', enum: ['default', 'accept-edits', 'acceptEdits', 'auto', 'bypass', 'bypassPermissions', 'plan'] },
         affairKey: { type: 'string' },
         wait: { type: 'boolean' }, timeoutMs: { type: 'number' }, notifyOnComplete: { type: 'boolean' },
         callback: {
@@ -146,7 +147,7 @@ const DispatchConversationArgsSchema = z.object({
   harness: HarnessIdSchema.optional(),
   modelOverride: z.string().trim().min(1).optional(),
   effortLevel: EffortLevelSchema.optional(),
-  permissionMode: SessionPermissionModeSchema.optional(),
+  permissionMode: NormalizedPermissionModeSchema,
   distillMode: DistillModeSchema.optional(),
   deliveryMode: MessageDeliveryModeSchema.optional(),
   callback: TaskCallbackRequestSchema.optional(),
@@ -163,7 +164,7 @@ const SpawnHarnessArgsSchema = z.object({
   cwd: z.string().trim().min(1).optional(),
   model: z.string().trim().min(1).optional(),
   effort: EffortLevelSchema.optional(),
-  permissionMode: SessionPermissionModeSchema.optional(),
+  permissionMode: NormalizedPermissionModeSchema,
   affairKey: z.string().trim().min(1).optional(),
   wait: z.boolean().optional(),
   timeoutMs: z.number().finite().positive().optional(),
@@ -346,6 +347,15 @@ function resolveConversationByCwd(facade: DaemonServiceFacade, cwd: string): str
   return match.id;
 }
 
+function attachWorkflowState(facade: DaemonServiceFacade, convId: string,
+  snapshot: ReturnType<DaemonServiceFacade['getConversationBlackboard']>, payload: Record<string, unknown>) {
+  const wb = facade.workflowBlackboard;
+  const affairs = snapshot.affairs ?? (typeof wb?.getConversationAffairs === 'function' ? wb.getConversationAffairs(convId) : undefined);
+  const workflow = snapshot.workflow ?? (typeof wb?.getConversationWorkflow === 'function' ? wb.getConversationWorkflow(convId) : undefined);
+  if (affairs !== undefined) payload.affairs = affairs;
+  if (workflow !== undefined) payload.workflow = workflow;
+}
+
 function buildBlackboardFallbackPayload(
   facade: DaemonServiceFacade,
   convId: string,
@@ -367,11 +377,7 @@ function buildBlackboardFallbackPayload(
     nextCursor: page.nextCursor,
     total: page.total,
   };
-  const wb = facade.workflowBlackboard;
-  const affairs = snapshot.affairs ?? (typeof wb?.getConversationAffairs === 'function' ? wb.getConversationAffairs(convId) : undefined);
-  const workflow = snapshot.workflow ?? (typeof wb?.getConversationWorkflow === 'function' ? wb.getConversationWorkflow(convId) : undefined);
-  if (affairs !== undefined) payload.affairs = affairs;
-  if (workflow !== undefined) payload.workflow = workflow;
+  attachWorkflowState(facade, convId, snapshot, payload);
   return payload;
 }
 

@@ -4,15 +4,13 @@
  * Exports/Usage: Import MarkdownContent and MarkdownContentProps from './MarkdownContent.tsx'.
  * Prerequisites: React 19, lucide-react, ./markdownParser.ts, ./markdownStreaming.ts, and ./trajectory.css.
  */
-import { Fragment, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, startTransition, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Copy, FileText } from 'lucide-react';
-import { i18n } from '../../i18n/index.ts';
+import { ChevronDown, ChevronRight, Copy, FileText } from 'lucide-react';
 import {
   parseMarkdownBlocks,
   tokenizeCodeLine,
   type MarkdownBlock,
-  type MarkdownInlineSpan,
 } from './markdownParser.ts';
 import {
   CODE_HIGHLIGHT_IDLE_MS,
@@ -20,23 +18,24 @@ import {
   splitMarkdownForStreaming,
   type SettledMarkdownCache,
 } from './markdownStreaming.ts';
-import { daemonStore } from '../../store/daemonStore.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
-import { parseInternalWorkbenchLink } from '../../utils/workbenchLinkChip.ts';
-import { WorkbenchLinkChip } from './WorkbenchLinkChip.tsx';
-import {
-  formatFileChipLabel,
-  isInlineFileChipCandidate,
-  openFileViewer,
-  parseFileReference,
-  type ParsedFileReference,
-} from '../file-viewer/index.ts';
 import {
   formatQuoteLocationLabel,
   parseFileLineQuoteMeta,
 } from '../file-viewer/fileViewerLineQuote.ts';
+import {
+  extractFenceInfosForCodeBlocks,
+  formatMarkdownLinkTooltip,
+  mapBlockFenceInfos,
+  openWorkspaceFileRef,
+  renderHeading,
+  renderInlineSpans,
+  renderTableBlock,
+} from './MarkdownContentHelpers.tsx';
 import '../file-viewer/fileViewer.css';
 import './trajectory.css';
+
+export { formatMarkdownLinkTooltip };
 
 export interface MarkdownContentProps {
   content: string;
@@ -45,119 +44,7 @@ export interface MarkdownContentProps {
 }
 
 const EMPTY_BLOCKS: readonly MarkdownBlock[] = [];
-
-function openWorkspaceFileRef(ref: ParsedFileReference): void {
-  const st = daemonStore.getState();
-  const convId = st.activeConversationId ?? undefined;
-  const cwd = convId ? st.conversations.find((c) => c.id === convId)?.cwd : undefined;
-  openFileViewer({ filePath: ref.filePath, initialLine: ref.line, cwd, conversationId: convId });
-}
-
-function renderCodeSpan(text: string, key: string): ReactNode {
-  const ref = parseFileReference(text);
-  if (!isInlineFileChipCandidate(text, ref)) {
-    return <code key={key} className="mbot-md__inline-code">{text}</code>;
-  }
-  const fullTarget = `${ref.filePath}${ref.line ? `:${ref.line}` : ''}`;
-  return (
-    <button
-      key={key}
-      type="button"
-      className="mbot-file-ref-chip"
-      onClick={() => openWorkspaceFileRef(ref)}
-      title={i18n.t('chat:markdown.openFileTitle', { target: fullTarget })}
-    >
-      <FileText className="mbot-file-ref-chip-icon" size={12} aria-hidden="true" />
-      <span className="mbot-file-ref-chip-label">{formatFileChipLabel(ref)}</span>
-    </button>
-  );
-}
-
-const NON_HTTP_DANGEROUS_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:']);
-const RELATIVE_LINK_PREFIX_RE = /^(?:\/|#|\.\.?\/)/;
-
-function formatHttpLinkTooltip(trimmed: string): string {
-  try {
-    const parsed = new URL(trimmed);
-    const hostname = parsed.hostname || parsed.host || 'unknown';
-    const hasPunycode = hostname.toLowerCase().split('.').some((label) => label.startsWith('xn--'));
-    if (hasPunycode) {
-      return i18n.t('chat:markdown.punycodeWarn', { hostname, href: parsed.href });
-    }
-    return `${hostname} · ${parsed.href}`;
-  } catch {
-    return i18n.t('chat:markdown.invalidUrlWarn', { url: trimmed });
-  }
-}
-
-export function formatMarkdownLinkTooltip(href: string): string {
-  const trimmed = href.trim();
-  if (!trimmed) return '';
-  if (RELATIVE_LINK_PREFIX_RE.test(trimmed)) return i18n.t('chat:markdown.relativeLink', { url: trimmed });
-  const scheme = /^([a-z][a-z0-9+.-]*:)/i.exec(trimmed)?.[1]?.toLowerCase();
-  if (scheme && scheme !== 'http:' && scheme !== 'https:') {
-    const dangerHint = NON_HTTP_DANGEROUS_SCHEMES.has(scheme) ? i18n.t('chat:markdown.dangerousSchemeHint') : '';
-    return i18n.t('chat:markdown.nonHttpWarn', { scheme, hint: dangerHint, url: trimmed });
-  }
-  return formatHttpLinkTooltip(trimmed);
-}
-
-function renderLinkSpan(href: string, label: string, key: string): ReactNode {
-  const internalLink = parseInternalWorkbenchLink(href);
-  if (internalLink) {
-    const trimmedLabel = label.trim();
-    const trimmedHref = href.trim();
-    const explicitLabel = trimmedLabel && trimmedLabel !== trimmedHref ? trimmedLabel : undefined;
-    return <WorkbenchLinkChip key={key} link={internalLink} explicitLabel={explicitLabel} />;
-  }
-  const ref = parseFileReference(href);
-  if (ref) {
-    const trimmedHref = href.trim();
-    const displayLabel =
-      label.trim() === trimmedHref && isInlineFileChipCandidate(trimmedHref, ref)
-        ? formatFileChipLabel(ref)
-        : label;
-    return (
-      <a
-        key={key}
-        className="mbot-md__link"
-        href={href}
-        onClick={(e) => { e.preventDefault(); openWorkspaceFileRef(ref); }}
-        title={i18n.t('chat:markdown.openFileTitle', { target: `${ref.filePath}${ref.line ? `:${ref.line}` : ''}` })}
-      >
-        {displayLabel}
-      </a>
-    );
-  }
-  if (/^file:/i.test(href.trim())) return <span key={key}>{label}</span>;
-  const tooltip = formatMarkdownLinkTooltip(href);
-  return (
-    <a
-      key={key}
-      className="mbot-md__link"
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={tooltip || undefined}
-    >
-      {label}
-    </a>
-  );
-}
-
-function renderInlineSpans(spans: readonly MarkdownInlineSpan[], keyPrefix: string): ReactNode[] {
-  return spans.map((span, idx) => {
-    const key = `${keyPrefix}-${idx}`;
-    switch (span.type) {
-      case 'bold': return <strong key={key}>{span.children ? renderInlineSpans(span.children, key) : span.text}</strong>;
-      case 'italic': return <em key={key}>{span.children ? renderInlineSpans(span.children, key) : span.text}</em>;
-      case 'strike': return <del key={key}>{span.children ? renderInlineSpans(span.children, key) : span.text}</del>;
-      case 'code': return renderCodeSpan(span.text, key);
-      case 'link': return renderLinkSpan(span.href, span.label, key);
-      case 'text': return <Fragment key={key}>{span.text}</Fragment>;
-    }
-  });
-}
+const LONG_CODE_LINE_THRESHOLD = 16;
 
 const CodePlainBody = memo(function CodePlainBody({ code }: { code: string }) {
   return (
@@ -199,24 +86,6 @@ function useDeferredStreamingCode(code: string, streaming: boolean): boolean {
   return !streaming || debouncedCode === code;
 }
 
-function extractFenceInfosForCodeBlocks(markdown: string): string[] {
-  const infos: string[] = [];
-  const lines = markdown.split(/\r?\n/);
-  let inFence = false;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('```')) {
-      if (!inFence) {
-        infos.push(trimmed.slice(3).trim());
-        inFence = true;
-      } else {
-        inFence = false;
-      }
-    }
-  }
-  return infos;
-}
-
 function CodeBlockHeader({
   normalizedLang, lineCountLabel, quoteMeta, copied, onCopy,
 }: {
@@ -252,80 +121,82 @@ function CodeBlockHeader({
   );
 }
 
+function CodeExpandToggle({
+  expanded,
+  lineCount,
+  controlsId,
+  onToggle,
+}: {
+  expanded: boolean;
+  lineCount: number;
+  controlsId: string;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation('chat');
+  return (
+    <div className="mbot-md__code-toggle-bar">
+      <button
+        type="button"
+        className="mbot-md__code-toggle"
+        aria-expanded={expanded}
+        aria-controls={controlsId}
+        data-testid="md-code-expand-toggle"
+        onClick={onToggle}
+      >
+        {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+        <span>{expanded ? t('markdown.collapseCode') : t('markdown.expandCodeLines', { count: lineCount })}</span>
+      </button>
+    </div>
+  );
+}
+
+function resolveCodeBlockViewMeta(lang: string, code: string, fenceInfo: string) {
+  const quoteMeta = parseFileLineQuoteMeta(fenceInfo || lang, code);
+  const displayCode = quoteMeta ? quoteMeta.body : code;
+  const lines = displayCode.length === 0 ? [''] : displayCode.split('\n');
+  const lineCountLabel = displayCode.length === 0 ? '0 lines' : lines.length === 1 ? '1 line' : `${lines.length} lines`;
+  const normalizedLang = (quoteMeta?.language || lang).trim().toLowerCase() || 'text';
+  return { quoteMeta, displayCode, lines, lineCountLabel, normalizedLang, isCollapsible: lines.length > LONG_CODE_LINE_THRESHOLD };
+}
+
+function resolveCodeBodyClass(isCollapsible: boolean, expanded: boolean): string {
+  if (!isCollapsible) return 'mbot-md__code-body';
+  return `mbot-md__code-body ${expanded ? 'mbot-md__code-body--expanded' : 'mbot-md__code-body--collapsed'}`;
+}
+
 const CodeBlockCard = memo(function CodeBlockCard({ lang, code, fenceInfo = '', streaming = false }: {
   lang: string; code: string; fenceInfo?: string; streaming?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
-  const quoteMeta = useMemo(() => parseFileLineQuoteMeta(fenceInfo || lang, code), [fenceInfo, lang, code]);
-  const displayCode = quoteMeta ? quoteMeta.body : code;
-  const showTokenized = useDeferredStreamingCode(displayCode, streaming);
-  const lines = useMemo(() => (displayCode.length === 0 ? [''] : displayCode.split('\n')), [displayCode]);
-  const lineCountLabel = displayCode.length === 0 ? '0 lines' : lines.length === 1 ? '1 line' : `${lines.length} lines`;
-  const normalizedLang = (quoteMeta?.language || lang).trim().toLowerCase() || 'text';
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const meta = useMemo(() => resolveCodeBlockViewMeta(lang, code, fenceInfo), [lang, code, fenceInfo]);
+  const showTokenized = useDeferredStreamingCode(meta.displayCode, streaming);
   const handleCopy = useCallback(() => {
-    void copyTextToClipboard(displayCode).then((ok) => {
+    void copyTextToClipboard(meta.displayCode).then((ok) => {
       if (!ok) return;
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     });
-  }, [displayCode]);
+  }, [meta.displayCode]);
+  const collapsed = meta.isCollapsible && !expanded;
 
   return (
     <div
-      className={`mbot-md__code-wrap${quoteMeta ? ' mbot-md__code-wrap--quote' : ''}`}
-      data-testid={quoteMeta ? 'md-quote-code-card' : undefined}
-      style={quoteMeta ? { borderColor: 'var(--focus-ring)' } : undefined}
+      className={`mbot-md__code-wrap${meta.quoteMeta ? ' mbot-md__code-wrap--quote' : ''}`}
+      data-testid={meta.quoteMeta ? 'md-quote-code-card' : undefined}
+      style={meta.quoteMeta ? { borderColor: 'var(--focus-ring)' } : undefined}
     >
-      <CodeBlockHeader normalizedLang={normalizedLang} lineCountLabel={lineCountLabel} quoteMeta={quoteMeta} copied={copied} onCopy={handleCopy} />
-      {showTokenized ? <CodeTokenizedBody lines={lines} lang={normalizedLang} /> : <CodePlainBody code={displayCode} />}
+      <CodeBlockHeader normalizedLang={meta.normalizedLang} lineCountLabel={meta.lineCountLabel} quoteMeta={meta.quoteMeta} copied={copied} onCopy={handleCopy} />
+      <div id={bodyId} className={resolveCodeBodyClass(meta.isCollapsible, expanded)} data-code-collapsed={collapsed ? 'true' : undefined}>
+        {showTokenized ? <CodeTokenizedBody lines={meta.lines} lang={meta.normalizedLang} /> : <CodePlainBody code={meta.displayCode} />}
+      </div>
+      {meta.isCollapsible ? (
+        <CodeExpandToggle expanded={expanded} lineCount={meta.lines.length} controlsId={bodyId} onToggle={() => setExpanded((prev) => !prev)} />
+      ) : null}
     </div>
   );
 });
-
-function renderHeading(depth: number, spans: readonly MarkdownInlineSpan[], key: string): ReactNode {
-  const cls = `mbot-md__h mbot-md__h${Math.min(6, Math.max(1, depth))} chat-content-text`;
-  const children = renderInlineSpans(spans, key);
-  if (depth === 1) return <h1 key={key} className={cls}>{children}</h1>;
-  if (depth === 2) return <h2 key={key} className={cls}>{children}</h2>;
-  if (depth === 3) return <h3 key={key} className={cls}>{children}</h3>;
-  if (depth === 4) return <h4 key={key} className={cls}>{children}</h4>;
-  if (depth === 5) return <h5 key={key} className={cls}>{children}</h5>;
-  return <h6 key={key} className={cls}>{children}</h6>;
-}
-
-function renderTableBlock(
-  headers: readonly MarkdownInlineSpan[][],
-  aligns: readonly ('left' | 'center' | 'right' | null)[],
-  rows: readonly MarkdownInlineSpan[][][],
-  key: string,
-): ReactNode {
-  return (
-    <div key={key} className="mbot-md__table-wrap">
-      <table className="mbot-md__table">
-        <thead>
-          <tr>
-            {headers.map((cell, cIdx) => (
-              <th key={`${key}-h-${cIdx}`} style={{ textAlign: aligns[cIdx] ?? 'start' }}>
-                {renderInlineSpans(cell, `${key}-h-${cIdx}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, rIdx) => (
-            <tr key={`${key}-r-${rIdx}`}>
-              {row.map((cell, cIdx) => (
-                <td key={`${key}-c-${rIdx}-${cIdx}`} style={{ textAlign: aligns[cIdx] ?? 'start' }}>
-                  {renderInlineSpans(cell, `${key}-c-${rIdx}-${cIdx}`)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
   block, blockKey, fenceInfo = '', streaming,
@@ -358,16 +229,6 @@ const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
     case 'hr': return <hr className="mbot-md__hr" />;
   }
 });
-
-function mapBlockFenceInfos(blocks: readonly MarkdownBlock[], fenceInfos: readonly string[]): string[] {
-  let codeIdx = 0;
-  return blocks.map((block) => {
-    if (block.type !== 'code') return '';
-    const info = fenceInfos[codeIdx] ?? '';
-    codeIdx += 1;
-    return info;
-  });
-}
 
 const MemoSettledBlockList = memo(function MemoSettledBlockList({
   blocks, fenceInfos,

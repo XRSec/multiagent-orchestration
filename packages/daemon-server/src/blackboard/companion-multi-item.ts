@@ -23,7 +23,7 @@ export interface Beat2DistilledItem {
 
 export interface PersistBeat2RichEntriesInput {
   readonly store: GroupBlackboardStore; readonly affairsStore?: GroupAffairsStore;
-  readonly conversationId: string; readonly actorId: string; readonly fact: string;
+  readonly conversationId: string; readonly threadId?: string | null; readonly actorId: string; readonly fact: string;
   readonly inferredIntent?: string; readonly anchors?: readonly string[]; readonly normalized?: string;
   readonly corrections?: readonly string[]; readonly topic?: string; readonly userText?: string;
   readonly assistantReply?: string; readonly rawMessageId?: string | null; readonly rawBytes?: number;
@@ -375,7 +375,7 @@ function appendBeat2Entries(
 ): ExtendedBlackboardEntryRecord[] {
   const defaultBytes = args.rawBytes ?? Buffer.byteLength(args.assistantReply ?? args.fact, 'utf8');
   return itemsToPersist.map((item, idx) => args.store.appendEntry({
-    conversationId: args.conversationId,
+    conversationId: args.conversationId, threadId: args.threadId,
     actorId: args.actorId,
     summary: item.fact,
     cwd: args.cwd ?? null,

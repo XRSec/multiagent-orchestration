@@ -442,6 +442,7 @@ describe('T73 unified backend notifications', () => {
     assert.equal(permRes?.notification?.kind, 'permission_request');
     assert.equal(permRes?.notification?.title, 'MBot 权限确认');
     assert.equal(permRes?.notification?.body, 'Alpha Bot 请求 bash: git status');
+    assert.equal(permRes?.notification?.messageId, undefined);
     assert.equal(permRes?.notification?.deepLink, `?conv=${conversationId}&thread=th-1`);
 
     // 2. Live partner message_created
@@ -469,6 +470,8 @@ describe('T73 unified backend notifications', () => {
     assert.equal(msgRes?.notification?.kind, 'partner_reply');
     assert.equal(msgRes?.notification?.title, 'Alpha Bot');
     assert.equal(msgRes?.notification?.body, 'Build succeeded cleanly.');
+    assert.equal(msgRes?.notification?.messageId, 'm-ok');
+    assert.equal(msgRes?.notification?.deepLink, `?conv=${conversationId}&msg=m-ok`);
 
     // 3. Live partner turn_error
     const errRes = service.handleStreamEnvelope({
@@ -496,6 +499,8 @@ describe('T73 unified backend notifications', () => {
     assert.equal(errRes?.notification?.kind, 'turn_error');
     assert.equal(errRes?.notification?.title, 'Alpha Bot 执行异常');
     assert.equal(errRes?.notification?.body, 'Process exited with code 1');
+    assert.equal(errRes?.notification?.messageId, 'm-err');
+    assert.equal(errRes?.notification?.deepLink, `?conv=${conversationId}&msg=m-err`);
 
     // 4. Live routine_triggered (suppressedIdle: false)
     const routineRes = service.handleStreamEnvelope({
@@ -508,6 +513,8 @@ describe('T73 unified backend notifications', () => {
     assert.equal(routineRes?.notification?.kind, 'routine');
     assert.equal(routineRes?.notification?.title, '定时任务已触发');
     assert.equal(routineRes?.notification?.body, 'Nightly Sync');
+    assert.equal(routineRes?.notification?.messageId, undefined);
+    assert.equal(routineRes?.notification?.deepLink, `?conv=${conversationId}`);
     assert.equal(emitted.length, 4);
   });
 
@@ -765,7 +772,10 @@ describe('T73 unified backend notifications', () => {
     const sseNotice = await sse1.waitForEvent((ev) => ev.event === 'notification');
     const sseEnv = sseNotice.data as DaemonStreamEnvelope;
     assert.equal(sseEnv.payload.type, 'notification');
-    assert.equal((sseEnv.payload as NotificationStreamPayload).notification.id, okJson.data.notification?.id);
+    const sseNotification = (sseEnv.payload as NotificationStreamPayload).notification;
+    assert.equal(sseNotification.id, okJson.data.notification?.id);
+    assert.equal(sseNotification.messageId, undefined);
+    assert.equal(sseNotification.deepLink, undefined);
 
     // NO_REPLY via REST -> 200 { published: false, notification: null }
     const noReplyRes = await fetch(`${addr.baseUrl}/api/notifications`, {
@@ -818,6 +828,8 @@ describe('T73 unified backend notifications', () => {
     const autoPayload = (autoNotice.data as DaemonStreamEnvelope).payload as NotificationStreamPayload;
     assert.equal(autoPayload.notification.title, 'MBot 权限确认');
     assert.equal(autoPayload.notification.body, 'Helper Bot 请求 read_file: Inspect README.md');
+    assert.equal(autoPayload.notification.messageId, undefined);
+    assert.equal(autoPayload.notification.deepLink, `?conv=${conv.id}`);
 
     // Facade without publishNotification -> 501
     const minimalFacade = {

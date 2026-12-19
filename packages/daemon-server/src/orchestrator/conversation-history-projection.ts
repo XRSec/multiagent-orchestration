@@ -18,9 +18,11 @@ import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
 import { dt } from '../i18n/index.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
+import type { QueuedTurnProvenance } from './queued-turn-metadata.ts';
 import { extractTouchedFilesFromMessages, type WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
 
-const INTERNAL_PROMPT_SUFFIX_RE = /\n\n<(?:companion_brief|group_blackboard|epoch_handoff|perceived_intent)\b[\s\S]*$/;
+const INTERNAL_PROMPT_SUFFIX_RE =
+  /\n\n<(?:companion_brief|group_blackboard|group_roster|affairs|workflow_state|epoch_handoff|perceived_intent|requested_skills|referenced_chat_messages|partner_companion_memory|partner_group_private_memory)\b[\s\S]*$/;
 
 export interface RawOrchestrationQueueEntry {
   readonly messageId: string;
@@ -31,10 +33,43 @@ export interface RawOrchestrationQueueEntry {
   readonly updatedAt: string;
 }
 
+export interface ProjectedQueueEntryMeta {
+  readonly visible: boolean;
+  readonly displayText?: string;
+}
+
 export function splitPromptTextAndSuffix(text: string): { displayText: string; internalSuffix: string } {
   const match = INTERNAL_PROMPT_SUFFIX_RE.exec(text);
   if (!match) return { displayText: text, internalSuffix: '' };
   return { displayText: text.slice(0, match.index), internalSuffix: match[0] };
+}
+
+export function extractEditablePromptWrappers(
+  rawText: string,
+  provenance?: QueuedTurnProvenance,
+): { internalPrefix: string; internalSuffix: string } {
+  if (provenance && (provenance.internalPrefix !== undefined || provenance.internalSuffix !== undefined)) {
+    return {
+      internalPrefix: provenance.internalPrefix ?? '',
+      internalSuffix: provenance.internalSuffix ?? '',
+    };
+  }
+  const { internalSuffix } = splitPromptTextAndSuffix(rawText);
+  return { internalPrefix: '', internalSuffix };
+}
+
+export function resolveVisibleMoveRawIndex(
+  entries: readonly RawOrchestrationQueueEntry[],
+  isVisible: (entry: RawOrchestrationQueueEntry) => boolean,
+  requestedVisibleIndex: number,
+): number {
+  const visibleRawIndices: number[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    if (isVisible(entries[i])) visibleRawIndices.push(i);
+  }
+  if (visibleRawIndices.length === 0) return Math.max(0, Math.trunc(requestedVisibleIndex));
+  const clamped = Math.max(0, Math.min(visibleRawIndices.length - 1, Math.trunc(requestedVisibleIndex)));
+  return visibleRawIndices[clamped];
 }
 
 export function createCodedError(status: number, code: string, message: string): Error & { status: number; code: string } {
@@ -83,25 +118,30 @@ export function projectConversationQueueItems(
   conversation: ConversationRecord,
   threadId: string | null,
   getQueueItems: (scopeKey: string) => readonly RawOrchestrationQueueEntry[],
+  resolveEntryMeta?: (scopeKey: string, entry: RawOrchestrationQueueEntry) => ProjectedQueueEntryMeta,
 ): ConversationQueueItem[] {
   const items: ConversationQueueItem[] = [];
   for (const member of conversation.members) {
     const scopeKey = buildScopeKey(conversation.id, threadId, member.partnerId);
     const entries = getQueueItems(scopeKey);
-    entries.forEach((m, position) => {
+    let visiblePos = 0;
+    for (const m of entries) {
+      const meta = resolveEntryMeta?.(scopeKey, m);
+      if (meta && !meta.visible) continue;
       items.push({
         messageId: m.messageId,
         conversationId: conversation.id,
         threadId,
         recipientId: member.partnerId,
         senderId: m.senderId,
-        text: splitPromptTextAndSuffix(m.text).displayText,
+        text: meta?.displayText ?? splitPromptTextAndSuffix(m.text).displayText,
         deliveryMode: m.deliveryMode,
-        position,
+        position: visiblePos,
         createdAt: m.createdAt,
         updatedAt: m.updatedAt,
       });
-    });
+      visiblePos += 1;
+    }
   }
   return items;
 }
@@ -128,7 +168,7 @@ export function collectFallbackTouchedFiles(params: {
   const bbFiles = params.snapshotStore.listBlackboardTouchedFiles(
     params.conversationId,
     removedIds,
-    params.removedMessages[0]?.createdAt,
+    params.removedMessages[0]?.createdAt, params.removedMessages[0]?.threadId,
   );
   const msgFiles = extractTouchedFilesFromMessages(params.removedMessages, params.cwd);
   return [...new Set([...msgFiles, ...bbFiles])].sort().map((p) => ({ path: p, status: 'unknown' }));
@@ -159,11 +199,15 @@ export function projectRewindMessageSplit(
   return { keptMessages, removedMessages, settledCount };
 }
 
+function historyPageLimit(limit?: number) {
+  return Math.max(1, Math.min(limit ?? 200, 1000));
+}
+
 export function paginateHistoryMessages(
   messages: readonly ChatMessageRecord[],
   options: { afterRowId?: number; beforeRowId?: number; latest?: boolean; limit?: number } = {},
 ): MessagesPageResult {
-  const limit = Math.max(1, Math.min(options.limit ?? 200, 1000));
+  const limit = historyPageLimit(options.limit);
   let filtered = messages;
   if (options.afterRowId !== undefined) {
     filtered = filtered.filter((m) => m.rowId > options.afterRowId!);
@@ -173,9 +217,7 @@ export function paginateHistoryMessages(
   }
   const reverseMode = options.beforeRowId !== undefined || options.latest === true;
   const hasMore = filtered.length > limit;
-  const sliced = hasMore
-    ? (reverseMode ? filtered.slice(filtered.length - limit) : filtered.slice(0, limit))
-    : [...filtered];
+  const sliced = reverseMode ? filtered.slice(-limit) : filtered.slice(0, limit);
   return {
     messages: sliced,
     hasMore,

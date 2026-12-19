@@ -151,9 +151,9 @@ function createRig(options: { steerOutcome?: 'injected' | 'fallback_queued'; ste
               emit({ sessionId, turnId, partnerId, timestamp: new Date().toISOString(), kind: 'turn_completed', stopReason: 'end_turn' });
             },
           };
-          pendingTurns.push(ctrl);
           const waiter = turnWaiters.shift();
           if (waiter) waiter(ctrl);
+          else pendingTurns.push(ctrl);
           return { turnId };
         },
         async steer(input) {

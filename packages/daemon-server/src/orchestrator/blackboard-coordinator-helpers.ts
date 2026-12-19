@@ -4,6 +4,8 @@
  * Exports/Usage: Export extractTouchedFiles, collectActiveGroupDigestHints, and runBeat1WithAsyncBackfill.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../blackboard/index.ts, ../blackboard/companion-distiller.ts.
  */
+import { detectExternalTaintFromTurn, filterTaintedDigestPatches } from './blackboard-taint-guard.ts';
+import { threadScopeKey } from '../blackboard/thread-scope-helpers.ts';
 import { EPOCH_TAIL_VERBATIM_TURNS, type CompanionBriefResult, type CompanionDistillerService } from '../blackboard/companion-distiller.ts';
 import {
   formatGroupRoster,
@@ -174,11 +176,11 @@ function persistUserBeat1Entry(
   conversation: ConversationRecord,
   userText: string,
   brief: CompanionBriefResult,
-  rawMessageId?: string,
+  rawMessageId?: string, threadId?: string | null,
 ): void {
   try {
     recordPostTurnEntry(blackboard, {
-      conversationId: conversation.id,
+      conversationId: conversation.id, threadId,
       actorId: 'user',
       cwd: conversation.cwd,
       summary: brief.fact,
@@ -193,6 +195,7 @@ function persistUserBeat1Entry(
 }
 
 export async function runBeat1WithAsyncBackfill(input: {
+  readonly threadId?: string | null;
   readonly distiller: CompanionDistillerService;
   readonly blackboard: GroupBlackboardStore;
   readonly pendingTurnUserTexts: Map<string, string>;
@@ -206,8 +209,9 @@ export async function runBeat1WithAsyncBackfill(input: {
   readonly mentions: readonly string[];
 }): Promise<CompanionBriefResult | null> {
   const activeDigests = collectActiveGroupDigestHints(input.blackboard, input.conversation.id);
+  const key = threadScopeKey(input.conversation.id, input.threadId);
   const brief = await input.distiller.runBeat1PreTurn({
-    conversationId: input.conversation.id,
+    conversationId: input.conversation.id, threadId: input.threadId,
     userText: input.userText,
     rawMessageId: input.rawMessageId,
     sessionRole: input.sessionRole,
@@ -217,20 +221,21 @@ export async function runBeat1WithAsyncBackfill(input: {
     knownPartnerIds: input.knownPartnerIds,
     mentions: input.mentions,
     onLateResult: (lateBrief) => {
-      if (input.pendingTurnUserTexts.get(input.conversation.id) === input.userText) {
-        input.pendingTurnUserTexts.delete(input.conversation.id);
+      if (input.pendingTurnUserTexts.get(key) === input.userText) {
+        input.pendingTurnUserTexts.delete(key);
       }
-      persistUserBeat1Entry(input.blackboard, input.conversation, input.userText, lateBrief, input.rawMessageId);
+      persistUserBeat1Entry(input.blackboard, input.conversation, input.userText, lateBrief, input.rawMessageId, input.threadId);
     },
   });
   if (brief) {
-    input.pendingTurnUserTexts.delete(input.conversation.id);
-    persistUserBeat1Entry(input.blackboard, input.conversation, input.userText, brief, input.rawMessageId);
+    input.pendingTurnUserTexts.delete(key);
+    persistUserBeat1Entry(input.blackboard, input.conversation, input.userText, brief, input.rawMessageId, input.threadId);
   }
   return brief;
 }
 
 export function buildCoordinatorHandoffPacket(input: {
+  readonly threadId?: string | null;
   readonly blackboard: GroupBlackboardStore;
   readonly affairsStore?: GroupAffairsStore;
   readonly workflowStore?: GroupWorkflowStore;
@@ -242,18 +247,21 @@ export function buildCoordinatorHandoffPacket(input: {
     ...input.blackboard.listDigests({ scopeType: 'workspace', conversationId: input.conversationId, status: 'active' }),
     ...input.blackboard.listDigests({ scopeType: 'group', conversationId: input.conversationId, status: 'active' }),
   ];
-  const entries = input.blackboard.listEntries(input.conversationId, {
+  const entries = input.blackboard.listEntries(input.conversationId, { threadId: input.threadId,
     archived: false,
     limit: EPOCH_HANDOFF_MAX_L2_MILESTONES,
     order: 'desc',
   }).reverse();
-  const recentTurns = input.blackboard.listRecentRawMessages(input.conversationId, EPOCH_TAIL_VERBATIM_TURNS).map((m) => ({
+  const recentTurns = input.blackboard.listRecentRawMessages(input.conversationId, EPOCH_TAIL_VERBATIM_TURNS, input.threadId).map((m) => ({
     role: m.senderKind, actor: m.senderId, content: m.content, rawMessageId: m.id,
   }));
   return buildEpochHandoffPacket({
     epochNo: input.epochNo,
     digests,
-    entries,
+    entries, threadId: input.threadId,
+    fileEntries: input.threadId ? input.blackboard.listEntries(input.conversationId, {
+      threadId: input.threadId, ownOnly: true, archived: false, order: 'desc', limit: EPOCH_HANDOFF_MAX_L2_MILESTONES,
+    }) : entries,
     recentTurns,
     tailTurnsLimit: EPOCH_TAIL_VERBATIM_TURNS,
     affairs: input.affairsStore?.listAffairs(input.conversationId),
@@ -281,6 +289,7 @@ export function buildConversationBlackboardSnapshot(
 }
 
 export function resolveCoordinatorRosterBlock(input: {
+  readonly threadId?: string | null;
   readonly store: DaemonSqliteStore;
   readonly conversationId: string;
   readonly partnerId: string;
@@ -294,7 +303,7 @@ export function resolveCoordinatorRosterBlock(input: {
   if (!conv) return undefined;
   const members: GroupRosterMemberInfo[] = conv.members.map((m) => {
     const reg = input.store.getPartner(m.partnerId);
-    const delegatesTo = reg?.delegatesTo ?? input.getPartnerDelegates?.(m.partnerId);
+    const delegatesTo = resolveRosterDelegates(reg?.delegatesTo, input.getPartnerDelegates, m.partnerId);
     return {
       partnerId: m.partnerId,
       role: m.role,
@@ -313,7 +322,7 @@ export function resolveCoordinatorRosterBlock(input: {
   });
   return resolveGatedRosterBlock({
     fingerprints: input.fingerprints,
-    conversationId: input.conversationId,
+    conversationId: threadScopeKey(input.conversationId, input.threadId),
     partnerId: input.partnerId,
     mode: input.mode,
     formatted,
@@ -337,6 +346,7 @@ export async function awaitWithFailOpenTimeout(work: Promise<void>, timeoutMs: n
 }
 
 export function recordDeterministicTurnEntry(input: {
+  readonly threadId?: string | null;
   readonly blackboard: GroupBlackboardStore;
   readonly conversationId: string;
   readonly partnerId: string;
@@ -352,13 +362,14 @@ export function recordDeterministicTurnEntry(input: {
   const touchedFiles = Array.from(new Set([...extractTouchedFiles(input.settled), ...input.managedFiles])).slice(0, MAX_TOUCHED_FILES);
   const summary = input.suppressedNoReply ? 'NO_REPLY (silent turn)' : input.replyText.replace(/\s+/g, ' ').trim().slice(0, 200);
   recordPostTurnEntry(input.blackboard, {
-    conversationId: input.conversationId, actorId: input.partnerId, summary, cwd: input.cwd ?? null,
+    conversationId: input.conversationId, threadId: input.threadId, actorId: input.partnerId, summary, cwd: input.cwd ?? null,
     rawMessageId: input.settled?.turnId, rawBytes, touchedFiles,
     updateCursorPartnerId: input.partnerId, contextTokens: input.contextTokens, deltaTokensEstimate: input.deltaEstimate,
   });
 }
 
 export function mirrorSourceSessionTurnToParentGroup(input: {
+  readonly threadId?: string | null;
   readonly store: DaemonSqliteStore;
   readonly blackboard: GroupBlackboardStore;
   readonly conv: ConversationRecord | undefined;
@@ -377,7 +388,7 @@ export function mirrorSourceSessionTurnToParentGroup(input: {
   if (!sourceGroup) return;
   recordDeterministicTurnEntry({
     blackboard: input.blackboard,
-    conversationId: sourceGroupId,
+    conversationId: sourceGroupId, threadId: input.threadId,
     partnerId: input.partnerId,
     settled: input.settled,
     managedFiles: [],
@@ -387,4 +398,17 @@ export function mirrorSourceSessionTurnToParentGroup(input: {
     contextTokens: input.contextTokens,
     deltaEstimate: input.deltaEstimate,
   });
+}
+
+function resolveRosterDelegates(configured: readonly string[] | undefined,
+  fallback: ((id: string) => readonly string[] | undefined) | undefined, partnerId: string) {
+  return configured ?? fallback?.(partnerId);
+}
+
+export function applyMainDigestPatches(store: GroupBlackboardStore,
+  input: { conversationId: string; threadId?: string | null; settled: ActiveTurnTracker | null },
+  payload: import('../blackboard/companion-distiller.ts').Beat2DistilledPayload) {
+  if (input.threadId?.trim() || !payload.digestPatches?.length) return;
+  const { allowed } = filterTaintedDigestPatches(payload.digestPatches, detectExternalTaintFromTurn(input.settled));
+  if (allowed.length) try { store.applyDigestPatches(input.conversationId, allowed); } catch { /* Non-fatal. */ }
 }

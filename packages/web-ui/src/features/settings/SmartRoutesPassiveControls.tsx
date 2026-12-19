@@ -122,14 +122,25 @@ function buildClaudePassiveOptions(
   return options;
 }
 
+function resolvePassiveSelectTitle(
+  options: readonly ClaudeSelectOption[],
+  selectValue: string,
+  globalFollowLabel: string,
+): string | undefined {
+  if (selectValue === '') return globalFollowLabel || undefined;
+  return options.find((opt) => opt.value === selectValue)?.label ?? (selectValue || undefined);
+}
+
 function AgyPassiveSelect({
   ariaLabel, value, allowGlobalFollow, globalFollowLabel, disabled, onChange,
 }: AgyPassiveSelectProps) {
   const selectValue = allowGlobalFollow ? (value ?? '') : (value ?? 'inherit');
+  const title = resolvePassiveSelectTitle(AGY_PASSIVE_TIERS, selectValue, globalFollowLabel);
   return (
     <select
       className="mbot-sr-passive-select"
       aria-label={ariaLabel}
+      title={title}
       value={selectValue}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value === '' ? null : (e.target.value as ModelTier))}
@@ -191,6 +202,7 @@ function ClaudePassiveSelectInput(props: ClaudePassiveSelectInputProps) {
     <select
       className="mbot-sr-passive-select"
       aria-label={ariaLabel}
+      title={resolvePassiveSelectTitle(options, selectValue, globalFollowLabel)}
       value={selectValue}
       disabled={disabled}
       onChange={(e) => {

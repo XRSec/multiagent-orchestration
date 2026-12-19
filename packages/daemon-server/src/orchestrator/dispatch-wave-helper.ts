@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DispatchDeliveryMode, DispatchJobInput } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
-import { normalizeLeasePaths, type DispatchJobStore } from '../blackboard/dispatch-job-store.ts';
+import { normalizeDispatchThreadId, normalizeLeasePaths, type DispatchJobStore } from '../blackboard/dispatch-job-store.ts';
 import type { ConversationRecord } from '../contracts.ts';
 import type { DispatchJobRecord } from '../contracts-dispatch.ts';
 import { escapeXmlAttr, truncateSummary } from './dispatch-queue-helpers.ts';
@@ -124,6 +124,7 @@ export function findWaveDuplicateJob(
   jobStore: DispatchJobStore,
   params: {
     readonly conversationId: string;
+    readonly threadId?: string | null;
     readonly targetPartnerId: string;
     readonly writePaths: readonly string[];
     readonly delivery: DispatchDeliveryMode;
@@ -133,11 +134,13 @@ export function findWaveDuplicateJob(
   const waveId = params.input.waveId?.trim();
   if (!waveId || params.input.forceRetry === true) return undefined;
   if (params.delivery === 'steer' || params.delivery === 'preempt') return undefined;
+  const targetThreadId = normalizeDispatchThreadId(params.threadId);
   const targetTitle = normalizeDispatchTitle(params.input.title);
   const targetHash = computeWritePathsHash(params.writePaths);
-  const waveJobs = jobStore.listJobsByWave(params.conversationId, waveId);
+  const waveJobs = jobStore.listJobsByWave(params.conversationId, waveId, targetThreadId);
   for (let i = waveJobs.length - 1; i >= 0; i -= 1) {
     const job = waveJobs[i]!;
+    if (normalizeDispatchThreadId(job.threadId) !== targetThreadId) continue;
     if (!WAVE_DEDUP_STATUSES.has(job.status)) continue;
     if (job.targetPartnerId !== params.targetPartnerId) continue;
     if (normalizeDispatchTitle(job.title) !== targetTitle) continue;
@@ -187,7 +190,10 @@ export function resolveSettlementWakeAction(input: ResolveSettlementWakeInput): 
   if (settled.parentPartnerId === settled.targetPartnerId || settled.status === 'cancelled') {
     return { shouldWake: false };
   }
-  const remainingActiveJobs = convJobs.filter((j) => ACTIVE_WAVE_STATUSES.has(j.status)).length;
+  const settledThreadId = normalizeDispatchThreadId(settled.threadId);
+  const scopedConvJobs = convJobs.filter((j) => normalizeDispatchThreadId(j.threadId) === settledThreadId);
+  const scopedWaveJobs = scopeJobs.filter((j) => normalizeDispatchThreadId(j.threadId) === settledThreadId);
+  const remainingActiveJobs = scopedConvJobs.filter((j) => ACTIVE_WAVE_STATUSES.has(j.status)).length;
   if (settled.status === 'failed') {
     if (alreadyReplied) return { shouldWake: false };
     return { shouldWake: true, promptText: buildEnrichedJobSettledWakePrompt(settled, remainingActiveJobs) };
@@ -196,13 +202,13 @@ export function resolveSettlementWakeAction(input: ResolveSettlementWakeInput): 
     return { shouldWake: false };
   }
   if (settled.wakePolicy === 'on_error_or_wave_idle') {
-    const remainingInWave = scopeJobs.filter((j) => ACTIVE_WAVE_STATUSES.has(j.status)).length;
+    const remainingInWave = scopedWaveJobs.filter((j) => ACTIVE_WAVE_STATUSES.has(j.status)).length;
     if (remainingInWave > 0) return { shouldWake: false };
     if (settled.waveId) {
       return {
         shouldWake: true,
-        promptText: buildWaveSettledWakePrompt(settled.waveId, scopeJobs, touchedFilesByJobId),
-        clearWaveJobIds: scopeJobs.map((j) => j.id),
+        promptText: buildWaveSettledWakePrompt(settled.waveId, scopedWaveJobs, touchedFilesByJobId),
+        clearWaveJobIds: scopedWaveJobs.map((j) => j.id),
       };
     }
   }

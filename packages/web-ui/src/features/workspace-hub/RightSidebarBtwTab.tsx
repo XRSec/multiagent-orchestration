@@ -1,10 +1,10 @@
 /**
- * Purpose: Right Sidebar Side Question (`/btw`) tab with UnifiedModelSelector toolbar, live SSE Markdown/tool feed, and TipTap BtwComposerBox.
+ * Purpose: Right Sidebar Side Question (`/btw`) tab with a footer model selector, live SSE Markdown/tool feed, and TipTap BtwComposerBox.
  * Context: Mounted keep-alive inside WorkspaceHubPane; reads bounded localStorage LRU state from btwStore without polluting main chat.
  * Exports/Usage: Export RightSidebarBtwTab, RightSidebarBtwTabProps, and isBtwEnterSubmit from './RightSidebarBtwTab.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../model-selector/index.ts, ./btwStore.ts, ./BtwCards.tsx, ./BtwComposerBox.tsx.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2, X } from 'lucide-react';
 import { Button } from '../../components/ui/index.ts';
@@ -25,12 +25,13 @@ import {
   EMPTY_BTW_CONVERSATION_STATE,
   regenerateSideQuestionItem,
   retryLastSideQuestion,
-  setBtwModelOverride,
+  setBtwDraft, setBtwModelOverride,
   setBtwReadOnlyTools,
   submitSideQuestion,
   useBtwStore,
   type BtwConversationState,
 } from './btwStore.ts';
+import { BtwSessionList, BtwSessionNavigation } from './BtwSessionList.tsx';
 import './rightSidebarBtw.css';
 
 export { isBtwEnterSubmit };
@@ -73,32 +74,15 @@ function useBtwToolbarModelConfig(selectedModel: string | null) {
 }
 
 function BtwContextToolbar(props: {
-  readonly conversationId: string;
   readonly itemCount: number;
-  readonly selectedModel: string | null;
   readonly clearDisabled: boolean;
   readonly onClear: () => void;
 }) {
   const { t } = useTranslation('workspace');
-  const cfg = useBtwToolbarModelConfig(props.selectedModel);
   return (
     <div className="mbot-btw-toolbar" data-testid="btw-toolbar">
       <div className="mbot-btw-toolbar__left">
         <span className="mbot-btw-context-pill">{t('btw.readOnlyPill')}</span>
-        <div className="mbot-btw-model-selector" data-testid="btw-model-select">
-          <UnifiedModelSelector
-            compact
-            allowNull
-            placement="bottom"
-            align="left"
-            engine={cfg.engine}
-            engineFilter="all"
-            modelId={props.selectedModel}
-            inheritTriggerLabel={cfg.inheritLabel}
-            inheritOptionLabel={cfg.inheritOptLabel}
-            onChange={(next) => setBtwModelOverride(props.conversationId, next.modelId)}
-          />
-        </div>
       </div>
       <div className="mbot-btw-toolbar__right">
         {props.itemCount > 0 ? (
@@ -175,7 +159,8 @@ function BtwFeedBody(props: {
 function useBtwPanelController(active: boolean, conversationId: string, baseUrl: string) {
   const btwState = useBtwStore();
   const convState = btwState.byConv[conversationId] ?? EMPTY_BTW_CONVERSATION_STATE;
-  const [draft, setDraft] = useState('');
+  const draft = convState.draft;
+  const setDraft = (value: string) => setBtwDraft(conversationId, value);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<ComposerEditorHandle | null>(null);
   const hasFailedCard = Boolean(!convState.loading && convState.failedQuestion && convState.error);
@@ -183,7 +168,7 @@ function useBtwPanelController(active: boolean, conversationId: string, baseUrl:
 
   useEffect(() => {
     if (active && feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
-  }, [active, convState.items.length, convState.loading, convState.streamingAnswer, convState.streamingToolSteps.length, hasFailedCard]);
+  }, [active, convState.activeSessionId, convState.showSessionList, convState.items.length, convState.loading, convState.streamingAnswer, convState.streamingToolSteps.length, hasFailedCard]);
 
   const onSelectChip = (prompt: string) => {
     if (convState.pendingQuote) { setDraft(prompt); editorRef.current?.focus(); return; }
@@ -207,10 +192,23 @@ function BtwConversationPanel({
   readonly baseUrl: string;
 }) {
   const c = useBtwPanelController(active, conversationId, baseUrl);
+  const cfg = useBtwToolbarModelConfig(c.convState.selectedModel);
+  if (c.convState.showSessionList) return <BtwSessionList conversationId={conversationId} state={c.convState} />;
+  const modelSelector = (
+    <div className="mbot-btw-model-selector" data-testid="btw-model-select">
+      <UnifiedModelSelector
+        compact allowNull placement="top" align="right" disabled={c.convState.loading}
+        engine={cfg.engine} engineFilter="all" modelId={c.convState.selectedModel}
+        inheritTriggerLabel={cfg.inheritLabel} inheritOptionLabel={cfg.inheritOptLabel}
+        onChange={(next) => setBtwModelOverride(conversationId, next.modelId)}
+      />
+    </div>
+  );
   return (
     <div className="mbot-btw-panel" data-btw-card={active ? 'active' : undefined}>
+      <BtwSessionNavigation conversationId={conversationId} state={c.convState} />
       <BtwContextToolbar
-        conversationId={conversationId} itemCount={c.convState.items.length} selectedModel={c.convState.selectedModel}
+        itemCount={c.convState.items.length}
         clearDisabled={c.isEmpty} onClear={() => clearSideQuestions(conversationId)}
       />
       <div ref={c.feedRef} className="mbot-btw-feed" data-testid="btw-feed">
@@ -221,6 +219,7 @@ function BtwConversationPanel({
       </div>
       {c.convState.error && !c.hasFailedCard ? <BtwErrorBanner error={c.convState.error} onDismiss={() => dismissBtwError(conversationId)} /> : null}
       <BtwComposerBox
+        key={`${conversationId}:${c.convState.activeSessionId ?? 'initial'}`} rightToolbarSlot={modelSelector}
         active={active} loading={c.convState.loading} draft={c.draft} onDraftChange={c.setDraft} editorRef={c.editorRef}
         pendingQuote={c.convState.pendingQuote ?? null} readOnlyToolsEnabled={c.convState.readOnlyToolsEnabled}
         onToggleReadOnlyTools={(enabled) => setBtwReadOnlyTools(conversationId, enabled)}

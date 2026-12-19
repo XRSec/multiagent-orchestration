@@ -24,6 +24,7 @@ export interface NotificationRecord {
   readonly body: string;
   readonly conversationId?: string;
   readonly threadId?: string | null;
+  readonly messageId?: string;
   readonly partnerId?: string;
   readonly deepLink?: string;
   readonly createdAt: string;
@@ -35,6 +36,7 @@ export const PublishNotificationInputSchema = z.object({
   body: z.string().trim().min(1).max(400),
   conversationId: z.string().trim().min(1).optional(),
   threadId: z.string().trim().min(1).nullable().optional(),
+  messageId: z.string().trim().min(1).optional(),
   partnerId: z.string().trim().min(1).optional(),
   dedupeKey: z.string().trim().min(1).max(200).optional(),
 });

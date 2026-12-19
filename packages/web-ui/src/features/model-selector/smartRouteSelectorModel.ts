@@ -16,10 +16,8 @@ import {
 } from '../../types/index.ts';
 
 export function normalizeEffortStops(levels: readonly EffortLevel[] | undefined): EffortLevel[] {
-  if (!levels || levels.length === 0) return ['low', 'medium', 'high'];
-  const validSet = new Set(levels);
-  const ordered = EFFORT_LEVELS.filter((lvl) => validSet.has(lvl));
-  return ordered.length > 0 ? ordered : ['low', 'medium', 'high'];
+  const validSet = new Set(levels ?? ['low', 'medium', 'high']);
+  return EFFORT_LEVELS.filter((lvl) => validSet.has(lvl));
 }
 
 export function formatSmartRouteStrategyLabel(strategy?: SmartRouteRecord['strategy']): string {
@@ -65,15 +63,8 @@ function formatSmartRouteDescription(
     : i18n.t('composer:smartRoute.desc.partialReady', { available: availableCount, total, strategy, preview });
 }
 
-function resolveRouteEffortLevels(
-  source: SmartRouteSource | undefined,
-  match: CatalogModelEntry | undefined,
-): EffortLevel[] {
-  const baseStops =
-    match?.effortLevels && match.effortLevels.length > 0
-      ? match.effortLevels
-      : (['low', 'medium', 'high', 'max'] as const);
-  return normalizeEffortStops(source?.effortLevel ? [...baseStops, source.effortLevel] : baseStops);
+export function resolveRouteEffortLevels(match: CatalogModelEntry | undefined): EffortLevel[] {
+  return normalizeEffortStops(match?.effortLevels ?? ['low', 'medium', 'high', 'max']);
 }
 
 function buildSingleSmartRouteEntry(
@@ -88,6 +79,9 @@ function buildSingleSmartRouteEntry(
   const effectiveMatch = effectiveSource ? findMatchingCatalogEntry(effectiveSource, concreteCatalog) : undefined;
   const available = route.sources.length > 0 && (!hasAvailabilitySignal || availableCount > 0);
   const routeTitle = i18n.t('composer:modelSelector.smartRoute');
+  const effortLevels = resolveRouteEffortLevels(effectiveMatch);
+  const savedEffort = effectiveSource?.effortLevel;
+  const defaultEffort = savedEffort && effortLevels.includes(savedEffort) ? savedEffort : effectiveMatch?.defaultEffort;
   return {
     id: `${SMART_ROUTE_PREFIX}${route.id}`,
     name: route.name,
@@ -97,8 +91,8 @@ function buildSingleSmartRouteEntry(
     group: routeTitle,
     description: formatSmartRouteDescription(route, availableCount, effectiveSource, effectiveMatch),
     isOrchestrator: false,
-    effortLevels: resolveRouteEffortLevels(effectiveSource, effectiveMatch),
-    defaultEffort: effectiveSource?.effortLevel ?? effectiveMatch?.defaultEffort ?? 'high',
+    effortLevels,
+    defaultEffort,
     supportsUltracode: effectiveSource?.engine === 'claude-code',
     available,
   };

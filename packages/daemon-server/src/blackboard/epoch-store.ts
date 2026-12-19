@@ -9,11 +9,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { initializeBlackboardSchema } from '../db/blackboard-schema.ts';
 import { asNumber, asOptNumber, asOptString, asString, type SqlRow } from '../db/schema.ts';
 
+import { normalizeThreadId } from './thread-scope-helpers.ts';
+
 export type SessionEpochStatus = 'active' | 'closed';
 
 export interface SessionEpochRecord {
   readonly id: string;
   readonly conversationId: string;
+  readonly threadId?: string | null;
   readonly partnerId: string;
   readonly epochNo: number;
   readonly externalSessionId: string | null;
@@ -29,6 +32,7 @@ export interface SessionEpochRecord {
 
 export interface RotateEpochInput {
   readonly conversationId: string;
+  readonly threadId?: string | null;
   readonly partnerId: string;
   readonly endEntrySeq: number;
   readonly handoffPacketJson?: string | null;
@@ -40,7 +44,7 @@ export interface RotateEpochInput {
 function mapEpochRow(row: SqlRow): SessionEpochRecord {
   return {
     id: asString(row.id),
-    conversationId: asString(row.conversation_id),
+    conversationId: asString(row.conversation_id), threadId: asOptString(row.thread_id) ?? null,
     partnerId: asString(row.partner_id),
     epochNo: asNumber(row.epoch_no),
     externalSessionId: asOptString(row.external_session_id) ?? null,
@@ -83,23 +87,23 @@ export class EpochStore {
     return row ? mapEpochRow(row) : undefined;
   }
 
-  private getMaxEpochNo(conversationId: string, partnerId: string): number {
+  private getMaxEpochNo(conversationId: string, partnerId: string, threadId?: string | null): number {
     const row = this.db
       .prepare(
-        'SELECT MAX(epoch_no) AS max_epoch FROM session_epochs WHERE conversation_id = ? AND partner_id = ?',
+        'SELECT MAX(epoch_no) AS max_epoch FROM session_epochs WHERE conversation_id = ? AND partner_id = ? AND thread_id IS ?',
       )
-      .get(conversationId, partnerId) as { max_epoch?: number | null } | undefined;
+      .get(conversationId, partnerId, normalizeThreadId(threadId)) as { max_epoch?: number | null } | undefined;
     return typeof row?.max_epoch === 'number' ? row.max_epoch : -1;
   }
 
-  getActiveEpoch(conversationId: string, partnerId: string): SessionEpochRecord | undefined {
+  getActiveEpoch(conversationId: string, partnerId: string, threadId?: string | null): SessionEpochRecord | undefined {
     const row = this.db
       .prepare(
         `SELECT * FROM session_epochs
-         WHERE conversation_id = ? AND partner_id = ? AND status = 'active'
+         WHERE conversation_id = ? AND partner_id = ? AND thread_id IS ? AND status = 'active'
          ORDER BY epoch_no DESC LIMIT 1`,
       )
-      .get(conversationId, partnerId) as SqlRow | undefined;
+      .get(conversationId, partnerId, normalizeThreadId(threadId)) as SqlRow | undefined;
     return row ? mapEpochRow(row) : undefined;
   }
 
@@ -108,9 +112,10 @@ export class EpochStore {
     partnerId: string,
     startEntrySeq = 0,
     harness?: string | null,
+    threadId?: string | null,
   ): SessionEpochRecord {
     return this.withTx(() => {
-      const existing = this.getActiveEpoch(conversationId, partnerId);
+      const existing = this.getActiveEpoch(conversationId, partnerId, threadId);
       if (existing) {
         if (harness && !existing.harness) {
           this.db.prepare('UPDATE session_epochs SET harness = ? WHERE id = ?').run(harness, existing.id);
@@ -118,16 +123,16 @@ export class EpochStore {
         }
         return existing;
       }
-      const nextEpochNo = this.getMaxEpochNo(conversationId, partnerId) + 1;
+      const nextEpochNo = this.getMaxEpochNo(conversationId, partnerId, threadId) + 1;
       const id = `epoch_${randomUUID()}`;
       const createdAt = new Date().toISOString();
       this.db
         .prepare(
           `INSERT INTO session_epochs
-             (id, conversation_id, partner_id, epoch_no, external_session_id, harness, context_tokens, start_entry_seq, end_entry_seq, handoff_packet_json, status, created_at, closed_at)
-           VALUES (?, ?, ?, ?, NULL, ?, 0, ?, NULL, NULL, 'active', ?, NULL)`,
+             (id, conversation_id, thread_id, partner_id, epoch_no, external_session_id, harness, context_tokens, start_entry_seq, end_entry_seq, handoff_packet_json, status, created_at, closed_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, 0, ?, NULL, NULL, 'active', ?, NULL)`,
         )
-        .run(id, conversationId, partnerId, nextEpochNo, harness ?? null, startEntrySeq, createdAt);
+        .run(id, conversationId, normalizeThreadId(threadId), partnerId, nextEpochNo, harness ?? null, startEntrySeq, createdAt);
       return this.getById(id)!;
     });
   }
@@ -164,7 +169,7 @@ export class EpochStore {
   rotateEpoch(input: RotateEpochInput): SessionEpochRecord {
     return this.withTx(() => {
       const now = new Date().toISOString();
-      const active = this.getActiveEpoch(input.conversationId, input.partnerId);
+      const active = this.getActiveEpoch(input.conversationId, input.partnerId, input.threadId);
       if (active) {
         this.db
           .prepare(
@@ -181,23 +186,23 @@ export class EpochStore {
         .prepare(
           `UPDATE session_epochs
            SET status = 'closed', closed_at = COALESCE(closed_at, ?)
-           WHERE conversation_id = ? AND partner_id = ? AND status = 'active'`,
+           WHERE conversation_id = ? AND partner_id = ? AND thread_id IS ? AND status = 'active'`,
         )
-        .run(now, input.conversationId, input.partnerId);
+        .run(now, input.conversationId, input.partnerId, normalizeThreadId(input.threadId));
       const nextEpochNo = active
         ? active.epochNo + 1
-        : this.getMaxEpochNo(input.conversationId, input.partnerId) + 1;
+        : this.getMaxEpochNo(input.conversationId, input.partnerId, input.threadId) + 1;
       const id = `epoch_${randomUUID()}`;
       const nextHarness = input.nextHarness ?? input.harness ?? null;
       this.db
         .prepare(
           `INSERT INTO session_epochs
-             (id, conversation_id, partner_id, epoch_no, external_session_id, harness, context_tokens, start_entry_seq, end_entry_seq, handoff_packet_json, status, created_at, closed_at)
-           VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, 'active', ?, NULL)`,
+             (id, conversation_id, thread_id, partner_id, epoch_no, external_session_id, harness, context_tokens, start_entry_seq, end_entry_seq, handoff_packet_json, status, created_at, closed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, 'active', ?, NULL)`,
         )
         .run(
           id,
-          input.conversationId,
+          input.conversationId, normalizeThreadId(input.threadId),
           input.partnerId,
           nextEpochNo,
           input.nextExternalSessionId ?? null,
@@ -209,18 +214,18 @@ export class EpochStore {
     });
   }
 
-  listEpochs(conversationId: string, partnerId?: string): SessionEpochRecord[] {
+  listEpochs(conversationId: string, partnerId?: string, threadId?: string | null): SessionEpochRecord[] {
     const rows = partnerId
       ? (this.db
           .prepare(
-            'SELECT * FROM session_epochs WHERE conversation_id = ? AND partner_id = ? ORDER BY epoch_no ASC',
+            'SELECT * FROM session_epochs WHERE conversation_id = ? AND partner_id = ? AND thread_id IS ? ORDER BY epoch_no ASC',
           )
-          .all(conversationId, partnerId) as SqlRow[])
+          .all(conversationId, partnerId, normalizeThreadId(threadId)) as SqlRow[])
       : (this.db
           .prepare(
-            'SELECT * FROM session_epochs WHERE conversation_id = ? ORDER BY partner_id ASC, epoch_no ASC',
+            'SELECT * FROM session_epochs WHERE conversation_id = ? AND thread_id IS ? ORDER BY partner_id ASC, epoch_no ASC',
           )
-          .all(conversationId) as SqlRow[]);
+          .all(conversationId, normalizeThreadId(threadId)) as SqlRow[]);
     return rows.map(mapEpochRow);
   }
 }

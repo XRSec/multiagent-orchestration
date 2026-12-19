@@ -144,7 +144,7 @@ function resolveLightweightSubagentModel(
     nonEmptyTrimmed(manifest.subagentModels?.['claude-code']) ??
     nonEmptyNonInherit(manifest.passiveModels?.['claude-code']) ??
     nonEmptyNonInherit(options?.defaultPassiveModels?.['claude-code']) ??
-    'fable'
+    'inherit'
   );
 }
 
@@ -157,7 +157,9 @@ export function injectClaudeOrchestratorSubagents(
   if (!snapshot.allowedNativeTools.includes('Agent')) {
     return;
   }
-  const allowlist = manifest.delegatesTo ? new Set(manifest.delegatesTo) : undefined;
+  const allowlist = manifest.delegatesTo
+    ? new Set(manifest.delegatesTo.map((id) => id.trim()).filter(Boolean))
+    : undefined;
   const lightweightModel = resolveLightweightSubagentModel(manifest, options);
   const investigatorModel = nonEmptyTrimmed(manifest.subagentModels?.['claude-code']) ?? 'inherit';
   for (const [roleId, spec] of Object.entries(BUILTIN_ORCHESTRATOR_ROLES)) {

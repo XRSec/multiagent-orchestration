@@ -4,13 +4,13 @@
  * Exports/Usage: Export DesktopDeepLinkHost, routeMbotProtocolUrl, readFedInviteFromSearch, and createDeepLinkDeduplicator.
  * Prerequisites: React 19, ../../hooks/useWorkbenchUrlSync.ts, ../../store/daemonStore.ts, ../../utils/desktopBridge.ts, ../../utils/mbotProtocol.ts.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { applyConversationDeepLinkSelection } from '../../hooks/useWorkbenchUrlSync.ts';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { daemonStore } from '../../store/daemonStore.ts';
 import type { SettingsTabId } from '../../types/index.ts';
 import { consumePendingDesktopDeepLink, isTauriDesktopRuntime, listenDesktopDeepLink } from '../../utils/desktopBridge.ts';
 import { parseMbotProtocolUrl, type MbotProtocolRoute } from '../../utils/mbotProtocol.ts';
-import { navigateToWorkbenchLink, parseInternalWorkbenchLink, type ParsedInternalWorkbenchLink } from '../../utils/workbenchLinkChip.ts';
+import { parseInternalWorkbenchLink, type ParsedInternalWorkbenchLink } from '../../utils/workbenchLinkChip.ts';
+import { cancelPendingWorkbenchNavigation, openInternalWorkbenchLink } from '../../utils/workbenchNavigationReadiness.ts';
 import { isSettingsTabId } from '../../utils/workbenchRouter.ts';
 import { JoinFederatedGroupDialog } from '../federation/JoinFederatedGroupDialog.tsx';
 
@@ -46,23 +46,8 @@ export function createDeepLinkDeduplicator(windowMs = DEEP_LINK_DEDUP_MS): (url:
   };
 }
 
-function defaultNavigateChat(
-  link: ParsedInternalWorkbenchLink,
-  route: Extract<MbotProtocolRoute, { kind: 'chat' }>,
-): void {
-  navigateToWorkbenchLink(link);
-  const state = daemonStore.getState();
-  if (!state.conversations.some((c) => c.id === route.convId)) return;
-  if (state.activeConversationId === route.convId && state.activeThreadId === route.threadId) return;
-  void applyConversationDeepLinkSelection({
-    convId: route.convId,
-    msgId: route.msgId,
-    threadId: route.threadId,
-    subagentToolCallId: route.subagentToolCallId,
-    managedRunId: route.managedRunId,
-    isCompanion: route.isCompanion,
-    ...(route.process ? { process: route.process } : {}),
-  });
+function defaultNavigateChat(link: ParsedInternalWorkbenchLink): void {
+  openInternalWorkbenchLink(link);
 }
 
 export function routeMbotProtocolUrl(
@@ -92,10 +77,38 @@ function readInitialFedInvite(): string | null {
   return readFedInviteFromSearch(window.location.search);
 }
 
+function attachDesktopDeepLinkListeners(
+  pendingConsumeRef: MutableRefObject<Promise<string | null> | null>,
+  handleDeepLink: (rawUrl: string) => void,
+): () => void {
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+  pendingConsumeRef.current ??= consumePendingDesktopDeepLink().catch(() => null);
+  void pendingConsumeRef.current.then((pending) => {
+    if (disposed) return;
+    pendingConsumeRef.current = null;
+    if (pending) handleDeepLink(pending);
+  });
+  void listenDesktopDeepLink((url) => {
+    if (disposed) return;
+    void consumePendingDesktopDeepLink();
+    handleDeepLink(url);
+  }).then((fn) => {
+    if (disposed) fn?.();
+    else unlisten = fn;
+  });
+  return () => {
+    disposed = true;
+    unlisten?.();
+    cancelPendingWorkbenchNavigation();
+  };
+}
+
 export function DesktopDeepLinkHost() {
   const [inviteToken, setInviteToken] = useState<string | null>(() => readInitialFedInvite());
   const [inviteOpen, setInviteOpen] = useState<boolean>(() => readInitialFedInvite() !== null);
   const shouldProcessRef = useRef(createDeepLinkDeduplicator());
+  const pendingConsumeRef = useRef<Promise<string | null> | null>(null);
 
   const handleDeepLink = useCallback((rawUrl: string) => {
     if (!shouldProcessRef.current(rawUrl)) return;
@@ -109,23 +122,7 @@ export function DesktopDeepLinkHost() {
 
   useEffect(() => {
     if (!isTauriDesktopRuntime()) return;
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void consumePendingDesktopDeepLink().then((pending) => {
-      if (!disposed && pending) handleDeepLink(pending);
-    });
-    void listenDesktopDeepLink((url) => {
-      if (disposed) return;
-      void consumePendingDesktopDeepLink();
-      handleDeepLink(url);
-    }).then((fn) => {
-      if (disposed) fn?.();
-      else unlisten = fn;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+    return attachDesktopDeepLinkListeners(pendingConsumeRef, handleDeepLink);
   }, [handleDeepLink]);
 
   return (

@@ -10,6 +10,7 @@ import {
   type ParsedWorkbenchDeepLink,
 } from './deepLinks.ts';
 import { parseMbotProtocolUrl } from './mbotProtocol.ts';
+import { buildWorkbenchRouteUrl } from './workbenchRouter.ts';
 
 export type WorkbenchLinkKindLabel = '会话' | '消息' | '过程' | '子代理' | '伴生理解'; // i18n-ignore
 
@@ -163,13 +164,32 @@ export function removeInternalWorkbenchLinkFromDraft(draft: string, href: string
   const trimmedHref = href.trim();
   if (!draft || !trimmedHref) return draft;
   const escaped = escapeRegExp(trimmedHref);
-  const targetRe = new RegExp(`\\[[^\\]]*\\]\\(\\s*${escaped}\\s*\\)|${escaped}`, 'g');
+  const targetRe = new RegExp(`\\[[^\\]]*\\]\\(\\s*${escaped}\\s*\\)|${escaped}(?![A-Za-z0-9_\\-~/%&=+#?])`, 'g');
   const nextLines: string[] = [];
   for (const line of draft.replace(/\r\n?/g, '\n').split('\n')) {
     const cleaned = tidyRemovedLinkLine(line, targetRe);
     if (cleaned !== null) nextLines.push(cleaned);
   }
   return nextLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export function buildCanonicalWorkbenchUrl(parsed: ParsedInternalWorkbenchLink): string {
+  return buildWorkbenchRouteUrl({
+    kind: 'chat',
+    convId: parsed.convId,
+    threadId: parsed.threadId,
+    msgId: parsed.msgId,
+    subagentToolCallId: parsed.subagentToolCallId,
+    managedRunId: parsed.managedRunId,
+    isCompanion: parsed.isCompanion,
+    ...(parsed.processMsgId ? { process: parsed.processMsgId } : {}),
+  });
+}
+
+function resolveNavigationTargetUrl(parsed: ParsedInternalWorkbenchLink): string {
+  return typeof window !== 'undefined' && Boolean(window.location)
+    ? buildCanonicalWorkbenchUrl(parsed)
+    : buildWorkbenchSearchParams(parsed);
 }
 
 export function buildWorkbenchSearchParams(parsed: ParsedInternalWorkbenchLink): string {
@@ -186,8 +206,8 @@ export function buildWorkbenchSearchParams(parsed: ParsedInternalWorkbenchLink):
 
 export function navigateToWorkbenchLink(parsed: ParsedInternalWorkbenchLink): void {
   if (typeof window === 'undefined') return;
-  const nextSearch = buildWorkbenchSearchParams(parsed);
-  window.history?.pushState?.(null, '', nextSearch);
+  const nextUrl = resolveNavigationTargetUrl(parsed);
+  window.history?.pushState?.(null, '', nextUrl);
   setPendingDeepLinkTarget({
     convId: parsed.convId,
     msgId: parsed.msgId,

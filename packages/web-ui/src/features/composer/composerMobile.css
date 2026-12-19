@@ -19,46 +19,65 @@
 }
 
 @media (max-width: 640px) {
-  .mbot-composer-box {
+  :root .mbot-composer-box {
     padding: 10px 12px 9px;
     gap: 6px;
     border-radius: 14px;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
 
-  .mbot-composer-textarea {
-    min-height: 46px;
-    font-size: 14px;
-    line-height: 1.5;
+  :root .mbot-composer-textarea {
+    min-height: 44px;
+    max-height: 120px;
+    font-size: 16px;
+    line-height: 1.48;
   }
 
-  .mbot-composer-footer {
-    flex-wrap: nowrap;
+  :root .mbot-composer-box--compact .mbot-composer-textarea {
+    min-height: 36px;
+    max-height: 108px;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  :root .mbot-composer-footer {
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+    max-width: 100%;
   }
 
-  .mbot-composer-meta {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
+  :root .mbot-composer-meta {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
     gap: 4px;
   }
 
-  .mbot-composer-perm-pill {
-    width: 28px;
-    height: 28px;
+  :root .mbot-composer-perm-pill {
+    width: 30px;
+    height: 30px;
     padding: 0;
     justify-content: center;
     gap: 0;
+    touch-action: manipulation;
   }
 
-  .mbot-composer-perm-pill__label,
-  .mbot-composer-perm-pill__caret {
+  :root .mbot-composer-perm-pill__label,
+  :root .mbot-composer-perm-pill__caret {
     display: none;
   }
 
-  .mbot-composer-actions {
+  :root .mbot-composer-actions {
     flex: 1 1 auto;
     min-width: 0;
+    max-width: 100%;
+    margin-left: auto;
     justify-content: flex-end;
     gap: 6px;
   }
@@ -82,5 +101,19 @@
     max-height: min(72dvh, 460px);
     overflow-y: auto;
     box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.16);
+  }
+}
+
+@media (max-width: 360px) {
+  :root .mbot-composer-box {
+    padding: 9px 10px 8px;
+  }
+
+  :root .mbot-composer-footer {
+    gap: 4px;
+  }
+
+  :root .mbot-composer-actions {
+    gap: 4px;
   }
 }

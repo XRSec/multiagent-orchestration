@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { createDaemonClient, type DaemonApiClient } from '../src/api/daemonClient.ts';
 import {
@@ -38,6 +39,7 @@ import {
 import { createDaemonStore, type EventSourceLike } from '../src/store/daemonStore.ts';
 import {
   normalizeWorkbenchSettings,
+  mergeWorkbenchSettings,
   type PartnerDetailRecord,
   type RegisteredPartnerRecord,
 } from '../src/types/index.ts';
@@ -484,4 +486,33 @@ test('sidebar shortcuts visibility, settings health alert dot, partnerEditorMode
     lastReadSeqByConv: {},
   });
   assert.equal(rosterStatus.latestDmId, 'conv-legacy-dm');
+});
+
+
+test('rollover settings default safely and survive unrelated saves', () => {
+  const base = normalizeWorkbenchSettings({});
+  assert.equal(base.contextRollover?.claudeProfile, 'balanced');
+  for (const claudeProfile of ['compact', 'balanced', 'extended'] as const) {
+    const changed = mergeWorkbenchSettings(base, { contextRollover: { claudeProfile } });
+    const saved = normalizeWorkbenchSettings(mergeWorkbenchSettings(changed, { defaultHarness: 'agy' }));
+    assert.deepEqual(saved.contextRollover, { claudeProfile });
+  }
+  assert.equal(normalizeWorkbenchSettings({ contextRollover: { claudeProfile: 'other' } }).contextRollover?.claudeProfile, 'balanced');
+});
+
+
+test('general settings offers all three localized Claude rollover choices and persists the selected profile', () => {
+  const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
+  const card = read('features/settings/GeneralSettingsSection.tsx');
+  assert.match(card, /persistPatch\(\{ contextRollover: \{ claudeProfile \} \}\)/);
+  assert.match(card, /<ClaudeRolloverCard value=\{settings.contextRollover\?\.claudeProfile \?\? 'balanced'\} disabled=\{settingsSaving\}/);
+  for (const locale of ['en-US', 'zh-CN']) {
+    const copy = JSON.parse(read(`i18n/locales/${locale}/settings.json`)).general.rollover;
+    assert.match(copy.title, /Claude Code/);
+    assert.match(copy.hint, /78%/);
+    for (const [profile, limit] of Object.entries({ compact: '200K', balanced: '400K', extended: '500K' })) {
+      assert.ok(card.includes(`value: '${profile}', label: t('general.rollover.${profile}')`));
+      assert.ok(copy[profile].includes(limit));
+    }
+  }
 });

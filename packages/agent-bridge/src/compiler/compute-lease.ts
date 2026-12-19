@@ -37,12 +37,24 @@ export function hasSubagentOrchestrationTools(tools: readonly string[]): boolean
   return tools.some((tool) => SUBAGENT_ORCHESTRATION_TOOLS.has(tool));
 }
 
+function normalizeUniqueDelegates(delegatesTo: readonly string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const rawId of delegatesTo ?? []) {
+    const id = rawId.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
 export function buildHarnessSubagentBindingBlock(
   harness: HarnessId,
   delegatesTo?: readonly string[],
 ): string {
+  const staticAgents = normalizeUniqueDelegates(delegatesTo);
   if (harness === 'agy') {
-    const staticAgents = (delegatesTo ?? []).map((id) => id.trim()).filter(Boolean);
     if (staticAgents.length > 0) {
       const quotedIds = staticAgents.map((id) => `"${id}"`).join(', ');
       return [
@@ -57,9 +69,17 @@ export function buildHarnessSubagentBindingBlock(
       '</harness_subagent_binding>',
     ].join('\n');
   }
+  if (staticAgents.length > 0) {
+    const unionIds = staticAgents.map((id) => `"${id}"`).join(' | ');
+    return [
+      '<harness_subagent_binding harness="claude-code">',
+      `Dispatch subagents exclusively via native \`Agent\` (\`subagent_type: ${unionIds}\`) + \`SendMessage\`, even if \`SOUL.md\` uses AGY \`define_subagent\` or \`invoke_subagent\` terminology.`,
+      '</harness_subagent_binding>',
+    ].join('\n');
+  }
   return [
     '<harness_subagent_binding harness="claude-code">',
-    'Dispatch subagents exclusively via native `Agent` (`subagent_type: "lo-scout" | "lo-worker" | "lo-gate" | "lo-implementer" | "lo-verifier" | "lo-integrator" | "lo-investigator"`) + `SendMessage`, even if `SOUL.md` uses AGY `define_subagent` or `invoke_subagent` terminology.',
+    'Use native `Agent` and `SendMessage` only with registered subagent types.',
     '</harness_subagent_binding>',
   ].join('\n');
 }
@@ -93,8 +113,8 @@ function normalizeDelegatesForKey(
   delegatesTo: readonly string[] | undefined,
   hasOrchestration: boolean,
 ): string[] {
-  if (!hasOrchestration || harness !== 'agy') return [];
-  return (delegatesTo ?? []).map((id) => id.trim()).filter(Boolean);
+  if (!hasOrchestration || !harness) return [];
+  return normalizeUniqueDelegates(delegatesTo);
 }
 
 async function buildPinnedSkillsSection(

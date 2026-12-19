@@ -389,7 +389,7 @@ function createRouteTestHelpers(): HttpRouteHelpers {
     const raw = Buffer.concat(chunks).toString('utf8').trim();
     return raw ? (JSON.parse(raw) as unknown) : {};
   };
-  const parseSchema = <T>(schema: z.ZodType<T>, raw: unknown): T => {
+  const parseSchema = <T, Input = T>(schema: z.ZodType<T, z.ZodTypeDef, Input>, raw: unknown): T => {
     const parsed = schema.safeParse(raw);
     if (parsed.success) return parsed.data;
     throw Object.assign(new Error('Validation error'), { status: 400, code: 'VALIDATION_ERROR' });

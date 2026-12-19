@@ -95,17 +95,129 @@ export function extractClaudeTurnUsage(frame: Record<string, unknown>): TurnUsag
   );
 }
 
-export function extractTurnError(frame: Record<string, unknown>): { code: string; message: string } {
-  const code = readString(frame.subtype) ?? 'TURN_ERROR';
-  const errList = Array.isArray(frame.errors) ? frame.errors.map(String).join('; ') : undefined;
+const HTTP_ERROR_STATUS_KEYS = [
+  'status',
+  'statusCode',
+  'status_code',
+  'httpStatus',
+  'http_status',
+  'api_error_status',
+  'apiErrorStatus',
+] as const;
+
+export function redactClaudeErrorText(text: string): string {
+  return text
+    .replace(/1\/\/[A-Za-z0-9._-]+/g, '[REDACTED_REFRESH_TOKEN]')
+    .replace(/ya29\.[A-Za-z0-9._-]+/g, '[REDACTED_ACCESS_TOKEN]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]')
+    .replace(/\bsk-ant-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{12,}\b/g, '[REDACTED_API_KEY]')
+    .replace(
+      /"(x-api-key|api_?key|auth_?token|access_?token|refresh_?token|id_?token|client_?secret|authorization)"(\s*:\s*)"[^"]*"/gi,
+      '"$1"$2"[REDACTED]"',
+    )
+    .replace(
+      /\b(x-api-key|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|authorization)\b(\s*[:=]\s*)(?!Bearer\b|Basic\b)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+      '$1$2[REDACTED]',
+    )
+    .replace(/([?&](?:api_?key|key|token|access_token|auth)=)[^&\s"'<>]+/gi, '$1[REDACTED]');
+}
+
+function readSafeHttpErrorStatus(src: Record<string, unknown> | undefined): number | undefined {
+  if (!src) return undefined;
+  for (const key of HTTP_ERROR_STATUS_KEYS) {
+    const raw = src[key];
+    if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 400 && raw <= 599) return raw;
+    if (typeof raw === 'string' && /^\s*(4\d{2}|5\d{2})\s*$/.test(raw)) return Number(raw.trim());
+  }
+  return undefined;
+}
+
+function hasAnchoredHttpStatus(text: string, status: number): boolean {
+  const s = String(status);
+  const anchored = [
+    new RegExp(`(?:^|[\\s(\\[{,;])(?:api(?:\\s+error)?|http(?:\\/\\d+(?:\\.\\d+)?)?|status(?:[_ -]?code)?|http[_ -]?status|error[_ -]?code|api[_ -]?error[_ -]?status)\\s*[:=#/\\-]?\\s*${s}(?=$|[^0-9])`, 'i'),
+    new RegExp(`["']?(?:status|statusCode|status_code|httpStatus|http_status|code|error_code|errorCode)["']?\\s*[:=]\\s*["']?${s}(?=$|[^0-9])`, 'i'),
+    new RegExp(`^\\s*${s}(?:\\s*[:\\-–—]|\\s+(?:Bad|Unauthorized|Payment|Forbidden|Not|Unprocessable|Too|Rate|Internal|Service|Gateway|Overloaded)|$)`, 'i'),
+  ];
+  return anchored.some((re) => re.test(text));
+}
+
+function firstString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    const text = readString(value);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+function extractStructuredErrorFields(errObj: Record<string, unknown> | undefined): {
+  status?: number;
+  errorType?: string;
+  message?: string;
+} {
+  if (!errObj) return {};
+  const nested = asRecord(errObj.error);
   return {
-    code,
-    message:
-      readString(frame.result) ??
-      readString(frame.error) ??
-      readString(errList) ??
-      'Claude Code turn failed',
+    status: readSafeHttpErrorStatus(errObj) ?? readSafeHttpErrorStatus(nested),
+    errorType: firstString(nested?.type, errObj.type, nested?.code, errObj.code),
+    message: firstString(nested?.message, errObj.message, errObj.detail, errObj.details),
   };
+}
+
+function extractErrorsArrayInfo(rawErrors: unknown): {
+  text?: string;
+  status?: number;
+  errorType?: string;
+} {
+  if (!Array.isArray(rawErrors)) return {};
+  const parts: string[] = [];
+  let status: number | undefined;
+  let errorType: string | undefined;
+  for (const item of rawErrors) {
+    if (typeof item === 'string') {
+      const text = readString(item);
+      if (text) parts.push(text);
+      continue;
+    }
+    const objFields = extractStructuredErrorFields(asRecord(item));
+    status ??= objFields.status;
+    errorType ||= objFields.errorType;
+    if (objFields.message) parts.push(objFields.message);
+  }
+  return {
+    text: parts.length > 0 ? parts.join('; ') : undefined,
+    status,
+    errorType,
+  };
+}
+
+export function extractTurnError(frame: Record<string, unknown>): { code: string; message: string } {
+  const errObj = asRecord(frame.error);
+  const errFields = extractStructuredErrorFields(errObj);
+  const errsInfo = extractErrorsArrayInfo(frame.errors);
+  const status = readSafeHttpErrorStatus(frame) ?? errFields.status ?? errsInfo.status;
+  const rawType = firstString(frame.error_type, frame.errorType, errFields.errorType, errsInfo.errorType);
+  const rawCode = firstString(frame.subtype, frame.error_code, frame.errorCode, errFields.errorType)
+    ?? (status !== undefined ? `HTTP_${status}` : 'TURN_ERROR');
+  const rawMessage = firstString(frame.result, frame.error, errFields.message, errsInfo.text, frame.message) ?? 'Claude Code turn failed';
+  return formatTurnError(rawCode, rawMessage, rawType, status);
+}
+
+function formatTurnError(rawCode: string, rawMessage: string, rawType?: string, status?: number) {
+  const safeCode = redactClaudeErrorText(rawCode);
+  const safeMessage = redactClaudeErrorText(rawMessage);
+  const safeType = rawType ? redactClaudeErrorText(rawType) : undefined;
+  const includeType = safeType && !safeMessage.includes(safeType) ? safeType : undefined;
+  if (status !== undefined && !hasAnchoredHttpStatus(safeMessage, status)) {
+    const prefix = includeType ? `HTTP ${status} (${includeType})` : `HTTP ${status}`;
+    return { code: safeCode, message: `${prefix}: ${safeMessage}` };
+  }
+  if (includeType && includeType !== safeCode) {
+    return { code: safeCode, message: `${includeType}: ${safeMessage}` };
+  }
+  return { code: safeCode, message: safeMessage };
 }
 
 export function resolveClaudePermissionMode(
@@ -257,7 +369,7 @@ function parseSingleQuestionItem(raw: unknown): PermissionQuestionItem | undefin
   }
   const obj = asRecord(raw);
   if (!obj) return undefined;
-  const question = readString(obj.question) ?? readString(obj.prompt) ?? readString(obj.text) ?? readString(obj.title) ?? readString(obj.message);
+  const question = firstString(obj.question, obj.prompt, obj.text, obj.title, obj.message);
   if (!question) return undefined;
   const header = readString(obj.header);
   const multi = obj.multiSelect ?? obj.multi_select ?? obj.allowMultiple;
@@ -287,29 +399,91 @@ export function extractStructuredPermissionQuestions(
   return items.length > 0 ? items : undefined;
 }
 
-export function mergePermissionAnswersIntoInput(
-  originalInput: Record<string, unknown>,
-  answers?: Record<string, string>,
-  customText?: string,
-): Record<string, unknown> {
+function customAnswerKey(input: Record<string, unknown>): string {
+  return extractStructuredPermissionQuestions(input)?.[0]?.question ?? readString(input.question) ?? 'answer';
+}
+
+function cleanPermissionAnswers(answers?: Record<string, string>) {
   const cleanAnswers: Record<string, string> = {};
   if (answers) {
     for (const [key, val] of Object.entries(answers)) {
       if (typeof val === 'string' && val.trim().length > 0) cleanAnswers[key] = val.trim();
     }
   }
+  return cleanAnswers;
+}
+
+export function mergePermissionAnswersIntoInput(
+  originalInput: Record<string, unknown>,
+  answers?: Record<string, string>,
+  customText?: string,
+): Record<string, unknown> {
+  const cleanAnswers = cleanPermissionAnswers(answers);
   const trimmedCustom = readString(customText);
   const hasAnswers = Object.keys(cleanAnswers).length > 0;
   if (!hasAnswers && !trimmedCustom) return originalInput;
   const existingAnswers = asRecord(originalInput.answers);
-  const questions = !hasAnswers ? extractStructuredPermissionQuestions(originalInput) : undefined;
-  const fallbackKey = questions?.[0]?.question ?? readString(originalInput.question) ?? 'answer';
   const nextAnswers = hasAnswers
-    ? (existingAnswers ? { ...existingAnswers, ...cleanAnswers } : cleanAnswers)
-    : { ...(existingAnswers ?? {}), [fallbackKey]: trimmedCustom! };
+    ? { ...existingAnswers, ...cleanAnswers }
+    : { ...existingAnswers, [customAnswerKey(originalInput)]: trimmedCustom! };
   return {
     ...originalInput,
     answers: nextAnswers,
     ...(trimmedCustom && hasAnswers ? { customText: trimmedCustom } : {}),
   };
+}
+
+export function hasToolUseAfterIndex(content: readonly unknown[], index: number): boolean {
+  for (let i = index + 1; i < content.length; i += 1) {
+    if (asRecord(content[i])?.type === 'tool_use') return true;
+  }
+  return false;
+}
+
+export class ClaudeTurnTextTracker {
+  readonly #results = new Set<string>();
+
+  acceptsResult(frame: Record<string, unknown>, activeId: string): boolean {
+    const id = readString(frame.turn_id) ?? readString(frame.turnId);
+    if (id && id !== activeId) return false;
+    const uuid = readString(frame.uuid);
+    if (!uuid) return true;
+    if (this.#results.has(uuid)) return false;
+    this.#results.add(uuid);
+    if (this.#results.size > 256) this.#results.delete(this.#results.values().next().value!);
+    return true;
+  }
+
+  #segmentIndex = 0;
+  #sawToolCall = false;
+  #progressParts: string[] = [];
+  #currentParts: string[] = [];
+
+  reset(): void {
+    this.#segmentIndex = 0;
+    this.#sawToolCall = false;
+    this.#progressParts = [];
+    this.#currentParts = [];
+  }
+
+  recordText(delta: string): number {
+    this.#currentParts.push(delta);
+    return this.#segmentIndex;
+  }
+
+  recordToolCall(): void {
+    this.#sawToolCall = true;
+    if (this.#currentParts.length === 0) return;
+    this.#progressParts.push(this.#currentParts.join(''));
+    this.#currentParts = [];
+    this.#segmentIndex += 1;
+  }
+
+  buildCompletionFields(): { progressText?: string; finalText?: string } {
+    if (!this.#sawToolCall) return {};
+    const progressText = this.#progressParts.join('');
+    const finalText = this.#currentParts.join('');
+    if (progressText.length > 0) return { progressText, finalText };
+    return finalText.length > 0 ? { finalText } : {};
+  }
 }

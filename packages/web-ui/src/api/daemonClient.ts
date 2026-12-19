@@ -94,20 +94,10 @@ export interface DaemonApiClient extends Phase6OptionalClientMethods, Phase7Opti
   listThreads(conversationId: string): Promise<TopicThreadRecord[]>;
   createThread(input: CreateThreadInput): Promise<TopicThreadRecord>;
   listMessages(input: {
-    conversationId: string;
-    threadId?: string | null;
-    afterRowId?: number;
-    beforeRowId?: number;
-    latest?: boolean;
-    limit?: number;
+    conversationId: string; threadId?: string | null; afterRowId?: number; beforeRowId?: number; latest?: boolean; limit?: number; signal?: AbortSignal;
   }): Promise<ChatMessageRecord[]>;
   listMessagesPage?(input: {
-    conversationId: string;
-    threadId?: string | null;
-    afterRowId?: number;
-    beforeRowId?: number;
-    latest?: boolean;
-    limit?: number;
+    conversationId: string; threadId?: string | null; afterRowId?: number; beforeRowId?: number; latest?: boolean; limit?: number; signal?: AbortSignal;
   }): Promise<MessagePageResult>;
   fetchMessageTrajectory?(messageId: string): Promise<SessionTrajectoryResponse>;
   fetchSessionTrajectory?(harness: string, externalSessionId: string): Promise<SessionTrajectoryResponse>;
@@ -225,6 +215,7 @@ interface ListMessagesQueryInput {
   beforeRowId?: number;
   latest?: boolean;
   limit?: number;
+  signal?: AbortSignal;
 }
 
 function buildMessagesQuery(input: ListMessagesQueryInput): string {
@@ -401,12 +392,14 @@ function buildConversationMethods(get: GetRequest, send: SendRequest) {
     listMessages: async (input: ListMessagesQueryInput & { conversationId: string }) => {
       const raw = await get<unknown>(
         `/api/conversations/${encodeURIComponent(input.conversationId)}/messages${buildMessagesQuery(input)}`,
+        { signal: input.signal },
       );
       return normalizeMessagePage(raw, input.limit).messages;
     },
     listMessagesPage: async (input: ListMessagesQueryInput & { conversationId: string }) => {
       const raw = await get<unknown>(
         `/api/conversations/${encodeURIComponent(input.conversationId)}/messages${buildMessagesQuery(input)}`,
+        { signal: input.signal },
       );
       return normalizeMessagePage(raw, input.limit);
     },

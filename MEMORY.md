@@ -2,7 +2,7 @@
 doc_id: REPO-MEMORY-ROOT
 status: CURRENT
 version: 6.3.0
-last_verified: 2026-12-07
+last_verified: 2026-12-19
 language: en-US
 ---
 
@@ -34,7 +34,7 @@ Active module map and empirically verified harness wire invariants for **MBot**.
 - **Partner Source Bundles**: Stored under [partners/](partners/) (reference fixture: [partners/research-auditor/](partners/research-auditor/)); compiled outputs stage into git-ignored `.bridge/compiled-partners/` and mount via `.agents/agents.json`.
 - **Archive & Reference**: Legacy Paseo host plugins and Claude prompt studies are quarantined in [archive/](archive/) and [docs/archive/paseo/](docs/archive/paseo/); `extensions/` retains `agy-bot`, `orca`, `t3code`, `maka`, and `Alma` for read-only reference.
 - **Phase 7 Architecture Spec (`CURRENT`)**: Compute-Lease harness isolation (zero host Skill/MCP inheritance), self-owned `.mbot/{skills,mcp.json}` capability pool behind static `mbot-runtime` `codemode` Meta-MCP, LSM-Tree single-axis Group Blackboard (`20`-entry Tier-1 distilled window + `codemode` self-paging + `compactAndLearn` Tier-2 `S-*`/`U-*`/`G-*` distillation + L0 `<perceived_intent>`), and two-surface Group-centric UI -> [docs/design/mbot/shards/08-compute-lease-blackboard-and-codemode-mcp.md](docs/design/mbot/shards/08-compute-lease-blackboard-and-codemode-mcp.md).
-- **Phase 8 & T13–T20 Runtime Truth (`CURRENT`)**: `CompanionDistillerService` Two-Beat pipeline (Beat 1 `2_800ms` fail-open `<companion_brief>` + Beat 2 async `E-<seq>`), Three-Gate anti-recursion, `session_epochs` (`harness`, `180K/250K` rollover via `EpochStore` + `buildEpochHandoffPacket`), `SessionIdResolver`, `BlackboardTransactionDispatcher`, `tools.peer_activity` ([Shard 09](docs/design/mbot/shards/09-companion-distiller-rolling-epochs-and-peer-awareness.md)), `:4310/mcp` external MCP + `/mcp/runtime/:token` lazy rebind, Default-Closed HTTP caller identity, `IdleReleaseWatcher`, `PendingQueueRecovery`, `Spawn-and-Wake` (`notifyOnComplete: true`), and read-only body-only review CLI `tools/mbot-task-reader/cli.mjs`.
+- **Phase 8 & T13–T20 Runtime Truth (`CURRENT`)**: `CompanionDistillerService` Two-Beat pipeline (Beat 1 `2_800ms` fail-open `<companion_brief>` + Beat 2 async `E-<seq>`), Three-Gate anti-recursion, `session_epochs` (`harness`, adaptive `resolveEpochRolloverPolicy`, 40K idle minimum and thread-local file hints via `buildEpochHandoffPacket`), `SessionIdResolver`, `BlackboardTransactionDispatcher`, `tools.peer_activity` ([Shard 09](docs/design/mbot/shards/09-companion-distiller-rolling-epochs-and-peer-awareness.md)), `:4310/mcp` external MCP + `/mcp/runtime/:token` lazy rebind, Default-Closed HTTP caller identity, `IdleReleaseWatcher`, `PendingQueueRecovery`, `Spawn-and-Wake` (`notifyOnComplete: true`), and read-only body-only review CLI `tools/mbot-task-reader/cli.mjs`.
 - **T21–T24 & Direct Pi MCP Runtime Truth (`CURRENT`, `573/573` tests verified `2026-12-07`)**: `65_000ms` `codemode` timeout + `15s` spawn dedupe (`managed-harness-dedupe.ts`) + `cli.ts` exit guard (T21); `workspace` `W-*` cwd-partitioned blackboard (`workspace-scope-helper.ts`), no-LLM script routines (`routine-script-runner.ts` + `routine_script_configs`), and scoped read-only `lo-scout` CLI (`readonly-cli.ts`, `scout-readonly-binding.ts`) (T22); plain-HTTP clipboard/UUID polyfills, `<= 640px` Paseo/Cindy-aligned mobile UI overhaul, and `composerDraftPersistence.ts` (T23); 7-tool `:4310/mcp` with `mbot-mcp-projection.ts` compact projection & short-prefix IDs, plus direct native Pi 1.7.0 / Aura `~/.pi/agent/mcp.json` (`tools.mcp__mbot__*` zero-hop integration with `headers["X-MBot-Caller-Id"]`) documented in [skills/mbot-api/SKILL.md](skills/mbot-api/SKILL.md) (T24).
 
 ## 2. Verified Harness & Protocol Invariants (`agy 1.5.22` & Claude Code)
@@ -56,3 +56,8 @@ Active module map and empirically verified harness wire invariants for **MBot**.
 - Bridge, Daemon & Web UI Design Specs -> [docs/design/mbot/INDEX.md](docs/design/mbot/INDEX.md)
 - Frozen Bridge, Daemon & Web UI Contracts -> [packages/agent-bridge/src/contracts.ts](packages/agent-bridge/src/contracts.ts) · [packages/daemon-server/src/contracts.ts](packages/daemon-server/src/contracts.ts) · [packages/web-ui/src/types/index.ts](packages/web-ui/src/types/index.ts)
 - Master Docs Router -> [docs/INDEX.md](docs/INDEX.md)
+
+- `HapticLongPress` unifies send and message gestures. See [Web UI](docs/design/mbot/shards/05-web-ui-workbench.md).
+- A-145/A-147 scope epochs and board cursors by conversation, thread and partner. Topics inherit main entries and shared Affairs. `resolveScopedRuntimeConfig` overlays sparse topic settings on the main runtime without rewriting members. See [scope contracts](docs/design/mbot/shards/08-compute-lease-blackboard-and-codemode-mcp.md).
+- Claude background turns, native latest forks and managed Smart Route retries share the [session contracts](docs/design/mbot/shards/08-compute-lease-blackboard-and-codemode-mcp.md). `/btw` v3 keeps up to 12 sessions per conversation.
+- T192 pins dispatch settlement to job, scope and turn. Workbench Smart Routes precede passive aliases. See [compute lease and dispatch](docs/design/mbot/shards/08-compute-lease-blackboard-and-codemode-mcp.md).

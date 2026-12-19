@@ -201,6 +201,8 @@
     "markdownPrefix": "> Reply to {{sender}}: {{excerpt}}"
   },
   "slot": {
+    "followMain": "Follow group · {{label}}",
+    "saveFailed": "Could not save model settings. Try again.",
     "defaultWithLabelUnavailable": "Default · {{label}} (Model unavailable)",
     "defaultUnavailable": "Default · Model unavailable",
     "defaultWithLabel": "Default · {{label}}",

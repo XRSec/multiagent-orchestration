@@ -133,6 +133,7 @@ describe('AGY --gemini-dir isolation (Track T28 Pillar A)', () => {
     assert.deepEqual(spec.env, {
       CUSTOM_FLAG: 'yes',
       AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
+      AGY_CLI_AUTO_COMPACT_OVERRIDE: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? '650K',
     });
     assert.equal('HOME' in (spec.env ?? {}), false);
 

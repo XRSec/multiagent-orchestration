@@ -4,6 +4,8 @@
  * Exports/Usage: Export backfillMissedTerminalTurn and related input/result types from './broker-reconciler-backfill.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../db/*.ts, and ./turn-trajectory.ts.
  */
+import { cleanReply, completedReply } from './completed-reply.ts';
+import { buildScopeKey } from '../db/sqlite-store.ts';
 import type { BrokerSessionDescriptor } from '@multiagent/agent-bridge';
 import type { NormalizedToolCall, NormalizedTurnEvent } from '@multiagent/agent-bridge/contracts';
 import type { DaemonImportStore } from '../db/import-store.ts';
@@ -15,6 +17,7 @@ import type { ChatMessageAppender, StreamEmitter } from './scope-turn-handler.ts
 import { TurnTrajectoryAccumulator } from './turn-trajectory.ts';
 
 export interface BackfillMissedTerminalTurnInput {
+  onDispatchTurnSettled?: (input: import('./dispatch-turn.ts').DispatchSettlement) => void;
   descriptor: BrokerSessionDescriptor;
   currentTurnEvents: readonly NormalizedTurnEvent[];
   lastPersistedSeq: number;
@@ -90,7 +93,7 @@ function backfillCompletedTurn(
   nextAfterSeq: number,
 ): BackfillMissedTerminalTurnResult {
   const settled = reconstructSettledTurn(input.currentTurnEvents, terminalEvent.turnId);
-  const replyText = settled.textBuffer;
+  const replyText = completedReply(terminalEvent, settled.textBuffer, input.descriptor.harness, settled.trajectory.snapshot().segments);
   const trimmed = replyText.trim();
   if (trimmed.length === 0 || trimmed === 'NO_REPLY') {
     return { backfilled: false, nextAfterSeq };
@@ -115,16 +118,20 @@ function backfillCompletedTurn(
     senderId: input.partnerId,
     content: replyText,
     turnId: terminalEvent.turnId,
-    meta,
+    meta: terminalEvent.progressText ? { ...meta, progressText: cleanReply(terminalEvent.progressText) } : meta,
   });
   return { backfilled: true, nextAfterSeq };
 }
 
+function isUnfinished(status: unknown): boolean {
+  return status === 'running' || status === 'pending';
+}
+
 function finalizeErrorToolCall(call: NormalizedToolCall, nowIso: string): NormalizedToolCall {
   const sub = call.subagent;
-  const subRunning = sub?.status === 'running' || sub?.status === 'pending';
+  const subRunning = sub && isUnfinished(sub.status);
   const nextSub = subRunning ? { ...sub, status: 'failed' as const, completedAt: sub.completedAt ?? nowIso } : sub;
-  const callRunning = call.status === 'running' || call.status === 'pending';
+  const callRunning = isUnfinished(call.status);
   if (!callRunning && !subRunning) return call;
   return {
     ...call,
@@ -150,6 +157,7 @@ function buildErrorTurnMeta(
   const built = settled.trajectory.buildMeta(terminalEvent.timestamp);
   const finalizedTrajectory: MessageTrajectoryMeta = {
     ...built.trajectory,
+    status: 'failed',
     toolCalls: built.trajectory.toolCalls.map((call) => finalizeErrorToolCall(call, terminalEvent.timestamp)),
   };
   const baseMeta = buildCompletedTurnMeta({
@@ -197,6 +205,18 @@ export function backfillMissedTerminalTurn(
   const terminalEvent = findLatestTerminalEvent(input.currentTurnEvents);
   if (!terminalEvent) {
     return { backfilled: false, nextAfterSeq: input.lastPersistedSeq };
+  }
+  if (input.onDispatchTurnSettled && terminalEvent.turnId.startsWith('dispatch:')) {
+    const { conversationId, threadId, partnerId } = input;
+    const turn = reconstructSettledTurn(input.currentTurnEvents, terminalEvent.turnId);
+    const summary = terminalEvent.kind === 'turn_error' ? terminalEvent.message
+      : completedReply(terminalEvent, turn.textBuffer, input.descriptor.harness, turn.trajectory.snapshot().segments);
+    const settlement = {
+      conversationId, threadId, partnerId, turnId: terminalEvent.turnId, summary,
+      scopeKey: buildScopeKey(conversationId, threadId, partnerId),
+      outcome: terminalEvent.kind === 'turn_error' ? 'error' as const : 'completed' as const,
+    };
+    queueMicrotask(() => input.onDispatchTurnSettled?.(settlement));
   }
   const nextAfterSeq = Math.max(input.lastPersistedSeq, terminalEvent.seq);
   if (input.importStore.hasPartnerMessageForTurn(input.conversationId, terminalEvent.turnId, input.threadId)) {

@@ -21,9 +21,26 @@
   box-shadow: var(--shadow-popover, 0 6px 20px rgba(0, 0, 0, 0.12));
 }
 
+.mbot-chat-search-bar--compact {
+  position: sticky;
+  top: 8px;
+  right: 8px;
+  margin: 8px 8px 0 auto;
+  max-width: calc(100% - 16px);
+}
+
 .mbot-chat-search-bar__icon {
   color: var(--text-tertiary);
   flex-shrink: 0;
+}
+
+.mbot-chat-search-bar__spinner {
+  animation: mbot-chat-search-spin 0.9s linear infinite;
+}
+
+@keyframes mbot-chat-search-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .mbot-chat-search-bar__input {

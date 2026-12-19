@@ -26,6 +26,7 @@ import { PinnedConversationsSection, ProjectGroupsSection, renderConversationRow
 import { RestoreBundledGroupsDialog } from './RestoreBundledGroupsDialog.tsx';
 import { SidebarFooterBar } from './SidebarFooterBar.tsx';
 import { SidebarTopNav } from './SidebarTopNav.tsx';
+import { requestOpenChatFind } from '../chat/chatFindBus.ts';
 import type { SidebarPeekState } from './useSidebarPeek.ts';
 import { useSidebarConversationShortcuts } from './conversationRowActions.ts';
 import { useMobileNav } from './mobileNavContext.ts';
@@ -210,6 +211,7 @@ interface ExpandedSidebarViewProps {
   peekVisible: boolean;
   onPeekMouseEnter?: () => void;
   onPeekMouseLeave?: () => void;
+  onClosePeek?: () => void;
   onToggleSidebar: () => void;
   onClearHoverLock?: () => void;
   onCollapseSidebar: () => void;
@@ -313,12 +315,13 @@ function SidebarScrollRoster(props: {
   );
 }
 
-function ExpandedSidebarTopNav({ s, unimportedCount, searchOpenSignal, closeIfMobile }: { s: SidebarDerivedData['s']; unimportedCount: number; searchOpenSignal: number; closeIfMobile: () => void }) {
+function ExpandedSidebarTopNav({ s, unimportedCount, searchOpenSignal, closeIfMobile, onClosePeek }: { s: SidebarDerivedData['s']; unimportedCount: number; searchOpenSignal: number; closeIfMobile: () => void; onClosePeek?: () => void }) {
   return (
     <SidebarTopNav
       activeNav={s.activeNav} activeConversationId={s.activeConversationId} searchQuery={s.sidebarSearchQuery}
       unimportedCount={unimportedCount} shortcuts={s.sidebarShortcuts} searchOpenSignal={searchOpenSignal}
       onNewCollaboration={() => { daemonStore.openNewCollaborationHome(); closeIfMobile(); }}
+      onFindInChat={() => { if (!s.activeConversationId) return; if (s.activeNav !== 'chat') daemonStore.setActiveNav('chat'); closeIfMobile(); onClosePeek?.(); requestOpenChatFind(); }}
       onSearchQueryChange={(q) => daemonStore.setSidebarSearchQuery(q)}
       onOpenImportModal={() => { daemonStore.setImportModalOpen(true); closeIfMobile(); }}
       onSelectNav={(tab) => { daemonStore.setActiveNav(tab); closeIfMobile(); }}
@@ -347,7 +350,7 @@ function ExpandedSidebarView(props: ExpandedSidebarViewProps) {
       onMouseLeave={props.peekMode ? props.onPeekMouseLeave : undefined}
     >
       <SidebarHeader peekMode={props.peekMode} onToggleSidebar={props.onToggleSidebar} onClearHoverLock={props.onClearHoverLock} />
-      <ExpandedSidebarTopNav s={s} unimportedCount={props.unimportedCount} searchOpenSignal={props.searchOpenSignal} closeIfMobile={closeIfMobile} />
+      <ExpandedSidebarTopNav s={s} unimportedCount={props.unimportedCount} searchOpenSignal={props.searchOpenSignal} closeIfMobile={closeIfMobile} onClosePeek={props.onClosePeek} />
       <SidebarScrollRoster
         data={props.data} onSelectConversation={props.onSelectConversation} onActivatePartner={props.onActivatePartner}
         onCreateGroup={() => { daemonStore.openNewCollaborationHome(); closeIfMobile(); }}
@@ -470,7 +473,7 @@ export function SidebarPane(props: SidebarPaneProps) {
         onSelectConversation={selectConv} onActivatePartner={activatePartner}
         className={className} searchOpenSignal={0}
         peekMode={peekMode} peekState={peekState} peekVisible={peekVisible}
-        onPeekMouseEnter={onPeekMouseEnter} onPeekMouseLeave={onPeekMouseLeave}
+        onPeekMouseEnter={onPeekMouseEnter} onPeekMouseLeave={onPeekMouseLeave} onClosePeek={onClosePeek}
         onToggleSidebar={handleHeaderToggle} onClearHoverLock={onClearHoverLock} onCollapseSidebar={handleCollapse}
         onRenameConv={setRenamingConv} onTrashConv={trashGuard.requestTrash} onPermanentDeleteConv={setDeletingConv}
         onEmptyTrash={() => setEmptyTrashOpen(true)} onRestoreBundledGroups={() => setRestoreGroupsOpen(true)}

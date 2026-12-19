@@ -358,32 +358,11 @@ describe('T122-5: Steer capability & slash-command gate (Paseo #13058)', () => {
     assert.equal(resolveRunningTurnId([makeTurn({ turnId: 'turn-live-9' })]), 'turn-live-9');
   });
 
-  it('wires steer gate cleanly into RunningControlBar and ComposerBar SSR', async (t) => {
+  it('wires steer gate cleanly into ComposerBar footer without rendering running-control-bar', async (t) => {
     ensureTsxHooks();
-    const [{ RunningControlBar }, { ComposerBar }] = await Promise.all([
-      import('../src/features/composer/RunningControlBar.tsx'),
-      import('../src/features/composer/ComposerBar.tsx'),
-    ]);
+    const { ComposerBar } = await import('../src/features/composer/ComposerBar.tsx');
 
     const turn = makeTurn({ conversationId: 'conv-steer-1', turnId: 'turn-steer-1', partnerId: 'alpha' });
-    const legacyHtml = renderToStaticMarkup(createElement(RunningControlBar, {
-      runningTurns: [turn],
-      abortingSessionIds: [],
-      onAbortSession: () => undefined,
-    }));
-    assert.match(legacyHtml, />alpha<\/span>/);
-    assert.equal(legacyHtml.includes('data-testid="steer-gate-badge"'), false);
-
-    const slashGateHtml = renderToStaticMarkup(createElement(RunningControlBar, {
-      runningTurns: [turn],
-      abortingSessionIds: [],
-      onAbortSession: () => undefined,
-      draftText: '/compact',
-      supportsSteer: true,
-      deliveryMode: 'steer',
-    }));
-    assert.match(slashGateHtml, /data-testid="steer-gate-badge"/);
-    assert.match(slashGateHtml, /data-steer-allowed="false"/);
 
     // Mount minimal mock daemonStore for ComposerBar SSR
     const origFetch = globalThis.fetch;
@@ -424,8 +403,12 @@ describe('T122-5: Steer capability & slash-command gate (Paseo #13058)', () => {
     daemonStore.setDraft('conv-steer-1', null, '/compact');
 
     const composerHtml = renderToStaticMarkup(createElement(ComposerBar, { conversationId: 'conv-steer-1', threadId: null }));
-    assert.match(composerHtml, /data-testid="running-control-bar"/);
-    assert.match(composerHtml, /data-steer-allowed="false"/);
+    assert.equal(composerHtml.includes('data-testid="running-control-bar"'), false);
+    assert.equal(composerHtml.includes('mbot-composer-running-bar'), false);
+    assert.equal(composerHtml.includes('data-testid="steer-gate-badge"'), false);
+    assert.equal(composerHtml.match(/<button[^>]*class="mbot-composer-send-btn/g)?.length, 1);
+    assert.match(composerHtml, /class="mbot-composer-send-btn"[^>]*aria-haspopup="menu"/);
+    assert.doesNotMatch(composerHtml, /mbot-composer-send-btn--stop/);
   });
 });
 
@@ -438,7 +421,6 @@ describe('T122-6: Line budgets & D7 hygiene across all owned source files', () =
       ['src/features/chat/sessionDeepLinkChips.ts', 120],
       ['src/features/composer/LiveChecklistDock.tsx', 500],
       ['src/features/composer/steerCapabilityGate.ts', 110],
-      ['src/features/composer/RunningControlBar.tsx', 500],
       ['src/features/composer/ComposerBar.tsx', 495],
     ];
     for (const [rel, maxLines] of budgets) {

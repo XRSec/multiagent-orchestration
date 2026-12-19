@@ -6,12 +6,14 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { HarnessSessionHandle, NormalizedTurnEvent } from '@multiagent/agent-bridge';
-import type { ManagedHarnessRunRecord, SpawnManagedHarnessInput } from '../contracts.ts';
+import type { ManagedHarnessRunRecord, SmartRouteRecord, SpawnManagedHarnessInput } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import { classifyAgyAccountError, extractStandalonePseudoSuccessAgyError, recordPassiveAgyAccountFailure } from './agy-account-failover.ts';
 import { buildFailedRunRecord, releaseManagedAgyLease, type ResolvedManagedHarnessModel } from './managed-harness-helpers.ts';
 import type { ResolvedManagedPartnerDefinition } from './managed-harness-partner-resolver.ts';
 import { releaseScoutReadonlyBinding } from './scout-readonly-binding.ts';
+
+import { nextManagedRouteSource, recoverableManagedFailure, type ManagedFailure } from './managed-route-failover.ts';
 
 export const MAX_MANAGED_AGY_FAILOVER_RETRIES = 2;
 
@@ -33,13 +35,15 @@ export interface ManagedAgyFailoverRetryState {
   readonly partnerDef: ResolvedManagedPartnerDefinition | null;
   readonly extraDirs: readonly string[];
   readonly attemptedAccountIds: Set<string>;
+  readonly attemptedRouteSourceKeys: Set<string>;
   failoverCount: number;
 }
 
 export interface HandleManagedAgyFailoverParams {
   readonly runId: string;
   readonly run: ManagedHarnessRunRecord;
-  readonly event: NormalizedTurnEvent;
+  readonly event: NormalizedTurnEvent | (ManagedFailure & { kind: 'launch_error' });
+  readonly getSmartRoutes?: () => SmartRouteRecord[];
   readonly nowIso: string;
   readonly closing: boolean;
   readonly engineService?: EngineService;
@@ -64,11 +68,11 @@ export function registerManagedAgyFailoverContext(
   input: SpawnManagedHarnessInput,
   ctx: ManagedAgyFailoverSpawnContext,
 ): void {
-  if (run.harness !== 'agy') return;
+  if (run.harness !== 'agy' && !run.routeSourceKey) return;
   const attemptedAccountIds = new Set<string>();
   if (run.agyAccountId) attemptedAccountIds.add(run.agyAccountId);
   registry.set(run.runId, {
-    input, modelInfo: ctx.modelInfo, partnerDef: ctx.partnerDef, extraDirs: ctx.extraDirs, attemptedAccountIds, failoverCount: 0,
+    input, modelInfo: ctx.modelInfo, partnerDef: ctx.partnerDef, extraDirs: ctx.extraDirs, attemptedAccountIds, attemptedRouteSourceKeys: new Set(), failoverCount: 0,
   });
 }
 
@@ -81,7 +85,7 @@ export function detectManagedAgyRecoverableError(
   event: NormalizedTurnEvent,
 ): string | null {
   if (run.harness !== 'agy') return null;
-  if (event.kind === 'turn_completed') return extractStandalonePseudoSuccessAgyError(run.textBuffer);
+  if (event.kind === 'turn_completed') return extractStandalonePseudoSuccessAgyError(run.textBuffer || event.finalText);
   if (event.kind === 'turn_error') {
     const raw = `${event.code ? `${event.code} ` : ''}${event.message}`.trim();
     return classifyAgyAccountError(raw) ? raw : null;
@@ -113,9 +117,13 @@ function buildFailoverResetRunRecord(run: ManagedHarnessRunRecord, modelInfo: Re
     ...run,
     daemonSessionId: randomUUID(), externalSessionId: null, status: 'running',
     thinkingBuffer: '', textBuffer: '', toolCalls: [], finalOutput: null, errorMessage: null,
-    providerId: modelInfo.providerId ?? run.providerId,
+    harness: modelInfo.harness, resolvedModel: modelInfo.resolvedModel, contextTokens: 0, launchCommand: undefined,
+    providerId: modelInfo.providerId ?? null,
     agyAccountId: modelInfo.agyAccountId ?? null,
     geminiDir: modelInfo.geminiDir ?? null,
+    modelResolutionKind: modelInfo.modelResolutionKind ?? run.modelResolutionKind,
+    routeId: modelInfo.routeId ?? run.routeId ?? null,
+    routeSourceKey: modelInfo.routeSourceKey ?? run.routeSourceKey ?? null,
     updatedAt: nowIso,
   };
 }
@@ -135,24 +143,46 @@ function retireFailedAttemptSession(
   if (active) void active.handle.close().catch(() => undefined);
 }
 
-function prepareManagedAgyFailoverRetry(params: HandleManagedAgyFailoverParams, errMessage: string): {
-  resetRun: ManagedHarnessRunRecord;
-  nextModelInfo: ResolvedManagedHarnessModel;
-  state: ManagedAgyFailoverRetryState;
-} | null {
+function nextAccountModel(params: HandleManagedAgyFailoverParams, state: ManagedAgyFailoverRetryState) {
   const pool = params.engineService?.agyAccountPool;
-  recordPassiveAgyAccountFailure(pool, params.run.agyAccountId, errMessage);
-  if (params.closing || !pool || !params.run.agyAccountId) return null;
-  const state = params.failoverStates.get(params.run.runId);
-  if (!state || state.failoverCount >= MAX_MANAGED_AGY_FAILOVER_RETRIES) return null;
-  state.attemptedAccountIds.add(params.run.agyAccountId);
-  const modelId = params.run.resolvedModel || params.run.requestedModel || undefined;
-  const nextAccount = pool.selectAccount({ excludeIds: state.attemptedAccountIds, modelId });
-  if (!nextAccount) return null;
-  const nextModelInfo = resolveReplacementAgyModelInfo(params.engineService, state.modelInfo, nextAccount.id, modelId ?? '');
+  const { run } = params;
+  if (!pool || run.harness !== 'agy' || !run.agyAccountId) return null;
+  state.attemptedAccountIds.add(run.agyAccountId);
+  const modelId = run.resolvedModel || run.requestedModel || undefined;
+  const next = pool.selectAccount({ excludeIds: state.attemptedAccountIds, modelId });
+  return next ? resolveReplacementAgyModelInfo(params.engineService, state.modelInfo, next.id, modelId ?? '') : null;
+}
+
+function managedFailure({ event, run }: HandleManagedAgyFailoverParams): ManagedFailure | null {
+  if (event.kind === 'turn_error' || event.kind === 'launch_error') {
+    const error = { code: event.code ?? '', message: event.message };
+    if (run.routeSourceKey) {
+      const retry = recoverableManagedFailure(error);
+      if (retry) return retry;
+    }
+  }
+  if (event.kind === 'launch_error') return null;
+  const message = detectManagedAgyRecoverableError(run, event);
+  return message ? { code: 'quota', message } : null;
+}
+
+function resolveRetryRoute(params: HandleManagedAgyFailoverParams, state: ManagedAgyFailoverRetryState, error: ManagedFailure) {
+  if (!params.run.routeSourceKey) return null;
+  return nextManagedRouteSource(params.run, error, state.attemptedRouteSourceKeys,
+    params.getSmartRoutes?.() ?? [], params.engineService);
+}
+
+function prepareManagedRetry(params: HandleManagedAgyFailoverParams, error: ManagedFailure) {
+  const { run, engineService } = params;
+  if (run.harness === 'agy') recordPassiveAgyAccountFailure(engineService?.agyAccountPool, run.agyAccountId, error.message);
+  const state = params.failoverStates.get(run.runId);
+  if (!state || params.closing || state.failoverCount >= MAX_MANAGED_AGY_FAILOVER_RETRIES) return null;
+  const route = resolveRetryRoute(params, state, error);
+  const nextModelInfo = route ?? nextAccountModel(params, state);
   if (!nextModelInfo) return null;
-  state.failoverCount += 1;
-  return { resetRun: buildFailoverResetRunRecord(params.run, nextModelInfo, params.nowIso), nextModelInfo, state };
+  const updated = { ...state, modelInfo: nextModelInfo, failoverCount: state.failoverCount + 1 };
+  params.failoverStates.set(run.runId, updated);
+  return { resetRun: buildFailoverResetRunRecord(run, nextModelInfo, params.nowIso), nextModelInfo, state: updated };
 }
 
 async function startManagedAgyFailoverAttempt(
@@ -164,7 +194,7 @@ async function startManagedAgyFailoverAttempt(
   try {
     if (params.isClosing()) return;
     const latest = params.getRun(resetRun.runId);
-    if (!latest || latest.status !== 'running') return;
+    if (!latest || latest.status !== 'running' || latest.daemonSessionId !== resetRun.daemonSessionId) return;
     await params.openAndStartRun(
       resetRun,
       { ...state.input, resumeExternalSessionId: undefined },
@@ -176,11 +206,11 @@ async function startManagedAgyFailoverAttempt(
 }
 
 export function handleManagedAgyTurnEventFailover(params: HandleManagedAgyFailoverParams): boolean {
-  const errMessage = detectManagedAgyRecoverableError(params.run, params.event);
-  if (!errMessage) return false;
-  const prepared = prepareManagedAgyFailoverRetry(params, errMessage);
+  const error = managedFailure(params);
+  if (!error) return false;
+  const prepared = prepareManagedRetry(params, error);
   if (!prepared) {
-    params.persistAndEmit(buildFailedRunRecord(params.run, errMessage, params.nowIso));
+    params.persistAndEmit(buildFailedRunRecord(params.run, error.message, params.nowIso));
     params.cleanupActiveRun(params.runId, true);
     return true;
   }

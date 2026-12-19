@@ -9,28 +9,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  createDefaultBuiltInArtifact,
-  mapNativeToolsForHarness,
-  type BrokerSessionDescriptor,
-  type ManagedHarnessListItem,
-  type ManagedHarnessReadResult,
-  type ManagedHarnessSpawnResult,
-  type ManagedHarnessWaitSummary,
-  type SessionRunnerBrokerClient,
+  createDefaultBuiltInArtifact, mapNativeToolsForHarness, type BrokerSessionDescriptor, type ManagedHarnessListItem,
+  type ManagedHarnessReadResult, type ManagedHarnessSpawnResult, type ManagedHarnessWaitSummary, type
+  SessionRunnerBrokerClient,
 } from '@multiagent/agent-bridge';
 import type {
-  CompiledPartnerArtifact,
-  HarnessId,
-  OpenPartnerSessionRequest,
-  PassiveModelsConfig,
-  SessionAgentMode,
+  CompiledPartnerArtifact, HarnessId, OpenPartnerSessionRequest, PassiveModelsConfig, SessionAgentMode,
 } from '@multiagent/agent-bridge/contracts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
-import type {
-  ManagedHarnessRunRecord,
-  RegisteredPartnerRecord,
-  SpawnManagedHarnessInput,
-} from '../contracts.ts';
+import type { ManagedHarnessRunRecord, RegisteredPartnerRecord, SpawnManagedHarnessInput } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import { recordPassiveAgyAccountFailure } from './agy-account-failover.ts';
 import { buildFailedRunRecord } from './managed-harness-event-helpers.ts';
@@ -136,10 +123,18 @@ function selectCustomRawTools(
   return [...DEFAULT_SUBAGENT_NATIVE_TOOLS];
 }
 
+function childLabel(opts: ManagedChildArtifactOpts, name: string) {
+  return opts.partnerDef?.partnerId || name || opts.role;
+}
+
+function resolveChildAgent(opts: ManagedChildArtifactOpts, name: string) {
+  return !opts.partnerDef && name ? readAgentDefinition(name, opts.cwd, opts.workspaceRoot) : null;
+}
+
 function resolveCustomChildSpec(opts: ManagedChildArtifactOpts, trimmedPrompt: string, agentName: string) {
-  const partnerDef = opts.partnerDef ?? null;
-  const agentDef = !partnerDef && agentName ? readAgentDefinition(agentName, opts.cwd, opts.workspaceRoot) : null;
-  const partnerLabel = partnerDef?.partnerId || agentName || opts.role;
+  const { partnerDef = null } = opts;
+  const agentDef = resolveChildAgent(opts, agentName);
+  const partnerLabel = childLabel(opts, agentName);
   const effectivePrompt =
     trimmedPrompt || partnerDef?.systemPrompt || agentDef?.systemPrompt || `You are child specialist "${partnerLabel}". Complete the assigned task concisely.`;
   return { partnerLabel, effectivePrompt, rawTools: selectCustomRawTools(partnerDef, agentDef), description: partnerDef?.description };
@@ -237,6 +232,15 @@ function summarizeRunTitle(prompt: string, role: string): string {
   return firstLine.length > 72 ? `${firstLine.slice(0, 69)}...` : firstLine;
 }
 
+import { SessionPermissionModeSchema } from '@multiagent/agent-bridge/contracts';
+
+function initialRunPolicy(input: SpawnManagedHarnessInput, parentPartner?: RegisteredPartnerRecord) {
+  return {
+    effortLevel: input.effort ?? parentPartner?.defaultEffort ?? 'high',
+    permissionMode: SessionPermissionModeSchema.parse(input.permissionMode ?? parentPartner?.defaultPermissionMode ?? 'bypass'),
+  };
+}
+
 function resolveInitialRunDefaults(
   input: SpawnManagedHarnessInput,
   role: string,
@@ -246,8 +250,7 @@ function resolveInitialRunDefaults(
     parentThreadId: input.parentThreadId ?? null,
     parentPartnerId: input.parentPartnerId?.trim() || 'default',
     title: input.title?.trim() || summarizeRunTitle(input.prompt, role),
-    effortLevel: input.effort ?? parentPartner?.defaultEffort ?? 'high',
-    permissionMode: input.permissionMode ?? parentPartner?.defaultPermissionMode ?? 'bypass',
+    ...initialRunPolicy(input, parentPartner),
     affairKey: input.affairKey?.trim() || null,
   };
 }
@@ -280,6 +283,9 @@ export function buildInitialManagedHarnessRecord(
     providerId: resolved.modelInfo.providerId ?? null,
     agyAccountId: resolved.modelInfo.agyAccountId ?? null,
     geminiDir: resolved.modelInfo.geminiDir ?? null,
+    ...(resolved.modelInfo.modelResolutionKind ? { modelResolutionKind: resolved.modelInfo.modelResolutionKind } : {}),
+    routeId: resolved.modelInfo.routeId ?? null,
+    routeSourceKey: resolved.modelInfo.routeSourceKey ?? null,
   };
 }
 
@@ -348,11 +354,17 @@ function extractProvenanceFields(run: ManagedHarnessRunRecord): {
   providerId?: string;
   agyAccountId?: string;
   geminiDir?: string;
+  modelResolutionKind?: ManagedHarnessRunRecord['modelResolutionKind'];
+  routeId?: string;
+  routeSourceKey?: string;
 } {
   return {
     ...(run.providerId ? { providerId: run.providerId } : {}),
     ...(run.agyAccountId ? { agyAccountId: run.agyAccountId } : {}),
     ...(run.geminiDir ? { geminiDir: run.geminiDir } : {}),
+    ...(run.modelResolutionKind ? { modelResolutionKind: run.modelResolutionKind } : {}),
+    ...(run.routeId ? { routeId: run.routeId } : {}),
+    ...(run.routeSourceKey ? { routeSourceKey: run.routeSourceKey } : {}),
   };
 }
 

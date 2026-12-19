@@ -126,6 +126,11 @@ export function findConflictingJobs(
   return conflicts;
 }
 
+export function normalizeDispatchThreadId(threadId?: string | null): string | null {
+  const trimmed = threadId?.trim();
+  return trimmed ? trimmed : null;
+}
+
 function asOptString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
@@ -156,6 +161,8 @@ function mapJobRow(row: SqlRow): DispatchJobRecord {
     targetPartnerId: String(row.target_partner_id),
     targetKind: String(row.target_kind) as DispatchJobTargetKind,
     runId: asOptString(row.run_id),
+    ...(row.partner_turn_id ? { partnerTurnId: String(row.partner_turn_id) } : {}),
+    ...(row.launch_json ? { launch: JSON.parse(String(row.launch_json)) } : {}),
     mode: String(row.mode) as DispatchJobMode,
     writePaths: parseStringArray(row.write_paths_json),
     delivery: String(row.delivery) as DispatchJobDelivery,
@@ -195,6 +202,7 @@ function mapQuestionRow(row: SqlRow): WorkerQuestionRecord {
 }
 
 export interface CreateDispatchJobInput {
+  readonly launch?: DispatchJobRecord['launch'];
   readonly id?: string;
   readonly conversationId: string;
   readonly threadId?: string | null;
@@ -222,6 +230,7 @@ export interface CreateDispatchJobInput {
 }
 
 export interface UpdateDispatchJobPatch {
+  readonly partnerTurnId?: string;
   readonly runId?: string | null;
   readonly mode?: DispatchJobMode;
   readonly writePaths?: readonly string[];
@@ -255,6 +264,7 @@ function buildJobPatchColumns(patch: UpdateDispatchJobPatch, nowIso: string): {
   const clauses: string[] = ['updated_at = ?'];
   const values: SQLInputValue[] = [patch.updatedAt ?? nowIso];
   const entries: Array<[string, SQLInputValue | undefined]> = [
+    ['partner_turn_id', patch.partnerTurnId],
     ['run_id', patch.runId],
     ['mode', patch.mode],
     ['write_paths_json', patch.writePaths !== undefined ? JSON.stringify(normalizeLeasePaths(patch.writePaths)) : undefined],
@@ -282,15 +292,16 @@ function optVal<T>(value: T | undefined | null, fallback: T | null = null): T | 
 function buildCreateJobRowParams(id: string, input: CreateDispatchJobInput, now: string, updatedAt: string): SQLInputValue[] {
   const writePaths = normalizeLeasePaths(input.writePaths ?? []);
   const blockedBy = [...(input.blockedByJobIds ?? [])];
+  const waveId = input.waveId?.trim() || null;
   return [
-    id, input.conversationId, optVal(input.threadId), path.resolve(input.cwd),
+    id, input.conversationId, normalizeDispatchThreadId(input.threadId), path.resolve(input.cwd),
     input.parentPartnerId, input.targetPartnerId, input.targetKind,
     optVal(input.runId), input.mode, JSON.stringify(writePaths), input.delivery,
     input.status, input.title, input.brief, optVal(input.affairKey),
-    optVal(input.waveId), input.wakePolicy ?? 'each',
+    waveId, input.wakePolicy ?? 'each',
     JSON.stringify(blockedBy), input.priority ?? 100,
     optVal(input.resultSummary), optVal(input.errorMessage),
-    now, updatedAt, optVal(input.completedAt),
+    now, updatedAt, optVal(input.completedAt), input.launch ? JSON.stringify(input.launch) : null,
   ];
 }
 
@@ -300,12 +311,22 @@ export class DispatchJobStore {
   constructor(db: DatabaseSync) {
     this.#db = db;
     this.#db.exec(DISPATCH_JOB_SCHEMA_SQL);
-    this.#migrateLegacyColumns();
+    this.#db.exec('SAVEPOINT dispatch_columns');
+    try {
+      this.#migrateLegacyColumns();
+      this.#db.exec('RELEASE dispatch_columns');
+    } catch (error) {
+      this.#db.exec('ROLLBACK TO dispatch_columns; RELEASE dispatch_columns');
+      throw error;
+    }
   }
 
   #migrateLegacyColumns(): void {
     const rows = this.#db.prepare('PRAGMA table_info(group_dispatch_jobs)').all() as Array<{ name?: unknown }>;
     const cols = new Set(rows.map((r) => String(r.name)));
+    for (const column of ['launch_json', 'partner_turn_id']) {
+      if (!cols.has(column)) this.#db.exec(`ALTER TABLE group_dispatch_jobs ADD COLUMN ${column} TEXT`);
+    }
     if (!cols.has('wave_id')) {
       this.#db.exec('ALTER TABLE group_dispatch_jobs ADD COLUMN wave_id TEXT DEFAULT NULL;');
     }
@@ -323,8 +344,8 @@ export class DispatchJobStore {
       `INSERT INTO group_dispatch_jobs (
         id, conversation_id, thread_id, cwd, parent_partner_id, target_partner_id, target_kind,
         run_id, mode, write_paths_json, delivery, status, title, brief, affair_key, wave_id, wake_policy,
-        blocked_by_json, priority, result_summary, error_message, created_at, updated_at, completed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        blocked_by_json, priority, result_summary, error_message, created_at, updated_at, completed_at, launch_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(...buildCreateJobRowParams(id, input, now, updatedAt));
     return this.getJob(id)!;
   }
@@ -348,11 +369,14 @@ export class DispatchJobStore {
     return rows.map(mapJobRow);
   }
 
-  listJobsByWave(conversationId: string, waveId: string): DispatchJobRecord[] {
+  listJobsByWave(conversationId: string, waveId: string, threadId?: string | null): DispatchJobRecord[] {
     const rows = this.#db
       .prepare('SELECT * FROM group_dispatch_jobs WHERE conversation_id = ? AND wave_id = ? ORDER BY created_at ASC, rowid ASC')
       .all(conversationId, waveId) as SqlRow[];
-    return rows.map(mapJobRow);
+    const jobs = rows.map(mapJobRow);
+    if (threadId === undefined) return jobs;
+    const targetThreadId = normalizeDispatchThreadId(threadId);
+    return jobs.filter((job) => normalizeDispatchThreadId(job.threadId) === targetThreadId);
   }
 
   listActiveJobsByCwd(cwd: string): DispatchJobRecord[] {

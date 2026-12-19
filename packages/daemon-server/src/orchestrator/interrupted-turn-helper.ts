@@ -4,6 +4,7 @@
  * Exports/Usage: Export TurnInterruptReason, PersistInterruptedTurnInput, and persistInterruptedTurnIfNeeded.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge/contracts, ../db/sqlite-store.ts, and ./scope-turn-handler.ts.
  */
+import { cleanReply } from './completed-reply.ts';
 import { randomUUID } from 'node:crypto';
 import type {
   NormalizedToolCall,
@@ -73,7 +74,7 @@ function finalizeToolCall(call: NormalizedToolCall): NormalizedToolCall {
 }
 
 function formatInterruptedContent(textBuffer: string, reasonLabel: string, toolCount: number): string {
-  const trimmed = textBuffer.trim();
+  const trimmed = cleanReply(textBuffer).trim();
   if (trimmed.length > 0) return `${trimmed}\n\n${dt('orchestrator.interruptedNotice', { reasonLabel })}`;
   return dt('orchestrator.interruptedNoticeToolsOnly', { reasonLabel, toolCount });
 }
@@ -155,7 +156,7 @@ export function persistInterruptedTurnIfNeeded(input: PersistInterruptedTurnInpu
   const reasonLabel = getInterruptReasonLabel(input.reason);
   const snap = active.trajectory.snapshot();
   const hasObservableWork =
-    snap.toolCalls.length > 0 || snap.thinking.trim().length > 0 || active.textBuffer.trim().length > 0;
+    snap.toolCalls.length > 0 || snap.thinking.trim().length > 0 || cleanReply(active.textBuffer).trim().length > 0;
   if (!hasObservableWork) {
     settleInterruptedWork(input.store, input.emitStreamEvent, active, `[TURN_INTERRUPTED] ${reasonLabel}`);
     return false;

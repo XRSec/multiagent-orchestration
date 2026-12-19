@@ -15,6 +15,7 @@ import { LiveTurnProcessBar } from './LiveTurnProcessBar.tsx';
 import { hasLiveTurnProcessContent } from './liveTurnProcessStore.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { ThinkingFold } from './ThinkingFold.tsx';
+import { resolveChatSenderDisplayName } from './senderBadgeVisibility.ts';
 import { ExecutionChainFold, FlatTrajectoryGroups } from './trajectoryFold.tsx';
 import {
   buildPendingTicketsSignature,
@@ -169,15 +170,17 @@ function renderTurnSliceContent(props: TurnSliceContentProps) {
 export function PartnerTurnAvatar({ partnerId, partnerName, compact, isContinuation }: {
   partnerId: string; partnerName: string; compact: boolean; isContinuation: boolean;
 }) {
+  useTranslation('chat');
   const avatar = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatar);
   const avatarColor = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatarColor);
   if (isContinuation) {
     return <div className={`mbot-avatar mbot-avatar--spacer ${compact ? 'mbot-avatar--compact' : ''}`} aria-hidden="true" />;
   }
+  const resolvedPartnerName = resolveChatSenderDisplayName({ senderKind: 'partner', displayName: partnerName });
   return (
     <EntityAvatar
       id={partnerId}
-      name={partnerName}
+      name={resolvedPartnerName}
       avatar={avatar}
       avatarColor={avatarColor}
       size={compact ? 'xs' : 'sm'}
@@ -192,10 +195,11 @@ export function PartnerTurnHeader({ partnerId, partnerName, isRunning }: {
   const { t } = useTranslation('chat');
   const avatar = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatar);
   const avatarColor = useDaemonStore((s) => s.partners.find((p) => p.partnerId === partnerId)?.avatarColor);
+  const resolvedPartnerName = resolveChatSenderDisplayName({ senderKind: 'partner', displayName: partnerName });
   return (
     <div className="mbot-msg-meta">
-      <EntityAvatar id={partnerId} name={partnerName} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" />
-      <span className="mbot-msg-sender">{partnerName}</span>
+      <EntityAvatar id={partnerId} name={resolvedPartnerName} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" />
+      <span className="mbot-msg-sender">{resolvedPartnerName}</span>
       {isRunning ? <Badge tone="thinking" size="xs">{t('liveTurn.running')}</Badge> : null}
     </div>
   );
@@ -248,11 +252,12 @@ export function PartnerTurnTrajectory({
   const isNoReply = trimmedText === 'NO_REPLY';
   if (shouldSkipPartnerTurn(turn, isNoReply, orderedCalls.length)) return null;
 
+  const resolvedPartnerName = resolveChatSenderDisplayName({ senderKind: 'partner', displayName: partnerName });
   const isStreamingThinking = isTurnStreamingThinking(turn, orderedCalls.length, trimmedText);
   const showProcessBar = shouldShowLiveProcessBar(collapsibleProcess, isContinuation, turn);
   const footerTickets = resolveFooterTickets(byCallId, unmatched, collapsibleProcess && !processExpanded);
   const content = renderTurnSliceContent({
-    turn, effectiveSegments: segmentsOverride ?? turn.segments, orderedCalls, byCallId, partnerName, conversationId,
+    turn, effectiveSegments: segmentsOverride ?? turn.segments, orderedCalls, byCallId, partnerName: resolvedPartnerName, conversationId,
     threadId, isStreamingThinking, trimmedText, isNoReply, isFinalSlice, hasLaterToolsAfterSlice, compact,
     collapsibleProcess, processExpanded,
   });
@@ -260,12 +265,12 @@ export function PartnerTurnTrajectory({
 
   return (
     <div className={rowClass}>
-      <PartnerTurnAvatar partnerId={turn.partnerId} partnerName={partnerName} compact={compact} isContinuation={isContinuation} />
+      <PartnerTurnAvatar partnerId={turn.partnerId} partnerName={resolvedPartnerName} compact={compact} isContinuation={isContinuation} />
       <div className="mbot-msg-body">
-        {!isContinuation ? <PartnerTurnHeader partnerId={turn.partnerId} partnerName={partnerName} isRunning={turn.status === 'running'} /> : null}
+        {!isContinuation ? <PartnerTurnHeader partnerId={turn.partnerId} partnerName={resolvedPartnerName} isRunning={turn.status === 'running'} /> : null}
         {showProcessBar ? <LiveTurnProcessBar turn={turn} expanded={processExpanded} onToggle={onToggleProcess} /> : null}
         {wrapContinuationContent(isContinuation, content)}
-        <PartnerTurnFooter isFinalSlice={isFinalSlice} turn={turn} unmatched={footerTickets} partnerName={partnerName} />
+        <PartnerTurnFooter isFinalSlice={isFinalSlice} turn={turn} unmatched={footerTickets} partnerName={resolvedPartnerName} />
       </div>
     </div>
   );

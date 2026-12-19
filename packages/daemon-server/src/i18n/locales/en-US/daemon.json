@@ -96,6 +96,7 @@
       "filesRead": "Read {{count}} file(s)",
       "commandsRun": "Ran {{count}} command(s)",
       "toolCalls": "Executed {{count}} tool call(s)",
+      "failed": "Failed",
       "failedTools": "{{count}} failed",
       "duration": "Duration {{seconds}}s",
       "completed": "Completed"

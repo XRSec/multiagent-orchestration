@@ -492,6 +492,7 @@
     "unimportedBadgeAria": "{{count}} 个未导入外部会话",
     "itemCountAria": "{{count}} 项",
     "newChat": "新建对话",
+    "findInChat": "会话内搜索",
     "partnersHub": "伙伴与能力中心",
     "navAria": "工作台主导航"
   }

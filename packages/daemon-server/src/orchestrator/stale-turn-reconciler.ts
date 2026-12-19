@@ -9,6 +9,7 @@ import type { DaemonStreamEnvelope, DaemonStreamPayload } from '../contracts.ts'
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { dt } from '../i18n/index.ts';
+import { cleanReply } from './completed-reply.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
 import type { MessageTrajectoryMeta } from '../imports/types.ts';
 import type { ChatMessageAppender } from './scope-turn-handler.ts';
@@ -195,7 +196,7 @@ function hasPersistedPartnerTurn(
 }
 
 function formatStaleTurnContent(textBuffer: string, toolCallCount: number): string {
-  const trimmed = textBuffer.trim();
+  const trimmed = cleanReply(textBuffer).trim();
   if (trimmed.length > 0) return `${trimmed}\n\n${dt('orchestrator.staleTurnNotice')}`;
   return dt('orchestrator.staleTurnNoticeToolsOnly', { toolCount: toolCallCount });
 }
@@ -247,7 +248,7 @@ function persistStaleTurnMessage(
   if (!input.appendChatMessage || !turn.conversationId) return;
   if (hasPersistedPartnerTurn(input, turn.conversationId, turn.turnId, turn.threadId)) return;
   const snap = turn.trajectory.snapshot();
-  const hasWork = snap.toolCalls.length > 0 || snap.thinking.trim().length > 0 || turn.textBuffer.trim().length > 0;
+  const hasWork = snap.toolCalls.length > 0 || snap.thinking.trim().length > 0 || cleanReply(turn.textBuffer).trim().length > 0;
   if (!hasWork) return;
   const { meta, toolCount } = buildStaleTurnMeta(input, turn, turn.conversationId, nowIso);
   input.appendChatMessage({

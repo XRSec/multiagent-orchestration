@@ -189,10 +189,10 @@ export class TurnSnapshotStore {
     return rows.map(mapMessageRow);
   }
 
-  listBlackboardTouchedFiles(conversationId: string, removedIds: ReadonlySet<string>, cutoffCreatedAt?: string): string[] {
+  listBlackboardTouchedFiles(conversationId: string, removedIds: ReadonlySet<string>, cutoffCreatedAt?: string, threadId?: string | null): string[] {
     const rows = this.db
-      .prepare('SELECT raw_message_id, touched_files_json, created_at FROM group_blackboard_entries WHERE conversation_id = ? ORDER BY entry_seq ASC')
-      .all(conversationId) as SqlRow[];
+      .prepare('SELECT raw_message_id, touched_files_json, created_at FROM group_blackboard_entries WHERE conversation_id = ? AND thread_id IS ? ORDER BY entry_seq ASC')
+      .all(conversationId, threadId ?? null) as SqlRow[];
     const files = new Set<string>();
     for (const row of rows) {
       const rawId = asOptString(row.raw_message_id);
@@ -200,9 +200,7 @@ export class TurnSnapshotStore {
       const matchesRemoved = Boolean(rawId && removedIds.has(rawId));
       const matchesTime = Boolean(!rawId && cutoffCreatedAt && createdAt >= cutoffCreatedAt);
       if (!matchesRemoved && !matchesTime) continue;
-      for (const file of parseJson<string[]>(row.touched_files_json, [])) {
-        if (typeof file === 'string' && file.trim()) files.add(file.trim());
-      }
+      addTouchedFiles(files, row);
     }
     return [...files];
   }
@@ -241,8 +239,8 @@ export class TurnSnapshotStore {
     const lastKeptTime = keptMsgs[keptMsgs.length - 1]?.createdAt;
     const firstRemovedTime = removedMsgs[0]?.createdAt;
     const rows = this.db
-      .prepare('SELECT id, raw_message_id, created_at FROM group_blackboard_entries WHERE conversation_id = ?')
-      .all(conversationId) as SqlRow[];
+      .prepare('SELECT id, raw_message_id, created_at FROM group_blackboard_entries WHERE conversation_id = ? AND thread_id IS ?')
+      .all(conversationId, threadId) as SqlRow[];
     const deleteStmt = this.db.prepare('DELETE FROM group_blackboard_entries WHERE id = ?');
     for (const row of rows) {
       const id = asString(row.id);
@@ -250,8 +248,7 @@ export class TurnSnapshotStore {
       const createdAt = asString(row.created_at);
       if (rawId && removedIds.has(rawId)) { deleteStmt.run(id); continue; }
       if (rawId && keptIds.has(rawId)) continue;
-      if (threadId !== null) continue;
-      const afterKept = lastKeptTime ? createdAt > lastKeptTime : Boolean(firstRemovedTime && createdAt >= firstRemovedTime);
+      const afterKept = isAfterRewind(createdAt, lastKeptTime, firstRemovedTime);
       if (afterKept) deleteStmt.run(id);
     }
   }
@@ -270,7 +267,7 @@ export class TurnSnapshotStore {
       const removedIds = collectMessageAndTurnIds(allMsgs.filter((m) => m.rowId > input.targetRowId));
       const msgIdMap = this.copyForkedMessages(keptMsgs, input.newConversationId);
       const { copiedEntryCount, latestEntrySeq } = this.copyForkedBlackboardEntries(
-        input.sourceConversationId, input.newConversationId, input.targetCreatedAt, msgIdMap, keptTurnIds, removedIds,
+        input.sourceConversationId, input.newConversationId, input.targetCreatedAt, msgIdMap, keptTurnIds, removedIds, input.sourceThreadId,
       );
       this.copyForkedBlackboardDigests(input.sourceConversationId, input.newConversationId);
       return { copiedMessageCount: keptMsgs.length, copiedEntryCount, latestEntrySeq };
@@ -301,11 +298,11 @@ export class TurnSnapshotStore {
     targetCreatedAt: string,
     msgIdMap: ReadonlyMap<string, string>,
     keptTurnIds: ReadonlySet<string>,
-    removedIds: ReadonlySet<string>,
+    removedIds: ReadonlySet<string>, sourceThreadId: string | null,
   ): { copiedEntryCount: number; latestEntrySeq: number } {
     const rows = this.db
-      .prepare('SELECT * FROM group_blackboard_entries WHERE conversation_id = ? ORDER BY entry_seq ASC')
-      .all(sourceConversationId) as SqlRow[];
+      .prepare('SELECT * FROM group_blackboard_entries WHERE conversation_id = ? AND (thread_id IS NULL OR thread_id = ?) ORDER BY entry_seq ASC')
+      .all(sourceConversationId, sourceThreadId) as SqlRow[];
     const insertEntry = this.db.prepare(
       `INSERT INTO group_blackboard_entries (id, conversation_id, entry_seq, actor_id, summary, cwd, fact,
          inferred_intent, raw_message_id, raw_bytes, touched_files_json, archived, created_at)
@@ -316,10 +313,10 @@ export class TurnSnapshotStore {
       const rawId = asOptString(row.raw_message_id) ?? null;
       const createdAt = asString(row.created_at);
       if (rawId && removedIds.has(rawId)) continue;
-      const isKeptById = Boolean(rawId && (msgIdMap.has(rawId) || keptTurnIds.has(rawId)));
+      const isKeptById = isForkedEntry(rawId, msgIdMap, keptTurnIds);
       if (!isKeptById && createdAt > targetCreatedAt) continue;
       seq += 1;
-      const remappedRawId = rawId ? (msgIdMap.get(rawId) ?? rawId) : null;
+      const remappedRawId = remapRawId(rawId, msgIdMap);
       insertEntry.run(
         `bb_e_${randomUUID()}`, newConversationId, seq, asString(row.actor_id), asString(row.summary),
         asOptString(row.cwd) ?? null, asOptString(row.fact) ?? null, asOptString(row.inferred_intent) ?? null,
@@ -340,5 +337,23 @@ export class TurnSnapshotStore {
     for (const row of rows) {
       insertDigest.run(`bb_d_${randomUUID()}`, newConversationId, asString(row.key_id), asString(row.content), asString(row.updated_at));
     }
+  }
+}
+
+function isAfterRewind(createdAt: string, lastKept?: string, firstRemoved?: string) {
+  return lastKept ? createdAt > lastKept : Boolean(firstRemoved && createdAt >= firstRemoved);
+}
+
+function isForkedEntry(id: string | null, messages: ReadonlyMap<string, string>, turns: ReadonlySet<string>) {
+  return Boolean(id && (messages.has(id) || turns.has(id)));
+}
+
+function remapRawId(id: string | null, messages: ReadonlyMap<string, string>) {
+  return id ? (messages.get(id) ?? id) : null;
+}
+
+function addTouchedFiles(files: Set<string>, row: SqlRow) {
+  for (const file of parseJson<string[]>(row.touched_files_json, [])) {
+    if (typeof file === 'string' && file.trim()) files.add(file.trim());
   }
 }

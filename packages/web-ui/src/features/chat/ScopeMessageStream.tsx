@@ -322,14 +322,19 @@ function ScrollToBottomButton({ visible, compact, jumpLabel, onClick }: {
   );
 }
 
-function useScopeStreamWiring(conversationId: string, normalizedThreadId: string | null, hasExtraFooter: boolean) {
+function useScopeStreamWiring(
+  conversationId: string,
+  normalizedThreadId: string | null,
+  hasExtraFooter: boolean,
+  suppressSearchScroll: boolean,
+) {
   const vm = useScopeStreamModel(conversationId, normalizedThreadId, hasExtraFooter);
   const firstMessageId = vm.visibleMessages[0]?.id ?? null;
   const { pendingMatchId, pendingProcessMsg } = usePendingDeepLinkTargets(conversationId, normalizedThreadId, vm.visibleMessages);
   const handleInspectProcess = useProcessInspectionHandler(conversationId, normalizedThreadId, pendingProcessMsg);
   const pagination = useStreamPaginationScroll({
     scopeKey: vm.scopeKey, conversationId, normalizedThreadId, hasMoreOlder: vm.hasMoreOlder, loadingOlder: vm.loadingOlder,
-    firstMessageId, suppressAutoScroll: pendingMatchId !== null, deps: [vm.virtualRows.length, vm.scopeKey],
+    firstMessageId, suppressAutoScroll: pendingMatchId !== null || suppressSearchScroll, deps: [vm.virtualRows.length, vm.scopeKey],
   });
   const virtualizer = useChatVirtualizer({
     scopeKey: vm.scopeKey, rows: vm.virtualRows, scrollRef: pagination.scrollRef, gapPx: 0, overscan: 8,
@@ -349,25 +354,24 @@ export function ScopeMessageStream(props: ScopeMessageStreamProps) {
   const { t } = useTranslation('chat');
   const { conversationId, threadId = null, compact = false, renderExtraFooter } = props;
   const normalizedThreadId = threadId ?? null;
-  const { vm, pagination, virtualizer, handleInspectProcess, highlightedMsgId } = useScopeStreamWiring(
-    conversationId, normalizedThreadId, Boolean(renderExtraFooter),
-  );
   const [searchHighlightMsgId, setSearchHighlightMsgId] = useState<string | null>(null);
+  const { vm, pagination, virtualizer, handleInspectProcess, highlightedMsgId } = useScopeStreamWiring(
+    conversationId, normalizedThreadId, Boolean(renderExtraFooter), searchHighlightMsgId !== null,
+  );
   const activeHighlightedMsgId = searchHighlightMsgId ?? highlightedMsgId;
   const emptyText = normalizedThreadId === null ? t('timeline.emptyRoot') : t('timeline.emptyThread');
   const handleScrollToBottom = useCallback(() => { pagination.scrollToBottom(); virtualizer.handleVirtualScroll(); }, [pagination.scrollToBottom, virtualizer.handleVirtualScroll]);
 
   return (
-    <div className="mbot-chat-stream-wrap">
-      {!compact ? (
-        <ChatSearchBar
-          scopeKey={vm.scopeKey} messages={vm.visibleMessages} virtualRows={vm.virtualRows}
-          scrollRef={pagination.scrollRef} virtualRangeKey={`${virtualizer.range.startIndex}:${virtualizer.range.endIndex}`}
-          hasMoreOlder={vm.hasMoreOlder} loadingOlder={vm.loadingOlder} onLoadOlder={pagination.triggerLoadOlder}
-          scrollToIndex={virtualizer.scrollToIndex} pauseStickToBottom={pagination.pauseStickToBottom}
-          onActiveMatchChange={setSearchHighlightMsgId}
-        />
-      ) : null}
+    <div className="mbot-chat-stream-wrap" data-chat-find-scope={vm.scopeKey}>
+      <ChatSearchBar
+        conversationId={conversationId} threadId={normalizedThreadId} scopeKey={vm.scopeKey} compact={compact}
+        messages={vm.visibleMessages} virtualRows={vm.virtualRows}
+        scrollRef={pagination.scrollRef} virtualRangeKey={`${virtualizer.range.startIndex}:${virtualizer.range.endIndex}`}
+        hasMoreOlder={vm.hasMoreOlder} loadingOlder={vm.loadingOlder} onLoadOlder={pagination.triggerLoadOlder}
+        scrollToIndex={virtualizer.scrollToIndex} pauseStickToBottom={pagination.pauseStickToBottom}
+        onActiveMatchChange={setSearchHighlightMsgId}
+      />
       <div
         ref={pagination.scrollRef} tabIndex={-1}
         onScroll={() => { pagination.handleScroll(); virtualizer.handleVirtualScroll(); }}

@@ -288,7 +288,8 @@ function renderTextSegment(
   isProgress: boolean,
   isStreaming: boolean,
 ): ReactNode {
-  const trimmed = segment.text.trim();
+  const text = segment.text.replace(/^\s*NO_REPLY(?![a-z0-9_])\s*/, '');
+  const trimmed = text.trim();
   if (!trimmed || trimmed === 'NO_REPLY') return null;
   if (isProgress) {
     return (
@@ -297,7 +298,7 @@ function renderTextSegment(
         className="mbot-msg-bubble mbot-msg-bubble--partner mbot-msg-bubble--progress"
         data-segment-role="progress"
       >
-        <MarkdownContent content={segment.text} streaming={isStreaming} />
+        <MarkdownContent content={text} streaming={isStreaming} />
       </div>
     );
   }
@@ -307,7 +308,7 @@ function renderTextSegment(
       className="mbot-msg-bubble mbot-msg-bubble--partner"
       data-segment-role="final"
     >
-      <MarkdownContent content={segment.text} streaming={isStreaming} />
+      <MarkdownContent content={text} streaming={isStreaming} />
     </div>
   );
 }
@@ -339,7 +340,7 @@ function renderInterleavedSegment(
   if (seg.kind === 'tools') return renderToolsSegment(seg, idx, props);
   const isTrailing = Boolean(isRunning && idx === segments.length - 1);
   if (seg.kind === 'thinking') return renderThinkingSegment(seg, idx, isTrailing);
-  const isProgress = hasSubsequentToolsSegment(segments, idx, toolCallsById, hasLaterToolsAfterSlice);
+  const isProgress = Boolean(props.flatTools && !isRunning) || hasSubsequentToolsSegment(segments, idx, toolCallsById, hasLaterToolsAfterSlice);
   return renderTextSegment(seg, idx, isProgress, isTrailing);
 }
 

@@ -663,9 +663,12 @@ describe('Track T77 Part B.3-B.5: dispatch queue, path leases, verify lock, comm
       return snap.jobs.find((j) => j.id === partnerJobRes.jobId)?.status === 'completed';
     }, 'partner job marked completed on turn settle');
 
-    assert.ok(leadCtrl.sentTexts.some((t) => t.includes('<partner_reply_to_lead')));
+    await waitForCondition(() => fx.controls.some((c) => c.request.artifact.partnerId === 'lead-orch' &&
+      c.sentTexts.some((text) => text.includes('<partner_reply_to_lead'))), 'explicit reply delivered to Lead');
+    const leadMessages = fx.controls.filter((c) => c.request.artifact.partnerId === 'lead-orch').flatMap((c) => c.sentTexts);
+    assert.equal(leadMessages.filter((t) => t.includes('<partner_reply_to_lead')).length, 1);
     assert.equal(
-      leadCtrl.sentTexts.some((t) => t.includes(`<dispatch_job_settled jobId="${String(partnerJobRes.jobId)}"`)),
+      leadMessages.some((t) => t.includes(`<dispatch_job_settled jobId="${String(partnerJobRes.jobId)}"`)),
       false,
       'Must not send duplicate dispatch_job_settled wake after reply_lead(completed)',
     );

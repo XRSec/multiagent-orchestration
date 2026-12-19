@@ -6,14 +6,14 @@
  */
 import { i18n } from '../../i18n/index.ts';
 import {
-  EFFORT_LEVELS,
   type CatalogModelEntry,
   type EffortLevel,
   type HarnessId,
   type SmartRouteSource,
   type UpsertSmartRouteInput,
 } from '../../types/index.ts';
-import { buildSourceKey, findMatchingCatalogEntry } from './smartRoutesModelHelpers.ts';
+import { findMatchingCatalogEntry, normalizeEffortStops, resolveRouteEffortLevels } from '../model-selector/smartRouteSelectorModel.ts';
+import { buildSourceKey } from './smartRoutesModelHelpers.ts';
 
 export {
   buildPartnerModelUpdateInput,
@@ -108,8 +108,6 @@ export function updateRouteSourceEffort(
   });
 }
 
-const DEFAULT_ROUTE_EFFORT_OPTIONS: readonly EffortLevel[] = ['low', 'medium', 'high', 'max'];
-
 export function formatRouteEffortLabel(level: EffortLevel): string {
   return i18n.t(`providers:routes.effort.${level}`);
 }
@@ -117,12 +115,11 @@ export function formatRouteEffortLabel(level: EffortLevel): string {
 export function resolveSourceEffortOptions(
   source: SmartRouteSource,
   catalog: readonly CatalogModelEntry[] = [],
+  options?: { readonly includeSaved?: boolean },
 ): EffortLevel[] {
-  const match = findMatchingCatalogEntry(source, catalog);
-  const base = match?.effortLevels && match.effortLevels.length > 0 ? match.effortLevels : DEFAULT_ROUTE_EFFORT_OPTIONS;
-  const set = new Set<EffortLevel>(base);
-  if (source.effortLevel) set.add(source.effortLevel);
-  return EFFORT_LEVELS.filter((lvl) => set.has(lvl));
+  const supported = resolveRouteEffortLevels(findMatchingCatalogEntry(source, catalog));
+  if (options?.includeSaved === false || !source.effortLevel) return supported;
+  return normalizeEffortStops([...supported, source.effortLevel]);
 }
 
 export function catalogEntryToRouteSource(entry: CatalogModelEntry): SmartRouteSource {

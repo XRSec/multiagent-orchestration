@@ -222,6 +222,8 @@
   },
   "search": {
     "noMatch": "无匹配",
+    "searchingShort": "搜索中…",
+    "errorShort": "搜索失败",
     "barAria": "会话内搜索",
     "inputPlaceholder": "搜索当前会话内容…",
     "inputAria": "搜索当前会话内容",
@@ -276,7 +278,9 @@
     "nonHttpWarn": "⚠️ 非 HTTP(S) 链接 ({{scheme}}){{hint}} · {{url}}",
     "openQuotedFile": "打开引用文件: {{location}}",
     "copyCodeAria": "复制代码块",
-    "copiedCheck": "✓ 已复制"
+    "copiedCheck": "✓ 已复制",
+    "expandCodeLines": "展开全部 ({{count}} 行)",
+    "collapseCode": "收起代码"
   },
   "workbenchLink": {
     "kindCompanion": "伴生理解",

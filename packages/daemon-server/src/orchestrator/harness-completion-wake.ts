@@ -4,6 +4,7 @@
  * Exports/Usage: Export HarnessCompletionWake, HarnessCompletionWakeOptions, and buildManagedHarnessWakePrompt.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../db/managed-harness-store.ts, ../db/sqlite-store.ts, ./session-pool.ts.
  */
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { ManagedHarnessRunRecord } from '../contracts.ts';
 import type { ManagedHarnessStore } from '../db/managed-harness-store.ts';
@@ -63,6 +64,10 @@ export function buildManagedHarnessWakePrompt(
   return lines.join('\n');
 }
 
+function wakeHarness(runtime: HarnessId | undefined, member: HarnessId | undefined, partner: HarnessId | undefined, fallback: HarnessId) {
+  return runtime ?? member ?? partner ?? fallback;
+}
+
 export class HarnessCompletionWake {
   readonly #opts: HarnessCompletionWakeOptions;
   readonly #inflight = new Set<Promise<boolean>>();
@@ -81,7 +86,8 @@ export class HarnessCompletionWake {
     if (!this.#opts.managedStore.claimCompletionNotification(run.runId)) {
       return Promise.resolve(false);
     }
-    const harness = member?.harness ?? conv.runtimeConfig?.harness ?? partner?.defaultHarness ?? run.harness;
+    const runtime = run.parentThreadId ? resolveScopedRuntimeConfig(this.#opts.store, conv.id, run.parentThreadId) : conv.runtimeConfig;
+    const harness = wakeHarness(runtime?.harness, member?.harness, partner?.defaultHarness, run.harness);
     const promptText = buildManagedHarnessWakePrompt(run, touchedFiles);
     const task = this.#dispatchWake({
       conversationId: conv.id,

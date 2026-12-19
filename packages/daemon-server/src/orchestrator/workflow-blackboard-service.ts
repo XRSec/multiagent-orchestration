@@ -144,6 +144,16 @@ export function createWorkflowRuntimeBridge(
   };
 }
 
+function resolveSourceGroup(store: DaemonSqliteStore, conversationId: string) {
+  const raw = store.getConversation(conversationId)?.meta?.sourceGroupId;
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+function projectionLimit(limit?: number) {
+  return typeof limit === 'number' && Number.isFinite(limit)
+    ? Math.max(1, Math.min(MAX_FILTERED_ENTRY_LIMIT, Math.floor(limit))) : DEFAULT_FILTERED_ENTRY_LIMIT;
+}
+
 export function syncSourceSessionDoneAffairsToParent(input: {
   readonly store: DaemonSqliteStore;
   readonly affairsStore: GroupAffairsStore;
@@ -153,9 +163,7 @@ export function syncSourceSessionDoneAffairsToParent(input: {
   readonly projectConv: (conversationId: string) => void;
 }): void {
   try {
-    const conv = input.store.getConversation(input.convId);
-    const rawSourceGroupId = conv?.meta?.sourceGroupId;
-    const sourceGroupId = typeof rawSourceGroupId === 'string' ? rawSourceGroupId.trim() : '';
+    const sourceGroupId = resolveSourceGroup(input.store, input.convId);
     if (!sourceGroupId || sourceGroupId === input.convId) return;
     const parentConv = input.store.getConversation(sourceGroupId);
     if (!parentConv || parentConv.trashedAt) return;
@@ -235,7 +243,7 @@ export class WorkflowBlackboardService implements DaemonWorkflowBlackboardFacade
     const targetConvId = resolveTargetConversationId(this.#store, input);
     const targetConv = this.#store.getConversation(targetConvId);
     const callerConvId = input.callerConversationId?.trim();
-    const callerCwd = input.callerCwd ?? (callerConvId ? this.#store.getConversation(callerConvId)?.cwd : undefined);
+    const callerCwd = input.callerCwd ?? resolveCallerCwd(this.#store, callerConvId);
     assertBoardReadScopeAllowed({
       targetConversationId: targetConvId,
       callerConversationId: callerConvId,
@@ -243,19 +251,16 @@ export class WorkflowBlackboardService implements DaemonWorkflowBlackboardFacade
       callerCwd: callerCwd ?? null,
       isMbotControlAuthorized: input.isMbotControlAuthorized,
     });
-    const limit =
-      typeof input.entryLimit === 'number' && Number.isFinite(input.entryLimit)
-        ? Math.max(1, Math.min(MAX_FILTERED_ENTRY_LIMIT, Math.floor(input.entryLimit)))
-        : DEFAULT_FILTERED_ENTRY_LIMIT;
+    const limit = projectionLimit(input.entryLimit);
     const entries = this.#blackboardStore
-      .listEntries(targetConvId, { archived: false, limit, order: 'desc' })
+      .listEntries(targetConvId, { threadId: input.threadId, archived: false, limit, order: 'desc' })
       .reverse()
       .map((entry) => buildProjectedEntry(entry));
     const wsRoot = targetConv?.cwd ?? input.cwd;
     const fullPayload: Record<string, unknown> = {
       conversationId: targetConvId,
       ...(targetConv?.cwd ? { cwd: targetConv.cwd } : {}),
-      leaseEpoch: this.#blackboardStore.getGroupLeaseEpoch(targetConvId),
+      leaseEpoch: this.#blackboardStore.getGroupLeaseEpoch(targetConvId, input.threadId),
       boardRevision: this.affairsStore.getBoardRevision(targetConvId),
       updatedAt: new Date().toISOString(),
       digests: {
@@ -264,7 +269,7 @@ export class WorkflowBlackboardService implements DaemonWorkflowBlackboardFacade
         group: this.#blackboardStore.listDigests({ scopeType: 'group', conversationId: targetConvId, status: 'active' }),
       },
       entries,
-      cursors: this.#blackboardStore.listCursors(targetConvId),
+      cursors: this.#blackboardStore.listCursors(targetConvId, input.threadId),
       affairs: this.affairsStore.listAffairs(targetConvId),
       workflow: this.workflowStore.getWorkflowSnapshot(targetConvId),
     };
@@ -346,4 +351,8 @@ export function wireWorkflowBlackboardService(input: {
   input.blackboardCoordinator.setWorkflowStore?.(service.workflowStore);
   input.runtimeMcpHost.setWorkflowBlackboard(service);
   return service;
+}
+
+function resolveCallerCwd(store: DaemonSqliteStore, callerId?: string) {
+  return callerId ? store.getConversation(callerId)?.cwd : undefined;
 }

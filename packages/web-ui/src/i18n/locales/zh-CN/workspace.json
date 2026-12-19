@@ -371,6 +371,16 @@
     "emptyNotice": "当前会话暂无子话题，悬停任意消息点击「开启话题」或使用右上角按钮创建。"
   },
   "btw": {
+    "allSessions": "全部追问 ({{count}})",
+    "newSession": "新建追问",
+    "untitled": "未命名追问",
+    "itemCount": "{{count}} 条",
+    "deleteSession": "删除追问「{{title}}」",
+    "confirmDelete": "确认删除",
+    "cancelDelete": "取消删除",
+    "backToDetail": "返回追问",
+    "sessionLimit": "已达 12 条上限，删除一条后可新建。",
+    "emptySessions": "暂无追问会话",
     "chipSummaryLabel": "总结当前进展",
     "chipSummaryPrompt": "请简要总结当前对话的核心进展与已达成结论。",
     "chipTodosLabel": "梳理未完成待办与风险",

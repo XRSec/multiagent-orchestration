@@ -30,7 +30,9 @@ import {
 } from './claude-session-helpers.ts';
 import { ClaudeSessionHandle } from './claude-session-handle.ts';
 
-export interface ClaudeCodeHarnessAdapterOptions {
+import type { ClaudeStallOptions } from './claude-turn-lifecycle.ts';
+
+export interface ClaudeCodeHarnessAdapterOptions extends ClaudeStallOptions {
   claudeCommand?: string;
   extraArgs?: string[];
   mcpLifecycleManager?: McpLifecycleManager;
@@ -74,6 +76,20 @@ function mergeLaunchEnv(
   return { ...(baseEnv ?? {}), ...(extraEnv ?? {}) };
 }
 
+function validateSessionArtifact(artifact: OpenPartnerSessionRequest['artifact']): void {
+  if (artifact.harness !== 'claude-code') {
+    throw new Error(`ClaudeCodeHarnessAdapter only supports harness "claude-code", received "${artifact.harness}"`);
+  }
+  if (artifact.snapshot.partnerId !== artifact.partnerId) {
+    throw new Error(`Artifact partnerId mismatch: "${artifact.partnerId}" vs snapshot "${artifact.snapshot.partnerId}"`);
+  }
+}
+
+function explicitClaudeModel(rawModel?: string): string | undefined {
+  const model = rawModel?.trim();
+  return model?.toLowerCase() === 'inherit' ? undefined : model || undefined;
+}
+
 function resolveLaunchRuntimeConfig(request: OpenPartnerSessionRequest): {
   model?: string;
   effortLevel?: EffortLevel;
@@ -82,7 +98,7 @@ function resolveLaunchRuntimeConfig(request: OpenPartnerSessionRequest): {
 } {
   const { manifest, harnessModel } = request.artifact;
   const rawModel = request.modelOverride ?? harnessModel ?? manifest?.defaultModel;
-  const model = rawModel ? rawModel.trim() || undefined : undefined;
+  const model = explicitClaudeModel(rawModel);
   const effortLevel = request.effortLevel ?? manifest?.defaultEffort;
   const ultracode = Boolean(request.ultracode ?? manifest?.ultracode);
   return { model, effortLevel, ultracode, env: mergeLaunchEnv(request.env, request.extraEnv) };
@@ -106,6 +122,7 @@ function buildClaudeLaunch(
     model,
     resumeSessionId: request.resumeExternalSessionId,
     forkSession: Boolean(request.resumeExternalSessionId && request.forkSession),
+    forkExternalSessionId: request.forkExternalSessionId,
     sessionName: request.sessionName,
     permissionMode: resolveClaudePermissionMode(request),
     effortLevel,
@@ -144,12 +161,7 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
 
   async openSession(request: OpenPartnerSessionRequest): Promise<HarnessSessionHandle> {
     const { artifact } = request;
-    if (artifact.harness !== 'claude-code') {
-      throw new Error(`ClaudeCodeHarnessAdapter only supports harness "claude-code", received "${artifact.harness}"`);
-    }
-    if (artifact.snapshot.partnerId !== artifact.partnerId) {
-      throw new Error(`Artifact partnerId mismatch: "${artifact.partnerId}" vs snapshot "${artifact.snapshot.partnerId}"`);
-    }
+    validateSessionArtifact(artifact);
     if (this.#options.openTransportSession) return this.#options.openTransportSession(request);
 
     const preparedMcp = await this.#mcpLifecycleManager.preparePartnerSession(artifact.snapshot, { warmupTimeoutMs: request.warmupTimeoutMs });
@@ -167,7 +179,9 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
       });
       return new ClaudeSessionHandle({
         sessionId: request.daemonSessionId ?? request.sessionId ?? randomUUID(),
-        externalSessionId: request.forkSession ? undefined : request.resumeExternalSessionId,
+        externalSessionId: request.forkSession ? request.forkExternalSessionId : request.resumeExternalSessionId,
+        turnStallMs: this.#options.turnStallMs, turnStallSliceMs: this.#options.turnStallSliceMs,
+        turnStallSuspendGapMs: this.#options.turnStallSuspendGapMs, turnStallClock: this.#options.turnStallClock,
         cwd: request.cwd,
         snapshot: artifact.snapshot,
         transport,

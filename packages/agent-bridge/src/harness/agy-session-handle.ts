@@ -10,7 +10,7 @@ import type {
   ForkExternalSessionRequest, ForkExternalSessionResult, HarnessLaunchCommand,
   HarnessSessionHandle, ImageAttachment, NormalizedToolCall, NormalizedTurnEvent, PartnerRuntimeSnapshot,
   PermissionPolicy, PermissionResponseInput, PreparedMcpGatewaySession, SessionRunState, SessionRuntimeConfigPatch,
-  SteerFallbackReason, TurnUsageMetrics,
+  TurnUsageMetrics,
 } from '../contracts.ts';
 import { SessionEventReplayLog, type NormalizedTurnEventInput } from '../daemon/session-supervisor.ts';
 import { AcpPermissionGate } from './acp-permission-gate.ts';
@@ -39,6 +39,10 @@ import {
 } from './agy-silent-stop-guard.ts';
 import { AgySubagentTracker } from './agy-subagent-tracker.ts';
 import {
+  isSteerBoundaryOpen, runPreSendSteerGuard,
+  type SteerBoundaryOutcome, type SteerBoundarySnapshot, type SteerPreSendPrepHook,
+} from './steer-input-boundary.ts';
+import {
   TurnStallWatchdog, createTurnStallTimeoutError,
   type TurnStallClock, type TurnStallDiagnostics,
 } from './turn-stall-watchdog.ts';
@@ -60,6 +64,7 @@ export interface AgySessionInit {
   launchCommand?: HarnessLaunchCommand; turnStallMs?: number; turnStallSliceMs?: number;
   turnStallSuspendGapMs?: number; turnStallClock?: TurnStallClock; notificationDrainMs?: number;
   promptRetryDelaysMs?: readonly number[];
+  prepareSteer?: SteerPreSendPrepHook;
 }
 
 export class AgySessionHandle implements HarnessSessionHandle {
@@ -165,21 +170,32 @@ export class AgySessionHandle implements HarnessSessionHandle {
     return { turnId };
   }
 
-  async steer(input: { text: string; attachments?: readonly ImageAttachment[] }): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
-    if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot steer closed session "${this.sessionId}"`);
-    const turnId = this.#activeTurnId ?? 'session';
-    if (this.#state !== 'running' || this.#pendingPromptCount === 0) {
-      const reason: SteerFallbackReason = 'INPUT_BOUNDARY_BUSY';
-      this.#emit({ turnId, kind: 'steer_applied', text: input.text, outcome: 'fallback_queued', reason });
-      return { outcome: 'fallback_queued', reason };
-    }
-    return dispatchConcurrentAcpSteer({
-      transport: this.#init.transport, externalSessionId: this.externalSessionId, turnId, text: input.text, attachments: input.attachments,
-      onStart: () => { this.#pendingPromptCount += 1; this.#stallWatchdog.recordActivity(); },
-      onSuccess: (res) => this.#onPromptSuccess(turnId, res),
-      onImmediateFailure: () => { this.#pendingPromptCount = Math.max(0, this.#pendingPromptCount - 1); if (this.#pendingPromptCount === 0) this.#finalizeTurn(turnId); },
-      onAsyncFailure: (err) => this.#onPromptFailure(turnId, err),
-      emitSteer: (outcome, reason) => this.#emit({ turnId, kind: 'steer_applied', text: input.text, outcome, ...(reason ? { reason } : {}) }),
+  #readSteerSnapshot(): SteerBoundarySnapshot {
+    return {
+      closed: this.#state === 'closed' || Boolean(this.#closePromise),
+      state: this.#state,
+      activeTurnId: this.#activeTurnId,
+      pendingPromptCount: this.#pendingPromptCount,
+      hasPendingGate: this.#permissionGate.hasPending,
+    };
+  }
+
+  async steer(input: { text: string; attachments?: readonly ImageAttachment[] }): Promise<SteerBoundaryOutcome> {
+    return runPreSendSteerGuard({
+      sessionId: this.sessionId,
+      readSnapshot: () => this.#readSteerSnapshot(),
+      prepare: () => this.#init.prepareSteer?.(input),
+      submitPrepared: (_prepared, turnId) =>
+        dispatchConcurrentAcpSteer({
+          transport: this.#init.transport, externalSessionId: this.externalSessionId, turnId, text: input.text, attachments: input.attachments,
+          canSubmit: () => isSteerBoundaryOpen(this.#readSteerSnapshot(), turnId),
+          onStart: () => { this.#pendingPromptCount += 1; this.#stallWatchdog.recordActivity(); },
+          onSuccess: (res) => this.#onPromptSuccess(turnId, res),
+          onImmediateFailure: () => { this.#pendingPromptCount = Math.max(0, this.#pendingPromptCount - 1); if (this.#pendingPromptCount === 0) this.#finalizeTurn(turnId); },
+          onAsyncFailure: (err) => this.#onPromptFailure(turnId, err),
+          emitSteer: (outcome, reason) => this.#emit({ turnId, kind: 'steer_applied', text: input.text, outcome, ...(reason ? { reason } : {}) }),
+        }),
+      emitBusyFallback: (turnId) => this.#emit({ turnId, kind: 'steer_applied', text: input.text, outcome: 'fallback_queued', reason: 'INPUT_BOUNDARY_BUSY' }),
     });
   }
 

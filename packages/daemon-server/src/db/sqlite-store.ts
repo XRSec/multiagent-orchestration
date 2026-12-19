@@ -22,8 +22,9 @@ import { buildPartnerConfigJson, UPSERT_PARTNER_SQL } from './partner-avatar-col
 import {
   asNumber, asOptString, initializeDatabase, mapConversationBase, mapHandoffRow, mapMemberRow,
   mapMessageRow, mapPartnerRow, mapPermissionTicketRow, mapRoutineRow, mapScopeSessionRow,
-  mapStreamEventRow, mapThreadRow, parseJson, serializeLaunchCommand, type SqlRow,
+  mapStreamEventRow, parseJson, serializeLaunchCommand, type SqlRow,
 } from './schema.ts';
+import { initializeThreadRuntimeConfigs, mapThreadWithRuntime, THREAD_WITH_RUNTIME_SQL } from './thread-runtime-config-store.ts';
 import { runWalCheckpoint, shrinkSqliteMemory, withImmediateTransaction, type WalCheckpointMode } from './sqlite-maintenance.ts';
 
 export function buildScopeKey(conversationId: string, threadId: string | null | undefined, partnerId: string): string {
@@ -38,6 +39,7 @@ export class DaemonSqliteStore {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
     initializeDatabase(this.db);
+    initializeThreadRuntimeConfigs(this.db);
   }
 
   get database(): DatabaseSync {
@@ -153,7 +155,7 @@ export class DaemonSqliteStore {
       if (!exists) throw new Error(`Conversation not found: ${conversationId}`);
       for (const table of [
         'permission_tickets', 'task_handoffs', 'partner_thread_sessions', 'messages',
-        'threads', 'conversation_runtime_configs', 'session_imports', 'routines', 'conversation_members',
+        'thread_runtime_configs', 'threads', 'conversation_runtime_configs', 'session_imports', 'routines', 'conversation_members',
       ]) {
         this.db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
       }
@@ -236,11 +238,11 @@ export class DaemonSqliteStore {
   }
 
   getThread(threadId: string): TopicThreadRecord | undefined {
-    return this.queryOne('SELECT * FROM threads WHERE id = ?', mapThreadRow, threadId);
+    return this.queryOne(`${THREAD_WITH_RUNTIME_SQL} WHERE t.id = ?`, mapThreadWithRuntime, threadId);
   }
 
   listThreads(conversationId: string): TopicThreadRecord[] {
-    return this.queryAll('SELECT * FROM threads WHERE conversation_id = ? ORDER BY created_at ASC', mapThreadRow, conversationId);
+    return this.queryAll(`${THREAD_WITH_RUNTIME_SQL} WHERE t.conversation_id = ? ORDER BY t.created_at ASC`, mapThreadWithRuntime, conversationId);
   }
 
   upsertPartnerScopeSession(record: Omit<PartnerScopeSessionRecord, 'scopeKey'> & { scopeKey?: string }): PartnerScopeSessionRecord {
@@ -270,6 +272,12 @@ export class DaemonSqliteStore {
     return conversationId ? this.queryAll(sql, mapScopeSessionRow, conversationId) : this.queryAll(sql, mapScopeSessionRow);
   }
 
+  private requireMessageThread(conversationId: string, threadId?: string | null) {
+    if (threadId == null) return null;
+    if (this.getThread(threadId)?.conversationId !== conversationId) throw new Error(`Thread ${threadId} does not belong to conversation ${conversationId}`);
+    return threadId;
+  }
+
   // Messages (Main Chat vs Thread Hard-Isolated)
   appendMessage(input: {
     id?: string; streamSeq: number; conversationId: string; threadId?: string | null;
@@ -281,13 +289,7 @@ export class DaemonSqliteStore {
         const existing = this.getMessageByClientMsgId(input.conversationId, input.clientMsgId);
         if (existing) return { message: existing, deduplicated: true };
       }
-      const threadId = input.threadId ?? null;
-      if (threadId !== null) {
-        const thread = this.getThread(threadId);
-        if (!thread || thread.conversationId !== input.conversationId) {
-          throw new Error(`Thread ${threadId} does not belong to conversation ${input.conversationId}`);
-        }
-      }
+      const threadId = this.requireMessageThread(input.conversationId, input.threadId);
       const id = input.id ?? `msg_${randomUUID()}`;
       const createdAt = input.createdAt ?? new Date().toISOString();
       const mentions = input.mentions ?? [];
@@ -320,9 +322,8 @@ export class DaemonSqliteStore {
     return this.queryOne('SELECT * FROM messages WHERE conversation_id = ? AND client_msg_id = ?', mapMessageRow, conversationId, clientMsgId);
   }
 
-  listMessagesPage(input: ListMessagesInput): MessagesPageResult {
+  private messagePageQuery(input: ListMessagesInput) {
     const threadId = input.threadId ?? null;
-    const limit = Math.max(1, Math.min(input.limit ?? 200, 1000));
     const args: SQLInputValue[] = threadId === null ? [input.conversationId] : [input.conversationId, threadId];
     const clauses = ['conversation_id = ?', threadId === null ? 'thread_id IS NULL' : 'thread_id = ?'];
     const reverseMode = input.beforeRowId !== undefined || input.latest === true;
@@ -330,6 +331,12 @@ export class DaemonSqliteStore {
     const effectiveAfter = input.afterRowId ?? (reverseMode ? undefined : 0);
     if (effectiveAfter !== undefined) { clauses.push('row_id > ?'); args.push(effectiveAfter); }
     const order = reverseMode ? 'DESC' : 'ASC';
+    return { clauses, args, order, reverseMode };
+  }
+
+  listMessagesPage(input: ListMessagesInput): MessagesPageResult {
+    const { clauses, args, order, reverseMode } = this.messagePageQuery(input);
+    const limit = Math.max(1, Math.min(input.limit ?? 200, 1000));
     const rows = this.queryAll(
       `SELECT * FROM messages WHERE ${clauses.join(' AND ')} ORDER BY row_id ${order} LIMIT ?`,
       mapMessageRow, ...args, limit + 1,
@@ -438,14 +445,17 @@ export class DaemonSqliteStore {
   getRoutine(routineId: string): RoutineRecord | undefined { return this.queryOne('SELECT * FROM routines WHERE id = ?', mapRoutineRow, routineId); }
   listRoutines(): RoutineRecord[] { return this.queryAll('SELECT * FROM routines ORDER BY created_at ASC', mapRoutineRow); }
 
-  updateRoutine(routineId: string, patch: UpdateRoutineInput & { updatedAt?: string }): RoutineRecord {
-    const existing = this.getRoutine(routineId);
-    if (!existing) throw new Error(`Routine not found: ${routineId}`);
-    const next: RoutineRecord = {
+  private mergeRoutine(existing: RoutineRecord, patch: UpdateRoutineInput & { updatedAt?: string }): RoutineRecord {
+    return {
       ...existing, ...patch,
       partnerId: patch.partnerId ?? existing.partnerId, conversationId: patch.conversationId ?? existing.conversationId,
       threadId: patch.threadId !== undefined ? patch.threadId : existing.threadId, updatedAt: patch.updatedAt ?? new Date().toISOString(),
     };
+  }
+  updateRoutine(routineId: string, patch: UpdateRoutineInput & { updatedAt?: string }): RoutineRecord {
+    const existing = this.getRoutine(routineId);
+    if (!existing) throw new Error(`Routine not found: ${routineId}`);
+    const next = this.mergeRoutine(existing, patch);
     this.db.prepare(
       `UPDATE routines SET name = ?, partner_id = ?, harness = ?, conversation_id = ?, thread_id = ?, prompt = ?,
          schedule_kind = ?, interval_ms = ?, cron_expr = ?, enabled = ?, persistent_session = ?,

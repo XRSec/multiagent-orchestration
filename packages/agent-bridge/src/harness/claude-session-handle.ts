@@ -6,65 +6,31 @@
  */
 import { randomUUID } from 'node:crypto';
 import type {
-  DaemonSessionStateSnapshot,
-  EffortLevel,
-  HarnessLaunchCommand,
-  HarnessSessionHandle,
-  ImageAttachment,
-  NormalizedToolCall,
-  NormalizedTurnEvent,
-  PartnerRuntimeSnapshot,
-  PermissionPolicy,
-  PermissionResponseInput,
-  PreparedMcpGatewaySession,
-  SessionRunState,
-  SessionRuntimeConfigPatch,
-  SteerFallbackReason,
-  TurnUsageMetrics,
+  DaemonSessionStateSnapshot, EffortLevel, HarnessLaunchCommand, HarnessSessionHandle,
+  ImageAttachment, NormalizedToolCall, NormalizedTurnEvent, PartnerRuntimeSnapshot,
+  PermissionPolicy, PermissionResponseInput, PreparedMcpGatewaySession,
+  SessionRunState, SessionRuntimeConfigPatch, SteerFallbackReason, TurnUsageMetrics,
 } from '../contracts.ts';
 import { SessionEventReplayLog, type NormalizedTurnEventInput } from '../daemon/session-supervisor.ts';
 import type { McpToolResultBucket } from '../gateway/index.ts';
 import {
-  buildControlDecisionEnvelope,
-  buildUserPromptEnvelope,
-  mapPermissionModeToClaudeWire,
-  type ClaudeStreamTransport,
-  type ClaudeTransportCloseInfo,
+  buildControlDecisionEnvelope, buildUserPromptEnvelope,
+  type ClaudeStreamTransport, type ClaudeTransportCloseInfo,
 } from './claude-code-stdio-transport.ts';
 import {
-  CLAUDE_PERMISSION_OPTIONS,
-  MAX_TRACKED_TOOL_CALLS,
-  asRecord,
-  buildClaudeFlagSettingsPatch,
-  buildClaudeToolCall,
-  buildClaudeToolResultUpdate,
-  extractClaudeTurnUsage,
-  extractStructuredPermissionQuestions,
-  extractTurnError,
-  isInteractiveUserQuestionToolName,
-  loadWorkspaceCharter,
-  mergePermissionAnswersIntoInput,
-  readString,
-  type DistributiveEventPayload,
-  type PendingClaudePermission,
+  CLAUDE_PERMISSION_OPTIONS, ClaudeTurnTextTracker, MAX_TRACKED_TOOL_CALLS, asRecord,
+  buildClaudeToolCall, buildClaudeToolResultUpdate, extractClaudeTurnUsage,
+  extractTurnError, hasToolUseAfterIndex,
+  loadWorkspaceCharter, mergePermissionAnswersIntoInput, readString,
+  type DistributiveEventPayload, type PendingClaudePermission,
 } from './claude-session-helpers.ts';
+import { messageBlocks, permissionChoice, toolRequestFields, transportExitMessage, validateOption } from './claude-frame-fields.ts';
+import { resolveClaudeResultUsage } from './claude-result-usage.ts';
 import { ClaudeSubagentTracker } from './claude-subagent-tracker.ts';
+import { runPreSendSteerGuard, type SteerBoundaryOutcome, type SteerPreSendPrepHook } from './steer-input-boundary.ts';
+import { createClaudeWatchdog, isClaudeActivity, isSessionControlFrame, isSpontaneousOutput, sendClaudeSettings, type ClaudeSessionInit } from './claude-turn-lifecycle.ts';
 
-export interface ClaudeSessionInit {
-  sessionId: string;
-  externalSessionId?: string;
-  cwd: string;
-  snapshot: PartnerRuntimeSnapshot;
-  transport: ClaudeStreamTransport;
-  preparedMcp: PreparedMcpGatewaySession;
-  replayLog: SessionEventReplayLog;
-  allowedServerNames: string[];
-  resultBucket?: McpToolResultBucket;
-  permissionPolicy: PermissionPolicy;
-  ultracode: boolean;
-  effortLevel?: EffortLevel;
-  launchCommand?: HarnessLaunchCommand;
-}
+export type { ClaudeSessionInit } from './claude-turn-lifecycle.ts';
 
 export class ClaudeSessionHandle implements HarnessSessionHandle {
   readonly sessionId: string;
@@ -75,10 +41,12 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
   externalSessionId?: string;
   #state: SessionRunState = 'idle';
   #activeTurnId?: string;
-  #pendingPromptCount = 0;
+  #wireTurnId?: string;
+  readonly #watchdog: ReturnType<typeof createClaudeWatchdog>;
   #controlSeq = 0;
   #streamedTextForMessage = false;
   #streamedThinkingForMessage = false;
+  #primaryModel?: string;
   #latestTurnUsage?: TurnUsageMetrics;
   #permissionPolicy: PermissionPolicy;
   #ultracode: boolean;
@@ -95,8 +63,11 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
   readonly #allowedServerNames: string[];
   readonly #resultBucket?: McpToolResultBucket;
   readonly #subagentTracker: ClaudeSubagentTracker;
+  readonly #turnTextTracker = new ClaudeTurnTextTracker();
   readonly #toolCalls = new Map<string, NormalizedToolCall>();
   readonly #pendingPermissions = new Map<string, PendingClaudePermission>();
+  #inFlightPermissionCount = 0;
+  readonly #prepareSteer?: SteerPreSendPrepHook;
   readonly #unsubscribeFrame: () => void;
   readonly #unsubscribeClose: () => void;
 
@@ -116,18 +87,23 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     this.#permissionPolicy = init.permissionPolicy;
     this.#ultracode = init.ultracode;
     this.#effortLevel = init.effortLevel;
+    this.#prepareSteer = init.prepareSteer;
     this.#charterInjected = Boolean(init.externalSessionId);
     this.#updatedAt = new Date().toISOString();
+    this.#watchdog = createClaudeWatchdog(init, () => this.#pendingPermissions.size > 0, (message) => {
+      const id = this.#activeTurnId;
+      if (!id) return;
+      this.#failActiveTurn(id, 'TURN_STALLED', message);
+      void this.#interrupt().catch(() => {});
+    });
     this.#unsubscribeFrame = this.#transport.onFrame((frame) => this.#handleFrame(frame));
     this.#unsubscribeClose = this.#transport.onClose((info) => this.#handleTransportClose(info));
   }
 
   getState(): DaemonSessionStateSnapshot {
     return {
-      sessionId: this.sessionId,
-      partnerId: this.partnerId,
-      harness: this.harness,
-      cwd: this.#cwd,
+      sessionId: this.sessionId, partnerId: this.partnerId,
+      harness: this.harness, cwd: this.#cwd,
       state: this.#state,
       ...(this.#activeTurnId !== undefined ? { activeTurnId: this.#activeTurnId } : {}),
       latestSeq: this.#replayLog.latestSeq,
@@ -137,26 +113,27 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     };
   }
 
-  async sendPrompt(input: {
-    turnId?: string;
-    text: string;
-    attachments?: readonly ImageAttachment[];
-  }): Promise<{ turnId: string }> {
-    if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot send prompt to closed session "${this.sessionId}"`);
-    if (this.#state === 'running' || this.#pendingPromptCount > 0) throw new Error(`Session "${this.sessionId}" already has an active turn`);
-    const turnId = input.turnId ?? randomUUID();
+  #beginTurn(turnId: string, promptText: string, wireTurnId?: string) {
     this.#state = 'running';
     this.#activeTurnId = turnId;
-    this.#pendingPromptCount = 1;
     this.#streamedTextForMessage = false;
     this.#streamedThinkingForMessage = false;
     this.#latestTurnUsage = undefined;
-    this.#emit({ turnId, kind: 'turn_started', promptText: input.text });
+    this.#turnTextTracker.reset();
+    this.#wireTurnId = wireTurnId;
+    this.#watchdog.start();
+    this.#emit({ turnId, kind: 'turn_started', promptText });
+  }
 
+  async sendPrompt(input: { turnId?: string; text: string; attachments?: readonly ImageAttachment[] }): Promise<{ turnId: string }> {
+    if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot send prompt to closed session "${this.sessionId}"`);
+    if (this.#state === 'running') throw new Error(`Session "${this.sessionId}" already has an active turn`);
+    const turnId = input.turnId ?? randomUUID();
     const turnDone = new Promise<void>((resolve, reject) => {
       this.#turnResolve = resolve;
       this.#turnReject = reject;
     });
+    this.#beginTurn(turnId, input.text);
     const promptText = this.#consumeWorkspaceCharter(input.text);
     this.#transport.send(buildUserPromptEnvelope(promptText, input.attachments)).catch((err) => {
       this.#failActiveTurn(turnId, 'SEND_FAILED', err instanceof Error ? err.message : String(err));
@@ -165,23 +142,31 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     return { turnId };
   }
 
-  async steer(input: {
-    text: string;
-    attachments?: readonly ImageAttachment[];
-  }): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
-    if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot steer closed session "${this.sessionId}"`);
-    const turnId = this.#activeTurnId ?? 'session';
-    if (this.#state !== 'running' || this.#pendingPromptCount === 0) {
-      const reason: SteerFallbackReason = 'INPUT_BOUNDARY_BUSY';
-      this.#emit({ turnId, kind: 'steer_applied', text: input.text, outcome: 'fallback_queued', reason });
-      return { outcome: 'fallback_queued', reason };
-    }
-    this.#pendingPromptCount += 1;
+  async steer(input: { text: string; attachments?: readonly ImageAttachment[] }): Promise<SteerBoundaryOutcome> {
+    return runPreSendSteerGuard({
+      sessionId: this.sessionId,
+      readSnapshot: () => ({
+        closed: this.#state === 'closed' || Boolean(this.#closePromise),
+        state: this.#state,
+        activeTurnId: this.#activeTurnId,
+        pendingPromptCount: this.#activeTurnId ? 1 : 0,
+        hasPendingGate: this.#pendingPermissions.size > 0 || this.#inFlightPermissionCount > 0,
+      }),
+      prepare: () => this.#prepareSteer?.(input),
+      submitPrepared: (_prepared, turnId) => this.#submitClaudeSteer(input, turnId),
+      emitBusyFallback: (turnId) => this.#emit({ turnId, kind: 'steer_applied', text: input.text, outcome: 'fallback_queued', reason: 'INPUT_BOUNDARY_BUSY' }),
+    });
+  }
+
+  async #submitClaudeSteer(
+    input: { text: string; attachments?: readonly ImageAttachment[] },
+    turnId: string,
+  ): Promise<SteerBoundaryOutcome> {
+    // Claude Code CLI merges mid-turn stdin steer frames into the active turn (single result frame).
     const promptText = this.#consumeWorkspaceCharter(input.text);
     try {
       await this.#transport.send(buildUserPromptEnvelope(promptText, input.attachments));
     } catch {
-      this.#pendingPromptCount = Math.max(0, this.#pendingPromptCount - 1);
       const reason: SteerFallbackReason = 'STEER_UNSUPPORTED';
       this.#emit({ turnId, kind: 'steer_applied', text: input.text, outcome: 'fallback_queued', reason });
       return { outcome: 'fallback_queued', reason };
@@ -194,18 +179,21 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     if (this.#state === 'closed' || this.#closePromise) throw new Error(`Cannot respond to permission on closed session "${this.sessionId}"`);
     const pending = this.#pendingPermissions.get(input.requestId);
     if (!pending) throw new Error(`Unknown or already resolved permission request "${input.requestId}"`);
-    if (!input.cancelled && input.optionId && input.optionId !== 'allow' && input.optionId !== 'deny') {
-      throw new Error(`Invalid permission optionId "${input.optionId}" for request "${input.requestId}"`);
-    }
+    validateOption(input);
+    this.#watchdog.recordActivity();
     this.#pendingPermissions.delete(input.requestId);
     const turnId = this.#activeTurnId ?? 'session';
-    const hasAnswers = Boolean(input.answers && Object.keys(input.answers).length > 0) || Boolean(readString(input.customText));
-    const effectiveOptionId = input.optionId ?? (!input.cancelled && hasAnswers ? 'allow' : undefined);
-    const isCancelled = Boolean(input.cancelled) || !effectiveOptionId;
+    const { effectiveOptionId, isCancelled } = permissionChoice(input);
     this.#emit({ turnId, kind: 'permission_resolved', requestId: input.requestId, outcome: isCancelled ? 'cancelled' : 'selected', ...(isCancelled ? {} : { optionId: effectiveOptionId }) });
     const allow = !isCancelled && effectiveOptionId === 'allow';
     const updatedInput = allow ? mergePermissionAnswersIntoInput(pending.originalInput, input.answers, input.customText) : pending.originalInput;
-    await this.#transport.send(buildControlDecisionEnvelope(pending.cliRequestId, allow, updatedInput, pending.toolUseID));
+    this.#inFlightPermissionCount += 1;
+    try {
+      await this.#transport.send(buildControlDecisionEnvelope(pending.cliRequestId, allow, updatedInput, pending.toolUseID));
+    } finally {
+      this.#inFlightPermissionCount = Math.max(0, this.#inFlightPermissionCount - 1);
+      if (turnId === this.#activeTurnId) this.#watchdog.recordActivity();
+    }
   }
 
   async updateSessionConfig(patch: SessionRuntimeConfigPatch): Promise<void> {
@@ -215,34 +203,16 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     if (patch.ultracode !== undefined) this.#ultracode = patch.ultracode;
     if (patch.effortLevel !== undefined) this.#effortLevel = patch.effortLevel;
 
-    const flagSettings = buildClaudeFlagSettingsPatch({ nextUltracode: this.#ultracode, patch });
-    if (flagSettings) {
-      await this.#transport.send({
-        type: 'control_request',
-        request_id: randomUUID(),
-        request: { subtype: 'apply_flag_settings', settings: flagSettings },
-      });
-    }
-    if (patch.model !== undefined && patch.model.trim()) {
-      await this.#transport.send({
-        type: 'control_request',
-        request_id: randomUUID(),
-        request: { subtype: 'set_model', model: patch.model.trim() },
-      });
-    }
-    if (patch.permissionMode !== undefined) {
-      this.#permissionPolicy = patch.permissionMode === 'bypass' ? 'auto-allow' : 'ask';
-      await this.#transport.send({
-        type: 'control_request',
-        request_id: randomUUID(),
-        request: { subtype: 'set_permission_mode', mode: mapPermissionModeToClaudeWire(patch.permissionMode) },
-      });
-    }
+    await sendClaudeSettings(this.#transport, this.#ultracode, patch);
+    if (patch.permissionMode !== undefined) this.#permissionPolicy = patch.permissionMode === 'bypass' ? 'auto-allow' : 'ask';
     this.#updatedAt = new Date().toISOString();
   }
 
   async abort(): Promise<void> {
-    if (this.#state !== 'running') return;
+    if (this.#state === 'running') await this.#interrupt();
+  }
+
+  async #interrupt() {
     await this.#transport.send({
       type: 'control_request',
       request_id: `ctrl-${++this.#controlSeq}`,
@@ -252,10 +222,11 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
 
   close(): Promise<void> {
     if (this.#closePromise) return this.#closePromise;
+    this.#watchdog.stop();
     this.#state = 'closed';
     const turnId = this.#activeTurnId ?? 'session';
     this.#activeTurnId = undefined;
-    this.#pendingPromptCount = 0;
+    this.#turnTextTracker.reset();
     this.#updatedAt = new Date().toISOString();
     this.#cancelAllPendingPermissions(turnId);
     this.#unsubscribeFrame();
@@ -292,14 +263,24 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
   }
 
   #handleFrame(frame: Record<string, unknown>): void {
+    if (this.#state === 'closed' || this.#closePromise) return;
+    if (this.#state === 'idle' && isSpontaneousOutput(frame)) {
+      this.#beginTurn(`bg-${randomUUID()}`, '', readString(frame.turn_id) ?? readString(frame.turnId));
+    }
+    if (isClaudeActivity(frame)) this.#watchdog.recordActivity();
+    if (this.#state === 'running' || isSessionControlFrame(frame)) this.#dispatchFrame(frame);
+  }
+
+  #dispatchFrame(frame: Record<string, unknown>): void {
     if (frame.type === 'system' && frame.subtype === 'init') {
       const id = readString(frame.session_id);
       if (id) this.externalSessionId = id;
+      this.#primaryModel = readString(frame.model);
     } else if (frame.type === 'stream_event') this.#handleStreamEventFrame(frame);
     else if (frame.type === 'assistant') this.#handleAssistantFrame(frame);
     else if (frame.type === 'user') this.#handleUserFrame(frame);
     else if (frame.type === 'control_request') this.#handleControlRequestFrame(frame);
-    else if (frame.type === 'result') this.#handleResultFrame(frame);
+    else if (frame.type === 'result' && !frame.parent_tool_use_id) this.#handleResultFrame(frame);
   }
 
   #emitSubagentUpdate(turnId: string, updated: NormalizedToolCall | undefined): void {
@@ -323,10 +304,13 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
       return;
     }
     if (event.type !== 'content_block_delta') return;
-    const delta = asRecord(event.delta);
+    this.#emitStreamDelta(turnId, asRecord(event.delta));
+  }
+
+  #emitStreamDelta(turnId: string, delta?: Record<string, unknown>): void {
     if (delta?.type === 'text_delta' && typeof delta.text === 'string' && delta.text.length > 0) {
       this.#streamedTextForMessage = true;
-      this.#emit({ turnId, kind: 'text_delta', delta: delta.text });
+      this.#emit({ turnId, kind: 'text_delta', delta: delta.text, segmentIndex: this.#turnTextTracker.recordText(delta.text) });
     } else if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string' && delta.thinking.length > 0) {
       this.#streamedThinkingForMessage = true;
       this.#emit({ turnId, kind: 'thinking_delta', delta: delta.thinking });
@@ -343,20 +327,25 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     }
     const assistantUsage = extractClaudeTurnUsage(frame);
     if (assistantUsage) this.#latestTurnUsage = assistantUsage;
-    const rawContent = asRecord(frame.message)?.content;
-    const content = Array.isArray(rawContent) ? rawContent : [];
+    this.#primaryModel = readString(asRecord(frame.message)?.model) ?? this.#primaryModel;
+    const content = messageBlocks(frame);
+    this.#handleAssistantBlocks(turnId, now, content);
+  }
+
+  #handleAssistantBlocks(turnId: string, now: string, content: unknown[]): void {
     let sawText = false;
     let sawThinking = false;
-    for (const rawBlock of content) {
-      const block = asRecord(rawBlock);
+    for (let i = 0; i < content.length; i += 1) {
+      const block = asRecord(content[i]);
       if (!block) continue;
       if (block.type === 'text' && typeof block.text === 'string') {
         sawText = true;
-        if (!this.#streamedTextForMessage && block.text.length > 0) this.#emit({ turnId, kind: 'text_delta', delta: block.text });
+        this.#emitAssistantText(turnId, block.text, content, i);
       } else if (block.type === 'thinking' && typeof block.thinking === 'string') {
         sawThinking = true;
-        if (!this.#streamedThinkingForMessage && block.thinking.length > 0) this.#emit({ turnId, kind: 'thinking_delta', delta: block.thinking });
+        this.#emitAssistantThinking(turnId, block.thinking);
       } else if (block.type === 'tool_use') {
+        this.#turnTextTracker.recordToolCall();
         const call = this.#subagentTracker.onRootToolCall(buildClaudeToolCall(block, this.#allowedServerNames), now);
         this.#cacheToolCall(call);
         this.#emit({ turnId, kind: 'tool_call', call });
@@ -364,6 +353,16 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     }
     if (sawText) this.#streamedTextForMessage = false;
     if (sawThinking) this.#streamedThinkingForMessage = false;
+  }
+
+  #emitAssistantThinking(turnId: string, delta: string): void {
+    if (!this.#streamedThinkingForMessage && delta.length > 0) this.#emit({ turnId, kind: 'thinking_delta', delta });
+  }
+
+  #emitAssistantText(turnId: string, text: string, content: unknown[], index: number): void {
+    if (this.#streamedTextForMessage || !text.length) return;
+    const segmentIndex = this.#turnTextTracker.recordText(text);
+    this.#emit({ turnId, kind: 'text_delta', delta: text, segmentIndex, ...(hasToolUseAfterIndex(content, index) ? { textPhase: 'progress' as const } : {}) });
   }
 
   #handleUserFrame(frame: Record<string, unknown>): void {
@@ -376,8 +375,7 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     }
     const assistantUsage = extractClaudeTurnUsage(frame);
     if (assistantUsage) this.#latestTurnUsage = assistantUsage;
-    const rawContent = asRecord(frame.message)?.content;
-    const content = Array.isArray(rawContent) ? rawContent : [];
+    const content = messageBlocks(frame);
     for (const rawBlock of content) {
       const block = asRecord(rawBlock);
       const toolUseId = block?.type === 'tool_result' ? readString(block.tool_use_id) : undefined;
@@ -392,64 +390,68 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
     }
   }
 
+  #canAutoAllow(isUserQuestion: boolean): boolean { return this.#permissionPolicy === 'auto-allow' && !isUserQuestion; }
   #handleControlRequestFrame(frame: Record<string, unknown>): void {
     const req = asRecord(frame.request);
-    if (!req || req.subtype !== 'can_use_tool') return;
+    if (req?.subtype !== 'can_use_tool') return;
     const cliRequestId = readString(frame.request_id) ?? randomUUID();
     const requestId = !this.#pendingPermissions.has(cliRequestId) ? cliRequestId : randomUUID();
-    const toolName = readString(req.tool_name) ?? readString(req.toolName) ?? 'unknown_tool';
-    const originalInput = asRecord(req.input) ?? {};
-    const toolUseID = readString(req.tool_use_id) ?? readString(req.toolUseID);
+    const { toolName, originalInput, toolUseID, summary, isUserQuestion, ...questionFields } = toolRequestFields(req);
     const turnId = this.#activeTurnId ?? 'session';
-    const summary = Object.keys(originalInput).length === 0 ? toolName : `${toolName} ${JSON.stringify(originalInput).slice(0, 120)}`;
-
     const isClosed = this.#state === 'closed' || Boolean(this.#closePromise);
-    const isUserQuestion = isInteractiveUserQuestionToolName(toolName);
-    const questions = isUserQuestion ? extractStructuredPermissionQuestions(originalInput) : undefined;
-    const autoResolved = isClosed || (this.#permissionPolicy === 'auto-allow' && !isUserQuestion);
-    this.#emit({ turnId, kind: 'permission_requested', requestId, toolName, summary, options: CLAUDE_PERMISSION_OPTIONS, ...(questions?.length ? { questions } : {}), ...(autoResolved ? { autoResolved: true } : {}) });
+    const autoResolved = isClosed || this.#canAutoAllow(isUserQuestion);
+    this.#emit({ turnId, kind: 'permission_requested', requestId, toolName, summary, options: CLAUDE_PERMISSION_OPTIONS, ...questionFields, ...(autoResolved ? { autoResolved: true } : {}) });
     if (autoResolved) {
-      const allow = this.#permissionPolicy === 'auto-allow' && !isClosed && !isUserQuestion;
-      this.#emit({ turnId, kind: 'permission_resolved', requestId, outcome: allow ? 'selected' : 'cancelled', ...(allow ? { optionId: 'allow' } : {}) });
-      void this.#transport.send(buildControlDecisionEnvelope(cliRequestId, allow, originalInput, toolUseID)).catch(() => {});
+      this.#resolveAutomaticPermission(turnId, requestId, !isClosed, { cliRequestId, originalInput, toolUseID });
       return;
     }
     this.#pendingPermissions.set(requestId, { cliRequestId, originalInput, toolUseID });
   }
 
+  #resolveAutomaticPermission(turnId: string, requestId: string, allow: boolean, pending: PendingClaudePermission): void {
+    const { cliRequestId, originalInput, toolUseID } = pending;
+    this.#emit({ turnId, kind: 'permission_resolved', requestId, outcome: allow ? 'selected' : 'cancelled', ...(allow ? { optionId: 'allow' } : {}) });
+    void this.#transport.send(buildControlDecisionEnvelope(cliRequestId, allow, originalInput, toolUseID)).catch(() => {});
+  }
+
   #handleResultFrame(frame: Record<string, unknown>): void {
+    // Ignore late/stale result frames belonging to closed, idle, or already-settled turns.
+    if (this.#state !== 'running' || !this.#activeTurnId || this.#closePromise) return;
+    if (!this.#turnTextTracker.acceptsResult(frame, this.#wireTurnId ?? this.#activeTurnId)) return;
     const resultSessionId = readString(frame.session_id);
     if (resultSessionId) this.externalSessionId = resultSessionId;
     this.#streamedTextForMessage = false;
     this.#streamedThinkingForMessage = false;
-    this.#pendingPromptCount = Math.max(0, this.#pendingPromptCount - 1);
-    const turnId = this.#activeTurnId ?? 'session';
+    const turnId = this.#activeTurnId;
     if (frame.is_error === true) {
-      this.#pendingPromptCount = 0;
       const { code, message } = extractTurnError(frame);
       this.#failActiveTurn(turnId, code, message);
       return;
     }
-    if (this.#pendingPromptCount > 0) return;
+    this.#completeResult(turnId, frame);
+  }
+
+  #completeResult(turnId: string, frame: Record<string, unknown>): void {
     const stopReason = readString(frame.stop_reason) ?? readString(frame.subtype) ?? 'end_turn';
-    const usage = this.#latestTurnUsage ?? extractClaudeTurnUsage(frame);
+    const usage = resolveClaudeResultUsage(frame, this.#latestTurnUsage, this.#primaryModel, this.launchCommand?.args);
+    const textFields = this.#turnTextTracker.buildCompletionFields();
+    this.#watchdog.stop();
+    this.#turnTextTracker.reset();
     this.#latestTurnUsage = undefined;
     this.#state = 'idle';
     this.#activeTurnId = undefined;
-    this.#emit({ turnId, kind: 'turn_completed', stopReason, ...(usage ? { usage } : {}) });
+    this.#cancelAllPendingPermissions(turnId);
     const resolve = this.#turnResolve;
     this.#turnResolve = undefined;
     this.#turnReject = undefined;
+    this.#emit({ turnId, kind: 'turn_completed', stopReason, ...(usage ? { usage } : {}), ...textFields });
     resolve?.();
   }
 
   #handleTransportClose(info: ClaudeTransportCloseInfo): void {
     if (this.#state === 'closed' || this.#closePromise) return;
     if (this.#state === 'running' && this.#activeTurnId) {
-      const suffix = info.stderrTail ? ` | stderr: ${info.stderrTail.trim()}` : '';
-      const message = info.error?.message ?? `Claude Code process exited unexpectedly (code=${info.code}, signal=${info.signal})${suffix}`;
-      this.#pendingPromptCount = 0;
-      this.#failActiveTurn(this.#activeTurnId, 'PROCESS_EXITED', message);
+      this.#failActiveTurn(this.#activeTurnId, 'PROCESS_EXITED', transportExitMessage(info));
       return;
     }
     if (info.error || (info.code !== null && info.code !== 0)) {
@@ -459,13 +461,17 @@ export class ClaudeSessionHandle implements HarnessSessionHandle {
   }
 
   #failActiveTurn(turnId: string, code: string, message: string): void {
+    if (this.#state !== 'running' || this.#activeTurnId !== turnId || this.#closePromise) return;
+    this.#watchdog.stop();
     this.#state = 'errored';
+    this.#cancelAllPendingPermissions(turnId);
     this.#activeTurnId = undefined;
-    this.#emit({ turnId, kind: 'turn_error', code, message });
+    this.#turnTextTracker.reset();
     const reject = this.#turnReject;
     this.#turnResolve = undefined;
     this.#turnReject = undefined;
-    reject?.(new Error(message));
+    this.#emit({ turnId, kind: 'turn_error', code, message });
+    reject?.(Object.assign(new Error(message), { code }));
   }
 
   #cancelAllPendingPermissions(turnId: string): void {

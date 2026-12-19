@@ -4,6 +4,7 @@
  * Exports/Usage: Export assertConversationWritable, executePostMessagePipeline, PostMessagePipelineInput, and PostMessagePipelineDeps.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/sqlite-store.ts, and ./conversation-runtime-helpers.ts.
  */
+import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { CompanionBriefResult } from '../blackboard/companion-distiller.ts';
 import type { GroupBlackboardStore } from '../blackboard/group-blackboard-store.ts';
 import type {
@@ -21,13 +22,24 @@ import { markMessageQueuedPending } from '../db/queued-message-reanchor.ts';
 import { dt } from '../i18n/index.ts';
 import type { BlackboardCoordinator, PreTurnPerceptionWithBrief } from './blackboard-coordinator.ts';
 import type { ConversationHistoryService } from './conversation-history-service.ts';
+import { buildChatMessageLinkContextBlock } from './chat-message-link.ts';
 import { applyHumanTakeoverDistillActivation, buildPostMessageCallerMeta } from './conversation-origin-helper.ts';
 import {
   excludeGuideOnlyTargets,
   resolveEffectivePostMessageMentions,
   selectConversationTargets,
 } from './conversation-runtime-helpers.ts';
-import { isTrueMultiMemberGroupChat } from './group-wake-coalescer.ts';
+import {
+  computeRetryDestinationDigest,
+  computeRetryPayloadDigest,
+  isConfirmedPreOpenFailure,
+  isDispatchLocallyAccepted,
+  type ClientMessageRetryCoordinator,
+} from './dm-retry-delivery.ts';
+import {
+  markMixedDispatchAlreadyDelivered,
+  shouldEmitQueueUpdatedAfterDispatch,
+} from './group-steer-fallback.ts';
 import { mergePerceptionMentionsIfImplicit } from './group-wake-service.ts';
 import { getFederationServiceForStore, type HostPostRoutingPlan } from '../federation/federation-service.ts';
 import { resolveRuntimeExtraDirsForConversation } from '../projects/project-runtime-context.ts';
@@ -76,6 +88,9 @@ export interface PostMessagePipelineDeps {
     perceivedIntent?: string,
     companionBrief?: CompanionBriefResult | null,
   ) => Promise<MessageDispatchResult>;
+  readonly retryDelivery?: ClientMessageRetryCoordinator;
+  readonly resolveEffectiveHarness?: (conversationId: string, member: ConversationMemberRecord, threadId?: string | null) => HarnessId;
+  readonly defaultStartupModelProvider?: () => string | null | undefined;
 }
 
 interface PreFlightResult {
@@ -164,24 +179,30 @@ async function dispatchTargets(
   deps: PostMessagePipelineDeps,
   userMessage: ChatMessageRecord,
   preFlight: PreFlightResult,
+  options?: { readonly emitSkippedEvents?: boolean; readonly onTargetAccepted?: () => void; readonly rawUserContent?: string },
 ): Promise<MessageDispatchResult[]> {
   const { parsed, threadId } = input;
   const { conversation, perception, targets, skipped } = preFlight;
-  const dispatches = recordSkippedTargets(deps.emitStreamEvent, parsed.conversationId, threadId, skipped);
+  const dispatches: MessageDispatchResult[] = options?.emitSkippedEvents === false
+    ? skipped.map((m) => ({ partnerId: m.partnerId, action: 'skipped', reason: 'not_mentioned' }))
+    : recordSkippedTargets(deps.emitStreamEvent, parsed.conversationId, threadId, skipped);
+  const rawUserContent = options?.rawUserContent ?? parsed.content;
   for (const member of targets) {
+    const linkBlock = buildChatMessageLinkContextBlock({
+      store: deps.store,
+      currentConversation: conversation,
+      targetMember: member,
+      content: rawUserContent,
+    });
+    const memberParsed = linkBlock ? { ...parsed, content: `${parsed.content}\n\n${linkBlock}` } : parsed;
     dispatches.push(
       await deps.dispatchMemberPrompt(
-        conversation,
-        threadId,
-        member,
-        userMessage.id,
-        parsed,
-        perception.perceivedIntent,
-        perception.companionBrief,
+        conversation, threadId, member, userMessage.id, memberParsed, perception.perceivedIntent, perception.companionBrief,
       ),
     );
+    options?.onTargetAccepted?.();
   }
-  if (!isTrueMultiMemberGroupChat(conversation) && dispatches.some((d) => d.action === 'queued')) {
+  if (shouldEmitQueueUpdatedAfterDispatch(conversation, dispatches, parsed.deliveryMode)) {
     deps.historyService.emitQueueUpdated(parsed.conversationId, threadId);
   }
   return dispatches;
@@ -222,6 +243,37 @@ function resolveMemberMentionsForPipeline(
   return resolveEffectivePostMessageMentions(content, explicitMentions, candidates);
 }
 
+function applyQueuedPendingOutcome(
+  deps: PostMessagePipelineDeps,
+  userMessage: ChatMessageRecord,
+  targets: readonly ConversationMemberRecord[],
+  dispatches: MessageDispatchResult[],
+): { userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] } {
+  if (isPureQueuedDispatch(targets, dispatches)) {
+    const marked = markMessageQueuedPending(deps.store, userMessage.id, userMessage.createdAt);
+    if (marked) {
+      deps.broadcastMessageCreated(marked);
+      return { userMessage: marked, dispatches };
+    }
+  } else if (dispatches.some((d) => d.action === 'queued')) {
+    markMixedDispatchAlreadyDelivered(deps.store, userMessage.id, userMessage.createdAt);
+  }
+  return { userMessage, dispatches };
+}
+
+function buildRetryDestinationDigest(
+  deps: PostMessagePipelineDeps,
+  conversation: ConversationRecord,
+  threadId: string | null,
+  targets: readonly ConversationMemberRecord[],
+): string {
+  return computeRetryDestinationDigest({
+    conversation, threadId, targets, store: deps.store,
+    resolveEffectiveHarness: deps.resolveEffectiveHarness,
+    defaultStartupModel: deps.defaultStartupModelProvider?.(),
+  });
+}
+
 async function finalizeAndDispatchPostMessage(
   input: PostMessagePipelineInput,
   deps: PostMessagePipelineDeps,
@@ -246,15 +298,96 @@ async function finalizeAndDispatchPostMessage(
   const dispatchInput = rosterBlock
     ? { ...input, parsed: { ...parsed, content: `${parsed.content}\n\n${rosterBlock}` } }
     : input;
-  const dispatches = await dispatchTargets(dispatchInput, deps, userMessage, preFlight);
-  if (isPureQueuedDispatch(preFlight.targets, dispatches)) {
-    const marked = markMessageQueuedPending(deps.store, userMessage.id, userMessage.createdAt);
-    if (marked) {
-      deps.broadcastMessageCreated(marked);
-      return { userMessage: marked, dispatches };
-    }
+  let acceptedCount = 0;
+  try {
+    const dispatches = await dispatchTargets(dispatchInput, deps, userMessage, preFlight, {
+      onTargetAccepted: () => { acceptedCount += 1; },
+      rawUserContent: parsed.content,
+    });
+    return applyQueuedPendingOutcome(deps, userMessage, preFlight.targets, dispatches);
+  } catch (err) {
+    recordRetryablePreOpenFailureIfEligible({
+      input, deps, userMessage, preFlight, mentions, hostRouting, acceptedCount, err,
+    });
+    throw err;
   }
-  return { userMessage, dispatches };
+}
+
+function recordRetryablePreOpenFailureIfEligible(params: {
+  readonly input: PostMessagePipelineInput;
+  readonly deps: PostMessagePipelineDeps;
+  readonly userMessage: ChatMessageRecord;
+  readonly preFlight: PreFlightResult;
+  readonly mentions: readonly string[];
+  readonly hostRouting: HostPostRoutingPlan | undefined;
+  readonly acceptedCount: number;
+  readonly err: unknown;
+}): void {
+  const { input, deps, userMessage, preFlight, mentions, hostRouting, acceptedCount, err } = params;
+  const cleanClientId = input.parsed.clientMsgId?.trim();
+  if (!cleanClientId || !deps.retryDelivery || preFlight.targets.length === 0) return;
+  if (hostRouting?.federated.remoteTargets.length) return;
+  if (acceptedCount > 0 || isDispatchLocallyAccepted(err) || !isConfirmedPreOpenFailure(err)) return;
+  const effectiveMentions = hostRouting && hostRouting.federated.localTargets.length > 0
+    ? hostRouting.federated.localTargets
+    : mergePerceptionMentionsIfImplicit(mentions, input.parsed.mentions, preFlight.perception.targetPartnerIds);
+  deps.retryDelivery.recordPreOpenFailure({
+    conversationId: input.parsed.conversationId, threadId: input.threadId, clientMsgId: cleanClientId, userMessageId: userMessage.id,
+    payloadDigest: computeRetryPayloadDigest({ parsed: input.parsed, threadId: input.threadId, resolvedMentions: mentions }),
+    destinationDigest: buildRetryDestinationDigest(deps, preFlight.conversation, input.threadId, preFlight.targets),
+    effectiveMentions, perceivedIntent: preFlight.perception.perceivedIntent, companionBrief: preFlight.perception.companionBrief,
+  });
+}
+
+async function tryRetryPreOpenFailedMessage(
+  input: PostMessagePipelineInput,
+  deps: PostMessagePipelineDeps,
+  userMessage: ChatMessageRecord,
+  mentions: readonly string[],
+  fedService: ReturnType<typeof getFederationServiceForStore>,
+  hostRouting: HostPostRoutingPlan | undefined,
+): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }> {
+  const cleanClientId = input.parsed.clientMsgId?.trim();
+  if (!cleanClientId || !deps.retryDelivery || hostRouting?.federated.remoteTargets.length) {
+    return { userMessage, dispatches: [] };
+  }
+  const payloadDigest = computeRetryPayloadDigest({ parsed: input.parsed, threadId: input.threadId, resolvedMentions: mentions });
+  const effectiveMentions = deps.retryDelivery.peekRetryEffectiveMentions(input.parsed.conversationId, cleanClientId, payloadDigest);
+  if (!effectiveMentions) return { userMessage, dispatches: [] };
+
+  const { targets: rawTargets, skipped } = hostRouting?.suppressFallbackLocalWake
+    ? { targets: [] as ConversationMemberRecord[], skipped: [...input.baseConversation.members] }
+    : selectConversationTargets(input.baseConversation, effectiveMentions);
+  const partnerMap = new Map(deps.store.listPartners().map((p) => [p.partnerId, p]));
+  const { targets } = excludeGuideOnlyTargets(rawTargets, partnerMap);
+  const destinationDigest = buildRetryDestinationDigest(deps, input.baseConversation, input.threadId, targets);
+  const claim = await deps.retryDelivery.tryBeginRetry({
+    conversationId: input.parsed.conversationId, clientMsgId: cleanClientId, userMessageId: userMessage.id, payloadDigest, destinationDigest,
+  });
+  if (claim.kind === 'deduplicated') return { userMessage, dispatches: [] };
+
+  const rosterBlock = hostRouting ? fedService?.buildFederatedRosterForConversation(input.parsed.conversationId) : '';
+  const dispatchInput = rosterBlock
+    ? { ...input, parsed: { ...input.parsed, content: `${input.parsed.content}\n\n${rosterBlock}` } }
+    : input;
+  const preFlight: PreFlightResult = {
+    conversation: input.baseConversation, targets, skipped,
+    perception: { bypassed: true, targetPartnerIds: effectiveMentions, immediatePatches: [], perceivedIntent: claim.perceivedIntent ?? '', companionBrief: claim.companionBrief },
+  };
+  let acceptedCount = 0;
+  try {
+    const dispatches = await dispatchTargets(dispatchInput, deps, userMessage, preFlight, {
+      emitSkippedEvents: false,
+      onTargetAccepted: () => { acceptedCount += 1; },
+      rawUserContent: input.parsed.content,
+    });
+    claim.finish('accepted');
+    return applyQueuedPendingOutcome(deps, userMessage, targets, dispatches);
+  } catch (err) {
+    const preOpenRetryable = acceptedCount === 0 && !isDispatchLocallyAccepted(err) && isConfirmedPreOpenFailure(err);
+    claim.finish(preOpenRetryable ? 'pre_open_failed' : 'terminal');
+    throw err;
+  }
 }
 
 export async function executePostMessagePipeline(
@@ -279,7 +412,10 @@ export async function executePostMessagePipeline(
     conversationId: parsed.conversationId, threadId, senderKind: 'user', senderId: parsed.senderId ?? 'user',
     content: parsed.content, mentions, clientMsgId: parsed.clientMsgId, ...(meta ? { meta } : {}), deferBroadcast: true,
   });
-  if (deduplicated) return { userMessage, dispatches: [] };
+  if (deduplicated) {
+    return tryRetryPreOpenFailedMessage(input, deps, userMessage, mentions, fedService, hostPlan?.routing);
+  }
+  if (parsed.clientMsgId?.trim()) deps.retryDelivery?.invalidate(parsed.conversationId, parsed.clientMsgId);
 
   let broadcastDone = false;
   const commitBroadcast = (): void => {

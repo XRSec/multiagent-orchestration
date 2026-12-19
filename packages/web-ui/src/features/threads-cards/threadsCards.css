@@ -214,6 +214,27 @@
   background-color: var(--bg-elevated);
 }
 
+.mbot-thread-drawer__composer .mbot-composer-actions {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 44px);
+  justify-content: flex-end;
+  margin-left: auto;
+  gap: 4px;
+}
+
+.mbot-thread-drawer__composer .mbot-msel-trigger__engine {
+  display: none;
+}
+
+.mbot-thread-drawer__composer .mbot-msel-trigger__name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mbot-thread-drawer__composer-box {
   display: flex;
   flex-direction: column;

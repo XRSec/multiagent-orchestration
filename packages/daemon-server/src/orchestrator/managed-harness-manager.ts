@@ -4,16 +4,11 @@
  * Exports/Usage: Export ManagedHarnessManager and ManagedHarnessManagerOptions from './managed-harness-manager.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../db/managed-harness-store.ts, ./managed-harness-helpers.ts.
  */
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import path from 'node:path';
 import type {
-  BrokerSessionDescriptor,
-  HarnessSessionHandle,
-  ImageAttachment,
-  ManagedHarnessToolBridge,
-  NormalizedTurnEvent,
-  PassiveModelsConfig,
-  SessionRunnerBrokerClient,
-  SpawnHarnessInput,
+  BrokerSessionDescriptor, HarnessSessionHandle, ImageAttachment, ManagedHarnessToolBridge, NormalizedTurnEvent,
+  PassiveModelsConfig, SessionRunnerBrokerClient, SpawnHarnessInput,
 } from '@multiagent/agent-bridge';
 import type {
   ContinueManagedHarnessOptions, ContinueManagedHarnessResult, DaemonManagedHarnessFacade, DaemonStopOptions, ManagedHarnessRunRecord,
@@ -25,28 +20,12 @@ import type { EngineService } from '../engines/engine-service.ts';
 import { continueManagedHarnessRun } from './managed-harness-continue.ts';
 import { findRecentDuplicateRunningHarness } from './managed-harness-dedupe.ts';
 import {
-  abortDetachedBrokerSession,
-  acquireManagedAgyLease,
-  applyTurnEventToRun,
-  buildAbortedRunRecord,
-  buildFailedRunRecord,
-  buildInitialManagedHarnessRecord,
-  buildManagedChildArtifact,
-  buildManagedOpenSessionRequest,
-  extractTouchedFilesFromRun,
-  handleManagedRunFailure,
-  isTransientBrokerDisconnectError,
-  loadParentPartnerWithPassiveModels,
-  mergeAttachedRunMetadata,
-  rebuildRunFromReplayEvents,
-  releaseManagedAgyLease,
-  resolveManagedHarnessModelAndEnv,
-  settleReplayedRun,
-  toManagedListItem,
-  toManagedReadResult,
-  toManagedSpawnResult,
-  toManagedWaitSummary,
-  waitSingleManagedRun,
+  abortDetachedBrokerSession, acquireManagedAgyLease, applyTurnEventToRun, buildAbortedRunRecord,
+  buildFailedRunRecord, buildInitialManagedHarnessRecord, buildManagedChildArtifact, buildManagedOpenSessionRequest,
+  extractTouchedFilesFromRun, handleManagedRunFailure, isTransientBrokerDisconnectError,
+  loadParentPartnerWithPassiveModels, mergeAttachedRunMetadata, rebuildRunFromReplayEvents, releaseManagedAgyLease,
+  resolveManagedHarnessModelAndEnv, settleReplayedRun, toManagedListItem, toManagedReadResult, toManagedSpawnResult,
+  toManagedWaitSummary, waitSingleManagedRun,
 } from './managed-harness-helpers.ts';
 import { maybeMaterializeAgyChildArtifact } from './agy-child-materializer.ts';
 import {
@@ -55,6 +34,7 @@ import {
   registerManagedAgyFailoverContext,
   type ManagedAgyFailoverRetryState,
 } from './managed-harness-failover.ts';
+import { managedLaunchFailure } from './managed-route-failover.ts';
 import { collectConversationExtraDirs } from './dispatch-wave-helper.ts';
 import { applyPartnerDefaultsToSpawnInput, resolveManagedPartnerDefinition, type ResolvedManagedPartnerDefinition } from './managed-harness-partner-resolver.ts';
 import { maybeAttachScoutReadonlyBinding, releaseScoutReadonlyBinding } from './scout-readonly-binding.ts';
@@ -70,6 +50,8 @@ export interface ManagedHarnessManagerOptions {
   readonly managedStore: ManagedHarnessStore;
   readonly sqliteStore: DaemonSqliteStore;
   readonly workspaceRoot: string;
+  readonly partnersRootDir?: string;
+  readonly bundledPartnersDir?: string;
   readonly stateDir?: string;
   readonly getBrokerClient: () => Promise<SessionRunnerBrokerClient>;
   readonly emitStreamEvent: StreamEmitter;
@@ -86,6 +68,16 @@ export interface ManagedHarnessManagerOptions {
 export interface ManagedHarnessToolBridgeContext { readonly conversationId: string; readonly threadId: string | null; readonly partnerId: string; readonly cwd?: string; }
 interface ActiveRunEntry { handle: HarnessSessionHandle; unsubscribe: () => void; releaseAgyLease?: () => void; }
 const isTerminalStatus = (status: ManagedHarnessRunRecord['status']): boolean => status !== 'running';
+
+function spawnNames(input: SpawnManagedHarnessInput) {
+  const name = input.agentName?.trim();
+  const role = input.role?.trim() || name || 'worker';
+  return { role, lookupName: name || (role !== 'default' && role !== 'worker' ? role : '') };
+}
+
+function steerPayload(text: string, options?: SteerManagedHarnessOptions) {
+  return options?.attachments?.length ? { text, attachments: options.attachments } : { text };
+}
 
 export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
   readonly #opts: ManagedHarnessManagerOptions;
@@ -117,31 +109,45 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     this.#persistAndEmit(initial);
     try {
       await this.#openAndStartRun(initial, ctx.effectiveInput, ctx);
-      return await this.#awaitOrReturnRun(initial.runId, initial, ctx.effectiveInput.wait, ctx.effectiveInput.timeoutMs);
     } catch (err) {
-      return this.#handleSpawnFailure(initial, err);
+      if (!this.#handleAsyncPromptFailure(initial.runId, err, initial)) throw err;
     }
+    return this.#awaitOrReturnRun(initial.runId, initial, ctx.effectiveInput.wait, ctx.effectiveInput.timeoutMs);
   }
 
   #resolveSpawnBase(input: SpawnManagedHarnessInput) {
-    const role = input.role?.trim() || input.agentName?.trim() || 'worker';
+    const { role, lookupName } = spawnNames(input);
     const conv = this.#opts.sqliteStore.getConversation(input.parentConversationId);
     const passive = input.parentPartnerId ? this.#opts.getPartnerPassiveModels?.(input.parentPartnerId) : undefined;
     const parentPartner = loadParentPartnerWithPassiveModels(this.#opts.sqliteStore, input.parentPartnerId, passive);
-    const lookupName = input.agentName?.trim() || (role !== 'default' && role !== 'worker' ? role : '');
-    const partnerDef = resolveManagedPartnerDefinition({ agentName: lookupName, stateDir: this.#opts.stateDir, workspaceRoot: this.#opts.workspaceRoot });
+    const partnerDef = resolveManagedPartnerDefinition({
+      agentName: lookupName,
+      stateDir: this.#opts.stateDir,
+      workspaceRoot: this.#opts.workspaceRoot,
+      partnersRootDir: this.#opts.partnersRootDir,
+      bundledPartnersDir: this.#opts.bundledPartnersDir,
+    });
     const effectiveInput = applyPartnerDefaultsToSpawnInput(input, partnerDef);
     const cwd = path.resolve(effectiveInput.cwd?.trim() || conv?.cwd || this.#opts.workspaceRoot);
-    return { role, parentPartner, partnerDef, effectiveInput, cwd, extraDirs: collectConversationExtraDirs(conv) };
+    return { role, parentPartner, partnerDef, effectiveInput, cwd, parentConfig: input.parentThreadId ? resolveScopedRuntimeConfig(this.#opts.sqliteStore, input.parentConversationId, input.parentThreadId) : conv?.runtimeConfig, extraDirs: collectConversationExtraDirs(conv) };
   }
 
+  #parentHarness(input: SpawnManagedHarnessInput) {
+    return this.#opts.sqliteStore.getPartnerScopeSession?.(input.parentConversationId, input.parentThreadId ?? null, input.parentPartnerId ?? 'default')?.harness;
+  }
+
+  #routingSources() {
+    return { smartRoutes: this.#opts.getSmartRoutes?.() ?? [], engineService: this.#opts.engineService,
+      cachedCatalog: this.#opts.getCachedCatalog?.(), enforceClaudeAvailability: this.#opts.enforceClaudeAvailability };
+  }
   #prepareSpawnContext(input: SpawnManagedHarnessInput) {
-    const { role, parentPartner, partnerDef, effectiveInput, cwd, extraDirs } = this.#resolveSpawnBase(input);
+    const { role, parentPartner, partnerDef, effectiveInput, cwd, extraDirs, parentConfig } = this.#resolveSpawnBase(input);
     const resolveInput = {
       harness: effectiveInput.harness, model: effectiveInput.model, providerId: effectiveInput.providerId,
-      routeId: effectiveInput.routeId, accountId: effectiveInput.accountId, parentPartner, settings: this.#opts.getSettings?.(),
-      smartRoutes: this.#opts.getSmartRoutes?.() ?? [], engineService: this.#opts.engineService,
-      cachedCatalog: this.#opts.getCachedCatalog?.(), enforceClaudeAvailability: this.#opts.enforceClaudeAvailability,
+      routeId: effectiveInput.routeId, accountId: effectiveInput.accountId, targetPartner: partnerDef,
+      parentPartner, settings: this.#opts.getSettings?.(), parentConfig,
+      parentHarness: this.#parentHarness(input) ?? parentConfig?.harness,
+      ...this.#routingSources(),
     };
     const baseModelInfo = resolveManagedHarnessModelAndEnv({ ...resolveInput, resolveAgyIsolation: false });
     const dup = effectiveInput.resumeExternalSessionId?.trim()
@@ -164,17 +170,16 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     return this.getManagedHarness(runId) ?? fallback;
   }
 
-  #handleSpawnFailure(initial: ManagedHarnessRunRecord, err: unknown): never {
-    this.#handleAsyncPromptFailure(initial.runId, err, initial);
-    throw err;
-  }
-
-  #handleAsyncPromptFailure(runId: string, err: unknown, fallback?: ManagedHarnessRunRecord): void {
-    handleManagedRunFailure({
-      closing: this.#closing, err, current: this.getManagedHarness(runId) ?? fallback,
-      engineService: this.#opts.engineService, persistAndEmit: (r) => this.#persistAndEmit(r),
-      cleanupActiveRun: (close) => this.#cleanupActiveRun(runId, close),
-    });
+  #handleAsyncPromptFailure(runId: string, err: unknown, attempt?: ManagedHarnessRunRecord): boolean {
+    const current = this.getManagedHarness(runId) ?? attempt;
+    if (!current || current.status !== 'running') return false;
+    if (attempt && current.daemonSessionId !== attempt.daemonSessionId) return true;
+    if (current.routeSourceKey && !this.#closing && !isTransientBrokerDisconnectError(err)) {
+      if (this.#tryFailover(runId, current, managedLaunchFailure(err), new Date().toISOString())) return true;
+    }
+    handleManagedRunFailure({ closing: this.#closing, err, current, engineService: this.#opts.engineService,
+      persistAndEmit: (r) => this.#persistAndEmit(r), cleanupActiveRun: (close) => this.#cleanupActiveRun(runId, close) });
+    return false;
   }
 
   async steerManagedHarness(
@@ -186,7 +191,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     if (existing.status !== 'running' || !active) {
       return { runId, ok: false, outcome: 'not_running', reason: `Run status is ${existing.status}` };
     }
-    const payload = options?.attachments?.length ? { text, attachments: options.attachments } : { text };
+    const payload = steerPayload(text, options);
     const res = await active.handle.steer(payload);
     if (res.outcome === 'fallback_queued' && options?.queueOnFallback !== false) {
       const queue = this.#pendingSteers.get(runId) ?? [];
@@ -347,7 +352,7 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
         this.#persistAndEmit({ ...initial, launchCommand: handle.launchCommand, updatedAt: new Date().toISOString() });
       }
       const promptPayload = input.attachments?.length ? { text: input.prompt, attachments: input.attachments } : { text: input.prompt };
-      void handle.sendPrompt(promptPayload).catch((err: unknown) => this.#handleAsyncPromptFailure(initial.runId, err));
+      void handle.sendPrompt(promptPayload).catch((err: unknown) => this.#handleAsyncPromptFailure(initial.runId, err, initial));
       return handle;
     } catch (err) {
       if (!this.#activeRuns.has(initial.runId)) releaseManagedAgyLease({ releaseAgyLease });
@@ -355,15 +360,20 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     }
   }
 
+  #eventRecord(runId: string, current: ManagedHarnessRunRecord, sessionId: string) {
+    const active = this.#activeRuns.get(runId);
+    if ((active?.handle.sessionId ?? current.daemonSessionId) !== sessionId) return undefined;
+    const extId = active?.handle.externalSessionId;
+    return extId && extId !== current.externalSessionId ? { ...current, externalSessionId: extId } : current;
+  }
+
   #onTurnEvent(runId: string, event: NormalizedTurnEvent): void {
     const current = this.#opts.managedStore.getRun(runId);
     if (!current || isTerminalStatus(current.status)) return;
-    const active = this.#activeRuns.get(runId);
-    if (active && active.handle.sessionId !== event.sessionId) return;
-    const extId = active?.handle.externalSessionId;
-    const withExt = extId && extId !== current.externalSessionId ? { ...current, externalSessionId: extId } : current;
+    const withExt = this.#eventRecord(runId, current, event.sessionId);
+    if (!withExt) return;
     const eventTs = event.timestamp || new Date().toISOString();
-    if (this.#tryHandleAgyFailover(runId, withExt, event, eventTs)) return;
+    if (this.#tryFailover(runId, withExt, event, eventTs)) return;
     if (event.kind === 'turn_completed' && this.#tryDispatchQueuedSteer(runId, withExt, eventTs)) return;
     const updated = applyTurnEventToRun(withExt, event, eventTs);
     if (updated === current) return;
@@ -371,9 +381,9 @@ export class ManagedHarnessManager implements DaemonManagedHarnessFacade {
     if (isTerminalStatus(updated.status)) this.#cleanupActiveRun(runId, true);
   }
 
-  #tryHandleAgyFailover(runId: string, run: ManagedHarnessRunRecord, event: NormalizedTurnEvent, nowIso: string): boolean {
+  #tryFailover(runId: string, run: ManagedHarnessRunRecord, event: NormalizedTurnEvent | ReturnType<typeof managedLaunchFailure>, nowIso: string): boolean {
     return handleManagedAgyTurnEventFailover({
-      runId, run, event, nowIso, closing: this.#closing, engineService: this.#opts.engineService,
+      runId, run, event, nowIso, closing: this.#closing, engineService: this.#opts.engineService, getSmartRoutes: this.#opts.getSmartRoutes,
       failoverStates: this.#agyFailoverStates, activeRuns: this.#activeRuns, scoutUnbinds: this.#scoutUnbinds,
       getRun: (id) => this.getManagedHarness(id), isClosing: () => this.#closing,
       persistAndEmit: (r) => this.#persistAndEmit(r), cleanupActiveRun: (id, c) => this.#cleanupActiveRun(id, c),

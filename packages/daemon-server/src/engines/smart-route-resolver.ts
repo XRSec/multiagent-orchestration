@@ -59,12 +59,34 @@ const TOP_QUALITY_MODEL_PATTERN = /(?:^|[^a-z])(?:opus|reasoning|thinking|max)(?
 const HIGH_QUALITY_MODEL_PATTERN = /(?:^|[^a-z])(?:pro|neon|sonnet)(?:[^a-z]|$)/i;
 
 const NON_RECOVERABLE_PATTERN =
-  /(?:context[_ -]?length|context[_ -]?window|max[_ -]?tokens|permission[_ -]?denied|user[_ -]?cancelled|aborted|invalid[_ -]?argument)/i;
+  /(?:context[_ -]?length|context[_ -]?window|max[_ -]?tokens|prompt[_ -]?(?:is[_ -]?)?too[_ -]?long|permission[_ -]?denied|user[_ -]?cancelled|aborted|invalid[_ -]?argument)/i;
 
-const RECOVERABLE_STATUS_PATTERN = /(?:^|[^0-9])(401|402|403|429|500|502|503|504)(?:[^0-9]|$)/;
+const TERMINAL_SESSION_NOT_FOUND_PATTERN =
+  /(?:agy_session_not_found|session_not_found|session[\s_-]*not[\s_-]*found|unknown[\s_-]*session|stale[\s_-]*(?:external[\s_-]*)?session|session[\s_-]*(?:expired|gone|closed|deleted)|no\s+such\s+session|-32004\b)/i;
+
+const MODEL_UNAVAILABLE_PATTERN =
+  /(?:model[_ -]?not[_ -]?found|\bunknown[_ -]?model(?:[_ -]?key)?\b|\bunavailable[_ -]?model\b|\bunsupported[_ -]?model\b|\bmodel\b\s*[:=]?\s*(?:[`'"]?[a-z0-9._:/-]+[`'"]?\s+)?(?:is\s+)?(?:not\s+found|unavailable|not\s+available|does\s+not\s+exist|not\s+enabled|disabled|not\s+supported\s+(?:by|on|in)\s+(?:this\s+)?(?:provider|endpoint|account|plan|tier))\b|\bno\s+available\s+(?:channel|provider|route|deployment|upstream)\s+for\s+model\b|agent\s+executor\s+error.*model\s+not\s+found)/i;
+
+const EXPLICIT_REQUEST_REJECTION_PATTERN =
+  /(?:invalid[_ -]?request[_ -]?error|\binvalid[_ -]?request\b|\bbad[_ -]?request\b|unprocessable[_ -]?entity|validation[_ -]?error|malformed[_ -]?request)/i;
+
+const RECOVERABLE_STATUSES = new Set<number>([401, 402, 403, 429, 500, 502, 503, 504]);
+const REJECTION_STATUSES = new Set<number>([400, 404, 413, 422]);
+
+const CODE_STATUS_PATTERN =
+  /^(?:http[_ -]?|status[_ -]?|err(?:or)?[_ -]?|gateway[_ -]?|api[_ -]?)?(4\d{2}|5\d{2})$/i;
+
+const ANCHORED_STATUS_PATTERNS: readonly RegExp[] = [
+  /(?:^|[\s(\[{,;])(?:api(?:\s+error)?|http(?:\/\d+(?:\.\d+)?)?|https?|status(?:[_ -]?code)?|http[_ -]?status|error[_ -]?code|err[_ -]?code|api[_ -]?error[_ -]?status)\s*[:=#/\-]?\s*(4\d{2}|5\d{2})(?=$|[^0-9])/gi,
+  /(?:"code"|'code'|\berror_?code\b|\berrorCode\b|\bstatus\b|\bstatusCode\b|\bstatus_code\b|\bhttpStatus\b|\bhttp_status\b|\bapiErrorStatus\b|\bapi_error_status\b)\s*[:=]\s*["']?(4\d{2}|5\d{2})(?=$|[^0-9])/gi,
+  /\b(?:returned|responded\s+with|failed\s+with)\s+(?:status\s+)?(4\d{2}|5\d{2})(?=$|[^0-9])/gi,
+  /^\s*(?:\[[A-Z0-9_ -]+\]\s*)?(4\d{2}|5\d{2})(?:\s*$|\s*[:\-–—]|\s+(?:Bad\s+Request|Unauthorized|Payment\s+Required|Forbidden|Not\s+Found|Unprocessable\s+(?:Entity|Content)|Too\s+Many\s+Requests|Rate\s+Limit(?:ed)?|Internal\s+Server\s+Error|Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Timeout|Overloaded)\b)/gi,
+  /\b(400|401|402|403|404|413|422|429|500|502|503|504)\s+(?:Bad\s+Request|Unauthorized|Payment\s+Required|Forbidden|Not\s+Found|Unprocessable\s+(?:Entity|Content)|Too\s+Many\s+Requests|Internal\s+Server\s+Error|Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Timeout)\b/gi,
+  /\b(?:Bad\s+Request|Unauthorized|Payment\s+Required|Forbidden|Not\s+Found|Unprocessable\s+(?:Entity|Content)|Too\s+Many\s+Requests|Internal\s+Server\s+Error|Bad\s+Gateway|Service\s+Unavailable|Gateway\s+Timeout)\s*[:=-]?\s*(400|401|402|403|404|413|422|429|500|502|503|504)(?=$|[^0-9])/gi,
+];
 
 const RECOVERABLE_TOKEN_PATTERN =
-  /(?:rate[_ -]?limit|insufficient[_ -]?quota|quota|overloaded|capacity|unavailable|model[_ -]?not[_ -]?found|authentication|billing|timeout|timed[_ -]?out|econnreset)/i;
+  /(?:rate[_ -]?limit|insufficient[_ -]?quota|quota|overloaded|capacity|unavailable|model[_ -]?not[_ -]?found|authentication|billing|timeout|timed[_ -]?out|etimedout|econnreset)/i;
 
 export function normalizeSmartRoutePriorityPreset(
   preset?: SmartRoutePriorityPreset | null,
@@ -324,6 +346,39 @@ export function resolveSmartRouteTarget(
   return resolveOrderedTarget(route, excludedSourceKeys, isSourceAvailable);
 }
 
+function collectAnchoredStatuses(text: string, out: Set<number>): void {
+  if (!text) return;
+  for (const pattern of ANCHORED_STATUS_PATTERNS) {
+    pattern.lastIndex = 0;
+    for (const match of text.matchAll(pattern)) {
+      const n = Number(match[1]);
+      if (Number.isInteger(n) && n >= 400 && n <= 599) out.add(n);
+    }
+  }
+}
+
+function extractAnchoredHttpStatuses(
+  errorCode?: string | null,
+  errorMessage?: string | null,
+): Set<number> {
+  const out = new Set<number>();
+  const trimmedCode = (errorCode ?? '').trim();
+  if (trimmedCode) {
+    const codeMatch = CODE_STATUS_PATTERN.exec(trimmedCode);
+    if (codeMatch?.[1]) out.add(Number(codeMatch[1]));
+    collectAnchoredStatuses(trimmedCode, out);
+  }
+  collectAnchoredStatuses((errorMessage ?? '').trim(), out);
+  return out;
+}
+
+function hasAnyStatus(statuses: ReadonlySet<number>, target: ReadonlySet<number>): boolean {
+  for (const code of statuses) {
+    if (target.has(code)) return true;
+  }
+  return false;
+}
+
 export function isRecoverableRoutingError(
   errorCode?: string | null,
   errorMessage?: string | null,
@@ -331,6 +386,18 @@ export function isRecoverableRoutingError(
   const haystack = `${errorCode ?? ''} ${errorMessage ?? ''}`.trim();
   if (haystack.length === 0) return false;
   if (NON_RECOVERABLE_PATTERN.test(haystack)) return false;
-  if (RECOVERABLE_STATUS_PATTERN.test(haystack)) return true;
+
+  const isModelUnavailable = MODEL_UNAVAILABLE_PATTERN.test(haystack);
+  const isTerminalNotFound =
+    TERMINAL_SESSION_NOT_FOUND_PATTERN.test(haystack) ||
+    (errorCode ?? '').trim().toUpperCase() === 'NOT_FOUND';
+  if (isTerminalNotFound && !isModelUnavailable) return false;
+  if (isModelUnavailable) return true;
+
+  const statuses = extractAnchoredHttpStatuses(errorCode, errorMessage);
+  if (hasAnyStatus(statuses, REJECTION_STATUSES) || EXPLICIT_REQUEST_REJECTION_PATTERN.test(haystack)) {
+    return false;
+  }
+  if (hasAnyStatus(statuses, RECOVERABLE_STATUSES)) return true;
   return RECOVERABLE_TOKEN_PATTERN.test(haystack);
 }

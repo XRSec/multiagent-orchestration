@@ -6,8 +6,19 @@
  */
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { ImageAttachment, MessageDeliveryMode, QueuedPartnerMessage } from '@multiagent/agent-bridge/contracts';
+import {
+  ensurePendingQueueSchema,
+  inferLegacyQueueVisibility,
+  type PendingQueueVisibility,
+} from './pending-queue-migration.ts';
 
+export type { PendingQueueVisibility };
 export type PendingQueueItemState = 'queued' | 'dispatching';
+
+export interface PendingQueueItemMeta {
+  readonly visibility?: PendingQueueVisibility;
+  readonly displayText?: string;
+}
 
 export interface PendingQueueItemRecord {
   readonly messageId: string;
@@ -18,43 +29,28 @@ export interface PendingQueueItemRecord {
   readonly attachments?: readonly ImageAttachment[];
   readonly deliveryMode: MessageDeliveryMode;
   readonly state: PendingQueueItemState;
+  readonly visibility: PendingQueueVisibility;
+  readonly displayText?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
 
 type SqlRow = Record<string, unknown>;
 
-const PENDING_QUEUE_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS pending_queue_items (
-  message_id TEXT PRIMARY KEY,
-  scope_key TEXT NOT NULL,
-  position INTEGER NOT NULL,
-  sender_id TEXT NOT NULL,
-  text TEXT NOT NULL,
-  attachments_json TEXT,
-  delivery_mode TEXT NOT NULL DEFAULT 'queue',
-  state TEXT NOT NULL DEFAULT 'queued',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_pending_queue_scope_pos
-  ON pending_queue_items(scope_key, position ASC);
-`;
-
 const UPSERT_QUEUE_ITEM_SQL = `
 INSERT INTO pending_queue_items (
-  message_id, scope_key, position, sender_id, text,
-  attachments_json, delivery_mode, state, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(message_id) DO UPDATE SET
-  scope_key = excluded.scope_key,
+  scope_key, message_id, position, sender_id, text,
+  attachments_json, delivery_mode, state, visibility, display_text, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(scope_key, message_id) DO UPDATE SET
   position = excluded.position,
   sender_id = excluded.sender_id,
   text = excluded.text,
   attachments_json = excluded.attachments_json,
   delivery_mode = excluded.delivery_mode,
   state = excluded.state,
+  visibility = excluded.visibility,
+  display_text = COALESCE(excluded.display_text, pending_queue_items.display_text),
   updated_at = excluded.updated_at
 `;
 
@@ -89,15 +85,24 @@ function mapQueueRow(row: SqlRow): PendingQueueItemRecord {
   const attachments = parseAttachments(row.attachments_json);
   const deliveryMode: MessageDeliveryMode = row.delivery_mode === 'steer' ? 'steer' : 'queue';
   const state: PendingQueueItemState = row.state === 'dispatching' ? 'dispatching' : 'queued';
+  const senderId = String(row.sender_id);
+  const text = String(row.text);
+  const visibility: PendingQueueVisibility =
+    row.visibility === 'internal' || row.visibility === 'user'
+      ? row.visibility
+      : inferLegacyQueueVisibility(senderId, text);
+  const displayText = typeof row.display_text === 'string' ? row.display_text : undefined;
   return {
     messageId: String(row.message_id),
     scopeKey: String(row.scope_key),
     position: typeof row.position === 'number' && Number.isFinite(row.position) ? row.position : 0,
-    senderId: String(row.sender_id),
-    text: String(row.text),
+    senderId,
+    text,
     ...(attachments ? { attachments } : {}),
     deliveryMode,
     state,
+    visibility,
+    ...(displayText !== undefined ? { displayText } : {}),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -116,56 +121,64 @@ export function toQueuedPartnerMessage(rec: PendingQueueItemRecord): QueuedPartn
   };
 }
 
+function buildUpsertParams(
+  scopeKey: string,
+  position: number,
+  item: QueuedPartnerMessage,
+  state: PendingQueueItemState,
+  updatedAt: string,
+  meta?: PendingQueueItemMeta,
+): SQLInputValue[] {
+  const visibility: PendingQueueVisibility = meta?.visibility ?? inferLegacyQueueVisibility(item.senderId, item.text);
+  const displayText = meta?.displayText ?? null;
+  return [
+    scopeKey,
+    item.messageId,
+    position,
+    item.senderId,
+    item.text,
+    serializeAttachments(item.attachments),
+    item.deliveryMode,
+    state,
+    visibility,
+    displayText,
+    item.createdAt,
+    updatedAt,
+  ];
+}
+
 export class PendingQueueStore {
   private readonly db: DatabaseSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
-    this.db.exec(PENDING_QUEUE_SCHEMA_SQL);
+    ensurePendingQueueSchema(this.db);
   }
 
-  replaceScopeQueue(scopeKey: string, items: readonly QueuedPartnerMessage[]): void {
+  replaceScopeQueue(
+    scopeKey: string,
+    items: readonly QueuedPartnerMessage[],
+    resolveMeta?: (item: QueuedPartnerMessage) => PendingQueueItemMeta | undefined,
+  ): void {
     withImmediateTx(this.db, () => {
       this.db.prepare("DELETE FROM pending_queue_items WHERE scope_key = ? AND state = 'queued'").run(scopeKey);
       const stmt = this.db.prepare(UPSERT_QUEUE_ITEM_SQL);
       for (let position = 0; position < items.length; position += 1) {
         const item = items[position];
-        const params: SQLInputValue[] = [
-          item.messageId,
-          scopeKey,
-          position,
-          item.senderId,
-          item.text,
-          serializeAttachments(item.attachments),
-          item.deliveryMode,
-          'queued',
-          item.createdAt,
-          item.updatedAt,
-        ];
+        const params = buildUpsertParams(scopeKey, position, item, 'queued', item.updatedAt, resolveMeta?.(item));
         stmt.run(...params);
       }
     });
   }
 
-  markDispatching(scopeKey: string, item: QueuedPartnerMessage): void {
+  markDispatching(scopeKey: string, item: QueuedPartnerMessage, meta?: PendingQueueItemMeta): void {
     const now = new Date().toISOString();
-    const params: SQLInputValue[] = [
-      item.messageId,
-      scopeKey,
-      -1,
-      item.senderId,
-      item.text,
-      serializeAttachments(item.attachments),
-      item.deliveryMode,
-      'dispatching',
-      item.createdAt,
-      now,
-    ];
+    const params = buildUpsertParams(scopeKey, -1, item, 'dispatching', now, meta);
     this.db.prepare(UPSERT_QUEUE_ITEM_SQL).run(...params);
   }
 
-  deleteMessage(messageId: string): void {
-    this.db.prepare('DELETE FROM pending_queue_items WHERE message_id = ?').run(messageId);
+  deleteScopeMessage(scopeKey: string, messageId: string): void {
+    this.db.prepare('DELETE FROM pending_queue_items WHERE scope_key = ? AND message_id = ?').run(scopeKey, messageId);
   }
 
   clearScope(scopeKey: string): void {
@@ -183,6 +196,13 @@ export class PendingQueueStore {
     const rows = this.db
       .prepare('SELECT * FROM pending_queue_items WHERE scope_key = ? ORDER BY position ASC, created_at ASC')
       .all(scopeKey) as SqlRow[];
+    return rows.map(mapQueueRow);
+  }
+
+  listMessageScopes(messageId: string): PendingQueueItemRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM pending_queue_items WHERE message_id = ? ORDER BY scope_key ASC, position ASC')
+      .all(messageId) as SqlRow[];
     return rows.map(mapQueueRow);
   }
 }

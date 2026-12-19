@@ -11,6 +11,7 @@ import { Badge, Button, Input, Switch } from '../../components/ui/index.ts';
 import { getUiLocale, resolveEffectiveLocale, setUiLocale, subscribeUiLocale } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { isRemoteServerActive } from '../../store/serverProfilesStore.ts';
+import type { ContextRollover } from '../../types/settings.ts';
 import type { HarnessId, PermissionMode, SidebarShortcutsConfig, UiLocale } from '../../types/index.ts';
 import { resolveShareableBaseUrl } from '../../utils/deepLinks.ts';
 import { DEFAULT_DESKTOP_DAEMON_URL, isTauriDesktopRuntime, openExternalUrl } from '../../utils/desktopBridge.ts';
@@ -247,6 +248,24 @@ function DualDefaultPermissionsGrid(props: {
   );
 }
 
+function ClaudeRolloverCard(props: {
+  value: ContextRollover['claudeProfile']; disabled: boolean; onSelect: (value: ContextRollover['claudeProfile']) => void;
+}) {
+  const { t } = useTranslation('settings');
+  const title = t('general.rollover.title');
+  const hint = t('general.rollover.hint');
+  return (
+    <section className="mbot-settings-card mbot-settings-card--compact" aria-label={title}>
+      <h3 className="mbot-settings-card__title">{title}</h3>
+      <CompactRadioPillBar {...props} ariaLabel={title} options={[
+        { value: 'compact', label: t('general.rollover.compact'), hint },
+        { value: 'balanced', label: t('general.rollover.balanced'), hint },
+        { value: 'extended', label: t('general.rollover.extended'), hint },
+      ]} />
+    </section>
+  );
+}
+
 function SidebarShortcutsCard({
   shortcuts,
   onToggle,
@@ -411,6 +430,8 @@ export function GeneralSettingsSection({ showDesktopWebLaunch, onOpenWebUrl }: G
         onSelectPartnerPermission={(defaultPartnerPermissionMode) => void persistPatch({ defaultPartnerPermissionMode })}
       />
       <DefaultHarnessChoiceCard defaultHarness={settings.defaultHarness} claudeAvailable={claudeAvailable} disabled={settingsSaving} onSelectHarness={(defaultHarness) => void persistPatch({ defaultHarness })} />
+      <ClaudeRolloverCard value={settings.contextRollover?.claudeProfile ?? 'balanced'} disabled={settingsSaving}
+        onSelect={(claudeProfile) => void persistPatch({ contextRollover: { claudeProfile } })} />
       <SidebarShortcutsCard shortcuts={settings.sidebarShortcuts} onToggle={(key, next) => void persistPatch({ sidebarShortcuts: { [key]: next } })} />
       <NotificationSettingsCard />
       {showLaunch ? <DesktopWebUiLaunchCard onOpenWebUrl={onOpenWebUrl} /> : null}

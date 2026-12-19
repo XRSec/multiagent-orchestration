@@ -81,7 +81,7 @@ export async function refreshSingleAgyAccountUsage(
 export async function refreshAllAgyAccountsUsage(
   rt: StoreRuntime,
   refreshCatalogSilently: () => void,
-  concurrency = 3,
+  concurrency = 2,
 ): Promise<AgyBatchRefreshSummary> {
   const targets = rt.getState().agyAccounts.filter((acc) => acc.loggedOut !== true && acc.status !== 'logged-out');
   if (targets.length === 0) return { total: 0, succeeded: 0, failed: 0, verificationRequired: 0 };

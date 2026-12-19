@@ -37,17 +37,19 @@ function pickRefStr(rec: Record<string, unknown>, key: string): string | undefin
 
 export function extractTrajectoryRef(meta?: Record<string, unknown>): MessageTrajectoryRef | null {
   const raw = meta?.trajectoryRef;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
   const harness = pickRefStr(rec, 'harness');
   const externalSessionId = pickRefStr(rec, 'externalSessionId');
   if (!harness || !externalSessionId) return null;
+  return { harness, externalSessionId, ...optionalTrajectoryFields(rec) };
+}
+
+function optionalTrajectoryFields(rec: Record<string, unknown>) {
   const turnId = pickRefStr(rec, 'turnId');
   const cwd = pickRefStr(rec, 'cwd');
   const agyAccountId = pickRefStr(rec, 'agyAccountId');
   return {
-    harness,
-    externalSessionId,
     ...(turnId ? { turnId } : {}),
     ...(typeof rec.epochNo === 'number' ? { epochNo: rec.epochNo } : {}),
     ...(cwd ? { cwd } : {}),
@@ -129,10 +131,10 @@ export function partitionSettledSegments(
   const processSegments = lastNonTextIdx >= 0 ? effective.slice(0, lastNonTextIdx + 1) : [];
   const trailing = lastNonTextIdx >= 0 ? effective.slice(lastNonTextIdx + 1) : effective;
   const trailingProse = joinNonEmptyTrailingText(trailing);
-  return {
-    processSegments,
-    finalProse: trailingProse.trim().length > 0 ? trailingProse : fallbackContent,
-  };
+  const progress = processSegments.map((s) => s.kind === 'text' ? s.text : '').join('');
+  const fallback = progress && fallbackContent.startsWith(progress) ? fallbackContent.slice(progress.length) : fallbackContent;
+  const prose = trailingProse.trim() ? trailingProse : fallback;
+  return { processSegments, finalProse: prose.replace(/^\s*NO_REPLY(?![a-z0-9_])\s*/, '') };
 }
 
 function countProcessSubagents(calls: readonly NormalizedToolCall[]): number {
@@ -227,6 +229,9 @@ function SettledSummaryExpandedBody(props: SettledExecutionSummaryProps) {
   const { message, conversationId, threadId, senderLabel, trajectory, trajectoryRef, processSegments, toolCallsById, compact } = props;
   return (
     <div className="mbot-settled-summary__body" data-testid="settled-summary-expanded-body">
+      {typeof message.meta?.progressText === 'string' && !processSegments.some((s) => s.kind === 'text') ? (
+        <div data-segment-role="progress" className="chat-content-text">{message.meta.progressText}</div>
+      ) : null}
       {processSegments.length > 0 ? (
         <InterleavedTurnSegments
           segments={processSegments}

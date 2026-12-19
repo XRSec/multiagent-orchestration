@@ -371,6 +371,16 @@
     "emptyNotice": "No threads yet. Hover any message and click \"Start Thread\" or create one from the latest message."
   },
   "btw": {
+    "allSessions": "All questions ({{count}})",
+    "newSession": "New question",
+    "untitled": "Untitled question",
+    "itemCount": "{{count}} messages",
+    "deleteSession": "Delete “{{title}}”",
+    "confirmDelete": "Confirm deletion",
+    "cancelDelete": "Cancel deletion",
+    "backToDetail": "Back to question",
+    "sessionLimit": "Limit of 12 reached. Delete a session to create another.",
+    "emptySessions": "No side questions yet",
     "chipSummaryLabel": "Summarize progress",
     "chipSummaryPrompt": "Briefly summarize the key progress and conclusions reached in this conversation so far.",
     "chipTodosLabel": "List open tasks & risks",

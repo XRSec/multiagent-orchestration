@@ -40,10 +40,12 @@ function normalizeOptionalString(value: string | undefined | null): string | und
   return trimmed ? trimmed : undefined;
 }
 
-function buildDeepLink(conversationId?: string, threadId?: string | null): string | undefined {
+function buildDeepLink(conversationId?: string, threadId?: string | null, messageId?: string): string | undefined {
   if (!conversationId) return undefined;
-  const base = `?conv=${encodeURIComponent(conversationId)}`;
-  return threadId ? `${base}&thread=${encodeURIComponent(threadId)}` : base;
+  const params = [`conv=${encodeURIComponent(conversationId)}`];
+  if (threadId) params.push(`thread=${encodeURIComponent(threadId)}`);
+  if (messageId) params.push(`msg=${encodeURIComponent(messageId)}`);
+  return `?${params.join('&')}`;
 }
 
 function formatPermissionDetail(ticket: PermissionTicketRecord): string {
@@ -117,8 +119,9 @@ export class NotificationService {
     nowMs: number,
   ): NotificationRecord {
     const threadId = input.threadId === undefined ? undefined : (normalizeOptionalString(input.threadId) ?? null);
+    const messageId = conversationId ? normalizeOptionalString(input.messageId) : undefined;
     const partnerId = normalizeOptionalString(input.partnerId);
-    const deepLink = buildDeepLink(conversationId, threadId);
+    const deepLink = buildDeepLink(conversationId, threadId, messageId);
     return {
       id: `notif_${randomUUID()}`,
       kind: input.kind ?? 'system',
@@ -126,6 +129,7 @@ export class NotificationService {
       body,
       ...(conversationId ? { conversationId, deepLink } : {}),
       ...(threadId !== undefined ? { threadId } : {}),
+      ...(messageId ? { messageId } : {}),
       ...(partnerId ? { partnerId } : {}),
       createdAt: new Date(nowMs).toISOString(),
     };
@@ -188,6 +192,7 @@ export class NotificationService {
     if (message.senderKind !== 'partner') return null;
     const partnerName = this.#resolvePartnerName(message.senderId);
     const groupTitle = this.#resolveGroupTitle(message.conversationId);
+    const messageId = normalizeOptionalString(message.id);
     if (message.meta?.kind === 'turn_error') {
       const detail = message.content.trim() || dt('orchestrator.turnErrorFallback');
       return this.publish({
@@ -196,8 +201,8 @@ export class NotificationService {
         body: formatGroupScopedBody(groupTitle, partnerName, detail),
         conversationId: message.conversationId,
         threadId: message.threadId,
+        ...(messageId ? { messageId, dedupeKey: `turn_error:${messageId}` } : {}),
         partnerId: message.senderId,
-        dedupeKey: `turn_error:${message.id}`,
       });
     }
     const trimmed = message.content.trim();
@@ -208,8 +213,8 @@ export class NotificationService {
       body: formatGroupScopedBody(groupTitle, partnerName, trimmed),
       conversationId: message.conversationId,
       threadId: message.threadId,
+      ...(messageId ? { messageId, dedupeKey: `msg:${messageId}` } : {}),
       partnerId: message.senderId,
-      dedupeKey: `msg:${message.id}`,
     });
   }
 

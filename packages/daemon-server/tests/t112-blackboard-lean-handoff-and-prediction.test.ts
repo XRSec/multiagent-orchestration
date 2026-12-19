@@ -141,10 +141,10 @@ describe('T112 Pillar 1: Lean affairs_only Projection', () => {
 });
 
 describe('T112 Pillar 2: Bounded Epoch Handoff & Zero Turn-0 Double-Injection', () => {
-  it('caps L2 to latest 20 milestones and caps L3 to <= 1200 chars/turn and <= 5000 total chars while keeping rawMessageIds & short turns intact', () => {
+  it('caps L2 to latest 20 milestones and caps L3 to <= 2400 chars/turn and <= 12000 total chars while keeping rawMessageIds & short turns intact', () => {
     assert.equal(EPOCH_HANDOFF_MAX_L2_MILESTONES, 20);
-    assert.equal(EPOCH_HANDOFF_MAX_L3_TURN_CHARS, 1_200);
-    assert.equal(EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS, 5_000);
+    assert.equal(EPOCH_HANDOFF_MAX_L3_TURN_CHARS, 2_400);
+    assert.equal(EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS, 12_000);
 
     const entries = Array.from({ length: 30 }, (_, i) => makeEntryRecord(i + 1));
     const oversizedTurns: EpochHandoffTurn[] = [
@@ -177,11 +177,11 @@ describe('T112 Pillar 2: Bounded Epoch Handoff & Zero Turn-0 Double-Injection', 
       assert.ok(turn.content.includes('[...truncated; use tools.board_raw({ entrySeq }) or raw_message_id for full text...]'));
       totalChars += turn.content.length;
     }
-    assert.ok(totalChars <= EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS);
+    assert.equal(totalChars, EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS);
     assert.ok(packet.l3TailVerbatimTurns[0]!.content.startsWith('HEAD_A '));
     assert.ok(packet.l3TailVerbatimTurns[0]!.content.endsWith(' TAIL_A'));
 
-    // Short turns stay 100% intact while long turns shrink to fit <= 5000 total
+    // Short turns stay 100% intact while long turns shrink to fit <= 12000 total
     const mixedTurns: EpochHandoffTurn[] = [
       { role: 'user', actor: 'user', content: 'short-msg-alpha', rawMessageId: 'm-1' },
       { role: 'assistant', actor: 'lead', content: 'L2-' + 'x'.repeat(2_000), rawMessageId: 'm-2' },

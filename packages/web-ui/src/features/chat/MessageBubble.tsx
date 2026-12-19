@@ -30,6 +30,7 @@ import { EpochRolloverNotice, isEpochRolloverMessage } from './EpochRolloverNoti
 import { extractFederatedMessageBadge } from '../federation/federatedMentionHelpers.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { MessageActionBar } from './MessageActionBar.tsx';
+import { HapticMessageBubble } from './MessageHapticMenu.tsx';
 import {
   extractMessageImageAttachments,
   MessageAttachmentsGrid,
@@ -42,6 +43,7 @@ import {
   SettledExecutionSummary,
 } from './SettledExecutionSummary.tsx';
 import { ModelFallbackNoticeBadge, TurnReauthBanner } from './TurnDiagnosticBanners.tsx';
+import { resolveChatSenderDisplayName } from './senderBadgeVisibility.ts';
 import { formatMessageTime, formatQueuedTimeTooltip } from './timelineMerge.ts';
 import { isSuppressedPartnerMessage, summarizeStepGroup } from './trajectoryModel.ts';
 import './chat.css';
@@ -67,27 +69,22 @@ function buildFallbackText(message: ChatMessageRecord, trajectory: HistoricalTra
   return trajectory.toolCalls.length > 0 ? summarizeStepGroup(trajectory.toolCalls) : trajectory.thinking.trim();
 }
 
-function resolvePartnerBadgeText(isUser: boolean, senderId: string, agentSlug?: string | null): string | null {
-  if (isUser) return null;
-  const raw = agentSlug && agentSlug !== senderId ? agentSlug : senderId;
-  if (raw === 'default-agy' || raw === 'default-claude') return 'default';
-  return raw || null;
-}
-
 function MessageHeaderRow({
-  message, isUser, senderLabel, senderId, avatar, avatarColor, agentSlug, timeLabel, timeTitle, isEditingTarget, showSteerBadge,
+  message, isUser, senderLabel, senderId, avatar, avatarColor, timeLabel, timeTitle, isEditingTarget, showSteerBadge,
 }: {
   message: ChatMessageRecord; isUser: boolean; senderLabel: string; senderId: string; avatar?: string | null; avatarColor?: string | null;
-  agentSlug?: string | null; timeLabel: string; timeTitle?: string; isEditingTarget: boolean; showSteerBadge: boolean;
+  timeLabel: string; timeTitle?: string; isEditingTarget: boolean; showSteerBadge: boolean;
 }) {
   const { t } = useTranslation('chat');
-  const badgeText = resolvePartnerBadgeText(isUser, senderId, agentSlug);
+  const resolvedSenderLabel = resolveChatSenderDisplayName({
+    senderKind: message.senderKind,
+    displayName: senderLabel,
+  });
   const fedBadge = extractFederatedMessageBadge(message);
   return (
     <div className="mbot-msg-meta">
-      {!isUser ? <EntityAvatar id={senderId} name={senderLabel} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" /> : null}
-      <span className="mbot-msg-sender">{senderLabel}</span>
-      {badgeText ? <Badge tone="neutral" size="xs" mono>{badgeText}</Badge> : null}
+      {!isUser ? <EntityAvatar id={senderId} name={resolvedSenderLabel} avatar={avatar} avatarColor={avatarColor} size="xs" className="mbot-avatar--inline" /> : null}
+      <span className="mbot-msg-sender">{resolvedSenderLabel}</span>
       {fedBadge ? <Badge tone={fedBadge.kind === 'remote_human' ? 'info' : 'accent'} size="xs" className="mbot-msg-fed-pill" data-testid="federated-actor-badge">{fedBadge.label}</Badge> : null}
       {showSteerBadge ? <span className="mbot-steer-badge" data-testid="steer-badge">{t('message.steerBadge')}</span> : null}
       {isEditingTarget ? <Badge tone="info" size="xs">{t('message.editingBadge')}</Badge> : null}
@@ -203,11 +200,11 @@ function MessageContentBubble({
   const bubbleClass = isUser ? 'mbot-msg-bubble mbot-msg-bubble--user' : 'mbot-msg-bubble mbot-msg-bubble--partner';
 
   return (
-    <div className={bubbleClass}>
+    <HapticMessageBubble className={bubbleClass}>
       {attachments.length > 0 ? <MessageAttachmentsGrid attachments={attachments} onPreview={onPreview} /> : null}
       <BubbleProseBody showProse={showProse} clamped={clampable && !expanded} content={content} />
       {clampable ? <UserPromptExpandButton expanded={expanded} lineCount={countContentLines(content)} onToggle={() => setExpanded((v) => !v)} /> : null}
-    </div>
+    </HapticMessageBubble>
   );
 }
 
@@ -273,7 +270,8 @@ function resolvePartnerProseSegments(message: ChatMessageRecord, isUser: boolean
   if (isUser) return { processSegments: [] as TurnTrajectorySegment[], rawProse: message.content };
   const segments = extractTrajectorySegments(message.meta?.trajectory);
   const { processSegments, finalProse } = partitionSettledSegments(segments, message.content);
-  return { processSegments, rawProse: finalProse };
+  const hasProgress = typeof message.meta?.progressText === 'string';
+  return { processSegments, rawProse: hasProgress ? message.content : finalProse };
 }
 
 function isSyntheticToolPlaceholderProse(
@@ -386,9 +384,14 @@ function useMessageBubbleHandlers(props: MessageBubbleProps, isTurnError: boolea
   return { vm, attachments, handleInspect, handleStartEdit };
 }
 
+function resolveBubbleProps(props: MessageBubbleProps) {
+  const { message, conversationId, threadId, senderLabel, linkedThread, linkedThreadReplyCount = 0, compact = false, highlighted = false } = props;
+  return { message, conversationId, threadId, senderLabel, linkedThread, linkedThreadReplyCount, compact, highlighted };
+}
+
 export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
   const { t } = useTranslation('chat');
-  const { message, conversationId, threadId, senderLabel, linkedThread, linkedThreadReplyCount = 0, compact = false, highlighted = false } = props;
+  const { message, conversationId, threadId, senderLabel, linkedThread, linkedThreadReplyCount, compact, highlighted } = resolveBubbleProps(props);
   const [previewAttachment, setPreviewAttachment] = useState<ImageAttachment | null>(null);
   const [rewindOpen, setRewindOpen] = useState(false);
   const isEditTarget = useIsMessageEditTarget(toScopeKey(conversationId, threadId), message.id);
@@ -403,27 +406,30 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   if (!isTurnError && isSuppressedPartnerMessage(message)) return null;
   if (message.senderKind === 'system') return <SystemMessageRow message={message} isTurnError={isTurnError} highlighted={highlighted} />;
 
+  const resolvedSenderLabel = resolveChatSenderDisplayName({ senderKind: message.senderKind, displayName: senderLabel });
+
   return (
     <article className={vm.rowClass} data-message-id={message.id}>
-      {!vm.isUser ? <EntityAvatar id={message.senderId} name={senderLabel} avatar={partnerAvatar} avatarColor={partnerAvatarColor} size={compact ? 'xs' : 'sm'} className={vm.avatarClass} /> : null}
+      {!vm.isUser ? <EntityAvatar id={message.senderId} name={resolvedSenderLabel} avatar={partnerAvatar} avatarColor={partnerAvatarColor} size={compact ? 'xs' : 'sm'} className={vm.avatarClass} /> : null}
       <div className="mbot-msg-body">
         <MessageHeaderRow
-          message={message} isUser={vm.isUser} senderLabel={senderLabel} senderId={message.senderId} avatar={partnerAvatar} avatarColor={partnerAvatarColor}
-          agentSlug={vm.trajectory?.agentSlug} timeLabel={formatMessageTime(message.createdAt)} timeTitle={formatQueuedTimeTooltip(message)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
+          message={message} isUser={vm.isUser} senderLabel={resolvedSenderLabel} senderId={message.senderId} avatar={partnerAvatar} avatarColor={partnerAvatarColor}
+          timeLabel={formatMessageTime(message.createdAt)} timeTitle={formatQueuedTimeTooltip(message)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
         />
-        <MessageBubbleContent
-          isUser={vm.isUser} isTurnError={isTurnError} message={message} conversationId={conversationId}
-          threadId={threadId} senderLabel={senderLabel} trajectory={vm.trajectory} trajectoryRef={vm.trajectoryRef}
-          processSegments={vm.processSegments} hasAnyProcess={vm.hasAnyProcess} proseContent={vm.proseContent}
-          attachments={attachments} showProse={vm.showProse} compact={compact}
-          onInspect={handleInspect} onPreview={setPreviewAttachment}
-        />
-        <MessageThreadFooter conversationId={conversationId} threadId={threadId} linkedThread={linkedThread} replyCount={linkedThreadReplyCount} />
         <MessageActionBar
           message={message} copySource={vm.copySource} conversationId={conversationId} threadId={threadId}
           hasThread={Boolean(linkedThread)} canInspectProcess={vm.hasAnyProcess && Boolean(handleInspect)}
           onInspectProcess={handleInspect} onStartEdit={handleStartEdit} onOpenRewind={handleOpenRewind}
-        />
+        >
+          <MessageBubbleContent
+            isUser={vm.isUser} isTurnError={isTurnError} message={message} conversationId={conversationId}
+            threadId={threadId} senderLabel={resolvedSenderLabel} trajectory={vm.trajectory} trajectoryRef={vm.trajectoryRef}
+            processSegments={vm.processSegments} hasAnyProcess={vm.hasAnyProcess} proseContent={vm.proseContent}
+            attachments={attachments} showProse={vm.showProse} compact={compact}
+            onInspect={handleInspect} onPreview={setPreviewAttachment}
+          />
+          <MessageThreadFooter conversationId={conversationId} threadId={threadId} linkedThread={linkedThread} replyCount={linkedThreadReplyCount} />
+        </MessageActionBar>
       </div>
       {vm.isUser ? <div className={vm.avatarClass} aria-hidden="true">{t('message.userAvatar')}</div> : null}
       <MessageImageLightbox attachment={previewAttachment} onClose={handleClosePreview} />

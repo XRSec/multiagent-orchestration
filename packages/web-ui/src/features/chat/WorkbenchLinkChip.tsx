@@ -1,20 +1,26 @@
 /**
  * Purpose: Cindy-style inline reference chip for internal MBot deep links (?conv=...) with in-app navigation.
  * Context: Rendered inside MarkdownContent for pasted/shared conversation, message, process, and subagent URLs.
- * Exports/Usage: Export WorkbenchLinkChip, WorkbenchLinkChipProps, and resolveWorkbenchLinkDisplayTitle.
- * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../utils/workbenchLinkChip.ts, ./workbenchLinkChip.css.
+ * Exports/Usage: Export WorkbenchLinkChip, WorkbenchLinkChipProps, resolveWorkbenchLinkDisplayTitle, openInternalWorkbenchLink, cancelPendingWorkbenchNavigation, and OpenWorkbenchLinkOptions.
+ * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../utils/workbenchLinkChip.ts, ../../utils/workbenchNavigationReadiness.ts, ./workbenchLinkChip.css.
  */
 import type { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bot, CornerDownRight, MessagesSquare, Sparkles, Terminal } from 'lucide-react';
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import {
-  navigateToWorkbenchLink,
   parseInternalWorkbenchLink,
   type ParsedInternalWorkbenchLink,
   type WorkbenchLinkKindLabel,
 } from '../../utils/workbenchLinkChip.ts';
+import {
+  cancelPendingWorkbenchNavigation,
+  openInternalWorkbenchLink,
+  type OpenWorkbenchLinkOptions,
+} from '../../utils/workbenchNavigationReadiness.ts';
 import './workbenchLinkChip.css';
+
+export { cancelPendingWorkbenchNavigation, openInternalWorkbenchLink, type OpenWorkbenchLinkOptions };
 
 export interface WorkbenchLinkChipProps {
   readonly link: ParsedInternalWorkbenchLink;
@@ -72,7 +78,7 @@ export function WorkbenchLinkChip({ link, explicitLabel, className }: WorkbenchL
   const handleClick = (event: MouseEvent<HTMLButtonElement>): void => {
     event.preventDefault();
     event.stopPropagation();
-    navigateToWorkbenchLink(link);
+    openInternalWorkbenchLink(link);
   };
 
   return (

@@ -207,6 +207,8 @@ export const ClaudeModelSlotMapSchema = z.object({
 });
 
 export interface ClaudeProviderModelItem {
+  readonly contextWindow?: number;
+  readonly maxContextTokens?: number | string;
   readonly id: string;
   readonly displayName?: string;
   readonly nameExplicit?: boolean;
@@ -215,6 +217,8 @@ export interface ClaudeProviderModelItem {
 }
 
 export const ClaudeProviderModelItemSchema = z.object({
+  contextWindow: z.number().int().positive().optional(),
+  maxContextTokens: z.union([z.string(), z.number().int().positive()]).optional(),
   id: z.string().trim().min(1),
   displayName: z.string().optional(),
   nameExplicit: z.boolean().optional(),
@@ -369,6 +373,8 @@ export interface ClaudeFetchModelsResponse {
 // ---------------------------------------------------------------------------
 
 export interface CatalogModelEntry {
+  readonly contextWindow?: number;
+  readonly maxContextTokens?: number | string;
   readonly id: string;
   readonly name: string;
   readonly engine: 'agy' | 'claude-code';

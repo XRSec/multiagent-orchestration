@@ -548,7 +548,7 @@ describe('t87-open-source-session', () => {
       partnerId: 'partner-a',
       leaseEpoch: 0,
       lastTurnAtMs: baseMs,
-      estimatedTokens: 12_000,
+      estimatedTokens: 40_000,
     });
     const cached = {
       harness: 'claude-code' as const,

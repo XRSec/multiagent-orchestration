@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ../../store/daemonStore.ts, ./ModelSelectorFooter.tsx, ./ModelSelectorItems.tsx, ./ModelSelectorRail.tsx.
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useAnchoredModelPopover } from './useAnchoredModelPopover.ts';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
@@ -16,7 +17,7 @@ import {
   readStoredModelRecents,
   toggleStoredModelFavorite,
 } from '../../store/storage.ts';
-import { extractSmartRouteId, isSmartRouteModelId, type AgyApiProviderProfile, type CatalogModelEntry, type ClaudeProviderProfile, type EffortLevel, type HarnessId } from '../../types/index.ts';
+import { isSmartRouteModelId, type AgyApiProviderProfile, type CatalogModelEntry, type EffortLevel, type HarnessId, type ModelsCatalogSnapshot } from '../../types/index.ts';
 import { ModelSelectorFooter } from './ModelSelectorFooter.tsx';
 import {
   DefaultInheritOptionRow,
@@ -60,7 +61,12 @@ export interface UnifiedModelSelectionPatch {
   ultracode: boolean;
 }
 
-export interface UnifiedModelSelectorProps {
+interface ScopedSelectorOptions {
+  portalAboveTrigger?: boolean;
+  onQuickChange?: (patch: { effortLevel?: EffortLevel; ultracode?: boolean }) => void;
+}
+
+export interface UnifiedModelSelectorProps extends ScopedSelectorOptions {
   engine: HarnessId;
   modelId?: string | null;
   effortLevel?: EffortLevel | null;
@@ -68,6 +74,7 @@ export interface UnifiedModelSelectorProps {
   engineFilter?: HarnessId | 'all';
   allowNull?: boolean;
   inheritTriggerLabel?: string;
+  inheritedModelId?: string | null;
   inheritOptionLabel?: string;
   defaultUnavailable?: boolean;
   placement?: 'top' | 'bottom';
@@ -188,23 +195,40 @@ function isCatalogModelSelectable(
   return true;
 }
 
-function filterSelectableCatalogModels(
-  models: readonly CatalogModelEntry[],
+function useSelectableCatalog(
+  catalog: ModelsCatalogSnapshot,
   engineFilter: HarnessId | 'all',
   claudeAvailable: boolean,
-  _claudeProviders: readonly ClaudeProviderProfile[],
   activeClaudeProviderId: string | null,
   agyApiProviders: readonly AgyApiProviderProfile[],
 ): CatalogModelEntry[] {
-  return models.filter((m) =>
-    isCatalogModelSelectable(m, engineFilter, claudeAvailable, activeClaudeProviderId, agyApiProviders),
-  );
+  return useMemo(() => {
+    const selectable = resolveEffectiveCatalog(catalog).filter((model) =>
+      isCatalogModelSelectable(model, engineFilter, claudeAvailable, activeClaudeProviderId, agyApiProviders),
+    );
+    return sortCatalogModels(selectable, engineFilter);
+  }, [catalog, engineFilter, claudeAvailable, activeClaudeProviderId, agyApiProviders]);
+}
+
+function useClaudeProvidersForPicker(open: boolean, catalog: readonly CatalogModelEntry[]) {
+  useEffect(() => {
+    if (!open) return;
+    const { claudeProviders, claudeProvidersLoading } = daemonStore.getState();
+    if (claudeProviders.length || claudeProvidersLoading) return;
+    if (catalog.some((entry) => entry.engine === 'claude-code' && entry.providerId)) {
+      void daemonStore.loadClaudeProviders().catch(() => null);
+    }
+  }, [open, catalog]);
+}
+
+function resolveInheritance(props: UnifiedModelSelectorProps, defaultEngine: HarnessId, defaultModel?: string | null) {
+  const useDefault = props.defaultUnavailable === undefined;
+  const summaryInputEngine = !props.modelId?.trim() && useDefault ? defaultEngine : props.engine;
+  return { summaryInputEngine, inheritedModelId: props.inheritedModelId ?? (useDefault ? defaultModel : null) };
 }
 
 function useModelSelectorState(props: UnifiedModelSelectorProps) {
-  const { t } = useTranslation('composer');
   const { engine, modelId, effortLevel, ultracode = false, engineFilter = 'all', inheritTriggerLabel } = props;
-  const resolvedInheritTriggerLabel = inheritTriggerLabel ?? t('modelSelector.autoDefault');
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog);
   const enginesStatus = useDaemonStore((s) => s.enginesStatus);
   const settings = useDaemonStore((s) => s.settings);
@@ -217,6 +241,7 @@ function useModelSelectorState(props: UnifiedModelSelectorProps) {
   const pane = useSelectorPopoverPane(engineFilter, hasPartners);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => readStoredModelFavorites());
   const [recentIds, setRecentIds] = useState<string[]>(() => readStoredModelRecents());
+  useClaudeProvidersForPicker(pane.open && engineFilter !== 'agy', modelsCatalog.models);
 
   const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
   const availabilityCtx = useMemo<ProviderAvailabilityContext>(
@@ -227,22 +252,22 @@ function useModelSelectorState(props: UnifiedModelSelectorProps) {
     () => resolveDefaultModeAvailability({ defaultStartupModel: settings.defaultStartupModel, defaultHarness: settings.defaultHarness, smartRoutes, catalog: modelsCatalog.models, availabilityCtx }),
     [settings.defaultStartupModel, settings.defaultHarness, smartRoutes, modelsCatalog.models, availabilityCtx],
   );
-  const isDefaultUnavailable = props.defaultUnavailable ?? !defaultAvailability.available;
-  const sortedModels = useMemo(() => {
-    const scoped = filterSelectableCatalogModels(resolveEffectiveCatalog(modelsCatalog), engineFilter, claudeAvailable, claudeProviders, activeClaudeProviderId, agyApiProviders);
-    return sortCatalogModels(scoped, engineFilter);
-  }, [modelsCatalog, engineFilter, claudeAvailable, claudeProviders, activeClaudeProviderId, agyApiProviders]);
+  const sortedModels = useSelectableCatalog(modelsCatalog, engineFilter, claudeAvailable, activeClaudeProviderId, agyApiProviders);
   const customProviderName = useMemo(() => resolveActiveCustomProviderName(claudeProviders, activeClaudeProviderId, sortedModels), [claudeProviders, activeClaudeProviderId, sortedModels]);
   const railResult = useMemo(() => resolveRailModelList({ models: sortedModels, rail: pane.modelRailInput, query: pane.isPartnersPane ? '' : pane.searchQuery, favoriteIds, recentIds, smartRoutes }), [sortedModels, pane.modelRailInput, pane.isPartnersPane, pane.searchQuery, favoriteIds, recentIds, smartRoutes]);
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
-  const summaryInputEngine = !modelId?.trim() && props.defaultUnavailable === undefined ? defaultAvailability.engine : engine;
-  const summary = useMemo(() => resolveSelectorTriggerSummary(summaryInputEngine, modelId, sortedModels, resolvedInheritTriggerLabel, smartRoutes), [summaryInputEngine, modelId, sortedModels, resolvedInheritTriggerLabel, smartRoutes]);
+  const { summaryInputEngine, inheritedModelId } = resolveInheritance(props, defaultAvailability.engine, settings.defaultStartupModel);
+  const summary = useMemo(
+    () => resolveSelectorTriggerSummary(summaryInputEngine, modelId, sortedModels, inheritTriggerLabel, smartRoutes, inheritedModelId),
+    [summaryInputEngine, modelId, sortedModels, inheritTriggerLabel, smartRoutes, inheritedModelId],
+  );
   const effectiveEffort = resolveEffectiveEffort(effortLevel, summary.activeModel);
   const ultra = resolveUltracodeControlState(summary.effectiveEngine, ultracode);
   const quotaSummary = useMemo(() => formatEngineQuotaSummary(enginesStatus, railResult.effectiveRail), [enginesStatus, railResult.effectiveRail]);
 
   return {
-    ...pane, hasPartners, smartRoutes, claudeAvailable, defaultAvailability, isDefaultUnavailable,
+    ...pane, hasPartners, smartRoutes, claudeAvailable, defaultAvailability,
+    isDefaultUnavailable: props.defaultUnavailable ?? !defaultAvailability.available,
     effectivePaneRail: (pane.isPartnersPane ? 'partners' : railResult.effectiveRail) as SelectorPaneRail,
     railResult, favoriteSet, summary, effectiveEffort, rawEffortLevel: effortLevel ?? null, ultra, quotaSummary, customProviderName,
     currentSelectedId: summary.isInherit ? null : (modelId?.trim() ?? null),
@@ -251,7 +276,7 @@ function useModelSelectorState(props: UnifiedModelSelectorProps) {
   };
 }
 
-interface ModelSelectorPopoverProps {
+interface ModelSelectorPopoverProps extends ScopedSelectorOptions {
   engine: HarnessId;
   ultracode: boolean;
   engineFilter: HarnessId | 'all';
@@ -265,11 +290,8 @@ interface ModelSelectorPopoverProps {
   s: ReturnType<typeof useModelSelectorState>;
 }
 
-function ModelSelectorListSection({
-  engine, ultracode, allowNull, inheritOptionLabel, onChange, s,
-}: Pick<ModelSelectorPopoverProps, 'engine' | 'ultracode' | 'allowNull' | 'inheritOptionLabel' | 'onChange' | 's'>) {
-  const { t } = useTranslation('composer');
-  const headerTitle = resolveRailHeaderTitle(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName);
+function modelListActions(engine: HarnessId, ultracode: boolean, s: ModelSelectorPopoverProps['s'],
+  onChange: ModelSelectorPopoverProps['onChange'], t: ReturnType<typeof useTranslation<'composer'>>['t']) {
   const inheritEngineLabel = s.isDefaultUnavailable
     ? t('modelSelector.unavailable')
     : (s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity');
@@ -277,10 +299,18 @@ function ModelSelectorListSection({
   const selectDefault = () => onChange({ engine: inheritEngine, modelId: null, effortLevel: s.effectiveEffort, ultracode: inheritEngine === 'claude-code' ? ultracode : false });
   const selectEntry = (picked: CatalogModelEntry) => {
     s.recordRecent(picked);
-    const routeId = extractSmartRouteId(picked.id);
-    const routeEffort = routeId ? s.smartRoutes.find((r) => r.id === routeId)?.sources[0]?.effortLevel : undefined;
+    const routeEffort = isSmartRouteModelId(picked.id) ? picked.defaultEffort : undefined;
     onChange(buildModelSelectionPatch(picked, routeEffort ?? s.rawEffortLevel, ultracode));
   };
+  return { inheritEngineLabel, selectDefault, selectEntry };
+}
+
+function ModelSelectorListSection({
+  engine, ultracode, allowNull, inheritOptionLabel, onChange, s,
+}: Pick<ModelSelectorPopoverProps, 'engine' | 'ultracode' | 'allowNull' | 'inheritOptionLabel' | 'onChange' | 's'>) {
+  const { t } = useTranslation('composer');
+  const headerTitle = resolveRailHeaderTitle(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName);
+  const { inheritEngineLabel, selectDefault, selectEntry } = modelListActions(engine, ultracode, s, onChange, t);
   return (
     <div className="mbot-msel-main">
       <div className="mbot-msel-rail-header">
@@ -321,10 +351,21 @@ function PopoverSheetHeader({ isPartnersPane, onClose }: { isPartnersPane: boole
   );
 }
 
+function quickControlHandler({ onQuickChange, onChange, s }: ModelSelectorPopoverProps) {
+  if (!onQuickChange) return onChange;
+  return (next: UnifiedModelSelectionPatch) => {
+    if (next.effortLevel !== s.effectiveEffort) onQuickChange({ effortLevel: next.effortLevel });
+    else if (next.ultracode !== s.ultra.activeBadge) onQuickChange({ ultracode: next.ultracode });
+  };
+}
+
 function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
   const { t } = useTranslation('composer');
-  const { s, ultracode, engineFilter, placement, align, onOpenEngineSettings, onChange } = props;
+  const { s, ultracode, engineFilter, placement, align, onOpenEngineSettings } = props;
+  const onChange = quickControlHandler(props);
   const isMobileSheet = useIsMobileSheet();
+  const anchored = Boolean(props.portalAboveTrigger && !isMobileSheet);
+  useAnchoredModelPopover(anchored, s.wrapRef, s.popoverRef);
   const popoverClass = `mbot-msel-popover mbot-msel-popover--${placement}${align === 'right' ? ' mbot-msel-popover--right' : ''}`;
   const openSettings = () => { s.closePopover(); if (onOpenEngineSettings) onOpenEngineSettings(); else daemonStore.openSettings('engines'); };
   const content = (
@@ -338,7 +379,7 @@ function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
           {s.isPartnersPane && props.partnerPicker ? (
             <ModelSelectorPartnerPage partnerPicker={props.partnerPicker} searchQuery={s.searchQuery} onBackToModels={() => s.selectRail(s.lastModelRail)} />
           ) : (
-            <ModelSelectorListSection engine={props.engine} ultracode={ultracode} allowNull={props.allowNull} inheritOptionLabel={props.inheritOptionLabel} onChange={onChange} s={s} />
+            <ModelSelectorListSection engine={props.engine} ultracode={ultracode} allowNull={props.allowNull} inheritOptionLabel={props.inheritOptionLabel} onChange={props.onChange} s={s} />
           )}
         </div>
         <ModelSelectorFooter
@@ -351,7 +392,7 @@ function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
       </div>
     </>
   );
-  return isMobileSheet && typeof document !== 'undefined' ? createPortal(content, document.body) : content;
+  return (isMobileSheet || anchored) && typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }
 
 export function UnifiedModelSelector(props: UnifiedModelSelectorProps) {
@@ -391,6 +432,8 @@ export function UnifiedModelSelector(props: UnifiedModelSelectorProps) {
           engineFilter={engineFilter}
           allowNull={allowNull}
           inheritOptionLabel={resolvedInheritOptionLabel}
+          onQuickChange={props.onQuickChange}
+          portalAboveTrigger={props.portalAboveTrigger}
           placement={placement}
           align={align}
           partnerPicker={partnerPicker}

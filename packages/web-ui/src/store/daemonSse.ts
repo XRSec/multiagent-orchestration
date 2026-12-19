@@ -23,7 +23,9 @@ import {
 } from './daemonReconnect.ts';
 import { createSseDeltaBatcher, type SseDeltaBatcher } from './sseDeltaBatcher.ts';
 import { applyForegroundReadForEnvelope, createForegroundReadLifecycle, isWindowForeground } from './conversationReadState.ts';
-import { dispatchNotificationForStreamEnvelope } from '../utils/notificationDispatcher.ts';
+import { dispatchNotificationForStreamEnvelope, emitNotificationToast } from '../utils/notificationDispatcher.ts';
+import { createNotificationSessionTracker, type NotificationSessionTracker } from '../utils/notificationActivationGuard.ts';
+import { activateNotificationTarget } from '../utils/notificationNavigation.ts';
 import { readStoredSeq, writeStoredLastReadSeq, writeStoredSeq, writeStoredSettings } from './storage.ts';
 
 export { BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS, computeReconnectDelayMs };
@@ -341,43 +343,47 @@ function startManagedStream(
 }
 
 function dispatchSseNotification(
-  env: DaemonStreamEnvelope, getState: () => DaemonState,
+  env: DaemonStreamEnvelope, getClient: () => DaemonApiClient, getState: () => DaemonState,
   setState: (updater: (prev: DaemonState) => DaemonState) => void, connectSse: (afterSeq?: number) => void,
+  notifTracker: NotificationSessionTracker,
 ): void {
+  const claimed = notifTracker.claimAndCapture(env);
+  if (!claimed) return;
   const snap = getState();
   void dispatchNotificationForStreamEnvelope(env, {
-    activeConversationId: snap.activeConversationId,
-    isSettingsOpen: snap.activeNav === 'settings',
-    onNavigateConversation: (conversationId, threadId) => {
+    activeConversationId: snap.activeConversationId, activeThreadId: snap.activeThreadId,
+    isSettingsOpen: snap.activeNav === 'settings' || snap.activeNav === 'partners' || snap.activeNav === 'routines',
+    onActivateNotification: (notification) => {
       const rt = runtimeByConnectFn.get(connectSse);
-      setState((prev) => ({ ...prev, activeConversationId: conversationId, activeThreadId: threadId ?? null, activeNav: 'chat' }));
-      if (rt) void rt.loadConversationScope(conversationId);
+      const stableGetState = rt ? rt.getState : getState;
+      return activateNotificationTarget(notification, {
+        store: { getClient, getState: stableGetState, setState, loadConversationScope: rt?.loadConversationScope },
+        onToast: (toast) => { emitNotificationToast(toast); },
+        guardKey: stableGetState, expectedSession: claimed.session, getSessionEpoch: claimed.getSessionEpoch,
+      });
     },
   });
 }
 
 export function createSseController(
-  getClient: () => DaemonApiClient,
-  getState: () => DaemonState,
+  getClient: () => DaemonApiClient, getState: () => DaemonState,
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
-  makeEventSource: (url: string) => EventSourceLike,
-  options?: SseControllerOptions,
+  makeEventSource: (url: string) => EventSourceLike, options?: SseControllerOptions,
 ): { connectSse: (afterSeq?: number) => void; disconnectSse: () => void; reconnectNow: () => Promise<void> } {
-  let eventSource: EventSourceLike | null = null;
-  let cancelPending: (() => void) | null = null;
+  let eventSource: EventSourceLike | null = null, cancelPending: (() => void) | null = null;
+  const notifTracker = createNotificationSessionTracker(getClient, getState);
   const missingConvRefresher = createMissingConversationRefresher(getClient, getState, setState, options);
   const focusSync = createFocusTurnsSync({ getClient, getState, setState });
   const fgRead = createForegroundReadLifecycle(getState, setState);
   const deltaBatcher = createControllerDeltaBatcher(setState, (env) => {
     missingConvRefresher.onEnvelope(env);
-    dispatchSseNotification(env, getState, setState, connectSse);
+    dispatchSseNotification(env, getClient, getState, setState, connectSse, notifTracker);
     options?.onEnvelope?.(env);
   }, options);
   const closeCurrentStream = (): void => { cancelPending?.(); cancelPending = null; deltaBatcher.flush(); watchdog.stop(); eventSource = closeEventSourceSafely(eventSource); };
   const onRecover = async () => {
     const rt = runtimeByConnectFn.get(connectSse);
-    if (rt) await runBootstrap(rt, options?.bootstrapTimeoutMs);
-    else connectSse(getState().latestSeq);
+    if (rt) await runBootstrap(rt, options?.bootstrapTimeoutMs); else connectSse(getState().latestSeq);
   };
   const reconnect = createReconnectCoordinator(getClient, getState, setState, onRecover, {
     ...options, onConnectedRecovery: () => { fgRead.syncNow(); void focusSync.trigger(); }, onBeforeForceProbe: closeCurrentStream,
@@ -387,8 +393,9 @@ export function createSseController(
     closeCurrentStream(); setState((prev) => ({ ...prev, connectionStatus: 'reconnecting' })); reconnect.schedule();
   };
   const watchdog = createStreamWatchdog(getState, reconnect.isDisposed, triggerStreamDrop, Boolean(options?.scheduleTimeout));
+  const resolveGuardKey = (): object => runtimeByConnectFn.get(connectSse)?.getState ?? getState;
   const connectSse = (afterSeq?: number): void => {
-    fgRead.activate(); focusSync.activate(); reconnect.activate(); reconnect.reset(); reconnect.markConnecting(); missingConvRefresher.activate();
+    notifTracker.onConnect(resolveGuardKey()); fgRead.activate(); focusSync.activate(); reconnect.activate(); reconnect.reset(); reconnect.markConnecting(); missingConvRefresher.activate();
     closeCurrentStream();
     cancelPending = startManagedStream({
       client: getClient(), afterSeq: afterSeq ?? getState().latestSeq, fallbackBaseUrl: getState().daemonBaseUrl, makeEventSource, setState,
@@ -398,41 +405,30 @@ export function createSseController(
   registerControllerHooks(connectSse, reconnect, options?.bootstrapTimeoutMs);
   const reconnectNow = async (): Promise<void> => { fgRead.activate(); focusSync.activate(); missingConvRefresher.activate(); await reconnect.triggerNow(); };
   const disconnectSse = (): void => {
-    closeCurrentStream(); fgRead.dispose(); reconnect.dispose(); focusSync.dispose(); missingConvRefresher.dispose();
+    notifTracker.onDisconnect(resolveGuardKey()); closeCurrentStream(); fgRead.dispose(); reconnect.dispose(); focusSync.dispose(); missingConvRefresher.dispose();
     const rt = runtimeByConnectFn.get(connectSse) ?? runtimeByDisconnectFn.get(disconnectSse);
     if (rt) bumpBootstrapGen(rt);
   };
   return { connectSse, disconnectSse, reconnectNow };
 }
 
+import { hydrateModelSources } from './hydrateModelSources.ts';
+
 async function hydrateSettingsNonFatal(rt: StoreRuntime, isStale: () => boolean): Promise<void> {
   const client = rt.getClient();
   const tasks: Array<Promise<void>> = [];
   if (client.getSettings) {
-    tasks.push(
-      client.getSettings().then((settings) => {
-        if (isStale()) return;
-        writeStoredSettings(settings);
-        rt.setState((prev) => ({ ...prev, settings }));
-      }).catch(() => undefined),
-    );
+    tasks.push(client.getSettings().then((settings) => {
+      if (isStale()) return;
+      writeStoredSettings(settings); rt.setState((prev) => ({ ...prev, settings }));
+    }).catch(() => undefined));
   }
   if (client.getEnginesStatus) {
-    tasks.push(
-      client.getEnginesStatus(false).then((enginesStatus) => {
-        if (isStale()) return;
-        rt.setState((prev) => ({ ...prev, enginesStatus }));
-      }).catch(() => undefined),
-    );
+    tasks.push(client.getEnginesStatus(false).then((enginesStatus) => {
+      if (!isStale()) rt.setState((prev) => ({ ...prev, enginesStatus }));
+    }).catch(() => undefined));
   }
-  if (client.getModelsCatalog) {
-    tasks.push(
-      client.getModelsCatalog(false).then((modelsCatalog) => {
-        if (isStale()) return;
-        rt.setState((prev) => ({ ...prev, modelsCatalog }));
-      }).catch(() => undefined),
-    );
-  }
+  tasks.push(hydrateModelSources(rt, isStale));
   if (tasks.length > 0) await Promise.all(tasks);
 }
 

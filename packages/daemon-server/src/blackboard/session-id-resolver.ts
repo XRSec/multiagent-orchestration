@@ -80,16 +80,16 @@ export class SessionIdResolver {
     return null;
   }
 
-  private listThreadSessions(conversationId: string): ThreadSessionRow[] {
+  private listThreadSessions(conversationId: string, threadId: string | null): ThreadSessionRow[] {
     if (!this.hasTable('partner_thread_sessions')) return [];
     const rows = this.db
       .prepare(
         `SELECT conversation_id, partner_id, harness, daemon_session_id, external_session_id, updated_at
          FROM partner_thread_sessions
-         WHERE conversation_id = ?
+         WHERE conversation_id = ? AND thread_id IS ?
          ORDER BY updated_at ASC`,
       )
-      .all(conversationId) as SqlRow[];
+      .all(conversationId, threadId) as SqlRow[];
     return rows.map(mapThreadSessionRow);
   }
 
@@ -115,7 +115,7 @@ export class SessionIdResolver {
   ): ResolvedParticipantSession {
     const conversationId = asString(row.conversation_id);
     const partnerId = asString(row.partner_id);
-    const externalSessionId = asOptString(row.external_session_id) ?? matchedPts?.externalSessionId ?? null;
+    const externalSessionId = resolveEpochSessionId(row, matchedPts);
     const harness =
       asOptString(row.harness) ??
       matchedPts?.harness ??
@@ -165,15 +165,15 @@ export class SessionIdResolver {
     }
   }
 
-  resolveConversationSessions(conversationId: string): readonly ResolvedParticipantSession[] {
+  resolveConversationSessions(conversationId: string, threadId: string | null = null): readonly ResolvedParticipantSession[] {
     const epochRows = this.db
       .prepare(
         `SELECT * FROM session_epochs
-         WHERE conversation_id = ?
+         WHERE conversation_id = ? AND thread_id IS ?
          ORDER BY created_at ASC, epoch_no ASC, partner_id ASC`,
       )
-      .all(conversationId) as SqlRow[];
-    const threadRows = this.listThreadSessions(conversationId);
+      .all(conversationId, threadId) as SqlRow[];
+    const threadRows = this.listThreadSessions(conversationId, threadId);
     const results: ResolvedParticipantSession[] = [];
     const seenKeys = new Set<string>();
     const seenExtByPartner = new Set<string>();
@@ -212,17 +212,17 @@ export class SessionIdResolver {
   private findMatchedThreadSession(
     conversationId: string,
     partnerId: string,
-    externalSessionId: string,
+    externalSessionId: string, threadId: string | null,
   ): ThreadSessionRow | undefined {
     if (!this.hasTable('partner_thread_sessions')) return undefined;
     const ptsRow = this.db
       .prepare(
         `SELECT conversation_id, partner_id, harness, daemon_session_id, external_session_id, updated_at
          FROM partner_thread_sessions
-         WHERE conversation_id = ? AND partner_id = ? AND external_session_id = ?
+         WHERE conversation_id = ? AND partner_id = ? AND external_session_id = ? AND thread_id IS ?
          ORDER BY updated_at DESC LIMIT 1`,
       )
-      .get(conversationId, partnerId, externalSessionId) as SqlRow | undefined;
+      .get(conversationId, partnerId, externalSessionId, threadId) as SqlRow | undefined;
     return ptsRow ? mapThreadSessionRow(ptsRow) : undefined;
   }
 
@@ -269,11 +269,15 @@ export class SessionIdResolver {
       const matchedPts = this.findMatchedThreadSession(
         asString(epochRow.conversation_id),
         asString(epochRow.partner_id),
-        trimmed,
+        trimmed, asOptString(epochRow.thread_id) ?? null,
       );
       return this.buildSessionFromEpoch(epochRow, matchedPts);
     }
 
     return this.resolveFromThreadSessions(trimmed);
   }
+}
+
+function resolveEpochSessionId(row: SqlRow, matched?: ThreadSessionRow) {
+  return asOptString(row.external_session_id) ?? matched?.externalSessionId ?? null;
 }

@@ -40,6 +40,7 @@ export interface ClaudeCodeSpawnOptions {
   model?: string;
   resumeSessionId?: string;
   forkSession?: boolean;
+  forkExternalSessionId?: string;
   sessionName?: string;
   permissionMode?: SessionPermissionMode;
   effortLevel?: EffortLevel;
@@ -164,6 +165,12 @@ interface ValidatedClaudeSpawnParams {
   extraArgs: readonly string[];
 }
 
+function optionalClaudeArg(raw: string | undefined, label: string) {
+  const value = raw?.trim();
+  if (raw !== undefined && !value) throw new Error(`${label} must be a non-empty string when specified for Claude Code spawn`);
+  return value;
+}
+
 function validateClaudeSpawnOptions(options: ClaudeCodeSpawnOptions): ValidatedClaudeSpawnParams {
   const isMainAgent = Boolean(options.useDefaultAgent || options.sessionMode === 'main-agent');
   const trimmedPrompt = options.systemPrompt?.trim();
@@ -172,14 +179,8 @@ function validateClaudeSpawnOptions(options: ClaudeCodeSpawnOptions): ValidatedC
   if (!isMainAgent && !trimmedPrompt && !trimmedPromptFile) {
     throw new Error('systemPrompt or systemPromptFile must be a non-empty string for Claude Code spawn');
   }
-  const model = options.model?.trim();
-  if (options.model !== undefined && !model) {
-    throw new Error('model must be a non-empty string when specified for Claude Code spawn');
-  }
-  const resumeSessionId = options.resumeSessionId?.trim();
-  if (options.resumeSessionId !== undefined && !resumeSessionId) {
-    throw new Error('resumeSessionId must be a non-empty string when specified for Claude Code spawn');
-  }
+  const model = optionalClaudeArg(options.model, 'model');
+  const resumeSessionId = optionalClaudeArg(options.resumeSessionId, 'resumeSessionId');
   const extraArgs = options.extraArgs ?? [];
   validateClaudeExtraArgs(extraArgs);
   return {
@@ -199,9 +200,10 @@ function buildClaudePromptArgs(params: ValidatedClaudeSpawnParams, rawSystemProm
   return [];
 }
 
-function buildClaudeResumeArgs(resumeSessionId?: string, forkSession?: boolean): string[] {
+function buildClaudeResumeArgs(resumeSessionId?: string, forkSession?: boolean, forkId?: string): string[] {
   if (!resumeSessionId) return [];
-  return forkSession ? ['--resume', resumeSessionId, '--fork-session'] : ['--resume', resumeSessionId];
+  if (!forkSession) return ['--resume', resumeSessionId];
+  return ['--resume', resumeSessionId, '--fork-session', ...(forkId ? ['--session-id', forkId] : [])];
 }
 
 export function buildClaudeCodeSpawnArgs(options: ClaudeCodeSpawnOptions): string[] {
@@ -223,7 +225,7 @@ export function buildClaudeCodeSpawnArgs(options: ClaudeCodeSpawnOptions): strin
     ...buildClaudePromptArgs(params, options.systemPrompt),
     ...(params.trimmedAgentsFile ? ['--agents', params.trimmedAgentsFile] : []),
     ...(params.model ? ['--model', params.model] : []),
-    ...buildClaudeResumeArgs(params.resumeSessionId, options.forkSession),
+    ...buildClaudeResumeArgs(params.resumeSessionId, options.forkSession, options.forkExternalSessionId),
     ...buildClaudeSessionNameArgs(options.sessionName, params.resumeSessionId, options.forkSession),
     ...(includeTools ? ['--tools', options.allowedTools!.join(',')] : []),
     ...buildRepeatedFlagArgs('--plugin-dir', options.pluginDirs),

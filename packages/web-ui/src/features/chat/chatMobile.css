@@ -129,11 +129,18 @@
 
   /* Compact Markdown typography & overflow-safe code/tables on 360px-430px screens */
   :root .mbot-md {
+    width: 100%;
     max-width: 100%;
     min-width: 0;
     gap: 8px;
     font-size: 14px;
     line-height: 1.62;
+    overflow-wrap: break-word;
+  }
+
+  :root .mbot-md__inline-code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   :root .mbot-md__h { margin-top: 6px; }
@@ -160,29 +167,69 @@
     gap: 6px;
   }
 
+  :root .mbot-md__code-meta {
+    overflow: hidden;
+  }
+
+  :root .mbot-md__code-meta .mbot-file-ref-chip {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  :root .mbot-md__code-meta .mbot-file-ref-chip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   :root .mbot-md__code-pre {
     max-width: 100%;
     padding: 10px;
     max-height: 320px;
     font-size: 12px;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  :root .mbot-md__code-body--collapsed .mbot-md__code-pre {
+    max-height: 220px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  :root .mbot-md__code-body--expanded .mbot-md__code-pre {
+    max-height: none;
+    overflow-x: auto;
   }
 
   :root .mbot-md__table-wrap {
+    display: block;
+    width: 100%;
     max-width: 100%;
     min-width: 0;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
   }
 
   :root .mbot-md__table {
     width: max-content;
     min-width: 100%;
-    font-size: 12.5px;
+    font-size: 12px;
   }
 
   :root .mbot-md__table th,
   :root .mbot-md__table td {
-    padding: 6px 9px;
+    padding: 6px 8px;
+    max-width: min(220px, 60vw);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  :root .mbot-md__table td .mbot-md__inline-code {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   /* Trajectory & stepCommand compact wrap */
@@ -293,18 +340,53 @@
 
   /* Thread drawer & Handoff/Ticket cards single-column adaptation */
   :root .mbot-thread-drawer {
-    width: 100%;
+    width: 100% !important;
     min-width: 0;
     max-width: 100%;
+    inset: 0;
     border-left: none;
   }
 
-  :root .mbot-thread-drawer__header {
-    padding: 0 10px;
+  :root .mbot-thread-drawer__header,
+  :root .mbot-hub-pane--maximized .mbot-thread-drawer__header {
+    height: auto;
+    min-height: calc(var(--content-header-h) + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+    gap: 8px;
+    box-sizing: border-box;
   }
 
-  :root .mbot-thread-drawer__composer {
-    padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+  :root .mbot-thread-drawer__title-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    gap: 6px;
+  }
+
+  :root .mbot-thread-drawer__title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13.5px;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :root .mbot-thread-drawer__title-group .mbot-badge {
+    flex-shrink: 0;
+  }
+
+  :root .mbot-thread-drawer__header > button {
+    flex: 0 0 auto;
+    min-width: 36px;
+    min-height: 36px;
+    touch-action: manipulation;
+  }
+
+  :root .mbot-thread-drawer__composer,
+  :root .mbot-hub-pane--maximized .mbot-thread-drawer__composer {
+    padding: 8px max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
   }
 
   :root .mbot-handoff-form__row {
@@ -324,4 +406,67 @@
     flex-wrap: wrap;
     white-space: normal;
   }
+}
+
+/* Long fenced code block collapsible preview (collapse is visual only, never redaction) */
+.mbot-md__code-body {
+  position: relative;
+  min-width: 0;
+}
+
+.mbot-md__code-body--collapsed .mbot-md__code-pre {
+  max-height: 260px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.mbot-md__code-body--collapsed::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 40px;
+  background: linear-gradient(to bottom, transparent, var(--code-bg));
+  pointer-events: none;
+}
+
+.mbot-md__code-body--expanded .mbot-md__code-pre {
+  max-height: none;
+  overflow-x: auto;
+}
+
+.mbot-md__code-toggle-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-top: 1px solid var(--code-border);
+  background-color: var(--code-header-bg);
+}
+
+.mbot-md__code-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-md__code-toggle:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-md__code-toggle:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }

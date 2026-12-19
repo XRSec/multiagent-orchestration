@@ -376,7 +376,7 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
   it('loads real bundled lead-code SOUL.md & manifest defaults and honors explicit caller overrides', async () => {
     const fx = await setupMultiRootDaemon({ holdTurn: true });
 
-    // 1. Default dispatch_job({ target: 'lead-code' }) loads bundled lead-code SOUL.md + agy/gemini-4-hydrogen/high
+    // 1. Default dispatch_job({ target: 'lead-code' }) loads bundled lead-code SOUL.md + inherits model (no stock Hydrogen pin)
     const defaultJob = await fx.groupLeadBridge.dispatchJob({
       target: 'lead-code',
       mode: 'write',
@@ -386,11 +386,11 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
     });
     assert.equal(defaultJob.status, 'running');
     const defaultCtrl = fx.controls[0]!;
-    assert.equal(defaultCtrl.request.artifact.harness, 'agy');
-    assert.equal(defaultCtrl.request.modelOverride, 'gemini-4-hydrogen');
+    assert.equal(defaultCtrl.request.artifact.harness, 'claude-code');
+    assert.notEqual(defaultCtrl.request.modelOverride, 'gemini-4-hydrogen');
     assert.equal(defaultCtrl.request.effortLevel, 'high');
     assert.match(defaultCtrl.request.artifact.subagentSpec.systemPrompt, /lead-code/);
-    assert.equal(defaultCtrl.request.artifact.snapshot.allowedNativeTools.includes('read_file'), true);
+    assert.equal(defaultCtrl.request.artifact.snapshot.allowedNativeTools.includes('Read'), true);
     assert.equal(
       defaultCtrl.request.artifact.snapshot.resolvedMcpServers.some((m) => m.name === 'mbot-runtime'),
       false,
@@ -412,10 +412,20 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
     assert.notEqual(overrideCtrl.request.modelOverride, 'gemini-4-hydrogen');
     assert.match(overrideCtrl.request.artifact.subagentSpec.systemPrompt, /lead-code/);
 
-    // 3. Direct resolver honors precedence (<stateDir>/partners > <workspaceRoot>/partners > bundled-partners) and systemPrompt override
+    // 3. Direct resolver honors canonical workspace-first precedence (<workspaceRoot>/partners > <stateDir>/partners > bundled-partners) and systemPrompt override
     const tmpRoot = mkTempDir('mbot-t93-resolver-');
     const stateDir = path.join(tmpRoot, '.mbot');
     const wsRoot = path.join(tmpRoot, 'ws');
+    writePartnerFixture(path.join(stateDir, 'partners'), 'lead-code', {
+      defaultHarness: 'agy',
+      defaultModel: 'gemini-2.5-pro',
+      defaultEffort: 'low',
+      soul: 'StateDir fallback SOUL',
+    });
+    const stateDef = resolveManagedPartnerDefinition({ agentName: 'lead-code', stateDir, workspaceRoot: wsRoot });
+    assert.equal(stateDef?.systemPrompt, 'StateDir fallback SOUL');
+    assert.equal(stateDef?.partnerOrigin, 'state');
+
     writePartnerFixture(path.join(wsRoot, 'partners'), 'lead-code', {
       defaultHarness: 'claude-code',
       defaultModel: 'claude-sonnet-4-6',
@@ -423,15 +433,7 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
     });
     const wsDef = resolveManagedPartnerDefinition({ agentName: 'lead-code', stateDir, workspaceRoot: wsRoot });
     assert.equal(wsDef?.systemPrompt, 'Workspace override SOUL');
-
-    writePartnerFixture(path.join(stateDir, 'partners'), 'lead-code', {
-      defaultHarness: 'agy',
-      defaultModel: 'gemini-2.5-pro',
-      defaultEffort: 'low',
-      soul: 'StateDir override SOUL',
-    });
-    const stateDef = resolveManagedPartnerDefinition({ agentName: 'lead-code', stateDir, workspaceRoot: wsRoot });
-    assert.equal(stateDef?.systemPrompt, 'StateDir override SOUL');
+    assert.equal(wsDef?.partnerOrigin, 'workspace');
     const applied = applyPartnerDefaultsToSpawnInput({
       parentConversationId: 'c1',
       prompt: 'go',
@@ -439,7 +441,7 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
       model: 'claude-haiku-4-5',
       effort: 'high',
       systemPrompt: 'Caller explicit prompt',
-    }, stateDef);
+    }, wsDef);
     assert.equal(applied.harness, 'claude-code');
     assert.equal(applied.model, 'claude-haiku-4-5');
     assert.equal(applied.effort, 'high');

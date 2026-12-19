@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge/contracts, ../blackboard/*, ../db/sqlite-store.ts.
  */
 import fs from 'node:fs';
+import { normalizeThreadId } from '../blackboard/thread-scope-helpers.ts';
 import path from 'node:path';
 import type { HarnessId, TurnUsageMetrics } from '@multiagent/agent-bridge/contracts';
 import type { EpochStore, SessionEpochRecord } from '../blackboard/epoch-store.ts';
@@ -25,6 +26,7 @@ export interface ReadLatestAgyContextTokensInput {
 }
 
 export interface ResolveTurnEpochUsageInput {
+  readonly threadId?: string | null;
   readonly epochStore: EpochStore;
   readonly blackboard: GroupBlackboardStore;
   readonly store: DaemonSqliteStore;
@@ -40,6 +42,7 @@ export interface ResolveTurnEpochUsageInput {
 }
 
 export interface ResolveTurnEpochUsageResult {
+  readonly contextWindow?: number;
   readonly activeEpoch: SessionEpochRecord;
   readonly contextTokens: number;
   readonly deltaEstimate: number;
@@ -74,10 +77,14 @@ function addCandidateRoot(out: string[], seen: Set<string>, candidate: string): 
   out.push(resolved);
 }
 
+function hasAgyRoots(roots?: readonly string[]): roots is readonly string[] {
+  return Boolean(roots?.length);
+}
+
 function listCandidateAgyRoots(input: ReadLatestAgyContextTokensInput): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  if (input.agyRoots && input.agyRoots.length > 0) {
+  if (hasAgyRoots(input.agyRoots)) {
     for (const root of input.agyRoots) addCandidateRoot(out, seen, root);
     return out;
   }
@@ -193,16 +200,16 @@ function rotateIfExternalSessionDrifted(
   }
   const packet = input.buildHandoffPacket(current.epochNo + 1);
   const next = input.epochStore.rotateEpoch({
-    conversationId: input.conversationId,
+    conversationId: input.conversationId, threadId: input.threadId,
     partnerId: input.partnerId,
     endEntrySeq: input.getLatestEntrySeq(),
     handoffPacketJson: JSON.stringify(packet),
     nextExternalSessionId: externalSessionId,
     nextHarness: input.harness ?? current.harness,
   });
-  const currentGroupEpoch = input.blackboard.getGroupLeaseEpoch(input.conversationId);
+  const currentGroupEpoch = input.blackboard.getGroupLeaseEpoch(input.conversationId, input.threadId);
   input.blackboard.upsertCursor({
-    conversationId: input.conversationId,
+    conversationId: input.conversationId, threadId: input.threadId,
     partnerId: input.partnerId,
     leaseEpoch: currentGroupEpoch,
     estimatedTokens: 0,
@@ -222,22 +229,28 @@ function resolveEffectiveUsage(
   return readLatestAgyContextTokens({ stateDir: input.stateDir, agyAccountId, externalSessionId });
 }
 
+function resolveUsageEstimate(input: ResolveTurnEpochUsageInput, activeEpoch: SessionEpochRecord, rotated: boolean,
+  usageTokens: number | undefined, estimatedTokens?: number) {
+  const baseline = rotated ? 0 : activeEpoch.contextTokens;
+  const prevTokens = rotated ? 0 : Math.max(estimatedTokens ?? 0, activeEpoch.contextTokens);
+  const deltaEstimate = (getTurnPromptTokens(input.settled) ?? 0) + estimateTokenCount(input.replyText);
+  const contextTokens = usageTokens !== undefined ? Math.max(baseline, usageTokens) : prevTokens + Math.max(1, deltaEstimate);
+
+  return { contextTokens, deltaEstimate };
+}
+
 export function resolveTurnEpochUsageAndSync(input: ResolveTurnEpochUsageInput): ResolveTurnEpochUsageResult {
-  const initial = input.epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.harness);
-  const scopeRecord = input.store.getPartnerScopeSession(input.conversationId, null, input.partnerId);
+  const initial = input.epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.harness, input.threadId);
+  const scopeRecord = input.store.getPartnerScopeSession(input.conversationId, normalizeThreadId(input.threadId), input.partnerId);
   const externalSessionId = getTurnExternalSessionId(input.settled) ?? scopeRecord?.externalSessionId ?? undefined;
   const { epoch: activeEpoch, rotated } = rotateIfExternalSessionDrifted(input, initial, externalSessionId);
 
   const usage = resolveEffectiveUsage(input, activeEpoch.harness, scopeRecord?.agyAccountId, externalSessionId);
   const usageTokens = computeContextTokensFromUsage(usage);
-  const cursor = input.blackboard.getCursor(input.conversationId, input.partnerId);
-  const baseline = rotated ? 0 : activeEpoch.contextTokens;
-  const prevTokens = rotated ? 0 : Math.max(cursor?.estimatedTokens ?? 0, activeEpoch.contextTokens);
-  const deltaEstimate = (getTurnPromptTokens(input.settled) ?? 0) + estimateTokenCount(input.replyText);
-  const contextTokens = usageTokens !== undefined ? Math.max(baseline, usageTokens) : prevTokens + Math.max(1, deltaEstimate);
-
+  const cursor = input.blackboard.getCursor(input.conversationId, input.partnerId, input.threadId);
+  const { contextTokens, deltaEstimate } = resolveUsageEstimate(input, activeEpoch, rotated, usageTokens, cursor?.estimatedTokens);
   const updated =
     input.epochStore.updateEpochTokens(activeEpoch.id, contextTokens, externalSessionId, { reset: rotated }, input.harness) ??
     activeEpoch;
-  return { activeEpoch: updated, contextTokens, deltaEstimate, rotatedOnExternalSessionChange: rotated };
+  return { activeEpoch: updated, contextTokens, deltaEstimate, rotatedOnExternalSessionChange: rotated, contextWindow: usage?.contextWindow };
 }

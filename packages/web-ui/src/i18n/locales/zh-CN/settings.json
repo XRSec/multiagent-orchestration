@@ -33,6 +33,13 @@
       "saveButton": "保存目录",
       "recentLabel": "最近仓库："
     },
+    "rollover": {
+      "title": "Claude Code 自动换新档位",
+      "compact": "省流 (200K)",
+      "balanced": "均衡 (400K · 推荐)",
+      "extended": "长程 (500K)",
+      "hint": "小窗口模型的换新上限为窗口的 78%。AGY 独立预热和换新，Gemini 4 为 300K/400K，Claude 为 260K/350K。"
+    },
     "harness": {
       "ariaLabel": "默认执行引擎",
       "title": "默认执行引擎",

@@ -33,7 +33,7 @@ export interface HttpRouteHelpers {
   route(method: string, pathSpec: string, handler: RouteHandler): RouteDef;
   sendJson(res: ServerResponse, status: number, body: unknown): void;
   readJsonBody(req: IncomingMessage): Promise<unknown>;
-  parseSchema<T>(schema: z.ZodType<T>, raw: unknown): T;
+  parseSchema<T, Input = T>(schema: z.ZodType<T, z.ZodTypeDef, Input>, raw: unknown): T;
 }
 
 export function buildSettingsAndPartnerCrudRoutes(

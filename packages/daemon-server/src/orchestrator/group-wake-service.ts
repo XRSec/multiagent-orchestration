@@ -4,6 +4,7 @@
  * Exports/Usage: Export GroupWakeService and GroupWakeServiceOptions from './group-wake-service.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ./group-wake-coalescer.ts, and ./session-pool.ts.
  */
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type {
   ConversationMemberRecord,
@@ -275,7 +276,7 @@ export class GroupWakeService {
       harness,
       cwd: conv.cwd,
       promptText: assembled.prompt,
-      routeModelId: conv.runtimeConfig?.modelOverride,
+      routeModelId: resolveScopedRuntimeConfig(this.#store, conv.id, entry.threadId)?.modelOverride,
       rawPromptText: userText,
       ...(assembled.forceFresh ? { forceFresh: true } : {}),
       deliveryMode,

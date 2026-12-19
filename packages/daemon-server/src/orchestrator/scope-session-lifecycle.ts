@@ -69,6 +69,10 @@ export function touchScopeIdleMeta(
   if (bumpGeneration) prev.turnGeneration += 1;
 }
 
+function isIdleCandidate(pooled: PooledScopeSession) {
+  return pooled.activeTurn === null && !pooled.draining && pooled.handle.getState().state === 'idle';
+}
+
 export function collectPrimaryIdleCandidates(deps: {
   sessions: Iterable<PooledScopeSession>;
   idleMeta: ReadonlyMap<string, ScopeIdleMeta>;
@@ -77,8 +81,7 @@ export function collectPrimaryIdleCandidates(deps: {
 }): PrimaryIdleCandidate[] {
   const candidates: PrimaryIdleCandidate[] = [];
   for (const pooled of deps.sessions) {
-    const state = pooled.handle.getState().state;
-    if (pooled.activeTurn !== null || pooled.draining || state !== 'idle') continue;
+    if (!isIdleCandidate(pooled)) continue;
     const meta = deps.idleMeta.get(pooled.scopeKey);
     const lastActivityAt = meta?.lastActivityAt ?? deps.nowMs;
     const persisted = deps.store.getPartnerScopeSession(pooled.conversationId, pooled.threadId, pooled.partnerId);
@@ -134,9 +137,10 @@ export async function openScopeSessionWithResumeFallback(deps: {
   }
 }
 
-function clearConversationRouteTargets(activeRouteTargets: Map<string, unknown>, conversationId: string): void {
+function clearConversationRouteTargets(activeRouteTargets: Map<string, unknown>, conversationId: string, threadId?: string | null): void {
+  const prefix = `${conversationId}::${threadId ? `thread:${threadId}` : 'main'}::`;
   for (const k of [...activeRouteTargets.keys()]) {
-    if (k.startsWith(`${conversationId}::`)) activeRouteTargets.delete(k);
+    if (k.startsWith(prefix)) activeRouteTargets.delete(k);
   }
 }
 
@@ -179,15 +183,15 @@ async function applyConfigPatchToPooledSession(
 
 export async function updateConversationSessionsConfig(deps: {
   sessions: ReadonlyMap<string, PooledScopeSession>; activeRouteTargets: Map<string, unknown>;
-  conversationId: string; patch: SessionRuntimeConfigPatch; resetSessions: boolean;
+  conversationId: string; threadId?: string | null; patch: SessionRuntimeConfigPatch; resetSessions: boolean;
   targetHarness?: HarnessId; engineService?: EngineService; store?: DaemonSqliteStore;
   closeScopeSession: (scopeKey: string) => Promise<void>;
 }): Promise<void> {
   if (deps.resetSessions || deps.patch.model !== undefined) {
-    clearConversationRouteTargets(deps.activeRouteTargets, deps.conversationId);
+    clearConversationRouteTargets(deps.activeRouteTargets, deps.conversationId, deps.threadId);
   }
   for (const [scopeKey, pooled] of [...deps.sessions.entries()]) {
-    if (pooled.conversationId !== deps.conversationId || pooled.handle.getState().state === 'closed') continue;
+    if (pooled.conversationId !== deps.conversationId || pooled.threadId !== (deps.threadId ?? null) || pooled.handle.getState().state === 'closed') continue;
     await applyConfigPatchToPooledSession(scopeKey, pooled, deps);
   }
 }
@@ -242,6 +246,14 @@ export interface OpenAndPersistScopeSessionDeps {
   openHandle: (harness: HarnessId, request: OpenPartnerSessionRequest) => Promise<HarnessSessionHandle>;
 }
 
+function scopeResumeIds(deps: OpenAndPersistScopeSessionDeps, forceFresh: boolean) {
+  const explicitResumeId = forceFresh ? undefined : deps.input.launchOverride?.resumeExternalSessionId;
+  const canReusePersisted = !deps.stickyAccountInvalidated && shouldReusePersistedExternalSession(deps.persisted, deps.input.harness, deps.agyAccountId);
+  const persistedResumeId = forceFresh || explicitResumeId || !canReusePersisted ? undefined : deps.persisted?.externalSessionId;
+  const resumeExternalSessionId = explicitResumeId ?? persistedResumeId;
+  return { persistedResumeId, resumeExternalSessionId };
+}
+
 async function bindMcpAndOpenScopeHandle(
   deps: OpenAndPersistScopeSessionDeps,
   forceFresh: boolean,
@@ -252,15 +264,13 @@ async function bindMcpAndOpenScopeHandle(
   const { token: runtimeMcpToken, grant } = await deps.runtimeMcpHost.bindSession({
     partnerId: deps.input.partnerId,
     conversationId: deps.input.conversationId,
+    threadId: deps.input.threadId ?? null,
     workspaceRoot: deps.effectiveCwd,
     snapshot: deps.syncedArtifact.snapshot,
     partnerDir,
   });
   const artifact = injectRuntimeMcpGrant(deps.syncedArtifact, grant);
-  const explicitResumeId = forceFresh ? undefined : deps.input.launchOverride?.resumeExternalSessionId;
-  const canReusePersisted = !deps.stickyAccountInvalidated && shouldReusePersistedExternalSession(deps.persisted, deps.input.harness, deps.agyAccountId);
-  const persistedResumeId = forceFresh || explicitResumeId || !canReusePersisted ? undefined : deps.persisted?.externalSessionId;
-  const resumeExternalSessionId = explicitResumeId ?? persistedResumeId;
+  const { persistedResumeId, resumeExternalSessionId } = scopeResumeIds(deps, forceFresh);
   const effConv = resolveEffectiveRouteConvConfig(deps.effectiveConvConfig, deps.routeEffortLevel);
   const conv = deps.store.getConversation?.(deps.input.conversationId);
   const runtimeProject = applyProjectRuntimeToSessionBuild({
@@ -348,6 +358,11 @@ export async function disposeAllPooledSessions(deps: {
   return { clearedBroker: false };
 }
 
+function requiresFreshScope(deps: OpenAndPersistScopeSessionDeps) {
+  const hasExplicitResume = Boolean(deps.input.launchOverride?.resumeExternalSessionId);
+  return hasExplicitResume ? false : Boolean(deps.forceFreshInput || (deps.lease.action === 'rotate_lease' && deps.lease.forceFresh));
+}
+
 export async function openAndPersistScopeSession(
   deps: OpenAndPersistScopeSessionDeps,
 ): Promise<{ handle: HarnessSessionHandle; runtimeMcpToken: string; releaseAgyLease?: () => void }> {
@@ -356,12 +371,11 @@ export async function openAndPersistScopeSession(
       ? deps.engineService.agyAccountPool.acquireLease(deps.agyAccountId)
       : undefined;
   try {
-    const hasExplicitResume = Boolean(deps.input.launchOverride?.resumeExternalSessionId);
-    const forceFresh = hasExplicitResume ? false : Boolean(deps.forceFreshInput || (deps.lease.action === 'rotate_lease' && deps.lease.forceFresh));
+    const forceFresh = requiresFreshScope(deps);
     const { handle, runtimeMcpToken, runtimeEpochSha256 } = await bindMcpAndOpenScopeHandle(deps, forceFresh);
     if (deps.lease.action === 'rotate_lease') {
       deps.blackboardStore.upsertCursor({
-        conversationId: deps.input.conversationId, partnerId: deps.input.partnerId, leaseEpoch: deps.lease.nextLeaseEpoch,
+        conversationId: deps.input.conversationId, threadId: deps.input.threadId, partnerId: deps.input.partnerId, leaseEpoch: deps.lease.nextLeaseEpoch,
         ...(forceFresh ? { estimatedTokens: 0, lastTurnAtMs: Date.now() } : {}),
       });
     }
@@ -394,8 +408,7 @@ export function runDrainedQueuedTurn(deps: {
   ) => void;
 }): void {
   const { pooled, meta } = deps;
-  const handoffId = meta?.handoffId;
-  const waiters = meta?.waiters ?? [];
+  const { handoffId, waiters = [], routeState } = meta ?? {};
   pooled.draining = false;
   if (pooled.handle.getState().state === 'closed') {
     const msg = 'Session closed before queued turn ran.';
@@ -412,10 +425,11 @@ export function runDrainedQueuedTurn(deps: {
     const updated = deps.store.updateTaskHandoff(handoffId, { status: 'running' });
     deps.emitStreamEvent({ conversationId: pooled.conversationId, threadId: pooled.threadId, payload: { type: 'handoff_updated', handoff: updated } });
   }
-  deps.startBackgroundTurn(pooled, deps.formattedText, handoffId ? [handoffId] : [], waiters, deps.attachments, meta?.routeState);
+  deps.startBackgroundTurn(pooled, deps.formattedText, handoffId ? [handoffId] : [], waiters, deps.attachments, routeState);
 }
 
 export interface EnsureOrOpenScopeDeps {
+  rollover?: import('./epoch-rollover-runtime.ts').EpochRolloverRuntime;
   input: EnsureScopeSessionInput; scopeKey: string; sessions: ReadonlyMap<string, PooledScopeSession>;
   activeRouteTargets: Map<string, { routeModelId: string; target: ResolvedSmartRouteTarget }>;
   smartRouteStore: SmartRouteStore; registry: PartnerRegistryManager; runtimeMcpHost: RuntimeMcpHost;
@@ -432,10 +446,10 @@ export async function ensureOrOpenScopeSession(deps: EnsureOrOpenScopeDeps): Pro
   const { input, scopeKey } = deps;
   const effectiveCwd = resolveScopeCwd(input.cwd);
   const cached = deps.sessions.get(scopeKey);
-  const forceFreshInput = Boolean(input.forceFresh || input.launchOverride?.forceFresh);
+  const forceFreshInput = Boolean(input.forceFresh || input.dispatchLaunch?.permissionMode || input.launchOverride?.forceFresh);
   const persisted = deps.store.getPartnerScopeSession(input.conversationId, input.threadId, input.partnerId);
-  const { rawArtifact, partnerRecord, lease, effectiveForceFresh, stickyAccountInvalidated, resolved, effectiveLaunchSpec, modelFallbackNotice } =
-    await prepareScopeSessionReselection({ deps, effectiveCwd, cached, persisted, forceFreshInput });
+  const prepared = await prepareScopeSessionReselection({ deps, effectiveCwd, cached, persisted, forceFreshInput });
+  const { lease, effectiveForceFresh, stickyAccountInvalidated, resolved } = prepared;
   if (canReuseCachedScopeSession(cached, effectiveForceFresh, resolved.providerId, resolved.agyAccountId, resolved.effectiveModel, lease, stickyAccountInvalidated)) {
     return cached;
   }
@@ -443,6 +457,13 @@ export async function ensureOrOpenScopeSession(deps: EnsureOrOpenScopeDeps): Pro
   if (stickyAccountInvalidated) {
     clearPersistedStickyAgyBinding(deps.store, input.conversationId, input.partnerId, input.harness, input.threadId);
   }
+  return openSelectedScope(deps, effectiveCwd, persisted, prepared);
+}
+
+async function openSelectedScope(deps: EnsureOrOpenScopeDeps, effectiveCwd: string,
+  persisted: ReturnType<DaemonSqliteStore['getPartnerScopeSession']>, prepared: Awaited<ReturnType<typeof prepareScopeSessionReselection>>) {
+  const { input, scopeKey } = deps;
+  const { rawArtifact, partnerRecord, lease, effectiveForceFresh, stickyAccountInvalidated, resolved, effectiveLaunchSpec, modelFallbackNotice } = prepared;
   const syncedArtifact = input.harness === 'agy'
     ? await syncAgyTierForScope({ input, artifact: rawArtifact, modelId: resolved.effectiveModel, runtimeAgyDir: deps.registry.runtimeAgyDir, onSyncAgyModelTier: deps.onSyncAgyModelTier })
     : rawArtifact;

@@ -470,7 +470,7 @@ export class AgyAccountPool {
   async refreshAccountUsage(
     accountId: string, binaryPath: string | null, probeUsageFn?: AgyAccountUsageProbeFn,
     browserLogin?: AntigravityBrowserLoginStatus,
-    options?: { force?: boolean; nowMs?: number; cwd?: string; probeTierFn?: AgyAccountTierProbeFn },
+    options?: { force?: boolean; nowMs?: number; cwd?: string; probeTierFn?: AgyAccountTierProbeFn; skipTierProbeIfKnown?: boolean },
   ): Promise<AgyAccountMutationResult> {
     this.ensureMigrated();
     const existing = this.#store.getAgyAccount(accountId);
@@ -482,9 +482,10 @@ export class AgyAccountPool {
       const snapshot = this.getSnapshot(browserLogin);
       return { account: this.toSummary(existing, snapshot.defaultAccountId), snapshot };
     }
+    const skipTierProbe = Boolean(options?.skipTierProbeIfKnown && existing.subscriptionTier?.trim());
     const [usageProbe, probedTier] = await Promise.all([
       (probeUsageFn ?? probeAgyUsage)(binaryPath, buildAgyAccountCliEnv(paths.accountDir)),
-      this.probeAccountTierSafe(binaryPath, paths, Boolean(probeUsageFn), options),
+      skipTierProbe ? Promise.resolve(null) : this.probeAccountTierSafe(binaryPath, paths, Boolean(probeUsageFn), options),
     ]);
     const probe: AgyUsageProbeResult = usageProbe.subscriptionTier !== undefined || !probedTier ? usageProbe : { ...usageProbe, subscriptionTier: probedTier };
     const updated = this.persistUsageProbeResult(accountId, paths.accountDir, probe, existing, options?.nowMs);

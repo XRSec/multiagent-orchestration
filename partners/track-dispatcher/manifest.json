@@ -3,11 +3,7 @@
   "name": "调度管家",
   "description": "Autonomous multi-track pipeline scheduler driving queued Tracks via Broker-managed child harnesses and zero-trust lo-gate verification.",
   "modelTier": "inherit",
-  "harnessModels": {
-    "agy": "gemini-4-neon"
-  },
   "defaultHarness": "agy",
-  "defaultModel": "gemini-4-neon",
   "defaultEffort": "high",
   "ultracode": false,
   "defaultPermissionMode": "bypass",

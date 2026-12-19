@@ -212,13 +212,13 @@
 .mbot-sr-editor-footer__right { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Default Models & Per-Partner Overrides */
-.mbot-sr-defaults-stack { display: flex; flex-direction: column; gap: 16px; }
+.mbot-sr-defaults-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 100%; }
 .mbot-sr-defaults-list {
-  display: flex; flex-direction: column; border: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column; min-width: 0; max-width: 100%; border: 1px solid var(--border-subtle);
   border-radius: var(--radius-composer); background-color: var(--bg-elevated);
 }
 .mbot-sr-default-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; max-width: 100%;
   padding: 12px 14px; border-bottom: 1px solid var(--border-subtle);
 }
 .mbot-sr-default-row:last-child { border-bottom: none; }
@@ -238,27 +238,31 @@
 .mbot-sr-partner-avatar--default { background-color: var(--accent-cta-bg); color: var(--accent-cta-fg); }
 
 /* Per-Platform Passive (Subagent) Controls */
-.mbot-sr-default-row--passive { align-items: flex-start; flex-wrap: wrap; }
+.mbot-sr-default-row--passive { align-items: flex-start; flex-wrap: wrap; min-width: 0; }
 .mbot-sr-partner-row {
-  display: flex; flex-direction: column; gap: 9px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; min-width: 0; max-width: 100%;
   border-bottom: 1px solid var(--border-subtle);
 }
 .mbot-sr-partner-row:last-child { border-bottom: none; }
-.mbot-sr-partner-row__main { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.mbot-sr-partner-row__main { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; }
 .mbot-sr-partner-passive-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  min-width: 0; max-width: 100%; box-sizing: border-box;
   padding: 7px 10px; margin-left: 38px; border-radius: var(--radius-composer);
   border: 1px solid var(--border-subtle); background-color: var(--bg-surface);
 }
-.mbot-sr-partner-passive-bar__label { font-size: 11.5px; font-weight: var(--weight-medium); color: var(--text-secondary); white-space: nowrap; }
-.mbot-sr-passive-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.mbot-sr-partner-passive-bar__label { font-size: 11.5px; font-weight: var(--weight-medium); color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
+.mbot-sr-passive-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 100%; }
 .mbot-sr-passive-pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 3px 2px 8px;
+  min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden;
   border-radius: var(--radius-composer); border: 1px solid var(--border-subtle); background-color: var(--bg-surface);
 }
-.mbot-sr-passive-pill__label { font-size: 11px; font-weight: var(--weight-semibold); color: var(--text-tertiary); white-space: nowrap; }
+.mbot-sr-passive-pill__label { font-size: 11px; font-weight: var(--weight-semibold); color: var(--text-tertiary); white-space: nowrap; flex-shrink: 0; }
 .mbot-sr-passive-select {
-  appearance: none; -webkit-appearance: none; height: 24px; max-width: 210px; padding: 0 28px 0 11px;
+  appearance: none; -webkit-appearance: none; height: 24px; min-width: 0; max-width: min(210px, 100%);
+  flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box;
+  padding: 0 28px 0 11px;
   border: 1px solid var(--border-subtle); border-radius: 6px; background-color: var(--bg-elevated);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='rgba(0,0,0,0.44)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 9px center; background-size: 13px 13px;
@@ -347,9 +351,9 @@
 
 @media (max-width: 680px) {
   .mbot-sr-default-row,
-  .mbot-sr-partner-row__main { flex-wrap: wrap; align-items: flex-start; }
+  .mbot-sr-partner-row__main { flex-wrap: wrap; align-items: flex-start; min-width: 0; }
   .mbot-sr-default-row__control,
-  .mbot-sr-passive-controls { width: 100%; justify-content: flex-end; }
+  .mbot-sr-passive-controls { width: 100%; min-width: 0; max-width: 100%; justify-content: flex-end; }
   .mbot-sr-partner-passive-bar { margin-left: 0; }
   .mbot-sr-sub-toggle__summary { display: none; }
 }
@@ -374,11 +378,13 @@
   .mbot-sr-editor-footer .mbot-btn { flex: 1 1 0; min-height: 38px; }
   .mbot-sr-default-row,
   .mbot-sr-partner-row { padding: 11px 12px; }
+  .mbot-sr-default-row--passive .mbot-sr-default-row__desc { white-space: normal; overflow-wrap: break-word; }
   .mbot-sr-default-row__control,
-  .mbot-sr-passive-controls { justify-content: flex-start; }
-  .mbot-sr-passive-pill { width: 100%; justify-content: space-between; padding: 4px 6px 4px 10px; }
-  .mbot-sr-passive-select { flex: 1 1 auto; max-width: none; height: 30px; }
-  .mbot-sr-passive-input { flex: 1 1 120px; width: auto; height: 30px; }
+  .mbot-sr-passive-controls { width: 100%; min-width: 0; max-width: 100%; justify-content: flex-start; }
+  .mbot-sr-passive-pill { width: 100%; min-width: 0; max-width: 100%; justify-content: space-between; padding: 4px 6px 4px 10px; }
+  .mbot-sr-passive-select { flex: 1 1 0; width: 0; min-width: 0; max-width: 100%; height: 30px; }
+  .mbot-sr-passive-custom-edit { flex: 1 1 0; min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .mbot-sr-passive-input { flex: 1 1 120px; min-width: 0; width: 0; height: 30px; }
   .mbot-sr-partner-picker,
   .mbot-sr-partner-picker__select { width: 100%; max-width: 100%; min-height: 34px; }
   .mbot-sr-override-footer { flex-direction: column; align-items: stretch; gap: 8px; }

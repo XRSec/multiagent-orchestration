@@ -4,6 +4,7 @@
  * Exports/Usage: Export BLACKBOARD_SCHEMA_SQL and initializeBlackboardSchema from './blackboard-schema.ts'.
  * Prerequisites: Node >= 22.18.0 with built-in node:sqlite (DatabaseSync).
  */
+import { existsSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { ensureLaunchCommandColumn } from './launch-command-column.ts';
 
@@ -11,6 +12,7 @@ export const BLACKBOARD_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS group_blackboard_entries (
   id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL,
+  thread_id TEXT,
   entry_seq INTEGER NOT NULL,
   actor_id TEXT NOT NULL,
   summary TEXT NOT NULL,
@@ -45,6 +47,7 @@ CREATE INDEX IF NOT EXISTS idx_gb_digests_scope_status
 
 CREATE TABLE IF NOT EXISTS partner_group_cursors (
   conversation_id TEXT NOT NULL,
+  thread_id TEXT,
   partner_id TEXT NOT NULL,
   last_seen_entry_seq INTEGER NOT NULL DEFAULT 0,
   lease_epoch INTEGER NOT NULL DEFAULT 0,
@@ -56,6 +59,7 @@ CREATE TABLE IF NOT EXISTS partner_group_cursors (
 CREATE TABLE IF NOT EXISTS session_epochs (
   id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL,
+  thread_id TEXT,
   partner_id TEXT NOT NULL,
   epoch_no INTEGER NOT NULL,
   external_session_id TEXT,
@@ -144,6 +148,7 @@ CREATE INDEX IF NOT EXISTS idx_group_workflow_runs_conv_updated
 `;
 
 const ENTRY_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  ['thread_id', 'TEXT'],
   ['cwd', 'TEXT'],
   ['fact', 'TEXT'],
   ['inferred_intent', 'TEXT'],
@@ -174,13 +179,47 @@ function ensureMissingColumns(
   }
 }
 
-export function initializeBlackboardSchema(db: DatabaseSync): void {
+function installBlackboardTables(db: DatabaseSync): void {
   db.exec(BLACKBOARD_SCHEMA_SQL);
   ensureMissingColumns(db, 'group_blackboard_entries', ENTRY_MIGRATION_COLUMNS);
   ensureMissingColumns(db, 'group_blackboard_affairs', AFFAIR_MIGRATION_COLUMNS);
-  ensureMissingColumns(db, 'session_epochs', [['harness', 'TEXT']]);
+  ensureMissingColumns(db, 'session_epochs', [['harness', 'TEXT'], ['thread_id', 'TEXT']]);
+  ensureMissingColumns(db, 'partner_group_cursors', [['thread_id', 'TEXT']]);
   ensureLaunchCommandColumn(db, 'companion_sessions');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_bb_entries_thread_seq ON group_blackboard_entries(conversation_id, thread_id, entry_seq);
+    CREATE INDEX IF NOT EXISTS idx_epochs_thread_status ON session_epochs(conversation_id, partner_id, thread_id, status, epoch_no DESC);
+    CREATE INDEX IF NOT EXISTS idx_cursors_thread_lease ON partner_group_cursors(conversation_id, thread_id, lease_epoch);
+  `);
   db.exec(
     'CREATE INDEX IF NOT EXISTS idx_blackboard_entries_cwd_created ON group_blackboard_entries(cwd, created_at DESC);',
   );
+}
+
+function backupLegacyBlackboard(db: DatabaseSync) {
+  const file = db.prepare('PRAGMA database_list').all().find((row) => row.name === 'main')?.file;
+  if (typeof file !== 'string' || !file) return;
+  const tables = ['session_epochs', 'group_blackboard_entries', 'partner_group_cursors'];
+  const legacy = tables.some((name) => {
+    const columns = db.prepare(`PRAGMA table_info(${name})`).all();
+    return columns.length > 0 && !columns.some((c) => c.name === 'thread_id');
+  });
+  if (!legacy) return;
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+  const backup = `${file}.bak.${stamp}`;
+  const destination = existsSync(backup) ? `${backup}.${Date.now()}` : backup;
+  db.prepare('VACUUM INTO ?').run(destination);
+}
+
+export function initializeBlackboardSchema(db: DatabaseSync): void {
+  if (db.isTransaction) return installBlackboardTables(db);
+  backupLegacyBlackboard(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    installBlackboardTables(db);
+    db.exec('COMMIT');
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
 }

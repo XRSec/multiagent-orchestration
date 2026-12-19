@@ -253,11 +253,39 @@ test('Layer 1 routes to Tauri show_notch_notification + show_native_notification
         threadId: 'th-2',
       },
     },
-    { command: 'show_native_notification', args: { title: 'Desktop Title', body: 'Desktop Body' } },
+    {
+      command: 'show_native_notification',
+      args: {
+        title: 'Desktop Title',
+        body: 'Desktop Body',
+        target: {
+          profileId: 'local',
+          notificationId: 'notif_1',
+          conversationId: 'conv-1',
+          threadId: 'th-2',
+          messageId: null,
+        },
+      },
+    },
   ]);
   assert.equal(invoked.some((entry) => entry.command === 'play_notification_sound'), false);
   assert.equal(soundTones.length, 0);
   assert.equal(doc.title, 'MBot');
+
+  // No target or invalid deepLink -> omits target without leaking URLs or secrets
+  invoked.length = 0;
+  const noTargetEnv = makeNotificationEnvelope(
+    makeNotification({ id: 'notif_sys', kind: 'system', title: 'Sys', body: 'No target', conversationId: undefined, threadId: null }),
+  );
+  assert.equal(await dispatchNotificationForStreamEnvelope(noTargetEnv, { profileId: 'srv_1' }, { win, doc, enabled: true }), true);
+  assert.deepEqual(invoked[1], { command: 'show_native_notification', args: { title: 'Sys', body: 'No target' } });
+
+  invoked.length = 0;
+  const badLinkEnv = makeNotificationEnvelope(
+    makeNotification({ id: 'notif_bad', title: 'Bad', body: 'Evil link', conversationId: 'conv-1', deepLink: 'https://evil.example/steal?token=1' }),
+  );
+  assert.equal(await dispatchNotificationForStreamEnvelope(badLinkEnv, { profileId: 'srv_1' }, { win, doc, enabled: true }), true);
+  assert.deepEqual(invoked[1], { command: 'show_native_notification', args: { title: 'Bad', body: 'Evil link' } });
 });
 
 test('Layer 1 falls back to in-app toast and differentiated sound when Desktop show_native_notification returns false', async () => {

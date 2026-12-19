@@ -592,7 +592,8 @@ describe('Track T82 Part C: Orphan & disconnected provider visibility', () => {
           onChange: () => undefined,
         }),
       );
-      assert.equal(selectorHtml.includes('Antigravity'), true);
+      assert.match(selectorHtml, /mbot-msel-trigger__engine[^>]*>智能路由</);
+      assert.ok(selectorHtml.includes('默认 · ✨ 伙伴模型'));
       assert.equal(selectorHtml.includes('Claude'), false);
 
       // ComposerBar: default-mode conversation shows Smart Route label & Antigravity instead of stale Claude Code

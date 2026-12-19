@@ -15,7 +15,6 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -32,6 +31,10 @@
   background-color: var(--accent-cta-bg);
   color: var(--accent-cta-fg);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   flex-shrink: 0;
   overflow: hidden;
   isolation: isolate;
@@ -57,7 +60,6 @@
 
 .mbot-composer-send-btn:not(:disabled):active {
   background-color: var(--accent-cta-pressed);
-  transform: scale(0.95);
 }
 
 .mbot-composer-send-btn:focus-visible {
@@ -135,41 +137,8 @@
   background-color: currentColor;
 }
 
-.mbot-send-mode-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-full);
-  background-color: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background-color var(--motion-fast) var(--motion-ease-out),
-    border-color var(--motion-fast) var(--motion-ease-out),
-    color var(--motion-fast) var(--motion-ease-out);
-}
-
-.mbot-send-mode-trigger:hover,
-.mbot-send-mode-trigger--open {
-  background-color: var(--surface-hover);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.mbot-send-mode-trigger:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring);
-}
-
 .mbot-send-mode-popover {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  z-index: var(--z-float);
+  transform-origin: bottom right;
   width: min(296px, calc(100vw - 36px));
   display: flex;
   flex-direction: column;
@@ -249,25 +218,10 @@
     height: 34px;
   }
 
-  .mbot-send-mode-trigger {
-    width: 28px;
-    height: 34px;
-  }
-
   .mbot-send-mode-popover {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    top: auto;
-    z-index: calc(var(--z-modal, 1000) + 10);
-    width: auto;
-    max-width: none;
-    gap: 6px;
-    padding: 12px 12px max(16px, env(safe-area-inset-bottom));
-    border-radius: 16px 16px 0 0;
-    border-bottom: none;
-    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.18);
+    gap: 4px;
+    padding: 7px 7px max(7px, min(12px, env(safe-area-inset-bottom)));
+    border-radius: 16px;
   }
 
   .mbot-send-mode-option {

@@ -2,7 +2,7 @@
 doc_id: DOCS-DESIGN-MBOT-COMPUTE-LEASE-BLACKBOARD
 status: CURRENT
 version: 2.1.0
-last_verified: 2026-12-07
+last_verified: 2026-12-19
 language: en-US
 ---
 
@@ -102,3 +102,28 @@ Every partner's compiled System Prompt includes a fixed 5-line instruction block
 ## 5. Verification Gates
 
 Verify Phase 7 via `npm run verify` (`packages/agent-bridge`, `packages/daemon-server`, and `packages/web-ui`), asserting zero Byte-0 tool-list mutation across `codemode` skill/MCP loads, lossless `board_page` / `board_raw` drill-down, and bounded token count across repeated `compactAndLearn` cycles.
+
+## T192 Claude Code and dispatch parity
+
+- `ClaudeSessionHandle` consumes one terminal result per active turn, including injected steers. Optional `progressText` and `finalText` separate tool narration from the reply.
+- `DispatchJobStore` persists launch options and `partnerTurnId`. `matchPartnerTurn` checks job, scope and turn before live or replay settlement. Explicit harness choices constrain routing before inheritance.
+- `resolveInheritedFallbackCandidate` tries workbench auxiliary and startup Smart Routes in order before `defaultPassiveModels`. An unpinned child tries the parent engine first within each route, then any available source. Explicit harness locks never widen.
+- `hydrateModelSources` loads provider registries and model efforts together. Stale bootstrap generations cannot replace the active catalog.
+
+## Topic scope and board visibility (A-145 / A-147)
+
+- `EpochStore` isolates active epochs, token accounting, external session IDs and handoff claims by conversation, normalized thread and partner. A missing thread selects the main timeline. `initializeBlackboardSchema` preserves legacy rows as main and installs the indexes after column migration.
+- `ScopedCursorStore` retains legacy main keys. Topic cursors and the lease sentinel use thread-qualified keys. `GroupBlackboardStore` allocates one sequence per conversation. Apply visibility before pagination, search, handoff tails and delta selection. Main reads main only. Topics inherit main plus their own entries.
+- `BlackboardCoordinator` scopes pending text, file footprints, distillation and rollover notices. `compactAndLearn` archives only the writing layer. Automatic topic summaries stay out of shared digests. Affairs and workflow state remain shared.
+
+## Topic model selection
+
+- Store sparse overrides in `thread_runtime_configs` via `packages/daemon-server/src/db/thread-runtime-config-store.ts`. `resolveScopedRuntimeConfig` overlays them on the current group settings. `TopicThreadRecord.runtimeConfig` exposes only local fields so clients can distinguish inheritance from an explicit choice.
+- `PATCH /api/conversations/:id/threads/:threadId/runtime-config` verifies ownership and returns the updated topic. A null model resets the model, harness, effort and UltraCode selection. Preserve unrelated topic overrides. `updateThreadRuntimeConfig` in `packages/daemon-server/src/orchestrator/thread-runtime-config.ts` confines epoch, session and route changes to this topic.
+- `useComposerRuntimeSlot` in `packages/web-ui/src/features/composer/useComposerRuntimeSlot.ts` sends independent quick-control patches through `patchThreadRuntime`. Show the inherited model until the topic has an explicit model.
+
+## Claude continuity and managed retries
+
+- `ClaudeSessionHandle` starts an independent `bg-` turn on unsolicited root output. Ignore orphan results. `TurnStallWatchdog` excludes suspended time and pending human approvals. A stalled Claude turn terminates once with `TURN_STALLED` and receives an interrupt.
+- `tryNativeClaudeFork` forks only the latest message of a single Claude member with a source session. `buildScopeSessionRequest` reserves a new CLI session ID before the first prompt. Missing, reused or failed bindings fall back to epoch handoff.
+- `ManagedHarnessManager` retains the run ID while replacing the broker session and provider isolation. `nextManagedRouteSource` skips visited sources before same-source account recovery. Two retries share one budget. Ignore callbacks from retired sessions.

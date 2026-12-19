@@ -4,10 +4,9 @@
  * Exports/Usage: Export resolveManagedHarnessModelAndEnv, createManagedRouteSourceAvailabilityChecker, and resolution DTO types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../contracts.ts, ../engines/*.
  */
-import { isModelValidForHarness } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type {
-  CatalogModelEntry,
+  ManagedHarnessModelResolutionKind,
   ManagedHarnessModelSource,
   ModelsCatalogResponse,
   RegisteredPartnerRecord,
@@ -21,18 +20,25 @@ import {
   createEngineRouteSourceMetricsResolver,
   resolveAgyRuntimeIsolation,
   resolveEngineExtraEnvWithProvider,
-  resolveHarnessForModel,
   type AgyRuntimeIsolationResult,
 } from '../engines/model-harness-router.ts';
 import {
+  extractSmartRouteId,
   isSmartRouteModelId,
   resolveSmartRouteTarget,
   type SmartRouteSourceAvailabilityCheck,
   type SmartRouteSourceMetricsResolver,
 } from '../engines/smart-route-resolver.ts';
+import type { ResolvedManagedPartnerDefinition } from './managed-harness-partner-resolver.ts';
+import {
+  normalizeExplicitModel,
+  resolveClaudeSlotChoice,
+  resolveDirectModelTargetHarness,
+  resolveFallbackHarness,
+  resolveInheritedFallbackCandidate,
+  type ChosenModelResult,
+} from './managed-harness-route-candidates.ts';
 
-const DEFAULT_CLAUDE_MODEL = 'auto/gemini-4-hydrogen';
-const DEFAULT_AGY_MODEL = 'gemini-2.5-pro';
 const PROVIDER_PREFIX_RE = /^[a-zA-Z0-9._-]+$/;
 
 export interface ResolvedManagedHarnessModel {
@@ -40,6 +46,9 @@ export interface ResolvedManagedHarnessModel {
   readonly requestedModel: string | null;
   readonly resolvedModel: string;
   readonly modelSource: ManagedHarnessModelSource;
+  readonly modelResolutionKind?: ManagedHarnessModelResolutionKind;
+  readonly routeId?: string;
+  readonly routeSourceKey?: string;
   readonly providerId?: string;
   readonly extraEnv?: Record<string, string>;
   readonly agyAccountId?: string;
@@ -51,11 +60,14 @@ export interface ResolvedManagedHarnessModel {
 export type ManagedHarnessModelResolution = ResolvedManagedHarnessModel;
 
 export interface ResolveManagedHarnessModelInput {
+  readonly parentHarness?: HarnessId;
+  readonly parentConfig?: { readonly modelOverride?: string };
   readonly harness?: HarnessId;
   readonly model?: string | null;
   readonly providerId?: string | null;
   readonly routeId?: string | null;
   readonly accountId?: string | null;
+  readonly targetPartner?: ResolvedManagedPartnerDefinition | null;
   readonly parentPartner?: RegisteredPartnerRecord;
   readonly settings?: WorkbenchSettings;
   readonly smartRoutes: readonly SmartRouteRecord[];
@@ -71,12 +83,6 @@ interface ParsedModelInput {
   readonly model?: string;
 }
 
-interface ChosenModelResult {
-  readonly resolvedModel: string;
-  readonly modelSource: ManagedHarnessModelSource;
-  readonly providerId?: string;
-}
-
 interface HarnessEnvResult {
   providerId?: string;
   extraEnv?: Record<string, string>;
@@ -88,11 +94,6 @@ interface HarnessEnvResult {
 function normalizeOptionalString(value?: string | null): string | undefined {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
-}
-
-function normalizeExplicitModel(value?: string | null): string | undefined {
-  const trimmed = normalizeOptionalString(value);
-  return trimmed && trimmed.toLowerCase() !== 'inherit' ? trimmed : undefined;
 }
 
 function normalizeRouteModelId(rawRouteId?: string | null): string | undefined {
@@ -156,10 +157,10 @@ function isClaudeSourceAvailable(engineService: EngineService, source: SmartRout
 
 function isAgySourceAvailable(engineService: EngineService, source: SmartRouteSource): boolean {
   if (source.providerId && source.providerId !== 'antigravity-oauth') {
-    const provider = engineService.getStoredAgyApiProvider(source.providerId);
+    const provider = engineService.getStoredAgyApiProvider?.(source.providerId);
     return Boolean(provider && provider.enabled && provider.apiKey.trim());
   }
-  return engineService.hasReadyAgyCredential();
+  return typeof engineService.hasReadyAgyCredential === 'function' ? engineService.hasReadyAgyCredential() : true;
 }
 
 export function createManagedRouteSourceAvailabilityChecker(
@@ -186,125 +187,95 @@ function inferHarnessFromProviderId(
   return undefined;
 }
 
-function resolveCandidateForHarness(
-  rawCandidate: string | null | undefined,
-  harness: HarnessId,
-  smartRoutes: readonly SmartRouteRecord[],
-  allowDirectNonRoute: boolean,
+function buildRouteAvailabilityFilter(
+  explicitHarness?: HarnessId,
   isSourceAvailable?: SmartRouteSourceAvailabilityCheck,
-  getSourceMetrics?: SmartRouteSourceMetricsResolver,
-): { modelId: string; providerId?: string } | null {
-  const trimmed = normalizeExplicitModel(rawCandidate);
-  if (!trimmed) return null;
-  if (isSmartRouteModelId(trimmed)) {
-    const harnessFilter: SmartRouteSourceAvailabilityCheck = (source) =>
-      source.engine === harness && (!isSourceAvailable || isSourceAvailable(source));
-    const target = resolveSmartRouteTarget(trimmed, smartRoutes, undefined, harnessFilter, getSourceMetrics);
-    if (!target || target.engine !== harness) return null;
-    return { modelId: target.modelId, ...(target.providerId ? { providerId: target.providerId } : {}) };
-  }
-  if (allowDirectNonRoute || isModelValidForHarness(trimmed, harness)) return { modelId: trimmed };
-  return null;
+): SmartRouteSourceAvailabilityCheck | undefined {
+  if (!explicitHarness) return isSourceAvailable;
+  return (source) => source.engine === explicitHarness && (!isSourceAvailable || isSourceAvailable(source));
 }
 
-function resolveFallbackAgyModel(catalog?: ModelsCatalogResponse): string {
-  const entry = catalog?.models.find((m: CatalogModelEntry) => m.engine === 'agy' && m.enabled !== false);
-  return entry?.id ?? DEFAULT_AGY_MODEL;
-}
-
-function resolveClaudeSlotModel(
-  providerId: string | undefined,
-  engineService: EngineService | undefined,
-): ChosenModelResult | null {
-  if (!engineService) return null;
-  const provider = providerId
-    ? engineService.configStore.getConfig().claudeProviders.find((p) => p.id === providerId)
-    : engineService.configStore.getActiveClaudeProvider();
-  const slotModel = provider?.modelSlots?.subagentModel?.trim() || provider?.modelSlots?.defaultModel?.trim();
-  if (!slotModel) return null;
-  return { resolvedModel: slotModel, modelSource: 'provider-slot', providerId: provider?.id };
-}
-
-function resolveWorkbenchDefaultModel(
-  harness: HarnessId,
-  explicitProviderId: string | undefined,
-  input: ResolveManagedHarnessModelInput,
-  isSourceAvailable?: SmartRouteSourceAvailabilityCheck,
-  getSourceMetrics?: SmartRouteSourceMetricsResolver,
-): ChosenModelResult | null {
-  const settings = input.settings;
-  if (!settings) return null;
-  const candidates = [settings.defaultPassiveModels?.[harness], settings.defaultAuxModel, settings.defaultStartupModel];
-  for (const cand of candidates) {
-    const hit = resolveCandidateForHarness(cand, harness, input.smartRoutes, false, isSourceAvailable, getSourceMetrics);
-    if (hit) {
-      return { resolvedModel: hit.modelId, modelSource: 'workbench-default', providerId: explicitProviderId ?? hit.providerId };
-    }
-  }
-  return null;
-}
-
-function resolveHarnessDefaultModel(
-  harness: HarnessId,
-  explicitProviderId: string | undefined,
-  cachedCatalog?: ModelsCatalogResponse,
-): ChosenModelResult {
-  const resolvedModel = harness === 'claude-code' ? DEFAULT_CLAUDE_MODEL : resolveFallbackAgyModel(cachedCatalog);
-  return { resolvedModel, modelSource: 'harness-default', ...(explicitProviderId ? { providerId: explicitProviderId } : {}) };
-}
-
-function resolveFallbackModelChoice(
-  harness: HarnessId,
-  explicitProviderId: string | undefined,
-  input: ResolveManagedHarnessModelInput,
-  isSourceAvailable?: SmartRouteSourceAvailabilityCheck,
-  getSourceMetrics?: SmartRouteSourceMetricsResolver,
-): ChosenModelResult {
-  const passiveHit = resolveCandidateForHarness(
-    input.parentPartner?.passiveModels?.[harness], harness, input.smartRoutes, false, isSourceAvailable, getSourceMetrics,
-  );
-  if (passiveHit) {
-    return { resolvedModel: passiveHit.modelId, modelSource: 'partner-passive', providerId: explicitProviderId ?? passiveHit.providerId };
-  }
-  if (harness === 'claude-code' && !explicitProviderId) {
-    const activeSlot = resolveClaudeSlotModel(undefined, input.engineService);
-    if (activeSlot) return activeSlot;
-  }
-  return (
-    resolveWorkbenchDefaultModel(harness, explicitProviderId, input, isSourceAvailable, getSourceMetrics)
-    ?? resolveHarnessDefaultModel(harness, explicitProviderId, input.cachedCatalog)
-  );
-}
-
-function resolveRouteModelChoice(opts: {
-  readonly routeModelId: string;
-  readonly explicitHarness?: HarnessId;
-  readonly effectiveModel?: string;
-  readonly explicitProviderId?: string;
-  readonly smartRoutes: readonly SmartRouteRecord[];
-  readonly isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
-  readonly getSourceMetrics?: SmartRouteSourceMetricsResolver;
-}): ChosenModelResult {
-  const availabilityCheck: SmartRouteSourceAvailabilityCheck | undefined = opts.explicitHarness
-    ? (source) => source.engine === opts.explicitHarness && (!opts.isSourceAvailable || opts.isSourceAvailable(source))
-    : opts.isSourceAvailable;
-  const target = resolveSmartRouteTarget(
-    opts.routeModelId, opts.smartRoutes, undefined, availabilityCheck, opts.getSourceMetrics,
-  );
-  if (opts.explicitHarness && !target) {
-    throw new Error(`Smart Route "${opts.routeModelId}" has no available source for harness "${opts.explicitHarness}".`);
-  }
-  const providerId = opts.explicitProviderId ?? target?.providerId;
+function pickRouteOptionalFields(
+  routeModelId: string,
+  target: ReturnType<typeof resolveSmartRouteTarget>,
+  explicitProviderId?: string,
+): Partial<Pick<ChosenModelResult, 'routeId' | 'routeSourceKey' | 'providerId'>> {
+  const providerId = explicitProviderId ?? target?.providerId;
+  const routeId = target?.routeId ?? extractSmartRouteId(routeModelId) ?? undefined;
   return {
-    resolvedModel: target?.modelId ?? opts.effectiveModel ?? opts.routeModelId,
-    modelSource: 'explicit',
+    ...(routeId ? { routeId } : {}),
+    ...(target?.sourceKey ? { routeSourceKey: target.sourceKey } : {}),
     ...(providerId ? { providerId } : {}),
   };
 }
 
-function resolveModelChoice(opts: {
-  readonly harness: HarnessId;
+function toExplicitRouteResult(
+  routeModelId: string,
+  target: ReturnType<typeof resolveSmartRouteTarget>,
+  opts: {
+    readonly explicitHarness?: HarnessId;
+    readonly effectiveModel?: string;
+    readonly explicitProviderId?: string;
+    readonly fallbackHarness: HarnessId;
+  },
+): ChosenModelResult {
+  return {
+    harness: target?.engine ?? opts.explicitHarness ?? opts.fallbackHarness,
+    resolvedModel: target?.modelId ?? opts.effectiveModel ?? routeModelId,
+    modelSource: 'explicit',
+    modelResolutionKind: 'routed',
+    ...pickRouteOptionalFields(routeModelId, target, opts.explicitProviderId),
+  };
+}
+
+function resolveExplicitRouteChoice(opts: {
+  readonly routeModelId: string;
   readonly explicitHarness?: HarnessId;
+  readonly effectiveModel?: string;
+  readonly explicitProviderId?: string;
+  readonly fallbackHarness: HarnessId;
+  readonly smartRoutes: readonly SmartRouteRecord[];
+  readonly isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
+  readonly getSourceMetrics?: SmartRouteSourceMetricsResolver;
+}): ChosenModelResult {
+  const target = resolveSmartRouteTarget(
+    opts.routeModelId, opts.smartRoutes, undefined,
+    buildRouteAvailabilityFilter(opts.explicitHarness, opts.isSourceAvailable), opts.getSourceMetrics,
+  );
+  if (opts.explicitHarness && !target) {
+    throw new Error(`Smart Route "${opts.routeModelId}" has no available source for harness "${opts.explicitHarness}".`);
+  }
+  return toExplicitRouteResult(opts.routeModelId, target, opts);
+}
+
+function resolveExplicitDirectChoice(opts: {
+  readonly effectiveModel: string;
+  readonly explicitHarness?: HarnessId;
+  readonly explicitProviderId?: string;
+  readonly fallbackHarness: HarnessId;
+  readonly input: ResolveManagedHarnessModelInput;
+  readonly isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
+  readonly getSourceMetrics?: SmartRouteSourceMetricsResolver;
+}): ChosenModelResult {
+  const harness = opts.explicitHarness ?? resolveDirectModelTargetHarness({
+    model: opts.effectiveModel,
+    fallbackHarness: opts.fallbackHarness,
+    smartRoutes: opts.input.smartRoutes,
+    catalogModels: opts.input.cachedCatalog?.models,
+    engineService: opts.input.engineService,
+    isSourceAvailable: opts.isSourceAvailable,
+    getSourceMetrics: opts.getSourceMetrics,
+  });
+  return {
+    harness,
+    resolvedModel: opts.effectiveModel,
+    modelSource: 'explicit',
+    modelResolutionKind: 'direct',
+    ...(opts.explicitProviderId ? { providerId: opts.explicitProviderId } : {}),
+  };
+}
+
+function resolveManagedChoice(opts: {
   readonly routeModelId?: string;
   readonly effectiveModel?: string;
   readonly explicitProviderId?: string;
@@ -312,31 +283,39 @@ function resolveModelChoice(opts: {
   readonly isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
   readonly getSourceMetrics?: SmartRouteSourceMetricsResolver;
 }): ChosenModelResult {
+  const explicitHarness = opts.input.harness ?? inferHarnessFromProviderId(opts.explicitProviderId, opts.input.engineService);
+  const fallbackHarness = resolveFallbackHarness({
+    targetPartner: opts.input.targetPartner, parentPartner: opts.input.parentPartner,
+    settings: opts.input.settings, engineService: opts.input.engineService,
+    enforceClaudeAvailability: opts.input.enforceClaudeAvailability,
+  });
   if (opts.routeModelId) {
-    return resolveRouteModelChoice({
-      routeModelId: opts.routeModelId,
-      explicitHarness: opts.explicitHarness,
-      effectiveModel: opts.effectiveModel,
-      explicitProviderId: opts.explicitProviderId,
-      smartRoutes: opts.input.smartRoutes,
-      isSourceAvailable: opts.isSourceAvailable,
-      getSourceMetrics: opts.getSourceMetrics,
+    return resolveExplicitRouteChoice({
+      routeModelId: opts.routeModelId, explicitHarness, effectiveModel: opts.effectiveModel,
+      explicitProviderId: opts.explicitProviderId, fallbackHarness, smartRoutes: opts.input.smartRoutes,
+      isSourceAvailable: opts.isSourceAvailable, getSourceMetrics: opts.getSourceMetrics,
     });
   }
   if (opts.effectiveModel) {
-    return {
-      resolvedModel: opts.effectiveModel,
-      modelSource: 'explicit',
-      ...(opts.explicitProviderId ? { providerId: opts.explicitProviderId } : {}),
-    };
+    return resolveExplicitDirectChoice({
+      effectiveModel: opts.effectiveModel, explicitHarness, explicitProviderId: opts.explicitProviderId,
+      fallbackHarness, input: opts.input, isSourceAvailable: opts.isSourceAvailable, getSourceMetrics: opts.getSourceMetrics,
+    });
   }
-  if (opts.harness === 'claude-code' && opts.explicitProviderId) {
-    const explicitSlot = resolveClaudeSlotModel(opts.explicitProviderId, opts.input.engineService);
+  if (explicitHarness === 'claude-code' && opts.explicitProviderId) {
+    const explicitSlot = resolveClaudeSlotChoice('claude-code', opts.explicitProviderId, opts.input.engineService);
     if (explicitSlot) return explicitSlot;
   }
-  return resolveFallbackModelChoice(
-    opts.harness, opts.explicitProviderId, opts.input, opts.isSourceAvailable, opts.getSourceMetrics,
-  );
+  return resolveInheritedFallbackCandidate({
+    parentHarness: opts.input.parentHarness, parentModel: opts.input.parentConfig?.modelOverride,
+    explicitHarness, explicitProviderId: opts.explicitProviderId, targetPartner: opts.input.targetPartner,
+    parentPartner: opts.input.parentPartner, settings: opts.input.settings, smartRoutes: opts.input.smartRoutes,
+    engineService: opts.input.engineService, cachedCatalog: opts.input.cachedCatalog,
+    enforceClaudeAvailability: opts.input.enforceClaudeAvailability,
+    isSourceAvailable: opts.isSourceAvailable, getSourceMetrics: opts.getSourceMetrics,
+    parseModel: (raw) => parseModelInput(raw, opts.input.engineService),
+    inferProviderHarness: (pid) => inferHarnessFromProviderId(pid, opts.input.engineService),
+  });
 }
 
 function buildAgyIsolationOutput(
@@ -390,6 +369,10 @@ function resolveAgyEnvAndIsolation(opts: {
   return buildAgyIsolationOutput(providerId, agyIsolation);
 }
 
+function activeClaudeProviderId(service?: EngineService) {
+  return service?.configStore.getActiveClaudeProvider()?.id;
+}
+
 function resolveClaudeEnvAndIsolation(opts: {
   readonly chosen: ChosenModelResult;
   readonly engineService?: EngineService;
@@ -405,7 +388,7 @@ function resolveClaudeEnvAndIsolation(opts: {
   const extraEnv = resolveEngineExtraEnvWithProvider(
     opts.engineService, 'claude-code', opts.chosen.providerId, opts.chosen.resolvedModel,
   );
-  const providerId = opts.chosen.providerId ?? opts.engineService?.configStore.getActiveClaudeProvider()?.id;
+  const providerId = opts.chosen.providerId ?? activeClaudeProviderId(opts.engineService);
   return { ...(providerId ? { providerId } : {}), ...(extraEnv ? { extraEnv } : {}) };
 }
 
@@ -420,20 +403,8 @@ function resolveHarnessEnvAndIsolation(opts: {
   return opts.harness === 'agy' ? resolveAgyEnvAndIsolation(opts) : resolveClaudeEnvAndIsolation(opts);
 }
 
-function determineTargetHarness(
-  input: ResolveManagedHarnessModelInput,
-  explicitProviderId: string | undefined,
-  effectiveModelOrRoute: string | null,
-  isSourceAvailable?: SmartRouteSourceAvailabilityCheck,
-  getSourceMetrics?: SmartRouteSourceMetricsResolver,
-): HarnessId {
-  if (input.harness) return input.harness;
-  const fromProvider = inferHarnessFromProviderId(explicitProviderId, input.engineService);
-  if (fromProvider) return fromProvider;
-  const fallbackHarness: HarnessId = input.parentPartner?.defaultHarness ?? 'claude-code';
-  return resolveHarnessForModel(
-    effectiveModelOrRoute, undefined, input.cachedCatalog?.models, fallbackHarness, input.smartRoutes, isSourceAvailable, getSourceMetrics,
-  );
+function requestedManagedModel(model: ResolveManagedHarnessModelInput['model'], routeModelId?: string | null) {
+  return normalizeExplicitModel(model) ?? routeModelId ?? null;
 }
 
 export function resolveManagedHarnessModelAndEnv(input: ResolveManagedHarnessModelInput): ResolvedManagedHarnessModel {
@@ -441,16 +412,11 @@ export function resolveManagedHarnessModelAndEnv(input: ResolveManagedHarnessMod
   const routeModelId = normalizeRouteModelId(input.routeId) ?? parsedModel.routeModelId;
   const effectiveModel = parsedModel.model;
   const explicitProviderId = normalizeOptionalString(input.providerId) ?? parsedModel.providerId;
-  const requestedModel = normalizeExplicitModel(input.model) ?? routeModelId ?? null;
-  const effectiveModelOrRoute = routeModelId ?? effectiveModel ?? null;
+  const requestedModel = requestedManagedModel(input.model, routeModelId);
 
   const isSourceAvailable = createManagedRouteSourceAvailabilityChecker(input.engineService);
   const getSourceMetrics = createEngineRouteSourceMetricsResolver(input.engineService);
-  const harness = determineTargetHarness(input, explicitProviderId, effectiveModelOrRoute, isSourceAvailable, getSourceMetrics);
-
-  const chosen = resolveModelChoice({
-    harness,
-    explicitHarness: input.harness,
+  const chosen = resolveManagedChoice({
     routeModelId,
     effectiveModel,
     explicitProviderId,
@@ -458,9 +424,12 @@ export function resolveManagedHarnessModelAndEnv(input: ResolveManagedHarnessMod
     isSourceAvailable,
     getSourceMetrics,
   });
+  const harness = chosen.harness;
   assertClaudeHarnessAvailableForOpen({
     harness,
     providerId: chosen.providerId,
+    routingModel: routeModelId ?? effectiveModel,
+    catalogModels: input.cachedCatalog?.models,
     engineService: input.engineService,
     enforceClaudeAvailability: input.enforceClaudeAvailability,
   });
@@ -479,6 +448,9 @@ export function resolveManagedHarnessModelAndEnv(input: ResolveManagedHarnessMod
     requestedModel,
     resolvedModel: chosen.resolvedModel,
     modelSource: chosen.modelSource,
+    modelResolutionKind: chosen.modelResolutionKind,
+    ...(chosen.routeId ? { routeId: chosen.routeId } : {}),
+    ...(chosen.routeSourceKey ? { routeSourceKey: chosen.routeSourceKey } : {}),
     ...envResult,
     ...(binaryPathOverride ? { binaryPathOverride } : {}),
   };

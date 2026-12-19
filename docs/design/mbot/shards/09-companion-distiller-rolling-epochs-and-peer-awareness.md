@@ -67,9 +67,9 @@ Enforce three orthogonal gates so internal tool calls, delegated subagents, and 
 
 ---
 
-## 5. Prompt Cache Preservation & `250K` / Manual Rolling Epochs (`session_epochs`)
+## 5. Prompt Cache Preservation & Adaptive and Manual Rolling Epochs (`session_epochs`)
 
-Keep active engine sessions append-only for `90%+` KV cache hits while rotating physical sessions cleanly at `250K` tokens (or manual `/compact`) without intelligence loss.
+Keep active engine sessions append-only for `90%+` KV cache hits while rotating physical sessions cleanly at the active hard threshold (or manual `/compact`) without intelligence loss.
 
 1. **Append-Only Prefix Cache Invariant**:
    - Decouple `DEFAULT_HOT_LEASE_TTL_MS` (`600_000` ms) in `perception-distiller.ts` from `--resume` snapshot re-injection. While an active engine session is alive (`mode = 'delta'`), NEVER re-inject full `G-*` / `W-*` / `S-*` / `U-*` / 20-entry `<group_blackboard>` snapshots into the prefix; append ONLY net-new `E-<seq>` deltas, the verbatim user turn, and optional tail `<companion_brief>` so Byte-0 (`SOUL.md` + static `mbot-runtime` schema) and Epoch-0 seed remain immutable.
@@ -78,12 +78,15 @@ Keep active engine sessions append-only for `90%+` KV cache hits while rotating 
    - Fix the `recordPostTurnEntry` overwrite bug (`packages/daemon-server/src/blackboard/perception-distiller.ts`) where `estimateTokenCount(formattedSummary)` overwrites cumulative session context tokens with a single-line summary estimate.
 3. **Rolling Epochs Lifecycle (`session_epochs` via `EpochStore`)**:
    - Keep the UI/logical `conversation_id` continuous across physical CLI session rotations tracked in `session_epochs` (`id`, `conversation_id`, `partner_id`, `epoch_no`, `external_session_id`, `harness`, `context_tokens`, `start_entry_seq`, `end_entry_seq`, `handoff_packet_json`, `status`, `created_at`, `closed_at`).
-   - **Soft Pre-Warm (`EPOCH_SOFT_PREWARM_TOKENS = 180_000`)**: Trigger background `compactAndLearn` (`packages/daemon-server/src/blackboard/compact-learn.ts`) and build the next handoff packet asynchronously without blocking the active turn.
-   - **Hard Rollover (`EPOCH_HARD_ROLLOVER_TOKENS = 250_000` or `/compact`)**: Close the current harness handle, increment `epoch_no`, spawn a fresh physical session (`Epoch N+1`) hydrated once at Turn 0 with the 3-Layer Sandwich Handoff Packet, and resume append-only delta mode.
+   - Use `resolveEpochRolloverPolicy` in `packages/daemon-server/src/orchestrator/epoch-rollover-policy.ts` for lease, pre-turn and post-turn checks. Explicit test thresholds override runtime policy. The exported 120K and 160K constants remain for compatibility.
+   - Prefer `TurnUsageMetrics.contextWindow` over provider or catalog limits and family estimates. Scope observations by conversation, thread, partner, engine, provider and model. Unknown models default to 200K. Cap hard rollover at 78% of capacity and prewarm at up to 75% of the reduced hard limit.
+   - AGY targets 300K/400K for Gemini 4 and 260K/350K for Claude. `buildAgySpawnSpec` defaults `AGY_CLI_AUTO_COMPACT_OVERRIDE` to `650K` when no launch or process override exists.
+   - `WorkbenchSettings.contextRollover.claudeProfile` selects compact 150K/200K, balanced 300K/400K (default) or extended 380K/500K. Prewarm the next packet asynchronously. Idle rotation in auto mode requires one hour and at least 40K effective tokens by default.
+   - Rotate at the hard limit or on manual compaction. Hydrate the next epoch once at Turn 0 and resume append-only deltas.
 4. **Anti-Drift 3-Layer Sandwich Handoff Packet (`buildEpochHandoffPacket`)**:
    - **L1 — Verbatim Pin**: Hard constraints, active objectives, confirmed contracts, and exact file paths/symbol names maintained by incremental patch (`ADD` / `SUPERSEDE` / `REVOKE`), NEVER recursive summary-of-summary.
    - **L2 — Distilled Milestones**: Compact `E-<seq>` timeline of settled decisions and tool footprints with `[raw:<n>b]` anchors for `tools.board_raw` / `tools.board_page` drill-down.
-   - **L3 — Tail Verbatim Window**: Last `4–6` (`EPOCH_TAIL_VERBATIM_TURNS`) raw user/assistant turns from `messages` injected verbatim into `Epoch N+1` Turn 0 to preserve reasoning chain and prevent capability drop.
+   - `buildEpochHandoffPacket` preserves up to 2,400 characters per L3 turn and 12,000 total. Include up to eight unique recent file paths from this thread, newest entry first. Shared main milestones remain visible to topics.
 5. **Transaction Dispatch & Bidirectional Session ID Resolution**:
    - **Unified Blackboard Transaction Interface (`BlackboardTransactionDispatcher`)**: Route user, partner, and system blackboard submissions through `BlackboardTransactionDispatcher.dispatch` (`packages/daemon-server/src/blackboard/transaction-dispatcher.ts`), enforcing Three-Gate checks (`shouldDistillConversation`), `trimMessageForDistiller`, optional `CompanionDistillerService` Beat 2 distillation, structured `E-<seq>` persistence, and `session_epochs` (`external_session_id`, `harness`) provenance recording. Exposed over HTTP at `POST /api/blackboard/transactions`.
    - **Bidirectional Session ID Resolver (`SessionIdResolver`)**: Map between logical `conversationId` and physical harness `externalSessionId` / `harness` across rolling epochs and `partner_thread_sessions` (falling back to `conversation_members.harness` and `partners.default_harness`) via `resolveConversationSessions(conversationId)` (`GET /api/conversations/:id/sessions`) and `resolveByExternalSessionId(externalSessionId)` (`GET /api/sessions/resolve/:externalSessionId`).
@@ -100,7 +103,7 @@ Keep active engine sessions append-only for `90%+` KV cache hits while rotating 
 | **Pre-Trimmer, Companion & Handoff** | `packages/daemon-server/src/blackboard/message-trimmer.ts`, `packages/daemon-server/src/blackboard/companion-distiller.ts`, `packages/daemon-server/src/blackboard/handoff-packet.ts` | `trimMessageForDistiller`, `CompanionSessionQueue`, `CompanionDistillerService`, `DISTILL_PRE_TURN_TIMEOUT_MS`, `EPOCH_SOFT_PREWARM_TOKENS`, `EPOCH_HARD_ROLLOVER_TOKENS`, `buildEpochHandoffPacket` |
 | **Telemetry & Prompt Assembly** | `packages/daemon-server/src/blackboard/perception-distiller.ts`, `packages/daemon-server/src/orchestrator/blackboard-coordinator.ts`, `packages/daemon-server/src/orchestrator/session-lease-helper.ts` | `computeContextTokensFromUsage`, cumulative `estimatedTokens` update, append-only `assembleBlackboardOutboundPrompt` delta mode, Three-Gate guards |
 | **Turn Boundary & MCP Host** | `packages/daemon-server/src/orchestrator/conversation-coordinator.ts`, `packages/daemon-server/src/orchestrator/scope-turn-handler.ts`, `packages/daemon-server/src/orchestrator/runtime-mcp-host.ts` | Beat 1 / Beat 2 at top-level boundary, `getTurnUsage` on `turn_completed`, expose `peer_activity` in `createBlackboardReader` / `RuntimeMcpHost` |
-| **WebUI Follow-Up (Optional)** | `packages/web-ui/src/components/GroupBlackboardDrawer.tsx`, `packages/web-ui/src/components/ConversationHeaderBar.tsx` | Display active `epoch_no`, `context_tokens / 250K` meter, `distill_mode` toggle, and cross-conversation peer activity badges |
+| **WebUI Follow-Up (Optional)** | `packages/web-ui/src/components/GroupBlackboardDrawer.tsx`, `packages/web-ui/src/components/ConversationHeaderBar.tsx` | Display active `epoch_no`, `context_tokens / hardRolloverTokens` meter, `distill_mode` toggle, and cross-conversation peer activity badges |
 | **External `:4310/mcp` & Audit CLI** | `packages/daemon-server/src/http/{mbot-mcp-routes.ts,mbot-mcp-tools.ts,mbot-mcp-projection.ts}`, `tools/mbot-task-reader/cli.mjs` | Static 7-tool Streamable HTTP JSON-RPC (`MBOT_MCP_TOOLS`), compact body-only projection + short-prefix ID resolution, and `31x` compression offline review CLI |
 
 ---

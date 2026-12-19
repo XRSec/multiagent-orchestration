@@ -4,7 +4,7 @@
  * Exports/Usage: Export MessageActionBar, MessageActionBarProps, and formatMessageTimestamp from './MessageActionBar.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ../../utils/deepLinks.ts.
  */
-import { useCallback, useRef, useState } from 'react';
+import { createContext, useCallback, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Check,
@@ -29,6 +29,7 @@ import { executeForkConversationAction } from './RewindConfirmDialog.tsx';
 import './messageActionBar.css';
 
 export interface MessageActionBarProps {
+  children?: ReactNode;
   message: ChatMessageRecord;
   copySource: string;
   conversationId: string;
@@ -156,7 +157,7 @@ interface OverflowMenuProps {
   onForkFromMessage?: () => void;
 }
 
-function OverflowPrimaryGroup(props: {
+export function OverflowPrimaryGroup(props: {
   threadId: string | null;
   hasThread: boolean;
   canInspectProcess: boolean;
@@ -190,7 +191,7 @@ function OverflowPrimaryGroup(props: {
   );
 }
 
-function OverflowHistoryGroup(props: {
+export function OverflowHistoryGroup(props: {
   isUser: boolean;
   canForkOrLink: boolean;
   forking: boolean;
@@ -287,14 +288,16 @@ function MessageMoreMenuButton(props: OverflowMenuProps & { open: boolean; onTog
   );
 }
 
-function PrimaryInlineActions(props: {
+interface PrimaryActionProps {
   copySource: string;
   copied: boolean;
   isUser: boolean;
   onCopyText: () => void;
   onQuote: () => void;
   onStartEdit: () => void;
-}) {
+}
+
+function PrimaryInlineActions(props: PrimaryActionProps) {
   const { t } = useTranslation(['chat', 'common']);
   return (
     <>
@@ -336,50 +339,46 @@ function PrimaryInlineActions(props: {
   );
 }
 
-export function MessageActionBar({
-  message, copySource, conversationId, threadId, hasThread, canInspectProcess = false, initialMoreOpen = false,
-  onInspectProcess, onStartEdit, onOpenRewind, onForkFromMessage,
-}: MessageActionBarProps) {
-  const { t } = useTranslation('chat');
-  const [moreOpen, setMoreOpen] = useState(initialMoreOpen);
-  const closeMore = useCallback(() => setMoreOpen(false), []);
-  const { copied, handleCopyText, handleCopyLink } = useMessageCopyActions({
-    conversationId, messageId: message.id, threadId, copySource, closeMore,
-  });
-  const { forking, handleFork } = useMessageForkAction({
-    conversationId, threadId, messageId: message.id, closeMore,
-  });
-  const isUser = message.senderKind === 'user';
-  const canForkOrLink = isUser || message.senderKind === 'partner';
+interface MessageActions { primary: PrimaryActionProps; overflow: OverflowMenuProps }
+export const MessageActionsContext = createContext<MessageActions | null>(null);
 
+function useMessageActions(props: MessageActionBarProps, closeMore: () => void): MessageActions {
+  const { message, copySource, conversationId, threadId, hasThread, onStartEdit, onOpenRewind,
+    onInspectProcess, onForkFromMessage, canInspectProcess = false } = props;
+  const source = { conversationId, messageId: message.id, threadId, copySource, closeMore };
+  const { copied, handleCopyText, handleCopyLink } = useMessageCopyActions(source);
+  const { forking, handleFork } = useMessageForkAction(source);
+  const isUser = message.senderKind === 'user';
+  return {
+    primary: {
+      copySource, copied, isUser, onCopyText: handleCopyText, onStartEdit,
+      onQuote: () => triggerReplyQuote(message, copySource, conversationId, threadId),
+    },
+    overflow: {
+      threadId, hasThread, isUser, canInspectProcess, forking, createdAt: message.createdAt,
+      canForkOrLink: isUser || message.senderKind === 'partner',
+      onOpenThread: () => { closeMore(); triggerOpenThread(message.id, copySource, conversationId); },
+      onInspectProcess: onInspectProcess ? () => { closeMore(); onInspectProcess(); } : undefined,
+      onCopyLink: handleCopyLink,
+      onOpenRewind: () => { closeMore(); onOpenRewind(); },
+      onFork: () => void handleFork(),
+      onForkFromMessage: onForkFromMessage ? () => { closeMore(); void onForkFromMessage(message); } : undefined,
+    },
+  };
+}
+
+export function MessageActionBar(props: MessageActionBarProps) {
+  const { t } = useTranslation('chat');
+  const [moreOpen, setMoreOpen] = useState(props.initialMoreOpen ?? false);
+  const closeMore = useCallback(() => setMoreOpen(false), []);
+  const actions = useMessageActions(props, closeMore);
   return (
-    <div className={`mbot-msg-actions${moreOpen ? ' mbot-msg-actions--menu-open' : ''}`} role="toolbar" aria-label={t('message.toolbarAria')}>
-      <PrimaryInlineActions
-        copySource={copySource}
-        copied={copied}
-        isUser={isUser}
-        onCopyText={handleCopyText}
-        onQuote={() => triggerReplyQuote(message, copySource, conversationId, threadId)}
-        onStartEdit={onStartEdit}
-      />
-      <MessageMoreMenuButton
-        open={moreOpen}
-        threadId={threadId}
-        hasThread={hasThread}
-        isUser={isUser}
-        canForkOrLink={canForkOrLink}
-        canInspectProcess={canInspectProcess}
-        forking={forking}
-        createdAt={message.createdAt}
-        onToggle={() => setMoreOpen((v) => !v)}
-        onClose={closeMore}
-        onOpenThread={() => { closeMore(); triggerOpenThread(message.id, copySource, conversationId); }}
-        onInspectProcess={onInspectProcess ? () => { closeMore(); onInspectProcess(); } : undefined}
-        onCopyLink={handleCopyLink}
-        onOpenRewind={() => { closeMore(); onOpenRewind(); }}
-        onFork={() => void handleFork()}
-        onForkFromMessage={onForkFromMessage ? () => { closeMore(); void onForkFromMessage(message); } : undefined}
-      />
-    </div>
+    <>
+      <MessageActionsContext.Provider value={actions}>{props.children}</MessageActionsContext.Provider>
+      <div className={`mbot-msg-actions${moreOpen ? ' mbot-msg-actions--menu-open' : ''}`} role="toolbar" aria-label={t('message.toolbarAria')}>
+        <PrimaryInlineActions {...actions.primary} />
+        <MessageMoreMenuButton {...actions.overflow} open={moreOpen} onToggle={() => setMoreOpen((v) => !v)} onClose={closeMore} />
+      </div>
+    </>
   );
 }

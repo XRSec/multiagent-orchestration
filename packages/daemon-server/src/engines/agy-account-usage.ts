@@ -18,7 +18,8 @@ import type {
 import { dt } from '../i18n/index.ts';
 import { resolveSyncedAgyPlanAndWeights } from './agy-account-allocation.ts';
 
-const AGY_USAGE_TIMEOUT_MS = 15_000;
+export const AGY_USAGE_TIMEOUT_MS = 45_000;
+const AGY_USAGE_SIGKILL_GRACE_MS = 2_000;
 const ACCESS_DENIED_ERR_RE =
   /\b(?:http\s*)?403\b|access[_\s-]*denied|permission[_\s-]*denied|user_model_access_denied/i;
 const USAGE_VERIFICATION_RE =
@@ -296,6 +297,12 @@ function spawnAgyUsage(
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearKillTimer = () => {
+      if (killTimer === undefined) return;
+      clearTimeout(killTimer);
+      killTimer = undefined;
+    };
     const finish = (err?: Error, out?: string) => {
       if (settled) return;
       settled = true;
@@ -305,12 +312,18 @@ function spawnAgyUsage(
     };
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, AGY_USAGE_SIGKILL_GRACE_MS);
+      killTimer.unref?.();
       finish(new Error(`agy usage timed out after ${timeoutMs}ms`));
     }, timeoutMs);
     child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
     child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
-    child.on('error', (err) => finish(err));
+    child.on('error', (err) => { clearKillTimer(); finish(err); });
+    child.on('exit', clearKillTimer);
     child.on('close', (code, signal) => {
+      clearKillTimer();
       const stdout = Buffer.concat(stdoutChunks).toString('utf8');
       const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
       if (code === 0) return finish(undefined, stdout);
@@ -323,12 +336,17 @@ function spawnAgyUsage(
 export async function probeAgyUsage(
   binaryPath: string | null,
   extraEnv?: Record<string, string>,
+  optionsOrTimeoutMs?: number | { readonly timeoutMs?: number },
 ): Promise<AgyUsageProbeResult> {
   if (!binaryPath) {
     return { ok: false, quotaGroups: [], error: 'agy binary not found.' };
   }
+  const timeoutMs =
+    typeof optionsOrTimeoutMs === 'number'
+      ? optionsOrTimeoutMs
+      : (optionsOrTimeoutMs?.timeoutMs ?? AGY_USAGE_TIMEOUT_MS);
   try {
-    const stdout = await spawnAgyUsage(binaryPath, extraEnv);
+    const stdout = await spawnAgyUsage(binaryPath, extraEnv, timeoutMs);
     return { ok: true, quotaGroups: parseAgyUsageJson(stdout) };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

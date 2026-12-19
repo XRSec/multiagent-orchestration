@@ -23,6 +23,8 @@ import {
 } from './agy-isolated-auth.ts';
 import { AntigravityTokenError, parseAntigravityImportToken, type VerifyAntigravityTokenFn } from './agy-token-import.ts';
 
+export const AGY_ACP_VERIFY_TIMEOUT_MS = 30_000;
+
 export function splitRawAntigravityTokenBatch(rawInput: string): string[] {
   const trimmed = rawInput.trim();
   if (!trimmed) return [];
@@ -65,7 +67,7 @@ export async function verifyAccountAgyTokenViaAcp(input: {
 
 function runZeroTurnVerifyHandshake(child: ReturnType<typeof spawn>, rl: ReturnType<typeof createInterface>, cwd: string): Promise<{ subscriptionTier?: string | null }> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('AGY ACP token verification timed out.')), 12_000);
+    const timer = setTimeout(() => reject(new Error('AGY ACP token verification timed out.')), AGY_ACP_VERIFY_TIMEOUT_MS);
     const finish = (fn: () => void) => { clearTimeout(timer); fn(); };
     let stderrTail = '';
     child.stderr?.on('data', (d: Buffer | string) => { stderrTail = (stderrTail + d.toString()).slice(-1024); });

@@ -21,9 +21,8 @@
   pointer-events: none;
 }
 
-.mbot-toast-fade {
-  max-width: calc(100vw - 32px);
-}
+.mbot-toast-fade { max-width: calc(100vw - 32px); }
+.mbot-toast-fade[data-exiting='true'] { pointer-events: none; }
 
 .mbot-toast-fade__inner {
   opacity: 0;
@@ -60,6 +59,17 @@
   border-radius: var(--radius-card);
 }
 
+.mbot-toast__content { display: flex; align-items: inherit; gap: 10px; min-width: 0; flex: 1; }
+button.mbot-toast__content {
+  appearance: none; border: none; background: transparent; padding: 2px 4px; margin: -2px -4px;
+  border-radius: 10px; font: inherit; color: inherit; text-align: left; cursor: pointer;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--motion-fast) var(--motion-ease-out);
+}
+button.mbot-toast__content:hover { background-color: var(--bg-hover); }
+button.mbot-toast__content:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.mbot-toast__content--static { cursor: default; }
+
 .mbot-toast__icon {
   display: inline-flex;
   align-items: center;
@@ -68,21 +78,10 @@
   margin-top: 1px;
 }
 
-.mbot-toast__icon--info {
-  color: var(--status-info);
-}
-
-.mbot-toast__icon--success {
-  color: var(--status-ok);
-}
-
-.mbot-toast__icon--warning {
-  color: var(--status-warn);
-}
-
-.mbot-toast__icon--error {
-  color: var(--status-danger);
-}
+.mbot-toast__icon--info { color: var(--status-info); }
+.mbot-toast__icon--success { color: var(--status-ok); }
+.mbot-toast__icon--warning { color: var(--status-warn); }
+.mbot-toast__icon--error { color: var(--status-danger); }
 
 .mbot-toast__body {
   display: flex;
@@ -109,6 +108,8 @@
 }
 
 .mbot-toast__action {
+  position: relative;
+  z-index: 1;
   flex-shrink: 0;
   margin-left: 4px;
   padding: 4px 10px;
@@ -119,6 +120,7 @@
   font-size: 12px;
   font-weight: var(--weight-medium);
   cursor: pointer;
+  touch-action: manipulation;
   transition: background-color var(--motion-fast) var(--motion-ease-out);
 }
 
@@ -127,6 +129,8 @@
 }
 
 .mbot-toast__close {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -138,6 +142,7 @@
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color var(--motion-fast) var(--motion-ease-out),
     color var(--motion-fast) var(--motion-ease-out);
@@ -419,7 +424,11 @@
   }
 
   .mbot-toast--multiline {
-    padding: 12px 40px 12px 14px;
+    padding: 12px 44px 12px 14px;
+  }
+
+  button.mbot-toast__content {
+    min-height: 36px;
   }
 
   .mbot-toast__action {

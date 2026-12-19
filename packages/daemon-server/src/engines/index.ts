@@ -14,6 +14,7 @@ export {
 } from './agy-api-provider-service.ts';
 export { probeEngineVersion, resolveEngineBinary, type BinaryResolverOptions, type ResolvedBinaryInfo } from './binary-resolver.ts';
 export {
+  AGY_USAGE_TIMEOUT_MS,
   classifyAgyQuotaPool,
   normalizeAgyResetTime,
   parseAgyUsageJson,
@@ -53,11 +54,24 @@ export {
   type AgyLaunchIsolation,
 } from './agy-account-pool.ts';
 export {
+  AGY_ACP_VERIFY_TIMEOUT_MS,
   importAntigravityTokenBatch,
   importLocalAntigravityAccounts,
   splitRawAntigravityTokenBatch,
   verifyAccountAgyTokenViaAcp,
 } from './agy-account-import.ts';
+export {
+  AGY_BG_REFRESH_MAX_MS,
+  AGY_BG_REFRESH_MIN_MS,
+  AgyUsageRefresher,
+  computeRandomAgyRefreshIntervalMs,
+  createAgyUsageRefresherForEngine,
+  DEFAULT_AGY_REFRESHER_WAKE_MS,
+  type AgyRefreshScheduleEntry,
+  type AgyUsageRefresherAccount,
+  type AgyUsageRefresherDeps,
+  type AgyUsageRefresherSnapshot,
+} from './agy-usage-refresher.ts';
 export {
   AgyBrowserLoginCoordinator,
   parseEmailFromAgyAuthLog,

@@ -12,6 +12,7 @@
   height: 30px;
   max-width: 100%;
   min-width: 0;
+  box-sizing: border-box;
   overflow: hidden;
   padding: 0 10px;
   border-radius: var(--radius-full);
@@ -47,6 +48,8 @@
 }
 
 .mbot-msel-trigger__partner {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 88px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -67,10 +70,12 @@
 }
 
 .mbot-msel-trigger__name {
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mbot-msel-trigger--compact .mbot-msel-trigger__name {
@@ -78,6 +83,7 @@
 }
 
 .mbot-msel-trigger__effort {
+  flex-shrink: 0;
   padding: 1px 5px;
   border-radius: var(--radius-keycap);
   background-color: var(--bg-chip);
@@ -112,9 +118,10 @@
 @media (max-width: 640px) {
   .mbot-msel-trigger,
   .mbot-msel-trigger--compact {
-    height: 28px;
+    height: 30px;
     padding: 0 7px;
     gap: 4px;
+    max-width: 100%;
     font-size: 11.5px;
   }
 
@@ -123,16 +130,41 @@
   }
 
   .mbot-msel-trigger__partner {
-    max-width: 62px;
+    flex: 0 2 auto;
+    max-width: 56px;
   }
 
   .mbot-msel-trigger__name,
   .mbot-msel-trigger--compact .mbot-msel-trigger__name {
-    max-width: 118px;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mbot-msel-trigger__effort {
+    flex-shrink: 0;
     padding: 1px 4px;
     font-size: 10px;
+  }
+}
+
+@media (max-width: 360px) {
+  .mbot-msel-trigger,
+  .mbot-msel-trigger--compact {
+    padding: 0 5px;
+    gap: 3px;
+    font-size: 11px;
+  }
+
+  .mbot-msel-trigger__partner {
+    max-width: 44px;
+  }
+
+  .mbot-msel-trigger__effort {
+    padding: 1px 3px;
+    font-size: 9.5px;
   }
 }

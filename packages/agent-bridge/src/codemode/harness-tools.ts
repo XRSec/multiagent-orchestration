@@ -4,6 +4,7 @@
  * Exports/Usage: Export createCodemodeHarnessTools, ManagedHarnessToolBridge, CodemodeHarnessTools, and harness DTO types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax TS) and ../contracts.ts.
  */
+import { SessionPermissionModeSchema } from '../contracts.ts';
 import type { EffortLevel, HarnessId, SessionPermissionMode } from '../contracts.ts';
 
 export const DEFAULT_WAIT_HARNESS_CHUNK_MS = 45_000;
@@ -191,6 +192,7 @@ function normalizeSpawnInput(input: SpawnHarnessInput): SpawnHarnessInput {
   } = input;
   return {
     ...rest,
+    ...(input.permissionMode !== undefined ? { permissionMode: SessionPermissionModeSchema.parse(input.permissionMode) } : {}),
     prompt,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(notifyOnComplete !== undefined ? { notifyOnComplete } : {}),

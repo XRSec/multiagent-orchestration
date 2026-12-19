@@ -32,10 +32,12 @@ import type {
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { dt } from '../i18n/index.ts';
 import { isSmartRouteModelId, type ResolvedSmartRouteTarget } from '../engines/smart-route-resolver.ts';
+import { cleanReply, completedReply } from './completed-reply.ts';
 import { buildCompletedTurnMeta } from '../imports/trajectory-cache-reader.ts';
 import type { ImportSourceRoots } from '../imports/types.ts';
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
 import { decorateCrossNodePermissionTicket } from '../federation/cross-node-permission-guard.ts';
+import { isConfirmedPreOpenFailure, resolveFailoverPromptMeta, type FailoverHandoffHooks, type FailoverPromptWithMetaResult } from './dm-retry-delivery.ts';
 import { createActiveTurnTracker, type ActiveTurnTracker, type TurnWaiter } from './turn-trajectory.ts';
 
 export type StreamEmitter = ScopeTurnHandlerDeps['emitStreamEvent'];
@@ -49,12 +51,14 @@ export interface PooledScopeSession {
 }
 
 export interface EnsureScopeSessionInput {
+  dispatchLaunch?: import('../contracts-dispatch.ts').DispatchJobRecord['launch'];
   conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string; forceFresh?: boolean; preserveActiveRoute?: boolean; preferredAgyAccountId?: string;
   previousModelId?: string;
-  launchOverride?: Partial<SessionLaunchSpec> & { resumeExternalSessionId?: string; forkSession?: boolean; forkAtMessageId?: string; appDataDir?: string; forceFresh?: boolean };
+  launchOverride?: Partial<SessionLaunchSpec> & { resumeExternalSessionId?: string; forkSession?: boolean; forkExternalSessionId?: string; forkAtMessageId?: string; appDataDir?: string; forceFresh?: boolean };
 }
 
 export interface DispatchScopeInput {
+  dispatchTurnId?: string; dispatchLaunch?: import('../contracts-dispatch.ts').DispatchJobRecord['launch'];
   conversationId: string; threadId: string | null; partnerId: string; harness: HarnessId; cwd: string;
   promptText: string; attachments?: readonly ImageAttachment[]; deliveryMode: MessageDeliveryMode;
   provenance: CallerProvenance; handoffId?: string; messageId?: string; targetIsLead?: boolean; forceFresh?: boolean;
@@ -62,7 +66,7 @@ export interface DispatchScopeInput {
 }
 
 export type CrossHarnessSwitchHandler = (input: {
-  conversationId: string; partnerId: string; previousHarness: HarnessId; nextHarness: HarnessId; reason?: string;
+  conversationId: string; threadId?: string | null; partnerId: string; previousHarness: HarnessId; nextHarness: HarnessId; reason?: string;
 }) => Promise<unknown>;
 
 export type FailoverPromptAssembler = (input: {
@@ -142,47 +146,23 @@ export function getTurnRouteAttemptState(settled: ActiveTurnTracker | null | und
 }
 
 export function clearPersistedScopeExternalSession(
-  store: DaemonSqliteStore,
-  conversationId: string,
-  partnerId: string,
-  nextHarness: HarnessId,
-  threadId?: string | null,
+  store: DaemonSqliteStore, conversationId: string, partnerId: string, nextHarness: HarnessId, threadId?: string | null,
 ): void {
   const now = new Date().toISOString();
   if (threadId !== undefined) {
-    store.db
-      .prepare(
-        `UPDATE partner_thread_sessions
-         SET external_session_id = NULL, harness = ?, updated_at = ?
-         WHERE conversation_id = ? AND partner_id = ? AND COALESCE(thread_id, '') = COALESCE(?, '')`,
-      )
-      .run(nextHarness, now, conversationId, partnerId, threadId);
+    store.db.prepare(`UPDATE partner_thread_sessions SET external_session_id = NULL, harness = ?, updated_at = ? WHERE conversation_id = ? AND partner_id = ? AND COALESCE(thread_id, '') = COALESCE(?, '')`).run(nextHarness, now, conversationId, partnerId, threadId);
     return;
   }
-  store.db
-    .prepare(
-      `UPDATE partner_thread_sessions
-       SET external_session_id = NULL, harness = ?, updated_at = ?
-       WHERE conversation_id = ? AND partner_id = ?`,
-    )
-    .run(nextHarness, now, conversationId, partnerId);
+  store.db.prepare(`UPDATE partner_thread_sessions SET external_session_id = NULL, harness = ?, updated_at = ? WHERE conversation_id = ? AND partner_id = ?`).run(nextHarness, now, conversationId, partnerId);
 }
 
 export function buildTurnRouteAttemptState(input: {
-  routeModelId?: string;
-  promptText: string;
-  rawPromptText?: string;
-  perceivedIntent?: string;
-  companionBrief?: CompanionBriefResult | null;
-  attachments?: readonly ImageAttachment[];
-  currentSourceKey?: string;
+  routeModelId?: string; promptText: string; rawPromptText?: string; perceivedIntent?: string;
+  companionBrief?: CompanionBriefResult | null; attachments?: readonly ImageAttachment[]; currentSourceKey?: string;
 }): TurnRouteAttemptState | undefined {
   if (!input.routeModelId || !isSmartRouteModelId(input.routeModelId)) return undefined;
   return {
-    routeModelId: input.routeModelId,
-    visitedKeys: new Set<string>(),
-    rawPromptText: input.rawPromptText ?? input.promptText,
-    outboundText: input.promptText,
+    routeModelId: input.routeModelId, visitedKeys: new Set<string>(), rawPromptText: input.rawPromptText ?? input.promptText, outboundText: input.promptText,
     ...(input.perceivedIntent !== undefined ? { perceivedIntent: input.perceivedIntent } : {}),
     ...(input.companionBrief !== undefined ? { companionBrief: input.companionBrief } : {}),
     ...(input.attachments ? { attachments: input.attachments } : {}),
@@ -209,7 +189,7 @@ export interface ExecuteScopeRouteFailoverDeps {
   failover: { state: TurnRouteAttemptState; nextVisited: Set<string>; nextTarget: ResolvedSmartRouteTarget };
   activeRouteTargets: Map<string, { routeModelId: string; target: ResolvedSmartRouteTarget }>;
   handledErrorTurnIds: Set<string>; emitStreamEvent: StreamEmitter; appendChatMessage: ChatMessageAppender;
-  crossHarnessSwitchHandler?: CrossHarnessSwitchHandler; failoverPromptAssembler?: FailoverPromptAssembler;
+  crossHarnessSwitchHandler?: CrossHarnessSwitchHandler; failoverPromptAssembler?: FailoverPromptAssembler; failoverHandoff?: FailoverHandoffHooks;
   closeScopeSession: (scopeKey: string) => Promise<void>;
   ensureScopeSession: (input: EnsureScopeSessionInput) => Promise<PooledScopeSession>;
   startBackgroundTurn: (p: PooledScopeSession, text: string, hIds: string[], waiters: TurnWaiter[], att?: readonly ImageAttachment[], rs?: TurnRouteAttemptState) => void;
@@ -217,39 +197,46 @@ export interface ExecuteScopeRouteFailoverDeps {
   scheduleNextQueuedDrain: (pooled: PooledScopeSession) => void;
 }
 
+function releaseFailedClaim(deps: ExecuteScopeRouteFailoverDeps, assembled: FailoverPromptWithMetaResult | undefined, err: unknown) {
+  if (assembled?.epochId && assembled.handoffClaimToken && isConfirmedPreOpenFailure(err)) {
+    deps.failoverHandoff?.releaseClaim(assembled.epochId, assembled.handoffClaimToken);
+  }
+}
+
 export async function executeScopeRouteFailover(deps: ExecuteScopeRouteFailoverDeps): Promise<void> {
   const { pooled, settled, failover } = deps;
   const { state, nextVisited, nextTarget } = failover;
   const prevHarness = pooled.harness;
   const nextHarness = nextTarget.engine;
+  let assembled: FailoverPromptWithMetaResult | undefined;
   try {
     await deps.closeScopeSession(pooled.scopeKey);
     if (nextHarness !== prevHarness) {
       clearPersistedScopeExternalSession(deps.store, pooled.conversationId, pooled.partnerId, nextHarness, pooled.threadId);
       await deps.crossHarnessSwitchHandler?.({
-        conversationId: pooled.conversationId, partnerId: pooled.partnerId, previousHarness: prevHarness, nextHarness, reason: 'smart_route_failover',
+        conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId, previousHarness: prevHarness, nextHarness, reason: 'smart_route_failover',
       });
     }
     deps.activeRouteTargets.set(pooled.scopeKey, { routeModelId: state.routeModelId, target: nextTarget });
-    const nextPromptText = nextHarness !== prevHarness && deps.failoverPromptAssembler
-      ? deps.failoverPromptAssembler({
-          conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId,
-          harness: nextHarness, userText: state.rawPromptText, perceivedIntent: state.perceivedIntent, companionBrief: state.companionBrief,
-        })
-      : state.outboundText;
+    assembled = resolveFailoverPromptMeta({
+      prevHarness, nextHarness, pooled, state, failoverPromptAssembler: deps.failoverPromptAssembler, failoverHandoff: deps.failoverHandoff,
+    });
     const nextPooled = await deps.ensureScopeSession({
       conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId,
       harness: nextHarness, cwd: pooled.cwd, forceFresh: true, preserveActiveRoute: true,
     });
-    deps.startBackgroundTurn(nextPooled, nextPromptText, [...settled.handoffIds], [...settled.waiters], state.attachments, {
-      ...state, visitedKeys: nextVisited, outboundText: nextPromptText, currentSourceKey: nextTarget.sourceKey,
+    deps.startBackgroundTurn(nextPooled, assembled.prompt, [...settled.handoffIds], [...settled.waiters], state.attachments, {
+      ...state, visitedKeys: nextVisited, outboundText: assembled.prompt, currentSourceKey: nextTarget.sourceKey,
     });
+    if (assembled.epochId && assembled.handoffClaimToken) {
+      deps.failoverHandoff?.commitClaim(assembled.epochId, assembled.handoffClaimToken);
+    }
   } catch (err) {
+    releaseFailedClaim(deps, assembled, err);
     const msg = err instanceof Error ? err.message : String(err);
     emitTurnErrorAndPersist({
       emitStreamEvent: deps.emitStreamEvent, appendChatMessage: deps.appendChatMessage,
-      target: pooled, turnId: settled.turnId, code: 'ROUTE_FAILOVER_FAILED', message: msg,
-      handledErrorTurnIds: deps.handledErrorTurnIds,
+      target: pooled, turnId: settled.turnId, code: 'ROUTE_FAILOVER_FAILED', message: msg, handledErrorTurnIds: deps.handledErrorTurnIds,
     });
     deps.failSettledTurn(settled, `[ROUTE_FAILOVER_FAILED] ${msg}`);
     deps.scheduleNextQueuedDrain(pooled);
@@ -328,6 +315,7 @@ function appendCompletedPartnerMessage(
   const modelFallbackNotice = event.modelFallbackNotice ?? target.handle.modelFallbackNotice ?? target.modelFallbackNotice;
   const meta: Record<string, unknown> = {
     ...baseMeta,
+    ...(event.progressText ? { progressText: cleanReply(event.progressText) } : {}),
     ...(acpMessageId ? { acpMessageId } : {}),
     ...(modelFallbackNotice ? { modelFallbackNotice } : {}),
   };
@@ -335,6 +323,12 @@ function appendCompletedPartnerMessage(
     conversationId: target.conversationId, threadId: target.threadId,
     senderKind: 'partner', senderId: target.partnerId, content: replyText, turnId: event.turnId, meta,
   });
+}
+
+function recordSettledUsage(target: ScopeTurnTarget, settled: ScopeTurnTarget['activeTurn'], event: Extract<NormalizedTurnEvent, { kind: 'turn_completed' }>) {
+  const { usage } = event;
+  if (settled && usage) turnUsageByTracker.set(settled, usage);
+  if (settled && target.handle.externalSessionId) turnExternalSessionIdByTracker.set(settled, target.handle.externalSessionId);
 }
 
 function handleTurnCompleted(
@@ -346,9 +340,8 @@ function handleTurnCompleted(
   const settled = target.activeTurn;
   target.activeTurn = null;
   syncExternalSessionId(deps.store, target);
-  if (settled && usage) turnUsageByTracker.set(settled, usage);
-  if (settled && target.handle.externalSessionId) turnExternalSessionIdByTracker.set(settled, target.handle.externalSessionId);
-  const replyText = settled?.textBuffer ?? '';
+  recordSettledUsage(target, settled, event);
+  const replyText = completedReply(event, settled?.textBuffer ?? '', target.harness, settled?.trajectory.snapshot().segments);
   const pseudoErr = target.harness === 'agy' ? extractStandalonePseudoSuccessAgyError(replyText) : null;
   if (pseudoErr) { target.activeTurn = settled; handleTurnErrorEvent(deps, target, { kind: 'turn_error', seq: event.seq, sessionId: event.sessionId, partnerId: event.partnerId, turnId: event.turnId, timestamp: event.timestamp, code: 'AGY_EXECUTOR_ERROR', message: pseudoErr }); return; }
   const suppressedNoReply = replyText.trim() === 'NO_REPLY' || replyText.trim().length === 0;
@@ -482,13 +475,20 @@ function dispatchStreamingTurnEvent(
   return false;
 }
 
+function isStaleDispatchResult(target: ScopeTurnTarget, event: NormalizedTurnEvent) {
+  if (event.kind !== 'turn_completed' && event.kind !== 'turn_error') return false;
+  const turnId = target.activeTurn?.turnId;
+  return event.turnId !== turnId && (event.turnId.startsWith('dispatch:') || turnId?.startsWith('dispatch:'));
+}
+
 export function createScopeTurnEventHandler(deps: ScopeTurnHandlerDeps) {
   return (target: ScopeTurnTarget, event: NormalizedTurnEvent): void => {
-  const canonical = 'isReplay' in event && event.isReplay !== undefined ? ({ ...event, isReplay: undefined } as NormalizedTurnEvent) : event;
-  deps.emitStreamEvent({
-    conversationId: target.conversationId, threadId: target.threadId, timestamp: canonical.timestamp,
-    payload: { type: 'turn_event', daemonSessionId: target.handle.sessionId, event: canonical },
-  });
+    if (isStaleDispatchResult(target, event)) return;
+    const canonical = 'isReplay' in event && event.isReplay !== undefined ? ({ ...event, isReplay: undefined } as NormalizedTurnEvent) : event;
+    deps.emitStreamEvent({
+      conversationId: target.conversationId, threadId: target.threadId, timestamp: canonical.timestamp,
+      payload: { type: 'turn_event', daemonSessionId: target.handle.sessionId, event: canonical },
+    });
     if (dispatchStreamingTurnEvent(deps, target, canonical)) return;
     switch (canonical.kind) {
       case 'permission_requested': handlePermissionRequested(deps, target, canonical); return;

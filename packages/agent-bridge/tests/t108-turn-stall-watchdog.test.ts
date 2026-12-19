@@ -481,8 +481,8 @@ describe('T108 Pillar 4: autoResolved permission tagging & SessionSlot suppressi
       request_id: 'req-auto-1',
       request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'tu-1' },
     });
-    assert.deepEqual(autoEvents.map((e) => e.kind), ['permission_requested', 'permission_resolved']);
-    assert.equal(autoEvents[0]?.kind === 'permission_requested' ? autoEvents[0].autoResolved : undefined, true);
+    assert.deepEqual(autoEvents.map((e) => e.kind), ['turn_started', 'permission_requested', 'permission_resolved']);
+    assert.equal(autoEvents[1]?.kind === 'permission_requested' ? autoEvents[1].autoResolved : undefined, true);
     assert.equal(autoSlot.getDescriptor().pendingPermissions.length, 0);
 
     // Also verify ManagedBrokerSession directly skips autoResolved even before permission_resolved arrives
@@ -496,7 +496,8 @@ describe('T108 Pillar 4: autoResolved permission tagging & SessionSlot suppressi
       request_id: 'req-ask-1',
       request: { subtype: 'can_use_tool', tool_name: 'Write', input: { path: 'a.ts' }, tool_use_id: 'tu-2' },
     });
-    assert.equal(askEvents[0]?.kind === 'permission_requested' ? askEvents[0].autoResolved : 'missing', undefined);
+    assert.equal(askEvents[0]?.kind, 'turn_started');
+    assert.equal(askEvents[1]?.kind === 'permission_requested' ? askEvents[1].autoResolved : 'missing', undefined);
     assert.equal(askSlot.getDescriptor().pendingPermissions.length, 1);
   });
 });
@@ -524,6 +525,24 @@ describe('T108 Pillar 5: AGY host-layer bypass & forbidden raw flag guard', () =
       () => buildAgyAcpSpawnArgs('lead-code', { extraArgs: ['--dangerously-skip-permissions=true'] }),
       /Forbidden AGY ACP flag/,
     );
+  });
+
+  it('defaults AGY compaction to 650K and honors process, env and extraEnv in order', () => {
+    const key = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
+    const previous = process.env[key];
+    const req = { artifact: makeCompiledArtifact('lead-code', 'default'), cwd: '/tmp/ws' };
+    try {
+      delete process.env[key];
+      assert.equal(buildAgySpawnSpec(req, {}).env?.[key], '650K');
+      process.env[key] = '600K';
+      assert.equal(buildAgySpawnSpec(req, {}).env?.[key], '600K');
+      const custom = { ...req, env: { [key]: '450K' } };
+      assert.equal(buildAgySpawnSpec(custom, {}).env?.[key], '450K');
+      assert.equal(buildAgySpawnSpec({ ...custom, extraEnv: { [key]: '' } }, {}).env?.[key], '');
+    } finally {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    }
   });
 
   it('omits --dangerously-skip-permissions in buildAgySpawnSpec while resolveAgyPermissionPolicy maps bypass to auto-allow', () => {

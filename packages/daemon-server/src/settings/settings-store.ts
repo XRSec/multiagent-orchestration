@@ -64,6 +64,7 @@ export class WorkbenchSettingsStore {
       defaultAuxModel: null,
       defaultPassiveModels: { agy: 'inherit', 'claude-code': 'inherit' },
       sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
+      contextRollover: { claudeProfile: 'balanced' },
       idleRelease: { ...DEFAULT_IDLE_RELEASE_SETTINGS },
       remoteAccess: cloneRemoteAccessSettings(DEFAULT_REMOTE_ACCESS_SETTINGS),
       callbacks: cloneCallbackSettings(DEFAULT_CALLBACK_SETTINGS),
@@ -138,6 +139,33 @@ function mergeDefaultPassiveModels(
   };
 }
 
+function mergeModelSettings(base: WorkbenchSettings, patch: UpdateWorkbenchSettingsInput) {
+  return {
+    defaultStartupModel:
+      patch.defaultStartupModel !== undefined ? patch.defaultStartupModel : (base.defaultStartupModel ?? null),
+    defaultAuxModel:
+      patch.defaultAuxModel !== undefined ? patch.defaultAuxModel : (base.defaultAuxModel ?? null),
+    defaultPassiveModels: mergeDefaultPassiveModels(base.defaultPassiveModels, patch.defaultPassiveModels),
+  };
+}
+
+function mergeRuntimeSettings(base: WorkbenchSettings, patch: UpdateWorkbenchSettingsInput) {
+  return {
+    sidebarShortcuts: {
+      partners: patch.sidebarShortcuts?.partners ?? base.sidebarShortcuts.partners,
+      importSession: patch.sidebarShortcuts?.importSession ?? base.sidebarShortcuts.importSession,
+      routines: patch.sidebarShortcuts?.routines ?? base.sidebarShortcuts.routines,
+    },
+    contextRollover: { claudeProfile: patch.contextRollover?.claudeProfile ?? base.contextRollover?.claudeProfile ?? 'balanced' },
+    idleRelease: {
+      primaryMinutes: patch.idleRelease?.primaryMinutes ?? base.idleRelease.primaryMinutes,
+      automatedMinutes: patch.idleRelease?.automatedMinutes ?? base.idleRelease.automatedMinutes,
+      companionMinutes: patch.idleRelease?.companionMinutes ?? base.idleRelease.companionMinutes,
+      maxIdleResident: patch.idleRelease?.maxIdleResident ?? base.idleRelease.maxIdleResident,
+    },
+  };
+}
+
 function mergeSettings(
   base: WorkbenchSettings,
   patch: UpdateWorkbenchSettingsInput,
@@ -149,22 +177,8 @@ function mergeSettings(
     defaultTaskPermissionMode: patch.defaultTaskPermissionMode ?? base.defaultTaskPermissionMode,
     defaultPartnerPermissionMode: patch.defaultPartnerPermissionMode ?? base.defaultPartnerPermissionMode,
     defaultHarness: patch.defaultHarness ?? base.defaultHarness,
-    defaultStartupModel:
-      patch.defaultStartupModel !== undefined ? patch.defaultStartupModel : (base.defaultStartupModel ?? null),
-    defaultAuxModel:
-      patch.defaultAuxModel !== undefined ? patch.defaultAuxModel : (base.defaultAuxModel ?? null),
-    defaultPassiveModels: mergeDefaultPassiveModels(base.defaultPassiveModels, patch.defaultPassiveModels),
-    sidebarShortcuts: {
-      partners: patch.sidebarShortcuts?.partners ?? base.sidebarShortcuts.partners,
-      importSession: patch.sidebarShortcuts?.importSession ?? base.sidebarShortcuts.importSession,
-      routines: patch.sidebarShortcuts?.routines ?? base.sidebarShortcuts.routines,
-    },
-    idleRelease: {
-      primaryMinutes: patch.idleRelease?.primaryMinutes ?? base.idleRelease.primaryMinutes,
-      automatedMinutes: patch.idleRelease?.automatedMinutes ?? base.idleRelease.automatedMinutes,
-      companionMinutes: patch.idleRelease?.companionMinutes ?? base.idleRelease.companionMinutes,
-      maxIdleResident: patch.idleRelease?.maxIdleResident ?? base.idleRelease.maxIdleResident,
-    },
+    ...mergeModelSettings(base, patch),
+    ...mergeRuntimeSettings(base, patch),
     remoteAccess: mergeRemoteAccessSettings(base.remoteAccess, patch.remoteAccess),
     callbacks: mergeCallbackSettings(base.callbacks, patch.callbacks),
     locale: patch.locale ?? base.locale ?? 'system',
@@ -213,6 +227,7 @@ function cloneSettings(settings: WorkbenchSettings): WorkbenchSettings {
       ? { defaultPassiveModels: settings.defaultPassiveModels ? { ...settings.defaultPassiveModels } : null }
       : {}),
     sidebarShortcuts: { ...settings.sidebarShortcuts },
+    contextRollover: { claudeProfile: settings.contextRollover?.claudeProfile ?? 'balanced' },
     idleRelease: { ...settings.idleRelease },
     remoteAccess: cloneRemoteAccessSettings(settings.remoteAccess),
     callbacks: cloneCallbackSettings(settings.callbacks),

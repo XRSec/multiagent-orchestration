@@ -96,6 +96,8 @@
 
 .mbot-msg-bubble--partner .mbot-md__table-wrap {
   background-color: var(--bg-surface);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .mbot-msg-bubble--partner pre:not([class]) {

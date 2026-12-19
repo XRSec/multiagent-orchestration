@@ -185,6 +185,7 @@ export interface ConversationDetailRecord extends ConversationRecord {
 }
 
 export interface TopicThreadRecord {
+  readonly runtimeConfig?: ConversationRuntimeConfig;
   id: string;
   conversationId: string;
   threadRootId: string;

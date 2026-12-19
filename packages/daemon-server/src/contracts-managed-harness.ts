@@ -20,6 +20,10 @@ import {
 } from '@multiagent/agent-bridge/contracts';
 import { TaskCallbackRequestSchema, type TaskCallbackRequest } from './contracts-callbacks.ts';
 
+export const NormalizedPermissionModeSchema = SessionPermissionModeSchema.optional();
+export const RequiredNormalizedPermissionModeSchema = SessionPermissionModeSchema;
+
+
 export const HarnessLaunchCommandSchema = z.object({
   command: z.string(),
   args: z.array(z.string()),
@@ -39,6 +43,10 @@ export const MANAGED_HARNESS_MODEL_SOURCES = [
 ] as const;
 export type ManagedHarnessModelSource = (typeof MANAGED_HARNESS_MODEL_SOURCES)[number];
 export const ManagedHarnessModelSourceSchema = z.enum(MANAGED_HARNESS_MODEL_SOURCES);
+
+export const MANAGED_HARNESS_MODEL_RESOLUTION_KINDS = ['direct', 'routed'] as const;
+export type ManagedHarnessModelResolutionKind = (typeof MANAGED_HARNESS_MODEL_RESOLUTION_KINDS)[number];
+export const ManagedHarnessModelResolutionKindSchema = z.enum(MANAGED_HARNESS_MODEL_RESOLUTION_KINDS);
 
 export const MANAGED_HARNESS_RUN_STATUSES = [
   'running',
@@ -64,7 +72,7 @@ export const ManagedHarnessRunRecordSchema = z.object({
   resolvedModel: z.string().min(1),
   modelSource: ManagedHarnessModelSourceSchema,
   effortLevel: EffortLevelSchema,
-  permissionMode: SessionPermissionModeSchema,
+  permissionMode: RequiredNormalizedPermissionModeSchema,
   status: ManagedHarnessRunStatusSchema,
   brokerManaged: z.literal(true),
   prompt: z.string(),
@@ -85,6 +93,9 @@ export const ManagedHarnessRunRecordSchema = z.object({
   providerId: z.string().nullable().optional(),
   agyAccountId: z.string().nullable().optional(),
   geminiDir: z.string().nullable().optional(),
+  modelResolutionKind: ManagedHarnessModelResolutionKindSchema.optional(),
+  routeId: z.string().nullable().optional(),
+  routeSourceKey: z.string().nullable().optional(),
 });
 
 export interface ManagedHarnessRunRecord {
@@ -123,6 +134,9 @@ export interface ManagedHarnessRunRecord {
   readonly providerId?: string | null;
   readonly agyAccountId?: string | null;
   readonly geminiDir?: string | null;
+  readonly modelResolutionKind?: ManagedHarnessModelResolutionKind;
+  readonly routeId?: string | null;
+  readonly routeSourceKey?: string | null;
 }
 
 export const SpawnManagedHarnessBodySchema = z.object({
@@ -140,7 +154,7 @@ export const SpawnManagedHarnessBodySchema = z.object({
   routeId: z.string().trim().min(1).nullable().optional(),
   accountId: z.string().trim().min(1).nullable().optional(),
   effort: EffortLevelSchema.optional(),
-  permissionMode: SessionPermissionModeSchema.optional(),
+  permissionMode: NormalizedPermissionModeSchema,
   systemPrompt: z.string().optional(),
   agentName: z.string().trim().min(1).optional(),
   wait: z.boolean().optional(),

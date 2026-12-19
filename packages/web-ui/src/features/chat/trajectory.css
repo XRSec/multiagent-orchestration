@@ -18,7 +18,7 @@
   letter-spacing: 0.005em;
   color: var(--text-primary);
   max-width: var(--mbot-reading-max-w);
-  contain: layout style;
+  min-width: 0; contain: layout style;
 }
 
 .mbot-md > :first-child {
@@ -195,7 +195,7 @@ ul.mbot-md__list > .mbot-md__li--l2 { list-style-type: square; }
 /* Rounded Horizontal-Scroll Markdown Tables */
 .mbot-md__table-wrap {
   margin: 2px 0;
-  max-width: 100%;
+  max-width: 100%; min-width: 0;
   overflow-x: auto;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;

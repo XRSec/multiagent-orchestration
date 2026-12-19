@@ -9,6 +9,7 @@ import path from 'node:path';
 import { materializeSkillsToDir, resolvePartnerRuntimeAgyDir, type ExternalSkillSource } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import { resolveRequestedSkillEntries, type DiscoveredSkillSummary } from '../capabilities/index.ts';
+import { normalizeCanonicalThreadId } from './runtime-mcp-host.ts';
 
 export const MAX_REQUESTED_SKILLS = 12;
 
@@ -131,6 +132,15 @@ export async function prepareTurnRequestedSkills(
   };
 }
 
+export function buildRuntimeSkillScopeKey(
+  conversationId: string,
+  partnerId: string,
+  threadId?: string | null,
+): string {
+  const tid = normalizeCanonicalThreadId(threadId);
+  return tid ? `${conversationId}::thread:${tid}::${partnerId}` : `${conversationId}::${partnerId}`;
+}
+
 export async function prepareCoordinatorMemberRequestedSkills(input: {
   readonly sessionPool: {
     readonly stateDir: string;
@@ -144,6 +154,7 @@ export async function prepareCoordinatorMemberRequestedSkills(input: {
     };
   };
   readonly conversationId: string;
+  readonly threadId?: string | null;
   readonly partnerId: string;
   readonly harness: HarnessId;
   readonly cwd: string;
@@ -165,7 +176,7 @@ export async function prepareCoordinatorMemberRequestedSkills(input: {
     compiledClaudePluginDir,
   });
   input.sessionPool.runtimeMcpHost.setTurnRequestedSkills(
-    `${input.conversationId}::${input.partnerId}`,
+    buildRuntimeSkillScopeKey(input.conversationId, input.partnerId, input.threadId),
     result.resolvedEntries,
   );
   return result;

@@ -350,7 +350,7 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
       const manifestObj = JSON.parse(manifestRaw) as Record<string, unknown>;
       const parsedManifest = PartnerManifestSchema.parse(manifestObj);
       assert.equal(parsedManifest.id, id);
-      assert.equal(parsedManifest.modelTier, id === 'lead-code' || id === 'research-auditor' ? 'flash' : 'inherit');
+      assert.equal(parsedManifest.modelTier, id === 'research-auditor' ? 'flash' : 'inherit');
       const parsedMcp = PartnerMcpConfigSchema.parse(JSON.parse(mcpRaw));
       if (id === 'prism') {
         assert.deepEqual(parsedManifest.mcpServers, ['custom_prism']);
@@ -384,10 +384,10 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
         assert.equal(manifestObj.passiveModels, undefined);
       } else if (id === 'lead-code') {
         assert.equal(parsedManifest.defaultHarness, 'agy');
-        assert.equal(parsedManifest.defaultModel, 'gemini-4-hydrogen');
+        assert.equal(parsedManifest.defaultModel, undefined);
         assert.equal(parsedManifest.defaultEffort, 'high');
         assert.equal(parsedManifest.defaultPermissionMode, 'bypass');
-        assert.equal(parsedManifest.harnessModels?.agy, 'gemini-4-hydrogen');
+        assert.equal(parsedManifest.harnessModels, undefined);
         assert.equal(parsedManifest.mbotControlEnabled, false);
         assert.equal(parsedManifest.mainAgent, true);
         assert.equal(parsedManifest.subagent, true);

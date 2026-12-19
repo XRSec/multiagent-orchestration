@@ -1,6 +1,6 @@
 /**
  * Purpose: Track T183 Lane B unit, storage LRU, SSR, and ephemeral-promote tests for /btw side-chat upgrade.
- * Context: Verifies attachments & read-only tools wire/store, mbot.btw.v2 LRU + base64 strip, TipTap BtwComposerBox, UnifiedModelSelector, 「转临时会话」, and budgets.
+ * Context: Verifies attachments & read-only tools wire/store, mbot.btw.v3 LRU + base64 strip, TipTap BtwComposerBox, UnifiedModelSelector, 「转临时会话」, and budgets.
  * Exports/Usage: Executed via `node --test --test-timeout=60000 packages/web-ui/tests/t183-btw-rich-composer-and-ephemeral-promote.test.ts`.
  * Prerequisites: Node >= 22.18.0 with node:test, node:assert/strict, node:http, tsx loader hooks for .tsx SSR.
  */
@@ -174,7 +174,7 @@ test('btwClient forwards attachments & enableReadOnlyTools and parses SSE event:
   assert.deepEqual(seenTools[1], { toolName: 'grep_search', summary: 'searching BTW', status: 'completed' });
 });
 
-test('btwStore persists mbot.btw.v2 in localStorage with LRU 24 convs / 20 items, strips base64, migrates v1, and tracks toolSteps', async () => {
+test('btwStore persists mbot.btw.v3 in localStorage with LRU 24 convs / 20 items, strips base64, migrates v1, and tracks toolSteps', async () => {
   await withIsolatedWebStorage(async (local, session) => {
     // 1. Legacy sessionStorage fallback migration
     session.setItem(
@@ -183,7 +183,7 @@ test('btwStore persists mbot.btw.v2 in localStorage with LRU 24 convs / 20 items
     );
     reloadBtwStoreFromStorage();
     assert.equal(getBtwConversationState('conv-legacy').items.length, 1);
-    assert.ok(local.getItem(BTW_STORAGE_KEY), 'should migrate legacy sessionStorage into mbot.btw.v2 localStorage');
+    assert.ok(local.getItem(BTW_STORAGE_KEY), 'should migrate legacy sessionStorage into mbot.btw.v3 localStorage');
     assert.equal(session.getItem(LEGACY_BTW_STORAGE_KEY), null, 'one-time migration should clear legacy key');
 
     resetBtwStoreState(true);
@@ -255,6 +255,13 @@ test('RightSidebarBtwTab, BtwComposerBox, and BtwCards SSR render UnifiedModelSe
   resetBtwStoreState(false);
   const tabHtml = renderToStaticMarkup(createElement(RightSidebarBtwTab, { active: true, conversationId: 'conv-ssr-t183', baseUrl: 'http://127.0.0.1:4310' }));
   assert.match(tabHtml, /data-testid="unified-model-selector"/);
+  const toolbar = tabHtml.slice(tabHtml.indexOf('data-testid="btw-toolbar"'), tabHtml.indexOf('data-testid="btw-feed"'));
+  assert.doesNotMatch(toolbar, /btw-model-select|unified-model-selector/);
+  const tools = tabHtml.slice(tabHtml.indexOf('mbot-chat-shell__tools-right'));
+  assert.match(tools, /btw-model-select.*unified-model-selector.*btw-send-btn/);
+  assert.equal(tabHtml.match(/data-testid="btw-model-select"/g)?.length, 1);
+  const tabSource = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/workspace-hub/RightSidebarBtwTab.tsx'), 'utf8');
+  assert.match(tabSource, /<UnifiedModelSelector[^>]*placement="top"[^>]*align="right"[^>]*disabled=\{c.convState.loading\}/);
   assert.match(tabHtml, /data-testid="composer-rich-editor-ssr"/);
   assert.match(tabHtml, /mbot-composer-add-btn/);
   assert.match(tabHtml, /data-testid="btw-readonly-tools-toggle"/);

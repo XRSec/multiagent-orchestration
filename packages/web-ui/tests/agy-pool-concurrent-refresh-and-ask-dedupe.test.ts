@@ -10,6 +10,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createDaemonStore, type EventSourceLike } from '../src/store/daemonStore.ts';
+import { refreshAllAgyAccountsUsage } from '../src/store/daemonStoreAgyPoolRefresh.ts';
 import type { AntigravityAccountSummary, AntigravityAccountsSnapshot } from '../src/types/index.ts';
 
 const WEB_UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -104,6 +105,29 @@ describe('Antigravity concurrent quota refresh & batch refresh', () => {
     assert.equal(maxInFlight <= 2, true);
     assert.deepEqual(summary, { total: 3, succeeded: 1, failed: 1, verificationRequired: 1 });
     assert.deepEqual(store.getState().agyRefreshingAccountIds, []);
+  });
+
+  it('refreshAllAgyAccountsUsage defaults batch concurrency to 2 when omitted', async () => {
+    const accounts = [makeAcc('a1', 50), makeAcc('a2', 50), makeAcc('a3', 50), makeAcc('a4', 50)];
+    let state = { agyAccounts: accounts, agyRefreshingAccountIds: [] as string[] };
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fakeRt = {
+      getState: () => state as never,
+      setState: (updater: (prev: typeof state) => typeof state) => { state = updater(state); },
+      getClient: () => ({
+        refreshAntigravityAccountUsage: async (id: string) => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((r) => setTimeout(r, 15));
+          inFlight -= 1;
+          return { account: makeAcc(id, 95), snapshot: makeSnap(accounts) };
+        },
+      }) as never,
+    };
+    const summary = await refreshAllAgyAccountsUsage(fakeRt as never, () => {});
+    assert.equal(maxInFlight, 2);
+    assert.deepEqual(summary, { total: 4, succeeded: 4, failed: 0, verificationRequired: 0 });
   });
 
   it('ComposerAskQuestionDock guards settled Path B when a live ask_question ticket already resolved for the turn', () => {

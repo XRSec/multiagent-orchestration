@@ -23,6 +23,7 @@ import type {
   SmartRouteRecord,
   UpdateAgyModelsInput,
   UpdateAgyModelsResult,
+  TopicThreadRecord,
   UpdateConversationMetadataInput,
   UpdateConversationRuntimeConfigInput,
   UpdateEnginesStatusInput,
@@ -64,6 +65,7 @@ export interface Phase6OptionalClientMethods
   listSmartRoutes?(): Promise<SmartRouteRecord[]>;
   upsertSmartRoute?(input: UpsertSmartRouteInput): Promise<{ route: SmartRouteRecord; routes: SmartRouteRecord[] }>;
   deleteSmartRoute?(id: string): Promise<{ deleted: boolean; routes: SmartRouteRecord[] }>;
+  updateThreadRuntimeConfig?(conversationId: string, threadId: string, patch: UpdateConversationRuntimeConfigInput): Promise<TopicThreadRecord>;
   updateConversationRuntimeConfig?(
     conversationId: string,
     patch: UpdateConversationRuntimeConfigInput,
@@ -98,6 +100,7 @@ export interface Phase6DaemonClientMethods
   listSmartRoutes(): Promise<SmartRouteRecord[]>;
   upsertSmartRoute(input: UpsertSmartRouteInput): Promise<{ route: SmartRouteRecord; routes: SmartRouteRecord[] }>;
   deleteSmartRoute(id: string): Promise<{ deleted: boolean; routes: SmartRouteRecord[] }>;
+  updateThreadRuntimeConfig(conversationId: string, threadId: string, patch: UpdateConversationRuntimeConfigInput): Promise<TopicThreadRecord>;
   updateConversationRuntimeConfig(
     conversationId: string,
     patch: UpdateConversationRuntimeConfigInput,
@@ -197,6 +200,9 @@ export function buildPhase6Methods(get: GetFn, send: SendFn): Phase6DaemonClient
     getModelsCatalog: (refresh) =>
       get<ModelsCatalogSnapshot>(`/api/models/catalog${refresh ? '?refresh=true' : ''}`),
     ...buildSmartRouteMethods(get, send),
+    updateThreadRuntimeConfig: (conversationId, threadId, patch) => send<TopicThreadRecord>(
+      'PATCH', `/api/conversations/${encodeURIComponent(conversationId)}/threads/${encodeURIComponent(threadId)}/runtime-config`, patch,
+    ),
     updateConversationRuntimeConfig: (conversationId, patch) =>
       send<ConversationRecord>(
         'PATCH',

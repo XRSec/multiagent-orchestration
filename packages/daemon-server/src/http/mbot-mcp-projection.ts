@@ -33,6 +33,11 @@ export interface CompactManagedRunView {
   readonly title: string;
   readonly harness: ManagedHarnessRunRecord['harness'];
   readonly resolvedModel: string;
+  readonly modelSource: ManagedHarnessRunRecord['modelSource'];
+  readonly modelResolutionKind?: ManagedHarnessRunRecord['modelResolutionKind'];
+  readonly routeId?: string | null;
+  readonly routeSourceKey?: string | null;
+  readonly providerId?: string | null;
   readonly status: ManagedHarnessRunStatus;
   readonly durationMs: number | null;
   readonly errorMessage: string | null;
@@ -51,6 +56,9 @@ export interface CompactConversationRunSummary {
   readonly title: string;
   readonly harness: ManagedHarnessRunRecord['harness'];
   readonly resolvedModel: string;
+  readonly modelSource: ManagedHarnessRunRecord['modelSource'];
+  readonly modelResolutionKind?: ManagedHarnessRunRecord['modelResolutionKind'];
+  readonly routeId?: string | null;
   readonly status: ManagedHarnessRunStatus;
   readonly durationMs: number | null;
   readonly errorMessage: string | null;
@@ -187,6 +195,11 @@ export function projectCompactManagedRun(
     title: run.title,
     harness: run.harness,
     resolvedModel: run.resolvedModel,
+    modelSource: run.modelSource,
+    ...(run.modelResolutionKind ? { modelResolutionKind: run.modelResolutionKind } : {}),
+    ...(run.routeId ? { routeId: run.routeId } : {}),
+    ...(run.routeSourceKey ? { routeSourceKey: run.routeSourceKey } : {}),
+    ...(run.providerId ? { providerId: run.providerId } : {}),
     status: run.status,
     durationMs: run.durationMs,
     errorMessage: run.errorMessage,
@@ -215,6 +228,9 @@ function projectCompactConversationRun(run: ManagedHarnessRunRecord): CompactCon
     title: run.title,
     harness: run.harness,
     resolvedModel: run.resolvedModel,
+    modelSource: run.modelSource,
+    ...(run.modelResolutionKind ? { modelResolutionKind: run.modelResolutionKind } : {}),
+    ...(run.routeId ? { routeId: run.routeId } : {}),
     status: run.status,
     durationMs: run.durationMs,
     errorMessage: run.errorMessage,

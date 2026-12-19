@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax TS).
  */
 
+import { SessionPermissionModeSchema, type SessionPermissionMode } from '../contracts.ts';
 import type { PeerCommsToolBridge } from './peer-comms-tools.ts';
 
 export const DISPATCH_UNAVAILABLE_CODE = '[MBOT_DISPATCH_UNAVAILABLE]';
@@ -33,6 +34,7 @@ export interface DispatchJobInput {
   readonly brief: string;
   readonly affairKey?: string;
   readonly harness?: DispatchHarnessOption;
+  readonly permissionMode?: SessionPermissionMode;
   readonly model?: string;
   readonly waveId?: string;
   readonly wakePolicy?: DispatchWakePolicy;
@@ -170,6 +172,7 @@ function buildOptionalDispatchFields(input: DispatchJobInput): Partial<DispatchJ
     ['mode', validateEnum(input.mode, VALID_MODES, 'mode')],
     ['writePaths', optionalStringArray(input.writePaths, 'writePaths')],
     ['affairKey', optionalNonEmptyString(input.affairKey, 'affairKey')],
+    ['permissionMode', SessionPermissionModeSchema.optional().parse(input.permissionMode)],
     ['harness', validateEnum(input.harness, VALID_HARNESSES, 'harness')],
     ['model', optionalNonEmptyString(input.model, 'model')],
     ['waveId', optionalNonEmptyString(input.waveId, 'waveId')],

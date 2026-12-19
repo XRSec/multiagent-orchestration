@@ -4,20 +4,32 @@
  * Exports/Usage: Export resolveManagedPartnerDefinition, applyPartnerDefaultsToSpawnInput, mergeConversationExtraDirsIntoArtifact, ResolvedManagedPartnerDefinition.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), node:fs, node:path, node:url, @multiagent/agent-bridge, ../contracts.ts.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isModelValidForHarness } from '@multiagent/agent-bridge';
 import type { CompiledPartnerArtifact, EffortLevel, HarnessId, SessionPermissionMode } from '@multiagent/agent-bridge/contracts';
 import type { SpawnManagedHarnessInput } from '../contracts.ts';
 
 const DEFAULT_BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../../bundled-partners', import.meta.url));
 const VALID_EFFORTS = new Set<EffortLevel>(['low', 'medium', 'high', 'max']);
 const VALID_PERMISSIONS = new Set<SessionPermissionMode>(['default', 'accept-edits', 'auto', 'bypass']);
+const LEGACY_UNMODIFIED_BUNDLED_MANIFEST_SHA256S = new Set<string>([
+  'b36537d9b43bf442ecf25dbb13555092e7150af4ecccaf221bdb6c74d62ac095',
+  '5a80ec19292d39c77ce75b380a6cd6a99bda9e069328714e3138b32e2ff0d085',
+]);
+
+export type PartnerDefinitionOrigin = 'workspace' | 'state' | 'bundled';
+
+export interface PartnerSearchRootEntry {
+  readonly rootDir: string;
+  readonly origin: PartnerDefinitionOrigin;
+}
 
 export interface ResolvedManagedPartnerDefinition {
   readonly partnerId: string;
   readonly partnerDir: string;
+  readonly partnerOrigin?: PartnerDefinitionOrigin;
   readonly description?: string;
   readonly systemPrompt: string;
   readonly nativeTools: readonly string[];
@@ -27,7 +39,71 @@ export interface ResolvedManagedPartnerDefinition {
   readonly defaultEffort?: EffortLevel;
   readonly defaultPermissionMode?: SessionPermissionMode;
 }
-export interface ResolveManagedPartnerInput { readonly agentName?: string | null; readonly stateDir?: string; readonly workspaceRoot: string; readonly bundledPartnersDir?: string; }
+export interface ResolveManagedPartnerInput {
+  readonly agentName?: string | null;
+  readonly stateDir?: string;
+  readonly workspaceRoot: string;
+  readonly partnersRootDir?: string;
+  readonly bundledPartnersDir?: string;
+}
+
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJsonValue);
+  if (value !== null && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(obj).sort()) {
+      if (obj[key] !== undefined) sorted[key] = canonicalizeJsonValue(obj[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function isLegacyUnmodifiedBundledManifest(manifest: unknown): boolean {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return false;
+  const hash = createHash('sha256').update(JSON.stringify(canonicalizeJsonValue(manifest))).digest('hex');
+  return LEGACY_UNMODIFIED_BUNDLED_MANIFEST_SHA256S.has(hash);
+}
+
+export function normalizeLegacyUnmodifiedPartnerManifest<T extends Record<string, unknown>>(manifest: T): T {
+  if (!isLegacyUnmodifiedBundledManifest(manifest)) return manifest;
+  const next: Record<string, unknown> = { ...manifest, modelTier: 'inherit' };
+  delete next.defaultModel;
+  delete next.harnessModels;
+  return next as T;
+}
+
+export function resolvePartnerSearchRoots(input: {
+  readonly workspaceRoot: string;
+  readonly partnersRootDir?: string;
+  readonly stateDir?: string;
+  readonly bundledPartnersDir?: string;
+  readonly includeBundled?: boolean;
+}): PartnerSearchRootEntry[] {
+  const workspacePartners = input.partnersRootDir?.trim()
+    ? path.resolve(input.partnersRootDir)
+    : path.join(path.resolve(input.workspaceRoot), 'partners');
+  const candidates: PartnerSearchRootEntry[] = [{ rootDir: workspacePartners, origin: 'workspace' }];
+  if (input.stateDir?.trim()) {
+    candidates.push({ rootDir: path.join(path.resolve(input.stateDir), 'partners'), origin: 'state' });
+  }
+  if (input.includeBundled !== false) {
+    candidates.push({
+      rootDir: path.resolve(input.bundledPartnersDir ?? DEFAULT_BUNDLED_PARTNERS_DIR),
+      origin: 'bundled',
+    });
+  }
+  const seen = new Set<string>();
+  const out: PartnerSearchRootEntry[] = [];
+  for (const entry of candidates) {
+    const resolved = path.resolve(entry.rootDir);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    out.push({ rootDir: resolved, origin: entry.origin });
+  }
+  return out;
+}
 
 const asHarnessId = (v: unknown): HarnessId | undefined => (v === 'agy' || v === 'claude-code' ? v : undefined);
 const asNonEmptyString = (v: unknown): string | undefined => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined);
@@ -63,16 +139,22 @@ function parseOptionalPartnerFields(manifest: Record<string, unknown>) {
   };
 }
 
-function readPartnerDirDefinition(partnerDir: string, fallbackId: string): ResolvedManagedPartnerDefinition | null {
+function readPartnerDirDefinition(
+  partnerDir: string,
+  fallbackId: string,
+  origin: PartnerDefinitionOrigin,
+): ResolvedManagedPartnerDefinition | null {
   const manifestPath = path.join(partnerDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) return null;
   try {
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    const rawManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+    const manifest = origin === 'workspace' ? rawManifest : normalizeLegacyUnmodifiedPartnerManifest(rawManifest);
     const soulPath = path.join(partnerDir, 'SOUL.md');
     const systemPrompt = fs.existsSync(soulPath) ? fs.readFileSync(soulPath, 'utf8').trim() : '';
     return {
       partnerId: asNonEmptyString(manifest.id) ?? fallbackId,
       partnerDir,
+      partnerOrigin: origin,
       systemPrompt,
       nativeTools: parseStringList(manifest.nativeTools),
       ...parseOptionalPartnerFields(manifest),
@@ -85,72 +167,33 @@ function readPartnerDirDefinition(partnerDir: string, fallbackId: string): Resol
 export function resolveManagedPartnerDefinition(input: ResolveManagedPartnerInput): ResolvedManagedPartnerDefinition | null {
   const safeName = input.agentName?.trim().replace(/[^a-zA-Z0-9_.-]/g, '') ?? '';
   if (!safeName) return null;
-  const rawRoots = [
-    ...(input.stateDir ? [path.join(input.stateDir, 'partners')] : []),
-    path.join(input.workspaceRoot, 'partners'),
-    path.join(input.bundledPartnersDir ?? DEFAULT_BUNDLED_PARTNERS_DIR),
-  ];
-  const seen = new Set<string>();
-  for (const root of rawRoots) {
-    const candidateDir = path.resolve(root, safeName);
-    if (seen.has(candidateDir)) continue;
-    seen.add(candidateDir);
-    const loaded = readPartnerDirDefinition(candidateDir, safeName);
+  const roots = resolvePartnerSearchRoots({
+    workspaceRoot: input.workspaceRoot,
+    partnersRootDir: input.partnersRootDir,
+    stateDir: input.stateDir,
+    bundledPartnersDir: input.bundledPartnersDir,
+    includeBundled: true,
+  });
+  for (const { rootDir, origin } of roots) {
+    const candidateDir = path.resolve(rootDir, safeName);
+    const loaded = readPartnerDirDefinition(candidateDir, safeName, origin);
     if (loaded) return loaded;
   }
   return null;
 }
 
-function resolveInheritedModel(
-  partnerDef: ResolvedManagedPartnerDefinition,
-  effectiveHarness: HarnessId,
-): string | undefined {
-  const harnessModel = partnerDef.harnessModels?.[effectiveHarness]?.trim();
-  if (harnessModel) return harnessModel;
-  const fallbackModel = partnerDef.defaultModel?.trim();
-  if (!fallbackModel) return undefined;
-  if (partnerDef.defaultHarness === effectiveHarness || isModelValidForHarness(fallbackModel, effectiveHarness)) {
-    return fallbackModel;
-  }
-  return undefined;
-}
-
-function hasExplicitModelOrRoute(input: SpawnManagedHarnessInput): boolean {
-  return Boolean(input.model?.trim() || input.routeId?.trim() || input.providerId?.trim());
-}
-
-function pickSpawnHarness(input: SpawnManagedHarnessInput, partnerDef: ResolvedManagedPartnerDefinition): HarnessId | undefined {
-  if (input.harness) return input.harness;
-  return hasExplicitModelOrRoute(input) ? undefined : partnerDef.defaultHarness;
-}
-
-function pickSpawnModel(
+export function applyPartnerDefaultsToSpawnInput(
   input: SpawnManagedHarnessInput,
-  partnerDef: ResolvedManagedPartnerDefinition,
-  effectiveHarness: HarnessId,
-): string | null | undefined {
-  if (input.model?.trim() || input.routeId?.trim()) return input.model;
-  return resolveInheritedModel(partnerDef, effectiveHarness) ?? input.model;
-}
-
-function buildMergedSpawnOverrides(
-  harness: HarnessId | undefined, model: string | null | undefined,
-  effort: EffortLevel | undefined, permissionMode: SessionPermissionMode | undefined,
-): Partial<SpawnManagedHarnessInput> {
-  const out: Record<string, unknown> = {};
-  if (harness) out.harness = harness;
-  if (model !== undefined) out.model = model;
-  if (effort) out.effort = effort;
-  if (permissionMode) out.permissionMode = permissionMode;
-  return out as Partial<SpawnManagedHarnessInput>;
-}
-
-export function applyPartnerDefaultsToSpawnInput(input: SpawnManagedHarnessInput, partnerDef: ResolvedManagedPartnerDefinition | null): SpawnManagedHarnessInput {
+  partnerDef: ResolvedManagedPartnerDefinition | null,
+): SpawnManagedHarnessInput {
   if (!partnerDef) return input;
-  const harness = pickSpawnHarness(input, partnerDef);
-  const effectiveHarness = harness ?? partnerDef.defaultHarness ?? 'claude-code';
-  const model = pickSpawnModel(input, partnerDef, effectiveHarness);
-  return { ...input, ...buildMergedSpawnOverrides(harness, model, input.effort ?? partnerDef.defaultEffort, input.permissionMode ?? partnerDef.defaultPermissionMode) };
+  const effort = input.effort ?? partnerDef.defaultEffort;
+  const permissionMode = input.permissionMode ?? partnerDef.defaultPermissionMode;
+  return {
+    ...input,
+    ...(effort ? { effort } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+  };
 }
 
 export function mergeConversationExtraDirsIntoArtifact(

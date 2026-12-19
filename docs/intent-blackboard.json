@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "purpose": "Authoritative operator intent ledger translating raw conversational/voice-transcribed inputs into normalized architectural invariants and LLM-executable specifications.",
-  "updatedAt": "2026-12-07T09:00:00+08:00",
+  "updatedAt": "2026-12-19T00:00:00+08:00",
   "terminologyCorrections": [
     {
       "raw": "client+demo",
@@ -582,6 +582,103 @@
         "scout-readonly-cli",
         "mobile-ui-and-draft-persistence",
         "direct-pi-mcp-7-tools"
+      ]
+    },
+    {
+      "id": "INTENT-024",
+      "timestamp": "2026-12-19T00:00:00+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "DELIVERED",
+      "operatorRef": "Track T192",
+      "completionNotes": "Claude turn settlement, durable dispatch identity and model-source hydration.",
+      "rawUtterance": "Track T192",
+      "normalizedZh": "Claude Code Harness 全链路兼容性与双引擎对齐修复",
+      "llmSpecEn": "Bind dispatch to the durable job, scope and turn. Separate progress from final prose and hydrate model sources at bootstrap.",
+      "hardInvariants": [
+        "Respect explicit harness intent before fallback.",
+        "Prefer auxiliary and startup Smart Routes over static workbench aliases. Try the inherited engine first within each route.",
+        "Use one composer action. Only a running conversation with a sendable draft offers the delivery menu. Share the 350 ms hold and slide gesture with touch-only message actions.",
+        "One terminal result settles a steered Claude turn."
+      ],
+      "impactedScopes": [
+        "packages/agent-bridge",
+        "packages/daemon-server",
+        "packages/web-ui"
+      ]
+    },
+    {
+      "id": "INTENT-025",
+      "timestamp": "2026-12-19T21:18:31+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "DELIVERED",
+      "operatorRef": "A-145 / A-147 and /btw",
+      "completionNotes": "Thread-scoped epochs, leases, handoffs, layered board access and a footer model selector.",
+      "rawUtterance": "Epoch 彻底按 threadId 隔离 + 黑板读共享、写分层",
+      "normalizedZh": "话题独立轮转并继承主群背景，追问模型选择器紧邻发送按钮",
+      "llmSpecEn": "Keep topic writes local, share main context and Affairs, and open the side-question selector above the send control.",
+      "hardInvariants": [
+        "Legacy NULL thread IDs denote main.",
+        "Sibling topics cannot consume each other's entries, cursors, token counts or handoffs."
+      ],
+      "impactedScopes": ["packages/daemon-server", "packages/web-ui"]
+    },
+    {
+      "id": "INTENT-026",
+      "timestamp": "2026-12-19T21:28:43+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "DELIVERED",
+      "operatorRef": "Claude Code parity and named side questions",
+      "completionNotes": "Spontaneous Claude turns, stall recovery, native latest forks, managed route retries and side-question sessions.",
+      "rawUtterance": "Claude Code 健壮性双修、原生 Fork、托管子代理 Smart Route 容灾与单 Tab 多条命名追问",
+      "normalizedZh": "Claude Code 回合与分支对齐，托管任务跨源容灾，侧边追问独立会话。",
+      "llmSpecEn": "Settle background turns, guard against stalls and retry eligible routed children under the same run ID. Preserve side-question histories and streams per session.",
+      "hardInvariants": [
+        "Only latest Claude forks are native.",
+        "Session switching must not cancel other streams."
+      ],
+      "impactedScopes": [
+        "packages/agent-bridge",
+        "packages/daemon-server",
+        "packages/web-ui"
+      ]
+    },
+    {
+      "id": "INTENT-027",
+      "timestamp": "2026-12-19T22:00:48+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "DELIVERED",
+      "operatorRef": "Adaptive epoch rollover",
+      "completionNotes": "Shared runtime limits, Claude window telemetry, AGY compaction override, idle floor and scoped recent files.",
+      "rawUtterance": "双引擎自适应换新水位 + AGY 防抢跑注入 + 40K 闲置换新下限 + 交接包代码现场增强",
+      "normalizedZh": "双引擎按模型窗口换新，Claude Code 支持三档设置，交接包附带当前话题最近文件。",
+      "llmSpecEn": "Resolve observed capacity before provider limits and family defaults. Keep explicit policy overrides and apply the same thresholds to leases and epochs.",
+      "hardInvariants": [
+        "Idle rollover requires one hour and at least 40K tokens by default.",
+        "Recent files stay within the conversation and thread."
+      ],
+      "impactedScopes": [
+        "packages/agent-bridge",
+        "packages/daemon-server",
+        "packages/web-ui"
+      ]
+    },
+    {
+      "id": "INTENT-028",
+      "timestamp": "2026-12-19T22:30:00+08:00",
+      "status": "ACTIVE",
+      "deliveryStatus": "DELIVERED",
+      "operatorRef": "Independent topic model selection",
+      "completionNotes": "Thread runtime overrides, scoped epoch and route transitions, compact sidebar picker and persisted reset.",
+      "rawUtterance": "方案 A：话题独立换模型",
+      "normalizedZh": "话题独立切换模型、思考等级与 UltraCode，支持恢复跟随主群。",
+      "llmSpecEn": "Persist topic overrides separately and apply them to sessions, dispatch, fallback and handoffs. Scope selector writes and restore inheritance on reset.",
+      "hardInvariants": [
+        "Topic patches never change conversation runtime or member harnesses.",
+        "Preserve main and sibling sessions, epochs and route targets."
+      ],
+      "impactedScopes": [
+        "packages/daemon-server",
+        "packages/web-ui"
       ]
     }
   ]

@@ -22,6 +22,8 @@ export interface ShowToastInput {
   readonly detail?: string;
   readonly durationMs?: number;
   readonly action?: ToastAction;
+  readonly onActivate?: () => void;
+  readonly activateLabel?: string;
 }
 
 export interface ToastItem {
@@ -33,6 +35,8 @@ export interface ToastItem {
   readonly exiting: boolean;
   readonly createdAt: number;
   readonly action?: ToastAction;
+  readonly onActivate?: () => void;
+  readonly activateLabel?: string;
 }
 
 interface ToastTimerEntry {
@@ -56,6 +60,7 @@ let toastSeq = 0;
 let toastItems: ToastItem[] = [];
 const listeners = new Set<() => void>();
 const timers = new Map<string, ToastTimerEntry>();
+const activatedIds = new Set<string>();
 
 function emitToasts(): void {
   for (const listener of listeners) listener();
@@ -89,9 +94,33 @@ export function dismissToast(id: string): void {
   toastItems = toastItems.map((item) => (item.id === id ? { ...item, exiting: true } : item));
   emitToasts();
   setTimeout(() => {
+    activatedIds.delete(id);
     toastItems = toastItems.filter((item) => item.id !== id);
     emitToasts();
   }, EXIT_ANIMATION_MS);
+}
+
+export function activateToast(id: string): boolean {
+  const target = toastItems.find((item) => item.id === id);
+  if (!target || target.exiting || !target.onActivate || activatedIds.has(id)) return false;
+  activatedIds.add(id);
+  try {
+    target.onActivate();
+  } finally {
+    dismissToast(id);
+  }
+  return true;
+}
+
+function invokeToastAction(id: string): void {
+  const target = toastItems.find((item) => item.id === id);
+  if (!target || target.exiting || !target.action || activatedIds.has(id)) return;
+  activatedIds.add(id);
+  try {
+    target.action.onClick();
+  } finally {
+    dismissToast(id);
+  }
 }
 
 export function pauseToastAutoDismiss(id: string): void {
@@ -123,6 +152,8 @@ export function showToast(input: ShowToastInput): string {
     exiting: false,
     createdAt: Date.now(),
     action: input.action,
+    onActivate: input.onActivate,
+    activateLabel: input.activateLabel,
   };
   const active = toastItems.filter((item) => !item.exiting);
   if (active.length >= MAX_VISIBLE_TOASTS && active[0]) {
@@ -137,6 +168,7 @@ export function showToast(input: ShowToastInput): string {
 export function clearAllToasts(): void {
   for (const id of timers.keys()) clearToastTimer(id);
   timers.clear();
+  activatedIds.clear();
   if (toastItems.length === 0) return;
   toastItems = [];
   emitToasts();
@@ -153,6 +185,7 @@ export function subscribeToastStore(listener: () => void): () => void {
 
 export const toastStore = {
   showToast,
+  activateToast,
   dismissToast,
   pauseToastAutoDismiss,
   resumeToastAutoDismiss,
@@ -205,21 +238,9 @@ function useToastHoverFocus(id: string) {
   };
 }
 
-export function Toast({ item }: ToastProps) {
-  const { t } = useTranslation('common');
-  const meta = KIND_META[item.kind];
-  const Icon = meta.icon;
-  const hoverFocusProps = useToastHoverFocus(item.id);
-  const className = item.detail ? 'mbot-toast mbot-toast--multiline' : 'mbot-toast';
-
+function ToastContentBody({ item, Icon }: { item: ToastItem; Icon: LucideIcon }) {
   return (
-    <div
-      role={meta.role}
-      aria-live={meta.ariaLive}
-      data-testid={`toast-${item.kind}`}
-      className={className}
-      {...hoverFocusProps}
-    >
+    <>
       <span className={`mbot-toast__icon mbot-toast__icon--${item.kind}`} aria-hidden="true">
         <Icon size={16} strokeWidth={2} />
       </span>
@@ -227,22 +248,56 @@ export function Toast({ item }: ToastProps) {
         <span className="mbot-toast__title">{item.title}</span>
         {item.detail ? <span className="mbot-toast__detail">{item.detail}</span> : null}
       </div>
+    </>
+  );
+}
+
+function ToastContentSlot({ item, Icon, isActivatable }: { item: ToastItem; Icon: LucideIcon; isActivatable: boolean }) {
+  if (!isActivatable) {
+    return (
+      <div className="mbot-toast__content mbot-toast__content--static">
+        <ToastContentBody item={item} Icon={Icon} />
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="mbot-toast__content"
+      data-testid="toast-activate-btn"
+      aria-label={item.activateLabel}
+      disabled={item.exiting}
+      onClick={() => activateToast(item.id)}
+    >
+      <ToastContentBody item={item} Icon={Icon} />
+    </button>
+  );
+}
+
+export function Toast({ item }: ToastProps) {
+  const { t } = useTranslation('common');
+  const meta = KIND_META[item.kind];
+  const Icon = meta.icon;
+  const hoverFocusProps = useToastHoverFocus(item.id);
+  const isActivatable = typeof item.onActivate === 'function';
+  const className = item.detail ? 'mbot-toast mbot-toast--multiline' : 'mbot-toast';
+
+  return (
+    <div
+      role={meta.role}
+      aria-live={meta.ariaLive}
+      data-testid={`toast-${item.kind}`}
+      data-toast-activatable={isActivatable ? 'true' : undefined}
+      className={className}
+      {...hoverFocusProps}
+    >
+      <ToastContentSlot item={item} Icon={Icon} isActivatable={isActivatable} />
       {item.action ? (
-        <button
-          type="button"
-          className="mbot-toast__action"
-          onClick={() => {
-            try {
-              item.action?.onClick();
-            } finally {
-              dismissToast(item.id);
-            }
-          }}
-        >
+        <button type="button" className="mbot-toast__action" disabled={item.exiting} onClick={() => invokeToastAction(item.id)}>
           {item.action.label}
         </button>
       ) : null}
-      <button type="button" className="mbot-toast__close" aria-label={t('toast.closeNotification')} onClick={() => dismissToast(item.id)}>
+      <button type="button" className="mbot-toast__close" disabled={item.exiting} aria-label={t('toast.closeNotification')} onClick={() => dismissToast(item.id)}>
         <X size={13} aria-hidden="true" />
       </button>
     </div>

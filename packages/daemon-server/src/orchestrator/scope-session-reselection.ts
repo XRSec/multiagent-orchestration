@@ -4,6 +4,7 @@
  * Exports/Usage: Export canReuseCachedScopeSession, prepareScopeSessionReselection, and resolvePreLeaseModelOverride.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ./agy-sticky-binding.ts, and ./session-lease-helper.ts.
  */
+import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import { isModelValidForHarness } from '@multiagent/agent-bridge';
 import type { AgyModelFallbackNotice, CompiledPartnerArtifact, HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { ConversationRuntimeConfig, PartnerScopeSessionRecord, RegisteredPartnerRecord, SmartRouteRecord } from '../contracts.ts';
@@ -51,6 +52,14 @@ function isRouteTargetStillConfigured(
   );
 }
 
+function canReusePreLeaseRoute(opts: Parameters<typeof resolvePreLeaseModelOverride>[0], candidate: string) {
+  const isSourceAvailable = createEngineRouteSourceAvailabilityChecker(opts.engineService);
+  return opts.activeRoute && opts.activeRoute.routeModelId === candidate
+    && opts.activeRoute.target.engine === opts.harness
+    && isRouteTargetStillConfigured(opts.smartRoutes, opts.activeRoute)
+    && (!isSourceAvailable || isSourceAvailable(opts.activeRoute.target));
+}
+
 export function resolvePreLeaseModelOverride(opts: {
   readonly rawModelCandidate?: string;
   readonly harness: HarnessId;
@@ -63,11 +72,7 @@ export function resolvePreLeaseModelOverride(opts: {
   if (!isSmartRouteModelId(candidate)) {
     return isModelValidForHarness(candidate, opts.harness) ? candidate : undefined;
   }
-  const isSourceAvailable = createEngineRouteSourceAvailabilityChecker(opts.engineService);
-  const activeValid = opts.activeRoute && opts.activeRoute.routeModelId === candidate
-    && opts.activeRoute.target.engine === opts.harness
-    && isRouteTargetStillConfigured(opts.smartRoutes, opts.activeRoute)
-    && (!isSourceAvailable || isSourceAvailable(opts.activeRoute.target));
+  const activeValid = canReusePreLeaseRoute(opts, candidate);
   if (activeValid) return opts.activeRoute!.target.modelId;
   return resolveModelOrRouteSelection(candidate, opts.smartRoutes, undefined, {
     explicitHarness: opts.harness, engineService: opts.engineService,
@@ -102,6 +107,29 @@ export function canReuseCachedScopeSession(
   );
 }
 
+function dispatchConfig(deps: EnsureOrOpenScopeDeps) {
+  const { input } = deps;
+  const config = resolveScopedRuntimeConfig(deps.store, input.conversationId, input.threadId);
+  return input.dispatchLaunch ? { ...config, harness: input.harness,
+    modelOverride: input.dispatchLaunch.model ?? config?.modelOverride,
+    permissionMode: input.dispatchLaunch.permissionMode ?? config?.permissionMode } : config;
+}
+
+function selectBaseModel(deps: EnsureOrOpenScopeDeps, cached: PooledScopeSession | undefined, rawArtifact: CompiledPartnerArtifact) {
+  const { input } = deps;
+  const convConfig = dispatchConfig(deps);
+  const partnerRecord = deps.store.getPartner(input.partnerId);
+  const rawModel = resolveEffectiveRoutingModel({
+    convModelOverride: convConfig?.modelOverride, launchModelOverride: deps.launchSpec?.modelOverride,
+    partnerDefaultModel: partnerRecord?.defaultModel, defaultStartupModel: deps.defaultStartupModel,
+  }) ?? rawArtifact.harnessModel;
+  const preserved = resolvePreservedScopeAgyModel({
+    harness: input.harness, rawModel, engineService: deps.engineService,
+    previousModelId: input.previousModelId ?? (cached?.harness === 'agy' ? cached.modelOverride : undefined),
+  });
+  return { convConfig, partnerRecord, rawModel, preserved };
+}
+
 async function resolveBaseModelAndLease(params: {
   readonly deps: EnsureOrOpenScopeDeps;
   readonly effectiveCwd: string;
@@ -112,16 +140,7 @@ async function resolveBaseModelAndLease(params: {
   const { deps, effectiveCwd, cached, persisted, smartRoutes } = params;
   const { input, scopeKey } = deps;
   const rawArtifact = deps.launchSpec?.artifact ?? (await deps.compilePartner(input.partnerId, input.harness, effectiveCwd));
-  const convConfig = deps.store.getConversationRuntimeConfig(input.conversationId);
-  const partnerRecord = deps.store.getPartner(input.partnerId);
-  const rawModel = resolveEffectiveRoutingModel({
-    convModelOverride: convConfig?.modelOverride, launchModelOverride: deps.launchSpec?.modelOverride,
-    partnerDefaultModel: partnerRecord?.defaultModel, defaultStartupModel: deps.defaultStartupModel,
-  }) ?? rawArtifact.harnessModel;
-  const preserved = resolvePreservedScopeAgyModel({
-    harness: input.harness, rawModel, engineService: deps.engineService,
-    previousModelId: input.previousModelId ?? (cached?.harness === 'agy' ? cached.modelOverride : undefined),
-  });
+  const { convConfig, partnerRecord, rawModel, preserved } = selectBaseModel(deps, cached, rawArtifact);
   const rawModelCandidate = preserved.effectiveModel ?? rawModel;
   const leaseModelOverride = resolvePreLeaseModelOverride({
     rawModelCandidate, harness: input.harness, smartRoutes,
@@ -130,12 +149,16 @@ async function resolveBaseModelAndLease(params: {
   const isExplicitResume = Boolean(input.launchOverride?.resumeExternalSessionId);
   const allowIdleRollover = !isExplicitResume && deps.blackboardStore.getConversationDistillMode(input.conversationId) === 'auto';
   const lease = evaluatePartnerSessionLease({
-    blackboardStore: deps.blackboardStore, conversationId: input.conversationId, partnerId: input.partnerId,
+    blackboardStore: deps.blackboardStore, conversationId: input.conversationId, threadId: input.threadId, partnerId: input.partnerId,
     cached: toLeaseCheckSessionInfo(cached), persisted, currentRuntimeEpochSha256: rawArtifact.snapshot.runtimeEpochSha256,
     harness: input.harness, effectiveCwd, permissionPolicy: deps.permissionPolicy, modelOverride: leaseModelOverride,
-    leasePolicy: deps.sessionLeasePolicy, allowIdleRollover,
+    rollover: deps.rollover, leasePolicy: deps.sessionLeasePolicy, allowIdleRollover,
   });
   return { rawArtifact, convConfig, partnerRecord, rawModel, preserved, rawModelCandidate, isExplicitResume, lease };
+}
+
+function isRouteCandidate(model?: string): model is string {
+  return Boolean(model && isSmartRouteModelId(model));
 }
 
 function resolveActiveRouteForReselection(params: {
@@ -152,7 +175,7 @@ function resolveActiveRouteForReselection(params: {
     return undefined;
   }
   if (!effectiveForceFresh || input.preserveActiveRoute) return current;
-  if (rawModelCandidate && isSmartRouteModelId(rawModelCandidate) && current?.target.engine === input.harness) {
+  if (isRouteCandidate(rawModelCandidate) && current?.target.engine === input.harness) {
     const fresh = resolveModelOrRouteSelection(rawModelCandidate, smartRoutes, undefined, {
       explicitHarness: input.harness, engineService: deps.engineService,
     });

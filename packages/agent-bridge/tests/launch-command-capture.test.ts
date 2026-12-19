@@ -232,7 +232,7 @@ describe('Adapter launchCommand capture and Broker propagation', () => {
       'antigravity',
     ]);
     assert.equal(lc.displayCommand, formatShellCommand(lc.command, lc.args));
-    assert.deepEqual(lc.envKeys, ['AGY_API_TOKEN', 'HOME', `MBOT_WORKSPACE=${dir}`]);
+    assert.deepEqual(lc.envKeys, ['AGY_API_TOKEN', 'AGY_CLI_AUTO_COMPACT_OVERRIDE', 'HOME', `MBOT_WORKSPACE=${dir}`]);
     assert.equal(JSON.stringify(lc).includes('agy-secret-token'), false);
   });
 

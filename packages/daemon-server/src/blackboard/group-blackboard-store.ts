@@ -15,7 +15,6 @@ import type {
   AppendBlackboardEntryInput, BlackboardDigestRecord, BlackboardEntryRecord,
   BlackboardJsonProjection, BlackboardPageResult, BlackboardSearchResult,
   DigestPatch, DigestPrefix, DigestScopeType, GroupAffairsSnapshot, GroupWorkflowSnapshot,
-  PartnerGroupCursorRecord,
 } from './types.ts';
 import {
   buildPageEntriesQuery,
@@ -31,6 +30,8 @@ import {
   buildListDigestsQuery, buildSearchDigestScopeClause, defaultDigestPrefixForScope,
   inferDigestScopeType, mapDigestRowWithWorkspace, resolveDigestWriteTarget, type ListDigestsQueryOptions,
 } from './workspace-scope-helper.ts';
+
+import { ScopedCursorStore, addEntryScope, normalizeThreadId, VISIBLE_ENTRIES } from './thread-scope-helpers.ts';
 
 export type ConversationDistillMode = 'auto' | 'off';
 
@@ -77,19 +78,8 @@ export interface BlackboardProjectionExtras {
 export type BlackboardProjectionExtrasProvider = (conversationId: string) => BlackboardProjectionExtras | undefined;
 
 const SAFE_CONV_ID_RE = /^[a-zA-Z0-9._-]+$/;
-const GROUP_EPOCH_SENTINEL_PARTNER_ID = '__group_epoch__';
-const pickNum = (a: number | undefined, b: number | undefined, fallback: number): number => a ?? b ?? fallback;
-
 function mapDigestRow(row: SqlRow): BlackboardDigestRecord {
   return mapDigestRowWithWorkspace(row);
-}
-
-function mapCursorRow(row: SqlRow): PartnerGroupCursorRecord {
-  return {
-    conversationId: asString(row.conversation_id), partnerId: asString(row.partner_id),
-    lastSeenEntrySeq: asNumber(row.last_seen_entry_seq), leaseEpoch: asNumber(row.lease_epoch),
-    lastTurnAtMs: asNumber(row.last_turn_at_ms), estimatedTokens: asNumber(row.estimated_tokens),
-  };
 }
 
 function mapPeerActivityRow(row: SqlRow): PeerActivityIndexItem {
@@ -111,13 +101,14 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
   fs.renameSync(tmpPath, filePath);
 }
 
-export class GroupBlackboardStore {
+export class GroupBlackboardStore extends ScopedCursorStore {
   readonly db: DatabaseSync;
   readonly mbotDir?: string;
   private readonly affairsStore: GroupAffairsStore;
   private projectionExtrasProvider?: BlackboardProjectionExtrasProvider | null;
 
   constructor(db: DatabaseSync, options?: { mbotDir?: string }) {
+    super();
     this.db = db;
     this.mbotDir = options?.mbotDir ? path.resolve(options.mbotDir) : undefined;
     initializeBlackboardSchema(this.db);
@@ -151,8 +142,8 @@ export class GroupBlackboardStore {
       this.db
         .prepare(
           `INSERT INTO group_blackboard_entries
-             (id, conversation_id, entry_seq, actor_id, summary, cwd, fact, inferred_intent, raw_message_id, raw_bytes, touched_files_json, payload_json, affair_id, topic, sub_index, archived, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+             (id, conversation_id, thread_id, entry_seq, actor_id, summary, cwd, fact, inferred_intent, raw_message_id, raw_bytes, touched_files_json, payload_json, affair_id, topic, sub_index, archived, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
         )
         .run(...values);
       return this.db.prepare('SELECT * FROM group_blackboard_entries WHERE id = ?').get(id) as SqlRow;
@@ -164,10 +155,11 @@ export class GroupBlackboardStore {
 
   listEntries(
     conversationId: string,
-    options?: { archived?: boolean; afterSeq?: number; limit?: number; order?: 'asc' | 'desc' },
+    options?: { threadId?: string | null; ownOnly?: boolean; archived?: boolean; afterSeq?: number; limit?: number; order?: 'asc' | 'desc' },
   ): ExtendedBlackboardEntryRecord[] {
     const clauses = ['conversation_id = ?'];
     const args: SQLInputValue[] = [conversationId];
+    addEntryScope(clauses, args, options);
     if (options?.archived !== undefined) { clauses.push('archived = ?'); args.push(options.archived ? 1 : 0); }
     if (options?.afterSeq !== undefined) { clauses.push('entry_seq > ?'); args.push(options.afterSeq); }
     const dir = options?.order === 'desc' ? 'DESC' : 'ASC';
@@ -178,9 +170,13 @@ export class GroupBlackboardStore {
     return rows.map(mapEntryRow);
   }
 
+  listEntriesSince(conversationId: string, afterSeq: number, threadId?: string | null) {
+    return this.listEntries(conversationId, { threadId, afterSeq, archived: false, order: 'asc' });
+  }
+
   pageEntries(
     conversationId: string,
-    options?: { cursor?: number; limit?: number; includeArchived?: boolean; order?: 'asc' | 'desc' },
+    options?: { threadId?: string | null; cursor?: number; limit?: number; includeArchived?: boolean; order?: 'asc' | 'desc' },
   ): BlackboardPageResult {
     const spec = buildPageEntriesQuery(conversationId, options);
     const totalRow = this.db.prepare(spec.countSql).get(...spec.countArgs) as { cnt?: number } | undefined;
@@ -188,28 +184,29 @@ export class GroupBlackboardStore {
     return buildPageEntriesResult(rows, spec.limit, totalRow?.cnt ?? 0);
   }
 
-  getRawEntry(conversationId: string, keyOrId: string): ExtendedBlackboardEntryRecord | undefined {
+  getRawEntry(conversationId: string, keyOrId: string, threadId?: string | null): ExtendedBlackboardEntryRecord | undefined {
     const seqMatch = keyOrId.match(/^E-(\d+)$/i) ?? keyOrId.match(/^(\d+)$/);
     if (seqMatch) {
       const row = this.db
-        .prepare('SELECT * FROM group_blackboard_entries WHERE conversation_id = ? AND entry_seq = ?')
-        .get(conversationId, Number(seqMatch[1])) as SqlRow | undefined;
+        .prepare(`SELECT * FROM group_blackboard_entries WHERE conversation_id = ? AND entry_seq = ? AND ${VISIBLE_ENTRIES}`)
+        .get(conversationId, Number(seqMatch[1]), normalizeThreadId(threadId)) as SqlRow | undefined;
       if (row) return mapEntryRow(row);
     }
     const row = this.db
-      .prepare('SELECT * FROM group_blackboard_entries WHERE conversation_id = ? AND (id = ? OR raw_message_id = ?) LIMIT 1')
-      .get(conversationId, keyOrId, keyOrId) as SqlRow | undefined;
+      .prepare(`SELECT * FROM group_blackboard_entries WHERE conversation_id = ? AND (id = ? OR raw_message_id = ?) AND ${VISIBLE_ENTRIES} LIMIT 1`)
+      .get(conversationId, keyOrId, keyOrId, normalizeThreadId(threadId)) as SqlRow | undefined;
     return row ? mapEntryRow(row) : undefined;
   }
 
   searchBlackboard(
     query: string,
-    options?: { conversationId?: string; includeArchived?: boolean; limit?: number },
+    options?: { conversationId?: string; threadId?: string | null; includeArchived?: boolean; limit?: number },
   ): BlackboardSearchResult {
     const needle = `%${query.trim()}%`;
     const limit = Math.max(1, Math.min(100, options?.limit ?? 20));
     const entryClauses = ["(summary LIKE ? COLLATE NOCASE OR touched_files_json LIKE ? COLLATE NOCASE OR COALESCE(topic, '') LIKE ? COLLATE NOCASE OR COALESCE(affair_id, '') LIKE ? COLLATE NOCASE OR COALESCE(payload_json, '') LIKE ? COLLATE NOCASE)"];
     const entryArgs: SQLInputValue[] = [needle, needle, needle, needle, needle];
+    addEntryScope(entryClauses, entryArgs, options);
     if (options?.conversationId) { entryClauses.push('conversation_id = ?'); entryArgs.push(options.conversationId); }
     if (!options?.includeArchived) entryClauses.push('archived = 0');
     const entryRows = this.db
@@ -230,7 +227,7 @@ export class GroupBlackboardStore {
 
   queryPeerActivityIndex(params: QueryPeerActivityParams = {}): PeerActivityIndexItem[] {
     const limit = Math.max(1, Math.min(100, Math.floor(params.limit ?? 20)));
-    const clauses = ['c.trashed_at IS NULL', "COALESCE(c.distill_mode, 'auto') != 'off'"];
+    const clauses = ['e.thread_id IS NULL', 'c.trashed_at IS NULL', "COALESCE(c.distill_mode, 'auto') != 'off'"];
     const args: SQLInputValue[] = [];
     if (params.cwd) { clauses.push('COALESCE(e.cwd, c.cwd) = ?'); args.push(params.cwd); }
     if (params.excludeConversationId) { clauses.push('e.conversation_id != ?'); args.push(params.excludeConversationId); }
@@ -248,16 +245,16 @@ export class GroupBlackboardStore {
     return (this.db.prepare(sql).all(...args, limit) as SqlRow[]).map(mapPeerActivityRow);
   }
 
-  listRecentRawMessages(conversationId: string, limit: number): ChatMessageRecord[] {
+  listRecentRawMessages(conversationId: string, limit: number, threadId?: string | null): ChatMessageRecord[] {
     if (!Number.isFinite(limit) || Math.floor(limit) <= 0) return [];
     const safeLimit = Math.min(200, Math.floor(limit));
     const sql = `
       SELECT * FROM (
         SELECT * FROM messages
-        WHERE conversation_id = ? AND sender_kind IN ('user', 'partner') AND LENGTH(TRIM(content)) > 0
+        WHERE conversation_id = ? AND ${VISIBLE_ENTRIES} AND sender_kind IN ('user', 'partner') AND LENGTH(TRIM(content)) > 0
         ORDER BY row_id DESC LIMIT ?
       ) sub ORDER BY sub.row_id ASC`;
-    return (this.db.prepare(sql).all(conversationId, safeLimit) as SqlRow[]).map(mapMessageRow);
+    return (this.db.prepare(sql).all(conversationId, normalizeThreadId(threadId), safeLimit) as SqlRow[]).map(mapMessageRow);
   }
 
   getConversationDistillMode(conversationId: string): ConversationDistillMode {
@@ -360,108 +357,14 @@ export class GroupBlackboardStore {
     return touched;
   }
 
-  archiveEntries(conversationId: string, entryIds: readonly string[]): number {
+  archiveEntries(conversationId: string, entryIds: readonly string[], threadId?: string | null): number {
     if (entryIds.length === 0) return 0;
     const placeholders = entryIds.map(() => '?').join(', ');
     const info = this.db
-      .prepare(`UPDATE group_blackboard_entries SET archived = 1 WHERE conversation_id = ? AND id IN (${placeholders})`)
-      .run(conversationId, ...entryIds);
+      .prepare(`UPDATE group_blackboard_entries SET archived = 1 WHERE conversation_id = ? AND thread_id IS ? AND id IN (${placeholders})`)
+      .run(conversationId, normalizeThreadId(threadId), ...entryIds);
     this.projectBlackboardJson(conversationId);
     return Number(info.changes ?? 0);
-  }
-
-  getCursor(conversationId: string, partnerId: string): PartnerGroupCursorRecord | undefined {
-    const row = this.db
-      .prepare('SELECT * FROM partner_group_cursors WHERE conversation_id = ? AND partner_id = ?')
-      .get(conversationId, partnerId) as SqlRow | undefined;
-    return row ? mapCursorRow(row) : undefined;
-  }
-
-  listCursors(conversationId: string): PartnerGroupCursorRecord[] {
-    const rows = this.db
-      .prepare('SELECT * FROM partner_group_cursors WHERE conversation_id = ? AND partner_id != ? ORDER BY partner_id ASC')
-      .all(conversationId, GROUP_EPOCH_SENTINEL_PARTNER_ID) as SqlRow[];
-    return rows.map(mapCursorRow);
-  }
-
-  getGroupLeaseEpoch(conversationId: string): number {
-    const row = this.db
-      .prepare('SELECT COALESCE(MAX(lease_epoch), 0) AS epoch FROM partner_group_cursors WHERE conversation_id = ?')
-      .get(conversationId) as { epoch?: number } | undefined;
-    return row?.epoch ?? 0;
-  }
-
-  upsertCursor(input: {
-    conversationId: string; partnerId: string; lastSeenEntrySeq?: number;
-    leaseEpoch?: number; lastTurnAtMs?: number; estimatedTokens?: number;
-  }): PartnerGroupCursorRecord {
-    const existing = this.getCursor(input.conversationId, input.partnerId);
-    const next: PartnerGroupCursorRecord = {
-      conversationId: input.conversationId,
-      partnerId: input.partnerId,
-      lastSeenEntrySeq: pickNum(input.lastSeenEntrySeq, existing?.lastSeenEntrySeq, 0),
-      leaseEpoch: pickNum(input.leaseEpoch, existing?.leaseEpoch, this.getGroupLeaseEpoch(input.conversationId)),
-      lastTurnAtMs: pickNum(input.lastTurnAtMs, existing?.lastTurnAtMs, Date.now()),
-      estimatedTokens: pickNum(input.estimatedTokens, existing?.estimatedTokens, 0),
-    };
-    this.db
-      .prepare(
-        `INSERT INTO partner_group_cursors (conversation_id, partner_id, last_seen_entry_seq, lease_epoch, last_turn_at_ms, estimated_tokens)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(conversation_id, partner_id) DO UPDATE SET
-           last_seen_entry_seq = excluded.last_seen_entry_seq, lease_epoch = excluded.lease_epoch,
-           last_turn_at_ms = excluded.last_turn_at_ms, estimated_tokens = excluded.estimated_tokens`,
-      )
-      .run(next.conversationId, next.partnerId, next.lastSeenEntrySeq, next.leaseEpoch, next.lastTurnAtMs, next.estimatedTokens);
-    this.projectBlackboardJson(input.conversationId);
-    return next;
-  }
-
-  deleteCursor(conversationId: string, partnerId: string): boolean {
-    if (!partnerId || partnerId === GROUP_EPOCH_SENTINEL_PARTNER_ID) return false;
-    const info = this.db
-      .prepare('DELETE FROM partner_group_cursors WHERE conversation_id = ? AND partner_id = ?')
-      .run(conversationId, partnerId);
-    if (Number(info.changes ?? 0) === 0) return false;
-    this.projectBlackboardJson(conversationId);
-    return true;
-  }
-
-  pruneOrphanCursors(conversationId: string, activeMemberIds?: readonly string[]): string[] {
-    let activeSet: Set<string>;
-    if (activeMemberIds !== undefined) {
-      activeSet = new Set(activeMemberIds);
-    } else {
-      try {
-        const rows = this.db
-          .prepare('SELECT partner_id FROM conversation_members WHERE conversation_id = ?')
-          .all(conversationId) as Array<{ partner_id?: string }>;
-        if (rows.length === 0) return [];
-        activeSet = new Set(rows.map((r) => asString(r.partner_id)));
-      } catch {
-        return [];
-      }
-    }
-    const pruned: string[] = [];
-    for (const cursor of this.listCursors(conversationId)) {
-      if (!activeSet.has(cursor.partnerId) && this.deleteCursor(conversationId, cursor.partnerId)) {
-        pruned.push(cursor.partnerId);
-      }
-    }
-    return pruned;
-  }
-
-  incrementGroupLeaseEpoch(conversationId: string): number {
-    const nextEpoch = this.getGroupLeaseEpoch(conversationId) + 1;
-    this.db
-      .prepare(
-        `INSERT INTO partner_group_cursors (conversation_id, partner_id, last_seen_entry_seq, lease_epoch, last_turn_at_ms, estimated_tokens)
-         VALUES (?, ?, 0, ?, 0, 0)
-         ON CONFLICT(conversation_id, partner_id) DO UPDATE SET lease_epoch = excluded.lease_epoch`,
-      )
-      .run(conversationId, GROUP_EPOCH_SENTINEL_PARTNER_ID, nextEpoch);
-    this.projectBlackboardJson(conversationId);
-    return nextEpoch;
   }
 
   projectBlackboardJson(conversationId: string, extras?: BlackboardProjectionExtras): string | undefined {

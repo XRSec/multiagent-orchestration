@@ -49,6 +49,7 @@ import { createWorkflowRuntimeBridge } from './workflow-blackboard-service.ts';
 export interface HarnessBridgeContext {
   readonly partnerId: string;
   readonly conversationId: string;
+  readonly threadId?: string | null;
   readonly workspaceRoot: string;
 }
 
@@ -73,7 +74,8 @@ export interface RuntimeMcpHostOptions {
 function toBridgeEntry(r: BlackboardEntryRecord): BlackboardEntry {
   return { seq: r.entrySeq, authorId: r.actorId, kind: 'turn', summary: r.summary, archived: r.archived, createdAt: r.createdAt };
 }
-
+type RuntimeBoardScope = { conversationId: string; threadId?: string | null };
+const boardThread = (scope: RuntimeBoardScope | undefined, id?: string) => scope && scope.conversationId === id ? scope.threadId : null;
 type WorkflowBlackboardRef =
   | DaemonWorkflowBlackboardFacade
   | (() => DaemonWorkflowBlackboardFacade | undefined);
@@ -83,16 +85,16 @@ function resolveFacadeRef(ref?: WorkflowBlackboardRef): DaemonWorkflowBlackboard
 }
 
 function readFilteredFallback(
-  store: GroupBlackboardStore,
+  store: GroupBlackboardStore, scope: RuntimeBoardScope | undefined,
   input: { conversationId?: string; cwd?: string; fields?: readonly string[]; excludeFields?: readonly string[]; preset?: BlackboardProjectionPreset; entryLimit?: number; defaultConversationId: string },
 ): Record<string, unknown> {
   const convId = input.conversationId?.trim() || input.defaultConversationId;
   const limit = input.entryLimit && input.entryLimit > 0 ? Math.min(input.entryLimit, 200) : 20;
-  const entries = store.listEntries(convId, { archived: false, limit, order: 'desc' }).reverse().map((e) => buildProjectedEntry(e));
+  const entries = store.listEntries(convId, { threadId: boardThread(scope, convId), archived: false, limit, order: 'desc' }).reverse().map((e) => buildProjectedEntry(e));
   const affairsStore = new GroupAffairsStore(store.db);
   const fullPayload: Record<string, unknown> = {
     conversationId: convId,
-    leaseEpoch: store.getGroupLeaseEpoch(convId),
+    leaseEpoch: store.getGroupLeaseEpoch(convId, boardThread(scope, convId)),
     boardRevision: affairsStore.getBoardRevision(convId),
     updatedAt: new Date().toISOString(),
     digests: {
@@ -101,7 +103,7 @@ function readFilteredFallback(
       group: store.listDigests({ scopeType: 'group', conversationId: convId, status: 'active' }),
     },
     entries,
-    cursors: store.listCursors(convId),
+    cursors: store.listCursors(convId, boardThread(scope, convId)),
     affairs: affairsStore.listAffairs(convId),
   };
   return projectBlackboardPayload(fullPayload, { fields: input.fields, excludeFields: input.excludeFields, preset: input.preset });
@@ -109,7 +111,7 @@ function readFilteredFallback(
 
 function buildBlackboardReadMethods(
   store: GroupBlackboardStore,
-  workflowBlackboardRef?: WorkflowBlackboardRef,
+  workflowBlackboardRef?: WorkflowBlackboardRef, scope?: RuntimeBoardScope,
 ): Pick<BlackboardReader, 'readFiltered' | 'patchAffairs' | 'page' | 'search' | 'raw'> {
   return {
     async readFiltered(input) {
@@ -118,10 +120,10 @@ function buildBlackboardReadMethods(
         const hasTarget = Boolean(input.conversationId?.trim() || input.cwd?.trim());
         return wb.readBlackboardFiltered({
           conversationId: hasTarget ? input.conversationId : input.defaultConversationId,
-          cwd: input.cwd, fields: input.fields, excludeFields: input.excludeFields, preset: input.preset, entryLimit: input.entryLimit,
+          threadId: boardThread(scope, hasTarget ? input.conversationId : input.defaultConversationId), cwd: input.cwd, fields: input.fields, excludeFields: input.excludeFields, preset: input.preset, entryLimit: input.entryLimit,
         });
       }
-      return readFilteredFallback(store, input);
+      return readFilteredFallback(store, scope, input);
     },
     async patchAffairs(conversationId, patches) {
       const wb = resolveFacadeRef(workflowBlackboardRef);
@@ -132,27 +134,27 @@ function buildBlackboardReadMethods(
       return { affairs: res.affairs as unknown as Record<string, unknown>, applied: res.applied };
     },
     async page(input) {
-      const res = store.pageEntries(input.conversationId, { cursor: input.beforeSeq, limit: input.limit, includeArchived: input.includeArchived });
+      const res = store.pageEntries(input.conversationId, { threadId: boardThread(scope, input.conversationId), cursor: input.beforeSeq, limit: input.limit, includeArchived: input.includeArchived });
       return { entries: res.entries.map(toBridgeEntry), ...(res.nextCursor !== null ? { nextBeforeSeq: res.nextCursor } : {}) };
     },
     async search(input) {
-      const res = store.searchBlackboard(input.query, { conversationId: input.conversationId, limit: input.limit });
+      const res = store.searchBlackboard(input.query, { threadId: boardThread(scope, input.conversationId), conversationId: input.conversationId, limit: input.limit });
       return { entries: res.entries.map(toBridgeEntry) };
     },
     async raw(input) {
-      const found = store.getRawEntry(input.conversationId, `E-${input.entrySeq}`);
+      const found = store.getRawEntry(input.conversationId, `E-${input.entrySeq}`, boardThread(scope, input.conversationId));
       return found ? toBridgeEntry(found) : null;
     },
   };
 }
 
 function buildBlackboardDigestMethods(
-  store: GroupBlackboardStore,
+  store: GroupBlackboardStore, scope?: RuntimeBoardScope,
 ): Pick<BlackboardReader, 'listDigests' | 'applyDigestPatches' | 'compactAndLearn' | 'peerActivity'> {
   return {
     listDigests: async (input) => ({ digests: store.listDigests(input) }),
     applyDigestPatches: async (input) => ({ digests: store.applyDigestPatches(input.conversationId, input.patches) }),
-    compactAndLearn: async (input) => compactAndLearn({ conversationId: input.conversationId, store, force: input.force }),
+    compactAndLearn: async (input) => compactAndLearn({ conversationId: input.conversationId, threadId: boardThread(scope, input.conversationId), store, force: input.force }),
     async peerActivity(params) {
       return store.queryPeerActivityIndex(params).map((row) => ({
         partnerId: row.partnerId, conversationId: row.conversationId, cwd: row.cwd ?? null,
@@ -165,11 +167,11 @@ function buildBlackboardDigestMethods(
 
 export function createBlackboardReader(
   store: GroupBlackboardStore,
-  workflowBlackboardRef?: WorkflowBlackboardRef,
+  workflowBlackboardRef?: WorkflowBlackboardRef, scope?: RuntimeBoardScope,
 ): BlackboardReader {
   return {
-    ...buildBlackboardReadMethods(store, workflowBlackboardRef),
-    ...buildBlackboardDigestMethods(store),
+    ...buildBlackboardReadMethods(store, workflowBlackboardRef, scope),
+    ...buildBlackboardDigestMethods(store, scope),
   };
 }
 
@@ -186,9 +188,19 @@ function resolvePrivateSkillsDir(privateSkillsDir?: string, partnerDir?: string)
   return undefined;
 }
 
+export function normalizeCanonicalThreadId(threadId?: string | null): string | null {
+  return threadId?.trim() || null;
+}
+
+function buildRuntimeSessionKey(conversationId: string, partnerId: string, threadId?: string | null): string {
+  const tid = normalizeCanonicalThreadId(threadId);
+  return tid ? `${conversationId}::thread:${tid}::${partnerId}` : `${conversationId}::${partnerId}`;
+}
+
 function normalizeRuntimeScopeKey(scopeKey: string): string {
-  const parts = scopeKey.trim().split('::');
-  return parts.length === 3 && (parts[1] === 'main' || parts[1].startsWith('thread:')) ? `${parts[0]}::${parts[2]}` : scopeKey.trim();
+  const trimmed = scopeKey.trim();
+  const parts = trimmed.split('::');
+  return parts.length === 3 && parts[1] === 'main' ? `${parts[0]}::${parts[2]}` : trimmed;
 }
 
 function buildRuntimeMcpGrantAndBinding(sessionUrl: string): { binding: RuntimeMcpBinding; grant: ResolvedMcpGrant } {
@@ -212,8 +224,8 @@ export interface BindScopedSessionResult {
   readonly grant: ResolvedMcpGrant;
 }
 
-export function deriveRuntimeSessionToken(conversationId: string, partnerId: string): string {
-  const digest = createHash('sha256').update(`${conversationId}::${partnerId}`).digest('hex').slice(0, 24);
+export function deriveRuntimeSessionToken(conversationId: string, partnerId: string, threadId?: string | null): string {
+  const digest = createHash('sha256').update(buildRuntimeSessionKey(conversationId, partnerId, threadId)).digest('hex').slice(0, 24);
   return `rt_${digest}`;
 }
 
@@ -339,17 +351,12 @@ export class RuntimeMcpHost {
   }
 
   async bindSession(input: {
-    partnerId: string;
-    conversationId: string;
-    workspaceRoot: string;
-    snapshot: PartnerRuntimeSnapshot;
-    partnerDir?: string;
-    privateSkillsDir?: string;
-    mbotControlEnabled?: boolean;
-    isManagedChild?: boolean;
+    partnerId: string; conversationId: string; threadId?: string | null; workspaceRoot: string; snapshot: PartnerRuntimeSnapshot;
+    partnerDir?: string; privateSkillsDir?: string; mbotControlEnabled?: boolean; isManagedChild?: boolean;
   }): Promise<{ token: string; binding: RuntimeMcpBinding; grant: ResolvedMcpGrant; tools: CodemodeToolsApi }> {
     await this.ensureStarted();
-    const key = `${input.conversationId}::${input.partnerId}`;
+    const threadId = normalizeCanonicalThreadId(input.threadId);
+    const key = buildRuntimeSessionKey(input.conversationId, input.partnerId, threadId);
     const prev = this.#sessions.get(key);
     if (prev) {
       this.#server.unregisterSession(prev.token);
@@ -361,8 +368,8 @@ export class RuntimeMcpHost {
       ...input.snapshot,
       resolvedMcpServers: nonRuntimeGrants,
     });
-    const token = deriveRuntimeSessionToken(input.conversationId, input.partnerId);
-    const tools = this.#buildSessionToolsApi(input, preparedMcp);
+    const token = deriveRuntimeSessionToken(input.conversationId, input.partnerId, threadId);
+    const tools = this.#buildSessionToolsApi({ ...input, threadId }, preparedMcp);
     this.#server.registerSession(token, tools);
     const { binding, grant } = buildRuntimeMcpGrantAndBinding(this.#server.getSessionUrl(token));
     this.#sessions.set(key, { token, tools, preparedMcp, binding });
@@ -370,16 +377,12 @@ export class RuntimeMcpHost {
   }
 
   #resolveSessionBridges(input: {
-    partnerId: string;
-    conversationId: string;
-    workspaceRoot: string;
-    partnerDir?: string;
-    privateSkillsDir?: string;
-    mbotControlEnabled?: boolean;
-    isManagedChild?: boolean;
+    partnerId: string; conversationId: string; threadId?: string | null; workspaceRoot: string;
+    partnerDir?: string; privateSkillsDir?: string; mbotControlEnabled?: boolean; isManagedChild?: boolean;
   }) {
     const privateSkillsDir = resolvePrivateSkillsDir(input.privateSkillsDir, input.partnerDir);
-    const bridgeCtx = { partnerId: input.partnerId, conversationId: input.conversationId, workspaceRoot: input.workspaceRoot };
+    const threadId = normalizeCanonicalThreadId(input.threadId);
+    const bridgeCtx = { partnerId: input.partnerId, conversationId: input.conversationId, threadId, workspaceRoot: input.workspaceRoot };
     const managedHarnesses = this.#createHarnessBridge?.(bridgeCtx);
     const effectiveControlEnabled = input.mbotControlEnabled ?? this.#resolveControlEnabled?.(input.partnerId);
     const allowControl = isMbotControlAuthorized({
@@ -395,17 +398,17 @@ export class RuntimeMcpHost {
 
   #buildSessionToolsApi(
     input: {
-      partnerId: string; conversationId: string; workspaceRoot: string; snapshot: PartnerRuntimeSnapshot;
+      partnerId: string; conversationId: string; threadId?: string | null; workspaceRoot: string; snapshot: PartnerRuntimeSnapshot;
       partnerDir?: string; privateSkillsDir?: string; mbotControlEnabled?: boolean; isManagedChild?: boolean;
     },
     preparedMcp: PreparedMcpGatewaySession,
   ): CodemodeToolsApi {
     const b = this.#resolveSessionBridges(input);
-    const scopeKey = `${input.conversationId}::${input.partnerId}`;
+    const scopeKey = buildRuntimeSessionKey(input.conversationId, input.partnerId, input.threadId);
     return createCodemodeToolsApi({
       partnerId: input.partnerId, conversationId: input.conversationId, workspaceRoot: input.workspaceRoot,
       skillsRootDir: this.#capabilityRegistry.skillsDir, snapshot: input.snapshot, preparedMcp,
-      stdioPool: this.#stdioPool, resultBucket: this.#resultBucket, blackboard: this.#blackboard,
+      stdioPool: this.#stdioPool, resultBucket: this.#resultBucket, blackboard: input.threadId ? createBlackboardReader(this.#blackboardStore, () => this.#workflowBlackboard, input) : this.#blackboard,
       extraSkills: () => this.#extraSkillsByScope.get(scopeKey) ?? [],
       ...(b.privateSkillsDir ? { privateSkillsDir: b.privateSkillsDir } : {}),
       ...(b.managedHarnesses ? { managedHarnesses: b.managedHarnesses } : {}),
@@ -474,8 +477,8 @@ export class RuntimeMcpHost {
     return this.#server.unregisterSession(trimmed);
   }
 
-  getBinding(partnerId: string, conversationId: string): RuntimeMcpBinding | undefined {
-    return this.#sessions.get(`${conversationId}::${partnerId}`)?.binding;
+  getBinding(partnerId: string, conversationId: string, threadId?: string | null): RuntimeMcpBinding | undefined {
+    return this.#sessions.get(buildRuntimeSessionKey(conversationId, partnerId, threadId))?.binding;
   }
 
   async close(): Promise<void> {

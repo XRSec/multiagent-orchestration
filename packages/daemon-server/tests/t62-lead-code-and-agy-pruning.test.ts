@@ -22,6 +22,10 @@ import {
   DaemonSqliteStore,
 } from '../src/index.ts';
 import { PartnerRegistryManager } from '../src/orchestrator/partner-registry.ts';
+import {
+  isLegacyUnmodifiedBundledManifest,
+  normalizeLegacyUnmodifiedPartnerManifest,
+} from '../src/orchestrator/managed-harness-partner-resolver.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../bundled-partners', import.meta.url));
@@ -59,7 +63,11 @@ describe('Track T62 Part B: Static AGY execution partner lead-code & compilation
     const bundledMcpRaw = fs.readFileSync(path.join(bundledDir, 'mcp.json'), 'utf8');
 
     if (fs.existsSync(path.join(activeDir, 'manifest.json'))) {
-      assert.equal(fs.readFileSync(path.join(activeDir, 'manifest.json'), 'utf8'), bundledManifestRaw);
+      const activeManifestObj = JSON.parse(fs.readFileSync(path.join(activeDir, 'manifest.json'), 'utf8')) as Record<string, unknown>;
+      const normalizedActive = isLegacyUnmodifiedBundledManifest(activeManifestObj)
+        ? normalizeLegacyUnmodifiedPartnerManifest(activeManifestObj)
+        : activeManifestObj;
+      assert.deepEqual(normalizedActive, JSON.parse(bundledManifestRaw));
       assert.equal(fs.readFileSync(path.join(activeDir, 'SOUL.md'), 'utf8'), bundledSoulRaw);
       assert.equal(fs.readFileSync(path.join(activeDir, 'mcp.json'), 'utf8'), bundledMcpRaw);
     }
@@ -70,9 +78,9 @@ describe('Track T62 Part B: Static AGY execution partner lead-code & compilation
     assert.equal(manifest.id, 'lead-code');
     assert.equal(manifest.name, 'lead-code');
     assert.equal(manifest.defaultHarness, 'agy');
-    assert.equal(manifest.modelTier, 'flash');
-    assert.equal(manifest.harnessModels?.agy, 'gemini-4-hydrogen');
-    assert.equal(manifest.defaultModel, 'gemini-4-hydrogen');
+    assert.equal(manifest.modelTier, 'inherit');
+    assert.equal(manifest.harnessModels, undefined);
+    assert.equal(manifest.defaultModel, undefined);
     assert.equal(manifest.defaultEffort, 'high');
     assert.equal(manifest.defaultPermissionMode, 'bypass');
     assert.equal(manifest.mainAgent, true);
@@ -117,13 +125,13 @@ describe('Track T62 Part B: Static AGY execution partner lead-code & compilation
     const compiledMd = fs.readFileSync(projectedPath, 'utf8');
     assert.match(compiledMd, /^name:\s*"lead-code"$/m);
     assert.match(compiledMd, /^subagent:\s*true$/m);
-    assert.match(compiledMd, /^model:\s*"flash"$/m);
+    assert.match(compiledMd, /^model:\s*"inherit"$/m);
     assert.match(compiledMd, /^inheritCustomizations:\s*false$/m);
     assert.match(compiledMd, /name:\s*"mbot-runtime"/m);
     for (const tool of expectedTools) {
       assert.match(compiledMd, new RegExp(`-\\s*"${tool}"`));
     }
-    assert.equal(artifact.subagentSpec.model, 'flash');
+    assert.equal(artifact.subagentSpec.model, 'inherit');
     assert.equal(artifact.subagentSpec.enableWriteTools, true);
   });
 
@@ -208,8 +216,8 @@ describe('Track T62 Part B: Automatic stale runtime AGY agent pruning', () => {
   });
 });
 
-describe('Track T62 Part B: Two-tier Neon + lead-code routing in lead-orchestrator SOUL.md', () => {
-  it('documents invoke_subagent -> lead-code (Model: flash), tier thresholds, retry stop-loss, and static lead-code / inline recon boundaries', () => {
+describe('Track T62 Part B: Pure-dispatcher Neon + specialist/lead-code routing in lead-orchestrator SOUL.md', () => {
+  it('documents read-only pure-dispatcher boundary, <group_roster> delegation, tools.dispatch_job + invoke_subagent fallback to lead-code (Model: flash), and retry stop-loss', () => {
     const bundledSoul = fs.readFileSync(path.join(BUNDLED_PARTNERS_DIR, 'lead-orchestrator', 'SOUL.md'), 'utf8');
     const activeSoulPath = path.join(ACTIVE_STATE_PARTNERS_DIR, 'lead-orchestrator', 'SOUL.md');
     if (fs.existsSync(activeSoulPath)) {
@@ -218,8 +226,9 @@ describe('Track T62 Part B: Two-tier Neon + lead-code routing in lead-orchestrat
     assert.equal(/\/Users\//.test(bundledSoul), false, 'D7 violation in lead-orchestrator SOUL.md');
     assert.equal(/[\u4e00-\u9fff]/.test(bundledSoul), false, 'D11 violation: stray CJK in lead-orchestrator SOUL.md');
 
-    assert.match(bundledSoul, /<= 3.*files/);
-    assert.match(bundledSoul, />= 4.*files/);
+    assert.ok(bundledSoul.includes('Zero Hands-On Execution'));
+    assert.ok(bundledSoul.includes('<group_roster>'));
+    assert.ok(bundledSoul.includes('tools.dispatch_job'));
     assert.ok(bundledSoul.includes('invoke_subagent'));
     assert.ok(bundledSoul.includes('TypeName: "lead-code"'));
     assert.ok(bundledSoul.includes('Model: "flash"'));

@@ -49,13 +49,24 @@ export function findFallbackPermissions(
   );
 }
 
+export function partnerLabelFromMap(names: Readonly<Record<string, string>>, id: string): string {
+  const value = Object.hasOwn(names, id) ? names[id] : undefined;
+  return value?.trim() || i18n.t('chat:askQuestion.partnerFallback');
+}
+
+function humanLabel(meta: ChatMessageRecord['meta']): string {
+  const actor = meta?.actor as { displayName?: string; isLocalHost?: boolean } | undefined;
+  if (actor?.isLocalHost === false && typeof actor.displayName === 'string' && actor.displayName.trim()) return actor.displayName.trim();
+  return i18n.t('chat:timeline.senderYou');
+}
+
 export function resolveSenderLabelFromMap(
   msg: ChatMessageRecord,
   partnerNames: Readonly<Record<string, string>>,
 ): string {
-  if (msg.senderKind === 'user') return msg.senderId && msg.senderId !== 'user' ? msg.senderId : i18n.t('chat:timeline.senderYou');
+  if (msg.senderKind === 'user') return humanLabel(msg.meta);
   if (msg.senderKind === 'system') return i18n.t('chat:timeline.senderSystem');
-  return partnerNames[msg.senderId] ?? msg.senderId;
+  return partnerLabelFromMap(partnerNames, msg.senderId);
 }
 
 export function computeThreadReplyCounts(

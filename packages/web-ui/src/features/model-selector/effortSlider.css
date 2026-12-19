@@ -42,13 +42,13 @@
 .mbot-effort-slider__track-wrap {
   position: relative;
   padding-top: 2px;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
 }
 
 .mbot-effort-slider__rail {
   position: absolute;
   top: 7px;
-  left: 10px;
-  right: 10px;
   height: 3px;
   border-radius: var(--radius-full);
   background-color: var(--border-subtle);
@@ -63,9 +63,8 @@
 
 .mbot-effort-slider__stops {
   position: relative;
-  display: flex;
+  display: grid;
   align-items: center;
-  justify-content: space-between;
 }
 
 .mbot-effort-stop {
@@ -84,11 +83,13 @@
 }
 
 .mbot-effort-slider--compact .mbot-effort-slider__rail {
-  top: 7.5px;
+  top: calc(50% - 1.5px);
 }
 
 .mbot-effort-slider--compact .mbot-effort-stop {
+  min-height: 28px;
   gap: 0;
+  justify-content: center;
   padding: 4px 2px;
 }
 

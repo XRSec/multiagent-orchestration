@@ -18,6 +18,7 @@ export type DigestStatus = 'active' | 'superseded' | 'revoked';
 export type DigestPrefix = 'G' | 'W' | 'S' | 'U';
 
 export interface BlackboardEntryRecord {
+  readonly threadId?: string | null;
   readonly id: string;
   readonly conversationId: string;
   readonly entrySeq: number;
@@ -35,6 +36,7 @@ export interface BlackboardEntryRecord {
 }
 
 export interface AppendBlackboardEntryInput {
+  readonly threadId?: string | null;
   readonly id?: string;
   readonly conversationId: string;
   readonly actorId: string;

@@ -31,6 +31,8 @@ export interface DispatchJobRecord {
   readonly targetPartnerId: string;
   readonly targetKind: DispatchJobTargetKind;
   readonly runId: string | null;
+  readonly partnerTurnId?: string;
+  readonly launch?: Pick<import('@multiagent/agent-bridge').DispatchJobInput, 'model' | 'harness' | 'permissionMode'>;
   readonly mode: DispatchJobMode;
   readonly writePaths: readonly string[];
   readonly delivery: DispatchJobDelivery;

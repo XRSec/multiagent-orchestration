@@ -1,0 +1,132 @@
+/** Purpose: Shared press, spotlight and spring feedback for contextual menus.
+ * Context: The mask receives outside clicks even inside the visual cutout.
+ * Usage: Imported by HapticMenu.tsx with theme tokens from tokens.css. */
+@keyframes mbot-haptic-expand {
+  from { transform: scale(0.86) translateY(6px); opacity: 0; }
+  to { transform: scale(1) translateY(0); opacity: 1; }
+}
+
+.mbot-haptic-layer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal, 1000) + 20);
+  isolation: isolate;
+  --haptic-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mbot-haptic-mask,
+.mbot-haptic-mask::before {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+
+.mbot-haptic-mask::before {
+  content: '';
+  background-color: rgba(0, 0, 0, 0.28);
+  clip-path: var(--haptic-spotlight, none);
+}
+
+.mbot-haptic-viewport {
+  position: absolute;
+  top: var(--haptic-top, 0px);
+  left: var(--haptic-left, 0px);
+  --safe-left: max(10px, env(safe-area-inset-left));
+  --safe-top: max(10px, env(safe-area-inset-top));
+  margin: var(--safe-top) 0 0 var(--safe-left);
+  width: calc(var(--haptic-width, 100%) - var(--safe-left) - max(10px, env(safe-area-inset-right)));
+  height: calc(var(--haptic-height, 100%) - var(--safe-top) - max(10px, env(safe-area-inset-bottom)));
+  pointer-events: none;
+}
+
+.mbot-haptic-panel {
+  position: absolute;
+  width: max-content;
+  max-width: 100%;
+  pointer-events: auto;
+  transform-origin: bottom right;
+  animation: mbot-haptic-expand 240ms var(--haptic-spring) both;
+}
+
+.mbot-haptic-panel > [role='menu'] {
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.17), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.mbot-haptic-panel [role='menuitem'] { flex-shrink: 0; }
+
+.mbot-haptic-panel [role='menuitem'].mbot-haptic-item--active {
+  background-color: color-mix(in srgb, var(--focus-ring) 17%, var(--bg-elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-ring) 26%, transparent);
+}
+
+.mbot-haptic-panel .mbot-send-mode-option--danger.mbot-haptic-item--active {
+  background-color: var(--status-danger-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status-danger) 30%, transparent);
+}
+
+.mbot-msg-haptic-menu {
+  width: min(246px, calc(100vw - 24px));
+  padding: 5px;
+  border-radius: 16px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-msg-haptic-menu .mbot-msg-more-menu__item {
+  min-height: 44px;
+  gap: 12px;
+  padding: 9px 13px;
+  font-size: 14px;
+  border-radius: 11px;
+  touch-action: manipulation;
+}
+
+.mbot-msg-haptic-menu .mbot-msg-more-menu__item svg { width: 16px; height: 16px; }
+.mbot-msg-haptic-menu .mbot-msg-more-menu__item:disabled { opacity: 0.45; }
+
+.mbot-msg-bubble--pressing,
+.mbot-msg-bubble--lifted {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.mbot-msg-bubble--lifted {
+  top: -2px;
+  z-index: calc(var(--z-modal, 1000) + 21);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mbot-msg-bubble--pressing {
+    transform: scale(0.985);
+    transition: transform 350ms ease-out;
+  }
+
+  .mbot-composer-send-btn.mbot-composer-send-btn--pressing:not(:disabled) {
+    transform: scale(0.90);
+    transition: transform 350ms ease-out;
+  }
+
+  .mbot-msg-bubble--lifted,
+  .mbot-composer-send-btn[aria-expanded='true']:not(:disabled) {
+    transform: scale(1);
+    transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-haptic-panel { animation: none; }
+  .mbot-msg-bubble--lifted { top: 0; }
+  .mbot-haptic-panel [role='menuitem'] { transition: none; }
+}

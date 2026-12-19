@@ -75,7 +75,7 @@ export function createDispatchSubsystem(deps: CreateDispatchSubsystemDeps): Disp
   deps.sessionPool.runtimeMcpHost.setDispatchBridgeFactory((ctx) => {
     const callerCtx = {
       conversationId: ctx.conversationId,
-      threadId: null,
+      threadId: ctx.threadId ?? null,
       partnerId: ctx.partnerId,
       isManagedChild: ctx.isManagedChild,
     };

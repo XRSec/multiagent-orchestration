@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Archive, ArchiveRestore, Check, Copy, Download, Link2, Menu,
   MoreHorizontal, PanelLeftOpen, PanelRight, Pencil, RotateCcw,
-  SlidersHorizontal, Trash2, Users,
+  Search, SlidersHorizontal, Trash2, Users,
 } from 'lucide-react';
 import { requestPartnerSettingsNavigation } from '../partners/partnerNavTarget.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
@@ -45,6 +45,7 @@ import {
 } from './conversationHeaderActions.ts';
 import { ConversationRouteBreadcrumbs } from './ConversationRouteBreadcrumbs.tsx';
 import { DmNotificationButton } from './DmNotificationButton.tsx';
+import { requestOpenChatFind } from './chatFindBus.ts';
 import './conversationHeader.css';
 
 export interface ConversationHeaderBarProps {
@@ -155,6 +156,30 @@ function MoreMenuCopyLinkItem({
   );
 }
 
+function MoreMenuFindInChatItem({
+  conversationId,
+  onClose,
+}: {
+  conversationId: string;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation('sidebar');
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="mbot-header-more-menu__item"
+      data-testid="more-menu-find-in-chat"
+      onClick={() => {
+        onClose();
+        requestOpenChatFind(toScopeKey(conversationId, null));
+      }}
+    >
+      <Search size={13} aria-hidden="true" /><span>{t('topNav.findInChat')}</span>
+    </button>
+  );
+}
+
 export interface MoreMenuDropdownProps {
   conversation: ConversationRecord;
   activeSubagentEntry: SubagentPaneEntry | null;
@@ -189,6 +214,7 @@ export function MoreMenuDropdown({
           <Users size={13} aria-hidden="true" /><span>{t('header.groupSettings')}</span>
         </button>
       ) : null}
+      {!subagentScoped ? <MoreMenuFindInChatItem conversationId={conversation.id} onClose={onClose} /> : null}
       <button type="button" role="menuitem" className="mbot-header-more-menu__item" data-testid="more-menu-export-md" onClick={() => { onClose(); exportConversationMarkdownAction(conversation); }}>
         <Download size={13} aria-hidden="true" /><span>{t('header.exportMarkdown')}</span>
       </button>

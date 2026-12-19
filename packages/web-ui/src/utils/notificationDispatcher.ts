@@ -17,6 +17,8 @@ import {
   type NotificationSoundTone,
   type NotificationSoundWindowLike,
 } from './notificationSound.ts';
+import { serverProfilesStore } from '../store/serverProfilesStore.ts';
+import { resolveNotificationNavigationTarget } from './notificationNavigation.ts';
 
 export type NotificationToastKind = 'info' | 'warning' | 'error';
 
@@ -24,6 +26,7 @@ export interface NotificationToastInput {
   readonly kind: NotificationToastKind;
   readonly title: string;
   readonly detail?: string;
+  readonly onActivate?: () => void;
 }
 
 export type NotificationToastSink = (input: NotificationToastInput) => void;
@@ -43,6 +46,7 @@ export interface NotificationWindowLike extends NotificationSoundWindowLike {
   Notification?: BrowserNotificationConstructorLike | null;
   focus?: () => void;
   isSecureContext?: boolean;
+  location?: { readonly origin?: string; protocol?: string; hostname?: string } | null;
   addEventListener?: (type: string, listener: () => void) => void;
 }
 
@@ -62,8 +66,11 @@ export interface NotificationDispatchRuntime {
 
 export interface NotificationDispatchContext {
   activeConversationId?: string | null;
+  activeThreadId?: string | null;
   isSettingsOpen?: boolean;
+  profileId?: string | null;
   onNavigateConversation?: (conversationId: string, threadId?: string | null) => void;
+  onActivateNotification?: (notification: NotificationRecord) => void | Promise<unknown>;
 }
 
 interface TabUnreadState {
@@ -162,17 +169,91 @@ function mapNotificationToastKind(kind: NotificationKind): NotificationToastKind
   return 'info';
 }
 
+const SAFE_NATIVE_ID_RE = /^[A-Za-z0-9._-]+$/;
+const NATIVE_CTRL_RE = /[\u0000-\u001f\u007f]/;
+const MAX_NATIVE_ID_LEN = 128;
+
+function sanitizeNativeId(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string' || NATIVE_CTRL_RE.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_NATIVE_ID_LEN) return null;
+  if (trimmed.startsWith('.') || trimmed.includes('..') || !SAFE_NATIVE_ID_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function normalizeOptionalNativeId(
+  raw: string | null | undefined,
+): { readonly ok: true; readonly value: string | null } | { readonly ok: false } {
+  if (!raw) return { ok: true, value: null };
+  const clean = sanitizeNativeId(raw);
+  return clean ? { ok: true, value: clean } : { ok: false };
+}
+
+function buildNativeNotificationTarget(
+  notification: NotificationRecord,
+  context?: NotificationDispatchContext,
+  currentOrigin?: string | null,
+): Record<string, string | null> | null {
+  const resolved = resolveNotificationNavigationTarget(notification, currentOrigin);
+  if (!resolved) return null;
+  const profileId = sanitizeNativeId(context?.profileId ?? serverProfilesStore.getState().activeServerId);
+  const notificationId = sanitizeNativeId(notification.id);
+  const conversationId = sanitizeNativeId(resolved.convId);
+  const thread = normalizeOptionalNativeId(resolved.threadId);
+  const message = normalizeOptionalNativeId(resolved.msgId);
+  if (!profileId || !notificationId || !conversationId || !thread.ok || !message.ok) return null;
+  return { profileId, notificationId, conversationId, threadId: thread.value, messageId: message.value };
+}
+
 async function invokeDesktopNativeNotification(
   win: NotificationWindowLike | undefined,
   notification: NotificationRecord,
+  context?: NotificationDispatchContext,
 ): Promise<boolean> {
   const invoke = win?.__TAURI__?.core?.invoke ?? win?.__TAURI_INTERNALS__?.invoke;
   if (typeof invoke !== 'function') return false;
+  const target = buildNativeNotificationTarget(notification, context, win?.location?.origin);
   try {
-    const delivered = await invoke('show_native_notification', { title: notification.title, body: notification.body });
+    const args = target ? { title: notification.title, body: notification.body, target } : { title: notification.title, body: notification.body };
+    const delivered = await invoke('show_native_notification', args);
     return delivered !== false;
   } catch {
     return false;
+  }
+}
+
+export function emitNotificationToast(
+  input: NotificationToastInput,
+  runtime?: NotificationDispatchRuntime,
+): boolean {
+  const toastSink = runtime && 'onToast' in runtime ? runtime.onToast : registeredToastSink;
+  if (!toastSink) return false;
+  toastSink(input);
+  return true;
+}
+
+function canActivateFromContext(
+  notification: NotificationRecord,
+  context?: NotificationDispatchContext,
+): boolean {
+  const hasTarget = Boolean(notification.conversationId?.trim() || notification.deepLink?.trim());
+  if (!hasTarget) return false;
+  if (context?.onActivateNotification) return true;
+  return Boolean(notification.conversationId?.trim() && context?.onNavigateConversation);
+}
+
+function activateNotificationFromContext(
+  win: NotificationWindowLike | undefined,
+  notification: NotificationRecord,
+  context?: NotificationDispatchContext,
+): void {
+  if (context?.onActivateNotification) {
+    void context.onActivateNotification(notification);
+    return;
+  }
+  win?.focus?.();
+  if (notification.conversationId) {
+    context?.onNavigateConversation?.(notification.conversationId, notification.threadId ?? null);
   }
 }
 
@@ -187,17 +268,36 @@ function tryBrowserNativeNotification(
       body: notification.body,
       tag: notification.id,
     });
+    let activated = false;
     notice.onclick = () => {
-      win.focus?.();
+      if (activated) return;
+      activated = true;
       notice.close?.();
-      if (notification.conversationId) {
-        context?.onNavigateConversation?.(notification.conversationId, notification.threadId ?? null);
-      }
+      activateNotificationFromContext(win, notification, context);
     };
     return true;
   } catch {
     return false;
   }
+}
+
+function buildFallbackToastInput(
+  win: NotificationWindowLike | undefined,
+  notification: NotificationRecord,
+  context?: NotificationDispatchContext,
+): NotificationToastInput {
+  const base: NotificationToastInput = {
+    kind: mapNotificationToastKind(notification.kind),
+    title: notification.title,
+    detail: notification.body,
+  };
+  if (!canActivateFromContext(notification, context)) return base;
+  return {
+    ...base,
+    onActivate: () => {
+      activateNotificationFromContext(win, notification, context);
+    },
+  };
 }
 
 function dispatchHttpFallback(
@@ -206,18 +306,14 @@ function dispatchHttpFallback(
   notification: NotificationRecord,
   isWindowFocused: boolean,
   runtime?: NotificationDispatchRuntime,
+  context?: NotificationDispatchContext,
 ): boolean {
   if (doc) {
     bindTabUnreadTitleAutoClear(win, doc);
     incrementTabUnreadTitle(doc, notification.title);
   }
-  const toastSink = runtime && 'onToast' in runtime ? runtime.onToast : registeredToastSink;
-  if (toastSink && (isWindowFocused || notification.kind === 'system' || !doc)) {
-    toastSink({
-      kind: mapNotificationToastKind(notification.kind),
-      title: notification.title,
-      detail: notification.body,
-    });
+  if (isWindowFocused || notification.kind === 'system' || !doc) {
+    emitNotificationToast(buildFallbackToastInput(win, notification, context), runtime);
   }
   return true;
 }
@@ -226,10 +322,41 @@ function shouldSuppressNotificationForActiveView(
   notification: NotificationRecord,
   isWindowFocused: boolean,
   context?: NotificationDispatchContext,
+  currentOrigin?: string | null,
 ): boolean {
-  if (!isWindowFocused || notification.kind === 'system') return false;
-  if (!notification.conversationId || context?.isSettingsOpen) return false;
-  return context?.activeConversationId === notification.conversationId;
+  if (!isWindowFocused || notification.kind === 'system' || context?.isSettingsOpen) return false;
+  const resolved = resolveNotificationNavigationTarget(notification, currentOrigin);
+  const targetConvId = resolved?.convId ?? notification.conversationId?.trim();
+  if (!targetConvId) return false;
+  const targetThreadId = resolved ? resolved.threadId : (notification.threadId?.trim() || null);
+  const activeThreadId = context?.activeThreadId?.trim() || null;
+  return context?.activeConversationId === targetConvId && activeThreadId === targetThreadId;
+}
+
+async function dispatchTauriDesktopNotification(
+  win: NotificationWindowLike | undefined,
+  doc: NotificationDocumentLike | undefined,
+  notification: NotificationRecord,
+  context?: NotificationDispatchContext,
+  runtime?: NotificationDispatchRuntime,
+): Promise<boolean> {
+  void showNotchNotification(
+    {
+      kind: notification.kind,
+      title: notification.title,
+      body: notification.body,
+      conversationId: notification.conversationId ?? null,
+      threadId: notification.threadId ?? null,
+    },
+    win,
+  );
+  if (await invokeDesktopNativeNotification(win, notification, context)) return true;
+  if (runtime && 'onPlaySound' in runtime) {
+    void runtime.onPlaySound?.(resolveNotificationSoundTone(notification.kind), notification);
+  } else {
+    void playInAppNotificationSound(notification.kind, { win });
+  }
+  return dispatchHttpFallback(win, doc, notification, true, runtime, context);
 }
 
 export async function dispatchNotificationForStreamEnvelope(
@@ -244,32 +371,11 @@ export async function dispatchNotificationForStreamEnvelope(
   const doc = resolveDocument(runtime);
   const { notification } = envelope.payload;
   const isWindowFocused = computeIsWindowFocused(doc);
-  if (shouldSuppressNotificationForActiveView(notification, isWindowFocused, context)) return false;
+  if (shouldSuppressNotificationForActiveView(notification, isWindowFocused, context, win?.location?.origin)) return false;
 
   if (isTauriDesktopRuntime(win)) {
-    void showNotchNotification(
-      {
-        kind: notification.kind,
-        title: notification.title,
-        body: notification.body,
-        conversationId: notification.conversationId ?? null,
-        threadId: notification.threadId ?? null,
-      },
-      win,
-    );
-    const nativeDelivered = await invokeDesktopNativeNotification(win, notification);
-    if (nativeDelivered) {
-      return true;
-    }
-    if (runtime && 'onPlaySound' in runtime) {
-      void runtime.onPlaySound?.(resolveNotificationSoundTone(notification.kind), notification);
-    } else {
-      void playInAppNotificationSound(notification.kind, { win });
-    }
-    return dispatchHttpFallback(win, doc, notification, true, runtime);
+    return dispatchTauriDesktopNotification(win, doc, notification, context, runtime);
   }
-  if (tryBrowserNativeNotification(win, notification, context)) {
-    return true;
-  }
-  return dispatchHttpFallback(win, doc, notification, isWindowFocused, runtime);
+  if (tryBrowserNativeNotification(win, notification, context)) return true;
+  return dispatchHttpFallback(win, doc, notification, isWindowFocused, runtime, context);
 }
