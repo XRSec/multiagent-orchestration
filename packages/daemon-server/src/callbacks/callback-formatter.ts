@@ -138,16 +138,12 @@ export function formatManagedHarnessCallbackPayload(
   };
 }
 
-function pickLastPartnerMessage(
+export function pickLastPartnerMessage(
   messages: readonly ChatMessageRecord[],
   triggerMessageId: string | null,
 ): ChatMessageRecord | undefined {
   const triggerIdx = triggerMessageId ? messages.findIndex((m) => m.id === triggerMessageId) : -1;
-  const scope = triggerIdx >= 0 ? messages.slice(triggerIdx + 1) : messages;
-  for (let i = scope.length - 1; i >= 0; i -= 1) {
-    if (scope[i].senderKind === 'partner') return scope[i];
-  }
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
+  for (let i = messages.length - 1; i > triggerIdx; i -= 1) {
     if (messages[i].senderKind === 'partner') return messages[i];
   }
   return undefined;

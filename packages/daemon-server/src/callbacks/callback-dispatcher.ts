@@ -4,6 +4,7 @@
  * Exports/Usage: Export CallbackDispatcher, ResolvedCallbackTarget, and substituteTemplateArgs from './callback-dispatcher.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax), ./callback-mcp-client.ts, ./callback-formatter.ts.
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   CastorChatSummary,
   CastorProbeResult,
@@ -123,9 +124,8 @@ function toChatSummary(item: unknown): CastorChatSummary | null {
   const rawId = typeof rec.chatId === 'string' ? rec.chatId : typeof rec.chat_id === 'string' ? rec.chat_id : '';
   const chatId = rawId.trim();
   if (!chatId || chatId.startsWith('pending:')) return null;
-  const title = typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : undefined;
-  const isOpenTab = rec.isOpenTab === true ? true : undefined;
-  return { chatId, ...(title ? { title } : {}), ...(isOpenTab ? { isOpenTab } : {}) };
+  const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+  return { chatId, ...(title ? { title } : {}), ...(rec.isOpenTab === true ? { isOpenTab: true } : {}) };
 }
 
 function extractCastorChats(result: Record<string, unknown>): { chatsCount?: number; recentChats?: CastorChatSummary[] } {
@@ -150,7 +150,6 @@ export class CallbackDispatcher {
   readonly #retryDelaysMs: readonly number[];
   readonly #timeoutMs: number;
   readonly #getPublicBaseUrl?: () => string | undefined;
-  readonly #timers = new Set<ReturnType<typeof setTimeout>>();
   readonly #abortController = new AbortController();
   #closed = false;
 
@@ -163,8 +162,6 @@ export class CallbackDispatcher {
   close(): void {
     this.#closed = true;
     this.#abortController.abort(new Error('CallbackDispatcher closed'));
-    for (const timer of this.#timers) clearTimeout(timer);
-    this.#timers.clear();
   }
 
   async deliverOnce(target: ResolvedCallbackTarget, payload: FormattedCallbackPayload): Promise<DeliveryAttemptOutcome> {
@@ -338,15 +335,13 @@ export class CallbackDispatcher {
     return extractMcpTextPreview(result);
   }
 
-  #sleep(ms: number): Promise<boolean> {
-    if (this.#closed) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => {
-        this.#timers.delete(timer);
-        resolve(!this.#closed);
-      }, Math.max(0, ms));
-      timer.unref();
-      this.#timers.add(timer);
-    });
+  async #sleep(ms: number): Promise<boolean> {
+    try {
+      await delay(Math.max(0, ms), undefined, { signal: this.#abortController.signal, ref: false });
+      return !this.#closed;
+    } catch (error) {
+      if (this.#closed) return false;
+      throw error;
+    }
   }
 }

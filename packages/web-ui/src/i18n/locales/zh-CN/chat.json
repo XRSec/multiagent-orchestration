@@ -238,6 +238,9 @@
     "closeAria": "关闭搜索"
   },
   "message": {
+    "selectText": "选择文本",
+    "selectingHint": "自由选字中",
+    "doneSelecting": "完成选字",
     "excerptFallback": "历史执行轨迹",
     "newThreadTitle": "新话题",
     "copiedMbotLink": "已复制 mbot:// 链接",

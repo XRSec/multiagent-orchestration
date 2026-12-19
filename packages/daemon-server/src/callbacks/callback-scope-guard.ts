@@ -5,7 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax), ../blackboard/workflow-types.ts, ../contracts.ts.
  */
 import type { GroupAffairsSnapshot } from '../blackboard/workflow-types.ts';
-import type { DispatchJobsSnapshot, TaskCallbackRecord } from '../contracts.ts';
+import type { ChatMessageRecord, DaemonStreamEnvelope, DispatchJobsSnapshot, TaskCallbackRecord } from '../contracts.ts';
 
 export const ACTIVE_DISPATCH_JOB_STATUSES: ReadonlySet<string> = new Set([
   'running',
@@ -76,4 +76,23 @@ export function collectPendingConversationThreadIds(
     if (cb.targetKind === 'conversation') threadIds.add(cb.threadId ?? null);
   }
   return [...threadIds];
+}
+
+export function settlementConversationId(envelope: DaemonStreamEnvelope): string | undefined {
+  if (envelope.conversationId) return envelope.conversationId;
+  const { payload } = envelope;
+  return 'conversationId' in payload && typeof payload.conversationId === 'string' ? payload.conversationId : undefined;
+}
+
+// A partial batch would send the previous answer before the newest queued prompt has a reply.
+export function unansweredTrigger(
+  ready: readonly TaskCallbackRecord[], messages: readonly ChatMessageRecord[],
+): string | undefined {
+  const triggers = new Set(ready.map((cb) => cb.triggerMessageId));
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (triggers.has(message.id)) return message.id;
+    if (message.senderKind === 'partner') break;
+  }
+  return undefined;
 }

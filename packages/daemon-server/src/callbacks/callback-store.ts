@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { withImmediateTransaction } from '../db/sqlite-maintenance.ts';
 import type {
   CallbackDeliveryRecord,
   CallbackDeliveryStatus,
@@ -58,6 +59,12 @@ CREATE TABLE IF NOT EXISTS task_callback_deliveries (
   error_message TEXT,
   attempts INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_callback_delivery_members (
+  delivery_id TEXT NOT NULL REFERENCES task_callback_deliveries(id) ON DELETE CASCADE,
+  callback_id TEXT NOT NULL REFERENCES task_callbacks(id) ON DELETE CASCADE,
+  PRIMARY KEY (delivery_id, callback_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_task_callback_deliveries_created
@@ -181,9 +188,11 @@ export class CallbackStore {
 
   constructor(db: DatabaseSync) {
     this.#db = db;
-    this.#db.exec(CALLBACK_SCHEMA_SQL);
-    ensureDeliveryLabelColumn(this.#db);
-    ensureCallbackScopeColumns(this.#db);
+    withImmediateTransaction(db, () => {
+      db.exec(CALLBACK_SCHEMA_SQL);
+      ensureDeliveryLabelColumn(db);
+      ensureCallbackScopeColumns(db);
+    });
   }
 
   createCallback(input: CreateTaskCallbackInput): TaskCallbackRecord {
@@ -225,9 +234,16 @@ export class CallbackStore {
     return row ? mapCallbackRow(row) : undefined;
   }
 
+  listPendingConversationScopes(): Array<{ conversationId: string; threadId: string | null }> {
+    return this.#db.prepare(
+      `SELECT DISTINCT conversation_id AS conversationId, thread_id AS threadId FROM task_callbacks
+       WHERE target_kind = 'conversation' AND status = 'pending' AND conversation_id IS NOT NULL`,
+    ).all() as Array<{ conversationId: string; threadId: string | null }>;
+  }
+
   listPendingByConversation(conversationId: string): TaskCallbackRecord[] {
     const rows = this.#db
-      .prepare("SELECT * FROM task_callbacks WHERE conversation_id = ? AND status = 'pending' ORDER BY created_at ASC")
+      .prepare("SELECT * FROM task_callbacks WHERE conversation_id = ? AND status = 'pending' ORDER BY created_at ASC, rowid ASC")
       .all(conversationId) as SqlRow[];
     return rows.map(mapCallbackRow);
   }
@@ -237,6 +253,10 @@ export class CallbackStore {
       .prepare("SELECT * FROM task_callbacks WHERE run_id = ? AND status = 'pending' ORDER BY created_at ASC")
       .all(runId) as SqlRow[];
     return rows.map(mapCallbackRow);
+  }
+
+  claimReadyCallbacks(ready: readonly TaskCallbackRecord[]): TaskCallbackRecord[] {
+    return withImmediateTransaction(this.#db, () => ready.filter((cb) => this.claimPendingCallback(cb.id)));
   }
 
   claimPendingCallback(id: string): boolean {
@@ -275,6 +295,36 @@ export class CallbackStore {
       input.status, input.responsePreview, input.errorMessage, input.attempts, createdAt,
     );
     return this.getDelivery(id)!;
+  }
+
+  recordGroupDelivery(input: RecordCallbackDeliveryInput, ids: readonly string[]): CallbackDeliveryRecord {
+    return withImmediateTransaction(this.#db, () => {
+      const delivery = this.recordDelivery(input);
+      if (ids.length > 1) {
+        const insert = this.#db.prepare('INSERT INTO task_callback_delivery_members (delivery_id, callback_id) VALUES (?, ?)');
+        for (const id of ids) insert.run(delivery.id, id);
+      }
+      return delivery;
+    });
+  }
+
+  listDeliveryMembers(delivery: CallbackDeliveryRecord): string[] {
+    if (!delivery.callbackId) return [];
+    const rows = this.#db.prepare(
+      'SELECT callback_id FROM task_callback_delivery_members WHERE delivery_id = ? ORDER BY rowid',
+    ).all(delivery.id);
+    return rows.length ? rows.map((row) => String(row.callback_id)) : [delivery.callbackId];
+  }
+
+  settleDelivery(deliveryId: string, ids: readonly string[], outcome: {
+    ok: boolean; attempts: number; responsePreview: string | null; errorMessage: string | null;
+  }): CallbackDeliveryRecord {
+    return withImmediateTransaction(this.#db, () => {
+      const status = outcome.ok ? 'delivered' : 'failed';
+      const { attempts, responsePreview, errorMessage } = outcome;
+      for (const id of ids) this.markCallbackSettled(id, status, attempts, errorMessage);
+      return this.updateDelivery(deliveryId, { status, attempts, responsePreview, errorMessage });
+    });
   }
 
   updateDelivery(

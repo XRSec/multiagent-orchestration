@@ -1,27 +1,51 @@
-/** Purpose: Fit a floating menu to the visible viewport and spotlight its source.
+/** Purpose: Fit a floating menu to the visible viewport and clip the spotlight to the message stream.
  * Context: Chat rows use layout containment. The portal lives outside that stacking context.
  * Usage: Position after mount and whenever the viewport or scroll offsets change. */
-export interface HapticAnchor { element: HTMLElement; y: number }
+export interface HapticAnchor { element: HTMLElement; x: number; y: number }
 type Bounds = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>;
 type MenuKind = 'send' | 'message';
 const GAP = 8;
+const FINGER_GAP = 14;
 
-export function fitHapticMenu(kind: MenuKind, box: Bounds, viewport: Bounds, width: number, height: number, pressY: number) {
-  let above = box.top - viewport.top - GAP;
-  let below = viewport.bottom - box.bottom - GAP;
-  // A long reply can fill the entire screen. Keep the panel reachable from the finger.
-  if (kind === 'message' && Math.max(above, below) < Math.min(height, 150)) {
-    above = pressY - viewport.top - 24;
-    below = viewport.bottom - pressY - 24;
+export function clipSpotlightBounds(box: Bounds, clipRect: Bounds): Bounds | null {
+  const left = Math.max(box.left, clipRect.left);
+  const right = Math.min(box.right, clipRect.right);
+  const top = Math.max(box.top, clipRect.top);
+  const bottom = Math.min(box.bottom, clipRect.bottom);
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
+function clamp(value: number, max: number) {
+  return Math.max(0, Math.min(value, max));
+}
+
+function fitMessageHeight(height: number, viewportHeight: number, space: number) {
+  if (space >= height) return space;
+  // Shift just enough to fit a normal menu. Very tall menus scroll inside the safe viewport.
+  if (height <= viewportHeight) return height;
+  const minimum = Math.min(height, Math.max(260, Math.floor(viewportHeight * 0.56)));
+  return Math.min(viewportHeight, Math.max(space, minimum));
+}
+
+export function fitHapticMenu(
+  kind: MenuKind, box: Bounds, viewport: Bounds, width: number, height: number, pressX: number, pressY: number,
+) {
+  const maxLeft = viewport.right - viewport.left - width;
+  if (kind === 'send') {
+    return {
+      left: clamp(box.right - width - viewport.left, maxLeft),
+      maxHeight: Math.max(0, box.top - viewport.top - GAP), up: true, origin: 'bottom right',
+    };
   }
-  const up = kind === 'send' || (below < height && above > below);
-  const right = kind === 'send' || (box.left + box.right > viewport.left + viewport.right);
-  const left = right ? box.right - width : box.left;
-  return {
-    left: Math.max(0, Math.min(left, viewport.right - width) - viewport.left),
-    maxHeight: Math.max(0, up ? above : below),
-    up, origin: `${up ? 'bottom' : 'top'} ${right ? 'right' : 'left'}`,
-  };
+  const viewportHeight = Math.max(0, viewport.bottom - viewport.top);
+  const x = pressX - viewport.left;
+  const y = clamp(pressY - viewport.top, viewportHeight);
+  const above = y - FINGER_GAP;
+  const below = viewportHeight - y - FINGER_GAP;
+  const up = above >= height || above > below;
+  const left = clamp(x - width / 2, maxLeft);
+  const maxHeight = fitMessageHeight(height, viewportHeight, up ? above : below);
+  return { left, maxHeight, up, origin: `${clamp(x - left, width)}px ${up ? '100%' : '0%'}` };
 }
 
 function anchorBounds(element: HTMLElement) {
@@ -51,6 +75,12 @@ function syncViewport(layer: HTMLElement) {
   layer.style.setProperty('--haptic-height', `${visual.height}px`);
 }
 
+function visibleAnchor(element: HTMLElement, box: Bounds, viewport: Bounds) {
+  const stream = element.closest('.mbot-chat-stream, .mbot-thread-drawer__body');
+  const clip = stream ? clipSpotlightBounds(viewport, stream.getBoundingClientRect()) : viewport;
+  return clip && clipSpotlightBounds(box, clip);
+}
+
 export function positionHapticMenu(panel: HTMLElement, anchor: HapticAnchor, kind: MenuKind) {
   const viewport = panel.parentElement;
   const layer = viewport?.parentElement;
@@ -58,12 +88,14 @@ export function positionHapticMenu(panel: HTMLElement, anchor: HapticAnchor, kin
   syncViewport(layer);
   const box = anchorBounds(anchor.element);
   const bounds = viewport.getBoundingClientRect();
-  const height = panel.firstElementChild?.scrollHeight ?? panel.scrollHeight;
-  const fit = fitHapticMenu(kind, box, bounds, panel.offsetWidth, height, anchor.y);
+  const menu = panel.firstElementChild;
+  const height = menu instanceof HTMLElement ? menu.scrollHeight + menu.offsetHeight - menu.clientHeight : panel.scrollHeight;
+  const fit = fitHapticMenu(kind, box, bounds, panel.offsetWidth, height, anchor.x, anchor.y);
   const offset = `${bounds.bottom - bounds.top - fit.maxHeight}px`;
   Object.assign(panel.style, {
     left: `${fit.left}px`, maxHeight: `${fit.maxHeight}px`, transformOrigin: fit.origin,
     top: fit.up ? 'auto' : offset, bottom: fit.up ? offset : 'auto',
   });
-  layer.style.setProperty('--haptic-spotlight', spotlight(box, kind === 'send' ? 20 : 14));
+  const clippedBox = kind === 'message' ? visibleAnchor(anchor.element, box, bounds) : box;
+  layer.style.setProperty('--haptic-spotlight', clippedBox ? spotlight(clippedBox, kind === 'send' ? 20 : 14) : 'none');
 }

@@ -25,8 +25,7 @@ import { PartnersRosterSection } from './PartnersRosterSection.tsx';
 import { PinnedConversationsSection, ProjectGroupsSection, renderConversationRows, type ConversationListProps } from './ProjectGroupSection.tsx';
 import { RestoreBundledGroupsDialog } from './RestoreBundledGroupsDialog.tsx';
 import { SidebarFooterBar } from './SidebarFooterBar.tsx';
-import { SidebarTopNav } from './SidebarTopNav.tsx';
-import { requestOpenChatFind } from '../chat/chatFindBus.ts';
+import { requestOpenCommandPalette, SidebarTopNav } from './SidebarTopNav.tsx';
 import type { SidebarPeekState } from './useSidebarPeek.ts';
 import { useSidebarConversationShortcuts } from './conversationRowActions.ts';
 import { useMobileNav } from './mobileNavContext.ts';
@@ -321,7 +320,11 @@ function ExpandedSidebarTopNav({ s, unimportedCount, searchOpenSignal, closeIfMo
       activeNav={s.activeNav} activeConversationId={s.activeConversationId} searchQuery={s.sidebarSearchQuery}
       unimportedCount={unimportedCount} shortcuts={s.sidebarShortcuts} searchOpenSignal={searchOpenSignal}
       onNewCollaboration={() => { daemonStore.openNewCollaborationHome(); closeIfMobile(); }}
-      onFindInChat={() => { if (!s.activeConversationId) return; if (s.activeNav !== 'chat') daemonStore.setActiveNav('chat'); closeIfMobile(); onClosePeek?.(); requestOpenChatFind(); }}
+      onOpenCommandPalette={() => {
+        closeIfMobile();
+        onClosePeek?.();
+        requestOpenCommandPalette();
+      }}
       onSearchQueryChange={(q) => daemonStore.setSidebarSearchQuery(q)}
       onOpenImportModal={() => { daemonStore.setImportModalOpen(true); closeIfMobile(); }}
       onSelectNav={(tab) => { daemonStore.setActiveNav(tab); closeIfMobile(); }}

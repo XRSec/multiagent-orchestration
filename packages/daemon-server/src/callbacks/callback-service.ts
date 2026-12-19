@@ -26,7 +26,9 @@ import {
   type AttentionNotificationCandidate,
 } from '../contracts-callbacks.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
-import { CallbackDispatcher, buildTargetSummary, type ResolvedCallbackTarget } from './callback-dispatcher.ts';
+import { annotateCallbackPayload, coalesceCallbacks, type CallbackGroup } from './callback-coalesce.ts';
+import { CallbackSettlement } from './callback-settlement.ts';
+import { CallbackDispatcher, buildTargetSummary } from './callback-dispatcher.ts';
 import {
   formatConversationCallbackPayload,
   formatManagedHarnessCallbackPayload,
@@ -37,7 +39,7 @@ import {
   ACTIVE_DISPATCH_JOB_STATUSES,
   BOARD_SETTLEMENT_EVENTS,
   collectPendingConversationThreadIds,
-  isScopedCallbackReady,
+  isScopedCallbackReady, settlementConversationId, unansweredTrigger,
 } from './callback-scope-guard.ts';
 import type { CallbackStore } from './callback-store.ts';
 import {
@@ -89,8 +91,7 @@ export type ConversationSettledListener = (
 
 export class CallbackService {
   readonly #opts: CallbackServiceOptions;
-  readonly #settleDebounceMs: number;
-  readonly #settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #settlement: CallbackSettlement;
   readonly #inflight = new Set<Promise<void>>();
   readonly #pendingHarnessWakes = new Map<string, number>();
   readonly #runRegistrations = new Map<string, CallbackRegistrationResult>();
@@ -102,7 +103,14 @@ export class CallbackService {
 
   constructor(options: CallbackServiceOptions) {
     this.#opts = options;
-    this.#settleDebounceMs = options.settleDebounceMs ?? DEFAULT_SETTLE_DEBOUNCE_MS;
+    this.#settlement = new CallbackSettlement(
+      options.settleDebounceMs ?? DEFAULT_SETTLE_DEBOUNCE_MS,
+      (id, threadId) => this.#evaluateConversationSettlement(id, threadId),
+    );
+  }
+
+  duringRecovery(recover: () => Promise<number>): Promise<number> {
+    return this.#settlement.duringRecovery(this.#opts.callbackStore, recover);
   }
 
   attachStreamUnsubscribe(unsubscribe: () => void): void {
@@ -163,7 +171,7 @@ export class CallbackService {
       affairKey: request.affairKey ?? null,
       waveId: request.waveId ?? null,
     });
-    this.#scheduleSettlementCheck(input.conversationId, input.threadId);
+    this.#settlement.schedule(input.conversationId, input.threadId);
     return buildRegistrationStatus(true, record.id);
   }
 
@@ -210,14 +218,15 @@ export class CallbackService {
     if (this.#closed) return;
     for (const cb of this.#opts.callbackStore.listPendingByRunId(run.runId)) {
       if (this.#opts.callbackStore.claimPendingCallback(cb.id)) {
-        const payload = formatManagedHarnessCallbackPayload(cb, run, this.#formatDeps());
-        this.#trackInflight(this.#executeCallbackDelivery(cb, payload));
+        const [group] = coalesceCallbacks([cb], this.#opts.getSettings());
+        const format = () => formatManagedHarnessCallbackPayload(cb, run, this.#formatDeps());
+        this.#trackInflight(this.#executeCallbackDelivery(group, format));
       }
     }
     const convId = run.parentConversationId;
     if (!convId || convId === 'standalone') return;
     if (!wakePromise) {
-      this.#scheduleSettlementCheck(convId, run.parentThreadId ?? null);
+      this.#settlement.schedule(convId, run.parentThreadId ?? null);
       return;
     }
     this.#pendingHarnessWakes.set(convId, (this.#pendingHarnessWakes.get(convId) ?? 0) + 1);
@@ -225,12 +234,12 @@ export class CallbackService {
       const next = (this.#pendingHarnessWakes.get(convId) ?? 1) - 1;
       if (next <= 0) this.#pendingHarnessWakes.delete(convId);
       else this.#pendingHarnessWakes.set(convId, next);
-      this.#scheduleSettlementCheck(convId, run.parentThreadId ?? null);
+      this.#settlement.schedule(convId, run.parentThreadId ?? null);
     });
   }
 
   onDispatchWakeSettled(conversationId: string): void {
-    if (!this.#closed) this.#scheduleSettlementCheck(conversationId, null);
+    if (!this.#closed) this.#settlement.schedule(conversationId, null);
   }
 
   shouldDispatchConversationNotification(conversationId: string, candidate: AttentionNotificationCandidate): boolean {
@@ -263,21 +272,23 @@ export class CallbackService {
       this.#handleRoutineTriggered(envelope.conversationId ?? payload.conversationId, envelope.threadId ?? null, payload);
       return;
     }
-    const payloadConvId = 'conversationId' in payload && typeof payload.conversationId === 'string'
-      ? payload.conversationId
-      : undefined;
-    const convId = envelope.conversationId ?? payloadConvId;
+    const convId = settlementConversationId(envelope);
     if (!convId || !this.#isSettlementTriggerPayload(payload)) return;
+    if (!this.#hasPendingOrListeners(convId)) return;
+    this.#scheduleStreamCheck(convId, envelope);
+  }
+
+  #scheduleStreamCheck(convId: string, envelope: DaemonStreamEnvelope): void {
+    const { payload } = envelope;
     if (envelope.threadId === undefined && BOARD_SETTLEMENT_EVENTS.has(payload.type)) {
-      if (!this.#hasPendingOrListeners(convId)) return;
       const pending = this.#opts.callbackStore.listPendingByConversation(convId);
       const threadIds = collectPendingConversationThreadIds(pending, this.#settledListeners.size > 0);
-      for (const tid of threadIds) this.#scheduleSettlementCheck(convId, tid);
+      for (const tid of threadIds) this.#settlement.schedule(convId, tid);
       return;
     }
     const threadId = envelope.threadId ?? null;
     this.#recordAttentionFlag(convId, threadId, payload);
-    if (this.#hasPendingOrListeners(convId)) this.#scheduleSettlementCheck(convId, threadId);
+    this.#settlement.schedule(convId, threadId);
   }
 
   listDeliveries(limit = 10): CallbackDeliveryRecord[] {
@@ -302,8 +313,7 @@ export class CallbackService {
     this.#closed = true;
     this.#unsubscribeStream?.();
     this.#unsubscribeStream = undefined;
-    for (const timer of this.#settleTimers.values()) clearTimeout(timer);
-    this.#settleTimers.clear();
+    this.#settlement.close();
     for (const hook of this.#closeHooks) {
       try { await hook(); } catch { /* isolate close hooks */ }
     }
@@ -331,48 +341,51 @@ export class CallbackService {
       if (this.#opts.listConversationQueue(conversationId, threadId).length > 0) return true;
       if (this.#opts.listGroupWakes(conversationId, threadId).length > 0) return true;
     } catch {
-      return false;
+      // Missing queue state is not proof that a restored conversation is idle.
+      if (this.#opts.store.getConversation(conversationId)) this.#settlement.schedule(conversationId, threadId, 1_000);
+      return true;
     }
     return false;
   }
 
-  #scheduleSettlementCheck(conversationId: string, threadId: string | null): void {
-    if (this.#closed) return;
-    const key = `${conversationId}::${threadId ?? 'main'}`;
-    const existing = this.#settleTimers.get(key);
-    if (existing) clearTimeout(existing);
-    const timer = setTimeout(() => {
-      this.#settleTimers.delete(key);
-      this.#evaluateConversationSettlement(conversationId, threadId);
-    }, this.#settleDebounceMs);
-    timer.unref();
-    this.#settleTimers.set(key, timer);
-  }
-
-  #claimConversationPendingCallbacks(conversationId: string, threadId: string | null): Set<string> {
-    const explicitChannelIds = new Set<string>();
-    const pending = this.#opts.callbackStore
-      .listPendingByConversation(conversationId)
-      .filter((cb) => cb.targetKind === 'conversation' && (cb.threadId ?? null) === threadId);
-    if (pending.length === 0) return explicitChannelIds;
+  #readyConversationCallbacks(conversationId: string, threadId: string | null): TaskCallbackRecord[] {
+    const pending = this.#opts.callbackStore.listPendingByConversation(conversationId)
+      .filter((cb) => cb.targetKind === 'conversation' && cb.threadId === threadId);
     const needsAffairs = pending.some((cb) => Boolean(cb.affairKey ?? cb.options.affairKey));
     const needsDispatch = pending.some((cb) => Boolean(cb.waveId ?? cb.options.waveId));
     const affairs = needsAffairs ? this.#opts.getConversationAffairs?.(conversationId) : undefined;
     const dispatchSnapshot = needsDispatch ? this.#opts.getDispatchSnapshot(conversationId) : undefined;
-    for (const cb of pending) {
-      if (!isScopedCallbackReady(cb, { affairs, dispatchSnapshot })) continue;
-      if (!this.#opts.callbackStore.claimPendingCallback(cb.id)) continue;
-      explicitChannelIds.add(cb.channelId);
-      const payload = formatConversationCallbackPayload(cb, this.#formatDeps());
-      this.#trackInflight(this.#executeCallbackDelivery(cb, payload));
+    return pending.filter((cb) => isScopedCallbackReady(cb, { affairs, dispatchSnapshot }));
+  }
+
+  #claimConversationPendingCallbacks(conversationId: string, threadId: string | null): Set<string> | undefined {
+    const ready = this.#readyConversationCallbacks(conversationId, threadId);
+    if (!ready.length) {
+      this.#settlement.resetWait(conversationId, threadId);
+      return new Set();
     }
-    return explicitChannelIds;
+    const deps = this.#formatDeps();
+    const messages = deps.listMessages(conversationId, threadId);
+    const trigger = unansweredTrigger(ready, messages);
+    if (this.#settlement.waitForReply(conversationId, threadId, trigger)) return undefined;
+    const settings = this.#opts.getSettings();
+    const claimed = this.#opts.callbackStore.claimReadyCallbacks(ready);
+    const snapshot = { ...deps, listMessages: () => messages };
+    for (const group of coalesceCallbacks(claimed, settings)) {
+      const format = () => formatConversationCallbackPayload(group.primary, snapshot);
+      this.#trackInflight(this.#executeCallbackDelivery(group, format));
+    }
+    return new Set(claimed.map((cb) => cb.channelId));
   }
 
   #evaluateConversationSettlement(conversationId: string, threadId: string | null): void {
-    if (this.#closed || !this.isConversationSettled(conversationId, threadId)) return;
-    const attentionNeeded = this.#attentionScopes.delete(`${conversationId}::${threadId ?? 'main'}`);
+    if (this.#closed || !this.isConversationSettled(conversationId, threadId)) {
+      this.#settlement.resetWait(conversationId, threadId);
+      return;
+    }
     const explicitChannelIds = this.#claimConversationPendingCallbacks(conversationId, threadId);
+    if (!explicitChannelIds) return;
+    const attentionNeeded = this.#attentionScopes.delete(`${conversationId}::${threadId ?? 'main'}`);
     const info: ConversationSettledInfo = attentionNeeded
       ? { explicitChannelIds, attentionNeeded: true }
       : { explicitChannelIds };
@@ -402,48 +415,37 @@ export class CallbackService {
       options: { channel: 'castor', chatId: settings.castor.defaultChatId!, label: `Routine ${payload.routineId}` },
       label: `Routine ${payload.routineId}`,
     });
-    this.#scheduleSettlementCheck(conversationId, threadId);
+    this.#settlement.schedule(conversationId, threadId);
     void record;
   }
 
-  async #executeCallbackDelivery(cb: TaskCallbackRecord, payload: FormattedCallbackPayload): Promise<void> {
-    const fullSettings = this.#opts.getSettings();
-    const settings = normalizeCallbackSettings(fullSettings.callbacks);
-    const resolved = resolveTargetForRequest(settings, cb.options, {
-      publicBaseUrl: fullSettings.remoteAccess?.publicBaseUrl,
-    });
+  async #executeCallbackDelivery(group: CallbackGroup, format: () => FormattedCallbackPayload): Promise<void> {
+    const { primary, ids, resolved } = group;
+    const { callbackStore, dispatcher } = this.#opts;
     if (!resolved.ok) {
-      this.#opts.callbackStore.markCallbackSettled(cb.id, 'skipped', 0, resolved.warning);
+      callbackStore.markCallbackSettled(primary.id, 'skipped', 0, resolved.warning);
       return;
     }
-    const target: ResolvedCallbackTarget = resolved.target;
-    const delivery = this.#opts.callbackStore.recordDelivery({
-      callbackId: cb.id,
-      channelId: target.channelId,
-      channelKind: target.kind,
-      targetSummary: buildTargetSummary(target),
-      label: cb.label,
-      status: 'retrying',
-      responsePreview: null,
-      errorMessage: null,
-      attempts: 1,
-    });
-    const outcome = await this.#opts.dispatcher.deliverWithRetry(target, payload, (attempt, errMsg) => {
-      this.#opts.callbackStore.updateDelivery(delivery.id, {
-        status: 'retrying',
-        responsePreview: null,
-        errorMessage: errMsg,
-        attempts: attempt,
+    const { target } = resolved;
+    const delivery = callbackStore.recordGroupDelivery({
+      callbackId: primary.id, channelId: target.channelId, channelKind: target.kind,
+      targetSummary: buildTargetSummary(target), label: primary.label, status: 'retrying',
+      responsePreview: null, errorMessage: null, attempts: 1,
+    }, ids);
+    let attempts = 0;
+    let outcome;
+    try {
+      const payload = annotateCallbackPayload(format(), ids);
+      attempts = 1;
+      outcome = await dispatcher.deliverWithRetry(target, payload, (attempt, errorMessage) => {
+        attempts = attempt + 1;
+        callbackStore.updateDelivery(delivery.id, { status: 'retrying', responsePreview: null, errorMessage, attempts: attempt });
       });
-    });
-    const finalStatus = outcome.ok ? 'delivered' : 'failed';
-    this.#opts.callbackStore.markCallbackSettled(cb.id, finalStatus, outcome.attempts, outcome.errorMessage);
-    this.#opts.callbackStore.updateDelivery(delivery.id, {
-      status: finalStatus,
-      responsePreview: outcome.responsePreview,
-      errorMessage: outcome.errorMessage,
-      attempts: outcome.attempts,
-    });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      outcome = { ok: false, attempts, responsePreview: null, errorMessage };
+    }
+    callbackStore.settleDelivery(delivery.id, ids, outcome);
   }
 
   #testRetryDeps(): TestRetryDeps {

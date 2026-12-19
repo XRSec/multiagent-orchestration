@@ -192,6 +192,11 @@
   .mbot-live-tasks-header-dock[data-hub-maximized='true'] {
     top: calc(var(--content-header-h) + env(safe-area-inset-top, 0px) + 8px); right: 12px;
   }
+  /* The workspace pill can include tasks absent from the current chat's bottom orb. */
+  .mbot-live-tasks-header-dock[data-has-conv='true'][data-hub-maximized='false']:has(.mbot-live-tasks-header-btn)
+    + .mbot-chat-pane > .mbot-conv-header {
+    margin-bottom: 44px;
+  }
   .mbot-live-tasks-popover__kbd { display: none; }
 }
 

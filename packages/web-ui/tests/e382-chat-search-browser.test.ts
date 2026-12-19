@@ -1,6 +1,6 @@
 /**
  * Purpose: Real headless Chrome + CDP browser E2E verification for E-382 full-history in-conversation search against actual App.tsx.
- * Context: Verifies sidebar entry below New Chat, Ctrl/Cmd+F, Enter/Shift+Enter, Escape, CJK/literal search, unloaded history pagination, drafts, and topic/main/chat/server isolation.
+ * Context: Verifies global search below New Chat, Ctrl/Cmd+F, Enter/Shift+Enter, Escape, CJK/literal search, unloaded history pagination, drafts, and topic/main/chat/server isolation.
  * Exports/Usage: Executed via `node --test --test-timeout=60000 packages/web-ui/tests/e382-chat-search-browser.test.ts`.
  * Prerequisites: Node >= 22.18, packages/web-ui/node_modules/esbuild, and local Google Chrome / Chromium binary.
  */
@@ -8,19 +8,25 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WEB_UI_ROOT = path.resolve(HERE, '..');
-const WEB_UI_SRC = path.join(WEB_UI_ROOT, 'src');
+import { compileFixtureBundle } from './e382-search-fixture.ts';
 
 interface CdpPending {
   readonly resolve: (value: unknown) => void;
   readonly reject: (err: Error) => void;
+}
+
+type BrowserLogParams = { text?: string; type?: string; args?: Array<{ value?: unknown; description?: string }>; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+
+function recordBrowserLog(logs: string[], method?: string, params?: BrowserLogParams): void {
+  if (method === 'Runtime.exceptionThrown' && params?.exceptionDetails) {
+    logs.push(`EXC: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text ?? 'unknown'}`);
+  } else if (method === 'Runtime.consoleAPICalled' && params?.type === 'error') {
+    const text = (params.args ?? []).map((a) => String(a.description ?? a.value ?? '')).join(' ');
+    logs.push(`CONSOLE_ERR: ${text}`);
+  }
 }
 
 class CdpSession {
@@ -49,16 +55,11 @@ class CdpSession {
     const msg = JSON.parse(raw) as {
       id?: number;
       method?: string;
-      params?: { text?: string; type?: string; args?: Array<{ value?: unknown; description?: string }>; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+      params?: BrowserLogParams;
       result?: unknown;
       error?: { message?: string };
     };
-    if (msg.method === 'Runtime.exceptionThrown' && msg.params?.exceptionDetails) {
-      this.logs.push(`EXC: ${msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text ?? 'unknown'}`);
-    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
-      const text = (msg.params.args ?? []).map((a) => String(a.description ?? a.value ?? '')).join(' ');
-      this.logs.push(`CONSOLE_ERR: ${text}`);
-    }
+    recordBrowserLog(this.logs, msg.method, msg.params);
     if (typeof msg.id !== 'number') return;
     const entry = this.#pending.get(msg.id);
     if (!entry) return;
@@ -140,97 +141,6 @@ function findChromeBinary(): string | null {
   return candidates.find((p) => fs.existsSync(p)) ?? null;
 }
 
-function buildFixtureEntrySource(): string {
-  const p = (rel: string) => JSON.stringify(path.join(WEB_UI_SRC, rel));
-  return `
-import ${p('styles/tokens.css')};
-import ${p('styles/global.css')};
-import ${p('styles/mobileShell.css')};
-import ${p('features/chat/chat.css')};
-import ${p('features/chat/chatSearch.css')};
-import ${p('features/chat/conversationHeader.css')};
-import ${p('features/composer/composer.css')};
-import ${p('features/sidebar/sidebar.css')};
-import ${p('features/threads-cards/threadsCards.css')};
-import ${p('features/workspace-hub/workspaceHub.css')};
-import { createRoot } from 'react-dom/client';
-import { initUiI18n } from ${p('i18n/index.ts')};
-import { App } from ${p('App.tsx')};
-import { daemonStore } from ${p('store/daemonStore.ts')};
-import { toScopeKey } from ${p('types/index.ts')};
-
-window.__SEARCH_PROBE__ = {
-  selectConversation: (id) => daemonStore.selectConversation(id),
-  openThread: (cid, tid) => daemonStore.openThread(cid, tid),
-  setDraft: (cid, tid, text) => daemonStore.setDraft(cid, tid, text),
-  getDraft: (cid, tid) => daemonStore.getState().draftsByScope[toScopeKey(cid, tid ?? null)] ?? '',
-  setDaemonBaseUrl: (url) => daemonStore.setDaemonBaseUrl(url),
-  getSnapshot: () => {
-    const s = daemonStore.getState();
-    return {
-      activeNav: s.activeNav,
-      activeConversationId: s.activeConversationId,
-      activeThreadId: s.activeThreadId,
-      daemonBaseUrl: s.daemonBaseUrl,
-      connectionStatus: s.connectionStatus,
-      convCount: s.conversations.length,
-      loadedCount: s.activeConversationId ? (s.messagesByScope[toScopeKey(s.activeConversationId, s.activeThreadId)]?.length ?? 0) : 0,
-    };
-  },
-  getHighlightCounts: () => {
-    if (typeof CSS === 'undefined' || !CSS.highlights) return { all: 0, active: 0 };
-    return {
-      all: CSS.highlights.get('mbot-chat-search')?.size ?? 0,
-      active: CSS.highlights.get('mbot-chat-search-active')?.size ?? 0,
-    };
-  },
-  isMessageRevealedInStream: (msgId) => {
-    const el = document.querySelector('[data-message-id="' + msgId + '"]');
-    if (!el) return false;
-    const stream = el.closest('.mbot-chat-stream');
-    const er = el.getBoundingClientRect();
-    if (er.width <= 0 || er.height <= 0) return false;
-    if (!stream) return true;
-    const sr = stream.getBoundingClientRect();
-    return er.bottom > sr.top && er.top < sr.bottom;
-  },
-};
-
-initUiI18n();
-createRoot(document.getElementById('root')).render(<App />);
-window.__MBOT_READY__ = true;
-`;
-}
-
-async function compileFixtureBundle(tempDir: string): Promise<{ html: string; js: string; css: string }> {
-  const require = createRequire(import.meta.url);
-  const esbuild = require(path.join(WEB_UI_ROOT, 'node_modules/esbuild/lib/main.js')) as {
-    build: (opts: Record<string, unknown>) => Promise<void>;
-    stop?: () => Promise<void>;
-  };
-  const entryPath = path.join(tempDir, 'entry.tsx');
-  const outJs = path.join(tempDir, 'bundle.js');
-  const outCss = path.join(tempDir, 'bundle.css');
-  fs.writeFileSync(entryPath, buildFixtureEntrySource(), 'utf8');
-  try {
-    await esbuild.build({
-      entryPoints: [entryPath], bundle: true, format: 'esm', jsx: 'automatic',
-      outfile: outJs, nodePaths: [path.join(WEB_UI_ROOT, 'node_modules')],
-      define: { 'process.env.NODE_ENV': '"development"' },
-    });
-  } finally {
-    await esbuild.stop?.();
-  }
-  const html = [
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" />',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
-    '<link rel="stylesheet" href="/bundle.css" /></head><body><div id="root"></div>',
-    '<script>localStorage.setItem("mbot.daemonBaseUrl", window.location.origin);</script>',
-    '<script type="module" src="/bundle.js"></script></body></html>',
-  ].join('');
-  return { html, js: fs.readFileSync(outJs, 'utf8'), css: fs.readFileSync(outCss, 'utf8') };
-}
-
 interface FixtureMessage {
   id: string; rowId: number; streamSeq: number; conversationId: string;
   threadId: string | null; senderKind: 'user' | 'partner'; senderId: string;
@@ -297,14 +207,85 @@ function countOccurrences(haystackLower: string, needleLower: string): number {
   return count;
 }
 
-function startFixtureServer(bundle: { html: string; js: string; css: string }, mode: 'primary' | 'secondary') {
-  const data = buildServerDataset(mode);
-  const sseSockets = new Set<http.ServerResponse>();
+type FixtureBundle = Awaited<ReturnType<typeof compileFixtureBundle>>;
+type ServerDataset = ReturnType<typeof buildServerDataset>;
+
+function sendFixtureMetadata(reqUrl: URL, res: http.ServerResponse, data: ServerDataset) {
+  const thMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(reqUrl.pathname);
+  if (reqUrl.pathname.endsWith('/companion')) {
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'No companion snapshot' } }));
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'application/json' });
+  const send = (payload: unknown) => res.end(JSON.stringify({ ok: true, data: payload }));
+  if (thMatch) return send(data.threadsByConv[decodeURIComponent(thMatch[1])] ?? []);
+  const routes: Record<string, unknown> = {
+    '/api/health': { ok: true, latestSeq: 1, uptimeMs: 1 },
+    '/api/partners': [{ partnerId: 'alpha', name: 'Alpha', defaultHarness: 'agy', enabled: true }],
+    '/api/conversations': data.convs,
+    '/api/projects': { projects: [], defaultCreationRoot: '' },
+    '/api/settings': {},
+    '/api/engines/status': { engines: [] },
+    '/api/models/catalog': { models: [] },
+    '/api/imports/scan': { candidates: [] },
+    '/api/capabilities': { skills: [], mcpServers: [], tools: [] },
+  };
+  return send(routes[reqUrl.pathname] ?? []);
+}
+
+function sendHistoryPage(
+  reqUrl: URL, res: http.ServerResponse, convId: string, all: FixtureMessage[],
+  beforeRowRequests: Array<{ convId: string; beforeRowId: number }>,
+) {
+  const limit = Number(reqUrl.searchParams.get('limit') ?? '30');
+  const before = reqUrl.searchParams.get('beforeRowId');
+  if (before) beforeRowRequests.push({ convId, beforeRowId: Number(before) });
+  const filtered = before ? all.filter((m) => m.rowId < Number(before)) : all;
+  const slice = filtered.slice(Math.max(0, filtered.length - limit));
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, data: { messages: slice, hasMore: slice.length < filtered.length, oldestRowId: slice[0]?.rowId ?? null, newestRowId: slice[slice.length - 1]?.rowId ?? null } }));
+  return;
+}
+
+function createMessageHandler(data: ServerDataset) {
   const searchRequests: Array<{ convId: string; threadId: string | null; q: string }> = [];
   const beforeRowRequests: Array<{ convId: string; beforeRowId: number }> = [];
   let delayedSearchGate: (() => void) | null = null;
   let holdSlowStale = false;
+  async function respond(reqUrl: URL, res: http.ServerResponse, convId: string) {
+    const rawThread = reqUrl.searchParams.get('threadId');
+    const threadId = rawThread && rawThread.length > 0 ? rawThread : null;
+    const scopeKey = `${convId}::${threadId ?? 'root'}`;
+    const all = data.messagesByScope[scopeKey] ?? [];
+    const q = reqUrl.searchParams.get('q');
+    if (q !== null) {
+      searchRequests.push({ convId, threadId, q });
+      if (holdSlowStale && q === 'slow_stale_token') {
+        await new Promise<void>((r) => { delayedSearchGate = r; });
+      }
+      const trimmed = q.trim();
+      const needle = trimmed.toLowerCase();
+      const matches = trimmed
+        ? all.map((m) => ({ messageId: m.id, rowId: m.rowId, streamSeq: m.streamSeq, occurrenceCount: countOccurrences(m.content.toLowerCase(), needle) })).filter((m) => m.occurrenceCount > 0)
+        : [];
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, data: { query: trimmed, conversationId: convId, threadId, matches, totalOccurrences: matches.reduce((s, m) => s + m.occurrenceCount, 0) } }));
+      return;
+    }
+    sendHistoryPage(reqUrl, res, convId, all, beforeRowRequests);
+  }
+  return {
+    respond, searchRequests, beforeRowRequests,
+    enableSlowStale: () => { holdSlowStale = true; },
+    releaseSlowStale: () => { holdSlowStale = false; delayedSearchGate?.(); delayedSearchGate = null; },
+  };
+}
 
+function startFixtureServer(bundle: FixtureBundle, mode: 'primary' | 'secondary') {
+  const data = buildServerDataset(mode);
+  const sseSockets = new Set<http.ServerResponse>();
+  const { respond, searchRequests, beforeRowRequests, enableSlowStale, releaseSlowStale } = createMessageHandler(data);
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
     const origin = req.headers.origin;
@@ -322,60 +303,10 @@ function startFixtureServer(bundle: { html: string; js: string; css: string }, m
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       res.write(': ok\n\n'); sseSockets.add(res); req.on('close', () => sseSockets.delete(res)); return;
     }
-
     const msgMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(reqUrl.pathname);
-    if (msgMatch) {
-      const convId = decodeURIComponent(msgMatch[1]);
-      const rawThread = reqUrl.searchParams.get('threadId');
-      const threadId = rawThread && rawThread.length > 0 ? rawThread : null;
-      const scopeKey = `${convId}::${threadId ?? 'root'}`;
-      const all = data.messagesByScope[scopeKey] ?? [];
-      const q = reqUrl.searchParams.get('q');
-      if (q !== null) {
-        searchRequests.push({ convId, threadId, q });
-        if (holdSlowStale && q === 'slow_stale_token') {
-          await new Promise<void>((r) => { delayedSearchGate = r; });
-        }
-        const trimmed = q.trim();
-        const needle = trimmed.toLowerCase();
-        const matches = trimmed
-          ? all.map((m) => ({ messageId: m.id, rowId: m.rowId, streamSeq: m.streamSeq, occurrenceCount: countOccurrences(m.content.toLowerCase(), needle) })).filter((m) => m.occurrenceCount > 0)
-          : [];
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, data: { query: trimmed, conversationId: convId, threadId, matches, totalOccurrences: matches.reduce((s, m) => s + m.occurrenceCount, 0) } }));
-        return;
-      }
-      const limit = Number(reqUrl.searchParams.get('limit') ?? '30');
-      const before = reqUrl.searchParams.get('beforeRowId');
-      if (before) beforeRowRequests.push({ convId, beforeRowId: Number(before) });
-      const filtered = before ? all.filter((m) => m.rowId < Number(before)) : all;
-      const slice = filtered.slice(Math.max(0, filtered.length - limit));
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, data: { messages: slice, hasMore: slice.length < filtered.length, oldestRowId: slice[0]?.rowId ?? null, newestRowId: slice[slice.length - 1]?.rowId ?? null } }));
-      return;
-    }
-
-    const thMatch = /^\/api\/conversations\/([^/]+)\/threads$/.exec(reqUrl.pathname);
-    if (reqUrl.pathname.endsWith('/companion')) {
-      res.writeHead(404, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: { code: 'NOT_FOUND', message: 'No companion snapshot' } }));
-      return;
-    }
-    res.writeHead(200, { 'content-type': 'application/json' });
-    const send = (payload: unknown) => res.end(JSON.stringify({ ok: true, data: payload }));
-    if (reqUrl.pathname === '/api/health') return send({ ok: true, latestSeq: 1, uptimeMs: 1 });
-    if (reqUrl.pathname === '/api/partners') return send([{ partnerId: 'alpha', name: 'Alpha', defaultHarness: 'agy', enabled: true }]);
-    if (reqUrl.pathname === '/api/conversations') return send(data.convs);
-    if (reqUrl.pathname === '/api/projects') return send({ projects: [], defaultCreationRoot: '' });
-    if (thMatch) return send(data.threadsByConv[decodeURIComponent(thMatch[1])] ?? []);
-    if (reqUrl.pathname === '/api/settings') return send({});
-    if (reqUrl.pathname === '/api/engines/status') return send({ engines: [] });
-    if (reqUrl.pathname === '/api/models/catalog') return send({ models: [] });
-    if (reqUrl.pathname === '/api/imports/scan') return send({ candidates: [] });
-    if (reqUrl.pathname === '/api/capabilities') return send({ skills: [], mcpServers: [], tools: [] });
-    return send([]);
+    if (msgMatch) await respond(reqUrl, res, decodeURIComponent(msgMatch[1]));
+    else sendFixtureMetadata(reqUrl, res, data);
   });
-
   return new Promise<{
     baseUrl: string;
     searchRequests: typeof searchRequests;
@@ -391,8 +322,7 @@ function startFixtureServer(bundle: { html: string; js: string; css: string }, m
         baseUrl: `http://127.0.0.1:${port}`,
         searchRequests,
         beforeRowRequests,
-        enableSlowStale: () => { holdSlowStale = true; },
-        releaseSlowStale: () => { holdSlowStale = false; delayedSearchGate?.(); delayedSearchGate = null; },
+        enableSlowStale, releaseSlowStale,
         close: () => new Promise<void>((done) => { for (const s of sseSockets) s.end(); server.close(() => done()); }),
       });
     });
@@ -436,105 +366,110 @@ async function waitForCondition(fn: () => Promise<boolean>, label: string, timeo
   throw new Error(`Timed out waiting for: ${label}`);
 }
 
+async function checkGlobalSearch(cdp: CdpSession): Promise<void> {
+  await waitForCondition(() => cdp.evaluate<boolean>(
+    `Boolean(window.__MBOT_READY__) && window.__SEARCH_PROBE__.getSnapshot().convCount >= 2`), 'app bootstrapped');
+  await cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation(null)`);
+  await waitForCondition(() => cdp.evaluate<boolean>(`(() => {
+    const buttons = Array.from(document.querySelectorAll('.mbot-top-nav button.mbot-nav-row'));
+    const newIdx = buttons.findIndex((b) => b.querySelector('kbd')?.textContent === '⌘N');
+    const search = buttons[newIdx + 1];
+    return window.__SEARCH_PROBE__.getSnapshot().activeConversationId === null && newIdx >= 0
+      && search?.dataset.testid === 'sidebar-global-search' && !search.disabled
+      && search.querySelector('kbd')?.textContent === '⌘K';
+  })()`), 'enabled global search directly below New Chat on Home');
+  await cdp.clickSelector('[data-testid="sidebar-global-search"]');
+  await waitForCondition(() => cdp.evaluate<boolean>(`document.activeElement?.matches('.mbot-cmdk-search__input')`), 'palette focused');
+  await cdp.pressKey('Escape', 'Escape', 27);
+  await waitForCondition(() => cdp.evaluate<boolean>(`!document.querySelector('.mbot-cmdk-scrim')`), 'palette closed');
+}
+
+type FixtureServer = Awaited<ReturnType<typeof startFixtureServer>>;
+
+async function checkChatSearch(cdp: CdpSession, srv1: FixtureServer): Promise<void> {
+  await cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation('conv-main')`);
+  await waitForCondition(() => cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().loadedCount === 30`), '30 initial messages');
+  await cdp.evaluate(`window.__SEARCH_PROBE__.setDraft('conv-main', null, 'Keep my draft 测试草稿')`);
+  await cdp.pressKey('f', 'KeyF', 70, 2);
+  await waitForCondition(() => cdp.evaluate<boolean>(`document.activeElement?.dataset?.testid === 'chat-search-input'`), 'Ctrl+F opens search');
+
+  // Search CJK + literal punctuation, verify count 2 matches including unloaded row 3, step with Enter/Shift+Enter to unloaded row 3!
+  await cdp.setSearchInputText('远程解锁');
+  await waitForCondition(() => cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '').includes('/ 2')`), 'count shows 2 matches');
+  const hlLoaded = await cdp.evaluate<{ all: number; active: number }>(`window.__SEARCH_PROBE__.getHighlightCounts()`);
+  assert.ok(hlLoaded.active > 0, 'Active match should have CSS Custom Highlight');
+
+  // Step to the unloaded match (msg_main_3 at rowId=3) via Shift+Enter (modifiers=8)
+  await cdp.pressKey('Enter', 'Enter', 13, 8);
+  await waitForCondition(() => cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.isMessageRevealedInStream('msg_main_3')`), 'unloaded historical match msg_main_3 paginated & scrolled into view');
+  assert.ok(srv1.beforeRowRequests.some((r) => r.convId === 'conv-main'), 'Pagination request should have fired');
+
+  // Literal punctuation search (foo.bar() [ERROR])
+  await cdp.setSearchInputText('foo.bar() [ERROR]');
+  await waitForCondition(() => cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '').includes('/ 2')`), 'literal punctuation matches 2');
+  await cdp.pressKey('Enter', 'Enter', 13, 0);
+  await waitForCondition(() => cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getHighlightCounts().active > 0`), 'literal match highlighted');
+
+  // Draft must still be preserved!
+  const draftAfter = await cdp.evaluate<string>(`window.__SEARCH_PROBE__.getDraft('conv-main', null)`);
+  assert.equal(draftAfter, 'Keep my draft 测试草稿');
+
+  // Topic/Main isolation: Main search must NOT match thread-only token.
+  await cdp.setSearchInputText('话题专属关键词_TopicOnly');
+  await waitForCondition(() => cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '') === '无匹配'`), 'main chat isolates thread-only keyword');
+  await cdp.pressKey('Escape', 'Escape', 27);
+
+  // Open ThreadDrawer, focus inside it, Ctrl+F -> searches Topic ONLY; Escape closes search bar WITHOUT closing ThreadDrawer!
+  await cdp.evaluate(`window.__SEARCH_PROBE__.openThread('conv-main', 'thr-1')`);
+  await waitForCondition(() => cdp.evaluate<boolean>(`Boolean(document.querySelector('.mbot-thread-drawer [data-message-id="msg_thr_1"]'))`), 'thread drawer rendered');
+  await cdp.clickSelector('.mbot-thread-drawer [data-message-id="msg_thr_1"]');
+  await cdp.pressKey('f', 'KeyF', 70, 2);
+  await waitForCondition(() => cdp.evaluate<boolean>(`Boolean(document.querySelector('.mbot-thread-drawer [data-testid="chat-search-bar"]'))`), 'Ctrl+F inside ThreadDrawer opens thread search bar');
+  await cdp.setSearchInputText('话题专属关键词_TopicOnly');
+  await waitForCondition(() => cdp.evaluate<boolean>(`(document.querySelector('.mbot-thread-drawer [data-testid="chat-search-count"]')?.textContent || '') === '1 / 1'`), 'thread search finds 1 / 1');
+  await cdp.pressKey('Escape', 'Escape', 27);
+  await waitForCondition(() => cdp.evaluate<boolean>(`!document.querySelector('[data-testid="chat-search-bar"]') && Boolean(document.querySelector('.mbot-thread-drawer'))`), 'Escape closes thread search bar without closing drawer');
+}
+
+async function checkSearchIsolation(cdp: CdpSession, srv1: FixtureServer, srv2: FixtureServer): Promise<void> {
+  // Chat switch + stale response guard.
+  await cdp.pressKey('f', 'KeyF', 70, 2);
+  await waitForCondition(() => cdp.evaluate<boolean>(`Boolean(document.querySelector('[data-testid="chat-search-input"]'))`), 'reopen main search');
+  srv1.enableSlowStale();
+  await cdp.setSearchInputText('slow_stale_token');
+  await new Promise((r) => setTimeout(r, 140)); // allow debounced fetch to enter flight
+  await cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation('conv-other')`);
+  srv1.releaseSlowStale();
+  await waitForCondition(() => cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().activeConversationId === 'conv-other'`), 'switched to conv-other');
+  assert.equal(await cdp.evaluate<boolean>(`Boolean(document.querySelector('[data-testid="chat-search-bar"]'))`), false);
+
+  // Server isolation: switching to srv2 resets search state and queries srv2 only.
+  await cdp.evaluate(`window.__SEARCH_PROBE__.setDaemonBaseUrl(${JSON.stringify(srv2.baseUrl)})`);
+  await waitForCondition(() => cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().daemonBaseUrl === ${JSON.stringify(srv2.baseUrl)}`), 'switched to srv2');
+  await cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation('conv-srv2')`);
+  await waitForCondition(() => cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().loadedCount === 30`), 'srv2 conv loaded');
+  await cdp.pressKey('f', 'KeyF', 70, 2);
+  await waitForCondition(() => cdp.evaluate<boolean>(`Boolean(document.querySelector('[data-testid="chat-search-input"]'))`), 'open search on srv2');
+  await cdp.setSearchInputText('unique_s2');
+  await waitForCondition(() => cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '') === '1 / 1'`), 'srv2 search matches 1 / 1');
+  await waitForCondition(() => cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.isMessageRevealedInStream('msg_s2_2')`), 'srv2 unloaded match revealed');
+  assert.ok(srv2.searchRequests.some((r) => r.convId === 'conv-srv2' && r.q === 'unique_s2'));
+  assert.deepEqual(cdp.logs, [], `Unexpected browser console/runtime errors: ${cdp.logs.join('; ')}`);
+}
+
 const HAS_CHROME = Boolean(findChromeBinary());
 
 describe('E-382 real browser full-history chat search E2E', { skip: !HAS_CHROME }, () => {
-  it('verifies sidebar entry, Ctrl+F, Enter/Shift+Enter, Escape, CJK/literal unloaded history scroll, drafts & isolation', async () => {
+  it('verifies global sidebar search, Ctrl+F, Enter/Shift+Enter, Escape, CJK/literal unloaded history scroll, drafts & isolation', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-e382-bundle-'));
     const bundle = await compileFixtureBundle(tempDir);
     const srv1 = await startFixtureServer(bundle, 'primary');
     const srv2 = await startFixtureServer(bundle, 'secondary');
     const browser = await launchChrome(srv1.baseUrl);
     try {
-      await waitForCondition(() => browser.cdp.evaluate<boolean>('Boolean(window.__MBOT_READY__) && Boolean(document.querySelector(\'[data-testid="sidebar-find-in-chat"]\')) && window.__SEARCH_PROBE__.getSnapshot().convCount >= 2'), 'app bootstrapped');
-
-      // 1. Sidebar entry exists directly below New Chat and is disabled when on Home (no active chat).
-      await browser.cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation(null)`);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().activeConversationId === null && Boolean(document.querySelector('[data-testid="sidebar-find-in-chat"][disabled]'))`), 'home activeConversationId null');
-      const sidebarCheckHome = await browser.cdp.evaluate<{ ok: boolean; disabled: boolean; labels: string[] }>(`(() => {
-        const nav = document.querySelector('.mbot-top-nav');
-        const buttons = Array.from(nav?.querySelectorAll('button.mbot-nav-row') ?? []);
-        const newIdx = buttons.findIndex((b) => (b.textContent || '').includes('新建对话') || (b.textContent || '').includes('New Chat'));
-        const findIdx = buttons.findIndex((b) => b.dataset.testid === 'sidebar-find-in-chat');
-        return { ok: newIdx >= 0 && findIdx === newIdx + 1, disabled: Boolean(buttons[findIdx]?.disabled), labels: buttons.map((b) => b.textContent || '') };
-      })()`);
-      assert.equal(sidebarCheckHome.ok, true, `Unexpected sidebar nav buttons: ${JSON.stringify(sidebarCheckHome)}`);
-      assert.equal(sidebarCheckHome.disabled, true);
-
-      // 2. Select conv-main, preserve a composer draft, click Sidebar Find in Chat -> opens & focuses search input.
-      await browser.cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation('conv-main')`);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().loadedCount === 30`), '30 initial messages');
-      await browser.cdp.evaluate(`window.__SEARCH_PROBE__.setDraft('conv-main', null, 'Keep my draft 测试草稿')`);
-
-      await browser.cdp.clickSelector('[data-testid="sidebar-find-in-chat"]');
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`document.activeElement?.dataset?.testid === 'chat-search-input'`), 'sidebar click opens & focuses search');
-
-      // 3. Escape closes bar, Ctrl+F re-opens bar on desktop web chat.
-      await browser.cdp.pressKey('Escape', 'Escape', 27);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`!document.querySelector('[data-testid="chat-search-bar"]')`), 'Escape closes search');
-      await browser.cdp.pressKey('f', 'KeyF', 70, 2); // Ctrl+F (modifiers=2)
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`document.activeElement?.dataset?.testid === 'chat-search-input'`), 'Ctrl+F opens search');
-
-      // 4. Search CJK + literal punctuation, verify count 2 matches including unloaded row 3, step with Enter/Shift+Enter to unloaded row 3!
-      await browser.cdp.setSearchInputText('远程解锁');
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '').includes('/ 2')`), 'count shows 2 matches');
-      const hlLoaded = await browser.cdp.evaluate<{ all: number; active: number }>(`window.__SEARCH_PROBE__.getHighlightCounts()`);
-      assert.ok(hlLoaded.active > 0, 'Active match should have CSS Custom Highlight');
-
-      // Step to the unloaded match (msg_main_3 at rowId=3) via Shift+Enter (modifiers=8)
-      await browser.cdp.pressKey('Enter', 'Enter', 13, 8);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.isMessageRevealedInStream('msg_main_3')`), 'unloaded historical match msg_main_3 paginated & scrolled into view');
-      assert.ok(srv1.beforeRowRequests.some((r) => r.convId === 'conv-main'), 'Pagination request should have fired');
-
-      // Literal punctuation search (foo.bar() [ERROR])
-      await browser.cdp.setSearchInputText('foo.bar() [ERROR]');
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '').includes('/ 2')`), 'literal punctuation matches 2');
-      await browser.cdp.pressKey('Enter', 'Enter', 13, 0);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getHighlightCounts().active > 0`), 'literal match highlighted');
-
-      // Draft must still be preserved!
-      const draftAfter = await browser.cdp.evaluate<string>(`window.__SEARCH_PROBE__.getDraft('conv-main', null)`);
-      assert.equal(draftAfter, 'Keep my draft 测试草稿');
-
-      // 5. Topic/Main isolation: Main search must NOT match thread-only token.
-      await browser.cdp.setSearchInputText('话题专属关键词_TopicOnly');
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '') === '无匹配'`), 'main chat isolates thread-only keyword');
-      await browser.cdp.pressKey('Escape', 'Escape', 27);
-
-      // Open ThreadDrawer, focus inside it, Ctrl+F -> searches Topic ONLY; Escape closes search bar WITHOUT closing ThreadDrawer!
-      await browser.cdp.evaluate(`window.__SEARCH_PROBE__.openThread('conv-main', 'thr-1')`);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`Boolean(document.querySelector('.mbot-thread-drawer [data-message-id="msg_thr_1"]'))`), 'thread drawer rendered');
-      await browser.cdp.clickSelector('.mbot-thread-drawer [data-message-id="msg_thr_1"]');
-      await browser.cdp.pressKey('f', 'KeyF', 70, 2);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`Boolean(document.querySelector('.mbot-thread-drawer [data-testid="chat-search-bar"]'))`), 'Ctrl+F inside ThreadDrawer opens thread search bar');
-      await browser.cdp.setSearchInputText('话题专属关键词_TopicOnly');
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`(document.querySelector('.mbot-thread-drawer [data-testid="chat-search-count"]')?.textContent || '') === '1 / 1'`), 'thread search finds 1 / 1');
-      await browser.cdp.pressKey('Escape', 'Escape', 27);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`!document.querySelector('[data-testid="chat-search-bar"]') && Boolean(document.querySelector('.mbot-thread-drawer'))`), 'Escape closes thread search bar without closing drawer');
-
-      // 6. Chat switch + stale response guard.
-      await browser.cdp.pressKey('f', 'KeyF', 70, 2);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`Boolean(document.querySelector('[data-testid="chat-search-input"]'))`), 'reopen main search');
-      srv1.enableSlowStale();
-      await browser.cdp.setSearchInputText('slow_stale_token');
-      await new Promise((r) => setTimeout(r, 140)); // allow debounced fetch to enter flight
-      await browser.cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation('conv-other')`);
-      srv1.releaseSlowStale();
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().activeConversationId === 'conv-other'`), 'switched to conv-other');
-      assert.equal(await browser.cdp.evaluate<boolean>(`Boolean(document.querySelector('[data-testid="chat-search-bar"]'))`), false);
-
-      // 7. Server isolation: switching to srv2 resets search state and queries srv2 only.
-      await browser.cdp.evaluate(`window.__SEARCH_PROBE__.setDaemonBaseUrl(${JSON.stringify(srv2.baseUrl)})`);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().daemonBaseUrl === ${JSON.stringify(srv2.baseUrl)}`), 'switched to srv2');
-      await browser.cdp.evaluate(`window.__SEARCH_PROBE__.selectConversation('conv-srv2')`);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.getSnapshot().loadedCount === 30`), 'srv2 conv loaded');
-      await browser.cdp.pressKey('f', 'KeyF', 70, 2);
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`Boolean(document.querySelector('[data-testid="chat-search-input"]'))`), 'open search on srv2');
-      await browser.cdp.setSearchInputText('unique_s2');
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`(document.querySelector('[data-testid="chat-search-count"]')?.textContent || '') === '1 / 1'`), 'srv2 search matches 1 / 1');
-      await waitForCondition(() => browser.cdp.evaluate<boolean>(`window.__SEARCH_PROBE__.isMessageRevealedInStream('msg_s2_2')`), 'srv2 unloaded match revealed');
-      assert.ok(srv2.searchRequests.some((r) => r.convId === 'conv-srv2' && r.q === 'unique_s2'));
-      assert.deepEqual(browser.cdp.logs, [], `Unexpected browser console/runtime errors: ${browser.cdp.logs.join('; ')}`);
+      await checkGlobalSearch(browser.cdp);
+      await checkChatSearch(browser.cdp, srv1);
+      await checkSearchIsolation(browser.cdp, srv1, srv2);
     } finally {
       browser.cdp.close();
       browser.proc.kill('SIGKILL');

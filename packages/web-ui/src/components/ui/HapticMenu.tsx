@@ -49,13 +49,9 @@ function useGestureGuards(press: HapticLongPress, active: boolean) {
     const second = (e: PointerEvent) => {
       if (press.pointerId !== undefined && e.pointerId !== press.pointerId) cancel();
     };
-    const preventPan = (e: TouchEvent) => {
-      if (press.isOpen && press.pointerId !== undefined && e.cancelable) e.preventDefault();
-    };
     const listeners = new AbortController();
     const options = { capture: true, signal: listeners.signal };
     document.addEventListener('pointerdown', second, options);
-    document.addEventListener('touchmove', preventPan, { ...options, passive: false });
     document.addEventListener('keydown', escape, options);
     window.addEventListener('blur', cancel, options);
     return () => listeners.abort();
@@ -81,7 +77,7 @@ export function useHapticMenu(enabled: boolean, canOpen?: () => boolean) {
     if (!enabled) return;
     press.down(event);
     if (press.pointerId === undefined) return;
-    anchor.current = { element: event.currentTarget, y: event.clientY };
+    anchor.current = { element: event.currentTarget, x: event.clientX, y: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function onPointerMove(event: ReactPointerEvent<HTMLElement>) {
@@ -101,7 +97,8 @@ export function useHapticMenu(enabled: boolean, canOpen?: () => boolean) {
   }
   function openAt(element: HTMLElement) {
     if (!enabled) return;
-    anchor.current = { element, y: element.getBoundingClientRect().top };
+    const rect = element.getBoundingClientRect();
+    anchor.current = { element, x: rect.left + rect.width / 2, y: rect.top };
     press.open();
   }
   return { state, panel, anchor, press, openAt,
@@ -127,9 +124,30 @@ function useMenuPosition(menu: BoundMenu, kind: 'send' | 'message') {
   }, [panel, anchor, kind]);
 }
 
+let openLayers = 0;
+
+export function lockHapticBackground() {
+  const root = document.documentElement;
+  openLayers += 1;
+  root.setAttribute('data-haptic-open', 'true');
+  const blockOutside = (event: Event) => {
+    if (event.target instanceof Element && event.target.closest('.mbot-haptic-panel')) return;
+    if (event.cancelable) event.preventDefault();
+  };
+  const options = { capture: true, passive: false };
+  document.addEventListener('touchmove', blockOutside, options);
+  document.addEventListener('wheel', blockOutside, options);
+  return () => {
+    document.removeEventListener('touchmove', blockOutside, options);
+    document.removeEventListener('wheel', blockOutside, options);
+    if (--openLayers === 0) root.removeAttribute('data-haptic-open');
+  };
+}
+
 export function HapticLayer({ menu, kind, children }: {
   menu: BoundMenu; kind: 'send' | 'message'; children: ReactNode;
 }) {
+  useLayoutEffect(lockHapticBackground, []);
   useMenuPosition(menu, kind);
   const { panel, state, press } = menu;
   useLayoutEffect(() => {
@@ -138,7 +156,7 @@ export function HapticLayer({ menu, kind, children }: {
     });
   }, [panel, state.activeItemId]);
   return createPortal(
-    <div className="mbot-haptic-layer">
+    <div className="mbot-haptic-layer" data-kind={kind} data-swipe-ignore="true">
       <div className="mbot-haptic-mask" aria-hidden="true" onClick={() => press.cancel()} />
       <div className="mbot-haptic-viewport">
         <div ref={panel} className="mbot-haptic-panel" onClick={(event) => {

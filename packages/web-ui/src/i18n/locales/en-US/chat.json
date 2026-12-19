@@ -238,6 +238,9 @@
     "closeAria": "Close search"
   },
   "message": {
+    "selectText": "Select text",
+    "selectingHint": "Select text",
+    "doneSelecting": "Done",
     "excerptFallback": "Execution trajectory",
     "newThreadTitle": "New Thread",
     "copiedMbotLink": "Copied mbot:// link",

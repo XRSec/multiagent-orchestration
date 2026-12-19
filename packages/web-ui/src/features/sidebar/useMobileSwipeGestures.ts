@@ -1,7 +1,7 @@
 /**
  * Purpose: Pure gesture classifiers and passive window touch listener hook for mobile drawer swipe-open/close UX.
  * Context: Guards Android 0-20px edge-back zone and horizontal code/table/diff scrollers while driving --mbot-mobile-drawer-drag-x.
- * Exports/Usage: Export shouldIgnoreSwipeTarget, evaluateSwipeGesture, useMobileSwipeGestures.
+ * Exports/Usage: Export target and UI guards, evaluateSwipeGesture and useMobileSwipeGestures.
  * Prerequisites: React 19, Node >= 22.18.0 (erasableSyntaxOnly: true).
  */
 import { useEffect, useRef } from 'react';
@@ -39,10 +39,11 @@ interface ElementLike {
   hasAttribute?: (name: string) => boolean;
 }
 
-const SWIPE_IGNORE_SELECTOR =
+const SWIPE_BLOCKING_UI = '.mbot-msg-bubble--selecting, .mbot-haptic-layer';
+const SWIPE_IGNORE_SELECTOR = SWIPE_BLOCKING_UI + ', ' +
   '.mbot-md__code-pre, .mbot-md__table-wrap, .mbot-diff-file, [class*="mbot-diff-"], [data-swipe-ignore], input, textarea, select';
 
-const IGNORE_CLASS_MARKERS = ['mbot-md__code-pre', 'mbot-md__table-wrap', 'mbot-diff-'];
+const IGNORE_CLASS_MARKERS = ['mbot-md__code-pre', 'mbot-md__table-wrap', 'mbot-diff-', 'mbot-msg-bubble--selecting', 'mbot-haptic-layer'];
 const FORM_INPUT_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const DRAG_CSS_VAR = '--mbot-mobile-drawer-drag-x';
 const DRAG_ATTR = 'data-mobile-drawer-dragging';
@@ -68,6 +69,11 @@ function isHorizontallyScrollableNode(el: ElementLike): boolean {
   if (el.scrollWidth <= el.clientWidth + 4) return false;
   const overflowX = readComputedOverflowX(el);
   return overflowX === 'auto' || overflowX === 'scroll';
+}
+
+export function isMobileSwipeBlockedByUi(): boolean {
+  if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) return true;
+  return typeof document !== 'undefined' && Boolean(document.querySelector(SWIPE_BLOCKING_UI));
 }
 
 export function shouldIgnoreSwipeTarget(target: EventTarget | null): boolean {
@@ -118,18 +124,19 @@ function dispatchSwipeOutcome(outcome: SwipeGestureOutcome, cur: UseMobileSwipeG
   else if (outcome === 'close-right') cur.onCloseRightDrawer();
 }
 
-function attachMobileSwipeListeners(latestRef: { current: UseMobileSwipeGesturesParams }): () => void {
+export function attachMobileSwipeListeners(latestRef: { current: UseMobileSwipeGesturesParams }): () => void {
   const track = { active: false, startX: 0, startY: 0, lastX: 0, lastY: 0, ignored: false, axis: 'none' as 'none' | 'h' | 'v' };
   const resetTrack = (): void => { track.active = false; track.axis = 'none'; setDrawerDragOffset(null); };
   const onStart = (e: TouchEvent): void => {
-    if (e.touches.length !== 1) { resetTrack(); return; }
+    if (e.touches.length !== 1 || isMobileSwipeBlockedByUi()) return resetTrack();
     const touch = e.touches[0];
     track.active = true; track.startX = touch.clientX; track.startY = touch.clientY;
     track.lastX = touch.clientX; track.lastY = touch.clientY;
     track.ignored = shouldIgnoreSwipeTarget(e.target); track.axis = 'none';
   };
   const onMove = (e: TouchEvent): void => {
-    if (!track.active || track.ignored || e.touches.length !== 1) return;
+    if (!track.active || track.ignored) return;
+    if (e.touches.length !== 1 || isMobileSwipeBlockedByUi()) return resetTrack();
     const touch = e.touches[0];
     track.lastX = touch.clientX; track.lastY = touch.clientY;
     const dx = touch.clientX - track.startX, dy = touch.clientY - track.startY;
@@ -141,6 +148,7 @@ function attachMobileSwipeListeners(latestRef: { current: UseMobileSwipeGestures
   };
   const onEnd = (): void => {
     if (!track.active) return;
+    if (isMobileSwipeBlockedByUi()) return resetTrack();
     const cur = latestRef.current;
     const outcome = track.axis === 'v' ? null : evaluateSwipeGesture({
       startX: track.startX, dx: track.lastX - track.startX, dy: track.lastY - track.startY,

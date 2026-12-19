@@ -316,16 +316,17 @@ export class MbotDaemonService implements DaemonServiceFacade {
     return createBrokerReconnectWatchdog({
       getClient: () => this.sessionPool.brokerClient,
       connect: () => connectBrokerClient({ stateDir: this.sessionPool.stateDir, brokerCliPath: options.brokerCliPath, brokerEnv: options.brokerEnv }),
-      reconcile: async () => (await this.sessionPool.reconcileBrokerSessions()) + (await this.#reconcilePostBrokerState()),
+      reconcile: () => this.callbackService.duringRecovery(() => this.#reconcileBrokerState()),
     });
   }
 
-  async #reconcilePostBrokerState(): Promise<number> {
+  async #reconcileBrokerState(): Promise<number> {
+    const sessions = await this.sessionPool.reconcileBrokerSessions();
     await this.pendingQueueRecovery.recoverPendingQueues();
     await this.coordinator.recoverPendingGroupWakes();
     const harnesses = this.sessionPool.isBrokerBacked ? await this.managedHarnessManager.reconcileRunningHarnesses() : 0;
     await this.harnessCompletionWake.sweepPendingNotifications();
-    return harnesses;
+    return sessions + harnesses;
   }
 
   #initIdleReleaseWatcher(options: MbotDaemonServiceOptions): IdleReleaseWatcher {
@@ -466,10 +467,9 @@ export class MbotDaemonService implements DaemonServiceFacade {
   handleRuntimeMcpHttpRequest(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> { return this.sessionPool.runtimeMcpHost.handleExternalHttpRequest(req, res, token); }
 
   async reconcileBrokerSessions(): Promise<number> {
-    const count = await this.sessionPool.reconcileBrokerSessions();
-    const harnessCount = await this.#reconcilePostBrokerState();
+    const count = await this.callbackService.duringRecovery(() => this.#reconcileBrokerState());
     this.#brokerWatchdog?.start();
-    return count + harnessCount;
+    return count;
   }
 
   scanImports(): ImportCandidateSummary[] { return this.coordinator.scanImports(); }

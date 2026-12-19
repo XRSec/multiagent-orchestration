@@ -1,17 +1,16 @@
 /**
- * Purpose: Decluttered vertical SidebarTopNav rendering New Chat, Find in Chat, Partners Hub, and opt-in sidebarShortcuts.
- * Context: Cmd+K remains unified in CommandPaletteDialog while active-chat full-history find lives directly below New Chat.
- * Exports/Usage: Export SidebarTopNav and SidebarTopNavProps.
- * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../chat/chatFindBus.ts, ./SidebarFooterBar.tsx.
+ * Purpose: Render New Chat, global search, Partners Hub, and optional sidebar shortcuts.
+ * Context: Global search opens CommandPaletteDialog on every page, including Home.
+ * Exports/Usage: Export SidebarTopNav, SidebarTopNavProps, and requestOpenCommandPalette.
+ * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./SidebarFooterBar.tsx.
  */
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Blocks, CirclePlus, Clock, Download, Search, type LucideIcon } from 'lucide-react';
 import { i18n } from '../../i18n/index.ts';
 import { CountBadge } from '../../components/ui/index.ts';
-import { toScopeKey, type SidebarShortcutsConfig, type WorkbenchNavTab } from '../../types/index.ts';
+import type { SidebarShortcutsConfig, WorkbenchNavTab } from '../../types/index.ts';
 import { AttentionInboxButton } from '../attention/index.ts';
-import { requestOpenChatFind } from '../chat/chatFindBus.ts';
 import { resolveVisibleSidebarShortcuts } from './SidebarFooterBar.tsx';
 
 export interface SidebarTopNavProps {
@@ -22,7 +21,7 @@ export interface SidebarTopNavProps {
   shortcuts?: SidebarShortcutsConfig;
   searchOpenSignal?: number;
   onNewCollaboration: () => void;
-  onFindInChat?: () => void;
+  onOpenCommandPalette?: () => void;
   onSearchQueryChange?: (query: string) => void;
   onOpenImportModal: () => void;
   onSelectNav: (tab: WorkbenchNavTab) => void;
@@ -34,7 +33,6 @@ interface NavRowSpec {
   icon: LucideIcon;
   active: boolean;
   shortcutHint?: string;
-  disabled?: boolean;
   testId?: string;
   badgeCount?: number;
   badgeLabel?: string;
@@ -51,7 +49,6 @@ function NavActionRow({ row }: { row: NavRowSpec }) {
       className={classes}
       aria-label={row.label}
       aria-current={row.active ? 'page' : undefined}
-      disabled={row.disabled}
       data-testid={row.testId}
       onClick={row.onClick}
     >
@@ -92,7 +89,11 @@ function buildOptionalShortcutRows(props: SidebarTopNavProps): NavRowSpec[] {
   return candidates.filter((row) => visible.has(row.id as 'import-sessions' | 'routines'));
 }
 
-function buildPrimaryNavRows(props: SidebarTopNavProps): { newChatRow: NavRowSpec; findInChatRow: NavRowSpec; hubRow: NavRowSpec } {
+export function requestOpenCommandPalette(): void {
+  window.dispatchEvent(new CustomEvent('mbot:open-command-palette'));
+}
+
+function buildPrimaryNavRows(props: SidebarTopNavProps): { newChatRow: NavRowSpec; globalSearchRow: NavRowSpec; hubRow: NavRowSpec } {
   const newChatRow: NavRowSpec = {
     id: 'new-collab',
     label: i18n.t('sidebar:topNav.newChat'),
@@ -101,19 +102,14 @@ function buildPrimaryNavRows(props: SidebarTopNavProps): { newChatRow: NavRowSpe
     shortcutHint: '⌘N',
     onClick: props.onNewCollaboration,
   };
-  const findInChatRow: NavRowSpec = {
-    id: 'find-in-chat',
-    label: i18n.t('sidebar:topNav.findInChat'),
+  const globalSearchRow: NavRowSpec = {
+    id: 'global-search',
+    label: i18n.t('sidebar:inlineSearch.triggerText'),
     icon: Search,
     active: false,
-    shortcutHint: '⌘F',
-    disabled: props.activeConversationId === null,
-    testId: 'sidebar-find-in-chat',
-    onClick: () => {
-      if (!props.activeConversationId) return;
-      if (props.onFindInChat) props.onFindInChat();
-      else requestOpenChatFind(toScopeKey(props.activeConversationId, null));
-    },
+    shortcutHint: '⌘K',
+    testId: 'sidebar-global-search',
+    onClick: props.onOpenCommandPalette ?? requestOpenCommandPalette,
   };
   const hubRow: NavRowSpec = {
     id: 'partners-hub',
@@ -122,7 +118,7 @@ function buildPrimaryNavRows(props: SidebarTopNavProps): { newChatRow: NavRowSpe
     active: props.activeNav === 'settings' || props.activeNav === 'partners',
     onClick: () => props.onSelectNav('partners'),
   };
-  return { newChatRow, findInChatRow, hubRow };
+  return { newChatRow, globalSearchRow, hubRow };
 }
 
 export function SidebarTopNav(props: SidebarTopNavProps) {
@@ -130,17 +126,17 @@ export function SidebarTopNav(props: SidebarTopNavProps) {
   const { searchOpenSignal = 0 } = props;
   useEffect(() => {
     if (searchOpenSignal > 0 && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mbot:open-command-palette'));
+      requestOpenCommandPalette();
     }
   }, [searchOpenSignal]);
 
-  const { newChatRow, findInChatRow, hubRow } = buildPrimaryNavRows(props);
+  const { newChatRow, globalSearchRow, hubRow } = buildPrimaryNavRows(props);
   const shortcutRows = buildOptionalShortcutRows(props);
 
   return (
     <nav className="mbot-top-nav" aria-label={t('topNav.navAria')}>
       <NavActionRow row={newChatRow} />
-      <NavActionRow row={findInChatRow} />
+      <NavActionRow row={globalSearchRow} />
       <NavActionRow row={hubRow} />
       <AttentionInboxButton />
       {shortcutRows.map((row) => (

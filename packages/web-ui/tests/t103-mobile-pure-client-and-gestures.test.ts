@@ -19,7 +19,7 @@ import {
   parsePairLinkInput,
 } from '../src/utils/clientCapabilities.ts';
 import { connectWithPairLink } from '../src/features/settings/remote/remoteServersModel.ts';
-import { evaluateSwipeGesture, shouldIgnoreSwipeTarget } from '../src/features/sidebar/useMobileSwipeGestures.ts';
+import { attachMobileSwipeListeners, evaluateSwipeGesture, isMobileSwipeBlockedByUi, shouldIgnoreSwipeTarget } from '../src/features/sidebar/useMobileSwipeGestures.ts';
 import { resolveTopMobileLayer } from '../src/features/sidebar/useMobileBackStack.ts';
 import { daemonStore } from '../src/store/daemonStore.ts';
 import {
@@ -339,6 +339,60 @@ describe('T103 Pillar 3: Swipe gesture classifiers & layered back-stack priority
       true,
     );
     assert.equal(shouldIgnoreSwipeTarget({ tagName: 'P', className: 'mbot-msg-text' } as unknown as EventTarget), false);
+  });
+
+  it('blocks selection and Haptic ancestors even without DOM closest support', () => {
+    for (const className of ['mbot-msg-bubble--selecting', 'mbot-haptic-layer']) {
+      const parentElement = { className };
+      assert.equal(shouldIgnoreSwipeTarget({ parentElement } as unknown as EventTarget), true);
+      const closest = (selector: string) => selector.includes(`.${className}`) ? parentElement : null;
+      assert.equal(shouldIgnoreSwipeTarget({ closest } as unknown as EventTarget), true);
+    }
+  });
+
+  it('blocks both drawers on native selection and resets any drag already in progress', (t) => {
+    let selected = '  ', activeClass = '';
+    const win = Object.assign(new EventTarget(), { getSelection: () => ({ toString: () => selected }) });
+    const vars = new Map<string, string>();
+    const style = { setProperty: (key: string, v: string) => vars.set(key, v), removeProperty: (key: string) => vars.delete(key) };
+    const doc = {
+      querySelector: (selector: string) => activeClass && selector.includes(activeClass) ? {} : null,
+      documentElement: { style, setAttribute: style.setProperty, removeAttribute: style.removeProperty },
+    };
+    for (const [name, value] of Object.entries({ window: win, document: doc })) {
+      const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+      Object.defineProperty(globalThis, name, { value, configurable: true });
+      t.after(() => {
+        if (previous) Object.defineProperty(globalThis, name, previous);
+        else Reflect.deleteProperty(globalThis, name);
+      });
+    }
+    const actions: string[] = [];
+    const current = { isMobile: true, isSettingsOpen: false, mobileSidebarOpen: false, rightDrawerOpen: false,
+      onOpenLeftSidebar: () => actions.push('open'), onCloseLeftSidebar: () => actions.push('left'), onCloseRightDrawer: () => actions.push('right') };
+    const detach = attachMobileSwipeListeners({ current });
+    const touch = (type: string, clientX = 40) => win.dispatchEvent(Object.assign(new Event(type), { touches: [{ clientX, clientY: 20 }] }));
+    try {
+      assert.equal(isMobileSwipeBlockedByUi(), false);
+      for (const cls of ['.mbot-msg-bubble--selecting', '.mbot-haptic-layer']) {
+        activeClass = cls;
+        assert.equal(isMobileSwipeBlockedByUi(), true);
+        touch('touchstart'); activeClass = ''; touch('touchmove', 125); touch('touchend');
+        touch('touchstart'); touch('touchmove', 125);
+        assert.equal(vars.get('--mbot-mobile-drawer-drag-x'), '85px');
+        activeClass = cls; touch('touchmove', 130);
+        assert.equal(vars.size, 0);
+        activeClass = ''; touch('touchend');
+      }
+      current.rightDrawerOpen = true;
+      selected = ' native selection ';
+      assert.equal(isMobileSwipeBlockedByUi(), true);
+      touch('touchstart'); selected = ''; touch('touchmove', 130); touch('touchend');
+      touch('touchstart'); touch('touchmove', 130); selected = 'handle'; touch('touchend');
+      assert.deepEqual(actions, []);
+      selected = ''; touch('touchstart'); touch('touchmove', 130); touch('touchend');
+      assert.deepEqual(actions, ['right']);
+    } finally { detach(); }
   });
 
   it('resolves layered mobile back-stack priority in exact order: file-viewer -> right-drawer -> left-drawer -> settings', () => {

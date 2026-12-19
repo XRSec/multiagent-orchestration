@@ -20,6 +20,7 @@ import {
   type FormatCallbackDeps,
   type FormattedCallbackPayload,
 } from './callback-formatter.ts';
+import { annotateCallbackPayload } from './callback-coalesce.ts';
 import type { CallbackStore } from './callback-store.ts';
 import { normalizeCallbackSettings, resolveTargetForRequest } from './callback-targets.ts';
 
@@ -89,15 +90,8 @@ export async function executeRetryCallbackDelivery(
   if (!resolved.ok) {
     throw Object.assign(new Error(resolved.warning), { status: 400, code: 'INVALID_CALLBACK_CHANNEL' });
   }
-  const payload = buildRetryPayload(deps, cb, delivery);
+  const ids = deps.callbackStore.listDeliveryMembers(delivery);
+  const payload = annotateCallbackPayload(buildRetryPayload(deps, cb, delivery), ids);
   const outcome = await deps.dispatcher.deliverOnce(resolved.target, payload);
-  const attempts = delivery.attempts + 1;
-  const nextStatus = outcome.ok ? 'delivered' : 'failed';
-  if (cb) deps.callbackStore.markCallbackSettled(cb.id, nextStatus, attempts, outcome.errorMessage);
-  return deps.callbackStore.updateDelivery(delivery.id, {
-    status: nextStatus,
-    responsePreview: outcome.responsePreview,
-    errorMessage: outcome.errorMessage,
-    attempts,
-  });
+  return deps.callbackStore.settleDelivery(delivery.id, ids, { ...outcome, attempts: delivery.attempts + 1 });
 }

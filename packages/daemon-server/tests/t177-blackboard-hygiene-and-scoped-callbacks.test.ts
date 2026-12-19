@@ -619,18 +619,25 @@ describe('Track T177 (A-128): Blackboard guards, parent sync & scoped callbacks'
       },
     });
 
-    await waitFor(() => hook.deliveries.length === 3, 4000, 'first 3 callbacks delivered');
-    await sleep(100);
-    assert.equal(hook.deliveries.length, 3);
-    const labelsAfterWave2 = hook.deliveries.map((d) => d.body.label).sort();
-    assert.deepEqual(labelsAfterWave2, ['unscoped', 'wave-1-only', 'wave-2-only']);
+    const callbacks = new CallbackStore(service.store.db);
+    const readyIds = [postUnscoped, postWave1, postWave2].map((post) => post.callbackRegistration!.callbackId!);
+    const combinedId = postCombined.callbackRegistration!.callbackId!;
+    await waitFor(() => readyIds.every((id) => callbacks.getCallback(id)?.status === 'delivered'), 4000, 'three ready callbacks settled');
+    assert.equal(hook.deliveries.length, 1);
+    const { label, summary } = hook.deliveries[0].body;
+    assert.equal(label, 'wave-2-only');
+    assert.ok(String(summary).includes(`Coalesced: 3 callbacks (${readyIds.join(', ')})`));
+    assert.ok(!String(summary).includes(combinedId));
+    assert.equal(callbacks.getCallback(combinedId)?.status, 'pending');
 
     // Now mark A-1 done -> workflow_updated fires -> combined-a1-w2 callback claims & delivers!
     service.workflowBlackboard.patchConversationAffairs(conv.id, [
       { action: 'DONE', affairKey: 'A-1', outcome: 'Wave 2 deliverable verified' },
     ]);
 
-    await waitFor(() => hook.deliveries.length === 4, 4000, 'combined scoped callback delivered');
-    assert.equal(hook.deliveries[3]?.body.label, 'combined-a1-w2');
+    await waitFor(() => callbacks.getCallback(combinedId)?.status === 'delivered', 4000, 'combined scoped callback delivered');
+    assert.equal(hook.deliveries.length, 2);
+    assert.equal(hook.deliveries[1]?.body.label, 'combined-a1-w2');
+    assert.doesNotMatch(String(hook.deliveries[1]?.body.summary), /Coalesced:/);
   });
 });
