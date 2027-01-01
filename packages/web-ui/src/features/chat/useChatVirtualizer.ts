@@ -4,8 +4,9 @@
  * Exports/Usage: Export useChatVirtualizer, UseChatVirtualizerInput, UseChatVirtualizerResult.
  * Prerequisites: React 19, ./chatVirtualizerEngine.ts, ./chatVirtualRows.ts.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
+  SMALL_LIST_DIRECT_MOUNT_MAX,
   createChatVirtualizerEngine,
   type ChatVirtualizerEngine,
   type VirtualRangeResult,
@@ -29,7 +30,7 @@ export interface UseChatVirtualizerResult {
   readonly range: VirtualRangeResult;
   readonly handleVirtualScroll: () => void;
   readonly scrollToIndex: (index: number, align?: VirtualScrollAlign) => void;
-  readonly measureRowRef: (node: HTMLDivElement | null) => void;
+  readonly measureRowRef: (node: HTMLDivElement | null) => void | (() => void);
 }
 
 function areRangesEqual(a: VirtualRangeResult, b: VirtualRangeResult): boolean {
@@ -64,45 +65,66 @@ function useVirtualEngineInstance(gapPx: number): ChatVirtualizerEngine {
   return engineRef.current;
 }
 
+function measureSingleEntry(entry: ResizeObserverEntry, engine: ChatVirtualizerEngine): { delta: number; offsetTop: number } | null {
+  const idx = Number((entry.target as HTMLElement).dataset.virtualIndex);
+  if (!Number.isInteger(idx)) return null;
+  const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+  const res = engine.measureItem(idx, height);
+  return Math.abs(res.delta) >= 0.5 ? res : null;
+}
+
 function measureObserverEntries(
   entries: readonly ResizeObserverEntry[],
   engine: ChatVirtualizerEngine,
   scrollEl: HTMLDivElement | null,
+  isStickToBottom: () => boolean,
   compensateScrollTop: (delta: number) => void,
 ): boolean {
   let changed = false;
+  let upperDeltaSum = 0;
+  const scrollTop = scrollEl ? scrollEl.scrollTop : 0;
+  const trackUpper = Boolean(scrollEl) && !isStickToBottom();
   for (const entry of entries) {
-    const idx = Number((entry.target as HTMLElement).dataset.virtualIndex);
-    if (!Number.isInteger(idx)) continue;
-    const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-    const { delta, offsetTop } = engine.measureItem(idx, height);
-    if (Math.abs(delta) < 0.5) continue;
+    const res = measureSingleEntry(entry, engine);
+    if (!res) continue;
     changed = true;
-    if (scrollEl && offsetTop < scrollEl.scrollTop) compensateScrollTop(delta);
+    if (trackUpper && res.offsetTop < scrollTop) upperDeltaSum += res.delta;
   }
+  if (trackUpper && Math.abs(upperDeltaSum) >= 0.5) compensateScrollTop(upperDeltaSum);
   return changed;
+}
+
+function pruneDisconnectedNodes(observed: Set<HTMLDivElement>, observer: ResizeObserver | null): void {
+  for (const prev of observed) {
+    if (!prev.isConnected) {
+      observer?.unobserve(prev);
+      observed.delete(prev);
+    }
+  }
 }
 
 function useVirtualObservers(params: {
   engine: ChatVirtualizerEngine;
   scrollRef: RefObject<HTMLDivElement | null>;
   scopeKey: string;
+  isStickToBottom: () => boolean;
   compensateScrollTop: (delta: number) => void;
   scheduleRangeSync: () => void;
 }) {
-  const { engine, scrollRef, scopeKey, compensateScrollTop, scheduleRangeSync } = params;
+  const { engine, scrollRef, scopeKey, isStickToBottom, compensateScrollTop, scheduleRangeSync } = params;
   const rowObserverRef = useRef<ResizeObserver | null>(null);
   const observedNodesRef = useRef(new Set<HTMLDivElement>());
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver((entries) => {
-      if (measureObserverEntries(entries, engine, scrollRef.current, compensateScrollTop)) scheduleRangeSync();
+      if (measureObserverEntries(entries, engine, scrollRef.current, isStickToBottom, compensateScrollTop)) scheduleRangeSync();
     });
     rowObserverRef.current = observer;
+    pruneDisconnectedNodes(observedNodesRef.current, null);
     for (const node of observedNodesRef.current) observer.observe(node);
     return () => { observer.disconnect(); rowObserverRef.current = null; };
-  }, [compensateScrollTop, engine, scheduleRangeSync, scrollRef]);
+  }, [compensateScrollTop, engine, isStickToBottom, scheduleRangeSync, scrollRef]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -112,17 +134,17 @@ function useVirtualObservers(params: {
     return () => observer.disconnect();
   }, [scheduleRangeSync, scrollRef, scopeKey]);
 
-  return useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    if (observedNodesRef.current.has(node)) return;
-    for (const prev of observedNodesRef.current) {
-      if (!prev.isConnected) {
-        rowObserverRef.current?.unobserve(prev);
-        observedNodesRef.current.delete(prev);
-      }
+  return useCallback((node: HTMLDivElement | null): void | (() => void) => {
+    pruneDisconnectedNodes(observedNodesRef.current, rowObserverRef.current);
+    if (!node) return undefined;
+    if (!observedNodesRef.current.has(node)) {
+      observedNodesRef.current.add(node);
+      rowObserverRef.current?.observe(node);
     }
-    observedNodesRef.current.add(node);
-    rowObserverRef.current?.observe(node);
+    return () => {
+      rowObserverRef.current?.unobserve(node);
+      observedNodesRef.current.delete(node);
+    };
   }, []);
 }
 
@@ -163,9 +185,11 @@ function useRangeSyncScheduler(
     const commit = () => {
       rafScheduledRef.current = false;
       const rawNext = computeCurrentRange();
-      setRange((prev) => {
-        const next = stabilizeStickyRange(prev, rawNext, engine, isStickToBottom());
-        return areRangesEqual(prev, next) ? prev : next;
+      startTransition(() => {
+        setRange((prev) => {
+          const next = stabilizeStickyRange(prev, rawNext, engine, isStickToBottom());
+          return areRangesEqual(prev, next) ? prev : next;
+        });
       });
     };
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(commit);
@@ -182,8 +206,8 @@ function isVirtualRangeStale(range: VirtualRangeResult, rowCount: number, scopeC
 export function useChatVirtualizer(input: UseChatVirtualizerInput): UseChatVirtualizerResult {
   const { scopeKey, rows, scrollRef, gapPx, overscan = 8, isStickToBottom, compensateScrollTop, scrollToOffset } = input;
   const engine = useVirtualEngineInstance(gapPx);
-  const rowSpecs = useMemo(() => rows.map((r) => ({ key: r.key, estimateHeight: r.estimateHeight })), [rows]);
-  engine.sync(rowSpecs);
+  engine.sync(rows);
+  const structureEpoch = engine.getBufferRefs().rebuildCount;
 
   const computeCurrentRange = useCallback((): VirtualRangeResult => {
     const stick = isStickToBottom();
@@ -193,7 +217,7 @@ export function useChatVirtualizer(input: UseChatVirtualizerInput): UseChatVirtu
 
   const [range, setRange] = useState<VirtualRangeResult>(computeCurrentRange);
   const lastScopeRef = useRef(scopeKey);
-  const effectiveRange = isVirtualRangeStale(range, rowSpecs.length, lastScopeRef.current !== scopeKey, isStickToBottom()) ? computeCurrentRange() : range;
+  const effectiveRange = isVirtualRangeStale(range, rows.length, lastScopeRef.current !== scopeKey, isStickToBottom()) ? computeCurrentRange() : range;
   const scheduleRangeSync = useRangeSyncScheduler(engine, isStickToBottom, computeCurrentRange, setRange);
   useLayoutEffect(() => {
     const scopeChanged = lastScopeRef.current !== scopeKey;
@@ -203,16 +227,13 @@ export function useChatVirtualizer(input: UseChatVirtualizerInput): UseChatVirtu
       const next = scopeChanged ? rawNext : stabilizeStickyRange(prev, rawNext, engine, isStickToBottom());
       return areRangesEqual(prev, next) ? prev : next;
     });
-  }, [computeCurrentRange, engine, isStickToBottom, rowSpecs, scopeKey]);
+  }, [computeCurrentRange, engine, isStickToBottom, scopeKey, structureEpoch]);
 
-  const measureRowRef = useVirtualObservers({ engine, scrollRef, scopeKey, compensateScrollTop, scheduleRangeSync });
+  const measureRowRef = useVirtualObservers({ engine, scrollRef, scopeKey, isStickToBottom, compensateScrollTop, scheduleRangeSync });
   const handleVirtualScroll = useCallback(() => {
-    const rawNext = computeCurrentRange();
-    setRange((prev) => {
-      const next = stabilizeStickyRange(prev, rawNext, engine, isStickToBottom());
-      return areRangesEqual(prev, next) ? prev : next;
-    });
-  }, [computeCurrentRange, engine, isStickToBottom]);
+    if (engine.getCount() <= SMALL_LIST_DIRECT_MOUNT_MAX) return;
+    scheduleRangeSync();
+  }, [engine, scheduleRangeSync]);
 
   const scrollToIndex = useCallback((index: number, align: VirtualScrollAlign = 'center') => {
     const el = scrollRef.current;

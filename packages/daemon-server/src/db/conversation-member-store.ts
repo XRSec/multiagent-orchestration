@@ -7,9 +7,11 @@
 import type { AvatarHue, HarnessId } from '@multiagent/agent-bridge/contracts';
 import {
   GroupSettingsError,
+  normalizeEscalationRedLines,
   normalizeExtraDirs,
   type ConversationMemberRecord,
   type ConversationRecord,
+  type GroupAutonomyPolicy,
   type GroupReplyMode,
   type MemberRole,
 } from '../contracts.ts';
@@ -45,19 +47,34 @@ function readExistingExtraDirs(meta: Record<string, unknown> | undefined): reado
   return meta.extraDirs.filter((item): item is string => typeof item === 'string');
 }
 
+function applyAutonomyMetaPatch(
+  nextMeta: Record<string, unknown>,
+  patch: { readonly autonomyPolicy?: GroupAutonomyPolicy; readonly escalationRedLines?: readonly string[] },
+): void {
+  if (patch.autonomyPolicy !== undefined) nextMeta.autonomyPolicy = patch.autonomyPolicy;
+  if (patch.escalationRedLines !== undefined) {
+    const normalized = normalizeEscalationRedLines(patch.escalationRedLines);
+    if (normalized.length > 0) nextMeta.escalationRedLines = normalized;
+    else delete nextMeta.escalationRedLines;
+  }
+}
+
 function buildNextGroupMeta(
   existingMeta: Record<string, unknown> | undefined,
   patch: {
     readonly extraDirs?: readonly string[];
     readonly avatar?: string | null;
     readonly avatarColor?: AvatarHue | null;
+    readonly autonomyPolicy?: GroupAutonomyPolicy;
+    readonly escalationRedLines?: readonly string[];
   },
   nextCwd: string,
   cwdChangedWithExtraDirs: boolean,
 ): Record<string, unknown> | undefined {
   const shouldUpdate =
     patch.extraDirs !== undefined || cwdChangedWithExtraDirs ||
-    patch.avatar !== undefined || patch.avatarColor !== undefined;
+    patch.avatar !== undefined || patch.avatarColor !== undefined ||
+    patch.autonomyPolicy !== undefined || patch.escalationRedLines !== undefined;
   if (!shouldUpdate) return existingMeta;
   const nextMeta: Record<string, unknown> = { ...(existingMeta ?? {}) };
   if (patch.extraDirs !== undefined || cwdChangedWithExtraDirs) {
@@ -74,6 +91,7 @@ function buildNextGroupMeta(
     if (patch.avatarColor === null) delete nextMeta.avatarColor;
     else nextMeta.avatarColor = patch.avatarColor;
   }
+  applyAutonomyMetaPatch(nextMeta, patch);
   return Object.keys(nextMeta).length > 0 ? nextMeta : undefined;
 }
 
@@ -104,6 +122,8 @@ export class ConversationMemberStore {
       readonly extraDirs?: readonly string[];
       readonly avatar?: string | null;
       readonly avatarColor?: AvatarHue | null;
+      readonly autonomyPolicy?: GroupAutonomyPolicy;
+      readonly escalationRedLines?: readonly string[];
     },
   ): ConversationRecord {
     return this.#store.withTransaction(() => {

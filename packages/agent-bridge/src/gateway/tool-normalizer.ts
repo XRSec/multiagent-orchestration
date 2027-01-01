@@ -8,8 +8,18 @@ import type { NormalizedToolCall } from '../contracts.ts';
 
 const DEFAULT_MAX_CACHED_CALLS = 2_000;
 const DEFAULT_MAX_BUCKET_ENTRIES = 1_000;
+const ACP_PLAN_TOOL_CALL_ID = 'acp:plan';
+const SUBAGENT_DISPATCH_TOOL_NAMES = new Set(['invoke_subagent', 'spawn_agent', 'agent', 'task']);
 const SOFT_TOOL_ERROR_PREFIX_RE =
-  /^(?:Encountered error in step execution:|(?:Error:\s*)?codemode execution timed out\b)/i;
+  /^(?:Encountered error in step execution:|(?:Error:\s*)?(?:mbot_codemode|codemode) execution timed out\b)/i;
+
+function isTerminalToolStatus(status: NormalizedToolCall['status']): boolean {
+  return status === 'completed' || status === 'failed';
+}
+
+function cloneCachedCall(call: NormalizedToolCall): NormalizedToolCall {
+  return { ...call, arguments: { ...call.arguments } };
+}
 
 function isNonEmptyFieldValue(val: unknown): boolean {
   if (val === undefined || val === null) return false;
@@ -76,6 +86,10 @@ export interface RawAcpToolFrame {
   rawInput?: unknown;
   input?: unknown;
   arguments?: unknown;
+  args?: unknown;
+  _meta?: unknown;
+  toolSummary?: unknown;
+  toolAction?: unknown;
   rawOutput?: unknown;
   content?: unknown;
   output?: unknown;
@@ -100,6 +114,7 @@ interface ParsedToolIdentity {
   canonicalName: string;
   serverName?: string;
   toolName: string;
+  summary?: string;
   arguments: Record<string, unknown>;
 }
 
@@ -205,6 +220,35 @@ function toRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function extractSummaryText(args: Record<string, unknown>): string | undefined {
+  for (const key of ['toolSummary', 'tool_summary', 'toolAction', 'tool_action', 'description', 'Description'] as const) {
+    const val = args[key];
+    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+  }
+  return undefined;
+}
+
+function stripToolPrefix(raw: string): string {
+  const s = raw.trim();
+  if (s.startsWith('default_api:')) return s.slice('default_api:'.length).trim();
+  if (s.startsWith('Run ')) return s.slice('Run '.length).trim();
+  return s;
+}
+
+function extractFrameFallbackSummary(frame: RawAcpToolFrame, resolvedToolName?: string): string | undefined {
+  const top = extractSummaryText(frame as unknown as Record<string, unknown>);
+  if (top) return top;
+  if (frame._meta && typeof frame._meta === 'object' && !Array.isArray(frame._meta)) {
+    const metaSummary = extractSummaryText(frame._meta as Record<string, unknown>);
+    if (metaSummary) return metaSummary;
+  }
+  const title = typeof frame.title === 'string' ? frame.title.trim() : '';
+  if (!title) return undefined;
+  const cleanTitle = stripToolPrefix(title).toLowerCase();
+  const cleanTool = (resolvedToolName ?? '').trim().toLowerCase();
+  return cleanTitle && cleanTitle !== cleanTool && cleanTitle !== 'unknown' ? title : undefined;
+}
+
 function stripToolSummary(args: Record<string, unknown>): Record<string, unknown> {
   if (!('toolSummary' in args)) return args;
   const copy = { ...args };
@@ -222,12 +266,17 @@ function normalizeStatus(rawStatus: string | undefined, fallback: NormalizedTool
   return fallback;
 }
 
+function hasMeaningfulOutput(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value as Record<string, unknown>).length > 0;
+  return true;
+}
+
 function extractFrameOutput(frame: RawAcpToolFrame): unknown | undefined {
-  if (frame.rawOutput !== undefined) return frame.rawOutput;
-  if (frame.output !== undefined) return frame.output;
-  if (frame.content !== undefined) {
-    return Array.isArray(frame.content) && frame.content.length === 0 ? undefined : frame.content;
-  }
+  if (hasMeaningfulOutput(frame.rawOutput)) return frame.rawOutput;
+  if (hasMeaningfulOutput(frame.output)) return frame.output;
+  if (hasMeaningfulOutput(frame.content)) return frame.content;
   return undefined;
 }
 
@@ -252,6 +301,7 @@ export class AgyToolEventNormalizer {
   private readonly maxCachedCalls: number;
   private readonly onUnallowedServer?: (info: UnallowedMcpCallInfo) => void;
   private readonly callCache = new Map<string, NormalizedToolCall>();
+  private readonly settledCalls = new Map<string, NormalizedToolCall>();
   private readonly unallowedCalls = new Map<string, UnallowedMcpCallInfo>();
 
   constructor(options: AgyToolEventNormalizerOptions) {
@@ -278,10 +328,24 @@ export class AgyToolEventNormalizer {
   }
 
   normalize(frame: RawAcpToolFrame): NormalizedToolCall {
-    const existing = this.callCache.get(frame.toolCallId);
-    const rawName = (frame.name ?? frame.title ?? '').trim();
-    const rawInput = frame.rawInput ?? frame.input ?? frame.arguments;
+    const settled = frame.toolCallId !== ACP_PLAN_TOOL_CALL_ID ? this.settledCalls.get(frame.toolCallId) : undefined;
+    if (settled) {
+      this.touchSettled(settled);
+      const incomingStatus = normalizeStatus(frame.status, settled.status);
+      const canEnrichSubagentCompletion =
+        SUBAGENT_DISPATCH_TOOL_NAMES.has(settled.toolName.toLowerCase()) &&
+        incomingStatus === settled.status &&
+        hasMeaningfulOutput(extractFrameOutput(frame));
+      if (!canEnrichSubagentCompletion) {
+        return cloneCachedCall(settled);
+      }
+    }
+    const existing = this.callCache.get(frame.toolCallId) ?? settled;
+    const hasExplicitName = typeof frame.name === 'string' && frame.name.trim().length > 0;
+    const rawName = (hasExplicitName ? frame.name! : existing && existing.toolName !== 'unknown' ? '' : (frame.title ?? '')).trim();
+    const rawInput = frame.rawInput ?? frame.input ?? frame.arguments ?? frame.args;
     const identity = this.resolveIdentity(frame.toolCallId, rawName, rawInput, existing);
+    const resolvedSummary = identity.summary ?? extractFrameFallbackSummary(frame, identity.toolName) ?? existing?.summary;
     let status = normalizeStatus(frame.status, existing?.status ?? 'pending');
     let output = extractFrameOutput(frame) ?? existing?.output;
 
@@ -305,12 +369,45 @@ export class AgyToolEventNormalizer {
       kind: identity.kind,
       ...(identity.serverName ? { serverName: identity.serverName } : {}),
       toolName: identity.toolName,
+      ...(resolvedSummary ? { summary: resolvedSummary } : {}),
       arguments: identity.arguments,
       status,
       ...(output !== undefined ? { output } : {}),
     };
     this.cacheCall(normalized);
+    if (normalized.toolCallId !== ACP_PLAN_TOOL_CALL_ID && isTerminalToolStatus(normalized.status)) {
+      this.touchSettled(normalized);
+    }
     return normalized;
+  }
+
+  private resolveMcpCallIdentity(
+    toolCallId: string,
+    rawName: string,
+    rawInput: unknown,
+    inputObj: Record<string, unknown>,
+    existing: NormalizedToolCall | undefined,
+  ): ParsedToolIdentity {
+    if (rawName === 'call_mcp_tool') {
+      const serverName = String(inputObj.ServerName ?? inputObj.serverName ?? existing?.serverName ?? 'unknown');
+      const toolName = String(inputObj.ToolName ?? inputObj.toolName ?? existing?.toolName ?? 'unknown');
+      const rawArgs = inputObj.Arguments ?? inputObj.arguments;
+      const rawArgsRec = rawArgs !== undefined ? toRecord(rawArgs) : undefined;
+      const summary = (rawArgsRec ? extractSummaryText(rawArgsRec) : undefined) ?? extractSummaryText(inputObj) ?? existing?.summary;
+      const strippedArgs = rawArgsRec !== undefined ? stripToolSummary(rawArgsRec) : undefined;
+      const args = strippedArgs && Object.keys(strippedArgs).length > 0 ? strippedArgs : (existing?.arguments ?? {});
+      this.enforceAllowlist(toolCallId, serverName, toolName);
+      return { kind: 'mcp', canonicalName: `mcp__${serverName}__${toolName}`, serverName, toolName, ...(summary ? { summary } : {}), arguments: args };
+    }
+    const matched = this.sortedServers.find((entry) => rawName.startsWith(entry.prefix));
+    const { serverName, toolName } = matched
+      ? { serverName: matched.raw, toolName: rawName.slice(matched.prefix.length) || 'unknown' }
+      : extractFallbackMcpParts(rawName);
+    this.enforceAllowlist(toolCallId, serverName, toolName);
+    const summary = (rawInput !== undefined ? extractSummaryText(inputObj) : undefined) ?? existing?.summary;
+    const strippedObj = rawInput !== undefined ? stripToolSummary(inputObj) : undefined;
+    const args = strippedObj && Object.keys(strippedObj).length > 0 ? strippedObj : (existing?.arguments ?? {});
+    return { kind: 'mcp', canonicalName: `mcp__${serverName}__${toolName}`, serverName, toolName, ...(summary ? { summary } : {}), arguments: args };
   }
 
   private resolveIdentity(
@@ -320,45 +417,27 @@ export class AgyToolEventNormalizer {
     existing: NormalizedToolCall | undefined,
   ): ParsedToolIdentity {
     if (!rawName || (existing && rawName === 'call_mcp_tool' && rawInput === undefined)) {
-      const parsedArgs = stripToolSummary(toRecord(rawInput));
-      if (!existing) return { kind: 'native', canonicalName: 'unknown', toolName: 'unknown', arguments: parsedArgs };
+      const rawRec = toRecord(rawInput);
+      const summary = extractSummaryText(rawRec) ?? existing?.summary;
+      const parsedArgs = existing?.kind === 'mcp' ? stripToolSummary(rawRec) : rawRec;
+      if (!existing) return { kind: 'native', canonicalName: 'unknown', toolName: 'unknown', ...(summary ? { summary } : {}), arguments: parsedArgs };
       return {
         kind: existing.kind,
         canonicalName: existing.canonicalName,
         serverName: existing.serverName,
         toolName: existing.toolName,
+        ...(summary ? { summary } : {}),
         arguments: Object.keys(parsedArgs).length > 0 ? parsedArgs : existing.arguments,
       };
     }
-
     const inputObj = toRecord(rawInput);
-    if (rawName === 'call_mcp_tool') {
-      const serverName = String(inputObj.ServerName ?? inputObj.serverName ?? existing?.serverName ?? 'unknown');
-      const toolName = String(inputObj.ToolName ?? inputObj.toolName ?? existing?.toolName ?? 'unknown');
-      const rawArgs = inputObj.Arguments ?? inputObj.arguments;
-      const args = rawArgs !== undefined ? stripToolSummary(toRecord(rawArgs)) : (existing?.arguments ?? {});
-      this.enforceAllowlist(toolCallId, serverName, toolName);
-      return { kind: 'mcp', canonicalName: `mcp__${serverName}__${toolName}`, serverName, toolName, arguments: args };
+    if (rawName === 'call_mcp_tool' || rawName.startsWith('mcp_')) {
+      return this.resolveMcpCallIdentity(toolCallId, rawName, rawInput, inputObj, existing);
     }
-
-    if (rawName.startsWith('mcp_')) {
-      const matched = this.sortedServers.find((entry) => rawName.startsWith(entry.prefix));
-      const { serverName, toolName } = matched
-        ? { serverName: matched.raw, toolName: rawName.slice(matched.prefix.length) || 'unknown' }
-        : extractFallbackMcpParts(rawName);
-      this.enforceAllowlist(toolCallId, serverName, toolName);
-      const args = rawInput !== undefined ? stripToolSummary(inputObj) : (existing?.arguments ?? {});
-      return { kind: 'mcp', canonicalName: `mcp__${serverName}__${toolName}`, serverName, toolName, arguments: args };
-    }
-
-    const stripped = rawName.startsWith('default_api:')
-      ? rawName.slice('default_api:'.length)
-      : rawName.startsWith('Run ')
-        ? rawName.slice('Run '.length)
-        : rawName;
-    const toolName = stripped.trim() || 'unknown';
-    const args = rawInput !== undefined ? stripToolSummary(inputObj) : (existing?.arguments ?? {});
-    return { kind: 'native', canonicalName: toolName, toolName, arguments: args };
+    const toolName = stripToolPrefix(rawName) || 'unknown';
+    const summary = (rawInput !== undefined ? extractSummaryText(inputObj) : undefined) ?? existing?.summary;
+    const args = rawInput !== undefined && Object.keys(inputObj).length > 0 ? inputObj : (existing?.arguments ?? {});
+    return { kind: 'native', canonicalName: toolName, toolName, ...(summary ? { summary } : {}), arguments: args };
   }
 
   private enforceAllowlist(toolCallId: string, serverName: string, toolName: string): void {
@@ -378,6 +457,16 @@ export class AgyToolEventNormalizer {
       const oldestKey = this.callCache.keys().next().value;
       if (oldestKey === undefined) break;
       this.callCache.delete(oldestKey);
+    }
+  }
+
+  private touchSettled(call: NormalizedToolCall): void {
+    this.settledCalls.delete(call.toolCallId);
+    this.settledCalls.set(call.toolCallId, call);
+    while (this.settledCalls.size > this.maxCachedCalls) {
+      const oldestKey = this.settledCalls.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.settledCalls.delete(oldestKey);
     }
   }
 }

@@ -34,6 +34,7 @@ export type ParsedWorkbenchRoute =
       readonly managedRunId: string | null;
       readonly isCompanion: boolean;
       readonly process?: string;
+      readonly splitConvId?: string;
     }
   | {
       readonly kind: 'settings';
@@ -96,6 +97,7 @@ function buildChatRouteFromParams(convId: string, params: URLSearchParams | null
   const subagentRaw = readParam(params, 'subagent');
   const isCompanion = subagentRaw === 'companion';
   const process = readParam(params, 'process');
+  const splitConvId = readParam(params, 'split');
   return {
     kind: 'chat',
     convId,
@@ -105,6 +107,7 @@ function buildChatRouteFromParams(convId: string, params: URLSearchParams | null
     managedRunId: readParam(params, 'run'),
     isCompanion,
     ...(process ? { process } : {}),
+    ...(splitConvId ? { splitConvId } : {}),
   };
 }
 
@@ -145,11 +148,13 @@ function collectChatRoutePairs(route: Extract<ParsedWorkbenchRoute, { kind: 'cha
   const run = trimNonEmpty(route.managedRunId);
   const subagent = route.isCompanion ? 'companion' : trimNonEmpty(route.subagentToolCallId);
   const process = trimNonEmpty(route.process);
+  const splitConvId = trimNonEmpty(route.splitConvId);
   if (thread) pairs.push(['thread', thread]);
   if (msg) pairs.push(['msg', msg]);
   if (subagent) pairs.push(['subagent', subagent]);
   if (run) pairs.push(['run', run]);
   if (process) pairs.push(['process', process]);
+  if (splitConvId && splitConvId !== route.convId) pairs.push(['split', splitConvId]);
   return pairs;
 }
 

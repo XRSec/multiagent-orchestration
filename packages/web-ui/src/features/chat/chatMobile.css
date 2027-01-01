@@ -91,8 +91,8 @@
   }
 
   :root .mbot-interleaved-segments .mbot-msg-bubble.mbot-msg-bubble--progress {
-    padding: 6px 10px;
-    border-radius: 10px;
+    padding: 2px 0;
+    border-radius: 0;
   }
 
   :root .mbot-msg-meta {
@@ -236,7 +236,6 @@
   :root .mbot-gutter-tree {
     margin-left: 2px;
     padding-left: 9px;
-    max-height: 300px;
   }
 
   :root .mbot-step-row__head {
@@ -257,27 +256,17 @@
   }
 
   :root .mbot-t3-cmd {
-    padding: 7px 8px;
     max-width: 100%;
     min-width: 0;
   }
 
-  :root .mbot-t3-cmd__head {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  :root .mbot-t3-cmd__cwd {
-    max-width: 140px;
-  }
-
   :root .mbot-t3-cmd__actions {
-    flex-wrap: wrap;
+    opacity: 1;
   }
 
   :root .mbot-t3-cmd__btn {
-    min-height: 28px;
-    padding: 0 8px;
+    min-height: 26px;
+    padding: 0 7px;
   }
 
   :root .mbot-t3-cmd__code,

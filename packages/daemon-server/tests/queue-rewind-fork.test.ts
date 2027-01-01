@@ -448,25 +448,37 @@ describe('Track T12 backend: Queue controls, Rewind & Fork', () => {
     assert.ok(previewRes.json.data?.unavailableReason);
   });
 
-  it('forks conversation up to targetMessageId copying messages, blackboard entries/digests, and emitting conversation_upserted', async () => {
+  it('forks DM conversation up to targetMessageId copying messages, blackboard entries/digests, emitting conversation_upserted, and rejecting group forks', async () => {
     const { sandbox, rig, service, events, api } = await createTestServer({ withGit: true });
-    const conv = await service.createConversation({
+    const multiGroup = await service.createConversation({
       kind: 'group',
-      title: 'Main Plan',
+      title: 'Multi Group Disallowed',
       cwd: sandbox.workspaceDir,
       members: [
         { partnerId: 'lead', role: 'lead' },
         { partnerId: 'helper', role: 'specialist' },
       ],
     });
+    const soloGroup = await service.createConversation({
+      kind: 'group',
+      title: 'Solo Group Disallowed',
+      cwd: sandbox.workspaceDir,
+      members: [{ partnerId: 'lead', role: 'lead' }],
+    });
+    const conv = await service.createConversation({
+      kind: 'dm',
+      title: 'Main Plan',
+      cwd: sandbox.workspaceDir,
+      members: [{ partnerId: 'lead', role: 'lead' }],
+    });
 
     // Turn 1
-    await service.postMessage({ conversationId: conv.id, content: '@lead step 1' });
+    await service.postMessage({ conversationId: conv.id, content: 'step 1' });
     (await rig.nextTurn()).finish('step 1 done');
     await new Promise((r) => setTimeout(r, 20));
 
     // Turn 2
-    await service.postMessage({ conversationId: conv.id, content: '@lead step 2' });
+    await service.postMessage({ conversationId: conv.id, content: 'step 2' });
     (await rig.nextTurn()).finish('step 2 done');
     await new Promise((r) => setTimeout(r, 20));
 
@@ -474,9 +486,23 @@ describe('Track T12 backend: Queue controls, Rewind & Fork', () => {
     service.createBlackboardDigest({ conversationId: conv.id, scopeType: 'group', content: 'Key architectural decision' });
 
     // Turn 3
-    await service.postMessage({ conversationId: conv.id, content: '@lead step 3' });
+    await service.postMessage({ conversationId: conv.id, content: 'step 3' });
     (await rig.nextTurn()).finish('step 3 done');
     await new Promise((r) => setTimeout(r, 20));
+
+    await service.postMessage({ conversationId: multiGroup.id, content: '@lead ping' });
+    (await rig.nextTurn()).finish('pong');
+    const multiReject = await api<{ conversation: unknown }>('POST', `/api/conversations/${multiGroup.id}/fork`, {
+      targetMessageId: service.listMessages({ conversationId: multiGroup.id })[0].id,
+    });
+    assert.equal(multiReject.status, 400);
+
+    await service.postMessage({ conversationId: soloGroup.id, content: '@lead solo ping' });
+    (await rig.nextTurn()).finish('solo pong');
+    const soloReject = await api<{ conversation: unknown }>('POST', `/api/conversations/${soloGroup.id}/fork`, {
+      targetMessageId: service.listMessages({ conversationId: soloGroup.id })[0].id,
+    });
+    assert.equal(soloReject.status, 400);
 
     const allMsgs = service.listMessages({ conversationId: conv.id });
     assert.equal(allMsgs.length, 6);
@@ -491,13 +517,13 @@ describe('Track T12 backend: Queue controls, Rewind & Fork', () => {
     const forked = forkRes.json.data!.conversation;
     assert.equal(forked.title, '分支 · Main Plan');
     assert.equal(forked.cwd, conv.cwd);
-    assert.equal(forked.members.length, 2);
+    assert.equal(forked.members.length, 1);
 
     const forkedMsgs = service.listMessages({ conversationId: forked.id });
     assert.equal(forkedMsgs.length, 4);
     assert.deepEqual(
       forkedMsgs.map((m) => m.content),
-      ['@lead step 1', 'step 1 done', '@lead step 2', 'step 2 done'],
+      ['step 1', 'step 1 done', 'step 2', 'step 2 done'],
     );
 
     const forkedBb = service.getConversationBlackboard(forked.id);
@@ -509,46 +535,43 @@ describe('Track T12 backend: Queue controls, Rewind & Fork', () => {
     assert.ok(upsertEv, 'Expected conversation_upserted SSE event for forked conversation');
   });
 
-  it('hydrates Turn-0 <epoch_handoff> on forked conversations (group & direct without blackboard entries) and excludes post-fork messages', async () => {
+  it('hydrates Turn-0 <epoch_handoff> on forked DM conversations (with and without distill entries) and excludes post-fork messages', async () => {
     const { sandbox, rig, service, api } = await createTestServer({ withGit: false });
 
-    // 1) Group conversation with blackboard entries & digests: verify direct assembleOutboundPrompt on forked Turn 0
-    const groupConv = await service.createConversation({
-      kind: 'group',
-      title: 'Fork Handoff Group',
+    // 1) DM conversation with blackboard digests and entries: verify assembleOutboundPrompt on forked Turn 0
+    const pinDm = await service.createConversation({
+      kind: 'dm',
+      title: 'Fork Handoff Pin DM',
       cwd: sandbox.workspaceDir,
-      members: [
-        { partnerId: 'lead', role: 'lead' },
-        { partnerId: 'helper', role: 'specialist' },
-      ],
+      members: [{ partnerId: 'lead', role: 'lead' }],
     });
-    await service.postMessage({ conversationId: groupConv.id, content: '@lead keep-alpha' });
+    await service.postMessage({ conversationId: pinDm.id, content: 'keep-alpha' });
     (await rig.nextTurn()).finish('reply-alpha');
     await new Promise((r) => setTimeout(r, 20));
-    service.createBlackboardDigest({ conversationId: groupConv.id, scopeType: 'group', content: 'Pin: keep-alpha contract' });
-    await service.postMessage({ conversationId: groupConv.id, content: '@lead drop-beta' });
+    service.createBlackboardDigest({ conversationId: pinDm.id, scopeType: 'group', content: 'Pin: keep-alpha contract' });
+    await service.postMessage({ conversationId: pinDm.id, content: 'drop-beta' });
     (await rig.nextTurn()).finish('reply-beta');
     await new Promise((r) => setTimeout(r, 20));
 
-    const groupMsgs = service.listMessages({ conversationId: groupConv.id });
-    const groupForkRes = await api<{ conversation: { id: string } }>('POST', `/api/conversations/${groupConv.id}/fork`, {
-      targetMessageId: groupMsgs[1].id,
+    const pinMsgs = service.listMessages({ conversationId: pinDm.id });
+    const pinForkRes = await api<{ conversation: { id: string } }>('POST', `/api/conversations/${pinDm.id}/fork`, {
+      targetMessageId: pinMsgs[1].id,
     });
-    assert.equal(groupForkRes.status, 201);
-    const forkedGroupId = groupForkRes.json.data!.conversation.id;
+    assert.equal(pinForkRes.status, 201);
+    const forkedPinId = pinForkRes.json.data!.conversation.id;
 
-    const groupTurn0Prompt = service.coordinator.blackboard.assembleOutboundPrompt({
-      conversationId: forkedGroupId,
+    const pinTurn0Prompt = service.coordinator.blackboard.assembleOutboundPrompt({
+      conversationId: forkedPinId,
       partnerId: 'lead',
       harness: 'agy',
       userText: 'continue from fork',
     });
-    assert.match(groupTurn0Prompt, /<epoch_handoff\b[^>]*epoch_no="1"/);
-    assert.match(groupTurn0Prompt, /keep-alpha/);
-    assert.match(groupTurn0Prompt, /reply-alpha/);
-    assert.match(groupTurn0Prompt, /Pin: keep-alpha contract/);
-    assert.ok(!groupTurn0Prompt.includes('drop-beta'), 'Post-fork user message must not leak into forked handoff');
-    assert.ok(!groupTurn0Prompt.includes('reply-beta'), 'Post-fork partner reply must not leak into forked handoff');
+    assert.match(pinTurn0Prompt, /<epoch_handoff\b[^>]*epoch_no="1"/);
+    assert.match(pinTurn0Prompt, /keep-alpha/);
+    assert.match(pinTurn0Prompt, /reply-alpha/);
+    assert.match(pinTurn0Prompt, /Pin: keep-alpha contract/);
+    assert.ok(!pinTurn0Prompt.includes('drop-beta'), 'Post-fork user message must not leak into forked handoff');
+    assert.ok(!pinTurn0Prompt.includes('reply-beta'), 'Post-fork partner reply must not leak into forked handoff');
 
     // 2) Direct 1:1 conversation with distill_mode='off' (T82: always-on deterministic E-seq entries): verify real Turn 0 + Turn 1 delta
     const dmConv = await service.createConversation({

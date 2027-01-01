@@ -69,6 +69,8 @@
     "processCommandsRun": "运行 {{count}} 条命令",
     "processFailedTools": "{{count}} 条失败",
     "processOtherTools": "执行 {{count}} 步工具",
+    "processWorkedFor": "执行完成 · {{duration}}",
+    "processWorked": "执行完成",
     "viewExecutionProcess": "查看执行过程"
   },
   "shortcuts": {
@@ -122,7 +124,9 @@
     "brokerManagedTag": " [Broker 托管]",
     "brokerManagedTooltip": "Broker 托管子 Harness",
     "nestedListAria": "嵌套子代理",
-    "listAria": "子代理列表"
+    "listAria": "子代理列表",
+    "openFullPageAria": "全屏打开子代理",
+    "openFullPageTitle": "全屏打开（⌘+点击）"
   },
   "grouping": {
     "status": {
@@ -252,10 +256,51 @@
     "exportChat": "导出对话…",
     "openInNewWindow": "在新窗口打开",
     "openShortcut": "⌘+点击",
+    "openInRightSplit": "在右侧分屏打开",
+    "splitShortcut": "⌥+点击",
+    "focusSplitPane": "聚焦此分屏",
+    "closeFromSplit": "从分屏关闭",
     "forkSession": "分叉新会话",
     "unarchive": "取消归档",
     "archive": "归档",
+    "moveToTrash": "移入垃圾篓",
+    "multiSelect": "多选",
+    "selectAllTemporary": "全选临时会话",
     "menuAria": "对话操作菜单"
+  },
+  "multiSelect": {
+    "selectedCount": "已选 {{count}} 项",
+    "selectionBarAria": "批量对话选择工具栏",
+    "archiveAction": "批量归档 ({{count}})",
+    "unarchiveAction": "批量取消归档 ({{count}})",
+    "archiveBtnTitle": "归档所选",
+    "unarchiveBtnTitle": "取消归档所选",
+    "trashAction": "批量移入垃圾篓 ({{count}})",
+    "trashBtnTitle": "将所选移入垃圾篓",
+    "permanentDeleteAction": "批量彻底删除 ({{count}})",
+    "selectAllTemporary": "全选临时会话",
+    "cancelMultiSelect": "退出多选",
+    "cancelShortcut": "Esc",
+    "batchMenuAria": "批量对话操作菜单",
+    "selectedBadgeAria": "已选中",
+    "trashRunningTitle": "中断运行中的会话并移入垃圾篓？",
+    "trashRunningDesc": "已选择 {{total}} 个对话，其中 {{running}} 个正在运行中。",
+    "trashRunningNote": "将运行中的会话移入垃圾篓会立即中断正在执行的任务，并保留已生成的工具调用轨迹。确认继续吗？",
+    "trashRunningConfirmBtn": "中断并移入垃圾篓 ({{count}})",
+    "permanentDeleteTitle": "确认彻底删除 {{count}} 个对话？",
+    "permanentDeleteDesc": "将彻底销毁所选 {{count}} 个对话及其全部关联消息与黑板数据，此操作不可撤销。",
+    "permanentDeleteRunningWarn": "注意：其中 {{running}} 个对话正在运行中，确认后将被立即强制终止。",
+    "permanentDeleteConfirmBtn": "彻底删除 ({{count}})",
+    "toastArchived": "已批量归档 {{count}} 个对话",
+    "toastUnarchived": "已批量取消归档 {{count}} 个对话",
+    "toastTrashed": "已将 {{count}} 个对话移入垃圾篓",
+    "toastDeleted": "已彻底删除 {{count}} 个对话",
+    "toastPartialArchive": "已归档 {{succeeded}} 个对话，{{failed}} 个失败",
+    "toastPartialUnarchive": "已取消归档 {{succeeded}} 个对话，{{failed}} 个失败",
+    "toastPartialTrash": "已移入垃圾篓 {{succeeded}} 个，{{failed}} 个失败",
+    "toastPartialDelete": "已彻底删除 {{succeeded}} 个对话，{{failed}} 个失败",
+    "toastAllFailed": "批量操作失败（共 {{failed}} 个失败）",
+    "toastNoTemporary": "当前无可见的临时或自动化对话"
   },
   "dialogs": {
     "renameEmptyError": "对话标题不能为空。",
@@ -495,5 +540,13 @@
     "findInChat": "会话内搜索",
     "partnersHub": "伙伴与能力中心",
     "navAria": "工作台主导航"
+  },
+  "split": {
+    "badgeLeft": "在左侧分屏打开",
+    "badgeLeftFocused": "左侧分屏（当前焦点）",
+    "badgeRight": "在右侧分屏打开",
+    "badgeRightFocused": "右侧分屏（当前焦点）",
+    "openInRightAria": "在右侧分屏打开",
+    "openInRightTitle": "在右侧分屏打开（⌥+点击）"
   }
 }

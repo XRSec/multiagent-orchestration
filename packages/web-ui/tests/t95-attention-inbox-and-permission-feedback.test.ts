@@ -446,7 +446,26 @@ test('Part B: PermissionFeedback model & PermissionFeedbackBanner render and enf
   assert.match(bannerHtml, /待审批：全栈开发 请求 bash/);
   assert.match(bannerHtml, new RegExp(PERMISSION_DECLINE_FEEDBACK_HINT));
   assert.match(bannerHtml, /data-testid="permission-feedback-toggle"/);
+  assert.match(bannerHtml, /data-testid="permission-feedback-allow"/);
+  assert.match(bannerHtml, /data-testid="permission-feedback-deny"/);
   assert.match(bannerHtml, /checked=""/);
+
+  const longToolTicket = makeTicket('req-heredoc', 'c1', {
+    partnerId: 'p-dev',
+    toolName: `bash -lc "cat <<'EOF'\n${'echo line\n'.repeat(120)}EOF"`,
+    summary: 'long heredoc summary',
+  });
+  const clampedBannerHtml = renderToStaticMarkup(
+    React.createElement(PermissionFeedbackBanner, {
+      ticket: longToolTicket,
+      partnerName: '全栈开发',
+      declineOnSend: false,
+      onToggleDeclineOnSend: () => undefined,
+    }),
+  );
+  assert.match(clampedBannerHtml, /待审批：全栈开发 请求 bash -lc/);
+  assert.match(clampedBannerHtml, /…/);
+  assert.match(clampedBannerHtml, /title="long heredoc summary"/);
 
   const hiddenHtml = renderToStaticMarkup(
     React.createElement(PermissionFeedbackBanner, {

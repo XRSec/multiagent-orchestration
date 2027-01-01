@@ -150,7 +150,7 @@ async function callMcpCodemode(url: string, code: string): Promise<{
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name: 'codemode', arguments: { code } },
+      params: { name: 'mbot_codemode', arguments: { code } },
     }),
   });
   const body = (await res.json()) as {
@@ -288,7 +288,7 @@ describe('scout-readonly-binding', () => {
     }
   });
 
-  it('binds scoped mbot-runtime for claude-code and agy lo-scout runs and unbinds automatically on completion', async () => {
+  it('binds scoped mbot-runtime for claude-code and agy lo-scout runs while warmIdle and unbinds on eviction', async () => {
     const { stateDir, ws, sqliteStore, runtimeMcpHost } = setupRuntimeFixture();
     const controls: FakeSessionControl[] = [];
     const brokerClient = await startTestBroker(stateDir, {
@@ -354,6 +354,16 @@ describe('scout-readonly-binding', () => {
       ctrl.finishTurn();
       await manager.waitManagedHarnesses([run.runId], 2_000);
 
+      // Parked in warm-idle pool: token remains bound for 0ms follow-ups
+      assert.equal(manager.getManagedHarness(run.runId)?.warmIdle, true);
+      const whileIdle = await callMcpCodemode(url, 'return await tools.board_digests();');
+      assert.equal(whileIdle.status, 200);
+      assert.equal(whileIdle.isError, false);
+      assert.match(whileIdle.text, /Repo law S-1/);
+
+      // Explicit eviction via abortManagedHarness unbinds token cleanly with zero leak
+      await manager.abortManagedHarness(run.runId);
+      assert.equal(manager.getManagedHarness(run.runId)?.warmIdle, undefined);
       const afterUnbind = await callMcpCodemode(url, 'return await tools.board_digests();');
       assert.equal(afterUnbind.status, 404);
       assert.match(afterUnbind.text, /Unknown or expired session token/);
@@ -377,6 +387,79 @@ describe('scout-readonly-binding', () => {
     );
     workerCtrl.finishTurn();
     await manager.waitManagedHarnesses([workerRun.runId], 2_000);
+  });
+
+  it('unbinds scoped lo-scout mbot-runtime automatically on idle TTL expiry and closeAll()', async () => {
+    const { stateDir, ws, sqliteStore, runtimeMcpHost } = setupRuntimeFixture();
+    const controls: FakeSessionControl[] = [];
+    const brokerClient = await startTestBroker(stateDir, {
+      'claude-code': createFakeAdapter('claude-code', controls, { holdTurn: true }),
+    });
+
+    const ttlManager = new ManagedHarnessManager({
+      managedStore: new ManagedHarnessStore(sqliteStore.db),
+      sqliteStore,
+      workspaceRoot: ws,
+      getBrokerClient: async () => brokerClient,
+      emitStreamEvent: () => ({ seq: 1, timestamp: new Date().toISOString(), payload: { type: 'daemon_ready' } } as never),
+      runtimeMcpHost,
+      idleTtlMs: 40,
+    });
+    cleanups.push(() => ttlManager.closeAll({ killSessions: true }));
+
+    const ttlRun = await ttlManager.spawnManagedHarness({
+      parentConversationId: 'conv-1',
+      parentPartnerId: 'mtcode',
+      harness: 'claude-code',
+      role: 'lo-scout',
+      agentName: 'lo-scout',
+      model: 'sonnet',
+      prompt: 'TTL check',
+      wait: false,
+    });
+    const ttlGrant = controls[0]!.request.artifact.snapshot.resolvedMcpServers.find((g) => g.name === 'mbot-runtime');
+    assert.ok(ttlGrant && ttlGrant.spec.type === 'http');
+    controls[0]!.finishTurn();
+    await ttlManager.waitManagedHarnesses([ttlRun.runId], 2_000);
+    assert.equal(ttlManager.getManagedHarness(ttlRun.runId)?.warmIdle, true);
+
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(ttlManager.getManagedHarness(ttlRun.runId)?.warmIdle, undefined);
+    const afterTtl = await callMcpCodemode(ttlGrant.spec.url, 'return await tools.board_digests();');
+    assert.equal(afterTtl.status, 404);
+    assert.match(afterTtl.text, /Unknown or expired session token/);
+
+    const closeManager = new ManagedHarnessManager({
+      managedStore: new ManagedHarnessStore(sqliteStore.db),
+      sqliteStore,
+      workspaceRoot: ws,
+      getBrokerClient: async () => brokerClient,
+      emitStreamEvent: () => ({ seq: 1, timestamp: new Date().toISOString(), payload: { type: 'daemon_ready' } } as never),
+      runtimeMcpHost,
+    });
+    cleanups.push(() => closeManager.closeAll({ killSessions: true }));
+
+    const closeRun = await closeManager.spawnManagedHarness({
+      parentConversationId: 'conv-1',
+      parentPartnerId: 'mtcode',
+      harness: 'claude-code',
+      role: 'lo-scout',
+      agentName: 'lo-scout',
+      model: 'sonnet',
+      prompt: 'closeAll check',
+      wait: false,
+    });
+    const closeGrant = controls[1]!.request.artifact.snapshot.resolvedMcpServers.find((g) => g.name === 'mbot-runtime');
+    assert.ok(closeGrant && closeGrant.spec.type === 'http');
+    controls[1]!.finishTurn();
+    await closeManager.waitManagedHarnesses([closeRun.runId], 2_000);
+    assert.equal(closeManager.getManagedHarness(closeRun.runId)?.warmIdle, true);
+
+    await closeManager.closeAll({ killSessions: true });
+    assert.equal(closeManager.getManagedHarness(closeRun.runId)?.warmIdle, undefined);
+    const afterCloseAll = await callMcpCodemode(closeGrant.spec.url, 'return await tools.board_digests();');
+    assert.equal(afterCloseAll.status, 404);
+    assert.match(afterCloseAll.text, /Unknown or expired session token/);
   });
 
   it('unbinds scoped lo-scout session cleanly when openSession fails', async () => {
@@ -416,5 +499,102 @@ describe('scout-readonly-binding', () => {
     assert.equal(failedRun.status, 'failed');
     const leaked = await callMcpCodemode(`${baseUrl}/rs_000000000000000000000000`, 'return 1;');
     assert.equal(leaked.status, 404);
+  });
+
+  it('honors extraDirs in buildScoutReadonlyToolsApi and lo-scout managed runs while denying out-of-bounds escapes', async () => {
+    const { root, stateDir, ws, sqliteStore, blackboardStore, runtimeMcpHost } = setupRuntimeFixture();
+    const linkedRepo = path.join(root, 'linked-repo');
+    const unlinkedSibling = path.join(root, 'unlinked-sibling');
+    fs.mkdirSync(linkedRepo, { recursive: true });
+    fs.mkdirSync(unlinkedSibling, { recursive: true });
+    fs.writeFileSync(path.join(linkedRepo, 'linked.txt'), 'linked-repo-line\n', 'utf8');
+    fs.writeFileSync(path.join(unlinkedSibling, 'secret.txt'), 'outside-secret\n', 'utf8');
+    fs.symlinkSync(path.join(unlinkedSibling, 'secret.txt'), path.join(linkedRepo, 'escape-link.txt'));
+
+    const directScoutTools = buildScoutReadonlyToolsApi({
+      workspaceRoot: ws,
+      cwd: ws,
+      extraDirs: [linkedRepo, '', `${linkedRepo}/`],
+      conversationId: 'conv-1',
+      blackboard: createBlackboardReader(blackboardStore),
+    });
+    const allowedExec = await executeCodemode({
+      code: `return await tools.run_readonly_cmd({ command: "cat", args: ["linked.txt"], cwd: ${JSON.stringify(linkedRepo)} });`,
+      tools: directScoutTools as unknown as Record<string, unknown>,
+    });
+    assert.equal(allowedExec.ok, true);
+    assert.match((allowedExec.result as { stdout: string }).stdout, /linked-repo-line/);
+
+    for (const deniedCode of [
+      `return await tools.run_readonly_cmd({ command: "ls", args: [${JSON.stringify(unlinkedSibling)}] });`,
+      `return await tools.run_readonly_cmd({ command: "cat", args: ["escape-link.txt"], cwd: ${JSON.stringify(linkedRepo)} });`,
+    ]) {
+      const denied = await executeCodemode({
+        code: deniedCode,
+        tools: directScoutTools as unknown as Record<string, unknown>,
+      });
+      assert.equal(denied.ok, false);
+      assert.match(denied.error ?? '', /\[READONLY_CLI_DENIED\]/);
+    }
+
+    const now = new Date().toISOString();
+    sqliteStore.createConversation({
+      id: 'conv-group-extra',
+      kind: 'group',
+      title: 'Group With ExtraDirs',
+      replyMode: 'all',
+      cwd: ws,
+      keepAlive: true,
+      meta: { extraDirs: [linkedRepo] },
+      members: [{ conversationId: 'conv-group-extra', partnerId: 'mtcode', harness: 'claude-code', role: 'lead', position: 0, lastSeenSeq: 0 }],
+      createdAt: now,
+      updatedAt: now,
+    });
+    const controls: FakeSessionControl[] = [];
+    const brokerClient = await startTestBroker(stateDir, {
+      'claude-code': createFakeAdapter('claude-code', controls, { holdTurn: true }),
+    });
+    const manager = new ManagedHarnessManager({
+      managedStore: new ManagedHarnessStore(sqliteStore.db),
+      sqliteStore,
+      workspaceRoot: ws,
+      getBrokerClient: async () => brokerClient,
+      emitStreamEvent: () => ({ seq: 1, timestamp: new Date().toISOString(), payload: { type: 'daemon_ready' } } as never),
+      runtimeMcpHost,
+    });
+    cleanups.push(() => manager.closeAll({ killSessions: true }));
+
+    const run = await manager.spawnManagedHarness({
+      parentConversationId: 'conv-group-extra',
+      parentPartnerId: 'mtcode',
+      harness: 'claude-code',
+      role: 'lo-scout',
+      agentName: 'lo-scout',
+      model: 'sonnet',
+      prompt: 'Inspect linked repo',
+      wait: false,
+    });
+    const ctrl = controls[controls.length - 1]!;
+    const grant = ctrl.request.artifact.snapshot.resolvedMcpServers.find((g) => g.name === 'mbot-runtime');
+    assert.ok(grant && grant.spec.type === 'http');
+
+    const okRes = await callMcpCodemode(
+      grant.spec.url,
+      `return await tools.run_readonly_cmd({ command: "cat", args: ["linked.txt"], cwd: ${JSON.stringify(linkedRepo)} });`,
+    );
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.isError, false);
+    assert.match(okRes.text, /linked-repo-line/);
+
+    const outRes = await callMcpCodemode(
+      grant.spec.url,
+      `return await tools.run_readonly_cmd({ command: "ls", args: [${JSON.stringify(unlinkedSibling)}] });`,
+    );
+    assert.equal(outRes.status, 200);
+    assert.equal(outRes.isError, true);
+    assert.match(outRes.text, /\[READONLY_CLI_DENIED\]/);
+
+    ctrl.finishTurn();
+    await manager.waitManagedHarnesses([run.runId], 2_000);
   });
 });

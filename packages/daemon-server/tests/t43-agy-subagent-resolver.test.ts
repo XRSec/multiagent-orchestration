@@ -127,7 +127,7 @@ describe('T43 AGY native subagent resolver', () => {
         thinking: 'Checking files first',
         tool_calls: [
           { id: 'tc_1', name: 'read_file', args: { Path: '/tmp/a.ts' } },
-          { id: 'tc_2', name: 'run_command', arguments: { CommandLine: 'npm test' } },
+          { id: 'tc_2', name: 'run_command', arguments: { CommandLine: 'npm test', toolSummary: 'Run test suite' } },
         ],
       },
       {
@@ -166,6 +166,7 @@ describe('T43 AGY native subagent resolver', () => {
     assert.equal(parsed.toolCalls[0].status, 'completed');
     assert.equal((parsed.toolCalls[0].output ?? '').length, 4_000);
     assert.equal(parsed.toolCalls[1].toolCallId, 'tc_2');
+    assert.equal(parsed.toolCalls[1].summary, 'Run test suite');
     assert.equal(parsed.toolCalls[1].status, 'failed');
     assert.equal(parsed.toolCalls[1].output, 'Exit code 1');
     assert.equal(parsed.finalOutput?.length, 12_000);

@@ -217,7 +217,7 @@ describe('Phase 8 contracts and tools.peer_activity', () => {
           id: 1,
           method: 'tools/call',
           params: {
-            name: 'codemode',
+            name: 'mbot_codemode',
             arguments: { code: 'return await tools.peer_activity({ cwd: "/repo/project" });' },
           },
         }),

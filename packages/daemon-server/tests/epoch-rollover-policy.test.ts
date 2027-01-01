@@ -27,8 +27,10 @@ function limits(input: EpochRolloverInput) {
 }
 
 test('AGY prewarms before native compaction and ignores Claude Code profiles', () => {
-  for (const modelId of ['gemini-4-neon', 'gemini-helium', 'gemini-pro-orchestrator-high']) {
-    assert.deepEqual(limits({ harness: 'agy', modelId, rolloverProfile: 'extended' }), [300000, 400000]);
+  for (const modelId of ['gemini-2.5-pro', 'gemini-3-pro', 'gemini-4-neon', 'gemini-helium', 'gemini-pro-orchestrator-high']) {
+    const resolved = resolve({ harness: 'agy', modelId, rolloverProfile: 'extended' });
+    assert.equal(resolved.modelWindow, 1000000, modelId);
+    assert.deepEqual([resolved.softPrewarmTokens, resolved.hardRolloverTokens], [300000, 400000], modelId);
   }
   for (const modelId of ['claude-opus-5-5', 'claude-sonnet-5-5']) {
     assert.deepEqual(limits({ harness: 'agy', modelId }), [260000, 350000]);
@@ -109,6 +111,35 @@ test('provider configuration, catalog capacity and live profile changes reach bo
   rollover.getProfile = () => 'compact';
   assert.equal(lease(Date.now()).action, 'rotate_lease');
   assert.ok(coord.assembleOutboundPromptWithMeta({ ...scope, userText: 'next' }).handoffInjected);
+});
+
+test('model-specific declaration and catalog override provider slot fallback', t => {
+  const { store } = fixture(t);
+  const engine = {
+    configStore: {
+      getConfig: () => ({
+        activeClaudeProviderId: 'proxy',
+        claudeProviders: [{
+          id: 'proxy',
+          modelSlots: { maxContextTokens: '1m' },
+          models: [{ id: 'custom-272k', contextWindow: 272000 }],
+        }],
+      }),
+    },
+    getCachedModelsCatalog: () => ({
+      models: [{ engine: 'claude-code', id: 'catalog-272k', providerId: 'proxy', contextWindow: 272000 }],
+    }),
+  } as unknown as EngineService;
+  const runtime = new EpochRolloverRuntime({ store, getEngine: () => engine });
+  const declared = runtime.resolve({ ...scope, modelId: 'custom-272k' });
+  assert.equal(declared.modelWindow, 272000);
+  assert.deepEqual([declared.softPrewarmTokens, declared.hardRolloverTokens], [159120, 212160]);
+  const fromCatalog = runtime.resolve({ ...scope, modelId: 'catalog-272k' });
+  assert.equal(fromCatalog.modelWindow, 272000);
+  assert.deepEqual([fromCatalog.softPrewarmTokens, fromCatalog.hardRolloverTokens], [159120, 212160]);
+  const fallback = runtime.resolve({ ...scope, modelId: 'unlisted-model' });
+  assert.equal(fallback.modelWindow, 1000000);
+  assert.deepEqual([fallback.softPrewarmTokens, fallback.hardRolloverTokens], [300000, 400000]);
 });
 
 for (const tokens of [39999, 40000]) {

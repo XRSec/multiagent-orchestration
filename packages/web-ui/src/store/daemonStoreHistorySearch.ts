@@ -9,7 +9,7 @@ import { toScopeKey, type MessagePageResult } from '../types/index.ts';
 import { mergeConversationMessages, type DaemonState } from './daemonState.ts';
 import { getDaemonStoreNavCapability, type DaemonStore } from './daemonStore.ts';
 import { serverProfilesStore } from './serverProfilesStore.ts';
-import { touchScopeLruOrder } from './scopeMemoryLru.ts';
+import { DEFAULT_MAX_RESIDENT_MESSAGES, capScopeMessagesWindow, touchScopeLruOrder } from './scopeMemoryLru.ts';
 
 export interface EnsureScopeRowLoadedInput {
   readonly conversationId: string;
@@ -66,13 +66,17 @@ function applyOlderJumpPage(
   scopeKey: string,
   page: MessagePageResult,
   fallbackBeforeRowId: number,
+  targetRowId: number,
 ): DaemonState {
   const merged = mergeConversationMessages(prev.messagesByScope[scopeKey] ?? [], page.messages);
-  const hasMore = page.messages.length === 0 ? false : page.hasMore;
-  const nextOldest = page.oldestRowId ?? merged[0]?.rowId ?? fallbackBeforeRowId;
+  const capped = capScopeMessagesWindow(merged, DEFAULT_MAX_RESIDENT_MESSAGES, { anchor: 'oldest', targetRowId });
+  const hasMore = capped.trimmedLeading ? true : page.messages.length === 0 ? false : page.hasMore;
+  const nextOldest = capped.trimmedLeading
+    ? (capped.messages[0]?.rowId ?? fallbackBeforeRowId)
+    : (page.oldestRowId ?? capped.messages[0]?.rowId ?? fallbackBeforeRowId);
   return {
     ...prev,
-    messagesByScope: { ...prev.messagesByScope, [scopeKey]: merged },
+    messagesByScope: { ...prev.messagesByScope, [scopeKey]: capped.messages },
     scopeLruOrder: touchScopeLruOrder(prev.scopeLruOrder, scopeKey),
     hasMoreOlderByScope: { ...prev.hasMoreOlderByScope, [scopeKey]: hasMore },
     oldestRowIdByScope: { ...prev.oldestRowIdByScope, [scopeKey]: nextOldest },
@@ -94,42 +98,50 @@ function setScopeLoadingOlder(
     : { ...prev, loadingOlderByScope: { ...prev.loadingOlderByScope, [scopeKey]: loading } }));
 }
 
-export async function ensureScopeRowLoaded(
-  store: DaemonStore,
-  input: EnsureScopeRowLoadedInput,
+async function ensureRowLoadedViaAction(
+  store: DaemonStore, input: EnsureScopeRowLoadedInput, scopeKey: string,
 ): Promise<boolean> {
+  while (isFreshJumpContext(store, input) && !isRowAlreadyLoaded(store.getState(), scopeKey, input.targetRowId)) {
+    if (!(await store.loadOlderMessages(input.conversationId, input.threadId))) break;
+  }
+  return isFreshJumpContext(store, input) && isRowAlreadyLoaded(store.getState(), scopeKey, input.targetRowId);
+}
+
+function nextOlderCursor(snap: DaemonState, scopeKey: string, targetRowId: number): number | null {
+  if (isRowAlreadyLoaded(snap, scopeKey, targetRowId)) return null;
+  if (snap.hasMoreOlderByScope[scopeKey] === false) return null;
+  const cursor = snap.oldestRowIdByScope[scopeKey] ?? snap.messagesByScope[scopeKey]?.[0]?.rowId ?? null;
+  return cursor !== null && cursor > 1 ? cursor : null;
+}
+
+async function runJumpPaginationLoop(
+  store: DaemonStore, input: EnsureScopeRowLoadedInput, scopeKey: string,
+  cap: NonNullable<ReturnType<typeof getDaemonStoreNavCapability>>, pageLimit: number,
+): Promise<boolean> {
+  for (let i = 0; i < MAX_JUMP_PAGES; i += 1) {
+    if (!isFreshJumpContext(store, input)) return false;
+    const cursor = nextOlderCursor(store.getState(), scopeKey, input.targetRowId);
+    if (cursor === null) break;
+    const page = await fetchOlderPage(cap.getClient(), input.conversationId, input.threadId, cursor, pageLimit, input.signal);
+    if (!isFreshJumpContext(store, input)) return false;
+    cap.setState((prev) => applyOlderJumpPage(prev, scopeKey, page, cursor, input.targetRowId));
+    if (page.messages.length === 0 || !page.hasMore) break;
+  }
+  return isFreshJumpContext(store, input) && isRowAlreadyLoaded(store.getState(), scopeKey, input.targetRowId);
+}
+
+export async function ensureScopeRowLoaded(store: DaemonStore, input: EnsureScopeRowLoadedInput): Promise<boolean> {
   if (!isFreshJumpContext(store, input)) return false;
   const scopeKey = toScopeKey(input.conversationId, input.threadId);
   const initial = store.getState();
   if (isRowAlreadyLoaded(initial, scopeKey, input.targetRowId)) return true;
   if (initial.hasMoreOlderByScope[scopeKey] === false) return false;
-
   const cap = getDaemonStoreNavCapability(store);
-  if (!cap) {
-    while (isFreshJumpContext(store, input) && !isRowAlreadyLoaded(store.getState(), scopeKey, input.targetRowId)) {
-      const loaded = await store.loadOlderMessages(input.conversationId, input.threadId);
-      if (!loaded) break;
-    }
-    return isFreshJumpContext(store, input) && isRowAlreadyLoaded(store.getState(), scopeKey, input.targetRowId);
-  }
-
+  if (!cap) return ensureRowLoadedViaAction(store, input, scopeKey);
   const pageLimit = Math.max(30, Math.min(500, input.pageLimit ?? DEFAULT_JUMP_PAGE_LIMIT));
   setScopeLoadingOlder(store, cap.setState, input, scopeKey, true);
   try {
-    for (let i = 0; i < MAX_JUMP_PAGES; i += 1) {
-      if (!isFreshJumpContext(store, input)) return false;
-      const snap = store.getState();
-      if (isRowAlreadyLoaded(snap, scopeKey, input.targetRowId)) return true;
-      if (snap.hasMoreOlderByScope[scopeKey] === false) return false;
-      const list = snap.messagesByScope[scopeKey] ?? [];
-      const cursor = snap.oldestRowIdByScope[scopeKey] ?? list[0]?.rowId ?? null;
-      if (cursor === null || cursor <= 1) return false;
-      const page = await fetchOlderPage(cap.getClient(), input.conversationId, input.threadId, cursor, pageLimit, input.signal);
-      if (!isFreshJumpContext(store, input)) return false;
-      cap.setState((prev) => applyOlderJumpPage(prev, scopeKey, page, cursor));
-      if (page.messages.length === 0 || !page.hasMore) break;
-    }
-    return isFreshJumpContext(store, input) && isRowAlreadyLoaded(store.getState(), scopeKey, input.targetRowId);
+    return await runJumpPaginationLoop(store, input, scopeKey, cap, pageLimit);
   } finally {
     setScopeLoadingOlder(store, cap.setState, input, scopeKey, false);
   }

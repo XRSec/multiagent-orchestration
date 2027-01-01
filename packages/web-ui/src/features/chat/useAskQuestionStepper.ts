@@ -5,6 +5,7 @@
  * Prerequisites: React 19, ./askQuestionTimeline.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSplitPaneFocus } from '../split-pane/splitPaneFocusContext.ts';
 import {
   formatUserChoiceReply,
   type StructuredAskOption,
@@ -32,11 +33,17 @@ export interface AutoAdvanceScheduler {
 
 export interface UseAskQuestionStepperOptions {
   readonly questions: readonly StructuredAskQuestion[];
+  readonly resetKey?: string;
   readonly enableHotkeys?: boolean;
   readonly submitting?: boolean;
   readonly autoAdvanceDelayMs?: number;
   readonly onSubmit: (payload: InteractiveAskQuestionSubmitPayload) => void | Promise<void>;
   readonly onSkip: () => void | Promise<void>;
+  readonly onStepStateChange?: (snapshot: {
+    readonly stepIdx: number;
+    readonly selections: Readonly<Record<number, readonly string[]>>;
+    readonly customTexts: Readonly<Record<number, string>>;
+  }) => void;
 }
 
 export function shouldAutoAdvanceStep(params: {
@@ -72,20 +79,21 @@ export function createAutoAdvanceScheduler(
 
 export function buildAnswersPayload(
   questions: readonly StructuredAskQuestion[],
-  selections: Readonly<Record<number, readonly string[]>>,
-  customTexts: Readonly<Record<number, string>>,
+  selections: Readonly<Record<string | number, readonly string[]>>,
+  customTexts: Readonly<Record<string | number, string>>,
 ): { answers: Record<string, string>; customText?: string } {
   const answers: Record<string, string> = {};
   const customParts: string[] = [];
   for (let i = 0; i < questions.length; i += 1) {
     const q = questions[i];
-    const picked = [...(selections[i] ?? [])];
-    const custom = (customTexts[i] ?? '').trim();
+    const rawPicked = selections[i] ?? selections[q.question] ?? [];
+    const picked = rawPicked.map((s) => s.trim()).filter(Boolean);
+    const custom = (customTexts[i] ?? customTexts[q.question] ?? '').trim();
     if (custom) {
       customParts.push(custom);
       if (!picked.includes(custom)) picked.push(custom);
     }
-    if (picked.length > 0) answers[q.question] = picked.join(', ');
+    if (picked.length > 0 && q.question) answers[q.question] = picked.join(', ');
   }
   return { answers, ...(customParts.length > 0 ? { customText: customParts.join(' | ') } : {}) };
 }
@@ -142,7 +150,7 @@ function useAskCardHotkeys(p: AskHotkeysInput): void {
   useEffect(() => {
     if (!p.enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
       if (isTypingElement(event.target)) return;
       if (!handleDigitHotkey(event, p)) handleNavHotkey(event, p);
     };
@@ -151,7 +159,7 @@ function useAskCardHotkeys(p: AskHotkeysInput): void {
   }, [p]);
 }
 
-function useAskStepDrafts(questionsKey: string, scheduler: AutoAdvanceScheduler) {
+function useAskStepDrafts(questionsKey: string, resetKey: string | undefined, scheduler: AutoAdvanceScheduler) {
   const [stepIdx, setStepIdx] = useState(0);
   const [selections, setSelections] = useState<Record<number, string[]>>({});
   const [customTexts, setCustomTexts] = useState<Record<number, string>>({});
@@ -168,7 +176,7 @@ function useAskStepDrafts(questionsKey: string, scheduler: AutoAdvanceScheduler)
     setCustomOpen({});
     setFocusedIdx(-1);
     setCollapsed(false);
-  }, [questionsKey, scheduler]);
+  }, [questionsKey, resetKey, scheduler]);
 
   useEffect(() => () => scheduler.cancel(), [scheduler]);
 
@@ -208,7 +216,10 @@ function useAskStepActions(
       if (!isMulti) return { ...prev, [activeStep]: [label] };
       return { ...prev, [activeStep]: existing.includes(label) ? existing.filter((l) => l !== label) : [...existing, label] };
     });
-    if (!isMulti) st.setCustomOpen((prev) => ({ ...prev, [activeStep]: false }));
+    if (!isMulti) {
+      st.setCustomOpen((prev) => ({ ...prev, [activeStep]: false }));
+      st.setCustomTexts((prev) => (prev[activeStep] ? { ...prev, [activeStep]: '' } : prev));
+    }
     if (shouldAutoAdvanceStep({ questionCount: questions.length, stepIdx: activeStep, isMulti })) {
       const targetStep = Math.min(questions.length - 1, activeStep + 1);
       scheduler.schedule(() => {
@@ -229,14 +240,19 @@ function useAskStepActions(
 }
 
 export function useAskQuestionStepper({
-  questions, enableHotkeys = true, submitting = false, autoAdvanceDelayMs = AUTO_ADVANCE_DELAY_MS, onSubmit, onSkip,
+  questions, resetKey, enableHotkeys = true, submitting = false, autoAdvanceDelayMs = AUTO_ADVANCE_DELAY_MS, onSubmit, onSkip, onStepStateChange,
 }: UseAskQuestionStepperOptions) {
   const questionsKey = useMemo(() => questions.map((q) => q.question).join('\n'), [questions]);
   const scheduler = useMemo(() => createAutoAdvanceScheduler(autoAdvanceDelayMs), [autoAdvanceDelayMs]);
-  const st = useAskStepDrafts(questionsKey, scheduler);
+  const st = useAskStepDrafts(questionsKey, resetKey, scheduler);
   const current = questions[Math.min(st.stepIdx, Math.max(0, questions.length - 1))];
+  const currentOptions = current?.options ?? [];
+  const customIsOpen = Boolean(st.customOpen[st.stepIdx] || currentOptions.length === 0);
   const isMulti = Boolean(current?.multiSelect);
   useEffect(() => { if (submitting) scheduler.cancel(); }, [submitting, scheduler]);
+  useEffect(() => {
+    onStepStateChange?.({ stepIdx: st.stepIdx, selections: st.selections, customTexts: st.customTexts });
+  }, [onStepStateChange, st.stepIdx, st.selections, st.customTexts]);
 
   const actions = useAskStepActions(st, questions, isMulti, scheduler);
   const formattedText = useMemo(() => formatUserChoiceReply(questions, st.selections, st.customTexts), [questions, st.selections, st.customTexts]);
@@ -254,11 +270,12 @@ export function useAskQuestionStepper({
     else handleSubmit();
   }, [st.stepIdx, questions.length, actions, handleSubmit]);
 
+  const isPaneFocused = useSplitPaneFocus();
   useAskCardHotkeys({
-    enabled: Boolean(enableHotkeys && current && !submitting && !st.collapsed),
-    options: current?.options ?? [],
+    enabled: Boolean(enableHotkeys && isPaneFocused && current && !submitting && !st.collapsed),
+    options: currentOptions,
     hasSelection: Boolean(st.selections[st.stepIdx]?.length),
-    customIsOpen: Boolean(st.customOpen[st.stepIdx]),
+    customIsOpen,
     focusedIdx: st.focusedIdx,
     setFocusedIdx: st.setFocusedIdx,
     onPickOption: actions.toggleOption,

@@ -382,6 +382,7 @@ function startMockDaemonServer(bundle: { html: string; js: string; css: string }
         setNextDispatches: (dispatches) => { nextDispatches = dispatches; },
         close: async () => {
           for (const sock of sseClients) sock.end();
+          server.closeAllConnections?.();
           await new Promise<void>((done) => server.close(() => done()));
         },
       });

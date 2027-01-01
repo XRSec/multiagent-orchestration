@@ -19,6 +19,8 @@ import {
   writeIsolatedGoogleAccountEmail,
 } from '../src/engines/index.ts';
 import { buildClaudeCatalogProbeArgs } from '../src/engines/claude-model-catalog.ts';
+import { resolveMbotClaudeHomeDir } from '../src/engines/harness-runtime-isolation.ts';
+import { selectAgyCatalogProbeAccounts } from '../src/engines/agy-account-allocation.ts';
 
 const tempDirs: string[] = [];
 
@@ -200,6 +202,11 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
       '--input-format',
       'stream-json',
       '--no-session-persistence',
+      '--setting-sources',
+      '',
+      '--strict-mcp-config',
+      '--mcp-config',
+      '{"mcpServers":{}}',
     ]);
 
     const sb = createSandbox();
@@ -351,6 +358,7 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
       AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
       HOME: expectedIsolatedAgy.homeDir,
     });
+    const expectedIsolatedClaudeDir = resolveMbotClaudeHomeDir(sb.stateDir);
     assert.equal(svc.getExtraEnv('claude-code'), undefined);
 
     // Matching baseUrl imported:* snippet merges settings fallback slots when modelSlots is empty
@@ -364,6 +372,7 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6',
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: '1000000',
       CLAUDE_CODE_SUBAGENT_MODEL: 'claude-haiku-4-5',
+      CLAUDE_CONFIG_DIR: expectedIsolatedClaudeDir,
     });
 
     // Different baseUrl imported:* snippet does NOT inherit unrelated settings.json vars
@@ -373,6 +382,7 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
     assert.deepEqual(svc.getExtraEnv('claude-code'), {
       ANTHROPIC_AUTH_TOKEN: 'sk-ant-explicit',
       ANTHROPIC_BASE_URL: 'https://explicit.example.com',
+      CLAUDE_CONFIG_DIR: expectedIsolatedClaudeDir,
     });
 
     // Custom manual provider never inherits ~/.claude/settings.json vars even if baseUrl matches
@@ -388,6 +398,7 @@ describe('Claude Code model catalog (Issue 2: full families, [1m] variants, CLI 
     assert.deepEqual(svc.getExtraEnv('claude-code'), {
       ANTHROPIC_AUTH_TOKEN: 'sk-manual-only',
       ANTHROPIC_BASE_URL: 'https://relay.example.com/anthropic',
+      CLAUDE_CONFIG_DIR: expectedIsolatedClaudeDir,
     });
   });
 });
@@ -519,5 +530,87 @@ describe('AGY usage fallback cache & Claude mutation isolation', () => {
     assert.equal(usageProbes, probesBeforeReset);
     assert.equal(fs.existsSync(isolatedPaths.tokenFilePath), false);
     assert.equal(fs.existsSync(isolatedPaths.googleAccountsPath), false);
+  });
+
+  it('ignores legacy home/ token when agyAccounts pool exists, prioritizes ultra despite 3p=0%, and unions models across distinct healthy tiers', async () => {
+    const sb = createSandbox();
+    seedIsolatedAgyAuth(sb.stateDir, 'legacy-starter@example.com');
+    const store = new EngineConfigStore(sb.stateDir);
+    const now = '2026-12-20T03:00:00.000Z';
+    const ultraAcc = {
+      id: 'agy-ultra', label: 'stringerzuli732@gmail.com', email: 'stringerzuli732@gmail.com',
+      fingerprint: 'fp-ultra', subscriptionTier: 'Google AI Ultra', plan: 'ultra' as const,
+      paused: false, weight: 1, concurrencyLimit: null, verificationRequired: false, verificationUrl: null,
+      quotaGroups: [
+        { groupName: 'Gemini Models', pool: 'gemini' as const, buckets: [{ id: 'gemini-weekly', label: 'Weekly', window: 'weekly', remainingPercent: 99, resetTime: null, pool: 'gemini' as const }] },
+        { groupName: 'Claude and GPT models', pool: '3p' as const, buckets: [{ id: '3p-weekly', label: 'Weekly', window: 'weekly', remainingPercent: 0, resetTime: null, pool: '3p' as const }] },
+      ],
+      quotaUpdatedAt: now, cooldownUntil: null, lastError: null, createdAt: now, updatedAt: now,
+    };
+    const freeAcc = {
+      ...ultraAcc, id: 'agy-free', label: 'free@example.com', email: 'free@example.com',
+      fingerprint: 'fp-free', subscriptionTier: 'Antigravity Starter Quota', plan: 'free' as const,
+      quotaGroups: [{ groupName: 'Gemini Models', pool: 'gemini' as const, buckets: [{ id: 'gemini-weekly', label: 'Weekly', window: 'weekly', remainingPercent: 0, resetTime: null, pool: 'gemini' as const }] }],
+    };
+    const proTrialAcc = {
+      ...ultraAcc, id: 'agy-trial', label: 'trial@example.com', email: 'trial@example.com',
+      fingerprint: 'fp-trial', subscriptionTier: 'Google AI Pro · Trial', plan: 'pro-trial' as const,
+      quotaGroups: [{ groupName: 'Gemini Models', pool: 'gemini' as const, buckets: [{ id: 'gemini-weekly', label: 'Weekly', window: 'weekly', remainingPercent: 81, resetTime: null, pool: 'gemini' as const }] }],
+    };
+    store.upsertAgyAccount(freeAcc, { setDefault: true });
+    store.upsertAgyAccount(proTrialAcc);
+    store.upsertAgyAccount(ultraAcc);
+
+    const picked = selectAgyCatalogProbeAccounts([freeAcc, proTrialAcc, ultraAcc], freeAcc.id);
+    assert.deepEqual(picked.map((a) => a.id), ['agy-ultra', 'agy-trial']);
+
+    const probedHomes: string[] = [];
+    const usageHomes: string[] = [];
+    const svc = new EngineService({
+      stateDir: sb.stateDir,
+      workspaceRoot: sb.root,
+      binaryOptions: { homeDir: sb.root, env: { PATH: sb.binDir } },
+      claudeProbePaths: { claudeSettingsPath: path.join(sb.root, 'missing.json') },
+      probeAgyUsageFn: async (_bin, extraEnv) => {
+        usageHomes.push(extraEnv?.HOME ?? '');
+        return { ok: true, quotaGroups: ultraAcc.quotaGroups };
+      },
+      probeAgyModelsFn: async ({ extraEnv }) => {
+        const home = extraEnv?.HOME ?? '';
+        probedHomes.push(home);
+        if (home.includes('agy-ultra')) {
+          return {
+            subscriptionTier: 'Google AI Ultra',
+            agyModes: ['default', 'plan'],
+            models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', engine: 'agy', isOrchestrator: false, effortLevels: ['high'], defaultEffort: 'high', supportsUltracode: false, available: true }],
+          };
+        }
+        if (home.includes('agy-trial')) {
+          return {
+            subscriptionTier: 'Google AI Pro · Trial',
+            agyModes: ['default'],
+            models: [{ id: 'gemini-helium', name: 'Gemini Helium', engine: 'agy', isOrchestrator: false, effortLevels: ['medium'], defaultEffort: 'medium', supportsUltracode: false, available: true }],
+          };
+        }
+        return {
+          subscriptionTier: 'Antigravity Starter Quota',
+          agyModes: ['default'],
+          models: [{ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', engine: 'agy', isOrchestrator: false, effortLevels: ['medium'], defaultEffort: 'medium', supportsUltracode: false, available: true }],
+        };
+      },
+    });
+
+    assert.ok(svc.getExtraEnv('agy')?.HOME?.includes('agy-ultra'), 'getExtraEnv must pick ultra pool account instead of legacy home/');
+    const catalog = await svc.getModelsCatalog({ refresh: true });
+    assert.equal(probedHomes.some((h) => h.includes('agy-ultra')), true);
+    assert.equal(probedHomes.some((h) => h.includes('agy-trial')), true);
+    assert.equal(probedHomes.some((h) => h.endsWith(`${path.sep}home`)), false);
+    assert.ok(catalog.models.some((m) => m.id === 'gemini-4-neon'), 'union catalog must include gemini-4-neon from ultra');
+    assert.ok(catalog.models.some((m) => m.id === 'gemini-helium'), 'union catalog must include gemini-helium from pro-trial');
+
+    const status = await svc.getEnginesStatus({ refresh: true });
+    assert.equal(status.agy.email, 'stringerzuli732@gmail.com');
+    assert.equal(status.agy.subscriptionTier, 'Google AI Ultra');
+    assert.equal(usageHomes[0]?.includes('agy-ultra'), true);
   });
 });

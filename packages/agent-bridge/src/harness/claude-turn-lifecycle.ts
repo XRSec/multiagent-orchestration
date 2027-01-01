@@ -1,7 +1,7 @@
 /** Purpose: Identify root Claude output and share turn timing and control envelopes.
  * Context: The CLI may wake after a completed prompt to deliver an asynchronous notification.
  * Usage: Used by ClaudeSessionHandle and ClaudeCodeHarnessAdapter. */
-import type { EffortLevel, HarnessLaunchCommand, PartnerRuntimeSnapshot, PermissionPolicy, PreparedMcpGatewaySession, SessionRuntimeConfigPatch } from '../contracts.ts';
+import type { EffortLevel, HarnessLaunchCommand, PartnerRuntimeSnapshot, PermissionPolicy, PreparedMcpGatewaySession, SessionRuntimeConfigPatch, UserQuestionPolicy } from '../contracts.ts';
 import { randomUUID } from 'node:crypto';
 import { mapPermissionModeToClaudeWire, type ClaudeStreamTransport } from './claude-code-stdio-transport.ts';
 import { asRecord, buildClaudeFlagSettingsPatch, readString } from './claude-session-helpers.ts';
@@ -23,8 +23,12 @@ export interface ClaudeSessionInit extends ClaudeStallOptions {
   allowedServerNames: string[];
   resultBucket?: McpToolResultBucket;
   permissionPolicy: PermissionPolicy;
+  userQuestionPolicy?: UserQuestionPolicy;
   ultracode: boolean;
+  fastMode?: boolean;
   effortLevel?: EffortLevel;
+  releaseOnNetworkChange?: boolean;
+  getNetworkFingerprint?: () => string;
   launchCommand?: HarnessLaunchCommand;
   prepareSteer?: SteerPreSendPrepHook;
 }
@@ -46,30 +50,57 @@ export function createClaudeWatchdog(options: ClaudeStallOptions, hasPendingPerm
 
 function startsStream(event?: Record<string, unknown>): boolean {
   if (event?.type === 'message_start') return true;
+  if (event?.type === 'content_block_start') return Boolean(asRecord(event.content_block)?.type);
   if (event?.type !== 'content_block_delta') return false;
   const delta = asRecord(event.delta);
   if (delta?.type === 'text_delta') return Boolean(readString(delta.text));
   return delta?.type === 'thinking_delta' && Boolean(readString(delta.thinking));
 }
 
-const activityFrames = new Set(['system', 'stream_event', 'assistant', 'user', 'control_request', 'control_response', 'tool_progress', 'tool_use_summary']);
+const activityFrames = new Set(['system', 'stream_event', 'assistant', 'user', 'control_request', 'control_response', 'tool_progress', 'tool_use_summary', 'rate_limit_event']);
 export function isClaudeActivity(frame: Record<string, unknown>) {
   return typeof frame.type === 'string' && activityFrames.has(frame.type);
 }
 
 export function isSessionControlFrame(frame: Record<string, unknown>) {
-  return frame.type === 'system' || frame.type === 'control_request';
+  return frame.type === 'system' || frame.type === 'control_request' || frame.type === 'rate_limit_event';
+}
+
+const WIRE_TURN_ID_FRAME_TYPES = new Set(['stream_event', 'assistant', 'user']);
+
+export function readFrameTurnId(frame: Record<string, unknown>): string | undefined {
+  return readString(frame.turn_id) ?? readString(frame.turnId);
+}
+
+function isWireTurnIdFrame(frame: Record<string, unknown>): boolean {
+  return !readString(frame.parent_tool_use_id) && typeof frame.type === 'string' && WIRE_TURN_ID_FRAME_TYPES.has(frame.type);
+}
+
+export function captureWireTurnId(
+  current: string | undefined,
+  frame: Record<string, unknown>,
+  activeId: string | undefined,
+  isRetired: (id: string) => boolean,
+): string | undefined {
+  if (current || !activeId || !isWireTurnIdFrame(frame)) return current;
+  const id = readFrameTurnId(frame);
+  return id && (id === activeId || !isRetired(id)) ? id : undefined;
 }
 
 export function isSpontaneousOutput(frame: Record<string, unknown>) {
   if (readString(frame.parent_tool_use_id)) return false;
   if (frame.type === 'stream_event') return startsStream(asRecord(frame.event));
   if (frame.type === 'assistant') return messageBlocks(frame).some(block => Boolean(asRecord(block)?.type));
-  return frame.type === 'control_request' && Boolean(asRecord(frame.request));
+  return frame.type === 'control_request' && asRecord(frame.request)?.subtype === 'can_use_tool';
 }
 
-export async function sendClaudeSettings(transport: ClaudeStreamTransport, ultracode: boolean, patch: SessionRuntimeConfigPatch) {
-  const flagSettings = buildClaudeFlagSettingsPatch({ nextUltracode: ultracode, patch });
+export async function sendClaudeSettings(
+  transport: ClaudeStreamTransport,
+  ultracode: boolean,
+  patch: SessionRuntimeConfigPatch,
+  fastMode = false,
+) {
+  const flagSettings = buildClaudeFlagSettingsPatch({ nextUltracode: ultracode, nextFastMode: fastMode, patch });
   if (flagSettings) {
     await transport.send({
       type: 'control_request',

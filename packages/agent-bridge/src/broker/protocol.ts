@@ -13,6 +13,7 @@ import type {
   HarnessLaunchCommand,
   NormalizedTurnEvent,
   PartnerRuntimeSnapshot,
+  UserQuestionPolicy,
 } from '../contracts.ts';
 
 export const BROKER_PROTOCOL_VERSION = '1';
@@ -47,6 +48,7 @@ export interface BrokerSessionDescriptor {
   launchCommand?: HarnessLaunchCommand;
   forkCapabilities?: AgyForkCapabilities;
   modelFallbackNotice?: AgyModelFallbackNotice;
+  userQuestionPolicy?: UserQuestionPolicy;
   lastSeq: number;
   activeTurnId: string | null;
   pendingPermissions: readonly BrokerPermissionEvent[];

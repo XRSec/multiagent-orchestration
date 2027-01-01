@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax TS).
  */
 
+import { assertPlainObjectInput } from './input-guards.ts';
+
 export const SCOUT_WORKFLOW_FORBIDDEN_CODE = '[SCOUT_READONLY_FORBIDDEN]';
 export const MBOT_WORKFLOW_FORBIDDEN_CODE = '[MBOT_WORKFLOW_FORBIDDEN]';
 
@@ -94,6 +96,7 @@ function requireWorkflowBridge(options: CreateCodemodeWorkflowToolsOptions): Wor
 }
 
 function validateActivateInput(input: ActivateWorkflowToolInput): ActivateWorkflowToolInput {
+  assertPlainObjectInput('workflow_activate', input, { allowUndefined: true, codePrefix: '[WORKFLOW_INVALID_INPUT]' });
   if (input.stages === undefined) return input;
   if (!Array.isArray(input.stages) || input.stages.length === 0) {
     throw new Error('[WORKFLOW_INVALID_INPUT] stages must be a non-empty array when provided');
@@ -127,13 +130,23 @@ function normalizeFailedCriteria(value: unknown): readonly string[] | undefined 
   return normalized.length > 0 ? normalized : undefined;
 }
 
+function normalizeStageStatus(value: unknown): WorkflowStageStatusInput {
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'done') return 'completed';
+    if (VALID_STAGE_STATUSES.has(lower as WorkflowStageStatusInput)) return lower as WorkflowStageStatusInput;
+  }
+  throw new Error(
+    `[WORKFLOW_INVALID_INPUT] Invalid workflow stage status "${String(value)}" (valid: "pending" | "running" | "completed" | "skipped" | "failed")`,
+  );
+}
+
 function validateAdvanceInput(input: AdvanceWorkflowToolInput): AdvanceWorkflowToolInput {
-  if (!input || typeof input.stageId !== 'string' || !input.stageId.trim()) {
+  assertPlainObjectInput('workflow_advance', input, { codePrefix: '[WORKFLOW_INVALID_INPUT]' });
+  if (typeof input.stageId !== 'string' || !input.stageId.trim()) {
     throw new Error('[WORKFLOW_INVALID_INPUT] stageId must be a non-empty string');
   }
-  if (!VALID_STAGE_STATUSES.has(input.status)) {
-    throw new Error(`[WORKFLOW_INVALID_INPUT] Invalid workflow stage status "${String(input.status)}"`);
-  }
+  const status = normalizeStageStatus(input.status);
   if (input.verdict !== undefined && !VALID_VERDICTS.has(input.verdict)) {
     throw new Error(`[WORKFLOW_INVALID_INPUT] Invalid workflow verdict "${String(input.verdict)}"`);
   }
@@ -143,13 +156,15 @@ function validateAdvanceInput(input: AdvanceWorkflowToolInput): AdvanceWorkflowT
   return {
     ...rest,
     stageId: input.stageId.trim(),
+    status,
     ...(evidenceSummary !== undefined ? { evidenceSummary } : {}),
     ...(failedCriteria !== undefined ? { failedCriteria } : {}),
   };
 }
 
 function validateControlInput(input: ControlWorkflowToolInput): ControlWorkflowToolInput {
-  if (!input || !VALID_CONTROL_ACTIONS.has(input.action)) {
+  assertPlainObjectInput('workflow_control', input, { codePrefix: '[WORKFLOW_INVALID_INPUT]' });
+  if (!VALID_CONTROL_ACTIONS.has(input.action)) {
     throw new Error(`[WORKFLOW_INVALID_INPUT] Invalid workflow control action "${String(input?.action)}"`);
   }
   return input;

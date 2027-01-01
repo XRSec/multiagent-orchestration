@@ -147,6 +147,7 @@ function resolveCandidateAgyRoots(input: AgySubagentLookupInput): RootEntry[] {
         if (entry.isDirectory()) addCandidateRoot(out, seen, path.join(accountsDir, entry.name, '.gemini', 'antigravity-cli'), entry.name);
       }
     } catch { /* ignore */ }
+    addCandidateRoot(out, seen, path.join(stateDir, 'engines', 'antigravity', 'api-home', '.gemini', 'antigravity-cli'));
     addCandidateRoot(out, seen, path.join(stateDir, 'engines', 'antigravity', 'home', '.gemini', 'antigravity-cli'));
   }
   addCandidateRoot(out, seen, path.join(os.homedir(), '.gemini', 'antigravity-cli'));
@@ -190,6 +191,7 @@ function toChildToolCall(tc: RawAgyToolCall, stepIdx: number, callIdx: number): 
     kind: norm.kind,
     ...(norm.serverName ? { serverName: norm.serverName } : {}),
     toolName: norm.toolName,
+    ...(norm.summary ? { summary: norm.summary } : {}),
     arguments: norm.arguments,
     status: 'running',
   };

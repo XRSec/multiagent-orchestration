@@ -11,6 +11,14 @@ import path from 'node:path';
 import type { AgyAccountMetadataRecord, EngineRuntimeStatus, QuotaGroupStatus, StoredAntigravityToken } from '../contracts.ts';
 import { dt } from '../i18n/index.ts';
 import { probeAgyUsage, readAgyLocalIdentity, type AgyIdentityPaths, type AgyUsageProbeResult } from './agy-account-usage.ts';
+import {
+  clearAllAgyTokenFiles,
+  extractAgyTokenEmailCaseInsensitive,
+  isAgyAuthFailureError,
+  resolveActiveAgyTokenFile,
+  writeSlottedAgyTokenAtomic,
+  type AgyCredentialSlot,
+} from './agy-credential-slot.ts';
 import { AntigravityTokenError, parseAntigravityImportToken } from './agy-token-import.ts';
 import type { ResolvedBinaryInfo } from './binary-resolver.ts';
 import type { LastKnownAgyQuota } from './claude-relay-usage.ts';
@@ -127,14 +135,15 @@ export function writeIsolatedGoogleAccountEmail(googleAccountsPath: string, emai
   fs.renameSync(tmpPath, googleAccountsPath);
 }
 
-export function writeAccountAgyTokenAtomic(paths: AgyAccountAuthPaths, token: StoredAntigravityToken): void {
+export function writeAccountAgyTokenAtomic(
+  paths: AgyAccountAuthPaths,
+  token: StoredAntigravityToken,
+  slot: AgyCredentialSlot = 'legacy',
+): void {
   for (const dir of [paths.accountDir, paths.geminiDir, path.dirname(paths.tokenPath)]) {
     ensureDir0700(dir);
   }
-  const tmpPath = `${paths.tokenPath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(token, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  fs.chmodSync(tmpPath, 0o600);
-  fs.renameSync(tmpPath, paths.tokenPath);
+  writeSlottedAgyTokenAtomic(path.dirname(paths.tokenPath), `${JSON.stringify(token, null, 2)}\n`, slot);
   if (token.id_token_email?.trim()) {
     writeIsolatedGoogleAccountEmail(paths.googleAccountsPath, token.id_token_email);
   }
@@ -155,7 +164,7 @@ export function buildIsolatedAgyExtraEnv(paths: IsolatedAgyAuthPaths): Record<st
 }
 
 export function buildAgyAccountCliEnv(accountDir: string): Record<string, string> {
-  return { HOME: accountDir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' };
+  return { HOME: accountDir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
 }
 
 export function buildAgyAccountAcpIsolation(paths: AgyAccountAuthPaths): AgyAccountAcpIsolation {
@@ -163,6 +172,7 @@ export function buildAgyAccountAcpIsolation(paths: AgyAccountAuthPaths): AgyAcco
 }
 
 export function clearIsolatedAgyAuthFiles(paths: IsolatedAgyAuthPaths): void {
+  clearAllAgyTokenFiles(path.dirname(paths.tokenFilePath));
   fs.rmSync(paths.tokenFilePath, { force: true });
   fs.rmSync(paths.googleAccountsPath, { force: true });
 }
@@ -191,13 +201,16 @@ function readHostGoogleActiveEmail(geminiDir: string): string | null {
 
 function readHostGeminiCandidate(hostHomeDir: string): HostAgyAccountCandidate | null {
   const geminiDir = path.join(hostHomeDir, '.gemini');
-  const tokenPath = path.join(geminiDir, 'antigravity-cli', 'antigravity-oauth-token');
-  if (!fs.existsSync(tokenPath)) return null;
+  const resolved = resolveActiveAgyTokenFile(path.join(geminiDir, 'antigravity-cli'));
+  if (!resolved.exists) return null;
   try {
-    const raw = fs.readFileSync(tokenPath, 'utf8').trim();
+    const raw = fs.readFileSync(resolved.tokenPath, 'utf8').trim();
     if (!raw) return null;
     const parsed = parseAntigravityImportToken(raw);
-    const email = parsed.normalized.id_token_email?.trim() || readHostGoogleActiveEmail(geminiDir);
+    const email =
+      parsed.normalized.id_token_email?.trim() ||
+      extractAgyTokenEmailCaseInsensitive(readJsonObjectSafe(resolved.tokenPath)) ||
+      readHostGoogleActiveEmail(geminiDir);
     const token: StoredAntigravityToken = email && !parsed.normalized.id_token_email
       ? { ...parsed.normalized, id_token_email: email }
       : parsed.normalized;
@@ -231,19 +244,23 @@ export function readHostAgyCredentialForImport(hostHomeDir: string): HostAgyCred
 
 export function migrateLegacyAgyHomeIfNeeded(stateDir: string): LegacyAgyHomeMigrationResult | null {
   const legacyPaths = resolveIsolatedAgyAuthPaths(stateDir);
-  if (!fs.existsSync(legacyPaths.tokenFilePath)) return null;
+  const resolved = resolveActiveAgyTokenFile(path.dirname(legacyPaths.tokenFilePath));
+  if (!resolved.exists) return null;
   try {
-    const raw = fs.readFileSync(legacyPaths.tokenFilePath, 'utf8').trim();
+    const raw = fs.readFileSync(resolved.tokenPath, 'utf8').trim();
     if (!raw) return null;
     const parsed = parseAntigravityImportToken(raw);
-    const email = parsed.normalized.id_token_email?.trim() || readHostGoogleActiveEmail(legacyPaths.geminiDir);
+    const email =
+      parsed.normalized.id_token_email?.trim() ||
+      extractAgyTokenEmailCaseInsensitive(readJsonObjectSafe(resolved.tokenPath)) ||
+      readHostGoogleActiveEmail(legacyPaths.geminiDir);
     const token: StoredAntigravityToken = email && !parsed.normalized.id_token_email
       ? { ...parsed.normalized, id_token_email: email }
       : parsed.normalized;
     const fingerprint = computeAgyAccountFingerprint(email, token.token.refresh_token);
     const accountId = `agy-${fingerprint.slice(0, 12)}`;
     const accountPaths = resolveAccountAgyAuthPaths(stateDir, accountId);
-    writeAccountAgyTokenAtomic(accountPaths, token);
+    writeAccountAgyTokenAtomic(accountPaths, token, resolved.slot);
     return { accountId, email: email ?? null, fingerprint, label: email ?? 'Antigravity Account' };
   } catch {
     return null;
@@ -266,6 +283,7 @@ export function composeIsolatedAgyStatus(input: {
   disabledModelIds: readonly string[];
   fallbackQuota?: { email?: string | null; subscriptionTier?: string | null };
   loggedIn: boolean;
+  identityUnconfirmed?: boolean;
   quotaGroups: readonly QuotaGroupStatus[];
   quotaStale?: boolean;
   quotaUpdatedAt?: string;
@@ -281,6 +299,7 @@ export function composeIsolatedAgyStatus(input: {
     installed: input.bin.installed,
     version: input.version,
     loggedIn: input.loggedIn,
+    ...(input.identityUnconfirmed ? { identityUnconfirmed: true } : {}),
     authSource: !input.loggedIn ? 'unauthenticated' : 'imported-token',
     email: input.identity.email ?? fallback?.email ?? null,
     subscriptionTier: input.identity.subscriptionTier ?? fallback?.subscriptionTier ?? null,
@@ -333,8 +352,18 @@ export function resolveAgyStatusFromProbe(
     return {
       nextLastKnownQuota: fallback,
       status: composeIsolatedAgyStatus({
-        ...base, fallbackQuota: fallback, loggedIn, quotaGroups: fallback.quotaGroups,
-        quotaStale: true, quotaUpdatedAt: fallback.updatedAt, quotaError: input.usageProbe.error,
+        ...base, fallbackQuota: fallback, loggedIn,
+        identityUnconfirmed: loggedIn && !input.identity.email && !fallback.email,
+        quotaGroups: fallback.quotaGroups, quotaStale: true, quotaUpdatedAt: fallback.updatedAt, quotaError: input.usageProbe.error,
+      }),
+    };
+  }
+  if (!isAgyAuthFailureError(input.usageProbe.error)) {
+    return {
+      nextLastKnownQuota: input.lastKnownQuota,
+      status: composeIsolatedAgyStatus({
+        ...base, loggedIn: true, identityUnconfirmed: !input.identity.email,
+        quotaGroups: [], quotaStale: true, quotaError: input.usageProbe.error,
       }),
     };
   }
@@ -352,27 +381,33 @@ function sanitizeLastKnownQuota(bin: ResolvedBinaryInfo, lastKnownQuota?: LastKn
 
 function resolveAgyRuntimeSource(input: {
   stateDir: string;
+  version: string | null;
   isolatedPaths: IsolatedAgyAuthPaths;
   useImportedTokenFile: boolean;
   selectedPoolAccount: AgyAccountMetadataRecord | null;
   cachedTier: string | null;
 }, quota?: LastKnownAgyQuota) {
-  if (input.useImportedTokenFile && fs.existsSync(input.isolatedPaths.tokenFilePath)) {
+  const account = input.selectedPoolAccount;
+  if (account) {
     return {
-      identity: readAgyLocalIdentity({ useImportedTokenFile: true, cachedTier: input.cachedTier, paths: input.isolatedPaths }),
+      identity: { email: account.email, subscriptionTier: account.subscriptionTier ?? input.cachedTier },
+      extraEnv: buildAgyAccountCliEnv(resolveAccountAgyAuthPaths(input.stateDir, account.id).accountDir),
+      cachedGroups: quota?.quotaGroups ?? account.quotaGroups,
+      cachedAt: quota?.updatedAt ?? account.quotaUpdatedAt ?? undefined,
+    };
+  }
+  const hasIsolatedToken =
+    fs.existsSync(input.isolatedPaths.tokenFilePath) ||
+    resolveActiveAgyTokenFile(path.dirname(input.isolatedPaths.tokenFilePath), undefined, input.version).exists;
+  if (input.useImportedTokenFile && hasIsolatedToken) {
+    return {
+      identity: readAgyLocalIdentity({ useImportedTokenFile: true, cachedTier: input.cachedTier, paths: input.isolatedPaths, agyVersion: input.version }),
       extraEnv: buildIsolatedAgyExtraEnv(input.isolatedPaths),
       cachedGroups: quota?.quotaGroups ?? [],
       cachedAt: quota?.updatedAt,
     };
   }
-  const account = input.selectedPoolAccount;
-  if (!account) return null;
-  return {
-    identity: { email: account.email, subscriptionTier: account.subscriptionTier ?? input.cachedTier },
-    extraEnv: buildAgyAccountCliEnv(resolveAccountAgyAuthPaths(input.stateDir, account.id).accountDir),
-    cachedGroups: quota?.quotaGroups ?? account.quotaGroups,
-    cachedAt: quota?.updatedAt ?? account.quotaUpdatedAt ?? undefined,
-  };
+  return null;
 }
 
 export async function buildAgyRuntimeStatus(input: {

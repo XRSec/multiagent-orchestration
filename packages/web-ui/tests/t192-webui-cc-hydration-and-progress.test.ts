@@ -45,6 +45,66 @@ test('historical progress stays inside the execution fold even without a trailin
   assert.equal(parts.processSegments.length, 2);
 });
 
+test('settled final prose strips consecutive leading NO_REPLY markers without mutating identifiers', async () => {
+  ensureTsxHooks();
+  const { partitionSettledSegments } = await import('../src/features/chat/SettledExecutionSummary.tsx');
+  const times = { startedAt: 't', updatedAt: 't' };
+  const multi = partitionSettledSegments(
+    [{ ...times, kind: 'tools', callIds: ['tool'] }, { ...times, kind: 'text', text: ' NO_REPLY\nNO_REPLY Done' }],
+    '',
+  );
+  assert.equal(multi.finalProse, 'Done');
+  const multiFallback = partitionSettledSegments(
+    [{ ...times, kind: 'text', text: 'step' }, { ...times, kind: 'tools', callIds: ['tool'] }],
+    'step NO_REPLY\nNO_REPLY Done',
+  );
+  assert.equal(multiFallback.finalProse, 'Done');
+  const preserved = partitionSettledSegments(
+    [{ ...times, kind: 'tools', callIds: ['tool'] }, { ...times, kind: 'text', text: 'NO_REPLY_CONFIG' }],
+    '',
+  );
+  assert.equal(preserved.finalProse, 'NO_REPLY_CONFIG');
+});
+
+test('stripProtocolNoReply and partitionSettledSegments strip trailing punctuation-glued NO_REPLY while preserving identifiers and code', async () => {
+  ensureTsxHooks();
+  const { stripProtocolNoReply, partitionSettledSegments } = await import('../src/features/chat/SettledExecutionSummary.tsx');
+  const times = { startedAt: 't', updatedAt: 't' };
+
+  assert.equal(stripProtocolNoReply(' NO_REPLY\nNO_REPLY Done'), 'Done');
+  assert.equal(stripProtocolNoReply('All set.NO_REPLY'), 'All set.');
+  assert.equal(stripProtocolNoReply('完成。NO_REPLY'), '完成。');
+  assert.equal(stripProtocolNoReply('NO_REPLY_CONFIG'), 'NO_REPLY_CONFIG');
+  assert.equal(stripProtocolNoReply('Use `NO_REPLY`'), 'Use `NO_REPLY`');
+  assert.equal(stripProtocolNoReply('```text\nNO_REPLY\n```'), '```text\nNO_REPLY\n```');
+
+  for (const punct of ['.', '!', '?', '。', '！', '？', ';', '；', ')', '）', ']', '】', '"', '”']) {
+    assert.equal(stripProtocolNoReply(`ok${punct}NO_REPLY`), `ok${punct}`);
+  }
+  assert.equal(stripProtocolNoReply('All set. NO_REPLY\nNO_REPLY  '), 'All set.');
+  assert.equal(stripProtocolNoReply('All set.NO_REPLY NO_REPLY'), 'All set.');
+  assert.equal(stripProtocolNoReply('foo_NO_REPLY'), 'foo_NO_REPLY');
+  assert.equal(stripProtocolNoReply('fooNO_REPLY'), 'fooNO_REPLY');
+  assert.equal(stripProtocolNoReply('All set. NO_REPLY_CONFIG'), 'All set. NO_REPLY_CONFIG');
+  assert.equal(stripProtocolNoReply('```text\nAll set.NO_REPLY'), '```text\nAll set.NO_REPLY');
+  assert.equal(stripProtocolNoReply('Use `All set. NO_REPLY'), 'Use `All set. NO_REPLY');
+  assert.equal(stripProtocolNoReply('Use `NO_REPLY` NO_REPLY'), 'Use `NO_REPLY`');
+  assert.equal(stripProtocolNoReply('```ts\nconst x = "`";\n```\nAll set.NO_REPLY'), '```ts\nconst x = "`";\n```\nAll set.');
+
+  const gluedSegment = partitionSettledSegments(
+    [{ ...times, kind: 'tools', callIds: ['tool'] }, { ...times, kind: 'text', text: 'All set.NO_REPLY' }],
+    '',
+  );
+  assert.equal(gluedSegment.finalProse, 'All set.');
+  const gluedEmptySegments = partitionSettledSegments([], '完成。NO_REPLY');
+  assert.equal(gluedEmptySegments.finalProse, '完成。');
+  const codeBlockSegment = partitionSettledSegments(
+    [{ ...times, kind: 'tools', callIds: ['tool'] }, { ...times, kind: 'text', text: '```text\nNO_REPLY\n```' }],
+    '',
+  );
+  assert.equal(codeBlockSegment.finalProse, '```text\nNO_REPLY\n```');
+});
+
 test('empty composer after send exposes only the primary control', async () => {
   ensureTsxHooks();
   const { ComposerSendButton } = await import('../src/features/composer/ComposerSendButton.tsx');

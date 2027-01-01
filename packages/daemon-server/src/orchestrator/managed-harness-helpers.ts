@@ -13,19 +13,15 @@ import {
   type ManagedHarnessReadResult, type ManagedHarnessSpawnResult, type ManagedHarnessWaitSummary, type
   SessionRunnerBrokerClient,
 } from '@multiagent/agent-bridge';
-import type {
-  CompiledPartnerArtifact, HarnessId, OpenPartnerSessionRequest, PassiveModelsConfig, SessionAgentMode,
-} from '@multiagent/agent-bridge/contracts';
+import { SessionPermissionModeSchema, type CompiledPartnerArtifact, type HarnessId, type OpenPartnerSessionRequest, type PassiveModelsConfig, type SessionAgentMode, type SessionPermissionMode } from '@multiagent/agent-bridge/contracts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
-import type { ManagedHarnessRunRecord, RegisteredPartnerRecord, SpawnManagedHarnessInput } from '../contracts.ts';
+import type { ConversationRuntimeConfig, ManagedHarnessRunRecord, RegisteredPartnerRecord, SpawnManagedHarnessInput } from '../contracts.ts';
 import type { EngineService } from '../engines/engine-service.ts';
 import { recordPassiveAgyAccountFailure } from './agy-account-failover.ts';
 import { buildFailedRunRecord } from './managed-harness-event-helpers.ts';
-import {
-  mergeConversationExtraDirsIntoArtifact,
-  type ResolvedManagedPartnerDefinition,
-} from './managed-harness-partner-resolver.ts';
+import { mergeConversationExtraDirsIntoArtifact, type ResolvedManagedPartnerDefinition } from './managed-harness-partner-resolver.ts';
 import type { ResolvedManagedHarnessModel } from './managed-harness-routing.ts';
+import { withManagedRunNextHint } from './running-task-wake-hint.ts';
 import { mergeSafeRmShimEnv } from './safe-rm-shim.ts';
 
 export {
@@ -208,23 +204,11 @@ export function loadParentPartnerWithPassiveModels(
 }
 
 const TRANSIENT_DISCONNECT_PATTERNS = [
-  'broker client disconnected',
-  'broker client is closed',
-  'broker client socket closed',
-  'temporarily unreachable',
-  'refusing to clobber active sessions',
-  'econnreset',
-  'epipe',
-  'socket hang up',
-  'err_socket_closed',
+  'broker client disconnected', 'broker client is closed', 'broker client socket closed', 'temporarily unreachable',
+  'refusing to clobber active sessions', 'econnreset', 'epipe', 'socket hang up', 'err_socket_closed',
 ] as const;
 
-const TRANSIENT_DISCONNECT_CODES = new Set([
-  'ECONNRESET',
-  'EPIPE',
-  'ERR_SOCKET_CLOSED',
-  'BROKER_LIVE_UNREACHABLE',
-]);
+const TRANSIENT_DISCONNECT_CODES = new Set(['ECONNRESET', 'EPIPE', 'ERR_SOCKET_CLOSED', 'BROKER_LIVE_UNREACHABLE']);
 
 function summarizeRunTitle(prompt: string, role: string): string {
   const firstLine = prompt.trim().split(/\r?\n/)[0]?.trim() ?? '';
@@ -232,40 +216,44 @@ function summarizeRunTitle(prompt: string, role: string): string {
   return firstLine.length > 72 ? `${firstLine.slice(0, 69)}...` : firstLine;
 }
 
-import { SessionPermissionModeSchema } from '@multiagent/agent-bridge/contracts';
+interface InitialRunPolicyContext {
+  readonly parentPartner?: RegisteredPartnerRecord;
+  readonly parentConfig?: ConversationRuntimeConfig;
+  readonly parentPermissionMode?: SessionPermissionMode;
+  readonly partnerDef?: ResolvedManagedPartnerDefinition | null;
+}
 
-function initialRunPolicy(input: SpawnManagedHarnessInput, parentPartner?: RegisteredPartnerRecord) {
+function initialRunPolicy(input: SpawnManagedHarnessInput, modelInfo: ResolvedManagedHarnessModel, resolved: InitialRunPolicyContext) {
+  const permissionMode = input.permissionMode
+    ?? resolved.parentPermissionMode
+    ?? resolved.parentConfig?.permissionMode
+    ?? resolved.partnerDef?.defaultPermissionMode
+    ?? resolved.parentPartner?.defaultPermissionMode
+    ?? 'bypass';
   return {
-    effortLevel: input.effort ?? parentPartner?.defaultEffort ?? 'high',
-    permissionMode: SessionPermissionModeSchema.parse(input.permissionMode ?? parentPartner?.defaultPermissionMode ?? 'bypass'),
+    effortLevel: input.effort ?? modelInfo.effortLevel ?? resolved.partnerDef?.defaultEffort ?? resolved.parentPartner?.defaultEffort ?? 'high',
+    permissionMode: SessionPermissionModeSchema.parse(permissionMode),
   };
 }
 
 function resolveInitialRunDefaults(
-  input: SpawnManagedHarnessInput,
-  role: string,
-  parentPartner?: RegisteredPartnerRecord,
+  input: SpawnManagedHarnessInput, role: string, modelInfo: ResolvedManagedHarnessModel, resolved: InitialRunPolicyContext,
 ) {
   return {
     parentThreadId: input.parentThreadId ?? null,
     parentPartnerId: input.parentPartnerId?.trim() || 'default',
     title: input.title?.trim() || summarizeRunTitle(input.prompt, role),
-    ...initialRunPolicy(input, parentPartner),
+    ...initialRunPolicy(input, modelInfo, resolved),
     affairKey: input.affairKey?.trim() || null,
   };
 }
 
 export function buildInitialManagedHarnessRecord(
   input: SpawnManagedHarnessInput,
-  resolved: {
-    cwd: string;
-    role: string;
-    modelInfo: ResolvedManagedHarnessModel;
-    parentPartner?: RegisteredPartnerRecord;
-  },
+  resolved: InitialRunPolicyContext & { cwd: string; role: string; modelInfo: ResolvedManagedHarnessModel },
 ): ManagedHarnessRunRecord {
   const nowIso = new Date().toISOString();
-  const defaults = resolveInitialRunDefaults(input, resolved.role, resolved.parentPartner);
+  const defaults = resolveInitialRunDefaults(input, resolved.role, resolved.modelInfo, resolved);
   return {
     runId: randomUUID(), parentConversationId: input.parentConversationId,
     parentThreadId: defaults.parentThreadId, parentPartnerId: defaults.parentPartnerId,
@@ -280,6 +268,8 @@ export function buildInitialManagedHarnessRecord(
     contextTokens: 0, startedAt: nowIso, updatedAt: nowIso, completedAt: null, durationMs: null,
     notifyOnComplete: Boolean(input.notifyOnComplete), completionNotifiedAt: null,
     affairKey: defaults.affairKey,
+    waveId: input.waveId?.trim() || null,
+    ...(input.wakePolicy ? { wakePolicy: input.wakePolicy } : {}),
     providerId: resolved.modelInfo.providerId ?? null,
     agyAccountId: resolved.modelInfo.agyAccountId ?? null,
     geminiDir: resolved.modelInfo.geminiDir ?? null,
@@ -325,6 +315,7 @@ export function buildManagedOpenSessionRequest(opts: {
     cwd: opts.initial.cwd,
     sessionMode: opts.sessionMode,
     sessionRole: 'subagent',
+    userQuestionPolicy: 'block_to_lead',
     useDefaultAgent: opts.useDefaultAgent,
     permissionPolicy: opts.initial.permissionMode === 'bypass' ? 'auto-allow' : 'ask',
     permissionMode: opts.initial.permissionMode,
@@ -369,30 +360,31 @@ function extractProvenanceFields(run: ManagedHarnessRunRecord): {
 }
 
 export function toManagedSpawnResult(run: ManagedHarnessRunRecord): ManagedHarnessSpawnResult {
-  return {
+  return withManagedRunNextHint(run, {
     runId: run.runId, daemonSessionId: run.daemonSessionId, harness: run.harness, role: run.role,
-    title: run.title, resolvedModel: run.resolvedModel, modelSource: run.modelSource, status: run.status,
-    brokerManaged: true,
+    title: run.title, resolvedModel: run.resolvedModel, modelSource: run.modelSource,
+    permissionMode: run.permissionMode, status: run.status, brokerManaged: true as const,
     ...extractProvenanceFields(run),
     ...(run.status !== 'running' ? { finalOutput: run.finalOutput, errorMessage: run.errorMessage, durationMs: run.durationMs } : {}),
-  };
+  });
 }
 
 export function toManagedWaitSummary(run: ManagedHarnessRunRecord): ManagedHarnessWaitSummary {
-  return {
+  return withManagedRunNextHint(run, {
     runId: run.runId, harness: run.harness, role: run.role, title: run.title, status: run.status,
     resolvedModel: run.resolvedModel, durationMs: run.durationMs, contextTokens: run.contextTokens,
     finalOutput: run.finalOutput, errorMessage: run.errorMessage,
     ...extractProvenanceFields(run),
     ...(run.status === 'running' ? { timedOut: true } : {}),
-  };
+  });
 }
 
 export function toManagedListItem(r: ManagedHarnessRunRecord): ManagedHarnessListItem {
   return {
     runId: r.runId, daemonSessionId: r.daemonSessionId, harness: r.harness, role: r.role, title: r.title,
-    resolvedModel: r.resolvedModel, status: r.status, brokerManaged: true, contextTokens: r.contextTokens,
-    durationMs: r.durationMs, startedAt: r.startedAt, updatedAt: r.updatedAt,
+    resolvedModel: r.resolvedModel, permissionMode: r.permissionMode, status: r.status, brokerManaged: true,
+    contextTokens: r.contextTokens, durationMs: r.durationMs, startedAt: r.startedAt, updatedAt: r.updatedAt,
+    ...(r.warmIdle ? { warmIdle: true } : {}),
   };
 }
 
@@ -402,12 +394,14 @@ export function toManagedReadResult(run: ManagedHarnessRunRecord, recentToolLimi
   }));
   return {
     runId: run.runId, daemonSessionId: run.daemonSessionId, harness: run.harness, role: run.role,
-    title: run.title, resolvedModel: run.resolvedModel, modelSource: run.modelSource, status: run.status,
-    brokerManaged: true, contextTokens: run.contextTokens, durationMs: run.durationMs,
+    title: run.title, resolvedModel: run.resolvedModel, modelSource: run.modelSource,
+    permissionMode: run.permissionMode, status: run.status, brokerManaged: true,
+    contextTokens: run.contextTokens, durationMs: run.durationMs,
     toolCallCount: run.toolCalls.length, recentToolCalls,
     thinkingTail: run.thinkingBuffer.slice(-tailThinkingChars), textTail: run.textBuffer.slice(-tailTextChars),
     finalOutput: run.finalOutput, errorMessage: run.errorMessage,
     ...extractProvenanceFields(run),
+    ...(run.warmIdle ? { warmIdle: true } : {}),
   };
 }
 

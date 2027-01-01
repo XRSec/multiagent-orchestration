@@ -89,7 +89,7 @@ export function tryRealpath(targetPath: string): string | null {
   }
 }
 
-function resolveNearestRealpath(targetPath: string): string | null {
+export function resolveNearestRealpath(targetPath: string): string | null {
   let cursor = targetPath;
   const suffix: string[] = [];
   while (true) {
@@ -102,33 +102,68 @@ function resolveNearestRealpath(targetPath: string): string | null {
   }
 }
 
-export function assertSafeCwd(cwd: string, workspaceRoot: string): { effCwd: string; wsRoot: string } {
+export function normalizeAllowedRoots(
+  workspaceRoot: string,
+  allowedRoots?: readonly string[],
+): { wsRoot: string; roots: readonly string[] } {
   const wsRoot = path.resolve(workspaceRoot);
+  const seen = new Set<string>([wsRoot]);
+  for (const raw of allowedRoots ?? []) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (trimmed) seen.add(path.resolve(trimmed));
+  }
+  return { wsRoot, roots: [...seen] };
+}
+
+function getRealRoots(roots: readonly string[]): string[] {
+  return roots.map(tryRealpath).filter((r): r is string => r !== null);
+}
+
+export function assertSafeCwd(
+  cwd: string,
+  workspaceRoot: string,
+  allowedRoots?: readonly string[],
+): { effCwd: string; wsRoot: string } {
+  const { wsRoot, roots } = normalizeAllowedRoots(workspaceRoot, allowedRoots);
   const effCwd = path.resolve(wsRoot, cwd);
-  if (!isWithinDirectory(wsRoot, effCwd)) {
+  if (!roots.some((root) => isWithinDirectory(root, effCwd))) {
     deny(`Working directory "${effCwd}" escapes workspaceRoot "${wsRoot}".`);
   }
-  const realWs = tryRealpath(wsRoot);
-  const realCwd = tryRealpath(effCwd);
-  if (realWs && realCwd && !isWithinDirectory(realWs, realCwd)) {
-    deny(`Resolved working directory "${realCwd}" escapes workspaceRoot "${realWs}".`);
+  const realRoots = getRealRoots(roots);
+  const realCwd = resolveNearestRealpath(effCwd);
+  if (realRoots.length > 0 && realCwd && !realRoots.some((realRoot) => isWithinDirectory(realRoot, realCwd))) {
+    deny(`Resolved working directory "${realCwd}" escapes workspaceRoot "${realRoots[0]}".`);
   }
   return { effCwd, wsRoot };
 }
 
-export function assertPathInsideWorkspace(rawPath: string, effCwd: string, wsRoot: string, label: string): void {
+export function assertPathInsideWorkspace(
+  rawPath: string,
+  effCwd: string,
+  wsRoot: string,
+  label: string,
+  allowedRoots?: readonly string[],
+): void {
   if (rawPath.startsWith('~')) {
     deny(`${label} path "${rawPath}" escapes workspaceRoot via home tilde.`);
   }
+  const { roots } = normalizeAllowedRoots(wsRoot, allowedRoots);
   const resolved = path.resolve(effCwd, rawPath);
-  if (!isWithinDirectory(wsRoot, resolved)) {
+  if (!roots.some((root) => isWithinDirectory(root, resolved))) {
     deny(`${label} path "${rawPath}" escapes workspaceRoot.`);
   }
-  const realWs = tryRealpath(wsRoot);
+  const realRoots = getRealRoots(roots);
   const realTarget = resolveNearestRealpath(resolved);
-  if (realWs && realTarget && !isWithinDirectory(realWs, realTarget)) {
+  if (realRoots.length > 0 && realTarget && !realRoots.some((realRoot) => isWithinDirectory(realRoot, realTarget))) {
     deny(`${label} realpath "${rawPath}" escapes workspaceRoot.`);
   }
+}
+
+interface PathScope {
+  readonly effCwd: string;
+  readonly wsRoot: string;
+  readonly allowedRoots?: readonly string[];
 }
 
 function isEscapeLikeValue(val: string | undefined): val is string {
@@ -140,8 +175,7 @@ function consumeStandardFlag(
   args: readonly string[],
   index: number,
   valueFlags: ReadonlySet<string>,
-  effCwd: string,
-  wsRoot: string,
+  scope: PathScope,
 ): number {
   const arg = args[index] ?? '';
   if (cmd === 'wc' && arg.split('=')[0] === '--files0-from') {
@@ -150,12 +184,12 @@ function consumeStandardFlag(
   if (!valueFlags.has(arg)) return index + 1;
   const val = args[index + 1];
   if (isEscapeLikeValue(val)) {
-    assertPathInsideWorkspace(val, effCwd, wsRoot, `${cmd} ${arg}`);
+    assertPathInsideWorkspace(val, scope.effCwd, scope.wsRoot, `${cmd} ${arg}`, scope.allowedRoots);
   }
   return index + 2;
 }
 
-function validateStandardReadonlyPaths(cmd: string, args: readonly string[], effCwd: string, wsRoot: string): void {
+function validateStandardReadonlyPaths(cmd: string, args: readonly string[], scope: PathScope): void {
   const valueFlags = STANDARD_VALUE_FLAGS[cmd] ?? new Set<string>();
   let afterDoubleDash = false;
   let i = 0;
@@ -163,10 +197,10 @@ function validateStandardReadonlyPaths(cmd: string, args: readonly string[], eff
     const arg = args[i] ?? '';
     if (!afterDoubleDash && arg === '--') { afterDoubleDash = true; i += 1; continue; }
     if (!afterDoubleDash && arg.startsWith('-') && arg !== '-') {
-      i = consumeStandardFlag(cmd, args, i, valueFlags, effCwd, wsRoot);
+      i = consumeStandardFlag(cmd, args, i, valueFlags, scope);
       continue;
     }
-    assertPathInsideWorkspace(arg, effCwd, wsRoot, cmd);
+    assertPathInsideWorkspace(arg, scope.effCwd, scope.wsRoot, cmd, scope.allowedRoots);
     i += 1;
   }
 }
@@ -183,7 +217,7 @@ function shouldStopFindPathScan(arg: string, seenPath: boolean): boolean {
   deny(`find pre-flag "${arg}" is forbidden in read-only mode.`);
 }
 
-function validateFindPaths(args: readonly string[], effCwd: string, wsRoot: string): void {
+function validateFindPaths(args: readonly string[], scope: PathScope): void {
   let afterDoubleDash = false;
   let seenPath = false;
   for (const arg of args) {
@@ -193,7 +227,7 @@ function validateFindPaths(args: readonly string[], effCwd: string, wsRoot: stri
       continue;
     }
     seenPath = true;
-    assertPathInsideWorkspace(arg, effCwd, wsRoot, 'find');
+    assertPathInsideWorkspace(arg, scope.effCwd, scope.wsRoot, 'find', scope.allowedRoots);
   }
 }
 
@@ -209,13 +243,12 @@ function consumeLongSearchPath(
   index: number,
   key: string,
   inlineVal: string | null,
-  effCwd: string,
-  wsRoot: string,
+  scope: PathScope,
   state: { hasExplicitPattern: boolean },
 ): number {
   if (key === '--file') state.hasExplicitPattern = true;
   const rawPath = inlineVal ?? requireNextSearchArg(args, index, key, cmd);
-  assertPathInsideWorkspace(rawPath, effCwd, wsRoot, `${cmd} ${key}`);
+  assertPathInsideWorkspace(rawPath, scope.effCwd, scope.wsRoot, `${cmd} ${key}`, scope.allowedRoots);
   return inlineVal === null ? index + 2 : index + 1;
 }
 
@@ -239,8 +272,7 @@ function handleSearchLongFlag(
   cmd: string,
   args: readonly string[],
   index: number,
-  effCwd: string,
-  wsRoot: string,
+  scope: PathScope,
   state: { hasExplicitPattern: boolean },
 ): number {
   const arg = args[index] ?? '';
@@ -249,7 +281,7 @@ function handleSearchLongFlag(
   const inlineVal = eqIdx === -1 ? null : arg.slice(eqIdx + 1);
   if (FORBIDDEN_SEARCH_LONG_FLAGS.has(key)) deny(`${cmd} flag "${arg}" is forbidden in read-only mode.`);
   if (cmd === 'rg' && key === '--files') { state.hasExplicitPattern = true; return index + 1; }
-  if (SEARCH_PATH_FLAGS.has(key)) return consumeLongSearchPath(cmd, args, index, key, inlineVal, effCwd, wsRoot, state);
+  if (SEARCH_PATH_FLAGS.has(key)) return consumeLongSearchPath(cmd, args, index, key, inlineVal, scope, state);
   return consumeLongSearchNonPath(args, index, key, inlineVal, cmd, state);
 }
 
@@ -263,14 +295,13 @@ function consumeShortFileFlag(
   args: readonly string[],
   index: number,
   rest: string,
-  effCwd: string,
-  wsRoot: string,
+  scope: PathScope,
   state: { hasExplicitPattern: boolean },
 ): number {
   state.hasExplicitPattern = true;
   const inline = rest.startsWith('=') ? rest.slice(1) : rest;
   const rawPath = rest.length > 0 ? inline : requireNextSearchArg(args, index, '-f', cmd);
-  assertPathInsideWorkspace(rawPath, effCwd, wsRoot, `${cmd} -f`);
+  assertPathInsideWorkspace(rawPath, scope.effCwd, scope.wsRoot, `${cmd} -f`, scope.allowedRoots);
   return rest.length > 0 ? index + 1 : index + 2;
 }
 
@@ -280,12 +311,11 @@ function consumeShortSearchChar(
   index: number,
   ch: string,
   rest: string,
-  effCwd: string,
-  wsRoot: string,
+  scope: PathScope,
   state: { hasExplicitPattern: boolean },
 ): number | null {
   if (isForbiddenShortSearchChar(cmd, ch)) deny(`${cmd} flag "-${ch}" is forbidden in read-only mode.`);
-  if (ch === 'f') return consumeShortFileFlag(cmd, args, index, rest, effCwd, wsRoot, state);
+  if (ch === 'f') return consumeShortFileFlag(cmd, args, index, rest, scope, state);
   if (ch === 'e') {
     state.hasExplicitPattern = true;
     if (rest.length === 0) requireNextSearchArg(args, index, '-e', cmd);
@@ -300,13 +330,12 @@ function handleSearchShortBundle(
   cmd: string,
   args: readonly string[],
   index: number,
-  effCwd: string,
-  wsRoot: string,
+  scope: PathScope,
   state: { hasExplicitPattern: boolean },
 ): number {
   const chars = (args[index] ?? '').slice(1);
   for (let k = 0; k < chars.length; k += 1) {
-    const nextIdx = consumeShortSearchChar(cmd, args, index, chars[k] ?? '', chars.slice(k + 1), effCwd, wsRoot, state);
+    const nextIdx = consumeShortSearchChar(cmd, args, index, chars[k] ?? '', chars.slice(k + 1), scope, state);
     if (nextIdx !== null) return nextIdx;
   }
   return index + 1;
@@ -316,16 +345,15 @@ function handleSearchOption(
   cmd: string,
   args: readonly string[],
   index: number,
-  effCwd: string,
-  wsRoot: string,
+  scope: PathScope,
   state: { hasExplicitPattern: boolean },
 ): number {
   const arg = args[index] ?? '';
-  if (arg.startsWith('--')) return handleSearchLongFlag(cmd, args, index, effCwd, wsRoot, state);
-  return handleSearchShortBundle(cmd, args, index, effCwd, wsRoot, state);
+  if (arg.startsWith('--')) return handleSearchLongFlag(cmd, args, index, scope, state);
+  return handleSearchShortBundle(cmd, args, index, scope, state);
 }
 
-function validateSearchPaths(cmd: string, args: readonly string[], effCwd: string, wsRoot: string): void {
+function validateSearchPaths(cmd: string, args: readonly string[], scope: PathScope): void {
   const state = { hasExplicitPattern: false };
   const positionals: string[] = [];
   let afterDoubleDash = false;
@@ -334,7 +362,7 @@ function validateSearchPaths(cmd: string, args: readonly string[], effCwd: strin
     const arg = args[i] ?? '';
     if (!afterDoubleDash && arg === '--') { afterDoubleDash = true; i += 1; continue; }
     if (!afterDoubleDash && arg.startsWith('-') && arg !== '-') {
-      i = handleSearchOption(cmd, args, i, effCwd, wsRoot, state);
+      i = handleSearchOption(cmd, args, i, scope, state);
       continue;
     }
     positionals.push(arg);
@@ -342,28 +370,28 @@ function validateSearchPaths(cmd: string, args: readonly string[], effCwd: strin
   }
   const pathsToCheck = state.hasExplicitPattern ? positionals : positionals.slice(1);
   for (const p of pathsToCheck) {
-    assertPathInsideWorkspace(p, effCwd, wsRoot, cmd);
+    assertPathInsideWorkspace(p, scope.effCwd, scope.wsRoot, cmd, scope.allowedRoots);
   }
 }
 
-function assertGitPathspecInsideWorkspace(rawArg: string, effCwd: string, wsRoot: string, subcommand: string): void {
+function assertGitPathspecInsideWorkspace(rawArg: string, scope: PathScope, subcommand: string): void {
   if (rawArg.startsWith(':')) {
     deny(`git ${subcommand} pathspec magic "${rawArg}" is forbidden in read-only mode.`);
   }
-  assertPathInsideWorkspace(rawArg, effCwd, wsRoot, `git ${subcommand}`);
+  assertPathInsideWorkspace(rawArg, scope.effCwd, scope.wsRoot, `git ${subcommand}`, scope.allowedRoots);
 }
 
-function validateGitDiffArgBeforeDoubleDash(arg: string, effCwd: string, wsRoot: string): void {
+function validateGitDiffArgBeforeDoubleDash(arg: string, scope: PathScope): void {
   if (arg.startsWith('--relative=')) {
-    assertPathInsideWorkspace(arg.slice('--relative='.length), effCwd, wsRoot, 'git diff --relative');
+    assertPathInsideWorkspace(arg.slice('--relative='.length), scope.effCwd, scope.wsRoot, 'git diff --relative', scope.allowedRoots);
     return;
   }
   if (arg.startsWith('-O') && arg.length > 2) {
-    assertPathInsideWorkspace(arg.slice(2), effCwd, wsRoot, 'git diff -O');
+    assertPathInsideWorkspace(arg.slice(2), scope.effCwd, scope.wsRoot, 'git diff -O', scope.allowedRoots);
     return;
   }
   if (!arg.startsWith('-')) {
-    assertPathInsideWorkspace(arg, effCwd, wsRoot, 'git diff');
+    assertPathInsideWorkspace(arg, scope.effCwd, scope.wsRoot, 'git diff', scope.allowedRoots);
   }
 }
 
@@ -372,16 +400,18 @@ export function validateGitSubcommandPaths(
   subArgs: readonly string[],
   effCwd: string,
   wsRoot: string,
+  allowedRoots?: readonly string[],
 ): void {
   if (!PATH_ACCEPTING_GIT_SUBCOMMANDS.has(subcommand)) return;
+  const scope: PathScope = { effCwd, wsRoot, allowedRoots };
   let afterDoubleDash = false;
   for (const arg of subArgs) {
     if (!afterDoubleDash && arg === '--') { afterDoubleDash = true; continue; }
     if (afterDoubleDash) {
-      assertGitPathspecInsideWorkspace(arg, effCwd, wsRoot, subcommand);
+      assertGitPathspecInsideWorkspace(arg, scope, subcommand);
       continue;
     }
-    if (subcommand === 'diff') validateGitDiffArgBeforeDoubleDash(arg, effCwd, wsRoot);
+    if (subcommand === 'diff') validateGitDiffArgBeforeDoubleDash(arg, scope);
   }
 }
 
@@ -390,8 +420,10 @@ export function validatePureReadonlyBinaryArgs(
   args: readonly string[],
   effCwd: string,
   wsRoot: string,
+  allowedRoots?: readonly string[],
 ): void {
-  if (cmd === 'find') { validateFindPaths(args, effCwd, wsRoot); return; }
-  if (cmd === 'rg' || cmd === 'grep') { validateSearchPaths(cmd, args, effCwd, wsRoot); return; }
-  validateStandardReadonlyPaths(cmd, args, effCwd, wsRoot);
+  const scope: PathScope = { effCwd, wsRoot, allowedRoots };
+  if (cmd === 'find') { validateFindPaths(args, scope); return; }
+  if (cmd === 'rg' || cmd === 'grep') { validateSearchPaths(cmd, args, scope); return; }
+  validateStandardReadonlyPaths(cmd, args, scope);
 }

@@ -25,15 +25,20 @@ export {
 } from './board-tools.ts';
 export {
   DEFAULT_WAIT_HARNESS_CHUNK_MS,
+  MAX_SAFE_WAIT_HARNESS_CHUNK_MS,
   createCodemodeHarnessTools,
   type CodemodeHarnessTools,
   type ManagedHarnessAbortResult,
+  type ManagedHarnessContinuationTier,
   type ManagedHarnessListItem,
+  type ManagedHarnessMessageResult,
   type ManagedHarnessReadResult,
   type ManagedHarnessSpawnResult,
   type ManagedHarnessSteerResult,
   type ManagedHarnessToolBridge,
   type ManagedHarnessWaitSummary,
+  type ManagedHarnessWakePolicy,
+  type MessageHarnessInput,
   type SpawnHarnessInput,
 } from './harness-tools.ts';
 export {
@@ -105,6 +110,8 @@ export {
 export {
   CODEMODE_TOOL_DESCRIPTOR,
   DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS,
+  MBOT_CODEMODE_TOOL_DESCRIPTOR,
+  MBOT_RUNTIME_TOOL_NAME,
   MbotRuntimeMcpServer,
   type MbotRuntimeHttpRequestOptions,
   type MbotRuntimeMcpServerOptions,
@@ -131,8 +138,20 @@ export {
 } from './mcp-self-exec-guard.ts';
 export {
   CODEMODE_TOOL_SCHEMAS,
+  CURATION_TOOL_SCHEMAS,
+  MBOT_CONTROL_TOOL_SCHEMAS,
   describeCodemodeTools,
+  getCodemodeToolReturnHint,
   type CodemodeToolSchemaEntry,
   type DescribeCodemodeToolsInput,
   type DescribeCodemodeToolsResult,
 } from './tool-schemas.ts';
+export {
+  attachSchemaHintToError,
+  assertPlainObjectInput,
+  guardBoardAffairsPatchInput,
+  guardBoardDigestPatchInput,
+  guardCurationInput,
+  guardReadonlyCliInput,
+} from './input-guards.ts';
+export * from './curation-tools.ts';

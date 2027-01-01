@@ -14,13 +14,18 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { createDaemonClient } from '../src/api/daemonClient.ts';
 import {
+  AGY_MODEL_BUCKET_COLUMNS,
+  RECOMMENDED_MODEL_WEIGHTS,
   applyRecommendedPresetsToAll,
   buildAllocationDrafts,
+  computeAllBucketShares,
   computeBucketColumnShares,
   getRecommendedModelWeightsForPlan,
   inferAgyAccountPlan,
   isAllocationDraftDirty,
   resolveAccountPlan,
+  resolveAccountPoolRemaining,
+  resolveBucketQuotaPool,
   resolveDraftBucketQuotaState,
   resolveQuotaWeightFactor,
   toUpdateAllocationsPayload,
@@ -28,13 +33,15 @@ import {
   updateDraftCellWeight,
   updateDraftPlan,
 } from '../src/features/settings/agyAllocationModel.ts';
-import { createDaemonStore, type EventSourceLike } from '../src/store/daemonStore.ts';
-import type {
-  AntigravityAccountSummary,
-  AntigravityAccountsSnapshot,
-  EnginesStatusSnapshot,
-  ModelsCatalogSnapshot,
+import {
+  AGY_MODEL_BUCKETS,
+  type AntigravityAccountSummary,
+  type AntigravityAccountsSnapshot,
+  type EnginesStatusSnapshot,
+  type ModelsCatalogSnapshot,
 } from '../src/types/index.ts';
+
+import { createDaemonStore, type EventSourceLike } from '../src/store/daemonStore.ts';
 
 const WEB_UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -104,13 +111,33 @@ test('inferAgyAccountPlan, resolveAccountPlan, and getRecommendedModelWeightsFor
   assert.equal(resolveAccountPlan({ plan: 'pixel-pro', subscriptionTier: 'PRO' }), 'pixel-pro');
   assert.equal(resolveAccountPlan({ subscriptionTier: 'Google AI Ultra' }), 'ultra');
 
-  assert.deepEqual(getRecommendedModelWeightsForPlan('ultra'), { neon: 100, carbon: 100, claude: 100, hydrogen: 20 });
-  assert.deepEqual(getRecommendedModelWeightsForPlan('pro'), { neon: 15, carbon: 10, claude: 15, hydrogen: 100 });
-  assert.deepEqual(getRecommendedModelWeightsForPlan('pro-trial'), { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
-  assert.deepEqual(getRecommendedModelWeightsForPlan('pixel-pro'), { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
-  assert.deepEqual(getRecommendedModelWeightsForPlan('student-pro'), { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
-  assert.deepEqual(getRecommendedModelWeightsForPlan('free'), { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
-  assert.deepEqual(getRecommendedModelWeightsForPlan('custom'), { neon: 50, carbon: 50, claude: 50, hydrogen: 50 });
+  assert.deepEqual(AGY_MODEL_BUCKETS, ['neon', 'carbon', 'helium', 'claude', 'hydrogen']);
+  assert.deepEqual(AGY_MODEL_BUCKET_COLUMNS.map((c) => c.id), ['neon', 'carbon', 'helium', 'hydrogen', 'claude']);
+  assert.equal(resolveBucketQuotaPool('helium'), 'gemini');
+
+  assert.deepEqual(RECOMMENDED_MODEL_WEIGHTS.ultra, { neon: 100, carbon: 100, helium: 60, claude: 100, hydrogen: 20 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('ultra'), { neon: 100, carbon: 100, helium: 60, claude: 100, hydrogen: 20 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('pro'), { neon: 15, carbon: 10, helium: 80, claude: 15, hydrogen: 100 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('pro-trial'), { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('pixel-pro'), { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('student-pro'), { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('free'), { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 });
+  assert.deepEqual(getRecommendedModelWeightsForPlan('custom'), { neon: 50, carbon: 50, helium: 50, claude: 50, hydrogen: 50 });
+
+  const legacyDrafts = buildAllocationDrafts([
+    makeAccount('legacy-ultra', { plan: 'ultra', modelWeights: { neon: 90, carbon: 80, claude: 70, hydrogen: 30 } }),
+    makeAccount('legacy-pro', { plan: 'pro', modelWeights: { neon: 15, carbon: 10, claude: 15, hydrogen: 100 } }),
+  ]);
+  assert.deepEqual(legacyDrafts[0]?.modelWeights, { neon: 90, carbon: 80, helium: 60, claude: 70, hydrogen: 30 });
+  assert.deepEqual(legacyDrafts[1]?.modelWeights, { neon: 15, carbon: 10, helium: 80, claude: 15, hydrogen: 100 });
+  assert.equal(resolveAccountPoolRemaining([
+    { groupName: 'Helium', buckets: [{ id: 'h', label: 'Helium', window: '5h', remainingPercent: 42, resetTime: null }] },
+    { groupName: 'o3-mini', buckets: [{ id: 'o', label: 'o3', window: '5h', remainingPercent: 18, resetTime: null }] },
+  ], 'gemini'), 42);
+  assert.equal(resolveAccountPoolRemaining([
+    { groupName: 'Helium', buckets: [{ id: 'h', label: 'Helium', window: '5h', remainingPercent: 42, resetTime: null }] },
+    { groupName: 'o3-mini', buckets: [{ id: 'o', label: 'o3', window: '5h', remainingPercent: 18, resetTime: null }] },
+  ], '3p'), 18);
 });
 
 test('computeBucketColumnShares normalizes to exact 100%, handles all-zero disabled, and scales by account weight', () => {
@@ -206,16 +233,20 @@ test('applyRecommendedPresetsToAll, draft mutators, dirty detection, and payload
 
   const presetDrafts = applyRecommendedPresetsToAll(drafts);
   assert.equal(isAllocationDraftDirty(accounts, presetDrafts), true);
-  assert.deepEqual(presetDrafts[0]?.modelWeights, { neon: 100, carbon: 100, claude: 100, hydrogen: 20 });
-  assert.deepEqual(presetDrafts[1]?.modelWeights, { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
-  assert.deepEqual(presetDrafts[2]?.modelWeights, { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
+  assert.deepEqual(presetDrafts[0]?.modelWeights, { neon: 100, carbon: 100, helium: 60, claude: 100, hydrogen: 20 });
+  assert.deepEqual(presetDrafts[1]?.modelWeights, { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
+  assert.deepEqual(presetDrafts[2]?.modelWeights, { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
+
+  const allShares = computeAllBucketShares(presetDrafts);
+  assert.deepEqual(Object.keys(allShares), ['neon', 'carbon', 'helium', 'claude', 'hydrogen']);
+  assert.equal(Object.values(allShares.helium).reduce((s, n) => s + n, 0), 100);
 
   const switchedToCustom = updateDraftPlan(presetDrafts, 'p1', 'custom');
   assert.equal(switchedToCustom[1]?.plan, 'custom');
-  assert.deepEqual(switchedToCustom[1]?.modelWeights, { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
+  assert.deepEqual(switchedToCustom[1]?.modelWeights, { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
 
   const switchedToPro = updateDraftPlan(switchedToCustom, 'p1', 'pro');
-  assert.deepEqual(switchedToPro[1]?.modelWeights, { neon: 15, carbon: 10, claude: 15, hydrogen: 100 });
+  assert.deepEqual(switchedToPro[1]?.modelWeights, { neon: 15, carbon: 10, helium: 80, claude: 15, hydrogen: 100 });
 
   const clampedCell = updateDraftCellWeight(drafts, 's1', 'neon', 150);
   assert.equal(clampedCell[2]?.modelWeights.neon, 100);
@@ -229,7 +260,7 @@ test('applyRecommendedPresetsToAll, draft mutators, dirty detection, and payload
     id: 'u1',
     plan: 'ultra',
     weight: 1,
-    modelWeights: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
+    modelWeights: { neon: 100, carbon: 100, helium: 60, claude: 100, hydrogen: 20 },
   });
 });
 
@@ -320,7 +351,7 @@ test('PUT /api/engines/antigravity/allocations updates store snapshot via update
     assert.equal(store.getState().agyPoolStrategy, 'model-weighted');
     const updatedPixel = store.getState().agyAccounts.find((a) => a.id === 'p1');
     assert.equal(updatedPixel?.plan, 'pixel-pro');
-    assert.deepEqual(updatedPixel?.modelWeights, { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
+    assert.deepEqual(updatedPixel?.modelWeights, { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
     const okLegacy = await store.updateAntigravityAllocations!(toUpdateAllocationsPayload(edited, 'round-robin'));
     assert.equal(okLegacy, true);
     assert.equal(store.getState().agyPoolStrategy, 'round-robin');

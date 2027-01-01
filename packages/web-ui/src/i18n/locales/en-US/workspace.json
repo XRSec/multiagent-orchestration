@@ -244,7 +244,9 @@
     "worktreeButton": "Worktree Isolation & Cleanup",
     "rightHubAria": "Right workspace sidebar",
     "groupSettingsPanelAria": "Group settings panel",
-    "partnerSettingsPanelAria": "Partner settings panel"
+    "partnerSettingsPanelAria": "Partner settings panel",
+    "splitFocusTitle": "Workspace Hub tracking {{slot}} pane",
+    "splitFocusAria": "Tracking {{slot}} pane"
   },
   "files": {
     "searchFailed": "Failed to search workspace files",
@@ -307,6 +309,7 @@
     "stopManagedAria": "Stop {{title}}",
     "ctaExpanded": "Open",
     "ctaColumn": "Inspect",
+    "openFullPageAria": "Open in full page",
     "copyCommandAria": "Copy command",
     "noCommandOutput": "No command output",
     "handoffTargetPartner": "Target Partner: {{partner}}",
@@ -477,5 +480,33 @@
     "title": "Expert Mode",
     "refreshExpertAria": "Refresh Expert Mode",
     "loadingSnapshot": "Loading launch commands and companion runtime…"
+  },
+  "splitPane": {
+    "slotLeft": "L",
+    "slotRight": "R",
+    "slotAriaLeft": "Left pane",
+    "slotAriaRight": "Right pane",
+    "focusedLabel": "Focused",
+    "swapPanes": "Swap left and right panes",
+    "openFullPage": "Open subagent in full page",
+    "closePane": "Close split pane",
+    "resizerAria": "Resize split panes",
+    "resetRatioTip": "Drag to resize · Double-click to reset 50/50",
+    "subagentFallbackTitle": "Subagent",
+    "drag": {
+      "dropHint": "Drop on left or right side to split",
+      "splitLeft": "Open in left split",
+      "splitRight": "Open in right split",
+      "replaceLeft": "Replace left pane",
+      "replaceRight": "Replace right pane",
+      "swapLeft": "Move to left pane",
+      "swapRight": "Move to right pane",
+      "focusLeft": "Focus left pane",
+      "focusRight": "Focus right pane",
+      "subagentRight": "Open subagent in right split",
+      "sameConversation": "Already open here",
+      "slotLeftBadge": "L",
+      "slotRightBadge": "R"
+    }
   }
 }

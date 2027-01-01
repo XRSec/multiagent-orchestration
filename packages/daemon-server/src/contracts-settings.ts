@@ -136,6 +136,8 @@ export interface WorkbenchSettings {
   readonly defaultHarness: HarnessId;
   readonly defaultStartupModel?: string | null;
   readonly defaultAuxModel?: string | null;
+  readonly defaultCompanionModel?: string | null;
+  readonly defaultMemoryCurationModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts: SidebarShortcutsConfig;
   readonly contextRollover?: ContextRollover;
@@ -154,6 +156,8 @@ export const WorkbenchSettingsSchema = z.object({
   defaultHarness: HarnessIdSchema,
   defaultStartupModel: z.string().trim().min(1).nullable().optional(),
   defaultAuxModel: z.string().trim().min(1).nullable().optional(),
+  defaultCompanionModel: z.string().trim().min(1).nullable().optional(),
+  defaultMemoryCurationModel: z.string().trim().min(1).nullable().optional(),
   defaultPassiveModels: PassiveModelsConfigSchema.nullable().optional(),
   sidebarShortcuts: SidebarShortcutsConfigSchema,
   contextRollover: ContextRolloverSchema.optional(),
@@ -172,6 +176,8 @@ export interface UpdateWorkbenchSettingsInput {
   readonly defaultHarness?: HarnessId;
   readonly defaultStartupModel?: string | null;
   readonly defaultAuxModel?: string | null;
+  readonly defaultCompanionModel?: string | null;
+  readonly defaultMemoryCurationModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
   readonly contextRollover?: ContextRollover;
@@ -189,6 +195,8 @@ export const UpdateWorkbenchSettingsInputSchema = z.object({
   defaultHarness: HarnessIdSchema.optional(),
   defaultStartupModel: z.string().trim().min(1).nullable().optional(),
   defaultAuxModel: z.string().trim().min(1).nullable().optional(),
+  defaultCompanionModel: z.string().trim().min(1).nullable().optional(),
+  defaultMemoryCurationModel: z.string().trim().min(1).nullable().optional(),
   defaultPassiveModels: PassiveModelsConfigSchema.nullable().optional(),
   sidebarShortcuts: SidebarShortcutsConfigSchema.partial().optional(),
   contextRollover: ContextRolloverSchema.optional(),
@@ -247,12 +255,14 @@ export interface PartnerDetailRecord {
     readonly defaultModel?: string;
     readonly defaultEffort?: EffortLevel;
     readonly ultracode?: boolean;
+    readonly fastMode?: boolean;
     readonly fallbackModels?: readonly string[];
     readonly defaultPermissionMode?: SessionPermissionMode;
     readonly mainAgent?: boolean;
     readonly subagent?: boolean;
     readonly mbotControlEnabled?: boolean;
     readonly guideOnly?: boolean;
+    readonly internalOnly?: boolean;
     readonly nativeTools: readonly string[];
     readonly skills: readonly string[];
     readonly mcpServers: readonly string[];
@@ -279,12 +289,14 @@ export interface UpsertPartnerInput {
   readonly defaultModel?: string | null;
   readonly defaultEffort?: EffortLevel | null;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly fallbackModels?: readonly string[];
   readonly defaultPermissionMode?: SessionPermissionMode | null;
   readonly mainAgent?: boolean;
   readonly subagent?: boolean;
   readonly mbotControlEnabled?: boolean;
   readonly guideOnly?: boolean;
+  readonly internalOnly?: boolean;
   readonly nativeTools: readonly string[];
   readonly soulMarkdown: string;
   readonly mcpConfig?: {
@@ -311,12 +323,14 @@ export const UpsertPartnerInputSchema = z.object({
   defaultModel: z.string().nullable().optional(),
   defaultEffort: EffortLevelSchema.nullable().optional(),
   ultracode: z.boolean().optional(),
+  fastMode: z.boolean().optional(),
   fallbackModels: z.array(z.string().trim().min(1)).optional(),
   defaultPermissionMode: SessionPermissionModeSchema.nullable().optional(),
   mainAgent: z.boolean().optional(),
   subagent: z.boolean().optional(),
   mbotControlEnabled: z.boolean().optional(),
   guideOnly: z.boolean().optional(),
+  internalOnly: z.boolean().optional(),
   nativeTools: z.array(z.string().trim().min(1)),
   soulMarkdown: z.string().refine((value) => value.trim().length > 0, {
     message: 'soulMarkdown must not be empty.',

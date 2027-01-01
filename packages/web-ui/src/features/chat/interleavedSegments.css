@@ -10,24 +10,29 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
   contain: layout style;
 }
 
 .mbot-interleaved-segments .mbot-msg-bubble.mbot-msg-bubble--progress {
-  padding: 6px 11px;
-  border-radius: 10px;
-  border: 1px dashed var(--border-subtle);
-  background-color: color-mix(in srgb, var(--bg-elevated) 55%, transparent);
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 0;
+  border-radius: 0;
+  border: none;
+  background: transparent;
   box-shadow: none;
-  color: var(--text-secondary);
-  font-size: 13.5px;
-  line-height: 1.58;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .mbot-msg-bubble--progress .mbot-md {
-  font-size: 13.5px;
-  line-height: 1.58;
-  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
 }
 
 .mbot-steer-badge {
@@ -106,7 +111,7 @@
   align-items: center;
   gap: 5px;
   flex: 0 1 auto;
-  max-width: min(100%, 560px);
+  max-width: min(calc(100% - 48px), 720px);
   min-width: 0;
   padding: 3px 10px;
   border-radius: var(--radius-full);

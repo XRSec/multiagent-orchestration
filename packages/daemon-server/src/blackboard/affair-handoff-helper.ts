@@ -11,6 +11,15 @@ import type {
   GroupWorkflowSnapshot,
 } from './workflow-types.ts';
 
+export const EPOCH_HANDOFF_AFFAIR_STALE_MS = 48 * 60 * 60 * 1000;
+export const EPOCH_HANDOFF_MAX_L15_AFFAIRS = 8;
+
+export interface BuildL15HandoffOptions {
+  readonly nowMs?: number;
+  readonly staleAfterMs?: number;
+  readonly maxActiveAffairs?: number;
+}
+
 export interface L15AffairsHandoffData {
   readonly l15ActiveAffairs: string[];
   readonly l15ActiveWorkflow: string | null;
@@ -60,11 +69,53 @@ function formatL15WorkflowLine(run: GroupWorkflowRun): string {
   return `run=${run.runId} workflow=${cleanInlineText(run.workflowName)} status=${run.status} stage=${run.currentStageId ?? 'none'} affair=${run.affairId ?? 'none'}`;
 }
 
+function affairPriority(status: BlackboardAffairRecord['status']): number {
+  if (status === 'in_progress') return 0;
+  if (status === 'awaiting_verify') return 1;
+  return 2;
+}
+
+function selectActiveL15Affairs(
+  affairs: GroupAffairsSnapshot | null | undefined,
+  options?: BuildL15HandoffOptions,
+): { kept: BlackboardAffairRecord[]; foldedCount: number } {
+  const all = collectActiveAffairs(affairs);
+  if (all.length === 0) return { kept: [], foldedCount: 0 };
+  const nowMs = options?.nowMs;
+  const staleAfterMs = options?.staleAfterMs ?? EPOCH_HANDOFF_AFFAIR_STALE_MS;
+  const maxActive = Math.max(1, options?.maxActiveAffairs ?? EPOCH_HANDOFF_MAX_L15_AFFAIRS);
+  const applyStaleFilter = typeof nowMs === 'number' && Number.isFinite(nowMs) && staleAfterMs > 0;
+  const fresh: BlackboardAffairRecord[] = [];
+  let staleCount = 0;
+  for (const affair of all) {
+    const updatedMs = parseIsoMs(affair.updatedAt);
+    if (applyStaleFilter && updatedMs > 0 && nowMs - updatedMs > staleAfterMs) {
+      staleCount += 1;
+      continue;
+    }
+    fresh.push(affair);
+  }
+  const ordered = fresh.length <= maxActive
+    ? fresh
+    : [...fresh].sort(
+        (a, b) => affairPriority(a.status) - affairPriority(b.status) || parseIsoMs(b.updatedAt) - parseIsoMs(a.updatedAt),
+      );
+  const kept = ordered.slice(0, maxActive);
+  return { kept, foldedCount: staleCount + Math.max(0, ordered.length - kept.length) };
+}
+
 export function buildL15HandoffLines(
   affairs: GroupAffairsSnapshot | null | undefined,
   workflow?: GroupWorkflowSnapshot | null,
+  options?: BuildL15HandoffOptions,
 ): { l15ActiveAffairs: string[]; l15ActiveWorkflow: string | null } {
-  const l15ActiveAffairs = collectActiveAffairs(affairs).map(formatL15AffairLine);
+  const { kept, foldedCount } = selectActiveL15Affairs(affairs, options);
+  const l15ActiveAffairs = kept.map(formatL15AffairLine);
+  if (foldedCount > 0) {
+    l15ActiveAffairs.push(
+      `[folded] ${foldedCount} older/overflow active affairs (>48h inactive or cap) omitted — call tools.board_read({ preset: "affairs_only" }) to inspect.`,
+    );
+  }
   const l15ActiveWorkflow = workflow?.activeRun ? formatL15WorkflowLine(workflow.activeRun) : null;
   return { l15ActiveAffairs, l15ActiveWorkflow };
 }

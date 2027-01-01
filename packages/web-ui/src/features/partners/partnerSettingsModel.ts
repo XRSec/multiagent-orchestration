@@ -320,6 +320,7 @@ export function buildPartnerDefaultModelResetPatch(): Partial<PartnerEditorDraft
     passiveModels: null,
     fallbackModels: [],
     ultracode: false,
+    fastMode: false,
   };
 }
 

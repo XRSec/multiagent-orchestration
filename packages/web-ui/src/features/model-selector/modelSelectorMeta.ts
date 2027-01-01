@@ -26,6 +26,7 @@ export const EFFORT_META: Record<
   EffortLevel,
   { readonly short: string; readonly compactZh: string; readonly full: string }
 > = {
+  default: createEffortMetaEntry('default'),
   minimal: createEffortMetaEntry('minimal'),
   low: createEffortMetaEntry('low'),
   medium: createEffortMetaEntry('medium'),

@@ -1,4 +1,10 @@
 {
+  "dispatchCard": {
+    "label": "跨会话派发 · 来自 @{{partner}}",
+    "show": "展开详情",
+    "hide": "收起详情",
+    "source": "来源会话 {{conversation}} · 深度 {{depth}}"
+  },
   "save": "保存",
   "saved": "已保存",
   "cancel": "取消",

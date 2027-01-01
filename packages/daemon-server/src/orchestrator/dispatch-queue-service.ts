@@ -4,7 +4,9 @@
  * Exports/Usage: Export DispatchQueueService and DispatchQueueServiceOptions from './dispatch-queue-service.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../blackboard/dispatch-job-store.ts, ./dispatch-queue-helpers.ts.
  */
-import { followUpFields, launchOptions, matchPartnerTurn, partnerTurn, type DispatchSettlement } from './dispatch-turn.ts';
+import { cancelDispatchJobsForConversation } from './dispatch-conversation-cleanup.ts';
+import { buildManageJobStatusResponse } from './running-task-wake-hint.ts';
+import { followUpFields, launchOptions, matchPartnerTurn, partnerTurn, reconcileStaleDispatchQueue, type DispatchSettlement } from './dispatch-turn.ts';
 import path from 'node:path';
 import type {
   AcquireVerifyLockInput, AnswerWorkerInput, AskLeadInput, DispatchJobInput,
@@ -28,6 +30,7 @@ import {
   resolveLeadPartnerId, resolveManagedRunSummary, resolveTargetPartnerHarness, steerActiveDispatchHandle,
   truncateSummary, updateQueuedDispatchJob, type DispatchCallerContext,
 } from './dispatch-queue-helpers.ts';
+import { resolveGroupAutonomyPolicy } from './group-autonomy-charter.ts';
 import {
   buildPartnerScopeDispatchInput, findWaveDuplicateJob, resolveEffectiveDispatchCwd,
   resolveMaxConcurrentDispatchJobs, resolveSettlementWakeAction, type PartnerPromptAssembler,
@@ -53,12 +56,17 @@ export class DispatchQueueService {
   readonly #pendingWakes = new Map<string, number>();
   #onWakeSettled?: (conversationId: string) => void;
 
-  constructor(options: DispatchQueueServiceOptions) {
-    this.#opts = options;
-  }
+  constructor(options: DispatchQueueServiceOptions) { this.#opts = options; }
 
   setOnWakeSettled(cb: (conversationId: string) => void): void { this.#onWakeSettled = cb; }
   hasPendingWake(conversationId: string): boolean { return (this.#pendingWakes.get(conversationId) ?? 0) > 0; }
+  reconcileStaleJobs(): number {
+    return reconcileStaleDispatchQueue({
+      store: this.#opts.store, jobStore: this.#opts.jobStore, getManagedRun: (id) => this.#opts.managedHarnessManager.getManagedHarness(id),
+      isPartnerRunning: (j) => { const s = this.#opts.sessionPool.listConversationSessions(j.conversationId).find((p) => p.partnerId === j.targetPartnerId && (p.threadId ?? null) === j.threadId); return Boolean(s && (s.activeTurn !== null || s.handle.getState().state === 'running')); },
+      clearTouched: (id) => { this.#touchedFilesByJobId.delete(id); }, emitSnapshot: (id) => this.#emitSnapshot(id), drainCwd: (cwd) => this.drainEligibleJobs(cwd),
+    });
+  }
 
   getSnapshot(conversationId: string): DispatchJobsSnapshot {
     const conv = this.#opts.store.getConversation(conversationId);
@@ -133,7 +141,7 @@ export class DispatchQueueService {
     const conv = assertLeadAuthorized(this.#opts, ctx);
     if (input.action === 'list') return { ...this.getSnapshot(conv.id) };
     const job = this.#requireJobInConv(conv.id, input.jobId!);
-    if (input.action === 'status') return { job };
+    if (input.action === 'status') return buildManageJobStatusResponse(job);
     if (input.action === 'update_queued') return this.#updateQueuedJob(job, input);
     if (input.action === 'steer') {
       if (job.status !== 'running' && job.status !== 'waiting_lead_answer') {
@@ -154,17 +162,14 @@ export class DispatchQueueService {
       this.#opts.jobStore.updateJob(job.id, { status: 'waiting_lead_answer' });
     }
     this.#emitSnapshot(conv.id);
-    await this.#wakeLead(conv, toLeadId, threadId, fromPartnerId, buildWorkerQuestionWakePrompt(question));
+    await this.#wakeLead(conv, toLeadId, threadId, fromPartnerId, buildWorkerQuestionWakePrompt(question, resolveGroupAutonomyPolicy(conv)));
     return { questionId: question.id, jobId: question.jobId, toLeadId, status: question.status };
   }
 
   #checkGrantConflicts(grants: string[], lockCwd: string, job?: DispatchJobRecord): void {
-    if (grants.length > 0) {
-      const conflicts = findConflictingJobs(grants, this.#opts.jobStore.listActiveJobsByCwd(lockCwd), job?.id);
-      if (conflicts.length > 0) {
-        throw new Error(`[GRANT_PATHS_CONFLICT] Requested grantPaths conflict with active jobs: ${conflicts.map((c) => c.id).join(', ')}`);
-      }
-    }
+    if (grants.length === 0) return;
+    const conflicts = findConflictingJobs(grants, this.#opts.jobStore.listActiveJobsByCwd(lockCwd), job?.id);
+    if (conflicts.length > 0) throw new Error(`[GRANT_PATHS_CONFLICT] Requested grantPaths conflict with active jobs: ${conflicts.map((c) => c.id).join(', ')}`);
   }
 
   async answerWorker(ctx: DispatchCallerContext, input: AnswerWorkerInput): Promise<Record<string, unknown>> {
@@ -204,9 +209,7 @@ export class DispatchQueueService {
       }
     }
     this.#emitSnapshot(conv.id);
-    const wakeText = buildPartnerReplyWakePrompt({
-      jobId, fromPartnerId, status, summary: input.summary, touchedFiles: input.touchedFiles,
-    });
+    const wakeText = buildPartnerReplyWakePrompt({ jobId, fromPartnerId, status, summary: input.summary, touchedFiles: input.touchedFiles });
     await this.#wakeLead(conv, toLeadId, threadId, fromPartnerId, wakeText);
     return { notified: true, toLeadId, jobId };
   }
@@ -215,17 +218,23 @@ export class DispatchQueueService {
     const conv = requireConversation(this.#opts.store, ctx.conversationId);
     const cwd = resolveEffectiveDispatchCwd(conv, input?.repoRoot);
     const res = this.#opts.verifyLock.acquire(cwd, {
-      partnerId: canonicalizePartnerId(ctx.partnerId), label: input?.label, ttlMs: input?.ttlMs,
+      partnerId: canonicalizePartnerId(ctx.partnerId), conversationId: conv.id, label: input?.label, ttlMs: input?.ttlMs,
     });
     if (res.acquired) this.#emitSnapshot(conv.id);
     return res;
   }
 
+  cancelConversationJobs(conversationId: string, reason = 'Conversation moved to trash'): Promise<number> {
+    return cancelDispatchJobsForConversation({
+      jobStore: this.#opts.jobStore, managedHarnessManager: this.#opts.managedHarnessManager, sessionPool: this.#opts.sessionPool,
+      verifyLock: this.#opts.verifyLock, touchedFilesByJobId: this.#touchedFilesByJobId, replyNotifiedJobIds: this.#replyNotifiedJobIds,
+      emitSnapshot: (id) => this.#emitSnapshot(id), drainCwd: (cwd) => this.drainEligibleJobs(cwd),
+    }, conversationId, reason);
+  }
+
   releaseVerifyLock(ctx: DispatchCallerContext, input: ReleaseVerifyLockInput) {
-    const conv = requireConversation(this.#opts.store, ctx.conversationId);
-    const cwd = resolveEffectiveDispatchCwd(conv, input.repoRoot);
-    const res = this.#opts.verifyLock.release(cwd, input.token);
-    if (res.released) this.#emitSnapshot(conv.id);
+    const conv = requireConversation(this.#opts.store, ctx.conversationId); const cwd = resolveEffectiveDispatchCwd(conv, input.repoRoot);
+    const res = this.#opts.verifyLock.release(cwd, input.token); if (res.released) this.#emitSnapshot(conv.id);
     return res;
   }
 
@@ -301,34 +310,29 @@ export class DispatchQueueService {
     const scopeJobs = settled.waveId
       ? this.#opts.jobStore.listJobsByWave(settled.conversationId, settled.waveId, settledThreadId)
       : convJobs.filter((j) => normalizeDispatchThreadId(j.threadId) === settledThreadId);
+    const conv = this.#opts.store.getConversation(settled.conversationId);
     const action = resolveSettlementWakeAction({
-      settled, alreadyReplied, scopeJobs, convJobs, touchedFilesByJobId: this.#touchedFilesByJobId,
+      settled, alreadyReplied, scopeJobs, convJobs, touchedFilesByJobId: this.#touchedFilesByJobId, autonomyPolicy: resolveGroupAutonomyPolicy(conv),
     });
-    if (action.shouldWake && action.promptText) {
-      const conv = this.#opts.store.getConversation(settled.conversationId);
-      if (conv && conv.trashedAt === null) {
-        void this.#wakeLead(conv, settled.parentPartnerId, settledThreadId, settled.targetPartnerId, action.promptText);
-      }
+    if (action.shouldWake && action.promptText && conv && conv.trashedAt === null) {
+      void this.#wakeLead(conv, settled.parentPartnerId, settledThreadId, settled.targetPartnerId, action.promptText);
     }
     this.#cleanupSettledTouchedFiles(settled, action.clearWaveJobIds);
   }
 
   #cleanupSettledTouchedFiles(settled: DispatchJobRecord, clearWaveJobIds?: readonly string[]): void {
-    if (clearWaveJobIds) {
-      for (const id of clearWaveJobIds) this.#touchedFilesByJobId.delete(id);
-      return;
-    }
-    if (!settled.waveId || settled.status === 'cancelled' || settled.wakePolicy !== 'on_error_or_wave_idle') {
-      this.#touchedFilesByJobId.delete(settled.id);
-    }
+    if (clearWaveJobIds) { for (const id of clearWaveJobIds) this.#touchedFilesByJobId.delete(id); return; }
+    if (!settled.waveId || settled.status === 'cancelled' || settled.wakePolicy !== 'on_error_or_wave_idle') this.#touchedFilesByJobId.delete(settled.id);
   }
 
-  async #launchJob(job: DispatchJobRecord): Promise<DispatchJobRecord> {
-    if (job.targetKind === 'subagent') return this.#launchSubagentJob(job);
-    return this.#launchPartnerJob(job);
-  }
+  async #launchJob(job: DispatchJobRecord): Promise<DispatchJobRecord> { return job.targetKind === 'subagent' ? this.#launchSubagentJob(job) : this.#launchPartnerJob(job); }
 
   async #launchSubagentJob(job: DispatchJobRecord): Promise<DispatchJobRecord> {
+    const conv = this.#opts.store.getConversation(job.conversationId);
+    if (!conv || conv.trashedAt !== null) {
+      this.#settleJob(job, 'cancelled', null, `Conversation "${job.conversationId}" is trashed or missing.`);
+      return this.#opts.jobStore.getJob(job.id) ?? job;
+    }
     const opts = job.launch;
     try {
       const run = await this.#opts.managedHarnessManager.spawnManagedHarness(buildSubagentSpawnInput(job, opts));
@@ -479,19 +483,10 @@ export class DispatchQueueService {
   }
 
   #requireJobInConv(conversationId: string, jobId: string): DispatchJobRecord {
-    const job = this.#opts.jobStore.getJob(jobId);
-    if (!job || job.conversationId !== conversationId) {
-      throw new Error(`[DISPATCH_JOB_NOT_FOUND] Dispatch job "${jobId}" not found in conversation "${conversationId}".`);
-    }
-    return job;
+    return this.#opts.jobStore.resolveJobInConversation(conversationId, jobId);
   }
 
   #emitSnapshot(conversationId: string): void {
-    const snapshot = this.getSnapshot(conversationId);
-    this.#opts.emitStreamEvent({
-      conversationId,
-      threadId: null,
-      payload: { type: 'dispatch_jobs_updated', conversationId, snapshot },
-    });
+    this.#opts.emitStreamEvent({ conversationId, threadId: null, payload: { type: 'dispatch_jobs_updated', conversationId, snapshot: this.getSnapshot(conversationId) } });
   }
 }

@@ -8,12 +8,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { afterEach, describe, it } from 'node:test';
 import { isPidAlive, readBrokerDiscoveryRecord } from '@multiagent/agent-bridge';
 import { buildDaemonRespawnSpec, createCliDaemonReloadHandler } from '../src/cli.ts';
 import {
+  buildDaemonHealthWithRuntime,
+  createDaemonHttpServer,
   createMbotDaemon,
   type DaemonHealthSnapshot,
+  type DaemonServiceFacade,
   type MbotDaemon,
   type RestartBrokerResult,
   type RestartDaemonResult,
@@ -344,5 +348,93 @@ describe('T55 daemon & broker runtime control routes', () => {
     assert.deepEqual(spawnCall?.args.slice(-rawArgv.length), rawArgv);
     assert.equal(spawnCall?.options.detached, true);
     assert.equal(spawnCall?.options.stdio, 'ignore');
+  });
+
+  it('uses listRunningManagedHarnesses once in health checks, scopes global SSE snapshot to running runs, and bounds reload/HTTP shutdown', async () => {
+    let fullCalls = 0;
+    let runningCalls = 0;
+    const runningRun = { runId: 'r-run', parentConversationId: 'c1', daemonSessionId: 'ds-run', status: 'running' } as never;
+    const completedRun = { runId: 'r-done', parentConversationId: 'c1', daemonSessionId: 'ds-done', status: 'completed' } as never;
+
+    const health = buildDaemonHealthWithRuntime(
+      { ok: true, keepDaemonAlive: true, activeSessions: 0, latestSeq: 5, partnerCount: 1 },
+      {
+        sessionPool: { isBrokerBacked: false, stateDir: '', activeSessionCount: 0, listLiveDaemonSessionIds: () => [] },
+        managedHarnessManager: {
+          listManagedHarnesses: () => { fullCalls += 1; return [runningRun, completedRun]; },
+          listRunningManagedHarnesses: () => { runningCalls += 1; return [runningRun]; },
+        },
+      },
+    );
+    assert.equal(fullCalls, 0, 'health check must not scan full managed_harness_runs table when listRunningManagedHarnesses exists');
+    assert.equal(runningCalls, 1, 'health check must query running managed harnesses only once');
+    assert.equal(health.activeManagedRuns, 1);
+    assert.equal(health.activeSessions, 1);
+
+    // Global SSE snapshot must send only running managed harnesses, while conversation-scoped SSE preserves full list.
+    let sseFullCalls = 0;
+    let sseRunningCalls = 0;
+    const stubFacade = {
+      listPendingPermissions: () => [],
+      listActiveTurns: () => [],
+      listManagedHarnesses: () => { sseFullCalls += 1; return [runningRun, completedRun]; },
+      listRunningManagedHarnesses: () => { sseRunningCalls += 1; return [runningRun]; },
+      subscribeStream: () => () => {},
+      getHealth: () => health,
+    } as unknown as DaemonServiceFacade;
+    const srv = createDaemonHttpServer(stubFacade, { port: 0, webUiDistDir: false });
+    const addr = await srv.start();
+    cleanups.push(() => srv.stop());
+
+    const readFirstManagedEvent = (query: string) => new Promise<Array<{ runId: string }>>((resolve, reject) => {
+      const req = http.get(`${addr.baseUrl}/api/events${query}`, (res) => {
+        let buf = '';
+        res.on('data', (chunk) => {
+          buf += chunk.toString('utf8');
+          const m = buf.match(/event: managed_harnesses\ndata: ([^\n]+)\n/);
+          if (m) {
+            req.destroy();
+            resolve((JSON.parse(m[1]!) as { runs: Array<{ runId: string }> }).runs);
+          }
+        });
+      });
+      req.on('error', (err) => { if ((err as NodeJS.ErrnoException).code !== 'ECONNRESET') reject(err); });
+    });
+
+    const globalRuns = await readFirstManagedEvent('');
+    assert.deepEqual(globalRuns.map((r) => r.runId), ['r-run']);
+    assert.equal(sseRunningCalls, 1);
+    assert.equal(sseFullCalls, 0);
+
+    const convRuns = await readFirstManagedEvent('?conversationId=c1');
+    assert.deepEqual(convRuns.map((r) => r.runId), ['r-run', 'r-done']);
+    assert.equal(sseFullCalls, 1);
+
+    // HTTP server stop must complete quickly (< 1s) even if an HTTP keep-alive socket stays open.
+    const keepAliveAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 30_000 });
+    await new Promise<void>((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port: addr.port, path: '/api/health', agent: keepAliveAgent }, (res) => {
+        res.resume();
+        res.on('end', resolve);
+      });
+      req.on('error', reject);
+    });
+    const stopStart = Date.now();
+    await srv.stop();
+    keepAliveAgent.destroy();
+    assert.ok(Date.now() - stopStart < 1_000, `httpServer.stop() stalled on keep-alive socket (${Date.now() - stopStart}ms)`);
+
+    // CLI reload handler must bound hung daemon.stop() and still respawn & exit.
+    const events: string[] = [];
+    const hungDaemon = { stop: () => new Promise<void>(() => {}) } as unknown as MbotDaemon;
+    const boundedHandler = createCliDaemonReloadHandler(hungDaemon, [], {
+      stopTimeoutMs: 40,
+      spawnFn: (() => { events.push('spawn'); return { unref: () => { events.push('unref'); } }; }) as unknown as typeof import('node:child_process').spawn,
+      exitFn: (code) => { events.push(`exit:${code}`); },
+    });
+    const reloadStart = Date.now();
+    await boundedHandler();
+    assert.ok(Date.now() - reloadStart < 1_000);
+    assert.deepEqual(events, ['spawn', 'unref', 'exit:0']);
   });
 });

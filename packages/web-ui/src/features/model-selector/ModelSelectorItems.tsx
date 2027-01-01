@@ -5,7 +5,7 @@
  * Prerequisites: React 19, lucide-react, ../../types/index.ts, ./ModelSelectorRail.tsx, ./modelSelectorModel.ts.
  */
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronDown, RotateCcw, Search, Sparkles, Star, X, Zap } from 'lucide-react';
+import { Check, ChevronDown, Gauge, RotateCcw, Search, Sparkles, Star, X, Zap } from 'lucide-react';
 import { Badge } from '../../components/ui/index.ts';
 import { isSmartRouteModelId, type CatalogModelEntry, type EffortLevel } from '../../types/index.ts';
 import { isFreeTierModelId } from '../settings/modelDisplayName.ts';
@@ -226,6 +226,8 @@ export function ModelSelectorTriggerBtn(props: {
   effectiveEffort: EffortLevel;
   activeUltraBadge: boolean;
   ultraTooltip: string;
+  activeFastModeBadge?: boolean;
+  fastModeTooltip?: string;
   onToggle: () => void;
 }) {
   return (
@@ -253,6 +255,11 @@ export function ModelSelectorTriggerBtn(props: {
         {props.displayName}
       </span>
       <span className="mbot-msel-trigger__effort">{formatEffortShortLabel(props.effectiveEffort)}</span>
+      {props.activeFastModeBadge ? (
+        <span className="mbot-fastmode-pill" title={props.fastModeTooltip} aria-label={props.fastModeTooltip}>
+          <Gauge size={11} strokeWidth={2.2} aria-hidden="true" />
+        </span>
+      ) : null}
       {props.activeUltraBadge ? (
         <span className="mbot-ultracode-pill" title={props.ultraTooltip} aria-label={props.ultraTooltip}>
           <Zap size={11} strokeWidth={2.2} fill="currentColor" aria-hidden="true" />

@@ -121,10 +121,12 @@ function PrimaryModelSelectorRow(p: {
             modelId={isCustom ? (draft.defaultModel.trim() || null) : null}
             effortLevel={draft.defaultEffort}
             ultracode={draft.ultracode}
+            fastMode={Boolean(draft.fastMode)}
             allowNull
             inheritTriggerLabel={t('model.modeDefault')}
             inheritOptionLabel={t('model.inheritOptionLabel')}
             placement="bottom"
+            align="right"
             disabled={readOnly}
             onChange={(next) => {
               if (!next.modelId) { onSwitchMode('default'); return; }
@@ -137,6 +139,7 @@ function PrimaryModelSelectorRow(p: {
                 claudeModel: next.engine === 'claude-code' ? next.modelId : '',
                 defaultEffort: next.effortLevel,
                 ultracode: next.ultracode,
+                ...(next.fastMode !== undefined ? { fastMode: next.fastMode } : next.engine !== 'claude-code' ? { fastMode: false } : {}),
               });
             }}
           />

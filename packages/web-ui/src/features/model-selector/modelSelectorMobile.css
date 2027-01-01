@@ -138,13 +138,28 @@
   }
 
   .mbot-msel-footer__controls {
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
 
   .mbot-msel-footer__slider {
-    flex: 1 1 120px;
-    min-width: 84px;
+    flex: 1 1 88px;
+    min-width: 68px;
     max-width: 176px;
+  }
+
+  .mbot-msel-fastmode-pill-btn {
+    padding: 0 6px;
+  }
+}
+
+@media (max-width: 420px) {
+  .mbot-msel-fastmode-pill-btn {
+    width: 28px;
+    padding: 0;
+  }
+
+  .mbot-msel-fastmode-pill-btn__label {
+    display: none;
   }
 }

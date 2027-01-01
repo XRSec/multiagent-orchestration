@@ -4,56 +4,62 @@
  * Exports/Usage: Export ConversationRow and ConversationRowProps.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../types/index.ts, ./conversationRowActions.ts, ./ConversationRowMenu.tsx.
  */
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject, type TouchEvent as ReactTouchEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, ArchiveRestore, BellOff, Bot, MessageSquare, MoreVertical, Pin, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Archive, ArchiveRestore, BellOff, Check, MessageSquare, MoreVertical, Pin, SlidersHorizontal } from 'lucide-react';
 import '../../i18n/index.ts';
 import { CountBadge, showToast } from '../../components/ui/index.ts';
 import type { ChatMessageRecord, ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
 import { EntityAvatar, GroupAvatar } from '../avatar/index.ts';
 import {
   exportConversationFromSidebar, getConversationLabelColor, getConversationLabelColorHex,
-  getConversationLabelColorMeta, getConversationMuted, openConversationInNewTab, type ConversationLabelColor,
+  getConversationLabelColorMeta, getConversationMuted, type ConversationLabelColor,
 } from './conversationRowActions.ts';
 import { ConversationRowMenu, type MenuPositionTarget } from './ConversationRowMenu.tsx';
+import { ConversationBottomLine, SubagentCountBadge } from './ConversationRowStatus.tsx';
+import type { SplitPaneState, SplitSlot } from '../../store/splitPaneModel.ts';
+import { useConversationRowSplitDrag } from './sidebarSplitDrag.ts';
+import { handleSidebarConversationSelect, OpenInSplitButton, resolveRowSplitMeta, SplitSlotBadge, useSplitRowContext } from './sidebarSplitHelpers.ts';
 import { getConversationRowTagBadges } from './sidebarAutomationModel.ts';
+import type { ConversationMultiSelectBinding } from './sidebarMultiSelectModel.ts';
 import { formatSidebarTime, getPartnerDisplayName, type ConversationAttention, type ConversationPreview } from './sidebarSelectors.ts';
 import { resolveConversationMcpBadge } from './sidebarViewGrouping.ts';
 import type { DiscoveredSidebarProject, SidebarTitleDisplay } from './sidebarViewOptions.ts';
 import './sidebarAutomation.css';
+import './sidebarSplit.css';
 
 export interface ConversationRowProps {
-  conversation: ConversationRecord;
-  partners: readonly RegisteredPartnerRecord[];
-  rootMessages?: readonly ChatMessageRecord[];
-  preview: ConversationPreview;
-  runningSummary: string | null;
-  attention: ConversationAttention;
-  selected: boolean;
-  pinned: boolean;
-  knownProjects?: readonly DiscoveredSidebarProject[];
-  onSelect: (conversationId: string) => void;
-  onTogglePin: (conversationId: string) => void;
-  onMarkRead: (conversationId: string) => void;
-  onRename?: (conversation: ConversationRecord) => void;
-  onToggleArchive?: (conversation: ConversationRecord) => void;
-  onDelete?: (conversation: ConversationRecord) => void;
+  conversation: ConversationRecord; partners: readonly RegisteredPartnerRecord[]; rootMessages?: readonly ChatMessageRecord[];
+  preview: ConversationPreview; runningSummary: string | null; attention: ConversationAttention;
+  selected: boolean; pinned: boolean; knownProjects?: readonly DiscoveredSidebarProject[];
+  onSelect: (conversationId: string) => void; onTogglePin: (conversationId: string) => void;
+  onMarkRead: (conversationId: string) => void; onRename?: (conversation: ConversationRecord) => void;
+  onToggleArchive?: (conversation: ConversationRecord) => void; onDelete?: (conversation: ConversationRecord) => void;
   onToggleMuted?: (conversation: ConversationRecord) => void;
   onSetLabelColor?: (conversation: ConversationRecord, color: ConversationLabelColor | null) => void;
   onMoveToProject?: (conversation: ConversationRecord, cwd: string) => void;
-  onExport?: (conversation: ConversationRecord) => void;
-  onOpenGroupSettings?: (conversation: ConversationRecord) => void;
-  subagentCount?: number;
-  hasRunningSubagents?: boolean;
-  subagentsExpanded?: boolean;
-  onToggleSubagents?: () => void;
-  showTime?: boolean;
-  showProgress?: boolean;
-  titleDisplay?: SidebarTitleDisplay;
-  minimalGroupRow?: boolean;
+  onExport?: (conversation: ConversationRecord) => void; onOpenGroupSettings?: (conversation: ConversationRecord) => void;
+  subagentCount?: number; hasRunningSubagents?: boolean; subagentsExpanded?: boolean; onToggleSubagents?: () => void;
+  showTime?: boolean; showProgress?: boolean; titleDisplay?: SidebarTitleDisplay; minimalGroupRow?: boolean;
+  multiSelect?: ConversationMultiSelectBinding; splitState?: SplitPaneState; splitViewportEligible?: boolean;
 }
 
-function ConversationLeadGlyph({ conversation, partners }: { conversation: ConversationRecord; partners: readonly RegisteredPartnerRecord[] }) {
+function ConversationLeadGlyph({
+  conversation,
+  partners,
+  multiSelected = false,
+}: {
+  conversation: ConversationRecord;
+  partners: readonly RegisteredPartnerRecord[];
+  multiSelected?: boolean;
+}) {
+  if (multiSelected) {
+    return (
+      <span className="mbot-conv-lead-slot mbot-conv-lead-slot--multi-selected" aria-hidden="true" data-testid="conv-row-multi-check">
+        <Check size={12} strokeWidth={2.5} />
+      </span>
+    );
+  }
   const isGroup = conversation.kind === 'group' && conversation.members.length > 1;
   if (isGroup) {
     return (
@@ -62,7 +68,8 @@ function ConversationLeadGlyph({ conversation, partners }: { conversation: Conve
       </span>
     );
   }
-  const dmPartnerId = conversation.dedicatedPartnerId?.trim() || conversation.members[0]?.partnerId;
+  const leadMember = conversation.members.find((m) => m.role === 'lead') ?? conversation.members[0];
+  const dmPartnerId = conversation.dedicatedPartnerId?.trim() || leadMember?.partnerId;
   if (dmPartnerId) {
     const partner = partners.find((p) => p.partnerId === dmPartnerId);
     const displayName = getPartnerDisplayName(dmPartnerId, partners);
@@ -107,29 +114,6 @@ function ConversationMcpBadge({ conversation }: { conversation: ConversationReco
   );
 }
 
-function SubagentCountBadge(props: {
-  subagentCount: number;
-  hasRunningSubagents: boolean;
-  subagentsExpanded?: boolean;
-  onToggleSubagents?: () => void;
-}) {
-  const { t } = useTranslation('sidebar');
-  const { subagentCount, hasRunningSubagents, subagentsExpanded, onToggleSubagents } = props;
-  if (subagentCount <= 0) return null;
-  const interactive = Boolean(onToggleSubagents);
-  const title = `${t('row.subagentCount', { count: subagentCount })}${hasRunningSubagents ? t('row.subagentRunningSuffix') : ''}`;
-  const cls = ['mbot-conv-sub-badge', hasRunningSubagents && 'mbot-conv-sub-badge--running', interactive && 'mbot-conv-sub-badge--interactive', subagentsExpanded && 'mbot-conv-sub-badge--open'].filter(Boolean).join(' ');
-  const interactiveProps = onToggleSubagents
-    ? { role: 'button' as const, 'aria-expanded': Boolean(subagentsExpanded), onClick: (e: ReactMouseEvent) => { e.stopPropagation(); onToggleSubagents(); } }
-    : {};
-  return (
-    <span className={cls} title={title} {...interactiveProps}>
-      <Bot size={10} aria-hidden="true" />
-      <span>{subagentCount}</span>
-    </span>
-  );
-}
-
 function ConversationStatusSlot(props: {
   attention: ConversationAttention;
   muted: boolean;
@@ -165,46 +149,6 @@ function ConversationStatusSlot(props: {
   );
 }
 
-function ConversationBottomLine(props: {
-  showDmProgress: boolean;
-  showProgress: boolean;
-  titleDisplay: SidebarTitleDisplay;
-  runningSummary: string | null;
-  previewText: string;
-  attention: ConversationAttention;
-  muted: boolean;
-  subagentCount: number;
-  hasRunningSubagents: boolean;
-  subagentsExpanded?: boolean;
-  onToggleSubagents?: () => void;
-}) {
-  const { t } = useTranslation('sidebar');
-  const { attention, muted, subagentCount, hasRunningSubagents, subagentsExpanded, onToggleSubagents } = props;
-  const subCls = `mbot-conv-subtitle${props.titleDisplay === 'preview' ? ' mbot-conv-subtitle--emphasized' : ''}`;
-  const showThinkingDot = props.showProgress && !props.showDmProgress && attention.isThinking;
-  return (
-    <span className="mbot-conv-bottom">
-      {props.showDmProgress ? (
-        <span className="mbot-conv-progress mbot-thinking-pulse">
-          <Sparkles size={11} aria-hidden="true" />
-          <span className="mbot-conv-progress__text">{props.runningSummary ?? t('row.thinkingFallback')}</span>
-        </span>
-      ) : (
-        <span className={subCls}>{props.previewText}</span>
-      )}
-      <ConversationStatusSlot
-        attention={attention}
-        muted={muted}
-        subagentCount={subagentCount}
-        hasRunningSubagents={hasRunningSubagents}
-        subagentsExpanded={subagentsExpanded}
-        onToggleSubagents={onToggleSubagents}
-        showThinkingDot={showThinkingDot}
-      />
-    </span>
-  );
-}
-
 function RowGroupSettingsButton({
   conversation,
   onOpenGroupSettings,
@@ -228,12 +172,13 @@ function RowGroupSettingsButton({
 }
 
 function RowHoverActionButtons({
-  conversation, archived, menuOpen, minimalGroupRow, actionsRef, moreBtnRef, onToggleMenu, onToggleArchive, onOpenGroupSettings,
+  conversation, archived, menuOpen, minimalGroupRow, showSplitBtn, actionsRef, moreBtnRef, onToggleMenu, onToggleArchive, onOpenGroupSettings,
 }: {
   conversation: ConversationRecord;
   archived: boolean;
   menuOpen: boolean;
   minimalGroupRow?: boolean;
+  showSplitBtn: boolean;
   actionsRef: RefObject<HTMLDivElement | null>;
   moreBtnRef: RefObject<HTMLButtonElement | null>;
   onToggleMenu: () => void;
@@ -243,6 +188,7 @@ function RowHoverActionButtons({
   const { t } = useTranslation('sidebar');
   return (
     <div ref={actionsRef} className={`mbot-conv-actions${menuOpen ? ' mbot-conv-actions--open' : ''}`}>
+      {showSplitBtn ? <OpenInSplitButton conversationId={conversation.id} viewportEligible /> : null}
       {onOpenGroupSettings ? <RowGroupSettingsButton conversation={conversation} onOpenGroupSettings={onOpenGroupSettings} /> : null}
       {!minimalGroupRow && onToggleArchive ? (
         <button
@@ -280,16 +226,21 @@ function resolveShowDmProgress(props: ConversationRowProps, showProgress: boolea
   return isDm && props.attention.isThinking && props.attention.unreadCount === 0;
 }
 
-function buildRowButtonClassName(selected: boolean, hasSubagents: boolean, titleDisplay: SidebarTitleDisplay): string {
+function buildRowButtonClassName(
+  selected: boolean, multiSelected: boolean, hasSubagents: boolean, titleDisplay: SidebarTitleDisplay, splitFocused: boolean, splitSecondary: boolean,
+): string {
   return [
     'mbot-conv-row',
     selected ? 'mbot-conv-row--selected' : '',
+    multiSelected ? 'mbot-conv-row--multi-selected' : '',
     hasSubagents ? 'mbot-conv-row--has-branch' : '',
     titleDisplay === 'preview' ? 'mbot-conv-row--preview' : '',
+    splitFocused ? 'mbot-conv-row--split-focused' : '',
+    splitSecondary ? 'mbot-conv-row--split-secondary' : '',
   ].filter(Boolean).join(' ');
 }
 
-function ConversationTitleGroup({ conversation, pinned }: { conversation: ConversationRecord; pinned: boolean }) {
+function ConversationTitleGroup({ conversation, pinned, splitSlot, splitFocused }: { conversation: ConversationRecord; pinned: boolean; splitSlot: SplitSlot | null; splitFocused: boolean }) {
   const { t } = useTranslation('sidebar');
   const labelColor = getConversationLabelColor(conversation);
   const labelHex = getConversationLabelColorHex(labelColor);
@@ -301,6 +252,7 @@ function ConversationTitleGroup({ conversation, pinned }: { conversation: Conver
         <span className="mbot-conv-label-dot" style={{ backgroundColor: labelHex }} title={labelMeta ? t('row.labelTooltip', { label: labelMeta.label }) : undefined} aria-hidden="true" />
       ) : null}
       <span className="mbot-conv-title">{conversation.title}</span>
+      {splitSlot ? <SplitSlotBadge slot={splitSlot} focused={splitFocused} /> : null}
       <ConversationMcpBadge conversation={conversation} />
       {getConversationRowTagBadges(conversation).map((b) => (
         <span key={b.kind} title={b.title} aria-label={b.title} className={`mbot-conv-origin-badge mbot-conv-origin-badge--${b.kind}`} data-testid={`conv-tag-badge-${b.kind}`}>{b.label}</span>
@@ -364,33 +316,44 @@ function useRowTouchLongPress(onLongPress: (x: number, y: number) => void): Touc
   return { onTouchStart, onTouchMove, onTouchEnd: clearPressTimer, onTouchCancel: clearPressTimer, consumeLongPress };
 }
 
-function ConversationRowButton(props: {
-  rowProps: ConversationRowProps;
-  subagentCount: number;
-  hasSubagents: boolean;
-  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+interface ConversationRowButtonProps {
+  rowProps: ConversationRowProps; subagentCount: number; hasSubagents: boolean; multiSelected: boolean;
+  splitSlot: SplitSlot | null; splitFocused: boolean; splitSecondary: boolean;
+  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void; onAuxClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   touchBindings?: Pick<TouchLongPressBindings, 'onTouchStart' | 'onTouchMove' | 'onTouchEnd' | 'onTouchCancel'>;
-}) {
-  const { rowProps, subagentCount, hasSubagents, onClick, touchBindings } = props;
+}
+
+function ConversationRowButton({ rowProps, subagentCount, hasSubagents, multiSelected, splitSlot, splitFocused, splitSecondary, onClick, onAuxClick, touchBindings }: ConversationRowButtonProps) {
   const showTime = rowProps.showTime ?? true;
   const showProgress = rowProps.showProgress ?? true;
   const titleDisplay = rowProps.titleDisplay ?? 'title';
   const showDmProgress = resolveShowDmProgress(rowProps, showProgress);
-  const rowCls = buildRowButtonClassName(rowProps.selected, hasSubagents, titleDisplay);
+  const rowCls = buildRowButtonClassName(rowProps.selected, multiSelected, hasSubagents, titleDisplay, splitFocused, splitSecondary);
+  const showThinkingDot = showProgress && !showDmProgress && rowProps.attention.isThinking;
+  const statusSlot = (
+    <ConversationStatusSlot
+      attention={rowProps.attention} muted={getConversationMuted(rowProps.conversation)}
+      subagentCount={subagentCount} hasRunningSubagents={Boolean(rowProps.hasRunningSubagents)}
+      subagentsExpanded={Boolean(rowProps.subagentsExpanded)} onToggleSubagents={rowProps.onToggleSubagents} showThinkingDot={showThinkingDot}
+    />
+  );
 
   return (
-    <button type="button" className={rowCls} aria-current={rowProps.selected ? 'true' : undefined} onClick={onClick} {...touchBindings}>
-      <ConversationLeadGlyph conversation={rowProps.conversation} partners={rowProps.partners} />
+    <button
+      type="button" className={rowCls} aria-current={rowProps.selected ? 'true' : undefined}
+      data-conv-id={rowProps.conversation.id} data-multi-selected={multiSelected ? 'true' : undefined}
+      data-split-slot={splitSlot ?? undefined}
+      onClick={onClick} onAuxClick={onAuxClick} {...touchBindings}
+    >
+      <ConversationLeadGlyph conversation={rowProps.conversation} partners={rowProps.partners} multiSelected={multiSelected} />
       <span className="mbot-conv-body">
         <span className="mbot-conv-top">
-          <ConversationTitleGroup conversation={rowProps.conversation} pinned={rowProps.pinned} />
+          <ConversationTitleGroup conversation={rowProps.conversation} pinned={rowProps.pinned} splitSlot={splitSlot} splitFocused={splitFocused} />
           {showTime ? <span className="mbot-conv-time">{formatSidebarTime(rowProps.preview.timestamp)}</span> : null}
         </span>
         <ConversationBottomLine
-          showDmProgress={showDmProgress} showProgress={showProgress} titleDisplay={titleDisplay}
-          runningSummary={rowProps.runningSummary} previewText={rowProps.preview.text}
-          attention={rowProps.attention} muted={getConversationMuted(rowProps.conversation)}
-          subagentCount={subagentCount} hasRunningSubagents={Boolean(rowProps.hasRunningSubagents)} subagentsExpanded={Boolean(rowProps.subagentsExpanded)} onToggleSubagents={rowProps.onToggleSubagents}
+          showDmProgress={showDmProgress} titleDisplay={titleDisplay}
+          runningSummary={rowProps.runningSummary} previewText={rowProps.preview.text} statusSlot={statusSlot}
         />
       </span>
     </button>
@@ -423,61 +386,104 @@ function buildConversationRowMenuProps(
     onExport: handleExport,
     onToggleArchive: props.onToggleArchive ? () => props.onToggleArchive?.(props.conversation) : undefined,
     onDelete: props.onDelete ? () => props.onDelete?.(props.conversation) : undefined,
+    hasTemporaryVisible: props.multiSelect?.hasTemporaryVisible,
+    onEnterMultiSelect: props.multiSelect ? () => props.multiSelect?.enterMultiSelect(props.conversation.id) : undefined,
+    onSelectAllTemporary: props.multiSelect?.selectAllTemporary,
+    splitState: props.splitState, splitViewportEligible: props.splitViewportEligible,
   };
 }
 
-function dispatchRowClick(
-  event: ReactMouseEvent<HTMLButtonElement>,
-  props: ConversationRowProps,
-  hasSubagents: boolean,
-): void {
-  if (event.metaKey || event.ctrlKey) {
-    event.preventDefault();
-    openConversationInNewTab(props.conversation.id);
-    return;
-  }
-  if (props.selected && hasSubagents && props.onToggleSubagents) {
-    props.onToggleSubagents();
-    return;
-  }
-  props.onSelect(props.conversation.id);
+function dispatchRowClick(event: ReactMouseEvent<HTMLButtonElement>, props: ConversationRowProps, hasSubagents: boolean, viewportEligible: boolean): void {
+  if (event.metaKey || event.ctrlKey || event.button === 1) { handleSidebarConversationSelect(props.conversation.id, event, props.onSelect, { viewportEligible }); return; }
+  if (props.multiSelect?.handleRowClick(event, props.conversation.id)) return;
+  if (!event.altKey && props.selected && hasSubagents && props.onToggleSubagents) { props.onToggleSubagents(); return; }
+  handleSidebarConversationSelect(props.conversation.id, event, props.onSelect, { viewportEligible });
 }
 
-export function ConversationRow(props: ConversationRowProps) {
+function areRowDisplayMetricsEqual(prev: ConversationRowProps, next: ConversationRowProps): boolean {
+  if (prev.preview.text !== next.preview.text || prev.preview.timestamp !== next.preview.timestamp) return false;
+  return (
+    prev.attention.isThinking === next.attention.isThinking &&
+    prev.attention.pendingPermissionCount === next.attention.pendingPermissionCount &&
+    prev.attention.unreadCount === next.attention.unreadCount
+  );
+}
+
+function areConversationRowPropsEqual(prev: ConversationRowProps, next: ConversationRowProps): boolean {
+  if (prev === next) return true;
+  if (!areRowDisplayMetricsEqual(prev, next)) return false;
+  const keys = Object.keys(next) as Array<keyof ConversationRowProps>;
+  if (Object.keys(prev).length !== keys.length) return false;
+  for (const k of keys) {
+    if (k !== 'preview' && k !== 'attention' && !Object.is(prev[k], next[k])) return false;
+  }
+  return true;
+}
+
+function useRowInteractions(
+  props: ConversationRowProps,
+  viewportEligible: boolean,
+  moreBtnRef: RefObject<HTMLButtonElement | null>,
+  setMenuTarget: React.Dispatch<React.SetStateAction<MenuPositionTarget | null>>,
+) {
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const toggleMenu = useCallback(
+    () => setMenuTarget((prev) => (prev !== null ? null : { anchorRect: moreBtnRef.current?.getBoundingClientRect() ?? null, pointer: null })),
+    [moreBtnRef, setMenuTarget],
+  );
+  const archiveHandler = useCallback(() => propsRef.current.onToggleArchive?.(propsRef.current.conversation), []);
+  const handleLongPress = useCallback((x: number, y: number) => {
+    const cur = propsRef.current;
+    if (cur.multiSelect?.handleRowContextMenu(cur.conversation.id, { x, y })) { setMenuTarget(null); return; }
+    if (cur.minimalGroupRow) { cur.onOpenGroupSettings?.(cur.conversation); return; }
+    setMenuTarget({ anchorRect: null, pointer: { x, y } });
+  }, [setMenuTarget]);
+  const { consumeLongPress, ...touchBindings } = useRowTouchLongPress(handleLongPress);
+  const handleContextMenu = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    const cur = propsRef.current;
+    event.preventDefault(); event.stopPropagation();
+    if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
+    if (cur.multiSelect?.handleRowContextMenu(cur.conversation.id, { x: event.clientX, y: event.clientY })) { setMenuTarget(null); return; }
+    if (!cur.minimalGroupRow) setMenuTarget({ anchorRect: null, pointer: { x: event.clientX, y: event.clientY } });
+  }, [setMenuTarget]);
+  const handleRowClick = useCallback((e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (consumeLongPress()) { e.preventDefault(); e.stopPropagation(); return; }
+    const cur = propsRef.current;
+    dispatchRowClick(e, cur, (cur.subagentCount ?? 0) > 0, viewportEligible);
+  }, [consumeLongPress, viewportEligible]);
+  const handleAuxClick = useCallback((e: ReactMouseEvent<HTMLButtonElement>) => {
+    const cur = propsRef.current;
+    if (e.button === 1) handleSidebarConversationSelect(cur.conversation.id, e, cur.onSelect, { viewportEligible });
+  }, [viewportEligible]);
+  return { toggleMenu, archiveHandler, touchBindings, handleContextMenu, handleRowClick, handleAuxClick };
+}
+
+export const ConversationRow = memo(function ConversationRow(props: ConversationRowProps) {
   const [menuTarget, setMenuTarget] = useState<MenuPositionTarget | null>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
-  const subagentCount = props.subagentCount ?? 0;
-  const hasSubagents = subagentCount > 0;
-  const minimalGroupRow = Boolean(props.minimalGroupRow);
+  const { splitState, viewportEligible } = useSplitRowContext(props.splitState, props.splitViewportEligible);
+  const { splitSlot, splitFocused, splitSecondary } = resolveRowSplitMeta(splitState, props.conversation.id, props.selected);
+  const subagentCount = props.subagentCount ?? 0, hasSubagents = subagentCount > 0;
+  const minimalGroupRow = Boolean(props.minimalGroupRow), multiSelected = Boolean(props.multiSelect?.selectedIds.has(props.conversation.id));
   const menuOpen = !minimalGroupRow && menuTarget !== null;
-  const wrapClass = `mbot-conv-row-wrap${props.selected ? ' mbot-conv-row-wrap--selected' : ''}${menuOpen ? ' mbot-conv-row-wrap--menu-open' : ''}`;
-  const toggleMenu = () => setMenuTarget(menuOpen ? null : { anchorRect: moreBtnRef.current?.getBoundingClientRect() ?? null, pointer: null });
-  const archiveHandler = !minimalGroupRow && props.onToggleArchive ? () => props.onToggleArchive?.(props.conversation) : undefined;
-  const handleLongPress = useCallback((x: number, y: number) => {
-    if (minimalGroupRow) { props.onOpenGroupSettings?.(props.conversation); return; }
-    setMenuTarget({ anchorRect: null, pointer: { x, y } });
-  }, [minimalGroupRow, props.onOpenGroupSettings, props.conversation]);
-  const { consumeLongPress, ...touchBindings } = useRowTouchLongPress(handleLongPress);
-  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
-    event.preventDefault(); event.stopPropagation();
-    if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges();
-    if (!minimalGroupRow) setMenuTarget({ anchorRect: null, pointer: { x: event.clientX, y: event.clientY } });
-  };
-  const handleRowClick = (e: ReactMouseEvent<HTMLButtonElement>) => {
-    if (consumeLongPress()) { e.preventDefault(); e.stopPropagation(); return; }
-    dispatchRowClick(e, props, hasSubagents);
-  };
-
+  const { isDragging, onPointerDown } = useConversationRowSplitDrag(props.conversation, viewportEligible, Boolean(props.multiSelect?.active));
+  const wrapClass = `mbot-conv-row-wrap${props.selected ? ' mbot-conv-row-wrap--selected' : ''}${menuOpen ? ' mbot-conv-row-wrap--menu-open' : ''}${isDragging ? ' mbot-conv-row-wrap--dragging' : ''}`;
+  const handlers = useRowInteractions(props, viewportEligible, moreBtnRef, setMenuTarget);
   return (
-    <div className={wrapClass} onContextMenu={handleContextMenu}>
-      <ConversationRowButton rowProps={props} subagentCount={subagentCount} hasSubagents={hasSubagents} touchBindings={touchBindings} onClick={handleRowClick} />
+    <div className={wrapClass} onContextMenu={handlers.handleContextMenu} onPointerDown={onPointerDown}>
+      <ConversationRowButton
+        rowProps={props} subagentCount={subagentCount} hasSubagents={hasSubagents}
+        multiSelected={multiSelected} splitSlot={splitSlot} splitFocused={splitFocused} splitSecondary={splitSecondary}
+        touchBindings={handlers.touchBindings} onClick={handlers.handleRowClick} onAuxClick={handlers.handleAuxClick}
+      />
       <RowHoverActionButtons
         conversation={props.conversation} archived={Boolean(props.conversation.archivedAt)} menuOpen={menuOpen}
-        minimalGroupRow={minimalGroupRow} actionsRef={actionsRef} moreBtnRef={moreBtnRef}
-        onToggleMenu={toggleMenu} onToggleArchive={archiveHandler} onOpenGroupSettings={props.onOpenGroupSettings}
+        minimalGroupRow={minimalGroupRow} showSplitBtn={viewportEligible && splitSlot !== 'right'} actionsRef={actionsRef} moreBtnRef={moreBtnRef}
+        onToggleMenu={handlers.toggleMenu} onToggleArchive={!minimalGroupRow && props.onToggleArchive ? handlers.archiveHandler : undefined} onOpenGroupSettings={props.onOpenGroupSettings}
       />
       {!minimalGroupRow ? <ConversationRowMenu {...buildConversationRowMenuProps(props, menuTarget, actionsRef, setMenuTarget)} /> : null}
     </div>
   );
-}
+}, areConversationRowPropsEqual);

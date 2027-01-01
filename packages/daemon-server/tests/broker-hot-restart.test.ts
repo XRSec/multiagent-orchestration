@@ -11,7 +11,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { readBrokerDiscoveryRecord } from '@multiagent/agent-bridge';
-import { createMbotDaemon, type ChatMessageRecord, type DaemonStreamEnvelope, type PermissionTicketRecord } from '../src/index.ts';
+import {
+  createMbotDaemon,
+  type ActivePartnerTurnSnapshot,
+  type ChatMessageRecord,
+  type DaemonStreamEnvelope,
+  type PermissionTicketRecord,
+} from '../src/index.ts';
 import { terminateBrokerFromStateDir } from './helpers/broker-cleanup.ts';
 
 interface ParsedSseEvent {
@@ -250,29 +256,68 @@ describe('Detached SessionRunnerBroker hot-restart survival & zero-loss SSE reco
       const snapTickets = (snapEv.data as { tickets: PermissionTicketRecord[] }).tickets;
       assert.equal(snapTickets.some((t) => t.requestId === requestId && t.status === 'pending'), true);
 
-      await sse2.waitFor(
-        (e) => e.event === 'turn_event' && ((e.data as DaemonStreamEnvelope).payload as { event: { kind: string; delta?: string } }).event.kind === 'thinking_delta'
-          && Boolean(((e.data as DaemonStreamEnvelope).payload as { event: { delta?: string } }).event.delta?.includes('Buffered middle thinking')),
-        'replayed middle thinking_delta',
+      const activeSnapEv = await sse2.waitFor((e) => e.event === 'active_turns', 'sse2 active_turns');
+      const activeSnapData = activeSnapEv.data as { turns: ActivePartnerTurnSnapshot[]; snapshotSeq?: number };
+      assert.equal(typeof activeSnapData.snapshotSeq, 'number');
+      const snapshotSeq = activeSnapData.snapshotSeq!;
+      assert.ok(snapshotSeq >= lastSeenSeq1);
+      assert.equal(activeSnapData.turns.length, 1);
+      const snapTurn = activeSnapData.turns[0];
+      assert.equal(snapTurn.snapshotSeq, snapshotSeq);
+
+      // Middle buffered events are either already folded into active_turns (<= snapshotSeq)
+      // or arrive live as post-snapshot turn_events (> snapshotSeq); redundant <= snapshotSeq replays must be skipped.
+      if (!snapTurn.thinkingBuffer.includes('Buffered middle thinking')) {
+        await sse2.waitFor(
+          (e) => e.event === 'turn_event' && Number(e.id) > snapshotSeq
+            && ((e.data as DaemonStreamEnvelope).payload as { event: { kind: string; delta?: string } }).event.kind === 'thinking_delta'
+            && Boolean(((e.data as DaemonStreamEnvelope).payload as { event: { delta?: string } }).event.delta?.includes('Buffered middle thinking')),
+          'post-snapshot middle thinking_delta',
+        );
+      } else {
+        assert.ok(snapTurn.thinkingBuffer.includes('Initial thinking.'));
+        assert.ok(snapTurn.segments?.some((s) => s.kind === 'thinking' && s.text.includes('Buffered middle thinking')));
+      }
+      if (!snapTurn.textBuffer.includes('Part 2 ')) {
+        await sse2.waitFor(
+          (e) => e.event === 'turn_event' && Number(e.id) > snapshotSeq
+            && ((e.data as DaemonStreamEnvelope).payload as { event: { kind: string; delta?: string } }).event.kind === 'text_delta'
+            && ((e.data as DaemonStreamEnvelope).payload as { event: { delta?: string } }).event.delta === 'Part 2 ',
+          'post-snapshot middle text_delta',
+        );
+      } else {
+        assert.ok(snapTurn.textBuffer.includes('Part 1 '));
+        assert.ok(snapTurn.segments?.some((s) => s.kind === 'text' && s.text.includes('Part 2 ')));
+      }
+      if (snapTurn.toolCalls.tc_1?.status !== 'completed') {
+        await sse2.waitFor(
+          (e) => e.event === 'turn_event' && Number(e.id) > snapshotSeq
+            && ((e.data as DaemonStreamEnvelope).payload as { event: { kind: string; call?: { status: string } } }).event.kind === 'tool_call_update'
+            && ((e.data as DaemonStreamEnvelope).payload as { event: { call?: { status: string } } }).event.call?.status === 'completed',
+          'post-snapshot middle tool_call_update',
+        );
+      }
+
+      const leakedReplayTurnEvents = sse2.events.filter(
+        (e) => e.event === 'turn_event' && Number(e.id) <= snapshotSeq,
       );
-      await sse2.waitFor(
-        (e) => e.event === 'turn_event' && ((e.data as DaemonStreamEnvelope).payload as { event: { kind: string; delta?: string } }).event.kind === 'text_delta'
-          && ((e.data as DaemonStreamEnvelope).payload as { event: { delta?: string } }).event.delta === 'Part 2 ',
-        'replayed middle text_delta',
-      );
-      await sse2.waitFor(
-        (e) => e.event === 'turn_event' && ((e.data as DaemonStreamEnvelope).payload as { event: { kind: string; call?: { status: string } } }).event.kind === 'tool_call_update'
-          && ((e.data as DaemonStreamEnvelope).payload as { event: { call?: { status: string } } }).event.call?.status === 'completed',
-        'replayed middle tool_call_update',
-      );
+      assert.deepEqual(leakedReplayTurnEvents, []);
 
       const approveRes = await fetch(`${addr2.baseUrl}/api/permissions/${requestId}/respond`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ optionId: 'allow_once' }),
       });
       assert.equal(approveRes.status, 200);
 
+      await sse2.waitFor(
+        (e) => e.event === 'turn_event' && Number(e.id) > snapshotSeq
+          && ((e.data as DaemonStreamEnvelope).payload as { event: { kind: string; delta?: string } }).event.kind === 'text_delta'
+          && ((e.data as DaemonStreamEnvelope).payload as { event: { delta?: string } }).event.delta === 'Part 3!',
+        'post-snapshot Part 3! text_delta',
+      );
+
       const partnerMsgEv = await sse2.waitFor(
-        (e) => e.event === 'message_created' && ((e.data as DaemonStreamEnvelope).payload as { message: ChatMessageRecord }).message.senderKind === 'partner',
+        (e) => e.event === 'message_created' && Number(e.id) > snapshotSeq
+          && ((e.data as DaemonStreamEnvelope).payload as { message: ChatMessageRecord }).message.senderKind === 'partner',
         'final partner message_created',
       );
       const partnerMsg = ((partnerMsgEv.data as DaemonStreamEnvelope).payload as { message: ChatMessageRecord }).message;

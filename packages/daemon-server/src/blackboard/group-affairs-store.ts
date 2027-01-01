@@ -158,6 +158,14 @@ export class GroupAffairsStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     initializeBlackboardSchema(this.db);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS group_blackboard_affair_field_revs (
+        conversation_id TEXT NOT NULL,
+        affair_key TEXT NOT NULL,
+        field_revs_json TEXT NOT NULL DEFAULT '{}',
+        PRIMARY KEY (conversation_id, affair_key)
+      );
+    `);
   }
 
   setOnAffairsPatched(cb?: (conversationId: string) => void): void {
@@ -177,6 +185,23 @@ export class GroupAffairsStore {
     }
   }
 
+  private loadFieldRevisions(conversationId: string, affairKey: string): Map<string, number> | undefined {
+    const compositeKey = `${conversationId}:${affairKey}`;
+    const cached = this.#fieldRevisions.get(compositeKey);
+    if (cached) return cached;
+    const row = this.db
+      .prepare('SELECT field_revs_json FROM group_blackboard_affair_field_revs WHERE conversation_id = ? AND affair_key = ?')
+      .get(conversationId, affairKey) as { field_revs_json?: unknown } | undefined;
+    if (!row || typeof row.field_revs_json !== 'string') return undefined;
+    const parsed = parseJson<Record<string, unknown>>(row.field_revs_json, {});
+    const map = new Map<string, number>();
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v)) map.set(k, Math.trunc(v));
+    }
+    this.#fieldRevisions.set(compositeKey, map);
+    return map;
+  }
+
   private recordFieldRevisions(
     conversationId: string,
     affairKey: string,
@@ -185,7 +210,7 @@ export class GroupAffairsStore {
     seedRevision?: number,
   ): void {
     const compositeKey = `${conversationId}:${affairKey}`;
-    let map = this.#fieldRevisions.get(compositeKey);
+    let map = this.loadFieldRevisions(conversationId, affairKey);
     if (!map) {
       map = new Map<string, number>();
       if (seedRevision !== undefined) {
@@ -194,6 +219,13 @@ export class GroupAffairsStore {
       this.#fieldRevisions.set(compositeKey, map);
     }
     for (const field of fields) map.set(field, revision);
+    this.db
+      .prepare(
+        `INSERT INTO group_blackboard_affair_field_revs (conversation_id, affair_key, field_revs_json)
+         VALUES (?, ?, ?)
+         ON CONFLICT(conversation_id, affair_key) DO UPDATE SET field_revs_json = excluded.field_revs_json`,
+      )
+      .run(conversationId, affairKey, JSON.stringify(Object.fromEntries(map)));
   }
 
   listAffairs(conversationId: string): GroupAffairsSnapshot {
@@ -311,7 +343,7 @@ export class GroupAffairsStore {
     patch: AffairPatch,
     now: string,
   ): string {
-    const fieldRevs = this.#fieldRevisions.get(`${conversationId}:${existing.affairKey}`);
+    const fieldRevs = this.loadFieldRevisions(conversationId, existing.affairKey);
     const { next, changedScalarFields } = computeMergedAffairRecord(existing, patch, fieldRevs, now);
     this.db
       .prepare(

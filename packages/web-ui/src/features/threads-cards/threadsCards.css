@@ -298,6 +298,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border-subtle);
@@ -329,29 +331,49 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .mbot-card-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   font-size: 13px;
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
 
 .mbot-card-title__name {
+  flex-shrink: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 180px;
 }
 
+.mbot-card-title__tool {
+  flex: 0 1 auto;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: min(220px, 100%);
+  overflow: hidden;
+}
+
+.mbot-card-title__tool-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mbot-card-badges {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
   flex-wrap: wrap;
   white-space: nowrap;
 }
@@ -366,8 +388,9 @@
 
 .mbot-ticket-card__operation {
   padding: 8px 10px;
-  max-height: 140px;
+  max-height: 180px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: var(--radius-composer);
   background-color: var(--code-bg);
   border: 1px solid var(--code-border);
@@ -376,7 +399,18 @@
   line-height: 1.45;
   color: var(--text-secondary);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .mbot-card-title__tool {
+    max-width: 160px;
+  }
+
+  .mbot-ticket-card__operation {
+    max-height: min(32dvh, 160px);
+  }
 }
 
 .mbot-ticket-card__actions {

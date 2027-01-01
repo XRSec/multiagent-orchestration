@@ -6,6 +6,11 @@
     "fallbackShort": "High",
     "fallbackCompact": "高",
     "levels": {
+      "default": {
+        "short": "默认",
+        "compact": "默认",
+        "full": "Default · 默认"
+      },
       "minimal": {
         "short": "Min",
         "compact": "极低",
@@ -91,6 +96,9 @@
     "switchPartnerTitle": "切换协作伙伴 ({{name}})",
     "ultracodeTooltip": "多智能体动态工作流编排（会话级）",
     "ultracodeAria": "开启 Ultracode 多智能体动态工作流编排",
+    "fastModeLabel": "极速",
+    "fastModeTooltip": "极速模式（在支持的 Opus 模型上以更低延迟响应）",
+    "fastModeAria": "切换极速模式",
     "railNavAria": "模型分类筛选栏",
     "routesTooltipCount": "智能路由 ({{count}})",
     "catalogAria": "可用模型目录",
@@ -192,7 +200,11 @@
   "askDock": {
     "submitError": "提交选择失败",
     "skipError": "跳过失败",
-    "sendError": "发送选择失败"
+    "sendError": "发送选择失败",
+    "composerCapturePlaceholder": "输入回答内容直接回复 {{partner}} 的提问 · Enter 提交…",
+    "composerCaptureBanner": "当前输入将直接提交为 {{partner}} 提问的回答（不发送普通聊天消息）",
+    "typingGuardHeldNotice": "检测到未发送草稿，本次发送将作为普通消息，不会打断 {{partner}} 的提问",
+    "releaseHoldBtn": "改为回答提问"
   },
   "replyQuote": {
     "userSender": "用户",
@@ -357,8 +369,6 @@
     "declineError": "拒绝待审批权限失败"
   },
   "runningBar": {
-    "stopPartnerAria": "停止 {{partner}}",
-    "stopLabel": "停止",
     "abortError": "停止会话失败"
   },
   "slashPalette": {

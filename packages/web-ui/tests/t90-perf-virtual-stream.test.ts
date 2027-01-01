@@ -158,9 +158,9 @@ describe('T90.2 Flattened virtual rows, human-intent isolation, and CSS composit
 
     assert.deepEqual(
       rows.map((r) => r.kind),
-      ['message', 'unread_divider', 'message', 'active_turn_segment', 'active_turn_segment', 'active_turn_segment', 'active_turn_footer'],
+      ['date_divider', 'message', 'unread_divider', 'message', 'active_turn_segment', 'active_turn_segment', 'active_turn_segment', 'active_turn_footer'],
     );
-    assert.equal(findVirtualRowIndexByMessageId(rows, 'msg-2'), 2);
+    assert.equal(findVirtualRowIndexByMessageId(rows, 'msg-2'), 3);
     assert.equal(isScrollIntentKey('PageDown'), true);
     assert.equal(isScrollIntentKey('ArrowUp'), true);
     assert.equal(isScrollIntentKey('a'), false);
@@ -201,9 +201,9 @@ describe('T90.2 Flattened virtual rows, human-intent isolation, and CSS composit
     (daemonStore as { getState: () => DaemonState }).getState = () => fakeState;
     try {
       const html = renderToStaticMarkup(createElement(ScopeMessageStream, { conversationId: conv.id }));
-      assert.match(html, /data-virtual-total-rows="80"/);
+      assert.match(html, /data-virtual-total-rows="81"/);
       const mountedCount = (html.match(/class="mbot-virtual-row"/g) ?? []).length;
-      assert.equal(mountedCount, 24, 'Expected only tail 24 virtual rows mounted out of 80');
+      assert.equal(mountedCount, 24, 'Expected only tail 24 virtual rows mounted out of 81');
     } finally {
       (daemonStore as { getState: () => DaemonState }).getState = origGetState;
     }
@@ -295,14 +295,22 @@ describe('T90.4 Intra-turn spacing continuity and virtualizer blank-top/flicker 
     assert.equal(sticky.endIndex, 119);
     assert.ok(sticky.startIndex <= 105);
 
-    // Small/medium conversations (<=36 rows) mount all rows directly with paddingTop=0 to avoid scroll flicker.
-    const small = Array.from({ length: 28 }, (_, i) => ({ key: `s-${i}`, estimateHeight: 80 }));
+    // Small conversations (<= SMALL_LIST_DIRECT_MOUNT_MAX = 24 rows) mount all rows directly with paddingTop=0 to avoid scroll flicker.
+    const small = Array.from({ length: 24 }, (_, i) => ({ key: `s-${i}`, estimateHeight: 80 }));
     engine.sync(small);
     const smallRange = engine.getVisibleRange(1200, 700, 4, true);
     assert.equal(smallRange.startIndex, 0);
-    assert.equal(smallRange.endIndex, 27);
+    assert.equal(smallRange.endIndex, 23);
     assert.equal(smallRange.paddingTop, 0);
     assert.equal(smallRange.paddingBottom, 0);
+
+    // Above SMALL_LIST_DIRECT_MOUNT_MAX (> 24 rows), virtualizer mounts a windowed slice with non-zero paddingTop.
+    const aboveSmall = Array.from({ length: 28 }, (_, i) => ({ key: `m-${i}`, estimateHeight: 80 }));
+    engine.sync(aboveSmall);
+    const aboveSmallRange = engine.getVisibleRange(1200, 700, 4, true);
+    assert.ok(aboveSmallRange.startIndex > 0, `Expected windowed startIndex > 0 for 28 rows, got ${aboveSmallRange.startIndex}`);
+    assert.equal(aboveSmallRange.endIndex, 27);
+    assert.ok(aboveSmallRange.paddingTop > 0, `Expected paddingTop > 0 when virtualized, got ${aboveSmallRange.paddingTop}`);
   });
 
   it('keeps normal first-slice turn segments free of continuation rail and applies compact intra-turn padding rules', () => {

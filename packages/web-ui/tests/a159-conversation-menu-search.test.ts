@@ -410,7 +410,7 @@ function startFixtureServer(bundle: { html: string; js: string; css: string }) {
       resolve({
         baseUrl: `http://127.0.0.1:${port}`,
         trashedIds,
-        close: () => new Promise<void>((done) => { for (const s of sseSockets) s.end(); server.close(() => done()); }),
+        close: () => new Promise<void>((done) => { for (const s of sseSockets) s.end(); server.closeAllConnections?.(); server.close(() => done()); }),
       });
     });
   });
@@ -468,11 +468,16 @@ describe('A-159 MoreMenuDropdown unit, placement & budget checks', () => {
     assert.equal(headerHtml.includes('data-testid="header-find-in-chat"'), false);
     assert.equal(headerHtml.includes(i18n.t('sidebar:topNav.findInChat')), false);
 
-    const variants: Array<{ label: string; conv: ConversationRecord; secondBoundary: string }> = [
-      { label: 'group', conv: makeConversation({ id: 'conv-grp', kind: 'group' }), secondBoundary: 'data-testid="more-menu-archive"' },
-      { label: 'dm', conv: makeConversation({ id: 'conv-dm', kind: 'dm' }), secondBoundary: 'data-testid="more-menu-archive"' },
-      { label: 'archived', conv: makeConversation({ id: 'conv-arc', kind: 'group', archivedAt: '2026-12-19T01:00:00.000Z' }), secondBoundary: 'data-testid="more-menu-archive"' },
-      { label: 'trashed', conv: makeConversation({ id: 'conv-tr', kind: 'dm', trashedAt: '2026-12-19T02:00:00.000Z' }), secondBoundary: 'data-testid="more-menu-restore"' },
+    const groupMembers = [
+      { conversationId: 'conv-grp', partnerId: 'lead-orchestrator', harness: 'agy' as const, role: 'lead' as const, position: 0, lastSeenSeq: 0 },
+      { conversationId: 'conv-grp', partnerId: 'default', harness: 'agy' as const, role: 'specialist' as const, position: 1, lastSeenSeq: 0 },
+    ];
+    const variants: Array<{ label: string; conv: ConversationRecord; secondBoundary: string | null; expectDanger: boolean; expectPartnerSettings?: boolean }> = [
+      { label: 'group', conv: makeConversation({ id: 'conv-grp', kind: 'group', members: groupMembers }), secondBoundary: 'data-testid="more-menu-rename"', expectDanger: false },
+      { label: 'dm', conv: makeConversation({ id: 'conv-dm', kind: 'dm' }), secondBoundary: 'data-testid="more-menu-archive"', expectDanger: true },
+      { label: 'dedicated-dm', conv: makeConversation({ id: 'conv-ded', kind: 'dm', dedicatedPartnerId: 'default' }), secondBoundary: 'data-testid="more-menu-rename"', expectDanger: false, expectPartnerSettings: true },
+      { label: 'archived', conv: makeConversation({ id: 'conv-arc', kind: 'group', members: groupMembers, archivedAt: '2026-12-19T01:00:00.000Z' }), secondBoundary: 'data-testid="more-menu-rename"', expectDanger: false },
+      { label: 'trashed', conv: makeConversation({ id: 'conv-tr', kind: 'dm', trashedAt: '2026-12-19T02:00:00.000Z' }), secondBoundary: 'data-testid="more-menu-restore"', expectDanger: true },
     ];
     for (const v of variants) {
       const html = renderToStaticMarkup(createElement(MoreMenuDropdown, {
@@ -480,13 +485,24 @@ describe('A-159 MoreMenuDropdown unit, placement & budget checks', () => {
         onOpenGroupSettings: () => undefined, onRename: () => undefined, onTrash: () => undefined, onPermanentDelete: () => undefined,
       }));
       const findIdx = html.indexOf('data-testid="more-menu-find-in-chat"');
-      const archiveIdx = html.indexOf(v.secondBoundary);
-      const deleteIdx = html.indexOf('data-testid="more-menu-trash"') >= 0
-        ? html.indexOf('data-testid="more-menu-trash"')
-        : html.indexOf('data-testid="more-menu-permanent-delete"');
       assert.ok(findIdx > 0, `${v.label} must render more-menu-find-in-chat`);
-      assert.ok(archiveIdx > findIdx, `${v.label} must render Find in Chat before archive/restore`);
-      assert.ok(deleteIdx > findIdx, `${v.label} must render Find in Chat before delete/trash`);
+      if (v.secondBoundary) {
+        const boundaryIdx = html.indexOf(v.secondBoundary);
+        assert.ok(boundaryIdx > findIdx, `${v.label} must render Find in Chat before ${v.secondBoundary}`);
+      }
+      if (v.expectDanger) {
+        const deleteIdx = html.indexOf('data-testid="more-menu-trash"') >= 0
+          ? html.indexOf('data-testid="more-menu-trash"')
+          : html.indexOf('data-testid="more-menu-permanent-delete"');
+        assert.ok(deleteIdx > findIdx, `${v.label} must render Find in Chat before delete/trash`);
+      } else {
+        assert.equal(html.includes('data-testid="more-menu-archive"'), false, `${v.label} must hide archive in header more menu`);
+        assert.equal(html.includes('data-testid="more-menu-trash"'), false, `${v.label} must hide trash in header more menu`);
+        assert.equal(html.includes('data-testid="more-menu-permanent-delete"'), false, `${v.label} must hide permanent delete in header more menu`);
+      }
+      if (v.expectPartnerSettings) {
+        assert.ok(html.includes('data-testid="more-menu-partner-settings"'), `${v.label} must render partner settings item`);
+      }
       assert.ok(html.includes(i18n.t('sidebar:topNav.findInChat')), `${v.label} must reuse sidebar:topNav.findInChat`);
     }
 

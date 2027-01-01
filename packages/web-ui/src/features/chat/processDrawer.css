@@ -140,15 +140,17 @@
   min-width: 0;
   overflow: hidden;
   box-sizing: border-box;
-  padding: 3px 10px 3px 8px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background-color: var(--bg-elevated);
+  min-height: 30px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: 13.5px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: border-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out), background-color var(--motion-fast) var(--motion-ease-out);
+  transition: color var(--motion-fast) var(--motion-ease-out), background-color var(--motion-fast) var(--motion-ease-out);
 }
 
 .mbot-settled-summary__toggle > svg,
@@ -157,9 +159,17 @@
 }
 
 .mbot-settled-summary__toggle:hover {
-  border-color: var(--border-strong);
   color: var(--text-primary);
   background-color: var(--bg-hover);
+}
+
+.mbot-settled-summary__toggle--failed {
+  color: var(--status-danger);
+}
+
+.mbot-settled-summary__toggle--failed:hover {
+  color: var(--status-danger);
+  background-color: var(--status-danger-soft);
 }
 
 .mbot-settled-summary__toggle:focus-visible,
@@ -167,6 +177,17 @@
 .mbot-process-drawer__tab:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-fold-chevron {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  transition: transform var(--motion-base) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-fold-chevron--open {
+  transform: rotate(90deg);
+  color: var(--text-secondary);
 }
 
 .mbot-settled-summary__icon--ok {
@@ -190,27 +211,44 @@
 .mbot-settled-summary__inspect {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 3px 9px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background-color: transparent;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  line-height: 1.35;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  line-height: 1.4;
   cursor: pointer;
-  transition: border-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out), background-color var(--motion-fast) var(--motion-ease-out);
+  transition: color var(--motion-fast) var(--motion-ease-out), background-color var(--motion-fast) var(--motion-ease-out);
 }
 
 .mbot-settled-summary__inspect:hover {
-  border-color: var(--border-strong);
   color: var(--text-primary);
   background-color: var(--bg-hover);
 }
 
+@keyframes mbot-settled-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .mbot-settled-summary__body {
-  padding-left: 4px;
-  border-left: 2px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0 4px;
+  padding: 2px 0 2px 12px;
+  animation: mbot-settled-enter var(--motion-fast) var(--motion-ease-out) both;
 }
 
 .mbot-process-drawer__tabs {
@@ -309,8 +347,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mbot-settled-summary__body,
   .mbot-live-process__ticker {
     animation: none;
+    transition: none;
+  }
+
+  .mbot-fold-chevron {
     transition: none;
   }
 

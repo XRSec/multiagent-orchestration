@@ -10,7 +10,8 @@
   "nativeTools": [
     "read_file",
     "grep_search",
-    "find_by_name"
+    "find_by_name",
+    "update_focus"
   ],
   "skillMode": "allowlist",
   "skills": [

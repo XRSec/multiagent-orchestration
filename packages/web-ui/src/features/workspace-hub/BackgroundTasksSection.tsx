@@ -4,7 +4,7 @@
  * Exports/Usage: Export BackgroundTasksSection and BackgroundTasksSectionProps from './BackgroundTasksSection.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./backgroundTasksModel.ts.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { i18n } from '../../i18n/index.ts';
 import {
@@ -26,6 +26,8 @@ import {
 import type { ActiveBgTaskDiagnostic } from '../../api/agySubagentClient.ts';
 import { Badge, type BadgeTone } from '../../components/ui/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
+import { isSubagentOpenInRightSplit, type SplitPaneState } from '../../store/splitPaneModel.ts';
+import { useSplitPaneState } from '../../store/splitPaneStore.ts';
 import {
   useResolvedSubagentStatuses,
   type ResolvedSubagentStatusEntry,
@@ -33,8 +35,11 @@ import {
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import type { SubagentPaneEntry } from '../../types/index.ts';
 import { formatDurationMs } from '../chat/trajectoryModel.ts';
+import { SubagentFullPageIconButton } from '../split-pane/SplitPaneHeader.tsx';
+import { openSubagentFullPage, openSubagentRespectingSplit } from '../split-pane/subagentOpenAction.ts';
 import { BgTaskStallBadge, pickAttentionBgTask } from './BgTaskStallBadge.tsx';
 import type { BackgroundTaskItem, BackgroundTasksSummary } from './backgroundTasksModel.ts';
+import { getWorkspaceHubState, subscribeWorkspaceHubStore } from './workspaceHubStore.ts';
 import './workspaceHubTasks.css';
 
 export interface BackgroundTasksSectionProps {
@@ -43,7 +48,13 @@ export interface BackgroundTasksSectionProps {
   openSubagentPanes: readonly SubagentPaneEntry[];
   conversationId?: string | null;
   baseUrl?: string;
+  active?: boolean;
 }
+
+const selectTasksTabActive = (): boolean => {
+  const st = getWorkspaceHubState();
+  return st.open && st.activeTab === 'tasks';
+};
 
 function useLiveTicker(active: boolean): number {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -217,7 +228,8 @@ function SubagentTaskRow({
       >
         <button
           type="button" className="mbot-hub-task__row" data-testid="hub-subagent-task-row"
-          disabled={!entry} onClick={() => { if (entry) daemonStore.openSubagentPane(entry); }}
+          disabled={!entry}
+          onClick={(e) => { if (entry) openSubagentRespectingSplit(entry.conversationId, entry, e); }}
         >
           <span className="mbot-hub-task__lead"><TaskKindIcon kind="subagent" /></span>
           <span className="mbot-hub-task__body">
@@ -233,6 +245,13 @@ function SubagentTaskRow({
             <ArrowRight size={11} aria-hidden="true" />
           </span>
         </button>
+        {entry ? (
+          <SubagentFullPageIconButton
+            testId="hub-subagent-fullpage-btn"
+            label={t('tasks.openFullPageAria')}
+            onOpenFullPage={() => openSubagentFullPage(entry.conversationId, entry)}
+          />
+        ) : null}
         {stopRunId ? <ManagedTaskStopButton runId={stopRunId} title={item.title} /> : null}
       </div>
       {attentionTask ? <BgTaskStallBadge tasks={bgTasks} onForceStop={() => forceStopTaskScope(item, conversationId)} /> : null}
@@ -344,12 +363,14 @@ function TaskItemRow({
   item,
   nowMs,
   openSubagentPanes,
+  splitState,
   resolvedStatuses,
   conversationId,
 }: {
   item: BackgroundTaskItem;
   nowMs: number;
   openSubagentPanes: readonly SubagentPaneEntry[];
+  splitState: SplitPaneState;
   resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
   conversationId?: string | null;
 }) {
@@ -358,11 +379,12 @@ function TaskItemRow({
     const entry = item.subagentPaneEntry;
     const isOpen = Boolean(
       entry &&
-        openSubagentPanes.some(
+        (openSubagentPanes.some(
           (p) =>
             p.paneId === entry.paneId ||
             (Boolean(entry.managedRunId) && p.managedRunId === entry.managedRunId),
-        ),
+        ) ||
+          isSubagentOpenInRightSplit(splitState, entry.conversationId, entry.managedRunId ?? entry.rootToolCallId)),
     );
     const bgTasks = item.activeBgTasks ?? resolvedStatuses.get(getTaskToolCallId(item))?.activeBgTasks;
     return <SubagentTaskRow item={item} elapsed={elapsed} isOpenInColumns={isOpen} bgTasks={bgTasks} conversationId={conversationId} />;
@@ -378,6 +400,7 @@ function FinishedTasksGroup({
   expanded,
   nowMs,
   openSubagentPanes,
+  splitState,
   resolvedStatuses,
   conversationId,
   onToggle,
@@ -386,6 +409,7 @@ function FinishedTasksGroup({
   expanded: boolean;
   nowMs: number;
   openSubagentPanes: readonly SubagentPaneEntry[];
+  splitState: SplitPaneState;
   resolvedStatuses: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
   conversationId?: string | null;
   onToggle: () => void;
@@ -405,7 +429,7 @@ function FinishedTasksGroup({
           {items.map((item) => (
             <TaskItemRow
               key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes}
-              resolvedStatuses={resolvedStatuses} conversationId={conversationId}
+              splitState={splitState} resolvedStatuses={resolvedStatuses} conversationId={conversationId}
             />
           ))}
         </div>
@@ -415,12 +439,14 @@ function FinishedTasksGroup({
 }
 
 export function BackgroundTasksSection({
-  summary, searchQuery, openSubagentPanes, conversationId,
+  summary, searchQuery, openSubagentPanes, conversationId, active,
 }: BackgroundTasksSectionProps) {
   const { t } = useTranslation('workspace');
   const [userExpandedFinished, setUserExpandedFinished] = useState<boolean | null>(null);
-  const nowMs = useLiveTicker(summary.running.length > 0);
+  const hubTasksActive = useSyncExternalStore(subscribeWorkspaceHubStore, selectTasksTabActive, selectTasksTabActive);
+  const nowMs = useLiveTicker((active ?? hubTasksActive) && summary.running.length > 0);
   const resolvedStatuses = useResolvedSubagentStatuses();
+  const splitState = useSplitPaneState();
   const hasSearch = searchQuery.trim().length > 0;
   const finishedExpanded = hasSearch ? true : (userExpandedFinished ?? summary.running.length === 0);
 
@@ -440,7 +466,7 @@ export function BackgroundTasksSection({
             {summary.running.map((item) => (
               <TaskItemRow
                 key={item.id} item={item} nowMs={nowMs} openSubagentPanes={openSubagentPanes}
-                resolvedStatuses={resolvedStatuses} conversationId={conversationId}
+                splitState={splitState} resolvedStatuses={resolvedStatuses} conversationId={conversationId}
               />
             ))}
           </div>
@@ -448,7 +474,7 @@ export function BackgroundTasksSection({
       ) : null}
       <FinishedTasksGroup
         items={summary.finished} expanded={finishedExpanded} nowMs={nowMs}
-        openSubagentPanes={openSubagentPanes} resolvedStatuses={resolvedStatuses}
+        openSubagentPanes={openSubagentPanes} splitState={splitState} resolvedStatuses={resolvedStatuses}
         conversationId={conversationId} onToggle={() => setUserExpandedFinished(!finishedExpanded)}
       />
     </section>

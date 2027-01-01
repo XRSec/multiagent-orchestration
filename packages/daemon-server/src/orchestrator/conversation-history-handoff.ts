@@ -17,7 +17,7 @@ import type { ConversationMemberRecord } from '../contracts.ts';
 export function buildConversationHandoffPacket(
   blackboard: GroupBlackboardStore,
   conversationId: string,
-  epochNo: number, threadId?: string | null,
+  epochNo: number, threadId?: string | null, reason?: string,
 ): EpochHandoffPacket {
   const digests = [
     ...blackboard.listDigests({ scopeType: 'global', status: 'active' }),
@@ -37,6 +37,8 @@ export function buildConversationHandoffPacket(
   }));
   return buildEpochHandoffPacket({
     epochNo,
+    nowMs: Date.now(),
+    ...(reason ? { handoffMeta: { reason } } : {}),
     digests,
     entries, threadId,
     fileEntries: threadId ? blackboard.listEntries(conversationId, {
@@ -54,10 +56,11 @@ function rotateMemberEpochWithHandoff(input: {
   readonly member: ConversationMemberRecord;
   readonly endEntrySeq: number;
   readonly prevGroupEpoch: number;
+  readonly reason: string;
 }): void {
-  const { blackboard, epochStore, conversationId, threadId, member, endEntrySeq, prevGroupEpoch } = input;
+  const { blackboard, epochStore, conversationId, threadId, member, endEntrySeq, prevGroupEpoch, reason } = input;
   const active = epochStore.ensureActiveEpoch(conversationId, member.partnerId, endEntrySeq, member.harness, threadId);
-  const packet = buildConversationHandoffPacket(blackboard, conversationId, active.epochNo + 1, threadId);
+  const packet = buildConversationHandoffPacket(blackboard, conversationId, active.epochNo + 1, threadId, reason);
   epochStore.rotateEpoch({
     conversationId, threadId,
     partnerId: member.partnerId,
@@ -93,6 +96,7 @@ export function hydrateForkedConversationEpochs(input: {
       member,
       endEntrySeq: latestEntrySeq,
       prevGroupEpoch,
+      reason: 'manual_fork',
     });
   }
   blackboard.incrementGroupLeaseEpoch(conversationId, threadId);
@@ -115,6 +119,7 @@ export function rotateRewoundConversationEpochs(input: {
       member,
       endEntrySeq: latestSeq,
       prevGroupEpoch,
+      reason: 'rewind',
     });
   }
   blackboard.incrementGroupLeaseEpoch(conversationId, threadId);

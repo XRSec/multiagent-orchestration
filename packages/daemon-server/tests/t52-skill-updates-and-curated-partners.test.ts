@@ -228,13 +228,13 @@ describe('Suite 1: Copy-mode skill provenance, 24h cooldown check, and sync upda
 });
 
 describe('Suite 2: 18 curated bundled partners, equipped skills/MCP, seeder copy, 5 groups, and D7/D11', () => {
-  it('ships exactly the 18 curated bundled partner directories and valid manifests', async () => {
+  it('ships curated partner directories and valid manifests alongside the internal curator', async () => {
     const actualIds = fs
       .readdirSync(BUNDLED_PARTNERS_DIR, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort();
-    assert.deepEqual(actualIds, [...EXPECTED_18_PARTNER_IDS]);
+    assert.deepEqual(actualIds, [...EXPECTED_18_PARTNER_IDS, 'memory-curator'].sort());
 
     for (const id of EXPECTED_18_PARTNER_IDS) {
       const bundle = await loadPartnerSourceBundle(path.join(BUNDLED_PARTNERS_DIR, id));

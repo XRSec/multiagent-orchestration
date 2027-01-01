@@ -8,6 +8,7 @@ import type { DiscoveredSkillSummary } from '../../types/index.ts';
 import { parseInternalWorkbenchLink } from '../../utils/workbenchLinkChip.ts';
 import type { ComposerChipAttrs, ComposerChipContext } from './composerEditorHandle.ts';
 import type { MentionCandidate } from './composerModel.ts';
+import { collectQuoteMatches, isOffsetInsideRanges } from './composerQuoteTokenizer.ts';
 import { formatSkillDisplayTitle, formatSkillSourceBadge } from './composerSkills.ts';
 
 export interface ComposerTipTapNode {
@@ -228,17 +229,18 @@ export function plainTextToTipTapDoc(
 ): ComposerTipTapDoc {
   if (!text) return { type: 'doc', content: [{ type: 'paragraph' }] };
   const codeRanges = findCodeExcludedRanges(text);
-  const linkMatches = collectLinkMatches(text, ctx, codeRanges);
-  const skillBlocked = [...codeRanges, ...linkMatches];
+  const quoteMatches = collectQuoteMatches(text, codeRanges, options?.activeCursorOffset);
+  const linkBlocked = [...codeRanges, ...quoteMatches];
+  const linkMatches = collectLinkMatches(text, ctx, linkBlocked);
+  const skillBlocked = [...linkBlocked, ...linkMatches];
   const skillMatches = collectSkillMatches(text, ctx, skillBlocked, options?.activeCursorOffset);
   const mentionMatches = collectMentionMatches(text, ctx, [...skillBlocked, ...skillMatches], options?.activeCursorOffset);
-  const allTokens = [...linkMatches, ...skillMatches, ...mentionMatches].sort((a, b) => a.start - b.start);
-
+  const allTokens = [...quoteMatches, ...linkMatches, ...skillMatches, ...mentionMatches].sort((a, b) => a.start - b.start);
   const paragraphs: ComposerTipTapNode[] = [];
   const tokenCursor = { idx: 0 };
   let lineStart = 0;
   for (let i = 0; i <= text.length; i += 1) {
-    if (i === text.length || text[i] === '\n') {
+    if (i === text.length || (text[i] === '\n' && !isOffsetInsideRanges(i, allTokens))) {
       paragraphs.push(buildParagraphForLine(text, lineStart, i, allTokens, tokenCursor));
       lineStart = i + 1;
     }

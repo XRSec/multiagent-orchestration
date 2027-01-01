@@ -4,14 +4,26 @@
  * Exports/Usage: Export LiveRunningTasksHeaderTrigger and LiveRunningTasksBottomOrb from './LiveRunningTasksIndicator.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../store/runningTasksSelector.ts, ./liveRunningTasksModel.ts.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { i18n } from '../../i18n/index.ts';
-import { useDaemonStore } from '../../store/daemonStore.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { selectLiveRunningTasks } from '../../store/runningTasksSelector.ts';
 import { useResolvedSubagentStatuses } from '../../store/subagentResolvedStatusStore.ts';
-import { toScopeKey } from '../../types/index.ts';
+import {
+  toScopeKey,
+  type ActivePartnerTurn,
+  type ConversationRecord,
+  type ManagedHarnessRunRecord,
+  type PermissionTicketRecord,
+  type TaskHandoffRecord,
+} from '../../types/index.ts';
+import {
+  createSidebarActiveTurnsCache,
+  reconcileSidebarActiveTurnsCache,
+  type SidebarActiveTurnsCache,
+} from '../sidebar/useSidebarStoreSlices.ts';
 import { usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import { LiveRunningTasksPopover } from './LiveRunningTasksPopover.tsx';
 import {
@@ -21,12 +33,73 @@ import {
   shouldArmBackgroundTasksShortcut,
   summarizeBackgroundTasksPill,
   type KeyboardTargetLike,
+  type LiveRunningTaskItem,
 } from './liveRunningTasksModel.ts';
 import './liveRunningTasks.css';
 
-const EMPTY_PERMS = [] as const;
+const EMPTY_PERMS: readonly PermissionTicketRecord[] = [];
+const EMPTY_CONVS: readonly ConversationRecord[] = [];
+const EMPTY_LIVE_ITEMS: LiveRunningTaskItem[] = [];
 const BLOCKING_MODAL_SELECTOR =
   '.mbot-modal-scrim, .mbot-drawer-scrim, .mbot-file-viewer-scrim, .mbot-cmdk-scrim, [aria-modal="true"], [role="dialog"]:not([data-live-tasks-popover="true"])';
+
+function useStructuralActiveTurnsByScope(): Record<string, Record<string, ActivePartnerTurn>> {
+  const cacheRef = useRef<SidebarActiveTurnsCache | null>(null);
+  cacheRef.current ??= createSidebarActiveTurnsCache();
+  const getSnapshot = (): Record<string, Record<string, ActivePartnerTurn>> =>
+    reconcileSidebarActiveTurnsCache(daemonStore.getState().activeTurnsByScope, cacheRef.current!);
+  return useSyncExternalStore(daemonStore.subscribe, getSnapshot, getSnapshot);
+}
+
+function hasAnyInList<T>(list: readonly T[] | undefined, pred: (item: T) => boolean): boolean {
+  if (!list) return false;
+  for (const item of list) if (pred(item)) return true;
+  return false;
+}
+
+function hasAnyInNestedMap<T>(
+  map: Record<string, Record<string, T> | readonly T[]>,
+  pred: (item: T) => boolean,
+): boolean {
+  for (const entry of Object.values(map)) {
+    const items = Array.isArray(entry) ? entry : Object.values(entry);
+    if (hasAnyInList(items, pred)) return true;
+  }
+  return false;
+}
+
+const isPendingPerm = (p: PermissionTicketRecord): boolean => p.status === 'pending';
+const isRunningManaged = (r: ManagedHarnessRunRecord): boolean => r.status === 'running';
+const isActiveHandoff = (h: TaskHandoffRecord): boolean => h.status === 'running' || h.status === 'queued';
+const isRunningTurn = (t: ActivePartnerTurn): boolean => t.status === 'running';
+
+function hasScopeActiveSignal(
+  activeTurns: Record<string, ActivePartnerTurn> | undefined,
+  managedRuns: readonly ManagedHarnessRunRecord[] | undefined,
+  handoffs: readonly TaskHandoffRecord[] | undefined,
+  pendingPermissions: readonly PermissionTicketRecord[],
+): boolean {
+  return (
+    hasAnyInList(pendingPermissions, isPendingPerm) ||
+    hasAnyInList(managedRuns, isRunningManaged) ||
+    hasAnyInList(handoffs, isActiveHandoff) ||
+    hasAnyInList(activeTurns ? Object.values(activeTurns) : undefined, isRunningTurn)
+  );
+}
+
+function hasWorkbenchAnySignal(
+  activeTurnsByScope: Record<string, Record<string, ActivePartnerTurn>>,
+  managedHarnessesByConv: Record<string, readonly ManagedHarnessRunRecord[]>,
+  handoffsByConv: Record<string, readonly TaskHandoffRecord[]>,
+  permissionsByConv: Record<string, readonly PermissionTicketRecord[]>,
+): boolean {
+  return (
+    hasAnyInNestedMap(activeTurnsByScope, isRunningTurn) ||
+    hasAnyInNestedMap(managedHarnessesByConv, isRunningManaged) ||
+    hasAnyInNestedMap(handoffsByConv, isActiveHandoff) ||
+    hasAnyInNestedMap(permissionsByConv, isPendingPerm)
+  );
+}
 
 function useSecondTicker(active: boolean): number {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -39,43 +112,51 @@ function useSecondTicker(active: boolean): number {
   return nowMs;
 }
 
-function useLiveRunningTasks(conversationId: string, threadId: string | null) {
+function useLiveRunningTasks(conversationId: string, threadId: string | null, open: boolean) {
   const scopeKey = toScopeKey(conversationId, threadId);
-  const activeTurns = useDaemonStore((s) => s.activeTurnsByScope[scopeKey]);
+  const activeTurnsByScope = useStructuralActiveTurnsByScope();
+  const activeTurns = activeTurnsByScope[scopeKey];
   const managedRuns = useDaemonStore((s) => s.managedHarnessesByConv[conversationId]);
   const handoffs = useDaemonStore((s) => s.handoffsByConv[conversationId]);
   const pendingPermissions = useDaemonStore((s) => s.permissionsByConv[conversationId] ?? EMPTY_PERMS);
   const resolvedStatuses = useResolvedSubagentStatuses();
 
   const items = useMemo(
-    () => selectLiveRunningTasks({ conversationId, threadId, activeTurns, managedRuns, handoffs, pendingPermissions, resolvedStatuses }),
+    () => (
+      hasScopeActiveSignal(activeTurns, managedRuns, handoffs, pendingPermissions)
+        ? selectLiveRunningTasks({ conversationId, threadId, activeTurns, managedRuns, handoffs, pendingPermissions, resolvedStatuses })
+        : EMPTY_LIVE_ITEMS
+    ),
     [conversationId, threadId, activeTurns, managedRuns, handoffs, pendingPermissions, resolvedStatuses],
   );
-  const nowMs = useSecondTicker(items.length > 0);
+  const nowMs = useSecondTicker(open && items.length > 0);
   return { items, nowMs };
 }
 
-function useWorkbenchBackgroundTasks(activeConversationId: string | null, activeThreadId: string | null) {
-  const activeTurnsByScope = useDaemonStore((s) => s.activeTurnsByScope);
+function useWorkbenchBackgroundTasks(activeConversationId: string | null, activeThreadId: string | null, open: boolean) {
+  const activeTurnsByScope = useStructuralActiveTurnsByScope();
   const managedHarnessesByConv = useDaemonStore((s) => s.managedHarnessesByConv);
   const handoffsByConv = useDaemonStore((s) => s.handoffsByConv);
   const permissionsByConv = useDaemonStore((s) => s.permissionsByConv);
-  const conversations = useDaemonStore((s) => s.conversations);
+  const conversations = useDaemonStore((s) => (open ? s.conversations : EMPTY_CONVS));
   const resolvedStatuses = useResolvedSubagentStatuses();
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
 
   const rawItems = useMemo(
-    () =>
-      collectWorkbenchBackgroundTasks({
-        activeConversationId,
-        activeThreadId,
-        activeTurnsByScope,
-        managedHarnessesByConv,
-        handoffsByConv,
-        permissionsByConv,
-        conversations,
-        selectItems: (p) => selectLiveRunningTasks({ ...p, resolvedStatuses }),
-      }),
+    () => (
+      hasWorkbenchAnySignal(activeTurnsByScope, managedHarnessesByConv, handoffsByConv, permissionsByConv)
+        ? collectWorkbenchBackgroundTasks({
+            activeConversationId,
+            activeThreadId,
+            activeTurnsByScope,
+            managedHarnessesByConv,
+            handoffsByConv,
+            permissionsByConv,
+            conversations,
+            selectItems: (p) => selectLiveRunningTasks({ ...p, resolvedStatuses }),
+          })
+        : EMPTY_LIVE_ITEMS
+    ),
     [activeConversationId, activeThreadId, activeTurnsByScope, managedHarnessesByConv, handoffsByConv, permissionsByConv, conversations, resolvedStatuses],
   );
 
@@ -93,7 +174,7 @@ function useWorkbenchBackgroundTasks(activeConversationId: string | null, active
     [rawItems, dismissedIds],
   );
   const dismissItem = useCallback((id: string) => setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id])), []);
-  const nowMs = useSecondTicker(items.length > 0);
+  const nowMs = useSecondTicker(open && items.length > 0);
   return { items, nowMs, dismissItem };
 }
 
@@ -144,9 +225,10 @@ function formatPillLabel(summary: ReturnType<typeof summarizeBackgroundTasksPill
   return i18n.t('chat:liveTasks.runningOnly', { count: summary.runningCount });
 }
 
-function buildHeaderPillClass(open: boolean, hasAttention: boolean, pulsing: boolean): string {
+function buildHeaderPillClass(open: boolean, hasAttention: boolean, pulsing: boolean, compact: boolean): string {
   return [
     'mbot-live-tasks-header-btn',
+    compact ? 'mbot-live-tasks-header-btn--compact' : '',
     open ? 'mbot-live-tasks-header-btn--open' : '',
     hasAttention ? 'mbot-live-tasks-header-btn--attention' : '',
     pulsing ? 'mbot-epitaxy-pill-pulse' : '',
@@ -154,10 +236,11 @@ function buildHeaderPillClass(open: boolean, hasAttention: boolean, pulsing: boo
 }
 
 function HeaderTriggerButton({
-  open, pulsing, taskCount, firstLabel, summary, onToggle,
+  open, pulsing, taskCount, firstLabel, summary, onToggle, compact = false,
 }: {
   readonly open: boolean;
   readonly pulsing: boolean;
+  readonly compact?: boolean;
   readonly taskCount: number;
   readonly firstLabel: string;
   readonly summary: ReturnType<typeof summarizeBackgroundTasksPill>;
@@ -165,10 +248,11 @@ function HeaderTriggerButton({
 }) {
   const { t } = useTranslation('chat');
   const pillLabel = formatPillLabel(summary);
+  const count = summary.hasAttention ? summary.attentionCount : summary.runningCount;
   return (
     <button
       type="button"
-      className={buildHeaderPillClass(open, summary.hasAttention, pulsing)}
+      className={buildHeaderPillClass(open, summary.hasAttention, pulsing, compact)}
       aria-expanded={open}
       aria-label={t('liveTasks.headerAria', { count: taskCount })}
       title={`${pillLabel}：${firstLabel}`}
@@ -182,7 +266,7 @@ function HeaderTriggerButton({
       ) : (
         <Loader2 size={12} className="mbot-live-tasks-spin" aria-hidden="true" />
       )}
-      <span className="mbot-live-tasks-header-btn__label">{pillLabel}</span>
+      <span className="mbot-live-tasks-header-btn__label">{compact ? count : pillLabel}</span>
     </button>
   );
 }
@@ -190,12 +274,14 @@ function HeaderTriggerButton({
 export function LiveRunningTasksHeaderTrigger({
   conversationId = null,
   activeThreadId = null,
+  compact = false,
 }: {
   readonly conversationId?: string | null;
   readonly activeThreadId?: string | null;
+  readonly compact?: boolean;
 }) {
-  const { items, nowMs, dismissItem } = useWorkbenchBackgroundTasks(conversationId, activeThreadId);
   const [open, setOpen] = useState(false);
+  const { items, nowMs, dismissItem } = useWorkbenchBackgroundTasks(conversationId, activeThreadId, open);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const summary = useMemo(() => summarizeBackgroundTasksPill(items), [items]);
   const pulsing = usePillTransitionPulse(summary.transitionSignature, items.length > 0);
@@ -210,7 +296,7 @@ export function LiveRunningTasksHeaderTrigger({
   return (
     <div ref={wrapRef} className="mbot-live-tasks-wrap">
       <HeaderTriggerButton
-        open={open} pulsing={pulsing} taskCount={items.length}
+        compact={compact} open={open} pulsing={pulsing} taskCount={items.length}
         firstLabel={firstLabel} summary={summary} onToggle={toggleOpen}
       />
       {open ? (
@@ -231,8 +317,8 @@ export function LiveRunningTasksBottomOrb({
   readonly threadId?: string | null;
 }) {
   const { t } = useTranslation('chat');
-  const { items, nowMs } = useLiveRunningTasks(conversationId, threadId);
   const [open, setOpen] = useState(false);
+  const { items, nowMs } = useLiveRunningTasks(conversationId, threadId, open);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   usePopoverDismiss(open, wrapRef, () => setOpen(false));
 

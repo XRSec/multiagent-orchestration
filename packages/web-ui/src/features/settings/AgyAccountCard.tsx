@@ -225,16 +225,18 @@ function AccountIdentityBlock({
 }
 
 function AccountCardOrderButtons({
-  account, busy, index = 0, total = 0, onMoveUp, onMoveDown,
-}: Pick<AgyAccountCardProps, 'account' | 'busy' | 'index' | 'total' | 'onMoveUp' | 'onMoveDown'>) {
+  account, busy, index = 0, total = 0, reorderDisabled = false, onMoveUp, onMoveDown,
+}: Pick<AgyAccountCardProps, 'account' | 'busy' | 'index' | 'total' | 'reorderDisabled' | 'onMoveUp' | 'onMoveDown'>) {
   const { t } = useTranslation('providers');
   if (total < 2) return null;
-  const disableUp = busy || index <= 0;
-  const disableDown = busy || index >= total - 1;
+  const disableUp = busy || reorderDisabled || index <= 0;
+  const disableDown = busy || reorderDisabled || index >= total - 1;
+  const upTitle = reorderDisabled ? t('agy.card.reorderDisabledTitle') : t('agy.card.moveUp');
+  const downTitle = reorderDisabled ? t('agy.card.reorderDisabledTitle') : t('agy.card.moveDown');
   return (
     <>
-      {onMoveUp ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableUp} title={t('agy.card.moveUp')} aria-label={t('agy.card.moveUp')} onClick={() => onMoveUp(account)}><ArrowUp size={12} /></Button> : null}
-      {onMoveDown ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableDown} title={t('agy.card.moveDown')} aria-label={t('agy.card.moveDown')} onClick={() => onMoveDown(account)}><ArrowDown size={12} /></Button> : null}
+      {onMoveUp ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableUp} title={upTitle} aria-label={t('agy.card.moveUp')} onClick={() => onMoveUp(account)}><ArrowUp size={12} /></Button> : null}
+      {onMoveDown ? <Button type="button" variant="ghost" size="xs" iconOnly disabled={disableDown} title={downTitle} aria-label={t('agy.card.moveDown')} onClick={() => onMoveDown(account)}><ArrowDown size={12} /></Button> : null}
     </>
   );
 }
@@ -275,7 +277,7 @@ function AccountCardActions(props: AgyAccountCardProps & { readonly isLoggedOut:
   return (
     <div className="mbot-agy-card__actions">
       <div className="mbot-agy-card__action-group">
-        <AccountCardOrderButtons account={account} busy={busy} index={props.index} total={props.total} onMoveUp={props.onMoveUp} onMoveDown={props.onMoveDown} />
+        <AccountCardOrderButtons account={account} busy={busy} index={props.index} total={props.total} reorderDisabled={props.reorderDisabled} onMoveUp={props.onMoveUp} onMoveDown={props.onMoveDown} />
         <AccountSetDefaultButton account={account} busy={busy} isLoggedOut={isLoggedOut} onSetDefault={props.onSetDefault} />
         <Button type="button" variant="ghost" size="xs" disabled={busy} title={t('agy.card.editLabelTitle')} onClick={onStartEditLabel}><Pencil size={12} /><span>{t('agy.card.labelBtn')}</span></Button>
       </div>
@@ -329,6 +331,7 @@ export interface AgyAccountCardProps {
   readonly refreshing: boolean;
   readonly index?: number;
   readonly total?: number;
+  readonly reorderDisabled?: boolean;
   readonly onMoveUp?: (account: AntigravityAccountSummary) => void;
   readonly onMoveDown?: (account: AntigravityAccountSummary) => void;
   readonly onSetDefault?: (account: AntigravityAccountSummary) => void;

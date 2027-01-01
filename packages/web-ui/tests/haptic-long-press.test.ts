@@ -2,6 +2,7 @@
  * Context: Deterministic Node timers and React SSR, with no browser or live services.
  * Usage: node --test tests/haptic-long-press.test.ts */
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
@@ -14,19 +15,224 @@ import { ensureTsxHooks } from './registerTsxHooks.ts';
 ensureTsxHooks();
 const { canHoldMessage, HapticMessageBubble, listenForSelectionExit, MessageHapticMenu, MessageBubbleSurface } = await import('../src/features/chat/MessageHapticMenu.tsx');
 const { MessageActionBar } = await import('../src/features/chat/MessageActionBar.tsx');
-const { hitHapticItem, lockHapticBackground, selectHapticItem } = await import('../src/components/ui/HapticMenu.tsx');
+const { hapticMaskHandlers, hitHapticItem, lockHapticBackground, selectHapticItem, trackHapticPointer } = await import('../src/components/ui/HapticMenu.tsx');
 const point = { pointerId: 8, button: 0, isPrimary: true, clientX: 40, clientY: 20 };
 
-function fixture(canOpen = () => true) {
+function fixture(canOpen = () => true, pressDelayMs = 0, slideThresholdPx = 0) {
   const states: HapticState[] = [];
   const feedback: string[] = [];
   const selected: string[] = [];
   const press = new HapticLongPress({
-    canOpen, onChange: s => states.push(s), feedback: kind => feedback.push(kind), onSelect: id => selected.push(id),
+    canOpen, pressDelayMs, slideThresholdPx, onChange: s => states.push(s), feedback: kind => feedback.push(kind), onSelect: id => selected.push(id),
     resolveItem: (x, y) => x > 100 ? null : y < 50 ? 'copy' : 'quote',
   });
   return { press, states, feedback, selected };
 }
+
+test('message scroll, short tap and cancellation stay silent through the first 119 ms', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { press, states, feedback, selected } = fixture(undefined, 120);
+  for (const stop of [() => press.move({ ...point, clientY: 31 }), () => press.up(point),
+    () => press.detachPointer(point.pointerId)]) {
+    press.down(point);
+    t.mock.timers.tick(80);
+    assert.equal(states.length, 0);
+    stop();
+    assert.equal(press.pointerId, undefined);
+    t.mock.timers.tick(400);
+    assert.equal(states.length, 0);
+    assert.equal(press.consumeClick(), false);
+  }
+  assert.deepEqual(feedback, []);
+  assert.deepEqual(selected, []);
+});
+
+test('message feedback starts at 120 ms while opening stays anchored to 350 ms from down', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { press, states, feedback } = fixture(undefined, 120);
+  press.down(point);
+  press.move({ ...point, clientX: 46, clientY: 28 });
+  t.mock.timers.tick(119);
+  assert.equal(states.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(states, [{ ...idleHapticState, pressing: true }]);
+  t.mock.timers.tick(229);
+  assert.equal(press.isOpen, false);
+  t.mock.timers.tick(1);
+  assert.deepEqual(states.at(-1), { ...idleHapticState, open: true });
+  assert.deepEqual(feedback, ['impact']);
+});
+
+function pointerFixture(canOpen = () => true) {
+  const doc = Object.assign(new EventTarget(), { defaultView: new EventTarget(), visibilityState: 'visible' });
+  const fx = fixture(canOpen, 120, 12);
+  const down = () => trackHapticPointer(doc as unknown as Document, fx.press, point);
+  const fire = (type: string, patch: Partial<typeof point> = {}) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), point, patch);
+    assert.equal(doc.dispatchEvent(event), true, 'tracking never prevents native scrolling');
+  };
+  const assertReleased = () => {
+    for (const name of ['pointermove', 'pointerup', 'pointercancel', 'contextmenu', 'visibilitychange']) assert.equal(getEventListeners(doc, name).length, 0);
+    assert.equal(getEventListeners(doc.defaultView, 'blur').length, 0);
+    assert.equal(fx.press.pointerId, undefined);
+  };
+  return { ...fx, doc, down, fire, assertReleased };
+}
+
+test('document tracking disarms on scroll, second touch, Escape, veto, early release or pointercancel', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc, down, fire, states, assertReleased, press } = pointerFixture();
+  for (const end of [() => fire('pointermove', { clientY: 31 }), () => fire('pointerup'),
+    () => fire('pointerdown', { pointerId: 9 }), () => doc.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' })),
+    () => fire('pointercancel'), () => press.cancel()]) {
+    down();
+    t.mock.timers.tick(80);
+    end();
+    assertReleased();
+    t.mock.timers.tick(400);
+    assert.equal(states.length, 0);
+  }
+  down();
+  t.mock.timers.tick(180);
+  fire('pointercancel');
+  assertReleased();
+  t.mock.timers.tick(350);
+  assert.deepEqual(states.at(-1), idleHapticState);
+  const veto = pointerFixture(() => false);
+  veto.down();
+  t.mock.timers.tick(350);
+  veto.assertReleased();
+  assert.equal(veto.press.isOpen, false);
+});
+
+test('opening point excludes pre-hold drift and release jitter, even directly over an item', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { down, fire, press, states, selected, feedback, assertReleased } = pointerFixture();
+  down();
+  fire('pointermove', { clientX: 49 });
+  t.mock.timers.tick(350);
+  for (const dx of [0.5, 5, 10, 11.99]) fire('pointermove', { clientX: 49 + dx });
+  assert.equal(states.at(-1)?.activeItemId, null);
+  fire('pointerup');
+  assertReleased();
+  assert.equal(press.isOpen, true);
+  assert.deepEqual(selected, []);
+  assert.deepEqual(feedback, ['impact']);
+});
+
+test('sliding unlocks at exactly 12 px, stays unlocked on return and resets for each hold', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { press, states, feedback, selected } = fixture(undefined, 120, 12);
+  press.down(point);
+  t.mock.timers.tick(350);
+  press.move({ ...point, clientX: 52 });
+  assert.equal(states.at(-1)?.activeItemId, 'copy');
+  press.move({ ...point, clientX: 140 });
+  press.move(point);
+  assert.equal(states.at(-1)?.activeItemId, 'copy');
+  press.up(point);
+  assert.deepEqual(selected, ['copy']);
+  assert.deepEqual(feedback, ['impact', 'tick', 'tick']);
+  press.down(point);
+  t.mock.timers.tick(350);
+  press.move(point);
+  press.up(point);
+  assert.equal(press.isOpen, true);
+  assert.deepEqual(selected, ['copy']);
+});
+
+test('pointercancel detaches only the active pointer and a late synthetic mask click cannot dismiss', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { doc, down, fire, press, states, selected, assertReleased } = pointerFixture();
+  down();
+  t.mock.timers.tick(350);
+  const mask = hapticMaskHandlers(press, Date.now());
+  fire('pointermove', { clientY: 80 });
+  fire('pointercancel', { pointerId: 9 });
+  assert.equal(press.pointerId, point.pointerId);
+  assert.equal(states.at(-1)?.activeItemId, 'quote');
+  t.mock.timers.tick(50);
+  fire('pointercancel');
+  assertReleased();
+  assert.deepEqual(states.at(-1), { ...idleHapticState, open: true });
+  fire('pointermove');
+  fire('pointerup');
+  assert.deepEqual(selected, []);
+  assert.equal(getEventListeners(doc, 'click').length, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(getEventListeners(doc, 'click').length, 0);
+  const click = new Event('click', { cancelable: true });
+  mask.onClick(click);
+  assert.equal(click.defaultPrevented, true);
+  assert.equal(click.cancelBubble, true);
+  assert.equal(press.isOpen, true);
+  mask.onPointerDown(Object.assign(new Event('pointerdown'), point, { pointerId: 9 }));
+  assert.equal(press.isOpen, false);
+});
+
+test('only a fresh primary mask down at or after 120 ms can dismiss the open menu', t => {
+  t.mock.timers.enable({ apis: ['Date','setTimeout'] });
+  const { down, fire, press } = pointerFixture();
+  down();
+  t.mock.timers.tick(350);
+  const mask = hapticMaskHandlers(press, Date.now());
+  const tap = (patch: Partial<typeof point>) => {
+    fire('pointerdown', patch);
+    assert.equal(press.isOpen, true, 'document capture must defer to the mask');
+    const event = Object.assign(new Event('pointerdown', { cancelable: true }), point, patch);
+    mask.onPointerDown(event);
+    return event;
+  };
+  t.mock.timers.tick(119);
+  assert.equal(tap({ pointerId: 9 }).defaultPrevented, false);
+  t.mock.timers.tick(1);
+  for (const patch of [{}, { pointerId: 9, isPrimary: false }, { pointerId: 9, button: 2 }]) {
+    assert.equal(tap(patch).defaultPrevented, false);
+    assert.equal(press.isOpen, true);
+  }
+  const outside = tap({ pointerId: 9 });
+  assert.equal(outside.defaultPrevented, true);
+  assert.equal(outside.cancelBubble, true);
+  assert.equal(press.isOpen, false);
+});
+
+test('native context menu and transient blur cannot interrupt a hold, hidden documents and Escape dismiss', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const reason of ['hidden', 'Escape']) {
+    const { doc, down, press, assertReleased } = pointerFixture();
+    down();
+    assert.equal(doc.dispatchEvent(new Event('contextmenu', { cancelable: true })), false);
+    t.mock.timers.tick(500);
+    assert.equal(doc.dispatchEvent(new Event('contextmenu', { cancelable: true })), false);
+    doc.defaultView.dispatchEvent(new Event('blur'));
+    doc.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(press.isOpen, true);
+    if (reason === 'hidden') {
+      doc.visibilityState = 'hidden';
+      doc.dispatchEvent(new Event('visibilitychange'));
+    } else doc.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+    assert.equal(press.isOpen, false);
+    assertReleased();
+    assert.equal(doc.dispatchEvent(new Event('contextmenu', { cancelable: true })), true);
+  }
+});
+
+test('document slide selection survives leaving the trigger and dispatches once on the matching release', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc, down, fire, selected, feedback, assertReleased } = pointerFixture();
+  down();
+  t.mock.timers.tick(350);
+  fire('pointermove', { clientY: 80 });
+  fire('pointerup', { pointerId: 9 });
+  assert.deepEqual(selected, []);
+  fire('pointerup');
+  fire('pointerup');
+  assertReleased();
+  assert.deepEqual(feedback, ['impact', 'tick']);
+  assert.deepEqual(selected, ['quote']);
+  t.mock.timers.tick(650);
+  assert.equal(getEventListeners(doc, 'click').length, 0);
+});
 
 test('hold, slide between enabled items, release once and block only the generated click', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -159,16 +365,22 @@ test('send stays above the button while messages follow the finger independently
   }
 });
 
-test('long bubbles with a 160px gap never force the menu into a narrow strip', () => {
-  const box = { left: 0, right: 350, top: 188, bottom: 1400 };
-  for (const height of [220, 420, 600, 810]) {
+test('long messages leave a 14 px finger gap and scroll internally whenever one side offers 180 px', () => {
+  const box = { left: 0, right: 350, top: -800, bottom: 1900 };
+  for (const height of [220, 387, 388, 420, 600, 640, 810]) {
     const viewport = { left: 10, top: 20, right: 360, bottom: 20 + height };
-    for (const pressY of [20, 20 + height / 2, viewport.bottom - 1]) {
-      for (const menuHeight of [220, 320, 900]) {
+    for (const y of [0, height / 2 - 1, height / 2, height / 2 + 1, height - 1]) {
+      const pressY = viewport.top + y;
+      const space = Math.max(y, height - y) - 14;
+      for (const menuHeight of [160, 220, 320, 350, 900]) {
         const fit = fitHapticMenu('message', box, viewport, 220, menuHeight, 185, pressY);
-        assert.ok(fit.maxHeight >= Math.min(menuHeight, Math.floor(height * 0.56)));
+        assert.equal(fit.up, y >= height / 2);
         assert.ok(fit.maxHeight <= height);
-        if (menuHeight <= height) assert.ok(fit.maxHeight >= menuHeight);
+        if (space >= 180) {
+          assert.equal(fit.maxHeight, space);
+          const edge = fit.up ? viewport.top + fit.maxHeight : viewport.bottom - fit.maxHeight;
+          assert.equal(Math.abs(edge - pressY), 14);
+        } else if (menuHeight > space) assert.equal(fit.maxHeight, Math.min(height, menuHeight));
       }
     }
   }
@@ -365,11 +577,12 @@ test('positioning keeps the panel at the press and cuts only the visible stream 
     },
   } as unknown as HTMLElement;
   const vars = new Map<string, string>();
+  const bounds = { top: 30, left: 12, right: 388, bottom: 770 };
   const panel = {
     offsetWidth: 220, firstElementChild: new Menu(), style: {},
     parentElement: {
       parentElement: { style: { setProperty: (name: string, value: string) => vars.set(name, value) } },
-      getBoundingClientRect: () => ({ top: 30, left: 12, right: 388, bottom: 770 }),
+      getBoundingClientRect: () => bounds,
     },
   } as unknown as HTMLElement;
   const anchor = { element, x: 235, y: 440 };
@@ -378,6 +591,19 @@ test('positioning keeps the panel at the press and cuts only the visible stream 
   assert.equal(panel.style.bottom, '344px');
   assert.equal(panel.style.transformOrigin, '110px 100%');
   assert.match(vars.get('--haptic-spotlight')!, /M26 100 .*H26 Q12 620/);
+  // A 320 px menu is taller than either side of a 600 px safe viewport.
+  bounds.bottom = 630;
+  for (const y of [329, 331]) {
+    positionHapticMenu(panel, { ...anchor, y }, 'message');
+    const offset = parseFloat(y < 330 ? panel.style.top : panel.style.bottom);
+    assert.equal(panel.style.maxHeight, '287px');
+    assert.equal(y < 330 ? 30 + offset : 630 - offset, y < 330 ? y + 14 : y - 14);
+  }
+  bounds.bottom = 390;
+  positionHapticMenu(panel, { ...anchor, y: 210 }, 'message');
+  assert.equal(panel.style.maxHeight, '320px');
+  assert.equal(panel.style.bottom, '20px');
+  bounds.bottom = 770;
   stream.top = 810;
   positionHapticMenu(panel, anchor, 'message');
   assert.equal(vars.get('--haptic-spotlight'), 'none');
@@ -400,12 +626,15 @@ test('open layers block background wheel and touchmove until final cleanup, whil
   const unlockSecond = lockHapticBackground();
   unlockSecond();
   assert.equal(flags.get('data-haptic-open'), 'true');
+  assert.equal(scroll('contextmenu', doc), true);
+  assert.equal(scroll('contextmenu', new Target()), true);
   for (const type of ['wheel', 'touchmove']) {
     assert.equal(scroll(type, doc), true);
     assert.equal(scroll(type, new Target()), false);
   }
   unlock();
   assert.equal(flags.has('data-haptic-open'), false);
+  assert.equal(scroll('contextmenu', doc), false);
   assert.equal(scroll('wheel', doc), false);
   assert.equal(scroll('touchmove', doc), false);
 });
@@ -421,5 +650,28 @@ test('menu density, stream clipping and the mobile task pill leave adjacent cont
     assert.doesNotMatch(block[1], /z-index:|top:|position:\s*(fixed|sticky)/);
   }
   const live = readFileSync(new URL('../src/features/chat/liveRunningTasks.css', import.meta.url), 'utf8');
-  assert.match(live, /@media \(max-width: 768px\)[\s\S]*?\.mbot-live-tasks-header-dock\[data-has-conv='true'\]\[data-hub-maximized='false'\]:has\(\.mbot-live-tasks-header-btn\)\s*\+ \.mbot-chat-pane > \.mbot-conv-header\s*\{\s*margin-bottom: 44px;/);
+  assert.doesNotMatch(live, /margin-bottom:\s*44px/);
+  assert.match(live, /\.mbot-live-tasks-header-btn--compact\s*\{/);
+});
+
+test('message surface keeps text stationary and reserves native selection for explicit touch selection mode', () => {
+  const css = readFileSync(new URL('../src/styles/hapticMenu.css', import.meta.url), 'utf8');
+  const pressing = Array.from(css.matchAll(/\.mbot-msg-bubble--pressing\s*\{([^}]+)\}/g), match => match[1]).join('\n');
+  assert.match(pressing, /box-shadow:|background-color:/);
+  assert.doesNotMatch(pressing, /transform|scale\(/);
+  assert.doesNotMatch(css, /:root\[data-haptic-open='true'\][^{]*\{[^}]*overflow-y:\s*hidden/);
+  assert.match(css, /\.mbot-composer-send-btn--pressing[^{]*\{[^}]*transform:\s*scale\(0\.90\)/);
+  const coarse = css.match(/@media \(pointer: coarse\)\s*\{\s*\.mbot-msg-bubble:not\(\.mbot-msg-bubble--selecting\)\s*\{([^}]+)\}/)?.[1] ?? '';
+  assert.match(coarse, /-webkit-touch-callout:\s*none;/);
+  assert.match(coarse, /-webkit-user-select:\s*none;/);
+  assert.match(coarse, /\suser-select:\s*none;/);
+  assert.match(css, /\.mbot-msg-bubble--selecting\s*\{[^}]*user-select:\s*text;/);
+  const trigger = readFileSync(new URL('../src/features/chat/MessageHapticMenu.tsx', import.meta.url), 'utf8');
+  assert.match(trigger, /useHapticMenu\(!selecting, noSelection, \{ pressDelayMs: 120, slideThresholdPx: 12 \}\)/);
+  const fallback = css.match(/\.mbot-msg-bubble--pressing,\s*\.mbot-msg-bubble--lifted\s*\{([^}]+)\}/)?.[1] ?? '';
+  assert.match(fallback, /-webkit-touch-callout:\s*none;/);
+  assert.match(fallback, /-webkit-user-select:\s*none;/);
+  assert.match(fallback, /\suser-select:\s*none;/);
+  const menu = readFileSync(new URL('../src/components/ui/HapticMenu.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(menu, /setPointerCapture|onLostPointerCapture|releasePointerCapture/);
 });

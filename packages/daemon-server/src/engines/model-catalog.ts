@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
+import { attachLfLineReader, type LfLineReader } from '@multiagent/agent-bridge';
 import type { EffortLevel } from '@multiagent/agent-bridge/contracts';
 import type {
   AgyApiProviderStoredProfile,
@@ -23,17 +23,13 @@ import {
   type ProbeClaudeModelsFn,
 } from './claude-model-catalog.ts';
 import { resolveModelDisplayInfo } from './model-display-name.ts';
+import { DEFAULT_AGY_MODES, FALLBACK_AGY_MODELS } from './model-catalog-fallbacks.ts';
+import { AgyDeadCatalogError, diagnoseAgyProbeTerminalState, diagnoseDeadAgyCatalogError, disposeBrokenAgyChildRuntime, type DeadAgyCatalogDiagnosis } from './agy-dead-catalog-guard.ts';
 
-export {
-  buildClaudeCatalogModels,
-  collectClaudeEnvAndSettingsModels,
-  probeClaudeCatalogViaCli,
-  type ProbeClaudeModelsFn,
-};
+export { buildClaudeCatalogModels, collectClaudeEnvAndSettingsModels, FALLBACK_AGY_MODELS, probeClaudeCatalogViaCli, type ProbeClaudeModelsFn };
 
 const ORCHESTRATOR_PATTERN = /(?:^|-)orchestrator(?:$|-)/i;
-const VALID_EFFORTS = new Set<EffortLevel>(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
-const DEFAULT_AGY_MODES = ['default', 'accept-edits', 'auto', 'plan'] as const;
+const VALID_EFFORTS = new Set<EffortLevel>(['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 export interface AgyCatalogProbeResult {
   readonly models: readonly CatalogModelEntry[];
@@ -46,17 +42,6 @@ export type ProbeAgyModelsFn = (input: {
   cwd: string;
   extraEnv?: Record<string, string>;
 }) => Promise<AgyCatalogProbeResult>;
-
-const FALLBACK_AGY_MODELS: readonly CatalogModelEntry[] = [
-  { id: 'gemini-4-neon', name: 'Gemini 4 Neon', engine: 'agy', isOrchestrator: false, effortLevels: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', supportsUltracode: false, available: false },
-  { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', engine: 'agy', isOrchestrator: false, effortLevels: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', supportsUltracode: false, available: false },
-  { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', engine: 'agy', isOrchestrator: false, effortLevels: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', supportsUltracode: false, available: false },
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', engine: 'agy', isOrchestrator: false, effortLevels: ['low', 'medium', 'high'], defaultEffort: 'high', supportsUltracode: false, available: false },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', engine: 'agy', isOrchestrator: false, effortLevels: ['low', 'medium', 'high'], defaultEffort: 'high', supportsUltracode: false, available: false },
-  { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', engine: 'agy', isOrchestrator: true, effortLevels: ['low', 'medium', 'high'], defaultEffort: 'high', supportsUltracode: false, available: false },
-  { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', engine: 'agy', isOrchestrator: true, effortLevels: ['low', 'medium', 'high'], defaultEffort: 'high', supportsUltracode: false, available: false },
-  { id: 'gemini-pro-orchestrator-argon', name: 'Orchestrator (Argon)', engine: 'agy', isOrchestrator: true, effortLevels: ['low', 'medium', 'high'], defaultEffort: 'high', supportsUltracode: false, available: false },
-];
 
 export function isOrchestratorModel(modelId: string, modelName?: string): boolean {
   return ORCHESTRATOR_PATTERN.test(modelId) || (typeof modelName === 'string' && /\borchestrator\b/i.test(modelName));
@@ -151,20 +136,29 @@ export async function probeAgyCatalogViaAcp(input: {
   extraEnv?: Record<string, string>;
 }): Promise<AgyCatalogProbeResult> {
   const logFile = path.join(os.tmpdir(), `mbot-agy-catalog-${process.pid}-${Date.now()}.log`);
-  const args = ['--settings', '{"useG1Credits":false}', 'acp', '--disable-telemetry', '--log-file', logFile];
+  const isolatedHome = input.extraEnv?.HOME?.trim();
+  const tempProbeHome = isolatedHome ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-agy-catalog-home-'));
+  const effectiveHome = isolatedHome ? path.resolve(isolatedHome) : tempProbeHome!;
+  const geminiDir = path.join(effectiveHome, '.gemini');
+  fs.mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
+  const args = [
+    '--settings', '{"useG1Credits":false}', 'acp',
+    '--gemini-dir', geminiDir, '--app-data-dir', 'antigravity-cli',
+    '--disable-telemetry', '--log-file', logFile,
+  ];
   const child = spawn(input.binaryPath, args, {
     cwd: input.cwd,
-    env: input.extraEnv ? { ...process.env, ...input.extraEnv } : process.env,
+    env: { ...process.env, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ...(input.extraEnv ?? {}), HOME: effectiveHome },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   child.stdin?.on('error', () => {});
-  const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const readerRef: { current?: LfLineReader } = {};
   try {
-    return await executeAcpCatalogSession(child, rl, input.cwd);
+    return await executeAcpCatalogSession(child, readerRef, input.cwd);
   } finally {
-    rl.close();
-    if (!child.killed) child.kill('SIGTERM');
+    disposeBrokenAgyChildRuntime(child, readerRef.current);
     fs.rmSync(logFile, { force: true });
+    if (tempProbeHome) fs.rmSync(tempProbeHome, { recursive: true, force: true });
   }
 }
 
@@ -201,6 +195,7 @@ function handleCatalogSessionNew(
   result: Record<string, unknown>,
   state: AcpProbeState,
   onDone: () => void,
+  onError: (err: Error) => void,
 ): void {
   state.sessionId = String(result.sessionId ?? '');
   state.agyModes = extractAgyModes(result);
@@ -211,7 +206,11 @@ function handleCatalogSessionNew(
   const parsed = parseModelsFromSessionNew(result);
   state.baseModels = parsed.baseModels;
   state.modelConfigId = parsed.modelConfigId;
-  if (state.baseModels.length === 0) { onDone(); return; }
+  const deadState = diagnoseAgyProbeTerminalState(result, parsed.baseModels.length);
+  if (deadState) {
+    onError(new AgyDeadCatalogError(deadState.reason, deadState.message));
+    return;
+  }
   if (!state.modelConfigId || !state.sessionId) {
     for (const m of state.baseModels) state.collected.push(toAgyEntry(m, state.defaultEffortInfo));
     onDone();
@@ -229,7 +228,10 @@ function handleCatalogMessage(
   onError: (err: Error) => void,
 ): void {
   let msg: { id?: number; error?: { message?: string }; result?: Record<string, unknown> };
-  try { msg = JSON.parse(line) as typeof msg; } catch { return; }
+  try { msg = JSON.parse(line) as typeof msg; } catch {
+    if (line.trim().startsWith('{')) onError(new AgyDeadCatalogError('corrupt_catalog', 'AGY catalog probe received corrupt JSON-RPC frame.'));
+    return;
+  }
   if (msg.error) {
     if (msg.id && msg.id >= 3 && state.nextProbeIdx > 0) {
       state.collected.push(toAgyEntry(state.baseModels[state.nextProbeIdx - 1], state.defaultEffortInfo));
@@ -240,7 +242,7 @@ function handleCatalogMessage(
     return;
   }
   if (msg.id === 1) sendJsonRpcLine(child, 2, 'session/new', { cwd, mcpServers: [] });
-  else if (msg.id === 2 && msg.result) handleCatalogSessionNew(child, msg.result, state, onDone);
+  else if (msg.id === 2 && msg.result) handleCatalogSessionNew(child, msg.result, state, onDone, onError);
   else if (msg.id && msg.id >= 3 && msg.result) {
     const prev = state.baseModels[state.nextProbeIdx - 1];
     const effortInfo = extractEffortOptions(msg.result.configOptions ?? []);
@@ -251,7 +253,7 @@ function handleCatalogMessage(
 
 function executeAcpCatalogSession(
   child: ReturnType<typeof spawn>,
-  rl: ReturnType<typeof createInterface>,
+  readerRef: { current?: LfLineReader },
   cwd: string,
 ): Promise<AgyCatalogProbeResult> {
   return new Promise((resolve, reject) => {
@@ -271,9 +273,11 @@ function executeAcpCatalogSession(
       if (state.collected.length > 0) finishSuccess();
       else done(() => reject(new Error(`AGY exited (${code ?? 'null'}) during catalog probe.`)));
     });
-    rl.on('line', (line) =>
-      handleCatalogMessage(child, line, state, cwd, finishSuccess, (err) => done(() => reject(err))),
-    );
+    if (child.stdout) {
+      readerRef.current = attachLfLineReader(child.stdout, (line) =>
+        handleCatalogMessage(child, line, state, cwd, finishSuccess, (err) => done(() => reject(err))),
+      );
+    }
     sendJsonRpcLine(child, 1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
   });
 }
@@ -295,28 +299,49 @@ function toAgyEntry(
   };
 }
 
+async function probeSingleAgyEnv(
+  probe: ProbeAgyModelsFn,
+  binaryPath: string,
+  cwd: string,
+  extraEnv?: Record<string, string>,
+): Promise<{ result: AgyCatalogProbeResult | null; deadDiagnosis?: DeadAgyCatalogDiagnosis }> {
+  try {
+    const probed = await probe({ binaryPath, cwd, extraEnv });
+    return { result: probed.models.length > 0 ? probed : null };
+  } catch (err) {
+    return { result: null, deadDiagnosis: diagnoseDeadAgyCatalogError(err) };
+  }
+}
+
 async function probeAgyModelsSafe(input: {
   agyBinaryPath: string | null;
   agyInstalled: boolean;
   agyExtraEnv?: Record<string, string>;
+  agyExtraEnvs?: readonly Record<string, string>[];
   cwd: string;
   probeAgyFn?: ProbeAgyModelsFn;
-}): Promise<{ agyModels: readonly CatalogModelEntry[]; agyModes: readonly string[]; subscriptionTier: string | null }> {
+}): Promise<{ agyModels: readonly CatalogModelEntry[]; agyModes: readonly string[]; subscriptionTier: string | null; deadCatalogDiagnosis?: DeadAgyCatalogDiagnosis }> {
   let agyModels: readonly CatalogModelEntry[] = FALLBACK_AGY_MODELS;
   let agyModes: readonly string[] = [...DEFAULT_AGY_MODES];
   let subscriptionTier: string | null = null;
+  let deadCatalogDiagnosis: DeadAgyCatalogDiagnosis | undefined;
   if (input.agyInstalled && input.agyBinaryPath) {
-    try {
-      const probe = input.probeAgyFn ?? ((args) => probeAgyCatalogViaAcp(args));
-      const probed = await probe({ binaryPath: input.agyBinaryPath, cwd: input.cwd, extraEnv: input.agyExtraEnv });
-      if (probed.models.length > 0) agyModels = probed.models;
-      if (probed.agyModes.length > 0) agyModes = probed.agyModes;
-      subscriptionTier = probed.subscriptionTier;
-    } catch {
-      // Keep curated fallback list when AGY is unauthenticated or probe fails.
+    const probe = input.probeAgyFn ?? ((args) => probeAgyCatalogViaAcp(args));
+    const envs: ReadonlyArray<Record<string, string> | undefined> =
+      input.agyExtraEnvs && input.agyExtraEnvs.length > 0 ? input.agyExtraEnvs : [input.agyExtraEnv];
+    const outcomes = await Promise.all(envs.map((extraEnv) => probeSingleAgyEnv(probe, input.agyBinaryPath!, input.cwd, extraEnv)));
+    const hits = outcomes.map((o) => o.result).filter((h): h is AgyCatalogProbeResult => h !== null);
+    if (hits.length > 0) {
+      const merged = dedupeCatalogModels(hits.flatMap((h) => h.models));
+      if (merged.length > 0) agyModels = merged;
+      const modes = [...new Set(hits.flatMap((h) => h.agyModes))];
+      if (modes.length > 0) agyModes = modes;
+      subscriptionTier = hits.find((h) => h.subscriptionTier)?.subscriptionTier ?? null;
+    } else {
+      deadCatalogDiagnosis = outcomes.find((o) => o.deadDiagnosis)?.deadDiagnosis;
     }
   }
-  return { agyModels, agyModes, subscriptionTier };
+  return { agyModels, agyModes, subscriptionTier, ...(deadCatalogDiagnosis ? { deadCatalogDiagnosis } : {}) };
 }
 
 export function buildAgyApiProviderCatalogModels(
@@ -379,6 +404,7 @@ export async function buildModelsCatalog(input: {
   agyBinaryPath: string | null;
   agyInstalled: boolean;
   agyExtraEnv?: Record<string, string>;
+  agyExtraEnvs?: readonly Record<string, string>[];
   agyDisabledModelIds?: readonly string[];
   agyApiProviders?: readonly AgyApiProviderStoredProfile[];
   claudeBinaryPath?: string | null;
@@ -392,8 +418,8 @@ export async function buildModelsCatalog(input: {
   probeAgyFn?: ProbeAgyModelsFn;
   probeClaudeFn?: ProbeClaudeModelsFn;
   claudeModels?: readonly CatalogModelEntry[];
-}): Promise<{ response: ModelsCatalogResponse; subscriptionTier: string | null }> {
-  const { agyModels, agyModes, subscriptionTier } = await probeAgyModelsSafe(input);
+}): Promise<{ response: ModelsCatalogResponse; subscriptionTier: string | null; deadCatalogDiagnosis?: DeadAgyCatalogDiagnosis }> {
+  const { agyModels, agyModes, subscriptionTier, deadCatalogDiagnosis } = await probeAgyModelsSafe(input);
   const agyApiModels = buildAgyApiProviderCatalogModels(input.agyApiProviders);
   const claudeModels = input.claudeModels ?? (await buildDefaultClaudeModels(input));
   const response = applyAgyDisabledModelIds(
@@ -405,7 +431,7 @@ export async function buildModelsCatalog(input: {
     },
     input.agyDisabledModelIds ?? [],
   );
-  return { subscriptionTier, response };
+  return { subscriptionTier, response, ...(deadCatalogDiagnosis ? { deadCatalogDiagnosis } : {}) };
 }
 
 async function buildDefaultClaudeModels(input: {

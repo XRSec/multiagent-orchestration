@@ -140,7 +140,7 @@ function createSandboxDaemon(opts?: { preSeedWorkspaceDefault?: boolean; preSeed
   return { root, partnersRootDir, stateDir, daemon };
 }
 
-const CORE_BUNDLED_PARTNER_IDS = ['default', 'lead-code', 'lead-orchestrator', 'mtcode-demo', 'track-dispatcher'] as const;
+const CORE_BUNDLED_PARTNER_IDS = ['default', 'lead-code', 'lead-orchestrator', 'memory-curator', 'mtcode-demo', 'track-dispatcher'] as const;
 const SPECIALIST_BUNDLED_PARTNER_IDS = [
   'aura', 'castor', 'cem', 'gemini-deep-research', 'gemini-quick-intel', 'github-monitor',
   'ops-steward', 'prism', 'rea', 'research-auditor', 'sr-android', 'sr-desktop', 'sr-protocol',
@@ -332,7 +332,7 @@ describe('Track T14: Bundled partners seeding, non-resurrection, CRUD & restore'
     }
   });
 
-  it('static audit: bundled-partners/ contains 18 valid sanitized templates (5 core + 13 specialists) with zero leaks', async () => {
+  it('static audit: bundled-partners/ contains valid sanitized core, internal and specialist templates with zero leaks', async () => {
     const bundledRoot = fileURLToPath(new URL('../bundled-partners', import.meta.url));
     const dirs = fs.readdirSync(bundledRoot, { withFileTypes: true })
       .filter((e) => e.isDirectory())

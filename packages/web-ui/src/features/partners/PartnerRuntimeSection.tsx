@@ -175,6 +175,7 @@ function PartnerModelPickerField({
           modelId={draft.defaultModel.trim() || null}
           effortLevel={draft.defaultEffort}
           ultracode={draft.ultracode}
+          fastMode={Boolean(draft.fastMode)}
           inheritTriggerLabel={t('card.followSessionModel')}
           inheritOptionLabel={t('createDialog.inheritOptionLabel')}
           placement="bottom"
@@ -186,6 +187,7 @@ function PartnerModelPickerField({
               defaultModel: next.modelId ?? '',
               defaultEffort: next.effortLevel,
               ultracode: next.ultracode,
+              ...(next.fastMode !== undefined ? { fastMode: next.fastMode } : next.engine !== 'claude-code' ? { fastMode: false } : {}),
             })
           }
         />

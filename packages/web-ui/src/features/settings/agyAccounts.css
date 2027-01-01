@@ -92,6 +92,25 @@
   color: var(--text-tertiary);
 }
 
+.mbot-agy-pool__filtered-empty { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* Account List Filter & Sort Toolbar */
+.mbot-agy-controls { display: flex; flex-direction: column; gap: 6px; }
+.mbot-agy-controls__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mbot-agy-controls__search { flex: 1 1 200px; min-width: 170px; }
+.mbot-agy-controls__clear {
+  display: inline-flex; align-items: center; justify-content: center; padding: 2px;
+  border: none; border-radius: var(--radius-full); background: transparent; color: var(--text-tertiary); cursor: pointer;
+}
+.mbot-agy-controls__clear:hover { color: var(--text-primary); background-color: var(--surface-hover); }
+.mbot-agy-controls__selects { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mbot-agy-controls__select {
+  height: 26px; padding: 0 8px; border-radius: var(--radius-keycap); border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated); color: var(--text-primary); font-size: 11.5px; cursor: pointer;
+}
+.mbot-agy-controls__select:hover:not(:disabled) { border-color: var(--border-strong); background-color: var(--surface-hover); }
+.mbot-agy-controls__select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
 .mbot-agy-pool__list {
   display: flex;
   flex-direction: column;
@@ -442,4 +461,8 @@
     border-top: 1px solid color-mix(in srgb, var(--border-subtle) 55%, transparent);
   }
   .mbot-agy-card__quotas { grid-template-columns: minmax(0, 1fr); }
+  .mbot-agy-controls__row { flex-direction: column; align-items: stretch; }
+  .mbot-agy-controls__search { flex: 0 0 auto; width: 100%; }
+  .mbot-agy-controls__selects { width: 100%; }
+  .mbot-agy-controls__select { flex: 1 1 110px; min-width: 0; }
 }

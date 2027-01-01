@@ -40,6 +40,7 @@ import {
   resolveActiveCustomProviderName,
   resolveEffectiveCatalog,
   resolveEffectiveEffort,
+  resolveFastModeControlState,
   resolveRailHeaderTitle,
   resolveRailModelList,
   resolveSelectorTriggerSummary,
@@ -59,11 +60,13 @@ export interface UnifiedModelSelectionPatch {
   modelId: string | null;
   effortLevel: EffortLevel;
   ultracode: boolean;
+  fastMode?: boolean;
 }
 
 interface ScopedSelectorOptions {
+  portal?: boolean;
   portalAboveTrigger?: boolean;
-  onQuickChange?: (patch: { effortLevel?: EffortLevel; ultracode?: boolean }) => void;
+  onQuickChange?: (patch: { effortLevel?: EffortLevel; ultracode?: boolean; fastMode?: boolean }) => void;
 }
 
 export interface UnifiedModelSelectorProps extends ScopedSelectorOptions {
@@ -71,6 +74,7 @@ export interface UnifiedModelSelectorProps extends ScopedSelectorOptions {
   modelId?: string | null;
   effortLevel?: EffortLevel | null;
   ultracode?: boolean;
+  fastMode?: boolean;
   engineFilter?: HarnessId | 'all';
   allowNull?: boolean;
   inheritTriggerLabel?: string;
@@ -228,7 +232,7 @@ function resolveInheritance(props: UnifiedModelSelectorProps, defaultEngine: Har
 }
 
 function useModelSelectorState(props: UnifiedModelSelectorProps) {
-  const { engine, modelId, effortLevel, ultracode = false, engineFilter = 'all', inheritTriggerLabel } = props;
+  const { engine, modelId, effortLevel, ultracode = false, fastMode = false, engineFilter = 'all', inheritTriggerLabel } = props;
   const modelsCatalog = useDaemonStore((s) => s.modelsCatalog);
   const enginesStatus = useDaemonStore((s) => s.enginesStatus);
   const settings = useDaemonStore((s) => s.settings);
@@ -263,13 +267,14 @@ function useModelSelectorState(props: UnifiedModelSelectorProps) {
   );
   const effectiveEffort = resolveEffectiveEffort(effortLevel, summary.activeModel);
   const ultra = resolveUltracodeControlState(summary.effectiveEngine, ultracode);
+  const fast = resolveFastModeControlState(summary.effectiveEngine, fastMode, summary.activeModel, modelId);
   const quotaSummary = useMemo(() => formatEngineQuotaSummary(enginesStatus, railResult.effectiveRail), [enginesStatus, railResult.effectiveRail]);
 
   return {
     ...pane, hasPartners, smartRoutes, claudeAvailable, defaultAvailability,
     isDefaultUnavailable: props.defaultUnavailable ?? !defaultAvailability.available,
     effectivePaneRail: (pane.isPartnersPane ? 'partners' : railResult.effectiveRail) as SelectorPaneRail,
-    railResult, favoriteSet, summary, effectiveEffort, rawEffortLevel: effortLevel ?? null, ultra, quotaSummary, customProviderName,
+    railResult, favoriteSet, summary, effectiveEffort, rawEffortLevel: effortLevel ?? null, ultra, fast, quotaSummary, customProviderName,
     currentSelectedId: summary.isInherit ? null : (modelId?.trim() ?? null),
     toggleFavorite: (entry: CatalogModelEntry) => setFavoriteIds(toggleStoredModelFavorite(entry.id)),
     recordRecent: (entry: CatalogModelEntry) => setRecentIds(pushStoredModelRecent(entry.id)),
@@ -279,6 +284,7 @@ function useModelSelectorState(props: UnifiedModelSelectorProps) {
 interface ModelSelectorPopoverProps extends ScopedSelectorOptions {
   engine: HarnessId;
   ultracode: boolean;
+  fastMode: boolean;
   engineFilter: HarnessId | 'all';
   allowNull: boolean;
   inheritOptionLabel: string;
@@ -290,27 +296,33 @@ interface ModelSelectorPopoverProps extends ScopedSelectorOptions {
   s: ReturnType<typeof useModelSelectorState>;
 }
 
-function modelListActions(engine: HarnessId, ultracode: boolean, s: ModelSelectorPopoverProps['s'],
+function modelListActions(engine: HarnessId, ultracode: boolean, fastMode: boolean, s: ModelSelectorPopoverProps['s'],
   onChange: ModelSelectorPopoverProps['onChange'], t: ReturnType<typeof useTranslation<'composer'>>['t']) {
   const inheritEngineLabel = s.isDefaultUnavailable
     ? t('modelSelector.unavailable')
     : (s.summary.effectiveEngine === 'claude-code' ? (s.customProviderName ?? 'Claude') : 'Antigravity');
   const inheritEngine = s.isDefaultUnavailable ? engine : s.defaultAvailability.engine;
-  const selectDefault = () => onChange({ engine: inheritEngine, modelId: null, effortLevel: s.effectiveEffort, ultracode: inheritEngine === 'claude-code' ? ultracode : false });
+  const selectDefault = () => onChange({
+    engine: inheritEngine,
+    modelId: null,
+    effortLevel: s.effectiveEffort,
+    ultracode: inheritEngine === 'claude-code' ? ultracode : false,
+    ...(inheritEngine !== 'claude-code' && fastMode ? { fastMode: false } : {}),
+  });
   const selectEntry = (picked: CatalogModelEntry) => {
     s.recordRecent(picked);
     const routeEffort = isSmartRouteModelId(picked.id) ? picked.defaultEffort : undefined;
-    onChange(buildModelSelectionPatch(picked, routeEffort ?? s.rawEffortLevel, ultracode));
+    onChange(buildModelSelectionPatch(picked, routeEffort ?? s.rawEffortLevel, ultracode, fastMode ? true : undefined));
   };
   return { inheritEngineLabel, selectDefault, selectEntry };
 }
 
 function ModelSelectorListSection({
-  engine, ultracode, allowNull, inheritOptionLabel, onChange, s,
-}: Pick<ModelSelectorPopoverProps, 'engine' | 'ultracode' | 'allowNull' | 'inheritOptionLabel' | 'onChange' | 's'>) {
+  engine, ultracode, fastMode, allowNull, inheritOptionLabel, onChange, s,
+}: Pick<ModelSelectorPopoverProps, 'engine' | 'ultracode' | 'fastMode' | 'allowNull' | 'inheritOptionLabel' | 'onChange' | 's'>) {
   const { t } = useTranslation('composer');
   const headerTitle = resolveRailHeaderTitle(s.railResult.effectiveRail, s.railResult.isSearching, s.customProviderName);
-  const { inheritEngineLabel, selectDefault, selectEntry } = modelListActions(engine, ultracode, s, onChange, t);
+  const { inheritEngineLabel, selectDefault, selectEntry } = modelListActions(engine, ultracode, fastMode, s, onChange, t);
   return (
     <div className="mbot-msel-main">
       <div className="mbot-msel-rail-header">
@@ -355,17 +367,19 @@ function quickControlHandler({ onQuickChange, onChange, s }: ModelSelectorPopove
   if (!onQuickChange) return onChange;
   return (next: UnifiedModelSelectionPatch) => {
     if (next.effortLevel !== s.effectiveEffort) onQuickChange({ effortLevel: next.effortLevel });
+    else if (next.fastMode !== undefined && next.fastMode !== s.fast.activeBadge) onQuickChange({ fastMode: next.fastMode });
     else if (next.ultracode !== s.ultra.activeBadge) onQuickChange({ ultracode: next.ultracode });
   };
 }
 
 function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
   const { t } = useTranslation('composer');
-  const { s, ultracode, engineFilter, placement, align, onOpenEngineSettings } = props;
+  const { s, ultracode, fastMode, engineFilter, placement, align, onOpenEngineSettings } = props;
   const onChange = quickControlHandler(props);
   const isMobileSheet = useIsMobileSheet();
-  const anchored = Boolean(props.portalAboveTrigger && !isMobileSheet);
-  useAnchoredModelPopover(anchored, s.wrapRef, s.popoverRef);
+  const portalEnabled = props.portal ?? props.portalAboveTrigger ?? true;
+  const anchored = Boolean(portalEnabled && !isMobileSheet);
+  useAnchoredModelPopover(anchored, s.wrapRef, s.popoverRef, placement, align);
   const popoverClass = `mbot-msel-popover mbot-msel-popover--${placement}${align === 'right' ? ' mbot-msel-popover--right' : ''}`;
   const openSettings = () => { s.closePopover(); if (onOpenEngineSettings) onOpenEngineSettings(); else daemonStore.openSettings('engines'); };
   const content = (
@@ -379,15 +393,16 @@ function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
           {s.isPartnersPane && props.partnerPicker ? (
             <ModelSelectorPartnerPage partnerPicker={props.partnerPicker} searchQuery={s.searchQuery} onBackToModels={() => s.selectRail(s.lastModelRail)} />
           ) : (
-            <ModelSelectorListSection engine={props.engine} ultracode={ultracode} allowNull={props.allowNull} inheritOptionLabel={props.inheritOptionLabel} onChange={props.onChange} s={s} />
+            <ModelSelectorListSection engine={props.engine} ultracode={ultracode} fastMode={fastMode} allowNull={props.allowNull} inheritOptionLabel={props.inheritOptionLabel} onChange={props.onChange} s={s} />
           )}
         </div>
         <ModelSelectorFooter
           activeModel={s.summary.activeModel} activeEngine={s.summary.effectiveEngine} activeEffort={s.effectiveEffort}
-          ultracode={ultracode} partnerPicker={props.partnerPicker} isPartnersPaneActive={s.isPartnersPane}
+          ultracode={ultracode} fastMode={s.fast.activeBadge} partnerPicker={props.partnerPicker} isPartnersPaneActive={s.isPartnersPane}
           onTogglePartnersPane={s.togglePartnersPane} onOpenSettings={openSettings}
           onEffortChange={(lvl) => onChange({ engine: s.summary.effectiveEngine, modelId: s.currentSelectedId, effortLevel: lvl, ultracode: s.ultra.activeBadge })}
           onToggleUltracode={(next) => onChange({ engine: s.summary.effectiveEngine, modelId: s.currentSelectedId, effortLevel: s.effectiveEffort, ultracode: next })}
+          onToggleFastMode={(next) => onChange({ engine: s.summary.effectiveEngine, modelId: s.currentSelectedId, effortLevel: s.effectiveEffort, ultracode: s.ultra.activeBadge, fastMode: next })}
         />
       </div>
     </>
@@ -398,7 +413,7 @@ function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
 export function UnifiedModelSelector(props: UnifiedModelSelectorProps) {
   const { t } = useTranslation('composer');
   const {
-    engine, ultracode = false, engineFilter = 'all', allowNull = true,
+    engine, ultracode = false, fastMode = false, engineFilter = 'all', allowNull = true,
     inheritOptionLabel, placement = 'top', align = 'left',
     compact = false, disabled = false, partnerPicker, onOpenEngineSettings, onChange,
   } = props;
@@ -423,16 +438,20 @@ export function UnifiedModelSelector(props: UnifiedModelSelectorProps) {
         effectiveEffort={s.effectiveEffort}
         activeUltraBadge={s.ultra.activeBadge}
         ultraTooltip={s.ultra.tooltip}
+        activeFastModeBadge={s.fast.activeBadge}
+        fastModeTooltip={s.fast.tooltip}
         onToggle={() => (s.open ? s.closePopover() : s.setOpen(true))}
       />
       {s.open ? (
         <ModelSelectorPopover
           engine={engine}
           ultracode={ultracode}
+          fastMode={fastMode}
           engineFilter={engineFilter}
           allowNull={allowNull}
           inheritOptionLabel={resolvedInheritOptionLabel}
           onQuickChange={props.onQuickChange}
+          portal={props.portal}
           portalAboveTrigger={props.portalAboveTrigger}
           placement={placement}
           align={align}

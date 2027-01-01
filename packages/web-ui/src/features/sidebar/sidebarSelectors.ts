@@ -17,6 +17,7 @@ import {
   type RegisteredPartnerRecord,
   type ScopeKey,
 } from '../../types/index.ts';
+import { getSplitVisibleConversationIds } from '../../store/splitPaneModel.ts';
 import { isHiddenSourceSessionConversation } from './sidebarShortcutsModel.ts';
 
 export interface ConversationAttention {
@@ -254,7 +255,7 @@ export function getConversationAttention(input: {
   ).length;
 
   let unreadCount = 0;
-  if (conversationId !== activeConversationId) {
+  if (conversationId !== activeConversationId && !getSplitVisibleConversationIds(activeConversationId).includes(conversationId)) {
     const lastReadSeq = lastReadSeqByConv[conversationId] ?? 0;
     const rootMessages = messagesByScope[toScopeKey(conversationId, null)] ?? [];
     for (const msg of rootMessages) {
@@ -269,6 +270,14 @@ export function getConversationAttention(input: {
 
 export function isDedicatedPartnerChat(conv: ConversationRecord): boolean {
   return Boolean(conv.dedicatedPartnerId && conv.dedicatedPartnerId.trim().length > 0);
+}
+
+export function isNonDedicatedGroupChat(conv: ConversationRecord): boolean {
+  return !isDedicatedPartnerChat(conv) && conv.kind === 'group';
+}
+
+export function isProtectedGroupOrPartnerChat(conv: ConversationRecord): boolean {
+  return isDedicatedPartnerChat(conv) || conv.kind === 'group';
 }
 
 export function excludeDedicatedPartnerChats(conversations: readonly ConversationRecord[]): ConversationRecord[] {
@@ -443,7 +452,9 @@ function buildProcessSummaryFromCounts(counts: {
   const otherTools = Math.max(0, counts.toolCount - counts.filesRead - counts.commandsRun);
   if (parts.length === 0 && otherTools > 0) parts.push(i18n.t('sidebar:selectors.processOtherTools', { count: otherTools }));
   const dur = formatProcessDurationLabel(counts.durationMs);
-  if (parts.length === 0) return dur ? `Worked for ${dur}` : 'Worked';
+  if (parts.length === 0) {
+    return dur ? i18n.t('sidebar:selectors.processWorkedFor', { duration: dur }) : i18n.t('sidebar:selectors.processWorked');
+  }
   return dur ? `${parts.join(' · ')} · ${dur}` : parts.join(' · ');
 }
 

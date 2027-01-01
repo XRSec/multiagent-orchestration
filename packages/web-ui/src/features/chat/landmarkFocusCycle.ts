@@ -63,12 +63,12 @@ export function isModalDialogOpen(doc: Document): boolean {
 
 export function collectWorkbenchLandmarks(doc: Document): HTMLElement[] {
   const sidebar = doc.querySelector<HTMLElement>('.mbot-shell__sidebar');
-  const mainChat =
-    doc.querySelector<HTMLElement>('.mbot-shell__center') ??
-    doc.querySelector<HTMLElement>('.mbot-chat-pane') ??
-    doc.querySelector<HTMLElement>('.mbot-shell__main');
+  const splitPanes = typeof doc.querySelectorAll === 'function' ? Array.from(doc.querySelectorAll<HTMLElement>('[data-split-pane]')) : [];
+  const centerPanes = splitPanes.length > 0
+    ? splitPanes
+    : [doc.querySelector<HTMLElement>('.mbot-shell__center') ?? doc.querySelector<HTMLElement>('.mbot-chat-pane') ?? doc.querySelector<HTMLElement>('.mbot-shell__main')];
   const rightPane = doc.querySelector<HTMLElement>('[data-testid="workspace-hub-pane"], [data-testid="right-inspector-pane-host"]');
-  return [sidebar, mainChat, rightPane].filter((el): el is HTMLElement => el !== null);
+  return [sidebar, ...centerPanes, rightPane].filter((el): el is HTMLElement => el !== null);
 }
 
 function findVisibleFocusableChild(container: HTMLElement): HTMLElement | null {
@@ -79,7 +79,7 @@ function findVisibleFocusableChild(container: HTMLElement): HTMLElement | null {
 }
 
 function resolveLandmarkFocusElement(landmark: HTMLElement): HTMLElement {
-  const selectors = landmark.matches('.mbot-shell__center, .mbot-chat-pane')
+  const selectors = landmark.matches('.mbot-shell__center, .mbot-chat-pane, [data-split-pane]')
     ? ['.mbot-composer-textarea', '.mbot-chat-stream']
     : landmark.matches('[data-testid="workspace-hub-pane"]') ? ['.xterm-helper-textarea'] : [];
   for (const selector of selectors) {

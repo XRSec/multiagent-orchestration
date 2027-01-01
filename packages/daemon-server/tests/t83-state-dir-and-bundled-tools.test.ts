@@ -158,7 +158,7 @@ describe('T83 Part C: space-in-path runtime safety & bundled partners nativeTool
     assert.match(proc.stdout, /safe-rm \(MBot\)/);
   });
 
-  it('guards every bundled partner manifest against empty nativeTools arrays', () => {
+  it('requires native tools for ordinary bundled partners and none for the curator', () => {
     const testDir = path.dirname(fileURLToPath(import.meta.url));
     const bundledRoot = path.resolve(testDir, '..', 'bundled-partners');
     const partnerDirs = fs
@@ -175,7 +175,12 @@ describe('T83 Part C: space-in-path runtime safety & bundled partners nativeTool
     for (const dirName of partnerDirs) {
       const manifestPath = path.join(bundledRoot, dirName, 'manifest.json');
       assert.equal(fs.existsSync(manifestPath), true, `missing manifest.json for ${dirName}`);
-      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { nativeTools?: unknown };
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { id: string; nativeTools?: unknown };
+      assert.equal(parsed.id, dirName);
+      if (parsed.id === 'memory-curator') {
+        assert.deepEqual(parsed.nativeTools, []);
+        continue;
+      }
       assert.ok(
         Array.isArray(parsed.nativeTools),
         `manifest ${dirName}/manifest.json must declare array nativeTools`,

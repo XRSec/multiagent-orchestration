@@ -6,7 +6,7 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, RotateCcw, Trash2 } from 'lucide-react';
 import { Button, Dialog, showToast } from '../../components/ui/index.ts';
 import { i18n } from '../../i18n/index.ts';
 import { daemonStore } from '../../store/daemonStore.ts';
@@ -19,7 +19,7 @@ export interface GroupSettingsDangerZoneProps {
   readonly onClose: () => void;
 }
 
-type DangerActionKind = 'trash' | 'restore' | 'delete' | null;
+type DangerActionKind = 'archive' | 'trash' | 'restore' | 'delete' | null;
 
 function ConfirmPermanentDeleteGroupDialog(props: {
   readonly open: boolean;
@@ -60,6 +60,22 @@ function ConfirmPermanentDeleteGroupDialog(props: {
   );
 }
 
+async function toggleArchiveGroupAction(
+  conversation: ConversationRecord,
+  setActionBusy: (k: DangerActionKind) => void,
+): Promise<void> {
+  const nextArchived = !conversation.archivedAt;
+  setActionBusy('archive');
+  try {
+    await daemonStore.setConversationArchived(conversation.id, nextArchived);
+    showToast({ kind: 'success', title: i18n.t(nextArchived ? 'chat:groupSettings.archivedToast' : 'chat:groupSettings.unarchivedToast') });
+  } catch (err) {
+    showToast({ kind: 'error', title: i18n.t('chat:groupSettings.archiveFailedToast'), detail: err instanceof Error ? err.message : String(err) });
+  } finally {
+    setActionBusy(null);
+  }
+}
+
 async function restoreGroupAction(
   conversation: ConversationRecord,
   setActionBusy: (k: DangerActionKind) => void,
@@ -79,12 +95,17 @@ function useGroupDangerZoneActions(conversation: ConversationRecord, onClose: ()
   const [actionBusy, setActionBusy] = useState<DangerActionKind>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const archived = Boolean(conversation.archivedAt);
   const trashed = Boolean(conversation.trashedAt);
   const trashGuard = useGuardedTrashConversation({
     trashFn: () => daemonStore.trashConversation(conversation.id),
     onTrashed: () => { showToast({ kind: 'success', title: i18n.t('chat:groupSettings.trashedToast') }); onClose(); },
     onError: (err) => { showToast({ kind: 'error', title: i18n.t('chat:groupSettings.trashFailedToast'), detail: err instanceof Error ? err.message : String(err) }); },
   });
+
+  const handleToggleArchive = async (): Promise<void> => {
+    await toggleArchiveGroupAction(conversation, setActionBusy);
+  };
 
   const handleTrashOrRestore = async (): Promise<void> => {
     if (!trashed) { trashGuard.requestTrash(conversation); return; }
@@ -107,12 +128,43 @@ function useGroupDangerZoneActions(conversation: ConversationRecord, onClose: ()
   };
 
   return {
-    trashed, actionBusy, trashBusy: trashGuard.busy, trashDialogProps: trashGuard.dialogProps,
+    archived, trashed, actionBusy, trashBusy: trashGuard.busy, trashDialogProps: trashGuard.dialogProps,
     confirmOpen, deleteError,
     openConfirm: () => { setDeleteError(null); setConfirmOpen(true); },
     closeConfirm: () => setConfirmOpen(false),
-    handleTrashOrRestore, handleConfirmPermanentDelete,
+    handleToggleArchive, handleTrashOrRestore, handleConfirmPermanentDelete,
   };
+}
+
+function GroupArchiveRow(props: {
+  readonly archived: boolean;
+  readonly disabled: boolean;
+  readonly loading: boolean;
+  readonly onClick: () => void;
+}) {
+  const { t } = useTranslation('chat');
+  const label = props.archived ? t('header.unarchive') : t('header.archiveGroup');
+  return (
+    <div className="mbot-gs-danger-row">
+      <div className="mbot-gs-companion-info">
+        <span className="mbot-gs-companion-title">{label}</span>
+        <span className="mbot-gs-companion-desc">
+          {props.archived ? t('groupSettings.unarchiveDesc') : t('groupSettings.archiveDesc')}
+        </span>
+      </div>
+      <Button
+        variant="secondary"
+        size="xs"
+        disabled={props.disabled}
+        loading={props.loading}
+        data-testid="group-settings-archive-btn"
+        onClick={props.onClick}
+      >
+        {props.archived ? <ArchiveRestore size={12} aria-hidden="true" /> : <Archive size={12} aria-hidden="true" />}
+        <span>{label}</span>
+      </Button>
+    </div>
+  );
 }
 
 function GroupTrashOrRestoreRow(props: {
@@ -146,6 +198,25 @@ function GroupTrashOrRestoreRow(props: {
   );
 }
 
+function GroupPermanentDeleteRow(props: {
+  readonly disabled: boolean;
+  readonly loading: boolean;
+  readonly onClick: () => void;
+}) {
+  const { t } = useTranslation('chat');
+  return (
+    <div className="mbot-gs-danger-row">
+      <div className="mbot-gs-companion-info">
+        <span className="mbot-gs-companion-title">{t('header.deleteGroupPerm')}</span>
+        <span className="mbot-gs-companion-desc">{t('groupSettings.deleteDesc')}</span>
+      </div>
+      <Button variant="danger" size="xs" disabled={props.disabled} loading={props.loading} data-testid="group-settings-delete-btn" onClick={props.onClick}>
+        <Trash2 size={12} aria-hidden="true" /><span>{t('header.deleteGroupPerm')}</span>
+      </Button>
+    </div>
+  );
+}
+
 export function GroupSettingsDangerZone({ conversation, busy, onClose }: GroupSettingsDangerZoneProps) {
   const { t } = useTranslation('chat');
   const ctrl = useGroupDangerZoneActions(conversation, onClose);
@@ -160,38 +231,12 @@ export function GroupSettingsDangerZone({ conversation, busy, onClose }: GroupSe
           </span>
         </div>
         <div className="mbot-gs-danger-list">
-          <GroupTrashOrRestoreRow
-            trashed={ctrl.trashed}
-            disabled={disabled}
-            loading={ctrl.actionBusy === 'restore' || ctrl.trashBusy}
-            onClick={() => void ctrl.handleTrashOrRestore()}
-          />
-          <div className="mbot-gs-danger-row">
-            <div className="mbot-gs-companion-info">
-              <span className="mbot-gs-companion-title">{t('header.deleteGroupPerm')}</span>
-              <span className="mbot-gs-companion-desc">{t('groupSettings.deleteDesc')}</span>
-            </div>
-            <Button
-              variant="danger"
-              size="xs"
-              disabled={disabled}
-              loading={ctrl.actionBusy === 'delete'}
-              data-testid="group-settings-delete-btn"
-              onClick={ctrl.openConfirm}
-            >
-              <Trash2 size={12} aria-hidden="true" /><span>{t('header.deleteGroupPerm')}</span>
-            </Button>
-          </div>
+          {!ctrl.trashed ? <GroupArchiveRow archived={ctrl.archived} disabled={disabled} loading={ctrl.actionBusy === 'archive'} onClick={() => void ctrl.handleToggleArchive()} /> : null}
+          <GroupTrashOrRestoreRow trashed={ctrl.trashed} disabled={disabled} loading={ctrl.actionBusy === 'restore' || ctrl.trashBusy} onClick={() => void ctrl.handleTrashOrRestore()} />
+          <GroupPermanentDeleteRow disabled={disabled} loading={ctrl.actionBusy === 'delete'} onClick={ctrl.openConfirm} />
         </div>
       </section>
-      <ConfirmPermanentDeleteGroupDialog
-        open={ctrl.confirmOpen}
-        title={conversation.title}
-        deleting={ctrl.actionBusy === 'delete'}
-        error={ctrl.deleteError}
-        onClose={ctrl.closeConfirm}
-        onConfirm={() => void ctrl.handleConfirmPermanentDelete()}
-      />
+      <ConfirmPermanentDeleteGroupDialog open={ctrl.confirmOpen} title={conversation.title} deleting={ctrl.actionBusy === 'delete'} error={ctrl.deleteError} onClose={ctrl.closeConfirm} onConfirm={() => void ctrl.handleConfirmPermanentDelete()} />
       <ConfirmTrashRunningDialog {...ctrl.trashDialogProps} />
     </>
   );

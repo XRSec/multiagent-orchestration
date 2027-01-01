@@ -113,13 +113,29 @@ test('filterCatalogModels matches by id, label, engine, and display engine alias
   const byEngineAlias = filterCatalogModels(models, 'antigravity');
   assert.deepEqual(
     byEngineAlias.map((m) => m.id),
-    ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator'],
+    [
+      'gemini-4-neon',
+      'gemini-4-carbon',
+      'gemini-4-hydrogen',
+      'gemini-helium',
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'gemini-pro-orchestrator',
+    ],
   );
 
   const byClaude = filterCatalogModels(models, 'claude-code');
   assert.deepEqual(
     byClaude.map((m) => m.id),
-    ['auto/gemini-4-hydrogen[1m]', 'agy/gemini-4-neon', 'agy/claude-opus-5-5'],
+    [
+      'auto/gemini-4-hydrogen[1m]',
+      'agy/gemini-4-neon',
+      'agy/claude-opus-5-5',
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+      'claude-haiku-4-5',
+    ],
   );
 
   assert.deepEqual(filterCatalogModels(models, 'nonexistent-xyz'), []);
@@ -191,11 +207,27 @@ test('rail filtering (recent, favorites, routes, all, agy, claude-code), search 
   );
   assert.deepEqual(
     filterModelsByRail(models, 'agy', favs, recents).map((m) => m.id),
-    ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator'],
+    [
+      'gemini-4-neon',
+      'gemini-4-carbon',
+      'gemini-4-hydrogen',
+      'gemini-helium',
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'gemini-pro-orchestrator',
+    ],
   );
   assert.deepEqual(
     filterModelsByRail(models, 'claude-code', favs, recents).map((m) => m.id),
-    ['auto/gemini-4-hydrogen[1m]', 'agy/gemini-4-neon', 'agy/claude-opus-5-5'],
+    [
+      'auto/gemini-4-hydrogen[1m]',
+      'agy/gemini-4-neon',
+      'agy/claude-opus-5-5',
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+      'claude-haiku-4-5',
+    ],
   );
 
   // Active search overrides rail to 'all' and searches across all engines
@@ -208,7 +240,7 @@ test('rail filtering (recent, favorites, routes, all, agy, claude-code), search 
   });
   assert.equal(searching.isSearching, true);
   assert.equal(searching.effectiveRail, 'all');
-  assert.deepEqual(searching.items.map((m) => m.id), ['agy/claude-opus-5-5']);
+  assert.deepEqual(searching.items.map((m) => m.id), ['claude-opus-5-6', 'agy/claude-opus-5-5', 'claude-opus-5-6']);
   assert.equal(resolveRailHeaderTitle(searching.effectiveRail, searching.isSearching), '搜索结果');
 
   // Empty search restores selected rail

@@ -173,16 +173,17 @@ test('applyStreamEnvelope preserves activeTurnsByScope when messages_rewound onl
 
 test('MessageBubble displays session-entry time and exposes queuedAt tooltip when meta.queuedAt differs from createdAt', async () => {
   ensureTsxHooks();
-  const [{ createElement }, { renderToStaticMarkup }, { MessageBubble }] = await Promise.all([
+  const [{ createElement }, { renderToStaticMarkup }, { MessageBubble }, { formatMessageTime }] = await Promise.all([
     import('react'),
     import('react-dom/server'),
     import('../src/features/chat/MessageBubble.tsx'),
+    import('../src/features/chat/timelineMerge.ts'),
   ]);
 
   const queuedAt = '2026-12-11T01:10:00.000Z';
   const deliveredAt = '2026-12-11T01:21:00.000Z';
-  const expectedQueued = new Date(queuedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  const expectedDelivered = new Date(deliveredAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const expectedQueued = formatMessageTime(queuedAt);
+  const expectedDelivered = formatMessageTime(deliveredAt);
 
   const reanchoredMsg = makeMessage({
     id: 'm-reanchored',

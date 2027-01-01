@@ -2,66 +2,38 @@
  * Purpose: Dynamic and canonical Claude Code model catalog prober and env/settings model merger.
  * Context: Probes `claude` CLI `initialize` control_response (with safe timeout) and merges env/settings overrides + canonical models.
  * Exports/Usage: Export probeClaudeCatalogViaCli, buildClaudeCatalogProbeArgs, collectClaudeEnvAndSettingsModels, buildClaudeCatalogModels, ProbeClaudeModelsFn.
- * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge/contracts, and ../contracts.ts.
+ * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, and ../contracts.ts.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
+import { attachLfLineReader } from '@multiagent/agent-bridge';
 import type { EffortLevel } from '@multiagent/agent-bridge/contracts';
-import type {
-  CatalogModelEntry,
-  ClaudeFetchModelsResponse,
-  ClaudeModelSlotMap,
-  ClaudeProviderKind,
-  ClaudeProviderModelItem,
-  ClaudeProviderProfile,
-} from '../contracts.ts';
+import type { CatalogModelEntry, ClaudeFetchModelsResponse, ClaudeModelSlotMap, ClaudeProviderKind, ClaudeProviderModelItem, ClaudeProviderProfile } from '../contracts.ts';
+import { CANONICAL_CLAUDE_MODELS, CLAUDE_EFFORTS, VALID_CLAUDE_EFFORTS, retainCachedClaudeModels } from './claude-canonical-models.ts';
 import { ClaudeConfigImportError, extractModelSlotsFromFields, normalizeBaseUrl } from './claude-provider-import.ts';
 import { extractModelPayloadList, pickDefinedString, resolveModelDisplayInfo } from './model-display-name.ts';
 
-const VALID_EFFORTS = new Set<EffortLevel>(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
-const CLAUDE_EFFORTS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+export { CANONICAL_CLAUDE_MODELS, retainCachedClaudeModels };
+
+const VALID_EFFORTS = VALID_CLAUDE_EFFORTS;
 const CLAUDE_MODEL_ENV_KEYS = [
-  'ANTHROPIC_MODEL',
-  'ANTHROPIC_DEFAULT_FABLE_MODEL',
-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL',
-  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-  'CLAUDE_CODE_SUBAGENT_MODEL',
+  'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL',
 ] as const;
 
-export type ProbeClaudeModelsFn = (input: {
-  binaryPath: string;
-  cwd: string;
-  extraEnv?: Record<string, string>;
-}) => Promise<readonly CatalogModelEntry[]>;
-
-const CANONICAL_CLAUDE_MODELS: ReadonlyArray<{ id: string; name: string; description: string }> = [
-  { id: 'default', name: 'Default (recommended)', description: 'Use the default Claude Code model.' },
-  { id: 'fable', name: 'Fable (alias)', description: 'Lightweight Claude Fable subagent/fast model alias.' },
-  { id: 'opus', name: 'Opus (alias)', description: 'Latest Claude Opus model alias.' },
-  { id: 'sonnet', name: 'Sonnet (alias)', description: 'Latest Claude Sonnet model alias.' },
-  { id: 'haiku', name: 'Haiku (alias)', description: 'Latest Claude Haiku model alias.' },
-  { id: 'opus[1m]', name: 'Opus (1M context)', description: 'Claude Opus alias with 1M context window.' },
-  { id: 'sonnet[1m]', name: 'Sonnet (1M context)', description: 'Claude Sonnet alias with 1M context window.' },
-  { id: 'claude-opus-4-6', name: 'Claude Opus 4.6', description: 'Most capable Claude model for complex architecture and coding.' },
-  { id: 'claude-opus-4-6[1m]', name: 'Claude Opus 4.6 (1M context)', description: 'Claude Opus 4.6 with 1M context window.' },
-  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', description: 'Balanced Claude coding and reasoning model.' },
-  { id: 'claude-sonnet-4-6[1m]', name: 'Claude Sonnet 4.6 (1M context)', description: 'Claude Sonnet 4.6 with 1M context window.' },
-  { id: 'claude-opus-4-5', name: 'Claude Opus 4.5', description: 'Previous-generation Claude Opus model.' },
-  { id: 'claude-opus-4-5[1m]', name: 'Claude Opus 4.5 (1M context)', description: 'Claude Opus 4.5 with 1M context window.' },
-  { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', description: 'Previous-generation Claude Sonnet model.' },
-  { id: 'claude-sonnet-4-5[1m]', name: 'Claude Sonnet 4.5 (1M context)', description: 'Claude Sonnet 4.5 with 1M context window.' },
-  { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', description: 'Fast, lightweight Claude model.' },
-];
+export type ProbeClaudeModelsFn = (input: { binaryPath: string; cwd: string; extraEnv?: Record<string, string> }) => Promise<readonly CatalogModelEntry[]>;
 
 function toClaudeEntry(input: {
   id: string;
   name?: string;
   description?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
   effortLevels?: readonly EffortLevel[];
+  defaultEffort?: EffortLevel;
+  supportsFastMode?: boolean;
   available: boolean;
   provider?: ClaudeProviderProfile | null;
 }): CatalogModelEntry {
@@ -74,11 +46,14 @@ function toClaudeEntry(input: {
     name: input.name?.trim() || input.id,
     engine: 'claude-code',
     ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+    ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
+    ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
     ...meta,
     isOrchestrator: false,
     effortLevels: levels,
-    defaultEffort: levels.includes('high') ? 'high' : levels[0],
+    defaultEffort: input.defaultEffort ?? (levels.includes('high') ? 'high' : levels[0]),
     supportsUltracode: true,
+    ...(input.supportsFastMode !== undefined ? { supportsFastMode: input.supportsFastMode } : {}),
     available: input.available,
   };
 }
@@ -95,11 +70,19 @@ function parseClaudeSupportedModels(rawModels: unknown): CatalogModelEntry[] {
     const effortLevels = rawEfforts
       .map((e) => (typeof e === 'string' ? (e.trim() as EffortLevel) : undefined))
       .filter((e): e is EffortLevel => Boolean(e && VALID_EFFORTS.has(e)));
+    const supportsFastMode = typeof item.supportsFastMode === 'boolean'
+      ? item.supportsFastMode
+      : typeof item.supports_fast_mode === 'boolean' ? item.supports_fast_mode : undefined;
+    const contextWindow = typeof item.contextWindow === 'number' && Number.isFinite(item.contextWindow) ? item.contextWindow : undefined;
+    const maxOutputTokens = typeof item.maxOutputTokens === 'number' && Number.isFinite(item.maxOutputTokens) ? item.maxOutputTokens : undefined;
     entries.push(
       toClaudeEntry({
         id,
         name: typeof item.displayName === 'string' ? item.displayName : id,
         description: typeof item.description === 'string' ? item.description : undefined,
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+        ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+        ...(supportsFastMode !== undefined ? { supportsFastMode } : {}),
         effortLevels,
         available: true,
       }),
@@ -109,7 +92,11 @@ function parseClaudeSupportedModels(rawModels: unknown): CatalogModelEntry[] {
 }
 
 export function buildClaudeCatalogProbeArgs(): string[] {
-  return ['-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--no-session-persistence'];
+  return [
+    '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json',
+    '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config',
+    '--mcp-config', '{"mcpServers":{}}',
+  ];
 }
 
 export async function probeClaudeCatalogViaCli(input: {
@@ -119,13 +106,20 @@ export async function probeClaudeCatalogViaCli(input: {
   timeoutMs?: number;
 }): Promise<CatalogModelEntry[]> {
   const probeCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-claude-catalog-'));
+  const probeClaudeConfigDir = path.join(probeCwd, '.claude-probe');
   const args = buildClaudeCatalogProbeArgs();
+  const baseEnv = input.extraEnv ? { ...process.env, ...input.extraEnv } : { ...process.env };
+  const hostClaudeDir = path.resolve(os.homedir(), '.claude');
+  if (!baseEnv.CLAUDE_CONFIG_DIR?.trim() || path.resolve(baseEnv.CLAUDE_CONFIG_DIR) === hostClaudeDir) {
+    fs.mkdirSync(probeClaudeConfigDir, { recursive: true, mode: 0o700 });
+    baseEnv.CLAUDE_CONFIG_DIR = probeClaudeConfigDir;
+  }
   const child = spawn(input.binaryPath, args, {
     cwd: probeCwd,
-    env: input.extraEnv ? { ...process.env, ...input.extraEnv } : process.env,
+    env: baseEnv,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let reader: { close(): void } = { close() {} };
   try {
     return await new Promise<CatalogModelEntry[]>((resolve, reject) => {
       let settled = false;
@@ -142,7 +136,7 @@ export async function probeClaudeCatalogViaCli(input: {
       };
       child.once('error', (err) => done(() => reject(err)));
       child.once('close', (code) => done(() => reject(new Error(`Claude exited (${code ?? 'null'}) during catalog probe.`))));
-      rl.on('line', (line) => {
+      reader = attachLfLineReader(child.stdout, (line) => {
         let msg: Record<string, unknown>;
         try { msg = JSON.parse(line) as Record<string, unknown>; } catch { return; }
         if (msg.type !== 'control_response') return;
@@ -154,7 +148,7 @@ export async function probeClaudeCatalogViaCli(input: {
       child.stdin?.write(`${JSON.stringify({ type: 'control_request', request_id: 'init-1', request: { subtype: 'initialize' } })}\n`);
     });
   } finally {
-    rl.close();
+    reader.close();
     if (!child.killed) child.kill('SIGTERM');
     fs.rmSync(probeCwd, { recursive: true, force: true });
   }
@@ -402,7 +396,12 @@ export function buildClaudeCatalogModels(
   if (!isCustom && (isOfficial || byId.size === 0)) {
     for (const m of CANONICAL_CLAUDE_MODELS) {
       if (!disabledIds.has(m.id) && !byId.has(m.id)) {
-        byId.set(m.id, toClaudeEntry({ id: m.id, name: m.name, description: m.description, available: claudeInstalled, provider }));
+        byId.set(m.id, toClaudeEntry({
+          id: m.id, name: m.name, description: m.description,
+          contextWindow: m.contextWindow, maxOutputTokens: m.maxOutputTokens,
+          effortLevels: m.effortLevels, defaultEffort: m.defaultEffort,
+          supportsFastMode: m.supportsFastMode, available: claudeInstalled, provider,
+        }));
       }
     }
   }
@@ -475,17 +474,9 @@ export function buildProviderAwareClaudeModels(input: {
   homeDir?: string;
 }): CatalogModelEntry[] {
   if (isCustomClaudeProvider(input.activeProvider)) {
-    return buildClaudeCatalogModels(input.claudeInstalled, undefined, {
-      discoveredModels: input.discoveredModels,
-      activeProvider: input.activeProvider,
-    });
+    return buildClaudeCatalogModels(input.claudeInstalled, undefined, { discoveredModels: input.discoveredModels, activeProvider: input.activeProvider });
   }
-  const envOpts = {
-    env: input.env,
-    extraEnv: input.extraEnv,
-    claudeSettingsPath: input.claudeSettingsPath,
-    homeDir: input.homeDir,
-  };
+  const envOpts = { env: input.env, extraEnv: input.extraEnv, claudeSettingsPath: input.claudeSettingsPath, homeDir: input.homeDir };
   return buildClaudeCatalogModels(input.claudeInstalled, input.customModel, {
     discoveredModels: input.discoveredModels,
     extraModels: collectClaudeEnvAndSettingsModels(envOpts),

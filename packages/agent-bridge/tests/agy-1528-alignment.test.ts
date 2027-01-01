@@ -251,6 +251,9 @@ describe('Pillar 2 & Pillar 4: native ACP session/fork, acpMessageId, and model 
           models: { currentModelId: 'gemini-4-carbon-medium' },
         };
       }
+      if (method === 'session/set_config_option') {
+        throw new AcpRpcError(-32601, 'set_config_option unsupported');
+      }
       if (method === 'session/set_model') {
         return { models: { currentModelId: 'gemini-4-carbon-medium' } };
       }
@@ -316,6 +319,9 @@ describe('Pillar 2 & Pillar 4: native ACP session/fork, acpMessageId, and model 
       if (method === 'session/fork') {
         const p = params as { _meta?: { air?: { fork?: { messageId?: string } } } };
         return { sessionId: `forked-${p._meta?.air?.fork?.messageId ?? 'latest'}`, models: { currentModelId: 'gemini-4-carbon-medium' } };
+      }
+      if (method === 'session/set_config_option') {
+        throw new AcpRpcError(-32601, 'set_config_option unsupported');
       }
       if (method === 'session/set_model') {
         return { models: { currentModelId: 'gemini-4-carbon-medium' } };
@@ -537,6 +543,9 @@ describe('Track T114 Pillar 3: post-attach session/set_model clears false-positi
       if (method === 'session/new') {
         return { sessionId: 'ext-hydrogen-fail', models: { currentModelId: 'gemini-4-neon-high' } };
       }
+      if (method === 'session/set_config_option') {
+        throw new AcpRpcError(-32601, 'set_config_option unsupported');
+      }
       if (method === 'session/set_model') {
         throw new AcpRpcError(-32602, 'Model gemini-4-hydrogen unavailable');
       }
@@ -557,6 +566,9 @@ describe('Track T114 Pillar 3: post-attach session/set_model clears false-positi
       if (method === 'initialize') return { protocolVersion: 1 };
       if (method === 'session/new') {
         return { sessionId: 'ext-hydrogen-diff', models: { currentModelId: 'gemini-4-neon-high' } };
+      }
+      if (method === 'session/set_config_option') {
+        throw new AcpRpcError(-32601, 'set_config_option unsupported');
       }
       if (method === 'session/set_model') {
         return { models: { currentModelId: 'gemini-4-carbon-medium' } };

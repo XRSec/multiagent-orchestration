@@ -10,8 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { HarnessId, ImageAttachment, SessionPermissionMode } from '@multiagent/agent-bridge/contracts';
 import {
   CreateConversationInputSchema, CreateTaskHandoffInputSchema, CreateThreadInputSchema,
-  PostConversationMessageInputSchema, UpdateConversationInputSchema, UpdateConversationRuntimeConfigInputSchema,
-  syncConversationNotificationMeta,
+  PostConversationMessageInputSchema, UpdateConversationRuntimeConfigInputSchema,
   type CatalogModelEntry, type ChatMessageRecord, type ConversationMemberRecord, type ConversationRecord,
   type CreateConversationInput, type CreateTaskHandoffInput, type CreateThreadInput, type DaemonHealthSnapshot,
   type DaemonStopOptions, type DaemonStreamEnvelope, type DaemonStreamPayload, type DeleteConversationResult,
@@ -20,6 +19,7 @@ import {
   type SetDistillModeInput, type SetDistillModeResult, type TaskHandoffRecord, type TopicThreadRecord,
   type UpdateConversationInput, type UpdateConversationRuntimeConfigInput,
 } from '../contracts.ts';
+import { appendOrderedChatMessage, type AppendOrderedChatMessageInput } from '../db/queued-message-reanchor.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
 import type { ImportCandidateSummary, ImportSourceRoots } from '../imports/types.ts';
@@ -50,8 +50,13 @@ import { PartnerSessionPool, type PartnerSessionPoolOptions } from './session-po
 import { enrichDaemonHealth } from './runtime-control-service.ts';
 import { executeSetConversationDistillMode, resolveInitialOriginAndDistill } from './conversation-origin-helper.ts';
 import { WorkspaceSnapshotService } from './workspace-snapshot-service.ts';
+import { withActiveTurnSnapshotSeq } from './turn-trajectory.ts';
 import { MediaService } from '../media/media-service.ts';
-import { sanitizeConversationAvatarMetaPatch } from '../media/avatar-value.ts';
+import {
+  disableRoutinesForTrashedConversation, executeDeleteConversation, executeEmptyConversationTrash,
+  executeUpdateConversation, teardownConversationRuntime,
+  type ConversationCleanupDeps, type ConversationLifecycleCleanupHooks,
+} from './conversation-cleanup-helper.ts';
 export { extractPartnerMentions } from './conversation-runtime-helpers.ts';
 const REPLAY_BATCH_SIZE = 500;
 
@@ -81,6 +86,7 @@ export class ConversationCoordinator {
   readonly #mediaService: MediaService;
   readonly #subscribers = new Set<StreamSubscriber>();
   readonly #explicitMemberHarnesses = new Set<string>();
+  #cleanupHooks?: ConversationLifecycleCleanupHooks;
 
   constructor(options: ConversationCoordinatorOptions) {
     this.#store = options.store; this.#keepDaemonAlive = options.keepDaemonAlive ?? true; this.#settingsStore = options.settingsStore;
@@ -107,6 +113,7 @@ export class ConversationCoordinator {
       commitClaim: (id, tok) => this.#blackboard.commitEpochHandoffDelivery(id, tok),
       releaseClaim: (id, tok) => this.#blackboard.releaseEpochHandoffClaim(id, tok),
     });
+    this.#sessionPool.setAwaitPendingRollovers((id) => this.#blackboard.awaitPendingRollovers(id));
     this.#importCoordinator = new ImportHandoffCoordinator({
       store: this.#store, importStore: this.#sessionPool.importStore, stateDir: this.#sessionPool.stateDir,
       workspaceRoot: options.workspaceRoot ?? options.poolConfig?.workspaceRoot ?? process.cwd(),
@@ -132,6 +139,7 @@ export class ConversationCoordinator {
   get blackboard(): BlackboardCoordinator { return this.#blackboard; }
   get historyService(): ConversationHistoryService { return this.#historyService; }
   get groupWakeService(): GroupWakeService { return this.#groupWakeService; }
+  setLifecycleCleanupHooks(hooks: ConversationLifecycleCleanupHooks): void { this.#cleanupHooks = { ...this.#cleanupHooks, ...hooks }; }
   recoverPendingGroupWakes(): Promise<{ recovered: number; deferred: number; pruned: number }> { return this.#groupWakeService.recoverPendingWakes(); }
 
   getHealth(): DaemonHealthSnapshot {
@@ -154,6 +162,11 @@ export class ConversationCoordinator {
   }
   listMessages(input: ListMessagesInput): ChatMessageRecord[] { return this.#store.listMessages(input); }
 
+  private resolveCreateReplyMode(parsed: ReturnType<typeof CreateConversationInputSchema.parse>): ConversationRecord['replyMode'] {
+    if (parsed.replyMode) return parsed.replyMode;
+    return parsed.kind === 'dm' || Boolean(parsed.dedicatedPartnerId?.trim()) ? 'all' : 'lead';
+  }
+
   async createConversation(input: CreateConversationInput): Promise<ConversationRecord> {
     const parsed = CreateConversationInputSchema.parse(input);
     const fallbackHarness = this.#defaultHarnessProvider?.() ?? 'agy';
@@ -161,7 +174,7 @@ export class ConversationCoordinator {
     const routedHarness = resolveCreateConversationHarness(parsed, this.#catalogModelsProvider?.(), fallbackHarness, smartRoutes, this.#sessionPool.routeSourceAvailabilityCheck, this.#defaultStartupModelProvider?.());
     const resolvedMembers = resolveInitialMemberInputs(parsed, fallbackHarness, routedHarness);
     if (parsed.kind === 'dm' && resolvedMembers.length !== 1) throw new Error('DM conversation must have exactly 1 member.');
-    const id = parsed.id ?? `conv_${randomUUID()}`;
+    const id = parsed.id || `conv_${randomUUID()}`;
     if (this.#store.getConversation(id)) throw new Error(`Conversation already exists: ${id}`);
     const members = await this.buildMemberRecords(id, resolvedMembers);
     const now = new Date().toISOString();
@@ -173,51 +186,41 @@ export class ConversationCoordinator {
       conversationId: id, requestedCwd: parsed.cwd, requestedExtraDirs: parsed.extraDirs, baseMeta: originState.meta,
     });
     const created = this.#store.createConversation({
-      id, kind: parsed.kind, title: parsed.title, replyMode: parsed.replyMode ?? (parsed.kind === 'dm' || parsed.dedicatedPartnerId?.trim() ? 'all' : 'lead'),
-      cwd: dirLayout.cwd, keepAlive: parsed.keepAlive, members, distillMode: originState.distillMode, meta: dirLayout.meta,
+      id, kind: parsed.kind, title: parsed.title, replyMode: this.resolveCreateReplyMode(parsed),
+      cwd: dirLayout.cwd, keepAlive: parsed.keepAlive, dedicatedPartnerId: parsed.dedicatedPartnerId || null, members, distillMode: originState.distillMode, meta: dirLayout.meta,
       ...(runtimeConfig ? { runtimeConfig } : {}), archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
     });
     this.emitConversationUpserted(created);
     return created;
   }
 
-  async updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationRecord> {
-    const patch = UpdateConversationInputSchema.parse(input); sanitizeConversationAvatarMetaPatch(patch.meta);
-    const existing = this.#store.getConversation(conversationId);
-    if (!existing) throw new Error(`Conversation not found: ${conversationId}`);
-    const syncedPatch = patch.meta ? { ...patch, meta: syncConversationNotificationMeta(existing.meta, patch.meta) } : patch;
-    if (patch.trashed === true || patch.archived === true || (patch.cwd !== undefined && patch.cwd !== existing.cwd)) {
-      await this.#sessionPool.closeConversationSessions(conversationId, patch.trashed === true ? 'conversation_trashed' : patch.archived === true ? 'session_closed' : 'cwd_changed');
-    }
-    const updated = this.#store.updateConversation(conversationId, syncedPatch);
-    this.syncGroupAvatarIfChanged(existing, updated); this.emitConversationUpserted(updated); return updated;
+  #cleanupDeps(): ConversationCleanupDeps {
+    return {
+      store: this.#store, sessionPool: this.#sessionPool, blackboard: this.#blackboard, historyService: this.#historyService,
+      groupWakeService: this.#groupWakeService, partnerMentionRelay: this.#partnerMentionRelay, retryDelivery: this.#retryDelivery, mediaService: this.#mediaService,
+      clearExplicitHarnesses: (id) => this.clearExplicitHarnesses(id), emitConversationUpserted: (c) => this.emitConversationUpserted(c),
+      emitConversationDeleted: (id) => this.emitConversationDeleted(id), getHooks: () => this.#cleanupHooks,
+    };
   }
-  private syncGroupAvatarIfChanged(existing: ConversationRecord, updated: ConversationRecord): void { if (updated.kind === 'group' && existing.meta?.avatar !== updated.meta?.avatar) this.#mediaService.syncGroupAvatarRef(updated.id, typeof updated.meta?.avatar === 'string' ? updated.meta.avatar : null); }
+
+  async teardownTrashedConversationRuntime(conversationId: string): Promise<void> {
+    disableRoutinesForTrashedConversation(this.#store, conversationId);
+    await teardownConversationRuntime(this.#cleanupDeps(), conversationId, 'Routine deleted');
+  }
+
+  updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationRecord> {
+    return executeUpdateConversation(this.#cleanupDeps(), conversationId, input);
+  }
   async setConversationDistillMode(conversationId: string, input: SetDistillModeInput): Promise<SetDistillModeResult> { return executeSetConversationDistillMode({ store: this.#store, blackboardStore: this.#sessionPool.blackboardStore, conversationId, input, emitConversationUpserted: (c) => this.emitConversationUpserted(c) }); }
 
   private clearExplicitHarnesses(conversationId: string): void { const prefix = `${conversationId}::`; for (const k of [...this.#explicitMemberHarnesses]) if (k.startsWith(prefix)) this.#explicitMemberHarnesses.delete(k); }
 
-  async deleteConversation(conversationId: string, options?: { permanent?: boolean }): Promise<DeleteConversationResult> {
-    const existing = this.#store.getConversation(conversationId);
-    if (!existing) throw new Error(`Conversation not found: ${conversationId}`);
-    await this.#sessionPool.closeConversationSessions(conversationId, 'conversation_trashed');
-    if (!options?.permanent && existing.trashedAt === null) {
-      const conversation = this.#store.updateConversation(conversationId, { trashed: true });
-      this.emitConversationUpserted(conversation);
-      return { deletedId: conversationId, mode: 'trashed', conversation };
-    }
-    this.clearExplicitHarnesses(conversationId); this.#groupWakeService.clearConversation(conversationId); this.#partnerMentionRelay.clearConversation(conversationId); this.#retryDelivery.clearConversation(conversationId); this.#mediaService.clearGroupAvatarRef(conversationId);
-    const result = this.#store.deleteConversationCascade(conversationId);
-    this.emitConversationDeleted(conversationId); return result;
+  deleteConversation(conversationId: string, options?: { permanent?: boolean }): Promise<DeleteConversationResult> {
+    return executeDeleteConversation(this.#cleanupDeps(), conversationId, options);
   }
 
-  async emptyConversationTrash(): Promise<EmptyTrashResult> {
-    const trashedIds = this.#store.listTrashedConversationIds();
-    for (const id of trashedIds) {
-      await this.#sessionPool.closeConversationSessions(id, 'conversation_trashed');
-      this.clearExplicitHarnesses(id); this.#groupWakeService.clearConversation(id); this.#partnerMentionRelay.clearConversation(id); this.#retryDelivery.clearConversation(id); this.#mediaService.clearGroupAvatarRef(id); this.#store.deleteConversationCascade(id); this.emitConversationDeleted(id);
-    }
-    return { purgedIds: trashedIds, purgedCount: trashedIds.length };
+  emptyConversationTrash(): Promise<EmptyTrashResult> {
+    return executeEmptyConversationTrash(this.#cleanupDeps());
   }
 
   private bindMemberHarness(conv: ConversationRecord, harness: HarnessId) {
@@ -330,7 +333,10 @@ export class ConversationCoordinator {
   }
   abortSession(daemonSessionId: string): Promise<void> { return this.#sessionPool.abortSession(daemonSessionId); }
   listPendingPermissions(conversationId?: string): PermissionTicketRecord[] { return this.#store.listPendingPermissionTickets(conversationId); }
-  listActiveTurns(conversationId?: string) { return this.#sessionPool.listActiveTurnSnapshots(conversationId); }
+  listActiveTurns(conversationId?: string) {
+    const snapshotSeq = this.#store.getLatestStreamSeq();
+    return withActiveTurnSnapshotSeq(this.#sessionPool.listActiveTurnSnapshots(conversationId), snapshotSeq);
+  }
   respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }) { return this.#sessionPool.respondPermission(requestId, input); }
   listTaskHandoffs(conversationId: string): TaskHandoffRecord[] { return this.#store.listTaskHandoffs(conversationId); }
 
@@ -377,21 +383,9 @@ export class ConversationCoordinator {
     const envelope = this.#store.appendStreamEvent(input); this.broadcastEnvelope(envelope); return envelope;
   }
 
-  appendChatMessage(input: {
-    conversationId: string; threadId?: string | null; senderKind: SenderKind; senderId: string;
-    content: string; mentions?: string[]; clientMsgId?: string; turnId?: string; meta?: Record<string, unknown>;
-    deferBroadcast?: boolean;
-  }): { message: ChatMessageRecord; deduplicated: boolean } {
-    const result = this.#store.withTransaction(() => {
-      const appended = this.#store.appendMessage({ ...input, streamSeq: this.#store.getLatestStreamSeq() + 1 });
-      if (appended.deduplicated || input.deferBroadcast) return { appended, envelope: undefined };
-      const envelope = this.#store.appendStreamEvent({
-        conversationId: appended.message.conversationId, threadId: appended.message.threadId,
-        timestamp: appended.message.createdAt, payload: { type: 'message_created', message: appended.message },
-      });
-      return { appended, envelope };
-    });
-    if (result.envelope) this.broadcastEnvelope(result.envelope);
+  appendChatMessage(input: AppendOrderedChatMessageInput): { message: ChatMessageRecord; deduplicated: boolean } {
+    const result = appendOrderedChatMessage(this.#store, input);
+    for (const envelope of result.envelopes) this.broadcastEnvelope(envelope);
     return result.appended;
   }
 

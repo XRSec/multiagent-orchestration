@@ -4,7 +4,7 @@
  * Exports/Usage: Export ManagedHarnessColumnView and ManagedHarnessColumnViewProps from './ManagedHarnessColumnView.tsx'.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SubagentConversationPrimitives.tsx.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Link2, Lock, ShieldCheck, X } from 'lucide-react';
 import { i18n } from '../../i18n/index.ts';
@@ -24,10 +24,14 @@ import type {
 import { ChatComposerShell } from '../composer/ChatComposerShell.tsx';
 import { useImageAttachments } from '../composer/useImageAttachments.ts';
 import { UnifiedModelSelector } from '../model-selector/index.ts';
+import { InterleavedTurnSegments } from '../chat/InterleavedTurnSegments.tsx';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
+import { partitionSettledSegments } from '../chat/SettledExecutionSummary.tsx';
 import { ThinkingFold } from '../chat/ThinkingFold.tsx';
-import { StepCallRow, getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
+import { PhaseStepsFoldList } from '../chat/trajectoryFold.tsx';
+import { getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
 import { describeStepCall, formatDurationMs } from '../chat/trajectoryModel.ts';
+import { hasActiveTrailingThinkingSegment } from '../chat/turnSegmentCoalescer.ts';
 import {
   SubagentPartnerMetaRow,
   SubagentPromptMessage,
@@ -144,25 +148,83 @@ function ManagedPaneHeader({
   );
 }
 
-function ManagedToolCallsFold({
-  toolCalls,
+function indexRunToolCalls(run: ManagedHarnessRunRecord): Record<string, ManagedHarnessRunRecord['toolCalls'][number]> {
+  const byId: Record<string, ManagedHarnessRunRecord['toolCalls'][number]> = {};
+  for (const call of run.toolCalls) byId[call.toolCallId] = call;
+  return byId;
+}
+
+function ManagedUnsegmentedTrajectory({
+  run,
   conversationId,
+  isStreamingThinking,
 }: {
-  toolCalls: ManagedHarnessRunRecord['toolCalls'];
+  run: ManagedHarnessRunRecord;
   conversationId: string;
+  isStreamingThinking: boolean;
 }) {
-  if (toolCalls.length === 0) return null;
-  const hasActive = toolCalls.some((c) => c.status === 'running' || c.status === 'pending');
-  const hasFailure = toolCalls.some((c) => c.status === 'failed');
+  const isRunning = run.status === 'running';
+  const hasThinking = run.thinkingBuffer.trim().length > 0;
+  const hasFailure = run.status === 'failed' || run.toolCalls.some((c) => c.status === 'failed');
+  const thinkingNode = hasThinking ? (
+    <ThinkingFold
+      thinkingBuffer={run.thinkingBuffer} isStreamingThinking={isStreamingThinking}
+      startedAt={run.startedAt} updatedAt={run.completedAt ?? run.updatedAt}
+      durationMs={run.durationMs ?? undefined} model={run.resolvedModel}
+    />
+  ) : null;
 
   return (
-    <SubagentStepsCollapsible totalSteps={toolCalls.length} hasActive={hasActive} hasFailure={hasFailure}>
-      <div className="mbot-subagent-pane__tools">
-        {toolCalls.map((call) => (
-          <StepCallRow key={call.toolCallId} detail={describeStepCall(call)} tickets={[]} conversationId={conversationId} />
-        ))}
-      </div>
+    <SubagentStepsCollapsible
+      calls={run.toolCalls} isRunning={isRunning} hasThinking={hasThinking}
+      suppressWorkingIndicator={isStreamingThinking && hasThinking}
+      durationMs={run.durationMs ?? undefined} startedAt={run.startedAt} hasFailure={hasFailure} thinkingNode={thinkingNode}
+    >
+      <PhaseStepsFoldList
+        details={run.toolCalls.map(describeStepCall)}
+        conversationId={conversationId}
+        startedAt={run.startedAt}
+        listClassName="mbot-subagent-pane__tools"
+      />
     </SubagentStepsCollapsible>
+  );
+}
+
+function ManagedSegmentedTrajectory(props: {
+  run: ManagedHarnessRunRecord;
+  conversationId: string;
+  roleLabel: string;
+  output: string;
+}) {
+  const { run, conversationId, roleLabel, output } = props;
+  const segments = run.segments ?? [];
+  const toolCallsById = indexRunToolCalls(run);
+  const hasThinking = run.thinkingBuffer.trim().length > 0 || segments.some((s) => s.kind === 'thinking' && s.text.trim().length > 0);
+  const hasFailure = run.status === 'failed' || run.toolCalls.some((c) => c.status === 'failed');
+
+  if (run.status === 'running') {
+    const suppressWorking = hasActiveTrailingThinkingSegment(segments, toolCallsById);
+    return (
+      <div className="mbot-trajectory">
+        <SubagentStepsCollapsible calls={run.toolCalls} isRunning hasThinking={hasThinking} suppressWorkingIndicator={suppressWorking} startedAt={run.startedAt} hasFailure={hasFailure}>
+          <InterleavedTurnSegments segments={segments} toolCallsById={toolCallsById} isRunning partnerName={roleLabel} conversationId={conversationId} flatTools />
+        </SubagentStepsCollapsible>
+      </div>
+    );
+  }
+  const { processSegments, finalProse } = partitionSettledSegments(segments, output);
+  const hasProcess = processSegments.length > 0 || run.toolCalls.length > 0 || hasThinking;
+  return (
+    <>
+      {hasProcess ? (
+        <div className="mbot-trajectory">
+          <SubagentStepsCollapsible calls={run.toolCalls} isRunning={false} hasThinking={hasThinking} durationMs={run.durationMs ?? undefined} hasFailure={hasFailure}>
+            <InterleavedTurnSegments segments={processSegments} toolCallsById={toolCallsById} isRunning={false} partnerName={roleLabel} conversationId={conversationId} flatTools />
+          </SubagentStepsCollapsible>
+        </div>
+      ) : null}
+      {finalProse.trim() ? <div className="mbot-msg-bubble mbot-msg-bubble--partner"><MarkdownContent content={finalProse} /></div> : null}
+    </>
   );
 }
 
@@ -175,7 +237,7 @@ function ManagedRunErrorAlert({ errorMessage }: { errorMessage?: string | null }
   );
 }
 
-function ManagedRunBody({
+export function ManagedRunBody({
   run,
   conversationId,
   elapsedMs,
@@ -190,6 +252,7 @@ function ManagedRunBody({
   const roleLabel = run.role || formatHarnessName(run.harness);
   const elapsedText = elapsedMs !== undefined ? formatDurationMs(elapsedMs) : null;
   const tokenText = run.contextTokens > 0 ? `${formatTokensCompact(run.contextTokens)} tok` : null;
+  const hasSegments = Boolean(run.segments && run.segments.length > 0);
 
   return (
     <div className="mbot-subagent-pane__scroll">
@@ -202,15 +265,16 @@ function ManagedRunBody({
               roleLabel={roleLabel} status={run.status} statusLabel={managedStatusText(run.status)}
               metaItems={[t('subagent.brokerManagedBadge'), run.resolvedModel, formatModelSourceLabel(run.modelSource), elapsedText, tokenText]}
             />
-            <div className="mbot-trajectory">
-              <ThinkingFold
-                thinkingBuffer={run.thinkingBuffer} isStreamingThinking={isStreamingThinking}
-                startedAt={run.startedAt} updatedAt={run.completedAt ?? run.updatedAt}
-                durationMs={run.durationMs ?? undefined} model={run.resolvedModel}
-              />
-              <ManagedToolCallsFold toolCalls={run.toolCalls} conversationId={conversationId} />
-            </div>
-            {output ? <div className="mbot-msg-bubble mbot-msg-bubble--partner"><MarkdownContent content={output} /></div> : null}
+            {hasSegments ? (
+              <ManagedSegmentedTrajectory run={run} conversationId={conversationId} roleLabel={roleLabel} output={output} />
+            ) : (
+              <>
+                <div className="mbot-trajectory">
+                  <ManagedUnsegmentedTrajectory run={run} conversationId={conversationId} isStreamingThinking={isStreamingThinking} />
+                </div>
+                {output ? <div className="mbot-msg-bubble mbot-msg-bubble--partner"><MarkdownContent content={output} /></div> : null}
+              </>
+            )}
             <ManagedRunErrorAlert errorMessage={run.errorMessage} />
           </div>
         </article>
@@ -321,7 +385,7 @@ function ManagedModelSlot(props: {
 
 function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
   const { t } = useTranslation('workspace');
-  const img = useImageAttachments();
+  const img = useImageAttachments(`managed:${run.runId}`);
   const ctl = useManagedSteerActions(run, img.clearAttachments);
   const isRunning = run.status === 'running';
   const hasActiveTools = run.toolCalls.some((c) => c.status === 'running' || c.status === 'pending');
@@ -367,6 +431,37 @@ function ManagedSteerControls({ run }: { run: ManagedHarnessRunRecord }) {
   );
 }
 
+function useManagedRunHydration(runId: string | undefined, conversationId: string, run: ManagedHarnessRunRecord | undefined): void {
+  const prevStatusRef = useRef<ManagedHarnessRunStatus | undefined>(undefined);
+  useEffect(() => {
+    if (!runId) return;
+    if (!run) {
+      void daemonStore.hydrateManagedHarnessRun(runId).catch(() => {
+        if (conversationId) void daemonStore.loadManagedHarnesses(conversationId).catch(() => undefined);
+      });
+      return;
+    }
+    if (run.detailsOmitted) {
+      void daemonStore.hydrateManagedHarnessRun(runId).catch(() => undefined);
+    }
+  }, [runId, conversationId, run?.detailsOmitted, Boolean(run)]);
+
+  useEffect(() => {
+    if (!runId || !run) return;
+    const prevStatus = prevStatusRef.current;
+    prevStatusRef.current = run.status;
+    if (prevStatus === 'running' && run.status !== 'running') {
+      void daemonStore.hydrateManagedHarnessRun(runId).catch(() => undefined);
+      return;
+    }
+    if (run.status !== 'running') return;
+    const timer = window.setTimeout(() => {
+      void daemonStore.hydrateManagedHarnessRun(runId).catch(() => undefined);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [runId, run?.status, run?.updatedAt, run?.toolCallCount]);
+}
+
 export function ManagedHarnessColumnView({ entry, routeMode = false, onClose }: ManagedHarnessColumnViewProps) {
   const { t } = useTranslation('workspace');
   const runId = entry.managedRunId;
@@ -374,12 +469,7 @@ export function ManagedHarnessColumnView({ entry, routeMode = false, onClose }: 
     (state.managedHarnessesByConv[entry.conversationId] ?? []).find((r) => r.runId === runId),
   );
   const elapsedMs = useManagedLiveElapsedMs(run);
-
-  useEffect(() => {
-    if (!run && entry.conversationId) {
-      void daemonStore.loadManagedHarnesses(entry.conversationId).catch(() => undefined);
-    }
-  }, [run, entry.conversationId]);
+  useManagedRunHydration(runId, entry.conversationId, run);
 
   return (
     <>

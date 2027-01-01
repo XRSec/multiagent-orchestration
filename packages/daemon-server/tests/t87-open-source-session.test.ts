@@ -754,16 +754,38 @@ describe('t87-open-source-session', () => {
     assert.equal(steerContinueRes.json.data.steerResult?.outcome, 'injected');
     assert.deepEqual(controls[0].steered, ['Steer child while running']);
 
-    // 2. Finish first run and continue post-completion -> spawns resumed run with resumeExternalSessionId
+    // 2a. Warm post-completion continue reuses idle Broker handle in-place (Tier 1 in_place_reuse)
     controls[0].finishTurn('Child initial done');
     const waited = await daemon.waitManagedHarnesses([firstRunId], 3_000);
     assert.equal(waited[0]?.status, 'completed');
     const firstExtId = waited[0]?.externalSessionId;
     assert.ok(firstExtId);
 
+    const warmContRes = await apiJson<{
+      ok: boolean;
+      data: { outcome: string; continuationTier?: string; runId: string; run?: { runId: string; externalSessionId: string | null; harness: HarnessId; cwd: string; role: string } };
+    }>(
+      addr.baseUrl,
+      'POST',
+      `/api/managed-harnesses/${firstRunId}/continue`,
+      { text: 'Warm follow up after completion' },
+    );
+    assert.equal(warmContRes.status, 200);
+    assert.equal(warmContRes.json.data.outcome, 'continued');
+    assert.equal(warmContRes.json.data.continuationTier, 'in_place_reuse');
+    assert.equal(warmContRes.json.data.runId, firstRunId);
+    assert.equal(controls.length, 1);
+
+    controls[0].finishTurn('Child warm continuation done');
+    const waitedWarm = await daemon.waitManagedHarnesses([firstRunId], 3_000);
+    assert.equal(waitedWarm[0]?.status, 'completed');
+    assert.equal(waitedWarm[0]?.finalOutput, 'Child warm continuation done');
+
+    // 2b. Cold continue after evicting idle handle spawns resumed run with resumeExternalSessionId (Tier 3 cold_continue)
+    await daemon.abortManagedHarness(firstRunId);
     const contRes = await apiJson<{
       ok: boolean;
-      data: { outcome: string; runId: string; run?: { runId: string; externalSessionId: string | null; harness: HarnessId; cwd: string; role: string } };
+      data: { outcome: string; continuationTier?: string; runId: string; run?: { runId: string; externalSessionId: string | null; harness: HarnessId; cwd: string; role: string } };
     }>(
       addr.baseUrl,
       'POST',
@@ -772,6 +794,7 @@ describe('t87-open-source-session', () => {
     );
     assert.equal(contRes.status, 200);
     assert.equal(contRes.json.data.outcome, 'continued');
+    assert.equal(contRes.json.data.continuationTier, 'cold_continue');
     assert.notEqual(contRes.json.data.runId, firstRunId);
     assert.equal(controls.length, 2);
     assert.equal(controls[1].request.resumeExternalSessionId, firstExtId);

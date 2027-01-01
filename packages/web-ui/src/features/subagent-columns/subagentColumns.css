@@ -44,7 +44,7 @@
   height: 100%;
   min-height: 0;
   background-color: var(--bg-surface);
-  border-left: 1px solid var(--border-subtle);
+  border-left: 1px solid var(--card-edge, var(--border-subtle));
 }
 
 .mbot-subagent-pane--route {
@@ -89,7 +89,7 @@
   gap: 8px;
   min-height: 46px;
   padding: 6px 12px 6px 14px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--card-edge, var(--border-subtle));
   background-color: var(--bg-surface);
   flex-shrink: 0;
 }
@@ -406,7 +406,7 @@
   flex-direction: column;
   gap: 5px;
   padding: 8px 12px 10px 14px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--card-edge, var(--border-subtle));
   background-color: var(--bg-surface);
   flex-shrink: 0;
 }
@@ -415,17 +415,27 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 5px 4px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
+  padding: 4px 5px 4px 13px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--card-edge, var(--border-subtle));
   background-color: var(--bg-elevated);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text-inverse) 50%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.035);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-out),
+    box-shadow var(--motion-fast) var(--motion-ease-out);
+}
+
+[data-theme='dark'] .mbot-managed-pane__steer-form {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 .mbot-managed-pane__steer-form:focus-within {
-  border-color: var(--border-strong);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--border-strong) 28%, transparent);
+  border-color: color-mix(in srgb, var(--focus-ring) 55%, var(--border-strong));
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--focus-ring) 16%, transparent);
 }
 
 .mbot-managed-pane__steer-input {
@@ -470,6 +480,12 @@
   .mbot-subagent-pane {
     width: min(100vw, 420px) !important;
     min-width: min(100vw, 320px);
+  }
+}
+
+@media (max-width: 640px) {
+  :root .mbot-subagent-pane .mbot-managed-pane__steer-form {
+    border-radius: 16px;
   }
 }
 

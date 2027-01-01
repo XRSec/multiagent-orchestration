@@ -27,6 +27,7 @@ import {
 import { GroupBlackboardStore } from '../src/blackboard/index.ts';
 import { ConversationCoordinator } from '../src/orchestrator/conversation-coordinator.ts';
 import { emitEpochRolloverNotice } from '../src/orchestrator/epoch-rollover-helper.ts';
+import { repositionMessageAfterRow } from '../src/db/queued-message-reanchor.ts';
 import {
   evaluatePartnerSessionLease,
   GEMINI_CACHE_HOT_LEASE_IDLE_MS,
@@ -346,6 +347,106 @@ describe('Track T114 Pillar 1: Unified Auto-Distill 1h Idle Rollover for 1:1 DMs
     assert.equal(offAssembled.handoffInjected, false);
     assert.equal(coordinator.blackboard.epochStore.getActiveEpoch(offDm.id, 'castor')?.epochNo, 0);
     assert.equal(store.listMessages({ conversationId: offDm.id }).filter((m) => m.meta?.kind === 'epoch_rollover').length, 0);
+  });
+
+  it('orders lazy pre-turn idle_expired rollover notice strictly before the triggering user message across DB, snapshots, HTTP response, and SSE', async () => {
+    const root = mkTempDir('mbot-t114-notice-order-');
+    const partnersRootDir = path.join(root, 'partners');
+    const stateDir = path.join(root, '.mbot');
+    writePartner(partnersRootDir, 'castor');
+
+    const store = new DaemonSqliteStore(path.join(stateDir, 'daemon.sqlite'));
+    cleanups.push(() => store.close());
+    const bb = new GroupBlackboardStore(store.db, { mbotDir: stateDir });
+    const rig = createScriptedAgyAdapters(() => ({ inputTokens: 45_000, outputTokens: 120 }));
+    const coordinator = new ConversationCoordinator({
+      store,
+      workspaceRoot: root,
+      poolConfig: { workspaceRoot: root, stateDir, partnersRootDir, adapters: rig.adapters, blackboardStore: bb },
+    });
+    cleanups.push(() => coordinator.close({ killSessions: true }));
+
+    const conv = await coordinator.createConversation({
+      id: 'conv_t114_order',
+      kind: 'dm',
+      title: 'Order Check DM',
+      cwd: root,
+      partnerIds: ['castor'],
+    });
+    await coordinator.postMessage({ conversationId: conv.id, content: 'Turn 1 before idle gap' });
+    await waitUntil(() => rig.sessions.find((s) => s.partnerId === 'castor')?.completedCount === 1, 'turn 1 complete');
+
+    // Backdate cursor past idle TTL so the next postMessage triggers lazy idle_expired rollover.
+    const staleMs = Date.now() - GEMINI_CACHE_HOT_LEASE_IDLE_MS - 60_000;
+    const prevCursor = bb.getCursor(conv.id, 'castor')!;
+    bb.upsertCursor({
+      conversationId: conv.id,
+      partnerId: 'castor',
+      leaseEpoch: prevCursor.leaseEpoch,
+      estimatedTokens: Math.max(prevCursor.estimatedTokens, 45_000),
+      lastTurnAtMs: staleMs,
+    });
+
+    const sseMessages: Array<{ id: string; rowId: number; kind?: unknown }> = [];
+    const unsub = coordinator.subscribeStream(
+      (env) => {
+        if (env.payload.type === 'message_created') {
+          sseMessages.push({
+            id: env.payload.message.id,
+            rowId: env.payload.message.rowId,
+            kind: env.payload.message.meta?.kind,
+          });
+        }
+      },
+      { conversationId: conv.id },
+    );
+    cleanups.push(unsub);
+
+    const postRes = await coordinator.postMessage({ conversationId: conv.id, content: 'Turn 2 triggers rollover' });
+    await waitUntil(
+      () => rig.sessions.reduce((acc, s) => acc + s.completedCount, 0) >= 2,
+      'turn 2 complete after rollover',
+    );
+
+    const timeline = store.listMessages({ conversationId: conv.id });
+    const noticeIdx = timeline.findIndex((m) => m.meta?.kind === 'epoch_rollover');
+    const triggerIdx = timeline.findIndex((m) => m.id === postRes.userMessage.id);
+    assert.ok(noticeIdx >= 0, 'rollover notice should exist');
+    assert.ok(triggerIdx > noticeIdx, `rollover notice (idx=${noticeIdx}) must precede triggering user message (idx=${triggerIdx})`);
+
+    const notice = timeline[noticeIdx]!;
+    const trigger = timeline[triggerIdx]!;
+    assert.ok(notice.rowId < trigger.rowId, `expected notice.rowId (${notice.rowId}) < trigger.rowId (${trigger.rowId})`);
+    assert.ok(notice.streamSeq < trigger.streamSeq, `expected notice.streamSeq (${notice.streamSeq}) < trigger.streamSeq (${trigger.streamSeq})`);
+    assert.equal(notice.meta?.beforeMessageId, trigger.id);
+    assert.equal(postRes.userMessage.rowId, trigger.rowId, 'postMessage response must return updated trigger rowId');
+
+    const snapshotRow = store.db
+      .prepare('SELECT message_row_id FROM turn_file_snapshots WHERE conversation_id = ? AND user_message_id = ?')
+      .get(conv.id, trigger.id) as { message_row_id: number } | undefined;
+    if (snapshotRow) {
+      assert.equal(snapshotRow.message_row_id, trigger.rowId, 'snapshot message_row_id must track repositioned trigger');
+    }
+
+    // Live SSE anti-flicker order: repositioned trigger (with new rowId) must be emitted before notice.
+    const repositionedEventIdx = sseMessages.findIndex((e) => e.id === trigger.id && e.rowId === trigger.rowId);
+    const noticeEventIdx = sseMessages.findIndex((e) => e.id === notice.id);
+    assert.ok(repositionedEventIdx >= 0 && noticeEventIdx > repositionedEventIdx, 'SSE must advance trigger rowId before emitting notice');
+
+    // Guard: repositionMessageAfterRow must refuse to move a message past an intervening reply.
+    const msgA = store.appendMessage({
+      conversationId: conv.id, senderKind: 'user', senderId: 'user', content: 'A', streamSeq: 500,
+    }).message;
+    store.appendMessage({
+      conversationId: conv.id, senderKind: 'partner', senderId: 'castor', content: 'Reply to A', streamSeq: 501,
+    });
+    const lateNotice = store.appendMessage({
+      conversationId: conv.id, senderKind: 'system', senderId: 'mbot-blackboard', content: 'Late notice', streamSeq: 502,
+    }).message;
+    const blocked = repositionMessageAfterRow(store.db, {
+      messageId: msgA.id, conversationId: conv.id, threadId: null, afterRowId: lateNotice.rowId, nextStreamSeq: 503,
+    });
+    assert.equal(blocked, null, 'must not reposition target message past intervening messages');
   });
 });
 

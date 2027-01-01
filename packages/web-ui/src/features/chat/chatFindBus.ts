@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../types/index.ts.
  */
 import { toScopeKey } from '../../types/index.ts';
+import { getSplitVisibleConversationIds } from '../../store/splitPaneModel.ts';
 
 export interface ChatFindBusSnapshot {
   readonly activeScopeKey: string | null;
@@ -76,27 +77,49 @@ interface ClosestTargetLike {
   closest?: (selector: string) => { dataset?: { chatFindScope?: string } } | null;
 }
 
+function resolveVisibleChatIds(activeConversationId: string | null, visibleConversationIds?: readonly string[]): string[] {
+  const visibleIds = visibleConversationIds ? [...visibleConversationIds] : getSplitVisibleConversationIds(activeConversationId);
+  if (activeConversationId && !visibleIds.includes(activeConversationId)) visibleIds.unshift(activeConversationId);
+  return visibleIds;
+}
+
+function resolveScopedTargetFromElement(
+  target: ClosestTargetLike | null | undefined,
+  visibleIds: readonly string[],
+  fallbackConvId: string,
+  activeThreadId: string | null,
+): string | null {
+  if (!target || typeof target.closest !== 'function') return null;
+  const scoped = target.closest('[data-chat-find-scope]')?.dataset?.chatFindScope;
+  if (scoped && visibleIds.some((id) => scoped.startsWith(`${id}::`))) return scoped;
+  if (activeThreadId && target.closest('.mbot-thread-drawer')) return toScopeKey(fallbackConvId, activeThreadId);
+  return null;
+}
+
+function hasMainScopeElement(doc: { querySelector?: (sel: string) => unknown } | null | undefined, mainScopeKey: string): boolean {
+  if (!doc || typeof doc.querySelector !== 'function') return false;
+  const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(mainScopeKey) : mainScopeKey;
+  return Boolean(doc.querySelector(`[data-chat-find-scope="${escaped}"]`));
+}
+
 export function resolveChatFindTargetScope(
   eventTarget: unknown,
   activeConversationId: string | null,
   activeThreadId: string | null,
   doc?: { querySelector?: (sel: string) => unknown; activeElement?: unknown } | null,
+  visibleConversationIds?: readonly string[],
 ): string | null {
-  if (!activeConversationId) return null;
-  const mainScopeKey = toScopeKey(activeConversationId, null);
-  const convPrefix = `${activeConversationId}::`;
-  const target = (eventTarget ?? doc?.activeElement) as ClosestTargetLike | null | undefined;
-  if (target && typeof target.closest === 'function') {
-    const scopeHost = target.closest('[data-chat-find-scope]');
-    const scoped = scopeHost?.dataset?.chatFindScope;
-    if (scoped && scoped.startsWith(convPrefix)) return scoped;
-    if (activeThreadId && target.closest('.mbot-thread-drawer')) {
-      return toScopeKey(activeConversationId, activeThreadId);
-    }
-  }
-  const escapedMain = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(mainScopeKey) : mainScopeKey;
-  if (doc && typeof doc.querySelector === 'function' && doc.querySelector(`[data-chat-find-scope="${escapedMain}"]`)) {
-    return mainScopeKey;
-  }
-  return activeThreadId ? toScopeKey(activeConversationId, activeThreadId) : mainScopeKey;
+  const visibleIds = resolveVisibleChatIds(activeConversationId, visibleConversationIds);
+  if (visibleIds.length === 0) return null;
+  const fallbackConvId = activeConversationId ?? visibleIds[0];
+  const fromEl = resolveScopedTargetFromElement(
+    (eventTarget ?? doc?.activeElement) as ClosestTargetLike | null | undefined,
+    visibleIds,
+    fallbackConvId,
+    activeThreadId,
+  );
+  if (fromEl) return fromEl;
+  const mainScopeKey = toScopeKey(fallbackConvId, null);
+  if (hasMainScopeElement(doc, mainScopeKey)) return mainScopeKey;
+  return activeThreadId ? toScopeKey(fallbackConvId, activeThreadId) : mainScopeKey;
 }

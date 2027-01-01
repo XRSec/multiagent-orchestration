@@ -20,9 +20,15 @@ import {
 } from '../src/features/composer/composerModel.ts';
 import {
   MAX_IMAGE_ATTACHMENTS,
+  appendScopedImageAttachments,
+  clearScopedImageAttachments,
+  getScopedImageAttachmentsState,
   isSupportedImageMimeType,
   parseClipboardImageFiles,
   readImageAttachment,
+  removeScopedImageAttachment,
+  resetImageAttachmentsStore,
+  setScopedImageAttachmentsError,
   stripDataUrlPrefix,
 } from '../src/features/composer/useImageAttachments.ts';
 import type { ConversationRecord, RegisteredPartnerRecord } from '../src/types/index.ts';
@@ -298,4 +304,35 @@ test('HeroComposer and ComposerBar dock right-aligned UnifiedModelSelector next 
     const lineCount = content.split('\n').length;
     assert.ok(lineCount <= 500, `${label} exceeded 500 lines (${lineCount})`);
   }
+});
+
+test('scoped image attachments stay isolated across conversations and threads without leaking', () => {
+  resetImageAttachmentsStore();
+  const scopeA = 'conv-a::root';
+  const scopeB = 'conv-b::root';
+  const threadA = 'conv-a::th-1';
+
+  appendScopedImageAttachments(scopeA, [
+    { id: 'img-1', name: 'one.png', mimeType: 'image/png', dataBase64: 'AAA=' },
+    { id: 'img-2', name: 'two.png', mimeType: 'image/png', dataBase64: 'BBB=' },
+  ]);
+  setScopedImageAttachmentsError(scopeA, 'Too many');
+
+  assert.equal(getScopedImageAttachmentsState(scopeA).attachments.length, 2);
+  assert.equal(getScopedImageAttachmentsState(scopeA).error, 'Too many');
+  assert.equal(getScopedImageAttachmentsState(scopeB).attachments.length, 0, 'switching to conv B must not inherit conv A images');
+  assert.equal(getScopedImageAttachmentsState(scopeB).error, null);
+  assert.equal(getScopedImageAttachmentsState(threadA).attachments.length, 0, 'thread scope must stay isolated from root scope');
+
+  removeScopedImageAttachment(scopeA, 'img-1');
+  assert.deepEqual(getScopedImageAttachmentsState(scopeA).attachments.map((i) => i.id), ['img-2']);
+  assert.equal(getScopedImageAttachmentsState(scopeA).error, null);
+
+  clearScopedImageAttachments(scopeA);
+  assert.equal(getScopedImageAttachmentsState(scopeA).attachments.length, 0);
+
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const useComposerSrc = fs.readFileSync(path.resolve(testDir, '../src/features/composer/useComposerState.ts'), 'utf8');
+  assert.match(useComposerSrc, /useImageAttachments\(scopeKey\)/);
+  resetImageAttachmentsStore();
 });

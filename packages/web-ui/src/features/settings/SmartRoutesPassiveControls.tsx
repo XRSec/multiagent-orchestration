@@ -28,6 +28,7 @@ export {
   executeSavePartnerPassive,
   hasExplicitPassiveOverride,
   hasPersistedPartnerOverride,
+  type DefaultModelSlot,
   type FallbackDefaultsState,
 } from './SmartRoutesPassiveHelpers.tsx';
 

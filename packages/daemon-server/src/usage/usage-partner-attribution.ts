@@ -145,6 +145,10 @@ function discoverAgySummaryDbPaths(roots?: UsageSourceRoots): string[] {
     roots?.agyManagedAccountsDir ??
     (roots?.stateDir ? path.join(roots.stateDir, 'engines', 'antigravity', 'accounts') : undefined);
   collectManagedAgySummaryDbs(managedDir, add);
+  if (roots?.stateDir) {
+    add(path.join(roots.stateDir, 'engines', 'antigravity', 'api-home', '.gemini', 'antigravity-cli', 'conversation_summaries.db'));
+    add(path.join(roots.stateDir, 'engines', 'antigravity', 'home', '.gemini', 'antigravity-cli', 'conversation_summaries.db'));
+  }
 
   const globalDirs = roots?.agyGlobalDirs ?? [
     path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations'),

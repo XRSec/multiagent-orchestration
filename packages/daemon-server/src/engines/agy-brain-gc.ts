@@ -84,6 +84,7 @@ function listBrainRoots(input: CleanupOrphanAgyBrainDirsInput): string[] {
       }
     }
   } catch { /* Ignore missing/unreadable accounts dir. */ }
+  addBrainRoot(out, seen, path.join(antigravityDir, 'api-home', '.gemini', 'antigravity-cli', 'brain'));
   addBrainRoot(out, seen, path.join(antigravityDir, 'home', '.gemini', 'antigravity-cli', 'brain'));
   return out;
 }

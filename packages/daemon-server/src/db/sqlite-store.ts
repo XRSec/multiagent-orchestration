@@ -17,11 +17,12 @@ import type {
   UpdateConversationInput, UpdateRoutineInput,
 } from '../contracts.ts';
 import { resolveScopeAgyAccountId, UPSERT_PARTNER_SCOPE_SESSION_SQL } from './agy-account-column.ts';
+import { executeDeleteConversationCascade } from './conversation-cascade-delete.ts';
 import { buildConversationUpdateParams, serializeConversationMeta } from './conversation-meta-migration.ts';
-import { buildPartnerConfigJson, UPSERT_PARTNER_SQL } from './partner-avatar-column.ts';
+import { mapRegisteredPartner as mapPartnerRow, buildPartnerConfigJson, UPSERT_PARTNER_SQL } from './partner-avatar-column.ts';
 import {
   asNumber, asOptString, initializeDatabase, mapConversationBase, mapHandoffRow, mapMemberRow,
-  mapMessageRow, mapPartnerRow, mapPermissionTicketRow, mapRoutineRow, mapScopeSessionRow,
+  mapMessageRow, mapPermissionTicketRow, mapRoutineRow, mapScopeSessionRow,
   mapStreamEventRow, parseJson, serializeLaunchCommand, type SqlRow,
 } from './schema.ts';
 import { initializeThreadRuntimeConfigs, mapThreadWithRuntime, THREAD_WITH_RUNTIME_SQL } from './thread-runtime-config-store.ts';
@@ -150,27 +151,7 @@ export class DaemonSqliteStore {
   }
 
   deleteConversationCascade(conversationId: string): DeleteConversationResult {
-    return this.withTransaction(() => {
-      const exists = this.db.prepare('SELECT id FROM conversations WHERE id = ?').get(conversationId);
-      if (!exists) throw new Error(`Conversation not found: ${conversationId}`);
-      for (const table of [
-        'permission_tickets', 'task_handoffs', 'partner_thread_sessions', 'messages',
-        'thread_runtime_configs', 'threads', 'conversation_runtime_configs', 'session_imports', 'routines', 'conversation_members',
-      ]) {
-        this.db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
-      }
-      const existingTables = new Set(
-        (this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name?: string }>).map((r) => String(r.name ?? '')),
-      );
-      for (const optTable of ['group_blackboard_entries', 'group_blackboard_affairs', 'partner_group_cursors', 'companion_sessions', 'session_epochs']) {
-        if (existingTables.has(optTable)) this.db.prepare(`DELETE FROM ${optTable} WHERE conversation_id = ?`).run(conversationId);
-      }
-      if (existingTables.has('group_blackboard_digests')) {
-        this.db.prepare("DELETE FROM group_blackboard_digests WHERE scope_type = 'group' AND conversation_id = ?").run(conversationId);
-      }
-      this.db.prepare('DELETE FROM conversations WHERE id = ?').run(conversationId);
-      return { deletedId: conversationId, mode: 'permanent' };
-    });
+    return this.withTransaction(() => executeDeleteConversationCascade(this.db, conversationId));
   }
 
   upsertConversationRuntimeConfig(conversationId: string, config: ConversationRuntimeConfig): ConversationRuntimeConfig {
@@ -199,6 +180,28 @@ export class DaemonSqliteStore {
     return this.queryAll('SELECT * FROM conversation_members WHERE conversation_id = ? ORDER BY position ASC', mapMemberRow, conversationId);
   }
 
+  private listAllMembersByConversation(): Map<string, ConversationMemberRecord[]> {
+    const byConv = new Map<string, ConversationMemberRecord[]>();
+    for (const row of this.db.prepare('SELECT * FROM conversation_members ORDER BY conversation_id ASC, position ASC').all() as SqlRow[]) {
+      const m = mapMemberRow(row);
+      const list = byConv.get(m.conversationId);
+      if (list) list.push(m);
+      else byConv.set(m.conversationId, [m]);
+    }
+    return byConv;
+  }
+
+  private listAllRuntimeConfigsByConversation(): Map<string, ConversationRuntimeConfig> {
+    const byConv = new Map<string, ConversationRuntimeConfig>();
+    for (const row of this.db.prepare('SELECT conversation_id, config_json, updated_at FROM conversation_runtime_configs').all() as SqlRow[]) {
+      const convId = asOptString(row.conversation_id);
+      if (!convId) continue;
+      const parsed = parseJson<ConversationRuntimeConfig>(row.config_json, {});
+      byConv.set(convId, { ...parsed, ...(asOptString(row.updated_at) ? { updatedAt: asOptString(row.updated_at) } : {}) });
+    }
+    return byConv;
+  }
+
   getConversation(conversationId: string): ConversationRecord | undefined {
     return this.queryOne('SELECT * FROM conversations WHERE id = ?',
       (row) => mapConversationBase(row, this.listMembers(conversationId), this.getConversationRuntimeConfig(conversationId)),
@@ -206,9 +209,11 @@ export class DaemonSqliteStore {
   }
 
   listConversations(): ConversationRecord[] {
+    const membersByConv = this.listAllMembersByConversation();
+    const configsByConv = this.listAllRuntimeConfigsByConversation();
     return this.queryAll('SELECT * FROM conversations ORDER BY updated_at DESC', (row) => {
       const id = String(row.id ?? '');
-      return mapConversationBase(row, this.listMembers(id), this.getConversationRuntimeConfig(id));
+      return mapConversationBase(row, membersByConv.get(id) ?? [], configsByConv.get(id));
     });
   }
 
@@ -360,14 +365,15 @@ export class DaemonSqliteStore {
   upsertPermissionTicket(ticket: PermissionTicketRecord): PermissionTicketRecord {
     this.db.prepare(
       `INSERT INTO permission_tickets (request_id, daemon_session_id, conversation_id, thread_id, partner_id,
-         tool_name, summary, options_json, status, selected_option_id, created_at, resolved_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         tool_name, summary, options_json, questions_json, status, selected_option_id, created_at, resolved_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(request_id) DO UPDATE SET
+         questions_json = COALESCE(excluded.questions_json, permission_tickets.questions_json),
          status = excluded.status, selected_option_id = excluded.selected_option_id, resolved_at = excluded.resolved_at`,
     ).run(
       ticket.requestId, ticket.daemonSessionId, ticket.conversationId, ticket.threadId, ticket.partnerId,
-      ticket.toolName, ticket.summary, JSON.stringify(ticket.options), ticket.status,
-      ticket.selectedOptionId ?? null, ticket.createdAt, ticket.resolvedAt ?? null,
+      ticket.toolName, ticket.summary, JSON.stringify(ticket.options), ticket.questions?.length ? JSON.stringify(ticket.questions) : null,
+      ticket.status, ticket.selectedOptionId ?? null, ticket.createdAt, ticket.resolvedAt ?? null,
     );
     return ticket;
   }
@@ -406,9 +412,7 @@ export class DaemonSqliteStore {
     return handoff;
   }
 
-  getTaskHandoff(handoffId: string): TaskHandoffRecord | undefined {
-    return this.queryOne('SELECT * FROM task_handoffs WHERE handoff_id = ?', mapHandoffRow, handoffId);
-  }
+  getTaskHandoff(handoffId: string): TaskHandoffRecord | undefined { return this.queryOne('SELECT * FROM task_handoffs WHERE handoff_id = ?', mapHandoffRow, handoffId); }
 
   updateTaskHandoff(
     handoffId: string,
@@ -423,9 +427,7 @@ export class DaemonSqliteStore {
     return next;
   }
 
-  listTaskHandoffs(conversationId: string): TaskHandoffRecord[] {
-    return this.queryAll('SELECT * FROM task_handoffs WHERE conversation_id = ? ORDER BY created_at ASC', mapHandoffRow, conversationId);
-  }
+  listTaskHandoffs(conversationId: string): TaskHandoffRecord[] { return this.queryAll('SELECT * FROM task_handoffs WHERE conversation_id = ? ORDER BY created_at ASC', mapHandoffRow, conversationId); }
 
   createRoutine(routine: RoutineRecord): RoutineRecord {
     this.db.prepare(
@@ -468,9 +470,7 @@ export class DaemonSqliteStore {
     return next;
   }
 
-  deleteRoutine(routineId: string): boolean {
-    return Number(this.db.prepare('DELETE FROM routines WHERE id = ?').run(routineId).changes) > 0;
-  }
+  deleteRoutine(routineId: string): boolean { return Number(this.db.prepare('DELETE FROM routines WHERE id = ?').run(routineId).changes) > 0; }
 
   appendStreamEvent(input: {
     conversationId?: string; threadId?: string | null; timestamp?: string; payload: DaemonStreamPayload;

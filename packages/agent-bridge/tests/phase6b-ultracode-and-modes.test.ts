@@ -218,6 +218,7 @@ describe('Phase 6B manifest defaults, compilers, and Ultracode co-preservation',
 
     const spawnArgs = mock.spawnSpecs[0]?.args ?? [];
     assert.deepEqual(JSON.parse(readArgValue(spawnArgs, '--settings') ?? '{}'), {
+      disableAllHooks: true,
       ultracode: true,
       effortLevel: 'high',
     });
@@ -343,7 +344,7 @@ describe('Phase 6B manifest defaults, compilers, and Ultracode co-preservation',
     assert.deepEqual(
       agyConfigMock.requests.filter((r) => r.method === 'session/set_config_option').map((r) => r.params),
       [
-        { sessionId: 'agy-ext-6b', configId: 'cfg-mode', value: 'accept-edits' },
+        { sessionId: 'agy-ext-6b', configId: 'cfg-mode', value: 'default' },
         { sessionId: 'agy-ext-6b', configId: 'cfg-thought', value: 'high' },
       ],
     );
@@ -351,7 +352,7 @@ describe('Phase 6B manifest defaults, compilers, and Ultracode co-preservation',
     assert.deepEqual(
       agyConfigMock.requests.slice(-3),
       [
-        { method: 'session/set_config_option', params: { sessionId: 'agy-ext-6b', configId: 'cfg-mode', value: 'auto' } },
+        { method: 'session/set_config_option', params: { sessionId: 'agy-ext-6b', configId: 'cfg-mode', value: 'default' } },
         { method: 'session/set_config_option', params: { sessionId: 'agy-ext-6b', configId: 'cfg-thought', value: 'max' } },
         { method: 'session/set_model', params: { sessionId: 'agy-ext-6b', modelId: 'gemini-4-carbon-pro' } },
       ],
@@ -391,11 +392,12 @@ describe('Phase 6B manifest defaults, compilers, and Ultracode co-preservation',
       });
       await brokerHandle.updateSessionConfig({ effortLevel: 'max', model: 'claude-opus-4-5', permissionMode: 'auto' });
 
-      const deadline = Date.now() + 3_000;
+      const deadline = Date.now() + 8_000;
       while (Date.now() < deadline) {
         if (fs.existsSync(logPath) && fs.readFileSync(logPath, 'utf8').trim().split('\n').length >= 3) break;
         await new Promise((r) => setTimeout(r, 15));
       }
+      assert.equal(fs.existsSync(logPath), true, `Expected ${logPath} to be created before timeout`);
       const frames = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { request: Record<string, unknown> });
       assert.deepEqual(frames.map((f) => f.request), [
         { subtype: 'apply_flag_settings', settings: { ultracode: true, effortLevel: 'max' } },

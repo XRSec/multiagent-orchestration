@@ -20,6 +20,7 @@ import type {
   ModelsCatalogResponse, UpdateAgyAccountInput, UpdateAgyModelsInput, UpdateAgyModelsResult, UpdateEnginePathsInput,
 } from '../contracts.ts';
 import { importAntigravityTokenBatch, importLocalAntigravityAccounts } from './agy-account-import.ts';
+import { selectAgyCatalogProbeAccounts } from './agy-account-allocation.ts';
 import { AgyAccountPool, computeAgyAccountStatus, type AgyLaunchIsolation } from './agy-account-pool.ts';
 import { type AgyIdentityPaths, type AgyUsageProbeResult } from './agy-account-usage.ts';
 import { AgyApiProviderService } from './agy-api-provider-service.ts';
@@ -29,12 +30,15 @@ import { buildAgyAccountCliEnv, buildAgyRuntimeStatus, buildIsolatedAgyExtraEnv,
 import { AntigravityTokenError, importAntigravityTokenWithRollback, maskSecretToken, type VerifyAntigravityTokenFn } from './agy-token-import.ts';
 import { isBinaryInPath, probeEngineVersion, resolveEngineBinary, type BinaryResolverOptions } from './binary-resolver.ts';
 import { isClaudeHarnessEnabledInConfig } from './claude-availability-guard.ts';
-import { buildProviderAwareClaudeModels, discoverClaudeCatalogEntries } from './claude-model-catalog.ts';
+import { resolveRetainedClaudeDiscovery } from './claude-canonical-models.ts';
+import { buildProviderAwareClaudeModels, discoverClaudeCatalogEntries, isCustomClaudeProvider } from './claude-model-catalog.ts';
 import type { ClaudeProviderProbePaths } from './claude-provider-import.ts';
 import { ClaudeProviderService } from './claude-provider-service.ts';
 import { readPersistedEnginesCache, resolveClaudeExtraEnv, writePersistedEnginesCache, type LastKnownAgyQuota, type PersistedEnginesCache } from './claude-relay-usage.ts';
 import { EngineConfigStore, type PersistedEngineConfig } from './engine-store.ts';
+import { resolveIsolatedClaudeHomeEnv } from './harness-runtime-isolation.ts';
 import { applyAgyDisabledModelIds, buildModelsCatalog, buildSyncFallbackCatalog, type ProbeAgyModelsFn, type ProbeClaudeModelsFn } from './model-catalog.ts';
+import { diagnoseDeadAgyCatalogError, type DeadAgyCatalogDiagnosis } from './agy-dead-catalog-guard.ts';
 
 const CATALOG_SCHEMA_VERSION = 4;
 
@@ -59,6 +63,7 @@ export interface EngineServiceOptions {
   readonly checkAgyLoginStatusFn?: AgyCliLoginStatusFn;
   readonly runAgyLogoutFn?: AgyCliLogoutFn;
   readonly onAgyAccountLoggedOut?: (accountId: string) => Promise<number> | number;
+  readonly onDeadAgyCatalog?: (diagnosis: DeadAgyCatalogDiagnosis) => Promise<number | void> | number | void;
   readonly fetchFn?: typeof fetch;
 }
 
@@ -79,9 +84,11 @@ export class EngineService {
   readonly agyBrowserLogin: AgyBrowserLoginCoordinator;
   readonly agyHeadlessLogin: AgyHeadlessLoginCoordinator;
   #onAgyAccountLoggedOut?: (accountId: string) => Promise<number> | number;
+  #onDeadAgyCatalog?: (diagnosis: DeadAgyCatalogDiagnosis) => Promise<number | void> | number | void;
   #statusCache?: EnginesStatusSnapshot;
   #catalogCache?: ModelsCatalogResponse;
   #cachedAgyProbe?: { binaryPath: string | null; models: readonly CatalogModelEntry[]; agyModes: readonly string[]; subscriptionTier: string | null };
+  #cachedClaudeProbe?: { cacheKey: string; models: readonly CatalogModelEntry[] };
   #lastKnownAgyQuota?: LastKnownAgyQuota;
   #statusInFlight?: Promise<EnginesStatusSnapshot>;
   #statusRefreshInFlight?: Promise<EnginesStatusSnapshot>;
@@ -102,13 +109,15 @@ export class EngineService {
       runProbe: options.runAgyLoginProbeFn, runAuthSession: options.runAgyLoginAuthFn,
     });
     this.#onAgyAccountLoggedOut = options.onAgyAccountLoggedOut;
+    this.#onDeadAgyCatalog = options.onDeadAgyCatalog;
     this.agyHeadlessLogin = new AgyHeadlessLoginCoordinator({
       workspaceRoot: this.#workspaceRoot, pool: this.agyAccountPool, getBinaryPath: () => this.resolveAgyBinaryPath(),
+      getVersion: () => { const p = this.resolveAgyBinaryPath(); return this.probeVersion(p, Boolean(p)); },
       getBrowserLoginStatus: () => this.agyBrowserLogin.getStatus(), spawnFn: options.spawnAgyHeadlessFn,
       checkStatusFn: options.checkAgyLoginStatusFn, runLogoutFn: options.runAgyLogoutFn,
     });
     this.#claudeService = new ClaudeProviderService({
-      store: this.#store, claudeProbePaths: options.claudeProbePaths, binaryOptions: options.binaryOptions,
+      store: this.#store, stateDir: options.stateDir, claudeProbePaths: options.claudeProbePaths, binaryOptions: options.binaryOptions,
       fetchFn: options.fetchFn, probeVersion: (binPath, installed) => this.probeVersion(binPath, installed),
     });
     this.#agyApiService = new AgyApiProviderService({ store: this.#store, fetchFn: options.fetchFn });
@@ -117,6 +126,14 @@ export class EngineService {
   get configStore(): EngineConfigStore { return this.#store; }
   isClaudeHarnessAvailable(): boolean { return isClaudeHarnessEnabledInConfig(this.#store.getConfig()); }
   setOnAgyAccountLoggedOut(cb: ((accountId: string) => Promise<number> | number) | undefined): void { this.#onAgyAccountLoggedOut = cb; }
+  setOnDeadAgyCatalog(cb: EngineServiceOptions['onDeadAgyCatalog']): void { this.#onDeadAgyCatalog = cb; }
+  async handleDeadAgyCatalogRuntime(errOrDiagnosis: unknown): Promise<number> {
+    const diag = diagnoseDeadAgyCatalogError(errOrDiagnosis);
+    if (!diag) return 0;
+    this.#cachedAgyProbe = undefined; this.clearCatalogCache();
+    const res = this.#onDeadAgyCatalog ? await Promise.resolve(this.#onDeadAgyCatalog(diag)).catch(() => 0) : 0;
+    return typeof res === 'number' && Number.isFinite(res) ? Math.max(0, Math.floor(res)) : 0;
+  }
 
   private resolveAgyBinaryPath(): string | null {
     const bin = resolveEngineBinary('agy', this.#store.getConfig().agyCustomPath, this.#options.binaryOptions);
@@ -138,37 +155,38 @@ export class EngineService {
   getExtraEnv(harness: HarnessId): Record<string, string> | undefined {
     if (harness === 'agy') {
       const cfg = this.#store.getConfig();
-      if (cfg.agyAccounts.length > 0 && !fs.existsSync(this.#agyIsolatedPaths.tokenFilePath)) {
-        const selected = this.agyAccountPool.selectAccount() ?? cfg.agyAccounts.find((a) => a.loggedOut !== true);
+      if (cfg.agyAccounts.length > 0) {
+        const selected = selectAgyCatalogProbeAccounts(cfg.agyAccounts, cfg.activeAgyAccountId)[0]
+          ?? this.agyAccountPool.selectAccount() ?? cfg.agyAccounts.find((a) => a.loggedOut !== true);
         if (selected) return buildAgyAccountCliEnv(resolveAccountAgyAuthPaths(this.agyAccountPool.stateDir, selected.id).accountDir);
       }
       ensureIsolatedAgyDirs(this.#agyIsolatedPaths);
       return buildIsolatedAgyExtraEnv(this.#agyIsolatedPaths);
     }
     if (!this.isClaudeHarnessAvailable()) return undefined;
-    return resolveClaudeExtraEnv({
-      explicit: this.#store.buildEngineExtraEnv(harness), activeProvider: this.#store.getActiveClaudeProvider(),
-      claudeSettingsPath: this.#options.claudeProbePaths?.claudeSettingsPath, homeDir: this.#options.binaryOptions?.homeDir,
-    });
+    const baseEnv = resolveClaudeExtraEnv({ explicit: this.#store.buildEngineExtraEnv(harness), activeProvider: this.#store.getActiveClaudeProvider(), claudeSettingsPath: this.#options.claudeProbePaths?.claudeSettingsPath, homeDir: this.#options.binaryOptions?.homeDir });
+    const hostClaudeDir = this.#options.binaryOptions?.homeDir ? path.join(this.#options.binaryOptions.homeDir, '.claude') : undefined;
+    const isolatedEnv = resolveIsolatedClaudeHomeEnv(this.agyAccountPool.stateDir, baseEnv, { hostClaudeDir, processEnv: this.#options.binaryOptions?.env });
+    return isolatedEnv ? { ...(baseEnv ?? {}), ...isolatedEnv } : baseEnv;
   }
 
   invalidateCaches(): void {
     this.#statusEpoch += 1; this.#catalogEpoch += 1;
-    this.#statusCache = undefined; this.#catalogCache = undefined; this.#cachedAgyProbe = undefined;
+    this.#statusCache = undefined; this.#catalogCache = undefined; this.#cachedAgyProbe = undefined; this.#cachedClaudeProbe = undefined;
     this.#statusInFlight = undefined; this.#statusRefreshInFlight = undefined; this.#catalogInFlight = undefined;
     if (this.#lastKnownAgyQuota) { this.savePersistedCache(); return; }
     try { fs.rmSync(this.#cacheFilePath, { force: true }); } catch { /* Ignore cache removal errors. */ }
   }
 
   private hasAnyAgyToken(cfg: PersistedEngineConfig): boolean {
-    return (cfg.agyUseImportedTokenFile && fs.existsSync(this.#agyIsolatedPaths.tokenFilePath)) || cfg.agyAccounts.length > 0;
+    return cfg.agyAccounts.length > 0 || (cfg.agyUseImportedTokenFile && fs.existsSync(this.#agyIsolatedPaths.tokenFilePath));
   }
 
   hasReadyAgyCredential(): boolean {
     this.agyAccountPool.ensureMigrated();
     const cfg = this.#store.getConfig();
-    if (cfg.agyUseImportedTokenFile && fs.existsSync(this.#agyIsolatedPaths.tokenFilePath)) return true;
     if (cfg.agyAccounts.length > 0) return cfg.agyAccounts.some((acc) => computeAgyAccountStatus(acc) === 'ready');
+    if (cfg.agyUseImportedTokenFile && fs.existsSync(this.#agyIsolatedPaths.tokenFilePath)) return true;
     return Boolean(this.#statusCache?.agy.loggedIn && this.#statusCache.agy.authSource !== 'unauthenticated');
   }
 
@@ -211,20 +229,13 @@ export class EngineService {
     });
   }
 
-  private clearCatalogCache(): void {
-    this.loadPersistedCache();
-    this.#catalogEpoch += 1; this.#catalogCache = undefined; this.#catalogInFlight = undefined;
-    this.savePersistedCache();
-  }
+  private clearCatalogCache(): void { this.loadPersistedCache(); this.#catalogEpoch += 1; this.#catalogCache = undefined; this.#catalogInFlight = undefined; this.savePersistedCache(); }
 
   private async refreshClaudeStatusOnly(): Promise<EngineRuntimeStatus> {
-    this.clearCatalogCache();
-    this.#statusEpoch += 1; this.#statusInFlight = undefined; this.#statusRefreshInFlight = undefined;
+    this.clearCatalogCache(); this.#statusEpoch += 1; this.#statusInFlight = undefined; this.#statusRefreshInFlight = undefined;
     const claude = await this.#claudeService.buildStatus();
     const agy = this.#statusCache?.agy ?? (await this.buildAgyStatus({ probeUsage: false }));
-    this.#statusCache = { agy, claude };
-    this.savePersistedCache();
-    return claude;
+    this.#statusCache = { agy, claude }; this.savePersistedCache(); return claude;
   }
 
   async getEnginesStatus(options?: { refresh?: boolean }): Promise<EnginesStatusSnapshot> {
@@ -276,33 +287,22 @@ export class EngineService {
 
   async importAntigravityToken(input: ImportAntigravityTokenInput): Promise<ImportAntigravityTokenResult> {
     const { result, statuses } = await this.executeAgyTokenImport({ rawToken: input.rawToken, skipLiveVerify: input.skipLiveVerify });
+    const tok = result.parsed.normalized;
     return {
       status: statuses.agy, wasAutoCompleted: result.parsed.wasAutoCompleted,
-      previewToken: {
-        auth_method: result.parsed.normalized.auth_method, token_type: result.parsed.normalized.token.token_type,
-        expiry: result.parsed.normalized.token.expiry ?? '1970-01-01T00:00:00Z',
-        maskedRefreshToken: maskSecretToken(result.parsed.normalized.token.refresh_token),
-      },
+      previewToken: { auth_method: tok.auth_method, token_type: tok.token.token_type, expiry: tok.token.expiry ?? '1970-01-01T00:00:00Z', maskedRefreshToken: maskSecretToken(tok.token.refresh_token) },
     };
   }
 
   async importLocalAntigravityToken(input?: ImportLocalAntigravityTokenInput): Promise<ImportLocalAntigravityTokenResult> {
     const candidate = readHostAgyCredentialForImport(this.resolveHostHomeDir());
-    const { result, resolvedEmail, statuses } = await this.executeAgyTokenImport({
-      rawToken: candidate.rawToken, emailHint: candidate.email, skipLiveVerify: input?.skipLiveVerify,
-    });
-    return {
-      imported: true, source: candidate.source, maskedToken: maskSecretToken(result.parsed.normalized.token.refresh_token),
-      email: statuses.agy.email ?? resolvedEmail, status: statuses.agy,
-    };
+    const { result, resolvedEmail, statuses } = await this.executeAgyTokenImport({ rawToken: candidate.rawToken, emailHint: candidate.email, skipLiveVerify: input?.skipLiveVerify });
+    return { imported: true, source: candidate.source, maskedToken: maskSecretToken(result.parsed.normalized.token.refresh_token), email: statuses.agy.email ?? resolvedEmail, status: statuses.agy };
   }
 
   async resetAntigravityAuth(): Promise<EnginesStatusSnapshot & { readonly status: EngineRuntimeStatus }> {
-    clearIsolatedAgyAuthFiles(this.#agyIsolatedPaths);
-    this.#store.setAgyUseImportedTokenFile(false);
-    this.#cachedTier = null;
-    this.#lastKnownAgyQuota = undefined;
-    this.invalidateCaches();
+    clearIsolatedAgyAuthFiles(this.#agyIsolatedPaths); this.#store.setAgyUseImportedTokenFile(false);
+    this.#cachedTier = null; this.#lastKnownAgyQuota = undefined; this.invalidateCaches();
     const snapshot = await this.getEnginesStatus({ refresh: true });
     return { ...snapshot, status: snapshot.agy };
   }
@@ -312,35 +312,22 @@ export class EngineService {
   }
 
   async importAgyTokens(input: { rawTokens: string; label?: string; skipVerify?: boolean }): Promise<ImportAgyBatchResult> {
-    const res = await importAntigravityTokenBatch(this.agyAccountPool, {
-      ...input, binaryPath: this.resolveAgyBinaryPath(), cwd: this.#workspaceRoot,
-      verifyFn: this.#options.verifyAntigravityTokenFn, browserLogin: this.agyBrowserLogin.getStatus(),
-    });
+    const res = await importAntigravityTokenBatch(this.agyAccountPool, { ...input, binaryPath: this.resolveAgyBinaryPath(), cwd: this.#workspaceRoot, verifyFn: this.#options.verifyAntigravityTokenFn, browserLogin: this.agyBrowserLogin.getStatus() });
     if (res.importedCount > 0) this.invalidateCaches();
     return res;
   }
-
   async importLocalAgyAccounts(input?: { skipVerify?: boolean }): Promise<ImportAgyBatchResult> {
-    const res = await importLocalAntigravityAccounts(this.agyAccountPool, {
-      hostHomeDir: this.resolveHostHomeDir(), binaryPath: this.resolveAgyBinaryPath(), cwd: this.#workspaceRoot,
-      skipVerify: input?.skipVerify, verifyFn: this.#options.verifyAntigravityTokenFn, browserLogin: this.agyBrowserLogin.getStatus(),
-    });
+    const res = await importLocalAntigravityAccounts(this.agyAccountPool, { hostHomeDir: this.resolveHostHomeDir(), binaryPath: this.resolveAgyBinaryPath(), cwd: this.#workspaceRoot, skipVerify: input?.skipVerify, verifyFn: this.#options.verifyAntigravityTokenFn, browserLogin: this.agyBrowserLogin.getStatus() });
     if (res.importedCount > 0) this.invalidateCaches();
     return res;
   }
-
   async startAgyBrowserLogin(input?: { label?: string; timeoutMs?: number }): Promise<AgyBrowserLoginResult> {
-    const res = await this.agyBrowserLogin.startLogin(input);
-    this.invalidateCaches();
-    return res;
+    const res = await this.agyBrowserLogin.startLogin(input); this.invalidateCaches(); return res;
   }
-
   cancelAgyBrowserLogin(): AgyCancelBrowserLoginResult { return this.agyBrowserLogin.cancelLogin(); }
   startAgyHeadlessLogin(input?: { label?: string; timeoutMs?: number }): Promise<AgyHeadlessLoginStartResult> { return this.agyHeadlessLogin.startLogin(input); }
   async completeAgyHeadlessLogin(input: { sessionId?: string; code: string }): Promise<AgyHeadlessLoginCompleteResult> {
-    const res = await this.agyHeadlessLogin.submitCode(input);
-    this.invalidateCaches();
-    return res;
+    const res = await this.agyHeadlessLogin.submitCode(input); this.invalidateCaches(); return res;
   }
   cancelAgyHeadlessLogin(): { cancelled: boolean; snapshot: AntigravityAccountsSnapshot } { return this.agyHeadlessLogin.cancelLogin(); }
   async logoutAgyAccount(id: string): Promise<AgyAccountLogoutResult> {
@@ -356,11 +343,7 @@ export class EngineService {
     return { accountId: id, loggedOut: true, retiredSessions, snapshot: this.getAgyAccountsSnapshot() };
   }
   updateAgyAccount(id: string, patch: UpdateAgyAccountInput): AgyAccountMutationResult { return this.agyAccountPool.updateAccount(id, patch, this.agyBrowserLogin.getStatus()); }
-  deleteAgyAccount(id: string): AgyAccountDeleteResult {
-    const res = this.agyAccountPool.deleteAccount(id, this.agyBrowserLogin.getStatus());
-    this.invalidateCaches();
-    return res;
-  }
+  deleteAgyAccount(id: string): AgyAccountDeleteResult { const res = this.agyAccountPool.deleteAccount(id, this.agyBrowserLogin.getStatus()); this.invalidateCaches(); return res; }
   updateAgyPoolStrategy(strategy: AgyPoolStrategy): AntigravityAccountsSnapshot { return this.agyAccountPool.updatePoolStrategy(strategy, this.agyBrowserLogin.getStatus()); }
   reorderAgyAccounts(orderedIds: readonly string[]): AntigravityAccountsSnapshot { return this.agyAccountPool.reorderAccounts(orderedIds, this.agyBrowserLogin.getStatus()); }
   async refreshAgyAccountUsage(id: string, options?: { force?: boolean; nowMs?: number; skipTierProbeIfKnown?: boolean }): Promise<AgyAccountMutationResult> {
@@ -415,7 +398,7 @@ export class EngineService {
   async deleteAgyApiProvider(id: string): Promise<AgyApiProviderMutationResult> { return this.#agyApiService.deleteWithCatalog(id, () => this.refreshCatalogOnly()); }
   async fetchAgyApiProviderModels(input: AgyApiFetchModelsRequest): Promise<AgyApiFetchModelsResponse> { return this.#agyApiService.fetchModels(input); }
 
-  private async buildCatalogSnapshot(refresh?: boolean): Promise<{ response: ModelsCatalogResponse; subscriptionTier: string | null }> {
+  private async buildCatalogSnapshot(refresh?: boolean): Promise<{ response: ModelsCatalogResponse; subscriptionTier: string | null; deadCatalogDiagnosis?: DeadAgyCatalogDiagnosis }> {
     const cfg = this.#store.getConfig();
     const activeProvider = this.#store.getActiveClaudeProvider();
     const claudeExtraEnv = this.getExtraEnv('claude-code');
@@ -426,21 +409,26 @@ export class EngineService {
       activeProvider, claudeExtraEnv, binaryPath: claudeBin.binaryPath, installed: claudeBin.installed,
       cwd: this.#workspaceRoot, refresh, probeClaudeModelsFn: this.#options.probeClaudeModelsFn, fetchFn: this.#options.fetchFn,
     });
+    const claudeProbeKey = `${claudeBin.binaryPath ?? ''}::${activeProvider?.id ?? ''}::${claudeExtraEnv?.ANTHROPIC_BASE_URL ?? ''}`;
+    const retained = !claudeDisabled && !isCustomClaudeProvider(activeProvider)
+      ? resolveRetainedClaudeDiscovery({ discovered: discoveredClaude, cacheKey: claudeProbeKey, cachedProbe: this.#cachedClaudeProbe, cachedCatalog: this.#catalogCache })
+      : { models: discoveredClaude, nextCached: this.#cachedClaudeProbe };
+    this.#cachedClaudeProbe = retained.nextCached;
     const claudeModels = claudeDisabled ? [] : buildProviderAwareClaudeModels({
       claudeInstalled: claudeBin.installed, customModel: activeProvider?.modelSlots?.defaultModel ?? cfg.claudeOverride?.model,
-      discoveredModels: discoveredClaude, activeProvider, extraEnv: claudeExtraEnv,
+      discoveredModels: retained.models, activeProvider, extraEnv: claudeExtraEnv,
       env: this.#options.binaryOptions?.env, claudeSettingsPath: this.#options.claudeProbePaths?.claudeSettingsPath, homeDir: this.#options.binaryOptions?.homeDir,
     });
+    const agyExtraEnvs = cfg.agyAccounts.length > 0 ? selectAgyCatalogProbeAccounts(cfg.agyAccounts, cfg.activeAgyAccountId).map((a) => buildAgyAccountCliEnv(resolveAccountAgyAuthPaths(this.agyAccountPool.stateDir, a.id).accountDir)) : undefined;
     const reuseAgy = !refresh && this.#cachedAgyProbe && this.#cachedAgyProbe.binaryPath === agyBin.binaryPath ? this.#cachedAgyProbe : undefined;
     const built = await buildModelsCatalog({
-      agyBinaryPath: agyBin.binaryPath, agyInstalled: agyBin.installed, agyExtraEnv: this.getExtraEnv('agy'),
+      agyBinaryPath: agyBin.binaryPath, agyInstalled: agyBin.installed, agyExtraEnv: this.getExtraEnv('agy'), agyExtraEnvs,
       agyDisabledModelIds: cfg.agyDisabledModelIds, agyApiProviders: cfg.agyApiProviders, claudeInstalled: claudeBin.installed, cwd: this.#workspaceRoot,
       probeAgyFn: reuseAgy ? async () => ({ models: reuseAgy.models, agyModes: reuseAgy.agyModes, subscriptionTier: reuseAgy.subscriptionTier }) : this.#options.probeAgyModelsFn,
       claudeModels,
     });
-    if (!reuseAgy) {
-      this.#cachedAgyProbe = { binaryPath: agyBin.binaryPath, models: built.response.models.filter((m) => m.engine === 'agy' && !m.providerId), agyModes: built.response.agyModes, subscriptionTier: built.subscriptionTier };
-    }
+    if (built.deadCatalogDiagnosis) { this.#cachedAgyProbe = undefined; void Promise.resolve(this.#onDeadAgyCatalog?.(built.deadCatalogDiagnosis)).catch(() => {}); }
+    else if (!reuseAgy) { this.#cachedAgyProbe = { binaryPath: agyBin.binaryPath, models: built.response.models.filter((m) => m.engine === 'agy' && !m.providerId), agyModes: built.response.agyModes, subscriptionTier: built.subscriptionTier }; }
     return built;
   }
 
@@ -465,7 +453,7 @@ export class EngineService {
     const epoch = this.#catalogEpoch;
     const probePromise = this.buildCatalogSnapshot(options?.refresh)
       .then((built) => {
-        if (this.#catalogEpoch === epoch) {
+        if (this.#catalogEpoch === epoch && !built.deadCatalogDiagnosis) {
           if (built.subscriptionTier) this.#cachedTier = built.subscriptionTier;
           this.#catalogCache = built.response;
           this.savePersistedCache();
@@ -487,10 +475,10 @@ export class EngineService {
     const bin = resolveEngineBinary('agy', cfg.agyCustomPath, this.#options.binaryOptions);
     const version = await this.probeVersion(bin.binaryPath, bin.installed);
     const nonLoggedOut = cfg.agyAccounts.filter((a) => a.loggedOut !== true);
-    const selectedPoolAccount = nonLoggedOut.length > 0 ? (this.agyAccountPool.selectAccount() ?? nonLoggedOut[0]) : null;
+    const selectedPoolAccount = nonLoggedOut.length > 0 ? (selectAgyCatalogProbeAccounts(nonLoggedOut, cfg.activeAgyAccountId)[0] ?? nonLoggedOut[0]) : null;
     const outcome = await buildAgyRuntimeStatus({
       bin, version, stateDir: this.agyAccountPool.stateDir, isolatedPaths: this.#agyIsolatedPaths,
-      useImportedTokenFile: cfg.agyUseImportedTokenFile, disabledModelIds: cfg.agyDisabledModelIds,
+      useImportedTokenFile: cfg.agyAccounts.length === 0 && cfg.agyUseImportedTokenFile, disabledModelIds: cfg.agyDisabledModelIds,
       selectedPoolAccount, cachedTier: this.#cachedTier, lastKnownQuota: this.#lastKnownAgyQuota,
       probeUsage: options.probeUsage, probeAgyUsageFn: this.#options.probeAgyUsageFn,
     });

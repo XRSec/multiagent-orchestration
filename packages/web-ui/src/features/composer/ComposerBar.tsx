@@ -10,12 +10,7 @@ import { ChevronDown, CornerDownRight, Terminal, X } from 'lucide-react';
 import { Badge, Button, type BadgeTone } from '../../components/ui/index.ts';
 import { resolvePartnerDisplayName } from '../../utils/partnerDisplayName.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import {
-  isTrueMultiMemberGroupChat,
-  type ConversationRecord,
-  type MessageDispatchResult,
-  type ReplyQuoteTarget,
-} from '../../types/index.ts';
+import { isTrueMultiMemberGroupChat, type ConversationRecord, type MessageDispatchResult, type ReplyQuoteTarget } from '../../types/index.ts';
 import { PermissionModePopover, useDismissiblePopover } from '../home/HeroToolbarPopovers.tsx';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, UnifiedModelSelector } from '../model-selector/index.ts';
 import { useComposerRuntimeSlot, useThreadRuntime } from './useComposerRuntimeSlot.ts';
@@ -35,21 +30,12 @@ import { MentionPicker } from './MentionPicker.tsx';
 import { PendingOutboundTray } from './PendingOutboundTray.tsx';
 import { PermissionFeedbackBanner } from './PermissionFeedbackBanner.tsx';
 import { SlashCommandPalette } from './SlashCommandPalette.tsx';
+import { doesHarnessSupportSteer, resolveFooterSendControls } from './steerCapabilityGate.ts';
 import {
-  doesHarnessSupportSteer,
-  resolveFooterSendControls,
-} from './steerCapabilityGate.ts';
-import {
-  filterVisibleComposerDispatches,
-  formatDispatchBadgeLabel,
-  resolveConversationLeadHarness,
-  resolveConversationPermissionMode,
+  filterVisibleComposerDispatches, formatDispatchBadgeLabel, resolveConversationLeadHarness, resolveConversationPermissionMode,
 } from './composerModel.ts';
-import {
-  isMobileTouchComposerRuntime,
-  resolveComposerEnterKeyHint,
-  resolveComposerPlaceholder,
-} from './mobileEnterPolicy.ts';
+import { isMobileTouchComposerRuntime, resolveComposerEnterKeyHint, resolveComposerPlaceholder } from './mobileEnterPolicy.ts';
+import { useMobileReadingComposer } from './useMobileReadingComposer.ts';
 import { useComposerState } from './useComposerState.ts';
 import { useSlashCommandController } from './useSlashCommandController.ts';
 import './composer.css';
@@ -62,12 +48,7 @@ export interface ComposerBarProps {
   placeholder?: string;
 }
 
-const DISPATCH_TONE: Record<MessageDispatchResult['action'], BadgeTone> = {
-  woken: 'ok',
-  steered: 'thinking',
-  queued: 'warn',
-  skipped: 'neutral',
-};
+const DISPATCH_TONE: Record<MessageDispatchResult['action'], BadgeTone> = { woken: 'ok', steered: 'thinking', queued: 'warn', skipped: 'neutral' };
 
 function ReplyQuoteBanner({ target, onClear }: { target: ReplyQuoteTarget; onClear: () => void }) {
   const { t } = useTranslation('composer');
@@ -105,7 +86,7 @@ function ComposerPermissionPill({ conversation }: { conversation: ConversationRe
   const close = useCallback(() => setOpen(false), []);
   useDismissiblePopover(open ? 'permission' : null, slotRef, close);
 
-  const leadMember = conversation.members[0];
+  const leadMember = conversation.members.find((m) => m.role === 'lead') ?? conversation.members[0];
   const leadPartner = leadMember ? partners.find((p) => p.partnerId === leadMember.partnerId) : undefined;
   const currentPermissionMode = resolveConversationPermissionMode(conversation, leadPartner);
   const PermIcon = PERMISSION_MODE_ICONS[currentPermissionMode];
@@ -196,20 +177,34 @@ function showRuntimeSelector(conversation: ConversationRecord | undefined, threa
   return Boolean(conversation && (threadId || !compact));
 }
 
+function buildFooterSendHandlers(
+  state: ReturnType<typeof useComposerState>,
+  isEditMode: boolean,
+  steerAllowed: boolean,
+  gateMode: ReturnType<typeof resolveFooterSendControls>['gateMode'],
+) {
+  return {
+    onSelectDeliveryMode: isEditMode ? undefined : (m: 'steer' | 'queue') => state.setDeliveryMode(gateMode(m)),
+    onSendWithMode: isEditMode ? undefined : (m: 'steer' | 'queue') => void state.handleSendWithMode(gateMode(m)),
+    onInterruptAndSend: isEditMode ? undefined : () => void state.handleInterruptAndSend(),
+    onSend: () => void (state.deliveryMode === 'steer' && !steerAllowed ? state.handleSendWithMode('queue') : state.handleSend()),
+    onStop: () => void state.handleAbortAllRunning(),
+  };
+}
+
 function ComposerFooter({ conversation, threadId, leadHarness, compact, canSend, supportsSteer, state }: ComposerFooterProps) {
   const { t } = useTranslation('composer');
-
   const isRunning = state.runningTurns.length > 0;
   const isQueueEdit = Boolean(state.queueEditTarget);
   const isMessageEdit = Boolean(state.messageEditTarget);
-  const isEditMode = isQueueEdit || isMessageEdit;
   const { effectiveMode, steerAllowed, sendLabel, gateMode } = resolveFooterSendControls({
     draftText: state.draft, runningTurns: state.runningTurns, supportsSteer, requestedMode: state.deliveryMode,
     canSend, isQueueEdit, isMessageEdit, messageEditSubmitting: Boolean(state.messageEditTarget?.submitting),
   });
+  const handlers = buildFooterSendHandlers(state, isQueueEdit || isMessageEdit, steerAllowed, gateMode);
 
   return (
-    <div className="mbot-composer-footer">
+    <div className="mbot-composer-footer" data-running={isRunning ? 'true' : undefined}>
       <ComposerMetaRow conversation={conversation} compact={compact || Boolean(threadId)} state={state} />
       <div className="mbot-composer-actions">
         {showRuntimeSelector(conversation, threadId, compact) ? (
@@ -218,15 +213,37 @@ function ComposerFooter({ conversation, threadId, leadHarness, compact, canSend,
         <ComposerSendButton
           canSend={canSend} sending={state.sending} isRunning={isRunning} aborting={state.abortingIds.length > 0}
           sendLabel={sendLabel} stopLabel={t('sendButton.stopRunningPartners')} engine={leadHarness} deliveryMode={effectiveMode}
-          onSelectDeliveryMode={isEditMode ? undefined : (m) => state.setDeliveryMode(gateMode(m))}
-          onSendWithMode={isEditMode ? undefined : (m) => void state.handleSendWithMode(gateMode(m))}
-          onInterruptAndSend={isEditMode ? undefined : () => void state.handleInterruptAndSend()}
-          onSend={() => void (state.deliveryMode === 'steer' && !steerAllowed ? state.handleSendWithMode('queue') : state.handleSend())}
-          onStop={() => void state.handleAbortAllRunning()}
+          {...handlers}
         />
       </div>
     </div>
   );
+}
+
+type ConvTitleEntry = Pick<ConversationRecord, 'id' | 'title'>;
+
+function areConvTitlesEqual(cached: readonly ConvTitleEntry[], next: readonly ConversationRecord[]): boolean {
+  if (cached.length !== next.length) return false;
+  let orderedMatch = true;
+  for (let i = 0; i < cached.length; i += 1) {
+    if (cached[i].id !== next[i].id || cached[i].title !== next[i].title) { orderedMatch = false; break; }
+  }
+  if (orderedMatch) return true;
+  const byId = new Map(cached.map((item) => [item.id, item.title]));
+  if (byId.size !== next.length) return false;
+  for (const item of next) {
+    if (byId.get(item.id) !== item.title) return false;
+  }
+  return true;
+}
+
+function useConversationTitleEntries(): readonly ConvTitleEntry[] {
+  const cacheRef = useRef<readonly ConvTitleEntry[]>([]);
+  return useDaemonStore((s) => {
+    if (areConvTitlesEqual(cacheRef.current, s.conversations)) return cacheRef.current;
+    cacheRef.current = s.conversations.map((c) => ({ id: c.id, title: c.title }));
+    return cacheRef.current;
+  });
 }
 
 function ComposerInputField({
@@ -243,7 +260,7 @@ function ComposerInputField({
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }) {
   const { t } = useTranslation('composer');
-  const conversations = useDaemonStore((s) => s.conversations);
+  const conversations = useConversationTitleEntries();
   return (
     <ComposerRichEditor
       ref={state.textareaRef}
@@ -274,6 +291,7 @@ interface ComposerSurfaceProps {
   compact: boolean;
   placeholder: string;
   enterKeyHint?: 'enter';
+  slashOpen: boolean;
   slashNotice: string | null;
   onDismissSlashNotice: () => void;
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
@@ -342,8 +360,31 @@ function ComposerEditBannerSlot({ state, hasText }: { state: ReturnType<typeof u
   return null;
 }
 
+function AskComposerStatusBanner({ state }: { state: ReturnType<typeof useComposerState> }) {
+  const { t } = useTranslation('composer');
+  if (!state.activePendingAskTicket || state.queueEditTarget || state.messageEditTarget) return null;
+  if (state.isAskDraftHeld) {
+    return (
+      <div className="mbot-message-edit-banner" role="status" data-testid="ask-typing-guard-banner">
+        <div className="mbot-message-edit-banner__row">
+          <span className="mbot-message-edit-banner__label">{t('askDock.typingGuardHeldNotice', { partner: state.activePendingAskPartnerName })}</span>
+          <Button size="xs" variant="ghost" data-testid="ask-release-hold-btn" onClick={state.releaseAskDraftHold}>{t('askDock.releaseHoldBtn')}</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mbot-message-edit-banner" role="status" data-testid="ask-capture-banner">
+      <div className="mbot-message-edit-banner__row">
+        <span className="mbot-message-edit-banner__label">{t('askDock.composerCaptureBanner', { partner: state.activePendingAskPartnerName })}</span>
+      </div>
+    </div>
+  );
+}
+
 function ComposerSurface(p: ComposerSurfaceProps) {
   const { state, compact } = p;
+  const { collapsed, boxProps } = useMobileReadingComposer(p);
   const partners = useDaemonStore((s) => s.partners);
   const threadHarness = useThreadRuntime(p.conversationId, p.threadId)?.harness;
   const leadHarness = threadHarness ?? resolveConversationLeadHarness(p.conversation, partners);
@@ -352,11 +393,13 @@ function ComposerSurface(p: ComposerSurfaceProps) {
   const canSend = resolveComposerCanSend(state, hasText);
   const boxClass = compact ? 'mbot-composer-box mbot-composer-box--compact' : 'mbot-composer-box';
   return (
-    <div className={boxClass} onDragOver={state.imageAttachments.handleDragOver} onDrop={state.imageAttachments.handleDrop}>
+    <div {...boxProps} className={collapsed ? `${boxClass} mbot-composer-box--mobile-collapsed` : boxClass}
+      data-mobile-collapsed={collapsed ? 'true' : undefined} onDragOver={state.imageAttachments.handleDragOver} onDrop={state.imageAttachments.handleDrop}>
       <ComposerEditBannerSlot state={state} hasText={hasText} />
+      <AskComposerStatusBanner state={state} />
       <PermissionFeedbackBanner
-        ticket={state.activePendingPermission}
-        partnerName={state.activePendingPermissionPartnerName}
+        ticket={state.activePendingStandardPermission}
+        partnerName={state.activePendingStandardPermissionPartnerName}
         declineOnSend={state.declinePermissionOnSend}
         onToggleDeclineOnSend={state.setDeclinePermissionOnSend}
       />
@@ -369,7 +412,11 @@ function ComposerSurface(p: ComposerSurfaceProps) {
         onDismissError={state.imageAttachments.clearError}
       />
       <ComposerLinkRefStrip />
-      <ComposerInputField state={state} compact={compact} placeholder={p.placeholder} enterKeyHint={p.enterKeyHint} onKeyDown={p.onKeyDown} />
+      <div className="mbot-composer-editor-slot">
+        <div className="mbot-composer-editor-slot__inner">
+          <ComposerInputField state={state} compact={compact} placeholder={p.placeholder} enterKeyHint={p.enterKeyHint} onKeyDown={p.onKeyDown} />
+        </div>
+      </div>
       <ComposerNoticeBanner slashNotice={p.slashNotice} sendError={state.sendError} onDismissSlashNotice={p.onDismissSlashNotice} onDismissSendError={state.dismissError} />
       <ComposerFooter conversation={p.conversation} threadId={p.threadId} leadHarness={leadHarness} compact={compact} canSend={canSend} supportsSteer={supportsSteer} state={state} />
     </div>
@@ -382,10 +429,12 @@ export function ComposerBar({
   compact = false,
   placeholder,
 }: ComposerBarProps) {
-  useTranslation('composer');
   const isMobileTouch = isMobileTouchComposerRuntime();
-  const resolvedPlaceholder = resolveComposerPlaceholder(placeholder, isMobileTouch);
   const state = useComposerState({ conversationId, threadId, compact });
+  const { t } = useTranslation('composer');
+  const resolvedPlaceholder = !placeholder && state.askCaptureActive
+    ? t('askDock.composerCapturePlaceholder', { partner: state.activePendingAskPartnerName })
+    : resolveComposerPlaceholder(placeholder, isMobileTouch);
   const slash = useSlashCommandController(conversationId, threadId, state);
   const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId) ?? null);
   if (Boolean(conversation?.archivedAt)) {
@@ -408,7 +457,7 @@ export function ComposerBar({
       <ComposerQueuePanel conversationId={conversationId} threadId={threadId} compact={compact} />
       <PendingOutboundTray conversationId={conversationId} threadId={threadId} compact={compact} />
       <ComposerAskQuestionDock conversationId={conversationId} threadId={threadId} compact={compact} />
-      <ComposerSurface conversationId={conversationId} threadId={threadId} conversation={conversation ?? undefined} state={state} compact={compact} placeholder={resolvedPlaceholder} enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
+      <ComposerSurface slashOpen={slash.paletteOpen} conversationId={conversationId} threadId={threadId} conversation={conversation ?? undefined} state={state} compact={compact} placeholder={resolvedPlaceholder} enterKeyHint={resolveComposerEnterKeyHint(isMobileTouch)} slashNotice={slash.slashNotice} onDismissSlashNotice={slash.dismissSlashNotice} onKeyDown={slash.handleKeyDown} />
     </div>
   );
 }

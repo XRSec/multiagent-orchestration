@@ -4,6 +4,9 @@
  * Exports/Usage: Export normalizeRoutineModelOverride, resolveRoutineDestination, and ResolvedRoutineDestination.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge/contracts, ../contracts.ts, and ../db/*.
  */
+import { CURATOR, parseMemoryCurationScope } from './memory-curation-scope.ts';
+import { resolveHarnessForModel } from '../engines/model-harness-router.ts';
+import type { WorkbenchSettings } from '../contracts-settings.ts';
 import { randomUUID } from 'node:crypto';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type {
@@ -130,7 +133,7 @@ function createDedicatedRoutineConversation(params: {
       },
     ],
     distillMode: 'off',
-    meta: { origin: 'routine', initiatorId: params.routine.id },
+    meta: routineMeta(params.routine.id),
     runtimeConfig,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -141,6 +144,11 @@ function createDedicatedRoutineConversation(params: {
   });
   params.runtimeStore.upsert(params.routine.id, { autoConversationId: created.id, updatedAt: nowIso });
   return { conversation: created, routine: { ...params.routine, autoConversationId: created.id } };
+}
+
+function retainedSetting<T>(value: T | null | undefined, clear: boolean, previous?: T): T | undefined {
+  if (clear && value == null) return undefined;
+  return value ?? previous;
 }
 
 function syncReusedPersistentRuntimeConfig(params: {
@@ -154,8 +162,8 @@ function syncReusedPersistentRuntimeConfig(params: {
   const prev = params.store.getConversationRuntimeConfig(params.conversationId);
   if (!params.isAutoOwned && !params.normalizedModel && !params.routine.effortLevel) return;
   const nowIso = new Date().toISOString();
-  const nextModel = params.normalizedModel ?? (params.isAutoOwned && params.routine.modelOverride === null ? undefined : prev?.modelOverride);
-  const nextEffort = params.routine.effortLevel ?? (params.isAutoOwned && params.routine.effortLevel === null ? undefined : prev?.effortLevel);
+  const nextModel = retainedSetting(params.normalizedModel, params.isAutoOwned && params.routine.modelOverride === null, prev?.modelOverride);
+  const nextEffort = retainedSetting(params.routine.effortLevel, params.isAutoOwned && params.routine.effortLevel === null, prev?.effortLevel);
   const { modelOverride: _prevModel, effortLevel: _prevEffort, ...rest } = prev ?? {};
   const next: ConversationRuntimeConfig = {
     ...rest,
@@ -167,8 +175,99 @@ function syncReusedPersistentRuntimeConfig(params: {
   params.store.upsertConversationRuntimeConfig(params.conversationId, next);
 }
 
+function findActiveEpochHarness(
+  store: DaemonSqliteStore,
+  conversationId: string,
+  partnerId: string,
+  threadId: string | null,
+): HarnessId | undefined {
+  try {
+    const row = (threadId
+      ? store.db
+          .prepare(
+            "SELECT harness FROM session_epochs WHERE conversation_id = ? AND partner_id = ? AND thread_id = ? AND status = 'active' AND context_tokens > 0 ORDER BY epoch_no DESC LIMIT 1",
+          )
+          .get(conversationId, partnerId, threadId)
+      : store.db
+          .prepare(
+            "SELECT harness FROM session_epochs WHERE conversation_id = ? AND partner_id = ? AND (thread_id IS NULL OR thread_id = '') AND status = 'active' AND context_tokens > 0 ORDER BY epoch_no DESC LIMIT 1",
+          )
+          .get(conversationId, partnerId)) as { harness?: string | null } | undefined;
+    return row?.harness === 'agy' || row?.harness === 'claude-code' ? row.harness : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveActiveGroupLeadHarness(
+  store: DaemonSqliteStore,
+  sessionPool: PartnerSessionPool,
+  conv: ConversationRecord,
+  partnerId: string,
+  threadId: string | null,
+): HarnessId | undefined {
+  if (conv.kind !== 'group') return undefined;
+  const live = sessionPool
+    .listConversationSessions(conv.id)
+    .find((s) => s.partnerId === partnerId && (s.threadId ?? null) === threadId);
+  if (live) return live.harness;
+  const activeEpochHarness = findActiveEpochHarness(store, conv.id, partnerId, threadId);
+  if (activeEpochHarness) return activeEpochHarness;
+  const persisted = store.getPartnerScopeSession(conv.id, threadId, partnerId);
+  if (persisted?.externalSessionId) return persisted.harness;
+  return undefined;
+}
+
+function findSameEngineRouteModel(
+  sessionPool: PartnerSessionPool,
+  normalizedModel: string,
+  targetHarness: HarnessId,
+): string | null {
+  if (!isSmartRouteModelId(normalizedModel)) return null;
+  const routeId = normalizedModel.slice('route:'.length).trim();
+  const route = sessionPool.smartRouteStore.listRoutes().find((r) => r.id === routeId);
+  if (!route) return null;
+  const isAvailable = sessionPool.routeSourceAvailabilityCheck;
+  for (const source of route.sources) {
+    if (source.engine !== targetHarness) continue;
+    if (isAvailable && !isAvailable(source)) continue;
+    return source.providerId ? `${source.providerId}:${source.modelId}` : source.modelId;
+  }
+  return null;
+}
+
+function resolveProtectedGroupBoundExecution(params: {
+  store: DaemonSqliteStore;
+  sessionPool: PartnerSessionPool;
+  conv: ConversationRecord;
+  routine: RoutineRecord;
+  effectiveHarness: HarnessId;
+  normalizedModel: string | null;
+}): { effectiveHarness: HarnessId; normalizedModel: string | null; skipRuntimeOverride: boolean } {
+  const { conv, routine, store, sessionPool } = params;
+  if (conv.kind !== 'group') {
+    return { effectiveHarness: params.effectiveHarness, normalizedModel: params.normalizedModel, skipRuntimeOverride: false };
+  }
+  const activeHarness = resolveActiveGroupLeadHarness(store, sessionPool, conv, routine.partnerId, routine.threadId ?? null);
+  if (params.normalizedModel === null) {
+    const memberHarness = conv.members.find((m) => m.partnerId === routine.partnerId)?.harness;
+    const inherited = activeHarness ?? conv.runtimeConfig?.harness ?? memberHarness ?? params.effectiveHarness;
+    return { effectiveHarness: inherited, normalizedModel: null, skipRuntimeOverride: false };
+  }
+  if (!activeHarness || activeHarness === params.effectiveHarness) {
+    return { effectiveHarness: params.effectiveHarness, normalizedModel: params.normalizedModel, skipRuntimeOverride: false };
+  }
+  // Protect active group lead epochs from cross-engine hijacking by heterogeneous bound routines.
+  const sameEngineModel = findSameEngineRouteModel(sessionPool, params.normalizedModel, activeHarness);
+  if (sameEngineModel) {
+    return { effectiveHarness: activeHarness, normalizedModel: sameEngineModel, skipRuntimeOverride: false };
+  }
+  return { effectiveHarness: activeHarness, normalizedModel: null, skipRuntimeOverride: true };
+}
+
 function resolveBoundDestination(params: {
   store: DaemonSqliteStore;
+  sessionPool: PartnerSessionPool;
   routine: RoutineRecord;
   workspaceRoot?: string;
   effectiveHarness: HarnessId;
@@ -180,13 +279,17 @@ function resolveBoundDestination(params: {
     return { kind: 'missing_bound', routine: params.routine };
   }
   const cwd = resolveBaseRoutineCwd(params.routine, conv.cwd, params.workspaceRoot);
+  const protectedExec = resolveProtectedGroupBoundExecution({
+    store: params.store, sessionPool: params.sessionPool, conv,
+    routine: params.routine, effectiveHarness: params.effectiveHarness, normalizedModel: params.normalizedModel,
+  });
   let cleanupRuntimeConfig: (() => void) | undefined;
-  if (params.normalizedModel !== null || params.routine.effortLevel != null) {
+  if (!protectedExec.skipRuntimeOverride && (protectedExec.normalizedModel !== null || params.routine.effortLevel != null)) {
     const prevCfg = params.store.getConversationRuntimeConfig(conv.id);
     params.store.upsertConversationRuntimeConfig(conv.id, {
       ...(prevCfg ?? {}),
-      harness: params.effectiveHarness,
-      ...(params.normalizedModel ? { modelOverride: params.normalizedModel } : {}),
+      harness: protectedExec.effectiveHarness,
+      ...(protectedExec.normalizedModel ? { modelOverride: protectedExec.normalizedModel } : {}),
       ...(params.routine.effortLevel ? { effortLevel: params.routine.effortLevel } : {}),
       updatedAt: new Date().toISOString(),
     });
@@ -201,10 +304,16 @@ function resolveBoundDestination(params: {
     conversationId: conv.id,
     threadId: params.routine.threadId,
     cwd,
-    normalizedModel: params.normalizedModel,
-    effectiveHarness: params.effectiveHarness,
+    normalizedModel: protectedExec.normalizedModel,
+    effectiveHarness: protectedExec.effectiveHarness,
     cleanupRuntimeConfig,
   };
+}
+
+function activeConversation(store: DaemonSqliteStore, id?: string | null) {
+  const key = id?.trim();
+  const conversation = key ? store.getConversation(key) : undefined;
+  return conversation?.trashedAt === null ? conversation : undefined;
 }
 
 function resolvePersistentDestination(params: {
@@ -217,21 +326,10 @@ function resolvePersistentDestination(params: {
   normalizedModel: string | null;
 }): ResolvedRoutineDestination {
   const autoId = params.routine.autoConversationId?.trim();
-  const autoConv = autoId ? params.store.getConversation(autoId) : undefined;
-  const activeAuto = autoConv && autoConv.trashedAt === null ? autoConv : undefined;
-  const boundId = params.routine.conversationId.trim();
-  const boundConv = !activeAuto && boundId ? params.store.getConversation(boundId) : undefined;
-  const reusable = activeAuto ?? (boundConv && boundConv.trashedAt === null ? boundConv : undefined);
+  const reusable = activeConversation(params.store, autoId) ?? activeConversation(params.store, params.routine.conversationId);
   if (reusable) {
     const isAutoOwned = Boolean(autoId && reusable.id === autoId);
-    syncReusedPersistentRuntimeConfig({
-      store: params.store,
-      conversationId: reusable.id,
-      isAutoOwned,
-      routine: params.routine,
-      effectiveHarness: params.effectiveHarness,
-      normalizedModel: params.normalizedModel,
-    });
+    syncReusedPersistentRuntimeConfig({ ...params, conversationId: reusable.id, isAutoOwned });
     return {
       kind: 'ready',
       routine: params.routine,
@@ -264,7 +362,44 @@ function resolvePersistentDestination(params: {
   };
 }
 
+function routineMeta(id: string) {
+  const curationScope = parseMemoryCurationScope(id);
+  return { origin: 'routine' as const, initiatorId: id, ...(curationScope ? { ephemeral: true, curationScope } : {}) };
+}
+
+type Defaults = Pick<
+  WorkbenchSettings,
+  'defaultHarness' | 'defaultStartupModel' | 'defaultAuxModel' | 'defaultMemoryCurationModel'
+>;
+function resolveCurationCandidate(model: string, pool: PartnerSessionPool, fallback: HarnessId, explicit: boolean) {
+  const routes = pool.smartRouteStore.listRoutes();
+  const available = pool.routeSourceAvailabilityCheck;
+  if (isSmartRouteModelId(model)) {
+    const target = resolveSmartRouteTarget(model, routes, undefined, available);
+    if (target) return target.engine;
+    return explicit ? fallback : undefined;
+  }
+  const catalog = pool.engineService?.getCachedModelsCatalog()?.models;
+  if (!explicit && catalog?.length && !catalog.some(entry => entry.id === model)) return;
+  const engine = resolveHarnessForModel(model, fallback, catalog, fallback, routes, available);
+  if (!explicit && available?.({ engine, modelId: model }) === false) return;
+  return engine;
+}
+
+export function resolveCurationModel(routine: RoutineRecord, pool: PartnerSessionPool, settings?: Defaults) {
+  const fallback = settings?.defaultHarness ?? routine.harness;
+  const explicit = normalizeRoutineModelOverride(routine.modelOverride);
+  for (const raw of [explicit, settings?.defaultMemoryCurationModel, settings?.defaultAuxModel, settings?.defaultStartupModel]) {
+    const normalizedModel = normalizeRoutineModelOverride(raw);
+    if (!normalizedModel) continue;
+    const effectiveHarness = resolveCurationCandidate(normalizedModel, pool, fallback, Boolean(explicit));
+    if (effectiveHarness) return { normalizedModel, effectiveHarness };
+  }
+  return { normalizedModel: null, effectiveHarness: fallback };
+}
+
 export function resolveRoutineDestination(params: {
+  settings?: Defaults;
   store: DaemonSqliteStore;
   runtimeStore: RoutineRuntimeStore;
   sessionPool: PartnerSessionPool;
@@ -273,30 +408,17 @@ export function resolveRoutineDestination(params: {
   workspaceRoot?: string;
   startedAt: Date;
 }): ResolvedRoutineDestination {
-  const runMode = resolveRoutineRunMode(params.routine);
-  const normalizedModel = normalizeRoutineModelOverride(params.routine.modelOverride);
-  const effectiveHarness = resolveRoutineExecutionHarness(params.routine, normalizedModel, params.sessionPool);
+  const scope = parseMemoryCurationScope(params.routine.id);
+  if (Boolean(scope) !== (params.routine.partnerId === CURATOR)) throw new Error('[CURATION_SCOPE_FORBIDDEN] Invalid executor.');
+  const runMode = scope ? 'fresh' : resolveRoutineRunMode(params.routine);
+  const model = normalizeRoutineModelOverride(params.routine.modelOverride);
+  const { normalizedModel, effectiveHarness } = scope
+    ? resolveCurationModel(params.routine, params.sessionPool, params.settings)
+    : { normalizedModel: model, effectiveHarness: resolveRoutineExecutionHarness(params.routine, model, params.sessionPool) };
 
-  if (runMode === 'bound') {
-    return resolveBoundDestination({
-      store: params.store,
-      routine: params.routine,
-      workspaceRoot: params.workspaceRoot,
-      effectiveHarness,
-      normalizedModel,
-    });
-  }
-  if (runMode === 'persistent') {
-    return resolvePersistentDestination({
-      store: params.store,
-      runtimeStore: params.runtimeStore,
-      emitStreamEvent: params.emitStreamEvent,
-      routine: params.routine,
-      workspaceRoot: params.workspaceRoot,
-      effectiveHarness,
-      normalizedModel,
-    });
-  }
+  const destination = { ...params, effectiveHarness, normalizedModel };
+  if (runMode === 'bound') return resolveBoundDestination(destination);
+  if (runMode === 'persistent') return resolvePersistentDestination(destination);
   const cwd = resolveBaseRoutineCwd(params.routine, undefined, params.workspaceRoot);
   const created = createDedicatedRoutineConversation({
     store: params.store,

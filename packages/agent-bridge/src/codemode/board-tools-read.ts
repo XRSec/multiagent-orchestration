@@ -4,8 +4,15 @@
  * Exports/Usage: Export T34 board read/affairs types, projectBoardPayload, applyInMemoryAffairPatches, getInMemoryAffairsSnapshot, and createBoardReadAndAffairsTools.
  * Prerequisites: Node >= 22.18.0 (node:crypto, erasableSyntaxOnly & verbatimModuleSyntax TS).
  */
-import crypto from 'node:crypto';
 import path from 'node:path';
+import {
+  applyInMemoryAffairPatches,
+  getInMemoryAffairsSnapshot,
+  patchAffairsWithNonConflictingRetry,
+} from './board-patch-retry.ts';
+import { assertPlainObjectInput, guardBoardAffairsPatchInput } from './input-guards.ts';
+
+export { applyInMemoryAffairPatches, getInMemoryAffairsSnapshot };
 
 export const BOARD_CROSS_CWD_FORBIDDEN_CODE = '[BOARD_CROSS_CWD_FORBIDDEN]';
 
@@ -184,147 +191,6 @@ export function projectBoardPayload(
   return applyProjectionPaths(included, options?.excludeFields, (acc, segs) => omitPath(acc, segs, 0));
 }
 
-export function getInMemoryAffairsSnapshot(
-  store: ReadonlyMap<string, ReadonlyMap<string, InMemoryAffairRecord>>,
-  conversationId: string,
-): Record<string, InMemoryAffairRecord[]> {
-  const records = [...(store.get(conversationId)?.values() ?? [])];
-  return {
-    done: records.filter((r) => r.status === 'done'),
-    inProgress: records.filter((r) => r.status === 'in_progress'),
-    awaitingVerify: records.filter((r) => r.status === 'awaiting_verify'),
-    todo: records.filter((r) => r.status === 'todo'),
-    dropped: records.filter((r) => r.status === 'dropped'),
-  };
-}
-
-function resolveAffairStatus(patch: BoardAffairPatchInput, existing?: InMemoryAffairRecord): BoardAffairStatus {
-  if (patch.action === 'DONE') return 'done';
-  if (patch.action === 'DROP') return 'dropped';
-  return patch.status ?? existing?.status ?? 'todo';
-}
-
-function pickPatchVal<T>(next: T | undefined, prev: T | undefined, fallback: T): T {
-  return next !== undefined ? next : (prev !== undefined ? prev : fallback);
-}
-
-const LEAD_OWNED_FIELDS = ['status', 'stage', 'assignee', 'workflowRunId', 'verdict'] as const;
-
-function assertRevisionMatch(key: string, patch: BoardAffairPatchInput, existing?: InMemoryAffairRecord): void {
-  if (!existing || patch.expectedRevision === undefined) return;
-  if (patch.expectedRevision !== existing.revision) {
-    throw new Error(`[REVISION_CONFLICT] Affair "${key}" expected revision ${patch.expectedRevision}, actual ${existing.revision}`);
-  }
-}
-
-function assertWorkerPatchAllowed(patch: BoardAffairPatchInput): void {
-  if (patch.actorRole !== 'worker') return;
-  if (patch.verdict === 'passed' || patch.status === 'done' || patch.action === 'DONE') {
-    throw new Error('[AFFAIR_ROLE_FORBIDDEN] Worker cannot set status="done" or verdict="passed"');
-  }
-}
-
-function touchesLeadOwnedField(patch: BoardAffairPatchInput): boolean {
-  if (patch.action === 'DONE' || patch.action === 'DROP') return true;
-  return LEAD_OWNED_FIELDS.some((field) => patch[field] !== undefined);
-}
-
-function assertCompanionPatchAllowed(patch: BoardAffairPatchInput, existing?: InMemoryAffairRecord): void {
-  if (patch.actorRole !== 'companion') return;
-  const active = existing?.status === 'in_progress' || existing?.status === 'awaiting_verify';
-  if (active && touchesLeadOwnedField(patch)) {
-    throw new Error('[AFFAIR_ROLE_FORBIDDEN] Companion cannot overwrite active Lead-owned affair fields');
-  }
-}
-
-function assertAffairPatchAllowed(key: string, patch: BoardAffairPatchInput, existing?: InMemoryAffairRecord): void {
-  assertRevisionMatch(key, patch, existing);
-  assertWorkerPatchAllowed(patch);
-  assertCompanionPatchAllowed(patch, existing);
-}
-
-function toDeliverableRecord(input: BoardAffairDeliverableInput, actorRole: BoardAffairActorRole | undefined, now: string): BoardAffairDeliverable {
-  return {
-    actorId: input.actorId?.trim() || actorRole || 'worker',
-    ...(input.runId ? { runId: input.runId } : {}),
-    summary: input.summary,
-    files: [...(input.files ?? [])],
-    checks: [...(input.checks ?? [])],
-    ...(input.unresolvedRisks ? { unresolvedRisks: [...input.unresolvedRisks] } : {}),
-    recordedAt: input.recordedAt ?? now,
-  };
-}
-
-function toEvidenceRecord(input: BoardAffairEvidenceInput, actorRole: BoardAffairActorRole | undefined, now: string): BoardAffairEvidence {
-  return {
-    verifierId: input.verifierId?.trim() || actorRole || 'verifier',
-    verdict: input.verdict,
-    summary: input.summary,
-    checks: [...(input.checks ?? [])],
-    ...(input.failedCriteria ? { failedCriteria: [...input.failedCriteria] } : {}),
-    recordedAt: input.recordedAt ?? now,
-  };
-}
-
-function cloneArrayField<T>(next: readonly T[] | undefined, prev: readonly T[] | undefined): readonly T[] {
-  return [...(next ?? prev ?? [])];
-}
-
-function resolveAffairTitle(patch: BoardAffairPatchInput, existing: InMemoryAffairRecord | undefined, key: string): string {
-  const trimmed = patch.title?.trim();
-  return trimmed || existing?.title || key;
-}
-
-function resolveAffairVerdict(patch: BoardAffairPatchInput, existing?: InMemoryAffairRecord): BoardAffairVerdict {
-  return patch.verdict ?? patch.evidence?.verdict ?? existing?.verdict ?? 'pending';
-}
-
-function buildNextAffairRecord(
-  conversationId: string, key: string, patch: BoardAffairPatchInput, existing: InMemoryAffairRecord | undefined, now: string,
-): InMemoryAffairRecord {
-  const deliverables = [...(existing?.deliverables ?? [])];
-  if (patch.deliverable) deliverables.push(toDeliverableRecord(patch.deliverable, patch.actorRole, now));
-  const evidence = [...(existing?.evidence ?? [])];
-  if (patch.evidence) evidence.push(toEvidenceRecord(patch.evidence, patch.actorRole, now));
-  return {
-    id: existing?.id ?? `aff_${crypto.randomUUID()}`, conversationId, affairKey: key,
-    status: resolveAffairStatus(patch, existing), title: resolveAffairTitle(patch, existing, key),
-    outcome: pickPatchVal(patch.outcome, existing?.outcome, null), owner: pickPatchVal(patch.owner, existing?.owner, null),
-    assignee: pickPatchVal(patch.assignee, existing?.assignee, null),
-    workflowRunId: pickPatchVal(patch.workflowRunId, existing?.workflowRunId, null),
-    stage: pickPatchVal(patch.stage, existing?.stage, null),
-    dependsOn: cloneArrayField(patch.dependsOn, existing?.dependsOn),
-    fromEntries: cloneArrayField(patch.fromEntries, existing?.fromEntries),
-    files: cloneArrayField(patch.files, existing?.files),
-    verdict: resolveAffairVerdict(patch, existing),
-    revision: (existing?.revision ?? 0) + 1, deliverables, evidence, createdAt: existing?.createdAt ?? now, updatedAt: now,
-  };
-}
-
-function applySingleAffairPatch(convMap: Map<string, InMemoryAffairRecord>, conversationId: string, patch: BoardAffairPatchInput, now: string): boolean {
-  const key = patch.affairKey?.trim() || `affair-${convMap.size + 1}`;
-  const existing = convMap.get(key);
-  if (patch.action !== 'ADD' && !existing) return false;
-  assertAffairPatchAllowed(key, patch, existing);
-  convMap.set(key, buildNextAffairRecord(conversationId, key, patch, existing, now));
-  return true;
-}
-
-export function applyInMemoryAffairPatches(
-  store: Map<string, Map<string, InMemoryAffairRecord>>,
-  conversationId: string,
-  patches: readonly BoardAffairPatchInput[],
-): { affairs: Record<string, unknown>; applied: number } {
-  const convMap = store.get(conversationId) ?? new Map<string, InMemoryAffairRecord>();
-  store.set(conversationId, convMap);
-  const now = new Date().toISOString();
-  let applied = 0;
-  for (const patch of patches) {
-    if (applySingleAffairPatch(convMap, conversationId, patch, now)) applied += 1;
-  }
-  return { affairs: getInMemoryAffairsSnapshot(store, conversationId), applied };
-}
-
 function validateAffairPatches(patches: unknown): readonly BoardAffairPatchInput[] {
   if (!Array.isArray(patches) || patches.length === 0 || patches.length > MAX_PATCH_BATCH) {
     throw new Error(`board_affairs_patch requires a non-empty "patches" array (<= ${MAX_PATCH_BATCH}).`);
@@ -440,6 +306,7 @@ async function executeBoardRead(
   options: CreateBoardToolsOptions | undefined,
   input: BoardReadInput,
 ): Promise<Record<string, unknown>> {
+  assertPlainObjectInput('board_read', input, { allowUndefined: true });
   if (!blackboard) throw new Error('Group Blackboard reader is not configured for this session.');
   const access = resolveReadAccess(conversationId, blackboard, options);
   await enforcePreReadCwdGuard(access, blackboard, input);
@@ -456,6 +323,7 @@ async function executeBoardAffairsPatch(
   input: BoardAffairsPatchCallInput,
 ): Promise<{ affairs: Record<string, unknown>; applied: number }> {
   if (!blackboard) throw new Error('Group Blackboard reader is not configured for this session.');
+  guardBoardAffairsPatchInput(input);
   const patches = validateAffairPatches(input?.patches);
   const targetConvId = input.conversationId?.trim() || conversationId;
   const fallbackAuth = firstDefined(options?.isMbotControlAuthorized, options?.accessContext?.isMbotControlAuthorized, blackboard.isMbotControlAuthorized);
@@ -466,7 +334,11 @@ async function executeBoardAffairsPatch(
   if (typeof blackboard.patchAffairs !== 'function') {
     throw new Error('Group Blackboard reader does not support "patchAffairs" in this session.');
   }
-  return blackboard.patchAffairs(targetConvId, patches);
+  return patchAffairsWithNonConflictingRetry(
+    { readFiltered: blackboard.readFiltered?.bind(blackboard), patchAffairs: blackboard.patchAffairs.bind(blackboard) },
+    targetConvId,
+    patches,
+  );
 }
 
 export function createBoardReadAndAffairsTools(

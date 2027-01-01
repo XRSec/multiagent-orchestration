@@ -6,14 +6,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  inferAgyModelTierFromModelId, isAgyPlanExecuteModel, resolvePartnerRuntimeAgyDir, syncAgyAgentFilesModelTier,
-  type DaemonSessionSupervisor, type PartnerOrchestrationHub, type SessionRunnerBrokerClient,
-} from '@multiagent/agent-bridge';
-import type {
-  CompiledPartnerArtifact, HarnessId, HarnessSessionHandle, ModelTier, OpenPartnerSessionRequest,
-  PermissionPolicy, SessionLeasePolicy, SessionRuntimeConfigPatch,
-} from '@multiagent/agent-bridge/contracts';
+import { inferAgyModelTierFromModelId, isAgyPlanExecuteModel, resolvePartnerRuntimeAgyDir, syncAgyAgentFilesModelTier, type DaemonSessionSupervisor, type PartnerOrchestrationHub, type SessionRunnerBrokerClient } from '@multiagent/agent-bridge';
+import type { CompiledPartnerArtifact, HarnessId, HarnessSessionHandle, ModelTier, OpenPartnerSessionRequest, PermissionPolicy, SessionLeasePolicy, SessionRuntimeConfigPatch } from '@multiagent/agent-bridge/contracts';
 import type { GroupBlackboardStore } from '../blackboard/index.ts';
 import type { ConversationRuntimeConfig, DaemonStopOptions, PartnerScopeSessionRecord, RegisteredPartnerRecord } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
@@ -24,23 +18,13 @@ import { resolveEffectiveRouteConvConfig } from './conversation-runtime-helpers.
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
 import type { PartnerRegistryManager } from './partner-registry.ts';
 import type { RuntimeMcpHost } from './runtime-mcp-host.ts';
-import {
-  clearPersistedScopeExternalSession, emitTurnErrorAndPersist, settleScopeHandoffs,
-  type ChatMessageAppender, type EnsureScopeSessionInput, type PooledScopeSession, type StreamEmitter, type TurnRouteAttemptState,
-} from './scope-turn-handler.ts';
-import type { TurnWaiter } from './turn-trajectory.ts';
-import {
-  clearPersistedStickyAgyBinding,
-  isPooledAgyAccountCompatibleWithModel,
-  shouldReusePersistedExternalSession,
-} from './agy-sticky-binding.ts';
-import {
-  buildScopeSessionRequest, injectRuntimeMcpGrant, resolveScopeCwd, type PartnerLeaseDecision,
-} from './session-lease-helper.ts';
+import { clearPersistedScopeExternalSession, type EnsureScopeSessionInput, type PooledScopeSession, type StreamEmitter } from './scope-turn-handler.ts';
+import { clearPersistedStickyAgyBinding, isPooledAgyAccountCompatibleWithModel, shouldReusePersistedExternalSession } from './agy-sticky-binding.ts';
+import { buildScopeSessionRequest, injectRuntimeMcpGrant, resolveScopeCwd, type PartnerLeaseDecision } from './session-lease-helper.ts';
 import { canReuseCachedScopeSession, prepareScopeSessionReselection } from './scope-session-reselection.ts';
 import { mergePrimaryCliTakeoverEnv } from './cli-takeover-shim.ts';
-import { reanchorQueuedMessagesOnDelivery, refreshReanchoredSnapshots } from './queued-delivery-reanchor.ts';
-import { applyProjectRuntimeToSessionBuild } from '../projects/project-runtime-context.ts';
+import { applyPendingClaudeForkFallback, clearPendingClaudeFork } from './claude-fork-resume-fallback.ts';
+import { applyProjectRuntimeToSessionBuild, resolveRuntimeExtraDirsForConversation } from '../projects/project-runtime-context.ts';
 
 export interface ScopeIdleMeta { lastActivityAt: number; turnGeneration: number; }
 
@@ -74,10 +58,7 @@ function isIdleCandidate(pooled: PooledScopeSession) {
 }
 
 export function collectPrimaryIdleCandidates(deps: {
-  sessions: Iterable<PooledScopeSession>;
-  idleMeta: ReadonlyMap<string, ScopeIdleMeta>;
-  store: DaemonSqliteStore;
-  nowMs: number;
+  sessions: Iterable<PooledScopeSession>; idleMeta: ReadonlyMap<string, ScopeIdleMeta>; store: DaemonSqliteStore; nowMs: number;
 }): PrimaryIdleCandidate[] {
   const candidates: PrimaryIdleCandidate[] = [];
   for (const pooled of deps.sessions) {
@@ -87,16 +68,9 @@ export function collectPrimaryIdleCandidates(deps: {
     const persisted = deps.store.getPartnerScopeSession(pooled.conversationId, pooled.threadId, pooled.partnerId);
     const externalSessionId = pooled.handle.externalSessionId ?? persisted?.externalSessionId ?? null;
     candidates.push({
-      scopeKey: pooled.scopeKey,
-      conversationId: pooled.conversationId,
-      threadId: pooled.threadId,
-      partnerId: pooled.partnerId,
-      harness: pooled.harness,
-      daemonSessionId: pooled.handle.sessionId,
-      externalSessionId,
-      lastActivityAt,
-      idleMs: Math.max(0, deps.nowMs - lastActivityAt),
-      turnGeneration: meta?.turnGeneration ?? 0,
+      scopeKey: pooled.scopeKey, conversationId: pooled.conversationId, threadId: pooled.threadId, partnerId: pooled.partnerId,
+      harness: pooled.harness, daemonSessionId: pooled.handle.sessionId, externalSessionId, lastActivityAt,
+      idleMs: Math.max(0, deps.nowMs - lastActivityAt), turnGeneration: meta?.turnGeneration ?? 0,
     });
   }
   return candidates;
@@ -121,12 +95,9 @@ export async function closeIdleScopeSessionIfStillIdle(deps: {
 }
 
 export async function openScopeSessionWithResumeFallback(deps: {
-  harness: HarnessId;
-  buildRequest: (resumeExternalSessionId: string | undefined) => OpenPartnerSessionRequest;
+  harness: HarnessId; buildRequest: (resumeExternalSessionId: string | undefined) => OpenPartnerSessionRequest;
   openHandle: (harness: HarnessId, request: OpenPartnerSessionRequest) => Promise<HarnessSessionHandle>;
-  resumeExternalSessionId?: string;
-  allowFallbackOnFailure?: boolean;
-  onStaleResumeCleared?: () => void;
+  resumeExternalSessionId?: string; allowFallbackOnFailure?: boolean; onStaleResumeCleared?: () => void;
 }): Promise<HarnessSessionHandle> {
   try {
     return await deps.openHandle(deps.harness, deps.buildRequest(deps.resumeExternalSessionId));
@@ -169,7 +140,7 @@ async function applyConfigPatchToPooledSession(
 ): Promise<void> {
   const { reset, mismatch, agyIncompatible } = shouldResetPooledSessionOnPatch(pooled, deps);
   if (reset) {
-    if (mismatch || isPooledSessionIdle(pooled)) await deps.closeScopeSession(scopeKey);
+    if (isPooledSessionIdle(pooled)) await deps.closeScopeSession(scopeKey);
     if (agyIncompatible && deps.store) {
       clearPersistedStickyAgyBinding(deps.store, pooled.conversationId, pooled.partnerId, pooled.harness, pooled.threadId);
     }
@@ -261,6 +232,9 @@ async function bindMcpAndOpenScopeHandle(
   const partnerDir = [deps.registry.partnersRootDir, deps.registry.statePartnersDir]
     .map((r) => path.join(r, deps.input.partnerId))
     .find((d) => fs.existsSync(path.join(d, 'manifest.json')));
+  const conv = deps.store.getConversation?.(deps.input.conversationId);
+  const stateDir = deps.registry.statePartnersDir ? path.dirname(deps.registry.statePartnersDir) : undefined;
+  const extraDirs = resolveRuntimeExtraDirsForConversation(deps.store, conv, stateDir);
   const { token: runtimeMcpToken, grant } = await deps.runtimeMcpHost.bindSession({
     partnerId: deps.input.partnerId,
     conversationId: deps.input.conversationId,
@@ -268,28 +242,32 @@ async function bindMcpAndOpenScopeHandle(
     workspaceRoot: deps.effectiveCwd,
     snapshot: deps.syncedArtifact.snapshot,
     partnerDir,
+    ...(extraDirs.length > 0 ? { extraDirs } : {}),
   });
   const artifact = injectRuntimeMcpGrant(deps.syncedArtifact, grant);
   const { persistedResumeId, resumeExternalSessionId } = scopeResumeIds(deps, forceFresh);
-  const effConv = resolveEffectiveRouteConvConfig(deps.effectiveConvConfig, deps.routeEffortLevel);
-  const conv = deps.store.getConversation?.(deps.input.conversationId);
-  const runtimeProject = applyProjectRuntimeToSessionBuild({
-    store: deps.store, conv, artifact,
-    stateDir: deps.registry.statePartnersDir ? path.dirname(deps.registry.statePartnersDir) : undefined,
+  const forkResolved = applyPendingClaudeForkFallback({
+    store: deps.store, input: deps.input, resumeExternalSessionId,
+    cwd: deps.effectiveCwd, forceFresh, claudeConfigDir: deps.extraEnv?.CLAUDE_CONFIG_DIR,
   });
+  const effConv = resolveEffectiveRouteConvConfig(deps.effectiveConvConfig, deps.routeEffortLevel);
+  const runtimeProject = applyProjectRuntimeToSessionBuild({ store: deps.store, conv, artifact, stateDir });
   const handle = await openScopeSessionWithResumeFallback({
     harness: deps.input.harness,
-    resumeExternalSessionId,
+    resumeExternalSessionId: forkResolved.resumeExternalSessionId,
     allowFallbackOnFailure: Boolean(persistedResumeId),
     openHandle: deps.openHandle,
-    onStaleResumeCleared: () =>
-      clearPersistedScopeExternalSession(deps.store, deps.input.conversationId, deps.input.partnerId, deps.input.harness, deps.input.threadId),
+    onStaleResumeCleared: () => {
+      clearPersistedScopeExternalSession(deps.store, deps.input.conversationId, deps.input.partnerId, deps.input.harness, deps.input.threadId);
+      clearPendingClaudeFork(deps.store, deps.input.conversationId);
+    },
     buildRequest: (resId) =>
       buildScopeSessionRequest({
-        input: deps.input, artifact: runtimeProject.artifact, launchSpec: deps.launchSpec, resumeExternalSessionId: resId,
+        input: forkResolved.input, artifact: runtimeProject.artifact, launchSpec: deps.launchSpec, resumeExternalSessionId: resId,
         permissionPolicy: deps.permissionPolicy, convConfig: effConv, partnerRecord: deps.partnerRecord,
         binaryPathOverride: deps.binaryPathOverride, extraEnv: deps.extraEnv,
-        geminiDir: deps.geminiDir, appDataDir: deps.appDataDir, sessionName: conv?.title?.trim() || undefined, conversationMeta: runtimeProject.conversationMeta,
+        geminiDir: deps.geminiDir, appDataDir: deps.appDataDir, sessionName: conv?.title?.trim() || undefined,
+        conversation: conv, conversationMeta: runtimeProject.conversationMeta,
       }),
   });
   return { handle, runtimeMcpToken, runtimeEpochSha256: artifact.snapshot.runtimeEpochSha256 };
@@ -297,6 +275,34 @@ async function bindMcpAndOpenScopeHandle(
 
 const releasedAgySessions = new WeakSet<PooledScopeSession>();
 const agyLeaseReleasers = new WeakMap<PooledScopeSession, () => void>();
+const pooledNetworkFingerprints = new WeakMap<PooledScopeSession, string>();
+
+export function bindPooledNetworkFingerprint(pooled: PooledScopeSession, fingerprint: string): void {
+  if (pooled.harness === 'claude-code') pooledNetworkFingerprints.set(pooled, fingerprint);
+}
+
+export function hasPooledClaudeNetworkChanged(pooled: PooledScopeSession, currentFingerprint: string): boolean {
+  if (pooled.harness !== 'claude-code') return false;
+  const handle = pooled.handle as { hasNetworkChanged?: () => boolean };
+  if (typeof handle.hasNetworkChanged === 'function' && handle.hasNetworkChanged()) return true;
+  const recorded = pooledNetworkFingerprints.get(pooled);
+  return recorded !== undefined && recorded !== currentFingerprint;
+}
+
+export async function releaseIdleClaudeSessionsOnNetworkChange(deps: {
+  sessions: ReadonlyMap<string, PooledScopeSession>;
+  currentFingerprint: string;
+  closeScopeSession: (scopeKey: string) => Promise<void>;
+}): Promise<number> {
+  let released = 0;
+  for (const [scopeKey, pooled] of [...deps.sessions.entries()]) {
+    if (pooled.harness !== 'claude-code' || !isPooledSessionIdle(pooled)) continue;
+    if (!hasPooledClaudeNetworkChanged(pooled, deps.currentFingerprint)) continue;
+    await deps.closeScopeSession(scopeKey);
+    released += 1;
+  }
+  return released;
+}
 
 export function bindPooledAgyLease(pooled: PooledScopeSession, releaseFn?: () => void): void {
   if (releaseFn) agyLeaseReleasers.set(pooled, releaseFn);
@@ -316,44 +322,69 @@ export function releasePooledAgyLease(pooled: PooledScopeSession, engineService?
   }
 }
 
+function cancelOrphanedSessionTickets(store: DaemonSqliteStore | undefined, emitStreamEvent: StreamEmitter | undefined, sessionIds: readonly string[], conversationId?: string): void {
+  if (!store || sessionIds.length === 0) return;
+  const targetIds = new Set(sessionIds);
+  const nowIso = new Date().toISOString();
+  for (const t of store.listPendingPermissionTickets(conversationId)) {
+    if (!targetIds.has(t.daemonSessionId)) continue;
+    const resolved = store.resolvePermissionTicket(t.requestId, { status: 'cancelled', resolvedAt: nowIso });
+    emitStreamEvent?.({ conversationId: resolved.conversationId, threadId: resolved.threadId, timestamp: nowIso, payload: { type: 'permission_ticket', ticket: resolved } });
+  }
+}
+
 export async function disposePooledSession(deps: {
   scopeKey: string; sessions: Map<string, PooledScopeSession>; idleMeta: Map<string, ScopeIdleMeta>;
   daemonIdToScopeKey: Map<string, string>; runtimeMcpHost: RuntimeMcpHost; isBrokerBacked: boolean;
-  daemon: DaemonSessionSupervisor; engineService?: EngineService;
+  daemon: DaemonSessionSupervisor; engineService?: EngineService; store?: DaemonSqliteStore; emitStreamEvent?: StreamEmitter;
 }): Promise<void> {
   const pooled = deps.sessions.get(deps.scopeKey);
   if (!pooled) return;
   deps.sessions.delete(deps.scopeKey);
   deps.idleMeta.delete(deps.scopeKey);
   deps.daemonIdToScopeKey.delete(pooled.handle.sessionId);
-  pooled.unsubscribe();
   releasePooledAgyLease(pooled, deps.engineService);
-  if (pooled.runtimeMcpToken) await deps.runtimeMcpHost.unbindSession(pooled.runtimeMcpToken);
-  if (deps.isBrokerBacked) await pooled.handle.close();
-  else await deps.daemon.closeSession(pooled.handle.sessionId);
+  try {
+    if (pooled.runtimeMcpToken) await deps.runtimeMcpHost.unbindSession(pooled.runtimeMcpToken);
+    if (deps.isBrokerBacked) await pooled.handle.close();
+    else await deps.daemon.closeSession(pooled.handle.sessionId);
+  } finally {
+    pooled.unsubscribe();
+    cancelOrphanedSessionTickets(deps.store, deps.emitStreamEvent, [pooled.handle.sessionId], pooled.conversationId);
+  }
 }
 
 export async function disposeAllPooledSessions(deps: {
   sessions: Map<string, PooledScopeSession>; idleMeta: Map<string, ScopeIdleMeta>;
   daemonIdToScopeKey: Map<string, string>; runtimeMcpHost: RuntimeMcpHost;
   brokerClient?: SessionRunnerBrokerClient; daemon: DaemonSessionSupervisor;
-  engineService?: EngineService; options?: DaemonStopOptions;
+  engineService?: EngineService; options?: DaemonStopOptions; store?: DaemonSqliteStore; emitStreamEvent?: StreamEmitter;
 }): Promise<{ clearedBroker: boolean }> {
-  for (const pooled of deps.sessions.values()) {
-    pooled.unsubscribe();
-    releasePooledAgyLease(pooled, deps.engineService);
-  }
+  const pooledList = [...deps.sessions.values()];
+  for (const pooled of pooledList) releasePooledAgyLease(pooled, deps.engineService);
   deps.sessions.clear();
   deps.idleMeta.clear();
   deps.daemonIdToScopeKey.clear();
   await deps.runtimeMcpHost.close();
   if (deps.brokerClient) {
-    if (deps.options?.killSessions === true) await deps.brokerClient.shutdownBroker({ killSessions: true });
-    else await deps.brokerClient.closeClientOnly();
+    if (deps.options?.killSessions === true) {
+      try { await deps.brokerClient.shutdownBroker({ killSessions: true }); }
+      finally {
+        for (const p of pooledList) p.unsubscribe();
+        cancelOrphanedSessionTickets(deps.store, deps.emitStreamEvent, pooledList.map((p) => p.handle.sessionId));
+      }
+    } else {
+      for (const p of pooledList) p.unsubscribe();
+      await deps.brokerClient.closeClientOnly();
+    }
     return { clearedBroker: true };
   }
-  if (deps.options?.killSessions === true || deps.options?.shutdownSessions !== false) {
-    await deps.daemon.shutdownAll();
+  const willShutdown = deps.options?.killSessions === true || deps.options?.shutdownSessions !== false;
+  if (!willShutdown) { for (const p of pooledList) p.unsubscribe(); return { clearedBroker: false }; }
+  try { await deps.daemon.shutdownAll(); }
+  finally {
+    for (const p of pooledList) p.unsubscribe();
+    cancelOrphanedSessionTickets(deps.store, deps.emitStreamEvent, pooledList.map((p) => p.handle.sessionId));
   }
   return { clearedBroker: false };
 }
@@ -392,45 +423,10 @@ export async function openAndPersistScopeSession(
   }
 }
 
-export function runDrainedQueuedTurn(deps: {
-  pooled: PooledScopeSession;
-  formattedText: string;
-  attachments: readonly import('@multiagent/agent-bridge/contracts').ImageAttachment[] | undefined;
-  meta: { handoffId?: string; waiters: TurnWaiter[]; routeState?: TurnRouteAttemptState } | undefined;
-  queuedMessageId?: string;
-  store: DaemonSqliteStore;
-  emitStreamEvent: StreamEmitter;
-  appendChatMessage: ChatMessageAppender;
-  startBackgroundTurn: (
-    pooled: PooledScopeSession, text: string, handoffIds: string[], waiters: TurnWaiter[],
-    attachments?: readonly import('@multiagent/agent-bridge/contracts').ImageAttachment[],
-    routeState?: TurnRouteAttemptState, attemptedAgyAccounts?: ReadonlySet<string>,
-  ) => void;
-}): void {
-  const { pooled, meta } = deps;
-  const { handoffId, waiters = [], routeState } = meta ?? {};
-  pooled.draining = false;
-  if (pooled.handle.getState().state === 'closed') {
-    const msg = 'Session closed before queued turn ran.';
-    emitTurnErrorAndPersist({ emitStreamEvent: deps.emitStreamEvent, appendChatMessage: deps.appendChatMessage, target: pooled, code: 'SESSION_CLOSED', message: msg });
-    if (handoffId) settleScopeHandoffs(deps.store, deps.emitStreamEvent, [handoffId], 'failed', msg);
-    for (const w of waiters) w.reject(new Error(msg));
-    return;
-  }
-  if (deps.queuedMessageId) {
-    const reanchored = reanchorQueuedMessagesOnDelivery({ store: deps.store, emitStreamEvent: deps.emitStreamEvent, messageIds: [deps.queuedMessageId] });
-    if (reanchored.length > 0) void refreshReanchoredSnapshots(deps.store, reanchored);
-  }
-  if (handoffId) {
-    const updated = deps.store.updateTaskHandoff(handoffId, { status: 'running' });
-    deps.emitStreamEvent({ conversationId: pooled.conversationId, threadId: pooled.threadId, payload: { type: 'handoff_updated', handoff: updated } });
-  }
-  deps.startBackgroundTurn(pooled, deps.formattedText, handoffId ? [handoffId] : [], waiters, deps.attachments, routeState);
-}
-
 export interface EnsureOrOpenScopeDeps {
   rollover?: import('./epoch-rollover-runtime.ts').EpochRolloverRuntime;
   input: EnsureScopeSessionInput; scopeKey: string; sessions: ReadonlyMap<string, PooledScopeSession>;
+  bypassDrainingCheck?: boolean;
   activeRouteTargets: Map<string, { routeModelId: string; target: ResolvedSmartRouteTarget }>;
   smartRouteStore: SmartRouteStore; registry: PartnerRegistryManager; runtimeMcpHost: RuntimeMcpHost;
   blackboardStore: GroupBlackboardStore; store: DaemonSqliteStore; engineService?: EngineService; enforceClaudeAvailability?: boolean;
@@ -440,17 +436,26 @@ export interface EnsureOrOpenScopeDeps {
   openHandle: (harness: HarnessId, request: OpenPartnerSessionRequest) => Promise<HarnessSessionHandle>;
   closeScopeSession: (scopeKey: string) => Promise<void>;
   registerPooledSession: (session: Omit<PooledScopeSession, 'unsubscribe'>, afterSeq?: number, releaseAgyLease?: () => void) => PooledScopeSession;
+  networkFingerprint?: string;
+}
+
+function isCachedScopeBusy(cached: PooledScopeSession | undefined, bypassDrainingCheck?: boolean): boolean {
+  if (!cached) return false;
+  if (bypassDrainingCheck) return cached.activeTurn !== null || cached.handle.getState().state === 'running';
+  return !isPooledSessionIdle(cached);
 }
 
 export async function ensureOrOpenScopeSession(deps: EnsureOrOpenScopeDeps): Promise<PooledScopeSession> {
   const { input, scopeKey } = deps;
   const effectiveCwd = resolveScopeCwd(input.cwd);
   const cached = deps.sessions.get(scopeKey);
+  if (cached && isCachedScopeBusy(cached, deps.bypassDrainingCheck)) return cached;
   const forceFreshInput = Boolean(input.forceFresh || input.dispatchLaunch?.permissionMode || input.launchOverride?.forceFresh);
   const persisted = deps.store.getPartnerScopeSession(input.conversationId, input.threadId, input.partnerId);
   const prepared = await prepareScopeSessionReselection({ deps, effectiveCwd, cached, persisted, forceFreshInput });
   const { lease, effectiveForceFresh, stickyAccountInvalidated, resolved } = prepared;
-  if (canReuseCachedScopeSession(cached, effectiveForceFresh, resolved.providerId, resolved.agyAccountId, resolved.effectiveModel, lease, stickyAccountInvalidated)) {
+  const networkChanged = Boolean(cached && deps.networkFingerprint !== undefined && hasPooledClaudeNetworkChanged(cached, deps.networkFingerprint));
+  if (!networkChanged && canReuseCachedScopeSession(cached, effectiveForceFresh, resolved.providerId, resolved.agyAccountId, resolved.effectiveModel, lease, stickyAccountInvalidated)) {
     return cached;
   }
   if (cached) await deps.closeScopeSession(scopeKey);

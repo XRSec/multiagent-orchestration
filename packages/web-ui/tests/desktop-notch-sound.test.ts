@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { i18n } from '../src/i18n/index.ts';
 import type { NotificationKind } from '../src/types/index.ts';
 import {
   DEFAULT_DESKTOP_DAEMON_URL,
@@ -452,6 +453,84 @@ describe('desktopNotchRecentSync formatting, projection, and store sync', () => 
     ]);
     assert.deepEqual(buildNotchRecentConversations(state, 0, nowMs), []);
     assert.deepEqual(buildNotchRecentConversations(state, -2, nowMs), []);
+  });
+
+  it('lights up running indicator for active managedHarnessesByConv and clears when settled', () => {
+    const nowMs = new Date(2026, 11, 11, 15, 30, 0).getTime();
+    const recentIso = new Date(2026, 11, 11, 15, 29, 40).toISOString();
+    const baseState: NotchRecentSourceState = {
+      activeConversationId: 'c1',
+      partners: [],
+      conversations: [
+        { id: 'c1', title: 'Subagent Conv', createdAt: recentIso, updatedAt: recentIso },
+        { id: 'c2', title: 'Pending Subagent', createdAt: recentIso, updatedAt: recentIso },
+      ],
+      activeTurnsByScope: {},
+      permissionsByConv: { c2: [{ status: 'pending' }] },
+      managedHarnessesByConv: {
+        c1: [{ status: 'completed' }, { status: 'running' }],
+        c2: [{ status: 'running' }],
+      },
+    };
+
+    const runningItems = buildNotchRecentConversations(baseState, MAX_NOTCH_RECENT_ITEMS, nowMs);
+    assert.deepEqual(runningItems, [
+      { id: 'c1', title: 'Subagent Conv', subtitle: i18n.t('workspace:utils.running'), running: true, active: true },
+      { id: 'c2', title: 'Pending Subagent', subtitle: i18n.t('workspace:utils.pendingConfirm'), running: true, active: false },
+    ]);
+
+    const settledItems = buildNotchRecentConversations(
+      {
+        ...baseState,
+        permissionsByConv: {},
+        managedHarnessesByConv: {
+          c1: [{ status: 'completed' }, { status: 'failed' }, { status: 'aborted' }],
+        },
+      },
+      MAX_NOTCH_RECENT_ITEMS,
+      nowMs,
+    );
+    assert.equal(settledItems[0]?.running, false);
+    assert.equal(settledItems[0]?.subtitle, formatNotchTimeLabel(recentIso, nowMs));
+    assert.equal(settledItems[1]?.running, false);
+  });
+
+  it('lights up running indicator for running, queued, and steered handoffsByConv only', () => {
+    const nowMs = new Date(2026, 11, 11, 15, 30, 0).getTime();
+    const recentIso = new Date(2026, 11, 11, 15, 29, 40).toISOString();
+    const items = buildNotchRecentConversations(
+      {
+        activeConversationId: null,
+        partners: [],
+        conversations: [
+          { id: 'c-run', title: 'Running Handoff', createdAt: recentIso, updatedAt: recentIso },
+          { id: 'c-queue', title: 'Queued Handoff', createdAt: recentIso, updatedAt: recentIso },
+          { id: 'c-steer', title: 'Steered Handoff', createdAt: recentIso, updatedAt: recentIso },
+          { id: 'c-done', title: 'Settled Handoff', createdAt: recentIso, updatedAt: recentIso },
+        ],
+        activeTurnsByScope: {},
+        permissionsByConv: {},
+        handoffsByConv: {
+          'c-run': [{ status: 'running' }],
+          'c-queue': [{ status: 'queued' }],
+          'c-steer': [{ status: 'steered' }],
+          'c-done': [{ status: 'completed' }, { status: 'failed' }, { status: 'cancelled' }],
+        },
+      },
+      MAX_NOTCH_RECENT_ITEMS,
+      nowMs,
+    );
+
+    const runningLabel = i18n.t('workspace:utils.running');
+    assert.deepEqual(
+      items.map((item) => ({ id: item.id, running: item.running, subtitle: item.subtitle })),
+      [
+        { id: 'c-run', running: true, subtitle: runningLabel },
+        { id: 'c-queue', running: true, subtitle: runningLabel },
+        { id: 'c-steer', running: true, subtitle: runningLabel },
+        { id: 'c-done', running: false, subtitle: formatNotchTimeLabel(recentIso, nowMs) },
+      ],
+    );
   });
 
   it('installs signature-deduped Desktop sync, skips Web, and cleans up idempotently', () => {

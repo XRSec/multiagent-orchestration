@@ -1,36 +1,63 @@
 /**
- * Purpose: Loopback/embedded HTTP JSON-RPC Meta-MCP server ("mbot-runtime") exposing only the static codemode tool.
- * Context: Compute-Lease runtime gateway that never emits notifications/tools/list_changed and runs isolated codemode.
- * Exports/Usage: Export MbotRuntimeMcpServer, DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS, CODEMODE_TOOL_DESCRIPTOR, MbotRuntimeMcpServerOptions, MbotRuntimeHttpRequestOptions, MissingSessionResolver.
+ * Purpose: Loopback/embedded HTTP JSON-RPC Meta-MCP server ("mbot-runtime") exposing only the static mbot_codemode tool.
+ * Context: Compute-Lease runtime gateway that never emits notifications/tools/list_changed and runs isolated mbot_codemode scripts.
+ * Exports/Usage: Export MbotRuntimeMcpServer, MBOT_RUNTIME_TOOL_NAME, MBOT_CODEMODE_TOOL_DESCRIPTOR, CODEMODE_TOOL_DESCRIPTOR, DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS, and request/session types.
  * Prerequisites: Node >= 22.18.0 (node:http, node:crypto, erasableSyntaxOnly TS), ./sandbox.ts, and ./tools-api.ts.
  */
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type net from 'node:net';
 import { executeCodemode } from './sandbox.ts';
-import type { CodemodeToolsApi } from './tools-api.ts';
+import type { CurationTools } from './curation-tools.ts';
+import {
+  MAX_MCP_CALL_TIMEOUT_MS,
+  runWithRenewableCodemodeDeadline,
+} from './mcp-progress-timeout.ts';
+import {
+  normalizeMcpToolArguments,
+  parseJsonWithSafe64BitInts,
+} from './mcp-json-args.ts';
+import type { CodemodeToolsApi as GeneralTools } from './tools-api.ts';
 
 const PROTOCOL_VERSION = '2025-11-25';
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const ALLOWED_METHODS = 'POST, DELETE';
+type CodemodeToolsApi = GeneralTools | CurationTools;
 export const DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS = 65_000;
+export const MBOT_RUNTIME_TOOL_NAME = 'mbot_codemode';
 
-export const CODEMODE_TOOL_DESCRIPTOR = {
-  name: 'codemode',
-  description:
-    'Execute restricted JavaScript in an isolated sandbox with session-bound tools.* APIs (skills, allowlisted MCP tools, schema introspection: describe_tools({ names? }), Group Blackboard read/write: board_read, board_affairs_patch, board_page, board_search, board_raw, board_digests, board_digest_upsert, board_digest_patch, board_compact, peer_activity, workflow runtime: workflow_activate, workflow_advance, workflow_control, group dispatch & bidirectional worker/partner comms + single-repo verify mutex: dispatch_job, manage_job, ask_lead, reply_lead, answer_worker, acquire_verify_lock, release_verify_lock, direct peer-to-peer & DM<->Group cross-domain collaboration: list_peers, send_to_peer, dispatch_cross_conversation, Broker-managed child harnesses: spawn_harness, wait_harness, list_harnesses, read_harness, steer_harness, abort_harness, scoped read-only CLI inspection: run_readonly_cmd, and partner-authorized MBot control: mbot_list_partners, mbot_get_partner, mbot_upsert_partner, mbot_delete_partner, mbot_get_settings, mbot_update_settings, mbot_list_smart_routes, mbot_dispatch_conversation, mbot_get_status, mbot_get_workflow, mbot_upsert_workflow, mbot_delete_workflow). board_read({ preset: \'worker_brief\' | \'verifier_audit\' | \'affairs_only\' | \'distiller\' | \'compact\' | \'full\', conversationId?, cwd?, fields?, excludeFields? }) allows same-cwd cross-session reads and restricts cross-cwd reads to @default/mbot-control ([BOARD_CROSS_CWD_FORBIDDEN]); preset=\'affairs_only\' returns bucketed { affairs: { inProgress, awaitingVerify, todo } } without done/dropped (pass fields: [\'affairs.done\'] or preset: \'full\' for history). board_affairs_patch({ conversationId?, patches: [{ action: \'ADD\'|\'UPDATE\'|\'DONE\'|\'DROP\', affairKey?, status?: \'todo\'|\'in_progress\'|\'awaiting_verify\'|\'done\'|\'dropped\', title?, outcome?, expectedRevision?, actorRole? }] }); board_digest_upsert({ scopeType?: \'global\'|\'workspace\'|\'group\', keyId?, prefix?: \'G\'|\'W\'|\'S\'|\'U\', workspaceRoot?, content }); board_digest_patch({ patches: [{ op: \'ADD\'|\'SUPERSEDE\'|\'REVOKE\', scopeType?, keyId?, prefix?, targetKeyId?, newKeyId?, workspaceRoot?, content? }] }); board_digests({ workspaceRoot?, scopeType?, status?: \'active\'|\'superseded\'|\'revoked\'|\'all\', includeGlobal?, includeWorkspace? }); describe_tools({ names? }) returns exact JSON parameter schemas for any tools.* method. workflow_advance({ stageId, status, verdict?, evidenceSummary?, failedCriteria? }) supports orthogonal verification verdicts. dispatch_job({ target, delivery?, mode?, writePaths?, title, brief, affairKey?, harness?, model? }) supports non-blocking subagent/partner delegation with path-lease conflict arbitration; manage_job({ action, jobId?, brief?, text?, writePaths? }) manages queued/active jobs; ask_lead/reply_lead/answer_worker enable worker/partner↔lead dialogue; acquire_verify_lock/release_verify_lock serialize full-repo verification per cwd; list_peers/send_to_peer/dispatch_cross_conversation enable direct partner-to-partner dialogue and depth-guarded DM↔Group cross-domain orchestration. tools.mbot_* requires mbot-control authorization (never exposes secrets or permission approval; throws [MBOT_CONTROL_FORBIDDEN] when unauthorized). wait_harness defaults to a 45_000ms chunked wait and is idempotent/re-entrant across daemon restarts (re-call wait_harness({ runIds }) on transient disconnect; never re-spawn). spawn_harness({ ..., providerId?, routeId?, accountId?, affairKey?, notifyOnComplete? }) supports explicit provider disambiguation, Smart Route selection, AGY account pinning, affair binding, and non-blocking Spawn-and-Wake completion delivery into the parent partner durable queue.',
+export const MBOT_CODEMODE_TOOL_DESCRIPTOR = {
+  name: MBOT_RUNTIME_TOOL_NAME,
+  description: [
+    'Execute restricted JavaScript in an isolated MBot runtime sandbox with session-bound tools.* APIs (use `return` or `console.log` to return output):',
+    '[Discovery & Skills] list_skills() -> { skills }, load_skill({ id?, name?, resourcePath? }) -> { id, resourcePath, skillRoot, filePath, content }, read_skill({ id?, name?, resourcePath? }), search_tools({ query?, namespace? }) -> { tools }, describe_namespace({ namespace }) -> { namespace, transport, tools }, call_mcp({ server, tool, args?, arguments? }), describe_tools({ names? }) -> { tools: [...] } (returns exact JSON parameter schemas and return shapes for any tools.* method).',
+    '[Blackboard] board_read({ preset?: \'worker_brief\' | \'verifier_audit\' | \'affairs_only\' | \'distiller\' | \'compact\' | \'full\', conversationId?, cwd?, fields?, excludeFields?, entryLimit? }) allows same-cwd cross-session reads and restricts cross-cwd reads to @default/mbot-control ([BOARD_CROSS_CWD_FORBIDDEN]); preset=\'affairs_only\' returns bucketed object { affairs: { inProgress, awaitingVerify, todo } } (not an array) without done/dropped (pass fields: [\'affairs.done\'] or preset: \'full\' for history). board_affairs_patch({ conversationId?, patches: [{ action: \'ADD\'|\'UPDATE\'|\'DONE\'|\'DROP\', affairKey?, status?: \'todo\'|\'in_progress\'|\'awaiting_verify\'|\'done\'|\'dropped\', title?, outcome?, owner?, assignee?, workflowRunId?, stage?, dependsOn?, fromEntries?, files?, expectedRevision?, actorRole?, verdict?, deliverable?: { summary, files?, checks?, unresolvedRisks?, actorId?, runId? }, evidence?: { verdict: \'passed\'|\'failed\', summary, checks?, failedCriteria?, verifierId? } }] }); board_digest_upsert({ scopeType?: \'global\'|\'workspace\'|\'group\', keyId?, prefix?: \'G\'|\'W\'|\'S\'|\'U\', workspaceRoot?, content }); board_digest_patch({ patches: [{ op: \'ADD\'|\'SUPERSEDE\'|\'REVOKE\', scopeType?, keyId?, prefix?, targetKeyId?, newKeyId?, workspaceRoot?, content? }] }); board_digests({ workspaceRoot?, scopeType?, status?: \'active\'|\'superseded\'|\'revoked\'|\'all\', includeGlobal?, includeWorkspace? }); board_page({ beforeSeq?, limit?, includeArchived? }); board_search({ query, limit?, includeArchived? }); board_raw({ entrySeq?, rawMessageId? }); board_compact({ force? }); peer_activity({ cwd?, partnerId?, excludeConversationId?, limit? }).',
+    '[Workflow] workflow_activate({ workflowId?, name?, stages?, affairId?, initialNote? }), workflow_advance({ runId?, stageId, status: \'pending\'|\'running\'|\'completed\'|\'skipped\'|\'failed\', note?, nextStageId?, verdict?: \'passed\'|\'failed\', evidenceSummary?, failedCriteria? }) (supports orthogonal verification verdicts; accepts alias \'done\' -> \'completed\'), workflow_control({ runId?, action: \'pause\'|\'resume\'|\'skip\'|\'abort\' }).',
+    '[Dispatch & Comms] dispatch_job({ target, delivery?, mode?: \'read_only\'|\'write\', writePaths?, title, brief, affairKey?, harness?, model?, permissionMode?, waveId?, wakePolicy?, repoRoot?, forceRetry? }) (non-blocking delegation with path-lease arbitration), manage_job({ action, jobId?, brief?, text?, writePaths? }), ask_lead({ jobId?, question, context?, options? }), reply_lead({ jobId?, summary, status?, touchedFiles? }), answer_worker({ questionId, answer, grantPaths? }), acquire_verify_lock({ label?, ttlMs?, repoRoot? }), release_verify_lock({ token, repoRoot? }) (serialize full-repo verification per cwd), list_peers({ scope?: \'group\'|\'all\'|\'conversations\', includeArchived? }) -> { caller, routingPolicy?, groupMembers?: [{ partnerId, name, role }], allPartners?: [{ partnerId, name, dmConversationId }], conversations? } (DM-first order; items use partnerId, not id), send_to_peer({ target, message, conversationId?, threadId?, deliveryMode?: \'queue\'|\'steer\', replyExpected? }) (in-group peer chat, or omit conversationId for external 1:1 DM), dispatch_cross_conversation({ targetPartnerId?, targetConversationId?, message, title?, cwd?, threadId?, deliveryMode?: \'queue\'|\'steer\', waitForReply?, timeoutMs? }) (DM-first depth-guarded cross-domain orchestration: for 1:1 requests to an external partner, omit targetConversationId and pass only targetPartnerId to use/create their 1:1 DM; pass another group\'s targetConversationId ONLY when that group\'s shared context or multi-member collaboration is genuinely required).',
+    '[Harnesses] spawn_harness({ prompt, harness?, role?, title?, cwd?, model?, providerId?, routeId?, accountId?, effort?, permissionMode?, systemPrompt?, agentName?, affairKey?, waveId?, wakePolicy?, wait?, timeoutMs?, notifyOnComplete? }) (provider disambiguation, Smart Route selection, AGY account pinning, affair binding, wave coalescing, and non-blocking Spawn-and-Wake completion delivery into parent partner durable queue; omitting permissionMode inherits active conversation/partner mode e.g. bypass, while "accept-edits"/"default" restricts the child and triggers approval prompts), wait_harness({ runIds, runId?, timeoutMs? }) (defaults to 45_000ms and clamps <= 55_000ms chunked wait so calls return before sandbox timeout; idempotent/re-entrant across daemon restarts — re-call on timeout/disconnect, never re-spawn), list_harnesses(), read_harness({ runId }), message_harness({ runId, text, model?, routeId?, effort?, harness?, notifyOnComplete? }), steer_harness({ runId, text }), abort_harness({ runId }).',
+    '[Read-Only CLI] run_readonly_cmd({ command, args?, cwd?, timeoutMs? }) (pass bare binary in "command" and split flags/paths into "args": [...]; allowed binaries: read-only git, rg, grep, find, ls, wc, stat, head, tail, cat, or repo tools/ & scripts/ node scripts — no python3/sh/bash; confined to workspaceRoot and configured extraDirs).',
+    '[MBot Control] mbot_list_partners(), mbot_get_partner({ partnerId }), mbot_upsert_partner({ mode: \'create\'|\'edit\', partnerId?, partner: { id?, name, description, modelTier, nativeTools, soulMarkdown, defaultHarness?, defaultModel?, defaultEffort?, defaultPermissionMode?, skills?, skillGrants?, mcpConfig?, delegatesTo?, mbotControlEnabled?, tags? } }), mbot_delete_partner({ partnerId }), mbot_get_settings(), mbot_update_settings({ patch }), mbot_list_smart_routes(), mbot_dispatch_conversation({ message, partnerId?, conversationId?, title?, cwd? }), mbot_get_status({ conversationId?, runId? }?), mbot_get_workflow({ conversationId }), mbot_upsert_workflow({ conversationId, workflow: { id?, name, description?, enabled?, activationHint?, stages: [{ id, label, ownerPartnerId?, description?, optional? }] } }), mbot_delete_workflow({ conversationId }) (requires mbot-control authorization; never exposes secrets or permission approval; throws [MBOT_CONTROL_FORBIDDEN] when unauthorized).',
+  ].join('\n'),
   inputSchema: {
     type: 'object',
     properties: {
       code: {
         type: 'string',
-        description: 'JavaScript async body with access to `tools.*` APIs.',
+        description: 'JavaScript async body with access to `tools.*` APIs (use `return` or `console.log`).',
       },
     },
     required: ['code'],
     additionalProperties: false,
   },
 } as const;
+
+export const CODEMODE_TOOL_DESCRIPTOR = MBOT_CODEMODE_TOOL_DESCRIPTOR;
+
+function runtimeDescriptor(toolsApi?: CodemodeToolsApi) {
+  return toolsApi && 'curation_read_delta' in toolsApi
+    ? { ...MBOT_CODEMODE_TOOL_DESCRIPTOR, description: 'Use tools.describe_tools() and only the five bound curation_* tools.' }
+    : MBOT_CODEMODE_TOOL_DESCRIPTOR;
+}
 
 export type MissingSessionResolver = (token: string) => Promise<CodemodeToolsApi | undefined>;
 
@@ -43,6 +70,7 @@ export interface MbotRuntimeMcpServerOptions {
   host?: string;
   port?: number;
   timeoutMs?: number;
+  maxMcpTimeoutMs?: number;
   maxOutputBytes?: number;
   externalBaseUrl?: string;
   resolveMissingSession?: MissingSessionResolver;
@@ -82,7 +110,7 @@ function readJsonBody(req: http.IncomingMessage): Promise<JsonRpcRequest> {
     });
     req.on('end', () => {
       try {
-        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+        const parsed = parseJsonWithSafe64BitInts(Buffer.concat(chunks).toString('utf8'));
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           reject(new Error('Invalid JSON-RPC request object'));
           return;
@@ -310,7 +338,7 @@ export class MbotRuntimeMcpServer {
       return;
     }
     if (rpc.method === 'tools/list') {
-      writeJson(res, 200, { jsonrpc: '2.0', id, result: { tools: [CODEMODE_TOOL_DESCRIPTOR] } });
+      writeJson(res, 200, { jsonrpc: '2.0', id, result: { tools: [runtimeDescriptor(toolsApi)] } });
       return;
     }
     if (rpc.method === 'tools/call') {
@@ -355,25 +383,50 @@ export class MbotRuntimeMcpServer {
       return;
     }
     const toolName = typeof params.name === 'string' ? params.name : '';
-    if (toolName !== 'codemode' && toolName !== 'codem0de') {
-      replyError(-32602, `Unknown tool "${toolName}". Only "codemode" is exposed.`);
+    if (toolName !== MBOT_RUNTIME_TOOL_NAME) {
+      replyError(-32602, `Unknown tool "${toolName}". Only "${MBOT_RUNTIME_TOOL_NAME}" is exposed.`);
       return;
     }
-    const args = (params.arguments && typeof params.arguments === 'object'
-      ? params.arguments
-      : {}) as Record<string, unknown>;
-    const code = typeof args.code === 'string' ? args.code : '';
+    const args = normalizeMcpToolArguments(params.arguments);
+    const code =
+      typeof args.code === 'string' && args.code.trim().length > 0
+        ? args.code
+        : typeof args.script === 'string'
+          ? args.script
+          : '';
     if (!code.trim()) {
-      replyError(-32602, 'codemode requires a non-empty string "code" argument.');
+      replyError(-32602, `${MBOT_RUNTIME_TOOL_NAME} requires a non-empty string "code" argument.`);
       return;
     }
 
-    const execResult = await executeCodemode({
-      code,
-      tools: toolsApi as unknown as Record<string, unknown>,
-      timeoutMs: this.#options.timeoutMs ?? DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS,
-      maxOutputBytes: this.#options.maxOutputBytes,
-    });
+    const baseTimeoutMs = this.#options.timeoutMs ?? DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS;
+    const maxMcpTimeoutMs = this.#options.maxMcpTimeoutMs ?? Math.max(baseTimeoutMs, MAX_MCP_CALL_TIMEOUT_MS);
+    const execResult = /\bcall_mcp\b/.test(code)
+      ? await runWithRenewableCodemodeDeadline({
+          baseTimeoutMs,
+          maxMcpTimeoutMs,
+          tools: toolsApi as unknown as Record<string, unknown>,
+          execute: (wrappedTools, sandboxTimeoutMs) =>
+            executeCodemode({
+              code,
+              tools: wrappedTools,
+              timeoutMs: sandboxTimeoutMs,
+              maxOutputBytes: this.#options.maxOutputBytes,
+            }),
+          onTimeoutResult: (ms) => ({
+            ok: false,
+            output: `Error: codemode execution timed out after ${ms}ms`,
+            logs: [],
+            truncated: false,
+            error: `codemode execution timed out after ${ms}ms`,
+          }),
+        })
+      : await executeCodemode({
+          code,
+          tools: toolsApi as unknown as Record<string, unknown>,
+          timeoutMs: baseTimeoutMs,
+          maxOutputBytes: this.#options.maxOutputBytes,
+        });
     writeJson(res, 200, {
       jsonrpc: '2.0',
       id,

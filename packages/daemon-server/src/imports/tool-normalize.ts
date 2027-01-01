@@ -121,6 +121,8 @@ function parseMcpPrefixedName(rawName: string, args: Record<string, unknown>): {
   };
 }
 
+const SUMMARY_ARG_KEYS = ['toolSummary', 'tool_summary', 'toolAction', 'tool_action', 'description', 'Description', 'title', 'Title'] as const;
+
 export function normalizeToolCall(input: {
   toolCallId: string;
   rawName: string;
@@ -135,12 +137,14 @@ export function normalizeToolCall(input: {
       : rawName.startsWith('mcp_')
         ? parseMcpPrefixedName(rawName, parsedArgs)
         : { kind: 'native' as const, canonicalName: rawName, toolName: rawName, arguments: parsedArgs };
+  const summary = readStringField(identity.arguments, SUMMARY_ARG_KEYS) ?? readStringField(parsedArgs, SUMMARY_ARG_KEYS);
   return {
     toolCallId: input.toolCallId,
     canonicalName: identity.canonicalName,
     kind: identity.kind,
     ...(identity.serverName ? { serverName: identity.serverName } : {}),
     toolName: identity.toolName,
+    ...(summary ? { summary } : {}),
     arguments: sanitizePathArgs(identity.arguments),
     status: input.status ?? 'pending',
   };

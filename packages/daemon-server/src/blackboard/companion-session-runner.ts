@@ -1,5 +1,5 @@
 /**
- * Purpose: Broker-backed 1:1 zero-tool CompanionSessionRunner using custom-partner mode and defaultAuxModel.
+ * Purpose: Broker-backed 1:1 zero-tool CompanionSessionRunner using custom-partner mode and defaultCompanionModel/defaultAuxModel.
  * Context: Bridges CompanionDistillerService to SessionRunnerBrokerClient with idle release, prompt-hash rotation, and resume continuity.
  * Exports/Usage: Export BrokerCompanionSessionRunner, computeCompanionPromptHash, and idle/options types from './companion-session-runner.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../orchestrator/managed-harness-helpers.ts.
@@ -21,6 +21,7 @@ import type { CompanionSessionRunner, CompanionSessionTurnInput, CompanionSessio
 import { COMPANION_SYSTEM_PROMPT } from './companion-distiller-prompts.ts';
 import type { CompanionSessionRecord, CompanionSessionStore } from './companion-session-store.ts';
 import { estimateTokenCount } from './perception-distiller.ts';
+import { matchesCompanionScopeKey } from './thread-scope-helpers.ts';
 
 const DEFAULT_LRU_MIN_IDLE_MS = 5 * 60_000;
 const PROMPT_HASH_RE = /^[0-9a-f]{16}$/;
@@ -74,31 +75,20 @@ export function computeCompanionPromptHash(prompt = COMPANION_SYSTEM_PROMPT): st
 }
 
 function extractPromptHashFromLaunchCommand(launchCommand?: HarnessLaunchCommand | null): string | undefined {
-  if (!launchCommand) return undefined;
-  const args = launchCommand.args;
+  const args = launchCommand?.args;
+  if (!args) return undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === '--system-prompt' && typeof args[i + 1] === 'string') {
-      return computeCompanionPromptHash(args[i + 1]);
-    }
-    if (arg.startsWith('--system-prompt=')) {
-      return computeCompanionPromptHash(arg.slice('--system-prompt='.length));
-    }
+    if (arg === '--system-prompt' && typeof args[i + 1] === 'string') return computeCompanionPromptHash(args[i + 1]);
+    if (arg.startsWith('--system-prompt=')) return computeCompanionPromptHash(arg.slice('--system-prompt='.length));
   }
   return undefined;
 }
 
-function computeTurnTokenDelta(
-  usage: TurnUsageMetrics | undefined,
-  live: LiveCompanionHandle,
-  prompt: string,
-  outputText: string,
-): number {
+function computeTurnTokenDelta(usage: TurnUsageMetrics | undefined, live: LiveCompanionHandle, prompt: string, outputText: string): number {
   if (usage) {
-    if (typeof usage.inputTokens === 'number' || typeof usage.outputTokens === 'number') {
-      const ioSum = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
-      if (ioSum > 0) return ioSum;
-    }
+    const ioSum = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+    if ((typeof usage.inputTokens === 'number' || typeof usage.outputTokens === 'number') && ioSum > 0) return ioSum;
     if (typeof usage.totalContextTokens === 'number' && usage.totalContextTokens >= 0) {
       const delta = Math.max(0, usage.totalContextTokens - live.lastReportedContextTokens);
       live.lastReportedContextTokens = Math.max(live.lastReportedContextTokens, usage.totalContextTokens);
@@ -128,6 +118,7 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
   readonly #liveHandles = new Map<string, LiveCompanionHandle>();
   readonly #knownPromptHashes = new Map<string, string>();
   readonly #knownAgyAccountIds = new Map<string, string>();
+  readonly #activeTurnAborters = new Map<string, Set<() => void>>();
   readonly #stateDir: string;
   readonly #systemPrompt: string;
   readonly #now: () => number;
@@ -143,7 +134,7 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     const resolved = this.#resolveModelConfig();
     const live = await this.#acquireHandleForTurn(input, resolved);
     try {
-      const { outputText, turnTokens } = await this.#executePromptTurn(live, input.prompt, input.timeoutMs);
+      const { outputText, turnTokens } = await this.#executePromptTurn(input.conversationId, live, input.prompt, input.timeoutMs);
       const extId = live.handle.externalSessionId ?? live.externalSessionId;
       live.externalSessionId = extId;
       if (extId) this.#knownPromptHashes.set(extId, live.promptHash);
@@ -221,6 +212,24 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     return reclaimed;
   }
 
+  async closeConversationSessions(conversationId: string): Promise<void> {
+    const entries: LiveCompanionHandle[] = [];
+    for (const [key, live] of [...this.#liveHandles.entries()]) {
+      if (!matchesCompanionScopeKey(key, conversationId)) continue;
+      this.#liveHandles.delete(key);
+      entries.push(live);
+    }
+    for (const [key, aborters] of [...this.#activeTurnAborters.entries()]) {
+      if (!matchesCompanionScopeKey(key, conversationId)) continue;
+      this.#activeTurnAborters.delete(key);
+      for (const abortFn of [...aborters]) abortFn();
+    }
+    for (const key of [...this.#knownAgyAccountIds.keys()]) {
+      if (matchesCompanionScopeKey(key, conversationId)) this.#knownAgyAccountIds.delete(key);
+    }
+    await Promise.allSettled(entries.map((entry) => entry.handle.close().catch(() => undefined)));
+  }
+
   async closeAll(options?: DaemonStopOptions): Promise<void> {
     const closeSessions = Boolean(options?.killSessions || options?.shutdownSessions);
     const entries = [...this.#liveHandles.values()];
@@ -233,14 +242,15 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
     const settings = this.#opts.getSettings?.();
     const smartRoutes = this.#opts.getSmartRoutes?.() ?? [];
     const cachedCatalog = this.#opts.getCachedCatalog?.();
-    const requestedAuxModel = settings?.defaultAuxModel?.trim() || undefined;
+    const requestedModel =
+      settings?.defaultCompanionModel?.trim() || settings?.defaultAuxModel?.trim() || undefined;
     const defaultHarness = this.#opts.defaultHarness ?? 'claude-code';
     const targetHarness = resolveHarnessForModel(
-      requestedAuxModel, defaultHarness, cachedCatalog?.models, defaultHarness, smartRoutes,
+      requestedModel, defaultHarness, cachedCatalog?.models, defaultHarness, smartRoutes,
       createEngineRouteSourceAvailabilityChecker(this.#opts.engineService),
     );
     return resolveManagedHarnessModelAndEnv({
-      harness: targetHarness, model: requestedAuxModel, settings, smartRoutes,
+      harness: targetHarness, model: requestedModel, settings, smartRoutes,
       engineService: this.#opts.engineService, cachedCatalog,
     });
   }
@@ -442,6 +452,7 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
   }
 
   #executePromptTurn(
+    scopeKey: string,
     live: LiveCompanionHandle,
     prompt: string,
     timeoutMs?: number,
@@ -451,10 +462,16 @@ export class BrokerCompanionSessionRunner implements CompanionSessionRunner {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let unsubscribe = () => {};
+      const onAborted = () => finish(new Error('Companion session closed'));
+      const bucket = this.#activeTurnAborters.get(scopeKey) ?? new Set<() => void>();
+      bucket.add(onAborted);
+      this.#activeTurnAborters.set(scopeKey, bucket);
       const finish = (err?: Error, result?: { outputText: string; turnTokens: number }) => {
         if (settled) return;
         settled = true;
         if (timer !== undefined) clearTimeout(timer);
+        bucket.delete(onAborted);
+        if (bucket.size === 0) this.#activeTurnAborters.delete(scopeKey);
         unsubscribe();
         if (err) reject(err);
         else resolve(result!);

@@ -29,8 +29,10 @@ import {
   useFileViewerStore,
 } from './fileViewerStore.ts';
 import { FileViewerBody } from './FileViewerRenderers.tsx';
+import { FileViewerOpenWithMenu } from './FileViewerOpenWithMenu.tsx';
 import './fileViewer.css';
 import './fileViewerPicker.css';
+import './fileViewerOpenWith.css';
 
 function useEscapeClose(open: boolean): void {
   useEffect(() => {
@@ -158,17 +160,22 @@ function copyClipboardWithFeedback(value: string, setCopied: (v: boolean) => voi
   });
 }
 
-function FileViewerHeaderActions({
-  content,
-  fileChangedNotice,
-  loading,
-}: {
-  content?: string;
+type FileViewerHeaderSharedProps = {
+  daemonBaseUrl: string;
+  result: WorkspaceFileReadResult | null;
+  cwd: string | null;
+  conversationId: string | null;
   fileChangedNotice: boolean;
   loading: boolean;
-}) {
+  onOpenWithMenuOpenChange: (open: boolean) => void;
+};
+
+function FileViewerHeaderActions({
+  daemonBaseUrl, result, cwd, conversationId, fileChangedNotice, loading, onOpenWithMenuOpenChange,
+}: FileViewerHeaderSharedProps) {
   const { t } = useTranslation('routines');
   const [copiedContent, setCopiedContent] = useState(false);
+  const content = result?.content;
   return (
     <div className="mbot-fv-actions">
       {fileChangedNotice && (
@@ -177,6 +184,10 @@ function FileViewerHeaderActions({
           <span>{t('fileViewer.header.fileChangedRefresh')}</span>
         </button>
       )}
+      <FileViewerOpenWithMenu
+        daemonBaseUrl={daemonBaseUrl} result={result} cwd={cwd} conversationId={conversationId}
+        loading={loading} onMenuOpenChange={onOpenWithMenuOpenChange}
+      />
       <button type="button" className="mbot-fv-icon-btn" onClick={refreshFileViewer} disabled={loading} title={t('fileViewer.header.refreshFile')}>
         <RefreshCw size={14} />
       </button>
@@ -192,17 +203,8 @@ function FileViewerHeaderActions({
   );
 }
 
-function FileViewerHeader({
-  filePath,
-  result,
-  fileChangedNotice,
-  loading,
-}: {
-  filePath: string;
-  result: WorkspaceFileReadResult | null;
-  fileChangedNotice: boolean;
-  loading: boolean;
-}) {
+function FileViewerHeader(props: FileViewerHeaderSharedProps & { filePath: string }) {
+  const { filePath, result, ...actionProps } = props;
   const { t } = useTranslation('routines');
   const displayName = result?.name ?? (filePath.split(/[\\/]/).pop() || filePath);
   const displayPath = result?.path ?? filePath;
@@ -226,13 +228,11 @@ function FileViewerHeader({
             )}
           </div>
           {result?.relativePath && (
-            <span className="mbot-fv-path-pill" title={displayPath}>
-              {result.relativePath}
-            </span>
+            <span className="mbot-fv-path-pill" title={displayPath}>{result.relativePath}</span>
           )}
         </div>
       </div>
-      <FileViewerHeaderActions content={result?.content} fileChangedNotice={fileChangedNotice} loading={loading} />
+      <FileViewerHeaderActions result={result} {...actionProps} />
     </header>
   );
 }
@@ -304,12 +304,13 @@ type FileViewerDialogPanelProps = {
   fileResult: WorkspaceFileReadResult | null;
   ambiguousResult: WorkspaceFileAmbiguousResult | null;
   onRetry: () => void;
+  onOpenWithMenuOpenChange: (open: boolean) => void;
 };
 
 function FileViewerDialogPanel(props: FileViewerDialogPanelProps) {
   const {
     daemonBaseUrl, filePath, effectiveCwd, initialLine, conversationId,
-    refreshNonce, fileChangedNotice, loading, errorMessage, fileResult, ambiguousResult, onRetry,
+    refreshNonce, fileChangedNotice, loading, errorMessage, fileResult, ambiguousResult, onRetry, onOpenWithMenuOpenChange,
   } = props;
   const handleSelectCandidate = (candidatePath: string) => {
     openFileViewer({
@@ -329,7 +330,16 @@ function FileViewerDialogPanel(props: FileViewerDialogPanelProps) {
       onClick={(e) => { if (e.target === e.currentTarget) closeFileViewer(); }}
     >
       <div className="mbot-fv-panel">
-        <FileViewerHeader filePath={filePath} result={fileResult} fileChangedNotice={fileChangedNotice} loading={loading} />
+        <FileViewerHeader
+          daemonBaseUrl={daemonBaseUrl}
+          filePath={filePath}
+          cwd={effectiveCwd}
+          conversationId={conversationId}
+          result={fileResult}
+          fileChangedNotice={fileChangedNotice}
+          loading={loading}
+          onOpenWithMenuOpenChange={onOpenWithMenuOpenChange}
+        />
         {!loading && ambiguousResult ? (
           <AmbiguousFilePicker ambiguous={ambiguousResult} onSelectCandidate={handleSelectCandidate} />
         ) : (
@@ -356,10 +366,15 @@ export function GlobalFileViewerHost() {
   const daemonBaseUrl = useDaemonStore((s) => s.daemonBaseUrl);
   const activeConversationId = useDaemonStore((s) => s.activeConversationId);
   const [retryCount, setRetryCount] = useState(0);
+  const [openWithMenuOpen, setOpenWithMenuOpen] = useState(false);
   const effectiveConversationId = viewerState.conversationId ?? activeConversationId ?? null;
   const effectiveCwd = useEffectiveFileViewerCwd(viewerState.cwd, effectiveConversationId);
 
-  useEscapeClose(viewerState.open);
+  useEffect(() => {
+    if (!viewerState.open) setOpenWithMenuOpen(false);
+  }, [viewerState.open]);
+
+  useEscapeClose(viewerState.open && !openWithMenuOpen);
   const { loading, errorMessage, fileResult, ambiguousResult } = useFileViewerRead(
     daemonBaseUrl,
     viewerState.open,
@@ -387,6 +402,7 @@ export function GlobalFileViewerHost() {
       fileResult={fileResult}
       ambiguousResult={ambiguousResult}
       onRetry={() => setRetryCount((c) => c + 1)}
+      onOpenWithMenuOpenChange={setOpenWithMenuOpen}
     />,
     document.body,
   );

@@ -368,14 +368,14 @@ test('Group chat sorting supports updated, created, title, status while always p
 });
 
 test('localStorage persistence updates partnerSortBy and groupSortBy independently and degrades safely on corrupt JSON', async () => {
-  assert.equal(DEFAULT_PARTNER_SORT_BY, 'updated');
+  assert.equal(DEFAULT_PARTNER_SORT_BY, 'default');
   assert.equal(DEFAULT_GROUP_CHAT_SORT_BY, 'updated');
   assert.equal(SIDEBAR_SECTION_SORT_STORAGE_KEY, 'mbot.sidebarSectionSort.v1');
   assert.deepEqual(readStoredSidebarSectionSort(), createDefaultSidebarSectionSort());
 
   await withIsolatedLocalStorage(() => {
     resetSidebarSectionSort();
-    assert.deepEqual(getSidebarSectionSort(), { partnerSortBy: 'updated', groupSortBy: 'updated' });
+    assert.deepEqual(getSidebarSectionSort(), { partnerSortBy: 'default', groupSortBy: 'updated' });
 
     setPartnerSortBy('name');
     assert.deepEqual(getSidebarSectionSort(), { partnerSortBy: 'name', groupSortBy: 'updated' });
@@ -387,13 +387,13 @@ test('localStorage persistence updates partnerSortBy and groupSortBy independent
     assert.equal(raw, JSON.stringify({ partnerSortBy: 'name', groupSortBy: 'status' }));
 
     globalThis.localStorage.setItem(SIDEBAR_SECTION_SORT_STORAGE_KEY, '{not-valid-json');
-    assert.deepEqual(readStoredSidebarSectionSort(), { partnerSortBy: 'updated', groupSortBy: 'updated' });
+    assert.deepEqual(readStoredSidebarSectionSort(), { partnerSortBy: 'default', groupSortBy: 'updated' });
 
     assert.deepEqual(normalizeSidebarSectionSort({ partnerSortBy: 'invalid', groupSortBy: 'title' }), {
-      partnerSortBy: 'updated',
+      partnerSortBy: 'default',
       groupSortBy: 'title',
     });
-    assert.deepEqual(normalizeSidebarSectionSort(['bad']), { partnerSortBy: 'updated', groupSortBy: 'updated' });
+    assert.deepEqual(normalizeSidebarSectionSort(['bad']), { partnerSortBy: 'default', groupSortBy: 'updated' });
     resetSidebarSectionSort();
   });
 });

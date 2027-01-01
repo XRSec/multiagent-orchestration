@@ -1,7 +1,7 @@
 /**
  * Purpose: Git worktree isolation manager with atomic staging markers and dead-PID orphan garbage collection.
  * Context: Provides safe worktree listing, creation, dirty/main removal guards, and crash-safe .mbot-preparing cleanup (Cindy #15134, Orca #65383).
- * Exports/Usage: Export listManagedWorktrees, createIsolatedWorktree, reclaimOrphanPreparingWorktrees, removeManagedWorktree, listPreparingMarkers, and types.
+ * Exports/Usage: Export listManagedWorktrees, createIsolatedWorktree, verifyWorktreeBindingConsistency, assertWorktreeBindingConsistency, reclaimOrphanPreparingWorktrees, removeManagedWorktree, listPreparingMarkers, and types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), git CLI, node:child_process, node:crypto, node:fs, node:path.
  */
 import { execFile } from 'node:child_process';
@@ -29,6 +29,13 @@ export interface ReclaimOrphansResult { readonly ok: true; readonly repoRoot: st
 export interface RemoveWorktreeInput { readonly repoRoot: string; readonly worktreePath: string; readonly force?: boolean; }
 export type RemoveWorktreeFailureReason = 'main_worktree' | 'dirty_worktree' | 'not_found' | 'kept_by_marker';
 export interface RemoveWorktreeResult { readonly ok: boolean; readonly path?: string; readonly error?: string; readonly reason?: RemoveWorktreeFailureReason; }
+export type WorktreeBindingMismatchReason = 'missing_worktree' | 'repo_mismatch' | 'branch_mismatch' | 'base_ref_mismatch';
+export interface WorktreeBindingExpectation { readonly repoDir: string; readonly worktreePath: string; readonly baseRef?: string; readonly branchName?: string; }
+export interface WorktreeBindingConsistencyResult {
+  readonly ok: boolean; readonly repoRoot: string; readonly worktreePath: string;
+  readonly actualRepoRoot: string | null; readonly branch: string | null; readonly head: string | null;
+  readonly baseRef?: string; readonly reason?: WorktreeBindingMismatchReason; readonly message?: string;
+}
 interface GitCmdResult { readonly ok: boolean; readonly stdout: string; readonly stderr: string; }
 interface RawPorcelainEntry { path: string; head: string; branch: string | null; isBare: boolean; isDetached: boolean; isPrunable: boolean; }
 
@@ -292,4 +299,78 @@ export async function removeManagedWorktree(input: RemoveWorktreeInput): Promise
   }
   await fs.promises.rm(`${targetPath}${PREPARING_MARKER_SUFFIX}`, { force: true }).catch(() => undefined);
   return { ok: true, path: targetPath };
+}
+
+async function resolveWorktreeActualRepoRoot(worktreePath: string): Promise<string | null> {
+  const common = await runGit(worktreePath, ['rev-parse', '--git-common-dir']);
+  const rawCommon = common.stdout.trim();
+  if (!common.ok || !rawCommon) return null;
+  const absCommon = path.isAbsolute(rawCommon) ? rawCommon : path.resolve(worktreePath, rawCommon);
+  const realCommon = await safeRealpath(absCommon);
+  return path.basename(realCommon) === '.git' ? safeRealpath(path.dirname(realCommon)) : realCommon;
+}
+
+async function checkWorktreeBaseRef(
+  repoRoot: string,
+  headSha: string,
+  baseRef: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const baseCommit = await runGit(repoRoot, ['rev-parse', '--verify', `${baseRef}^{commit}`]);
+  const baseSha = baseCommit.stdout.trim();
+  if (!baseCommit.ok || !baseSha) {
+    return { ok: false, message: `Expected baseRef "${baseRef}" does not resolve in repository "${repoRoot}".` };
+  }
+  const ancestor = await runGit(repoRoot, ['merge-base', '--is-ancestor', baseSha, headSha]);
+  if (!ancestor.ok) {
+    return { ok: false, message: `Worktree HEAD "${headSha}" does not descend from baseRef "${baseRef}" (${baseSha}).` };
+  }
+  return { ok: true };
+}
+
+function bindingMismatch(
+  base: { repoRoot: string; worktreePath: string; actualRepoRoot: string | null; branch: string | null; head: string | null; baseRef?: string },
+  reason: WorktreeBindingMismatchReason,
+  message: string,
+): WorktreeBindingConsistencyResult {
+  return { ok: false, ...base, reason, message };
+}
+
+export async function verifyWorktreeBindingConsistency(
+  expected: WorktreeBindingExpectation,
+): Promise<WorktreeBindingConsistencyResult> {
+  const repoRoot = await resolveGitRepoRoot(expected.repoDir);
+  const worktreePath = await safeRealpath(expected.worktreePath);
+  const baseRef = expected.baseRef?.trim() || undefined;
+  const empty = { repoRoot, worktreePath, actualRepoRoot: null, branch: null, head: null, ...(baseRef ? { baseRef } : {}) };
+  if (!fs.existsSync(worktreePath)) {
+    return bindingMismatch(empty, 'missing_worktree', `Worktree path does not exist: ${worktreePath}`);
+  }
+  const actualRepoRoot = await resolveWorktreeActualRepoRoot(worktreePath);
+  const matched = (await listManagedWorktrees(repoRoot)).find((wt) => wt.path === worktreePath);
+  const ctx = { repoRoot, worktreePath, actualRepoRoot, branch: matched?.branch ?? null, head: matched?.head ?? null, ...(baseRef ? { baseRef } : {}) };
+  if (!actualRepoRoot || actualRepoRoot !== repoRoot || !matched) {
+    return bindingMismatch(ctx, 'repo_mismatch', `Worktree "${worktreePath}" belongs to "${actualRepoRoot ?? 'unknown'}" instead of "${repoRoot}".`);
+  }
+  const expectedBranch = expected.branchName?.trim();
+  if (expectedBranch && matched.branch !== expectedBranch) {
+    return bindingMismatch(ctx, 'branch_mismatch', `Worktree branch "${matched.branch ?? 'detached'}" does not match expected "${expectedBranch}".`);
+  }
+  if (baseRef) {
+    const baseCheck = await checkWorktreeBaseRef(repoRoot, matched.head, baseRef);
+    if (!baseCheck.ok) return bindingMismatch(ctx, 'base_ref_mismatch', baseCheck.message!);
+  }
+  return { ok: true, ...ctx };
+}
+
+export async function assertWorktreeBindingConsistency(
+  expected: WorktreeBindingExpectation,
+): Promise<WorktreeBindingConsistencyResult> {
+  const res = await verifyWorktreeBindingConsistency(expected);
+  if (!res.ok) {
+    throw Object.assign(
+      worktreeError(409, 'WORKTREE_BINDING_MISMATCH', res.message ?? 'Worktree binding mismatch.'),
+      { reason: res.reason },
+    );
+  }
+  return res;
 }

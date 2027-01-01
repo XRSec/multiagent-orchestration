@@ -38,12 +38,16 @@ function CreatePartnerAvatarRow({ avatarId, avatarName, draft, onOpen }: {
   const { t } = useTranslation('partners');
   return (
     <div className="mbot-avatar-field-row">
-      <EntityAvatar id={avatarId} name={avatarName} avatar={draft.avatar} avatarColor={draft.avatarColor} size="lg" onClick={onOpen} />
-      <div className="mbot-avatar-field-row__meta">
-        <span className="mbot-avatar-field-row__title">{t('profile.avatarTitle')}</span>
-        <span className="mbot-avatar-field-row__hint">{t('createDialog.avatarHint')}</span>
+      <div className="mbot-avatar-field-row__identity">
+        <EntityAvatar id={avatarId} name={avatarName} avatar={draft.avatar} avatarColor={draft.avatarColor} size="lg" onClick={onOpen} />
+        <div className="mbot-avatar-field-row__meta">
+          <span className="mbot-avatar-field-row__title">{t('profile.avatarTitle')}</span>
+          <span className="mbot-avatar-field-row__hint">{t('createDialog.avatarHint')}</span>
+        </div>
       </div>
-      <Button type="button" variant="secondary" size="xs" data-testid="create-partner-avatar-btn" onClick={onOpen}>{t('profile.changeAvatar')}</Button>
+      <div className="mbot-avatar-field-row__actions">
+        <Button type="button" variant="secondary" size="xs" data-testid="create-partner-avatar-btn" onClick={onOpen}>{t('profile.changeAvatar')}</Button>
+      </div>
     </div>
   );
 }
@@ -82,10 +86,11 @@ function CreatePartnerFormBody({ draft, error, onPatch, onOpenAvatarPicker, onSu
             modelId={draft.defaultModel.trim() || null}
             effortLevel={draft.defaultEffort}
             ultracode={draft.ultracode}
+            fastMode={Boolean(draft.fastMode)}
             inheritTriggerLabel={t('card.followSessionModel')}
             inheritOptionLabel={t('createDialog.inheritOptionLabel')}
             placement="bottom"
-            onChange={(next) => onPatch({ defaultHarness: next.engine, explicitHarness: true, defaultModel: next.modelId ?? '', defaultEffort: next.effortLevel, ultracode: next.ultracode })}
+            onChange={(next) => onPatch({ defaultHarness: next.engine, explicitHarness: true, defaultModel: next.modelId ?? '', defaultEffort: next.effortLevel, ultracode: next.ultracode, ...(next.fastMode !== undefined ? { fastMode: next.fastMode } : next.engine !== 'claude-code' ? { fastMode: false } : {}) })}
           />
         </div>
       </div>

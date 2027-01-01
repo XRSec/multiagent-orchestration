@@ -16,7 +16,11 @@ export interface ParsedAgyQuotaError {
   readonly reason?: string;
 }
 
-const QUOTA_EXHAUSTED_RE = /\b429\b|resource[ _-]?exhausted|quota[ _-]?(?:exceeded|exhausted|limit|reached)|usage[ _-]?(?:limit|reached)|rate[ _-]?limit(?:ed)?/i;
+const QUOTA_EXHAUSTED_RE =
+  /\b429\b|resource[ _-]?exhausted|quota[ _-]?(?:exceeded|exhausted|limit|reached)|usage[ _-]?(?:limit|reached)|your\s+usage\s+limit\s+has\s+been\s+reached|rate[ _-]?limit(?:ed)?|ai\s+credits\s+balance(?:\s+is\s+too\s+low(?:\s+to\s+continue)?)?|insufficient\s+ai\s+credits|(?:your\s+organization(?:'s|s)?\s+)?prepaid\s+balance\s+is\s+insufficient|insufficient\s+prepaid\s+balance/i;
+const NON_QUOTA_POISONED_RE = /mediaresolve:\s*request\s+inline\s+media\s+budget\s+exceeded/i;
+const INVALID_ARGUMENT_RE = /\bINVALID_ARGUMENT\b/i;
+const STEP_PREFIX_RE = /^step-\d+\s*[:=-]?\s*/i;
 const ISO_TIMESTAMP_RE = /20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)/g;
 const DURATION_UNIT_PATTERN = 'ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d';
 const COMPOUND_DURATION_SRC = `(?:\\d+(?:\\.\\d+)?\\s*(?:${DURATION_UNIT_PATTERN})(?![a-zA-Z])\\s*)+`;
@@ -94,16 +98,35 @@ function resolveCooldownMs(text: string, nowMs: number): number {
   return DEFAULT_PASSIVE_COOLDOWN_MS;
 }
 
+function unwrapQuotaWarningFrame(text: string): string {
+  const withoutStep = text.trim().replace(STEP_PREFIX_RE, '').trim();
+  const warningLines = withoutStep
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('⚠'))
+    .map((line) => line.replace(/^⚠\s*/, '').trim())
+    .filter(Boolean);
+  return warningLines.length > 0 ? warningLines.join('\n') : withoutStep;
+}
+
+function isNonQuotaAgyError(text: string): boolean {
+  if (NON_QUOTA_POISONED_RE.test(text)) return true;
+  if (INVALID_ARGUMENT_RE.test(text) && /\b400\b/.test(text) && !QUOTA_EXHAUSTED_RE.test(text)) return true;
+  return false;
+}
+
 export function parseAgyQuotaExhaustedError(errorText: string, nowMs = Date.now()): ParsedAgyQuotaError {
   const trimmed = errorText.trim();
-  if (!trimmed || !QUOTA_EXHAUSTED_RE.test(trimmed)) {
+  if (!trimmed) return { exhausted: false };
+  const unwrapped = unwrapQuotaWarningFrame(trimmed);
+  if (isNonQuotaAgyError(unwrapped) || !QUOTA_EXHAUSTED_RE.test(unwrapped)) {
     return { exhausted: false };
   }
-  const cooldownMs = resolveCooldownMs(trimmed, nowMs);
+  const cooldownMs = resolveCooldownMs(unwrapped, nowMs);
   return {
     exhausted: true,
     cooldownMs,
     cooldownUntilIso: new Date(nowMs + cooldownMs).toISOString(),
-    reason: sanitizePassiveReason(trimmed),
+    reason: sanitizePassiveReason(unwrapped),
   };
 }

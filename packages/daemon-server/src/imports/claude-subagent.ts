@@ -113,6 +113,7 @@ function toChildToolCall(
     kind: call.kind,
     ...(call.serverName ? { serverName: call.serverName } : {}),
     toolName: call.toolName,
+    ...(call.summary ? { summary: call.summary } : {}),
     arguments: call.arguments,
     status: call.status,
     ...(output !== undefined ? { output } : {}),

@@ -4,13 +4,13 @@
  * Exports/Usage: Export MemoryCurationSeeder, routine ID helpers, prefix/cron constants, and ledger types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/*, and ./routine-scheduler.ts.
  */
+import { CURATOR, curationPrompt, migrateMemoryRoutines } from './memory-curation-scope.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
   ConversationRecord,
   CreateRoutineInput,
-  RegisteredPartnerRecord,
   RoutineRecord,
   RoutineScriptConfig,
 } from '../contracts.ts';
@@ -178,40 +178,12 @@ function resolveCheckScriptPath(workspaceRoot: string, explicitScriptPath?: stri
   return path.resolve(workspaceRoot, 'scripts', 'memory-curation-check.mjs');
 }
 
-function pickGroupCurationPartnerId(conv: ConversationRecord, store: DaemonSqliteStore): string | undefined {
-  const lead = conv.members.find((m) => m.role === 'lead' && store.getPartner(m.partnerId));
-  if (lead) return lead.partnerId;
-  const first = conv.members.find((m) => store.getPartner(m.partnerId));
-  if (first) return first.partnerId;
-  return store.getPartner('default') ? 'default' : undefined;
-}
 
 function isEligibleGroupConversation(conv: ConversationRecord): boolean {
   if (conv.kind !== 'group') return false;
   if (conv.trashedAt !== null || conv.archivedAt !== null) return false;
   if (conv.meta?.hidden === true || conv.meta?.sourceSession === true || conv.meta?.ephemeral === true) return false;
   return true;
-}
-
-function buildGroupCurationPrompt(conv: ConversationRecord, advanceCmd: string, stateDir: string): string {
-  const mirrorPath = path.join(stateDir, 'groups', conv.id, 'MEMORY.md');
-  return [
-    `Curate shared group memory for "${conv.title}" (${conv.id}) using the delta in <routine_script_alert>.`,
-    `Review new messages (including non-sourceSynced continuations in linked sourceSessionIds) and blackboard digests/entries, ignoring sourceSynced=true mirrors and ephemeral (meta.ephemeral === true) conversations.`,
-    `Update shared digests and ${mirrorPath} per agent-first-docs: dense en-US, <= 80 lines, D7 clean (zero absolute home paths), durable rules/decisions only (skip ephemeral logs).`,
-    `After curating, advance the watermark by running: ${advanceCmd}`,
-  ].join('\n');
-}
-
-function buildPartnerCurationPrompt(partner: RegisteredPartnerRecord, advanceCmd: string, stateDir: string): string {
-  const dmMirrorPath = path.join(stateDir, 'partners', partner.partnerId, 'MEMORY.md');
-  const groupPattern = path.join(stateDir, 'groups', '<convId>', 'partners', partner.partnerId, 'MEMORY.md');
-  return [
-    `Curate Tier 1 (DM private) and Tier 2 (group private) memories for partner "${partner.name}" (${partner.partnerId}).`,
-    `Review recent human/API/MCP messages across DMs, groups, and non-sourceSynced source-session continuations, ignoring sourceSynced=true mirrors and skipping ephemeral (meta.ephemeral === true) conversations.`,
-    `Update ${dmMirrorPath} and ${groupPattern} with strict scope isolation per agent-first-docs: dense en-US, <= 80 lines, D7 clean (zero absolute home paths), structured under Preferences/Decisions/Workflows/Facts, durable lessons only.`,
-    `After curating, advance the watermark by running: ${advanceCmd}`,
-  ].join('\n');
 }
 
 export class MemoryCurationSeeder {
@@ -238,41 +210,35 @@ export class MemoryCurationSeeder {
     this.#getPartnerGuideOnly = options.getPartnerGuideOnly;
   }
 
-  #buildCommand(mode: 'group' | 'partner', targetId: string, advance = false): string {
+  #buildCommand(mode: 'group' | 'partner', targetId: string): string {
     const base = `node ${quoteShellArg(this.#scriptPath)} --mode ${mode} --id ${quoteShellArg(targetId)} --db ${quoteShellArg(this.#dbPath)} --state-dir ${quoteShellArg(this.#stateDir)}`;
-    return advance ? `${base} --advance` : base;
+    return base;
   }
 
   #buildScriptConfig(mode: 'group' | 'partner', targetId: string): RoutineScriptConfig {
     return {
-      command: this.#buildCommand(mode, targetId, false),
+      command: this.#buildCommand(mode, targetId),
       escalateOnNonZero: true,
       timeoutMs: SCRIPT_TIMEOUT_MS,
     };
   }
 
   #createRoutine(input: CreateRoutineInput): RoutineRecord {
-    if (this.#scheduler) return this.#scheduler.createRoutine(input);
+    if (this.#scheduler) return this.#scheduler.createRoutine(input, true);
     const id = input.id;
     if (!id) throw new Error('Memory curation routine requires a deterministic id.');
     const now = new Date();
     const nowIso = now.toISOString();
-    const partner = this.#store.getPartner(input.partnerId)!;
-    const nextRunAt = input.enabled !== false && input.cronExpr ? computeNextCronDate(input.cronExpr, now, { utc: false }).toISOString() : undefined;
+    const nextRunAt = input.cronExpr ? computeNextCronDate(input.cronExpr, now, { utc: false }).toISOString() : undefined;
     const created = this.#store.createRoutine({
-      id, name: input.name, partnerId: input.partnerId, harness: input.harness ?? partner.defaultHarness,
-      conversationId: input.conversationId ?? '', threadId: input.threadId ?? null, prompt: input.prompt ?? '',
-      scheduleKind: input.scheduleKind, intervalMs: input.intervalMs, cronExpr: input.cronExpr,
-      enabled: input.enabled ?? true, persistentSession: input.persistentSession ?? false,
-      silentWhenIdle: input.silentWhenIdle ?? true, nextRunAt, createdAt: nowIso, updatedAt: nowIso,
+      id, name: input.name, partnerId: CURATOR, harness: this.#store.getPartner(CURATOR)?.defaultHarness ?? 'agy',
+      conversationId: '', threadId: null, prompt: input.prompt ?? '', scheduleKind: input.scheduleKind, cronExpr: input.cronExpr,
+      enabled: true, persistentSession: false, silentWhenIdle: true, nextRunAt, createdAt: nowIso, updatedAt: nowIso,
     });
-    this.#runtimeStore.upsert(created.id, {
-      runMode: input.runMode ?? 'fresh', cwd: input.cwd ?? null, modelOverride: input.modelOverride ?? null,
-      effortLevel: input.effortLevel ?? null, autoConversationId: null, updatedAt: nowIso,
+    this.#runtimeStore.upsert(id, {
+      runMode: 'fresh', cwd: null, modelOverride: null, effortLevel: null, autoConversationId: null, updatedAt: nowIso,
     });
-    if (input.executionMode === 'script' || input.scriptConfig) {
-      this.#scriptStore.upsert(created.id, { executionMode: input.executionMode, scriptConfig: input.scriptConfig, updatedAt: nowIso });
-    }
+    this.#scriptStore.upsert(id, { executionMode: 'script', scriptConfig: input.scriptConfig, updatedAt: nowIso });
     return created;
   }
 
@@ -311,8 +277,7 @@ export class MemoryCurationSeeder {
 
   ensureGroupRoutine(conv: ConversationRecord): boolean {
     if (!isEligibleGroupConversation(conv)) return false;
-    const partnerId = pickGroupCurationPartnerId(conv, this.#store);
-    if (!partnerId) return false;
+
     const routineId = buildGroupMemoryRoutineId(conv.id);
     const ledger = readLedger(this.#ledgerPath);
     if (this.#store.getRoutine(routineId)) {
@@ -323,12 +288,11 @@ export class MemoryCurationSeeder {
     }
     if (ledger.routines[routineId]) return false;
 
-    const advanceCmd = this.#buildCommand('group', conv.id, true);
     const cronExpr = allocateStaggeredCurationCron('group', this.#store.listRoutines());
     this.#createRoutine({
       id: routineId,
       name: buildRoutineName(conv.title, dt('scheduler.dailyGroupMemoryCuration')),
-      partnerId,
+      partnerId: CURATOR,
       conversationId: '',
       runMode: 'fresh',
       scheduleKind: 'cron',
@@ -338,7 +302,7 @@ export class MemoryCurationSeeder {
       silentWhenIdle: true,
       executionMode: 'script',
       scriptConfig: this.#buildScriptConfig('group', conv.id),
-      prompt: buildGroupCurationPrompt(conv, advanceCmd, this.#stateDir),
+      prompt: curationPrompt('group'),
     });
     this.#recordLedgerEntry({ routineId, kind: 'group', targetId: conv.id, seededAt: new Date().toISOString() });
     return true;
@@ -346,7 +310,7 @@ export class MemoryCurationSeeder {
 
   ensurePartnerRoutine(partnerId: string, guideOnly?: boolean): boolean {
     const partner = this.#store.getPartner(partnerId);
-    if (!partner) return false;
+    if (!partner || partner.internalOnly || partnerId === CURATOR) return false;
     if (guideOnly === true || partner.guideOnly === true || this.#getPartnerGuideOnly?.(partnerId) === true) {
       return false;
     }
@@ -360,12 +324,11 @@ export class MemoryCurationSeeder {
     }
     if (ledger.routines[routineId]) return false;
 
-    const advanceCmd = this.#buildCommand('partner', partnerId, true);
     const cronExpr = allocateStaggeredCurationCron('partner', this.#store.listRoutines());
     this.#createRoutine({
       id: routineId,
       name: buildRoutineName(partner.name, dt('scheduler.dailyPartnerMemoryCuration')),
-      partnerId,
+      partnerId: CURATOR,
       conversationId: '',
       runMode: 'fresh',
       scheduleKind: 'cron',
@@ -375,13 +338,16 @@ export class MemoryCurationSeeder {
       silentWhenIdle: true,
       executionMode: 'script',
       scriptConfig: this.#buildScriptConfig('partner', partnerId),
-      prompt: buildPartnerCurationPrompt(partner, advanceCmd, this.#stateDir),
+      prompt: curationPrompt('partner'),
     });
     this.#recordLedgerEntry({ routineId, kind: 'partner', targetId: partnerId, seededAt: new Date().toISOString() });
     return true;
   }
 
-  seedMissingRoutines(): SeedMemoryCurationResult {
+  seedMissingRoutines(): SeedMemoryCurationResult { return this.seedAll(); }
+
+  seedAll(): SeedMemoryCurationResult {
+    migrateMemoryRoutines(this.#store.db);
     let groupsSeeded = 0;
     let partnersSeeded = 0;
     for (const conv of this.#store.listConversations()) {
@@ -417,8 +383,10 @@ export class MemoryCurationSeeder {
     this.#removeLedgerEntry(routineId);
     this.#removeWatermarkEntry(`group:${conversationId}`);
     if (isSafePathSegment(conversationId)) {
-      fs.rmSync(path.join(this.#stateDir, 'groups', conversationId, 'MEMORY.md'), { force: true });
-      fs.rmSync(path.join(this.#stateDir, 'groups', conversationId, 'partners'), { recursive: true, force: true });
+      const groupDir = path.join(this.#stateDir, 'groups', conversationId);
+      fs.rmSync(path.join(groupDir, 'MEMORY.md'), { force: true });
+      fs.rmSync(path.join(groupDir, 'partners'), { recursive: true, force: true });
+      try { if (fs.readdirSync(groupDir).length === 0) fs.rmdirSync(groupDir); } catch { /* Ignore missing or non-empty dir. */ }
     }
     this.#deleteGroupPrivateMemoryRows(conversationId);
   }

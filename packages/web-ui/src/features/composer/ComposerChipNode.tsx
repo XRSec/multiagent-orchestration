@@ -38,6 +38,7 @@ function resolveChipDisplayText(attrs: ComposerChipAttrs): string {
 }
 
 function resolveChipTooltip(attrs: ComposerChipAttrs): string {
+  if (attrs.kind === 'quote') return attrs.description || attrs.label || attrs.raw;
   if (attrs.kind === 'skill') {
     const raw = attrs.raw || `/${attrs.id}`;
     return attrs.description ? `${raw} · ${attrs.description}` : raw;
@@ -47,6 +48,7 @@ function resolveChipTooltip(attrs: ComposerChipAttrs): string {
 }
 
 function renderChipIcon(attrs: ComposerChipAttrs) {
+  if (attrs.kind === 'quote') return <span className="mbot-inline-chip__quote-mark" aria-hidden="true">“</span>;
   if (attrs.kind === 'skill') return <Sparkles size={12} aria-hidden="true" className="mbot-inline-chip__icon" />;
   if (attrs.kind === 'link') {
     return attrs.messageId

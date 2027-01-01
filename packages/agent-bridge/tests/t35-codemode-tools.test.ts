@@ -187,7 +187,7 @@ describe('T35 Codemode Tools: workflow_advance, board_read, spawn_harness & desc
     assert.equal(spawns[0]?.affairKey, 'A-7');
     assert.equal(Object.hasOwn(spawns[1]!, 'affairKey'), false);
 
-    assert.equal(CODEMODE_TOOL_DESCRIPTOR.name, 'codemode');
+    assert.equal(CODEMODE_TOOL_DESCRIPTOR.name, 'mbot_codemode');
     for (const token of [
       'worker_brief',
       'verifier_audit',

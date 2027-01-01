@@ -67,8 +67,7 @@ function rawHttpRequest(options: {
   });
 }
 
-function seedMessages(store: DaemonSqliteStore): void {
-  const now = '2026-12-19T00:00:00.000Z';
+function seedGroupConversations(store: DaemonSqliteStore, now: string): void {
   store.createConversation({
     id: 'conv_a',
     kind: 'group',
@@ -100,14 +99,7 @@ function seedMessages(store: DaemonSqliteStore): void {
     senderId: 'human',
     content: '检查 Screen Remote 的远程解锁功能: foo.bar() 100% a_b [ERROR] C++',
   }).message;
-  store.appendMessage({
-    id: 'msg_a2',
-    streamSeq: 2,
-    conversationId: 'conv_a',
-    senderKind: 'partner',
-    senderId: 'p1',
-    content: 'NO_REPLY',
-  });
+  store.appendMessage({ id: 'msg_a2', streamSeq: 2, conversationId: 'conv_a', senderKind: 'partner', senderId: 'p1', content: 'NO_REPLY' });
   store.appendMessage({
     id: 'msg_a3',
     streamSeq: 3,
@@ -126,24 +118,72 @@ function seedMessages(store: DaemonSqliteStore): void {
     content: 'Second 远程解锁 match and FOO.BAR() again',
   });
 
-  const thr = store.createThread({ id: 'thr_a1', conversationId: 'conv_a', threadRootId: rootA.id, title: 'Topic 1' });
+  const thrA = store.createThread({ id: 'thr_a1', conversationId: 'conv_a', threadRootId: rootA.id, title: 'Topic 1' });
   store.appendMessage({
     id: 'msg_t1',
     streamSeq: 5,
     conversationId: 'conv_a',
-    threadId: thr.id,
+    threadId: thrA.id,
     senderKind: 'user',
     senderId: 'human',
     content: 'Thread only 远程解锁 token foo.bar()',
   });
-  store.appendMessage({
+  const rootB = store.appendMessage({
     id: 'msg_b1',
     streamSeq: 6,
     conversationId: 'conv_b',
     senderKind: 'user',
     senderId: 'human',
     content: 'Conv B secret 远程解锁 foo.bar()',
+  }).message;
+  const thrB = store.createThread({ id: 'thr_b1', conversationId: 'conv_b', threadRootId: rootB.id, title: 'Topic B' });
+  store.appendMessage({
+    id: 'msg_tb1',
+    streamSeq: 7,
+    conversationId: 'conv_b',
+    threadId: thrB.id,
+    senderKind: 'user',
+    senderId: 'human',
+    content: 'Conv B thread 远程解锁 secret',
   });
+}
+
+function seedDmConversation(store: DaemonSqliteStore, now: string): void {
+  store.createConversation({
+    id: 'conv_dm',
+    kind: 'dm',
+    title: 'DM P1',
+    replyMode: 'all',
+    cwd: '/tmp/dm',
+    keepAlive: true,
+    dedicatedPartnerId: 'p1',
+    createdAt: now,
+    updatedAt: now,
+    members: [{ conversationId: 'conv_dm', partnerId: 'p1', harness: 'claude-code', role: 'lead', position: 0, lastSeenSeq: 0 }],
+  });
+  store.appendMessage({
+    id: 'msg_dm1',
+    streamSeq: 8,
+    conversationId: 'conv_dm',
+    senderKind: 'user',
+    senderId: 'human',
+    content: 'DM 私有对话 远程解锁: foo.bar() 100% a_b [ERROR] C++',
+  });
+  store.appendMessage({
+    id: 'msg_dm2',
+    streamSeq: 9,
+    conversationId: 'conv_dm',
+    senderKind: 'partner',
+    senderId: 'p1',
+    content: 'DM partner reply 远程解锁 again',
+  });
+  store.appendMessage({ id: 'msg_dm3', streamSeq: 10, conversationId: 'conv_dm', senderKind: 'partner', senderId: 'p1', content: 'NO_REPLY' });
+}
+
+function seedMessages(store: DaemonSqliteStore): void {
+  const now = '2026-12-19T00:00:00.000Z';
+  seedGroupConversations(store, now);
+  seedDmConversation(store, now);
 }
 
 function createSearchFacade(store: DaemonSqliteStore, settingsStore: WorkbenchSettingsStore, stateDir: string): DaemonServiceFacade {
@@ -185,6 +225,41 @@ function createSearchFacade(store: DaemonSqliteStore, settingsStore: WorkbenchSe
   } as unknown as DaemonServiceFacade;
 }
 
+async function withSearchServer(
+  password: string,
+  run: (ctx: { port: number; store: DaemonSqliteStore; settingsStore: WorkbenchSettingsStore }) => Promise<void>,
+): Promise<void> {
+  const dir = makeTempDir('scoped-search-http-');
+  const store = new DaemonSqliteStore(path.join(dir, 'daemon.sqlite'));
+  seedMessages(store);
+  const settingsStore = new WorkbenchSettingsStore({ stateDir: dir, workspaceRoot: dir });
+  settingsStore.updateSettings({
+    remoteAccess: { allowedDomains: ['mbot.example.com'], publicBaseUrl: 'https://mbot.example.com', password },
+  });
+  const server = createDaemonHttpServer(createSearchFacade(store, settingsStore, dir), {
+    host: '127.0.0.1',
+    port: 0,
+    stateDir: dir,
+    webUiDistDir: false,
+  });
+  const addr = await server.start();
+  try {
+    await run({ port: addr.port, store, settingsStore });
+  } finally {
+    await server.stop();
+    store.db.close();
+  }
+}
+
+function searchIds(json: Record<string, unknown>): string[] {
+  const data = json.data as { matches: Array<{ messageId: string }> };
+  return data.matches.map((m) => m.messageId);
+}
+
+function errorCode(json: Record<string, unknown>): string {
+  return (json.error as { code: string }).code;
+}
+
 describe('scoped-message-search', () => {
   it('matches Chinese and literal punctuation strings while isolating main, thread, and conversations', () => {
     const store = new DaemonSqliteStore(':memory:');
@@ -211,67 +286,142 @@ describe('scoped-message-search', () => {
     assert.equal(blank.matches.length, 0);
   });
 
-  it('enforces remote auth and scoped invite isolation on GET /api/conversations/:id/messages?q=...', async () => {
-    const dir = makeTempDir('scoped-search-http-');
-    const store = new DaemonSqliteStore(path.join(dir, 'daemon.sqlite'));
-    seedMessages(store);
-    const settingsStore = new WorkbenchSettingsStore({ stateDir: dir, workspaceRoot: dir });
-    settingsStore.updateSettings({
-      remoteAccess: {
-        allowedDomains: ['mbot.example.com'],
-        publicBaseUrl: 'https://mbot.example.com',
-        password: 'master-password',
-      },
+  it('isolates kind: dm scoped search over HTTP + SQLite for CJK and literal queries', async () => {
+    await withSearchServer('master-password', async ({ port, store }) => {
+      assert.equal(store.getConversation('conv_dm')?.kind, 'dm');
+      const auth = { Authorization: 'Bearer master-password' };
+
+      const dmCjk = await rawHttpRequest({
+        port,
+        path: `/api/conversations/conv_dm/messages?q=${encodeURIComponent('远程解锁')}`,
+        headers: auth,
+      });
+      assert.equal(dmCjk.status, 200);
+      assert.equal((dmCjk.json.data as { totalOccurrences: number }).totalOccurrences, 2);
+      assert.deepEqual(searchIds(dmCjk.json), ['msg_dm1', 'msg_dm2']);
+
+      for (const literal of ['foo.bar()', '100%', 'a_b', '[ERROR]', 'C++']) {
+        const res = await rawHttpRequest({
+          port,
+          path: `/api/conversations/conv_dm/messages?q=${encodeURIComponent(literal)}`,
+          headers: auth,
+        });
+        assert.equal(res.status, 200);
+        assert.deepEqual(searchIds(res.json), ['msg_dm1']);
+      }
+
+      const dmNoReply = await rawHttpRequest({ port, path: '/api/conversations/conv_dm/messages?q=NO_REPLY', headers: auth });
+      assert.equal(dmNoReply.status, 200);
+      assert.deepEqual(searchIds(dmNoReply.json), []);
+
+      for (const otherConv of ['conv_a', 'conv_b']) {
+        const leaked = await rawHttpRequest({
+          port,
+          path: `/api/conversations/${otherConv}/messages?q=${encodeURIComponent('私有对话')}`,
+          headers: auth,
+        });
+        assert.equal(leaked.status, 200);
+        assert.deepEqual(searchIds(leaked.json), []);
+      }
     });
-    const server = createDaemonHttpServer(createSearchFacade(store, settingsStore, dir), {
-      host: '127.0.0.1',
-      port: 0,
-      stateDir: dir,
-      webUiDistDir: false,
-    });
-    const addr = await server.start();
-    try {
-      const unauth = await rawHttpRequest({ port: addr.port, path: '/api/conversations/conv_a/messages?q=foo.bar()' });
+  });
+
+  it('enforces scoped invite isolation across main, threadId, and other conversations on GET ?q=...', async () => {
+    await withSearchServer('master-password', async ({ port }) => {
+      const unauth = await rawHttpRequest({ port, path: '/api/conversations/conv_a/messages?q=foo.bar()' });
       assert.equal(unauth.status, 401);
+      assert.equal(errorCode(unauth.json), 'AUTH_REQUIRED');
 
       const issue = await rawHttpRequest({
-        port: addr.port,
+        port,
         method: 'POST',
         path: '/api/auth/invites',
-        headers: { Host: `127.0.0.1:${addr.port}`, Origin: `http://127.0.0.1:${addr.port}` },
+        headers: { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` },
         body: { conversationId: 'conv_a', role: 'read_only', label: 'Guest' },
       });
       assert.equal(issue.status, 201);
-      const token = ((issue.json.data as { token: string }).token);
+      const token = (issue.json.data as { token: string }).token;
 
-      const redeem = await rawHttpRequest({
-        port: addr.port,
-        method: 'POST',
-        path: '/api/auth/invites/redeem',
-        body: { token },
-      });
+      const redeem = await rawHttpRequest({ port, method: 'POST', path: '/api/auth/invites/redeem', body: { token } });
       assert.equal(redeem.status, 200);
       const cookie = String(redeem.headers['set-cookie']?.[0] ?? '').split(';')[0];
 
-      const allowed = await rawHttpRequest({
-        port: addr.port,
+      const allowedMain = await rawHttpRequest({
+        port,
         path: `/api/conversations/conv_a/messages?q=${encodeURIComponent('远程解锁')}`,
         headers: { Cookie: cookie },
       });
-      assert.equal(allowed.status, 200);
-      const allowedData = allowed.json.data as { matches: Array<{ messageId: string }> };
-      assert.deepEqual(allowedData.matches.map((m) => m.messageId), ['msg_a1', 'msg_a4']);
+      assert.equal(allowedMain.status, 200);
+      assert.deepEqual(searchIds(allowedMain.json), ['msg_a1', 'msg_a4']);
 
-      const forbidden = await rawHttpRequest({
-        port: addr.port,
-        path: `/api/conversations/conv_b/messages?q=${encodeURIComponent('远程解锁')}`,
+      const allowedThread = await rawHttpRequest({
+        port,
+        path: `/api/conversations/conv_a/messages?threadId=thr_a1&q=${encodeURIComponent('远程解锁')}`,
         headers: { Cookie: cookie },
       });
-      assert.equal(forbidden.status, 403);
-      assert.equal((forbidden.json.error as { code: string }).code, 'SCOPED_INVITE_FORBIDDEN');
-    } finally {
-      await server.stop();
-      store.db.close();
-    }
+      assert.equal(allowedThread.status, 200);
+      assert.equal((allowedThread.json.data as { threadId: string | null }).threadId, 'thr_a1');
+      assert.deepEqual(searchIds(allowedThread.json), ['msg_t1']);
+
+      for (const pathItem of [
+        `/api/conversations/conv_b/messages?q=${encodeURIComponent('远程解锁')}`,
+        `/api/conversations/conv_b/messages?threadId=thr_b1&q=${encodeURIComponent('远程解锁')}`,
+        `/api/conversations/conv_dm/messages?q=${encodeURIComponent('远程解锁')}`,
+      ]) {
+        const forbidden = await rawHttpRequest({ port, path: pathItem, headers: { Cookie: cookie } });
+        assert.equal(forbidden.status, 403);
+        assert.equal(errorCode(forbidden.json), 'SCOPED_INVITE_FORBIDDEN');
+      }
+    });
+  });
+
+  it('enforces remote Bearer auth, REMOTE_PASSWORD_NOT_SET, and FORBIDDEN_HOST on ?q=...', async () => {
+    await withSearchServer('master-password', async ({ port, settingsStore }) => {
+      const searchPath = `/api/conversations/conv_a/messages?q=${encodeURIComponent('foo.bar()')}`;
+      const missingAuth = await rawHttpRequest({ port, path: searchPath });
+      assert.equal(missingAuth.status, 401);
+      assert.equal(errorCode(missingAuth.json), 'AUTH_REQUIRED');
+
+      const wrongBearer = await rawHttpRequest({ port, path: searchPath, headers: { Authorization: 'Bearer wrong-password' } });
+      assert.equal(wrongBearer.status, 401);
+      assert.equal(errorCode(wrongBearer.json), 'AUTH_REQUIRED');
+
+      const nonBearer = await rawHttpRequest({ port, path: searchPath, headers: { Authorization: 'Basic dXNlcjpwYXNz' } });
+      assert.equal(nonBearer.status, 401);
+      assert.equal(errorCode(nonBearer.json), 'AUTH_REQUIRED');
+
+      const validBearer = await rawHttpRequest({ port, path: searchPath, headers: { Authorization: 'Bearer master-password' } });
+      assert.equal(validBearer.status, 200);
+      assert.deepEqual(searchIds(validBearer.json), ['msg_a1', 'msg_a4']);
+
+      const badHost = await rawHttpRequest({
+        port,
+        path: searchPath,
+        headers: { Host: 'evil.example.com', Authorization: 'Bearer master-password' },
+      });
+      assert.equal(badHost.status, 403);
+      assert.equal(errorCode(badHost.json), 'FORBIDDEN_HOST');
+
+      const badForwardedHost = await rawHttpRequest({
+        port,
+        path: searchPath,
+        headers: { Host: `127.0.0.1:${port}`, 'X-Forwarded-Host': 'evil.example.com', Authorization: 'Bearer master-password' },
+      });
+      assert.equal(badForwardedHost.status, 403);
+      assert.equal(errorCode(badForwardedHost.json), 'FORBIDDEN_HOST');
+
+      settingsStore.updateSettings({ remoteAccess: { password: '' } });
+      const noPwd = await rawHttpRequest({ port, path: searchPath, headers: { Authorization: 'Bearer master-password' } });
+      assert.equal(noPwd.status, 403);
+      assert.equal(errorCode(noPwd.json), 'REMOTE_PASSWORD_NOT_SET');
+
+      const localOk = await rawHttpRequest({
+        port,
+        path: searchPath,
+        headers: { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` },
+      });
+      assert.equal(localOk.status, 200);
+      assert.deepEqual(searchIds(localOk.json), ['msg_a1', 'msg_a4']);
+    });
   });
 });

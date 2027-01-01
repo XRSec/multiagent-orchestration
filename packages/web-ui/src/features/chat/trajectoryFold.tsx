@@ -7,8 +7,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
 import type { PermissionTicketRecord } from '../../types/index.ts';
+import { ActionGroupFold, splitDetailPhases, type DetailPhaseGroup } from './ActionGroupFold.tsx';
+import { InlinePermissionBar } from './InlinePermissionBar.tsx';
+import { StepCallDetailsPanel } from './StepCommandDetails.tsx';
 import { StepCallRow, SubagentCallRow, SubagentCluster } from './TrajectoryTree.tsx';
-import { formatDurationMs, type ExecutionChainSummary, type TrajectoryGroup } from './trajectoryModel.ts';
+import {
+  buildPendingTicketsSignature,
+  formatDurationMs,
+  type ExecutionChainSummary,
+  type StepCallDetail,
+  type TrajectoryGroup,
+} from './trajectoryModel.ts';
 import './trajectory.css';
 
 export interface ExecutionChainFoldProps {
@@ -31,6 +40,8 @@ export interface FlatTrajectoryGroupsProps {
   startedAt?: string;
   updatedAt?: string;
   durationMs?: number;
+  grouped?: boolean;
+  defaultExpandActionGroups?: boolean;
 }
 
 function buildChainTriggerClass(hasFailure: boolean, hasActive: boolean): string {
@@ -112,6 +123,101 @@ export function ExecutionChainFold({
   );
 }
 
+function filterGroupPermissions(
+  details: readonly { call: { toolCallId: string } }[],
+  perms: Record<string, PermissionTicketRecord[]>,
+): Record<string, PermissionTicketRecord[]> {
+  const scoped: Record<string, PermissionTicketRecord[]> = {};
+  for (const d of details) {
+    const list = perms[d.call.toolCallId];
+    if (list && list.length > 0) scoped[d.call.toolCallId] = list;
+  }
+  return scoped;
+}
+
+interface StepDetailRenderContext {
+  readonly partnerName?: string;
+  readonly conversationId?: string;
+  readonly listClassName?: string;
+}
+
+function renderStepDetailRows(
+  details: readonly StepCallDetail[],
+  props: StepDetailRenderContext,
+  perms: Record<string, PermissionTicketRecord[]>,
+): ReactNode {
+  return (
+    <div className={props.listClassName ?? 'mbot-gutter-tree'}>
+      {details.map((detail) => (
+        <StepCallRow
+          key={detail.call.toolCallId} detail={detail} tickets={perms[detail.call.toolCallId] ?? []}
+          partnerName={props.partnerName} conversationId={props.conversationId}
+        />
+      ))}
+    </div>
+  );
+}
+
+function renderPhaseBody(
+  phase: DetailPhaseGroup,
+  nonPlanDetails: readonly StepCallDetail[],
+  props: StepDetailRenderContext,
+  perms: Record<string, PermissionTicketRecord[]>,
+): ReactNode {
+  if (!phase.title && nonPlanDetails.length === 1 && nonPlanDetails[0].category === 'command') {
+    const detail = nonPlanDetails[0];
+    const tickets = perms[detail.call.toolCallId] ?? [];
+    return (
+      <>
+        <StepCallDetailsPanel detail={detail} />
+        {tickets.map((ticket) => <InlinePermissionBar key={ticket.requestId} ticket={ticket} partnerName={props.partnerName} />)}
+      </>
+    );
+  }
+  return renderStepDetailRows(nonPlanDetails, props, perms);
+}
+
+export interface PhaseStepsFoldListProps {
+  readonly details: readonly StepCallDetail[];
+  readonly permissionsByCallId?: Record<string, PermissionTicketRecord[]>;
+  readonly partnerName?: string;
+  readonly conversationId?: string;
+  readonly startedAt?: string;
+  readonly defaultExpandActionGroups?: boolean;
+  readonly listClassName?: string;
+}
+
+export function PhaseStepsFoldList({
+  details,
+  permissionsByCallId = {},
+  partnerName,
+  conversationId,
+  startedAt,
+  defaultExpandActionGroups = false,
+  listClassName = 'mbot-gutter-tree',
+}: PhaseStepsFoldListProps) {
+  return (
+    <>
+      {splitDetailPhases(details).map((phase) => {
+        const nonPlan = phase.details.filter((d) => d.category !== 'plan');
+        if (nonPlan.length === 0) return null;
+        return (
+          <ActionGroupFold
+            key={phase.key}
+            details={nonPlan}
+            phaseTitle={phase.title}
+            startedAt={startedAt}
+            pendingSignature={buildPendingTicketsSignature(filterGroupPermissions(nonPlan, permissionsByCallId))}
+            defaultExpanded={defaultExpandActionGroups}
+          >
+            {renderPhaseBody(phase, nonPlan, { partnerName, conversationId, listClassName }, permissionsByCallId)}
+          </ActionGroupFold>
+        );
+      })}
+    </>
+  );
+}
+
 function renderFlatGroup(
   group: TrajectoryGroup,
   props: FlatTrajectoryGroupsProps,
@@ -119,14 +225,17 @@ function renderFlatGroup(
 ): ReactNode {
   const perms = props.permissionsByCallId ?? {};
   if (group.kind === 'steps') {
+    if (!props.grouped) return <div key={group.id}>{renderStepDetailRows(group.details, props, perms)}</div>;
     return (
-      <div key={group.id} className="mbot-gutter-tree">
-        {group.details.map((detail) => (
-          <StepCallRow
-            key={detail.call.toolCallId} detail={detail} tickets={perms[detail.call.toolCallId] ?? []}
-            partnerName={props.partnerName} conversationId={props.conversationId}
-          />
-        ))}
+      <div key={group.id}>
+        <PhaseStepsFoldList
+          details={group.details}
+          permissionsByCallId={perms}
+          partnerName={props.partnerName}
+          conversationId={props.conversationId}
+          startedAt={props.startedAt}
+          defaultExpandActionGroups={props.defaultExpandActionGroups}
+        />
       </div>
     );
   }

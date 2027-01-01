@@ -126,6 +126,28 @@ export const MoveQueueMessageBodySchema = z.object({
   threadId: z.string().min(1).nullable().optional(),
 });
 
+export const QueueEditLeaseBodySchema = z.object({
+  recipientId: z.string().trim().min(1),
+  threadId: z.string().min(1).nullable().optional(),
+  ttlMs: z.number().int().min(1000).max(120_000).optional(),
+});
+
+export interface QueueEditLeaseInput extends QueueItemTargetInput {
+  readonly ttlMs?: number;
+}
+
+export interface QueueEditLeaseAcquireResult {
+  readonly acquired: boolean;
+  readonly messageId: string;
+  readonly expiresAt?: string;
+  readonly ttlMs?: number;
+}
+
+export interface QueueEditLeaseReleaseResult {
+  readonly released: boolean;
+  readonly messageId: string;
+}
+
 export const RewindPreviewBodySchema = z.object({
   targetMessageId: z.string().min(1),
   includeTarget: z.boolean().optional(),
@@ -168,6 +190,16 @@ export interface DaemonHistoryActionsFacade {
     messageId: string,
     input: MoveConversationQueueItemInput,
   ): { items: ConversationQueueItem[] };
+  acquireQueueEditLease?(
+    conversationId: string,
+    messageId: string,
+    input: QueueEditLeaseInput,
+  ): QueueEditLeaseAcquireResult;
+  releaseQueueEditLease?(
+    conversationId: string,
+    messageId: string,
+    input: QueueItemTargetInput,
+  ): QueueEditLeaseReleaseResult;
   previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult>;
   commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult>;
   forkConversation(

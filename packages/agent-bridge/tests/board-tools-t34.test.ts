@@ -81,6 +81,21 @@ describe('T34 Pillar 2 codemode board_read & board_affairs_patch', () => {
     assert.equal(searchRes.entries.length, 1);
     assert.equal(searchRes.entries[0]?.subIndex, 0);
 
+    // board_search includes archived entries by default and supports opt-out; board_raw supports rawMessageId lookup
+    reader.append('conv-alpha-111', {
+      seq: 2,
+      authorId: 'default',
+      kind: 'turn',
+      summary: 'Archived historical report',
+      content: 'Full archived body text',
+      rawMessageId: 'msg_archived_2',
+      archived: true,
+      createdAt: '2026-12-07T00:00:30.000Z',
+    });
+    assert.equal((await toolsA.board_search({ query: 'Archived historical' })).entries.length, 1);
+    assert.equal((await toolsA.board_search({ query: 'Archived historical', includeArchived: false })).entries.length, 0);
+    assert.equal((await toolsA.board_raw({ rawMessageId: 'msg_archived_2' }))?.content, 'Full archived body text');
+
     // 2. Cross-conversation read by full conversationId + fields/excludeFields
     const crossById = await toolsA.board_read({
       conversationId: 'conv-beta-222',

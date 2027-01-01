@@ -170,6 +170,18 @@ export class QueuedTurnMetadataStore {
     this.#inFlightByScope.delete(scopeKey);
   }
 
+  clearConversation(conversationId: string): string[] {
+    const prefix = `${conversationId}::`;
+    const cleared = new Set<string>();
+    for (const key of [...this.#byScope.keys()]) {
+      if (key.startsWith(prefix)) { this.#byScope.delete(key); cleared.add(key); }
+    }
+    for (const key of [...this.#inFlightByScope.keys()]) {
+      if (key.startsWith(prefix)) { this.#inFlightByScope.delete(key); cleared.add(key); }
+    }
+    return [...cleared];
+  }
+
   pushInFlightProvenance(scopeKey: string, text: string, provenance: QueuedTurnProvenance): () => void {
     let list = this.#inFlightByScope.get(scopeKey);
     if (!list) {

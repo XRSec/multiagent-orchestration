@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import type { CompanionBriefResult } from '../blackboard/companion-distiller.ts';
 import type { EpochStore, SessionEpochRecord } from '../blackboard/epoch-store.ts';
-import { formatEpochHandoffPrompt, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
+import { formatEpochHandoffPrompt, type EpochHandoffMeta, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
 import type { GroupBlackboardStore } from '../blackboard/index.ts';
 import type { PartnerGroupCursorRecord } from '../blackboard/types.ts';
 import type { ChatMessageRecord, SenderKind } from '../contracts.ts';
@@ -18,7 +18,7 @@ import { dt } from '../i18n/index.ts';
 import { GEMINI_CACHE_HOT_LEASE_IDLE_MS } from './session-lease-helper.ts';
 
 export type AutoRolloverNoticeReason = 'token_watermark' | 'idle_expired';
-type PreTurnRolloverReason = AutoRolloverNoticeReason | 'compact_epoch_bump';
+type PreTurnRolloverReason = AutoRolloverNoticeReason | 'compact_epoch_bump' | 'harness_switch';
 
 export interface AssembleCoordinatorOutboundInput {
   readonly conversationId: string;
@@ -34,6 +34,7 @@ export interface AssembleCoordinatorOutboundInput {
   readonly nowMs?: number;
   readonly hotLeaseTtlMs?: number;
   readonly deferHandoffCommit?: boolean;
+  readonly triggerMessageId?: string;
 }
 
 export interface AssembleCoordinatorOutboundResult {
@@ -55,6 +56,7 @@ export type RolloverChatMessageAppender = (input: {
   clientMsgId?: string;
   turnId?: string;
   meta?: Record<string, unknown>;
+  beforeMessageId?: string;
 }) => { message: ChatMessageRecord; deduplicated: boolean };
 
 export interface EmitEpochRolloverNoticeInput {
@@ -66,6 +68,7 @@ export interface EmitEpochRolloverNoticeInput {
   readonly epochNo: number;
   readonly reason: AutoRolloverNoticeReason;
   readonly previousTokens: number;
+  readonly beforeMessageId?: string;
 }
 
 export interface PreparePreTurnEpochDeps {
@@ -80,7 +83,7 @@ export interface PreparePreTurnEpochDeps {
   readonly idleRolloverMinTokens?: number;
   readonly hotLeaseIdleMs?: number;
   readonly appendChatMessage: RolloverChatMessageAppender;
-  readonly buildHandoffPacket: (epochNo: number) => EpochHandoffPacket;
+  readonly buildHandoffPacket: (epochNo: number, meta?: EpochHandoffMeta) => EpochHandoffPacket;
   readonly getLatestEntrySeq: () => number;
 }
 
@@ -149,12 +152,15 @@ export function emitEpochRolloverNotice(input: EmitEpochRolloverNoticeInput): bo
   input.notifiedKeys.add(clientMsgId);
   const content = formatRolloverNoticeContent(input.reason, input.partnerId, input.epochNo, input.previousTokens);
   const threadId = input.threadId?.trim() || null;
+  const beforeMessageId = input.beforeMessageId?.trim() || undefined;
   const res = input.appendChatMessage({
     conversationId: input.conversationId, threadId,
     senderKind: 'system', senderId: 'mbot-blackboard', clientMsgId, content,
+    ...(beforeMessageId ? { beforeMessageId } : {}),
     meta: {
       kind: 'epoch_rollover', partnerId: input.partnerId, epochNo: input.epochNo,
       reason: input.reason, previousTokens: input.previousTokens, handoffLoaded: true,
+      ...(beforeMessageId ? { beforeMessageId } : {}),
     },
   });
   return !res.deduplicated;
@@ -166,10 +172,14 @@ function isIdle(cursor: PartnerGroupCursorRecord | undefined, nowMs: number, ttl
 
 function detectPreTurnRolloverReason(params: {
   activeEpoch: SessionEpochRecord; cursor: PartnerGroupCursorRecord | undefined; groupEpoch: number;
-  idleRolloverMinTokens: number; allowIdleRollover: boolean; nowMs: number; idleTtlMs: number; rolloverTokens: number; hasPendingHandoff?: boolean;
+  idleRolloverMinTokens: number; allowIdleRollover: boolean; nowMs: number; idleTtlMs: number; rolloverTokens: number; hasPendingHandoff?: boolean; targetHarness?: HarnessId;
 }): PreTurnRolloverReason | undefined {
-  const { activeEpoch, cursor, groupEpoch, allowIdleRollover, nowMs, idleTtlMs, rolloverTokens, hasPendingHandoff } = params;
+  const { activeEpoch, cursor, groupEpoch, allowIdleRollover, nowMs, idleTtlMs, rolloverTokens, hasPendingHandoff, targetHarness } = params;
   const tokens = effectiveEpochTokens(activeEpoch.contextTokens, cursor?.estimatedTokens);
+  const hasPriorActivity = tokens > 0 || activeEpoch.epochNo > 0 || Boolean(activeEpoch.externalSessionId);
+  if (targetHarness && activeEpoch.harness && activeEpoch.harness !== targetHarness && hasPriorActivity) {
+    return 'harness_switch';
+  }
   if (tokens <= 0) return undefined;
   if (tokens >= rolloverTokens) return 'token_watermark';
   if (hasPendingHandoff) return undefined;
@@ -181,7 +191,7 @@ function detectPreTurnRolloverReason(params: {
 function resolveClosedPriorHandoffPrompt(
   deps: PreparePreTurnEpochDeps, conversationId: string, partnerId: string, activeEpoch: SessionEpochRecord,
 ): string | undefined {
-  if (activeEpoch.epochNo <= 0 || activeEpoch.externalSessionId) return undefined;
+  if (activeEpoch.epochNo <= 0 || activeEpoch.contextTokens > 0) return undefined;
   const prevClosed = deps.epochStore.listEpochs(conversationId, partnerId, activeEpoch.threadId).filter((e) => e.status === 'closed').pop();
   if (!prevClosed) return undefined;
   let packet: EpochHandoffPacket | undefined;
@@ -197,7 +207,12 @@ function rotatePartnerEpochPreTurn(
 ): PreparedPreTurnEpochState {
   const previousTokens = effectiveEpochTokens(activeEpoch.contextTokens, cursor?.estimatedTokens);
   const prevLastTurnAtMs = cursor?.lastTurnAtMs;
-  const packet = deps.buildHandoffPacket(activeEpoch.epochNo + 1);
+  const handoffMeta: EpochHandoffMeta = {
+    reason,
+    ...(reason === 'harness_switch' && activeEpoch.harness ? { fromHarness: activeEpoch.harness } : {}),
+    ...(reason === 'harness_switch' && input.harness ? { toHarness: input.harness } : {}),
+  };
+  const packet = deps.buildHandoffPacket(activeEpoch.epochNo + 1, handoffMeta);
   const nextEpoch = deps.epochStore.rotateEpoch({
     conversationId: input.conversationId, threadId: input.threadId, partnerId: input.partnerId, endEntrySeq: deps.getLatestEntrySeq(),
     handoffPacketJson: JSON.stringify(packet), nextHarness: input.harness ?? activeEpoch.harness,
@@ -210,6 +225,7 @@ function rotatePartnerEpochPreTurn(
       appendChatMessage: deps.appendChatMessage, notifiedKeys: deps.notifiedRolloverKeys,
       conversationId: input.conversationId, threadId: input.threadId?.trim() || null, partnerId: input.partnerId,
       epochNo: nextEpoch.epochNo, reason, previousTokens,
+      ...(input.triggerMessageId ? { beforeMessageId: input.triggerMessageId } : {}),
     });
   }
   const handoffPrompt = formatEpochHandoffPrompt(packet);
@@ -265,7 +281,7 @@ export function preparePreTurnEpochAndHandoff(
   const rolloverReason = detectPreTurnRolloverReason({
     activeEpoch, cursor, groupEpoch, allowIdleRollover, nowMs, idleTtlMs, rolloverTokens: deps.rolloverTokens,
     idleRolloverMinTokens: deps.idleRolloverMinTokens ?? IDLE_ROLLOVER_MIN_CONTEXT_TOKENS,
-    hasPendingHandoff: deps.pendingHandoffPrompts.has(activeEpoch.id),
+    hasPendingHandoff: deps.pendingHandoffPrompts.has(activeEpoch.id), targetHarness: input.harness,
   });
   if (rolloverReason) {
     return rotatePartnerEpochPreTurn(deps, input, activeEpoch, cursor, groupEpoch, rolloverReason, nowMs);

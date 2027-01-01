@@ -13,6 +13,7 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
 export const ROOT_FIELDS: ReadonlySet<number> = new Set([1]);
 export const GEN_FIELDS: ReadonlySet<number> = new Set([3, 4, 9, 17, 19, 21]);
 export const STEP_FIELDS: ReadonlySet<number> = new Set([1, 8, 9, 24, 28]);
+export const CHECKPOINT_STEP_TYPE = 23;
 export const STEP_MODEL_FIELDS: ReadonlySet<number> = new Set([1, 8, 12]);
 export const USAGE_FIELDS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 7, 9, 10, 11, 12]);
 export const RETRY_FIELDS: ReadonlySet<number> = new Set([2]);
@@ -185,22 +186,39 @@ export function normalizeAgyModelName(raw: string): string {
 
 export function isConcreteAgyModel(model: string): boolean {
   return (
-    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
+    /^(?:gemini-(?:\d|helium\b)|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
     !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
   );
 }
 
 export function resolveAgyRateModel(model: string): string {
-  const base = model.replace(
-    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
-    '',
-  );
   if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)) return 'gemini-3.5-flash';
   if (model === 'gemini-3.7-flash-safety-le') return 'gemini-3.7-flash';
   if (model === 'gemini-pro-orchestrator-neon') return 'gemini-4-neon';
   if (model === 'gemini-pro-orchestrator-argon' || model === 'gemini-pro-orchestrator-g1-pro') return 'gemini-4-argon';
   if (model === 'gemini-pro-orchestrator') return 'gemini-4-carbon';
+  let base = model.replace(
+    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
+    '',
+  );
+  if (base.startsWith('gemini-')) {
+    base = base.replace(/-[bh]$/, '');
+  }
   return base === 'gemini-3-flash' ? 'gemini-3-flash-preview' : base;
+}
+
+export function normalizeAgyStepType(raw: unknown): number | undefined {
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : undefined;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.toUpperCase() === 'CHECKPOINT') return CHECKPOINT_STEP_TYPE;
+  if (/^\d+$/.test(trimmed)) return Number.parseInt(trimmed, 10);
+  return undefined;
+}
+
+export function isAgyCheckpointStepType(stepType: unknown): boolean {
+  return normalizeAgyStepType(stepType) === CHECKPOINT_STEP_TYPE;
 }
 
 export interface DecodedAgyMetadata {
@@ -208,6 +226,8 @@ export interface DecodedAgyMetadata {
   readonly modelId: number;
   readonly timestampMs: number | null;
   readonly usages: readonly ProtoFields[];
+  readonly stepType?: number;
+  readonly isCheckpoint?: boolean;
 }
 
 function extractRetryUsages(data: ProtoFields, retryField: number): ProtoFields[] {
@@ -244,7 +264,11 @@ interface MetadataLayout {
 const STEP_LAYOUT: MetadataLayout = { rootFields: STEP_FIELDS, usageField: 9, retryField: 28, modelIdField: 1 };
 const GEN_LAYOUT: MetadataLayout = { rootFields: ROOT_FIELDS, usageField: 4, retryField: 17, modelIdField: 3 };
 
-export function extractAgyMetadata(bytes: Uint8Array, isStep: boolean): DecodedAgyMetadata {
+export function extractAgyMetadata(
+  bytes: Uint8Array,
+  isStep: boolean,
+  options?: { readonly stepType?: unknown },
+): DecodedAgyMetadata {
   const layout = isStep ? STEP_LAYOUT : GEN_LAYOUT;
   const root = decodeProtoFields(bytes, layout.rootFields);
   if (!isStep && protoBytesAt(root, 1) === undefined) {
@@ -257,12 +281,16 @@ export function extractAgyMetadata(bytes: Uint8Array, isStep: boolean): DecodedA
   const usages = [...(primaryUsage ? [primaryUsage] : []), ...extractRetryUsages(data, layout.retryField)];
   const rawModelId = protoNumberAt(modelMsg, layout.modelIdField);
   const modelId = rawModelId > 0 ? rawModelId : primaryUsage ? protoNumberAt(primaryUsage, 1) : 0;
+  const stepType = isStep ? normalizeAgyStepType(options?.stepType) : undefined;
+  const isCheckpoint = isStep && stepType === CHECKPOINT_STEP_TYPE ? true : undefined;
 
   return {
     model: resolveMetadataModelName(modelMsg, isStep),
     modelId,
     timestampMs: resolveMetadataTimestamp(data, isStep),
     usages,
+    ...(stepType !== undefined ? { stepType } : {}),
+    ...(isCheckpoint ? { isCheckpoint } : {}),
   };
 }
 

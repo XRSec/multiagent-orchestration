@@ -1,0 +1,426 @@
+/**
+ * Purpose: Antigravity-style step checklist card, lightweight semantic command tags, and bottom Working shimmer indicator.
+ * Context: Consumed by StepChecklistCard.tsx inside live turns, settled execution process bodies, and managed subagent views.
+ * Exports/Usage: Imported by StepChecklistCard.tsx and TrajectoryTree.tsx.
+ * Prerequisites: src/styles/tokens.css and ./processDrawer.css (.mbot-shimmer-text-shine).
+ */
+
+.mbot-step-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: var(--mbot-reading-max-w);
+  margin: 6px 0;
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+}
+
+.mbot-step-checklist__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.mbot-step-checklist__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mbot-step-checklist__item--in_progress {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.mbot-step-checklist__item--failed {
+  color: var(--status-danger);
+}
+
+.mbot-step-checklist__item--skipped {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.mbot-step-checklist__icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.mbot-step-checklist__icon--done {
+  color: var(--text-secondary);
+}
+
+.mbot-step-checklist__icon--pending {
+  color: var(--text-tertiary);
+}
+
+.mbot-step-checklist__icon--failed {
+  color: var(--status-danger);
+}
+
+.mbot-step-checklist__icon--skipped {
+  color: var(--text-tertiary);
+}
+
+.mbot-step-checklist__spinner {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent-thinking);
+  box-sizing: border-box;
+  animation: mbot-step-checklist-spin 0.9s linear infinite;
+}
+
+@keyframes mbot-step-checklist-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mbot-step-checklist__title {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.mbot-cmd-tags-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0;
+  max-width: var(--mbot-reading-max-w);
+}
+
+.mbot-cmd-tag {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mbot-cmd-tag__trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 3px 8px;
+  margin-left: -8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-cmd-tag__trigger:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-cmd-tag__trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-cmd-tag__trigger:disabled {
+  cursor: default;
+}
+
+.mbot-cmd-tag__trigger--failed {
+  color: var(--status-danger);
+}
+
+.mbot-cmd-tag__text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-cmd-tag__chevron {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+
+.mbot-bg-shell-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(460px, 100%);
+  margin: 4px 0;
+  padding: 10px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+}
+
+.mbot-bg-shell-card__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.mbot-bg-shell-card__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mbot-bg-shell-card__row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mbot-bg-shell-card__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 4px;
+  border: none;
+  border-radius: var(--radius-keycap);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-bg-shell-card__row:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.mbot-bg-shell-card__row:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-bg-shell-card__icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.mbot-bg-shell-card__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-step-progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-step-progress-pill:hover,
+.mbot-step-progress-pill--open {
+  color: var(--text-secondary);
+}
+
+.mbot-step-progress-pill:hover {
+  background-color: var(--bg-hover);
+}
+
+.mbot-step-progress-pill:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-step-progress-ring__svg {
+  flex-shrink: 0;
+}
+
+.mbot-step-progress-ring__arc {
+  transition: stroke-dashoffset var(--motion-base) var(--motion-ease-out);
+}
+
+.mbot-live-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(var(--mbot-reading-max-w), 100%);
+  padding: 4px 0 2px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mbot-live-working--focus {
+  padding: 5px 10px;
+  margin-top: 2px;
+  border-radius: 10px;
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.mbot-action-group-fold {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mbot-action-group-fold__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 3px 8px;
+  margin-left: -8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-action-group-fold__trigger:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-action-group-fold__trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-action-group-fold__trigger--failed {
+  color: var(--status-danger);
+}
+
+.mbot-action-group-fold__chevron {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.mbot-fold-chevron {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  transition: transform var(--motion-base) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-fold-chevron--open {
+  transform: rotate(90deg);
+  color: var(--text-secondary);
+}
+
+.mbot-action-group-fold__title {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-action-group-fold__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-action-group-fold__meta {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mbot-action-group-fold__elapsed {
+  flex-shrink: 0;
+  padding-left: 4px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@keyframes mbot-step-fold-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mbot-action-group-fold__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px;
+  padding: 2px 0 2px 12px;
+  min-width: 0;
+  animation: mbot-step-fold-enter var(--motion-fast) var(--motion-ease-out) both;
+}
+
+.mbot-action-group-fold__body > .mbot-gutter-tree {
+  border-left: none;
+  margin-left: 0;
+  padding-left: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mbot-step-checklist__spinner,
+  .mbot-action-group-fold__body {
+    animation: none;
+  }
+
+  .mbot-step-progress-ring__arc,
+  .mbot-fold-chevron {
+    transition: none;
+  }
+}

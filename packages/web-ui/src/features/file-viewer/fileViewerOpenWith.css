@@ -1,0 +1,168 @@
+/**
+ * Purpose: Styles for the GlobalFileViewerHost Open With header trigger pill and dropdown menu popover.
+ * Context: Consumes Cindy design tokens (--bg-elevated, --border-strong, --shadow-menu, etc.) for light/dark themes and mobile layout.
+ * Exports/Usage: Imported by GlobalFileViewerHost.tsx.
+ * Prerequisites: src/styles/tokens.css and ./fileViewer.css.
+ */
+
+.mbot-fv-open-with-wrap { position: relative; display: inline-flex; align-items: center; }
+
+.mbot-fv-open-with-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--btn-secondary-bg);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant), border-color var(--motion-instant);
+}
+.mbot-fv-open-with-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.mbot-fv-open-with-btn--open {
+  background-color: var(--bg-active);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.mbot-fv-open-with-btn--success {
+  color: var(--status-ok);
+  border-color: var(--status-ok);
+  background-color: var(--status-ok-soft);
+}
+.mbot-fv-open-with-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mbot-fv-open-with-btn:focus-visible,
+.mbot-fv-open-with-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-fv-open-with-chevron {
+  opacity: 0.7;
+  transition: transform var(--motion-fast);
+}
+.mbot-fv-open-with-btn--open .mbot-fv-open-with-chevron {
+  transform: rotate(180deg);
+}
+
+.mbot-fv-open-with-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-float, 50);
+  width: min(272px, calc(100vw - 24px));
+  max-height: min(360px, calc(86vh - 76px));
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mbot-fv-open-with-section-title {
+  padding: 6px 8px 4px;
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-tertiary);
+  letter-spacing: 0.02em;
+}
+.mbot-fv-open-with-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background-color: var(--border-subtle);
+}
+
+.mbot-fv-open-with-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+.mbot-fv-open-with-item:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+.mbot-fv-open-with-item:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.mbot-fv-open-with-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.mbot-fv-open-with-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mbot-fv-open-with-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+}
+.mbot-fv-open-with-badge--recent {
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+}
+.mbot-fv-open-with-status {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.mbot-fv-open-with-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.mbot-fv-open-with-error-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+@media (max-width: 640px) {
+  :root .mbot-file-viewer-scrim .mbot-fv-open-with-btn { min-width: 34px; height: 34px; padding: 0 7px; gap: 3px; }
+  :root .mbot-file-viewer-scrim .mbot-fv-open-with-label { display: none; }
+  :root .mbot-file-viewer-scrim .mbot-fv-open-with-popover { max-height: min(360px, calc(100dvh - 76px)); }
+  :root .mbot-file-viewer-scrim .mbot-fv-open-with-item { min-height: 38px; }
+}

@@ -261,6 +261,7 @@ export function buildSubagentSessionRoutes(
       const input = parseSchema(ClaudeSubagentSessionRequestSchema, await readJsonBody(req));
       const snapshot = resolveClaudeCliSubagentSession(input, {
         claudeProjectsDir: options?.claudeProjectsDir,
+        stateDir: readAgyStateDir(facade, options),
         defaultCwd: readDefaultCwd(facade),
       });
       sendJson(res, 200, { ok: true, data: snapshot });

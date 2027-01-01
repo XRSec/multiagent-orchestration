@@ -170,7 +170,11 @@ export class SessionRunnerBrokerClient {
   async openSession(request: OpenPartnerSessionRequest): Promise<HarnessSessionHandle> {
     const daemonSessionId = request.daemonSessionId ?? request.sessionId ?? randomUUID();
     await this.request<{ descriptor: BrokerSessionDescriptor }>('session.open', {
-      request: { ...request, daemonSessionId },
+      request: {
+        ...request,
+        daemonSessionId,
+        ...(request.userQuestionPolicy !== undefined ? { userQuestionPolicy: request.userQuestionPolicy } : {}),
+      },
     });
     const { handle } = await this.attachSession(daemonSessionId, { afterSeq: 0 });
     return handle;

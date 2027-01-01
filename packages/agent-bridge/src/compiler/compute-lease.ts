@@ -18,7 +18,7 @@ import { formatAvailableSkillsIndex, partitionSkillsByPinning } from './skill-pr
 
 export const GROUP_BLACKBOARD_CONTRACT_LINES = [
   '[Group Blackboard Contract]',
-  '1. Use `codemode` `tools.board_page` / `tools.board_search` to inspect shared context before acting.',
+  '1. Use `mbot_codemode` `tools.board_page` / `tools.board_search` to inspect shared context before acting.',
   '2. Use `tools.board_raw({ entrySeq })` only when full verbatim entry content is required.',
   '3. Use `tools.list_skills()` / `tools.load_skill({ id })` for unpinned skills and `tools.call_mcp({ server, tool, arguments })` for allowlisted MCP tools.',
   '4. Cite entrySeq or sha256 when referencing board or skill artifacts, and never bypass allowlists.',
@@ -84,6 +84,40 @@ export function buildHarnessSubagentBindingBlock(
   ].join('\n');
 }
 
+const ASK_QUESTION_TOOLS = new Set(['ask_question', 'AskUserQuestion']);
+
+export function hasAskQuestionTool(tools: readonly string[] | undefined): boolean {
+  return Boolean(tools?.some((tool) => ASK_QUESTION_TOOLS.has(tool)));
+}
+
+export function buildHarnessExecutionGuidanceBlock(
+  harness: HarnessId | undefined,
+  allowedNativeTools?: readonly string[],
+): string | undefined {
+  if (!harness) return undefined;
+  const canAsk = hasAskQuestionTool(allowedNativeTools);
+  if (harness === 'claude-code') {
+    const lines = [
+      '<harness_execution_guidance harness="claude-code">',
+      '1. Batch independent read-only tool calls (`Read`, `Grep`, `Glob`) in parallel within a single turn instead of serial one-by-one turns.',
+      '2. Avoid tight `Bash` `sleep`/polling loops for long-running commands; prefer bounded waits or single deterministic verification commands.',
+    ];
+    if (canAsk) {
+      lines.push(
+        '3. Reserve `AskUserQuestion` strictly for owner red lines, irreversible external actions, or genuine preference ambiguity not resolved by existing policy; when you do need to present 2–4 discrete owner choices, invoke `AskUserQuestion` in-turn instead of ending with a plain-text question (if deferred, call `ToolSearch("select:AskUserQuestion")` first).',
+      );
+    }
+    lines.push('</harness_execution_guidance>');
+    return lines.join('\n');
+  }
+  if (!canAsk) return undefined;
+  return [
+    '<harness_execution_guidance harness="agy">',
+    'Reserve `ask_question` strictly for owner red lines, irreversible external actions, or genuine preference ambiguity not resolved by existing policy; when you do need to present 2–4 discrete owner choices, invoke `ask_question` in-turn instead of ending with a plain-text question.',
+    '</harness_execution_guidance>',
+  ].join('\n');
+}
+
 export interface CompileByteZeroSystemPromptInput {
   readonly soulMarkdown: string;
   readonly resolvedSkills: readonly ResolvedSkillGrant[];
@@ -143,6 +177,10 @@ async function buildStaticPromptPrefix(
   if (hasOrchestration && input.harness) {
     staticSections.push(buildHarnessSubagentBindingBlock(input.harness, input.delegatesTo));
   }
+  const executionGuidance = buildHarnessExecutionGuidanceBlock(input.harness, input.allowedNativeTools);
+  if (executionGuidance) {
+    staticSections.push(executionGuidance);
+  }
   for (const extra of input.extraStaticSections ?? []) {
     if (extra.trim().length > 0) staticSections.push(extra.trimEnd());
   }
@@ -174,6 +212,7 @@ function buildStaticFingerprintInput(
     harnessBinding: hasOrchestration
       ? { harness: input.harness, delegatesTo: normalizeDelegatesForKey(input.harness, input.delegatesTo, true) }
       : null,
+    harnessExecutionGuidance: buildHarnessExecutionGuidanceBlock(input.harness, input.allowedNativeTools) ?? null,
     extraStaticSections: (input.extraStaticSections ?? []).map((s) => s.trimEnd()).filter((s) => s.trim().length > 0),
   };
 }

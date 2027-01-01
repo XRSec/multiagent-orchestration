@@ -61,6 +61,7 @@ export interface PartnerEditorDraft {
   readonly defaultModel: string;
   readonly defaultEffort: EffortLevel;
   readonly ultracode: boolean;
+  readonly fastMode?: boolean;
   readonly fallbackModels: string[];
   readonly defaultPermissionMode: PermissionMode;
   readonly agyModel: string;
@@ -162,6 +163,7 @@ export function createBlankPartnerDraft(
     defaultModel: '',
     defaultEffort: 'high',
     ultracode: false,
+    fastMode: false,
     fallbackModels: [],
     defaultPermissionMode,
     agyModel: '',
@@ -229,6 +231,7 @@ function resolveDraftModelFields(detail: PartnerDetailRecord) {
     defaultModel: m.defaultModel ?? fallbackModel,
     defaultEffort: m.defaultEffort ?? 'high',
     ultracode: Boolean(m.ultracode),
+    ...(m.fastMode !== undefined ? { fastMode: Boolean(m.fastMode) } : {}),
     fallbackModels: m.fallbackModels ? [...m.fallbackModels] : [],
     defaultPermissionMode: m.defaultPermissionMode ?? 'default',
     agyModel,
@@ -420,6 +423,7 @@ export function draftToUpsertPartnerInput(
     modelTier: draft.modelTier,
     defaultEffort: draft.defaultEffort,
     ultracode: inferredHarness === 'claude-code' ? draft.ultracode : false,
+    ...(draft.fastMode !== undefined ? { fastMode: inferredHarness === 'claude-code' ? draft.fastMode : false } : {}),
     fallbackModels: Array.from(new Set(draft.fallbackModels.map((f) => f.trim()).filter(Boolean))),
     defaultPermissionMode: draft.defaultPermissionMode,
     ...(harnessModels ? { harnessModels } : {}),

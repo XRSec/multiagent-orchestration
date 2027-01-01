@@ -16,10 +16,7 @@ import type {
 } from './contracts-agy-1528.ts';
 import { AvatarHueSchema, AvatarValueSchema } from './contracts-avatar.ts';
 
-// ---------------------------------------------------------------------------
 // Harness & Model Identifiers
-// ---------------------------------------------------------------------------
-
 export const HARNESS_IDS = ['agy', 'claude-code'] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 export const HarnessIdSchema = z.enum(HARNESS_IDS);
@@ -28,7 +25,7 @@ export const MODEL_TIERS = ['flash_lite', 'flash', 'pro', 'inherit'] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
 export const ModelTierSchema = z.enum(MODEL_TIERS);
 
-export const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const EFFORT_LEVELS = ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const EffortLevelSchema = z.enum(EFFORT_LEVELS);
 export type EffortLevel = z.infer<typeof EffortLevelSchema>;
 
@@ -88,6 +85,7 @@ export const PartnerManifestSchema = z.object({
   defaultModel: z.string().min(1).optional(),
   defaultEffort: EffortLevelSchema.optional(),
   ultracode: z.boolean().optional(),
+  fastMode: z.boolean().optional(),
   fallbackModels: z.array(z.string().min(1)).optional(),
   defaultPermissionMode: SessionPermissionModeSchema.optional(),
   mainAgent: z.boolean().default(true),
@@ -102,6 +100,7 @@ export const PartnerManifestSchema = z.object({
   mcpServers: z.array(z.string().min(1)),
   mbotControlEnabled: z.boolean().optional(),
   guideOnly: z.boolean().optional(),
+  internalOnly: z.boolean().optional(),
   avatar: AvatarValueSchema.optional(),
   avatarColor: AvatarHueSchema.optional(),
   tags: z.array(z.string().min(1)).optional(),
@@ -252,6 +251,7 @@ export interface SubagentChildToolCall {
   kind: 'mcp' | 'native';
   serverName?: string;
   toolName: string;
+  summary?: string;
   arguments: Record<string, unknown>;
   status: 'pending' | 'running' | 'completed' | 'failed';
   output?: string;
@@ -283,6 +283,7 @@ export const SubagentChildToolCallSchema: z.ZodType<SubagentChildToolCall> = z.o
   kind: z.enum(['mcp', 'native']),
   serverName: z.string().min(1).optional(),
   toolName: z.string().min(1),
+  summary: z.string().min(1).optional(),
   arguments: z.record(z.string(), z.unknown()),
   status: z.enum(['pending', 'running', 'completed', 'failed']),
   output: z.string().optional(),
@@ -314,6 +315,7 @@ export const NormalizedToolCallSchema = z.object({
   kind: z.enum(['mcp', 'native']),
   serverName: z.string().min(1).optional(),
   toolName: z.string().min(1),
+  summary: z.string().min(1).optional(),
   arguments: z.record(z.string(), z.unknown()),
   status: z.enum(['pending', 'running', 'completed', 'failed']),
   output: z.unknown().optional(),
@@ -325,16 +327,16 @@ export type NormalizedToolCall = z.infer<typeof NormalizedToolCallSchema>;
 // Daemon-Ready Turn Events & HarnessAdapter Contracts
 // ---------------------------------------------------------------------------
 
-export type SteerFallbackReason =
-  | 'STEER_UNSUPPORTED'
-  | 'INPUT_BOUNDARY_BUSY'
-  | 'STEER_UNCERTAIN';
+export type SteerFallbackReason = 'STEER_UNSUPPORTED' | 'INPUT_BOUNDARY_BUSY' | 'STEER_UNCERTAIN';
 
 export type PermissionPolicy = 'ask' | 'auto-allow';
+export const UserQuestionPolicySchema = z.enum(['allow', 'block_to_lead', 'auto_cancel']);
+export type UserQuestionPolicy = z.infer<typeof UserQuestionPolicySchema>;
+export const BLOCKED_USER_QUESTION_TO_LEAD_MESSAGE = 'Interactive user questions (ask_question / AskUserQuestion) are disabled for group specialists and dispatched workers. Escalate decisions, scope requests, or blockers to your Lead via tools.ask_lead({ jobId, question, context, options }) (or include them in your structured handoff to Lead) instead of asking the user directly.';
 
 export interface PermissionOption { optionId: string; name: string; kind?: string; }
 export interface PermissionQuestionOption { label: string; description?: string; }
-export interface PermissionQuestionItem { question: string; header?: string; options: PermissionQuestionOption[]; multiSelect?: boolean; }
+export interface PermissionQuestionItem { question: string; header?: string; options: PermissionQuestionOption[]; multiSelect?: boolean; maxSelections?: number; }
 export interface PermissionResponseInput { requestId: string; optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string; }
 
 export interface NormalizedTurnEventBase {
@@ -355,9 +357,10 @@ export type NormalizedTurnEvent = NormalizedTurnEventBase &
     | { kind: 'tool_call_update'; call: NormalizedToolCall }
     | { kind: 'steer_applied'; text: string; outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }
     | { kind: 'permission_requested'; requestId: string; toolName: string; summary: string; options: PermissionOption[]; questions?: PermissionQuestionItem[]; autoResolved?: boolean }
-    | { kind: 'permission_resolved'; requestId: string; outcome: 'selected' | 'cancelled'; optionId?: string }
+    | { kind: 'permission_resolved'; requestId: string; outcome: 'selected' | 'cancelled'; optionId?: string; reason?: string; explanation?: string; diagnostic?: { readonly code: string; readonly reason: string; readonly explanation: string; readonly toolName: string } }
     | { kind: 'turn_completed'; stopReason: string; usage?: TurnUsageMetrics; acpMessageId?: string; modelFallbackNotice?: AgyModelFallbackNotice; progressText?: string; finalText?: string }
     | { kind: 'turn_error'; code: string; message: string; reauthRequired?: boolean; reauthKind?: AgyReauthKind; authDiagnostics?: AgyAuthErrorDiagnostics }
+    | { kind: 'status_notice'; subtype: string; message: string; metadata?: Record<string, unknown> }
   );
 
 export type SessionRunState = 'idle' | 'running' | 'closed' | 'errored';
@@ -387,12 +390,14 @@ export interface OpenPartnerSessionRequest {
   env?: Record<string, string>;
   warmupTimeoutMs?: number;
   permissionPolicy?: PermissionPolicy;
+  readonly userQuestionPolicy?: UserQuestionPolicy;
   readonly useDefaultAgent?: boolean;
   readonly sessionMode?: SessionAgentMode;
   readonly sessionRole?: SessionRole;
   readonly modelOverride?: string;
   readonly effortLevel?: EffortLevel;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly permissionMode?: SessionPermissionMode;
   readonly binaryPathOverride?: string;
   readonly extraEnv?: Readonly<Record<string, string>>;
@@ -420,6 +425,7 @@ export interface HarnessSessionHandle {
   readonly launchCommand?: HarnessLaunchCommand;
   readonly forkCapabilities?: AgyForkCapabilities;
   readonly modelFallbackNotice?: AgyModelFallbackNotice;
+  readonly userQuestionPolicy?: UserQuestionPolicy;
   getState(): DaemonSessionStateSnapshot;
   forkExternalSession?(request: ForkExternalSessionRequest): Promise<ForkExternalSessionResult>;
   sendPrompt(input: { turnId?: string; text: string; attachments?: readonly ImageAttachment[] }): Promise<{ turnId: string }>;

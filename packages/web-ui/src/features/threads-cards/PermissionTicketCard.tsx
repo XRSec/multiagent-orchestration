@@ -10,6 +10,7 @@ import { CheckCircle2, ShieldAlert, ShieldOff } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { PermissionTicketRecord } from '../../types/index.ts';
+import { formatPermissionToolLabel } from '../chat/permissionDisplayFormat.ts';
 import {
   buildPermissionActionPlan,
   formatClockTime,
@@ -47,12 +48,15 @@ function TicketCardHeader({
   statusMeta: { label: string; tone: 'neutral' | 'outline' | 'accent' | 'ok' | 'warn' | 'danger' | 'thinking' | 'info'; resolved: boolean };
 }) {
   const { t } = useTranslation('chat');
+  const toolLabel = formatPermissionToolLabel(ticket.toolName);
   return (
     <div className="mbot-card-head">
       <div className="mbot-card-title">
         <TicketStatusIcon resolved={statusMeta.resolved} tone={statusMeta.tone} />
         <span className="mbot-card-title__name" title={ticket.partnerId}>{displayName}</span>
-        <Badge tone={!statusMeta.resolved ? 'warn' : 'neutral'} size="xs" mono>{ticket.toolName}</Badge>
+        <Badge tone={!statusMeta.resolved ? 'warn' : 'neutral'} size="xs" mono className="mbot-card-title__tool" title={ticket.toolName}>
+          <span className="mbot-card-title__tool-text">{toolLabel || ticket.toolName}</span>
+        </Badge>
       </div>
       <div className="mbot-card-badges">
         <Badge tone={ticket.threadId ? 'info' : 'outline'} size="xs">{ticket.threadId ? t('threads.scope.thread') : t('threads.scope.main')}</Badge>
@@ -134,6 +138,8 @@ export function PermissionTicketCard({
   const displayName = resolvePartnerLabel(ticket.partnerId, partners, partnerName);
   const statusMeta = resolvePermissionStatusMeta(ticket, action.localResolution);
   const timeText = formatClockTime(ticket.resolvedAt ?? ticket.createdAt);
+  const toolLabel = formatPermissionToolLabel(ticket.toolName);
+  const operationText = ticket.summary || (toolLabel !== ticket.toolName.trim() ? ticket.toolName : '');
   const cardClass = ['mbot-ticket-card', compact ? 'mbot-ticket-card--compact' : '', !statusMeta.resolved ? 'mbot-ticket-card--pending' : '']
     .filter(Boolean)
     .join(' ');
@@ -143,10 +149,10 @@ export function PermissionTicketCard({
       className={cardClass}
       data-permission-id={ticket.requestId}
       data-status={statusMeta.resolved ? 'resolved' : 'pending'}
-      aria-label={t('threads.permission.ariaLabel', { toolName: ticket.toolName })}
+      aria-label={t('threads.permission.ariaLabel', { toolName: toolLabel || ticket.toolName })}
     >
       <TicketCardHeader ticket={ticket} displayName={displayName} statusMeta={statusMeta} />
-      {ticket.summary ? <div className="mbot-ticket-card__operation chat-content-text">{ticket.summary}</div> : null}
+      {operationText ? <div className="mbot-ticket-card__operation chat-content-text">{operationText}</div> : null}
       {!statusMeta.resolved ? (
         <PermissionActionsRow specs={buildPermissionActionPlan(ticket.options)} compact={compact} submittingKey={action.submittingKey} onSelect={(spec) => void action.respond(spec)} />
       ) : timeText ? (

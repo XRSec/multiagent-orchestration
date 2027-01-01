@@ -7,6 +7,7 @@
 
 export interface GuideOnlyPartnerLike {
   readonly guideOnly?: boolean;
+  readonly internalOnly?: boolean;
 }
 
 /** Returns true when the partner is marked as a non-executable `guideOnly` reference blueprint. */
@@ -20,7 +21,7 @@ export function isGuideOnlyPartner(
 export function isSelectablePartner(
   partner: GuideOnlyPartnerLike | null | undefined,
 ): boolean {
-  return Boolean(partner) && !partner?.guideOnly;
+  return Boolean(partner) && !partner?.guideOnly && !partner?.internalOnly;
 }
 
 /** Filters out `guideOnly` reference blueprints while preserving original ordering. */

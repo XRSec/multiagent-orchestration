@@ -25,6 +25,7 @@ const AGY_TO_CLAUDE_TOOL_MAP: Record<string, string | readonly string[]> = {
   read_url_content: 'WebFetch',
   fetch_url: 'WebFetch',
   ask_question: 'AskUserQuestion',
+  update_focus: [],
   update_steps: 'TodoWrite',
   enter_plan_mode: 'EnterPlanMode',
   exit_plan_mode: 'ExitPlanMode',

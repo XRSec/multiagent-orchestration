@@ -45,6 +45,7 @@ export interface EngineRuntimeStatus {
   readonly installed: boolean;
   readonly version: string | null;
   readonly loggedIn: boolean;
+  readonly identityUnconfirmed?: boolean;
   readonly authSource: 'default' | 'imported-token' | 'env-override' | 'unauthenticated';
   readonly email: string | null;
   readonly subscriptionTier: string | null;
@@ -374,6 +375,7 @@ export interface ClaudeFetchModelsResponse {
 
 export interface CatalogModelEntry {
   readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
   readonly maxContextTokens?: number | string;
   readonly id: string;
   readonly name: string;
@@ -387,6 +389,7 @@ export interface CatalogModelEntry {
   readonly effortLevels: readonly EffortLevel[];
   readonly defaultEffort?: EffortLevel;
   readonly supportsUltracode: boolean;
+  readonly supportsFastMode?: boolean;
   readonly available: boolean;
   readonly enabled?: boolean;
 }
@@ -404,6 +407,7 @@ export interface ConversationRuntimeConfig {
   readonly modelOverride?: string;
   readonly effortLevel?: EffortLevel;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly permissionMode?: SessionPermissionMode;
   readonly updatedAt?: string;
 }
@@ -414,6 +418,7 @@ export interface UpdateConversationRuntimeConfigInput {
   readonly modelOverride?: string | null;
   readonly effortLevel?: EffortLevel | null;
   readonly ultracode?: boolean | null;
+  readonly fastMode?: boolean | null;
   readonly permissionMode?: SessionPermissionMode | null;
 }
 
@@ -423,6 +428,7 @@ export const UpdateConversationRuntimeConfigInputSchema = z.object({
   modelOverride: z.string().nullable().optional(),
   effortLevel: EffortLevelSchema.nullable().optional(),
   ultracode: z.boolean().nullable().optional(),
+  fastMode: z.boolean().nullable().optional(),
   permissionMode: SessionPermissionModeSchema.nullable().optional(),
 });
 

@@ -49,6 +49,7 @@ export const BUILTIN_PARTNER_DEFAULT_AVATARS: Readonly<Record<string, string>> =
   'sr-android': 'mbot://avatar/icon/android',
   'sr-desktop': 'mbot://avatar/icon/desktop',
   'sr-protocol': 'mbot://avatar/icon/protocol',
+  'memory-curator': 'mbot://avatar/icon/shield',
   rea: 'mbot://avatar/icon/shield',
   aura: 'mbot://avatar/icon/aura',
   castor: 'mbot://avatar/icon/bridge',

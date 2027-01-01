@@ -1,4 +1,10 @@
 {
+  "dispatchCard": {
+    "label": "Cross-conversation dispatch · From @{{partner}}",
+    "show": "Show details",
+    "hide": "Hide details",
+    "source": "Conversation {{conversation}} · Depth {{depth}}"
+  },
   "save": "Save",
   "saved": "Saved",
   "cancel": "Cancel",

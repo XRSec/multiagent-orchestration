@@ -49,11 +49,20 @@ export function buildPartnerConfigJson(record: RegisteredPartnerRecord): string 
     ...(record.defaultModel ? { defaultModel: record.defaultModel } : {}),
     ...(record.defaultEffort ? { defaultEffort: record.defaultEffort } : {}),
     ...(record.ultracode !== undefined ? { ultracode: record.ultracode } : {}),
+    ...(record.fastMode !== undefined ? { fastMode: record.fastMode } : {}),
     ...(record.fallbackModels ? { fallbackModels: record.fallbackModels } : {}),
     ...(record.defaultPermissionMode ? { defaultPermissionMode: record.defaultPermissionMode } : {}),
     ...(record.mainAgent !== undefined ? { mainAgent: record.mainAgent } : {}),
     ...(record.subagent !== undefined ? { subagent: record.subagent } : {}),
     ...(record.guideOnly !== undefined ? { guideOnly: record.guideOnly } : {}),
+    ...(record.internalOnly !== undefined ? { internalOnly: record.internalOnly } : {}),
   };
   return JSON.stringify(configBlob);
+}
+
+import { mapPartnerRow, parseJson, type SqlRow } from './schema.ts';
+export function mapRegisteredPartner(row: SqlRow): RegisteredPartnerRecord {
+  const partner = mapPartnerRow(row);
+  const config = parseJson<{ internalOnly?: boolean }>(row.config_json, {});
+  return config?.internalOnly === true || partner.partnerId === 'memory-curator' ? { ...partner, internalOnly: true } : partner;
 }

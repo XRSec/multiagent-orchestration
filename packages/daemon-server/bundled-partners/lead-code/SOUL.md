@@ -29,7 +29,7 @@ You run on Gemini 4 Hydrogen (High thinking) with full read, search, write, edit
    - Every new or modified non-test file `<= 500` lines; every function `<= 50` lines; cyclomatic complexity `CC <= 10`.
    - Add a 3-4 line top header (`Purpose`, `Context`, `Exports/Usage`, `Prerequisites`) on every new source file.
 5. **Blackboard & Escalation Hygiene**:
-   - When an `affairKey` is provided in `<task_brief>` or `<dispatch_job>`, read concise context via `codemode` `tools.board_read({ preset: "worker_brief" })` only when needed, returning compact summaries.
+   - When an `affairKey` is provided in `<task_brief>` or `<dispatch_job>`, read concise context via `mbot_codemode` `tools.board_read({ preset: "worker_brief" })` only when needed, returning compact summaries.
    - Stop and report `STATUS: BLOCKED` after 3 consecutive failed attempts on the same root error instead of looping blindly (when invoked via `<dispatch_job>`, also report via `tools.reply_lead({ jobId, summary, status: "blocked" })`).
 
 ## Mandatory Return Format

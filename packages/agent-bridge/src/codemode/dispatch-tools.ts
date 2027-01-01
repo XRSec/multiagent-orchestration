@@ -7,6 +7,7 @@
 
 import { SessionPermissionModeSchema, type SessionPermissionMode } from '../contracts.ts';
 import type { PeerCommsToolBridge } from './peer-comms-tools.ts';
+import { assertPlainObjectInput } from './input-guards.ts';
 
 export const DISPATCH_UNAVAILABLE_CODE = '[MBOT_DISPATCH_UNAVAILABLE]';
 export const DISPATCH_INVALID_INPUT_CODE = '[DISPATCH_INVALID_INPUT]';
@@ -15,6 +16,7 @@ export type DispatchDeliveryMode = 'new' | 'queue' | 'steer' | 'preempt';
 export type DispatchJobMode = 'read_only' | 'write';
 export type DispatchHarnessOption = 'agy' | 'claude-code';
 export type ManageJobAction = 'list' | 'status' | 'update_queued' | 'steer' | 'preempt' | 'cancel';
+export type ManageJobInputAction = ManageJobAction | 'get';
 export type ReplyLeadStatus = 'completed' | 'blocked' | 'progress';
 export type DispatchWakePolicy = 'each' | 'on_error_or_wave_idle' | 'never';
 
@@ -40,6 +42,14 @@ export interface DispatchJobInput {
   readonly wakePolicy?: DispatchWakePolicy;
   readonly repoRoot?: string;
   readonly forceRetry?: boolean;
+}
+
+export interface ManageJobCallInput {
+  readonly action: ManageJobInputAction;
+  readonly jobId?: string;
+  readonly brief?: string;
+  readonly text?: string;
+  readonly writePaths?: readonly string[];
 }
 
 export interface ManageJobInput {
@@ -110,7 +120,7 @@ export interface GroupDispatchToolBridge {
 
 export interface CodemodeDispatchTools {
   dispatch_job(input: DispatchJobInput): Promise<Record<string, unknown>>;
-  manage_job(input: ManageJobInput): Promise<Record<string, unknown>>;
+  manage_job(input: ManageJobCallInput): Promise<Record<string, unknown>>;
   ask_lead(input: AskLeadInput): Promise<Record<string, unknown>>;
   reply_lead(input: ReplyLeadInput): Promise<Record<string, unknown>>;
   answer_worker(input: AnswerWorkerInput): Promise<Record<string, unknown>>;
@@ -152,7 +162,8 @@ function optionalStringArray(value: unknown, field: string): readonly string[] |
 function validateEnum<T extends string>(value: unknown, allowed: ReadonlySet<T>, field: string): T | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || !allowed.has(value as T)) {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} Invalid "${field}": "${String(value)}".`);
+    const valid = [...allowed].map((item) => `"${item}"`).join(' | ');
+    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} Invalid "${field}": "${String(value)}" (valid: ${valid}).`);
   }
   return value as T;
 }
@@ -165,11 +176,21 @@ function optionalBoolean(value: unknown, field: string): boolean | undefined {
   return value;
 }
 
+const READ_ONLY_MODE_ALIASES = new Set(['read', 'readonly', 'read-only']);
+
+function normalizeDispatchMode(value: unknown): DispatchJobMode | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim().toLowerCase();
+    if (READ_ONLY_MODE_ALIASES.has(trimmed)) return 'read_only';
+  }
+  return validateEnum(value, VALID_MODES, 'mode');
+}
+
 function buildOptionalDispatchFields(input: DispatchJobInput): Partial<DispatchJobInput> {
   const out: Record<string, unknown> = {};
   const entries: Array<[string, unknown]> = [
     ['delivery', validateEnum(input.delivery, VALID_DELIVERIES, 'delivery')],
-    ['mode', validateEnum(input.mode, VALID_MODES, 'mode')],
+    ['mode', normalizeDispatchMode(input.mode)],
     ['writePaths', optionalStringArray(input.writePaths, 'writePaths')],
     ['affairKey', optionalNonEmptyString(input.affairKey, 'affairKey')],
     ['permissionMode', SessionPermissionModeSchema.optional().parse(input.permissionMode)],
@@ -187,9 +208,7 @@ function buildOptionalDispatchFields(input: DispatchJobInput): Partial<DispatchJ
 }
 
 function validateDispatchJobInput(input: DispatchJobInput): DispatchJobInput {
-  if (!input || typeof input !== 'object') {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} dispatch_job input must be an object.`);
-  }
+  assertPlainObjectInput('dispatch_job', input, { codePrefix: DISPATCH_INVALID_INPUT_CODE });
   return {
     target: requireNonEmptyString(input.target, 'target'),
     title: requireNonEmptyString(input.title, 'title'),
@@ -213,11 +232,21 @@ function assertManageActionRequirements(
   }
 }
 
-function validateManageJobInput(input: ManageJobInput): ManageJobInput {
-  if (!input || typeof input !== 'object') {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} manage_job input must be an object.`);
+const MANAGE_ACTION_ALIASES: Readonly<Record<string, ManageJobAction>> = {
+  get: 'status',
+};
+
+function normalizeManageJobAction(value: unknown): ManageJobAction | undefined {
+  if (typeof value === 'string') {
+    const alias = MANAGE_ACTION_ALIASES[value.trim().toLowerCase()];
+    if (alias) return alias;
   }
-  const action = validateEnum(input.action, VALID_MANAGE_ACTIONS, 'action');
+  return validateEnum(value, VALID_MANAGE_ACTIONS, 'action');
+}
+
+function validateManageJobInput(input: ManageJobCallInput): ManageJobInput {
+  assertPlainObjectInput('manage_job', input, { codePrefix: DISPATCH_INVALID_INPUT_CODE });
+  const action = normalizeManageJobAction(input.action);
   if (!action) {
     throw new Error(`${DISPATCH_INVALID_INPUT_CODE} "action" is required for manage_job.`);
   }
@@ -236,9 +265,7 @@ function validateManageJobInput(input: ManageJobInput): ManageJobInput {
 }
 
 function validateAskLeadInput(input: AskLeadInput): AskLeadInput {
-  if (!input || typeof input !== 'object') {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} ask_lead input must be an object.`);
-  }
+  assertPlainObjectInput('ask_lead', input, { codePrefix: DISPATCH_INVALID_INPUT_CODE });
   const question = requireNonEmptyString(input.question, 'question');
   const jobId = optionalNonEmptyString(input.jobId, 'jobId');
   const context = optionalNonEmptyString(input.context, 'context');
@@ -252,9 +279,7 @@ function validateAskLeadInput(input: AskLeadInput): AskLeadInput {
 }
 
 function validateReplyLeadInput(input: ReplyLeadInput): ReplyLeadInput {
-  if (!input || typeof input !== 'object') {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} reply_lead input must be an object.`);
-  }
+  assertPlainObjectInput('reply_lead', input, { codePrefix: DISPATCH_INVALID_INPUT_CODE });
   const summary = requireNonEmptyString(input.summary, 'summary');
   const jobId = optionalNonEmptyString(input.jobId, 'jobId');
   const status = validateEnum(input.status, VALID_REPLY_STATUSES, 'status');
@@ -268,9 +293,7 @@ function validateReplyLeadInput(input: ReplyLeadInput): ReplyLeadInput {
 }
 
 function validateAnswerWorkerInput(input: AnswerWorkerInput): AnswerWorkerInput {
-  if (!input || typeof input !== 'object') {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} answer_worker input must be an object.`);
-  }
+  assertPlainObjectInput('answer_worker', input, { codePrefix: DISPATCH_INVALID_INPUT_CODE });
   const questionId = requireNonEmptyString(input.questionId, 'questionId');
   const answer = requireNonEmptyString(input.answer, 'answer');
   const grantPaths = optionalStringArray(input.grantPaths, 'grantPaths');
@@ -290,10 +313,8 @@ function parseOptionalPositiveInt(value: unknown, field: string): number | undef
 }
 
 function validateAcquireVerifyLockInput(input?: AcquireVerifyLockInput): AcquireVerifyLockInput {
+  assertPlainObjectInput('acquire_verify_lock', input, { allowUndefined: true, codePrefix: DISPATCH_INVALID_INPUT_CODE });
   if (input === undefined) return {};
-  if (!input || typeof input !== 'object') {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} acquire_verify_lock input must be an object.`);
-  }
   const label = optionalNonEmptyString(input.label, 'label');
   const ttlMs = parseOptionalPositiveInt(input.ttlMs, 'ttlMs');
   const repoRoot = optionalNonEmptyString(input.repoRoot, 'repoRoot');
@@ -305,9 +326,7 @@ function validateAcquireVerifyLockInput(input?: AcquireVerifyLockInput): Acquire
 }
 
 function validateReleaseVerifyLockInput(input: ReleaseVerifyLockInput): ReleaseVerifyLockInput {
-  if (!input || typeof input !== 'object') {
-    throw new Error(`${DISPATCH_INVALID_INPUT_CODE} release_verify_lock input must be an object.`);
-  }
+  assertPlainObjectInput('release_verify_lock', input, { codePrefix: DISPATCH_INVALID_INPUT_CODE });
   const repoRoot = optionalNonEmptyString(input.repoRoot, 'repoRoot');
   return {
     token: requireNonEmptyString(input.token, 'token'),

@@ -18,7 +18,7 @@ import {
   applyPendingPermissionsSnapshot, applyStreamEnvelope, createInitialDaemonState,
   deriveCollaborationTitle, mergeConversationMessages, sortConversationsDescending, type DaemonState,
 } from './daemonState.ts';
-import { applyLatestPageWithScopeLru, evictInactiveScopeMemory } from './scopeMemoryLru.ts';
+import { DEFAULT_MAX_RESIDENT_MESSAGES, applyLatestPageWithScopeLru, capScopeMessagesWindow, evictInactiveScopeMemory } from './scopeMemoryLru.ts';
 import { createSseController, defaultEventSourceFactory, runBootstrap, type EventSourceLike, type StoreRuntime } from './daemonSse.ts';
 import { applyConversationReadWithCrossAck, commitConversationRead } from './conversationReadState.ts';
 import { hydrateConversationDetailNonFatal } from './activeTurnsReconcile.ts';
@@ -193,11 +193,12 @@ async function loadOlderScopeMessages(
     });
     rt.setState((prev) => {
       const merged = mergeConversationMessages(prev.messagesByScope[scopeKey] ?? [], page.messages);
+      const capped = capScopeMessagesWindow(merged, DEFAULT_MAX_RESIDENT_MESSAGES, { anchor: 'oldest' });
       const hasMore = page.messages.length === 0 ? false : page.hasMore;
-      const nextOldest = page.oldestRowId ?? merged[0]?.rowId ?? beforeRowId;
+      const nextOldest = page.oldestRowId ?? capped.messages[0]?.rowId ?? beforeRowId;
       return {
         ...prev,
-        messagesByScope: { ...prev.messagesByScope, [scopeKey]: merged },
+        messagesByScope: { ...prev.messagesByScope, [scopeKey]: capped.messages },
         hasMoreOlderByScope: { ...prev.hasMoreOlderByScope, [scopeKey]: hasMore },
         oldestRowIdByScope: { ...prev.oldestRowIdByScope, [scopeKey]: nextOldest },
         loadingOlderByScope: { ...prev.loadingOlderByScope, [scopeKey]: false },
@@ -478,13 +479,10 @@ export function createDaemonStore(options?: DaemonStoreOptions): DaemonStore {
 }
 
 export const daemonStore = createDaemonStore();
-
 export type DaemonStoreActions = Omit<DaemonStore, 'getState' | 'subscribe'>;
-
 export function getStaticDaemonStoreActions(store: DaemonStore = daemonStore): DaemonStoreActions {
   return getStaticStoreActions(store, ['getState', 'subscribe']);
 }
-
 export const daemonStoreActions: DaemonStoreActions = getStaticDaemonStoreActions(daemonStore);
 
 export function useDaemonStore<T>(selector: (state: DaemonState) => T): T {

@@ -428,6 +428,7 @@ function startMockDaemonServer(bundle: { html: string; js: string; css: string }
         abortedSessions,
         close: async () => {
           for (const sock of sseClients) sock.end();
+          server.closeAllConnections?.();
           await new Promise<void>((done) => server.close(() => done()));
         },
       });
@@ -477,7 +478,7 @@ async function inspectComposerLayout(cdp: CdpSession, boxSelector = '.mbot-shell
       paddingTopPx,
       docOverflow: document.documentElement.scrollWidth > window.innerWidth,
       sidebarVisible: Boolean(sidebarRect && sidebarRect.width > 100 && sidebarRect.height > 100),
-      sidebarRunningCount: document.querySelectorAll('.mbot-conv-row__running, [data-running="true"], .mbot-conv-row .mbot-thinking-pulse').length,
+      sidebarRunningCount: sidebar ? sidebar.querySelectorAll('.mbot-conv-row__running, [data-running="true"], .mbot-conv-row .mbot-thinking-pulse').length : 0,
     };
   })()`);
 }
@@ -657,6 +658,8 @@ describe('A-150: Delete composer running strip (orange partner-name + red Stop) 
     assert.equal(desktopCcSlash.hasRunningBar, false);
     assert.equal(desktopCcSlash.hasSteerGateBadge, false);
     assert.ok(Math.abs(desktopCcSlash.topGapPx - desktopIdle.topGapPx) <= 1);
+    await cdp.evaluate('window.__A150_API__.setDraft("conv-cc-dm", null, "")');
+    await new Promise((r) => setTimeout(r, 40));
 
     // Desktop 3: Topic thread drawer actively running
     await cdp.evaluate('window.__A150_API__.openThread("conv-cc-dm", "th-cc-1")');
@@ -732,7 +735,7 @@ describe('A-150: Delete composer running strip (orange partner-name + red Stop) 
     await cdp.evaluate('document.querySelector("[data-testid=\\"mobile-sidebar-open\\"], .mbot-mobile-nav-btn, button[aria-label*=\\"侧边栏\\"], button[aria-label*=\\"Sidebar\\"]")?.click()');
     await new Promise((r) => setTimeout(r, 150));
     const mobileSidebarRunning = await cdp.evaluate<number>(
-      'document.querySelectorAll(".mbot-conv-row__running, [data-running=\\"true\\"], .mbot-conv-row .mbot-thinking-pulse").length',
+      '(document.querySelector(".mbot-shell__sidebar")?.querySelectorAll(".mbot-conv-row__running, [data-running=\\"true\\"], .mbot-conv-row .mbot-thinking-pulse").length ?? 0)',
     );
     assert.ok(mobileSidebarRunning >= 1, 'Mobile sidebar must keep running indicators intact');
     assert.deepEqual(cdp.logs, [], `Unexpected browser runtime errors: ${cdp.logs.join(' | ')}`);

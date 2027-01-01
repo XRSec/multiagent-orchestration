@@ -228,6 +228,8 @@ describe('Track T65 Part B: GroupSettingsDrawer Danger Zone & ConversationHeader
     );
     assert.match(activeHtml, /data-testid="group-settings-danger-zone"/);
     assert.match(activeHtml, /危险区域/);
+    assert.match(activeHtml, /data-testid="group-settings-archive-btn"/);
+    assert.match(activeHtml, /归档群聊/);
     assert.match(activeHtml, /data-testid="group-settings-trash-btn"/);
     assert.match(activeHtml, /移入垃圾篓/);
     assert.match(activeHtml, /data-testid="group-settings-delete-btn"/);
@@ -244,6 +246,7 @@ describe('Track T65 Part B: GroupSettingsDrawer Danger Zone & ConversationHeader
       }),
     );
     assert.match(trashedHtml, /data-testid="group-settings-danger-zone"/);
+    assert.doesNotMatch(trashedHtml, /data-testid="group-settings-archive-btn"/);
     assert.match(trashedHtml, /data-testid="group-settings-restore-btn"/);
     assert.match(trashedHtml, /从垃圾篓还原/);
     assert.match(trashedHtml, /data-testid="group-settings-delete-btn"/);
@@ -255,10 +258,10 @@ describe('Track T65 Part B: GroupSettingsDrawer Danger Zone & ConversationHeader
       path.join(WEB_UI_SRC, 'features/chat/ConversationHeaderBar.tsx'),
       'utf8',
     );
-    assert.match(headerSource, /isGroup \? t\('header\.archiveGroup'\) : t\('header\.archiveConv'\)/);
+    assert.match(headerSource, /t\('header\.archiveConv'\)/);
     assert.match(headerSource, /t\('header\.moveToTrash'\)/);
     assert.match(headerSource, /t\('header\.restoreFromTrash'\)/);
-    assert.match(headerSource, /isGroup \? t\('header\.deleteGroupPerm'\) : t\('header\.deletePerm'\)/);
+    assert.match(headerSource, /t\('header\.deletePerm'\)/);
     assert.equal(i18n.t('chat:header.archiveGroup'), '归档群聊');
     assert.equal(i18n.t('chat:header.archiveConv'), '归档对话');
     assert.equal(i18n.t('chat:header.moveToTrash'), '移入垃圾篓');
@@ -277,5 +280,15 @@ describe('Track T65 Part B: GroupSettingsDrawer Danger Zone & ConversationHeader
     assert.match(dangerSource, /chat:groupSettings\.deletedToast/);
     assert.equal(i18n.t('chat:groupSettings.trashedToast'), '群聊已移入垃圾篓');
     assert.equal(i18n.t('chat:groupSettings.deletedToast'), '群聊已彻底删除');
+
+    const inspectorCss = fs.readFileSync(
+      path.join(WEB_UI_SRC, 'features/workspace-hub/rightInspector.css'),
+      'utf8',
+    );
+    assert.doesNotMatch(inspectorCss, /calc\(var\(--z-modal[^)]*\)\s*\+/);
+    assert.match(inspectorCss, /calc\(var\(--z-modal,\s*1000\)\s*-\s*10\)/);
+
+    const globalCss = fs.readFileSync(path.join(WEB_UI_SRC, 'styles/global.css'), 'utf8');
+    assert.match(globalCss, /\.mbot-modal-scrim\s*\{[^}]*z-index:\s*calc\(var\(--z-modal,\s*1000\)\s*\+\s*50\)/s);
   });
 });

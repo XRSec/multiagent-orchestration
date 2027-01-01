@@ -194,7 +194,7 @@ describe('Runtime MCP fixed-mount & hot-restart lazy rebinding', () => {
       assert.equal(daemon2.service.sessionPool.runtimeMcpHost.isExternalMode, true);
 
       const callRes = await postRpc(runtimeUrl, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.board_page({ limit: 5 });' },
       });
       assert.equal(callRes.status, 200);
@@ -217,7 +217,7 @@ describe('Runtime MCP fixed-mount & hot-restart lazy rebinding', () => {
       for (const badToken of ['rt_000000000000000000000000', 'non-rt-token']) {
         const badUrl = `${addr2.baseUrl}/mcp/runtime/${badToken}`;
         const badRes = await postRpc(badUrl, 'tools/call', {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return 1;' },
         });
         assert.equal(badRes.status, 404);
@@ -243,7 +243,7 @@ describe('Runtime MCP fixed-mount & hot-restart lazy rebinding', () => {
       const burst = await Promise.all(
         Array.from({ length: 5 }, () =>
           postRpc(runtimeUrl, 'tools/call', {
-            name: 'codemode',
+            name: 'mbot_codemode',
             arguments: { code: 'return (await tools.board_page({ limit: 5 })).entries[0].summary;' },
           }),
         ),

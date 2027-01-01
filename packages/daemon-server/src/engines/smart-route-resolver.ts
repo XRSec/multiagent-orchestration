@@ -61,6 +61,12 @@ const HIGH_QUALITY_MODEL_PATTERN = /(?:^|[^a-z])(?:pro|neon|sonnet)(?:[^a-z]|$)/
 const NON_RECOVERABLE_PATTERN =
   /(?:context[_ -]?length|context[_ -]?window|max[_ -]?tokens|prompt[_ -]?(?:is[_ -]?)?too[_ -]?long|permission[_ -]?denied|user[_ -]?cancelled|aborted|invalid[_ -]?argument)/i;
 
+const MODEL_ACCESS_DENIED_PATTERN =
+  /(?:\bmodel[_ -]?access[_ -]?denied\b|\bdoes\s+not\s+have\s+access\s+to\b|\bnot\s+authorized\s+to\s+(?:use|access)\s+(?:the\s+)?model\b|\bmodel\b\s*(?:[`'"]?[a-z0-9._:/-]+[`'"]?\s+)?is\s+not\s+(?:enabled|authorized|allowed|available)\s+for\s+(?:your|this|the)\s+(?:account|organization|org|project|plan|tier|workspace)\b)/i;
+
+const REFUSAL_BODY_PATTERN =
+  /(?:(?<![a-z0-9_-])(?:content[_ -]?refusal|refusal)(?![a-z0-9_-])|(?:stop[_ -]?reason|stopReason)\s*[:=]\s*["']?refusal\b)/i;
+
 const TERMINAL_SESSION_NOT_FOUND_PATTERN =
   /(?:agy_session_not_found|session_not_found|session[\s_-]*not[\s_-]*found|unknown[\s_-]*session|stale[\s_-]*(?:external[\s_-]*)?session|session[\s_-]*(?:expired|gone|closed|deleted)|no\s+such\s+session|-32004\b)/i;
 
@@ -379,15 +385,27 @@ function hasAnyStatus(statuses: ReadonlySet<number>, target: ReadonlySet<number>
   return false;
 }
 
+function isNonRecoverableRefusal(errorCode?: string | null, errorMessage?: string | null): boolean {
+  const code = (errorCode ?? '').trim();
+  if (/^refusal$/i.test(code)) return true;
+  const sanitized = `${code} ${errorMessage ?? ''}`
+    .replace(/session[_ -]?login[_ -]?refusal/gi, '')
+    .replace(/\blogin[_ -]?refusal\b/gi, '')
+    .trim();
+  return sanitized.length > 0 && REFUSAL_BODY_PATTERN.test(sanitized);
+}
+
 export function isRecoverableRoutingError(
   errorCode?: string | null,
   errorMessage?: string | null,
 ): boolean {
   const haystack = `${errorCode ?? ''} ${errorMessage ?? ''}`.trim();
   if (haystack.length === 0) return false;
-  if (NON_RECOVERABLE_PATTERN.test(haystack)) return false;
+  if (isNonRecoverableRefusal(errorCode, errorMessage) || NON_RECOVERABLE_PATTERN.test(haystack)) {
+    return false;
+  }
 
-  const isModelUnavailable = MODEL_UNAVAILABLE_PATTERN.test(haystack);
+  const isModelUnavailable = MODEL_UNAVAILABLE_PATTERN.test(haystack) || MODEL_ACCESS_DENIED_PATTERN.test(haystack);
   const isTerminalNotFound =
     TERMINAL_SESSION_NOT_FOUND_PATTERN.test(haystack) ||
     (errorCode ?? '').trim().toUpperCase() === 'NOT_FOUND';

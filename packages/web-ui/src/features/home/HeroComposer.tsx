@@ -152,6 +152,7 @@ function HeroToolbarRightActions({ controller }: { controller: ReturnType<typeof
         modelId={selection.modelOverride}
         effortLevel={selection.effortLevel}
         ultracode={selection.ultracode}
+        fastMode={selection.fastMode}
         partnerPicker={partnerPicker}
         onChange={(next) => { closePopover(); selection.applyModelPatch(next); }}
       />

@@ -10,6 +10,7 @@ import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { resolveHarnessForModel, resolveModelOrRouteSelection } from '../engines/model-harness-router.ts';
 import type { BlackboardCoordinator } from './blackboard-coordinator.ts';
 import { mergeConversationRuntimeConfig } from './conversation-runtime-helpers.ts';
+import { isPooledSessionIdle } from './scope-session-lifecycle.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 
 interface Dependencies {
@@ -22,7 +23,7 @@ interface Dependencies {
 function mergeOverrides(previous: ConversationRuntimeConfig, patch: UpdateConversationRuntimeConfigInput) {
   if (patch.modelOverride !== null) return mergeConversationRuntimeConfig(previous, patch);
   // Reset the whole model selection, including its engine and quick controls.
-  const { modelOverride, harness, effortLevel, ultracode, ...rest } = previous;
+  const { modelOverride, harness, effortLevel, ultracode, fastMode, ...rest } = previous;
   return mergeConversationRuntimeConfig(rest, patch);
 }
 
@@ -62,6 +63,7 @@ function buildPatch(before: ConversationRuntimeConfig, after: ConversationRuntim
     ...(after.effortLevel && before.effortLevel !== after.effortLevel ? { effortLevel: after.effortLevel } : {}),
     ...(after.permissionMode && before.permissionMode !== after.permissionMode ? { permissionMode: after.permissionMode } : {}),
     ...(before.ultracode !== after.ultracode ? { ultracode: after.ultracode ?? false } : {}),
+    ...(before.fastMode !== after.fastMode ? { fastMode: after.fastMode ?? false } : {}),
   };
 }
 
@@ -72,6 +74,7 @@ async function switchTopicEngines(deps: Dependencies, conv: ConversationRecord, 
   for (const member of conv.members) {
     const { partnerId } = member;
     const live = sessions.find((s) => s.partnerId === partnerId);
+    if (live && !isPooledSessionIdle(live)) continue;
     const epoch = blackboard.epochStore.getActiveEpoch(conv.id, partnerId, threadId);
     const previousHarness = live?.harness ?? (epoch?.harness as HarnessId | undefined) ?? before.harness ?? member.harness;
     const nextHarness = after.harness ?? member.harness;
@@ -93,7 +96,7 @@ async function applyTopicSessions(deps: Dependencies, conv: ConversationRecord, 
 
 function sameRuntime(a: ConversationRuntimeConfig, b: ConversationRuntimeConfig) {
   return a.modelOverride === b.modelOverride && a.harness === b.harness && a.effortLevel === b.effortLevel
-    && a.ultracode === b.ultracode && a.permissionMode === b.permissionMode && a.agentMode === b.agentMode;
+    && a.ultracode === b.ultracode && a.fastMode === b.fastMode && a.permissionMode === b.permissionMode && a.agentMode === b.agentMode;
 }
 
 export async function syncInheritedTopics(deps: Dependencies, conv: ConversationRecord, after: ConversationRuntimeConfig) {
@@ -130,7 +133,10 @@ export function updateThreadRuntimeConfig(deps: Dependencies, conversationId: st
 export async function rotateMainEpochs(deps: Pick<Dependencies, 'blackboard' | 'sessionPool'>, conv: ConversationRecord,
   prevHarness: HarnessId | undefined, targetHarness: HarnessId, hasMismatch: boolean) {
   const conversationId = conv.id;
+  const mainSessions = deps.sessionPool.listConversationSessions(conversationId).filter((s) => s.threadId === null);
   for (const { partnerId, harness } of conv.members) {
+    const live = mainSessions.find((s) => s.partnerId === partnerId);
+    if (live && !isPooledSessionIdle(live)) continue;
     const epoch = deps.blackboard.epochStore.getActiveEpoch(conversationId, partnerId);
     const previousHarness = (epoch?.harness as HarnessId | undefined) ?? prevHarness ?? harness;
     if (previousHarness !== targetHarness || hasMismatch) {

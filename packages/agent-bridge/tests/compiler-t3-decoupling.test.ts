@@ -171,10 +171,11 @@ describe('T3 cross-harness model resolver and compiler isolation', () => {
     assert.equal(mapNativeToolName('TaskStop', 'agy'), 'manage_subagents');
     assert.equal(mapNativeToolName('run_workflow', 'claude-code'), '');
     assert.equal(mapNativeToolName('Workflow', 'claude-code'), '');
+    assert.equal(mapNativeToolName('update_focus', 'claude-code'), '');
     assert.equal(mapNativeToolName('ToolSearch', 'agy'), '');
 
     const mappedCc = mapNativeToolsForHarness(
-      ['read_file', 'list_dir', 'run_workflow', 'Workflow', 'define_subagent', 'invoke_subagent', 'send_message', 'manage_subagents', 'ask_question', 'update_steps', 'enter_plan_mode', 'exit_plan_mode'],
+      ['read_file', 'list_dir', 'run_workflow', 'Workflow', 'define_subagent', 'invoke_subagent', 'send_message', 'manage_subagents', 'ask_question', 'update_focus', 'update_steps', 'enter_plan_mode', 'exit_plan_mode'],
       'claude-code',
       { hasGrantedSkills: true },
     );

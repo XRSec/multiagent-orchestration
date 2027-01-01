@@ -8,6 +8,7 @@ import { useEffect } from 'react';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { isSubagentRouteVisible } from '../../store/subagentRouteModel.ts';
 import { useSubagentRouteStore } from '../../store/subagentRouteStore.ts';
+import { useSplitPaneFocus } from '../split-pane/splitPaneFocusContext.ts';
 import { SubagentColumnPane } from './SubagentColumnPane.tsx';
 import './subagentColumns.css';
 
@@ -21,6 +22,7 @@ function isBlockingFocus(target: EventTarget | null): boolean {
 }
 
 export function SubagentColumnsHost({ conversationId }: SubagentColumnsHostProps) {
+  const isPaneFocused = useSplitPaneFocus();
   const openSubagentPanes = useDaemonStore((s) => s.openSubagentPanes);
   const routeState = useSubagentRouteStore();
   const subagentPaneWidth = useDaemonStore((s) => s.subagentPaneWidth);
@@ -30,7 +32,7 @@ export function SubagentColumnsHost({ conversationId }: SubagentColumnsHostProps
   const tailDepth = activePane ? activePane.depth : null;
 
   useEffect(() => {
-    if (tailDepth === null) return;
+    if (tailDepth === null || !isPaneFocused) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       if (isBlockingFocus(event.target)) return;
@@ -46,7 +48,7 @@ export function SubagentColumnsHost({ conversationId }: SubagentColumnsHostProps
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tailDepth]);
+  }, [tailDepth, isPaneFocused]);
 
   if (!activePane) return null;
 

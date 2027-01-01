@@ -39,6 +39,7 @@ export interface ReconcileStaleStreamTurnsInput {
 export interface ReconcileStaleStreamTurnsResult {
   readonly settledTurnIds: readonly string[];
   readonly settledToolCallIds: readonly string[];
+  readonly cancelledPermissionRequestIds: readonly string[];
 }
 
 interface OpenTurnState {
@@ -317,6 +318,33 @@ function emitTerminalStaleTurnError(
   });
 }
 
+function cancelOrphanedPendingPermissionTickets(
+  input: ReconcileStaleStreamTurnsInput,
+  settledDaemonSessionIds: ReadonlySet<string>,
+  nowMs: number,
+  staleAgeMs: number,
+  nowIso: string,
+): string[] {
+  const cancelledIds: string[] = [];
+  for (const ticket of input.store.listPendingPermissionTickets()) {
+    if (input.liveDaemonSessionIds.has(ticket.daemonSessionId)) continue;
+    const createdMs = parseTimestampMs(ticket.createdAt, nowMs);
+    if (!settledDaemonSessionIds.has(ticket.daemonSessionId) && nowMs - createdMs < staleAgeMs) continue;
+    const resolved = input.store.resolvePermissionTicket(ticket.requestId, {
+      status: 'cancelled',
+      resolvedAt: nowIso,
+    });
+    input.emitStreamEvent({
+      conversationId: resolved.conversationId,
+      threadId: resolved.threadId,
+      timestamp: nowIso,
+      payload: { type: 'permission_ticket', ticket: resolved },
+    });
+    cancelledIds.push(resolved.requestId);
+  }
+  return cancelledIds;
+}
+
 export function reconcileStaleStreamTurns(input: ReconcileStaleStreamTurnsInput): ReconcileStaleStreamTurnsResult {
   const nowMs = input.nowMs ?? Date.now();
   const staleAgeMs = Math.max(0, input.staleAgeMs ?? DEFAULT_STALE_TURN_AGE_MS);
@@ -327,6 +355,7 @@ export function reconcileStaleStreamTurns(input: ReconcileStaleStreamTurnsInput)
   const nowIso = new Date(nowMs).toISOString();
   const settledTurnIds: string[] = [];
   const settledToolCallIds: string[] = [];
+  const settledDaemonSessionIds = new Set<string>();
   for (const turn of openTurns.values()) {
     if (input.liveDaemonSessionIds.has(turn.daemonSessionId)) continue;
     if (nowMs - turn.lastActivityMs < staleAgeMs) continue;
@@ -335,6 +364,10 @@ export function reconcileStaleStreamTurns(input: ReconcileStaleStreamTurnsInput)
     emitTerminalStaleTurnError(turn, nowIso, nextSeq, input.emitStreamEvent);
     settledTurnIds.push(turn.turnId);
     settledToolCallIds.push(...settledCalls);
+    settledDaemonSessionIds.add(turn.daemonSessionId);
   }
-  return { settledTurnIds, settledToolCallIds };
+  const cancelledPermissionRequestIds = cancelOrphanedPendingPermissionTickets(
+    input, settledDaemonSessionIds, nowMs, staleAgeMs, nowIso,
+  );
+  return { settledTurnIds, settledToolCallIds, cancelledPermissionRequestIds };
 }

@@ -69,6 +69,8 @@ export function createDispatchSubsystem(deps: CreateDispatchSubsystemDeps): Disp
       peerCommsService.resetDepth(envelope.payload.message.conversationId, envelope.payload.message.threadId);
     } else if (envelope.payload.type === 'conversation_deleted') {
       peerCommsService.clearConversation(envelope.payload.conversationId);
+    } else if (envelope.payload.type === 'conversation_upserted' && envelope.payload.conversation.trashedAt !== null) {
+      peerCommsService.clearConversation(envelope.payload.conversation.id);
     }
   });
 
@@ -82,6 +84,19 @@ export function createDispatchSubsystem(deps: CreateDispatchSubsystemDeps): Disp
     return {
       ...dispatchQueueService.createToolBridge(callerCtx),
       peerComms: peerCommsService.createToolBridge(callerCtx),
+    };
+  });
+
+  deps.managedHarnessManager.setWorkerAskLeadBridgeFactory?.((ctx) => {
+    const callerCtx = {
+      conversationId: ctx.conversationId,
+      threadId: ctx.threadId ?? null,
+      partnerId: ctx.partnerId,
+      isManagedChild: true,
+    };
+    return {
+      askLead: (input) => dispatchQueueService.askLead(callerCtx, ctx.dispatchJobId && !input.jobId ? { ...input, jobId: ctx.dispatchJobId } : input),
+      replyLead: (input) => dispatchQueueService.replyLead(callerCtx, ctx.dispatchJobId && !input.jobId ? { ...input, jobId: ctx.dispatchJobId } : input),
     };
   });
 

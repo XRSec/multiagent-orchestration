@@ -81,19 +81,8 @@ interface ResolvedRawSessionFile {
   readonly rootDir?: string;
 }
 
-const READ_TOOL_NAMES = new Set([
-  'read',
-  'read_file',
-  'view_file',
-  'view_file_outline',
-  'view_code_item',
-]);
-
-const COMMAND_TOOL_NAMES = new Set([
-  'bash',
-  'run_command',
-  'execute_command',
-]);
+const READ_TOOL_NAMES = new Set(['read', 'read_file', 'view_file', 'view_file_outline', 'view_code_item']);
+const COMMAND_TOOL_NAMES = new Set(['bash', 'run_command', 'execute_command']);
 
 const SUBAGENT_TOOL_NAMES = new Set(['agent', 'task', 'invoke_subagent', 'spawn_agent']);
 const CLAUDE_CLI_SUBAGENT_RE = /\bclaude\b.*(?:--agent\s+([\w-]+)|--system-prompt-file\s+(\S+))/;
@@ -232,8 +221,14 @@ export function resolveRawSessionFilePath(
   if (!trimmed) return undefined;
   const resolvedRoots = resolveImportSourceRoots(roots);
   if (harness === 'claude-code') {
-    const filePath = findClaudeSessionFile(resolvedRoots.claudeProjectsDir, trimmed);
-    return filePath ? { filePath, source: 'claude' } : undefined;
+    const dirs = resolvedRoots.stateDir
+      ? [path.join(resolvedRoots.stateDir, 'engines', 'claude', 'home', 'projects'), resolvedRoots.claudeProjectsDir]
+      : [resolvedRoots.claudeProjectsDir];
+    for (const dir of dirs) {
+      const filePath = findClaudeSessionFile(dir, trimmed);
+      if (filePath) return { filePath, source: 'claude' };
+    }
+    return undefined;
   }
   const agy = findAntigravitySessionFile(resolvedRoots, trimmed);
   return agy ? { filePath: agy.filePath, source: 'antigravity', rootDir: agy.rootDir } : undefined;
@@ -270,9 +265,11 @@ function resolveEmbeddedTrajectory(input: Parameters<typeof buildCompletedTurnMe
   const hasSubagent = Boolean(input.trajectory?.toolCalls?.some((c) => isSubagentToolCallLike(c)));
   const rawOnDisk = hasRawSessionOnDisk(input.harness, externalSessionId, input.roots);
   const segments = input.trajectory?.segments ?? [];
-  const lastTool = segments.map((s) => s.kind).lastIndexOf('tools');
-  const hasProgress = input.harness === 'claude-code' && segments.some((s, i) => i < lastTool && s.kind === 'text');
-  const omitEmbeddedTrajectory = !hasSubagent && !hasProgress && rawOnDisk;
+  const textRounds = segments.filter((s) => s.kind === 'text' && s.text.trim().length > 0 && s.text.trim() !== 'NO_REPLY').length;
+  const toolRounds = segments.filter((s) => s.kind === 'tools').length;
+  const hasRichSegments = textRounds > 1 || toolRounds > 1;
+  const hasToolSummaries = Boolean(input.trajectory?.toolCalls?.some((c) => Boolean(c.summary?.trim())));
+  const omitEmbeddedTrajectory = !hasSubagent && !hasRichSegments && !hasToolSummaries && rawOnDisk;
   return !omitEmbeddedTrajectory && input.trajectory ? compactTrajectoryForTurnMeta(input.trajectory) : undefined;
 }
 

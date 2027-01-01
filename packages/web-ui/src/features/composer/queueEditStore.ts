@@ -39,6 +39,17 @@ export interface StartQueueItemEditInput {
 export interface QueueEditDraftBridge {
   getState: () => { readonly draftsByScope: Readonly<Record<string, string>> };
   setDraft: (conversationId: string, threadId: string | null, content: string) => void;
+  acquireQueueEditLease?: (
+    conversationId: string,
+    messageId: string,
+    input: { recipientId: string; threadId?: string | null; ttlMs?: number },
+  ) => Promise<{ readonly acquired?: boolean } | unknown>;
+  releaseQueueEditLease?: (
+    conversationId: string,
+    messageId: string,
+    params: { recipientId: string; threadId?: string | null },
+    options?: { keepalive?: boolean },
+  ) => Promise<unknown>;
 }
 
 export interface QueueEditActionStore extends QueueEditDraftBridge {
@@ -54,8 +65,82 @@ export interface QueueEditActionStore extends QueueEditDraftBridge {
   ) => Promise<unknown>;
 }
 
+const QUEUE_EDIT_LEASE_TTL_MS = 60_000;
+const QUEUE_EDIT_LEASE_HEARTBEAT_MS = 25_000;
+
+interface ActiveLeaseHandle {
+  readonly target: ActiveQueueEditTarget;
+  readonly store: QueueEditDraftBridge;
+  readonly timer: ReturnType<typeof setInterval>;
+}
+
 let targetsByScope: Readonly<Record<string, ActiveQueueEditTarget>> = {};
 const storeListeners = new Set<() => void>();
+const leaseHandlesByScope = new Map<string, ActiveLeaseHandle>();
+let pageHideListenerInstalled = false;
+
+function stopScopeLeaseHeartbeat(scopeKey: string): ActiveLeaseHandle | null {
+  const handle = leaseHandlesByScope.get(scopeKey) ?? null;
+  if (!handle) return null;
+  clearInterval(handle.timer);
+  leaseHandlesByScope.delete(scopeKey);
+  return handle;
+}
+
+function releaseLeaseBestEffort(
+  target: ActiveQueueEditTarget,
+  store: QueueEditDraftBridge | undefined,
+  keepalive = false,
+): void {
+  const fn = store?.releaseQueueEditLease;
+  if (!fn) return;
+  void fn(
+    target.conversationId,
+    target.messageId,
+    { recipientId: target.recipientId, threadId: target.threadId },
+    keepalive ? { keepalive: true } : undefined,
+  ).catch(() => {});
+}
+
+function ensurePageHideReleaseListener(): void {
+  if (pageHideListenerInstalled || typeof window === 'undefined') return;
+  pageHideListenerInstalled = true;
+  window.addEventListener('pagehide', () => {
+    for (const [scopeKey, handle] of [...leaseHandlesByScope.entries()]) {
+      stopScopeLeaseHeartbeat(scopeKey);
+      releaseLeaseBestEffort(handle.target, handle.store, true);
+    }
+  });
+}
+
+function startScopeLeaseHeartbeat(target: ActiveQueueEditTarget, store: QueueEditDraftBridge): void {
+  stopScopeLeaseHeartbeat(target.scopeKey);
+  const acquireFn = store.acquireQueueEditLease;
+  if (!acquireFn) return;
+  ensurePageHideReleaseListener();
+  const refresh = () => {
+    const current = targetsByScope[target.scopeKey];
+    if (!current || current.messageId !== target.messageId || current.recipientId !== target.recipientId) {
+      stopScopeLeaseHeartbeat(target.scopeKey);
+      return;
+    }
+    void acquireFn(target.conversationId, target.messageId, {
+      recipientId: target.recipientId,
+      threadId: target.threadId,
+      ttlMs: QUEUE_EDIT_LEASE_TTL_MS,
+    })
+      .then((res) => {
+        if (res && typeof res === 'object' && 'acquired' in res && (res as { acquired?: unknown }).acquired === false) {
+          stopScopeLeaseHeartbeat(target.scopeKey);
+        }
+      })
+      .catch(() => {});
+  };
+  refresh();
+  const timer = setInterval(refresh, QUEUE_EDIT_LEASE_HEARTBEAT_MS);
+  if (typeof (timer as { unref?: () => void }).unref === 'function') (timer as { unref: () => void }).unref();
+  leaseHandlesByScope.set(target.scopeKey, { target, store, timer });
+}
 
 function emitStoreChange(): void {
   for (const listener of storeListeners) listener();
@@ -87,6 +172,10 @@ export function startQueueItemEdit(
   const scopeKey = toScopeKey(input.conversationId, input.threadId);
   cancelOtherComposerEditModes('queue', scopeKey, store);
   const existing = targetsByScope[scopeKey] ?? null;
+  if (existing && (existing.messageId !== input.messageId || existing.recipientId !== input.recipientId)) {
+    const prevHandle = stopScopeLeaseHeartbeat(scopeKey);
+    releaseLeaseBestEffort(existing, prevHandle?.store ?? store);
+  }
   const stashedDraft = existing
     ? existing.stashedDraft
     : (store.getState().draftsByScope[scopeKey] ?? '');
@@ -103,12 +192,14 @@ export function startQueueItemEdit(
 
   store.setDraft(input.conversationId, input.threadId, input.text);
   targetsByScope = { ...targetsByScope, [scopeKey]: nextTarget };
+  startScopeLeaseHeartbeat(nextTarget, store);
   emitStoreChange();
   requestComposerFocus(scopeKey);
   return nextTarget;
 }
 
 export function clearQueueItemEdit(scopeKey: string): ActiveQueueEditTarget | null {
+  stopScopeLeaseHeartbeat(scopeKey);
   const existing = targetsByScope[scopeKey] ?? null;
   if (!existing) return null;
   const next = { ...targetsByScope };
@@ -122,9 +213,11 @@ export function cancelQueueItemEdit(
   scopeKey: string,
   store: QueueEditDraftBridge = daemonStore,
 ): ActiveQueueEditTarget | null {
+  const prevHandle = stopScopeLeaseHeartbeat(scopeKey);
   const existing = clearQueueItemEdit(scopeKey);
   if (!existing) return null;
   store.setDraft(existing.conversationId, existing.threadId, existing.stashedDraft);
+  releaseLeaseBestEffort(existing, prevHandle?.store ?? store);
   return existing;
 }
 
@@ -173,6 +266,7 @@ export function reconcileQueueEditWithItems(
 }
 
 export function resetQueueEditStore(): void {
+  for (const scopeKey of [...leaseHandlesByScope.keys()]) stopScopeLeaseHeartbeat(scopeKey);
   targetsByScope = {};
   storeListeners.clear();
   resetComposerFocusBus();

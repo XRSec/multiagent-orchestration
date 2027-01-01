@@ -20,7 +20,6 @@
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-elevated);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
-  overflow: hidden;
 }
 
 .mbot-pmodel-card--locked {
@@ -34,6 +33,7 @@
   gap: 10px;
   flex-wrap: wrap;
   padding: 13px 16px;
+  border-radius: calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px) 0 0;
   border-bottom: 1px solid var(--border-subtle);
   background-color: color-mix(in srgb, var(--bg-surface) 55%, var(--bg-elevated));
 }
@@ -138,13 +138,6 @@
   font-size: 13px;
   font-weight: var(--weight-medium);
   color: var(--text-primary);
-}
-
-.mbot-pmodel-page .mbot-sr-passive-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .mbot-pmodel-page .mbot-sr-passive-pill {
@@ -291,6 +284,6 @@
 
   .mbot-pmodel-page .mbot-sr-partner-passive-bar {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
   }
 }

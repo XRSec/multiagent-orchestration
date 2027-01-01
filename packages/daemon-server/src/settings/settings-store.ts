@@ -62,6 +62,8 @@ export class WorkbenchSettingsStore {
       defaultHarness: 'agy',
       defaultStartupModel: null,
       defaultAuxModel: null,
+      defaultCompanionModel: null,
+      defaultMemoryCurationModel: null,
       defaultPassiveModels: { agy: 'inherit', 'claude-code': 'inherit' },
       sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
       contextRollover: { claudeProfile: 'balanced' },
@@ -145,6 +147,12 @@ function mergeModelSettings(base: WorkbenchSettings, patch: UpdateWorkbenchSetti
       patch.defaultStartupModel !== undefined ? patch.defaultStartupModel : (base.defaultStartupModel ?? null),
     defaultAuxModel:
       patch.defaultAuxModel !== undefined ? patch.defaultAuxModel : (base.defaultAuxModel ?? null),
+    defaultCompanionModel:
+      patch.defaultCompanionModel !== undefined ? patch.defaultCompanionModel : (base.defaultCompanionModel ?? null),
+    defaultMemoryCurationModel:
+      patch.defaultMemoryCurationModel !== undefined
+        ? patch.defaultMemoryCurationModel
+        : (base.defaultMemoryCurationModel ?? null),
     defaultPassiveModels: mergeDefaultPassiveModels(base.defaultPassiveModels, patch.defaultPassiveModels),
   };
 }

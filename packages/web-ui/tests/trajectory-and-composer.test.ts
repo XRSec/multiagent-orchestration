@@ -12,6 +12,7 @@ import {
   describeSubagentCall,
   formatDurationMs,
   formatThoughtDuration,
+  formatToolOutputPreview,
   formatWorkedSummaryLabel,
   hasSubagentGroupFailure,
   hasTrajectoryContent,
@@ -555,5 +556,39 @@ test('formatWorkedSummaryLabel formats positive durations and falls back to Work
   );
   assert.equal(formatWorkedSummaryLabel(undefined, 'bad-date', '2026-12-03T10:00:07.500Z'), 'Worked');
   assert.equal(formatWorkedSummaryLabel(), 'Worked');
+});
+
+test('formatToolOutputPreview suppresses empty JSON containers while preserving real outputs', () => {
+  assert.equal(formatToolOutputPreview(undefined), '');
+  assert.equal(formatToolOutputPreview(null), '');
+  assert.equal(formatToolOutputPreview({}), '');
+  assert.equal(formatToolOutputPreview([]), '');
+  assert.equal(formatToolOutputPreview('{}'), '');
+  assert.equal(formatToolOutputPreview(' { \n } '), '');
+  assert.equal(formatToolOutputPreview('[]'), '');
+  assert.equal(formatToolOutputPreview({ output: '', stderr: '' }), '');
+  assert.equal(formatToolOutputPreview({ content: [] }), '');
+  assert.equal(formatToolOutputPreview([{ type: 'text', text: '   ' }]), '');
+
+  assert.equal(formatToolOutputPreview('Edited 1 block'), 'Edited 1 block');
+  assert.equal(formatToolOutputPreview({ stdout: 'ok\n', stderr: 'warn' }), 'ok\nwarn');
+  assert.equal(formatToolOutputPreview([{ type: 'text', text: 'line1' }, { type: 'text', text: 'line2' }]), 'line1\nline2');
+  assert.equal(formatToolOutputPreview({ ok: true }), '{\n  "ok": true\n}');
+  assert.equal(formatToolOutputPreview({ count: 0 }), '{\n  "count": 0\n}');
+
+  const parsedSub = normalizeHistoricalToolCall(
+    {
+      toolCallId: 'sub-edit',
+      canonicalName: 'invoke_subagent',
+      toolName: 'invoke_subagent',
+      status: 'completed',
+      subagent: {
+        status: 'completed',
+        toolCalls: [{ toolCallId: 'c1', canonicalName: 'edit_file', toolName: 'edit_file', status: 'completed', output: {} }],
+      },
+    },
+    0,
+  );
+  assert.equal(parsedSub?.subagent?.toolCalls?.[0]?.output, undefined);
 });
 

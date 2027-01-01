@@ -114,7 +114,7 @@ export function MessageBubbleSurface({ selecting, onDone, className, children, .
 export function HapticMessageBubble({ className, children }: { className: string; children: ReactNode }) {
   const bubble = useRef<HTMLDivElement>(null);
   const [selecting, setSelecting] = useState(false);
-  const menu = useHapticMenu(!selecting, noSelection);
+  const menu = useHapticMenu(!selecting, noSelection, { pressDelayMs: 120, slideThresholdPx: 12 });
   const { pressing, open } = menu.state;
   const feedback = pressing ? ' mbot-msg-bubble--pressing' : open ? ' mbot-msg-bubble--lifted' : '';
   const finish = useCallback(() => {

@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { daemonStore } from '../../store/daemonStore.ts';
-import { openRightSidebarTab } from '../workspace-hub/index.ts';
+import { openRightSidebarTab, setRightSidebarMaximized } from '../workspace-hub/index.ts';
 import {
   buildTaskTooltip,
   formatLiveElapsed,
@@ -167,6 +167,7 @@ function jumpToTaskTarget(item: LiveRunningTaskItem, activeConversationId?: stri
     void daemonStore.selectConversation(item.conversationId);
   }
   if (item.subagentPaneEntry) {
+    setRightSidebarMaximized(false);
     daemonStore.openSubagentPane(item.subagentPaneEntry);
     return;
   }

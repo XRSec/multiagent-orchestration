@@ -96,7 +96,8 @@ export function ConversationHeaderAvatar({ conversation }: { readonly conversati
   if (isSidebarGroupChat(conversation)) {
     return <GroupAvatar conversation={conversation} partners={partners} size="xs" />;
   }
-  const dmPartnerId = conversation.dedicatedPartnerId?.trim() || conversation.members[0]?.partnerId;
+  const leadMember = conversation.members.find((m) => m.role === 'lead') ?? conversation.members[0];
+  const dmPartnerId = conversation.dedicatedPartnerId?.trim() || leadMember?.partnerId;
   if (!dmPartnerId) return null;
   const partner = partners.find((p) => p.partnerId === dmPartnerId);
   const displayName = getPartnerDisplayName(dmPartnerId, partners);

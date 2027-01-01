@@ -7,6 +7,7 @@
 import { i18n } from '../../i18n/index.ts';
 import type { ActivePartnerTurn, NormalizedToolCall } from '../../types/index.ts';
 import { resolveLiveActionTitles } from './liveActionTitle.ts';
+import { extractLatestFocusText } from './stepChecklistModel.ts';
 import { describeStepCall, isSubagentToolCall } from './trajectoryModel.ts';
 
 const MAX_TRACKED_TURN_IDS = 128;
@@ -165,6 +166,11 @@ export function resolveLiveTurnRotationPlan(
     const activeIds = calls.filter((c) => c.status === 'running' || c.status === 'pending').map((c) => c.toolCallId).join(',');
     const frames = activeTitles.includes(summary) ? activeTitles : [...activeTitles, summary];
     return { frames, activeKey: `tool:${activeIds}:${activeTitles[0]}`, summary, isLive: true, phase: 'tool' };
+  }
+  const focusText = extractLatestFocusText(calls);
+  if (focusText) {
+    const frames = summary === focusText ? [focusText] : [focusText, summary];
+    return { frames, activeKey: `focus:${calls.length}:${focusText}`, summary, isLive: true, phase: 'thinking' };
   }
   const thinkingLabel = i18n.t('chat:liveTurn.thinkingNext');
   const frames = summary === thinkingLabel ? [thinkingLabel] : [thinkingLabel, summary];

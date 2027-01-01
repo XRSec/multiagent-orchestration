@@ -4,7 +4,7 @@
  * Exports/Usage: Export resolveManagedHarnessModelAndEnv, createManagedRouteSourceAvailabilityChecker, and resolution DTO types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../contracts.ts, ../engines/*.
  */
-import type { HarnessId } from '@multiagent/agent-bridge/contracts';
+import type { EffortLevel, HarnessId } from '@multiagent/agent-bridge/contracts';
 import type {
   ManagedHarnessModelResolutionKind,
   ManagedHarnessModelSource,
@@ -50,6 +50,7 @@ export interface ResolvedManagedHarnessModel {
   readonly routeId?: string;
   readonly routeSourceKey?: string;
   readonly providerId?: string;
+  readonly effortLevel?: EffortLevel;
   readonly extraEnv?: Record<string, string>;
   readonly agyAccountId?: string;
   readonly geminiDir?: string;
@@ -199,13 +200,14 @@ function pickRouteOptionalFields(
   routeModelId: string,
   target: ReturnType<typeof resolveSmartRouteTarget>,
   explicitProviderId?: string,
-): Partial<Pick<ChosenModelResult, 'routeId' | 'routeSourceKey' | 'providerId'>> {
+): Partial<Pick<ChosenModelResult, 'routeId' | 'routeSourceKey' | 'providerId' | 'effortLevel'>> {
   const providerId = explicitProviderId ?? target?.providerId;
   const routeId = target?.routeId ?? extractSmartRouteId(routeModelId) ?? undefined;
   return {
     ...(routeId ? { routeId } : {}),
     ...(target?.sourceKey ? { routeSourceKey: target.sourceKey } : {}),
     ...(providerId ? { providerId } : {}),
+    ...(target?.effortLevel ? { effortLevel: target.effortLevel } : {}),
   };
 }
 
@@ -340,8 +342,16 @@ function resolveExplicitAgyApiEnv(
   if (hasExplicitProvider && engineService && !apiEnv) {
     throw new Error(`Explicit provider "${chosenProvider}" is unavailable or disabled for harness "agy".`);
   }
-  const resolvedEnv = apiEnv ?? engineService?.getExtraEnv('agy');
-  return resolvedEnv ? { providerId: chosenProvider, extraEnv: resolvedEnv } : { providerId: chosenProvider };
+  const isolation = resolveAgyRuntimeIsolation({
+    harness: 'agy',
+    providerId: chosenProvider,
+    engineService,
+  });
+  if (!apiEnv && !isolation.extraEnv) {
+    const fallbackEnv = engineService?.getExtraEnv('agy');
+    return buildAgyIsolationOutput(chosenProvider, fallbackEnv ? { ...isolation, extraEnv: fallbackEnv } : isolation);
+  }
+  return buildAgyIsolationOutput(chosenProvider, isolation);
 }
 
 function resolveAgyEnvAndIsolation(opts: {
@@ -451,6 +461,7 @@ export function resolveManagedHarnessModelAndEnv(input: ResolveManagedHarnessMod
     modelResolutionKind: chosen.modelResolutionKind,
     ...(chosen.routeId ? { routeId: chosen.routeId } : {}),
     ...(chosen.routeSourceKey ? { routeSourceKey: chosen.routeSourceKey } : {}),
+    ...(chosen.effortLevel ? { effortLevel: chosen.effortLevel } : {}),
     ...envResult,
     ...(binaryPathOverride ? { binaryPathOverride } : {}),
   };

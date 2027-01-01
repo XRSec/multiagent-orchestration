@@ -112,6 +112,7 @@
       "noFileChanges": "回退范围内没有检测到文件变更。"
     },
     "forkTitlePrefix": "分支 · {{title}}",
+    "groupForkUnsupported": "群聊不支持分叉，请使用话题串或在单聊会话中分叉。",
     "rewindActiveTurnError": "当前会话仍有正在执行的回合，请先中止或确认强制回退。",
     "epochRolloverTokenWatermark": "上下文已达 {{tokensK}}K · 已为 @{{partnerId}} 自动开启新会话（Epoch #{{epochNo}}）并载入黑板记忆",
     "epochRolloverIdleTimeout": "缓存空闲超时 · 已为 @{{partnerId}} 自动开启新会话（Epoch #{{epochNo}}）并载入黑板记忆",

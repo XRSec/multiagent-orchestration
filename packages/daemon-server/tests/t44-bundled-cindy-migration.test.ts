@@ -362,7 +362,7 @@ describe('Track T44: Curated bundled partners & groups migration', () => {
       const addr = await daemon.start();
       const partnersRes = await apiJson<RegisteredPartnerRecord[]>(addr.baseUrl, 'GET', '/api/partners');
       assert.equal(partnersRes.status, 200);
-      assert.deepEqual((partnersRes.json.data ?? []).map((p) => p.partnerId), ['default']);
+      assert.deepEqual((partnersRes.json.data ?? []).map((p) => p.partnerId), ['default', 'memory-curator']);
 
       const convRes = await apiJson<ConversationRecord[]>(addr.baseUrl, 'GET', '/api/conversations');
       assert.equal(convRes.status, 200);

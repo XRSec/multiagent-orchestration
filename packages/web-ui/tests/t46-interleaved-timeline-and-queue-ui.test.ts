@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { buildMergedTimeline, filterQueuedDmMessages } from '../src/features/chat/timelineMerge.ts';
+import { buildChatVirtualRows } from '../src/features/chat/chatVirtualRows.ts';
 import { extractMentionsFromText } from '../src/features/composer/composerModel.ts';
 import { daemonStore } from '../src/store/daemonStore.ts';
 import { applyGroupWakeUpdated, clearConversationGroupWakes } from '../src/store/groupWakeState.ts';
@@ -523,4 +524,130 @@ test('buildMergedTimeline suppresses duplicate live progress text already persis
     .filter((seg): seg is Extract<typeof seg, { kind: 'text' }> => seg.kind === 'text')
     .map((seg) => seg.text);
   assert.deepEqual(liveTexts, [freshText], 'duplicate progress text already persisted in partner message must be suppressed');
+});
+
+test('buildMergedTimeline and buildChatVirtualRows keep active running turn unbroken across mid-turn epoch_rollover notices while preserving steer splits', () => {
+  const turnStart = '2026-12-20T10:00:00.000Z';
+  const seg1: TurnTrajectorySegment = { kind: 'tools', callIds: ['c1'], startedAt: '2026-12-20T10:00:01.000Z', updatedAt: '2026-12-20T10:00:02.000Z' };
+  const seg2: TurnTrajectorySegment = { kind: 'text', text: 'First step narration', startedAt: '2026-12-20T10:00:03.000Z', updatedAt: '2026-12-20T10:00:04.000Z' };
+  const seg3: TurnTrajectorySegment = { kind: 'tools', callIds: ['c2'], startedAt: '2026-12-20T10:00:07.000Z', updatedAt: '2026-12-20T10:00:08.000Z' };
+  const seg4: TurnTrajectorySegment = { kind: 'text', text: 'Second step narration', startedAt: '2026-12-20T10:00:09.000Z', updatedAt: '2026-12-20T10:00:10.000Z' };
+
+  const activeTurn: ActivePartnerTurn = {
+    daemonSessionId: 'sess-epoch-1',
+    turnId: 'turn-epoch-1',
+    partnerId: 'alpha',
+    conversationId: 'conv-group',
+    threadId: null,
+    status: 'running',
+    textBuffer: 'First step narrationSecond step narration',
+    thinkingBuffer: '',
+    toolCalls: { c1: makeToolCall('c1'), c2: makeToolCall('c2') },
+    toolCallOrder: ['c1', 'c2'],
+    segments: [seg1, seg2, seg3, seg4],
+    startedAt: turnStart,
+    updatedAt: '2026-12-20T10:00:10.000Z',
+  };
+
+  const userMsg = makeMessage({ id: 'u-start', rowId: 1, createdAt: '2026-12-20T09:59:55.000Z', content: 'Run analysis' });
+  const peerRollover = makeMessage({
+    id: 'sys-rollover-peer',
+    rowId: 2,
+    senderKind: 'system',
+    senderId: 'mbot-blackboard',
+    createdAt: '2026-12-20T10:00:05.000Z',
+    content: 'Epoch rollover',
+    meta: { kind: 'epoch_rollover', partnerId: 'beta', epochNo: 2, reason: 'idle_expired' },
+  });
+
+  const timeline = buildMergedTimeline([userMsg, peerRollover], [activeTurn]);
+  const slices = timeline.filter((e): e is Extract<typeof e, { kind: 'active_turn_slice' }> => e.kind === 'active_turn_slice');
+  assert.equal(slices.length, 1, 'epoch_rollover notice must not split active turn into continuation slices');
+  assert.equal(slices[0].isFirstSlice, true);
+  assert.equal(slices[0].isLastSlice, true);
+  assert.deepEqual(slices[0].segments, [seg1, seg2, seg3, seg4]);
+
+  const rows = buildChatVirtualRows({
+    conversationId: 'conv-group',
+    normalizedThreadId: null,
+    hasContent: true,
+    timelineEntries: timeline,
+    threadByRootId: new Map(),
+    threadReplyCounts: {},
+    unreadDividerMsgId: null,
+    hasHandoffs: false,
+    fallbackPermissions: [],
+    hasExtraFooter: false,
+    expandedLiveTurnIds: new Set(),
+  });
+  const segRows = rows.filter((r): r is Extract<typeof r, { kind: 'active_turn_segment' }> => r.kind === 'active_turn_segment');
+  assert.ok(segRows.length >= 2);
+  assert.equal(segRows.every((r) => !r.isContinuationSlice), true, 'virtual rows must stay unbroken with zero continuation slices');
+
+  // Adding a mid-turn steer user message still splits at the steer timestamp while ignoring epoch_rollover
+  const postSteerTools: TurnTrajectorySegment = { kind: 'tools', callIds: ['c3'], startedAt: '2026-12-20T10:00:15.000Z', updatedAt: '2026-12-20T10:00:16.000Z' };
+  const steerMsg = makeMessage({
+    id: 'u-steer',
+    rowId: 3,
+    createdAt: '2026-12-20T10:00:12.000Z',
+    content: 'Focus on risk checks',
+    meta: { deliveryMode: 'steer' },
+  });
+  const steeredTurn: ActivePartnerTurn = {
+    ...activeTurn,
+    toolCalls: { ...activeTurn.toolCalls, c3: makeToolCall('c3') },
+    toolCallOrder: ['c1', 'c2', 'c3'],
+    segments: [seg1, seg2, seg3, seg4, postSteerTools],
+  };
+  const steeredTimeline = buildMergedTimeline([userMsg, peerRollover, steerMsg], [steeredTurn]);
+  const steeredSlices = steeredTimeline.filter((e): e is Extract<typeof e, { kind: 'active_turn_slice' }> => e.kind === 'active_turn_slice');
+  assert.equal(steeredSlices.length, 2, 'mid-turn steer must still split into pre-steer and post-steer slices');
+  assert.deepEqual(steeredSlices[0].segments, [seg1, seg2, seg3, seg4]);
+  assert.deepEqual(steeredSlices[1].segments, [postSteerTools]);
+});
+
+test('buildMergedTimeline keeps a running worker dispatched mid-turn below the lead partner completed dispatch reply', () => {
+  const userMsg = makeMessage({
+    id: 'u-resume',
+    rowId: 1,
+    createdAt: '2026-12-21T15:31:53.397Z',
+    content: '@lead-orchestrator Resume training',
+  });
+  const leadReply = makeMessage({
+    id: 'p-lead',
+    rowId: 2,
+    senderKind: 'partner',
+    senderId: 'lead-orchestrator',
+    createdAt: '2026-12-21T15:32:49.954Z',
+    content: 'Wave 1 dispatched to eth-pyramid-trader.',
+  });
+  const workerTurn: ActivePartnerTurn = {
+    daemonSessionId: 'sess-eth',
+    turnId: 'dispatch:djob_1',
+    partnerId: 'eth-pyramid-trader',
+    conversationId: 'conv-quant',
+    threadId: null,
+    status: 'running',
+    textBuffer: '',
+    thinkingBuffer: '',
+    toolCalls: { c1: makeToolCall('c1'), c2: makeToolCall('c2') },
+    toolCallOrder: ['c1', 'c2'],
+    segments: [
+      { kind: 'tools', callIds: ['c1'], startedAt: '2026-12-21T15:32:34.624Z', updatedAt: '2026-12-21T15:32:40.000Z' },
+      { kind: 'tools', callIds: ['c2'], startedAt: '2026-12-21T15:33:05.000Z', updatedAt: '2026-12-21T15:33:10.000Z' },
+    ],
+    startedAt: '2026-12-21T15:32:34.624Z',
+    updatedAt: '2026-12-21T15:33:10.000Z',
+  };
+
+  const timeline = buildMergedTimeline([userMsg, leadReply], [workerTurn]);
+  assert.equal(timeline.length, 3);
+  assert.equal(timeline[0].kind, 'message');
+  assert.equal(timeline[1].kind, 'message');
+  if (timeline[1].kind === 'message') assert.equal(timeline[1].message.id, 'p-lead');
+  assert.equal(timeline[2].kind, 'active_turn_slice');
+  if (timeline[2].kind === 'active_turn_slice') {
+    assert.equal(timeline[2].turn.partnerId, 'eth-pyramid-trader');
+    assert.equal(timeline[2].segments.length, 2, 'must not split worker turn on lead reply');
+  }
 });

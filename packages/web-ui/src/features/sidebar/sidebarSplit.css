@@ -1,0 +1,116 @@
+/**
+ * Purpose: Tokenized styles for Left/Right split-pane badges, row focus/secondary indicators, hover split action, and subagent tree controls.
+ * Context: Consumed by ConversationRow.tsx and SidebarSubagentTree.tsx; 100% var(--...) tokens from styles/tokens.css with zero blur filters.
+ * Exports/Usage: Imported via `import './sidebarSplit.css'`.
+ * Prerequisites: ../../styles/tokens.css.
+ */
+
+.mbot-split-slot-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--radius-keycap);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  transition:
+    background-color var(--motion-instant) var(--motion-ease-out),
+    color var(--motion-instant) var(--motion-ease-out),
+    border-color var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-split-slot-badge--focused {
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+  border: 1px solid var(--focus-ring-soft);
+}
+
+.mbot-split-slot-badge--inactive {
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+  border: 1px solid var(--border-subtle);
+}
+
+.mbot-conv-row--split-focused {
+  box-shadow: inset 0 0 0 1px var(--focus-ring-soft);
+}
+
+.mbot-conv-row--split-secondary:not(.mbot-conv-row--selected) {
+  background-color: var(--bg-chip);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.mbot-conv-row--split-secondary:not(.mbot-conv-row--selected):hover {
+  background-color: var(--sidebar-item-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.mbot-conv-action-btn--split:hover {
+  color: var(--status-info);
+}
+
+.mbot-subagent-tree__row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.mbot-subagent-tree__split-badge {
+  margin-left: 2px;
+}
+
+.mbot-subagent-tree__fullpage-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-keycap);
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition:
+    opacity var(--motion-instant) var(--motion-ease-out),
+    color var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-subagent-tree__row-wrap:hover .mbot-subagent-tree__fullpage-btn,
+.mbot-subagent-tree__row-wrap:has(.mbot-subagent-tree__fullpage-btn:focus-visible) .mbot-subagent-tree__fullpage-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mbot-subagent-tree__row-wrap:hover .mbot-subagent-tree__meta,
+.mbot-subagent-tree__row-wrap:has(.mbot-subagent-tree__fullpage-btn:focus-visible) .mbot-subagent-tree__meta {
+  opacity: 0;
+}
+
+.mbot-subagent-tree__fullpage-btn:hover {
+  color: var(--text-primary);
+}
+
+.mbot-subagent-tree__fullpage-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-conv-row-wrap--dragging,
+.mbot-subagent-tree__row-wrap--dragging {
+  opacity: 0.52;
+  transition: opacity var(--motion-instant) var(--motion-ease-out);
+}

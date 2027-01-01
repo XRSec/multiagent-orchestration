@@ -4,6 +4,7 @@
  * Exports/Usage: Imported once by src/styles/global.css.
  * Prerequisites: None (pure CSS custom properties and keyframes).
  */
+@import './tokens-onyx.css';
 
 :root,
 [data-theme='light'] {
@@ -28,6 +29,7 @@
   --titlebar-button-hover: rgba(0, 0, 0, 0.06);
   --border-subtle: rgba(0, 0, 0, 0.08);
   --border-strong: rgba(0, 0, 0, 0.16);
+  --card-edge: rgba(0, 0, 0, 0.08);
 
   /* Cindy sidebar & chrome tokens */
   --sidebar-nav-text: #3c3f43;
@@ -179,6 +181,7 @@
   --titlebar-button-hover: rgba(255, 255, 255, 0.08);
   --border-subtle: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.2);
+  --card-edge: rgba(255, 255, 255, 0.09);
 
   /* Cindy sidebar & chrome tokens */
   --sidebar-nav-text: #d4d4d4;
@@ -290,47 +293,18 @@
   }
 }
 
-/* 8-hue working-glow keyframes for active composer / send action beam */
-@keyframes mbot-send-beam {
-  0%,
-  100% {
-    box-shadow: 0 0 0 1.5px rgba(234, 107, 23, 0.65), 0 0 12px rgba(234, 107, 23, 0.28);
-  }
-  12.5% {
-    box-shadow: 0 0 0 1.5px rgba(243, 161, 21, 0.65), 0 0 12px rgba(243, 161, 21, 0.28);
-  }
-  25% {
-    box-shadow: 0 0 0 1.5px rgba(42, 174, 91, 0.65), 0 0 12px rgba(42, 174, 91, 0.28);
-  }
-  37.5% {
-    box-shadow: 0 0 0 1.5px rgba(25, 210, 193, 0.65), 0 0 12px rgba(25, 210, 193, 0.28);
-  }
-  50% {
-    box-shadow: 0 0 0 1.5px rgba(65, 124, 221, 0.68), 0 0 12px rgba(65, 124, 221, 0.3);
-  }
-  62.5% {
-    box-shadow: 0 0 0 1.5px rgba(99, 102, 241, 0.65), 0 0 12px rgba(99, 102, 241, 0.28);
-  }
-  75% {
-    box-shadow: 0 0 0 1.5px rgba(168, 85, 247, 0.65), 0 0 12px rgba(168, 85, 247, 0.28);
-  }
-  87.5% {
-    box-shadow: 0 0 0 1.5px rgba(236, 72, 153, 0.65), 0 0 12px rgba(236, 72, 153, 0.28);
-  }
-}
-
+/* Static working glow for active stop button (rim spin uses compositor-only transform in composerSendButton.css; avoids main-thread box-shadow repaints). */
 .mbot-thinking-pulse {
   color: var(--accent-thinking);
   animation: mbot-thinking-pulse 1.6s ease-in-out infinite;
 }
 
 .mbot-send-beam {
-  animation: mbot-send-beam 4.8s linear infinite;
+  box-shadow: 0 0 0 1.5px rgba(234, 107, 23, 0.48), 0 0 10px rgba(65, 124, 221, 0.24);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mbot-thinking-pulse,
-  .mbot-send-beam {
+  .mbot-thinking-pulse {
     animation: none;
   }
 }

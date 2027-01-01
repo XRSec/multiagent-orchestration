@@ -323,7 +323,7 @@ function startFixtureServer(bundle: FixtureBundle, mode: 'primary' | 'secondary'
         searchRequests,
         beforeRowRequests,
         enableSlowStale, releaseSlowStale,
-        close: () => new Promise<void>((done) => { for (const s of sseSockets) s.end(); server.close(() => done()); }),
+        close: () => new Promise<void>((done) => { for (const s of sseSockets) s.end(); server.closeAllConnections?.(); server.close(() => done()); }),
       });
     });
   });

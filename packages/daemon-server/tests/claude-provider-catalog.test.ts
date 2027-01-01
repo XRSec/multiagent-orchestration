@@ -26,6 +26,7 @@ import {
   type ModelsCatalogResponse,
 } from '../src/index.ts';
 import { probeClaudeRelayUsage } from '../src/engines/claude-relay-usage.ts';
+import { resolveMbotClaudeHomeDir } from '../src/engines/harness-runtime-isolation.ts';
 
 const tempDirs: string[] = [];
 
@@ -222,7 +223,9 @@ describe('EngineConfigStore & EngineService env merging + catalog isolation', ()
       providerKind: 'anthropic-official',
       activate: true,
     });
-    assert.equal(svc.getExtraEnv('claude-code'), undefined);
+    assert.deepEqual(svc.getExtraEnv('claude-code'), {
+      CLAUDE_CONFIG_DIR: resolveMbotClaudeHomeDir(sb.stateDir),
+    });
     const officialCatalog = await svc.getModelsCatalog({ refresh: true });
     assert.ok(officialCatalog.models.some((m) => m.engine === 'claude-code' && m.id === 'claude-opus-4-6'));
     assert.equal(cliProbes, 1);

@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly & verbatimModuleSyntax TS).
  */
 
+import { assertPlainObjectInput } from './input-guards.ts';
+
 export const MBOT_CONTROL_FORBIDDEN_CODE = '[MBOT_CONTROL_FORBIDDEN]';
 const DEFAULT_CONTROL_PARTNER_IDS = new Set(['default', 'default-agy', 'default-claude']);
 
@@ -51,13 +53,13 @@ export interface MbotControlBridge {
 
 export interface CodemodeControlTools {
   mbot_list_partners(): Promise<unknown>;
-  mbot_get_partner(input: { readonly partnerId: string }): Promise<unknown>;
+  mbot_get_partner(input: { readonly partnerId?: string; readonly id?: string }): Promise<unknown>;
   mbot_upsert_partner(input: {
     readonly mode: 'create' | 'edit';
     readonly partner: Record<string, unknown>;
     readonly partnerId?: string;
   }): Promise<unknown>;
-  mbot_delete_partner(input: { readonly partnerId: string }): Promise<unknown>;
+  mbot_delete_partner(input: { readonly partnerId?: string; readonly id?: string }): Promise<unknown>;
   mbot_get_settings(): Promise<unknown>;
   mbot_update_settings(input: { readonly patch: Record<string, unknown> }): Promise<unknown>;
   mbot_list_smart_routes(): Promise<unknown>;
@@ -120,25 +122,86 @@ function requireWorkflowMethod<K extends 'getWorkflow' | 'upsertWorkflow' | 'del
   return fn.bind(bridge) as NonNullable<MbotControlBridge[K]>;
 }
 
+function requireNonEmptyPartnerId(toolName: string, input: unknown): string {
+  const rec = assertPlainObjectInput(toolName, input, { codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+  const raw = typeof rec.partnerId === 'string' ? rec.partnerId : typeof rec.id === 'string' ? rec.id : '';
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('[MBOT_CONTROL_INVALID_INPUT] partnerId must be a non-empty string');
+  }
+  return trimmed;
+}
+
+function validateUpsertPartnerInput(input: unknown): {
+  readonly mode: 'create' | 'edit';
+  readonly partner: Record<string, unknown>;
+  readonly partnerId?: string;
+} {
+  const rec = assertPlainObjectInput('mbot_upsert_partner', input, { codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+  if (rec.mode !== 'create' && rec.mode !== 'edit') {
+    throw new Error(`[MBOT_CONTROL_INVALID_INPUT] mode must be "create" or "edit", got "${String(rec.mode)}"`);
+  }
+  if (!rec.partner || typeof rec.partner !== 'object' || Array.isArray(rec.partner)) {
+    throw new Error('[MBOT_CONTROL_INVALID_INPUT] partner must be a JSON object');
+  }
+  const partnerId = typeof rec.partnerId === 'string' && rec.partnerId.trim() ? rec.partnerId.trim() : undefined;
+  return {
+    mode: rec.mode,
+    partner: rec.partner as Record<string, unknown>,
+    ...(partnerId !== undefined ? { partnerId } : {}),
+  };
+}
+
+function validateUpdateSettingsInput(input: unknown): { readonly patch: Record<string, unknown> } {
+  const rec = assertPlainObjectInput('mbot_update_settings', input, { codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+  if (!rec.patch || typeof rec.patch !== 'object' || Array.isArray(rec.patch)) {
+    throw new Error('[MBOT_CONTROL_INVALID_INPUT] patch must be a JSON object');
+  }
+  return { patch: rec.patch as Record<string, unknown> };
+}
+
+function validateDispatchConvInput(input: unknown): {
+  readonly message: string;
+  readonly partnerId?: string;
+  readonly conversationId?: string;
+  readonly title?: string;
+  readonly cwd?: string;
+} {
+  const rec = assertPlainObjectInput('mbot_dispatch_conversation', input, { codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+  if (typeof rec.message !== 'string' || !rec.message.trim()) {
+    throw new Error('[MBOT_CONTROL_INVALID_INPUT] message must be a non-empty string');
+  }
+  return {
+    message: rec.message.trim(),
+    ...(typeof rec.partnerId === 'string' && rec.partnerId.trim() ? { partnerId: rec.partnerId.trim() } : {}),
+    ...(typeof rec.conversationId === 'string' && rec.conversationId.trim() ? { conversationId: rec.conversationId.trim() } : {}),
+    ...(typeof rec.title === 'string' && rec.title.trim() ? { title: rec.title.trim() } : {}),
+    ...(typeof rec.cwd === 'string' && rec.cwd.trim() ? { cwd: rec.cwd.trim() } : {}),
+  };
+}
+
 function buildWorkflowControlTools(
   options: CreateCodemodeControlToolsOptions,
 ): Pick<CodemodeControlTools, 'mbot_get_workflow' | 'mbot_upsert_workflow' | 'mbot_delete_workflow'> {
   return {
     async mbot_get_workflow(input) {
       const fn = requireWorkflowMethod(options, 'getWorkflow', 'mbot_get_workflow');
-      return await fn(requireNonEmptyConversationId(input?.conversationId));
+      const rec = assertPlainObjectInput('mbot_get_workflow', input, { codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+      return await fn(requireNonEmptyConversationId(rec.conversationId));
     },
     async mbot_upsert_workflow(input) {
       const fn = requireWorkflowMethod(options, 'upsertWorkflow', 'mbot_upsert_workflow');
-      const conversationId = requireNonEmptyConversationId(input?.conversationId);
-      if (!input?.workflow || typeof input.workflow !== 'object' || Array.isArray(input.workflow)) {
+      const rec = assertPlainObjectInput('mbot_upsert_workflow', input, { codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+      const conversationId = requireNonEmptyConversationId(rec.conversationId);
+      if (!rec.workflow || typeof rec.workflow !== 'object' || Array.isArray(rec.workflow)) {
         throw new Error('[MBOT_CONTROL_INVALID_INPUT] workflow must be a JSON object');
       }
-      return await fn(conversationId, input.workflow);
+      return await fn(conversationId, rec.workflow as Record<string, unknown>);
     },
     async mbot_delete_workflow(input) {
       const fn = requireWorkflowMethod(options, 'deleteWorkflow', 'mbot_delete_workflow');
-      return await fn(requireNonEmptyConversationId(input?.conversationId));
+      const rec = assertPlainObjectInput('mbot_delete_workflow', input, { codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+      return await fn(requireNonEmptyConversationId(rec.conversationId));
     },
   };
 }
@@ -146,14 +209,33 @@ function buildWorkflowControlTools(
 export function createCodemodeControlTools(options: CreateCodemodeControlToolsOptions): CodemodeControlTools {
   return {
     async mbot_list_partners() { return requireAuthorizedBridge(options).listPartners(); },
-    async mbot_get_partner(input) { return requireAuthorizedBridge(options).getPartner(input); },
-    async mbot_upsert_partner(input) { return requireAuthorizedBridge(options).upsertPartner(input); },
-    async mbot_delete_partner(input) { return requireAuthorizedBridge(options).deletePartner(input); },
+    async mbot_get_partner(input) {
+      const bridge = requireAuthorizedBridge(options);
+      return bridge.getPartner({ partnerId: requireNonEmptyPartnerId('mbot_get_partner', input) });
+    },
+    async mbot_upsert_partner(input) {
+      const bridge = requireAuthorizedBridge(options);
+      return bridge.upsertPartner(validateUpsertPartnerInput(input));
+    },
+    async mbot_delete_partner(input) {
+      const bridge = requireAuthorizedBridge(options);
+      return bridge.deletePartner({ partnerId: requireNonEmptyPartnerId('mbot_delete_partner', input) });
+    },
     async mbot_get_settings() { return requireAuthorizedBridge(options).getSettings(); },
-    async mbot_update_settings(input) { return requireAuthorizedBridge(options).updateSettings(input); },
+    async mbot_update_settings(input) {
+      const bridge = requireAuthorizedBridge(options);
+      return bridge.updateSettings(validateUpdateSettingsInput(input));
+    },
     async mbot_list_smart_routes() { return requireAuthorizedBridge(options).listSmartRoutes(); },
-    async mbot_dispatch_conversation(input) { return requireAuthorizedBridge(options).dispatchConversation(input); },
-    async mbot_get_status(input) { return requireAuthorizedBridge(options).getStatus(input); },
+    async mbot_dispatch_conversation(input) {
+      const bridge = requireAuthorizedBridge(options);
+      return bridge.dispatchConversation(validateDispatchConvInput(input));
+    },
+    async mbot_get_status(input) {
+      const bridge = requireAuthorizedBridge(options);
+      assertPlainObjectInput('mbot_get_status', input, { allowUndefined: true, codePrefix: '[MBOT_CONTROL_INVALID_INPUT]' });
+      return bridge.getStatus(input);
+    },
     ...buildWorkflowControlTools(options),
   };
 }

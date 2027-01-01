@@ -148,6 +148,65 @@ describe('T90.6 Daemon SSE delta coalescer & tool output guard', () => {
     hub.closeAllClients();
     assert.equal(hub.getActiveClientCount(), 0);
   });
+
+  it('records active_turns snapshotSeq and skips redundant replayed turn_events <= snapshotSeq', () => {
+    const hub = createSseHub({ keepaliveMs: 0, deltaCoalesceMs: 0 });
+    const req = new EventEmitter() as unknown as IncomingMessage;
+    req.headers = {};
+    const chunks: string[] = [];
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: 0,
+      writableEnded: false,
+      destroyed: false,
+      setHeader: () => undefined,
+      flushHeaders: () => undefined,
+      write: (chunk: string) => { chunks.push(chunk); return true; },
+      end: () => { (res as { writableEnded: boolean }).writableEnded = true; },
+    }) as unknown as ServerResponse;
+
+    const facade = {
+      listPendingPermissions: () => [],
+      listActiveTurns: () => [{
+        daemonSessionId: 'ds-t90',
+        turnId: 'turn-t90',
+        partnerId: 'lead-orchestrator',
+        conversationId: 'conv-t90',
+        threadId: null,
+        status: 'running' as const,
+        textBuffer: 'Buffered',
+        thinkingBuffer: '',
+        toolCalls: {},
+        toolCallOrder: [],
+        startedAt: '2026-12-10T12:00:00.000Z',
+        updatedAt: '2026-12-10T12:00:05.000Z',
+        snapshotSeq: 5,
+      }],
+      subscribeStream: (listener: (env: DaemonStreamEnvelope) => void) => {
+        listener({ ...makeTurnEnv(4, { kind: 'text_delta', delta: 'Buffered' }), isReplay: true });
+        listener({ ...makeTurnEnv(5, { kind: 'text_delta', delta: '!' }), isReplay: true });
+        listener({
+          seq: 5,
+          conversationId: 'conv-t90',
+          threadId: null,
+          timestamp: '2026-12-10T12:00:05.000Z',
+          isReplay: true,
+          payload: { type: 'queue_updated', conversationId: 'conv-t90', threadId: null, items: [] },
+        });
+        listener(makeTurnEnv(6, { kind: 'text_delta', delta: ' Live' }));
+        return () => {};
+      },
+    } as unknown as DaemonServiceFacade;
+
+    hub.handleStreamRequest(req, res, facade, new URLSearchParams('afterSeq=0'));
+    const raw = chunks.join('');
+    assert.match(raw, /event: active_turns\ndata: .*"snapshotSeq":5/);
+    assert.match(raw, /event: queue_updated/);
+    assert.equal(raw.includes('Buffered'), true);
+    assert.equal(raw.includes('id: 4\nevent: turn_event'), false);
+    assert.equal(raw.includes('id: 5\nevent: turn_event'), false);
+    assert.equal(raw.includes('id: 6\nevent: turn_event'), true);
+    hub.closeAllClients();
+  });
 });
 
 describe('T90.7 SQLite pragma hardening, checkpointing, BEGIN IMMEDIATE, and usage busy_timeout', () => {

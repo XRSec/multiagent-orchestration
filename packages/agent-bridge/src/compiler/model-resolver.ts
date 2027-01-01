@@ -6,7 +6,7 @@
  */
 import type { HarnessId, PartnerManifest } from '../contracts.ts';
 
-const CLAUDE_INVALID_MODEL_RE = /^(?:gemini-pro-orchestrator|gemini-4-)/i;
+const CLAUDE_INVALID_MODEL_RE = /^(?:gemini-pro-orchestrator|gemini-(?:4-|3\.|helium\b))/i;
 const AGY_INVALID_PREFIX_RE = /^(?:auto|agy|colab|route):?\//i;
 const AGY_INVALID_SUFFIX_RE = /\[1m\]$/i;
 

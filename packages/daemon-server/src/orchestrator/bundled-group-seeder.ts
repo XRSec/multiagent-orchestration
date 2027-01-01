@@ -116,7 +116,7 @@ function resolveTemplateMembers(store: DaemonSqliteStore, tpl: BundledGroupTempl
     const canonicalId = canonicalizePartnerId(spec.partnerId);
     if (seen.has(canonicalId)) continue;
     const partner = store.getPartner(canonicalId);
-    if (!partner || partner.guideOnly === true) continue;
+    if (!partner || partner.guideOnly === true || partner.internalOnly || partner.partnerId === 'memory-curator') continue;
     seen.add(canonicalId);
     members.push({ partnerId: partner.partnerId, harness: partner.defaultHarness, role: spec.role });
   }

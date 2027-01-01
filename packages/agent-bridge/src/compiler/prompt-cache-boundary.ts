@@ -216,7 +216,8 @@ export function assertValidReplaceTemplate(
   const split = splitAtPromptCacheBoundary(template);
   if (
     countOccurrences(split.staticPrefix, '[Group Blackboard Contract]') > 1 ||
-    countOccurrences(split.staticPrefix, '<harness_subagent_binding') > 1
+    countOccurrences(split.staticPrefix, '<harness_subagent_binding') > 1 ||
+    countOccurrences(split.staticPrefix, '<harness_execution_guidance') > 1
   ) {
     throw new Error(`${prefix}replace-mode static prefix contains duplicate contract or binding markers.`);
   }

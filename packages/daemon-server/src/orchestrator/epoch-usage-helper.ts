@@ -37,8 +37,19 @@ export interface ResolveTurnEpochUsageInput {
   readonly settled: ActiveTurnTracker | null;
   readonly replyText: string;
   readonly explicitUsage?: TurnUsageMetrics;
+  readonly expectedEpochId?: string;
   readonly getLatestEntrySeq: () => number;
   readonly buildHandoffPacket: (epochNo: number) => EpochHandoffPacket;
+}
+
+const turnExpectedEpochByTracker = new WeakMap<ActiveTurnTracker, string>();
+
+export function setTurnExpectedEpochId(tracker: ActiveTurnTracker, epochId: string | undefined): void {
+  if (epochId) turnExpectedEpochByTracker.set(tracker, epochId);
+}
+
+export function getTurnExpectedEpochId(settled: ActiveTurnTracker | null | undefined): string | undefined {
+  return settled ? turnExpectedEpochByTracker.get(settled) : undefined;
 }
 
 export interface ResolveTurnEpochUsageResult {
@@ -101,6 +112,7 @@ function listCandidateAgyRoots(input: ReadLatestAgyContextTokensInput): string[]
       }
     }
   } catch { /* Ignore unreadable accounts dir. */ }
+  addCandidateRoot(out, seen, path.join(stateDir, 'engines', 'antigravity', 'api-home', '.gemini', 'antigravity-cli'));
   addCandidateRoot(out, seen, path.join(stateDir, 'engines', 'antigravity', 'home', '.gemini', 'antigravity-cli'));
   return out;
 }
@@ -239,10 +251,43 @@ function resolveUsageEstimate(input: ResolveTurnEpochUsageInput, activeEpoch: Se
   return { contextTokens, deltaEstimate };
 }
 
+function isStaleClosedExternalSessionId(
+  input: ResolveTurnEpochUsageInput,
+  initial: SessionEpochRecord,
+  candidateExtId: string | undefined,
+): boolean {
+  if (!candidateExtId || initial.externalSessionId || initial.epochNo <= 0 || initial.contextTokens > 0) return false;
+  return input.epochStore
+    .listEpochs(input.conversationId, input.partnerId, input.threadId)
+    .some((e) => e.status === 'closed' && e.externalSessionId === candidateExtId);
+}
+
+function buildStaleEpochSettlementResult(
+  input: ResolveTurnEpochUsageInput,
+  initial: SessionEpochRecord,
+  expectedEpochId: string,
+): ResolveTurnEpochUsageResult {
+  const prior = input.epochStore
+    .listEpochs(input.conversationId, input.partnerId, input.threadId)
+    .find((e) => e.id === expectedEpochId);
+  const deltaEstimate = (getTurnPromptTokens(input.settled) ?? 0) + estimateTokenCount(input.replyText);
+  return {
+    activeEpoch: prior ? { ...prior, contextTokens: 0 } : { ...initial, id: expectedEpochId, contextTokens: 0 },
+    contextTokens: initial.contextTokens,
+    deltaEstimate,
+    rotatedOnExternalSessionChange: false,
+  };
+}
+
 export function resolveTurnEpochUsageAndSync(input: ResolveTurnEpochUsageInput): ResolveTurnEpochUsageResult {
   const initial = input.epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.harness, input.threadId);
+  const expectedEpochId = input.expectedEpochId ?? getTurnExpectedEpochId(input.settled);
+  if (expectedEpochId && initial.id !== expectedEpochId) {
+    return buildStaleEpochSettlementResult(input, initial, expectedEpochId);
+  }
   const scopeRecord = input.store.getPartnerScopeSession(input.conversationId, normalizeThreadId(input.threadId), input.partnerId);
-  const externalSessionId = getTurnExternalSessionId(input.settled) ?? scopeRecord?.externalSessionId ?? undefined;
+  const candidateExternalId = getTurnExternalSessionId(input.settled) ?? scopeRecord?.externalSessionId ?? undefined;
+  const externalSessionId = isStaleClosedExternalSessionId(input, initial, candidateExternalId) ? undefined : candidateExternalId;
   const { epoch: activeEpoch, rotated } = rotateIfExternalSessionDrifted(input, initial, externalSessionId);
 
   const usage = resolveEffectiveUsage(input, activeEpoch.harness, scopeRecord?.agyAccountId, externalSessionId);

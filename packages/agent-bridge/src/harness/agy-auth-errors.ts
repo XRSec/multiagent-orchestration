@@ -6,6 +6,26 @@
  */
 import type { AgyAuthErrorDiagnostics, AgyReauthKind } from '../contracts.ts';
 import { AcpRpcError } from './acp-stdio-transport.ts';
+import {
+  AGY_AIPLATFORM_PERMISSION_DENIED_CODE,
+  AGY_QUOTA_EXCEEDED_CODE,
+  AGY_SESSION_NOT_FOUND_CODE,
+  AGY_SESSION_POISONED_CODE,
+  AGY_TRANSIENT_INVALID_ARGUMENT_CODE,
+  AGY_UNKNOWN_MODEL_KEY_CODE,
+  diagnoseAgyMcpError,
+  extractTransientAgyHttpStatus,
+  isAgyAiplatformPermissionDeniedError,
+  isAgyMcpError,
+  isAgyPoisonedSessionError,
+  isAgyQuotaOrRateLimitError,
+  isAgyUnknownModelKeyError,
+  isNonAuthAgyAcpError,
+  isTerminalAgyNotFoundError,
+  isTransientAgyInvalidArgumentError,
+  isTransientAgyTransportOrStatusError,
+  unwrapAgyWarningFrame,
+} from './agy-acp-errors.ts';
 import type { DistributiveEventPayload } from './agy-session-helpers.ts';
 
 const REAUTH_CODE_BY_KIND: Record<AgyReauthKind, string> = {
@@ -24,8 +44,11 @@ const ADC_MISSING_PATTERN =
 const TOKEN_EXPIRED_PATTERN =
   /token_expired|token\s+(?:has\s+)?expired|expired\s+(?:oauth\s+|id\s+|access\s+)?token|(?:oauth|id|access)\s+token\s+expired/i;
 const AUTH_SIGNAL_PATTERN =
-  /authentication\s+required|auth_rejected|unauthenticated|unauthorized|invalid_client|access_denied|reauth/i;
-const EXPLICIT_REJECT_PATTERN = /auth_rejected|invalid_client|access_denied|unauthorized/i;
+  /authentication\s+required|auth[-_\s]?required|auth_rejected|unauthenticated|unauthorized|invalid_client|access_denied|reauth|login\s+required|please\s+log\s*in|sign[-_\s]?in\s+(?:required|failed)|not\s+logged\s+in|missing\s+(?:auth|credentials?|tokens?)|invalid\s+(?:auth|credentials?|api[\s_-]*key)|API_KEY_(?:INVALID|HTTP_REFERRER_BLOCKED|SERVICE_DISABLED)|\b(?:http[\s_-]*)?(?:401|403)\b/i;
+const STRUCTURED_AUTH_CODE_PATTERN =
+  /^(?:AGY_)?(?:AUTH_[A-Z0-9_]+|UNAUTHENTICATED|UNAUTHORIZED|LOGIN_REQUIRED|REAUTH(?:_REQUIRED)?|INVALID_CREDENTIALS|CREDENTIALS_MISSING)$/i;
+const EXPLICIT_REJECT_PATTERN =
+  /auth_rejected|invalid_client|access_denied|unauthorized|\b(?:http[\s_-]*)?(?:401|403)\b|invalid\s+(?:auth|credentials?|api[\s_-]*key)|login\s+required/i;
 const TRANSIENT_AUTH_RACE_PATTERN = /authentication\s+required/i;
 const VERIFICATION_URL_PATTERN = /https:\/\/[^\s"'<>]+/i;
 const ENV_NODE_MISSING_PATTERN = /env:\s*node:\s*no\s+such\s+file\s+or\s+directory/i;
@@ -96,6 +119,8 @@ function scanDataRecursive(value: unknown, out: ScannedAuthData, seen: Set<unkno
   const text = readNonEmptyString(value);
   if (text) {
     out.texts.push(text);
+    const unwrapped = unwrapAgyWarningFrame(text);
+    if (unwrapped && unwrapped !== text) out.texts.push(unwrapped);
     return;
   }
   if (typeof value !== 'object' || seen.has(value)) return;
@@ -110,6 +135,8 @@ function resolveVerificationUrlHint(rec: Record<string, unknown>): string | unde
 
 function captureStructuredHints(rec: Record<string, unknown>, out: ScannedAuthData): void {
   const priorityTexts = [
+    readNonEmptyString(rec.peerMessage),
+    readNonEmptyString(rec.peer_message),
     readNonEmptyString(rec.detail),
     readNonEmptyString(rec.details),
     readNonEmptyString(rec.error_description),
@@ -185,39 +212,101 @@ export function formatMissingNodeDiagnostic(err: unknown): string {
   return `Node.js runtime not found in PATH (${detail}). Install Node.js (>= 22.18) or add node to PATH; this is not an API key or login failure.`;
 }
 
+const IGNORED_ERROR_PROPS = new Set([
+  'code', 'status', 'statusCode', 'httpStatus', 'rpcCode', 'retryable', 'requiresFreshSession', 'missingNode',
+  'name', 'message', 'stack', 'cause', 'data',
+]);
+
+function collectOwnErrorExtras(err: Error): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {};
+  let hasAny = false;
+  for (const [k, v] of Object.entries(err)) {
+    if (IGNORED_ERROR_PROPS.has(k) || v === undefined) continue;
+    out[k] = v;
+    hasAny = true;
+  }
+  return hasAny ? out : undefined;
+}
+
 function extractRawErrorFields(err: unknown): { rpcCode?: number; message: string; data?: unknown } {
   if (err instanceof AcpRpcError) {
     return { rpcCode: err.code, message: err.message, data: err.data };
   }
   const rec = asObjRecord(err);
   if (err instanceof Error) {
-    const extra = err as Error & { code?: unknown; data?: unknown; cause?: unknown };
-    const causeData = extra.data ?? (extra.cause ? extractRawErrorFields(extra.cause).data : undefined);
+    const extra = err as Error & { code?: unknown; rpcCode?: unknown; data?: unknown; cause?: unknown };
+    const causeFields = extra.cause !== undefined ? extractRawErrorFields(extra.cause) : undefined;
+    const causeMsg = causeFields?.message && causeFields.message !== err.message ? causeFields.message : undefined;
+    const ownExtras = collectOwnErrorExtras(err);
+    const parts = [extra.data, causeFields?.data, causeMsg ? { message: causeMsg } : undefined, ownExtras].filter((v) => v !== undefined);
+    const rpcCode = typeof extra.rpcCode === 'number'
+      ? extra.rpcCode
+      : typeof extra.code === 'number'
+        ? extra.code
+        : causeFields?.rpcCode;
     return {
-      rpcCode: typeof extra.code === 'number' ? extra.code : undefined,
+      rpcCode,
       message: err.message,
-      data: causeData,
+      data: parts.length <= 1 ? parts[0] : parts,
     };
   }
   if (rec) {
     return {
       rpcCode: typeof rec.code === 'number' ? rec.code : undefined,
       message: typeof rec.message === 'string' ? rec.message : '',
-      data: rec.data,
+      data: rec.data ?? rec,
     };
   }
   return { message: typeof err === 'string' ? err : String(err ?? '') };
 }
 
+export function resolveAgyAuthMethodId(
+  initializeResult: unknown,
+  preferredMethodId?: string,
+): string | undefined {
+  const preferred = readNonEmptyString(preferredMethodId);
+  const initObj = asObjRecord(initializeResult);
+  const rawMethods = initObj?.authMethods ?? initObj?.auth_methods;
+  const availableIds: string[] = [];
+  if (Array.isArray(rawMethods)) {
+    for (const entry of rawMethods) {
+      const id =
+        typeof entry === 'string'
+          ? readNonEmptyString(entry)
+          : readNonEmptyString(asObjRecord(entry)?.id);
+      if (id && !availableIds.includes(id)) availableIds.push(id);
+    }
+  }
+  if (availableIds.length === 0) return preferred;
+  if (preferred) {
+    if (availableIds.includes(preferred)) return preferred;
+    if (preferred === 'oauth-business' && availableIds.includes('oauth-personal')) {
+      return 'oauth-personal';
+    }
+  }
+  return availableIds.includes('oauth-personal') ? 'oauth-personal' : availableIds[0];
+}
+
 export function extractAgyAuthDiagnostics(err: unknown): AgyAuthErrorDiagnostics | undefined {
   if (err instanceof AgyAuthError) return err.diagnostics;
-  if (isMissingNodeError(err)) return undefined;
+  if (isMissingNodeError(err) || isAgyMcpError(err)) return undefined;
   const { rpcCode, message, data } = extractRawErrorFields(err);
   const scanned: ScannedAuthData = { texts: [] };
   scanDataRecursive(data, scanned, new Set(), 0);
-  const combinedText = [message, ...scanned.texts].filter(Boolean).join('\n');
+  const unwrappedMessage = unwrapAgyWarningFrame(message);
+  const combinedText = [message, unwrappedMessage, ...scanned.texts].filter(Boolean).join('\n');
   const classified = classifyReauthKind(combinedText);
-  const reauthKind = classified ?? (rpcCode === -32000 ? 'auth_rejected' : undefined);
+  if (isAgyQuotaOrRateLimitError(err) && (!classified || classified === 'auth_rejected')) return undefined;
+  if (isNonAuthAgyAcpError(err) && (!classified || classified === 'auth_rejected')) return undefined;
+  const rawObj = err && typeof err === 'object' ? (err as { code?: unknown; status?: unknown; statusCode?: unknown }) : undefined;
+  const rawCode = typeof rawObj?.code === 'string' ? rawObj.code.trim() : '';
+  const rawStatus = typeof rawObj?.status === 'number' ? rawObj.status : typeof rawObj?.statusCode === 'number' ? rawObj.statusCode : undefined;
+  const hasStructuredAuth =
+    scanned.explicitReauth === true ||
+    rawStatus === 401 ||
+    rawStatus === 403 ||
+    (rawCode.length > 0 && STRUCTURED_AUTH_CODE_PATTERN.test(rawCode));
+  const reauthKind = classified ?? (hasStructuredAuth ? 'auth_rejected' : undefined);
   if (!reauthKind) return undefined;
   const verificationUrl = extractVerificationUrl(scanned, message);
   const reason = sanitizeAgyAuthText(scanned.reason ?? reauthKind);
@@ -240,10 +329,46 @@ export function isTransientAgyAuthRaceError(err: unknown): boolean {
   const { rpcCode, message, data } = extractRawErrorFields(err);
   const scanned: ScannedAuthData = { texts: [] };
   scanDataRecursive(data, scanned, new Set(), 0);
-  if (scanned.explicitReauth || EXPLICIT_REJECT_PATTERN.test(scanned.texts.join('\n'))) {
+  if (scanned.explicitReauth || EXPLICIT_REJECT_PATTERN.test([message, ...scanned.texts].join('\n'))) {
     return false;
   }
   return rpcCode === -32000 || TRANSIENT_AUTH_RACE_PATTERN.test(message);
+}
+
+const QUOTA_KEYWORD_IN_MSG_RE =
+  /\b429\b|quota|rate[-_\s]?limit(?:ed)?|resource[-_\s]?exhausted|usage[-_\s]?limit|too\s+many\s+requests|ai\s+credits|prepaid\s+balance/i;
+
+function buildPreservedQuotaOrHttpError(err: unknown): (Error & { code: string; status: number; retryable: boolean }) | undefined {
+  const transientStatus = extractTransientAgyHttpStatus(err);
+  const isQuota = isAgyQuotaOrRateLimitError(err);
+  if (!isQuota && transientStatus === undefined) return undefined;
+  const { rpcCode, message, data } = extractRawErrorFields(err);
+  const scanned: ScannedAuthData = { texts: [] };
+  scanDataRecursive(data, scanned, new Set(), 0);
+  let formatted = scanned.texts.length > 0 ? buildDiagnosticMessage(message, scanned) : sanitizeAgyAuthText(message);
+  if (isQuota || transientStatus === 429) {
+    const existingCode = (err as { code?: unknown } | null)?.code;
+    const isSyntheticQuotaStatus = existingCode === AGY_QUOTA_EXCEEDED_CODE && !/\b429\b/i.test(formatted);
+    if (!isSyntheticQuotaStatus && transientStatus === 429 && !/\b429\b/i.test(formatted)) {
+      formatted = formatted ? `${formatted} (HTTP 429)` : 'HTTP 429 Quota exceeded';
+    } else if (isQuota && !QUOTA_KEYWORD_IN_MSG_RE.test(formatted)) {
+      formatted = formatted ? `${formatted} (Quota exceeded)` : 'Quota exceeded';
+    }
+    const has429 = !isSyntheticQuotaStatus && (transientStatus === 429 || /\b429\b/.test(formatted));
+    return Object.assign(new Error(formatted, { cause: err }), {
+      ...(rpcCode !== undefined ? { rpcCode } : {}),
+      code: has429 ? 'HTTP_429' : AGY_QUOTA_EXCEEDED_CODE,
+      status: 429,
+      retryable: true,
+    });
+  }
+  const status = transientStatus!;
+  return Object.assign(new Error(formatted, { cause: err }), {
+    ...(rpcCode !== undefined ? { rpcCode } : {}),
+    code: `HTTP_${status}`,
+    status,
+    retryable: true,
+  });
 }
 
 export function toAgyAuthError(err: unknown): Error {
@@ -254,9 +379,67 @@ export function toAgyAuthError(err: unknown): Error {
       missingNode: true,
     });
   }
+  const mcpDiag = diagnoseAgyMcpError(err);
+  if (mcpDiag) {
+    return Object.assign(new Error(mcpDiag.message, { cause: err }), {
+      ...(mcpDiag.rpcCode !== undefined ? { rpcCode: mcpDiag.rpcCode } : {}),
+      code: mcpDiag.code,
+      details: mcpDiag.details,
+      ...(mcpDiag.serverNames ? { serverNames: mcpDiag.serverNames } : {}),
+      retryable: false,
+    });
+  }
+  if (isAgyQuotaOrRateLimitError(err)) {
+    const quotaErr = buildPreservedQuotaOrHttpError(err);
+    if (quotaErr) return quotaErr;
+  }
   const diagnostics = extractAgyAuthDiagnostics(err);
   if (diagnostics) return new AgyAuthError(diagnostics, err);
   return err instanceof Error ? err : new Error(String(err));
+}
+
+export function isTransientAgyPromptRetryError(err: unknown): boolean {
+  if (isMissingNodeError(err) || isTerminalAgyNotFoundError(err) || isAgyMcpError(err)) return false;
+  if (isTransientAgyTransportOrStatusError(err)) return true;
+  return isTransientAgyAuthRaceError(err);
+}
+
+export function normalizeAgyPromptError(err: unknown): Error {
+  const base = err instanceof Error ? err : new Error(String(err));
+  const rpcCode = err instanceof AcpRpcError ? err.code : undefined;
+  const withMeta = (props: Record<string, unknown>) =>
+    Object.assign(new Error(base.message, { cause: err }), {
+      ...(rpcCode !== undefined ? { rpcCode } : {}),
+      ...props,
+    });
+  const mcpDiag = diagnoseAgyMcpError(err);
+  if (mcpDiag) {
+    return Object.assign(new Error(mcpDiag.message, { cause: err }), {
+      ...(mcpDiag.rpcCode !== undefined ? { rpcCode: mcpDiag.rpcCode } : {}),
+      code: mcpDiag.code,
+      details: mcpDiag.details,
+      ...(mcpDiag.serverNames ? { serverNames: mcpDiag.serverNames } : {}),
+      retryable: false,
+    });
+  }
+  if (isTerminalAgyNotFoundError(err)) {
+    return withMeta({ code: AGY_SESSION_NOT_FOUND_CODE, status: 404, retryable: false });
+  }
+  if (isAgyPoisonedSessionError(err)) {
+    return withMeta({ code: AGY_SESSION_POISONED_CODE, requiresFreshSession: true, retryable: false });
+  }
+  if (isAgyUnknownModelKeyError(err)) {
+    return withMeta({ code: AGY_UNKNOWN_MODEL_KEY_CODE, retryable: false });
+  }
+  if (isAgyAiplatformPermissionDeniedError(err)) {
+    return withMeta({ code: AGY_AIPLATFORM_PERMISSION_DENIED_CODE, status: 403, retryable: false });
+  }
+  if (isTransientAgyInvalidArgumentError(err)) {
+    return withMeta({ code: AGY_TRANSIENT_INVALID_ARGUMENT_CODE, status: 400, retryable: true });
+  }
+  const preserved = buildPreservedQuotaOrHttpError(err);
+  if (preserved) return preserved;
+  return toAgyAuthError(err);
 }
 
 export function buildAgyTurnErrorPayload(
@@ -265,6 +448,14 @@ export function buildAgyTurnErrorPayload(
 ): Extract<DistributiveEventPayload, { kind: 'turn_error' }> {
   if (isMissingNodeError(err)) {
     return { turnId, kind: 'turn_error', code: AGY_MISSING_NODE_CODE, message: formatMissingNodeDiagnostic(err) };
+  }
+  const mcpDiag = diagnoseAgyMcpError(err);
+  if (mcpDiag) {
+    return { turnId, kind: 'turn_error', code: mcpDiag.code, message: mcpDiag.message };
+  }
+  if (isAgyQuotaOrRateLimitError(err)) {
+    const quotaErr = buildPreservedQuotaOrHttpError(err);
+    if (quotaErr) return { turnId, kind: 'turn_error', code: quotaErr.code, message: quotaErr.message };
   }
   const authDiagnostics = extractAgyAuthDiagnostics(err);
   if (authDiagnostics) {
@@ -279,15 +470,16 @@ export function buildAgyTurnErrorPayload(
     };
   }
   const coded = (err as { code?: unknown }).code;
+  const hasStructuredCode = !(err instanceof AcpRpcError) && typeof coded === 'string' && coded.trim().length > 0;
   const code =
     err instanceof AcpRpcError
       ? String(err.code)
-      : typeof coded === 'string' && coded.trim()
-        ? coded.trim()
+      : hasStructuredCode
+        ? (coded as string).trim()
         : 'PROMPT_FAILED';
-  const { data } = extractRawErrorFields(err);
+  const directData = hasStructuredCode ? undefined : (err as { data?: unknown }).data;
   const scanned: ScannedAuthData = { texts: [] };
-  scanDataRecursive(data, scanned, new Set(), 0);
+  scanDataRecursive(directData, scanned, new Set(), 0);
   const message = scanned.texts.length > 0 ? buildDiagnosticMessage(err.message, scanned) : sanitizeAgyAuthText(err.message);
   return { turnId, kind: 'turn_error', code, message };
 }

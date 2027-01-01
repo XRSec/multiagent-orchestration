@@ -290,7 +290,7 @@ describe('T20 harness-tools notifyOnComplete & chunked wait_harness contracts', 
 
     assert.deepEqual(recordedWaits, [
       { runIds: ['run-t20'], timeoutMs: 45_000 },
-      { runIds: ['run-t20'], timeoutMs: 90_000 },
+      { runIds: ['run-t20'], timeoutMs: 55_000 },
     ]);
 
     assert.match(CODEMODE_TOOL_DESCRIPTOR.description, /45_000ms/);

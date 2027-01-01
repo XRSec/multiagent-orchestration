@@ -295,8 +295,8 @@ describe('Phase 8 3-Layer Sandwich Handoff Packet', () => {
     assert.equal(packet.epochNo, 2);
     assert.deepEqual(packet.l1VerbatimPins, [
       'G-1: Node >= 22.18 ESM erasableSyntaxOnly',
-      'S-2: Phase 8 companion engine active',
       'U-1: User prefers concise zh-CN responses',
+      'S-2: Phase 8 companion engine active',
     ]);
     assert.deepEqual(packet.l2Milestones, [
       'E-10 [partner:architect] Initialized blackboard store [raw:256b] [raw_id:msg-10]',

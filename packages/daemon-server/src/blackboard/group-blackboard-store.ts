@@ -198,14 +198,32 @@ export class GroupBlackboardStore extends ScopedCursorStore {
     return row ? mapEntryRow(row) : undefined;
   }
 
+  getRawMessageById(conversationId: string, idOrTurnId: string, threadId?: string | null): ChatMessageRecord | undefined {
+    const key = idOrTurnId.trim();
+    if (!key) return undefined;
+    const normThread = normalizeThreadId(threadId);
+    const byId = this.db
+      .prepare(`SELECT * FROM messages WHERE conversation_id = ? AND id = ? AND ${VISIBLE_ENTRIES} LIMIT 1`)
+      .get(conversationId, key, normThread) as SqlRow | undefined;
+    if (byId) return mapMessageRow(byId);
+    const byTurn = this.db
+      .prepare(
+        `SELECT * FROM messages
+         WHERE conversation_id = ? AND turn_id = ? AND ${VISIBLE_ENTRIES} AND sender_kind IN ('partner', 'user')
+         ORDER BY CASE WHEN sender_kind = 'partner' THEN 0 ELSE 1 END, row_id DESC LIMIT 1`,
+      )
+      .get(conversationId, key, normThread) as SqlRow | undefined;
+    return byTurn ? mapMessageRow(byTurn) : undefined;
+  }
+
   searchBlackboard(
     query: string,
     options?: { conversationId?: string; threadId?: string | null; includeArchived?: boolean; limit?: number },
   ): BlackboardSearchResult {
     const needle = `%${query.trim()}%`;
     const limit = Math.max(1, Math.min(100, options?.limit ?? 20));
-    const entryClauses = ["(summary LIKE ? COLLATE NOCASE OR touched_files_json LIKE ? COLLATE NOCASE OR COALESCE(topic, '') LIKE ? COLLATE NOCASE OR COALESCE(affair_id, '') LIKE ? COLLATE NOCASE OR COALESCE(payload_json, '') LIKE ? COLLATE NOCASE)"];
-    const entryArgs: SQLInputValue[] = [needle, needle, needle, needle, needle];
+    const entryClauses = ["(summary LIKE ? COLLATE NOCASE OR COALESCE(fact, '') LIKE ? COLLATE NOCASE OR touched_files_json LIKE ? COLLATE NOCASE OR COALESCE(topic, '') LIKE ? COLLATE NOCASE OR COALESCE(affair_id, '') LIKE ? COLLATE NOCASE OR COALESCE(payload_json, '') LIKE ? COLLATE NOCASE)"];
+    const entryArgs: SQLInputValue[] = [needle, needle, needle, needle, needle, needle];
     addEntryScope(entryClauses, entryArgs, options);
     if (options?.conversationId) { entryClauses.push('conversation_id = ?'); entryArgs.push(options.conversationId); }
     if (!options?.includeArchived) entryClauses.push('archived = 0');

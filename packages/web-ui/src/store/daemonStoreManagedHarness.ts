@@ -7,6 +7,7 @@
 import {
   abortManagedHarnessRun,
   continueManagedHarnessRun,
+  getManagedHarnessRun,
   listConversationManagedHarnesses,
   steerManagedHarnessRun,
   type ContinueManagedHarnessRequestOptions,
@@ -20,10 +21,12 @@ import type {
 } from '../types/index.ts';
 import type { DaemonState } from './daemonState.ts';
 import type { StoreRuntime } from './daemonSse.ts';
-import { setConversationManagedHarnesses, upsertManagedHarnessRun } from './managedHarnessState.ts';
+import { setConversationManagedHarnesses, upsertHydratedManagedHarnessRun, upsertManagedHarnessRun } from './managedHarnessState.ts';
+import { subagentRouteStore } from './subagentRouteStore.ts';
 
 export interface ManagedHarnessStoreActions {
   loadManagedHarnesses(conversationId: string): Promise<ManagedHarnessRunRecord[]>;
+  hydrateManagedHarnessRun(runId: string): Promise<ManagedHarnessRunRecord | undefined>;
   steerManagedHarness(runId: string, text: string, options?: SteerManagedHarnessRequestOptions): Promise<ManagedHarnessSteerResponse>;
   abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord>;
   continueManagedHarness(runId: string, text: string, options?: ContinueManagedHarnessRequestOptions): Promise<ManagedHarnessContinueResponse>;
@@ -64,12 +67,28 @@ export async function loadConversationManagedHarnessesNonFatal(
 }
 
 export function buildManagedHarnessActions(rt: StoreRuntime): ManagedHarnessStoreActions {
+  const inflightHydrate = new Map<string, Promise<ManagedHarnessRunRecord | undefined>>();
   return {
     async loadManagedHarnesses(conversationId) {
       const res = await listConversationManagedHarnesses(resolveBaseUrl(rt), conversationId);
       const runs = Array.isArray(res.runs) ? res.runs : [];
       rt.setState((prev) => setConversationManagedHarnesses(prev, conversationId, runs));
       return runs;
+    },
+    hydrateManagedHarnessRun(runId) {
+      const existing = inflightHydrate.get(runId);
+      if (existing) return existing;
+      const task = getManagedHarnessRun(resolveBaseUrl(rt), runId)
+        .then((res) => {
+          if (res?.run) {
+            rt.setState((prev) => upsertHydratedManagedHarnessRun(prev, res.run));
+            return res.run;
+          }
+          return undefined;
+        })
+        .finally(() => { inflightHydrate.delete(runId); });
+      inflightHydrate.set(runId, task);
+      return task;
     },
     async steerManagedHarness(runId, text, options) {
       return steerManagedHarnessRun(resolveBaseUrl(rt), runId, text, options);
@@ -99,6 +118,8 @@ export function buildManagedHarnessActions(rt: StoreRuntime): ManagedHarnessStor
                 };
           });
           nextState = { ...nextState, openSubagentPanes: updatedPanes };
+          const convId = res.run?.parentConversationId ?? updatedPanes[0]?.conversationId;
+          if (convId && updatedPanes.length > 0) subagentRouteStore.recordOpened(convId, updatedPanes);
         }
         return nextState;
       });
@@ -107,6 +128,7 @@ export function buildManagedHarnessActions(rt: StoreRuntime): ManagedHarnessStor
     openManagedHarnessPane(run) {
       const entry = buildManagedHarnessPaneEntry(run);
       rt.setState((prev) => ({ ...prev, openSubagentPanes: [entry] }));
+      subagentRouteStore.recordOpened(entry.conversationId, [entry]);
     },
   };
 }

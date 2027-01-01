@@ -138,7 +138,7 @@ export class ExpertRuntimeService implements DaemonExpertRuntimeFacade {
     );
     const companionSnapshot = this.#blackboard.getConversationCompanionSnapshot(conversationId);
     const companionRecord = this.#companionSessionStore.get(conversationId);
-    const managedHarnesses = this.#managedHarnessStore.listRuns(conversationId).map(mapManagedHarnessItem);
+    const managedHarnesses = this.#managedHarnessStore.listRunsSlim(conversationId, { limit: 100 }).map(mapManagedHarnessItem);
 
     return {
       conversationId,

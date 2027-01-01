@@ -43,6 +43,7 @@ function EffortStopButtons({
             key={lvl}
             type="button"
             disabled={disabled}
+            data-effort-level={lvl}
             aria-pressed={selected}
             aria-label={label}
             title={label}
@@ -135,6 +136,7 @@ export function EffortSlider({ levels, value, disabled = false, compact = false,
     <div
       className={`mbot-effort-slider${compact ? ' mbot-effort-slider--compact' : ''}${disabled ? ' mbot-effort-slider--disabled' : ''}`}
       role="group"
+      data-effort-value={activeLevel}
       aria-label={t('effort.groupAria')}
       onKeyDown={handleKeyDown}
     >

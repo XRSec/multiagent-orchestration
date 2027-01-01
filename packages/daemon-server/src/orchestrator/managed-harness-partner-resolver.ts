@@ -8,11 +8,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CompiledPartnerArtifact, EffortLevel, HarnessId, SessionPermissionMode } from '@multiagent/agent-bridge/contracts';
+import { EFFORT_LEVELS, type CompiledPartnerArtifact, type EffortLevel, type HarnessId, type SessionPermissionMode } from '@multiagent/agent-bridge/contracts';
 import type { SpawnManagedHarnessInput } from '../contracts.ts';
 
 const DEFAULT_BUNDLED_PARTNERS_DIR = fileURLToPath(new URL('../../bundled-partners', import.meta.url));
-const VALID_EFFORTS = new Set<EffortLevel>(['low', 'medium', 'high', 'max']);
+const VALID_EFFORTS = new Set<EffortLevel>(EFFORT_LEVELS);
 const VALID_PERMISSIONS = new Set<SessionPermissionMode>(['default', 'accept-edits', 'auto', 'bypass']);
 const LEGACY_UNMODIFIED_BUNDLED_MANIFEST_SHA256S = new Set<string>([
   'b36537d9b43bf442ecf25dbb13555092e7150af4ecccaf221bdb6c74d62ac095',
@@ -149,6 +149,7 @@ function readPartnerDirDefinition(
   try {
     const rawManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
     const manifest = origin === 'workspace' ? rawManifest : normalizeLegacyUnmodifiedPartnerManifest(rawManifest);
+    if (manifest.internalOnly === true || manifest.id === 'memory-curator') return null;
     const soulPath = path.join(partnerDir, 'SOUL.md');
     const systemPrompt = fs.existsSync(soulPath) ? fs.readFileSync(soulPath, 'utf8').trim() : '';
     return {
@@ -167,6 +168,7 @@ function readPartnerDirDefinition(
 export function resolveManagedPartnerDefinition(input: ResolveManagedPartnerInput): ResolvedManagedPartnerDefinition | null {
   const safeName = input.agentName?.trim().replace(/[^a-zA-Z0-9_.-]/g, '') ?? '';
   if (!safeName) return null;
+  if (safeName === 'memory-curator') throw new Error('[INTERNAL_PARTNER_FORBIDDEN] Reserved system partner.');
   const roots = resolvePartnerSearchRoots({
     workspaceRoot: input.workspaceRoot,
     partnersRootDir: input.partnersRootDir,
@@ -185,10 +187,11 @@ export function resolveManagedPartnerDefinition(input: ResolveManagedPartnerInpu
 export function applyPartnerDefaultsToSpawnInput(
   input: SpawnManagedHarnessInput,
   partnerDef: ResolvedManagedPartnerDefinition | null,
+  parentPermissionMode?: SessionPermissionMode,
 ): SpawnManagedHarnessInput {
-  if (!partnerDef) return input;
-  const effort = input.effort ?? partnerDef.defaultEffort;
-  const permissionMode = input.permissionMode ?? partnerDef.defaultPermissionMode;
+  const effort = input.effort ?? partnerDef?.defaultEffort;
+  const permissionMode = input.permissionMode ?? parentPermissionMode ?? partnerDef?.defaultPermissionMode;
+  if (!effort && !permissionMode) return input;
   return {
     ...input,
     ...(effort ? { effort } : {}),

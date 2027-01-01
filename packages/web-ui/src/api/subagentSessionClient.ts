@@ -44,7 +44,18 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const CLAUDE_CMD_PATTERN = /\bclaude\b/i;
 const STATUS_ONLY_OUTPUT_PATTERN = /^(?:completed|running|pending|done|ok|success|started|finished)\.?$/i;
 
+export const MAX_HYDRATED_NESTED_CACHE_ENTRIES = 32;
 const hydratedNestedCache = new Map<string, { call: NormalizedToolCall; subagent: SubagentTrajectory | null }>();
+
+function setHydratedNestedLru(key: string, value: { call: NormalizedToolCall; subagent: SubagentTrajectory | null }): void {
+  if (hydratedNestedCache.has(key)) hydratedNestedCache.delete(key);
+  hydratedNestedCache.set(key, value);
+  while (hydratedNestedCache.size > MAX_HYDRATED_NESTED_CACHE_ENTRIES) {
+    const oldest = hydratedNestedCache.keys().next().value;
+    if (oldest === undefined) break;
+    hydratedNestedCache.delete(oldest);
+  }
+}
 
 export function extractCommandFromToolCall(call?: NormalizedToolCall | null): string | undefined {
   const args = call?.arguments;
@@ -95,34 +106,46 @@ function resolveMergedStatus(
   return baseStatus ?? snapshot.status;
 }
 
+function buildMergedMetaFields(
+  base: SubagentTrajectory | null | undefined,
+  snapshot: ClaudeCliSubagentSessionSnapshot,
+): Partial<SubagentTrajectory> {
+  const fields: Partial<SubagentTrajectory> = {};
+  const entries: readonly [keyof SubagentTrajectory, string | number | undefined][] = [
+    ['agentId', snapshot.sessionId ?? base?.agentId],
+    ['subagentType', base?.subagentType || snapshot.agentType],
+    ['description', base?.description || snapshot.prompt],
+    ['prompt', base?.prompt || snapshot.prompt],
+    ['model', snapshot.model || base?.model],
+    ['durationMs', snapshot.durationMs ?? base?.durationMs],
+  ];
+  for (const [k, v] of entries) {
+    if (v !== undefined && v !== '') (fields as Record<string, unknown>)[k] = v;
+  }
+  return fields;
+}
+
+function pickMergedToolCalls(
+  baseCalls: readonly SubagentChildToolCall[] | undefined,
+  snapCalls: readonly SubagentChildToolCall[],
+): SubagentChildToolCall[] | undefined {
+  if (!baseCalls || baseCalls.length === 0 || snapCalls.length > baseCalls.length) return [...snapCalls];
+  return [...baseCalls];
+}
+
 export function mergeClaudeLiveSnapshot(
   base: SubagentTrajectory | null | undefined,
   snapshot: ClaudeCliSubagentSessionSnapshot | null | undefined,
 ): SubagentTrajectory | null {
-  if (!snapshot || !snapshot.available) return base ?? null;
-  const baseCount = base?.toolCalls?.length ?? 0;
-  const snapCount = snapshot.toolCalls.length;
-  const toolCalls = snapCount > baseCount || baseCount === 0 ? snapshot.toolCalls : base?.toolCalls;
+  if (!snapshot?.available) return base ?? null;
   const thinking = pickRicherThinking(base?.thinking, snapshot.thinking);
   const finalOutput = pickRicherFinalOutput(base?.finalOutput, snapshot.finalOutput);
-  const model = snapshot.model || base?.model;
-  const durationMs = snapshot.durationMs ?? base?.durationMs;
-  const agentId = snapshot.sessionId ?? base?.agentId;
-  const subagentType = base?.subagentType || snapshot.agentType;
-  const description = base?.description || snapshot.prompt;
-  const prompt = base?.prompt || snapshot.prompt;
-
   return {
     ...(base ?? {}),
-    ...(agentId ? { agentId } : {}),
-    ...(subagentType ? { subagentType } : {}),
-    ...(description ? { description } : {}),
-    ...(prompt ? { prompt } : {}),
-    ...(model ? { model } : {}),
-    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...buildMergedMetaFields(base, snapshot),
     ...(thinking !== undefined ? { thinking } : {}),
     ...(finalOutput !== undefined ? { finalOutput } : {}),
-    ...(toolCalls ? { toolCalls } : {}),
+    toolCalls: pickMergedToolCalls(base?.toolCalls, snapshot.toolCalls),
     harness: base?.harness ?? 'claude-code',
     status: resolveMergedStatus(base?.status, snapshot),
   };
@@ -145,12 +168,13 @@ function indexNestedToolCalls(
       kind: child.kind,
       ...(child.serverName ? { serverName: child.serverName } : {}),
       toolName: child.toolName,
+      ...(child.summary ? { summary: child.summary } : {}),
       arguments: child.arguments,
       status: child.status,
       ...(child.output !== undefined ? { output: child.output } : {}),
       ...(child.subagent ? { subagent: child.subagent } : {}),
     };
-    hydratedNestedCache.set(buildNestedCacheKey(conversationId, nextPath), {
+    setHydratedNestedLru(buildNestedCacheKey(conversationId, nextPath), {
       call: normalized,
       subagent: child.subagent ?? null,
     });
@@ -168,7 +192,25 @@ export function cacheHydratedSubagentLineage(entry: SubagentPaneEntry, subagent:
 export function resolveHydratedNestedSubagent(
   entry: SubagentPaneEntry,
 ): { call: NormalizedToolCall; subagent: SubagentTrajectory | null } | null {
-  return hydratedNestedCache.get(buildNestedCacheKey(entry.conversationId, entry.pathToolCallIds)) ?? null;
+  const key = buildNestedCacheKey(entry.conversationId, entry.pathToolCallIds);
+  const hit = hydratedNestedCache.get(key);
+  if (!hit) return null;
+  hydratedNestedCache.delete(key);
+  hydratedNestedCache.set(key, hit);
+  return hit;
+}
+
+export function clearHydratedNestedCache(): void {
+  hydratedNestedCache.clear();
+}
+
+function parseClaudeSessionJson(text: string, status: number): unknown {
+  if (text.trim().length === 0) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new DaemonApiError(status, 'INVALID_RESPONSE', 'Malformed JSON from /api/subagents/claude-session');
+  }
 }
 
 export async function fetchClaudeCliSubagentSession(
@@ -178,30 +220,15 @@ export async function fetchClaudeCliSubagentSession(
 ): Promise<ClaudeCliSubagentSessionSnapshot> {
   const url = `${normalizeBaseUrl(baseUrl)}/api/subagents/claude-session`;
   const init: RequestInit = {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-    ...(signal ? { signal } : {}),
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request), ...(signal ? { signal } : {}),
   };
   const response = await fetch(url, init);
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text.trim().length > 0) {
-    try {
-      parsed = JSON.parse(text) as unknown;
-    } catch {
-      throw new DaemonApiError(response.status, 'INVALID_RESPONSE', 'Malformed JSON from /api/subagents/claude-session');
-    }
-  }
+  const parsed = parseClaudeSessionJson(await response.text(), response.status);
   if (parsed && typeof parsed === 'object' && 'ok' in parsed) {
     const env = parsed as { ok: boolean; data?: ClaudeCliSubagentSessionSnapshot; error?: { code?: string; message?: string } };
     if (env.ok && env.data) return env.data;
-    throw new DaemonApiError(
-      response.status,
-      env.error?.code ?? 'DAEMON_ERROR',
-      env.error?.message ?? `Request failed (${response.status})`,
-    );
+    throw new DaemonApiError(response.status, env.error?.code ?? 'DAEMON_ERROR', env.error?.message ?? `Request failed (${response.status})`);
   }
   throw new DaemonApiError(response.status, 'HTTP_ERROR', `HTTP ${response.status} on /api/subagents/claude-session`);
 }

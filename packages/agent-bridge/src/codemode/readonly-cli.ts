@@ -6,12 +6,15 @@
  */
 import { execFile, type ExecFileException } from 'node:child_process';
 import path from 'node:path';
+import { guardReadonlyCliInput } from './input-guards.ts';
 import {
   assertPathInsideWorkspace,
   assertSafeCwd,
   deny,
   isStrictlyInsideDirectory,
   isWithinDirectory,
+  normalizeAllowedRoots,
+  resolveNearestRealpath,
   tryRealpath,
   validateGitSubcommandPaths,
   validatePureReadonlyBinaryArgs,
@@ -144,6 +147,7 @@ export interface ReadonlyCliInput {
   readonly args?: readonly string[];
   readonly cwd?: string;
   readonly workspaceRoot?: string;
+  readonly allowedRoots?: readonly string[];
   readonly timeoutMs?: number;
 }
 
@@ -176,21 +180,22 @@ function consumePathScopedGitFlag(
   index: number,
   effCwd: string,
   wsRoot: string,
+  allowedRoots?: readonly string[],
 ): number | null {
   const arg = args[index] ?? '';
   if (arg === '-C' || arg === '--git-dir' || arg === '--work-tree') {
     const target = args[index + 1];
     if (!target) deny(`git ${arg} requires a path argument.`);
-    assertPathInsideWorkspace(target, effCwd, wsRoot, `git ${arg}`);
+    assertPathInsideWorkspace(target, effCwd, wsRoot, `git ${arg}`, allowedRoots);
     return index + 2;
   }
   if (arg.startsWith('-C') && arg.length > 2) {
-    assertPathInsideWorkspace(arg.slice(2), effCwd, wsRoot, 'git -C');
+    assertPathInsideWorkspace(arg.slice(2), effCwd, wsRoot, 'git -C', allowedRoots);
     return index + 1;
   }
   if (arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=')) {
     const eq = arg.indexOf('=');
-    assertPathInsideWorkspace(arg.slice(eq + 1), effCwd, wsRoot, `git ${arg.slice(0, eq)}`);
+    assertPathInsideWorkspace(arg.slice(eq + 1), effCwd, wsRoot, `git ${arg.slice(0, eq)}`, allowedRoots);
     return index + 1;
   }
   return null;
@@ -201,12 +206,13 @@ function consumeGitGlobalArg(
   index: number,
   effCwd: string,
   wsRoot: string,
+  allowedRoots?: readonly string[],
 ): number {
   const arg = args[index] ?? '';
   if (matchesFlagPrefix(arg, FORBIDDEN_GIT_GLOBAL_PREFIXES) || (arg.startsWith('-c') && arg.length > 2)) {
     deny(`git global flag "${arg}" is forbidden.`);
   }
-  const nextIdx = consumePathScopedGitFlag(args, index, effCwd, wsRoot);
+  const nextIdx = consumePathScopedGitFlag(args, index, effCwd, wsRoot, allowedRoots);
   if (nextIdx !== null) return nextIdx;
   if (SAFE_GIT_GLOBAL_VALUELESS.has(arg)) return index + 1;
   deny(`Unsupported git global flag "${arg}" in read-only mode.`);
@@ -292,10 +298,10 @@ function assertSafeGitSubFlags(subArgs: readonly string[]): void {
   }
 }
 
-function validateGitArgs(args: readonly string[], effCwd: string, wsRoot: string): void {
+function validateGitArgs(args: readonly string[], effCwd: string, wsRoot: string, allowedRoots?: readonly string[]): void {
   let i = 0;
   while (i < args.length && (args[i] ?? '').startsWith('-')) {
-    i = consumeGitGlobalArg(args, i, effCwd, wsRoot);
+    i = consumeGitGlobalArg(args, i, effCwd, wsRoot, allowedRoots);
   }
   const subcommand = args[i];
   if (!subcommand || !ALLOWED_GIT_SUBCOMMANDS.has(subcommand)) {
@@ -303,7 +309,7 @@ function validateGitArgs(args: readonly string[], effCwd: string, wsRoot: string
   }
   const subArgs = args.slice(i + 1);
   assertSafeGitSubFlags(subArgs);
-  validateGitSubcommandPaths(subcommand, subArgs, effCwd, wsRoot);
+  validateGitSubcommandPaths(subcommand, subArgs, effCwd, wsRoot, allowedRoots);
   if (subcommand === 'branch') validateGitRefSubcommand(subArgs, GIT_BRANCH_CONFIG);
   if (subcommand === 'tag') validateGitRefSubcommand(subArgs, GIT_TAG_CONFIG);
 }
@@ -317,24 +323,29 @@ function validateFindArgs(args: readonly string[]): void {
   }
 }
 
-function assertAllowedNodeScriptPath(scriptArg: string, effCwd: string, wsRoot: string): void {
+function assertAllowedNodeScriptPath(
+  scriptArg: string,
+  effCwd: string,
+  wsRoot: string,
+  allowedRoots?: readonly string[],
+): void {
+  const { roots } = normalizeAllowedRoots(wsRoot, allowedRoots);
   const resolvedScript = path.resolve(effCwd, scriptArg);
-  if (!isWithinDirectory(wsRoot, resolvedScript)) {
+  if (!roots.some((root) => isWithinDirectory(root, resolvedScript))) {
     deny(`node script "${scriptArg}" escapes workspaceRoot.`);
   }
   const allowedDirs = [
-    path.join(wsRoot, 'tools'),
-    path.join(wsRoot, 'scripts'),
+    ...roots.flatMap((root) => [path.join(root, 'tools'), path.join(root, 'scripts')]),
     path.join(effCwd, 'tools'),
     path.join(effCwd, 'scripts'),
   ];
   if (!allowedDirs.some((dir) => isStrictlyInsideDirectory(dir, resolvedScript))) {
     deny(`node script "${scriptArg}" must reside inside workspace tools/ or scripts/.`);
   }
-  const realWs = tryRealpath(wsRoot);
-  const realScript = tryRealpath(resolvedScript);
-  if (realWs && realScript) {
-    if (!isWithinDirectory(realWs, realScript)) {
+  const realRoots = roots.map(tryRealpath).filter((d): d is string => d !== null);
+  const realScript = resolveNearestRealpath(resolvedScript);
+  if (realRoots.length > 0 && realScript) {
+    if (!realRoots.some((realRoot) => isWithinDirectory(realRoot, realScript))) {
       deny(`node script realpath "${scriptArg}" escapes workspaceRoot.`);
     }
     const realAllowed = allowedDirs.map(tryRealpath).filter((d): d is string => d !== null);
@@ -344,7 +355,7 @@ function assertAllowedNodeScriptPath(scriptArg: string, effCwd: string, wsRoot: 
   }
 }
 
-function validateNodeArgs(args: readonly string[], effCwd: string, wsRoot: string): void {
+function validateNodeArgs(args: readonly string[], effCwd: string, wsRoot: string, allowedRoots?: readonly string[]): void {
   if (args.length === 0) {
     deny('node requires a read-only script path inside tools/ or scripts/.');
   }
@@ -356,7 +367,7 @@ function validateNodeArgs(args: readonly string[], effCwd: string, wsRoot: strin
     }
     deny(`node CLI flags before script path ("${first}") are forbidden.`);
   }
-  assertAllowedNodeScriptPath(first, effCwd, wsRoot);
+  assertAllowedNodeScriptPath(first, effCwd, wsRoot, allowedRoots);
 }
 
 function assertSafeCommandShape(command: string, args: readonly string[]): string {
@@ -364,6 +375,9 @@ function assertSafeCommandShape(command: string, args: readonly string[]): strin
     deny('command must be a non-empty string.');
   }
   const cmd = command.trim();
+  if (/\s/.test(cmd)) {
+    deny(`command "${cmd}" must not contain whitespace; pass bare binary in "command" and split flags/paths into "args": [...].`);
+  }
   if (cmd.includes('/') || cmd.includes('\\')) {
     deny(`Path-qualified command "${cmd}" is forbidden; use bare allowlisted command name.`);
   }
@@ -373,14 +387,20 @@ function assertSafeCommandShape(command: string, args: readonly string[]): strin
   return cmd;
 }
 
-function dispatchCommandValidation(cmd: string, args: readonly string[], effCwd: string, wsRoot: string): void {
-  if (cmd === 'git') { validateGitArgs(args, effCwd, wsRoot); return; }
-  if (cmd === 'node') { validateNodeArgs(args, effCwd, wsRoot); return; }
+function dispatchCommandValidation(
+  cmd: string,
+  args: readonly string[],
+  effCwd: string,
+  wsRoot: string,
+  allowedRoots?: readonly string[],
+): void {
+  if (cmd === 'git') { validateGitArgs(args, effCwd, wsRoot, allowedRoots); return; }
+  if (cmd === 'node') { validateNodeArgs(args, effCwd, wsRoot, allowedRoots); return; }
   if (!PURE_READONLY_BINARIES.has(cmd)) {
     deny(`Command "${cmd}" is not in the read-only CLI allowlist.`);
   }
   if (cmd === 'find') validateFindArgs(args);
-  validatePureReadonlyBinaryArgs(cmd, args, effCwd, wsRoot);
+  validatePureReadonlyBinaryArgs(cmd, args, effCwd, wsRoot, allowedRoots);
 }
 
 export function validateReadonlyCliCommand(
@@ -388,10 +408,11 @@ export function validateReadonlyCliCommand(
   args: readonly string[],
   cwd: string,
   workspaceRoot: string,
+  allowedRoots?: readonly string[],
 ): ValidatedReadonlyCliCommand {
   const cmd = assertSafeCommandShape(command, args);
-  const { effCwd, wsRoot } = assertSafeCwd(cwd, workspaceRoot);
-  dispatchCommandValidation(cmd, args, effCwd, wsRoot);
+  const { effCwd, wsRoot } = assertSafeCwd(cwd, workspaceRoot, allowedRoots);
+  dispatchCommandValidation(cmd, args, effCwd, wsRoot, allowedRoots);
   return { command: cmd, args: [...args], cwd: effCwd, workspaceRoot: wsRoot };
 }
 
@@ -429,10 +450,11 @@ function buildExecFileResult(
 }
 
 export async function executeReadonlyCli(input: ReadonlyCliInput): Promise<ReadonlyCliResult> {
+  guardReadonlyCliInput(input);
   const args = input.args ?? [];
   const rawCwd = input.cwd?.trim() || input.workspaceRoot?.trim() || process.cwd();
   const rawWs = input.workspaceRoot?.trim() || rawCwd;
-  const validated = validateReadonlyCliCommand(input.command, args, rawCwd, rawWs);
+  const validated = validateReadonlyCliCommand(input.command, args, rawCwd, rawWs, input.allowedRoots);
   const requestedTimeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const timeout = Math.max(100, Math.min(Number.isFinite(requestedTimeout) ? requestedTimeout : DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS));
 

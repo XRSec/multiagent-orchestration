@@ -26,7 +26,7 @@ import {
   mergeScopedSearchMatches,
   shouldInterceptChatFindShortcut,
 } from '../src/features/chat/chatSearchModel.ts';
-import { createDaemonStore } from '../src/store/daemonStore.ts';
+import { createDaemonStore, getDaemonStoreNavCapability } from '../src/store/daemonStore.ts';
 import { ensureScopeRowLoaded } from '../src/store/daemonStoreHistorySearch.ts';
 import { LOCAL_SERVER_ID, serverProfilesStore } from '../src/store/serverProfilesStore.ts';
 import { toScopeKey, type ChatMessageRecord } from '../src/types/index.ts';
@@ -251,10 +251,74 @@ async function testStalePagination() {
   }
 }
 
+async function testDmConversationSearch() {
+  serverProfilesStore.reset();
+  const query = '私聊检索 foo_bar%()';
+  const dmConv = { id: 'dm_1', kind: 'dm' as const, title: 'DM Partner', replyMode: 'lead' as const, cwd: '/tmp/dm', keepAlive: true, dedicatedPartnerId: 'claude', members: [], createdAt: '2026-12-19T00:00:00.000Z', updatedAt: '2026-12-19T00:00:00.000Z' };
+  const groupConv = { ...dmConv, id: 'conv_1', kind: 'group' as const, title: 'Group Chat', dedicatedPartnerId: null };
+  const store = createDaemonStore({
+    initialBaseUrl: 'http://127.0.0.1:4310',
+    createClient: () => ({
+      baseUrl: 'http://127.0.0.1:4310',
+      listThreads: async () => [],
+      listTaskHandoffs: async () => [],
+      listMessages: async () => [],
+      listMessagesPage: async (input: { conversationId: string; beforeRowId?: number; latest?: boolean }) => {
+        if (input.conversationId !== 'dm_1') return { messages: [makeMsg('g_1', 10, `${query} leaked-group`)], hasMore: false, oldestRowId: 10, newestRowId: 10 };
+        const rows = input.latest
+          ? [makeMsg('dm_20', 20, `${query} latest`, { conversationId: 'dm_1' })]
+          : [makeMsg('dm_4', 4, `${query} history`, { conversationId: 'dm_1' })];
+        return { messages: rows, hasMore: Boolean(input.latest), oldestRowId: rows[0].rowId, newestRowId: rows[0].rowId };
+      },
+    }) as never,
+  });
+  try {
+    getDaemonStoreNavCapability(store)?.setState((prev) => ({ ...prev, conversations: [dmConv, groupConv] }));
+    await store.selectConversation('dm_1');
+    assert.equal(store.getState().conversations.find((c) => c.id === 'dm_1')?.kind, 'dm');
+    const scopedRes = await searchScopedConversationMessages({
+      baseUrl: 'http://127.0.0.1:4310',
+      conversationId: 'dm_1',
+      threadId: null,
+      query,
+      fetchImpl: (async () => new Response(JSON.stringify({
+        ok: true,
+        data: { query, conversationId: 'conv_1', threadId: null, matches: [{ messageId: 'g_1', rowId: 10, streamSeq: 10, occurrenceCount: 1 }] },
+      }), { status: 200 })) as typeof globalThis.fetch,
+      client: {
+        baseUrl: 'http://127.0.0.1:4310',
+        listMessages: async () => [],
+        listMessagesPage: async () => ({
+          messages: [
+            makeMsg('g_1', 10, `${query} leaked-group`, { conversationId: 'conv_1' }),
+            makeMsg('dm_4', 4, `${query} history`, { conversationId: 'dm_1' }),
+            makeMsg('dm_20', 20, `${query} latest`, { conversationId: 'dm_1' }),
+          ],
+          hasMore: false,
+          oldestRowId: 4,
+          newestRowId: 20,
+        }),
+      },
+    });
+    assert.deepEqual(scopedRes.matches.map((m) => m.messageId), ['dm_4', 'dm_20']);
+    const loadedOk = await ensureScopeRowLoaded(store, { conversationId: 'dm_1', threadId: null, targetRowId: 4, expectedBaseUrl: 'http://127.0.0.1:4310', expectedServerId: LOCAL_SERVER_ID });
+    assert.equal(loadedOk, true);
+    const dmMessages = store.getState().messagesByScope[toScopeKey('dm_1', null)] ?? [];
+    assert.equal(store.getState().messagesByScope[toScopeKey('conv_1', null)], undefined);
+    const localSummary = findConversationSearchMatches(dmMessages, query);
+    assert.deepEqual(localSummary.matches.map((m) => m.messageId), ['dm_4', 'dm_20']);
+    assert.deepEqual(mergeScopedSearchMatches(scopedRes.matches, localSummary.matches, dmMessages).map((m) => [m.messageId, m.loaded]), [['dm_4', true], ['dm_20', true]]);
+  } finally {
+    store.disconnectSse();
+  }
+}
+
 describe('E-382 ensureScopeRowLoaded & stale isolation', () => {
   it('paginates unloaded history until targetRowId while preserving composer drafts', testHistoryPagination);
 
   it('aborts stale pagination when active conversation or server changes mid-flight', testStalePagination);
+
+  it('supports kind: dm conversation search with DM scope isolation and CJK/literal matching', testDmConversationSearch);
 });
 
 describe('E-382 search model and bus', () => {

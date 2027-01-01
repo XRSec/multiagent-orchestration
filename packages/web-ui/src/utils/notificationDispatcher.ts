@@ -18,6 +18,7 @@ import {
   type NotificationSoundWindowLike,
 } from './notificationSound.ts';
 import { serverProfilesStore } from '../store/serverProfilesStore.ts';
+import { getSplitVisibleConversationIds } from '../store/splitPaneModel.ts';
 import { resolveNotificationNavigationTarget } from './notificationNavigation.ts';
 
 export type NotificationToastKind = 'info' | 'warning' | 'error';
@@ -318,6 +319,17 @@ function dispatchHttpFallback(
   return true;
 }
 
+function isTargetVisibleInForeground(
+  targetConvId: string,
+  targetThreadId: string | null,
+  context?: NotificationDispatchContext,
+): boolean {
+  if (context?.activeConversationId === targetConvId) {
+    return (context.activeThreadId?.trim() || null) === targetThreadId;
+  }
+  return targetThreadId === null && getSplitVisibleConversationIds(context?.activeConversationId).includes(targetConvId);
+}
+
 function shouldSuppressNotificationForActiveView(
   notification: NotificationRecord,
   isWindowFocused: boolean,
@@ -329,8 +341,7 @@ function shouldSuppressNotificationForActiveView(
   const targetConvId = resolved?.convId ?? notification.conversationId?.trim();
   if (!targetConvId) return false;
   const targetThreadId = resolved ? resolved.threadId : (notification.threadId?.trim() || null);
-  const activeThreadId = context?.activeThreadId?.trim() || null;
-  return context?.activeConversationId === targetConvId && activeThreadId === targetThreadId;
+  return isTargetVisibleInForeground(targetConvId, targetThreadId, context);
 }
 
 async function dispatchTauriDesktopNotification(

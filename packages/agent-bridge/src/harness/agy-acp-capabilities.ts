@@ -7,6 +7,7 @@
 import type { NormalizedToolCall } from '../contracts.ts';
 import { AcpRpcError } from './acp-stdio-transport.ts';
 import { isMissingNodeError, isTransientAgyAuthRaceError, toAgyAuthError } from './agy-auth-errors.ts';
+import { diagnoseAgyMcpError, isAgyMcpError } from './agy-mcp-errors.ts';
 import type { DistributiveEventPayload } from './agy-session-helpers.ts';
 
 export const AGY_MCP_DECLARATION_BUDGET_BYTES = 12 * 1024;
@@ -226,14 +227,14 @@ function readErrorMeta(err: unknown): { codes: Array<string | number>; statuses:
 }
 
 export function isTerminalAgyNotFoundError(err: unknown): boolean {
-  if (isMissingNodeError(err)) return false;
+  if (isMissingNodeError(err) || isAgyMcpError(err)) return false;
   const { codes, statuses, text } = readErrorMeta(err);
   if (statuses.includes(404) || codes.some((c) => TERMINAL_404_CODES.has(c))) return true;
   return TERMINAL_404_RE.test(text);
 }
 
 export function isTransientAgyPromptRetryError(err: unknown): boolean {
-  if (isMissingNodeError(err) || isTerminalAgyNotFoundError(err)) return false;
+  if (isMissingNodeError(err) || isTerminalAgyNotFoundError(err) || isAgyMcpError(err)) return false;
   if (isTransientAgyAuthRaceError(err)) return true;
   const { codes, statuses, text } = readErrorMeta(err);
   if (statuses.some((s) => TRANSIENT_STATUS_CODES.has(s))) return true;
@@ -242,6 +243,16 @@ export function isTransientAgyPromptRetryError(err: unknown): boolean {
 }
 
 export function normalizeAgyPromptError(err: unknown): Error {
+  const mcpDiag = diagnoseAgyMcpError(err);
+  if (mcpDiag) {
+    return Object.assign(new Error(mcpDiag.message, { cause: err }), {
+      ...(mcpDiag.rpcCode !== undefined ? { rpcCode: mcpDiag.rpcCode } : {}),
+      code: mcpDiag.code,
+      details: mcpDiag.details,
+      ...(mcpDiag.serverNames ? { serverNames: mcpDiag.serverNames } : {}),
+      retryable: false,
+    });
+  }
   if (isTerminalAgyNotFoundError(err)) {
     const base = err instanceof Error ? err : new Error(String(err));
     const rpcCode = err instanceof AcpRpcError ? err.code : undefined;

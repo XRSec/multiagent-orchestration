@@ -407,6 +407,24 @@
       "quotedToastTitle": "Quoted code to Composer",
       "clearSelectionAria": "Clear line selection",
       "gutterTitle": "Click to select line {{lineNo}} (Shift+Click for range)"
+    },
+    "openWith": {
+      "button": "Open With",
+      "buttonAria": "Open file with external app or download",
+      "opened": "Opened",
+      "copied": "Copied",
+      "openDefault": "Open with Default App",
+      "revealInFinder": "Reveal in Finder",
+      "revealInExplorer": "Show in Explorer",
+      "revealInFileManager": "Show in File Manager",
+      "openInApp": "Open in App",
+      "loadingApps": "Detecting local apps...",
+      "recentBadge": "Recent",
+      "recommendedBadge": "Recommended",
+      "copyPath": "Copy File Path",
+      "openInNewTab": "Open in New Tab",
+      "downloadFile": "Download File",
+      "openFailed": "Failed to open file"
     }
   },
   "desktopHandoff": {

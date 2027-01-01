@@ -265,4 +265,85 @@ describe('AgyToolEventNormalizer', () => {
       (err: Error & { code?: string }) => err.code === 'MCP_SERVER_NOT_ALLOWED',
     );
   });
+
+  it('ignores empty object/array rawOutput frames so edit_file does not emit {} and does not shadow fallback outputs', () => {
+    const bucket = new McpToolResultBucket();
+    bucket.record({
+      serverName: 'my-doc-server',
+      toolName: 'fetch_page',
+      args: { pageId: 'p2' },
+      result: { title: 'Spec' },
+    });
+    const normalizer = new AgyToolEventNormalizer({ allowedServerNames: ['my-doc-server'], resultBucket: bucket });
+
+    const editDone = normalizer.normalize({
+      toolCallId: 'tc-edit-1',
+      name: 'default_api:edit_file',
+      status: 'completed',
+      rawInput: { Path: '/repo/a.ts' },
+      rawOutput: {},
+    });
+    assert.equal(editDone.output, undefined);
+
+    const fallbackContent = normalizer.normalize({
+      toolCallId: 'tc-edit-2',
+      name: 'default_api:edit_file',
+      status: 'completed',
+      rawOutput: {},
+      content: [{ type: 'text', text: 'Updated 2 lines' }],
+    });
+    assert.deepEqual(fallbackContent.output, [{ type: 'text', text: 'Updated 2 lines' }]);
+
+    const mcpWithEmptyRaw = normalizer.normalize({
+      toolCallId: 'tc-mcp-empty',
+      name: 'call_mcp_tool',
+      status: 'completed',
+      rawInput: { ServerName: 'my-doc-server', ToolName: 'fetch_page', Arguments: { pageId: 'p2' } },
+      rawOutput: {},
+    });
+    assert.deepEqual(mcpWithEmptyRaw.output, { title: 'Spec' });
+  });
+
+  it('preserves toolSummary on NormalizedToolCall.summary for MCP and native tools without breaking MCP bucket args', () => {
+    const normalizer = new AgyToolEventNormalizer({ allowedServerNames: ['my-doc-server'] });
+
+    const mcpCall = normalizer.normalize({
+      toolCallId: 'tc-sum-mcp',
+      name: 'call_mcp_tool',
+      status: 'running',
+      rawInput: { ServerName: 'my-doc-server', ToolName: 'fetch_page', Arguments: { pageId: 'p9', toolSummary: 'Fetch spec page' } },
+    });
+    assert.equal(mcpCall.summary, 'Fetch spec page');
+    assert.deepEqual(mcpCall.arguments, { pageId: 'p9' });
+    const mcpCompleted = normalizer.normalize({ toolCallId: 'tc-sum-mcp', status: 'completed', rawOutput: { ok: true } });
+    assert.equal(mcpCompleted.summary, 'Fetch spec page');
+
+    const nativeCmd = normalizer.normalize({
+      toolCallId: 'tc-sum-native',
+      name: 'default_api:run_command',
+      status: 'completed',
+      rawInput: { CommandLine: 'npm run verify', toolSummary: 'Run workspace verify' },
+    });
+    assert.equal(nativeCmd.summary, 'Run workspace verify');
+    assert.equal(nativeCmd.arguments.toolSummary, 'Run workspace verify');
+    assert.equal(nativeCmd.arguments.CommandLine, 'npm run verify');
+
+    const viaArgsAndMeta = normalizer.normalize({
+      toolCallId: 'tc-sum-args-meta',
+      name: 'run_command',
+      status: 'running',
+      args: { CommandLine: 'mkdir -p out', toolSummary: 'Create output folder' },
+    });
+    assert.equal(viaArgsAndMeta.summary, 'Create output folder');
+    assert.equal(viaArgsAndMeta.arguments.CommandLine, 'mkdir -p out');
+
+    const viaMetaFallback = normalizer.normalize({
+      toolCallId: 'tc-sum-meta-only',
+      name: 'run_command',
+      status: 'completed',
+      rawInput: { CommandLine: 'echo done' },
+      _meta: { toolAction: 'Echo completion marker' },
+    });
+    assert.equal(viaMetaFallback.summary, 'Echo completion marker');
+  });
 });

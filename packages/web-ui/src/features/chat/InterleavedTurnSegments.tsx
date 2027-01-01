@@ -4,19 +4,22 @@
  * Exports/Usage: Export InterleavedTurnSegments and InterleavedTurnSegmentsProps from './InterleavedTurnSegments.tsx'.
  * Prerequisites: React 19, ../../types/index.ts, ./trajectoryFold.tsx, ./ThinkingFold.tsx, ./MarkdownContent.tsx, ./interleavedSegments.css.
  */
-import type { MouseEvent, ReactNode } from 'react';
+import { useMemo, type MouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CornerDownRight, HelpCircle } from 'lucide-react';
 import { createDaemonClient, DaemonApiError } from '../../api/daemonClient.ts';
 import { Badge, showToast } from '../../components/ui/index.ts';
 import { i18n } from '../../i18n/index.ts';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
-import type { NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
+import type { ManagedHarnessRunRecord, NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
+import { extractManagedRunIdFromToolCall } from '../sidebar/sidebarSubagentTree.ts';
 import { extractAskQuestionAnswer, extractAskQuestionPreview, isAskQuestionTool } from './askQuestionTimeline.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { extractSessionDeepLinks, type SessionDeepLinkChip } from './sessionDeepLinkChips.ts';
+import { SubagentAnchorStrip } from './SubagentAnchorStrip.tsx';
 import { ThinkingFold } from './ThinkingFold.tsx';
 import { ExecutionChainFold, FlatTrajectoryGroups } from './trajectoryFold.tsx';
+import { coalesceLiveTurnSegments } from './turnSegmentCoalescer.ts';
 import {
   buildPendingTicketsSignature,
   buildTrajectoryGroups,
@@ -41,6 +44,9 @@ export interface InterleavedTurnSegmentsProps {
   hasLaterToolsAfterSlice?: boolean;
   compact?: boolean;
   flatTools?: boolean;
+  defaultExpandActionGroups?: boolean;
+  hideAskInlineSummary?: boolean;
+  managedRuns?: readonly ManagedHarnessRunRecord[];
 }
 
 function resolveSegmentCalls(
@@ -198,11 +204,21 @@ function SessionDeepLinksStrip({
   currentConversationId?: string;
 }) {
   const { t } = useTranslation('chat');
-  const conversations = useDaemonStore((s) => s.conversations);
-  const chips = filterChipsByKnownConversations(
-    collectSegmentSessionLinks(calls, currentConversationId),
-    conversations,
+  const rawChips = useMemo(
+    () => collectSegmentSessionLinks(calls, currentConversationId),
+    [calls, currentConversationId],
   );
+  const visibleIdsKey = useDaemonStore((s) => {
+    if (rawChips.length === 0) return '';
+    if (s.conversations.length === 0) return rawChips.map((c) => c.conversationId).join('\0');
+    const known = new Set(s.conversations.map((c) => c.id));
+    return rawChips.filter((c) => known.has(c.conversationId)).map((c) => c.conversationId).join('\0');
+  });
+  const chips = useMemo(() => {
+    if (rawChips.length === 0 || !visibleIdsKey) return [];
+    const visible = new Set(visibleIdsKey.split('\0'));
+    return rawChips.filter((c) => visible.has(c.conversationId));
+  }, [rawChips, visibleIdsKey]);
   if (chips.length === 0) return null;
   return (
     <div className="mbot-trajectory__meta-pills" data-testid="session-deeplink-strip" style={{ flexWrap: 'wrap' }}>
@@ -225,6 +241,44 @@ function SessionDeepLinksStrip({
   );
 }
 
+function findToolSegmentIndexForRun(
+  segments: readonly TurnTrajectorySegment[],
+  toolCallsById: Record<string, NormalizedToolCall>,
+  run: ManagedHarnessRunRecord,
+): number {
+  let lastToolsIdx = -1;
+  let windowToolsIdx = -1;
+  const runMs = Date.parse(run.startedAt);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    if (seg.kind !== 'tools') continue;
+    lastToolsIdx = i;
+    if (seg.callIds.some((id) => {
+      const call = toolCallsById[id];
+      return Boolean(call && extractManagedRunIdFromToolCall(call) === run.runId);
+    })) return i;
+    const segMs = Date.parse(seg.startedAt);
+    if (Number.isFinite(runMs) && Number.isFinite(segMs) && segMs <= runMs) windowToolsIdx = i;
+  }
+  return windowToolsIdx >= 0 ? windowToolsIdx : lastToolsIdx;
+}
+
+export function partitionManagedRunsBySegment(
+  segments: readonly TurnTrajectorySegment[],
+  toolCallsById: Record<string, NormalizedToolCall>,
+  managedRuns?: readonly ManagedHarnessRunRecord[],
+): { bySegIdx: Record<number, ManagedHarnessRunRecord[]>; unmatched: ManagedHarnessRunRecord[] } {
+  const bySegIdx: Record<number, ManagedHarnessRunRecord[]> = {};
+  const unmatched: ManagedHarnessRunRecord[] = [];
+  if (!managedRuns || managedRuns.length === 0) return { bySegIdx, unmatched };
+  for (const run of managedRuns) {
+    const idx = findToolSegmentIndexForRun(segments, toolCallsById, run);
+    if (idx < 0) unmatched.push(run);
+    else (bySegIdx[idx] ??= []).push(run);
+  }
+  return { bySegIdx, unmatched };
+}
+
 function buildFlatGroupsNode(
   calls: readonly NormalizedToolCall[],
   slicePerms: Record<string, PermissionTicketRecord[]>,
@@ -242,6 +296,8 @@ function buildFlatGroupsNode(
       turnId={props.turnId}
       startedAt={segment.startedAt}
       updatedAt={segment.updatedAt}
+      grouped={props.flatTools}
+      defaultExpandActionGroups={props.defaultExpandActionGroups}
     />
   );
 }
@@ -250,16 +306,24 @@ function renderToolsSegment(
   segment: Extract<TurnTrajectorySegment, { kind: 'tools' }>,
   idx: number,
   props: InterleavedTurnSegmentsProps,
+  segmentManagedRuns: readonly ManagedHarnessRunRecord[],
 ): ReactNode {
   const calls = resolveSegmentCalls(segment.callIds, props.toolCallsById);
-  if (calls.length === 0) return null;
+  if (calls.length === 0 && segmentManagedRuns.length === 0) return null;
   const slicePerms = normalizePermissionsForCalls(calls, props.permissionsByCallId);
-  const flatGroupsNode = buildFlatGroupsNode(calls, slicePerms, segment, props);
+  const flatGroupsNode = calls.length > 0 ? buildFlatGroupsNode(calls, slicePerms, segment, props) : null;
+  const managedStrip = segmentManagedRuns.length > 0 ? (
+    <SubagentAnchorStrip
+      calls={[]} managedRuns={segmentManagedRuns} conversationId={props.conversationId}
+      threadId={props.threadId ?? null} messageId={props.messageId} turnId={props.turnId} partnerName={props.partnerName}
+    />
+  ) : null;
   if (props.flatTools) {
     return (
       <div key={`seg-tools-${idx}-${segment.startedAt}`} className="mbot-trajectory mbot-trajectory--flat" data-testid={`segment-execution-chain-${idx}`}>
         {flatGroupsNode}
-        <AskQuestionInlineSummary calls={calls} showPreviewWhenNoAnswer />
+        {managedStrip}
+        {!props.hideAskInlineSummary ? <AskQuestionInlineSummary calls={calls} showPreviewWhenNoAnswer /> : null}
         <SessionDeepLinksStrip calls={calls} currentConversationId={props.conversationId} />
       </div>
     );
@@ -268,15 +332,18 @@ function renderToolsSegment(
   const pendingSignature = buildPendingTicketsSignature(slicePerms);
   return (
     <div key={`seg-tools-${idx}-${segment.startedAt}`} className="mbot-trajectory">
-      <ExecutionChainFold
-        summary={summary}
-        pendingSignature={pendingSignature}
-        testId={`segment-execution-chain-${idx}`}
-        triggerTestId={`segment-execution-chain-trigger-${idx}`}
-      >
-        {flatGroupsNode}
-      </ExecutionChainFold>
-      <AskQuestionInlineSummary calls={calls} showPreviewWhenNoAnswer={false} />
+      {flatGroupsNode ? (
+        <ExecutionChainFold
+          summary={summary}
+          pendingSignature={pendingSignature}
+          testId={`segment-execution-chain-${idx}`}
+          triggerTestId={`segment-execution-chain-trigger-${idx}`}
+        >
+          {flatGroupsNode}
+        </ExecutionChainFold>
+      ) : null}
+      {managedStrip}
+      {!props.hideAskInlineSummary ? <AskQuestionInlineSummary calls={calls} showPreviewWhenNoAnswer={false} /> : null}
       <SessionDeepLinksStrip calls={calls} currentConversationId={props.conversationId} />
     </div>
   );
@@ -295,7 +362,7 @@ function renderTextSegment(
     return (
       <div
         key={`seg-text-${idx}-${segment.startedAt}`}
-        className="mbot-msg-bubble mbot-msg-bubble--partner mbot-msg-bubble--progress"
+        className="mbot-msg-bubble mbot-msg-bubble--progress"
         data-segment-role="progress"
       >
         <MarkdownContent content={text} streaming={isStreaming} />
@@ -335,9 +402,10 @@ function renderInterleavedSegment(
   seg: TurnTrajectorySegment,
   idx: number,
   props: InterleavedTurnSegmentsProps,
+  segmentManagedRuns: readonly ManagedHarnessRunRecord[],
 ): ReactNode {
   const { segments, toolCallsById, isRunning = false, hasLaterToolsAfterSlice } = props;
-  if (seg.kind === 'tools') return renderToolsSegment(seg, idx, props);
+  if (seg.kind === 'tools') return renderToolsSegment(seg, idx, props, segmentManagedRuns);
   const isTrailing = Boolean(isRunning && idx === segments.length - 1);
   if (seg.kind === 'thinking') return renderThinkingSegment(seg, idx, isTrailing);
   const isProgress = Boolean(props.flatTools && !isRunning) || hasSubsequentToolsSegment(segments, idx, toolCallsById, hasLaterToolsAfterSlice);
@@ -345,12 +413,28 @@ function renderInterleavedSegment(
 }
 
 export function InterleavedTurnSegments(props: InterleavedTurnSegmentsProps) {
-  const { segments, compact = false } = props;
+  const { segments, compact = false, flatTools = false } = props;
+  const effectiveSegments = flatTools ? coalesceLiveTurnSegments(segments, props.toolCallsById) : segments;
+  const { bySegIdx, unmatched } = partitionManagedRunsBySegment(effectiveSegments, props.toolCallsById, props.managedRuns);
   const nodes: ReactNode[] = [];
 
-  for (let idx = 0; idx < segments.length; idx += 1) {
-    const node = renderInterleavedSegment(segments[idx], idx, props);
+  for (let idx = 0; idx < effectiveSegments.length; idx += 1) {
+    const node = renderInterleavedSegment(
+      effectiveSegments[idx],
+      idx,
+      { ...props, segments: effectiveSegments },
+      bySegIdx[idx] ?? [],
+    );
     if (node) nodes.push(node);
+  }
+  if (unmatched.length > 0) {
+    nodes.push(
+      <SubagentAnchorStrip
+        key="seg-managed-unmatched"
+        calls={[]} managedRuns={unmatched} conversationId={props.conversationId}
+        threadId={props.threadId ?? null} messageId={props.messageId} turnId={props.turnId} partnerName={props.partnerName}
+      />,
+    );
   }
 
   if (nodes.length === 0) return null;

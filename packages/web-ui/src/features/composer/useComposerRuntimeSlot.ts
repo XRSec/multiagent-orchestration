@@ -42,7 +42,7 @@ function useComposerSlotDefaults(
   const defaultStartupModel = useDaemonStore((s) => s.settings.defaultStartupModel);
   const defaultHarness = useDaemonStore((s) => s.settings.defaultHarness);
   const availabilityCtx = useStoreAvailabilityCtx();
-  const leadMember = conversation.members[0];
+  const leadMember = conversation.members.find((m) => m.role === 'lead') ?? conversation.members[0];
   const leadPartner = leadMember ? partners.find((p) => p.partnerId === leadMember.partnerId) : undefined;
   const fallbackHarness = rtCfg.harness ?? leadMember?.harness ?? leadPartner?.defaultHarness ?? defaultHarness;
   const effectiveDefaultModel = pickEffectiveDefaultModelId(leadPartner, defaultStartupModel);
@@ -63,7 +63,13 @@ function useComposerSlotDefaults(
 
 function modelPatch(next: UnifiedModelSelectionPatch, threadId: string | null) {
   if (threadId && next.modelId === null) return { modelOverride: null };
-  return { modelOverride: next.modelId, effortLevel: next.effortLevel, ultracode: next.ultracode, harness: next.engine };
+  return {
+    modelOverride: next.modelId,
+    effortLevel: next.effortLevel,
+    ultracode: next.ultracode,
+    ...(next.fastMode !== undefined ? { fastMode: next.fastMode } : {}),
+    harness: next.engine,
+  };
 }
 
 export function useThreadRuntime(conversationId: string, threadId: string | null) {
@@ -91,6 +97,7 @@ export function useComposerRuntimeSlot(conversation: ConversationRecord, threadI
     modelId: threadId ? local?.modelOverride : main.modelOverride,
     effortLevel: local?.effortLevel ?? main.effortLevel,
     ultracode: local?.ultracode ?? main.ultracode,
+    fastMode: local?.fastMode ?? main.fastMode,
     inheritTriggerLabel: threadId ? follow : defaults.inheritLabel,
     defaultUnavailable: threadId && main.modelOverride ? false : defaults.defaultUnavailable,
     onChange: (next) => save(modelPatch(next, threadId)),

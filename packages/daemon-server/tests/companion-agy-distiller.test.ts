@@ -315,7 +315,7 @@ describe('Pillar 2 + Pillar 1: BrokerCompanionSessionRunner AGY isolation, persi
     assert.equal(openedRequests[3]?.sessionName, '[Distiller] conv-without');
   });
 
-  it('gives direct AGY API provider (providerId) precedence over account pool and omits geminiDir', async () => {
+  it('gives direct AGY API provider (providerId) precedence over account pool and isolates geminiDir to api-home', async () => {
     const workspaceRoot = mkTempDir('mbot-agy-provider-ws-');
     const stateDir = path.join(workspaceRoot, '.mbot');
     const engineService = setupAgyPoolEngine(stateDir, workspaceRoot);
@@ -364,8 +364,9 @@ describe('Pillar 2 + Pillar 1: BrokerCompanionSessionRunner AGY isolation, persi
     await runner.runTurn({ conversationId: 'conv-direct', companionSessionId: null, prompt: 'Distill via direct provider' });
     assert.equal(openedRequests.length, 1);
     const req = openedRequests[0];
-    assert.equal(req.geminiDir, undefined);
-    assert.equal(req.appDataDir, undefined);
+    assert.equal(req.geminiDir, path.join(stateDir, 'engines', 'antigravity', 'api-home', '.gemini'));
+    assert.equal(req.appDataDir, 'antigravity-cli');
+    assert.equal(req.extraEnv?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
     assert.equal(req.extraEnv?.GEMINI_API_KEY, 'AIza-direct-key');
     assert.equal(req.extraEnv?.GOOGLE_GEMINI_BASE_URL, 'https://gemini.example.test');
     assert.equal(req.artifact.subagentSpec.model, 'pro');
@@ -440,5 +441,46 @@ describe('Pillar 1: buildScopeSessionRequest and buildManagedOpenSessionRequest 
       },
     });
     assert.equal(managedReq.sessionName, 'Inspect router contracts');
+  });
+
+  it('prefers defaultCompanionModel over defaultAuxModel in BrokerCompanionSessionRunner and falls back to defaultAuxModel when unset', async () => {
+    const wsDir = mkTempDir('comp-model-slot-ws-');
+    const stateDir = mkTempDir('comp-model-slot-state-');
+    const store = new DaemonSqliteStore(path.join(stateDir, 'daemon.db'));
+    cleanups.push(() => store.close());
+    const sessionStore = new CompanionSessionStore(store.db);
+
+    const openedModels: Array<{ readonly harness: string; readonly model: string | undefined }> = [];
+    let activeCompanionModel: string | null = 'claude-companion-dedicated';
+    const brokerClient = {
+      async openSession(req: OpenPartnerSessionRequest) {
+        openedModels.push({ harness: req.artifact.harness, model: req.modelOverride });
+        return makeFakeHandle(req, `ext-${openedModels.length}`);
+      },
+      async request() {
+        return {};
+      },
+    } as unknown as SessionRunnerBrokerClient;
+
+    const runner = new BrokerCompanionSessionRunner({
+      getBrokerClient: async () => brokerClient,
+      workspaceRoot: wsDir,
+      stateDir,
+      sessionStore,
+      defaultHarness: 'claude-code',
+      getSettings: () => ({
+        ...makeFakeSettings('claude-aux-fallback'),
+        defaultCompanionModel: activeCompanionModel,
+      }),
+    });
+
+    const turn1 = await runner.runTurn({ conversationId: 'conv-comp-1', companionSessionId: null, prompt: 'turn 1' });
+    assert.deepEqual(openedModels[0], { harness: 'claude-code', model: 'claude-companion-dedicated' });
+    assert.equal(sessionStore.get('conv-comp-1')?.model, 'claude-companion-dedicated');
+
+    activeCompanionModel = null;
+    await runner.runTurn({ conversationId: 'conv-comp-1', companionSessionId: turn1.companionSessionId, prompt: 'turn 2' });
+    assert.deepEqual(openedModels[1], { harness: 'claude-code', model: 'claude-aux-fallback' });
+    assert.equal(sessionStore.get('conv-comp-1')?.model, 'claude-aux-fallback');
   });
 });

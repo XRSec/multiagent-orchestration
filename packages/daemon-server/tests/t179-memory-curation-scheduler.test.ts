@@ -193,9 +193,9 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     const store = new DaemonSqliteStore(dbPath);
     cleanups.push(() => store.close());
 
-    seedGroupAndMessages(store, 'conv_g1', 'alpha', 19, '2026-12-16T01:00:00.000Z');
+    seedGroupAndMessages(store, 'conv_g1', 'alpha', 24, '2026-12-16T01:00:00.000Z');
 
-    // 19 human messages (< 20 threshold) -> idle exit 0, silent stdout
+    // 24 human messages (< 25 threshold) -> idle exit 0, silent stdout
     const idleRes = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T02:00:00.000Z']);
     assert.equal(idleRes.exitCode, 0);
     assert.equal(idleRes.stdout, '');
@@ -204,25 +204,26 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     const state1 = JSON.parse(fs.readFileSync(statePath, 'utf8')) as Record<string, { lastReviewedAt: string | null; lastCheckedAt: string; lastHumanMessageCount: number }>;
     assert.equal(state1['group:conv_g1'].lastReviewedAt, null);
     assert.equal(state1['group:conv_g1'].lastCheckedAt, '2026-12-16T02:00:00.000Z');
-    assert.equal(state1['group:conv_g1'].lastHumanMessageCount, 19);
+    assert.equal(state1['group:conv_g1'].lastHumanMessageCount, 24);
 
-    // 20th human message -> exit 2 with single-line JSON
+    // 25th human message -> exit 2 with single-line JSON
     store.appendMessage({
-      streamSeq: 21,
+      streamSeq: 26,
       conversationId: 'conv_g1',
       senderKind: 'user',
       senderId: 'user',
-      content: 'Message 20',
+      content: 'Message 25',
       createdAt: '2026-12-16T02:05:00.000Z',
     });
     const escalateRes = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T02:10:00.000Z']);
     assert.equal(escalateRes.exitCode, 2);
-    const payload = JSON.parse(escalateRes.stdout.trim()) as { shouldCurate: boolean; mode: string; id: string; newHumanMessages: number; newDigests: number; newEntries: number };
+    const payload = JSON.parse(escalateRes.stdout.trim()) as { shouldCurate: boolean; reason: string; mode: string; id: string; newHumanMessages: number; newDoneAffairs: number; newEntries: number };
     assert.equal(payload.shouldCurate, true);
+    assert.equal(payload.reason, 'regular_dual_gate');
     assert.equal(payload.mode, 'group');
     assert.equal(payload.id, 'conv_g1');
-    assert.equal(payload.newHumanMessages, 20);
-    assert.equal(payload.newDigests, 0);
+    assert.equal(payload.newHumanMessages, 25);
+    assert.equal(payload.newDoneAffairs, 0);
     assert.equal(payload.newEntries, 0);
 
     // --advance sets lastReviewedAt and resets subsequent check to idle
@@ -233,33 +234,48 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     const afterAdv = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T02:16:00.000Z']);
     assert.equal(afterAdv.exitCode, 0);
 
-    // New blackboard entry alone (<20 human msgs, 0 digests) stays idle -> exit 0 (prevents 1-msg LLM burn)
+    // New blackboard entry + small digest (< 6144 B) stay idle even after 7 days (legacy digest cooldown removed)
     store.db.prepare(
-      "INSERT INTO group_blackboard_entries (conversation_id, entry_seq, actor_id, summary, created_at) VALUES (?, 1, 'user', '1 msg', ?)",
+      "INSERT INTO group_blackboard_entries (id, conversation_id, entry_seq, actor_id, summary, created_at) VALUES ('ent_1', ?, 1, 'user', '1 msg', ?)",
     ).run('conv_g1', '2026-12-16T02:18:00.000Z');
-    const entryOnlyRes = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T02:19:00.000Z']);
-    assert.equal(entryOnlyRes.exitCode, 0);
-
-    // New blackboard digest within 7-day cooldown stays idle (Cindy parity); after >=7d triggers exit 2
     store.db.prepare(
-      "INSERT INTO group_blackboard_digests (id, scope_type, conversation_id, key_id, content, status, updated_at) VALUES (?, 'group', ?, 'G-1', 'Goal digest', 'active', ?)",
+      "INSERT INTO group_blackboard_digests (id, scope_type, conversation_id, key_id, content, status, updated_at) VALUES (?, 'group', ?, 'S-1', 'Goal digest', 'active', ?)",
     ).run('dig_1', 'conv_g1', '2026-12-16T02:20:00.000Z');
-    const digestWithinCooldown = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-17T02:20:00.000Z']);
-    assert.equal(digestWithinCooldown.exitCode, 0);
     const digestAfterWeek = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-23T02:20:00.000Z']);
-    assert.equal(digestAfterWeek.exitCode, 2);
-    const digestPayload = JSON.parse(digestAfterWeek.stdout.trim()) as { newDigests: number; newHumanMessages: number };
-    assert.equal(digestPayload.newDigests, 1);
-    assert.equal(digestPayload.newHumanMessages, 0);
+    assert.equal(digestAfterWeek.exitCode, 0);
+
+    // 3 completed affairs trigger after MIN_REVIEW_INTERVAL_MS (3 days) elapsed
+    for (let i = 1; i <= 3; i += 1) {
+      store.db.prepare(
+        "INSERT INTO group_blackboard_affairs (id, conversation_id, affair_key, status, title, updated_at, created_at) VALUES (?, ?, ?, 'done', ?, ?, ?)",
+      ).run(`aff_${i}`, 'conv_g1', `A-${i}`, `Affair ${i}`, '2026-12-16T02:25:00.000Z', '2026-12-16T02:20:00.000Z');
+    }
+    const affairsBefore3d = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-18T02:20:00.000Z']);
+    assert.equal(affairsBefore3d.exitCode, 0);
+    const affairsAfter3d = runCheckCli(['--mode', 'group', '--id', 'conv_g1', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-19T02:20:00.000Z']);
+    assert.equal(affairsAfter3d.exitCode, 2);
+    const affairsPayload = JSON.parse(affairsAfter3d.stdout.trim()) as { newDoneAffairs: number; newHumanMessages: number };
+    assert.equal(affairsPayload.newDoneAffairs, 3);
+    assert.equal(affairsPayload.newHumanMessages, 0);
   });
 
-  it('(b) scripts/memory-curation-check.mjs mode=partner breaks down dm vs group human messages and skips trashed conversations', () => {
+  it('(b) scripts/memory-curation-check.mjs mode=partner counts targeted group messages + DM messages and skips trashed conversations', () => {
     const { stateDir, dbPath } = createTempSandbox('mbot-t179-partner-cli-');
     const store = new DaemonSqliteStore(dbPath);
     cleanups.push(() => store.close());
 
     const now = '2026-12-16T01:00:00.000Z';
-    seedGroupAndMessages(store, 'conv_grp', 'alpha', 12, now);
+    seedGroupAndMessages(store, 'conv_grp', 'alpha', 5, now); // 5 unrelated whole-group msgs (must be ignored)
+    for (let i = 0; i < 12; i += 1) {
+      store.appendMessage({
+        streamSeq: 20 + i,
+        conversationId: 'conv_grp',
+        senderKind: 'user',
+        senderId: 'user',
+        content: `@alpha targeted group msg #${i + 1}`,
+        createdAt: `2026-12-16T01:02:${String(i).padStart(2, '0')}.000Z`,
+      });
+    }
     store.createConversation({
       id: 'conv_dm',
       kind: 'dm',
@@ -271,14 +287,14 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
       createdAt: now,
       updatedAt: now,
     });
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 13; i += 1) {
       store.appendMessage({
         streamSeq: i + 1,
         conversationId: 'conv_dm',
         senderKind: 'user',
         senderId: 'user',
         content: `DM ${i + 1}`,
-        createdAt: `2026-12-16T01:05:0${i}.000Z`,
+        createdAt: `2026-12-16T01:05:${String(i).padStart(2, '0')}.000Z`,
       });
     }
     store.createConversation({
@@ -305,9 +321,9 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
       conversationCount: number;
     };
     assert.equal(parsed.shouldCurate, true);
-    assert.equal(parsed.dmHumanMessages, 8);
+    assert.equal(parsed.dmHumanMessages, 13);
     assert.equal(parsed.groupHumanMessages, 12);
-    assert.equal(parsed.newHumanMessages, 20);
+    assert.equal(parsed.newHumanMessages, 25);
     assert.equal(parsed.conversationCount, 2);
   });
 
@@ -364,24 +380,28 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     assert.equal(runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']).exitCode, 0);
     assert.equal(runCheckCli(['--mode', 'group', '--id', 'conv_g_parent', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']).exitCode, 0);
 
-    // 3) Real non-sourceSynced continuation inside conv_src_child (2 user + 6 partner replies) -> triggers BOTH parent group & partner!
+    // 3) Legacy 1+6 partner replies in conv_src_child stays idle (removed in v2.0.0); 25 real continuations trigger BOTH parent group & partner
     store.appendMessage({ streamSeq: 60, conversationId: 'conv_src_child', senderKind: 'user', senderId: 'user', content: 'Continue in source session', createdAt: '2026-12-16T02:00:00.000Z' });
     store.appendMessage({ streamSeq: 61, conversationId: 'conv_src_child', senderKind: 'user', senderId: 'user', content: 'Second follow-up', meta: { callerKind: 'mcp', callerId: 'gemini-architect' }, createdAt: '2026-12-16T02:01:00.000Z' });
     for (let i = 0; i < 6; i += 1) {
       store.appendMessage({ streamSeq: 62 + i, conversationId: 'conv_src_child', senderKind: 'partner', senderId: 'alpha', content: `Direct reply ${i}`, createdAt: '2026-12-16T02:02:00.000Z' });
     }
+    assert.equal(runCheckCli(['--mode', 'group', '--id', 'conv_g_parent', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']).exitCode, 0);
+    assert.equal(runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']).exitCode, 0);
+
+    for (let i = 0; i < 23; i += 1) {
+      store.appendMessage({ streamSeq: 70 + i, conversationId: 'conv_src_child', senderKind: 'user', senderId: 'user', content: `Continuation ${i}`, meta: { callerKind: 'mcp', callerId: 'gemini-architect' }, createdAt: '2026-12-16T02:05:00.000Z' });
+    }
     const grpRes = runCheckCli(['--mode', 'group', '--id', 'conv_g_parent', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
     assert.equal(grpRes.exitCode, 2);
-    const grpPayload = JSON.parse(grpRes.stdout.trim()) as { newHumanMessages: number; newPartnerReplies: number; sourceSessionIds?: string[] };
-    assert.equal(grpPayload.newHumanMessages, 2);
-    assert.equal(grpPayload.newPartnerReplies, 7); // 1 initial partner msg in parent + 6 direct replies in child
+    const grpPayload = JSON.parse(grpRes.stdout.trim()) as { newHumanMessages: number; sourceSessionIds?: string[] };
+    assert.equal(grpPayload.newHumanMessages, 25);
     assert.deepEqual(grpPayload.sourceSessionIds, ['conv_src_child']);
 
     const partnerRes = runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir, '--now', '2026-12-16T03:30:00.000Z']);
     assert.equal(partnerRes.exitCode, 2);
-    const partnerPayload = JSON.parse(partnerRes.stdout.trim()) as { newHumanMessages: number; newPartnerReplies: number };
-    assert.equal(partnerPayload.newHumanMessages, 2);
-    assert.equal(partnerPayload.newPartnerReplies, 7);
+    const partnerPayload = JSON.parse(partnerRes.stdout.trim()) as { newHumanMessages: number };
+    assert.equal(partnerPayload.newHumanMessages, 25);
   });
 
   it('(c) Scheme-A seeder auto-provisions group & non-guideOnly partner routines and respects non-resurrection ledger', async () => {
@@ -464,7 +484,7 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     const groupRoutine = service.listRoutines().find((r) => r.id === buildGroupMemoryRoutineId(groupConv.id));
     assert.ok(groupRoutine);
     assert.equal(groupRoutine.name, 'Team Hub · 每日整理群记忆');
-    assert.equal(groupRoutine.partnerId, 'alpha');
+    assert.equal(groupRoutine.partnerId, 'memory-curator');
     assert.equal(groupRoutine.cronExpr, GROUP_CURATION_CRON);
     assert.equal(groupRoutine.runMode, 'fresh');
     assert.equal(groupRoutine.executionMode, 'script');
@@ -637,14 +657,14 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
     });
     const groupRoutineId = buildGroupMemoryRoutineId(group.id);
 
-    // Idle trigger (< 20 messages): script_ok, ZERO LLM prompts dispatched
+    // Idle trigger (< 25 messages): script_ok, ZERO LLM prompts dispatched
     const idleRun = await service.triggerRoutineNow(groupRoutineId);
     assert.equal(idleRun.routine.lastStatus, 'script_ok');
     assert.equal(idleRun.suppressedIdle, true);
     assert.equal(seenPrompts.length, 0);
 
-    // Insert 20 human messages -> script exits 2 -> escalates to fresh LLM turn with <routine_script_alert>
-    for (let i = 0; i < 20; i += 1) {
+    // Insert 25 human messages -> script exits 2 -> escalates to fresh LLM turn with <routine_script_alert>
+    for (let i = 0; i < 25; i += 1) {
       service.store.appendMessage({
         streamSeq: i + 1,
         conversationId: group.id,
@@ -655,11 +675,17 @@ describe('Track T179 Lane B: watermark script & Scheme-A memory curation schedul
       });
     }
     const escalatedRun = await service.triggerRoutineNow(groupRoutineId);
+    const review = service.store.getConversation(escalatedRun.routine.autoConversationId!);
+    assert.equal(review?.kind, 'dm');
+    assert.equal(review?.meta?.ephemeral, true);
+    assert.deepEqual(review?.meta?.curationScope, { mode: 'group', targetId: group.id });
+    assert.deepEqual(review?.members.map(member => member.partnerId), ['memory-curator']);
+    assert.deepEqual(service.store.getConversation(group.id)?.members.map(member => member.partnerId), ['alpha']);
     assert.equal(escalatedRun.routine.lastStatus, 'script_escalated');
     assert.equal(seenPrompts.length, 1);
     assert.match(seenPrompts[0], /<routine_script_alert/);
     assert.match(seenPrompts[0], /"shouldCurate":true/);
-    assert.match(seenPrompts[0], /"newHumanMessages":20/);
+    assert.match(seenPrompts[0], /"newHumanMessages":25/);
 
     // Verify MemoryCurationSeeder fallback without scheduler also creates valid routines
     const standalone = createTempSandbox('mbot-t179-standalone-');

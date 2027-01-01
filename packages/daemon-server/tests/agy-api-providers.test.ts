@@ -264,7 +264,7 @@ describe('AGY API native /v1beta/models discovery, availability check, and direc
     assert.equal(calls[1].headers['x-goog-api-key'], 'AIzaStoredProxyKey9999');
   });
 
-  it('checks SmartRoute source availability and injects GEMINI_API_KEY + GOOGLE_GEMINI_BASE_URL without --gemini-dir', async () => {
+  it('checks SmartRoute source availability and injects GEMINI_API_KEY + GOOGLE_GEMINI_BASE_URL with isolated api-home', async () => {
     const sb = makeSandbox();
     const engineService = new EngineService({
       stateDir: sb.stateDir,
@@ -337,7 +337,7 @@ describe('AGY API native /v1beta/models discovery, availability check, and direc
       'GOOGLE_GEMINI_BASE_URL=https://gemini.proxy.example.com',
     ]);
 
-    // SmartRoute targeting AGY API provider skips --gemini-dir / --app-data-dir / OAuth lease
+    // SmartRoute targeting AGY API provider skips OAuth lease while isolating --gemini-dir / --app-data-dir to api-home
     const routes: SmartRouteRecord[] = [
       {
         id: 'api-first',
@@ -367,13 +367,13 @@ describe('AGY API native /v1beta/models discovery, availability check, and direc
     assert.equal(apiResolved.providerId, 'proxy-enabled');
     assert.equal(apiResolved.effectiveModel, 'gemini-2.5-pro');
     assert.equal(apiResolved.agyAccountId, undefined);
-    assert.equal(apiResolved.geminiDir, undefined);
-    assert.equal(apiResolved.appDataDir, undefined);
+    assert.equal(apiResolved.geminiDir, path.join(sb.stateDir, 'engines', 'antigravity', 'api-home', '.gemini'));
+    assert.equal(apiResolved.appDataDir, 'antigravity-cli');
     assert.deepEqual(apiResolved.extraEnv, {
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
       GEMINI_API_KEY: 'AIzaDirectRuntimeKey111',
       GOOGLE_GEMINI_BASE_URL: 'https://gemini.proxy.example.com',
     });
-    assert.equal(Object.hasOwn(apiResolved.extraEnv ?? {}, 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'), false);
 
     // Contrast: OAuth AGY route (no providerId) still uses --gemini-dir pool isolation
     const oauthResolved = resolveScopeRuntimeModelAndEnv({

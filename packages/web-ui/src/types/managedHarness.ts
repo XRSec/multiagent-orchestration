@@ -5,7 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true).
  */
 import type { EffortLevel, PermissionMode } from './engines.ts';
-import type { HarnessId, NormalizedToolCall } from './index.ts';
+import type { HarnessId, NormalizedToolCall, TurnTrajectorySegment } from './index.ts';
 
 export type SessionPermissionMode = PermissionMode;
 
@@ -40,6 +40,7 @@ export interface ManagedHarnessRunRecord {
   thinkingBuffer: string;
   textBuffer: string;
   toolCalls: NormalizedToolCall[];
+  segments?: TurnTrajectorySegment[];
   finalOutput: string | null;
   errorMessage: string | null;
   contextTokens: number;
@@ -47,6 +48,10 @@ export interface ManagedHarnessRunRecord {
   updatedAt: string;
   completedAt: string | null;
   durationMs: number | null;
+  detailsOmitted?: boolean;
+  toolCallCount?: number;
+  latestToolName?: string | null;
+  latestToolSummary?: string | null;
 }
 
 export interface ManagedHarnessesListResponse {

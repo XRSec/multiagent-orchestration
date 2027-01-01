@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 ESM (erasableSyntaxOnly: true), zero DOM/React dependencies.
  */
 import { extractTailMarkdownQuestions, splitOptionLabelDesc } from './askQuestionMarkdownParser.ts';
+import { isAskTicketResolved } from './resolvedAskRegistry.ts';
 
 export interface AskQuestionToolLike { readonly toolName?: string; readonly canonicalName?: string; readonly arguments?: Record<string, unknown>; readonly input?: Record<string, unknown>; readonly status?: string; readonly output?: unknown; readonly result?: unknown; }
 export interface AskQuestionSummary { readonly questionPreview: string; readonly questionCount: number; readonly options: readonly string[]; readonly answerText: string | null; }
@@ -13,6 +14,7 @@ export interface StructuredAskQuestion { readonly question: string; readonly hea
 export type ChoiceSelectionValue = string | readonly string[];
 
 const ASK_NAMES = new Set(['ask_question', 'askuserquestion', 'ask_user_question', 'request_user_input']);
+const RESOLVED_ASK_TOOL_STATUSES = new Set(['cancelled', 'canceled', 'rejected', 'denied', 'resolved', 'selected', 'failed', 'aborted']);
 const ANSWER_KEYS = ['answers', 'answer', 'selectedOptions', 'selected', 'selectedOption', 'choices', 'choice', 'response', 'value', 'output', 'result', 'content', 'text'] as const;
 const norm = (v: string): string => v.replace(/\s+/g, ' ').trim();
 const clip = (v: string, max: number): string => { const c = norm(v); return !c ? '' : c.length <= max ? c : `${c.slice(0, Math.max(1, max - 1))}…`; };
@@ -23,6 +25,12 @@ const readStr = (rec: Record<string, unknown>, keys: readonly string[]): string 
   return '';
 };
 export { splitOptionLabelDesc, extractTailMarkdownQuestions };
+export {
+  extractSettledAskAnswersFromMessage,
+  extractSettledAskAnswersFromActiveTurn,
+  type SettledAskAnswerEntry,
+  type SettledAskQaPair,
+} from './settledAskAnswers.ts';
 function collectStructuredOptions(rawOptions: unknown): StructuredAskOption[] {
   if (!Array.isArray(rawOptions)) return [];
   return rawOptions.flatMap((opt): StructuredAskOption[] => {
@@ -98,14 +106,23 @@ function hasResolvedToolAnswer(step: AskQuestionToolLike): boolean {
   if (typeof raw === 'string' && /^(?:waiting|pending|presented|asked)/i.test(raw.trim())) return false;
   return (!optIsRec(raw) || ANSWER_KEYS.some((k) => raw[k] !== undefined)) && Boolean(extractAskQuestionAnswer(step));
 }
+function isResolvedOrCancelledAskStep(step: AskQuestionToolLike, resolvedIds: ReadonlySet<string>): boolean {
+  if (RESOLVED_ASK_TOOL_STATUSES.has((step.status ?? '').trim().toLowerCase())) return true;
+  const reqId = typeof (step as { requestId?: unknown }).requestId === 'string' ? (step as { requestId: string }).requestId : '';
+  if (reqId && (resolvedIds.has(reqId) || isAskTicketResolved(reqId))) return true;
+  return hasResolvedToolAnswer(step);
+}
 export function extractInteractiveQuestionFromSettledMessage(message: { readonly senderKind?: string; readonly content?: string; readonly meta?: unknown } | null | undefined): StructuredAskQuestion[] | null {
   if (!message || (message.senderKind && message.senderKind !== 'partner')) return null;
   const meta = optIsRec(message.meta) ? message.meta : null, traj = meta && optIsRec(meta.trajectory) ? meta.trajectory : null;
+  const resolvedList = Array.isArray(meta?.resolvedAskRequestIds) ? meta.resolvedAskRequestIds.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+  if (meta?.askQuestionResolved === true || resolvedList.length > 0) return null;
+  const resolvedIds = new Set(resolvedList);
   const list = [traj?.toolCalls, meta?.toolCalls, traj?.steps, meta?.steps].find(Array.isArray) ?? [];
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const step = list[i] as AskQuestionToolLike;
     if (!isAskQuestionTool(step)) continue;
-    if (hasResolvedToolAnswer(step)) return null;
+    if (isResolvedOrCancelledAskStep(step, resolvedIds)) return null;
     const qs = extractStructuredAskQuestionsFromTool(step);
     return qs?.some((q) => q.options.length > 0) ? qs : ((typeof message.content === 'string' ? extractTailMarkdownQuestions(message.content) : null) ?? qs);
   }

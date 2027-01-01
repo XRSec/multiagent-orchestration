@@ -450,3 +450,96 @@ it('reserves a distinct external session ID for a daemon-requested Claude fork b
     ['--resume', 'source', '--fork-session', '--session-id', id]);
   assert.equal(handle.externalSessionId, id);
 });
+
+describe('Claude turn_id wire reconciliation and idle control_request gating', () => {
+  it('settles sendPrompt when result carries a CLI/proxy-originated turn_id distinct from local turnId', async () => {
+    const { handle, mock, events } = await timedClaudeSession();
+    const t1 = handle.sendPrompt({ turnId: 'local-turn-1', text: 'hello' });
+    mock.emitFrame({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'world' } } });
+    mock.emitFrame({ type: 'result', turn_id: 'cli-wire-turn-99', subtype: 'success', is_error: false, stop_reason: 'end_turn' });
+    await t1;
+
+    assert.equal(handle.getState().state, 'idle');
+    const completed = events.filter((e) => e.kind === 'turn_completed');
+    assert.equal(completed.length, 1);
+    assert.equal(completed[0]?.turnId, 'local-turn-1');
+
+    // Late duplicate carrying the retired CLI turn_id must be rejected during a subsequent turn.
+    const t2 = handle.sendPrompt({ turnId: 'local-turn-2', text: 'next' });
+    mock.emitFrame({ type: 'result', turn_id: 'cli-wire-turn-99', is_error: true, result: 'late stale error' });
+    assert.equal(handle.getState().state, 'running');
+    assert.equal(handle.getState().activeTurnId, 'local-turn-2');
+    mock.emitFrame({ type: 'result', turnId: 'cli-wire-turn-100', subtype: 'success', is_error: false });
+    await t2;
+    assert.equal(handle.getState().state, 'idle');
+    assert.equal(events.filter((e) => e.kind === 'turn_error').length, 0);
+  });
+
+  it('rejects retired turn_ids and results conflicting with observed wireTurnId while accepting matching wireTurnId', async () => {
+    const { handle, mock, events } = await timedClaudeSession();
+    const t1 = handle.sendPrompt({ turnId: 'turn-1', text: 'first' });
+    mock.emitFrame({ type: 'assistant', turn_id: 'wire-1', message: { content: [{ type: 'text', text: 'one' }] } });
+    mock.emitFrame({ type: 'result', turn_id: 'wire-1', is_error: false });
+    await t1;
+
+    const t2 = handle.sendPrompt({ turnId: 'turn-2', text: 'second' });
+    // Retired local and retired wire turn_ids are rejected before any wireTurnId is observed on turn-2.
+    mock.emitFrame({ type: 'result', turn_id: 'turn-1', is_error: true });
+    mock.emitFrame({ type: 'result', turn_id: 'wire-1', is_error: true });
+    assert.equal(handle.getState().activeTurnId, 'turn-2');
+
+    // Child subagent frames must not capture wireTurnId for the root turn.
+    mock.emitFrame({
+      type: 'stream_event',
+      parent_tool_use_id: 'sub-1',
+      turn_id: 'child-wire-id',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'child' } },
+    });
+
+    // Root stream_event captures wireTurnId for turn-2.
+    mock.emitFrame({
+      type: 'stream_event',
+      turn_id: 'wire-2',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'two' } },
+    });
+    // Conflicting wire turn_id on result is rejected.
+    mock.emitFrame({ type: 'result', turn_id: 'wire-conflict', is_error: true });
+    assert.equal(handle.getState().state, 'running');
+    assert.equal(handle.getState().activeTurnId, 'turn-2');
+
+    // Matching observed wireTurnId settles cleanly.
+    mock.emitFrame({ type: 'result', turn_id: 'wire-2', is_error: false });
+    await t2;
+    assert.equal(handle.getState().state, 'idle');
+    assert.equal(events.filter((e) => e.kind === 'turn_error').length, 0);
+    assert.equal(events.filter((e) => e.kind === 'turn_completed').length, 2);
+  });
+
+  it('ignores non-can_use_tool control_request while idle and still opens bg turn for can_use_tool', async () => {
+    const { handle, mock, events } = await timedClaudeSession();
+    assert.equal(handle.getState().state, 'idle');
+
+    mock.emitFrame({
+      type: 'control_request',
+      request_id: 'hook-1',
+      request: { subtype: 'hook_callback', callback_id: 'cb-1' },
+    });
+    assert.equal(handle.getState().state, 'idle');
+    assert.equal(handle.getState().activeTurnId, undefined);
+    assert.equal(events.length, 0);
+
+    mock.emitFrame({
+      type: 'control_request',
+      request_id: 'perm-1',
+      request: { subtype: 'can_use_tool', tool_name: 'Read', input: { file_path: 'README.md' } },
+    });
+    assert.equal(handle.getState().state, 'running');
+    assert.match(handle.getState().activeTurnId ?? '', /^bg-/);
+
+    await handle.respondPermission({ requestId: 'perm-1', optionId: 'allow' });
+    mock.emitFrame({ type: 'result', subtype: 'success', is_error: false });
+    assert.equal(handle.getState().state, 'idle');
+    assert.equal(events.filter((e) => e.kind === 'turn_started').length, 1);
+    assert.equal(events.filter((e) => e.kind === 'turn_completed').length, 1);
+  });
+});

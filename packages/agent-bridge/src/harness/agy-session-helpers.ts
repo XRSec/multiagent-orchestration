@@ -27,7 +27,23 @@ import {
   type AcpSpawnSpec,
   type AcpTransport,
 } from './acp-stdio-transport.ts';
+import {
+  AGY_COMPACTION_RECOVERY_HINT,
+  buildAgyPromptEnvelope,
+  calibrateAgyContextWindow,
+  normalizeAgyPromptEnvelopeOrder,
+  parseAgyAutoCompactOverride,
+  resolveAgyDefaultAutoCompactEnv,
+  runAgySessionConfigSync,
+  type AgyConfigDiagnostic,
+  type AgyConfigSyncOutcome,
+} from './agy-compaction-budget.ts';
 import { toNormalizedPlanTurnEvent } from './agy-acp-capabilities.ts';
+import {
+  applyAntigravityInlineMediaCap,
+  isNativeSlashCommand,
+} from './agy-media-and-diagnostics.ts';
+import { stripAgySystemMessages } from './agy-system-message-filter.ts';
 
 export interface AgySpawnSpecOptions {
   agyCommand?: string;
@@ -43,9 +59,21 @@ export type AcpMcpServerEntry =
   | { type: 'http'; name: string; url: string; headers?: Record<string, string> }
   | { type: 'stdio'; name: string; command: string; args?: string[]; env?: Record<string, string>; cwd?: string };
 
+export {
+  AGY_COMPACTION_RECOVERY_HINT,
+  buildAgyPromptEnvelope,
+  calibrateAgyContextWindow,
+  normalizeAgyPromptEnvelopeOrder,
+  parseAgyAutoCompactOverride,
+  resolveAgyDefaultAutoCompactEnv,
+  type AgyConfigDiagnostic,
+  type AgyConfigSyncOutcome,
+};
+
 export interface AcpConfigOption {
   id: string;
   category?: string;
+  currentValue?: string;
 }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -74,6 +102,8 @@ function buildUsageMetrics(
   cacheReadInputTokens: number | undefined,
   cacheCreationInputTokens: number | undefined,
   explicitTotal: number | undefined,
+  rawContextWindow: number | undefined,
+  options?: { readonly modelId?: string; readonly autoCompactOverride?: string | number; readonly env?: Readonly<Record<string, string | undefined>> },
 ): TurnUsageMetrics | undefined {
   const out: TurnUsageMetrics = {};
   let contextSum = 0;
@@ -84,10 +114,18 @@ function buildUsageMetrics(
   if (cacheCreationInputTokens !== undefined) { out.cacheCreationInputTokens = cacheCreationInputTokens; contextSum += cacheCreationInputTokens; hasContext = true; }
   const totalContextTokens = explicitTotal ?? (hasContext ? contextSum : undefined);
   if (totalContextTokens !== undefined) out.totalContextTokens = totalContextTokens;
+  const contextWindow =
+    rawContextWindow !== undefined || options?.modelId !== undefined
+      ? calibrateAgyContextWindow({ contextWindow: rawContextWindow, ...options })
+      : undefined;
+  if (contextWindow !== undefined) out.contextWindow = contextWindow;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function parseUsageContainer(src: Record<string, unknown> | undefined): TurnUsageMetrics | undefined {
+function parseUsageContainer(
+  src: Record<string, unknown> | undefined,
+  options?: { readonly modelId?: string; readonly autoCompactOverride?: string | number; readonly env?: Readonly<Record<string, string | undefined>> },
+): TurnUsageMetrics | undefined {
   if (!src) return undefined;
   return buildUsageMetrics(
     pickNonNegInt(src, ['inputTokens', 'input_tokens', 'promptTokens', 'prompt_tokens']),
@@ -95,17 +133,33 @@ function parseUsageContainer(src: Record<string, unknown> | undefined): TurnUsag
     pickNonNegInt(src, ['cacheReadInputTokens', 'cache_read_input_tokens', 'cacheReadTokens', 'cache_read_tokens']),
     pickNonNegInt(src, ['cacheCreationInputTokens', 'cache_creation_input_tokens', 'cacheCreationTokens', 'cache_creation_tokens']),
     pickNonNegInt(src, ['totalContextTokens', 'total_context_tokens']),
+    pickNonNegInt(src, ['contextWindow', 'context_window', 'maxContextTokens', 'max_context_tokens', 'modelContextWindow', 'model_context_window']),
+    options,
   );
 }
 
-export function extractAcpTurnUsage(raw: unknown): TurnUsageMetrics | undefined {
+export function extractRawAcpContextWindow(raw: unknown): number | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  for (const container of [asRecord(obj.usage), asRecord(obj.tokenUsage), asRecord(obj.metrics), obj]) {
+    if (!container) continue;
+    const val = pickNonNegInt(container, ['contextWindow', 'context_window', 'maxContextTokens', 'max_context_tokens', 'modelContextWindow', 'model_context_window']);
+    if (val && val > 0) return val;
+  }
+  return undefined;
+}
+
+export function extractAcpTurnUsage(
+  raw: unknown,
+  options?: { readonly modelId?: string; readonly autoCompactOverride?: string | number; readonly env?: Readonly<Record<string, string | undefined>> },
+): TurnUsageMetrics | undefined {
   const obj = asRecord(raw);
   if (!obj) return undefined;
   return (
-    parseUsageContainer(asRecord(obj.usage)) ??
-    parseUsageContainer(asRecord(obj.tokenUsage)) ??
-    parseUsageContainer(asRecord(obj.metrics)) ??
-    parseUsageContainer(obj)
+    parseUsageContainer(asRecord(obj.usage), options) ??
+    parseUsageContainer(asRecord(obj.tokenUsage), options) ??
+    parseUsageContainer(asRecord(obj.metrics), options) ??
+    parseUsageContainer(obj, options)
   );
 }
 
@@ -120,13 +174,24 @@ export function extractChunkText(update: Record<string, unknown>): string {
   if (typeof update.delta === 'string') return update.delta;
   const contentObj = asRecord(update.content);
   if (contentObj && typeof contentObj.text === 'string') return contentObj.text;
-  if (!Array.isArray(update.content)) return '';
-  return update.content
-    .map((item) => {
-      const block = asRecord(item);
-      return block && typeof block.text === 'string' ? block.text : '';
-    })
-    .join('');
+  if (Array.isArray(update.content)) {
+    return update.content
+      .map((item) => {
+        const block = asRecord(item);
+        return block && typeof block.text === 'string' ? block.text : '';
+      })
+      .join('');
+  }
+  for (const [key, val] of Object.entries(update)) {
+    if (!/^step-\d+$/i.test(key)) continue;
+    if (typeof val === 'string') return val;
+    const nested = asRecord(val);
+    if (nested) {
+      const inner = extractChunkText(nested);
+      if (inner) return inner;
+    }
+  }
+  return '';
 }
 
 export function createSessionToolNormalizer(
@@ -190,7 +255,8 @@ export function toReplayPayload(
 ): DistributiveEventPayload | undefined {
   const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : update.type;
   if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
-    const delta = extractChunkText(update);
+    const rawDelta = extractChunkText(update);
+    const delta = kind === 'agent_message_chunk' ? stripAgySystemMessages(rawDelta) : rawDelta;
     if (!delta) return undefined;
     return { kind: kind === 'agent_message_chunk' ? 'text_delta' : 'thinking_delta', delta } as DistributiveEventPayload;
   }
@@ -212,7 +278,9 @@ export function parseAcpConfigOptions(raw: unknown): AcpConfigOption[] {
     const id = typeof obj?.id === 'string' ? obj.id.trim() : '';
     if (!id) continue;
     const category = typeof obj?.category === 'string' ? obj.category.trim() : '';
-    parsed.push({ id, ...(category ? { category } : {}) });
+    const rawVal = typeof obj?.currentValue === 'string' ? obj.currentValue : typeof obj?.value === 'string' ? obj.value : '';
+    const currentValue = rawVal.trim();
+    parsed.push({ id, ...(category ? { category } : {}), ...(currentValue ? { currentValue } : {}) });
   }
   return parsed;
 }
@@ -233,20 +301,29 @@ export function resolveAgyPermissionPolicy(
   return request.permissionPolicy ?? defaultPolicy ?? 'ask';
 }
 
-export function mapPermissionModeToAgyWire(mode: SessionPermissionMode): 'default' | 'accept-edits' | 'auto' {
-  return mode === 'bypass' ? 'auto' : mode;
+export function mapPermissionModeToAgyWire(mode: SessionPermissionMode | 'plan'): 'default' | 'auto' | 'plan' {
+  if (mode === 'plan') return 'plan';
+  if (mode === 'auto') return 'auto';
+  return 'default';
 }
 
 export interface BuildAcpPromptBlocksOptions {
   readonly contextBlocks?: readonly string[];
+  readonly trailingBlocks?: readonly string[];
   readonly escapeContextSlashes?: boolean;
   readonly escapeLeadingSlash?: boolean;
 }
 
-const CONTEXT_COMMAND_SLASH_RE = /(^|[\s\u0085])\/(?=[^\s\u0085/]+(?![^\s\u0085]))/g;
-
 export function escapeAgyContextSlashCommands(text: string): string {
-  return text.replace(CONTEXT_COMMAND_SLASH_RE, '$1/\u200b');
+  return text
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trimStart();
+      if (!isNativeSlashCommand(trimmed)) return line;
+      const leadingLen = line.length - trimmed.length;
+      return `${line.slice(0, leadingLen)}/\u200b${trimmed.slice(1)}`;
+    })
+    .join('\n');
 }
 
 function ensureParagraphBreak(prevText: string, nextText: string): string {
@@ -293,15 +370,16 @@ export function buildAcpPromptBlocks(
     const shouldEscape = options?.escapeLeadingSlash === true || (escapeContext && isContextSlot);
     blocks.push({ type: 'text', text: shouldEscape ? escapeAgyContextSlashCommands(item) : item });
   }
+  for (const trailing of options?.trailingBlocks ?? []) {
+    if (!trailing) continue;
+    blocks.push({ type: 'text', text: escapeContext ? escapeAgyContextSlashCommands(trailing) : trailing });
+  }
+  const { imageBlocks, overflowNotices } = applyAntigravityInlineMediaCap(attachments);
+  if (overflowNotices.length > 0) {
+    blocks.push({ type: 'text', text: overflowNotices.join('\n') });
+  }
   const separated = ensureAcpTextBlockSeparation(blocks);
-  return [
-    ...separated,
-    ...attachments.map((attachment) => ({
-      type: 'image',
-      data: attachment.dataBase64,
-      mimeType: attachment.mimeType,
-    })),
-  ];
+  return [...separated, ...imageBlocks];
 }
 
 function pickAgyModel(request: OpenPartnerSessionRequest): string | undefined {
@@ -314,7 +392,9 @@ export function buildAgySpawnEnv(
   geminiDir?: string,
 ): Record<string, string> | undefined {
   const env: Record<string, string> = { ...request.env, ...request.extraEnv };
-  env.AGY_CLI_AUTO_COMPACT_OVERRIDE ??= process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? '650K';
+  const defaultCompact = resolveAgyDefaultAutoCompactEnv(pickAgyModel(request));
+  env.AGY_CLI_AUTO_COMPACT_OVERRIDE ??= process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE ?? defaultCompact;
+  env.AGY_CLI_DISABLE_AUTO_UPDATE ??= process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? 'true';
   if (geminiDir?.trim()) {
     env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
   }
@@ -345,48 +425,14 @@ export function buildAgySpawnSpec(
   };
 }
 
-export async function syncAgySessionConfig(input: {
+export function syncAgySessionConfig(input: {
   transport: AcpTransport;
   sessionId: string;
   configOptions: readonly AcpConfigOption[];
   patch: SessionRuntimeConfigPatch;
-}): Promise<void> {
-  const { transport, sessionId, configOptions, patch } = input;
-  if (patch.permissionMode !== undefined) {
-    const wireMode = mapPermissionModeToAgyWire(patch.permissionMode);
-    const modeOpt = configOptions.find((opt) => opt.category === 'mode' || opt.id === 'mode');
-    if (modeOpt) {
-      await transport.request('session/set_config_option', { sessionId, configId: modeOpt.id, value: wireMode }).catch(() => {});
-    } else {
-      await transport.request('session/set_mode', { sessionId, modeId: wireMode }).catch(() => {});
-    }
-  }
-  if (patch.effortLevel !== undefined) {
-    const effortOpt = configOptions.find(
-      (opt) =>
-        opt.category === 'thought_level' ||
-        opt.category === 'reasoning_effort' ||
-        opt.id === 'thought_level' ||
-        opt.id === 'reasoning_effort',
-    );
-    await transport
-      .request('session/set_config_option', {
-        sessionId,
-        configId: effortOpt?.id ?? 'thought_level',
-        value: patch.effortLevel,
-      })
-      .catch(() => {});
-  }
-  if (patch.model !== undefined) {
-    const modelId = patch.model.trim();
-    if (!modelId) return;
-    const modelOpt = configOptions.find((opt) => opt.category === 'model' || opt.id === 'model');
-    if (modelOpt) {
-      await transport.request('session/set_config_option', { sessionId, configId: modelOpt.id, value: modelId }).catch(() => {});
-    } else {
-      await transport.request('session/set_model', { sessionId, modelId }).catch(() => {});
-    }
-  }
+  onDiagnostic?: (diag: AgyConfigDiagnostic) => void;
+}): Promise<AgyConfigSyncOutcome> {
+  return runAgySessionConfigSync(input);
 }
 
 interface ConcurrentAcpSteerInput {

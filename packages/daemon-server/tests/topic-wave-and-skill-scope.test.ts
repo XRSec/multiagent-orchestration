@@ -225,7 +225,7 @@ describe('Topic wave dedup/settlement, explicit jobId scope/auth, and requested-
       const res = await fetch(mcpUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'codemode', arguments: { code: 'return await tools.list_skills();' } } }),
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mbot_codemode', arguments: { code: 'return await tools.list_skills();' } } }),
       });
       assert.equal(res.status, 200);
       const body = (await res.json()) as { result: { content: Array<{ text: string }> } };

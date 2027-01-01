@@ -37,7 +37,7 @@ const KNOWN_FILE_EXTENSIONS = new Set([
   'prisma', 'graphql', 'gql', 'proto', 'vue', 'svelte', 'astro', 'conf', 'cfg', 'plist', 'gradle', 'properties',
 ]);
 const FILE_TOOL_PATH_KEYS = [
-  'path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file', 'AbsolutePath', 'absolute_path', 'file', 'File',
+  'path', 'Path', 'file_path', 'filePath', 'TargetFile', 'target_file', 'AbsolutePath', 'absolute_path', 'file', 'File', 'uri', 'URI',
 ] as const;
 const FILE_TOOL_LINE_KEYS = ['start_line', 'StartLine', 'line', 'Line', 'lineNumber', 'line_number'] as const;
 

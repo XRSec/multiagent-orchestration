@@ -9,9 +9,48 @@ import {
   ContinueManagedHarnessBodySchema,
   SpawnManagedHarnessBodySchema,
   SteerManagedHarnessBodySchema,
+  toSlimManagedHarnessRun,
   type DaemonServiceFacade,
+  type ListManagedHarnessesOptions,
+  type ManagedHarnessRunRecord,
 } from '../contracts.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
+
+const DEFAULT_CONV_HARNESS_LIMIT = 80;
+const DEFAULT_GLOBAL_HARNESS_LIMIT = 50;
+const MAX_HARNESS_LIMIT = 200;
+
+type FacadeWithSlimHarnesses = DaemonServiceFacade & {
+  readonly managedHarnessManager?: {
+    listManagedHarnessesSlim(conversationId?: string, options?: ListManagedHarnessesOptions): ManagedHarnessRunRecord[];
+  };
+};
+
+function parseListQueryOptions(url: URL, defaultLimit: number): { limit: number; offset: number; includeDetails: boolean } {
+  const rawLimit = Number(url.searchParams.get('limit'));
+  const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_HARNESS_LIMIT) : defaultLimit;
+  const rawOffset = Number(url.searchParams.get('offset'));
+  const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+  const summaryParam = url.searchParams.get('summary');
+  const includeParam = url.searchParams.get('includeDetails');
+  const includeDetails = (includeParam === '1' || includeParam === 'true') && summaryParam !== '1' && summaryParam !== 'true';
+  return { limit, offset, includeDetails };
+}
+
+function queryManagedHarnessList(
+  facade: DaemonServiceFacade,
+  conversationId: string | undefined,
+  url: URL,
+  defaultLimit: number,
+): ManagedHarnessRunRecord[] {
+  const { limit, offset, includeDetails } = parseListQueryOptions(url, defaultLimit);
+  if (includeDetails) {
+    return facade.listManagedHarnesses(conversationId).slice(offset, offset + limit);
+  }
+  const slimFn = facade.listManagedHarnessesSlim ?? (facade as FacadeWithSlimHarnesses).managedHarnessManager?.listManagedHarnessesSlim?.bind((facade as FacadeWithSlimHarnesses).managedHarnessManager);
+  if (slimFn) return slimFn(conversationId, { limit, offset });
+  return facade.listManagedHarnesses(conversationId).slice(offset, offset + limit).map((r) => toSlimManagedHarnessRun(r));
+}
 
 const WaitManagedHarnessesBodySchema = z.object({
   runIds: z.array(z.string().trim().min(1)).min(1),
@@ -47,6 +86,10 @@ function buildManagedHarnessActionRoutes(
         ...(body.model !== undefined ? { model: body.model } : {}),
         ...(body.effort !== undefined ? { effort: body.effort } : {}),
         ...(body.harness !== undefined ? { harness: body.harness } : {}),
+        ...(body.routeId !== undefined ? { routeId: body.routeId } : {}),
+        ...(body.providerId !== undefined ? { providerId: body.providerId } : {}),
+        ...(body.accountId !== undefined ? { accountId: body.accountId } : {}),
+        ...(body.notifyOnComplete !== undefined ? { notifyOnComplete: body.notifyOnComplete } : {}),
         ...(body.attachments?.length ? { attachments: body.attachments } : {}),
       };
       const hasOpts = Object.keys(opts).length > 0;
@@ -65,8 +108,8 @@ export function buildManagedHarnessRoutes(
 ): RouteDef[] {
   const { route, sendJson, readJsonBody, parseSchema } = helpers;
   return [
-    route('GET', '/api/conversations/:id/managed-harnesses', ({ res }, params) => {
-      sendJson(res, 200, { ok: true, data: { runs: facade.listManagedHarnesses(params.id) } });
+    route('GET', '/api/conversations/:id/managed-harnesses', ({ res, url }, params) => {
+      sendJson(res, 200, { ok: true, data: { runs: queryManagedHarnessList(facade, params.id, url, DEFAULT_CONV_HARNESS_LIMIT) } });
     }),
     route('POST', '/api/conversations/:id/managed-harnesses', async ({ req, res }, params) => {
       const body = parseSchema(SpawnManagedHarnessBodySchema, await readJsonBody(req));
@@ -76,7 +119,7 @@ export function buildManagedHarnessRoutes(
     }),
     route('GET', '/api/managed-harnesses', ({ res, url }) => {
       const convId = url.searchParams.get('conversationId')?.trim() || undefined;
-      sendJson(res, 200, { ok: true, data: { runs: facade.listManagedHarnesses(convId) } });
+      sendJson(res, 200, { ok: true, data: { runs: queryManagedHarnessList(facade, convId, url, DEFAULT_GLOBAL_HARNESS_LIMIT) } });
     }),
     route('POST', '/api/managed-harnesses', async ({ req, res }) => {
       const body = parseSchema(SpawnManagedHarnessBodySchema, await readJsonBody(req));

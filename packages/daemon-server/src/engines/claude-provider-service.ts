@@ -35,6 +35,7 @@ import type { EngineConfigStore } from './engine-store.ts';
 
 export class ClaudeProviderService {
   readonly #store: EngineConfigStore;
+  readonly #stateDir?: string;
   readonly #probePaths?: ClaudeProviderProbePaths;
   readonly #binaryOptions?: BinaryResolverOptions;
   readonly #fetchFn?: typeof fetch;
@@ -42,12 +43,14 @@ export class ClaudeProviderService {
 
   constructor(options: {
     store: EngineConfigStore;
+    stateDir?: string;
     claudeProbePaths?: ClaudeProviderProbePaths;
     binaryOptions?: BinaryResolverOptions;
     fetchFn?: typeof fetch;
     probeVersion: (binaryPath: string | null, installed: boolean) => Promise<string | null>;
   }) {
     this.#store = options.store;
+    this.#stateDir = options.stateDir;
     this.#probePaths = options.claudeProbePaths;
     this.#binaryOptions = options.binaryOptions;
     this.#fetchFn = options.fetchFn;
@@ -185,6 +188,7 @@ export class ClaudeProviderService {
       version,
       activeProvider: this.#store.getActiveClaudeProvider(),
       override: cfg.claudeOverride,
+      stateDir: this.#stateDir,
       claudeProbePaths: this.#probePaths,
       homeDir: this.#binaryOptions?.homeDir,
       env: this.#binaryOptions?.env,

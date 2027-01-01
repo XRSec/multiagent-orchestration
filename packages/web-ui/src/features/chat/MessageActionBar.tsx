@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { showToast } from '../../components/ui/index.ts';
 import { formatLocaleDateTime, i18n } from '../../i18n/index.ts';
-import { daemonStore } from '../../store/daemonStore.ts';
+import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import type { ChatMessageRecord } from '../../types/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
@@ -35,6 +35,7 @@ export interface MessageActionBarProps {
   conversationId: string;
   threadId: string | null;
   hasThread: boolean;
+  isGroup?: boolean;
   canInspectProcess?: boolean;
   initialMoreOpen?: boolean;
   onInspectProcess?: () => void;
@@ -145,7 +146,8 @@ interface OverflowMenuProps {
   threadId: string | null;
   hasThread: boolean;
   isUser: boolean;
-  canForkOrLink: boolean;
+  canCopyLink: boolean;
+  canFork: boolean;
   canInspectProcess: boolean;
   forking: boolean;
   createdAt: string;
@@ -161,7 +163,7 @@ export function OverflowPrimaryGroup(props: {
   threadId: string | null;
   hasThread: boolean;
   canInspectProcess: boolean;
-  canForkOrLink: boolean;
+  canCopyLink: boolean;
   onOpenThread: () => void;
   onInspectProcess?: () => void;
   onCopyLink: () => void;
@@ -181,7 +183,7 @@ export function OverflowPrimaryGroup(props: {
           <span>{t('message.inspectProcess')}</span>
         </button>
       ) : null}
-      {props.canForkOrLink ? (
+      {props.canCopyLink ? (
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" data-testid="msg-menu-copy-link" onClick={props.onCopyLink}>
           <Link2 size={13} aria-hidden="true" />
           <span>{t('message.copyLink')}</span>
@@ -193,14 +195,14 @@ export function OverflowPrimaryGroup(props: {
 
 export function OverflowHistoryGroup(props: {
   isUser: boolean;
-  canForkOrLink: boolean;
+  canFork: boolean;
   forking: boolean;
   onOpenRewind: () => void;
   onFork: () => void;
   onForkFromMessage?: () => void;
 }) {
   const { t } = useTranslation('chat');
-  if (!props.isUser && !props.canForkOrLink && !props.onForkFromMessage) return null;
+  if (!props.isUser && !props.canFork && !props.onForkFromMessage) return null;
   return (
     <>
       <div className="mbot-msg-more-menu__divider" role="separator" />
@@ -223,7 +225,7 @@ export function OverflowHistoryGroup(props: {
           <span>{t('message.forkFromHere')}</span>
         </button>
       ) : null}
-      {props.canForkOrLink ? (
+      {props.canFork ? (
         <button type="button" role="menuitem" className="mbot-msg-more-menu__item" disabled={props.forking} data-testid="msg-action-fork" onClick={props.onFork}>
           <GitBranch size={13} aria-hidden="true" />
           <span>{props.forking ? t('message.forking') : t('message.fork')}</span>
@@ -242,14 +244,14 @@ export function MessageMorePopover(props: OverflowMenuProps) {
         threadId={props.threadId}
         hasThread={props.hasThread}
         canInspectProcess={props.canInspectProcess}
-        canForkOrLink={props.canForkOrLink}
+        canCopyLink={props.canCopyLink}
         onOpenThread={props.onOpenThread}
         onInspectProcess={props.onInspectProcess}
         onCopyLink={props.onCopyLink}
       />
       <OverflowHistoryGroup
         isUser={props.isUser}
-        canForkOrLink={props.canForkOrLink}
+        canFork={props.canFork}
         forking={props.forking}
         onOpenRewind={props.onOpenRewind}
         onFork={props.onFork}
@@ -345,10 +347,17 @@ export const MessageActionsContext = createContext<MessageActions | null>(null);
 function useMessageActions(props: MessageActionBarProps, closeMore: () => void): MessageActions {
   const { message, copySource, conversationId, threadId, hasThread, onStartEdit, onOpenRewind,
     onInspectProcess, onForkFromMessage, canInspectProcess = false } = props;
+  const storeIsGroup = useDaemonStore((s) => {
+    const conv = s.conversations.find((c) => c.id === conversationId);
+    return Boolean(conv && !conv.dedicatedPartnerId?.trim() && conv.kind === 'group');
+  });
+  const isGroup = props.isGroup ?? storeIsGroup;
   const source = { conversationId, messageId: message.id, threadId, copySource, closeMore };
   const { copied, handleCopyText, handleCopyLink } = useMessageCopyActions(source);
   const { forking, handleFork } = useMessageForkAction(source);
   const isUser = message.senderKind === 'user';
+  const canCopyLink = isUser || message.senderKind === 'partner';
+  const canFork = !isGroup && canCopyLink;
   return {
     primary: {
       copySource, copied, isUser, onCopyText: handleCopyText, onStartEdit,
@@ -356,13 +365,13 @@ function useMessageActions(props: MessageActionBarProps, closeMore: () => void):
     },
     overflow: {
       threadId, hasThread, isUser, canInspectProcess, forking, createdAt: message.createdAt,
-      canForkOrLink: isUser || message.senderKind === 'partner',
+      canCopyLink, canFork,
       onOpenThread: () => { closeMore(); triggerOpenThread(message.id, copySource, conversationId); },
       onInspectProcess: onInspectProcess ? () => { closeMore(); onInspectProcess(); } : undefined,
       onCopyLink: handleCopyLink,
       onOpenRewind: () => { closeMore(); onOpenRewind(); },
       onFork: () => void handleFork(),
-      onForkFromMessage: onForkFromMessage ? () => { closeMore(); void onForkFromMessage(message); } : undefined,
+      onForkFromMessage: !isGroup && onForkFromMessage ? () => { closeMore(); void onForkFromMessage(message); } : undefined,
     },
   };
 }

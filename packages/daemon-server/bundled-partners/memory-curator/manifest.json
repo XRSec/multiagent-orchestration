@@ -1,0 +1,19 @@
+{
+  "id": "memory-curator",
+  "name": "Memory Curator",
+  "description": "Internal archivist for one scheduled memory scope.",
+  "modelTier": "inherit",
+  "defaultPermissionMode": "bypass",
+  "mainAgent": false,
+  "subagent": false,
+  "mbotControlEnabled": false,
+  "inheritCustomizations": false,
+  "internalOnly": true,
+  "nativeTools": [],
+  "skillMode": "allowlist",
+  "skills": [],
+  "mcpMode": "allowlist",
+  "mcpServers": [],
+  "delegatesTo": [],
+  "avatar": "mbot://avatar/icon/shield"
+}

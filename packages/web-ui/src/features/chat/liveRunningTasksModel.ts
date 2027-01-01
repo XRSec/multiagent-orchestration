@@ -203,7 +203,7 @@ function collectExtraRunningTools(params: CollectLiveRunningTasksParams, seenIds
       extras.push({
         id: call.toolCallId,
         kind: 'tool',
-        title: detail.label || call.toolName || call.canonicalName,
+        title: detail.semanticSummary || detail.label || call.toolName || call.canonicalName,
         attentionState: 'running',
         ...(liveAction ? { liveAction } : {}),
         ...(snippet ? { outputSnippet: snippet } : {}),

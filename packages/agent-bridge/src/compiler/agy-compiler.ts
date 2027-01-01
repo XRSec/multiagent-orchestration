@@ -91,7 +91,7 @@ function renderAgyMcpServers(servers: AgyAgentFrontmatter['mcpServers']): string
 }
 
 const FLASH_LITE_TIER_RE = /(?:^|[^a-z0-9])(flash[-_]?lite|haiku|mini)(?:$|[^a-z0-9])/;
-const FLASH_TIER_RE = /(?:^|[^a-z0-9])(hydrogen|flash|sonnet|neon|fable)(?:$|[^a-z0-9])/;
+const FLASH_TIER_RE = /(?:^|[^a-z0-9])(hydrogen|helium|flash|sonnet|neon|fable)(?:$|[^a-z0-9])/;
 const PRO_TIER_RE = /(?:^|[^a-z0-9])(carbon|opus|pro)(?:$|[^a-z0-9])/;
 const AGY_PLAN_EXECUTE_ONLY_TOOLS = new Set(['enter_plan_mode', 'exit_plan_mode']);
 

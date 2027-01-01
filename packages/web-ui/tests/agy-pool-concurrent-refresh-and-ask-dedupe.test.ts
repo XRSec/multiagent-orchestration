@@ -71,21 +71,24 @@ describe('Antigravity concurrent quota refresh & batch refresh', () => {
     assert.equal(store.getState().agyAccounts.find((a) => a.id === 'acc-2')?.quotaGroups[0]?.buckets[0]?.remainingPercent, 92);
   });
 
-  it('refreshAllAntigravityAccountsUsage skips logged-out accounts, bounds concurrency, and reports verification/error summary', async () => {
+  it('refreshAllAntigravityAccountsUsage includes paused accounts, skips logged-out accounts, bounds concurrency, and reports verification/error summary', async () => {
     const accounts = [
       makeAcc('a1', 50),
       makeAcc('a2', 50),
       makeAcc('a3', 50),
+      makeAcc('a-paused', 40, { paused: true, status: 'paused' }),
       makeAcc('a4', 50, { loggedOut: true, status: 'logged-out' }),
     ];
     let inFlight = 0;
     let maxInFlight = 0;
+    const refreshedIds: string[] = [];
     const store = createDaemonStore({
       initialBaseUrl: 'http://127.0.0.1:1',
       createEventSource: (u) => new NoopES(u),
       createClient: () => ({
         listAntigravityAccounts: async () => makeSnap(accounts),
         refreshAntigravityAccountUsage: async (id: string) => {
+          refreshedIds.push(id);
           inFlight += 1;
           maxInFlight = Math.max(maxInFlight, inFlight);
           await new Promise((r) => setTimeout(r, 15));
@@ -95,6 +98,10 @@ describe('Antigravity concurrent quota refresh & batch refresh', () => {
             return { account: verified, snapshot: makeSnap(accounts) };
           }
           if (id === 'a3') throw new Error('timeout');
+          if (id === 'a-paused') {
+            const pausedAcc = makeAcc('a-paused', 85, { paused: true, status: 'paused' });
+            return { account: pausedAcc, snapshot: makeSnap(accounts) };
+          }
           const okAcc = makeAcc('a1', 99);
           return { account: okAcc, snapshot: makeSnap(accounts) };
         },
@@ -103,7 +110,10 @@ describe('Antigravity concurrent quota refresh & batch refresh', () => {
     await store.loadAntigravityAccounts!();
     const summary = await store.refreshAllAntigravityAccountsUsage!(2);
     assert.equal(maxInFlight <= 2, true);
-    assert.deepEqual(summary, { total: 3, succeeded: 1, failed: 1, verificationRequired: 1 });
+    assert.equal(refreshedIds.includes('a-paused'), true);
+    assert.equal(refreshedIds.includes('a4'), false);
+    assert.deepEqual(summary, { total: 4, succeeded: 2, failed: 1, verificationRequired: 1 });
+    assert.equal(store.getState().agyAccounts.find((a) => a.id === 'a-paused')?.quotaGroups[0]?.buckets[0]?.remainingPercent, 85);
     assert.deepEqual(store.getState().agyRefreshingAccountIds, []);
   });
 

@@ -4,7 +4,7 @@
  * Exports/Usage: Export SubagentColumnPane and SubagentColumnPaneProps from './SubagentColumnPane.tsx'.
  * Prerequisites: React 19, lucide-react, ../../store/daemonStore.ts, ../../store/subagentPaneSelectors.ts, ./SubagentConversationPrimitives.tsx.
  */
-import { useEffect, useMemo, type RefObject } from 'react';
+import { useEffect, useMemo, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowRight, Link2, RefreshCw, X } from 'lucide-react';
 import { i18n } from '../../i18n/index.ts';
@@ -23,11 +23,13 @@ import {
 import { toScopeKey, type SubagentChildToolCall, type SubagentPaneEntry, type SubagentTrajectory } from '../../types/index.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { buildMbotChatProtocolUrl } from '../../utils/mbotProtocol.ts';
+import { partitionStepChunks } from '../chat/ActionGroupFold.tsx';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
 import { extractTrajectoryRef } from '../chat/SettledExecutionSummary.tsx';
 import { resolveSubagentStatusLabel, statusToBadgeTone } from '../chat/SubagentNestedTrace.tsx';
 import { ThinkingFold } from '../chat/ThinkingFold.tsx';
-import { StepCallRow, getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
+import { PhaseStepsFoldList } from '../chat/trajectoryFold.tsx';
+import { getPartnerAvatarStyle, getPartnerInitials } from '../chat/TrajectoryTree.tsx';
 import { describeStepCall, describeSubagentCall, formatToolOutputPreview } from '../chat/trajectoryModel.ts';
 import { CompanionSubagentView } from './CompanionSubagentView.tsx';
 import { ManagedHarnessColumnView } from './ManagedHarnessColumnView.tsx';
@@ -194,41 +196,34 @@ function NestedSubagentPaneCard({
   );
 }
 
-function PaneChildToolsFold({
-  toolCalls,
-  parentEntry,
-  nextPane,
-}: {
-  toolCalls: readonly SubagentChildToolCall[];
-  parentEntry: SubagentPaneEntry;
-  nextPane: SubagentPaneEntry | undefined;
+function PaneChildToolsFold(p: {
+  toolCalls: readonly SubagentChildToolCall[]; parentEntry: SubagentPaneEntry; nextPane: SubagentPaneEntry | undefined;
+  isRunning: boolean; thinkingNode: ReactNode; hasThinking: boolean; suppressWorkingIndicator: boolean;
+  startedAt?: string; durationMs?: number;
 }) {
-  if (toolCalls.length === 0) return null;
+  const { toolCalls, parentEntry, nextPane, isRunning, thinkingNode, hasThinking, suppressWorkingIndicator, startedAt, durationMs } = p;
+  const normalizedCalls = toolCalls.map(childToolCallToNormalized);
   const nestedCount = toolCalls.filter(isNestedSubagentChild).length;
-  const hasActive = toolCalls.some((t) => (t.subagent?.status ?? t.status) === 'running' || t.status === 'pending');
   const hasFailure = toolCalls.some((t) => (t.subagent?.status ?? t.status) === 'failed');
+  const indexed = toolCalls.map((tool, idx) => ({ tool, detail: describeStepCall(normalizedCalls[idx]) }));
+  const chunks = partitionStepChunks(indexed, (it) => isNestedSubagentChild(it.tool), (it) => it.tool.toolCallId);
 
   return (
-    <SubagentStepsCollapsible totalSteps={toolCalls.length} nestedCount={nestedCount} hasActive={hasActive} hasFailure={hasFailure}>
-      <div className="mbot-subagent-pane__tools">
-        {toolCalls.map((tool) =>
-          isNestedSubagentChild(tool) ? (
-            <NestedSubagentPaneCard
-              key={tool.toolCallId}
-              tool={tool}
-              parentEntry={parentEntry}
-              isSelectedChild={nextPane?.pathToolCallIds[parentEntry.depth] === tool.toolCallId}
-            />
-          ) : (
-            <StepCallRow
-              key={tool.toolCallId}
-              detail={describeStepCall(childToolCallToNormalized(tool))}
-              tickets={[]}
-              conversationId={parentEntry.conversationId}
-            />
-          ),
-        )}
-      </div>
+    <SubagentStepsCollapsible
+      calls={normalizedCalls} isRunning={isRunning} hasThinking={hasThinking}
+      suppressWorkingIndicator={suppressWorkingIndicator} durationMs={durationMs} startedAt={startedAt}
+      nestedCount={nestedCount} hasFailure={hasFailure} thinkingNode={thinkingNode}
+    >
+      {chunks.map((chunk) =>
+        chunk.kind === 'nested' ? (
+          <NestedSubagentPaneCard key={chunk.key} tool={chunk.item.tool} parentEntry={parentEntry} isSelectedChild={nextPane?.pathToolCallIds[parentEntry.depth] === chunk.item.tool.toolCallId} />
+        ) : (
+          <PhaseStepsFoldList
+            key={chunk.key} details={chunk.items.map((it) => it.detail)} conversationId={parentEntry.conversationId}
+            startedAt={startedAt} listClassName="mbot-subagent-pane__tools"
+          />
+        ),
+      )}
     </SubagentStepsCollapsible>
   );
 }
@@ -274,14 +269,30 @@ function isShowLiveLoading(liveSync: UnifiedSubagentLiveSync, finalOutput: strin
   return liveSync.active && liveSync.loading && !finalOutput && toolCount === 0;
 }
 
+function buildPaneThinkingState(p: PaneBodyProps, toolCount: number) {
+  const { effectiveSubagent, isLive, status, finalOutput, durationMs, modelLabel } = p;
+  const thinkingText = effectiveSubagent?.thinking ?? '';
+  const hasThinking = Boolean(thinkingText.trim());
+  const suppressWorking = hasThinking && isStreamingThought(isLive, status, finalOutput, toolCount);
+  const thinkingNode = hasThinking ? (
+    <ThinkingFold
+      thinkingBuffer={thinkingText} isStreamingThinking={suppressWorking}
+      startedAt={effectiveSubagent?.startedAt} updatedAt={effectiveSubagent?.completedAt}
+      durationMs={durationMs} model={modelLabel ?? undefined}
+    />
+  ) : null;
+  return { hasThinking, suppressWorking, thinkingNode };
+}
+
 function PaneBodyContent(p: PaneBodyProps) {
   const { t } = useTranslation('workspace');
-  const { entry, nextPane, hasTarget, effectiveSubagent, liveSync, isLive, promptText, finalOutput, modelLabel, status, durationMs } = p;
+  const { entry, nextPane, hasTarget, effectiveSubagent, liveSync, promptText, finalOutput, modelLabel, status, durationMs } = p;
   const toolCalls = effectiveSubagent?.toolCalls ?? [];
   const showLiveLoading = isShowLiveLoading(liveSync, finalOutput, toolCalls.length);
   if (!hasTarget && !effectiveSubagent && !showLiveLoading) {
     return <div className="mbot-subagent-pane__empty">{t('subagent.unavailable')}</div>;
   }
+  const { hasThinking, suppressWorking, thinkingNode } = buildPaneThinkingState(p, toolCalls.length);
   return (
     <div className="mbot-subagent-chat-col">
       <SubagentPromptMessage prompt={promptText} />
@@ -291,12 +302,13 @@ function PaneBodyContent(p: PaneBodyProps) {
           <SubagentPartnerMetaRow roleLabel={entry.roleLabel} status={status} statusLabel={resolveSubagentStatusLabel(status)} metaItems={[modelLabel, liveSync.sourceLabel]} action={renderLiveRefreshButton(liveSync)} />
           <PaneLoadingNotice show={showLiveLoading} text={liveSync.loadingText} />
           <div className="mbot-trajectory">
-            <ThinkingFold
-              thinkingBuffer={effectiveSubagent?.thinking || ''} isStreamingThinking={isStreamingThought(isLive, status, finalOutput, toolCalls.length)}
-              startedAt={effectiveSubagent?.startedAt} updatedAt={effectiveSubagent?.completedAt}
-              durationMs={durationMs} model={modelLabel ?? undefined}
+            <PaneChildToolsFold
+              toolCalls={toolCalls} parentEntry={entry} nextPane={nextPane}
+              isRunning={status === 'running' || status === 'pending'}
+              thinkingNode={thinkingNode} hasThinking={hasThinking}
+              suppressWorkingIndicator={suppressWorking}
+              startedAt={effectiveSubagent?.startedAt} durationMs={durationMs}
             />
-            <PaneChildToolsFold toolCalls={toolCalls} parentEntry={entry} nextPane={nextPane} />
           </div>
           {finalOutput ? <div className="mbot-msg-bubble mbot-msg-bubble--partner"><MarkdownContent content={finalOutput} /></div> : null}
         </div>

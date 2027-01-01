@@ -6,12 +6,13 @@
  */
 import { i18n } from '../../i18n/index.ts';
 import type { HistoricalToolCall, NormalizedToolCall, SubagentChildToolCall } from '../../types/index.ts';
+import { extractToolSemanticSummary } from './stepChecklistModel.ts';
 import { extractBasename } from './trajectoryModel.ts';
 
 const COMMAND_NAMES = new Set([
   'run_command', 'command', 'bash', 'sh', 'shell', 'exec', 'execute_command', 'terminal',
 ]);
-const READ_NAMES = new Set(['read_file', 'view_file', 'read', 'cat', 'open_file', 'read_resource']);
+const READ_NAMES = new Set(['read_file', 'view_file', 'view_file_outline', 'view_code_item', 'read', 'cat', 'open_file', 'read_resource']);
 const EDIT_NAMES = new Set([
   'edit_file', 'write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'replace', 'replace_match', 'insert', 'edit', 'write', 'patch', 'apply_patch',
 ]);
@@ -171,7 +172,10 @@ function formatStepLiveTitle(call: NormalizedToolCall | SubagentChildToolCall, l
   const args = call.arguments;
   if (READ_NAMES.has(key)) return formatActionLabel(locale, 'read', extractBasename(pickArg(args, PATH_ARG_KEYS)));
   if (EDIT_NAMES.has(key)) return formatActionLabel(locale, 'edit', extractBasename(pickArg(args, PATH_ARG_KEYS)));
-  if (COMMAND_NAMES.has(key)) return formatActionLabel(locale, 'command', clampSingleLine(pickArg(args, ['CommandLine', 'command', 'cmd', 'script']), 36));
+  if (COMMAND_NAMES.has(key)) {
+    const target = extractToolSemanticSummary(call) || pickArg(args, ['CommandLine', 'command', 'cmd', 'script']);
+    return formatActionLabel(locale, 'command', clampSingleLine(target, 42));
+  }
   if (SEARCH_NAMES.has(key)) return formatActionLabel(locale, 'search', formatSearchTarget(args));
   if (PLAN_NAMES.has(key)) return formatActionLabel(locale, 'plan', '');
 

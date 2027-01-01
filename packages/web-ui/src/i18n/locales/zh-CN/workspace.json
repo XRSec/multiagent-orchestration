@@ -244,7 +244,9 @@
     "worktreeButton": "Worktree 隔离与清理",
     "rightHubAria": "右侧工作栏",
     "groupSettingsPanelAria": "群聊设置面板",
-    "partnerSettingsPanelAria": "伙伴配置面板"
+    "partnerSettingsPanelAria": "伙伴配置面板",
+    "splitFocusTitle": "右侧工作栏当前跟踪 {{slot}} 分屏",
+    "splitFocusAria": "当前跟踪 {{slot}} 分屏"
   },
   "files": {
     "searchFailed": "搜索工作区文件失败",
@@ -307,6 +309,7 @@
     "stopManagedAria": "停止 {{title}}",
     "ctaExpanded": "已展开",
     "ctaColumn": "分栏",
+    "openFullPageAria": "全屏打开",
     "copyCommandAria": "复制命令",
     "noCommandOutput": "暂无命令输出",
     "handoffTargetPartner": "目标伙伴：{{partner}}",
@@ -477,5 +480,33 @@
     "title": "专家模式",
     "refreshExpertAria": "刷新专家模式",
     "loadingSnapshot": "正在读取真实启动命令与伴生运行时…"
+  },
+  "splitPane": {
+    "slotLeft": "L",
+    "slotRight": "R",
+    "slotAriaLeft": "左侧分屏",
+    "slotAriaRight": "右侧分屏",
+    "focusedLabel": "当前焦点",
+    "swapPanes": "交换左右分屏",
+    "openFullPage": "全屏展开子 Agent",
+    "closePane": "关闭分屏",
+    "resizerAria": "调整分屏比例",
+    "resetRatioTip": "拖拽调整分屏比例 · 双击重置为 50/50",
+    "subagentFallbackTitle": "子 Agent",
+    "drag": {
+      "dropHint": "拖到左侧或右侧区域即可分屏",
+      "splitLeft": "在左侧分屏打开",
+      "splitRight": "在右侧分屏打开",
+      "replaceLeft": "替换左侧分屏",
+      "replaceRight": "替换右侧分屏",
+      "swapLeft": "交换到左侧分屏",
+      "swapRight": "交换到右侧分屏",
+      "focusLeft": "切换到左侧分屏",
+      "focusRight": "切换到右侧分屏",
+      "subagentRight": "在右侧分屏打开子 Agent",
+      "sameConversation": "当前对话已在此显示",
+      "slotLeftBadge": "L",
+      "slotRightBadge": "R"
+    }
   }
 }

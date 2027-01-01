@@ -21,13 +21,7 @@ import { ensurePartnerAvatarColumns, readPartnerAvatarFields } from './partner-a
 import { applySqlitePerformancePragmas } from './sqlite-maintenance.ts';
 export { serializeLaunchCommand };
 import type {
-  EffortLevel,
-  HarnessId,
-  MessageDeliveryMode,
-  ModelTier,
-  PermissionOption,
-  SessionPermissionMode,
-  WakeKind,
+  EffortLevel, HarnessId, MessageDeliveryMode, ModelTier, PermissionOption, PermissionQuestionItem, SessionPermissionMode, WakeKind,
 } from '@multiagent/agent-bridge/contracts';
 
 export type SqlRow = Record<string, SQLOutputValue>;
@@ -133,6 +127,7 @@ CREATE TABLE IF NOT EXISTS permission_tickets (
   tool_name TEXT NOT NULL,
   summary TEXT NOT NULL,
   options_json TEXT NOT NULL,
+  questions_json TEXT,
   status TEXT NOT NULL,
   selected_option_id TEXT,
   created_at TEXT NOT NULL,
@@ -244,6 +239,10 @@ export function initializeDatabase(db: DatabaseSync): void {
   if (!convCols.some((c) => c.name === 'dedicated_partner_id')) {
     db.exec('ALTER TABLE conversations ADD COLUMN dedicated_partner_id TEXT DEFAULT NULL;');
   }
+  const permCols = db.prepare('PRAGMA table_info(permission_tickets)').all() as Array<{ name?: string }>;
+  if (!permCols.some((c) => c.name === 'questions_json')) {
+    db.exec('ALTER TABLE permission_tickets ADD COLUMN questions_json TEXT;');
+  }
   ensureConversationMetaColumn(db);
   ensureLaunchCommandColumn(db, 'partner_thread_sessions');
   ensureAgyAccountColumn(db, 'partner_thread_sessions');
@@ -277,6 +276,7 @@ interface PartnerConfigBlob {
   defaultModel?: string;
   defaultEffort?: EffortLevel;
   ultracode?: boolean;
+  fastMode?: boolean;
   fallbackModels?: string[];
   defaultPermissionMode?: SessionPermissionMode;
   mainAgent?: boolean;
@@ -298,6 +298,7 @@ export function mapPartnerRow(row: SqlRow): RegisteredPartnerRecord {
     ...(cfg.defaultModel ? { defaultModel: cfg.defaultModel } : {}),
     ...(cfg.defaultEffort ? { defaultEffort: cfg.defaultEffort } : {}),
     ...(cfg.ultracode !== undefined ? { ultracode: cfg.ultracode } : {}),
+    ...(cfg.fastMode !== undefined ? { fastMode: cfg.fastMode } : {}),
     ...(cfg.fallbackModels ? { fallbackModels: cfg.fallbackModels } : {}),
     ...(cfg.defaultPermissionMode ? { defaultPermissionMode: cfg.defaultPermissionMode } : {}),
     ...(cfg.mainAgent !== undefined ? { mainAgent: cfg.mainAgent } : {}),
@@ -342,6 +343,7 @@ export function mapConversationBase(
     ...(runtimeConfig?.modelOverride ? { modelOverride: runtimeConfig.modelOverride } : {}),
     ...(runtimeConfig?.effortLevel ? { effortLevel: runtimeConfig.effortLevel } : {}),
     ...(runtimeConfig?.ultracode !== undefined ? { ultracode: runtimeConfig.ultracode } : {}),
+    ...(runtimeConfig?.fastMode !== undefined ? { fastMode: runtimeConfig.fastMode } : {}),
     ...(runtimeConfig?.permissionMode ? { permissionMode: runtimeConfig.permissionMode } : {}),
     archivedAt: asOptString(row.archived_at) ?? null,
     trashedAt: asOptString(row.trashed_at) ?? null,
@@ -399,6 +401,7 @@ export function mapMessageRow(row: SqlRow): ChatMessageRecord {
 }
 
 export function mapPermissionTicketRow(row: SqlRow): PermissionTicketRecord {
+  const questions = parseJson<PermissionQuestionItem[] | undefined>(row.questions_json, undefined);
   return {
     requestId: asString(row.request_id),
     daemonSessionId: asString(row.daemon_session_id),
@@ -408,6 +411,7 @@ export function mapPermissionTicketRow(row: SqlRow): PermissionTicketRecord {
     toolName: asString(row.tool_name),
     summary: asString(row.summary),
     options: parseJson<PermissionOption[]>(row.options_json, []),
+    ...(questions?.length ? { questions } : {}),
     status: asString(row.status) as PermissionTicketRecord['status'],
     selectedOptionId: asOptString(row.selected_option_id),
     createdAt: asString(row.created_at),

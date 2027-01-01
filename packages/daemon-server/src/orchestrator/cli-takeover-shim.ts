@@ -45,7 +45,7 @@ const KNOWN_SKIP_FLAGS = new Set([
   '--workspace', '--cwd', '--mcp-config', '--settings', '--setting-sources', '--plugin-dir',
   '--betas', '--json-schema', '--max-budget-usd', '--input-format', '--gemini-dir',
 ]);
-const EFFORT_SET = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const EFFORT_SET = new Set(['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const OUTPUT_FORMAT_SET = new Set(['text', 'json', 'stream-json']);
 const PERMISSION_MODE_MAP = {
   bypassPermissions: 'bypass', bypass: 'bypass',

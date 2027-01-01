@@ -9,8 +9,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { i18n } from '../../i18n/index.ts';
 import {
-  Archive, ArchiveRestore, Bell, BellOff, Check, ChevronRight, Copy,
-  Download, ExternalLink, Folder, FolderInput, GitBranch, Link2, Pencil, Pin, PinOff, Tag, Trash2, X,
+  Archive, ArchiveRestore, Bell, BellOff, Check, CheckSquare, ChevronRight, Columns2, Copy,
+  Download, ExternalLink, Folder, FolderInput, GitBranch, Link2, ListChecks, Pencil, Pin, PinOff, Tag, Trash2, X,
 } from 'lucide-react';
 import { showToast } from '../../components/ui/index.ts';
 import type { ConversationRecord } from '../../types/index.ts';
@@ -25,7 +25,10 @@ import {
   openConversationInNewTab,
   type ConversationLabelColor,
 } from './conversationRowActions.ts';
+import { getConversationSplitSlot, type SplitPaneState } from '../../store/splitPaneModel.ts';
+import { splitPaneStore, useSplitPaneState, useSplitViewportEligible } from '../../store/splitPaneStore.ts';
 import type { DiscoveredSidebarProject } from './sidebarViewOptions.ts';
+import { isNonDedicatedGroupChat } from './sidebarSelectors.ts';
 import './conversationRowMenu.css';
 
 export interface MenuPositionTarget {
@@ -50,6 +53,11 @@ export interface ConversationRowMenuProps {
   readonly onForkConversation?: (conversation: ConversationRecord) => void;
   readonly onToggleArchive?: () => void;
   readonly onDelete?: () => void;
+  readonly hasTemporaryVisible?: boolean;
+  readonly onEnterMultiSelect?: () => void;
+  readonly onSelectAllTemporary?: () => void;
+  readonly splitState?: SplitPaneState;
+  readonly splitViewportEligible?: boolean;
 }
 
 function clampMenuCoords(
@@ -314,21 +322,46 @@ function MenuGroupUtilities({
   );
 }
 
-function MenuGroupLifecycle({
-  conversation, archived, onClose, onForkConversation, onToggleArchive, onDelete,
+function MenuSplitItems({
+  conversationId, splitState, splitEligible, onClose,
 }: {
-  conversation: ConversationRecord; archived: boolean; onClose: () => void;
+  conversationId: string; splitState: SplitPaneState; splitEligible: boolean; onClose: () => void;
+}) {
+  const { t } = useTranslation('sidebar');
+  const slot = getConversationSplitSlot(splitState, conversationId);
+  if (slot !== null) {
+    return (
+      <>
+        <MenuActionItem icon={<Columns2 size={13} aria-hidden="true" />} label={t('rowMenu.focusSplitPane')} testId="conv-menu-focus-split-btn" onClick={() => { void splitPaneStore.focusSlot(slot); onClose(); }} />
+        <MenuActionItem icon={<X size={13} aria-hidden="true" />} label={t('rowMenu.closeFromSplit')} testId="conv-menu-close-split-btn" onClick={() => { void splitPaneStore.closeSlot(slot); onClose(); }} />
+      </>
+    );
+  }
+  if (!splitEligible) return null;
+  return (
+    <MenuActionItem
+      icon={<Columns2 size={13} aria-hidden="true" />} label={t('rowMenu.openInRightSplit')} shortcut={t('rowMenu.splitShortcut')}
+      testId="conv-menu-open-split-btn" onClick={() => { void splitPaneStore.openConversationInSplit(conversationId, 'right'); onClose(); }}
+    />
+  );
+}
+
+function MenuGroupLifecycle({
+  conversation, archived, splitState, splitEligible, onClose, onForkConversation, onToggleArchive, onDelete,
+}: {
+  conversation: ConversationRecord; archived: boolean; splitState: SplitPaneState; splitEligible: boolean; onClose: () => void;
   onForkConversation?: (conversation: ConversationRecord) => void;
   onToggleArchive?: () => void; onDelete?: () => void;
 }) {
   const { t } = useTranslation(['sidebar', 'common']);
   return (
     <>
+      <MenuSplitItems conversationId={conversation.id} splitState={splitState} splitEligible={splitEligible} onClose={onClose} />
       <MenuActionItem
         icon={<ExternalLink size={13} aria-hidden="true" />} label={t('sidebar:rowMenu.openInNewWindow')} shortcut={t('sidebar:rowMenu.openShortcut')}
         onClick={() => { openConversationInNewTab(conversation.id); onClose(); }}
       />
-      {onForkConversation ? (
+      {onForkConversation && !isNonDedicatedGroupChat(conversation) ? (
         <MenuActionItem
           icon={<GitBranch size={13} aria-hidden="true" />} label={t('sidebar:rowMenu.forkSession')} testId="conv-menu-fork-btn"
           onClick={() => { onForkConversation(conversation); onClose(); }}
@@ -343,8 +376,39 @@ function MenuGroupLifecycle({
       ) : null}
       {onDelete ? (
         <MenuActionItem
-          icon={<Trash2 size={13} aria-hidden="true" />} label={t('common:delete')} shortcut="⇧⌘⌫" danger
+          icon={<Trash2 size={13} aria-hidden="true" />} label={t('sidebar:rowMenu.moveToTrash')} shortcut="⇧⌘⌫" danger
           onClick={() => { onDelete(); onClose(); }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function MenuGroupSelection({
+  hasTemporaryVisible, onClose, onEnterMultiSelect, onSelectAllTemporary,
+}: {
+  hasTemporaryVisible?: boolean; onClose: () => void;
+  onEnterMultiSelect?: () => void; onSelectAllTemporary?: () => void;
+}) {
+  const { t } = useTranslation('sidebar');
+  if (!onEnterMultiSelect && !(hasTemporaryVisible && onSelectAllTemporary)) return null;
+  return (
+    <>
+      <div className="mbot-conv-menu-portal__divider" role="separator" />
+      {onEnterMultiSelect ? (
+        <MenuActionItem
+          icon={<CheckSquare size={13} aria-hidden="true" />}
+          label={t('rowMenu.multiSelect')}
+          testId="conv-menu-multi-select-btn"
+          onClick={() => { onEnterMultiSelect(); onClose(); }}
+        />
+      ) : null}
+      {hasTemporaryVisible && onSelectAllTemporary ? (
+        <MenuActionItem
+          icon={<ListChecks size={13} aria-hidden="true" />}
+          label={t('rowMenu.selectAllTemporary')}
+          testId="conv-menu-select-temporary-btn"
+          onClick={() => { onSelectAllTemporary(); onClose(); }}
         />
       ) : null}
     </>
@@ -361,6 +425,8 @@ export function ConversationRowMenuContent({
   coords?: { left: number; top: number };
 }) {
   const { t } = useTranslation('sidebar');
+  const storeSplitState = useSplitPaneState();
+  const storeSplitEligible = useSplitViewportEligible();
   const { conversation, onClose } = props;
   const style = coords ? { left: `${coords.left}px`, top: `${coords.top}px` } : undefined;
   return (
@@ -385,8 +451,15 @@ export function ConversationRowMenuContent({
       <div className="mbot-conv-menu-portal__divider" role="separator" />
       <MenuGroupLifecycle
         conversation={conversation} archived={Boolean(conversation.archivedAt)}
+        splitState={props.splitState ?? storeSplitState} splitEligible={props.splitViewportEligible ?? storeSplitEligible}
         onClose={onClose} onForkConversation={props.onForkConversation}
         onToggleArchive={props.onToggleArchive} onDelete={props.onDelete}
+      />
+      <MenuGroupSelection
+        hasTemporaryVisible={props.hasTemporaryVisible}
+        onClose={onClose}
+        onEnterMultiSelect={props.onEnterMultiSelect}
+        onSelectAllTemporary={props.onSelectAllTemporary}
       />
     </div>
   );

@@ -201,6 +201,7 @@ function syncConversationRuntimeFields(conv: ConversationRecord): ConversationRe
     modelOverride: rtCfg.modelOverride,
     effortLevel: rtCfg.effortLevel,
     ultracode: rtCfg.ultracode,
+    fastMode: rtCfg.fastMode,
     permissionMode: rtCfg.permissionMode,
     ...(rtCfg.agentMode !== undefined ? { agentMode: rtCfg.agentMode } : {}),
     ...(rtCfg.harness !== undefined ? { harness: rtCfg.harness } : {}),
@@ -211,6 +212,7 @@ function syncConversationRuntimeFields(conv: ConversationRecord): ConversationRe
     modelOverride: rtCfg.modelOverride,
     effortLevel: rtCfg.effortLevel,
     ultracode: rtCfg.ultracode,
+    fastMode: rtCfg.fastMode,
     permissionMode: rtCfg.permissionMode,
     ...(rtCfg.agentMode !== undefined ? { agentMode: rtCfg.agentMode } : {}),
   };
@@ -230,6 +232,7 @@ function applyOptimisticRuntimePatch(
     ...(patch.modelOverride !== undefined ? { modelOverride: patch.modelOverride } : {}),
     ...(patch.effortLevel !== undefined ? { effortLevel: patch.effortLevel } : {}),
     ...(patch.ultracode !== undefined ? { ultracode: patch.ultracode } : {}),
+    ...(patch.fastMode !== undefined ? { fastMode: patch.fastMode } : {}),
     ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
     ...(patch.agentMode !== undefined ? { agentMode: patch.agentMode } : {}),
     ...(patch.harness !== undefined ? { harness: patch.harness } : {}),

@@ -126,8 +126,8 @@ function AllocationBucketCell({
   const toggleWeight = () => onChangeWeight(isZero ? resolveRestoreBucketWeight(row.plan, bucket) : 0);
 
   return (
-    <td>
-      <div className={`mbot-agy-alloc-cell${isDimmed ? ' mbot-agy-alloc-cell--disabled' : ''}`}>
+    <td data-bucket={bucket}>
+      <div className={`mbot-agy-alloc-cell${isDimmed ? ' mbot-agy-alloc-cell--disabled' : ''}`} data-bucket={bucket}>
         <div className="mbot-agy-alloc-cell__top">
           <input
             type="number" min={0} max={100} step={1} className="mbot-agy-alloc__num"
@@ -337,7 +337,7 @@ function AllocationFooterRow({
         {AGY_MODEL_BUCKET_COLUMNS.map((col) => {
           const total = drafts.reduce((sum, row) => sum + (sharesByBucket[col.id][row.id] ?? 0), 0);
           return (
-            <td key={col.id} className={total === 0 ? 'mbot-agy-alloc__total--warn' : undefined}>
+            <td key={col.id} data-bucket={col.id} className={total === 0 ? 'mbot-agy-alloc__total--warn' : undefined}>
               {total === 0 ? t('agy.allocation.allDisabledTotal') : `${total}%`}
             </td>
           );
@@ -370,7 +370,7 @@ function AllocationMatrixTable({
           <tr>
             <th>{t('agy.allocation.accountAndPlanCol')}</th>
             {AGY_MODEL_BUCKET_COLUMNS.map((col) => (
-              <th key={col.id}>
+              <th key={col.id} data-bucket={col.id}>
                 <div>{col.label}</div>
                 <div className="mbot-agy-alloc__col-hint">{col.hint}</div>
               </th>

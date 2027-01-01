@@ -4,6 +4,7 @@
  * Exports/Usage: Export RuntimeMcpHost, deriveRuntimeSessionToken, createBlackboardReader, and RuntimeMcpHostOptions.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../capabilities, and ../blackboard.
  */
+import { bindCuration } from './runtime-curation-binding.ts';
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -16,9 +17,8 @@ import {
   createCodemodeControlTools,
   createCodemodeToolsApi,
   isMbotControlAuthorized,
-  type BlackboardEntry,
   type BlackboardReader,
-  type CodemodeToolsApi,
+  type CodemodeToolsApi, type CurationTools,
   type ExternalSkillSource,
   type GroupDispatchToolBridge,
   type ManagedHarnessToolBridge,
@@ -31,20 +31,17 @@ import type {
   ResolvedMcpGrant,
   RuntimeMcpBinding,
 } from '@multiagent/agent-bridge/contracts';
-import {
-  GroupAffairsStore,
-  buildProjectedEntry,
-  compactAndLearn,
-  projectBlackboardPayload,
-  resolveConversationCwd,
-  type GroupBlackboardStore,
-} from '../blackboard/index.ts';
-import type { AffairPatch, BlackboardEntryRecord } from '../blackboard/types.ts';
-import type { BlackboardProjectionPreset } from '../blackboard/workflow-types.ts';
+import { resolveConversationCwd, type GroupBlackboardStore } from '../blackboard/index.ts';
 import type { CapabilityRegistryService } from '../capabilities/index.ts';
 import type { DaemonWorkflowBlackboardFacade } from '../contracts-workflow.ts';
+import { parseConversationMetaJson } from '../db/conversation-meta-migration.ts';
+import { resolveRuntimeExtraDirsForConversation } from '../projects/project-runtime-context.ts';
 import type { MbotControlBridgeFactory } from './mbot-control-bridge.ts';
+import { createBlackboardReader } from './runtime-blackboard-reader.ts';
+import { expandTildePath } from './session-lease-helper.ts';
 import { createWorkflowRuntimeBridge } from './workflow-blackboard-service.ts';
+
+export { createBlackboardReader };
 
 export interface HarnessBridgeContext {
   readonly partnerId: string;
@@ -67,117 +64,15 @@ export interface RuntimeMcpHostOptions {
   readonly createDispatchBridge?: DispatchBridgeFactory;
   readonly resolveControlEnabled?: (partnerId: string) => boolean | undefined;
   readonly resolveConversationCwd?: (conversationId: string) => string | null;
+  readonly resolveConversationExtraDirs?: (conversationId: string) => readonly string[] | undefined;
+  readonly extraDirs?: readonly string[];
   readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   readonly codemodeTimeoutMs?: number;
 }
 
-function toBridgeEntry(r: BlackboardEntryRecord): BlackboardEntry {
-  return { seq: r.entrySeq, authorId: r.actorId, kind: 'turn', summary: r.summary, archived: r.archived, createdAt: r.createdAt };
-}
-type RuntimeBoardScope = { conversationId: string; threadId?: string | null };
-const boardThread = (scope: RuntimeBoardScope | undefined, id?: string) => scope && scope.conversationId === id ? scope.threadId : null;
-type WorkflowBlackboardRef =
-  | DaemonWorkflowBlackboardFacade
-  | (() => DaemonWorkflowBlackboardFacade | undefined);
-
-function resolveFacadeRef(ref?: WorkflowBlackboardRef): DaemonWorkflowBlackboardFacade | undefined {
-  return typeof ref === 'function' ? ref() : ref;
-}
-
-function readFilteredFallback(
-  store: GroupBlackboardStore, scope: RuntimeBoardScope | undefined,
-  input: { conversationId?: string; cwd?: string; fields?: readonly string[]; excludeFields?: readonly string[]; preset?: BlackboardProjectionPreset; entryLimit?: number; defaultConversationId: string },
-): Record<string, unknown> {
-  const convId = input.conversationId?.trim() || input.defaultConversationId;
-  const limit = input.entryLimit && input.entryLimit > 0 ? Math.min(input.entryLimit, 200) : 20;
-  const entries = store.listEntries(convId, { threadId: boardThread(scope, convId), archived: false, limit, order: 'desc' }).reverse().map((e) => buildProjectedEntry(e));
-  const affairsStore = new GroupAffairsStore(store.db);
-  const fullPayload: Record<string, unknown> = {
-    conversationId: convId,
-    leaseEpoch: store.getGroupLeaseEpoch(convId, boardThread(scope, convId)),
-    boardRevision: affairsStore.getBoardRevision(convId),
-    updatedAt: new Date().toISOString(),
-    digests: {
-      global: store.listDigests({ scopeType: 'global', status: 'active' }),
-      workspace: store.listDigests({ scopeType: 'workspace', conversationId: convId, workspaceRoot: input.cwd, status: 'active' }),
-      group: store.listDigests({ scopeType: 'group', conversationId: convId, status: 'active' }),
-    },
-    entries,
-    cursors: store.listCursors(convId, boardThread(scope, convId)),
-    affairs: affairsStore.listAffairs(convId),
-  };
-  return projectBlackboardPayload(fullPayload, { fields: input.fields, excludeFields: input.excludeFields, preset: input.preset });
-}
-
-function buildBlackboardReadMethods(
-  store: GroupBlackboardStore,
-  workflowBlackboardRef?: WorkflowBlackboardRef, scope?: RuntimeBoardScope,
-): Pick<BlackboardReader, 'readFiltered' | 'patchAffairs' | 'page' | 'search' | 'raw'> {
-  return {
-    async readFiltered(input) {
-      const wb = resolveFacadeRef(workflowBlackboardRef);
-      if (wb) {
-        const hasTarget = Boolean(input.conversationId?.trim() || input.cwd?.trim());
-        return wb.readBlackboardFiltered({
-          conversationId: hasTarget ? input.conversationId : input.defaultConversationId,
-          threadId: boardThread(scope, hasTarget ? input.conversationId : input.defaultConversationId), cwd: input.cwd, fields: input.fields, excludeFields: input.excludeFields, preset: input.preset, entryLimit: input.entryLimit,
-        });
-      }
-      return readFilteredFallback(store, scope, input);
-    },
-    async patchAffairs(conversationId, patches) {
-      const wb = resolveFacadeRef(workflowBlackboardRef);
-      const res = wb
-        ? wb.patchConversationAffairs(conversationId, patches as readonly AffairPatch[])
-        : new GroupAffairsStore(store.db).applyAffairPatches(conversationId, patches as readonly AffairPatch[]);
-      if (!wb) store.projectBlackboardJson(conversationId, { affairs: res.affairs });
-      return { affairs: res.affairs as unknown as Record<string, unknown>, applied: res.applied };
-    },
-    async page(input) {
-      const res = store.pageEntries(input.conversationId, { threadId: boardThread(scope, input.conversationId), cursor: input.beforeSeq, limit: input.limit, includeArchived: input.includeArchived });
-      return { entries: res.entries.map(toBridgeEntry), ...(res.nextCursor !== null ? { nextBeforeSeq: res.nextCursor } : {}) };
-    },
-    async search(input) {
-      const res = store.searchBlackboard(input.query, { threadId: boardThread(scope, input.conversationId), conversationId: input.conversationId, limit: input.limit });
-      return { entries: res.entries.map(toBridgeEntry) };
-    },
-    async raw(input) {
-      const found = store.getRawEntry(input.conversationId, `E-${input.entrySeq}`, boardThread(scope, input.conversationId));
-      return found ? toBridgeEntry(found) : null;
-    },
-  };
-}
-
-function buildBlackboardDigestMethods(
-  store: GroupBlackboardStore, scope?: RuntimeBoardScope,
-): Pick<BlackboardReader, 'listDigests' | 'applyDigestPatches' | 'compactAndLearn' | 'peerActivity'> {
-  return {
-    listDigests: async (input) => ({ digests: store.listDigests(input) }),
-    applyDigestPatches: async (input) => ({ digests: store.applyDigestPatches(input.conversationId, input.patches) }),
-    compactAndLearn: async (input) => compactAndLearn({ conversationId: input.conversationId, threadId: boardThread(scope, input.conversationId), store, force: input.force }),
-    async peerActivity(params) {
-      return store.queryPeerActivityIndex(params).map((row) => ({
-        partnerId: row.partnerId, conversationId: row.conversationId, cwd: row.cwd ?? null,
-        latestEntrySeq: row.entrySeq, fact: row.fact ?? row.summary, inferredIntent: row.inferredIntent ?? null,
-        touchedFiles: [...row.touchedFiles], rawMessageId: null, createdAt: row.createdAt,
-      }));
-    },
-  };
-}
-
-export function createBlackboardReader(
-  store: GroupBlackboardStore,
-  workflowBlackboardRef?: WorkflowBlackboardRef, scope?: RuntimeBoardScope,
-): BlackboardReader {
-  return {
-    ...buildBlackboardReadMethods(store, workflowBlackboardRef, scope),
-    ...buildBlackboardDigestMethods(store, scope),
-  };
-}
-
 interface BoundSessionState {
   readonly token: string;
-  readonly tools: CodemodeToolsApi;
+  readonly tools: CodemodeToolsApi | CurationTools;
   readonly preparedMcp: PreparedMcpGatewaySession;
   readonly binding: RuntimeMcpBinding;
 }
@@ -190,6 +85,35 @@ function resolvePrivateSkillsDir(privateSkillsDir?: string, partnerDir?: string)
 
 export function normalizeCanonicalThreadId(threadId?: string | null): string | null {
   return threadId?.trim() || null;
+}
+
+export function normalizeRuntimeExtraDirs(extraDirs?: readonly string[]): string[] {
+  if (!extraDirs || extraDirs.length === 0) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of extraDirs) {
+    if (typeof raw !== 'string') continue;
+    const expanded = expandTildePath(raw);
+    if (!expanded) continue;
+    const resolved = path.resolve(expanded);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    normalized.push(resolved);
+  }
+  return normalized;
+}
+
+function readConversationExtraDirsFromDb(db: GroupBlackboardStore['db'], conversationId: string): string[] {
+  if (!conversationId || !db.isOpen) return [];
+  try {
+    const row = db.prepare('SELECT cwd, meta_json FROM conversations WHERE id = ?').get(conversationId) as
+      | { cwd?: unknown; meta_json?: unknown }
+      | undefined;
+    if (!row || typeof row.cwd !== 'string') return [];
+    return resolveRuntimeExtraDirsForConversation(db, { cwd: row.cwd, meta: parseConversationMetaJson(row.meta_json) });
+  } catch {
+    return [];
+  }
 }
 
 function buildRuntimeSessionKey(conversationId: string, partnerId: string, threadId?: string | null): string {
@@ -215,6 +139,7 @@ export interface BindScopedSessionInput {
   readonly sessionKey: string;
   readonly toolsApi: CodemodeToolsApi;
   readonly token?: string;
+  readonly skipDefaultControlTools?: boolean;
 }
 
 export interface BindScopedSessionResult {
@@ -244,13 +169,15 @@ export class RuntimeMcpHost {
   readonly #sessions = new Map<string, BoundSessionState>();
   readonly #extraSkillsByScope = new Map<string, readonly ExternalSkillSource[]>();
   readonly #scopedSessions = new Map<string, string>();
-  readonly #inflightRebinds = new Map<string, Promise<CodemodeToolsApi | undefined>>();
+  readonly #inflightRebinds = new Map<string, Promise<CodemodeToolsApi | CurationTools | undefined>>();
   readonly #server: MbotRuntimeMcpServer;
   #createHarnessBridge?: HarnessBridgeFactory;
   #createControlBridge?: MbotControlBridgeFactory;
   #createDispatchBridge?: DispatchBridgeFactory;
   #resolveControlEnabled?: (partnerId: string) => boolean | undefined;
   #resolveConversationCwd?: (conversationId: string) => string | null;
+  #resolveConversationExtraDirs?: (conversationId: string) => readonly string[] | undefined;
+  readonly #defaultExtraDirs?: readonly string[];
   #facadeCwdResolver?: (conversationId: string) => string | null;
   #workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   #startPromise?: Promise<string>;
@@ -260,6 +187,8 @@ export class RuntimeMcpHost {
     this.#blackboardStore = options.blackboardStore;
     this.#workflowBlackboard = options.workflowBlackboard;
     this.#resolveConversationCwd = options.resolveConversationCwd;
+    this.#resolveConversationExtraDirs = options.resolveConversationExtraDirs;
+    this.#defaultExtraDirs = options.extraDirs;
     this.#blackboard = createBlackboardReader(options.blackboardStore, () => this.#workflowBlackboard);
     this.#resultBucket = options.resultBucket ?? new McpToolResultBucket();
     this.#stdioPool = options.stdioPool ?? new StdioMcpPool();
@@ -309,6 +238,10 @@ export class RuntimeMcpHost {
     this.#resolveConversationCwd = resolver;
   }
 
+  setResolveConversationExtraDirs(resolver?: (conversationId: string) => readonly string[] | undefined): void {
+    this.#resolveConversationExtraDirs = resolver;
+  }
+
   setTurnRequestedSkills(scopeKey: string, skills: readonly ExternalSkillSource[]): void {
     const key = normalizeRuntimeScopeKey(scopeKey);
     if (!key) return;
@@ -350,10 +283,11 @@ export class RuntimeMcpHost {
     return this.#startPromise;
   }
 
-  async bindSession(input: {
-    partnerId: string; conversationId: string; threadId?: string | null; workspaceRoot: string; snapshot: PartnerRuntimeSnapshot;
+  async bindSession<P extends string>(input: {
+    partnerId: P; conversationId: string; threadId?: string | null; workspaceRoot: string; snapshot: PartnerRuntimeSnapshot;
     partnerDir?: string; privateSkillsDir?: string; mbotControlEnabled?: boolean; isManagedChild?: boolean;
-  }): Promise<{ token: string; binding: RuntimeMcpBinding; grant: ResolvedMcpGrant; tools: CodemodeToolsApi }> {
+    extraDirs?: readonly string[];
+  }): Promise<{ token: string; binding: RuntimeMcpBinding; grant: ResolvedMcpGrant; tools: P extends 'memory-curator' ? CurationTools : CodemodeToolsApi }> {
     await this.ensureStarted();
     const threadId = normalizeCanonicalThreadId(input.threadId);
     const key = buildRuntimeSessionKey(input.conversationId, input.partnerId, threadId);
@@ -363,17 +297,15 @@ export class RuntimeMcpHost {
       await prev.preparedMcp.dispose().catch(() => {});
     }
 
-    const nonRuntimeGrants = input.snapshot.resolvedMcpServers.filter((g) => g.name !== 'mbot-runtime');
-    const preparedMcp = await this.#mcpLifecycle.preparePartnerSession({
-      ...input.snapshot,
-      resolvedMcpServers: nonRuntimeGrants,
-    });
+    const restricted = bindCuration(this.#blackboardStore, input);
+    const nonRuntimeGrants = restricted ? [] : input.snapshot.resolvedMcpServers.filter((g) => g.name !== 'mbot-runtime');
+    const preparedMcp = await this.#mcpLifecycle.preparePartnerSession({ ...input.snapshot, resolvedMcpServers: nonRuntimeGrants });
     const token = deriveRuntimeSessionToken(input.conversationId, input.partnerId, threadId);
-    const tools = this.#buildSessionToolsApi({ ...input, threadId }, preparedMcp);
+    const tools = restricted ?? this.#buildSessionToolsApi({ ...input, threadId }, preparedMcp);
     this.#server.registerSession(token, tools);
     const { binding, grant } = buildRuntimeMcpGrantAndBinding(this.#server.getSessionUrl(token));
     this.#sessions.set(key, { token, tools, preparedMcp, binding });
-    return { token, binding, grant, tools };
+    return { token, binding, grant, tools: tools as P extends 'memory-curator' ? CurationTools : CodemodeToolsApi };
   }
 
   #resolveSessionBridges(input: {
@@ -400,13 +332,16 @@ export class RuntimeMcpHost {
     input: {
       partnerId: string; conversationId: string; threadId?: string | null; workspaceRoot: string; snapshot: PartnerRuntimeSnapshot;
       partnerDir?: string; privateSkillsDir?: string; mbotControlEnabled?: boolean; isManagedChild?: boolean;
+      extraDirs?: readonly string[];
     },
     preparedMcp: PreparedMcpGatewaySession,
   ): CodemodeToolsApi {
     const b = this.#resolveSessionBridges(input);
     const scopeKey = buildRuntimeSessionKey(input.conversationId, input.partnerId, input.threadId);
+    const extraDirs = this.#resolveSessionExtraDirs(input.conversationId, input.extraDirs);
     return createCodemodeToolsApi({
       partnerId: input.partnerId, conversationId: input.conversationId, workspaceRoot: input.workspaceRoot,
+      ...(extraDirs.length > 0 ? { extraDirs } : {}),
       skillsRootDir: this.#capabilityRegistry.skillsDir, snapshot: input.snapshot, preparedMcp,
       stdioPool: this.#stdioPool, resultBucket: this.#resultBucket, blackboard: input.threadId ? createBlackboardReader(this.#blackboardStore, () => this.#workflowBlackboard, input) : this.#blackboard,
       extraSkills: () => this.#extraSkillsByScope.get(scopeKey) ?? [],
@@ -430,6 +365,13 @@ export class RuntimeMcpHost {
       ?? resolveConversationCwd(this.#blackboardStore.db, conversationId);
   }
 
+  #resolveSessionExtraDirs(conversationId: string, inputExtraDirs?: readonly string[]): string[] {
+    const resolved = inputExtraDirs
+      ?? this.#resolveConversationExtraDirs?.(conversationId)
+      ?? readConversationExtraDirsFromDb(this.#blackboardStore.db, conversationId);
+    return normalizeRuntimeExtraDirs([...resolved, ...(this.#defaultExtraDirs ?? [])]);
+  }
+
   async unbindSession(token: string): Promise<boolean> {
     const removed = this.#server.unregisterSession(token);
     for (const [key, state] of this.#sessions.entries()) {
@@ -450,10 +392,9 @@ export class RuntimeMcpHost {
     const prevToken = this.#scopedSessions.get(sessionKey);
     if (prevToken) this.#server.unregisterSession(prevToken);
     const token = input.token?.trim() || deriveScopedSessionToken(sessionKey);
-    const guardedToolsApi: CodemodeToolsApi = {
-      ...input.toolsApi,
-      ...createCodemodeControlTools({ partnerId: 'managed-child', isManagedChild: true }),
-    };
+    const guardedToolsApi: CodemodeToolsApi = input.skipDefaultControlTools
+      ? input.toolsApi
+      : { ...input.toolsApi, ...createCodemodeControlTools({ partnerId: 'managed-child', isManagedChild: true }) };
     this.#server.registerSession(token, guardedToolsApi);
     this.#scopedSessions.set(sessionKey, token);
     const { binding, grant } = buildRuntimeMcpGrantAndBinding(this.#server.getSessionUrl(token));
@@ -482,11 +423,13 @@ export class RuntimeMcpHost {
   }
 
   async close(): Promise<void> {
+    const disposers: Array<Promise<void>> = [];
     for (const state of this.#sessions.values()) {
       this.#server.unregisterSession(state.token);
-      await state.preparedMcp.dispose().catch(() => {});
+      disposers.push(state.preparedMcp.dispose().catch(() => {}));
     }
     this.#sessions.clear();
+    await Promise.allSettled(disposers);
     this.#extraSkillsByScope.clear();
     for (const token of this.#scopedSessions.values()) {
       this.#server.unregisterSession(token);

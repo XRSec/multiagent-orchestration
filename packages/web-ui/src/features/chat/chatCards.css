@@ -14,14 +14,23 @@
 
 .mbot-msg-bubble--user {
   --mbot-user-bubble-bg: color-mix(in srgb, var(--focus-ring) 5%, var(--bg-elevated));
-  padding: 10px 16px;
-  border-radius: 16px;
+  padding: 10px 15px;
+  border-radius: 14px;
   background-color: var(--mbot-user-bubble-bg);
-  border: 1px solid color-mix(in srgb, var(--focus-ring) 14%, var(--border-subtle));
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 12%, var(--card-edge, var(--border-subtle)));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text-inverse) 45%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.03);
   color: var(--text-primary);
   font-size: 14px;
   line-height: 1.58;
+}
+
+[data-theme='dark'] .mbot-msg-bubble--user {
+  --mbot-user-bubble-bg: color-mix(in srgb, var(--focus-ring) 9%, var(--bg-elevated));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.055),
+    0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 .mbot-msg-row--editing .mbot-msg-bubble--user {
@@ -48,7 +57,11 @@
   right: 0;
   bottom: 0;
   height: 44px;
-  background: linear-gradient(to bottom, transparent, var(--mbot-user-bubble-bg));
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--mbot-user-bubble-bg) 0%, transparent) 0%,
+    var(--mbot-user-bubble-bg) 88%
+  );
   pointer-events: none;
 }
 
@@ -76,8 +89,10 @@
   padding: 13px 18px;
   border-radius: 14px;
   background-color: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.035);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.025),
+    inset 0 0 0 0.5px var(--card-edge, transparent);
   color: var(--text-primary);
   font-size: 14px;
   line-height: 1.65;
@@ -85,7 +100,11 @@
 }
 
 [data-theme='dark'] .mbot-msg-bubble--partner {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  border-color: color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.042),
+    inset 0 0 0 0.5px var(--card-edge, transparent);
 }
 
 /* Contrast surfaces for nested Markdown code blocks, tables, and raw pre inside elevated partner cards */

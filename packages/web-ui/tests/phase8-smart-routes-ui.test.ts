@@ -385,10 +385,12 @@ test('buildPartnerModelUpdateInput preserves soul, skills, mcpConfig, and grants
   assert.deepEqual(cleared.skills, ['review', 'design']);
 });
 
-test('normalizeWorkbenchSettings normalizes defaultStartupModel, defaultAuxModel, and defaultPassiveModels', () => {
+test('normalizeWorkbenchSettings normalizes defaultStartupModel, defaultAuxModel, defaultCompanionModel, defaultMemoryCurationModel, and defaultPassiveModels', () => {
   const defaults = createDefaultWorkbenchSettings();
   assert.equal(defaults.defaultStartupModel, null);
   assert.equal(defaults.defaultAuxModel, null);
+  assert.equal(defaults.defaultCompanionModel, null);
+  assert.equal(defaults.defaultMemoryCurationModel, null);
   assert.deepEqual(defaults.defaultPassiveModels, { agy: 'inherit', 'claude-code': 'inherit' });
 
   const normalized = normalizeWorkbenchSettings({
@@ -397,32 +399,44 @@ test('normalizeWorkbenchSettings normalizes defaultStartupModel, defaultAuxModel
     defaultHarness: 'claude-code',
     defaultStartupModel: ' route:partner ',
     defaultAuxModel: '  ',
+    defaultCompanionModel: ' route:companion ',
+    defaultMemoryCurationModel: ' gemini-4-hydrogen ',
     defaultPassiveModels: { agy: 'flash_lite', 'claude-code': ' claude-haiku-4-5 ' },
     updatedAt: '2026-12-04T10:00:00Z',
   });
   assert.equal(normalized.defaultStartupModel, 'route:partner');
   assert.equal(normalized.defaultAuxModel, null);
+  assert.equal(normalized.defaultCompanionModel, 'route:companion');
+  assert.equal(normalized.defaultMemoryCurationModel, 'gemini-4-hydrogen');
   assert.deepEqual(normalized.defaultPassiveModels, { agy: 'flash_lite', 'claude-code': 'claude-haiku-4-5' });
 });
 
-test('mergeWorkbenchSettings preserves, partially updates, and clears defaultStartupModel, defaultAuxModel, and defaultPassiveModels', () => {
+test('mergeWorkbenchSettings preserves, partially updates, and clears defaultStartupModel, defaultAuxModel, defaultCompanionModel, defaultMemoryCurationModel, and defaultPassiveModels', () => {
   const base = normalizeWorkbenchSettings({
     defaultStartupModel: 'route:partner',
+    defaultCompanionModel: 'route:companion',
+    defaultMemoryCurationModel: 'gemini-4-hydrogen',
     defaultPassiveModels: { agy: 'flash_lite', 'claude-code': 'claude-haiku-4-5' },
   });
   const partial = mergeWorkbenchSettings(base, {
     defaultAuxModel: 'route:helper',
+    defaultCompanionModel: 'claude-haiku-4-5',
     defaultPassiveModels: { agy: 'pro' },
   });
   assert.equal(partial.defaultStartupModel, 'route:partner');
   assert.equal(partial.defaultAuxModel, 'route:helper');
+  assert.equal(partial.defaultCompanionModel, 'claude-haiku-4-5');
+  assert.equal(partial.defaultMemoryCurationModel, 'gemini-4-hydrogen');
   assert.deepEqual(partial.defaultPassiveModels, { agy: 'pro', 'claude-code': 'claude-haiku-4-5' });
 
   const clearedClaude = mergeWorkbenchSettings(partial, {
     defaultStartupModel: null,
+    defaultMemoryCurationModel: null,
     defaultPassiveModels: { 'claude-code': null },
   });
   assert.equal(clearedClaude.defaultStartupModel, null);
+  assert.equal(clearedClaude.defaultCompanionModel, 'claude-haiku-4-5');
+  assert.equal(clearedClaude.defaultMemoryCurationModel, null);
   assert.deepEqual(clearedClaude.defaultPassiveModels, { agy: 'pro', 'claude-code': null });
   assert.equal(mergeWorkbenchSettings(clearedClaude, { defaultPassiveModels: null }).defaultPassiveModels, null);
   assert.deepEqual(mergePassiveModelsConfig(null, { agy: 'flash' }), { agy: 'flash' });

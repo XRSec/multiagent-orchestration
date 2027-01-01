@@ -126,16 +126,32 @@ export function buildBrokerHealthSnapshot(
   };
 }
 
-function collectLocalLiveSessionIds(deps: {
-  readonly sessionPool: Pick<RuntimePoolHealthView, 'listLiveDaemonSessionIds'>;
-  readonly managedHarnessManager?: Pick<ManagedHarnessManager, 'listManagedHarnesses'>;
-  readonly companionRunner?: Pick<BrokerCompanionSessionRunner, 'listLiveDaemonSessionIds'>;
-}): Set<string> {
+type ManagedHarnessRuntimeReader = Pick<ManagedHarnessManager, 'listManagedHarnesses'> & {
+  listRunningManagedHarnesses?: (conversationId?: string) => ReturnType<ManagedHarnessManager['listManagedHarnesses']>;
+};
+
+function readRunningManagedHarnesses(manager?: ManagedHarnessRuntimeReader) {
+  if (!manager) return [];
+  if (typeof manager.listRunningManagedHarnesses === 'function') {
+    return manager.listRunningManagedHarnesses();
+  }
+  return manager.listManagedHarnesses().filter((r) => r.status === 'running');
+}
+
+function collectLocalLiveSessionIds(
+  deps: {
+    readonly sessionPool: Pick<RuntimePoolHealthView, 'listLiveDaemonSessionIds'>;
+    readonly managedHarnessManager?: ManagedHarnessRuntimeReader;
+    readonly companionRunner?: Pick<BrokerCompanionSessionRunner, 'listLiveDaemonSessionIds'>;
+  },
+  runningManagedRuns?: ReturnType<ManagedHarnessManager['listManagedHarnesses']>,
+): Set<string> {
   const ids = new Set<string>(deps.sessionPool.listLiveDaemonSessionIds());
   for (const id of deps.companionRunner?.listLiveDaemonSessionIds() ?? []) {
     ids.add(id);
   }
-  for (const run of deps.managedHarnessManager?.listManagedHarnesses() ?? []) {
+  const running = runningManagedRuns ?? readRunningManagedHarnesses(deps.managedHarnessManager);
+  for (const run of running) {
     if (run.status === 'running' && run.daemonSessionId) {
       ids.add(run.daemonSessionId);
     }
@@ -190,16 +206,17 @@ export function buildDaemonHealthWithRuntime(
     readonly sessionPool: Pick<RuntimePoolHealthView, 'isBrokerBacked' | 'stateDir' | 'activeSessionCount' | 'listLiveDaemonSessionIds'> & {
       listActiveTurnSnapshots?: () => readonly unknown[];
     };
-    readonly managedHarnessManager?: Pick<ManagedHarnessManager, 'listManagedHarnesses'>;
+    readonly managedHarnessManager?: ManagedHarnessRuntimeReader;
     readonly companionRunner?: Pick<BrokerCompanionSessionRunner, 'listLiveDaemonSessionIds'>;
     readonly countActiveDispatchJobs?: () => number;
     readonly db?: { prepare: (sql: string) => { get: () => unknown } };
     readonly stateDir?: string;
   },
 ): DaemonHealthSnapshot {
-  const activeSessions = Math.max(baseHealth.activeSessions, collectLocalLiveSessionIds(deps).size);
+  const runningManaged = readRunningManagedHarnesses(deps.managedHarnessManager);
+  const activeSessions = Math.max(baseHealth.activeSessions, collectLocalLiveSessionIds(deps, runningManaged).size);
   const runningTurns = deps.sessionPool.listActiveTurnSnapshots?.().length ?? 0;
-  const activeManagedRuns = deps.managedHarnessManager?.listManagedHarnesses?.().filter((r) => r.status === 'running').length ?? 0;
+  const activeManagedRuns = runningManaged.length;
   const activeDispatchJobs = countActiveDispatchJobsSafe(deps);
   return enrichDaemonHealth(
     { ...baseHealth, activeSessions, runningTurns, activeManagedRuns, activeDispatchJobs },
@@ -256,7 +273,7 @@ async function waitForBrokerExit(stateDir: string, previousPid: number | null): 
 
 async function abortRunningManagedHarnesses(manager?: ManagedHarnessManager): Promise<void> {
   if (!manager) return;
-  for (const run of manager.listManagedHarnesses()) {
+  for (const run of readRunningManagedHarnesses(manager)) {
     if (run.status === 'running') {
       await manager.abortManagedHarness(run.runId).catch(() => {});
     }

@@ -42,6 +42,10 @@ describe('T173 detectToolOutputFailure', () => {
       true,
     );
     assert.equal(
+      detectToolOutputFailure('  Error: mbot_codemode execution timed out after 65000ms'),
+      true,
+    );
+    assert.equal(
       detectToolOutputFailure('  Error: codemode execution timed out after 65000ms'),
       true,
     );
@@ -92,10 +96,10 @@ describe('T173 AgyToolEventNormalizer post-bucket error upgrade', () => {
     const bucket = new McpToolResultBucket();
     bucket.record({
       serverName: 'mbot-runtime',
-      toolName: 'codemode',
+      toolName: 'mbot_codemode',
       args: { code: 'throw 1' },
       result: {
-        content: [{ type: 'text', text: 'Error: codemode execution timed out after 65000ms' }],
+        content: [{ type: 'text', text: 'Error: mbot_codemode execution timed out after 65000ms' }],
         isError: true,
       },
     });
@@ -110,8 +114,8 @@ describe('T173 AgyToolEventNormalizer post-bucket error upgrade', () => {
       status: 'running',
       rawInput: {
         ServerName: 'mbot-runtime',
-        ToolName: 'codemode',
-        Arguments: { code: 'throw 1', toolSummary: 'running codemode' },
+        ToolName: 'mbot_codemode',
+        Arguments: { code: 'throw 1', toolSummary: 'running mbot_codemode' },
       },
     });
     assert.equal(running.status, 'running');
@@ -122,7 +126,7 @@ describe('T173 AgyToolEventNormalizer post-bucket error upgrade', () => {
     });
     assert.equal(completed.status, 'failed');
     assert.deepEqual(completed.output, {
-      content: [{ type: 'text', text: 'Error: codemode execution timed out after 65000ms' }],
+      content: [{ type: 'text', text: 'Error: mbot_codemode execution timed out after 65000ms' }],
       isError: true,
     });
 

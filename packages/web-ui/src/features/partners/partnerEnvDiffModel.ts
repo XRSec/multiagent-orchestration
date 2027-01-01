@@ -142,6 +142,7 @@ function buildManifestModelSnapshot(detail: PartnerDetailRecord): string {
     defaultModel: m.defaultModel ?? null,
     defaultEffort: m.defaultEffort ?? null,
     ultracode: Boolean(m.ultracode),
+    fastMode: Boolean(m.fastMode),
     defaultPermissionMode: m.defaultPermissionMode ?? null,
     harnessModels: m.harnessModels ?? null,
     passiveModels: m.passiveModels ?? null,
@@ -276,6 +277,7 @@ function buildOptionalManifestExtras(m: PartnerDetailRecord['manifest']): Partia
   assignOptionalField(extras, 'defaultModel', m.defaultModel);
   assignOptionalField(extras, 'defaultEffort', m.defaultEffort);
   assignOptionalField(extras, 'ultracode', m.ultracode);
+  assignOptionalField(extras, 'fastMode', m.fastMode);
   assignOptionalField(extras, 'defaultPermissionMode', m.defaultPermissionMode);
   assignOptionalField(extras, 'mbotControlEnabled', m.mbotControlEnabled);
   assignOptionalField(extras, 'guideOnly', m.guideOnly);

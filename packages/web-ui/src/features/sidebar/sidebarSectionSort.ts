@@ -27,7 +27,7 @@ export interface SidebarSectionSortState {
   readonly groupSortBy: GroupChatSortBy;
 }
 
-export const DEFAULT_PARTNER_SORT_BY: PartnerSortBy = 'updated';
+export const DEFAULT_PARTNER_SORT_BY: PartnerSortBy = 'default';
 export const DEFAULT_GROUP_CHAT_SORT_BY: GroupChatSortBy = 'updated';
 
 export const PARTNER_SORT_OPTIONS: readonly { readonly value: PartnerSortBy; readonly label: string }[] = [

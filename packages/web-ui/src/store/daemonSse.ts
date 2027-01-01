@@ -7,26 +7,19 @@
 import type { DaemonApiClient } from '../api/daemonClient.ts';
 import { crossMarkImportedCandidates } from '../api/importNormalizers.ts';
 import { openAuthenticatedEventSource } from '../api/remoteServerTransport.ts';
-import type {
-  ActivePartnerTurn, ConversationRecord, DaemonStreamEnvelope, DaemonStreamPayload,
-  ImportScanResult, ManagedHarnessRunRecord, PendingPermissionsEventPayload,
-} from '../types/index.ts';
-import {
-  applyActiveTurnsSnapshot, applyPendingPermissionsSnapshot, applyStreamEnvelope,
-  sortConversationsDescending, type DaemonState,
-} from './daemonState.ts';
-import { applyManagedHarnessesSnapshot } from './managedHarnessState.ts';
+import type { ActivePartnerTurn, ConversationRecord, DaemonStreamEnvelope, DaemonStreamPayload, ImportScanResult, ManagedHarnessRunRecord, PendingPermissionsEventPayload } from '../types/index.ts';
+import { applyActiveTurnsSnapshot, applyPendingPermissionsSnapshot, applyStreamEnvelope, sortConversationsDescending, type DaemonState } from './daemonState.ts';
+import { applyManagedHarnessesSnapshot, coalesceManagedBatchEnvelopes, createDebouncedSseStorage, createManagedSseCommitThrottler } from './managedHarnessState.ts';
 import { createFocusTurnsSync } from './activeTurnsReconcile.ts';
-import {
-  BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS,
-  computeReconnectDelayMs, createReconnectCoordinator, toReconnectErrorMessage, unrefTimer, withTimeoutRace,
-} from './daemonReconnect.ts';
+import { BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS, computeReconnectDelayMs, createReconnectCoordinator, toReconnectErrorMessage, unrefTimer, withTimeoutRace } from './daemonReconnect.ts';
 import { createSseDeltaBatcher, type SseDeltaBatcher } from './sseDeltaBatcher.ts';
 import { applyForegroundReadForEnvelope, createForegroundReadLifecycle, isWindowForeground } from './conversationReadState.ts';
+import { normalizeSnapshotTurnsWithSeq } from './turnEventSeqGuard.ts';
 import { dispatchNotificationForStreamEnvelope, emitNotificationToast } from '../utils/notificationDispatcher.ts';
 import { createNotificationSessionTracker, type NotificationSessionTracker } from '../utils/notificationActivationGuard.ts';
 import { activateNotificationTarget } from '../utils/notificationNavigation.ts';
 import { readStoredSeq, writeStoredLastReadSeq, writeStoredSeq, writeStoredSettings } from './storage.ts';
+import { collectResolvedAskFromEnvelope, recordResolvedAskTicket, type ResolvedAskTicketInput } from '../features/chat/resolvedAskRegistry.ts';
 
 export { BOOTSTRAP_TIMEOUT_MS, PROBE_TIMEOUT_MS, RECONNECT_BACKOFF_MS, STUCK_CONNECTING_MS, computeReconnectDelayMs };
 
@@ -81,23 +74,9 @@ const markConnectingByConnectFn = new WeakMap<object, () => void>();
 const bootstrapTimeoutByConnectFn = new WeakMap<object, number>();
 const bootstrapGenByRt = new WeakMap<StoreRuntime, number>();
 
-function getBootstrapGen(rt: StoreRuntime): number {
-  return bootstrapGenByRt.get(rt) ?? 0;
-}
-
-function bumpBootstrapGen(rt: StoreRuntime): number {
-  const next = getBootstrapGen(rt) + 1;
-  bootstrapGenByRt.set(rt, next);
-  return next;
-}
-
-function parseJsonData<T>(raw: string): T | null {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
-}
+function getBootstrapGen(rt: StoreRuntime): number { return bootstrapGenByRt.get(rt) ?? 0; }
+function bumpBootstrapGen(rt: StoreRuntime): number { const next = getBootstrapGen(rt) + 1; bootstrapGenByRt.set(rt, next); return next; }
+function parseJsonData<T>(raw: string): T | null { try { return JSON.parse(raw) as T; } catch { return null; } }
 
 export function defaultEventSourceFactory(url: string): EventSourceLike {
   const source = new EventSource(url, { withCredentials: true });
@@ -119,6 +98,7 @@ function bindStreamListeners(
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
   batcher: SseDeltaBatcher,
   onActivity?: () => void,
+  enqueueEnvelope: (env: DaemonStreamEnvelope) => void = (env) => batcher.enqueue(env),
 ): void {
   es.addEventListener('heartbeat', () => { onActivity?.(); });
   es.addEventListener('pending_permissions', (event) => {
@@ -131,9 +111,10 @@ function bindStreamListeners(
   });
   es.addEventListener('active_turns', (event) => {
     onActivity?.();
-    const turns = parseJsonData<{ turns?: ActivePartnerTurn[] }>(event.data)?.turns;
-    if (Array.isArray(turns)) {
+    const parsed = parseJsonData<{ turns?: ActivePartnerTurn[]; snapshotSeq?: number }>(event.data);
+    if (Array.isArray(parsed?.turns)) {
       batcher.flush();
+      const turns = normalizeSnapshotTurnsWithSeq(parsed.turns, parsed.snapshotSeq);
       setState((prev) => applyActiveTurnsSnapshot(prev, turns));
     }
   });
@@ -149,8 +130,7 @@ function bindStreamListeners(
     es.addEventListener(eventName, (event) => {
       onActivity?.();
       const envelope = parseJsonData<DaemonStreamEnvelope>(event.data);
-      if (!envelope) return;
-      batcher.enqueue(envelope);
+      if (envelope) enqueueEnvelope(envelope);
     });
   }
 }
@@ -230,21 +210,13 @@ function applyRefreshedConversations(
 }
 
 function createMissingConversationRefresher(
-  getClient: () => DaemonApiClient,
-  getState: () => DaemonState,
-  setState: (updater: (prev: DaemonState) => DaemonState) => void,
-  options?: SseControllerOptions,
+  getClient: () => DaemonApiClient, getState: () => DaemonState,
+  setState: (updater: (prev: DaemonState) => DaemonState) => void, options?: SseControllerOptions,
 ) {
   const scheduleTimeout = options?.scheduleTimeout ?? ((fn, ms) => unrefTimer(globalThis.setTimeout(fn, ms)));
   const clearTimeoutFn = options?.clearTimeoutFn ?? ((id) => globalThis.clearTimeout(id));
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let inFlight = false;
-  let pendingAfterInFlight = false;
-  let disposed = false;
-
-  const clearTimer = (): void => {
-    if (timer !== null) { clearTimeoutFn(timer); timer = null; }
-  };
+  let timer: ReturnType<typeof setTimeout> | null = null, inFlight = false, pendingAfterInFlight = false, disposed = false;
+  const clearTimer = (): void => { if (timer !== null) { clearTimeoutFn(timer); timer = null; } };
   const runRefresh = async (): Promise<void> => {
     if (disposed || inFlight) return;
     inFlight = true;
@@ -259,36 +231,29 @@ function createMissingConversationRefresher(
   const schedule = (): void => {
     if (disposed) return;
     if (inFlight) { pendingAfterInFlight = true; return; }
-    if (timer !== null) return;
-    timer = scheduleTimeout(() => { timer = null; void runRefresh(); }, MISSING_CONVERSATION_REFRESH_DEBOUNCE_MS);
+    if (timer === null) timer = scheduleTimeout(() => { timer = null; void runRefresh(); }, MISSING_CONVERSATION_REFRESH_DEBOUNCE_MS);
   };
   return {
     activate: () => { disposed = false; },
     dispose: () => { disposed = true; pendingAfterInFlight = false; clearTimer(); },
-    onEnvelope: (envelope: DaemonStreamEnvelope) => {
-      if (extractMissingConversationId(envelope, getState().conversations)) schedule();
-    },
+    onEnvelope: (envelope: DaemonStreamEnvelope) => { if (extractMissingConversationId(envelope, getState().conversations)) schedule(); },
   };
 }
 
 function attachManagedEventSource(params: {
-  es: EventSourceLike;
-  setState: (updater: (prev: DaemonState) => DaemonState) => void;
-  watchdog: StreamWatchdog;
-  resetReconnect: () => void;
-  onError: () => void;
-  batcher: SseDeltaBatcher;
+  es: EventSourceLike; setState: (updater: (prev: DaemonState) => DaemonState) => void;
+  watchdog: StreamWatchdog; resetReconnect: () => void; onError: () => void; batcher: SseDeltaBatcher;
+  enqueueEnvelope?: (env: DaemonStreamEnvelope) => void;
 }): EventSourceLike {
   const { es } = params;
   params.watchdog.markConnect();
   params.setState((prev) => ({ ...prev, connectionStatus: 'connecting' }));
   es.onopen = () => {
-    params.watchdog.markActivity();
-    params.resetReconnect();
+    params.watchdog.markActivity(); params.resetReconnect();
     params.setState((prev) => ({ ...prev, connectionStatus: 'connected', lastError: null }));
   };
   es.onerror = params.onError;
-  bindStreamListeners(es, params.setState, params.batcher, params.watchdog.markActivity);
+  bindStreamListeners(es, params.setState, params.batcher, params.watchdog.markActivity, params.enqueueEnvelope);
   params.watchdog.start();
   return es;
 }
@@ -296,25 +261,29 @@ function attachManagedEventSource(params: {
 function createControllerDeltaBatcher(
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
   onEnvelope: (envelope: DaemonStreamEnvelope) => void,
+  storage: ReturnType<typeof createDebouncedSseStorage>,
   options?: SseControllerOptions,
 ): SseDeltaBatcher {
   const synchronous = Boolean(options?.disableDeltaBatching || (options?.scheduleTimeout && !options?.scheduleAnimationFrame));
   const isForeground = options?.isForeground ?? isWindowForeground;
-  return createSseDeltaBatcher((batch) => {
+  return createSseDeltaBatcher((rawBatch) => {
+    const batch = coalesceManagedBatchEnvelopes(rawBatch);
     let nextReadMap: Record<string, number> | null = null;
+    let seqWrite: { baseUrl: string; seq: number } | null = null;
+    const resolvedAsks: ResolvedAskTicketInput[] = [];
     setState((prev) => {
       let next = prev;
-      for (const env of batch) next = applyForegroundReadForEnvelope(applyStreamEnvelope(next, env), env, isForeground);
-      writeStoredSeq(next.daemonBaseUrl, next.latestSeq);
+      for (const env of batch) { collectResolvedAskFromEnvelope(env, next.permissionsByConv, resolvedAsks); next = applyForegroundReadForEnvelope(applyStreamEnvelope(next, env), env, isForeground); }
+      if (next.latestSeq !== prev.latestSeq) seqWrite = { baseUrl: next.daemonBaseUrl, seq: next.latestSeq };
       if (next.lastReadSeqByConv !== prev.lastReadSeqByConv) nextReadMap = next.lastReadSeqByConv;
       return next;
     });
-    if (nextReadMap) writeStoredLastReadSeq(nextReadMap);
+    for (const item of resolvedAsks) recordResolvedAskTicket(item);
+    if (seqWrite) storage.scheduleSeq((seqWrite as { baseUrl: string; seq: number }).baseUrl, (seqWrite as { baseUrl: string; seq: number }).seq);
+    if (nextReadMap) storage.scheduleLastRead(nextReadMap);
     for (const env of batch) onEnvelope(env);
   }, {
-    synchronous,
-    scheduleFrame: options?.scheduleAnimationFrame,
-    cancelFrame: options?.cancelAnimationFrame,
+    synchronous, scheduleFrame: options?.scheduleAnimationFrame, cancelFrame: options?.cancelAnimationFrame,
   });
 }
 
@@ -365,22 +334,40 @@ function dispatchSseNotification(
   });
 }
 
-export function createSseController(
+function createSseControllerInfra(
   getClient: () => DaemonApiClient, getState: () => DaemonState,
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
-  makeEventSource: (url: string) => EventSourceLike, options?: SseControllerOptions,
-): { connectSse: (afterSeq?: number) => void; disconnectSse: () => void; reconnectNow: () => Promise<void> } {
-  let eventSource: EventSourceLike | null = null, cancelPending: (() => void) | null = null;
+  connectSseRef: () => (afterSeq?: number) => void,
+  options?: SseControllerOptions,
+) {
+  const scheduleTimeout = options?.scheduleTimeout ?? ((fn, ms) => unrefTimer(globalThis.setTimeout(fn, ms)));
+  const clearTimeoutFn = options?.clearTimeoutFn ?? ((id) => globalThis.clearTimeout(id));
+  const storage = createDebouncedSseStorage({ synchronous: Boolean(options?.disableDeltaBatching), scheduleTimeout, clearTimeoutFn, writeSeq: writeStoredSeq, writeLastRead: writeStoredLastReadSeq });
   const notifTracker = createNotificationSessionTracker(getClient, getState);
   const missingConvRefresher = createMissingConversationRefresher(getClient, getState, setState, options);
   const focusSync = createFocusTurnsSync({ getClient, getState, setState });
   const fgRead = createForegroundReadLifecycle(getState, setState);
   const deltaBatcher = createControllerDeltaBatcher(setState, (env) => {
     missingConvRefresher.onEnvelope(env);
-    dispatchSseNotification(env, getClient, getState, setState, connectSse, notifTracker);
+    dispatchSseNotification(env, getClient, getState, setState, connectSseRef(), notifTracker);
     options?.onEnvelope?.(env);
-  }, options);
-  const closeCurrentStream = (): void => { cancelPending?.(); cancelPending = null; deltaBatcher.flush(); watchdog.stop(); eventSource = closeEventSourceSafely(eventSource); };
+  }, storage, options);
+  const managedThrottler = createManagedSseCommitThrottler({
+    throttleMs: options?.disableDeltaBatching ? 0 : 250, getState, scheduleTimeout, clearTimeoutFn,
+    onCommit: (env) => deltaBatcher.enqueue(env),
+  });
+  return { storage, notifTracker, missingConvRefresher, focusSync, fgRead, deltaBatcher, managedThrottler };
+}
+
+export function createSseController(
+  getClient: () => DaemonApiClient, getState: () => DaemonState,
+  setState: (updater: (prev: DaemonState) => DaemonState) => void,
+  makeEventSource: (url: string) => EventSourceLike, options?: SseControllerOptions,
+): { connectSse: (afterSeq?: number) => void; disconnectSse: () => void; reconnectNow: () => Promise<void> } {
+  let eventSource: EventSourceLike | null = null, cancelPending: (() => void) | null = null, unbindLifecycle: (() => void) | null = null;
+  const infra = createSseControllerInfra(getClient, getState, setState, () => connectSse, options);
+  const { storage, notifTracker, missingConvRefresher, focusSync, fgRead, deltaBatcher, managedThrottler } = infra;
+  const closeCurrentStream = (): void => { cancelPending?.(); cancelPending = null; managedThrottler.flush(); deltaBatcher.flush(); storage.flush(); watchdog.stop(); eventSource = closeEventSourceSafely(eventSource); };
   const onRecover = async () => {
     const rt = runtimeByConnectFn.get(connectSse);
     if (rt) await runBootstrap(rt, options?.bootstrapTimeoutMs); else connectSse(getState().latestSeq);
@@ -396,16 +383,19 @@ export function createSseController(
   const resolveGuardKey = (): object => runtimeByConnectFn.get(connectSse)?.getState ?? getState;
   const connectSse = (afterSeq?: number): void => {
     notifTracker.onConnect(resolveGuardKey()); fgRead.activate(); focusSync.activate(); reconnect.activate(); reconnect.reset(); reconnect.markConnecting(); missingConvRefresher.activate();
+    if (!unbindLifecycle) unbindLifecycle = storage.bindLifecycle();
     closeCurrentStream();
     cancelPending = startManagedStream({
       client: getClient(), afterSeq: afterSeq ?? getState().latestSeq, fallbackBaseUrl: getState().daemonBaseUrl, makeEventSource, setState,
-      watchdog, resetReconnect: reconnect.reset, onError: triggerStreamDrop, batcher: deltaBatcher, onAssigned: (es) => { cancelPending = null; eventSource = es; },
+      watchdog, resetReconnect: reconnect.reset, onError: triggerStreamDrop, batcher: deltaBatcher, enqueueEnvelope: (env) => managedThrottler.enqueue(env),
+      onAssigned: (es) => { cancelPending = null; eventSource = es; },
     });
   };
   registerControllerHooks(connectSse, reconnect, options?.bootstrapTimeoutMs);
   const reconnectNow = async (): Promise<void> => { fgRead.activate(); focusSync.activate(); missingConvRefresher.activate(); await reconnect.triggerNow(); };
   const disconnectSse = (): void => {
-    notifTracker.onDisconnect(resolveGuardKey()); closeCurrentStream(); fgRead.dispose(); reconnect.dispose(); focusSync.dispose(); missingConvRefresher.dispose();
+    notifTracker.onDisconnect(resolveGuardKey()); closeCurrentStream(); managedThrottler.dispose(); storage.dispose(); unbindLifecycle?.(); unbindLifecycle = null;
+    fgRead.dispose(); reconnect.dispose(); focusSync.dispose(); missingConvRefresher.dispose();
     const rt = runtimeByConnectFn.get(connectSse) ?? runtimeByDisconnectFn.get(disconnectSse);
     if (rt) bumpBootstrapGen(rt);
   };
@@ -432,13 +422,13 @@ async function hydrateSettingsNonFatal(rt: StoreRuntime, isStale: () => boolean)
   if (tasks.length > 0) await Promise.all(tasks);
 }
 
-function resolveBootstrapCursor(baseUrl: string, healthLatestSeq: number): number {
-  const stored = readStoredSeq(baseUrl);
-  if (healthLatestSeq < stored) {
+function resolveBootstrapCursor(baseUrl: string, healthLatestSeq: number, stateLatestSeq = 0): { cursor: number; regressed: boolean } {
+  const known = Math.max(readStoredSeq(baseUrl), stateLatestSeq);
+  if (healthLatestSeq < known) {
     writeStoredSeq(baseUrl, 0);
-    return 0;
+    return { cursor: 0, regressed: true };
   }
-  return stored;
+  return { cursor: known, regressed: false };
 }
 
 function pickSelectedConversationId(currentId: string | null, sorted: readonly ConversationRecord[]): string | null {
@@ -449,7 +439,7 @@ async function executeBootstrapSequence(rt: StoreRuntime, isStale: () => boolean
   const client = rt.getClient();
   const health = await client.getHealth();
   if (isStale()) return;
-  const cursor = resolveBootstrapCursor(rt.getState().daemonBaseUrl, health.latestSeq);
+  const { cursor, regressed } = resolveBootstrapCursor(rt.getState().daemonBaseUrl, health.latestSeq, rt.getState().latestSeq);
   const [partners, conversations, pendingPermissions, routines] = await Promise.all([
     client.listPartners(), client.listConversations(), client.listPendingPermissions(), client.listRoutines(),
   ]);
@@ -459,12 +449,13 @@ async function executeBootstrapSequence(rt: StoreRuntime, isStale: () => boolean
   const sorted = sortConversationsDescending(conversations);
   const selectedId = pickSelectedConversationId(rt.getState().activeConversationId, sorted);
   rt.setState((prev) => applyPendingPermissionsSnapshot({
-    ...prev, health, latestSeq: cursor, partners, conversations: sorted, routines, activeConversationId: selectedId,
+    ...prev, health, latestSeq: regressed ? 0 : Math.max(prev.latestSeq, cursor), ...(regressed ? { activeTurnsByScope: {} } : {}),
+    partners, conversations: sorted, routines, activeConversationId: selectedId,
     importScan: prev.importScan ? crossMarkImportedCandidates(prev.importScan, sorted) : null,
   }, pendingPermissions));
   if (selectedId) await rt.loadConversationScope(selectedId);
   if (isStale()) return;
-  rt.connectSse(cursor);
+  rt.connectSse(regressed ? 0 : Math.max(cursor, rt.getState().latestSeq));
   void rt.refreshImportScan().catch(() => null);
 }
 

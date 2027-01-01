@@ -256,6 +256,7 @@ export interface HeroSubmissionSpecInput {
   readonly modelOverride: string | null;
   readonly effortLevel: EffortLevel;
   readonly ultracode: boolean;
+  readonly fastMode?: boolean;
 }
 
 export interface HeroSubmissionSpec {
@@ -264,6 +265,7 @@ export interface HeroSubmissionSpec {
   readonly modelOverride: string | null;
   readonly effortLevel: EffortLevel;
   readonly ultracode: boolean;
+  readonly fastMode?: boolean;
 }
 
 /** Resolves effective engine, member harnesses, and optional modelOverride unified on MBot + custom partners. */
@@ -283,6 +285,7 @@ export function resolveHeroSubmissionSpec(input: HeroSubmissionSpecInput): HeroS
     modelOverride: cleanModel,
     effortLevel: input.effortLevel,
     ultracode: activeEngine === 'claude-code' ? Boolean(input.ultracode) : false,
+    ...(input.fastMode !== undefined ? { fastMode: activeEngine === 'claude-code' ? Boolean(input.fastMode) : false } : {}),
   };
 }
 

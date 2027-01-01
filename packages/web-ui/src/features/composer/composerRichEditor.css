@@ -89,6 +89,20 @@
   background-color: var(--bg-chip);
   color: var(--text-primary);
 }
+.mbot-inline-chip--quote {
+  max-width: min(320px, 68vw);
+  padding: 0 5px 0 2px;
+  margin: 0 5px 0 0;
+  border-color: transparent;
+  border-radius: var(--radius-keycap);
+  background-color: transparent;
+  color: var(--status-info);
+  font-size: 14px;
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+}
+.mbot-inline-chip--quote:hover { background-color: var(--status-info-soft); }
+.mbot-inline-chip__quote-mark { font-family: Georgia, serif; font-size: 16px; line-height: 1; font-weight: var(--weight-bold); flex-shrink: 0; }
 
 .mbot-inline-chip--selected {
   border-color: var(--focus-ring);

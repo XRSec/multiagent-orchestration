@@ -4,11 +4,11 @@
  * Exports/Usage: Export BlackboardCoordinator, BlackboardCoordinatorOptions, and PreTurnPerceptionWithBrief from './blackboard-coordinator.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../blackboard/*, and ../db/sqlite-store.ts.
  */
-import { normalizeThreadId, threadScopeKey } from '../blackboard/thread-scope-helpers.ts';
+import { matchesCompanionScopeKey, normalizeThreadId, threadScopeKey } from '../blackboard/thread-scope-helpers.ts';
 import type { PartnerOrchestrationHub } from '@multiagent/agent-bridge';
 import type { HarnessId, SessionRole, TurnUsageMetrics } from '@multiagent/agent-bridge/contracts';
 import {
-  BLACKBOARD_HIGH_WATERMARK, PartnerMemoryStore, appendScopedPartnerMemoryTail, assembleBlackboardOutboundPrompt, buildToolFootprintDigest,
+  BLACKBOARD_HIGH_WATERMARK, PartnerMemoryStore, assembleBlackboardOutboundPrompt, buildToolFootprintDigest,
   compactAndLearn, distillPreTurnIntent, persistBeat2RichEntries,
   recordPostTurnEntry, shouldBypassL0Perception, type CompactAndLearnResult,
   type GroupAffairsStore, type GroupBlackboardStore, type PerceptionPartnerInfo, type PreTurnPerceptionResult,
@@ -21,17 +21,17 @@ import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
 import { CompanionSessionStore } from '../blackboard/companion-session-store.ts';
 import { buildConversationCompanionSnapshot } from '../blackboard/companion-snapshot.ts';
 import { EpochStore, type SessionEpochRecord } from '../blackboard/epoch-store.ts';
-import { formatEpochHandoffPrompt, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
+import { formatEpochHandoffPrompt, type EpochHandoffMeta, type EpochHandoffPacket } from '../blackboard/handoff-packet.ts';
 import type { BlackboardDigestRecord, BlackboardPageResult } from '../blackboard/types.ts';
 import type {
   ChatMessageRecord, ConversationBlackboardSnapshot, ConversationCompanionSnapshot,
-  ConversationRecord, CreateBlackboardDigestInput, DispatchJobRecord, PatchBlackboardDigestInput, SenderKind,
+  ConversationRecord, CreateBlackboardDigestInput, DispatchJobRecord, ManagedHarnessRunRecord, PatchBlackboardDigestInput, SenderKind,
 } from '../contracts.ts';
 import { buildScopeKey, type DaemonSqliteStore } from '../db/sqlite-store.ts';
 import {
   HARNESS_SWITCH_DRAIN_TIMEOUT_MS, applyMainDigestPatches, awaitWithFailOpenTimeout, buildConversationBlackboardSnapshot, buildCoordinatorHandoffPacket,
   buildCreateDigestPatch, buildMutateDigestPatch, collectActiveAffairHints, collectActiveGroupDigestHints, extractTouchedFiles,
-  mirrorSourceSessionTurnToParentGroup, recordDeterministicTurnEntry, resolveCoordinatorRosterBlock, runBeat1WithAsyncBackfill,
+  finalizeCoordinatorOutboundPrompt, mirrorSourceSessionTurnToParentGroup, recordDeterministicTurnEntry, resolveCoordinatorRosterBlock, runBeat1WithAsyncBackfill,
 } from './blackboard-coordinator-helpers.ts';
 import {
   commitEpochHandoffClaim, emitEpochRolloverNotice, preparePreTurnEpochAndHandoff, releaseEpochHandoffClaim,
@@ -62,10 +62,12 @@ export interface BlackboardCoordinatorOptions {
   readonly stateDir?: string;
   readonly getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
   readonly getDispatchJobs?: (conversationId: string) => readonly DispatchJobRecord[];
+  readonly getManagedRuns?: (conversationId: string) => readonly ManagedHarnessRunRecord[];
   readonly getActiveTurns?: (conversationId: string) => readonly GroupRosterActiveTurn[];
   readonly appendChatMessage: (input: {
     conversationId: string; threadId?: string | null; senderKind: SenderKind; senderId: string;
     content: string; mentions?: string[]; clientMsgId?: string; turnId?: string; meta?: Record<string, unknown>;
+    beforeMessageId?: string;
   }) => { message: ChatMessageRecord; deduplicated: boolean };
 }
 
@@ -74,6 +76,14 @@ export interface PreTurnPerceptionWithBrief extends PreTurnPerceptionResult {
 }
 
 const SLASH_COMPACT_LEARN_RE = /^\/(?:compact|learn)(?:\s|$)/i;
+const SKIP_DETERMINISTIC_ORIGINS = new Set<string>(['routine', 'system', 'companion']);
+
+function shouldSkipBlackboardTurnEntry(conv: ConversationRecord | undefined): boolean {
+  const meta = conv?.meta;
+  if (!meta) return false;
+  if (meta.ephemeral === true) return true;
+  return typeof meta.origin === 'string' && SKIP_DETERMINISTIC_ORIGINS.has(meta.origin);
+}
 
 export class BlackboardCoordinator {
   readonly #store: DaemonSqliteStore;
@@ -90,6 +100,7 @@ export class BlackboardCoordinator {
   readonly #stateDir?: string;
   readonly #getPartnerDelegates?: (partnerId: string) => readonly string[] | undefined;
   #getDispatchJobs?: BlackboardCoordinatorOptions['getDispatchJobs'];
+  #getManagedRuns?: BlackboardCoordinatorOptions['getManagedRuns'];
   readonly #getActiveTurns?: BlackboardCoordinatorOptions['getActiveTurns'];
   readonly #rosterFingerprints = new Map<string, string>();
   readonly #appendChatMessage: BlackboardCoordinatorOptions['appendChatMessage'];
@@ -116,7 +127,7 @@ export class BlackboardCoordinator {
     this.#harnessSwitchDrainTimeoutMs = options.harnessSwitchDrainTimeoutMs ?? HARNESS_SWITCH_DRAIN_TIMEOUT_MS;
     this.#stateDir = options.stateDir;
     this.#getPartnerDelegates = options.getPartnerDelegates;
-    this.#getDispatchJobs = options.getDispatchJobs; this.#getActiveTurns = options.getActiveTurns;
+    this.#getDispatchJobs = options.getDispatchJobs; this.#getManagedRuns = options.getManagedRuns; this.#getActiveTurns = options.getActiveTurns;
     this.#appendChatMessage = options.appendChatMessage;
   }
 
@@ -126,6 +137,7 @@ export class BlackboardCoordinator {
   setAffairsStore(affairsStore?: GroupAffairsStore): void { this.#affairsStore = affairsStore; }
   setWorkflowStore(workflowStore?: GroupWorkflowStore): void { this.#workflowStore = workflowStore; }
   setDispatchJobsProvider(provider?: BlackboardCoordinatorOptions['getDispatchJobs']): void { this.#getDispatchJobs = provider; }
+  setManagedRunsProvider(provider?: BlackboardCoordinatorOptions['getManagedRuns']): void { this.#getManagedRuns = provider; }
   isCompactOrLearnCommand(content: string): boolean { return SLASH_COMPACT_LEARN_RE.test(content.trim()); }
 
   recordManagedHarnessFootprint(conversationId: string, touchedFiles: readonly string[], threadId?: string | null): void {
@@ -164,7 +176,7 @@ export class BlackboardCoordinator {
       for (const m of conv.members) {
         const active = this.#epochStore.getActiveEpoch(conversationId, m.partnerId, threadId);
         if (active) {
-          const packet = this.buildHandoffPacket(conversationId, active.epochNo + 1, threadId);
+          const packet = this.buildHandoffPacket(conversationId, active.epochNo + 1, threadId, { reason: 'compact_epoch_bump' });
           const endSeq = this.getLatestEntrySeq(conversationId, threadId);
           this.#epochStore.rotateEpoch({ conversationId, threadId, partnerId: m.partnerId, endEntrySeq: endSeq, handoffPacketJson: JSON.stringify(packet) });
         }
@@ -224,7 +236,9 @@ export class BlackboardCoordinator {
   }): Promise<{ previousEpoch: SessionEpochRecord; nextEpoch: SessionEpochRecord; packet: EpochHandoffPacket }> {
     await awaitWithFailOpenTimeout(this.awaitPendingRollovers(input.conversationId), this.#harnessSwitchDrainTimeoutMs);
     const previousEpoch = this.#epochStore.ensureActiveEpoch(input.conversationId, input.partnerId, 0, input.previousHarness, input.threadId);
-    const packet = this.buildHandoffPacket(input.conversationId, previousEpoch.epochNo + 1, input.threadId);
+    const packet = this.buildHandoffPacket(input.conversationId, previousEpoch.epochNo + 1, input.threadId, {
+      reason: input.reason ?? 'harness_switch', fromHarness: input.previousHarness, toHarness: input.nextHarness,
+    });
     const endEntrySeq = this.getLatestEntrySeq(input.conversationId, input.threadId);
     const nextEpoch = this.#epochStore.rotateEpoch({
       conversationId: input.conversationId, threadId: input.threadId, partnerId: input.partnerId, endEntrySeq,
@@ -248,7 +262,7 @@ export class BlackboardCoordinator {
       claimedHandoffTokens: this.#claimedHandoffTokens, notifiedRolloverKeys: this.#notifiedRolloverKeys,
       rolloverTokens: limits.hardRolloverTokens, idleRolloverMinTokens: limits.idleRolloverMinTokens,
       hotLeaseIdleMs: this.#rollover.leasePolicy?.hotLeaseIdleMs, appendChatMessage: this.#appendChatMessage,
-      buildHandoffPacket: (epochNo) => this.buildHandoffPacket(input.conversationId, epochNo, input.threadId),
+      buildHandoffPacket: (epochNo, meta) => this.buildHandoffPacket(input.conversationId, epochNo, input.threadId, meta, input.nowMs),
       getLatestEntrySeq: () => this.getLatestEntrySeq(input.conversationId, input.threadId),
     }, input);
     const assembled = assembleBlackboardOutboundPrompt({
@@ -261,7 +275,7 @@ export class BlackboardCoordinator {
       sinceMs: prep.sinceMs,
       resolveRosterBlock: (mode) => resolveCoordinatorRosterBlock({ store: this.#store, conversationId: input.conversationId, threadId: input.threadId, partnerId: input.partnerId, mode, fingerprints: this.#rosterFingerprints, getPartnerDelegates: this.#getPartnerDelegates, getDispatchJobs: this.#getDispatchJobs, getActiveTurns: this.#getActiveTurns }),
     });
-    const prompt = appendScopedPartnerMemoryTail({ prompt: assembled.prompt, store: this.#store, memoryStore: this.#partnerMemoryStore, conversationId: input.conversationId, partnerId: input.partnerId });
+    const prompt = finalizeCoordinatorOutboundPrompt({ prompt: assembled.prompt, store: this.#store, memoryStore: this.#partnerMemoryStore, conversationId: input.conversationId, partnerId: input.partnerId });
     return { prompt, forceFresh: prep.forceFresh, mode: assembled.mode, handoffInjected: Boolean(prep.handoffPrompt && assembled.mode === 'snapshot'), epochId: prep.activeEpoch.id, ...(prep.handoffClaimToken ? { handoffClaimToken: prep.handoffClaimToken } : {}) };
   }
 
@@ -291,7 +305,9 @@ export class BlackboardCoordinator {
     const distillMode = this.#blackboard.getConversationDistillMode(input.conversationId);
     const sessionRole = this.#getSessionRole?.(input.conversationId, input.partnerId) ?? 'primary';
     const allowDistill = shouldDistillConversation(sessionRole, distillMode);
-    if (!allowDistill || !this.#companionDistiller || input.suppressedNoReply) {
+    if (shouldSkipBlackboardTurnEntry(conv)) {
+      this.drainManagedHarnessFootprint(threadScopeKey(input.conversationId, input.threadId));
+    } else if (!allowDistill || !this.#companionDistiller || input.suppressedNoReply) {
       recordDeterministicTurnEntry({
         blackboard: this.#blackboard, conversationId: input.conversationId, threadId: input.threadId, partnerId: input.partnerId,
         settled: input.settled, managedFiles: this.drainManagedHarnessFootprint(threadScopeKey(input.conversationId, input.threadId)),
@@ -337,6 +353,8 @@ export class BlackboardCoordinator {
     },
     rawBytes: number, touchedFiles: readonly string[], pendingUserText: string | undefined, payload: Beat2DistilledPayload,
   ): void {
+    const conv = this.#store.getConversation(input.conversationId);
+    if (!conv || conv.trashedAt !== null) return;
     const cwd = payload.cwd ?? input.cwd ?? null;
     const rawMessageId = input.settled?.turnId ?? null;
     if (this.#affairsStore) {
@@ -383,7 +401,7 @@ export class BlackboardCoordinator {
     }
     if (effectiveTokens >= limits.softPrewarmTokens && !epoch.handoffPacketJson) {
       this.enqueueBackgroundWork(conversationId, async () => {
-        const packet = this.buildHandoffPacket(conversationId, epoch.epochNo + 1, threadId);
+        const packet = this.buildHandoffPacket(conversationId, epoch.epochNo + 1, threadId, { reason: 'token_watermark' });
         this.#epochStore.savePrewarmedHandoff(epoch.id, JSON.stringify(packet));
       });
     }
@@ -407,7 +425,7 @@ export class BlackboardCoordinator {
     const activeNow = this.#epochStore.getActiveEpoch(conversationId, partnerId, threadId);
     if (!activeNow || activeNow.id !== epoch.id) return;
     const previousTokens = Math.max(activeNow.contextTokens, epoch.contextTokens);
-    const packetJson = JSON.stringify(this.buildHandoffPacket(conversationId, activeNow.epochNo + 1, threadId));
+    const packetJson = JSON.stringify(this.buildHandoffPacket(conversationId, activeNow.epochNo + 1, threadId, { reason: 'token_watermark' }));
     const endEntrySeq = this.getLatestEntrySeq(conversationId, threadId);
     const nextEpoch = this.#epochStore.rotateEpoch({ conversationId, threadId, partnerId, endEntrySeq, handoffPacketJson: packetJson });
     const currentGroupEpoch = this.#blackboard.getGroupLeaseEpoch(conversationId, threadId);
@@ -420,51 +438,31 @@ export class BlackboardCoordinator {
     }
   }
 
-  private buildHandoffPacket(conversationId: string, epochNo: number, threadId?: string | null): EpochHandoffPacket {
+  private buildHandoffPacket(conversationId: string, epochNo: number, threadId?: string | null, handoffMeta?: EpochHandoffMeta, nowMs?: number): EpochHandoffPacket {
     return buildCoordinatorHandoffPacket({
-      blackboard: this.#blackboard, affairsStore: this.#affairsStore, workflowStore: this.#workflowStore, conversationId, threadId, epochNo,
+      blackboard: this.#blackboard, affairsStore: this.#affairsStore, workflowStore: this.#workflowStore,
+      conversationId, threadId, epochNo, handoffMeta, nowMs, managedRuns: this.#getManagedRuns?.(conversationId),
     });
   }
   private getLatestEntrySeq(conversationId: string, threadId?: string | null): number {
-    const latest = this.#blackboard.listEntries(conversationId, { threadId, limit: 1, order: 'desc' });
-    return latest[0]?.entrySeq ?? 0;
+    return this.#blackboard.listEntries(conversationId, { threadId, limit: 1, order: 'desc' })[0]?.entrySeq ?? 0;
   }
-
   private buildPeerIndexHint(cwd: string, excludeConversationId: string): string | undefined {
     const peers = this.#blackboard.queryPeerActivityIndex({ cwd, excludeConversationId, limit: 5 });
-    if (peers.length === 0) return undefined;
-    return peers.map((p) => `${p.partnerId}@${p.conversationTitle}: ${p.fact ?? p.summary}`).join(' | ');
+    return peers.length === 0 ? undefined : peers.map((p) => `${p.partnerId}@${p.conversationTitle}: ${p.fact ?? p.summary}`).join(' | ');
   }
-
-  getConversationBlackboard(conversationId: string): ConversationBlackboardSnapshot {
-    this.requireConversation(conversationId);
-    return buildConversationBlackboardSnapshot(this.#blackboard, conversationId);
+  getConversationBlackboard(conversationId: string): ConversationBlackboardSnapshot { this.requireConversation(conversationId); return buildConversationBlackboardSnapshot(this.#blackboard, conversationId); }
+  getConversationCompanionSnapshot(conversationId: string): ConversationCompanionSnapshot { const conv = this.requireConversation(conversationId); return buildConversationCompanionSnapshot({ conversationId, trashed: conv.trashedAt !== null, blackboard: this.#blackboard, sessionStore: this.#companionSessionStore }); }
+  async clearConversation(conversationId: string): Promise<void> {
+    for (const key of [...this.#pendingTurnUserTexts.keys()]) if (matchesCompanionScopeKey(key, conversationId)) this.#pendingTurnUserTexts.delete(key);
+    for (const key of [...this.#managedFootprints.keys()]) if (matchesCompanionScopeKey(key, conversationId)) this.#managedFootprints.delete(key);
+    for (const key of [...this.#rosterFingerprints.keys()]) if (key.startsWith(`${conversationId}::`)) this.#rosterFingerprints.delete(key);
+    await this.#companionDistiller?.closeConversation(conversationId);
   }
-
-  getConversationCompanionSnapshot(conversationId: string): ConversationCompanionSnapshot {
-    this.requireConversation(conversationId);
-    return buildConversationCompanionSnapshot({ conversationId, blackboard: this.#blackboard, sessionStore: this.#companionSessionStore });
-  }
-
-  pageBlackboardEntries(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): BlackboardPageResult {
-    this.requireConversation(input.conversationId);
-    return this.#blackboard.pageEntries(input.conversationId, input);
-  }
-
-  createBlackboardDigest(input: CreateBlackboardDigestInput): BlackboardDigestRecord[] {
-    this.requireConversation(input.conversationId);
-    return this.#blackboard.applyDigestPatches(input.conversationId, [buildCreateDigestPatch(input)]);
-  }
-
-  patchBlackboardDigest(input: PatchBlackboardDigestInput): BlackboardDigestRecord[] {
-    this.requireConversation(input.conversationId);
-    return this.#blackboard.applyDigestPatches(input.conversationId, [buildMutateDigestPatch(input)]);
-  }
-
-  compactConversationBlackboard(conversationId: string, options?: { force?: boolean }): Promise<CompactAndLearnResult> {
-    this.requireConversation(conversationId);
-    return this.#compactBoard(conversationId, options?.force ?? true);
-  }
+  pageBlackboardEntries(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): BlackboardPageResult { this.requireConversation(input.conversationId); return this.#blackboard.pageEntries(input.conversationId, input); }
+  createBlackboardDigest(input: CreateBlackboardDigestInput): BlackboardDigestRecord[] { this.requireConversation(input.conversationId); return this.#blackboard.applyDigestPatches(input.conversationId, [buildCreateDigestPatch(input)]); }
+  patchBlackboardDigest(input: PatchBlackboardDigestInput): BlackboardDigestRecord[] { this.requireConversation(input.conversationId); return this.#blackboard.applyDigestPatches(input.conversationId, [buildMutateDigestPatch(input)]); }
+  compactConversationBlackboard(conversationId: string, options?: { force?: boolean }): Promise<CompactAndLearnResult> { this.requireConversation(conversationId); return this.#compactBoard(conversationId, options?.force ?? true); }
 
   #compactBoard(conversationId: string, force?: boolean, threadId?: string | null): Promise<CompactAndLearnResult> {
     const protectedEntrySeqs = this.#affairsStore?.getActiveProtectedEntrySeqs(conversationId);

@@ -378,7 +378,7 @@ describe('GroupBlackboardStore, L0 Perception & compact + learn', () => {
           id: 1,
           method: 'tools/call',
           params: {
-            name: 'codemode',
+            name: 'mbot_codemode',
             arguments: {
               code: `
                 const patched = await tools.board_digest_patch({

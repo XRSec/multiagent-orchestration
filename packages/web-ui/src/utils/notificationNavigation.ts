@@ -49,13 +49,17 @@ export interface NotificationNavigationWindowLike {
   dispatchEvent?: (event: Event) => boolean;
 }
 
+export type SplitNotificationSelector = (conversationId: string) => void;
+let splitNotificationSelector: SplitNotificationSelector | null = null;
+export function registerSplitNotificationSelector(selector: SplitNotificationSelector | null): () => void {
+  splitNotificationSelector = selector;
+  return () => { if (splitNotificationSelector === selector) splitNotificationSelector = null; };
+}
+
 export interface NotificationNavigationDeps {
-  readonly store: NotificationNavigationStore;
-  readonly win?: NotificationNavigationWindowLike | null;
-  readonly onToast?: (toast: NotificationNavigationToast) => void;
-  readonly guardKey?: object;
-  readonly expectedSession?: NotificationDispatchSession;
-  readonly getSessionEpoch?: () => number;
+  readonly store: NotificationNavigationStore; readonly win?: NotificationNavigationWindowLike | null;
+  readonly onToast?: (toast: NotificationNavigationToast) => void; readonly guardKey?: object;
+  readonly expectedSession?: NotificationDispatchSession; readonly getSessionEpoch?: () => number;
 }
 
 interface BufferedScopeHydration {
@@ -64,9 +68,7 @@ interface BufferedScopeHydration {
 
 function resolveDefaultWindow(win?: NotificationNavigationWindowLike | null): NotificationNavigationWindowLike | undefined {
   if (win !== undefined) return win ?? undefined;
-  return typeof globalThis.window === 'object' && globalThis.window !== null
-    ? (globalThis.window as unknown as NotificationNavigationWindowLike)
-    : undefined;
+  return typeof globalThis.window === 'object' && globalThis.window !== null ? (globalThis.window as unknown as NotificationNavigationWindowLike) : undefined;
 }
 
 function emitInaccessibleFeedback(onToast: NotificationNavigationDeps['onToast'], detail?: string): void {
@@ -487,7 +489,9 @@ export async function activateNotificationTarget(
   });
   try {
     const client = deps.store.getClient?.();
-    return client ? await activateWithClient(client, target, deps, win, guard) : await activateWithoutClient(target, deps, win, guard);
+    const ok = client ? await activateWithClient(client, target, deps, win, guard) : await activateWithoutClient(target, deps, win, guard);
+    if (ok) splitNotificationSelector?.(target.convId);
+    return ok;
   } finally {
     guard.finish();
   }

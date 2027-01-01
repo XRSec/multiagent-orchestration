@@ -4,62 +4,29 @@
  * Exports/Usage: Export AgySubagentTracker and extractParentToolCallId from './agy-subagent-tracker.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly TS), ../contracts.ts, ./agy-session-helpers.ts, ./subagent-tracker-utils.ts.
  */
-import type {
-  NormalizedToolCall,
-  SubagentChildToolCall,
-  SubagentTrajectory,
-} from '../contracts.ts';
+import type { NormalizedToolCall, SubagentChildToolCall, SubagentTrajectory } from '../contracts.ts';
+import { toReplayPayload, type DistributiveEventPayload, type ToolNotificationNormalizer } from './agy-session-helpers.ts';
 import {
-  toReplayPayload,
-  type DistributiveEventPayload,
-  type ToolNotificationNormalizer,
-} from './agy-session-helpers.ts';
-import {
-  AGY_SUBAGENT_TOOLS,
-  MAX_SUBAGENT_DEPTH,
-  cloneRootCall,
-  computeSubagentDurationMs,
-  detectAgySubagentSeed,
-  extractSendMessageFields,
-  extractSubagentSessionHint,
-  extractTextContent,
-  hasFinalSubagentOutput,
-  isSendMessageTool,
-  parseCliJsonOutput,
-  readNonEmptyString,
-  truncateSubagentText,
-  withRedirectOutputPath,
+  MAX_SUBAGENT_DEPTH, cloneRootCall, computeSubagentDurationMs, detectAgySubagentSeed,
+  extractSendMessageFields, extractSubagentSessionHint, extractTextContent, hasFinalSubagentOutput,
+  isSendMessageTool, parseCliJsonOutput, readNonEmptyString, truncateSubagentText, withRedirectOutputPath,
   type AgySubagentSeedResult,
 } from './subagent-tracker-utils.ts';
 
 interface TrackedAgyNode {
-  readonly toolCallId: string;
-  readonly anchorToolCallId: string;
-  readonly subagent: SubagentTrajectory;
-  readonly depth: number;
-  readonly childCalls: Map<string, SubagentChildToolCall>;
-  childSessionId?: string;
-  activeSegmentStartedAt?: string;
-  accumulatedDurationMs: number;
-  lastChildActivityAt?: string;
+  readonly toolCallId: string; readonly anchorToolCallId: string; readonly subagent: SubagentTrajectory;
+  readonly depth: number; readonly childCalls: Map<string, SubagentChildToolCall>;
+  childSessionId?: string; activeSegmentStartedAt?: string; accumulatedDurationMs: number; lastChildActivityAt?: string;
 }
 
-export function extractParentToolCallId(
-  raw: Record<string, unknown>,
-  update: Record<string, unknown>,
-): string | undefined {
-  return (
-    readNonEmptyString(update.parentToolCallId) ??
-    readNonEmptyString(raw.parentToolCallId) ??
-    readNonEmptyString(update.parent_tool_use_id) ??
-    readNonEmptyString(raw.parent_tool_use_id)
-  );
+export function extractParentToolCallId(raw: Record<string, unknown>, update: Record<string, unknown>): string | undefined {
+  return readNonEmptyString(update.parentToolCallId) ?? readNonEmptyString(raw.parentToolCallId)
+    ?? readNonEmptyString(update.parent_tool_use_id) ?? readNonEmptyString(raw.parent_tool_use_id);
 }
 
 function finalizeNodeDuration(node: TrackedAgyNode, endAt: string): void {
   const segmentStart = node.activeSegmentStartedAt ?? node.subagent.startedAt;
-  const segmentMs = computeSubagentDurationMs(segmentStart, endAt) ?? 0;
-  const totalMs = Math.max(0, node.accumulatedDurationMs + segmentMs);
+  const totalMs = Math.max(0, node.accumulatedDurationMs + (computeSubagentDurationMs(segmentStart, endAt) ?? 0));
   node.accumulatedDurationMs = totalMs;
   node.activeSegmentStartedAt = undefined;
   if (segmentStart || node.accumulatedDurationMs > 0) node.subagent.durationMs = totalMs;
@@ -71,27 +38,26 @@ function pickBoundedEndTime(node: TrackedAgyNode, now: string): string {
   const nowMs = Date.parse(now);
   const startStr = node.activeSegmentStartedAt ?? node.subagent.startedAt;
   const startMs = startStr ? Date.parse(startStr) : Number.NEGATIVE_INFINITY;
-  if (Number.isFinite(activityMs) && Number.isFinite(nowMs) && activityMs <= nowMs && activityMs >= startMs) {
-    return node.lastChildActivityAt;
-  }
-  return now;
+  return Number.isFinite(activityMs) && Number.isFinite(nowMs) && activityMs <= nowMs && activityMs >= startMs
+    ? node.lastChildActivityAt : now;
 }
 
-function finalizeAgySubagent(
-  node: TrackedAgyNode,
-  status: NormalizedToolCall['status'],
-  rawOutput: unknown,
-  now: string,
-): void {
+function finalizeAgySubagent(node: TrackedAgyNode, status: NormalizedToolCall['status'], rawOutput: unknown, now: string): void {
   const { subagent } = node;
   const jsonMeta = parseCliJsonOutput(rawOutput);
   if (jsonMeta?.agentId && !subagent.agentId) subagent.agentId = jsonMeta.agentId;
   subagent.status = status === 'failed' || jsonMeta?.isError ? 'failed' : 'completed';
   subagent.completedAt = now;
   finalizeNodeDuration(node, now);
-  const plainText = extractTextContent(rawOutput);
-  const out = jsonMeta?.finalOutput ?? (subagent.finalOutput || plainText || subagent.textBuffer);
+  const out = jsonMeta?.finalOutput ?? (subagent.finalOutput || extractTextContent(rawOutput) || subagent.textBuffer);
   if (out) subagent.finalOutput = truncateSubagentText(out);
+}
+
+const MAX_SETTLED_TOOL_CALLS = 2_000;
+const ACP_PLAN_TOOL_CALL_ID = 'acp:plan';
+
+function isTerminalStatus(status: NormalizedToolCall['status'] | undefined): status is 'completed' | 'failed' {
+  return status === 'completed' || status === 'failed';
 }
 
 export class AgySubagentTracker {
@@ -99,8 +65,25 @@ export class AgySubagentTracker {
   readonly #nodes = new Map<string, TrackedAgyNode>();
   readonly #childToOwner = new Map<string, TrackedAgyNode>();
   readonly #sessionToNode = new Map<string, TrackedAgyNode>();
+  readonly #settledToolCalls = new Map<string, 'completed' | 'failed'>();
   readonly #activeOrder: string[] = [];
+  readonly #maxSettledCalls: number;
   #externalSessionId?: string;
+
+  constructor(options?: { maxSettledCalls?: number }) {
+    this.#maxSettledCalls = Math.max(1, options?.maxSettledCalls ?? MAX_SETTLED_TOOL_CALLS);
+  }
+
+  markSettled(toolCallId: string, status: 'completed' | 'failed'): void {
+    if (!toolCallId || toolCallId === ACP_PLAN_TOOL_CALL_ID) return;
+    this.#settledToolCalls.delete(toolCallId);
+    this.#settledToolCalls.set(toolCallId, status);
+    while (this.#settledToolCalls.size > this.#maxSettledCalls) {
+      const oldest = this.#settledToolCalls.keys().next().value;
+      if (oldest === undefined) break;
+      this.#settledToolCalls.delete(oldest);
+    }
+  }
 
   processNotification(input: {
     raw: Record<string, unknown>;
@@ -119,7 +102,8 @@ export class AgySubagentTracker {
     const payload = toReplayPayload(input.update, input.allowedServerNames, input.normalizeToolFrame);
     if (!payload) return undefined;
     if (payload.kind !== 'tool_call' && payload.kind !== 'tool_call_update') return payload;
-    return { ...payload, call: this.#onRootToolEvent(payload.call, input.now) } as DistributiveEventPayload;
+    const updatedCall = this.#onRootToolEvent(payload.call, input.now);
+    return updatedCall ? ({ ...payload, call: updatedCall } as DistributiveEventPayload) : undefined;
   }
 
   #routeChildNotification(
@@ -149,6 +133,7 @@ export class AgySubagentTracker {
       const endAt = pickBoundedEndTime(node, now);
       finalizeAgySubagent(node, terminalStatus, undefined, endAt);
       this.#setOwnedCallStatus(node, terminalStatus);
+      this.markSettled(node.toolCallId, terminalStatus);
       settledAnchors.add(node.anchorToolCallId);
     }
     const settled: NormalizedToolCall[] = [];
@@ -169,17 +154,10 @@ export class AgySubagentTracker {
     if (childCall) childCall.status = status;
   }
 
-  #isAsyncDispatchAck(
-    toolName: string,
-    call: NormalizedToolCall,
-    subagent: SubagentTrajectory,
-  ): boolean {
-    return (
-      call.status === 'completed' &&
-      subagent.harness === 'agy' &&
-      AGY_SUBAGENT_TOOLS.has(toolName.trim().toLowerCase()) &&
-      !hasFinalSubagentOutput(subagent, call.output)
-    );
+  #isAsyncDispatchAck(toolName: string, call: NormalizedToolCall, subagent: SubagentTrajectory): boolean {
+    const lower = toolName.trim().toLowerCase();
+    const isSubagentTool = lower === 'invoke_subagent' || lower === 'spawn_agent' || lower === 'agent' || lower === 'task';
+    return call.status === 'completed' && subagent.harness === 'agy' && isSubagentTool && !hasFinalSubagentOutput(subagent, call.output);
   }
 
   #settleSubagentCall(
@@ -219,6 +197,9 @@ export class AgySubagentTracker {
   }
 
   #reactivateNode(node: TrackedAgyNode, now: string): void {
+    this.#settledToolCalls.delete(node.toolCallId);
+    const root = this.#rootCalls.get(node.anchorToolCallId);
+    if (root && node.toolCallId === node.anchorToolCallId) root.status = 'running';
     node.subagent.status = 'running';
     delete node.subagent.completedAt;
     node.activeSegmentStartedAt = now;
@@ -235,27 +216,40 @@ export class AgySubagentTracker {
     if (target && target.subagent.status === 'completed') this.#reactivateNode(target, now);
   }
 
-  #onRootToolEvent(call: NormalizedToolCall, now: string): NormalizedToolCall {
+  #onRootToolEvent(call: NormalizedToolCall, now: string): NormalizedToolCall | undefined {
+    const isTrackableId = call.toolCallId !== ACP_PLAN_TOOL_CALL_ID;
+    const settledStatus = isTrackableId ? this.#settledToolCalls.get(call.toolCallId) : undefined;
+    if (settledStatus) {
+      this.markSettled(call.toolCallId, settledStatus);
+      return undefined;
+    }
     if (isSendMessageTool(call.toolName)) {
       this.#handleRootSendMessage(call, now);
+      if (isTrackableId && isTerminalStatus(call.status)) this.markSettled(call.toolCallId, call.status);
       return call;
     }
     const existing = this.#rootCalls.get(call.toolCallId);
     if (!existing) {
       const seedResult = detectAgySubagentSeed(call, now, 1);
-      if (!seedResult) return call;
+      if (!seedResult) {
+        if (isTrackableId && isTerminalStatus(call.status)) this.markSettled(call.toolCallId, call.status);
+        return call;
+      }
       const args = withRedirectOutputPath(call.arguments, seedResult.redirectOutputPath);
       const tracked: NormalizedToolCall = { ...call, arguments: args, subagent: seedResult.subagent };
       this.#rootCalls.set(call.toolCallId, tracked);
       const node = this.#registerNode(call.toolCallId, call.toolCallId, seedResult.subagent, 1, seedResult.subagent.agentId, now);
       this.#settleSubagentCall(node, tracked, call, now);
+      if (isTrackableId && isTerminalStatus(node.subagent.status)) this.markSettled(call.toolCallId, node.subagent.status);
       return cloneRootCall(tracked);
     }
+    if (isTerminalStatus(existing.status)) return undefined;
     existing.status = call.status;
     if (Object.keys(call.arguments).length > 0) existing.arguments = { ...existing.arguments, ...call.arguments };
     if (call.output !== undefined) existing.output = call.output;
     const node = this.#nodes.get(call.toolCallId);
     if (existing.subagent && node) this.#settleSubagentCall(node, existing, call, now);
+    if (isTrackableId && isTerminalStatus(existing.status)) this.markSettled(call.toolCallId, existing.status);
     return cloneRootCall(existing);
   }
 
@@ -283,8 +277,7 @@ export class AgySubagentTracker {
       return true;
     }
     if (payload.kind === 'tool_call' || payload.kind === 'tool_call_update') {
-      this.#applyChildToolCall(node, payload.call, now);
-      return true;
+      return this.#applyChildToolCall(node, payload.call, now);
     }
     return false;
   }
@@ -305,20 +298,13 @@ export class AgySubagentTracker {
     return root ? cloneRootCall(root) : undefined;
   }
 
-  #createChildCallRecord(
-    call: NormalizedToolCall,
-    nestedResult?: AgySubagentSeedResult,
-    outText?: string,
-  ): SubagentChildToolCall {
+  #createChildCallRecord(call: NormalizedToolCall, nestedResult?: AgySubagentSeedResult, outText?: string): SubagentChildToolCall {
     return {
-      toolCallId: call.toolCallId,
-      canonicalName: call.canonicalName,
-      kind: call.kind,
-      ...(call.serverName ? { serverName: call.serverName } : {}),
-      toolName: call.toolName,
+      toolCallId: call.toolCallId, canonicalName: call.canonicalName, kind: call.kind,
+      ...(call.serverName ? { serverName: call.serverName } : {}), toolName: call.toolName,
+      ...(call.summary ? { summary: call.summary } : {}),
       arguments: withRedirectOutputPath(call.arguments, nestedResult?.redirectOutputPath),
-      status: call.status,
-      ...(outText !== undefined ? { output: outText } : {}),
+      status: call.status, ...(outText !== undefined ? { output: outText } : {}),
       ...(nestedResult ? { subagent: nestedResult.subagent } : {}),
     };
   }
@@ -367,6 +353,7 @@ export class AgySubagentTracker {
     finalizeNodeDuration(node, now);
     this.#setOwnedCallStatus(node, 'completed');
     this.#deactivateNode(node.toolCallId);
+    this.markSettled(node.toolCallId, 'completed');
   }
 
   #createChildToolCall(node: TrackedAgyNode, call: NormalizedToolCall, outText: string | undefined, now: string): void {
@@ -390,26 +377,36 @@ export class AgySubagentTracker {
     call: NormalizedToolCall,
     outText: string | undefined,
     now: string,
-  ): void {
+  ): boolean {
+    const nestedNode = this.#nodes.get(existing.toolCallId);
+    if (isTerminalStatus(existing.status) && (!nestedNode || isTerminalStatus(nestedNode.subagent.status))) {
+      return false;
+    }
     existing.status = call.status;
+    if (call.summary) existing.summary = call.summary;
     if (Object.keys(call.arguments).length > 0) existing.arguments = { ...existing.arguments, ...call.arguments };
     if (outText !== undefined) existing.output = outText;
-    const nestedNode = this.#nodes.get(existing.toolCallId);
     if (existing.subagent && nestedNode) {
       this.#settleSubagentCall(nestedNode, existing, call, now);
     } else if (isSendMessageTool(existing.toolName)) {
       this.#handleChildSendMessage(node, existing.arguments, call, now);
     }
+    return true;
   }
 
-  #applyChildToolCall(node: TrackedAgyNode, call: NormalizedToolCall, now: string): void {
+  #applyChildToolCall(node: TrackedAgyNode, call: NormalizedToolCall, now: string): boolean {
+    const settledStatus = call.toolCallId !== ACP_PLAN_TOOL_CALL_ID ? this.#settledToolCalls.get(call.toolCallId) : undefined;
+    if (settledStatus) {
+      this.markSettled(call.toolCallId, settledStatus);
+      return false;
+    }
     const existing = node.childCalls.get(call.toolCallId);
     const outText = call.output !== undefined ? truncateSubagentText(extractTextContent(call.output)) : undefined;
     if (!existing) {
       this.#createChildToolCall(node, call, outText, now);
-      return;
+      return true;
     }
-    this.#updateChildToolCall(node, existing, call, outText, now);
+    return this.#updateChildToolCall(node, existing, call, outText, now);
   }
 
   #registerNode(

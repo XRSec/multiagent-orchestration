@@ -31,6 +31,7 @@ import {
   findFallbackPermissions, shouldExposeInspectProcess,
 } from './scopeStreamModel.ts';
 import { buildMergedTimeline, filterQueuedDmMessages } from './timelineMerge.ts';
+import { assignManagedRunsToOwners } from './managedSubagentOwnership.ts';
 import { computeUnreadDividerState } from './chatUnreadDivider.ts';
 import { isSuppressedPartnerMessage } from './trajectoryModel.ts';
 import { useChatVirtualizer } from './useChatVirtualizer.ts';
@@ -51,10 +52,21 @@ const EMPTY_REPLY_COUNTS: Readonly<Record<string, number>> = {};
 
 function useConversationThreadReplyCounts(conversationId: string, normalizedThreadId: string | null): Readonly<Record<string, number>> {
   const cacheRef = useRef<Readonly<Record<string, number>>>(EMPTY_REPLY_COUNTS);
+  const lastThreadsRef = useRef<unknown>(undefined);
+  const lastMsgsRef = useRef<unknown>(undefined);
   const getSnapshot = (): Readonly<Record<string, number>> => {
     if (normalizedThreadId !== null) return EMPTY_REPLY_COUNTS;
     const st = daemonStore.getState();
-    const next = computeThreadReplyCounts(conversationId, st.threadsByConv[conversationId], st.messagesByScope);
+    const threads = st.threadsByConv[conversationId];
+    if (!threads || threads.length === 0) {
+      lastThreadsRef.current = threads;
+      cacheRef.current = EMPTY_REPLY_COUNTS;
+      return EMPTY_REPLY_COUNTS;
+    }
+    if (threads === lastThreadsRef.current && st.messagesByScope === lastMsgsRef.current) return cacheRef.current;
+    lastThreadsRef.current = threads;
+    lastMsgsRef.current = st.messagesByScope;
+    const next = computeThreadReplyCounts(conversationId, threads, st.messagesByScope);
     if (Object.keys(next).length === 0) { cacheRef.current = EMPTY_REPLY_COUNTS; return EMPTY_REPLY_COUNTS; }
     if (areReplyCountsEqual(cacheRef.current, next)) return cacheRef.current;
     cacheRef.current = next;
@@ -72,6 +84,7 @@ interface ScopeStreamViewModel {
   loadingOlder: boolean;
   partners: readonly RegisteredPartnerRecord[];
   partnerNames: Record<string, string>;
+  partnerMetaById: Readonly<Record<string, { readonly avatar?: string | null; readonly avatarColor?: RegisteredPartnerRecord['avatarColor'] }>>;
   visibleMessages: ChatMessageRecord[];
   activeTurns: ActivePartnerTurn[];
   scopePermissions: PermissionTicketRecord[];
@@ -100,8 +113,21 @@ function useScopeStoreSlices(conversationId: string, scopeKey: string) {
   const partners = useDaemonStore((s) => s.partners);
   const permissions = useDaemonStore((s) => s.permissionsByConv[conversationId]);
   const handoffs = useDaemonStore((s) => s.handoffsByConv[conversationId]);
+  const managedRuns = useDaemonStore((s) => s.managedHarnessesByConv[conversationId]);
   const lastReadSeq = useDaemonStore((s) => s.lastReadSeqByConv[conversationId] ?? 0);
-  return { messages, queuedItems, groupWakes, activeTurnsMap, hasMoreOlder, loadingOlder, threads, partners, permissions, handoffs, lastReadSeq };
+  return { messages, queuedItems, groupWakes, activeTurnsMap, hasMoreOlder, loadingOlder, threads, partners, permissions, handoffs, managedRuns, lastReadSeq };
+}
+
+function usePartnerLookupMaps(partners: readonly RegisteredPartnerRecord[]) {
+  const partnerNames = useMemo(
+    () => Object.fromEntries(partners.map((p) => [p.partnerId, getPartnerDisplayName(p.partnerId, partners)])),
+    [partners],
+  );
+  const partnerMetaById = useMemo(
+    () => Object.fromEntries(partners.map((p) => [p.partnerId, { avatar: p.avatar, avatarColor: p.avatarColor }])),
+    [partners],
+  );
+  return { partnerNames, partnerMetaById };
 }
 
 function useScopeStreamModel(conversationId: string, normalizedThreadId: string | null, hasExtraFooter: boolean): ScopeStreamViewModel {
@@ -111,37 +137,34 @@ function useScopeStreamModel(conversationId: string, normalizedThreadId: string 
   const pendingClientMsgIds = usePendingClientMsgIds(scopeKey);
   const expandedLiveTurnIds = useSyncExternalStore(subscribeLiveTurnProcess, getExpandedLiveTurnIdsSnapshot, getExpandedLiveTurnIdsSnapshot);
   const threadReplyCounts = useConversationThreadReplyCounts(conversationId, normalizedThreadId);
-
-  const partnerNames = useMemo(() => Object.fromEntries(slices.partners.map((p) => [p.partnerId, getPartnerDisplayName(p.partnerId, slices.partners)])), [slices.partners]);
+  const { partnerNames, partnerMetaById } = usePartnerLookupMaps(slices.partners);
   const threadByRootId = useMemo(() => new Map((slices.threads ?? []).map((t) => [t.threadRootId, t])), [slices.threads]);
   const visibleMessages = useMemo(
     () => filterQueuedDmMessages(slices.messages.filter((m) => !isSuppressedPartnerMessage(m)), slices.queuedItems, flags.isGroupChat, slices.groupWakes, pendingClientMsgIds),
     [slices.messages, slices.queuedItems, flags.isGroupChat, slices.groupWakes, pendingClientMsgIds],
   );
   const activeTurns = useMemo(() => filterScopeActiveTurns(slices.activeTurnsMap), [slices.activeTurnsMap]);
+  const scopeManagedRuns = useMemo(() => (slices.managedRuns ?? []).filter((r) => (r.parentThreadId ?? null) === normalizedThreadId), [slices.managedRuns, normalizedThreadId]);
+  const managedOwnership = useMemo(() => assignManagedRunsToOwners(scopeManagedRuns, visibleMessages, activeTurns), [scopeManagedRuns, visibleMessages, activeTurns]);
   const timelineEntries = useMemo(() => buildMergedTimeline(visibleMessages, activeTurns), [visibleMessages, activeTurns]);
   const scopePermissions = useMemo(() => (slices.permissions ?? []).filter((t) => t.status === 'pending' && (t.threadId ?? null) === normalizedThreadId), [slices.permissions, normalizedThreadId]);
   const scopeHandoffs = useMemo(() => (slices.handoffs ?? []).filter((h) => (h.threadId ?? null) === normalizedThreadId), [slices.handoffs, normalizedThreadId]);
   const fallbackPermissions = useMemo(() => findFallbackPermissions(scopePermissions, activeTurns), [scopePermissions, activeTurns]);
   const hasReadAnchor = normalizedThreadId === null && slices.lastReadSeq > 0 && visibleMessages.some((m) => m.streamSeq <= slices.lastReadSeq);
-  const unreadInfo = useMemo(
-    () => computeUnreadDividerState(visibleMessages, hasReadAnchor ? slices.lastReadSeq : 0, false),
-    [visibleMessages, hasReadAnchor, slices.lastReadSeq],
-  );
+  const unreadInfo = useMemo(() => computeUnreadDividerState(visibleMessages, hasReadAnchor ? slices.lastReadSeq : 0, false), [visibleMessages, hasReadAnchor, slices.lastReadSeq]);
   const hasContent = [visibleMessages.length, activeTurns.length, scopeHandoffs.length, fallbackPermissions.length].some((n) => n > 0);
   const virtualRows = useMemo(
     () => buildChatVirtualRows({
       conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts,
       unreadDividerMsgId: unreadInfo.firstUnreadId, hasHandoffs: scopeHandoffs.length > 0, fallbackPermissions, hasExtraFooter, expandedLiveTurnIds,
+      managedRunsByMessageId: managedOwnership.byMessageId, managedRunsByTurnId: managedOwnership.byTurnId,
     }),
-    [conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts, unreadInfo.firstUnreadId, scopeHandoffs.length, fallbackPermissions, hasExtraFooter, expandedLiveTurnIds],
+    [conversationId, normalizedThreadId, hasContent, timelineEntries, threadByRootId, threadReplyCounts, unreadInfo.firstUnreadId, scopeHandoffs.length, fallbackPermissions, hasExtraFooter, expandedLiveTurnIds, managedOwnership],
   );
   return {
     scopeKey, ...flags, hasMoreOlder: slices.hasMoreOlder, loadingOlder: slices.loadingOlder, partners: slices.partners,
-    partnerNames, visibleMessages, activeTurns, scopePermissions, scopeHandoffs, virtualRows,
-    unreadDividerLabel: unreadInfo.dividerLabel,
-    unreadJumpLabel: unreadInfo.jumpLabel,
-    showUnreadJumpPill: unreadInfo.showJumpToBottom,
+    partnerNames, partnerMetaById, visibleMessages, activeTurns, scopePermissions, scopeHandoffs, virtualRows,
+    unreadDividerLabel: unreadInfo.dividerLabel, unreadJumpLabel: unreadInfo.jumpLabel, showUnreadJumpPill: unreadInfo.showJumpToBottom,
   };
 }
 
@@ -179,42 +202,62 @@ function usePendingDeepLinkTargets(conversationId: string, normalizedThreadId: s
   };
 }
 
-function scrollToDeepLinkMessage(container: HTMLDivElement | null, msgId: string): void {
-  if (!container) return;
+const MAX_DEEP_LINK_SCROLL_FRAMES = 4;
+
+function scrollToDeepLinkMessage(container: HTMLDivElement | null, msgId: string): boolean {
+  if (!container || container.clientHeight <= 0) return false;
   const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(msgId) : msgId;
   const targetEl = container.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`);
-  if (targetEl && typeof targetEl.scrollIntoView === 'function') targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (!targetEl) return false;
+  if (typeof targetEl.scrollIntoView === 'function') targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return true;
 }
 
-function useDeepLinkMessageHighlight(params: {
-  pendingMatchId: string | null;
-  virtualRows: readonly ChatVirtualRow[];
-  scrollRef: RefObject<HTMLDivElement | null>;
-  scrollToIndex: (index: number, align?: 'start' | 'center' | 'end') => void;
-  pauseStickToBottom: () => void;
+const isVisibleStreamEl = (el: HTMLDivElement | null): el is HTMLDivElement => Boolean(el && el.clientHeight > 0);
+const scheduleStreamRaf = (cb: () => void): number | null =>
+  typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(cb) : null;
+const cancelStreamRaf = (id: number | null): void => {
+  if (id !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(id);
+};
+
+export function useDeepLinkMessageHighlight(params: {
+  pendingMatchId: string | null; virtualRows: readonly ChatVirtualRow[]; scrollRef: RefObject<HTMLDivElement | null>;
+  scrollToIndex: (index: number, align?: 'start' | 'center' | 'end') => void; pauseStickToBottom: () => void;
 }): string | null {
   const { pendingMatchId, virtualRows, scrollRef, scrollToIndex, pauseStickToBottom } = params;
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const focusTargetRow = useCallback((msgId: string): void => {
+    pauseStickToBottom();
+    const rowIdx = findVirtualRowIndexByMessageId(virtualRows, msgId);
+    if (rowIdx >= 0) scrollToIndex(rowIdx, 'center');
+    setHighlightedMsgId(msgId);
+  }, [pauseStickToBottom, scrollToIndex, virtualRows]);
 
   useEffect(() => {
-    if (!pendingMatchId) return;
-    pauseStickToBottom();
-    const rowIdx = findVirtualRowIndexByMessageId(virtualRows, pendingMatchId);
-    if (rowIdx >= 0) scrollToIndex(rowIdx, 'center');
-    const raf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
-      ? window.requestAnimationFrame(() => scrollToDeepLinkMessage(scrollRef.current, pendingMatchId))
-      : null;
-    setHighlightedMsgId(pendingMatchId);
-    clearPendingMessageTarget(pendingMatchId);
-    return () => { if (raf !== null) window.cancelAnimationFrame(raf); };
-  }, [pendingMatchId, pauseStickToBottom, scrollRef, scrollToIndex, virtualRows]);
+    if (!pendingMatchId) return undefined;
+    let cancelled = false, rafId: number | null = null, attempt = 0;
+    const scheduleNext = (cb: () => void): boolean => {
+      if (attempt >= MAX_DEEP_LINK_SCROLL_FRAMES) return false;
+      attempt += 1; rafId = scheduleStreamRaf(cb); return rafId !== null;
+    };
+    const runLocateStep = (): void => {
+      if (cancelled) return;
+      const container = scrollRef.current;
+      if (!isVisibleStreamEl(container)) { scheduleNext(runLocateStep); return; }
+      focusTargetRow(pendingMatchId);
+      if (scrollToDeepLinkMessage(container, pendingMatchId) || !scheduleNext(runLocateStep)) clearPendingMessageTarget(pendingMatchId);
+    };
+    if (isVisibleStreamEl(scrollRef.current)) focusTargetRow(pendingMatchId);
+    rafId = scheduleStreamRaf(runLocateStep);
+    if (rafId === null) runLocateStep();
+    return () => { cancelled = true; cancelStreamRaf(rafId); };
+  }, [pendingMatchId, focusTargetRow, scrollRef]);
 
   useEffect(() => {
     if (!highlightedMsgId) return;
     const timer = window.setTimeout(() => setHighlightedMsgId((prev) => (prev === highlightedMsgId ? null : prev)), 2200);
     return () => window.clearTimeout(timer);
   }, [highlightedMsgId]);
-
   return highlightedMsgId;
 }
 
@@ -250,26 +293,15 @@ function useProcessInspectionHandler(conversationId: string, normalizedThreadId:
 }
 
 function VirtualRowsViewport(props: {
-  vm: ScopeStreamViewModel;
-  conversationId: string;
-  normalizedThreadId: string | null;
-  compact: boolean;
-  emptyText: string;
-  highlightedMsgId: string | null;
-  range: { startIndex: number; endIndex: number; paddingTop: number; paddingBottom: number };
-  measureRowRef: (node: HTMLDivElement | null) => void;
-  onInspectProcess?: (message: ChatMessageRecord) => void;
-  renderExtraFooter?: (conversationId: string) => ReactNode;
+  vm: ScopeStreamViewModel; conversationId: string; normalizedThreadId: string | null; compact: boolean; emptyText: string;
+  highlightedMsgId: string | null; range: { startIndex: number; endIndex: number; paddingTop: number; paddingBottom: number };
+  measureRowRef: (node: HTMLDivElement | null) => void; onInspectProcess?: (message: ChatMessageRecord) => void; renderExtraFooter?: (conversationId: string) => ReactNode;
 }) {
   const { t } = useTranslation('chat');
   const { vm, conversationId, normalizedThreadId, compact, emptyText, highlightedMsgId, range, measureRowRef, onInspectProcess, renderExtraFooter } = props;
   const visibleSlice = range.endIndex >= range.startIndex ? vm.virtualRows.slice(range.startIndex, range.endIndex + 1) : [];
   return (
-    <div
-      className="mbot-chat-stream__virtual-list"
-      style={{ paddingTop: range.paddingTop, paddingBottom: range.paddingBottom }}
-      data-virtual-total-rows={vm.virtualRows.length}
-    >
+    <div className="mbot-chat-stream__virtual-list" style={{ paddingTop: range.paddingTop, paddingBottom: range.paddingBottom }} data-virtual-total-rows={vm.virtualRows.length}>
       {visibleSlice.map((row, offset) => (
         <div key={row.key} ref={measureRowRef} data-virtual-index={range.startIndex + offset} className={getVirtualRowClassName(row)}>
           {row.kind === 'unread_divider' ? (
@@ -282,7 +314,8 @@ function VirtualRowsViewport(props: {
             <ChatVirtualRowView
               row={row} conversationId={conversationId} normalizedThreadId={normalizedThreadId} compact={compact}
               emptyText={emptyText} isDedicatedPartner={vm.isDedicatedPartner} highlightedMsgId={highlightedMsgId}
-              partnerNames={vm.partnerNames} scopePermissions={vm.scopePermissions} scopeHandoffs={vm.scopeHandoffs}
+              partnerNames={vm.partnerNames} partnerMetaById={vm.partnerMetaById}
+              scopePermissions={vm.scopePermissions} scopeHandoffs={vm.scopeHandoffs}
               onInspectProcess={onInspectProcess} renderExtraFooter={renderExtraFooter}
             />
           )}
@@ -322,12 +355,7 @@ function ScrollToBottomButton({ visible, compact, jumpLabel, onClick }: {
   );
 }
 
-function useScopeStreamWiring(
-  conversationId: string,
-  normalizedThreadId: string | null,
-  hasExtraFooter: boolean,
-  suppressSearchScroll: boolean,
-) {
+function useScopeStreamWiring(conversationId: string, normalizedThreadId: string | null, hasExtraFooter: boolean, suppressSearchScroll: boolean) {
   const vm = useScopeStreamModel(conversationId, normalizedThreadId, hasExtraFooter);
   const firstMessageId = vm.visibleMessages[0]?.id ?? null;
   const { pendingMatchId, pendingProcessMsg } = usePendingDeepLinkTargets(conversationId, normalizedThreadId, vm.visibleMessages);
@@ -337,16 +365,16 @@ function useScopeStreamWiring(
     firstMessageId, suppressAutoScroll: pendingMatchId !== null || suppressSearchScroll, deps: [vm.virtualRows.length, vm.scopeKey],
   });
   const virtualizer = useChatVirtualizer({
-    scopeKey: vm.scopeKey, rows: vm.virtualRows, scrollRef: pagination.scrollRef, gapPx: 0, overscan: 8,
+    scopeKey: vm.scopeKey, rows: vm.virtualRows, scrollRef: pagination.scrollRef, gapPx: 0, overscan: 6,
     isStickToBottom: pagination.isStickToBottom, compensateScrollTop: pagination.compensateScrollTop, scrollToOffset: pagination.scrollToOffset,
   });
+  const firstRowKey = vm.virtualRows[0]?.key ?? '';
+  const lastRowKey = vm.virtualRows[vm.virtualRows.length - 1]?.key ?? '';
   useLayoutEffect(pagination.syncAfterVirtualRange, [
-    pagination.syncAfterVirtualRange, virtualizer.range.startIndex, virtualizer.range.endIndex, virtualizer.range.paddingTop, virtualizer.range.totalHeight,
+    pagination.syncAfterVirtualRange, vm.scopeKey, vm.virtualRows.length, firstRowKey, lastRowKey,
+    vm.loadingOlder, virtualizer.range.startIndex, virtualizer.range.endIndex, virtualizer.range.paddingTop,
   ]);
-  const highlightedMsgId = useDeepLinkMessageHighlight({
-    pendingMatchId, virtualRows: vm.virtualRows, scrollRef: pagination.scrollRef,
-    scrollToIndex: virtualizer.scrollToIndex, pauseStickToBottom: pagination.pauseStickToBottom,
-  });
+  const highlightedMsgId = useDeepLinkMessageHighlight({ pendingMatchId, virtualRows: vm.virtualRows, scrollRef: pagination.scrollRef, scrollToIndex: virtualizer.scrollToIndex, pauseStickToBottom: pagination.pauseStickToBottom });
   return { vm, pagination, virtualizer, handleInspectProcess, highlightedMsgId };
 }
 

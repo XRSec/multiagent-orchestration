@@ -29,6 +29,7 @@ import {
 } from './agy-account-allocation.ts';
 import { buildUpsertedAccountRecord, isPlaceholderAgyLabel, verifyAccountAgyTokenViaAcp } from './agy-account-import.ts';
 import { buildUsageProbeAccountPatch, probeAgyUsage, type AgyUsageProbeResult } from './agy-account-usage.ts';
+import { extractAgyTokenEmailCaseInsensitive, resolveActiveAgyTokenFile, type AgyCredentialSlot } from './agy-credential-slot.ts';
 import {
   buildAgyAccountAcpIsolation,
   buildAgyAccountCliEnv,
@@ -137,7 +138,7 @@ export class AgyAccountPool {
       },
       { setDefault: true },
     );
-    this.#store.setAgyUseImportedTokenFile(true);
+    this.#store.setAgyUseImportedTokenFile(false);
     fs.mkdirSync(path.dirname(markerPath), { recursive: true, mode: 0o700 });
     fs.writeFileSync(markerPath, `${now}\n`, { encoding: 'utf8', mode: 0o600 });
   }
@@ -145,11 +146,11 @@ export class AgyAccountPool {
   private backfillMissingAccountEmails(): void {
     for (const acc of this.#store.listAgyAccounts()) {
       if (acc.email) continue;
-      const paths = resolveAccountAgyAuthPaths(this.#stateDir, acc.id);
-      if (!fs.existsSync(paths.tokenPath)) continue;
+      const resolved = resolveActiveAgyTokenFile(path.dirname(resolveAccountAgyAuthPaths(this.#stateDir, acc.id).tokenPath));
+      if (!resolved.exists) continue;
       try {
-        const raw = JSON.parse(fs.readFileSync(paths.tokenPath, 'utf8')) as { id_token_email?: unknown; email?: unknown };
-        const email = typeof (raw.id_token_email ?? raw.email) === 'string' ? String(raw.id_token_email ?? raw.email).trim() : '';
+        const raw = JSON.parse(fs.readFileSync(resolved.tokenPath, 'utf8')) as Record<string, unknown>;
+        const email = extractAgyTokenEmailCaseInsensitive(raw) || (typeof raw.email === 'string' ? raw.email.trim() : '');
         if (!email) continue;
         const nextLabel = isPlaceholderAgyLabel(acc.label) ? email : acc.label;
         this.#store.upsertAgyAccount({ ...acc, email, label: nextLabel, updatedAt: new Date().toISOString() });
@@ -372,7 +373,7 @@ export class AgyAccountPool {
 
   upsertImportedAccount(
     input: { token: StoredAntigravityToken; label?: string | null; emailOverride?: string | null; subscriptionTier?: string | null; accountId?: string },
-    options?: { setDefault?: boolean; skipWrite?: boolean },
+    options?: { setDefault?: boolean; skipWrite?: boolean; slot?: AgyCredentialSlot },
   ): { account: AntigravityAccountSummary; action: 'created' | 'updated'; paths: AgyAccountAuthPaths } {
     this.ensureMigrated();
     const email = input.emailOverride?.trim() || input.token.id_token_email?.trim() || null;
@@ -381,10 +382,10 @@ export class AgyAccountPool {
     const existing = this.#store.findAgyAccountByFingerprint(fingerprint);
     const id = existing?.id ?? input.accountId ?? `agy-${randomUUID().slice(0, 8)}`;
     const paths = resolveAccountAgyAuthPaths(this.#stateDir, id);
-    if (!options?.skipWrite) writeAccountAgyTokenAtomic(paths, normalizedToken);
+    if (!options?.skipWrite) writeAccountAgyTokenAtomic(paths, normalizedToken, options?.slot);
     const record = buildUpsertedAccountRecord(input, existing, id, email, fingerprint);
     const cfg = this.#store.upsertAgyAccount(record, { setDefault: options?.setDefault });
-    this.#store.setAgyUseImportedTokenFile(true);
+    this.#store.setAgyUseImportedTokenFile(false);
     try { clearAgyUsageFailureBackoff(paths.accountDir); } catch { /* best-effort throttle backoff reset */ }
     return { account: this.toSummary(record, cfg.activeAgyAccountId), action: existing ? 'updated' : 'created', paths };
   }
@@ -445,11 +446,11 @@ export class AgyAccountPool {
   }
 
   private persistUsageProbeResult(
-    accountId: string, accountDir: string, probe: AgyUsageProbeResult, existing: AgyAccountMetadataRecord, nowMs?: number,
+    accountId: string, accountDir: string, probe: AgyUsageProbeResult, existing: AgyAccountMetadataRecord, opts?: { probeStartedAtMs?: number; nowMs?: number },
   ): AgyAccountMetadataRecord | null {
-    try { recordAgyUsageProbeResult(accountDir, { ok: probe.ok, quotaGroups: probe.quotaGroups, nowMs }); }
+    try { recordAgyUsageProbeResult(accountDir, { ok: probe.ok, quotaGroups: probe.quotaGroups, nowMs: opts?.nowMs }); }
     catch { /* best-effort throttle persistence */ }
-    return this.#store.updateAgyAccount(accountId, buildUsageProbeAccountPatch(probe, existing));
+    return this.#store.updateAgyAccount(accountId, buildUsageProbeAccountPatch(probe, existing, opts));
   }
 
   private async probeAccountTierSafe(
@@ -479,17 +480,18 @@ export class AgyAccountPool {
     const paths = resolveAccountAgyAuthPaths(this.#stateDir, accountId);
     const decision = shouldRefreshAgyUsage({ state: readAgyUsageThrottleState(paths.accountDir), nowMs: options?.nowMs, force: options?.force });
     if (!decision.shouldRefresh && (existing.quotaGroups.length > 0 || decision.reason === 'failure-backoff')) {
-      const snapshot = this.getSnapshot(browserLogin);
-      return { account: this.toSummary(existing, snapshot.defaultAccountId), snapshot };
+      const snapshot = this.getSnapshot(browserLogin, options?.nowMs);
+      return { account: this.toSummary(existing, snapshot.defaultAccountId, options?.nowMs), snapshot };
     }
     const skipTierProbe = Boolean(options?.skipTierProbeIfKnown && existing.subscriptionTier?.trim());
+    const probeStartedAtMs = options?.nowMs ?? Date.now();
     const [usageProbe, probedTier] = await Promise.all([
       (probeUsageFn ?? probeAgyUsage)(binaryPath, buildAgyAccountCliEnv(paths.accountDir)),
       skipTierProbe ? Promise.resolve(null) : this.probeAccountTierSafe(binaryPath, paths, Boolean(probeUsageFn), options),
     ]);
     const probe: AgyUsageProbeResult = usageProbe.subscriptionTier !== undefined || !probedTier ? usageProbe : { ...usageProbe, subscriptionTier: probedTier };
-    const updated = this.persistUsageProbeResult(accountId, paths.accountDir, probe, existing, options?.nowMs);
-    const snapshot = this.getSnapshot(browserLogin);
-    return { account: this.toSummary(updated ?? existing, snapshot.defaultAccountId), snapshot };
+    const updated = this.persistUsageProbeResult(accountId, paths.accountDir, probe, this.#store.getAgyAccount(accountId) ?? existing, { probeStartedAtMs, nowMs: options?.nowMs });
+    const snapshot = this.getSnapshot(browserLogin, options?.nowMs);
+    return { account: this.toSummary(updated ?? existing, snapshot.defaultAccountId, options?.nowMs), snapshot };
   }
 }

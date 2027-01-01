@@ -4,6 +4,7 @@
  * Exports/Usage: Export PartnerCrudService and PartnerCrudServiceOptions from './partner-crud-service.ts'.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../contracts.ts, and ./session-pool.ts.
  */
+import { buildManifestObject, buildPartnerManifestRecord, updatedPartnerFiles } from './partner-manifest-fields.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -13,12 +14,10 @@ import {
 } from '@multiagent/agent-bridge';
 import {
   PartnerIdSchema,
-  PartnerManifestSchema,
   PartnerMcpConfigSchema,
   type HarnessId,
   type PartnerMcpConfig,
   type PartnerSourceBundle,
-  type PassiveModelsConfig,
 } from '@multiagent/agent-bridge/contracts';
 import {
   RestoreBundledPartnersInputSchema,
@@ -26,7 +25,6 @@ import {
   type DeletePartnerResult,
   type ListBundledPartnersResult,
   type PartnerDetailWithGrantsRecord,
-  type PartnerMcpServerDefinition,
   type PartnerSkillSummary,
   type RestoreBundledPartnersInput,
   type RestoreBundledPartnersResult,
@@ -73,6 +71,12 @@ function isBuiltInPartner(partnerId: string): boolean {
   return canonicalizePartnerId(partnerId) === 'default';
 }
 
+function assertWritablePartnerId(partnerId: string): string {
+  const id = canonicalizePartnerId(assertValidPartnerId(partnerId));
+  if (id === 'memory-curator') throw new PartnerCrudError(400, 'INTERNAL_PARTNER_FORBIDDEN', 'Protected system partner.');
+  return id;
+}
+
 function assertValidPartnerId(partnerId: string): string {
   const parsed = PartnerIdSchema.safeParse(partnerId);
   if (!parsed.success) {
@@ -99,32 +103,6 @@ function resolvePartnerLocation(
   const importedDir = path.join(statePartnersDir, partnerId);
   if (hasManifestSync(importedDir)) return { partnerDir: importedDir, sourceOrigin: 'imported' };
   return undefined;
-}
-
-function normalizeHarnessModels(
-  input: UpsertPartnerWithGrantsInput['harnessModels'],
-): { agy?: string; 'claude-code'?: string } | undefined {
-  if (!input) return undefined;
-  const agy = input.agy?.trim() || undefined;
-  const claudeCode = input['claude-code']?.trim() || undefined;
-  if (!agy && !claudeCode) return undefined;
-  return {
-    ...(agy ? { agy } : {}),
-    ...(claudeCode ? { 'claude-code': claudeCode } : {}),
-  };
-}
-
-function normalizePassiveModels(
-  input: UpsertPartnerWithGrantsInput['passiveModels'],
-): PassiveModelsConfig | undefined {
-  if (!input) return undefined;
-  const agy = input.agy ?? undefined;
-  const claudeCode = input['claude-code']?.trim() || undefined;
-  if (!agy && !claudeCode) return undefined;
-  return {
-    ...(agy ? { agy } : {}),
-    ...(claudeCode ? { 'claude-code': claudeCode } : {}),
-  };
 }
 
 function extractSkillDescription(skillMdPath: string): string | undefined {
@@ -159,6 +137,15 @@ function collectMountedSkills(bundle: PartnerSourceBundle, sharedSkillsRootDir?:
   return result;
 }
 
+function builtInModelFields(existing: ReturnType<DaemonSqliteStore['getPartner']>, defaultHarness: HarnessId) {
+  return {
+    ...(existing?.passiveModels ? { passiveModels: { ...existing.passiveModels } } : {}),
+    defaultHarness,
+    ...(existing?.defaultModel ? { defaultModel: existing.defaultModel } : { defaultModel: 'claude-sonnet-4-6' }),
+    ...(existing?.defaultPermissionMode ? { defaultPermissionMode: existing.defaultPermissionMode } : {}),
+  };
+}
+
 function buildBuiltInPartnerDetail(partnerId: string, store: DaemonSqliteStore): PartnerDetailWithGrantsRecord {
   const id = canonicalizePartnerId(partnerId);
   const existing = store.getPartner(id);
@@ -176,10 +163,7 @@ function buildBuiltInPartnerDetail(partnerId: string, store: DaemonSqliteStore):
       name: existing?.name ?? 'MBot',
       description: existing?.description ?? dt('orchestrator.defaultPartnerDescription'),
       modelTier: existing?.modelTier ?? 'inherit',
-      ...(existing?.passiveModels ? { passiveModels: { ...existing.passiveModels } } : {}),
-      defaultHarness,
-      ...(existing?.defaultModel ? { defaultModel: existing.defaultModel } : { defaultModel: 'claude-sonnet-4-6' }),
-      ...(existing?.defaultPermissionMode ? { defaultPermissionMode: existing.defaultPermissionMode } : {}),
+      ...builtInModelFields(existing, defaultHarness),
       mainAgent: true,
       subagent: false,
       mbotControlEnabled: isMbotControlAuthorized({ partnerId: id, mbotControlEnabled: existing?.mbotControlEnabled }),
@@ -193,50 +177,6 @@ function buildBuiltInPartnerDetail(partnerId: string, store: DaemonSqliteStore):
     mcpConfig: { servers: {} },
     mountedSkills: [],
   };
-}
-
-function buildManifestObject(
-  id: string,
-  input: UpsertPartnerWithGrantsInput,
-  servers: Readonly<Record<string, PartnerMcpServerDefinition>>,
-  skills: readonly string[],
-  tags?: readonly string[],
-  skillGrants?: UpsertPartnerWithGrantsInput['skillGrants'],
-  delegatesTo?: readonly string[],
-) {
-  const harnessModels = normalizeHarnessModels(input.harnessModels);
-  const passiveModels = normalizePassiveModels(input.passiveModels);
-  const defaultModel = input.defaultModel?.trim() || undefined;
-  const fallbackModels = input.fallbackModels?.map((m) => m.trim()).filter(Boolean);
-  return PartnerManifestSchema.parse({
-    id,
-    name: input.name.trim(),
-    description: input.description,
-    modelTier: input.modelTier,
-    ...(harnessModels ? { harnessModels } : {}),
-    ...(passiveModels ? { passiveModels } : {}),
-    ...(input.defaultHarness ? { defaultHarness: input.defaultHarness } : {}),
-    ...(defaultModel ? { defaultModel } : {}),
-    ...(input.defaultEffort ? { defaultEffort: input.defaultEffort } : {}),
-    ...(input.ultracode !== undefined ? { ultracode: input.ultracode } : {}),
-    ...(fallbackModels && fallbackModels.length > 0 ? { fallbackModels } : {}),
-    ...(input.defaultPermissionMode ? { defaultPermissionMode: input.defaultPermissionMode } : {}),
-    mainAgent: input.mainAgent ?? true,
-    subagent: input.subagent ?? true,
-    ...(input.mbotControlEnabled !== undefined ? { mbotControlEnabled: input.mbotControlEnabled } : {}),
-    ...(input.guideOnly !== undefined ? { guideOnly: input.guideOnly } : {}),
-    ...(input.avatar ? { avatar: input.avatar } : {}),
-    ...(input.avatarColor ? { avatarColor: input.avatarColor } : {}),
-    inheritCustomizations: false,
-    nativeTools: [...input.nativeTools],
-    skillMode: 'allowlist',
-    skills: [...skills],
-    ...(skillGrants && Object.keys(skillGrants).length > 0 ? { skillGrants } : {}),
-    ...(delegatesTo !== undefined ? { delegatesTo: [...delegatesTo] } : {}),
-    mcpMode: 'allowlist',
-    mcpServers: Object.keys(servers),
-    ...(tags && tags.length > 0 ? { tags: [...tags] } : {}),
-  });
 }
 
 function writePartnerFiles(
@@ -267,41 +207,6 @@ function restorePartnerFiles(partnerDir: string, backup: PartnerFileBackup): voi
   const mcpPath = path.join(partnerDir, 'mcp.json');
   if (backup.mcp !== null) fs.writeFileSync(mcpPath, backup.mcp, 'utf8');
   else if (fs.existsSync(mcpPath)) fs.rmSync(mcpPath, { force: true });
-}
-
-function buildPartnerManifestRecord(
-  manifest: PartnerSourceBundle['manifest'],
-): PartnerDetailWithGrantsRecord['manifest'] {
-  const effectiveAvatar = resolvePartnerEffectiveAvatar(manifest.id, manifest.avatar);
-  return {
-    id: manifest.id,
-    name: manifest.name,
-    description: manifest.description,
-    modelTier: manifest.modelTier,
-    ...(effectiveAvatar ? { avatar: effectiveAvatar } : {}),
-    ...(manifest.avatarColor ? { avatarColor: manifest.avatarColor } : {}),
-    ...(manifest.harnessModels ? { harnessModels: manifest.harnessModels } : {}),
-    ...(manifest.passiveModels ? { passiveModels: { ...manifest.passiveModels } } : {}),
-    ...(manifest.defaultHarness ? { defaultHarness: manifest.defaultHarness } : {}),
-    ...(manifest.defaultModel ? { defaultModel: manifest.defaultModel } : {}),
-    ...(manifest.defaultEffort ? { defaultEffort: manifest.defaultEffort } : {}),
-    ...(manifest.ultracode !== undefined ? { ultracode: manifest.ultracode } : {}),
-    ...(manifest.fallbackModels ? { fallbackModels: [...manifest.fallbackModels] } : {}),
-    ...(manifest.defaultPermissionMode ? { defaultPermissionMode: manifest.defaultPermissionMode } : {}),
-    mainAgent: manifest.mainAgent,
-    subagent: manifest.subagent,
-    mbotControlEnabled: isMbotControlAuthorized({
-      partnerId: manifest.id,
-      mbotControlEnabled: manifest.mbotControlEnabled,
-    }),
-    ...(manifest.guideOnly !== undefined ? { guideOnly: manifest.guideOnly } : {}),
-    nativeTools: [...manifest.nativeTools],
-    skills: [...manifest.skills],
-    ...(manifest.skillGrants ? { skillGrants: { ...manifest.skillGrants } } : {}),
-    ...(manifest.delegatesTo ? { delegatesTo: [...manifest.delegatesTo] } : {}),
-    mcpServers: [...manifest.mcpServers],
-    ...(manifest.tags ? { tags: [...manifest.tags] } : {}),
-  };
 }
 
 function cleanupCompiledArtifacts(
@@ -335,7 +240,6 @@ export class PartnerCrudService {
     this.#mediaService = options.mediaService;
     this.#emitStreamEvent = options.emitStreamEvent;
   }
-
   async getPartnerDetail(partnerId: string): Promise<PartnerDetailWithGrantsRecord> {
     const id = canonicalizePartnerId(assertValidPartnerId(partnerId));
     const registry = this.#sessionPool.registry;
@@ -367,16 +271,7 @@ export class PartnerCrudService {
     };
   }
 
-  async createPartner(input: UpsertPartnerWithGrantsInput): Promise<PartnerDetailWithGrantsRecord> {
-    const parsed = UpsertPartnerWithGrantsInputSchema.parse(input);
-    if (!parsed.id) throw new PartnerCrudError(400, 'VALIDATION_ERROR', 'Partner id is required when creating a partner.');
-    const id = canonicalizePartnerId(assertValidPartnerId(parsed.id));
-    const registry = this.#sessionPool.registry;
-    const workspaceDir = path.join(registry.partnersRootDir, id);
-    if (isBuiltInPartner(id) || fs.existsSync(workspaceDir) || fs.existsSync(path.join(registry.statePartnersDir, id)) || this.#store.getPartner(id)) {
-      throw new PartnerCrudError(409, 'CONFLICT', `Partner already exists: ${id}`);
-    }
-
+  #newPartnerFiles(id: string, parsed: UpsertPartnerWithGrantsInput) {
     const mcpConfig = PartnerMcpConfigSchema.parse({ servers: parsed.mcpConfig?.servers ?? {} });
     const baseInput =
       parsed.defaultPermissionMode === undefined && this.#settingsStore
@@ -384,6 +279,23 @@ export class PartnerCrudService {
         : parsed;
     const effectiveInput = { ...baseInput, mbotControlEnabled: parsed.mbotControlEnabled ?? false };
     const manifest = buildManifestObject(id, effectiveInput, mcpConfig.servers, parsed.skills ?? [], parsed.tags, parsed.skillGrants, parsed.delegatesTo);
+    return { manifest, mcpConfig };
+  }
+
+  #checkNewPartner(id: string, workspaceDir: string) {
+    if (isBuiltInPartner(id) || fs.existsSync(workspaceDir) || fs.existsSync(path.join(this.#sessionPool.registry.statePartnersDir, id)) || this.#store.getPartner(id)) {
+      throw new PartnerCrudError(409, 'CONFLICT', `Partner already exists: ${id}`);
+    }
+  }
+
+  async createPartner(input: UpsertPartnerWithGrantsInput): Promise<PartnerDetailWithGrantsRecord> {
+    const parsed = UpsertPartnerWithGrantsInputSchema.parse(input);
+    if (!parsed.id) throw new PartnerCrudError(400, 'VALIDATION_ERROR', 'Partner id is required when creating a partner.');
+    const id = assertWritablePartnerId(parsed.id);
+    const registry = this.#sessionPool.registry;
+    const workspaceDir = path.join(registry.partnersRootDir, id);
+    this.#checkNewPartner(id, workspaceDir);
+    const { manifest, mcpConfig } = this.#newPartnerFiles(id, parsed);
     writePartnerFiles(workspaceDir, manifest, parsed.soulMarkdown, mcpConfig);
     try {
       await loadPartnerSourceBundle(workspaceDir);
@@ -402,13 +314,7 @@ export class PartnerCrudService {
     return this.getPartnerDetail(id);
   }
 
-  async updatePartner(partnerId: string, input: UpsertPartnerWithGrantsInput): Promise<PartnerDetailWithGrantsRecord> {
-    const id = canonicalizePartnerId(assertValidPartnerId(partnerId));
-    const parsed = UpsertPartnerWithGrantsInputSchema.parse(input);
-    if (parsed.id !== undefined && canonicalizePartnerId(parsed.id) !== id) {
-      throw new PartnerCrudError(400, 'VALIDATION_ERROR', `Body id "${parsed.id}" does not match route partner "${id}".`);
-    }
-
+  async #resolveWritableLocation(id: string) {
     const registry = this.#sessionPool.registry;
     let loc = resolvePartnerLocation(id, registry.partnersRootDir, registry.statePartnersDir);
     if (!loc && id === 'default') {
@@ -416,20 +322,26 @@ export class PartnerCrudService {
       loc = resolvePartnerLocation(id, registry.partnersRootDir, registry.statePartnersDir);
     }
     if (!loc) throw new PartnerCrudError(404, 'NOT_FOUND', `Partner not found: ${id}`);
+    return loc;
+  }
 
+  #updatedHarness(id: string, parsed: UpsertPartnerWithGrantsInput, existing: PartnerSourceBundle) {
+    const targetHarness: HarnessId =
+      parsed.defaultHarness ?? existing.manifest.defaultHarness ?? this.#store.getPartner(id)?.defaultHarness ?? 'agy';
+    return targetHarness;
+  }
+
+  async updatePartner(partnerId: string, input: UpsertPartnerWithGrantsInput): Promise<PartnerDetailWithGrantsRecord> {
+    const id = assertWritablePartnerId(partnerId);
+    const parsed = UpsertPartnerWithGrantsInputSchema.parse(input);
+    if (parsed.id !== undefined && canonicalizePartnerId(parsed.id) !== id) {
+      throw new PartnerCrudError(400, 'VALIDATION_ERROR', `Body id "${parsed.id}" does not match route partner "${id}".`);
+    }
+
+    const registry = this.#sessionPool.registry;
+    const loc = await this.#resolveWritableLocation(id);
     const existing = await loadPartnerSourceBundle(loc.partnerDir);
-    const nextMcp = PartnerMcpConfigSchema.parse({ servers: parsed.mcpConfig?.servers ?? existing.mcpConfig.servers });
-    const nextSkills = parsed.skills !== undefined ? parsed.skills : existing.manifest.skills;
-    const nextTags = parsed.tags !== undefined ? parsed.tags : existing.manifest.tags;
-    const nextSkillGrants = parsed.skillGrants !== undefined ? parsed.skillGrants : existing.manifest.skillGrants;
-    const nextDelegatesTo = parsed.delegatesTo !== undefined ? parsed.delegatesTo : existing.manifest.delegatesTo;
-    const nextControlEnabled = parsed.mbotControlEnabled ?? existing.manifest.mbotControlEnabled ?? (isBuiltInPartner(id) ? true : undefined);
-    const effectiveInput = {
-      ...parsed, ...(nextControlEnabled !== undefined ? { mbotControlEnabled: nextControlEnabled } : {}),
-      avatar: (parsed.avatar !== undefined ? parsed.avatar : existing.manifest.avatar) ?? null,
-      avatarColor: (parsed.avatarColor !== undefined ? parsed.avatarColor : existing.manifest.avatarColor) ?? null,
-    };
-    const manifest = buildManifestObject(id, effectiveInput, nextMcp.servers, nextSkills, nextTags, nextSkillGrants, nextDelegatesTo);
+    const { manifest, nextMcp } = updatedPartnerFiles(id, parsed, existing);
     const backup = snapshotPartnerFiles(loc.partnerDir);
     writePartnerFiles(loc.partnerDir, manifest, parsed.soulMarkdown, nextMcp);
     try {
@@ -442,17 +354,15 @@ export class PartnerCrudService {
     syncPartnerBotSkillSymlinks(registry.stateDir, loc.partnerDir, resolveEnabledPartnerSkillIds(manifest));
     await this.#sessionPool.invalidatePartnerCache(id, false);
     await this.#sessionPool.invalidateIdleDependents(id);
-    const targetHarness: HarnessId =
-      parsed.defaultHarness ?? existing.manifest.defaultHarness ?? this.#store.getPartner(id)?.defaultHarness ?? 'agy';
+    const targetHarness = this.#updatedHarness(id, parsed, existing);
     await registry.syncPartner(id, targetHarness);
     await registry.reloadPartners();
     await registry.syncPartner(id, targetHarness);
     this.#mediaService?.syncPartnerAvatarRef(id, manifest.avatar ?? null);
     return this.getPartnerDetail(id);
   }
-
   async deletePartner(partnerId: string): Promise<DeletePartnerResult> {
-    const id = canonicalizePartnerId(assertValidPartnerId(partnerId));
+    const id = assertWritablePartnerId(partnerId);
     if (isBuiltInPartner(id)) {
       throw new PartnerCrudError(400, 'BUILTIN_PARTNER_PROTECTED', `Built-in partner "${id}" cannot be deleted.`);
     }

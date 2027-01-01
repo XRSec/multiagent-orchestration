@@ -33,7 +33,7 @@ const SYNTHETIC_DEFAULT_MANIFEST = {
   mainAgent: true,
   subagent: true,
   inheritCustomizations: false,
-  nativeTools: ['read_file', 'write_file', 'edit_file', 'grep_search', 'find_by_name', 'run_command', 'search_web'],
+  nativeTools: ['read_file', 'write_file', 'edit_file', 'grep_search', 'find_by_name', 'run_command', 'search_web', 'ask_question', 'update_steps', 'update_focus'],
   skillMode: 'allowlist',
   skills: [],
   mcpMode: 'allowlist',
@@ -53,7 +53,7 @@ const SYNTHETIC_DEFAULT_SOUL = [
   '## Response Style',
   '- Be concise, factual, and direct; avoid filler or speculative claims.',
   '- Cite exact file paths and observed verification results when reporting work.',
-  '- Follow explicit user instructions and ask clarifying questions only when blocked by genuine ambiguity.',
+  '- Follow explicit user instructions; when facing 2–4 concrete choices or post-diagnosis go/no-go approval, invoke `ask_question` (`AskUserQuestion` on Claude Code) in-turn instead of ending the turn with a plain-text question.',
   '',
 ].join('\n');
 

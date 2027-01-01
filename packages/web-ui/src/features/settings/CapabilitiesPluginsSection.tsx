@@ -56,7 +56,7 @@ function resolveImportStatusMeta(
 
 export function resolveDefaultGrantedPartnerIds(partners: readonly RegisteredPartnerRecord[]): string[] {
   return partners
-    .filter((p) => !p.guideOnly && (p.partnerId === 'lead-orchestrator' || isDefaultPartnerId(p.partnerId)))
+    .filter((p) => !p.guideOnly && !p.internalOnly && (p.partnerId === 'lead-orchestrator' || isDefaultPartnerId(p.partnerId)))
     .map((p) => p.partnerId);
 }
 
@@ -90,7 +90,7 @@ function PartnerGrantPicker({
   readonly onTogglePartner: (partnerId: string) => void;
 }) {
   const { t } = useTranslation('settings');
-  const grantable = partners.filter((p) => !p.guideOnly);
+  const grantable = partners.filter((p) => !p.guideOnly && !p.internalOnly);
   if (grantable.length === 0) return null;
   const selectedSet = new Set(selectedPartnerIds);
   return (

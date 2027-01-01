@@ -82,11 +82,14 @@ export function formatQuotaResetTimeLabel(resetTime: string | null | undefined):
   return i18n.t('providers:quotaBar.resetAt', { time: trimmed });
 }
 
+const THREE_P_QUOTA_GROUP_RE = /claude|gpt|(?:^|[^a-z0-9])o[134](?:-|$)|\b3p\b|anthropic|openai/i;
+const GEMINI_QUOTA_GROUP_RE = /gemini|gemma|^tab_|neon|carbon|argon|helium|hydrogen|flash/i;
+
 /** Classifies a quota group into Gemini primary pool, Claude/GPT (3P) secondary pool, or other. */
 export function resolveQuotaGroupPool(group: Pick<EngineQuotaGroup, 'groupName' | 'pool'>): QuotaPoolKind {
   if (group.pool === 'gemini' || group.pool === '3p' || group.pool === 'other') return group.pool;
-  if (/gemini/i.test(group.groupName)) return 'gemini';
-  if (/claude|gpt|3p|anthropic|openai/i.test(group.groupName)) return '3p';
+  if (THREE_P_QUOTA_GROUP_RE.test(group.groupName)) return '3p';
+  if (GEMINI_QUOTA_GROUP_RE.test(group.groupName)) return 'gemini';
   return 'other';
 }
 

@@ -130,7 +130,7 @@ export function extractResolvedModelId(rpcResult: unknown): string | undefined {
   );
 }
 
-const AGY_EFFORT_SUFFIX_RE = /-(?:low|medium|high|max|minimal|none)$/i;
+const AGY_EFFORT_SUFFIX_RE = /-(?:default|low|medium|high|max|minimal|none)$/i;
 
 function normalizeAgyBaseModelId(modelId: string): string {
   return modelId.trim().toLowerCase().replace(AGY_EFFORT_SUFFIX_RE, '');

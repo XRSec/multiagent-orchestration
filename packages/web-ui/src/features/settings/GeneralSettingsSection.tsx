@@ -19,6 +19,7 @@ import { harvestWorkspaceOptions } from '../home/homeModel.ts';
 import { PERMISSION_MODE_ICONS, PERMISSION_MODE_META, PERMISSION_MODE_ORDER } from '../model-selector/index.ts';
 import { isClaudeHarnessAvailable } from './providerAvailability.ts';
 import { NotificationSettingsCard } from './NotificationSettingsCard.tsx';
+import { ThemeStyleSettingsCard } from './ThemeStyleSettingsCard.tsx';
 
 interface RadioPillOption<T extends string> {
   readonly value: T;
@@ -420,6 +421,7 @@ export function GeneralSettingsSection({ showDesktopWebLaunch, onOpenWebUrl }: G
       </header>
       {saveError ? <div className="mbot-sidebar-error" role="alert">{saveError}</div> : null}
 
+      <ThemeStyleSettingsCard />
       <LanguageSettingsCard disabled={settingsSaving} onSelectLocale={(locale) => void persistPatch({ locale })} />
       <DefaultWorkspaceCard defaultCwd={settings.defaultCwd} saving={settingsSaving} onSaveCwd={(cwd) => void persistPatch({ defaultCwd: cwd })} />
       <DualDefaultPermissionsGrid

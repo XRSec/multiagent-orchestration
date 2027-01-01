@@ -5,7 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../contracts.ts, ../engines/*.
  */
 import { isModelValidForHarness } from '@multiagent/agent-bridge';
-import type { HarnessId } from '@multiagent/agent-bridge/contracts';
+import type { EffortLevel, HarnessId } from '@multiagent/agent-bridge/contracts';
 import type {
   CatalogModelEntry,
   ManagedHarnessModelResolutionKind,
@@ -37,6 +37,7 @@ export interface ChosenModelResult {
   readonly routeId?: string;
   readonly routeSourceKey?: string;
   readonly providerId?: string;
+  readonly effortLevel?: EffortLevel;
 }
 
 export interface ParsedModelInputLike {
@@ -225,6 +226,7 @@ function resolveRouteCandidate(opts: {
     routeId: target.routeId,
     routeSourceKey: target.sourceKey,
     ...(providerId ? { providerId } : {}),
+    ...(target.effortLevel ? { effortLevel: target.effortLevel } : {}),
   };
 }
 

@@ -15,6 +15,14 @@ import type {
 import type { ExternalSkillSource } from '../compiler/skill-projection-helper.ts';
 import type { McpToolResultBucket } from '../gateway/index.ts';
 import { postHttpMcpJsonRpc } from './http-mcp-client.ts';
+import { assertPlainObjectInput } from './input-guards.ts';
+import {
+  DEFAULT_MCP_CALL_TIMEOUT_MS,
+  createRenewableDeadline,
+  getActiveMcpDeadlineHooks,
+  resolveMcpCallTimeoutMs,
+  type McpProgressCallback,
+} from './mcp-progress-timeout.ts';
 import { StdioMcpPool } from './stdio-mcp-pool.ts';
 
 export interface McpToolDescriptor {
@@ -54,6 +62,8 @@ export interface SkillAndMcpToolsOptions {
     binding: RuntimeMcpBinding;
     tool: string;
     args: Record<string, unknown>;
+    timeoutMs?: number;
+    onProgress?: McpProgressCallback;
   }) => Promise<unknown>;
   customMcpLister?: (binding: RuntimeMcpBinding) => Promise<McpToolDescriptor[]>;
 }
@@ -83,10 +93,11 @@ export interface CodemodeSkillAndMcpTools {
     tool: string;
     args?: Record<string, unknown>;
     arguments?: Record<string, unknown>;
+    timeoutMs?: number;
   }): Promise<unknown>;
 }
 
-const DEFAULT_MCP_CALL_TIMEOUT_MS = 15_000;
+export { DEFAULT_MCP_CALL_TIMEOUT_MS };
 
 function validateSkillId(id: string): string {
   const trimmed = id.trim();
@@ -281,6 +292,30 @@ function selectTargetBindings(
   return [...bindingMap.values()].filter((b) => allowedServers.has(b.name));
 }
 
+async function invokeCustomMcp(
+  invoker: NonNullable<SkillAndMcpToolsOptions['customMcpInvoker']>,
+  binding: RuntimeMcpBinding,
+  tool: string,
+  args: Record<string, unknown>,
+  timeoutMs: number,
+  onProgress: McpProgressCallback,
+): Promise<unknown> {
+  return await new Promise<unknown>((resolve, reject) => {
+    const deadline = createRenewableDeadline({
+      timeoutMs,
+      onTimeout: () => reject(new Error(`Custom MCP "${binding.name}/${tool}" timed out after ${timeoutMs}ms`)),
+    });
+    const notifyProgress: McpProgressCallback = (info) => {
+      deadline.renew();
+      onProgress(info);
+    };
+    Promise.resolve(invoker({ binding, tool, args, timeoutMs, onProgress: notifyProgress })).then(
+      (res) => { deadline.clear(); resolve(res); },
+      (err) => { deadline.clear(); reject(err); },
+    );
+  });
+}
+
 function buildMcpTools(
   options: SkillAndMcpToolsOptions,
   allowedServers: Set<string>,
@@ -295,6 +330,7 @@ function buildMcpTools(
     listToolsFromBinding(binding, timeoutMs, stdioPool, sessionCache, options.customMcpLister);
   return {
     async search_tools(input = {}) {
+      assertPlainObjectInput('search_tools', input, { allowUndefined: true });
       const query = input.query?.trim().toLowerCase();
       const targetBindings = selectTargetBindings(allowedServers, bindingMap, input.namespace);
       const allTools: McpToolDescriptor[] = [];
@@ -309,19 +345,37 @@ function buildMcpTools(
       return { tools: filtered };
     },
     async describe_namespace(input) {
-      const binding = requireBinding(input.namespace);
+      assertPlainObjectInput('describe_namespace', input);
+      const namespace = typeof input.namespace === 'string' ? input.namespace.trim() : '';
+      if (!namespace) throw new Error('describe_namespace requires a non-empty string "namespace".');
+      const binding = requireBinding(namespace);
       return { namespace: binding.name, transport: binding.transport, tools: await listTools(binding) };
     },
     async call_mcp(input) {
-      const binding = requireBinding(input.server);
+      assertPlainObjectInput('call_mcp', input);
+      const server = typeof input.server === 'string' ? input.server.trim() : '';
+      const tool = typeof input.tool === 'string' ? input.tool.trim() : '';
+      if (!server) throw new Error('call_mcp requires a non-empty string "server".');
+      if (!tool) throw new Error('call_mcp requires a non-empty string "tool".');
+      const binding = requireBinding(server);
       const args = input.args ?? input.arguments ?? {};
-      const result = options.customMcpInvoker
-        ? await options.customMcpInvoker({ binding, tool: input.tool, args })
-        : binding.effectiveSpec.type === 'stdio'
-          ? await stdioPool.callTool(binding, input.tool, args, timeoutMs)
-          : (await postHttpMcpJsonRpc(binding, 'tools/call', { name: input.tool, arguments: args }, timeoutMs, sessionCache)).result;
-      options.resultBucket?.record({ serverName: binding.name, toolName: input.tool, args, result });
-      return result;
+      const callTimeoutMs = resolveMcpCallTimeoutMs(input.timeoutMs, timeoutMs);
+      const deadlineHooks = getActiveMcpDeadlineHooks();
+      deadlineHooks?.onCallStart(callTimeoutMs);
+      const onProgress: McpProgressCallback = () => {
+        deadlineHooks?.onProgress(callTimeoutMs);
+      };
+      try {
+        const result = options.customMcpInvoker
+          ? await invokeCustomMcp(options.customMcpInvoker, binding, tool, args, callTimeoutMs, onProgress)
+          : binding.effectiveSpec.type === 'stdio'
+            ? await stdioPool.callTool(binding, tool, args, callTimeoutMs, { onProgress })
+            : (await postHttpMcpJsonRpc(binding, 'tools/call', { name: tool, arguments: args }, callTimeoutMs, sessionCache, { onProgress })).result;
+        options.resultBucket?.record({ serverName: binding.name, toolName: tool, args, result });
+        return result;
+      } finally {
+        deadlineHooks?.onCallEnd();
+      }
     },
   };
 }

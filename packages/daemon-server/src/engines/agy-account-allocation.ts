@@ -1,7 +1,7 @@
 /**
  * Purpose: Pure model-bucket inference, plan-aware weight resolution, and deficit-based AGY account selection.
  * Context: Powers AgyAccountPool `'model-weighted'` strategy and sticky-session rebind checks without I/O side effects.
- * Exports/Usage: Export inferAgyModelBucket, inferAgyAccountPlan, getRecommendedModelWeightsForPlan, resolveQuotaWeightFactor, resolveEffectiveAccountModelWeight, resolveQuotaAwareAccountModelWeight, computeAllocationShares, resolveQuotaRemainingForBucket, filterNonExhaustedAccountsForModel, filterCompatibleAccountsForModel, selectModelWeightedAccount, isPreferredAccountAllowedForModel.
+ * Exports/Usage: Export inferAgyModelBucket, inferAgyAccountPlan, getRecommendedModelWeightsForPlan, resolveQuotaWeightFactor, resolveEffectiveAccountModelWeight, resolveQuotaAwareAccountModelWeight, computeAllocationShares, resolveQuotaRemainingForBucket, resolveQuotaRemainingForPool, filterNonExhaustedAccountsForModel, filterCompatibleAccountsForModel, selectModelWeightedAccount, selectAgyCatalogProbeAccounts, isPreferredAccountAllowedForModel.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly) and ../contracts-agy-accounts.ts.
  */
 import {
@@ -72,6 +72,7 @@ export function inferAgyModelBucket(modelId?: string | null): AgyModelBucket | n
   if (!trimmed) return null;
   if (/neon/i.test(trimmed)) return 'neon';
   if (/carbon|argon/i.test(trimmed) || trimmed === 'gemini-pro-orchestrator') return 'carbon';
+  if (/helium/i.test(trimmed)) return 'helium';
   if (/claude/i.test(trimmed)) return 'claude';
   if (/hydrogen|flash/i.test(trimmed)) return 'hydrogen';
   return null;
@@ -146,9 +147,8 @@ export function computeAllocationShares(
   return shares;
 }
 
-const THIRD_PARTY_GROUP_RE = /claude|gpt|3p|anthropic|openai/i;
-const GEMINI_GROUP_RE = /gemini/i;
-const GEMINI_MODEL_RE = /gemini|neon|carbon|argon|hydrogen|flash/i;
+const THIRD_PARTY_GROUP_RE = /claude|gpt|(?:^|[^a-z0-9])o[134](?:-|$)|\b3p\b|anthropic|openai/i;
+const GEMINI_GROUP_RE = /gemini|gemma|^tab_|neon|carbon|argon|helium|hydrogen|flash/i;
 
 export function inferAgyQuotaPoolForModel(modelId?: string | null): 'gemini' | '3p' | null {
   const bucket = inferAgyModelBucket(modelId);
@@ -157,15 +157,17 @@ export function inferAgyQuotaPoolForModel(modelId?: string | null): 'gemini' | '
   const trimmed = typeof modelId === 'string' ? modelId.trim() : '';
   if (!trimmed) return null;
   if (THIRD_PARTY_GROUP_RE.test(trimmed)) return '3p';
-  if (GEMINI_MODEL_RE.test(trimmed)) return 'gemini';
+  if (GEMINI_GROUP_RE.test(trimmed)) return 'gemini';
   return null;
 }
 
 function isThirdPartyGroup(group: AgyAccountMetadataRecord['quotaGroups'][number]): boolean {
+  if (group.pool === 'gemini') return false;
   return group.pool === '3p' || THIRD_PARTY_GROUP_RE.test(group.groupName);
 }
 
 function isGeminiGroup(group: AgyAccountMetadataRecord['quotaGroups'][number]): boolean {
+  if (group.pool === '3p') return false;
   return group.pool === 'gemini' || GEMINI_GROUP_RE.test(group.groupName);
 }
 
@@ -310,4 +312,69 @@ export function selectModelWeightedAccount(input: SelectModelWeightedInput): Agy
   });
   scored.sort(compareCandidates);
   return scored[0]?.account ?? null;
+}
+
+const CATALOG_PLAN_PRIORITY: Readonly<Record<AgyAccountPlan, number>> = {
+  ultra: 5,
+  pro: 4,
+  'pixel-pro': 3,
+  'student-pro': 3,
+  custom: 3,
+  'pro-trial': 2,
+  free: 1,
+};
+
+interface CatalogProbeCandidate {
+  readonly account: AgyAccountMetadataRecord;
+  readonly plan: AgyAccountPlan;
+  readonly planRank: number;
+  readonly geminiHealthy: boolean;
+  readonly geminiRemaining: number;
+  readonly threePRemaining: number;
+  readonly isDefault: boolean;
+  readonly index: number;
+}
+
+function compareCatalogProbeCandidates(a: CatalogProbeCandidate, b: CatalogProbeCandidate): number {
+  if (a.geminiHealthy !== b.geminiHealthy) return a.geminiHealthy ? -1 : 1;
+  if (a.planRank !== b.planRank) return b.planRank - a.planRank;
+  if (a.geminiRemaining !== b.geminiRemaining) return b.geminiRemaining - a.geminiRemaining;
+  if (a.threePRemaining !== b.threePRemaining) return b.threePRemaining - a.threePRemaining;
+  if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+  return a.index - b.index;
+}
+
+/** Picks one best Gemini-healthy representative per distinct plan tier, prioritizing `ultra` regardless of `3p` 0% quota. */
+export function selectAgyCatalogProbeAccounts(
+  accounts: readonly AllocationAccount[],
+  defaultAccountId: string | null = null,
+  nowMs = Date.now(),
+): AgyAccountMetadataRecord[] {
+  const ready = accounts.filter((a) => isAccountReadyForAllocation(a, nowMs));
+  const pool = ready.length > 0 ? ready : accounts.filter((a) => a.loggedOut !== true);
+  if (pool.length === 0) return [];
+  const scored: CatalogProbeCandidate[] = pool.map((account, index) => {
+    const plan = account.plan ?? inferAgyAccountPlan(account.subscriptionTier);
+    const geminiRemaining = resolveQuotaRemainingForPool(account, 'gemini');
+    return {
+      account,
+      plan,
+      planRank: CATALOG_PLAN_PRIORITY[plan] ?? 1,
+      geminiHealthy: geminiRemaining > 0,
+      geminiRemaining,
+      threePRemaining: resolveQuotaRemainingForPool(account, '3p'),
+      isDefault: account.id === defaultAccountId,
+      index,
+    };
+  });
+  scored.sort(compareCatalogProbeCandidates);
+  const picked: AgyAccountMetadataRecord[] = [];
+  const seenPlans = new Set<AgyAccountPlan>();
+  for (const item of scored) {
+    if (picked.length > 0 && !item.geminiHealthy) break;
+    if (seenPlans.has(item.plan)) continue;
+    seenPlans.add(item.plan);
+    picked.push(item.account);
+  }
+  return picked.length > 0 ? picked : [scored[0].account];
 }

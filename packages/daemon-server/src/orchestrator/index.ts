@@ -94,6 +94,8 @@ export { createDispatchSubsystem, type CreateDispatchSubsystemDeps, type Dispatc
 export { isProtectedPath, parseRmArgs, parseRmdirArgs, runSafeRm, runSafeRmdir, stripTrailingSlashes, type ParsedRmArgs, type ParsedRmdirArgs, type SafeRmDeps } from './safe-rm-cli.ts';
 export { getFederationAttachmentForFacade, getFederationServiceForFacade, getFederationServiceForStore } from '../federation/index.ts';
 export { materializeSafeRmShim, mergeSafeRmShimEnv, prependPathDir, type MaterializedSafeRmShims } from './safe-rm-shim.ts';
+export { buildGroupRoleCharterBlock, buildWaveSettledLeadGuidance, buildWorkerQuestionLeadGuidance, resolveGroupAutonomyPolicy, resolveSessionUserQuestionPolicy } from './group-autonomy-charter.ts';
+export { WORKER_ASK_LEAD_FORBIDDEN_CODE, attachWorkerAskLeadBinding, buildWorkerAskLeadToolsApi, maybeAttachWorkerAskLeadBinding } from './worker-ask-lead-binding.ts';
 
 export interface MbotDaemonServiceOptions {
   dbPath?: string;
@@ -199,6 +201,13 @@ export class MbotDaemonService implements DaemonServiceFacade {
     this.#expertRuntime = aux.expertRuntime; this.#partnerCrud = aux.partnerCrud; this.#sourceSessionOpener = aux.sourceSessionOpener;
     this.#sideQuestion = aux.sideQuestion; this.scheduler = aux.scheduler; this.memoryCuration = aux.memoryCuration;
     this.bundledGroups = aux.bundledGroups; this.agyUsageRefresher = aux.agyUsageRefresher; this.notificationService = aux.notificationService;
+    this.coordinator.setLifecycleCleanupHooks({
+      closeCompanionSessions: (id) => this.#companionRunner?.closeConversationSessions(id) ?? Promise.resolve(),
+      abortManagedHarnesses: (id) => this.managedHarnessManager.abortConversationHarnesses(id),
+      cancelDispatchJobs: (id, reason) => this.dispatchQueueService.cancelConversationJobs(id, reason),
+      abortBoundRoutines: (id) => this.scheduler.abortRoutinesForConversation(id),
+      onPermanentDeleteConversation: (id) => this.memoryCuration.onConversationDeleted(id),
+    });
     if (options.autoStartScheduler) this.scheduler.start(options.tickIntervalMs);
     if (options.autoStartScheduler || options.autoStartAgyUsageRefresher) this.agyUsageRefresher.start();
     this.#brokerWatchdog = this.#initBrokerWatchdog(options);
@@ -244,7 +253,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
 
   #createAuxiliaryServices(options: MbotDaemonServiceOptions, stateDir: string) {
     const base = { store: this.store, sessionPool: this.sessionPool };
-    const scheduler = new RoutineScheduler({ ...base, workspaceRoot: options.workspaceRoot, emitStreamEvent: (input) => this.coordinator.emitStreamEvent(input) });
+    const scheduler = new RoutineScheduler({ ...base, getSettings: () => this.getSettings(), workspaceRoot: options.workspaceRoot, emitStreamEvent: (input) => this.coordinator.emitStreamEvent(input), onTrashRoutineConversation: (id) => { void this.coordinator.teardownTrashedConversationRuntime(id); } });
     const memoryCuration = new MemoryCurationSeeder({ store: this.store, scheduler, stateDir, workspaceRoot: options.workspaceRoot, dbPath: options.dbPath, getPartnerGuideOnly: (id) => this.sessionPool.registry.getPartnerManifest(id)?.guideOnly === true });
     scheduler.setOnRoutineDeleted((id) => memoryCuration.markRoutineDeletedByUser(id));
     const bundledGroups = new BundledGroupSeeder({ store: this.store, stateDir, workspaceRoot: options.workspaceRoot, bundledGroupsDir: options.bundledGroupsDir, workflowStore: this.workflowBlackboard.workflowStore, scheduler, reloadPartners: () => this.reloadPartners(), listBundledPartners: () => this.listBundledPartners(), restoreBundledPartners: (i) => this.restoreBundledPartners(i), emitConversationUpserted: (c) => this.coordinator.emitStreamEvent({ conversationId: c.id, payload: { type: 'conversation_upserted', conversation: c } }), closeConversationSessions: (id) => this.sessionPool.closeConversationSessions(id) });
@@ -305,9 +314,9 @@ export class MbotDaemonService implements DaemonServiceFacade {
       },
     };
     const manager = new ManagedHarnessManager(managerOptions);
-    this.sessionPool.runtimeMcpHost.setHarnessBridgeFactory((ctx) =>
-      manager.createToolBridge({ conversationId: ctx.conversationId, threadId: ctx.threadId ?? null, partnerId: ctx.partnerId, cwd: ctx.workspaceRoot }),
-    );
+    this.sessionPool.setManagedPermissionResponder((id, payload) => manager.respondManagedPermission(id, payload));
+    this.coordinator.blackboard.setManagedRunsProvider((cid) => manager.listManagedHarnesses(cid));
+    this.sessionPool.runtimeMcpHost.setHarnessBridgeFactory((ctx) => manager.createToolBridge({ conversationId: ctx.conversationId, threadId: ctx.threadId ?? null, partnerId: ctx.partnerId, cwd: ctx.workspaceRoot }));
     return manager;
   }
 
@@ -325,6 +334,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
     await this.pendingQueueRecovery.recoverPendingQueues();
     await this.coordinator.recoverPendingGroupWakes();
     const harnesses = this.sessionPool.isBrokerBacked ? await this.managedHarnessManager.reconcileRunningHarnesses() : 0;
+    this.dispatchQueueService.reconcileStaleJobs();
     await this.harnessCompletionWake.sweepPendingNotifications();
     return sessions + harnesses;
   }
@@ -341,6 +351,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
       getQueuedMessageCount: (scopeKey) => this.sessionPool.orchestration.getQueueStatus(scopeKey).items.length,
       listPendingPermissions: (convId) => this.store.listPendingPermissionTickets(convId),
       listManagedHarnesses: (convId) => this.managedHarnessManager.listManagedHarnesses(convId),
+      listRunningManagedHarnesses: (convId) => this.managedHarnessManager.listRunningManagedHarnesses(convId),
       listRoutines: () => this.scheduler.listRoutines(),
       getConversation: (convId) => this.store.getConversation(convId),
       getBrokerClientIfConnected: () => this.sessionPool.brokerClient,
@@ -415,8 +426,8 @@ export class MbotDaemonService implements DaemonServiceFacade {
   getConversation(conversationId: string): ConversationRecord | undefined { return this.coordinator.getConversation(conversationId); }
   async createConversation(input: CreateConversationInput): Promise<ConversationRecord> { const c = await this.coordinator.createConversation(input); this.memoryCuration.ensureGroupRoutine(c); return c; }
   updateConversation(conversationId: string, input: UpdateConversationInput): Promise<ConversationRecord> { return this.coordinator.updateConversation(conversationId, input); }
-  async deleteConversation(conversationId: string, options?: { permanent?: boolean }): Promise<DeleteConversationResult> { const r = await this.coordinator.deleteConversation(conversationId, options); if (r.mode === 'permanent') this.memoryCuration.onConversationDeleted(r.deletedId); return r; }
-  async emptyConversationTrash(): Promise<EmptyTrashResult> { const r = await this.coordinator.emptyConversationTrash(); for (const id of r.purgedIds) this.memoryCuration.onConversationDeleted(id); return r; }
+  deleteConversation(conversationId: string, options?: { permanent?: boolean }): Promise<DeleteConversationResult> { return this.coordinator.deleteConversation(conversationId, options); }
+  emptyConversationTrash(): Promise<EmptyTrashResult> { return this.coordinator.emptyConversationTrash(); }
   updateConversationRuntimeConfig(conversationId: string, patch: UpdateConversationRuntimeConfigInput): Promise<ConversationRecord> { return this.coordinator.updateConversationRuntimeConfig(conversationId, patch); }
   updateThreadRuntimeConfig(id: string, threadId: string, patch: UpdateConversationRuntimeConfigInput) { return this.coordinator.updateThreadRuntimeConfig(id, threadId, patch); }
   listThreads(conversationId: string): TopicThreadRecord[] { return this.coordinator.listThreads(conversationId); }
@@ -432,6 +443,8 @@ export class MbotDaemonService implements DaemonServiceFacade {
   cancelConversationQueueItem(conversationId: string, messageId: string, input: QueueItemTargetInput): { cancelled: boolean; items: ConversationQueueItem[] } { return this.coordinator.historyService.cancelConversationQueueItem(conversationId, messageId, input); }
   promoteConversationQueueItem(conversationId: string, messageId: string, input: QueueItemTargetInput): Promise<{ outcome: QueuePromoteOutcome; items: ConversationQueueItem[] }> { return this.coordinator.historyService.promoteConversationQueueItem(conversationId, messageId, input); }
   moveConversationQueueItem(conversationId: string, messageId: string, input: MoveConversationQueueItemInput): { items: ConversationQueueItem[] } { return this.coordinator.historyService.moveConversationQueueItem(conversationId, messageId, input); }
+  acquireQueueEditLease(conversationId: string, messageId: string, input: QueueItemTargetInput & { readonly ttlMs?: number }) { return this.coordinator.historyService.acquireQueueEditLease(conversationId, messageId, input); }
+  releaseQueueEditLease(conversationId: string, messageId: string, input: QueueItemTargetInput) { return this.coordinator.historyService.releaseQueueEditLease(conversationId, messageId, input); }
   previewConversationRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult> { return this.coordinator.historyService.previewConversationRewind(conversationId, input); }
   commitConversationRewind(conversationId: string, input: RewindCommitInput): Promise<RewindCommitResult> { return this.coordinator.historyService.commitConversationRewind(conversationId, input); }
   forkConversation(conversationId: string, input: ForkConversationInput): Promise<{ conversation: ConversationRecord; forkStrategy?: 'native-turn' | 'native-latest' | 'epoch-handoff' }> { return this.coordinator.historyService.forkConversation(conversationId, input); }
@@ -442,7 +455,7 @@ export class MbotDaemonService implements DaemonServiceFacade {
   abortSession(daemonSessionId: string): Promise<void> { return this.coordinator.abortSession(daemonSessionId); }
   listPendingPermissions(conversationId?: string): PermissionTicketRecord[] { return this.coordinator.listPendingPermissions(conversationId); }
   listActiveTurns(conversationId?: string) { return this.coordinator.listActiveTurns(conversationId); }
-  respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean }): Promise<PermissionTicketRecord> { return this.coordinator.respondPermission(requestId, input); }
+  respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }): Promise<PermissionTicketRecord> { return this.coordinator.respondPermission(requestId, input); }
   openSourceSession(input: OpenSourceSessionInput, trajectoryReader?: SourceSessionTrajectoryReader): Promise<OpenSourceSessionResult> { return this.#sourceSessionOpener.openSourceSession(input, trajectoryReader); }
   createTaskHandoff(input: CreateTaskHandoffInput): Promise<TaskHandoffRecord> { return this.coordinator.createTaskHandoff(input); }
   listTaskHandoffs(conversationId: string): TaskHandoffRecord[] { return this.coordinator.listTaskHandoffs(conversationId); }
@@ -457,21 +470,15 @@ export class MbotDaemonService implements DaemonServiceFacade {
     return run;
   }
   listManagedHarnesses(conversationId?: string): ManagedHarnessRunRecord[] { return this.managedHarnessManager.listManagedHarnesses(conversationId); }
+  listRunningManagedHarnesses(conversationId?: string): ManagedHarnessRunRecord[] { return this.managedHarnessManager.listRunningManagedHarnesses(conversationId); }
   getManagedHarness(runId: string): ManagedHarnessRunRecord | undefined { return this.managedHarnessManager.getManagedHarness(runId); }
   steerManagedHarness(runId: string, text: string, options?: SteerManagedHarnessOptions): Promise<SteerManagedHarnessResult> { return this.managedHarnessManager.steerManagedHarness(runId, text, options); }
   continueManagedHarness(runId: string, text: string, options?: ContinueManagedHarnessOptions): Promise<ContinueManagedHarnessResult> { return this.managedHarnessManager.continueManagedHarness(runId, text, options); }
   abortManagedHarness(runId: string): Promise<ManagedHarnessRunRecord> { return this.managedHarnessManager.abortManagedHarness(runId); }
   waitManagedHarnesses(runIds: readonly string[], timeoutMs?: number): Promise<ManagedHarnessRunRecord[]> { return this.managedHarnessManager.waitManagedHarnesses(runIds, timeoutMs); }
-
   get isBrokerBacked(): boolean { return this.sessionPool.isBrokerBacked; }
   handleRuntimeMcpHttpRequest(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> { return this.sessionPool.runtimeMcpHost.handleExternalHttpRequest(req, res, token); }
-
-  async reconcileBrokerSessions(): Promise<number> {
-    const count = await this.callbackService.duringRecovery(() => this.#reconcileBrokerState());
-    this.#brokerWatchdog?.start();
-    return count;
-  }
-
+  async reconcileBrokerSessions(): Promise<number> { const count = await this.callbackService.duringRecovery(() => this.#reconcileBrokerState()); this.#brokerWatchdog?.start(); return count; }
   scanImports(): ImportCandidateSummary[] { return this.coordinator.scanImports(); }
   executeImport(input: ExecuteImportInput): Promise<ExecuteImportResult> { return this.coordinator.executeImport(input); }
   subscribeStream(listener: (envelope: DaemonStreamEnvelope) => void, options?: { afterSeq?: number; conversationId?: string }): () => void { return this.coordinator.subscribeStream(listener, options); }
@@ -481,17 +488,11 @@ export class MbotDaemonService implements DaemonServiceFacade {
   testCallback(input: TestCallbackRequest): Promise<CallbackDeliveryRecord> { return this.callbackService.testCallback(input); }
   retryCallbackDelivery(deliveryId: string): Promise<CallbackDeliveryRecord> { return this.callbackService.retryDelivery(deliveryId); }
   getCallbackRegistrationByRunId(runId: string): CallbackRegistrationResult | undefined { return this.callbackService.getCallbackRegistrationByRunId(runId); }
-
   async close(options?: DaemonStopOptions): Promise<void> {
-    this.#unsubscribeNotifications();
-    await this.callbackService.close();
-    this.idleReleaseWatcher.stop();
-    this.#brokerWatchdog?.stop();
-    this.scheduler.stop(); this.agyUsageRefresher.stop();
-    this.pendingQueueRecovery.dispose();
-    await this.#companionRunner?.closeAll(options);
-    await this.managedHarnessManager.closeAll(options);
-    await this.coordinator.close(options);
-    if (this.#ownsStore) this.store.close();
+    this.#unsubscribeNotifications(); await this.callbackService.close();
+    this.idleReleaseWatcher.stop(); this.#brokerWatchdog?.stop(); this.scheduler.stop(); this.agyUsageRefresher.stop();
+    this.pendingQueueRecovery.dispose(); await this.#companionRunner?.closeAll(options);
+    await this.managedHarnessManager.closeAll(options); await this.harnessCompletionWake.close();
+    await this.coordinator.close(options); if (this.#ownsStore) this.store.close();
   }
 }

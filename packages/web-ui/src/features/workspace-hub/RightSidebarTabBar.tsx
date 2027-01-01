@@ -24,6 +24,7 @@ import {
 import { useDaemonStore } from '../../store/daemonStore.ts';
 import { useMobileNav } from '../sidebar/mobileNavContext.ts';
 import { useSidebarPeekContext } from '../sidebar/useSidebarPeek.ts';
+import { SplitHubFocusBadge } from '../split-pane/SplitPaneHeader.tsx';
 import type { RightSidebarTabId } from './workspaceHubStore.ts';
 
 export interface CollapsedSidebarAlertInput {
@@ -365,6 +366,7 @@ export function RightSidebarTabBar({
           maximized={maximized}
           alertInput={{ unreadTerminal, pendingApprovals, hasTurnDiff, activeBgTasks: runningTaskCount }}
         />
+        <SplitHubFocusBadge />
         <div className="mbot-rs-tabs" role="tablist" aria-label={t('hub.tabsAria')}>
           {visibleTabIds.map((tabId) => (
             <FlatTabItem

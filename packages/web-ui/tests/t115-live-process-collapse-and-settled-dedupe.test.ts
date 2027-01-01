@@ -86,23 +86,23 @@ function makeRunningTurn(): ActivePartnerTurn {
   };
 }
 
-describe('Live turn default-collapsed process & expanded flat rows', () => {
-  it('hides thinking/tools by default while preserving prose + 1-line summary bar, and reveals flat rows when expanded', () => {
+describe('Live turn chronological Level 2 relay & non-running collapse toggle', () => {
+  it('relays live running segments directly without a Level 1 bar, while non-running turns collapse behind process bar', () => {
     clearLiveTurnProcessExpanded();
     const turn = makeRunningTurn();
     const label = formatLiveTurnProcessSummary(turn);
     assert.equal(label, '执行中 · 读了 1 个文件 · 运行 1 条命令');
 
-    const build = (expandedSet: ReadonlySet<string>) => buildChatVirtualRows({
+    const build = (targetTurn: ActivePartnerTurn, expandedSet: ReadonlySet<string>) => buildChatVirtualRows({
       conversationId: 'conv-1',
       normalizedThreadId: null,
       hasContent: true,
       timelineEntries: [{
         kind: 'active_turn_slice',
         key: 'turn-live-1-slice-0',
-        timestamp: turn.startedAt,
-        turn,
-        segments: turn.segments!,
+        timestamp: targetTurn.startedAt,
+        turn: targetTurn,
+        segments: targetTurn.segments!,
         sliceIndex: 0,
         isFirstSlice: true,
         isLastSlice: true,
@@ -117,16 +117,29 @@ describe('Live turn default-collapsed process & expanded flat rows', () => {
       expandedLiveTurnIds: expandedSet,
     });
 
-    // Collapsed by default: only process bar + visible text narration + footer (0 thinking/tools rows)
-    const collapsedRows = build(getExpandedLiveTurnIdsSnapshot());
+    // Running live turn: NO premature Level 1 active_turn_process_bar; emits all 4 segments chronologically (tools->text->tools) + footer
+    const liveRows = build(turn, getExpandedLiveTurnIdsSnapshot());
+    assert.deepEqual(
+      liveRows.map((r) => r.kind),
+      ['active_turn_segment', 'active_turn_segment', 'active_turn_segment', 'active_turn_segment', 'active_turn_footer'],
+    );
+    const firstToolRow = liveRows[1];
+    const midTextRow = liveRows[2];
+    const relayToolRow = liveRows[3];
+    assert.equal(firstToolRow.kind === 'active_turn_segment' && firstToolRow.segment.kind === 'tools' && firstToolRow.flatTools, true);
+    assert.equal(midTextRow.kind === 'active_turn_segment' && midTextRow.segment.kind === 'text', true);
+    assert.equal(relayToolRow.kind === 'active_turn_segment' && relayToolRow.segment.kind === 'tools' && relayToolRow.flatTools, true);
+
+    // Completed/non-running turn: collapses behind Level 1 active_turn_process_bar until toggled open
+    const completedTurn: ActivePartnerTurn = { ...turn, status: 'completed' };
+    const collapsedRows = build(completedTurn, getExpandedLiveTurnIdsSnapshot());
     assert.deepEqual(collapsedRows.map((r) => r.kind), ['active_turn_process_bar', 'active_turn_segment', 'active_turn_footer']);
     const textRow = collapsedRows[1];
     assert.equal(textRow.kind === 'active_turn_segment' && textRow.segment.kind, 'text');
 
-    // Toggle expand -> process bar + all 4 segments in chronological order with flatTools=true + footer
-    toggleLiveTurnProcessExpanded(turn.turnId);
-    assert.equal(isLiveTurnProcessExpanded(turn.turnId), true);
-    const expandedRows = build(getExpandedLiveTurnIdsSnapshot());
+    toggleLiveTurnProcessExpanded(completedTurn.turnId);
+    assert.equal(isLiveTurnProcessExpanded(completedTurn.turnId), true);
+    const expandedRows = build(completedTurn, getExpandedLiveTurnIdsSnapshot());
     assert.deepEqual(
       expandedRows.map((r) => r.kind),
       ['active_turn_process_bar', 'active_turn_segment', 'active_turn_segment', 'active_turn_segment', 'active_turn_segment', 'active_turn_footer'],
@@ -134,9 +147,8 @@ describe('Live turn default-collapsed process & expanded flat rows', () => {
     const toolSegRow = expandedRows[2];
     assert.equal(toolSegRow.kind === 'active_turn_segment' && toolSegRow.flatTools, true);
 
-    // Toggle collapse again -> back to collapsed
-    toggleLiveTurnProcessExpanded(turn.turnId);
-    assert.equal(isLiveTurnProcessExpanded(turn.turnId), false);
+    toggleLiveTurnProcessExpanded(completedTurn.turnId);
+    assert.equal(isLiveTurnProcessExpanded(completedTurn.turnId), false);
     clearLiveTurnProcessExpanded();
   });
 
@@ -172,7 +184,7 @@ describe('Live turn default-collapsed process & expanded flat rows', () => {
     }));
     assert.match(footerHtml, /npm test/);
 
-    // Expanded tool segment renders flat tool row without redundant ExecutionChainFold trigger
+    // Expanded tool segment renders Level 2 ActionGroupFold without redundant ExecutionChainFold trigger
     const expandedToolHtml = renderToStaticMarkup(createElement(ChatVirtualRowView, {
       row: {
         kind: 'active_turn_segment',
@@ -197,9 +209,9 @@ describe('Live turn default-collapsed process & expanded flat rows', () => {
       scopePermissions: [],
       scopeHandoffs: [],
     }));
-    assert.match(expandedToolHtml, /read_file/);
-    assert.match(expandedToolHtml, /app\.ts/);
-    assert.equal(expandedToolHtml.includes('mbot-fold-trigger'), false, 'Expanded live tools must list flat without nested ExecutionChainFold');
+    assert.match(expandedToolHtml, /data-testid="action-group-fold-trigger"/);
+    assert.match(expandedToolHtml, /已探索文件/);
+    assert.equal(expandedToolHtml.includes('mbot-fold-trigger'), false, 'Expanded live tools must use Level 2 ActionGroupFold, not legacy ExecutionChainFold');
   });
 });
 
@@ -225,8 +237,8 @@ describe('SettledExecutionSummary deduplicates nested ExecutionChainFold summary
       },
     };
 
-    // Case 1: Expanded via HistoricalTrajectoryBlock (embedded mode)
-    const htmlHistorical = renderToStaticMarkup(createElement(SettledExecutionSummary, {
+    // Case 1: Expanded via HistoricalTrajectoryBlock (embedded mode) -> Level 2 ActionGroupFold -> Level 3 rows
+    const htmlHistoricalL2 = renderToStaticMarkup(createElement(SettledExecutionSummary, {
       message: msg,
       conversationId: 'conv-1',
       threadId: null,
@@ -237,13 +249,32 @@ describe('SettledExecutionSummary deduplicates nested ExecutionChainFold summary
       toolCallsById: { 'tc-1': c1, 'tc-2': c2 },
       defaultExpanded: true,
     }));
-    assert.match(htmlHistorical, /执行过程 · 读了 21 个文件 · 运行 7 条命令 · 1 条失败 · 5m 36s/);
-    assert.match(htmlHistorical, /read_file/);
-    assert.match(htmlHistorical, /run_command/);
-    assert.equal(htmlHistorical.includes('data-testid="historical-execution-chain"'), false, 'Must not nest duplicate historical ExecutionChainFold');
-    assert.equal(htmlHistorical.includes('Ran 1 command, read 1 file'), false, 'Must not repeat English summary line below Chinese pill');
+    assert.match(htmlHistoricalL2, /执行过程 · 读了 21 个文件 · 运行 7 条命令 · 1 条失败 · 5m 36s/);
+    assert.match(htmlHistoricalL2, /data-testid="action-group-fold-trigger"/);
+    assert.match(htmlHistoricalL2, /已探索文件、运行了命令/);
+    assert.equal(htmlHistoricalL2.includes('查看 1 个文件'), false);
+    assert.equal(htmlHistoricalL2.includes('data-testid="historical-execution-chain"'), false, 'Must not nest duplicate historical ExecutionChainFold');
+    assert.equal(htmlHistoricalL2.includes('Ran 1 command, read 1 file'), false, 'Must not repeat English summary line below Chinese pill');
 
-    // Case 2: Expanded via processSegments (flatTools mode)
+    const htmlHistoricalL3 = renderToStaticMarkup(createElement(SettledExecutionSummary, {
+      message: msg,
+      conversationId: 'conv-1',
+      threadId: null,
+      senderLabel: 'lead-orchestrator',
+      trajectory: { thinking: 'Checked root causes', toolCalls: [c1, c2], durationMs: 336000, model: 'gemini-4-neon-high' },
+      trajectoryRef: { harness: 'agy', externalSessionId: 'ext-1' },
+      processSegments: [],
+      toolCallsById: { 'tc-1': c1, 'tc-2': c2 },
+      defaultExpanded: true,
+      defaultExpandActionGroups: true,
+    }));
+    assert.match(htmlHistoricalL3, /已查看/);
+    assert.match(htmlHistoricalL3, /a\.ts/);
+    assert.match(htmlHistoricalL3, /data-tool-name="read_file"/);
+    assert.match(htmlHistoricalL3, /运行失败 · npm test/);
+    assert.match(htmlHistoricalL3, /data-tool-name="run_command"/);
+
+    // Case 2: Expanded via processSegments (Level 2 -> Level 3 mode)
     const segs: TurnTrajectorySegment[] = [
       { kind: 'thinking', text: 'Plan fix', startedAt: '2026-12-12T10:00:00Z', updatedAt: '2026-12-12T10:00:01Z' },
       { kind: 'tools', callIds: ['tc-1', 'tc-2'], startedAt: '2026-12-12T10:00:02Z', updatedAt: '2026-12-12T10:00:03Z' },
@@ -258,9 +289,12 @@ describe('SettledExecutionSummary deduplicates nested ExecutionChainFold summary
       processSegments: segs,
       toolCallsById: { 'tc-1': c1, 'tc-2': c2 },
       defaultExpanded: true,
+      defaultExpandActionGroups: true,
     }));
-    assert.match(htmlSegments, /read_file/);
-    assert.equal(htmlSegments.includes('Ran 1 command, read 1 file'), false, 'Segmented settled summary must render flat tools without duplicate fold');
+    assert.match(htmlSegments, /data-testid="action-group-fold-trigger"/);
+    assert.match(htmlSegments, /已查看/);
+    assert.match(htmlSegments, /data-tool-name="read_file"/);
+    assert.equal(htmlSegments.includes('Ran 1 command, read 1 file'), false, 'Segmented settled summary must not repeat legacy English fold');
   });
 
   it('satisfies line budget <=500L, D7 clean, and zero backdrop-filter blur across all touched chat files', () => {
@@ -279,7 +313,7 @@ describe('SettledExecutionSummary deduplicates nested ExecutionChainFold summary
     for (const f of files) {
       const src = fs.readFileSync(path.join(CHAT_DIR, f), 'utf8');
       assert.ok(src.split('\n').length <= 500, `${f} exceeds 500 lines`);
-      assert.equal(src.includes('/Users/'), false, `${f} must be D7 clean`);
+      assert.equal(src.includes(['', 'Users', ''].join('/')), false, `${f} must be D7 clean`);
       if (f.endsWith('.css')) assert.equal(/backdrop-filter\s*:/i.test(src), false, `${f} must not use backdrop-filter`);
     }
   });

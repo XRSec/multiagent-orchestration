@@ -152,3 +152,5 @@ grep -rn 'export function assertInsideManagedDataDir' paseo-bots/server/claude-a
 # Verify dual-plane Brain observer, turn journal, and SQLite error inspection modules
 ls -1 paseo-agy-acp/server/brain-observer.ts paseo-agy-acp/server/turn-journal.ts paseo-agy-acp/server/error-inspection.ts
 ```
+
+- **Scheduled memory** — `memory-curator` is an internal non-member. Preserve one gated routine per group or partner, isolated ephemeral DMs and only session-bound `curation_*` operations. Explicit model overrides precede auxiliary, startup and default harness settings. See `packages/daemon-server/src/scheduler/memory-curation-scope.ts` and `packages/daemon-server/src/blackboard/memory-curation-tools.ts`.

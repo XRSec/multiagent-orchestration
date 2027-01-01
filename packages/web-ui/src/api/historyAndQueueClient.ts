@@ -146,6 +146,51 @@ export function moveQueuedMessage(
   );
 }
 
+export interface QueueEditLeaseAcquireResult {
+  readonly acquired: boolean;
+  readonly messageId: string;
+  readonly expiresAt?: string;
+  readonly ttlMs?: number;
+}
+
+export interface QueueEditLeaseReleaseResult {
+  readonly released: boolean;
+  readonly messageId: string;
+}
+
+export function acquireQueueEditLease(
+  baseUrl: string,
+  conversationId: string,
+  messageId: string,
+  input: { recipientId: string; threadId?: string | null; ttlMs?: number },
+  fetchFn?: typeof globalThis.fetch,
+): Promise<QueueEditLeaseAcquireResult> {
+  const path = `/api/conversations/${encodeURIComponent(conversationId)}/queue/${encodeURIComponent(messageId)}/edit-lease`;
+  return requestHistoryJson<QueueEditLeaseAcquireResult>(
+    baseUrl,
+    path,
+    { method: 'POST', body: JSON.stringify(input) },
+    fetchFn,
+  );
+}
+
+export function releaseQueueEditLease(
+  baseUrl: string,
+  conversationId: string,
+  messageId: string,
+  params: { recipientId: string; threadId?: string | null },
+  fetchFn?: typeof globalThis.fetch,
+  options?: { keepalive?: boolean },
+): Promise<QueueEditLeaseReleaseResult> {
+  const path = `/api/conversations/${encodeURIComponent(conversationId)}/queue/${encodeURIComponent(messageId)}/edit-lease${buildQueueQuery(params)}`;
+  return requestHistoryJson<QueueEditLeaseReleaseResult>(
+    baseUrl,
+    path,
+    { method: 'DELETE', ...(options?.keepalive ? { keepalive: true } : {}) },
+    fetchFn,
+  );
+}
+
 export function previewConversationRewind(
   baseUrl: string,
   conversationId: string,

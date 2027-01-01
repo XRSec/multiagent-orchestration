@@ -141,24 +141,19 @@ function attachSelectionListeners(
     if (!sel || sel.isCollapsed) { clearTimers(); if (anchorRef.current) setAnchor(null); return; }
     syncDebounced();
   };
-  const clearOnDesktopLayout = () => { if (!isMobileTouchSelectionViewport() && anchorRef.current) setAnchor(null); };
   const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && anchorRef.current) setAnchor(null); };
   document.addEventListener('mouseup', syncImmediate);
   document.addEventListener('touchend', syncImmediate, { passive: true });
   document.addEventListener('pointerup', syncImmediate, { passive: true });
   document.addEventListener('selectionchange', onSelectionChange);
-  document.addEventListener('scroll', clearOnDesktopLayout, true);
   document.addEventListener('keydown', onKeyDown);
-  window.addEventListener('resize', clearOnDesktopLayout);
   return () => {
     clearTimers();
     document.removeEventListener('mouseup', syncImmediate);
     document.removeEventListener('touchend', syncImmediate);
     document.removeEventListener('pointerup', syncImmediate);
     document.removeEventListener('selectionchange', onSelectionChange);
-    document.removeEventListener('scroll', clearOnDesktopLayout, true);
     document.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('resize', clearOnDesktopLayout);
   };
 }
 
@@ -177,6 +172,18 @@ function useSelectionAnchorLifecycle(
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     return attachSelectionListeners(containerRef, anchorRef, interactingUntilRef, setAnchor);
   }, [containerRef, disabled]);
+
+  const hasAnchor = anchor !== null;
+  useEffect(() => {
+    if (!hasAnchor || typeof document === 'undefined' || typeof window === 'undefined') return undefined;
+    const clearOnDesktopLayout = () => { if (!isMobileTouchSelectionViewport()) setAnchor(null); };
+    document.addEventListener('scroll', clearOnDesktopLayout, { capture: true, passive: true });
+    window.addEventListener('resize', clearOnDesktopLayout, { passive: true });
+    return () => {
+      document.removeEventListener('scroll', clearOnDesktopLayout, true);
+      window.removeEventListener('resize', clearOnDesktopLayout);
+    };
+  }, [hasAnchor]);
 
   return { anchor, setAnchor, markToolbarInteracting };
 }

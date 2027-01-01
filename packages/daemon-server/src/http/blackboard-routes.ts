@@ -215,9 +215,16 @@ function extractErrorDetails(err: unknown): { message: string; code?: unknown; l
 
 function handleBlackboardRouteError(sendJson: HttpRouteHelpers['sendJson'], res: Parameters<HttpRouteHelpers['sendJson']>[0], err: unknown): boolean {
   const { message, code, latestRecord: recLatest } = extractErrorDetails(err);
-  if (err instanceof AffairRevisionConflictError || code === 'REVISION_CONFLICT') {
+  if (err instanceof AffairRevisionConflictError || code === 'REVISION_CONFLICT' || message.includes('[REVISION_CONFLICT]')) {
     const latestRecord = err instanceof AffairRevisionConflictError ? err.latestRecord : recLatest;
-    sendJson(res, 409, { ok: false, error: message, code: 'REVISION_CONFLICT', latestRecord });
+    const conflictField = err instanceof AffairRevisionConflictError ? err.conflictField : undefined;
+    sendJson(res, 409, {
+      ok: false,
+      error: message,
+      code: 'REVISION_CONFLICT',
+      ...(conflictField ? { conflictField } : {}),
+      latestRecord,
+    });
     return true;
   }
   const forbidden = FORBIDDEN_ERROR_RULES.find((rule) => err instanceof rule.ctor || code === rule.code);

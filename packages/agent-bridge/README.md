@@ -1,38 +1,55 @@
 # @multiagent/agent-bridge
 
-Phase 1 engine-decoupled runtime core for **MBot**, providing Folder-per-Partner compilation, loopback MCP lifecycle warmup, ACP tool-event normalization, harness adapters (**AGY** primary, **Claude Code** secondary), detached daemon replay, and Orca-style delegation queues on Node `>=22.18.0` (`erasableSyntaxOnly: true`).
+Engine-decoupled runtime core for **MBot** on Node `>=22.18.0` (`erasableSyntaxOnly: true`). Provides Compute-Lease Folder-per-Partner compilation, the static `mbot-runtime` `mbot_codemode` Meta-MCP sandbox, loopback MCP warmup, ACP/stdio harness adapters (**Antigravity `agy`** and **Claude Code `claude-code`**), detached `SessionRunnerBroker` process survival, and Orca-style delegation queues.
 
 ## Module Map
 
 | Path | Key Exports & Responsibility |
 | :--- | :--- |
-| [src/contracts.ts](src/contracts.ts) | Frozen Zod schemas (`PartnerManifestSchema`, `PartnerMcpConfigSchema`, `AgentsRegistryConfigSchema`, `NormalizedToolCallSchema`) and runtime interfaces |
-| [src/compiler/](src/compiler/) | `loadPartnerSourceBundle`, `resolvePartnerRuntimeSnapshot`, `hasRuntimeEpochDrifted`, `createDefaultBuiltInArtifact`, `mapNativeToolName`, `mapNativeToolsForHarness`, `AgyPartnerCompiler`, `ClaudeCodePartnerCompiler`, `createPartnerCompiler` |
-| [src/gateway/](src/gateway/) | `DefaultMcpLifecycleManager` (loopback HTTP warmup) and `AgyToolEventNormalizer` + `McpToolResultBucket` |
-| [src/harness/](src/harness/) | `createStdioAcpTransport`, `buildAgyAcpSpawnArgs`, `AcpPermissionGate`, `AgyHarnessAdapter`, `buildClaudeCodeSpawnArgs`, `createStdioClaudeTransport`, `ClaudeCodeHarnessAdapter` |
-| [src/broker/](src/broker/) | `SessionRunnerBrokerServer`, `SessionRunnerBrokerClient`, `ensureSessionRunnerBroker`, `BrokerSessionHandle`, `ManagedBrokerSession`, `resolveBrokerPaths` |
+| [src/contracts.ts](src/contracts.ts) | Frozen Zod schemas (`PartnerManifestSchema`, `SessionLeasePolicy`, `evaluateSessionLease`, `NormalizedToolCallSchema`) plus [contracts-lease.ts](src/contracts-lease.ts), [contracts-launch.ts](src/contracts-launch.ts), [contracts-avatar.ts](src/contracts-avatar.ts), and [contracts-agy-1528.ts](src/contracts-agy-1528.ts) |
+| [src/compiler/](src/compiler/) | `loadPartnerSourceBundle`, `resolvePartnerRuntimeSnapshot`, `hasRuntimeEpochDrifted`, `PROMPT_CACHE_BOUNDARY`, `mapNativeToolName`, `mapNativeToolsForHarness`, `AgyPartnerCompiler`, `ClaudeCodePartnerCompiler`, and compute-lease isolation (`compute-lease.ts`) |
+| [src/codemode/](src/codemode/) | Static `mbot-runtime` Meta-MCP (`MbotRuntimeMcpServer`, `MBOT_RUNTIME_TOOL_NAME = 'mbot_codemode'`, `MBOT_CODEMODE_TOOL_DESCRIPTOR`, `executeCodemode` VM sandbox, `DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS = 65_000`) |
+| [src/gateway/](src/gateway/) | `DefaultMcpLifecycleManager` (pre-`session/new` loopback HTTP warmup) and `AgyToolEventNormalizer` + `McpToolResultBucket` |
+| [src/harness/](src/harness/) | `AgyHarnessAdapter` (`buildAgyAcpSpawnArgs`, `AcpPermissionGate`, `syncAgySessionConfig`, `-32000` auth retries, `agy-acp-fork.ts`), `ClaudeCodeHarnessAdapter` (`buildClaudeCodeSpawnArgs`, `ClaudeSessionHandle`, `buildClaudeFlagSettingsPatch`, `clampEffortForClaude`), and `turn-stall-watchdog.ts` |
+| [src/broker/](src/broker/) | Detached `SessionRunnerBrokerServer`, `SessionRunnerBrokerClient`, `ensureSessionRunnerBroker`, `BrokerSessionHandle`, `ManagedBrokerSession`, and `.mbot/broker.json` IPC surviving daemon restarts |
 | [src/daemon/](src/daemon/) | `DaemonSessionSupervisor` (`respondPermission`) and `SessionEventReplayLog` (`seq` + `afterSeq` reconnect replay) |
 | [src/orchestration/](src/orchestration/) | `PartnerOrchestrationHub` FIFO `queue` / `steer` delegation and interrupt receipts |
 | [src/index.ts](src/index.ts) | Package barrel and `createPartnerBridgeRuntime` integrated factory |
 
-## Folder-per-Partner Bundle Layout
+## Folder-per-Partner & Compute-Lease Isolation
 
-Each partner lives under `partners/<partner-id>/` with least-privilege declarations compiled to `<projectRoot>/.agents/`:
+Each partner lives under `partners/<partner-id>/` (`manifest.json`, verbatim `SOUL.md`, private `mcp.json`, private `skills/<id>/SKILL.md`) and compiles to `<projectRoot>/.agents/` and `.bridge/compiled-partners/`:
 
-- `manifest.json`: `PartnerManifest` (`inheritCustomizations: false`, allowlisted `nativeTools` / `skills` / `mcpServers`, `ModelTier`, optional `harnessModels`, plus Phase 6B defaults `defaultHarness`, `defaultModel`, `defaultEffort`, `ultracode`, `fallbackModels`, `defaultPermissionMode`, `mainAgent`, `subagent`).
-- `SOUL.md`: Pure system prompt body compiled verbatim without `systemPrompt.append`.
-- `mcp.json`: Private HTTP/stdio MCP specs (`PartnerMcpConfig`); auth headers stay in memory and are never written to frontmatter.
-- `skills/<skill-id>/SKILL.md`: Private skills mounted via relative paths for AGY and bundled into `.claude-plugin/plugin.json` (`compiledPluginDir`) for Claude Code `--plugin-dir` isolation alongside shared library skills.
+- **Zero Host Bleed (`compute-lease.ts`)**: Compiled sessions never inherit ambient host skills, plugins, or `~/.claude/CLAUDE.md`. `AgyPartnerCompiler` enforces `inheritCustomizations: false` and mounts `mbot-runtime` as YAML-object `mcpServers: [{ name }]`; `ClaudeCodePartnerCompiler` bundles skills into `.claude-plugin/plugin.json` (`compiledPluginDir`) with `--setting-sources ""` and `--strict-mcp-config`.
+- **Byte-0 Immutability (`prompt-cache-boundary.ts`)**: Static `SOUL.md`, pinned core skills, the 5-line blackboard contract, and the single static `mbot_codemode` tool schema stay before `PROMPT_CACHE_BOUNDARY`; dynamic rosters, project instructions, memory tails, and net-new `E-<seq>` deltas append strictly after it.
+- **Bidirectional Tool Mapping (`tool-name-mapper.ts`)**: `mapNativeToolName` and `mapNativeToolsForHarness` translate `manifest.nativeTools` between `agy` and `claude-code`, auto-attaching `Skill` on `claude-code` when skills are granted.
 
-## Wire Invariants (`agy 1.5.22` & Claude Code)
+## Static `mbot-runtime` `mbot_codemode` Meta-MCP
 
-1. **AGY Root Flags, `--app-data-dir`, & `default-agy`**: `buildAgyAcpSpawnArgs` places BOTH `--settings '{"useG1Credits":false}'` and `--model <slug>` (`harnessModels.agy`) BEFORE the `acp` subcommand, places `--app-data-dir <dir>` AFTER `acp`, omits `--agent` when `useDefaultAgent: true` (`default-agy`), and forbids `--gemini-dir`. Keep YAML frontmatter `model` within `ModelTier`, supplemented by non-blocking `session/set_model`. `resolvePartnerRuntimeSnapshot` maps `manifest.nativeTools` via `mapNativeToolName` / `mapNativeToolsForHarness` (`src/compiler/tool-name-mapper.ts`), auto-appending `Skill` for `claude-code` when skills are granted.
-2. **Claude Code Stdio, Plugin Isolation & Live `Ultracode` Config**: `buildClaudeCodeSpawnArgs` (`claude-code-stdio-transport.ts`) enforces `-p --output-format stream-json --input-format stream-json --include-partial-messages --strict-mcp-config --setting-sources "" --permission-prompt-tool=stdio --system-prompt <SOUL>`, serialized `--mcp-config`, `--tools`, `--plugin-dir` (`artifact.compiledPluginDir` containing `.claude-plugin/plugin.json`), startup `--settings` JSON (`{ ultracode: true, effortLevel }` with `clampEffortForClaude` mapping `minimal -> low`), and optional `--model` / `--resume` (rejecting append/override flags). Runtime `updateSessionConfig` (`claude-session-handle.ts`) dispatches `apply_flag_settings` via `buildClaudeFlagSettingsPatch` (`claude-session-helpers.ts`), co-preserving `{ effortLevel, ultracode: true }` whenever `ultracode === true`.
-3. **MCP Warmup & Tool Normalization**: Warm loopback HTTP MCP endpoints via `DefaultMcpLifecycleManager` before `session/new`; normalize `call_mcp_tool` / `mcp_<server>_<tool>` via `AgyToolEventNormalizer` and `mcp__<server>__<tool>` via `parseClaudeToolIdentity`, backfilling outputs from `McpToolResultBucket`.
-4. **Permissions, Keychain Retry, Broker Survival, Dual-Mode & Concurrent Steer**: `AgyHarnessAdapter` retries transient `-32000` (`Authentication required`) RPC errors (`authRetryDelaysMs`) and syncs 4-tier `permissionMode` + `thought_level` via `syncAgySessionConfig` (`agy-session-helpers.ts`). `OpenPartnerSessionRequest` supports `sessionMode` (`'main-agent' | 'custom-partner'`), `binaryPathOverride`, and `extraEnv`. Both adapters emit replayable permission events, support concurrent active-turn `steer()`, and preserve `session/resume` -> `session/load` or `--resume` plus live `session.configure` RPC inside detached `SessionRunnerBrokerServer` processes.
+All dynamic platform extensions execute inside the isolated `executeCodemode` sandbox (`tools.*`) so Byte-0 root tool schemas never mutate mid-conversation:
+
+- **Skills & Upstream MCPs**: `list_skills`, `load_skill`, `search_tools`, `describe_namespace`, `call_mcp`
+- **Blackboard & Peer Awareness**: `board_page`, `board_search`, `board_raw`, `peer_activity`
+- **Broker Child Harnesses & Dispatch**: `spawn_harness`, `wait_harness`, `list_harnesses`, `read_harness`, `steer_harness`, `abort_harness`, `dispatch_*`, `workflow_*`
+- **Scoped Read-Only & Curation**: `run_readonly_cmd` (`readonly-cli.ts` shell-free `execFile` confined to `workspaceRoot`) and session-bound `curation_*` tools for `memory-curator`
+
+## Harness Wire Invariants (`agy` & `claude-code`)
+
+1. **Antigravity (`agy` ACP)**: `buildAgyAcpSpawnArgs` places `--settings '{"useG1Credits":false}'` and `--model <slug>` **before** `acp`, places `--app-data-dir <dir>` **after** `acp`, omits `--agent` for `default-agy`, and forbids `--gemini-dir`. `AgyHarnessAdapter` retries transient `-32000` Keychain errors, tries `session/resume -> session/load`, dispatches concurrent `steer()` via `#pendingPromptCount`, and supports `agy-acp-fork.ts` native session forks.
+2. **Claude Code (`claude-code` Stdio)**: `buildClaudeCodeSpawnArgs` enforces `-p --output-format stream-json --input-format stream-json --include-partial-messages --strict-mcp-config --setting-sources "" --permission-prompt-tool=stdio --system-prompt <SOUL>` plus `--tools`, `--plugin-dir`, `--mcp-config`, and startup `--settings`. As of T192, `ClaudeSessionHandle` settles one terminal result per active turn (including injected steers) with optional `progressText`/`finalText`, and patches `effortLevel` + `ultracode` live via `apply_flag_settings`.
+3. **Detached `SessionRunnerBroker`**: `SessionRunnerBrokerServer` persists `.mbot/broker.json`, preserves running child processes across daemon hot restarts, and relays `session.configure` RPC + `seq`/`afterSeq` events.
 
 ## Verification
 
+Run package-local typecheck and unit tests from the repository root:
+
 ```bash
+npm --prefix packages/agent-bridge run typecheck
+npm --prefix packages/agent-bridge run test
 npm --prefix packages/agent-bridge run verify
 ```
+
+### Key Runtime Contracts
+
+- **Node & TypeScript**: ESM modules targeting Node `>=22.18.0` with `erasableSyntaxOnly: true` (no TypeScript `enum` or constructor parameter properties).
+- **Zero Dynamic Root Tool Drift**: All partner skill discovery, MCP calls, blackboard reads, and subagent orchestration remain behind `mbot-runtime`'s static `mbot_codemode` schema.

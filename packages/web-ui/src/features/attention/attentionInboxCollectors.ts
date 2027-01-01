@@ -16,6 +16,7 @@ import {
   type TaskHandoffRecord,
 } from '../../types/index.ts';
 import { getPartnerDisplayName } from '../sidebar/sidebarSelectors.ts';
+import { getSplitVisibleConversationIds } from '../../store/splitPaneModel.ts';
 
 export type AttentionItemKind = 'pending_permission' | 'waiting_decision' | 'turn_error' | 'unread_reply';
 export type AttentionPriority = 1 | 2 | 3 | 4;
@@ -288,13 +289,14 @@ function isActionableTurnErrorMsg(
   isLastInScope: boolean,
   state: AttentionSourceState,
   seenTurnIds: Set<string>,
+  visibleConvIds: ReadonlySet<string>,
 ): { actionable: boolean; reauth: boolean } {
   if (msg.turnId && seenTurnIds.has(`${msg.conversationId}:${msg.turnId}`)) {
     return { actionable: false, reauth: false };
   }
   const reauth = Boolean(msg.meta?.reauthRequired || msg.meta?.authDiagnostics?.requiresReauth);
   const lastReadSeq = (state.lastReadSeqByConv ?? {})[msg.conversationId] ?? 0;
-  const isUnread = msg.conversationId !== state.activeConversationId && msg.streamSeq > lastReadSeq;
+  const isUnread = !visibleConvIds.has(msg.conversationId) && msg.streamSeq > lastReadSeq;
   return { actionable: isUnread || (reauth && isLastInScope), reauth };
 }
 
@@ -304,9 +306,10 @@ function toMessageTurnErrorItem(
   state: AttentionSourceState,
   convMap: Map<string, ConversationRecord>,
   seenTurnIds: Set<string>,
+  visibleConvIds: ReadonlySet<string>,
 ): AttentionItem | null {
   if (msg.meta?.kind !== 'turn_error' || !isEligibleConversation(msg.conversationId, convMap)) return null;
-  const { actionable, reauth } = isActionableTurnErrorMsg(msg, isLastInScope, state, seenTurnIds);
+  const { actionable, reauth } = isActionableTurnErrorMsg(msg, isLastInScope, state, seenTurnIds, visibleConvIds);
   if (!actionable) return null;
   if (msg.turnId) seenTurnIds.add(`${msg.conversationId}:${msg.turnId}`);
   const convTitle = resolveConvTitle(msg.conversationId, convMap, state.partners);
@@ -336,6 +339,7 @@ export function collectTurnErrorItems(
   convMap: Map<string, ConversationRecord>,
 ): AttentionItem[] {
   const seenTurnIds = new Set<string>();
+  const visibleConvIds = new Set(getSplitVisibleConversationIds(state.activeConversationId));
   const items: AttentionItem[] = [];
   for (const scopeTurns of Object.values(state.activeTurnsByScope ?? {})) {
     for (const turn of Object.values(scopeTurns)) {
@@ -346,7 +350,7 @@ export function collectTurnErrorItems(
   for (const messages of Object.values(state.messagesByScope ?? {})) {
     const lastId = messages[messages.length - 1]?.id;
     for (const msg of messages) {
-      const item = toMessageTurnErrorItem(msg, msg.id === lastId, state, convMap, seenTurnIds);
+      const item = toMessageTurnErrorItem(msg, msg.id === lastId, state, convMap, seenTurnIds, visibleConvIds);
       if (item) items.push(item);
     }
   }
@@ -408,9 +412,10 @@ export function collectUnreadReplyItems(
   state: AttentionSourceState,
   convMap: Map<string, ConversationRecord>,
 ): AttentionItem[] {
+  const visibleConvIds = new Set(getSplitVisibleConversationIds(state.activeConversationId));
   const items: AttentionItem[] = [];
   for (const conv of state.conversations) {
-    if (!isEligibleConversation(conv.id, convMap) || conv.id === state.activeConversationId) continue;
+    if (!isEligibleConversation(conv.id, convMap) || visibleConvIds.has(conv.id)) continue;
     const lastReadSeq = (state.lastReadSeqByConv ?? {})[conv.id] ?? 0;
     const rootMsgs = (state.messagesByScope ?? {})[toScopeKey(conv.id, null)] ?? [];
     const { count, latest } = summarizeUnreadRootMessages(rootMsgs, lastReadSeq);

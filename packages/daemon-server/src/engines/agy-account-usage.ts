@@ -17,6 +17,13 @@ import type {
 } from '../contracts.ts';
 import { dt } from '../i18n/index.ts';
 import { resolveSyncedAgyPlanAndWeights } from './agy-account-allocation.ts';
+import {
+  AGY_LEGACY_TOKEN_FILENAME,
+  extractAgyTokenEmailCaseInsensitive,
+  extractAgyValidationUrl,
+  resolveActiveAgyTokenFile,
+  shouldAutoClearAgyCooldown,
+} from './agy-credential-slot.ts';
 
 export const AGY_USAGE_TIMEOUT_MS = 45_000;
 const AGY_USAGE_SIGKILL_GRACE_MS = 2_000;
@@ -24,11 +31,14 @@ const ACCESS_DENIED_ERR_RE =
   /\b(?:http\s*)?403\b|access[_\s-]*denied|permission[_\s-]*denied|user_model_access_denied/i;
 const USAGE_VERIFICATION_RE =
   /\(#3501\)|\b3501\b|verify your account|verification|validation_required|invalid_rapt|validation_url|subscription_required|not eligible for antigravity/i;
+const MANAGED_QUOTA_DESC_RE =
+  /contact\s+your\s+administrator|administrator\s+for\s+usage\s+details|managed\s+by\s+your\s+organization/i;
 
 export interface AgyUsageProbeResult {
   readonly ok: boolean;
   readonly quotaGroups: readonly QuotaGroupStatus[];
   readonly subscriptionTier?: string | null;
+  readonly managedQuotaNote?: string | null;
   readonly error?: string;
   readonly accessDenied?: boolean;
   readonly errorKind?: 'access_denied' | 'probe_failed';
@@ -96,9 +106,12 @@ const POOL_SORT_ORDER: Readonly<Record<QuotaPoolKind, number>> = {
   other: 2,
 };
 
+const AGY_POOL_3P_RE = /claude|gpt|(?:^|[^a-z0-9])o[134](?:-|$)|\b3p\b|anthropic|openai/i;
+const AGY_POOL_GEMINI_RE = /gemini|gemma|^tab_|neon|carbon|argon|helium|hydrogen|flash/i;
+
 export function classifyAgyQuotaPool(groupName: string): QuotaPoolKind {
-  if (/gemini/i.test(groupName)) return 'gemini';
-  if (/claude|gpt|3p|anthropic|openai/i.test(groupName)) return '3p';
+  if (AGY_POOL_3P_RE.test(groupName)) return '3p';
+  if (AGY_POOL_GEMINI_RE.test(groupName)) return 'gemini';
   return 'other';
 }
 
@@ -239,34 +252,51 @@ function extractUsageEnvelope(trimmed: string): RawUsageEnvelope {
   return parseSingleUsageEnvelope(trimmed) ?? extractNdjsonUsageEnvelope(trimmed);
 }
 
+type QuotaGroupWithDescription = QuotaGroupStatus & { readonly description?: string };
+
+export function extractManagedAgyQuotaNote(quotaGroups: readonly QuotaGroupStatus[]): string | null {
+  const notes: string[] = [];
+  for (const group of quotaGroups) {
+    const desc = (group as QuotaGroupWithDescription).description;
+    if (group.buckets.length === 0 && typeof desc === 'string' && desc.trim()) {
+      notes.push(desc.trim());
+    }
+  }
+  return notes.length > 0 ? notes.join('; ') : null;
+}
+
+function parseUsageGroupEntry(rawGroup: RawUsageGroup): QuotaGroupWithDescription | undefined {
+  const rawName =
+    typeof rawGroup?.name === 'string'
+      ? rawGroup.name
+      : typeof rawGroup?.groupName === 'string'
+        ? rawGroup.groupName
+        : '';
+  const groupName = rawName.trim();
+  if (!groupName) return undefined;
+  const groupSlug = slugifyGroupName(groupName);
+  const pool = classifyAgyQuotaPool(groupName);
+  const rawBuckets = Array.isArray(rawGroup.buckets) ? (rawGroup.buckets as RawUsageBucket[]) : [];
+  const buckets = rawBuckets
+    .map((bucket) => toQuotaBucket(bucket, groupSlug, pool))
+    .filter((b): b is QuotaBucketStatus => Boolean(b));
+  const description = typeof rawGroup.description === 'string' && rawGroup.description.trim() ? rawGroup.description.trim() : undefined;
+  return { groupName, pool, buckets, ...(description ? { description } : {}) };
+}
+
 export function parseAgyUsageJson(rawStdout: string): QuotaGroupStatus[] {
   const trimmed = rawStdout.trim();
   if (!trimmed) return [];
   const parsed = extractUsageEnvelope(trimmed);
-  if (parsed.status && parsed.status !== 'SUCCESS') {
+  const groups = parsed.command?.data?.groups;
+  const result: QuotaGroupWithDescription[] = Array.isArray(groups)
+    ? (groups as RawUsageGroup[]).map(parseUsageGroupEntry).filter((g): g is QuotaGroupWithDescription => Boolean(g))
+    : [];
+  const hasManagedNote = result.some((g) => g.buckets.length === 0 && Boolean(g.description));
+  if (parsed.status && parsed.status !== 'SUCCESS' && !hasManagedNote) {
     const extra = typeof parsed.message === 'string' ? parsed.message : typeof parsed.error === 'string' ? parsed.error : '';
     const suffix = extra.trim() ? `: ${extra.trim()}` : '';
     throw new Error(`agy usage returned status "${String(parsed.status)}"${suffix}`);
-  }
-  const groups = parsed.command?.data?.groups;
-  if (!Array.isArray(groups)) return [];
-  const result: QuotaGroupStatus[] = [];
-  for (const rawGroup of groups as RawUsageGroup[]) {
-    const rawName =
-      typeof rawGroup?.name === 'string'
-        ? rawGroup.name
-        : typeof rawGroup?.groupName === 'string'
-          ? rawGroup.groupName
-          : '';
-    const groupName = rawName.trim();
-    if (!groupName) continue;
-    const groupSlug = slugifyGroupName(groupName);
-    const pool = classifyAgyQuotaPool(groupName);
-    const rawBuckets = Array.isArray(rawGroup.buckets) ? (rawGroup.buckets as RawUsageBucket[]) : [];
-    const buckets = rawBuckets
-      .map((bucket) => toQuotaBucket(bucket, groupSlug, pool))
-      .filter((b): b is QuotaBucketStatus => Boolean(b));
-    result.push({ groupName, pool, buckets });
   }
   result.sort((a, b) => POOL_SORT_ORDER[a.pool ?? 'other'] - POOL_SORT_ORDER[b.pool ?? 'other']);
   return result;
@@ -278,7 +308,7 @@ export function buildAgyUsageSpawnEnv(extraEnv?: Record<string, string>): NodeJS
   if (homeVal) {
     env.HOME = path.resolve(homeVal);
   }
-  if (process.platform === 'win32' && !env.AGY_CLI_DISABLE_AUTO_UPDATE) {
+  if (!env.AGY_CLI_DISABLE_AUTO_UPDATE) {
     env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
   }
   return env;
@@ -347,10 +377,16 @@ export async function probeAgyUsage(
       : (optionsOrTimeoutMs?.timeoutMs ?? AGY_USAGE_TIMEOUT_MS);
   try {
     const stdout = await spawnAgyUsage(binaryPath, extraEnv, timeoutMs);
-    return { ok: true, quotaGroups: parseAgyUsageJson(stdout) };
+    const quotaGroups = parseAgyUsageJson(stdout);
+    const managedQuotaNote = extractManagedAgyQuotaNote(quotaGroups);
+    return { ok: true, quotaGroups, ...(managedQuotaNote ? { managedQuotaNote } : {}) };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const accessDenied = isAgyUsageAccessDeniedError(msg);
+    if (!accessDenied && !USAGE_VERIFICATION_RE.test(msg) && MANAGED_QUOTA_DESC_RE.test(msg)) {
+      const noteGroup: QuotaGroupWithDescription = { groupName: 'Managed Account', pool: 'other', buckets: [], description: msg };
+      return { ok: true, quotaGroups: [noteGroup], managedQuotaNote: msg };
+    }
     return {
       ok: false,
       quotaGroups: [],
@@ -363,13 +399,16 @@ export async function probeAgyUsage(
 export const probeAgyAccountUsage = probeAgyUsage;
 
 function extractUsageVerifyUrl(message: string): string | null {
+  const validationUrl = extractAgyValidationUrl(message);
+  if (validationUrl) return validationUrl;
   const m = /https?:\/\/[^\s"'<>]+/i.exec(message);
   return m ? m[0].replace(/[.,;!?)]+$/, '') || null : null;
 }
 
 export function buildUsageProbeAccountPatch(
   probe: AgyUsageProbeResult,
-  existing?: Pick<AgyAccountMetadataRecord, 'subscriptionTier' | 'plan' | 'modelWeights'> | null,
+  existing?: Partial<Pick<AgyAccountMetadataRecord, 'subscriptionTier' | 'plan' | 'modelWeights' | 'cooldownUntil' | 'quotaUpdatedAt'>> | null,
+  options?: { readonly probeStartedAtMs?: number; readonly nowMs?: number },
 ): {
   quotaGroups?: readonly QuotaGroupStatus[];
   quotaUpdatedAt?: string;
@@ -382,16 +421,20 @@ export function buildUsageProbeAccountPatch(
   lastError: string | null;
 } {
   if (probe.ok) {
+    const syncInput = existing
+      ? { subscriptionTier: existing.subscriptionTier ?? null, plan: existing.plan, modelWeights: existing.modelWeights }
+      : existing;
     const synced = probe.subscriptionTier?.trim()
-      ? resolveSyncedAgyPlanAndWeights(existing, probe.subscriptionTier)
+      ? resolveSyncedAgyPlanAndWeights(syncInput, probe.subscriptionTier)
       : null;
+    const clearCooldown = shouldAutoClearAgyCooldown(probe, existing, options?.probeStartedAtMs, options?.nowMs);
     return {
       quotaGroups: probe.quotaGroups,
-      quotaUpdatedAt: new Date().toISOString(),
+      quotaUpdatedAt: new Date(options?.nowMs ?? Date.now()).toISOString(),
       ...(synced ? { subscriptionTier: synced.subscriptionTier, plan: synced.plan, ...(synced.modelWeights ? { modelWeights: synced.modelWeights } : {}) } : {}),
       verificationRequired: false,
       verificationUrl: null,
-      cooldownUntil: null,
+      ...(clearCooldown ? { cooldownUntil: null } : {}),
       lastError: null,
     };
   }
@@ -418,16 +461,22 @@ export function readAgyLocalIdentity(options: {
   useImportedTokenFile: boolean;
   cachedTier?: string | null;
   paths?: AgyIdentityPaths;
+  agyVersion?: string | null;
 }): { email: string | null; subscriptionTier: string | null } {
   if (!options.useImportedTokenFile) {
     return { email: null, subscriptionTier: null };
   }
   let email: string | null = null;
   if (options.paths?.tokenFilePath) {
-    const tokObj = readJsonSafe(options.paths.tokenFilePath);
-    if (typeof tokObj?.id_token_email === 'string' && tokObj.id_token_email.trim()) {
-      email = tokObj.id_token_email.trim();
-    }
+    const rawPath = options.paths.tokenFilePath;
+    const resolved = resolveActiveAgyTokenFile(path.dirname(rawPath), undefined, options.agyVersion);
+    const targetPath =
+      fs.existsSync(rawPath) && path.basename(rawPath) !== AGY_LEGACY_TOKEN_FILENAME
+        ? rawPath
+        : resolved.exists
+          ? resolved.tokenPath
+          : rawPath;
+    email = extractAgyTokenEmailCaseInsensitive(readJsonSafe(targetPath));
   }
   if (!email && options.paths?.googleAccountsPath) {
     const accObj = readJsonSafe(options.paths.googleAccountsPath);

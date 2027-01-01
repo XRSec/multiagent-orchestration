@@ -6,8 +6,10 @@
  */
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
@@ -192,47 +194,118 @@ function useImageAttachmentHandlers(addFiles: (rawFiles: readonly File[]) => Pro
   return { handlePaste, handleDragOver, handleDrop, handleFileInput };
 }
 
-export function useImageAttachments() {
-  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
-  const attachmentsRef = useRef<ImageAttachment[]>(attachments);
-  attachmentsRef.current = attachments;
+export interface ScopedImageAttachmentsState {
+  readonly attachments: ImageAttachment[];
+  readonly error: string | null;
+}
+
+const EMPTY_SCOPED_ATTACHMENTS: ScopedImageAttachmentsState = { attachments: [], error: null };
+const MAX_ATTACHMENT_SCOPES = 64;
+const scopedStates = new Map<string, ScopedImageAttachmentsState>();
+const scopedListeners = new Map<string, Set<() => void>>();
+let localScopeSeq = 0;
+
+function notifyScopeListeners(scopeKey: string): void {
+  scopedListeners.get(scopeKey)?.forEach((listener) => listener());
+}
+
+function subscribeScopeAttachments(scopeKey: string, listener: () => void): () => void {
+  const group = scopedListeners.get(scopeKey) ?? new Set();
+  scopedListeners.set(scopeKey, group);
+  group.add(listener);
+  return () => {
+    group.delete(listener);
+    if (group.size === 0) scopedListeners.delete(scopeKey);
+  };
+}
+
+export function getScopedImageAttachmentsState(scopeKey: string): ScopedImageAttachmentsState {
+  return scopedStates.get(scopeKey) ?? EMPTY_SCOPED_ATTACHMENTS;
+}
+
+function writeScopedState(scopeKey: string, next: ScopedImageAttachmentsState): void {
+  const prev = getScopedImageAttachmentsState(scopeKey);
+  if (prev.attachments === next.attachments && prev.error === next.error) return;
+  if (next.attachments.length === 0 && next.error === null) {
+    scopedStates.delete(scopeKey);
+  } else {
+    scopedStates.delete(scopeKey);
+    scopedStates.set(scopeKey, next);
+    while (scopedStates.size > MAX_ATTACHMENT_SCOPES) {
+      const oldest = scopedStates.keys().next().value;
+      if (oldest === undefined) break;
+      scopedStates.delete(oldest);
+    }
+  }
+  notifyScopeListeners(scopeKey);
+}
+
+export function appendScopedImageAttachments(scopeKey: string, items: readonly ImageAttachment[]): void {
+  if (items.length === 0) return;
+  const prev = getScopedImageAttachmentsState(scopeKey);
+  const next = [...prev.attachments, ...items].slice(0, MAX_IMAGE_ATTACHMENTS);
+  writeScopedState(scopeKey, { attachments: next, error: prev.error });
+}
+
+export function removeScopedImageAttachment(scopeKey: string, id: string): void {
+  const prev = getScopedImageAttachmentsState(scopeKey);
+  const next = prev.attachments.filter((item) => item.id !== id);
+  writeScopedState(scopeKey, { attachments: next, error: null });
+}
+
+export function setScopedImageAttachmentsError(scopeKey: string, error: string | null): void {
+  const prev = getScopedImageAttachmentsState(scopeKey);
+  writeScopedState(scopeKey, { attachments: prev.attachments, error });
+}
+
+export function clearScopedImageAttachments(scopeKey: string): void {
+  writeScopedState(scopeKey, EMPTY_SCOPED_ATTACHMENTS);
+}
+
+export function resetImageAttachmentsStore(): void {
+  const keys = [...scopedStates.keys()];
+  scopedStates.clear();
+  for (const key of keys) notifyScopeListeners(key);
+}
+
+export function useImageAttachments(scopeKey?: string) {
+  const localScopeRef = useRef<string | null>(null);
+  if (localScopeRef.current === null) localScopeRef.current = `__local_img_${++localScopeSeq}`;
+  const isExplicitScope = typeof scopeKey === 'string' && scopeKey.trim().length > 0;
+  const effectiveScope = isExplicitScope ? scopeKey.trim() : localScopeRef.current;
+  const subscribe = useCallback((listener: () => void) => subscribeScopeAttachments(effectiveScope, listener), [effectiveScope]);
+  const snapshot = useSyncExternalStore(subscribe, () => getScopedImageAttachmentsState(effectiveScope), () => EMPTY_SCOPED_ATTACHMENTS);
+
+  useEffect(() => {
+    if (isExplicitScope) return undefined;
+    const localKey = localScopeRef.current;
+    return () => { if (localKey) clearScopedImageAttachments(localKey); };
+  }, [isExplicitScope]);
+
   const [preserveOriginalImage, setPreserveOriginalState] = useState<boolean>(() => readPreserveOriginalImagePref());
   const preserveOriginalRef = useRef<boolean>(preserveOriginalImage);
   preserveOriginalRef.current = preserveOriginalImage;
-  const [error, setError] = useState<string | null>(null);
-
   const setPreserveOriginalImage = useCallback((next: boolean) => {
     preserveOriginalRef.current = next;
     setPreserveOriginalState(next);
     writePreserveOriginalImagePref(next);
   }, []);
-  const clearError = useCallback(() => setError(null), []);
-  const removeAttachment = useCallback((id: string) => {
-    setAttachments((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      attachmentsRef.current = next;
-      return next;
-    });
-    setError(null);
-  }, []);
-  const clearAttachments = useCallback(() => {
-    attachmentsRef.current = [];
-    setAttachments([]);
-    setError(null);
-  }, []);
+  const clearError = useCallback(() => setScopedImageAttachmentsError(effectiveScope, null), [effectiveScope]);
+  const removeAttachment = useCallback((id: string) => removeScopedImageAttachment(effectiveScope, id), [effectiveScope]);
+  const clearAttachments = useCallback(() => clearScopedImageAttachments(effectiveScope), [effectiveScope]);
   const addFiles = useCallback((rawFiles: readonly File[]) => {
+    const targetScope = effectiveScope;
     return appendImageFiles({
       rawFiles,
-      currentCount: attachmentsRef.current.length,
+      currentCount: getScopedImageAttachmentsState(targetScope).attachments.length,
       preserveOriginal: preserveOriginalRef.current,
-      onAppend: (items) => setAttachments((prev) => {
-        const next = [...prev, ...items].slice(0, MAX_IMAGE_ATTACHMENTS);
-        attachmentsRef.current = next;
-        return next;
-      }),
-      onError: setError,
+      onAppend: (items) => appendScopedImageAttachments(targetScope, items),
+      onError: (msg) => setScopedImageAttachmentsError(targetScope, msg),
     });
-  }, []);
+  }, [effectiveScope]);
   const handlers = useImageAttachmentHandlers(addFiles);
-  return { attachments, error, clearError, ...handlers, removeAttachment, clearAttachments, preserveOriginalImage, setPreserveOriginalImage };
+  return {
+    attachments: snapshot.attachments, error: snapshot.error, clearError, ...handlers,
+    removeAttachment, clearAttachments, preserveOriginalImage, setPreserveOriginalImage,
+  };
 }

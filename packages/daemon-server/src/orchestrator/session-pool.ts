@@ -8,8 +8,8 @@ import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts
 import path from 'node:path';
 import { EpochRolloverRuntime } from './epoch-rollover-runtime.ts';
 import { performance } from 'node:perf_hooks';
-import { type DaemonSessionSupervisor, type PartnerDeliveryTarget, type PartnerOrchestrationHub, type SessionRunnerBrokerClient } from '@multiagent/agent-bridge';
-import type { AgyAuthErrorDiagnostics, AgyReauthKind, CompiledPartnerArtifact, DelegationReceipt, HarnessAdapter, HarnessId, HarnessSessionHandle, ImageAttachment, MessageDeliveryMode, ModelTier, NormalizedTurnEvent, OpenPartnerSessionRequest, PermissionPolicy, SessionRuntimeConfigPatch, SteerFallbackReason } from '@multiagent/agent-bridge/contracts';
+import { computeNetworkInterfaceFingerprint, type DaemonSessionSupervisor, type PartnerDeliveryTarget, type PartnerOrchestrationHub, type SessionRunnerBrokerClient } from '@multiagent/agent-bridge';
+import type { AgyAuthErrorDiagnostics, AgyReauthKind, CompiledPartnerArtifact, DelegationReceipt, HarnessAdapter, HarnessId, HarnessSessionHandle, ImageAttachment, MessageDeliveryMode, ModelTier, NormalizedTurnEvent, OpenPartnerSessionRequest, PermissionPolicy, PermissionResponseInput, SessionRuntimeConfigPatch, SteerFallbackReason } from '@multiagent/agent-bridge/contracts';
 import { GroupBlackboardStore } from '../blackboard/index.ts';
 import { CapabilityRegistryService } from '../capabilities/index.ts';
 import type { DaemonStopOptions, PermissionTicketRecord, RegisteredPartnerRecord } from '../contracts.ts';
@@ -34,10 +34,12 @@ import {
   buildTurnRouteAttemptState, clearPersistedScopeExternalSession, createScopeTurnEventHandler, emitTurnErrorAndPersist, executeScopeRouteFailover, getTurnRouteAttemptState, setTurnRouteAttemptState, settleScopeHandoffs,
   type ChatMessageAppender, type CrossHarnessSwitchHandler, type DispatchScopeInput, type EnsureScopeSessionInput, type FailoverPromptAssembler, type PooledScopeSession, type ScopeTurnTarget, type StreamEmitter, type TurnRouteAttemptState,
 } from './scope-turn-handler.ts';
+import { clearConversationRuntimeState } from './scope-conversation-cleanup.ts';
 import {
-  bindPooledAgyLease, closeIdleScopeSessionIfStillIdle, collectPrimaryIdleCandidates, disposeAllPooledSessions, disposePooledSession, ensureOrOpenScopeSession, invalidateDependentScopeSessions, isPooledSessionIdle, runDrainedQueuedTurn, touchScopeIdleMeta, updateConversationSessionsConfig,
+  bindPooledAgyLease, bindPooledNetworkFingerprint, closeIdleScopeSessionIfStillIdle, collectPrimaryIdleCandidates, disposeAllPooledSessions, disposePooledSession, ensureOrOpenScopeSession, invalidateDependentScopeSessions, isPooledSessionIdle, releaseIdleClaudeSessionsOnNetworkChange, touchScopeIdleMeta, updateConversationSessionsConfig,
   type PrimaryIdleCandidate, type ScopeIdleMeta,
 } from './scope-session-lifecycle.ts';
+import { bindSessionEpochId, bindTrackerEpochId, dispatchAndWaitScope, QueuedPromptRefreshStore, recordQueuedTurnEnqueued, resolveScopeActiveEpochId, scheduleQueuedTurnDrain, steerPooledScopeSession } from './queued-turn-delivery.ts';
 import { buildActiveTurnSnapshots, createActiveTurnTracker, type ActiveTurnTracker, type TurnCompletionResult, type TurnWaiter } from './turn-trajectory.ts';
 import { QueuedTurnMetadataStore, withQueuedDispatchProvenance } from './queued-turn-metadata.ts';
 
@@ -70,17 +72,22 @@ export class PartnerSessionPool {
   readonly #idleMeta = new Map<string, ScopeIdleMeta>();
   readonly #daemonIdToScopeKey = new Map<string, string>();
   readonly #queuedMeta = new QueuedTurnMetadataStore();
+  readonly #refreshMeta = new QueuedPromptRefreshStore();
+  readonly #drainingScopes = new Set<string>();
+  readonly #reopeningScopes = new Map<string, Promise<PooledScopeSession>>();
   readonly #activeRouteTargets = new Map<string, { routeModelId: string; target: ResolvedSmartRouteTarget }>();
   readonly #scopeDeliveryTails = new Map<string, Promise<void>>();
   #idleClock: () => number = () => performance.now();
+  #networkFingerprintFn: () => string = () => computeNetworkInterfaceFingerprint();
   readonly #hooks: {
     onTurnCompleted?: PartnerSessionPoolOptions['onTurnCompleted'];
     launchSpecResolver?: (input: { conversationId: string; partnerId: string; harness: HarnessId }) => SessionLaunchSpec | undefined;
     crossHarnessSwitchHandler?: CrossHarnessSwitchHandler;
     failoverPromptAssembler?: FailoverPromptAssembler; failoverHandoff?: FailoverHandoffHooks;
-    onSyncAgyModelTier?: AgyModelTierSyncHook;
+    onSyncAgyModelTier?: AgyModelTierSyncHook; awaitPendingRollovers?: (conversationId: string) => Promise<void>;
     onScopeIdleAfterSettle?: (pooled: PooledScopeSession) => void | Promise<void>;
     onDispatchTurnSettled?: (input: import('./dispatch-turn.ts').DispatchSettlement) => void;
+    respondManagedPermission?: (daemonSessionId: string, payload: PermissionResponseInput) => Promise<boolean>;
   };
   #permissionPolicy?: PermissionPolicy;
   #brokerClient?: SessionRunnerBrokerClient;
@@ -155,8 +162,10 @@ export class PartnerSessionPool {
   setFailoverPromptAssembler(cb: FailoverPromptAssembler): void { this.#hooks.failoverPromptAssembler = cb; }
   setFailoverHandoffHooks(hooks: FailoverHandoffHooks): void { this.#hooks.failoverHandoff = hooks; }
   setOnSyncAgyModelTier(cb: AgyModelTierSyncHook): void { this.#hooks.onSyncAgyModelTier = cb; }
+  setAwaitPendingRollovers(cb: (conversationId: string) => Promise<void>): void { this.#hooks.awaitPendingRollovers = cb; }
   setOnScopeIdleAfterSettle(cb: (pooled: PooledScopeSession) => void | Promise<void>): void { this.#hooks.onScopeIdleAfterSettle = cb; }
   setOnDispatchTurnSettled(cb: (input: import('./dispatch-turn.ts').DispatchSettlement) => void): void { this.#hooks.onDispatchTurnSettled = cb; }
+  setManagedPermissionResponder(cb: (daemonSessionId: string, payload: PermissionResponseInput) => Promise<boolean>): void { this.#hooks.respondManagedPermission = cb; }
   setLaunchSpecResolver(resolver: (input: { conversationId: string; partnerId: string; harness: HarnessId }) => SessionLaunchSpec | undefined): void { this.#hooks.launchSpecResolver = resolver; }
   reloadPartners(): Promise<RegisteredPartnerRecord[]> { return this.#registry.reloadPartners(); }
   setPartnerDefaultHarness(partnerId: string, harness: HarnessId): Promise<RegisteredPartnerRecord> { return this.#registry.setPartnerDefaultHarness(partnerId, harness); }
@@ -173,13 +182,15 @@ export class PartnerSessionPool {
     this.#activeRouteTargets.delete(buildScopeKey(conversationId, threadId, partnerId));
   }
   async closeConversationSessions(conversationId: string, reason: TurnInterruptReason = 'session_closed'): Promise<void> {
+    if (reason === 'conversation_trashed') this.clearConversationRuntime(conversationId);
     for (const [scopeKey, pooled] of [...this.#sessions.entries()]) if (pooled.conversationId === conversationId) await this.closeScopeSession(scopeKey, reason);
+  }
+  clearConversationRuntime(conversationId: string): void {
+    clearConversationRuntimeState({ conversationId, store: this.#store, orchestration: this.#orchestration, sessions: this.#sessions, drainingScopes: this.#drainingScopes, activeRouteTargets: this.#activeRouteTargets, clearMetaScopes: (id) => this.#queuedMeta.clearConversation(id), clearRefreshScopes: (id) => this.#refreshMeta.clearConversation(id), emitStreamEvent: this.#emitStreamEvent });
   }
   async closeIdleSessionsByExternalId(externalSessionId: string, excludeScopeKey?: string): Promise<void> {
     const trimmed = externalSessionId.trim(); if (!trimmed) return;
-    for (const [key, pooled] of [...this.#sessions.entries()]) {
-      if (key !== excludeScopeKey && pooled.handle.externalSessionId === trimmed && isPooledSessionIdle(pooled)) await this.closeScopeSession(key);
-    }
+    for (const [key, pooled] of [...this.#sessions.entries()]) if (key !== excludeScopeKey && pooled.handle.externalSessionId === trimmed && isPooledSessionIdle(pooled)) await this.closeScopeSession(key);
   }
   retireAgyAccountSessions(accountId: string): Promise<number> { return retirePooledAgyAccountSessions({ sessions: this.#sessions, closeScopeSession: (k) => this.closeScopeSession(k) }, accountId); }
   hasMismatchedSessionHarness(conversationId: string, targetHarness: HarnessId): boolean {
@@ -187,17 +198,15 @@ export class PartnerSessionPool {
     return false;
   }
   setIdleClock(now: () => number): void { this.#idleClock = now; }
-  listIdleReleaseCandidates(nowMs = this.#idleClock()): PrimaryIdleCandidate[] {
-    return collectPrimaryIdleCandidates({ sessions: this.#sessions.values(), idleMeta: this.#idleMeta, store: this.#store, nowMs });
-  }
+  setNetworkFingerprintProvider(fn: () => string): void { this.#networkFingerprintFn = fn; }
+  releaseIdleClaudeSessionsOnNetworkChange(): Promise<number> { return releaseIdleClaudeSessionsOnNetworkChange({ sessions: this.#sessions, currentFingerprint: this.#networkFingerprintFn(), closeScopeSession: (k) => this.closeScopeSession(k) }); }
+  listIdleReleaseCandidates(nowMs = this.#idleClock()): PrimaryIdleCandidate[] { return collectPrimaryIdleCandidates({ sessions: this.#sessions.values(), idleMeta: this.#idleMeta, store: this.#store, nowMs }); }
   listLiveDaemonSessionIds(): string[] { return [...this.#sessions.values()].filter((s) => s.handle.getState().state !== 'closed').map((s) => s.handle.sessionId); }
-  closeIdleScopeSession(scopeKey: string, expectedTurnGeneration: number): Promise<boolean> {
-    return closeIdleScopeSessionIfStillIdle({ sessions: this.#sessions, idleMeta: this.#idleMeta, orchestration: this.#orchestration, scopeKey, expectedTurnGeneration, closeScopeSession: (k) => this.closeScopeSession(k) });
-  }
+  closeIdleScopeSession(scopeKey: string, expectedTurnGeneration: number): Promise<boolean> { return closeIdleScopeSessionIfStillIdle({ sessions: this.#sessions, idleMeta: this.#idleMeta, orchestration: this.#orchestration, scopeKey, expectedTurnGeneration, closeScopeSession: (k) => this.closeScopeSession(k) }); }
   listActiveTurnSnapshots(conversationId?: string) { return buildActiveTurnSnapshots(this.#sessions.values(), conversationId); }
-  getBusyScopeDaemonSessionId(conversationId: string, threadId: string | null, partnerId: string): string | undefined { const p = this.#sessions.get(buildScopeKey(conversationId, threadId, partnerId)); return p && !isPooledSessionIdle(p) ? p.handle.sessionId : undefined; }
+  getBusyScopeDaemonSessionId(conversationId: string, threadId: string | null, partnerId: string): string | undefined { const p = this.#sessions.get(buildScopeKey(conversationId, threadId, partnerId)); return p && (!isPooledSessionIdle(p) || this.#drainingScopes.has(p.scopeKey)) ? p.handle.sessionId : undefined; }
   listConversationSessions(conversationId: string): readonly PooledScopeSession[] { return [...this.#sessions.values()].filter((s) => s.conversationId === conversationId && s.handle.getState().state !== 'closed'); }
-  drainScopeIfIdle(scopeKey: string): boolean { const p = this.#sessions.get(scopeKey); if (!p || !isPooledSessionIdle(p)) return false; this.scheduleNextQueuedDrain(p); return true; }
+  drainScopeIfIdle(scopeKey: string): boolean { const p = this.#sessions.get(scopeKey); if (!p || !isPooledSessionIdle(p) || this.#drainingScopes.has(scopeKey)) return false; this.scheduleNextQueuedDrain(p); return true; }
   updateConversationRuntimeConfig(conversationId: string, patch: SessionRuntimeConfigPatch, resetSessions = false, targetHarness?: HarnessId): Promise<void> {
     return this.updateThreadRuntimeConfig(conversationId, null, patch, resetSessions, targetHarness);
   }
@@ -235,8 +244,10 @@ export class PartnerSessionPool {
   }
 
   private registerPooledSession(session: Omit<PooledScopeSession, 'unsubscribe'>, afterSeq?: number, releaseAgyLease?: () => void): PooledScopeSession {
-    const pooled: PooledScopeSession = { ...session, unsubscribe: () => {} };
+    const pooled: PooledScopeSession = { ...session, draining: session.draining || this.#drainingScopes.has(session.scopeKey), unsubscribe: () => {} };
     bindPooledAgyLease(pooled, releaseAgyLease);
+    bindPooledNetworkFingerprint(pooled, this.#networkFingerprintFn());
+    bindSessionEpochId(this.#blackboardStore.db, pooled);
     this.#sessions.set(pooled.scopeKey, pooled);
     this.#daemonIdToScopeKey.set(pooled.handle.sessionId, pooled.scopeKey);
     touchScopeIdleMeta(this.#idleMeta, pooled.scopeKey, this.#idleClock());
@@ -255,14 +266,25 @@ export class PartnerSessionPool {
   }
 
   runScopeSerialized<T>(scopeKey: string, fn: () => Promise<T>): Promise<T> { return runSerializedScopeTask(this.#scopeDeliveryTails, scopeKey, fn); }
-  ensureScopeSession(input: EnsureScopeSessionInput): Promise<PooledScopeSession> {
+  async ensureScopeSession(input: EnsureScopeSessionInput): Promise<PooledScopeSession> {
+    const reopening = this.#reopeningScopes.get(buildScopeKey(input.conversationId, input.threadId, input.partnerId));
+    if (reopening) { try { return await reopening; } catch { /* Fall through to standard ensure. */ } }
+    return this.runEnsureScopeSession(input, false);
+  }
+  private reopenDrainingScopeSession(input: EnsureScopeSessionInput): Promise<PooledScopeSession> {
+    const scopeKey = buildScopeKey(input.conversationId, input.threadId, input.partnerId);
+    const p = this.runEnsureScopeSession(input, true).finally(() => { if (this.#reopeningScopes.get(scopeKey) === p) this.#reopeningScopes.delete(scopeKey); });
+    this.#reopeningScopes.set(scopeKey, p);
+    return p;
+  }
+  private runEnsureScopeSession(input: EnsureScopeSessionInput, bypassDrainingCheck: boolean): Promise<PooledScopeSession> {
     return ensureScopeSessionWithPreOpenMark((h: HarnessId, req: OpenPartnerSessionRequest) => this.openHandle(h, req), (trackedOpen) => ensureOrOpenScopeSession({
-      input, scopeKey: buildScopeKey(input.conversationId, input.threadId, input.partnerId),
+      input, scopeKey: buildScopeKey(input.conversationId, input.threadId, input.partnerId), bypassDrainingCheck,
       sessions: this.#sessions, activeRouteTargets: this.#activeRouteTargets, smartRouteStore: this.#smartRouteStore,
       registry: this.#registry, runtimeMcpHost: this.#runtimeMcpHost, blackboardStore: this.#blackboardStore, store: this.#store,
       engineService: this.#engineService, enforceClaudeAvailability: this.#enforceClaudeAvailability, permissionPolicy: this.#permissionPolicy, rollover: this.rollover, sessionLeasePolicy: this.rollover.leasePolicy, defaultStartupModel: this.#defaultStartupModelProvider?.(),
       launchSpec: input.launchOverride ? { ...this.#hooks.launchSpecResolver?.(input), ...input.launchOverride } : this.#hooks.launchSpecResolver?.(input), onSyncAgyModelTier: this.#hooks.onSyncAgyModelTier,
-      compilePartner: (p, h, cwd) => this.compilePartner(p, h, cwd), openHandle: trackedOpen,
+      compilePartner: (p, h, cwd) => this.compilePartner(p, h, cwd), openHandle: trackedOpen, networkFingerprint: this.#networkFingerprintFn(),
       closeScopeSession: (k) => this.closeScopeSession(k), registerPooledSession: (s, seq, rel) => this.registerPooledSession(s, seq, rel),
     }));
   }
@@ -275,50 +297,33 @@ export class PartnerSessionPool {
   }
 
   async dispatchToScope(input: DispatchScopeInput): Promise<DelegationReceipt> {
+    const entryEpochId = resolveScopeActiveEpochId(this.#blackboardStore.db, input);
     const pooled = await this.ensureScopeSession(input);
     return withQueuedDispatchProvenance(this.#store, pooled.scopeKey, input, this.#queuedMeta, (k, id) => this.isQueued(k, id), () =>
       dispatchToScopeWithTracking({
         orchestration: this.#orchestration, pooled, input, routeState: this.createTurnRouteState(pooled, input),
         createDeliveryTarget: (p, h, w, r) => this.createDeliveryTarget(p, h, w, r, input.dispatchTurnId),
-        recordQueuedMeta: (id, h, w, r) => this.#queuedMeta.setMeta(pooled.scopeKey, id, { handoffId: h, waiter: w, routeState: r }),
+        recordQueuedMeta: (id, h, w, r) => recordQueuedTurnEnqueued({ queuedMeta: this.#queuedMeta, refreshMeta: this.#refreshMeta, store: this.#store, db: this.#blackboardStore.db, scopeKey: pooled.scopeKey, messageId: id, input, pooled, entryEpochId, handoffId: h, waiter: w, routeState: r }),
       }));
   }
 
   async dispatchAndWait(input: Omit<DispatchScopeInput, 'deliveryMode'> & { deliveryMode?: MessageDeliveryMode }): Promise<TurnCompletionResult> {
+    const entryEpochId = resolveScopeActiveEpochId(this.#blackboardStore.db, input);
     const pooled = await this.ensureScopeSession(input);
-    const routeState = this.createTurnRouteState(pooled, { ...input, deliveryMode: input.deliveryMode ?? 'queue' });
-    let resolveTurn!: (r: TurnCompletionResult) => void; let rejectTurn!: (e: Error) => void;
-    const promise = new Promise<TurnCompletionResult>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
-    const waiter: TurnWaiter = { resolve: resolveTurn, reject: rejectTurn };
-    const receipt = await withQueuedDispatchProvenance(this.#store, pooled.scopeKey, input, this.#queuedMeta, (k, id) => this.isQueued(k, id), () =>
-      this.#orchestration.sendMessage({
-        provenance: input.provenance, recipientId: pooled.scopeKey, text: input.promptText, attachments: input.attachments,
-        deliveryMode: input.deliveryMode ?? 'queue', target: this.createDeliveryTarget(pooled, input.handoffId, waiter, routeState), targetIsLead: input.targetIsLead,
-        ...(input.messageId ? { messageId: input.messageId } : {}),
-      }));
-    if (receipt.wakeKind === 'queued' && receipt.queuedMessageId) this.#queuedMeta.setMeta(pooled.scopeKey, receipt.queuedMessageId, { handoffId: input.handoffId, waiter, routeState });
-    else if (receipt.wakeKind === 'steered' && pooled.activeTurn) pooled.activeTurn.waiters.push(waiter);
-    return promise;
+    return dispatchAndWaitScope({
+      store: this.#store, db: this.#blackboardStore.db, orchestration: this.#orchestration, queuedMeta: this.#queuedMeta, refreshMeta: this.#refreshMeta,
+      pooled, input, entryEpochId, routeState: this.createTurnRouteState(pooled, { ...input, deliveryMode: input.deliveryMode ?? 'queue' }),
+      isQueued: (k, id) => this.isQueued(k, id), createDeliveryTarget: (p, h, w, r) => this.createDeliveryTarget(p, h, w, r),
+    });
   }
 
   get queuedMeta(): QueuedTurnMetadataStore { return this.#queuedMeta; }
   private isQueued(scopeKey: string, messageId: string): boolean { return this.#orchestration.getQueueStatus(scopeKey).items.some((i) => i.messageId === messageId); }
 
-  async steerSession(daemonSessionId: string, text: string, attachments?: readonly ImageAttachment[]): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
+  steerSession(daemonSessionId: string, text: string, attachments?: readonly ImageAttachment[]): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }> {
     const pooled = this.requirePooledByDaemonId(daemonSessionId);
     touchScopeIdleMeta(this.#idleMeta, pooled.scopeKey, this.#idleClock());
-    const hasAttachments = Boolean(attachments && attachments.length > 0);
-    const result = await pooled.handle.steer(hasAttachments ? { text, attachments } : { text });
-    if (result.outcome === 'fallback_queued') {
-      const release = this.#queuedMeta.pushInFlightProvenance(pooled.scopeKey, text, { visibility: 'internal', callerId: 'operator' });
-      try {
-        await this.#orchestration.sendMessage({
-          provenance: { callerId: 'operator', callerKind: 'lead', attested: true }, recipientId: pooled.scopeKey,
-          text, ...(hasAttachments ? { attachments } : {}), deliveryMode: 'queue', target: this.createDeliveryTarget(pooled),
-        });
-      } finally { release(); }
-    }
-    return result;
+    return steerPooledScopeSession({ db: this.#blackboardStore.db, orchestration: this.#orchestration, queuedMeta: this.#queuedMeta, refreshMeta: this.#refreshMeta, pooled, text, attachments, createDeliveryTarget: (p) => this.createDeliveryTarget(p) });
   }
   async abortSession(daemonSessionId: string): Promise<void> {
     const pooled = this.requirePooledByDaemonId(daemonSessionId);
@@ -328,6 +333,7 @@ export class PartnerSessionPool {
   respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }): Promise<PermissionTicketRecord> {
     return respondScopePermissionTicket({
       store: this.#store, daemon: this.#daemon, emitStreamEvent: this.#emitStreamEvent, requestId, input,
+      respondManagedPermission: this.#hooks.respondManagedPermission,
       getPooledByDaemonId: (id) => { const k = this.#daemonIdToScopeKey.get(id); return k ? this.#sessions.get(k) : undefined; },
     });
   }
@@ -344,13 +350,9 @@ export class PartnerSessionPool {
     if (!target?.activeTurn) return;
     persistInterruptedTurnIfNeeded({ target, reason, appendChatMessage: this.#appendChatMessage, emitStreamEvent: this.#emitStreamEvent, store: this.#store, handledErrorTurnIds: this.#handledErrorTurnIds });
   }
-
   async closeAll(options?: DaemonStopOptions): Promise<void> {
     this.#closed = true;
-    const res = await disposeAllPooledSessions({
-      sessions: this.#sessions, idleMeta: this.#idleMeta, daemonIdToScopeKey: this.#daemonIdToScopeKey,
-      runtimeMcpHost: this.#runtimeMcpHost, brokerClient: this.#brokerClient, daemon: this.#daemon, engineService: this.#engineService, options,
-    });
+    const res = await disposeAllPooledSessions({ sessions: this.#sessions, idleMeta: this.#idleMeta, daemonIdToScopeKey: this.#daemonIdToScopeKey, runtimeMcpHost: this.#runtimeMcpHost, brokerClient: this.#brokerClient, daemon: this.#daemon, engineService: this.#engineService, options });
     if (res.clearedBroker) this.#brokerClient = undefined;
   }
   async resetBrokerConnection(killSessions = true): Promise<void> {
@@ -379,7 +381,7 @@ export class PartnerSessionPool {
 
   private createDeliveryTarget(pooled: PooledScopeSession, handoffId?: string, waiter?: TurnWaiter, routeState?: TurnRouteAttemptState, turnId?: string): PartnerDeliveryTarget {
     return {
-      isBusy: () => pooled.activeTurn !== null || pooled.draining || pooled.handle.getState().state === 'running',
+      isBusy: () => pooled.activeTurn !== null || pooled.draining || this.#drainingScopes.has(pooled.scopeKey) || pooled.handle.getState().state === 'running',
       resumeWithPrompt: async (text: string, attachments?: readonly ImageAttachment[]) =>
         this.startBackgroundTurn(pooled, text, handoffId ? [handoffId] : [], waiter ? [waiter] : [], attachments, routeState, undefined, turnId),
       steerActiveTurn: (text: string, attachments?: readonly ImageAttachment[]) => pooled.handle.steer(attachments && attachments.length > 0 ? { text, attachments } : { text }),
@@ -392,6 +394,7 @@ export class PartnerSessionPool {
     attachments?: readonly ImageAttachment[], routeState?: TurnRouteAttemptState, attemptedAgyAccounts?: ReadonlySet<string>, turnId?: string,
   ): void {
     const tracker = createActiveTurnTracker({ handoffIds, waiters, turnId });
+    bindTrackerEpochId(this.#blackboardStore.db, pooled, tracker);
     if (routeState) setTurnRouteAttemptState(tracker, routeState);
     recordAgyTurnDispatchMeta(tracker, text, attachments, routeState, attemptedAgyAccounts);
     pooled.activeTurn = tracker;
@@ -483,17 +486,14 @@ export class PartnerSessionPool {
   }
 
   private scheduleNextQueuedDrain(pooled: PooledScopeSession): void {
-    const drained = this.#orchestration.drainNextForRecipient(pooled.scopeKey);
-    if (!drained) { queueMicrotask(() => { void this.#hooks.onScopeIdleAfterSettle?.(pooled); }); return; }
-    pooled.draining = true;
-    const meta = this.#queuedMeta.take(pooled.scopeKey, drained.message.messageId);
-    const queuedMessageId = meta?.provenance?.visibility === 'internal' ? undefined : drained.message.messageId;
-    queueMicrotask(() => {
-      runDrainedQueuedTurn({
-        pooled, formattedText: drained.formattedText, attachments: drained.message.attachments, meta,
-        queuedMessageId, store: this.#store, emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage,
-        startBackgroundTurn: (p, txt, hIds, w, att, rs, attAcc) => this.startBackgroundTurn(p, txt, hIds, w, att, rs, attAcc, drained.message.messageId.startsWith('dispatch:') ? drained.message.messageId : undefined),
-      });
+    scheduleQueuedTurnDrain({
+      pooled, drainingScopes: this.#drainingScopes, orchestration: this.#orchestration, queuedMeta: this.#queuedMeta, refreshMeta: this.#refreshMeta,
+      store: this.#store, blackboardStore: this.#blackboardStore, rollover: this.rollover, sessions: this.#sessions,
+      isPoolClosed: () => this.#closed, emitStreamEvent: this.#emitStreamEvent, appendChatMessage: this.#appendChatMessage,
+      awaitPendingRollovers: this.#hooks.awaitPendingRollovers, failoverHandoff: this.#hooks.failoverHandoff,
+      getActiveRouteHarness: (c, t, p, m) => this.getActiveRouteHarness(c, t, p, m), defaultStartupModelProvider: this.#defaultStartupModelProvider,
+      onScopeIdleAfterSettle: this.#hooks.onScopeIdleAfterSettle, reopenScopeSession: (i) => this.reopenDrainingScopeSession(i),
+      startBackgroundTurn: (p, txt, hIds, w, att, rs, attAcc, tId) => this.startBackgroundTurn(p, txt, hIds, w, att, rs, attAcc, tId),
     });
   }
 }

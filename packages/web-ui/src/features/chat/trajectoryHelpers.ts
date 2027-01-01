@@ -61,31 +61,69 @@ export function formatWorkedSummaryLabel(durationMs?: number, startedAt?: string
   return 'Worked';
 }
 
+function isEmptyStructuredOutput(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return value.trim().length === 0;
+  if (Array.isArray(value)) return value.every(isEmptyStructuredOutput);
+  if (typeof value === 'object') return Object.values(value as Record<string, unknown>).every(isEmptyStructuredOutput);
+  return false;
+}
+
+function isEmptyJsonContainerString(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  const isObj = trimmed.startsWith('{') && trimmed.endsWith('}');
+  const isArr = trimmed.startsWith('[') && trimmed.endsWith(']');
+  if (!isObj && !isArr) return false;
+  try {
+    return isEmptyStructuredOutput(JSON.parse(trimmed));
+  } catch {
+    return false;
+  }
+}
+
+function isEmptyTextBlock(item: unknown): boolean {
+  return (
+    item !== null &&
+    typeof item === 'object' &&
+    'text' in item &&
+    typeof (item as { text?: unknown }).text === 'string' &&
+    (item as { text: string }).text.trim().length === 0
+  );
+}
+
+function extractArrayOutputText(items: readonly unknown[]): string {
+  const parts = items
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object' && 'text' in item && typeof (item as { text?: unknown }).text === 'string') {
+        return (item as { text: string }).text;
+      }
+      return '';
+    })
+    .filter(Boolean);
+  if (parts.length > 0) return parts.join('\n');
+  if (isEmptyStructuredOutput(items) || items.every(isEmptyTextBlock)) return '';
+  return JSON.stringify(items, null, 2);
+}
+
+function extractObjectOutputText(rec: Record<string, unknown>): string {
+  if (isEmptyStructuredOutput(rec)) return '';
+  const direct =
+    (typeof rec.output === 'string' && rec.output) ||
+    (typeof rec.stdout === 'string' && rec.stdout) ||
+    (typeof rec.result === 'string' && rec.result) ||
+    (typeof rec.content === 'string' && rec.content) ||
+    '';
+  const stderr = typeof rec.stderr === 'string' && rec.stderr.trim() ? rec.stderr.trim() : '';
+  if (direct || stderr) return [direct.trimEnd(), stderr].filter(Boolean).join('\n');
+  return JSON.stringify(rec, null, 2);
+}
+
 function unwrapStructuredOutputText(output: unknown): string {
-  if (typeof output === 'string') return output;
-  if (Array.isArray(output)) {
-    const parts = output
-      .map((item) => {
-        if (typeof item === 'string') return item;
-        if (item && typeof item === 'object' && 'text' in item && typeof (item as { text?: unknown }).text === 'string') {
-          return (item as { text: string }).text;
-        }
-        return '';
-      })
-      .filter(Boolean);
-    if (parts.length > 0) return parts.join('\n');
-  }
-  if (output && typeof output === 'object' && !Array.isArray(output)) {
-    const rec = output as Record<string, unknown>;
-    const direct =
-      (typeof rec.output === 'string' && rec.output) ||
-      (typeof rec.stdout === 'string' && rec.stdout) ||
-      (typeof rec.result === 'string' && rec.result) ||
-      (typeof rec.content === 'string' && rec.content) ||
-      '';
-    const stderr = typeof rec.stderr === 'string' && rec.stderr.trim() ? rec.stderr.trim() : '';
-    if (direct || stderr) return [direct.trimEnd(), stderr].filter(Boolean).join('\n');
-  }
+  if (typeof output === 'string') return isEmptyJsonContainerString(output) ? '' : output;
+  if (Array.isArray(output)) return extractArrayOutputText(output);
+  if (output && typeof output === 'object') return extractObjectOutputText(output as Record<string, unknown>);
   return JSON.stringify(output, null, 2);
 }
 

@@ -39,6 +39,16 @@ export class GroupSettingsError extends Error {
 }
 
 export const MAX_GROUP_EXTRA_DIRS = 16;
+export const MAX_GROUP_ESCALATION_RED_LINES = 16;
+export const MAX_GROUP_ESCALATION_RED_LINE_CHARS = 200;
+
+export const GROUP_AUTONOMY_POLICIES = ['autonomous_tactical', 'ask_user'] as const;
+export const GroupAutonomyPolicySchema = z.enum(GROUP_AUTONOMY_POLICIES);
+export type GroupAutonomyPolicy = z.infer<typeof GroupAutonomyPolicySchema>;
+
+export const GroupEscalationRedLinesSchema = z
+  .array(z.string().trim().min(1).max(MAX_GROUP_ESCALATION_RED_LINE_CHARS))
+  .max(MAX_GROUP_ESCALATION_RED_LINES);
 
 export const GroupExtraDirsSchema = z
   .array(z.string().trim().min(1).max(500))
@@ -49,7 +59,23 @@ export interface ConversationMeta extends Record<string, unknown> {
   readonly avatar?: string;
   readonly avatarColor?: AvatarHue;
   readonly notifications?: ConversationNotificationConfig;
+  readonly autonomyPolicy?: GroupAutonomyPolicy;
+  readonly escalationRedLines?: readonly string[];
   readonly ephemeral?: boolean;
+}
+
+export function normalizeEscalationRedLines(raw: readonly string[] | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    const trimmed = typeof entry === 'string' ? entry.trim().slice(0, MAX_GROUP_ESCALATION_RED_LINE_CHARS) : '';
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_GROUP_ESCALATION_RED_LINES) break;
+  }
+  return out;
 }
 
 export function normalizeExtraDirs(raw: readonly string[] | undefined, primaryCwd?: string): string[] {
@@ -67,30 +93,36 @@ export function normalizeExtraDirs(raw: readonly string[] | undefined, primaryCw
   return out;
 }
 
-export const UpdateGroupSettingsInputSchema = z
-  .object({
-    title: z.string().trim().min(1).max(200).optional(),
-    replyMode: z.enum(['lead', 'mentioned', 'all']).optional(),
-    cwd: z.string().trim().min(1).max(500).optional(),
-    extraDirs: GroupExtraDirsSchema.optional(),
-    avatar: NullableAvatarValueSchema.optional(),
-    avatarColor: NullableAvatarHueSchema.optional(),
-    notifications: ConversationNotificationConfigSchema.optional(),
-  })
-  .refine(
-    (d) =>
-      d.title !== undefined ||
-      d.replyMode !== undefined ||
-      d.cwd !== undefined ||
-      d.extraDirs !== undefined ||
-      d.avatar !== undefined ||
-      d.avatarColor !== undefined ||
-      d.notifications !== undefined,
-    {
-      message:
-        'At least one of title, replyMode, cwd, extraDirs, avatar, avatarColor, or notifications must be provided.',
-    },
-  );
+export const GroupSettingsSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  replyMode: z.enum(['lead', 'mentioned', 'all']).optional(),
+  cwd: z.string().trim().min(1).max(500).optional(),
+  extraDirs: GroupExtraDirsSchema.optional(),
+  avatar: NullableAvatarValueSchema.optional(),
+  avatarColor: NullableAvatarHueSchema.optional(),
+  notifications: ConversationNotificationConfigSchema.optional(),
+  autonomyPolicy: GroupAutonomyPolicySchema.optional(),
+  escalationRedLines: GroupEscalationRedLinesSchema.optional(),
+});
+
+export type GroupSettings = z.infer<typeof GroupSettingsSchema>;
+
+export const UpdateGroupSettingsInputSchema = GroupSettingsSchema.refine(
+  (d) =>
+    d.title !== undefined ||
+    d.replyMode !== undefined ||
+    d.cwd !== undefined ||
+    d.extraDirs !== undefined ||
+    d.avatar !== undefined ||
+    d.avatarColor !== undefined ||
+    d.notifications !== undefined ||
+    d.autonomyPolicy !== undefined ||
+    d.escalationRedLines !== undefined,
+  {
+    message:
+      'At least one of title, replyMode, cwd, extraDirs, avatar, avatarColor, notifications, autonomyPolicy, or escalationRedLines must be provided.',
+  },
+);
 
 export type UpdateGroupSettingsInput = z.input<typeof UpdateGroupSettingsInputSchema>;
 

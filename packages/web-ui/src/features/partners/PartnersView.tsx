@@ -201,7 +201,8 @@ function useBundledPartnersSummary() {
 }
 
 function usePartnersSplitController() {
-  const partners = useDaemonStore((s) => s.partners);
+  const registered = useDaemonStore((s) => s.partners);
+  const partners = useMemo(() => registered.filter(p => !p.internalOnly), [registered]);
   const { bundledPartnerIds, deletedBundledCount, reloadBundled } = useBundledPartnersSummary();
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<PartnerRosterCategory>('all');

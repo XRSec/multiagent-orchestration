@@ -20,7 +20,9 @@ import { applyMessagesRewoundEnvelope, applyQueueUpdatedEnvelope } from './daemo
 import { applyGroupWakeUpdated, clearConversationGroupWakes } from './groupWakeState.ts';
 import { evictInactiveScopeMemory, removeConvScopesFromLru } from './scopeMemoryLru.ts';
 import { createTurnRecord, reconcileActiveTurnSegments, reduceTurnEvent } from './turnSegments.ts';
+import { advanceTurnLastEventSeq, isTurnAlreadyPersistedInScope, shouldSkipTurnEventBySeq } from './turnEventSeqGuard.ts';
 import { applyWorkflowUpdatedToState, createInitialWorkflowSlice, type WorkflowStoreSlice } from './workflowState.ts';
+import { recordResolvedAskTicketFromRecord } from '../features/chat/resolvedAskRegistry.ts';
 import {
   SIDEBAR_WIDTH_DEFAULT, SUBAGENT_PANE_WIDTH_DEFAULT, THREAD_DRAWER_WIDTH_DEFAULT,
   clampSidebarWidth, clampSubagentPaneWidth, clampThreadDrawerWidth,
@@ -116,33 +118,21 @@ export function createInitialDaemonState(options?: InitialDaemonStateOptions): D
 export function deriveCollaborationTitle(content: string, explicitTitle?: string): string {
   const custom = explicitTitle?.trim();
   if (custom) return custom.slice(0, 200);
-  const firstLine =
-    content
-      .split(/\r?\n/)
-      .map((line) => line.replace(/^#+\s*/, '').trim())
-      .find((line) => line.length > 0) ?? '';
+  const firstLine = content.split(/\r?\n/).map((line) => line.replace(/^#+\s*/, '').trim()).find((line) => line.length > 0) ?? '';
   if (!firstLine) return 'New Collaboration';
-  if (firstLine.length <= 48) return firstLine;
-  return `${firstLine.slice(0, 47).trimEnd()}…`;
+  return firstLine.length <= 48 ? firstLine : `${firstLine.slice(0, 47).trimEnd()}…`;
 }
 
 function compareTimestampsDesc(a: string, b: string): number {
-  const ta = Date.parse(a);
-  const tb = Date.parse(b);
-  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
-  return compareLocaleText(b, a);
+  const ta = Date.parse(a), tb = Date.parse(b);
+  return Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb ? tb - ta : compareLocaleText(b, a);
 }
 
-export function sortConversationsDescending(list: readonly ConversationRecord[]): ConversationRecord[] {
-  return [...list].sort((a, b) => compareTimestampsDesc(a.updatedAt, b.updatedAt));
-}
+export const sortConversationsDescending = (list: readonly ConversationRecord[]): ConversationRecord[] =>
+  [...list].sort((a, b) => compareTimestampsDesc(a.updatedAt, b.updatedAt));
 
-function sortMessagesAscending(list: readonly ChatMessageRecord[]): ChatMessageRecord[] {
-  return [...list].sort((a, b) => {
-    if (a.rowId !== b.rowId) return a.rowId - b.rowId;
-    return a.streamSeq - b.streamSeq;
-  });
-}
+const sortMessagesAscending = (list: readonly ChatMessageRecord[]): ChatMessageRecord[] =>
+  [...list].sort((a, b) => (a.rowId !== b.rowId ? a.rowId - b.rowId : a.streamSeq - b.streamSeq));
 
 export function mergeConversationMessages(
   existing: readonly ChatMessageRecord[],
@@ -199,6 +189,7 @@ export function applyActiveTurnsSnapshot(
   for (const turn of turns) {
     if (!turn || !turn.conversationId || !turn.partnerId) continue;
     const scopeKey = toScopeKey(turn.conversationId, turn.threadId ?? null);
+    if (isTurnAlreadyPersistedInScope(state.messagesByScope[scopeKey], turn.turnId)) continue;
     const existing = state.activeTurnsByScope[scopeKey]?.[turn.partnerId];
     const scopeMap = nextByScope[scopeKey] ?? {};
     scopeMap[turn.partnerId] = reconcileActiveTurnSegments(turn, existing);
@@ -266,25 +257,18 @@ function applyTurnEventPayload(
   const threadId = envelope.threadId ?? null;
   const scopeKey = toScopeKey(envelope.conversationId, threadId);
   const currentScope = state.activeTurnsByScope[scopeKey] ?? {};
-
+  const existing = currentScope[event.partnerId];
+  if (shouldSkipTurnEventBySeq(existing, event.turnId, envelope.seq)) return state;
   if (event.kind === 'turn_started') {
-    const fresh = createTurnRecord(envelope.conversationId, threadId, daemonSessionId, event);
-    return {
-      ...state,
-      activeTurnsByScope: { ...state.activeTurnsByScope, [scopeKey]: { ...currentScope, [event.partnerId]: fresh } },
-    };
+    const fresh = advanceTurnLastEventSeq(createTurnRecord(envelope.conversationId, threadId, daemonSessionId, event), undefined, envelope.seq);
+    return { ...state, activeTurnsByScope: { ...state.activeTurnsByScope, [scopeKey]: { ...currentScope, [event.partnerId]: fresh } } };
   }
-
-  const baseTurn = currentScope[event.partnerId] ?? createTurnRecord(envelope.conversationId, threadId, daemonSessionId, event);
-  const nextTurn = reduceTurnEvent(baseTurn, event);
+  const baseTurn = existing && existing.turnId === event.turnId ? existing : createTurnRecord(envelope.conversationId, threadId, daemonSessionId, event);
+  const nextTurn = advanceTurnLastEventSeq(reduceTurnEvent(baseTurn, event), baseTurn.lastEventSeq, envelope.seq);
   if (shouldClearTurnOnEvent(state, scopeKey, event, nextTurn)) {
     return { ...state, activeTurnsByScope: removePartnerTurn(state.activeTurnsByScope, scopeKey, event.partnerId) };
   }
-
-  return {
-    ...state,
-    activeTurnsByScope: { ...state.activeTurnsByScope, [scopeKey]: { ...currentScope, [event.partnerId]: nextTurn } },
-  };
+  return { ...state, activeTurnsByScope: { ...state.activeTurnsByScope, [scopeKey]: { ...currentScope, [event.partnerId]: nextTurn } } };
 }
 
 function updateThreadsTimestamp(
@@ -317,6 +301,22 @@ function reconcileTurnsOnMessageCreated(
   return shouldClear ? removePartnerTurn(turnsByScope, scopeKey, message.senderId) : turnsByScope;
 }
 
+function advanceConversationUpdatedAt(
+  conversations: ConversationRecord[],
+  conversationId: string,
+  createdAt: string,
+): ConversationRecord[] {
+  const idx = conversations.findIndex((c) => c.id === conversationId);
+  if (idx < 0 || createdAt <= conversations[idx].updatedAt) return conversations;
+  const updated = { ...conversations[idx], updatedAt: createdAt };
+  if (idx === 0 || compareTimestampsDesc(updated.updatedAt, conversations[idx - 1].updatedAt) >= 0) {
+    const next = conversations.slice();
+    next[idx] = updated;
+    return next;
+  }
+  return sortConversationsDescending(conversations.map((c, i) => (i === idx ? updated : c)));
+}
+
 function applyMessageCreatedPayload(state: DaemonState, message: ChatMessageRecord): DaemonState {
   const scopeKey = toScopeKey(message.conversationId, message.threadId);
   const nextTurns = reconcileTurnsOnMessageCreated(state.activeTurnsByScope, scopeKey, message);
@@ -335,11 +335,7 @@ function applyMessageCreatedPayload(state: DaemonState, message: ChatMessageReco
     }, scopeKey);
   }
 
-  const nextConversations = sortConversationsDescending(
-    state.conversations.map((conv) =>
-      conv.id === message.conversationId && message.createdAt > conv.updatedAt ? { ...conv, updatedAt: message.createdAt } : conv,
-    ),
-  );
+  const nextConversations = advanceConversationUpdatedAt(state.conversations, message.conversationId, message.createdAt);
   return evictInactiveScopeMemory(
     { ...state, conversations: nextConversations, messagesByScope: nextMessagesByScope, activeTurnsByScope: nextTurns },
     scopeKey,
@@ -347,6 +343,7 @@ function applyMessageCreatedPayload(state: DaemonState, message: ChatMessageReco
 }
 
 function applyPermissionTicketPayload(state: DaemonState, ticket: PermissionTicketRecord): DaemonState {
+  if (ticket.status !== 'pending') recordResolvedAskTicketFromRecord(ticket);
   const current = state.permissionsByConv[ticket.conversationId] ?? [];
   const filtered = current.filter((item) => item.requestId !== ticket.requestId);
   const nextList = ticket.status === 'pending' ? [...filtered, ticket] : filtered;
@@ -392,31 +389,36 @@ function omitByScopePrefix<T>(map: Record<ScopeKey, T>, conversationId: string):
   return next;
 }
 
+function clearTrashedConvTransientState(state: DaemonState, conversationId: string): Partial<DaemonState> {
+  const nextPanes = state.openSubagentPanes.some((pane) => pane.conversationId === conversationId)
+    ? state.openSubagentPanes.filter((pane) => pane.conversationId !== conversationId)
+    : state.openSubagentPanes;
+  return {
+    managedHarnessesByConv: omitByKey(state.managedHarnessesByConv, conversationId),
+    openSubagentPanes: nextPanes,
+    permissionsByConv: omitByKey(state.permissionsByConv, conversationId),
+    activeTurnsByScope: omitByScopePrefix(state.activeTurnsByScope, conversationId),
+    queuedItemsByScope: omitByScopePrefix(state.queuedItemsByScope, conversationId),
+    groupWakesByScope: clearConversationGroupWakes(state.groupWakesByScope, conversationId),
+  };
+}
+
 function applyConversationUpsertedPayload(state: DaemonState, conversation: ConversationRecord): DaemonState {
   const rest = state.conversations.filter((c) => c.id !== conversation.id);
-  return { ...state, conversations: sortConversationsDescending([conversation, ...rest]) };
+  const next: DaemonState = { ...state, conversations: sortConversationsDescending([conversation, ...rest]) };
+  return conversation.trashedAt != null ? { ...next, ...clearTrashedConvTransientState(next, conversation.id) } : next;
 }
 
 function clearDeletedConvTransientMaps(state: DaemonState, conversationId: string): Partial<DaemonState> {
   return {
-    threadsByConv: omitByKey(state.threadsByConv, conversationId),
-    permissionsByConv: omitByKey(state.permissionsByConv, conversationId),
-    handoffsByConv: omitByKey(state.handoffsByConv, conversationId),
-    managedHarnessesByConv: omitByKey(state.managedHarnessesByConv, conversationId),
-    blackboardByConv: omitByKey(state.blackboardByConv, conversationId),
-    blackboardLoadingByConv: omitByKey(state.blackboardLoadingByConv, conversationId),
+    ...clearTrashedConvTransientState(state, conversationId),
+    threadsByConv: omitByKey(state.threadsByConv, conversationId), handoffsByConv: omitByKey(state.handoffsByConv, conversationId),
+    blackboardByConv: omitByKey(state.blackboardByConv, conversationId), blackboardLoadingByConv: omitByKey(state.blackboardLoadingByConv, conversationId),
     workflowByConv: omitByKey(state.workflowByConv, conversationId), workflowBusyByConv: omitByKey(state.workflowBusyByConv, conversationId),
-    lastReadSeqByConv: omitByKey(state.lastReadSeqByConv, conversationId),
-    messagesByScope: omitByScopePrefix(state.messagesByScope, conversationId),
-    hasMoreOlderByScope: omitByScopePrefix(state.hasMoreOlderByScope, conversationId),
-    loadingOlderByScope: omitByScopePrefix(state.loadingOlderByScope, conversationId),
-    oldestRowIdByScope: omitByScopePrefix(state.oldestRowIdByScope, conversationId),
-    activeTurnsByScope: omitByScopePrefix(state.activeTurnsByScope, conversationId),
-    draftsByScope: omitByScopePrefix(state.draftsByScope, conversationId),
-    replyTargetByScope: omitByScopePrefix(state.replyTargetByScope, conversationId),
-    lastDispatchesByScope: omitByScopePrefix(state.lastDispatchesByScope, conversationId),
-    queuedItemsByScope: omitByScopePrefix(state.queuedItemsByScope, conversationId),
-    groupWakesByScope: clearConversationGroupWakes(state.groupWakesByScope, conversationId),
+    lastReadSeqByConv: omitByKey(state.lastReadSeqByConv, conversationId), messagesByScope: omitByScopePrefix(state.messagesByScope, conversationId),
+    hasMoreOlderByScope: omitByScopePrefix(state.hasMoreOlderByScope, conversationId), loadingOlderByScope: omitByScopePrefix(state.loadingOlderByScope, conversationId),
+    oldestRowIdByScope: omitByScopePrefix(state.oldestRowIdByScope, conversationId), draftsByScope: omitByScopePrefix(state.draftsByScope, conversationId),
+    replyTargetByScope: omitByScopePrefix(state.replyTargetByScope, conversationId), lastDispatchesByScope: omitByScopePrefix(state.lastDispatchesByScope, conversationId),
     scopeLruOrder: removeConvScopesFromLru(state.scopeLruOrder, conversationId),
   };
 }
@@ -427,7 +429,6 @@ function applyConversationDeletedPayload(state: DaemonState, conversationId: str
     ...state,
     conversations: state.conversations.filter((c) => c.id !== conversationId),
     pinnedConversationIds: state.pinnedConversationIds.filter((id) => id !== conversationId),
-    openSubagentPanes: state.openSubagentPanes.filter((pane) => pane.conversationId !== conversationId),
     ...(isActive ? { activeConversationId: null, activeThreadId: null } : {}),
     ...clearDeletedConvTransientMaps(state, conversationId),
   };
@@ -475,7 +476,10 @@ const STREAM_ENVELOPE_HANDLERS: StreamEnvelopeHandlerMap = {
   permission_ticket: (s, _env, p) => applyPermissionTicketPayload(s, p.ticket),
   handoff_updated: (s, _env, p) => applyHandoffUpdatedPayload(s, p.handoff),
   routine_triggered: (s, env, p) => applyRoutineTriggeredPayload(s, env, p.routineId, p.suppressedIdle),
-  managed_harness_updated: (s, _env, p) => upsertManagedHarnessRun(s, p.run),
+  managed_harness_updated: (s, _env, p) => {
+    const parent = s.conversations.find((c) => c.id === p.run.parentConversationId);
+    return parent && parent.trashedAt != null ? s : upsertManagedHarnessRun(s, p.run);
+  },
   conversation_upserted: (s, _env, p) => applyConversationUpsertedPayload(s, p.conversation),
   conversation_deleted: (s, _env, p) => applyConversationDeletedPayload(s, p.conversationId),
   queue_updated: (s, _env, p) => applyQueueUpdatedEnvelope(s, p),

@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline';
 import {
   ImageAttachmentSchema,
   SessionRuntimeConfigPatchSchema,
+  UserQuestionPolicySchema,
   type HarnessAdapter,
   type HarnessId,
   type ImageAttachment,
@@ -312,11 +313,20 @@ export class SessionRunnerBrokerServer {
     if (!adapter) throw new Error(`No harness adapter configured in broker for "${request.artifact.harness}"`);
 
     const openPromise = (async () => {
-      const handle = await adapter.openSession({ ...request, daemonSessionId, sessionId: daemonSessionId });
+      const userQuestionPolicy = request.userQuestionPolicy !== undefined
+        ? UserQuestionPolicySchema.parse(request.userQuestionPolicy)
+        : undefined;
+      const handle = await adapter.openSession({
+        ...request,
+        daemonSessionId,
+        sessionId: daemonSessionId,
+        ...(userQuestionPolicy !== undefined ? { userQuestionPolicy } : {}),
+      });
       const slot = new ManagedBrokerSession({
         handle,
         cwd: request.cwd,
         replayCapacity: request.replayBufferCapacity ?? this.#replayCapacity,
+        ...(userQuestionPolicy !== undefined ? { userQuestionPolicy } : {}),
       });
       this.#sessions.set(daemonSessionId, slot);
       return slot.getDescriptor();

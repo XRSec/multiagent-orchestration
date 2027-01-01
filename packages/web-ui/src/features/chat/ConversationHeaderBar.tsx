@@ -25,8 +25,10 @@ import {
 } from '../../types/index.ts';
 import { ConversationDeleteDialog, ConversationRenameDialog } from '../sidebar/index.ts';
 import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
+import { isDedicatedPartnerChat } from '../sidebar/sidebarSelectors.ts';
 import { useMobileNav } from '../sidebar/mobileNavContext.ts';
 import { useSidebarPeekContext } from '../sidebar/useSidebarPeek.ts';
+import { useSplitPaneFocus } from '../split-pane/splitPaneFocusContext.ts';
 import {
   openGroupSettingsPane,
   toggleRightSidebarPanel,
@@ -44,8 +46,9 @@ import {
   exportConversationMarkdownAction,
 } from './conversationHeaderActions.ts';
 import { ConversationRouteBreadcrumbs } from './ConversationRouteBreadcrumbs.tsx';
-import { DmNotificationButton } from './DmNotificationButton.tsx';
+import { DmNotificationButton, DmNotificationDot, DmNotificationMoreMenuItem, DmNotificationSheetPopover } from './DmNotificationButton.tsx';
 import { requestOpenChatFind } from './chatFindBus.ts';
+import { LiveRunningTasksHeaderTrigger } from './LiveRunningTasksIndicator.tsx';
 import './conversationHeader.css';
 
 export interface ConversationHeaderBarProps {
@@ -77,32 +80,32 @@ function HeaderCopySubagentLinkButton({ entry }: { entry: SubagentPaneEntry }) {
   );
 }
 
+function MoreMenuRestoreItem({ conversationId, onClose }: { conversationId: string; onClose: () => void }) {
+  const { t } = useTranslation('chat');
+  return (
+    <button type="button" role="menuitem" className="mbot-header-more-menu__item" data-testid="more-menu-restore" onClick={() => { onClose(); void daemonStore.restoreConversation(conversationId); }}>
+      <RotateCcw size={13} aria-hidden="true" /><span>{t('header.restoreFromTrash')}</span>
+    </button>
+  );
+}
+
 function MoreMenuArchiveAndTrashItems({
-  conversation,
-  onClose,
-  onTrash,
-  onPermanentDelete,
+  conversation, onClose, onTrash, onPermanentDelete,
 }: {
-  conversation: ConversationRecord;
-  onClose: () => void;
-  onTrash: () => void;
-  onPermanentDelete: () => void;
+  conversation: ConversationRecord; onClose: () => void; onTrash: () => void; onPermanentDelete: () => void;
 }) {
   const { t } = useTranslation('chat');
   const archived = Boolean(conversation.archivedAt);
   const trashed = Boolean(conversation.trashedAt);
-  const isGroup = isSidebarGroupChat(conversation);
-
+  if (isSidebarGroupChat(conversation) || isDedicatedPartnerChat(conversation)) {
+    return trashed ? <MoreMenuRestoreItem conversationId={conversation.id} onClose={onClose} /> : null;
+  }
   return (
     <>
-      {trashed ? (
-        <button type="button" role="menuitem" className="mbot-header-more-menu__item" data-testid="more-menu-restore" onClick={() => { onClose(); void daemonStore.restoreConversation(conversation.id); }}>
-          <RotateCcw size={13} aria-hidden="true" /><span>{t('header.restoreFromTrash')}</span>
-        </button>
-      ) : (
+      {trashed ? <MoreMenuRestoreItem conversationId={conversation.id} onClose={onClose} /> : (
         <button type="button" role="menuitem" className="mbot-header-more-menu__item" data-testid="more-menu-archive" onClick={() => { onClose(); void daemonStore.setConversationArchived(conversation.id, !archived); }}>
           {archived ? <ArchiveRestore size={13} aria-hidden="true" /> : <Archive size={13} aria-hidden="true" />}
-          <span>{archived ? t('header.unarchive') : isGroup ? t('header.archiveGroup') : t('header.archiveConv')}</span>
+          <span>{archived ? t('header.unarchive') : t('header.archiveConv')}</span>
         </button>
       )}
       <div className="mbot-header-more-menu__divider" role="separator" />
@@ -110,12 +113,11 @@ function MoreMenuArchiveAndTrashItems({
         <button type="button" role="menuitem" className="mbot-header-more-menu__item mbot-header-more-menu__item--danger" data-testid="more-menu-trash" onClick={() => { onClose(); onTrash(); }}>
           <Trash2 size={13} aria-hidden="true" /><span>{t('header.moveToTrash')}</span>
         </button>
-      ) : null}
-      {isGroup || trashed ? (
+      ) : (
         <button type="button" role="menuitem" className="mbot-header-more-menu__item mbot-header-more-menu__item--danger" data-testid="more-menu-permanent-delete" onClick={() => { onClose(); onPermanentDelete(); }}>
-          <Trash2 size={13} aria-hidden="true" /><span>{isGroup ? t('header.deleteGroupPerm') : t('header.deletePerm')}</span>
+          <Trash2 size={13} aria-hidden="true" /><span>{t('header.deletePerm')}</span>
         </button>
-      ) : null}
+      )}
     </>
   );
 }
@@ -185,36 +187,57 @@ export interface MoreMenuDropdownProps {
   activeSubagentEntry: SubagentPaneEntry | null;
   onClose: () => void;
   onOpenGroupSettings?: () => void;
+  onOpenDmNotifications?: () => void;
   onRename: () => void;
   onTrash: () => void;
   onPermanentDelete: () => void;
 }
 
-export function MoreMenuDropdown({
-  conversation,
-  activeSubagentEntry,
-  onClose,
-  onOpenGroupSettings,
-  onRename,
-  onTrash,
-  onPermanentDelete,
-}: MoreMenuDropdownProps) {
+function MoreMenuSettingsItems({
+  conversation, isGroup, onClose, onOpenGroupSettings, onOpenDmNotifications,
+}: {
+  conversation: ConversationRecord;
+  isGroup: boolean;
+  onClose: () => void;
+  onOpenGroupSettings?: () => void;
+  onOpenDmNotifications?: () => void;
+}) {
   const { t } = useTranslation('chat');
-  const subagentScoped = activeSubagentEntry !== null;
+  const partnerId = conversation.dedicatedPartnerId?.trim();
   return (
-    <div
-      className="mbot-header-more-menu"
-      role="menu"
-      aria-label={t('header.moreMenuAria')}
-      data-testid={subagentScoped ? 'more-menu-subagent-scoped' : 'more-menu-conversation-scoped'}
-    >
-      <MoreMenuCopyLinkItem conversationId={conversation.id} activeSubagentEntry={activeSubagentEntry} onClose={onClose} />
-      {!subagentScoped && isSidebarGroupChat(conversation) && onOpenGroupSettings ? (
+    <>
+      {isGroup && onOpenGroupSettings ? (
         <button type="button" role="menuitem" className="mbot-header-more-menu__item" data-testid="more-menu-group-settings" onClick={() => { onClose(); onOpenGroupSettings(); }}>
           <Users size={13} aria-hidden="true" /><span>{t('header.groupSettings')}</span>
         </button>
       ) : null}
-      {!subagentScoped ? <MoreMenuFindInChatItem conversationId={conversation.id} onClose={onClose} /> : null}
+      {partnerId ? (
+        <button type="button" role="menuitem" className="mbot-header-more-menu__item" data-testid="more-menu-partner-settings" onClick={() => { onClose(); requestPartnerSettingsNavigation(partnerId); }}>
+          <SlidersHorizontal size={13} aria-hidden="true" /><span>{t('header.partnerSettingsBtn')}</span>
+        </button>
+      ) : null}
+      <MoreMenuFindInChatItem conversationId={conversation.id} onClose={onClose} />
+      {!isGroup && onOpenDmNotifications ? <DmNotificationMoreMenuItem conversation={conversation} onOpen={() => { onClose(); onOpenDmNotifications(); }} /> : null}
+    </>
+  );
+}
+
+export function MoreMenuDropdown({
+  conversation, activeSubagentEntry, onClose, onOpenGroupSettings, onOpenDmNotifications, onRename, onTrash, onPermanentDelete,
+}: MoreMenuDropdownProps) {
+  const { t } = useTranslation('chat');
+  const subagentScoped = activeSubagentEntry !== null;
+  const isGroup = isSidebarGroupChat(conversation);
+  return (
+    <div className="mbot-header-more-menu" role="menu" aria-label={t('header.moreMenuAria')}
+      data-testid={subagentScoped ? 'more-menu-subagent-scoped' : 'more-menu-conversation-scoped'}>
+      <MoreMenuCopyLinkItem conversationId={conversation.id} activeSubagentEntry={activeSubagentEntry} onClose={onClose} />
+      {!subagentScoped ? (
+        <MoreMenuSettingsItems
+          conversation={conversation} isGroup={isGroup} onClose={onClose}
+          onOpenGroupSettings={onOpenGroupSettings} onOpenDmNotifications={onOpenDmNotifications}
+        />
+      ) : null}
       <button type="button" role="menuitem" className="mbot-header-more-menu__item" data-testid="more-menu-export-md" onClick={() => { onClose(); exportConversationMarkdownAction(conversation); }}>
         <Download size={13} aria-hidden="true" /><span>{t('header.exportMarkdown')}</span>
       </button>
@@ -236,25 +259,13 @@ export function MoreMenuDropdown({
   );
 }
 
-function ConversationHeaderMoreMenu({
-  conversation,
-  activeSubagentEntry,
-  onOpenGroupSettings,
-  onRename,
-  onTrash,
-  onPermanentDelete,
-}: {
-  conversation: ConversationRecord;
-  activeSubagentEntry: SubagentPaneEntry | null;
-  onOpenGroupSettings?: () => void;
-  onRename: () => void;
-  onTrash: () => void;
-  onPermanentDelete: () => void;
-}) {
+function ConversationHeaderMoreMenu(props: Omit<MoreMenuDropdownProps, 'onClose' | 'onOpenDmNotifications'> & { mobileDm: boolean }) {
   const { t } = useTranslation('chat');
-  const [open, setOpen] = useState(false);
+  const { mobileDm, ...menuProps } = props;
+  const [panel, setPanel] = useState<'menu' | 'notifications' | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const closeMenu = useCallback(() => setOpen(false), []);
+  const closeMenu = useCallback(() => setPanel(null), []);
+  const open = panel !== null;
   usePopoverDismiss(open, wrapRef, closeMenu);
 
   return (
@@ -266,20 +277,17 @@ function ConversationHeaderMoreMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid="conversation-more-menu-btn"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setPanel(open ? null : 'menu')}
       >
         <MoreHorizontal size={16} aria-hidden="true" />
+        {mobileDm ? <DmNotificationDot conversation={props.conversation} /> : null}
       </button>
-      {open ? (
-        <MoreMenuDropdown
-          conversation={conversation}
-          activeSubagentEntry={activeSubagentEntry}
-          onClose={closeMenu}
-          onOpenGroupSettings={onOpenGroupSettings}
-          onRename={onRename}
-          onTrash={onTrash}
-          onPermanentDelete={onPermanentDelete}
-        />
+      {panel === 'menu' ? (
+        <MoreMenuDropdown {...menuProps} onClose={closeMenu}
+          onOpenDmNotifications={mobileDm ? () => setPanel('notifications') : undefined} />
+      ) : null}
+      {panel === 'notifications' && mobileDm ? (
+        <DmNotificationSheetPopover conversation={props.conversation} mobile onClose={closeMenu} />
       ) : null}
     </div>
   );
@@ -421,8 +429,10 @@ function useHeaderBarState(conversation: ConversationRecord) {
   const isGroup = isSidebarGroupChat(conversation);
   const groupSettingsActive = isGroupInspectorActive(inspectorTarget, conversation.id, isGroup);
   const activeSubagentEntry = useActiveSubagentEntry(conversation.id);
+  const isPaneFocused = useSplitPaneFocus();
   return {
-    health, connectionStatus, activeThreadId, renaming, setRenaming, deleting, setDeleting,
+    health, connectionStatus, activeThreadId, renaming, setRenaming, deleting, setDeleting, isPaneFocused,
+    mobileDm: isMobile && !isGroup && !activeSubagentEntry, showDesktopDmNotif: !isGroup && !isMobile,
     trashGuard, isMobile, openMobileSidebar, hoverOpenMobileSidebar, scheduleCloseMobileSidebar, isGroup, groupSettingsActive, activeSubagentEntry,
   };
 }
@@ -452,6 +462,7 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
         </div>
         <div className="mbot-header-drag-spacer" data-tauri-drag-region="" />
         <div className="mbot-conv-header__right">
+          {h.isPaneFocused ? (h.isMobile ? <LiveRunningTasksHeaderTrigger conversationId={conversation.id} activeThreadId={h.activeThreadId} compact /> : null) : null}
           <BrokerHealthPill health={h.health} connectionStatus={h.connectionStatus} />
           {h.activeSubagentEntry ? <HeaderCopySubagentLinkButton entry={h.activeSubagentEntry} /> : null}
           {conversation.dedicatedPartnerId ? (
@@ -460,8 +471,8 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
             </button>
           ) : null}
           {h.isGroup ? <GroupSettingsHeaderButton memberCount={conversation.members.length} active={h.groupSettingsActive} onOpen={() => openGroupSettingsPane(conversation.id)} /> : null}
-          {!h.isGroup ? <DmNotificationButton conversation={conversation} /> : null}
-          <ConversationHeaderMoreMenu
+          {h.showDesktopDmNotif ? <DmNotificationButton conversation={conversation} /> : null}
+          <ConversationHeaderMoreMenu key={`${conversation.id}:${h.mobileDm}`} mobileDm={h.mobileDm}
             conversation={conversation} activeSubagentEntry={h.activeSubagentEntry}
             onOpenGroupSettings={h.isGroup ? () => openGroupSettingsPane(conversation.id) : undefined}
             onRename={() => h.setRenaming(true)} onTrash={() => h.trashGuard.requestTrash(conversation)}
@@ -470,8 +481,7 @@ export function ConversationHeaderBar({ conversation }: ConversationHeaderBarPro
           <RightSidebarHeaderToggle conversationId={conversation.id} activeThreadId={h.activeThreadId} />
         </div>
       </header>
-      <HeaderBarDialogs
-        conversation={conversation} renaming={h.renaming} deleting={h.deleting}
+      <HeaderBarDialogs conversation={conversation} renaming={h.renaming} deleting={h.deleting}
         trashDialogProps={h.trashGuard.dialogProps} onCloseRename={() => h.setRenaming(false)} onCloseDelete={() => h.setDeleting(false)}
       />
     </>

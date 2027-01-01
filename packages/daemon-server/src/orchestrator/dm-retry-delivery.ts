@@ -234,6 +234,7 @@ export function computeRetryPayloadDigest(input: {
     modelOverride: retryField(parsed.modelOverride),
     effortLevel: retryField(parsed.effortLevel),
     ultracode: retryField(parsed.ultracode),
+    fastMode: retryField(parsed.fastMode),
     permissionMode: retryField(parsed.permissionMode),
   });
 }

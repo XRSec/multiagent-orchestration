@@ -19,7 +19,8 @@
     "list_dir",
     "find_by_name",
     "grep_search",
-    "read_file"
+    "read_file",
+    "update_focus"
   ],
   "skillMode": "allowlist",
   "skills": [],

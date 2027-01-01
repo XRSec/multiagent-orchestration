@@ -9,6 +9,7 @@
 @import './composerAddButton.css';
 
 .mbot-composer-wrap {
+  --mbot-composer-bg: var(--bg-elevated);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -23,7 +24,7 @@
   grid-template-rows: 1fr;
   margin: 0 14px -1px;
   background-color: var(--bg-sidebar);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--card-edge, var(--border-subtle));
   border-bottom: none;
   border-radius: var(--radius-composer) var(--radius-composer) 0 0;
   opacity: 1;
@@ -238,17 +239,25 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+  background-color: var(--mbot-composer-bg);
+  border: 1px solid var(--card-edge, var(--border-subtle));
   border-radius: 16px;
   padding: 12px 14px 10px 16px;
   gap: 8px;
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    0 4px 16px rgba(0, 0, 0, 0.04);
+    inset 0 1px 0 color-mix(in srgb, var(--text-inverse) 60%, transparent),
+    0 2px 8px -2px rgba(0, 0, 0, 0.05),
+    0 8px 24px -8px rgba(0, 0, 0, 0.06);
   transition:
     border-color var(--motion-fast) var(--motion-ease-out),
     box-shadow var(--motion-fast) var(--motion-ease-out);
+}
+
+[data-theme='dark'] .mbot-composer-box {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.075),
+    0 2px 10px -2px rgba(0, 0, 0, 0.28),
+    0 10px 26px -8px rgba(0, 0, 0, 0.34);
 }
 
 .mbot-composer-box--compact {
@@ -258,10 +267,18 @@
 }
 
 .mbot-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--border-strong));
+  border-color: color-mix(in srgb, var(--focus-ring) 55%, var(--border-strong));
   box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--focus-ring) 14%, transparent),
-    0 4px 16px rgba(0, 0, 0, 0.05);
+    inset 0 1px 0 color-mix(in srgb, var(--text-inverse) 70%, transparent),
+    0 0 0 2.5px color-mix(in srgb, var(--focus-ring) 16%, transparent),
+    0 4px 16px -4px rgba(0, 0, 0, 0.06);
+}
+
+[data-theme='dark'] .mbot-composer-box:focus-within {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 0 0 2.5px color-mix(in srgb, var(--focus-ring) 22%, transparent),
+    0 6px 20px -4px rgba(0, 0, 0, 0.36);
 }
 
 .mbot-composer-reply {
@@ -329,6 +346,11 @@
   padding-top: 2px;
 }
 
+.mbot-composer-footer > .mbot-composer-meta > button,
+.mbot-composer-footer > .mbot-composer-actions > button {
+  border-radius: var(--radius-full);
+}
+
 .mbot-composer-meta {
   display: flex;
   flex-wrap: wrap;
@@ -349,8 +371,8 @@
   align-items: center;
   gap: 5px;
   height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
+  padding: 0 9px;
+  border: 1px solid var(--card-edge, var(--border-subtle));
   border-radius: var(--radius-full);
   background-color: transparent;
   color: var(--text-secondary);

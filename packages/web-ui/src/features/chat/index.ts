@@ -47,6 +47,7 @@ export {
   type MessageTrajectoryProps,
 } from './MessageTrajectory.tsx';
 export { MessageBubble, type MessageBubbleProps } from './MessageBubble.tsx';
+export { SettledAskAnswersCard, type SettledAskAnswersCardProps } from './SettledAskAnswersCard.tsx';
 export {
   SettledExecutionSummary,
   partitionSettledSegments,

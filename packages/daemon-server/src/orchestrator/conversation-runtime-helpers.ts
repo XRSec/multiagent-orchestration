@@ -4,79 +4,30 @@
  * Exports/Usage: Export buildInitialRuntimeConfig, mergeConversationRuntimeConfig, resolveInitialMemberInputs, ensureBuiltInPartnerRecord.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, and ../contracts.ts.
  */
-import {
-  createDefaultBuiltInArtifact,
-  createPartnerBridgeRuntime,
-  DaemonSessionSupervisor,
-  PartnerOrchestrationHub,
-  type SessionRunnerBrokerClient,
-} from '@multiagent/agent-bridge';
-import type {
-  EffortLevel,
-  HarnessAdapter,
-  HarnessId,
-  McpServerSpec,
-  PermissionPolicy,
-  SessionLeasePolicy,
-  SessionPermissionMode,
-  SessionRuntimeConfigPatch,
-  WakeKind,
-} from '@multiagent/agent-bridge/contracts';
-import type { GroupBlackboardStore } from '../blackboard/index.ts';
+import { createDefaultBuiltInArtifact, createPartnerBridgeRuntime, DaemonSessionSupervisor, PartnerOrchestrationHub, type SessionRunnerBrokerClient } from '@multiagent/agent-bridge';
+import type { EffortLevel, HarnessAdapter, HarnessId, McpServerSpec, PermissionPolicy, PermissionResponseInput, SessionLeasePolicy, SessionPermissionMode, SessionRuntimeConfigPatch, WakeKind } from '@multiagent/agent-bridge/contracts';
+import { GroupBlackboardStore } from '../blackboard/index.ts';
 import type { CapabilityRegistryService } from '../capabilities/index.ts';
 import { dt } from '../i18n/index.ts';
-import type {
-  CatalogModelEntry,
-  ConversationMemberRecord,
-  ConversationRecord,
-  ConversationRuntimeConfig,
-  CreateConversationInputSchema,
-  MessageDispatchResult,
-  PermissionTicketRecord,
-  RegisteredPartnerRecord,
-  SmartRouteRecord,
-  TaskHandoffStatus,
-  UpdateConversationRuntimeConfigInput,
-} from '../contracts.ts';
+import type { CatalogModelEntry, ConversationMemberRecord, ConversationRecord, ConversationRuntimeConfig, CreateConversationInputSchema, MessageDispatchResult, PermissionTicketRecord, RegisteredPartnerRecord, SmartRouteRecord, TaskHandoffStatus, UpdateConversationRuntimeConfigInput } from '../contracts.ts';
 import type { DaemonImportStore } from '../db/import-store.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
-import {
-  resolveAvailableHarnessOrThrow,
-  type ClaudeAvailabilityCheckable,
-} from '../engines/claude-availability-guard.ts';
+import { resolveAvailableHarnessOrThrow, type ClaudeAvailabilityCheckable } from '../engines/claude-availability-guard.ts';
 import type { EngineService } from '../engines/engine-service.ts';
-import {
-  inferHarnessFromPartnerAlias,
-  resolveHarnessForModel,
-  resolveModelOrRouteSelection,
-} from '../engines/model-harness-router.ts';
+import { inferHarnessFromPartnerAlias, resolveHarnessForModel, resolveModelOrRouteSelection } from '../engines/model-harness-router.ts';
 import type { SmartRouteSourceAvailabilityCheck, SmartRouteSourceMetricsResolver } from '../engines/smart-route-resolver.ts';
 import type { WorkbenchSettingsStore } from '../settings/settings-store.ts';
-import {
-  assertSmartRouteHasAvailableSource, resolveEffectiveRoutingModel, resolveStartupSmartRouteHarness,
-} from './default-startup-route-helper.ts';
-import {
-  extractMemberPartnerMentions,
-  extractPartnerMentions,
-  resolveEffectivePostMessageMentions,
-  stripCodeFromMarkdown,
-  type MentionablePartner,
-} from './mention-parser.ts';
+import { assertSmartRouteHasAvailableSource, resolveEffectiveRoutingModel, resolveStartupSmartRouteHarness } from './default-startup-route-helper.ts';
+import { extractMemberPartnerMentions, extractPartnerMentions, resolveEffectivePostMessageMentions, stripCodeFromMarkdown, type MentionablePartner } from './mention-parser.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
 import type { ChatMessageAppender, PooledScopeSession, StreamEmitter } from './scope-turn-handler.ts';
 import type { ActiveTurnTracker } from './turn-trajectory.ts';
+import {
+  attachAskAnswerFieldsToTicket, finalizeAskAnswerRecord, isAskQuestionTicket,
+  recordPendingAskAnswer, rollbackPendingAskAnswer,
+} from './ask-answer-meta.ts';
 
-export {
-  extractMemberPartnerMentions,
-  extractPartnerMentions,
-  inferHarnessFromPartnerAlias,
-  resolveAvailableHarnessOrThrow,
-  resolveEffectivePostMessageMentions,
-  resolveHarnessForModel,
-  resolveModelOrRouteSelection,
-  stripCodeFromMarkdown,
-  type MentionablePartner,
-};
+export { extractMemberPartnerMentions, extractPartnerMentions, inferHarnessFromPartnerAlias, resolveAvailableHarnessOrThrow, resolveEffectivePostMessageMentions, resolveHarnessForModel, resolveModelOrRouteSelection, stripCodeFromMarkdown, type MentionablePartner };
 
 type ParsedCreateConversation = ReturnType<typeof CreateConversationInputSchema.parse>;
 
@@ -140,6 +91,11 @@ export function ensureBuiltInPartnerRecord(
   });
 }
 
+function definedRuntimeFields<T extends object>(fields: T): { [K in keyof T]?: NonNullable<T[K]> } {
+  const present = Object.entries(fields).filter(([, value]) => value != null);
+  return Object.fromEntries(present) as { [K in keyof T]?: NonNullable<T[K]> };
+}
+
 export function buildInitialRuntimeConfig(
   parsed: ParsedCreateConversation,
   now: string,
@@ -148,23 +104,11 @@ export function buildInitialRuntimeConfig(
   const modelOverride = parsed.modelOverride?.trim() || undefined;
   const harness = overrides?.harness ?? parsed.harness ?? parsed.defaultHarness;
   const permissionMode = parsed.permissionMode ?? overrides?.permissionMode;
-  if (
-    parsed.agentMode === undefined &&
-    harness === undefined &&
-    modelOverride === undefined &&
-    parsed.effortLevel == null &&
-    parsed.ultracode === undefined &&
-    permissionMode == null
-  ) {
-    return undefined;
-  }
+  const fields = [parsed.agentMode, harness, modelOverride, parsed.effortLevel, parsed.ultracode, parsed.fastMode, permissionMode];
+  if (fields.every(value => value == null)) return undefined;
   return {
-    ...(parsed.agentMode ? { agentMode: parsed.agentMode } : {}),
-    ...(harness ? { harness } : {}),
-    ...(modelOverride ? { modelOverride } : {}),
-    ...(parsed.effortLevel ? { effortLevel: parsed.effortLevel } : {}),
-    ...(parsed.ultracode !== undefined ? { ultracode: parsed.ultracode } : {}),
-    ...(permissionMode ? { permissionMode } : {}),
+    ...definedRuntimeFields({ agentMode: parsed.agentMode, harness, modelOverride,
+      effortLevel: parsed.effortLevel, ultracode: parsed.ultracode, fastMode: parsed.fastMode, permissionMode }),
     updatedAt: now,
   };
 }
@@ -182,7 +126,7 @@ export function resolveConversationTaskPermissionFallback(
   return hasCustomOverride ? undefined : settingsStore.getSettings().defaultTaskPermissionMode;
 }
 
-export function resolveRuntimeUpdatePlan(opts: {
+interface RuntimeUpdateOptions {
   existing: ConversationRecord;
   prev: ConversationRuntimeConfig;
   patch: UpdateConversationRuntimeConfigInput;
@@ -193,13 +137,9 @@ export function resolveRuntimeUpdatePlan(opts: {
   isSourceAvailable?: SmartRouteSourceAvailabilityCheck;
   defaultStartupModel?: string | null;
   getSourceMetrics?: SmartRouteSourceMetricsResolver;
-}): {
-  merged: ConversationRuntimeConfig;
-  targetHarness?: HarnessId;
-  sessionPatch: SessionRuntimeConfigPatch;
-  agentModeChanged: boolean;
-} {
-  const mergedBase = mergeConversationRuntimeConfig(opts.prev, opts.patch);
+}
+
+function resolveUpdateHarness(opts: RuntimeUpdateOptions, mergedBase: ConversationRuntimeConfig) {
   const currentHarness = opts.prev.harness ?? opts.existing.members[0]?.harness ?? opts.fallbackHarness;
   const fallbackDefault =
     opts.patch.modelOverride !== undefined && !mergedBase.modelOverride
@@ -209,8 +149,10 @@ export function resolveRuntimeUpdatePlan(opts: {
   const targetHarness = routingModel
     ? resolveHarnessForModel(routingModel, opts.patch.harness, opts.catalogModels, currentHarness, opts.smartRoutes, opts.isSourceAvailable, opts.getSourceMetrics)
     : opts.patch.harness;
-  const merged: ConversationRuntimeConfig = targetHarness ? { ...mergedBase, harness: targetHarness } : mergedBase;
-  const effectiveModel = merged.modelOverride ?? fallbackDefault;
+  return { targetHarness, fallbackDefault };
+}
+
+function resolveSessionPatch(opts: RuntimeUpdateOptions, merged: ConversationRuntimeConfig, effectiveModel?: string): SessionRuntimeConfigPatch {
   const routeSelection = effectiveModel
     ? resolveModelOrRouteSelection(effectiveModel, opts.smartRoutes ?? [], undefined, { isSourceAvailable: opts.isSourceAvailable, getSourceMetrics: opts.getSourceMetrics })
     : null;
@@ -219,12 +161,16 @@ export function resolveRuntimeUpdatePlan(opts: {
     merged.effortLevel ??
     routeSelection?.effortLevel ??
     (opts.patch.effortLevel !== undefined ? opts.leadPartner?.defaultEffort : undefined);
-  const sessionPatch: SessionRuntimeConfigPatch = {
-    ...(sessionModel ? { model: sessionModel } : {}),
-    ...(effectiveEffort ? { effortLevel: effectiveEffort } : {}),
-    ...(merged.ultracode !== undefined ? { ultracode: merged.ultracode } : {}),
-    ...(opts.patch.permissionMode ? { permissionMode: opts.patch.permissionMode } : {}),
-  };
+  return definedRuntimeFields({ model: sessionModel, effortLevel: effectiveEffort,
+    ultracode: merged.ultracode, fastMode: merged.fastMode, permissionMode: opts.patch.permissionMode });
+}
+
+export function resolveRuntimeUpdatePlan(opts: RuntimeUpdateOptions) {
+  const mergedBase = mergeConversationRuntimeConfig(opts.prev, opts.patch);
+  const { targetHarness, fallbackDefault } = resolveUpdateHarness(opts, mergedBase);
+  const merged: ConversationRuntimeConfig = targetHarness ? { ...mergedBase, harness: targetHarness } : mergedBase;
+  const effectiveModel = merged.modelOverride ?? fallbackDefault;
+  const sessionPatch = resolveSessionPatch(opts, merged, effectiveModel);
   const agentModeChanged = opts.patch.agentMode !== undefined && opts.patch.agentMode !== opts.prev.agentMode;
   return { merged, targetHarness, sessionPatch, agentModeChanged };
 }
@@ -259,6 +205,7 @@ export function buildPostMessageRuntimePatch(parsed: {
   modelOverride?: string | null;
   effortLevel?: UpdateConversationRuntimeConfigInput['effortLevel'];
   ultracode?: boolean;
+  fastMode?: boolean;
   permissionMode?: SessionPermissionMode | null;
 }): UpdateConversationRuntimeConfigInput {
   return {
@@ -266,6 +213,7 @@ export function buildPostMessageRuntimePatch(parsed: {
     ...(parsed.modelOverride !== undefined ? { modelOverride: parsed.modelOverride } : {}),
     ...(parsed.effortLevel !== undefined ? { effortLevel: parsed.effortLevel } : {}),
     ...(parsed.ultracode !== undefined ? { ultracode: parsed.ultracode } : {}),
+    ...(parsed.fastMode !== undefined ? { fastMode: parsed.fastMode } : {}),
     ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
   };
 }
@@ -338,17 +286,9 @@ export function mergeConversationRuntimeConfig(
     if (trimmed) next.modelOverride = trimmed;
     else delete next.modelOverride;
   }
-  if (patch.effortLevel !== undefined) {
-    if (patch.effortLevel === null) delete next.effortLevel;
-    else next.effortLevel = patch.effortLevel;
-  }
-  if (patch.ultracode !== undefined) {
-    if (patch.ultracode === null) delete next.ultracode;
-    else next.ultracode = patch.ultracode;
-  }
-  if (patch.permissionMode !== undefined) {
-    if (patch.permissionMode === null) delete next.permissionMode;
-    else next.permissionMode = patch.permissionMode;
+  for (const key of ['effortLevel', 'ultracode', 'fastMode', 'permissionMode'] as const) {
+    if (patch[key] === null) delete next[key];
+    else if (patch[key] !== undefined) next[key] = patch[key];
   }
   return next as ConversationRuntimeConfig;
 }
@@ -375,6 +315,7 @@ export function mapWakeKindToHandoffStatus(wakeKind: WakeKind): TaskHandoffStatu
 }
 
 export function assertPartnerSelectableForConversation(partner: RegisteredPartnerRecord): void {
+  if (partner.internalOnly || partner.partnerId === 'memory-curator') throw new Error('[INTERNAL_PARTNER_FORBIDDEN] Internal routine partner.');
   if (!partner.guideOnly) return;
   const err = new Error(
     `Partner "${partner.partnerId}" is guideOnly and cannot be selected as a conversation member.`,
@@ -391,7 +332,8 @@ export function excludeGuideOnlyTargets(
   const allowed: ConversationMemberRecord[] = [];
   const skippedGuideOnly: ConversationMemberRecord[] = [];
   for (const member of targets) {
-    if (partnersById.get(member.partnerId)?.guideOnly === true) skippedGuideOnly.push(member);
+    const partner = partnersById.get(member.partnerId);
+    if (partner?.internalOnly || partner?.guideOnly) skippedGuideOnly.push(member);
     else allowed.push(member);
   }
   return { targets: allowed, skippedGuideOnly };
@@ -403,7 +345,7 @@ export function selectConversationTargets(
 ): { targets: ConversationMemberRecord[]; skipped: ConversationMemberRecord[] } {
   const dedicatedId = conversation.dedicatedPartnerId?.trim();
   if (conversation.kind === 'dm' || dedicatedId) {
-    const solo = (dedicatedId ? conversation.members.find((m) => m.partnerId === dedicatedId) : undefined) ?? conversation.members[0];
+    const solo = conversation.members.find((m) => m.partnerId === dedicatedId) ?? conversation.members[0];
     return solo ? { targets: [solo], skipped: [] } : { targets: [], skipped: [] };
   }
   const mentionSet = new Set(mentions);
@@ -423,19 +365,10 @@ export function selectConversationTargets(
 }
 
 export function hasMessageRuntimeOverrides(parsed: {
-  harness?: unknown;
-  modelOverride?: unknown;
-  effortLevel?: unknown;
-  ultracode?: unknown;
-  permissionMode?: unknown;
+  harness?: unknown; modelOverride?: unknown; effortLevel?: unknown; ultracode?: unknown; fastMode?: unknown; permissionMode?: unknown;
 }): boolean {
-  return (
-    parsed.harness !== undefined ||
-    parsed.modelOverride !== undefined ||
-    parsed.effortLevel !== undefined ||
-    parsed.ultracode !== undefined ||
-    parsed.permissionMode !== undefined
-  );
+  return parsed.harness !== undefined || parsed.modelOverride !== undefined || parsed.effortLevel !== undefined
+    || parsed.ultracode !== undefined || parsed.fastMode !== undefined || parsed.permissionMode !== undefined;
 }
 
 export interface PartnerSessionPoolOptions {
@@ -458,7 +391,8 @@ export function resolvePoolRuntimeTransport(
   options: Pick<PartnerSessionPoolOptions, 'adapters' | 'daemon' | 'orchestration'>,
 ): { adapters: Partial<Record<HarnessId, HarnessAdapter>>; daemon: DaemonSessionSupervisor; orchestration: PartnerOrchestrationHub } {
   if (brokerMode === 'in-process') {
-    const defaults = !options.daemon || !options.orchestration || !options.adapters?.agy || !options.adapters?.['claude-code'] ? createPartnerBridgeRuntime() : undefined;
+    const provided = [options.daemon, options.orchestration, options.adapters?.agy, options.adapters?.['claude-code']];
+    const defaults = provided.every(Boolean) ? undefined : createPartnerBridgeRuntime();
     return {
       adapters: { agy: options.adapters?.agy ?? defaults?.agyAdapter, 'claude-code': options.adapters?.['claude-code'] ?? defaults?.claudeCodeAdapter },
       daemon: options.daemon ?? defaults!.daemon,
@@ -472,28 +406,78 @@ export function resolvePoolRuntimeTransport(
   };
 }
 
+function formatAskQuestionAnswerText(
+  ticket: PermissionTicketRecord, resolved: PermissionTicketRecord,
+  input: { optionId?: string; answers?: Record<string, string>; customText?: string },
+): string {
+  const parts: string[] = [];
+  if (input.answers) {
+    for (const [q, a] of Object.entries(input.answers)) if (a.trim()) parts.push(`${q}: ${a.trim()}`);
+  }
+  const custom = input.customText?.trim();
+  if (custom && !parts.some((p) => p.includes(custom))) parts.push(custom);
+  if (parts.length > 0) return parts.join('; ');
+  const optId = resolved.selectedOptionId ?? input.optionId;
+  return (optId ? ticket.options.find((o) => o.optionId === optId)?.name ?? optId : '') || 'submitted';
+}
+
+function syncAskQuestionAnswerToBlackboard(
+  deps: { store: DaemonSqliteStore; blackboardStore?: GroupBlackboardStore },
+  ticket: PermissionTicketRecord, resolved: PermissionTicketRecord,
+  input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string },
+): void {
+  if (input.cancelled || resolved.status !== 'selected' || !isAskQuestionTicket(ticket)) return;
+  try {
+    const conv = deps.store.getConversation?.(resolved.conversationId);
+    if (!conv || conv.kind !== 'group') return;
+    const bb = deps.blackboardStore ?? (deps.store.db ? new GroupBlackboardStore(deps.store.db) : undefined);
+    if (!bb) return;
+    const rawFact = `User answered @${ticket.partnerId} (${ticket.summary}): ${formatAskQuestionAnswerText(ticket, resolved, input)}`;
+    const fact = rawFact.length > 800 ? `${rawFact.slice(0, 797)}...` : rawFact;
+    const summary = fact.length > 240 ? `${fact.slice(0, 237)}...` : fact;
+    bb.appendEntry({
+      conversationId: resolved.conversationId, threadId: resolved.threadId, actorId: 'user',
+      summary, cwd: conv.cwd, fact, topic: 'ask_question', rawBytes: Buffer.byteLength(fact, 'utf8'),
+    });
+  } catch {
+    // Best-effort blackboard sync; never block permission resolution.
+  }
+}
+
 export async function respondScopePermissionTicket(deps: {
-  store: DaemonSqliteStore;
-  daemon: DaemonSessionSupervisor;
+  store: DaemonSqliteStore; daemon: DaemonSessionSupervisor;
   getPooledByDaemonId: (daemonSessionId: string) => PooledScopeSession | undefined;
-  emitStreamEvent: StreamEmitter;
-  requestId: string;
+  respondManagedPermission?: (daemonSessionId: string, payload: PermissionResponseInput) => Promise<boolean>;
+  blackboardStore?: GroupBlackboardStore; emitStreamEvent: StreamEmitter; requestId: string;
   input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string };
 }): Promise<PermissionTicketRecord> {
   const ticket = deps.store.getPermissionTicket(deps.requestId);
   if (!ticket) throw new Error(`Permission ticket not found: ${deps.requestId}`);
   const pooled = deps.getPooledByDaemonId(ticket.daemonSessionId);
   const payload = { requestId: deps.requestId, optionId: deps.input.optionId, cancelled: deps.input.cancelled, ...(deps.input.answers ? { answers: deps.input.answers } : {}), ...(deps.input.customText ? { customText: deps.input.customText } : {}) };
-  if (pooled) await pooled.handle.respondPermission(payload);
-  else await deps.daemon.respondPermission(ticket.daemonSessionId, payload);
-  const latest = deps.store.getPermissionTicket(deps.requestId);
-  if (latest && latest.status === 'pending') {
-    const resolved = deps.store.resolvePermissionTicket(deps.requestId, {
-      status: deps.input.cancelled ? 'cancelled' : 'selected',
-      selectedOptionId: deps.input.optionId,
-    });
-    deps.emitStreamEvent({ conversationId: resolved.conversationId, threadId: resolved.threadId, payload: { type: 'permission_ticket', ticket: resolved } });
-    return resolved;
+  recordPendingAskAnswer(ticket, deps.input);
+  try {
+    if (pooled) await pooled.handle.respondPermission(payload);
+    else if (!(await deps.respondManagedPermission?.(ticket.daemonSessionId, payload))) {
+      await deps.daemon.respondPermission(ticket.daemonSessionId, payload);
+    }
+  } catch (err) {
+    if (deps.store.getPermissionTicket(deps.requestId)?.status === 'pending') rollbackPendingAskAnswer(deps.requestId);
+    throw err;
   }
-  return latest ?? ticket;
+  let resolved = deps.store.getPermissionTicket(deps.requestId);
+  if (resolved && resolved.status === 'pending') {
+    const nextStatus: 'selected' | 'cancelled' = deps.input.cancelled ? 'cancelled' : 'selected';
+    resolved = deps.store.resolvePermissionTicket(deps.requestId, {
+      status: nextStatus, selectedOptionId: deps.input.optionId,
+    });
+    finalizeAskAnswerRecord(resolved, { status: nextStatus, selectedOptionId: resolved.selectedOptionId, resolvedAt: resolved.resolvedAt });
+    const enriched = isAskQuestionTicket(resolved) ? attachAskAnswerFieldsToTicket(resolved) : resolved;
+    deps.emitStreamEvent({ conversationId: resolved.conversationId, threadId: resolved.threadId, payload: { type: 'permission_ticket', ticket: enriched } });
+  } else if (resolved) {
+    finalizeAskAnswerRecord(resolved, { status: resolved.status === 'selected' ? 'selected' : 'cancelled', selectedOptionId: resolved.selectedOptionId, resolvedAt: resolved.resolvedAt });
+  }
+  const finalTicket = attachAskAnswerFieldsToTicket(resolved ?? ticket);
+  syncAskQuestionAnswerToBlackboard(deps, ticket, finalTicket, deps.input);
+  return finalTicket;
 }

@@ -16,13 +16,14 @@ import { inferLegacyQueueVisibility } from '../db/pending-queue-migration.ts';
 import { dt } from '../i18n/index.ts';
 import { updatePendingQueuedMessageContent } from '../db/queued-message-reanchor.ts';
 import { reanchorQueuedMessagesOnDelivery, syncCancelledQueuedMessages } from './queued-delivery-reanchor.ts';
+import { QueueEditLeaseRegistry, type QueueEditLeaseAcquireResult, type QueueEditLeaseReleaseResult } from './queue-edit-lease.ts';
 import type { TurnSnapshotStore } from '../db/turn-snapshot-store.ts';
 import type { BlackboardCoordinator } from './blackboard-coordinator.ts';
 import {
   hydrateNativeForkEpochAndCursor, hydrateNativeRewindEpochAndCursor,
   tryNativeAgyForkForConversation, tryNativeAgyRewindFork, type ConversationForkStrategy,
 } from './agy-native-fork.ts';
-import { tryNativeClaudeFork } from './claude-native-fork.ts';
+import { resolveSingleMemberEffectiveForkHarness, tryNativeClaudeFork } from './claude-native-fork.ts';
 import { hydrateForkedConversationEpochs, rotateRewoundConversationEpochs } from './conversation-history-handoff.ts';
 import {
   SettledMessageCountCache, buildPromoteDeliveryTarget, buildTargetScopeKey, createCodedError,
@@ -56,6 +57,7 @@ export class ConversationHistoryService {
   readonly #snapshotService: WorkspaceSnapshotService;
   readonly #emitStreamEvent: ConversationHistoryServiceOptions['emitStreamEvent'];
   readonly #settledCountCache = new SettledMessageCountCache();
+  readonly #editLeases: QueueEditLeaseRegistry;
 
   constructor(options: ConversationHistoryServiceOptions) {
     this.#store = options.store;
@@ -64,6 +66,7 @@ export class ConversationHistoryService {
     this.#snapshotStore = options.snapshotStore;
     this.#snapshotService = options.snapshotService;
     this.#emitStreamEvent = options.emitStreamEvent;
+    this.#editLeases = new QueueEditLeaseRegistry({ onReleased: (scopeKey) => { this.#sessionPool.drainScopeIfIdle(scopeKey); } });
     this.installQueueDrainHook();
     installHistoryStoreInvalidationHooks(this.#store, this.#settledCountCache);
   }
@@ -72,6 +75,7 @@ export class ConversationHistoryService {
     const hub = this.#sessionPool.orchestration;
     const originalDrain = hub.drainNextForRecipient.bind(hub);
     hub.drainNextForRecipient = (recipientId: string) => {
+      if (this.#editLeases.isDrainPaused(recipientId, hub.getQueueStatus(recipientId).items)) return undefined;
       const drained = originalDrain(recipientId);
       if (drained) {
         const parsed = parseScopeKey(recipientId);
@@ -211,10 +215,26 @@ export class ConversationHistoryService {
       mapQueueError(err);
     }
     this.#settledCountCache.invalidate(conversationId, threadId);
-    const items = this.emitQueueUpdatedForConv(conv, threadId);
-    const item = items.find((i) => i.messageId === messageId && i.recipientId === partnerId);
+    const initialItems = this.emitQueueUpdatedForConv(conv, threadId);
+    const item = initialItems.find((i) => i.messageId === messageId && i.recipientId === partnerId);
     if (!item) throw createCodedError(404, 'QUEUE_MESSAGE_NOT_FOUND', `Queued message not found: ${messageId}`);
+    const released = this.#editLeases.release(scopeKey, messageId);
+    const items = released ? this.projectQueueForConversation(conv, threadId) : initialItems;
     return { item, items };
+  }
+
+  acquireQueueEditLease(conversationId: string, messageId: string, input: QueueItemTargetInput & { readonly ttlMs?: number }): QueueEditLeaseAcquireResult {
+    this.requireConversation(conversationId);
+    const { scopeKey } = buildTargetScopeKey(conversationId, input.recipientId, input.threadId ?? null);
+    const existing = this.#sessionPool.orchestration.getQueueStatus(scopeKey).items.find((i) => i.messageId === messageId);
+    if (!existing || !this.resolveQueueEntryMeta(conversationId, scopeKey, existing).visible) return { acquired: false, messageId };
+    return this.#editLeases.acquire(scopeKey, messageId, input.ttlMs);
+  }
+
+  releaseQueueEditLease(conversationId: string, messageId: string, input: QueueItemTargetInput): QueueEditLeaseReleaseResult {
+    this.requireConversation(conversationId);
+    const { scopeKey } = buildTargetScopeKey(conversationId, input.recipientId, input.threadId ?? null);
+    return { released: this.#editLeases.release(scopeKey, messageId), messageId };
   }
 
   cancelConversationQueueItem(
@@ -239,6 +259,7 @@ export class ConversationHistoryService {
       updatePendingQueuedMessageContent(this.#store.db, messageId, remainingScopes[0].displayText);
     }
     this.#settledCountCache.invalidate(conversationId, threadId);
+    this.#editLeases.release(scopeKey, messageId);
     return { cancelled, items: this.emitQueueUpdatedForConv(conv, threadId) };
   }
 
@@ -251,6 +272,7 @@ export class ConversationHistoryService {
     const threadId = input.threadId ?? null;
     const { scopeKey, partnerId } = buildTargetScopeKey(conversationId, input.recipientId, threadId);
     this.requireVisibleQueueEntry(conversationId, scopeKey, messageId);
+    this.#editLeases.release(scopeKey, messageId, { resumeDrain: false });
     const activeTurn = this.#sessionPool
       .listActiveTurnSnapshots(conversationId)
       .find((t) => t.partnerId === partnerId && t.threadId === threadId);
@@ -388,7 +410,7 @@ export class ConversationHistoryService {
     return this.#store.withTransaction(() => {
       const conversation = this.#store.createConversation({
         id: newConvId, kind: params.source.kind, title: params.title, replyMode: params.source.replyMode,
-        cwd: params.source.cwd, keepAlive: params.source.keepAlive, dedicatedPartnerId: params.source.dedicatedPartnerId ?? null,
+        cwd: params.source.cwd, keepAlive: params.source.keepAlive, dedicatedPartnerId: null,
         members: params.source.members.map((m) => ({ ...m, conversationId: newConvId, lastSeenSeq: 0 })),
         ...(params.source.runtimeConfig ? { runtimeConfig: { ...params.source.runtimeConfig, updatedAt: now } } : {}),
         archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
@@ -406,12 +428,15 @@ export class ConversationHistoryService {
     input: ForkConversationInput,
   ): Promise<{ conversation: ConversationRecord; forkStrategy: ConversationForkStrategy }> {
     const source = this.requireConversation(conversationId);
+    if (source.trashedAt !== null) throw createCodedError(409, 'CONVERSATION_TRASHED', dt('orchestrator.conversationTrashed'));
+    if (source.kind === 'group' && !source.dedicatedPartnerId) throw createCodedError(400, 'GROUP_FORK_UNSUPPORTED', dt('orchestrator.groupForkUnsupported'));
     const target = this.requireTargetMessage(conversationId, input.targetMessageId, input.threadId);
     const threadId = input.threadId !== undefined ? input.threadId : target.threadId;
     const scopeMessages = this.#snapshotStore.listMessagesInScope(conversationId, threadId);
     const title = input.title?.trim() || dt('orchestrator.forkTitlePrefix', { title: source.title });
     const { conversation, latestEntrySeq } = this.createForkedConversationTx({ source, sourceThreadId: threadId, target, title });
-    const nativeBranch = source.members[0]?.harness === 'claude-code' ? tryNativeClaudeFork : tryNativeAgyForkForConversation;
+    const effectiveForkHarness = resolveSingleMemberEffectiveForkHarness({ source, threadId, store: this.#store, sessionPool: this.#sessionPool });
+    const nativeBranch = effectiveForkHarness === 'claude-code' ? tryNativeClaudeFork : tryNativeAgyForkForConversation;
     const nativeFork = await nativeBranch({
       source, targetMessage: target, scopeMessages, newConversationId: conversation.id, threadId,
       store: this.#store, sessionPool: this.#sessionPool,
@@ -421,7 +446,8 @@ export class ConversationHistoryService {
         hydrateNativeForkEpochAndCursor({
           blackboard: this.#sessionPool.blackboardStore, epochStore: this.#blackboard.epochStore,
           conversationId: conversation.id, partnerId: conversation.members[0].partnerId,
-          externalSessionId: nativeFork.externalSessionId, latestEntrySeq, harness: conversation.members[0].harness,
+          externalSessionId: nativeFork.externalSessionId, latestEntrySeq,
+          harness: effectiveForkHarness ?? conversation.members[0].harness,
         });
       } else {
         hydrateForkedConversationEpochs({
@@ -443,10 +469,16 @@ export class ConversationHistoryService {
     await Promise.allSettled(active.map((t) => this.#sessionPool.abortSession(t.daemonSessionId)));
   }
 
+  clearConversation(conversationId: string): void {
+    this.#editLeases.clearConversation(conversationId);
+    this.#settledCountCache.invalidate(conversationId);
+  }
+
   private clearScopeQueues(conv: ConversationRecord, threadId: string | null): void {
     let changed = false;
     for (const member of conv.members) {
       const scopeKey = buildScopeKey(conv.id, threadId, member.partnerId);
+      this.#editLeases.release(scopeKey, undefined, { resumeDrain: false });
       for (const item of this.#sessionPool.orchestration.getQueueStatus(scopeKey).items) {
         if (this.#sessionPool.orchestration.cancelQueuedMessage(scopeKey, item.messageId)) {
           this.#sessionPool.queuedMeta?.delete(scopeKey, item.messageId);
@@ -454,10 +486,7 @@ export class ConversationHistoryService {
         }
       }
     }
-    if (changed) {
-      this.#settledCountCache.invalidate(conv.id, threadId);
-      this.emitQueueUpdatedForConv(conv, threadId);
-    }
+    if (changed) { this.#settledCountCache.invalidate(conv.id, threadId); this.emitQueueUpdatedForConv(conv, threadId); }
   }
 
   private async closeScopeSessionsAndClearBindings(conv: ConversationRecord, threadId: string | null): Promise<void> {

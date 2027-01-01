@@ -238,7 +238,7 @@ function buildPartnerEntries(partners: readonly RegisteredPartnerRecord[]): Comm
     title: partner.name,
     subtitle: partner.description || i18n.t('sidebar:shortcuts.partnerSubtitleFallback', { harness: partner.defaultHarness }),
     badge: partner.defaultHarness,
-    keywords: `partner agent bot ${partner.partnerId} ${partner.defaultHarness} ${partner.skills.join(' ')}`,
+    keywords: `partner agent bot ${partner.partnerId} ${partner.defaultHarness} ${(partner.skills ?? []).join(' ')}`,
     partnerId: partner.partnerId,
   }));
 }

@@ -399,7 +399,7 @@ describe('Track T182 Lane A: Scheduler re-entrancy, lazy fresh session, 1-min st
     });
 
     // Pre-occupy slot 21 3 * * * with an existing partner memory routine so seeder must skip it
-    service.createRoutine({
+    service.scheduler.createRoutine({
       id: buildPartnerMemoryRoutineId('preseeded'),
       name: 'Preseeded · 每日整理记忆',
       partnerId: 'alpha',
@@ -408,7 +408,7 @@ describe('Track T182 Lane A: Scheduler re-entrancy, lazy fresh session, 1-min st
       scriptConfig: { command: 'echo ok' },
       scheduleKind: 'cron',
       cronExpr: '21 3 * * *',
-    });
+    }, true);
 
     const seeded = service.seedMemoryCurationRoutines();
     // Groups created via service.createConversation() were already auto-seeded incrementally; partners seed here.
@@ -431,8 +431,12 @@ describe('Track T182 Lane A: Scheduler re-entrancy, lazy fresh session, 1-min st
 
     const sampleGroupPrompt = routines.find((r) => r.id === buildGroupMemoryRoutineId('conv_g1'))?.prompt ?? '';
     const samplePartnerPrompt = routines.find((r) => r.id === buildPartnerMemoryRoutineId('alpha'))?.prompt ?? '';
-    assert.match(sampleGroupPrompt, /ephemeral \(meta\.ephemeral === true\)/);
-    assert.match(samplePartnerPrompt, /ephemeral \(meta\.ephemeral === true\)/);
+    for (const prompt of [sampleGroupPrompt, samplePartnerPrompt]) {
+      assert.match(prompt, /ephemeral \(meta\.ephemeral === true\)/);
+      assert.doesNotMatch(prompt, /--advance|dispatch_cross_conversation|send_to_peer/);
+    }
+    assert.match(sampleGroupPrompt, /curation_read_delta[\s\S]*curation_patch_group_digests[\s\S]*curation_read_active_memory[\s\S]*curation_advance_watermark/);
+    assert.match(samplePartnerPrompt, /curation_read_delta[\s\S]*curation_patch_partner_memories[\s\S]*curation_read_active_memory[\s\S]*curation_advance_watermark/);
 
     // Direct MemoryCurationSeeder call on an ephemeral group created after initial seed also returns false
     const standaloneSeeder = new MemoryCurationSeeder({
@@ -584,20 +588,24 @@ describe('Track T182 Lane A: Scheduler re-entrancy, lazy fresh session, 1-min st
       updatedAt: now,
     });
 
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 15; i += 1) {
       const ts = `2026-12-16T01:05:${String(i).padStart(2, '0')}.000Z`;
       store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_norm_dm', senderKind: 'user', senderId: 'user', content: `Norm DM ${i}`, createdAt: ts });
-      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_norm_grp', senderKind: 'user', senderId: 'user', content: `Norm Grp ${i}`, createdAt: ts });
     }
-    store.appendMessage({ streamSeq: 11, conversationId: 'conv_norm_grp', senderKind: 'partner', senderId: 'alpha', content: 'Active in normal group', createdAt: '2026-12-16T01:06:00.000Z' });
+    for (let i = 0; i < 10; i += 1) {
+      const ts = `2026-12-16T01:05:${String(i).padStart(2, '0')}.000Z`;
+      store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_norm_grp', senderKind: 'user', senderId: 'user', content: `@alpha Norm Grp ${i}`, createdAt: ts });
+      store.appendMessage({ streamSeq: i + 11, conversationId: 'conv_norm_grp', senderKind: 'user', senderId: 'user', content: `Unrelated Grp ${i}`, createdAt: ts });
+    }
+    store.appendMessage({ streamSeq: 21, conversationId: 'conv_norm_grp', senderKind: 'partner', senderId: 'alpha', content: 'Active in normal group', createdAt: '2026-12-16T01:06:00.000Z' });
 
-    for (let i = 0; i < 25; i += 1) {
+    for (let i = 0; i < 30; i += 1) {
       const ts = `2026-12-16T01:07:${String(i).padStart(2, '0')}.000Z`;
       store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_eph_dm', senderKind: 'user', senderId: 'user', content: `Eph DM ${i}`, createdAt: ts });
       store.appendMessage({ streamSeq: i + 1, conversationId: 'conv_eph_grp', senderKind: 'user', senderId: 'user', content: `Eph Grp ${i}`, createdAt: ts });
     }
 
-    // Partner alpha: counts ONLY normal DM (10) + normal group (10) = 20, ignoring 50 ephemeral msgs
+    // Partner alpha: counts ONLY normal DM (15) + targeted normal group (10) = 25, ignoring unrelated group & 60 ephemeral msgs
     const alphaRes = runCheckCli(['--mode', 'partner', '--id', 'alpha', '--db', dbPath, '--state-dir', stateDir]);
     assert.equal(alphaRes.exitCode, 2);
     const alphaPayload = JSON.parse(alphaRes.stdout.trim()) as {
@@ -606,9 +614,9 @@ describe('Track T182 Lane A: Scheduler re-entrancy, lazy fresh session, 1-min st
       groupHumanMessages: number;
       conversationCount: number;
     };
-    assert.equal(alphaPayload.dmHumanMessages, 10);
+    assert.equal(alphaPayload.dmHumanMessages, 15);
     assert.equal(alphaPayload.groupHumanMessages, 10);
-    assert.equal(alphaPayload.newHumanMessages, 20);
+    assert.equal(alphaPayload.newHumanMessages, 25);
     assert.equal(alphaPayload.conversationCount, 2);
 
     // Partner ephemeral-only: 25 ephemeral msgs -> idle exit 0

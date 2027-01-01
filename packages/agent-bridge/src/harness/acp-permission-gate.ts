@@ -5,53 +5,45 @@
  * Prerequisites: Node >= 22.18.0 (node:crypto), ../contracts.ts, ./acp-elicitation.ts, ./acp-stdio-transport.ts.
  */
 import { randomUUID } from 'node:crypto';
-import type { PermissionOption, PermissionPolicy, PermissionQuestionItem, PermissionResponseInput } from '../contracts.ts';
+import type { PermissionOption, PermissionPolicy, PermissionResponseInput, UserQuestionPolicy } from '../contracts.ts';
 import {
   ACP_FORM_ELICITATION_METHOD,
   parseAcpFormElicitation,
   type AcpElicitationRpcResponse,
   type ParsedAcpElicitationForm,
 } from './acp-elicitation.ts';
+import {
+  buildDenialDiagnostic,
+  firstNonEmptyString,
+  isRejectionOption,
+  matchAnswerOptionId,
+  parsePermissionRequestMeta,
+  pickAutoAllowOption,
+  pickRejectOption,
+  readNonEmptyString,
+} from './acp-permission-helpers.ts';
 import { AcpRpcError } from './acp-stdio-transport.ts';
-import { extractStructuredPermissionQuestions, isInteractiveUserQuestionToolName } from './claude-session-helpers.ts';
+import {
+  buildBlockedAcpPermissionOutcome,
+  buildBlockedElicitationOutcome,
+  resolveUserQuestionPolicy,
+  type BlockedUserQuestionPolicy,
+  type PermissionDenialDiagnostic,
+  type PermissionRpcResponse,
+  type PermissionTurnEventPayload,
+} from './user-question-policy.ts';
 
-export interface PermissionDenialDiagnostic {
-  readonly code: 'permission_denied' | 'permission_cancelled' | 'session_closed' | 'no_allow_option';
-  readonly reason: string;
-  readonly explanation: string;
-  readonly toolName: string;
-}
-
-export type PermissionTurnEventPayload =
-  | {
-      kind: 'permission_requested';
-      requestId: string;
-      toolName: string;
-      summary: string;
-      options: PermissionOption[];
-      questions?: PermissionQuestionItem[];
-      autoResolved?: boolean;
-    }
-  | {
-      kind: 'permission_resolved';
-      requestId: string;
-      outcome: 'selected' | 'cancelled';
-      optionId?: string;
-      reason?: string;
-      explanation?: string;
-      diagnostic?: PermissionDenialDiagnostic;
-    };
-
-export type PermissionRpcResponse =
-  | { outcome: { outcome: 'selected'; optionId: string } }
-  | { outcome: { outcome: 'cancelled' } };
+export type { PermissionDenialDiagnostic, PermissionRpcResponse, PermissionTurnEventPayload };
 
 export type AcpServerRequestResponse = PermissionRpcResponse | AcpElicitationRpcResponse;
 
 export interface AcpPermissionGateOptions {
   policy: PermissionPolicy;
+  userQuestionPolicy?: UserQuestionPolicy;
   emitEvent: (payload: PermissionTurnEventPayload) => void;
   generateRequestId?: () => string;
+  hasPendingTransportReplies?: () => boolean;
+  waitForTransportReplies?: () => Promise<void>;
 }
 
 type PendingPermissionEntry =
@@ -60,6 +52,8 @@ type PendingPermissionEntry =
       options: PermissionOption[];
       toolName: string;
       summary: string;
+      isUserQuestion: boolean;
+      promise: Promise<PermissionRpcResponse>;
       resolve: (result: PermissionRpcResponse) => void;
     }
   | {
@@ -67,6 +61,7 @@ type PendingPermissionEntry =
       toolName: string;
       summary: string;
       form: ParsedAcpElicitationForm;
+      promise: Promise<AcpElicitationRpcResponse>;
       resolve: (result: AcpElicitationRpcResponse) => void;
     };
 
@@ -77,7 +72,6 @@ const ELICITATION_OPTIONS: PermissionOption[] = [
   { optionId: 'allow', name: 'Submit', kind: 'allow_once' },
   { optionId: 'deny', name: 'Decline', kind: 'reject_once' },
 ];
-const RECOMMENDED_SUFFIX_RE = /\s*\(\s*recommended\s*\)\s*$/i;
 
 function recordIssuedRequestId(requestId: string): void {
   ISSUED_REQUEST_IDS.add(requestId);
@@ -101,237 +95,120 @@ function allocateUniqueRequestId(
   return candidate;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function readNonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function stripRecommended(value: string): string {
-  return value.replace(RECOMMENDED_SUFFIX_RE, '').trim();
-}
-
-function parsePermissionOptions(rawOptions: unknown): PermissionOption[] {
-  if (!Array.isArray(rawOptions)) return [];
-  const parsed: PermissionOption[] = [];
-  for (const item of rawOptions) {
-    const obj = asRecord(item);
-    const optionId = readNonEmptyString(obj?.optionId);
-    const name = readNonEmptyString(obj?.name);
-    if (!optionId || !name) continue;
-    const kind = readNonEmptyString(obj?.kind);
-    parsed.push({ optionId, name, ...(kind ? { kind } : {}) });
-  }
-  return parsed;
-}
-
-function pickAutoAllowOption(options: readonly PermissionOption[]): PermissionOption | undefined {
-  if (options.length === 0) return undefined;
-  return (
-    options.find((opt) => /allow/i.test(opt.kind ?? '') || /allow/i.test(opt.optionId)) ??
-    options[0]
-  );
-}
-
-function isRejectionOption(option: PermissionOption): boolean {
-  return /reject|deny|decline|cancel/i.test(option.kind ?? '') || /^(?:reject|deny|decline|cancel)/i.test(option.optionId);
-}
-
-function pickRejectOption(options: readonly PermissionOption[]): PermissionOption | undefined {
-  return options.find(isRejectionOption);
-}
-
-function matchAnswerOptionId(
-  options: readonly PermissionOption[],
-  answers: Readonly<Record<string, string>> | undefined,
-): string | undefined {
-  if (!answers || options.length === 0) return undefined;
-  for (const rawVal of Object.values(answers)) {
-    const val = readNonEmptyString(rawVal);
-    if (!val) continue;
-    const exact = options.find((opt) => opt.optionId === val || opt.name === val);
-    if (exact) return exact.optionId;
-    const clean = stripRecommended(val);
-    const cleanLower = clean.toLowerCase();
-    const stripped = options.find(
-      (opt) =>
-        stripRecommended(opt.name) === clean ||
-        stripRecommended(opt.optionId) === clean ||
-        stripRecommended(opt.name).toLowerCase() === cleanLower ||
-        stripRecommended(opt.optionId).toLowerCase() === cleanLower,
-    );
-    if (stripped) return stripped.optionId;
-  }
-  return undefined;
-}
-
-function firstNonEmptyString(values: readonly unknown[]): string | undefined {
-  for (const v of values) {
-    const s = readNonEmptyString(v);
-    if (s) return s;
-  }
-  return undefined;
-}
-
-function firstRecord(values: readonly unknown[]): Record<string, unknown> | undefined {
-  for (const v of values) {
-    const rec = asRecord(v);
-    if (rec) return rec;
-  }
-  return undefined;
-}
-
-function derivePermissionQuestions(
-  isUserQuestion: boolean,
-  isInteractionQuestion: boolean,
-  rawInput: Record<string, unknown> | undefined,
-  summary: string,
-  options: readonly PermissionOption[],
-): PermissionQuestionItem[] | undefined {
-  if (!isUserQuestion) return undefined;
-  const extracted = extractStructuredPermissionQuestions(rawInput);
-  if (extracted?.length) return extracted;
-  if (!isInteractionQuestion) return undefined;
-  return [{ question: summary, options: options.map((o) => ({ label: o.name })) }];
-}
-
-function parsePermissionRequestMeta(params: unknown): {
-  toolName: string;
-  summary: string;
-  options: PermissionOption[];
-  isUserQuestion: boolean;
-  questions?: PermissionQuestionItem[];
-} {
-  const raw = asRecord(params);
-  const rawToolCall = asRecord(raw?.toolCall);
-  const toolName = firstNonEmptyString([rawToolCall?.title, rawToolCall?.name, raw?.toolName]) ?? 'unknown_tool';
-  const summary = firstNonEmptyString([rawToolCall?.title, raw?.message]) ?? toolName;
-  const rawInput = firstRecord([rawToolCall?.rawInput, rawToolCall?.input, raw?.input]);
-  const isInteractionQuestion = (readNonEmptyString(rawToolCall?.toolCallId) ?? '').startsWith('interaction_');
-  const candidateNames = [toolName, readNonEmptyString(rawToolCall?.name) ?? '', readNonEmptyString(raw?.toolName) ?? ''];
-  const isUserQuestion = isInteractionQuestion || candidateNames.some(isInteractiveUserQuestionToolName);
-  const options = parsePermissionOptions(raw?.options);
-  const questions = derivePermissionQuestions(isUserQuestion, isInteractionQuestion, rawInput, summary, options);
-  return { toolName, summary, options, isUserQuestion, ...(questions?.length ? { questions } : {}) };
-}
-
-function buildDenialDiagnostic(
-  code: PermissionDenialDiagnostic['code'],
-  toolName: string,
-  reason: string,
-  explanation: string,
-): PermissionDenialDiagnostic {
-  return { code, reason, explanation, toolName };
-}
-
 export class AcpPermissionGate {
   #policy: PermissionPolicy;
+  #userQuestionPolicy: UserQuestionPolicy;
   readonly #emitEvent: (payload: PermissionTurnEventPayload) => void;
   readonly #generateRequestId?: () => string;
+  readonly #hasPendingTransportReplies?: () => boolean;
+  readonly #waitForTransportReplies?: () => Promise<void>;
   readonly #pending = new Map<string, PendingPermissionEntry>();
+  #inFlightReplyCount = 0;
   #closed = false;
 
   constructor(options: AcpPermissionGateOptions) {
     this.#policy = options.policy;
+    this.#userQuestionPolicy = resolveUserQuestionPolicy(options.userQuestionPolicy);
     this.#emitEvent = options.emitEvent;
     this.#generateRequestId = options.generateRequestId;
+    this.#hasPendingTransportReplies = options.hasPendingTransportReplies;
+    this.#waitForTransportReplies = options.waitForTransportReplies;
   }
 
   get hasPending(): boolean {
-    return this.#pending.size > 0;
+    return this.#pending.size > 0 || this.#inFlightReplyCount > 0 || Boolean(this.#hasPendingTransportReplies?.());
   }
 
-  setPolicy(policy: PermissionPolicy): void {
-    this.#policy = policy;
+  get userQuestionPolicy(): UserQuestionPolicy { return this.#userQuestionPolicy; }
+  setPolicy(policy: PermissionPolicy): void { this.#policy = policy; }
+  setUserQuestionPolicy(policy: UserQuestionPolicy): void { this.#userQuestionPolicy = policy; }
+
+  handleServerRequest(method: string, params: unknown): Promise<AcpServerRequestResponse> {
+    if (method === ACP_FORM_ELICITATION_METHOD) return this.#handleElicitationRequest(params);
+    if (method === 'session/request_permission') return this.#handlePermissionRequest(params);
+    return Promise.reject(new AcpRpcError(-32601, `Unsupported client RPC method: ${method}`));
   }
 
-  async handleServerRequest(method: string, params: unknown): Promise<AcpServerRequestResponse> {
-    if (method === ACP_FORM_ELICITATION_METHOD) {
-      return this.#handleElicitationRequest(params);
-    }
-    if (method === 'session/request_permission') {
-      return this.#handlePermissionRequest(params);
-    }
-    throw new AcpRpcError(-32601, `Unsupported client RPC method: ${method}`);
-  }
-
-  async #handleElicitationRequest(params: unknown): Promise<AcpElicitationRpcResponse> {
-    const form = parseAcpFormElicitation(params);
+  #handleElicitationRequest(params: unknown): Promise<AcpElicitationRpcResponse> {
+    let form: ParsedAcpElicitationForm;
+    try { form = parseAcpFormElicitation(params); } catch (err) { return Promise.reject(err); }
     const requestId = allocateUniqueRequestId(this.#pending, this.#generateRequestId);
     const toolName = 'ask_question';
+    const questionBlocked = !this.#closed && this.#userQuestionPolicy !== 'allow';
     this.#emitEvent({
-      kind: 'permission_requested',
-      requestId,
-      toolName,
-      summary: form.summary,
-      options: ELICITATION_OPTIONS,
-      questions: form.questions,
-      ...(this.#closed ? { autoResolved: true } : {}),
+      kind: 'permission_requested', requestId, toolName, summary: form.summary,
+      options: ELICITATION_OPTIONS, questions: form.questions, ...(this.#closed || questionBlocked ? { autoResolved: true } : {}),
     });
     if (this.#closed) {
       this.#emitSessionClosed(requestId, toolName, `Permission request for "${toolName}" was cancelled because the session is closed.`);
-      return { action: 'decline' };
+      return Promise.resolve({ action: 'cancel' });
     }
-    return new Promise<AcpElicitationRpcResponse>((resolve) => {
-      this.#pending.set(requestId, { kind: 'elicitation', toolName, summary: form.summary, form, resolve });
-    });
+    if (questionBlocked) {
+      const { resolved, rpcResponse } = buildBlockedElicitationOutcome(this.#userQuestionPolicy as BlockedUserQuestionPolicy, requestId, toolName);
+      this.#emitEvent(resolved);
+      return Promise.resolve(rpcResponse);
+    }
+    let resolveFn!: (result: AcpElicitationRpcResponse) => void;
+    const promise = new Promise<AcpElicitationRpcResponse>((resolve) => { resolveFn = resolve; });
+    this.#pending.set(requestId, { kind: 'elicitation', toolName, summary: form.summary, form, promise, resolve: resolveFn });
+    return promise;
   }
 
-  async #handlePermissionRequest(params: unknown): Promise<PermissionRpcResponse> {
+  #handlePermissionRequest(params: unknown): Promise<PermissionRpcResponse> {
     const { toolName, summary, options, isUserQuestion, questions } = parsePermissionRequestMeta(params);
     const requestId = allocateUniqueRequestId(this.#pending, this.#generateRequestId);
     const shouldAutoAllow = this.#policy === 'auto-allow' && !isUserQuestion;
-    const autoResolved = shouldAutoAllow || this.#closed;
+    const questionBlocked = !this.#closed && isUserQuestion && this.#userQuestionPolicy !== 'allow';
+    const autoResolved = shouldAutoAllow || this.#closed || questionBlocked;
     this.#emitEvent({
-      kind: 'permission_requested',
-      requestId,
-      toolName,
-      summary,
-      options,
-      ...(questions?.length ? { questions } : {}),
-      ...(autoResolved ? { autoResolved: true } : {}),
+      kind: 'permission_requested', requestId, toolName, summary, options,
+      ...(questions?.length ? { questions } : {}), ...(autoResolved ? { autoResolved: true } : {}),
     });
-    if (shouldAutoAllow) return this.#resolveAutoAllow(requestId, toolName, options);
+    if (shouldAutoAllow) return Promise.resolve(this.#resolveAutoAllow(requestId, toolName, options));
     if (this.#closed) {
       this.#emitSessionClosed(requestId, toolName, `Permission request for "${toolName}" was cancelled because the session is closed.`);
-      return { outcome: { outcome: 'cancelled' } };
+      return Promise.resolve({ outcome: { outcome: 'cancelled' } });
     }
-    return new Promise<PermissionRpcResponse>((resolve) => {
-      this.#pending.set(requestId, { kind: 'permission', options, toolName, summary, resolve });
-    });
+    if (questionBlocked) {
+      const { resolved, rpcResponse } = buildBlockedAcpPermissionOutcome(
+        this.#userQuestionPolicy as BlockedUserQuestionPolicy, requestId, toolName, pickRejectOption(options),
+      );
+      this.#emitEvent(resolved);
+      return Promise.resolve(rpcResponse);
+    }
+    let resolveFn!: (result: PermissionRpcResponse) => void;
+    const promise = new Promise<PermissionRpcResponse>((resolve) => { resolveFn = resolve; });
+    this.#pending.set(requestId, { kind: 'permission', options, toolName, summary, isUserQuestion, promise, resolve: resolveFn });
+    return promise;
   }
 
-  respondPermission(input: PermissionResponseInput): void {
+  #trackReplyFlush(promise: Promise<unknown>): Promise<void> {
+    this.#inFlightReplyCount += 1;
+    if (!this.#waitForTransportReplies) {
+      queueMicrotask(() => { this.#inFlightReplyCount = Math.max(0, this.#inFlightReplyCount - 1); });
+      return promise.then(() => undefined);
+    }
+    return (async () => {
+      try {
+        await promise;
+        await this.#waitForTransportReplies!();
+      } finally {
+        this.#inFlightReplyCount = Math.max(0, this.#inFlightReplyCount - 1);
+      }
+    })();
+  }
+
+  respondPermission(input: PermissionResponseInput): Promise<void> {
     const entry = this.#pending.get(input.requestId);
-    if (!entry) {
-      throw new Error(`Unknown or already resolved permission request "${input.requestId}"`);
-    }
-    if (entry.kind === 'elicitation') {
-      this.#respondElicitation(input, entry);
-      return;
-    }
-    this.#respondPermissionChoice(input, entry);
+    if (!entry) throw new Error(`Unknown or already resolved permission request "${input.requestId}"`);
+    return entry.kind === 'elicitation' ? this.#respondElicitation(input, entry) : this.#respondPermissionChoice(input, entry);
   }
 
   #respondElicitation(
     input: PermissionResponseInput,
     entry: Extract<PendingPermissionEntry, { kind: 'elicitation' }>,
-  ): void {
+  ): Promise<void> {
     const customNote = readNonEmptyString(input.customText);
-    const isDecline =
-      Boolean(input.cancelled) ||
-      input.optionId === 'deny' ||
-      (!input.optionId && !input.answers && !input.customText);
-    if (isDecline) {
-      this.#pending.delete(input.requestId);
-      this.#emitCancelledDiagnostic(input.requestId, entry.toolName, customNote);
-      entry.resolve({ action: 'decline' });
-      return;
-    }
     const reply = entry.form.encodeReply(input);
     this.#pending.delete(input.requestId);
     if (reply.action === 'accept') {
@@ -339,45 +216,85 @@ export class AcpPermissionGate {
     } else {
       this.#emitCancelledDiagnostic(input.requestId, entry.toolName, customNote);
     }
+    const tracked = this.#trackReplyFlush(entry.promise);
     entry.resolve(reply);
+    return tracked;
   }
 
   #respondPermissionChoice(
     input: PermissionResponseInput,
     entry: Extract<PendingPermissionEntry, { kind: 'permission' }>,
-  ): void {
+  ): Promise<void> {
     const customNote = readNonEmptyString(input.customText);
     if (input.cancelled || !input.optionId) {
       this.#pending.delete(input.requestId);
       this.#emitCancelledDiagnostic(input.requestId, entry.toolName, customNote);
+      const tracked = this.#trackReplyFlush(entry.promise);
       entry.resolve({ outcome: { outcome: 'cancelled' } });
-      return;
+      return tracked;
+    }
+    if (entry.isUserQuestion) {
+      const questionResolution = this.#resolveQuestionPermission(input, entry, customNote);
+      if (!questionResolution) return questionResolution === undefined ? this.#trackReplyFlush(entry.promise) : Promise.resolve();
+      return this.#emitSelectedPermission(input.requestId, entry, questionResolution.resolvedOptionId, questionResolution.selectedOption, customNote);
     }
     const resolvedOptionId = this.#resolveOptionId(input.optionId, entry, input.answers);
     const selectedOption = entry.options.find((opt) => opt.optionId === resolvedOptionId);
     if (entry.options.length > 0 && !selectedOption) {
       throw new Error(`Invalid permission optionId "${input.optionId}" for request "${input.requestId}"`);
     }
+    return this.#emitSelectedPermission(input.requestId, entry, resolvedOptionId, selectedOption, customNote);
+  }
+
+  #resolveQuestionPermission(
+    input: PermissionResponseInput,
+    entry: Extract<PendingPermissionEntry, { kind: 'permission' }>,
+    customNote: string | undefined,
+  ): { resolvedOptionId: string; selectedOption: PermissionOption | undefined } | undefined {
+    const directOption = entry.options.find((opt) => opt.optionId === input.optionId);
+    if (directOption) return { resolvedOptionId: directOption.optionId, selectedOption: directOption };
+    if (input.optionId === 'deny') {
+      const rejectOpt = pickRejectOption(entry.options);
+      if (rejectOpt) return { resolvedOptionId: rejectOpt.optionId, selectedOption: rejectOpt };
+    }
+    const matchedId =
+      matchAnswerOptionId(entry.options, input.answers) ??
+      (customNote ? matchAnswerOptionId(entry.options, { customText: customNote }) : undefined);
+    const matchedOpt = matchedId ? entry.options.find((opt) => opt.optionId === matchedId) : undefined;
+    if (matchedOpt) return { resolvedOptionId: matchedOpt.optionId, selectedOption: matchedOpt };
+    const unmatchedText = customNote ?? firstNonEmptyString(Object.values(input.answers ?? {}));
     this.#pending.delete(input.requestId);
+    this.#emitUnmatchedQuestionCancelDiagnostic(input.requestId, entry.toolName, unmatchedText);
+    const tracked = this.#trackReplyFlush(entry.promise);
+    entry.resolve({ outcome: { outcome: 'cancelled' } });
+    void tracked;
+    return undefined;
+  }
+
+  #emitSelectedPermission(
+    requestId: string,
+    entry: Extract<PendingPermissionEntry, { kind: 'permission' }>,
+    resolvedOptionId: string,
+    selectedOption: PermissionOption | undefined,
+    customNote: string | undefined,
+  ): Promise<void> {
+    this.#pending.delete(requestId);
     const denied = selectedOption ? isRejectionOption(selectedOption) : /^(?:reject|deny|decline)/i.test(resolvedOptionId);
     const diagnostic = denied
       ? buildDenialDiagnostic(
-          'permission_denied',
-          entry.toolName,
-          'permission_denied',
+          'permission_denied', entry.toolName, 'permission_denied',
           customNote
             ? `Permission request for "${entry.toolName}" was denied by the user: ${customNote}`
             : `Permission request for "${entry.toolName}" was denied by the user (${selectedOption?.name ?? resolvedOptionId}).`,
         )
       : undefined;
     this.#emitEvent({
-      kind: 'permission_resolved',
-      requestId: input.requestId,
-      outcome: 'selected',
-      optionId: resolvedOptionId,
+      kind: 'permission_resolved', requestId, outcome: 'selected', optionId: resolvedOptionId,
       ...(diagnostic ? { reason: diagnostic.reason, explanation: diagnostic.explanation, diagnostic } : {}),
     });
+    const tracked = this.#trackReplyFlush(entry.promise);
     entry.resolve({ outcome: { outcome: 'selected', optionId: resolvedOptionId } });
+    return tracked;
   }
 
   #resolveOptionId(
@@ -402,9 +319,25 @@ export class AcpPermissionGate {
     for (const [requestId, entry] of [...this.#pending.entries()]) {
       this.#pending.delete(requestId);
       this.#emitSessionClosed(requestId, entry.toolName, `Permission request for "${entry.toolName}" was cancelled because the session closed.`);
-      if (entry.kind === 'elicitation') entry.resolve({ action: 'decline' });
+      if (entry.kind === 'elicitation') entry.resolve({ action: 'cancel' });
       else entry.resolve({ outcome: { outcome: 'cancelled' } });
     }
+  }
+
+  #emitUnmatchedQuestionCancelDiagnostic(requestId: string, toolName: string, unmatchedText: string | undefined): void {
+    const reason = unmatchedText ? 'unmatched_custom_text' : 'user_cancelled';
+    const explanation = unmatchedText
+      ? `Permission request for "${toolName}" was cancelled because custom input "${unmatchedText}" did not match any preset option.`
+      : `Permission request for "${toolName}" was cancelled because no preset option matched.`;
+    const diagnostic = buildDenialDiagnostic('permission_cancelled', toolName, reason, explanation);
+    this.#emitEvent({
+      kind: 'permission_resolved',
+      requestId,
+      outcome: 'cancelled',
+      reason: diagnostic.reason,
+      explanation: diagnostic.explanation,
+      diagnostic,
+    });
   }
 
   #emitCancelledDiagnostic(requestId: string, toolName: string, customNote: string | undefined): void {

@@ -28,6 +28,7 @@ import {
   executeSavePartnerOverride,
   executeSavePartnerPassive,
   hasPersistedPartnerOverride,
+  type DefaultModelSlot,
   type FallbackDefaultsState,
 } from './SmartRoutesPassiveControls.tsx';
 
@@ -41,19 +42,28 @@ export interface DefaultModelAssignmentRowProps {
   readonly onSelect: (patch: UnifiedModelSelectionPatch) => void;
 }
 
-export function resolveAuxSummaryLabel(
-  auxModel: string | null,
+export function resolveModelSlotSummaryLabel(
+  modelId: string | null | undefined,
+  fallbackLabel: string,
   smartRoutes: readonly SmartRouteRecord[],
   catalog: readonly CatalogModelEntry[],
 ): string {
-  const clean = auxModel?.trim();
-  if (!clean) return i18n.t('providers:routes.defaults.followDefault');
+  const clean = modelId?.trim();
+  if (!clean) return fallbackLabel;
   const routeId = extractSmartRouteId(clean);
   if (routeId) {
     const route = smartRoutes.find((r) => r.id === routeId);
     return `✨ ${route?.name.trim() || routeId}`;
   }
   return catalog.find((m) => m.id === clean)?.name.trim() || clean;
+}
+
+export function resolveAuxSummaryLabel(
+  auxModel: string | null,
+  smartRoutes: readonly SmartRouteRecord[],
+  catalog: readonly CatalogModelEntry[],
+): string {
+  return resolveModelSlotSummaryLabel(auxModel, i18n.t('providers:routes.defaults.followDefault'), smartRoutes, catalog);
 }
 
 export function useSettingsModelDefaults() {
@@ -69,17 +79,27 @@ export function useSettingsModelDefaults() {
       .then((body: { ok?: boolean; data?: unknown } | null) => {
         if (!alive || !body?.ok || !body.data) return;
         const n = normalizeWorkbenchSettings(body.data);
-        setFallbackDefaults({ defaultStartupModel: n.defaultStartupModel ?? null, defaultAuxModel: n.defaultAuxModel ?? null, defaultPassiveModels: n.defaultPassiveModels ?? null });
+        setFallbackDefaults({
+          defaultStartupModel: n.defaultStartupModel ?? null,
+          defaultAuxModel: n.defaultAuxModel ?? null,
+          defaultCompanionModel: n.defaultCompanionModel ?? null,
+          defaultMemoryCurationModel: n.defaultMemoryCurationModel ?? null,
+          defaultPassiveModels: n.defaultPassiveModels ?? null,
+        });
       })
       .catch(() => null);
     return () => { alive = false; };
   }, [daemonBaseUrl, settings.updatedAt]);
 
   const useStore = Boolean(settings.updatedAt);
+  const pick = (storeVal: string | null | undefined, fbVal: string | null | undefined) =>
+    useStore ? (storeVal ?? null) : (fbVal ?? storeVal ?? null);
   return {
     defaultHarness: settings.defaultHarness,
-    startupModel: useStore ? (settings.defaultStartupModel ?? null) : (fallbackDefaults.defaultStartupModel ?? settings.defaultStartupModel ?? null),
-    auxModel: useStore ? (settings.defaultAuxModel ?? null) : (fallbackDefaults.defaultAuxModel ?? settings.defaultAuxModel ?? null),
+    startupModel: pick(settings.defaultStartupModel, fallbackDefaults.defaultStartupModel),
+    auxModel: pick(settings.defaultAuxModel, fallbackDefaults.defaultAuxModel),
+    companionModel: pick(settings.defaultCompanionModel, fallbackDefaults.defaultCompanionModel),
+    memoryCurationModel: pick(settings.defaultMemoryCurationModel, fallbackDefaults.defaultMemoryCurationModel),
     passiveModels: useStore ? (settings.defaultPassiveModels ?? null) : (fallbackDefaults.defaultPassiveModels ?? settings.defaultPassiveModels ?? null),
     setFallbackDefaults,
   };
@@ -137,7 +157,7 @@ export function useDefaultModelMutations(
   onFeedback?: (message: string) => void,
   onError?: (message: string | null) => void,
 ) {
-  const [savingKey, setSavingKey] = useState<'startup' | 'aux' | 'passive' | null>(null);
+  const [savingKey, setSavingKey] = useState<DefaultModelSlot | 'passive' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const refreshModelsAndRoutes = async (): Promise<void> => {
@@ -153,7 +173,7 @@ export function useDefaultModelMutations(
     }
   };
 
-  const saveDefaultSlot = async (slot: 'startup' | 'aux', patch: UnifiedModelSelectionPatch): Promise<void> => {
+  const saveDefaultSlot = async (slot: DefaultModelSlot, patch: UnifiedModelSelectionPatch): Promise<void> => {
     setSavingKey(slot);
     onError?.(null);
     await executeSaveDefaultSlot(slot, patch, setFallbackDefaults, onFeedback, onError);

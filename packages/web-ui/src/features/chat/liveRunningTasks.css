@@ -192,10 +192,11 @@
   .mbot-live-tasks-header-dock[data-hub-maximized='true'] {
     top: calc(var(--content-header-h) + env(safe-area-inset-top, 0px) + 8px); right: 12px;
   }
-  /* The workspace pill can include tasks absent from the current chat's bottom orb. */
-  .mbot-live-tasks-header-dock[data-has-conv='true'][data-hub-maximized='false']:has(.mbot-live-tasks-header-btn)
-    + .mbot-chat-pane > .mbot-conv-header {
-    margin-bottom: 44px;
+  .mbot-conv-header__right .mbot-live-tasks-popover--down {
+    position: fixed;
+    top: calc(var(--content-header-h) + env(safe-area-inset-top, 0px) + 6px);
+    right: 12px;
+    bottom: auto;
   }
   .mbot-live-tasks-popover__kbd { display: none; }
 }
@@ -211,11 +212,23 @@
   .mbot-live-tasks-popover {
     position: fixed; left: 12px; right: 12px; width: auto; max-width: none; max-height: min(60dvh, 360px);
   }
-  .mbot-live-tasks-popover--down {
+  .mbot-live-tasks-header-dock .mbot-live-tasks-popover--down {
     top: calc(var(--content-header-h) + env(safe-area-inset-top, 0px) + 42px); bottom: auto;
   }
   .mbot-live-tasks-popover--up { top: auto; bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
   .mbot-live-tasks-row { min-height: 44px; padding: 9px 6px 9px 10px; }
+}
+
+.mbot-live-tasks-header-btn--compact {
+  box-sizing: border-box;
+  justify-content: center;
+  min-width: 40px;
+  height: 28px;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag;
 }
 
 @media (prefers-reduced-motion: reduce) {

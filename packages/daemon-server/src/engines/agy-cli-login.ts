@@ -15,6 +15,14 @@ import type {
 } from '../contracts.ts';
 import type { AgyAccountPool } from './agy-account-pool.ts';
 import { buildAgyUsageSpawnEnv } from './agy-account-usage.ts';
+import {
+  agySupportsTopLevelLogin,
+  clearAllAgyTokenFiles,
+  extractAgyTokenEmailCaseInsensitive,
+  extractAgyValidationUrl,
+  parseAgySemver,
+  resolveActiveAgyTokenFile,
+} from './agy-credential-slot.ts';
 import { AntigravityTokenError, parseAntigravityImportToken } from './agy-token-import.ts';
 
 const DEFAULT_HEADLESS_TIMEOUT_MS = 300_000;
@@ -33,6 +41,7 @@ export interface AgyHeadlessLoginCoordinatorOptions {
   readonly workspaceRoot: string;
   readonly pool: AgyAccountPool;
   readonly getBinaryPath: () => string | null;
+  readonly getVersion?: () => Promise<string | null> | string | null;
   readonly getBrowserLoginStatus?: () => AntigravityBrowserLoginStatus;
   readonly spawnFn?: AgyHeadlessSpawnFn;
   readonly checkStatusFn?: AgyCliLoginStatusFn;
@@ -64,6 +73,26 @@ function defaultSpawnFn(binaryPath: string, args: readonly string[], options: { 
 function sanitizeCliError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   return raw.replace(/1\/\/[A-Za-z0-9_.-]+/g, '[redacted-token]').replace(/ya29\.[A-Za-z0-9_.-]+/g, '[redacted-token]').trim();
+}
+
+function formatHeadlessLoginFailure(prefix: string, rawOutput: string, fallback: string): string {
+  const detail = sanitizeCliError(rawOutput) || fallback;
+  const validationUrl = extractAgyValidationUrl(rawOutput);
+  if (validationUrl && !detail.includes(validationUrl)) {
+    return `${prefix}: ${detail} (validation_url: ${validationUrl})`;
+  }
+  return `${prefix}: ${detail}`;
+}
+
+function parseJsonObjectSafe(rawText: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function readGoogleAccountsEmail(geminiDir: string): string | null {
@@ -107,6 +136,7 @@ export async function runAgyCliLogout(options: {
       await runStatusSpawn(options.binaryPath, ['logout'], env, CLI_LOGOUT_TIMEOUT_MS);
     }
   } finally {
+    clearAllAgyTokenFiles(path.dirname(options.tokenPath));
     fs.rmSync(options.tokenPath, { force: true });
     fs.rmSync(options.googleAccountsPath, { force: true });
   }
@@ -116,6 +146,7 @@ export class AgyHeadlessLoginCoordinator {
   readonly #workspaceRoot: string;
   readonly #pool: AgyAccountPool;
   readonly #getBinaryPath: () => string | null;
+  readonly #getVersion?: () => Promise<string | null> | string | null;
   readonly #getBrowserLoginStatus?: () => AntigravityBrowserLoginStatus;
   readonly #spawnFn: AgyHeadlessSpawnFn;
   readonly #checkStatusFn: AgyCliLoginStatusFn;
@@ -127,6 +158,7 @@ export class AgyHeadlessLoginCoordinator {
     this.#workspaceRoot = path.resolve(options.workspaceRoot);
     this.#pool = options.pool;
     this.#getBinaryPath = options.getBinaryPath;
+    this.#getVersion = options.getVersion;
     this.#getBrowserLoginStatus = options.getBrowserLoginStatus;
     this.#spawnFn = options.spawnFn ?? defaultSpawnFn;
     this.#checkStatusFn = options.checkStatusFn ?? checkAgyCliLoginStatus;
@@ -192,8 +224,12 @@ export class AgyHeadlessLoginCoordinator {
       session.child.stdout?.on('data', inspectBuffer);
       session.child.stderr?.on('data', inspectBuffer);
       void session.exitPromise.then((exit) => {
-        const detail = sanitizeCliError(exit.output) || `Exited (${String(exit.code ?? exit.signal ?? 'null')})`;
-        finish(new AntigravityTokenError(400, 'AGY_HEADLESS_LOGIN_FAILED', `Antigravity headless login exited early: ${detail}`));
+        const message = formatHeadlessLoginFailure(
+          'Antigravity headless login exited early',
+          exit.output,
+          `Exited (${String(exit.code ?? exit.signal ?? 'null')})`,
+        );
+        finish(new AntigravityTokenError(400, 'AGY_HEADLESS_LOGIN_FAILED', message));
       });
       inspectBuffer();
     });
@@ -227,6 +263,10 @@ export class AgyHeadlessLoginCoordinator {
     if (this.#active) throw new AntigravityTokenError(409, 'AGY_HEADLESS_LOGIN_IN_PROGRESS', 'Antigravity headless login is already in progress.');
     const binaryPath = this.#getBinaryPath();
     if (!binaryPath) throw new AntigravityTokenError(400, 'ENGINE_BINARY_NOT_FOUND', 'Antigravity binary (agy) not found.');
+    const version = this.#getVersion ? await this.#getVersion() : null;
+    if (parseAgySemver(version) && !agySupportsTopLevelLogin(version)) {
+      throw new AntigravityTokenError(400, 'AGY_HEADLESS_LOGIN_UNSUPPORTED_VERSION', `Antigravity CLI ${version} does not support top-level "agy login --no-browser"; upgrade to >= 1.5.28.`);
+    }
     const { session, outputChunks } = this.createSession(binaryPath, input);
     this.#active = session;
     this.#lastError = null;
@@ -275,8 +315,12 @@ export class AgyHeadlessLoginCoordinator {
       const exit = await session.exitPromise;
       if (session.settledByAbort) throw new AntigravityTokenError(504, 'AGY_HEADLESS_LOGIN_TIMEOUT', session.abortReason ?? 'Headless login aborted.');
       if (exit.code !== 0) {
-        const detail = sanitizeCliError(exit.output) || `exit code ${String(exit.code ?? exit.signal ?? 'null')}`;
-        throw new AntigravityTokenError(400, 'AGY_HEADLESS_LOGIN_FAILED', `Antigravity headless login failed: ${detail}`);
+        const message = formatHeadlessLoginFailure(
+          'Antigravity headless login failed',
+          exit.output,
+          `exit code ${String(exit.code ?? exit.signal ?? 'null')}`,
+        );
+        throw new AntigravityTokenError(400, 'AGY_HEADLESS_LOGIN_FAILED', message);
       }
     } finally { clearTimeout(exchangeTimer); }
   }
@@ -288,15 +332,23 @@ export class AgyHeadlessLoginCoordinator {
       await this.awaitCodeExchange(session, code);
       session.stage = 'verifying';
       const geminiDir = path.join(session.tmpRoot, '.gemini');
-      const tokenPath = path.join(geminiDir, 'antigravity-cli', 'antigravity-oauth-token');
-      if (!fs.existsSync(tokenPath) || !fs.lstatSync(tokenPath).isFile()) {
+      const resolved = resolveActiveAgyTokenFile(path.join(geminiDir, 'antigravity-cli'));
+      if (!resolved.exists || !fs.lstatSync(resolved.tokenPath).isFile()) {
         throw new AntigravityTokenError(500, 'AGY_ISOLATION_TOKEN_MISSING', 'Headless login completed without writing an isolated regular token file.');
       }
       const statusOk = await this.#checkStatusFn(session.binaryPath, { HOME: session.tmpRoot, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' });
       if (!statusOk) throw new AntigravityTokenError(400, 'AGY_HEADLESS_STATUS_FAILED', 'Antigravity CLI login --status reported unauthenticated after code exchange.');
-      const parsed = parseAntigravityImportToken(fs.readFileSync(tokenPath, 'utf8'));
-      const email = parsed.normalized.id_token_email?.trim() || readGoogleAccountsEmail(geminiDir) || null;
-      const upserted = this.#pool.upsertImportedAccount({ token: parsed.normalized, emailOverride: email, label: session.label });
+      const rawText = fs.readFileSync(resolved.tokenPath, 'utf8');
+      const parsed = parseAntigravityImportToken(rawText);
+      const email =
+        parsed.normalized.id_token_email?.trim() ||
+        extractAgyTokenEmailCaseInsensitive(parseJsonObjectSafe(rawText)) ||
+        readGoogleAccountsEmail(geminiDir) ||
+        null;
+      const upserted = this.#pool.upsertImportedAccount(
+        { token: parsed.normalized, emailOverride: email, label: session.label },
+        { slot: resolved.slot },
+      );
       this.cleanupSession(session, null);
       return { account: upserted.account, action: upserted.action, snapshot: this.buildSnapshot() };
     } catch (err) {

@@ -19,7 +19,10 @@
     "list_dir",
     "find_by_name",
     "grep_search",
-    "search_web"
+    "search_web",
+    "ask_question",
+    "update_steps",
+    "update_focus"
   ],
   "skillMode": "allowlist",
   "skills": [

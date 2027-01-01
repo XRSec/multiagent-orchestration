@@ -6,7 +6,71 @@ import type { DispatchJobInput } from '@multiagent/agent-bridge';
 import { SessionPermissionModeSchema } from '@multiagent/agent-bridge/contracts';
 import { buildScopeKey } from '../db/sqlite-store.ts';
 import type { DispatchJobStore } from '../blackboard/dispatch-job-store.ts';
+import type { ConversationRecord, ManagedHarnessRunRecord } from '../contracts.ts';
 import type { DispatchJobRecord } from '../contracts-dispatch.ts';
+
+export interface ReconcileDispatchDeps {
+  readonly store: { getConversation(id: string): ConversationRecord | undefined };
+  readonly jobStore: DispatchJobStore;
+  readonly getManagedRun: (runId: string) => ManagedHarnessRunRecord | undefined;
+  readonly isPartnerRunning: (job: DispatchJobRecord) => boolean;
+  readonly onSettled: (job: DispatchJobRecord) => void;
+}
+
+function classifyStaleJob(job: DispatchJobRecord, deps: ReconcileDispatchDeps): { status: 'completed' | 'failed' | 'cancelled'; summary: string | null; error: string | null } | null {
+  const conv = deps.store.getConversation(job.conversationId);
+  if (!conv || conv.trashedAt !== null) return { status: 'cancelled', summary: job.resultSummary, error: 'Conversation archived or trashed' };
+  if (job.targetKind === 'subagent') {
+    const run = job.runId ? deps.getManagedRun(job.runId) : undefined;
+    if (job.status === 'running' && (!run || run.status !== 'running')) {
+      const status = run?.status === 'completed' ? 'completed' : run?.status === 'aborted' ? 'cancelled' : 'failed';
+      return { status, summary: job.resultSummary ?? run?.finalOutput ?? null, error: status === 'completed' ? null : (run?.errorMessage ?? 'Subagent run interrupted before completion') };
+    }
+    if (job.status === 'waiting_lead_answer' && (!run || run.status === 'failed' || run.status === 'aborted')) {
+      return { status: run?.status === 'aborted' ? 'cancelled' : 'failed', summary: job.resultSummary ?? run?.finalOutput ?? null, error: run?.errorMessage ?? 'Subagent exited before answer' };
+    }
+    return null;
+  }
+  if (job.status === 'running' && !deps.isPartnerRunning(job)) {
+    return { status: 'failed', summary: job.resultSummary, error: 'Partner turn interrupted before completion' };
+  }
+  return null;
+}
+
+export function reconcileStaleDispatchJobs(deps: ReconcileDispatchDeps): number {
+  let count = 0;
+  const nowIso = new Date().toISOString();
+  for (const job of deps.jobStore.listNonTerminalJobs()) {
+    const next = classifyStaleJob(job, deps);
+    if (!next) continue;
+    const settled = deps.jobStore.updateJob(job.id, {
+      status: next.status, resultSummary: next.summary, errorMessage: next.error, completedAt: nowIso, blockedByJobIds: [],
+    });
+    deps.onSettled(settled);
+    count += 1;
+  }
+  return count;
+}
+
+export function reconcileStaleDispatchQueue(deps: {
+  readonly store: ReconcileDispatchDeps['store'];
+  readonly jobStore: DispatchJobStore;
+  readonly getManagedRun: ReconcileDispatchDeps['getManagedRun'];
+  readonly isPartnerRunning: ReconcileDispatchDeps['isPartnerRunning'];
+  readonly clearTouched: (jobId: string) => void;
+  readonly emitSnapshot: (convId: string) => void;
+  readonly drainCwd: (cwd: string) => void;
+}): number {
+  const convs = new Set<string>();
+  const cwds = new Set<string>();
+  const count = reconcileStaleDispatchJobs({
+    store: deps.store, jobStore: deps.jobStore, getManagedRun: deps.getManagedRun, isPartnerRunning: deps.isPartnerRunning,
+    onSettled: (j) => { deps.clearTouched(j.id); convs.add(j.conversationId); cwds.add(j.cwd); },
+  });
+  for (const cid of convs) deps.emitSnapshot(cid);
+  for (const cwd of cwds) deps.drainCwd(cwd);
+  return count;
+}
 
 export interface DispatchSettlement {
   conversationId: string; threadId: string | null; partnerId: string;

@@ -30,17 +30,7 @@ export * from './remoteAccess.ts';
 export const UI_LOCALES = ['system', 'zh-CN', 'en-US'] as const;
 export type UiLocale = (typeof UI_LOCALES)[number];
 export type PermissionPolicyMode = 'auto-allow' | 'ask';
-export type SettingsTabId =
-  | 'general'
-  | 'engines'
-  | 'partners'
-  | 'capabilities'
-  | 'imports'
-  | 'routines'
-  | 'usage'
-  | 'callbacks'
-  | 'remote'
-  | 'daemon';
+export type SettingsTabId = 'general' | 'engines' | 'partners' | 'capabilities' | 'imports' | 'routines' | 'usage' | 'callbacks' | 'remote' | 'daemon';
 export type PartnerSourceOrigin = 'workspace' | 'imported' | 'builtin';
 
 export interface PassiveModelsConfig {
@@ -71,6 +61,8 @@ export interface WorkbenchSettings {
   readonly defaultHarness: 'agy' | 'claude-code';
   readonly defaultStartupModel?: string | null;
   readonly defaultAuxModel?: string | null;
+  readonly defaultCompanionModel?: string | null;
+  readonly defaultMemoryCurationModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts: SidebarShortcutsConfig;
   readonly contextRollover?: ContextRollover;
@@ -89,6 +81,8 @@ export interface UpdateWorkbenchSettingsInput {
   readonly defaultHarness?: 'agy' | 'claude-code';
   readonly defaultStartupModel?: string | null;
   readonly defaultAuxModel?: string | null;
+  readonly defaultCompanionModel?: string | null;
+  readonly defaultMemoryCurationModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
   readonly sidebarShortcuts?: Partial<SidebarShortcutsConfig>;
   readonly contextRollover?: ContextRollover;
@@ -147,12 +141,14 @@ export interface PartnerDetailRecord {
     readonly defaultModel?: string;
     readonly defaultEffort?: EffortLevel;
     readonly ultracode?: boolean;
+    readonly fastMode?: boolean;
     readonly fallbackModels?: readonly string[];
     readonly defaultPermissionMode?: PermissionMode;
     readonly skillGrants?: Readonly<Record<string, PartnerSkillGrant>>;
     readonly delegatesTo?: readonly string[];
     readonly mbotControlEnabled?: boolean;
     readonly guideOnly?: boolean;
+    readonly internalOnly?: boolean;
     readonly avatar?: string | null;
     readonly avatarColor?: AvatarHue | null;
   };
@@ -188,12 +184,14 @@ export interface UpsertPartnerInput {
   readonly defaultModel?: string | null;
   readonly defaultEffort?: EffortLevel | null;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly fallbackModels?: readonly string[];
   readonly defaultPermissionMode?: PermissionMode;
   readonly skillGrants?: Readonly<Record<string, PartnerSkillGrant>>;
   readonly delegatesTo?: readonly string[];
   readonly mbotControlEnabled?: boolean;
   readonly guideOnly?: boolean;
+  readonly internalOnly?: boolean;
   readonly avatar?: string | null;
   readonly avatarColor?: AvatarHue | null;
 }
@@ -243,22 +241,10 @@ export function mergeIdleReleaseSettings(
 ): IdleReleaseSettings {
   if (!patch || typeof patch !== 'object') return { ...current };
   return {
-    primaryMinutes:
-      patch.primaryMinutes !== undefined
-        ? normalizeIdleBoundInt(patch.primaryMinutes, current.primaryMinutes, IDLE_RELEASE_MAX_MINUTES)
-        : current.primaryMinutes,
-    automatedMinutes:
-      patch.automatedMinutes !== undefined
-        ? normalizeIdleBoundInt(patch.automatedMinutes, current.automatedMinutes, IDLE_RELEASE_MAX_MINUTES)
-        : current.automatedMinutes,
-    companionMinutes:
-      patch.companionMinutes !== undefined
-        ? normalizeIdleBoundInt(patch.companionMinutes, current.companionMinutes, IDLE_RELEASE_MAX_MINUTES)
-        : current.companionMinutes,
-    maxIdleResident:
-      patch.maxIdleResident !== undefined
-        ? normalizeIdleBoundInt(patch.maxIdleResident, current.maxIdleResident, IDLE_RELEASE_MAX_RESIDENT)
-        : current.maxIdleResident,
+    primaryMinutes: patch.primaryMinutes !== undefined ? normalizeIdleBoundInt(patch.primaryMinutes, current.primaryMinutes, IDLE_RELEASE_MAX_MINUTES) : current.primaryMinutes,
+    automatedMinutes: patch.automatedMinutes !== undefined ? normalizeIdleBoundInt(patch.automatedMinutes, current.automatedMinutes, IDLE_RELEASE_MAX_MINUTES) : current.automatedMinutes,
+    companionMinutes: patch.companionMinutes !== undefined ? normalizeIdleBoundInt(patch.companionMinutes, current.companionMinutes, IDLE_RELEASE_MAX_MINUTES) : current.companionMinutes,
+    maxIdleResident: patch.maxIdleResident !== undefined ? normalizeIdleBoundInt(patch.maxIdleResident, current.maxIdleResident, IDLE_RELEASE_MAX_RESIDENT) : current.maxIdleResident,
   };
 }
 
@@ -318,6 +304,8 @@ export function createDefaultWorkbenchSettings(): WorkbenchSettings {
     defaultHarness: 'agy',
     defaultStartupModel: null,
     defaultAuxModel: null,
+    defaultCompanionModel: null,
+    defaultMemoryCurationModel: null,
     defaultPassiveModels: { agy: 'inherit', 'claude-code': 'inherit' },
     sidebarShortcuts: { ...DEFAULT_SIDEBAR_SHORTCUTS },
     contextRollover: { claudeProfile: 'balanced' },
@@ -356,6 +344,8 @@ export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
   const obj = raw as Record<string, unknown>;
   const startupModel = normalizeOptionalModelId(obj.defaultStartupModel);
   const auxModel = normalizeOptionalModelId(obj.defaultAuxModel);
+  const companionModel = normalizeOptionalModelId(obj.defaultCompanionModel);
+  const memoryCurationModel = normalizeOptionalModelId(obj.defaultMemoryCurationModel);
   const passiveModels = normalizePassiveModelsConfig(obj.defaultPassiveModels);
 
   return {
@@ -364,6 +354,8 @@ export function normalizeWorkbenchSettings(raw: unknown): WorkbenchSettings {
     defaultHarness: obj.defaultHarness === 'claude-code' ? 'claude-code' : 'agy',
     defaultStartupModel: startupModel !== undefined ? startupModel : fallback.defaultStartupModel,
     defaultAuxModel: auxModel !== undefined ? auxModel : fallback.defaultAuxModel,
+    defaultCompanionModel: companionModel !== undefined ? companionModel : fallback.defaultCompanionModel,
+    defaultMemoryCurationModel: memoryCurationModel !== undefined ? memoryCurationModel : fallback.defaultMemoryCurationModel,
     defaultPassiveModels: passiveModels !== undefined ? passiveModels : fallback.defaultPassiveModels,
     sidebarShortcuts: normalizeShortcuts(obj.sidebarShortcuts),
     contextRollover: normalizeRollover(obj.contextRollover),
@@ -393,8 +385,12 @@ function mergePermissions(current: WorkbenchSettings, patch: UpdateWorkbenchSett
 function mergeModels(current: WorkbenchSettings, patch: UpdateWorkbenchSettingsInput) {
   const pick = (value: string | null | undefined, fallback?: string | null) =>
     value === undefined ? fallback ?? null : normalizeOptionalModelId(value) ?? null;
-  return { defaultStartupModel: pick(patch.defaultStartupModel, current.defaultStartupModel),
-    defaultAuxModel: pick(patch.defaultAuxModel, current.defaultAuxModel) };
+  return {
+    defaultStartupModel: pick(patch.defaultStartupModel, current.defaultStartupModel),
+    defaultAuxModel: pick(patch.defaultAuxModel, current.defaultAuxModel),
+    defaultCompanionModel: pick(patch.defaultCompanionModel, current.defaultCompanionModel),
+    defaultMemoryCurationModel: pick(patch.defaultMemoryCurationModel, current.defaultMemoryCurationModel),
+  };
 }
 function mergeShortcuts(current: SidebarShortcutsConfig, patch?: Partial<SidebarShortcutsConfig>) {
   if (!patch) return current;

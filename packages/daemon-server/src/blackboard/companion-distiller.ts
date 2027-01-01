@@ -4,7 +4,9 @@
  * Exports/Usage: Export lifecycle constants, shouldDistillConversation, CompanionSessionQueue, CompanionDistillerService, appendCompanionBriefToUserPrompt.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./message-trimmer.ts, ./perception-distiller.ts, ./companion-distiller-prompts.ts.
  */
-import { threadScopeKey } from './thread-scope-helpers.ts';
+import { matchesCompanionScopeKey, threadScopeKey } from './thread-scope-helpers.ts';
+import { CompanionSessionQueue, raceWithTimeout } from './companion-session-queue.ts';
+export { CompanionSessionQueue };
 import {
   buildBeat1Prompt,
   buildBeat2Prompt,
@@ -56,6 +58,7 @@ export interface CompanionSessionTurnOutput {
 
 export interface CompanionSessionRunner {
   runTurn(input: CompanionSessionTurnInput): Promise<CompanionSessionTurnOutput>;
+  closeConversationSessions?(conversationId: string): Promise<void>;
 }
 
 export interface Beat1PreTurnInput {
@@ -126,19 +129,6 @@ export interface CompanionDistillerOptions {
   readonly queue?: CompanionSessionQueue;
 }
 
-interface QueuedTask<T> {
-  task: () => Promise<T>;
-  readonly coalesceKey?: string;
-  readonly resolvers: Array<(value: T) => void>;
-  readonly rejecters: Array<(reason: unknown) => void>;
-}
-
-interface ConversationLane {
-  running: boolean;
-  readonly items: Array<QueuedTask<unknown>>;
-  readonly idleWaiters: Array<() => void>;
-}
-
 interface CompanionConversationState {
   companionSessionId: string | null;
   cumulativeTokens: number;
@@ -160,111 +150,6 @@ export function appendCompanionBriefToUserPrompt(
 ): string {
   if (!brief || !brief.briefText.trim()) return userText;
   return `${userText}\n\n<companion_brief>\n${brief.briefText.trim()}\n</companion_brief>`;
-}
-
-export class CompanionSessionQueue {
-  private readonly lanes = new Map<string, ConversationLane>();
-
-  private getOrCreateLane(conversationId: string): ConversationLane {
-    let lane = this.lanes.get(conversationId);
-    if (!lane) {
-      lane = { running: false, items: [], idleWaiters: [] };
-      this.lanes.set(conversationId, lane);
-    }
-    return lane;
-  }
-
-  enqueue<T>(
-    conversationId: string,
-    task: () => Promise<T>,
-    options?: { readonly coalesceKey?: string },
-  ): Promise<T> {
-    const lane = this.getOrCreateLane(conversationId);
-    return new Promise<T>((resolve, reject) => {
-      const tail = lane.items[lane.items.length - 1];
-      if (options?.coalesceKey && tail && tail.coalesceKey === options.coalesceKey) {
-        tail.task = task as () => Promise<unknown>;
-        tail.resolvers.push(resolve as (value: unknown) => void);
-        tail.rejecters.push(reject);
-        return;
-      }
-      lane.items.push({
-        task: task as () => Promise<unknown>,
-        coalesceKey: options?.coalesceKey,
-        resolvers: [resolve as (value: unknown) => void],
-        rejecters: [reject],
-      });
-      if (!lane.running) void this.pumpLane(conversationId, lane);
-    });
-  }
-
-  private async pumpLane(conversationId: string, lane: ConversationLane): Promise<void> {
-    lane.running = true;
-    try {
-      while (lane.items.length > 0) {
-        const next = lane.items.shift();
-        if (!next) continue;
-        await this.executeQueuedTask(next);
-      }
-    } finally {
-      lane.running = false;
-      this.notifyIdle(conversationId, lane);
-    }
-  }
-
-  private async executeQueuedTask(item: QueuedTask<unknown>): Promise<void> {
-    try {
-      const result = await item.task();
-      for (const resolve of item.resolvers) resolve(result);
-    } catch (error) {
-      for (const reject of item.rejecters) reject(error);
-    }
-  }
-
-  private notifyIdle(conversationId: string, lane: ConversationLane): void {
-    while (lane.idleWaiters.length > 0) {
-      const wake = lane.idleWaiters.shift();
-      wake?.();
-    }
-    if (lane.items.length === 0 && !lane.running) {
-      this.lanes.delete(conversationId);
-    }
-  }
-
-  drain(conversationId: string): Promise<void> {
-    const lane = this.lanes.get(conversationId);
-    if (!lane || (!lane.running && lane.items.length === 0)) {
-      return Promise.resolve();
-    }
-    return new Promise<void>((resolve) => {
-      lane.idleWaiters.push(resolve);
-    });
-  }
-
-  getPendingCount(conversationId: string): number {
-    return this.lanes.get(conversationId)?.items.length ?? 0;
-  }
-}
-
-async function raceWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  onTimeout?: () => void,
-): Promise<{ timedOut: boolean; value?: T }> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise.then((value) => ({ timedOut: false, value })),
-      new Promise<{ timedOut: true }>((resolve) => {
-        timer = setTimeout(() => {
-          onTimeout?.();
-          resolve({ timedOut: true });
-        }, Math.max(1, timeoutMs));
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
 }
 
 function buildBriefResult(parsed: ParsedCompanionOutput, timedOut: boolean): CompanionBriefResult {
@@ -480,6 +365,14 @@ export class CompanionDistillerService {
 
   drainConversation(conversationId: string): Promise<void> {
     return this.queue.drain(conversationId);
+  }
+
+  async closeConversation(conversationId: string): Promise<void> {
+    this.queue.clearConversation(conversationId);
+    for (const key of [...this.states.keys()]) {
+      if (matchesCompanionScopeKey(key, conversationId)) this.states.delete(key);
+    }
+    await this.runner.closeConversationSessions?.(conversationId);
   }
 
   getConversationTokenEstimate(conversationId: string): number {

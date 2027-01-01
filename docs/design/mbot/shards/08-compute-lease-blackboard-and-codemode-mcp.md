@@ -2,13 +2,13 @@
 doc_id: DOCS-DESIGN-MBOT-COMPUTE-LEASE-BLACKBOARD
 status: CURRENT
 version: 2.1.0
-last_verified: 2026-12-19
+last_verified: 2026-12-21
 language: en-US
 ---
 
 # Shard 08: Compute-Lease Kernels, LSM-Tree Group Blackboard & Self-Owned `codemode` MCP
 
-Parent router: [../INDEX.md](../INDEX.md). Authoritative Phase 7 architecture specification transitioning **MBot** from vendor-coupled session state and split DM/Group silos to **stateless compute-lease harness kernels**, a **self-owned `mbot-runtime` `codemode` Meta-MCP**, an **LSM-Tree single-axis Group Blackboard** (`20`-entry distilled hot window + agent self-paging + `compact / learn` Tier-2 distillation), and a **two-surface Group-centric workbench**.
+Parent router: [../INDEX.md](../INDEX.md). Authoritative Phase 7 architecture specification transitioning **MBot** from vendor-coupled session state and split DM/Group silos to **stateless compute-lease harness kernels**, a **self-owned `mbot-runtime` `mbot_codemode` Meta-MCP**, an **LSM-Tree single-axis Group Blackboard** (`20`-entry distilled hot window + agent self-paging + `compact / learn` Tier-2 distillation), and a **two-surface Group-centric workbench**.
 
 > **Status (`CURRENT`)**: Implemented and verified across `packages/agent-bridge/`, `packages/daemon-server/`, and `packages/web-ui/`.
 
@@ -30,20 +30,20 @@ Treat underlying CLI runtimes (`agy` and `claude`) strictly as transient executi
 
 ---
 
-## 2. Self-Owned Capability Registry & `mbot-runtime` `codemode` Meta-MCP
+## 2. Self-Owned Capability Registry & `mbot-runtime` `mbot_codemode` Meta-MCP
 
 Consolidate all Skill discovery, external MCP upstream multiplexing, blackboard queries, Broker-managed child harnesses, and scoped read-only CLI inspection behind a single MBot-managed Meta-MCP (`MbotRuntimeMcpServer` + `RuntimeMcpHost`) so Byte-0 tool schemas remain 100% static across turns (preventing `notifications/tools/list_changed` Prompt Cache prefix invalidation). Both `MbotRuntimeMcpServer` (`packages/agent-bridge/src/codemode/mbot-runtime-server.ts`) and `RuntimeMcpHost` (`packages/daemon-server/src/orchestrator/runtime-mcp-host.ts`) enforce `DEFAULT_RUNTIME_CODEMODE_TIMEOUT_MS = 65_000` so chunked `wait_harness` calls (`45_000ms` default wait) settle cleanly before HTTP transport timeout.
 
 | Capability Layer | Storage & Discovery Contract | Runtime Exposure Inside `mbot-runtime` |
 | :--- | :--- | :--- |
 | **Self-Managed Skills** (`.mbot/skills/<id>/SKILL.md`) | Indexed by `CapabilityRegistryService` with `computeContentSha256` & `parseSkillFrontmatter`; importable via `scanLocalCapabilities` / `importLocalCapabilities` from `~/.claude/skills`, `~/.agents/skills`, `~/.config/alma/skills`, and `extensions/maka` | Per-partner `SkillGrantPolicy` (`{ enabled, pinned }`): `pinned: true` compiles into Byte-0 prompt; `pinned: false` appends a 1-line `id: description` index and loads body/resources on demand via `tools.load_skill` |
-| **Self-Managed MCP Pool** (`.mbot/mcp.json`) | Managed stdio/Streamable-HTTP upstream pool with per-partner allowlist filtering; importable from `~/.claude/settings.json`, `~/.config/alma/mcp.json`, and `~/.cc-switch/cc-switch.db` | Hidden from root tool list; discoverable via `tools.search_tools` / `tools.describe_namespace` and invoked inside `codemode` via `tools.call_mcp` |
-| **`codemode` JS Sandbox** | Isolated sandbox VM (`executeCodemode` + `CODEMODE_TOOL_DESCRIPTOR` single static MCP tool; zero raw host FS/net outside allowlisted bridges; nested `codemode` blocked; output byte cap) | Batches parallel MCP/skill/board calls (`Promise.allSettled`), slices/filters large outputs in JS, and returns compact structured payloads to model context |
-| **Broker Child Harnesses & Spawn-and-Wake** | `ManagedHarnessManager` + `managed-harness-dedupe.ts` (`DEFAULT_SPAWN_DEDUPE_WINDOW_MS = 15_000`, `findRecentDuplicateRunningHarness` keyed by `(parentConversationId, parentThreadId, harness, role, normalizeSpawnTitle(title))`) + `HarnessCompletionWake` (`harness-completion-wake.ts`) | `tools.spawn_harness` accepts `notifyOnComplete: true` for non-blocking `Spawn-and-Wake` completion delivery (`<managed_harness_completed>` via `buildManagedHarnessWakePrompt` into parent durable queue); `wait_harness`, `list_harnesses`, `read_harness`, `steer_harness`, `abort_harness` remain re-entrant across daemon restarts |
+| **Self-Managed MCP Pool** (`.mbot/mcp.json`) | Managed stdio/Streamable-HTTP upstream pool with per-partner allowlist filtering; importable from `~/.claude/settings.json`, `~/.config/alma/mcp.json`, and `~/.cc-switch/cc-switch.db` | Hidden from root tool list; discoverable via `tools.search_tools` / `tools.describe_namespace` and invoked inside `mbot_codemode` via `tools.call_mcp` |
+| **`mbot_codemode` JS Sandbox** | Isolated sandbox VM (`executeCodemode` + `MBOT_CODEMODE_TOOL_DESCRIPTOR` / `CODEMODE_TOOL_DESCRIPTOR` single static `mbot_codemode` MCP tool; zero raw host FS/net outside allowlisted bridges; nested `mbot_codemode` blocked; output byte cap) | Batches parallel MCP/skill/board calls (`Promise.allSettled`), slices/filters large outputs in JS, and returns compact structured payloads to model context |
+| **Broker Child Harnesses & Spawn-and-Wake** | `ManagedHarnessManager` + `ManagedHarnessIdlePool` (`managed-harness-idle-pool.ts`, `DEFAULT_MANAGED_IDLE_TTL_MS = 180_000`, `DEFAULT_MANAGED_IDLE_MAX_ENTRIES = 4`) + `managed-harness-dedupe.ts` (`DEFAULT_SPAWN_DEDUPE_WINDOW_MS = 15_000`, `findRecentDuplicateRunningHarness` keyed by `(parentConversationId, parentThreadId, harness, role, normalizeSpawnTitle(title))`) + `HarnessCompletionWake` (`harness-completion-wake.ts`, `harness-wave-wake-helper.ts`) | `buildManagedHarnessToolBridge` defaults `notifyOnComplete: true` on non-blocking `spawn_harness` (`wait !== true`) and accepts `waveId`/`wakePolicy` (`'each' \| 'on_error_or_wave_idle' \| 'never'`); `tools.message_harness` drives live steer, warm-idle reuse/hot-switch, or cold continuation; `DEFAULT_WAKE_MAX_OUTPUT_CHARS = 6_000` feeds `<managed_harness_completed>` or `<managed_harness_wave_completed>` |
 | **Scoped Read-Only `lo-scout` CLI** | `readonly-cli.ts` + `readonly-cli-paths.ts` (`executeReadonlyCli`, `validateReadonlyCliCommand`, `assertSafeCwd`, `assertPathInsideWorkspace`) + `scout-readonly-binding.ts` (`isReadonlyScoutRun`, `buildScoutReadonlyToolsApi`, `attachScoutReadonlyBinding`) | `CodemodeToolsApi.run_readonly_cmd` executes strict allowlisted inspection binaries (`wc`, `ls`, `stat`, `head`, `tail`, `cat`, `rg`, `grep`, `find`, read-only `git` subcommands, and `node` under `tools/` or `scripts/`) via `execFile(..., { shell: false })` confined to `workspaceRoot`. `lo-scout` child harnesses receive a minimal read-only `mbot-runtime` binding exposing only `run_readonly_cmd` and read-only board tools while blocking writes, MCP calls, and child spawns (`[SCOUT_READONLY_FORBIDDEN]`) |
 | **Direct Workspace Tools** | Harness-native minimal file read/edit/shell tools mapped per partner `nativeTools` allowlist + `delegatesTo` partner allowlist | Preserves native diff/trajectory streaming while keeping all cross-platform extensions 100% identical across AGY and Claude Code |
 
-### 2.1 `codemode` Sandbox Host API (`createCodemodeToolsApi` -> `tools.*`)
+### 2.1 `mbot_codemode` Sandbox Host API (`createCodemodeToolsApi` -> `tools.*`)
 
 | Sandbox Function | Input Contract | Deterministic Authorization Guard |
 | :--- | :--- | :--- |
@@ -56,6 +56,14 @@ Consolidate all Skill discovery, external MCP upstream multiplexing, blackboard 
 | `tools.board_search(args)` | `{ query: string, limit?: number }` | Searches Tier-2 digests (`global` + `cwd`-scoped `workspace` + `group`) and Tier-1 + archived `E-*` entries within `conversationId` |
 | `tools.board_raw(args)` | `{ entrySeq: number }` | Returns exact underlying `messages.content` and `ToolFootprintDigest` for `E-<entrySeq>` in `conversationId` |
 | `tools.run_readonly_cmd(args)` | `{ command: string, args?: string[], cwd?: string, timeoutMs?: number }` | Validates binary/subcommand allowlist (`readonly-cli.ts`), enforces symlink-resolved `workspaceRoot` confinement (`readonly-cli-paths.ts`), and executes shell-free `execFile` (`256 KiB` / `30_000ms` caps) |
+| `tools.spawn_harness(args)` | `{ prompt, harness?, role?, title?, cwd?, model?, providerId?, routeId?, accountId?, effort?, permissionMode?, systemPrompt?, agentName?, affairKey?, waveId?, wakePolicy?, wait?, timeoutMs?, notifyOnComplete? }` | Normalizes inputs (`harness-tools.ts`, `tool-schemas-dispatch.ts`); `buildManagedHarnessToolBridge` defaults `notifyOnComplete: input.notifyOnComplete ?? (input.wait !== true)` and rejects `lo-scout` callers |
+| `tools.message_harness(args)` | `{ runId, text, model?, routeId?, providerId?, accountId?, effort?, harness?, notifyOnComplete? }` | Steers running child runs live or invokes `continueManagedHarnessRun` for 3-tier warm-idle/cold continuation (`steered` \| `in_place_reuse` \| `in_place_hot_switch` \| `cold_continue`) |
+
+### 2.2 Warm-Idle Child Pool, Default Wake & Wave Aggregation
+
+- **Warm-Idle Pool (`packages/daemon-server/src/orchestrator/managed-harness-idle-pool.ts`, `managed-harness-manager.ts`)**: Completed child runs park in `ManagedHarnessIdlePool` (`DEFAULT_MANAGED_IDLE_TTL_MS = 180_000`, `DEFAULT_MANAGED_IDLE_MAX_ENTRIES = 4` LRU) to enable 0ms follow-ups, while `releaseManagedAgyLease` frees AGY concurrency slots immediately on park. Failed or aborted runs never park and immediately close their handle.
+- **3-Tier Continuation & Multi-Turn Wake Reset (`managed-harness-reroute.ts`, `db/managed-harness-store.ts`)**: `evaluateContinuationPlan` selects `in_place_reuse`, `in_place_hot_switch`, or `cold_continue` (see [Shard 11](11-smart-routes-agy-pool-and-failover.md) for Pin-on-Healthy and cross-target handoff rules). On in-place resumption, `buildResumedInPlaceRunRecord` clears `completionNotifiedAt: null` and SQLite `upsertRun` resets `completion_notified_at` whenever status returns to `'running'`, re-arming `HarnessCompletionWake`.
+- **6K Output & Wave Wake (`harness-completion-wake.ts`, `harness-wave-wake-helper.ts`)**: `HarnessCompletionWake` caps single and wave wake prompts at `DEFAULT_WAKE_MAX_OUTPUT_CHARS = 6_000`. Under `wakePolicy: 'on_error_or_wave_idle'` with `waveId`, successful completions stay silent while siblings remain `'running'`, emitting one budget-allocated `<managed_harness_wave_completed>` prompt (`buildManagedHarnessWaveWakePrompt`) once the wave settles or immediately on any failure/abort; `wakePolicy: 'never'` suppresses wakes.
 
 ---
 
@@ -66,7 +74,7 @@ Replace rigid in-group task/topic partitioning with an autonomous **two-tier LSM
 ### 3.1 Static System-Prompt Blackboard Contract (`<= 120` Tokens)
 Every partner's compiled System Prompt includes a fixed 5-line instruction block stating:
 1. User turns attach `<group_blackboard>` containing Tier-2 settled state/preferences (`G-*` global, `W-*` workspace `cwd`-scoped, `S-*` / `U-*` group) plus the latest `20` Tier-1 distilled interaction entries (`E-*`), followed by the verbatim user message and optional `<perceived_intent>`.
-2. Treat `[raw:<bytes>]` and `[files:...]` tags on `E-*` lines as lossless pointers; call `tools.board_page`, `tools.board_search`, or `tools.board_raw` via `codemode` whenever earlier history or exact raw error stacks/diffs are required.
+2. Treat `[raw:<bytes>]` and `[files:...]` tags on `E-*` lines as lossless pointers; call `tools.board_page`, `tools.board_search`, or `tools.board_raw` via `mbot_codemode` whenever earlier history or exact raw error stacks/diffs are required.
 3. Never copy-paste history back into replies; emit exact `NO_REPLY` when unaddressed with nothing substantive to add.
 
 ### 3.2 Two-Tier Data Structure, SQLite Tables & Token Bounds
@@ -101,7 +109,7 @@ Every partner's compiled System Prompt includes a fixed 5-line instruction block
 
 ## 5. Verification Gates
 
-Verify Phase 7 via `npm run verify` (`packages/agent-bridge`, `packages/daemon-server`, and `packages/web-ui`), asserting zero Byte-0 tool-list mutation across `codemode` skill/MCP loads, lossless `board_page` / `board_raw` drill-down, and bounded token count across repeated `compactAndLearn` cycles.
+Verify Phase 7 via `npm run verify` (`packages/agent-bridge`, `packages/daemon-server`, and `packages/web-ui`), asserting zero Byte-0 tool-list mutation across `mbot_codemode` skill/MCP loads, lossless `board_page` / `board_raw` drill-down, and bounded token count across repeated `compactAndLearn` cycles.
 
 ## T192 Claude Code and dispatch parity
 

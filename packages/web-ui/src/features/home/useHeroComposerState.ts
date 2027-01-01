@@ -153,6 +153,7 @@ function useHeroModelOverrides(defaultTaskPermissionMode: PermissionMode) {
   const [engineOverride, setEngineOverride] = useState<HarnessId | null>(null);
   const [effortLevel, setEffortLevel] = useState<EffortLevel>('high');
   const [ultracode, setUltracode] = useState(false);
+  const [fastMode, setFastMode] = useState(false);
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(defaultTaskPermissionMode);
   const [permissionCustomized, setPermissionCustomized] = useState(false);
 
@@ -172,17 +173,18 @@ function useHeroModelOverrides(defaultTaskPermissionMode: PermissionMode) {
 
   const applyPartnerDefaults = useCallback((p: RegisteredPartnerRecord | undefined) => {
     setEngineOverride(null);
-    if (!p) { setModelOverride(null); resetPermissionMode(); return; }
+    if (!p) { setModelOverride(null); setFastMode(false); resetPermissionMode(); return; }
     setModelOverride(p.defaultModel?.trim() || p.model?.trim() || null);
     if (p.defaultEffort) setEffortLevel(p.defaultEffort);
     setUltracode(Boolean(p.ultracode));
+    setFastMode(Boolean(p.fastMode));
     if (p.defaultPermissionMode) { setPermissionMode(p.defaultPermissionMode); setPermissionCustomized(true); }
     else resetPermissionMode();
   }, [resetPermissionMode]);
 
   return {
     modelOverride, setModelOverride, engineOverride, setEngineOverride,
-    effortLevel, setEffortLevel, ultracode, setUltracode,
+    effortLevel, setEffortLevel, ultracode, setUltracode, fastMode, setFastMode,
     permissionMode, selectPermissionMode, resetPermissionMode, applyPartnerDefaults,
   };
 }
@@ -251,6 +253,8 @@ function useHeroRuntimeAndModeState() {
     ov.setModelOverride(patch.modelId);
     ov.setEffortLevel(patch.effortLevel);
     ov.setUltracode(patch.ultracode);
+    if (patch.fastMode !== undefined) ov.setFastMode(patch.fastMode);
+    else if (patch.engine !== 'claude-code') ov.setFastMode(false);
     ov.setEngineOverride(patch.modelId === null ? null : patch.engine);
   }, [ov]);
 
@@ -258,7 +262,7 @@ function useHeroRuntimeAndModeState() {
   return {
     partners, defaultHarness, selectablePartners, engineOverride: ov.engineOverride,
     mode, selectedIds, setRawSelectedIds, leadPartner, replyMode, setReplyMode, activeEngine,
-    modelOverride: ov.modelOverride, effortLevel: ov.effortLevel, ultracode: ov.ultracode,
+    modelOverride: ov.modelOverride, effortLevel: ov.effortLevel, ultracode: ov.ultracode, fastMode: ov.fastMode,
     permissionMode: ov.permissionMode, setPermissionMode: ov.selectPermissionMode,
     resetPermissionMode: ov.resetPermissionMode,
     launchSummary: resolveHeroLaunchSummary(leadPartner, activeEngine),
@@ -274,6 +278,7 @@ export interface HeroCreatePayloadSelection {
   readonly modelOverride: string | null;
   readonly effortLevel: EffortLevel;
   readonly ultracode: boolean;
+  readonly fastMode?: boolean;
   readonly replyMode: GroupReplyMode;
   readonly permissionMode: PermissionMode;
   readonly availableSkillIds?: readonly string[];
@@ -295,6 +300,7 @@ export function buildHeroCreateAndSendPayload(
     modelOverride: selection.modelOverride,
     effortLevel: selection.effortLevel,
     ultracode: selection.ultracode,
+    ...(selection.fastMode !== undefined ? { fastMode: selection.fastMode } : {}),
   });
   const isGroup = spec.members.length >= 2;
   const requestedSkills = selection.availableSkillIds
@@ -316,6 +322,7 @@ export function buildHeroCreateAndSendPayload(
     modelOverride: spec.modelOverride,
     effortLevel: spec.effortLevel,
     ultracode: spec.ultracode,
+    ...(spec.fastMode !== undefined ? { fastMode: spec.fastMode } : {}),
     permissionMode: selection.permissionMode,
   };
 }

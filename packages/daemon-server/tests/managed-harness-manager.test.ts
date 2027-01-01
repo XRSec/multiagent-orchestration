@@ -324,7 +324,9 @@ describe('managed-harness-manager', () => {
     assert.equal(agyWb.modelSource, 'workbench-default');
     assert.equal(agyWb.resolvedModel, 'gemini-2.5-flash');
     assert.equal(agyWb.extraEnv?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
-    assert.ok(agyWb.extraEnv?.HOME?.includes('.mbot'));
+    assert.equal(agyWb.geminiDir, path.join(stateDir, 'engines', 'antigravity', 'api-home', '.gemini'));
+    assert.equal(agyWb.appDataDir, 'antigravity-cli');
+    assert.equal(agyWb.extraEnv?.HOME, undefined);
 
     const fallback = resolveManagedHarnessModelAndEnv({
       harness: 'claude-code',
@@ -833,6 +835,8 @@ describe('managed-harness-manager', () => {
       const [settledLive] = await waitRunning;
       assert.equal(settledLive?.status, 'completed');
       assert.equal(settledLive?.finalOutput, 'Stream-1 Stream-2');
+      assert.deepEqual(settledLive?.segments?.map((s) => s.kind), ['text', 'tools', 'text']);
+      assert.deepEqual(managedStore2.getRun(stillRunningRun.runId)?.segments?.map((s) => s.kind), ['text', 'tools', 'text']);
       assert.equal(settledEvents.filter((s) => s.run.runId === stillRunningRun.runId).length, 1);
       assert.deepEqual(settledEvents.find((s) => s.run.runId === stillRunningRun.runId)?.touchedFiles, ['src/live.ts']);
       await manager2.closeAll({ killSessions: false });

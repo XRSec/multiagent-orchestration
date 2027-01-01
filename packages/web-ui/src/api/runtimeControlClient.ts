@@ -30,6 +30,8 @@ export interface WaitForDaemonRecoveryOptions {
   readonly previousPid?: number | null;
   readonly maxAttempts?: number;
   readonly intervalMs?: number;
+  readonly initialDelayMs?: number;
+  readonly probeTimeoutMs?: number;
   readonly fetchImpl?: typeof globalThis.fetch;
 }
 
@@ -124,14 +126,25 @@ export async function requestRestartBroker(
   throw new DaemonApiError(response.status, code, message);
 }
 
+const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 2_500;
+const DEFAULT_RECOVERY_INITIAL_DELAY_MS = 150;
+
 async function probeDaemonHealth(
   baseUrl: string,
   healthUrl: string,
   fetchFn: typeof globalThis.fetch,
+  timeoutMs: number = DEFAULT_HEALTH_PROBE_TIMEOUT_MS,
 ): Promise<DaemonHealthSnapshot | null> {
+  const controller = typeof AbortController === 'function' ? new AbortController() : undefined;
+  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
     const headers = applyActiveServerAuthHeader(new Headers(), baseUrl);
-    const response = await fetchFn(healthUrl, { method: 'GET', credentials: 'include', headers });
+    const response = await fetchFn(healthUrl, {
+      method: 'GET',
+      credentials: 'include',
+      headers,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
     if (!response.ok) return null;
     const parsed = (await response.json()) as ParsedEnvelope | null;
     if (parsed?.ok === true && parsed.data && typeof parsed.data === 'object') {
@@ -140,6 +153,8 @@ async function probeDaemonHealth(
     return null;
   } catch {
     return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -165,13 +180,16 @@ export async function waitForDaemonHealthRecovery(
   const normalized = normalizeBaseUrl(baseUrl);
   const healthUrl = `${normalized}/api/health`;
   const fetchFn = resolveFetch(options?.fetchImpl);
-  const maxAttempts = Math.max(1, options?.maxAttempts ?? 30);
-  const intervalMs = Math.max(0, options?.intervalMs ?? 300);
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 45);
+  const intervalMs = Math.max(0, options?.intervalMs ?? 200);
   const previousPid = options?.previousPid;
+  const initialDelayMs = options?.initialDelayMs ?? (intervalMs > 0 && typeof previousPid === 'number' ? DEFAULT_RECOVERY_INITIAL_DELAY_MS : 0);
+  const probeTimeoutMs = options?.probeTimeoutMs ?? DEFAULT_HEALTH_PROBE_TIMEOUT_MS;
   let sawOffline = false;
 
+  if (initialDelayMs > 0) await delayMs(initialDelayMs);
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const health = await probeDaemonHealth(normalized, healthUrl, fetchFn);
+    const health = await probeDaemonHealth(normalized, healthUrl, fetchFn, probeTimeoutMs);
     if (!health) {
       sawOffline = true;
     } else if (isRecoveredHealth(health, previousPid, sawOffline)) {

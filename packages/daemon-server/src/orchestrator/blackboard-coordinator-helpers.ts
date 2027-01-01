@@ -16,16 +16,20 @@ import {
 import type { GroupWorkflowStore } from '../blackboard/group-workflow-store.ts';
 import {
   EPOCH_HANDOFF_MAX_L2_MILESTONES,
+  EPOCH_HANDOFF_MAX_MANAGED_RUNS,
   buildEpochHandoffPacket,
+  type EpochHandoffMeta,
   type EpochHandoffPacket,
 } from '../blackboard/handoff-packet.ts';
-import { recordPostTurnEntry, type GroupAffairsStore, type GroupBlackboardStore } from '../blackboard/index.ts';
+import { appendScopedPartnerMemoryTail, recordPostTurnEntry, type GroupAffairsStore, type GroupBlackboardStore, type PartnerMemoryStore } from '../blackboard/index.ts';
+import { appendGroupRoleCharterPrompt } from './group-autonomy-charter.ts';
 import type { DigestPatch, PartnerGroupCursorRecord } from '../blackboard/types.ts';
 import type {
   ConversationBlackboardSnapshot,
   ConversationRecord,
   CreateBlackboardDigestInput,
   DispatchJobRecord,
+  ManagedHarnessRunRecord,
   PatchBlackboardDigestInput,
 } from '../contracts.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
@@ -234,6 +238,32 @@ export async function runBeat1WithAsyncBackfill(input: {
   return brief;
 }
 
+const HANDOFF_RECENT_RUN_WINDOW_MS = 30 * 60 * 1000;
+
+function formatHandoffManagedRuns(
+  runs: readonly ManagedHarnessRunRecord[] | undefined,
+  threadId: string | null | undefined,
+  nowMs: number,
+): string[] {
+  if (!runs?.length) return [];
+  const normThread = threadId?.trim() || null;
+  const relevant = runs.filter((run) => {
+    if ((run.parentThreadId ?? null) !== normThread) return false;
+    if (run.status === 'running') return true;
+    const updatedMs = Date.parse(run.updatedAt || run.completedAt || '');
+    return Number.isFinite(updatedMs) && nowMs - updatedMs <= HANDOFF_RECENT_RUN_WINDOW_MS;
+  });
+  relevant.sort((a, b) => {
+    const rankA = a.status === 'running' ? 0 : 1;
+    const rankB = b.status === 'running' ? 0 : 1;
+    return rankA - rankB || b.updatedAt.localeCompare(a.updatedAt);
+  });
+  return relevant.slice(0, EPOCH_HANDOFF_MAX_MANAGED_RUNS).map((run) => {
+    const title = run.title.replace(/\s+/g, ' ').trim().slice(0, 80);
+    return `[${run.status}] ${run.role} (${run.harness}/${run.resolvedModel}) runId=${run.runId}: ${title}`;
+  });
+}
+
 export function buildCoordinatorHandoffPacket(input: {
   readonly threadId?: string | null;
   readonly blackboard: GroupBlackboardStore;
@@ -241,7 +271,11 @@ export function buildCoordinatorHandoffPacket(input: {
   readonly workflowStore?: GroupWorkflowStore;
   readonly conversationId: string;
   readonly epochNo: number;
+  readonly nowMs?: number;
+  readonly handoffMeta?: EpochHandoffMeta;
+  readonly managedRuns?: readonly ManagedHarnessRunRecord[];
 }): EpochHandoffPacket {
+  const nowMs = input.nowMs ?? Date.now();
   const digests = [
     ...input.blackboard.listDigests({ scopeType: 'global', status: 'active' }),
     ...input.blackboard.listDigests({ scopeType: 'workspace', conversationId: input.conversationId, status: 'active' }),
@@ -255,8 +289,11 @@ export function buildCoordinatorHandoffPacket(input: {
   const recentTurns = input.blackboard.listRecentRawMessages(input.conversationId, EPOCH_TAIL_VERBATIM_TURNS, input.threadId).map((m) => ({
     role: m.senderKind, actor: m.senderId, content: m.content, rawMessageId: m.id,
   }));
+  const activeManagedRuns = formatHandoffManagedRuns(input.managedRuns, input.threadId, nowMs);
   return buildEpochHandoffPacket({
     epochNo: input.epochNo,
+    nowMs,
+    ...(input.handoffMeta ? { handoffMeta: input.handoffMeta } : {}),
     digests,
     entries, threadId: input.threadId,
     fileEntries: input.threadId ? input.blackboard.listEntries(input.conversationId, {
@@ -266,6 +303,7 @@ export function buildCoordinatorHandoffPacket(input: {
     tailTurnsLimit: EPOCH_TAIL_VERBATIM_TURNS,
     affairs: input.affairsStore?.listAffairs(input.conversationId),
     workflow: input.workflowStore?.getWorkflowSnapshot(input.conversationId),
+    ...(activeManagedRuns.length > 0 ? { activeManagedRuns } : {}),
   });
 }
 
@@ -411,4 +449,19 @@ export function applyMainDigestPatches(store: GroupBlackboardStore,
   if (input.threadId?.trim() || !payload.digestPatches?.length) return;
   const { allowed } = filterTaintedDigestPatches(payload.digestPatches, detectExternalTaintFromTurn(input.settled));
   if (allowed.length) try { store.applyDigestPatches(input.conversationId, allowed); } catch { /* Non-fatal. */ }
+}
+
+export function finalizeCoordinatorOutboundPrompt(input: {
+  readonly prompt: string;
+  readonly store: DaemonSqliteStore;
+  readonly memoryStore: PartnerMemoryStore;
+  readonly conversationId: string;
+  readonly partnerId: string;
+}): string {
+  const chartered = appendGroupRoleCharterPrompt({
+    store: input.store, conversationId: input.conversationId, partnerId: input.partnerId, prompt: input.prompt,
+  });
+  return appendScopedPartnerMemoryTail({
+    prompt: chartered, store: input.store, memoryStore: input.memoryStore, conversationId: input.conversationId, partnerId: input.partnerId,
+  });
 }

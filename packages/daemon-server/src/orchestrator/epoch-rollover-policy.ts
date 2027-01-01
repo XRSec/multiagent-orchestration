@@ -38,7 +38,7 @@ function knownClaudeWindow(id: string): number {
 function knownWindow(harness: HarnessId, id: string): number {
   if (/\[200k\]/.test(id)) return 200_000;
   if (harness === 'agy') {
-    return /^(?:gemini-(?:4-|helium|pro-orchestrator)|claude-(?:opus|sonnet)-5-5\b)/.test(id) ? 1_000_000 : 200_000;
+    return /^(?:gemini-(?:2\.5-|3-|4-|helium|pro-orchestrator)|claude-(?:opus|sonnet)-5-5\b)/.test(id) ? 1_000_000 : 200_000;
   }
   if (/^gpt-6\.3-astra\b/.test(id)) return 1_000_000;
   if (/^gpt-6\.(?:2-sol|1-(?:sol|terra))\b/.test(id)) return 500_000;

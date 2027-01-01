@@ -6,6 +6,7 @@
  */
 import type { HistoricalToolCall, NormalizedToolCall, PermissionTicketRecord, SubagentTrajectory } from '../../types/index.ts';
 import { resolveLiveActionTitle } from './liveActionTitle.ts';
+import { extractToolSemanticSummary } from './stepChecklistModel.ts';
 import { formatToolOutputPreview } from './trajectoryHelpers.ts';
 
 export { resolveLiveActionTitle };
@@ -38,6 +39,7 @@ export interface StepCallDetail {
   category: TrajectoryStepCategory;
   label: string;
   targetSnippet: string;
+  semanticSummary?: string;
   isMcp: boolean;
   mcpLabel: string | null;
   isSubagent: boolean;
@@ -92,7 +94,7 @@ const SUBAGENT_NAMES = new Set([
 const COMMAND_NAMES = new Set([
   'run_command', 'command', 'bash', 'sh', 'shell', 'exec', 'execute_command', 'terminal',
 ]);
-const READ_NAMES = new Set(['read_file', 'view_file', 'read', 'cat', 'open_file', 'read_resource']);
+const READ_NAMES = new Set(['read_file', 'view_file', 'view_file_outline', 'view_code_item', 'read', 'cat', 'open_file', 'read_resource']);
 const EDIT_NAMES = new Set([
   'edit_file', 'write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit', 'write', 'patch', 'apply_patch',
 ]);
@@ -152,6 +154,10 @@ export function isSubagentToolCall(call: NormalizedToolCall): boolean {
   const toolKey = normalizeToolKey(call);
   if (SUBAGENT_NAMES.has(toolKey) || SUBAGENT_NAMES.has(call.canonicalName.trim().toLowerCase())) return true;
   return parseCliSubagentFromCommand(call) !== null;
+}
+
+export function extractVisibleSubagentCalls(calls: readonly NormalizedToolCall[]): NormalizedToolCall[] {
+  return calls.filter((call) => isSubagentToolCall(call) && !isDefineSubagentCall(call));
 }
 
 function parseMcpLabel(call: NormalizedToolCall): string | null {
@@ -227,7 +233,7 @@ function extractTargetSnippet(call: NormalizedToolCall, category: TrajectoryStep
     return truncateText(pickStringArg(args, ['CommandLine', 'command', 'cmd', 'script']), 42);
   }
   if (category === 'read' || category === 'edit') {
-    return extractBasename(pickStringArg(args, ['Path', 'path', 'TargetFile', 'target_file', 'file_path', 'filePath', 'AbsolutePath', 'file', 'uri']));
+    return extractBasename(pickStringArg(args, ['Path', 'path', 'TargetFile', 'target_file', 'file_path', 'filePath', 'AbsolutePath', 'file', 'uri', 'URI']));
   }
   if (category === 'search') {
     return truncateText(stripSurroundingQuotes(pickStringArg(args, ['Query', 'query', 'Pattern', 'pattern', 'SearchPath', 'path'])), 36);
@@ -245,10 +251,11 @@ export function describeStepCall(call: NormalizedToolCall): StepCallDetail {
   const mcpLabel = parseMcpLabel(call);
   const isMcp = mcpLabel !== null;
   const category = classifyStepCategory(call, isMcp);
+  const semanticSummary = extractToolSemanticSummary(call) || undefined;
   const targetSnippet = extractTargetSnippet(call, category);
   const baseLabel = mcpLabel ?? (call.toolName || call.canonicalName);
   const label = targetSnippet ? `${baseLabel} · ${targetSnippet}` : baseLabel;
-  return { call, category, label, targetSnippet, isMcp, mcpLabel, isSubagent };
+  return { call, category, label, targetSnippet, ...(semanticSummary ? { semanticSummary } : {}), isMcp, mcpLabel, isSubagent };
 }
 
 function resolveSubagentDurationMs(subagent?: SubagentTrajectory): number | undefined {

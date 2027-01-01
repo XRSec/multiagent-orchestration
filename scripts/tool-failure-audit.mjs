@@ -353,6 +353,14 @@ function summarizeClusters(failures) {
   };
 }
 
+function countCodemodeCalls(callsByTool) {
+  let total = 0;
+  for (const [toolName, count] of Object.entries(callsByTool)) {
+    if (/codemode/i.test(toolName)) total += count;
+  }
+  return total;
+}
+
 export function collectToolFailureAudit(options) {
   const stateDir = resolveDefaultStateDir();
   const dbPath = options.dbPath || path.join(stateDir, 'daemon.sqlite');
@@ -368,6 +376,8 @@ export function collectToolFailureAudit(options) {
   const agySummary = summarizeClusters(agyAcc.failures);
   const codemodeFailuresSqlite = sqliteAcc.failures.filter((f) => /codemode/i.test(f.toolName));
   const codemodeFailuresAgy = agyAcc.failures.filter((f) => /codemode/i.test(f.toolName));
+  const sqliteRuntimeCalls = countCodemodeCalls(sqliteAcc.callsByTool);
+  const agyRuntimeCalls = countCodemodeCalls(agyAcc.callsByTool);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -375,12 +385,12 @@ export function collectToolFailureAudit(options) {
     totals: {
       sqliteCalls: sqliteAcc.totalCalls,
       sqliteFailures: sqliteAcc.failures.length,
-      sqliteCodemodeCalls: sqliteAcc.callsByTool['mcp:mbot-runtime:codemode'] || 0,
+      sqliteCodemodeCalls: sqliteRuntimeCalls,
       sqliteCodemodeFailures: codemodeFailuresSqlite.length,
       agyTranscriptFiles: agyAcc.filesScanned,
       agyCalls: agyAcc.totalCalls,
       agyFailures: agyAcc.failures.length,
-      agyCodemodeCalls: agyAcc.callsByTool['mcp:mbot-runtime:codemode'] || 0,
+      agyCodemodeCalls: agyRuntimeCalls,
       agyCodemodeFailures: codemodeFailuresAgy.length,
       agyApiErrors: agyAcc.apiErrors.length,
     },

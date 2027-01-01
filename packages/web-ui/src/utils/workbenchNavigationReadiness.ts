@@ -6,52 +6,32 @@
  */
 import { normalizeBaseUrl, type DaemonApiClient } from '../api/daemonClient.ts';
 import { showToast } from '../components/ui/index.ts';
+import { openRightSidebarTab } from '../features/workspace-hub/workspaceHubStore.ts';
 import { applyConversationDeepLinkSelection } from '../hooks/useWorkbenchUrlSync.ts';
 import { i18n } from '../i18n/index.ts';
 import { unrefTimer } from '../store/daemonReconnect.ts';
 import { mergeConversationMessages, type DaemonState } from '../store/daemonState.ts';
 import { daemonStore, getDaemonStoreNavCapability } from '../store/daemonStore.ts';
-import { applyLatestPageWithScopeLru, evictInactiveScopeMemory } from '../store/scopeMemoryLru.ts';
+import {
+  DEFAULT_MAX_RESIDENT_MESSAGES, applyLatestPageWithScopeLru, capScopeMessagesWindow, evictInactiveScopeMemory,
+} from '../store/scopeMemoryLru.ts';
 import { serverProfilesStore } from '../store/serverProfilesStore.ts';
 import { toScopeKey, type ChatMessageRecord, type MessagePageResult, type TopicThreadRecord } from '../types/index.ts';
 import { setPendingDeepLinkTarget } from './deepLinks.ts';
 import { navigateToWorkbenchLink, type ParsedInternalWorkbenchLink } from './workbenchLinkChip.ts';
 
-export interface OpenWorkbenchLinkOptions {
-  readonly readyTimeoutMs?: number;
-}
+export interface OpenWorkbenchLinkOptions { readonly readyTimeoutMs?: number; readonly skipHistoryNavigation?: boolean }
 
 const DEFAULT_READY_TIMEOUT_MS = 15_000;
 const LATEST_MESSAGES_LIMIT = 30;
-const MAX_REVEAL_PAGES = 20;
+const REVEAL_PAGE_LIMIT = 60;
+const MAX_REVEAL_PAGES = 50;
 const OLDER_SETTLE_TIMEOUT_MS = 10_000;
 
-interface SessionBaseline {
-  readonly serverId: string;
-  readonly baseUrl: string;
-  readonly client: DaemonApiClient | undefined;
-}
-
-interface ReadinessRun {
-  readonly id: number;
-  readonly baseline: SessionBaseline;
-  aborted: boolean;
-  abortHandler: (() => void) | null;
-}
-
-interface BufferedScope {
-  messages: ChatMessageRecord[];
-  hasMore: boolean;
-  oldestRowId: number | null;
-  hasFetchedNewPages: boolean;
-}
-
-interface ThreadCheckResult {
-  readonly ok: boolean;
-  readonly threads: TopicThreadRecord[] | null;
-  readonly aborted: boolean;
-}
-
+interface SessionBaseline { readonly serverId: string; readonly baseUrl: string; readonly client: DaemonApiClient | undefined }
+interface ReadinessRun { readonly id: number; readonly baseline: SessionBaseline; aborted: boolean; abortHandler: (() => void) | null }
+interface BufferedScope { messages: ChatMessageRecord[]; hasMore: boolean; oldestRowId: number | null; hasFetchedNewPages: boolean }
+interface ThreadCheckResult { readonly ok: boolean; readonly threads: TopicThreadRecord[] | null; readonly aborted: boolean }
 type ReadinessWaitResult = 'ready' | 'timeout' | 'aborted';
 
 let nextRunId = 0;
@@ -64,11 +44,7 @@ function notifyInaccessibleTarget(detail: string): void {
 function captureSessionBaseline(): SessionBaseline {
   const client = getDaemonStoreNavCapability(daemonStore)?.getClient();
   const rawBase = daemonStore.getState().daemonBaseUrl || client?.baseUrl || '';
-  return {
-    serverId: serverProfilesStore.getState().activeServerId,
-    baseUrl: normalizeBaseUrl(rawBase),
-    client,
-  };
+  return { serverId: serverProfilesStore.getState().activeServerId, baseUrl: normalizeBaseUrl(rawBase), client };
 }
 
 function hasProfileChanged(baseline: SessionBaseline): boolean {
@@ -201,21 +177,12 @@ function handleUnavailableThread(threadId: string): void {
 }
 
 async function prehydrateRootIfNeeded(
-  run: ReadinessRun,
-  client: DaemonApiClient,
-  convId: string,
+  run: ReadinessRun, client: DaemonApiClient, convId: string,
 ): Promise<{ ok: boolean; rootPage: MessagePageResult | null; aborted: boolean }> {
   const rootKey = toScopeKey(convId, null);
-  if (Array.isArray(daemonStore.getState().messagesByScope[rootKey])) {
-    return { ok: true, rootPage: null, aborted: false };
-  }
+  if (Array.isArray(daemonStore.getState().messagesByScope[rootKey])) return { ok: true, rootPage: null, aborted: false };
   try {
-    const rootPage = await fetchMessagesPageCompat(client, {
-      conversationId: convId,
-      threadId: null,
-      latest: true,
-      limit: LATEST_MESSAGES_LIMIT,
-    });
+    const rootPage = await fetchMessagesPageCompat(client, { conversationId: convId, threadId: null, latest: true, limit: LATEST_MESSAGES_LIMIT });
     if (!isRunActive(run)) return { ok: false, rootPage: null, aborted: true };
     return { ok: true, rootPage, aborted: false };
   } catch {
@@ -269,13 +236,9 @@ function readCachedBufferedScope(scopeKey: string): BufferedScope | null {
 }
 
 async function initBufferedScope(
-  run: ReadinessRun,
-  client: DaemonApiClient,
-  link: ParsedInternalWorkbenchLink,
-  rootPage: MessagePageResult | null,
+  run: ReadinessRun, client: DaemonApiClient, link: ParsedInternalWorkbenchLink, rootPage: MessagePageResult | null,
 ): Promise<BufferedScope | null> {
-  const threadId = link.threadId ?? null;
-  const scopeKey = toScopeKey(link.convId, threadId);
+  const threadId = link.threadId ?? null, scopeKey = toScopeKey(link.convId, threadId);
   if (daemonStore.getState().loadingOlderByScope[scopeKey]) {
     await waitForOlderLoadToSettle(run, scopeKey);
     if (!isRunActive(run)) return null;
@@ -283,12 +246,7 @@ async function initBufferedScope(
   const cachedBuf = readCachedBufferedScope(scopeKey);
   if (cachedBuf) return cachedBuf;
   if (threadId === null && rootPage) return seedBufferFromPage(rootPage, true);
-  const page = await fetchMessagesPageCompat(client, {
-    conversationId: link.convId,
-    threadId,
-    latest: true,
-    limit: LATEST_MESSAGES_LIMIT,
-  });
+  const page = await fetchMessagesPageCompat(client, { conversationId: link.convId, threadId, latest: true, limit: LATEST_MESSAGES_LIMIT });
   return isRunActive(run) ? seedBufferFromPage(page, true) : null;
 }
 
@@ -318,7 +276,7 @@ async function paginateBufferForTarget(
     const prevOldest = canFetchMoreOlder(buf);
     if (prevOldest === null) break;
     const page = await fetchMessagesPageCompat(client, {
-      conversationId: link.convId, threadId, beforeRowId: prevOldest, limit: LATEST_MESSAGES_LIMIT,
+      conversationId: link.convId, threadId, beforeRowId: prevOldest, limit: REVEAL_PAGE_LIMIT,
     });
     if (!isRunActive(run)) return 'aborted';
     if (!mergeOlderPageIntoBuffer(buf, page, prevOldest)) break;
@@ -326,13 +284,14 @@ async function paginateBufferForTarget(
   return !isRunActive(run) ? 'aborted' : buf.messages.some((m) => m.id === targetMsgId) ? 'found' : 'missing';
 }
 
-function toPageResult(buf: BufferedScope): MessagePageResult | null {
+function toPageResult(buf: BufferedScope, targetMsgId: string | null): MessagePageResult | null {
   if (!buf.hasFetchedNewPages) return null;
+  const capped = capScopeMessagesWindow(buf.messages, DEFAULT_MAX_RESIDENT_MESSAGES, { anchor: 'newest', targetMsgId });
   return {
-    messages: buf.messages,
-    hasMore: buf.hasMore,
-    oldestRowId: buf.oldestRowId ?? buf.messages[0]?.rowId ?? null,
-    newestRowId: buf.messages[buf.messages.length - 1]?.rowId ?? null,
+    messages: capped.messages,
+    hasMore: capped.trimmedLeading ? true : buf.hasMore,
+    oldestRowId: capped.messages[0]?.rowId ?? buf.oldestRowId ?? null,
+    newestRowId: capped.messages[capped.messages.length - 1]?.rowId ?? null,
   };
 }
 
@@ -347,22 +306,25 @@ function commitWithNavCapability(
   const threadId = link.threadId ?? null;
   const rootKey = toScopeKey(link.convId, null);
   const targetKey = toScopeKey(link.convId, threadId);
+  const isMainChatLink = !link.subagentToolCallId && !link.managedRunId && !link.isCompanion;
+  const targetMsgId = link.msgId ?? link.processMsgId;
   navCap.setState((prev) => {
     let next: DaemonState = {
       ...prev,
       activeNav: 'chat',
       activeConversationId: link.convId,
       activeThreadId: threadId,
-      openSubagentPanes: prev.activeConversationId === link.convId ? prev.openSubagentPanes : [],
+      openSubagentPanes: prev.activeConversationId === link.convId && !isMainChatLink ? prev.openSubagentPanes : [],
       ...(threads ? { threadsByConv: { ...prev.threadsByConv, [link.convId]: threads } } : {}),
     };
     if (rootPage && targetKey !== rootKey) {
       next = applyLatestPageWithScopeLru(next, rootKey, rootPage, mergeConversationMessages);
     }
     return targetPage
-      ? applyLatestPageWithScopeLru(next, targetKey, targetPage, mergeConversationMessages)
+      ? applyLatestPageWithScopeLru(next, targetKey, targetPage, mergeConversationMessages, targetMsgId)
       : evictInactiveScopeMemory(next, targetKey);
   });
+  if (threadId) openRightSidebarTab('thread');
 }
 
 async function runFallbackSelection(link: ParsedInternalWorkbenchLink): Promise<void> {
@@ -387,21 +349,36 @@ async function resolveBufferTarget(
   return false;
 }
 
+function commitPendingTargetInPlace(link: ParsedInternalWorkbenchLink): void {
+  setPendingDeepLinkTarget({
+    convId: link.convId,
+    msgId: link.msgId,
+    threadId: link.threadId,
+    subagentToolCallId: link.subagentToolCallId,
+    managedRunId: link.managedRunId,
+    isCompanion: link.isCompanion,
+    ...(link.processMsgId ? { process: link.processMsgId } : {}),
+  });
+}
+
 async function hydrateAndCommitWithClient(
   run: ReadinessRun, client: DaemonApiClient, link: ParsedInternalWorkbenchLink,
-  threads: TopicThreadRecord[] | null, detachGuard: () => void,
-): Promise<void> {
+  threads: TopicThreadRecord[] | null, detachGuard: () => void, skipHistoryNavigation: boolean,
+): Promise<boolean> {
   const rootRes = await prehydrateRootIfNeeded(run, client, link.convId);
   if (!rootRes.ok) {
     if (!rootRes.aborted && isRunActive(run)) notifyInaccessibleTarget(link.convId);
-    return;
+    return false;
   }
   const buf = await initBufferedScope(run, client, link, rootRes.rootPage);
-  if (!buf || !(await resolveBufferTarget(run, client, link, buf)) || !isRunActive(run)) return;
+  if (!buf || !(await resolveBufferTarget(run, client, link, buf)) || !isRunActive(run)) return false;
   detachGuard();
   if (activeRun === run) activeRun = null;
-  commitWithNavCapability(link, threads, rootRes.rootPage, toPageResult(buf));
-  navigateToWorkbenchLink(link);
+  const pageResult = toPageResult(buf, link.msgId ?? link.processMsgId);
+  commitWithNavCapability(link, threads, rootRes.rootPage, pageResult);
+  if (skipHistoryNavigation) commitPendingTargetInPlace(link);
+  else navigateToWorkbenchLink(link);
+  return true;
 }
 
 function resolveLinkFallbackDetail(link: ParsedInternalWorkbenchLink): string {
@@ -425,39 +402,37 @@ async function awaitReadinessAndConversation(
 }
 
 async function hydrateAndNavigate(
-  run: ReadinessRun, link: ParsedInternalWorkbenchLink, detachGuard: () => void,
-): Promise<void> {
+  run: ReadinessRun, link: ParsedInternalWorkbenchLink, detachGuard: () => void, skipHistoryNavigation: boolean,
+): Promise<boolean> {
   const client = getDaemonStoreNavCapability(daemonStore)?.getClient();
   const threadRes = await validateTargetThread(run, client, link.convId, link.threadId);
   if (!threadRes.ok) {
     if (!threadRes.aborted && isRunActive(run) && link.threadId) handleUnavailableThread(link.threadId);
-    return;
+    return false;
   }
-  if (client) {
-    await hydrateAndCommitWithClient(run, client, link, threadRes.threads, detachGuard);
-    return;
-  }
-  if (!isRunActive(run)) return;
+  if (client) return hydrateAndCommitWithClient(run, client, link, threadRes.threads, detachGuard, skipHistoryNavigation);
+  if (!isRunActive(run)) return false;
   detachGuard();
   if (activeRun === run) activeRun = null;
   await runFallbackSelection(link);
-  navigateToWorkbenchLink(link);
+  if (skipHistoryNavigation) commitPendingTargetInPlace(link);
+  else navigateToWorkbenchLink(link);
+  return true;
 }
 
 async function executeReadinessPipeline(
   run: ReadinessRun,
   link: ParsedInternalWorkbenchLink,
   timeoutMs: number,
-): Promise<void> {
-  if (!(await awaitReadinessAndConversation(run, link, timeoutMs))) return;
+  skipHistoryNavigation: boolean,
+): Promise<boolean> {
+  if (!(await awaitReadinessAndConversation(run, link, timeoutMs))) return false;
   const detachGuard = attachPreCommitGuard(run);
   try {
-    await hydrateAndNavigate(run, link, detachGuard);
+    return await hydrateAndNavigate(run, link, detachGuard, skipHistoryNavigation);
   } catch {
-    if (isRunActive(run)) {
-      setPendingDeepLinkTarget(null);
-      notifyInaccessibleTarget(resolveLinkFallbackDetail(link));
-    }
+    if (isRunActive(run)) { setPendingDeepLinkTarget(null); notifyInaccessibleTarget(resolveLinkFallbackDetail(link)); }
+    return false;
   } finally {
     detachGuard();
     if (activeRun === run) activeRun = null;
@@ -475,24 +450,31 @@ export function cancelPendingWorkbenchNavigation(): void {
   handler?.();
 }
 
-export function openInternalWorkbenchLink(
-  link: ParsedInternalWorkbenchLink,
-  options?: OpenWorkbenchLinkOptions,
-): boolean {
+function startReadinessRun(
+  link: ParsedInternalWorkbenchLink, options: OpenWorkbenchLinkOptions | undefined, defaultSkipHistory: boolean,
+): Promise<boolean> {
   cancelPendingWorkbenchNavigation();
   const state = daemonStore.getState();
-  const hasConv = state.conversations.some((c) => c.id === link.convId);
-  if (!hasConv && state.connectionStatus === 'connected') {
+  if (!state.conversations.some((c) => c.id === link.convId) && state.connectionStatus === 'connected') {
+    notifyInaccessibleTarget(link.convId);
+    return Promise.resolve(false);
+  }
+  const run: ReadinessRun = { id: ++nextRunId, baseline: captureSessionBaseline(), aborted: false, abortHandler: null };
+  activeRun = run;
+  return executeReadinessPipeline(run, link, resolveTimeoutMs(options), options?.skipHistoryNavigation ?? defaultSkipHistory);
+}
+
+export const revealChatRouteFromUrl = (
+  link: ParsedInternalWorkbenchLink, options?: OpenWorkbenchLinkOptions,
+): Promise<boolean> => startReadinessRun(link, options, true);
+
+export function openInternalWorkbenchLink(link: ParsedInternalWorkbenchLink, options?: OpenWorkbenchLinkOptions): boolean {
+  const state = daemonStore.getState();
+  if (!state.conversations.some((c) => c.id === link.convId) && state.connectionStatus === 'connected') {
+    cancelPendingWorkbenchNavigation();
     notifyInaccessibleTarget(link.convId);
     return false;
   }
-  const run: ReadinessRun = {
-    id: ++nextRunId,
-    baseline: captureSessionBaseline(),
-    aborted: false,
-    abortHandler: null,
-  };
-  activeRun = run;
-  void executeReadinessPipeline(run, link, resolveTimeoutMs(options));
+  void startReadinessRun(link, options, false);
   return true;
 }

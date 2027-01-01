@@ -195,6 +195,35 @@ describe('T55 runtimeControlClient HTTP helpers', () => {
     assert.equal(recovered?.daemonPid, 5099);
     assert.equal(recovered?.broker?.pid, 6001);
   });
+
+  it('aborts hung health probes via probeTimeoutMs and still recovers on the next attempt', async () => {
+    let calls = 0;
+    const mockFetch: typeof fetch = async (_url, init) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+        });
+      }
+      return makeJsonResponse(200, {
+        ok: true,
+        data: { ok: true, keepDaemonAlive: true, daemonPid: 6100, activeSessions: 0, latestSeq: 15, partnerCount: 2 },
+      });
+    };
+
+    const start = Date.now();
+    const recovered = await waitForDaemonHealthRecovery('http://127.0.0.1:4310', {
+      previousPid: 6000,
+      maxAttempts: 3,
+      intervalMs: 0,
+      initialDelayMs: 0,
+      probeTimeoutMs: 30,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(calls, 2);
+    assert.equal(recovered?.daemonPid, 6100);
+    assert.ok(Date.now() - start < 1_000);
+  });
 });
 
 describe('T55 runtimeProcessControlModel & structural UI assertions', () => {

@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from 'react';
 import { i18n } from '../../i18n/index.ts';
-import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
+import { daemonStore, useDaemonStore, useDaemonStoreShallow } from '../../store/daemonStore.ts';
 import { submitPendingOutbound } from '../../store/pendingOutboundStore.ts';
 import { isSelectablePartner } from '../partners/partnerVisibility.ts';
 import { extractFederatedMentionsFromText, mergeFederatedMentionCandidates } from '../federation/federatedMentionHelpers.ts';
@@ -55,8 +55,15 @@ import {
 import {
   buildPermissionDeclineFeedbackText,
   resolvePermissionTargetPartnerName,
+  resolveScopePendingAskTicket,
   resolveScopePendingPermissions,
+  resolveScopePendingStandardPermissions,
 } from './permissionFeedbackModel.ts';
+import {
+  shouldCaptureComposerSendForAsk,
+  submitComposerAskAnswer,
+  useComposerTypingGuard,
+} from './useComposerTypingGuard.ts';
 import { useImageAttachments } from './useImageAttachments.ts';
 import { useMentionPicker } from './useMentionPicker.ts';
 
@@ -65,6 +72,7 @@ export { useMentionPicker };
 const EMPTY_MESSAGES: readonly ChatMessageRecord[] = [];
 const EMPTY_TURNS: readonly ActivePartnerTurn[] = [];
 const EMPTY_DISPATCHES: readonly MessageDispatchResult[] = [];
+const EMPTY_PERMS_BY_CONV: Record<string, readonly never[]> = {};
 
 export function useAutoResizeTextarea(
   textareaRef: RefObject<ComposerEditorElement | null>,
@@ -156,9 +164,13 @@ function useComposerData(conversationId: string, threadId: string | null) {
   const replyTarget = useDaemonStore((s) => s.replyTargetByScope[scopeKey] ?? null);
   const turnsMap = useDaemonStore((s) => s.activeTurnsByScope[scopeKey]);
   const lastDispatches = useDaemonStore((s) => s.lastDispatchesByScope[scopeKey]) ?? EMPTY_DISPATCHES;
-  const conversation = useDaemonStore((s) => s.conversations.find((c) => c.id === conversationId));
+  const convMeta = useDaemonStoreShallow((s) => {
+    const c = s.conversations.find((item) => item.id === conversationId);
+    return c ? { kind: c.kind, members: c.members } : null;
+  });
   const partners = useDaemonStore((s) => s.partners);
-  const permissionsByConv = useDaemonStore((s) => s.permissionsByConv);
+  const convPermissions = useDaemonStore((s) => s.permissionsByConv[conversationId]);
+  const scopedPerms = useMemo(() => (convPermissions ? { [conversationId]: convPermissions } : EMPTY_PERMS_BY_CONV), [conversationId, convPermissions]);
   const discoveredSkills = useDaemonStore((s) => s.discoveredSkills);
   const capabilitySkills = useDaemonStore((s) => s.capabilities.skills);
   const diffComments = useDiffReviewComments(threadId === null ? conversationId : null);
@@ -166,18 +178,25 @@ function useComposerData(conversationId: string, threadId: string | null) {
   const runningTurns = useMemo(() => turns.filter((t) => t.status === 'running'), [turns]);
   const byId = useMemo(() => new Map(partners.map((p) => [p.partnerId, p])), [partners]);
   const selectableMembers = useMemo(
-    () => (conversation ? conversation.members.filter((m) => { const reg = byId.get(m.partnerId); return reg ? isSelectablePartner(reg) : true; }) : []),
-    [conversation, byId],
+    () => (convMeta ? convMeta.members.filter((m) => { const reg = byId.get(m.partnerId); return reg ? isSelectablePartner(reg) : true; }) : []),
+    [convMeta, byId],
   );
   const memberPartnerIds = useMemo(() => selectableMembers.map((m) => m.partnerId), [selectableMembers]);
   const availableSkills = useMemo(() => mergeAvailableComposerSkills(discoveredSkills, capabilitySkills), [discoveredSkills, capabilitySkills]);
   const availableSkillIds = useMemo(() => availableSkills.map((s) => s.id), [availableSkills]);
   const { candidates, mentionTargetIds } = useFederatedMentionData(conversationId, selectableMembers, byId, memberPartnerIds);
-  const activePendingPermission = useMemo(() => resolveScopePendingPermissions(permissionsByConv, conversationId, threadId)[0] ?? null, [permissionsByConv, conversationId, threadId]);
+  const activePendingPermission = useMemo(() => resolveScopePendingPermissions(scopedPerms, conversationId, threadId)[0] ?? null, [scopedPerms, conversationId, threadId]);
   const activePendingPermissionPartnerName = useMemo(() => resolvePermissionTargetPartnerName(activePendingPermission, partners), [activePendingPermission, partners]);
+  const activePendingStandardPermission = useMemo(() => resolveScopePendingStandardPermissions(scopedPerms, conversationId, threadId)[0] ?? null, [scopedPerms, conversationId, threadId]);
+  const activePendingStandardPermissionPartnerName = useMemo(() => resolvePermissionTargetPartnerName(activePendingStandardPermission, partners), [activePendingStandardPermission, partners]);
+  const activePendingAskTicket = useMemo(() => resolveScopePendingAskTicket(scopedPerms, conversationId, threadId), [scopedPerms, conversationId, threadId]);
+  const activePendingAskPartnerName = useMemo(() => resolvePermissionTargetPartnerName(activePendingAskTicket, partners), [activePendingAskTicket, partners]);
   return {
-    draft, messages, replyTarget, turns, runningTurns, lastDispatches, isGroupChat: conversation?.kind === 'group',
-    memberPartnerIds: mentionTargetIds, availableSkills, availableSkillIds, candidates, diffComments, activePendingPermission, activePendingPermissionPartnerName,
+    draft, messages, replyTarget, turns, runningTurns, lastDispatches, isGroupChat: convMeta?.kind === 'group',
+    memberPartnerIds: mentionTargetIds, availableSkills, availableSkillIds, candidates, diffComments,
+    activePendingPermission, activePendingPermissionPartnerName,
+    activePendingStandardPermission, activePendingStandardPermissionPartnerName,
+    activePendingAskTicket, activePendingAskPartnerName,
   };
 }
 
@@ -266,7 +285,7 @@ function resolveOutgoingDraftAndPermission(
   declinePermissionOnSend: boolean,
 ) {
   const baseDraft = composeOutgoingDraft(data.draft, data.diffComments);
-  const ticket = data.activePendingPermission;
+  const ticket = data.activePendingStandardPermission;
   const shouldDecline = Boolean(ticket && declinePermissionOnSend && baseDraft.trim().length > 0);
   const effectiveDraft = shouldDecline && ticket
     ? buildPermissionDeclineFeedbackText({
@@ -280,21 +299,21 @@ function resolveOutgoingDraftAndPermission(
 
 function useComposerSend(params: {
   conversationId: string; threadId: string | null; data: ReturnType<typeof useComposerData>;
-  attachments: readonly ImageAttachment[]; clearAttachments: () => void;
+  isNormalDraftHeld: boolean; attachments: readonly ImageAttachment[]; clearAttachments: () => void;
   deliveryMode: MessageDeliveryMode; setDeliveryMode: (mode: MessageDeliveryMode) => void; setCursorPos: (pos: number) => void;
 }) {
-  const { conversationId, threadId, data, attachments, clearAttachments, deliveryMode, setDeliveryMode, setCursorPos } = params;
+  const { conversationId, threadId, data, isNormalDraftHeld, attachments, clearAttachments, deliveryMode, setDeliveryMode, setCursorPos } = params;
   const [sendError, setSendError] = useState<string | null>(null);
   const [showReceipts, setShowReceipts] = useState(false);
   const [declinePermissionOnSend, setDeclinePermissionOnSend] = useState(true);
-  const activePermissionId = data.activePendingPermission?.requestId ?? null;
+  const activePermissionId = data.activePendingStandardPermission?.requestId ?? null;
   useEffect(() => { setDeclinePermissionOnSend(true); }, [activePermissionId]);
   const abort = useComposerAbort(data.runningTurns, setSendError);
 
   const executeSend = useCallback((modeOverride?: MessageDeliveryMode, forceQueue = false) => dispatchComposedSend({
-    conversationId, threadId, data, declinePermissionOnSend, attachments, clearAttachments, deliveryMode,
+    conversationId, threadId, data, isNormalDraftHeld, declinePermissionOnSend, attachments, clearAttachments, deliveryMode,
     modeOverride, forceQueue, setCursorPos, setSendError, setShowReceipts,
-  }), [conversationId, threadId, data, declinePermissionOnSend, attachments, clearAttachments, deliveryMode, setCursorPos]);
+  }), [conversationId, threadId, data, isNormalDraftHeld, declinePermissionOnSend, attachments, clearAttachments, deliveryMode, setCursorPos]);
 
   const handleSend = useCallback(() => executeSend(), [executeSend]);
   const handleSendWithMode = useCallback(async (mode: MessageDeliveryMode) => {
@@ -315,23 +334,30 @@ function useComposerSend(params: {
   };
 }
 
-async function dispatchComposedSend(params: {
-  conversationId: string;
-  threadId: string | null;
-  data: ReturnType<typeof useComposerData>;
-  declinePermissionOnSend: boolean;
-  attachments: readonly ImageAttachment[];
-  clearAttachments: () => void;
-  deliveryMode: MessageDeliveryMode;
-  modeOverride?: MessageDeliveryMode;
-  forceQueue?: boolean;
-  setCursorPos: (pos: number) => void;
-  setSendError: (err: string | null) => void;
+type DispatchSendParams = {
+  conversationId: string; threadId: string | null; data: ReturnType<typeof useComposerData>;
+  isNormalDraftHeld: boolean; declinePermissionOnSend: boolean; attachments: readonly ImageAttachment[];
+  clearAttachments: () => void; deliveryMode: MessageDeliveryMode; modeOverride?: MessageDeliveryMode;
+  forceQueue?: boolean; setCursorPos: (pos: number) => void; setSendError: (err: string | null) => void;
   setShowReceipts: (show: boolean) => void;
-}): Promise<void> {
-  const { conversationId, threadId, data, declinePermissionOnSend, attachments, clearAttachments, deliveryMode, modeOverride, forceQueue, setCursorPos, setSendError, setShowReceipts } = params;
+};
+
+async function dispatchComposedSend(params: DispatchSendParams): Promise<void> {
+  const { conversationId, threadId, data, isNormalDraftHeld, declinePermissionOnSend, attachments, clearAttachments, deliveryMode, modeOverride, forceQueue, setCursorPos, setSendError, setShowReceipts } = params;
   if (tryDispatchBtwSlash(data.draft, conversationId, threadId, setCursorPos, setSendError)) return;
   const diffCommentsSnapshot = data.diffComments;
+  if (shouldCaptureComposerSendForAsk({
+    askTicket: data.activePendingAskTicket,
+    isNormalDraftHeld,
+    draftText: data.draft,
+    hasNonTextPayload: attachments.length > 0 || diffCommentsSnapshot.length > 0 || Boolean(data.replyTarget),
+    isEditMode: false,
+  }) && data.activePendingAskTicket) {
+    await submitComposerAskAnswer({
+      ticket: data.activePendingAskTicket, conversationId, threadId, answerText: data.draft, setCursorPos, setSendError,
+    });
+    return;
+  }
   const { effectiveDraft, ticketToDecline } = resolveOutgoingDraftAndPermission(data, declinePermissionOnSend);
   const quotedContent = buildQuotedContent(effectiveDraft, data.replyTarget);
   if (!quotedContent && attachments.length === 0) return;
@@ -340,6 +366,21 @@ async function dispatchComposedSend(params: {
     catch (err) { setSendError(err instanceof Error ? err.message : i18n.t('composer:permissionFeedback.declineError')); return; }
   }
   const effectiveMode: MessageDeliveryMode = forceQueue || data.runningTurns.length === 0 ? 'queue' : (modeOverride ?? deliveryMode);
+  await commitOutgoingMessage({
+    conversationId, threadId, data, effectiveDraft, quotedContent, diffCommentsSnapshot,
+    effectiveMode, attachments, clearAttachments, setCursorPos, setSendError, setShowReceipts,
+  });
+}
+
+async function commitOutgoingMessage(
+  params: Omit<DispatchSendParams, 'isNormalDraftHeld' | 'declinePermissionOnSend' | 'deliveryMode' | 'modeOverride' | 'forceQueue'> & {
+    effectiveDraft: string; quotedContent: string; diffCommentsSnapshot: readonly DiffReviewComment[]; effectiveMode: MessageDeliveryMode;
+  },
+): Promise<void> {
+  const {
+    conversationId, threadId, data, effectiveDraft, quotedContent, diffCommentsSnapshot,
+    effectiveMode, attachments, clearAttachments, setCursorPos, setSendError, setShowReceipts,
+  } = params;
   const rawDraft = data.draft;
   const clientMsgId = createClientMsgId();
   const payload = buildSendMessagePayload(conversationId, threadId, effectiveDraft, data, effectiveMode, attachments, clientMsgId);
@@ -414,12 +455,13 @@ export function useComposerState(options: { conversationId: string; threadId: st
   const [cursorPos, setCursorPos] = useState(0);
   const [deliveryMode, setDeliveryMode] = useState<MessageDeliveryMode>('queue');
   const ime = useImeComposition(data.draft.length, setCursorPos);
-  const imageAttachments = useImageAttachments();
+  const imageAttachments = useImageAttachments(scopeKey);
   useAutoResizeTextarea(textareaRef, data.draft, compact ? 120 : 168);
   useComposerFocusSubscription(scopeKey, textareaRef, setCursorPos);
   const checklist = useChecklistController(data.turns, data.lastDispatches);
   const detectedMentions = useMemo(() => extractFederatedMentionsFromText(data.draft, data.memberPartnerIds), [data.draft, data.memberPartnerIds]);
-  const actions = useComposerSend({ conversationId, threadId, data, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments, deliveryMode, setDeliveryMode, setCursorPos });
+  const typingGuard = useComposerTypingGuard({ scopeKey, draft: data.draft, pendingAskRequestId: data.activePendingAskTicket?.requestId ?? null });
+  const actions = useComposerSend({ conversationId, threadId, data, isNormalDraftHeld: typingGuard.isNormalDraftHeld, attachments: imageAttachments.attachments, clearAttachments: imageAttachments.clearAttachments, deliveryMode, setDeliveryMode, setCursorPos });
   const queueEdit = useComposerQueueEditActions({ scopeKey, draft: data.draft, setCursorPos, setSendError: actions.setSendError });
   const messageEdit = useComposerMessageEditActions({
     scopeKey, conversationId, threadId, draftText: data.draft, messages: data.messages,
@@ -437,19 +479,20 @@ export function useComposerState(options: { conversationId: string; threadId: st
   const { handleSend, handleEscape } = useComposerEditModeHandlers({ queueEdit, messageEdit, fallbackSend: actions.handleSend });
   const handleKeyDown = useImeEnterKeyDown(mentionPicker.handleKeyDown, ime.composingRef, handleSend, handleEscape);
 
+  const clearReplyTarget = useCallback(() => daemonStore.setReplyTarget(conversationId, threadId, null), [conversationId, threadId]);
+  const dismissError = useCallback(() => actions.setSendError(null), [actions.setSendError]);
   return {
     textareaRef, draft: data.draft, cursorPos, replyTarget: data.replyTarget, runningTurns: data.runningTurns,
     diffCommentCount: data.diffComments.length, activePendingPermission: data.activePendingPermission, activePendingPermissionPartnerName: data.activePendingPermissionPartnerName,
-    declinePermissionOnSend: actions.declinePermissionOnSend, setDeclinePermissionOnSend: actions.setDeclinePermissionOnSend,
-    lastDispatches: actions.showReceipts ? data.lastDispatches : EMPTY_DISPATCHES,
+    activePendingStandardPermission: data.activePendingStandardPermission, activePendingStandardPermissionPartnerName: data.activePendingStandardPermissionPartnerName,
+    activePendingAskTicket: data.activePendingAskTicket, activePendingAskPartnerName: data.activePendingAskPartnerName,
+    isAskDraftHeld: typingGuard.isNormalDraftHeld, releaseAskDraftHold: typingGuard.releaseHold, askCaptureActive: Boolean(data.activePendingAskTicket && !typingGuard.isNormalDraftHeld),
+    declinePermissionOnSend: actions.declinePermissionOnSend, setDeclinePermissionOnSend: actions.setDeclinePermissionOnSend, lastDispatches: actions.showReceipts ? data.lastDispatches : EMPTY_DISPATCHES,
     detectedMentions, checklist, mentionPicker, availableSkills: data.availableSkills, mentionCandidates: data.candidates, deliveryMode, setDeliveryMode, imageAttachments,
-    sending: queueEdit.queueEditBusy || Boolean(messageEdit.messageEditTarget?.submitting),
-    sendError: actions.sendError, dismissError: useCallback(() => actions.setSendError(null), [actions.setSendError]), abortingIds: actions.abortingIds,
+    sending: queueEdit.queueEditBusy || Boolean(messageEdit.messageEditTarget?.submitting), sendError: actions.sendError, dismissError, abortingIds: actions.abortingIds,
     queueEditTarget: queueEdit.queueEditTarget, saveQueueEdit: queueEdit.saveQueueEdit, cancelQueueEdit: queueEdit.cancelQueueEdit, pullBackQueueEditToDraft: queueEdit.pullBackQueueEditToDraft,
     messageEditTarget: messageEdit.messageEditTarget, cancelMessageEdit: messageEdit.cancelMessageEdit, submitMessageEdit: messageEdit.submitMessageEdit, abortAndResendMessageEdit: messageEdit.abortAndResendMessageEdit,
-    updateDraft, setCursorPos, clearReplyTarget: useCallback(() => daemonStore.setReplyTarget(conversationId, threadId, null), [conversationId, threadId]),
-    insertMentionTrigger, insertSlashTrigger, handleSend, handleSendWithMode: actions.handleSendWithMode, handleInterruptAndSend: actions.handleInterruptAndSend,
-    handleAbortSession: actions.handleAbortSession, handleAbortAllRunning: actions.handleAbortAllRunning, handleKeyDown,
-    handleCompositionStart: ime.handleCompositionStart, handleCompositionEnd: ime.handleCompositionEnd,
+    updateDraft, setCursorPos, clearReplyTarget, insertMentionTrigger, insertSlashTrigger, handleSend, handleSendWithMode: actions.handleSendWithMode, handleInterruptAndSend: actions.handleInterruptAndSend,
+    handleAbortSession: actions.handleAbortSession, handleAbortAllRunning: actions.handleAbortAllRunning, handleKeyDown, handleCompositionStart: ime.handleCompositionStart, handleCompositionEnd: ime.handleCompositionEnd,
   };
 }

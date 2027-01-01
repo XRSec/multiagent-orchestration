@@ -11,9 +11,10 @@ import path from 'node:path';
 import type { DispatchDeliveryMode, DispatchJobInput } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
 import { normalizeDispatchThreadId, normalizeLeasePaths, type DispatchJobStore } from '../blackboard/dispatch-job-store.ts';
-import type { ConversationRecord } from '../contracts.ts';
+import type { ConversationRecord, GroupAutonomyPolicy } from '../contracts.ts';
 import type { DispatchJobRecord } from '../contracts-dispatch.ts';
 import { escapeXmlAttr, truncateSummary } from './dispatch-queue-helpers.ts';
+import { buildWaveSettledLeadGuidance } from './group-autonomy-charter.ts';
 import type { DispatchScopeInput } from './scope-turn-handler.ts';
 
 export const DEFAULT_MAX_CONCURRENT_DISPATCH_JOBS = 4;
@@ -28,6 +29,7 @@ export interface ResolveSettlementWakeInput {
   readonly scopeJobs: readonly DispatchJobRecord[];
   readonly convJobs: readonly DispatchJobRecord[];
   readonly touchedFilesByJobId: ReadonlyMap<string, readonly string[]>;
+  readonly autonomyPolicy?: GroupAutonomyPolicy;
 }
 
 export interface SettlementWakeAction {
@@ -154,6 +156,7 @@ export function buildWaveSettledWakePrompt(
   waveId: string,
   waveJobs: readonly DispatchJobRecord[],
   touchedFilesByJobId: ReadonlyMap<string, readonly string[]>,
+  autonomyPolicy: GroupAutonomyPolicy = 'autonomous_tactical',
 ): string {
   const completed = waveJobs.filter((j) => j.status === 'completed').length;
   const failed = waveJobs.filter((j) => j.status === 'failed').length;
@@ -168,6 +171,7 @@ export function buildWaveSettledWakePrompt(
       `- jobId=${job.id} affairKey=${job.affairKey ?? 'none'} target=${job.targetPartnerId} status=${job.status} touchedFiles=${files.length > 0 ? files.join(',') : 'none'}${detail ? ` summary=${detail}` : ''}`,
     );
   }
+  lines.push(`Guidance: ${buildWaveSettledLeadGuidance(autonomyPolicy)}`);
   lines.push('</dispatch_wave_settled>');
   return lines.join('\n');
 }
@@ -207,7 +211,12 @@ export function resolveSettlementWakeAction(input: ResolveSettlementWakeInput): 
     if (settled.waveId) {
       return {
         shouldWake: true,
-        promptText: buildWaveSettledWakePrompt(settled.waveId, scopedWaveJobs, touchedFilesByJobId),
+        promptText: buildWaveSettledWakePrompt(
+          settled.waveId,
+          scopedWaveJobs,
+          touchedFilesByJobId,
+          input.autonomyPolicy ?? 'autonomous_tactical',
+        ),
         clearWaveJobIds: scopedWaveJobs.map((j) => j.id),
       };
     }

@@ -10,7 +10,7 @@ import type { AgyAccountPlan, AgyModelWeights, AgyPoolStrategy } from './agyAcco
 export * from './agyApiProviders.ts';
 export * from './agyAccounts.ts';
 
-export const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const EFFORT_LEVELS = ['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 export const PERMISSION_MODES = ['default', 'accept-edits', 'auto', 'bypass'] as const;
@@ -127,6 +127,7 @@ export interface CatalogModelEntry {
   readonly effortLevels: readonly EffortLevel[];
   readonly defaultEffort?: EffortLevel;
   readonly supportsUltracode: boolean;
+  readonly supportsFastMode?: boolean;
   readonly available: boolean;
   readonly enabled?: boolean;
 }
@@ -142,6 +143,7 @@ export interface ConversationRuntimeConfig {
   readonly modelOverride?: string | null;
   readonly effortLevel?: EffortLevel | null;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly permissionMode?: PermissionMode | null;
   readonly agentMode?: ConversationAgentMode;
   readonly harness?: 'agy' | 'claude-code';
@@ -151,6 +153,7 @@ export interface UpdateConversationRuntimeConfigInput {
   readonly modelOverride?: string | null;
   readonly effortLevel?: EffortLevel | null;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly permissionMode?: PermissionMode | null;
   readonly agentMode?: ConversationAgentMode;
   readonly harness?: 'agy' | 'claude-code';
@@ -173,12 +176,14 @@ export function readConversationRuntime(conv: {
   readonly modelOverride?: string | null;
   readonly effortLevel?: EffortLevel | null;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly permissionMode?: PermissionMode | null;
   readonly agentMode?: ConversationAgentMode;
 }): {
   readonly modelOverride: string | null;
   readonly effortLevel: EffortLevel | null;
   readonly ultracode: boolean;
+  readonly fastMode: boolean;
   readonly permissionMode: PermissionMode | null;
   readonly agentMode?: ConversationAgentMode;
   readonly harness?: 'agy' | 'claude-code';
@@ -189,6 +194,7 @@ export function readConversationRuntime(conv: {
     modelOverride: pickRuntimeValue(rc?.modelOverride, conv.modelOverride, null),
     effortLevel: pickRuntimeValue(rc?.effortLevel, conv.effortLevel, null),
     ultracode: Boolean(pickRuntimeValue(rc?.ultracode, conv.ultracode, false)),
+    fastMode: Boolean(pickRuntimeValue(rc?.fastMode, conv.fastMode, false)),
     permissionMode: pickRuntimeValue(rc?.permissionMode, conv.permissionMode, null),
     ...(agentMode !== undefined ? { agentMode } : {}),
     ...(rc?.harness !== undefined ? { harness: rc.harness } : {}),

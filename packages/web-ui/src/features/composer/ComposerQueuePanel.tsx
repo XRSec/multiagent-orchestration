@@ -141,7 +141,6 @@ function QueueItemBody(p: {
   isGroupChat: boolean;
   partnerLabel: string;
   view: ReturnType<typeof resolveQueueItemBodyView>;
-  onToggleExpand: () => void;
 }) {
   const { view } = p;
   return (
@@ -154,7 +153,6 @@ function QueueItemBody(p: {
       ) : null}
       {p.item.deliveryMode === 'steer' ? <Badge tone="thinking" size="xs" mono>Steer</Badge> : null}
       <span className={view.previewClass} title={p.item.text} data-testid="queue-item-preview">{view.previewText}</span>
-      {view.expandable ? <QueueItemExpandToggle expanded={view.showFull} onToggle={p.onToggleExpand} /> : null}
     </div>
   );
 }
@@ -175,27 +173,29 @@ function QueueItemRow(p: QueueItemRowProps) {
           isGroupChat={p.isGroupChat}
           partnerLabel={partnerLabel}
           view={view}
-          onToggleExpand={() => setExpanded((prev) => !prev)}
         />
-        {p.isEditing ? (
-          <div className="mbot-queue-item__editing-controls">
-            <span className="mbot-queue-item__editing-pill">{t('composer:queuePanel.editingPill')}</span>
-            <Button variant="ghost" size="xs" disabled={p.isBusy} title={t('composer:queuePanel.cancelEditTitle')} onClick={p.onCancelEdit}>
-              {t('common:cancel')}
-            </Button>
-          </div>
-        ) : (
-          <QueueItemRowActions
-            busy={p.isBusy}
-            canMoveUp={bounds.canMoveUp}
-            canMoveDown={bounds.canMoveDown}
-            onPromote={() => p.onPromote(p.item)}
-            onMoveUp={() => p.onMove(p.item, 'up')}
-            onMoveDown={() => p.onMove(p.item, 'down')}
-            onStartEdit={() => p.onStartEdit(p.item)}
-            onDelete={() => p.onDelete(p.item)}
-          />
-        )}
+        <div className="mbot-queue-item__controls">
+          {view.expandable ? <QueueItemExpandToggle expanded={view.showFull} onToggle={() => setExpanded((prev) => !prev)} /> : null}
+          {p.isEditing ? (
+            <div className="mbot-queue-item__editing-controls">
+              <span className="mbot-queue-item__editing-pill">{t('composer:queuePanel.editingPill')}</span>
+              <Button variant="ghost" size="xs" disabled={p.isBusy} title={t('composer:queuePanel.cancelEditTitle')} onClick={p.onCancelEdit}>
+                {t('common:cancel')}
+              </Button>
+            </div>
+          ) : (
+            <QueueItemRowActions
+              busy={p.isBusy}
+              canMoveUp={bounds.canMoveUp}
+              canMoveDown={bounds.canMoveDown}
+              onPromote={() => p.onPromote(p.item)}
+              onMoveUp={() => p.onMove(p.item, 'up')}
+              onMoveDown={() => p.onMove(p.item, 'down')}
+              onStartEdit={() => p.onStartEdit(p.item)}
+              onDelete={() => p.onDelete(p.item)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -298,24 +298,23 @@ function QueueDockHeader({
   const { t } = useTranslation('composer');
   return (
     <>
-      <div className="mbot-queue-header">
-        <div className="mbot-queue-summary">
+      <button
+        type="button"
+        className="mbot-queue-header"
+        data-testid="queue-header-toggle"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? t('queuePanel.expandQueueAria') : t('queuePanel.collapseQueueAria')}
+        title={collapsed ? t('queuePanel.expandQueueAria') : t('queuePanel.collapseQueueAria')}
+        onClick={onToggleCollapsed}
+      >
+        <span className="mbot-queue-summary">
           <span className="mbot-queue-dot" aria-hidden="true" />
           <span className="mbot-queue-summary__text">{t('queuePanel.summary', { count })}</span>
-        </div>
-        <Button
-          variant="ghost"
-          size="xs"
-          iconOnly
-          className="mbot-queue-toggle"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? t('queuePanel.expandQueueAria') : t('queuePanel.collapseQueueAria')}
-          title={collapsed ? t('queuePanel.expandQueueAria') : t('queuePanel.collapseQueueAria')}
-          onClick={onToggleCollapsed}
-        >
-          {collapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-        </Button>
-      </div>
+        </span>
+        <span className={collapsed ? 'mbot-queue-toggle mbot-queue-toggle--collapsed' : 'mbot-queue-toggle'} aria-hidden="true">
+          <ChevronDown size={13} />
+        </span>
+      </button>
       {error ? (
         <div className="mbot-queue-error" role="alert">
           <span>{error}</span>
@@ -348,27 +347,33 @@ export function ComposerQueuePanel({ conversationId, threadId = null, compact = 
   return (
     <section className={dockClass} aria-label={t('queuePanel.sectionAria')} data-testid="composer-queue-panel">
       <QueueDockHeader count={items.length} collapsed={ctrl.collapsed} error={ctrl.error} onToggleCollapsed={ctrl.toggleCollapsed} onClearError={ctrl.clearError} />
-      {!ctrl.collapsed ? (
-        <div className="mbot-queue-list" role="list" aria-label={t('queuePanel.listAria')}>
-          {items.map((item, index) => (
-            <QueueItemRow
-              key={`${item.recipientId}:${item.messageId}`}
-              index={index}
-              item={item}
-              allItems={items}
-              isGroupChat={conversation?.kind === 'group'}
-              partners={partners}
-              isEditing={ctrl.editingId === item.messageId}
-              isBusy={ctrl.busyId === item.messageId}
-              onStartEdit={ctrl.startEdit}
-              onCancelEdit={ctrl.cancelEdit}
-              onPromote={ctrl.handlePromote}
-              onMove={ctrl.handleMove}
-              onDelete={ctrl.handleDelete}
-            />
-          ))}
+      <div
+        className={ctrl.collapsed ? 'mbot-queue-body mbot-queue-body--collapsed' : 'mbot-queue-body'}
+        aria-hidden={ctrl.collapsed || undefined}
+        inert={ctrl.collapsed || undefined}
+      >
+        <div className="mbot-queue-body__inner">
+          <div className="mbot-queue-list" role="list" aria-label={t('queuePanel.listAria')}>
+            {items.map((item, index) => (
+              <QueueItemRow
+                key={`${item.recipientId}:${item.messageId}`}
+                index={index}
+                item={item}
+                allItems={items}
+                isGroupChat={conversation?.kind === 'group'}
+                partners={partners}
+                isEditing={ctrl.editingId === item.messageId}
+                isBusy={ctrl.busyId === item.messageId}
+                onStartEdit={ctrl.startEdit}
+                onCancelEdit={ctrl.cancelEdit}
+                onPromote={ctrl.handlePromote}
+                onMove={ctrl.handleMove}
+                onDelete={ctrl.handleDelete}
+              />
+            ))}
+          </div>
         </div>
-      ) : null}
+      </div>
     </section>
   );
 }

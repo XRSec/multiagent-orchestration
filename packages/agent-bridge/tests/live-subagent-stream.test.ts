@@ -437,3 +437,91 @@ test('binds dispatch receipt conversationId, keeps running, and settles to faile
   await handle.close();
 });
 
+test('Claude Code emits immediate tool_call on stream content_block_start and enriches via tool_call_update without duplication', async () => {
+  const mock = createMockClaudeFactory();
+  const handle = await new ClaudeCodeHarnessAdapter({ transportFactory: mock.factory }).openSession({
+    sessionId: 's-claude-early-tool',
+    artifact: makeArtifact('claude-code'),
+    cwd: '/tmp',
+  });
+  const events: NormalizedTurnEvent[] = [];
+  handle.subscribe((ev) => events.push(ev));
+
+  const p = handle.sendPrompt({ turnId: 'turn-early-1', text: 'Edit files and delegate' });
+  await new Promise((r) => setTimeout(r, 5));
+
+  mock.emitFrame({ type: 'system', subtype: 'init', session_id: 'claude-early-ext' });
+
+  // 1. Root Edit tool starts streaming via content_block_start BEFORE assistant frame completes.
+  mock.emitFrame({
+    type: 'stream_event',
+    event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tu_edit_1', name: 'Edit', input: {} } },
+  });
+  const firstEditEvent = events.find((e) => e.kind === 'tool_call' && e.call.toolCallId === 'tu_edit_1');
+  assert.ok(firstEditEvent && firstEditEvent.kind === 'tool_call');
+  assert.equal(firstEditEvent.call.status, 'running');
+  assert.equal(firstEditEvent.call.toolName, 'Edit');
+  assert.deepEqual(firstEditEvent.call.arguments, {});
+
+  // 2. Complete assistant frame arrives later with full file_path -> emits tool_call_update, NOT duplicate tool_call.
+  mock.emitFrame({
+    type: 'assistant',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'tu_edit_1', name: 'Edit', input: { file_path: '/repo/a.ts', old_string: 'x', new_string: 'y' } }],
+    },
+  });
+  assert.equal(events.filter((e) => e.kind === 'tool_call' && e.call.toolCallId === 'tu_edit_1').length, 1);
+  const editUpdates = events.filter(
+    (e): e is Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }> => e.kind === 'tool_call_update' && e.call.toolCallId === 'tu_edit_1',
+  );
+  assert.equal(editUpdates.length, 1);
+  assert.equal(editUpdates[0]?.call.arguments.file_path, '/repo/a.ts');
+
+  // 3. Root Agent subagent starts via content_block_start, gets enriched on assistant, and child tool starts via content_block_start.
+  mock.emitFrame({
+    type: 'stream_event',
+    event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu_agent_1', name: 'Agent', input: {} } },
+  });
+  mock.emitFrame({
+    type: 'assistant',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'tu_agent_1', name: 'Agent', input: { subagent_type: 'lo-scout', description: 'Check status' } }],
+    },
+  });
+  mock.emitFrame({
+    type: 'stream_event',
+    parent_tool_use_id: 'tu_agent_1',
+    event: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tu_child_bash', name: 'Bash', input: {} } },
+  });
+  mock.emitFrame({
+    type: 'assistant',
+    parent_tool_use_id: 'tu_agent_1',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'tu_child_bash', name: 'Bash', input: { command: 'rg -n foo', description: 'Search foo usages' } }],
+    },
+  });
+  // 4. tool_progress for an unseen root tool_use_id surfaces it immediately without waiting for assistant.
+  mock.emitFrame({ type: 'tool_progress', tool_use_id: 'tu_prog_1', tool_name: 'Bash', elapsed_time_seconds: 2.1 });
+
+  const agentSnapshots = events.filter(
+    (e): e is Extract<NormalizedTurnEvent, { kind: 'tool_call_update' }> => e.kind === 'tool_call_update' && e.call.toolCallId === 'tu_agent_1',
+  );
+  const latestAgent = agentSnapshots.at(-1)?.call;
+  assert.equal(latestAgent?.subagent?.subagentType, 'lo-scout');
+  assert.equal(latestAgent?.subagent?.description, 'Check status');
+  assert.equal(latestAgent?.subagent?.toolCalls?.length, 1, 'child tool must not duplicate across content_block_start + assistant');
+  assert.equal(latestAgent?.subagent?.toolCalls?.[0]?.arguments.command, 'rg -n foo');
+  assert.equal(latestAgent?.subagent?.toolCalls?.[0]?.summary, 'Search foo usages');
+
+  const progCall = events.find((e) => e.kind === 'tool_call' && e.call.toolCallId === 'tu_prog_1');
+  assert.ok(progCall && progCall.kind === 'tool_call');
+  assert.equal(progCall.call.status, 'running');
+
+  mock.emitFrame({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await p;
+  await handle.close();
+});
+

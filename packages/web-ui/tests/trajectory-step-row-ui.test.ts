@@ -24,21 +24,24 @@ function readCssRule(css: string, selectorRe: RegExp): string {
   return match[1];
 }
 
-test('StepCallRow deduplicates file target names, avoids nested buttons, and preserves plain detail.label title', () => {
+test('StepCallRow deduplicates file target names, avoids nested buttons, and preserves data-tool-name & StepFileIcon', () => {
   const treeSrc = readSrc('features/chat/TrajectoryTree.tsx');
+  const iconSrc = readSrc('features/chat/StepFileIcon.tsx');
 
   const fileTargetMatches = treeSrc.match(/extractToolCallFileTarget\(/g) ?? [];
   assert.equal(fileTargetMatches.length, 1, 'StepCallRow should compute extractToolCallFileTarget(call) once');
 
-  assert.match(treeSrc, /function resolveStepVerbLabel\(detail: StepCallDetail\): string/);
-  assert.match(treeSrc, /detail\.mcpLabel \?\? \(detail\.call\.toolName \|\| detail\.call\.canonicalName\)/);
-  assert.match(treeSrc, /<span className="mbot-step-row__name mbot-step-row__name--verb" title=\{verbLabel\}>\{verbLabel\}<\/span>/);
-  assert.match(treeSrc, /<StepFilePill target=\{fileTarget\} label=\{pillLabel\} conversationId=\{conversationId\} \/>/);
-  assert.match(treeSrc, /<span className="mbot-step-row__name" title=\{detail\.label\}>\{detail\.label\}<\/span>/);
+  assert.match(iconSrc, /export function resolveStepVerbLabel\(/);
+  assert.match(iconSrc, /export function formatNonFileStepLabel\(/);
+  assert.match(treeSrc, /<span className="mbot-step-row__name mbot-step-row__name--verb" title=\{rawToolName\}>\{verbLabel\}<\/span>/);
+  assert.match(treeSrc, /<StepFilePill target=\{fileTarget\} label=\{pillLabel\} lineRange=\{lineRange\} conversationId=\{conversationId\} \/>/);
+  assert.match(treeSrc, /<span className="mbot-step-row__name" title=\{detail\.label\}>\{displayLabel\}<\/span>/);
 
   const pillMatch = treeSrc.match(/function StepFilePill[\s\S]*?\n\}\n/);
   assert.ok(pillMatch, 'StepFilePill function must exist');
+  assert.match(pillMatch[0], /<StepFileIcon filePath=\{target\.filePath\} \/>/);
   assert.match(pillMatch[0], /<span className="mbot-step-file-pill__text">\{label\}<\/span>/);
+  assert.match(pillMatch[0], /mbot-step-file-pill__lines/);
 
   const fileHeadMatch = treeSrc.match(/function StepFileHead[\s\S]*?\n\}\n/);
   assert.ok(fileHeadMatch, 'StepFileHead function must exist');
@@ -47,7 +50,7 @@ test('StepCallRow deduplicates file target names, avoids nested buttons, and pre
   assert.ok(triggerBtnCloseIdx !== -1 && pillIdx > triggerBtnCloseIdx, 'StepFilePill must be a sibling after closing trigger </button>');
 });
 
-test('stepFilePill.css provides inner block ellipsis span and fileViewer.css removes duplicate pill rules', () => {
+test('stepFilePill.css provides borderless AGY pill, inner block ellipsis span, and line-range styling', () => {
   const pillCss = readSrc('features/chat/stepFilePill.css');
   const viewerCss = readSrc('features/file-viewer/fileViewer.css');
   const trajectoryCss = readSrc('features/chat/trajectory.css');
@@ -60,6 +63,8 @@ test('stepFilePill.css provides inner block ellipsis span and fileViewer.css rem
   assert.match(pillRule, /min-width:\s*0;/);
   assert.match(pillRule, /overflow:\s*hidden;/);
   assert.match(pillRule, /padding:\s*1px 8px;/);
+  assert.match(pillRule, /border:\s*none;/);
+  assert.match(pillRule, /background:\s*transparent;/);
 
   const textRule = readCssRule(pillCss, /\.mbot-step-file-pill__text/);
   assert.match(textRule, /display:\s*block;/);
@@ -67,6 +72,9 @@ test('stepFilePill.css provides inner block ellipsis span and fileViewer.css rem
   assert.match(textRule, /overflow:\s*hidden;/);
   assert.match(textRule, /text-overflow:\s*ellipsis;/);
   assert.match(textRule, /white-space:\s*nowrap;/);
+
+  const linesRule = readCssRule(pillCss, /\.mbot-step-file-pill__lines/);
+  assert.match(linesRule, /flex-shrink:\s*0;/);
 });
 
 test('trajectory.css enforces single-line step rows, right-pinned controls, and inline-code box-decoration-break', () => {

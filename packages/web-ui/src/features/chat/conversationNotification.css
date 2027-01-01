@@ -139,3 +139,54 @@
     width: auto;
   }
 }
+
+.mbot-dm-notif-dot[data-level='muted'] {
+  background-color: var(--text-tertiary);
+}
+
+.mbot-dm-notif-status {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mbot-dm-notif-settings {
+  display: block;
+  margin: 8px 0 0 auto;
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .mbot-dm-notif-popover[data-mobile='true'] {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    top: calc(var(--content-header-h) + env(safe-area-inset-top, 0px) + 6px);
+    width: auto;
+    box-sizing: border-box;
+    max-height: calc(100dvh - var(--content-header-h) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .mbot-header-more-menu:has([data-testid='more-menu-dm-notifications']) {
+    width: max-content;
+    max-width: calc(100vw - 64px);
+    max-height: calc(100dvh - var(--content-header-h) - env(safe-area-inset-top, 0px) - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}

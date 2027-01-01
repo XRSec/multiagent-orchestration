@@ -6,7 +6,6 @@
  */
 import type {
   BrokerHealthSnapshot as BaseBrokerHealthSnapshot,
-  SubagentPaneEntry as BaseSubagentPaneEntry,
   SubagentTrajectory,
 } from './trajectory.ts';
 import type {
@@ -14,7 +13,7 @@ import type {
   ConversationRuntimeConfig, EffortLevel, PermissionMode,
 } from './engines.ts';
 import type { PartnerSourceOrigin, PassiveModelsConfig } from './settings.ts';
-import type { BlackboardDigestRecord, ConversationMeta, PartnerSkillGrant } from './phase7.ts';
+import type { ConversationMeta, PartnerSkillGrant } from './phase7.ts';
 import type { ManagedHarnessRunRecord } from './managedHarness.ts';
 import type { MessagesRewoundStreamPayload, QueueUpdatedStreamPayload } from './historyActions.ts';
 import type { WorkflowUpdatedStreamPayload } from './workflow.ts';
@@ -49,6 +48,7 @@ export * from './t46.ts';
 export * from './plugins.ts';
 export * from './notifications.ts';
 export * from './media.ts';
+export * from './companion.ts';
 
 export const HARNESS_IDS = ['agy', 'claude-code'] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
@@ -110,6 +110,7 @@ export interface RegisteredPartnerRecord {
   defaultModel?: string | null;
   defaultEffort?: EffortLevel | null;
   ultracode?: boolean;
+  fastMode?: boolean;
   fallbackModels?: string[];
   defaultPermissionMode?: PermissionMode;
   passiveModels?: PassiveModelsConfig | null;
@@ -117,6 +118,7 @@ export interface RegisteredPartnerRecord {
   delegatesTo?: readonly string[];
   readonly mbotControlEnabled?: boolean;
   readonly guideOnly?: boolean;
+  readonly internalOnly?: boolean;
   readonly avatar?: string | null;
   readonly avatarColor?: AvatarHue | null;
 }
@@ -149,6 +151,7 @@ export interface ConversationRecord {
   modelOverride?: string | null;
   effortLevel?: EffortLevel | null;
   ultracode?: boolean;
+  fastMode?: boolean;
   permissionMode?: PermissionMode | null;
 }
 
@@ -156,6 +159,18 @@ export interface PermissionOption {
   optionId: string;
   name: string;
   kind?: string;
+}
+
+export interface ResolvedAskQuestionItem {
+  readonly question: string; readonly header?: string;
+  readonly options?: ReadonlyArray<{ readonly label: string; readonly description?: string }>; readonly multiSelect?: boolean;
+}
+
+export interface ResolvedAskAnswerRecord {
+  readonly requestId: string; readonly toolName: string; readonly summary?: string;
+  readonly questions?: readonly ResolvedAskQuestionItem[]; readonly answers?: Readonly<Record<string, string>>;
+  readonly customText?: string; readonly selectedOptionId?: string;
+  readonly status: 'selected' | 'cancelled'; readonly resolvedAt: string;
 }
 
 export interface PermissionTicketRecord {
@@ -170,6 +185,8 @@ export interface PermissionTicketRecord {
   questions?: Array<{ question: string; header?: string; options: Array<{ label: string; description?: string }>; multiSelect?: boolean }>;
   status: 'pending' | 'selected' | 'cancelled';
   selectedOptionId?: string;
+  answers?: Record<string, string>;
+  customText?: string;
   createdAt: string;
   resolvedAt?: string;
 }
@@ -232,6 +249,7 @@ export interface NormalizedToolCall {
   kind: 'mcp' | 'native';
   serverName?: string;
   toolName: string;
+  summary?: string;
   arguments: Record<string, unknown>;
   status: 'pending' | 'running' | 'completed' | 'failed';
   output?: unknown;
@@ -372,6 +390,7 @@ export interface CreateConversationInput {
   modelOverride?: string | null;
   effortLevel?: EffortLevel | null;
   ultracode?: boolean;
+  fastMode?: boolean;
   permissionMode?: PermissionMode | null;
   meta?: Record<string, unknown>;
 }
@@ -405,6 +424,7 @@ export interface PostConversationMessageInput {
   modelOverride?: string | null;
   effortLevel?: EffortLevel | null;
   ultracode?: boolean;
+  fastMode?: boolean;
   harness?: HarnessId;
   attachments?: readonly ImageAttachment[];
 }
@@ -447,6 +467,7 @@ export interface ActivePartnerTurn {
   toolCalls: Record<string, NormalizedToolCall>;
   toolCallOrder: string[];
   segments?: TurnTrajectorySegment[];
+  snapshotSeq?: number; lastEventSeq?: number;
   errorMessage?: string;
   stopReason?: string;
   startedAt: string;
@@ -476,22 +497,4 @@ export interface MessageTrajectoryRef {
   epochNo?: number;
   cwd?: string;
   agyAccountId?: string;
-}
-
-export type SubagentPaneKind = 'subagent' | 'managed' | 'companion';
-export interface SubagentPaneEntry extends BaseSubagentPaneEntry {
-  readonly kind?: SubagentPaneKind;
-  readonly toolCallId?: string;
-}
-export interface ConversationCompanionSessionInfo {
-  readonly daemonSessionId: string | null; readonly externalSessionId: string | null; readonly harness: HarnessId | null;
-  readonly model: string | null; readonly cumulativeTokens: number; readonly tokenWatermark: number; readonly updatedAt: string | null;
-}
-export interface ConversationCompanionEntry {
-  readonly entrySeq: number; readonly actorId: string; readonly summary: string; readonly fact: string | null;
-  readonly inferredIntent: string | null; readonly touchedFiles: readonly string[]; readonly rawBytes: number; readonly createdAt: string;
-}
-export interface ConversationCompanionSnapshot {
-  readonly conversationId: string; readonly active: boolean; readonly session: ConversationCompanionSessionInfo;
-  readonly entries: readonly ConversationCompanionEntry[]; readonly activeDigests: readonly BlackboardDigestRecord[];
 }

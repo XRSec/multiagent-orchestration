@@ -425,7 +425,7 @@ export function filterSlashCommands(commands: readonly SlashCommandItem[], query
 
 /** Resolves effective permission mode from conversation runtime override, lead partner default, or 'default'. */
 export function resolveConversationPermissionMode(
-  conversation: Pick<ConversationRecord, 'runtimeConfig' | 'modelOverride' | 'effortLevel' | 'ultracode' | 'permissionMode' | 'agentMode'> | undefined,
+  conversation: Pick<ConversationRecord, 'runtimeConfig' | 'modelOverride' | 'effortLevel' | 'ultracode' | 'fastMode' | 'permissionMode' | 'agentMode'> | undefined,
   leadPartner?: Pick<RegisteredPartnerRecord, 'defaultPermissionMode'> | undefined,
 ): PermissionMode {
   if (!conversation) return leadPartner?.defaultPermissionMode ?? 'default';
@@ -439,7 +439,7 @@ export function resolveConversationLeadHarness(
 ): HarnessId {
   if (!conversation) return 'agy';
   const rtCfg = readConversationRuntime(conversation);
-  const leadMember = conversation.members[0];
+  const leadMember = conversation.members.find((m) => m.role === 'lead') ?? conversation.members[0];
   const leadPartner = leadMember ? partners.find((p) => p.partnerId === leadMember.partnerId) : undefined;
   return rtCfg.harness ?? leadMember?.harness ?? leadPartner?.defaultHarness ?? 'agy';
 }

@@ -213,14 +213,14 @@ describe('mbot-control codemode tools', () => {
     assert.match(listResp.result.tools[0]?.description ?? '', /mbot_dispatch_conversation/);
 
     const okCall = (await postJsonRpc(`${url}/tok-default`, 'tools/call', {
-      name: 'codemode',
+      name: 'mbot_codemode',
       arguments: { code: 'return await tools.mbot_list_partners();' },
     })) as { result: { isError: boolean; content: Array<{ text: string }> } };
     assert.equal(okCall.result.isError, false);
     assert.match(okCall.result.content[0]?.text ?? '', /research-auditor/);
 
     const deniedCall = (await postJsonRpc(`${url}/tok-custom`, 'tools/call', {
-      name: 'codemode',
+      name: 'mbot_codemode',
       arguments: { code: 'return await tools.mbot_get_settings();' },
     })) as { result: { isError: boolean; content: Array<{ text: string }> } };
     assert.equal(deniedCall.result.isError, true);

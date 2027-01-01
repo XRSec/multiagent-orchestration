@@ -70,7 +70,8 @@ export function formatModelDisplayName(rawId: string): ParsedModelDisplayInfo {
   const withoutFree = isFree ? trimmed.replace(FREE_SUFFIX_ID_RE, '') : trimmed;
   const slashIdx = withoutFree.lastIndexOf('/');
   const bare = (slashIdx >= 0 ? withoutFree.slice(slashIdx + 1) : withoutFree) || withoutFree;
-  const formatted = bare.split(/[-_]+/).filter(Boolean).map(formatModelToken).join(' ');
+  const normalizedBare = bare.replace(/^(claude-(?:opus|sonnet|haiku)-)(\d+)-(\d+)(?=$|[-_:])/i, '$1$2.$3');
+  const formatted = normalizedBare.split(/[-_]+/).filter(Boolean).map(formatModelToken).join(' ');
   return {
     displayName: formatted || trimmed,
     isFree,

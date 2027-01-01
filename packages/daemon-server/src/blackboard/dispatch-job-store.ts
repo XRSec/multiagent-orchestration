@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { resolveDispatchJobInConversation } from './dispatch-job-prefix.ts';
 import type {
   DispatchJobDelivery,
   DispatchJobMode,
@@ -354,6 +355,9 @@ export class DispatchJobStore {
     const row = this.#db.prepare('SELECT * FROM group_dispatch_jobs WHERE id = ?').get(jobId) as SqlRow | undefined;
     return row ? mapJobRow(row) : undefined;
   }
+  resolveJobInConversation(conversationId: string, jobIdOrPrefix: string): DispatchJobRecord {
+    return resolveDispatchJobInConversation(this.#db, mapJobRow, conversationId, jobIdOrPrefix);
+  }
 
   getJobByRunId(runId: string): DispatchJobRecord | undefined {
     const row = this.#db
@@ -379,27 +383,49 @@ export class DispatchJobStore {
     return jobs.filter((job) => normalizeDispatchThreadId(job.threadId) === targetThreadId);
   }
 
+  #hasConversationsTable(): boolean {
+    const row = this.#db
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'conversations'")
+      .get() as { ok?: unknown } | undefined;
+    return Boolean(row?.ok);
+  }
+
   listActiveJobsByCwd(cwd: string): DispatchJobRecord[] {
     const resolvedCwd = path.resolve(cwd);
+    const sql = this.#hasConversationsTable()
+      ? `SELECT j.* FROM group_dispatch_jobs j
+         JOIN conversations c ON c.id = j.conversation_id
+         WHERE j.cwd = ? AND j.status IN ('running', 'waiting_lead_answer') AND c.trashed_at IS NULL
+         ORDER BY j.created_at ASC, j.rowid ASC`
+      : `SELECT * FROM group_dispatch_jobs
+         WHERE cwd = ? AND status IN ('running', 'waiting_lead_answer')
+         ORDER BY created_at ASC, rowid ASC`;
+    const rows = this.#db.prepare(sql).all(resolvedCwd) as SqlRow[];
+    return rows.map(mapJobRow);
+  }
+
+  listNonTerminalJobs(): DispatchJobRecord[] {
     const rows = this.#db
       .prepare(
         `SELECT * FROM group_dispatch_jobs
-         WHERE cwd = ? AND status IN ('running', 'waiting_lead_answer')
+         WHERE status IN ('running', 'queued', 'waiting_lead_answer', 'blocked_by_conflict')
          ORDER BY created_at ASC, rowid ASC`,
       )
-      .all(resolvedCwd) as SqlRow[];
+      .all() as SqlRow[];
     return rows.map(mapJobRow);
   }
 
   listQueuedOrBlockedJobsByCwd(cwd: string): DispatchJobRecord[] {
     const resolvedCwd = path.resolve(cwd);
-    const rows = this.#db
-      .prepare(
-        `SELECT * FROM group_dispatch_jobs
+    const sql = this.#hasConversationsTable()
+      ? `SELECT j.* FROM group_dispatch_jobs j
+         JOIN conversations c ON c.id = j.conversation_id
+         WHERE j.cwd = ? AND j.status IN ('queued', 'blocked_by_conflict') AND c.trashed_at IS NULL
+         ORDER BY j.priority ASC, j.created_at ASC, j.rowid ASC`
+      : `SELECT * FROM group_dispatch_jobs
          WHERE cwd = ? AND status IN ('queued', 'blocked_by_conflict')
-         ORDER BY priority ASC, created_at ASC, rowid ASC`,
-      )
-      .all(resolvedCwd) as SqlRow[];
+         ORDER BY priority ASC, created_at ASC, rowid ASC`;
+    const rows = this.#db.prepare(sql).all(resolvedCwd) as SqlRow[];
     return rows.map(mapJobRow);
   }
 
@@ -459,5 +485,14 @@ export class DispatchJobStore {
        WHERE id = ?`,
     ).run(input.answer, JSON.stringify(grantedPaths), answeredAt, questionId);
     return this.getQuestion(questionId)!;
+  }
+
+  dismissConversationQuestions(conversationId: string): number {
+    const res = this.#db.prepare(
+      `UPDATE group_worker_questions
+       SET status = 'dismissed', answered_at = ?
+       WHERE conversation_id = ? AND status = 'pending'`,
+    ).run(new Date().toISOString(), conversationId);
+    return Number(res.changes ?? 0);
   }
 }

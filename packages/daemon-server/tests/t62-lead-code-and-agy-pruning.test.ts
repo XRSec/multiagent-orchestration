@@ -92,7 +92,7 @@ describe('Track T62 Part B: Static AGY execution partner lead-code & compilation
 
     const expectedTools = [
       'read_file', 'write_file', 'edit_file', 'run_command',
-      'list_dir', 'find_by_name', 'grep_search', 'update_steps',
+      'list_dir', 'find_by_name', 'grep_search', 'update_steps', 'update_focus',
     ];
     assert.deepEqual(manifest.nativeTools, expectedTools);
     assert.equal(manifest.nativeTools.includes('define_subagent'), false);

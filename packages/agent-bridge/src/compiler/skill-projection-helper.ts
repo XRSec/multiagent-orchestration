@@ -198,7 +198,7 @@ export function formatAvailableSkillsIndex(unpinnedSkills: readonly ResolvedSkil
     return '';
   }
   const sorted = [...unpinnedSkills].sort((a, b) => a.name.localeCompare(b.name));
-  const indexLines = ['## Available Skills (load via codemode `tools.load_skill({ id })`)'];
+  const indexLines = ['## Available Skills (load via mbot_codemode `tools.load_skill({ id })`)'];
   for (const skill of sorted) {
     const desc = (skill.description ?? 'No description').replace(/\s+/g, ' ').trim();
     indexLines.push(`${skill.name}: ${desc} [sha256:${skill.contentSha256}]`);

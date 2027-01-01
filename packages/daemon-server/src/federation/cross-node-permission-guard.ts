@@ -55,7 +55,7 @@ const EXPLICIT_MUTATING_NAMES = new Set([
   'multi_replace_file_content', 'notebookedit', 'run_command', 'bash', 'shell', 'exec',
   'command_status', 'send_command_input', 'delete_file', 'remove_file', 'rm', 'mv',
   'mkdir', 'git_commit', 'git_push', 'spawn_harness', 'board_write', 'board_append',
-  'create_file', 'patch_file', 'codemode',
+  'create_file', 'patch_file', 'codemode', 'mbot_codemode',
 ]);
 
 const MUTATING_VERB_RE = /(?:write|edit|patch|delete|remove|exec|shell|bash|command|commit|push|drop|rm|create|replace|append|insert|update|upsert|mutate|kill|spawn|send|post)/i;

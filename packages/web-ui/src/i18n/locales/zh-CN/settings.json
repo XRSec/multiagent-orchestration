@@ -3,6 +3,35 @@
     "title": "通用与运行环境",
     "desc": "管理工作台默认目录、底层引擎、工具权限门禁与侧栏快捷入口。",
     "saveErrorFallback": "保存设置失败。",
+    "appearance": {
+      "ariaLabel": "外观与主题风格",
+      "title": "外观与主题风格",
+      "desc": "实时切换工作台视觉预设与明暗色彩模式，立即生效并保存在本地。",
+      "styleLabel": "主题风格",
+      "styleAriaLabel": "选择主题风格",
+      "styles": {
+        "cindy": {
+          "label": "Cindy 暖象牙",
+          "hint": "柔和温润的暖象牙浅色与中性暗色默认风格。"
+        },
+        "onyx": {
+          "label": "AGY Onyx",
+          "hint": "Antigravity 极简冷灰与深邃黑曜石高对比度预设。"
+        }
+      },
+      "modeLabel": "色彩模式",
+      "modeAriaLabel": "选择色彩模式",
+      "modes": {
+        "light": {
+          "label": "浅色",
+          "hint": "高亮日间阅读表面，适合光线充足环境。"
+        },
+        "dark": {
+          "label": "深色",
+          "hint": "低眩光深色表面，适合夜间与长时专注。"
+        }
+      }
+    },
     "language": {
       "ariaLabel": "界面语言",
       "title": "界面语言",

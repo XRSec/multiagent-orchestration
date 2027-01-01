@@ -323,7 +323,7 @@ test('summarizeExecutionChain produces unified descriptive summary including sub
   assert.equal(sig, 'req-a,req-b');
 });
 
-test('single-layer trajectory folds eliminate redundant wrappers, nest ThinkingFold cleanly, and header removes LiveRunningTasksHeaderTrigger', () => {
+test('single-layer trajectory folds eliminate redundant wrappers, nest ThinkingFold cleanly, and the mobile header alone includes the compact task counter', () => {
   const activeSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/chat/ActiveTurnTrajectory.tsx'), 'utf8');
   const msgTrajSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/chat/MessageTrajectory.tsx'), 'utf8');
   const foldSrc = fs.readFileSync(path.join(WEB_UI_ROOT, 'src/features/chat/trajectoryFold.tsx'), 'utf8');
@@ -341,7 +341,7 @@ test('single-layer trajectory folds eliminate redundant wrappers, nest ThinkingF
   assert.match(msgTrajSrc, /<ExecutionChainFold[\s\S]*?<HistoricalFoldBody/);
   assert.match(foldSrc, /const isOpen = expandedOverride \?\? hasPendingPerm;/);
 
-  assert.equal(headerSrc.includes('LiveRunningTasksHeaderTrigger'), false, 'ConversationHeaderBar must omit LiveRunningTasksHeaderTrigger');
+  assert.match(headerSrc, /h\.isMobile \? <LiveRunningTasksHeaderTrigger [^>]+ compact \/> : null/);
   assert.match(headerSrc, /<ConversationRouteBreadcrumbs conversation=\{conversation\} \/>/);
   assert.match(indicatorSrc, /export function LiveRunningTasksBottomOrb/);
 

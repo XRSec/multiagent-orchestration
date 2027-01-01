@@ -105,13 +105,14 @@ export function getConversationRowTagBadge(conv: ConversationRecord): Conversati
   return getConversationRowTagBadges(conv)[0] ?? null;
 }
 
-function hasRunningAutomationSubagents(convId: string, input: AutomationAttentionInput): boolean {
-  const scopeKey = toScopeKey(convId, null);
+function hasRunningAutomationSubagents(conv: ConversationRecord, input: AutomationAttentionInput): boolean {
+  const scopeKey = toScopeKey(conv.id, null);
   const nodes = collectConversationSubagentTree({
-    conversationId: convId,
+    conversationId: conv.id,
     activeTurns: input.activeTurnsByScope[scopeKey] as Record<string, ActivePartnerTurn> | undefined,
     messages: input.messagesByScope[scopeKey],
-    managedRuns: input.managedHarnessesByConv?.[convId],
+    managedRuns: input.managedHarnessesByConv?.[conv.id],
+    conversation: conv,
     resolvedStatuses: input.resolvedStatuses,
   });
   return hasRunningSubagentNode(nodes);
@@ -133,7 +134,7 @@ export function summarizeAutomationAttention(
       messagesByScope: input.messagesByScope as Record<ScopeKey, ChatMessageRecord[]>,
       lastReadSeqByConv: input.lastReadSeqByConv as Record<string, number>,
     });
-    const hasSubagents = hasRunningAutomationSubagents(conv.id, input);
+    const hasSubagents = hasRunningAutomationSubagents(conv, input);
     if (attention.isThinking || hasSubagents) runningCount += 1;
     awaitingCount += attention.pendingPermissionCount;
     unreadCount += attention.unreadCount;

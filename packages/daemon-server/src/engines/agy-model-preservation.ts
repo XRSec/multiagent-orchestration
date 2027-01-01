@@ -107,7 +107,7 @@ export function resolvePreservedAgyModel(input: ResolvePreservedAgyModelInput): 
   return buildFallbackNoticeResult(availableAlternatives, candidate, matched?.isOrchestrator ?? false, unavailableReason);
 }
 
-const AGY_EFFORT_VARIANT_RE = /-(?:low|medium|high|max|minimal|none)$/i;
+const AGY_EFFORT_VARIANT_RE = /[-:](?:default|none|minimal|low|medium|high|xhigh|max)$/i;
 
 function normalizeBaseAgyModelId(modelId: string): string {
   return modelId.trim().toLowerCase().replace(AGY_EFFORT_VARIANT_RE, '');

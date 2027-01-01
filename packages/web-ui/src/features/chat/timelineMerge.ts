@@ -1,10 +1,14 @@
 /**
  * Purpose: Pure timestamp-ordered timeline merging for persisted messages, interleaved active turn slices, and DM queue deduplication.
  * Context: Consumed by ScopeMessageStream and unit-tested directly under Node >= 22.18 with zero React/DOM dependencies.
- * Exports/Usage: Export MergedTimelineEntry, isMidTurnSteerMessage, filterQueuedDmMessages, and buildMergedTimeline.
+ * Exports/Usage: Export MergedTimelineEntry, isEpochRolloverMessage, isMidTurnSteerMessage, filterQueuedDmMessages, and buildMergedTimeline.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true) and ../../types/index.ts.
  */
-import { formatLocaleTime, i18n } from '../../i18n/index.ts';
+import { i18n } from '../../i18n/index.ts';
+import {
+  formatMessageFullTimestamp,
+  formatMessageTime,
+} from './messageDateFormatting.ts';
 import type {
   ActivePartnerTurn,
   ChatMessageRecord,
@@ -70,10 +74,7 @@ export function isMidTurnSteerMessage(
   );
 }
 
-export function formatMessageTime(iso: string): string {
-  const ts = Date.parse(iso);
-  return Number.isFinite(ts) ? formatLocaleTime(ts, { hour: '2-digit', minute: '2-digit' }) : '';
-}
+export { formatMessageFullTimestamp, formatMessageTime };
 
 export function formatQueuedTimeTooltip(message: ChatMessageRecord): string | undefined {
   const queuedAt = typeof message.meta?.queuedAt === 'string' ? message.meta.queuedAt : undefined;
@@ -127,9 +128,13 @@ export function filterQueuedDmMessages(
   });
 }
 
+export function isEpochRolloverMessage(message: ChatMessageRecord): boolean {
+  return message.senderKind === 'system' && message.meta?.kind === 'epoch_rollover';
+}
+
 function collectTurnBoundaries(messages: readonly ChatMessageRecord[], turnStartedAt: string): string[] {
   const raw = messages
-    .filter((m) => compareTimestamps(m.createdAt, turnStartedAt) > 0)
+    .filter((m) => m.senderKind === 'user' && m.meta?.sourceSynced !== true && compareTimestamps(m.createdAt, turnStartedAt) > 0)
     .map((m) => m.createdAt)
     .sort(compareTimestamps);
   const unique: string[] = [];
@@ -212,6 +217,7 @@ function buildSegmentedSliceEntries(
   turn: ActivePartnerTurn,
   messages: readonly ChatMessageRecord[],
   persistedTexts: ReadonlySet<string>,
+  lastMessageTs: string | null,
 ): MergedTimelineEntry[] {
   const segments = filterDuplicateLiveTextSegments(turn.segments ?? [], persistedTexts);
   if (segments.length === 0) return [];
@@ -221,7 +227,11 @@ function buildSegmentedSliceEntries(
     const hasLaterToolsInTurn = slices
       .slice(sliceIndex + 1)
       .some((later) => later.some((seg) => seg.kind === 'tools'));
-    const timestamp = resolveSegmentTimestamp(sliceSegments[0], turn.startedAt);
+    const segTimestamp = resolveSegmentTimestamp(sliceSegments[0], turn.startedAt);
+    const isUnsteeredTail = boundaries.length === 0 && sliceIndex === slices.length - 1;
+    const timestamp = isUnsteeredTail && lastMessageTs && compareTimestamps(lastMessageTs, segTimestamp) > 0
+      ? lastMessageTs
+      : segTimestamp;
     return {
       kind: 'active_turn_slice',
       key: `turn-${turn.partnerId}-${turn.turnId}-slice-${sliceIndex}`,
@@ -261,7 +271,7 @@ function buildTurnSliceEntries(
       },
     ];
   }
-  return buildSegmentedSliceEntries(turn, messages, persistedTexts);
+  return buildSegmentedSliceEntries(turn, messages, persistedTexts, lastMessageTs);
 }
 
 function compareTimelineItems(a: SortableTimelineItem, b: SortableTimelineItem): number {

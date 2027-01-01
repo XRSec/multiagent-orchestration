@@ -24,6 +24,7 @@ import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { MediaService } from '../media/media-service.ts';
 import { ensureBuiltInPartnerRecord, inferHarnessFromPartnerAlias } from './conversation-runtime-helpers.ts';
 import { canonicalizePartnerId } from './partner-registry.ts';
+import { isPooledSessionIdle } from './scope-session-lifecycle.ts';
 import type { PartnerSessionPool } from './session-pool.ts';
 
 export interface GroupSettingsServiceOptions {
@@ -112,7 +113,7 @@ export class GroupSettingsService implements DaemonGroupSettingsFacade {
     const parsed = parseInput(UpdateGroupMemberInputSchema, input);
     const resolvedId = this.#resolveExistingMemberId(conversationId, partnerId);
     const { conversation, harnessChanged } = this.#memberStore.updateMember(conversationId, resolvedId, parsed);
-    if (harnessChanged) await this.#closeMemberSessionsBestEffort(conversationId, resolvedId);
+    if (harnessChanged) await this.#closeMemberSessionsBestEffort(conversationId, resolvedId, true);
     this.#emitConversationUpserted(conversation);
     return conversation;
   }
@@ -148,7 +149,7 @@ export class GroupSettingsService implements DaemonGroupSettingsFacade {
     if (!partner) {
       throw new GroupSettingsError(404, 'NOT_FOUND', `Partner not found: ${rawPartnerId}`);
     }
-    if (partner.guideOnly === true) {
+    if (partner.guideOnly === true || partner.internalOnly || partner.partnerId === 'memory-curator') {
       throw new GroupSettingsError(
         400,
         'PARTNER_GUIDE_ONLY',
@@ -159,10 +160,10 @@ export class GroupSettingsService implements DaemonGroupSettingsFacade {
     return { partnerId: canonicalId, harness };
   }
 
-  async #closeMemberSessionsBestEffort(conversationId: string, partnerId: string): Promise<void> {
+  async #closeMemberSessionsBestEffort(conversationId: string, partnerId: string, idleOnly = false): Promise<void> {
     const active = this.#sessionPool
       .listConversationSessions(conversationId)
-      .filter((s) => s.partnerId === partnerId);
+      .filter((s) => s.partnerId === partnerId && (!idleOnly || isPooledSessionIdle(s)));
     for (const session of active) {
       try {
         await this.#sessionPool.closeScopeSession(session.scopeKey);

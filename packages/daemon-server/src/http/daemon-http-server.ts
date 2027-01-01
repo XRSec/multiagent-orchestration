@@ -22,7 +22,7 @@ import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import { handleScopedMessagesSearch } from '../db/scoped-message-search.ts';
 import { TrajectoryCacheReader } from '../imports/trajectory-cache-reader.ts';
 import type { ImportSourceRoots } from '../imports/types.ts';
-import { createSseHub, type SseHub } from './sse-hub.ts';
+import { createSseHub, resolveActiveTurnsSnapshot, type SseHub } from './sse-hub.ts';
 import { buildSettingsAndPartnerCrudRoutes, type RouteDef, type RouteHandler, type RouteParams, type RouteRequestContext } from './settings-partner-routes.ts';
 import { buildEnginesModelsAndRuntimeRoutes } from './engines-models-routes.ts';
 import { buildCapabilityRoutes } from './capability-routes.ts';
@@ -42,7 +42,7 @@ import { buildRuntimeControlRoutes } from './runtime-control-routes.ts';
 import { buildUsageAnalyticsRoutes } from './usage-analytics-routes.ts';
 import type { RuntimeUpdateService } from '../orchestrator/runtime-update-service.ts';
 import type { UsageSourceRoots } from '../usage/types.ts';
-import { createStaticUiHandler, type StaticUiHandler } from './static-ui-handler.ts';
+import { createStaticUiHandler, sendCompressedJson, type StaticUiHandler } from './static-ui-handler.ts';
 import { applyCorsHeaders, collectEffectiveAllowedDomains, enforceRemoteAccessAuth, isAllowedBindHost, isAllowedRequestHost, isLoopbackHostHeader, resolveRemoteAccessSettings } from './remote-access-guard.ts';
 import { RemoteAuthSessionStore } from './remote-auth-store.ts';
 import { buildRemoteAuthRoutes } from './remote-auth-routes.ts';
@@ -99,12 +99,10 @@ class HttpError extends Error {
   constructor(status: number, code: string, message: string) { super(message); this.name = 'HttpError'; this.status = status; this.code = code; }
 }
 
+const requestByResponse = new WeakMap<ServerResponse, IncomingMessage>();
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  if (res.headersSent || res.writableEnded) return;
-  const payload = JSON.stringify(body);
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(payload);
+  sendCompressedJson(requestByResponse.get(res), res, status, body);
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
@@ -154,7 +152,7 @@ function parseOptionalIntParam(query: URLSearchParams, key: string, min: number)
 }
 
 const MESSAGE_ERROR_RULES: ReadonlyArray<readonly [RegExp, number, string]> = [
-  [/not found/i, 404, 'NOT_FOUND'], [/conflict|already exists/i, 409, 'CONFLICT'], [/invalid|required|must/i, 400, 'BAD_REQUEST'],
+  [/not found|unknown daemon session/i, 404, 'NOT_FOUND'], [/conflict|already exists|already resolved|closed session/i, 409, 'CONFLICT'], [/invalid|required|must/i, 400, 'BAD_REQUEST'],
 ];
 
 function extractObjectHttpError(err: unknown): HttpError | undefined {
@@ -251,7 +249,7 @@ function buildConversationRoutes(facade: DaemonServiceFacade): RouteDef[] {
     route('GET', '/api/conversations/:id', ({ res }, params) => {
       const conversation = facade.getConversation(params.id);
       if (!conversation) throw new HttpError(404, 'NOT_FOUND', `Conversation not found: ${params.id}`);
-      const activeTurns = typeof facade.listActiveTurns === 'function' ? facade.listActiveTurns(params.id) : [];
+      const activeTurns = resolveActiveTurnsSnapshot(facade, params.id).turns;
       sendJson(res, 200, { ok: true, data: { ...conversation, pendingPermissions: facade.listPendingPermissions(params.id), activeTurns } });
     }),
     route('GET', '/api/conversations/:id/threads', ({ res }, params) => {
@@ -385,6 +383,7 @@ interface RequestDispatchContext {
 const WILDCARD_BIND_HOSTS = new Set(['0.0.0.0', '::']);
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse, ctx: RequestDispatchContext): Promise<void> {
+  requestByResponse.set(res, req);
   const remoteAccess = resolveRemoteAccessSettings(ctx.facade);
   const allowedDomains = collectEffectiveAllowedDomains(remoteAccess);
   const allowPrivateIps = WILDCARD_BIND_HOSTS.has(remoteAccess.bindHost) || WILDCARD_BIND_HOSTS.has(ctx.bindHost);
@@ -435,11 +434,13 @@ async function listenHttpServer(
   return { host, port: address.port, baseUrl: formatBaseUrl(host, address.port) };
 }
 
-async function closeHttpServer(httpServer: ReturnType<typeof createServer>): Promise<void> {
-  httpServer.closeIdleConnections?.();
-  if (!httpServer.listening) return;
+async function closeHttpServer(httpServer: ReturnType<typeof createServer>, forceCloseDelayMs = 150): Promise<void> {
+  if (!httpServer.listening) { httpServer.closeAllConnections?.(); return; }
   await new Promise<void>((resolve, reject) => {
-    httpServer.close((err) => (err ? reject(err) : resolve()));
+    const timer = setTimeout(() => httpServer.closeAllConnections?.(), forceCloseDelayMs);
+    timer.unref?.();
+    httpServer.close((err) => { clearTimeout(timer); if (err) reject(err); else resolve(); });
+    httpServer.closeIdleConnections?.();
   });
 }
 
@@ -466,11 +467,11 @@ export function createDaemonHttpServer(facade: DaemonServiceFacade, options: Dae
     ...buildSettingsAndPartnerCrudRoutes(facade, routeHelpers),
     ...buildEnginesModelsAndRuntimeRoutes(facade, routeHelpers), ...buildCapabilityRoutes(facade, routeHelpers),
     ...buildBlackboardRoutes(facade, routeHelpers), ...buildWorkspaceFileRoutes(facade, routeHelpers),
-    ...buildSubagentSessionRoutes(facade, routeHelpers, { claudeProjectsDir: options.importSourceRoots?.claudeProjectsDir }),
+    ...buildSubagentSessionRoutes(facade, routeHelpers, { claudeProjectsDir: options.importSourceRoots?.claudeProjectsDir, stateDir: resolvedStateDir }),
     ...buildManagedHarnessRoutes(facade, routeHelpers), ...buildHistoryAndQueueRoutes(facade, routeHelpers),
     ...buildConversationRoutes(facade), ...buildSourceSessionRoutes(facade, routeHelpers, trajectoryReader), ...buildTrajectoryRoutes(facade, trajectoryReader),
     ...buildSessionAndHandoffRoutes(facade), ...buildRoutineAndEventRoutes(facade, sseHub),
-    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildMediaRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options.onRestartDaemon, runtimeUpdateService: options.runtimeUpdateService, webUiDistDir: options.webUiDistDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options.usageSourceRoots }), ...buildCallbackRoutes(facade, routeHelpers), ...buildSearchRoutes(facade, routeHelpers), ...terminalAttachment.routes, ...federationAttachment.routes,
+    ...buildImportRoutes(facade), ...buildMbotMcpRoutes(facade, routeHelpers), ...buildWorkflowRoutes(facade, routeHelpers), ...buildDispatchRoutes(facade, routeHelpers), ...buildGroupSettingsRoutes(facade, routeHelpers), ...buildMediaRoutes(facade, routeHelpers), ...buildRuntimeControlRoutes(facade, routeHelpers, { onRestartDaemon: options.onRestartDaemon, runtimeUpdateService: options.runtimeUpdateService, webUiDistDir: options.webUiDistDir, stateDir: resolvedStateDir }), ...buildUsageAnalyticsRoutes(facade, routeHelpers, { roots: options.usageSourceRoots }), ...buildCallbackRoutes(facade, routeHelpers), ...buildSearchRoutes(facade, routeHelpers), ...terminalAttachment.routes, ...federationAttachment.routes,
   ];
   const dispatchCtx: RequestDispatchContext = { bindHost, facade, authStore, routes, staticUiHandler };
   const httpServer = createServer((req, res) => {

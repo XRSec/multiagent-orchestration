@@ -8,7 +8,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { isMbotControlAuthorized } from '@multiagent/agent-bridge';
 import { EffortLevelSchema, HarnessIdSchema } from '@multiagent/agent-bridge/contracts';
-import { NormalizedPermissionModeSchema } from '../contracts-managed-harness.ts';
+import { ManagedHarnessWakePolicySchema, NormalizedPermissionModeSchema } from '../contracts-managed-harness.ts';
 import { projectBlackboardPayload } from '../blackboard/blackboard-projection.ts';
 import {
   ConversationKindSchema, ConversationOriginSchema, DistillModeSchema, ManagedHarnessRunStatusSchema,
@@ -18,6 +18,7 @@ import {
   projectCompactStatusOverview, projectConversationStatus, projectManagedRun,
   resolveConversationIdPrefix, resolveRunIdPrefix,
 } from './mbot-mcp-projection.ts';
+import { normalizeMcpToolArguments } from './mcp-json-args.ts';
 
 export const MBOT_MCP_TOOLS = [
   {
@@ -63,7 +64,8 @@ export const MBOT_MCP_TOOLS = [
         systemPrompt: { type: 'string' }, role: { type: 'string' }, title: { type: 'string' }, cwd: { type: 'string' },
         model: { type: 'string' }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'max'] },
         permissionMode: { type: 'string', enum: ['default', 'accept-edits', 'acceptEdits', 'auto', 'bypass', 'bypassPermissions', 'plan'] },
-        affairKey: { type: 'string' },
+        affairKey: { type: 'string' }, waveId: { type: 'string' },
+        wakePolicy: { type: 'string', enum: ['each', 'on_error_or_wave_idle', 'never'] },
         wait: { type: 'boolean' }, timeoutMs: { type: 'number' }, notifyOnComplete: { type: 'boolean' },
         callback: {
           type: 'object',
@@ -166,6 +168,8 @@ const SpawnHarnessArgsSchema = z.object({
   effort: EffortLevelSchema.optional(),
   permissionMode: NormalizedPermissionModeSchema,
   affairKey: z.string().trim().min(1).optional(),
+  waveId: z.string().trim().min(1).optional(),
+  wakePolicy: ManagedHarnessWakePolicySchema.optional(),
   wait: z.boolean().optional(),
   timeoutMs: z.number().finite().positive().optional(),
   notifyOnComplete: z.boolean().optional(),
@@ -480,7 +484,9 @@ export async function executeMbotMcpTool(
   const executor = Object.hasOwn(MCP_TOOL_EXECUTORS, toolName) ? MCP_TOOL_EXECUTORS[toolName] : undefined;
   if (!executor) return { knownTool: false, errorMessage: `Unknown tool "${toolName}".` };
   try {
-    return { knownTool: true, data: await executor(facade, rawArgs, caller) };
+    const normalizedArgs =
+      rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? normalizeMcpToolArguments(rawArgs) : rawArgs;
+    return { knownTool: true, data: await executor(facade, normalizedArgs, caller) };
   } catch (err) {
     return { knownTool: true, errorMessage: err instanceof Error ? err.message : String(err) };
   }

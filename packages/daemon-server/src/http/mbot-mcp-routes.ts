@@ -9,11 +9,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DaemonServiceFacade } from '../contracts.ts';
 import { readSingleHeader } from './caller-identity.ts';
 import { executeMbotMcpTool, MBOT_MCP_TOOLS } from './mbot-mcp-tools.ts';
+import { normalizeMcpToolArguments, parseJsonWithSafe64BitInts } from './mcp-json-args.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
 
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
 const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
 const MAX_MCP_SESSIONS = 512;
+const MAX_MCP_JSON_BODY_BYTES = 24 * 1024 * 1024;
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -80,7 +82,7 @@ async function handleRpcCallTool(
   params: Record<string, unknown>,
 ): Promise<void> {
   const toolName = typeof params.name === 'string' ? params.name : '';
-  const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+  const args = normalizeMcpToolArguments(params.arguments);
   const clientName = resolveSessionClientName(sessions, req);
   const outcome = await executeMbotMcpTool(facade, toolName, args, { kind: 'mcp', callerId: clientName });
   if (!outcome.knownTool) {
@@ -148,6 +150,29 @@ async function dispatchRpcMethod(
   sendRpcJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } });
 }
 
+async function readSafeMcpJsonBody(
+  req: IncomingMessage,
+  fallbackReadJsonBody: HttpRouteHelpers['readJsonBody'],
+): Promise<unknown> {
+  const isStream =
+    typeof (req as { on?: unknown }).on === 'function' &&
+    typeof (req as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function' &&
+    !('body' in req);
+  if (!isStream) return fallbackReadJsonBody(req);
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+    totalBytes += buf.byteLength;
+    if (totalBytes > MAX_MCP_JSON_BODY_BYTES) {
+      throw new Error('Request body exceeds 24 MiB limit.');
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  return raw.length === 0 ? {} : parseJsonWithSafe64BitInts(raw);
+}
+
 async function handleMcpPost(
   facade: DaemonServiceFacade,
   sessions: Map<string, string>,
@@ -157,7 +182,7 @@ async function handleMcpPost(
 ): Promise<void> {
   let raw: unknown;
   try {
-    raw = await readJsonBody(req);
+    raw = await readSafeMcpJsonBody(req, readJsonBody);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid JSON-RPC payload.';
     sendRpcJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: msg } });

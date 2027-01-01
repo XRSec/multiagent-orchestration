@@ -79,9 +79,11 @@ export function discoverStateDirAntigravityVariantDirs(
 ): void {
   if (!stateDir) return;
   const agyRoot = path.join(stateDir, 'engines', 'antigravity');
-  const homeGemini = path.join(agyRoot, 'home', '.gemini');
-  addDir(path.join(homeGemini, 'antigravity-cli'));
-  addDir(path.join(homeGemini, 'antigravity'));
+  for (const sub of ['api-home', 'home']) {
+    const subGemini = path.join(agyRoot, sub, '.gemini');
+    addDir(path.join(subGemini, 'antigravity-cli'));
+    addDir(path.join(subGemini, 'antigravity'));
+  }
   const accountsDir = path.join(agyRoot, 'accounts');
   try {
     for (const entry of fs.readdirSync(accountsDir, { withFileTypes: true })) {

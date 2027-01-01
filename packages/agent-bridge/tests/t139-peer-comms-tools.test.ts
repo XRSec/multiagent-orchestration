@@ -233,5 +233,12 @@ describe('Track T139 Part A: Codemode Peer Comms & Cross-Domain Tools', () => {
     for (const toolName of names) {
       assert.match(CODEMODE_TOOL_DESCRIPTOR.description, new RegExp(`\\b${toolName}\\b`));
     }
+    assert.match(CODEMODE_TOOL_DESCRIPTOR.description, /DM-first/i);
+    assert.match(CODEMODE_TOOL_DESCRIPTOR.description, /groupMembers.*allPartners.*dmConversationId/);
+    assert.match(CODEMODE_TOOL_DESCRIPTOR.description, /workflow_advance\(\{.*'completed'/);
+    assert.match(CODEMODE_TOOL_DESCRIPTOR.description, /allowed binaries:.*no python3/);
+    const crossSchema = described.tools.find((t) => t.name === 'dispatch_cross_conversation');
+    assert.match(crossSchema?.description ?? '', /DM-first/i);
+    assert.match(crossSchema?.description ?? '', /omit targetConversationId/i);
   });
 });

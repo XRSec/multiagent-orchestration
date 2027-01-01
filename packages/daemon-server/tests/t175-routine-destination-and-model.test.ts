@@ -342,10 +342,13 @@ describe('Track T175 Lane A: Routine 3-mode destinations, FK migration, rebindin
     });
     assert.equal(routine.runMode, 'bound');
 
-    // Trash conversation
+    // Trash conversation (immediately disables bound routine)
     await service.deleteConversation(conv.id, { permanent: false });
-    // Force due in the past
-    service.store.updateRoutine(routine.id, { nextRunAt: '2020-01-01T00:00:00.000Z' });
+    const disabledOnTrash = service.listRoutines().find((r) => r.id === routine.id)!;
+    assert.equal(disabledOnTrash.enabled, false);
+    assert.equal(disabledOnTrash.nextRunAt, undefined);
+    // Re-enable & force due in the past to verify scheduler.tick() bound-missing safety guard
+    service.store.updateRoutine(routine.id, { enabled: true, nextRunAt: '2020-01-01T00:00:00.000Z' });
 
     const events: DaemonStreamEnvelope[] = [];
     const unsub = service.subscribeStream((env) => events.push(env));

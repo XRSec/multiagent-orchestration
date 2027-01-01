@@ -9,6 +9,7 @@ import {
   ForkConversationBodySchema,
   GroupWakeSteerBodySchema,
   MoveQueueMessageBodySchema,
+  QueueEditLeaseBodySchema,
   QueueTargetBodySchema,
   RewindCommitBodySchema,
   RewindPreviewBodySchema,
@@ -129,6 +130,28 @@ async function handleGuardedRewindCommit(
   return runGuardedRestoreForCommit(snapshotService, conv.cwd, snapshot, conversationId, flags, commitData as unknown as Record<string, unknown>);
 }
 
+function buildQueueEditLeaseRoutes(facade: DaemonServiceFacade, helpers: HttpRouteHelpers): RouteDef[] {
+  const { route, sendJson, readJsonBody, parseSchema } = helpers;
+  return [
+    route('POST', '/api/conversations/:id/queue/:messageId/edit-lease', async ({ req, res }, params) => {
+      const body = parseSchema(QueueEditLeaseBodySchema, await readJsonBody(req));
+      const data = facade.acquireQueueEditLease?.(params.id, params.messageId, body) ?? { acquired: false, messageId: params.messageId };
+      sendJson(res, 200, { ok: true, data });
+    }),
+    route('DELETE', '/api/conversations/:id/queue/:messageId/edit-lease', ({ res, url }, params) => {
+      const recipientId = url.searchParams.get('recipientId')?.trim() ?? '';
+      if (!recipientId) {
+        throw Object.assign(new Error('Query parameter "recipientId" is required.'), { status: 400, code: 'BAD_REQUEST' });
+      }
+      const data = facade.releaseQueueEditLease?.(params.id, params.messageId, {
+        recipientId,
+        threadId: parseQueryThreadId(url.searchParams),
+      }) ?? { released: false, messageId: params.messageId };
+      sendJson(res, 200, { ok: true, data });
+    }),
+  ];
+}
+
 function buildQueueRoutes(facade: DaemonServiceFacade, helpers: HttpRouteHelpers): RouteDef[] {
   const { route, sendJson, readJsonBody, parseSchema } = helpers;
   return [
@@ -162,6 +185,7 @@ function buildQueueRoutes(facade: DaemonServiceFacade, helpers: HttpRouteHelpers
       const data = facade.moveConversationQueueItem(params.id, params.messageId, body);
       sendJson(res, 200, { ok: true, data });
     }),
+    ...buildQueueEditLeaseRoutes(facade, helpers),
   ];
 }
 

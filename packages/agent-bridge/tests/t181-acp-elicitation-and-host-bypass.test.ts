@@ -357,17 +357,17 @@ describe('T181-2: ACP elicitation/create parser, gate guard & multi-field encodi
     });
     assert.equal(gate.hasPending, false);
 
-    // Cancel / skip encodes as { action: 'decline' }
+    // Cancel / skip encodes as { action: 'cancel' }
     const skipPromise = gate.handleServerRequest(ACP_FORM_ELICITATION_METHOD, formParams);
     const skipReq = events.filter((e) => e.kind === 'permission_requested').at(-1);
     assert.ok(skipReq && skipReq.kind === 'permission_requested');
     gate.respondPermission({ requestId: skipReq.requestId, cancelled: true });
-    assert.deepEqual(await skipPromise, { action: 'decline' });
+    assert.deepEqual(await skipPromise, { action: 'cancel' });
 
-    // cancelAllPending resolves parked elicitation with { action: 'decline' }
+    // cancelAllPending resolves parked elicitation with { action: 'cancel' }
     const closePromise = gate.handleServerRequest(ACP_FORM_ELICITATION_METHOD, formParams);
     gate.cancelAllPending();
-    assert.deepEqual(await closePromise, { action: 'decline' });
+    assert.deepEqual(await closePromise, { action: 'cancel' });
   });
 });
 

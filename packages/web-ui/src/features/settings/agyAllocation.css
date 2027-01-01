@@ -156,6 +156,15 @@
   border-left: 1px solid color-mix(in srgb, var(--border-subtle) 55%, transparent);
 }
 
+.mbot-agy-alloc-table th[data-bucket='claude'],
+.mbot-agy-alloc-table td[data-bucket='claude'] {
+  border-left: 2px solid color-mix(in srgb, var(--border-strong) 80%, var(--border-subtle));
+}
+
+.mbot-agy-alloc-table thead th[data-bucket='claude'] {
+  background-color: color-mix(in srgb, var(--bg-chip) 38%, var(--bg-surface));
+}
+
 .mbot-agy-alloc-table thead th {
   background-color: color-mix(in srgb, var(--bg-surface) 68%, var(--bg-app));
   border-bottom: 1px solid var(--border-subtle);

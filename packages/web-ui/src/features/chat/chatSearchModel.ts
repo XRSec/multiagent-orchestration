@@ -26,7 +26,8 @@ export interface ChatSearchSummary {
 const EXCLUDED_SHORTCUT_SELECTORS = '.xterm, .mbot-fv-overlay, [data-disable-chat-find="true"]';
 const OVERLAY_BLOCK_SELECTORS =
   '.mbot-cmdk-scrim, .mbot-modal-scrim, .mbot-drawer-scrim, .mbot-file-viewer-scrim, .mbot-slot-picker-popover';
-const MESSAGE_TEXT_ROOT_SELECTORS = '.mbot-msg-bubble .mbot-md, .mbot-msg-error-card__body, .mbot-msg-system-pill';
+const MESSAGE_TEXT_ROOT_SELECTORS =
+  '.mbot-msg-bubble .mbot-md, .mbot-msg-error-card__body, .mbot-msg-system-pill, .mbot-dispatch-card__label, .mbot-dispatch-card__body';
 const HIGHLIGHT_NAME = 'mbot-chat-search';
 const ACTIVE_HIGHLIGHT_NAME = 'mbot-chat-search-active';
 

@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -19,6 +20,7 @@ import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { selectReconciledConversationTasks } from '../../store/runningTasksSelector.ts';
 import { useResolvedSubagentStatuses } from '../../store/subagentResolvedStatusStore.ts';
 import { countActiveBlackboardDigests, toScopeKey } from '../../types/index.ts';
+import { getPendingDeepLinkTarget, subscribeDeepLinkTarget, type ParsedWorkbenchDeepLink } from '../../utils/deepLinks.ts';
 import { GroupBlackboardBody } from '../chat/GroupBlackboardDrawer.tsx';
 import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
 import { BackgroundTasksSection } from './BackgroundTasksSection.tsx';
@@ -219,14 +221,23 @@ function useTerminalToggleShortcut(open: boolean, activeTab: RightSidebarTabId |
   }, [open, activeTab]);
 }
 
-function useAutoOpenThreadTab(activeThreadId: string | null): void {
+function useAutoOpenThreadTab(activeThreadId: string | null, conversationId: string | null): void {
   const prevThreadIdRef = useRef<string | null>(activeThreadId);
+  const pendingTarget = useSyncExternalStore(subscribeDeepLinkTarget, getPendingDeepLinkTarget, getPendingDeepLinkTarget);
+  const lastPendingRef = useRef<ParsedWorkbenchDeepLink | null>(null);
   useEffect(() => {
     if (activeThreadId && activeThreadId !== prevThreadIdRef.current) {
       openRightSidebarTab('thread');
     }
     prevThreadIdRef.current = activeThreadId;
   }, [activeThreadId]);
+  useEffect(() => {
+    if (!pendingTarget || pendingTarget === lastPendingRef.current) return;
+    lastPendingRef.current = pendingTarget;
+    if (conversationId && pendingTarget.convId === conversationId && pendingTarget.threadId) {
+      openRightSidebarTab('thread');
+    }
+  }, [pendingTarget, conversationId]);
 }
 
 function RightSidebarBlackboardPanel({ active, conversationId }: { active: boolean; conversationId: string | null }) {
@@ -256,8 +267,8 @@ function RightSidebarAuxTabs({
   return (
     <>
       {openTabs.includes('blackboard') ? <RightSidebarBlackboardPanel active={activeTab === 'blackboard'} conversationId={conversationId} /> : null}
-      {openTabs.includes('thread') ? (
-        <div className="mbot-rs-tabpanel" style={{ display: activeTab === 'thread' ? 'flex' : 'none' }} data-testid="right-sidebar-panel-thread">
+      {activeTab === 'thread' ? (
+        <div className="mbot-rs-tabpanel" style={{ display: 'flex' }} data-testid="right-sidebar-panel-thread">
           <RightSidebarThreadTab conversationId={conversationId} />
         </div>
       ) : null}
@@ -293,8 +304,8 @@ function RightSidebarTabContent({
 
   return (
     <>
-      {openTabs.includes('files') ? <RightSidebarFilesTab active={activeTab === 'files'} baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} query={searchQuery} /> : null}
-      {openTabs.includes('diff') ? <RightSidebarDiffTab active={activeTab === 'diff'} baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} /> : null}
+      {activeTab === 'files' ? <RightSidebarFilesTab active baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} query={searchQuery} /> : null}
+      {activeTab === 'diff' ? <RightSidebarDiffTab active baseUrl={baseUrl} cwd={cwd} conversationId={conversationId} /> : null}
       {openTabs.includes('tasks') ? <TasksTabPanel active={activeTab === 'tasks'} summary={summary} conversationId={conversationId} baseUrl={baseUrl} /> : null}
       <RightSidebarAuxTabs openTabs={openTabs} activeTab={activeTab} conversationId={conversationId} baseUrl={baseUrl} cwd={cwd} extraDirs={extraDirs} />
     </>
@@ -346,7 +357,7 @@ export function WorkspaceHubPane({ conversationId }: WorkspaceHubPaneProps) {
   const resize = useHubResize(hub.width, asideRef);
   const { activeThreadId, summary, cwd, extraDirs, blackboardActiveCount, isGroupChat } = useConversationHubData(conversationId);
   const [worktreeDrawerOpen, setWorktreeDrawerOpen] = useState(false);
-  useAutoOpenThreadTab(activeThreadId);
+  useAutoOpenThreadTab(activeThreadId, conversationId);
   useTerminalToggleShortcut(hub.open, hub.activeTab);
 
   if (!hub.open) return null;

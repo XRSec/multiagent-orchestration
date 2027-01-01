@@ -54,6 +54,7 @@ function mergeChildToolCall(
   const mergedArgs =
     Object.keys(incoming.arguments).length > 0 ? { ...existing.arguments, ...incoming.arguments } : { ...existing.arguments };
   const output = pickDefined(incoming.output, existing.output);
+  const summary = pickDefined(incoming.summary, existing.summary);
   const serverName = pickDefined(incoming.serverName, existing.serverName);
   const subagent = mergeSubagentTrajectory(existing.subagent, incoming.subagent, depth);
   return {
@@ -64,6 +65,7 @@ function mergeChildToolCall(
     toolName: incoming.toolName || existing.toolName,
     arguments: mergedArgs,
     status: incoming.status,
+    ...(summary !== undefined ? { summary } : {}),
     ...(output !== undefined ? { output } : {}),
     ...(subagent ? { subagent } : {}),
   };
@@ -130,6 +132,7 @@ function mergeToolCall(existing: NormalizedToolCall | undefined, incoming: Norma
     };
   }
   const mergedSubagent = mergeSubagentTrajectory(existing.subagent, incoming.subagent);
+  const summary = pickDefined(incoming.summary, existing.summary);
   return {
     toolCallId: incoming.toolCallId,
     canonicalName: incoming.canonicalName || existing.canonicalName,
@@ -142,6 +145,7 @@ function mergeToolCall(existing: NormalizedToolCall | undefined, incoming: Norma
     toolName: incoming.toolName || existing.toolName,
     arguments: Object.keys(incoming.arguments).length > 0 ? { ...existing.arguments, ...incoming.arguments } : existing.arguments,
     status: incoming.status,
+    ...(summary !== undefined ? { summary } : {}),
     ...(incoming.output !== undefined
       ? { output: incoming.output }
       : existing.output !== undefined
@@ -163,7 +167,7 @@ export class TurnTrajectoryAccumulator {
       return;
     }
     if (event.kind === 'thinking_delta') {
-      this.#thinking += event.delta;
+      if (this.#thinking.length > 0 || event.delta.trim().length > 0) this.#thinking += event.delta;
       this.#segments = appendEventToSegments(this.#segments, event);
       return;
     }
@@ -184,7 +188,7 @@ export class TurnTrajectoryAccumulator {
     const durationMs =
       Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : undefined;
     const trajectory: MessageTrajectoryMeta = {
-      ...(this.#thinking.length > 0 ? { thinking: this.#thinking } : {}),
+      ...(this.#thinking.trim().length > 0 ? { thinking: this.#thinking } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(this.#startedAt ? { startedAt: this.#startedAt } : {}),
       completedAt,
@@ -233,6 +237,16 @@ export interface ActiveTurnSnapshot {
   segments?: TurnTrajectorySegment[];
   startedAt: string;
   updatedAt: string;
+  snapshotSeq?: number;
+}
+
+export type ActivePartnerTurnSnapshot = ActiveTurnSnapshot;
+
+export function withActiveTurnSnapshotSeq(
+  turns: readonly ActiveTurnSnapshot[],
+  snapshotSeq: number,
+): ActiveTurnSnapshot[] {
+  return turns.map((turn) => (turn.snapshotSeq === snapshotSeq ? turn : { ...turn, snapshotSeq }));
 }
 
 export function buildActiveTurnSnapshots(
@@ -244,6 +258,7 @@ export function buildActiveTurnSnapshots(
     activeTurn: ActiveTurnTracker | null;
   }>,
   conversationId?: string,
+  snapshotSeq?: number,
 ): ActiveTurnSnapshot[] {
   const now = new Date().toISOString();
   const result: ActiveTurnSnapshot[] = [];
@@ -271,6 +286,7 @@ export function buildActiveTurnSnapshots(
       ...(snap.segments.length > 0 ? { segments: snap.segments } : {}),
       startedAt: snap.startedAt ?? now,
       updatedAt: now,
+      ...(snapshotSeq !== undefined ? { snapshotSeq } : {}),
     });
   }
   return result;

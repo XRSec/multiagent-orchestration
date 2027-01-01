@@ -12,6 +12,17 @@ export function threadScopeKey(conversationId: string, threadId?: string | null)
   return id ? `topic_${Buffer.from(JSON.stringify([conversationId, id])).toString('base64url')}` : conversationId;
 }
 
+export function matchesCompanionScopeKey(key: string, conversationId: string): boolean {
+  if (key === conversationId || key.startsWith(`${conversationId}::`)) return true;
+  if (!key.startsWith('topic_')) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(key.slice('topic_'.length), 'base64url').toString('utf8')) as unknown;
+    return Array.isArray(decoded) && decoded[0] === conversationId;
+  } catch {
+    return false;
+  }
+}
+
 export function addEntryScope(clauses: string[], args: SQLInputValue[], scope?: { threadId?: string | null; ownOnly?: boolean }) {
   const threadId = normalizeThreadId(scope?.threadId);
   if (!threadId) { clauses.push('thread_id IS NULL'); return; }

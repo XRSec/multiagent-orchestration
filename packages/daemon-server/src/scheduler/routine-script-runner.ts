@@ -16,11 +16,13 @@ export interface RunRoutineScriptInput {
   readonly command: string;
   readonly cwd: string;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 export interface RoutineScriptRunResult {
   readonly exitCode: number | null;
   readonly timedOut: boolean;
+  readonly aborted?: boolean;
   readonly output: string;
   readonly outputTail: string;
 }
@@ -69,16 +71,25 @@ function parseExecFailure(err: unknown): { exitCode: number | null; timedOut: bo
 }
 
 export async function runRoutineScript(input: RunRoutineScriptInput): Promise<RoutineScriptRunResult> {
+  if (input.signal?.aborted) {
+    return { exitCode: null, timedOut: false, aborted: true, output: 'Routine aborted', outputTail: 'Routine aborted' };
+  }
   const timeout = clampScriptTimeoutMs(input.timeoutMs);
   return new Promise<RoutineScriptRunResult>((resolve) => {
     execFile(
       '/bin/sh',
       ['-lc', input.command],
-      { cwd: input.cwd, timeout, maxBuffer: MAX_SCRIPT_BUFFER_BYTES, encoding: 'utf8' },
+      { cwd: input.cwd, timeout, maxBuffer: MAX_SCRIPT_BUFFER_BYTES, encoding: 'utf8', signal: input.signal },
       (error, stdout, stderr) => {
         const rawCombined = combineOutput(stdout ?? '', stderr ?? '');
         if (!error) {
           resolve({ exitCode: 0, timedOut: false, output: rawCombined, outputTail: sliceOutputTail(rawCombined) });
+          return;
+        }
+        const errName = (error as { name?: string }).name;
+        if (input.signal?.aborted || errName === 'AbortError') {
+          const output = rawCombined.length > 0 ? rawCombined : 'Routine aborted';
+          resolve({ exitCode: null, timedOut: false, aborted: true, output, outputTail: sliceOutputTail(output) });
           return;
         }
         const parsed = parseExecFailure(error);

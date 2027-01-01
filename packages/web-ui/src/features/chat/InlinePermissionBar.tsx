@@ -13,6 +13,8 @@ import type { PermissionOption, PermissionRespondInput, PermissionTicketRecord }
 import { extractCrossNodePermissionTrigger } from '../federation/federatedMentionHelpers.ts';
 import { extractStructuredAskQuestionsFromTool, isAskQuestionTool, type StructuredAskQuestion } from './askQuestionTimeline.ts';
 import { InteractiveAskQuestionCard } from './InteractiveAskQuestionCard.tsx';
+import { formatPermissionToolLabel } from './permissionDisplayFormat.ts';
+import { recordAskTicketResponse } from './resolvedAskRegistry.ts';
 import '../federation/federation.css';
 import './trajectory.css';
 
@@ -92,17 +94,21 @@ function StandardPermissionView({
 }) {
   const { t } = useTranslation('chat');
   const crossNode = extractCrossNodePermissionTrigger(ticket);
-  const summaryText = crossNode ? crossNode.cleanedSummary : ticket.summary;
+  const rawSummary = crossNode ? crossNode.cleanedSummary : ticket.summary;
+  const toolLabel = formatPermissionToolLabel(ticket.toolName);
+  const summaryText = rawSummary || (toolLabel !== ticket.toolName.trim() ? ticket.toolName : '');
   return (
-    <div className="mbot-inline-perm" role="region" aria-label={t('permission.regionAria', { toolName: ticket.toolName })}>
+    <div className="mbot-inline-perm" role="region" aria-label={t('permission.regionAria', { toolName: toolLabel || ticket.toolName })}>
       <div className="mbot-inline-perm__head">
         <div className="mbot-inline-perm__title">
-          <ShieldAlert size={14} aria-hidden="true" style={{ color: 'var(--status-warn)' }} />
-          <span>{displayName}</span>
-          <Badge tone="warn" size="xs" mono>{ticket.toolName}</Badge>
+          <ShieldAlert size={14} aria-hidden="true" style={{ color: 'var(--status-warn)', flexShrink: 0 }} />
+          <span className="mbot-inline-perm__partner" title={displayName}>{displayName}</span>
+          <Badge tone="warn" size="xs" mono className="mbot-inline-perm__tool" title={ticket.toolName}>
+            <span className="mbot-inline-perm__tool-text">{toolLabel || ticket.toolName}</span>
+          </Badge>
           <CrossNodeTriggerBadge ticket={ticket} />
         </div>
-        <Badge tone="outline" size="xs">{t('permission.pendingBadge')}</Badge>
+        <Badge tone="outline" size="xs" className="mbot-inline-perm__status">{t('permission.pendingBadge')}</Badge>
       </div>
       {summaryText ? <div className="mbot-inline-perm__summary">{summaryText}</div> : null}
       <PermissionActionButtons options={ticket.options} submittingId={submittingId} onChoose={onChoose} />
@@ -141,8 +147,10 @@ export function InlinePermissionBar({ ticket, partnerName }: InlinePermissionBar
   const submitPermission = async (key: string, payload: PermissionRespondInput) => {
     setSubmittingId(key);
     setErrorMsg(null);
-    try { await daemonStore.respondPermission(ticket.requestId, payload); }
-    catch (err) { setErrorMsg(err instanceof Error ? err.message : t('permission.respondFailed')); setSubmittingId(null); }
+    try {
+      await daemonStore.respondPermission(ticket.requestId, payload);
+      if (isQuestionTicket) recordAskTicketResponse(ticket, payload);
+    } catch (err) { setErrorMsg(err instanceof Error ? err.message : t('permission.respondFailed')); setSubmittingId(null); }
   };
 
   if (isQuestionTicket) {

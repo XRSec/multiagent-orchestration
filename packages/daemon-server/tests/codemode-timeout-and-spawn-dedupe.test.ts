@@ -273,7 +273,7 @@ describe('RuntimeMcpHost codemode timeout forwarding', () => {
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return await tools.wait_harness({ runIds: ["r-1"] });' },
         },
       });
@@ -312,7 +312,7 @@ describe('RuntimeMcpHost codemode timeout forwarding', () => {
         id: 2,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return await tools.wait_harness({ runIds: ["r-1"] });' },
         },
       }).then((res) => {

@@ -313,10 +313,14 @@ export function buildPartnerModelUpdateInput(
     readonly modelId: string | null;
     readonly effortLevel: EffortLevel;
     readonly ultracode: boolean;
+    readonly fastMode?: boolean;
   },
 ): UpsertPartnerInput {
   const m = detail.manifest;
   const cleanModel = patch.modelId?.trim() || null;
+  const nextFastMode = patch.fastMode !== undefined
+    ? (patch.engine === 'claude-code' ? patch.fastMode : false)
+    : (patch.engine !== 'claude-code' ? false : m.fastMode);
   return {
     id: detail.id,
     name: m.name,
@@ -334,6 +338,7 @@ export function buildPartnerModelUpdateInput(
     defaultModel: cleanModel,
     defaultEffort: patch.effortLevel,
     ultracode: patch.engine === 'claude-code' ? patch.ultracode : false,
+    ...(nextFastMode !== undefined ? { fastMode: nextFastMode } : {}),
     ...(m.fallbackModels ? { fallbackModels: [...m.fallbackModels] } : {}),
     ...(m.defaultPermissionMode ? { defaultPermissionMode: m.defaultPermissionMode } : {}),
     ...(m.skillGrants ? { skillGrants: m.skillGrants } : {}),

@@ -234,6 +234,16 @@ function resolveIncomingScalars(
   return out;
 }
 
+function isOutcomeAlreadyContained(
+  field: ScalarAffairField,
+  existing: BlackboardAffairRecord,
+  nextVal: string | null,
+): boolean {
+  if (field !== 'outcome' || typeof existing.outcome !== 'string' || typeof nextVal !== 'string') return false;
+  const trimmed = nextVal.trim();
+  return trimmed.length > 0 && existing.outcome.includes(trimmed);
+}
+
 function collectChangedScalarFields(
   existing: BlackboardAffairRecord,
   incoming: Partial<Record<ScalarAffairField, string | null>>,
@@ -245,7 +255,7 @@ function collectChangedScalarFields(
   for (const field of SCALAR_AFFAIR_FIELDS) {
     if (!(field in incoming)) continue;
     const nextVal = incoming[field] ?? null;
-    if (nextVal === existing[field]) continue;
+    if (nextVal === existing[field] || isOutcomeAlreadyContained(field, existing, nextVal)) continue;
     if (checkOcc && (fieldRevisions?.get(field) ?? existing.revision) > expectedRevision!) {
       throw new AffairRevisionConflictError(existing, field);
     }
@@ -272,6 +282,22 @@ function applyIncomingScalars(
   };
 }
 
+function hasDuplicateDeliverable(
+  list: readonly AffairDeliverableReceipt[],
+  item: AffairDeliverableReceipt,
+): boolean {
+  return list.some((d) => d.actorId === item.actorId && d.summary === item.summary && d.recordedAt === item.recordedAt);
+}
+
+function hasDuplicateEvidence(
+  list: readonly AffairVerificationEvidence[],
+  item: AffairVerificationEvidence,
+): boolean {
+  return list.some(
+    (e) => e.verifierId === item.verifierId && e.verdict === item.verdict && e.summary === item.summary && e.recordedAt === item.recordedAt,
+  );
+}
+
 export function computeMergedAffairRecord(
   existing: BlackboardAffairRecord,
   patch: AffairPatch,
@@ -282,14 +308,20 @@ export function computeMergedAffairRecord(
   const changedScalarFields = collectChangedScalarFields(existing, incoming, patch.expectedRevision, fieldRevisions);
   const normalizedDeliverable = patch.deliverable ? normalizeDeliverable(patch.deliverable) : null;
   const normalizedEvidence = patch.evidence ? normalizeEvidenceItem(patch.evidence) : null;
+  const deliverables = normalizedDeliverable && !hasDuplicateDeliverable(existing.deliverables, normalizedDeliverable)
+    ? [...existing.deliverables, normalizedDeliverable]
+    : [...existing.deliverables];
+  const evidence = normalizedEvidence && !hasDuplicateEvidence(existing.evidence, normalizedEvidence)
+    ? [...existing.evidence, normalizedEvidence]
+    : [...existing.evidence];
   const next: BlackboardAffairRecord = {
     ...existing,
     ...applyIncomingScalars(existing, incoming),
     dependsOn: mergeStringLists(existing.dependsOn, patch.dependsOn),
     fromEntries: mergeStringLists(existing.fromEntries, patch.fromEntries),
     files: mergeStringLists(existing.files, patch.files),
-    deliverables: normalizedDeliverable ? [...existing.deliverables, normalizedDeliverable] : [...existing.deliverables],
-    evidence: normalizedEvidence ? [...existing.evidence, normalizedEvidence] : [...existing.evidence],
+    deliverables,
+    evidence,
     revision: existing.revision + 1,
     updatedAt: nowIso,
   };

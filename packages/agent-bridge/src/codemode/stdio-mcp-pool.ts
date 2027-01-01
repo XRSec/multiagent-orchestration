@@ -10,6 +10,14 @@ import {
   assertNotSelfExecMcpCommand,
   type McpSelfExecHostContext,
 } from './mcp-self-exec-guard.ts';
+import {
+  attachProgressToken,
+  createRenewableDeadline,
+  extractMcpProgressNotification,
+  type McpProgressCallback,
+  type McpProgressInfo,
+  type RenewableDeadline,
+} from './mcp-progress-timeout.ts';
 
 const PROTOCOL_VERSION = '2025-11-25';
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
@@ -27,9 +35,12 @@ export interface StdioMcpPoolOptions {
 }
 
 interface PendingRpc {
+  method: string;
+  progressToken?: string | number;
+  onProgress?: McpProgressCallback;
   resolve: (value: Record<string, unknown>) => void;
   reject: (reason: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  deadline: RenewableDeadline;
 }
 
 interface PooledClient {
@@ -39,6 +50,7 @@ interface PooledClient {
   nextId: number;
   buffer: string;
   idleTimer?: ReturnType<typeof setTimeout>;
+  onActivity?: () => void;
   ready: Promise<void>;
   closed: boolean;
 }
@@ -72,6 +84,21 @@ function parseDescriptors(serverName: string, payload: Record<string, unknown>):
   return descriptors;
 }
 
+function handleProgressNotification(client: PooledClient, progress: McpProgressInfo): void {
+  let matched = false;
+  for (const pending of client.pending.values()) {
+    const tokenMatches =
+      progress.progressToken !== undefined
+        ? pending.progressToken === progress.progressToken
+        : pending.method === 'tools/call';
+    if (!tokenMatches) continue;
+    matched = true;
+    pending.deadline.renew();
+    pending.onProgress?.(progress);
+  }
+  if (matched) client.onActivity?.();
+}
+
 function handleStdoutChunk(client: PooledClient, chunk: Buffer): void {
   client.buffer += chunk.toString('utf8');
   let idx = client.buffer.indexOf('\n');
@@ -88,12 +115,18 @@ function handleStdoutChunk(client: PooledClient, chunk: Buffer): void {
     } catch {
       continue;
     }
+    if (msg.id === undefined || msg.id === null) {
+      const progress = extractMcpProgressNotification(msg);
+      if (progress) handleProgressNotification(client, progress);
+      continue;
+    }
     const id = typeof msg.id === 'number' ? msg.id : Number(msg.id);
     if (!Number.isFinite(id)) continue;
     const pending = client.pending.get(id);
     if (!pending) continue;
     client.pending.delete(id);
-    clearTimeout(pending.timer);
+    pending.deadline.clear();
+    client.onActivity?.();
     if (msg.error != null) {
       pending.reject(new Error(`Stdio MCP error: ${JSON.stringify(msg.error)}`));
     } else {
@@ -128,14 +161,17 @@ export class StdioMcpPool {
     toolName: string,
     args: Record<string, unknown>,
     timeoutMs: number,
+    options?: { onProgress?: McpProgressCallback },
   ): Promise<unknown> {
     const client = await this.#acquireClient(binding, timeoutMs);
-    const payload = await this.#sendRequest(
-      client,
-      'tools/call',
+    const { params, progressToken } = attachProgressToken(
       { name: toolName, arguments: args },
-      timeoutMs,
+      `mbot-stdio-${client.nextId}`,
     );
+    const payload = await this.#sendRequest(client, 'tools/call', params, timeoutMs, {
+      progressToken,
+      onProgress: options?.onProgress,
+    });
     return payload.result;
   }
 
@@ -184,6 +220,7 @@ export class StdioMcpPool {
       pending: new Map(),
       nextId: 1,
       buffer: '',
+      onActivity: () => this.#touchIdleTimer(client),
       ready: Promise.resolve(),
       closed: false,
     };
@@ -224,20 +261,30 @@ export class StdioMcpPool {
     method: string,
     params: Record<string, unknown>,
     timeoutMs: number,
+    options?: { progressToken?: string | number; onProgress?: McpProgressCallback },
   ): Promise<Record<string, unknown>> {
     if (client.closed) return Promise.reject(new Error('Stdio MCP client is closed'));
     const id = client.nextId++;
     return new Promise<Record<string, unknown>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        client.pending.delete(id);
-        reject(new Error(`Stdio MCP "${method}" timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      timer.unref?.();
-      client.pending.set(id, { resolve, reject, timer });
+      const deadline = createRenewableDeadline({
+        timeoutMs,
+        onTimeout: () => {
+          client.pending.delete(id);
+          reject(new Error(`Stdio MCP "${method}" timed out after ${timeoutMs}ms`));
+        },
+      });
+      client.pending.set(id, {
+        method,
+        progressToken: options?.progressToken,
+        onProgress: options?.onProgress,
+        resolve,
+        reject,
+        deadline,
+      });
       client.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`, (err) => {
         if (!err) return;
         client.pending.delete(id);
-        clearTimeout(timer);
+        deadline.clear();
         reject(err);
       });
     });
@@ -245,8 +292,12 @@ export class StdioMcpPool {
 
   #touchIdleTimer(client: PooledClient): void {
     if (client.idleTimer) clearTimeout(client.idleTimer);
-    if (this.#idleTimeoutMs <= 0) return;
+    if (this.#idleTimeoutMs <= 0 || client.closed) return;
     client.idleTimer = setTimeout(() => {
+      if (client.pending.size > 0) {
+        this.#touchIdleTimer(client);
+        return;
+      }
       this.#destroyClient(client, 'Stdio MCP client idle timeout');
     }, this.#idleTimeoutMs);
     client.idleTimer.unref?.();
@@ -258,7 +309,7 @@ export class StdioMcpPool {
     this.#clients.delete(client.key);
     if (client.idleTimer) clearTimeout(client.idleTimer);
     for (const [id, pending] of client.pending) {
-      clearTimeout(pending.timer);
+      pending.deadline.clear();
       pending.reject(new Error(reason));
       client.pending.delete(id);
     }

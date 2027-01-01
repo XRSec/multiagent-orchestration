@@ -29,6 +29,7 @@ import { DaemonSqliteStore } from '../src/db/sqlite-store.ts';
 import { EngineService } from '../src/engines/engine-service.ts';
 import { SmartRouteStore } from '../src/engines/smart-route-store.ts';
 import { resolveAccountAgyAuthPaths } from '../src/engines/agy-isolated-auth.ts';
+import { resolveMbotAgyApiHomeDir } from '../src/engines/harness-runtime-isolation.ts';
 import { resolveManagedHarnessModelAndEnv } from '../src/orchestrator/managed-harness-helpers.ts';
 import { ManagedHarnessManager } from '../src/orchestrator/managed-harness-manager.ts';
 
@@ -192,9 +193,11 @@ describe('Managed harness provider-disambiguated routing, account pinning & prov
     assert.equal(byProvider.providerId, 'agy-api-beta');
     assert.equal(byProvider.extraEnv?.GEMINI_API_KEY, 'secret-gemini-beta-key');
     assert.equal(byProvider.extraEnv?.GOOGLE_GEMINI_BASE_URL, 'https://beta-gemini.example.com');
-    assert.equal(byProvider.geminiDir, undefined);
+    const expectedApiGeminiDir = resolveMbotAgyApiHomeDir(sb.stateDir);
+    assert.equal(byProvider.geminiDir, expectedApiGeminiDir);
     assert.equal(byProvider.agyAccountId, undefined);
-    assert.equal(byProvider.appDataDir, undefined);
+    assert.equal(byProvider.appDataDir, 'antigravity-cli');
+    assert.equal(byProvider.extraEnv?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
 
     // 2. Re-enable alpha and disambiguate both via <providerId>:<modelId>
     await engineService.toggleAgyApiProvider('agy-api-alpha', true);
@@ -208,7 +211,8 @@ describe('Managed harness provider-disambiguated routing, account pinning & prov
     assert.equal(byPrefixAlpha.providerId, 'agy-api-alpha');
     assert.equal(byPrefixAlpha.extraEnv?.GEMINI_API_KEY, 'secret-gemini-alpha-key');
     assert.equal(byPrefixAlpha.extraEnv?.GOOGLE_GEMINI_BASE_URL, 'https://alpha-gemini.example.com');
-    assert.equal(byPrefixAlpha.geminiDir, undefined);
+    assert.equal(byPrefixAlpha.geminiDir, expectedApiGeminiDir);
+    assert.equal(byPrefixAlpha.agyAccountId, undefined);
 
     // 3. Explicit routeId (with and without route: prefix)
     await engineService.toggleAgyApiProvider('agy-api-alpha', false);
@@ -221,7 +225,7 @@ describe('Managed harness provider-disambiguated routing, account pinning & prov
     assert.equal(byRouteId.resolvedModel, 'gemini-2.5-pro');
     assert.equal(byRouteId.providerId, 'agy-api-beta');
     assert.equal(byRouteId.extraEnv?.GEMINI_API_KEY, 'secret-gemini-beta-key');
-    assert.equal(byRouteId.geminiDir, undefined);
+    assert.equal(byRouteId.geminiDir, expectedApiGeminiDir);
 
     const byPrefixedRouteId = resolveManagedHarnessModelAndEnv({
       routeId: 'route:agy-beta-route',
@@ -430,10 +434,12 @@ describe('Managed harness provider-disambiguated routing, account pinning & prov
       prompt: 'Run with AGY API provider',
       wait: true,
     });
+    const expectedApiHomeGeminiDir = resolveMbotAgyApiHomeDir(sb.stateDir);
     assert.equal(apiRun.providerId, 'agy-api-secret-test');
     assert.equal(apiRun.agyAccountId, null);
-    assert.equal(apiRun.geminiDir, null);
-    assert.equal(fakeBroker.openRequests[1]?.geminiDir, undefined);
+    assert.equal(apiRun.geminiDir, expectedApiHomeGeminiDir);
+    assert.equal(fakeBroker.openRequests[1]?.geminiDir, expectedApiHomeGeminiDir);
+    assert.equal(fakeBroker.openRequests[1]?.appDataDir, 'antigravity-cli');
     assert.equal(fakeBroker.openRequests[1]?.extraEnv?.GEMINI_API_KEY, 'sk-super-secret-gemini-key-999');
 
     // Mutate provider config / delete provider and reopen store on same SQLite DB
@@ -452,7 +458,7 @@ describe('Managed harness provider-disambiguated routing, account pinning & prov
     assert.equal(reloadedOAuth?.geminiDir, resolveAccountAgyAuthPaths(sb.stateDir, ultra.id).geminiDir);
     assert.equal(reloadedApi?.providerId, 'agy-api-secret-test');
     assert.equal(reloadedApi?.agyAccountId, null);
-    assert.equal(reloadedApi?.geminiDir, null);
+    assert.equal(reloadedApi?.geminiDir, expectedApiHomeGeminiDir);
     reopenedDb.close();
   });
 

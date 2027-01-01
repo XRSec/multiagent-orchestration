@@ -39,12 +39,16 @@ import {
   createCodemodeHarnessTools,
   type CodemodeHarnessTools,
   type ManagedHarnessAbortResult,
+  type ManagedHarnessContinuationTier,
   type ManagedHarnessListItem,
+  type ManagedHarnessMessageResult,
   type ManagedHarnessReadResult,
   type ManagedHarnessSpawnResult,
   type ManagedHarnessSteerResult,
   type ManagedHarnessToolBridge,
   type ManagedHarnessWaitSummary,
+  type ManagedHarnessWakePolicy,
+  type MessageHarnessInput,
   type SpawnHarnessInput,
 } from './harness-tools.ts';
 import {
@@ -78,6 +82,7 @@ import {
 import { createCodemodeDispatchTools, type CodemodeDispatchTools, type GroupDispatchToolBridge } from './dispatch-tools.ts';
 import { createCodemodePeerCommsTools, type CodemodePeerCommsTools, type PeerCommsToolBridge } from './peer-comms-tools.ts';
 import { describeCodemodeTools, type DescribeCodemodeToolsResult } from './tool-schemas.ts';
+import { assertPlainObjectInput, guardReadonlyCliInput } from './input-guards.ts';
 
 export {
   createCodemodeBoardTools, InMemoryBlackboardReader,
@@ -86,9 +91,10 @@ export {
   type BlackboardEntry, type BlackboardReader, type BoardReadAccessContext,
   type CodemodeBoardTools, type PeerActivityQueryParams,
   createCodemodeHarnessTools,
-  type CodemodeHarnessTools, type ManagedHarnessAbortResult, type ManagedHarnessListItem,
-  type ManagedHarnessReadResult, type ManagedHarnessSpawnResult, type ManagedHarnessSteerResult,
-  type ManagedHarnessToolBridge, type ManagedHarnessWaitSummary, type SpawnHarnessInput,
+  type CodemodeHarnessTools, type ManagedHarnessAbortResult, type ManagedHarnessContinuationTier,
+  type ManagedHarnessListItem, type ManagedHarnessMessageResult, type ManagedHarnessReadResult,
+  type ManagedHarnessSpawnResult, type ManagedHarnessSteerResult, type ManagedHarnessToolBridge,
+  type ManagedHarnessWaitSummary, type ManagedHarnessWakePolicy, type MessageHarnessInput, type SpawnHarnessInput,
   executeReadonlyCli, type ReadonlyCliInput, type ReadonlyCliResult,
   MBOT_CONTROL_FORBIDDEN_CODE, createCodemodeControlTools, isMbotControlAuthorized,
   type CodemodeControlTools, type CreateCodemodeControlToolsOptions,
@@ -118,6 +124,7 @@ export interface CreateCodemodeToolsApiOptions {
   partnerId: string;
   conversationId: string;
   workspaceRoot: string;
+  readonly extraDirs?: readonly string[];
   skillsRootDir?: string;
   privateSkillsDir?: string;
   resolveSkillRoot?: (skill: ResolvedSkillGrant) => string;
@@ -190,15 +197,18 @@ export function createCodemodeToolsApi(options: CreateCodemodeToolsApiOptions): 
     ...createCodemodeDispatchTools(options.dispatchBridge),
     ...createCodemodePeerCommsTools(options.peerCommsBridge ?? options.dispatchBridge?.peerComms),
     async run_readonly_cmd(input) {
+      const safe = guardReadonlyCliInput(input) as unknown as ReadonlyCliInput;
       return executeReadonlyCli({
-        command: input.command,
-        args: input.args,
-        cwd: input.cwd ?? options.workspaceRoot,
+        command: safe.command,
+        args: safe.args,
+        cwd: safe.cwd?.trim() ? safe.cwd : options.workspaceRoot,
         workspaceRoot: options.workspaceRoot,
-        timeoutMs: input.timeoutMs,
+        ...(options.extraDirs?.length ? { allowedRoots: options.extraDirs } : {}),
+        timeoutMs: safe.timeoutMs,
       });
     },
     async describe_tools(input) {
+      assertPlainObjectInput('describe_tools', input, { allowUndefined: true });
       return describeCodemodeTools(input);
     },
   };

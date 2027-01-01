@@ -391,11 +391,18 @@ describe('Track T93 Part B: multi-root dispatch, partner-backed subagents, wave 
     assert.equal(defaultCtrl.request.effortLevel, 'high');
     assert.match(defaultCtrl.request.artifact.subagentSpec.systemPrompt, /lead-code/);
     assert.equal(defaultCtrl.request.artifact.snapshot.allowedNativeTools.includes('Read'), true);
-    assert.equal(
-      defaultCtrl.request.artifact.snapshot.resolvedMcpServers.some((m) => m.name === 'mbot-runtime'),
-      false,
-      'Non-scout lead-code must NOT receive scout readonly mbot-runtime',
-    );
+    const workerRuntimeGrant = defaultCtrl.request.artifact.snapshot.resolvedMcpServers.find((m) => m.name === 'mbot-runtime');
+    assert.ok(workerRuntimeGrant, 'Dispatched lead-code must receive worker ask_lead-only mbot-runtime grant');
+    const grantUrl = (workerRuntimeGrant.spec as { url?: string }).url;
+    assert.ok(grantUrl, 'Expected HTTP mbot-runtime grant URL for lead-code');
+    const scoutCheck = await fetch(grantUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mbot_codemode', arguments: { code: 'return await tools.run_readonly_cmd({ command: "pwd" });' } } }),
+    });
+    const scoutJson = (await scoutCheck.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    assert.equal(scoutJson.result?.isError, true);
+    assert.match(scoutJson.result?.content?.[0]?.text ?? '', /\[WORKER_ASK_LEAD_ONLY_FORBIDDEN\]/);
 
     // 2. Explicit caller overrides (harness: claude-code, systemPrompt) are honored without leaking AGY-only model
     const overrideJob = await fx.groupLeadBridge.dispatchJob({

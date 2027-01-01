@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly TS), ../contracts.ts, ../gateway/index.ts, ../daemon/session-supervisor.ts.
  */
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import {
   buildHarnessLaunchCommand,
   type EffortLevel,
@@ -14,12 +16,14 @@ import {
   type OpenPartnerSessionRequest,
   type PermissionPolicy,
   type PreparedMcpGatewaySession,
+  type UserQuestionPolicy,
 } from '../contracts.ts';
 import { SessionEventReplayLog } from '../daemon/session-supervisor.ts';
 import { DefaultMcpLifecycleManager, McpToolResultBucket } from '../gateway/index.ts';
 import {
   buildClaudeCodeSpawnArgs,
   createStdioClaudeTransport,
+  stripAnthropicLogFromEnv,
   type ClaudeSpawnSpec,
   type ClaudeStreamTransport,
   type ClaudeStreamTransportFactory,
@@ -29,6 +33,8 @@ import {
   resolveClaudePermissionPolicy,
 } from './claude-session-helpers.ts';
 import { ClaudeSessionHandle } from './claude-session-handle.ts';
+import { migrateLegacyClaudeSessionIfNeeded } from './claude-session-migration.ts';
+import { clearClaudeMcpNeedsAuthCache } from './agy-media-and-diagnostics.ts';
 
 import type { ClaudeStallOptions } from './claude-turn-lifecycle.ts';
 
@@ -39,13 +45,17 @@ export interface ClaudeCodeHarnessAdapterOptions extends ClaudeStallOptions {
   resultBucket?: McpToolResultBucket;
   transportFactory?: ClaudeStreamTransportFactory;
   defaultPermissionPolicy?: PermissionPolicy;
+  defaultUserQuestionPolicy?: UserQuestionPolicy;
   maxReplayEvents?: number;
+  releaseOnNetworkChange?: boolean;
+  getNetworkFingerprint?: () => string;
   openTransportSession?: (request: OpenPartnerSessionRequest) => Promise<HarnessSessionHandle>;
 }
 
 interface ResolvedClaudeLaunch {
   spawnSpec: ClaudeSpawnSpec;
   ultracode: boolean;
+  fastMode: boolean;
   effortLevel?: EffortLevel;
 }
 
@@ -73,7 +83,7 @@ function mergeLaunchEnv(
   extraEnv?: Readonly<Record<string, string>>,
 ): Record<string, string> | undefined {
   if (!baseEnv && !extraEnv) return undefined;
-  return { ...(baseEnv ?? {}), ...(extraEnv ?? {}) };
+  return stripAnthropicLogFromEnv({ ...(baseEnv ?? {}), ...(extraEnv ?? {}) });
 }
 
 function validateSessionArtifact(artifact: OpenPartnerSessionRequest['artifact']): void {
@@ -94,6 +104,7 @@ function resolveLaunchRuntimeConfig(request: OpenPartnerSessionRequest): {
   model?: string;
   effortLevel?: EffortLevel;
   ultracode: boolean;
+  fastMode: boolean;
   env?: Record<string, string>;
 } {
   const { manifest, harnessModel } = request.artifact;
@@ -101,7 +112,20 @@ function resolveLaunchRuntimeConfig(request: OpenPartnerSessionRequest): {
   const model = explicitClaudeModel(rawModel);
   const effortLevel = request.effortLevel ?? manifest?.defaultEffort;
   const ultracode = Boolean(request.ultracode ?? manifest?.ultracode);
-  return { model, effortLevel, ultracode, env: mergeLaunchEnv(request.env, request.extraEnv) };
+  const fastMode = Boolean(request.fastMode ?? manifest?.fastMode);
+  return { model, effortLevel, ultracode, fastMode, env: mergeLaunchEnv(request.env, request.extraEnv) };
+}
+
+function resolveClaudeConfigDirFromEnv(env?: Readonly<Record<string, string>>): {
+  readonly configDir: string;
+  readonly isHostDefault: boolean;
+} {
+  const hostDefault = path.resolve(os.homedir(), '.claude');
+  const configDir = env?.CLAUDE_CONFIG_DIR?.trim() || process.env.CLAUDE_CONFIG_DIR?.trim() || hostDefault;
+  return {
+    configDir,
+    isHostDefault: path.resolve(configDir) === hostDefault,
+  };
 }
 
 function buildClaudeLaunch(
@@ -112,7 +136,8 @@ function buildClaudeLaunch(
   const { artifact } = request;
   const isMainAgent = Boolean(request.useDefaultAgent || request.sessionMode === 'main-agent' || artifact.useDefaultAgent);
   const useDefaultAgent = isMainAgent || (!artifact.systemPromptFile && !artifact.subagentSpec.systemPrompt.trim());
-  const { model, effortLevel, ultracode, env } = resolveLaunchRuntimeConfig(request);
+  const { model, effortLevel, ultracode, fastMode, env } = resolveLaunchRuntimeConfig(request);
+  const { isHostDefault } = resolveClaudeConfigDirFromEnv(env);
   const args = buildClaudeCodeSpawnArgs({
     ...resolveLaunchAgentFields(request, isMainAgent),
     useDefaultAgent,
@@ -127,6 +152,9 @@ function buildClaudeLaunch(
     permissionMode: resolveClaudePermissionMode(request),
     effortLevel,
     ultracode,
+    fastMode,
+    // Keep hooks enabled inside isolated CLAUDE_CONFIG_DIR so MBot plugins work; only block hooks if falling back to host ~/.claude.
+    disableAllHooks: isHostDefault,
     extraArgs: options.extraArgs,
   });
   return {
@@ -137,8 +165,24 @@ function buildClaudeLaunch(
       env,
     },
     ultracode,
+    fastMode,
     effortLevel,
   };
+}
+
+function resolveClaudeConfigDir(launch: ResolvedClaudeLaunch): string {
+  return resolveClaudeConfigDirFromEnv(launch.spawnSpec.env).configDir;
+}
+
+function cleanupStaleClaudeMcpAuthCache(
+  claudeConfigDir: string,
+  preparedMcp: PreparedMcpGatewaySession,
+): void {
+  if (preparedMcp.activeBindings.length === 0) return;
+  clearClaudeMcpNeedsAuthCache(
+    claudeConfigDir,
+    preparedMcp.activeBindings.map((binding) => binding.name),
+  );
 }
 
 export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
@@ -169,6 +213,17 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
     let transport: ClaudeStreamTransport | undefined;
     try {
       const launch = buildClaudeLaunch(request, preparedMcp, this.#options);
+      const claudeConfigDir = resolveClaudeConfigDir(launch);
+      cleanupStaleClaudeMcpAuthCache(claudeConfigDir, preparedMcp);
+      if (request.resumeExternalSessionId?.trim()) {
+        migrateLegacyClaudeSessionIfNeeded({
+          claudeConfigDir,
+          cwd: launch.spawnSpec.cwd,
+          sessionId: request.resumeExternalSessionId,
+          forkSession: Boolean(request.forkSession),
+          preferTargetCwdDir: true,
+        });
+      }
       transport = await transportFactory(launch.spawnSpec);
       const launchCommand = buildHarnessLaunchCommand({
         command: launch.spawnSpec.command,
@@ -190,8 +245,12 @@ export class ClaudeCodeHarnessAdapter implements HarnessAdapter {
         allowedServerNames: preparedMcp.activeBindings.map((binding) => binding.name),
         resultBucket: this.#resultBucket,
         permissionPolicy: resolveClaudePermissionPolicy(request, this.#options.defaultPermissionPolicy),
+        userQuestionPolicy: request.userQuestionPolicy ?? this.#options.defaultUserQuestionPolicy,
         ultracode: launch.ultracode,
+        fastMode: launch.fastMode,
         effortLevel: launch.effortLevel,
+        releaseOnNetworkChange: this.#options.releaseOnNetworkChange,
+        getNetworkFingerprint: this.#options.getNetworkFingerprint,
         launchCommand,
       });
     } catch (err) {

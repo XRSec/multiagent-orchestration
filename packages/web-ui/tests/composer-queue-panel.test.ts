@@ -644,6 +644,55 @@ test('T16B queueEditStore stashes/restores draft across switching, cancel, save,
   assert.equal(store.getState().draftsByScope[scopeKey], 'Original unsent draft');
 });
 
+test('queueEditStore acquires, switches, and releases backend edit leases across edit lifecycle', async () => {
+  resetQueueEditStore();
+  const events: string[] = [];
+  let draft = 'idle draft';
+  const scopeKey = toScopeKey('c-lease', null);
+  const store = {
+    getState: () => ({ draftsByScope: { [scopeKey]: draft } }),
+    setDraft: (_cid: string, _tid: string | null, content: string) => {
+      draft = content;
+    },
+    acquireQueueEditLease: async (_cid: string, msgId: string, input: { recipientId: string }) => {
+      events.push(`acquire:${input.recipientId}:${msgId}`);
+      return { acquired: true };
+    },
+    releaseQueueEditLease: async (_cid: string, msgId: string, params: { recipientId: string }) => {
+      events.push(`release:${params.recipientId}:${msgId}`);
+      return { released: true };
+    },
+    updateQueuedMessage: async (_cid: string, msgId: string, input: { recipientId: string; text: string }) => {
+      events.push(`save:${input.recipientId}:${msgId}:${input.text}`);
+      return {};
+    },
+    cancelQueuedMessage: async (_cid: string, msgId: string, params: { recipientId: string }) => {
+      events.push(`cancel:${params.recipientId}:${msgId}`);
+      return {};
+    },
+  };
+
+  startQueueItemEdit({ conversationId: 'c-lease', threadId: null, messageId: 'm1', recipientId: 'lead', text: 'First' }, store);
+  assert.deepEqual(events, ['acquire:lead:m1']);
+
+  // Switching to m2 releases m1's lease first, then acquires m2's lease.
+  startQueueItemEdit({ conversationId: 'c-lease', threadId: null, messageId: 'm2', recipientId: 'lead', text: 'Second' }, store);
+  assert.deepEqual(events, ['acquire:lead:m1', 'release:lead:m1', 'acquire:lead:m2']);
+
+  // Cancelling m2 releases its lease explicitly.
+  cancelQueueItemEdit(scopeKey, store);
+  assert.deepEqual(events, ['acquire:lead:m1', 'release:lead:m1', 'acquire:lead:m2', 'release:lead:m2']);
+
+  // Saving m1 does NOT call release beforehand (backend releases atomically after persisting edited text).
+  startQueueItemEdit({ conversationId: 'c-lease', threadId: null, messageId: 'm1', recipientId: 'lead', text: 'First' }, store);
+  const saveOutcome = await saveActiveQueueEdit(scopeKey, 'First edited', store);
+  assert.equal(saveOutcome, 'saved');
+  assert.deepEqual(events, [
+    'acquire:lead:m1', 'release:lead:m1', 'acquire:lead:m2', 'release:lead:m2', 'acquire:lead:m1', 'save:lead:m1:First edited',
+  ]);
+  resetQueueEditStore();
+});
+
 test('expanded queue rows keep their content height and only the edited index is highlighted', () => {
   const root = path.resolve(import.meta.dirname, '../src/features/composer');
   const panel = fs.readFileSync(path.join(root, 'ComposerQueuePanel.tsx'), 'utf8');
@@ -657,6 +706,8 @@ test('expanded queue rows keep their content height and only the edited index is
   assert.match(panel, /const showFull = expanded && expandable/);
   assert.match(panel, /view\.showFull \? ' mbot-queue-item--expanded'/);
   assert.match(panel, /className=\{rowClass\} role="listitem"/);
+  assert.match(panel, /<button[\s\S]*className="mbot-queue-header"[\s\S]*data-testid="queue-header-toggle"/);
+  assert.match(panel, /className="mbot-queue-item__controls"[\s\S]*QueueItemExpandToggle[\s\S]*QueueItemRowActions/);
   assert.match(rule('.mbot-queue-list'), /overflow-y:\s*auto/);
   assert.match(rule('.mbot-queue-item'), /flex-shrink:\s*0;/);
   assert.match(rule('.mbot-queue-item--expanded'), /justify-content:\s*flex-start/);

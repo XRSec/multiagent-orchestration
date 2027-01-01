@@ -5,6 +5,7 @@
  * Prerequisites: React 19, react-i18next, lucide-react, ../../types/index.ts.
  */
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import {
@@ -76,7 +77,7 @@ export function MessageImageLightbox({ attachment, onClose }: { attachment: Imag
   }, [attachment, onClose]);
 
   if (!attachment) return null;
-  return (
+  const dialog = (
     <div className="mbot-lightbox-backdrop" role="dialog" aria-modal="true" aria-label={t('message.imagePreviewAria')} onClick={onClose}>
       <div className="mbot-lightbox-content" onClick={(e) => e.stopPropagation()}>
         <button type="button" className="mbot-lightbox-close" aria-label={t('message.closeImagePreviewAria')} onClick={onClose}>
@@ -90,4 +91,5 @@ export function MessageImageLightbox({ attachment, onClose }: { attachment: Imag
       </div>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
 }

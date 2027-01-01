@@ -6,6 +6,11 @@
     "fallbackShort": "High",
     "fallbackCompact": "High",
     "levels": {
+      "default": {
+        "short": "Default",
+        "compact": "Default",
+        "full": "Default · Model Default"
+      },
       "minimal": {
         "short": "Min",
         "compact": "Min",
@@ -91,6 +96,9 @@
     "switchPartnerTitle": "Switch Partner ({{name}})",
     "ultracodeTooltip": "Multi-agent dynamic workflow orchestration (session-scoped)",
     "ultracodeAria": "Toggle Ultracode multi-agent dynamic workflow orchestration",
+    "fastModeLabel": "Fast",
+    "fastModeTooltip": "Fast Mode (lower-latency responses on supported Opus models)",
+    "fastModeAria": "Toggle Fast Mode",
     "railNavAria": "Model category filter",
     "routesTooltipCount": "Smart Routes ({{count}})",
     "catalogAria": "Available models catalog",
@@ -192,7 +200,11 @@
   "askDock": {
     "submitError": "Failed to submit selection",
     "skipError": "Failed to skip question",
-    "sendError": "Failed to send selection"
+    "sendError": "Failed to send selection",
+    "composerCapturePlaceholder": "Type an answer for {{partner}}'s question · Enter to submit…",
+    "composerCaptureBanner": "Input here submits directly as your answer to {{partner}}'s question",
+    "typingGuardHeldNotice": "Existing draft held: sending will post a normal message without interrupting {{partner}}'s question",
+    "releaseHoldBtn": "Answer question instead"
   },
   "replyQuote": {
     "userSender": "User",
@@ -357,8 +369,6 @@
     "declineError": "Failed to decline pending permission"
   },
   "runningBar": {
-    "stopPartnerAria": "Stop {{partner}}",
-    "stopLabel": "Stop",
     "abortError": "Failed to stop session"
   },
   "slashPalette": {

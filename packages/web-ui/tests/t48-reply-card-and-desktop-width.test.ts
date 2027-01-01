@@ -120,8 +120,9 @@ test('T48 Suite 2: Partner & user reply cards preserve surface contrast, progres
   );
 
   const progressRule = extractRuleBody(interleavedCss, '.mbot-interleaved-segments .mbot-msg-bubble.mbot-msg-bubble--progress');
-  assert.ok(progressRule.includes('box-shadow: none'), 'progress narration bubble must suppress card shadow');
-  assert.ok(progressRule.includes('1px dashed var(--border-subtle)'), 'progress narration bubble must keep dashed subtle border');
+  assert.ok(progressRule.includes('box-shadow: none'), 'progress narration prose must suppress card shadow');
+  assert.ok(progressRule.includes('border: none'), 'progress narration prose must render frameless without border');
+  assert.ok(progressRule.includes('background: transparent'), 'progress narration prose must keep transparent background');
 
   const mobile640 = extractMediaBlock(chatMobileCss, 640);
   assert.ok(mobile640.includes('max-width: 100%'), 'chatMobile.css @media (max-width: 640px) must enforce max-width: 100%');

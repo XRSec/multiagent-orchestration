@@ -290,7 +290,7 @@ describe('Topic runtime scope isolation', () => {
 
       // Dispatch worker-bot in Topic A and Topic B simultaneously via each topic's MCP bridge.
       const dispA = await postRpc(urlA, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.dispatch_job({ target: "worker-bot", mode: "read_only", title: "Job A", brief: "Work A" });' },
       });
       assert.equal(dispA.status, 200);
@@ -300,7 +300,7 @@ describe('Topic runtime scope isolation', () => {
       assert.equal(jobA.job.threadId, thrA.id);
 
       const dispB = await postRpc(urlB, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.dispatch_job({ target: "worker-bot", mode: "read_only", title: "Job B", brief: "Work B" });' },
       });
       assert.equal(dispB.status, 200);
@@ -320,7 +320,7 @@ describe('Topic runtime scope isolation', () => {
       const workerBUrl = host.getBinding('worker-bot', conv.id, thrB.id)?.effectiveSpec;
       assert.equal(workerBUrl?.type, 'http');
       const askRes = await postRpc(workerBUrl.url, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.ask_lead({ question: "Need scope check for B" });' },
       });
       assert.equal(askRes.status, 200);
@@ -339,7 +339,7 @@ describe('Topic runtime scope isolation', () => {
       const recWorkerA = rig.sessions.find((s) => s.runtimeMcpToken === deriveRuntimeSessionToken(conv.id, 'worker-bot', thrA.id))!;
       const recWorkerB = rig.sessions.find((s) => s.runtimeMcpToken === tokWorkerB)!;
       const ansRes = await postRpc(urlB, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: `return await tools.answer_worker({ questionId: "${qData.questionId}", answer: "Proceed in B" });` },
       });
       assert.equal(ansRes.status, 200);
@@ -355,7 +355,7 @@ describe('Topic runtime scope isolation', () => {
 
       // Peer comms from Topic A delivers strictly to peer-bot in Topic A.
       const peerRes = await postRpc(urlA, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.send_to_peer({ target: "peer-bot", message: "Ping from A" });' },
       });
       assert.equal(peerRes.status, 200);
@@ -365,7 +365,7 @@ describe('Topic runtime scope isolation', () => {
 
       // Steer/preempt isolation is tested on Job B before completing it; test harness bridge with a fake broker below.
       const preemptRes = await postRpc(urlA, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.dispatch_job({ target: "worker-bot", mode: "read_only", delivery: "preempt", title: "Job A2", brief: "Work A2" });' },
       });
       assert.equal(preemptRes.status, 200);
@@ -379,7 +379,7 @@ describe('Topic runtime scope isolation', () => {
 
       // Complete Job B cleanly via reply_lead from Topic B (no explicit jobId).
       const replyB = await postRpc(workerBUrl.url, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.reply_lead({ summary: "Completed B", status: "completed" });' },
       });
       assert.equal(replyB.status, 200);
@@ -463,7 +463,7 @@ describe('Topic runtime scope isolation', () => {
       assert.equal(specA?.type, 'http');
 
       const spawnRes = await postRpc(specA.url, 'tools/call', {
-        name: 'codemode',
+        name: 'mbot_codemode',
         arguments: { code: 'return await tools.spawn_harness({ role: "lead-code", title: "Child A", prompt: "Inspect A", notifyOnComplete: true, wait: false });' },
       });
       assert.equal(spawnRes.status, 200);

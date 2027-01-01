@@ -325,6 +325,24 @@ test('T126-4: Fork menu items render only when callbacks are provided and invoke
   assert.match(withForkHtml, /data-testid="msg-action-fork-from-message"/);
   assert.match(withForkHtml, /从此处分叉新会话/);
 
+  const groupMsgHtml = renderToStaticMarkup(
+    createElement(MessageActionBar, {
+      message: msg,
+      copySource: msg.content,
+      conversationId: 'conv-group-t126',
+      threadId: null,
+      hasThread: false,
+      isGroup: true,
+      initialMoreOpen: true,
+      onStartEdit: noop,
+      onOpenRewind: noop,
+      onForkFromMessage: () => {},
+    }),
+  );
+  assert.match(groupMsgHtml, /data-testid="msg-menu-copy-link"/);
+  assert.equal(groupMsgHtml.includes('data-testid="msg-action-fork"'), false);
+  assert.equal(groupMsgHtml.includes('data-testid="msg-action-fork-from-message"'), false);
+
   const conv = makeConversation();
   const baseMenuProps = {
     open: true,
@@ -343,10 +361,35 @@ test('T126-4: Fork menu items render only when callbacks are provided and invoke
   assert.equal(convNoForkHtml.includes('data-testid="conv-menu-fork-btn"'), false);
 
   const convWithForkHtml = renderToStaticMarkup(
-    createElement(ConversationRowMenuContent, { props: { ...baseMenuProps, onForkConversation: () => {} } }),
+    createElement(ConversationRowMenuContent, {
+      props: { ...baseMenuProps, conversation: { ...conv, kind: 'dm' }, onForkConversation: () => {} },
+    }),
   );
   assert.match(convWithForkHtml, /data-testid="conv-menu-fork-btn"/);
   assert.match(convWithForkHtml, /分叉新会话/);
+
+  const soloGroupWithForkHtml = renderToStaticMarkup(
+    createElement(ConversationRowMenuContent, { props: { ...baseMenuProps, onForkConversation: () => {} } }),
+  );
+  assert.equal(soloGroupWithForkHtml.includes('data-testid="conv-menu-fork-btn"'), false);
+
+  const groupConvWithForkHtml = renderToStaticMarkup(
+    createElement(ConversationRowMenuContent, {
+      props: {
+        ...baseMenuProps,
+        conversation: {
+          ...conv,
+          kind: 'group',
+          members: [
+            ...conv.members,
+            { conversationId: conv.id, partnerId: 'beta', harness: 'claude-code', role: 'specialist', position: 1, lastSeenSeq: 0 },
+          ],
+        },
+        onForkConversation: () => {},
+      },
+    }),
+  );
+  assert.equal(groupConvWithForkHtml.includes('data-testid="conv-menu-fork-btn"'), false);
 });
 
 test('T126-5: line count caps, AST <=50L function budgets, erasableSyntaxOnly, and UI contracts hold across all owned files', () => {

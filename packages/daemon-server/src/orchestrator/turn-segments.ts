@@ -21,6 +21,7 @@ function appendThinkingSegment(
   if (last && last.kind === 'thinking') {
     return [...segments.slice(0, -1), { ...last, text: `${last.text}${delta}`, updatedAt: timestamp }];
   }
+  if (!delta.trim()) return [...segments];
   return [...segments, { kind: 'thinking', text: delta, startedAt: timestamp, updatedAt: timestamp }];
 }
 

@@ -8,10 +8,10 @@ import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts
 import { isPinnedModel, partnerTurn } from './dispatch-turn.ts';
 import { isMbotControlAuthorized, type DispatchJobInput, type ManageJobInput, type ReplyLeadStatus } from '@multiagent/agent-bridge';
 import type { HarnessId } from '@multiagent/agent-bridge/contracts';
-import {
-  findConflictingJobs, normalizeDispatchThreadId, normalizeLeasePaths, type DispatchJobStore,
-} from '../blackboard/dispatch-job-store.ts';
-import type { ConversationRecord, ManagedHarnessRunRecord, SpawnManagedHarnessInput } from '../contracts.ts';
+import { findConflictingJobs, normalizeDispatchThreadId, normalizeLeasePaths, type DispatchJobStore } from '../blackboard/dispatch-job-store.ts';
+import { dispatchJobNextField } from './running-task-wake-hint.ts';
+import { formatWorkerQuestionWakePrompt } from './group-autonomy-charter.ts';
+import type { ConversationRecord, GroupAutonomyPolicy, ManagedHarnessRunRecord, SpawnManagedHarnessInput } from '../contracts.ts';
 import type { DispatchJobMode, DispatchJobRecord, DispatchJobTargetKind, WorkerQuestionRecord } from '../contracts-dispatch.ts';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
 import type { ManagedHarnessManager } from './managed-harness-manager.ts';
@@ -267,16 +267,11 @@ export function buildJobSettledWakePrompt(job: DispatchJobRecord): string {
   return lines.join('\n');
 }
 
-export function buildWorkerQuestionWakePrompt(question: WorkerQuestionRecord): string {
-  const lines = [
-    `<worker_question questionId="${escapeXmlAttr(question.id)}" jobId="${escapeXmlAttr(question.jobId ?? '')}" from="${escapeXmlAttr(question.fromPartnerId)}">`,
-    `Question: ${question.question}`,
-  ];
-  if (question.context) lines.push(`Context: ${question.context}`);
-  if (question.options.length > 0) lines.push(`Options: ${question.options.join(' | ')}`);
-  lines.push(`Respond via: tools.answer_worker({ questionId: "${question.id}", answer: "..." })`);
-  lines.push('</worker_question>');
-  return lines.join('\n');
+export function buildWorkerQuestionWakePrompt(
+  question: WorkerQuestionRecord,
+  autonomyPolicy: GroupAutonomyPolicy = 'autonomous_tactical',
+): string {
+  return formatWorkerQuestionWakePrompt(question, autonomyPolicy);
 }
 
 export function buildLeadAnswerPrompt(question: WorkerQuestionRecord): string {
@@ -325,6 +320,7 @@ export function buildDispatchJobResponse(job: DispatchJobRecord): Record<string,
     targetPartnerId: job.targetPartnerId,
     ...(job.runId ? { runId: job.runId } : {}),
     ...(job.blockedByJobIds.length > 0 ? { blockedByJobIds: job.blockedByJobIds } : {}),
+    ...dispatchJobNextField(job),
     job,
   };
 }
@@ -346,6 +342,7 @@ export function buildSubagentSpawnInput(
     ...(opts?.permissionMode ? { permissionMode: opts.permissionMode } : {}),
     ...(opts?.model ? { model: opts.model } : {}),
     ...(job.affairKey ? { affairKey: job.affairKey } : {}),
+    dispatchJobId: job.id,
     wait: false,
     notifyOnComplete: false,
   };

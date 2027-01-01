@@ -230,7 +230,7 @@ describe('Multi-partner group, thread isolation, FIFO/steer, handoff, and harnes
 
     try {
       const partners = await service.reloadPartners();
-      assert.equal(partners.length, 4);
+      assert.equal(partners.filter(p => !p.internalOnly).length, 4);
       assert.ok(partners.some((p) => p.partnerId === 'default'));
 
       const group = await service.createConversation({

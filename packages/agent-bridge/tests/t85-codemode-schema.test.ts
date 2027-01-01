@@ -82,6 +82,12 @@ describe('T85 Part A.1 codemode self-describing schemas', () => {
       'board_digest_patch(',
       'board_digests(',
       'describe_tools({ names? })',
+      'board_page(',
+      'board_search(',
+      'board_raw(',
+      'peer_activity(',
+      'send_to_peer(',
+      'list_peers(',
     ]) {
       assert.ok(desc.includes(token), `CODEMODE_TOOL_DESCRIPTOR missing token: ${token}`);
     }
@@ -148,7 +154,7 @@ describe('T85 Part A.1 codemode self-describing schemas', () => {
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return await tools.describe_tools({ names: ["board_affairs_patch"] });' },
         },
       }),

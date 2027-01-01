@@ -20,7 +20,7 @@ export {
 export * from './gateway/index.ts';
 export { detectToolOutputFailure } from './gateway/tool-normalizer.ts';
 export * from './harness/index.ts';
-export { sanitizeClaudeSessionName } from './harness/claude-code-stdio-transport.ts';
+export { augmentClaudeSpawnPath, sanitizeClaudeSessionName } from './harness/claude-code-stdio-transport.ts';
 export * from './daemon/index.ts';
 export * from './orchestration/index.ts';
 export * from './broker/index.ts';

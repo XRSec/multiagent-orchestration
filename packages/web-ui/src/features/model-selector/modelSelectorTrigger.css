@@ -115,6 +115,19 @@
   flex-shrink: 0;
 }
 
+.mbot-fastmode-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--status-ok-soft);
+  color: var(--status-ok);
+  flex-shrink: 0;
+}
+
 @media (max-width: 640px) {
   .mbot-msel-trigger,
   .mbot-msel-trigger--compact {

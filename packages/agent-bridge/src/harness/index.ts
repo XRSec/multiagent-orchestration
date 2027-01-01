@@ -7,9 +7,20 @@
 export {
   AcpPermissionGate,
   type AcpPermissionGateOptions,
+  type PermissionDenialDiagnostic,
   type PermissionRpcResponse,
   type PermissionTurnEventPayload,
 } from './acp-permission-gate.ts';
+export {
+  AUTO_CANCEL_USER_QUESTION_MESSAGE,
+  buildBlockedAcpPermissionOutcome,
+  buildBlockedClaudeQuestionDecision,
+  buildBlockedElicitationOutcome,
+  buildClaudeAutoControlDecision,
+  buildUserQuestionDenial,
+  resolveUserQuestionPolicy,
+  type BlockedUserQuestionPolicy,
+} from './user-question-policy.ts';
 export {
   AcpRpcError,
   buildAgyAcpSpawnArgs,
@@ -57,6 +68,19 @@ export {
   type NativeAgyHttpMcpServer,
 } from './agy-mcp-dedupe.ts';
 export {
+  ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES,
+  SLASH_COMMAND_PATTERN,
+  applyAntigravityInlineMediaCap,
+  clearClaudeMcpNeedsAuthCache,
+  diagnoseAgyExitStorageFull,
+  diagnoseAgyTransportErrorStorageFull,
+  estimateBase64DecodedBytes,
+  isClaudeStreamInterruptedError,
+  isNativeSlashCommand,
+  type AgyStorageFullDiagnosis,
+  type AntigravityInlineMediaCapResult,
+} from './agy-media-and-diagnostics.ts';
+export {
   AGY_SILENT_EMPTY_STOP_CODE,
   AGY_SILENT_STOP_CONTINUATION_PROMPT,
   createSilentEmptyStopError,
@@ -72,6 +96,7 @@ export {
   type ClaudeCodeHarnessAdapterOptions,
 } from './claude-code-adapter.ts';
 export {
+  buildClaudeChildEnv,
   buildClaudeCodeSpawnArgs,
   buildClaudeSettingsJson,
   buildControlDecisionEnvelope,
@@ -81,6 +106,7 @@ export {
   mapPermissionModeToClaudeWire,
   parseClaudeToolIdentity,
   serializeClaudeMcpServers,
+  stripAnthropicLogFromEnv,
   type ClaudeCodeSpawnOptions,
   type ClaudeMcpServerEntry,
   type ClaudeSpawnSpec,
@@ -88,3 +114,20 @@ export {
   type ClaudeStreamTransportFactory,
   type ClaudeTransportCloseInfo,
 } from './claude-code-stdio-transport.ts';
+export {
+  SESSION_LOGIN_REFUSALS,
+  extractClaudeTurnFailure,
+  extractStartupFailureReason,
+  extractTurnError,
+  isSessionLoginRefusalError,
+  parseClaudeRateLimitEvent,
+  redactClaudeErrorText,
+  toClaudeRateLimitNotice,
+  unwrapClaude429Wrapper,
+  type ParsedClaudeRateLimitEvent,
+  type UnwrappedClaude429,
+} from './claude-error-and-rate-limit.ts';
+export { ClaudeSessionHandle, ClaudeCodeSessionHandle, type ClaudeSessionInit } from './claude-session-handle.ts';
+export { ClaudeSystemFrameTracker, type ClaudeBackgroundTaskRecord, type ClaudeSystemNotice } from './claude-system-events.ts';
+export { attachLfLineReader, splitLfLines, type LfLineReader } from './lf-line-reader.ts';
+export { computeNetworkInterfaceFingerprint, type NetworkInterfacesProvider } from './network-fingerprint.ts';

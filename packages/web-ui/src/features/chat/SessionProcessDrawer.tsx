@@ -27,7 +27,7 @@ import {
 import { InterleavedTurnSegments } from './InterleavedTurnSegments.tsx';
 import { extractTrajectoryRef } from './SettledExecutionSummary.tsx';
 import { ThinkingFold } from './ThinkingFold.tsx';
-import { CollapsedStepGroup, SubagentCluster } from './TrajectoryTree.tsx';
+import { FlatTrajectoryGroups } from './trajectoryFold.tsx';
 import {
   buildTrajectoryGroups,
   formatDurationMs,
@@ -255,16 +255,11 @@ function TrajectoryStepsBody({
         startedAt={trajectory.startedAt} updatedAt={trajectory.completedAt}
         durationMs={durationMs} model={trajectory.model ?? undefined}
       />
-      {groups.map((group) =>
-        group.kind === 'steps' ? (
-          <CollapsedStepGroup key={group.id} group={group} partnerName={partnerName} />
-        ) : (
-          <SubagentCluster
-            key={group.id} group={group} startedAt={trajectory.startedAt}
-            updatedAt={trajectory.completedAt} durationMs={durationMs} partnerName={partnerName}
-          />
-        ),
-      )}
+      <FlatTrajectoryGroups
+        groups={groups} partnerName={partnerName}
+        startedAt={trajectory.startedAt} updatedAt={trajectory.completedAt}
+        durationMs={durationMs} grouped
+      />
     </div>
   );
 }
@@ -279,7 +274,7 @@ function SessionTurnsBody({ turns, partnerName }: { turns: readonly SessionTraje
         return (
           <section key={norm.turnId ?? `turn-${idx}`} className="mbot-process-drawer__turn">
             <div className="mbot-process-drawer__turn-head">
-              <span>Turn {idx + 1}</span>
+              <span>{i18n.t('chat:processDrawer.turnLabel', { index: idx + 1 })}</span>
               {norm.durationMs ? <span>{formatDurationMs(norm.durationMs)}</span> : null}
             </div>
             {norm.userText ? <div className="mbot-process-drawer__prompt">{norm.userText}</div> : null}
@@ -330,6 +325,7 @@ function CurrentTurnContent(props: {
       <InterleavedTurnSegments
         segments={segments} toolCallsById={toolCallsById} isRunning={false} partnerName={partnerName}
         conversationId={message?.conversationId} threadId={message?.threadId ?? null} messageId={message?.id}
+        flatTools
       />
     );
   }

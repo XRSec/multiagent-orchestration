@@ -304,7 +304,8 @@ async function finalizeAndDispatchPostMessage(
       onTargetAccepted: () => { acceptedCount += 1; },
       rawUserContent: parsed.content,
     });
-    return applyQueuedPendingOutcome(deps, userMessage, preFlight.targets, dispatches);
+    const latestUserMessage = deps.store.getMessageById(userMessage.id) ?? userMessage;
+    return applyQueuedPendingOutcome(deps, latestUserMessage, preFlight.targets, dispatches);
   } catch (err) {
     recordRetryablePreOpenFailureIfEligible({
       input, deps, userMessage, preFlight, mentions, hostRouting, acceptedCount, err,
@@ -339,22 +340,19 @@ function recordRetryablePreOpenFailureIfEligible(params: {
   });
 }
 
-async function tryRetryPreOpenFailedMessage(
+async function preparePreOpenRetryContext(
   input: PostMessagePipelineInput,
   deps: PostMessagePipelineDeps,
   userMessage: ChatMessageRecord,
   mentions: readonly string[],
   fedService: ReturnType<typeof getFederationServiceForStore>,
   hostRouting: HostPostRoutingPlan | undefined,
-): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }> {
+) {
   const cleanClientId = input.parsed.clientMsgId?.trim();
-  if (!cleanClientId || !deps.retryDelivery || hostRouting?.federated.remoteTargets.length) {
-    return { userMessage, dispatches: [] };
-  }
+  if (!cleanClientId || !deps.retryDelivery || hostRouting?.federated.remoteTargets.length) return null;
   const payloadDigest = computeRetryPayloadDigest({ parsed: input.parsed, threadId: input.threadId, resolvedMentions: mentions });
   const effectiveMentions = deps.retryDelivery.peekRetryEffectiveMentions(input.parsed.conversationId, cleanClientId, payloadDigest);
-  if (!effectiveMentions) return { userMessage, dispatches: [] };
-
+  if (!effectiveMentions) return null;
   const { targets: rawTargets, skipped } = hostRouting?.suppressFallbackLocalWake
     ? { targets: [] as ConversationMemberRecord[], skipped: [...input.baseConversation.members] }
     : selectConversationTargets(input.baseConversation, effectiveMentions);
@@ -364,8 +362,7 @@ async function tryRetryPreOpenFailedMessage(
   const claim = await deps.retryDelivery.tryBeginRetry({
     conversationId: input.parsed.conversationId, clientMsgId: cleanClientId, userMessageId: userMessage.id, payloadDigest, destinationDigest,
   });
-  if (claim.kind === 'deduplicated') return { userMessage, dispatches: [] };
-
+  if (claim.kind === 'deduplicated') return null;
   const rosterBlock = hostRouting ? fedService?.buildFederatedRosterForConversation(input.parsed.conversationId) : '';
   const dispatchInput = rosterBlock
     ? { ...input, parsed: { ...input.parsed, content: `${input.parsed.content}\n\n${rosterBlock}` } }
@@ -374,18 +371,32 @@ async function tryRetryPreOpenFailedMessage(
     conversation: input.baseConversation, targets, skipped,
     perception: { bypassed: true, targetPartnerIds: effectiveMentions, immediatePatches: [], perceivedIntent: claim.perceivedIntent ?? '', companionBrief: claim.companionBrief },
   };
+  return { targets, claim, dispatchInput, preFlight };
+}
+
+async function tryRetryPreOpenFailedMessage(
+  input: PostMessagePipelineInput,
+  deps: PostMessagePipelineDeps,
+  userMessage: ChatMessageRecord,
+  mentions: readonly string[],
+  fedService: ReturnType<typeof getFederationServiceForStore>,
+  hostRouting: HostPostRoutingPlan | undefined,
+): Promise<{ userMessage: ChatMessageRecord; dispatches: MessageDispatchResult[] }> {
+  const ctx = await preparePreOpenRetryContext(input, deps, userMessage, mentions, fedService, hostRouting);
+  if (!ctx) return { userMessage, dispatches: [] };
   let acceptedCount = 0;
   try {
-    const dispatches = await dispatchTargets(dispatchInput, deps, userMessage, preFlight, {
+    const dispatches = await dispatchTargets(ctx.dispatchInput, deps, userMessage, ctx.preFlight, {
       emitSkippedEvents: false,
       onTargetAccepted: () => { acceptedCount += 1; },
       rawUserContent: input.parsed.content,
     });
-    claim.finish('accepted');
-    return applyQueuedPendingOutcome(deps, userMessage, targets, dispatches);
+    ctx.claim.finish('accepted');
+    const latestUserMessage = deps.store.getMessageById(userMessage.id) ?? userMessage;
+    return applyQueuedPendingOutcome(deps, latestUserMessage, ctx.targets, dispatches);
   } catch (err) {
     const preOpenRetryable = acceptedCount === 0 && !isDispatchLocallyAccepted(err) && isConfirmedPreOpenFailure(err);
-    claim.finish(preOpenRetryable ? 'pre_open_failed' : 'terminal');
+    ctx.claim.finish(preOpenRetryable ? 'pre_open_failed' : 'terminal');
     throw err;
   }
 }

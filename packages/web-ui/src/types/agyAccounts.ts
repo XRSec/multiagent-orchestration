@@ -11,7 +11,7 @@ export type AgyPoolStrategy = (typeof AGY_POOL_STRATEGIES)[number];
 export const AGY_ACCOUNT_PLANS = ['ultra', 'pro', 'pro-trial', 'pixel-pro', 'student-pro', 'free', 'custom'] as const;
 export type AgyAccountPlan = (typeof AGY_ACCOUNT_PLANS)[number];
 
-export const AGY_MODEL_BUCKETS = ['neon', 'carbon', 'claude', 'hydrogen'] as const;
+export const AGY_MODEL_BUCKETS = ['neon', 'carbon', 'helium', 'claude', 'hydrogen'] as const;
 export type AgyModelBucket = (typeof AGY_MODEL_BUCKETS)[number];
 
 export type AgyModelWeights = Readonly<Partial<Record<AgyModelBucket, number>>>;

@@ -185,6 +185,15 @@ export class PendingQueueStore {
     this.db.prepare('DELETE FROM pending_queue_items WHERE scope_key = ?').run(scopeKey);
   }
 
+  clearConversation(conversationId: string): string[] {
+    const prefix = `${conversationId}::`;
+    const rows = this.db
+      .prepare('SELECT DISTINCT scope_key FROM pending_queue_items WHERE substr(scope_key, 1, ?) = ?')
+      .all(prefix.length, prefix) as Array<{ scope_key?: string }>;
+    this.db.prepare('DELETE FROM pending_queue_items WHERE substr(scope_key, 1, ?) = ?').run(prefix.length, prefix);
+    return rows.map((r) => String(r.scope_key ?? '')).filter(Boolean);
+  }
+
   listAll(): PendingQueueItemRecord[] {
     const rows = this.db
       .prepare('SELECT * FROM pending_queue_items ORDER BY scope_key ASC, position ASC, created_at ASC')

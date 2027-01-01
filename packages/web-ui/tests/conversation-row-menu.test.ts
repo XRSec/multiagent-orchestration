@@ -189,8 +189,8 @@ test('T16-2: source contracts and AST file/function size limits across Lane 2 ow
     assert.ok(menuSrc.includes(key), `Missing menu key: ${key}`);
     assert.equal(i18n.t(`sidebar:${key}`), expected);
   }
-  assert.ok(menuSrc.includes("t('common:delete')"), 'Missing common:delete key');
-  assert.equal(i18n.t('common:delete'), '删除');
+  assert.ok(menuSrc.includes("t('sidebar:rowMenu.moveToTrash')"), 'Missing sidebar:rowMenu.moveToTrash key');
+  assert.equal(i18n.t('sidebar:rowMenu.moveToTrash'), '移入垃圾篓');
 
   const appSrc = fs.readFileSync(path.join(webRoot, 'src/App.tsx'), 'utf8');
   assert.match(appSrc, /readConvIdFromSearch|parseWorkbenchDeepLink|useWorkbenchUrlSync/);

@@ -16,9 +16,11 @@ import {
   extractHistoricalTrajectory,
   extractTrajectorySegments,
   toScopeKey,
+  type AvatarHue,
   type ChatMessageRecord,
   type HistoricalTrajectoryData,
   type ImageAttachment,
+  type ManagedHarnessRunRecord,
   type MessageTrajectoryRef,
   type NormalizedToolCall,
   type TopicThreadRecord,
@@ -27,7 +29,9 @@ import {
 import { EntityAvatar } from '../avatar/index.ts';
 import { startMessageEdit, useIsMessageEditTarget } from '../composer/messageEditStore.ts';
 import { EpochRolloverNotice, isEpochRolloverMessage } from './EpochRolloverNotice.tsx';
+import { PartnerReplyDiagnosticNotices, SystemStatusNoticePill } from './RuntimeStatusNotice.tsx';
 import { extractFederatedMessageBadge } from '../federation/federatedMentionHelpers.ts';
+import { CrossDomainDispatchCard } from './CrossDomainDispatchCard.tsx';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { MessageActionBar } from './MessageActionBar.tsx';
 import { HapticMessageBubble } from './MessageHapticMenu.tsx';
@@ -42,9 +46,11 @@ import {
   partitionSettledSegments,
   SettledExecutionSummary,
 } from './SettledExecutionSummary.tsx';
-import { ModelFallbackNoticeBadge, TurnReauthBanner } from './TurnDiagnosticBanners.tsx';
+import { extractSettledAskAnswersFromMessage } from './settledAskAnswers.ts';
+import { SettledAskAnswersCard, useResolvedAskRegistryVersion } from './SettledAskAnswersCard.tsx';
+import { TurnReauthBanner } from './TurnDiagnosticBanners.tsx';
 import { resolveChatSenderDisplayName } from './senderBadgeVisibility.ts';
-import { formatMessageTime, formatQueuedTimeTooltip } from './timelineMerge.ts';
+import { formatMessageFullTimestamp, formatMessageTime, formatQueuedTimeTooltip } from './timelineMerge.ts';
 import { isSuppressedPartnerMessage, summarizeStepGroup } from './trajectoryModel.ts';
 import './chat.css';
 import './interleavedSegments.css';
@@ -54,6 +60,8 @@ export interface MessageBubbleProps {
   conversationId: string;
   threadId: string | null;
   senderLabel: string;
+  partnerAvatar?: string | null;
+  partnerAvatarColor?: AvatarHue | null;
   linkedThread?: TopicThreadRecord;
   linkedThreadReplyCount?: number;
   compact?: boolean;
@@ -61,6 +69,7 @@ export interface MessageBubbleProps {
   highlighted?: boolean;
   isMidTurnSteer?: boolean;
   onInspectProcess?: (message: ChatMessageRecord) => void;
+  managedRuns?: readonly ManagedHarnessRunRecord[];
 }
 
 function buildFallbackText(message: ChatMessageRecord, trajectory: HistoricalTrajectoryData | null): string {
@@ -228,7 +237,9 @@ function SystemMessageRow({
   }
   return (
     <div className={`mbot-msg-row mbot-msg-row--system${hlClass}`} data-message-id={message.id}>
-      <span className="mbot-msg-system-pill chat-content-text">{message.content}</span>
+      {/^\s*<cross_domain_dispatch\b/.test(message.content)
+        ? <CrossDomainDispatchCard content={message.content} />
+        : <SystemStatusNoticePill message={message} />}
     </div>
   );
 }
@@ -336,35 +347,34 @@ function MessageBubbleContent(props: {
   attachments: readonly ImageAttachment[];
   showProse: boolean;
   compact: boolean;
+  managedRuns?: readonly ManagedHarnessRunRecord[];
   onInspect?: () => void;
   onPreview: (item: ImageAttachment) => void;
 }) {
   const {
     isUser, isTurnError, message, conversationId, threadId, senderLabel, trajectory, trajectoryRef,
-    processSegments, hasAnyProcess, proseContent, attachments, showProse, compact, onInspect, onPreview,
+    processSegments, hasAnyProcess, proseContent, attachments, showProse, compact, managedRuns, onInspect, onPreview,
   } = props;
+  const askVersion = useResolvedAskRegistryVersion();
   const toolCallsById = useMemo(() => indexTrajectoryToolCalls(trajectory), [trajectory]);
+  const settledAskAnswers = useMemo(() => (isUser ? [] : extractSettledAskAnswersFromMessage(message)), [isUser, message, askVersion]);
+  const showSettledSummary = !isUser && !isTurnError && (hasAnyProcess || Boolean(managedRuns && managedRuns.length > 0));
   return (
     <>
-      {hasAnyProcess ? (
+      {showSettledSummary ? (
         <SettledExecutionSummary
-          message={message}
-          conversationId={conversationId}
-          threadId={threadId}
-          senderLabel={senderLabel}
-          trajectory={trajectory}
-          trajectoryRef={trajectoryRef}
-          processSegments={processSegments}
-          toolCallsById={toolCallsById}
-          compact={compact}
-          onInspect={onInspect}
+          message={message} conversationId={conversationId} threadId={threadId} senderLabel={senderLabel}
+          trajectory={trajectory} trajectoryRef={trajectoryRef} processSegments={processSegments}
+          toolCallsById={toolCallsById} managedRuns={managedRuns} compact={compact}
+          hasSettledAskAnswers={settledAskAnswers.length > 0} onInspect={onInspect}
         />
       ) : null}
+      {!isUser && settledAskAnswers.length > 0 ? <SettledAskAnswersCard entries={settledAskAnswers} compact={compact} /> : null}
       <MessagePrimaryBody
         isUser={isUser} isTurnError={isTurnError} message={message} proseContent={proseContent}
         attachments={attachments} showProse={showProse} onPreview={onPreview}
       />
-      {!isUser && !isTurnError ? <ModelFallbackNoticeBadge message={message} /> : null}
+      {!isUser && !isTurnError ? <PartnerReplyDiagnosticNotices message={message} /> : null}
     </>
   );
 }
@@ -395,8 +405,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
   const [previewAttachment, setPreviewAttachment] = useState<ImageAttachment | null>(null);
   const [rewindOpen, setRewindOpen] = useState(false);
   const isEditTarget = useIsMessageEditTarget(toScopeKey(conversationId, threadId), message.id);
-  const partnerAvatar = useDaemonStore((s) => s.partners.find((p) => p.partnerId === message.senderId)?.avatar);
-  const partnerAvatarColor = useDaemonStore((s) => s.partners.find((p) => p.partnerId === message.senderId)?.avatarColor);
+  const partnerAvatar = props.partnerAvatar;
+  const partnerAvatarColor = props.partnerAvatarColor;
   const isTurnError = isTurnErrorMessage(message);
   const { vm, attachments, handleInspect, handleStartEdit } = useMessageBubbleHandlers(props, isTurnError, isEditTarget);
   const handleOpenRewind = useCallback(() => setRewindOpen(true), []);
@@ -414,7 +424,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
       <div className="mbot-msg-body">
         <MessageHeaderRow
           message={message} isUser={vm.isUser} senderLabel={resolvedSenderLabel} senderId={message.senderId} avatar={partnerAvatar} avatarColor={partnerAvatarColor}
-          timeLabel={formatMessageTime(message.createdAt)} timeTitle={formatQueuedTimeTooltip(message)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
+          timeLabel={formatMessageTime(message.createdAt)} timeTitle={formatQueuedTimeTooltip(message) ?? (formatMessageFullTimestamp(message.createdAt) || undefined)} isEditingTarget={vm.isEditingTarget} showSteerBadge={vm.showSteerBadge}
         />
         <MessageActionBar
           message={message} copySource={vm.copySource} conversationId={conversationId} threadId={threadId}
@@ -426,6 +436,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             threadId={threadId} senderLabel={resolvedSenderLabel} trajectory={vm.trajectory} trajectoryRef={vm.trajectoryRef}
             processSegments={vm.processSegments} hasAnyProcess={vm.hasAnyProcess} proseContent={vm.proseContent}
             attachments={attachments} showProse={vm.showProse} compact={compact}
+            managedRuns={props.managedRuns}
             onInspect={handleInspect} onPreview={setPreviewAttachment}
           />
           <MessageThreadFooter conversationId={conversationId} threadId={threadId} linkedThread={linkedThread} replyCount={linkedThreadReplyCount} />

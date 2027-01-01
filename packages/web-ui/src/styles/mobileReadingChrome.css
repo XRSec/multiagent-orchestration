@@ -1,0 +1,199 @@
+/** Purpose: Keep the main timeline viewport stable while the phone composer changes height.
+ * Context: Only ActiveChatCenter owns this overlay. Compact thread composers retain their own flow.
+ * Usage: Loaded by App alongside the workbench shell. */
+@media (max-width: 640px) {
+  .mbot-shell__center[data-main-chat='true'] {
+    position: relative;
+    --mbot-composer-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .mbot-shell__center[data-main-chat='true'] > .mbot-shell__composer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-float);
+    background-color: transparent;
+    pointer-events: none;
+  }
+
+  .mbot-shell__center[data-main-chat='true'] > .mbot-shell__composer::before {
+    display: none;
+  }
+
+  .mbot-shell__center[data-main-chat='true'] .mbot-shell__composer-inner {
+    pointer-events: auto;
+  }
+
+  .mbot-shell__center[data-main-chat='true'] > .mbot-chat-pane .mbot-chat-stream:not(.mbot-chat-stream--compact) {
+    padding-top: 10px;
+    padding-bottom: var(--mbot-mobile-composer-clearance, calc(134px + env(safe-area-inset-bottom, 0px)));
+  }
+
+  .mbot-shell__center[data-main-chat='true'] .mbot-chat-scroll-bottom-btn:not(.mbot-chat-scroll-bottom-btn--compact) {
+    position: absolute;
+    bottom: calc(var(--mbot-mobile-composer-live-h, calc(130px + env(safe-area-inset-bottom, 0px))) + 8px);
+    max-width: calc(100% - 128px);
+    transition: background-color var(--motion-fast) var(--motion-ease-out), opacity var(--motion-fast) var(--motion-ease-out);
+  }
+
+  .mbot-shell__center[data-composer-collapsed='true'] .mbot-chat-scroll-bottom-btn:not(.mbot-chat-scroll-bottom-btn--compact) {
+    bottom: calc(var(--mbot-mobile-composer-live-h, calc(60px + env(safe-area-inset-bottom, 0px))) + 8px);
+  }
+
+  .mbot-shell__center[data-main-chat='true'] .mbot-chat-scroll-bottom-btn > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* The orb's containing block already includes the editor, wake and queue rows. */
+  .mbot-shell__center[data-main-chat='true'] .mbot-shell__composer-inner > .mbot-live-tasks-bottom-anchor {
+    right: 4px;
+    bottom: calc(100% + 10px);
+  }
+
+  .mbot-shell__center[data-main-chat='true'] .mbot-live-tasks-bottom-anchor .mbot-live-tasks-popover--up {
+    bottom: calc(var(--mbot-mobile-composer-live-h, calc(130px + env(safe-area-inset-bottom, 0px))) + 50px);
+  }
+
+  .mbot-shell__center[data-composer-collapsed='true'] .mbot-live-tasks-bottom-anchor .mbot-live-tasks-popover--up {
+    bottom: calc(var(--mbot-mobile-composer-live-h, calc(60px + env(safe-area-inset-bottom, 0px))) + 50px);
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box {
+    transition:
+      padding 260ms var(--mbot-composer-ease),
+      gap 260ms var(--mbot-composer-ease),
+      border-radius 260ms var(--mbot-composer-ease),
+      box-shadow 260ms var(--mbot-composer-ease),
+      border-color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-editor-slot {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows 260ms var(--mbot-composer-ease);
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-editor-slot__inner {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-rich-editor {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity 170ms cubic-bezier(0.22, 1, 0.36, 1) 85ms,
+      transform 200ms var(--mbot-composer-ease) 75ms;
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-rich-editor .ProseMirror p.is-editor-empty:first-child::before {
+    opacity: 1;
+    transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1) 105ms;
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-footer {
+    transition: padding-top 260ms var(--mbot-composer-ease);
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box.mbot-composer-box--mobile-collapsed {
+    padding: 7px 12px;
+    gap: 0;
+    border-radius: 18px;
+    cursor: text;
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.06),
+      0 8px 20px rgba(0, 0, 0, 0.06);
+    transition:
+      padding 240ms var(--mbot-composer-ease) 55ms,
+      gap 240ms var(--mbot-composer-ease) 55ms,
+      border-radius 240ms var(--mbot-composer-ease) 55ms,
+      box-shadow 240ms var(--mbot-composer-ease) 55ms,
+      border-color var(--motion-fast) var(--motion-ease-out);
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box--mobile-collapsed .mbot-composer-editor-slot {
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 240ms var(--mbot-composer-ease) 55ms;
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box--mobile-collapsed .mbot-composer-rich-editor {
+    opacity: 0;
+    transform: translateY(-4px);
+    pointer-events: none;
+    transition:
+      opacity 80ms ease-out,
+      transform 100ms ease-out;
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box--mobile-collapsed .mbot-composer-rich-editor .ProseMirror p.is-editor-empty:first-child::before {
+    opacity: 0;
+    transition: opacity 65ms ease-out;
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box--mobile-collapsed .mbot-composer-footer {
+    padding-top: 0;
+    transition: padding-top 240ms var(--mbot-composer-ease) 55ms;
+  }
+
+  .mbot-shell__center[data-reading-mode='true'] > .mbot-chat-pane .mbot-virtual-row:not(:last-child)
+    .mbot-msg-row:not(:focus-within) .mbot-msg-actions:not(.mbot-msg-actions--menu-open) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .mbot-shell__center[data-reading-mode='true'] > .mbot-chat-pane .mbot-virtual-row:last-child .mbot-msg-actions,
+  .mbot-shell__center[data-reading-mode='true'] > .mbot-chat-pane .mbot-msg-row:focus-within .mbot-msg-actions,
+  .mbot-shell__center[data-reading-mode='true'] > .mbot-chat-pane .mbot-msg-actions--menu-open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (max-width: 640px) and (prefers-reduced-motion: reduce) {
+  .mbot-shell__center[data-main-chat='true'] .mbot-chat-scroll-bottom-btn:not(.mbot-chat-scroll-bottom-btn--compact),
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box,
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-editor-slot,
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-rich-editor,
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-rich-editor .ProseMirror p.is-editor-empty:first-child::before,
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-footer {
+    transition: none;
+  }
+
+  :root .mbot-shell__center[data-main-chat='true'] .mbot-composer-box--mobile-collapsed .mbot-composer-rich-editor {
+    transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  :root .mbot-shell__center .mbot-conv-header {
+    padding-left: max(4px, env(safe-area-inset-left, 0px));
+    padding-right: max(6px, env(safe-area-inset-right, 0px));
+    gap: 4px;
+  }
+
+  :root .mbot-conv-header .mbot-header-mobile-menu-btn {
+    min-width: 34px;
+    width: 34px;
+  }
+
+  :root .mbot-conv-header__right .mbot-header-bare-btn {
+    width: 30px;
+    height: 32px;
+    touch-action: manipulation;
+  }
+
+  :root .mbot-conv-header .mbot-crumb-switcher-btn {
+    width: 24px;
+    height: 32px;
+  }
+
+  :root .mbot-conv-header .mbot-crumb--conv {
+    flex: 1 1 auto;
+    padding: 4px 6px;
+    min-height: 32px;
+    white-space: nowrap;
+  }
+}

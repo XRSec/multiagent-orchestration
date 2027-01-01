@@ -6,7 +6,7 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Code2, Copy, Terminal } from 'lucide-react';
+import { Check, Code2, Copy } from 'lucide-react';
 import type { StepCallDetail } from './trajectoryModel.ts';
 import { copyTextToClipboard } from '../../utils/clipboard.ts';
 import { formatToolOutputPreview } from './trajectoryModel.ts';
@@ -52,26 +52,41 @@ function CommandDetailBody({
     });
   };
 
+  const cwdTail = cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() : '';
+
   return (
-    <div className="mbot-t3-cmd">
-      <div className="mbot-t3-cmd__head">
-        <span className="mbot-t3-cmd__meta">
-          <Terminal size={11} aria-hidden="true" />
-          <span className="mbot-t3-cmd__cwd" title={cwd || undefined}>{cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() : 'shell'}</span>
-        </span>
+    <div className="mbot-t3-cmd" data-testid="flat-command-card">
+      <div className="mbot-t3-cmd__cmd-wrap">
+        <pre className="mbot-t3-cmd__code" dir="ltr">
+          <code>
+            {cwdTail ? <span className="mbot-t3-cmd__cwd-inline" title={cwd}>{`${cwdTail} `}</span> : null}
+            <span className="mbot-t3-cmd__prompt">$ </span>
+            {command}
+          </code>
+        </pre>
         <span className="mbot-t3-cmd__actions">
-          <button type="button" className="mbot-t3-cmd__btn" onClick={handleCopy} title={t('chat:trajectory.copyCommandTitle')}>
-            {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-            <span>{copied ? t('common:copied') : t('common:copy')}</span>
+          <button
+            type="button"
+            className="mbot-t3-cmd__btn"
+            onClick={handleCopy}
+            title={copied ? t('common:copied') : t('chat:trajectory.copyCommandTitle')}
+            aria-label={copied ? t('common:copied') : t('common:copy')}
+          >
+            {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
           </button>
-          <button type="button" className="mbot-t3-cmd__btn" onClick={() => setShowRaw((v) => !v)} aria-expanded={showRaw}>
-            <Code2 size={11} aria-hidden="true" />
-            <span>{showRaw ? t('chat:trajectory.hideJson') : 'JSON'}</span>
+          <button
+            type="button"
+            className="mbot-t3-cmd__btn"
+            onClick={() => setShowRaw((v) => !v)}
+            aria-expanded={showRaw}
+            title={showRaw ? t('chat:trajectory.hideJson') : 'JSON'}
+            aria-label={showRaw ? t('chat:trajectory.hideJson') : 'JSON'}
+          >
+            <Code2 size={12} aria-hidden="true" />
           </button>
         </span>
       </div>
-      <pre className="mbot-t3-cmd__code" dir="ltr"><code>{`$ ${command}`}</code></pre>
-      {showRaw ? <pre className="mbot-step-json">{JSON.stringify(rawArgs, null, 2)}</pre> : null}
+      {showRaw ? <pre className="mbot-step-json mbot-t3-cmd__json">{JSON.stringify(rawArgs, null, 2)}</pre> : null}
       {output ? (
         <pre className={`mbot-t3-cmd__out${status === 'failed' ? ' mbot-t3-cmd__out--error' : ''}`} dir="ltr">{output}</pre>
       ) : status === 'running' || status === 'pending' ? (

@@ -91,7 +91,8 @@ export class DmEpochHandoffDeliveryCoordinator {
     });
     const assembled = deps.blackboard.assembleOutboundPromptWithMeta({
       conversationId: parsed.conversationId, threadId, partnerId: member.partnerId, harness,
-      userText: handoffPrompt, perceivedIntent, companionBrief, ...(deferHandoffCommit ? { deferHandoffCommit: true } : {}),
+      userText: handoffPrompt, perceivedIntent, companionBrief, triggerMessageId: userMessageId,
+      ...(deferHandoffCommit ? { deferHandoffCommit: true } : {}),
     });
     const claimToken = deferHandoffCommit ? assembled.handoffClaimToken : undefined;
     try {

@@ -13,6 +13,7 @@ import {
   type ScopeKey,
 } from '../types/index.ts';
 import { mergeConversationMessages, type DaemonState } from './daemonState.ts';
+import { isTurnAlreadyPersistedInScope, normalizeSnapshotTurnsWithSeq } from './turnEventSeqGuard.ts';
 import { reconcileActiveTurnSegments } from './turnSegments.ts';
 
 export const DEFAULT_FOCUS_SYNC_COOLDOWN_MS = 1500;
@@ -54,7 +55,10 @@ export function reconcileConversationActiveTurns(
   turns: readonly ActivePartnerTurn[],
 ): DaemonState {
   const prefix = `${conversationId}::`;
-  const matchingTurns = turns.filter((turn) => Boolean(turn && turn.conversationId === conversationId && turn.partnerId));
+  const matchingTurns = turns.filter((turn) => {
+    if (!turn || turn.conversationId !== conversationId || !turn.partnerId) return false;
+    return !isTurnAlreadyPersistedInScope(state.messagesByScope[toScopeKey(turn.conversationId, turn.threadId ?? null)], turn.turnId);
+  });
   const serverTurnIds = new Set(matchingTurns.map((turn) => turn.turnId));
   const hasConvScopes = Object.keys(state.activeTurnsByScope).some((key) => key.startsWith(prefix));
   if (!hasConvScopes && matchingTurns.length === 0) return state;
@@ -106,7 +110,8 @@ export function applyConversationDetailSnapshot(
     next = { ...next, permissionsByConv: { ...next.permissionsByConv, [conversationId]: pending } };
   }
   if (Array.isArray(detail.activeTurns)) {
-    next = reconcileConversationActiveTurns(next, conversationId, detail.activeTurns);
+    const fallbackSeq = (detail as { snapshotSeq?: number }).snapshotSeq;
+    next = reconcileConversationActiveTurns(next, conversationId, normalizeSnapshotTurnsWithSeq(detail.activeTurns, fallbackSeq));
   }
   return next;
 }

@@ -52,8 +52,8 @@ function capacity(engine: EngineService | undefined, harness: HarnessId, model?:
   const id = provider?.id ?? providerId;
   const modelId = !model || model === 'inherit' ? provider?.modelSlots?.defaultModel : model;
   const item = provider?.models?.find((m) => m.id === modelId);
-  const providerMaxContextTokens = positiveWindow(provider?.modelSlots?.maxContextTokens)
-    ?? declaredWindow(item) ?? catalogCapacity(engine, harness, modelId, id);
+  const providerMaxContextTokens = declaredWindow(item)
+    ?? catalogCapacity(engine, harness, modelId, id) ?? positiveWindow(provider?.modelSlots?.maxContextTokens);
   return { modelId, providerMaxContextTokens, providerId: id };
 }
 

@@ -46,10 +46,12 @@ function makeFakeAdapter(
     openRequests: Array<OpenPartnerSessionRequest & { harness: HarnessId }>;
     sentPrompts: Array<{ harness: HarnessId; text: string; attachments?: readonly ImageAttachment[] }>;
     sentSteers: Array<{ harness: HarnessId; text: string; attachments?: readonly ImageAttachment[] }>;
+    configPatches: Array<{ harness: HarnessId; patch: Parameters<HarnessSessionHandle['updateSessionConfig']>[0] }>;
     holdFirstTurn?: { fn: (() => void) | null };
   },
 ): HarnessAdapter {
   let seqNum = 0;
+  let heldFirst = false;
   return {
     id: harness,
     async openSession(req) {
@@ -59,6 +61,7 @@ function makeFakeAdapter(
       records.openRequests.push({ ...req, harness });
       const listeners = new Set<(ev: NormalizedTurnEvent) => void>();
       let evSeq = 0;
+      let state: 'idle' | 'running' | 'closed' = 'idle';
       const emit = (ev: DistributiveOmit<NormalizedTurnEvent, 'seq' | 'sessionId' | 'partnerId' | 'timestamp'>) => {
         const full = {
           ...ev,
@@ -84,7 +87,7 @@ function makeFakeAdapter(
           partnerId: req.artifact.partnerId,
           harness,
           cwd: req.cwd,
-          state: 'running',
+          state,
           latestSeq: evSeq,
           runtimeEpochSha256: req.artifact.snapshot.runtimeEpochSha256,
           driftDetected: false,
@@ -93,14 +96,18 @@ function makeFakeAdapter(
         async sendPrompt(input) {
           records.sentPrompts.push({ harness, text: input.text, attachments: input.attachments });
           const tid = input.turnId ?? `t-${harness}-${cur}`;
+          state = 'running';
           queueMicrotask(() => {
             emit({ kind: 'turn_started', turnId: tid, promptText: input.text });
-            if (records.holdFirstTurn && cur === 1) {
+            if (records.holdFirstTurn && cur === 1 && !heldFirst) {
+              heldFirst = true;
               records.holdFirstTurn.fn = () => {
+                state = 'idle';
                 emit({ kind: 'text_delta', turnId: tid, delta: 'done-1' });
                 emit({ kind: 'turn_completed', turnId: tid, stopReason: 'end_turn' });
               };
             } else {
+              state = 'idle';
               emit({ kind: 'text_delta', turnId: tid, delta: `done-${harness}-${cur}` });
               emit({ kind: 'turn_completed', turnId: tid, stopReason: 'end_turn' });
             }
@@ -112,11 +119,16 @@ function makeFakeAdapter(
           return { outcome: 'injected' };
         },
         async respondPermission() {},
-        async abort() {},
+        async abort() {
+          state = 'idle';
+        },
         async close() {
+          state = 'closed';
           listeners.clear();
         },
-        async updateSessionConfig() {},
+        async updateSessionConfig(patch) {
+          records.configPatches.push({ harness, patch });
+        },
       };
       return handle;
     },
@@ -249,6 +261,7 @@ describe('Managed harness /steer attachments & /continue model/effort/harness/at
       openRequests: [] as Array<OpenPartnerSessionRequest & { harness: HarnessId }>,
       sentPrompts: [] as Array<{ harness: HarnessId; text: string; attachments?: readonly ImageAttachment[] }>,
       sentSteers: [] as Array<{ harness: HarnessId; text: string; attachments?: readonly ImageAttachment[] }>,
+      configPatches: [] as Array<{ harness: HarnessId; patch: Parameters<HarnessSessionHandle['updateSessionConfig']>[0] }>,
     };
 
     const brokerServer = new SessionRunnerBrokerServer({
@@ -309,25 +322,35 @@ describe('Managed harness /steer attachments & /continue model/effort/harness/at
     assert.equal(records.sentSteers[0]?.attachments?.[0]?.id, 'img-1');
 
     holdFirstTurn.fn?.();
-    await new Promise((r) => setTimeout(r, 60));
+    await daemon.service.waitManagedHarnesses([run1.runId], 2_000);
 
+    // Same-harness warm-idle Tier 2 (in_place_hot_switch): updates model/effort and sends prompt + attachments in-place
     const contRes = await fetch(`${addr.baseUrl}/api/managed-harnesses/${run1.runId}/continue`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: '', model: 'gemini-4-neon', effort: 'high', attachments: [SAMPLE_ATTACHMENT] }),
     });
     assert.equal(contRes.status, 200);
-    const contJson = (await contRes.json()) as { ok: true; data: { outcome: string; runId: string } };
+    const contJson = (await contRes.json()) as {
+      ok: true;
+      data: { outcome: string; continuationTier?: string; runId: string };
+    };
     assert.equal(contJson.data.outcome, 'continued');
-    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(contJson.data.continuationTier, 'in_place_hot_switch');
+    assert.equal(contJson.data.runId, run1.runId);
+    await daemon.service.waitManagedHarnesses([contJson.data.runId], 2_000);
 
-    assert.equal(records.openRequests.length, 2);
-    assert.equal(records.openRequests[1]?.harness, 'agy');
-    assert.equal(records.openRequests[1]?.resumeExternalSessionId, 'ext-agy-1');
-    assert.equal(records.openRequests[1]?.modelOverride, 'gemini-4-neon');
-    assert.equal(records.openRequests[1]?.effortLevel, 'high');
+    assert.equal(records.openRequests.length, 1);
+    assert.equal(records.configPatches.length, 1);
+    assert.deepEqual(records.configPatches[0], {
+      harness: 'agy',
+      patch: { model: 'gemini-4-neon', effortLevel: 'high' },
+    });
+    assert.equal(records.sentPrompts.length, 2);
+    assert.equal(records.sentPrompts[1]?.harness, 'agy');
     assert.equal(records.sentPrompts[1]?.attachments?.[0]?.id, 'img-1');
 
+    // Cross-harness switch opens a fresh cold_continue session without stale externalSessionId
     const crossRes = await fetch(`${addr.baseUrl}/api/managed-harnesses/${contJson.data.runId}/continue`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -340,15 +363,23 @@ describe('Managed harness /steer attachments & /continue model/effort/harness/at
       }),
     });
     assert.equal(crossRes.status, 200);
-    const crossJson = (await crossRes.json()) as { ok: true; data: { outcome: string; runId: string } };
+    const crossJson = (await crossRes.json()) as {
+      ok: true;
+      data: { outcome: string; continuationTier?: string; runId: string };
+    };
     assert.equal(crossJson.data.outcome, 'continued');
-    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(crossJson.data.continuationTier, 'cold_continue');
+    assert.notEqual(crossJson.data.runId, run1.runId);
+    await daemon.service.waitManagedHarnesses([crossJson.data.runId], 2_000);
 
-    assert.equal(records.openRequests.length, 3);
-    assert.equal(records.openRequests[2]?.harness, 'claude-code');
-    assert.equal(records.openRequests[2]?.resumeExternalSessionId, undefined);
-    assert.equal(records.openRequests[2]?.modelOverride, 'claude-sonnet-4-6');
-    assert.equal(records.openRequests[2]?.effortLevel, 'medium');
+    assert.equal(records.openRequests.length, 2);
+    assert.equal(records.openRequests[1]?.harness, 'claude-code');
+    assert.equal(records.openRequests[1]?.resumeExternalSessionId, undefined);
+    assert.equal(records.openRequests[1]?.modelOverride, 'claude-sonnet-4-6');
+    assert.equal(records.openRequests[1]?.effortLevel, 'medium');
+    assert.equal(records.sentPrompts.length, 3);
+    assert.equal(records.sentPrompts[2]?.harness, 'claude-code');
+    assert.match(records.sentPrompts[2]?.text ?? '', /<previous_subagent_turn>/);
     assert.equal(records.sentPrompts[2]?.attachments?.[0]?.id, 'img-1');
   });
 });

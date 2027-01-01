@@ -26,6 +26,7 @@ import {
   type StoredAntigravityToken,
 } from '../src/index.ts';
 import { ManagedHarnessStore } from '../src/db/managed-harness-store.ts';
+import { resolveMbotAgyApiHomeDir } from '../src/engines/harness-runtime-isolation.ts';
 import { canAttemptAgyAccountFailover, tryExecuteAgyAccountFailover } from '../src/orchestrator/agy-account-failover.ts';
 import { resolveManagedHarnessModelAndEnv } from '../src/orchestrator/managed-harness-helpers.ts';
 
@@ -379,8 +380,10 @@ describe('Pillar 3 & Managed Child Harness AGY Pool Tests', () => {
     assert.equal(isolationCalls, 0);
     assert.equal(customApiInfo.providerId, 'custom-agy-relay');
     assert.equal(customApiInfo.agyAccountId, undefined);
-    assert.equal(customApiInfo.geminiDir, undefined);
+    assert.equal(customApiInfo.geminiDir, resolveMbotAgyApiHomeDir(unitSb.stateDir));
+    assert.equal(customApiInfo.appDataDir, 'antigravity-cli');
     assert.equal(customApiInfo.extraEnv?.GEMINI_API_KEY, 'secret-relay-key');
+    assert.equal(customApiInfo.extraEnv?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
 
     assert.throws(
       () => resolveManagedHarnessModelAndEnv({

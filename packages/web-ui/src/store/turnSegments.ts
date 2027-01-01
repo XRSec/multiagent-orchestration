@@ -11,6 +11,7 @@ import {
   type NormalizedTurnEvent,
   type TurnTrajectorySegment,
 } from '../types/index.ts';
+import { getTurnEventWatermark, isValidTurnSeq } from './turnEventSeqGuard.ts';
 
 export interface TurnSegmentEvent {
   type: 'thinking_delta' | 'tool_call' | 'tool_call_update' | 'text_delta' | string;
@@ -104,22 +105,40 @@ export function hydrateTurnSegments(raw: unknown): TurnTrajectorySegment[] {
   );
 }
 
+function resolveReconciledSegments(
+  hydrated: TurnTrajectorySegment[],
+  existingSegments: readonly TurnTrajectorySegment[],
+  hasValidSnapshotSeq: boolean,
+): TurnTrajectorySegment[] | undefined {
+  if (hasValidSnapshotSeq && hydrated.length > 0) return hydrated;
+  if (!hasValidSnapshotSeq && hydrated.length > 0 && hydrated.length >= existingSegments.length) return hydrated;
+  if (existingSegments.length > 0) return hydrateTurnSegments(existingSegments);
+  return undefined;
+}
+
 export function reconcileActiveTurnSegments(
   incoming: ActivePartnerTurn,
   existing?: ActivePartnerTurn,
 ): ActivePartnerTurn {
+  const sameTurn = Boolean(existing && existing.turnId === incoming.turnId);
+  const existingWatermark = sameTurn ? getTurnEventWatermark(existing) : 0;
+  const incomingSeq = isValidTurnSeq(incoming.snapshotSeq) ? incoming.snapshotSeq : undefined;
+  if (sameTurn && incomingSeq !== undefined && incomingSeq < existingWatermark) {
+    return existing!;
+  }
   const hydrated = hydrateTurnSegments(incoming.segments);
-  const existingSegments =
-    existing && existing.turnId === incoming.turnId && Array.isArray(existing.segments)
-      ? existing.segments
-      : [];
-  if (hydrated.length > 0 && hydrated.length >= existingSegments.length) {
-    return { ...incoming, segments: hydrated };
-  }
-  if (existingSegments.length > 0) {
-    return { ...incoming, segments: hydrateTurnSegments(existingSegments) };
-  }
-  return incoming;
+  const existingSegments = sameTurn && Array.isArray(existing?.segments) ? existing.segments : [];
+  const segments = resolveReconciledSegments(hydrated, existingSegments, incomingSeq !== undefined);
+  const snapshotSeq = incomingSeq ?? (sameTurn && isValidTurnSeq(existing?.snapshotSeq) ? existing.snapshotSeq : undefined);
+  const lastEventSeq = sameTurn && isValidTurnSeq(existing?.lastEventSeq)
+    ? existing.lastEventSeq
+    : (isValidTurnSeq(incoming.lastEventSeq) ? incoming.lastEventSeq : undefined);
+  return {
+    ...incoming,
+    ...(segments !== undefined ? { segments } : {}),
+    ...(snapshotSeq !== undefined ? { snapshotSeq } : {}),
+    ...(lastEventSeq !== undefined ? { lastEventSeq } : {}),
+  };
 }
 
 export function createTurnRecord(
@@ -136,11 +155,20 @@ export function createTurnRecord(
 }
 
 function upsertToolCall(turn: ActivePartnerTurn, call: NormalizedToolCall): ActivePartnerTurn {
-  const exists = call.toolCallId in turn.toolCalls;
+  const existing = turn.toolCalls[call.toolCallId];
+  const merged: NormalizedToolCall = existing
+    ? {
+        ...existing,
+        ...call,
+        arguments: Object.keys(call.arguments).length > 0 ? { ...existing.arguments, ...call.arguments } : existing.arguments,
+        ...(call.summary !== undefined || existing.summary !== undefined ? { summary: call.summary ?? existing.summary } : {}),
+        ...(call.output !== undefined || existing.output !== undefined ? { output: call.output ?? existing.output } : {}),
+      }
+    : call;
   return {
     ...turn,
-    toolCalls: { ...turn.toolCalls, [call.toolCallId]: call },
-    toolCallOrder: exists ? turn.toolCallOrder : [...turn.toolCallOrder, call.toolCallId],
+    toolCalls: { ...turn.toolCalls, [call.toolCallId]: merged },
+    toolCallOrder: existing ? turn.toolCallOrder : [...turn.toolCallOrder, call.toolCallId],
   };
 }
 

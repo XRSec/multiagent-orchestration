@@ -9,10 +9,13 @@ import { i18n } from '../i18n/index.ts';
 import type {
   BlackboardDigestRecord,
   ConversationCompanionSnapshot,
+  ConversationMeta,
+  ConversationRecord,
 } from '../types/index.ts';
 import { DaemonApiError, normalizeBaseUrl } from './daemonClient.ts';
 
 export const DEFAULT_COMPANION_TOKEN_WATERMARK = 80_000;
+export const MAX_COMPANION_CACHE_ENTRIES = 32;
 const DEFAULT_PRESENCE_CACHE_TTL_MS = 30_000;
 
 interface CompanionCacheRecord {
@@ -37,12 +40,26 @@ export function subscribeCompanionCache(listener: () => void): () => void {
   return () => { cacheListeners.delete(listener); };
 }
 
+function touchCompanionCacheLru(conversationId: string): CompanionCacheRecord | undefined {
+  const hit = companionCache.get(conversationId);
+  if (!hit) return undefined;
+  companionCache.delete(conversationId);
+  companionCache.set(conversationId, hit);
+  return hit;
+}
+
 export function getCachedCompanionSnapshot(conversationId: string): ConversationCompanionSnapshot | null {
-  return companionCache.get(conversationId)?.snapshot ?? null;
+  return touchCompanionCacheLru(conversationId)?.snapshot ?? null;
 }
 
 export function setCachedCompanionSnapshot(conversationId: string, snapshot: ConversationCompanionSnapshot): void {
+  if (companionCache.has(conversationId)) companionCache.delete(conversationId);
   companionCache.set(conversationId, { snapshot, fetchedAtMs: Date.now() });
+  while (companionCache.size > MAX_COMPANION_CACHE_ENTRIES) {
+    const oldest = companionCache.keys().next().value;
+    if (oldest === undefined) break;
+    companionCache.delete(oldest);
+  }
   notifyCompanionListeners();
 }
 
@@ -54,12 +71,38 @@ export function clearCompanionCache(conversationId?: string): void {
 
 export function isCompanionAvailable(snapshot: ConversationCompanionSnapshot | null | undefined): boolean {
   if (!snapshot) return false;
+  if (snapshot.distillMode === 'off' && !snapshot.session.daemonSessionId) return false;
   return Boolean(
     snapshot.active ||
       snapshot.entries.length > 0 ||
       snapshot.activeDigests.length > 0 ||
       snapshot.session.daemonSessionId,
   );
+}
+
+function isDisabledBySnapshot(snapshot: ConversationCompanionSnapshot | null | undefined): boolean {
+  return Boolean(snapshot && snapshot.distillMode === 'off' && !snapshot.session.daemonSessionId);
+}
+
+function isRoutineOrEphemeralWithoutSession(
+  meta: ConversationMeta | undefined,
+  snapshot: ConversationCompanionSnapshot | null | undefined,
+): boolean {
+  if (!meta || snapshot?.session.daemonSessionId) return false;
+  if (meta.distillMode === 'off') return true;
+  if (meta.origin !== 'routine' && meta.ephemeral !== true) return false;
+  return snapshot?.distillMode !== 'auto';
+}
+
+export function shouldIncludeCompanion(params: {
+  readonly hasCompanion?: boolean;
+  readonly companionSnapshot?: ConversationCompanionSnapshot | null;
+  readonly conversation?: Pick<ConversationRecord, 'meta'> | null;
+}): boolean {
+  if (params.hasCompanion === false) return false;
+  if (isDisabledBySnapshot(params.companionSnapshot)) return false;
+  if (isRoutineOrEphemeralWithoutSession(params.conversation?.meta, params.companionSnapshot)) return false;
+  return Boolean(params.hasCompanion) || isCompanionAvailable(params.companionSnapshot);
 }
 
 async function parseJsonSafe(response: Response): Promise<unknown> {
@@ -101,7 +144,7 @@ export function loadConversationCompanionCached(
   options?: { baseUrl?: string; force?: boolean; ttlMs?: number; fetch?: typeof globalThis.fetch },
 ): Promise<ConversationCompanionSnapshot | null> {
   const ttlMs = options?.ttlMs ?? DEFAULT_PRESENCE_CACHE_TTL_MS;
-  const cached = companionCache.get(conversationId);
+  const cached = touchCompanionCacheLru(conversationId);
   if (!options?.force && cached && Date.now() - cached.fetchedAtMs < ttlMs) {
     return Promise.resolve(cached.snapshot);
   }

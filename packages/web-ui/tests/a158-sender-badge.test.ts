@@ -307,7 +307,10 @@ test('ActiveTurnTrajectory and PartnerTurnHeader show display name only for equa
     assertNoIdInTooltipOrAria(meta, 'architect');
     assert.ok(turnHtml.includes('mbot-entity-avatar'), 'Active turn avatar must be preserved');
     assert.ok(turnHtml.includes('data-testid="live-turn-process-bar"'), 'Active turn process bar must be preserved');
-    assert.ok(turnHtml.includes('read_file') || turnHtml.includes('app.ts'), 'Active turn tool details must be preserved');
+    assert.ok(
+      turnHtml.includes('data-testid="action-group-fold-trigger"') || turnHtml.includes('read_file') || turnHtml.includes('app.ts'),
+      'Active turn tool details must be preserved',
+    );
   }
 
   // Missing name on active turn uses localized fallback, never raw partnerId

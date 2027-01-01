@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { PeerActivityItem } from '../contracts.ts';
+import { assertPlainObjectInput, guardBoardDigestPatchInput } from './input-guards.ts';
 import {
   BOARD_CROSS_CWD_FORBIDDEN_CODE, applyInMemoryAffairPatches, createBoardReadAndAffairsTools, getInMemoryAffairsSnapshot, mapInMemoryEntry, projectBoardPayload,
   type BoardAffairAction, type BoardAffairActorRole, type BoardAffairDeliverable, type BoardAffairDeliverableInput, type BoardAffairEvidence,
@@ -28,6 +29,10 @@ export interface BlackboardEntry {
   kind: string;
   summary: string;
   content?: string;
+  rawMessageId?: string | null;
+  fact?: string | null;
+  inferredIntent?: string | null;
+  touchedFiles?: readonly string[];
   archived?: boolean;
   createdAt: string;
   topic?: string | null;
@@ -76,8 +81,8 @@ export interface PeerActivityQueryParams {
 
 export interface BlackboardReader extends BoardReadCapabilities {
   page(input: { conversationId: string; beforeSeq?: number; limit?: number; includeArchived?: boolean }): Promise<{ entries: BlackboardEntry[]; nextBeforeSeq?: number }>;
-  search(input: { conversationId: string; query: string; limit?: number }): Promise<{ entries: BlackboardEntry[] }>;
-  raw(input: { conversationId: string; entrySeq: number }): Promise<BlackboardEntry | null>;
+  search(input: { conversationId: string; query: string; limit?: number; includeArchived?: boolean }): Promise<{ entries: BlackboardEntry[] }>;
+  raw(input: { conversationId: string; entrySeq?: number; rawMessageId?: string }): Promise<BlackboardEntry | null>;
   listDigests?(input: { conversationId: string; workspaceRoot?: string; scopeType?: BlackboardDigestScopeType; status?: BlackboardDigestStatus | 'all'; includeGlobal?: boolean; includeWorkspace?: boolean }): Promise<{ digests: BlackboardDigestRecord[] }>;
   applyDigestPatches?(input: { conversationId: string; patches: readonly BlackboardDigestPatch[] }): Promise<{ digests: BlackboardDigestRecord[] }>;
   compactAndLearn?(input: { conversationId: string; force?: boolean }): Promise<BlackboardCompactResult>;
@@ -86,8 +91,8 @@ export interface BlackboardReader extends BoardReadCapabilities {
 
 export interface CodemodeBoardTools extends CodemodeBoardReadTools {
   board_page(input?: { beforeSeq?: number; limit?: number; includeArchived?: boolean }): Promise<{ entries: BlackboardEntry[]; nextBeforeSeq?: number }>;
-  board_search(input: { query: string; limit?: number }): Promise<{ entries: BlackboardEntry[] }>;
-  board_raw(input: { entrySeq: number }): Promise<BlackboardEntry | null>;
+  board_search(input: { query: string; limit?: number; includeArchived?: boolean }): Promise<{ entries: BlackboardEntry[] }>;
+  board_raw(input: { entrySeq?: number; rawMessageId?: string }): Promise<BlackboardEntry | null>;
   board_digests(input?: { workspaceRoot?: string; scopeType?: BlackboardDigestScopeType; status?: BlackboardDigestStatus | 'all'; includeGlobal?: boolean; includeWorkspace?: boolean }): Promise<{ digests: BlackboardDigestRecord[] }>;
   board_digest_upsert(input: { scopeType?: BlackboardDigestScopeType; keyId?: string; prefix?: BlackboardDigestPrefix; workspaceRoot?: string; content: string }): Promise<{ digest: BlackboardDigestRecord; digests: BlackboardDigestRecord[] }>;
   board_digest_patch(input: { patches: readonly BlackboardDigestPatch[] }): Promise<{ digests: BlackboardDigestRecord[] }>;
@@ -249,16 +254,20 @@ export class InMemoryBlackboardReader implements BlackboardReader {
     return { entries: sliced, ...(nextBeforeSeq !== undefined ? { nextBeforeSeq } : {}) };
   }
 
-  async search(input: { conversationId: string; query: string; limit?: number }): Promise<{ entries: BlackboardEntry[] }> {
+  async search(input: { conversationId: string; query: string; limit?: number; includeArchived?: boolean }): Promise<{ entries: BlackboardEntry[] }> {
     const q = input.query.trim().toLowerCase();
     const all = this.#entriesByConversation.get(input.conversationId) ?? [];
     const limit = Math.max(1, Math.min(input.limit ?? 20, 100));
-    const matches = all.filter((e) => !e.archived && `${e.summary}\n${e.content ?? ''}\n${e.authorId}\n${e.topic ?? ''}\n${e.affairId ?? ''}`.toLowerCase().includes(q));
+    const includeArchived = input.includeArchived ?? true;
+    const matches = all.filter((e) => (includeArchived || !e.archived) && `${e.summary}\n${e.fact ?? ''}\n${e.content ?? ''}\n${e.authorId}\n${e.topic ?? ''}\n${e.affairId ?? ''}`.toLowerCase().includes(q));
     return { entries: matches.slice(-limit) };
   }
 
-  async raw(input: { conversationId: string; entrySeq: number }): Promise<BlackboardEntry | null> {
-    return (this.#entriesByConversation.get(input.conversationId) ?? []).find((e) => e.seq === input.entrySeq) ?? null;
+  async raw(input: { conversationId: string; entrySeq?: number; rawMessageId?: string }): Promise<BlackboardEntry | null> {
+    const all = this.#entriesByConversation.get(input.conversationId) ?? [];
+    if (typeof input.entrySeq === 'number') return all.find((e) => e.seq === input.entrySeq) ?? null;
+    if (input.rawMessageId) return all.find((e) => e.rawMessageId === input.rawMessageId) ?? null;
+    return null;
   }
 
   async listDigests(input: {
@@ -449,24 +458,34 @@ function requireMethod<K extends 'listDigests' | 'applyDigestPatches' | 'compact
 export function createCodemodeBoardTools(conversationId: string, blackboard?: BlackboardReader, options?: CreateBoardToolsOptions): CodemodeBoardTools & Required<CodemodeBoardReadTools> {
   return {
     ...createBoardReadAndAffairsTools(conversationId, blackboard, options),
-    async board_page(input = {}) { return requireReader(blackboard).page({ conversationId, beforeSeq: input.beforeSeq, limit: input.limit, includeArchived: input.includeArchived }); },
-    async board_search(input) { return requireReader(blackboard).search({ conversationId, query: input.query, limit: input.limit }); },
-    async board_raw(input) { return requireReader(blackboard).raw({ conversationId, entrySeq: input.entrySeq }); },
+    async board_page(input = {}) { assertPlainObjectInput('board_page', input, { allowUndefined: true }); return requireReader(blackboard).page({ conversationId, beforeSeq: input.beforeSeq, limit: input.limit, includeArchived: input.includeArchived }); },
+    async board_search(input) { assertPlainObjectInput('board_search', input); return requireReader(blackboard).search({ conversationId, query: input.query, limit: input.limit, includeArchived: input.includeArchived }); },
+    async board_raw(input) {
+      assertPlainObjectInput('board_raw', input);
+      const hasSeq = typeof input?.entrySeq === 'number' && Number.isFinite(input.entrySeq);
+      const rawMessageId = typeof input?.rawMessageId === 'string' && input.rawMessageId.trim().length > 0 ? input.rawMessageId.trim() : undefined;
+      if (!hasSeq && !rawMessageId) throw new Error('board_raw requires "entrySeq" or "rawMessageId".');
+      return requireReader(blackboard).raw({ conversationId, ...(hasSeq ? { entrySeq: input.entrySeq } : {}), ...(rawMessageId ? { rawMessageId } : {}) });
+    },
     async board_digests(input = {}) {
+      assertPlainObjectInput('board_digests', input, { allowUndefined: true });
       return requireMethod(blackboard, 'listDigests')({ conversationId, workspaceRoot: input.workspaceRoot, scopeType: input.scopeType, status: input.status, includeGlobal: input.includeGlobal, includeWorkspace: input.includeWorkspace });
     },
     async board_digest_upsert(input) {
+      assertPlainObjectInput('board_digest_upsert', input);
       const { digests } = await requireMethod(blackboard, 'applyDigestPatches')({ conversationId, patches: [resolveUpsertPatch(input)] });
       if (!digests[0]) throw new Error('Blackboard digest upsert did not produce a digest record.');
       return { digest: digests[0], digests };
     },
     async board_digest_patch(input) {
       const applyDigestPatches = requireMethod(blackboard, 'applyDigestPatches');
-      if (!input || !Array.isArray(input.patches) || input.patches.length === 0) throw new Error('board_digest_patch requires a non-empty "patches" array.');
+      guardBoardDigestPatchInput(input);
+      if (!Array.isArray(input.patches) || input.patches.length === 0) throw new Error('board_digest_patch requires a non-empty "patches" array.');
       return applyDigestPatches({ conversationId, patches: input.patches.map(validatePatch) });
     },
-    async board_compact(input = {}) { return requireMethod(blackboard, 'compactAndLearn')({ conversationId, force: input.force }); },
+    async board_compact(input = {}) { assertPlainObjectInput('board_compact', input, { allowUndefined: true }); return requireMethod(blackboard, 'compactAndLearn')({ conversationId, force: input.force }); },
     async peer_activity(input = {}) {
+      assertPlainObjectInput('peer_activity', input, { allowUndefined: true });
       if (!blackboard || typeof blackboard.peerActivity !== 'function') return { items: [] };
       const q = input ?? {};
       const items = await blackboard.peerActivity({ ...(q.cwd !== undefined ? { cwd: q.cwd } : {}), ...(q.partnerId !== undefined ? { partnerId: q.partnerId } : {}), excludeConversationId: q.excludeConversationId ?? conversationId, ...(q.limit !== undefined ? { limit: q.limit } : {}) });

@@ -8,7 +8,7 @@ import type { ClipboardEvent, CompositionEvent, KeyboardEvent } from 'react';
 import type { ConversationRecord, DiscoveredSkillSummary } from '../../types/index.ts';
 import type { MentionCandidate } from './composerModel.ts';
 
-export type ComposerChipKind = 'skill' | 'mention' | 'link';
+export type ComposerChipKind = 'skill' | 'mention' | 'link' | 'quote';
 
 export interface ComposerChipAttrs {
   readonly kind: ComposerChipKind;

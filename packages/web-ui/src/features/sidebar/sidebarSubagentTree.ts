@@ -4,7 +4,7 @@
  * Exports/Usage: Export SidebarSubagentNode, collectConversationSubagentTree, isSubagentNodeActive, hasRunningSubagentNode, and countSubagentNodes.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true), ../../store/subagentPaneSelectors.ts, ../chat/trajectoryModel.ts, ../../types/index.ts.
  */
-import { isCompanionAvailable } from '../../api/companionClient.ts';
+import { shouldIncludeCompanion } from '../../api/companionClient.ts';
 import { buildManagedHarnessPaneEntry } from '../../store/daemonStoreManagedHarness.ts';
 import { sortManagedHarnessRuns } from '../../store/managedHarnessState.ts';
 import { resolveLeafToolCallId } from '../../store/runningTasksSelector.ts';
@@ -16,6 +16,7 @@ import {
   type ActivePartnerTurn,
   type ChatMessageRecord,
   type ConversationCompanionSnapshot,
+  type ConversationRecord,
   type HarnessId,
   type ManagedHarnessRunRecord,
   type ManagedHarnessRunStatus,
@@ -324,6 +325,7 @@ export function collectConversationSubagentTree(params: {
   managedRuns?: readonly ManagedHarnessRunRecord[];
   companionSnapshot?: ConversationCompanionSnapshot | null;
   hasCompanion?: boolean;
+  conversation?: Pick<ConversationRecord, 'meta'> | null;
   resolvedStatuses?: ReadonlyMap<string, ResolvedSubagentStatusEntry>;
 }): SidebarSubagentNode[] {
   const scopedRuns = (params.managedRuns ?? []).filter((r) => r.parentConversationId === params.conversationId);
@@ -341,7 +343,7 @@ export function collectConversationSubagentTree(params: {
       turnId: src.turnId,
     }),
   );
-  const companionNodes = params.hasCompanion || isCompanionAvailable(params.companionSnapshot)
+  const companionNodes = shouldIncludeCompanion(params)
     ? [buildCompanionSubagentNode(params.conversationId, params.companionSnapshot)]
     : [];
   const nodes = [...managedNodes, ...rawNodes, ...companionNodes];

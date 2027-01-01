@@ -12,6 +12,7 @@ import {
   type ScopeKey,
 } from '../types/index.ts';
 import type { DaemonState } from './daemonState.ts';
+import { getSplitVisibleConversationIds } from './splitPaneModel.ts';
 import { writeStoredLastReadSeq } from './storage.ts';
 
 export interface ForegroundDocumentLike {
@@ -197,15 +198,18 @@ export function applyForegroundReadForEnvelope(
   envelope: DaemonStreamEnvelope,
   isForeground: ForegroundPredicate = isWindowForeground,
 ): DaemonState {
-  if (envelope.payload.type !== 'message_created') return state;
-  if (state.activeNav !== 'chat' || !state.activeConversationId) return state;
-  if (!isForeground()) return state;
+  if (envelope.payload.type !== 'message_created' || state.activeNav !== 'chat' || !isForeground()) return state;
+  const visibleIds = getSplitVisibleConversationIds(state.activeConversationId);
+  if (visibleIds.length === 0) return state;
   const msg = envelope.payload.message;
-  const activeId = state.activeConversationId;
-  if (msg.conversationId === activeId) {
-    return applyConversationReadWithCrossAck(state, activeId, msg.streamSeq, msg.turnId);
+  if (visibleIds.includes(msg.conversationId)) {
+    return applyConversationReadWithCrossAck(state, msg.conversationId, msg.streamSeq, msg.turnId);
   }
-  return applyCrossStreamAutoRead(state, activeId, msg);
+  for (const visibleId of visibleIds) {
+    const next = applyCrossStreamAutoRead(state, visibleId, msg);
+    if (next !== state) return next;
+  }
+  return state;
 }
 
 export function commitConversationRead(
@@ -227,8 +231,10 @@ export function markActiveForegroundConversationRead(
   setState: (updater: (prev: DaemonState) => DaemonState) => void,
 ): void {
   const snap = getState();
-  if (snap.activeNav !== 'chat' || !snap.activeConversationId) return;
-  commitConversationRead(setState, snap.activeConversationId);
+  if (snap.activeNav !== 'chat') return;
+  for (const convId of getSplitVisibleConversationIds(snap.activeConversationId)) {
+    commitConversationRead(setState, convId);
+  }
 }
 
 function pickGlobalObj<T>(key: 'window' | 'document'): T | null {
@@ -241,27 +247,19 @@ function resolveForegroundTargets(target?: ForegroundReadSyncTarget): {
   doc: (EventTargetLike & ForegroundDocumentLike) | null;
 } {
   const win = target && 'win' in target ? (target.win ?? null) : pickGlobalObj<EventTargetLike>('window');
-  const doc =
-    target && 'doc' in target
-      ? (target.doc ?? null)
-      : pickGlobalObj<EventTargetLike & ForegroundDocumentLike>('document');
+  const doc = target && 'doc' in target ? (target.doc ?? null) : pickGlobalObj<EventTargetLike & ForegroundDocumentLike>('document');
   return { win, doc };
 }
 
-export function bindForegroundReadSync(
-  onForegroundReturn: () => void,
-  target?: ForegroundReadSyncTarget,
-): () => void {
+export function bindForegroundReadSync(onForegroundReturn: () => void, target?: ForegroundReadSyncTarget): () => void {
   const { win, doc } = resolveForegroundTargets(target);
   let disposed = false;
   const onFocus = (): void => {
-    if (disposed) return;
-    if (doc && (doc.visibilityState === 'hidden' || doc.hidden)) return;
+    if (disposed || (doc && (doc.visibilityState === 'hidden' || doc.hidden))) return;
     onForegroundReturn();
   };
   const onVisibilityChange = (): void => {
-    if (disposed || !doc) return;
-    if (doc.visibilityState === 'visible' && !doc.hidden) onForegroundReturn();
+    if (!disposed && doc && doc.visibilityState === 'visible' && !doc.hidden) onForegroundReturn();
   };
   win?.addEventListener?.('focus', onFocus);
   doc?.addEventListener?.('visibilitychange', onVisibilityChange);
@@ -279,17 +277,10 @@ export function createForegroundReadLifecycle(
   target?: ForegroundReadSyncTarget,
 ): ForegroundReadLifecycle {
   let disposeBinding: (() => void) | null = null;
-  const syncNow = (): void => {
-    markActiveForegroundConversationRead(getState, setState);
-  };
+  const syncNow = (): void => { markActiveForegroundConversationRead(getState, setState); };
   return {
-    activate: () => {
-      if (!disposeBinding) disposeBinding = bindForegroundReadSync(syncNow, target);
-    },
+    activate: () => { if (!disposeBinding) disposeBinding = bindForegroundReadSync(syncNow, target); },
     syncNow,
-    dispose: () => {
-      disposeBinding?.();
-      disposeBinding = null;
-    },
+    dispose: () => { disposeBinding?.(); disposeBinding = null; },
   };
 }

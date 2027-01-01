@@ -407,6 +407,24 @@
       "quotedToastTitle": "已引用代码到输入框",
       "clearSelectionAria": "取消行选择",
       "gutterTitle": "点击选择第 {{lineNo}} 行 (Shift+点击多选)"
+    },
+    "openWith": {
+      "button": "打开方式",
+      "buttonAria": "选择打开方式或下载文件",
+      "opened": "已打开",
+      "copied": "已复制",
+      "openDefault": "使用默认应用打开",
+      "revealInFinder": "在访达中显示",
+      "revealInExplorer": "在文件资源管理器中显示",
+      "revealInFileManager": "在文件管理器中显示",
+      "openInApp": "使用其他应用打开",
+      "loadingApps": "正在检测本机应用...",
+      "recentBadge": "最近使用",
+      "recommendedBadge": "推荐",
+      "copyPath": "复制文件路径",
+      "openInNewTab": "在新标签页打开",
+      "downloadFile": "下载文件",
+      "openFailed": "打开文件失败"
     }
   },
   "desktopHandoff": {

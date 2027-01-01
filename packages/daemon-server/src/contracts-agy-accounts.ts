@@ -15,7 +15,7 @@ export const AGY_ACCOUNT_PLANS = ['ultra', 'pro', 'pro-trial', 'pixel-pro', 'stu
 export type AgyAccountPlan = (typeof AGY_ACCOUNT_PLANS)[number];
 export const AgyAccountPlanSchema = z.enum(AGY_ACCOUNT_PLANS);
 
-export const AGY_MODEL_BUCKETS = ['neon', 'carbon', 'claude', 'hydrogen'] as const;
+export const AGY_MODEL_BUCKETS = ['neon', 'carbon', 'helium', 'claude', 'hydrogen'] as const;
 export type AgyModelBucket = (typeof AGY_MODEL_BUCKETS)[number];
 export const AgyModelBucketSchema = z.enum(AGY_MODEL_BUCKETS);
 
@@ -23,18 +23,19 @@ export type AgyModelWeights = Readonly<Partial<Record<AgyModelBucket, number>>>;
 export const AgyModelWeightsSchema = z.object({
   neon: z.number().int().min(0).max(100).optional(),
   carbon: z.number().int().min(0).max(100).optional(),
+  helium: z.number().int().min(0).max(100).optional(),
   claude: z.number().int().min(0).max(100).optional(),
   hydrogen: z.number().int().min(0).max(100).optional(),
 });
 
 const RECOMMENDED_MODEL_WEIGHTS: Record<AgyAccountPlan, Readonly<Record<AgyModelBucket, number>>> = {
-  ultra: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
-  pro: { neon: 15, carbon: 10, claude: 15, hydrogen: 100 },
-  'pro-trial': { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
-  'pixel-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
-  'student-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
-  free: { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
-  custom: { neon: 50, carbon: 50, claude: 50, hydrogen: 50 },
+  ultra: { neon: 100, carbon: 100, helium: 60, claude: 100, hydrogen: 20 },
+  pro: { neon: 15, carbon: 10, helium: 80, claude: 15, hydrogen: 100 },
+  'pro-trial': { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 },
+  'pixel-pro': { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 },
+  'student-pro': { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 },
+  free: { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 },
+  custom: { neon: 50, carbon: 50, helium: 50, claude: 50, hydrogen: 50 },
 };
 
 export function inferAgyAccountPlan(subscriptionTier?: string | null): AgyAccountPlan {
@@ -280,7 +281,14 @@ function sanitizeQuotaGroups(raw: unknown): readonly QuotaGroupStatus[] {
     if (!g || typeof g !== 'object' || Array.isArray(g)) continue;
     const obj = g as Record<string, unknown>;
     if (typeof obj.groupName !== 'string' || !Array.isArray(obj.buckets)) continue;
-    out.push({ groupName: obj.groupName, buckets: obj.buckets as QuotaGroupStatus['buckets'] });
+    const pool = obj.pool === 'gemini' || obj.pool === '3p' || obj.pool === 'other' ? obj.pool : undefined;
+    const description = sanitizeOptionalString(obj.description);
+    out.push({
+      groupName: obj.groupName,
+      ...(pool ? { pool } : {}),
+      buckets: obj.buckets as QuotaGroupStatus['buckets'],
+      ...(description ? { description } : {}),
+    } as QuotaGroupStatus);
   }
   return out;
 }

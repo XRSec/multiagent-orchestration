@@ -11,8 +11,46 @@ import {
   ProjectService,
   ProjectStore,
   type GitCloneRunner,
+  type ListProjectsResult,
 } from '../projects/index.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
+
+const PROJECTS_LIST_CACHE_TTL_MS = 5_000;
+
+function readProjectsStateFingerprint(facade: DaemonServiceFacade): string {
+  const db = (facade as FacadeInternals).store?.db;
+  const activeCount = typeof facade.listActiveTurns === 'function' ? facade.listActiveTurns().length : 0;
+  if (!db || !db.isOpen) return `nodb:${activeCount}`;
+  try {
+    const row = db
+      .prepare('SELECT COUNT(*) AS cnt, MAX(updated_at) AS max_u FROM conversations WHERE trashed_at IS NULL AND archived_at IS NULL')
+      .get() as { cnt?: number; max_u?: string | null } | undefined;
+    return `${row?.cnt ?? 0}:${row?.max_u ?? ''}:${activeCount}`;
+  } catch {
+    return `err:${activeCount}`;
+  }
+}
+
+function createProjectsListCache(facade: DaemonServiceFacade, service: ProjectService) {
+  let cached: { data: ListProjectsResult; fingerprint: string; expiresAt: number } | null = null;
+  let inflight: Promise<ListProjectsResult> | null = null;
+  const invalidate = () => { cached = null; };
+  const list = async (forceRefresh: boolean): Promise<ListProjectsResult> => {
+    const now = Date.now();
+    const fingerprint = readProjectsStateFingerprint(facade);
+    if (!forceRefresh && cached && cached.fingerprint === fingerprint && now < cached.expiresAt) {
+      return cached.data;
+    }
+    if (!forceRefresh && inflight) return inflight;
+    const task = service.listProjects().then((data) => {
+      cached = { data, fingerprint: readProjectsStateFingerprint(facade), expiresAt: Date.now() + PROJECTS_LIST_CACHE_TTL_MS };
+      return data;
+    }).finally(() => { if (inflight === task) inflight = null; });
+    inflight = task;
+    return task;
+  };
+  return { list, invalidate };
+}
 
 export interface BuildProjectRoutesOptions {
   readonly store?: ProjectStore;
@@ -106,10 +144,12 @@ export function buildProjectRoutes(
 ): RouteDef[] {
   const { route, sendJson, readJsonBody, parseSchema } = helpers;
   const service = resolveProjectService(facade, options);
+  const projectsCache = createProjectsListCache(facade, service);
 
   return [
-    route('GET', '/api/projects', async ({ res }) => {
-      sendJson(res, 200, { ok: true, data: await service.listProjects() });
+    route('GET', '/api/projects', async ({ res, url }) => {
+      const refresh = parseBoolParam(url.searchParams.get('refresh')) ?? false;
+      sendJson(res, 200, { ok: true, data: await projectsCache.list(refresh) });
     }),
     route('GET', '/api/projects/git-status', async ({ res, url }) => {
       sendJson(res, 200, { ok: true, data: await service.getGitStatus(url.searchParams.get('cwd')) });
@@ -124,6 +164,7 @@ export function buildProjectRoutes(
     route('POST', '/api/projects', async ({ req, res }) => {
       const input = parseSchema(CreateProjectBodySchema, await readJsonBody(req));
       const data = await service.createProject(input);
+      projectsCache.invalidate();
       sendJson(res, data.reused ? 200 : 201, { ok: true, data });
     }),
     route('GET', '/api/projects/:id/trees', async ({ res }, params) => {
@@ -131,7 +172,9 @@ export function buildProjectRoutes(
     }),
     route('PATCH', '/api/projects/:id', async ({ req, res }, params) => {
       const input = parseSchema(UpdateProjectBodySchema, await readJsonBody(req));
-      sendJson(res, 200, { ok: true, data: await service.updateProject(params.id, input) });
+      const data = await service.updateProject(params.id, input);
+      projectsCache.invalidate();
+      sendJson(res, 200, { ok: true, data });
     }),
     route('GET', '/api/projects/:id/delete-preview', async ({ res }, params) => {
       sendJson(res, 200, { ok: true, data: await service.getDeletePreview(params.id) });
@@ -143,17 +186,22 @@ export function buildProjectRoutes(
         forceRemoveDirtyWorktrees: body.forceRemoveDirtyWorktrees ?? parseBoolParam(url.searchParams.get('forceRemoveDirtyWorktrees')),
         archiveConversations: body.archiveConversations ?? parseBoolParam(url.searchParams.get('archiveConversations')),
       });
+      projectsCache.invalidate();
       sendJson(res, 200, { ok: true, data });
     }),
     route('POST', '/api/projects/:id/worktrees', async ({ req, res }, params) => {
       const input = parseSchema(CreateProjectWorktreeBodySchema, await readJsonBody(req));
-      sendJson(res, 201, { ok: true, data: await service.createProjectWorktree(params.id, input) });
+      const data = await service.createProjectWorktree(params.id, input);
+      projectsCache.invalidate();
+      sendJson(res, 201, { ok: true, data });
     }),
     route('GET', '/api/conversations/:id/worktree-status', async ({ res }, params) => {
       sendJson(res, 200, { ok: true, data: await service.getConversationWorktreeStatus(params.id) });
     }),
     route('POST', '/api/conversations/:id/worktree-restore', async ({ res }, params) => {
-      sendJson(res, 200, { ok: true, data: await service.restoreConversationWorktree(params.id) });
+      const data = await service.restoreConversationWorktree(params.id);
+      projectsCache.invalidate();
+      sendJson(res, 200, { ok: true, data });
     }),
   ];
 }

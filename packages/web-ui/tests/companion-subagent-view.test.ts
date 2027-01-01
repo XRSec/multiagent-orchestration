@@ -16,6 +16,7 @@ import {
   isCompanionAvailable,
   resolveCompanionDigestScopeTag,
 } from '../src/api/companionClient.ts';
+import { summarizeAutomationAttention } from '../src/features/sidebar/sidebarAutomationModel.ts';
 import {
   buildCompanionSubagentNode,
   collectConversationSubagentTree,
@@ -28,6 +29,7 @@ import {
 import type {
   BlackboardDigestRecord,
   ConversationCompanionSnapshot,
+  ConversationRecord,
   ManagedHarnessRunRecord,
 } from '../src/types/index.ts';
 
@@ -219,4 +221,173 @@ test('companionClient token meter, actor/digest formatters, and fetch cache work
   assert.equal(fetched.conversationId, 'conv-fetch-1');
   assert.equal(getCachedCompanionSnapshot('conv-fetch-1')?.session.daemonSessionId, 'ds_comp_1');
   clearCompanionCache();
+});
+
+test('isCompanionAvailable returns false when distillMode="off" without daemonSessionId even with E-1 entries/digests', () => {
+  const legacyOffSnapshot = makeCompanionSnapshot({
+    conversationId: 'conv-routine-1',
+    active: true,
+    distillMode: 'off',
+    session: {
+      daemonSessionId: null,
+      externalSessionId: null,
+      harness: null,
+      model: null,
+      cumulativeTokens: 0,
+      tokenWatermark: 80_000,
+      updatedAt: null,
+    },
+  });
+  assert.equal(isCompanionAvailable(null), false);
+  assert.equal(isCompanionAvailable(undefined), false);
+  assert.equal(isCompanionAvailable(legacyOffSnapshot), false);
+
+  const offWithRealSession = makeCompanionSnapshot({
+    conversationId: 'conv-off-real',
+    active: true,
+    distillMode: 'off',
+  });
+  assert.equal(isCompanionAvailable(offWithRealSession), true);
+
+  const autoEntriesWithoutSession = makeCompanionSnapshot({
+    conversationId: 'conv-auto-entries',
+    active: true,
+    distillMode: 'auto',
+    session: {
+      daemonSessionId: null,
+      externalSessionId: null,
+      harness: null,
+      model: null,
+      cumulativeTokens: 0,
+      tokenWatermark: 80_000,
+      updatedAt: null,
+    },
+  });
+  assert.equal(isCompanionAvailable(autoEntriesWithoutSession), true);
+});
+
+test('collectConversationSubagentTree, subagentRouteModel, and sidebarAutomationModel suppress fake companion nodes', () => {
+  const legacyOffSnapshot = makeCompanionSnapshot({
+    conversationId: 'conv-routine-legacy',
+    active: true,
+    distillMode: 'off',
+    session: {
+      daemonSessionId: null,
+      externalSessionId: null,
+      harness: null,
+      model: null,
+      cumulativeTokens: 0,
+      tokenWatermark: 80_000,
+      updatedAt: null,
+    },
+  });
+  const legacyNoModeSnapshot = makeCompanionSnapshot({
+    conversationId: 'conv-routine-legacy',
+    active: true,
+    session: {
+      daemonSessionId: null,
+      externalSessionId: null,
+      harness: null,
+      model: null,
+      cumulativeTokens: 0,
+      tokenWatermark: 80_000,
+      updatedAt: null,
+    },
+  });
+  const routineConv: Pick<ConversationRecord, 'meta'> = { meta: { origin: 'routine' } };
+  const ephemeralConv: Pick<ConversationRecord, 'meta'> = { meta: { origin: 'human', ephemeral: true } };
+
+  assert.equal(
+    collectConversationSubagentTree({ conversationId: 'conv-routine-legacy', companionSnapshot: legacyOffSnapshot }).length,
+    0,
+  );
+  assert.equal(
+    collectConversationSubagentTree({
+      conversationId: 'conv-routine-legacy',
+      companionSnapshot: legacyOffSnapshot,
+      hasCompanion: true,
+    }).length,
+    0,
+  );
+  assert.equal(
+    collectConversationSubagentTree({
+      conversationId: 'conv-1',
+      companionSnapshot: makeCompanionSnapshot(),
+      hasCompanion: false,
+    }).length,
+    0,
+  );
+  assert.equal(
+    collectConversationSubagentTree({
+      conversationId: 'conv-routine-legacy',
+      companionSnapshot: legacyNoModeSnapshot,
+      conversation: routineConv,
+    }).length,
+    0,
+  );
+  assert.equal(
+    collectConversationSubagentTree({
+      conversationId: 'conv-routine-legacy',
+      companionSnapshot: legacyNoModeSnapshot,
+      conversation: ephemeralConv,
+      hasCompanion: true,
+    }).length,
+    0,
+  );
+  assert.equal(
+    collectConversationSubagentTree({
+      conversationId: 'conv-eph-real',
+      companionSnapshot: makeCompanionSnapshot({ conversationId: 'conv-eph-real', distillMode: 'auto' }),
+      conversation: ephemeralConv,
+    }).length,
+    1,
+  );
+
+  assert.equal(
+    collectConversationSubagentOptions({
+      conversationId: 'conv-routine-legacy',
+      companionSnapshot: legacyOffSnapshot,
+      conversation: routineConv,
+    }).length,
+    0,
+  );
+  assert.equal(
+    collectConversationSubagentOptions({
+      conversationId: 'conv-routine-legacy',
+      companionSnapshot: legacyNoModeSnapshot,
+      conversation: ephemeralConv,
+    }).length,
+    0,
+  );
+  assert.equal(
+    collectConversationSubagentOptions({
+      conversationId: 'conv-1',
+      companionSnapshot: makeCompanionSnapshot(),
+      hasCompanion: false,
+    }).length,
+    0,
+  );
+
+  const routineRecord: ConversationRecord = {
+    id: 'conv-routine-legacy',
+    kind: 'dm',
+    title: '[Routine] Memory Curation',
+    replyMode: 'all',
+    cwd: '/repo',
+    keepAlive: false,
+    members: [],
+    createdAt: '2026-12-20T00:00:00Z',
+    updatedAt: '2026-12-20T00:00:00Z',
+    meta: { origin: 'routine', ephemeral: true },
+  };
+  assert.deepEqual(
+    summarizeAutomationAttention([routineRecord], {
+      activeConversationId: null,
+      activeTurnsByScope: {},
+      permissionsByConv: {},
+      messagesByScope: {},
+      lastReadSeqByConv: {},
+    }),
+    { runningCount: 0, awaitingCount: 0, unreadCount: 0 },
+  );
 });

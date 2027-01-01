@@ -139,15 +139,19 @@ describe('T155-1: Bypass guard & answers forwarding in AcpPermissionGate & Claud
     assert.equal(reqEv.questions?.[0]?.question, 'Which DB should we target?');
     assert.equal(reqEv.questions?.[0]?.options.length, 2);
 
-    // UI passing optionId: 'allow' with answers cleanly maps to allow_once
+    // A-197 T3Code-aligned contract: unmatched optionId ('allow') + unmatched answers on ask_question
+    // session/request_permission cancels safely rather than silently selecting options[0]
     gate.respondPermission({
       requestId: reqEv.requestId,
       optionId: 'allow',
       answers: { 'Which DB should we target?': 'PostgreSQL' },
     });
     const resolved = await askPromise;
-    assert.deepEqual(resolved, { outcome: { outcome: 'selected', optionId: 'allow_once' } });
+    assert.deepEqual(resolved, { outcome: { outcome: 'cancelled' } });
     assert.equal(gate.hasPending, false);
+    const resolvedEv = events.filter((e) => e.kind === 'permission_resolved' && e.requestId === reqEv.requestId).at(-1);
+    assert.ok(resolvedEv && resolvedEv.kind === 'permission_resolved');
+    assert.equal(resolvedEv.outcome, 'cancelled');
   });
 
   it('recognizes all question tool aliases, parks AskUserQuestion in ClaudeSessionHandle auto-allow, and merges updatedInput.answers', async () => {

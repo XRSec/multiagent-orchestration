@@ -19,6 +19,7 @@ export interface VerifyLockManagerOptions {
 interface InternalVerifyLock {
   readonly token: string;
   readonly partnerId: string;
+  readonly conversationId?: string;
   readonly label: string;
   readonly acquiredAt: string;
   readonly expiresAt: string;
@@ -39,7 +40,7 @@ export class VerifyLockManager {
 
   acquire(
     cwd: string,
-    input: { readonly partnerId: string; readonly label?: string; readonly ttlMs?: number },
+    input: { readonly partnerId: string; readonly conversationId?: string; readonly label?: string; readonly ttlMs?: number },
   ): VerifyLockResult {
     const resolvedCwd = path.resolve(cwd);
     const existing = this.#pruneIfExpired(resolvedCwd);
@@ -61,6 +62,7 @@ export class VerifyLockManager {
     const entry: InternalVerifyLock = {
       token,
       partnerId: input.partnerId,
+      ...(input.conversationId ? { conversationId: input.conversationId } : {}),
       label: input.label?.trim() || 'verify',
       acquiredAt: new Date(nowMs).toISOString(),
       expiresAt: new Date(expiresAtMs).toISOString(),
@@ -86,6 +88,18 @@ export class VerifyLockManager {
     }
     this.#locks.delete(resolvedCwd);
     return { released: true };
+  }
+
+  releaseByConversation(conversationId: string): string[] {
+    const releasedCwds: string[] = [];
+    for (const [resolvedCwd] of [...this.#locks.entries()]) {
+      const existing = this.#pruneIfExpired(resolvedCwd);
+      if (existing?.conversationId === conversationId) {
+        this.#locks.delete(resolvedCwd);
+        releasedCwds.push(resolvedCwd);
+      }
+    }
+    return releasedCwds;
   }
 
   getSnapshot(cwd: string): VerifyLockSnapshot {

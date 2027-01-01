@@ -29,6 +29,7 @@ import {
   PartnersOverrideEmptyRow,
   partitionPartnersForOverrides,
   resolveAuxSummaryLabel,
+  resolveModelSlotSummaryLabel,
   useDefaultModelMutations,
   useFocusNavigatedPartner,
   usePartnerOverrideMutations,
@@ -38,6 +39,7 @@ import {
   AddPartnerOverridePicker,
   DefaultPassiveModelsRow,
   PartnerPassiveModelsBar,
+  type DefaultModelSlot,
 } from './SmartRoutesPassiveControls.tsx';
 
 export interface SmartRoutesDefaultsSectionProps {
@@ -49,15 +51,19 @@ interface DefaultModelsCardProps {
   readonly defaultHarness: HarnessId;
   readonly startupModel: string | null;
   readonly auxModel: string | null;
+  readonly companionModel: string | null;
+  readonly memoryCurationModel: string | null;
   readonly passiveModels: PassiveModelsConfig | null;
   readonly smartRoutes: readonly SmartRouteRecord[];
   readonly catalog: readonly CatalogModelEntry[];
   readonly claudeAvailable: boolean;
-  readonly savingKey: 'startup' | 'aux' | 'passive' | null;
+  readonly savingKey: DefaultModelSlot | 'passive' | null;
   readonly refreshing: boolean;
   readonly onRefresh: () => void;
   readonly onSaveStartup: (patch: UnifiedModelSelectionPatch) => void;
   readonly onSaveAux: (patch: UnifiedModelSelectionPatch) => void;
+  readonly onSaveCompanion: (patch: UnifiedModelSelectionPatch) => void;
+  readonly onSaveMemoryCuration: (patch: UnifiedModelSelectionPatch) => void;
   readonly onSavePassive: (patch: PassiveModelsConfig) => void;
 }
 
@@ -95,11 +101,14 @@ interface PartnersOverrideCardProps {
 }
 
 function AdvancedDefaultsCollapse({
-  defaultHarness, auxModel, passiveModels, smartRoutes, catalog, claudeAvailable, savingKey, onSaveAux, onSavePassive,
-}: Pick<DefaultModelsCardProps, 'defaultHarness' | 'auxModel' | 'passiveModels' | 'smartRoutes' | 'catalog' | 'claudeAvailable' | 'savingKey' | 'onSaveAux' | 'onSavePassive'>) {
+  defaultHarness, auxModel, companionModel, memoryCurationModel, passiveModels, smartRoutes, catalog, claudeAvailable, savingKey, onSaveAux, onSaveCompanion, onSaveMemoryCuration, onSavePassive,
+}: Pick<DefaultModelsCardProps, 'defaultHarness' | 'auxModel' | 'companionModel' | 'memoryCurationModel' | 'passiveModels' | 'smartRoutes' | 'catalog' | 'claudeAvailable' | 'savingKey' | 'onSaveAux' | 'onSaveCompanion' | 'onSaveMemoryCuration' | 'onSavePassive'>) {
   const { t } = useTranslation('providers');
   const [expanded, setExpanded] = useState(false);
   const auxSummary = resolveAuxSummaryLabel(auxModel, smartRoutes, catalog);
+  const followAuxShort = t('routes.defaults.followAux');
+  const companionSummary = resolveModelSlotSummaryLabel(companionModel, followAuxShort, smartRoutes, catalog);
+  const memorySummary = resolveModelSlotSummaryLabel(memoryCurationModel, followAuxShort, smartRoutes, catalog);
   const passiveSummary = formatPassiveSummary(passiveModels, claudeAvailable);
 
   return (
@@ -107,7 +116,9 @@ function AdvancedDefaultsCollapse({
       <button type="button" className="mbot-sr-sub-toggle" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
         <span className="mbot-sr-sub-toggle__label">{t('routes.defaults.auxAndPassiveToggle')}</span>
         <span className="mbot-sr-sub-toggle__right">
-          <span className="mbot-sr-sub-toggle__summary">{t('routes.defaults.auxAndPassiveSummary', { aux: auxSummary, passive: passiveSummary })}</span>
+          <span className="mbot-sr-sub-toggle__summary">
+            {t('routes.defaults.auxAndPassiveSummary', { aux: auxSummary, companion: companionSummary, memory: memorySummary, passive: passiveSummary })}
+          </span>
           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
       </button>
@@ -116,6 +127,14 @@ function AdvancedDefaultsCollapse({
           <DefaultModelAssignmentRow
             title={t('routes.defaults.auxTitle')} description={t('routes.defaults.auxDesc')} engine={defaultHarness}
             modelId={auxModel} inheritLabel={t('routes.defaults.followDefaultModel')} saving={savingKey === 'aux'} onSelect={onSaveAux}
+          />
+          <DefaultModelAssignmentRow
+            title={t('routes.defaults.companionTitle')} description={t('routes.defaults.companionDesc')} engine={defaultHarness}
+            modelId={companionModel} inheritLabel={t('routes.defaults.followAuxModel')} saving={savingKey === 'companion'} onSelect={onSaveCompanion}
+          />
+          <DefaultModelAssignmentRow
+            title={t('routes.defaults.memoryCurationTitle')} description={t('routes.defaults.memoryCurationDesc')} engine={defaultHarness}
+            modelId={memoryCurationModel} inheritLabel={t('routes.defaults.followAuxModel')} saving={savingKey === 'memoryCuration'} onSelect={onSaveMemoryCuration}
           />
           <DefaultPassiveModelsRow
             passiveModels={passiveModels} catalog={catalog} saving={savingKey === 'passive'} showClaude={claudeAvailable}
@@ -186,7 +205,7 @@ function PartnerOverrideRow(props: PartnerOverrideRowProps) {
         <div className="mbot-sr-default-row__control">
           <UnifiedModelSelector
             engine={partner.defaultHarness} engineFilter="all" modelId={effective.modelId}
-            effortLevel={partner.defaultEffort ?? null} ultracode={Boolean(partner.ultracode)}
+            effortLevel={partner.defaultEffort ?? null} ultracode={Boolean(partner.ultracode)} fastMode={Boolean(partner.fastMode)}
             allowNull compact align="right" placement="top" disabled={isDisabled}
             inheritTriggerLabel={t('routes.defaults.followDefaultModel')} inheritOptionLabel={t('routes.defaults.followDefaultModel')} onChange={onSelectActive}
           />
@@ -258,7 +277,7 @@ export function SmartRoutesDefaultsSection({ onFeedback, onError }: SmartRoutesD
   const claudeProviders = useDaemonStore((s) => s.claudeProviders);
   const activeClaudeProviderId = useDaemonStore((s) => s.activeClaudeProviderId);
   const claudeAvailable = isClaudeHarnessAvailable(claudeProviders, activeClaudeProviderId);
-  const { defaultHarness, startupModel, auxModel, passiveModels, setFallbackDefaults } = useSettingsModelDefaults();
+  const { defaultHarness, startupModel, auxModel, companionModel, memoryCurationModel, passiveModels, setFallbackDefaults } = useSettingsModelDefaults();
   const defaultsMut = useDefaultModelMutations(passiveModels, setFallbackDefaults, onFeedback, onError);
   const partnerMut = usePartnerOverrideMutations(partnerDetailsById, onFeedback, onError);
   const { overriddenPartners, unoverriddenPartners } = useMemo(
@@ -274,11 +293,14 @@ export function SmartRoutesDefaultsSection({ onFeedback, onError }: SmartRoutesD
         <p className="mbot-sr-section-head__desc">{t('routes.defaults.sectionDesc')}</p>
       </div>
       <DefaultModelsCard
-        defaultHarness={defaultHarness} startupModel={startupModel} auxModel={auxModel} passiveModels={passiveModels}
+        defaultHarness={defaultHarness} startupModel={startupModel} auxModel={auxModel}
+        companionModel={companionModel} memoryCurationModel={memoryCurationModel} passiveModels={passiveModels}
         smartRoutes={smartRoutes} catalog={catalog} claudeAvailable={claudeAvailable} savingKey={defaultsMut.savingKey} refreshing={defaultsMut.refreshing}
         onRefresh={() => void defaultsMut.refreshModelsAndRoutes()}
         onSaveStartup={(patch) => void defaultsMut.saveDefaultSlot('startup', patch)}
         onSaveAux={(patch) => void defaultsMut.saveDefaultSlot('aux', patch)}
+        onSaveCompanion={(patch) => void defaultsMut.saveDefaultSlot('companion', patch)}
+        onSaveMemoryCuration={(patch) => void defaultsMut.saveDefaultSlot('memoryCuration', patch)}
         onSavePassive={(patch) => void defaultsMut.saveDefaultPassive(patch)}
       />
       <PartnersOverrideCard

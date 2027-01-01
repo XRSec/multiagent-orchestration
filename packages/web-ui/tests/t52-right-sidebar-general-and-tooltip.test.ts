@@ -293,14 +293,14 @@ test('Suite 2.1: GeneralSettingsSection renders compact radiogroup/radio pill co
   assert.match(html, /role="radio"[^>]*aria-checked="true"[^>]*>[^<]*(?:<svg[\s\S]*?<\/svg>)?<span>自动审批<\/span>/);
 
   const compactCards = html.match(/<section class="mbot-settings-card mbot-settings-card--compact"[\s\S]*?<\/section>/g) ?? [];
-  assert.equal(compactCards.length, 3, 'Expected 3 compact click-to-select cards');
+  assert.equal(compactCards.length, 4, 'Expected 4 compact click-to-select cards (permissions x2, harness, rollover)');
   for (const cardHtml of compactCards) {
     assert.equal(cardHtml.includes('<select'), false, 'Compact card must not use native <select>');
     assert.equal(cardHtml.includes('mbot-choice-card'), false, 'Compact card must not use tall choice cards');
   }
 
   const hintMatches = html.match(/class="mbot-option-active-hint"/g) ?? [];
-  assert.equal(hintMatches.length, 3, 'Expected exactly 3 single-line active option descriptions');
+  assert.equal(hintMatches.length, 4, 'Expected 4 single-line active option descriptions');
   assert.ok(html.includes('文件编辑直接允许，其他操作按需由你审批。'));
   assert.ok(html.includes('操作由 AI 模型审批，可能需要额外等待；必要时由你确认。'));
   assert.ok(html.includes('调用本机 Claude Code CLI 工具链执行仓库级检索与补丁编写。'));

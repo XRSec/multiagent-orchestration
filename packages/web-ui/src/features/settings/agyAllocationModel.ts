@@ -28,25 +28,34 @@ export const AGY_PLAN_META: Readonly<Record<AgyAccountPlan, { readonly label: st
   custom: { get label() { return i18n.t('providers:agy.plans.custom'); }, tone: 'outline' },
 };
 
+export function orderModelBucketColumns<T extends { readonly id: AgyModelBucket }>(
+  columns: readonly T[],
+): readonly T[] {
+  const nonClaude = columns.filter((col) => col.id !== 'claude');
+  const claude = columns.filter((col) => col.id === 'claude');
+  return [...nonClaude, ...claude];
+}
+
 export const AGY_MODEL_BUCKET_COLUMNS: ReadonlyArray<{
   readonly id: AgyModelBucket;
   readonly label: string;
   readonly hint: string;
-}> = [
+}> = orderModelBucketColumns([
   { id: 'neon', label: 'Neon', get hint() { return i18n.t('providers:agy.buckets.neonHint'); } },
   { id: 'carbon', label: 'Carbon', get hint() { return i18n.t('providers:agy.buckets.carbonHint'); } },
+  { id: 'helium', label: 'Helium', get hint() { return i18n.t('providers:agy.buckets.heliumHint'); } },
   { id: 'claude', label: 'Claude', get hint() { return i18n.t('providers:agy.buckets.claudeHint'); } },
   { id: 'hydrogen', label: 'Hydrogen', get hint() { return i18n.t('providers:agy.buckets.hydrogenHint'); } },
-];
+]);
 
-const RECOMMENDED_WEIGHTS_BY_PLAN: Readonly<Record<AgyAccountPlan, Readonly<Record<AgyModelBucket, number>>>> = {
-  ultra: { neon: 100, carbon: 100, claude: 100, hydrogen: 20 },
-  pro: { neon: 15, carbon: 10, claude: 15, hydrogen: 100 },
-  'pro-trial': { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
-  'pixel-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
-  'student-pro': { neon: 0, carbon: 0, claude: 10, hydrogen: 100 },
-  free: { neon: 0, carbon: 0, claude: 0, hydrogen: 100 },
-  custom: { neon: 50, carbon: 50, claude: 50, hydrogen: 50 },
+export const RECOMMENDED_MODEL_WEIGHTS: Readonly<Record<AgyAccountPlan, Readonly<Record<AgyModelBucket, number>>>> = {
+  ultra: { neon: 100, carbon: 100, helium: 60, claude: 100, hydrogen: 20 },
+  pro: { neon: 15, carbon: 10, helium: 80, claude: 15, hydrogen: 100 },
+  'pro-trial': { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 },
+  'pixel-pro': { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 },
+  'student-pro': { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 },
+  free: { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 },
+  custom: { neon: 50, carbon: 50, helium: 50, claude: 50, hydrogen: 50 },
 };
 
 const TIER_PLAN_MATCHERS: ReadonlyArray<readonly [RegExp, AgyAccountPlan]> = [
@@ -59,8 +68,8 @@ const TIER_PLAN_MATCHERS: ReadonlyArray<readonly [RegExp, AgyAccountPlan]> = [
 ];
 
 const PLAN_SET = new Set<string>(AGY_ACCOUNT_PLANS);
-const THIRD_PARTY_GROUP_RE = /claude|gpt|3p|anthropic|openai/i;
-const GEMINI_GROUP_RE = /gemini/i;
+const THIRD_PARTY_GROUP_RE = /claude|gpt|(?:^|[^a-z0-9])o[134](?:-|$)|\b3p\b|anthropic|openai/i;
+const GEMINI_GROUP_RE = /gemini|gemma|^tab_|neon|carbon|argon|helium|hydrogen|flash/i;
 
 export type AgyQuotaPoolKind = 'gemini' | '3p';
 export type AgyQuotaPoolRemaining = Readonly<Record<AgyQuotaPoolKind, number>>;
@@ -182,7 +191,7 @@ export function resolveAccountPlan(
 }
 
 export function getRecommendedModelWeightsForPlan(plan: AgyAccountPlan): Record<AgyModelBucket, number> {
-  const preset = RECOMMENDED_WEIGHTS_BY_PLAN[plan] ?? RECOMMENDED_WEIGHTS_BY_PLAN.custom;
+  const preset = RECOMMENDED_MODEL_WEIGHTS[plan] ?? RECOMMENDED_MODEL_WEIGHTS.custom;
   return { ...preset };
 }
 
@@ -193,12 +202,12 @@ function resolveInitialModelWeights(
   const preset = getRecommendedModelWeightsForPlan(plan);
   const src = account.modelWeights;
   if (!src) return preset;
-  return {
-    neon: src.neon !== undefined ? clampInt(src.neon, 0, 100, preset.neon) : preset.neon,
-    carbon: src.carbon !== undefined ? clampInt(src.carbon, 0, 100, preset.carbon) : preset.carbon,
-    claude: src.claude !== undefined ? clampInt(src.claude, 0, 100, preset.claude) : preset.claude,
-    hydrogen: src.hydrogen !== undefined ? clampInt(src.hydrogen, 0, 100, preset.hydrogen) : preset.hydrogen,
-  };
+  const out = { ...preset };
+  for (const bucket of AGY_MODEL_BUCKETS) {
+    const raw = src[bucket];
+    if (typeof raw === 'number') out[bucket] = clampInt(raw, 0, 100, preset[bucket]);
+  }
+  return out;
 }
 
 export function buildAllocationDrafts(
@@ -370,6 +379,7 @@ export function computeAllBucketShares(
   return {
     neon: computeBucketColumnShares(drafts, 'neon'),
     carbon: computeBucketColumnShares(drafts, 'carbon'),
+    helium: computeBucketColumnShares(drafts, 'helium'),
     claude: computeBucketColumnShares(drafts, 'claude'),
     hydrogen: computeBucketColumnShares(drafts, 'hydrogen'),
   };

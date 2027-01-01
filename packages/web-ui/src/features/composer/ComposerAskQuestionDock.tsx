@@ -4,7 +4,7 @@
  * Exports/Usage: Export ComposerAskQuestionDock and ComposerAskQuestionDockProps for ComposerBar.tsx.
  * Prerequisites: React 19, ../../store/daemonStore.ts, ../../types/index.ts, ../chat/askQuestionTimeline.ts, ../chat/InteractiveAskQuestionCard.tsx.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import {
@@ -26,6 +26,14 @@ import {
   type InteractiveAskQuestionSubmitPayload,
 } from '../chat/InteractiveAskQuestionCard.tsx';
 import {
+  clearAskStepSnapshot,
+  hasResolvedAskTicketForTurn,
+  preserveUnsentAskCustomText,
+  recordAskTicketResponse,
+  syncAskStepSnapshot,
+} from '../chat/resolvedAskRegistry.ts';
+import {
+  isAskQuestionPermissionTicket,
   resolvePermissionTargetPartnerName,
   resolveScopePendingPermissions,
 } from './permissionFeedbackModel.ts';
@@ -50,60 +58,91 @@ function resolvePartnerLabel(partnerId: string, partners: readonly RegisteredPar
   return partners.find((p) => p.partnerId === partnerId)?.name ?? partnerId;
 }
 
-function hasResolvedAskTicketForLatestTurn(
+export function hasResolvedAskTicketForLatestTurn(
   tickets: readonly PermissionTicketRecord[] | undefined,
   messages: readonly ChatMessageRecord[],
   latest: ChatMessageRecord,
   threadId: string | null,
+  conversationId?: string,
 ): boolean {
-  if (!tickets || tickets.length === 0) return false;
+  if (latest.meta?.askQuestionResolved === true) return true;
+  const resolvedIds = Array.isArray(latest.meta?.resolvedAskRequestIds)
+    ? latest.meta.resolvedAskRequestIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+    : [];
+  if (resolvedIds.length > 0) return true;
   const latestMs = Date.parse(latest.createdAt);
   let prevUserMs = -Infinity;
   for (let i = messages.length - 2; i >= 0; i -= 1) {
     if (messages[i]?.senderKind === 'user') { prevUserMs = Date.parse(messages[i]!.createdAt); break; }
   }
+  const convId = conversationId ?? latest.conversationId;
+  const maxMs = Number.isFinite(latestMs) ? latestMs + 5_000 : undefined;
+  if (convId && hasResolvedAskTicketForTurn({ conversationId: convId, threadId, minCreatedMs: prevUserMs, maxCreatedMs: maxMs, requestIds: resolvedIds })) return true;
+  if (!tickets || tickets.length === 0) return false;
   return tickets.some((t) => {
-    if (t.status === 'pending' || (t.threadId ?? null) !== threadId) return false;
-    if (!isAskQuestionTool({ toolName: t.toolName }) && !t.questions?.length) return false;
+    if (t.status === 'pending' || (t.threadId ?? null) !== threadId || !isAskQuestionPermissionTicket(t)) return false;
     const createdMs = Date.parse(t.createdAt);
-    if (!Number.isFinite(createdMs)) return false;
-    if (Number.isFinite(prevUserMs) && createdMs < prevUserMs) return false;
+    if (!Number.isFinite(createdMs) || (Number.isFinite(prevUserMs) && createdMs < prevUserMs)) return false;
     return !Number.isFinite(latestMs) || createdMs <= latestMs + 5_000;
   });
 }
 
 function PermissionAskDock({
-  ticket, partnerName, compact,
+  conversationId, threadId, ticket, partnerName, compact,
 }: {
-  ticket: PermissionTicketRecord; partnerName: string; compact: boolean;
+  conversationId: string; threadId: string | null; ticket: PermissionTicketRecord; partnerName: string; compact: boolean;
 }) {
   const { t } = useTranslation('composer');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  useEffect(() => { setSubmitting(false); setErrorMsg(null); }, [ticket.requestId]);
+  const resolvedRef = useRef(false);
+  const customTextsRef = useRef<Record<number, string>>({});
+  useEffect(() => {
+    setSubmitting(false); setErrorMsg(null); resolvedRef.current = false; customTextsRef.current = {};
+    return () => {
+      clearAskStepSnapshot(ticket.requestId);
+      if (resolvedRef.current) return;
+      const st = daemonStore.getState();
+      const stillPending = (st.permissionsByConv[conversationId] ?? []).some((p) => p.requestId === ticket.requestId && p.status === 'pending');
+      preserveUnsentAskCustomText({
+        requestId: ticket.requestId, conversationId, threadId, customTexts: customTextsRef.current,
+        currentDraft: st.draftsByScope[toScopeKey(conversationId, threadId)] ?? '', stillPending,
+        setDraft: (cid, tid, text) => daemonStore.setDraft(cid, tid, text),
+      });
+    };
+  }, [ticket.requestId, conversationId, threadId]);
 
   const handleSubmit = async (res: InteractiveAskQuestionSubmitPayload) => {
     setSubmitting(true); setErrorMsg(null);
     try {
-      await daemonStore.respondPermission(ticket.requestId, {
-        optionId: 'allow', answers: res.answers, ...(res.customText ? { customText: res.customText } : {}),
-      });
+      const payload = { optionId: 'allow', answers: res.answers, ...(res.customText ? { customText: res.customText } : {}) };
+      await daemonStore.respondPermission(ticket.requestId, payload);
+      resolvedRef.current = true;
+      recordAskTicketResponse(ticket, payload, threadId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('askDock.submitError')); setSubmitting(false);
     }
   };
   const handleSkip = async () => {
     setSubmitting(true); setErrorMsg(null);
-    try { await daemonStore.respondPermission(ticket.requestId, { cancelled: true }); }
-    catch (err) { setErrorMsg(err instanceof Error ? err.message : t('askDock.skipError')); setSubmitting(false); }
+    try {
+      await daemonStore.respondPermission(ticket.requestId, { cancelled: true });
+      resolvedRef.current = true;
+      recordAskTicketResponse(ticket, { cancelled: true }, threadId);
+    } catch (err) { setErrorMsg(err instanceof Error ? err.message : t('askDock.skipError')); setSubmitting(false); }
   };
   return (
     <InteractiveAskQuestionCard
-      questions={resolveTicketQuestions(ticket)} mode="permission" variant="docked" compact={compact}
+      questions={resolveTicketQuestions(ticket)} resetKey={ticket.requestId} mode="permission" variant="docked" compact={compact}
       partnerName={partnerName} submitting={submitting} errorMsg={errorMsg}
+      onStepStateChange={(snap) => { customTextsRef.current = { ...snap.customTexts }; syncAskStepSnapshot(ticket.requestId, snap); }}
       onSubmit={handleSubmit} onSkip={handleSkip}
     />
   );
+}
+
+export function formatSettledAskFillDraft(text: string, isGroupChat: boolean, senderId?: string | null): string {
+  return isGroupChat && senderId && !text.startsWith(`@${senderId}`) ? `@${senderId} ${text}` : text;
 }
 
 function SettledAskDock({
@@ -135,7 +174,10 @@ function SettledAskDock({
       questions={questions} mode="settled" variant="docked" compact={compact}
       partnerName={partnerName} submitting={submitting} errorMsg={errorMsg}
       onSubmit={handleSubmit} onSkip={() => onDismiss(message.id)}
-      onFillDraft={(text) => { daemonStore.setDraft(conversationId, threadId, text); onDismiss(message.id); }}
+      onFillDraft={(text) => {
+        daemonStore.setDraft(conversationId, threadId, formatSettledAskFillDraft(text, isGroupChat, message.senderId));
+        onDismiss(message.id);
+      }}
     />
   );
 }
@@ -155,7 +197,7 @@ export function ComposerAskQuestionDock({
 
   const pendingTicket = useMemo(() => {
     const pending = resolveScopePendingPermissions(permissionsByConv, conversationId, threadId);
-    return pending.find((t) => isAskQuestionTool({ toolName: t.toolName }) || Boolean(t.questions?.length)) ?? null;
+    return pending.find(isAskQuestionPermissionTicket) ?? null;
   }, [permissionsByConv, conversationId, threadId]);
 
   const hasRunningTurn = useMemo(() => Object.values(turnsMap).some((t) => t.status === 'running'), [turnsMap]);
@@ -163,13 +205,13 @@ export function ComposerAskQuestionDock({
     if (pendingTicket || hasRunningTurn || messages.length === 0) return null;
     const latest = messages[messages.length - 1];
     if (!latest || latest.senderKind !== 'partner' || dismissedMsgIds[latest.id]) return null;
-    if (hasResolvedAskTicketForLatestTurn(permissionsByConv[conversationId], messages, latest, threadId)) return null;
+    if (hasResolvedAskTicketForLatestTurn(permissionsByConv[conversationId], messages, latest, threadId, conversationId)) return null;
     const questions = extractInteractiveQuestionFromSettledMessage(latest);
     return questions?.length ? { message: latest, questions } : null;
   }, [pendingTicket, hasRunningTurn, messages, dismissedMsgIds, permissionsByConv, conversationId, threadId]);
 
   if (pendingTicket) {
-    return <PermissionAskDock ticket={pendingTicket} partnerName={resolvePermissionTargetPartnerName(pendingTicket, partners)} compact={compact} />;
+    return <PermissionAskDock conversationId={conversationId} threadId={threadId ?? null} ticket={pendingTicket} partnerName={resolvePermissionTargetPartnerName(pendingTicket, partners)} compact={compact} />;
   }
   if (!settledMatch) return null;
   return (

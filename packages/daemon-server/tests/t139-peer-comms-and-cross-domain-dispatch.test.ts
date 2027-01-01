@@ -666,9 +666,132 @@ describe('T139-4: Generic lead-orchestrator SOUL.md User-Authorized Git Policy &
     assert.match(bundled, /Permanently refuse destructive history rewrites/i);
     assert.doesNotMatch(bundled, /Never run `git commit`/i);
 
-    // Peer comms & cross-domain tool docs
+    // Peer comms & cross-domain tool docs + DM-first etiquette
     assert.match(bundled, /tools\.list_peers/);
     assert.match(bundled, /tools\.send_to_peer/);
     assert.match(bundled, /tools\.dispatch_cross_conversation/);
+    assert.match(bundled, /Cross-Domain DM-First Etiquette/);
+    assert.match(bundled, /omit `targetConversationId`/);
+    assert.match(bundled, /allPartners\[\]\.dmConversationId/);
+    assert.match(bundled, /Silent Mid-Wave Convergence/);
+    assert.match(bundled, /exact `NO_REPLY`/);
+  });
+});
+
+describe('T139-5: DM-first discovery ordering, dedicated DM resolution, routine/ephemeral exclusion & cross-group advisory', () => {
+  it('orders conversations DM-first, exposes allPartners[].dmConversationId, prioritizes dedicated DM over ad-hoc/routine/ephemeral DMs, and emits non-blocking advisory on group->group dispatch', async () => {
+    const { tmpDir, store, coordinator, peerComms } = setupFixture();
+    await coordinator.reloadPartners();
+
+    const quantGroup = await coordinator.createConversation({
+      kind: 'group',
+      title: 'Quant Group',
+      cwd: path.join(tmpDir, 'groups', 'quant'),
+      members: [
+        { partnerId: 'lead-alpha', harness: 'agy', role: 'lead' },
+        { partnerId: 'peer-beta', harness: 'agy', role: 'specialist' },
+      ],
+    });
+    const dedicatedAuditorDm = await coordinator.createConversation({
+      kind: 'dm',
+      title: 'External Auditor',
+      cwd: tmpDir,
+      dedicatedPartnerId: 'ext-auditor',
+      members: [{ partnerId: 'ext-auditor', harness: 'agy', role: 'lead' }],
+    });
+    // Newer ad-hoc topic DM, newer routine DM, newer ephemeral DM, and newest other group all involving ext-auditor
+    const adhocAuditorDm = await coordinator.createConversation({
+      kind: 'dm',
+      title: 'Fork · Ad-Hoc Topic',
+      cwd: tmpDir,
+      members: [{ partnerId: 'ext-auditor', harness: 'agy', role: 'lead' }],
+    });
+    const routineAuditorDm = await coordinator.createConversation({
+      kind: 'dm',
+      title: '[Routine] Daily Memory',
+      cwd: tmpDir,
+      origin: 'routine',
+      members: [{ partnerId: 'ext-auditor', harness: 'agy', role: 'lead' }],
+    });
+    const ephemeralGammaDm = await coordinator.createConversation({
+      kind: 'dm',
+      title: '[Routine] Gamma Ephemeral',
+      cwd: tmpDir,
+      origin: 'routine',
+      members: [{ partnerId: 'peer-gamma', harness: 'agy', role: 'lead' }],
+    });
+    store.updateConversation(ephemeralGammaDm.id, { meta: { origin: 'routine', ephemeral: true } });
+    const coreDevGroup = await coordinator.createConversation({
+      kind: 'group',
+      title: 'Core Dev Group',
+      cwd: path.join(tmpDir, 'groups', 'core'),
+      members: [
+        { partnerId: 'lead-alpha', harness: 'agy', role: 'lead' },
+        { partnerId: 'ext-auditor', harness: 'agy', role: 'specialist' },
+      ],
+    });
+
+    const quantCtx = { conversationId: quantGroup.id, threadId: null, partnerId: 'lead-alpha' };
+    const listed = peerComms.listPeers(quantCtx, { scope: 'all' });
+    assert.match(String(listed.routingPolicy ?? ''), /DM-first/i);
+
+    const allPartners = listed.allPartners as Array<{ partnerId: string; dmConversationId: string | null }>;
+    assert.equal(allPartners.find((p) => p.partnerId === 'ext-auditor')?.dmConversationId, dedicatedAuditorDm.id);
+    assert.equal(allPartners.find((p) => p.partnerId === 'peer-gamma')?.dmConversationId, null, 'routine/ephemeral DM must not be suggested as canonical DM');
+
+    const convs = listed.conversations as Array<{ conversationId: string; kind: string; dedicatedPartnerId: string | null; origin: string | null; members: Array<{ partnerId: string }> }>;
+    const idxDedicated = convs.findIndex((c) => c.conversationId === dedicatedAuditorDm.id);
+    const idxAdhoc = convs.findIndex((c) => c.conversationId === adhocAuditorDm.id);
+    const idxCoreGroup = convs.findIndex((c) => c.conversationId === coreDevGroup.id);
+    const idxRoutine = convs.findIndex((c) => c.conversationId === routineAuditorDm.id);
+    assert.ok(idxDedicated >= 0 && idxDedicated < idxAdhoc, 'dedicated DM must precede ad-hoc DM');
+    assert.ok(idxAdhoc < idxCoreGroup, 'regular DM must precede group conversations');
+    assert.ok(idxCoreGroup < idxRoutine, 'group conversations must precede routine DMs');
+    assert.equal(convs[idxDedicated]?.dedicatedPartnerId, 'ext-auditor');
+    assert.equal(convs[idxRoutine]?.origin, 'routine');
+
+    // Naive .find() by member partnerId now lands on the partner's dedicated 1:1 DM, never Core Dev Group!
+    const naiveMatch = convs.find((c) => c.members.some((m) => m.partnerId === 'ext-auditor'));
+    assert.equal(naiveMatch?.conversationId, dedicatedAuditorDm.id);
+
+    // Omitting targetConversationId routes to the dedicated DM (not ad-hoc/routine DM or Core Dev Group)
+    const dmRes = await peerComms.dispatchCrossConversation(quantCtx, {
+      targetPartnerId: 'ext-auditor',
+      message: 'Sync skill via DM-first.',
+    });
+    assert.equal(dmRes.dispatched, true);
+    assert.equal(dmRes.targetConversationId, dedicatedAuditorDm.id);
+    assert.equal(dmRes.targetKind, 'dm');
+    assert.equal('routingAdvisory' in dmRes, false);
+
+    // sendToPeer without conversationId for external partner with ONLY a routine/ephemeral DM creates a clean new 1:1 DM
+    const freshGammaRes = await peerComms.sendToPeer(quantCtx, {
+      target: 'peer-gamma',
+      message: 'Private 1:1 request.',
+    });
+    assert.equal(freshGammaRes.dispatched, true);
+    assert.equal(freshGammaRes.targetKind, 'dm');
+    assert.notEqual(freshGammaRes.targetConversationId, ephemeralGammaDm.id);
+
+    // Group -> Group explicit dispatch remains ALLOWED, with targetKind='group' and non-blocking routingAdvisory
+    peerComms.resetDepth(quantGroup.id, null);
+    const crossGroupRes = await peerComms.dispatchCrossConversation(quantCtx, {
+      targetConversationId: coreDevGroup.id,
+      targetPartnerId: 'ext-auditor',
+      message: 'Explicitly needed in Core Dev Group context.',
+    });
+    assert.equal(crossGroupRes.dispatched, true);
+    assert.equal(crossGroupRes.targetConversationId, coreDevGroup.id);
+    assert.equal(crossGroupRes.targetKind, 'group');
+    assert.match(String(crossGroupRes.routingAdvisory ?? ''), /DM-first/i);
+
+    // DM -> Group dispatch does NOT attach the group->group routingAdvisory
+    const dmToGroupRes = await peerComms.dispatchCrossConversation(
+      { conversationId: dedicatedAuditorDm.id, threadId: null, partnerId: 'ext-auditor' },
+      { targetConversationId: quantGroup.id, message: 'Status update to group.' },
+    );
+    assert.equal(dmToGroupRes.dispatched, true);
+    assert.equal(dmToGroupRes.targetKind, 'group');
+    assert.equal('routingAdvisory' in dmToGroupRes, false);
   });
 });

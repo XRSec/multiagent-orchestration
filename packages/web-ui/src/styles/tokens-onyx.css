@@ -1,0 +1,105 @@
+/**
+ * Purpose: Optional AGY Onyx (Light & Dark) theme preset token overrides for @multiagent/web-ui.
+ * Context: Imported by tokens.css; activated via document.documentElement.dataset.themeStyle = 'onyx' alongside [data-theme='light'|'dark'].
+ * Exports/Usage: Pure CSS custom property overrides with (0,2,0) selector specificity over default Cindy Warm Ivory tokens.
+ * Prerequisites: ./tokens.css and extensions/agy_hub/docs/design-system/shards/01-css-tokens-and-themes.md Section 6.1.
+ */
+
+:root[data-theme-style='onyx'],
+[data-theme='light'][data-theme-style='onyx'] {
+  color-scheme: light;
+
+  /* Surface layers (crisp AGY Onyx light palette) */
+  --bg-app: #fafafa;
+  --bg-sidebar: #f3f3f3;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-chip: rgb(10 10 12 / 0.045);
+  --bg-hover: rgb(10 10 12 / 0.05);
+  --bg-active: rgb(10 10 12 / 0.08);
+  --surface-hover: rgb(10 10 12 / 0.05);
+
+  /* Ink hierarchy */
+  --text-primary: #0a0a0c;
+  --text-secondary: #52525b;
+  --text-tertiary: #71717a;
+  --text-placeholder: rgb(10 10 12 / 0.34);
+  --text-inverse: #ffffff;
+
+  /* Borders & edges */
+  --border-subtle: rgb(10 10 12 / 0.06);
+  --border-strong: rgb(10 10 12 / 0.12);
+  --card-edge: rgb(10 10 12 / 0.08);
+
+  /* Sidebar & code surfaces */
+  --sidebar-item-hover: rgb(10 10 12 / 0.05);
+  --sidebar-item-active-bg: #eaecef;
+  --sidebar-item-active-border: rgb(10 10 12 / 0.08);
+  --sidebar-search-bg: #ffffff;
+  --code-bg: #f8f9fb;
+  --code-header-bg: #f1f3f6;
+  --code-border: rgb(10 10 12 / 0.07);
+
+  /* Interactive accents & controls */
+  --focus-ring: #2f75c3;
+  --focus-ring-soft: rgb(47 117 195 / 0.42);
+  --accent-cta-bg: #0a0a0c;
+  --accent-cta-hover: #27272a;
+  --accent-cta-pressed: #3f3f46;
+  --accent-cta-fg: #ffffff;
+  --btn-secondary-bg: #ffffff;
+  --segmented-selected-bg: #ffffff;
+  --segmented-selected-border: rgb(10 10 12 / 0.08);
+  --switch-track-on: #2f75c3;
+  --overlay-modal: rgb(10 10 12 / 0.28);
+}
+
+[data-theme='dark'][data-theme-style='onyx'] {
+  color-scheme: dark;
+
+  /* Surface layers (deep obsidian AGY Onyx dark palette) */
+  --bg-app: #070708;
+  --bg-sidebar: #121216;
+  --bg-surface: #070708;
+  --bg-elevated: #131317;
+  --bg-chip: rgb(255 255 255 / 0.06);
+  --bg-hover: rgb(255 255 255 / 0.06);
+  --bg-active: rgb(255 255 255 / 0.10);
+  --surface-hover: rgb(255 255 255 / 0.06);
+
+  /* Ink hierarchy */
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: #a8a9b2;
+  --text-tertiary: #87888f;
+  --text-placeholder: rgb(255 255 255 / 0.34);
+  --text-inverse: #070708;
+
+  /* Borders & edges */
+  --border-subtle: rgb(255 255 255 / 0.06);
+  --border-strong: rgb(255 255 255 / 0.13);
+  --card-edge: rgb(255 255 255 / 0.08);
+
+  /* Sidebar & code surfaces */
+  --sidebar-nav-text: #d4d4dc;
+  --sidebar-list-muted: #71727a;
+  --sidebar-item-hover: rgb(255 255 255 / 0.06);
+  --sidebar-item-active-bg: #1e1e24;
+  --sidebar-item-active-border: rgb(255 255 255 / 0.08);
+  --sidebar-search-bg: #17171c;
+  --code-bg: #111115;
+  --code-header-bg: #17171c;
+  --code-border: rgb(255 255 255 / 0.08);
+
+  /* Interactive accents & controls */
+  --focus-ring: #2f71e3;
+  --focus-ring-soft: rgb(47 113 227 / 0.45);
+  --accent-cta-bg: #ffffff;
+  --accent-cta-hover: #e4e4e7;
+  --accent-cta-pressed: #d4d4d8;
+  --accent-cta-fg: #070708;
+  --btn-secondary-bg: #17171c;
+  --segmented-selected-bg: #23232a;
+  --segmented-selected-border: rgb(255 255 255 / 0.11);
+  --switch-track-on: #2f71e3;
+  --overlay-modal: rgb(0 0 0 / 0.64);
+}

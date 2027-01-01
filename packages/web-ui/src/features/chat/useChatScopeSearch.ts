@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { searchScopedConversationMessages, type ScopedMessageSearchMatch } from '../../api/scopedMessageSearchClient.ts';
 import { getDaemonStoreNavCapability, daemonStore, useDaemonStore } from '../../store/daemonStore.ts';
 import { ensureScopeRowLoaded } from '../../store/daemonStoreHistorySearch.ts';
+import { getVisibleConversationIds } from '../../store/splitPaneModel.ts';
+import { useSplitPaneState } from '../../store/splitPaneStore.ts';
 import { useServerProfilesStore } from '../../store/serverProfilesStore.ts';
 import type { ChatMessageRecord } from '../../types/index.ts';
 import { findVirtualRowIndexByMessageId, type ChatVirtualRow } from './chatVirtualRows.ts';
@@ -82,6 +84,7 @@ function useResetOnContextChange(contextKey: string, scopeKey: string, resetStat
 function useFindBusSubscription(scopeKey: string, open: boolean, openAndFocus: () => void, closeBar: () => void): string | null {
   const activeConversationId = useDaemonStore((s) => s.activeConversationId);
   const activeThreadId = useDaemonStore((s) => s.activeThreadId);
+  const splitState = useSplitPaneState();
   const busSnap = useSyncExternalStore(subscribeChatFindBus, getChatFindBusSnapshot, getChatFindBusSnapshot);
   const lastSeqRef = useRef(busSnap.openRequestSeq);
 
@@ -89,11 +92,12 @@ function useFindBusSubscription(scopeKey: string, open: boolean, openAndFocus: (
     if (busSnap.openRequestSeq <= lastSeqRef.current) return;
     lastSeqRef.current = busSnap.openRequestSeq;
     const doc = typeof document !== 'undefined' ? document : null;
-    const target = busSnap.requestedScopeKey ?? resolveChatFindTargetScope(null, activeConversationId, activeThreadId, doc);
+    const visibleIds = getVisibleConversationIds(splitState);
+    const target = busSnap.requestedScopeKey ?? resolveChatFindTargetScope(null, activeConversationId, activeThreadId, doc, visibleIds);
     if (target !== scopeKey) return;
     clearPendingChatFindRequest(busSnap.openRequestSeq);
     openAndFocus();
-  }, [busSnap.openRequestSeq, busSnap.requestedScopeKey, activeConversationId, activeThreadId, scopeKey, openAndFocus]);
+  }, [busSnap.openRequestSeq, busSnap.requestedScopeKey, activeConversationId, activeThreadId, splitState, scopeKey, openAndFocus]);
 
   useEffect(() => {
     if (open && busSnap.activeScopeKey !== null && busSnap.activeScopeKey !== scopeKey) closeBar();
@@ -110,6 +114,7 @@ function useFindShortcutListener(params: {
   const activeNav = useDaemonStore((s) => s.activeNav);
   const activeConversationId = useDaemonStore((s) => s.activeConversationId);
   const activeThreadId = useDaemonStore((s) => s.activeThreadId);
+  const splitState = useSplitPaneState();
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
@@ -121,14 +126,15 @@ function useFindShortcutListener(params: {
         return;
       }
       if (!shouldInterceptChatFindShortcut(event)) return;
-      if (resolveChatFindTargetScope(event.target, activeConversationId, activeThreadId, doc) !== scopeKey) return;
+      const visibleIds = getVisibleConversationIds(splitState);
+      if (resolveChatFindTargetScope(event.target, activeConversationId, activeThreadId, doc, visibleIds) !== scopeKey) return;
       event.preventDefault(); event.stopPropagation();
       if (!open) openAndFocus();
       else { claimActiveChatFindScope(scopeKey); inputRef.current?.focus(); inputRef.current?.select(); }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, activeScopeKey, scopeKey, activeNav, activeConversationId, activeThreadId, openAndFocus, closeBar, inputRef]);
+  }, [open, activeScopeKey, scopeKey, activeNav, activeConversationId, activeThreadId, splitState, openAndFocus, closeBar, inputRef]);
 }
 
 function runRemoteScopedRequest(params: {

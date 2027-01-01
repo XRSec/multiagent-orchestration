@@ -111,7 +111,7 @@ async function callRuntimeCodemode(
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name: 'codemode', arguments: { code } },
+      params: { name: 'mbot_codemode', arguments: { code } },
     }),
   });
   const payload = (await res.json()) as {

@@ -11,6 +11,7 @@ import type {
   ImageAttachment,
   NormalizedTurnEvent,
   SessionRuntimeConfigPatch,
+  UserQuestionPolicy,
 } from '../contracts.ts';
 import {
   DEFAULT_REPLAY_BUFFER_CAPACITY,
@@ -30,12 +31,14 @@ export interface ManagedBrokerSessionInit {
   handle: HarnessSessionHandle;
   cwd: string;
   replayCapacity?: number;
+  userQuestionPolicy?: UserQuestionPolicy;
 }
 
 export class ManagedBrokerSession {
   readonly #handle: HarnessSessionHandle;
   readonly #cwd: string;
   readonly #replayCapacity: number;
+  readonly #userQuestionPolicy: UserQuestionPolicy;
   readonly #buffer: NormalizedTurnEvent[] = [];
   readonly #pendingPermissions = new Map<string, BrokerPermissionEvent>();
   readonly #subscribers = new Map<string, BrokerSessionSubscriber>();
@@ -52,6 +55,7 @@ export class ManagedBrokerSession {
     this.#cwd = init.cwd;
     const cap = init.replayCapacity ?? DEFAULT_REPLAY_BUFFER_CAPACITY;
     this.#replayCapacity = Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_REPLAY_BUFFER_CAPACITY;
+    this.#userQuestionPolicy = init.userQuestionPolicy ?? init.handle.userQuestionPolicy ?? 'allow';
     const handleState = this.#handle.getState().state;
     this.#state = handleState === 'running' ? 'running' : handleState === 'closed' ? 'closed' : 'idle';
     this.#lastExternalSessionId = this.#handle.externalSessionId;
@@ -64,6 +68,10 @@ export class ManagedBrokerSession {
 
   get isClosed(): boolean {
     return this.#closed || this.#state === 'closed';
+  }
+
+  get userQuestionPolicy(): UserQuestionPolicy {
+    return this.#userQuestionPolicy;
   }
 
   getDescriptor(): BrokerSessionDescriptor {
@@ -82,6 +90,7 @@ export class ManagedBrokerSession {
       ...(launchCommand !== undefined ? { launchCommand } : {}),
       ...(forkCapabilities !== undefined ? { forkCapabilities } : {}),
       ...(modelFallbackNotice !== undefined ? { modelFallbackNotice } : {}),
+      userQuestionPolicy: this.#userQuestionPolicy,
       lastSeq: this.#lastSeq,
       activeTurnId: this.#activeTurnId,
       pendingPermissions: [...this.#pendingPermissions.values()],

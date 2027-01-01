@@ -25,8 +25,23 @@ export interface ResolvedSubagentStatusEntry {
   activeBgTasks?: readonly ActiveBgTaskDiagnostic[];
 }
 
+export const MAX_RESOLVED_STATUS_ENTRIES = 500;
 const listeners = new Set<() => void>();
 let statusMap = new Map<string, ResolvedSubagentStatusEntry>();
+
+function upsertResolvedStatusLru(
+  map: Map<string, ResolvedSubagentStatusEntry>,
+  id: string,
+  entry: ResolvedSubagentStatusEntry,
+): void {
+  if (map.has(id)) map.delete(id);
+  map.set(id, entry);
+  while (map.size > MAX_RESOLVED_STATUS_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -76,7 +91,7 @@ export function recordResolvedSubagentStatus(
   const next: ResolvedSubagentStatusEntry = { toolCallId: id, ...patch };
   if (entriesEqual(statusMap.get(id), next)) return;
   const updated = new Map(statusMap);
-  updated.set(id, next);
+  upsertResolvedStatusLru(updated, id, next);
   statusMap = updated;
   emitChange();
 }
@@ -91,7 +106,7 @@ export function recordResolvedSubagentStatuses(items: readonly ResolvedSubagentS
     const current = (updated ?? statusMap).get(id);
     if (entriesEqual(current, next)) continue;
     if (!updated) updated = new Map(statusMap);
-    updated.set(id, next);
+    upsertResolvedStatusLru(updated, id, next);
   }
   if (!updated) return;
   statusMap = updated;

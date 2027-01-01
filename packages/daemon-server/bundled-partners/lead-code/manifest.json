@@ -19,7 +19,8 @@
     "list_dir",
     "find_by_name",
     "grep_search",
-    "update_steps"
+    "update_steps",
+    "update_focus"
   ],
   "skillMode": "allowlist",
   "skills": [],

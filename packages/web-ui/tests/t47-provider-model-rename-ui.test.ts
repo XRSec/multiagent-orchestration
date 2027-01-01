@@ -101,6 +101,7 @@ registerHooks({
         'ChevronDown',
         'CircleCheck',
         'CircleX',
+        'Gauge',
         'History',
         'Info',
         'LayoutGrid',

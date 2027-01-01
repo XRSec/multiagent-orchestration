@@ -11,6 +11,7 @@ import type { DaemonServiceFacade } from '../contracts.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
 import { buildWorkspaceDirectoryRoutes } from './workspace-dir-routes.ts';
 import { buildWorkspaceDiffRoutes } from './workspace-diff-routes.ts';
+import { buildWorkspaceOpenWithRoutes } from './workspace-files-open-routes.ts';
 import {
   resolveLazyWorkspaceFileAcrossRoots,
   toRelativePath,
@@ -363,43 +364,50 @@ async function handleReadFileRoute(
   sendJson(res, 200, { ok: true, data: enriched });
 }
 
-async function handleRawFileRoute(
-  facade: DaemonServiceFacade,
-  res: ServerResponse,
-  url: URL,
-): Promise<void> {
-  const rawPath = validateRequestedFilePath(url.searchParams.get('path'));
-  const { baseCwd, validRoots } = await resolveWorkspaceRoots(
-    facade,
-    url.searchParams.get('cwd'),
-    url.searchParams.get('conversationId'),
-  );
+export interface ResolvedWorkspaceRegularFile {
+  readonly targetPath: string;
+  readonly matchedRoot: string;
+  readonly stat: fs.Stats;
+}
+
+export async function resolveWorkspaceRegularFile(
+  facade: DaemonServiceFacade, rawPathInput: string | null, cwd: string | null, conversationId: string | null,
+): Promise<ResolvedWorkspaceRegularFile> {
+  const rawPath = validateRequestedFilePath(rawPathInput);
+  const { baseCwd, validRoots } = await resolveWorkspaceRoots(facade, cwd, conversationId);
   const { exact, notFoundTarget } = await resolveExactFileAcrossRoots(expandHomePath(rawPath), baseCwd, validRoots);
-  let targetPath: string;
-  let stat: fs.Stats;
-  if (exact) {
-    targetPath = exact.resolvedPath;
-    stat = exact.stat;
-  } else {
-    const resolution = await resolveLazyWorkspaceFileAcrossRoots(validRoots, rawPath);
-    if (resolution.kind !== 'unique') {
-      throw httpErr(404, 'NOT_FOUND', `File not found: ${notFoundTarget}`);
-    }
-    targetPath = resolution.match.path;
-    stat = await statRegularFile(targetPath);
-  }
-  if (stat.size > MAX_RAW_BYTES) {
-    throw httpErr(413, 'FILE_TOO_LARGE', `Raw file exceeds 25 MiB limit (${stat.size} bytes).`);
-  }
+  if (exact) return { targetPath: exact.resolvedPath, matchedRoot: exact.matchedRoot, stat: exact.stat };
+  const resolution = await resolveLazyWorkspaceFileAcrossRoots(validRoots, rawPath);
+  if (resolution.kind !== 'unique') throw httpErr(404, 'NOT_FOUND', `File not found: ${notFoundTarget}`);
+  const targetPath = resolution.match.path;
+  const stat = await statRegularFile(targetPath);
+  const matchedRoot = resolution.matchedRoot ?? findOwningRoot(targetPath, validRoots, baseCwd);
+  return { targetPath, matchedRoot, stat };
+}
+
+function buildAttachmentDisposition(filePath: string): string {
+  const basename = path.basename(filePath);
+  const asciiFallback = basename.replace(/[^\x20-\x7E]|["\\;/]/g, '_') || 'download';
+  const encodedName = encodeURIComponent(basename).replace(/['()*!]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`;
+}
+
+async function handleRawFileRoute(facade: DaemonServiceFacade, res: ServerResponse, url: URL): Promise<void> {
+  const { targetPath, stat } = await resolveWorkspaceRegularFile(
+    facade, url.searchParams.get('path'), url.searchParams.get('cwd'), url.searchParams.get('conversationId'),
+  );
+  if (stat.size > MAX_RAW_BYTES) throw httpErr(413, 'FILE_TOO_LARGE', `Raw file exceeds 25 MiB limit (${stat.size} bytes).`);
   const ext = path.extname(targetPath).toLowerCase();
   const candidateKind: WorkspaceFileKind = KIND_BY_EXT[ext] ?? 'code';
   const buf = await fs.promises.readFile(targetPath);
   const finalKind = !NON_TEXT_KINDS.has(candidateKind) && !MIME_BY_EXT[ext] && hasNullByte(buf) ? 'binary' : candidateKind;
+  const downloadFlag = url.searchParams.get('download');
   res.statusCode = 200;
   res.setHeader('Content-Type', resolveMimeType(ext, finalKind));
   res.setHeader('Content-Length', String(buf.byteLength));
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (downloadFlag === '1' || downloadFlag === 'true') res.setHeader('Content-Disposition', buildAttachmentDisposition(targetPath));
   res.end(buf);
 }
 
@@ -436,5 +444,6 @@ export function buildWorkspaceFileRoutes(
     route('GET', '/api/files/search', ({ res, url }) => handleSearchFilesRoute(facade, sendJson, res, url)),
     ...buildWorkspaceDirectoryRoutes(facade, helpers),
     ...buildWorkspaceDiffRoutes(facade, helpers),
+    ...buildWorkspaceOpenWithRoutes(facade, helpers),
   ];
 }

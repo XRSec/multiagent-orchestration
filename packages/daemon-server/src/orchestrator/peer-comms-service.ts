@@ -4,6 +4,7 @@
  * Exports/Usage: Export MAX_PEER_DIRECT_HOPS, MAX_CROSS_DOMAIN_DEPTH, PeerCommsService, and caller/options types.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), @multiagent/agent-bridge, ../db/sqlite-store.ts, ./session-pool.ts.
  */
+import { isMemoryCurationRoutineId } from '../scheduler/memory-curation-seeder.ts';
 import { resolveScopedRuntimeConfig } from '../db/thread-runtime-config-store.ts';
 import path from 'node:path';
 import {
@@ -22,6 +23,11 @@ import type { PartnerSessionPool, TurnCompletionResult } from './session-pool.ts
 
 export const MAX_PEER_DIRECT_HOPS = 3;
 export const MAX_CROSS_DOMAIN_DEPTH = 2;
+
+const PEER_ROUTING_POLICY =
+  'DM-first: for 1:1 requests to an external partner, omit targetConversationId and pass only targetPartnerId (or send_to_peer without conversationId) to use their 1:1 DM without polluting another group; pass a group targetConversationId only when that group\'s shared context or multi-member collaboration is genuinely required.';
+const CROSS_GROUP_DM_FIRST_ADVISORY =
+  'Dispatched into another group conversation. DM-first policy: if this task only needs a 1:1 interaction with one partner and does not require the target group\'s shared context, omit targetConversationId and pass only targetPartnerId next time to use their 1:1 DM.';
 
 export interface PeerCommsCallerContext {
   readonly conversationId: string;
@@ -84,7 +90,7 @@ function resolvePartnerRecord(
     ?? partnerMap.get(canonicalizePartnerId(trimmed))
     ?? partners.find((p) => p.name.trim().toLowerCase() === trimmed.toLowerCase());
   if (!resolved) throw new Error(`[PEER_NOT_FOUND] Target partner "${targetRaw}" was not found.`);
-  if (resolved.guideOnly === true) throw new Error(`[PEER_GUIDE_ONLY_FORBIDDEN] Partner "${resolved.partnerId}" is guideOnly.`);
+  if (resolved.internalOnly || resolved.guideOnly === true) throw new Error(`[PEER_GUIDE_ONLY_FORBIDDEN] Partner "${resolved.partnerId}" is guideOnly.`);
   return resolved;
 }
 
@@ -96,17 +102,58 @@ function resolveMemberInConv(
   const member = trimmed ? findMemberByTarget(conv.members, partnerMap, trimmed) : (conv.members.find((m) => m.role === 'lead') ?? conv.members[0]);
   if (!member) throw new Error(`[PEER_NOT_FOUND] Target partner "${targetPartnerIdRaw ?? '(lead)'}" not found in "${conv.id}".`);
   const partner = partnerMap.get(member.partnerId);
-  if (partner?.guideOnly === true) throw new Error(`[PEER_GUIDE_ONLY_FORBIDDEN] Partner "${member.partnerId}" is guideOnly.`);
+  if (partner?.internalOnly || partner?.guideOnly === true) throw new Error(`[PEER_GUIDE_ONLY_FORBIDDEN] Partner "${member.partnerId}" is guideOnly.`);
   return { member, partner };
+}
+
+function isEphemeralOrRoutineConv(conv: ConversationRecord): boolean {
+  return conv.meta?.origin === 'routine' || conv.meta?.ephemeral === true;
+}
+
+function isDedicatedPartnerDm(conv: ConversationRecord, partnerId: string): boolean {
+  return conv.dedicatedPartnerId?.trim() === partnerId;
+}
+
+function isEligibleActiveDm(conv: ConversationRecord, partnerId: string): boolean {
+  if (conv.kind !== 'dm' || conv.trashedAt !== null || conv.archivedAt !== null) return false;
+  return !isEphemeralOrRoutineConv(conv) && conv.members.length === 1 && conv.members[0]?.partnerId === partnerId;
+}
+
+function findByCwdOrFirst(dms: readonly ConversationRecord[], cwd: string): ConversationRecord | undefined {
+  const resolved = path.resolve(cwd);
+  return dms.find((c) => path.resolve(c.cwd) === resolved) ?? dms[0];
+}
+
+function conversationListPriority(conv: ConversationRecord): number {
+  if (isEphemeralOrRoutineConv(conv)) return 3;
+  if (conv.kind === 'dm') return conv.dedicatedPartnerId?.trim() ? 0 : 1;
+  return 2;
+}
+
+function formatPeerConversation(
+  conv: ConversationRecord, callerConvId: string, nameOf: (id: string) => string,
+): Record<string, unknown> {
+  return {
+    conversationId: conv.id, kind: conv.kind, title: conv.title, cwd: conv.cwd,
+    archived: conv.archivedAt !== null, isCurrent: conv.id === callerConvId,
+    dedicatedPartnerId: conv.dedicatedPartnerId ?? null,
+    origin: typeof conv.meta?.origin === 'string' ? conv.meta.origin : null,
+    members: conv.members.map((m) => ({ partnerId: m.partnerId, name: nameOf(m.partnerId), role: m.role })),
+  };
 }
 
 function findMatchingActiveDm(
   conversations: readonly ConversationRecord[], partnerId: string, callerCwd: string, requestedCwd?: string,
 ): ConversationRecord | undefined {
-  const dms = conversations.filter((c) => c.kind === 'dm' && c.trashedAt === null && c.archivedAt === null && c.members.length === 1 && c.members[0]?.partnerId === partnerId);
+  const dms = conversations.filter((c) => isEligibleActiveDm(c, partnerId));
   if (dms.length === 0) return undefined;
-  if (requestedCwd?.trim()) return dms.find((c) => path.resolve(c.cwd) === path.resolve(requestedCwd));
-  return dms.find((c) => path.resolve(c.cwd) === path.resolve(callerCwd)) ?? dms[0];
+  const dedicated = dms.filter((c) => isDedicatedPartnerDm(c, partnerId));
+  if (requestedCwd?.trim()) {
+    const targetCwd = path.resolve(requestedCwd);
+    const matchesCwd = (c: ConversationRecord) => path.resolve(c.cwd) === targetCwd;
+    return dedicated.find(matchesCwd) ?? dms.find(matchesCwd);
+  }
+  return dedicated.length > 0 ? findByCwdOrFirst(dedicated, callerCwd) : findByCwdOrFirst(dms, callerCwd);
 }
 
 async function waitTurnWithTimeout(promise: Promise<TurnCompletionResult>, timeoutMs: number): Promise<{ timedOut: true } | { timedOut: false; result: TurnCompletionResult }> {
@@ -115,6 +162,12 @@ async function waitTurnWithTimeout(promise: Promise<TurnCompletionResult>, timeo
     promise.then((result) => ({ timedOut: false as const, result })),
     new Promise<{ timedOut: true }>((resolve) => { timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs); }),
   ]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+function assertCurationIsolated(id: string, conv: ConversationRecord): void {
+  if (id === 'memory-curator' || (conv.meta?.origin === 'routine' && isMemoryCurationRoutineId(String(conv.meta.initiatorId ?? '')))) {
+    throw new Error('[CURATION_CROSS_DOMAIN_FORBIDDEN] Memory routines cannot send messages.');
+  }
 }
 
 export class PeerCommsService {
@@ -173,22 +226,24 @@ export class PeerCommsService {
       role: m.role, harness: m.harness, guideOnly: partnerMap.get(m.partnerId)?.guideOnly === true, isSelf: m.partnerId === callerPartnerId,
     }));
     if (scope === 'group') return { caller, groupMembers };
-    const conversations = this.#store.listConversations()
+    const allConvs = this.#store.listConversations();
+    const conversations = allConvs
       .filter((c) => c.trashedAt === null && (includeArchived || c.archivedAt === null))
-      .map((c) => ({
-        conversationId: c.id, kind: c.kind, title: c.title, cwd: c.cwd, archived: c.archivedAt !== null, isCurrent: c.id === callerConv.id,
-        members: c.members.map((m) => ({ partnerId: m.partnerId, name: nameOf(m.partnerId), role: m.role })),
-      }));
-    if (scope === 'conversations') return { caller, conversations };
-    const allPartners = partners.filter((p) => p.guideOnly !== true).map((p) => ({
-      partnerId: p.partnerId, name: p.name, description: p.description, defaultHarness: p.defaultHarness, isSelf: p.partnerId === callerPartnerId,
+      .sort((a, b) => conversationListPriority(a) - conversationListPriority(b))
+      .map((c) => formatPeerConversation(c, callerConv.id, nameOf));
+    if (scope === 'conversations') return { caller, routingPolicy: PEER_ROUTING_POLICY, conversations };
+    const allPartners = partners.filter((p) => p.guideOnly !== true && !p.internalOnly).map((p) => ({
+      partnerId: p.partnerId, name: p.name, description: p.description, defaultHarness: p.defaultHarness,
+      isSelf: p.partnerId === callerPartnerId,
+      dmConversationId: findMatchingActiveDm(allConvs, p.partnerId, callerConv.cwd)?.id ?? null,
     }));
-    return { caller, groupMembers, allPartners, conversations };
+    return { caller, routingPolicy: PEER_ROUTING_POLICY, groupMembers, allPartners, conversations };
   }
 
   async sendToPeer(ctx: PeerCommsCallerContext, input: SendToPeerInput): Promise<Record<string, unknown>> {
     assertNotManagedChild(ctx);
     const callerConv = requireWritableConv(this.#store, ctx.conversationId);
+    assertCurationIsolated(canonicalizePartnerId(ctx.partnerId), callerConv);
     const callerPartnerId = canonicalizePartnerId(ctx.partnerId);
     const targetPartner = resolvePartnerRecord(this.#store.listPartners(), input.target, callerConv.members);
     const targetConvId = input.conversationId?.trim();
@@ -253,6 +308,7 @@ export class PeerCommsService {
   async dispatchCrossConversation(ctx: PeerCommsCallerContext, input: DispatchCrossConversationInput): Promise<Record<string, unknown>> {
     assertNotManagedChild(ctx);
     const callerConv = requireWritableConv(this.#store, ctx.conversationId);
+    assertCurationIsolated(canonicalizePartnerId(ctx.partnerId), callerConv);
     const callerPartnerId = canonicalizePartnerId(ctx.partnerId);
     const nextDepth = this.#nextHop(this.#crossDepthByScope, ctx, callerPartnerId);
     if (nextDepth > this.#maxCrossDomainDepth) {
@@ -281,7 +337,8 @@ export class PeerCommsService {
         callerId: callerPartnerId, callerKind: callerMember?.role === 'lead' ? 'lead' : 'root_worker',
         deliveryMode: input.deliveryMode ?? 'queue', messageId: appended.message.id,
       });
-      return await this.#executeCrossDispatch(scopeInput, targetConv.id, targetMember.partnerId, nextDepth, input);
+      const crossGroup = callerConv.kind === 'group' && targetConv.kind === 'group' && targetConv.id !== callerConv.id;
+      return await this.#executeCrossDispatch(scopeInput, targetConv, targetMember.partnerId, nextDepth, input, crossGroup);
     } catch (error) {
       if (prevDepth === undefined) this.#crossDepthByScope.delete(targetKey); else this.#crossDepthByScope.set(targetKey, prevDepth);
       throw error;
@@ -289,20 +346,20 @@ export class PeerCommsService {
   }
 
   async #executeCrossDispatch(
-    scopeInput: DispatchScopeInput, targetConversationId: string, targetPartnerId: string, depth: number, input: DispatchCrossConversationInput,
+    scopeInput: DispatchScopeInput, targetConv: ConversationRecord, targetPartnerId: string,
+    depth: number, input: DispatchCrossConversationInput, crossGroup: boolean,
   ): Promise<Record<string, unknown>> {
+    const base = {
+      dispatched: true, mode: 'cross_domain', targetConversationId: targetConv.id, targetKind: targetConv.kind,
+      targetPartnerId, depth, ...(crossGroup ? { routingAdvisory: CROSS_GROUP_DM_FIRST_ADVISORY } : {}),
+    };
     if (input.waitForReply === true) {
       const waited = await waitTurnWithTimeout(this.#sessionPool.dispatchAndWait(scopeInput), input.timeoutMs ?? DEFAULT_PEER_COMMS_TIMEOUT_MS);
-      if (waited.timedOut) {
-        return { dispatched: true, mode: 'cross_domain', targetConversationId, targetPartnerId, wakeKind: 'queued', depth, timedOut: true };
-      }
-      return {
-        dispatched: true, mode: 'cross_domain', targetConversationId, targetPartnerId, wakeKind: 'woken',
-        depth, replyText: waited.result.replyText, suppressedNoReply: waited.result.suppressedNoReply, timedOut: false,
-      };
+      if (waited.timedOut) return { ...base, wakeKind: 'queued', timedOut: true };
+      return { ...base, wakeKind: 'woken', replyText: waited.result.replyText, suppressedNoReply: waited.result.suppressedNoReply, timedOut: false };
     }
     const receipt = await this.#sessionPool.dispatchToScope(scopeInput);
-    return { dispatched: true, mode: 'cross_domain', targetConversationId, targetPartnerId, wakeKind: receipt.wakeKind, depth };
+    return { ...base, wakeKind: receipt.wakeKind };
   }
 
   async #resolveCrossDomainTarget(callerConv: ConversationRecord, input: DispatchCrossConversationInput): Promise<{

@@ -113,11 +113,26 @@ function parseRawClaudeLine(line: string): RawClaudeLine | undefined {
   const trimmed = line.trim();
   if (!trimmed) return undefined;
   try {
-    const entry = JSON.parse(trimmed) as RawClaudeLine;
-    return entry.isSidechain === true ? undefined : entry;
+    const entry = JSON.parse(trimmed) as unknown;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined;
+    const record = entry as RawClaudeLine;
+    return record.isSidechain === true ? undefined : record;
   } catch {
     return undefined;
   }
+}
+
+function readClaudeJsonlLines(filePath: string): string[] {
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const lines = raw.split(/\r?\n/);
+  const hasTrailingNewline = raw.endsWith('\n') || raw.endsWith('\r');
+  if (!hasTrailingNewline && lines.length > 0) {
+    const lastLine = lines[lines.length - 1]!.trim();
+    if (lastLine.length > 0 && !parseRawClaudeLine(lastLine)) {
+      lines.pop();
+    }
+  }
+  return lines;
 }
 
 function extractClaudeAgentSetting(entry: RawClaudeLine): string | undefined {
@@ -133,7 +148,7 @@ function summarizeClaudeFile(
 ): InternalClaudeCandidate | undefined {
   const stat = fs.statSync(filePath);
   const state = { customTitle: '', aiTitle: '', firstUser: '', cwd: '', detectedAgent: null as string | null, model: null as string | null, steps: 0, ts: '' };
-  for (const line of fs.readFileSync(filePath, 'utf8').split('\n')) {
+  for (const line of readClaudeJsonlLines(filePath)) {
     const entry = parseRawClaudeLine(line);
     if (!entry) continue;
     if (typeof entry.cwd === 'string' && entry.cwd.trim()) state.cwd = entry.cwd.trim();
@@ -240,6 +255,7 @@ function applyAssistantEntry(entry: RawClaudeLine, draft: ClaudeTurnDraft, stepI
   if (!Array.isArray(content)) return;
   for (let i = 0; i < content.length; i += 1) {
     const block = content[i];
+    if (!block || typeof block !== 'object') continue;
     if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
       draft.thinkingParts.push(block.thinking.trim());
     } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
@@ -384,7 +400,7 @@ export function parseClaudeSession(
   candidate: InternalClaudeCandidate,
   resolvedPartnerId?: string,
 ): ParsedSessionBundle {
-  const lines = fs.readFileSync(candidate.filePath, 'utf8').split('\n');
+  const lines = readClaudeJsonlLines(candidate.filePath);
   const messages: ParsedImportedMessage[] = [];
   const subagentCallsById = new Map<string, NormalizedToolCall>();
   let detectedAgent: string | null = candidate.summary.detectedAgent;

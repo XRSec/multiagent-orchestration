@@ -1,0 +1,123 @@
+/**
+ * Purpose: Compact, solid Cindy-aligned styles for SettledAskAnswersCard (desktop & <= 430px mobile).
+ * Context: Uses only tokens.css variables with zero blur filters so submitted Q&A stays crisp outside collapsed Process.
+ * Exports/Usage: Imported by SettledAskAnswersCard.tsx.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-settled-ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border-radius: var(--radius-composer);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.mbot-settled-ask-card--compact {
+  padding: 6px 9px;
+  gap: 4px;
+}
+
+.mbot-settled-ask-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mbot-settled-ask-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.mbot-settled-ask-card__title-icon {
+  color: var(--focus-ring);
+  flex-shrink: 0;
+}
+
+.mbot-settled-ask-card__list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mbot-settled-ask-card__item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 8px;
+  border-radius: var(--radius-composer);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.mbot-settled-ask-card__q-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mbot-settled-ask-card__question {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mbot-settled-ask-card__a-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mbot-settled-ask-card__answer-icon {
+  color: var(--status-ok);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.mbot-settled-ask-card__answer {
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mbot-settled-ask-card__note {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 430px) {
+  .mbot-settled-ask-card {
+    padding: 7px 9px;
+  }
+
+  .mbot-settled-ask-card__item {
+    padding: 5px 7px;
+  }
+}

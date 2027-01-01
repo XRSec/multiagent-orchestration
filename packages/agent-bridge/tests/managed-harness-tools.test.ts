@@ -210,7 +210,7 @@ describe('Managed Harness codemode tools', () => {
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: {
             code: `
               const spawned = await tools.spawn_harness({ prompt: 'Run lane 1', role: 'lo-worker' });

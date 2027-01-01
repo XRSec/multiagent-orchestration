@@ -6,11 +6,14 @@
  */
 import path from 'node:path';
 import type { BrokerSessionState } from '@multiagent/agent-bridge';
-import type { NormalizedToolCall, NormalizedTurnEvent } from '@multiagent/agent-bridge/contracts';
+import type { NormalizedToolCall, NormalizedTurnEvent, TurnUsageMetrics } from '@multiagent/agent-bridge/contracts';
 import type { ManagedHarnessRunRecord } from '../contracts.ts';
+import type { ImportSourceRoots } from '../imports/types.ts';
+import { resolveLiveAgyTurnUsage } from '../usage/agy-live-usage-fallback.ts';
+import { appendEventToSegments } from './turn-segments.ts';
 import { mergeSubagentTrajectory } from './turn-trajectory.ts';
 
-function pickDefinedField<K extends 'serverName' | 'output'>(
+function pickDefinedField<K extends 'serverName' | 'output' | 'summary'>(
   key: K,
   incoming: NormalizedToolCall,
   existing: NormalizedToolCall,
@@ -34,6 +37,7 @@ function mergeNormalizedToolCall(existing: NormalizedToolCall | undefined, incom
     toolName: incoming.toolName || existing.toolName,
     arguments: args,
     status: incoming.status,
+    ...pickDefinedField('summary', incoming, existing),
     ...pickDefinedField('output', incoming, existing),
     ...(subagent ? { subagent } : {}),
   };
@@ -49,8 +53,7 @@ function upsertToolCall(list: readonly NormalizedToolCall[], incoming: Normalize
 
 import { completedReply } from './completed-reply.ts';
 
-function computeUsageContextTokens(event: Extract<NormalizedTurnEvent, { kind: 'turn_completed' }>): number {
-  const u = event.usage;
+function computeUsageContextTokens(u?: TurnUsageMetrics): number {
   if (!u) return 0;
   if (typeof u.totalContextTokens === 'number') return u.totalContextTokens;
   return (u.inputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheReadInputTokens ?? 0) + (u.cacheCreationInputTokens ?? 0);
@@ -63,13 +66,29 @@ function computeDurationMs(startedAt: string, endedAt: string): number {
   return Math.max(0, end - start);
 }
 
+export interface ApplyTurnEventOptions {
+  readonly stateDir?: string;
+  readonly trajectoryRoots?: ImportSourceRoots;
+}
+
 function applyTurnCompleted(
   record: ManagedHarnessRunRecord,
   event: Extract<NormalizedTurnEvent, { kind: 'turn_completed' }>,
   nowIso: string,
+  options?: ApplyTurnEventOptions,
 ): ManagedHarnessRunRecord {
   if (record.status === 'aborted') return record;
-  const contextTokens = Math.max(record.contextTokens, computeUsageContextTokens(event));
+  const resolvedUsage = resolveLiveAgyTurnUsage({
+    harness: record.harness,
+    externalSessionId: record.externalSessionId,
+    geminiDir: record.geminiDir,
+    agyAccountId: record.agyAccountId,
+    stateDir: options?.stateDir,
+    trajectoryRoots: options?.trajectoryRoots,
+    explicitUsage: event.usage,
+    priorContextTokens: record.contextTokens,
+  });
+  const contextTokens = Math.max(record.contextTokens, computeUsageContextTokens(resolvedUsage));
   const finalOutput = completedReply(event, record.textBuffer, record.harness) || null;
   return {
     ...record,
@@ -95,19 +114,40 @@ export function applyTurnEventToRun(
   record: ManagedHarnessRunRecord,
   event: NormalizedTurnEvent,
   nowIso: string = new Date().toISOString(),
+  options?: ApplyTurnEventOptions,
 ): ManagedHarnessRunRecord {
+  const segEvent = event.timestamp ? event : ({ ...event, timestamp: nowIso } as NormalizedTurnEvent);
   switch (event.kind) {
     case 'turn_started':
       return { ...record, updatedAt: nowIso };
-    case 'thinking_delta':
-      return { ...record, thinkingBuffer: `${record.thinkingBuffer}${event.delta}`, updatedAt: nowIso };
+    case 'thinking_delta': {
+      const nextThinking = record.thinkingBuffer.length > 0 || event.delta.trim().length > 0
+        ? `${record.thinkingBuffer}${event.delta}`
+        : record.thinkingBuffer;
+      return {
+        ...record,
+        thinkingBuffer: nextThinking,
+        segments: appendEventToSegments(record.segments ?? [], segEvent),
+        updatedAt: nowIso,
+      };
+    }
     case 'text_delta':
-      return { ...record, textBuffer: `${record.textBuffer}${event.delta}`, updatedAt: nowIso };
+      return {
+        ...record,
+        textBuffer: `${record.textBuffer}${event.delta}`,
+        segments: appendEventToSegments(record.segments ?? [], segEvent),
+        updatedAt: nowIso,
+      };
     case 'tool_call':
     case 'tool_call_update':
-      return { ...record, toolCalls: upsertToolCall(record.toolCalls, event.call), updatedAt: nowIso };
+      return {
+        ...record,
+        toolCalls: upsertToolCall(record.toolCalls, event.call),
+        segments: appendEventToSegments(record.segments ?? [], segEvent),
+        updatedAt: nowIso,
+      };
     case 'turn_completed':
-      return applyTurnCompleted(record, event, nowIso);
+      return applyTurnCompleted(record, event, nowIso, options);
     case 'turn_error':
       return applyTurnError(record, event, nowIso);
     default:
@@ -125,6 +165,7 @@ export function rebuildRunFromReplayEvents(
     thinkingBuffer: '',
     textBuffer: '',
     toolCalls: [],
+    segments: [],
     finalOutput: null,
     errorMessage: null,
   };

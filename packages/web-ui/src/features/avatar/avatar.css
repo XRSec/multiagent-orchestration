@@ -63,15 +63,25 @@
   display: block;
 }
 
-/* Avatar Preview Trigger Button inside Forms */
+/* Avatar Preview Trigger Row inside Forms & Narrow Inspector Panes */
 .mbot-avatar-field-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 12px;
   border-radius: var(--radius-composer);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-elevated);
+}
+
+.mbot-avatar-field-row__identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 160px;
+  min-width: 0;
 }
 
 .mbot-avatar-field-row__meta {
@@ -79,25 +89,31 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 120px;
 }
 
 .mbot-avatar-field-row__title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: var(--weight-medium);
+  line-height: 1.35;
   color: var(--text-primary);
 }
 
 .mbot-avatar-field-row__hint {
-  font-size: 11px;
-  color: var(--text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
 }
 
 .mbot-avatar-field-row__actions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
+  margin-left: auto;
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 /* AvatarPickerDialog */

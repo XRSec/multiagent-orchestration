@@ -51,6 +51,7 @@ export interface IdleReleaseWatcherDeps {
   readonly getQueuedMessageCount: (scopeKey: string) => number;
   readonly listPendingPermissions: (conversationId: string) => readonly PermissionTicketRecord[];
   readonly listManagedHarnesses: (conversationId?: string) => readonly ManagedHarnessRunRecord[];
+  readonly listRunningManagedHarnesses?: (conversationId?: string) => readonly ManagedHarnessRunRecord[];
   readonly listRoutines: () => readonly RoutineRecord[];
   readonly getConversation: (conversationId: string) => ConversationRecord | undefined;
   readonly getBrokerClientIfConnected?: () => SessionRunnerBrokerClient | undefined;
@@ -116,7 +117,10 @@ function isPrimaryCandidateBlocked(
 ): boolean {
   if (deps.getQueuedMessageCount(cand.scopeKey) > 0) return true;
   if (deps.listPendingPermissions(cand.conversationId).length > 0) return true;
-  if (deps.listManagedHarnesses(cand.conversationId).some((run) => run.status === 'running')) return true;
+  const runningRuns = deps.listRunningManagedHarnesses
+    ? deps.listRunningManagedHarnesses(cand.conversationId)
+    : deps.listManagedHarnesses(cand.conversationId);
+  if (runningRuns.some((run) => run.status === 'running')) return true;
   return hasActiveFrequentRoutine(cand, routines);
 }
 
@@ -324,7 +328,10 @@ export class IdleReleaseWatcher {
   #collectLiveDaemonIds(): Set<string> {
     const liveIds = new Set<string>(this.#deps.listLivePrimaryDaemonIds());
     for (const id of this.#deps.listLiveCompanionDaemonIds?.() ?? []) liveIds.add(id);
-    for (const run of this.#deps.listManagedHarnesses()) {
+    const runningRuns = this.#deps.listRunningManagedHarnesses
+      ? this.#deps.listRunningManagedHarnesses()
+      : this.#deps.listManagedHarnesses();
+    for (const run of runningRuns) {
       if (run.status === 'running') liveIds.add(run.daemonSessionId);
     }
     return liveIds;
@@ -337,9 +344,10 @@ export class IdleReleaseWatcher {
     if (desc.partnerId === 'companion_distiller') {
       return policy.companionMinutes > 0 ? policy.companionMinutes * 60_000 : null;
     }
-    if (!this.#deps.hasKnownScopeDaemonSession?.(desc.daemonSessionId)) return null;
-    if (policy.primaryMinutes <= 0) return null;
+    const isKnownScope = this.#deps.hasKnownScopeDaemonSession?.(desc.daemonSessionId) ?? true;
+    if (isKnownScope && policy.primaryMinutes <= 0) return null;
+    const targetMinutes = policy.primaryMinutes > 0 ? policy.primaryMinutes : 15;
     const minFloor = isDurableExternalSessionId(desc.externalSessionId) ? 0 : NON_RESUMABLE_MIN_IDLE_MS;
-    return Math.max(policy.primaryMinutes * 60_000, minFloor);
+    return Math.max(targetMinutes * 60_000, minFloor);
   }
 }

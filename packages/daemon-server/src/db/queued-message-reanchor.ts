@@ -1,11 +1,11 @@
 /**
  * Purpose: Atomic SQLite helpers for marking, re-anchoring, updating, and deleting pending queued messages.
  * Context: Ensures queued user messages acquire fresh monotonic row_id, stream_seq, and created_at on actual session entry.
- * Exports/Usage: Export markMessageQueuedPending, reanchorMessageToLatest, updatePendingQueuedMessageContent, and deletePendingQueuedMessage.
+ * Exports/Usage: Export markMessageQueuedPending, reanchorMessageToLatest, repositionMessageAfterRow, appendOrderedChatMessage, updatePendingQueuedMessageContent, and deletePendingQueuedMessage.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), node:sqlite, ../contracts.ts, ./schema.ts, and ./sqlite-store.ts.
  */
 import type { DatabaseSync } from 'node:sqlite';
-import type { ChatMessageRecord } from '../contracts.ts';
+import type { ChatMessageRecord, DaemonStreamEnvelope, SenderKind } from '../contracts.ts';
 import { mapMessageRow, type SqlRow } from './schema.ts';
 import type { DaemonSqliteStore } from './sqlite-store.ts';
 
@@ -85,7 +85,7 @@ function insertReanchoredMessageRow(
   existing: ChatMessageRecord,
   nextStreamSeq: number,
   nextContent: string,
-  nextMeta: Record<string, unknown>,
+  nextMeta: Record<string, unknown> | undefined,
   deliveredAt: string,
 ): number {
   db.prepare('DELETE FROM messages WHERE id = ?').run(existing.id);
@@ -98,9 +98,92 @@ function insertReanchoredMessageRow(
     .run(
       existing.id, nextStreamSeq, existing.conversationId, existing.threadId,
       existing.senderKind, existing.senderId, nextContent, JSON.stringify(existing.mentions),
-      existing.clientMsgId ?? null, existing.turnId ?? null, JSON.stringify(nextMeta), deliveredAt,
+      existing.clientMsgId ?? null, existing.turnId ?? null, nextMeta ? JSON.stringify(nextMeta) : null, deliveredAt,
     );
   return Number(res.lastInsertRowid);
+}
+
+export function repositionMessageAfterRow(
+  db: DatabaseSync,
+  input: {
+    readonly messageId: string;
+    readonly conversationId: string;
+    readonly threadId: string | null;
+    readonly afterRowId: number;
+    readonly nextStreamSeq: number;
+  },
+): ChatMessageRecord | null {
+  const existing = readMessageRow(db, input.messageId);
+  if (!existing) return null;
+  if (existing.conversationId !== input.conversationId || existing.threadId !== input.threadId) return null;
+  if (existing.rowId >= input.afterRowId) return null;
+  const threadClause = input.threadId === null ? 'thread_id IS NULL' : 'thread_id = ?';
+  const args = input.threadId === null
+    ? [input.conversationId, existing.rowId, input.afterRowId]
+    : [input.conversationId, input.threadId, existing.rowId, input.afterRowId];
+  const intervening = db
+    .prepare(
+      `SELECT 1 FROM messages WHERE conversation_id = ? AND ${threadClause} AND row_id > ? AND row_id < ? LIMIT 1`,
+    )
+    .get(...args);
+  if (intervening) return null;
+  const newRowId = insertReanchoredMessageRow(
+    db, existing, input.nextStreamSeq, existing.content, existing.meta, existing.createdAt,
+  );
+  relinkTurnSnapshotRowId(db, existing.id, newRowId);
+  return { ...existing, rowId: newRowId, streamSeq: input.nextStreamSeq };
+}
+
+export interface AppendOrderedChatMessageInput {
+  readonly conversationId: string;
+  readonly threadId?: string | null;
+  readonly senderKind: SenderKind;
+  readonly senderId: string;
+  readonly content: string;
+  readonly mentions?: string[];
+  readonly clientMsgId?: string;
+  readonly turnId?: string;
+  readonly meta?: Record<string, unknown>;
+  readonly deferBroadcast?: boolean;
+  readonly beforeMessageId?: string;
+}
+
+export function appendOrderedChatMessage(
+  store: DaemonSqliteStore,
+  input: AppendOrderedChatMessageInput,
+): { appended: { message: ChatMessageRecord; deduplicated: boolean }; envelopes: DaemonStreamEnvelope[] } {
+  return store.withTransaction(() => {
+    const baseStreamSeq = store.getLatestStreamSeq() + 1;
+    const appended = store.appendMessage({ ...input, streamSeq: baseStreamSeq });
+    if (appended.deduplicated) return { appended, envelopes: [] };
+    const repositioned = input.beforeMessageId
+      ? repositionMessageAfterRow(store.db, {
+          messageId: input.beforeMessageId,
+          conversationId: appended.message.conversationId,
+          threadId: appended.message.threadId,
+          afterRowId: appended.message.rowId,
+          nextStreamSeq: baseStreamSeq + 1,
+        })
+      : null;
+    if (input.deferBroadcast) return { appended, envelopes: [] };
+    const envelopes: DaemonStreamEnvelope[] = [];
+    // Broadcast repositioned trigger message before the notice so live clients advance its rowId first without a visual jump.
+    if (repositioned) {
+      envelopes.push(store.appendStreamEvent({
+        conversationId: repositioned.conversationId,
+        threadId: repositioned.threadId,
+        timestamp: repositioned.createdAt,
+        payload: { type: 'message_created', message: repositioned },
+      }));
+    }
+    envelopes.push(store.appendStreamEvent({
+      conversationId: appended.message.conversationId,
+      threadId: appended.message.threadId,
+      timestamp: appended.message.createdAt,
+      payload: { type: 'message_created', message: appended.message },
+    }));
+    return { appended, envelopes };
+  });
 }
 
 export function reanchorMessageToLatest(

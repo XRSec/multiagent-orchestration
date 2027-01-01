@@ -22,10 +22,12 @@ import type { EpochRolloverRuntime } from './epoch-rollover-runtime.ts';
 import { EpochStore } from '../blackboard/epoch-store.ts';
 import type { GroupBlackboardStore } from '../blackboard/index.ts';
 import type {
+  ConversationRecord,
   ConversationRuntimeConfig,
   PartnerScopeSessionRecord,
   RegisteredPartnerRecord,
 } from '../contracts.ts';
+import { resolveSessionUserQuestionPolicy } from './group-autonomy-charter.ts';
 import type { SessionLaunchSpec } from './import-handoff-coordinator.ts';
 
 export interface LeaseCheckSessionInfo {
@@ -214,7 +216,8 @@ function resolveSessionParamOverrides(opts: {
 function resolveEffortOverrides(convConfig?: ConversationRuntimeConfig, partnerRecord?: RegisteredPartnerRecord) {
   const effortLevel = convConfig?.effortLevel ?? partnerRecord?.defaultEffort;
   const ultracode = convConfig?.ultracode ?? partnerRecord?.ultracode;
-  return { effortLevel, ultracode };
+  const fastMode = convConfig?.fastMode ?? partnerRecord?.fastMode;
+  return { effortLevel, ultracode, fastMode };
 }
 
 function resolvePermissionOverride({ permissionPolicy, convConfig, partnerRecord }: Parameters<typeof resolveSessionParamOverrides>[0]) {
@@ -350,6 +353,7 @@ export function buildScopeSessionRequest(opts: {
     launchOverride?: { appDataDir?: string; forkSession?: boolean; forkExternalSessionId?: string; forkAtMessageId?: string };
   };
   readonly sessionName?: string;
+  readonly conversation?: Pick<ConversationRecord, 'kind' | 'members'>;
   readonly conversationMeta?: Record<string, unknown>;
   artifact: CompiledPartnerArtifact;
   launchSpec: Partial<SessionLaunchSpec> | undefined;
@@ -367,18 +371,28 @@ export function buildScopeSessionRequest(opts: {
   const artifact = mergeConversationExtraDirs(opts.artifact, expandedCwd, opts.conversationMeta);
   const modes = resolveScopeSessionModes(opts);
   const optional = buildOptionalScopeSessionFields(opts);
+  const hasGroupLead = Boolean(opts.conversation?.members.some((m) => m.role === 'lead'));
+  const memberRole = opts.conversation?.members.find((m) => m.partnerId === opts.input.partnerId)?.role;
+  const userQuestionPolicy = resolveSessionUserQuestionPolicy({
+    conversationKind: opts.conversation?.kind,
+    memberRole,
+    hasGroupLead,
+    isManagedWorker: false,
+  });
   return {
     daemonSessionId,
     sessionId: daemonSessionId,
     artifact,
     cwd: expandedCwd,
     resumeExternalSessionId: opts.resumeExternalSessionId,
+    userQuestionPolicy,
     ...reservedClaudeForkId(artifact.harness, optional.forkSession, opts.input.launchOverride?.forkExternalSessionId),
     sessionMode: modes.sessionMode,
     ...(modes.useDefaultAgent !== undefined ? { useDefaultAgent: modes.useDefaultAgent } : {}),
     ...(modes.modelOverride ? { modelOverride: modes.modelOverride } : {}),
     ...(modes.effortLevel ? { effortLevel: modes.effortLevel } : {}),
     ...(modes.ultracode !== undefined ? { ultracode: modes.ultracode } : {}),
+    ...(modes.fastMode !== undefined ? { fastMode: modes.fastMode } : {}),
     ...(modes.permissionMode ? { permissionMode: modes.permissionMode } : {}),
     ...optional,
   };

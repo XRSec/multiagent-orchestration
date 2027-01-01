@@ -26,7 +26,8 @@
     "send_message",
     "manage_subagents",
     "run_workflow",
-    "search_web"
+    "search_web",
+    "update_focus"
   ],
   "skillMode": "allowlist",
   "skills": [],

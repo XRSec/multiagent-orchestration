@@ -191,7 +191,9 @@ describe('createPartnerBridgeRuntime end-to-end daemon & AGY harness', () => {
       '--settings', '{"useG1Credits":false}', '--model', 'gemini-4-carbon-high', 'acp', '--disable-telemetry',
       '--add-dir', path.resolve(runtimeAgyDir, 'partners', 'research-auditor'), '--agent', 'research-auditor',
     ]);
-    assert.deepEqual(mock.requests.find((r) => r.method === 'session/set_model')?.params, { sessionId: 'ext-new-1', modelId: 'gemini-4-carbon-high' });
+    assert.deepEqual(mock.requests.find((r) => r.method === 'session/set_config_option')?.params, {
+      sessionId: 'ext-new-1', configId: 'model', value: 'gemini-4-carbon-high',
+    });
 
     const newParams = mock.requests.find((r) => r.method === 'session/new')?.params as { mcpServers: Array<{ name: string; url: string }> };
     assert.equal(newParams.mcpServers.length, 1);

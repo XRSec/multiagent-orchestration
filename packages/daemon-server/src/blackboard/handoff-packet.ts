@@ -9,10 +9,19 @@ import { EPOCH_TAIL_VERBATIM_TURNS } from './companion-distiller.ts';
 import type { BlackboardDigestRecord, BlackboardEntryRecord } from './types.ts';
 import type { GroupAffairsSnapshot, GroupWorkflowSnapshot } from './workflow-types.ts';
 
+export const EPOCH_HANDOFF_MAX_L1_STAGE_PINS = 8;
+export const EPOCH_HANDOFF_MAX_L1_TOTAL_CHARS = 6_500;
+export const EPOCH_HANDOFF_MAX_MANAGED_RUNS = 5;
 export const EPOCH_HANDOFF_MAX_L2_MILESTONES = 20;
 export const EPOCH_HANDOFF_MAX_L3_TURN_CHARS = 2_400;
 export const EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS = 12_000;
 const L3_TRUNCATION_MARKER = '\n[...truncated; use tools.board_raw({ entrySeq }) or raw_message_id for full text...]\n';
+
+export interface EpochHandoffMeta {
+  readonly reason?: string;
+  readonly fromHarness?: string;
+  readonly toHarness?: string;
+}
 
 export interface EpochHandoffTurn {
   readonly role: string;
@@ -25,9 +34,12 @@ export interface EpochHandoffPacket {
   readonly version: 1;
   readonly epochNo: number;
   readonly generatedAt: string;
+  readonly handoffMeta?: EpochHandoffMeta;
   readonly l1VerbatimPins: readonly string[];
+  readonly l1OmittedCount?: number;
   readonly l15ActiveAffairs?: readonly string[];
   readonly l15ActiveWorkflow?: string | null;
+  readonly activeManagedRuns?: readonly string[];
   readonly l2Milestones: readonly string[];
   readonly recentTouchedFiles?: readonly string[];
   readonly l3TailVerbatimTurns: readonly EpochHandoffTurn[];
@@ -36,10 +48,14 @@ export interface EpochHandoffPacket {
 export interface BuildEpochHandoffInput {
   readonly epochNo: number;
   readonly generatedAt?: string;
+  readonly nowMs?: number;
+  readonly staleAffairAfterMs?: number;
+  readonly handoffMeta?: EpochHandoffMeta;
   readonly digests?: readonly BlackboardDigestRecord[];
   readonly l1VerbatimPins?: readonly string[];
   readonly l15ActiveAffairs?: readonly string[];
   readonly l15ActiveWorkflow?: string | null;
+  readonly activeManagedRuns?: readonly string[];
   readonly threadId?: string | null;
   readonly fileEntries?: readonly BlackboardEntryRecord[];
   readonly entries?: readonly BlackboardEntryRecord[];
@@ -50,21 +66,87 @@ export interface BuildEpochHandoffInput {
   readonly workflow?: GroupWorkflowSnapshot | null;
 }
 
-function buildL1Pins(input: BuildEpochHandoffInput): readonly string[] {
-  if (input.l1VerbatimPins) {
-    return input.l1VerbatimPins.map((pin) => pin.trim()).filter(Boolean);
+const STAGE_DIGEST_PREFIX_RE = /^S-/i;
+
+function fitPermanentPins(permanent: readonly string[], maxChars: number): { kept: string[]; usedChars: number } {
+  const kept: string[] = [];
+  let usedChars = 0;
+  for (const pin of permanent) {
+    if (usedChars + pin.length <= maxChars) {
+      kept.push(pin);
+      usedChars += pin.length;
+      continue;
+    }
+    const remaining = maxChars - usedChars;
+    if (remaining > 32) {
+      kept.push(`${pin.slice(0, remaining - 3)}...`);
+      usedChars = maxChars;
+    }
+    break;
   }
-  if (!input.digests) return [];
-  return input.digests
-    .filter((d) => d.status === 'active')
-    .map((d) => `${d.keyId}: ${d.content}`);
+  return { kept, usedChars };
+}
+
+function fitRecentStagePins(
+  stages: readonly string[],
+  remainingChars: number,
+): { kept: string[]; omitted: number } {
+  const recent = stages.slice(-EPOCH_HANDOFF_MAX_L1_STAGE_PINS);
+  let omitted = Math.max(0, stages.length - recent.length);
+  const selectedRev: string[] = [];
+  let used = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const pin = recent[i]!;
+    if (used + pin.length <= remainingChars) {
+      selectedRev.push(pin);
+      used += pin.length;
+    } else {
+      omitted += 1;
+    }
+  }
+  return { kept: selectedRev.reverse(), omitted };
+}
+
+function splitDigestsByTier(digests: readonly BlackboardDigestRecord[]): { permanent: string[]; stages: string[] } {
+  const permanent: string[] = [];
+  const stageRecords: BlackboardDigestRecord[] = [];
+  for (const digest of digests) {
+    if (digest.status !== 'active') continue;
+    if (STAGE_DIGEST_PREFIX_RE.test(digest.keyId.trim())) stageRecords.push(digest);
+    else permanent.push(`${digest.keyId}: ${digest.content}`);
+  }
+  stageRecords.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.keyId.localeCompare(b.keyId));
+  return { permanent, stages: stageRecords.map((d) => `${d.keyId}: ${d.content}`) };
+}
+
+function buildL1PinsWithBudget(input: BuildEpochHandoffInput): { pins: readonly string[]; omittedCount: number } {
+  let permanent: string[] = [];
+  let stages: string[] = [];
+  if (input.l1VerbatimPins) {
+    for (const raw of input.l1VerbatimPins) {
+      const pin = raw.trim();
+      if (!pin) continue;
+      if (STAGE_DIGEST_PREFIX_RE.test(pin)) stages.push(pin);
+      else permanent.push(pin);
+    }
+  } else if (input.digests) {
+    ({ permanent, stages } = splitDigestsByTier(input.digests));
+  } else {
+    return { pins: [], omittedCount: 0 };
+  }
+  const permFit = fitPermanentPins(permanent, EPOCH_HANDOFF_MAX_L1_TOTAL_CHARS);
+  const stageFit = fitRecentStagePins(stages, Math.max(0, EPOCH_HANDOFF_MAX_L1_TOTAL_CHARS - permFit.usedChars));
+  return { pins: [...permFit.kept, ...stageFit.kept], omittedCount: stageFit.omitted };
 }
 
 function resolveL15Data(input: BuildEpochHandoffInput): {
   l15ActiveAffairs: readonly string[];
   l15ActiveWorkflow: string | null;
 } {
-  const derived = buildL15HandoffLines(input.affairs, input.workflow);
+  const derived = buildL15HandoffLines(input.affairs, input.workflow, {
+    ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+    ...(input.staleAffairAfterMs !== undefined ? { staleAfterMs: input.staleAffairAfterMs } : {}),
+  });
   const l15ActiveAffairs = input.l15ActiveAffairs
     ? input.l15ActiveAffairs.map((line) => line.trim()).filter(Boolean)
     : derived.l15ActiveAffairs;
@@ -149,16 +231,40 @@ function recentFiles(input: BuildEpochHandoffInput): string[] {
   return [...files];
 }
 
+function sanitizeHandoffMeta(meta?: EpochHandoffMeta): EpochHandoffMeta | undefined {
+  if (!meta) return undefined;
+  const reason = meta.reason?.trim() || undefined;
+  const fromHarness = meta.fromHarness?.trim() || undefined;
+  const toHarness = meta.toHarness?.trim() || undefined;
+  if (!reason && !fromHarness && !toHarness) return undefined;
+  return {
+    ...(reason ? { reason } : {}),
+    ...(fromHarness ? { fromHarness } : {}),
+    ...(toHarness ? { toHarness } : {}),
+  };
+}
+
+function sanitizeActiveManagedRuns(runs?: readonly string[]): string[] {
+  if (!runs?.length) return [];
+  return runs.map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, EPOCH_HANDOFF_MAX_MANAGED_RUNS);
+}
+
 export function buildEpochHandoffPacket(input: BuildEpochHandoffInput): EpochHandoffPacket {
+  const l1 = buildL1PinsWithBudget(input);
   const l15 = resolveL15Data(input);
   const recentTouchedFiles = recentFiles(input);
+  const handoffMeta = sanitizeHandoffMeta(input.handoffMeta);
+  const activeManagedRuns = sanitizeActiveManagedRuns(input.activeManagedRuns);
   return {
     version: 1,
     epochNo: input.epochNo,
     generatedAt: input.generatedAt ?? new Date().toISOString(),
-    l1VerbatimPins: buildL1Pins(input),
+    ...(handoffMeta ? { handoffMeta } : {}),
+    l1VerbatimPins: l1.pins,
+    ...(l1.omittedCount > 0 ? { l1OmittedCount: l1.omittedCount } : {}),
     l15ActiveAffairs: l15.l15ActiveAffairs,
     l15ActiveWorkflow: l15.l15ActiveWorkflow,
+    ...(activeManagedRuns.length > 0 ? { activeManagedRuns } : {}),
     l2Milestones: buildL2Milestones(input),
     ...(recentTouchedFiles.length ? { recentTouchedFiles } : {}),
     l3TailVerbatimTurns: buildL3TailTurns(input),
@@ -178,15 +284,37 @@ function formatTurnsBlock(turns: readonly EpochHandoffTurn[]): string[] {
   return out;
 }
 
+function formatHandoffHeaderTag(packet: EpochHandoffPacket): string {
+  const attrs = [
+    `version="${packet.version}"`,
+    `epoch_no="${packet.epochNo}"`,
+    `generated_at="${packet.generatedAt}"`,
+  ];
+  if (packet.handoffMeta?.reason) attrs.push(`reason="${packet.handoffMeta.reason}"`);
+  if (packet.handoffMeta?.fromHarness) attrs.push(`from_harness="${packet.handoffMeta.fromHarness}"`);
+  if (packet.handoffMeta?.toHarness) attrs.push(`to_harness="${packet.handoffMeta.toHarness}"`);
+  return `<epoch_handoff ${attrs.join(' ')}>`;
+}
+
 export function formatEpochHandoffPrompt(packet: EpochHandoffPacket): string {
+  const l1Lines = packet.l1VerbatimPins.length === 0
+    ? ['- (none)']
+    : packet.l1VerbatimPins.map((pin) => `- ${pin}`);
+  if (packet.l1OmittedCount && packet.l1OmittedCount > 0) {
+    l1Lines.push(`- (...${packet.l1OmittedCount} older S-* digests omitted; query via tools.board_search)`);
+  }
   const lines: string[] = [
-    `<epoch_handoff version="${packet.version}" epoch_no="${packet.epochNo}" generated_at="${packet.generatedAt}">`,
+    formatHandoffHeaderTag(packet),
     '## L1 Verbatim Pin (G/S/U Contracts & Constraints)',
-    ...(packet.l1VerbatimPins.length === 0 ? ['- (none)'] : packet.l1VerbatimPins.map((pin) => `- ${pin}`)),
+    ...l1Lines,
   ];
 
   const l15Section = formatL15HandoffSection(packet.l15ActiveAffairs, packet.l15ActiveWorkflow);
   if (l15Section) lines.push('', l15Section);
+
+  if (packet.activeManagedRuns?.length) {
+    lines.push('', '## Active/Recent Managed Workers', ...packet.activeManagedRuns.map((run) => `- ${run}`));
+  }
 
   lines.push(
     '',

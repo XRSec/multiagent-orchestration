@@ -25,7 +25,7 @@ import { TaskCallbackRequestSchema, type CallbackRegistrationResult, type Daemon
 import type { DaemonCompanionFacade } from './contracts-companion.ts';
 import type { DaemonExpertRuntimeFacade } from './contracts-expert-runtime.ts';
 import type { ConversationQueueItem, DaemonHistoryActionsFacade, GroupWakeRecord } from './contracts-history-actions.ts';
-import type { TurnTrajectorySegment } from './orchestrator/turn-segments.ts';
+import type { ActiveTurnSnapshot } from './orchestrator/turn-trajectory.ts';
 import type { DaemonBundledPartnersFacade } from './contracts-partner-bundled.ts';
 import type { CreateRoutineInput, RoutineRecord, UpdateRoutineInput } from './contracts-routine.ts';
 import type { DaemonSideQuestionFacade, UpdateConversationMetaInput as UpdateConversationInput } from './contracts-btw.ts';
@@ -93,6 +93,7 @@ export const RegisteredPartnerRecordSchema = z.object({
   mcpServers: z.array(z.string()),
   mbotControlEnabled: z.boolean().optional(),
   guideOnly: z.boolean().optional(),
+  internalOnly: z.boolean().optional(),
   avatar: NullableAvatarValueSchema.optional(),
   avatarColor: NullableAvatarHueSchema.optional(),
   runtimeEpochSha256: z.string().min(1),
@@ -109,6 +110,7 @@ export interface RegisteredPartnerRecord {
   defaultModel?: string;
   defaultEffort?: EffortLevel;
   ultracode?: boolean;
+  fastMode?: boolean;
   fallbackModels?: string[];
   defaultPermissionMode?: SessionPermissionMode;
   mainAgent?: boolean;
@@ -120,6 +122,7 @@ export interface RegisteredPartnerRecord {
   mcpServers: string[];
   readonly mbotControlEnabled?: boolean;
   readonly guideOnly?: boolean;
+  readonly internalOnly?: boolean;
   avatar?: string | null;
   avatarColor?: AvatarHue | null;
   runtimeEpochSha256: string;
@@ -149,6 +152,7 @@ export interface ConversationRecord {
   readonly modelOverride?: string;
   readonly effortLevel?: EffortLevel;
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly permissionMode?: SessionPermissionMode;
   archivedAt: string | null;
   trashedAt: string | null;
@@ -288,6 +292,7 @@ export const CreateConversationInputSchema = z
     modelOverride: z.string().nullable().optional(),
     effortLevel: EffortLevelSchema.nullable().optional(),
     ultracode: z.boolean().optional(),
+    fastMode: z.boolean().optional(),
     permissionMode: SessionPermissionModeSchema.nullable().optional(),
     origin: ConversationOriginSchema.optional(),
     initiatorId: z.string().trim().min(1).max(160).optional(), distillMode: DistillModeSchema.optional(),
@@ -327,6 +332,7 @@ export const PostConversationMessageInputSchema = z
     modelOverride: z.string().nullable().optional(),
     effortLevel: EffortLevelSchema.nullable().optional(),
     ultracode: z.boolean().optional(),
+    fastMode: z.boolean().optional(),
     permissionMode: SessionPermissionModeSchema.nullable().optional(),
     callerKind: ConversationOriginSchema.optional(), callerId: z.string().trim().min(1).max(160).optional(), callback: TaskCallbackRequestSchema.optional(),
   })
@@ -431,6 +437,8 @@ export interface RestartDaemonResult {
   brokerPreserved: true;
 }
 
+export type ActivePartnerTurnSnapshot = ActiveTurnSnapshot;
+
 export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHarnessFacade, DaemonCompanionFacade, DaemonExpertRuntimeFacade, DaemonHistoryActionsFacade, DaemonBundledPartnersFacade, DaemonSideQuestionFacade, DaemonMcpCallerFacade, DaemonNotificationsFacade, DaemonDispatchJobsFacade, DaemonSourceSessionFacade, DaemonCallbacksFacade {
   readonly workflowBlackboard?: DaemonWorkflowBlackboardFacade;
   readonly groupSettings?: DaemonGroupSettingsFacade;
@@ -472,12 +480,7 @@ export interface DaemonServiceFacade extends DaemonPhase7Facade, DaemonManagedHa
   steerSession(daemonSessionId: string, text: string, attachments?: readonly ImageAttachment[]): Promise<{ outcome: 'injected' | 'fallback_queued'; reason?: SteerFallbackReason }>;
   abortSession(daemonSessionId: string): Promise<void>;
   listPendingPermissions(conversationId?: string): PermissionTicketRecord[];
-  listActiveTurns?(conversationId?: string): Array<{
-    daemonSessionId: string; turnId: string; partnerId: string; conversationId: string; threadId: string | null;
-    status: 'running'; textBuffer: string; thinkingBuffer: string;
-    toolCalls: Record<string, import('@multiagent/agent-bridge/contracts').NormalizedToolCall>;
-    toolCallOrder: string[]; segments?: TurnTrajectorySegment[]; startedAt: string; updatedAt: string;
-  }>;
+  listActiveTurns?(conversationId?: string): ActivePartnerTurnSnapshot[];
   respondPermission(requestId: string, input: { optionId?: string; cancelled?: boolean; answers?: Record<string, string>; customText?: string }): Promise<PermissionTicketRecord>;
   createTaskHandoff(input: CreateTaskHandoffInput): Promise<TaskHandoffRecord>;
   listTaskHandoffs(conversationId: string): TaskHandoffRecord[];

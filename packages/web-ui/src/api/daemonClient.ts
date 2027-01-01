@@ -229,12 +229,15 @@ function buildMessagesQuery(input: ListMessagesQueryInput): string {
   return qs ? `?${qs}` : '';
 }
 
+const pickRowId = (val: unknown, fallback?: ChatMessageRecord): number | null =>
+  typeof val === 'number' ? val : (fallback?.rowId ?? null);
+
 function normalizeMessagePage(raw: unknown, requestedLimit?: number): MessagePageResult {
   if (Array.isArray(raw)) {
     const messages = raw as ChatMessageRecord[];
     return {
       messages,
-      hasMore: requestedLimit !== undefined ? messages.length >= requestedLimit : false,
+      hasMore: requestedLimit !== undefined && messages.length >= requestedLimit,
       oldestRowId: messages[0]?.rowId ?? null,
       newestRowId: messages[messages.length - 1]?.rowId ?? null,
     };
@@ -244,8 +247,8 @@ function normalizeMessagePage(raw: unknown, requestedLimit?: number): MessagePag
   return {
     messages,
     hasMore: Boolean(rec.hasMore),
-    oldestRowId: typeof rec.oldestRowId === 'number' ? rec.oldestRowId : (messages[0]?.rowId ?? null),
-    newestRowId: typeof rec.newestRowId === 'number' ? rec.newestRowId : (messages[messages.length - 1]?.rowId ?? null),
+    oldestRowId: pickRowId(rec.oldestRowId, messages[0]),
+    newestRowId: pickRowId(rec.newestRowId, messages[messages.length - 1]),
   };
 }
 
@@ -307,27 +310,26 @@ async function runResilientBatchImport(
   return { importedConversationIds: mergedIds, items: mergedItems };
 }
 
-async function fetchPartnerSoulGracefully(
-  get: <T>(path: string) => Promise<T>,
-  partnerId: string,
-): Promise<PartnerSoulResponse> {
-  if (partnerId === 'default-agy' || partnerId === 'default-claude') {
-    try {
-      const list = await get<RegisteredPartnerRecord[]>('/api/partners');
-      const found = Array.isArray(list) ? list.find((p) => p.partnerId === partnerId) : undefined;
-      if (found) return normalizePartnerSoulResponse(partnerId, found);
-    } catch (err) {
-      if (!(err instanceof DaemonApiError) || err.status !== 404) throw err;
-    }
-    return { partnerId, content: '' };
+const isNotFoundDaemonError = (err: unknown): boolean => err instanceof DaemonApiError && err.status === 404;
+
+async function fetchDefaultPartnerSoul(get: <T>(path: string) => Promise<T>, partnerId: string): Promise<PartnerSoulResponse> {
+  try {
+    const list = await get<RegisteredPartnerRecord[]>('/api/partners');
+    const found = Array.isArray(list) ? list.find((p) => p.partnerId === partnerId) : undefined;
+    if (found) return normalizePartnerSoulResponse(partnerId, found);
+  } catch (err) {
+    if (!isNotFoundDaemonError(err)) throw err;
   }
+  return { partnerId, content: '' };
+}
+
+async function fetchPartnerSoulGracefully(get: <T>(path: string) => Promise<T>, partnerId: string): Promise<PartnerSoulResponse> {
+  if (partnerId === 'default-agy' || partnerId === 'default-claude') return fetchDefaultPartnerSoul(get, partnerId);
   try {
     const detail = await get<PartnerDetailRecord>(`/api/partners/${encodeURIComponent(partnerId)}/detail`);
-    if (detail && typeof detail.soulMarkdown === 'string') {
-      return { partnerId: detail.id || partnerId, content: detail.soulMarkdown };
-    }
+    if (detail && typeof detail.soulMarkdown === 'string') return { partnerId: detail.id || partnerId, content: detail.soulMarkdown };
   } catch (err) {
-    if (!(err instanceof DaemonApiError) || err.status !== 404) throw err;
+    if (!isNotFoundDaemonError(err)) throw err;
   }
   return { partnerId, content: '' };
 }
@@ -350,25 +352,26 @@ function buildSettingsAndPartnerCrudMethods(get: GetRequest, send: SendRequest) 
   };
 }
 
+const MAX_TRAJECTORY_CACHE_ENTRIES = 24;
+
 function buildTrajectoryMethods(get: GetRequest, cache: Map<string, SessionTrajectoryResponse>) {
+  const fetchCached = async (key: string, path: string): Promise<SessionTrajectoryResponse> => {
+    const hit = cache.get(key);
+    if (hit) { cache.delete(key); cache.set(key, hit); return hit; }
+    const res = await get<SessionTrajectoryResponse>(path);
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, res);
+    while (cache.size > MAX_TRAJECTORY_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+    return res;
+  };
   return {
-    fetchMessageTrajectory: async (messageId: string): Promise<SessionTrajectoryResponse> => {
-      const key = `msg:${messageId}`;
-      const hit = cache.get(key);
-      if (hit) return hit;
-      const res = await get<SessionTrajectoryResponse>(`/api/messages/${encodeURIComponent(messageId)}/trajectory`);
-      cache.set(key, res);
-      return res;
-    },
-    fetchSessionTrajectory: async (harness: string, externalSessionId: string): Promise<SessionTrajectoryResponse> => {
-      const key = `sess:${harness}:${externalSessionId}`;
-      const hit = cache.get(key);
-      if (hit) return hit;
-      const qs = new URLSearchParams({ harness, externalSessionId }).toString();
-      const res = await get<SessionTrajectoryResponse>(`/api/sessions/trajectory?${qs}`);
-      cache.set(key, res);
-      return res;
-    },
+    fetchMessageTrajectory: (messageId: string) => fetchCached(`msg:${messageId}`, `/api/messages/${encodeURIComponent(messageId)}/trajectory`),
+    fetchSessionTrajectory: (harness: string, externalSessionId: string) =>
+      fetchCached(`sess:${harness}:${externalSessionId}`, `/api/sessions/trajectory?${new URLSearchParams({ harness, externalSessionId }).toString()}`),
   };
 }
 

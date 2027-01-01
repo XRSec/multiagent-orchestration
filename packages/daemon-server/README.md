@@ -1,40 +1,50 @@
 # @multiagent/daemon-server
 
-Phase 2 standalone persistent HTTP/SSE daemon, SQLite WAL store, multi-partner coordinator, and routine scheduler built on `@multiagent/agent-bridge` (`Node >=22.18.0`, `erasableSyntaxOnly: true`).
+Persistent HTTP/SSE/WebSocket daemon, SQLite WAL state engine, multi-partner orchestrator, and platform control plane built on `@multiagent/agent-bridge` (`Node >=22.18.0`, `erasableSyntaxOnly: true`). Listens on `127.0.0.1:4310` and shares the root `.mbot/` state directory with `SessionRunnerBroker`.
 
 ## Module Map
 
 | Path | Key Exports & Responsibility |
 | :--- | :--- |
-| [src/contracts.ts](src/contracts.ts) | Domain records, Zod mutation schemas (`contracts.ts`, `contracts-settings.ts`, `contracts-engines.ts`), `DaemonStreamEnvelope`, and `DaemonServiceFacade` |
-| [src/db/](src/db/) | `DaemonSqliteStore`, `DaemonImportStore`, `buildScopeKey`, `initializeDatabase`, and `node:sqlite` WAL DDL (`schema.ts`) |
-| [src/engines/](src/engines/) | `EngineService`, `EngineConfigStore`, `resolveEngineBinary`, `probeAgyUsage`, `parseAntigravityImportToken`, `parseClaudeEnvOrJsonSnippet`, `scanLocalClaudeProviders`, `buildModelsCatalog` |
-| [src/settings/](src/settings/) | `WorkbenchSettingsStore` (`.mbot/settings.json` atomic persistence) |
-| [src/imports/](src/imports/) | Lock-free 2-source 5-variant `scanImportCandidates`, `discoverAntigravityVariantDirs`, `parseImportSession`, `withReadOnlySqliteSnapshot`, `resolvePartnerFromAgent`, `buildDeterministicHandoffPrompt` |
-| [src/orchestrator/](src/orchestrator/) | `MbotDaemonService`, `PartnerCrudService`, `ConversationCoordinator`, `PartnerSessionPool`, `ImportHandoffCoordinator`, `reconcileBrokerSessions`, `TurnTrajectoryAccumulator`, `extractPartnerMentions` |
-| [src/scheduler/](src/scheduler/) | `RoutineScheduler`, `parseCronExpression`, `matchesCron`, and `computeNextCronDate` |
-| [src/http/](src/http/) | `createDaemonHttpServer`, `isLoopbackHostHeader`, `createSseHub`, `buildSettingsAndPartnerCrudRoutes`, `buildEnginesModelsAndRuntimeRoutes`, `createStaticUiHandler` (`:4310` SPA hosting) |
-| `src/index.ts` / `src/cli.ts` | Package barrel (`createMbotDaemon` per `package.json`) and standalone daemon CLI entrypoint |
+| [src/contracts.ts](src/contracts.ts) | Core domain records, Zod schemas, `DaemonStreamEnvelope`, `DaemonServiceFacade`, plus specialized `contracts-*.ts` (`settings`, `engines`, `agy-accounts`, `btw`, `callbacks`, `dispatch`, `managed-harness`, `routine`, `terminal`, `workflow`) |
+| [src/db/](src/db/) | `DaemonSqliteStore`, `DaemonImportStore`, `PendingQueueStore`, `ManagedHarnessStore`, `RoutineScriptStore`, `FtsSearchStore`, and `node:sqlite` WAL DDL (`schema.ts`, `blackboard-schema.ts`) |
+| [src/blackboard/](src/blackboard/) | 4-layer Group Blackboard (`GroupBlackboardStore`, `perception-distiller.ts`, `compact-learn.ts`, `workspace-scope-helper.ts`), OCC-guarded `GroupAffairsStore`, `EpochStore` + `buildEpochHandoffPacket`, `CompanionDistillerService`, `/btw` `SideQuestionService`, `PartnerMemoryStore` + `MEMORY.md` projection, and `createMemoryCurationTools` |
+| [src/engines/](src/engines/) | `EngineService`, `SmartRouteStore` + `smart-route-resolver.ts` (`ordered`/`auto` + `speed`/`balanced`/`quality`), `AgyAccountPool` + `AgyUsageRefresher` (`15–50m` staggered `5h`/weekly refresh), `buildModelsCatalog`, and `claude-provider-service.ts` |
+| [src/orchestrator/](src/orchestrator/) | `MbotDaemonService`, `ConversationCoordinator`, `PartnerSessionPool`, `ManagedHarnessManager` (`15s` spawn dedupe, Spawn-and-Wake), `DispatchJobStore` (`matchPartnerTurn` T192 job/scope/turn settlement), `resolveEpochRolloverPolicy`, `resolveScopedRuntimeConfig`, `git-worktree-manager.ts`, `git-ref-checkpoint.ts`, and `IdleReleaseWatcher` |
+| [src/capabilities/](src/capabilities/) | `CapabilityRegistryService` managing `.mbot/{skills,mcp.json}` and importing local Claude/Alma/Maka/`cc-switch` capabilities |
+| [src/federation/](src/federation/) | `federation/v1` Ed25519 `NodeIdentityStore`, host WS gateway, outbound auto-reconnecting `FederationPeerManager`, `@partner@node` routing, and cross-node permission downgrade guards |
+| [src/projects/](src/projects/) | `ProjectService`, `ProjectStore` (`workspace_projects`), safe Git repo cloning, 4-stage SSRF-safe auto-icon discovery, worktree folding/restore, and `.worktreeinclude` / `.worktree-keep` |
+| [src/scheduler/](src/scheduler/) | `RoutineScheduler`, `RoutineScriptRunner` (`llm` vs zero-LLM `script` alert escalation), and `MemoryCurationSeeder` (Scheme-A zero-token-idle watermark gate waking `memory-curator`) |
+| [src/terminal/](src/terminal/) · [src/usage/](src/usage/) | Daemon-hosted `node-pty` `PtyManager` + WS gateway (`Terminal v2`), and `usage-aggregator.ts` cross-transcript token/cost attribution |
+| [src/callbacks/](src/callbacks/) · [src/imports/](src/imports/) | Coalesced outbound notifications & one-way Feishu custom Webhook cards (`feishu-webhook.ts`), plus lock-free 2-source 5-variant session import (`antigravity` + `claude`) |
+| [src/http/](src/http/) | 45 route/middleware modules: `DaemonHttpServer`, loopback/remote auth guards, SSE `afterSeq` hub (`sse-delta-coalescer.ts`), static 7-tool `:4310/mcp` JSON-RPC gateway, FTS5 `/api/search`, Open-With `/api/files/open*`, and `:4310` SPA static hosting |
+| [src/index.ts](src/index.ts) · [src/cli.ts](src/cli.ts) | `createMbotDaemon` barrel export and standalone CLI entrypoint (`--workspace`, `--state-dir`, `--host`, `--port`) |
 
-## Persistence & Keep-Daemon-Alive SSE Contract
+## Core Runtime Invariants
 
-- **`agents.json` Registration (`PartnerSessionPool`)**: Defaults `registerAgentsJson` to `'workspace'` and compiles/mounts `.agents/agents.json` per active `conversation.cwd` (or `customAgentsJsonPath` when `registerAgentsJson: 'custom'`), keeping AGY subagent discovery aligned when conversation working directories differ from `workspaceRoot`.
-- **Broker Decoupling & Reattach**: Defaults `brokerMode: 'auto'` using `stateDir` (`.mbot/broker.json`), reconciling active child sessions via `reconcileBrokerSessions` and `ImportHandoffCoordinator` (`SessionLaunchSpec`) across daemon hot restarts without dropping stream events.
-- **SQLite WAL Schema (`DAEMON_SCHEMA_SQL`)**: Persists `partners` (+ `config_json`), `conversations` (+ `archived_at`), `conversation_members`, `conversation_runtime_configs`, `threads`, `partner_thread_sessions` (keyed by `buildScopeKey`), `messages` (idempotent `(conversation_id, client_msg_id)` + `meta.trajectory`), `permission_tickets`, `task_handoffs`, `routines`, `stream_events` (`seq` AUTOINCREMENT), and `session_imports` with `PRAGMA journal_mode = WAL` and `foreign_keys = ON`.
-- **2-Source 5-Variant Import & Archive/Delete Lifecycle**: Consolidates `ImportSourceId` to `'antigravity' | 'claude'` (accepting legacy aliases) while scanning all 5 `~/.gemini/*` variants deduplicated by latest existing transcript `mtimeMs` (`variantLabel`, `appDataDir`). Supports non-destructive `archived_at` soft-archive (`PATCH /api/conversations/:id`), cascading `DELETE /api/conversations/:id` (`closeConversationSessions` + `deleteConversationCascade` resetting `session_imports`), and universal nullable runtime overrides (`PATCH /api/conversations/:id/{runtime,runtime-config}`).
-- **SSE Reconnect (`GET /api/events`)**: `resolveAfterSeq` reads `?afterSeq=<n>` first, falling back to `Last-Event-ID`. The hub immediately emits `event: pending_permissions`, replays missed `stream_events` (`seq > afterSeq`), and streams live `DaemonStreamEnvelope` frames (`id: <seq>`, `event: <payload.type>`).
+- **Topic Scope & Dispatch Settlement (A-145/A-147 & T192)**: `EpochStore`, `ScopedCursorStore`, and `PendingQueueStore` isolate state by `(conversationId, threadRootId, partnerId)`. Topics inherit main entries plus topic entries; automatic topic summaries stay out of shared group digests. `resolveScopedRuntimeConfig` overlays sparse topic overrides onto group runtime settings without mutating members. `DispatchJobStore` pins `partnerTurnId` to `(job, scope, turn)` across live and replay paths, and `resolveInheritedFallbackCandidate` checks workbench auxiliary and startup Smart Routes before passive fallback lists.
+- **1:1 Companion & Three-Gate Anti-Recursion**: `CompanionDistillerService` runs a persistent zero-tool `80K`-watermark session per conversation (`2_800ms` fail-open Beat 1 `<companion_brief>` + async Beat 2 `E-<seq>` distillation), enforced by top-level boundary, `SessionRole` (`primary` only), and `distill_mode` (`auto` | `off`) gates.
+- **Adaptive Epoch Rollover**: `resolveEpochRolloverPolicy` prefers `TurnUsageMetrics.contextWindow` (capped at 78% hard limit with 75% async prewarm; default 200K for unknown models; AGY 300K/400K Gemini 4 and 260K/350K Claude; Claude profile presets `compact` 150K/200K, `balanced` 300K/400K, `extended` 380K/500K) and rotates cleanly via `buildEpochHandoffPacket`.
+- **Three-Tier Memory & Scheme-A Curation**: `PartnerMemoryStore` and `partner-memory-projection.ts` mirror DM private, group private, and shared `G/W/S/U` tiers across SQLite WAL and atomic `MEMORY.md` files; `MemoryCurationSeeder` runs a zero-token watermark gate script that wakes `memory-curator` only when uncurated evidence exists.
+- **Default-Closed External Surfaces**: Unlabeled HTTP callers default to `origin: 'api'` / `distill_mode: 'off'`, Open-With routes enforce direct loopback checks, and `:4310/mcp` exposes a static 7-tool compact-projected MCP interface without mutating schemas.
 
-## REST Endpoints Summary
+## Running & Verification
 
-- **Health, Settings & Partners**: `GET /api/health`, `GET/PUT /api/settings`, `GET /api/partners`, `GET /api/partners/:id/detail`, `POST /api/partners`, `PUT /api/partners/:id`, `DELETE /api/partners/:id`, `POST /api/partners/reload`, `PATCH /api/partners/:partnerId/harness`
-- **Engines & Models Catalog**: `GET/PUT /api/engines/status`, `POST /api/engines/antigravity/{import-token,reset-auth}`, `GET /api/engines/claude/local-providers`, `POST /api/engines/claude/import-config`, `GET /api/models/catalog`
-- **Conversations & Threads**: `GET/POST /api/conversations`, `GET/PATCH/DELETE /api/conversations/:id`, `PATCH /api/conversations/:id/{runtime,runtime-config}`, `GET/POST /api/conversations/:id/threads`, `GET/POST /api/conversations/:id/messages`
-- **Imports**: `GET /api/imports/scan`, `POST /api/imports/execute`
-- **Sessions, Permissions & Handoffs**: `POST /api/sessions/:daemonSessionId/{steer,abort}`, `GET /api/permissions/pending`, `POST /api/permissions/:requestId/respond`, `POST /api/handoffs`, `GET /api/conversations/:id/handoffs`
-- **Routines & Stream**: `GET/POST /api/routines`, `PATCH/DELETE /api/routines/:id`, `POST /api/routines/:id/run`, `GET /api/events`
-
-## Verification
+From the repository root (all startup modes share root `.mbot/` state):
 
 ```bash
+# Start standalone daemon (serves packages/web-ui/dist on http://127.0.0.1:4310)
+npm run start:daemon
+
+# Typecheck and run all daemon-server tests
+npm --prefix packages/daemon-server run typecheck
+npm --prefix packages/daemon-server run test
 npm --prefix packages/daemon-server run verify
 ```
+
+### Operational Notes
+
+- **SQLite WAL & State Layout**: Persists `daemon.sqlite` (with FTS5 indexes, blackboard tables, `session_epochs`, and `workspace_projects`), `smart-routes.json`, and `settings.json` inside `.mbot/`.
+- **Graceful Exit**: `src/cli.ts` drains active HTTP/SSE/PTY handles cleanly with a `5s` force-exit guard to prevent `node --watch` reload deadlocks.
+- **Standalone Audit CLI**: Use `node tools/mbot-task-reader/cli.mjs` for read-only, body-only SQLite task inspection without loading multi-MB trajectories.
+- **Runtime Boundaries**: Only Antigravity (`agy`) and Claude Code (`claude-code`) adapters are wired; Feishu integration is one-way custom Webhook cards only.

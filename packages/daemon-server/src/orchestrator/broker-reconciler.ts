@@ -83,6 +83,7 @@ function reconcilePendingPermissions(
       toolName: perm.toolName,
       summary: perm.summary,
       options: [...perm.options],
+      ...(perm.questions?.length ? { questions: [...perm.questions] } : {}),
       status: 'pending',
       createdAt: perm.timestamp,
     };

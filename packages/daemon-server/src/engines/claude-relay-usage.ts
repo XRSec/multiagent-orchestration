@@ -26,6 +26,7 @@ import { maskSecretToken } from './agy-token-import.ts';
 import type { ResolvedBinaryInfo } from './binary-resolver.ts';
 import { inferClaudeProviderKind, normalizeBaseUrl, readClaudeSettingsFallbackEnv, type ClaudeProviderProbePaths } from './claude-provider-import.ts';
 import type { ClaudeOverrideConfig } from './engine-store.ts';
+import { resolveMbotClaudeHomeDir } from './harness-runtime-isolation.ts';
 
 const RELAY_TIMEOUT_MS = 3_000;
 
@@ -322,6 +323,7 @@ export async function buildClaudeRuntimeStatus(input: {
   version: string | null;
   activeProvider: ClaudeProviderProfile | null;
   override: ClaudeOverrideConfig | null;
+  stateDir?: string;
   claudeProbePaths?: ClaudeProviderProbePaths;
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
@@ -335,12 +337,16 @@ export async function buildClaudeRuntimeStatus(input: {
   const baseUrl = input.activeProvider?.baseUrl ?? input.override?.baseUrl;
   const hasOverrideAuth = Boolean(authToken || apiKey);
   const isOfficialActive = input.activeProvider?.providerKind === 'anthropic-official';
+  const isolatedClaudeDir = input.stateDir?.trim() ? resolveMbotClaudeHomeDir(input.stateDir) : undefined;
   const hasOfficialDefaultAuth = Boolean(
     isOfficialActive &&
       (env.ANTHROPIC_AUTH_TOKEN ||
         env.ANTHROPIC_API_KEY ||
-        fs.existsSync(path.join(home, '.claude', '.credentials.json')) ||
-        fs.existsSync(path.join(home, '.claude.json'))),
+        (isolatedClaudeDir
+          ? fs.existsSync(path.join(isolatedClaudeDir, '.credentials.json')) ||
+            fs.existsSync(path.join(isolatedClaudeDir, '.claude.json'))
+          : fs.existsSync(path.join(home, '.claude', '.credentials.json')) ||
+            fs.existsSync(path.join(home, '.claude.json')))),
   );
   const loggedIn = Boolean(input.bin.installed && isEnabled && (hasOverrideAuth || hasOfficialDefaultAuth));
   const authSource = !loggedIn ? 'unauthenticated' : hasOverrideAuth ? 'env-override' : 'default';

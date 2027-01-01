@@ -137,27 +137,42 @@ describe('WorkbenchSettingsStore dual defaults & legacy migration', () => {
     assert.equal(reloaded.defaultPartnerPermissionMode, 'accept-edits');
   });
 
-  it('persists defaultStartupModel and defaultAuxModel (concrete IDs, route:<id>, partial preserve, and null reset)', async () => {
+  it('persists defaultStartupModel, defaultAuxModel, defaultCompanionModel, and defaultMemoryCurationModel (concrete IDs, route:<id>, partial preserve, and null reset)', async () => {
     const sb = createSandbox();
     const store = new WorkbenchSettingsStore({ stateDir: sb.stateDir, workspaceRoot: sb.root });
     const initial = store.getSettings();
     assert.equal(initial.defaultStartupModel, null);
     assert.equal(initial.defaultAuxModel, null);
+    assert.equal(initial.defaultCompanionModel, null);
+    assert.equal(initial.defaultMemoryCurationModel, null);
 
     const withRoutes = store.updateSettings({
       defaultStartupModel: 'route:main-fast',
       defaultAuxModel: 'gemini-2.5-flash',
+      defaultCompanionModel: 'route:companion-fast',
+      defaultMemoryCurationModel: 'route:memory-curate',
     });
     assert.equal(withRoutes.defaultStartupModel, 'route:main-fast');
     assert.equal(withRoutes.defaultAuxModel, 'gemini-2.5-flash');
+    assert.equal(withRoutes.defaultCompanionModel, 'route:companion-fast');
+    assert.equal(withRoutes.defaultMemoryCurationModel, 'route:memory-curate');
 
     const preserved = store.updateSettings({ defaultHarness: 'claude-code' });
     assert.equal(preserved.defaultStartupModel, 'route:main-fast');
     assert.equal(preserved.defaultAuxModel, 'gemini-2.5-flash');
+    assert.equal(preserved.defaultCompanionModel, 'route:companion-fast');
+    assert.equal(preserved.defaultMemoryCurationModel, 'route:memory-curate');
 
-    const cleared = store.updateSettings({ defaultStartupModel: null, defaultAuxModel: null });
+    const cleared = store.updateSettings({
+      defaultStartupModel: null,
+      defaultAuxModel: null,
+      defaultCompanionModel: null,
+      defaultMemoryCurationModel: null,
+    });
     assert.equal(cleared.defaultStartupModel, null);
     assert.equal(cleared.defaultAuxModel, null);
+    assert.equal(cleared.defaultCompanionModel, null);
+    assert.equal(cleared.defaultMemoryCurationModel, null);
 
     const rig = createTrackingRig('agy');
     const daemon = createMbotDaemon({
@@ -171,18 +186,27 @@ describe('WorkbenchSettingsStore dual defaults & legacy migration', () => {
       const addr = await daemon.start();
       const putRes = await fetch(`${addr.baseUrl}/api/settings`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ defaultStartupModel: 'claude-sonnet-4-6', defaultAuxModel: 'route:aux-cheap' }),
+        body: JSON.stringify({
+          defaultStartupModel: 'claude-sonnet-4-6',
+          defaultAuxModel: 'route:aux-cheap',
+          defaultCompanionModel: 'route:companion-cheap',
+          defaultMemoryCurationModel: 'gemini-4-hydrogen',
+        }),
       });
       assert.equal(putRes.status, 200);
       const putBody = ((await putRes.json()) as { ok: true; data: WorkbenchSettings }).data;
       assert.equal(putBody.defaultStartupModel, 'claude-sonnet-4-6');
       assert.equal(putBody.defaultAuxModel, 'route:aux-cheap');
+      assert.equal(putBody.defaultCompanionModel, 'route:companion-cheap');
+      assert.equal(putBody.defaultMemoryCurationModel, 'gemini-4-hydrogen');
 
       const getRes = await fetch(`${addr.baseUrl}/api/settings`);
       assert.equal(getRes.status, 200);
       const getBody = ((await getRes.json()) as { ok: true; data: WorkbenchSettings }).data;
       assert.equal(getBody.defaultStartupModel, 'claude-sonnet-4-6');
       assert.equal(getBody.defaultAuxModel, 'route:aux-cheap');
+      assert.equal(getBody.defaultCompanionModel, 'route:companion-cheap');
+      assert.equal(getBody.defaultMemoryCurationModel, 'gemini-4-hydrogen');
     } finally {
       await daemon.stop({ shutdownSessions: true });
     }

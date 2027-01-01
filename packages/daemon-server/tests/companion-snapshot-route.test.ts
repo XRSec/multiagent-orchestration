@@ -15,6 +15,7 @@ import {
   GroupBlackboardStore,
   recordPostTurnEntry,
 } from '../src/blackboard/index.ts';
+import { buildConversationCompanionSnapshot } from '../src/blackboard/companion-snapshot.ts';
 import type { ConversationCompanionSnapshot } from '../src/contracts.ts';
 import { createDaemonHttpServer } from '../src/http/index.ts';
 import { MbotDaemonService } from '../src/orchestrator/index.ts';
@@ -182,6 +183,93 @@ describe('GET /api/conversations/:id/companion', () => {
 
       const digestKeys = body.data.activeDigests.map((d) => d.keyId).sort();
       assert.deepEqual(digestKeys, ['G-1', 'S-1', 'U-1']);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('keeps active=false when distillMode=off and no sessionRow exists despite residual entries/digests, and active=true otherwise', async () => {
+    const ctx = await createTestDaemonAndServer();
+    try {
+      const convOffNoSess = await ctx.service.createConversation({
+        id: 'conv-off-residual',
+        kind: 'dm',
+        agentMode: 'main-agent',
+        title: 'Routine Off Residual',
+        cwd: '/tmp/workspace',
+        members: [],
+        distillMode: 'off',
+      });
+      const convAutoEntries = await ctx.service.createConversation({
+        id: 'conv-auto-entries',
+        kind: 'dm',
+        agentMode: 'main-agent',
+        title: 'Auto With Entries',
+        cwd: '/tmp/workspace',
+        members: [],
+        distillMode: 'auto',
+      });
+
+      const bbStore = new GroupBlackboardStore(ctx.service.store.db);
+      const sessionStore = new CompanionSessionStore(ctx.service.store.db);
+
+      recordPostTurnEntry(bbStore, {
+        conversationId: convOffNoSess.id,
+        actorId: 'partner:worker',
+        summary: 'Residual entry when distillMode=off',
+        rawBytes: 64,
+        touchedFiles: [],
+      });
+      bbStore.applyDigestPatches(convOffNoSess.id, [
+        { op: 'ADD', scopeType: 'group', keyId: 'S-1', content: 'Residual digest' },
+      ]);
+
+      const snapOffNoSess = buildConversationCompanionSnapshot({
+        conversationId: convOffNoSess.id,
+        blackboard: bbStore,
+        sessionStore,
+      });
+      assert.equal(snapOffNoSess.distillMode, 'off');
+      assert.equal(snapOffNoSess.entries.length, 1);
+      assert.equal(snapOffNoSess.activeDigests.length, 1);
+      assert.equal(snapOffNoSess.active, false);
+
+      const httpOffRes = await fetch(`${ctx.baseUrl}/api/conversations/${encodeURIComponent(convOffNoSess.id)}/companion`);
+      assert.equal(httpOffRes.status, 200);
+      const httpOffBody = (await httpOffRes.json()) as { ok: boolean; data: ConversationCompanionSnapshot };
+      assert.equal(httpOffBody.data.active, false);
+
+      recordPostTurnEntry(bbStore, {
+        conversationId: convAutoEntries.id,
+        actorId: 'user',
+        summary: 'Auto mode entry without sessionRow',
+        rawBytes: 32,
+        touchedFiles: [],
+      });
+      const snapAuto = buildConversationCompanionSnapshot({
+        conversationId: convAutoEntries.id,
+        blackboard: bbStore,
+        sessionStore,
+      });
+      assert.equal(snapAuto.distillMode, 'auto');
+      assert.equal(snapAuto.active, true);
+
+      sessionStore.upsert({
+        conversationId: convOffNoSess.id,
+        daemonSessionId: 'ds_off_with_sess',
+        externalSessionId: 'ext_off_with_sess',
+        harness: 'agy',
+        model: 'gemini-4-hydrogen',
+        cumulativeTokens: 1_200,
+        updatedAt: '2026-12-22T00:00:00.000Z',
+      });
+      const snapOffWithSess = buildConversationCompanionSnapshot({
+        conversationId: convOffNoSess.id,
+        blackboard: bbStore,
+        sessionStore,
+      });
+      assert.equal(snapOffWithSess.distillMode, 'off');
+      assert.equal(snapOffWithSess.active, true);
     } finally {
       await ctx.dispose();
     }

@@ -57,14 +57,24 @@ async function requestManagedHarnessJson<T>(
   throw new DaemonApiError(response.status, 'INVALID_ENVELOPE', `Missing response payload on ${routePath}`);
 }
 
+export interface ListManagedHarnessesRequestOptions {
+  readonly limit?: number;
+  readonly includeDetails?: boolean;
+  readonly signal?: AbortSignal;
+}
+
 export function listConversationManagedHarnesses(
   baseUrl: string,
   conversationId: string,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | ListManagedHarnessesRequestOptions,
   fetchFn?: typeof globalThis.fetch,
 ): Promise<ManagedHarnessesListResponse> {
-  const path = `/api/conversations/${encodeURIComponent(conversationId)}/managed-harnesses`;
-  return requestManagedHarnessJson<ManagedHarnessesListResponse>(baseUrl, path, { method: 'GET', signal }, fetchFn);
+  const isSignal = Boolean(signalOrOptions && 'aborted' in signalOrOptions);
+  const opts = isSignal ? { signal: signalOrOptions as AbortSignal } : (signalOrOptions as ListManagedHarnessesRequestOptions | undefined);
+  const limit = opts?.limit ?? 80;
+  const query = opts?.includeDetails ? `includeDetails=1&limit=${limit}` : `summary=1&limit=${limit}`;
+  const path = `/api/conversations/${encodeURIComponent(conversationId)}/managed-harnesses?${query}`;
+  return requestManagedHarnessJson<ManagedHarnessesListResponse>(baseUrl, path, { method: 'GET', signal: opts?.signal }, fetchFn);
 }
 
 export function getManagedHarnessRun(
@@ -76,6 +86,8 @@ export function getManagedHarnessRun(
   const path = `/api/managed-harnesses/${encodeURIComponent(runId)}`;
   return requestManagedHarnessJson<ManagedHarnessRunResponse>(baseUrl, path, { method: 'GET', signal }, fetchFn);
 }
+
+export const fetchManagedHarnessRun = getManagedHarnessRun;
 
 export interface SteerManagedHarnessRequestOptions {
   readonly attachments?: readonly ImageAttachment[];

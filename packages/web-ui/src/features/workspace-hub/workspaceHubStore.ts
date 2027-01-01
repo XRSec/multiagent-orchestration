@@ -45,6 +45,41 @@ function writeStoredRightSidebarWidth(width: number): void {
   }
 }
 
+let hubWidthTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingHubWidth: number | null = null;
+let hubBoundWin: Window | null = null;
+
+function unbindHubWidthFlush(): void {
+  if (!hubBoundWin) return;
+  hubBoundWin.removeEventListener?.('pagehide', flushWorkspaceHubWidthPersistence);
+  hubBoundWin.removeEventListener?.('beforeunload', flushWorkspaceHubWidthPersistence);
+  hubBoundWin = null;
+}
+
+export function flushWorkspaceHubWidthPersistence(): void {
+  if (hubWidthTimer !== null) { globalThis.clearTimeout(hubWidthTimer); hubWidthTimer = null; }
+  if (pendingHubWidth !== null) { writeStoredRightSidebarWidth(pendingHubWidth); pendingHubWidth = null; }
+  unbindHubWidthFlush();
+}
+
+function cancelHubWidthPersistence(): void {
+  if (hubWidthTimer !== null) { globalThis.clearTimeout(hubWidthTimer); hubWidthTimer = null; }
+  pendingHubWidth = null;
+  unbindHubWidthFlush();
+}
+
+function scheduleStoredRightSidebarWidth(width: number): void {
+  if (typeof globalThis.window === 'undefined') { writeStoredRightSidebarWidth(width); return; }
+  pendingHubWidth = width;
+  if (hubWidthTimer !== null) globalThis.clearTimeout(hubWidthTimer);
+  if (!hubBoundWin) {
+    hubBoundWin = globalThis.window;
+    hubBoundWin.addEventListener?.('pagehide', flushWorkspaceHubWidthPersistence);
+    hubBoundWin.addEventListener?.('beforeunload', flushWorkspaceHubWidthPersistence);
+  }
+  hubWidthTimer = globalThis.setTimeout(flushWorkspaceHubWidthPersistence, 150);
+}
+
 const INITIAL_STATE: WorkspaceHubState = {
   open: false,
   width: WORKSPACE_HUB_WIDTH_DEFAULT,
@@ -101,6 +136,12 @@ export function subscribeWorkspaceHubStore(listener: () => void): () => void {
 
 export function useWorkspaceHubStore(): WorkspaceHubState {
   return useSyncExternalStore(subscribeWorkspaceHubStore, getWorkspaceHubState, getWorkspaceHubState);
+}
+
+const getWorkspaceHubOpen = (): boolean => currentState.open;
+
+export function useWorkspaceHubOpen(): boolean {
+  return useSyncExternalStore(subscribeWorkspaceHubStore, getWorkspaceHubOpen, getWorkspaceHubOpen);
 }
 
 export function useWorkspaceHubStoreShallow<T>(selector: (state: WorkspaceHubState) => T): T {
@@ -186,7 +227,7 @@ export function toggleWorkspaceHub(focusMode?: WorkspaceHubFocusMode): void {
 
 export function setWorkspaceHubWidth(width: number): void {
   const clamped = clampWorkspaceHubWidth(width);
-  writeStoredRightSidebarWidth(clamped);
+  scheduleStoredRightSidebarWidth(clamped);
   commitWorkspaceHubState({ ...currentState, width: clamped });
 }
 
@@ -195,6 +236,7 @@ export function setWorkspaceHubSearchQuery(searchQuery: string): void {
 }
 
 export function resetWorkspaceHubState(): void {
+  cancelHubWidthPersistence();
   const nextTabs = currentState.openTabs.length === 0 ? currentState.openTabs : [];
   commitWorkspaceHubState({ ...INITIAL_STATE, openTabs: nextTabs });
 }

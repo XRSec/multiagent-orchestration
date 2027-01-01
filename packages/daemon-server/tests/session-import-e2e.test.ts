@@ -318,7 +318,8 @@ describe('HTTP /api/imports/{scan,execute} & deterministic handoff continuation 
     const leadSpawn = rig.spawns[1];
     assert.equal(leadSpawn.args[leadSpawn.args.indexOf('--model') + 1], 'gemini-pro-orchestrator');
     assert.equal(leadSpawn.args[leadSpawn.args.indexOf('--agent') + 1], 'lead-orchestrator');
-    assert.equal(leadSpawn.args.includes('--app-data-dir'), false);
+    assert.equal(leadSpawn.args[leadSpawn.args.indexOf('--app-data-dir') + 1], 'antigravity-cli');
+    assert.equal(leadSpawn.args[leadSpawn.args.indexOf('--gemini-dir') + 1], path.join(stateDir, 'engines', 'antigravity', 'api-home', '.gemini'));
     assert.match(leadSpawn.prompts[0], /\[Session handoff · internal context\]/);
     assert.match(leadSpawn.prompts[0], /src\/index\.ts/);
     assert.match(leadSpawn.prompts[0], /Implement phase 4b/);

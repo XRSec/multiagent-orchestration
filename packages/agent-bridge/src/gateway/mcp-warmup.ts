@@ -97,13 +97,17 @@ function parseJsonOrSsePayload(rawText: string): Record<string, unknown> {
     const obj = asJsonObject(JSON.parse(trimmed));
     if (obj) return obj;
   }
+  let fallback: Record<string, unknown> | null = null;
   for (const line of rawText.split(/\r?\n/)) {
     if (!line.startsWith('data:')) continue;
     const candidate = line.slice(5).trim();
     if (!candidate || candidate === '[DONE]') continue;
     const obj = asJsonObject(JSON.parse(candidate));
-    if (obj) return obj;
+    if (!obj) continue;
+    if ('result' in obj || 'error' in obj) return obj;
+    fallback ??= obj;
   }
+  if (fallback) return fallback;
   throw new Error('MCP response did not contain a valid JSON-RPC object');
 }
 
@@ -210,6 +214,39 @@ function emitCapturedToolCall(ctx: RelayContext, rpcBody: Record<string, unknown
   }
 }
 
+async function streamSseRelayResponse(
+  res: http.ServerResponse,
+  upstreamRes: Response,
+  outHeaders: Record<string, string>,
+  ctx: RelayContext,
+  parsedRpc?: Record<string, unknown>,
+): Promise<void> {
+  res.writeHead(upstreamRes.status, outHeaders);
+  res.flushHeaders?.();
+  const reader = upstreamRes.body!.getReader();
+  const captured: Uint8Array[] = [];
+  let capturedBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > 0 && !res.writableEnded && !res.destroyed) {
+        res.write(value);
+      }
+      if (ctx.onMcpToolResult && upstreamRes.ok && parsedRpc && capturedBytes + value.byteLength <= MAX_WARMUP_BODY_BYTES) {
+        captured.push(value);
+        capturedBytes += value.byteLength;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+    if (!res.writableEnded && !res.destroyed) res.end();
+  }
+  if (upstreamRes.ok && parsedRpc && captured.length > 0) {
+    emitCapturedToolCall(ctx, parsedRpc, Buffer.concat(captured).toString('utf8'));
+  }
+}
+
 async function proxyLiveRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -226,19 +263,34 @@ async function proxyLiveRequest(
   Object.assign(headers, ctx.upstreamHeaders);
   if (!headers['mcp-session-id'] && ctx.cache.sessionId) headers['mcp-session-id'] = ctx.cache.sessionId;
   const method = req.method ?? 'POST';
-  const upstreamRes = await fetch(ctx.upstreamUrl, {
-    method,
-    headers,
-    body: method === 'GET' || method === 'HEAD' ? undefined : new Uint8Array(rawBody),
-  });
-  const responseBuffer = Buffer.from(await upstreamRes.arrayBuffer());
-  const outHeaders: Record<string, string> = {};
-  upstreamRes.headers.forEach((v, k) => {
-    if (!HOP_HEADERS.has(k.toLowerCase())) outHeaders[k] = v;
-  });
-  res.writeHead(upstreamRes.status, outHeaders);
-  res.end(responseBuffer);
-  if (upstreamRes.ok && parsedRpc) emitCapturedToolCall(ctx, parsedRpc, responseBuffer.toString('utf8'));
+  const controller = new AbortController();
+  const abortUpstream = (): void => {
+    if (!res.writableFinished) controller.abort();
+  };
+  res.once('close', abortUpstream);
+  try {
+    const upstreamRes = await fetch(ctx.upstreamUrl, {
+      method,
+      headers,
+      body: method === 'GET' || method === 'HEAD' ? undefined : new Uint8Array(rawBody),
+      signal: controller.signal,
+    });
+    const outHeaders: Record<string, string> = {};
+    upstreamRes.headers.forEach((v, k) => {
+      if (!HOP_HEADERS.has(k.toLowerCase())) outHeaders[k] = v;
+    });
+    const contentType = upstreamRes.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('text/event-stream') && upstreamRes.body) {
+      await streamSseRelayResponse(res, upstreamRes, outHeaders, ctx, parsedRpc);
+      return;
+    }
+    const responseBuffer = Buffer.from(await upstreamRes.arrayBuffer());
+    res.writeHead(upstreamRes.status, outHeaders);
+    res.end(responseBuffer);
+    if (upstreamRes.ok && parsedRpc) emitCapturedToolCall(ctx, parsedRpc, responseBuffer.toString('utf8'));
+  } finally {
+    res.off('close', abortUpstream);
+  }
 }
 
 async function handleRelayRequest(req: http.IncomingMessage, res: http.ServerResponse, ctx: RelayContext): Promise<void> {

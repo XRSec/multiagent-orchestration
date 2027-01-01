@@ -17,15 +17,10 @@ const VALID_TOOL_STATUSES = new Set<NormalizedToolCall['status']>(['pending', 'r
 const MAX_SUBAGENT_DEPTH = 8;
 const ANTIGRAVITY_SOURCE_KEYS = new Set(['antigravity', 'antigravity-desktop', 'antigravity-cli', 'agy', 'agy-cli']);
 const SUBAGENT_STRING_FIELDS: ReadonlyArray<readonly [keyof SubagentTrajectory, readonly string[]]> = [
-  ['agentId', ['agentId', 'id']],
-  ['subagentType', ['subagentType', 'subagent_type', 'role', 'type']],
-  ['description', ['description', 'objective', 'prompt']],
-  ['prompt', ['prompt']],
-  ['parentToolCallId', ['parentToolCallId']],
-  ['harness', ['harness']],
-  ['model', ['model']],
-  ['startedAt', ['startedAt']],
-  ['completedAt', ['completedAt']],
+  ['agentId', ['agentId', 'id']], ['subagentType', ['subagentType', 'subagent_type', 'role', 'type']],
+  ['description', ['description', 'objective', 'prompt']], ['prompt', ['prompt']],
+  ['parentToolCallId', ['parentToolCallId']], ['harness', ['harness']],
+  ['model', ['model']], ['startedAt', ['startedAt']], ['completedAt', ['completedAt']],
 ];
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -85,9 +80,12 @@ function normalizeToolCallCore(rec: Record<string, unknown>, fallbackId: string)
   const canonicalName = rawCanonical ?? toolName;
   const toolCallId = pickNonEmptyString(rec, ['toolCallId', 'id', 'callId']) ?? fallbackId;
   const { kind, serverName } = normalizeToolKindAndServer(rec, canonicalName);
+  const args = parseToolArgs(rec.arguments ?? rec.args ?? rec.input);
+  const summary = pickNonEmptyString(rec, ['summary', 'toolSummary'])
+    ?? pickNonEmptyString(args, ['toolSummary', 'description', 'Description']);
   return {
     toolCallId, canonicalName, kind, ...(serverName ? { serverName } : {}),
-    toolName, arguments: parseToolArgs(rec.arguments ?? rec.args ?? rec.input),
+    toolName, ...(summary ? { summary } : {}), arguments: args,
   };
 }
 
@@ -99,7 +97,10 @@ function resolveToolStatus(raw: unknown, mapPendingToCompleted: boolean): Normal
 
 function stringifyToolOutput(rawOutput: unknown): string | undefined {
   if (rawOutput === undefined || rawOutput === null) return undefined;
-  return typeof rawOutput === 'string' ? rawOutput : JSON.stringify(rawOutput);
+  if (typeof rawOutput === 'string') return rawOutput;
+  if (Array.isArray(rawOutput)) return rawOutput.length === 0 ? undefined : JSON.stringify(rawOutput);
+  if (typeof rawOutput === 'object' && Object.keys(rawOutput as Record<string, unknown>).length === 0) return undefined;
+  return JSON.stringify(rawOutput);
 }
 
 function normalizeSubagentChildToolCall(raw: unknown, index: number, depth = 0): SubagentChildToolCall | null {

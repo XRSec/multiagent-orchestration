@@ -223,4 +223,46 @@ describe('Turn error SSE emission and durable ChatMessageRecord persistence', ()
       await daemon.stop({ killSessions: true });
     }
   });
+
+  it('ignores late tool_call_update arriving after turn_error cleared activeTurn so no ghost turn resurrects', async () => {
+    const { createScopeTurnEventHandler } = await import('../src/orchestrator/scope-turn-handler.ts');
+    const emitted: unknown[] = [];
+    const target = {
+      scopeKey: 'conv-ghost::root::eth-pyramid-trader',
+      conversationId: 'conv-ghost',
+      threadId: null,
+      partnerId: 'eth-pyramid-trader',
+      harness: 'agy' as const,
+      handle: { sessionId: 'ds-ghost', getState: () => ({ state: 'idle' }) },
+      activeTurn: undefined,
+    };
+    const handler = createScopeTurnEventHandler({
+      store: {} as never,
+      blackboard: {} as never,
+      emitStreamEvent: (ev: unknown) => { emitted.push(ev); },
+      appendChatMessage: () => ({} as never),
+      persistPermission: () => ({} as never),
+      resolvePermission: () => undefined,
+      onTurnSettled: () => {},
+      handledErrorTurnIds: new Set<string>(),
+    } as never);
+
+    handler(target as never, {
+      turnId: 'session',
+      kind: 'tool_call_update',
+      timestamp: '2026-12-22T10:00:25.000Z',
+      call: {
+        toolCallId: 'call_late_killed',
+        canonicalName: 'run_command',
+        kind: 'native',
+        toolName: 'run_command',
+        arguments: { CommandLine: 'watch_v98_s3.sh' },
+        status: 'failed',
+        output: 'Command was terminated by signal or canceled.',
+      },
+    } as never);
+
+    assert.equal(target.activeTurn, undefined, 'late tool_call_update must not resurrect target.activeTurn');
+    assert.equal(emitted.length, 0, 'late tool_call_update must not emit ghost stream events');
+  });
 });

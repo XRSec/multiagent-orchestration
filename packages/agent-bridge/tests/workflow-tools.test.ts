@@ -91,11 +91,23 @@ describe('Lead workflow_* codemode tools', () => {
     });
     assert.equal(advanced.status, 'completed');
 
+    const advancedViaDoneAlias = await tools.workflow_advance({
+      runId: 'run-1',
+      stageId: 'spec',
+      status: 'done' as 'completed',
+      note: 'Alias check',
+    });
+    assert.equal(advancedViaDoneAlias.status, 'completed');
+
     const controlled = await tools.workflow_control({ runId: 'run-1', action: 'pause' });
     assert.equal(controlled.action, 'pause');
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
 
     await assert.rejects(() => tools.workflow_advance({ stageId: '  ', status: 'completed' }), /WORKFLOW_INVALID_INPUT/);
+    await assert.rejects(
+      () => tools.workflow_advance({ stageId: 'spec', status: 'bogus' as 'completed' }),
+      /WORKFLOW_INVALID_INPUT.*valid:.*"completed"/,
+    );
     await assert.rejects(
       () => tools.workflow_control({ action: 'invalid' as 'pause' }),
       /WORKFLOW_INVALID_INPUT/,

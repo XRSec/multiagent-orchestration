@@ -5,6 +5,8 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ../contracts.ts, ../db/sqlite-store.ts, ./cron-matcher.ts, and ./routine-destination-helper.ts.
  */
 import type {
+  DaemonStreamEnvelope,
+  DaemonStreamPayload,
   RoutineExecutionMode,
   RoutineRecord,
   RoutineScriptConfig,
@@ -123,4 +125,21 @@ export function resolveReadOnlyScriptContext(params: {
     return { kind: 'ready', cwd: explicitCwd || convCwd || workspaceRoot?.trim() || process.cwd() };
   }
   return { kind: 'ready', cwd: explicitCwd || workspaceRoot?.trim() || process.cwd() };
+}
+
+export function trashRoutineOwnedConversations(params: {
+  store: DaemonSqliteStore;
+  routineId: string;
+  autoConversationId?: string | null;
+  emitStreamEvent: (input: { conversationId?: string; threadId?: string | null; timestamp?: string; payload: DaemonStreamPayload }) => DaemonStreamEnvelope;
+  onTrashRoutineConversation?: (conversationId: string) => void;
+}): void {
+  const { store, routineId, autoConversationId, emitStreamEvent, onTrashRoutineConversation } = params;
+  for (const conv of store.listConversations()) {
+    if (conv.trashedAt !== null || conv.meta?.origin !== 'routine') continue;
+    if (conv.meta?.initiatorId !== routineId && (!autoConversationId || conv.id !== autoConversationId)) continue;
+    const trashed = store.updateConversation(conv.id, { trashed: true });
+    emitStreamEvent({ conversationId: trashed.id, payload: { type: 'conversation_upserted', conversation: trashed } });
+    onTrashRoutineConversation?.(trashed.id);
+  }
 }

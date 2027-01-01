@@ -38,20 +38,30 @@ function isDefaultPartnerAlias(partnerId: string): boolean {
   return partnerId === 'default' || partnerId === 'default-agy' || partnerId === 'default-claude';
 }
 
-export function synthesizeFallbackPartnerDetail(
-  partner: RegisteredPartnerRecord,
-  cachedSoul?: string,
-): PartnerDetailRecord {
+function fallbackOrigin(partner: RegisteredPartnerRecord) {
   const isDefaultAlias = isDefaultPartnerAlias(partner.partnerId);
   const isBuiltIn = Boolean(partner.builtIn || partner.useDefaultAgent || isDefaultAlias);
   const readOnly = partner.readOnly ?? (isDefaultAlias || partner.useDefaultAgent ? false : isBuiltIn);
   const sourceOrigin = partner.sourceOrigin ?? (isBuiltIn ? 'builtin' : 'workspace');
 
+  return { builtIn: isBuiltIn, readOnly, sourceOrigin } as const;
+}
+
+function accessFlags(partner: Pick<RegisteredPartnerRecord, 'mbotControlEnabled' | 'guideOnly' | 'internalOnly'>) {
+  return {
+    ...(partner.mbotControlEnabled !== undefined ? { mbotControlEnabled: partner.mbotControlEnabled } : {}),
+    ...(partner.guideOnly !== undefined ? { guideOnly: partner.guideOnly } : {}),
+    ...(partner.internalOnly !== undefined ? { internalOnly: partner.internalOnly } : {}),
+  };
+}
+
+export function synthesizeFallbackPartnerDetail(
+  partner: RegisteredPartnerRecord,
+  cachedSoul?: string,
+): PartnerDetailRecord {
   return {
     id: partner.partnerId,
-    builtIn: isBuiltIn,
-    readOnly,
-    sourceOrigin,
+    ...fallbackOrigin(partner),
     defaultHarness: partner.defaultHarness,
     runtimeEpochSha256: partner.runtimeEpochSha256,
     manifest: {
@@ -65,12 +75,24 @@ export function synthesizeFallbackPartnerDetail(
       nativeTools: [...partner.allowedTools],
       skills: [...partner.skills],
       mcpServers: [...partner.mcpServers],
-      ...(partner.mbotControlEnabled !== undefined ? { mbotControlEnabled: partner.mbotControlEnabled } : {}),
-      ...(partner.guideOnly !== undefined ? { guideOnly: partner.guideOnly } : {}),
+      ...accessFlags(partner),
     },
     soulMarkdown: cachedSoul ?? partner.soulMarkdown ?? '',
     mcpConfig: { servers: {} },
     mountedSkills: partner.skills.map((name) => ({ name, relativePath: `skills/${name}` })),
+  };
+}
+
+function partnerDefaults(manifest: PartnerDetailRecord['manifest'], activeModel?: string | null) {
+  return {
+    mainAgent: manifest.mainAgent ?? true,
+    subagent: manifest.subagent ?? true,
+    defaultModel: manifest.defaultModel ?? activeModel ?? null,
+    defaultEffort: manifest.defaultEffort ?? null,
+    ultracode: manifest.ultracode,
+    ...(manifest.fastMode !== undefined ? { fastMode: manifest.fastMode } : {}),
+    fallbackModels: manifest.fallbackModels ? [...manifest.fallbackModels] : undefined,
+    defaultPermissionMode: manifest.defaultPermissionMode,
   };
 }
 
@@ -101,17 +123,8 @@ function detailToRegisteredPartner(
     builtIn: detail.builtIn,
     readOnly: detail.readOnly,
     sourceOrigin: detail.sourceOrigin,
-    mainAgent: detail.manifest.mainAgent ?? true,
-    subagent: detail.manifest.subagent ?? true,
-    defaultModel: detail.manifest.defaultModel ?? activeModel ?? null,
-    defaultEffort: detail.manifest.defaultEffort ?? null,
-    ultracode: detail.manifest.ultracode,
-    fallbackModels: detail.manifest.fallbackModels ? [...detail.manifest.fallbackModels] : undefined,
-    defaultPermissionMode: detail.manifest.defaultPermissionMode,
-    ...(detail.manifest.mbotControlEnabled !== undefined
-      ? { mbotControlEnabled: detail.manifest.mbotControlEnabled }
-      : {}),
-    ...(detail.manifest.guideOnly !== undefined ? { guideOnly: detail.manifest.guideOnly } : {}),
+    ...partnerDefaults(detail.manifest, activeModel),
+    ...accessFlags(detail.manifest),
   };
 }
 

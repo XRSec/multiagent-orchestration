@@ -15,6 +15,7 @@ import type { ExtendedBlackboardEntryRecord, GroupBlackboardStore } from './grou
 
 export interface BuildCompanionSnapshotInput {
   readonly conversationId: string;
+  readonly trashed?: boolean;
   readonly blackboard: GroupBlackboardStore;
   readonly sessionStore: CompanionSessionStore;
   readonly tokenWatermark?: number;
@@ -74,8 +75,12 @@ export function buildConversationCompanionSnapshot(
     conversationId: input.conversationId,
     status: 'active',
   });
-  const active = Boolean(sessionRow) || recentEntries.length > 0 || activeDigests.length > 0;
   const distillMode = input.blackboard.getConversationDistillMode(input.conversationId);
+  const active = input.trashed
+    ? false
+    : distillMode === 'off' && !sessionRow
+      ? false
+      : Boolean(sessionRow) || recentEntries.length > 0 || activeDigests.length > 0;
 
   return {
     conversationId: input.conversationId,

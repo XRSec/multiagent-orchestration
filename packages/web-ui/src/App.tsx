@@ -4,7 +4,7 @@
  * Exports/Usage: Export App for src/main.tsx.
  * Prerequisites: React 19, lucide-react, ./components/ui/index.ts, ./features/*, ./store/daemonStore.ts.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Menu, RefreshCw, SquarePen } from 'lucide-react';
 import './i18n/index.ts';
@@ -17,27 +17,30 @@ import { SessionImportModal } from './features/import/index.ts';
 import { SettingsView } from './features/settings/index.ts';
 import { SidebarPane } from './features/sidebar/index.ts';
 import {
-  SidebarPeekContext,
-  buildShellLayoutMeta,
-  buildSidebarPanePeekProps,
-  buildSidebarPeekContextValue,
-  useSidebarPeek,
+  SidebarPeekContext, buildShellLayoutMeta, buildSidebarPanePeekProps, buildSidebarPeekContextValue, useSidebarPeek,
 } from './features/sidebar/useSidebarPeek.ts';
 import './features/sidebar/sidebarPeek.css';
-import { MobileNavContext } from './features/sidebar/mobileNavContext.ts';
+import { MobileNavContext, useMobileNav } from './features/sidebar/mobileNavContext.ts';
 import { isMousePointerType, useMobileHoverPeek } from './features/sidebar/useMobileHoverPeek.ts';
 import { useMobileTouchShell } from './features/sidebar/useMobileTouchShell.ts';
 import { CommandPaletteDialog } from './features/sidebar/CommandPaletteDialog.tsx';
 import { DesktopDeepLinkHost, OpenInDesktopBanner } from './features/desktop-handoff/index.ts';
+import { SplitWorkspaceLayout, useSplitAutoRailNeeded } from './features/split-pane/index.ts';
 import { SubagentColumnsHost } from './features/subagent-columns/index.ts';
 import { ConversationInlineCards } from './features/threads-cards/index.ts';
-import { RightInspectorPaneHost, WorkspaceHubPane, useWorkspaceHubStore } from './features/workspace-hub/index.ts';
+import { RightInspectorPaneHost, WorkspaceHubPane, setRightSidebarMaximized } from './features/workspace-hub/index.ts';
+import { useWorkspaceHubStoreShallow } from './features/workspace-hub/workspaceHubStore.ts';
 import { useWorkbenchUrlSync } from './hooks/useWorkbenchUrlSync.ts';
 import { daemonStore, useDaemonStore } from './store/daemonStore.ts';
+import { useSplitViewportEligible } from './store/splitPaneStore.ts';
+import { applyDocumentThemeStyle, useThemeStyle } from './store/themeStyle.ts';
 import { isSubagentRouteVisible } from './store/subagentRouteModel.ts';
 import { useSubagentRouteStore } from './store/subagentRouteStore.ts';
 import { useGlobalRunningTasksSync } from './store/useGlobalRunningTasksSync.ts';
-import type { WorkbenchNavTab } from './types/index.ts';
+import { useMobileComposerHeightSync, useMobileReadingMode, useReadingViewport } from './features/chat/mobileReadingModeStore.ts';
+import './styles/mobileReadingChrome.css';
+import { toScopeKey, type WorkbenchNavTab } from './types/index.ts';
+import { getPendingDeepLinkTarget, hasDeepLinkSubagentAnchor, subscribeDeepLinkTarget } from './utils/deepLinks.ts';
 import { setWindowThemeSurface } from './utils/desktopBridge.ts';
 import { syncDesktopTitlebarAttr } from './utils/desktopTitlebar.ts';
 import { bootstrapWithDesktopPortSync } from './utils/desktopPortSync.ts';
@@ -127,27 +130,36 @@ function DaemonErrorBanner({ message, dragRegion = false }: { message: string; d
   );
 }
 
-function ActiveChatCenter({
-  conversationId,
-  activeThreadId,
-  hasOpenSubagentPanes,
-}: {
-  conversationId: string;
-  activeThreadId: string | null;
-  hasOpenSubagentPanes: boolean;
-}) {
+function ReadingCenter({ scopeKey, children }: { scopeKey: string | null; children: React.ReactNode }) {
   const { t } = useTranslation('common');
+  const centerRef = useRef<HTMLElement | null>(null);
+  const phone = useReadingViewport();
+  const { readingMode, composerCollapsed } = useMobileReadingMode(phone ? scopeKey : null);
+  useMobileComposerHeightSync(centerRef, scopeKey, phone && Boolean(scopeKey), composerCollapsed);
   return (
-    <section className="mbot-shell__center" aria-label={t('app.chatWorkspaceLabel')}>
-      <div className="mbot-live-tasks-header-dock" data-has-conv="true" data-hub-maximized="false">
+    <section ref={centerRef} className="mbot-shell__center" aria-label={t('app.chatWorkspaceLabel')}
+      data-main-chat={scopeKey ? 'true' : undefined} data-reading-mode={readingMode ? 'true' : undefined}
+      data-composer-collapsed={composerCollapsed ? 'true' : undefined}>
+      {children}
+    </section>
+  );
+}
+
+const renderMainExtraCards = (cid: string) => <ConversationInlineCards conversationId={cid} threadId={null} showPermissions={false} />;
+
+function ActiveChatCenter({ conversationId, activeThreadId, hasOpenSubagentPanes }: {
+  conversationId: string; activeThreadId: string | null; hasOpenSubagentPanes: boolean;
+}) {
+  const { isMobile } = useMobileNav();
+  return (
+    <ReadingCenter scopeKey={hasOpenSubagentPanes ? null : toScopeKey(conversationId, null)}>
+      {!isMobile ? <div className="mbot-live-tasks-header-dock" data-has-conv="true" data-hub-maximized="false">
         <LiveRunningTasksHeaderTrigger conversationId={conversationId} activeThreadId={activeThreadId} />
-      </div>
+      </div> : null}
       <ChatTimelinePane
         conversationId={conversationId}
         overrideBody={hasOpenSubagentPanes ? <SubagentColumnsHost conversationId={conversationId} /> : undefined}
-        renderExtraCards={(cid) => (
-          <ConversationInlineCards conversationId={cid} threadId={null} showPermissions={false} />
-        )}
+        renderExtraCards={renderMainExtraCards}
       />
       {!hasOpenSubagentPanes ? (
         <div className="mbot-shell__composer">
@@ -157,24 +169,32 @@ function ActiveChatCenter({
           </div>
         </div>
       ) : null}
-    </section>
+    </ReadingCenter>
   );
 }
 
-function ChatWorkspace({
-  activeConversationId,
-}: {
-  activeConversationId: string | null;
-}) {
+function useUnmaximizeHubForRootDeepLink(activeConversationId: string | null, isHubMaximized: boolean): void {
+  const pendingTarget = useSyncExternalStore(subscribeDeepLinkTarget, getPendingDeepLinkTarget, getPendingDeepLinkTarget);
+  useEffect(() => {
+    if (!isHubMaximized || !activeConversationId || !pendingTarget) return;
+    if (pendingTarget.convId !== activeConversationId || pendingTarget.threadId !== null) return;
+    if (pendingTarget.msgId || pendingTarget.process || hasDeepLinkSubagentAnchor(pendingTarget)) setRightSidebarMaximized(false);
+  }, [isHubMaximized, activeConversationId, pendingTarget]);
+}
+
+function ChatWorkspace({ activeConversationId }: { activeConversationId: string | null }) {
   const { t } = useTranslation('common');
-  const hub = useWorkspaceHubStore();
+  const { hubOpen, hubMaximized, isBtwTab } = useWorkspaceHubStoreShallow((h) => ({
+    hubOpen: h.open, hubMaximized: h.maximized, isBtwTab: h.activeTab === 'btw',
+  }));
   const activeThreadId = useDaemonStore((s) => s.activeThreadId);
   const openSubagentPanes = useDaemonStore((s) => s.openSubagentPanes);
   const routeState = useSubagentRouteStore();
   const hasOpenSubagentPanes =
     activeConversationId !== null && isSubagentRouteVisible(openSubagentPanes, routeState, activeConversationId);
-  const isHubMaximized = hub.open && hub.maximized;
-  const isSplitCardsActive = activeConversationId !== null && hub.open && !hub.maximized;
+  const isHubMaximized = hubOpen && hubMaximized;
+  const isSplitCardsActive = activeConversationId !== null && hubOpen && !hubMaximized;
+  useUnmaximizeHubForRootDeepLink(activeConversationId, isHubMaximized);
 
   if (activeConversationId === null) {
     return (
@@ -194,10 +214,12 @@ function ChatWorkspace({
     <div
       className="mbot-shell__workspace"
       data-split-cards={isSplitCardsActive ? 'active' : undefined}
-      data-btw-split={isSplitCardsActive && hub.activeTab === 'btw' ? 'active' : undefined}
+      data-btw-split={isSplitCardsActive && isBtwTab ? 'active' : undefined}
     >
       {!isHubMaximized ? (
-        <ActiveChatCenter conversationId={activeConversationId} activeThreadId={activeThreadId} hasOpenSubagentPanes={hasOpenSubagentPanes} />
+        <SplitWorkspaceLayout>
+          <ActiveChatCenter conversationId={activeConversationId} activeThreadId={activeThreadId} hasOpenSubagentPanes={hasOpenSubagentPanes} />
+        </SplitWorkspaceLayout>
       ) : (
         <div className="mbot-live-tasks-header-dock" data-has-conv="true" data-hub-maximized="true">
           <LiveRunningTasksHeaderTrigger conversationId={activeConversationId} activeThreadId={activeThreadId} />
@@ -218,15 +240,10 @@ function FullscreenSettingsLayer({ lastError }: { lastError: string | null }) {
   );
 }
 
-function useViewportWidth(): number {
-  const [width, setWidth] = useState<number>(() => (typeof window !== 'undefined' ? window.innerWidth : 1920));
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResize = () => setWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  return width;
+function useAutoRailViewportTier(): number {
+  const ge1680 = useSplitViewportEligible(1680);
+  const ge1280 = useSplitViewportEligible(1280);
+  return ge1680 ? 1680 : ge1280 ? 1280 : 0;
 }
 
 function useIsMobileViewport(): boolean {
@@ -284,6 +301,7 @@ function useDaemonShellLifecycle(
   onToggleCommandPalette: () => void,
   onOpenCommandPalette: () => void,
 ): void {
+  const themeStyle = useThemeStyle();
   useGlobalWorkbenchShortcuts(onToggleCommandPalette, onOpenCommandPalette);
   useWorkbenchUrlSync();
 
@@ -297,6 +315,10 @@ function useDaemonShellLifecycle(
     document.documentElement.dataset.theme = theme;
     void setWindowThemeSurface(theme === 'dark');
   }, [theme]);
+
+  useEffect(() => {
+    applyDocumentThemeStyle(themeStyle);
+  }, [themeStyle]);
 }
 
 function useMobileNavState() {
@@ -334,33 +356,22 @@ function useMobileNavState() {
 }
 
 function useSidebarAutoRail(params: {
-  isMobile: boolean;
-  activeNav: WorkbenchNavTab;
-  activeConversationId: string | null;
-  sidebarCollapsed: boolean;
+  isMobile: boolean; activeNav: WorkbenchNavTab; activeConversationId: string | null; sidebarCollapsed: boolean;
 }) {
   const { isMobile, activeNav, activeConversationId, sidebarCollapsed } = params;
   const openSubagentPanes = useDaemonStore((s) => s.openSubagentPanes);
   const routeState = useSubagentRouteStore();
   const [autoRailOverride, setAutoRailOverride] = useState(false);
-  const viewportWidth = useViewportWidth();
-  const isL3Visible =
-    activeNav === 'chat' && activeConversationId !== null && isSubagentRouteVisible(openSubagentPanes, routeState, activeConversationId);
-  const activePaneCount = isL3Visible
-    ? openSubagentPanes.filter((p) => p.conversationId === activeConversationId).length
-    : 0;
-  const shouldAutoRail = !isMobile && activePaneCount >= 2 && viewportWidth < 1680;
-
-  useEffect(() => {
-    if (!shouldAutoRail) setAutoRailOverride(false);
-  }, [shouldAutoRail, activeConversationId]);
-
+  const viewportWidth = useAutoRailViewportTier();
+  const isL3Visible = activeNav === 'chat' && activeConversationId !== null && isSubagentRouteVisible(openSubagentPanes, routeState, activeConversationId);
+  const activePaneCount = isL3Visible ? openSubagentPanes.filter((p) => p.conversationId === activeConversationId).length : 0;
+  const shouldAutoRail = useSplitAutoRailNeeded(isMobile, activeNav, activeConversationId, viewportWidth, activePaneCount);
+  useEffect(() => { if (!shouldAutoRail) setAutoRailOverride(false); }, [shouldAutoRail, activeConversationId]);
   const effectiveCollapsed = sidebarCollapsed || (shouldAutoRail && !autoRailOverride);
   const handleExpandFromRail = useCallback(() => {
     if (sidebarCollapsed) daemonStore.setSidebarCollapsed(false);
     else setAutoRailOverride(true);
   }, [sidebarCollapsed]);
-
   return { effectiveCollapsed, handleExpandFromRail };
 }
 

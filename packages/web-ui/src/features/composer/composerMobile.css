@@ -20,7 +20,7 @@
 
 @media (max-width: 640px) {
   :root .mbot-composer-box {
-    padding: 10px 12px 9px;
+    padding: 10px 12px 8px;
     gap: 6px;
     border-radius: 14px;
     max-width: 100%;

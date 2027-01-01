@@ -25,6 +25,13 @@ export interface VirtualMeasureDelta {
 
 export type VirtualScrollAlign = 'start' | 'center' | 'end';
 
+export interface VirtualizerBufferRefs {
+  readonly keys: readonly string[];
+  readonly sizes: Float64Array;
+  readonly offsets: Float64Array;
+  readonly rebuildCount: number;
+}
+
 export interface ChatVirtualizerEngine {
   sync(items: readonly VirtualizerRowSpec[]): void;
   measureItem(index: number, height: number): VirtualMeasureDelta;
@@ -40,14 +47,17 @@ export interface ChatVirtualizerEngine {
   getOffsetForKey(key: string): number | null;
   getTotalHeight(): number;
   getCount(): number;
+  getBufferRefs(): VirtualizerBufferRefs;
 }
 
 interface EngineState {
   readonly gapPx: number;
   keys: string[];
+  estimates: Float64Array;
   sizes: Float64Array;
   offsets: Float64Array;
   totalHeight: number;
+  rebuildCount: number;
   readonly keyToIndex: Map<string, number>;
   readonly measuredByKey: Map<string, number>;
 }
@@ -92,18 +102,55 @@ function clampHeight(height: number): number {
   return Math.max(MIN_ITEM_HEIGHT_PX, Math.round(height * 2) / 2);
 }
 
-function syncEngineItems(st: EngineState, items: readonly VirtualizerRowSpec[]): void {
+function canFastSyncKeys(st: EngineState, items: readonly VirtualizerRowSpec[]): boolean {
   const n = items.length;
+  if (n !== st.keys.length) return false;
+  for (let i = 0; i < n; i += 1) {
+    if (items[i].key !== st.keys[i]) return false;
+  }
+  return true;
+}
+
+function applyFastEstimateUpdates(st: EngineState, items: readonly VirtualizerRowSpec[]): void {
+  const n = items.length;
+  let cursor = 0;
+  let dirty = false;
+  for (let i = 0; i < n; i += 1) {
+    const item = items[i];
+    const nextEst = clampHeight(item.estimateHeight);
+    if (!dirty && nextEst === st.estimates[i]) {
+      cursor = st.offsets[i] + st.sizes[i] + (i < n - 1 ? st.gapPx : 0);
+      continue;
+    }
+    dirty = true;
+    st.estimates[i] = nextEst;
+    if (!st.measuredByKey.has(item.key)) st.sizes[i] = nextEst;
+    st.offsets[i] = cursor;
+    cursor += st.sizes[i] + (i < n - 1 ? st.gapPx : 0);
+  }
+  if (dirty) st.totalHeight = cursor;
+}
+
+function syncEngineItems(st: EngineState, items: readonly VirtualizerRowSpec[]): void {
+  if (canFastSyncKeys(st, items)) {
+    applyFastEstimateUpdates(st, items);
+    return;
+  }
+  const n = items.length;
+  st.rebuildCount += 1;
   st.keys = new Array<string>(n);
+  st.estimates = new Float64Array(n);
   st.sizes = new Float64Array(n);
   st.offsets = new Float64Array(n);
   st.keyToIndex.clear();
   let cursor = 0;
   for (let i = 0; i < n; i += 1) {
     const item = items[i];
+    const est = clampHeight(item.estimateHeight);
     st.keys[i] = item.key;
+    st.estimates[i] = est;
     st.keyToIndex.set(item.key, i);
-    const h = st.measuredByKey.get(item.key) ?? clampHeight(item.estimateHeight);
+    const h = st.measuredByKey.get(item.key) ?? est;
     st.sizes[i] = h;
     st.offsets[i] = cursor;
     cursor += h + (i < n - 1 ? st.gapPx : 0);
@@ -129,7 +176,7 @@ function measureEngineItem(st: EngineState, index: number, height: number): Virt
   return { delta, offsetTop };
 }
 
-const SMALL_LIST_DIRECT_MOUNT_MAX = 36;
+export const SMALL_LIST_DIRECT_MOUNT_MAX = 24;
 
 function computeEngineWindow(st: EngineState, scrollTop: number, viewportHeight: number, overscan: number): VirtualRangeResult {
   const count = st.keys.length;
@@ -186,8 +233,8 @@ function resolveScrollTopForIndex(st: EngineState, index: number, viewportHeight
 
 export function createChatVirtualizerEngine(gapPx = 22): ChatVirtualizerEngine {
   const st: EngineState = {
-    gapPx, keys: [], sizes: new Float64Array(0), offsets: new Float64Array(0),
-    totalHeight: 0, keyToIndex: new Map(), measuredByKey: new Map(),
+    gapPx, keys: [], estimates: new Float64Array(0), sizes: new Float64Array(0), offsets: new Float64Array(0),
+    totalHeight: 0, rebuildCount: 0, keyToIndex: new Map(), measuredByKey: new Map(),
   };
   return {
     sync: (items) => syncEngineItems(st, items),
@@ -199,5 +246,6 @@ export function createChatVirtualizerEngine(gapPx = 22): ChatVirtualizerEngine {
     getOffsetForKey: (key) => { const idx = st.keyToIndex.get(key); return idx !== undefined ? st.offsets[idx] : null; },
     getTotalHeight: () => st.totalHeight,
     getCount: () => st.keys.length,
+    getBufferRefs: () => ({ keys: st.keys, sizes: st.sizes, offsets: st.offsets, rebuildCount: st.rebuildCount }),
   };
 }

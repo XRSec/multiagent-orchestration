@@ -9,8 +9,10 @@ import path from 'node:path';
 import process from 'node:process';
 import type { McpSelfExecHostContext, MissingSessionResolver } from '@multiagent/agent-bridge';
 import type { DaemonSqliteStore } from '../db/sqlite-store.ts';
+import { resolveRuntimeExtraDirsForConversation } from '../projects/project-runtime-context.ts';
 import { canonicalizePartnerId, type PartnerRegistryManager } from './partner-registry.ts';
 import { deriveRuntimeSessionToken, type RuntimeMcpHost } from './runtime-mcp-host.ts';
+import { resolveScopeCwd } from './session-lease-helper.ts';
 
 export interface RuntimeMcpLazyResolverDeps {
   readonly store: DaemonSqliteStore;
@@ -60,7 +62,9 @@ export function createRuntimeMcpLazyResolver(deps: RuntimeMcpLazyResolverDeps): 
     if (!match) return undefined;
 
     const conv = deps.store.getConversation(match.conversationId);
-    const workspaceRoot = path.resolve(conv?.cwd || deps.workspaceRoot);
+    const workspaceRoot = resolveScopeCwd(conv?.cwd || deps.workspaceRoot);
+    const stateDir = deps.registry.statePartnersDir ? path.dirname(deps.registry.statePartnersDir) : undefined;
+    const extraDirs = resolveRuntimeExtraDirsForConversation(deps.store, conv, stateDir);
     try {
       const artifact = await deps.registry.compilePartner(match.partnerId, match.harness, workspaceRoot);
       const partnerDir = resolvePartnerDir(deps.registry, match.partnerId);
@@ -72,6 +76,7 @@ export function createRuntimeMcpLazyResolver(deps: RuntimeMcpLazyResolverDeps): 
         workspaceRoot,
         snapshot: artifact.snapshot,
         partnerDir,
+        ...(extraDirs.length > 0 ? { extraDirs } : {}),
         ...(mbotControlEnabled !== undefined ? { mbotControlEnabled } : {}),
       });
       return bound.tools;

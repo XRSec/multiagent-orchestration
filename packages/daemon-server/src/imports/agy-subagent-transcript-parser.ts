@@ -98,6 +98,7 @@ function toChildToolCall(tc: RawAgyToolCall, stepIdx: number, callIdx: number): 
     kind: norm.kind,
     ...(norm.serverName ? { serverName: norm.serverName } : {}),
     toolName: norm.toolName,
+    ...(norm.summary ? { summary: norm.summary } : {}),
     arguments: norm.arguments,
     status: 'running',
   };

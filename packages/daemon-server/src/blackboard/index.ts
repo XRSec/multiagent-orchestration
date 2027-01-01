@@ -144,11 +144,21 @@ export {
   type RotateEpochInput,
 } from './epoch-store.ts';
 export {
+  EPOCH_HANDOFF_AFFAIR_STALE_MS,
+  EPOCH_HANDOFF_MAX_L15_AFFAIRS,
+  buildL15HandoffLines,
+  type BuildL15HandoffOptions,
+} from './affair-handoff-helper.ts';
+export {
+  EPOCH_HANDOFF_MAX_L1_STAGE_PINS,
+  EPOCH_HANDOFF_MAX_L1_TOTAL_CHARS,
+  EPOCH_HANDOFF_MAX_MANAGED_RUNS,
   EPOCH_HANDOFF_MAX_L2_MILESTONES,
   EPOCH_HANDOFF_MAX_L3_TURN_CHARS,
   EPOCH_HANDOFF_MAX_L3_TOTAL_CHARS,
   buildEpochHandoffPacket,
   formatEpochHandoffPrompt,
+  type EpochHandoffMeta,
   type EpochHandoffTurn,
   type EpochHandoffPacket,
   type BuildEpochHandoffInput,

@@ -224,7 +224,7 @@ function useSlashControllerState(conversationId: string, state: ReturnType<typeo
   const defaultCwd = useDaemonStore((s) => s.settings.defaultCwd);
   const availableSkills = useSyncedDiscoveredSkills(
     conversation?.cwd || defaultCwd || undefined,
-    conversation?.dedicatedPartnerId || conversation?.members[0]?.partnerId || undefined,
+    conversation?.dedicatedPartnerId || (conversation?.members.find((m) => m.role === 'lead') ?? conversation?.members[0])?.partnerId || undefined,
   );
   const slashMatch = useMemo(
     () => (state.mentionPicker.pickerOpen ? null : detectInlineSlashQuery(state.draft, state.cursorPos)),

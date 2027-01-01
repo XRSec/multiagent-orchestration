@@ -8,12 +8,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { TurnUsageMetrics } from '@multiagent/agent-bridge/contracts';
 import { dt } from '../i18n/index.ts';
 import {
   AGY_MODEL_IDS,
   decodeTrajectoryTimestamp,
   extractAgyMetadata,
+  isAgyCheckpointStepType,
   isConcreteAgyModel,
+  normalizeAgyStepType,
   protoNumberAt,
   protoTextAt,
   resolveAgyRateModel,
@@ -98,6 +101,12 @@ export function discoverAgyUsageFiles(roots?: UsageSourceRoots): UsageSourceFile
       // Managed accounts dir may not exist yet.
     }
   }
+  if (roots?.stateDir) {
+    const apiConv = path.join(roots.stateDir, 'engines', 'antigravity', 'api-home', '.gemini', 'antigravity-cli', 'conversations');
+    collectDbFilesInConversationsDir(apiConv, 'mbot', 'agy-api-home', 'Antigravity API (MBot)', seenCanonical, files);
+    const legacyConv = path.join(roots.stateDir, 'engines', 'antigravity', 'home', '.gemini', 'antigravity-cli', 'conversations');
+    collectDbFilesInConversationsDir(legacyConv, 'mbot', 'agy-home', 'Antigravity (MBot)', seenCanonical, files);
+  }
 
   const globalDirs = roots?.agyGlobalDirs ?? [
     path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversations'),
@@ -109,16 +118,22 @@ export function discoverAgyUsageFiles(roots?: UsageSourceRoots): UsageSourceFile
   return files;
 }
 
+function detectStepTypeColumn(db: DatabaseSync): string | undefined {
+  const cols = db.prepare('PRAGMA table_info(steps)').all() as Array<Record<string, unknown>>;
+  const names = new Set(cols.map((c) => String(c['name'] ?? '')));
+  if (names.has('step_type')) return 'step_type';
+  return names.has('type') ? 'type' : undefined;
+}
+
 function readTableMetadata(db: DatabaseSync, query: string, isStep: boolean): IndexedMetadata[] {
   const rows = db.prepare(query).all() as Array<Record<string, unknown>>;
   const entries: IndexedMetadata[] = [];
   for (const row of rows) {
     const rawData = row['data'];
     const idx = row['idx'];
-    if (typeof idx !== 'number') continue;
-    if (!(rawData instanceof Uint8Array)) continue;
+    if (typeof idx !== 'number' || !(rawData instanceof Uint8Array)) continue;
     try {
-      entries.push({ idx, entry: extractAgyMetadata(rawData, isStep) });
+      entries.push({ idx, entry: extractAgyMetadata(rawData, isStep, { stepType: row['stepType'] }) });
     } catch {
       // Skip malformed row without failing entire conversation DB.
     }
@@ -349,9 +364,11 @@ export function readAgyDatabaseUsage(source: UsageSourceFile, fallbackTimestampM
     const generations = tables.has('gen_metadata')
       ? readTableMetadata(db, 'SELECT idx, data FROM gen_metadata ORDER BY rowid', false)
       : [];
-    const steps = tables.has('steps')
-      ? readTableMetadata(db, 'SELECT idx, metadata AS data FROM steps WHERE metadata IS NOT NULL ORDER BY rowid', true)
-      : [];
+    const stepTypeCol = tables.has('steps') ? detectStepTypeColumn(db) : undefined;
+    const stepsQuery = stepTypeCol
+      ? `SELECT idx, ${stepTypeCol} AS stepType, metadata AS data FROM steps WHERE metadata IS NOT NULL ORDER BY rowid`
+      : 'SELECT idx, metadata AS data FROM steps WHERE metadata IS NOT NULL ORDER BY rowid';
+    const steps = tables.has('steps') ? readTableMetadata(db, stepsQuery, true) : [];
     const trajectoryTs = tables.has('trajectory_metadata_blob') ? readTrajectoryTimestamp(db) : null;
     const sessionId = path.basename(source.filePath, '.db');
     const { candidates, learnedModels } = collectCandidatesFromTables(
@@ -372,4 +389,101 @@ export function readAgyDatabaseUsage(source: UsageSourceFile, fallbackTimestampM
       // Ignore close errors.
     }
   }
+}
+
+function stepUsageToMetrics(usage: ProtoFields): TurnUsageMetrics | undefined {
+  const inputTokens = protoNumberAt(usage, 2);
+  const cacheReadInputTokens = protoNumberAt(usage, 5);
+  const cacheCreationInputTokens = protoNumberAt(usage, 4);
+  const outputTokens = Math.max(protoNumberAt(usage, 3), protoNumberAt(usage, 9) + protoNumberAt(usage, 10));
+  const totalContextTokens = inputTokens + cacheReadInputTokens + cacheCreationInputTokens;
+  if (totalContextTokens + outputTokens === 0) return undefined;
+  return {
+    inputTokens,
+    outputTokens,
+    ...(cacheReadInputTokens > 0 ? { cacheReadInputTokens } : {}),
+    ...(cacheCreationInputTokens > 0 ? { cacheCreationInputTokens } : {}),
+    totalContextTokens,
+  };
+}
+
+function pickBestStepUsage(usages: readonly ProtoFields[]): TurnUsageMetrics | undefined {
+  let best: TurnUsageMetrics | undefined;
+  let bestScore = -1;
+  for (const usage of usages) {
+    const parsed = stepUsageToMetrics(usage);
+    if (!parsed) continue;
+    const score = (parsed.totalContextTokens ?? 0) + (parsed.outputTokens ?? 0);
+    if (score >= bestScore) {
+      best = parsed;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+export interface AgyLatestStepSnapshot {
+  readonly usage?: TurnUsageMetrics;
+  readonly model?: string;
+  readonly checkpointDetected: boolean;
+  readonly checkpointIdx?: number;
+  readonly latestStepIdx?: number;
+  readonly latestStepType?: number;
+}
+
+function scanStepRowsForSnapshot(rows: Array<Record<string, unknown>>): AgyLatestStepSnapshot | undefined {
+  const latestStepIdx = typeof rows[0]?.['idx'] === 'number' ? (rows[0]['idx'] as number) : undefined;
+  const latestStepType = normalizeAgyStepType(rows[0]?.['stepType']);
+  for (const row of rows) {
+    const idx = typeof row['idx'] === 'number' ? row['idx'] : undefined;
+    const stepType = normalizeAgyStepType(row['stepType']);
+    const isCheckpoint = isAgyCheckpointStepType(row['stepType']);
+    if (row['data'] instanceof Uint8Array) {
+      try {
+        const decoded = extractAgyMetadata(row['data'], true, { stepType });
+        const usage = pickBestStepUsage(decoded.usages);
+        if (usage) {
+          return {
+            usage, ...(decoded.model ? { model: decoded.model } : {}),
+            checkpointDetected: isCheckpoint, ...(isCheckpoint && idx !== undefined ? { checkpointIdx: idx } : {}),
+            ...(latestStepIdx !== undefined ? { latestStepIdx } : {}), ...(latestStepType !== undefined ? { latestStepType } : {}),
+          };
+        }
+      } catch {
+        // Skip malformed step metadata row.
+      }
+    }
+    if (isCheckpoint) {
+      return {
+        checkpointDetected: true, ...(idx !== undefined ? { checkpointIdx: idx } : {}),
+        ...(latestStepIdx !== undefined ? { latestStepIdx } : {}), ...(latestStepType !== undefined ? { latestStepType } : {}),
+      };
+    }
+  }
+  return undefined;
+}
+
+export function readAgyLatestStepSnapshotFromDb(dbPath: string, maxRows = 16): AgyLatestStepSnapshot | undefined {
+  if (!dbPath || !fs.existsSync(dbPath)) return undefined;
+  const boundedRows = Math.min(Math.max(1, Math.floor(maxRows)), 64);
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true, allowExtension: false });
+    db.exec('PRAGMA busy_timeout = 250');
+    const hasSteps = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps' LIMIT 1").get();
+    if (!hasSteps) return undefined;
+    const stepTypeCol = detectStepTypeColumn(db);
+    const query = stepTypeCol
+      ? `SELECT idx, ${stepTypeCol} AS stepType, metadata AS data FROM steps ORDER BY idx DESC, rowid DESC LIMIT ?`
+      : 'SELECT idx, metadata AS data FROM steps WHERE metadata IS NOT NULL ORDER BY idx DESC, rowid DESC LIMIT ?';
+    return scanStepRowsForSnapshot(db.prepare(query).all(boundedRows) as Array<Record<string, unknown>>);
+  } catch {
+    return undefined;
+  } finally {
+    try { db?.close(); } catch { /* Ignore close errors. */ }
+  }
+}
+
+export function readAgyLatestStepUsageFromDb(dbPath: string, maxRows = 16): TurnUsageMetrics | undefined {
+  return readAgyLatestStepSnapshotFromDb(dbPath, maxRows)?.usage;
 }

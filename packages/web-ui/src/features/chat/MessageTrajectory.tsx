@@ -16,8 +16,10 @@ import { ThinkingFold } from './ThinkingFold.tsx';
 import { ExecutionChainFold, FlatTrajectoryGroups } from './trajectoryFold.tsx';
 import {
   buildTrajectoryGroups,
+  describeStepCall,
+  extractVisibleSubagentCalls,
+  formatDurationMs,
   formatTrajectoryUnavailableReason,
-  formatWorkedSummaryLabel,
   hasTrajectoryContent,
   parseMessageTrajectoryMeta,
   resolveTrajectoryDurationMs,
@@ -36,6 +38,7 @@ export interface HistoricalTrajectoryBlockProps {
   messageId?: string;
   trajectoryRef?: MessageTrajectoryRef | null;
   embedded?: boolean;
+  defaultExpandActionGroups?: boolean;
 }
 
 export interface MessageTrajectoryProps {
@@ -75,9 +78,14 @@ function HistoricalFoldBody(props: {
   conversationId?: string;
   threadId: string | null;
   messageId?: string;
+  grouped?: boolean;
+  defaultExpandActionGroups?: boolean;
 }) {
   const { t } = useTranslation('chat');
-  const { effective, groups, lazyLoading, lazyNotice, durationMs, partnerName, conversationId, threadId, messageId } = props;
+  const {
+    effective, groups, lazyLoading, lazyNotice, durationMs, partnerName, conversationId,
+    threadId, messageId, grouped, defaultExpandActionGroups,
+  } = props;
   const thinkingText = effective?.thinking ?? '';
   const hasThinking = thinkingText.trim().length > 0;
   const modelLabel = effective?.model ?? undefined;
@@ -95,7 +103,8 @@ function HistoricalFoldBody(props: {
       />
       <FlatTrajectoryGroups
         groups={groups} partnerName={partnerName} conversationId={conversationId} threadId={threadId}
-        messageId={messageId} startedAt={effective?.startedAt} updatedAt={effective?.completedAt} durationMs={durationMs}
+        messageId={messageId} startedAt={effective?.startedAt} updatedAt={effective?.completedAt}
+        durationMs={durationMs} grouped={grouped} defaultExpandActionGroups={defaultExpandActionGroups}
       />
     </>
   );
@@ -157,8 +166,32 @@ function useLazyHistoricalTrajectory(
   return { effective, hasInline, lazyLoading, lazyNotice, triggerLoad };
 }
 
+function buildLocalizedChainLabel(
+  calls: readonly NonNullable<HistoricalTrajectoryData['toolCalls']>[number][],
+  durationMs: number | undefined,
+): string {
+  let filesRead = 0; let editedFiles = 0; let commandsRun = 0; let failed = 0;
+  for (const c of calls) {
+    if (c.status === 'failed') failed += 1;
+    const cat = describeStepCall(c).category;
+    if (cat === 'read') filesRead += 1;
+    else if (cat === 'edit') editedFiles += 1;
+    else if (cat === 'command') commandsRun += 1;
+  }
+  const subagents = extractVisibleSubagentCalls(calls).length;
+  const parts: string[] = [];
+  if (filesRead > 0) parts.push(i18n.t('chat:liveTurn.filesRead', { count: filesRead }));
+  if (editedFiles > 0) parts.push(i18n.t('chat:liveTurn.editedFiles', { count: editedFiles }));
+  if (commandsRun > 0) parts.push(i18n.t('chat:liveTurn.commandsRun', { count: commandsRun }));
+  if (subagents > 0) parts.push(i18n.t('chat:liveTurn.subagents', { count: subagents }));
+  if (failed > 0) parts.push(i18n.t('chat:liveTurn.failed', { count: failed }));
+  if (parts.length === 0) parts.push(i18n.t('chat:liveTurn.toolSteps', { count: calls.length }));
+  if (durationMs !== undefined && Number.isFinite(durationMs) && durationMs > 0) parts.push(formatDurationMs(durationMs));
+  return parts.join(' · ');
+}
+
 export function HistoricalTrajectoryBlock({
-  trajectory, partnerName, conversationId, threadId = null, messageId, trajectoryRef, embedded = false,
+  trajectory, partnerName, conversationId, threadId = null, messageId, trajectoryRef, embedded = false, defaultExpandActionGroups = false,
 }: HistoricalTrajectoryBlockProps) {
   const { effective, hasInline, lazyLoading, lazyNotice, triggerLoad } = useLazyHistoricalTrajectory(
     trajectory, messageId, trajectoryRef, embedded,
@@ -172,7 +205,10 @@ export function HistoricalTrajectoryBlock({
   if (allCalls.length === 0 && hasThinking && !lazyLoading && !lazyNotice) {
     return <StandaloneThinkingBlock effective={effective} durationMs={durationMs} />;
   }
-  const foldProps = { effective, groups, lazyLoading, lazyNotice, durationMs, partnerName, conversationId, threadId, messageId };
+  const foldProps = {
+    effective, groups, lazyLoading, lazyNotice, durationMs, partnerName, conversationId,
+    threadId, messageId, grouped: embedded, defaultExpandActionGroups,
+  };
   if (embedded) {
     return (
       <div className="mbot-trajectory mbot-trajectory--embedded" data-testid="message-trajectory">
@@ -180,8 +216,14 @@ export function HistoricalTrajectoryBlock({
       </div>
     );
   }
-  const fallbackLabel = formatWorkedSummaryLabel(durationMs, effective?.startedAt, effective?.completedAt);
-  const summary = summarizeExecutionChain(allCalls, { fallbackLabel });
+  const durLabel = durationMs !== undefined && Number.isFinite(durationMs) && durationMs > 0 ? formatDurationMs(durationMs) : '';
+  const fallbackLabel = durLabel
+    ? i18n.t('chat:trajectory.settledProcessWithDuration', { duration: durLabel })
+    : i18n.t('chat:trajectory.settledProcess');
+  const rawSummary = summarizeExecutionChain(allCalls, { fallbackLabel });
+  const summary = allCalls.length > 0 && !rawSummary.hasActive && !i18n.language?.startsWith('en')
+    ? { ...rawSummary, label: buildLocalizedChainLabel(allCalls, durationMs) }
+    : rawSummary;
   return (
     <div className="mbot-trajectory" data-testid="message-trajectory">
       <ExecutionChainFold summary={summary} testId="historical-execution-chain" triggerTestId="worked-for-collapsible" onFirstExpand={triggerLoad}>

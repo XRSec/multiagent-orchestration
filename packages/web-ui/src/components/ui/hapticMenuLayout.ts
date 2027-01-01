@@ -19,12 +19,12 @@ function clamp(value: number, max: number) {
   return Math.max(0, Math.min(value, max));
 }
 
+const MIN_SCROLLABLE_HEIGHT = 180;
+
 function fitMessageHeight(height: number, viewportHeight: number, space: number) {
-  if (space >= height) return space;
-  // Shift just enough to fit a normal menu. Very tall menus scroll inside the safe viewport.
-  if (height <= viewportHeight) return height;
-  const minimum = Math.min(height, Math.max(260, Math.floor(viewportHeight * 0.56)));
-  return Math.min(viewportHeight, Math.max(space, minimum));
+  // A scrollable panel stays on the chosen side, even if the full list would fit across the finger.
+  if (space >= MIN_SCROLLABLE_HEIGHT || space >= height) return Math.min(space, viewportHeight);
+  return Math.min(height, viewportHeight);
 }
 
 export function fitHapticMenu(
@@ -42,7 +42,7 @@ export function fitHapticMenu(
   const y = clamp(pressY - viewport.top, viewportHeight);
   const above = y - FINGER_GAP;
   const below = viewportHeight - y - FINGER_GAP;
-  const up = above >= height || above > below;
+  const up = above >= below;
   const left = clamp(x - width / 2, maxLeft);
   const maxHeight = fitMessageHeight(height, viewportHeight, up ? above : below);
   return { left, maxHeight, up, origin: `${clamp(x - left, width)}px ${up ? '100%' : '0%'}` };
@@ -81,6 +81,13 @@ function visibleAnchor(element: HTMLElement, box: Bounds, viewport: Bounds) {
   return clip && clipSpotlightBounds(box, clip);
 }
 
+function panelOffset(kind: MenuKind, bounds: Bounds, anchor: HapticAnchor, fit: ReturnType<typeof fitHapticMenu>) {
+  const remaining = bounds.bottom - bounds.top - fit.maxHeight;
+  const space = (fit.up ? anchor.y - bounds.top : bounds.bottom - anchor.y) - FINGER_GAP;
+  const center = kind === 'message' && space < MIN_SCROLLABLE_HEIGHT && fit.maxHeight > space;
+  return `${center ? remaining / 2 : remaining}px`;
+}
+
 export function positionHapticMenu(panel: HTMLElement, anchor: HapticAnchor, kind: MenuKind) {
   const viewport = panel.parentElement;
   const layer = viewport?.parentElement;
@@ -91,7 +98,7 @@ export function positionHapticMenu(panel: HTMLElement, anchor: HapticAnchor, kin
   const menu = panel.firstElementChild;
   const height = menu instanceof HTMLElement ? menu.scrollHeight + menu.offsetHeight - menu.clientHeight : panel.scrollHeight;
   const fit = fitHapticMenu(kind, box, bounds, panel.offsetWidth, height, anchor.x, anchor.y);
-  const offset = `${bounds.bottom - bounds.top - fit.maxHeight}px`;
+  const offset = panelOffset(kind, bounds, anchor, fit);
   Object.assign(panel.style, {
     left: `${fit.left}px`, maxHeight: `${fit.maxHeight}px`, transformOrigin: fit.origin,
     top: fit.up ? 'auto' : offset, bottom: fit.up ? offset : 'auto',

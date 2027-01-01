@@ -142,4 +142,11 @@ export {
   resolveAvailableHarnessOrThrow,
   type ClaudeAvailabilityCheckable,
 } from './claude-availability-guard.ts';
+export {
+  cleanupOrphanAgyBrainDirs,
+  DEFAULT_AGY_BRAIN_MAX_AGE_DAYS,
+  type CleanupOrphanAgyBrainDirsInput,
+  type CleanupOrphanAgyBrainDirsResult,
+  type OrphanAgyBrainCandidate,
+} from './agy-brain-gc.ts';
 export { EngineService, type EngineServiceOptions } from './engine-service.ts';

@@ -190,7 +190,10 @@ describe('Phase 7 Module A: SessionLease, skillGrants, codemode, and MbotRuntime
 
     const agyArtifact = await new AgyPartnerCompiler().compile({ partnerDir, workspaceRoot });
     const ccArtifact = await new ClaudeCodePartnerCompiler().compile({ partnerDir, workspaceRoot });
-    assert.equal(agyArtifact.subagentSpec.systemPrompt, ccArtifact.subagentSpec.systemPrompt);
+    const stripGuidance = (text: string) =>
+      text.replace(/\n\n<harness_execution_guidance harness="[^"]+">[\s\S]*?<\/harness_execution_guidance>/g, '');
+    assert.equal(agyArtifact.subagentSpec.systemPrompt, stripGuidance(ccArtifact.subagentSpec.systemPrompt));
+    assert.match(ccArtifact.subagentSpec.systemPrompt, /<harness_execution_guidance harness="claude-code">/);
 
     const prompt = agyArtifact.subagentSpec.systemPrompt;
     assert.ok(prompt.includes('Pinned full body content.'));
@@ -230,6 +233,13 @@ describe('Phase 7 Module A: SessionLease, skillGrants, codemode, and MbotRuntime
     assert.equal(nestedAttempt.ok, false);
     assert.match(nestedAttempt.error ?? '', /Nested codemode/);
 
+    const nestedMbotAttempt = await executeCodemode({
+      code: 'return await mbot_codemode({ code: "return 1" });',
+      tools: {},
+    });
+    assert.equal(nestedMbotAttempt.ok, false);
+    assert.match(nestedMbotAttempt.error ?? '', /Nested codemode/);
+
     const timeoutAttempt = await executeCodemode({
       code: 'while (true) {}',
       tools: {},
@@ -247,7 +257,7 @@ describe('Phase 7 Module A: SessionLease, skillGrants, codemode, and MbotRuntime
     assert.ok(Buffer.byteLength(cappedOutput.output, 'utf8') <= 64);
   });
 
-  it('runs session-bound tools.* APIs and serves single static codemode tool (with codem0de call alias) on MbotRuntimeMcpServer', async () => {
+  it('runs session-bound tools.* APIs, serves single static mbot_codemode tool, and rejects legacy codemode/codem0de names on MbotRuntimeMcpServer', async () => {
     const root = createTempDir();
     const workspaceRoot = path.join(root, 'workspace');
     const skillDir = path.join(workspaceRoot, '.mbot', 'skills', 'doc-audit');
@@ -344,7 +354,7 @@ describe('Phase 7 Module A: SessionLease, skillGrants, codemode, and MbotRuntime
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
     });
     const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
-    assert.deepEqual(listJson.result.tools.map((t) => t.name), ['codemode']);
+    assert.deepEqual(listJson.result.tools.map((t) => t.name), ['mbot_codemode']);
 
     const callRes = await fetch(url, {
       method: 'POST',
@@ -354,7 +364,7 @@ describe('Phase 7 Module A: SessionLease, skillGrants, codemode, and MbotRuntime
         id: 3,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: {
             code: `
               const skills = await tools.list_skills({});
@@ -404,22 +414,24 @@ describe('Phase 7 Module A: SessionLease, skillGrants, codemode, and MbotRuntime
     assert.equal(parsed.rawContent, 'Full raw details for citation check.');
     assert.ok(bucket.size >= 1);
 
-    // Backward-compatible 'codem0de' call alias works while tools/list advertises only 'codemode'
-    const aliasRes = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 4,
-        method: 'tools/call',
-        params: { name: 'codem0de', arguments: { code: 'return { aliased: true };' } },
-      }),
-    });
-    const aliasJson = (await aliasRes.json()) as {
-      result: { isError: boolean; content: Array<{ text: string }> };
-    };
-    assert.equal(aliasJson.result.isError, false);
-    assert.deepEqual(JSON.parse(aliasJson.result.content[0]!.text), { aliased: true });
+    // Legacy 'codemode' and 'codem0de' tool names are strictly rejected with -32602
+    for (const [idx, legacyName] of ['codemode', 'codem0de'].entries()) {
+      const legacyRes = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4 + idx,
+          method: 'tools/call',
+          params: { name: legacyName, arguments: { code: 'return { aliased: true };' } },
+        }),
+      });
+      const legacyJson = (await legacyRes.json()) as {
+        error?: { code: number; message: string };
+      };
+      assert.equal(legacyJson.error?.code, -32602);
+      assert.match(legacyJson.error?.message ?? '', /Only "mbot_codemode" is exposed/);
+    }
   });
 
   it('invokes stdio MCP servers via StdioMcpPool for search_tools, describe_namespace, and call_mcp', async () => {
@@ -522,7 +534,7 @@ describe('Phase 7 Module A: SessionLease, skillGrants, codemode, and MbotRuntime
     srv.registerSession('tok-b', apiB);
     const call = (targetUrl: string, headers: Record<string, string>, code: string) => fetch(targetUrl, {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'codemode', arguments: { code } } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mbot_codemode', arguments: { code } } }),
     });
     const [resA, resB] = await Promise.all([
       call(srv.getSessionUrl('tok-a'), {}, 'return (await tools.load_skill({ id: "priv-sk" })).content;'),

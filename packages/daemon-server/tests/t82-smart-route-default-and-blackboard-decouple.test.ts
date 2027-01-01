@@ -545,4 +545,61 @@ describe('Track T82: defaultStartupModel Smart Route inheritance & always-on Bla
       await daemon.stop({ shutdownSessions: true });
     }
   });
+
+  it('A-182: skips blackboard turn entries for routine, ephemeral, system, and companion conversations while keeping normal distillMode=off fallback', () => {
+    const stateDir = makeTempDir('t82-a182-skip-');
+    const store = new DaemonSqliteStore(path.join(stateDir, 'daemon.db'));
+    const bb = new GroupBlackboardStore(store.db, { mbotDir: stateDir });
+    const orchestration = new PartnerOrchestrationHub();
+    let distillerCalls = 0;
+    const fakeDistiller = {
+      async runBeat1PreTurn() { distillerCalls += 1; return null; },
+      async enqueueBeat2PostTurn() { distillerCalls += 1; },
+      async drainConversation() {},
+    } as unknown as CompanionDistillerService;
+
+    const coord = new BlackboardCoordinator({
+      store, blackboardStore: bb, orchestration, companionDistiller: fakeDistiller,
+      appendChatMessage: (input) => store.appendMessage({ ...input, streamSeq: store.getLatestStreamSeq() + 1 }),
+    });
+
+    try {
+      const now = new Date().toISOString();
+      const skipCases = [
+        { id: 'conv_routine', meta: { origin: 'routine' }, distillMode: 'off' as const },
+        { id: 'conv_ephemeral', meta: { ephemeral: true }, distillMode: 'off' as const },
+        { id: 'conv_system', meta: { origin: 'system' }, distillMode: 'off' as const },
+        { id: 'conv_companion', meta: { origin: 'companion' }, distillMode: 'auto' as const },
+      ];
+      for (const c of skipCases) {
+        store.createConversation({
+          id: c.id, kind: 'dm', title: c.id, replyMode: 'lead', cwd: '/repo/a182', keepAlive: false,
+          members: [{ conversationId: c.id, partnerId: 'default', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+          distillMode: c.distillMode, meta: c.meta, archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
+        });
+        coord.recordManagedHarnessFootprint(c.id, ['should-not-persist.ts']);
+        coord.recordTurnCompletion({
+          conversationId: c.id, partnerId: 'default', harness: 'agy',
+          settled: null, replyText: `Noisy turn for ${c.id}`, suppressedNoReply: false,
+        });
+        assert.equal(bb.listEntries(c.id, { archived: false, order: 'asc' }).length, 0, `${c.id} must not write group_blackboard_entries`);
+      }
+      assert.equal(distillerCalls, 0);
+
+      store.createConversation({
+        id: 'conv_human_off', kind: 'dm', title: 'Normal Human Off', replyMode: 'lead', cwd: '/repo/a182', keepAlive: true,
+        members: [{ conversationId: 'conv_human_off', partnerId: 'default', harness: 'agy', role: 'lead', position: 0, lastSeenSeq: 0 }],
+        distillMode: 'off', meta: { origin: 'human' }, archivedAt: null, trashedAt: null, createdAt: now, updatedAt: now,
+      });
+      coord.recordTurnCompletion({
+        conversationId: 'conv_human_off', partnerId: 'default', harness: 'agy',
+        settled: null, replyText: 'Normal user conversation turn summary', suppressedNoReply: false,
+      });
+      const normalEntries = bb.listEntries('conv_human_off', { archived: false, order: 'asc' });
+      assert.equal(normalEntries.length, 1);
+      assert.match(normalEntries[0]?.summary ?? '', /Normal user conversation turn summary/);
+    } finally {
+      store.close();
+    }
+  });
 });

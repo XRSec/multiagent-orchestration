@@ -1,0 +1,250 @@
+/**
+ * Purpose: Scoped stylesheet for A-210 Left/Right split-pane workspace, header strip, focus indicators, and draggable gutter.
+ * Context: Consumes Wave 1 tokens.css CSS custom properties exclusively (solid surfaces, zero glass blur).
+ * Exports/Usage: Imported by SplitWorkspaceLayout.tsx, SplitPaneContainer.tsx, and SplitPaneHeader.tsx.
+ * Prerequisites: ../../styles/tokens.css.
+ */
+
+.mbot-split-workspace {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+}
+
+.mbot-split-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 340px;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  border-top: 2px solid transparent;
+  transition: border-color var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-split-pane[data-split-focused='true'] {
+  border-top-color: var(--focus-ring);
+}
+
+.mbot-split-pane[data-split-focused='false'] .mbot-split-pane__header {
+  background-color: var(--bg-app);
+}
+
+.mbot-split-pane__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mbot-split-pane--subagent .mbot-subagent-pane--route {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.mbot-split-pane--subagent .mbot-subagent-statusbar__actions {
+  display: none;
+}
+
+.mbot-split-pane__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.mbot-split-pane__header-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mbot-split-pane__slot-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-keycap);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-chip);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.mbot-split-pane__slot-pill--focused {
+  border-color: color-mix(in srgb, var(--focus-ring) 45%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--focus-ring) 12%, var(--bg-elevated));
+  color: var(--focus-ring);
+}
+
+.mbot-split-pane__focus-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background-color: var(--focus-ring);
+  flex-shrink: 0;
+}
+
+.mbot-split-pane__title {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.mbot-split-pane[data-split-focused='true'] .mbot-split-pane__title {
+  color: var(--text-primary);
+}
+
+.mbot-split-pane__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mbot-split-pane__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-keycap);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-split-pane__icon-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mbot-split-pane__icon-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-split-gutter {
+  position: relative;
+  flex: 0 0 6px;
+  width: 6px;
+  min-height: 0;
+  cursor: col-resize;
+  background-color: transparent;
+  user-select: none;
+  touch-action: none;
+  z-index: var(--z-raised);
+}
+
+.mbot-split-gutter::before {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  width: 1px;
+  margin: 0 auto;
+  background-color: var(--border-subtle);
+  transition: width var(--motion-instant), background-color var(--motion-instant);
+}
+
+.mbot-split-gutter:hover::before,
+.mbot-split-gutter:focus-visible::before,
+.mbot-split-gutter--active::before {
+  width: 2px;
+  background-color: var(--focus-ring);
+}
+
+.mbot-split-breadcrumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  margin-left: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--motion-instant), border-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-split-breadcrumb-btn:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.mbot-split-hub-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-keycap);
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 40%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--focus-ring) 10%, var(--bg-elevated));
+  color: var(--focus-ring);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.mbot-subagent-anchor__fullpage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--motion-instant), color var(--motion-instant);
+}
+
+.mbot-subagent-anchor__fullpage-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}

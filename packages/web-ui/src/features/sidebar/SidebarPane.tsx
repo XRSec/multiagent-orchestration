@@ -4,28 +4,32 @@
  * Exports/Usage: Export SidebarPane and SidebarPaneProps.
  * Prerequisites: React 19, ../../components/ui/index.ts, ../../store/daemonStore.ts, ./SidebarFooterBar.tsx, ./sidebarSelectors.ts.
  */
-import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { i18n } from '../../i18n/index.ts';
 import { showToast } from '../../components/ui/index.ts';
-import { SIDEBAR_WIDTH_DEFAULT, daemonStore } from '../../store/daemonStore.ts';
+import { daemonStore } from '../../store/daemonStore.ts';
+import { splitPaneStore, useSplitPaneState, useSplitViewportEligible } from '../../store/splitPaneStore.ts';
 import { LOCAL_SERVER_ID, useServerProfilesStore, type ServerProfilesState } from '../../store/serverProfilesStore.ts';
 
 const selectActiveRemoteProfile = (st: ServerProfilesState) =>
   st.activeServerId === LOCAL_SERVER_ID ? null : (st.profiles.find((p) => p.id === st.activeServerId) ?? null);
 import { useResolvedSubagentStatuses, type ResolvedSubagentStatusEntry } from '../../store/subagentResolvedStatusStore.ts';
 import { useSidebarStoreSlices, type SidebarStoreSlices } from './useSidebarStoreSlices.ts';
-import type { ConnectionStatus, ConversationRecord, RegisteredPartnerRecord } from '../../types/index.ts';
+import type { ChatMessageRecord, ConnectionStatus, ConversationRecord, RegisteredPartnerRecord, ScopeKey } from '../../types/index.ts';
+import type { ConversationMultiSelectBinding } from './sidebarMultiSelectModel.ts';
 import { ConversationDeleteDialog, ConversationEmptyTrashDialog, ConversationRenameDialog, TrashConversationsDrawer } from './ConversationDialogs.tsx';
 import { ConfirmTrashRunningDialog, useGuardedTrashConversation, type ConfirmTrashRunningDialogProps } from '../chat/ConfirmTrashRunningDialog.tsx';
 import { AutomationTasksSection } from './AutomationTasksSection.tsx';
 import { GroupChatsSection } from './GroupChatsSection.tsx';
 import { PartnersRosterSection } from './PartnersRosterSection.tsx';
-import { PinnedConversationsSection, ProjectGroupsSection, renderConversationRows, type ConversationListProps } from './ProjectGroupSection.tsx';
+import { indexActiveTurnsByConversation, PinnedConversationsSection, ProjectGroupsSection, type ConversationListProps } from './ProjectGroupSection.tsx';
 import { RestoreBundledGroupsDialog } from './RestoreBundledGroupsDialog.tsx';
+import { SidebarBatchSelectionBar } from './SidebarBatchSelectionBar.tsx';
 import { SidebarFooterBar } from './SidebarFooterBar.tsx';
-import { requestOpenCommandPalette, SidebarTopNav } from './SidebarTopNav.tsx';
+import { ArchivedConversationsDrawer, buildSidebarMultiSelectInput, ExpandedSidebarTopNav, SidebarMultiSelectOverlays, SidebarResizeHandle } from './SidebarPaneChrome.tsx';
+import { useSidebarMultiSelect } from './useSidebarMultiSelect.ts';
 import type { SidebarPeekState } from './useSidebarPeek.ts';
 import { useSidebarConversationShortcuts } from './conversationRowActions.ts';
 import { useMobileNav } from './mobileNavContext.ts';
@@ -82,62 +86,42 @@ function SidebarHeader({ peekMode, onToggleSidebar, onClearHoverLock }: SidebarH
   );
 }
 
-function SidebarResizeHandle({ currentWidth }: { currentWidth: number }) {
-  const { t } = useTranslation('sidebar');
-  const [dragging, setDragging] = useState(false);
-
-  const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>): void => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = currentWidth;
-    setDragging(true);
-    const onMove = (ev: MouseEvent): void => daemonStore.setSidebarWidth(startWidth + (ev.clientX - startX));
-    const onUp = (): void => {
-      setDragging(false);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
-
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t('pane.resizeWidthAria')}
-      onMouseDown={handleMouseDown}
-      onDoubleClick={() => daemonStore.setSidebarWidth(SIDEBAR_WIDTH_DEFAULT)}
-      className={`mbot-sidebar-resizer${dragging ? ' mbot-sidebar-resizer--active' : ''}`}
-    />
-  );
+function computeRootScopeFingerprint(messages: readonly ChatMessageRecord[]): string {
+  const len = messages.length;
+  if (len === 0) return '0';
+  const last = messages[len - 1];
+  return `${len}|${messages[0].id}|${last.id}|${last.streamSeq}|${last.createdAt}|${last.content.length}`;
 }
 
-function ArchivedConversationsDrawer(props: ConversationListProps & { archivedConvs: readonly ConversationRecord[] }) {
-  const { t } = useTranslation('sidebar');
-  const [open, setOpen] = useState(false);
-  if (props.archivedConvs.length === 0) return null;
-
-  return (
-    <section className="mbot-roster-section mbot-archived-section" aria-label={t('pane.archivedSectionAria')}>
-      <button type="button" className="mbot-archived-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span className="mbot-archived-toggle__left">
-          {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-          <Archive size={12} aria-hidden="true" />
-          <span>{t('pane.archivedHeader', { count: props.archivedConvs.length })}</span>
-        </span>
-      </button>
-      {open ? renderConversationRows(props.archivedConvs, props) : null}
-    </section>
-  );
+function useGuardedRootMessages(messagesByScope: Record<ScopeKey, ChatMessageRecord[]>): Record<ScopeKey, ChatMessageRecord[]> {
+  const guardRef = useRef<{
+    raw: Record<ScopeKey, ChatMessageRecord[]> | null;
+    stable: Record<ScopeKey, ChatMessageRecord[]>;
+    fingerprints: Map<string, string>;
+  }>({ raw: null, stable: messagesByScope, fingerprints: new Map() });
+  const g = guardRef.current;
+  if (g.raw === messagesByScope) return g.stable;
+  g.raw = messagesByScope;
+  let rootCount = 0;
+  let changed = false;
+  for (const key in messagesByScope) {
+    if (!key.endsWith('::root')) continue;
+    rootCount += 1;
+    const fp = computeRootScopeFingerprint(messagesByScope[key]);
+    if (g.fingerprints.get(key) !== fp) changed = true;
+  }
+  if (!changed && rootCount === g.fingerprints.size) return g.stable;
+  g.fingerprints.clear();
+  for (const key in messagesByScope) {
+    if (key.endsWith('::root')) g.fingerprints.set(key, computeRootScopeFingerprint(messagesByScope[key]));
+  }
+  g.stable = messagesByScope;
+  return messagesByScope;
 }
 
 function useSidebarGroupState(
   s: SidebarStoreSlices,
+  rootMessages: Record<ScopeKey, ChatMessageRecord[]>,
   pinnedIds: ReadonlySet<string>,
   activeConvs: readonly ConversationRecord[],
   viewOptions: ReturnType<typeof useSidebarViewOptions>,
@@ -154,16 +138,19 @@ function useSidebarGroupState(
     () => deriveSidebarGroupChats({
       activeConvs, options: viewOptions, pinnedIds, groupSortBy, activeConversationId: s.activeConversationId,
       activeTurnsByScope: s.activeTurnsByScope, managedHarnessesByConv: s.managedHarnessesByConv,
-      permissionsByConv: s.permissionsByConv, messagesByScope: s.messagesByScope, lastReadSeqByConv: effectiveReadSeqByConv,
+      permissionsByConv: s.permissionsByConv, messagesByScope: rootMessages, lastReadSeqByConv: effectiveReadSeqByConv,
       resolvedStatuses,
     }),
-    [activeConvs, viewOptions, pinnedIds, groupSortBy, s.activeConversationId, s.activeTurnsByScope, s.managedHarnessesByConv, s.permissionsByConv, s.messagesByScope, effectiveReadSeqByConv, resolvedStatuses],
+    [activeConvs, viewOptions, pinnedIds, groupSortBy, s.activeConversationId, s.activeTurnsByScope, s.managedHarnessesByConv, s.permissionsByConv, rootMessages, effectiveReadSeqByConv, resolvedStatuses],
   );
   return { ...derived, groupChatsCollapsed, toggleGroupChatsCollapsed };
 }
 
 function useSidebarDerivedData(collapsedOverride?: boolean) {
   const s = useSidebarStoreSlices();
+  const rootMessages = useGuardedRootMessages(s.messagesByScope);
+  const splitState = useSplitPaneState();
+  const splitViewportEligible = useSplitViewportEligible();
   const resolvedStatuses = useResolvedSubagentStatuses();
   const isCollapsed = collapsedOverride ?? s.sidebarCollapsed;
   useEffect(() => {
@@ -171,38 +158,40 @@ function useSidebarDerivedData(collapsedOverride?: boolean) {
   }, [isCollapsed, s.sidebarWidth]);
 
   const effectiveReadSeqByConv = s.lastReadSeqByConv;
-
+  const activeTurnsByConv = useMemo(() => indexActiveTurnsByConversation(s.activeTurnsByScope), [s.activeTurnsByScope]);
   const pinnedSet = useMemo(() => new Set(s.pinnedConversationIds), [s.pinnedConversationIds]);
-  const sortedAll = useMemo(() => sortConversationsByMainActivity(s.conversations, s.messagesByScope), [s.conversations, s.messagesByScope]);
+  const sortedAll = useMemo(() => sortConversationsByMainActivity(s.conversations, rootMessages), [s.conversations, rootMessages]);
   const nonDedicatedConvs = useMemo(() => excludeDedicatedPartnerChats(sortedAll), [sortedAll]);
   const selectablePartners = useMemo(() => filterSelectablePartners(s.partners), [s.partners]);
   const filteredPartners = useMemo(() => filterPartnersByQuery(selectablePartners, s.sidebarSearchQuery), [selectablePartners, s.sidebarSearchQuery]);
-  const filteredConvs = useMemo(() => filterConversationsByQuery(nonDedicatedConvs, s.partners, s.messagesByScope, s.sidebarSearchQuery), [nonDedicatedConvs, s.partners, s.messagesByScope, s.sidebarSearchQuery]);
+  const filteredConvs = useMemo(() => filterConversationsByQuery(nonDedicatedConvs, s.partners, rootMessages, s.sidebarSearchQuery), [nonDedicatedConvs, s.partners, rootMessages, s.sidebarSearchQuery]);
   const { active: activeConvs, archived: archivedConvs, trashed: trashedConvs } = useMemo(() => partitionConversationsByLifecycle(filteredConvs), [filteredConvs]);
   const { primary: primaryActiveConvs, automation: automationConvs } = useMemo(() => partitionAutomationConversations(activeConvs), [activeConvs]);
   const viewOptions = useSidebarViewOptions();
-  const groupState = useSidebarGroupState(s, pinnedSet, primaryActiveConvs, viewOptions, effectiveReadSeqByConv, resolvedStatuses);
+  const groupState = useSidebarGroupState(s, rootMessages, pinnedSet, primaryActiveConvs, viewOptions, effectiveReadSeqByConv, resolvedStatuses);
   const { pinned, regular } = useMemo(() => partitionPinnedConversations(groupState.sessionConvs, s.pinnedConversationIds), [groupState.sessionConvs, s.pinnedConversationIds]);
-  const discoveredProjects = useMemo(() => discoverSidebarProjects(groupState.sessionConvs, s.messagesByScope), [groupState.sessionConvs, s.messagesByScope]);
+  const discoveredProjects = useMemo(() => discoverSidebarProjects(groupState.sessionConvs, rootMessages), [groupState.sessionConvs, rootMessages]);
   const conversationGroups = useMemo(() => filterSortAndGroupConversations({
-    conversations: regular, options: viewOptions, partners: s.partners, messagesByScope: s.messagesByScope,
+    conversations: regular, options: viewOptions, partners: s.partners, messagesByScope: rootMessages,
     activeTurnsByScope: s.activeTurnsByScope, managedHarnessesByConv: s.managedHarnessesByConv,
     permissionsByConv: s.permissionsByConv, effectiveReadSeqByConv, activeConversationId: s.activeConversationId,
     resolvedStatuses,
-  }), [regular, viewOptions, s.partners, s.messagesByScope, s.activeTurnsByScope, s.managedHarnessesByConv, s.permissionsByConv, effectiveReadSeqByConv, s.activeConversationId, resolvedStatuses]);
+  }), [regular, viewOptions, s.partners, rootMessages, s.activeTurnsByScope, s.managedHarnessesByConv, s.permissionsByConv, effectiveReadSeqByConv, s.activeConversationId, resolvedStatuses]);
 
   const markRead = useCallback((conversationId: string): void => {
     daemonStore.markConversationRead(conversationId);
   }, []);
 
-  return { s, pinnedSet, viewOptions, sortedAll, selectablePartners, filteredPartners, groupChats: groupState.groupChats, collapsedGroupAttention: groupState.attention, groupChatsCollapsed: groupState.groupChatsCollapsed, toggleGroupChatsCollapsed: groupState.toggleGroupChatsCollapsed, pinned, regular, discoveredProjects, conversationGroups, automationConvs, archivedConvs, trashedConvs, effectiveReadSeqByConv, resolvedStatuses, markRead };
+  return { s, rootMessages, activeTurnsByConv, splitState, splitViewportEligible, pinnedSet, viewOptions, sortedAll, selectablePartners, filteredPartners, groupChats: groupState.groupChats, collapsedGroupAttention: groupState.attention, groupChatsCollapsed: groupState.groupChatsCollapsed, toggleGroupChatsCollapsed: groupState.toggleGroupChatsCollapsed, pinned, regular, discoveredProjects, conversationGroups, automationConvs, archivedConvs, trashedConvs, effectiveReadSeqByConv, resolvedStatuses, markRead };
 }
 
 type SidebarDerivedData = ReturnType<typeof useSidebarDerivedData>;
+type SidebarMultiSelectController = ReturnType<typeof useSidebarMultiSelect>;
 
 interface ExpandedSidebarViewProps {
   className: string;
   data: SidebarDerivedData;
+  multiSelect: SidebarMultiSelectController;
   unimportedCount: number;
   searchOpenSignal: number;
   peekMode: boolean;
@@ -250,25 +239,23 @@ async function activatePartnerConversation(
   }
 }
 
-function buildConversationListProps(
-  data: SidebarDerivedData,
-  onSelect: (id: string) => void,
-  onRename: (conv: ConversationRecord) => void,
-  onTrash: (conv: ConversationRecord) => void,
-): ConversationListProps {
-  const { s, pinnedSet, viewOptions, discoveredProjects, effectiveReadSeqByConv, resolvedStatuses, markRead } = data;
-  return {
-    pinnedSet, searchQuery: s.sidebarSearchQuery, partners: s.partners,
-    messagesByScope: s.messagesByScope, activeTurnsByScope: s.activeTurnsByScope, managedHarnessesByConv: s.managedHarnessesByConv,
-    permissionsByConv: s.permissionsByConv, effectiveReadSeqByConv, activeNav: s.activeNav, activeConversationId: s.activeConversationId,
-    display: viewOptions.display, titleDisplay: viewOptions.titleDisplay, knownProjects: discoveredProjects,
-    resolvedStatuses,
-    onSelect, onMarkRead: markRead, onRename, onTrash,
-  };
+function useStableMultiSelectBinding(binding: ConversationMultiSelectBinding): ConversationMultiSelectBinding {
+  const ref = useRef(binding);
+  ref.current = binding;
+  return useMemo<ConversationMultiSelectBinding>(() => ({
+    active: binding.active,
+    selectedIds: binding.selectedIds,
+    hasTemporaryVisible: binding.hasTemporaryVisible,
+    handleRowClick: (e, id) => ref.current.handleRowClick(e, id),
+    handleRowContextMenu: (id, pt) => ref.current.handleRowContextMenu(id, pt),
+    enterMultiSelect: (id) => ref.current.enterMultiSelect(id),
+    selectAllTemporary: () => ref.current.selectAllTemporary(),
+  }), [binding.active, binding.selectedIds, binding.hasTemporaryVisible]);
 }
 
-function SidebarScrollRoster(props: {
+interface SidebarScrollRosterProps {
   data: SidebarDerivedData;
+  multiSelect: SidebarMultiSelectController;
   onSelectConversation: (id: string) => void;
   onActivatePartner: (p: RegisteredPartnerRecord) => void;
   onCreateGroup: () => void;
@@ -278,10 +265,22 @@ function SidebarScrollRoster(props: {
   onTrashConv: (conv: ConversationRecord) => void;
   onPermanentDeleteConv: (conv: ConversationRecord) => void;
   onEmptyTrash: () => void;
-}) {
+}
+
+function SidebarScrollRoster(props: SidebarScrollRosterProps) {
   const { t } = useTranslation('sidebar');
-  const { s, viewOptions, sortedAll, filteredPartners, groupChats, collapsedGroupAttention, groupChatsCollapsed, toggleGroupChatsCollapsed, pinned, discoveredProjects, conversationGroups, automationConvs, archivedConvs, trashedConvs, effectiveReadSeqByConv } = props.data;
-  const listProps = buildConversationListProps(props.data, props.onSelectConversation, props.onRenameConv, props.onTrashConv);
+  const { s, rootMessages, activeTurnsByConv, splitState, splitViewportEligible, pinnedSet, viewOptions, sortedAll, filteredPartners, groupChats, collapsedGroupAttention, groupChatsCollapsed, toggleGroupChatsCollapsed, pinned, discoveredProjects, conversationGroups, automationConvs, archivedConvs, trashedConvs, effectiveReadSeqByConv, resolvedStatuses, markRead } = props.data;
+  const { sectionCollapse } = props.multiSelect;
+  const stableMultiSelect = useStableMultiSelectBinding(props.multiSelect.rowBinding);
+  const listProps = useMemo<ConversationListProps>(() => ({
+    pinnedSet, searchQuery: s.sidebarSearchQuery, partners: s.partners,
+    messagesByScope: rootMessages, activeTurnsByScope: s.activeTurnsByScope, activeTurnsByConv,
+    managedHarnessesByConv: s.managedHarnessesByConv, permissionsByConv: s.permissionsByConv, effectiveReadSeqByConv,
+    activeNav: s.activeNav, activeConversationId: s.activeConversationId,
+    display: viewOptions.display, titleDisplay: viewOptions.titleDisplay, knownProjects: discoveredProjects,
+    resolvedStatuses, multiSelect: stableMultiSelect, splitState, splitViewportEligible,
+    onSelect: props.onSelectConversation, onMarkRead: markRead, onRename: props.onRenameConv, onTrash: props.onTrashConv,
+  }), [pinnedSet, s.sidebarSearchQuery, s.partners, rootMessages, s.activeTurnsByScope, activeTurnsByConv, s.managedHarnessesByConv, s.permissionsByConv, effectiveReadSeqByConv, s.activeNav, s.activeConversationId, viewOptions.display, viewOptions.titleDisplay, discoveredProjects, resolvedStatuses, stableMultiSelect, splitState, splitViewportEligible, props.onSelectConversation, markRead, props.onRenameConv, props.onTrashConv]);
   const showAutomation = viewOptions.originFilter === 'automation' || (viewOptions.originFilter === 'all' && viewOptions.showAutomationTasks);
 
   return (
@@ -290,10 +289,8 @@ function SidebarScrollRoster(props: {
         partners={filteredPartners} collapsed={s.partnersSectionCollapsed} sidebarWidth={s.sidebarWidth}
         searchQuery={s.sidebarSearchQuery} activeNav={s.activeNav} activeConversationId={s.activeConversationId}
         sortedConversations={sortedAll.filter((c) => !c.trashedAt)} activeTurnsByScope={s.activeTurnsByScope}
-        permissionsByConv={s.permissionsByConv} messagesByScope={s.messagesByScope}
-        effectiveReadSeqByConv={effectiveReadSeqByConv}
-        onToggleCollapsed={(c) => daemonStore.setPartnersSectionCollapsed(c)}
-        onActivatePartner={props.onActivatePartner}
+        permissionsByConv={s.permissionsByConv} messagesByScope={rootMessages} effectiveReadSeqByConv={effectiveReadSeqByConv}
+        onToggleCollapsed={(c) => daemonStore.setPartnersSectionCollapsed(c)} onActivatePartner={props.onActivatePartner}
       />
       <GroupChatsSection
         {...listProps} groupChats={groupChats} collapsed={groupChatsCollapsed} filterStatus={viewOptions.filterStatus}
@@ -303,32 +300,18 @@ function SidebarScrollRoster(props: {
       <ProjectGroupsSection
         {...listProps} groups={conversationGroups} hasPinnedAbove={pinned.length > 0} hasGroupChatsAbove={groupChats.length > 0}
         viewOptions={viewOptions} discoveredProjects={discoveredProjects} onNewInProject={props.onNewInProject}
+        collapsedMap={sectionCollapse.projectCollapsedMap} onToggleGroupCollapse={sectionCollapse.onToggleProjectCollapse}
       />
-      <AutomationTasksSection {...listProps} automationConvs={automationConvs} visible={showAutomation} forceExpanded={viewOptions.originFilter === 'automation'} />
-      {viewOptions.display.showArchived ? <ArchivedConversationsDrawer {...listProps} archivedConvs={archivedConvs} /> : null}
+      <AutomationTasksSection
+        {...listProps} automationConvs={automationConvs} visible={showAutomation} forceExpanded={viewOptions.originFilter === 'automation'}
+        collapsed={sectionCollapse.automationCollapsed} onToggleCollapsed={sectionCollapse.onToggleAutomationCollapsed}
+      />
+      {viewOptions.display.showArchived ? <ArchivedConversationsDrawer {...listProps} archivedConvs={archivedConvs} open={sectionCollapse.archivedOpen} onToggleOpen={sectionCollapse.onToggleArchivedOpen} /> : null}
       <TrashConversationsDrawer
         trashedConvs={trashedConvs} activeConversationId={s.activeNav === 'chat' ? s.activeConversationId : null}
         onSelect={props.onSelectConversation} onPermanentDelete={props.onPermanentDeleteConv} onEmptyTrash={props.onEmptyTrash}
       />
     </div>
-  );
-}
-
-function ExpandedSidebarTopNav({ s, unimportedCount, searchOpenSignal, closeIfMobile, onClosePeek }: { s: SidebarDerivedData['s']; unimportedCount: number; searchOpenSignal: number; closeIfMobile: () => void; onClosePeek?: () => void }) {
-  return (
-    <SidebarTopNav
-      activeNav={s.activeNav} activeConversationId={s.activeConversationId} searchQuery={s.sidebarSearchQuery}
-      unimportedCount={unimportedCount} shortcuts={s.sidebarShortcuts} searchOpenSignal={searchOpenSignal}
-      onNewCollaboration={() => { daemonStore.openNewCollaborationHome(); closeIfMobile(); }}
-      onOpenCommandPalette={() => {
-        closeIfMobile();
-        onClosePeek?.();
-        requestOpenCommandPalette();
-      }}
-      onSearchQueryChange={(q) => daemonStore.setSidebarSearchQuery(q)}
-      onOpenImportModal={() => { daemonStore.setImportModalOpen(true); closeIfMobile(); }}
-      onSelectNav={(tab) => { daemonStore.setActiveNav(tab); closeIfMobile(); }}
-    />
   );
 }
 
@@ -354,8 +337,17 @@ function ExpandedSidebarView(props: ExpandedSidebarViewProps) {
     >
       <SidebarHeader peekMode={props.peekMode} onToggleSidebar={props.onToggleSidebar} onClearHoverLock={props.onClearHoverLock} />
       <ExpandedSidebarTopNav s={s} unimportedCount={props.unimportedCount} searchOpenSignal={props.searchOpenSignal} closeIfMobile={closeIfMobile} onClosePeek={props.onClosePeek} />
+      <SidebarBatchSelectionBar
+        selectedCount={props.multiSelect.selectedCount}
+        archiveMode={props.multiSelect.archiveResolution.mode}
+        archiveTargetCount={props.multiSelect.archiveResolution.targets.length}
+        busy={props.multiSelect.batchBusy}
+        onArchive={() => void props.multiSelect.runBatchArchive()}
+        onTrash={props.multiSelect.requestBatchTrash}
+        onCancel={props.multiSelect.clearSelection}
+      />
       <SidebarScrollRoster
-        data={props.data} onSelectConversation={props.onSelectConversation} onActivatePartner={props.onActivatePartner}
+        data={props.data} multiSelect={props.multiSelect} onSelectConversation={props.onSelectConversation} onActivatePartner={props.onActivatePartner}
         onCreateGroup={() => { daemonStore.openNewCollaborationHome(); closeIfMobile(); }}
         onRestoreBundledGroups={() => { props.onRestoreBundledGroups(); closeIfMobile(); }}
         onNewInProject={(cwd) => { daemonStore.openNewCollaborationHome(cwd); closeIfMobile(); }}
@@ -377,13 +369,14 @@ function SidebarModalOverlays({
   deletingConv, onCloseDelete,
   emptyTrashOpen, trashedCount, onCloseEmptyTrash,
   restoreGroupsOpen, onCloseRestoreGroups,
-  trashDialogProps,
+  trashDialogProps, multiSelect,
 }: {
   renamingConv: ConversationRecord | null; onCloseRename: () => void;
   deletingConv: ConversationRecord | null; onCloseDelete: () => void;
   emptyTrashOpen: boolean; trashedCount: number; onCloseEmptyTrash: () => void;
   restoreGroupsOpen: boolean; onCloseRestoreGroups: () => void;
   trashDialogProps: ConfirmTrashRunningDialogProps;
+  multiSelect: SidebarMultiSelectController;
 }) {
   return (
     <>
@@ -392,6 +385,7 @@ function SidebarModalOverlays({
       <ConversationEmptyTrashDialog open={emptyTrashOpen} trashedCount={trashedCount} onClose={onCloseEmptyTrash} />
       <RestoreBundledGroupsDialog open={restoreGroupsOpen} onClose={onCloseRestoreGroups} />
       <ConfirmTrashRunningDialog {...trashDialogProps} />
+      <SidebarMultiSelectOverlays multiSelect={multiSelect} />
     </>
   );
 }
@@ -404,11 +398,11 @@ function useSidebarNavActions(
 ) {
   const { s, sortedAll } = data;
   const selectConv = useCallback((id: string): void => {
-    if (s.activeNav !== 'chat') daemonStore.setActiveNav('chat');
-    void daemonStore.selectConversation(id);
+    if (daemonStore.getState().activeNav !== 'chat') daemonStore.setActiveNav('chat');
+    void splitPaneStore.selectConversationRespectingSplit(id);
     if (isMobile) closeMobileSidebar();
     else onClosePeek?.();
-  }, [s.activeNav, isMobile, closeMobileSidebar, onClosePeek]);
+  }, [isMobile, closeMobileSidebar, onClosePeek]);
   const toggleSettings = useCallback((): void => {
     if (s.activeNav === 'settings') daemonStore.closeSettings();
     else daemonStore.openSettings();
@@ -461,6 +455,7 @@ export function SidebarPane(props: SidebarPaneProps) {
   } = useSidebarModalState();
   const activeShortcutConv = s.activeNav === 'chat' ? (s.conversations.find((c) => c.id === s.activeConversationId) ?? null) : null;
   useSidebarConversationShortcuts(activeShortcutConv, showToast, trashGuard.requestTrash);
+  const multiSelect = useSidebarMultiSelect(buildSidebarMultiSelectInput(data));
 
   const peekMode = (effectiveCollapsed ?? s.sidebarCollapsed) && !isMobile;
   const { selectConv, toggleSettings, activatePartner } = useSidebarNavActions(data, isMobile, closeMobileSidebar, onClosePeek);
@@ -471,7 +466,7 @@ export function SidebarPane(props: SidebarPaneProps) {
   return (
     <>
       <ExpandedSidebarView
-        data={data} unimportedCount={countUnimportedCandidates(s.importScan)}
+        data={data} multiSelect={multiSelect} unimportedCount={countUnimportedCandidates(s.importScan)}
         onOpenRuntimeSettings={openRuntimeSettings} onToggleSettings={toggleSettings}
         onSelectConversation={selectConv} onActivatePartner={activatePartner}
         className={className} searchOpenSignal={0}
@@ -486,7 +481,7 @@ export function SidebarPane(props: SidebarPaneProps) {
         deletingConv={deletingConv} onCloseDelete={() => setDeletingConv(null)}
         emptyTrashOpen={emptyTrashOpen} trashedCount={data.trashedConvs.length} onCloseEmptyTrash={() => setEmptyTrashOpen(false)}
         restoreGroupsOpen={restoreGroupsOpen} onCloseRestoreGroups={() => setRestoreGroupsOpen(false)}
-        trashDialogProps={trashGuard.dialogProps}
+        trashDialogProps={trashGuard.dialogProps} multiSelect={multiSelect}
       />
     </>
   );

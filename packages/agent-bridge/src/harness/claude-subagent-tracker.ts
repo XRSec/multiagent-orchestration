@@ -102,10 +102,18 @@ function toChildCall(call: NormalizedToolCall, subagent?: SubagentTrajectory): S
     kind: call.kind,
     ...(call.serverName ? { serverName: call.serverName } : {}),
     toolName: call.toolName,
+    ...(call.summary ? { summary: call.summary } : {}),
     arguments: call.arguments,
     status: call.status,
     ...(subagent ? { subagent } : {}),
   };
+}
+
+function enrichSubagentSeed(target: SubagentTrajectory, incoming: SubagentTrajectory): void {
+  if (incoming.subagentType && incoming.subagentType !== 'subagent') target.subagentType = incoming.subagentType;
+  if (incoming.description) target.description = incoming.description;
+  if (incoming.prompt) target.prompt = incoming.prompt;
+  if (incoming.model) target.model = incoming.model;
 }
 
 export class ClaudeSubagentTracker {
@@ -121,7 +129,13 @@ export class ClaudeSubagentTracker {
   }
 
   onRootToolCall(call: NormalizedToolCall, now: string): NormalizedToolCall {
+    const existing = this.#rootCalls.get(call.toolCallId);
     const seed = detectSubagentSeed(call.toolName, call.arguments, now, 1);
+    if (existing) {
+      if (Object.keys(call.arguments).length > 0) existing.arguments = call.arguments;
+      if (existing.subagent && seed) enrichSubagentSeed(existing.subagent, seed);
+      return cloneRootCall(existing);
+    }
     if (!seed) return call;
     const tracked: NormalizedToolCall = { ...call, subagent: seed };
     this.#rootCalls.set(call.toolCallId, tracked);
@@ -143,13 +157,21 @@ export class ClaudeSubagentTracker {
     return cloneRootCall(root);
   }
 
-  handleChildStreamEvent(parentToolUseId: string, frame: Record<string, unknown>): NormalizedToolCall | undefined {
+  handleChildStreamEvent(parentToolUseId: string, frame: Record<string, unknown>, now = new Date().toISOString()): NormalizedToolCall | undefined {
     const node = this.#resolveNode(parentToolUseId);
     const event = asRecord(frame.event);
     if (!node || !event) return undefined;
     if (event.type === 'message_start') {
       node.streamedText = false;
       node.streamedThinking = false;
+      return undefined;
+    }
+    if (event.type === 'content_block_start') {
+      const block = asRecord(event.content_block);
+      if (block?.type === 'tool_use' && readString(block.id) && readString(block.name)) {
+        this.#upsertChildToolCall(node, block, now);
+        return this.#snapshotAnchor(node.anchorToolCallId);
+      }
       return undefined;
     }
     if (event.type !== 'content_block_delta') return undefined;
@@ -165,6 +187,15 @@ export class ClaudeSubagentTracker {
       return this.#snapshotAnchor(node.anchorToolCallId);
     }
     return undefined;
+  }
+
+  handleChildToolProgress(parentToolUseId: string, frame: Record<string, unknown>, now: string): NormalizedToolCall | undefined {
+    const node = this.#resolveNode(parentToolUseId);
+    const toolUseId = readString(frame.tool_use_id);
+    const toolName = readString(frame.tool_name);
+    if (!node || !toolUseId || !toolName || node.childCalls.has(toolUseId)) return undefined;
+    this.#upsertChildToolCall(node, { id: toolUseId, name: toolName, input: {} }, now);
+    return this.#snapshotAnchor(node.anchorToolCallId);
   }
 
   handleChildAssistant(
@@ -235,19 +266,34 @@ export class ClaudeSubagentTracker {
         flags.mutated = true;
       }
     } else if (block.type === 'tool_use') {
-      const built = buildClaudeToolCall(block, this.#allowedServerNames);
-      const nestedSeed =
-        node.depth < MAX_SUBAGENT_DEPTH
-          ? detectSubagentSeed(built.toolName, built.arguments, now, node.depth + 1, node.toolCallId)
-          : undefined;
-      const child = toChildCall(built, nestedSeed);
-      node.subagent.toolCalls ??= [];
-      node.subagent.toolCalls.push(child);
-      node.childCalls.set(child.toolCallId, child);
-      this.#childToOwner.set(child.toolCallId, node);
-      if (nestedSeed) this.#registerNode(child.toolCallId, node.anchorToolCallId, nestedSeed, node.depth + 1);
+      this.#upsertChildToolCall(node, block, now);
       flags.mutated = true;
     }
+  }
+
+  #upsertChildToolCall(node: TrackedClaudeNode, block: Record<string, unknown>, now: string): void {
+    const built = buildClaudeToolCall(block, this.#allowedServerNames);
+    const nestedSeed =
+      node.depth < MAX_SUBAGENT_DEPTH
+        ? detectSubagentSeed(built.toolName, built.arguments, now, node.depth + 1, node.toolCallId)
+        : undefined;
+    const existing = node.childCalls.get(built.toolCallId);
+    if (existing) {
+      if (built.summary) existing.summary = built.summary;
+      if (Object.keys(built.arguments).length > 0) existing.arguments = built.arguments;
+      if (existing.subagent && nestedSeed) enrichSubagentSeed(existing.subagent, nestedSeed);
+      else if (!existing.subagent && nestedSeed) {
+        existing.subagent = nestedSeed;
+        this.#registerNode(existing.toolCallId, node.anchorToolCallId, nestedSeed, node.depth + 1);
+      }
+      return;
+    }
+    const child = toChildCall(built, nestedSeed);
+    node.subagent.toolCalls ??= [];
+    node.subagent.toolCalls.push(child);
+    node.childCalls.set(child.toolCallId, child);
+    this.#childToOwner.set(child.toolCallId, node);
+    if (nestedSeed) this.#registerNode(child.toolCallId, node.anchorToolCallId, nestedSeed, node.depth + 1);
   }
 
   #registerNode(toolCallId: string, anchorToolCallId: string, subagent: SubagentTrajectory, depth: number): TrackedClaudeNode {
@@ -262,6 +308,29 @@ export class ClaudeSubagentTracker {
     };
     this.#nodes.set(toolCallId, created);
     return created;
+  }
+
+  finalizeAllRunning(status: 'completed' | 'failed', now: string): NormalizedToolCall[] {
+    const anchors = new Set<string>();
+    for (const node of this.#nodes.values()) {
+      if (node.subagent.status !== 'running') continue;
+      node.subagent.status = status;
+      node.subagent.completedAt = now;
+      const durationMs = computeSubagentDurationMs(node.subagent.startedAt, now);
+      if (durationMs !== undefined) node.subagent.durationMs = durationMs;
+      if (!node.subagent.finalOutput && node.subagent.textBuffer) {
+        node.subagent.finalOutput = truncateSubagentText(node.subagent.textBuffer);
+      }
+      const root = this.#rootCalls.get(node.anchorToolCallId);
+      if (root && node.anchorToolCallId === node.toolCallId && root.status === 'running') root.status = status;
+      anchors.add(node.anchorToolCallId);
+    }
+    const updates: NormalizedToolCall[] = [];
+    for (const anchorId of anchors) {
+      const snap = this.#snapshotAnchor(anchorId);
+      if (snap) updates.push(snap);
+    }
+    return updates;
   }
 
   #resolveNode(parentToolUseId: string): TrackedClaudeNode | undefined {

@@ -1,0 +1,163 @@
+/**
+ * Purpose: Scoped tokenized styles for T3-Code-style drag-to-split ghost pill, drop-zone overlay, and draggable pane headers.
+ * Context: Consumes tokens.css custom properties exclusively with zero backdrop-filter blur.
+ * Exports/Usage: Imported by SplitDropOverlay.tsx and SplitPaneHeader.tsx.
+ * Prerequisites: ../../styles/tokens.css.
+ */
+
+.mbot-split-pane__header--draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+.mbot-split-pane__header--dragging {
+  cursor: grabbing;
+  opacity: 0.55;
+}
+
+.mbot-split-drag-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: var(--z-tooltip);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 48%, var(--border-strong));
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-menu);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.mbot-split-drag-ghost__icon {
+  color: var(--focus-ring);
+  flex-shrink: 0;
+}
+
+.mbot-split-drag-ghost__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.mbot-split-drop-overlay {
+  pointer-events: none;
+  z-index: var(--z-float);
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.mbot-split-drop-overlay--contained {
+  position: absolute;
+  inset: 0;
+}
+
+.mbot-split-drop-overlay--fixed {
+  position: fixed;
+}
+
+.mbot-split-drop-zone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-card);
+  border: 1.5px dashed color-mix(in srgb, var(--border-strong) 72%, transparent);
+  background-color: color-mix(in srgb, var(--bg-surface) 32%, transparent);
+  transition:
+    background-color var(--motion-instant) var(--motion-ease-out),
+    border-color var(--motion-instant) var(--motion-ease-out),
+    opacity var(--motion-instant) var(--motion-ease-out);
+}
+
+.mbot-split-drop-overlay--idle .mbot-split-drop-zone {
+  border-color: color-mix(in srgb, var(--focus-ring) 32%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--bg-surface) 22%, transparent);
+}
+
+.mbot-split-drop-zone--active {
+  border: 2px solid var(--focus-ring);
+  background-color: color-mix(in srgb, var(--focus-ring) 14%, var(--bg-elevated) 28%);
+}
+
+.mbot-split-drop-zone--dim {
+  opacity: 0.45;
+}
+
+.mbot-split-drop-pill {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  max-width: 240px;
+  padding: 8px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 42%, var(--border-subtle));
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-menu);
+  text-align: center;
+}
+
+.mbot-split-drop-pill--muted {
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.mbot-split-drop-pill--center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.mbot-split-drop-pill__header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: var(--focus-ring);
+}
+
+.mbot-split-drop-pill--muted .mbot-split-drop-pill__header {
+  color: var(--text-secondary);
+}
+
+.mbot-split-drop-pill__slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-keycap);
+  background-color: var(--status-info-soft);
+  color: var(--status-info);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+}
+
+.mbot-split-drop-pill__title {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}

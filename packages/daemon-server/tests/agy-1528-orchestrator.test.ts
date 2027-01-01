@@ -300,10 +300,10 @@ describe('AGY CLI 1.5.28 Wave 2 orchestrator wiring', () => {
     assert.equal(userMsg2Fork.forkStrategy, 'native-turn');
     assert.equal(rig.forkRequests[2]?.forkAtMessageId, 'acp_msg_1');
 
-    // 2c) Multi-member group falls back to epoch-handoff
+    // 2c) Group conversations cannot be forked (must reject with 400 GROUP_FORK_UNSUPPORTED)
     const groupConv = await service.createConversation({
       kind: 'group',
-      title: 'Group Fallback',
+      title: 'Group Reject Fork',
       cwd: sb.workspaceDir,
       members: [
         { partnerId: 'coder', role: 'lead', harness: 'agy' },
@@ -319,9 +319,29 @@ describe('AGY CLI 1.5.28 Wave 2 orchestrator wiring', () => {
         content: 'group reply',
         meta: { acpMessageId: 'acp_g_1' },
       }).message;
-      const gFork = await service.forkConversation(groupConv.id, { targetMessageId: gMsg.id });
-      assert.equal(gFork.forkStrategy, 'epoch-handoff');
+      await assert.rejects(
+        () => service.forkConversation(groupConv.id, { targetMessageId: gMsg.id }),
+        (err: unknown) => (err as { code?: string; status?: number })?.code === 'GROUP_FORK_UNSUPPORTED' && (err as { status?: number })?.status === 400,
+      );
     }
+
+    // 2d) Forking a dedicated partner DM clears dedicatedPartnerId so the forked branch is a normal deletable DM
+    const dedicatedDm = await service.createConversation({
+      kind: 'dm',
+      title: 'Dedicated Coder',
+      cwd: sb.workspaceDir,
+      dedicatedPartnerId: 'coder',
+      members: [{ partnerId: 'coder', role: 'lead', harness: 'agy' }],
+    });
+    const dedicatedMsg = service.store.appendMessage({
+      streamSeq: 1,
+      conversationId: dedicatedDm.id,
+      senderKind: 'partner',
+      senderId: 'coder',
+      content: 'hello',
+    }).message;
+    const dedicatedFork = await service.forkConversation(dedicatedDm.id, { targetMessageId: dedicatedMsg.id });
+    assert.equal(dedicatedFork.conversation.dedicatedPartnerId, null);
 
     // 3) Cold persisted fork (no live pooled session on source)
     await service.sessionPool.closeConversationSessions(conv.id);

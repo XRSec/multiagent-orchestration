@@ -223,7 +223,10 @@ describe('ClaudeCodeHarnessAdapter & ClaudeStreamTransport', () => {
     assert.equal(agyArtifact.snapshot.soulSha256, claudeArtifact.snapshot.soulSha256);
     assert.deepEqual(agyArtifact.snapshot.allowedNativeTools, ['read_file', 'grep_search', 'find_by_name']);
     assert.deepEqual(claudeArtifact.snapshot.allowedNativeTools, ['Read', 'Grep', 'Glob', 'Skill']);
-    assert.equal(agyArtifact.subagentSpec.systemPrompt, claudeArtifact.subagentSpec.systemPrompt);
+    const stripGuidance = (text: string) =>
+      text.replace(/\n\n<harness_execution_guidance harness="[^"]+">[\s\S]*?<\/harness_execution_guidance>/g, '');
+    assert.equal(agyArtifact.subagentSpec.systemPrompt, stripGuidance(claudeArtifact.subagentSpec.systemPrompt));
+    assert.match(claudeArtifact.subagentSpec.systemPrompt, /<harness_execution_guidance harness="claude-code">/);
     assert.equal(
       claudeArtifact.compiledPluginDir,
       path.join(workspaceRoot, '.bridge', 'compiled-partners', 'claude-plugins', 'research-auditor'),

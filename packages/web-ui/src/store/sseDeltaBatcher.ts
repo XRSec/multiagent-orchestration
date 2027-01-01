@@ -41,10 +41,44 @@ interface BatcherRuntime {
   hidden: boolean;
 }
 
+export const MAX_HIDDEN_PENDING_DELTAS = 256;
+
 export function isBatchableDeltaEnvelope(envelope: DaemonStreamEnvelope): boolean {
   if (envelope.payload.type !== 'turn_event') return false;
   const kind = envelope.payload.event.kind;
   return kind === 'text_delta' || kind === 'thinking_delta';
+}
+
+function canCoalesceDeltaEnvelopes(a: DaemonStreamEnvelope, b: DaemonStreamEnvelope): boolean {
+  if (a.payload.type !== 'turn_event' || b.payload.type !== 'turn_event') return false;
+  if (a.conversationId !== b.conversationId || (a.threadId ?? null) !== (b.threadId ?? null)) return false;
+  if (a.payload.daemonSessionId !== b.payload.daemonSessionId) return false;
+  const ea = a.payload.event;
+  const eb = b.payload.event;
+  return ea.turnId === eb.turnId && ea.partnerId === eb.partnerId && ea.kind === eb.kind;
+}
+
+function mergeDeltaEnvelopes(a: DaemonStreamEnvelope, b: DaemonStreamEnvelope): DaemonStreamEnvelope {
+  if (a.payload.type !== 'turn_event' || b.payload.type !== 'turn_event') return b;
+  const ea = a.payload.event as { kind: 'text_delta' | 'thinking_delta'; delta: string };
+  const eb = b.payload.event as { kind: 'text_delta' | 'thinking_delta'; delta: string };
+  return {
+    ...b,
+    payload: {
+      ...b.payload,
+      event: { ...b.payload.event, delta: `${ea.delta}${eb.delta}` } as DaemonStreamEnvelope['payload'] extends { type: 'turn_event' } ? DaemonStreamEnvelope['payload']['event'] : never,
+    },
+  };
+}
+
+function coalescePendingDeltas(pending: readonly DaemonStreamEnvelope[]): DaemonStreamEnvelope[] {
+  const out: DaemonStreamEnvelope[] = [];
+  for (const env of pending) {
+    const prev = out.length > 0 ? out[out.length - 1] : null;
+    if (prev && canCoalesceDeltaEnvelopes(prev, env)) out[out.length - 1] = mergeDeltaEnvelopes(prev, env);
+    else out.push(env);
+  }
+  return out;
 }
 
 function resolveFrameScheduler(options?: DeltaBatcherOptions): {
@@ -106,6 +140,10 @@ function enqueueBatcherEnvelope(rt: BatcherRuntime, envelope: DaemonStreamEnvelo
     flushBatcher(rt);
     rt.onFlush([envelope]);
     return;
+  }
+  if (rt.hidden && rt.pending.length >= MAX_HIDDEN_PENDING_DELTAS) {
+    rt.pending = coalescePendingDeltas(rt.pending);
+    if (rt.pending.length >= MAX_HIDDEN_PENDING_DELTAS) flushBatcher(rt);
   }
   rt.pending.push(envelope);
   if (!rt.hidden && rt.frameHandle === null) {

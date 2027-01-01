@@ -41,7 +41,7 @@ const TOKEN_CLASS_MAP: Record<CodeToken['kind'], string> = {
   plain: '',
 };
 
-const MAX_HIGHLIGHTED_LINES = 4000;
+export const MAX_HIGHLIGHTED_LINES = 1200;
 
 function renderHighlightedSegment(text: string, queryLower: string, keyPrefix: string): ReactNode {
   if (!queryLower) return text;

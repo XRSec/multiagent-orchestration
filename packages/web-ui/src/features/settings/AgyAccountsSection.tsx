@@ -17,6 +17,7 @@ import type {
   UpdateAgyAllocationsInput,
 } from '../../types/index.ts';
 import { AgyAccountCard } from './AgyAccountCard.tsx';
+import { AgyAccountFilteredEmpty, AgyAccountListControls, useAgyAccountListFilter } from './AgyAccountListControls.tsx';
 import { AgyHeadlessLoginBox } from './AgyHeadlessLoginBox.tsx';
 import { AgyModelAllocationMatrix } from './AgyModelAllocationMatrix.tsx';
 import {
@@ -332,13 +333,14 @@ function AgyPoolHeader({
   );
 }
 
-function AgyPoolAccountsBody({
-  accounts, loading, busyAccountIds, refreshingIds, onRenameLabel, onTogglePause, onRefreshUsage, onLogout, onDelete, onSetDefault, onMoveAccount,
-}: {
+interface AgyPoolAccountsBodyProps {
   readonly accounts: readonly AntigravityAccountSummary[];
+  readonly visibleAccounts: readonly AntigravityAccountSummary[];
   readonly loading: boolean;
+  readonly reorderDisabled: boolean;
   readonly busyAccountIds: ReadonlySet<string>;
   readonly refreshingIds: readonly string[];
+  readonly onResetFilters: () => void;
   readonly onRenameLabel: (account: AntigravityAccountSummary, label: string) => void;
   readonly onTogglePause: (account: AntigravityAccountSummary) => void;
   readonly onRefreshUsage: (account: AntigravityAccountSummary) => void;
@@ -346,29 +348,22 @@ function AgyPoolAccountsBody({
   readonly onDelete: (account: AntigravityAccountSummary) => void;
   readonly onSetDefault: (account: AntigravityAccountSummary) => void;
   readonly onMoveAccount: (accounts: readonly AntigravityAccountSummary[], account: AntigravityAccountSummary, delta: -1 | 1) => void;
-}) {
+}
+
+function AgyPoolAccountsBody(p: AgyPoolAccountsBodyProps) {
   const { t } = useTranslation('providers');
-  if (accounts.length === 0) {
-    return <div className="mbot-agy-pool__empty">{loading ? t('agy.pool.loadingPool') : t('agy.pool.emptyPool')}</div>;
-  }
+  if (p.accounts.length === 0) return <div className="mbot-agy-pool__empty">{p.loading ? t('agy.pool.loadingPool') : t('agy.pool.emptyPool')}</div>;
+  if (p.visibleAccounts.length === 0) return <AgyAccountFilteredEmpty onReset={p.onResetFilters} />;
   return (
     <div className="mbot-agy-pool__list" role="list" aria-label={t('agy.pool.accountsListAria')}>
-      {accounts.map((account, index) => (
+      {p.visibleAccounts.map((account, index) => (
         <AgyAccountCard
-          key={account.id}
-          account={account}
-          index={index}
-          total={accounts.length}
-          busy={busyAccountIds.has(account.id)}
-          refreshing={refreshingIds.includes(account.id)}
-          onMoveUp={(acc) => onMoveAccount(accounts, acc, -1)}
-          onMoveDown={(acc) => onMoveAccount(accounts, acc, 1)}
-          onSetDefault={onSetDefault}
-          onRenameLabel={onRenameLabel}
-          onTogglePause={onTogglePause}
-          onRefreshUsage={onRefreshUsage}
-          onLogout={onLogout}
-          onDelete={onDelete}
+          key={account.id} account={account} index={index} total={p.visibleAccounts.length}
+          reorderDisabled={p.reorderDisabled} busy={p.busyAccountIds.has(account.id)} refreshing={p.refreshingIds.includes(account.id)}
+          onMoveUp={(acc) => { if (!p.reorderDisabled) p.onMoveAccount(p.accounts, acc, -1); }}
+          onMoveDown={(acc) => { if (!p.reorderDisabled) p.onMoveAccount(p.accounts, acc, 1); }}
+          onSetDefault={p.onSetDefault} onRenameLabel={p.onRenameLabel} onTogglePause={p.onTogglePause}
+          onRefreshUsage={p.onRefreshUsage} onLogout={p.onLogout} onDelete={p.onDelete}
         />
       ))}
     </div>
@@ -411,15 +406,14 @@ export function AgyAccountsSection() {
   const browserLoginError = useDaemonStore((s) => s.agyBrowserLoginError);
   const headlessLogin = useDaemonStore((s) => s.agyHeadlessLogin);
   const ctrl = useAgyPoolSectionController();
+  const listFilter = useAgyAccountListFilter(accounts);
   const headlessVisible = ctrl.headlessOpen || Boolean(headlessLogin?.running);
   const anyBusy = ctrl.importingLocal || browserLoginRunning;
 
   return (
     <section className="mbot-agy-pool" aria-label={t('agy.pool.title')}>
       <AgyPoolHeader accountCount={accounts.length} strategy={strategy} onStrategyChange={ctrl.handleStrategyChange} />
-      {strategy === 'model-weighted' ? (
-        <div className="mbot-agy-pool__strategy-hint">{t('agy.pool.modelWeightedHint')}</div>
-      ) : null}
+      {strategy === 'model-weighted' ? <div className="mbot-agy-pool__strategy-hint">{t('agy.pool.modelWeightedHint')}</div> : null}
       <PoolActionToolbar
         browserLoginRunning={browserLoginRunning} headlessOpen={headlessVisible} importingLocal={ctrl.importingLocal}
         pasteOpen={ctrl.pasteOpen} anyBusy={anyBusy} onBrowserLogin={ctrl.handleBrowserLogin}
@@ -436,10 +430,14 @@ export function AgyAccountsSection() {
       />
       <AgyPoolFeedbackBanner browserLoginError={browserLoginError} feedback={ctrl.feedback} />
       {accounts.length > 0 ? (
-        <AgyModelAllocationMatrix accounts={accounts} strategy={strategy} busy={anyBusy} onSave={(payload) => saveAgyAllocationsAction(payload, ctrl.setFeedback)} />
+        <>
+          <AgyModelAllocationMatrix accounts={accounts} strategy={strategy} busy={anyBusy} onSave={(payload) => saveAgyAllocationsAction(payload, ctrl.setFeedback)} />
+          <AgyAccountListControls state={listFilter.filterState} totalCount={accounts.length} visibleCount={listFilter.visibleAccounts.length} onChangeState={listFilter.setFilterState} onReset={listFilter.resetFilters} />
+        </>
       ) : null}
       <AgyPoolAccountsBody
-        accounts={accounts} loading={loading} busyAccountIds={ctrl.busyAccountIds} refreshingIds={refreshingIds}
+        accounts={accounts} visibleAccounts={listFilter.visibleAccounts} loading={loading} reorderDisabled={listFilter.reorderDisabled}
+        busyAccountIds={ctrl.busyAccountIds} refreshingIds={refreshingIds} onResetFilters={listFilter.resetFilters}
         onRenameLabel={ctrl.handleRenameLabel} onTogglePause={ctrl.handleTogglePause} onRefreshUsage={ctrl.handleRefreshUsage}
         onLogout={ctrl.handleLogout} onDelete={ctrl.handleDelete} onSetDefault={ctrl.handleSetDefault} onMoveAccount={ctrl.handleMoveAccount}
       />

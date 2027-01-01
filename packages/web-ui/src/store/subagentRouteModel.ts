@@ -7,10 +7,10 @@
 import { i18n } from '../i18n/index.ts';
 import {
   extractHistoricalTrajectory, type ActivePartnerTurn, type ChatMessageRecord,
-  type ConversationCompanionSnapshot, type HarnessId, type ManagedHarnessRunRecord,
+  type ConversationCompanionSnapshot, type ConversationRecord, type HarnessId, type ManagedHarnessRunRecord,
   type NormalizedToolCall, type SubagentChildToolCall, type SubagentPaneEntry, type SubagentTrajectory,
 } from '../types/index.ts';
-import { isCompanionAvailable } from '../api/companionClient.ts';
+import { shouldIncludeCompanion } from '../api/companionClient.ts';
 import { describeSubagentCall, isDefineSubagentCall, isSubagentToolCall } from '../features/chat/trajectoryModel.ts';
 import { buildCompanionSubagentNode, extractManagedRunIdFromToolCall } from '../features/sidebar/sidebarSubagentTree.ts';
 import { buildManagedHarnessPaneEntry } from './daemonStoreManagedHarness.ts';
@@ -57,6 +57,7 @@ export interface CollectSubagentRouteOptionsParams {
   managedRuns?: readonly ManagedHarnessRunRecord[];
   companionSnapshot?: ConversationCompanionSnapshot | null;
   hasCompanion?: boolean;
+  conversation?: Pick<ConversationRecord, 'meta'> | null;
 }
 
 interface RootCallSource {
@@ -408,7 +409,7 @@ export function collectConversationSubagentOptions(params: CollectSubagentRouteO
       nextOrder: () => seq++,
     });
   }
-  if (params.hasCompanion || isCompanionAvailable(params.companionSnapshot)) {
+  if (shouldIncludeCompanion(params)) {
     options.push(buildCompanionRouteOption(params.conversationId, seq++, params.companionSnapshot));
   }
   return options.sort(compareSubagentRouteOptions);

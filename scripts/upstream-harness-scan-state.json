@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "intervalDays": 5,
+  "lastScannedAt": "2026-12-30T17:21:30.110Z",
+  "lastMergedAt": "2026-12-30T23:20:30.062Z",
+  "repos": {
+    "cindy": {
+      "remote": "https://github.com/makecindy/cindy.git",
+      "branch": "main",
+      "localPath": "extensions/cindy",
+      "lastScannedHead": "dc60fd1804567798cc21181dbd51856947a0a8b5",
+      "lastScannedCommitDate": "2026-12-30",
+      "lastMergedHead": "dc60fd1804567798cc21181dbd51856947a0a8b5",
+      "lastMergedAt": "2026-12-30T23:20:30.062Z"
+    },
+    "orca": {
+      "remote": "https://github.com/stablyai/orca.git",
+      "branch": "main",
+      "localPath": "extensions/orca",
+      "lastScannedHead": "04ea0e80ddc5fd24244cacda883e82d5d30a32c8",
+      "lastScannedCommitDate": "2026-12-30",
+      "lastMergedHead": "04ea0e80ddc5fd24244cacda883e82d5d30a32c8",
+      "lastMergedAt": "2026-12-30T23:20:30.062Z"
+    },
+    "t3code": {
+      "remote": "https://github.com/pingdotgg/t3code.git",
+      "branch": "main",
+      "localPath": "extensions/t3code",
+      "lastScannedHead": "3f1100405ce180c5984476e803f1b886629b22a1",
+      "lastScannedCommitDate": "2026-12-30",
+      "lastMergedHead": "3f1100405ce180c5984476e803f1b886629b22a1",
+      "lastMergedAt": "2026-12-30T23:20:30.062Z"
+    }
+  },
+  "history": [
+    {
+      "scannedAt": "2026-12-30T17:21:30.110Z",
+      "status": "UPDATES_FOUND",
+      "ccCount": 63,
+      "agyCount": 28,
+      "totalDelta": 600,
+      "repos": {
+        "cindy": {
+          "status": "scanned",
+          "head": "dc60fd1804567798cc21181dbd51856947a0a8b5",
+          "delta": 200,
+          "ccCount": 32,
+          "agyCount": 7
+        },
+        "orca": {
+          "status": "scanned",
+          "head": "04ea0e80ddc5fd24244cacda883e82d5d30a32c8",
+          "delta": 200,
+          "ccCount": 14,
+          "agyCount": 12
+        },
+        "t3code": {
+          "status": "scanned",
+          "head": "3f1100405ce180c5984476e803f1b886629b22a1",
+          "delta": 200,
+          "ccCount": 17,
+          "agyCount": 9
+        }
+      }
+    }
+  ],
+  "lastScanSummary": {
+    "ccCount": 63,
+    "agyCount": 28,
+    "totalDelta": 600,
+    "status": "UPDATES_FOUND"
+  }
+}

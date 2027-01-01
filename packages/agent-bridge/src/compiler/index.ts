@@ -25,11 +25,13 @@ export {
 } from './agy-compiler.ts';
 export { ClaudeCodePartnerCompiler } from './claude-code-compiler.ts';
 export {
+  buildHarnessExecutionGuidanceBlock,
   buildHarnessSubagentBindingBlock,
   compileByteZeroSystemPrompt,
   compilePartitionedSystemPrompt,
   GROUP_BLACKBOARD_CONTRACT,
   GROUP_BLACKBOARD_CONTRACT_LINES,
+  hasAskQuestionTool,
   hasSubagentOrchestrationTools,
   type CompileByteZeroSystemPromptInput,
   type CompiledSystemPromptResult,

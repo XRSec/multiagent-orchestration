@@ -1,0 +1,147 @@
+/**
+ * Purpose: Scoped stylesheet for sidebar Shift multi-select row highlights, avatar-slot check badge, 1-line selection bar, and confirmation dialog notice.
+ * Context: Imported by ./sidebar.css; uses 100% tokens.css variables with opaque token-backed surfaces.
+ * Exports/Usage: Imported automatically via @import './sidebarMultiSelect.css' in ./sidebar.css.
+ * Prerequisites: src/styles/tokens.css.
+ */
+
+.mbot-conv-row--multi-selected,
+.mbot-conv-row-wrap:hover .mbot-conv-row--multi-selected {
+  background-color: color-mix(in srgb, var(--focus-ring) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-ring) 46%, transparent);
+}
+
+.mbot-conv-row--selected.mbot-conv-row--multi-selected,
+.mbot-conv-row--selected.mbot-conv-row--multi-selected:hover {
+  background-color: color-mix(in srgb, var(--focus-ring) 18%, var(--sidebar-item-active-bg));
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
+.mbot-conv-lead-slot--multi-selected {
+  border-radius: 5px;
+  background-color: var(--focus-ring);
+  color: var(--text-inverse);
+}
+
+.mbot-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 30px;
+  margin: 0 8px 6px;
+  padding: 0 6px 0 8px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--focus-ring) 38%, var(--border-subtle));
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.mbot-batch-bar__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mbot-batch-bar__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background-color: var(--focus-ring);
+  color: var(--text-inverse);
+  flex-shrink: 0;
+}
+
+.mbot-batch-bar__label {
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mbot-batch-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mbot-batch-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-out), color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mbot-batch-bar__btn:hover:not(:disabled) {
+  background-color: var(--sidebar-item-hover);
+  color: var(--text-primary);
+}
+
+.mbot-batch-bar__btn--danger:hover:not(:disabled) {
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.mbot-batch-bar__btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.mbot-batch-bar__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mbot-batch-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.mbot-batch-dialog-note {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.mbot-batch-dialog-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  :root .mbot-sidebar-pane .mbot-batch-bar {
+    height: auto;
+    min-height: 40px;
+    padding: 4px 8px;
+  }
+
+  :root .mbot-sidebar-pane .mbot-batch-bar__btn {
+    width: 36px;
+    height: 36px;
+  }
+}

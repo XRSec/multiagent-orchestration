@@ -24,6 +24,7 @@ export interface RawUsageRecord {
   readonly timestampMs: number;
   readonly model: string;
   readonly rateModel?: string;
+  readonly speed?: string;
   readonly inputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheCreationTokens: number;

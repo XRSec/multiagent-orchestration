@@ -21,6 +21,7 @@ import type { StoredAntigravityToken } from '../src/contracts.ts';
 import { ManagedHarnessStore } from '../src/db/managed-harness-store.ts';
 import { DaemonSqliteStore } from '../src/db/sqlite-store.ts';
 import { resolveAccountAgyAuthPaths } from '../src/engines/agy-isolated-auth.ts';
+import { resolveMbotAgyApiHomeDir } from '../src/engines/harness-runtime-isolation.ts';
 import { EngineService } from '../src/engines/engine-service.ts';
 import { resolveEngineExtraEnvWithProvider } from '../src/engines/model-harness-router.ts';
 import { SmartRouteStore } from '../src/engines/smart-route-store.ts';
@@ -178,7 +179,9 @@ describe('T38 provider-disambiguated routing, colon providerIds, and strict guar
     assert.equal(viaPrefixAlpha.resolvedModel, 'gemini-2.5-pro');
     assert.equal(viaPrefixAlpha.extraEnv?.GEMINI_API_KEY, 'sk-alpha-colon');
     assert.equal(viaPrefixAlpha.extraEnv?.GOOGLE_GEMINI_BASE_URL, 'https://alpha-colon.example.com');
-    assert.equal(viaPrefixAlpha.geminiDir, undefined);
+    assert.equal(viaPrefixAlpha.geminiDir, resolveMbotAgyApiHomeDir(sb.stateDir));
+    assert.equal(viaPrefixAlpha.agyAccountId, undefined);
+    assert.equal(viaPrefixAlpha.appDataDir, 'antigravity-cli');
 
     const viaProviderBeta = resolveManagedHarnessModelAndEnv({
       providerId: 'agy-api:beta-22222222',

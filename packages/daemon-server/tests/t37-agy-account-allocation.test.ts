@@ -112,12 +112,13 @@ describe('T37.1: Model bucket & account plan inference', () => {
     assert.equal(inferAgyAccountPlan('EDU Workspace'), 'student-pro');
     assert.equal(inferAgyAccountPlan(null), 'free');
 
-    assert.deepEqual(getRecommendedModelWeightsForPlan('ultra'), { neon: 100, carbon: 100, claude: 100, hydrogen: 20 });
-    assert.deepEqual(getRecommendedModelWeightsForPlan('pro'), { neon: 15, carbon: 10, claude: 15, hydrogen: 100 });
-    assert.deepEqual(getRecommendedModelWeightsForPlan('pixel-pro'), { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
-    assert.deepEqual(getRecommendedModelWeightsForPlan('student-pro'), { neon: 0, carbon: 0, claude: 10, hydrogen: 100 });
-    assert.deepEqual(getRecommendedModelWeightsForPlan('free'), { neon: 0, carbon: 0, claude: 0, hydrogen: 100 });
-    assert.deepEqual(getRecommendedModelWeightsForPlan('custom'), { neon: 50, carbon: 50, claude: 50, hydrogen: 50 });
+    assert.deepEqual(getRecommendedModelWeightsForPlan('ultra'), { neon: 100, carbon: 100, helium: 60, claude: 100, hydrogen: 20 });
+    assert.deepEqual(getRecommendedModelWeightsForPlan('pro'), { neon: 15, carbon: 10, helium: 80, claude: 15, hydrogen: 100 });
+    assert.deepEqual(getRecommendedModelWeightsForPlan('pro-trial'), { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 });
+    assert.deepEqual(getRecommendedModelWeightsForPlan('pixel-pro'), { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
+    assert.deepEqual(getRecommendedModelWeightsForPlan('student-pro'), { neon: 0, carbon: 0, helium: 60, claude: 10, hydrogen: 100 });
+    assert.deepEqual(getRecommendedModelWeightsForPlan('free'), { neon: 0, carbon: 0, helium: 50, claude: 0, hydrogen: 100 });
+    assert.deepEqual(getRecommendedModelWeightsForPlan('custom'), { neon: 50, carbon: 50, helium: 50, claude: 50, hydrogen: 50 });
   });
 });
 

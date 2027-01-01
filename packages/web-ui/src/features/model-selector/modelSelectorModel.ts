@@ -20,7 +20,10 @@ import {
 } from '../../types/index.ts';
 import {
   FALLBACK_CATALOG_MODELS,
+  isFastModeSupportedModel,
   isModelEntryCompatibleWithEngine,
+  resolveFastModeControlState,
+  type FastModeControlState,
 } from './modelSelectorCompatibility.ts';
 import {
   EFFORT_META,
@@ -31,7 +34,13 @@ import {
 } from './modelSelectorMeta.ts';
 import { buildSmartRouteCatalogEntries } from './smartRouteSelectorModel.ts';
 
-export { FALLBACK_CATALOG_MODELS, isModelEntryCompatibleWithEngine };
+export {
+  FALLBACK_CATALOG_MODELS,
+  isFastModeSupportedModel,
+  isModelEntryCompatibleWithEngine,
+  resolveFastModeControlState,
+  type FastModeControlState,
+};
 export {
   EFFORT_META,
   MODEL_RAIL_ITEMS,
@@ -59,17 +68,20 @@ export function buildModelSelectionPatch(
   entry: CatalogModelEntry,
   currentEffort: EffortLevel | null | undefined,
   ultracode: boolean,
+  fastMode?: boolean,
 ): {
   readonly engine: HarnessId;
   readonly modelId: string;
   readonly effortLevel: EffortLevel;
   readonly ultracode: boolean;
+  readonly fastMode?: boolean;
 } {
   return {
     engine: entry.engine,
     modelId: entry.id,
     effortLevel: resolveEffectiveEffort(currentEffort, entry),
     ultracode: entry.engine === 'claude-code' ? ultracode : false,
+    ...(fastMode !== undefined ? { fastMode: isFastModeSupportedModel(entry.engine, entry) ? Boolean(fastMode) : false } : {}),
   };
 }
 

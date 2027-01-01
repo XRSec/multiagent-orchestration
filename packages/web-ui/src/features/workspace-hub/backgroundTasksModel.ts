@@ -90,7 +90,7 @@ const COMMAND_TOOL_NAMES = new Set([
 ]);
 
 const COMMAND_ARG_KEYS = ['CommandLine', 'command', 'cmd', 'script', 'TaskName'] as const;
-const DESCRIPTION_ARG_KEYS = ['Description', 'description', 'Title', 'title', 'Prompt', 'prompt', 'Task', 'task'] as const;
+const DESCRIPTION_ARG_KEYS = ['toolSummary', 'Description', 'description', 'Title', 'title', 'Prompt', 'prompt', 'Task', 'task'] as const;
 
 function parseTimestampMs(iso?: string): number | undefined {
   if (!iso) return undefined;
@@ -202,7 +202,7 @@ function buildCommandItem(
   depth: number,
 ): BackgroundTaskItem {
   const command = pickArgString(call.arguments, COMMAND_ARG_KEYS);
-  const desc = pickArgString(call.arguments, DESCRIPTION_ARG_KEYS);
+  const desc = call.summary?.trim() || pickArgString(call.arguments, DESCRIPTION_ARG_KEYS);
   const status = resolveCallStatus(call.status, ctx.turnStatus);
   const outputText = formatToolOutputPreview(call.output, 8000);
   const title = truncateLine(desc || command || call.toolName || i18n.t('workspace:tasks.defaultCommandTitle'), 96);

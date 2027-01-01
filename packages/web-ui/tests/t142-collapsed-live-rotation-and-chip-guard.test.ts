@@ -370,7 +370,7 @@ describe('T142 1.1-2: mergeLiveLoneStep rotation, preemption, thinking gap & fre
     ticker.syncTimer(plan2);
     assert.equal(activeTimers.size, 1);
 
-    // 3. Inter-tool thinking gap rotates '正在思考下一步…' with cumulative summary
+    // 3. Inter-tool thinking gap rotates '思考中…' with cumulative summary
     const turnThinkingGap = makeTurn({
       toolCallOrder: ['tc-1', 'tc-2'],
       toolCalls: {
@@ -380,8 +380,8 @@ describe('T142 1.1-2: mergeLiveLoneStep rotation, preemption, thinking gap & fre
     });
     const gapPlan = resolveLiveTurnRotationPlan(turnThinkingGap, false, '前端架构师');
     assert.equal(gapPlan.phase, 'thinking');
-    assert.deepEqual(gapPlan.frames, ['正在思考下一步…', '执行中 · 读了 1 个文件 · 运行 1 条命令']);
-    assert.equal(ticker.prepareRender(gapPlan), '正在思考下一步…');
+    assert.deepEqual(gapPlan.frames, ['思考中…', '执行中 · 读了 1 个文件 · 运行 1 条命令']);
+    assert.equal(ticker.prepareRender(gapPlan), '思考中…');
     ticker.syncTimer(gapPlan);
     const [gapTimerFn] = activeTimers.values();
     gapTimerFn();

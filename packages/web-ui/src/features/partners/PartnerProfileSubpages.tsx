@@ -79,13 +79,17 @@ function PartnerAvatarFieldRow({
   const { t } = useTranslation('partners');
   return (
     <div className="mbot-avatar-field-row">
-      <EntityAvatar id={avatarId} name={avatarName} avatar={avatar} avatarColor={avatarColor} size="lg" onClick={readOnly ? undefined : onOpenPicker} />
-      <div className="mbot-avatar-field-row__meta">
-        <span className="mbot-avatar-field-row__title">{t('profile.avatarTitle')}</span>
-        <span className="mbot-avatar-field-row__hint">{t('profile.avatarHint')}</span>
+      <div className="mbot-avatar-field-row__identity">
+        <EntityAvatar id={avatarId} name={avatarName} avatar={avatar} avatarColor={avatarColor} size="lg" onClick={readOnly ? undefined : onOpenPicker} />
+        <div className="mbot-avatar-field-row__meta">
+          <span className="mbot-avatar-field-row__title">{t('profile.avatarTitle')}</span>
+          <span className="mbot-avatar-field-row__hint">{t('profile.avatarHint')}</span>
+        </div>
       </div>
       {!readOnly ? (
-        <Button type="button" variant="secondary" size="xs" data-testid="partner-change-avatar-btn" onClick={onOpenPicker}>{t('profile.changeAvatar')}</Button>
+        <div className="mbot-avatar-field-row__actions">
+          <Button type="button" variant="secondary" size="xs" data-testid="partner-change-avatar-btn" onClick={onOpenPicker}>{t('profile.changeAvatar')}</Button>
+        </div>
       ) : null}
     </div>
   );

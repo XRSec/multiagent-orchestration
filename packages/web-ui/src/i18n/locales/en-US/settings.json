@@ -3,6 +3,35 @@
     "title": "General & Runtime",
     "desc": "Configure default workspace directory, primary harness, permission defaults, and sidebar shortcuts.",
     "saveErrorFallback": "Failed to save settings.",
+    "appearance": {
+      "ariaLabel": "Appearance & Theme Style",
+      "title": "Appearance & Theme Style",
+      "desc": "Switch between workbench visual presets and light/dark color modes with instant local persistence.",
+      "styleLabel": "Theme Style",
+      "styleAriaLabel": "Select theme style",
+      "styles": {
+        "cindy": {
+          "label": "Cindy Warm Ivory",
+          "hint": "Warm ivory light and neutral dark surfaces (default preset)."
+        },
+        "onyx": {
+          "label": "AGY Onyx",
+          "hint": "Antigravity crisp neutral light and deep obsidian dark preset."
+        }
+      },
+      "modeLabel": "Color Mode",
+      "modeAriaLabel": "Select color mode",
+      "modes": {
+        "light": {
+          "label": "Light",
+          "hint": "Bright daytime surface palette for well-lit environments."
+        },
+        "dark": {
+          "label": "Dark",
+          "hint": "Low-glare dark surface palette for focused sessions."
+        }
+      }
+    },
     "language": {
       "ariaLabel": "Interface Language",
       "title": "Interface Language",

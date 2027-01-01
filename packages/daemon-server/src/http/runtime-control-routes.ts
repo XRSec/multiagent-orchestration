@@ -13,12 +13,14 @@ import {
   UpdateInProgressError,
   WorktreeDirtyError,
 } from '../orchestrator/runtime-update-service.ts';
+import { buildMaintenanceRoutes } from './maintenance-routes.ts';
 import type { HttpRouteHelpers, RouteDef } from './settings-partner-routes.ts';
 
 export interface RuntimeControlRoutesOptions {
   readonly onRestartDaemon?: () => Promise<void> | void;
   readonly runtimeUpdateService?: RuntimeUpdateService;
   readonly webUiDistDir?: string | false;
+  readonly stateDir?: string;
 }
 
 function isActiveSessionsExistError(
@@ -120,5 +122,6 @@ export function buildRuntimeControlRoutes(
     }),
     buildUpdateTriggerHandler(updateService, helpers, options?.onRestartDaemon),
     buildNotificationPublishHandler(facade, helpers),
+    ...buildMaintenanceRoutes(facade, helpers, { stateDir: options?.stateDir }),
   ];
 }

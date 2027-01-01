@@ -87,6 +87,18 @@ async function listPartnerDirs(rootDir: string): Promise<string[]> {
   return dirs;
 }
 
+function registeredModelDefaults(m: PartnerSourceBundle['manifest']) {
+  return {
+    ...(m.passiveModels ? { passiveModels: { ...m.passiveModels } } : {}),
+    ...(m.defaultModel ? { defaultModel: m.defaultModel } : {}),
+    ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
+    ...(m.ultracode !== undefined ? { ultracode: m.ultracode } : {}),
+    ...(m.fastMode !== undefined ? { fastMode: m.fastMode } : {}),
+    ...(m.fallbackModels ? { fallbackModels: [...m.fallbackModels] } : {}),
+    ...(m.defaultPermissionMode ? { defaultPermissionMode: m.defaultPermissionMode } : {}),
+  };
+}
+
 function toRegisteredPartnerRecord(
   bundle: PartnerSourceBundle,
   defaultHarness: HarnessId,
@@ -102,15 +114,11 @@ function toRegisteredPartnerRecord(
     modelTier: m.modelTier,
     avatar,
     avatarColor: m.avatarColor ?? null,
-    ...(m.passiveModels ? { passiveModels: { ...m.passiveModels } } : {}),
-    ...(m.defaultModel ? { defaultModel: m.defaultModel } : {}),
-    ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
-    ...(m.ultracode !== undefined ? { ultracode: m.ultracode } : {}),
-    ...(m.fallbackModels ? { fallbackModels: [...m.fallbackModels] } : {}),
-    ...(m.defaultPermissionMode ? { defaultPermissionMode: m.defaultPermissionMode } : {}),
+    ...registeredModelDefaults(m),
     ...(m.mainAgent !== undefined ? { mainAgent: m.mainAgent } : {}),
     ...(m.subagent !== undefined ? { subagent: m.subagent } : {}),
     ...(m.guideOnly !== undefined ? { guideOnly: m.guideOnly } : {}),
+    ...(m.internalOnly !== undefined ? { internalOnly: m.internalOnly } : {}),
     allowedTools: [...snapshot.allowedNativeTools],
     skills: [...m.skills],
     ...(m.skillGrants ? { skillGrants: { ...m.skillGrants } } : {}),
@@ -297,6 +305,15 @@ export class PartnerRegistryManager {
     };
   }
 
+  async #registerCurator(activeIds: string[]): Promise<void> {
+    const dir = path.resolve(import.meta.dirname, '../../bundled-partners/memory-curator');
+    const bundle = await loadPartnerSourceBundle(dir);
+    this.#bundles.set(bundle.manifest.id, bundle);
+    const artifact = await this.compilePartner(bundle.manifest.id, 'agy');
+    this.#store.upsertPartner(toRegisteredPartnerRecord(bundle, 'agy', artifact.snapshot));
+    activeIds.push(bundle.manifest.id);
+  }
+
   async reloadPartners(): Promise<RegisteredPartnerRecord[]> {
     this.#compiledCache.clear();
     this.#bundles.clear();
@@ -308,6 +325,7 @@ export class PartnerRegistryManager {
     }
     migrateLegacyPartnerPrivateSkillsToBotPool(this.#stateDir);
     const activeIds: string[] = [];
+    await this.#registerCurator(activeIds);
     const globalImportIds = new Set(
       this.#importStore.listSessionImports().filter((r) => r.hasGlobalAgentFile).map((r) => r.partnerId),
     );
@@ -368,9 +386,9 @@ export class PartnerRegistryManager {
       }
       throw error;
     }
-    const peerPartnerBundles = await this.loadAllPeerBundles();
+    const peerPartnerBundles = bundle.manifest.internalOnly ? [] : await this.loadAllPeerBundles();
     const effectiveMcpPool = { ...this.#capabilityRegistry.getSharedMcpPool(), ...this.#sharedMcpPool };
-    const externalSkills = discoverMergedSkills({
+    const externalSkills = bundle.manifest.internalOnly ? [] : discoverMergedSkills({
       cwd: effectiveWorkspaceRoot, stateDir: this.#stateDir, partnerDir: bundle.partnerDir,
     });
     const artifact = await createPartnerCompiler(harness).compile({
@@ -381,6 +399,18 @@ export class PartnerRegistryManager {
     });
     this.#compiledCache.set(cacheKey, artifact);
     return artifact;
+  }
+
+  async #syncStateSkills(bundle: PartnerSourceBundle, rootDir: string) {
+    if (path.resolve(rootDir) !== path.resolve(this.statePartnersDir)) return bundle;
+    const { partnerDir, manifest } = bundle;
+    const links = syncPartnerBotSkillSymlinks(this.#stateDir, partnerDir, resolveEnabledPartnerSkillIds(manifest));
+    if (!links.linked.length && !links.unlinked.length) return bundle;
+    return this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(partnerDir), rootDir);
+  }
+
+  #preferredHarness(manifest: PartnerSourceBundle['manifest']) {
+    return this.#store.getPartner(manifest.id)?.defaultHarness ?? manifest.defaultHarness ?? 'agy';
   }
 
   private async scanPartnerRoot(rootDir: string, activeIds: string[], globalImportIds: Set<string>): Promise<void> {
@@ -397,21 +427,11 @@ export class PartnerRegistryManager {
       if (!(await hasManifestFile(partnerDir))) continue;
       let bundle = this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(partnerDir), rootDir);
       if (activeIds.includes(bundle.manifest.id)) continue;
-      if (path.resolve(rootDir) === path.resolve(this.statePartnersDir)) {
-        const syncedLinks = syncPartnerBotSkillSymlinks(
-          this.#stateDir,
-          partnerDir,
-          resolveEnabledPartnerSkillIds(bundle.manifest),
-        );
-        if (syncedLinks.linked.length > 0 || syncedLinks.unlinked.length > 0) {
-          bundle = this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(partnerDir), rootDir);
-        }
-      }
+      bundle = await this.#syncStateSkills(bundle, rootDir);
       this.#bundles.set(bundle.manifest.id, bundle);
       activeIds.push(bundle.manifest.id);
       if (globalImportIds.has(bundle.manifest.id) && this.#store.getPartner(bundle.manifest.id)) continue;
-      const defaultHarness =
-        this.#store.getPartner(bundle.manifest.id)?.defaultHarness ?? bundle.manifest.defaultHarness ?? 'agy';
+      const defaultHarness = this.#preferredHarness(bundle.manifest);
       const artifact = await this.compilePartner(bundle.manifest.id, defaultHarness);
       const record = toRegisteredPartnerRecord(bundle, defaultHarness, artifact.snapshot);
       this.#store.upsertPartner(record);
@@ -431,6 +451,7 @@ export class PartnerRegistryManager {
       for (const partnerDir of dirs) {
         const bundle = byDir.get(partnerDir)
           ?? this.#normalizeBundleIfStateLegacy(await loadPartnerSourceBundle(partnerDir), rootDir);
+        if (bundle.manifest.internalOnly || bundle.manifest.id === 'memory-curator') continue;
         if (!this.#bundles.has(bundle.manifest.id)) this.#bundles.set(bundle.manifest.id, bundle);
         if (!collected.has(bundle.manifest.id)) collected.set(bundle.manifest.id, bundle);
       }
@@ -439,6 +460,7 @@ export class PartnerRegistryManager {
   }
 
   private async loadBundle(partnerId: string): Promise<PartnerSourceBundle> {
+    if (partnerId === 'memory-curator') return loadPartnerSourceBundle(path.resolve(import.meta.dirname, '../../bundled-partners/memory-curator'));
     const cached = this.#bundles.get(partnerId);
     if (cached) return cached;
     for (const { rootDir } of this.#canonicalRootEntries()) {

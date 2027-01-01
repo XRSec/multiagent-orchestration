@@ -246,6 +246,7 @@
 .mbot-sr-partner-row:last-child { border-bottom: none; }
 .mbot-sr-partner-row__main { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; }
 .mbot-sr-partner-passive-bar {
+  container-type: inline-size;
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   min-width: 0; max-width: 100%; box-sizing: border-box;
   padding: 7px 10px; margin-left: 38px; border-radius: var(--radius-composer);
@@ -260,7 +261,7 @@
 }
 .mbot-sr-passive-pill__label { font-size: 11px; font-weight: var(--weight-semibold); color: var(--text-tertiary); white-space: nowrap; flex-shrink: 0; }
 .mbot-sr-passive-select {
-  appearance: none; -webkit-appearance: none; height: 24px; min-width: 0; max-width: min(210px, 100%);
+  appearance: none; -webkit-appearance: none; height: 24px; width: 182px; min-width: 0; max-width: 100%;
   flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box;
   padding: 0 28px 0 11px;
   border: 1px solid var(--border-subtle); border-radius: 6px; background-color: var(--bg-elevated);
@@ -286,6 +287,19 @@
 }
 .mbot-sr-passive-btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-primary); }
 .mbot-sr-passive-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+@container (max-width: 630px) {
+  .mbot-sr-partner-passive-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mbot-sr-partner-passive-bar > .mbot-sr-passive-controls {
+    width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  }
+  .mbot-sr-partner-passive-bar .mbot-sr-passive-pill { width: 100%; justify-content: space-between; }
+  .mbot-sr-partner-passive-bar .mbot-sr-passive-select { flex: 1 1 0; width: 0; min-width: 0; max-width: 100%; }
+  .mbot-sr-partner-passive-bar .mbot-sr-passive-custom-edit { flex: 1 1 0; min-width: 0; max-width: 100%; }
+  .mbot-sr-partner-passive-bar .mbot-sr-passive-input { flex: 1 1 70px; width: 0; min-width: 0; }
+}
+@container (max-width: 500px) {
+  .mbot-sr-partner-passive-bar > .mbot-sr-passive-controls { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Cindy-Style「伙伴的模型」&「单独设置的伙伴」 */
 .mbot-sr-section-head { display: flex; flex-direction: column; gap: 3px; padding-top: 4px; }

@@ -35,6 +35,7 @@ import {
 } from '../../types/index.ts';
 import { resolveConversationOwningProject, useProjectStore } from '../projects/index.ts';
 import { isSidebarGroupChat } from '../sidebar/sidebarGroupChats.ts';
+import { SplitRightBreadcrumbButton } from '../split-pane/SplitPaneHeader.tsx';
 import { ConversationHeaderProjectBadge, usePopoverDismiss } from './ConversationHeaderBadges.tsx';
 import { extractGroupExtraDirs } from './GroupWorkspaceDirsSection.tsx';
 import { SubagentBreadcrumbSwitcher } from './SubagentBreadcrumbSwitcher.tsx';
@@ -211,10 +212,10 @@ function useBreadcrumbRouteData(conversation: ConversationRecord) {
 
   const rankedOptions = useMemo(() => {
     const rawOptions = collectConversationSubagentOptions({
-      conversationId: conversation.id, threadId: activeThreadId, activeTurns, messages, managedRuns, companionSnapshot,
+      conversationId: conversation.id, threadId: activeThreadId, activeTurns, messages, managedRuns, companionSnapshot, conversation,
     });
     return reconcileSubagentRouteOptions(rawOptions, resolvedStatuses);
-  }, [conversation.id, activeThreadId, activeTurns, messages, managedRuns, companionSnapshot, resolvedStatuses]);
+  }, [conversation, activeThreadId, activeTurns, messages, managedRuns, companionSnapshot, resolvedStatuses]);
   const route = useMemo(
     () => resolveConversationBreadcrumbRoute({
       conversationId: conversation.id, openSubagentPanes, routeState, rankedOptions,
@@ -476,6 +477,7 @@ export function ConversationRouteBreadcrumbs({ conversation }: ConversationRoute
         activeTurns={activeTurns} managedRuns={managedRuns} resolvedStatuses={resolvedStatuses}
         onEnterSlice={enterLineage}
       />
+      {route.isL3Active ? <SplitRightBreadcrumbButton /> : null}
       <ConversationStatusBadge conversation={conversation} />
     </nav>
   );

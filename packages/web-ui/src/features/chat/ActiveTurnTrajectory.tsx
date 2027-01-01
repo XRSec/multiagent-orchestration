@@ -7,22 +7,29 @@
 import { useTranslation } from 'react-i18next';
 import { Badge } from '../../components/ui/index.ts';
 import { useDaemonStore } from '../../store/daemonStore.ts';
-import type { ActivePartnerTurn, NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
+import type { ActivePartnerTurn, ManagedHarnessRunRecord, NormalizedToolCall, PermissionTicketRecord, TurnTrajectorySegment } from '../../types/index.ts';
 import { EntityAvatar } from '../avatar/index.ts';
 import { InlinePermissionBar } from './InlinePermissionBar.tsx';
 import { InterleavedTurnSegments } from './InterleavedTurnSegments.tsx';
 import { LiveTurnProcessBar } from './LiveTurnProcessBar.tsx';
 import { hasLiveTurnProcessContent } from './liveTurnProcessStore.ts';
 import { MarkdownContent } from './MarkdownContent.tsx';
+import { extractSettledAskAnswersFromActiveTurn } from './settledAskAnswers.ts';
+import { SettledAskAnswersCard, useResolvedAskRegistryVersion } from './SettledAskAnswersCard.tsx';
+import { LiveWorkingIndicator, StepChecklistCard } from './StepChecklistCard.tsx';
+import { extractLatestFocusText, extractLatestStepChecklist, resolveLiveWorkingStatusText } from './stepChecklistModel.ts';
+import { SubagentAnchorStrip } from './SubagentAnchorStrip.tsx';
 import { ThinkingFold } from './ThinkingFold.tsx';
 import { resolveChatSenderDisplayName } from './senderBadgeVisibility.ts';
 import { ExecutionChainFold, FlatTrajectoryGroups } from './trajectoryFold.tsx';
 import {
   buildPendingTicketsSignature,
   buildTrajectoryGroups,
+  extractVisibleSubagentCalls,
   matchPermissionsToTurn,
   summarizeExecutionChain,
 } from './trajectoryModel.ts';
+import { hasActiveTrailingThinkingSegment } from './turnSegmentCoalescer.ts';
 import './interleavedSegments.css';
 
 export interface PartnerTurnTrajectoryProps {
@@ -39,6 +46,7 @@ export interface PartnerTurnTrajectoryProps {
   collapsibleProcess?: boolean;
   processExpanded?: boolean;
   onToggleProcess?: () => void;
+  managedRuns?: readonly ManagedHarnessRunRecord[];
 }
 
 function ActiveTurnTrajectoryBody(props: {
@@ -95,6 +103,7 @@ function FlatUnsegmentedTurnBody(props: {
           groups={groups} permissionsByCallId={byCallId} partnerName={partnerName}
           conversationId={conversationId ?? turn.conversationId} threadId={threadId ?? turn.threadId ?? null}
           turnId={turn.turnId} startedAt={turn.startedAt} updatedAt={turn.updatedAt}
+          grouped
         />
       ) : null}
     </div>
@@ -117,6 +126,8 @@ interface TurnSliceContentProps {
   compact: boolean;
   collapsibleProcess: boolean;
   processExpanded: boolean;
+  hasSettledAskAnswers: boolean;
+  managedRuns?: readonly ManagedHarnessRunRecord[];
 }
 
 function renderSegmentedTurnSlice(props: TurnSliceContentProps, segments: readonly TurnTrajectorySegment[]) {
@@ -124,6 +135,7 @@ function renderSegmentedTurnSlice(props: TurnSliceContentProps, segments: readon
     ? segments.filter((seg) => seg.kind === 'text')
     : segments;
   if (visibleSegments.length === 0) return null;
+  const isLiveUnwrapped = !props.collapsibleProcess && props.turn.status === 'running';
   return (
     <InterleavedTurnSegments
       segments={visibleSegments}
@@ -136,19 +148,24 @@ function renderSegmentedTurnSlice(props: TurnSliceContentProps, segments: readon
       turnId={props.turn.turnId}
       hasLaterToolsAfterSlice={props.hasLaterToolsAfterSlice}
       compact={props.compact}
-      flatTools={props.collapsibleProcess}
+      flatTools={props.collapsibleProcess || isLiveUnwrapped}
+      hideAskInlineSummary={props.hasSettledAskAnswers}
+      managedRuns={isLiveUnwrapped ? props.managedRuns : undefined}
     />
   );
 }
 
 function renderUnsegmentedProcessBody(props: TurnSliceContentProps) {
   if (props.collapsibleProcess && !props.processExpanded) return null;
+  const isLiveUnwrapped = !props.collapsibleProcess && props.turn.status === 'running';
   const bodyProps = {
     turn: props.turn, orderedCalls: props.orderedCalls, byCallId: props.byCallId,
     partnerName: props.partnerName, conversationId: props.conversationId,
     threadId: props.threadId, isStreamingThinking: props.isStreamingThinking,
   };
-  return props.collapsibleProcess ? <FlatUnsegmentedTurnBody {...bodyProps} /> : <ActiveTurnTrajectoryBody {...bodyProps} />;
+  return props.collapsibleProcess || isLiveUnwrapped
+    ? <FlatUnsegmentedTurnBody {...bodyProps} />
+    : <ActiveTurnTrajectoryBody {...bodyProps} />;
 }
 
 function renderTurnSliceContent(props: TurnSliceContentProps) {
@@ -205,13 +222,72 @@ export function PartnerTurnHeader({ partnerId, partnerName, isRunning }: {
   );
 }
 
-export function PartnerTurnFooter({ isFinalSlice, turn, unmatched, partnerName }: {
-  isFinalSlice: boolean; turn: ActivePartnerTurn; unmatched: readonly PermissionTicketRecord[]; partnerName: string;
+function shouldSuppressFooterWorkingIndicator(
+  turn: ActivePartnerTurn,
+  orderedCalls: readonly NormalizedToolCall[],
+  processCollapsed: boolean,
+): boolean {
+  if (processCollapsed || turn.status !== 'running') return false;
+  if (orderedCalls.some((c) => c.status === 'running' || c.status === 'pending')) return true;
+  if (turn.segments && turn.segments.length > 0) {
+    return hasActiveTrailingThinkingSegment(turn.segments, turn.toolCalls);
+  }
+  return turn.thinkingBuffer.trim().length > 0 && orderedCalls.length === 0 && turn.textBuffer.trim().length === 0;
+}
+
+export function hasVisiblePartnerTurnFooter(
+  turn: ActivePartnerTurn,
+  unmatched: readonly PermissionTicketRecord[],
+  processCollapsed = false,
+): boolean {
+  if (extractSettledAskAnswersFromActiveTurn(turn).length > 0) return true;
+  if (turn.status === 'error' && Boolean(turn.errorMessage)) return true;
+  if (unmatched.length > 0) return true;
+  if (turn.status !== 'running') return false;
+  const orderedCalls = turn.toolCallOrder
+    .map((id) => turn.toolCalls[id])
+    .filter((c): c is NormalizedToolCall => Boolean(c));
+  if (!processCollapsed && extractLatestStepChecklist(orderedCalls).length > 0) return true;
+  return !shouldSuppressFooterWorkingIndicator(turn, orderedCalls, processCollapsed);
+}
+
+export function PartnerTurnFooter({ isFinalSlice, turn, unmatched, partnerName, processCollapsed = false, compact = false }: {
+  isFinalSlice: boolean;
+  turn: ActivePartnerTurn;
+  unmatched: readonly PermissionTicketRecord[];
+  partnerName: string;
+  processCollapsed?: boolean;
+  compact?: boolean;
 }) {
+  const { t } = useTranslation('chat');
+  useResolvedAskRegistryVersion();
   if (!isFinalSlice) return null;
+  const settledAskEntries = extractSettledAskAnswersFromActiveTurn(turn);
+  const isRunning = turn.status === 'running';
+  const orderedCalls = isRunning
+    ? turn.toolCallOrder.map((id) => turn.toolCalls[id]).filter((c): c is NormalizedToolCall => Boolean(c))
+    : [];
+  const checklistItems = !processCollapsed && isRunning ? extractLatestStepChecklist(orderedCalls) : [];
+  const focusText = isRunning ? extractLatestFocusText(orderedCalls) : null;
+  const suppressWorking = shouldSuppressFooterWorkingIndicator(turn, orderedCalls, processCollapsed);
+  const showWorking = isRunning && !suppressWorking;
+  const showError = turn.status === 'error' && Boolean(turn.errorMessage);
+  if (settledAskEntries.length === 0 && checklistItems.length === 0 && !showWorking && !showError && unmatched.length === 0) return null;
+  const hasThinking = turn.thinkingBuffer.trim().length > 0;
+  const isOptimisticStart = isRunning && orderedCalls.length === 0 && !hasThinking && turn.textBuffer.trim().length === 0;
+  const liveStatusText = !showWorking
+    ? null
+    : isOptimisticStart
+      ? t('liveTurn.partnerThinking', { name: partnerName || turn.partnerId })
+      : resolveLiveWorkingStatusText(orderedCalls, hasThinking);
   return (
     <>
-      {turn.status === 'error' && turn.errorMessage ? <div className="mbot-turn-error" role="alert">{turn.errorMessage}</div> : null}
+      {settledAskEntries.length > 0 ? <SettledAskAnswersCard entries={settledAskEntries} compact={compact} /> : null}
+      {checklistItems.length > 0 ? <StepChecklistCard items={checklistItems} /> : null}
+      {showWorking ? (
+        <LiveWorkingIndicator focusText={liveStatusText} startedAt={turn.startedAt} isFocus={Boolean(focusText)} />
+      ) : null}
+      {showError ? <div className="mbot-turn-error" role="alert">{turn.errorMessage}</div> : null}
       {unmatched.map((ticket) => <InlinePermissionBar key={ticket.requestId} ticket={ticket} partnerName={partnerName} />)}
     </>
   );
@@ -241,36 +317,96 @@ function wrapContinuationContent(isContinuation: boolean, content: import('react
   return isContinuation && content ? <div className="mbot-turn-continuation">{content}</div> : content;
 }
 
+function resolveTopAnchorData(props: {
+  turn: ActivePartnerTurn;
+  orderedCalls: readonly NormalizedToolCall[];
+  effectiveSegments: readonly TurnTrajectorySegment[] | undefined;
+  collapsibleProcess: boolean;
+  processExpanded: boolean;
+  isContinuation: boolean;
+  managedRuns: readonly ManagedHarnessRunRecord[];
+}) {
+  const isLiveSegmented = !props.collapsibleProcess && props.turn.status === 'running' && Boolean(props.effectiveSegments?.length);
+  const topManagedRuns = !props.isContinuation && !isLiveSegmented ? props.managedRuns : [];
+  const collapsedSubagentCalls = props.collapsibleProcess && !props.processExpanded && !props.isContinuation
+    ? extractVisibleSubagentCalls(props.orderedCalls)
+    : [];
+  return { topManagedRuns, collapsedSubagentCalls };
+}
+
+function PartnerTurnTopRegion(props: {
+  turn: ActivePartnerTurn;
+  resolvedPartnerName: string;
+  conversationId?: string;
+  threadId: string | null;
+  byCallId: Record<string, PermissionTicketRecord[]>;
+  collapsibleProcess: boolean;
+  processExpanded: boolean;
+  isContinuation: boolean;
+  onToggleProcess?: () => void;
+  collapsedSubagentCalls: readonly NormalizedToolCall[];
+  topManagedRuns: readonly ManagedHarnessRunRecord[];
+}) {
+  const { turn, resolvedPartnerName, conversationId, threadId, byCallId, collapsibleProcess, processExpanded, isContinuation, onToggleProcess, collapsedSubagentCalls, topManagedRuns } = props;
+  const showBar = shouldShowLiveProcessBar(collapsibleProcess, isContinuation, turn);
+  const showAnchors = collapsedSubagentCalls.length > 0 || topManagedRuns.length > 0;
+  return (
+    <>
+      {!isContinuation ? <PartnerTurnHeader partnerId={turn.partnerId} partnerName={resolvedPartnerName} isRunning={turn.status === 'running'} /> : null}
+      {showBar ? <LiveTurnProcessBar turn={turn} expanded={processExpanded} onToggle={onToggleProcess} /> : null}
+      {showAnchors ? (
+        <SubagentAnchorStrip
+          calls={collapsedSubagentCalls} managedRuns={topManagedRuns}
+          conversationId={conversationId ?? turn.conversationId} threadId={threadId ?? turn.threadId ?? null}
+          turnId={turn.turnId} permissionsByCallId={byCallId} partnerName={resolvedPartnerName}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function PartnerTurnTrajectory({
   turn, partnerName, tickets, conversationId, threadId = null, compact = false,
   segmentsOverride, isContinuation = false, isFinalSlice = true, hasLaterToolsAfterSlice,
-  collapsibleProcess = false, processExpanded = false, onToggleProcess,
+  collapsibleProcess = false, processExpanded = false, onToggleProcess, managedRuns = [],
 }: PartnerTurnTrajectoryProps) {
+  useResolvedAskRegistryVersion();
+  const hasSettledAskAnswers = extractSettledAskAnswersFromActiveTurn(turn).length > 0;
   const orderedCalls = turn.toolCallOrder.map((id) => turn.toolCalls[id]).filter((c): c is NormalizedToolCall => Boolean(c));
   const { byCallId, unmatched } = matchPermissionsToTurn(turn, tickets);
   const trimmedText = turn.textBuffer.trim();
   const isNoReply = trimmedText === 'NO_REPLY';
-  if (shouldSkipPartnerTurn(turn, isNoReply, orderedCalls.length)) return null;
+  if (shouldSkipPartnerTurn(turn, isNoReply, orderedCalls.length) && !hasSettledAskAnswers) return null;
 
   const resolvedPartnerName = resolveChatSenderDisplayName({ senderKind: 'partner', displayName: partnerName });
-  const isStreamingThinking = isTurnStreamingThinking(turn, orderedCalls.length, trimmedText);
-  const showProcessBar = shouldShowLiveProcessBar(collapsibleProcess, isContinuation, turn);
-  const footerTickets = resolveFooterTickets(byCallId, unmatched, collapsibleProcess && !processExpanded);
+  const effectiveSegments = segmentsOverride ?? turn.segments;
+  const { topManagedRuns, collapsedSubagentCalls } = resolveTopAnchorData({
+    turn, orderedCalls, effectiveSegments, collapsibleProcess, processExpanded, isContinuation, managedRuns,
+  });
   const content = renderTurnSliceContent({
-    turn, effectiveSegments: segmentsOverride ?? turn.segments, orderedCalls, byCallId, partnerName: resolvedPartnerName, conversationId,
-    threadId, isStreamingThinking, trimmedText, isNoReply, isFinalSlice, hasLaterToolsAfterSlice, compact,
-    collapsibleProcess, processExpanded,
+    turn, effectiveSegments, orderedCalls, byCallId, partnerName: resolvedPartnerName, conversationId,
+    threadId, isStreamingThinking: isTurnStreamingThinking(turn, orderedCalls.length, trimmedText),
+    trimmedText, isNoReply, isFinalSlice, hasLaterToolsAfterSlice, compact,
+    collapsibleProcess, processExpanded, hasSettledAskAnswers, managedRuns: isContinuation ? [] : managedRuns,
   });
   const rowClass = isContinuation ? 'mbot-msg-row mbot-msg-row--partner mbot-msg-row--continuation' : 'mbot-msg-row mbot-msg-row--partner';
+  const footerTickets = resolveFooterTickets(byCallId, unmatched, collapsibleProcess && !processExpanded);
 
   return (
     <div className={rowClass}>
       <PartnerTurnAvatar partnerId={turn.partnerId} partnerName={resolvedPartnerName} compact={compact} isContinuation={isContinuation} />
       <div className="mbot-msg-body">
-        {!isContinuation ? <PartnerTurnHeader partnerId={turn.partnerId} partnerName={resolvedPartnerName} isRunning={turn.status === 'running'} /> : null}
-        {showProcessBar ? <LiveTurnProcessBar turn={turn} expanded={processExpanded} onToggle={onToggleProcess} /> : null}
+        <PartnerTurnTopRegion
+          turn={turn} resolvedPartnerName={resolvedPartnerName} conversationId={conversationId} threadId={threadId}
+          byCallId={byCallId} collapsibleProcess={collapsibleProcess} processExpanded={processExpanded}
+          isContinuation={isContinuation} onToggleProcess={onToggleProcess}
+          collapsedSubagentCalls={collapsedSubagentCalls} topManagedRuns={topManagedRuns}
+        />
         {wrapContinuationContent(isContinuation, content)}
-        <PartnerTurnFooter isFinalSlice={isFinalSlice} turn={turn} unmatched={footerTickets} partnerName={resolvedPartnerName} />
+        <PartnerTurnFooter
+          isFinalSlice={isFinalSlice} turn={turn} unmatched={footerTickets}
+          partnerName={resolvedPartnerName} processCollapsed={collapsibleProcess && !processExpanded} compact={compact}
+        />
       </div>
     </div>
   );

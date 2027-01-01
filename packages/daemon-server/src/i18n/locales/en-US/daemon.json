@@ -112,6 +112,7 @@
       "noFileChanges": "No file changes detected within the rewind range."
     },
     "forkTitlePrefix": "Fork · {{title}}",
+    "groupForkUnsupported": "Group chats cannot be forked. Use a topic thread or fork a 1-on-1 DM instead.",
     "rewindActiveTurnError": "This conversation still has an active turn; please abort it first or confirm forced rewind.",
     "epochRolloverTokenWatermark": "Context reached {{tokensK}}K · Automatically started a new session (Epoch #{{epochNo}}) for @{{partnerId}} and loaded Blackboard memory",
     "epochRolloverIdleTimeout": "Cache idle timeout · Automatically started a new session (Epoch #{{epochNo}}) for @{{partnerId}} and loaded Blackboard memory",

@@ -45,10 +45,12 @@ export interface MarkdownContentProps {
 
 const EMPTY_BLOCKS: readonly MarkdownBlock[] = [];
 const LONG_CODE_LINE_THRESHOLD = 16;
+export const COLLAPSED_CODE_PREVIEW_LINES = 20;
+export const MAX_TOKENIZED_CODE_LINES = 400;
 
-const CodePlainBody = memo(function CodePlainBody({ code }: { code: string }) {
+const CodePlainBody = memo(function CodePlainBody({ code, deferred = false }: { code: string; deferred?: boolean }) {
   return (
-    <pre className="mbot-md__code-pre" dir="ltr" data-code-deferred="true">
+    <pre className="mbot-md__code-pre" dir="ltr" data-code-deferred={deferred ? 'true' : undefined}>
       <code>{code}</code>
     </pre>
   );
@@ -180,6 +182,15 @@ const CodeBlockCard = memo(function CodeBlockCard({ lang, code, fenceInfo = '', 
     });
   }, [meta.displayCode]);
   const collapsed = meta.isCollapsible && !expanded;
+  const renderedLines = useMemo(
+    () => (collapsed ? meta.lines.slice(0, COLLAPSED_CODE_PREVIEW_LINES) : meta.lines),
+    [collapsed, meta.lines],
+  );
+  const renderedCode = useMemo(
+    () => (collapsed ? renderedLines.join('\n') : meta.displayCode),
+    [collapsed, renderedLines, meta.displayCode],
+  );
+  const canTokenize = showTokenized && renderedLines.length <= MAX_TOKENIZED_CODE_LINES;
 
   return (
     <div
@@ -189,7 +200,7 @@ const CodeBlockCard = memo(function CodeBlockCard({ lang, code, fenceInfo = '', 
     >
       <CodeBlockHeader normalizedLang={meta.normalizedLang} lineCountLabel={meta.lineCountLabel} quoteMeta={meta.quoteMeta} copied={copied} onCopy={handleCopy} />
       <div id={bodyId} className={resolveCodeBodyClass(meta.isCollapsible, expanded)} data-code-collapsed={collapsed ? 'true' : undefined}>
-        {showTokenized ? <CodeTokenizedBody lines={meta.lines} lang={meta.normalizedLang} /> : <CodePlainBody code={meta.displayCode} />}
+        {canTokenize ? <CodeTokenizedBody lines={renderedLines} lang={meta.normalizedLang} /> : <CodePlainBody code={renderedCode} deferred={!showTokenized} />}
       </div>
       {meta.isCollapsible ? (
         <CodeExpandToggle expanded={expanded} lineCount={meta.lines.length} controlsId={bodyId} onToggle={() => setExpanded((prev) => !prev)} />

@@ -119,7 +119,7 @@ describe('MbotRuntimeMcpServer external embedding and lazy session rebind', () =
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return (await tools.board_page({})).entries[0].summary;' },
         },
       }),
@@ -158,7 +158,7 @@ describe('MbotRuntimeMcpServer external embedding and lazy session rebind', () =
         id: 10,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return (await tools.board_raw({ entrySeq: 1 })).content;' },
         },
       }),
@@ -180,7 +180,7 @@ describe('MbotRuntimeMcpServer external embedding and lazy session rebind', () =
         id: 11,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return (await tools.board_page({})).entries.length;' },
         },
       }),
@@ -260,7 +260,7 @@ describe('MbotRuntimeMcpServer external embedding and lazy session rebind', () =
         id: 7,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return (await tools.board_page({})).entries[0].summary;' },
         },
       }),
@@ -298,7 +298,7 @@ describe('MbotRuntimeMcpServer external embedding and lazy session rebind', () =
         id: 21,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return await tools.slowEcho({ ms: 180, value: "never" });' },
         },
       }),
@@ -321,7 +321,7 @@ describe('MbotRuntimeMcpServer external embedding and lazy session rebind', () =
         id: 22,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return await tools.slowEcho({ ms: 120, value: "ok-default" });' },
         },
       }),

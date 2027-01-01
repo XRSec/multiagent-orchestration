@@ -169,3 +169,34 @@ export {
   type ImportSourceBadgeSpec,
   type ImportSourceFilter,
 } from './importSessionModel.ts';
+export {
+  areSelectionSetsEqual,
+  collectVisibleConversationIds,
+  computeShiftRangeSelection,
+  findRunningConversationsInBatch,
+  isTemporaryOrAutomationConversation,
+  pruneSelectedConversationIds,
+  resolveBatchArchiveAction,
+  resolveContextMenuIntent,
+  runBatchWithConcurrency,
+  selectAllTemporaryConversationIds,
+  toggleConversationSelection,
+  type BatchArchiveMode,
+  type BatchArchiveResolution,
+  type BatchConcurrencyError,
+  type BatchConcurrencyResult,
+  type BatchPendingConfirm,
+  type BatchRunningConversationEntry,
+  type CollectVisibleConversationIdsInput,
+  type ContextMenuIntent,
+  type ConversationMultiSelectBinding,
+  type MultiSelectSelectionState,
+  type RowClickEventLike,
+  type ShiftRangeSelectionInput,
+  type VisibleProjectGroupEntry,
+  type VisibleWorktreeBucketEntry,
+} from './sidebarMultiSelectModel.ts';
+export { useSidebarMultiSelect, type UseSidebarMultiSelectInput } from './useSidebarMultiSelect.ts';
+export { ConversationBatchMenu, ConversationBatchMenuContent, type ConversationBatchMenuProps } from './ConversationBatchMenu.tsx';
+export { SidebarBatchSelectionBar, type SidebarBatchSelectionBarProps } from './SidebarBatchSelectionBar.tsx';
+export { BatchConversationActionDialog, type BatchConversationActionDialogProps } from './BatchConversationActionDialog.tsx';

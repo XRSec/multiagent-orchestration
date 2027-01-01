@@ -72,14 +72,16 @@ function createFakeAcpScript(scriptDir: string, signalFile: string): string {
     '  }',
     "  if (msg.method === 'initialize') { send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } }); return; }",
     "  if (msg.method === 'session/new') { send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'ext-broker-1' } }); return; }",
-    "  if (msg.method === 'session/set_model') { send({ jsonrpc: '2.0', id: msg.id, result: {} }); return; }",
+    "  if (msg.method === 'session/set_config_option' || msg.method === 'session/set_model') { send({ jsonrpc: '2.0', id: msg.id, result: {} }); return; }",
     "  if (msg.method === 'session/prompt') {",
     '    pendingPromptId = msg.id;',
     "    sendUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: 'Thinking initial' } });",
     "    sendUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'Initial ' } });",
     "    send({ jsonrpc: '2.0', id: 'srv-perm-1', method: 'session/request_permission', params: { toolCall: { title: 'run_shell' }, options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }] } });",
     '    waitForSignalThenEmitMiddle();',
+    '    return;',
     '  }',
+    "  if (msg.id !== undefined) { send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }); }",
     '});',
   ].join('\n');
   fs.writeFileSync(scriptPath, source, { encoding: 'utf8', mode: 0o755 });

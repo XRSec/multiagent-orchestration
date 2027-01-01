@@ -40,6 +40,7 @@ export function childToolCallToNormalized(child: SubagentChildToolCall): Normali
     kind: child.kind,
     ...(child.serverName ? { serverName: child.serverName } : {}),
     toolName: child.toolName,
+    ...(child.summary ? { summary: child.summary } : {}),
     arguments: child.arguments,
     status: child.status,
     ...(child.output !== undefined ? { output: child.output } : {}),

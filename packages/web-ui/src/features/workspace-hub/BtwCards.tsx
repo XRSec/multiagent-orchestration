@@ -35,6 +35,7 @@ import {
   type SideQuestionResult,
   type SideQuestionToolStep,
 } from '../../types/index.ts';
+import { isSelectablePartner } from '../partners/partnerVisibility.ts';
 import { MarkdownContent } from '../chat/MarkdownContent.tsx';
 
 export interface BtwQuickChip {
@@ -97,7 +98,7 @@ export function buildBtwPromoteToEphemeralPayload(
   const sourceConv = state.conversations.find((c) => c.id === conversationId);
   const cwd = sourceConv?.cwd?.trim() || state.settings.defaultCwd?.trim() || '.';
   const leadMember = sourceConv?.members.find((m) => m.role === 'lead') ?? sourceConv?.members[0];
-  const fallbackPartner = state.partners.find((p) => !p.guideOnly) ?? state.partners[0];
+  const fallbackPartner = state.partners.find(isSelectablePartner);
   const member: CreateConversationMemberInput = leadMember
     ? { partnerId: leadMember.partnerId, harness: leadMember.harness, role: 'lead' }
     : {
@@ -108,10 +109,7 @@ export function buildBtwPromoteToEphemeralPayload(
   const liveAttachments = (item.attachments ?? []).filter(
     (att): att is ImageAttachment => typeof att.dataBase64 === 'string' && att.dataBase64.length > 0,
   );
-  const content = i18n.t('workspace:btw.promotePromptContent', {
-    question: item.question.trim(),
-    answer: item.answer.trim(),
-  });
+  const content = i18n.t('workspace:btw.promotePromptContent', { question: item.question.trim(), answer: item.answer.trim() });
   return {
     kind: 'dm',
     title: derivePromoteTitle(item.question),
@@ -372,7 +370,7 @@ function useElapsedSeconds(startedAtMs: number | null): string {
   useEffect(() => {
     if (startedAtMs === null) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 200);
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [startedAtMs]);
   const elapsed = startedAtMs === null ? 0 : Math.max(0, (nowMs - startedAtMs) / 1000);

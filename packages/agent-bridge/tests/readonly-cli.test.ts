@@ -381,7 +381,7 @@ describe('readonly-cli validator and executor', () => {
         id: 1,
         method: 'tools/call',
         params: {
-          name: 'codemode',
+          name: 'mbot_codemode',
           arguments: { code: 'return await tools.run_readonly_cmd({ command: "node", args: ["scripts/check.mjs"] });' },
         },
       }),
@@ -389,5 +389,108 @@ describe('readonly-cli validator and executor', () => {
     const payload = (await rpcRes.json()) as { result?: { isError?: boolean; content?: Array<{ text: string }> } };
     assert.equal(payload.result?.isError, false);
     assert.match(payload.result?.content?.[0]?.text ?? '', /script-ok/);
+  });
+
+  it('supports allowedRoots/extraDirs confinement, blocks symlink escapes from allowedRoots, and validates command shape', async () => {
+    const ws = createTempWorkspace();
+    const extraDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-readonly-extra-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbot-readonly-outside-extra-'));
+    cleanups.push(() => fs.rmSync(extraDir, { recursive: true, force: true }));
+    cleanups.push(() => fs.rmSync(outsideDir, { recursive: true, force: true }));
+
+    fs.mkdirSync(path.join(extraDir, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(extraDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(extraDir, 'extra.txt'), 'extra-line\n', 'utf8');
+    fs.writeFileSync(path.join(extraDir, 'scripts', 'extra-check.mjs'), 'console.log("extra-script-ok");\n', 'utf8');
+    fs.writeFileSync(path.join(extraDir, 'src', 'forbidden.mjs'), 'console.log("no");\n', 'utf8');
+
+    const outsideSecret = path.join(outsideDir, 'secret.txt');
+    fs.writeFileSync(outsideSecret, 'OUTSIDE_SECRET\n', 'utf8');
+    fs.symlinkSync(outsideSecret, path.join(extraDir, 'escape-link'));
+    fs.symlinkSync(outsideDir, path.join(extraDir, 'escape-dir'));
+
+    // Valid allowedRoots cwd + path args + node script inside allowedRoot/scripts/
+    const extraCat = await executeReadonlyCli({
+      command: 'cat',
+      args: [path.join(extraDir, 'extra.txt')],
+      cwd: ws,
+      workspaceRoot: ws,
+      allowedRoots: [extraDir],
+    });
+    assert.equal(extraCat.ok, true);
+    assert.equal(extraCat.stdout.trim(), 'extra-line');
+
+    const extraCwdLs = await executeReadonlyCli({
+      command: 'ls',
+      args: ['-1'],
+      cwd: extraDir,
+      workspaceRoot: ws,
+      allowedRoots: [extraDir],
+    });
+    assert.equal(extraCwdLs.ok, true);
+    assert.match(extraCwdLs.stdout, /extra\.txt/);
+
+    const extraNode = await executeReadonlyCli({
+      command: 'node',
+      args: ['scripts/extra-check.mjs'],
+      cwd: extraDir,
+      workspaceRoot: ws,
+      allowedRoots: [extraDir],
+    });
+    assert.equal(extraNode.ok, true);
+    assert.equal(extraNode.stdout.trim(), 'extra-script-ok');
+
+    // Denied: outsideDir not in allowedRoots, symlink inside extraDir pointing outside, node outside tools/scripts
+    assert.throws(
+      () => validateReadonlyCliCommand('cat', [outsideSecret], ws, ws, [extraDir]),
+      /\[READONLY_CLI_DENIED\]/,
+    );
+    assert.throws(
+      () => validateReadonlyCliCommand('cat', [path.join(extraDir, 'escape-link')], ws, ws, [extraDir]),
+      /\[READONLY_CLI_DENIED\]/,
+    );
+    assert.throws(
+      () => validateReadonlyCliCommand('cat', [path.join(extraDir, 'escape-dir', 'missing.txt')], ws, ws, [extraDir]),
+      /\[READONLY_CLI_DENIED\]/,
+    );
+    assert.throws(
+      () => validateReadonlyCliCommand('ls', [], path.join(extraDir, 'escape-dir'), ws, [extraDir]),
+      /\[READONLY_CLI_DENIED\]/,
+    );
+    assert.throws(
+      () => validateReadonlyCliCommand('node', ['src/forbidden.mjs'], extraDir, ws, [extraDir]),
+      /\[READONLY_CLI_DENIED\]/,
+    );
+    assert.throws(
+      () => validateReadonlyCliCommand('node', [path.join(outsideDir, 'x.mjs')], ws, ws, [extraDir]),
+      /\[READONLY_CLI_DENIED\]/,
+    );
+
+    // Command shape rejections (whitespace, cmd alias, non-object)
+    await assert.rejects(
+      () => executeReadonlyCli('git status' as never),
+      /\[READONLY_CLI_DENIED\].*object/,
+    );
+    await assert.rejects(
+      () => executeReadonlyCli({ cmd: 'git', workspaceRoot: ws } as never),
+      /\[READONLY_CLI_DENIED\].*command must be a non-empty string.*use "command" instead of "cmd"/,
+    );
+    await assert.rejects(
+      () => executeReadonlyCli({ command: 'git status -sb', workspaceRoot: ws }),
+      /\[READONLY_CLI_DENIED\].*pass bare binary in "command" and split flags\/paths into "args"/,
+    );
+
+    // extraDirs forwarded by createCodemodeToolsApi
+    const artifact = createDefaultBuiltInArtifact({ partnerId: 'lead', harness: 'claude-code' });
+    const toolsApi = createCodemodeToolsApi({
+      partnerId: 'lead',
+      conversationId: 'conv_extra',
+      workspaceRoot: ws,
+      extraDirs: [extraDir],
+      snapshot: artifact.snapshot,
+    });
+    const res = await toolsApi.run_readonly_cmd!({ command: 'cat', args: ['extra.txt'], cwd: extraDir });
+    assert.equal(res.ok, true);
+    assert.equal(res.stdout.trim(), 'extra-line');
   });
 });

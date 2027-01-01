@@ -27,6 +27,7 @@ export interface ResolveClaudeSubagentInput {
 
 export interface ResolveClaudeSubagentOptions {
   claudeProjectsDir?: string;
+  stateDir?: string;
   defaultCwd?: string;
   nowMs?: number;
 }
@@ -253,29 +254,51 @@ function tryResolveExplicitJsonl(
   return parseClaudeCliJsonlLive(filePath, { agentType, nowMs });
 }
 
+function listCandidateClaudeProjectsDirs(options?: ResolveClaudeSubagentOptions): string[] {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  const add = (dir?: string) => {
+    const trimmed = dir?.trim();
+    if (!trimmed) return;
+    const resolved = path.resolve(trimmed);
+    if (!seen.has(resolved)) { seen.add(resolved); dirs.push(resolved); }
+  };
+  if (options?.stateDir?.trim()) {
+    add(path.join(path.resolve(options.stateDir), 'engines', 'claude', 'home', 'projects'));
+  }
+  add(options?.claudeProjectsDir ?? resolveImportSourceRoots().claudeProjectsDir);
+  return dirs;
+}
+
 export function resolveClaudeCliSubagentSession(
   input: ResolveClaudeSubagentInput,
   options?: ResolveClaudeSubagentOptions,
 ): ClaudeCliSubagentSessionSnapshot {
-  const claudeProjectsDir = options?.claudeProjectsDir ?? resolveImportSourceRoots().claudeProjectsDir;
+  const projectDirs = listCandidateClaudeProjectsDirs(options);
   const effectiveCwd = input.cwd?.trim() || options?.defaultCwd?.trim() || undefined;
   const effectiveAgent = input.agentType?.trim() || extractAgentFromCommand(input.command);
   const explicitSessionId = input.sessionId?.trim() || extractResumeSessionId(input.command);
 
-  const directMatch = tryResolveExplicitJsonl(explicitSessionId, claudeProjectsDir, effectiveCwd, effectiveAgent, options?.nowMs);
-  if (directMatch) return directMatch;
+  for (const dir of projectDirs) {
+    const directMatch = tryResolveExplicitJsonl(explicitSessionId, dir, effectiveCwd, effectiveAgent, options?.nowMs);
+    if (directMatch) return directMatch;
+  }
 
   const redirectPath = extractRedirectJsonPath(input.command, effectiveCwd);
   const redirectCandidate = redirectPath ? readRedirectJson(redirectPath) : undefined;
   const redirectSessionId =
     typeof redirectCandidate?.payload.session_id === 'string' ? redirectCandidate.payload.session_id.trim() : undefined;
-  const fromRedirectId = tryResolveExplicitJsonl(redirectSessionId, claudeProjectsDir, effectiveCwd, effectiveAgent, options?.nowMs);
-  if (fromRedirectId) return fromRedirectId;
+  for (const dir of projectDirs) {
+    const fromRedirectId = tryResolveExplicitJsonl(redirectSessionId, dir, effectiveCwd, effectiveAgent, options?.nowMs);
+    if (fromRedirectId) return fromRedirectId;
+  }
 
-  const correlatedPath = findCorrelatedSessionFile(claudeProjectsDir, input, effectiveCwd, effectiveAgent);
-  if (correlatedPath) {
-    const live = parseClaudeCliJsonlLive(correlatedPath, { agentType: effectiveAgent, nowMs: options?.nowMs });
-    if (live) return live;
+  for (const dir of projectDirs) {
+    const correlatedPath = findCorrelatedSessionFile(dir, input, effectiveCwd, effectiveAgent);
+    if (correlatedPath) {
+      const live = parseClaudeCliJsonlLive(correlatedPath, { agentType: effectiveAgent, nowMs: options?.nowMs });
+      if (live) return live;
+    }
   }
 
   if (redirectCandidate && redirectCandidate.payload.result !== undefined) {

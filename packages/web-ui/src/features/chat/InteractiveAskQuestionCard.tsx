@@ -4,6 +4,7 @@
  * Exports/Usage: Export InteractiveAskQuestionCard, InteractiveAskQuestionCardProps, InteractiveAskQuestionSubmitPayload.
  * Prerequisites: React 19, lucide-react, ../../components/ui/index.ts, ./askQuestionTimeline.ts, ./useAskQuestionStepper.ts, ./interactiveAskQuestion.css.
  */
+import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, HelpCircle, MessageSquarePlus } from 'lucide-react';
 import { Badge, Button } from '../../components/ui/index.ts';
@@ -15,6 +16,7 @@ export type { InteractiveAskQuestionSubmitPayload };
 
 export interface InteractiveAskQuestionCardProps {
   readonly questions: readonly StructuredAskQuestion[];
+  readonly resetKey?: string;
   readonly mode: 'permission' | 'settled';
   readonly variant?: 'docked' | 'inline';
   readonly enableHotkeys?: boolean;
@@ -25,6 +27,18 @@ export interface InteractiveAskQuestionCardProps {
   readonly onSubmit: (payload: InteractiveAskQuestionSubmitPayload) => void | Promise<void>;
   readonly onSkip: () => void | Promise<void>;
   readonly onFillDraft?: (formattedText: string) => void;
+  readonly onStepStateChange?: (snapshot: {
+    readonly stepIdx: number;
+    readonly selections: Readonly<Record<number, readonly string[]>>;
+    readonly customTexts: Readonly<Record<number, string>>;
+  }) => void;
+}
+
+export function isImeComposingKeyEvent(
+  event: { readonly keyCode?: number; readonly nativeEvent?: { readonly isComposing?: boolean } },
+  composingRefCurrent: boolean,
+): boolean {
+  return Boolean(event.nativeEvent?.isComposing || event.keyCode === 229 || composingRefCurrent);
 }
 
 function AskOptionRow({
@@ -60,6 +74,7 @@ function AskCustomInputRow({
   onActivate: () => void; onChange: (val: string) => void; onEnter: () => void; onEscape: () => void;
 }) {
   const { t } = useTranslation('chat');
+  const composingRef = useRef(false);
   const cls = `mbot-ask-card__opt${active ? ' mbot-ask-card__opt--selected' : ''}${focused ? ' mbot-ask-card__opt--focused' : ''}`;
   return (
     <div className="mbot-ask-card__custom-wrap">
@@ -77,8 +92,10 @@ function AskCustomInputRow({
           ref={inputRef} type="text" className="mbot-ask-card__custom-input" data-testid="ask-custom-input"
           placeholder={t('askQuestion.customPlaceholder')} value={value}
           onChange={(e) => onChange(e.target.value)}
+          onCompositionStart={() => { composingRef.current = true; }}
+          onCompositionEnd={() => { composingRef.current = false; }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (isImeComposingKeyEvent(e, composingRef.current)) return;
             if (e.key === 'Enter') { e.preventDefault(); onEnter(); }
             else if (e.key === 'Escape') { e.preventDefault(); onEscape(); }
           }}
@@ -158,11 +175,11 @@ function AskCardFooter({
 }
 
 export function InteractiveAskQuestionCard({
-  questions, mode, variant = 'docked', enableHotkeys = variant === 'docked', partnerName, compact = false,
-  submitting = false, errorMsg = null, onSubmit, onSkip, onFillDraft,
+  questions, resetKey, mode, variant = 'docked', enableHotkeys = variant === 'docked', partnerName, compact = false,
+  submitting = false, errorMsg = null, onSubmit, onSkip, onFillDraft, onStepStateChange,
 }: InteractiveAskQuestionCardProps) {
   const { t } = useTranslation('chat');
-  const st = useAskQuestionStepper({ questions, enableHotkeys, submitting, onSubmit, onSkip });
+  const st = useAskQuestionStepper({ questions, resetKey, enableHotkeys, submitting, onSubmit, onSkip, onStepStateChange });
   if (!st.current) return null;
   const currentOptions = st.current.options;
   const cardCls = [
@@ -181,6 +198,9 @@ export function InteractiveAskQuestionCard({
       />
       {!st.collapsed ? (
         <>
+          {mode === 'settled' ? (
+            <div className="mbot-ask-card__hint" data-testid="ask-settled-subtitle">{t('askQuestion.settledReplySubtitle')}</div>
+          ) : null}
           <div className="mbot-ask-card__question">{st.current.question}</div>
           <div className="mbot-ask-card__options" role={st.isMulti ? 'group' : 'radiogroup'} aria-label={st.current.question}>
             {currentOptions.map((opt, idx) => (

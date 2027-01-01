@@ -116,6 +116,7 @@
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--text-tertiary);
+  white-space: nowrap;
 }
 
 .mbot-effort-stop--active .mbot-effort-stop__label {

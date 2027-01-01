@@ -181,17 +181,34 @@ export function buildDaemonRespawnSpec(
   };
 }
 
+const DEFAULT_RELOAD_STOP_TIMEOUT_MS = 3_000;
+
+async function stopDaemonWithTimeout(daemon: MbotDaemon, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      daemon.stop({ killSessions: false }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.max(0, timeoutMs));
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function createCliDaemonReloadHandler(
   daemonOrGetter: MbotDaemon | (() => MbotDaemon),
   rawArgv: readonly string[],
-  deps?: { spawnFn?: typeof spawn; exitFn?: (code: number) => void; cwd?: string; stateDir?: string },
+  deps?: { spawnFn?: typeof spawn; exitFn?: (code: number) => void; cwd?: string; stateDir?: string; stopTimeoutMs?: number },
 ): () => Promise<void> {
   let reloading = false;
   return async () => {
     if (reloading) return;
     reloading = true;
     const daemon = typeof daemonOrGetter === 'function' ? daemonOrGetter() : daemonOrGetter;
-    await daemon.stop({ killSessions: false });
+    await stopDaemonWithTimeout(daemon, deps?.stopTimeoutMs ?? DEFAULT_RELOAD_STOP_TIMEOUT_MS);
     const resolvedStateDir = deps?.stateDir ?? (() => { try { return parseCliArgs(rawArgv).stateDir; } catch { return ''; } })();
     const updatedArgv = resolvedStateDir ? applyLatestRemoteSettingsToArgv(rawArgv, resolvedStateDir) : [...rawArgv];
     const spec = buildDaemonRespawnSpec(updatedArgv, { cwd: deps?.cwd });

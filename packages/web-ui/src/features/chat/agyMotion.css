@@ -1,0 +1,193 @@
+/**
+ * Purpose: AGY GPU-composited dual-layer shimmer and word-diff / odometer digit roll styles.
+ * Context: Consumed by AgyTextMotion.tsx for live trajectory headers, thinking indicators, and working labels without background-clip text flicker.
+ * Exports/Usage: Imported once by ./AgyTextMotion.tsx; requires tokens from src/styles/tokens.css.
+ * Prerequisites: Valid CSS custom properties in src/styles/tokens.css; zero frosted-blur overlay rules.
+ */
+
+@keyframes agy-shimmer-mask {
+  0% {
+    transform: translateX(-50%);
+  }
+  68.1818%,
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes agy-shimmer-track {
+  0% {
+    transform: translateX(50%);
+  }
+  68.1818%,
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.agy-shimmer-text {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: clip;
+  vertical-align: top;
+  color: var(--text-primary);
+}
+
+@supports (color: color-mix(in srgb, black, black)) {
+  .agy-shimmer-text {
+    color: color-mix(in srgb, var(--text-primary), var(--text-secondary));
+  }
+}
+
+.agy-shimmer-text__mask {
+  display: block;
+  width: 400%;
+  will-change: transform;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 0.52) 0%,
+    rgb(0 0 0 / 0.52) 26.25%,
+    rgb(0 0 0 / 0.8) 32.25%,
+    rgb(0 0 0 / 1) 37.5%,
+    rgb(0 0 0 / 0.8) 42.75%,
+    rgb(0 0 0 / 0.52) 48.75%,
+    rgb(0 0 0 / 0.52) 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 0.52) 0%,
+    rgb(0 0 0 / 0.52) 26.25%,
+    rgb(0 0 0 / 0.8) 32.25%,
+    rgb(0 0 0 / 1) 37.5%,
+    rgb(0 0 0 / 0.8) 42.75%,
+    rgb(0 0 0 / 0.52) 48.75%,
+    rgb(0 0 0 / 0.52) 100%
+  );
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: agy-shimmer-mask 1.925s steps(30) infinite;
+}
+
+.agy-shimmer-text__track {
+  display: block;
+  width: 100%;
+  will-change: transform;
+  animation: agy-shimmer-track 1.925s steps(30) infinite;
+}
+
+.agy-shimmer-text__content {
+  display: inline-block;
+  max-width: 25%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+
+/* Prevent nested background-clip text from hiding content inside GPU shimmer wrappers. */
+.agy-shimmer-text .mbot-shimmer-text-shine {
+  animation: none;
+  background-image: none;
+  background-clip: border-box;
+  -webkit-background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+  color: inherit;
+}
+
+/* Smooth contrast and tabular stability upgrade for legacy .mbot-shimmer-text-shine callers. */
+.mbot-shimmer-text-shine {
+  will-change: background-position;
+  font-variant-numeric: tabular-nums;
+}
+
+@supports (color: color-mix(in srgb, black, black)) {
+  .mbot-shimmer-text-shine {
+    background-image: linear-gradient(
+      90deg,
+      var(--text-secondary) 0%,
+      var(--text-secondary) 36%,
+      color-mix(in srgb, var(--text-primary) 88%, var(--text-secondary)) 45%,
+      var(--text-primary) 50%,
+      color-mix(in srgb, var(--text-primary) 88%, var(--text-secondary)) 55%,
+      var(--text-secondary) 64%,
+      var(--text-secondary) 100%
+    );
+  }
+}
+
+.agy-word-diff {
+  font-variant-numeric: tabular-nums;
+}
+
+.agy-word-diff__slot {
+  position: relative;
+  display: inline-block;
+  white-space: pre;
+}
+
+.agy-word-diff__slot--odometer {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%);
+}
+
+.agy-word-diff__in {
+  display: inline-block;
+  white-space: pre;
+}
+
+.agy-word-diff__out {
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-block;
+  white-space: pre;
+  user-select: none;
+}
+
+.agy-word-diff__out::after {
+  content: attr(data-slot-out);
+}
+
+:root[data-window-hidden='true'] .agy-shimmer-text__mask,
+:root[data-window-hidden='true'] .agy-shimmer-text__track,
+:root[data-window-hidden='true'] .mbot-shimmer-text-shine {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agy-shimmer-text {
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .agy-shimmer-text__mask,
+  .agy-shimmer-text__track,
+  .agy-shimmer-text__content {
+    display: contents;
+    width: auto;
+    max-width: none;
+    animation: none;
+    will-change: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .agy-word-diff__slot--odometer {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .mbot-shimmer-text-shine {
+    animation: none;
+    will-change: auto;
+    background-image: none;
+    background-clip: border-box;
+    -webkit-background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    color: var(--text-secondary);
+  }
+}

@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 ESM, node:test, node:assert/strict, ../src/index.ts.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -91,24 +92,39 @@ describe('Track T191: Constants, random intervals, and timeout hardening', () =>
     const stubbornAgy = path.join(sb.binDir, 'stubborn-agy');
     fs.writeFileSync(
       stubbornAgy,
-      `#!/bin/sh\ntrap '' TERM\necho $$ > "${pidFile}"\nwhile true; do sleep 1; done\n`,
+      [
+        '#!/bin/sh',
+        'if [ "${1:-}" = "--warmup" ]; then exit 0; fi',
+        "trap '' TERM",
+        `printf '%s\\n' "$$" > "${pidFile}.tmp" && mv "${pidFile}.tmp" "${pidFile}"`,
+        'while true; do sleep 1; done',
+        '',
+      ].join('\n'),
       { mode: 0o755 },
     );
+    // Pre-execute once so macOS first-exec script verification finishes before the timeoutMs clock starts.
+    execFileSync(stubbornAgy, ['--warmup']);
 
+    const timeoutMs = 800;
     const startedAt = Date.now();
-    const res = await probeAgyUsage(stubbornAgy, undefined, { timeoutMs: 600 });
+    const res = await probeAgyUsage(stubbornAgy, undefined, { timeoutMs });
     const elapsedMs = Date.now() - startedAt;
 
     assert.equal(res.ok, false);
-    assert.match(res.error ?? '', /agy usage timed out after 600ms/);
-    assert.equal(elapsedMs < 2_000, true);
+    assert.match(res.error ?? '', /agy usage timed out after 800ms/);
+    assert.equal(elapsedMs >= timeoutMs - 50 && elapsedMs < 3_000, true);
 
     const childPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
     assert.equal(Number.isInteger(childPid) && childPid > 0, true);
 
-    // Wait up to 2.8s for the 2_000ms unref'd SIGKILL escalation to terminate the stubborn process.
+    // Child ignored SIGTERM so it must still be alive before the 2_000ms SIGKILL grace period elapses.
+    if (elapsedMs < timeoutMs + 1_500) {
+      assert.doesNotThrow(() => process.kill(childPid, 0));
+    }
+
+    // Wait up to 3s for the 2_000ms unref'd SIGKILL escalation to terminate the stubborn process.
     let alive = true;
-    const deadline = Date.now() + 2_800;
+    const deadline = Date.now() + 3_000;
     while (Date.now() < deadline) {
       try {
         process.kill(childPid, 0);
@@ -181,7 +197,7 @@ describe('Track T191: AgyUsageRefresher staggered per-account scheduling & seria
     }
   });
 
-  it('skips paused/loggedOut/verificationRequired/deniedUntilMs accounts, prunes deleted, and applies failure backoff', async () => {
+  it('schedules and refreshes paused accounts while skipping loggedOut/verificationRequired/deniedUntilMs, pruning deleted, and applying failure backoff', async () => {
     const sb = makeSandbox();
     let nowMs = 1_700_000_000_000;
     const deniedDir = path.join(sb.stateDir, 'accounts', 'acc-denied');
@@ -212,7 +228,7 @@ describe('Track T191: AgyUsageRefresher staggered per-account scheduling & seria
     refresher.start();
     try {
       const snap = refresher.getScheduleSnapshot();
-      assert.equal('acc-paused' in snap.nextRefreshAtByAccountId, false);
+      assert.equal('acc-paused' in snap.nextRefreshAtByAccountId, true);
       assert.equal('acc-out' in snap.nextRefreshAtByAccountId, false);
       assert.equal('acc-verify' in snap.nextRefreshAtByAccountId, false);
       assert.equal('acc-ok' in snap.nextRefreshAtByAccountId, true);
@@ -220,10 +236,12 @@ describe('Track T191: AgyUsageRefresher staggered per-account scheduling & seria
       // Circuit breaker pushes acc-denied to >= deniedUntilMs (30m) + rand (15m) = 45m.
       assert.equal(snap.nextRefreshAtByAccountId['acc-denied'], nowMs + 30 * 60_000 + 15 * 60_000);
 
-      // Advance 15m: acc-ok and acc-fail run, acc-denied does not.
+      // Advance 15m: acc-ok, acc-fail, and acc-paused run; acc-denied, acc-out, and acc-verify do not.
       nowMs += 15 * 60_000;
       await refresher.tickNow();
-      assert.deepEqual(refreshed, ['acc-ok', 'acc-fail']);
+      assert.deepEqual(refreshed, ['acc-ok', 'acc-fail', 'acc-paused']);
+      const afterDue = refresher.getScheduleSnapshot();
+      assert.equal(afterDue.nextRefreshAtByAccountId['acc-paused'], nowMs + 15 * 60_000);
 
       // Simulate repeated failures on acc-fail -> 3rd failure pushes backoff to 20m (> 15m rng).
       nowMs += 15 * 60_000;

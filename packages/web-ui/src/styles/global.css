@@ -1,11 +1,12 @@
 /**
  * Purpose: Global base styles, overlay/drawer/tooltip layers, bidirectional prose rules, and workbench shell layout.
- * Context: Consumes tokens.css and components.css; supports resizable sidebar (--mbot-sidebar-w) and 52px rail mode.
+ * Context: Consumes tokens.css, components.css, and shellInset.css; supports resizable sidebar (--mbot-sidebar-w) and 52px rail mode.
  * Exports/Usage: Imported once by src/main.tsx.
- * Prerequisites: ./tokens.css and ./components.css.
+ * Prerequisites: ./tokens.css, ./components.css, and ./shellInset.css.
  */
 @import './tokens.css';
 @import './components.css';
+@import './shellInset.css';
 
 *,
 *::before,
@@ -98,7 +99,7 @@ kbd {
 .mbot-modal-scrim {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal);
+  z-index: calc(var(--z-modal, 1000) + 50);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -121,15 +122,12 @@ kbd {
 .mbot-modal-panel--sm {
   width: min(400px, calc(100vw - 32px));
 }
-
 .mbot-modal-panel--lg {
   width: min(600px, calc(100vw - 32px));
 }
-
 .mbot-modal-panel--xl {
   width: min(760px, calc(100vw - 32px));
 }
-
 .mbot-modal-header {
   padding: 16px 16px 8px;
 }
@@ -223,19 +221,16 @@ kbd {
   left: 50%;
   transform: translateX(-50%);
 }
-
 .mbot-tooltip-bubble--bottom {
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
 }
-
 .mbot-tooltip-bubble--left {
   right: calc(100% + 6px);
   top: 50%;
   transform: translateY(-50%);
 }
-
 .mbot-tooltip-bubble--right {
   left: calc(100% + 6px);
   top: 50%;

@@ -52,15 +52,17 @@ export interface PeerActivityItem {
 
 export const SessionRuntimeConfigPatchSchema = z.object({
   model: z.string().min(1).optional(),
-  effortLevel: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  effortLevel: z.enum(['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
   ultracode: z.boolean().optional(),
+  fastMode: z.boolean().optional(),
   permissionMode: z.enum(['default', 'accept-edits', 'auto', 'bypass']).optional(),
 });
 
 export interface SessionRuntimeConfigPatch {
   readonly model?: string;
-  readonly effortLevel?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  readonly effortLevel?: 'default' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   readonly ultracode?: boolean;
+  readonly fastMode?: boolean;
   readonly permissionMode?: 'default' | 'accept-edits' | 'auto' | 'bypass';
 }
 

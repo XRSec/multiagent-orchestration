@@ -1,6 +1,6 @@
 /**
  * Purpose: Independent per-account Antigravity quota background refresh scheduler with strict serial execution.
- * Context: Staggers background usage probes uniformly across 15-50m per account and skips paused/logged-out/denied accounts.
+ * Context: Staggers background usage probes uniformly across 15-50m per account (including paused accounts) while skipping logged-out/verification-required accounts and honoring denied cooldowns.
  * Exports/Usage: Export AGY_BG_REFRESH_MIN_MS, AGY_BG_REFRESH_MAX_MS, computeRandomAgyRefreshIntervalMs, AgyUsageRefresher.
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./agy-isolated-auth.ts, and ./agy-usage-throttle.ts.
  */
@@ -49,7 +49,7 @@ export interface AgyUsageRefresherSnapshot {
 }
 
 function isAccountEligible(account: AgyUsageRefresherAccount): boolean {
-  return account.loggedOut !== true && account.paused !== true && account.verificationRequired !== true;
+  return account.loggedOut !== true && account.verificationRequired !== true;
 }
 
 function isRefreshOutcomeOk(result: unknown): boolean {

@@ -46,9 +46,11 @@ function parseSingleAdvisor(item: unknown, index: number, base: RawUsageRecord):
   const model = nonEmptyString(advisor['model']);
   if (!model || model === CLAUDE_SYNTHETIC_MODEL) return null;
   const cache1h = readCacheCreation1h(advisor);
+  const speed = nonEmptyString(advisor['speed']) ?? base.speed;
   return {
     ...base,
     model,
+    ...(speed ? { speed } : {}),
     inputTokens: toTokenCount(advisor['input_tokens']),
     cacheReadTokens: toTokenCount(advisor['cache_read_input_tokens']),
     cacheCreationTokens: toTokenCount(advisor['cache_creation_input_tokens']),
@@ -146,6 +148,7 @@ export function parseClaudeJsonlLine(
   const rawCost = env.record['costUSD'];
   const reportedCost = typeof rawCost === 'number' && Number.isFinite(rawCost) ? rawCost : null;
   const cache1h = readCacheCreation1h(env.usage);
+  const speed = nonEmptyString(env.usage['speed']) ?? nonEmptyString(env.msg['speed']) ?? nonEmptyString(env.record['speed']);
 
   const primary: RawUsageRecord = {
     provider: 'claude-code',
@@ -156,6 +159,7 @@ export function parseClaudeJsonlLine(
     ...extras,
     timestampMs: env.timestampMs,
     model: env.model,
+    ...(speed ? { speed } : {}),
     inputTokens: toTokenCount(env.usage['input_tokens']),
     cacheReadTokens: toTokenCount(env.usage['cache_read_input_tokens']),
     cacheCreationTokens: toTokenCount(env.usage['cache_creation_input_tokens']),
@@ -174,8 +178,10 @@ export function mergeDuplicateUsageRecord(held: RawUsageRecord, copy: RawUsageRe
       ? (held.reportedCostUsd ?? copy.reportedCostUsd)
       : Math.max(held.reportedCostUsd, copy.reportedCostUsd);
   const cache1h = Math.max(held.cacheCreation1hTokens ?? 0, copy.cacheCreation1hTokens ?? 0);
+  const speed = copy.speed === 'fast' || held.speed === 'fast' ? 'fast' : (copy.speed ?? held.speed);
   return {
     ...held,
+    ...(speed ? { speed } : {}),
     ...(cache1h > 0 ? { cacheCreation1hTokens: cache1h } : {}),
     inputTokens: Math.max(held.inputTokens, copy.inputTokens),
     cacheReadTokens: Math.max(held.cacheReadTokens, copy.cacheReadTokens),
@@ -198,7 +204,7 @@ export function readClaudeJsonlUsage(source: UsageSourceFile): RawUsageRecord[] 
   const keyed = new Map<string, RawUsageRecord>();
   const unkeyed: RawUsageRecord[] = [];
 
-  for (const rawLine of content.split('\n')) {
+  for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
     const records = parseClaudeJsonlLine(line, source, fallbackSessionId, subagentMeta);
@@ -223,7 +229,7 @@ function walkJsonlFiles(
   out: UsageSourceFile[],
   depth = 0,
 ): void {
-  if (depth > 4) return;
+  if (depth > 5) return;
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(rootDir, { withFileTypes: true });
@@ -255,7 +261,7 @@ export function discoverClaudeUsageFiles(roots?: UsageSourceRoots): UsageSourceF
 
   const managedDirs =
     roots?.claudeManagedDirs ??
-    (roots?.stateDir ? [path.join(roots.stateDir, 'engines', 'claude')] : []);
+    (roots?.stateDir ? [path.join(roots.stateDir, 'engines', 'claude', 'home', 'projects'), path.join(roots.stateDir, 'engines', 'claude')] : []);
   for (const dir of managedDirs) {
     walkJsonlFiles(dir, 'mbot', 'claude-mbot', 'Claude Code (MBot)', seenCanonical, files);
   }

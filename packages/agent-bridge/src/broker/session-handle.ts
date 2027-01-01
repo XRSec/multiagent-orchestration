@@ -19,6 +19,7 @@ import type {
   SessionRunState,
   SessionRuntimeConfigPatch,
   SteerFallbackReason,
+  UserQuestionPolicy,
 } from '../contracts.ts';
 import {
   DEFAULT_REPLAY_BUFFER_CAPACITY,
@@ -77,6 +78,10 @@ export class BrokerSessionHandle implements HarnessSessionHandle {
 
   get modelFallbackNotice(): AgyModelFallbackNotice | undefined {
     return this.#descriptor.modelFallbackNotice;
+  }
+
+  get userQuestionPolicy(): UserQuestionPolicy | undefined {
+    return this.#descriptor.userQuestionPolicy;
   }
 
   forkExternalSession(request: ForkExternalSessionRequest): Promise<ForkExternalSessionResult> {

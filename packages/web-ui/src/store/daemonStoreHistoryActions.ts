@@ -5,6 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly: true, verbatimModuleSyntax: true), ../api/historyAndQueueClient.ts.
  */
 import {
+  acquireQueueEditLease,
   cancelConversationGroupWake,
   cancelQueuedMessage,
   commitConversationRewind,
@@ -14,8 +15,11 @@ import {
   moveQueuedMessage,
   previewConversationRewind,
   promoteQueuedMessage,
+  releaseQueueEditLease,
   steerConversationGroupWake,
   updateQueuedMessage,
+  type QueueEditLeaseAcquireResult,
+  type QueueEditLeaseReleaseResult,
 } from '../api/historyAndQueueClient.ts';
 import {
   toScopeKey,
@@ -66,6 +70,17 @@ export interface HistoryAndQueueStoreActions {
     messageId: string,
     input: MoveQueuedMessageInput,
   ): Promise<MoveQueuedMessageResult>;
+  acquireQueueEditLease(
+    conversationId: string,
+    messageId: string,
+    input: { recipientId: string; threadId?: string | null; ttlMs?: number },
+  ): Promise<QueueEditLeaseAcquireResult>;
+  releaseQueueEditLease(
+    conversationId: string,
+    messageId: string,
+    params: { recipientId: string; threadId?: string | null },
+    options?: { keepalive?: boolean },
+  ): Promise<QueueEditLeaseReleaseResult>;
   previewRewind(conversationId: string, input: RewindPreviewInput): Promise<RewindPreviewResult>;
   commitRewind(
     conversationId: string,
@@ -152,7 +167,13 @@ function buildQueueActions(
   fetchFn?: typeof globalThis.fetch,
 ): Pick<
   HistoryAndQueueStoreActions,
-  'loadConversationQueue' | 'updateQueuedMessage' | 'cancelQueuedMessage' | 'promoteQueuedMessage' | 'moveQueuedMessage'
+  | 'loadConversationQueue'
+  | 'updateQueuedMessage'
+  | 'cancelQueuedMessage'
+  | 'promoteQueuedMessage'
+  | 'moveQueuedMessage'
+  | 'acquireQueueEditLease'
+  | 'releaseQueueEditLease'
 > {
   return {
     async loadConversationQueue(conversationId, threadId = null) {
@@ -181,6 +202,10 @@ function buildQueueActions(
       rt.setState((prev) => setConversationQueueItems(prev, conversationId, input.threadId ?? null, res.items));
       return res;
     },
+    acquireQueueEditLease: (conversationId, messageId, input) =>
+      acquireQueueEditLease(resolveBaseUrl(rt), conversationId, messageId, input, fetchFn),
+    releaseQueueEditLease: (conversationId, messageId, params, options) =>
+      releaseQueueEditLease(resolveBaseUrl(rt), conversationId, messageId, params, fetchFn, options),
   };
 }
 

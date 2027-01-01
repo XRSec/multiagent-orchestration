@@ -5,7 +5,7 @@
  * Prerequisites: Node >= 22.18.0 (erasableSyntaxOnly), ./sse-delta-coalescer.ts, and DaemonServiceFacade from '../contracts.ts'.
  */
 import type { IncomingMessage, IncomingHttpHeaders, ServerResponse } from 'node:http';
-import type { DaemonServiceFacade, DaemonStreamEnvelope } from '../contracts.ts';
+import { toSlimManagedHarnessRun, type ActivePartnerTurnSnapshot, type DaemonServiceFacade, type DaemonStreamEnvelope, type ListManagedHarnessesOptions, type ManagedHarnessRunRecord } from '../contracts.ts';
 import {
   createSseDeltaCoalescer,
   DEFAULT_DELTA_COALESCE_MS,
@@ -75,22 +75,94 @@ function startKeepaliveTimer(
   return timer;
 }
 
+export interface ActiveTurnsSnapshotState {
+  readonly turns: ActivePartnerTurnSnapshot[];
+  readonly snapshotSeq?: number;
+  readonly coveredTurnIds: Set<string>;
+}
+
+export function resolveActiveTurnsSnapshot(
+  facade: Pick<DaemonServiceFacade, 'listActiveTurns'> & Partial<Pick<DaemonServiceFacade, 'getHealth'>>,
+  conversationId?: string,
+): ActiveTurnsSnapshotState {
+  if (typeof facade.listActiveTurns !== 'function') {
+    return { turns: [], coveredTurnIds: new Set() };
+  }
+  const rawTurns = facade.listActiveTurns(conversationId);
+  let snapshotSeq: number | undefined;
+  for (const turn of rawTurns) {
+    if (typeof turn.snapshotSeq === 'number' && Number.isFinite(turn.snapshotSeq)) {
+      snapshotSeq = snapshotSeq === undefined ? turn.snapshotSeq : Math.max(snapshotSeq, turn.snapshotSeq);
+    }
+  }
+  if (snapshotSeq === undefined && typeof facade.getHealth === 'function') {
+    const latestSeq = facade.getHealth()?.latestSeq;
+    if (typeof latestSeq === 'number' && Number.isFinite(latestSeq)) snapshotSeq = latestSeq;
+  }
+  const turns = snapshotSeq !== undefined
+    ? rawTurns.map((turn) => (turn.snapshotSeq === undefined ? { ...turn, snapshotSeq } : turn))
+    : [...rawTurns];
+  const coveredTurnIds = new Set<string>();
+  for (const turn of turns) {
+    if (turn.turnId) coveredTurnIds.add(turn.turnId);
+  }
+  return { turns, snapshotSeq, coveredTurnIds };
+}
+
+function shouldSkipReplayedTurnEvent(
+  envelope: DaemonStreamEnvelope,
+  snapshot: ActiveTurnsSnapshotState,
+): boolean {
+  if (snapshot.snapshotSeq === undefined || envelope.isReplay === false) return false;
+  if (envelope.payload.type !== 'turn_event') return false;
+  if (envelope.seq > snapshot.snapshotSeq) return false;
+  return snapshot.coveredTurnIds.has(envelope.payload.event.turnId) || envelope.seq <= snapshot.snapshotSeq;
+}
+
+type FacadeWithSlimHarnesses = DaemonServiceFacade & {
+  readonly managedHarnessManager?: {
+    listManagedHarnessesSlim(conversationId?: string, options?: ListManagedHarnessesOptions): ManagedHarnessRunRecord[];
+  };
+};
+
+function resolveInitialManagedHarnesses(facade: DaemonServiceFacade, conversationId?: string): ManagedHarnessRunRecord[] {
+  if (conversationId) {
+    const mgr = (facade as FacadeWithSlimHarnesses).managedHarnessManager;
+    const raw = facade.listManagedHarnessesSlim
+      ? facade.listManagedHarnessesSlim(conversationId, { limit: 80 })
+      : mgr
+        ? mgr.listManagedHarnessesSlim(conversationId, { limit: 80 })
+        : facade.listManagedHarnesses(conversationId).slice(0, 80);
+    return raw.map((r) => toSlimManagedHarnessRun(r));
+  }
+  const running = typeof facade.listRunningManagedHarnesses === 'function'
+    ? facade.listRunningManagedHarnesses()
+    : facade.listManagedHarnesses(undefined).filter((r) => r.status === 'running');
+  return running.slice(0, 100).map((r) => toSlimManagedHarnessRun(r));
+}
+
 function writeInitialSnapshots(
   res: ServerResponse,
   facade: DaemonServiceFacade,
   conversationId: string | undefined,
   maxToolOutputPreviewChars: number,
-): void {
+): ActiveTurnsSnapshotState {
   const pendingTickets = facade.listPendingPermissions(conversationId);
   res.write(`event: pending_permissions\ndata: ${JSON.stringify({ tickets: pendingTickets })}\n\n`);
+  let snapshot: ActiveTurnsSnapshotState = { turns: [], coveredTurnIds: new Set() };
   if (typeof facade.listActiveTurns === 'function') {
-    const activeTurns = guardActiveTurnsPreview(facade.listActiveTurns(conversationId), maxToolOutputPreviewChars);
-    res.write(`event: active_turns\ndata: ${JSON.stringify({ turns: activeTurns })}\n\n`);
+    snapshot = resolveActiveTurnsSnapshot(facade, conversationId);
+    const activeTurns = guardActiveTurnsPreview(snapshot.turns, maxToolOutputPreviewChars);
+    const payload = snapshot.snapshotSeq !== undefined
+      ? { turns: activeTurns, snapshotSeq: snapshot.snapshotSeq }
+      : { turns: activeTurns };
+    res.write(`event: active_turns\ndata: ${JSON.stringify(payload)}\n\n`);
   }
   if (typeof facade.listManagedHarnesses === 'function') {
-    const runs = facade.listManagedHarnesses(conversationId);
+    const runs = resolveInitialManagedHarnesses(facade, conversationId);
     res.write(`event: managed_harnesses\ndata: ${JSON.stringify({ runs })}\n\n`);
   }
+  return snapshot;
 }
 
 function createResponseCoalescer(
@@ -122,7 +194,7 @@ function attachSseClient(
   const rawConversationId = query.get('conversationId');
   const conversationId = rawConversationId && rawConversationId.length > 0 ? rawConversationId : undefined;
   writeSseHeaders(res);
-  writeInitialSnapshots(res, facade, conversationId, options.maxToolOutputPreviewChars);
+  const initialSnapshot = writeInitialSnapshots(res, facade, conversationId, options.maxToolOutputPreviewChars);
 
   let closed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -138,7 +210,9 @@ function attachSseClient(
     if (endResponse && !res.writableEnded && !res.destroyed) res.end();
   };
   const forceClose = (): void => closeClient(true);
-  const unsubscribe = facade.subscribeStream((envelope) => coalescer.enqueue(envelope), { afterSeq, conversationId });
+  const unsubscribe = facade.subscribeStream((envelope) => {
+    if (!shouldSkipReplayedTurnEvent(envelope, initialSnapshot)) coalescer.enqueue(envelope);
+  }, { afterSeq, conversationId });
 
   activeClosers.add(forceClose);
   timer = startKeepaliveTimer(res, options.keepaliveMs, () => closed);

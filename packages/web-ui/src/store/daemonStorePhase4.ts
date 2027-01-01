@@ -57,6 +57,7 @@ export interface CreateAndSendInput {
   modelOverride?: string | null;
   effortLevel?: EffortLevel | null;
   ultracode?: boolean;
+  fastMode?: boolean;
   permissionMode?: PermissionMode | null;
   meta?: Record<string, unknown>;
 }
@@ -83,12 +84,36 @@ export interface Phase4StoreActions {
   refreshConversations(): Promise<ConversationRecord[]>;
 }
 
+function createDebouncedSidebarWidthWriter() {
+  let timer: ReturnType<typeof setTimeout> | null = null, pending: number | null = null, boundWin: Window | null = null;
+  const unbind = (): void => {
+    if (!boundWin) return;
+    boundWin.removeEventListener?.('pagehide', flush);
+    boundWin.removeEventListener?.('beforeunload', flush);
+    boundWin = null;
+  };
+  const flush = (): void => {
+    if (timer !== null) { globalThis.clearTimeout(timer); timer = null; }
+    if (pending !== null) { writeStoredSidebarWidth(pending); pending = null; }
+    unbind();
+  };
+  const schedule = (width: number): void => {
+    if (typeof globalThis.window === 'undefined') { writeStoredSidebarWidth(width); return; }
+    pending = width;
+    if (timer !== null) globalThis.clearTimeout(timer);
+    if (!boundWin) { boundWin = globalThis.window; boundWin.addEventListener?.('pagehide', flush); boundWin.addEventListener?.('beforeunload', flush); }
+    timer = globalThis.setTimeout(flush, 150);
+  };
+  return schedule;
+}
+
 function buildSidebarLayoutActions(
   rt: StoreRuntime,
 ): Pick<
   Phase4StoreActions,
   'openNewCollaborationHome' | 'setSidebarCollapsed' | 'toggleSidebarCollapsed' | 'setSidebarWidth' | 'setPartnersSectionCollapsed'
 > {
+  const scheduleSidebarWidth = createDebouncedSidebarWidthWriter();
   return {
     openNewCollaborationHome(preferredCwd) {
       const cleanCwd = preferredCwd?.trim();
@@ -112,7 +137,7 @@ function buildSidebarLayoutActions(
     },
     setSidebarWidth(width) {
       const clamped = clampSidebarWidth(width);
-      writeStoredSidebarWidth(clamped);
+      scheduleSidebarWidth(clamped);
       rt.setState((prev) => (prev.sidebarWidth === clamped ? prev : { ...prev, sidebarWidth: clamped }));
     },
     setPartnersSectionCollapsed(collapsed) {
@@ -297,6 +322,7 @@ function toOptionalCreateFields(input: CreateAndSendInput): Partial<CreateConver
     ...(input.modelOverride !== undefined ? { modelOverride: input.modelOverride } : {}),
     ...(input.effortLevel !== undefined ? { effortLevel: input.effortLevel } : {}),
     ...(input.ultracode !== undefined ? { ultracode: input.ultracode } : {}),
+    ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),
     ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
     ...(input.meta ? { meta: input.meta } : {}),
   };

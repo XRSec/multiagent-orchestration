@@ -21,6 +21,7 @@ import type {
 } from '../contracts.ts';
 import type { McpToolResultBucket } from '../gateway/index.ts';
 import { clampEffortForClaude, parseClaudeToolIdentity } from './claude-code-stdio-transport.ts';
+export { extractTurnError, redactClaudeErrorText } from './claude-error-and-rate-limit.ts';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type DistributiveEventPayload = DistributiveOmit<
@@ -95,129 +96,12 @@ export function extractClaudeTurnUsage(frame: Record<string, unknown>): TurnUsag
   );
 }
 
-const HTTP_ERROR_STATUS_KEYS = [
-  'status',
-  'statusCode',
-  'status_code',
-  'httpStatus',
-  'http_status',
-  'api_error_status',
-  'apiErrorStatus',
-] as const;
-
-export function redactClaudeErrorText(text: string): string {
-  return text
-    .replace(/1\/\/[A-Za-z0-9._-]+/g, '[REDACTED_REFRESH_TOKEN]')
-    .replace(/ya29\.[A-Za-z0-9._-]+/g, '[REDACTED_ACCESS_TOKEN]')
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-    .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, 'Basic [REDACTED]')
-    .replace(/\bsk-ant-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
-    .replace(/\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{12,}\b/g, '[REDACTED_API_KEY]')
-    .replace(
-      /"(x-api-key|api_?key|auth_?token|access_?token|refresh_?token|id_?token|client_?secret|authorization)"(\s*:\s*)"[^"]*"/gi,
-      '"$1"$2"[REDACTED]"',
-    )
-    .replace(
-      /\b(x-api-key|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|authorization)\b(\s*[:=]\s*)(?!Bearer\b|Basic\b)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
-      '$1$2[REDACTED]',
-    )
-    .replace(/([?&](?:api_?key|key|token|access_token|auth)=)[^&\s"'<>]+/gi, '$1[REDACTED]');
-}
-
-function readSafeHttpErrorStatus(src: Record<string, unknown> | undefined): number | undefined {
-  if (!src) return undefined;
-  for (const key of HTTP_ERROR_STATUS_KEYS) {
-    const raw = src[key];
-    if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 400 && raw <= 599) return raw;
-    if (typeof raw === 'string' && /^\s*(4\d{2}|5\d{2})\s*$/.test(raw)) return Number(raw.trim());
-  }
-  return undefined;
-}
-
-function hasAnchoredHttpStatus(text: string, status: number): boolean {
-  const s = String(status);
-  const anchored = [
-    new RegExp(`(?:^|[\\s(\\[{,;])(?:api(?:\\s+error)?|http(?:\\/\\d+(?:\\.\\d+)?)?|status(?:[_ -]?code)?|http[_ -]?status|error[_ -]?code|api[_ -]?error[_ -]?status)\\s*[:=#/\\-]?\\s*${s}(?=$|[^0-9])`, 'i'),
-    new RegExp(`["']?(?:status|statusCode|status_code|httpStatus|http_status|code|error_code|errorCode)["']?\\s*[:=]\\s*["']?${s}(?=$|[^0-9])`, 'i'),
-    new RegExp(`^\\s*${s}(?:\\s*[:\\-–—]|\\s+(?:Bad|Unauthorized|Payment|Forbidden|Not|Unprocessable|Too|Rate|Internal|Service|Gateway|Overloaded)|$)`, 'i'),
-  ];
-  return anchored.some((re) => re.test(text));
-}
-
 function firstString(...values: unknown[]): string | undefined {
   for (const value of values) {
     const text = readString(value);
     if (text) return text;
   }
   return undefined;
-}
-
-function extractStructuredErrorFields(errObj: Record<string, unknown> | undefined): {
-  status?: number;
-  errorType?: string;
-  message?: string;
-} {
-  if (!errObj) return {};
-  const nested = asRecord(errObj.error);
-  return {
-    status: readSafeHttpErrorStatus(errObj) ?? readSafeHttpErrorStatus(nested),
-    errorType: firstString(nested?.type, errObj.type, nested?.code, errObj.code),
-    message: firstString(nested?.message, errObj.message, errObj.detail, errObj.details),
-  };
-}
-
-function extractErrorsArrayInfo(rawErrors: unknown): {
-  text?: string;
-  status?: number;
-  errorType?: string;
-} {
-  if (!Array.isArray(rawErrors)) return {};
-  const parts: string[] = [];
-  let status: number | undefined;
-  let errorType: string | undefined;
-  for (const item of rawErrors) {
-    if (typeof item === 'string') {
-      const text = readString(item);
-      if (text) parts.push(text);
-      continue;
-    }
-    const objFields = extractStructuredErrorFields(asRecord(item));
-    status ??= objFields.status;
-    errorType ||= objFields.errorType;
-    if (objFields.message) parts.push(objFields.message);
-  }
-  return {
-    text: parts.length > 0 ? parts.join('; ') : undefined,
-    status,
-    errorType,
-  };
-}
-
-export function extractTurnError(frame: Record<string, unknown>): { code: string; message: string } {
-  const errObj = asRecord(frame.error);
-  const errFields = extractStructuredErrorFields(errObj);
-  const errsInfo = extractErrorsArrayInfo(frame.errors);
-  const status = readSafeHttpErrorStatus(frame) ?? errFields.status ?? errsInfo.status;
-  const rawType = firstString(frame.error_type, frame.errorType, errFields.errorType, errsInfo.errorType);
-  const rawCode = firstString(frame.subtype, frame.error_code, frame.errorCode, errFields.errorType)
-    ?? (status !== undefined ? `HTTP_${status}` : 'TURN_ERROR');
-  const rawMessage = firstString(frame.result, frame.error, errFields.message, errsInfo.text, frame.message) ?? 'Claude Code turn failed';
-  return formatTurnError(rawCode, rawMessage, rawType, status);
-}
-
-function formatTurnError(rawCode: string, rawMessage: string, rawType?: string, status?: number) {
-  const safeCode = redactClaudeErrorText(rawCode);
-  const safeMessage = redactClaudeErrorText(rawMessage);
-  const safeType = rawType ? redactClaudeErrorText(rawType) : undefined;
-  const includeType = safeType && !safeMessage.includes(safeType) ? safeType : undefined;
-  if (status !== undefined && !hasAnchoredHttpStatus(safeMessage, status)) {
-    const prefix = includeType ? `HTTP ${status} (${includeType})` : `HTTP ${status}`;
-    return { code: safeCode, message: `${prefix}: ${safeMessage}` };
-  }
-  if (includeType && includeType !== safeCode) {
-    return { code: safeCode, message: `${includeType}: ${safeMessage}` };
-  }
-  return { code: safeCode, message: safeMessage };
 }
 
 export function resolveClaudePermissionMode(
@@ -238,23 +122,33 @@ export function resolveClaudePermissionPolicy(
 
 export function buildClaudeFlagSettingsPatch(input: {
   nextUltracode: boolean;
+  nextFastMode?: boolean;
   patch: SessionRuntimeConfigPatch;
 }): Record<string, unknown> | undefined {
-  const { nextUltracode, patch } = input;
-  if (patch.ultracode === undefined && patch.effortLevel === undefined) {
+  const { nextUltracode, nextFastMode = false, patch } = input;
+  if (patch.ultracode === undefined && patch.fastMode === undefined && patch.effortLevel === undefined) {
     return undefined;
   }
   const flagSettings: Record<string, unknown> = {};
   if (patch.ultracode !== undefined) {
     flagSettings.ultracode = patch.ultracode;
   } else if (nextUltracode) {
-    // CRITICAL SDK INVARIANT: updating effortLevel without ultracode resets ultracode to false!
+    // CRITICAL SDK INVARIANT: updating effortLevel/fastMode without ultracode resets ultracode to false!
     flagSettings.ultracode = true;
   }
-  if (patch.effortLevel !== undefined) {
-    flagSettings.effortLevel = clampEffortForClaude(patch.effortLevel);
+  if (patch.fastMode !== undefined) {
+    flagSettings.fastMode = patch.fastMode;
+  } else if (nextFastMode) {
+    // Co-preserve fastMode across effortLevel or ultracode updates.
+    flagSettings.fastMode = true;
   }
-  return flagSettings;
+  if (patch.effortLevel !== undefined) {
+    const clamped = clampEffortForClaude(patch.effortLevel);
+    if (clamped !== undefined) {
+      flagSettings.effortLevel = clamped;
+    }
+  }
+  return Object.keys(flagSettings).length > 0 ? flagSettings : undefined;
 }
 
 export function buildClaudeToolCall(
@@ -263,14 +157,12 @@ export function buildClaudeToolCall(
 ): NormalizedToolCall {
   const toolCallId = readString(block.id) ?? randomUUID();
   const identity = parseClaudeToolIdentity(readString(block.name) ?? 'unknown', allowedServerNames);
+  const args = asRecord(block.input) ?? {};
+  const summary = readString(args.description) ?? readString(args.Description) ?? readString(args.toolSummary);
   return {
-    toolCallId,
-    canonicalName: identity.canonicalName,
-    kind: identity.kind,
+    toolCallId, canonicalName: identity.canonicalName, kind: identity.kind,
     ...(identity.serverName ? { serverName: identity.serverName } : {}),
-    toolName: identity.toolName,
-    arguments: asRecord(block.input) ?? {},
-    status: 'running',
+    toolName: identity.toolName, ...(summary ? { summary } : {}), arguments: args, status: 'running',
   };
 }
 
@@ -442,22 +334,38 @@ export function hasToolUseAfterIndex(content: readonly unknown[], index: number)
 
 export class ClaudeTurnTextTracker {
   readonly #results = new Set<string>();
-
-  acceptsResult(frame: Record<string, unknown>, activeId: string): boolean {
-    const id = readString(frame.turn_id) ?? readString(frame.turnId);
-    if (id && id !== activeId) return false;
-    const uuid = readString(frame.uuid);
-    if (!uuid) return true;
-    if (this.#results.has(uuid)) return false;
-    this.#results.add(uuid);
-    if (this.#results.size > 256) this.#results.delete(this.#results.values().next().value!);
-    return true;
-  }
-
+  readonly #retiredTurnIds = new Set<string>();
   #segmentIndex = 0;
   #sawToolCall = false;
   #progressParts: string[] = [];
   #currentParts: string[] = [];
+
+  #remember(set: Set<string>, id: string): void {
+    set.add(id);
+    if (set.size > 256) set.delete(set.values().next().value!);
+  }
+
+  retireTurn(activeId?: string, wireTurnId?: string): void {
+    if (activeId) this.#remember(this.#retiredTurnIds, activeId);
+    if (wireTurnId) this.#remember(this.#retiredTurnIds, wireTurnId);
+    this.reset();
+  }
+
+  isRetiredTurnId(id: string): boolean { return this.#retiredTurnIds.has(id); }
+
+  acceptsResult(frame: Record<string, unknown>, activeId: string, wireTurnId?: string): boolean {
+    const uuid = readString(frame.uuid);
+    if (uuid && this.#results.has(uuid)) return false;
+    const id = readString(frame.turn_id) ?? readString(frame.turnId);
+    if (id && !this.#matchesTurnId(id, activeId, wireTurnId)) return false;
+    if (uuid) this.#remember(this.#results, uuid);
+    return true;
+  }
+
+  #matchesTurnId(id: string, activeId: string, wireTurnId?: string): boolean {
+    if (wireTurnId && id !== wireTurnId) return false;
+    return id === activeId || !this.#retiredTurnIds.has(id);
+  }
 
   reset(): void {
     this.#segmentIndex = 0;

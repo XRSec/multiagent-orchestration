@@ -15,6 +15,13 @@ import type {
   AntigravityBrowserLoginStatus,
 } from '../contracts.ts';
 import type { AgyAccountPool } from './agy-account-pool.ts';
+import { buildAgyUsageSpawnEnv } from './agy-account-usage.ts';
+import {
+  extractAgyTokenEmailCaseInsensitive,
+  extractAgyValidationUrl,
+  resolveActiveAgyTokenFile,
+  type AgyCredentialSlot,
+} from './agy-credential-slot.ts';
 import { AntigravityTokenError, parseAntigravityImportToken } from './agy-token-import.ts';
 
 const DEFAULT_LOGIN_TIMEOUT_MS = 180_000;
@@ -80,7 +87,7 @@ function sendRpc(child: ReturnType<typeof spawn>, id: number, method: string, pa
 
 function runDefaultAcpProbe(input: { binaryPath: string; geminiDir: string; cwd: string; signal?: AbortSignal }): Promise<{ authenticated: boolean; error?: string }> {
   const args = ['--settings', '{"useG1Credits":false}', 'acp', '--gemini-dir', input.geminiDir, '--app-data-dir', 'antigravity-cli', '--disable-telemetry'];
-  const child = spawn(input.binaryPath, args, { cwd: input.cwd, env: { ...process.env, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(input.binaryPath, args, { cwd: input.cwd, env: buildAgyUsageSpawnEnv({ AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' }), stdio: ['pipe', 'pipe', 'pipe'] });
   const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
   return new Promise((resolve) => {
     let settled = false;
@@ -116,6 +123,25 @@ function buildBrowserAuthArgs(geminiDir: string, logFilePath: string): string[] 
   ];
 }
 
+function appendValidationUrl(message: string, extraOutput: string): string {
+  const validationUrl = extractAgyValidationUrl(`${message}\n${extraOutput}`);
+  if (validationUrl && !message.includes(validationUrl)) {
+    return `${message} (validation_url: ${validationUrl})`;
+  }
+  return message;
+}
+
+function parseJsonObjectSafe(rawText: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(rawText);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function runDefaultAcpBrowserAuth(input: {
   binaryPath: string;
   geminiDir: string;
@@ -126,9 +152,11 @@ function runDefaultAcpBrowserAuth(input: {
 }): Promise<{ email?: string | null; subscriptionTier?: string | null }> {
   const child = spawn(input.binaryPath, buildBrowserAuthArgs(input.geminiDir, input.logFilePath), {
     cwd: input.cwd,
-    env: { ...process.env, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' },
+    env: buildAgyUsageSpawnEnv({ AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' }),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+  let stderrTail = '';
+  child.stderr?.on('data', (chunk: Buffer | string) => { stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2048); });
   const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -146,11 +174,11 @@ function runDefaultAcpBrowserAuth(input: {
     if (input.signal.aborted) { onAbort(); return; }
     input.signal.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => finish(new AntigravityTokenError(504, 'AGY_LOGIN_TIMEOUT', 'Antigravity browser login timed out.')), input.timeoutMs);
-    child.once('exit', (code) => finish(new Error(`AGY exited (${String(code ?? 'null')}) during browser login.`)));
+    child.once('exit', (code) => finish(new Error(appendValidationUrl(`AGY exited (${String(code ?? 'null')}) during browser login.`, stderrTail))));
     rl.on('line', (line) => {
       let msg: { id?: number; error?: { message?: string }; result?: Record<string, unknown> };
       try { msg = JSON.parse(line) as typeof msg; } catch { return; }
-      if (msg.error) { finish(new Error(msg.error.message ?? 'OAuth authentication failed.')); return; }
+      if (msg.error) { finish(new Error(appendValidationUrl(msg.error.message ?? 'OAuth authentication failed.', stderrTail))); return; }
       if (msg.id === 1) sendRpc(child, 2, 'authenticate', { methodId: 'oauth-personal' });
       else if (msg.id === 2) finish(undefined, { email: typeof msg.result?.email === 'string' ? msg.result.email.trim() : null });
     });
@@ -271,8 +299,8 @@ export class AgyBrowserLoginCoordinator {
     });
 
     this.#stage = 'post-verify';
-    const stagingTokenPath = path.join(stagingGeminiDir, 'antigravity-cli', 'antigravity-oauth-token');
-    if (!fs.existsSync(stagingTokenPath) || !fs.lstatSync(stagingTokenPath).isFile()) {
+    const resolved = resolveActiveAgyTokenFile(path.join(stagingGeminiDir, 'antigravity-cli'));
+    if (!resolved.exists || !fs.lstatSync(resolved.tokenPath).isFile()) {
       throw new AntigravityTokenError(500, 'AGY_ISOLATION_TOKEN_MISSING', 'Browser OAuth completed without writing an isolated regular token file.');
     }
     const postGeminiDir = path.join(ctx.tmpRoot, 'post-probe', '.gemini');
@@ -282,29 +310,42 @@ export class AgyBrowserLoginCoordinator {
       throw new AntigravityTokenError(500, 'AGY_ISOLATION_KEYRING_LEAK', 'Isolation post-probe detected OS keyring contamination; aborting import.');
     }
     fs.rmSync(sentinelPath, { force: true });
-    return this.registerStagedToken({ stagingTokenPath, stagingGeminiDir, logFilePath, authRes, label: ctx.label });
+    return this.registerStagedToken({
+      stagingTokenPath: resolved.tokenPath,
+      slot: resolved.slot,
+      stagingGeminiDir,
+      logFilePath,
+      authRes,
+      label: ctx.label,
+    });
   }
 
   private registerStagedToken(input: {
     stagingTokenPath: string;
+    slot: AgyCredentialSlot;
     stagingGeminiDir: string;
     logFilePath: string;
     authRes: { email?: string | null; subscriptionTier?: string | null };
     label?: string;
   }): AgyBrowserLoginResult {
-    const parsed = parseAntigravityImportToken(fs.readFileSync(input.stagingTokenPath, 'utf8'));
+    const rawText = fs.readFileSync(input.stagingTokenPath, 'utf8');
+    const parsed = parseAntigravityImportToken(rawText);
     const email =
       input.authRes.email?.trim() ||
       readLogEmailSafe(input.logFilePath) ||
       parsed.normalized.id_token_email?.trim() ||
+      extractAgyTokenEmailCaseInsensitive(parseJsonObjectSafe(rawText)) ||
       readGoogleAccountsEmail(input.stagingGeminiDir) ||
       null;
-    const upserted = this.#pool.upsertImportedAccount({
-      token: parsed.normalized,
-      emailOverride: email,
-      label: input.label,
-      subscriptionTier: input.authRes.subscriptionTier ?? null,
-    });
+    const upserted = this.#pool.upsertImportedAccount(
+      {
+        token: parsed.normalized,
+        emailOverride: email,
+        label: input.label,
+        subscriptionTier: input.authRes.subscriptionTier ?? null,
+      },
+      { slot: input.slot },
+    );
     this.#running = false;
     this.#stage = null;
     return { account: upserted.account, action: upserted.action, snapshot: this.#pool.getSnapshot(this.getStatus()) };

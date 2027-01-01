@@ -66,6 +66,30 @@ describe('scripts/tool-failure-audit.mjs', () => {
       args: {},
     });
     assert.equal(okCall, null);
+
+    const mbotTimeout = classifyToolFailure({
+      toolName: 'mcp:mbot-runtime:mbot_codemode',
+      status: 'completed',
+      output: 'Encountered error in step execution: Error: mbot_codemode execution timed out after 65000ms',
+      args: { code: 'await tools.dispatch_job(...)' },
+    });
+    assert.equal(mbotTimeout?.category, 'codemode_timeout');
+
+    const mbotType = classifyToolFailure({
+      toolName: 'mcp:mbot-runtime:mbot_codemode',
+      status: 'DONE',
+      output: 'Created At: 2026-12-15\nCompleted At: 2026-12-15\nEncountered error in step execution: Error: TypeError: (board.affairs || []).filter is not a function',
+      args: {},
+    });
+    assert.equal(mbotType?.category, 'codemode_script_error');
+
+    const mbotOkCall = classifyToolFailure({
+      toolName: 'mcp:mbot-runtime:mbot_codemode',
+      status: 'completed',
+      output: '{"ok":true}',
+      args: {},
+    });
+    assert.equal(mbotOkCall, null);
   });
 
   it('scans SQLite + AGY transcript_full.jsonl and exports summary + codemode dossier', () => {
@@ -95,6 +119,20 @@ describe('scripts/tool-failure-audit.mjs', () => {
         },
       }),
     );
+    db.prepare('INSERT INTO messages (id, conversation_id, sender_id, created_at, meta_json) VALUES (?, ?, ?, ?, ?)').run(
+      'm2', 'conv_1', 'lead-orchestrator', '2026-12-14T10:05:00Z',
+      JSON.stringify({
+        trajectory: {
+          toolCalls: [{
+            toolCallId: 'c2',
+            toolName: 'call_mcp_tool',
+            status: 'completed',
+            arguments: { ServerName: 'mbot-runtime', ToolName: 'mbot_codemode', Arguments: { code: 'await tools.board_page({ limit: 5 })' } },
+            outputPreview: '{"entries":[]}',
+          }],
+        },
+      }),
+    );
     db.close();
 
     const agyLogs = path.join(agyDir, 'acc1', '.gemini', 'antigravity-cli', 'brain', 'sess-1234', '.system_generated', 'logs');
@@ -117,7 +155,18 @@ describe('scripts/tool-failure-audit.mjs', () => {
         content: 'declaring permissions: failed to parse path: relative/file.ts must be an absolute path',
       }),
       JSON.stringify({
-        type: 'ERROR_MESSAGE', step_index: 4, status: 'DONE', created_at: '2026-12-14T11:05:00Z',
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-14T11:02:00Z',
+        tool_calls: [
+          { name: 'call_mcp_tool', args: { ServerName: 'mbot-runtime', ToolName: 'mbot_codemode', Arguments: { code: 'await tools.board_page({})' } } },
+        ],
+      }),
+      JSON.stringify({
+        type: 'GENERIC', step_index: 4, status: 'DONE', created_at: '2026-12-14T11:02:05Z',
+        content: 'Created At: x\nCompleted At: y\nEncountered error in step execution: Error: TypeError: tools.board_page is not a function',
+      }),
+      JSON.stringify({
+        type: 'ERROR_MESSAGE', step_index: 5, status: 'DONE', created_at: '2026-12-14T11:05:00Z',
         error: 'API error (attempt 1): stream reading error: unexpected EOF',
       }),
     ].join('\n'), 'utf8');
@@ -127,10 +176,16 @@ describe('scripts/tool-failure-audit.mjs', () => {
       '--db', dbPath, '--agy-dir', agyDir, '--out', outDir,
     ]);
     const report = collectToolFailureAudit(opts);
+    assert.equal(report.totals.sqliteCodemodeCalls, 2);
     assert.equal(report.totals.sqliteCodemodeFailures, 1);
-    assert.equal(report.totals.agyCodemodeFailures, 1);
-    assert.equal(report.totals.agyFailures, 2);
+    assert.equal(report.totals.agyCodemodeCalls, 2);
+    assert.equal(report.totals.agyCodemodeFailures, 2);
+    assert.equal(report.totals.agyFailures, 3);
     assert.equal(report.totals.agyApiErrors, 1);
+    assert.equal(report.sqlite.callsByTool['mcp:mbot-runtime:mbot_codemode'], 1);
+    assert.equal(report.sqlite.callsByTool['mcp:mbot-runtime:codemode'], 1);
+    assert.equal(report.agy.callsByTool['mcp:mbot-runtime:mbot_codemode'], 1);
+    assert.equal(report.agy.callsByTool['mcp:mbot-runtime:codemode'], 1);
 
     runToolFailureAudit([
       '--since', '2026-12-12T00:00:00Z', '--until', '2026-12-15T23:59:59Z',

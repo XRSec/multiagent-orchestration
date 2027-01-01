@@ -12,6 +12,7 @@ export interface SubagentChildToolCall {
   kind: 'mcp' | 'native';
   serverName?: string;
   toolName: string;
+  summary?: string;
   arguments: Record<string, unknown>;
   status: 'pending' | 'running' | 'completed' | 'failed';
   output?: string;

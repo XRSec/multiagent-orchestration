@@ -66,10 +66,12 @@ function GroupAvatarRow(props: {
   const hasCustomAvatar = Boolean(typeof props.conversation.meta?.avatar === 'string' && props.conversation.meta.avatar.trim());
   return (
     <div className="mbot-avatar-field-row">
-      <GroupAvatar conversation={props.conversation} partners={props.partners} size="lg" />
-      <div className="mbot-avatar-field-row__meta">
-        <span className="mbot-avatar-field-row__title">{t('groupSettings.avatarTitle')}</span>
-        <span className="mbot-avatar-field-row__hint">{hasCustomAvatar ? t('groupSettings.avatarCustom') : t('groupSettings.avatarDefault')}</span>
+      <div className="mbot-avatar-field-row__identity">
+        <GroupAvatar conversation={props.conversation} partners={props.partners} size="lg" />
+        <div className="mbot-avatar-field-row__meta">
+          <span className="mbot-avatar-field-row__title">{t('groupSettings.avatarTitle')}</span>
+          <span className="mbot-avatar-field-row__hint">{hasCustomAvatar ? t('groupSettings.avatarCustom') : t('groupSettings.avatarDefault')}</span>
+        </div>
       </div>
       <div className="mbot-avatar-field-row__actions">
         {hasCustomAvatar ? (

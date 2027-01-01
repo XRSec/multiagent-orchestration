@@ -16,6 +16,7 @@ import type {
 import { assertClaudeHarnessAvailableForOpen } from './claude-availability-guard.ts';
 import { assertSmartRouteHasAvailableSource } from '../orchestrator/default-startup-route-helper.ts';
 import type { EngineService } from './engine-service.ts';
+import { resolveIsolatedAgyApiHome, resolveIsolatedClaudeHomeEnv } from './harness-runtime-isolation.ts';
 import { createAgyPoolMetricsResolver } from './smart-route-dry-run.ts';
 import {
   isRecoverableRoutingError,
@@ -204,6 +205,23 @@ function buildClaudeProviderEnv(provider: ClaudeProviderProfile, overrideModel?:
   return Object.keys(env).length > 0 ? env : undefined;
 }
 
+function resolveEngineStateDir(engineService?: EngineService): string | undefined {
+  const raw = engineService?.agyAccountPool?.stateDir;
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw : undefined;
+}
+
+function resolveClaudeBaseExtraEnv(
+  engineService: EngineService,
+  providerId?: string,
+  overrideModel?: string,
+): { found: boolean; env: Record<string, string> | undefined } {
+  if (providerId) {
+    const provider = engineService.configStore?.getConfig?.().claudeProviders.find((p) => p.id === providerId);
+    return provider ? { found: true, env: buildClaudeProviderEnv(provider, overrideModel) } : { found: false, env: undefined };
+  }
+  return { found: true, env: engineService.getExtraEnv?.('claude-code') };
+}
+
 export function resolveEngineExtraEnvWithProvider(
   engineService: EngineService | undefined,
   harness: HarnessId,
@@ -212,13 +230,17 @@ export function resolveEngineExtraEnvWithProvider(
 ): Record<string, string> | undefined {
   if (!engineService) return undefined;
   if (harness === 'agy' && providerId) {
-    return engineService.resolveAgyApiProviderEnv(providerId);
+    return engineService.resolveAgyApiProviderEnv?.(providerId);
   }
-  if (harness === 'claude-code' && providerId) {
-    const provider = engineService.configStore.getConfig().claudeProviders.find((p) => p.id === providerId);
-    return provider ? buildClaudeProviderEnv(provider, overrideModel) : undefined;
+  if (harness === 'claude-code') {
+    const { found, env: baseEnv } = resolveClaudeBaseExtraEnv(engineService, providerId, overrideModel);
+    if (!found) return undefined;
+    const stateDir = resolveEngineStateDir(engineService);
+    if (!stateDir) return baseEnv;
+    const isolatedEnv = resolveIsolatedClaudeHomeEnv(stateDir, baseEnv);
+    return isolatedEnv ? { ...baseEnv, ...isolatedEnv } : baseEnv;
   }
-  return engineService.getExtraEnv(harness);
+  return engineService.getExtraEnv?.(harness);
 }
 
 export function findNextRouteFailoverTarget(
@@ -243,6 +265,24 @@ export interface AgyRuntimeIsolationResult {
   readonly appDataDir?: string;
 }
 
+function resolveAgyApiIsolationResult(
+  opts: { providerId: string; engineService?: EngineService },
+  stateDir: string | undefined,
+): AgyRuntimeIsolationResult {
+  const directGeminiEnv = opts.engineService?.resolveAgyApiProviderEnv?.(opts.providerId);
+  const apiIsolation = stateDir ? resolveIsolatedAgyApiHome(stateDir) : undefined;
+  const mergedEnv: Record<string, string> = {
+    ...(apiIsolation?.extraEnv ?? {}),
+    ...(directGeminiEnv ?? {}),
+  };
+  return {
+    ...(Object.keys(mergedEnv).length > 0 ? { extraEnv: mergedEnv } : {}),
+    agyAccountId: undefined,
+    geminiDir: apiIsolation?.geminiDir,
+    appDataDir: apiIsolation?.appDataDir,
+  };
+}
+
 export function resolveAgyRuntimeIsolation(opts: {
   harness: HarnessId;
   providerId?: string;
@@ -250,18 +290,10 @@ export function resolveAgyRuntimeIsolation(opts: {
   engineService?: EngineService;
   preferredAgyAccountId?: string;
 }): AgyRuntimeIsolationResult {
+  const stateDir = resolveEngineStateDir(opts.engineService);
   if (opts.harness === 'agy') {
     if (opts.providerId && opts.providerId !== 'antigravity-oauth') {
-      const directGeminiEnv = opts.engineService?.resolveAgyApiProviderEnv?.(opts.providerId);
-      if (directGeminiEnv) {
-        return {
-          extraEnv: directGeminiEnv,
-          agyAccountId: undefined,
-          geminiDir: undefined,
-          appDataDir: undefined,
-        };
-      }
-      return {};
+      return resolveAgyApiIsolationResult({ providerId: opts.providerId, engineService: opts.engineService }, stateDir);
     }
     const isolation = opts.engineService?.resolveAgyLaunchIsolation?.(opts.preferredAgyAccountId, opts.effectiveModel);
     if (isolation) {
@@ -270,6 +302,15 @@ export function resolveAgyRuntimeIsolation(opts: {
         geminiDir: isolation.geminiDir,
         appDataDir: isolation.appDataDir,
         extraEnv: { ...isolation.extraEnv },
+      };
+    }
+    if (stateDir) {
+      const fallbackIsolation = resolveIsolatedAgyApiHome(stateDir);
+      return {
+        agyAccountId: undefined,
+        geminiDir: fallbackIsolation.geminiDir,
+        appDataDir: fallbackIsolation.appDataDir,
+        extraEnv: fallbackIsolation.extraEnv,
       };
     }
   }

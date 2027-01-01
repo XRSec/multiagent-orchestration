@@ -17,11 +17,22 @@ import {
 import type { UnifiedModelSelectionPatch } from '../model-selector/UnifiedModelSelector.tsx';
 import { buildPartnerModelUpdateInput } from './smartRoutesModel.ts';
 
+export type DefaultModelSlot = 'startup' | 'aux' | 'companion' | 'memoryCuration';
+
 export interface FallbackDefaultsState {
   readonly defaultStartupModel?: string | null;
   readonly defaultAuxModel?: string | null;
+  readonly defaultCompanionModel?: string | null;
+  readonly defaultMemoryCurationModel?: string | null;
   readonly defaultPassiveModels?: PassiveModelsConfig | null;
 }
+
+const DEFAULT_SLOT_META = {
+  startup: { field: 'defaultStartupModel', updatedKey: 'providers:routes.passive.updatedStartup', resetKey: 'providers:routes.passive.resetStartup' },
+  aux: { field: 'defaultAuxModel', updatedKey: 'providers:routes.passive.updatedAux', resetKey: 'providers:routes.passive.resetAux' },
+  companion: { field: 'defaultCompanionModel', updatedKey: 'providers:routes.passive.updatedCompanion', resetKey: 'providers:routes.passive.resetCompanion' },
+  memoryCuration: { field: 'defaultMemoryCurationModel', updatedKey: 'providers:routes.passive.updatedMemoryCuration', resetKey: 'providers:routes.passive.resetMemoryCuration' },
+} as const;
 
 function normalizePassivePayload(next: PassiveModelsConfig | null | undefined): PassiveModelsConfig | null {
   if (!next) return null;
@@ -60,6 +71,7 @@ export function buildPartnerResetOverrideInput(detail: PartnerDetailRecord): Ups
       modelId: null,
       effortLevel: detail.manifest.defaultEffort ?? 'high',
       ultracode: false,
+      fastMode: false,
     }),
     modelTier: 'inherit',
     fallbackModels: [],
@@ -90,6 +102,7 @@ export function buildPartnerPassiveUpdateInput(
     defaultModel: m.defaultModel ?? null,
     defaultEffort: m.defaultEffort ?? null,
     ...(m.ultracode !== undefined ? { ultracode: m.ultracode } : {}),
+    ...(m.fastMode !== undefined ? { fastMode: m.fastMode } : {}),
     ...(m.fallbackModels ? { fallbackModels: [...m.fallbackModels] } : {}),
     ...(m.defaultPermissionMode ? { defaultPermissionMode: m.defaultPermissionMode } : {}),
     ...(m.skillGrants ? { skillGrants: m.skillGrants } : {}),
@@ -98,20 +111,18 @@ export function buildPartnerPassiveUpdateInput(
 }
 
 export async function executeSaveDefaultSlot(
-  slot: 'startup' | 'aux',
+  slot: DefaultModelSlot,
   patch: UnifiedModelSelectionPatch,
   setFallbackDefaults: Dispatch<SetStateAction<FallbackDefaultsState>>,
   onFeedback?: (message: string) => void,
   onError?: (message: string | null) => void,
 ): Promise<void> {
-  const payload = slot === 'startup' ? { defaultStartupModel: patch.modelId } : { defaultAuxModel: patch.modelId };
+  const meta = DEFAULT_SLOT_META[slot];
+  const payload = { [meta.field]: patch.modelId };
   try {
     await daemonStore.saveSettings(payload);
     setFallbackDefaults((prev) => ({ ...prev, ...payload }));
-    const okMsg = slot === 'startup'
-      ? i18n.t(patch.modelId ? 'providers:routes.passive.updatedStartup' : 'providers:routes.passive.resetStartup')
-      : i18n.t(patch.modelId ? 'providers:routes.passive.updatedAux' : 'providers:routes.passive.resetAux');
-    onFeedback?.(okMsg);
+    onFeedback?.(i18n.t(patch.modelId ? meta.updatedKey : meta.resetKey));
   } catch (err) {
     onError?.(err instanceof Error ? err.message : i18n.t('providers:routes.passive.saveDefaultFailed'));
   }

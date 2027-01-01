@@ -154,10 +154,24 @@ describe('Track T66 Part B: Subagent view anti-misclick guard in ConversationHea
     assert.match(parentMenuHtml, /data-testid="more-menu-copy-conv-link"/);
     assert.match(parentMenuHtml, /data-testid="more-menu-group-settings"/);
     assert.match(parentMenuHtml, /data-testid="more-menu-rename"/);
-    assert.match(parentMenuHtml, /data-testid="more-menu-archive"/);
-    assert.match(parentMenuHtml, /data-testid="more-menu-trash"/);
-    assert.match(parentMenuHtml, /data-testid="more-menu-permanent-delete"/);
+    assert.doesNotMatch(parentMenuHtml, /data-testid="more-menu-archive"/);
+    assert.doesNotMatch(parentMenuHtml, /data-testid="more-menu-trash"/);
+    assert.doesNotMatch(parentMenuHtml, /data-testid="more-menu-permanent-delete"/);
     assert.doesNotMatch(parentMenuHtml, /data-testid="more-menu-subagent-scoped"/);
+
+    const dmConv: ConversationRecord = { ...conv, id: 'conv-dm-plain', kind: 'dm', members: [conv.members[0]!] };
+    const dmMenuHtml = renderToStaticMarkup(
+      createElement(MoreMenuDropdown, {
+        conversation: dmConv,
+        activeSubagentEntry: null,
+        onClose: () => undefined,
+        onRename: () => undefined,
+        onTrash: () => undefined,
+        onPermanentDelete: () => undefined,
+      }),
+    );
+    assert.match(dmMenuHtml, /data-testid="more-menu-archive"/);
+    assert.match(dmMenuHtml, /data-testid="more-menu-trash"/);
   });
 });
 

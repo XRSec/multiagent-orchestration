@@ -240,7 +240,12 @@ export class GroupWakeService {
   }
 
   clearConversation(conversationId: string): void {
+    const pending = this.#coalescer.listPendingWakes(conversationId);
     this.#coalescer.clearConversation(conversationId);
+    const threadIds = new Set<string | null>(pending.map((w) => w.threadId));
+    for (const threadId of threadIds) {
+      emitGroupWakesSnapshot(this.#coalescer, this.#emitStreamEvent, conversationId, threadId);
+    }
   }
 
   private requireConversation(conversationId: string): ConversationRecord {
